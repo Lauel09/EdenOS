@@ -1,13 +1,15 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
  *
- * diskarbitrationd - Disk Arbitration LaunchDaemon for EdenOS.
- * Tracks /dev/disk* + IOKit IOMedia + getfsstat(2) mount state, handles
- * mount/unmount/eject/claim requests, and broadcasts DiskAppeared,
- * DiskDescriptionChanged, and DiskDisappeared events to DASession clients.
+ * diskarbitrationd - Event-Driven Disk Arbitration LaunchDaemon for EdenOS.
+ * Uses IOKit IOServiceAddMatchingNotification (IOMedia publish + terminate)
+ * integrated into CFRunLoop (zero 500ms busy-polling), implements server-side
+ * DADissenterRef approval arbitration (mount/unmount/eject), and broadcasts
+ * DiskAppeared, DiskDescriptionChanged, and DiskDisappeared events to clients.
  */
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
 #include <DiskArbitration/DiskArbitration.h>
 #include <DiskArbitration/DAProtocol.h>
 #include <DiskArbitration/DADiskProbe.h>
@@ -31,12 +33,28 @@
 extern kern_return_t bootstrap_check_in(mach_port_t bp, const char *service_name, mach_port_t *sp);
 
 #define MAX_SUBSCRIBERS 64
+#define MAX_APPROVERS   64
 #define MAX_CLAIMS      64
+#define APPROVAL_TIMEOUT_MS 5000
 
 static volatile sig_atomic_t g_running = 1;
+static int g_sig_pipe[2] = { -1, -1 };
+static CFRunLoopRef g_main_rl = NULL;
 static CFDictionaryRef g_disks = NULL;
 static int g_subs[MAX_SUBSCRIBERS];
 static size_t g_sub_count = 0;
+
+static bool g_iokit_active = false;
+static uint64_t g_iomedia_events = 0;
+static uint32_t g_approval_req_id = 1;
+
+typedef struct {
+    int fd;
+    uint32_t mask;
+} da_approver_t;
+
+static da_approver_t g_approvers[MAX_APPROVERS];
+static size_t g_approver_count = 0;
 
 typedef struct {
     char bsd[64];
@@ -47,6 +65,10 @@ static size_t g_claim_count = 0;
 static void handle_sig(int sig) {
     (void)sig;
     g_running = 0;
+    if (g_sig_pipe[1] >= 0) {
+        uint8_t b = 1;
+        (void)write(g_sig_pipe[1], &b, 1);
+    }
 }
 
 static void send_plist_frame(int fd, uint32_t type, uint32_t req_id, CFPropertyListRef pl) {
@@ -101,7 +123,6 @@ static void refresh_and_broadcast(bool emit_events) {
     if (!fresh) return;
 
     if (emit_events && g_disks) {
-        /* 1. Check appeared and changed disks */
         CFIndex n_new = CFDictionaryGetCount(fresh);
         if (n_new > 0) {
             const void **keys = (const void **)malloc((size_t)n_new * sizeof(void *));
@@ -127,7 +148,6 @@ static void refresh_and_broadcast(bool emit_events) {
             free(vals);
         }
 
-        /* 2. Check disappeared disks */
         CFIndex n_old = CFDictionaryGetCount(g_disks);
         if (n_old > 0) {
             const void **keys = (const void **)malloc((size_t)n_old * sizeof(void *));
@@ -168,12 +188,223 @@ static void send_status_reply(int fd, uint32_t req_id, int32_t status, const cha
     CFRelease(rep);
 }
 
+/* =========================================================================
+ * Server-Side DADissenterRef Approval Arbitration
+ * ========================================================================= */
+
+static void remove_approver_at(size_t idx) {
+    if (idx >= g_approver_count) return;
+    if (g_approvers[idx].fd >= 0) {
+        close(g_approvers[idx].fd);
+    }
+    g_approvers[idx] = g_approvers[g_approver_count - 1];
+    g_approver_count--;
+}
+
+static bool register_approver_fd(int cfd, uint32_t mask) {
+    if (g_approver_count >= MAX_APPROVERS) return false;
+    int one = 1;
+    (void)setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    da_approver_t *ap = &g_approvers[g_approver_count++];
+    ap->fd = cfd;
+    ap->mask = mask;
+    return true;
+}
+
+/* Drain any queued mask updates or EOF on approver[idx] before querying it.
+ * Returns false if the approver disconnected and was removed. */
+static bool drain_approver_updates(size_t idx) {
+    for (;;) {
+        struct pollfd pfd;
+        pfd.fd = g_approvers[idx].fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int prc = poll(&pfd, 1, 0);
+        if (prc == 0) return true;
+        if (prc < 0) {
+            if (errno == EINTR) continue;
+            remove_approver_at(idx);
+            return false;
+        }
+        if (pfd.revents & (POLLERR | POLLNVAL)) {
+            remove_approver_at(idx);
+            return false;
+        }
+        if ((pfd.revents & POLLIN) == 0 && (pfd.revents & POLLHUP)) {
+            remove_approver_at(idx);
+            return false;
+        }
+        da_msg_hdr_t hdr;
+        if (da_read_full(g_approvers[idx].fd, &hdr, sizeof(hdr)) != 0 ||
+            hdr.magic != DA_PROTO_MAGIC ||
+            hdr.payload_len > DA_MAX_PAYLOAD) {
+            remove_approver_at(idx);
+            return false;
+        }
+        CFDictionaryRef req = NULL;
+        if (hdr.payload_len > 0) {
+            void *buf = malloc(hdr.payload_len);
+            if (!buf) { remove_approver_at(idx); return false; }
+            if (da_read_full(g_approvers[idx].fd, buf, hdr.payload_len) != 0) {
+                free(buf);
+                remove_approver_at(idx);
+                return false;
+            }
+            CFPropertyListRef pl = da_deserialize_plist(buf, hdr.payload_len);
+            free(buf);
+            if (pl && CFGetTypeID(pl) == CFDictionaryGetTypeID()) req = (CFDictionaryRef)pl;
+            else if (pl) CFRelease(pl);
+        }
+        if (hdr.type == DA_MSG_REGISTER_APPROVAL && req) {
+            int32_t m32 = 0;
+            CFNumberRef mn = (CFNumberRef)CFDictionaryGetValue(req, CFSTR("mask"));
+            if (mn && CFGetTypeID(mn) == CFNumberGetTypeID()) {
+                CFNumberGetValue(mn, kCFNumberSInt32Type, &m32);
+            }
+            g_approvers[idx].mask = (uint32_t)m32;
+        }
+        if (req) CFRelease(req);
+    }
+}
+
+/* Query all registered approvers for a mount/unmount/eject operation.
+ * Returns kDAReturnSuccess if all approve, or the first dissenter's status + message. */
+static int32_t query_approvers(uint32_t evt_type, uint32_t mask_bit,
+                               const char *bsd_name,
+                               char *out_msg, size_t out_msg_sz) {
+    if (g_approver_count == 0 || !bsd_name || !bsd_name[0]) return kDAReturnSuccess;
+
+    CFDictionaryRef desc = da_probe_disk_description(bsd_name);
+    CFDictionaryRef wire = desc ? da_desc_to_wire(desc) : NULL;
+    if (desc) CFRelease(desc);
+
+    CFMutableDictionaryRef payload = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 2,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFStringRef bsd_s = CFStringCreateWithCString(kCFAllocatorDefault, bsd_name, kCFStringEncodingUTF8);
+    if (bsd_s) {
+        CFDictionarySetValue(payload, CFSTR("bsd"), bsd_s);
+        CFRelease(bsd_s);
+    }
+    if (wire) {
+        CFDictionarySetValue(payload, CFSTR("desc"), wire);
+        CFRelease(wire);
+    }
+
+    CFDataRef pdata = da_serialize_plist(payload);
+    CFRelease(payload);
+    if (!pdata) return kDAReturnSuccess;
+
+    const void *pbytes = CFDataGetBytePtr(pdata);
+    uint32_t plen = (uint32_t)CFDataGetLength(pdata);
+
+    int32_t veto_status = kDAReturnSuccess;
+    size_t i = 0;
+    while (i < g_approver_count) {
+        if (!drain_approver_updates(i)) {
+            continue;
+        }
+        if ((g_approvers[i].mask & mask_bit) == 0) {
+            i++;
+            continue;
+        }
+        int afd = g_approvers[i].fd;
+        uint32_t rid = g_approval_req_id++;
+        if (da_send_frame(afd, evt_type, rid, pbytes, plen) != 0) {
+            remove_approver_at(i);
+            continue;
+        }
+
+        /* Wait for DA_MSG_APPROVAL_REPLY (consuming any in-flight mask updates) */
+        bool got_reply = false;
+        while (!got_reply) {
+            struct pollfd pfd;
+            pfd.fd = afd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            int prc = poll(&pfd, 1, APPROVAL_TIMEOUT_MS);
+            if (prc <= 0) {
+                if (prc < 0 && errno == EINTR) continue;
+                /* Timeout or error -> drop stale approver */
+                remove_approver_at(i);
+                goto next_approver;
+            }
+            da_msg_hdr_t rhdr;
+            if (da_read_full(afd, &rhdr, sizeof(rhdr)) != 0 ||
+                rhdr.magic != DA_PROTO_MAGIC ||
+                rhdr.payload_len > DA_MAX_PAYLOAD) {
+                remove_approver_at(i);
+                goto next_approver;
+            }
+            CFDictionaryRef rep = NULL;
+            if (rhdr.payload_len > 0) {
+                void *rbuf = malloc(rhdr.payload_len);
+                if (!rbuf) { remove_approver_at(i); goto next_approver; }
+                if (da_read_full(afd, rbuf, rhdr.payload_len) != 0) {
+                    free(rbuf);
+                    remove_approver_at(i);
+                    goto next_approver;
+                }
+                CFPropertyListRef pl = da_deserialize_plist(rbuf, rhdr.payload_len);
+                free(rbuf);
+                if (pl && CFGetTypeID(pl) == CFDictionaryGetTypeID()) rep = (CFDictionaryRef)pl;
+                else if (pl) CFRelease(pl);
+            }
+
+            if (rhdr.type == DA_MSG_REGISTER_APPROVAL && rep) {
+                int32_t m32 = 0;
+                CFNumberRef mn = (CFNumberRef)CFDictionaryGetValue(rep, CFSTR("mask"));
+                if (mn && CFGetTypeID(mn) == CFNumberGetTypeID()) {
+                    CFNumberGetValue(mn, kCFNumberSInt32Type, &m32);
+                }
+                g_approvers[i].mask = (uint32_t)m32;
+                CFRelease(rep);
+                continue;
+            }
+            if (rhdr.type == DA_MSG_APPROVAL_REPLY) {
+                got_reply = true;
+                if (rep) {
+                    int32_t st = kDAReturnSuccess;
+                    CFNumberRef stn = (CFNumberRef)CFDictionaryGetValue(rep, CFSTR("status"));
+                    if (stn && CFGetTypeID(stn) == CFNumberGetTypeID()) {
+                        CFNumberGetValue(stn, kCFNumberSInt32Type, &st);
+                    }
+                    if (st != kDAReturnSuccess) {
+                        veto_status = st;
+                        if (out_msg && out_msg_sz > 0) {
+                            out_msg[0] = '\0';
+                            CFStringRef ms = (CFStringRef)CFDictionaryGetValue(rep, CFSTR("message"));
+                            if (ms && CFGetTypeID(ms) == CFStringGetTypeID()) {
+                                CFStringGetCString(ms, out_msg, (CFIndex)out_msg_sz, kCFStringEncodingUTF8);
+                            }
+                            if (!out_msg[0]) {
+                                snprintf(out_msg, out_msg_sz, "Operation vetoed by DiskArbitration client");
+                            }
+                        }
+                    }
+                    CFRelease(rep);
+                }
+            } else if (rep) {
+                CFRelease(rep);
+            }
+        }
+        if (veto_status != kDAReturnSuccess) {
+            break;
+        }
+        i++;
+    next_approver:;
+    }
+
+    CFRelease(pdata);
+    return veto_status;
+}
+
 static bool handle_client_fd(int cfd) {
     da_msg_hdr_t hdr;
     if (da_read_full(cfd, &hdr, sizeof(hdr)) != 0 ||
         hdr.magic != DA_PROTO_MAGIC ||
         hdr.payload_len > DA_MAX_PAYLOAD) {
-        return false; /* close */
+        return false;
     }
 
     CFDictionaryRef req = NULL;
@@ -197,13 +428,44 @@ static bool handle_client_fd(int cfd) {
 
     switch (hdr.type) {
         case DA_MSG_PING: {
-            send_status_reply(cfd, hdr.req_id, kDAReturnSuccess, "ok");
+            CFMutableDictionaryRef rep = CFDictionaryCreateMutable(
+                kCFAllocatorDefault, 5,
+                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            int32_t st = kDAReturnSuccess;
+            int64_t evts = (int64_t)g_iomedia_events;
+            CFNumberRef stn = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &st);
+            CFNumberRef evn = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &evts);
+            CFDictionarySetValue(rep, CFSTR("status"), stn);
+            CFDictionarySetValue(rep, CFSTR("message"), CFSTR("ok"));
+            CFDictionarySetValue(rep, CFSTR("event_driven"), kCFBooleanTrue);
+            CFDictionarySetValue(rep, CFSTR("iokit_active"), g_iokit_active ? kCFBooleanTrue : kCFBooleanFalse);
+            CFDictionarySetValue(rep, CFSTR("iomedia_events"), evn);
+            CFRelease(stn);
+            CFRelease(evn);
+            send_plist_frame(cfd, DA_MSG_REPLY, hdr.req_id, rep);
+            CFRelease(rep);
             break;
         }
         case DA_MSG_SUBSCRIBE: {
             if (g_sub_count < MAX_SUBSCRIBERS) {
                 g_subs[g_sub_count++] = cfd;
                 keep_open = true;
+            }
+            break;
+        }
+        case DA_MSG_REGISTER_APPROVAL: {
+            int32_t m32 = 0;
+            if (req) {
+                CFNumberRef mn = (CFNumberRef)CFDictionaryGetValue(req, CFSTR("mask"));
+                if (mn && CFGetTypeID(mn) == CFNumberGetTypeID()) {
+                    CFNumberGetValue(mn, kCFNumberSInt32Type, &m32);
+                }
+            }
+            if (register_approver_fd(cfd, (uint32_t)m32)) {
+                send_status_reply(cfd, hdr.req_id, kDAReturnSuccess, NULL);
+                keep_open = true;
+            } else {
+                send_status_reply(cfd, hdr.req_id, kDAReturnNoResources, "Approver table full");
             }
             break;
         }
@@ -291,11 +553,14 @@ static bool handle_client_fd(int cfd) {
                     }
                 }
             }
-            int32_t rc = da_perform_mount(bsd, path[0] ? path : NULL,
-                                          (uint32_t)opts, cargs, nc, msg, sizeof(msg));
-            refresh_and_broadcast(true);
+            int32_t rc = query_approvers(DA_EVT_APPROVAL_MOUNT, DA_APPROVAL_MOUNT, bsd, msg, sizeof(msg));
+            if (rc == kDAReturnSuccess) {
+                rc = da_perform_mount(bsd, path[0] ? path : NULL,
+                                      (uint32_t)opts, cargs, nc, msg, sizeof(msg));
+                refresh_and_broadcast(true);
+            }
             send_status_reply(cfd, hdr.req_id, rc, msg);
-            syslog(LOG_INFO, "mount %s -> rc=%d", bsd, rc);
+            syslog(LOG_INFO, "mount %s -> rc=0x%x (%s)", bsd, (unsigned)rc, msg);
             break;
         }
         case DA_MSG_UNMOUNT: {
@@ -309,10 +574,16 @@ static bool handle_client_fd(int cfd) {
                 if (on && CFGetTypeID(on) == CFNumberGetTypeID())
                     CFNumberGetValue(on, kCFNumberSInt32Type, &opts);
             }
-            int32_t rc = da_perform_unmount(bsd, (uint32_t)opts, msg, sizeof(msg));
-            refresh_and_broadcast(true);
+            int32_t rc = kDAReturnSuccess;
+            if ((opts & kDADiskUnmountOptionForce) == 0) {
+                rc = query_approvers(DA_EVT_APPROVAL_UNMOUNT, DA_APPROVAL_UNMOUNT, bsd, msg, sizeof(msg));
+            }
+            if (rc == kDAReturnSuccess) {
+                rc = da_perform_unmount(bsd, (uint32_t)opts, msg, sizeof(msg));
+                refresh_and_broadcast(true);
+            }
             send_status_reply(cfd, hdr.req_id, rc, msg);
-            syslog(LOG_INFO, "unmount %s -> rc=%d", bsd, rc);
+            syslog(LOG_INFO, "unmount %s -> rc=0x%x (%s)", bsd, (unsigned)rc, msg);
             break;
         }
         case DA_MSG_EJECT: {
@@ -326,10 +597,16 @@ static bool handle_client_fd(int cfd) {
                 if (on && CFGetTypeID(on) == CFNumberGetTypeID())
                     CFNumberGetValue(on, kCFNumberSInt32Type, &opts);
             }
-            int32_t rc = da_perform_eject(bsd, (uint32_t)opts, msg, sizeof(msg));
-            refresh_and_broadcast(true);
+            int32_t rc = query_approvers(DA_EVT_APPROVAL_EJECT, DA_APPROVAL_EJECT, bsd, msg, sizeof(msg));
+            if (rc == kDAReturnSuccess) {
+                rc = query_approvers(DA_EVT_APPROVAL_UNMOUNT, DA_APPROVAL_UNMOUNT, bsd, msg, sizeof(msg));
+            }
+            if (rc == kDAReturnSuccess) {
+                rc = da_perform_eject(bsd, (uint32_t)opts, msg, sizeof(msg));
+                refresh_and_broadcast(true);
+            }
             send_status_reply(cfd, hdr.req_id, rc, msg);
-            syslog(LOG_INFO, "eject %s -> rc=%d", bsd, rc);
+            syslog(LOG_INFO, "eject %s -> rc=0x%x (%s)", bsd, (unsigned)rc, msg);
             break;
         }
         case DA_MSG_CLAIM: {
@@ -400,6 +677,58 @@ static bool handle_client_fd(int cfd) {
     return keep_open;
 }
 
+/* =========================================================================
+ * Event-Driven IOKit IOMedia Callbacks & CFRunLoop Sources
+ * ========================================================================= */
+
+static void drain_iokit_iterator(io_iterator_t iter, bool emit_events, const char *kind) {
+    io_service_t svc;
+    size_t count = 0;
+    while ((svc = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+        count++;
+        IOObjectRelease(svc);
+    }
+    if (count > 0) {
+        g_iomedia_events += count;
+        syslog(LOG_INFO, "IOKit IOMedia %s notification (%zu service(s))", kind, count);
+        if (emit_events) {
+            refresh_and_broadcast(true);
+        }
+    }
+}
+
+static void iomedia_appeared_cb(void *refcon, io_iterator_t iter) {
+    (void)refcon;
+    drain_iokit_iterator(iter, true, "publish");
+}
+
+static void iomedia_terminated_cb(void *refcon, io_iterator_t iter) {
+    (void)refcon;
+    drain_iokit_iterator(iter, true, "terminate");
+}
+
+static void listen_sock_cb(CFSocketRef s, CFSocketCallBackType type,
+                           CFDataRef addr, const void *data, void *info) {
+    (void)type; (void)addr; (void)data; (void)info;
+    int listen_fd = CFSocketGetNative(s);
+    int cfd = accept(listen_fd, NULL, NULL);
+    if (cfd >= 0) {
+        if (!handle_client_fd(cfd)) {
+            close(cfd);
+        }
+    }
+}
+
+static void sig_pipe_cb(CFSocketRef s, CFSocketCallBackType type,
+                        CFDataRef addr, const void *data, void *info) {
+    (void)type; (void)addr; (void)data; (void)info;
+    uint8_t buf[16];
+    (void)read(CFSocketGetNative(s), buf, sizeof(buf));
+    if (g_main_rl) {
+        CFRunLoopStop(g_main_rl);
+    }
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, handle_sig);
@@ -407,7 +736,6 @@ int main(void) {
 
     openlog("diskarbitrationd", LOG_PID, LOG_DAEMON);
 
-    /* Check in Mach service with launchd if available */
     mach_port_t mach_srv = MACH_PORT_NULL;
     (void)bootstrap_check_in(bootstrap_port, DA_MACH_SERVICE, &mach_srv);
 
@@ -438,33 +766,102 @@ int main(void) {
         return 1;
     }
 
-    /* Initial disk scan */
-    refresh_and_broadcast(false);
-    syslog(LOG_INFO, "diskarbitrationd ready on %s (%ld disks)",
-           DA_SOCK_PATH, (long)(g_disks ? CFDictionaryGetCount(g_disks) : 0));
+    g_main_rl = CFRunLoopGetCurrent();
 
-    while (g_running) {
-        struct pollfd pfd;
-        pfd.fd = listen_fd;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
-
-        int prc = poll(&pfd, 1, 500);
-        if (prc > 0 && (pfd.revents & POLLIN)) {
-            int cfd = accept(listen_fd, NULL, NULL);
-            if (cfd >= 0) {
-                if (!handle_client_fd(cfd)) {
-                    close(cfd);
-                }
-            }
+    /* Signal wake pipe integrated into CFRunLoop */
+    CFSocketRef sig_sock = NULL;
+    CFRunLoopSourceRef sig_rls = NULL;
+    if (pipe(g_sig_pipe) == 0) {
+        fcntl(g_sig_pipe[0], F_SETFL, O_NONBLOCK);
+        fcntl(g_sig_pipe[1], F_SETFL, O_NONBLOCK);
+        CFSocketContext sc;
+        memset(&sc, 0, sizeof(sc));
+        sig_sock = CFSocketCreateWithNative(kCFAllocatorDefault, g_sig_pipe[0],
+                                            kCFSocketReadCallBack, sig_pipe_cb, &sc);
+        if (sig_sock) {
+            sig_rls = CFSocketCreateRunLoopSource(kCFAllocatorDefault, sig_sock, 0);
+            if (sig_rls) CFRunLoopAddSource(g_main_rl, sig_rls, kCFRunLoopDefaultMode);
         }
-        refresh_and_broadcast(true);
     }
 
+    /* AF_UNIX listen socket integrated into CFRunLoop */
+    CFSocketContext lctx;
+    memset(&lctx, 0, sizeof(lctx));
+    CFSocketRef listen_sock = CFSocketCreateWithNative(kCFAllocatorDefault, listen_fd,
+                                                       kCFSocketReadCallBack,
+                                                       listen_sock_cb, &lctx);
+    if (!listen_sock) {
+        syslog(LOG_ERR, "CFSocketCreateWithNative(listen_fd) failed");
+        close(listen_fd);
+        return 1;
+    }
+    CFRunLoopSourceRef listen_rls = CFSocketCreateRunLoopSource(kCFAllocatorDefault, listen_sock, 0);
+    CFRunLoopAddSource(g_main_rl, listen_rls, kCFRunLoopDefaultMode);
+
+    /* Event-driven IOKit IOMedia publish + terminate notifications */
+    IONotificationPortRef notify_port = IONotificationPortCreate(kIOMasterPortDefault);
+    io_iterator_t appear_iter = IO_OBJECT_NULL;
+    io_iterator_t term_iter = IO_OBJECT_NULL;
+    if (notify_port) {
+        CFRunLoopSourceRef io_rls = IONotificationPortGetRunLoopSource(notify_port);
+        if (io_rls) {
+            CFRunLoopAddSource(g_main_rl, io_rls, kCFRunLoopDefaultMode);
+        }
+        CFMutableDictionaryRef match_pub = IOServiceMatching("IOMedia");
+        if (match_pub &&
+            IOServiceAddMatchingNotification(notify_port, kIOFirstMatchNotification,
+                                             match_pub, iomedia_appeared_cb, NULL,
+                                             &appear_iter) == KERN_SUCCESS) {
+            drain_iokit_iterator(appear_iter, false, "initial-publish");
+            g_iokit_active = true;
+        }
+        CFMutableDictionaryRef match_term = IOServiceMatching("IOMedia");
+        if (match_term &&
+            IOServiceAddMatchingNotification(notify_port, kIOTerminatedNotification,
+                                             match_term, iomedia_terminated_cb, NULL,
+                                             &term_iter) == KERN_SUCCESS) {
+            drain_iokit_iterator(term_iter, false, "initial-terminate");
+        }
+    }
+
+    /* Initial disk inventory */
+    refresh_and_broadcast(false);
+    syslog(LOG_INFO, "diskarbitrationd ready on %s (event-driven IOKit=%d, %ld disks)",
+           DA_SOCK_PATH, g_iokit_active ? 1 : 0,
+           (long)(g_disks ? CFDictionaryGetCount(g_disks) : 0));
+
+    /* Pure event-driven runloop — zero 500ms busy-polling */
+    while (g_running) {
+        CFRunLoopRun();
+    }
+
+    if (appear_iter != IO_OBJECT_NULL) IOObjectRelease(appear_iter);
+    if (term_iter != IO_OBJECT_NULL) IOObjectRelease(term_iter);
+    if (notify_port) IONotificationPortDestroy(notify_port);
+
+    while (g_approver_count > 0) {
+        remove_approver_at(0);
+    }
     for (size_t i = 0; i < g_sub_count; i++) {
         close(g_subs[i]);
     }
-    close(listen_fd);
+    if (listen_rls) {
+        CFRunLoopRemoveSource(g_main_rl, listen_rls, kCFRunLoopDefaultMode);
+        CFRelease(listen_rls);
+    }
+    if (listen_sock) {
+        CFSocketInvalidate(listen_sock);
+        CFRelease(listen_sock);
+    }
+    if (sig_rls) {
+        CFRunLoopRemoveSource(g_main_rl, sig_rls, kCFRunLoopDefaultMode);
+        CFRelease(sig_rls);
+    }
+    if (sig_sock) {
+        CFSocketInvalidate(sig_sock);
+        CFRelease(sig_sock);
+    }
+    if (g_sig_pipe[1] >= 0) close(g_sig_pipe[1]);
     unlink(DA_SOCK_PATH);
     if (g_disks) CFRelease(g_disks);
     return 0;

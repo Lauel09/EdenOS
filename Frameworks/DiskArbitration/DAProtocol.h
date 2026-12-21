@@ -20,6 +20,11 @@
 #define DA_PROTO_MAGIC  0x44415242u /* 'DARB' */
 #define DA_MAX_PAYLOAD  (4u * 1024u * 1024u)
 
+/* Approval callback bitmask flags */
+#define DA_APPROVAL_MOUNT   (1u << 0)
+#define DA_APPROVAL_UNMOUNT (1u << 1)
+#define DA_APPROVAL_EJECT   (1u << 2)
+
 enum {
     DA_MSG_PING              = 1,
     DA_MSG_LIST_DISKS        = 2,
@@ -32,12 +37,18 @@ enum {
     DA_MSG_UNCLAIM           = 9,
     DA_MSG_IS_CLAIMED        = 10,
     DA_MSG_RENAME            = 11,
+    DA_MSG_REGISTER_APPROVAL = 12,
 
     DA_MSG_REPLY             = 100,
 
     DA_EVT_DISK_APPEARED     = 200,
     DA_EVT_DISK_DISAPPEARED  = 201,
-    DA_EVT_DISK_DESC_CHANGED = 202
+    DA_EVT_DISK_DESC_CHANGED = 202,
+
+    DA_EVT_APPROVAL_MOUNT    = 210,
+    DA_EVT_APPROVAL_UNMOUNT  = 211,
+    DA_EVT_APPROVAL_EJECT    = 212,
+    DA_MSG_APPROVAL_REPLY    = 213
 };
 
 typedef struct __attribute__((packed)) {

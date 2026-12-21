@@ -189,6 +189,19 @@ static uint32_t read_be32(const uint8_t *p) {
            ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
 }
 
+static uint16_t read_le16(const uint8_t *p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t read_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint64_t read_le64(const uint8_t *p) {
+    return (uint64_t)read_le32(p) | ((uint64_t)read_le32(p + 4) << 32);
+}
+
 static void dict_set_int64(CFMutableDictionaryRef dict, CFStringRef key, int64_t val) {
     CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &val);
     if (num) {
@@ -214,6 +227,89 @@ static void dict_set_cstr(CFMutableDictionaryRef dict, CFStringRef key, const ch
     }
 }
 
+static void dict_set_uuid_bytes(CFMutableDictionaryRef dict, CFStringRef key, const uint8_t bytes[16]) {
+    bool all_zero = true;
+    for (int i = 0; i < 16; i++) {
+        if (bytes[i] != 0) { all_zero = false; break; }
+    }
+    if (all_zero) return;
+    CFUUIDBytes ub;
+    memcpy(&ub.byte0, bytes, 16);
+    CFUUIDRef uuid = CFUUIDCreateFromUUIDBytes(kCFAllocatorDefault, ub);
+    if (uuid) {
+        CFDictionarySetValue(dict, key, uuid);
+        CFRelease(uuid);
+    }
+}
+
+static void utf16le_to_utf8(const uint8_t *src, size_t nchars, char *dst, size_t dst_sz) {
+    size_t o = 0;
+    for (size_t i = 0; i < nchars && o + 4 < dst_sz; i++) {
+        uint16_t ch = read_le16(src + i * 2);
+        if (ch == 0) break;
+        if (ch < 0x80) {
+            dst[o++] = (char)ch;
+        } else if (ch < 0x800) {
+            dst[o++] = (char)(0xC0 | (ch >> 6));
+            dst[o++] = (char)(0x80 | (ch & 0x3F));
+        } else {
+            dst[o++] = (char)(0xE0 | (ch >> 12));
+            dst[o++] = (char)(0x80 | ((ch >> 6) & 0x3F));
+            dst[o++] = (char)(0x80 | (ch & 0x3F));
+        }
+    }
+    dst[o] = '\0';
+}
+
+/* Minimal APFS omap leaf lookup to resolve nx_fs_oid[0] -> APSB physical block */
+static uint64_t probe_apfs_omap_lookup(int fd, uint32_t blk_sz, uint64_t omap_oid, uint64_t target_oid) {
+    if (blk_sz < 4096 || blk_sz > 65536 || omap_oid == 0 || target_oid == 0) return 0;
+    uint8_t *blk = (uint8_t *)malloc(blk_sz);
+    if (!blk) return 0;
+
+    uint64_t result = 0;
+    if (pread(fd, blk, blk_sz, (off_t)(omap_oid * (uint64_t)blk_sz)) == (ssize_t)blk_sz) {
+        uint64_t tree_oid = read_le64(blk + 48);
+        if (tree_oid > 0 &&
+            pread(fd, blk, blk_sz, (off_t)(tree_oid * (uint64_t)blk_sz)) == (ssize_t)blk_sz) {
+            uint16_t flags = read_le16(blk + 32);
+            uint16_t level = read_le16(blk + 34);
+            uint32_t nkeys = read_le32(blk + 36);
+            uint16_t toc_off = read_le16(blk + 40);
+            uint16_t toc_len = read_le16(blk + 42);
+            if (level == 0 && nkeys > 0 && nkeys <= 512) {
+                bool fixed_kv = (flags & 0x0004u) != 0;
+                bool is_root  = (flags & 0x0001u) != 0;
+                uint32_t key_area = 56u + toc_off + toc_len;
+                uint32_t val_end  = blk_sz - (is_root ? 40u : 0u);
+                for (uint32_t i = 0; i < nkeys; i++) {
+                    uint32_t k_off = 0, v_off = 0;
+                    if (fixed_kv) {
+                        uint32_t e = 56u + toc_off + i * 4u;
+                        if (e + 4u > blk_sz) break;
+                        k_off = read_le16(blk + e);
+                        v_off = read_le16(blk + e + 2u);
+                    } else {
+                        uint32_t e = 56u + toc_off + i * 8u;
+                        if (e + 8u > blk_sz) break;
+                        k_off = read_le16(blk + e);
+                        v_off = read_le16(blk + e + 4u);
+                    }
+                    if (key_area + k_off + 16u <= blk_sz && v_off <= val_end && val_end - v_off + 16u <= blk_sz) {
+                        uint64_t ok_oid = read_le64(blk + key_area + k_off);
+                        if (ok_oid == target_oid) {
+                            result = read_le64(blk + (val_end - v_off) + 8u);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    free(blk);
+    return result;
+}
+
 /* Probe on-disk filesystem / partition table headers for volume kind, label, and content */
 static void probe_ondisk_headers(int fd, bool is_whole, CFMutableDictionaryRef dict) {
     uint8_t buf[4096];
@@ -229,6 +325,56 @@ static void probe_ondisk_headers(int fd, bool is_whole, CFMutableDictionaryRef d
         return;
     }
 
+    /* Check APFS Container Superblock ("NXSB" at offset 32) or Volume Superblock ("APSB" at offset 32) */
+    if (n >= 1024 && (memcmp(buf + 32, "NXSB", 4) == 0 || memcmp(buf + 32, "APSB", 4) == 0)) {
+        bool is_nxsb = (memcmp(buf + 32, "NXSB", 4) == 0);
+        dict_set_cstr(dict, kDADiskDescriptionVolumeKindKey, "apfs");
+        dict_set_cstr(dict, kDADiskDescriptionVolumeTypeKey, "APFS");
+        CFDictionarySetValue(dict, kDADiskDescriptionVolumeMountableKey, kCFBooleanTrue);
+        if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaContentKey)) {
+            dict_set_cstr(dict, kDADiskDescriptionMediaContentKey, "Apple_APFS");
+        }
+        if (is_nxsb) {
+            uint32_t blk_sz = read_le32(buf + 36);
+            if (blk_sz < 4096 || blk_sz > 65536 || (blk_sz & (blk_sz - 1)) != 0) blk_sz = 4096;
+            if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaUUIDKey)) {
+                dict_set_uuid_bytes(dict, kDADiskDescriptionMediaUUIDKey, buf + 72);
+            }
+            uint64_t omap_oid = read_le64(buf + 160);
+            uint64_t fs_oid0  = read_le64(buf + 184);
+            uint64_t apsb_blk = probe_apfs_omap_lookup(fd, blk_sz, omap_oid, fs_oid0);
+            if (apsb_blk > 0) {
+                uint8_t apsb[1024];
+                if (pread(fd, apsb, sizeof(apsb), (off_t)(apsb_blk * (uint64_t)blk_sz)) == (ssize_t)sizeof(apsb) &&
+                    memcmp(apsb + 32, "APSB", 4) == 0) {
+                    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeUUIDKey)) {
+                        dict_set_uuid_bytes(dict, kDADiskDescriptionVolumeUUIDKey, apsb + 240);
+                    }
+                    char vname[256];
+                    memcpy(vname, apsb + 704, sizeof(vname) - 1);
+                    vname[sizeof(vname) - 1] = '\0';
+                    if (vname[0] != '\0' && !CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeNameKey)) {
+                        dict_set_cstr(dict, kDADiskDescriptionVolumeNameKey, vname);
+                    }
+                }
+            }
+            if (!CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeUUIDKey)) {
+                dict_set_uuid_bytes(dict, kDADiskDescriptionVolumeUUIDKey, buf + 72);
+            }
+        } else {
+            if (!CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeUUIDKey)) {
+                dict_set_uuid_bytes(dict, kDADiskDescriptionVolumeUUIDKey, buf + 240);
+            }
+            char vname[256];
+            memcpy(vname, buf + 704, sizeof(vname) - 1);
+            vname[sizeof(vname) - 1] = '\0';
+            if (vname[0] != '\0' && !CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeNameKey)) {
+                dict_set_cstr(dict, kDADiskDescriptionVolumeNameKey, vname);
+            }
+        }
+        return;
+    }
+
     /* Check HFS+ / HFSX volume header at offset 1024 */
     if (n >= 1536) {
         uint16_t sig = read_be16(buf + 1024);
@@ -240,7 +386,6 @@ static void probe_ondisk_headers(int fd, bool is_whole, CFMutableDictionaryRef d
             if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaContentKey)) {
                 dict_set_cstr(dict, kDADiskDescriptionMediaContentKey, "Apple_HFS");
             }
-            /* Extract HFS+ volume UUID from finderInfo[6..7] (offset 1024 + 80 + 24 = 1128) */
             const uint8_t *fi_uuid = buf + 1024 + 80 + 24;
             uint32_t u0 = read_be32(fi_uuid);
             uint32_t u1 = read_be32(fi_uuid + 4);
@@ -260,8 +405,62 @@ static void probe_ondisk_headers(int fd, bool is_whole, CFMutableDictionaryRef d
         }
     }
 
-    /* Check FAT12/16/32 boot sector */
+    /* Check exFAT / FAT12/16/32 boot sector */
     if (buf[510] == 0x55 && buf[511] == 0xAA) {
+        if (memcmp(buf + 3, "EXFAT   ", 8) == 0) {
+            dict_set_cstr(dict, kDADiskDescriptionVolumeKindKey, "exfat");
+            dict_set_cstr(dict, kDADiskDescriptionVolumeTypeKey, "ExFAT");
+            CFDictionarySetValue(dict, kDADiskDescriptionVolumeMountableKey, kCFBooleanTrue);
+            if (!CFDictionaryContainsKey(dict, kDADiskDescriptionMediaContentKey)) {
+                dict_set_cstr(dict, kDADiskDescriptionMediaContentKey, "Microsoft Basic Data");
+            }
+            uint32_t serial = read_le32(buf + 100);
+            if (serial != 0 && !CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeUUIDKey)) {
+                uint8_t ub[16];
+                memset(ub, 0, sizeof(ub));
+                ub[0] = 'E'; ub[1] = 'X'; ub[2] = 'F'; ub[3] = 'T';
+                ub[6] = 0x40;
+                ub[8] = 0x80;
+                ub[12] = (uint8_t)((serial >> 24) & 0xFF);
+                ub[13] = (uint8_t)((serial >> 16) & 0xFF);
+                ub[14] = (uint8_t)((serial >> 8) & 0xFF);
+                ub[15] = (uint8_t)(serial & 0xFF);
+                dict_set_uuid_bytes(dict, kDADiskDescriptionVolumeUUIDKey, ub);
+            }
+            uint8_t bps_shift = buf[108];
+            uint8_t spc_shift = buf[109];
+            uint32_t heap_off = read_le32(buf + 88);
+            uint32_t root_clu = read_le32(buf + 96);
+            if (bps_shift >= 9 && bps_shift <= 12 && spc_shift <= 16 && root_clu >= 2) {
+                uint64_t bps = 1ULL << bps_shift;
+                uint64_t clu_sz = bps << spc_shift;
+                uint64_t root_off = ((uint64_t)heap_off + (uint64_t)(root_clu - 2) * (1ULL << spc_shift)) * bps;
+                size_t scan_sz = (clu_sz > 16384) ? 16384 : (size_t)clu_sz;
+                uint8_t *rbuf = (uint8_t *)malloc(scan_sz);
+                if (rbuf) {
+                    ssize_t rn = pread(fd, rbuf, scan_sz, (off_t)root_off);
+                    for (ssize_t off = 0; off + 32 <= rn; off += 32) {
+                        uint8_t etype = rbuf[off];
+                        if (etype == 0x00) break;
+                        if (etype == 0x83) {
+                            uint8_t clen = rbuf[off + 1];
+                            if (clen > 11) clen = 11;
+                            if (clen > 0) {
+                                char vname[64];
+                                utf16le_to_utf8(rbuf + off + 2, clen, vname, sizeof(vname));
+                                if (vname[0] != '\0' && !CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeNameKey)) {
+                                    dict_set_cstr(dict, kDADiskDescriptionVolumeNameKey, vname);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    free(rbuf);
+                }
+            }
+            return;
+        }
+
         bool is_fat32 = (memcmp(buf + 82, "FAT32", 5) == 0);
         bool is_fat16 = (memcmp(buf + 54, "FAT", 3) == 0);
         if (is_fat32 || is_fat16) {
@@ -495,8 +694,11 @@ CFDictionaryRef da_probe_disk_description(const char *bsd_name_in) {
                 if (da_resolve_mount_bsd_name(fs_list[i].f_mntfromname, fs_list[i].f_mntonname,
                                               mnt_bsd, sizeof(mnt_bsd)) &&
                     strcmp(mnt_bsd, bsd_name) == 0) {
-                    /* Found active mount! */
-                    dict_set_cstr(dict, kDADiskDescriptionVolumeKindKey, fs_list[i].f_fstypename);
+                    /* Found active mount! Preserve probed exfat/apfs kind over generic fuse fstype */
+                    if (!CFDictionaryContainsKey(dict, kDADiskDescriptionVolumeKindKey) ||
+                        strcmp(fs_list[i].f_fstypename, "fuse") != 0) {
+                        dict_set_cstr(dict, kDADiskDescriptionVolumeKindKey, fs_list[i].f_fstypename);
+                    }
                     CFDictionarySetValue(dict, kDADiskDescriptionVolumeMountableKey, kCFBooleanTrue);
                     CFDictionarySetValue(dict, kDADiskDescriptionVolumeNetworkKey,
                                          (fs_list[i].f_flags & MNT_LOCAL) ? kCFBooleanFalse : kCFBooleanTrue);

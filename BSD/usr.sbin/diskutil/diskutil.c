@@ -7,6 +7,7 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <DiskArbitration/DiskArbitration.h>
+#include <IOKit/IOKitLib.h>
 #include <dispatch/dispatch.h>
 
 #include <ctype.h>
@@ -72,6 +73,43 @@ static bool get_vol_path(CFDictionaryRef d, char *out, size_t sz) {
     return CFURLGetFileSystemRepresentation((CFURLRef)v, true, (UInt8 *)out, (CFIndex)sz);
 }
 
+static bool get_uuid_str(CFDictionaryRef d, CFStringRef key, char *out, size_t sz) {
+    if (!d || !out || sz == 0) return false;
+    out[0] = '\0';
+    CFTypeRef v = CFDictionaryGetValue(d, key);
+    if (!v) return false;
+    if (CFGetTypeID(v) == CFStringGetTypeID()) {
+        return CFStringGetCString((CFStringRef)v, out, (CFIndex)sz, kCFStringEncodingUTF8);
+    }
+    if (CFGetTypeID(v) == CFUUIDGetTypeID()) {
+        CFStringRef s = CFUUIDCreateString(kCFAllocatorDefault, (CFUUIDRef)v);
+        if (!s) return false;
+        bool ok = CFStringGetCString(s, out, (CFIndex)sz, kCFStringEncodingUTF8);
+        CFRelease(s);
+        return ok;
+    }
+    return false;
+}
+
+static const char *da_return_name(DAReturn r) {
+    switch (r) {
+        case kDAReturnSuccess:         return "Success";
+        case kDAReturnError:           return "Error";
+        case kDAReturnBusy:            return "Busy";
+        case kDAReturnBadArgument:     return "Bad Argument";
+        case kDAReturnExclusiveAccess: return "Exclusive Access";
+        case kDAReturnNoResources:     return "No Resources";
+        case kDAReturnNotFound:        return "Not Found";
+        case kDAReturnNotMounted:      return "Not Mounted";
+        case kDAReturnNotPermitted:    return "Not Permitted";
+        case kDAReturnNotPrivileged:   return "Not Privileged";
+        case kDAReturnNotReady:        return "Not Ready";
+        case kDAReturnNotWritable:     return "Not Writable";
+        case kDAReturnUnsupported:     return "Unsupported";
+        default:                       return "Dissented";
+    }
+}
+
 static void dict_set_cstr(CFMutableDictionaryRef d, CFStringRef k, const char *s) {
     if (!s) return;
     CFStringRef cs = CFStringCreateWithCString(kCFAllocatorDefault, s, kCFStringEncodingUTF8);
@@ -131,17 +169,81 @@ static int cmp_disk_names(const void *a, const void *b) {
     return strcmp(sa, sb);
 }
 
-static size_t enumerate_dev_disks(char **out, size_t max_out) {
-    DIR *d = opendir("/dev");
-    if (!d) return 0;
-    size_t n = 0;
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL && n < max_out) {
-        if (is_valid_disk_name(ent->d_name)) {
-            out[n++] = strdup(ent->d_name);
+static void add_unique_disk(char **out, size_t *n, size_t max_out, const char *name) {
+    if (!name || *n >= max_out || !is_valid_disk_name(name)) return;
+    for (size_t i = 0; i < *n; i++) {
+        if (strcmp(out[i], name) == 0) return;
+    }
+    out[(*n)++] = strdup(name);
+    /* Ensure parent whole disk is also present whenever a partition is discovered */
+    const char *s = strchr(name + 4, 's');
+    if (s && *n < max_out) {
+        size_t wlen = (size_t)(s - name);
+        if (wlen < 64) {
+            char whole[64];
+            memcpy(whole, name, wlen);
+            whole[wlen] = '\0';
+            add_unique_disk(out, n, max_out, whole);
         }
     }
-    closedir(d);
+}
+
+static size_t enumerate_dev_disks(char **out, size_t max_out) {
+    size_t n = 0;
+
+    /* 1. Primary Apple-faithful source: IOKit IOMedia registry entries */
+    io_iterator_t iter = IO_OBJECT_NULL;
+    CFMutableDictionaryRef match = IOServiceMatching("IOMedia");
+    if (match && IOServiceGetMatchingServices(kIOMasterPortDefault, match, &iter) == KERN_SUCCESS) {
+        io_service_t svc;
+        while ((svc = IOIteratorNext(iter)) != IO_OBJECT_NULL && n < max_out) {
+            CFTypeRef prop = IORegistryEntryCreateCFProperty(svc, CFSTR("BSD Name"), kCFAllocatorDefault, 0);
+            if (prop) {
+                if (CFGetTypeID(prop) == CFStringGetTypeID()) {
+                    char bsd[64];
+                    if (CFStringGetCString((CFStringRef)prop, bsd, sizeof(bsd), kCFStringEncodingUTF8)) {
+                        add_unique_disk(out, &n, max_out, bsd);
+                    }
+                }
+                CFRelease(prop);
+            }
+            IOObjectRelease(svc);
+        }
+        IOObjectRelease(iter);
+    }
+
+    /* 2. Supplement with /dev/disk* directory scan */
+    DIR *d = opendir("/dev");
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL && n < max_out) {
+            if (is_valid_disk_name(ent->d_name)) {
+                add_unique_disk(out, &n, max_out, ent->d_name);
+            }
+        }
+        closedir(d);
+    }
+
+    /* 3. Direct stat fallback if both IOKit and devfs readdir returned empty */
+    if (n == 0) {
+        for (int u = 0; u < 8 && n < max_out; u++) {
+            char dev[64], bsd[32];
+            snprintf(bsd, sizeof(bsd), "disk%d", u);
+            snprintf(dev, sizeof(dev), "/dev/%s", bsd);
+            struct stat st;
+            if (stat(dev, &st) == 0) {
+                add_unique_disk(out, &n, max_out, bsd);
+                for (int s = 1; s <= 8 && n < max_out; s++) {
+                    snprintf(bsd, sizeof(bsd), "disk%ds%d", u, s);
+                    snprintf(dev, sizeof(dev), "/dev/%s", bsd);
+                    if (stat(dev, &st) == 0) {
+                        add_unique_disk(out, &n, max_out, bsd);
+                    }
+                }
+            }
+        }
+    }
+
     qsort(out, n, sizeof(out[0]), cmp_disk_names);
     return n;
 }
@@ -309,12 +411,18 @@ static int cmd_list(DASessionRef session, int argc, char **argv) {
                 if (strncmp(pname, wname, wlen) != 0 || pname[wlen] != 's') continue;
                 DADiskRef pd = DADiskCreateFromBSDName(kCFAllocatorDefault, session, pname);
                 CFDictionaryRef pdesc = pd ? DADiskCopyDescription(pd) : NULL;
-                char pc[128] = "", vn[128] = "", psize_str[32];
+                char pc[128] = "", vn[128] = "", vk[64] = "", psize_str[32];
                 get_cstr(pdesc, kDADiskDescriptionMediaContentKey, pc, sizeof(pc));
                 get_cstr(pdesc, kDADiskDescriptionVolumeNameKey, vn, sizeof(vn));
+                get_cstr(pdesc, kDADiskDescriptionVolumeKindKey, vk, sizeof(vk));
+                if (!pc[0]) {
+                    if (strcmp(vk, "apfs") == 0) snprintf(pc, sizeof(pc), "Apple_APFS");
+                    else if (strcmp(vk, "exfat") == 0) snprintf(pc, sizeof(pc), "Microsoft Basic Data");
+                    else snprintf(pc, sizeof(pc), "Apple_HFS");
+                }
                 format_size(get_int64(pdesc, kDADiskDescriptionMediaSizeKey, 0), psize_str, sizeof(psize_str));
                 printf("  %2d: %26s %-23s %-10s %s\n",
-                       idx++, pc[0] ? pc : "Apple_HFS", vn, psize_str, pname);
+                       idx++, pc, vn, psize_str, pname);
                 if (pdesc) CFRelease(pdesc);
                 if (pd) CFRelease(pd);
             }
@@ -365,11 +473,12 @@ static int cmd_info(DASessionRef session, int argc, char **argv) {
     snprintf(dev_node, sizeof(dev_node), "/dev/%s", bsd);
 
     char vol_name[128] = "", vol_kind[64] = "", vol_type[128] = "", mp[PATH_MAX] = "";
-    char media_name[128] = "", content[128] = "", proto[64] = "";
+    char media_name[128] = "", content[128] = "", proto[64] = "", vol_uuid[64] = "";
     get_cstr(desc, kDADiskDescriptionVolumeNameKey, vol_name, sizeof(vol_name));
     get_cstr(desc, kDADiskDescriptionVolumeKindKey, vol_kind, sizeof(vol_kind));
     get_cstr(desc, kDADiskDescriptionVolumeTypeKey, vol_type, sizeof(vol_type));
     get_vol_path(desc, mp, sizeof(mp));
+    get_uuid_str(desc, kDADiskDescriptionVolumeUUIDKey, vol_uuid, sizeof(vol_uuid));
     get_cstr(desc, kDADiskDescriptionMediaNameKey, media_name, sizeof(media_name));
     get_cstr(desc, kDADiskDescriptionMediaContentKey, content, sizeof(content));
     get_cstr(desc, kDADiskDescriptionDeviceProtocolKey, proto, sizeof(proto));
@@ -399,6 +508,7 @@ static int cmd_info(DASessionRef session, int argc, char **argv) {
         dict_set_cstr(pl, CFSTR("ParentWholeDisk"), whole_bsd ? whole_bsd : bsd);
         dict_set_cstr(pl, CFSTR("VolumeName"), vol_name);
         dict_set_cstr(pl, CFSTR("MountPoint"), mp);
+        if (vol_uuid[0]) dict_set_cstr(pl, CFSTR("VolumeUUID"), vol_uuid);
         dict_set_cstr(pl, CFSTR("FilesystemType"), vol_kind);
         dict_set_cstr(pl, CFSTR("FilesystemName"), vol_type[0] ? vol_type : vol_kind);
         dict_set_cstr(pl, CFSTR("Content"), content);
@@ -427,6 +537,7 @@ static int cmd_info(DASessionRef session, int argc, char **argv) {
         if (vol_name[0]) printf("   Volume Name:               %s\n", vol_name);
         printf("   Mounted:                   %s\n", mp[0] ? "Yes" : "No");
         if (mp[0]) printf("   Mount Point:               %s\n", mp);
+        if (vol_uuid[0]) printf("   Volume UUID:               %s\n", vol_uuid);
         if (vol_type[0]) printf("   File System Personality:   %s\n", vol_type);
         if (vol_kind[0]) printf("   Type (Bundle):             %s\n", vol_kind);
         printf("\n");
@@ -519,8 +630,8 @@ static int cmd_mount(DASessionRef session, int argc, char **argv) {
         CFRelease(disk);
         return 0;
     }
-    fprintf(stderr, "Volume on %s failed to mount (status=0x%x%s%s)\n",
-            DADiskGetBSDName(disk), (unsigned)ctx.status,
+    fprintf(stderr, "Volume on %s failed to mount: dissented (%s, status=0x%x)%s%s\n",
+            DADiskGetBSDName(disk), da_return_name(ctx.status), (unsigned)ctx.status,
             ctx.msg[0] ? ": " : "", ctx.msg);
     CFRelease(disk);
     return 1;
@@ -563,8 +674,8 @@ static int cmd_unmount(DASessionRef session, bool whole_disk, int argc, char **a
         CFRelease(disk);
         return 0;
     }
-    fprintf(stderr, "Unmount of %s failed (status=0x%x%s%s)\n",
-            DADiskGetBSDName(disk), (unsigned)ctx.status,
+    fprintf(stderr, "Unmount of %s failed: dissented (%s, status=0x%x)%s%s\n",
+            DADiskGetBSDName(disk), da_return_name(ctx.status), (unsigned)ctx.status,
             ctx.msg[0] ? ": " : "", ctx.msg);
     CFRelease(disk);
     return 1;
@@ -596,8 +707,8 @@ static int cmd_eject(DASessionRef session, int argc, char **argv) {
         CFRelease(disk);
         return 0;
     }
-    fprintf(stderr, "Disk %s failed to eject (status=0x%x%s%s)\n",
-            DADiskGetBSDName(disk), (unsigned)ctx.status,
+    fprintf(stderr, "Disk %s failed to eject: dissented (%s, status=0x%x)%s%s\n",
+            DADiskGetBSDName(disk), da_return_name(ctx.status), (unsigned)ctx.status,
             ctx.msg[0] ? ": " : "", ctx.msg);
     CFRelease(disk);
     return 1;
@@ -635,6 +746,142 @@ static int cmd_verify_volume(DASessionRef session, int argc, char **argv) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
+/* =========================================================================
+ * diskutil apfs list [-plist]
+ * ========================================================================= */
+
+static int cmd_apfs(DASessionRef session, int argc, char **argv) {
+    if (argc < 1 || strcmp(argv[0], "list") != 0) {
+        fprintf(stderr, "Usage: diskutil apfs list [-plist]\n");
+        return 1;
+    }
+    bool plist_mode = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-plist") == 0) plist_mode = true;
+    }
+
+    char *names[256];
+    size_t count = enumerate_dev_disks(names, 256);
+
+    CFMutableArrayRef containers = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    int found = 0;
+
+    for (size_t i = 0; i < count; i++) {
+        const char *dname = names[i];
+        DADiskRef d = DADiskCreateFromBSDName(kCFAllocatorDefault, session, dname);
+        CFDictionaryRef desc = d ? DADiskCopyDescription(d) : NULL;
+        if (!desc) {
+            if (d) CFRelease(d);
+            continue;
+        }
+        char vk[64] = "", content[128] = "", vname[128] = "", vuuid[64] = "", mp[PATH_MAX] = "";
+        get_cstr(desc, kDADiskDescriptionVolumeKindKey, vk, sizeof(vk));
+        get_cstr(desc, kDADiskDescriptionMediaContentKey, content, sizeof(content));
+        bool is_apfs = (strcasecmp(vk, "apfs") == 0 || strstr(content, "APFS") != NULL);
+        if (is_apfs) {
+            get_cstr(desc, kDADiskDescriptionVolumeNameKey, vname, sizeof(vname));
+            get_uuid_str(desc, kDADiskDescriptionVolumeUUIDKey, vuuid, sizeof(vuuid));
+            get_vol_path(desc, mp, sizeof(mp));
+            int64_t sz = get_int64(desc, kDADiskDescriptionMediaSizeKey, 0);
+
+            if (plist_mode) {
+                CFMutableDictionaryRef cdict = CFDictionaryCreateMutable(
+                    kCFAllocatorDefault, 8, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                dict_set_cstr(cdict, CFSTR("ContainerReference"), dname);
+                dict_set_i64(cdict, CFSTR("CapacityCeiling"), sz);
+                CFMutableArrayRef vols = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+                CFMutableDictionaryRef vdict = CFDictionaryCreateMutable(
+                    kCFAllocatorDefault, 8, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                dict_set_cstr(vdict, CFSTR("DeviceIdentifier"), dname);
+                dict_set_cstr(vdict, CFSTR("Name"), vname[0] ? vname : "APFS Volume");
+                if (vuuid[0]) dict_set_cstr(vdict, CFSTR("VolumeUUID"), vuuid);
+                if (mp[0]) dict_set_cstr(vdict, CFSTR("MountPoint"), mp);
+                CFArrayAppendValue(vols, vdict);
+                CFRelease(vdict);
+                CFDictionarySetValue(cdict, CFSTR("Volumes"), vols);
+                CFRelease(vols);
+                CFArrayAppendValue(containers, cdict);
+                CFRelease(cdict);
+            } else {
+                char sz_str[32];
+                format_size(sz, sz_str, sizeof(sz_str));
+                if (found == 0) printf("APFS Containers found:\n|\n");
+                printf("+-- Container %s %s\n", dname, vuuid[0] ? vuuid : "");
+                printf("    ====================================================\n");
+                printf("    APFS Container Reference:     %s\n", dname);
+                printf("    Size (Capacity Ceiling):      %lld B (%s)\n", (long long)sz, sz_str);
+                printf("    +-> Volume %s %s\n", dname, vuuid[0] ? vuuid : "");
+                printf("        ------------------------------------------------\n");
+                printf("        APFS Volume Disk (Role):  %s (Data)\n", dname);
+                printf("        Name:                     %s\n", vname[0] ? vname : "APFS Volume");
+                printf("        Mount Point:              %s\n", mp[0] ? mp : "Not Mounted");
+                printf("\n");
+            }
+            found++;
+        }
+        CFRelease(desc);
+        CFRelease(d);
+    }
+    for (size_t i = 0; i < count; i++) free(names[i]);
+
+    /* Also check live FUSE-mounted APFS volumes (e.g. mount_apfs / DiskImageMounter) */
+    struct statfs *mnts = NULL;
+    int nmnts = getmntinfo(&mnts, MNT_NOWAIT);
+    for (int i = 0; i < nmnts; i++) {
+        if (strstr(mnts[i].f_mntfromname, "apfs") != NULL ||
+            strcmp(mnts[i].f_fstypename, "apfs") == 0) {
+            const char *mp = mnts[i].f_mntonname;
+            const char *vname = strrchr(mp, '/');
+            vname = (vname && vname[1]) ? vname + 1 : mp;
+            int64_t sz = (int64_t)mnts[i].f_blocks * (int64_t)mnts[i].f_bsize;
+            if (plist_mode) {
+                CFMutableDictionaryRef cdict = CFDictionaryCreateMutable(
+                    kCFAllocatorDefault, 8, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                dict_set_cstr(cdict, CFSTR("ContainerReference"), mnts[i].f_mntfromname);
+                dict_set_i64(cdict, CFSTR("CapacityCeiling"), sz);
+                CFMutableArrayRef vols = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+                CFMutableDictionaryRef vdict = CFDictionaryCreateMutable(
+                    kCFAllocatorDefault, 8, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                dict_set_cstr(vdict, CFSTR("DeviceIdentifier"), mnts[i].f_mntfromname);
+                dict_set_cstr(vdict, CFSTR("Name"), vname);
+                dict_set_cstr(vdict, CFSTR("MountPoint"), mp);
+                CFArrayAppendValue(vols, vdict);
+                CFRelease(vdict);
+                CFDictionarySetValue(cdict, CFSTR("Volumes"), vols);
+                CFRelease(vols);
+                CFArrayAppendValue(containers, cdict);
+                CFRelease(cdict);
+            } else {
+                char sz_str[32];
+                format_size(sz, sz_str, sizeof(sz_str));
+                if (found == 0) printf("APFS Containers found:\n|\n");
+                printf("+-- Container %s\n", mnts[i].f_mntfromname);
+                printf("    ====================================================\n");
+                printf("    APFS Container Reference:     %s\n", mnts[i].f_mntfromname);
+                printf("    Size (Capacity Ceiling):      %lld B (%s)\n", (long long)sz, sz_str);
+                printf("    +-> Volume %s\n", vname);
+                printf("        ------------------------------------------------\n");
+                printf("        Mount Point:              %s\n", mp);
+                printf("\n");
+            }
+            found++;
+        }
+    }
+
+    if (plist_mode) {
+        CFMutableDictionaryRef root = CFDictionaryCreateMutable(
+            kCFAllocatorDefault, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFDictionarySetValue(root, CFSTR("Containers"), containers);
+        print_xml_plist(root);
+        CFRelease(root);
+    } else if (found == 0) {
+        printf("No APFS Containers found\n");
+    }
+
+    CFRelease(containers);
+    return 0;
+}
+
 static void print_usage(void) {
     fprintf(stderr,
             "Usage: diskutil <verb> [options]\n"
@@ -644,6 +891,7 @@ static void print_usage(void) {
             "  unmount [force] <device|mountpoint>\n"
             "  unmountDisk [force] <device>\n"
             "  eject <device|mountpoint>\n"
+            "  apfs list [-plist]\n"
             "  verifyVolume <device|mountpoint>\n");
 }
 
@@ -680,6 +928,8 @@ int main(int argc, char **argv) {
         rc = cmd_unmount(session, true, argc - 2, argv + 2);
     } else if (strcmp(verb, "eject") == 0) {
         rc = cmd_eject(session, argc - 2, argv + 2);
+    } else if (strcmp(verb, "apfs") == 0) {
+        rc = cmd_apfs(session, argc - 2, argv + 2);
     } else if (strcmp(verb, "verifyVolume") == 0) {
         rc = cmd_verify_volume(session, argc - 2, argv + 2);
     } else {

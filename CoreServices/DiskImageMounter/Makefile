@@ -27,6 +27,9 @@ arm64:
 	clang -arch arm64 $(COMMON_CFLAGS) -c DiskImageMounter.m -o "$(OBJ_DIR)/arm64/DiskImageMounter.o"
 	clang -arch arm64 $(COMMON_CFLAGS) -std=c11 -c hfs_extract.c -o "$(OBJ_DIR)/arm64/hfs_extract.o"
 	clang -arch arm64 $(COMMON_CFLAGS) -std=c11 -c macho_arch.c -o "$(OBJ_DIR)/arm64/macho_arch.o"
+	clang -arch arm64 $(COMMON_CFLAGS) -std=c11 -Wno-sign-compare \
+		-I"$(ROOT)/Libraries/libfuse/include" -I"$(ROOT)/Libraries/zlib" -I"$(ROOT)/contrib/lzfse/src" \
+		-c dmg_fuse.c -o "$(OBJ_DIR)/arm64/dmg_fuse.o"
 	clang -arch arm64 -mmacosx-version-min=11.0 -fno-autolink \
 		-Wl,-syslibroot,"$(SYSROOT_ARM64)" \
 		-F"$(SYSROOT_ARM64)/System/Library/Frameworks" \
@@ -35,9 +38,10 @@ arm64:
 		"$(OBJ_DIR)/arm64/DiskImageMounter.o" \
 		"$(OBJ_DIR)/arm64/hfs_extract.o" \
 		"$(OBJ_DIR)/arm64/macho_arch.o" \
+		"$(OBJ_DIR)/arm64/dmg_fuse.o" \
 		-framework AppKit -framework Foundation -framework CoreFoundation \
 		-framework CoreServices -framework LaunchServices -framework DiskArbitration \
-		-lobjc -lSystem \
+		-lfuse -llzfse -lz.1 -lbz2.1.0 -lobjc -lSystem \
 		-o "$(SYSROOT_ARM64)/$(BIN_REL)"
 	chmod 0755 "$(SYSROOT_ARM64)/$(BIN_REL)"
 	cp -f Info.plist "$(SYSROOT_ARM64)/$(PLIST_REL)"
@@ -48,6 +52,9 @@ amd64:
 	clang -arch x86_64 $(COMMON_CFLAGS) -c DiskImageMounter.m -o "$(OBJ_DIR)/amd64/DiskImageMounter.o"
 	clang -arch x86_64 $(COMMON_CFLAGS) -std=c11 -c hfs_extract.c -o "$(OBJ_DIR)/amd64/hfs_extract.o"
 	clang -arch x86_64 $(COMMON_CFLAGS) -std=c11 -c macho_arch.c -o "$(OBJ_DIR)/amd64/macho_arch.o"
+	clang -arch x86_64 $(COMMON_CFLAGS) -std=c11 -Wno-sign-compare \
+		-I"$(ROOT)/Libraries/libfuse/include" -I"$(ROOT)/Libraries/zlib" -I"$(ROOT)/contrib/lzfse/src" \
+		-c dmg_fuse.c -o "$(OBJ_DIR)/amd64/dmg_fuse.o"
 	clang -arch x86_64 -mmacosx-version-min=11.0 -fno-autolink \
 		-Wl,-syslibroot,"$(SYSROOT_AMD64)" \
 		-F"$(SYSROOT_AMD64)/System/Library/Frameworks" \
@@ -56,9 +63,10 @@ amd64:
 		"$(OBJ_DIR)/amd64/DiskImageMounter.o" \
 		"$(OBJ_DIR)/amd64/hfs_extract.o" \
 		"$(OBJ_DIR)/amd64/macho_arch.o" \
+		"$(OBJ_DIR)/amd64/dmg_fuse.o" \
 		-framework AppKit -framework Foundation -framework CoreFoundation \
 		-framework CoreServices -framework LaunchServices -framework DiskArbitration \
-		-lobjc -lSystem \
+		-lfuse -llzfse -lz.1 -lbz2.1.0 -lobjc -lSystem \
 		-o "$(SYSROOT_AMD64)/$(BIN_REL)"
 	chmod 0755 "$(SYSROOT_AMD64)/$(BIN_REL)"
 	cp -f Info.plist "$(SYSROOT_AMD64)/$(PLIST_REL)"

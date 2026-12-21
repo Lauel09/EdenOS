@@ -139,6 +139,9 @@ struct __DASession {
     int evt_fd;
     pthread_t evt_thread;
     bool evt_thread_started;
+    int approval_fd;
+    pthread_t approval_thread;
+    bool approval_thread_started;
     bool invalidated;
 };
 
@@ -169,6 +172,9 @@ static pthread_once_t __da_init_once = PTHREAD_ONCE_INIT;
 static int da_connect_daemon(void) {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return -1;
+
+    int one = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
@@ -372,6 +378,10 @@ static void da_session_finalize(CFTypeRef cf) {
     s->evt_fd = -1;
     bool join_thread = s->evt_thread_started;
     s->evt_thread_started = false;
+    int afd = s->approval_fd;
+    s->approval_fd = -1;
+    bool join_approval = s->approval_thread_started;
+    s->approval_thread_started = false;
     pthread_mutex_unlock(&s->lock);
 
     if (fd >= 0) {
@@ -380,6 +390,13 @@ static void da_session_finalize(CFTypeRef cf) {
     }
     if (join_thread) {
         pthread_join(s->evt_thread, NULL);
+    }
+    if (afd >= 0) {
+        shutdown(afd, SHUT_RDWR);
+        close(afd);
+    }
+    if (join_approval) {
+        pthread_join(s->approval_thread, NULL);
     }
 
     pthread_mutex_lock(&s->lock);
@@ -737,6 +754,185 @@ static void *da_session_event_thread(void *arg) {
     return NULL;
 }
 
+static DADissenterRef da_check_local_approvals(DASessionRef session,
+                                               da_cb_kind_t kind,
+                                               DADiskRef disk);
+
+static uint32_t da_session_approval_mask_locked(DASessionRef session) {
+    uint32_t mask = 0;
+    for (da_callback_entry_t *cb = session->callbacks; cb; cb = cb->next) {
+        if (cb->kind == DA_CB_MOUNT_APPROVAL) mask |= DA_APPROVAL_MOUNT;
+        else if (cb->kind == DA_CB_UNMOUNT_APPROVAL) mask |= DA_APPROVAL_UNMOUNT;
+        else if (cb->kind == DA_CB_EJECT_APPROVAL) mask |= DA_APPROVAL_EJECT;
+    }
+    return mask;
+}
+
+static void *da_session_approval_thread(void *arg) {
+    DASessionRef session = (DASessionRef)arg;
+    for (;;) {
+        pthread_mutex_lock(&session->lock);
+        bool stop = session->invalidated;
+        int fd = session->approval_fd;
+        pthread_mutex_unlock(&session->lock);
+        if (stop || fd < 0) break;
+
+        da_msg_hdr_t hdr;
+        if (da_read_full(fd, &hdr, sizeof(hdr)) != 0 ||
+            hdr.magic != DA_PROTO_MAGIC ||
+            hdr.payload_len > DA_MAX_PAYLOAD) {
+            break;
+        }
+        CFDictionaryRef evt = NULL;
+        if (hdr.payload_len > 0) {
+            void *buf = malloc(hdr.payload_len);
+            if (!buf) break;
+            if (da_read_full(fd, buf, hdr.payload_len) != 0) {
+                free(buf);
+                break;
+            }
+            CFPropertyListRef pl = da_deserialize_plist(buf, hdr.payload_len);
+            free(buf);
+            if (pl && CFGetTypeID(pl) == CFDictionaryGetTypeID()) {
+                evt = (CFDictionaryRef)pl;
+            } else if (pl) {
+                CFRelease(pl);
+            }
+        }
+
+        da_cb_kind_t kind = (da_cb_kind_t)0;
+        if (hdr.type == DA_EVT_APPROVAL_MOUNT) kind = DA_CB_MOUNT_APPROVAL;
+        else if (hdr.type == DA_EVT_APPROVAL_UNMOUNT) kind = DA_CB_UNMOUNT_APPROVAL;
+        else if (hdr.type == DA_EVT_APPROVAL_EJECT) kind = DA_CB_EJECT_APPROVAL;
+
+        int32_t status = kDAReturnSuccess;
+        CFStringRef msg = NULL;
+        if (kind != 0 && evt) {
+            CFStringRef bsd_s = (CFStringRef)CFDictionaryGetValue(evt, CFSTR("bsd"));
+            CFDictionaryRef wire = (CFDictionaryRef)CFDictionaryGetValue(evt, CFSTR("desc"));
+            if (bsd_s && CFGetTypeID(bsd_s) == CFStringGetTypeID()) {
+                char bsd[64];
+                if (CFStringGetCString(bsd_s, bsd, sizeof(bsd), kCFStringEncodingUTF8)) {
+                    CFDictionaryRef live = (wire && CFGetTypeID(wire) == CFDictionaryGetTypeID())
+                        ? da_desc_from_wire(wire) : NULL;
+                    CFDictionaryRef empty_desc = NULL;
+                    if (!live) {
+                        empty_desc = CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0,
+                            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                    }
+                    DADiskRef disk = da_disk_create_internal(kCFAllocatorDefault, session, bsd,
+                                                             live ? live : empty_desc);
+                    if (live) CFRelease(live);
+                    if (empty_desc) CFRelease(empty_desc);
+                    if (disk) {
+                        DADissenterRef ds = da_check_local_approvals(session, kind, disk);
+                        if (ds) {
+                            status = (int32_t)DADissenterGetStatus(ds);
+                            if (status == kDAReturnSuccess) status = kDAReturnBusy;
+                            CFStringRef dmsg = DADissenterGetStatusString(ds);
+                            if (dmsg) msg = (CFStringRef)CFRetain(dmsg);
+                            CFRelease(ds);
+                        }
+                        CFRelease(disk);
+                    }
+                }
+            }
+        }
+        if (evt) CFRelease(evt);
+
+        CFMutableDictionaryRef rep = CFDictionaryCreateMutable(
+            kCFAllocatorDefault, 2,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFNumberRef stn = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &status);
+        CFDictionarySetValue(rep, CFSTR("status"), stn);
+        CFRelease(stn);
+        if (msg) {
+            CFDictionarySetValue(rep, CFSTR("message"), msg);
+            CFRelease(msg);
+        }
+        CFDataRef pdata = da_serialize_plist(rep);
+        CFRelease(rep);
+        if (pdata) {
+            (void)da_send_frame(fd, DA_MSG_APPROVAL_REPLY, hdr.req_id,
+                                CFDataGetBytePtr(pdata), (uint32_t)CFDataGetLength(pdata));
+            CFRelease(pdata);
+        }
+    }
+    return NULL;
+}
+
+static void da_session_sync_approvals(DASessionRef session) {
+    if (!session) return;
+    pthread_mutex_lock(&session->lock);
+    if (session->invalidated) {
+        pthread_mutex_unlock(&session->lock);
+        return;
+    }
+    uint32_t mask = da_session_approval_mask_locked(session);
+    if (mask == 0 && !session->approval_thread_started) {
+        pthread_mutex_unlock(&session->lock);
+        return;
+    }
+
+    int32_t m32 = (int32_t)mask;
+    CFMutableDictionaryRef req = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 1,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFNumberRef mn = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &m32);
+    CFDictionarySetValue(req, CFSTR("mask"), mn);
+    CFRelease(mn);
+    CFDataRef pdata = da_serialize_plist(req);
+    CFRelease(req);
+    if (!pdata) {
+        pthread_mutex_unlock(&session->lock);
+        return;
+    }
+
+    if (!session->approval_thread_started) {
+        int fd = da_connect_daemon();
+        if (fd >= 0) {
+            if (da_send_frame(fd, DA_MSG_REGISTER_APPROVAL, 1,
+                              CFDataGetBytePtr(pdata), (uint32_t)CFDataGetLength(pdata)) == 0) {
+                /* Wait for synchronous registration ack before spawning approval thread */
+                da_msg_hdr_t ahdr;
+                bool ack_ok = false;
+                if (da_read_full(fd, &ahdr, sizeof(ahdr)) == 0 &&
+                    ahdr.magic == DA_PROTO_MAGIC &&
+                    ahdr.payload_len <= DA_MAX_PAYLOAD) {
+                    if (ahdr.payload_len > 0) {
+                        void *abuf = malloc(ahdr.payload_len);
+                        if (abuf) {
+                            ack_ok = (da_read_full(fd, abuf, ahdr.payload_len) == 0);
+                            free(abuf);
+                        }
+                    } else {
+                        ack_ok = true;
+                    }
+                }
+                if (ack_ok) {
+                    session->approval_fd = fd;
+                    if (pthread_create(&session->approval_thread, NULL,
+                                       da_session_approval_thread, session) == 0) {
+                        session->approval_thread_started = true;
+                    } else {
+                        close(fd);
+                        session->approval_fd = -1;
+                    }
+                } else {
+                    close(fd);
+                }
+            } else {
+                close(fd);
+            }
+        }
+    } else if (session->approval_fd >= 0) {
+        (void)da_send_frame(session->approval_fd, DA_MSG_REGISTER_APPROVAL, 0,
+                            CFDataGetBytePtr(pdata), (uint32_t)CFDataGetLength(pdata));
+    }
+    CFRelease(pdata);
+    pthread_mutex_unlock(&session->lock);
+}
+
 static void da_session_ensure_subscribed(DASessionRef session) {
     pthread_mutex_lock(&session->lock);
     if (session->invalidated || session->evt_thread_started) {
@@ -864,6 +1060,7 @@ DASessionRef DASessionCreate(CFAllocatorRef allocator) {
     memset((uint8_t *)s + sizeof(CFRuntimeBase), 0, (size_t)extra);
     pthread_mutex_init(&s->lock, NULL);
     s->evt_fd = -1;
+    s->approval_fd = -1;
     return s;
 }
 
@@ -1116,6 +1313,10 @@ static void da_register_cb_internal(DASessionRef session,
 
     if (kind == DA_CB_APPEARED) {
         da_session_flush_initial_appeared(session);
+    } else if (kind == DA_CB_MOUNT_APPROVAL ||
+               kind == DA_CB_UNMOUNT_APPROVAL ||
+               kind == DA_CB_EJECT_APPROVAL) {
+        da_session_sync_approvals(session);
     }
 }
 
@@ -1272,12 +1473,18 @@ void DARegisterIdleCallbackWithBlock(DASessionRef session, void (^block)(void)) 
 
 void DAUnregisterCallback(DASessionRef session, void *callback, void *context) {
     if (!session || !callback) return;
+    bool was_approval = false;
     pthread_mutex_lock(&session->lock);
     da_callback_entry_t **pp = &session->callbacks;
     while (*pp) {
         da_callback_entry_t *cur = *pp;
         if ((cur->fn == callback && cur->context == context) ||
             (cur->block == callback)) {
+            if (cur->kind == DA_CB_MOUNT_APPROVAL ||
+                cur->kind == DA_CB_UNMOUNT_APPROVAL ||
+                cur->kind == DA_CB_EJECT_APPROVAL) {
+                was_approval = true;
+            }
             *pp = cur->next;
             if (cur->match) CFRelease(cur->match);
             if (cur->watch) CFRelease(cur->watch);
@@ -1288,6 +1495,9 @@ void DAUnregisterCallback(DASessionRef session, void *callback, void *context) {
         pp = &cur->next;
     }
     pthread_mutex_unlock(&session->lock);
+    if (was_approval) {
+        da_session_sync_approvals(session);
+    }
 }
 
 void DAUnregisterApprovalCallback(DASessionRef session, void *callback, void *context) {
@@ -1302,13 +1512,22 @@ static DADissenterRef da_check_local_approvals(DASessionRef session,
                                                da_cb_kind_t kind,
                                                DADiskRef disk) {
     if (!session || !disk) return NULL;
-    CFDictionaryRef desc = DADiskCopyDescription(disk);
+    CFDictionaryRef desc = NULL;
+    bool desc_loaded = false;
     DADissenterRef dissenter = NULL;
 
     pthread_mutex_lock(&session->lock);
     for (da_callback_entry_t *cb = session->callbacks; cb; cb = cb->next) {
         if (cb->kind != kind) continue;
-        if (!da_desc_matches(desc, cb->match)) continue;
+        if (cb->match && CFDictionaryGetCount(cb->match) > 0) {
+            if (!desc_loaded) {
+                pthread_mutex_unlock(&session->lock);
+                desc = DADiskCopyDescription(disk);
+                desc_loaded = true;
+                pthread_mutex_lock(&session->lock);
+            }
+            if (!da_desc_matches(desc, cb->match)) continue;
+        }
         void *fn = cb->fn;
         void *ctx = cb->context;
         void *blk = cb->block ? Block_copy(cb->block) : NULL;
@@ -1383,35 +1602,36 @@ void DADiskMountWithArguments(DADiskRef disk,
     if (session) CFRetain(session);
 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        DADissenterRef dissenter = da_check_local_approvals(session, DA_CB_MOUNT_APPROVAL, disk);
-        if (!dissenter) {
-            CFMutableDictionaryRef req = CFDictionaryCreateMutable(
-                kCFAllocatorDefault, 4,
-                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-            CFStringRef bsd_s = CFStringCreateWithCString(kCFAllocatorDefault, disk->bsd_name, kCFStringEncodingUTF8);
-            int32_t opt32 = (int32_t)options;
-            CFNumberRef opt_n = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &opt32);
-            CFDictionarySetValue(req, CFSTR("bsd"), bsd_s);
-            CFDictionarySetValue(req, CFSTR("options"), opt_n);
-            if (mnt_path && mnt_path[0]) {
-                CFStringRef mp = CFStringCreateWithCString(kCFAllocatorDefault, mnt_path, kCFStringEncodingUTF8);
-                CFDictionarySetValue(req, CFSTR("path"), mp);
-                CFRelease(mp);
-            }
-            if (arg_arr && CFArrayGetCount(arg_arr) > 0) {
-                CFDictionarySetValue(req, CFSTR("arguments"), arg_arr);
-            }
-            CFRelease(bsd_s);
-            CFRelease(opt_n);
+        DADissenterRef dissenter = NULL;
+        CFMutableDictionaryRef req = CFDictionaryCreateMutable(
+            kCFAllocatorDefault, 4,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFStringRef bsd_s = CFStringCreateWithCString(kCFAllocatorDefault, disk->bsd_name, kCFStringEncodingUTF8);
+        int32_t opt32 = (int32_t)options;
+        CFNumberRef opt_n = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &opt32);
+        CFDictionarySetValue(req, CFSTR("bsd"), bsd_s);
+        CFDictionarySetValue(req, CFSTR("options"), opt_n);
+        if (mnt_path && mnt_path[0]) {
+            CFStringRef mp = CFStringCreateWithCString(kCFAllocatorDefault, mnt_path, kCFStringEncodingUTF8);
+            CFDictionarySetValue(req, CFSTR("path"), mp);
+            CFRelease(mp);
+        }
+        if (arg_arr && CFArrayGetCount(arg_arr) > 0) {
+            CFDictionarySetValue(req, CFSTR("arguments"), arg_arr);
+        }
+        CFRelease(bsd_s);
+        CFRelease(opt_n);
 
-            CFDictionaryRef reply = da_rpc_call(DA_MSG_MOUNT, req);
-            CFRelease(req);
+        CFDictionaryRef reply = da_rpc_call(DA_MSG_MOUNT, req);
+        CFRelease(req);
 
-            if (reply) {
-                dissenter = da_dissenter_from_reply(reply, kDAReturnError, NULL);
-                CFRelease(reply);
-            } else {
-                /* Direct fallback when daemon is not reachable */
+        if (reply) {
+            dissenter = da_dissenter_from_reply(reply, kDAReturnError, NULL);
+            CFRelease(reply);
+        } else {
+            /* Direct fallback when daemon is not reachable */
+            dissenter = da_check_local_approvals(session, DA_CB_MOUNT_APPROVAL, disk);
+            if (!dissenter) {
                 char msg[256] = "";
                 CFIndex nargs = arg_arr ? CFArrayGetCount(arg_arr) : 0;
                 const char *cargs[32];
@@ -1516,26 +1736,29 @@ void DADiskUnmount(DADiskRef disk,
     if (session) CFRetain(session);
 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        DADissenterRef dissenter = da_check_local_approvals(session, DA_CB_UNMOUNT_APPROVAL, disk);
-        if (!dissenter) {
-            CFMutableDictionaryRef req = CFDictionaryCreateMutable(
-                kCFAllocatorDefault, 2,
-                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-            CFStringRef bsd_s = CFStringCreateWithCString(kCFAllocatorDefault, disk->bsd_name, kCFStringEncodingUTF8);
-            int32_t opt32 = (int32_t)options;
-            CFNumberRef opt_n = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &opt32);
-            CFDictionarySetValue(req, CFSTR("bsd"), bsd_s);
-            CFDictionarySetValue(req, CFSTR("options"), opt_n);
-            CFRelease(bsd_s);
-            CFRelease(opt_n);
+        DADissenterRef dissenter = NULL;
+        CFMutableDictionaryRef req = CFDictionaryCreateMutable(
+            kCFAllocatorDefault, 2,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFStringRef bsd_s = CFStringCreateWithCString(kCFAllocatorDefault, disk->bsd_name, kCFStringEncodingUTF8);
+        int32_t opt32 = (int32_t)options;
+        CFNumberRef opt_n = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &opt32);
+        CFDictionarySetValue(req, CFSTR("bsd"), bsd_s);
+        CFDictionarySetValue(req, CFSTR("options"), opt_n);
+        CFRelease(bsd_s);
+        CFRelease(opt_n);
 
-            CFDictionaryRef reply = da_rpc_call(DA_MSG_UNMOUNT, req);
-            CFRelease(req);
+        CFDictionaryRef reply = da_rpc_call(DA_MSG_UNMOUNT, req);
+        CFRelease(req);
 
-            if (reply) {
-                dissenter = da_dissenter_from_reply(reply, kDAReturnError, NULL);
-                CFRelease(reply);
-            } else {
+        if (reply) {
+            dissenter = da_dissenter_from_reply(reply, kDAReturnError, NULL);
+            CFRelease(reply);
+        } else {
+            if ((options & kDADiskUnmountOptionForce) == 0) {
+                dissenter = da_check_local_approvals(session, DA_CB_UNMOUNT_APPROVAL, disk);
+            }
+            if (!dissenter) {
                 char msg[256] = "";
                 int32_t rc = da_perform_unmount(disk->bsd_name, options, msg, sizeof(msg));
                 dissenter = da_dissenter_from_reply(NULL, (DAReturn)rc, msg);
@@ -1589,26 +1812,27 @@ void DADiskEject(DADiskRef disk,
     if (session) CFRetain(session);
 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        DADissenterRef dissenter = da_check_local_approvals(session, DA_CB_EJECT_APPROVAL, disk);
-        if (!dissenter) {
-            CFMutableDictionaryRef req = CFDictionaryCreateMutable(
-                kCFAllocatorDefault, 2,
-                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-            CFStringRef bsd_s = CFStringCreateWithCString(kCFAllocatorDefault, disk->bsd_name, kCFStringEncodingUTF8);
-            int32_t opt32 = (int32_t)options;
-            CFNumberRef opt_n = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &opt32);
-            CFDictionarySetValue(req, CFSTR("bsd"), bsd_s);
-            CFDictionarySetValue(req, CFSTR("options"), opt_n);
-            CFRelease(bsd_s);
-            CFRelease(opt_n);
+        DADissenterRef dissenter = NULL;
+        CFMutableDictionaryRef req = CFDictionaryCreateMutable(
+            kCFAllocatorDefault, 2,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFStringRef bsd_s = CFStringCreateWithCString(kCFAllocatorDefault, disk->bsd_name, kCFStringEncodingUTF8);
+        int32_t opt32 = (int32_t)options;
+        CFNumberRef opt_n = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &opt32);
+        CFDictionarySetValue(req, CFSTR("bsd"), bsd_s);
+        CFDictionarySetValue(req, CFSTR("options"), opt_n);
+        CFRelease(bsd_s);
+        CFRelease(opt_n);
 
-            CFDictionaryRef reply = da_rpc_call(DA_MSG_EJECT, req);
-            CFRelease(req);
+        CFDictionaryRef reply = da_rpc_call(DA_MSG_EJECT, req);
+        CFRelease(req);
 
-            if (reply) {
-                dissenter = da_dissenter_from_reply(reply, kDAReturnError, NULL);
-                CFRelease(reply);
-            } else {
+        if (reply) {
+            dissenter = da_dissenter_from_reply(reply, kDAReturnError, NULL);
+            CFRelease(reply);
+        } else {
+            dissenter = da_check_local_approvals(session, DA_CB_EJECT_APPROVAL, disk);
+            if (!dissenter) {
                 char msg[256] = "";
                 int32_t rc = da_perform_eject(disk->bsd_name, options, msg, sizeof(msg));
                 dissenter = da_dissenter_from_reply(NULL, (DAReturn)rc, msg);

@@ -18,18 +18,21 @@
 #import <CoreServices/CoreServices.h>
 #import <DiskArbitration/DiskArbitration.h>
 
+#include "dmg_fuse.h"
 #include "hfs_extract.h"
 #include "macho_arch.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach-o/dyld.h>
 #include <spawn.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -423,7 +426,9 @@ static int da_unmount_bsd_device(const char *bsd_path) {
     NSString *_mountPoint;
     NSString *_tempHFSPath;
     NSString *_bsdDevice;
+    NSString *_fsType;
     BOOL _isDABacked;
+    BOOL _isFUSEBacked;
     BOOL _isMounted;
     NSString *_appBundlePath;
     NSString *_appName;
@@ -455,6 +460,7 @@ static int da_unmount_bsd_device(const char *bsd_path) {
     [_mountPoint release];
     [_tempHFSPath release];
     [_bsdDevice release];
+    [_fsType release];
     [_appBundlePath release];
     [_appName release];
     [_appVersion release];
@@ -490,12 +496,88 @@ static int da_unmount_bsd_device(const char *bsd_path) {
         return YES;
     }
 
-    /* Case 2: .dmg / raw HFS+ image file */
+    /* Case 2: .dmg / raw HFS+ / APFS image file */
     if (access(src, R_OK) != 0) {
         if (outError) *outError = [NSString stringWithFormat:@"Cannot read disk image: %@", _sourcePath];
         return NO;
     }
 
+    /* Prefer live read-only FUSE mount via EdenFUSE without extracting to /tmp */
+    const char *force_extract = getenv("DMG_MOUNTER_FORCE_EXTRACT");
+    bool use_fuse = (!force_extract || strcmp(force_extract, "1") != 0) && (access("/dev/fuse", R_OK | W_OK) == 0);
+    if (use_fuse) {
+        dmg_probe_info_t pinfo;
+        if (dmg_probe_image(src, &pinfo) == 0) {
+            char raw_vname[256] = {0};
+            if (pinfo.volume_name[0]) {
+                snprintf(raw_vname, sizeof(raw_vname), "%s", pinfo.volume_name);
+            } else {
+                NSString *stem = [[_sourcePath lastPathComponent] stringByDeletingPathExtension];
+                snprintf(raw_vname, sizeof(raw_vname), "%s", [stem UTF8String] ?: "DiskImage");
+            }
+            char clean_vname[256] = {0};
+            sanitize_volume_name(raw_vname, clean_vname, sizeof(clean_vname));
+
+            mkdir("/Volumes", 0755);
+            char mnt_path[4096];
+            snprintf(mnt_path, sizeof(mnt_path), "/Volumes/%s", clean_vname);
+            for (int suffix = 1; access(mnt_path, F_OK) == 0 && suffix < 100; suffix++) {
+                snprintf(mnt_path, sizeof(mnt_path), "/Volumes/%s %d", clean_vname, suffix);
+            }
+            if (mkdir(mnt_path, 0755) == 0 || errno == EEXIST) {
+                char self_path[4096] = {0};
+                uint32_t self_sz = (uint32_t)sizeof(self_path);
+                if (_NSGetExecutablePath(self_path, &self_sz) != 0 || access(self_path, X_OK) != 0) {
+                    snprintf(self_path, sizeof(self_path),
+                             "/System/Library/CoreServices/DiskImageMounter.app/Contents/MacOS/DiskImageMounter");
+                }
+                char *fargv[] = { self_path, (char *)"--fuse-serve", (char *)src, mnt_path, NULL };
+                posix_spawn_file_actions_t fa;
+                posix_spawn_file_actions_init(&fa);
+                posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+                posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+                pid_t fpid = 0;
+                int spawn_rc = posix_spawn(&fpid, self_path, &fa, NULL, fargv, environ);
+                posix_spawn_file_actions_destroy(&fa);
+                if (spawn_rc == 0) {
+                    bool live = false;
+                    for (int i = 0; i < 120; i++) {
+                        struct statfs st;
+                        if (statfs(mnt_path, &st) == 0 &&
+                            (strcmp(st.f_fstypename, "fuse") == 0 || strcmp(st.f_mntonname, mnt_path) == 0)) {
+                            live = true;
+                            break;
+                        }
+                        int wstatus = 0;
+                        pid_t wp = waitpid(fpid, &wstatus, WNOHANG);
+                        if (wp == fpid) {
+                            if (statfs(mnt_path, &st) == 0 &&
+                                (strcmp(st.f_fstypename, "fuse") == 0 || strcmp(st.f_mntonname, mnt_path) == 0)) {
+                                live = true;
+                            }
+                            if (!WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0) {
+                                break;
+                            }
+                        }
+                        usleep(25000);
+                    }
+                    if (live) {
+                        _volumeName = [[NSString stringWithUTF8String:clean_vname] copy];
+                        _mountPoint = [[NSString stringWithUTF8String:mnt_path] copy];
+                        _fsType = [[NSString stringWithUTF8String:(pinfo.fs_type == DMG_FS_APFS ? "apfs" : "hfs")] copy];
+                        _isDABacked = NO;
+                        _isFUSEBacked = YES;
+                        _isMounted = YES;
+                        [self inspectVolume];
+                        return YES;
+                    }
+                }
+                rmdir(mnt_path);
+            }
+        }
+    }
+
+    /* Explicit or non-FUSE fallback: extract HFS+ volume */
     char tmp_hfs[4096];
     snprintf(tmp_hfs, sizeof(tmp_hfs), "/tmp/DiskImageMounter.%d.hfs", (int)getpid());
     unlink(tmp_hfs);
@@ -617,12 +699,22 @@ static int da_unmount_bsd_device(const char *bsd_path) {
             if (outError) *outError = @"DiskArbitration unmount failed";
         }
     } else if (_mountPoint) {
-        /* Only remove staging directories strictly inside /Volumes/ */
+        /* Only unmount/remove paths strictly inside /Volumes/ */
         const char *mp = [_mountPoint UTF8String];
         if (mp && strncmp(mp, "/Volumes/", 9) == 0 && mp[9] != '\0') {
-            if (remove_tree(mp) != 0) {
-                ok = NO;
-                if (outError) *outError = [NSString stringWithFormat:@"Failed to remove %@", _mountPoint];
+            struct statfs st;
+            if (_isFUSEBacked || (statfs(mp, &st) == 0 && strcmp(st.f_mntonname, mp) == 0)) {
+                if (unmount(mp, 0) != 0 && unmount(mp, MNT_FORCE) != 0) {
+                    ok = NO;
+                    if (outError) *outError = [NSString stringWithFormat:@"Failed to unmount %@", _mountPoint];
+                } else {
+                    rmdir(mp);
+                }
+            } else {
+                if (remove_tree(mp) != 0) {
+                    ok = NO;
+                    if (outError) *outError = [NSString stringWithFormat:@"Failed to remove %@", _mountPoint];
+                }
             }
         }
     }
@@ -1703,7 +1795,15 @@ static int run_headless_eject(const char *target) {
         return rc == 0 ? 0 : 1;
     }
     if (strncmp(target, "/Volumes/", 9) == 0 && target[9] != '\0') {
-        int rc = remove_tree(target);
+        struct statfs st;
+        int rc = 0;
+        if (statfs(target, &st) == 0 && strcmp(st.f_mntonname, target) == 0) {
+            rc = unmount(target, 0);
+            if (rc != 0) rc = unmount(target, MNT_FORCE);
+            if (rc == 0) rmdir(target);
+        } else {
+            rc = remove_tree(target);
+        }
         printf("DMG_EJECT target=%s rc=%d\n", target, rc);
         return rc == 0 ? 0 : 1;
     }
@@ -1724,8 +1824,10 @@ static int run_headless_mode(const char *dmg_path,
         return 1;
     }
 
-    printf("DMG_MOUNTED volume=%s mount_point=%s\n",
-           [sess->_volumeName UTF8String], [sess->_mountPoint UTF8String]);
+    printf("DMG_MOUNTED volume=%s mount_point=%s fuse=%d fs=%s\n",
+           [sess->_volumeName UTF8String], [sess->_mountPoint UTF8String],
+           sess->_isFUSEBacked ? 1 : 0,
+           sess->_fsType ? [sess->_fsType UTF8String] : "hfs");
 
     if (sess->_appBundlePath) {
         printf("DMG_APP_FOUND name=%s path=%s version=%s bytes=%llu\n",
@@ -1817,6 +1919,12 @@ static void print_usage(void) {
 
 int main(int argc, const char *argv[]) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+
+    if (argc == 4 && strcmp(argv[1], "--fuse-serve") == 0) {
+        int frc = dmg_fuse_serve(argv[2], argv[3], false);
+        [pool release];
+        return frc;
+    }
 
     bool opt_install = false;
     bool opt_mount_only = false;
