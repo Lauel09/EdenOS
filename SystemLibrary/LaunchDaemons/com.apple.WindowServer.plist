@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.apple.WindowServer</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/SkyLightServer</string>
+		<string>-daemon</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.windowserver</key>
+		<true/>
+		<key>com.apple.windowserver.active</key>
+		<true/>
+		<key>com.apple.windowserver.watchdog</key>
+		<true/>
+		<key>com.apple.CARenderServer</key>
+		<true/>
+		<key>com.apple.CoreDisplay.master</key>
+		<true/>
+		<key>com.apple.CoreDisplay.Notification</key>
+		<true/>
+		<key>com.apple.backboard.hid-services.xpc</key>
+		<true/>
+		<key>com.apple.SpatialConnect.host</key>
+		<true/>
+		<key>com.apple.VirtualDisplay</key>
+		<true/>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>POSIXSpawnType</key>
+	<string>Interactive</string>
+	<key>JetsamProperties</key>
+	<dict>
+		<key>JetsamPriority</key>
+		<integer>19</integer>
+		<key>JetsamMemoryLimit</key>
+		<integer>256</integer>
+		<key>ActiveHardMemoryLimit</key>
+		<integer>256</integer>
+		<key>InactiveHardMemoryLimit</key>
+		<integer>192</integer>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>

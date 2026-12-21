@@ -321,7 +321,8 @@ main(int argc, char *const *argv)
 	monitor_networking_state();
 	jobmgr_init(sflag);
 	launchd_runtime_init2();
-	sleep(1);
+	/* P8-PERF-1: Removed unconditional sleep(1) boot stall; jobmgr_init() and
+	 * launchd_runtime_init2() complete synchronously before entering kqueue loop. */
 	launchd_runtime();
 }
 

@@ -230,10 +230,21 @@ IOVirtIOTransport::attach(IOPCIDevice *pci)
     }
 
     // VIRTIO 1.1 sec 3.1.1 & 4.1.4.3.2: reset and wait for status to read 0.
+    // P8-PERF-1: Bounded exponential backoff (1..64 us) with scheduler yield
+    // instead of fixed IODelay(100) busy-spin during early device init.
     w8(fCommonCfg + kCommonDeviceStatus, 0);
     OSSynchronizeIO();
-    for (unsigned i = 0; i < 1000 && r8(fCommonCfg + kCommonDeviceStatus) != 0; i++)
-        IODelay(100);
+    if (r8(fCommonCfg + kCommonDeviceStatus) != 0) {
+        unsigned backoffUs = 1;
+        unsigned totalUs = 0;
+        while (r8(fCommonCfg + kCommonDeviceStatus) != 0 && totalUs < 256) {
+            IODelay(backoffUs);
+            totalUs += backoffUs;
+            if (backoffUs < 64) backoffUs <<= 1;
+        }
+        for (unsigned ms = 0; ms < 100 && r8(fCommonCfg + kCommonDeviceStatus) != 0; ms++)
+            IOSleep(1);
+    }
 
     w8(fCommonCfg + kCommonDeviceStatus, VIRTIO_STATUS_ACKNOWLEDGE);
     OSSynchronizeIO();
@@ -248,8 +259,17 @@ IOVirtIOTransport::detach()
     if (fCommonCfg) {
         w8(fCommonCfg + kCommonDeviceStatus, 0); // reset the device
         OSSynchronizeIO();
-        for (unsigned i = 0; i < 100 && r8(fCommonCfg + kCommonDeviceStatus) != 0; i++)
-            IODelay(100);
+        if (r8(fCommonCfg + kCommonDeviceStatus) != 0) {
+            unsigned backoffUs = 1;
+            unsigned totalUs = 0;
+            while (r8(fCommonCfg + kCommonDeviceStatus) != 0 && totalUs < 128) {
+                IODelay(backoffUs);
+                totalUs += backoffUs;
+                if (backoffUs < 32) backoffUs <<= 1;
+            }
+            for (unsigned ms = 0; ms < 10 && r8(fCommonCfg + kCommonDeviceStatus) != 0; ms++)
+                IOSleep(1);
+        }
     }
 
     if (fCommonCfgMap) { fCommonCfgMap->release(); fCommonCfgMap = 0; }
@@ -528,7 +548,7 @@ IOVirtIOTransport::setInterruptsEnabled(VirtQueue *vq, bool enabled)
     __sync_synchronize();
 }
 
-static const unsigned kSpinPollUsecs = 1000;
+static const unsigned kMaxBackoffUsecs = 64;
 
 bool
 IOVirtIOTransport::pollForCompletion(VirtQueue *vq, unsigned timeoutMs, uint32_t *outLen, uint16_t *outId)
@@ -539,25 +559,27 @@ IOVirtIOTransport::pollForCompletion(VirtQueue *vq, unsigned timeoutMs, uint32_t
         if (timeoutMs == 0)
             return false; // non-blocking: nothing ready yet
 
-        // Sleeping a whole millisecond per poll capped every caller at about
-        // 1000 requests/sec no matter how fast the device was. Spin briefly
-        // first so cache-hot completions are picked up in microseconds, and
-        // only then fall back to sleeping.
-        unsigned spun = 0;
-        while (uh->idx == vq->lastUsedIdx && spun < kSpinPollUsecs) {
-            IODelay(1);
-            spun++;
+        // P8-PERF-1: Short bounded exponential backoff (1..32 us, <= 64 us total)
+        // for cache-hot completions, then yield via IOSleep(1) against a monotonic
+        // uptime deadline so we never busy-spin during boot or under emulation.
+        unsigned backoffUs = 1;
+        unsigned spunUs = 0;
+        while (uh->idx == vq->lastUsedIdx && spunUs < kMaxBackoffUsecs) {
+            IODelay(backoffUs);
+            spunUs += backoffUs;
+            if (backoffUs < 32) backoffUs <<= 1;
         }
 
-        // IOSleep(1) really waits for the next scheduler tick, which under emulation is several
-        // milliseconds per request. Sleep in 100 us slices on the precise timer instead
-        uint64_t waitedUs = 0;
-        while (uh->idx == vq->lastUsedIdx) {
-            IOSleep(1);
-            waitedUs += 1000;
-            if (waitedUs >= (uint64_t)timeoutMs * 1000) {
-                vq->stalled = true; // resynced by the next addDescChain
-                return false;
+        if (uh->idx == vq->lastUsedIdx) {
+            uint64_t deadline, now;
+            clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
+            while (uh->idx == vq->lastUsedIdx) {
+                IOSleep(1);
+                clock_get_uptime(&now);
+                if (now >= deadline) {
+                    vq->stalled = true; // resynced by the next addDescChain
+                    return false;
+                }
             }
         }
     }

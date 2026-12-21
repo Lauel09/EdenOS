@@ -16,16 +16,31 @@
 		<key>com.apple.cfprefsd.agent</key>
 		<true/>
 	</dict>
-	<key>EnablePressuredExit</key>
+	<key>RunAtLoad</key>
 	<false/>
+	<key>KeepAlive</key>
+	<false/>
+	<key>EnablePressuredExit</key>
+	<true/>
 	<key>EnableTransactions</key>
 	<true/>
+	<key>ExitTimeOut</key>
+	<integer>15</integer>
+	<key>ProcessType</key>
+	<string>Adaptive</string>
 	<key>POSIXSpawnType</key>
 	<string>Adaptive</string>
-	<key>RunAtLoad</key>
-	<true/>
-	<key>KeepAlive</key>
-	<true/>
+	<key>JetsamProperties</key>
+	<dict>
+		<key>JetsamPriority</key>
+		<integer>8</integer>
+		<key>JetsamMemoryLimit</key>
+		<integer>32</integer>
+		<key>ActiveHardMemoryLimit</key>
+		<integer>32</integer>
+		<key>InactiveHardMemoryLimit</key>
+		<integer>16</integer>
+	</dict>
 	<key>StandardErrorPath</key>
 	<string>/dev/console</string>
 </dict>

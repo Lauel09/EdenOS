@@ -395,13 +395,16 @@ void
 IOVirtIOBlock::pollLoop()
 {
     CompletedAsync batch[kCompleteBatch];
+    unsigned backoffUs = 1;
     IOLockLock(fLock);
     while (!fStopping) {
         if (fInFlightCount == 0) {
+            backoffUs = 1;
             IOLockSleep(fLock, &fInFlightCount, THREAD_UNINT);
             continue;
         }
         if (fTransport.hasCompleted(&fQueue)) {
+            backoffUs = 1;
             unsigned doneCount = 0;
             drainCompletionsLocked(batch, kCompleteBatch, &doneCount);
             if (doneCount > 0) {
@@ -409,10 +412,16 @@ IOVirtIOBlock::pollLoop()
                 finishAsyncList(batch, doneCount);
                 IOLockLock(fLock);
             }
-        } else {
+        } else if (backoffUs <= 32) {
+            unsigned delayUs = backoffUs;
+            backoffUs <<= 1;
             IOLockUnlock(fLock);
-            IODelay(20);
+            IODelay(delayUs);
             IOLockLock(fLock);
+        } else {
+            uint64_t slice;
+            clock_interval_to_deadline(1, kMillisecondScale, &slice);
+            IOLockSleepDeadline(fLock, &fInFlightCount, slice, THREAD_UNINT);
         }
     }
     fPollThreadRunning = false;
@@ -798,6 +807,7 @@ IOVirtIOBlock::submitSyncLocked(uint32_t type, uint64_t sector,
     uint64_t deadline, now;
     clock_interval_to_deadline(kIOTimeoutMs, kMillisecondScale, &deadline);
     CompletedAsync batch[kCompleteBatch];
+    unsigned fallbackBackoffUs = 1;
 
     while (!slot->done) {
         if (fUseInterrupts || fPollThreadRunning) {
@@ -821,6 +831,7 @@ IOVirtIOBlock::submitSyncLocked(uint32_t type, uint64_t sector,
             }
         } else {
             if (fTransport.hasCompleted(&fQueue)) {
+                fallbackBackoffUs = 1;
                 unsigned doneCount = 0;
                 drainCompletionsLocked(batch, kCompleteBatch, &doneCount);
                 if (doneCount > 0) {
@@ -830,9 +841,15 @@ IOVirtIOBlock::submitSyncLocked(uint32_t type, uint64_t sector,
                 }
                 if (slot->done)
                     break;
+            } else if (fallbackBackoffUs <= 64) {
+                unsigned delayUs = fallbackBackoffUs;
+                fallbackBackoffUs <<= 1;
+                IOLockUnlock(fLock);
+                IODelay(delayUs);
+                IOLockLock(fLock);
             } else {
                 IOLockUnlock(fLock);
-                IODelay(100);
+                IOSleep(1);
                 IOLockLock(fLock);
             }
         }
@@ -930,6 +947,7 @@ IOVirtIOBlock::flush()
     clock_interval_to_deadline(kIOTimeoutMs, kMillisecondScale, &deadline);
 
     CompletedAsync batch[kCompleteBatch];
+    unsigned flushBackoffUs = 1;
     while (fInFlightCount > 0) {
         if (fUseInterrupts || fPollThreadRunning) {
             uint64_t slice;
@@ -937,9 +955,15 @@ IOVirtIOBlock::flush()
             if (slice > deadline)
                 slice = deadline;
             IOLockSleepDeadline(fLock, &fInFlightCount, slice, THREAD_UNINT);
+        } else if (flushBackoffUs <= 64) {
+            unsigned delayUs = flushBackoffUs;
+            flushBackoffUs <<= 1;
+            IOLockUnlock(fLock);
+            IODelay(delayUs);
+            IOLockLock(fLock);
         } else {
             IOLockUnlock(fLock);
-            IODelay(100);
+            IOSleep(1);
             IOLockLock(fLock);
         }
         if (fInFlightCount > 0 && fTransport.hasCompleted(&fQueue)) {

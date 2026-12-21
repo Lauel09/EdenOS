@@ -8,13 +8,35 @@
 	<array>
 		<string>/usr/libexec/airportd</string>
 	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.airportd</key>
+		<true/>
+	</dict>
 	<key>RunAtLoad</key>
-	<true/>
-	<key>KeepAlive</key>
-	<true/>
-	<key>EnablePressuredExit</key>
 	<false/>
+	<key>KeepAlive</key>
+	<false/>
+	<key>EnablePressuredExit</key>
+	<true/>
+	<key>EnableTransactions</key>
+	<true/>
+	<key>ExitTimeOut</key>
+	<integer>15</integer>
+	<key>ProcessType</key>
+	<string>Adaptive</string>
 	<key>POSIXSpawnType</key>
 	<string>Adaptive</string>
+	<key>JetsamProperties</key>
+	<dict>
+		<key>JetsamPriority</key>
+		<integer>3</integer>
+		<key>JetsamMemoryLimit</key>
+		<integer>24</integer>
+		<key>ActiveHardMemoryLimit</key>
+		<integer>24</integer>
+		<key>InactiveHardMemoryLimit</key>
+		<integer>16</integer>
+	</dict>
 </dict>
 </plist>

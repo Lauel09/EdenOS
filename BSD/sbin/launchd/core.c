@@ -592,6 +592,10 @@ struct job_s {
 	uint32_t psproctype;
 	int32_t jetsam_priority;
 	int32_t jetsam_memlimit;
+	int32_t jetsam_active_hard_limit;
+	int32_t jetsam_inactive_hard_limit;
+	int32_t jetsam_active_soft_limit;
+	int32_t jetsam_inactive_soft_limit;
 	int32_t main_thread_priority;
 	uint32_t timeout;
 	uint32_t exit_timeout;
@@ -728,6 +732,8 @@ struct job_s {
 		holds_ref:1,
 		// The job has Jetsam limits in place.
 		jetsam_properties:1,
+		// Explicit JetsamPriority was specified in plist.
+		jetsam_priority_set:1,
 		// The job's Jetsam memory limits should only be applied in the background
  		jetsam_memory_limit_background:1,
 		/* This job was created as the result of a look up of a service provided
@@ -868,6 +874,7 @@ static launch_data_t job_do_legacy_ipc_request(job_t j, launch_data_t request, m
 #endif
 static void job_setup_per_user_directory(job_t j, uid_t uid, const char *path);
 static void job_setup_per_user_directories(job_t j, uid_t uid, const char *label);
+static void job_apply_jetsam_properties(job_t j, pid_t pid);
 static void job_update_jetsam_properties(job_t j, xpc_jetsam_band_t band, uint64_t user_data);
 static void job_update_jetsam_memory_limit(job_t j, int32_t limit);
 
@@ -1989,6 +1996,12 @@ job_new_subjob(job_t j, uuid_t identifier)
 		nj->xpc_bootstrapper = j->xpc_bootstrapper;
 		nj->jetsam_priority = j->jetsam_priority;
 		nj->jetsam_memlimit = j->jetsam_memlimit;
+		nj->jetsam_active_hard_limit = j->jetsam_active_hard_limit;
+		nj->jetsam_inactive_hard_limit = j->jetsam_inactive_hard_limit;
+		nj->jetsam_active_soft_limit = j->jetsam_active_soft_limit;
+		nj->jetsam_inactive_soft_limit = j->jetsam_inactive_soft_limit;
+		nj->jetsam_properties = j->jetsam_properties;
+		nj->jetsam_priority_set = j->jetsam_priority_set;
 		nj->psproctype = j->psproctype;
 
 		nj->mask = j->mask;
@@ -2214,6 +2227,10 @@ job_new(jobmgr_t jm, const char *label, const char *prog, const char *const *arg
 	j->checkedin = true;
 	j->jetsam_priority = DEFAULT_JETSAM_PRIORITY;
 	j->jetsam_memlimit = -1;
+	j->jetsam_active_hard_limit = -1;
+	j->jetsam_inactive_hard_limit = -1;
+	j->jetsam_active_soft_limit = -1;
+	j->jetsam_inactive_soft_limit = -1;
 	uuid_clear(j->expected_audit_uuid);
 #if TARGET_OS_EMBEDDED
 	/* Run embedded daemons as background by default. SpringBoard jobs are
@@ -4735,6 +4752,10 @@ job_start(job_t j)
 		LIST_INSERT_HEAD(&managed_actives[ACTIVE_JOB_HASH(c)], j, global_pid_hash_sle);
 		j->p = c;
 
+		/* P8-PERF-1: Apply ProcessType / JetsamProperties via memorystatus_control()
+		 * while PID 1 holds root privileges and before uncorking exec. */
+		job_apply_jetsam_properties(j, c);
+
 		struct proc_uniqidentifierinfo info;
 		if (proc_pidinfo(c, PROC_PIDUNIQIDENTIFIERINFO, 0, &info, PROC_PIDUNIQIDENTIFIERINFO_SIZE) != 0) {
 			// ignore errors here, kevent_mod below will catch them and clean up
@@ -5000,8 +5021,9 @@ job_start_child(job_t j)
 	}
 
 	errno = psf(NULL, file2exec, NULL, &spattr, (char *const *)argv, environ);
-	syslog(LOG_ERR, "job_start failed %s\n", strerror(errno));
-	sleep(20);
+	syslog(LOG_ERR, "job_start failed (%s): %s\n", file2exec ? file2exec : "(null)", strerror(errno));
+	/* P8-PERF-1: Removed artificial sleep(20) stall on spawn failure; exit immediately
+	 * so launchd reaps and applies standard ThrottleInterval. */
 	
 #if HAVE_SANDBOX && !TARGET_OS_EMBEDDED
 out_bad:
@@ -12313,6 +12335,7 @@ jetsam_property_setup(launch_data_t obj, const char *key, job_t j)
 	job_log(j, LOG_DEBUG, "Setting Jetsam properties for job...");
 	if (strcasecmp(key, LAUNCH_JOBKEY_JETSAMPRIORITY) == 0 && launch_data_get_type(obj) == LAUNCH_DATA_INTEGER) {
 		j->jetsam_priority = (typeof(j->jetsam_priority))launch_data_get_integer(obj);
+		j->jetsam_priority_set = true;
 
 #if XPC_LPI_VERSION >= 20120810
 		if (j->jetsam_priority > XPC_JETSAM_PRIORITY_RESERVED && j->jetsam_priority < XPC_JETSAM_PRIORITY_RESERVED + XPC_JETSAM_BAND_LAST) {
@@ -12324,6 +12347,18 @@ jetsam_property_setup(launch_data_t obj, const char *key, job_t j)
 	} else if (strcasecmp(key, LAUNCH_JOBKEY_JETSAMMEMORYLIMIT) == 0 && launch_data_get_type(obj) == LAUNCH_DATA_INTEGER) {
 		j->jetsam_memlimit = (typeof(j->jetsam_memlimit))launch_data_get_integer(obj);
 		job_log(j, LOG_DEBUG, "Memory limit: %d", j->jetsam_memlimit);
+	} else if (strcasecmp(key, "ActiveHardMemoryLimit") == 0 && launch_data_get_type(obj) == LAUNCH_DATA_INTEGER) {
+		j->jetsam_active_hard_limit = (int32_t)launch_data_get_integer(obj);
+		job_log(j, LOG_DEBUG, "ActiveHardMemoryLimit: %d", j->jetsam_active_hard_limit);
+	} else if (strcasecmp(key, "InactiveHardMemoryLimit") == 0 && launch_data_get_type(obj) == LAUNCH_DATA_INTEGER) {
+		j->jetsam_inactive_hard_limit = (int32_t)launch_data_get_integer(obj);
+		job_log(j, LOG_DEBUG, "InactiveHardMemoryLimit: %d", j->jetsam_inactive_hard_limit);
+	} else if (strcasecmp(key, "ActiveSoftMemoryLimit") == 0 && launch_data_get_type(obj) == LAUNCH_DATA_INTEGER) {
+		j->jetsam_active_soft_limit = (int32_t)launch_data_get_integer(obj);
+		job_log(j, LOG_DEBUG, "ActiveSoftMemoryLimit: %d", j->jetsam_active_soft_limit);
+	} else if (strcasecmp(key, "InactiveSoftMemoryLimit") == 0 && launch_data_get_type(obj) == LAUNCH_DATA_INTEGER) {
+		j->jetsam_inactive_soft_limit = (int32_t)launch_data_get_integer(obj);
+		job_log(j, LOG_DEBUG, "InactiveSoftMemoryLimit: %d", j->jetsam_inactive_soft_limit);
 	} else if (strcasecmp(key, LAUNCH_JOBKEY_JETSAMMEMORYLIMITBACKGROUND) == 0) {
 		j->jetsam_memory_limit_background = true;
 		job_log(j, LOG_DEBUG, "Memory limit is for background state only");
@@ -12346,11 +12381,118 @@ jetsam_property_setup(launch_data_t obj, const char *key, job_t j)
 	}
 }
 
+static int32_t
+job_effective_jetsam_priority(job_t j)
+{
+	if (j->jetsam_priority_set) {
+		return j->jetsam_priority;
+	}
+	switch (j->psproctype) {
+	case POSIX_SPAWN_PROC_TYPE_DAEMON_INTERACTIVE:
+		return JETSAM_PRIORITY_UI_SUPPORT;
+	case POSIX_SPAWN_PROC_TYPE_DAEMON_ADAPTIVE:
+	case POSIX_SPAWN_PROC_TYPE_DAEMON_STANDARD:
+		return JETSAM_PRIORITY_BACKGROUND;
+	case POSIX_SPAWN_PROC_TYPE_DAEMON_BACKGROUND:
+		return JETSAM_PRIORITY_BACKGROUND_OPPORTUNISTIC;
+	case POSIX_SPAWN_PROC_TYPE_APP_DEFAULT:
+	case POSIX_SPAWN_PROC_TYPE_APP_TAL:
+		return JETSAM_PRIORITY_FOREGROUND;
+	default:
+		return j->jetsam_priority;
+	}
+}
+
+#ifndef MEMORYSTATUS_CMD_SET_MEMLIMIT_PROPERTIES
+/* Exact XNU ABI from Kernel/xnu/bsd/sys/kern_memorystatus.h */
+#define MEMORYSTATUS_CMD_SET_MEMLIMIT_PROPERTIES 7
+#define MEMORYSTATUS_MEMLIMIT_ATTR_FATAL         0x1
+typedef struct memorystatus_memlimit_properties {
+	int32_t  memlimit_active;
+	uint32_t memlimit_active_attr;
+	int32_t  memlimit_inactive;
+	uint32_t memlimit_inactive_attr;
+} memorystatus_memlimit_properties_t;
+#endif
+
+static void
+job_apply_jetsam_properties(job_t j, pid_t pid)
+{
+	if (pid <= 1) {
+		return;
+	}
+	if (!j->jetsam_properties && j->psproctype == 0) {
+		return;
+	}
+
+	memorystatus_priority_properties_t mjp;
+	mjp.priority = job_effective_jetsam_priority(j);
+	mjp.user_data = 0;
+
+	int r = memorystatus_control(MEMORYSTATUS_CMD_SET_PRIORITY_PROPERTIES, pid, 0, &mjp, sizeof(mjp));
+	if (r == -1) {
+		if (errno == ENOSYS || errno == ENOTSUP) {
+			job_log(j, LOG_DEBUG, "memorystatus_control(SET_PRIORITY_PROPERTIES) unsupported (%d: %s)", errno, strerror(errno));
+			return;
+		} else if (errno != ESRCH) {
+			job_log(j, LOG_WARNING, "memorystatus_control(SET_PRIORITY_PROPERTIES, prio=%d) failed: %d: %s",
+			        mjp.priority, errno, strerror(errno));
+		}
+	}
+
+	int32_t active_lim = -1;
+	uint32_t active_attr = 0;
+	int32_t inactive_lim = -1;
+	uint32_t inactive_attr = 0;
+
+	if (j->jetsam_active_hard_limit > 0) {
+		active_lim = j->jetsam_active_hard_limit;
+		active_attr = MEMORYSTATUS_MEMLIMIT_ATTR_FATAL;
+	} else if (j->jetsam_active_soft_limit > 0) {
+		active_lim = j->jetsam_active_soft_limit;
+		active_attr = 0;
+	} else if (j->jetsam_memlimit > 0) {
+		active_lim = j->jetsam_memlimit;
+		active_attr = 0;
+	}
+
+	if (j->jetsam_inactive_hard_limit > 0) {
+		inactive_lim = j->jetsam_inactive_hard_limit;
+		inactive_attr = MEMORYSTATUS_MEMLIMIT_ATTR_FATAL;
+	} else if (j->jetsam_inactive_soft_limit > 0) {
+		inactive_lim = j->jetsam_inactive_soft_limit;
+		inactive_attr = 0;
+	} else if (active_lim > 0) {
+		inactive_lim = active_lim;
+		inactive_attr = active_attr;
+	}
+
+	if (active_lim > 0 || inactive_lim > 0) {
+		memorystatus_memlimit_properties_t mm;
+		mm.memlimit_active = active_lim;
+		mm.memlimit_active_attr = active_attr;
+		mm.memlimit_inactive = inactive_lim;
+		mm.memlimit_inactive_attr = inactive_attr;
+		r = memorystatus_control(MEMORYSTATUS_CMD_SET_MEMLIMIT_PROPERTIES, pid, 0, &mm, sizeof(mm));
+		if (r == -1 && (errno == ENOSYS || errno == ENOTSUP || errno == EINVAL) && j->jetsam_memlimit > 0) {
+			r = memorystatus_control(MEMORYSTATUS_CMD_SET_JETSAM_HIGH_WATER_MARK, pid, (uint32_t)j->jetsam_memlimit, NULL, 0);
+		}
+		if (r == -1) {
+			if (errno == ENOSYS || errno == ENOTSUP) {
+				job_log(j, LOG_DEBUG, "memorystatus_control(memlimit) unsupported (%d: %s)", errno, strerror(errno));
+			} else if (errno != ESRCH) {
+				job_log(j, LOG_WARNING, "memorystatus_control(memlimit active=%d inactive=%d) failed: %d: %s",
+				        active_lim, inactive_lim, errno, strerror(errno));
+			}
+		}
+	}
+}
+
 void
 job_update_jetsam_properties(job_t j, xpc_jetsam_band_t band, uint64_t user_data)
 {
-#if TARGET_OS_EMBEDDED
 	j->jetsam_priority = _launchd_priority_map[band - 1].priority;
+	j->jetsam_priority_set = true;
 	j->jetsam_properties = true;
 
 	memorystatus_priority_properties_t mjp;
@@ -12359,28 +12501,21 @@ job_update_jetsam_properties(job_t j, xpc_jetsam_band_t band, uint64_t user_data
 
 	size_t size = sizeof(mjp);
 	int r = memorystatus_control(MEMORYSTATUS_CMD_SET_PRIORITY_PROPERTIES, j->p, 0, &mjp, size);
-	if (r == -1 && errno != ESRCH) {
-		(void)job_assumes_zero(j, errno);
+	if (r == -1 && errno != ESRCH && errno != ENOSYS && errno != ENOTSUP) {
+		job_log(j, LOG_WARNING, "memorystatus_control(SET_PRIORITY_PROPERTIES) failed: %d: %s", errno, strerror(errno));
 	}
-#else
-#pragma unused(j, band, user_data)
-#endif
 }
 
 void
 job_update_jetsam_memory_limit(job_t j, int32_t limit)
 {
-#if TARGET_OS_EMBEDDED
 	j->jetsam_memlimit = limit;
 	j->jetsam_properties = true;
 
-	int r = memorystatus_control(MEMORYSTATUS_CMD_SET_JETSAM_HIGH_WATER_MARK, j->p, limit, NULL, 0);
-	if (r == -1 && errno != ESRCH) {
-		(void)job_assumes_zero(j, errno);
+	int r = memorystatus_control(MEMORYSTATUS_CMD_SET_JETSAM_HIGH_WATER_MARK, j->p, (uint32_t)limit, NULL, 0);
+	if (r == -1 && errno != ESRCH && errno != ENOSYS && errno != ENOTSUP) {
+		job_log(j, LOG_WARNING, "memorystatus_control(SET_JETSAM_HIGH_WATER_MARK) failed: %d: %s", errno, strerror(errno));
 	}
-#else
-#pragma unused(j, limit)
-#endif
 }
 
 void

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.apple.audio.coreaudiod</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/sbin/coreaudiod</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.audio.audiohald</key>
+		<true/>
+		<key>com.apple.audio.coreaudiod</key>
+		<true/>
+	</dict>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>KeepAlive</key>
+	<false/>
+	<key>EnablePressuredExit</key>
+	<true/>
+	<key>EnableTransactions</key>
+	<true/>
+	<key>ExitTimeOut</key>
+	<integer>15</integer>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>POSIXSpawnType</key>
+	<string>Interactive</string>
+	<key>JetsamProperties</key>
+	<dict>
+		<key>JetsamPriority</key>
+		<integer>12</integer>
+		<key>JetsamMemoryLimit</key>
+		<integer>64</integer>
+		<key>ActiveHardMemoryLimit</key>
+		<integer>64</integer>
+		<key>InactiveHardMemoryLimit</key>
+		<integer>32</integer>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>

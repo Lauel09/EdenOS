@@ -16,12 +16,20 @@
 	<false/>
 	<key>EnableTransactions</key>
 	<true/>
+	<key>ProcessType</key>
+	<string>Adaptive</string>
+	<key>POSIXSpawnType</key>
+	<string>Adaptive</string>
 	<key>JetsamProperties</key>
 	<dict>
 		<key>JetsamPriority</key>
-		<integer>-1000</integer>
+		<integer>19</integer>
+		<key>JetsamMemoryLimit</key>
+		<integer>64</integer>
+		<key>ActiveHardMemoryLimit</key>
+		<integer>64</integer>
+		<key>InactiveHardMemoryLimit</key>
+		<integer>48</integer>
 	</dict>
-	<key>POSIXSpawnType</key>
-	<string>Adaptive</string>
 </dict>
 </plist>
