@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` @ `572883220` + `P8-IMG-3`).
+Updated: 2026-12-21 (`main` @ `8cd952b1b` + `P8-ACCEL-4`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Urgent Infrastructure
@@ -20,7 +20,8 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`git push origin main`:** Push accumulated local commits whenever network/host permissions are available.
 
 ## Recently Closed (2026-12-17 → 2026-12-21, verified on `main`)
-- `P8-IMG-3`: `ImageIO.framework` upstream codecs (`libtiff`+WebP, `libwebp`, `libavif`->`dav1d`, `tinyexr`->`zlib`, `libxml2` XMP, `libjpeg-turbo` IDCT thumbnails `31.72x` arm64 / `60.69x` amd64, EXIF/IPTC/XMP/ICC/cICP, animated WebP/AVIF — dual-arch `24/24 PASS`, `0` panics/corpses)
+- `P8-ACCEL-4`: `libcompression.dylib` (`lzfse` dedup + upstream `google/brotli` MIT, exact 14 `_compression_*` exports, chunked streaming, `compression.modulemap`) + `Foundation` `NSData`/`NSMutableData` compression APIs (dual-arch `FAILS=0`, 28/28 bidirectional host <-> guest SHA-256 + unmodified host Mach-O binary PASS, `0` panics/corpses)
+- `8cd952b1b`: `P8-IMG-3` `ImageIO.framework` upstream codecs (`libtiff`+WebP, `libwebp`, `libavif`->`dav1d`, `tinyexr`->`zlib`, `libxml2` XMP, `libjpeg-turbo` IDCT thumbnails `31.72x` arm64 / `60.69x` amd64, EXIF/IPTC/XMP/ICC/cICP, animated WebP/AVIF — dual-arch `24/24 PASS`, `0` panics/corpses)
 - `572883220`: `P8-OBS-3` `ReportCrash` `.ips` JSON v2 + `kcdata` + `CoreSymbolication` + `/usr/bin/spindump` (dual-arch PASS)
 - `fb29cf60e` / `fffe80a37`: `P0-DESK-1..4` (`2560x1600@2x` HiDPI, Harmony cursor/drag, SLIRP DHCP backoff, AppKit `SIGSEGV far=0x10` & 324 MB/s clip-surface jetsam storm fixes — dual-arch PASS)
 - `7537585e5` / `5c70a1de7`: `P8-MEDIA-3/4` AudioToolbox, CoreMedia, AVFoundation, VideoToolbox & CoreVideo IOSurface pool over FFmpeg/dav1d/opus (dual-arch PASS)

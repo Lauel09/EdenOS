@@ -1,13 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: MPL-2.0
 # build-compression-deps.sh -- Reproducible out-of-tree dual-arch (arm64 + amd64)
-# builder for upstream Apple lzfse (BSD-3-Clause) and upstream lz4 (BSD-2-Clause).
+# builder for upstream lz4 (BSD-2-Clause) and upstream google/brotli (MIT),
+# plus ensuring in-tree contrib/lzfse (BSD-3-Clause) is staged into sysroots.
 #
 # Output layout:
-#   /Users/ariya/eden-os/build/upstream-src/lzfse
 #   /Users/ariya/eden-os/build/upstream-src/lz4
-#   /Users/ariya/eden-os/build/lzfse-{arm64,amd64}/{lib/liblzfse.a,include/lzfse.h}
+#   /Users/ariya/eden-os/build/upstream-src/brotli
 #   /Users/ariya/eden-os/build/lz4-{arm64,amd64}/{lib/liblz4.a,include/lz4*.h}
+#   /Users/ariya/eden-os/build/brotli-{arm64,amd64}/{lib/libbrotli{common,enc,dec}.a,include/brotli/*.h}
+#   /Users/ariya/eden-os/build/sysroot-{arm64,amd64}/usr/{lib/liblzfse.a,include/lzfse.h} (from contrib/lzfse)
 #
 # Usage: tools/build-compression-deps.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
@@ -17,14 +19,14 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 UPSTREAM_DIR="$BUILD_ROOT/upstream-src"
-LZFSE_SRC="$UPSTREAM_DIR/lzfse"
 LZ4_SRC="$UPSTREAM_DIR/lz4"
+BROTLI_SRC="$UPSTREAM_DIR/brotli"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
 
-LZFSE_REPO="https://github.com/lzfse/lzfse.git"
-LZFSE_TAG="lzfse-1.0"
 LZ4_REPO="https://github.com/lz4/lz4.git"
 LZ4_TAG="v1.10.0"
+BROTLI_REPO="https://github.com/google/brotli.git"
+BROTLI_TAG="v1.1.0"
 
 ARCH_MODE="both"
 CLEAN_BUILD=0
@@ -57,19 +59,19 @@ esac
 
 fetch_sources() {
     mkdir -p "$UPSTREAM_DIR"
-    if [ ! -f "$LZFSE_SRC/src/lzfse.h" ]; then
-        echo "[fetch] Cloning upstream Apple lzfse ${LZFSE_TAG} (BSD-3-Clause)..."
-        rm -rf "$LZFSE_SRC"
-        git clone --depth 1 --branch "$LZFSE_TAG" "$LZFSE_REPO" "$LZFSE_SRC"
-    else
-        echo "[fetch] Using cached upstream lzfse at $LZFSE_SRC"
-    fi
     if [ ! -f "$LZ4_SRC/lib/lz4.h" ]; then
         echo "[fetch] Cloning upstream lz4 ${LZ4_TAG} (BSD-2-Clause)..."
         rm -rf "$LZ4_SRC"
         git clone --depth 1 --branch "$LZ4_TAG" "$LZ4_REPO" "$LZ4_SRC"
     else
         echo "[fetch] Using cached upstream lz4 at $LZ4_SRC"
+    fi
+    if [ ! -f "$BROTLI_SRC/c/include/brotli/encode.h" ]; then
+        echo "[fetch] Cloning upstream google/brotli ${BROTLI_TAG} (MIT)..."
+        rm -rf "$BROTLI_SRC"
+        git clone --depth 1 --branch "$BROTLI_TAG" "$BROTLI_REPO" "$BROTLI_SRC"
+    else
+        echo "[fetch] Using cached upstream google/brotli at $BROTLI_SRC"
     fi
 }
 
@@ -81,6 +83,19 @@ verify_static_arch() {
         exit 1
     fi
     printf "  OK  %-55s arch=%s\n" "${lib#$BUILD_ROOT/}" "$got"
+}
+
+ensure_in_tree_lzfse() {
+    local arch="$1"
+    local clang_arch="$2"
+    local sysroot="$BUILD_ROOT/sysroot-${arch}"
+    if [ "$CLEAN_BUILD" -eq 1 ] || [ ! -f "$sysroot/usr/lib/liblzfse.a" ] || [ ! -f "$sysroot/usr/include/lzfse.h" ]; then
+        echo "[build] contrib/lzfse (${arch} / ${clang_arch})..."
+        make -C "$ROOT/contrib/lzfse" TARGET_ARCH="$arch" install
+    else
+        echo "[reuse] Using staged in-tree contrib/lzfse at $sysroot/usr/lib/liblzfse.a"
+    fi
+    verify_static_arch "$sysroot/usr/lib/liblzfse.a" "$clang_arch"
 }
 
 build_arch() {
@@ -96,31 +111,10 @@ build_arch() {
 
     local cflags="-arch ${clang_arch} -isysroot ${HOST_SDK} -mmacosx-version-min=10.15 -O2 -fPIC -fvisibility=hidden ${extra_flags}"
 
-    # 1. Build lzfse
-    local lzfse_out="$BUILD_ROOT/lzfse-${arch}"
-    local lzfse_obj="$lzfse_out/obj"
-    if [ "$CLEAN_BUILD" -eq 1 ]; then rm -rf "$lzfse_out"; fi
-    mkdir -p "$lzfse_out/lib" "$lzfse_out/include" "$lzfse_obj"
+    # 1. Reuse in-tree contrib/lzfse (no duplicate vendoring)
+    ensure_in_tree_lzfse "$arch" "$clang_arch"
 
-    echo "[build] lzfse (${arch} / ${clang_arch})..."
-    local lzfse_objs=()
-    for src in "$LZFSE_SRC"/src/*.c; do
-        local base
-        base=$(basename "$src")
-        if [ "$base" = "lzfse_main.c" ]; then
-            continue
-        fi
-        local obj="$lzfse_obj/${base%.c}.o"
-        clang $cflags -I"$LZFSE_SRC/src" -c "$src" -o "$obj"
-        lzfse_objs+=("$obj")
-    done
-    rm -f "$lzfse_out/lib/liblzfse.a"
-    ar rcs "$lzfse_out/lib/liblzfse.a" "${lzfse_objs[@]}"
-    ranlib "$lzfse_out/lib/liblzfse.a"
-    cp -f "$LZFSE_SRC/src/lzfse.h" "$lzfse_out/include/lzfse.h"
-    verify_static_arch "$lzfse_out/lib/liblzfse.a" "$clang_arch"
-
-    # 2. Build lz4
+    # 2. Build lz4 (BSD-2-Clause)
     local lz4_out="$BUILD_ROOT/lz4-${arch}"
     local lz4_obj="$lz4_out/obj"
     if [ "$CLEAN_BUILD" -eq 1 ]; then rm -rf "$lz4_out"; fi
@@ -141,6 +135,57 @@ build_arch() {
         [ -f "$LZ4_SRC/lib/$hdr" ] && cp -f "$LZ4_SRC/lib/$hdr" "$lz4_out/include/$hdr"
     done
     verify_static_arch "$lz4_out/lib/liblz4.a" "$clang_arch"
+
+    # 3. Build google/brotli (MIT, v1.1.0) -> libbrotlicommon.a, libbrotlienc.a, libbrotlidec.a
+    local brotli_out="$BUILD_ROOT/brotli-${arch}"
+    local brotli_obj="$brotli_out/obj"
+    if [ "$CLEAN_BUILD" -eq 1 ]; then rm -rf "$brotli_out"; fi
+    mkdir -p "$brotli_out/lib" "$brotli_out/include/brotli" \
+             "$brotli_obj/common" "$brotli_obj/enc" "$brotli_obj/dec"
+
+    echo "[build] google/brotli (${arch} / ${clang_arch})..."
+    local brotli_cflags="$cflags -I$BROTLI_SRC/c/include"
+
+    local common_objs=()
+    for src in "$BROTLI_SRC"/c/common/*.c; do
+        local base
+        base=$(basename "$src")
+        local obj="$brotli_obj/common/${base%.c}.o"
+        clang $brotli_cflags -c "$src" -o "$obj"
+        common_objs+=("$obj")
+    done
+    rm -f "$brotli_out/lib/libbrotlicommon.a"
+    ar rcs "$brotli_out/lib/libbrotlicommon.a" "${common_objs[@]}"
+    ranlib "$brotli_out/lib/libbrotlicommon.a"
+    verify_static_arch "$brotli_out/lib/libbrotlicommon.a" "$clang_arch"
+
+    local enc_objs=()
+    for src in "$BROTLI_SRC"/c/enc/*.c; do
+        local base
+        base=$(basename "$src")
+        local obj="$brotli_obj/enc/${base%.c}.o"
+        clang $brotli_cflags -c "$src" -o "$obj"
+        enc_objs+=("$obj")
+    done
+    rm -f "$brotli_out/lib/libbrotlienc.a"
+    ar rcs "$brotli_out/lib/libbrotlienc.a" "${enc_objs[@]}"
+    ranlib "$brotli_out/lib/libbrotlienc.a"
+    verify_static_arch "$brotli_out/lib/libbrotlienc.a" "$clang_arch"
+
+    local dec_objs=()
+    for src in "$BROTLI_SRC"/c/dec/*.c; do
+        local base
+        base=$(basename "$src")
+        local obj="$brotli_obj/dec/${base%.c}.o"
+        clang $brotli_cflags -c "$src" -o "$obj"
+        dec_objs+=("$obj")
+    done
+    rm -f "$brotli_out/lib/libbrotlidec.a"
+    ar rcs "$brotli_out/lib/libbrotlidec.a" "${dec_objs[@]}"
+    ranlib "$brotli_out/lib/libbrotlidec.a"
+    verify_static_arch "$brotli_out/lib/libbrotlidec.a" "$clang_arch"
+
+    cp -f "$BROTLI_SRC"/c/include/brotli/*.h "$brotli_out/include/brotli/"
 }
 
 fetch_sources

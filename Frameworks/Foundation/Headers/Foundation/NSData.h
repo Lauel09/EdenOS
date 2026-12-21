@@ -102,4 +102,34 @@ enum {
 - (NSData *)base64EncodedDataWithOptions:(NSDataBase64EncodingOptions)options;
 @end
 
+/* SDK: Foundation/NSData.h (macOS 10.15+): NSDataCompressionAlgorithm & compression APIs. */
+#ifdef NS_ENUM
+typedef NS_ENUM(NSInteger, NSDataCompressionAlgorithm) {
+    NSDataCompressionAlgorithmLZFSE = 0,
+    NSDataCompressionAlgorithmLZ4   = 1,
+    NSDataCompressionAlgorithmLZMA  = 2,
+    NSDataCompressionAlgorithmZlib  = 3,
+};
+#else
+typedef NSInteger NSDataCompressionAlgorithm;
+enum {
+    NSDataCompressionAlgorithmLZFSE = 0,
+    NSDataCompressionAlgorithmLZ4   = 1,
+    NSDataCompressionAlgorithmLZMA  = 2,
+    NSDataCompressionAlgorithmZlib  = 3,
+};
+#endif
+
+@interface NSData (NSDataCompression)
+- (NSData *)decompressedDataUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error;
+- (NSData *)compressedDataUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error;
+@end
+
 #import <Foundation/NSMutableData.h>
+
+#ifndef NSBUILDINGFOUNDATION
+@interface NSMutableData (NSMutableDataCompression)
+- (BOOL)decompressUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error;
+- (BOOL)compressUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error;
+@end
+#endif

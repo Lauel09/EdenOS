@@ -166,3 +166,32 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 @end
+
+@interface NSMutableData (NSMutableDataCompression)
+- (BOOL)decompressUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error;
+- (BOOL)compressUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error;
+@end
+
+@implementation NSMutableData (NSMutableDataCompression)
+
+- (BOOL)compressUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error
+{
+    NSData *compressed = [self compressedDataUsingAlgorithm:algorithm error:error];
+    if (compressed == nil) {
+        return NO;
+    }
+    [self setData:compressed];
+    return YES;
+}
+
+- (BOOL)decompressUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error
+{
+    NSData *decompressed = [self decompressedDataUsingAlgorithm:algorithm error:error];
+    if (decompressed == nil) {
+        return NO;
+    }
+    [self setData:decompressed];
+    return YES;
+}
+
+@end

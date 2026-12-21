@@ -75,6 +75,13 @@ compression_stream_init(compression_stream * stream,
                         compression_algorithm algorithm);
 
 extern compression_status
+compression_stream_init_with_state_buffer(compression_stream * stream,
+                                          compression_stream_operation operation,
+                                          compression_algorithm algorithm,
+                                          void * state_buffer,
+                                          size_t state_size);
+
+extern compression_status
 compression_stream_process(compression_stream * stream,
                            int flags);
 
@@ -91,7 +98,7 @@ extern size_t
 compression_stream_get_decode_state_size(compression_algorithm algorithm);
 
 extern int
-compression_stream_is_state_valid(const compression_stream * stream);
+compression_stream_is_state_valid(const void * __nullable state);
 
 extern compression_status
 compression_stream_reinit(compression_stream * stream,
@@ -101,7 +108,7 @@ compression_stream_reinit(compression_stream * stream,
 extern compression_algorithm
 compression_stream_identify_algorithm(const uint8_t * src_buffer,
                                       size_t src_size,
-                                      compression_algorithm * __nullable algorithm);
+                                      int flags);
 
 #if __has_feature(assume_nonnull)
     _Pragma("clang assume_nonnull end")

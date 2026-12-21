@@ -556,3 +556,117 @@ static int E8Base64Digit(unsigned char c) {
 }
 
 @end
+
+#include <compression.h>
+
+/* P8-ACCEL-4: NSDataCompression (SDK: Foundation/NSData.h, macOS 10.15+).
+ * Backed by /usr/lib/libcompression.dylib streaming API in 64 KiB chunks.
+ * Host-verified error codes: NSCocoaErrorDomain 5376 (NSCompressionFailedError)
+ * and 5377 (NSDecompressionFailedError); unrecognized algorithm raises
+ * NSInvalidArgumentException. */
+@implementation NSData (NSDataCompression)
+
+static compression_algorithm _NSDataMapCompressionAlgorithm(NSDataCompressionAlgorithm alg) {
+    switch (alg) {
+        case NSDataCompressionAlgorithmLZFSE: return COMPRESSION_LZFSE;
+        case NSDataCompressionAlgorithmLZ4:   return COMPRESSION_LZ4;
+        case NSDataCompressionAlgorithmLZMA:  return COMPRESSION_LZMA;
+        case NSDataCompressionAlgorithmZlib:  return COMPRESSION_ZLIB;
+        default:
+            [NSException raise:NSInvalidArgumentException
+                        format:@"Unrecognized compression algorithm value: %ld", (long)alg];
+            return (compression_algorithm)0;
+    }
+}
+
+- (NSData *)_edenRunCompressionOperation:(compression_stream_operation)operation
+                               algorithm:(NSDataCompressionAlgorithm)algorithm
+                                   error:(NSError **)error
+{
+    compression_algorithm calg = _NSDataMapCompressionAlgorithm(algorithm);
+    compression_stream stream;
+    if (compression_stream_init(&stream, operation, calg) != COMPRESSION_STATUS_OK) {
+        if (error != NULL) {
+            NSInteger code = (operation == COMPRESSION_STREAM_ENCODE) ? 5376 : 5377;
+            NSString *msg = (operation == COMPRESSION_STREAM_ENCODE)
+                ? @"Failed to initialize compression stream."
+                : @"Failed to initialize decompression stream.";
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:code
+                                     userInfo:[NSDictionary dictionaryWithObject:msg
+                                                                          forKey:NSLocalizedDescriptionKey]];
+        }
+        return nil;
+    }
+
+    const size_t kChunkSize = 65536;
+    uint8_t *dstBuf = (uint8_t *)malloc(kChunkSize);
+    if (dstBuf == NULL) {
+        compression_stream_destroy(&stream);
+        if (error != NULL) {
+            NSInteger code = (operation == COMPRESSION_STREAM_ENCODE) ? 5376 : 5377;
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:code
+                                     userInfo:[NSDictionary dictionaryWithObject:@"Out of memory during compression."
+                                                                          forKey:NSLocalizedDescriptionKey]];
+        }
+        return nil;
+    }
+
+    NSMutableData *result = [NSMutableData data];
+    const uint8_t *srcPtr = (const uint8_t *)[self bytes];
+    size_t srcRem = (size_t)[self length];
+    if (srcPtr == NULL) {
+        srcPtr = (const uint8_t *)"";
+        srcRem = 0;
+    }
+
+    stream.src_ptr = srcPtr;
+    stream.src_size = srcRem;
+
+    compression_status status = COMPRESSION_STATUS_OK;
+    while (status == COMPRESSION_STATUS_OK) {
+        stream.dst_ptr = dstBuf;
+        stream.dst_size = kChunkSize;
+        status = compression_stream_process(&stream, COMPRESSION_STREAM_FINALIZE);
+        size_t produced = kChunkSize - stream.dst_size;
+        if (produced > 0) {
+            [result appendBytes:dstBuf length:produced];
+        }
+        if (status == COMPRESSION_STATUS_OK && produced == 0 && stream.src_size == 0) {
+            status = COMPRESSION_STATUS_ERROR;
+            break;
+        }
+    }
+
+    free(dstBuf);
+    compression_stream_destroy(&stream);
+
+    if (status != COMPRESSION_STATUS_END) {
+        if (error != NULL) {
+            NSInteger code = (operation == COMPRESSION_STREAM_ENCODE) ? 5376 : 5377;
+            NSString *msg = (operation == COMPRESSION_STREAM_ENCODE)
+                ? @"Data compression failed."
+                : @"Data decompression failed.";
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:code
+                                     userInfo:[NSDictionary dictionaryWithObject:msg
+                                                                          forKey:NSLocalizedDescriptionKey]];
+        }
+        return nil;
+    }
+
+    return [NSData dataWithData:result];
+}
+
+- (NSData *)compressedDataUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error
+{
+    return [self _edenRunCompressionOperation:COMPRESSION_STREAM_ENCODE algorithm:algorithm error:error];
+}
+
+- (NSData *)decompressedDataUsingAlgorithm:(NSDataCompressionAlgorithm)algorithm error:(NSError **)error
+{
+    return [self _edenRunCompressionOperation:COMPRESSION_STREAM_DECODE algorithm:algorithm error:error];
+}
+
+@end
