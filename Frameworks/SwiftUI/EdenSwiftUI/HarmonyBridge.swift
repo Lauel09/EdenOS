@@ -51,12 +51,59 @@ public final class HarmonyBridge: ColorResolverDelegate, TextMeasurerDelegate {
         return Color.defaultHarmonyFallback(token, colorScheme: colorScheme)
     }
 
-    // MARK: - AppKit / CoreText Font & Measurement
+    // MARK: - AppKit / CoreText Font & Measurement (with fast in-memory caches)
+
+    private struct FontCacheKey: Hashable {
+        let sizeTenths: Int
+        let weightRaw: Int
+        let isMonospaced: Bool
+    }
+
+    private struct MeasureCacheKey: Hashable {
+        let string: String
+        let fontKey: FontCacheKey
+        let maxWidthTenths: Int
+    }
+
+    private struct SymbolCacheKey: Hashable {
+        let name: String
+        let sizeTenths: Int
+        let r: Int
+        let g: Int
+        let b: Int
+        let a: Int
+    }
+
+    private static var fontCache: [FontCacheKey: NSFont] = [:]
+    private static var measureCache: [MeasureCacheKey: CGSize] = [:]
+    private static var symbolCache: [SymbolCacheKey: NSImage] = [:]
+
+    private static func fontCacheKey(for font: Font) -> FontCacheKey {
+        let sz = max(8.0, font.size)
+        let wRaw: Int
+        switch font.weight {
+        case .black, .heavy, .bold: wRaw = 4
+        case .semibold: wRaw = 3
+        case .medium: wRaw = 2
+        case .light, .thin, .ultraLight: wRaw = 0
+        case .regular: wRaw = 1
+        @unknown default: wRaw = 1
+        }
+        return FontCacheKey(
+            sizeTenths: Int((sz * 10.0).rounded()),
+            weightRaw: wRaw,
+            isMonospaced: font.design == .monospaced
+        )
+    }
 
     public static func nsFont(for font: Font) -> NSFont {
         // Use CGFloat-taking NSFont factory methods (systemFont(ofSize:weight:) and
         // monospacedSystemFont(ofSize:weight:)) which match EdenOS AppKit's CGFloat ABI
         // and resolve Inter-{Light,Regular,Medium,SemiBold,Bold} / Source Code Pro.
+        let key = fontCacheKey(for: font)
+        if let cached = fontCache[key] {
+            return cached
+        }
         let sz = max(8.0, font.size)
         let w: NSFont.Weight
         switch font.weight {
@@ -73,10 +120,14 @@ public final class HarmonyBridge: ColorResolverDelegate, TextMeasurerDelegate {
         @unknown default:
             w = .regular
         }
+        let created: NSFont
         if font.design == .monospaced {
-            return NSFont.monospacedSystemFont(ofSize: sz, weight: w)
+            created = NSFont.monospacedSystemFont(ofSize: sz, weight: w)
+        } else {
+            created = NSFont.systemFont(ofSize: sz, weight: w)
         }
-        return NSFont.systemFont(ofSize: sz, weight: w)
+        fontCache[key] = created
+        return created
     }
 
     public static let edenFontKey = NSAttributedString.Key(rawValue: "NSFontAttributeName")
@@ -165,22 +216,54 @@ public final class HarmonyBridge: ColorResolverDelegate, TextMeasurerDelegate {
         if string.isEmpty {
             return CGSize(width: 0, height: ceil(font.size * 1.35))
         }
+        let maxWKey: Int
+        if let maxWidth, maxWidth.isFinite {
+            maxWKey = Int((maxWidth * 10.0).rounded())
+        } else {
+            maxWKey = -1
+        }
+        let mKey = MeasureCacheKey(
+            string: string,
+            fontKey: Self.fontCacheKey(for: font),
+            maxWidthTenths: maxWKey
+        )
+        if let cached = Self.measureCache[mKey] {
+            return cached
+        }
         let f = Self.nsFont(for: font)
         let run = Self.shapeText(string, nsFont: f, pointSize: font.size)
         let rawW = run.totalWidth > 0.5 ? run.totalWidth : CGFloat(string.count) * font.size * 0.52
         let w = ceil(rawW + 3.0)
         let lineH = max(run.ascender - run.descender, font.size * 1.28)
         let h = ceil(lineH + 2.0)
+        let result: CGSize
         if let maxWidth, maxWidth.isFinite, w > maxWidth, maxWidth > 24 {
             let lines = max(1.0, ceil(w / maxWidth))
-            return CGSize(width: ceil(maxWidth), height: ceil(lines * h))
+            result = CGSize(width: ceil(maxWidth), height: ceil(lines * h))
+        } else {
+            result = CGSize(width: w, height: h)
         }
-        return CGSize(width: w, height: h)
+        if Self.measureCache.count > 1024 {
+            Self.measureCache.removeAll(keepingCapacity: true)
+        }
+        Self.measureCache[mKey] = result
+        return result
     }
 
     // MARK: - CoreUI / Phosphor MIT System Symbols
 
     public static func systemSymbolImage(name: String, pointSize: CGFloat, color: ResolvedRGBA) -> NSImage? {
+        let sKey = SymbolCacheKey(
+            name: name,
+            sizeTenths: Int((max(10.0, pointSize) * 10.0).rounded()),
+            r: Int((color.red * 255.0).rounded()),
+            g: Int((color.green * 255.0).rounded()),
+            b: Int((color.blue * 255.0).rounded()),
+            a: Int((color.alpha * 255.0).rounded())
+        )
+        if let cached = symbolCache[sKey] {
+            return cached
+        }
         guard let base = NSImage(systemSymbolName: name, accessibilityDescription: name) else {
             return nil
         }
@@ -190,6 +273,10 @@ public final class HarmonyBridge: ColorResolverDelegate, TextMeasurerDelegate {
         let combined = sizeConfig.applying(colorConfig)
         let configured = base.withSymbolConfiguration(combined) ?? base
         configured.size = NSSize(width: pointSize, height: pointSize)
+        if symbolCache.count > 256 {
+            symbolCache.removeAll(keepingCapacity: true)
+        }
+        symbolCache[sKey] = configured
         return configured
     }
 }

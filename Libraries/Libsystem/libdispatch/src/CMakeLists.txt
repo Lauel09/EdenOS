@@ -93,7 +93,7 @@ target_sources(dispatch PRIVATE
 
 target_compile_definitions(dispatch PRIVATE
     HAVE_CONFIG_H HAVE_MACH USE_MACH_SEM USE_OBJC
-    OS_FIREHOSE_SPI DISPATCH_DEBUG)
+    OS_FIREHOSE_SPI)
 
 target_compile_options(dispatch PRIVATE
    --sysroot=${EDEN_SDKROOT} -DPRIVATE

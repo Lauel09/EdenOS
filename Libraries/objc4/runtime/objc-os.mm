@@ -417,6 +417,7 @@ static bool shouldRejectGCImage(const headerType *mhdr)
 
 // Swift currently adds 4 callbacks.
 static GlobalSmallVector<objc_func_loadImage, 4> loadImageFuncs;
+static GlobalSmallVector<objc_func_loadImage2, 4> loadImageFuncs2;
 
 void objc_addLoadImageFunc(objc_func_loadImage _Nonnull func) {
     // Not supported on the old runtime. Not that the old runtime is supported anyway.
@@ -430,6 +431,20 @@ void objc_addLoadImageFunc(objc_func_loadImage _Nonnull func) {
     
     // Add it to the vector for future loads.
     loadImageFuncs.append(func);
+#endif
+}
+
+void objc_addLoadImageFunc2(objc_func_loadImage2 _Nonnull func) {
+#if __OBJC2__
+    mutex_locker_t lock(runtimeLock);
+
+    // Call it with all the existing images first.
+    for (auto header = FirstHeader; header; header = header->getNext()) {
+        func((const struct mach_header *)header->mhdr(), nullptr);
+    }
+
+    // Add it to the vector for future loads.
+    loadImageFuncs2.append(func);
 #endif
 }
 
@@ -603,6 +618,11 @@ map_images_nolock(unsigned mhCount, const char * const mhPaths[],
     for (auto func : loadImageFuncs) {
         for (uint32_t i = 0; i < mhCount; i++) {
             func(mhdrs[i]);
+        }
+    }
+    for (auto func : loadImageFuncs2) {
+        for (uint32_t i = 0; i < mhCount; i++) {
+            func(mhdrs[i], nullptr);
         }
     }
 }

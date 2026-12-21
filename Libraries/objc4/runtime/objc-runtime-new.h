@@ -853,6 +853,63 @@ struct protocol_list_t {
     }
 };
 
+/***********************************************************************
+* relative_list_list_t<List>
+* macOS 12+ relative list-of-lists for baseMethods / baseProperties /
+* baseProtocols (tagged with low bit 1 in class_ro_t or 0x80000001 flag).
+**********************************************************************/
+template <typename List>
+struct relative_list_list_entry_t {
+    uint64_t imageIndex : 16;
+    int64_t listOffset : 48;
+
+    List *list() const {
+        if (listOffset == 0) return nullptr;
+        return (List *)((uintptr_t)this + listOffset);
+    }
+};
+
+template <typename List>
+struct relative_list_list_t {
+    static const uint32_t relativeListListFlag = 0x80000001;
+
+    uint32_t entsizeAndFlags;
+    uint32_t count;
+
+    uint32_t entsize() const {
+        uint32_t sz = entsizeAndFlags & ~(uint32_t)0xffff0003;
+        return sz ? sz : (uint32_t)sizeof(relative_list_list_entry_t<List>);
+    }
+
+    static bool isRelativeListListPtr(const void *rawPtr) {
+        if (!rawPtr) return false;
+        uintptr_t addr = (uintptr_t)rawPtr;
+        if (addr & 1) return true;
+        uint32_t ef = *(const uint32_t *)rawPtr;
+        if ((ef & 0xffff0003) == relativeListListFlag) {
+            uint32_t sz = ef & ~(uint32_t)0xffff0003;
+            if (sz == 0 || sz == sizeof(relative_list_list_entry_t<List>)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static relative_list_list_t<List> *fromRawPtr(const void *rawPtr) {
+        return (relative_list_list_t<List> *)((uintptr_t)rawPtr & ~(uintptr_t)1);
+    }
+
+    const relative_list_list_entry_t<List> *entryAt(uint32_t i) const {
+        return (const relative_list_list_entry_t<List> *)
+            ((uintptr_t)(this + 1) + (uintptr_t)i * entsize());
+    }
+
+    List *listAt(uint32_t i) const {
+        if (i >= count) return nullptr;
+        return entryAt(i)->list();
+    }
+};
+
 struct class_ro_t {
     uint32_t flags;
     uint32_t instanceStart;
@@ -882,8 +939,46 @@ struct class_ro_t {
         }
     }
 
+    void *baseMethodsRaw() const {
+        return (void *)(method_list_t *)baseMethodList;
+    }
+
+    bool hasRelativeBaseMethods() const {
+        return relative_list_list_t<method_list_t>::isRelativeListListPtr(baseMethodsRaw());
+    }
+
+    relative_list_list_t<method_list_t> *baseMethodsRelativeListList() const {
+        return hasRelativeBaseMethods()
+            ? relative_list_list_t<method_list_t>::fromRawPtr(baseMethodsRaw())
+            : nullptr;
+    }
+
     method_list_t *baseMethods() const {
-        return baseMethodList;
+        return hasRelativeBaseMethods() ? nullptr : (method_list_t *)baseMethodList;
+    }
+
+    bool hasBaseMethods() const {
+        return baseMethodsRaw() != nullptr;
+    }
+
+    bool hasRelativeBaseProperties() const {
+        return relative_list_list_t<property_list_t>::isRelativeListListPtr((const void *)baseProperties);
+    }
+
+    relative_list_list_t<property_list_t> *basePropertiesRelativeListList() const {
+        return hasRelativeBaseProperties()
+            ? relative_list_list_t<property_list_t>::fromRawPtr((const void *)baseProperties)
+            : nullptr;
+    }
+
+    bool hasRelativeBaseProtocols() const {
+        return relative_list_list_t<protocol_list_t>::isRelativeListListPtr((const void *)baseProtocols);
+    }
+
+    relative_list_list_t<protocol_list_t> *baseProtocolsRelativeListList() const {
+        return hasRelativeBaseProtocols()
+            ? relative_list_list_t<protocol_list_t>::fromRawPtr((const void *)baseProtocols)
+            : nullptr;
     }
 
     class_ro_t *duplicate() const {
@@ -932,20 +1027,86 @@ class list_array_tt {
         }
     };
 
- protected:
-    class iterator {
-        const Ptr<List> *lists;
-        const Ptr<List> *listsEnd;
-        typename List::iterator m, mEnd;
+ public:
+    class list_iterator {
+        const Ptr<List> *ptr;
+        const relative_list_list_t<List> *rll;
+        uint32_t index;
 
      public:
-        iterator(const Ptr<List> *begin, const Ptr<List> *end)
+        list_iterator(const Ptr<List> *p) : ptr(p), rll(nullptr), index(0) {}
+        list_iterator(const relative_list_list_t<List> *r, uint32_t idx)
+            : ptr(nullptr), rll(r), index(idx) {}
+
+        List *operator * () const {
+            if (rll) return rll->listAt(index);
+            return (List *)(*ptr);
+        }
+
+        list_iterator &operator ++ () {
+            if (rll) index++;
+            else ptr++;
+            return *this;
+        }
+
+        list_iterator operator ++ (int) {
+            list_iterator tmp = *this;
+            ++(*this);
+            return tmp;
+        }
+
+        list_iterator &operator -- () {
+            if (rll) index--;
+            else ptr--;
+            return *this;
+        }
+
+        list_iterator operator - (ptrdiff_t n) const {
+            if (rll) return list_iterator(rll, (uint32_t)((ptrdiff_t)index - n));
+            return list_iterator(ptr - n);
+        }
+
+        list_iterator operator + (ptrdiff_t n) const {
+            if (rll) return list_iterator(rll, (uint32_t)((ptrdiff_t)index + n));
+            return list_iterator(ptr + n);
+        }
+
+        bool operator == (const list_iterator &rhs) const {
+            return rll == rhs.rll && (rll ? index == rhs.index : ptr == rhs.ptr);
+        }
+
+        bool operator != (const list_iterator &rhs) const {
+            return !(*this == rhs);
+        }
+
+        bool operator < (const list_iterator &rhs) const {
+            return rll ? (index < rhs.index) : (ptr < rhs.ptr);
+        }
+    };
+
+ protected:
+    class iterator {
+        list_iterator lists;
+        list_iterator listsEnd;
+        typename List::iterator m, mEnd;
+
+        void advanceToNonEmpty() {
+            while (lists != listsEnd) {
+                List *cur = *lists;
+                if (cur && cur->count > 0) {
+                    m = cur->begin();
+                    mEnd = cur->end();
+                    if (m != mEnd) return;
+                }
+                ++lists;
+            }
+        }
+
+     public:
+        iterator(list_iterator begin, list_iterator end)
             : lists(begin), listsEnd(end)
         {
-            if (begin != end) {
-                m = (*begin)->begin();
-                mEnd = (*begin)->end();
-            }
+            advanceToNonEmpty();
         }
 
         const Element& operator * () const {
@@ -967,11 +1128,8 @@ class list_array_tt {
             m++;
             if (m == mEnd) {
                 ASSERT(lists != listsEnd);
-                lists++;
-                if (lists != listsEnd) {
-                    m = (*lists)->begin();
-                    mEnd = (*lists)->end();
-                }
+                ++lists;
+                advanceToNonEmpty();
             }
             return *this;
         }
@@ -984,31 +1142,52 @@ class list_array_tt {
     };
 
     bool hasArray() const {
-        return arrayAndFlag & 1;
+        return (arrayAndFlag & 3) == 1;
+    }
+
+    bool hasRelativeListList() const {
+        return (arrayAndFlag & 3) == 2;
     }
 
     array_t *array() const {
-        return (array_t *)(arrayAndFlag & ~1);
+        return (array_t *)(arrayAndFlag & ~(uintptr_t)3);
+    }
+
+    relative_list_list_t<List> *relativeListList() const {
+        return (relative_list_list_t<List> *)(arrayAndFlag & ~(uintptr_t)3);
     }
 
     void setArray(array_t *array) {
         arrayAndFlag = (uintptr_t)array | 1;
     }
 
+    void setRelativeListList(relative_list_list_t<List> *rll) {
+        arrayAndFlag = (uintptr_t)rll | 2;
+    }
+
     void validate() {
-        for (auto cursor = beginLists(), end = endLists(); cursor != end; cursor++)
-            cursor->validate();
+        if (hasArray()) {
+            array_t *a = array();
+            for (uint32_t i = 0; i < a->count; i++)
+                a->lists[i].validate();
+        } else if (!hasRelativeListList() && list) {
+            list.validate();
+        }
     }
 
  public:
     list_array_tt() : list(nullptr) { }
     list_array_tt(List *l) : list(l) { }
+    list_array_tt(relative_list_list_t<List> *rll) {
+        if (rll) setRelativeListList(rll);
+        else list = nullptr;
+    }
     list_array_tt(const list_array_tt &other) {
         *this = other;
     }
 
     list_array_tt &operator =(const list_array_tt &other) {
-        if (other.hasArray()) {
+        if (other.hasArray() || other.hasRelativeListList()) {
             arrayAndFlag = other.arrayAndFlag;
         } else {
             list = other.list;
@@ -1022,7 +1201,8 @@ class list_array_tt {
              lists != end;
              ++lists)
         {
-            result += (*lists)->count;
+            List *cur = *lists;
+            if (cur) result += cur->count;
         }
         return result;
     }
@@ -1037,9 +1217,11 @@ class list_array_tt {
     }
 
 
-    uint32_t countLists() {
+    uint32_t countLists() const {
         if (hasArray()) {
             return array()->count;
+        } else if (hasRelativeListList()) {
+            return relativeListList()->count;
         } else if (list) {
             return 1;
         } else {
@@ -1047,21 +1229,25 @@ class list_array_tt {
         }
     }
 
-    const Ptr<List>* beginLists() const {
+    list_iterator beginLists() const {
         if (hasArray()) {
-            return array()->lists;
+            return list_iterator(array()->lists);
+        } else if (hasRelativeListList()) {
+            return list_iterator(relativeListList(), 0);
         } else {
-            return &list;
+            return list_iterator(&list);
         }
     }
 
-    const Ptr<List>* endLists() const {
+    list_iterator endLists() const {
         if (hasArray()) {
-            return array()->lists + array()->count;
+            return list_iterator(array()->lists + array()->count);
+        } else if (hasRelativeListList()) {
+            return list_iterator(relativeListList(), relativeListList()->count);
         } else if (list) {
-            return &list + 1;
+            return list_iterator(&list + 1);
         } else {
-            return &list;
+            return list_iterator(&list);
         }
     }
 
@@ -1081,6 +1267,20 @@ class list_array_tt {
             for (unsigned i = 0; i < addedCount; i++)
                 newArray->lists[i] = addedLists[i];
             free(array());
+            setArray(newArray);
+            validate();
+        }
+        else if (hasRelativeListList()) {
+            // relative list-of-lists -> many lists
+            auto *rll = relativeListList();
+            uint32_t oldCount = rll->count;
+            uint32_t newCount = oldCount + addedCount;
+            array_t *newArray = (array_t *)malloc(array_t::byteSize(newCount));
+            newArray->count = newCount;
+            for (unsigned i = 0; i < addedCount; i++)
+                newArray->lists[i] = addedLists[i];
+            for (uint32_t i = 0; i < oldCount; i++)
+                newArray->lists[addedCount + i] = rll->listAt(i);
             setArray(newArray);
             validate();
         }
@@ -1110,7 +1310,7 @@ class list_array_tt {
             }
             try_free(array());
         }
-        else if (list) {
+        else if (!hasRelativeListList() && list) {
             try_free(list);
         }
     }
@@ -1121,7 +1321,21 @@ class list_array_tt {
             array_t *a = array();
             other.setArray((array_t *)memdup(a, a->byteSize()));
             for (uint32_t i = 0; i < a->count; i++) {
-                other.array()->lists[i] = a->lists[i]->duplicate();
+                other.array()->lists[i] = a->lists[i] ? a->lists[i]->duplicate() : nil;
+            }
+        } else if (hasRelativeListList()) {
+            auto *rll = relativeListList();
+            uint32_t cnt = rll->count;
+            if (cnt == 0) {
+                other.list = nil;
+            } else {
+                array_t *a = (array_t *)malloc(array_t::byteSize(cnt));
+                a->count = cnt;
+                for (uint32_t i = 0; i < cnt; i++) {
+                    List *sub = rll->listAt(i);
+                    a->lists[i] = sub ? sub->duplicate() : nil;
+                }
+                other.setArray(a);
             }
         } else if (list) {
             other.list = list->duplicate();
@@ -1142,12 +1356,13 @@ class method_array_t :
  public:
     method_array_t() : Super() { }
     method_array_t(method_list_t *l) : Super(l) { }
+    method_array_t(relative_list_list_t<method_list_t> *rll) : Super(rll) { }
 
-    const method_list_t_authed_ptr<method_list_t> *beginCategoryMethodLists() const {
+    list_iterator beginCategoryMethodLists() const {
         return beginLists();
     }
     
-    const method_list_t_authed_ptr<method_list_t> *endCategoryMethodLists(Class cls) const;
+    list_iterator endCategoryMethodLists(Class cls) const;
 };
 
 
@@ -1159,6 +1374,7 @@ class property_array_t :
  public:
     property_array_t() : Super() { }
     property_array_t(property_list_t *l) : Super(l) { }
+    property_array_t(relative_list_list_t<property_list_t> *rll) : Super(rll) { }
 };
 
 
@@ -1170,6 +1386,7 @@ class protocol_array_t :
  public:
     protocol_array_t() : Super() { }
     protocol_array_t(protocol_list_t *l) : Super(l) { }
+    protocol_array_t(relative_list_list_t<protocol_list_t> *rll) : Super(rll) { }
 };
 
 struct class_rw_ext_t {
@@ -1277,7 +1494,11 @@ public:
         if (v.is<class_rw_ext_t *>()) {
             return v.get<class_rw_ext_t *>(&ro_or_rw_ext)->methods;
         } else {
-            return method_array_t{v.get<const class_ro_t *>(&ro_or_rw_ext)->baseMethods()};
+            const class_ro_t *r = v.get<const class_ro_t *>(&ro_or_rw_ext);
+            if (r->hasRelativeBaseMethods()) {
+                return method_array_t{r->baseMethodsRelativeListList()};
+            }
+            return method_array_t{r->baseMethods()};
         }
     }
 
@@ -1286,7 +1507,11 @@ public:
         if (v.is<class_rw_ext_t *>()) {
             return v.get<class_rw_ext_t *>(&ro_or_rw_ext)->properties;
         } else {
-            return property_array_t{v.get<const class_ro_t *>(&ro_or_rw_ext)->baseProperties};
+            const class_ro_t *r = v.get<const class_ro_t *>(&ro_or_rw_ext);
+            if (r->hasRelativeBaseProperties()) {
+                return property_array_t{r->basePropertiesRelativeListList()};
+            }
+            return property_array_t{r->baseProperties};
         }
     }
 
@@ -1295,7 +1520,11 @@ public:
         if (v.is<class_rw_ext_t *>()) {
             return v.get<class_rw_ext_t *>(&ro_or_rw_ext)->protocols;
         } else {
-            return protocol_array_t{v.get<const class_ro_t *>(&ro_or_rw_ext)->baseProtocols};
+            const class_ro_t *r = v.get<const class_ro_t *>(&ro_or_rw_ext);
+            if (r->hasRelativeBaseProtocols()) {
+                return protocol_array_t{r->baseProtocolsRelativeListList()};
+            }
+            return protocol_array_t{r->baseProtocols};
         }
     }
 };

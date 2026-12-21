@@ -85,6 +85,8 @@ COMMONFLAGS = --sysroot=${EDEN_SDKROOT} \
 # arches get 1). Define it for arm64 only; x86_64 unchanged.
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 COMMONFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
+.else
+COMMONFLAGS += -mno-avx -mno-avx2 -mno-fma
 .endif
 
 # SUPPORT_PREOPT and __OBJC2__ add support for the dyld objc shared cache

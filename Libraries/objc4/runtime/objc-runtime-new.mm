@@ -47,7 +47,7 @@ static void free_class(Class cls);
 static IMP addMethod(Class cls, SEL name, IMP imp, const char *types, bool replace);
 static void adjustCustomFlagsForMethodChange(Class cls, method_t *meth);
 static method_t *search_method_list(const method_list_t *mlist, SEL sel);
-template<typename T> static bool method_lists_contains_any(T *mlists, T *end,
+template<typename T> static bool method_lists_contains_any(T mlists, T end,
         SEL sels[], size_t selcount);
 static void flushCaches(Class cls);
 static void initializeTaggedPointerObfuscator(void);
@@ -156,15 +156,23 @@ const uintptr_t objc_debug_isa_class_mask  = ISA_MASK;
 const uintptr_t objc_debug_isa_magic_mask  = ISA_MAGIC_MASK;
 const uintptr_t objc_debug_isa_magic_value = ISA_MAGIC_VALUE;
 
+// verify packed isa_t size and layout on both arm64 and x86_64
+_Static_assert(sizeof(isa_t) == sizeof(uintptr_t), "isa_t must be 64-bit word");
+
 // die if masks overlap
 STATIC_ASSERT((ISA_MASK & ISA_MAGIC_MASK) == 0);
 
 // die if magic is wrong
 STATIC_ASSERT((~ISA_MAGIC_MASK & ISA_MAGIC_VALUE) == 0);
 
-// die if virtual address space bound goes up
+// die if virtual address space bound goes up (including EdenOS 47-bit user VA ceiling)
 STATIC_ASSERT((~ISA_MASK & MACH_VM_MAX_ADDRESS) == 0  ||  
               ISA_MASK + sizeof(void*) == MACH_VM_MAX_ADDRESS);
+#if __LP64__
+_Static_assert((~ISA_MASK & 0x00007FFFFE000000ULL) == 0,
+               "ISA_MASK must cover EdenOS 47-bit user VA ceiling");
+_Static_assert(RC_ONE == (1ULL << 56), "RC_ONE must align with extra_rc bitfield");
+#endif
 
 // SUPPORT_PACKED_ISA
 #else
@@ -365,16 +373,23 @@ void protocol_t::clearIsCanonical() {
 }
 
 
-const method_list_t_authed_ptr<method_list_t> *method_array_t::endCategoryMethodLists(Class cls) const
+method_array_t::list_iterator method_array_t::endCategoryMethodLists(Class cls) const
 {
     auto mlists = beginLists();
     auto mlistsEnd = endLists();
+    auto ro = cls->data()->ro();
 
-    if (mlists == mlistsEnd  ||  !cls->data()->ro()->baseMethods())
+    if (mlists == mlistsEnd  ||  !ro->hasBaseMethods())
     {
         // No methods, or no base methods. 
         // Everything here is a category method.
         return mlistsEnd;
+    }
+
+    if (auto *rll = ro->baseMethodsRelativeListList()) {
+        uint32_t baseCount = rll->count;
+        if (baseCount >= countLists()) return mlists;
+        return mlistsEnd - baseCount;
     }
     
     // Have base methods. Category methods are 
@@ -1017,7 +1032,7 @@ struct AWZScanner : scanner::Mixin<AWZScanner, AWZ, PrintCustomAWZ, scanner::Sco
         return sel == @selector(alloc) || sel == @selector(allocWithZone:);
     }
     template<typename T>
-    static bool scanMethodLists(T *mlists, T *end) {
+    static bool scanMethodLists(T mlists, T end) {
         SEL sels[2] = { @selector(alloc), @selector(allocWithZone:), };
         return method_lists_contains_any(mlists, end, sels, 2);
     }
@@ -1052,7 +1067,7 @@ struct RRScanner : scanner::Mixin<RRScanner, RR, PrintCustomRR
                sel == @selector(retainWeakReference);
     }
     template <typename T>
-    static bool scanMethodLists(T *mlists, T *end) {
+    static bool scanMethodLists(T mlists, T end) {
         SEL sels[8] = {
             @selector(retain),
             @selector(release),
@@ -1088,7 +1103,7 @@ struct CoreScanner : scanner::Mixin<CoreScanner, Core, PrintCustomCore> {
                sel == @selector(respondsToSelector:);
     }
     template <typename T>
-    static bool scanMethodLists(T *mlists, T *end) {
+    static bool scanMethodLists(T mlists, T end) {
         SEL sels[5] = {
             @selector(new),
             @selector(self),
@@ -1373,10 +1388,19 @@ class_rw_t::extAlloc(const class_ro_t *ro, bool deepCopy)
 
     rwe->version = (ro->flags & RO_META) ? 7 : 0;
 
-    method_list_t *list = ro->baseMethods();
-    if (list) {
-        if (deepCopy) list = list->duplicate();
-        rwe->methods.attachLists(&list, 1);
+    if (auto *rll = ro->baseMethodsRelativeListList()) {
+        if (deepCopy) {
+            method_array_t tmp{rll};
+            tmp.duplicateInto(rwe->methods);
+        } else {
+            rwe->methods = method_array_t{rll};
+        }
+    } else {
+        method_list_t *list = ro->baseMethods();
+        if (list) {
+            if (deepCopy) list = list->duplicate();
+            rwe->methods.attachLists(&list, 1);
+        }
     }
 
     // See comments in objc_duplicateClass
@@ -1384,14 +1408,22 @@ class_rw_t::extAlloc(const class_ro_t *ro, bool deepCopy)
     // have not been deep-copied
     //
     // This is probably wrong and ought to be fixed some day
-    property_list_t *proplist = ro->baseProperties;
-    if (proplist) {
-        rwe->properties.attachLists(&proplist, 1);
+    if (auto *propRll = ro->basePropertiesRelativeListList()) {
+        rwe->properties = property_array_t{propRll};
+    } else {
+        property_list_t *proplist = ro->baseProperties;
+        if (proplist) {
+            rwe->properties.attachLists(&proplist, 1);
+        }
     }
 
-    protocol_list_t *protolist = ro->baseProtocols;
-    if (protolist) {
-        rwe->protocols.attachLists(&protolist, 1);
+    if (auto *protoRll = ro->baseProtocolsRelativeListList()) {
+        rwe->protocols = protocol_array_t{protoRll};
+    } else {
+        protocol_list_t *protolist = ro->baseProtocols;
+        if (protolist) {
+            rwe->protocols.attachLists(&protolist, 1);
+        }
     }
 
     set_ro_or_rwe(rwe, ro);
@@ -1504,23 +1536,47 @@ static void methodizeClass(Class cls, Class previously)
     }
 
     // Install methods and properties that the class implements itself.
-    method_list_t *list = ro->baseMethods();
-    if (list) {
-        if (list->isSmallList() && !_dyld_is_memory_immutable(list, list->byteSize()))
-            _objc_fatal("CLASS: class '%s' %p small method list %p is not in immutable memory",
-                        cls->nameForLogging(), cls, list);
-        prepareMethodLists(cls, &list, 1, YES, isBundleClass(cls));
-        if (rwe) rwe->methods.attachLists(&list, 1);
+    if (auto *rll = ro->baseMethodsRelativeListList()) {
+        for (uint32_t i = 0; i < rll->count; i++) {
+            method_list_t *sub = rll->listAt(i);
+            if (!sub) continue;
+            prepareMethodLists(cls, &sub, 1, YES, isBundleClass(cls));
+        }
+        if (rwe) {
+            for (int i = (int)rll->count - 1; i >= 0; i--) {
+                method_list_t *sub = rll->listAt((uint32_t)i);
+                if (sub) rwe->methods.attachLists(&sub, 1);
+            }
+        }
+    } else {
+        method_list_t *list = ro->baseMethods();
+        if (list) {
+            if (list->isSmallList() && !_dyld_is_memory_immutable(list, list->byteSize()))
+                _objc_fatal("CLASS: class '%s' %p small method list %p is not in immutable memory",
+                            cls->nameForLogging(), cls, list);
+            prepareMethodLists(cls, &list, 1, YES, isBundleClass(cls));
+            if (rwe) rwe->methods.attachLists(&list, 1);
+        }
     }
 
-    property_list_t *proplist = ro->baseProperties;
-    if (rwe && proplist) {
-        rwe->properties.attachLists(&proplist, 1);
-    }
+    if (rwe) {
+        if (auto *propRll = ro->basePropertiesRelativeListList()) {
+            for (int i = (int)propRll->count - 1; i >= 0; i--) {
+                property_list_t *sub = propRll->listAt((uint32_t)i);
+                if (sub) rwe->properties.attachLists(&sub, 1);
+            }
+        } else if (property_list_t *proplist = ro->baseProperties) {
+            rwe->properties.attachLists(&proplist, 1);
+        }
 
-    protocol_list_t *protolist = ro->baseProtocols;
-    if (rwe && protolist) {
-        rwe->protocols.attachLists(&protolist, 1);
+        if (auto *protoRll = ro->baseProtocolsRelativeListList()) {
+            for (int i = (int)protoRll->count - 1; i >= 0; i--) {
+                protocol_list_t *sub = protoRll->listAt((uint32_t)i);
+                if (sub) rwe->protocols.attachLists(&sub, 1);
+            }
+        } else if (protocol_list_t *protolist = ro->baseProtocols) {
+            rwe->protocols.attachLists(&protolist, 1);
+        }
     }
 
     // Root classes get bonus method implementations if they don't have 
@@ -2770,10 +2826,13 @@ Class _objc_realizeClassFromSwift(Class cls, void *previously)
     }
     else {
         // #4: disavowal
-        // In the future this will mean remapping the old address to nil
-        // and if necessary removing the old address from any other tables.
-        _objc_fatal("Swift requested that class %p be ignored, "
-                    "but libobjc does not support that.", previously);
+        // Swift requested that the class at `previously` be ignored.
+        // Remap the old address to nil cleanly instead of crashing.
+        if (previously) {
+            mutex_locker_t lock(runtimeLock);
+            addRemappedClass((Class)previously, nil);
+        }
+        return nil;
     }
 }
 
@@ -5345,15 +5404,24 @@ objc_class::getLoadMethod()
 {
     runtimeLock.assertLocked();
 
-    const method_list_t *mlist;
-
     ASSERT(isRealized());
     ASSERT(ISA()->isRealized());
     ASSERT(!isMetaClass());
     ASSERT(ISA()->isMetaClass());
 
-    mlist = ISA()->data()->ro()->baseMethods();
-    if (mlist) {
+    auto ro = ISA()->data()->ro();
+    if (auto *rll = ro->baseMethodsRelativeListList()) {
+        for (uint32_t i = 0; i < rll->count; i++) {
+            const method_list_t *mlist = rll->listAt(i);
+            if (!mlist) continue;
+            for (const auto& meth : *mlist) {
+                const char *name = sel_cname(meth.name());
+                if (0 == strcmp(name, "load")) {
+                    return meth.imp(false);
+                }
+            }
+        }
+    } else if (const method_list_t *mlist = ro->baseMethods()) {
         for (const auto& meth : *mlist) {
             const char *name = sel_cname(meth.name());
             if (0 == strcmp(name, "load")) {
@@ -5706,6 +5774,19 @@ objc_class::nameForLogging()
 * If realize=false, the class must already be realized or future.
 * Locking: runtimeLock may or may not be held by the caller.
 **********************************************************************/
+static const char *empty_lazyClassNamer(Class cls __unused)
+{
+    return nil;
+}
+
+static ChainedHookFunction<objc_hook_lazyClassNamer> LazyClassNamerHook{empty_lazyClassNamer};
+
+void objc_setHook_lazyClassNamer(objc_hook_lazyClassNamer newValue,
+                                 objc_hook_lazyClassNamer *outOldValue)
+{
+    LazyClassNamerHook.set(newValue, outOldValue);
+}
+
 mutex_t DemangleCacheLock;
 static objc::DenseSet<const char *> *DemangleCache;
 const char *
@@ -5717,9 +5798,13 @@ objc_class::demangledName(bool needsLock)
 
     // Return previously demangled name if available.
     if (isRealized()  ||  isFuture()) {
+        auto rwe = data()->ext();
+        if (rwe && rwe->demangledName) {
+            return rwe->demangledName;
+        }
         // Swift metaclasses don't have the is-Swift bit.
-        // We can't take this shortcut for them.
-        if (!isMetaClass() && !isAnySwift()) {
+        // We can't take this shortcut for them or for lazily-named classes.
+        if (!isMetaClass() && !isAnySwift() && data()->ro()->name != nil) {
             // F5 EDEN-DIAG: a ro_or_rw_ext tag of 1 must point at a readable
             // class_rw_ext_t; anything else is corrupt metadata.
             if (slowpath(EDEN_OBJC_DIAG())) {
@@ -5763,15 +5848,21 @@ objc_class::demangledName(bool needsLock)
             }
             return data()->ro()->name;
         }
-        auto rwe = data()->ext();
-        if (rwe && rwe->demangledName) {
-            return rwe->demangledName;
-        }
     }
 
-    // Try demangling the mangled name.
+    // Try lazy class namer hook first for lazily-named or Swift classes,
+    // then fall back to Swift V1 demangling.
     const char *mangled = mangledName();
-    char *de = copySwiftV1DemangledName(mangled);
+    char *de = nil;
+    if (!mangled || isAnySwift()) {
+        const char *lazyName = LazyClassNamerHook.get()((Class)this);
+        if (lazyName) {
+            de = strdup(lazyName);
+        }
+    }
+    if (!de && mangled) {
+        de = copySwiftV1DemangledName(mangled);
+    }
     class_rw_ext_t *rwe;
 
     if (isRealized()  ||  isFuture()) {
@@ -5784,7 +5875,8 @@ objc_class::demangledName(bool needsLock)
         // Class is already realized or future.
         // Save demangling result in rw data.
         // We may not own runtimeLock so use an atomic operation instead.
-        if (! OSAtomicCompareAndSwapPtrBarrier(nil, (void*)(de ?: mangled), 
+        const char *finalName = de ?: (mangled ?: "<unnamed>");
+        if (! OSAtomicCompareAndSwapPtrBarrier(nil, (void*)finalName, 
                                                (void**)&rwe->demangledName))
         {
             if (de) free(de);
@@ -5965,11 +6057,12 @@ search_method_list(const method_list_t *mlist, SEL sel)
  **********************************************************************/
 template<typename T>
 static NEVER_INLINE bool
-method_lists_contains_any(T *mlists, T *end,
+method_lists_contains_any(T mlists, T end,
                           SEL sels[], size_t selcount)
 {
     while (mlists < end) {
         const method_list_t *mlist = *mlists++;
+        if (!mlist) continue;
         int methodListIsFixedUp = mlist->isFixedUp();
         int methodListHasExpectedSize = mlist->entsize() == sizeof(struct method_t::big);
 
@@ -6016,7 +6109,9 @@ getMethodNoSuper_nolock(Class cls, SEL sel)
         // caller of search_method_list, inlining it turns
         // getMethodNoSuper_nolock into a frame-less function and eliminates
         // any store from this codepath.
-        method_t *m = search_method_list_inline(*mlists, sel);
+        const method_list_t *mlist = *mlists;
+        if (!mlist) continue;
+        method_t *m = search_method_list_inline(mlist, sel);
         if (m) return m;
     }
 
@@ -7211,7 +7306,7 @@ objc_duplicateClass(Class original, const char *name,
         // fixme dies when categories are added to the base
         rwe->properties = orig_rwe->properties;
         rwe->protocols = orig_rwe->protocols;
-    } else if (ro->baseMethods()) {
+    } else if (ro->hasBaseMethods()) {
         // if we have base methods, we need to make a deep copy
         // which requires a class_rw_ext_t to be allocated
         rw->deepCopy(ro);

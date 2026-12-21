@@ -988,6 +988,21 @@ typedef enum {
 #define _OBJC_SUPPORTED_INLINE_REFCNT(_rc_ivar) _OBJC_SUPPORTED_INLINE_REFCNT_LOGIC(_rc_ivar, 0)
 #define _OBJC_SUPPORTED_INLINE_REFCNT_WITH_DEALLOC2MAIN(_rc_ivar) _OBJC_SUPPORTED_INLINE_REFCNT_LOGIC(_rc_ivar, 1)
 
+/**
+ * Function type for a function that is called when an image is loaded.
+ *
+ * @param header The mach header for the newly loaded image.
+ * @param dyldInfo The dyld info for the newly loaded image.
+ */
+struct _dyld_section_location_info_s;
+struct mach_header;
+typedef void (*objc_func_loadImage2)(const struct mach_header * _Nonnull header,
+                                     struct _dyld_section_location_info_s * _Nonnull dyldInfo);
+
+#define OBJC_ADDLOADIMAGEFUNC2_DEFINED 1
+OBJC_EXPORT void objc_addLoadImageFunc2(objc_func_loadImage2 _Nonnull func)
+    OBJC_AVAILABLE(14.0, 17.0, 17.0, 10.0, 8.0);
+
 __END_DECLS
 
 #endif
