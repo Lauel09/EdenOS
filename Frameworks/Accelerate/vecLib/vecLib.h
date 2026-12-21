@@ -8,5 +8,10 @@
 #include <vecLib/cblas.h>
 #include <vecLib/lapack.h>
 #include <vecLib/vDSP.h>
+#include <vecLib/vForce.h>
+#include <vecLib/LinearAlgebra/LinearAlgebra.h>
+#include <vecLib/Sparse/Sparse.h>
+#include <vecLib/Sparse/Solve.h>
+#include <vecLib/Quadrature/Quadrature.h>
 
 #endif /* __VECLIB__ */

@@ -38,9 +38,12 @@ LD_PATH_FLAG =
 .endif
 
 THIRD_PARTY_MATH_MEDIA ?= ${.CURDIR:H:H:H}/build/third_party/math-media-${MATH_MEDIA_ARCH}
+THIRD_PARTY_ACCEL_DEPS ?= ${.CURDIR:H:H:H}/build/third_party/accelerate-deps-${MATH_MEDIA_ARCH}
 OPENBLAS_LP64  = ${THIRD_PARTY_MATH_MEDIA}/lib/libopenblas_lp64.a
 OPENBLAS_ILP64 = ${THIRD_PARTY_MATH_MEDIA}/lib/libopenblas_ilp64.a
 POCKETFFT_LIB  = ${THIRD_PARTY_MATH_MEDIA}/lib/libpocketfft.a
+SLEEF_LIB      = ${THIRD_PARTY_ACCEL_DEPS}/lib/libsleef.a
+EIGEN_INC      = ${THIRD_PARTY_ACCEL_DEPS}/include/eigen3
 
 .if defined(MAKEOBJDIRPREFIX) && !empty(MAKEOBJDIRPREFIX) && "${.OBJDIR}" == "${.CURDIR}"
 BUILD_OUT = ${MAKEOBJDIRPREFIX}${.CURDIR}
@@ -79,14 +82,21 @@ COMMON_CFLAGS = -arch ${CLANG_ARCH} --target=${TARGET_TRIPLE} \
 	-O2 -fPIC -fno-common ${ARCH_EXTRA_CFLAGS} \
 	-Wno-incompatible-sysroot -Wno-nullability-completeness
 
+COMMON_CXXFLAGS = ${COMMON_CFLAGS} -std=c++17 -stdlib=libc++ \
+	-isystem ${SDK_USE}/usr/include/c++/v1 \
+	-fvisibility=hidden -fvisibility-inlines-hidden
+
 COMMON_LDFLAGS = -arch ${CLANG_ARCH} --target=${TARGET_TRIPLE} \
 	--sysroot=${SDK_USE} -mmacos-version-min=${MIN_VER} \
 	${LD_PATH_FLAG} -Wl,-no_warn_inits \
 	-L${SDK_USE}/usr/lib/system -L${SYSROOT_DIR}/usr/lib
 
-PLACEHOLDER_LIBS = libvMisc libLinearAlgebra libSparse libSparseBLAS libQuadrature libBNNS
+PLACEHOLDER_LIBS = libBNNS
 
-VECLIB_HEADERS = vecLib.h lapack_version.h lapack_types.h thread_api.h cblas.h lapack.h vDSP.h
+VECLIB_HEADERS = vecLib.h lapack_version.h lapack_types.h thread_api.h cblas.h lapack.h vDSP.h vForce.h
+VECLIB_LA_HEADERS = LinearAlgebra.h base.h object.h matrix.h vector.h arithmetic.h norms.h linear_systems.h splat.h
+VECLIB_SPARSE_HEADERS = Sparse.h Types.h BLAS.h Solve.h
+VECLIB_QUAD_HEADERS = Quadrature.h Integration.h
 
 .PHONY: all build-accelerate fmwk-install-hook clean
 
@@ -96,12 +106,24 @@ build-accelerate:
 	mkdir -p "${BUILD_OUT}/obj" \
 		"${ACCEL_VER}/Headers" "${ACCEL_VER}/Modules" "${ACCEL_VER}/Resources" \
 		"${VIMAGE_VER}/Headers" "${VIMAGE_VER}/Modules" "${VIMAGE_VER}/Resources" \
-		"${VECLIB_VER}/Headers" "${VECLIB_VER}/Modules" "${VECLIB_VER}/Resources"
+		"${VECLIB_VER}/Headers/LinearAlgebra" \
+		"${VECLIB_VER}/Headers/Sparse" \
+		"${VECLIB_VER}/Headers/Quadrature" \
+		"${VECLIB_VER}/Modules" "${VECLIB_VER}/Resources"
 	# 1. Stage headers & bundle symlinks
 	cp -f "${.CURDIR}/Accelerate.h" "${ACCEL_VER}/Headers/Accelerate.h"
 	cp -f "${.CURDIR}/vImage/vImage.h" "${VIMAGE_VER}/Headers/vImage.h"
 .for h in ${VECLIB_HEADERS}
 	cp -f "${.CURDIR}/vecLib/${h}" "${VECLIB_VER}/Headers/${h}"
+.endfor
+.for h in ${VECLIB_LA_HEADERS}
+	cp -f "${.CURDIR}/vecLib/LinearAlgebra/${h}" "${VECLIB_VER}/Headers/LinearAlgebra/${h}"
+.endfor
+.for h in ${VECLIB_SPARSE_HEADERS}
+	cp -f "${.CURDIR}/vecLib/Sparse/${h}" "${VECLIB_VER}/Headers/Sparse/${h}"
+.endfor
+.for h in ${VECLIB_QUAD_HEADERS}
+	cp -f "${.CURDIR}/vecLib/Quadrature/${h}" "${VECLIB_VER}/Headers/Quadrature/${h}"
 .endfor
 	# Backward-compatibility forwarding headers inside Accelerate.framework/Headers
 	printf '/* SPDX-License-Identifier: MPL-2.0 */\n#include <vecLib/vDSP.h>\n' > "${ACCEL_VER}/Headers/vDSP.h"
@@ -183,7 +205,7 @@ build-accelerate:
 	# 7. Build vecLib/libvDSP.dylib (cur 1.0.0, compat 1.0.0)
 	${CC} ${COMMON_CFLAGS} -F"${SUBFWS_DIR}" -I"${THIRD_PARTY_MATH_MEDIA}/include" \
 		-c "${.CURDIR}/vecLib/libvDSP/vDSP.c" -o "${BUILD_OUT}/obj/vDSP.o"
-	${CC} -shared -dylib ${COMMON_LDFLAGS} \
+	${CC} -shared -dylib ${COMMON_LDFLAGS} ${DYLIB_FILE_FLAGS} \
 		-o "${VECLIB_VER}/libvDSP.dylib" \
 		"${BUILD_OUT}/obj/vDSP.o" \
 		"${POCKETFFT_LIB}" \
@@ -191,7 +213,58 @@ build-accelerate:
 		-Wl,-install_name,"${VECLIB_DIR_INAME}/libvDSP.dylib" \
 		-Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0 \
 		-lm -lSystem
-	# 8. Build clean placeholder sub-libraries (cur 1.0.0, compat 1.0.0)
+	# 7b. Build vecLib/libvMisc.dylib (cur 1121.0.0, compat 1.0.0, SLEEF BSL-1.0)
+	${CC} ${COMMON_CFLAGS} -F"${SUBFWS_DIR}" -I"${THIRD_PARTY_ACCEL_DEPS}/include" \
+		-c "${.CURDIR}/vecLib/libvMisc/vForce.c" -o "${BUILD_OUT}/obj/vForce.o"
+	${CC} -shared -dylib ${COMMON_LDFLAGS} \
+		-o "${VECLIB_VER}/libvMisc.dylib" \
+		"${BUILD_OUT}/obj/vForce.o" \
+		"${SLEEF_LIB}" \
+		-Wl,-exported_symbols_list,"${.CURDIR}/vecLib/libvMisc/exports.txt" \
+		-Wl,-install_name,"${VECLIB_DIR_INAME}/libvMisc.dylib" \
+		-Wl,-current_version,1121.0.0 -Wl,-compatibility_version,1.0.0 \
+		-lm -lSystem
+	# 7c. Build vecLib/libLinearAlgebra.dylib (cur 1.0.0, compat 1.0.0)
+	${CC} ${COMMON_CFLAGS} -F"${SUBFWS_DIR}" \
+		-c "${.CURDIR}/vecLib/libLinearAlgebra/LinearAlgebra.c" -o "${BUILD_OUT}/obj/LinearAlgebra.o"
+	${CC} -shared -dylib ${COMMON_LDFLAGS} ${DYLIB_FILE_FLAGS} \
+		-o "${VECLIB_VER}/libLinearAlgebra.dylib" \
+		"${BUILD_OUT}/obj/LinearAlgebra.o" \
+		"${VECLIB_VER}/libBLAS.dylib" \
+		"${VECLIB_VER}/libLAPACK.dylib" \
+		-Wl,-install_name,"${VECLIB_DIR_INAME}/libLinearAlgebra.dylib" \
+		-Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0 \
+		-lm -lSystem
+	# 7d. Build vecLib/libSparse.dylib (cur 1.0.0, compat 1.0.0, Eigen 3.4.0 MPL-2.0)
+	${CXX} ${COMMON_CXXFLAGS} -DEIGEN_MPL2_ONLY -F"${SUBFWS_DIR}" -I"${EIGEN_INC}" \
+		-c "${.CURDIR}/vecLib/libSparse/Sparse.cpp" -o "${BUILD_OUT}/obj/Sparse.o"
+	${CXX} -shared -dylib ${COMMON_LDFLAGS} \
+		-o "${VECLIB_VER}/libSparse.dylib" \
+		"${BUILD_OUT}/obj/Sparse.o" \
+		-Wl,-exported_symbols_list,"${.CURDIR}/vecLib/libSparse/exports.txt" \
+		-Wl,-install_name,"${VECLIB_DIR_INAME}/libSparse.dylib" \
+		-Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0 \
+		-lc++ -lm -lSystem
+	# 7e. Build vecLib/libSparseBLAS.dylib (cur 1.0.0, compat 1.0.0, Eigen 3.4.0 MPL-2.0)
+	${CXX} ${COMMON_CXXFLAGS} -DEIGEN_MPL2_ONLY -F"${SUBFWS_DIR}" -I"${EIGEN_INC}" \
+		-c "${.CURDIR}/vecLib/libSparseBLAS/SparseBLAS.cpp" -o "${BUILD_OUT}/obj/SparseBLAS.o"
+	${CXX} -shared -dylib ${COMMON_LDFLAGS} \
+		-o "${VECLIB_VER}/libSparseBLAS.dylib" \
+		"${BUILD_OUT}/obj/SparseBLAS.o" \
+		-Wl,-exported_symbols_list,"${.CURDIR}/vecLib/libSparseBLAS/exports.txt" \
+		-Wl,-install_name,"${VECLIB_DIR_INAME}/libSparseBLAS.dylib" \
+		-Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0 \
+		-lc++ -lm -lSystem
+	# 7f. Build vecLib/libQuadrature.dylib (cur 1.0.0, compat 1.0.0)
+	${CC} ${COMMON_CFLAGS} -F"${SUBFWS_DIR}" \
+		-c "${.CURDIR}/vecLib/libQuadrature/Quadrature.c" -o "${BUILD_OUT}/obj/Quadrature.o"
+	${CC} -shared -dylib ${COMMON_LDFLAGS} \
+		-o "${VECLIB_VER}/libQuadrature.dylib" \
+		"${BUILD_OUT}/obj/Quadrature.o" \
+		-Wl,-install_name,"${VECLIB_DIR_INAME}/libQuadrature.dylib" \
+		-Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0 \
+		-lm -lSystem
+	# 8. Build clean placeholder sub-libraries (libBNNS reserved for P8-IMG-5)
 .for p in ${PLACEHOLDER_LIBS}
 	${CC} -shared -dylib ${COMMON_LDFLAGS} \
 		-o "${VECLIB_VER}/${p}.dylib" "${BUILD_OUT}/obj/empty.o" \

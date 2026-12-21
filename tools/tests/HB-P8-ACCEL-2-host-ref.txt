@@ -1,0 +1,14 @@
+# Host macOS Accelerate.framework P8-ACCEL-2 reference output
+# Host: Darwin 25.0.0 arm64 / macOS 26.0
+
+PASS vDSP_fft_zrip_zrop_zip_Log2N_4_14    f32_err=6.557e-07 f64_err=9.437e-16 dc_2x_err=1.872e-07
+PASS vDSP_fft_4thread_concurrent_stress   threads=4 iters=60x4 races=0
+PASS vDSP_DFT_zrop_zop_nonpow2            f32_err=9.527e-07 f64_err=1.277e-15 N={48,80,240,960}
+PASS vDSP_biquad_and_biquadm              biquad_f32=8.539e-08 biquad_f64=2.776e-16 biquadm_ch_diff=0.000e+00
+PASS vDSP_conv_desamp_mmul_windows        conv=30.0 desamp=60.0 mmul=154.0 hann8=1.0000 hamm0=0.0800
+PASS vDSP_vector_and_complex_ops          sve=2.0 maxmg=5.0 zabs0=5.0 ddot=20.0
+PASS vForce_sleef_u10_and_edge_cases      max_ulp_f32=2 max_ulp_f64=2 fortran_alias=1
+PASS libLinearAlgebra_prod_solve_norm     status=0 x_err=4.441e-16 res_l2=1.776e-15
+PASS libSparse_Chol_QR_and_SparseBLAS     spmv=0.000e+00 chol=6.661e-16 qr=4.441e-16 sblas=0.000e+00
+PASS libQuadrature_QNG_QAG_QAGS           qng_sin=0.000e+00 qag_sin=0.000e+00 qags_sing=1.110e-16
+SUMMARY pass=10 fail=0
