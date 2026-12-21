@@ -283,7 +283,7 @@ Before committing any slot, verify `lipo -archs` (`arm64` only in `../build/sysr
 *Queued for fleet / smarter-model execution after Phase 7 Desktop Gold reaches 100% (dual-arch `arm64` + `amd64`). Note: `HB-L2-swift6-dyld` (Swift 6.2 runtime + `dyld` Foundation overlay) is already DONE.*
 
 ### Phase 8 Live Status Snapshot (Updated 2026-12-21)
-*Tracks landed `P8-*` work packages on `main` (23 tickets DONE; Stage 12 complete) vs. remaining tickets and immediately unblocked next waves.*
+*Tracks landed `P8-*` work packages on `main` (24 tickets DONE; Stage 12 complete) vs. remaining tickets and immediately unblocked next waves.*
 
 > **P0 TOP PRIORITY (Live QEMU Interactive Desktop Regressions — see `Docs/fleet/HARD-BLOCKERS.md`):** Before advancing new Phase 8 feature waves, fleet must clear **`P0-DESK-1`** (`2560x1600@2x` boot instead of blurry `1280x800@2x`), **`P0-DESK-2`** (real arrow hardware cursor replacing `IOVirtIOGPU` placeholder triangle, reliable mouse input, working window titlebar dragging, titled/draggable `Alacritty`), **`P0-DESK-3`** (`SIGSEGV far=0x10` crash storm in `Atlas`/Filer, `System Settings`, `Alacritty`, `HB-L5-Storyboard`), and **`P0-DESK-4`** (`eden-ipconfigd` DHCP tight-loop spam + lag spikes) on both `arm64` + `amd64`.
 
@@ -292,7 +292,7 @@ Before committing any slot, verify `lipo -archs` (`arm64` only in `../build/sysr
 | **Stage 3** | Native OS Apps | `P8-T1` (`Filer.app`) | Activity Monitor, Disk Utility, Console | Activity Monitor, Disk Utility, Console |
 | **Stage 3.5** | Font Rendering & License Hygiene | `P8-FONT-1` | `P8-FONT-2`, `P8-FONT-3`, `P8-FONT-4` | `P8-FONT-2` |
 | **Stage 3.6** | GPU Compositor & Metal (`Venus`) | `P8-GPU-1`, `P8-GPU-2`, `P8-GPU-4` | `P8-GPU-3` | `P8-GPU-3` |
-| **Stage 4** | SwiftUI / Combine / Observation / AG | — | `P8-SUI-1..4` | `P8-SUI-1`, `P8-SUI-2` |
+| **Stage 4** | SwiftUI / Combine / Observation / AG | `P8-SUI-1` | `P8-SUI-2`, `P8-SUI-3`, `P8-SUI-4` | `P8-SUI-2` |
 | **Stage 5** | CoreAudio & AVFoundation / VideoToolbox | `P8-MEDIA-1` | `P8-MEDIA-2`, `P8-MEDIA-3`, `P8-MEDIA-4` | `P8-MEDIA-2` |
 | **Stage 6** | WebKit (`WKWebView`) & JSC | `P8-WEB-1` | `P8-WEB-2`, `P8-WEB-3`, `P8-WEB-4` | *(after `P8-FONT-3`)* |
 | **Stage 7** | Multi-Monitor HiDPI, ColorSync & HID | `P8-UX-1` | `P8-UX-2`, `P8-UX-3`, `P8-UX-4` | `P8-UX-2`, `P8-UX-3` |

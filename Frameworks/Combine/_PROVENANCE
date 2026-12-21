@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+# Upstream Provenance for Frameworks/Combine
+
+Component: Combine.framework (OpenCombine)
+Upstream Repository: https://github.com/OpenCombine/OpenCombine
+Upstream Commit: 1c6f02c7ed8140c0ba7a783aaddb6e0685a0037b
+License: MIT (Copyright (c) 2019 Sergej Jaskiewicz; see OpenCombine/LICENSE)
+Vendored Subtrees:
+  - Sources/COpenCombineHelpers
+  - Sources/OpenCombine
+  - Sources/OpenCombineDispatch
+  - Sources/OpenCombineFoundation
+Date Vendored: 2026-12-21
+Local Modifications (for Swift 6.2 -enable-library-evolution & stock MacOSX.sdk ABI parity):
+  - Added @frozen on AnyPublisher, AnySubscriber, Subscribers.Demand, Subscribers.Completion
+    matching stock MacOSX.sdk Combine.swiftinterface ABI.
+  - Changed internal @inlinable init/deinit on non-fixed-layout helper classes in
+    AnyPublisher.swift, AnySubscriber.swift, and ImmediateScheduler.swift to @usableFromInline
+    / non-inlinable for -enable-library-evolution compliance.
+  - Added EdenOS-original MPL-2.0 ABI shims in EdenCombineShims/ for canonical
+    DispatchQueue: Combine.Scheduler conformance in module Dispatch.
+Hard Rejections Verified:
+  - NOT rule-forks/OpenCombine-OpenCombine (AGPL-3.0)
+  - NOT OpenSwiftUIProject/DarwinPrivateFrameworks
