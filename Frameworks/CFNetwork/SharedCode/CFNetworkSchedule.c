@@ -71,9 +71,11 @@ _CFTypeScheduleOnRunLoop(CFTypeRef obj, CFRunLoopRef runLoop, CFStringRef runLoo
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))CFHostScheduleWithRunLoop;
 	}
 	
+#if 0 /* EdenOS: SCNetworkReachability/Connection not needed by CFNetServices */
 	else if (t == SCNetworkReachabilityGetTypeID()) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))SCNetworkReachabilityScheduleWithRunLoop;
 	}
+#endif
 	
 	else if (t == CFRunLoopTimerGetTypeID()) {
 		src = CFRetain(obj);
@@ -92,9 +94,11 @@ _CFTypeScheduleOnRunLoop(CFTypeRef obj, CFRunLoopRef runLoop, CFStringRef runLoo
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))CFNetServiceMonitorScheduleWithRunLoop;
 	}
 
+#if 0 /* EdenOS: SCNetworkReachability/Connection not needed by CFNetServices */
 	else if (t == SCNetworkConnectionGetTypeID()) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))SCNetworkConnectionScheduleWithRunLoop;
 	}
+#endif
 	
 	
 	/* If a source was retrieved, need to add the source */
@@ -146,9 +150,11 @@ _CFTypeUnscheduleFromRunLoop(CFTypeRef obj, CFRunLoopRef runLoop, CFStringRef ru
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))CFHostUnscheduleFromRunLoop;
 	}
 	
+#if 0 /* EdenOS: SCNetworkReachability/Connection not needed by CFNetServices */
 	else if (t == SCNetworkReachabilityGetTypeID()) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))SCNetworkReachabilityUnscheduleFromRunLoop;
 	}
+#endif
 	
 	else if (t == CFRunLoopTimerGetTypeID()) {
 		src = CFRetain(obj);
@@ -167,9 +173,11 @@ _CFTypeUnscheduleFromRunLoop(CFTypeRef obj, CFRunLoopRef runLoop, CFStringRef ru
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))CFNetServiceMonitorUnscheduleFromRunLoop;
 	}
 	
+#if 0 /* EdenOS: SCNetworkReachability/Connection not needed by CFNetServices */
 	else if (t == SCNetworkConnectionGetTypeID()) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))SCNetworkConnectionUnscheduleFromRunLoop;
 	}
+#endif
 	
 	/* If a source was retrieved, need to remove it */
 	if (src) {
@@ -237,13 +245,17 @@ _CFTypeScheduleOnMultipleRunLoops(CFTypeRef obj, CFArrayRef schedules) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))CFNetServiceMonitorScheduleWithRunLoop;
 	}
 	
+#if 0 /* EdenOS: SCNetworkReachability/Connection not needed by CFNetServices */
 	else if (t == SCNetworkReachabilityGetTypeID()) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))SCNetworkReachabilityScheduleWithRunLoop;
 	}
+#endif
 	
+#if 0 /* EdenOS: SCNetworkReachability/Connection not needed by CFNetServices */
 	else if (t == SCNetworkConnectionGetTypeID()) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))SCNetworkConnectionScheduleWithRunLoop;
 	}
+#endif
 	
 	/* If a source was retrieved, need to add the source to the list of run loops */
 	if (src) {
@@ -309,9 +321,11 @@ _CFTypeUnscheduleFromMultipleRunLoops(CFTypeRef obj, CFArrayRef schedules) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))CFHostUnscheduleFromRunLoop;
 	}
 	
+#if 0 /* EdenOS: SCNetworkReachability/Connection not needed by CFNetServices */
 	else if (t == SCNetworkReachabilityGetTypeID()) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))SCNetworkReachabilityUnscheduleFromRunLoop;
 	}
+#endif
 	
 	else if (t == CFRunLoopTimerGetTypeID()) {
 		src = CFRetain(obj);
@@ -330,9 +344,11 @@ _CFTypeUnscheduleFromMultipleRunLoops(CFTypeRef obj, CFArrayRef schedules) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))CFNetServiceMonitorUnscheduleFromRunLoop;
 	}
 	
+#if 0 /* EdenOS: SCNetworkReachability/Connection not needed by CFNetServices */
 	else if (t == SCNetworkConnectionGetTypeID()) {
 		fn = (void(*)(CFTypeRef, CFRunLoopRef, CFStringRef))SCNetworkConnectionUnscheduleFromRunLoop;
 	}
+#endif
 	
 	/* If a source was retrieved, need to remove it from the list of run loops*/
 	if (src) {
@@ -393,9 +409,11 @@ _CFTypeInvalidate(CFTypeRef obj) {
 		CFHostSetClient((CFHostRef)obj, NULL, NULL);
 	}
 	
+#if 0 /* EdenOS: SCNetworkReachability/Connection not needed by CFNetServices */
 	else if (t == SCNetworkReachabilityGetTypeID()) {
 		SCNetworkReachabilitySetCallback((SCNetworkReachabilityRef)obj, NULL, NULL);
 	}
+#endif
 	
 	else if (t == CFRunLoopTimerGetTypeID()) {
 		CFRunLoopTimerInvalidate((CFRunLoopTimerRef)obj);
@@ -413,9 +431,11 @@ _CFTypeInvalidate(CFTypeRef obj) {
 		CFNetServiceMonitorInvalidate((CFNetServiceMonitorRef)obj);
 	}
 	
+#if 0 /* EdenOS: SCNetworkReachability/Connection not needed by CFNetServices */
 	else if (t == SCNetworkReachabilityGetTypeID()) {
 		SCNetworkConnectionStop((SCNetworkConnectionRef)obj, FALSE);
 	}
+#endif
 }
 
 

@@ -88,5 +88,9 @@
 #endif
 
 
+#ifndef __CFPROXYSUPPORT__
+#include <CFNetwork/CFProxySupport.h>
+#endif
+
 #endif /* __CFNETWORK__ */
 

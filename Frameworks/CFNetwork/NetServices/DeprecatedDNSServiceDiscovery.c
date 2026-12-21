@@ -30,8 +30,9 @@
  */
 
 #include "DeprecatedDNSServiceDiscovery.h"
+#include <errno.h>
 
-
+#if __has_include(<DNSServiceDiscovery/DNSServiceDiscovery.h>)
 
 dns_service_discovery_ref DNSServiceRegistrationCreate_Deprecated
 (
@@ -77,3 +78,43 @@ DNSServiceRegistrationReplyErrorType DNSServiceRegistrationUpdateRecord_Deprecat
 {
 	return DNSServiceRegistrationUpdateRecord(ref, reference, rdlen, rdata, ttl);
 }
+
+#else
+
+void DNSServiceDiscovery_handleReply(void *replyMsg) { (void)replyMsg; }
+
+dns_service_discovery_ref DNSServiceRegistrationCreate_Deprecated(
+	const char *name, const char *regtype, const char *domain, uint16_t port,
+	const char *txtRecord, DNSServiceRegistrationReply callBack, void *context)
+{
+	(void)name; (void)regtype; (void)domain; (void)port; (void)txtRecord; (void)callBack; (void)context;
+	errno = ENOTSUP;
+	return NULL;
+}
+
+dns_service_discovery_ref DNSServiceResolverResolve_Deprecated(
+	const char *name, const char *regtype, const char *domain,
+	DNSServiceResolverReply callBack, void *context)
+{
+	(void)name; (void)regtype; (void)domain; (void)callBack; (void)context;
+	errno = ENOTSUP;
+	return NULL;
+}
+
+mach_port_t DNSServiceDiscoveryMachPort_Deprecated(dns_service_discovery_ref dnsServiceDiscovery) {
+	(void)dnsServiceDiscovery;
+	return MACH_PORT_NULL;
+}
+
+void DNSServiceDiscoveryDeallocate_Deprecated(dns_service_discovery_ref dnsServiceDiscovery) {
+	(void)dnsServiceDiscovery;
+}
+
+DNSServiceRegistrationReplyErrorType DNSServiceRegistrationUpdateRecord_Deprecated(
+	dns_service_discovery_ref ref, DNSRecordReference reference, uint16_t rdlen, const char *rdata, uint32_t ttl)
+{
+	(void)ref; (void)reference; (void)rdlen; (void)rdata; (void)ttl;
+	return -1;
+}
+
+#endif

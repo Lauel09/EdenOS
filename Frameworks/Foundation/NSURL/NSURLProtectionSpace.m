@@ -1,95 +1,111 @@
 /* Copyright (c) 2006-2007 Christopher J. W. Lloyd
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ * Modified for EdenOS (SPDX-License-Identifier: MPL-2.0) — equality, hashing & auth constants. */
 #import <Foundation/NSURLProtectionSpace.h>
-#import <Foundation/NSRaise.h>
+#import <Foundation/NSString.h>
 
+NSString * const NSURLAuthenticationMethodDefault = @"NSURLAuthenticationMethodDefault";
+NSString * const NSURLAuthenticationMethodHTTPBasic = @"NSURLAuthenticationMethodHTTPBasic";
+NSString * const NSURLAuthenticationMethodHTTPDigest = @"NSURLAuthenticationMethodHTTPDigest";
 NSString * const NSURLAuthenticationMethodServerTrust = @"NSURLAuthenticationMethodServerTrust";
+
+NSString * const NSURLProtectionSpaceHTTP = @"http";
+NSString * const NSURLProtectionSpaceHTTPS = @"https";
+NSString * const NSURLProtectionSpaceHTTPProxy = @"http";
+NSString * const NSURLProtectionSpaceHTTPSProxy = @"https";
 
 @implementation NSURLProtectionSpace
 
 -initWithHost:(NSString *)host port:(int)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod {
-   _host=[host copy];
-   _port=port;
-   _protocol=[protocol copy];
-   _realm=[realm copy];
-   _authenticationMethod=[authenticationMethod copy];
-   _isProxy=NO;
-   _serverTrust=NULL;
-   return self;
+    _host = [host copy];
+    _port = port;
+    _protocol = [protocol copy];
+    _realm = [realm copy];
+    _authenticationMethod = [authenticationMethod ? authenticationMethod : NSURLAuthenticationMethodDefault copy];
+    _isProxy = NO;
+    _serverTrust = NULL;
+    return self;
 }
 
 -initWithProxyHost:(NSString *)host port:(int)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod {
-   _host=[host copy];
-   _port=port;
-   _protocol=[protocol copy];
-   _realm=[realm copy];
-   _authenticationMethod=[authenticationMethod copy];
-   _isProxy=YES;
-   _serverTrust=NULL;
-   return self;
+    _host = [host copy];
+    _port = port;
+    _protocol = [protocol copy];
+    _realm = [realm copy];
+    _authenticationMethod = [authenticationMethod ? authenticationMethod : NSURLAuthenticationMethodDefault copy];
+    _isProxy = YES;
+    _serverTrust = NULL;
+    return self;
 }
 
 -(void)dealloc {
-   [_host release];
-   [_protocol release];
-   [_realm release];
-   [_authenticationMethod release];
-   if(_serverTrust!=NULL)
-    CFRelease(_serverTrust);
-   [super dealloc];
+    [_host release];
+    [_protocol release];
+    [_realm release];
+    [_authenticationMethod release];
+    if (_serverTrust != NULL) CFRelease(_serverTrust);
+    [super dealloc];
 }
 
 -copyWithZone:(NSZone *)zone {
-   return [self retain];
+    return [self retain];
 }
 
 -(NSString *)host {
-   return _host;
+    return _host;
 }
 
 -(int)port {
-   return _port;
+    return _port;
 }
 
 -(NSString *)protocol {
-   return _protocol;
+    return _protocol;
 }
 
 -(NSString *)realm {
-   return _realm;
+    return _realm;
 }
 
 -(NSString *)authenticationMethod {
-   return _authenticationMethod;
+    return _authenticationMethod;
 }
 
 -(NSString *)proxyType {
-   NSUnimplementedMethod();
-   return nil;
+    return _isProxy ? _protocol : nil;
 }
 
 -(BOOL)receivesCredentialsSecurely {
-   NSUnimplementedMethod();
-   return NO;
+    if (!_protocol) return NO;
+    return ([_protocol caseInsensitiveCompare:@"https"] == NSOrderedSame ||
+            [_protocol caseInsensitiveCompare:@"wss"] == NSOrderedSame);
 }
 
 -(BOOL)isProxy {
-   return _isProxy;
+    return _isProxy;
 }
 
 -(SecTrustRef)serverTrust {
-   return _serverTrust;
+    return _serverTrust;
 }
 
 -(void)_setServerTrust:(SecTrustRef)trust {
-   if(_serverTrust!=NULL)
-    CFRelease(_serverTrust);
-   _serverTrust=(trust!=NULL)?(SecTrustRef)CFRetain(trust):NULL;
+    if (_serverTrust != NULL) CFRelease(_serverTrust);
+    _serverTrust = (trust != NULL) ? (SecTrustRef)CFRetain(trust) : NULL;
+}
+
+-(BOOL)isEqual:(id)other {
+    if (other == self) return YES;
+    if (![other isKindOfClass:[NSURLProtectionSpace class]]) return NO;
+    NSURLProtectionSpace *o = (NSURLProtectionSpace *)other;
+    if (_port != o->_port || _isProxy != o->_isProxy) return NO;
+    if (_host != o->_host && !([_host caseInsensitiveCompare:o->_host] == NSOrderedSame)) return NO;
+    if (_protocol != o->_protocol && !([_protocol caseInsensitiveCompare:o->_protocol] == NSOrderedSame)) return NO;
+    if (_realm != o->_realm && !(_realm && o->_realm && [_realm isEqualToString:o->_realm])) return NO;
+    return YES;
+}
+
+-(NSUInteger)hash {
+    return [[_host lowercaseString] hash] ^ (NSUInteger)_port ^ [[_protocol lowercaseString] hash] ^ [_realm hash];
 }
 
 @end

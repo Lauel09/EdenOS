@@ -30,7 +30,21 @@
  */
 
 
+#if __has_include(<DNSServiceDiscovery/DNSServiceDiscovery.h>)
 #include <DNSServiceDiscovery/DNSServiceDiscovery.h>
+#else
+#include <stdint.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <mach/mach.h>
+typedef void *dns_service_discovery_ref;
+typedef void *DNSRecordReference;
+typedef uint32_t DNSServiceDiscoveryReplyFlags;
+typedef int DNSServiceRegistrationReplyErrorType;
+typedef void (*DNSServiceRegistrationReply)(int errorCode, void *context);
+typedef void (*DNSServiceResolverReply)(struct sockaddr *interface, struct sockaddr *address, const char *txtRecord, DNSServiceDiscoveryReplyFlags flags, void *context);
+extern void DNSServiceDiscovery_handleReply(void *replyMsg);
+#endif
 
 
 dns_service_discovery_ref DNSServiceRegistrationCreate_Deprecated

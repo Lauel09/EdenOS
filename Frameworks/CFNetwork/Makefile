@@ -8,7 +8,7 @@ INFO_PLIST = Info.plist
 
 HEADERS = CFFTPStream.h CFHost.h CFHTTPAuthentication.h CFHTTPMessage.h \
 	CFHTTPStream.h CFNetDiagnostics.h CFNetServices.h CFNetwork.h \
-	CFNetworkDefs.h CFSocketStream.h
+	CFNetworkDefs.h CFProxySupport.h CFSocketStream.h
 
 PRIVATE_HEADERS = CFFTPStreamPriv.h CFHostPriv.h CFHTTPConnectionPriv.h \
 	CFHTTPMessagePriv.h CFHTTPServerPriv.h CFHTTPStreamPriv.h \
@@ -18,15 +18,28 @@ PRIVATE_HEADERS = CFFTPStreamPriv.h CFHostPriv.h CFHTTPConnectionPriv.h \
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
-SRCS = eden/CFNetworkEden.c
+SRCS = eden/CFNetworkEden.c \
+	NetServices/CFNetServices.c \
+	NetServices/CFNetServiceBrowser.c \
+	NetServices/CFNetServiceMonitor.c \
+	NetServices/DeprecatedDNSServiceDiscovery.c \
+	SharedCode/CFNetworkSchedule.c
 
-CFLAGS += --sysroot=${EDEN_SDKROOT} -fblocks -I${.CURDIR:H}/CoreFoundation \
+CFLAGS += --sysroot=${EDEN_SDKROOT} -fblocks -I${.CURDIR} -I${.CURDIR:H} \
+	-I${.CURDIR}/SharedCode -I${.CURDIR}/Proxies -I${.CURDIR}/NetServices \
+	-I${.CURDIR:H}/CoreFoundation \
 	-I${.CURDIR:H}/Security/eden -I${.CURDIR}/../../Libraries/Libsystem/libsystem_network \
+	-I${.CURDIR}/../../BSD/usr.sbin/mDNSResponder/mDNSShared \
+	-I${EDEN_SDKROOT}/usr/include -I${EDEN_SDKROOT}/usr/include/arpa \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
-	-Wno-nullability-completeness
+	-Wno-nullability-completeness -Wno-deprecated-declarations \
+	-Wno-int-to-void-pointer-cast -Wno-pointer-to-int-cast \
+	-Wno-incompatible-pointer-types -Wno-unused-function -Wno-unused-variable
 LDFLAGS += --sysroot=${EDEN_SDKROOT} -F${EDEN_SDKROOT}/System/Library/Frameworks \
+	-L${SYSROOT_DIR}/usr/lib -L${EDEN_SDKROOT}/usr/lib \
 	-Wl,-current_version,1498.700.2 -Wl,-compatibility_version,1.0.0 \
-	-framework CoreFoundation -framework Security -framework Network -lSystem
+	-framework CoreFoundation -framework Security -framework Network \
+	-framework SystemConfiguration -lcurl -lSystem
 
 fmwk-install-hook:
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/

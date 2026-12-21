@@ -1,14 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: MPL-2.0
 # build-sysroot-pcre-curl.sh -- Reproducible out-of-tree dual-arch (arm64 + amd64)
-# builder for upstream PCRE 8.45 (BSD-3-Clause) and curl 8.7.1 (curl/MIT license,
-# linked statically with Apache-2.0 OpenSSL 3.x + sysroot libz.1.dylib).
+# builder for:
+#   - PCRE 8.45 (BSD-3-Clause): /usr/lib/libpcre.0.dylib
+#   - zstd 1.6.0 (BSD-3-Clause): /usr/lib/libzstd.1.dylib + headers + .pc
+#   - sqlite3 (Public Domain, in-tree contrib/sqlite3): /usr/lib/libsqlite3.dylib + headers
+#   - curl 8.24.0 (MIT/curl): /usr/lib/libcurl.4.dylib + headers + .pc
+#     linked directly against P8-NET-1 staged sysroot shared dylibs:
+#     OpenSSL 3.5 (libssl.3/libcrypto.3), nghttp2, ngtcp2, ngtcp2_crypto_ossl,
+#     nghttp3, c-ares, libzstd, libz. Zero duplicate vendoring.
 #
-# Stages:
-#   ../build/sysroot-<arch>/usr/lib/libpcre.0.dylib
-#   ../build/sysroot-<arch>/usr/lib/libcurl.4.dylib
-#
-# Usage: tools/build-sysroot-pcre-curl.sh [--arch arm64|amd64|both] [--clean]
+# Usage: tools/build-sysroot-pcre-curl.sh [--arch arm64|amd64|both] [--only all|pcre|zstd|sqlite3|curl] [--clean]
 set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -18,38 +20,50 @@ BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
+EDEN_SDK_ARM64="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+EDEN_SDK_AMD64="$ROOT/out/amd64-sdk"
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 
 PCRE_VER="${PCRE_VER:-8.45}"
-CURL_VER="${CURL_VER:-8.7.1}"
-OPENSSL_VER="${OPENSSL_VER:-3.0.18}"
+ZSTD_VER="${ZSTD_VER:-1.6.0}"
+CURL_VER="${CURL_VER:-8.24.0}"
 
 PCRE_TARBALL="$TARBALL_DIR/pcre-${PCRE_VER}.tar.gz"
+ZSTD_TARBALL="$TARBALL_DIR/zstd-${ZSTD_VER}.tar.gz"
 CURL_TARBALL="$TARBALL_DIR/curl-${CURL_VER}.tar.gz"
-OPENSSL_TARBALL="$TARBALL_DIR/openssl-${OPENSSL_VER}.tar.gz"
 
 PCRE_SRC="$THIRD_PARTY/pcre-${PCRE_VER}"
+ZSTD_SRC="$THIRD_PARTY/zstd-${ZSTD_VER}"
 CURL_SRC="$THIRD_PARTY/curl-${CURL_VER}"
-OPENSSL_SRC="$THIRD_PARTY/openssl-${OPENSSL_VER}"
+SQLITE_SRC="$ROOT/contrib/sqlite3"
 
 ARCH_MODE="both"
+ONLY_COMP="all"
 CLEAN_BUILD=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
             shift
-            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2; exit 2; }
+            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|both] [--only all|pcre|zstd|sqlite3|curl] [--clean]" >&2; exit 2; }
             ARCH_MODE="$1"
             ;;
         --arch=*)
             ARCH_MODE="${1#--arch=}"
             ;;
+        --only)
+            shift
+            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|both] [--only all|pcre|zstd|sqlite3|curl] [--clean]" >&2; exit 2; }
+            ONLY_COMP="$1"
+            ;;
+        --only=*)
+            ONLY_COMP="${1#--only=}"
+            ;;
         --clean)
             CLEAN_BUILD=1
             ;;
         *)
-            echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2
+            echo "usage: $0 [--arch arm64|amd64|both] [--only all|pcre|zstd|sqlite3|curl] [--clean]" >&2
             exit 2
             ;;
     esac
@@ -64,91 +78,46 @@ esac
 fetch_sources() {
     mkdir -p "$TARBALL_DIR"
 
-    if [ ! -f "$PCRE_TARBALL" ]; then
-        echo "[fetch] Downloading PCRE ${PCRE_VER} (BSD-3-Clause)..."
-        curl -fL --retry 3 -o "$PCRE_TARBALL" \
-            "https://sourceforge.net/projects/pcre/files/pcre/${PCRE_VER}/pcre-${PCRE_VER}.tar.gz/download" \
-        || curl -fL --retry 3 -o "$PCRE_TARBALL" \
-            "https://ftp.exim.org/pub/pcre/pcre-${PCRE_VER}.tar.gz"
-    fi
-
-    if [ ! -f "$CURL_TARBALL" ]; then
-        echo "[fetch] Downloading curl ${CURL_VER} (MIT/curl)..."
-        curl -fL --retry 3 -o "$CURL_TARBALL" \
-            "https://curl.se/download/curl-${CURL_VER}.tar.gz"
-    fi
-
-    if [ ! -f "$OPENSSL_TARBALL" ]; then
-        echo "[fetch] Downloading OpenSSL ${OPENSSL_VER} (Apache-2.0)..."
-        curl -fL --retry 3 -o "$OPENSSL_TARBALL" \
-            "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VER}/openssl-${OPENSSL_VER}.tar.gz"
-    fi
-
-    if [ ! -f "$PCRE_SRC/configure" ]; then
-        echo "[extract] Extracting PCRE ${PCRE_VER} -> $PCRE_SRC"
-        rm -rf "$PCRE_SRC"
-        mkdir -p "$PCRE_SRC"
-        tar -xzf "$PCRE_TARBALL" -C "$PCRE_SRC" --strip-components=1
-    fi
-
-    if [ ! -f "$CURL_SRC/configure" ]; then
-        echo "[extract] Extracting curl ${CURL_VER} -> $CURL_SRC"
-        rm -rf "$CURL_SRC"
-        mkdir -p "$CURL_SRC"
-        tar -xzf "$CURL_TARBALL" -C "$CURL_SRC" --strip-components=1
-    fi
-
-    if [ ! -f "$OPENSSL_SRC/Configure" ]; then
-        echo "[extract] Extracting OpenSSL ${OPENSSL_VER} -> $OPENSSL_SRC"
-        rm -rf "$OPENSSL_SRC"
-        mkdir -p "$OPENSSL_SRC"
-        tar -xzf "$OPENSSL_TARBALL" -C "$OPENSSL_SRC" --strip-components=1
-    fi
-}
-
-ensure_openssl_arch() {
-    local arch="$1"
-    local clang_arch="$arch"
-    local ssl_target="darwin64-arm64-cc"
-    local min_ver="11.0"
-    if [ "$arch" = "amd64" ]; then
-        clang_arch="x86_64"
-        ssl_target="darwin64-x86_64-cc"
-        min_ver="10.15"
-    fi
-
-    local sysroot="$BUILD_ROOT/sysroot-$arch"
-    local ssl_build="$BUILD_ROOT/openssl-$arch"
-    local ssl_prefix="$ssl_build/prefix"
-
-    if [ -f "$ssl_prefix/lib/libssl.a" ] && [ -f "$ssl_prefix/lib/libcrypto.a" ] \
-       && [ -f "$ssl_prefix/include/openssl/ssl.h" ]; then
-        local cur_arch
-        cur_arch=$(lipo -archs "$ssl_prefix/lib/libssl.a" 2>/dev/null || true)
-        if [ "$cur_arch" = "$clang_arch" ]; then
-            echo "[openssl-$arch] Reusing existing static libssl.a + libcrypto.a ($cur_arch)"
-            return 0
+    if [ "$ONLY_COMP" = "all" ] || [ "$ONLY_COMP" = "pcre" ]; then
+        if [ ! -f "$PCRE_TARBALL" ]; then
+            echo "[fetch] Downloading PCRE ${PCRE_VER} (BSD-3-Clause)..."
+            curl -4 -fL --retry 3 -o "$PCRE_TARBALL" \
+                "https://sourceforge.net/projects/pcre/files/pcre/${PCRE_VER}/pcre-${PCRE_VER}.tar.gz/download" \
+            || curl -4 -fL --retry 3 -o "$PCRE_TARBALL" \
+                "https://ftp.exim.org/pub/pcre/pcre-${PCRE_VER}.tar.gz"
+        fi
+        if [ ! -f "$PCRE_SRC/configure" ]; then
+            echo "[extract] Extracting PCRE ${PCRE_VER} -> $PCRE_SRC"
+            rm -rf "$PCRE_SRC" && mkdir -p "$PCRE_SRC"
+            tar -xzf "$PCRE_TARBALL" -C "$PCRE_SRC" --strip-components=1
         fi
     fi
 
-    echo "[openssl-$arch] Building static OpenSSL ${OPENSSL_VER} ($ssl_target)..."
-    rm -rf "$ssl_build"
-    mkdir -p "$ssl_build"
-    (
-        cd "$ssl_build"
-        CC="/usr/bin/clang" \
-        CFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common" \
-        LDFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system" \
-        perl "$OPENSSL_SRC/Configure" "$ssl_target" \
-            no-shared no-tests no-dso no-async no-engine no-legacy \
-            --prefix="$ssl_prefix" \
-            --openssldir="/etc/ssl"
-        make -j"$JOBS" build_libs
-        make install_dev
-    )
-    local got_arch
-    got_arch=$(lipo -archs "$ssl_prefix/lib/libssl.a")
-    [ "$got_arch" = "$clang_arch" ] || { echo "FAIL: libssl.a arch=$got_arch expected=$clang_arch" >&2; exit 1; }
+    if [ "$ONLY_COMP" = "all" ] || [ "$ONLY_COMP" = "zstd" ] || [ "$ONLY_COMP" = "curl" ]; then
+        if [ ! -f "$ZSTD_TARBALL" ]; then
+            echo "[fetch] Downloading zstd ${ZSTD_VER} (BSD-3-Clause)..."
+            curl -4 -fL --retry 3 -o "$ZSTD_TARBALL" \
+                "https://github.com/facebook/zstd/releases/download/v${ZSTD_VER}/zstd-${ZSTD_VER}.tar.gz"
+        fi
+        if [ ! -f "$ZSTD_SRC/lib/zstd.h" ]; then
+            echo "[extract] Extracting zstd ${ZSTD_VER} -> $ZSTD_SRC"
+            rm -rf "$ZSTD_SRC" && mkdir -p "$ZSTD_SRC"
+            tar -xzf "$ZSTD_TARBALL" -C "$ZSTD_SRC" --strip-components=1
+        fi
+    fi
+
+    if [ "$ONLY_COMP" = "all" ] || [ "$ONLY_COMP" = "curl" ]; then
+        if [ ! -f "$CURL_TARBALL" ]; then
+            echo "[fetch] Downloading curl ${CURL_VER} (MIT/curl)..."
+            curl -4 -fL --retry 3 -o "$CURL_TARBALL" \
+                "https://curl.se/download/curl-${CURL_VER}.tar.gz"
+        fi
+        if [ ! -f "$CURL_SRC/configure" ]; then
+            echo "[extract] Extracting curl ${CURL_VER} -> $CURL_SRC"
+            rm -rf "$CURL_SRC" && mkdir -p "$CURL_SRC"
+            tar -xzf "$CURL_TARBALL" -C "$CURL_SRC" --strip-components=1
+        fi
+    fi
 }
 
 verify_staged_dylib() {
@@ -171,8 +140,8 @@ verify_staged_dylib() {
     deps=$(otool -L "$dylib" | tail -n +3 | awk '{print $1}')
     for dep in $deps; do
         case "$dep" in
-            /opt/homebrew/*|/usr/local/*)
-                echo "FAIL: $dylib links host path $dep" >&2
+            /opt/homebrew/*|/usr/local/*|/Users/*|@rpath/*|@loader_path/*)
+                echo "FAIL: $dylib links forbidden host/rpath path $dep" >&2
                 exit 1
                 ;;
         esac
@@ -185,27 +154,52 @@ verify_staged_dylib() {
         "${dylib#$sysroot}" "$got_arch" "$got_id" "$(echo "$deps" | tr '\n' ' ' | sed 's/ $//')"
 }
 
+stage_headers_to_sdks() {
+    local arch="$1"
+    local src_inc="$2"
+    local sysroot="$BUILD_ROOT/sysroot-$arch"
+    mkdir -p "$sysroot/usr/include"
+    cp -Rf "$src_inc/"* "$sysroot/usr/include/"
+    if [ "$arch" = "arm64" ] && [ -d "$EDEN_SDK_ARM64/usr/include" ]; then
+        cp -Rf "$src_inc/"* "$EDEN_SDK_ARM64/usr/include/"
+    fi
+    if [ "$arch" = "amd64" ] && [ -d "$EDEN_SDK_AMD64/usr/include" ]; then
+        cp -Rf "$src_inc/"* "$EDEN_SDK_AMD64/usr/include/"
+    fi
+}
+
 build_pcre_arch() {
     local arch="$1"
     local clang_arch="$arch"
     local host_triple="aarch64-apple-darwin"
     local min_ver="11.0"
+    local arch_extra=""
     if [ "$arch" = "amd64" ]; then
         clang_arch="x86_64"
         host_triple="x86_64-apple-darwin"
         min_ver="10.15"
+        arch_extra="-mno-avx -mno-avx2"
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-$arch"
     local build_dir="$THIRD_PARTY/pcre-build-$arch"
     [ -d "$sysroot/usr/lib" ] || { echo "FAIL: missing sysroot $sysroot" >&2; exit 1; }
 
+    if [ "$CLEAN_BUILD" -eq 0 ] && [ -f "$sysroot/usr/lib/libpcre.0.dylib" ]; then
+        local cur_arch
+        cur_arch=$(lipo -archs "$sysroot/usr/lib/libpcre.0.dylib" 2>/dev/null || true)
+        if [ "$cur_arch" = "$clang_arch" ]; then
+            verify_staged_dylib "$sysroot/usr/lib/libpcre.0.dylib" "$clang_arch" "/usr/lib/libpcre.0.dylib" "$sysroot"
+            return 0
+        fi
+    fi
+
     if [ "$CLEAN_BUILD" -eq 1 ]; then
         rm -rf "$build_dir"
     fi
     mkdir -p "$build_dir"
 
-    local cc_flags="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fPIC -fno-common"
+    local cc_flags="-arch $clang_arch $arch_extra -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fPIC -fno-common"
     local ld_flags="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system"
 
     echo "[pcre-$arch] Configuring upstream PCRE ${PCRE_VER} ($host_triple)..."
@@ -230,10 +224,8 @@ build_pcre_arch() {
             --disable-pcretest-libedit \
             --disable-pcretest-libreadline
 
-        echo "[pcre-$arch] Building libpcre.a..."
         make -j"$JOBS" libpcre.la
 
-        echo "[pcre-$arch] Linking /usr/lib/libpcre.0.dylib..."
         /usr/bin/clang -dynamiclib \
             -arch "$clang_arch" \
             -mmacosx-version-min="$min_ver" \
@@ -254,67 +246,207 @@ build_pcre_arch() {
     verify_staged_dylib "$sysroot/usr/lib/libpcre.0.dylib" "$clang_arch" "/usr/lib/libpcre.0.dylib" "$sysroot"
 }
 
-build_curl_arch() {
+build_zstd_arch() {
     local arch="$1"
     local clang_arch="$arch"
-    local host_triple="aarch64-apple-darwin"
     local min_ver="11.0"
+    local arch_extra=""
     if [ "$arch" = "amd64" ]; then
         clang_arch="x86_64"
-        host_triple="x86_64-apple-darwin"
         min_ver="10.15"
+        arch_extra="-mno-avx -mno-avx2"
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-$arch"
-    local ssl_prefix="$BUILD_ROOT/openssl-$arch/prefix"
-    local build_dir="$THIRD_PARTY/curl-build-$arch"
+    local build_dir="$THIRD_PARTY/zstd-${ZSTD_VER}-build-$arch"
+    local stage_inc="$build_dir/stage-include"
     [ -d "$sysroot/usr/lib" ] || { echo "FAIL: missing sysroot $sysroot" >&2; exit 1; }
-    [ -f "$sysroot/usr/lib/libz.1.dylib" ] || { echo "FAIL: missing $sysroot/usr/lib/libz.1.dylib" >&2; exit 1; }
-
-    ensure_openssl_arch "$arch"
 
     if [ "$CLEAN_BUILD" -eq 1 ]; then
         rm -rf "$build_dir"
     fi
-    mkdir -p "$build_dir"
+    mkdir -p "$build_dir/obj" "$stage_inc" "$sysroot/usr/lib/pkgconfig"
 
-    local cc_flags="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fPIC -fno-common"
-    local ld_flags="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system -L$ssl_prefix/lib"
+    echo "[zstd-$arch] Building upstream zstd ${ZSTD_VER} (BSD-3-Clause, $clang_arch)..."
+    local cc_flags="-arch $clang_arch $arch_extra -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fPIC -fno-common -DZSTD_DISABLE_ASM -DZSTD_MULTITHREAD=1 -I$ZSTD_SRC/lib -I$ZSTD_SRC/lib/common"
 
-    echo "[curl-$arch] Configuring upstream curl ${CURL_VER} ($host_triple, static OpenSSL ${OPENSSL_VER})..."
+    local objs=()
+    local src obj
+    for src in \
+        "$ZSTD_SRC"/lib/common/*.c \
+        "$ZSTD_SRC"/lib/compress/*.c \
+        "$ZSTD_SRC"/lib/decompress/*.c \
+        "$ZSTD_SRC"/lib/dictBuilder/*.c; do
+        [ -f "$src" ] || continue
+        obj="$build_dir/obj/$(basename "$(dirname "$src")")_$(basename "$src" .c).o"
+        objs+=("$obj")
+        if [ "$CLEAN_BUILD" -eq 1 ] || [ ! -f "$obj" ] || [ "$src" -nt "$obj" ]; then
+            /usr/bin/clang $cc_flags -c "$src" -o "$obj" &
+            while [ "$(jobs -r | wc -l | tr -d ' ')" -ge "$JOBS" ]; do
+                wait -n 2>/dev/null || wait
+            done
+        fi
+    done
+    wait
+
+    /usr/bin/clang -dynamiclib \
+        -arch "$clang_arch" \
+        -mmacosx-version-min="$min_ver" \
+        -isysroot "$HOST_SDK" \
+        -Wl,-syslibroot,"$sysroot" \
+        -L"$sysroot/usr/lib" -L"$sysroot/usr/lib/system" \
+        -Wl,-install_name,/usr/lib/libzstd.1.dylib \
+        -Wl,-compatibility_version,1.0.0 \
+        -Wl,-current_version,"$ZSTD_VER" \
+        "${objs[@]}" \
+        -Wl,-dead_strip_dylibs \
+        -lSystem \
+        -o "$build_dir/libzstd.1.dylib"
+
+    install -m 0755 "$build_dir/libzstd.1.dylib" "$sysroot/usr/lib/libzstd.1.dylib"
+    ln -sf libzstd.1.dylib "$sysroot/usr/lib/libzstd.dylib"
+
+    cp -f "$ZSTD_SRC/lib/zstd.h" "$ZSTD_SRC/lib/zstd_errors.h" "$ZSTD_SRC/lib/zdict.h" "$stage_inc/"
+    stage_headers_to_sdks "$arch" "$stage_inc"
+
+    cat > "$sysroot/usr/lib/pkgconfig/libzstd.pc" <<EOF
+prefix=/usr
+exec_prefix=\${prefix}
+includedir=\${prefix}/include
+libdir=\${exec_prefix}/lib
+
+Name: zstd
+Description: fast lossless compression algorithm library
+Version: ${ZSTD_VER}
+Libs: -L\${libdir} -lzstd
+Cflags: -I\${includedir}
+EOF
+
+    verify_staged_dylib "$sysroot/usr/lib/libzstd.1.dylib" "$clang_arch" "/usr/lib/libzstd.1.dylib" "$sysroot"
+}
+
+build_sqlite3_arch() {
+    local arch="$1"
+    local clang_arch="$arch"
+    local min_ver="11.0"
+    local arch_extra=""
+    if [ "$arch" = "amd64" ]; then
+        clang_arch="x86_64"
+        min_ver="10.15"
+        arch_extra="-mno-avx -mno-avx2"
+    fi
+
+    local sysroot="$BUILD_ROOT/sysroot-$arch"
+    local build_dir="$THIRD_PARTY/sqlite3-build-$arch"
+    local stage_inc="$build_dir/stage-include"
+    [ -d "$sysroot/usr/lib" ] || { echo "FAIL: missing sysroot $sysroot" >&2; exit 1; }
+    [ -f "$SQLITE_SRC/sqlite3.c" ] || { echo "FAIL: missing in-tree $SQLITE_SRC/sqlite3.c" >&2; exit 1; }
+
+    if [ "$CLEAN_BUILD" -eq 1 ]; then
+        rm -rf "$build_dir"
+    fi
+    mkdir -p "$build_dir" "$stage_inc" "$sysroot/usr/lib/pkgconfig"
+
+    echo "[sqlite3-$arch] Building in-tree SQLite3 ($clang_arch)..."
+    /usr/bin/clang -dynamiclib \
+        -arch "$clang_arch" $arch_extra \
+        -mmacosx-version-min="$min_ver" \
+        -isysroot "$HOST_SDK" \
+        -O2 -fPIC -fno-common \
+        -DSQLITE_THREADSAFE=1 \
+        -DSQLITE_ENABLE_FTS5=1 \
+        -DSQLITE_ENABLE_JSON1=1 \
+        -DSQLITE_ENABLE_RTREE=1 \
+        -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1 \
+        -DUSE_PREAD=1 -DHAVE_USLEEP=1 -D_REENTRANT=1 \
+        -Wl,-syslibroot,"$sysroot" \
+        -L"$sysroot/usr/lib" -L"$sysroot/usr/lib/system" \
+        -Wl,-install_name,/usr/lib/libsqlite3.dylib \
+        -Wl,-compatibility_version,9.0.0 \
+        -Wl,-current_version,345.0.0 \
+        "$SQLITE_SRC/sqlite3.c" \
+        -Wl,-dead_strip_dylibs \
+        -lSystem \
+        -o "$build_dir/libsqlite3.dylib"
+
+    install -m 0755 "$build_dir/libsqlite3.dylib" "$sysroot/usr/lib/libsqlite3.dylib"
+    ln -sf libsqlite3.dylib "$sysroot/usr/lib/libsqlite3.0.dylib"
+
+    cp -f "$SQLITE_SRC/sqlite3.h" "$stage_inc/"
+    [ -f "$SQLITE_SRC/sqlite3ext.h" ] && cp -f "$SQLITE_SRC/sqlite3ext.h" "$stage_inc/"
+    stage_headers_to_sdks "$arch" "$stage_inc"
+
+    verify_staged_dylib "$sysroot/usr/lib/libsqlite3.dylib" "$clang_arch" "/usr/lib/libsqlite3.dylib" "$sysroot"
+}
+
+build_curl_arch() {
+    local arch="$1"
+    local clang_arch="$arch"
+    local host_triple="aarch64-apple-darwin19"
+    local min_ver="11.0"
+    local arch_extra=""
+    if [ "$arch" = "amd64" ]; then
+        clang_arch="x86_64"
+        host_triple="x86_64-apple-darwin19"
+        min_ver="10.15"
+        arch_extra="-mno-avx -mno-avx2"
+    fi
+
+    local sysroot="$BUILD_ROOT/sysroot-$arch"
+    local build_dir="$THIRD_PARTY/curl-${CURL_VER}-build-$arch"
+    local stage_dir="$THIRD_PARTY/curl-${CURL_VER}-stage-$arch"
+
+    for req in \
+        libssl.3.dylib libcrypto.3.dylib \
+        libnghttp2.14.dylib libngtcp2.16.dylib libngtcp2_crypto_ossl.0.dylib \
+        libnghttp3.9.dylib libcares.2.dylib libzstd.1.dylib libz.1.dylib; do
+        [ -e "$sysroot/usr/lib/$req" ] || { echo "FAIL: missing $sysroot/usr/lib/$req (run P8-NET-1 / zstd first)" >&2; exit 1; }
+    done
+
+    if [ "$CLEAN_BUILD" -eq 1 ]; then
+        rm -rf "$build_dir"
+    fi
+    rm -rf "$stage_dir"
+    mkdir -p "$build_dir" "$stage_dir"
+
+    local cc_flags="-arch $clang_arch $arch_extra -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fPIC -fno-common"
+    local cpp_flags="-I$sysroot/usr/include"
+    local ld_flags="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system"
+
+    echo "[curl-$arch] Configuring upstream curl ${CURL_VER} ($host_triple, OpenSSL 3.5 + nghttp2 + ngtcp2 + nghttp3 + c-ares + zstd + zlib)..."
     (
         cd "$build_dir"
         CC="/usr/bin/clang" \
         CFLAGS="$cc_flags" \
-        CPPFLAGS="-I$ssl_prefix/include" \
+        CPPFLAGS="$cpp_flags" \
         LDFLAGS="$ld_flags" \
-        LIBS="-lssl -lcrypto -lz -lSystem" \
-        PKG_CONFIG="false" \
+        PKG_CONFIG="/opt/homebrew/bin/pkg-config" \
+        PKG_CONFIG_PATH="" \
+        PKG_CONFIG_LIBDIR="$sysroot/usr/lib/pkgconfig" \
+        PKG_CONFIG_SYSROOT_DIR="$sysroot" \
         AR="/usr/bin/ar" \
         RANLIB="/usr/bin/ranlib" \
         "$CURL_SRC/configure" \
-            --build=aarch64-apple-darwin \
+            --build=aarch64-apple-darwin24 \
             --host="$host_triple" \
             --prefix=/usr \
             --enable-static \
             --disable-shared \
-            --with-openssl="$ssl_prefix" \
+            --with-openssl \
+            --with-nghttp2 \
+            --with-ngtcp2 \
+            --with-nghttp3 \
+            --enable-ares \
+            --with-zstd \
             --with-zlib="$HOST_SDK/usr" \
             --with-ca-bundle=/etc/ssl/cert.pem \
             --without-libidn2 \
             --without-brotli \
-            --without-zstd \
-            --without-nghttp2 \
-            --without-nghttp3 \
-            --without-ngtcp2 \
             --without-libpsl \
-            --without-librtmp \
             --without-libssh2 \
             --without-libssh \
             --without-gssapi \
-            --without-hyper \
             --without-quiche \
-            --without-msh3 \
             --disable-ldap \
             --disable-ldaps \
             --disable-manual \
@@ -323,8 +455,9 @@ build_curl_arch() {
 
         echo "[curl-$arch] Building libcurl.a..."
         make -j"$JOBS" -C lib
+        make DESTDIR="$stage_dir" -C include install
 
-        echo "[curl-$arch] Linking /usr/lib/libcurl.4.dylib..."
+        echo "[curl-$arch] Linking /usr/lib/libcurl.4.dylib against sysroot shared dylibs..."
         /usr/bin/clang -dynamiclib \
             -arch "$clang_arch" \
             -mmacosx-version-min="$min_ver" \
@@ -337,11 +470,15 @@ build_curl_arch() {
             -Wl,-current_version,13.0.0 \
             -Wl,-exported_symbol,_curl_\* \
             -Wl,-force_load,lib/.libs/libcurl.a \
-            "$ssl_prefix/lib/libssl.a" \
-            "$ssl_prefix/lib/libcrypto.a" \
+            "$sysroot/usr/lib/libssl.3.dylib" \
+            "$sysroot/usr/lib/libcrypto.3.dylib" \
+            "$sysroot/usr/lib/libnghttp2.14.dylib" \
+            "$sysroot/usr/lib/libngtcp2.16.dylib" \
+            "$sysroot/usr/lib/libngtcp2_crypto_ossl.0.dylib" \
+            "$sysroot/usr/lib/libnghttp3.9.dylib" \
+            "$sysroot/usr/lib/libcares.2.dylib" \
+            "$sysroot/usr/lib/libzstd.1.dylib" \
             "$sysroot/usr/lib/libz.1.dylib" \
-            -framework CoreFoundation \
-            -framework SystemConfiguration \
             -Wl,-dead_strip_dylibs \
             -lSystem \
             -o "$build_dir/libcurl.4.dylib"
@@ -349,18 +486,43 @@ build_curl_arch() {
 
     install -m 0755 "$build_dir/libcurl.4.dylib" "$sysroot/usr/lib/libcurl.4.dylib"
     ln -sf libcurl.4.dylib "$sysroot/usr/lib/libcurl.dylib"
+    ln -sf libcurl.4.dylib "$sysroot/usr/lib/libcurl.4.8.0.dylib"
+
+    stage_headers_to_sdks "$arch" "$stage_dir/usr/include"
+    if [ -f "$build_dir/libcurl.pc" ]; then
+        cp -f "$build_dir/libcurl.pc" "$sysroot/usr/lib/pkgconfig/libcurl.pc"
+    fi
+
     verify_staged_dylib "$sysroot/usr/lib/libcurl.4.dylib" "$clang_arch" "/usr/lib/libcurl.4.dylib" "$sysroot"
+
+    local deps
+    deps=$(otool -L "$sysroot/usr/lib/libcurl.4.dylib")
+    for req in libssl.3.dylib libcrypto.3.dylib libnghttp2.14.dylib libngtcp2.16.dylib libngtcp2_crypto_ossl.0.dylib libnghttp3.9.dylib libcares.2.dylib libzstd.1.dylib libz.1.dylib; do
+        if ! echo "$deps" | grep -q "/usr/lib/$req"; then
+            echo "FAIL: libcurl.4.dylib ($arch) missing direct link to /usr/lib/$req" >&2
+            exit 1
+        fi
+    done
+    echo "  OK  [$arch] libcurl.4.dylib linked directly to OpenSSL 3.5 + H2 + H3(QUIC) + c-ares + zstd + zlib"
 }
 
 fetch_sources
 
-if [ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_pcre_arch arm64
-    build_curl_arch arm64
-fi
-if [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_pcre_arch amd64
-    build_curl_arch amd64
-fi
+for a in arm64 amd64; do
+    if [ "$ARCH_MODE" = "$a" ] || [ "$ARCH_MODE" = "both" ]; then
+        if [ "$ONLY_COMP" = "all" ] || [ "$ONLY_COMP" = "pcre" ]; then
+            build_pcre_arch "$a"
+        fi
+        if [ "$ONLY_COMP" = "all" ] || [ "$ONLY_COMP" = "zstd" ]; then
+            build_zstd_arch "$a"
+        fi
+        if [ "$ONLY_COMP" = "all" ] || [ "$ONLY_COMP" = "sqlite3" ]; then
+            build_sqlite3_arch "$a"
+        fi
+        if [ "$ONLY_COMP" = "all" ] || [ "$ONLY_COMP" = "curl" ]; then
+            build_curl_arch "$a"
+        fi
+    fi
+done
 
-echo "=== build-sysroot-pcre-curl.sh DONE (arch=$ARCH_MODE) ==="
+echo "=== build-sysroot-pcre-curl.sh DONE (arch=$ARCH_MODE, only=$ONLY_COMP) ==="

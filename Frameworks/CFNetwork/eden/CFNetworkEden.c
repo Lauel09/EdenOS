@@ -2,16 +2,23 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include "CFRuntime.h"
 #include "CFStreamAbstract.h"
+#include "CFProxySupport.h"
 #include <Security/Security.h>
+#include <SystemConfiguration/SystemConfiguration.h>
+#include <curl/curl.h>
 #include "nw_internal.h"
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
+#include <ctype.h>
 #include <errno.h>
 #include <netdb.h>
+#include <arpa/inet.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <fnmatch.h>
 
 /* ---- Public CFNetwork constants ---- */
 
@@ -37,6 +44,44 @@ const CFStringRef kCFStreamSocketSecurityLevelNone = CFSTR("kCFStreamSocketSecur
 const SInt32 kCFStreamErrorDomainHTTP = 4;
 const SInt32 kCFStreamErrorDomainNetDB = 12;
 const SInt32 kCFStreamErrorDomainSSL = 3;
+
+/* ---- Public CFProxySupport constants ---- */
+
+const CFStringRef kCFProxyTypeKey = CFSTR("kCFProxyTypeKey");
+const CFStringRef kCFProxyHostNameKey = CFSTR("kCFProxyHostNameKey");
+const CFStringRef kCFProxyPortNumberKey = CFSTR("kCFProxyPortNumberKey");
+const CFStringRef kCFProxyUsernameKey = CFSTR("kCFProxyUsernameKey");
+const CFStringRef kCFProxyPasswordKey = CFSTR("kCFProxyPasswordKey");
+const CFStringRef kCFProxyAutoConfigurationURLKey = CFSTR("kCFProxyAutoConfigurationURLKey");
+const CFStringRef kCFProxyAutoConfigurationJavaScriptKey = CFSTR("kCFProxyAutoConfigurationJavaScriptKey");
+
+const CFStringRef kCFProxyTypeNone = CFSTR("kCFProxyTypeNone");
+const CFStringRef kCFProxyTypeHTTP = CFSTR("kCFProxyTypeHTTP");
+const CFStringRef kCFProxyTypeHTTPS = CFSTR("kCFProxyTypeHTTPS");
+const CFStringRef kCFProxyTypeSOCKS = CFSTR("kCFProxyTypeSOCKS");
+const CFStringRef kCFProxyTypeFTP = CFSTR("kCFProxyTypeFTP");
+const CFStringRef kCFProxyTypeAutoConfigurationURL = CFSTR("kCFProxyTypeAutoConfigurationURL");
+const CFStringRef kCFProxyTypeAutoConfigurationJavaScript = CFSTR("kCFProxyTypeAutoConfigurationJavaScript");
+
+const CFStringRef kCFNetworkProxiesHTTPEnable = CFSTR("HTTPEnable");
+const CFStringRef kCFNetworkProxiesHTTPProxy = CFSTR("HTTPProxy");
+const CFStringRef kCFNetworkProxiesHTTPPort = CFSTR("HTTPPort");
+const CFStringRef kCFNetworkProxiesHTTPSEnable = CFSTR("HTTPSEnable");
+const CFStringRef kCFNetworkProxiesHTTPSProxy = CFSTR("HTTPSProxy");
+const CFStringRef kCFNetworkProxiesHTTPSPort = CFSTR("HTTPSPort");
+const CFStringRef kCFNetworkProxiesSOCKSEnable = CFSTR("SOCKSEnable");
+const CFStringRef kCFNetworkProxiesSOCKSProxy = CFSTR("SOCKSProxy");
+const CFStringRef kCFNetworkProxiesSOCKSPort = CFSTR("SOCKSPort");
+const CFStringRef kCFNetworkProxiesProxyAutoConfigEnable = CFSTR("ProxyAutoConfigEnable");
+const CFStringRef kCFNetworkProxiesProxyAutoConfigURLString = CFSTR("ProxyAutoConfigURLString");
+const CFStringRef kCFNetworkProxiesProxyAutoConfigJavaScript = CFSTR("ProxyAutoConfigJavaScript");
+const CFStringRef kCFNetworkProxiesExceptionsList = CFSTR("ExceptionsList");
+const CFStringRef kCFNetworkProxiesExcludeSimpleHostnames = CFSTR("ExcludeSimpleHostnames");
+
+static pthread_once_t g_curl_init_once = PTHREAD_ONCE_INIT;
+static void _cfn_curl_global_init(void) {
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+}
 
 /* ---- CFHTTPMessage ---- */
 
@@ -190,7 +235,6 @@ CFStringRef CFHTTPMessageCopyHeaderFieldValue(CFHTTPMessageRef message, CFString
     if (!message || !message->headers || !headerField) return NULL;
     CFTypeRef v = CFDictionaryGetValue(message->headers, headerField);
     if (v) return (CFStringRef)CFRetain(v);
-    /* Case-insensitive header lookup */
     CFIndex n = CFDictionaryGetCount(message->headers);
     if (n <= 0) return NULL;
     const void **keys = malloc((size_t)n * sizeof(void *));
@@ -299,15 +343,570 @@ Boolean CFHTTPMessageAppendBytes(CFHTTPMessageRef message, const UInt8 *newBytes
     return true;
 }
 
-/* ---- CFReadStreamCreateForHTTPRequest ---- */
+/* ---- CFProxySupport & PAC Evaluator ---- */
+
+static Boolean _cfdict_get_bool_val(CFDictionaryRef dict, CFStringRef key) {
+    if (!dict || !key) return false;
+    CFTypeRef v = CFDictionaryGetValue(dict, key);
+    if (!v) return false;
+    if (CFGetTypeID(v) == CFBooleanGetTypeID()) return CFBooleanGetValue((CFBooleanRef)v);
+    if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+        int iv = 0;
+        if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &iv)) return iv != 0;
+    }
+    return false;
+}
+
+static int _cfdict_get_int_val(CFDictionaryRef dict, CFStringRef key, int fallback) {
+    if (!dict || !key) return fallback;
+    CFTypeRef v = CFDictionaryGetValue(dict, key);
+    if (!v) return fallback;
+    if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+        int iv = fallback;
+        if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &iv)) return iv;
+    }
+    return fallback;
+}
+
+static Boolean _host_matches_pattern(const char *host, const char *pattern) {
+    if (!host || !pattern || !*pattern) return false;
+    /* CIDR check a.b.c.d/prefix */
+    const char *slash = strchr(pattern, '/');
+    if (slash) {
+        char netbuf[64] = {0};
+        size_t nlen = (size_t)(slash - pattern);
+        if (nlen < sizeof(netbuf)) {
+            memcpy(netbuf, pattern, nlen);
+            int prefix = atoi(slash + 1);
+            struct in_addr haddr, naddr;
+            if (inet_pton(AF_INET, host, &haddr) == 1 && inet_pton(AF_INET, netbuf, &naddr) == 1) {
+                uint32_t mask = (prefix <= 0) ? 0 : (prefix >= 32 ? 0xFFFFFFFFu : (~0u << (32 - prefix)));
+                if ((ntohl(haddr.s_addr) & mask) == (ntohl(naddr.s_addr) & mask)) return true;
+            }
+        }
+        return false;
+    }
+    if (strcasecmp(host, pattern) == 0) return true;
+    /* Leading dot .example.com matches example.com and sub.example.com */
+    if (pattern[0] == '.') {
+        size_t hlen = strlen(host), plen = strlen(pattern);
+        if (strcasecmp(host, pattern + 1) == 0) return true;
+        if (hlen >= plen && strcasecmp(host + hlen - plen, pattern) == 0) return true;
+    }
+    /* Leading wildcard *.example.com */
+    if (pattern[0] == '*' && pattern[1] == '.') {
+        const char *suffix = pattern + 1; /* .example.com */
+        size_t hlen = strlen(host), slen = strlen(suffix);
+        if (strcasecmp(host, suffix + 1) == 0) return true;
+        if (hlen >= slen && strcasecmp(host + hlen - slen, suffix) == 0) return true;
+    }
+    if (fnmatch(pattern, host, FNM_CASEFOLD) == 0) return true;
+    return false;
+}
+
+static CFDictionaryRef _make_proxy_dict(CFStringRef type, const char *host, int port) {
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 4,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!d) return NULL;
+    CFDictionarySetValue(d, kCFProxyTypeKey, type);
+    if (host && *host) {
+        CFStringRef hs = CFStringCreateWithCString(kCFAllocatorDefault, host, kCFStringEncodingUTF8);
+        if (hs) {
+            CFDictionarySetValue(d, kCFProxyHostNameKey, hs);
+            CFRelease(hs);
+        }
+    }
+    if (port > 0) {
+        CFNumberRef pn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &port);
+        if (pn) {
+            CFDictionarySetValue(d, kCFProxyPortNumberKey, pn);
+            CFRelease(pn);
+        }
+    }
+    return d;
+}
+
+static CFArrayRef _make_direct_proxy_array(void) {
+    CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, 1, &kCFTypeArrayCallBacks);
+    if (!arr) return NULL;
+    CFDictionaryRef d = _make_proxy_dict(kCFProxyTypeNone, NULL, 0);
+    if (d) {
+        CFArrayAppendValue(arr, d);
+        CFRelease(d);
+    }
+    return arr;
+}
+
+static CFArrayRef _parse_pac_result_string(const char *pac_str) {
+    CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!arr) return NULL;
+    if (!pac_str || !*pac_str) {
+        CFDictionaryRef d = _make_proxy_dict(kCFProxyTypeNone, NULL, 0);
+        if (d) { CFArrayAppendValue(arr, d); CFRelease(d); }
+        return arr;
+    }
+    char *copy = strdup(pac_str);
+    if (!copy) return arr;
+    char *saveptr = NULL;
+    for (char *tok = strtok_r(copy, ";", &saveptr); tok; tok = strtok_r(NULL, ";", &saveptr)) {
+        while (*tok && isspace((unsigned char)*tok)) tok++;
+        char *end = tok + strlen(tok);
+        while (end > tok && isspace((unsigned char)end[-1])) *--end = '\0';
+        if (!*tok) continue;
+        if (strncasecmp(tok, "DIRECT", 6) == 0) {
+            CFDictionaryRef d = _make_proxy_dict(kCFProxyTypeNone, NULL, 0);
+            if (d) { CFArrayAppendValue(arr, d); CFRelease(d); }
+            continue;
+        }
+        CFStringRef ptype = NULL;
+        int defport = 80;
+        const char *rest = NULL;
+        if (strncasecmp(tok, "PROXY ", 6) == 0) {
+            ptype = kCFProxyTypeHTTP; defport = 80; rest = tok + 6;
+        } else if (strncasecmp(tok, "HTTPS ", 6) == 0) {
+            ptype = kCFProxyTypeHTTPS; defport = 443; rest = tok + 6;
+        } else if (strncasecmp(tok, "SOCKS5 ", 7) == 0) {
+            ptype = kCFProxyTypeSOCKS; defport = 1080; rest = tok + 7;
+        } else if (strncasecmp(tok, "SOCKS4 ", 7) == 0) {
+            ptype = kCFProxyTypeSOCKS; defport = 1080; rest = tok + 7;
+        } else if (strncasecmp(tok, "SOCKS ", 6) == 0) {
+            ptype = kCFProxyTypeSOCKS; defport = 1080; rest = tok + 6;
+        }
+        if (ptype && rest) {
+            while (*rest && isspace((unsigned char)*rest)) rest++;
+            char hbuf[256] = {0};
+            int port = defport;
+            const char *col = strrchr(rest, ':');
+            if (col) {
+                size_t hl = (size_t)(col - rest);
+                if (hl >= sizeof(hbuf)) hl = sizeof(hbuf) - 1;
+                memcpy(hbuf, rest, hl);
+                port = atoi(col + 1);
+            } else {
+                strncpy(hbuf, rest, sizeof(hbuf) - 1);
+            }
+            CFDictionaryRef d = _make_proxy_dict(ptype, hbuf, port);
+            if (d) { CFArrayAppendValue(arr, d); CFRelease(d); }
+        }
+    }
+    free(copy);
+    if (CFArrayGetCount(arr) == 0) {
+        CFDictionaryRef d = _make_proxy_dict(kCFProxyTypeNone, NULL, 0);
+        if (d) { CFArrayAppendValue(arr, d); CFRelease(d); }
+    }
+    return arr;
+}
+
+static bool _pac_eval_single_cond(const char *cond, const char *url, const char *host) {
+    while (*cond && isspace((unsigned char)*cond)) cond++;
+    bool neg = false;
+    while (*cond == '!') {
+        neg = !neg;
+        cond++;
+        while (*cond && isspace((unsigned char)*cond)) cond++;
+    }
+    if (*cond == '(') {
+        const char *end = strrchr(cond, ')');
+        if (end && end > cond) {
+            char *inner = strndup(cond + 1, (size_t)(end - cond - 1));
+            bool r = inner ? _pac_eval_single_cond(inner, url, host) : false;
+            free(inner);
+            return neg ? !r : r;
+        }
+    }
+
+    bool res = false;
+    if (strncmp(cond, "isPlainHostName", 15) == 0) {
+        res = (strchr(host, '.') == NULL);
+    } else if (strncmp(cond, "dnsDomainIs", 11) == 0) {
+        const char *q1 = strchr(cond, '"');
+        if (!q1) q1 = strchr(cond, '\'');
+        if (q1) {
+            char qc = *q1;
+            const char *q2 = strchr(q1 + 1, qc);
+            if (q2) {
+                char *dom = strndup(q1 + 1, (size_t)(q2 - q1 - 1));
+                if (dom) {
+                    size_t hl = strlen(host), dl = strlen(dom);
+                    res = (hl >= dl && strcasecmp(host + hl - dl, dom) == 0);
+                    free(dom);
+                }
+            }
+        }
+    } else if (strncmp(cond, "localHostOrDomainIs", 19) == 0) {
+        const char *q1 = strchr(cond, '"');
+        if (!q1) q1 = strchr(cond, '\'');
+        if (q1) {
+            char qc = *q1;
+            const char *q2 = strchr(q1 + 1, qc);
+            if (q2) {
+                char *hd = strndup(q1 + 1, (size_t)(q2 - q1 - 1));
+                if (hd) {
+                    res = (strcasecmp(host, hd) == 0 ||
+                           (strchr(host, '.') == NULL && strncasecmp(hd, host, strlen(host)) == 0 && hd[strlen(host)] == '.'));
+                    free(hd);
+                }
+            }
+        }
+    } else if (strncmp(cond, "shExpMatch", 10) == 0) {
+        /* shExpMatch(host_or_url, "pattern") */
+        const char *lp = strchr(cond, '(');
+        const char *comma = lp ? strchr(lp, ',') : NULL;
+        if (lp && comma) {
+            bool use_url = (strstr(lp, "url") && strstr(lp, "url") < comma);
+            const char *target = use_url ? url : host;
+            const char *q1 = strchr(comma, '"');
+            if (!q1) q1 = strchr(comma, '\'');
+            if (q1) {
+                char qc = *q1;
+                const char *q2 = strchr(q1 + 1, qc);
+                if (q2) {
+                    char *pat = strndup(q1 + 1, (size_t)(q2 - q1 - 1));
+                    if (pat) {
+                        res = (fnmatch(pat, target, FNM_CASEFOLD) == 0);
+                        free(pat);
+                    }
+                }
+            }
+        }
+    } else if (strncmp(cond, "isInNet", 7) == 0) {
+        /* isInNet(host, "pattern", "mask") */
+        const char *q1 = strchr(cond, '"');
+        if (!q1) q1 = strchr(cond, '\'');
+        if (q1) {
+            char qc = *q1;
+            const char *q2 = strchr(q1 + 1, qc);
+            const char *q3 = q2 ? strchr(q2 + 1, qc) : NULL;
+            const char *q4 = q3 ? strchr(q3 + 1, qc) : NULL;
+            if (q2 && q3 && q4) {
+                char *pat = strndup(q1 + 1, (size_t)(q2 - q1 - 1));
+                char *msk = strndup(q3 + 1, (size_t)(q4 - q3 - 1));
+                if (pat && msk) {
+                    struct in_addr ha, pa, ma;
+                    if (inet_pton(AF_INET, host, &ha) == 1 &&
+                        inet_pton(AF_INET, pat, &pa) == 1 &&
+                        inet_pton(AF_INET, msk, &ma) == 1) {
+                        res = ((ha.s_addr & ma.s_addr) == (pa.s_addr & ma.s_addr));
+                    }
+                }
+                free(pat);
+                free(msk);
+            }
+        }
+    } else if (strstr(cond, "==") || strstr(cond, "!=")) {
+        bool is_eq = (strstr(cond, "==") != NULL);
+        const char *q1 = strchr(cond, '"');
+        if (!q1) q1 = strchr(cond, '\'');
+        if (q1) {
+            char qc = *q1;
+            const char *q2 = strchr(q1 + 1, qc);
+            if (q2) {
+                char *val = strndup(q1 + 1, (size_t)(q2 - q1 - 1));
+                if (val) {
+                    bool cmp = (strncasecmp(cond, "url", 3) == 0) ? (strcasecmp(url, val) == 0) : (strcasecmp(host, val) == 0);
+                    res = is_eq ? cmp : !cmp;
+                    free(val);
+                }
+            }
+        }
+    } else if (strstr(cond, ".indexOf(")) {
+        const char *q1 = strchr(cond, '"');
+        if (!q1) q1 = strchr(cond, '\'');
+        if (q1) {
+            char qc = *q1;
+            const char *q2 = strchr(q1 + 1, qc);
+            if (q2) {
+                char *needle = strndup(q1 + 1, (size_t)(q2 - q1 - 1));
+                if (needle) {
+                    const char *hay = (strncasecmp(cond, "url", 3) == 0) ? url : host;
+                    bool found = (strstr(hay, needle) != NULL);
+                    if (strstr(q2, "== -1") || strstr(q2, "==-1") || strstr(q2, "< 0")) res = !found;
+                    else res = found;
+                    free(needle);
+                }
+            }
+        }
+    } else if (strncasecmp(cond, "true", 4) == 0) {
+        res = true;
+    } else if (strncasecmp(cond, "false", 5) == 0) {
+        res = false;
+    }
+    return neg ? !res : res;
+}
+
+static bool _pac_eval_cond(const char *cond, const char *url, const char *host) {
+    /* Split on || first, then && */
+    const char *or_op = strstr(cond, "||");
+    if (or_op) {
+        char *lhs = strndup(cond, (size_t)(or_op - cond));
+        bool r = (lhs && _pac_eval_cond(lhs, url, host)) || _pac_eval_cond(or_op + 2, url, host);
+        free(lhs);
+        return r;
+    }
+    const char *and_op = strstr(cond, "&&");
+    if (and_op) {
+        char *lhs = strndup(cond, (size_t)(and_op - cond));
+        bool r = (lhs && _pac_eval_cond(lhs, url, host)) && _pac_eval_cond(and_op + 2, url, host);
+        free(lhs);
+        return r;
+    }
+    return _pac_eval_single_cond(cond, url, host);
+}
+
+static bool _extract_return_string(const char *p, const char *limit, char *out, size_t outsz) {
+    const char *ret = strstr(p, "return");
+    if (!ret || (limit && ret >= limit)) return false;
+    const char *q1 = ret + 6;
+    while (q1 < (limit ? limit : ret + strlen(ret)) && *q1 != '"' && *q1 != '\'') q1++;
+    if (*q1 != '"' && *q1 != '\'') return false;
+    char qc = *q1++;
+    const char *q2 = strchr(q1, qc);
+    if (!q2 || (limit && q2 > limit)) return false;
+    size_t len = (size_t)(q2 - q1);
+    if (len >= outsz) len = outsz - 1;
+    memcpy(out, q1, len);
+    out[len] = '\0';
+    return true;
+}
+
+CFArrayRef CFNetworkCopyProxiesForAutoConfigurationScript(
+    CFStringRef proxyAutoConfigurationScript,
+    CFURLRef targetURL,
+    CFErrorRef *error)
+{
+    if (error) *error = NULL;
+    if (!proxyAutoConfigurationScript || !targetURL) {
+        return _make_direct_proxy_array();
+    }
+    CFIndex slen = CFStringGetMaximumSizeForEncoding(CFStringGetLength(proxyAutoConfigurationScript), kCFStringEncodingUTF8) + 1;
+    char *script = calloc(1, (size_t)slen);
+    if (!script) return _make_direct_proxy_array();
+    if (!CFStringGetCString(proxyAutoConfigurationScript, script, slen, kCFStringEncodingUTF8)) {
+        free(script);
+        return _make_direct_proxy_array();
+    }
+
+    CFURLRef absURL = CFURLCopyAbsoluteURL(targetURL);
+    CFStringRef ustr = absURL ? CFURLGetString(absURL) : CFURLGetString(targetURL);
+    CFStringRef hstr = CFURLCopyHostName(absURL ? absURL : targetURL);
+    char urlbuf[2048] = {0}, hostbuf[512] = {0};
+    if (ustr) CFStringGetCString(ustr, urlbuf, sizeof(urlbuf), kCFStringEncodingUTF8);
+    if (hstr) {
+        CFStringGetCString(hstr, hostbuf, sizeof(hostbuf), kCFStringEncodingUTF8);
+        CFRelease(hstr);
+    }
+    if (absURL) CFRelease(absURL);
+
+    /* Find FindProxyForURL body */
+    const char *body = strstr(script, "FindProxyForURL");
+    if (body) {
+        const char *brace = strchr(body, '{');
+        if (brace) body = brace + 1;
+    } else {
+        body = script;
+    }
+
+    char result[512] = {0};
+    bool matched = false;
+    const char *p = body;
+    while (*p && !matched) {
+        while (*p && isspace((unsigned char)*p)) p++;
+        if (strncmp(p, "//", 2) == 0) {
+            const char *nl = strchr(p, '\n');
+            p = nl ? nl + 1 : p + strlen(p);
+            continue;
+        }
+        if (strncmp(p, "/*", 2) == 0) {
+            const char *endc = strstr(p + 2, "*/");
+            p = endc ? endc + 2 : p + strlen(p);
+            continue;
+        }
+        if (strncmp(p, "if", 2) == 0 && (isspace((unsigned char)p[2]) || p[2] == '(')) {
+            const char *lp = strchr(p + 2, '(');
+            if (!lp) break;
+            int depth = 1;
+            const char *rp = lp + 1;
+            while (*rp && depth > 0) {
+                if (*rp == '(') depth++;
+                else if (*rp == ')') depth--;
+                if (depth > 0) rp++;
+            }
+            if (depth != 0) break;
+            char *cond = strndup(lp + 1, (size_t)(rp - lp - 1));
+            const char *stmt = rp + 1;
+            while (*stmt && isspace((unsigned char)*stmt)) stmt++;
+            const char *stmt_end = NULL;
+            if (*stmt == '{') {
+                int bdepth = 1;
+                const char *q = stmt + 1;
+                while (*q && bdepth > 0) {
+                    if (*q == '{') bdepth++;
+                    else if (*q == '}') bdepth--;
+                    q++;
+                }
+                stmt_end = q;
+            } else {
+                const char *semi = strchr(stmt, ';');
+                stmt_end = semi ? semi + 1 : stmt + strlen(stmt);
+            }
+            if (cond && _pac_eval_cond(cond, urlbuf, hostbuf)) {
+                if (_extract_return_string(stmt, stmt_end, result, sizeof(result))) {
+                    matched = true;
+                }
+            }
+            free(cond);
+            p = stmt_end;
+            continue;
+        }
+        if (strncmp(p, "return", 6) == 0 && (isspace((unsigned char)p[6]) || p[6] == '"' || p[6] == '\'')) {
+            if (_extract_return_string(p, NULL, result, sizeof(result))) {
+                matched = true;
+            }
+            break;
+        }
+        /* Advance past token */
+        p++;
+    }
+    free(script);
+    return _parse_pac_result_string(matched ? result : "DIRECT");
+}
+
+CFDictionaryRef CFNetworkCopySystemProxySettings(void) {
+    CFDictionaryRef sc = SCDynamicStoreCopyProxies(NULL);
+    if (sc) return sc;
+    return CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+}
+
+CFArrayRef CFNetworkCopyProxiesForURL(CFURLRef url, CFDictionaryRef proxySettings) {
+    if (!url || !proxySettings) return _make_direct_proxy_array();
+
+    CFURLRef absURL = CFURLCopyAbsoluteURL(url);
+    CFURLRef useURL = absURL ? absURL : url;
+    CFStringRef schemeCF = CFURLCopyScheme(useURL);
+    CFStringRef hostCF = CFURLCopyHostName(useURL);
+    char scheme[32] = {0}, host[512] = {0};
+    if (schemeCF) {
+        CFStringGetCString(schemeCF, scheme, sizeof(scheme), kCFStringEncodingUTF8);
+        CFRelease(schemeCF);
+    }
+    if (hostCF) {
+        CFStringGetCString(hostCF, host, sizeof(host), kCFStringEncodingUTF8);
+        CFRelease(hostCF);
+    }
+
+    /* Check ExcludeSimpleHostnames */
+    if (host[0] && _cfdict_get_bool_val(proxySettings, kCFNetworkProxiesExcludeSimpleHostnames)) {
+        if (strchr(host, '.') == NULL) {
+            if (absURL) CFRelease(absURL);
+            return _make_direct_proxy_array();
+        }
+    }
+
+    /* Check ExceptionsList */
+    CFTypeRef exc = CFDictionaryGetValue(proxySettings, kCFNetworkProxiesExceptionsList);
+    if (exc && CFGetTypeID(exc) == CFArrayGetTypeID() && host[0]) {
+        CFArrayRef arr = (CFArrayRef)exc;
+        CFIndex n = CFArrayGetCount(arr);
+        for (CFIndex i = 0; i < n; i++) {
+            CFTypeRef item = CFArrayGetValueAtIndex(arr, i);
+            if (item && CFGetTypeID(item) == CFStringGetTypeID()) {
+                char pat[256] = {0};
+                if (CFStringGetCString((CFStringRef)item, pat, sizeof(pat), kCFStringEncodingUTF8)) {
+                    if (_host_matches_pattern(host, pat)) {
+                        if (absURL) CFRelease(absURL);
+                        return _make_direct_proxy_array();
+                    }
+                }
+            }
+        }
+    }
+
+    /* Check PAC script / URL */
+    if (_cfdict_get_bool_val(proxySettings, kCFNetworkProxiesProxyAutoConfigEnable)) {
+        CFTypeRef js = CFDictionaryGetValue(proxySettings, kCFNetworkProxiesProxyAutoConfigJavaScript);
+        if (js && CFGetTypeID(js) == CFStringGetTypeID()) {
+            CFArrayRef pacRes = CFNetworkCopyProxiesForAutoConfigurationScript((CFStringRef)js, useURL, NULL);
+            if (absURL) CFRelease(absURL);
+            return pacRes ? pacRes : _make_direct_proxy_array();
+        }
+        CFTypeRef pacURL = CFDictionaryGetValue(proxySettings, kCFNetworkProxiesProxyAutoConfigURLString);
+        if (pacURL && CFGetTypeID(pacURL) == CFStringGetTypeID()) {
+            CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 1, &kCFTypeArrayCallBacks);
+            CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 2,
+                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            CFDictionarySetValue(d, kCFProxyTypeKey, kCFProxyTypeAutoConfigurationURL);
+            CFURLRef pu = CFURLCreateWithString(kCFAllocatorDefault, (CFStringRef)pacURL, NULL);
+            if (pu) {
+                CFDictionarySetValue(d, kCFProxyAutoConfigurationURLKey, pu);
+                CFRelease(pu);
+            }
+            CFArrayAppendValue(out, d);
+            CFRelease(d);
+            if (absURL) CFRelease(absURL);
+            return out;
+        }
+    }
+
+    CFMutableArrayRef res = CFArrayCreateMutable(kCFAllocatorDefault, 2, &kCFTypeArrayCallBacks);
+
+    if ((strcasecmp(scheme, "https") == 0 || strcasecmp(scheme, "wss") == 0) &&
+        _cfdict_get_bool_val(proxySettings, kCFNetworkProxiesHTTPSEnable)) {
+        CFTypeRef ph = CFDictionaryGetValue(proxySettings, kCFNetworkProxiesHTTPSProxy);
+        if (ph && CFGetTypeID(ph) == CFStringGetTypeID()) {
+            char phbuf[256] = {0};
+            if (CFStringGetCString((CFStringRef)ph, phbuf, sizeof(phbuf), kCFStringEncodingUTF8) && phbuf[0]) {
+                int port = _cfdict_get_int_val(proxySettings, kCFNetworkProxiesHTTPSPort, 443);
+                CFDictionaryRef d = _make_proxy_dict(kCFProxyTypeHTTPS, phbuf, port);
+                if (d) { CFArrayAppendValue(res, d); CFRelease(d); }
+            }
+        }
+    } else if ((strcasecmp(scheme, "http") == 0 || strcasecmp(scheme, "ws") == 0) &&
+               _cfdict_get_bool_val(proxySettings, kCFNetworkProxiesHTTPEnable)) {
+        CFTypeRef ph = CFDictionaryGetValue(proxySettings, kCFNetworkProxiesHTTPProxy);
+        if (ph && CFGetTypeID(ph) == CFStringGetTypeID()) {
+            char phbuf[256] = {0};
+            if (CFStringGetCString((CFStringRef)ph, phbuf, sizeof(phbuf), kCFStringEncodingUTF8) && phbuf[0]) {
+                int port = _cfdict_get_int_val(proxySettings, kCFNetworkProxiesHTTPPort, 80);
+                CFDictionaryRef d = _make_proxy_dict(kCFProxyTypeHTTP, phbuf, port);
+                if (d) { CFArrayAppendValue(res, d); CFRelease(d); }
+            }
+        }
+    }
+
+    if (CFArrayGetCount(res) == 0 && _cfdict_get_bool_val(proxySettings, kCFNetworkProxiesSOCKSEnable)) {
+        CFTypeRef ph = CFDictionaryGetValue(proxySettings, kCFNetworkProxiesSOCKSProxy);
+        if (ph && CFGetTypeID(ph) == CFStringGetTypeID()) {
+            char phbuf[256] = {0};
+            if (CFStringGetCString((CFStringRef)ph, phbuf, sizeof(phbuf), kCFStringEncodingUTF8) && phbuf[0]) {
+                int port = _cfdict_get_int_val(proxySettings, kCFNetworkProxiesSOCKSPort, 1080);
+                CFDictionaryRef d = _make_proxy_dict(kCFProxyTypeSOCKS, phbuf, port);
+                if (d) { CFArrayAppendValue(res, d); CFRelease(d); }
+            }
+        }
+    }
+
+    if (absURL) CFRelease(absURL);
+    if (CFArrayGetCount(res) == 0) {
+        CFDictionaryRef d = _make_proxy_dict(kCFProxyTypeNone, NULL, 0);
+        if (d) { CFArrayAppendValue(res, d); CFRelease(d); }
+    }
+    return res;
+}
+
+/* ---- CFReadStreamCreateForHTTPRequest (libcurl backed) ---- */
 
 typedef struct {
     CFHTTPMessageRef request;
     CFHTTPMessageRef responseHeader;
-    eden_https_result_t res;
+    CFURLRef finalURL;
+    CFDictionaryRef sslSettings;
+    uint8_t *body;
+    size_t body_len;
+    size_t body_cap;
+    size_t read_offset;
     bool performed;
     bool ok;
-    size_t read_offset;
     bool auto_redirect;
 } cf_http_stream_ctx_t;
 
@@ -322,38 +921,84 @@ static void _http_stream_finalize(CFReadStreamRef stream, void *info) {
     if (!ctx) return;
     if (ctx->request) CFRelease(ctx->request);
     if (ctx->responseHeader) CFRelease(ctx->responseHeader);
-    _eden_https_result_free(&ctx->res);
+    if (ctx->finalURL) CFRelease(ctx->finalURL);
+    if (ctx->sslSettings) CFRelease(ctx->sslSettings);
+    free(ctx->body);
     free(ctx);
 }
 
-static void _parse_headers_into_msg(CFHTTPMessageRef msg, const char *raw_headers) {
-    if (!msg || !raw_headers) return;
-    const char *p = strstr(raw_headers, "\r\n");
-    if (!p) return;
-    p += 2;
-    while (*p) {
-        const char *eol = strstr(p, "\r\n");
-        size_t llen = eol ? (size_t)(eol - p) : strlen(p);
-        if (llen == 0) break;
-        const char *colon = memchr(p, ':', llen);
+static size_t _cfhttp_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    cf_http_stream_ctx_t *ctx = (cf_http_stream_ctx_t *)userdata;
+    size_t n = size * nmemb;
+    if (n == 0) return 0;
+    if (ctx->body_len + n > ctx->body_cap) {
+        size_t ncap = ctx->body_cap ? ctx->body_cap * 2 : 8192;
+        while (ncap < ctx->body_len + n) ncap *= 2;
+        uint8_t *nb = realloc(ctx->body, ncap);
+        if (!nb) return 0;
+        ctx->body = nb;
+        ctx->body_cap = ncap;
+    }
+    memcpy(ctx->body + ctx->body_len, ptr, n);
+    ctx->body_len += n;
+    return n;
+}
+
+static size_t _cfhttp_header_cb(char *buffer, size_t size, size_t nitems, void *userdata) {
+    cf_http_stream_ctx_t *ctx = (cf_http_stream_ctx_t *)userdata;
+    size_t n = size * nitems;
+    if (n == 0) return 0;
+
+    size_t len = n;
+    while (len > 0 && (buffer[len - 1] == '\r' || buffer[len - 1] == '\n')) len--;
+    if (len == 0) return n;
+
+    if (len >= 5 && strncasecmp(buffer, "HTTP/", 5) == 0) {
+        /* New status line (initial or after redirect) -> reset responseHeader */
+        if (ctx->responseHeader) {
+            CFRelease(ctx->responseHeader);
+            ctx->responseHeader = NULL;
+        }
+        char *line = strndup(buffer, len);
+        if (line) {
+            long code = 0;
+            const char *sp = strchr(line, ' ');
+            const char *desc = NULL;
+            if (sp) {
+                code = strtol(sp + 1, NULL, 10);
+                const char *sp2 = strchr(sp + 1, ' ');
+                if (sp2) desc = sp2 + 1;
+            }
+            CFStringRef ver = kCFHTTPVersion1_1;
+            if (strncmp(line, "HTTP/2", 6) == 0) ver = kCFHTTPVersion2_0;
+            else if (strncmp(line, "HTTP/1.0", 8) == 0) ver = kCFHTTPVersion1_0;
+            CFStringRef descCF = desc ? CFStringCreateWithCString(kCFAllocatorDefault, desc, kCFStringEncodingUTF8) : NULL;
+            ctx->responseHeader = CFHTTPMessageCreateResponse(kCFAllocatorDefault, (CFIndex)code, descCF, ver);
+            if (descCF) CFRelease(descCF);
+            free(line);
+        }
+        return n;
+    }
+
+    if (ctx->responseHeader) {
+        const char *colon = memchr(buffer, ':', len);
         if (colon) {
-            char *k = strndup(p, (size_t)(colon - p));
+            char *k = strndup(buffer, (size_t)(colon - buffer));
             const char *vs = colon + 1;
-            while (vs < p + llen && (*vs == ' ' || *vs == '\t')) vs++;
-            char *v = strndup(vs, (size_t)((p + llen) - vs));
+            while (vs < buffer + len && (*vs == ' ' || *vs == '\t')) vs++;
+            char *v = strndup(vs, (size_t)((buffer + len) - vs));
             if (k && v) {
                 CFStringRef ck = CFStringCreateWithCString(kCFAllocatorDefault, k, kCFStringEncodingUTF8);
                 CFStringRef cv = CFStringCreateWithCString(kCFAllocatorDefault, v, kCFStringEncodingUTF8);
-                if (ck && cv) CFHTTPMessageSetHeaderFieldValue(msg, ck, cv);
+                if (ck && cv) CFHTTPMessageSetHeaderFieldValue(ctx->responseHeader, ck, cv);
                 if (ck) CFRelease(ck);
                 if (cv) CFRelease(cv);
             }
             free(k);
             free(v);
         }
-        if (!eol) break;
-        p = eol + 2;
     }
+    return n;
 }
 
 static Boolean _http_stream_open(CFReadStreamRef stream, CFErrorRef *error, Boolean *openComplete, void *info) {
@@ -365,68 +1010,165 @@ static Boolean _http_stream_open(CFReadStreamRef stream, CFErrorRef *error, Bool
         return false;
     }
 
+    pthread_once(&g_curl_init_once, _cfn_curl_global_init);
+
     CFURLRef absURL = CFURLCopyAbsoluteURL(ctx->request->url);
-    CFStringRef urlStr = absURL ? CFURLGetString(absURL) : CFURLGetString(ctx->request->url);
-    char ubuf[2048] = {0};
+    CFURLRef useURL = absURL ? absURL : ctx->request->url;
+    CFStringRef urlStr = CFURLGetString(useURL);
+    char ubuf[4096] = {0};
     if (urlStr) CFStringGetCString(urlStr, ubuf, sizeof(ubuf), kCFStringEncodingUTF8);
-    if (absURL) CFRelease(absURL);
 
-    bool use_tls = (strncasecmp(ubuf, "https://", 8) == 0);
-    const char *p = strstr(ubuf, "://");
-    const char *host_start = p ? p + 3 : ubuf;
-    const char *slash = strchr(host_start, '/');
-    const char *host_end = slash ? slash : host_start + strlen(host_start);
-    const char *colon = NULL;
-    for (const char *q = host_start; q < host_end; q++) {
-        if (*q == ':') { colon = q; break; }
+    CURL *curl = curl_easy_init();
+    if (!curl) {
+        if (absURL) CFRelease(absURL);
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, -1000, NULL);
+        return false;
     }
-    char host[512] = {0};
-    uint16_t port = use_tls ? 443 : 80;
-    if (colon) {
-        size_t hlen = (size_t)(colon - host_start);
-        if (hlen >= sizeof(host)) hlen = sizeof(host) - 1;
-        memcpy(host, host_start, hlen);
-        port = (uint16_t)strtoul(colon + 1, NULL, 10);
-    } else {
-        size_t hlen = (size_t)(host_end - host_start);
-        if (hlen >= sizeof(host)) hlen = sizeof(host) - 1;
-        memcpy(host, host_start, hlen);
-    }
-    const char *path = slash ? slash : "/";
 
+    curl_easy_setopt(curl, CURLOPT_URL, ubuf);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _cfhttp_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, ctx);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, _cfhttp_header_cb);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, ctx);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, ctx->auto_redirect ? 1L : 0L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 20L);
+
+    /* Method */
     char method[32] = "GET";
     if (ctx->request->method) {
         CFStringGetCString(ctx->request->method, method, sizeof(method), kCFStringEncodingUTF8);
     }
+    if (strcasecmp(method, "HEAD") == 0) {
+        curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
+    } else if (strcasecmp(method, "GET") != 0) {
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
+    }
 
-    const uint8_t *body_ptr = ctx->request->body ? CFDataGetBytePtr(ctx->request->body) : NULL;
-    size_t body_len = ctx->request->body ? (size_t)CFDataGetLength(ctx->request->body) : 0;
+    /* Body */
+    if (ctx->request->body && CFDataGetLength(ctx->request->body) > 0) {
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, CFDataGetBytePtr(ctx->request->body));
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)CFDataGetLength(ctx->request->body));
+    }
+
+    /* Forward ALL custom request headers */
+    struct curl_slist *hdr_list = NULL;
+    if (ctx->request->headers) {
+        CFIndex n = CFDictionaryGetCount(ctx->request->headers);
+        if (n > 0) {
+            const void **keys = malloc((size_t)n * sizeof(void *));
+            const void **vals = malloc((size_t)n * sizeof(void *));
+            if (keys && vals) {
+                CFDictionaryGetKeysAndValues(ctx->request->headers, keys, vals);
+                for (CFIndex i = 0; i < n; i++) {
+                    char kbuf[256] = {0}, vbuf[4096] = {0};
+                    if (CFStringGetCString((CFStringRef)keys[i], kbuf, sizeof(kbuf), kCFStringEncodingUTF8) &&
+                        CFStringGetCString((CFStringRef)vals[i], vbuf, sizeof(vbuf), kCFStringEncodingUTF8)) {
+                        size_t line_len = strlen(kbuf) + strlen(vbuf) + 4;
+                        char *line = malloc(line_len);
+                        if (line) {
+                            snprintf(line, line_len, "%s: %s", kbuf, vbuf);
+                            hdr_list = curl_slist_append(hdr_list, line);
+                            free(line);
+                        }
+                    }
+                }
+            }
+            free(keys);
+            free(vals);
+        }
+    }
+    if (hdr_list) {
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdr_list);
+    }
+
+    /* Honor kCFStreamPropertySSLSettings */
+    bool verify_ssl = true;
+    if (ctx->sslSettings) {
+        CFTypeRef val = CFDictionaryGetValue(ctx->sslSettings, kCFStreamSSLValidatesCertificateChain);
+        if (val == kCFBooleanFalse) verify_ssl = false;
+    }
+    if (verify_ssl) {
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+        curl_easy_setopt(curl, CURLOPT_CAINFO, "/etc/ssl/cert.pem");
+    } else {
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    }
+
+    /* Apply system proxy settings if configured */
+    CFDictionaryRef sysProxy = CFNetworkCopySystemProxySettings();
+    if (sysProxy) {
+        CFArrayRef proxies = CFNetworkCopyProxiesForURL(useURL, sysProxy);
+        if (proxies && CFArrayGetCount(proxies) > 0) {
+            CFDictionaryRef p0 = (CFDictionaryRef)CFArrayGetValueAtIndex(proxies, 0);
+            CFStringRef ptype = (CFStringRef)CFDictionaryGetValue(p0, kCFProxyTypeKey);
+            if (ptype && !CFEqual(ptype, kCFProxyTypeNone)) {
+                CFStringRef phost = (CFStringRef)CFDictionaryGetValue(p0, kCFProxyHostNameKey);
+                CFNumberRef pport = (CFNumberRef)CFDictionaryGetValue(p0, kCFProxyPortNumberKey);
+                if (phost) {
+                    char hb[256] = {0};
+                    int port = 80;
+                    CFStringGetCString(phost, hb, sizeof(hb), kCFStringEncodingUTF8);
+                    if (pport) CFNumberGetValue(pport, kCFNumberIntType, &port);
+                    char purl[320] = {0};
+                    if (CFEqual(ptype, kCFProxyTypeSOCKS)) {
+                        snprintf(purl, sizeof(purl), "socks5h://%s:%d", hb, port);
+                    } else {
+                        snprintf(purl, sizeof(purl), "http://%s:%d", hb, port);
+                    }
+                    curl_easy_setopt(curl, CURLOPT_PROXY, purl);
+                }
+            }
+        }
+        if (proxies) CFRelease(proxies);
+        CFRelease(sysProxy);
+    }
 
     ctx->performed = true;
-    int rc = _eden_https_perform(method, host, port, path, NULL, body_ptr, body_len, use_tls, 30.0, &ctx->res);
-    if (rc != 0) {
+    CURLcode res = curl_easy_perform(curl);
+
+    if (res == CURLE_OK) {
+        char *eff = NULL;
+        if (curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &eff) == CURLE_OK && eff && *eff) {
+            CFStringRef es = CFStringCreateWithCString(kCFAllocatorDefault, eff, kCFStringEncodingUTF8);
+            if (es) {
+                if (ctx->finalURL) CFRelease(ctx->finalURL);
+                ctx->finalURL = CFURLCreateWithString(kCFAllocatorDefault, es, NULL);
+                CFRelease(es);
+            }
+        }
+        if (!ctx->responseHeader) {
+            long status = 200;
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+            ctx->responseHeader = CFHTTPMessageCreateResponse(kCFAllocatorDefault, (CFIndex)status, NULL, kCFHTTPVersion1_1);
+        }
+        ctx->ok = true;
+        ctx->read_offset = 0;
+    } else {
         ctx->ok = false;
-        CFIndex code = -1200;
-        if (ctx->res.tls_osstatus != 0) {
-            code = (CFIndex)_eden_sec_status_to_nsurl_error(ctx->res.tls_osstatus);
-        } else if (ctx->res.dns_err != 0) {
-            code = -1003;
-        } else if (ctx->res.posix_errno == ETIMEDOUT) {
-            code = -1001;
-        } else if (ctx->res.posix_errno != 0) {
-            code = -1004;
+        CFIndex code = -1000;
+        switch (res) {
+            case CURLE_COULDNT_RESOLVE_HOST: code = -1003; break;
+            case CURLE_COULDNT_CONNECT: code = -1004; break;
+            case CURLE_OPERATION_TIMEDOUT: code = -1001; break;
+            case CURLE_PEER_FAILED_VERIFICATION:
+            case CURLE_SSL_CERTPROBLEM:
+            case CURLE_SSL_CACERT_BADFILE:
+            case CURLE_SSL_CONNECT_ERROR: code = -1200; break;
+            default: code = -1000; break;
         }
         if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, code, NULL);
-        return false;
     }
 
-    ctx->ok = true;
-    ctx->read_offset = 0;
-    ctx->responseHeader = CFHTTPMessageCreateResponse(kCFAllocatorDefault, ctx->res.status_code, NULL, kCFHTTPVersion1_1);
-    if (ctx->responseHeader && ctx->res.raw_headers) {
-        _parse_headers_into_msg(ctx->responseHeader, ctx->res.raw_headers);
-    }
-    return true;
+    if (hdr_list) curl_slist_free_all(hdr_list);
+    curl_easy_cleanup(curl);
+    if (absURL) CFRelease(absURL);
+    return ctx->ok;
 }
 
 static CFIndex _http_stream_read(CFReadStreamRef stream, UInt8 *buffer, CFIndex bufferLength,
@@ -438,22 +1180,22 @@ static CFIndex _http_stream_read(CFReadStreamRef stream, UInt8 *buffer, CFIndex 
         *atEOF = true;
         return -1;
     }
-    if (ctx->read_offset >= ctx->res.body_len) {
+    if (ctx->read_offset >= ctx->body_len) {
         *atEOF = true;
         return 0;
     }
-    size_t rem = ctx->res.body_len - ctx->read_offset;
+    size_t rem = ctx->body_len - ctx->read_offset;
     size_t take = ((size_t)bufferLength < rem) ? (size_t)bufferLength : rem;
-    memcpy(buffer, ctx->res.body + ctx->read_offset, take);
+    memcpy(buffer, ctx->body + ctx->read_offset, take);
     ctx->read_offset += take;
-    *atEOF = (ctx->read_offset >= ctx->res.body_len);
+    *atEOF = (ctx->read_offset >= ctx->body_len);
     return (CFIndex)take;
 }
 
 static Boolean _http_stream_canRead(CFReadStreamRef stream, CFErrorRef *error, void *info) {
     (void)stream; (void)error;
     cf_http_stream_ctx_t *ctx = (cf_http_stream_ctx_t *)info;
-    return (ctx && ctx->ok && ctx->read_offset < ctx->res.body_len);
+    return (ctx && ctx->ok && ctx->read_offset < ctx->body_len);
 }
 
 static void _http_stream_close(CFReadStreamRef stream, void *info) {
@@ -467,8 +1209,12 @@ static CFTypeRef _http_stream_copyProperty(CFReadStreamRef stream, CFStringRef p
     if (CFEqual(propertyName, kCFStreamPropertyHTTPResponseHeader) && ctx->responseHeader) {
         return CFRetain(ctx->responseHeader);
     }
-    if (CFEqual(propertyName, kCFStreamPropertyHTTPFinalURL) && ctx->request && ctx->request->url) {
-        return CFRetain(ctx->request->url);
+    if (CFEqual(propertyName, kCFStreamPropertyHTTPFinalURL)) {
+        if (ctx->finalURL) return CFRetain(ctx->finalURL);
+        if (ctx->request && ctx->request->url) return CFRetain(ctx->request->url);
+    }
+    if (CFEqual(propertyName, kCFStreamPropertySSLSettings) && ctx->sslSettings) {
+        return CFRetain(ctx->sslSettings);
     }
     return NULL;
 }
@@ -477,8 +1223,14 @@ static Boolean _http_stream_setProperty(CFReadStreamRef stream, CFStringRef prop
     (void)stream;
     cf_http_stream_ctx_t *ctx = (cf_http_stream_ctx_t *)info;
     if (!ctx || !propertyName) return false;
-    if (CFEqual(propertyName, kCFStreamPropertyHTTPShouldAutoredirect) && propertyValue == kCFBooleanTrue) {
-        ctx->auto_redirect = true;
+    if (CFEqual(propertyName, kCFStreamPropertyHTTPShouldAutoredirect)) {
+        ctx->auto_redirect = (propertyValue == kCFBooleanTrue);
+        return true;
+    }
+    if (CFEqual(propertyName, kCFStreamPropertySSLSettings)) {
+        if (ctx->sslSettings) CFRelease(ctx->sslSettings);
+        ctx->sslSettings = (propertyValue && CFGetTypeID(propertyValue) == CFDictionaryGetTypeID())
+            ? CFDictionaryCreateCopy(kCFAllocatorDefault, (CFDictionaryRef)propertyValue) : NULL;
         return true;
     }
     return true;
@@ -557,6 +1309,19 @@ Boolean CFHostStartInfoResolution(CFHostRef theHost, int info, CFStreamError *er
 CFArrayRef CFHostGetAddressing(CFHostRef theHost, Boolean *hasBeenResolved) {
     if (hasBeenResolved) *hasBeenResolved = theHost ? theHost->resolved : false;
     return theHost ? theHost->addresses : NULL;
+}
+
+Boolean CFHostSetClient(CFHostRef theHost, void *clientCB, void *clientContext) {
+    (void)theHost; (void)clientCB; (void)clientContext;
+    return true;
+}
+
+void CFHostScheduleWithRunLoop(CFHostRef theHost, CFRunLoopRef runLoop, CFStringRef runLoopMode) {
+    (void)theHost; (void)runLoop; (void)runLoopMode;
+}
+
+void CFHostUnscheduleFromRunLoop(CFHostRef theHost, CFRunLoopRef runLoop, CFStringRef runLoopMode) {
+    (void)theHost; (void)runLoop; (void)runLoopMode;
 }
 
 /* ---- CFStreamCreatePairWithSocketToHost ---- */
