@@ -3,6 +3,26 @@
 Updated: 2026-12-21 (`main` @ `8cd952b1b` + `P8-ACCEL-4`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
+## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF)
+*All 5 items below were reproduced in live interactive QEMU (`tools/qemu/eden-desktop.sh --autologin`) and MUST be fixed with dual-arch (`arm64` + `amd64`) `earzu-qemu-mcp` verification (`0` panics, `0` `SIGSEGV`, clean Retina screenshots):*
+- **`P0-LIVE-1` (Kernel Panic in Encrypted Swap `_xts_start` + Sudden Lag / Jetsam Storm):**
+  - Under desktop usage, free RAM drops to `2985` pages (`memorystatus` killing `ReportCrash` and `launchd` children -> sudden severe lag), then **CPU 1 panics with `Kernel instruction fetch abort at pc 0x0000000000000000, lr 0xfffffff007526e34` inside `_xts_start`** (NULL crypto function pointer in `P8-PERF-2` encrypted swap). Also root HFS+ image boots with `hfs: set LowDisk: vol:RAVYNOS, freeblks:32768, warninglimit:42660` (~128 MB free).
+  - Fix `_xts_start` / encrypted-swap crypto dispatch, hunt down the desktop RAM/surface leak causing the Jetsam storm, and ensure adequate free space on staged desktop HFS+ images.
+- **`P0-LIVE-2` (Global Text Y-Coordinate / Flip Bug + Broken Fonts in Atlas, Menu Bar, Popovers & Dock):**
+  - Shared Y-offset/flip misrendering across `O2Font` / `AppKit` / `SystemUIServer` / `Dock`:
+    - Light/Appearance popover: `"Light"` renders white-on-white up in the header bar instead of inside the green sun tile; `"Updates EdenOS Harmony"` overlaps the tile's bottom edge; `"Dark"` is off-tile.
+    - Sound popover: `"Mute Output"` floats above the slider instead of inside the grey button; `"Output: CoreAudio HAL"` draws inside the bottom of the Mute button; header text missing.
+    - Dock hover tooltip pill: `"App"` is shifted up-right and clipped out of the pill.
+    - Top menu bar & dropdowns: titles are shoved against the top edge and rendered jaggedly; dropdown items have misaligned/blank rows.
+    - Broken fonts in `Atlas.app` + `SkyLightServer` logs `O2Font: no exact match for Inter-SemiBold, using DejaVuSans-Bold.ttf` (regression after `P8-FONT-2`).
+- **`P0-LIVE-3` (Top Bar Status-Item Hit-Testing + Broken Light, Wi-Fi & Sound Popovers/Controls):**
+  - Clicking the **Wi-Fi** icon in `SystemUIServer` highlights Wi-Fi while opening the **Sound** popover (off-by-one status-item routing); clicking `View` in the menu bar opens `Window` items (`Move & Resize`, `Bring All to Front`); Light/Dark toggle button, Wi-Fi controls, and Sound controls are broken end-to-end; top-right clock text is missing.
+- **`P0-LIVE-4` (SkyLight Window Drag Pointer Grab Leak — Atlas Dragging Bleeds into Alacritty):**
+  - Dragging on `Atlas.app` leaks pointer drag events onto `Alacritty.app` underneath (and spams `W7SKY wm focus-raise`), instead of holding an exclusive pointer grab on the active/dragged window.
+- **`P0-LIVE-5` (Dock App Cleanup + `Alacritty` Blank Window & App `SIGSEGV` Crashes):**
+  - `Alacritty.app` opens as a completely blank black window and crashes with `SIGSEGV` (3× in one session).
+  - Internal test-gate harnesses (`HBStatusApp.app`, `HB-L5-StoryboardGate.app`, `HBPhase4Cocoa.app`, `WMAlpha.app`, `WMBeta.app`) clutter `/Applications` and the Dock with generic window icons, and crash with `SIGSEGV` when launched from the Dock. Remove internal test harnesses from the user desktop Dock/image and fix `Alacritty` rendering + `SIGSEGV`.
+
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
 
