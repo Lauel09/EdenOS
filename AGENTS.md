@@ -23,14 +23,19 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 
 - **Match Apple ABI/behavior** from macOS SDK headers/`.tbd`, host probes, or Apple OSS — never guess constants/layouts (`_Static_assert(sizeof/offsetof)` from host SDK). Never use leaked source, GPL code, or Apple `corecrypto` source.
 - **No comment dumps:** Keep comments concise (*why*, not *what*). Make the smallest correct change for the ticket.
+- **Recursive bug fixing & zero dual-stack rot:** Fix real bugs discovered in adjacent code in place rather than working around them. If an approach fails, revert it cleanly instead of stacking speculative workarounds. Delete superseded legacy files/paths in the same milestone — never leave dead parallel stacks.
+- **Concurrency, error-path & invariant rigor:** Trace concurrent readers/writers, lock ordering, teardown races, and OOM/error paths before finishing. Add side-effect-free `assert()` invariants in kernel, compositor, and runtime hot paths so corruption fails loudly.
 
 ## Build, Verification & Fast-Command Rules
 - **Always use `ccache`** (`../build/ccache`). Prefer targeted CMake+Ninja (`cmake --build --preset <arm64|amd64> --target <T>`) or component Makefiles from the main checkout (never `bmake world` in a worktree). Never leave build products in source directories.
-- **Binary hygiene (1 call):** Run `sh tools/fleet/verify-bin.sh <arm64|amd64> <binary>` to verify arch, install name, zero host/Homebrew/`@rpath` leaks, and zero AVX/AVX2/FMA on `amd64`.
-- **Host-first parity:** Every non-GUI fix/feature ships with a probe in `tools/tests/` run on host macOS first, then `arm64` HVF and `amd64` TCG, comparing per-check output (`FAILS=0`, `0` panics/`SIGSEGV`/corpses).
+- **Per-slot sysroot isolation:** For parallel builds touching shared sysroot artifacts, snapshot via `sh tools/fleet/slot-sysroot.sh create <slot> <arm64|amd64>` (instant APFS CoW `cp -cR`) and `promote` only after gates pass.
+- **Static analysis & binary hygiene:** Run `sh tools/fleet/verify-code.sh <changed-files>` (add `--asan <test.c>` for host ASan/UBSan unit tests) and `sh tools/fleet/verify-bin.sh <arm64|amd64> <binary>` (verifies arch, install name, zero host/Homebrew/`@rpath` leaks, zero AVX/AVX2/FMA on `amd64`).
+- **Differential host-macOS parity:** Every non-GUI fix/feature ships with a probe in `tools/tests/` emitting `CHECK <key>: <val>` lines (tag intentional no-lockdown deltas as `FREEDOM <key>: <reason>`), run via `sh tools/tests/diff-oracle.sh run-host` and `compare` against both `arm64` HVF and `amd64` TCG (`FAILS=0`, `0` panics/`SIGSEGV`/corpses).
+- **Permanent regression registration:** Register every new gate or bug-fix regression in `tools/tests/regress-manifest.txt` and verify via `sh tools/tests/eden-regress.sh --tier <tier1|tier2> --arch both`.
+- **Live debugging (no blind reruns):** On kernel panics, hangs, or user crashes, inspect via `sh tools/qemu/eden-debug.sh` (LLDB `-gdb tcp::PORT` attach + backtrace or JSON `.ips` crash summary) instead of guessing.
 - **Interactive GUI Verification (`earzu-qemu-mcp`):** For all GUI, compositor, AppKit/SwiftUI, or Harmony shell work:
   1. Stage & print args: `sh tools/qemu/eden-desktop.sh --arch <arm64|amd64> --autologin --reuse-img --prepare-img --print-mcp-args`
-  2. Drive live VM: `qemu_boot` (`auto_tablet: false`, `max_runtime_s: 300`) → `qemu_wait_serial` → `qemu_screenshot(wait_stable: true)` (2x Retina Light + Dark) → real `qemu_click`/`qemu_drag`/`qemu_scroll`/`qemu_type` → `qemu_serial` (`0` panics/`SIGSEGV`) → `>= 2` visual critique-and-fix passes → `qemu_stop(force: true)` on exit.
+  2. Drive live VM: `qemu_boot` (`auto_tablet: false`, `max_runtime_s: 300`) → `qemu_wait_serial` → `qemu_screenshot(wait_stable: true)` (2x Retina Light + Dark + multi-res `1280x800`/`1920x1080`/`2560x1600`) → real `qemu_click`/`qemu_drag`/`qemu_scroll`/`qemu_type` → `qemu_serial` (`0` panics/`SIGSEGV`) → `>= 2` visual critique-and-fix passes → `qemu_stop(force: true)` on exit.
 - **Fast commands:** Search with `rg` or `git grep` on exact target directories (never `grep -r` over `out/` or `/`). Wrap boots/gates in hard timeouts (`timeout 900 ...`), poll for terminal markers instead of blind `sleep N`, and cap log reads (`grep`/`tail`).
 
 ## Git Hygiene

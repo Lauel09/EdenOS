@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+# EdenOS Permanent Regression Manifest (read by tools/tests/eden-regress.sh)
+#
+# Format: <tier> | <id> | <arch-scope: both|arm64|amd64> | <command relative to EdenOS repo>
+#
+# Policy (LiberNT-grade regression floor):
+#   - Every landed milestone or bug fix registers its permanent regression gate here.
+#   - Tier 1 (tier1): fast headless kernel/libSystem/framework gates (must stay 100% green).
+#   - Tier 2 (tier2): desktop/GUI/multi-resolution & unmodified-app smoke checks.
+#   - Lines starting with '#' or blank lines are ignored.
+
+# --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
+tier1 | P8-PERF-1-boot      | both | sh tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}
+tier1 | P8-ACCEL-4-compress | both | sh tools/tests/HB-P8-ACCEL-4-compression-gate.sh --arch {ARCH}
+tier1 | P8-FND-1-bridging   | both | sh tools/tests/HB-P8-FND-1-bridging-runloop-gate.sh --arch {ARCH}
+tier1 | P8-CG-2-blend-simd  | both | sh tools/tests/HB-P8-CG-2-blend-shadow-gate.sh --arch {ARCH}
+tier1 | P8-IMG-3-imageio    | both | sh tools/tests/HB-P8-IMG-3-imageio-codecs-gate.sh --arch {ARCH}
+tier1 | P8-OBS-4-kdebug     | both | sh tools/tests/HB-P8-OBS-4-kdebug-telemetry-gate.sh --arch {ARCH}
+tier1 | P8-APPKIT-2-views   | both | sh tools/tests/HB-P8-APPKIT-2-dataviews-gate.sh --arch {ARCH}
+
+# --- Tier 2: Desktop Multi-Resolution Image Staging & Dry-Run Matrix ---
+tier2 | DESK-RES-1280-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1280x800 --hidpi 1 --autologin --dry-run
+tier2 | DESK-RES-1920-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1920x1080 --hidpi 1 --autologin --dry-run
+tier2 | DESK-RES-2560-2x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 2560x1600 --hidpi 2 --autologin --dry-run
