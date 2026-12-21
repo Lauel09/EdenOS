@@ -1,0 +1,5 @@
+framework module FoundationModels [system] {
+  umbrella header "FoundationModels.h"
+  export *
+  module * { export * }
+}
