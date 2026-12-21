@@ -30,6 +30,19 @@ bool O2LayerHasBounds(O2LayerRef self) {
    return self->_hasBounds;
 }
 
+void O2LayerSetDeviceOrigin(O2LayerRef self, O2Point origin) {
+   self->_deviceOrigin = origin;
+   self->_isBounded = true;
+}
+
+O2Point O2LayerGetDeviceOrigin(O2LayerRef self) {
+   return self->_deviceOrigin;
+}
+
+bool O2LayerIsBounded(O2LayerRef self) {
+   return self->_isBounded;
+}
+
 O2LayerRef O2LayerCreateWithContext(O2ContextRef context,O2Size size,NSDictionary *unused) {
    O2LayerRef self=NSAllocateObject([O2Layer class],0,NULL);
 
@@ -38,6 +51,8 @@ O2LayerRef O2LayerCreateWithContext(O2ContextRef context,O2Size size,NSDictionar
        self->_size=size;
        self->_unused=[unused copy];
        self->_surface=[context surface];
+       self->_deviceOrigin=O2PointZero;
+       self->_isBounded=false;
     }
    return self;
 }

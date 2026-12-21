@@ -1,0 +1,8 @@
+PASS check1_blend28_8u: modes=28 pairs=6 fnv1a=aded590b2d8e7630
+PASS check2_blend28_32f: modes=28 pairs=6 fnv1a=0dc9e24f083752f1
+PASS check3_simd_vs_scalar: host_skip=1
+PASS check4_transparency_layers: fnv1a=8875abd388f00c4b
+PASS check5_shadow_blur_and_ctm: fnv_id=c5c6c3b9b5f540f2 fnv_ctm=3da1e0bdeb09b967
+PASS check6_shadow_rss_leak: rss_base=8.41MiB rss_after=8.88MiB delta=0.469MiB (limit<4.00MiB)
+PASS check7_perf_bench: host_skip=1
+SUMMARY pass=7 fail=0

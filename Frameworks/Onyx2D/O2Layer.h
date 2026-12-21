@@ -22,12 +22,17 @@ typedef O2Layer *O2LayerRef;
     O2Surface *_surface;
     O2Rect _bounds;
     bool _hasBounds;
+    O2Point _deviceOrigin;
+    bool _isBounded;
 }
 
 O2Surface *O2LayerGetSurface(O2LayerRef self);
 void O2LayerSetBounds(O2LayerRef self, O2Rect bounds);
 O2Rect O2LayerGetBounds(O2LayerRef self);
 bool O2LayerHasBounds(O2LayerRef self);
+void O2LayerSetDeviceOrigin(O2LayerRef self, O2Point origin);
+O2Point O2LayerGetDeviceOrigin(O2LayerRef self);
+bool O2LayerIsBounded(O2LayerRef self);
 
 O2LayerRef O2LayerCreateWithContext(O2ContextRef context, O2Size size, NSDictionary *unused);
 O2LayerRef O2LayerRetain(O2LayerRef self);

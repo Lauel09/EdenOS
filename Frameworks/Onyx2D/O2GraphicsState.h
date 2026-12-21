@@ -57,6 +57,7 @@ extern "C" {
     float _flatness;
     O2InterpolationQuality _interpolationQuality;
     O2Size _shadowOffset;
+    O2Size _shadowDeviceOffset;
     float _shadowBlur;
     O2ColorRef _shadowColor;
     void *_shadowKernel;

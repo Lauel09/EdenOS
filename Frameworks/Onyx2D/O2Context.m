@@ -16,10 +16,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Onyx2D/O2PDFPage.h>
 #import <Onyx2D/O2ClipPhase.h>
 #import <Onyx2D/O2Exceptions.h>
+#import <Onyx2D/O2Surface.h>
+#import <Onyx2D/O2Surface_blur.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSArray.h>
 #import "O2Encoding.h"
 #import "O2PDFCharWidths.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
 
 void O2ContextDefaultShowText(O2ContextRef self,const char *text,unsigned length);
 
@@ -387,25 +392,231 @@ void O2ContextSetAllowsFontSubpixelQuantization(O2ContextRef self,BOOL yesOrNo) 
 }
 
 // layers
-void O2ContextBeginTransparencyLayer(O2ContextRef self,NSDictionary *unused) {
+static BOOL O2ContextHasShadow(O2ContextRef self);
+
+static void O2ExtractShadowRGBA8(O2ColorRef color, O2ColorSpaceRef surfaceSpace,
+                                 uint8_t *outR, uint8_t *outG, uint8_t *outB, uint8_t *outA) {
+   float r=0.0f,g=0.0f,b=0.0f,a=0.0f;
+   if(color!=NULL){
+    size_t count=O2ColorGetNumberOfComponents(color);
+    const float *components=O2ColorGetComponents(color);
+    O2Float converted[8];
+    if(surfaceSpace!=NULL &&
+       O2ColorSpaceConvertComponents(O2ColorGetColorSpace(color),components,count,surfaceSpace,converted,8)){
+     BOOL hasAlpha=count>O2ColorSpaceGetNumberOfComponents(O2ColorGetColorSpace(color));
+     components=converted;
+     count=O2ColorSpaceGetNumberOfComponents(surfaceSpace)+(hasAlpha?1:0);
+    }
+    if(count==2){ r=g=b=components[0]; a=components[1]; }
+    else if(count==4){ r=components[0]; g=components[1]; b=components[2]; a=components[3]; }
+    else if(count==5){ r=(1.0f-components[0])*(1.0f-components[3]); g=(1.0f-components[1])*(1.0f-components[3]); b=(1.0f-components[2])*(1.0f-components[3]); a=components[4]; }
+   }
+   if(r<0.0f) r=0.0f; else if(r>1.0f) r=1.0f;
+   if(g<0.0f) g=0.0f; else if(g>1.0f) g=1.0f;
+   if(b<0.0f) b=0.0f; else if(b>1.0f) b=1.0f;
+   if(a<0.0f) a=0.0f; else if(a>1.0f) a=1.0f;
+   *outR=(uint8_t)lrintf(r*255.0f);
+   *outG=(uint8_t)lrintf(g*255.0f);
+   *outB=(uint8_t)lrintf(b*255.0f);
+   *outA=(uint8_t)lrintf(a*255.0f);
+}
+
+static void O2ContextBeginTransparencyLayerInternal(O2ContextRef self, BOOL hasRect, O2Rect userRect, NSDictionary *unused) {
    if(self==nil)
     return;
+   if(![self isKindOfClass:[O2Context_builtin class]]){
+    if(hasRect)
+     [self beginTransparencyLayerWithRect:userRect info:unused];
+    else
+     [self beginTransparencyLayerWithInfo:unused];
+    return;
+   }
 
-   [self beginTransparencyLayerWithInfo:unused];
+   O2Surface *parentSurface=([self->_layerStack count]>0)
+      ? O2LayerGetSurface([self->_layerStack lastObject])
+      : [self surface];
+   int parentW=(int)O2ImageGetWidth(parentSurface);
+   int parentH=(int)O2ImageGetHeight(parentSurface);
+   O2GState *gState=O2ContextCurrentGState(self);
+
+   int bx0=0, by0=0, bx1=parentW, by1=parentH;
+   O2Rect userClip=[gState clipBoundingBox];
+   if(isinf(userClip.origin.x) || isinf(userClip.origin.y)){
+    bx0=by0=bx1=by1=0;
+   } else if(userClip.size.width>=0.0f && userClip.size.height>=0.0f){
+    O2Rect devClip=[gState convertRectToDeviceSpace:userClip];
+    int cx0=(int)floorf(devClip.origin.x);
+    int cy0=(int)floorf(devClip.origin.y);
+    int cx1=(int)ceilf(devClip.origin.x+devClip.size.width);
+    int cy1=(int)ceilf(devClip.origin.y+devClip.size.height);
+    if(cx0>bx0) bx0=cx0;
+    if(cy0>by0) by0=cy0;
+    if(cx1<bx1) bx1=cx1;
+    if(cy1<by1) by1=cy1;
+   }
+
+   if(O2ContextHasShadow(self) && bx1>bx0 && by1>by0){
+    float sigma=(gState->_shadowBlur>0.0f)?(gState->_shadowBlur*0.469f):0.0f;
+    int pad=(sigma>0.0f)?O2SurfaceBlurKernelRadius(sigma):0;
+    int ox=(int)lrintf(gState->_shadowDeviceOffset.width);
+    int oy=(int)lrintf(gState->_shadowDeviceOffset.height);
+    int sx0=bx0-ox-pad-1;
+    int sy0=by0-oy-pad-1;
+    int sx1=bx1-ox+pad+1;
+    int sy1=by1-oy+pad+1;
+    if(sx0<bx0) bx0=sx0;
+    if(sy0<by0) by0=sy0;
+    if(sx1>bx1) bx1=sx1;
+    if(sy1>by1) by1=sy1;
+   }
+
+   if(bx0<0) bx0=0;
+   if(by0<0) by0=0;
+   if(bx1>parentW) bx1=parentW;
+   if(by1>parentH) by1=parentH;
+
+   if(hasRect && bx1>bx0 && by1>by0){
+    O2Rect devRect=[gState convertRectToDeviceSpace:userRect];
+    int rx0=(int)floorf(devRect.origin.x);
+    int ry0=(int)floorf(devRect.origin.y);
+    int rx1=(int)ceilf(devRect.origin.x+devRect.size.width);
+    int ry1=(int)ceilf(devRect.origin.y+devRect.size.height);
+    if(rx0>bx0) bx0=rx0;
+    if(ry0>by0) by0=ry0;
+    if(rx1<bx1) bx1=rx1;
+    if(ry1<by1) by1=ry1;
+   }
+
+   BOOL empty=(bx1<=bx0 || by1<=by0);
+   int lw=empty?1:(bx1-bx0);
+   int lh=empty?1:(by1-by0);
+   if(empty){ bx0=0; by0=0; }
+
+   O2LayerRef layer=O2LayerCreateWithContext(self,O2SizeMake((O2Float)lw,(O2Float)lh),unused);
+   O2LayerSetDeviceOrigin(layer,O2PointMake((O2Float)bx0,(O2Float)by0));
+   if(hasRect)
+    O2LayerSetBounds(layer,userRect);
+
+   [self->_layerStack addObject:layer];
+   O2LayerRelease(layer);
+
+   O2ContextSaveGState(self);
+   O2GState *inner=O2ContextCurrentGState(self);
+   O2GStateSetBlendMode(inner,kO2BlendModeNormal);
+   [inner setShadowOffset:O2SizeZero blur:0.0f color:nil];
+   O2GStateSetAlpha(inner,1.0f);
+
+   inner->_deviceSpaceTransform.tx-=(O2Float)bx0;
+   inner->_deviceSpaceTransform.ty-=(O2Float)by0;
+
+   O2GStateResetClip(inner);
+   O2MutablePath *boundsPath=[[O2MutablePath alloc] init];
+   if(!empty)
+    O2PathAddRect(boundsPath,NULL,O2RectMake(0,0,(O2Float)lw,(O2Float)lh));
+   else
+    O2PathAddRect(boundsPath,NULL,O2RectMake(0,0,0,0));
+   O2GStateAddClipToPath(inner,boundsPath);
+   [boundsPath release];
+
+   if(!empty && hasRect && (fabsf(inner->_deviceSpaceTransform.b)>1e-5f || fabsf(inner->_deviceSpaceTransform.c)>1e-5f)){
+    O2MutablePath *rectPath=[[O2MutablePath alloc] init];
+    O2PathAddRect(rectPath,&inner->_deviceSpaceTransform,userRect);
+    O2GStateAddClipToPath(inner,rectPath);
+    [rectPath release];
+   }
+   [self clipToState:O2GStateClipState(inner)];
+}
+
+void O2ContextBeginTransparencyLayer(O2ContextRef self,NSDictionary *unused) {
+   O2ContextBeginTransparencyLayerInternal(self,NO,O2RectZero,unused);
 }
 
 void O2ContextBeginTransparencyLayerWithRect(O2ContextRef self,O2Rect rect,NSDictionary *unused) {
-   if(self==nil)
-    return;
-
-   [self beginTransparencyLayerWithRect:rect info:unused];
+   O2ContextBeginTransparencyLayerInternal(self,YES,rect,unused);
 }
 
 void O2ContextEndTransparencyLayer(O2ContextRef self) {
    if(self==nil)
     return;
+   if(![self isKindOfClass:[O2Context_builtin class]]){
+    [self endTransparencyLayer];
+    return;
+   }
+   if([self->_layerStack count]==0)
+    return;
 
-   [self endTransparencyLayer];
+   O2LayerRef layer=O2LayerRetain([self->_layerStack lastObject]);
+   O2ContextRestoreGState(self);
+   [self->_layerStack removeLastObject];
+
+   O2Surface *parentSurface=([self->_layerStack count]>0)
+      ? O2LayerGetSurface([self->_layerStack lastObject])
+      : [self surface];
+   O2Surface *layerSurf=O2LayerGetSurface(layer);
+   int parentH=(int)O2ImageGetHeight(parentSurface);
+   int lw=(int)O2ImageGetWidth(layerSurf);
+   int lh=(int)O2ImageGetHeight(layerSurf);
+   O2Point origin=O2LayerIsBounded(layer)?O2LayerGetDeviceOrigin(layer):O2PointZero;
+   O2AffineTransform parentDevFlip={1,0,0,-1,0,(O2Float)parentH};
+
+   O2GState *parentState=O2ContextCurrentGState(self);
+   if(parentState->_shadowColor!=NULL && lw>0 && lh>0){
+    uint8_t sr=0,sg=0,sb=0,sa=0;
+    O2ExtractShadowRGBA8(parentState->_shadowColor,O2ImageGetColorSpace(parentSurface),&sr,&sg,&sb,&sa);
+    if(sa>0){
+     float blur=parentState->_shadowBlur;
+     float sigma=(blur>0.0f)?(blur*0.469f):0.0f;
+     int pad=(sigma>0.0f)?O2SurfaceBlurKernelRadius(sigma):0;
+     int sw=lw+2*pad;
+     int sh=lh+2*pad;
+     uint8_t *alphaBuf=(uint8_t *)calloc((size_t)sw*(size_t)sh,1);
+     O2argb8u *rowBuf=(O2argb8u *)malloc((size_t)sw*sizeof(O2argb8u));
+     if(alphaBuf!=NULL && rowBuf!=NULL){
+      for(int y=0;y<lh;y++){
+       O2argb8u *srcRow=layerSurf->_read_argb8u(layerSurf,0,y,rowBuf,lw);
+       const O2argb8u *s=(srcRow!=NULL)?srcRow:rowBuf;
+       uint8_t *dstA=alphaBuf+(size_t)(y+pad)*(size_t)sw+(size_t)pad;
+       for(int x=0;x<lw;x++)
+        dstA[x]=s[x].a;
+      }
+      if(sigma>0.0f)
+       O2SurfaceBlurAlpha8(alphaBuf,sw,sh,sigma);
+
+      O2Surface *shadowSurf=[self createSurfaceWithWidth:(size_t)sw height:(size_t)sh];
+      if(shadowSurf!=nil){
+       for(int y=0;y<sh;y++){
+        O2SurfaceTintAlpha8ToARGB8U(alphaBuf+(size_t)y*(size_t)sw,sw,1,sr,sg,sb,sa,rowBuf,sw);
+        O2SurfaceWriteSpan_argb8u_PRE(shadowSurf,0,y,rowBuf,sw);
+       }
+       O2Size devOff=parentState->_shadowDeviceOffset;
+       O2Float dx=origin.x-(O2Float)pad+devOff.width;
+       O2Float dy=origin.y-(O2Float)pad+devOff.height;
+       O2Rect shadowRect=O2RectMake(dx,(O2Float)parentH-(dy+(O2Float)sh),(O2Float)sw,(O2Float)sh);
+
+       O2ContextSaveGState(self);
+       O2GState *tmp=O2ContextCurrentGState(self);
+       [tmp setShadowOffset:O2SizeZero blur:0.0f color:nil];
+       tmp->_deviceSpaceTransform=parentDevFlip;
+       [self drawImage:shadowSurf inRect:shadowRect];
+       O2ContextRestoreGState(self);
+       [shadowSurf release];
+      }
+     }
+     free(rowBuf);
+     free(alphaBuf);
+    }
+   }
+
+   if(lw>0 && lh>0){
+    O2Rect layerRect=O2RectMake(origin.x,(O2Float)parentH-(origin.y+(O2Float)lh),(O2Float)lw,(O2Float)lh);
+    O2ContextSaveGState(self);
+    O2GState *tmp=O2ContextCurrentGState(self);
+    [tmp setShadowOffset:O2SizeZero blur:0.0f color:nil];
+    tmp->_deviceSpaceTransform=parentDevFlip;
+    [self drawImage:layerSurf inRect:layerRect];
+    O2ContextRestoreGState(self);
+   }
+   O2LayerRelease(layer);
 }
 
 // path
@@ -1151,14 +1362,18 @@ void O2ContextSetShadowWithColor(O2ContextRef self,O2Size offset,O2Float blur,O2
    if(self==nil)
     return;
 
-   [O2ContextCurrentGState(self) setShadowOffset:offset blur:blur color:color];
+   O2GState *gState=O2ContextCurrentGState(self);
+   [gState setShadowOffset:offset blur:blur color:color];
+   gState->_shadowDeviceOffset=O2SizeApplyAffineTransform(offset,self->_userToDeviceTransform);
 }
 
 void O2ContextSetShadow(O2ContextRef self,O2Size offset,O2Float blur) {
    if(self==nil)
     return;
 
-   [O2ContextCurrentGState(self) setShadowOffset:offset blur:blur];
+   O2GState *gState=O2ContextCurrentGState(self);
+   [gState setShadowOffset:offset blur:blur];
+   gState->_shadowDeviceOffset=O2SizeApplyAffineTransform(offset,self->_userToDeviceTransform);
 }
 
 void O2ContextSetShouldAntialias(O2ContextRef self,BOOL yesOrNo) {
@@ -1249,7 +1464,26 @@ void O2ContextDrawPath(O2ContextRef self,O2PathDrawingMode pathMode) {
     return;
 
    if(O2ContextHasShadow(self)){
-    O2ContextBeginTransparencyLayer(self,NULL);
+    if(self->_path!=nil && !O2PathIsEmpty(self->_path)){
+     O2GState *gState=O2ContextCurrentGState(self);
+     O2Rect baseBox=O2PathGetBoundingBox(self->_path);
+     O2AffineTransform invU=O2AffineTransformInvert(gState->_userSpaceTransform);
+     O2Point p0=O2PointApplyAffineTransform(baseBox.origin,invU);
+     O2Point p1=O2PointApplyAffineTransform(O2PointMake(baseBox.origin.x+baseBox.size.width,baseBox.origin.y),invU);
+     O2Point p2=O2PointApplyAffineTransform(O2PointMake(baseBox.origin.x,baseBox.origin.y+baseBox.size.height),invU);
+     O2Point p3=O2PointApplyAffineTransform(O2PointMake(baseBox.origin.x+baseBox.size.width,baseBox.origin.y+baseBox.size.height),invU);
+     O2Float minx=fminf(fminf(p0.x,p1.x),fminf(p2.x,p3.x));
+     O2Float miny=fminf(fminf(p0.y,p1.y),fminf(p2.y,p3.y));
+     O2Float maxx=fmaxf(fmaxf(p0.x,p1.x),fmaxf(p2.x,p3.x));
+     O2Float maxy=fmaxf(fmaxf(p0.y,p1.y),fmaxf(p2.y,p3.y));
+     O2Float expand=2.0f;
+     if(pathMode>=kO2PathStroke)
+      expand+=gState->_lineWidth*fmaxf(gState->_miterLimit,1.0f)+2.0f;
+     O2Rect tightRect=O2RectMake(minx-expand,miny-expand,(maxx-minx)+2.0f*expand,(maxy-miny)+2.0f*expand);
+     O2ContextBeginTransparencyLayerWithRect(self,tightRect,NULL);
+    } else {
+     O2ContextBeginTransparencyLayer(self,NULL);
+    }
     [self drawPath:pathMode];
     O2ContextEndTransparencyLayer(self);
    }
@@ -1413,7 +1647,8 @@ void O2ContextDrawImage(O2ContextRef self,O2Rect rect,O2ImageRef image) {
     return;
 
    if(O2ContextHasShadow(self)){
-    O2ContextBeginTransparencyLayer(self,NULL);
+    O2Rect tightRect=O2RectMake(rect.origin.x-1.0f,rect.origin.y-1.0f,rect.size.width+2.0f,rect.size.height+2.0f);
+    O2ContextBeginTransparencyLayerWithRect(self,tightRect,NULL);
     [self drawImage:image inRect:rect];
     O2ContextEndTransparencyLayer(self);
    }

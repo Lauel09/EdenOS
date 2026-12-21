@@ -10,6 +10,7 @@ MK_WERROR = no
 SRCS = \
 	O2AffineTransform.m \
 	O2BitmapContext.m \
+	O2BlendSIMD.c \
 	O2ClipMask.m \
 	O2ClipPhase.m \
 	O2ClipState.m \
@@ -98,6 +99,7 @@ SRCS = \
 	O2Shading+PDF.m \
 	O2Shading.m \
 	O2Surface.m \
+	O2Surface_blur.c \
 	O2TIFFImageDirectory.m \
 	O2TTFDecoder.m \
 	O2argb32f.m \
@@ -109,6 +111,7 @@ SRCS = \
 HEADERS = \
 	O2AffineTransform.h \
 	O2BitmapContext.h \
+	O2BlendSIMD.h \
 	O2Blending.h \
 	O2ClipMask.h \
 	O2ClipPhase.h \
@@ -199,6 +202,7 @@ HEADERS = \
 	O2Shading+PDF.h \
 	O2Shading.h \
 	O2Surface.h \
+	O2Surface_blur.h \
 	O2TIFFImageDirectory.h \
 	O2TTFDecoder.h \
 	O2argb32f.h \
@@ -218,20 +222,48 @@ CFLAGS += -I${.CURDIR} -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
         -Wno-missing-method-return-type -Wno-missing-prototypes \
 	-Wno-implicit-function-declaration
 CFLAGS += -I${.CURDIR}/freetype/include \
+	-I${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/plutovg/include \
+	-I${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/plutovg/source \
 	-I${SYSROOT_DIR}/usr/include/pdfium \
 	-include${EDEN_SDKROOT}/usr/include/sys/param.h
 LDFLAGS += ${.OBJDIR}/jpeg/libjpeg.a ${.OBJDIR}/png/libpng.a \
 	${.OBJDIR}/tiff/libtiff/libtiff.a ${.OBJDIR}/freetype/libfreetype.a \
-	-L${SYSROOT_DIR}/usr/lib -lpdfium \
+	${.OBJDIR}/plutovg/libplutovg_core.a \
+	-L${SYSROOT_DIR}/usr/lib -lpdfium -lwebp \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework CoreFoundation -framework Foundation -lz
 
 .ORDER: libpng.a freetype
-lib${FRAMEWORK}.a: libjpeg.a libpng.a libtiff.a freetype
+lib${FRAMEWORK}.a: libjpeg.a libpng.a libtiff.a freetype libplutovg_core.a
 
 _O2_ARCH = ${TARGET_ARCH:Uarm64}
 CFLAGS += -arch ${_O2_ARCH}
 LDFLAGS += -arch ${_O2_ARCH}
+.if ${_O2_ARCH} == "x86_64"
+_O2_ARCH_FLAGS = -march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c
+CFLAGS += ${_O2_ARCH_FLAGS}
+.else
+_O2_ARCH_FLAGS =
+.endif
+
+_PVG_SRC = ${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/plutovg/source
+_PVG_INC = ${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/plutovg/include
+_PVG_OBJS = \
+	${.OBJDIR}/plutovg/plutovg-ft-math.o \
+	${.OBJDIR}/plutovg/plutovg-ft-raster.o \
+	${.OBJDIR}/plutovg/plutovg-ft-stroker.o \
+	${.OBJDIR}/plutovg/plutovg-path.o \
+	${.OBJDIR}/plutovg/plutovg-matrix.o
+
+libplutovg_core.a:
+	mkdir -p ${.OBJDIR}/plutovg
+	for f in plutovg-ft-math plutovg-ft-raster plutovg-ft-stroker plutovg-path plutovg-matrix; do \
+	    ${CC} -arch ${_O2_ARCH} ${_O2_ARCH_FLAGS} -O2 -fPIC \
+	        -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
+	        -I${_PVG_INC} -I${_PVG_SRC} \
+	        -c ${_PVG_SRC}/$$f.c -o ${.OBJDIR}/plutovg/$$f.o || exit 1; \
+	done
+	${AR} rcs ${.OBJDIR}/plutovg/libplutovg_core.a ${_PVG_OBJS}
 
 libjpeg.a:
 	CFLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \

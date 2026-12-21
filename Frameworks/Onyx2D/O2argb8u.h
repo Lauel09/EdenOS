@@ -1,6 +1,16 @@
+#ifdef __OBJC__
 #import <Foundation/NSObject.h>
-#import <Onyx2D/O2Geometry.h>
-#import <Onyx2D/VGmath.h>
+#include <Onyx2D/O2Geometry.h>
+#include <Onyx2D/VGmath.h>
+#else
+#include <stdint.h>
+#ifndef ONYX2D_STATIC_INLINE
+#define ONYX2D_STATIC_INLINE static inline
+#endif
+#ifndef RI_INT_MIN
+#define RI_INT_MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
+#endif
 
 typedef struct {
     uint8_t a;
@@ -145,5 +155,16 @@ void O2BlendSpanClear_8888(O2argb8u *src, O2argb8u *dst, int length);
 void O2BlendSpanCopy_8888(O2argb8u *src, O2argb8u *dst, int length);
 
 void O2BlendSpanSourceIn_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanSourceOut_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanSourceAtop_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanDestinationOver_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanDestinationIn_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanDestinationOut_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanDestinationAtop_8888(O2argb8u *src, O2argb8u *dst, int length);
 void O2BlendSpanXOR_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanPlusDarker_8888(O2argb8u *src, O2argb8u *dst, int length);
 void O2BlendSpanPlusLighter_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanMultiply_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanScreen_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanDarken_8888(O2argb8u *src, O2argb8u *dst, int length);
+void O2BlendSpanLighten_8888(O2argb8u *src, O2argb8u *dst, int length);

@@ -105,6 +105,7 @@ O2GState *O2GStateCopyWithZone(O2GState *self,NSZone *zone) {
      copy->_dashLengths[i]=self->_dashLengths[i];
    }
     
+   copy->_shadowDeviceOffset=self->_shadowDeviceOffset;
    copy->_shadowColor=O2ColorCreateCopy(self->_shadowColor);
    
    copy->_shadowKernel=O2GaussianKernelRetain(self->_shadowKernel);
@@ -531,6 +532,7 @@ void O2GStateSetAlpha(O2GState *self,float alpha){
 
 -(void)setShadowOffset:(O2Size)offset blur:(float)blur color:(O2ColorRef )color {
    _shadowOffset=offset;
+   _shadowDeviceOffset=O2SizeMake(offset.width,-offset.height);
    _shadowBlur=blur;
    color=[color retain];
    [_shadowColor release];

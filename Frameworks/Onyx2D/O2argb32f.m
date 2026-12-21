@@ -251,17 +251,26 @@ static void O2BlendSetLum(O2Float c[3],O2Float lum) {
     c[i]+=delta;
 
    mn=RI_MIN(c[0],RI_MIN(c[1],c[2]));
-   mx=RI_MAX(c[0],RI_MAX(c[1],c[2]));
    l=O2BlendLum(c[0],c[1],c[2]);
    if(mn<0.0f){
-    for(i=0;i<3;i++)
-     c[i]=l+((c[i]-l)*l)/(l-mn);
+    O2Float denom=l-mn;
+    if(denom>1e-6f){
+     for(i=0;i<3;i++)
+      c[i]=l+((c[i]-l)*l)/denom;
+    } else {
+     c[0]=c[1]=c[2]=RI_CLAMP(l,0.0f,1.0f);
+    }
    }
    cur=O2BlendLum(c[0],c[1],c[2]);
    mx=RI_MAX(c[0],RI_MAX(c[1],c[2]));
    if(mx>1.0f){
-    for(i=0;i<3;i++)
-     c[i]=cur+((c[i]-cur)*(1.0f-cur))/(mx-cur);
+    O2Float denom=mx-cur;
+    if(denom>1e-6f){
+     for(i=0;i<3;i++)
+      c[i]=cur+((c[i]-cur)*(1.0f-cur))/denom;
+    } else {
+     c[0]=c[1]=c[2]=RI_CLAMP(cur,0.0f,1.0f);
+    }
    }
 }
 
@@ -330,12 +339,17 @@ void O2BlendSpanColorDodge_ffff(O2argb32f *src,O2argb32f *dst,int length){
     O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
     O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
     O2Float bc[3];
+    O2Float ra=s.a+d.a*(1.0f-s.a);
 
-    bc[0]=(dc[0]<=0.0f)?0.0f:(sc[0]>=1.0f)?1.0f:dc[0]/(1.0f-sc[0]); bc[1]=(dc[1]<=0.0f)?0.0f:(sc[1]>=1.0f)?1.0f:dc[1]/(1.0f-sc[1]); bc[2]=(dc[2]<=0.0f)?0.0f:(sc[2]>=1.0f)?1.0f:dc[2]/(1.0f-sc[2]);
-    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
-    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
-    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
-    r.a=s.a+d.a*(1.0f-s.a);
+    for(int c=0;c<3;c++){
+     if(dc[c]<=0.0f) bc[c]=0.0f;
+     else if(sc[c]>=1.0f) bc[c]=1e9f;
+     else bc[c]=dc[c]/(1.0f-sc[c]);
+    }
+    r.r=RI_CLAMP(O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]),0.0f,ra);
+    r.g=RI_CLAMP(O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]),0.0f,ra);
+    r.b=RI_CLAMP(O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]),0.0f,ra);
+    r.a=ra;
     src[i]=r;
    }
 }
@@ -349,12 +363,17 @@ void O2BlendSpanColorBurn_ffff(O2argb32f *src,O2argb32f *dst,int length){
     O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
     O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
     O2Float bc[3];
+    O2Float ra=s.a+d.a*(1.0f-s.a);
 
-    bc[0]=(dc[0]>=1.0f)?1.0f:(sc[0]<=0.0f)?0.0f:1.0f-(1.0f-dc[0])/sc[0]; bc[1]=(dc[1]>=1.0f)?1.0f:(sc[1]<=0.0f)?0.0f:1.0f-(1.0f-dc[1])/sc[1]; bc[2]=(dc[2]>=1.0f)?1.0f:(sc[2]<=0.0f)?0.0f:1.0f-(1.0f-dc[2])/sc[2];
-    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
-    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
-    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
-    r.a=s.a+d.a*(1.0f-s.a);
+    for(int c=0;c<3;c++){
+     if(dc[c]>=1.0f) bc[c]=1.0f;
+     else if(sc[c]<=0.0f) bc[c]=-1e9f;
+     else bc[c]=1.0f-(1.0f-dc[c])/sc[c];
+    }
+    r.r=RI_CLAMP(O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]),0.0f,ra);
+    r.g=RI_CLAMP(O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]),0.0f,ra);
+    r.b=RI_CLAMP(O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]),0.0f,ra);
+    r.a=ra;
     src[i]=r;
    }
 }
@@ -683,22 +702,18 @@ void O2BlendSpanPlusDarker_ffff(O2argb32f *src,O2argb32f *dst,int length){
     O2argb32f s=src[i];
     O2argb32f d=dst[i];
     O2argb32f r;
-    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
-    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
-    O2Float bc[3];
+    O2Float ra=RI_MIN(s.a+d.a,1.0f);
+    O2Float sub=(s.a+d.a)-ra;
 
-    bc[0]=dc[0]+sc[0]-1.0f; bc[1]=dc[1]+sc[1]-1.0f; bc[2]=dc[2]+sc[2]-1.0f;
-    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
-    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
-    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
-    r.a=s.a+d.a*(1.0f-s.a);
+    r.r=s.r+d.r-sub;
+    r.g=s.g+d.g-sub;
+    r.b=s.b+d.b-sub;
+    r.a=ra;
     src[i]=r;
    }
 }
 
 void O2BlendSpanPlusLighter_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// Passes Visual Test
-// Doc.s say: R = MIN(1, S + D). That works
    int i;
    
    for(i=0;i<length;i++){
@@ -706,9 +721,9 @@ void O2BlendSpanPlusLighter_ffff(O2argb32f *src,O2argb32f *dst,int length){
     O2argb32f d=dst[i];
     O2argb32f r;
     
-    r.r = RI_MIN(s.r + d.r, 1.0f);
-    r.g = RI_MIN(s.g + d.g, 1.0f);
-    r.b = RI_MIN(s.b + d.b, 1.0f);
+    r.r = s.r + d.r;
+    r.g = s.g + d.g;
+    r.b = s.b + d.b;
     r.a = RI_MIN(s.a + d.a, 1.0f);
 
     src[i]=r;
