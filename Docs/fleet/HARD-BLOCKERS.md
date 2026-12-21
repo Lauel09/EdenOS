@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` + `QA-DESKTOP-7` triage `QA-37..39`).
+Updated: 2026-12-21 (`main` + `QA-DESKTOP-8` triage `QA-40..42`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -49,6 +49,9 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-19` (`QA-35`, `Alacritty` / `Frameworks/AppKit`, `arm64`):** At `2560x1600@2x`, Alacritty renders its black viewport in only the top-left 1/4 quadrant (`~400x300px`) of its `802x632` window while the remaining 3/4 stays bright white even in live Dark Mode (fills full window at `1280x800@1x` and `amd64`).
 - **`P1-LIVE-20` (`QA-38`, `IOHIDSystem` / `login` / `Alacritty`, `arm64`):** GUI typing in `Alacritty` leaks raw keystrokes into the serial console `login:` TTY (`Login incorrect`), and `Alacritty` prompt omits username (`@localhost root %`) with top line clipped by titlebar.
 - **`P2-LIVE-6` (`QA-39`, `CoreServices/SkyLightServer`, `arm64`):** Initial cursor at `1920x1080@1x` is hardcoded to `cursor=640,400` (`1280x800` center) instead of `960,540` (`P0-LIVE-11` multi-res defect).
+- **`P1-LIVE-21` (`QA-40`, `CoreServices/Filer` + `CoreServices/SkyLightServer`, `arm64` 2x):** Clicking Atlas Zoom (`⤢`) expands Atlas to full `2560x1600` (`y=0..1600`), trapping its titlebar & close/min/zoom buttons behind the `y=0..52` top menu bar (unreachable) and extending the status bar behind the Dock (must clamp zoomed frame to `hm_work_area_pt`).
+- **`P1-LIVE-22` (`QA-41`, `CoreServices/SystemUIServer`, `arm64` 2x):** Top-bar `Help` menu click is non-responsive across Alacritty, Atlas, and System Settings in both Light & Dark modes (`Edit` opens cleanly).
+- **`P1-LIVE-23` (`QA-42`, `CoreServices/Dock` + `CoreServices/SkyLightServer`, `arm64` 2x):** Clicking the running `Alacritty` Dock tile switches the menu bar to `alacritty` and shows its tooltip, but fails to raise the `Alacritty` window above `System Settings`/`Atlas`.
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
