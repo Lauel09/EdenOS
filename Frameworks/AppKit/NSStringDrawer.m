@@ -132,29 +132,36 @@ const float NSStringDrawerLargeDimension=1000000.;
 // Draw self in the rect, clipped - add ellipsis if needed 
 -(void)_clipAndDrawInRect:(NSRect)rect truncatingTail:(BOOL)truncateTail
 {
-   CGContextRef graphicsPort=NSCurrentGraphicsPort();
-   CGContextSaveGState(graphicsPort);
-   CGContextClipToRect(graphicsPort,rect);
-	
-	// In a perfect world, we could use the NSLineBreakByTruncatingTail attribute, but that's not supported for now
-	// by Cocotron
-	NSAttributedString *string = self; 
-	NSSize size = [string size];
-	if (truncateTail && size.width > rect.size.width && [string length]) {
-		// Create a "..." attributed string with the attributes of the last char of this string
-		NSDictionary *attributes = [string attributesAtIndex:[string length]-1 effectiveRange:NULL];
-		NSAttributedString *ellipsis = [[[NSAttributedString alloc] initWithString:@"..." attributes:attributes] autorelease];
-		NSAttributedString *clippedTitle = string;
-		do {
-			clippedTitle = [clippedTitle attributedSubstringFromRange:NSMakeRange(0,[clippedTitle length]-1)];
-			NSMutableAttributedString *tmpString = [[clippedTitle mutableCopy] autorelease];
-			[tmpString appendAttributedString:ellipsis];
-			string = tmpString;
-			size = [string size];
-		} while ([clippedTitle length] && size.width > rect.size.width);
-	}
-	[[NSStringDrawer sharedStringDrawer] drawAttributedString:string inRect:rect];
-   CGContextRestoreGState(graphicsPort);
+   NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+   // In a perfect world, we could use the NSLineBreakByTruncatingTail attribute, but that's not supported for now
+   // by Cocotron
+   NSAttributedString *string = self;
+   NSSize size = [string size];
+   if (truncateTail && size.width > rect.size.width && [string length]) {
+      // Create a "..." attributed string with the attributes of the last char of this string
+      NSDictionary *attributes = [string attributesAtIndex:[string length]-1 effectiveRange:NULL];
+      NSAttributedString *ellipsis = [[[NSAttributedString alloc] initWithString:@"..." attributes:attributes] autorelease];
+      NSAttributedString *clippedTitle = string;
+      do {
+         clippedTitle = [clippedTitle attributedSubstringFromRange:NSMakeRange(0,[clippedTitle length]-1)];
+         NSMutableAttributedString *tmpString = [[clippedTitle mutableCopy] autorelease];
+         [tmpString appendAttributedString:ellipsis];
+         string = tmpString;
+         size = [string size];
+      } while ([clippedTitle length] && size.width > rect.size.width);
+   }
+
+   BOOL needsClip = (size.width > rect.size.width + 0.5 || size.height > rect.size.height + 0.5);
+   CGContextRef graphicsPort = needsClip ? NSCurrentGraphicsPort() : NULL;
+   if (needsClip && graphicsPort != NULL) {
+      CGContextSaveGState(graphicsPort);
+      CGContextClipToRect(graphicsPort, rect);
+   }
+   [[NSStringDrawer sharedStringDrawer] drawAttributedString:string inRect:rect];
+   if (needsClip && graphicsPort != NULL) {
+      CGContextRestoreGState(graphicsPort);
+   }
+   [pool drain];
 }
 
 -(void)_clipAndDrawInRect:(NSRect)rect

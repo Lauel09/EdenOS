@@ -117,8 +117,15 @@ static void drawFreeTypeBitmap(O2Context_builtin_FT *self,O2Surface *surface,FT_
    if(count==0 || glyphs==NULL)
     return;
 
-   O2AffineTransform transform=O2ContextGetUserSpaceToDeviceSpaceTransform(self);
    O2GState         *gState=O2ContextCurrentGState(self);
+   O2Font           *font=gState->_font;
+   if(font!=nil && O2FontGetPlatformType(font)==O2FontPlatformTypeFreeType){
+    [self establishFontStateInDeviceIfDirty];
+    [super showGlyphs:glyphs advances:advances count:count];
+    return;
+   }
+
+   O2AffineTransform transform=O2ContextGetUserSpaceToDeviceSpaceTransform(self);
    O2Paint          *paint=paintFromColor(gState->_fillColor);
    // FIXME: _textTransform no longer exists--is this line still needed?
    //transform = O2AffineTransformConcat(gState->_textTransform, transform);
@@ -127,7 +134,6 @@ static void drawFreeTypeBitmap(O2Context_builtin_FT *self,O2Surface *surface,FT_
 
    [self establishFontStateInDeviceIfDirty];
 
-   O2Font    *font=gState->_font;
    FT_Face    face=NULL;
    if([font isKindOfClass:[O2Font_freetype class]])
     face=O2FontFreeTypeFace((O2Font_freetype *)font);

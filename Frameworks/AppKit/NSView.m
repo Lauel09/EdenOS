@@ -2132,13 +2132,15 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
     return;
 
    if ([self canDraw]) {
+      NSAutoreleasePool *selfPool = [[NSAutoreleasePool alloc] init];
       // This view must be locked/unlocked prior to drawing subviews otherwise gState changes may affect subviews.
       [self lockFocus];
 
       NSGraphicsContext *context=[NSGraphicsContext currentContext];
       CGContextRef       graphicsPort=[context graphicsPort];
 
-       CGContextClipToRect(graphicsPort,rect);
+       if (!NSEqualRects(rect, visibleRect))
+           CGContextClipToRect(graphicsPort,rect);
 
        const NSRect *rects;
        NSUInteger rectsCount;
@@ -2169,6 +2171,7 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
        }
 
       [self unlockFocus];
+      [selfPool drain];
 
        NSEnumerator *viewEnumerator = [self _subviewsInDisplayOrderEnumerator];
 
@@ -2178,16 +2181,21 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
 
            check=NSIntersectionRect(check,[child bounds]);
 
-           if(!NSIsEmptyRect(check))
+           if(!NSIsEmptyRect(check)) {
+               NSAutoreleasePool *childPool = [[NSAutoreleasePool alloc] init];
                [child displayRectIgnoringOpacity:check];
+               [childPool drain];
+           }
        }
 
        if (_layer != nil) {
            NSArray *sublayers = [_layer sublayers];
            if ([sublayers count] > 0) {
+               NSAutoreleasePool *layerPool = [[NSAutoreleasePool alloc] init];
                [self lockFocus];
                CGContextRef layerPort = [[NSGraphicsContext currentContext] graphicsPort];
-               CGContextClipToRect(layerPort, rect);
+               if (!NSEqualRects(rect, visibleRect))
+                   CGContextClipToRect(layerPort, rect);
                for (CALayer *sublayer in sublayers) {
                    BOOL isSubviewLayer = NO;
                    for (NSView *sv in _subviews) {
@@ -2201,6 +2209,7 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
                    }
                }
                [self unlockFocus];
+               [layerPool drain];
            }
        }
    }

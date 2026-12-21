@@ -578,6 +578,8 @@ static char kEdenWindowBackingScaleKey;
                 bitsPerComponent:8 bytesPerRow:bpr colorSpace:colorSpace
                 bitmapInfo:kO2BitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst];
         _context = [[O2Context_builtin_FT alloc] initWithSurface:surface flipped:NO];
+        [surface release];
+        O2ColorSpaceRelease(colorSpace);
 
         NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithGraphicsPort:_context flipped:NO];
         [NSGraphicsContext setCurrentContext:gc];

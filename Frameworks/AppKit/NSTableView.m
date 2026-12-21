@@ -1557,8 +1557,11 @@ _dataSource);
 
 // FIX: Always drawing entire rows is inefficient.
 //      Should draw visible cells, only.
-         while (drawThisRow < NSMaxRange(visibleRows) && drawThisRow<numberOfRows)
+         while (drawThisRow < NSMaxRange(visibleRows) && drawThisRow<numberOfRows) {
+            NSAutoreleasePool *rowPool = [[NSAutoreleasePool alloc] init];
             [self drawRow:drawThisRow++ clipRect:clipRect];
+            [rowPool drain];
+         }
       }
    }
 

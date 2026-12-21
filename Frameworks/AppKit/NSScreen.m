@@ -30,12 +30,16 @@
 #include <stdlib.h>
 #include <math.h>
 
+extern int SLSGetDisplayBackingScaleFactor(unsigned int display, double *outScale);
+
 NSString * const NSScreenColorSpaceDidChangeNotification = @"NSScreenColorSpaceDidChangeNotification";
 
 static CGFloat _edenEnvBackingScale(void) {
     const char *env = getenv("EDEN_BACKING_SCALE");
     if (!env || !*env)
         env = getenv("EDEN_HIDPI_SCALE");
+    if (!env || !*env)
+        env = getenv("EDEN_HIDPI");
     if (env && *env) {
         double v = atof(env);
         if (v >= 1.0 && v <= 4.0)
@@ -69,24 +73,42 @@ static CGFloat _edenEnvBackingScale(void) {
  * 2025-01-05 12:21:34.925 foo[7386:982302] [0xffffff08] bpp 0 bps 8 cs NSCustomColorSpace
  */
 -(void)_propertiesFromMode:(CGDisplayModeRef)mode colorSpace:(CGColorSpaceRef)cs displayID:(CGDirectDisplayID)displayID {
-    _colorSpace = [[[NSColorSpace alloc] initWithCGColorSpace:cs] retain];
     _depth = 8; // I think component size is always 8 bits
-    switch(CGColorSpaceGetModel(cs)) {
-        case kCGColorSpaceModelMonochrome:
-            // This could be either CalibratedWhite or CalibratedBlack. Prefer
-            // spaces where 1.0 = white since that's how RGB behaves.
-            _depth |= 0x0100; break; // NSCalibratedWhiteColorSpace
-        case kCGColorSpaceModelRGB:
-            if(O2ColorSpaceIsPlatformRGB(cs))
-                _depth |= 0x0200; // NSCalibratedRGBColorSpace
-            else
-                _depth |= 0x0600; // NSDeviceRGBColorSpace
-            break;
-        case kCGColorSpaceModelCMYK:
-            _depth |= 0x0508; break; // NSDeviceCMYKColorSpace
-        default:
-            _depth |= 0xffffff00; break; // NSCustomColorSpace
+    if (cs != NULL) {
+        _colorSpace = [[[NSColorSpace alloc] initWithCGColorSpace:cs] retain];
+        switch(CGColorSpaceGetModel(cs)) {
+            case kCGColorSpaceModelMonochrome:
+                // This could be either CalibratedWhite or CalibratedBlack. Prefer
+                // spaces where 1.0 = white since that's how RGB behaves.
+                _depth |= 0x0100; break; // NSCalibratedWhiteColorSpace
+            case kCGColorSpaceModelRGB:
+                if(O2ColorSpaceIsPlatformRGB(cs))
+                    _depth |= 0x0200; // NSCalibratedRGBColorSpace
+                else
+                    _depth |= 0x0600; // NSDeviceRGBColorSpace
+                break;
+            case kCGColorSpaceModelCMYK:
+                _depth |= 0x0508; break; // NSDeviceCMYKColorSpace
+            default:
+                _depth |= 0xffffff00; break; // NSCustomColorSpace
+        }
+    } else {
+        _colorSpace = nil;
+        _depth |= 0x0200; // Safe default: NSCalibratedRGBColorSpace
     }
+
+    double resolvedScale = (double)_edenEnvBackingScale();
+    double skyScale = 0.0;
+    if (SLSGetDisplayBackingScaleFactor((unsigned int)displayID, &skyScale) == 0 &&
+        skyScale >= 1.0 && skyScale <= 4.0) {
+        resolvedScale = skyScale;
+    } else if (mode != NULL && resolvedScale <= 1.0) {
+        size_t modeW = CGDisplayModeGetWidth(mode);
+        size_t modeH = CGDisplayModeGetHeight(mode);
+        if (modeW >= 2560u && modeH >= 1440u)
+            resolvedScale = 2.0;
+    }
+    _backingScaleFactor = (CGFloat)resolvedScale;
 
     unsigned int *p = malloc(sizeof(int)*2);
     p[0] = _depth;
