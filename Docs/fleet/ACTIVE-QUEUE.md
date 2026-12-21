@@ -29,8 +29,7 @@ Dispatch these **first** whenever a slot is free:
 | **2** | **`P8-SUI-4`** | Close Stage 4 SwiftUI to 100%: SDK `.swiftinterface`/`.swiftmodule`/`.tbd` + `2x` Retina Light/Dark visual & ABI parity gate (`Docs/research/swiftui-combine-attributegraph-architecture.md`) | Unblocked |
 | **3** | **`P8-WEB-2..4`** | Real upstream WPE WebKit 2.54+ (`WPEPlatform-Eden` `IOSurface` -> `WKWPEBridge.mm` -> ANGLE Vulkan + media), replacing `WKHTMLDOM`/`WKLayoutRender`/`WKJSBridge` (`Docs/research/webkit-wkwebview-architecture.md`) | After `P8-FONT-3` |
 | **4** | **`P8-APPKIT-1..4`** | `amoeba` Cassowary Auto Layout (`1`), view-based `NSTableView`/`NSOutlineView`/`NSCollectionView` + `NSDiffableDataSource` (`2`, split into 2–3 slices), unified NIB/Storyboard (`3`), Harmony chrome (`4`) (`Docs/research/appkit-autolayout-modern-views-nib-architecture.md`) | Unblocked (strictly 1 slot in `Frameworks/AppKit` at a time!) |
-| **5** | **`CLEANUP-upstream-auth-dir`** | Replace hand-rolled `Frameworks/{Kerberos,GSS,LDAP}` with upstream **Heimdal** + **OpenLDAP** behind exact Apple `.tbd` ABI (`arm64` + `amd64`) | Unblocked sidecar |
-| **6** | **`P8-FND-2..5` / `P8-CG-2..4`** | Direct AppKit/SwiftUI/WebKit Foundation & CoreGraphics foundations | Overflow only if 0–5 are occupied |
+| **5** | **`P8-FND-2..5` / `P8-CG-3..4`** | Direct AppKit/SwiftUI/WebKit Foundation & CoreGraphics foundations (`P8-FND-1` DONE `47ecdf8a7`; `P8-CG-2` DONE `24e78323d`; `CLEANUP-upstream-auth-dir` DONE `c67d18379`) | Overflow only if 0–4 are occupied |
 
 ---
 
