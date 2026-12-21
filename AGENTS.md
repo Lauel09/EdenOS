@@ -13,6 +13,7 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 - **Harmony Brand & Performance-First UI:**
   - Names: DE = **Harmony**, File Manager = **Atlas**, Global Search = **Beacon**, System Monitor = **Pulse**, Settings = **Settings**, emblem = minimal Eden leaf/prism (zero Apple trademarks, traffic-light clones, SF Symbols bitmaps, or GPL icons).
   - Palette & Themes: Lively Eden palette (Emerald/Jade `#1F7A63`/`#34B391`, Amber `#C88A2E`, Indigo `#4A6FA5`, Coral `#C94A4A` on warm alabaster `#F6F5F1` / forest-basalt `#141716`), supporting **Harmony Modern** (default, Phosphor `MIT` icons) and **Harmony Classic** via shared `NSAppearance`/AppKit/CoreUI tokens. Heavy backdrop blur stays **OFF by default** (opt-in toggle in Settings).
+  - **Resolution & HiDPI contract:** All Harmony UI/shell/AppKit geometry uses logical points and `include/eden/HarmonyMetrics.h` (`hm_pt_to_px`, `hm_pixel_align`, `hm_work_area_pt`, `hm_dock_icon_size_pt`) — zero hardcoded raw pixel coordinates.
 
 ## Code Zones & Clean-Room Hygiene
 | Zone | Trees | Rule |
@@ -24,13 +25,13 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 - **Match Apple ABI/behavior** from macOS SDK headers/`.tbd`, host probes, or Apple OSS — never guess constants/layouts (`_Static_assert(sizeof/offsetof)` from host SDK). Never use leaked source, GPL code, or Apple `corecrypto` source.
 - **No comment dumps:** Keep comments concise (*why*, not *what*). Make the smallest correct change for the ticket.
 - **Recursive bug fixing & zero dual-stack rot:** Fix real bugs discovered in adjacent code in place rather than working around them. If an approach fails, revert it cleanly instead of stacking speculative workarounds. Delete superseded legacy files/paths in the same milestone — never leave dead parallel stacks.
-- **Concurrency, error-path & invariant rigor:** Trace concurrent readers/writers, lock ordering, teardown races, and OOM/error paths before finishing. Add side-effect-free `assert()` invariants in kernel, compositor, and runtime hot paths so corruption fails loudly.
+- **Concurrency, error-path & invariant rigor:** Trace concurrent readers/writers, lock ordering, teardown races, and OOM/error paths before finishing. Use `include/eden/EdenDiag.h` (`EDEN_LOG_*`, `EDEN_ASSERT`, `EDEN_STATIC_ASSERT`) so corruption fails loudly on serial logs.
 
 ## Build, Verification & Fast-Command Rules
-- **Always use `ccache`** (`../build/ccache`). Prefer targeted CMake+Ninja (`cmake --build --preset <arm64|amd64> --target <T>`) or component Makefiles from the main checkout (never `bmake world` in a worktree). Never leave build products in source directories.
+- **Always use `ccache`** (`../build/ccache`). Include `tools/build/eden-toolchain.mk` in new Makefiles or use CMake+Ninja (`cmake --build --preset <arm64|x86_64> --target <T>`). Never leave build products in source directories.
 - **Per-slot sysroot isolation:** For parallel builds touching shared sysroot artifacts, snapshot via `sh tools/fleet/slot-sysroot.sh create <slot> <arm64|amd64>` (instant APFS CoW `cp -cR`) and `promote` only after gates pass.
 - **Static analysis & binary hygiene:** Run `sh tools/fleet/verify-code.sh <changed-files>` (add `--asan <test.c>` for host ASan/UBSan unit tests) and `sh tools/fleet/verify-bin.sh <arm64|amd64> <binary>` (verifies arch, install name, zero host/Homebrew/`@rpath` leaks, zero AVX/AVX2/FMA on `amd64`).
-- **Differential host-macOS parity:** Every non-GUI fix/feature ships with a probe in `tools/tests/` emitting `CHECK <key>: <val>` lines (tag intentional no-lockdown deltas as `FREEDOM <key>: <reason>`), run via `sh tools/tests/diff-oracle.sh run-host` and `compare` against both `arm64` HVF and `amd64` TCG (`FAILS=0`, `0` panics/`SIGSEGV`/corpses).
+- **Differential host-macOS parity & gate library:** Source `tools/tests/lib/gate-common.sh` in new gates (place under `tools/tests/<subsystem>/`, zero committed `.txt`/`.log`/`.qmp`/`.png` outputs). Emit `CHECK <key>: <val>` lines (tag intentional no-lockdown deltas as `FREEDOM <key>: <reason>`), run via `sh tools/tests/diff-oracle.sh run-host` and `compare` against both `arm64` HVF and `amd64` TCG (`FAILS=0`, `0` panics/`SIGSEGV`/corpses).
 - **Permanent regression registration:** Register every new gate or bug-fix regression in `tools/tests/regress-manifest.txt` and verify via `sh tools/tests/eden-regress.sh --tier <tier1|tier2> --arch both`.
 - **Live debugging (no blind reruns):** On kernel panics, hangs, or user crashes, inspect via `sh tools/qemu/eden-debug.sh` (LLDB `-gdb tcp::PORT` attach + backtrace or JSON `.ips` crash summary) instead of guessing.
 - **Interactive GUI Verification (`earzu-qemu-mcp`):** For all GUI, compositor, AppKit/SwiftUI, or Harmony shell work:
@@ -39,5 +40,6 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 - **Fast commands:** Search with `rg` or `git grep` on exact target directories (never `grep -r` over `out/` or `/`). Wrap boots/gates in hard timeouts (`timeout 900 ...`), poll for terminal markers instead of blind `sleep N`, and cap log reads (`grep`/`tail`).
 
 ## Git Hygiene
+- Install strict hooks via `sh tools/fleet/install-hooks.sh` (mechanically blocks forbidden languages, missing SPDX, scratch logs/build artifacts, `STATE.md`, static-analysis errors, and `Co-Authored-By` trailers).
 - Fleet build/QA/research workers **MUST NOT** run `git commit` or `git push`, and **MUST NOT** touch `/Users/ariya/eden-os/fleet/gemini-desk`.
 - Coordinator/Director commits cleanly on `main` only after gates pass, with **no `Co-Authored-By` or AI signatures**, and never commits `out/`, build products, images, or screenshots.

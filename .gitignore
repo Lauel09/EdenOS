@@ -146,3 +146,15 @@ tools/tests/*.host.txt
 
 # Local-only fleet coordinator handoff snapshot
 Docs/fleet/STATE.md
+
+# Scratch test outputs (write test logs/screenshots to /tmp instead)
+/tools/tests/*.txt
+!/tools/tests/regress-manifest.txt
+/tools/tests/*.log
+/tools/tests/*.qmp
+/tools/tests/*.png
+/tools/tests/*.jpg
+/tools/tests/**/*.txt
+/tools/tests/**/*.log
+/tools/tests/**/*.qmp
+/tools/tests/**/*.png

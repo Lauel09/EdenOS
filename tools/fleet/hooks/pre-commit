@@ -1,0 +1,95 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# Strict EdenOS pre-commit hook.
+# Enforces non-negotiable repo invariants mechanically on every staged commit:
+#   1. Blocks local-only Docs/fleet/STATE.md
+#   2. Blocks forbidden compiled languages (.rs, .go, .zig, .nim, Cargo.toml, go.mod, build.zig)
+#   3. Blocks scratch logs, screenshots, and binary build products from being committed
+#   4. Enforces SPDX-License-Identifier: MPL-2.0 on newly added Eden-original source/script files
+#   5. Runs tools/fleet/verify-code.sh on staged C/C++/ObjC files in Eden-original/framework trees
+#
+# Emergency bypass only when explicitly intended: git commit --no-verify
+set -eu
+
+REPO_ROOT=$(git rev-parse --show-toplevel)
+STAGED=$(git diff --cached --name-only --diff-filter=ACMR)
+ADDED=$(git diff --cached --name-only --diff-filter=A)
+
+[ -n "$STAGED" ] || exit 0
+
+FAIL=0
+fail() {
+    echo "PRE-COMMIT BLOCK: $*" >&2
+    FAIL=1
+}
+
+# 1. Local-only state files
+if printf '%s\n' "$STAGED" | grep -qx 'Docs/fleet/STATE.md'; then
+    fail "Docs/fleet/STATE.md is local-only and must NOT be committed."
+fi
+
+# 2. Forbidden compiled languages (C/C++/Swift/Denim/ObjC + asm/shaders only)
+FORBIDDEN_LANG=$(printf '%s\n' "$STAGED" | grep -E '(\.(rs|go|zig|nim)$|(^|/)Cargo\.toml$|(^|/)Cargo\.lock$|(^|/)go\.mod$|(^|/)go\.sum$|(^|/)build\.zig$)' || true)
+if [ -n "$FORBIDDEN_LANG" ]; then
+    fail "Forbidden compiled language/toolchain files staged (EdenOS allows C/C++/Swift/Denim/ObjC only):
+$FORBIDDEN_LANG"
+fi
+
+# 3. Scratch logs, screenshots, disk images, and build products
+BAD_ARTIFACTS=$(printf '%s\n' "$STAGED" | grep -E '(^out/|\.(o|dylib|img|raw|qcow2|qmp)$)' || true)
+if [ -n "$BAD_ARTIFACTS" ]; then
+    fail "Build products / disk images / QMP scratch files must NOT be committed:
+$BAD_ARTIFACTS"
+fi
+
+# Block committed .txt/.log/.png scratch outputs in tools/tests/ (except regress-manifest.txt)
+BAD_TEST_LOGS=$(printf '%s\n' "$STAGED" | grep -E '^tools/tests/.*\.(txt|log|png|jpg|jpeg)$' | grep -vx 'tools/tests/regress-manifest\.txt' || true)
+if [ -n "$BAD_TEST_LOGS" ]; then
+    fail "Scratch logs/screenshots in tools/tests/ must NOT be committed (write them to /tmp):
+$BAD_TEST_LOGS"
+fi
+
+# 4. Require SPDX-License-Identifier: MPL-2.0 on newly added Eden-original files
+if [ -n "$ADDED" ]; then
+    for f in $ADDED; do
+        case "$f" in
+            tools/*|ISO/*|Kernel/ravynkern/*|CoreServices/*|Applications/*|include/eden/*)
+                case "$f" in
+                    *.c|*.h|*.m|*.mm|*.cpp|*.hpp|*.swift|*.denim|*.sh|*.py|*.mk|*.cmake)
+                        if [ -f "$REPO_ROOT/$f" ] && ! head -n 5 "$REPO_ROOT/$f" | grep -q 'SPDX-License-Identifier:'; then
+                            fail "Missing SPDX-License-Identifier header in new Eden-original file: $f"
+                        fi
+                        ;;
+                esac
+                ;;
+        esac
+    done
+fi
+
+# 5. Fast static analysis on staged C/C++/ObjC files in Eden-owned trees
+if [ -x "$REPO_ROOT/tools/fleet/verify-code.sh" ] && command -v cppcheck >/dev/null 2>&1; then
+    C_FILES=""
+    for f in $STAGED; do
+        case "$f" in
+            CoreServices/*|Applications/*|Frameworks/*|include/eden/*|tools/tests/*)
+                case "$f" in
+                    *.c|*.cpp|*.cc|*.m|*.mm)
+                        [ -f "$REPO_ROOT/$f" ] && C_FILES="$C_FILES $REPO_ROOT/$f"
+                        ;;
+                esac
+                ;;
+        esac
+    done
+    if [ -n "$C_FILES" ]; then
+        # shellcheck disable=SC2086
+        if ! sh "$REPO_ROOT/tools/fleet/verify-code.sh" $C_FILES; then
+            fail "Static analysis (tools/fleet/verify-code.sh) found high-signal defects."
+        fi
+    fi
+fi
+
+if [ "$FAIL" -ne 0 ]; then
+    echo "PRE-COMMIT: rejected commit. Fix the issues above and re-stage." >&2
+    exit 1
+fi
+exit 0

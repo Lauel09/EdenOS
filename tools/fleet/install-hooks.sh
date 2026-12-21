@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# install-hooks.sh -- Install version-controlled EdenOS git hooks into .git/hooks/.
+set -eu
+
+REPO_ROOT=$(git rev-parse --show-toplevel)
+HOOKS_SRC="$REPO_ROOT/tools/fleet/hooks"
+HOOKS_DST="$REPO_ROOT/.git/hooks"
+
+mkdir -p "$HOOKS_DST"
+for h in pre-commit commit-msg; do
+    cp -f "$HOOKS_SRC/$h" "$HOOKS_DST/$h"
+    chmod +x "$HOOKS_DST/$h"
+    echo "Installed $HOOKS_DST/$h"
+done

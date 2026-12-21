@@ -17,9 +17,16 @@ set(EDEN_TOOLCHAIN "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Develo
     CACHE PATH "Path to Default.xctoolchain")
 set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
     CACHE PATH "Path to x86_64 ravynOS SDK")
-set(EDEN_SYSROOT "${EDEN_BUILD_DIR}/sysroot"
-    CACHE PATH "Path to x86_64 sysroot")
+set(EDEN_SYSROOT "${EDEN_BUILD_DIR}/sysroot-amd64"
+    CACHE PATH "Path to amd64/x86_64 sysroot")
 file(MAKE_DIRECTORY "${EDEN_SDKROOT}" "${EDEN_SYSROOT}")
+
+# Strict QEMU TCG Penryn baseline: zero AVX/AVX2/FMA instructions allowed.
+set(EDEN_X86_64_ARCH_FLAGS "-march=penryn -mno-avx -mno-avx2 -mno-fma")
+set(CMAKE_C_FLAGS_INIT "${EDEN_X86_64_ARCH_FLAGS}")
+set(CMAKE_CXX_FLAGS_INIT "${EDEN_X86_64_ARCH_FLAGS}")
+set(CMAKE_OBJC_FLAGS_INIT "${EDEN_X86_64_ARCH_FLAGS}")
+set(CMAKE_OBJCXX_FLAGS_INIT "${EDEN_X86_64_ARCH_FLAGS}")
 
 set(CMAKE_C_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang")
 set(CMAKE_CXX_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang++")

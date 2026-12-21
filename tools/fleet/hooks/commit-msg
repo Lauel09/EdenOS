@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# Strict EdenOS commit-msg hook: strip any Co-Authored-By or AI/model signatures.
+MSG_FILE="$1"
+python3 - "$MSG_FILE" <<'PY'
+import sys, re
+p = sys.argv[1]
+text = open(p, "r", encoding="utf-8", errors="surrogateescape").read()
+out = []
+for ln in text.splitlines():
+    if re.match(r'(?i)^\s*co-authored-by\s*:', ln):
+        continue
+    if re.match(r'(?i)^\s*(?:🤖\s*)?generated with\b', ln):
+        continue
+    ln = re.sub(r'(?i)\s*co-authored-by\s*:.*$', '', ln)
+    out.append(ln.rstrip())
+while out and out[-1] == "":
+    out.pop()
+open(p, "w", encoding="utf-8", errors="surrogateescape").write("\n".join(out) + "\n")
+PY
+exit 0
