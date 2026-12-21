@@ -6,11 +6,14 @@
 #pragma once
 
 #import <Foundation/Foundation.h>
+#import <Metal/MTLArgumentEncoder.h>
+#import <Metal/MTLDepthStencil.h>
 #import <Metal/MTLPixelFormat.h>
 #import <Metal/MTLRenderPass.h>
 #import <Metal/MTLResource.h>
 #import <Metal/MTLTexture.h>
 #import <Metal/MTLTypes.h>
+#import <Metal/MTLVertexDescriptor.h>
 
 @protocol MTLDevice;
 @protocol MTLCommandBuffer;
@@ -26,6 +29,12 @@ typedef NS_ENUM(NSUInteger, MTLPrimitiveType) {
 typedef NS_ENUM(NSUInteger, MTLIndexType) {
     MTLIndexTypeUInt16 = 0,
     MTLIndexTypeUInt32 = 1,
+};
+
+typedef NS_ENUM(NSUInteger, MTLFunctionType) {
+    MTLFunctionTypeVertex   = 1,
+    MTLFunctionTypeFragment = 2,
+    MTLFunctionTypeKernel   = 3,
 };
 
 typedef NS_ENUM(NSUInteger, MTLCommandBufferStatus) {
@@ -62,6 +71,8 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 @protocol MTLFunction <NSObject>
 @property (readonly) NSString *name;
 @property (readonly) id<MTLDevice> device;
+@property (readonly) MTLFunctionType functionType;
+- (nullable id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)bufferIndex;
 @end
 
 @interface MTLCompileOptions : NSObject <NSCopying>
@@ -103,6 +114,7 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 @property (nullable, copy, nonatomic) NSString *label;
 @property (nullable, retain, nonatomic) id<MTLFunction> vertexFunction;
 @property (nullable, retain, nonatomic) id<MTLFunction> fragmentFunction;
+@property (nullable, copy, nonatomic) MTLVertexDescriptor *vertexDescriptor;
 @property (readonly) MTLRenderPipelineColorAttachmentDescriptorArray *colorAttachments;
 @property (nonatomic) MTLPixelFormat depthAttachmentPixelFormat;
 @property (nonatomic) NSUInteger sampleCount;
@@ -128,6 +140,7 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 
 @protocol MTLRenderCommandEncoder <MTLCommandEncoder>
 - (void)setRenderPipelineState:(id<MTLRenderPipelineState>)pipelineState;
+- (void)setDepthStencilState:(nullable id<MTLDepthStencilState>)depthStencilState;
 - (void)setViewport:(MTLViewport)viewport;
 - (void)setScissorRect:(MTLScissorRect)rect;
 - (void)setVertexBuffer:(nullable id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index;
@@ -138,6 +151,8 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 - (void)setFragmentSamplerState:(nullable id<MTLSamplerState>)sampler atIndex:(NSUInteger)index;
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType vertexStart:(NSUInteger)vertexStart vertexCount:(NSUInteger)vertexCount;
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType vertexStart:(NSUInteger)vertexStart vertexCount:(NSUInteger)vertexCount instanceCount:(NSUInteger)instanceCount;
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType indexCount:(NSUInteger)indexCount indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)indexBufferOffset;
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType indexCount:(NSUInteger)indexCount indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)indexBufferOffset instanceCount:(NSUInteger)instanceCount;
 @end
 
 @protocol MTLComputeCommandEncoder <MTLCommandEncoder>
@@ -149,6 +164,24 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 - (void)dispatchThreads:(MTLSize)threadsPerGrid threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup;
 @end
 
+@protocol MTLBlitCommandEncoder <MTLCommandEncoder>
+- (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer
+          sourceOffset:(NSUInteger)sourceOffset
+              toBuffer:(id<MTLBuffer>)destinationBuffer
+     destinationOffset:(NSUInteger)destinationOffset
+                  size:(NSUInteger)size;
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture
+            sourceSlice:(NSUInteger)sourceSlice
+            sourceLevel:(NSUInteger)sourceLevel
+           sourceOrigin:(MTLOrigin)sourceOrigin
+             sourceSize:(MTLSize)sourceSize
+              toTexture:(id<MTLTexture>)destinationTexture
+       destinationSlice:(NSUInteger)destinationSlice
+       destinationLevel:(NSUInteger)destinationLevel
+      destinationOrigin:(MTLOrigin)destinationOrigin;
+- (void)fillBuffer:(id<MTLBuffer>)buffer range:(NSRange)range value:(uint8_t)value;
+@end
+
 @protocol MTLCommandBuffer <NSObject>
 @property (readonly) id<MTLDevice> device;
 @property (readonly) MTLCommandBufferStatus status;
@@ -157,6 +190,7 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 
 - (nullable id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)renderPassDescriptor;
 - (nullable id<MTLComputeCommandEncoder>)computeCommandEncoder;
+- (nullable id<MTLBlitCommandEncoder>)blitCommandEncoder;
 - (void)presentDrawable:(id<MTLDrawable>)drawable;
 - (void)addCompletedHandler:(MTLCommandBufferHandler)block;
 - (void)commit;

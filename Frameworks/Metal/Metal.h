@@ -9,6 +9,10 @@
 #import <Metal/MTLPixelFormat.h>
 #import <Metal/MTLResource.h>
 #import <Metal/MTLTexture.h>
+#import <Metal/MTLDepthStencil.h>
+#import <Metal/MTLVertexDescriptor.h>
+#import <Metal/MTLHeap.h>
+#import <Metal/MTLArgumentEncoder.h>
 #import <Metal/MTLRenderPass.h>
 #import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLDevice.h>

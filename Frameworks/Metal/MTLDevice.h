@@ -8,6 +8,8 @@
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/MTLCommandBuffer.h>
+#import <Metal/MTLDepthStencil.h>
+#import <Metal/MTLHeap.h>
 #import <Metal/MTLResource.h>
 #import <Metal/MTLTexture.h>
 #import <Metal/MTLTypes.h>
@@ -28,6 +30,8 @@
                                           iosurface:(IOSurfaceRef)iosurface
                                               plane:(NSUInteger)plane;
 - (nullable id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)descriptor;
+- (nullable id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)descriptor;
+- (nullable id<MTLHeap>)newHeapWithDescriptor:(MTLHeapDescriptor *)descriptor;
 - (nullable id<MTLLibrary>)newDefaultLibrary;
 - (nullable id<MTLLibrary>)newLibraryWithSource:(NSString *)source
                                         options:(nullable MTLCompileOptions *)options
@@ -36,6 +40,8 @@
                                         error:(NSError **)error;
 - (nullable id<MTLLibrary>)newLibraryWithFile:(NSString *)filepath
                                         error:(NSError **)error;
+- (nullable id<MTLLibrary>)newLibraryWithURL:(NSURL *)url
+                                       error:(NSError **)error;
 - (nullable id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
                                                                       error:(NSError **)error;
 - (nullable id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction

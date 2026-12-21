@@ -56,6 +56,7 @@ typedef NS_OPTIONS(NSUInteger, MTLTextureUsage) {
 @property (readonly) NSUInteger height;
 @property (readonly) NSUInteger depth;
 @property (readonly) NSUInteger mipmapLevelCount;
+@property (readonly) NSUInteger sampleCount;
 @property (readonly) NSUInteger arrayLength;
 @property (readonly) MTLTextureUsage usage;
 @property (readonly, nullable) IOSurfaceRef iosurface;

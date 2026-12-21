@@ -1,0 +1,1198 @@
+/*
+ * indium_bridge.cpp - C ABI bridge from Metal.framework to upstream Darling
+ *                     Indium + Iridium (0BSD) over Vulkan 1.3
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ */
+
+#include "eden_vkmetal.h"
+#include "msl_to_indium.hpp"
+
+#include <indium/indium.hpp>
+#include <indium/translation-store.private.hpp>
+
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+std::mutex g_indium_init_mutex;
+int g_indium_refcount = 0;
+
+void set_err(char *buf, size_t cap, const std::string &msg) {
+    if (!buf || cap == 0) return;
+    std::snprintf(buf, cap, "%s", msg.c_str());
+}
+
+Indium::PixelFormat to_indium_format(eden_vkm_format_t fmt) {
+    switch (fmt) {
+        case EDEN_VKM_FMT_R8_UNORM:        return Indium::PixelFormat::R8Unorm;
+        case EDEN_VKM_FMT_R32_FLOAT:       return Indium::PixelFormat::R32Float;
+        case EDEN_VKM_FMT_RGBA8_UNORM:     return Indium::PixelFormat::RGBA8Unorm;
+        case EDEN_VKM_FMT_RGBA8_SRGB:      return Indium::PixelFormat::RGBA8Unorm_sRGB;
+        case EDEN_VKM_FMT_BGRA8_UNORM:     return Indium::PixelFormat::BGRA8Unorm;
+        case EDEN_VKM_FMT_BGRA8_SRGB:      return Indium::PixelFormat::BGRA8Unorm_sRGB;
+        case EDEN_VKM_FMT_RGBA16_FLOAT:    return Indium::PixelFormat::RGBA16Float;
+        case EDEN_VKM_FMT_RGBA32_FLOAT:    return Indium::PixelFormat::RGBA32Float;
+        case EDEN_VKM_FMT_DEPTH32_FLOAT:   return Indium::PixelFormat::Depth32Float;
+        case EDEN_VKM_FMT_DEPTH24_STENCIL8:return Indium::PixelFormat::Depth24Unorm_Stencil8;
+        default:                           return Indium::PixelFormat::Invalid;
+    }
+}
+
+Indium::ResourceOptions to_resource_options(eden_vkm_storage_mode_t mode) {
+    switch (mode) {
+        case EDEN_VKM_STORAGE_PRIVATE: return Indium::ResourceOptions::StorageModePrivate;
+        case EDEN_VKM_STORAGE_MANAGED: return Indium::ResourceOptions::StorageModeManaged;
+        case EDEN_VKM_STORAGE_SHARED:
+        default:                       return Indium::ResourceOptions::StorageModeShared;
+    }
+}
+
+Indium::StorageMode to_storage_mode(eden_vkm_storage_mode_t mode) {
+    switch (mode) {
+        case EDEN_VKM_STORAGE_PRIVATE: return Indium::StorageMode::Private;
+        case EDEN_VKM_STORAGE_MANAGED: return Indium::StorageMode::Managed;
+        case EDEN_VKM_STORAGE_SHARED:
+        default:                       return Indium::StorageMode::Shared;
+    }
+}
+
+Indium::LoadAction to_load_action(eden_vkm_load_action_t a) {
+    switch (a) {
+        case EDEN_VKM_LOAD_LOAD:      return Indium::LoadAction::Load;
+        case EDEN_VKM_LOAD_CLEAR:     return Indium::LoadAction::Clear;
+        case EDEN_VKM_LOAD_DONT_CARE:
+        default:                      return Indium::LoadAction::DontCare;
+    }
+}
+
+Indium::StoreAction to_store_action(eden_vkm_store_action_t a) {
+    switch (a) {
+        case EDEN_VKM_STORE_STORE:     return Indium::StoreAction::Store;
+        case EDEN_VKM_STORE_DONT_CARE:
+        default:                       return Indium::StoreAction::DontCare;
+    }
+}
+
+Indium::PrimitiveType to_prim(eden_vkm_prim_t p) {
+    switch (p) {
+        case EDEN_VKM_PRIM_POINT:          return Indium::PrimitiveType::Point;
+        case EDEN_VKM_PRIM_LINE:           return Indium::PrimitiveType::Line;
+        case EDEN_VKM_PRIM_LINE_STRIP:     return Indium::PrimitiveType::LineStrip;
+        case EDEN_VKM_PRIM_TRIANGLE_STRIP: return Indium::PrimitiveType::TriangleStrip;
+        case EDEN_VKM_PRIM_TRIANGLE:
+        default:                           return Indium::PrimitiveType::Triangle;
+    }
+}
+
+Indium::CompareFunction to_compare_fn(eden_vkm_compare_fn_t fn) {
+    switch (fn) {
+        case EDEN_VKM_COMPARE_NEVER:         return Indium::CompareFunction::Never;
+        case EDEN_VKM_COMPARE_LESS:          return Indium::CompareFunction::Less;
+        case EDEN_VKM_COMPARE_EQUAL:         return Indium::CompareFunction::Equal;
+        case EDEN_VKM_COMPARE_LESS_EQUAL:    return Indium::CompareFunction::LessEqual;
+        case EDEN_VKM_COMPARE_GREATER:       return Indium::CompareFunction::Greater;
+        case EDEN_VKM_COMPARE_NOT_EQUAL:     return Indium::CompareFunction::NotEqual;
+        case EDEN_VKM_COMPARE_GREATER_EQUAL: return Indium::CompareFunction::GreaterEqual;
+        case EDEN_VKM_COMPARE_ALWAYS:
+        default:                             return Indium::CompareFunction::Always;
+    }
+}
+
+Indium::TextureUsage to_texture_usage(uint32_t flags, eden_vkm_format_t fmt) {
+    if (flags == 0) {
+        if (fmt == EDEN_VKM_FMT_DEPTH32_FLOAT || fmt == EDEN_VKM_FMT_DEPTH24_STENCIL8) {
+            return Indium::TextureUsage::RenderTarget;
+        }
+        return Indium::TextureUsage::ShaderRead | Indium::TextureUsage::RenderTarget;
+    }
+    size_t u = 0;
+    if (flags & 0x01) u |= static_cast<size_t>(Indium::TextureUsage::ShaderRead);
+    if (flags & 0x02) u |= static_cast<size_t>(Indium::TextureUsage::ShaderWrite);
+    if (flags & 0x04) u |= static_cast<size_t>(Indium::TextureUsage::RenderTarget);
+    if (flags & 0x10) u |= static_cast<size_t>(Indium::TextureUsage::PixelFormatView);
+    if (u == 0) u = static_cast<size_t>(Indium::TextureUsage::ShaderRead);
+    return static_cast<Indium::TextureUsage>(u);
+}
+
+Indium::VertexStepFunction to_step_fn(uint32_t sf) {
+    switch (sf) {
+        case 0: return Indium::VertexStepFunction::Constant;
+        case 2: return Indium::VertexStepFunction::PerInstance;
+        case 1:
+        default: return Indium::VertexStepFunction::PerVertex;
+    }
+}
+
+} // namespace
+
+struct eden_vkm_device {
+    std::shared_ptr<Indium::Device> dev;
+    std::atomic<bool> stop_poller{false};
+    std::thread poller_thread;
+};
+
+struct eden_vkm_buffer {
+    std::shared_ptr<Indium::Buffer> buf;
+};
+
+struct eden_vkm_texture {
+    std::shared_ptr<Indium::Texture> tex;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    eden_vkm_format_t fmt = EDEN_VKM_FMT_INVALID;
+    void *external_ptr = nullptr;
+    size_t external_stride = 0;
+};
+
+struct eden_vkm_sampler {
+    std::shared_ptr<Indium::SamplerState> samp;
+};
+
+struct eden_vkm_depth_stencil {
+    std::shared_ptr<Indium::DepthStencilState> ds;
+};
+
+struct eden_vkm_heap {
+    std::shared_ptr<Indium::Heap> heap;
+};
+
+struct eden_vkm_library {
+    // Either a native Indium/Iridium .metallib library...
+    std::shared_ptr<Indium::Library> native_lib;
+    // ...or a map of entry-name -> per-entry Indium::Library (each with entry "main") from runtime MSL
+    std::unordered_map<std::string, std::shared_ptr<Indium::Library>> msl_libs;
+    std::vector<std::string> func_names;
+};
+
+struct eden_vkm_function {
+    std::shared_ptr<Indium::Function> fn;
+    std::string display_name;
+};
+
+struct eden_vkm_arg_encoder {
+    std::shared_ptr<Indium::ArgumentEncoder> enc;
+    std::shared_ptr<Indium::Buffer> bound_buf;
+    size_t bound_offset = 0;
+};
+
+struct eden_vkm_render_pipe {
+    std::shared_ptr<Indium::RenderPipelineState> pipe;
+};
+
+struct eden_vkm_compute_pipe {
+    std::shared_ptr<Indium::ComputePipelineState> pipe;
+};
+
+struct eden_vkm_cmd_queue {
+    std::shared_ptr<Indium::CommandQueue> q;
+};
+
+struct eden_vkm_cmd_buf {
+    std::shared_ptr<Indium::CommandBuffer> cb;
+};
+
+struct eden_vkm_render_enc {
+    std::shared_ptr<Indium::RenderCommandEncoder> enc;
+};
+
+struct eden_vkm_compute_enc {
+    std::shared_ptr<Indium::ComputeCommandEncoder> enc;
+};
+
+struct eden_vkm_blit_enc {
+    std::shared_ptr<Indium::BlitCommandEncoder> enc;
+};
+
+extern "C" {
+
+eden_vkm_device_t *
+eden_vkm_device_create(char *err_buf, size_t err_cap) {
+    try {
+        {
+            std::lock_guard<std::mutex> lock(g_indium_init_mutex);
+            if (g_indium_refcount == 0) {
+                Indium::init(nullptr, 0, false);
+            }
+            ++g_indium_refcount;
+        }
+
+        auto dev = Indium::createSystemDefaultDevice();
+        if (!dev) {
+            std::lock_guard<std::mutex> lock(g_indium_init_mutex);
+            if (--g_indium_refcount == 0) {
+                Indium::finit();
+            }
+            set_err(err_buf, err_cap, "Indium::createSystemDefaultDevice() returned null (no Vulkan 1.3 ICD with timelineSemaphore)");
+            return nullptr;
+        }
+
+        auto *wrapper = new eden_vkm_device();
+        wrapper->dev = std::move(dev);
+        wrapper->poller_thread = std::thread([wrapper]() {
+            while (!wrapper->stop_poller.load(std::memory_order_acquire)) {
+                wrapper->dev->pollEvents(UINT64_MAX);
+            }
+        });
+        return wrapper;
+    } catch (const std::exception &e) {
+        set_err(err_buf, err_cap, std::string("Indium init failed: ") + e.what());
+        return nullptr;
+    } catch (...) {
+        set_err(err_buf, err_cap, "Indium init failed with unknown exception");
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_device_destroy(eden_vkm_device_t *dev) {
+    if (!dev) return;
+    dev->stop_poller.store(true, std::memory_order_release);
+    if (dev->dev) {
+        dev->dev->wakeupEventLoop();
+    }
+    if (dev->poller_thread.joinable()) {
+        dev->poller_thread.join();
+    }
+    dev->dev.reset();
+    delete dev;
+
+    std::lock_guard<std::mutex> lock(g_indium_init_mutex);
+    if (g_indium_refcount > 0 && --g_indium_refcount == 0) {
+        Indium::finit();
+    }
+}
+
+int
+eden_vkm_device_get_info(eden_vkm_device_t *dev, eden_vkm_device_info_t *out) {
+    if (!dev || !dev->dev || !out) return -1;
+    std::memset(out, 0, sizeof(*out));
+    std::string name = dev->dev->name();
+    std::snprintf(out->device_name, sizeof(out->device_name), "%s", name.c_str());
+    const char *icd = std::getenv("VK_ICD_FILENAMES");
+    if (!icd || !*icd) icd = "/usr/lib/libvulkan.1.dylib";
+    std::snprintf(out->icd_path, sizeof(out->icd_path), "%s", icd);
+    out->api_version = (1u << 22) | (3u << 12);
+    out->vendor_id = dev->dev->vendorID();
+    out->device_id = dev->dev->deviceID();
+    Indium::Size max_tg = dev->dev->maxThreadsPerThreadgroup();
+    out->max_workgroup_size[0] = static_cast<uint32_t>(max_tg.width);
+    out->max_workgroup_size[1] = static_cast<uint32_t>(max_tg.height);
+    out->max_workgroup_size[2] = static_cast<uint32_t>(max_tg.depth);
+    out->max_workgroup_invocations = static_cast<uint32_t>(max_tg.width);
+    return 0;
+}
+
+void
+eden_vkm_get_cache_stats(eden_vkm_cache_stats_t *out) {
+    if (!out) return;
+    auto st = Indium::TranslationStore::shared().stats();
+    out->memory_hits  = st.memoryHits;
+    out->disk_hits    = st.diskHits;
+    out->translations = st.translations;
+    out->stored       = st.stored;
+}
+
+/* Buffers */
+eden_vkm_buffer_t *
+eden_vkm_buffer_create(eden_vkm_device_t *dev, size_t length,
+                       const void *initial_data,
+                       eden_vkm_storage_mode_t storage_mode) {
+    if (!dev || !dev->dev || length == 0) return nullptr;
+    try {
+        auto opts = to_resource_options(storage_mode);
+        auto b = initial_data
+            ? dev->dev->newBuffer(initial_data, length, opts)
+            : dev->dev->newBuffer(length, opts);
+        if (!b) return nullptr;
+        auto *w = new eden_vkm_buffer();
+        w->buf = std::move(b);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_buffer_destroy(eden_vkm_device_t *dev, eden_vkm_buffer_t *buf) {
+    (void)dev;
+    delete buf;
+}
+
+void *
+eden_vkm_buffer_contents(eden_vkm_buffer_t *buf) {
+    if (!buf || !buf->buf) return nullptr;
+    return buf->buf->contents();
+}
+
+size_t
+eden_vkm_buffer_length(eden_vkm_buffer_t *buf) {
+    if (!buf || !buf->buf) return 0;
+    return buf->buf->length();
+}
+
+/* Textures */
+eden_vkm_texture_t *
+eden_vkm_texture_create(eden_vkm_device_t *dev,
+                        uint32_t width, uint32_t height,
+                        eden_vkm_format_t fmt,
+                        uint32_t usage_flags,
+                        eden_vkm_storage_mode_t storage_mode,
+                        void *external_ptr, size_t external_stride) {
+    if (!dev || !dev->dev || width == 0 || height == 0) return nullptr;
+    try {
+        auto pfmt = to_indium_format(fmt);
+        if (pfmt == Indium::PixelFormat::Invalid) return nullptr;
+
+        Indium::TextureDescriptor desc = Indium::TextureDescriptor::texture2DDescriptor(pfmt, width, height, false);
+        // Depth textures in Indium must use Private storage mode on most Vulkan ICDs
+        if (fmt == EDEN_VKM_FMT_DEPTH32_FLOAT || fmt == EDEN_VKM_FMT_DEPTH24_STENCIL8) {
+            desc.resourceOptions = Indium::ResourceOptions::StorageModePrivate;
+        } else if (storage_mode == EDEN_VKM_STORAGE_PRIVATE) {
+            desc.resourceOptions = Indium::ResourceOptions::StorageModePrivate;
+        } else {
+            desc.resourceOptions = Indium::ResourceOptions::StorageModeShared;
+        }
+        desc.usage = to_texture_usage(usage_flags, fmt);
+
+        auto t = dev->dev->newTexture(desc);
+        if (!t) return nullptr;
+        auto *w = new eden_vkm_texture();
+        w->tex = std::move(t);
+        w->width = width;
+        w->height = height;
+        w->fmt = fmt;
+        w->external_ptr = external_ptr;
+        w->external_stride = external_stride;
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_texture_destroy(eden_vkm_device_t *dev, eden_vkm_texture_t *tex) {
+    (void)dev;
+    delete tex;
+}
+
+int
+eden_vkm_texture_upload(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
+                        uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                        const void *src, size_t bytes_per_row) {
+    (void)dev;
+    if (!tex || !tex->tex || !src || w == 0 || h == 0) return -1;
+    try {
+        Indium::Region r;
+        r.origin = Indium::Origin{x, y, 0};
+        r.size = Indium::Size{w, h, 1};
+        tex->tex->replaceRegion(r, 0, src, bytes_per_row);
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int
+eden_vkm_texture_readback(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
+                          uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                          void *dst, size_t bytes_per_row) {
+    (void)dev;
+    if (!tex || !tex->tex || !dst || w == 0 || h == 0) return -1;
+    try {
+        Indium::Region r;
+        r.origin = Indium::Origin{x, y, 0};
+        r.size = Indium::Size{w, h, 1};
+        tex->tex->getBytes(r, 0, dst, bytes_per_row);
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int
+eden_vkm_texture_sync_external(eden_vkm_device_t *dev, eden_vkm_texture_t *tex) {
+    if (!tex || !tex->tex || !tex->external_ptr || tex->external_stride == 0) return 0;
+    return eden_vkm_texture_readback(dev, tex, 0, 0, tex->width, tex->height,
+                                     tex->external_ptr, tex->external_stride);
+}
+
+/* Samplers */
+eden_vkm_sampler_t *
+eden_vkm_sampler_create(eden_vkm_device_t *dev,
+                        int linear_min, int linear_mag,
+                        int clamp_s, int clamp_t,
+                        int normalized_coords) {
+    if (!dev || !dev->dev) return nullptr;
+    try {
+        Indium::SamplerDescriptor desc;
+        desc.minFilter = linear_min ? Indium::SamplerMinMagFilter::Linear : Indium::SamplerMinMagFilter::Nearest;
+        desc.magFilter = linear_mag ? Indium::SamplerMinMagFilter::Linear : Indium::SamplerMinMagFilter::Nearest;
+        desc.sAddressMode = clamp_s ? Indium::SamplerAddressMode::ClampToEdge : Indium::SamplerAddressMode::Repeat;
+        desc.tAddressMode = clamp_t ? Indium::SamplerAddressMode::ClampToEdge : Indium::SamplerAddressMode::Repeat;
+        desc.normalizedCoordinates = (normalized_coords != 0);
+        auto s = dev->dev->newSamplerState(desc);
+        if (!s) return nullptr;
+        auto *w = new eden_vkm_sampler();
+        w->samp = std::move(s);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_sampler_destroy(eden_vkm_device_t *dev, eden_vkm_sampler_t *samp) {
+    (void)dev;
+    delete samp;
+}
+
+/* DepthStencilState */
+eden_vkm_depth_stencil_t *
+eden_vkm_depth_stencil_create(eden_vkm_device_t *dev,
+                              eden_vkm_compare_fn_t compare_fn,
+                              int depth_write_enabled) {
+    if (!dev || !dev->dev) return nullptr;
+    try {
+        Indium::DepthStencilDescriptor desc;
+        desc.depthCompareFunction = to_compare_fn(compare_fn);
+        desc.depthWriteEnabled = (depth_write_enabled != 0);
+        auto ds = dev->dev->newDepthStencilState(desc);
+        if (!ds) return nullptr;
+        auto *w = new eden_vkm_depth_stencil();
+        w->ds = std::move(ds);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_depth_stencil_destroy(eden_vkm_device_t *dev, eden_vkm_depth_stencil_t *ds) {
+    (void)dev;
+    delete ds;
+}
+
+/* Heaps */
+eden_vkm_heap_t *
+eden_vkm_heap_create(eden_vkm_device_t *dev, size_t size,
+                     eden_vkm_storage_mode_t storage_mode) {
+    if (!dev || !dev->dev || size == 0) return nullptr;
+    try {
+        Indium::HeapDescriptor desc;
+        desc.size = size;
+        desc.storageMode = (storage_mode == EDEN_VKM_STORAGE_PRIVATE)
+            ? Indium::StorageMode::Private
+            : Indium::StorageMode::Shared;
+        desc.type = Indium::HeapType::Automatic;
+        auto h = dev->dev->newHeap(desc);
+        if (!h) return nullptr;
+        auto *w = new eden_vkm_heap();
+        w->heap = std::move(h);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_heap_destroy(eden_vkm_device_t *dev, eden_vkm_heap_t *heap) {
+    (void)dev;
+    delete heap;
+}
+
+size_t
+eden_vkm_heap_size(eden_vkm_heap_t *heap) {
+    return (heap && heap->heap) ? heap->heap->size() : 0;
+}
+
+size_t
+eden_vkm_heap_used_size(eden_vkm_heap_t *heap) {
+    return (heap && heap->heap) ? heap->heap->usedSize() : 0;
+}
+
+eden_vkm_buffer_t *
+eden_vkm_heap_new_buffer(eden_vkm_device_t *dev, eden_vkm_heap_t *heap,
+                         size_t length, eden_vkm_storage_mode_t storage_mode) {
+    (void)dev;
+    if (!heap || !heap->heap || length == 0) return nullptr;
+    try {
+        auto opts = to_resource_options(storage_mode);
+        auto b = heap->heap->newBuffer(length, opts);
+        if (!b) return nullptr;
+        auto *w = new eden_vkm_buffer();
+        w->buf = std::move(b);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+eden_vkm_texture_t *
+eden_vkm_heap_new_texture(eden_vkm_device_t *dev, eden_vkm_heap_t *heap,
+                          uint32_t width, uint32_t height,
+                          eden_vkm_format_t fmt, uint32_t usage_flags,
+                          eden_vkm_storage_mode_t storage_mode) {
+    (void)dev;
+    if (!heap || !heap->heap || width == 0 || height == 0) return nullptr;
+    try {
+        auto pfmt = to_indium_format(fmt);
+        if (pfmt == Indium::PixelFormat::Invalid) return nullptr;
+        Indium::TextureDescriptor desc = Indium::TextureDescriptor::texture2DDescriptor(pfmt, width, height, false);
+        desc.resourceOptions = to_resource_options(storage_mode);
+        desc.usage = to_texture_usage(usage_flags, fmt);
+        auto t = heap->heap->newTexture(desc);
+        if (!t) return nullptr;
+        auto *w = new eden_vkm_texture();
+        w->tex = std::move(t);
+        w->width = width;
+        w->height = height;
+        w->fmt = fmt;
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+/* Libraries & Functions */
+eden_vkm_library_t *
+eden_vkm_library_create_from_metallib(eden_vkm_device_t *dev,
+                                      const void *data, size_t len,
+                                      char *err_buf, size_t err_cap) {
+    if (!dev || !dev->dev || !data || len < 4) {
+        set_err(err_buf, err_cap, "invalid metallib data");
+        return nullptr;
+    }
+    try {
+        auto lib = dev->dev->newLibrary(data, len);
+        if (!lib) {
+            set_err(err_buf, err_cap, "Indium/Iridium failed to translate MTLB/AIR metallib");
+            return nullptr;
+        }
+        auto *w = new eden_vkm_library();
+        w->native_lib = std::move(lib);
+        w->func_names = w->native_lib->functionNames();
+        return w;
+    } catch (const std::exception &e) {
+        set_err(err_buf, err_cap, std::string("metallib translation error: ") + e.what());
+        return nullptr;
+    } catch (...) {
+        set_err(err_buf, err_cap, "metallib translation threw unknown exception");
+        return nullptr;
+    }
+}
+
+eden_vkm_library_t *
+eden_vkm_library_create_from_source(eden_vkm_device_t *dev,
+                                    const char *source,
+                                    char *err_buf, size_t err_cap) {
+    if (!dev || !dev->dev || !source) {
+        set_err(err_buf, err_cap, "invalid MSL source");
+        return nullptr;
+    }
+    try {
+        std::vector<EdenCompiledMslFunction> funcs;
+        std::string err;
+        if (!eden_msl_compile_source_to_indium(source, funcs, err)) {
+            set_err(err_buf, err_cap, err);
+            return nullptr;
+        }
+        auto *w = new eden_vkm_library();
+        for (auto &cf : funcs) {
+            std::string ind_err;
+            auto lib = dev->dev->newLibrary(cf.spirv.data(),
+                                            cf.spirv.size() * sizeof(uint32_t),
+                                            cf.reflection, &ind_err);
+            if (!lib) {
+                delete w;
+                set_err(err_buf, err_cap, "Indium rejected compiled MSL function '" + cf.name + "': " + ind_err);
+                return nullptr;
+            }
+            w->func_names.push_back(cf.name);
+            w->msl_libs[cf.name] = std::move(lib);
+        }
+        return w;
+    } catch (const std::exception &e) {
+        set_err(err_buf, err_cap, std::string("MSL compilation error: ") + e.what());
+        return nullptr;
+    } catch (...) {
+        set_err(err_buf, err_cap, "MSL compilation threw unknown exception");
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_library_destroy(eden_vkm_library_t *lib) {
+    delete lib;
+}
+
+size_t
+eden_vkm_library_function_count(eden_vkm_library_t *lib) {
+    return lib ? lib->func_names.size() : 0;
+}
+
+const char *
+eden_vkm_library_function_name_at(eden_vkm_library_t *lib, size_t idx) {
+    if (!lib || idx >= lib->func_names.size()) return nullptr;
+    return lib->func_names[idx].c_str();
+}
+
+eden_vkm_function_t *
+eden_vkm_library_new_function(eden_vkm_library_t *lib,
+                              const char *name,
+                              char *err_buf, size_t err_cap) {
+    if (!lib || !name) {
+        set_err(err_buf, err_cap, "invalid arguments to new_function");
+        return nullptr;
+    }
+    try {
+        std::shared_ptr<Indium::Function> fn;
+        if (lib->native_lib) {
+            fn = lib->native_lib->newFunction(name);
+        } else {
+            auto it = lib->msl_libs.find(name);
+            if (it != lib->msl_libs.end()) {
+                fn = it->second->newFunction("main");
+            }
+        }
+        if (!fn) {
+            set_err(err_buf, err_cap, std::string("function '") + name + "' not found in library");
+            return nullptr;
+        }
+        auto *w = new eden_vkm_function();
+        w->fn = std::move(fn);
+        w->display_name = name;
+        return w;
+    } catch (const std::exception &e) {
+        set_err(err_buf, err_cap, e.what());
+        return nullptr;
+    } catch (...) {
+        set_err(err_buf, err_cap, "unknown exception in new_function");
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_function_destroy(eden_vkm_function_t *fn) {
+    delete fn;
+}
+
+const char *
+eden_vkm_function_name(eden_vkm_function_t *fn) {
+    return fn ? fn->display_name.c_str() : "";
+}
+
+eden_vkm_stage_t
+eden_vkm_function_stage(eden_vkm_function_t *fn) {
+    if (!fn || !fn->fn) return EDEN_VKM_STAGE_VERTEX;
+    switch (fn->fn->functionType()) {
+        case Indium::FunctionType::Fragment: return EDEN_VKM_STAGE_FRAGMENT;
+        case Indium::FunctionType::Kernel:   return EDEN_VKM_STAGE_COMPUTE;
+        case Indium::FunctionType::Vertex:
+        default:                             return EDEN_VKM_STAGE_VERTEX;
+    }
+}
+
+/* ArgumentEncoder */
+eden_vkm_arg_encoder_t *
+eden_vkm_arg_encoder_create(eden_vkm_function_t *fn, size_t buffer_index) {
+    if (!fn || !fn->fn) return nullptr;
+    try {
+        auto enc = fn->fn->newArgumentEncoder(buffer_index);
+        if (!enc) return nullptr;
+        auto *w = new eden_vkm_arg_encoder();
+        w->enc = std::move(enc);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_arg_encoder_destroy(eden_vkm_arg_encoder_t *enc) {
+    delete enc;
+}
+
+size_t
+eden_vkm_arg_encoder_encoded_length(eden_vkm_arg_encoder_t *enc) {
+    return (enc && enc->enc) ? enc->enc->encodedLength() : 0;
+}
+
+size_t
+eden_vkm_arg_encoder_alignment(eden_vkm_arg_encoder_t *enc) {
+    return (enc && enc->enc) ? enc->enc->alignment() : 8;
+}
+
+void
+eden_vkm_arg_encoder_set_arg_buffer(eden_vkm_arg_encoder_t *enc,
+                                    eden_vkm_buffer_t *buf, size_t offset) {
+    if (!enc || !enc->enc || !buf || !buf->buf) return;
+    enc->bound_buf = buf->buf;
+    enc->bound_offset = offset;
+    enc->enc->setArgumentBuffer(buf->buf, offset);
+}
+
+void
+eden_vkm_arg_encoder_set_buffer(eden_vkm_arg_encoder_t *enc,
+                                eden_vkm_buffer_t *buf, size_t offset, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setBuffer(buf ? buf->buf : nullptr, offset, index);
+}
+
+void
+eden_vkm_arg_encoder_set_texture(eden_vkm_arg_encoder_t *enc,
+                                 eden_vkm_texture_t *tex, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setTexture(tex ? tex->tex : nullptr, index);
+}
+
+void
+eden_vkm_arg_encoder_set_sampler(eden_vkm_arg_encoder_t *enc,
+                                 eden_vkm_sampler_t *samp, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setSamplerState(samp ? samp->samp : nullptr, index);
+}
+
+void *
+eden_vkm_arg_encoder_constant_data(eden_vkm_arg_encoder_t *enc, size_t index) {
+    if (!enc || !enc->bound_buf || !enc->bound_buf->contents()) return nullptr;
+    uint8_t *base = static_cast<uint8_t *>(enc->bound_buf->contents());
+    return base + enc->bound_offset + index * 8;
+}
+
+/* Pipelines */
+eden_vkm_render_pipe_t *
+eden_vkm_render_pipeline_create(eden_vkm_device_t *dev,
+                                const eden_vkm_render_pipe_desc_t *desc,
+                                char *err_buf, size_t err_cap) {
+    if (!dev || !dev->dev || !desc || !desc->vs_fn || !desc->vs_fn->fn) {
+        set_err(err_buf, err_cap, "invalid render pipeline descriptor");
+        return nullptr;
+    }
+    try {
+        Indium::RenderPipelineDescriptor rpd;
+        rpd.vertexFunction = desc->vs_fn->fn;
+        if (desc->fs_fn && desc->fs_fn->fn) {
+            rpd.fragmentFunction = desc->fs_fn->fn;
+        }
+        if (desc->color_fmt != EDEN_VKM_FMT_INVALID) {
+            Indium::RenderPipelineColorAttachmentDescriptor ca;
+            ca.pixelFormat = to_indium_format(desc->color_fmt);
+            ca.blendingEnabled = (desc->blend_enable != 0);
+            if (ca.blendingEnabled) {
+                ca.sourceRGBBlendFactor = Indium::BlendFactor::SourceAlpha;
+                ca.destinationRGBBlendFactor = Indium::BlendFactor::OneMinusSourceAlpha;
+                ca.sourceAlphaBlendFactor = Indium::BlendFactor::One;
+                ca.destinationAlphaBlendFactor = Indium::BlendFactor::OneMinusSourceAlpha;
+            }
+            rpd.colorAttachments.push_back(ca);
+        }
+        if (desc->depth_fmt != EDEN_VKM_FMT_INVALID) {
+            rpd.depthAttachmentPixelFormat = to_indium_format(desc->depth_fmt);
+        }
+        if ((desc->attr_count > 0 && desc->attrs) || (desc->layout_count > 0 && desc->layouts)) {
+            Indium::VertexDescriptor vd;
+            for (uint32_t i = 0; i < desc->attr_count; ++i) {
+                Indium::VertexAttributeDescriptor a;
+                a.format = static_cast<Indium::VertexFormat>(desc->attrs[i].format);
+                a.offset = desc->attrs[i].offset;
+                a.bufferIndex = desc->attrs[i].buffer_index;
+                vd.attributes[desc->attrs[i].index] = a;
+            }
+            for (uint32_t i = 0; i < desc->layout_count; ++i) {
+                Indium::VertexBufferLayoutDescriptor l;
+                l.stride = desc->layouts[i].stride;
+                l.stepFunction = to_step_fn(desc->layouts[i].step_function);
+                l.stepRate = desc->layouts[i].step_rate ? desc->layouts[i].step_rate : 1;
+                vd.layouts[desc->layouts[i].buffer_index] = l;
+            }
+            rpd.vertexDescriptor = std::move(vd);
+        }
+
+        auto pso = dev->dev->newRenderPipelineState(rpd);
+        if (!pso) {
+            set_err(err_buf, err_cap, "Indium newRenderPipelineState returned null");
+            return nullptr;
+        }
+        auto *w = new eden_vkm_render_pipe();
+        w->pipe = std::move(pso);
+        return w;
+    } catch (const std::exception &e) {
+        set_err(err_buf, err_cap, e.what());
+        return nullptr;
+    } catch (...) {
+        set_err(err_buf, err_cap, "unknown exception in render pipeline creation");
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_render_pipeline_destroy(eden_vkm_render_pipe_t *pipe) {
+    delete pipe;
+}
+
+eden_vkm_compute_pipe_t *
+eden_vkm_compute_pipeline_create(eden_vkm_device_t *dev,
+                                 eden_vkm_function_t *cs_fn,
+                                 char *err_buf, size_t err_cap) {
+    if (!dev || !dev->dev || !cs_fn || !cs_fn->fn) {
+        set_err(err_buf, err_cap, "invalid compute pipeline function");
+        return nullptr;
+    }
+    try {
+        auto pso = dev->dev->newComputePipelineState(cs_fn->fn);
+        if (!pso) {
+            set_err(err_buf, err_cap, "Indium newComputePipelineState returned null");
+            return nullptr;
+        }
+        auto *w = new eden_vkm_compute_pipe();
+        w->pipe = std::move(pso);
+        return w;
+    } catch (const std::exception &e) {
+        set_err(err_buf, err_cap, e.what());
+        return nullptr;
+    } catch (...) {
+        set_err(err_buf, err_cap, "unknown exception in compute pipeline creation");
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_compute_pipeline_destroy(eden_vkm_compute_pipe_t *pipe) {
+    delete pipe;
+}
+
+size_t
+eden_vkm_compute_pipeline_max_threads(eden_vkm_compute_pipe_t *pipe) {
+    return (pipe && pipe->pipe) ? pipe->pipe->maxTotalThreadsPerThreadgroup() : 256;
+}
+
+/* CommandQueue & CommandBuffer */
+eden_vkm_cmd_queue_t *
+eden_vkm_queue_create(eden_vkm_device_t *dev) {
+    if (!dev || !dev->dev) return nullptr;
+    try {
+        auto q = dev->dev->newCommandQueue();
+        if (!q) return nullptr;
+        auto *w = new eden_vkm_cmd_queue();
+        w->q = std::move(q);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_queue_destroy(eden_vkm_cmd_queue_t *q) {
+    delete q;
+}
+
+eden_vkm_cmd_buf_t *
+eden_vkm_cmdbuf_create(eden_vkm_cmd_queue_t *q) {
+    if (!q || !q->q) return nullptr;
+    try {
+        auto cb = q->q->commandBuffer();
+        if (!cb) return nullptr;
+        auto *w = new eden_vkm_cmd_buf();
+        w->cb = std::move(cb);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_cmdbuf_destroy(eden_vkm_cmd_buf_t *cb) {
+    delete cb;
+}
+
+void
+eden_vkm_cmdbuf_add_completed_handler(eden_vkm_cmd_buf_t *cb,
+                                      eden_vkm_completed_cb_t cb_fn,
+                                      void *ctx) {
+    if (!cb || !cb->cb || !cb_fn) return;
+    cb->cb->addCompletedHandler([cb_fn, ctx](std::shared_ptr<Indium::CommandBuffer>) {
+        cb_fn(ctx);
+    });
+}
+
+void
+eden_vkm_cmdbuf_commit(eden_vkm_cmd_buf_t *cb) {
+    if (!cb || !cb->cb) return;
+    cb->cb->commit();
+}
+
+void
+eden_vkm_cmdbuf_wait_until_completed(eden_vkm_cmd_buf_t *cb) {
+    if (!cb || !cb->cb) return;
+    cb->cb->waitUntilCompleted();
+}
+
+/* RenderCommandEncoder */
+eden_vkm_render_enc_t *
+eden_vkm_render_enc_begin(eden_vkm_cmd_buf_t *cb,
+                          const eden_vkm_render_pass_desc_t *desc,
+                          char *err_buf, size_t err_cap) {
+    if (!cb || !cb->cb || !desc) {
+        set_err(err_buf, err_cap, "invalid render pass descriptor");
+        return nullptr;
+    }
+    try {
+        Indium::RenderPassDescriptor rpd;
+        if (desc->color_target && desc->color_target->tex) {
+            Indium::RenderPassColorAttachmentDescriptor ca;
+            ca.texture = desc->color_target->tex;
+            ca.loadAction = to_load_action(desc->color_load);
+            ca.storeAction = to_store_action(desc->color_store);
+            ca.clearColor = Indium::ClearColor(desc->clear_color[0], desc->clear_color[1],
+                                               desc->clear_color[2], desc->clear_color[3]);
+            rpd.colorAttachments.push_back(std::move(ca));
+        }
+        if (desc->depth_target && desc->depth_target->tex) {
+            Indium::RenderPassDepthAttachmentDescriptor da;
+            da.texture = desc->depth_target->tex;
+            da.loadAction = to_load_action(desc->depth_load);
+            da.storeAction = to_store_action(desc->depth_store);
+            da.clearDepth = desc->clear_depth;
+            rpd.depthAttachment = std::move(da);
+        }
+        auto enc = cb->cb->renderCommandEncoder(rpd);
+        if (!enc) {
+            set_err(err_buf, err_cap, "Indium renderCommandEncoder returned null");
+            return nullptr;
+        }
+        auto *w = new eden_vkm_render_enc();
+        w->enc = std::move(enc);
+        return w;
+    } catch (const std::exception &e) {
+        set_err(err_buf, err_cap, e.what());
+        return nullptr;
+    } catch (...) {
+        set_err(err_buf, err_cap, "unknown exception in render_enc_begin");
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_render_enc_set_pipeline(eden_vkm_render_enc_t *enc, eden_vkm_render_pipe_t *pipe) {
+    if (!enc || !enc->enc || !pipe || !pipe->pipe) return;
+    enc->enc->setRenderPipelineState(pipe->pipe);
+}
+
+void
+eden_vkm_render_enc_set_depth_stencil(eden_vkm_render_enc_t *enc, eden_vkm_depth_stencil_t *ds) {
+    if (!enc || !enc->enc || !ds || !ds->ds) return;
+    enc->enc->setDepthStencilState(ds->ds);
+}
+
+void
+eden_vkm_render_enc_set_viewport(eden_vkm_render_enc_t *enc,
+                                 double x, double y, double w, double h,
+                                 double znear, double zfar) {
+    if (!enc || !enc->enc) return;
+    Indium::Viewport vp{x, y, w, h, znear, zfar};
+    enc->enc->setViewport(vp);
+}
+
+void
+eden_vkm_render_enc_set_scissor(eden_vkm_render_enc_t *enc,
+                                uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    if (!enc || !enc->enc) return;
+    Indium::ScissorRect sr{h, w, x, y};
+    enc->enc->setScissorRect(sr);
+}
+
+void
+eden_vkm_render_enc_set_vertex_buffer(eden_vkm_render_enc_t *enc,
+                                      eden_vkm_buffer_t *buf, size_t offset, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setVertexBuffer(buf ? buf->buf : nullptr, offset, index);
+}
+
+void
+eden_vkm_render_enc_set_vertex_bytes(eden_vkm_render_enc_t *enc,
+                                     const void *bytes, size_t length, size_t index) {
+    if (!enc || !enc->enc || !bytes || length == 0) return;
+    enc->enc->setVertexBytes(bytes, length, index);
+}
+
+void
+eden_vkm_render_enc_set_fragment_buffer(eden_vkm_render_enc_t *enc,
+                                        eden_vkm_buffer_t *buf, size_t offset, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setFragmentBuffer(buf ? buf->buf : nullptr, offset, index);
+}
+
+void
+eden_vkm_render_enc_set_fragment_bytes(eden_vkm_render_enc_t *enc,
+                                       const void *bytes, size_t length, size_t index) {
+    if (!enc || !enc->enc || !bytes || length == 0) return;
+    enc->enc->setFragmentBytes(bytes, length, index);
+}
+
+void
+eden_vkm_render_enc_set_fragment_texture(eden_vkm_render_enc_t *enc,
+                                         eden_vkm_texture_t *tex, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setFragmentTexture(tex ? tex->tex : nullptr, index);
+}
+
+void
+eden_vkm_render_enc_set_fragment_sampler(eden_vkm_render_enc_t *enc,
+                                         eden_vkm_sampler_t *samp, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setFragmentSamplerState(samp ? samp->samp : nullptr, index);
+}
+
+void
+eden_vkm_render_enc_draw(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
+                         size_t vertex_start, size_t vertex_count, size_t instance_count) {
+    if (!enc || !enc->enc) return;
+    enc->enc->drawPrimitives(to_prim(prim), vertex_start, vertex_count,
+                             instance_count ? instance_count : 1);
+}
+
+void
+eden_vkm_render_enc_draw_indexed(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
+                                 size_t index_count, eden_vkm_index_type_t index_type,
+                                 eden_vkm_buffer_t *index_buf, size_t index_offset,
+                                 size_t instance_count) {
+    if (!enc || !enc->enc || !index_buf || !index_buf->buf) return;
+    auto it = (index_type == EDEN_VKM_INDEX_UINT32)
+        ? Indium::IndexType::UInt32
+        : Indium::IndexType::UInt16;
+    enc->enc->drawIndexedPrimitives(to_prim(prim), index_count, it, index_buf->buf,
+                                    index_offset, instance_count ? instance_count : 1);
+}
+
+void
+eden_vkm_render_enc_end(eden_vkm_render_enc_t *enc) {
+    if (!enc) return;
+    if (enc->enc) enc->enc->endEncoding();
+    delete enc;
+}
+
+/* ComputeCommandEncoder */
+eden_vkm_compute_enc_t *
+eden_vkm_compute_enc_begin(eden_vkm_cmd_buf_t *cb) {
+    if (!cb || !cb->cb) return nullptr;
+    try {
+        auto enc = cb->cb->computeCommandEncoder();
+        if (!enc) return nullptr;
+        auto *w = new eden_vkm_compute_enc();
+        w->enc = std::move(enc);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_compute_enc_set_pipeline(eden_vkm_compute_enc_t *enc, eden_vkm_compute_pipe_t *pipe) {
+    if (!enc || !enc->enc || !pipe || !pipe->pipe) return;
+    enc->enc->setComputePipelineState(pipe->pipe);
+}
+
+void
+eden_vkm_compute_enc_set_buffer(eden_vkm_compute_enc_t *enc,
+                                eden_vkm_buffer_t *buf, size_t offset, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setBuffer(buf ? buf->buf : nullptr, offset, index);
+}
+
+void
+eden_vkm_compute_enc_set_bytes(eden_vkm_compute_enc_t *enc,
+                               const void *bytes, size_t length, size_t index) {
+    if (!enc || !enc->enc || !bytes || length == 0) return;
+    enc->enc->setBytes(bytes, length, index);
+}
+
+void
+eden_vkm_compute_enc_set_texture(eden_vkm_compute_enc_t *enc,
+                                 eden_vkm_texture_t *tex, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setTexture(tex ? tex->tex : nullptr, index);
+}
+
+void
+eden_vkm_compute_enc_dispatch_threadgroups(eden_vkm_compute_enc_t *enc,
+                                           size_t gx, size_t gy, size_t gz,
+                                           size_t tx, size_t ty, size_t tz) {
+    if (!enc || !enc->enc) return;
+    enc->enc->dispatchThreadgroups(Indium::Size{gx, gy, gz}, Indium::Size{tx, ty, tz});
+}
+
+void
+eden_vkm_compute_enc_dispatch_threads(eden_vkm_compute_enc_t *enc,
+                                      size_t gx, size_t gy, size_t gz,
+                                      size_t tx, size_t ty, size_t tz) {
+    if (!enc || !enc->enc) return;
+    enc->enc->dispatchThreads(Indium::Size{gx, gy, gz}, Indium::Size{tx, ty, tz});
+}
+
+void
+eden_vkm_compute_enc_end(eden_vkm_compute_enc_t *enc) {
+    if (!enc) return;
+    if (enc->enc) enc->enc->endEncoding();
+    delete enc;
+}
+
+/* BlitCommandEncoder */
+eden_vkm_blit_enc_t *
+eden_vkm_blit_enc_begin(eden_vkm_cmd_buf_t *cb) {
+    if (!cb || !cb->cb) return nullptr;
+    try {
+        auto enc = cb->cb->blitCommandEncoder();
+        if (!enc) return nullptr;
+        auto *w = new eden_vkm_blit_enc();
+        w->enc = std::move(enc);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_blit_enc_copy_buffer(eden_vkm_blit_enc_t *enc,
+                              eden_vkm_buffer_t *src, size_t src_off,
+                              eden_vkm_buffer_t *dst, size_t dst_off,
+                              size_t size) {
+    if (!enc || !enc->enc || !src || !src->buf || !dst || !dst->buf || size == 0) return;
+    enc->enc->copy(src->buf, src_off, dst->buf, dst_off, size);
+}
+
+void
+eden_vkm_blit_enc_copy_texture(eden_vkm_blit_enc_t *enc,
+                               eden_vkm_texture_t *src, uint32_t sx, uint32_t sy,
+                               eden_vkm_texture_t *dst, uint32_t dx, uint32_t dy,
+                               uint32_t w, uint32_t h) {
+    if (!enc || !enc->enc || !src || !src->tex || !dst || !dst->tex || w == 0 || h == 0) return;
+    enc->enc->copy(src->tex, 0, 0, Indium::Origin{sx, sy, 0}, Indium::Size{w, h, 1},
+                   dst->tex, 0, 0, Indium::Origin{dx, dy, 0});
+}
+
+void
+eden_vkm_blit_enc_fill_buffer(eden_vkm_blit_enc_t *enc,
+                              eden_vkm_buffer_t *buf, size_t offset, size_t length,
+                              uint8_t value) {
+    if (!enc || !enc->enc || !buf || !buf->buf || length == 0) return;
+    enc->enc->fillBuffer(buf->buf, Indium::Range<size_t>{offset, length}, value);
+}
+
+void
+eden_vkm_blit_enc_end(eden_vkm_blit_enc_t *enc) {
+    if (!enc) return;
+    if (enc->enc) enc->enc->endEncoding();
+    delete enc;
+}
+
+} // extern "C"

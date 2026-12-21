@@ -32,6 +32,10 @@ typedef NS_ENUM(NSUInteger, MTLStoreAction) {
 @property (nonatomic) MTLClearColor clearColor;
 @end
 
+@interface MTLRenderPassDepthAttachmentDescriptor : MTLRenderPassAttachmentDescriptor
+@property (nonatomic) double clearDepth;
+@end
+
 @interface MTLRenderPassColorAttachmentDescriptorArray : NSObject
 - (MTLRenderPassColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)attachmentIndex;
 - (void)setObject:(MTLRenderPassColorAttachmentDescriptor *)attachment atIndexedSubscript:(NSUInteger)attachmentIndex;
@@ -39,5 +43,6 @@ typedef NS_ENUM(NSUInteger, MTLStoreAction) {
 
 @interface MTLRenderPassDescriptor : NSObject
 @property (readonly) MTLRenderPassColorAttachmentDescriptorArray *colorAttachments;
+@property (nonatomic, copy, null_resettable) MTLRenderPassDepthAttachmentDescriptor *depthAttachment;
 + (MTLRenderPassDescriptor *)renderPassDescriptor;
 @end

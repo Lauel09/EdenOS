@@ -14,6 +14,10 @@ HEADERS = \
 	MTLResource.h \
 	MTLBuffer.h \
 	MTLTexture.h \
+	MTLDepthStencil.h \
+	MTLVertexDescriptor.h \
+	MTLHeap.h \
+	MTLArgumentEncoder.h \
 	MTLBlitCommandEncoder.h \
 	MTLRenderPass.h \
 	MTLCommandBuffer.h \
@@ -31,6 +35,9 @@ LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks -L${SYSROOT_DIR}/usr/lib \
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS += --target=aarch64-apple-darwin19
 LDFLAGS += --target=aarch64-apple-darwin19
+.else
+CFLAGS += --target=x86_64-apple-darwin19 -mno-avx -mno-avx2
+LDFLAGS += --target=x86_64-apple-darwin19 -mno-avx -mno-avx2
 .endif
 
 Metal.o: ${FRAMEWORK_DIR} _copy_headers

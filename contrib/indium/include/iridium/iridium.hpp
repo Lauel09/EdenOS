@@ -1,0 +1,198 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+#include <vector>
+#include <optional>
+#include <unordered_map>
+#include <string>
+
+namespace Iridium {
+	bool init();
+	void finit();
+
+	enum class FunctionType {
+		Vertex = 1,
+		Fragment = 2,
+		Kernel = 3,
+	};
+
+	enum class BindingType {
+		Buffer,
+		Texture,
+		Sampler,
+		VertexInput,
+	};
+
+	enum class TextureAccessType {
+		Sample,
+		Read,
+		Write,
+		ReadWrite,
+		Fetch,
+	};
+
+	struct BindingInfo {
+		BindingType type;
+		size_t index;
+		size_t internalIndex;
+		TextureAccessType textureAccessType;
+		size_t embeddedSamplerIndex;
+		// a texture_buffer: bound as a texel buffer instead of an image (Sample means uniform, otherwise storage)
+		bool texelBuffer = false;
+	};
+
+	struct EmbeddedSampler {
+		enum class AddressMode: uint8_t {
+			ClampToZero = 0,
+			ClampToEdge = 1,
+			Repeat = 2,
+			MirrorRepeat = 3,
+			ClampToBorderColor = 4,
+		};
+
+		enum class Filter: uint8_t {
+			Nearest = 0,
+			Linear = 1,
+		};
+
+		enum class MipFilter: uint8_t {
+			None = 0,
+			Nearest = 1,
+			Linear = 2,
+		};
+
+		enum class CompareFunction: uint8_t {
+			None = 0,
+			Less = 1,
+			LessEqual = 2,
+			Greater = 3,
+			GreaterEqual = 4,
+			Equal = 5,
+			NotEqual = 6,
+			Always = 7,
+			Never = 8,
+		};
+
+		enum class BorderColor: uint8_t {
+			TransparentBlack = 0,
+			OpaqueBlack = 1,
+			OpaqueWhite = 2,
+		};
+
+		AddressMode widthAddressMode;
+		AddressMode heightAddressMode;
+		AddressMode depthAddressMode;
+		Filter magnificationFilter;
+		Filter minificationFilter;
+		MipFilter mipmapFilter;
+		bool usesNormalizedCoordinates;
+		CompareFunction compareFunction;
+		uint8_t anisotropyLevel;
+		BorderColor borderColor;
+		float lodMin;
+		float lodMax;
+	};
+
+	// A direct member of a structure passed in a buffer, as the shader declares it.
+	struct StructMemberInfo {
+		size_t offset = 0;
+		std::string typeName;
+		std::string name;
+	};
+
+	// A buffer, texture or sampler argument of a function, as the shader declares it. `index` is the
+	// Metal argument table index ([[buffer(n)]] and so on); `size` and `alignment` describe a buffer's
+	// pointee type and are zero for textures and samplers.
+	struct ArgumentInfo {
+		BindingType type;
+		size_t index = 0;
+		std::string name;
+		std::string typeName;
+		size_t size = 0;
+		size_t alignment = 0;
+		std::vector<StructMemberInfo> members;
+	};
+
+	/**
+	 * A function constant ([[function_constant(n)]]) of a function, which the translated module exposes
+	 * as a SPIR-V specialization constant.
+	 */
+	struct FunctionConstantInfo {
+		// Ordinals match Indium::FunctionConstantType in the reflection data.
+		enum class Type { Bool, Int, UInt, Float, Short = 6, UShort = 7 };
+
+		std::string name;
+		Type type = Type::Int;
+
+		/** The Metal function constant index. */
+		size_t index = 0;
+
+		/** The SpecId of the constant's value. Booleans are supplied as VkBool32. */
+		uint32_t specializationID = 0;
+
+		/** The SpecId of a VkBool32 that is true when the application provided a value. */
+		uint32_t definedSpecializationID = 0;
+	};
+
+	struct FunctionInfo {
+		FunctionType type;
+		std::vector<FunctionConstantInfo> functionConstants;
+		std::vector<BindingInfo> bindings;
+		std::vector<EmbeddedSampler> embeddedSamplers;
+		std::vector<ArgumentInfo> arguments;
+
+		/**
+		 * The varyings that link a vertex function to a fragment function: for a vertex function its outputs, for
+		 * a fragment function its inputs. Metal links a varying with no [[user(...)]] attribute by its name and type,
+		 * so the fragment function's locations have to be taken from the vertex function that it is paired with.
+		 *
+		 * Empty unless every varying of the function has the key Metal's compiler generates for such a member,
+		 * `generated(<length><name><type>)`: a function with any other varying ([[user(locnN)]], [[user(name)]], a
+		 * key of another form, a point size output) keeps its locations and is paired by position.
+		 *
+		 * `name` is the member's name and `type` the mangled type of that key (`Dv2_f` for float2), which only
+		 * tells whether two varyings have the same type.
+		 */
+		struct StageInterfaceField {
+			std::string name;
+			std::string type;
+			uint32_t location = 0;
+		};
+		std::vector<StageInterfaceField> stageInterface;
+
+		/** For a kernel: the most threads a threadgroup may have, as the module declares it, or 0 when it declares none. */
+		size_t maxTotalThreadsPerThreadgroup = 0;
+
+		/**
+		 * For a kernel that reads the stage-in region (MSL's [[grid_origin]] and [[grid_size]]): the SpecIds of its
+		 * origin and size, x, y and z of each, 32-bit unsigned integers.
+		 */
+		std::optional<std::array<uint32_t, 6>> stageInRegionSpecializationIDs;
+
+		/**
+		 * For a kernel that skips the threads beyond a grid size: the SpecIds of the grid size, x, y and z, 32-bit
+		 * unsigned integers that default to the largest value, which keeps every thread. A kernel with a
+		 * threadgroup barrier has none, because all of its threads must reach the barrier.
+		 */
+		std::optional<std::array<uint32_t, 3>> gridSizeSpecializationIDs;
+	};
+
+	struct OutputInfo {
+		std::unordered_map<std::string, FunctionInfo> functionInfos;
+	};
+
+	/**
+	 * Identifies this build of the translator: its sources and flags, the LLVM it was built against and the
+	 * LLVM it loaded (after init()). Two builds with the same id translate the same AIR to the same SPIR-V, so
+	 * it is what a cache of translations is keyed by.
+	 */
+	std::string translatorId();
+
+	/**
+	 * @returns A pointer allocated with `malloc`, or `nullptr` if translation failed.
+	 */
+	void* translate(const void* inputData, size_t inputSize, size_t& outputSize, OutputInfo& outputInfo);
+};

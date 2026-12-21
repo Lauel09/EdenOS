@@ -1,16 +1,20 @@
 /*
- * msl_to_spirv.cpp - Shader loader & MSL-to-GLSL450 lowering feeding Khronos glslang
+ * msl_to_spirv.cpp - Runtime MSL-to-Indium SPIR-V lowering via Khronos glslang
  *
- * Uses Khronos glslang (Apache-2.0 / BSD-3-Clause) to produce validated Vulkan SPIR-V.
- * Supports:
- *   - Raw SPIR-V bytecode (magic 0x07230203)
- *   - MTLB / AIR container with embedded SPIR-V or source
- *   - Direct GLSL 450 source (#version ...)
- *   - Metal Shading Language (MSL) vertex, fragment, and compute kernels
+ * Lowers Metal Shading Language (MSL) vertex, fragment, and compute shaders to
+ * Indium-compatible Vulkan 1.3 GLSL 450:
+ *   - Buffer bindings via GL_EXT_buffer_reference + address block at binding 0
+ *   - Separate texture2D + sampler bindings (external [[sampler(N)]] or embedded)
+ *   - Vertex [[stage_in]] with [[attribute(A)]] inputs
+ *   - Fragment [[stage_in]] varyings and [[position]]
+ *   - Compute [[thread_position_in_grid]], [[thread_position_in_threadgroup]],
+ *     [[threadgroup_position_in_grid]]
+ *   - Produces Indium::LibraryReflection + validated Vulkan 1.3 / SPIR-V 1.5+
  *
  * SPDX-License-Identifier: MPL-2.0
  */
 
+#include "msl_to_indium.hpp"
 #include "eden_vkmetal.h"
 
 #include <glslang/Include/glslang_c_interface.h>
@@ -21,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -37,11 +42,6 @@ void ensure_glslang_init() {
     });
 }
 
-void set_err(char *buf, size_t cap, const std::string &msg) {
-    if (!buf || cap == 0) return;
-    std::snprintf(buf, cap, "%s", msg.c_str());
-}
-
 std::string trim(const std::string &s) {
     size_t a = 0;
     while (a < s.size() && std::isspace((unsigned char)s[a])) ++a;
@@ -54,7 +54,6 @@ bool is_ident_char(char c) {
     return std::isalnum((unsigned char)c) || c == '_';
 }
 
-// Replace whole-word identifier `from` with `to` in `src`.
 std::string replace_ident(const std::string &src, const std::string &from, const std::string &to) {
     if (from.empty()) return src;
     std::string out;
@@ -65,7 +64,6 @@ std::string replace_ident(const std::string &src, const std::string &from, const
             src.compare(i, from.size(), from) == 0 &&
             (i == 0 || !is_ident_char(src[i - 1])) &&
             (i + from.size() == src.size() || !is_ident_char(src[i + from.size()]))) {
-            // Do not replace member access after '.' (e.g., foo.x)
             if (i > 0 && src[i - 1] == '.') {
                 out.push_back(src[i++]);
                 continue;
@@ -136,6 +134,7 @@ struct StructField {
     std::string type;
     std::string name;
     bool is_position = false;
+    int attribute_idx = -1; // [[attribute(N)]] for vertex [[stage_in]]
 };
 
 struct StructDef {
@@ -180,24 +179,15 @@ void parse_structs(const std::string &src,
                    std::vector<std::string> &struct_order) {
     size_t pos = 0;
     while ((pos = src.find("struct", pos)) != std::string::npos) {
-        if (pos > 0 && is_ident_char(src[pos - 1])) {
-            pos += 6;
-            continue;
-        }
-        if (pos + 6 < src.size() && is_ident_char(src[pos + 6])) {
-            pos += 6;
-            continue;
-        }
+        if (pos > 0 && is_ident_char(src[pos - 1])) { pos += 6; continue; }
+        if (pos + 6 < src.size() && is_ident_char(src[pos + 6])) { pos += 6; continue; }
         size_t i = pos + 6;
         while (i < src.size() && std::isspace((unsigned char)src[i])) ++i;
         size_t name_start = i;
         while (i < src.size() && is_ident_char(src[i])) ++i;
         std::string sname = src.substr(name_start, i - name_start);
         while (i < src.size() && std::isspace((unsigned char)src[i])) ++i;
-        if (sname.empty() || i >= src.size() || src[i] != '{') {
-            pos = i;
-            continue;
-        }
+        if (sname.empty() || i >= src.size() || src[i] != '{') { pos = i; continue; }
         size_t body_start = i + 1;
         int depth = 1;
         ++i;
@@ -218,13 +208,13 @@ void parse_structs(const std::string &src,
             if (stmt.empty()) continue;
             std::string attr = extract_attribute(stmt);
             std::string clean = trim(strip_attributes(stmt));
-            // Parse "<type> <name>" (last token is name)
             size_t sp = clean.find_last_of(" \t\r\n");
             if (sp == std::string::npos) continue;
             StructField f;
             f.type = map_msl_types(trim(clean.substr(0, sp)));
             f.name = trim(clean.substr(sp + 1));
             f.is_position = (attr == "position");
+            f.attribute_idx = parse_attr_index(attr, "attribute");
             def.fields.push_back(f);
         }
         if (!def.fields.empty()) {
@@ -236,75 +226,83 @@ void parse_structs(const std::string &src,
 }
 
 struct EntryFunc {
-    std::string qualifier; // vertex / fragment / kernel
+    Indium::FunctionType stage = Indium::FunctionType::Invalid;
     std::string ret_type;
     std::string name;
     std::string params;
     std::string body;
 };
 
-bool find_entry_function(const std::string &src, const std::string &entry_name,
-                         eden_vkm_stage_t stage, EntryFunc &out) {
-    const char *qual = (stage == EDEN_VKM_STAGE_VERTEX) ? "vertex"
-                     : (stage == EDEN_VKM_STAGE_FRAGMENT) ? "fragment"
-                                                          : "kernel";
-    size_t qlen = std::strlen(qual);
-    size_t pos = 0;
-    while ((pos = src.find(qual, pos)) != std::string::npos) {
-        if ((pos > 0 && is_ident_char(src[pos - 1])) ||
-            (pos + qlen < src.size() && is_ident_char(src[pos + qlen]))) {
-            pos += qlen;
-            continue;
-        }
-        size_t i = pos + qlen;
-        while (i < src.size() && std::isspace((unsigned char)src[i])) ++i;
-        // Read return type and function name up to '('
-        size_t lp = src.find('(', i);
-        if (lp == std::string::npos) break;
-        std::string sig = trim(src.substr(i, lp - i));
-        size_t sp = sig.find_last_of(" \t\r\n");
-        if (sp == std::string::npos) {
-            pos = lp + 1;
-            continue;
-        }
-        std::string ret = trim(sig.substr(0, sp));
-        std::string fname = trim(sig.substr(sp + 1));
-        if (!entry_name.empty() && fname != entry_name) {
-            pos = lp + 1;
-            continue;
-        }
-        // Find matching ')'
-        int pdepth = 1;
-        size_t j = lp + 1;
-        while (j < src.size() && pdepth > 0) {
-            if (src[j] == '(') ++pdepth;
-            else if (src[j] == ')') --pdepth;
+void find_all_entry_functions(const std::string &src, std::vector<EntryFunc> &out) {
+    struct StageSpec { const char *kw; Indium::FunctionType ft; };
+    static const StageSpec kSpecs[] = {
+        {"vertex",   Indium::FunctionType::Vertex},
+        {"fragment", Indium::FunctionType::Fragment},
+        {"kernel",   Indium::FunctionType::Kernel},
+    };
+    struct Match { size_t pos; EntryFunc fn; };
+    std::vector<Match> matches;
+
+    for (const auto &spec : kSpecs) {
+        size_t qlen = std::strlen(spec.kw);
+        size_t pos = 0;
+        while ((pos = src.find(spec.kw, pos)) != std::string::npos) {
+            if ((pos > 0 && is_ident_char(src[pos - 1])) ||
+                (pos + qlen < src.size() && is_ident_char(src[pos + qlen]))) {
+                pos += qlen;
+                continue;
+            }
+            size_t i = pos + qlen;
+            while (i < src.size() && std::isspace((unsigned char)src[i])) ++i;
+            size_t lp = src.find('(', i);
+            if (lp == std::string::npos) break;
+            std::string sig = trim(src.substr(i, lp - i));
+            // Reject if sig contains ';' or '{' or '}'
+            if (sig.find(';') != std::string::npos || sig.find('{') != std::string::npos ||
+                sig.find('}') != std::string::npos) {
+                pos += qlen;
+                continue;
+            }
+            size_t sp = sig.find_last_of(" \t\r\n");
+            if (sp == std::string::npos) { pos = lp + 1; continue; }
+            std::string ret = trim(sig.substr(0, sp));
+            std::string fname = trim(sig.substr(sp + 1));
+
+            int pdepth = 1;
+            size_t j = lp + 1;
+            while (j < src.size() && pdepth > 0) {
+                if (src[j] == '(') ++pdepth;
+                else if (src[j] == ')') --pdepth;
+                ++j;
+            }
+            if (pdepth != 0) break;
+            std::string params = src.substr(lp + 1, j - 1 - (lp + 1));
+            while (j < src.size() && std::isspace((unsigned char)src[j])) ++j;
+            if (j >= src.size() || src[j] != '{') { pos = j; continue; }
+            int bdepth = 1;
+            size_t bstart = j + 1;
             ++j;
-        }
-        if (pdepth != 0) break;
-        std::string params = src.substr(lp + 1, j - 1 - (lp + 1));
-        while (j < src.size() && std::isspace((unsigned char)src[j])) ++j;
-        if (j >= src.size() || src[j] != '{') {
+            while (j < src.size() && bdepth > 0) {
+                if (src[j] == '{') ++bdepth;
+                else if (src[j] == '}') --bdepth;
+                ++j;
+            }
+            if (bdepth != 0) break;
+
+            EntryFunc fn;
+            fn.stage = spec.ft;
+            fn.ret_type = map_msl_types(ret);
+            fn.name = fname;
+            fn.params = params;
+            fn.body = src.substr(bstart, j - 1 - bstart);
+            matches.push_back({pos, std::move(fn)});
             pos = j;
-            continue;
         }
-        int bdepth = 1;
-        size_t bstart = j + 1;
-        ++j;
-        while (j < src.size() && bdepth > 0) {
-            if (src[j] == '{') ++bdepth;
-            else if (src[j] == '}') --bdepth;
-            ++j;
-        }
-        if (bdepth != 0) break;
-        out.qualifier = qual;
-        out.ret_type = map_msl_types(ret);
-        out.name = fname;
-        out.params = params;
-        out.body = src.substr(bstart, j - 1 - bstart);
-        return true;
     }
-    return false;
+
+    std::sort(matches.begin(), matches.end(),
+              [](const Match &a, const Match &b) { return a.pos < b.pos; });
+    for (auto &m : matches) out.push_back(std::move(m.fn));
 }
 
 std::vector<std::string> split_params(const std::string &params) {
@@ -326,9 +324,74 @@ std::vector<std::string> split_params(const std::string &params) {
     return res;
 }
 
-// Rewrite `texName.sample(samp, uv)` -> `texture(_texN, uv)`
+std::string sanitize_glsl_ident(const std::string &name) {
+    static const char *const kReserved[] = {
+        "in", "out", "inout", "uniform", "buffer", "shared", "sample",
+        "input", "output", "centroid", "flat", "smooth", "varying", "attribute"
+    };
+    for (const char *kw : kReserved) {
+        if (name == kw) return "_msl_" + name;
+    }
+    return name;
+}
+
+// Parse `constexpr sampler name(...);` declarations from body, stripping them
+// and returning embedded sampler info keyed by variable name.
+struct ConstexprSampler {
+    std::string var_name;
+    Indium::EmbeddedSamplerDescriptor desc;
+};
+
+std::string extract_constexpr_samplers(const std::string &body,
+                                       std::vector<ConstexprSampler> &out_samplers) {
+    std::stringstream in(body);
+    std::ostringstream out;
+    std::string line;
+    while (std::getline(in, line)) {
+        std::string t = trim(line);
+        size_t pos = t.find("constexpr sampler");
+        if (pos != std::string::npos) {
+            std::string stmt = t;
+            while (stmt.find(';') == std::string::npos && std::getline(in, line)) {
+                stmt += " " + trim(line);
+            }
+            // Extract variable name after "constexpr sampler"
+            size_t after = stmt.find("constexpr sampler") + 17;
+            while (after < stmt.size() && std::isspace((unsigned char)stmt[after])) ++after;
+            size_t vstart = after;
+            while (after < stmt.size() && is_ident_char(stmt[after])) ++after;
+            std::string vname = stmt.substr(vstart, after - vstart);
+
+            ConstexprSampler cs;
+            cs.var_name = vname;
+            if (stmt.find("filter::linear") != std::string::npos ||
+                stmt.find("mag_filter::linear") != std::string::npos) {
+                cs.desc.magnificationFilter = Indium::EmbeddedSamplerDescriptor::Filter::Linear;
+            }
+            if (stmt.find("filter::linear") != std::string::npos ||
+                stmt.find("min_filter::linear") != std::string::npos) {
+                cs.desc.minificationFilter = Indium::EmbeddedSamplerDescriptor::Filter::Linear;
+            }
+            if (stmt.find("address::repeat") != std::string::npos) {
+                cs.desc.widthAddressMode = Indium::EmbeddedSamplerDescriptor::AddressMode::Repeat;
+                cs.desc.heightAddressMode = Indium::EmbeddedSamplerDescriptor::AddressMode::Repeat;
+            }
+            if (stmt.find("coord::pixel") != std::string::npos) {
+                cs.desc.usesNormalizedCoordinates = false;
+            }
+            if (!vname.empty()) out_samplers.push_back(cs);
+            continue;
+        }
+        out << line << "\n";
+    }
+    return out.str();
+}
+
+// Rewrite `texName.sample(sampName, uv)` -> `texture(sampler2D(_texN, _sampM), uv)`
 std::string rewrite_texture_samples(std::string body,
-                                    const std::map<std::string, std::string> &tex_map) {
+                                    const std::map<std::string, std::string> &tex_map,
+                                    const std::map<std::string, std::string> &samp_map,
+                                    const std::string &default_samp) {
     for (const auto &kv : tex_map) {
         const std::string &msl_tex = kv.first;
         const std::string &glsl_tex = kv.second;
@@ -347,26 +410,30 @@ std::string rewrite_texture_samples(std::string body,
                 ++i;
             }
             if (depth == 0 && first_comma != std::string::npos) {
+                std::string samp_expr = trim(body.substr(arg_start, first_comma - arg_start));
                 std::string uv_expr = trim(body.substr(first_comma + 1, (i - 1) - (first_comma + 1)));
-                std::string repl = "texture(" + glsl_tex + ", " + uv_expr + ")";
+                std::string glsl_samp = default_samp;
+                auto sit = samp_map.find(samp_expr);
+                if (sit != samp_map.end()) glsl_samp = sit->second;
+                std::string repl = "texture(sampler2D(" + glsl_tex + ", " + glsl_samp + "), " + uv_expr + ")";
                 body.replace(pos, i - pos, repl);
                 pos += repl.size();
             } else {
                 pos += pattern.size();
             }
         }
-        // Also handle tex.get_width() / tex.get_height()
+        // tex.get_width() / tex.get_height()
         std::string wpat = msl_tex + ".get_width()";
         size_t wp = 0;
         while ((wp = body.find(wpat, wp)) != std::string::npos) {
-            std::string repl = "uint(textureSize(" + glsl_tex + ", 0).x)";
+            std::string repl = "uint(textureSize(sampler2D(" + glsl_tex + ", " + default_samp + "), 0).x)";
             body.replace(wp, wpat.size(), repl);
             wp += repl.size();
         }
         std::string hpat = msl_tex + ".get_height()";
         size_t hp = 0;
         while ((hp = body.find(hpat, hp)) != std::string::npos) {
-            std::string repl = "uint(textureSize(" + glsl_tex + ", 0).y)";
+            std::string repl = "uint(textureSize(sampler2D(" + glsl_tex + ", " + default_samp + "), 0).y)";
             body.replace(hp, hpat.size(), repl);
             hp += repl.size();
         }
@@ -374,28 +441,13 @@ std::string rewrite_texture_samples(std::string body,
     return body;
 }
 
-// Strip `constexpr sampler ...;` statements from function body
-std::string strip_constexpr_samplers(const std::string &body) {
-    std::stringstream in(body);
-    std::ostringstream out;
-    std::string line;
-    while (std::getline(in, line)) {
-        std::string t = trim(line);
-        if (t.find("constexpr sampler") != std::string::npos) {
-            // Skip until ';'
-            while (line.find(';') == std::string::npos && std::getline(in, line)) {}
-            continue;
-        }
-        out << line << "\n";
-    }
-    return out.str();
-}
-
-// Lower `return <expr>;` inside vertex/fragment main()
-std::string lower_returns(const std::string &body, eden_vkm_stage_t stage,
+// Lower `return <expr>;` inside vertex/fragment main().
+// Note: Indium's PrivateRenderCommandEncoder::setViewports already flips viewport Y
+// (vkViewport.height = -viewport.height), so gl_Position.y must NOT be negated.
+std::string lower_returns(const std::string &body, Indium::FunctionType stage,
                           const std::string &ret_type,
                           const std::map<std::string, StructDef> &structs) {
-    if (stage == EDEN_VKM_STAGE_COMPUTE) return body;
+    if (stage == Indium::FunctionType::Kernel) return body;
 
     std::string out;
     size_t i = 0;
@@ -409,23 +461,23 @@ std::string lower_returns(const std::string &body, eden_vkm_stage_t stage,
                 break;
             }
             std::string expr = trim(body.substr(i + 6, semi - (i + 6)));
-            if (stage == EDEN_VKM_STAGE_FRAGMENT) {
+            if (stage == Indium::FunctionType::Fragment) {
                 out += "{ _fragColor = " + expr + "; return; }";
-            } else if (stage == EDEN_VKM_STAGE_VERTEX) {
+            } else if (stage == Indium::FunctionType::Vertex) {
                 auto it = structs.find(ret_type);
                 if (it != structs.end()) {
                     out += "{ " + ret_type + " _vret = " + expr + "; ";
                     int loc = 0;
                     for (const auto &f : it->second.fields) {
                         if (f.is_position) {
-                            out += "gl_Position = _vret." + f.name + "; gl_Position.y = -gl_Position.y; ";
+                            out += "gl_Position = _vret." + f.name + "; ";
                         } else {
                             out += "_vout_" + std::to_string(loc++) + " = _vret." + f.name + "; ";
                         }
                     }
                     out += "return; }";
                 } else {
-                    out += "{ gl_Position = " + expr + "; gl_Position.y = -gl_Position.y; return; }";
+                    out += "{ gl_Position = " + expr + "; return; }";
                 }
             }
             i = semi + 1;
@@ -436,39 +488,29 @@ std::string lower_returns(const std::string &body, eden_vkm_stage_t stage,
     return out;
 }
 
-static std::string sanitize_glsl_ident(const std::string &name) {
-    static const char *const kReserved[] = {
-        "in", "out", "inout", "uniform", "buffer", "shared", "sample",
-        "input", "output", "centroid", "flat", "smooth", "varying", "attribute"
-    };
-    for (const char *kw : kReserved) {
-        if (name == kw) return "_msl_" + name;
-    }
-    return name;
-}
+bool lower_entry_to_indium_glsl(const EntryFunc &fn,
+                                const std::map<std::string, StructDef> &structs,
+                                const std::vector<std::string> &struct_order,
+                                std::string &out_glsl,
+                                Indium::FunctionReflection &out_refl,
+                                std::string &out_err) {
+    out_refl = Indium::FunctionReflection{};
+    out_refl.functionType = fn.stage;
 
-bool lower_msl_to_glsl(const std::string &msl_raw, const std::string &entry_name,
-                       eden_vkm_stage_t stage, std::string &out_glsl, std::string &out_err) {
-    std::string src = strip_comments(msl_raw);
-    std::map<std::string, StructDef> structs;
-    std::vector<std::string> struct_order;
-    parse_structs(src, structs, struct_order);
-
-    EntryFunc fn;
-    if (!find_entry_function(src, entry_name, stage, fn)) {
-        out_err = "MSL entry function '" + entry_name + "' not found for stage";
-        return false;
-    }
+    const int dset = (fn.stage == Indium::FunctionType::Fragment) ? 1 : 0;
 
     std::ostringstream glsl;
     glsl << "#version 450\n";
-    if (stage == EDEN_VKM_STAGE_COMPUTE) {
+    glsl << "#extension GL_EXT_buffer_reference : require\n";
+    glsl << "#extension GL_EXT_buffer_reference2 : require\n";
+    glsl << "#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require\n";
+    if (fn.stage == Indium::FunctionType::Kernel) {
         glsl << "layout(local_size_x_id = 0, local_size_y_id = 1, local_size_z_id = 2) in;\n";
     }
 
     // Emit struct definitions
     for (const auto &sname : struct_order) {
-        const auto &sd = structs[sname];
+        const auto &sd = structs.at(sname);
         glsl << "struct " << sd.name << " {\n";
         for (const auto &f : sd.fields) {
             glsl << "    " << f.type << " " << f.name << ";\n";
@@ -477,24 +519,48 @@ bool lower_msl_to_glsl(const std::string &msl_raw, const std::string &entry_name
     }
 
     // Emit stage outputs
-    if (stage == EDEN_VKM_STAGE_VERTEX) {
+    if (fn.stage == Indium::FunctionType::Vertex) {
         auto it = structs.find(fn.ret_type);
         if (it != structs.end()) {
-            int loc = 0;
+            uint32_t loc = 0;
             for (const auto &f : it->second.fields) {
                 if (!f.is_position) {
-                    glsl << "layout(location = " << loc++ << ") out " << f.type << " _vout_" << (loc - 1) << ";\n";
+                    glsl << "layout(location = " << loc << ") out " << f.type
+                         << " _vout_" << loc << ";\n";
+                    Indium::StageInterfaceField sif;
+                    sif.name = f.name;
+                    sif.type = f.type;
+                    sif.location = loc;
+                    out_refl.stageInterface.push_back(sif);
+                    ++loc;
                 }
             }
         }
-    } else if (stage == EDEN_VKM_STAGE_FRAGMENT) {
+    } else if (fn.stage == Indium::FunctionType::Fragment) {
         glsl << "layout(location = 0) out vec4 _fragColor;\n";
     }
 
-    // Parse parameters & emit descriptors + main() prologue
+    // Extract constexpr samplers from body before emitting descriptors
+    std::vector<ConstexprSampler> embedded_samplers;
+    std::string body = extract_constexpr_samplers(fn.body, embedded_samplers);
+
+    struct BufBindingSpec {
+        size_t metal_index;
+        size_t member_index;
+        std::string elem_type;
+        std::string pname;
+        bool is_array;
+        bool is_ro;
+    };
+    std::vector<BufBindingSpec> buf_specs;
+
     std::ostringstream prologue;
     std::map<std::string, std::string> ident_rewrites;
     std::map<std::string, std::string> tex_map;
+    std::map<std::string, std::string> samp_map;
+    std::string default_samp;
+
+    size_t next_internal_binding = 1; // binding 0 is reserved for Indium's uniform address block
 
     auto params = split_params(fn.params);
     for (const auto &p : params) {
@@ -559,7 +625,7 @@ bool lower_msl_to_glsl(const std::string &msl_raw, const std::string &entry_name
                 prologue << "    uint " << safe << " = gl_WorkGroupID.x;\n";
             continue;
         }
-        if (attr == "stage_in" && stage == EDEN_VKM_STAGE_FRAGMENT) {
+        if (attr == "stage_in" && fn.stage == Indium::FunctionType::Vertex) {
             size_t sp = clean.find_last_of(" \t\r\n");
             if (sp != std::string::npos) {
                 std::string stype = trim(clean.substr(0, sp));
@@ -568,10 +634,42 @@ bool lower_msl_to_glsl(const std::string &msl_raw, const std::string &entry_name
                 if (safe != pname) ident_rewrites[pname] = safe;
                 auto it = structs.find(stype);
                 if (it != structs.end()) {
-                    int loc = 0;
+                    prologue << "    " << stype << " " << safe << ";\n";
+                    int fallback_loc = 0;
+                    for (const auto &f : it->second.fields) {
+                        int loc = (f.attribute_idx >= 0) ? f.attribute_idx : fallback_loc++;
+                        glsl << "layout(location = " << loc << ") in " << f.type
+                             << " _vattr_" << loc << ";\n";
+                        prologue << "    " << safe << "." << f.name
+                                 << " = _vattr_" << loc << ";\n";
+                        Indium::BindingDescriptor bd;
+                        bd.index = static_cast<size_t>(loc);
+                        bd.type = Indium::BindingType::VertexInput;
+                        out_refl.bindings.push_back(bd);
+                    }
+                }
+            }
+            continue;
+        }
+        if (attr == "stage_in" && fn.stage == Indium::FunctionType::Fragment) {
+            size_t sp = clean.find_last_of(" \t\r\n");
+            if (sp != std::string::npos) {
+                std::string stype = trim(clean.substr(0, sp));
+                std::string pname = trim(clean.substr(sp + 1));
+                std::string safe = sanitize_glsl_ident(pname);
+                if (safe != pname) ident_rewrites[pname] = safe;
+                auto it = structs.find(stype);
+                if (it != structs.end()) {
+                    uint32_t loc = 0;
                     for (const auto &f : it->second.fields) {
                         if (!f.is_position) {
-                            glsl << "layout(location = " << loc << ") in " << f.type << " _vin_" << loc << ";\n";
+                            glsl << "layout(location = " << loc << ") in " << f.type
+                                 << " _vin_" << loc << ";\n";
+                            Indium::StageInterfaceField sif;
+                            sif.name = f.name;
+                            sif.type = f.type;
+                            sif.location = loc;
+                            out_refl.stageInterface.push_back(sif);
                             ++loc;
                         }
                     }
@@ -595,7 +693,6 @@ bool lower_msl_to_glsl(const std::string &msl_raw, const std::string &entry_name
             bool is_ref = (clean.find('&') != std::string::npos);
             bool is_ro  = (clean.find("const ") != std::string::npos ||
                            clean.find("constant ") != std::string::npos);
-            // Strip qualifiers: device, constant, const, *, &
             std::string stripped = clean;
             for (const char *kw : {"device", "constant", "const"}) {
                 stripped = replace_ident(stripped, kw, "");
@@ -609,19 +706,14 @@ bool lower_msl_to_glsl(const std::string &msl_raw, const std::string &entry_name
             std::string elem_type = map_msl_types(trim(stripped.substr(0, sp)));
             std::string pname = trim(stripped.substr(sp + 1));
 
-            std::string bname = "_buf" + std::to_string(buf_idx);
-            int dset = (stage == EDEN_VKM_STAGE_FRAGMENT) ? 1 : 0;
-            glsl << "layout(std430, set = " << dset << ", binding = " << buf_idx << ") "
-                 << (is_ro ? "readonly " : "")
-                 << "buffer _BufBlock" << buf_idx << " { ";
-            if (is_ptr && !is_ref) {
-                glsl << elem_type << " _data[]; ";
-                ident_rewrites[pname] = bname + "._data";
-            } else {
-                glsl << elem_type << " _val; ";
-                ident_rewrites[pname] = bname + "._val";
-            }
-            glsl << "} " << bname << ";\n";
+            BufBindingSpec bs;
+            bs.metal_index = static_cast<size_t>(buf_idx);
+            bs.member_index = buf_specs.size();
+            bs.elem_type = elem_type;
+            bs.pname = pname;
+            bs.is_array = (is_ptr && !is_ref);
+            bs.is_ro = is_ro;
+            buf_specs.push_back(bs);
             continue;
         }
 
@@ -629,32 +721,108 @@ bool lower_msl_to_glsl(const std::string &msl_raw, const std::string &entry_name
         if (tex_idx >= 0 && tex_idx < EDEN_VKM_MAX_TEXTURES) {
             size_t sp = clean.find_last_of(" \t\r\n");
             std::string pname = (sp != std::string::npos) ? trim(clean.substr(sp + 1)) : clean;
+            size_t b = next_internal_binding++;
             std::string gname = "_tex" + std::to_string(tex_idx);
-            int dset = (stage == EDEN_VKM_STAGE_FRAGMENT) ? 1 : 0;
-            glsl << "layout(set = " << dset << ", binding = " << (16 + tex_idx) << ") uniform sampler2D " << gname << ";\n";
+            glsl << "layout(set = " << dset << ", binding = " << b << ") uniform texture2D " << gname << ";\n";
             tex_map[pname] = gname;
+
+            Indium::BindingDescriptor bd;
+            bd.index = static_cast<size_t>(tex_idx);
+            bd.internalIndex = b;
+            bd.type = Indium::BindingType::Texture;
+            bd.textureAccessType = Indium::TextureAccessType::Sample;
+            out_refl.bindings.push_back(bd);
             continue;
         }
 
-        // [[sampler(M)]] is paired with texture(N) via combined image sampler
-        if (parse_attr_index(attr, "sampler") >= 0) {
+        int samp_idx = parse_attr_index(attr, "sampler");
+        if (samp_idx >= 0 && samp_idx < EDEN_VKM_MAX_SAMPLERS) {
+            size_t sp = clean.find_last_of(" \t\r\n");
+            std::string pname = (sp != std::string::npos) ? trim(clean.substr(sp + 1)) : clean;
+            size_t b = next_internal_binding++;
+            std::string gname = "_samp" + std::to_string(samp_idx);
+            glsl << "layout(set = " << dset << ", binding = " << b << ") uniform sampler " << gname << ";\n";
+            samp_map[pname] = gname;
+            if (default_samp.empty()) default_samp = gname;
+
+            Indium::BindingDescriptor bd;
+            bd.index = static_cast<size_t>(samp_idx);
+            bd.internalIndex = b;
+            bd.type = Indium::BindingType::Sampler;
+            out_refl.bindings.push_back(bd);
             continue;
         }
     }
 
-    std::string body = strip_constexpr_samplers(fn.body);
-    body = rewrite_texture_samples(body, tex_map);
+    // Emit embedded constexpr samplers (or a fallback embedded sampler if textures exist with no sampler)
+    for (size_t i = 0; i < embedded_samplers.size(); ++i) {
+        size_t b = next_internal_binding++;
+        std::string gname = "_esamp" + std::to_string(i);
+        glsl << "layout(set = " << dset << ", binding = " << b << ") uniform sampler " << gname << ";\n";
+        samp_map[embedded_samplers[i].var_name] = gname;
+        if (default_samp.empty()) default_samp = gname;
+
+        out_refl.embeddedSamplers.push_back(embedded_samplers[i].desc);
+        Indium::BindingDescriptor bd;
+        bd.index = std::numeric_limits<size_t>::max();
+        bd.internalIndex = b;
+        bd.embeddedSamplerIndex = out_refl.embeddedSamplers.size() - 1;
+        bd.type = Indium::BindingType::Sampler;
+        out_refl.bindings.push_back(bd);
+    }
+    if (!tex_map.empty() && default_samp.empty()) {
+        size_t b = next_internal_binding++;
+        std::string gname = "_esamp_default";
+        glsl << "layout(set = " << dset << ", binding = " << b << ") uniform sampler " << gname << ";\n";
+        default_samp = gname;
+        out_refl.embeddedSamplers.push_back(Indium::EmbeddedSamplerDescriptor{});
+        Indium::BindingDescriptor bd;
+        bd.index = std::numeric_limits<size_t>::max();
+        bd.internalIndex = b;
+        bd.embeddedSamplerIndex = out_refl.embeddedSamplers.size() - 1;
+        bd.type = Indium::BindingType::Sampler;
+        out_refl.bindings.push_back(bd);
+    }
+
+    // Emit GL_EXT_buffer_reference types and Indium's address block at binding 0
+    if (!buf_specs.empty()) {
+        for (const auto &bs : buf_specs) {
+            glsl << "layout(buffer_reference, std430, buffer_reference_align = 4) "
+                 << (bs.is_ro ? "readonly " : "")
+                 << "buffer _BufRef_" << bs.member_index << " {\n";
+            if (bs.is_array) {
+                glsl << "    " << bs.elem_type << " _data[];\n";
+                ident_rewrites[bs.pname] = "_addrBlock._ptr" + std::to_string(bs.member_index) + "._data";
+            } else {
+                glsl << "    " << bs.elem_type << " _val;\n";
+                ident_rewrites[bs.pname] = "_addrBlock._ptr" + std::to_string(bs.member_index) + "._val";
+            }
+            glsl << "};\n";
+        }
+        glsl << "layout(std140, set = " << dset << ", binding = 0) uniform _IndiumAddrBlock {\n";
+        for (const auto &bs : buf_specs) {
+            glsl << "    _BufRef_" << bs.member_index << " _ptr" << bs.member_index << ";\n";
+            Indium::BindingDescriptor bd;
+            bd.index = bs.metal_index;
+            bd.internalIndex = 0;
+            bd.type = Indium::BindingType::Buffer;
+            bd.addressBlockMember = bs.member_index;
+            out_refl.bindings.push_back(bd);
+        }
+        glsl << "} _addrBlock;\n";
+    }
+
+    body = rewrite_texture_samples(body, tex_map, samp_map, default_samp);
     body = map_msl_types(body);
     for (const auto &kv : ident_rewrites) {
         body = replace_ident(body, kv.first, kv.second);
     }
-    // Sanitize remaining local variable names that collide with GLSL keywords
     for (const char *kw : {"in", "out", "inout", "sample"}) {
         if (ident_rewrites.find(kw) == ident_rewrites.end()) {
             body = replace_ident(body, kw, std::string("_msl_") + kw);
         }
     }
-    body = lower_returns(body, stage, fn.ret_type, structs);
+    body = lower_returns(body, fn.stage, fn.ret_type, structs);
 
     glsl << "void main() {\n";
     glsl << prologue.str();
@@ -662,26 +830,26 @@ bool lower_msl_to_glsl(const std::string &msl_raw, const std::string &entry_name
     glsl << "}\n";
 
     out_glsl = glsl.str();
+    (void)out_err;
     return true;
 }
 
-int compile_glsl_to_spirv(const std::string &glsl_src, eden_vkm_stage_t stage,
-                          uint32_t **out_words, size_t *out_word_count,
-                          char *err_buf, size_t err_cap) {
+bool compile_glsl_to_spirv(const std::string &glsl_src, Indium::FunctionType stage,
+                           std::vector<uint32_t> &out_words, std::string &out_err) {
     ensure_glslang_init();
 
     glslang_stage_t gstage = GLSLANG_STAGE_VERTEX;
-    if (stage == EDEN_VKM_STAGE_FRAGMENT) gstage = GLSLANG_STAGE_FRAGMENT;
-    else if (stage == EDEN_VKM_STAGE_COMPUTE) gstage = GLSLANG_STAGE_COMPUTE;
+    if (stage == Indium::FunctionType::Fragment) gstage = GLSLANG_STAGE_FRAGMENT;
+    else if (stage == Indium::FunctionType::Kernel) gstage = GLSLANG_STAGE_COMPUTE;
 
     glslang_input_t input;
     std::memset(&input, 0, sizeof(input));
     input.language = GLSLANG_SOURCE_GLSL;
     input.stage = gstage;
     input.client = GLSLANG_CLIENT_VULKAN;
-    input.client_version = GLSLANG_TARGET_VULKAN_1_1;
+    input.client_version = GLSLANG_TARGET_VULKAN_1_3;
     input.target_language = GLSLANG_TARGET_SPV;
-    input.target_language_version = GLSLANG_TARGET_SPV_1_3;
+    input.target_language_version = GLSLANG_TARGET_SPV_1_6;
     input.code = glsl_src.c_str();
     input.default_version = 450;
     input.default_profile = GLSLANG_NO_PROFILE;
@@ -692,143 +860,88 @@ int compile_glsl_to_spirv(const std::string &glsl_src, eden_vkm_stage_t stage,
 
     glslang_shader_t *shader = glslang_shader_create(&input);
     if (!shader) {
-        set_err(err_buf, err_cap, "glslang_shader_create failed");
-        return -1;
+        out_err = "glslang_shader_create failed";
+        return false;
     }
 
     if (!glslang_shader_preprocess(shader, &input)) {
-        set_err(err_buf, err_cap, std::string("glslang preprocess failed: ") +
-                (glslang_shader_get_info_log(shader) ? glslang_shader_get_info_log(shader) : ""));
+        out_err = std::string("glslang preprocess failed: ") +
+                  (glslang_shader_get_info_log(shader) ? glslang_shader_get_info_log(shader) : "");
         glslang_shader_delete(shader);
-        return -1;
+        return false;
     }
 
     if (!glslang_shader_parse(shader, &input)) {
-        set_err(err_buf, err_cap, std::string("glslang parse failed: ") +
-                (glslang_shader_get_info_log(shader) ? glslang_shader_get_info_log(shader) : "") +
-                "\n--- GLSL ---\n" + glsl_src);
+        out_err = std::string("glslang parse failed: ") +
+                  (glslang_shader_get_info_log(shader) ? glslang_shader_get_info_log(shader) : "") +
+                  "\n--- GLSL ---\n" + glsl_src;
         glslang_shader_delete(shader);
-        return -1;
+        return false;
     }
 
     glslang_program_t *program = glslang_program_create();
     glslang_program_add_shader(program, shader);
 
     if (!glslang_program_link(program, GLSLANG_MSG_SPV_RULES_BIT | GLSLANG_MSG_VULKAN_RULES_BIT)) {
-        set_err(err_buf, err_cap, std::string("glslang link failed: ") +
-                (glslang_program_get_info_log(program) ? glslang_program_get_info_log(program) : ""));
+        out_err = std::string("glslang link failed: ") +
+                  (glslang_program_get_info_log(program) ? glslang_program_get_info_log(program) : "");
         glslang_program_delete(program);
         glslang_shader_delete(shader);
-        return -1;
+        return false;
     }
 
     glslang_program_SPIRV_generate(program, gstage);
     size_t word_count = glslang_program_SPIRV_get_size(program);
     if (word_count == 0) {
-        set_err(err_buf, err_cap, "glslang generated empty SPIR-V");
+        out_err = "glslang generated empty SPIR-V";
         glslang_program_delete(program);
         glslang_shader_delete(shader);
-        return -1;
+        return false;
     }
 
-    uint32_t *words = (uint32_t *)std::malloc(word_count * sizeof(uint32_t));
-    if (!words) {
-        set_err(err_buf, err_cap, "out of memory allocating SPIR-V buffer");
-        glslang_program_delete(program);
-        glslang_shader_delete(shader);
-        return -1;
-    }
-    glslang_program_SPIRV_get(program, words);
+    out_words.resize(word_count);
+    glslang_program_SPIRV_get(program, out_words.data());
 
     glslang_program_delete(program);
     glslang_shader_delete(shader);
-
-    *out_words = words;
-    *out_word_count = word_count;
-    return 0;
+    return true;
 }
 
 } // namespace
 
-extern "C" int
-eden_vkm_compile_shader(const char *source, const char *entry_name,
-                        eden_vkm_stage_t stage,
-                        uint32_t **out_words, size_t *out_word_count,
-                        char *err_buf, size_t err_cap) {
-    if (!source || !out_words || !out_word_count) {
-        set_err(err_buf, err_cap, "invalid arguments to eden_vkm_compile_shader");
-        return -1;
-    }
-    *out_words = nullptr;
-    *out_word_count = 0;
+bool eden_msl_compile_source_to_indium(const std::string &source,
+                                       std::vector<EdenCompiledMslFunction> &out_funcs,
+                                       std::string &out_err) {
+    out_funcs.clear();
+    std::string src = strip_comments(source);
+    std::map<std::string, StructDef> structs;
+    std::vector<std::string> struct_order;
+    parse_structs(src, structs, struct_order);
 
-    std::string src(source);
-    std::string trimmed = trim(src);
-    std::string glsl_src;
-    if (trimmed.compare(0, 8, "#version") == 0) {
-        glsl_src = src;
-    } else {
-        std::string err;
-        if (!lower_msl_to_glsl(src, entry_name ? entry_name : "", stage, glsl_src, err)) {
-            set_err(err_buf, err_cap, err);
-            return -1;
+    std::vector<EntryFunc> entries;
+    find_all_entry_functions(src, entries);
+    if (entries.empty()) {
+        out_err = "no vertex, fragment, or kernel entry functions found in MSL source";
+        return false;
+    }
+
+    for (const auto &fn : entries) {
+        std::string glsl_src;
+        Indium::FunctionReflection frefl;
+        if (!lower_entry_to_indium_glsl(fn, structs, struct_order, glsl_src, frefl, out_err)) {
+            return false;
         }
-    }
-    return compile_glsl_to_spirv(glsl_src, stage, out_words, out_word_count, err_buf, err_cap);
-}
-
-extern "C" int
-eden_vkm_load_binary_shader(const void *data, size_t len, const char *entry_name,
-                            eden_vkm_stage_t stage,
-                            uint32_t **out_words, size_t *out_word_count,
-                            char *err_buf, size_t err_cap) {
-    if (!data || len < 4 || !out_words || !out_word_count) {
-        set_err(err_buf, err_cap, "invalid binary shader data");
-        return -1;
-    }
-    *out_words = nullptr;
-    *out_word_count = 0;
-
-    const uint8_t *bytes = (const uint8_t *)data;
-    uint32_t magic = 0;
-    std::memcpy(&magic, bytes, 4);
-
-    // 1. Raw SPIR-V binary (little-endian magic 0x07230203)
-    if (magic == 0x07230203u && (len % 4 == 0)) {
-        uint32_t *words = (uint32_t *)std::malloc(len);
-        if (!words) return -1;
-        std::memcpy(words, bytes, len);
-        *out_words = words;
-        *out_word_count = len / 4;
-        return 0;
-    }
-
-    // 2. MTLB / AIR container: scan for embedded SPIR-V magic (0x07230203)
-    if (bytes[0] == 'M' && bytes[1] == 'T' && bytes[2] == 'L' && bytes[3] == 'B') {
-        for (size_t off = 4; off + 20 <= len; off += 4) {
-            uint32_t m = 0;
-            std::memcpy(&m, bytes + off, 4);
-            if (m == 0x07230203u) {
-                size_t spv_len = (len - off) & ~size_t(3);
-                uint32_t *words = (uint32_t *)std::malloc(spv_len);
-                if (!words) return -1;
-                std::memcpy(words, bytes + off, spv_len);
-                *out_words = words;
-                *out_word_count = spv_len / 4;
-                return 0;
-            }
+        std::vector<uint32_t> spv;
+        if (!compile_glsl_to_spirv(glsl_src, fn.stage, spv, out_err)) {
+            out_err = "in function '" + fn.name + "': " + out_err;
+            return false;
         }
-        set_err(err_buf, err_cap, "MTLB/AIR binary contains no embedded SPIR-V payload");
-        return -1;
+        EdenCompiledMslFunction compiled;
+        compiled.name = fn.name;
+        compiled.stage = fn.stage;
+        compiled.spirv = std::move(spv);
+        compiled.reflection.functions["main"] = std::move(frefl);
+        out_funcs.push_back(std::move(compiled));
     }
-
-    // 3. Fallback: treat as UTF-8 MSL or GLSL source
-    std::string text((const char *)bytes, len);
-    return eden_vkm_compile_shader(text.c_str(), entry_name, stage,
-                                   out_words, out_word_count, err_buf, err_cap);
-}
-
-extern "C" void
-eden_vkm_free_spirv(uint32_t *words) {
-    std::free(words);
+    return true;
 }

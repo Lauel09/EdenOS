@@ -1,99 +1,142 @@
 /*
- * Metal.m - EdenOS Metal.framework backed by Vulkan 1.x (SwiftShader/Lavapipe)
- *           + Khronos glslang SPIR-V + IOSurface + IOVirtIOGPU transport hooks
+ * Metal.m - EdenOS Metal.framework implementation over upstream Darling
+ *           Indium + Iridium (0BSD) via libeden_vkmetal.dylib (Vulkan 1.3)
+ *
+ * Implements:
+ *   - MTLDevice (MTLCreateSystemDefaultDevice / MTLCopyAllDevices)
+ *   - Precompiled .metallib (MTLB/AIR via Iridium + SHA-256 cache) & runtime MSL
+ *   - MTLCommandQueue, MTLCommandBuffer (async timeline-semaphore completion)
+ *   - MTLRenderCommandEncoder, MTLComputeCommandEncoder, MTLBlitCommandEncoder
+ *   - MTLDepthStencilState, MTLSamplerState, MTLVertexDescriptor, MTLHeap,
+ *     MTLArgumentEncoder
+ *   - CAMetalLayer with 3-surface IOSurface swapchain ring (bounded allocation,
+ *     timeline-semaphore retirement, zero vkQueueWaitIdle)
  *
  * SPDX-License-Identifier: MPL-2.0
  */
 
 #import <Metal/Metal.h>
+#import <IOSurface/IOSurface.h>
 #import <CoreFoundation/CoreFoundation.h>
-#import <IOSurface/IOSurfaceRef.h>
-#import <IOKit/IOKitLib.h>
-#import <QuartzCore/CALayer.h>
-
-#include <eden_vkmetal.h>
-
-#include <math.h>
+#include <Block.h>
+#include <dispatch/dispatch.h>
+#include <mach-o/dyld.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static NSError *makeMetalError(NSString *msg) {
-    return [NSError errorWithDomain:@"EdenMetalErrorDomain"
-                               code:-1
-                           userInfo:@{ NSLocalizedDescriptionKey: msg ?: @"Metal error" }];
+#include "eden_vkmetal.h"
+
+/* ------------------------------------------------------------------------- */
+/* Helpers                                                                   */
+/* ------------------------------------------------------------------------- */
+
+static NSError *eden_mtl_error(NSInteger code, const char *msg) {
+    NSString *desc = msg && *msg
+        ? [NSString stringWithUTF8String:msg]
+        : @"Metal Vulkan/Indium error";
+    NSDictionary *info = [NSDictionary dictionaryWithObject:desc
+                                                     forKey:NSLocalizedDescriptionKey];
+    return [NSError errorWithDomain:@"MTLLibraryErrorDomain" code:code userInfo:info];
 }
 
-static eden_vkm_format_t mapPixelFormat(MTLPixelFormat fmt) {
+static eden_vkm_format_t eden_mtl_to_vkm_format(MTLPixelFormat fmt) {
     switch (fmt) {
-    case MTLPixelFormatRGBA8Unorm:    return EDEN_VKM_FMT_RGBA8_UNORM;
-    case MTLPixelFormatRGBA32Float:   return EDEN_VKM_FMT_RGBA32_FLOAT;
-    case MTLPixelFormatR32Float:      return EDEN_VKM_FMT_R32_FLOAT;
-    case MTLPixelFormatR8Unorm:       return EDEN_VKM_FMT_R8_UNORM;
-    case MTLPixelFormatBGRA8Unorm:
-    default:                          return EDEN_VKM_FMT_BGRA8_UNORM;
+        case MTLPixelFormatR8Unorm:               return EDEN_VKM_FMT_R8_UNORM;
+        case MTLPixelFormatR32Float:              return EDEN_VKM_FMT_R32_FLOAT;
+        case MTLPixelFormatRGBA8Unorm:            return EDEN_VKM_FMT_RGBA8_UNORM;
+        case MTLPixelFormatRGBA8Unorm_sRGB:       return EDEN_VKM_FMT_RGBA8_SRGB;
+        case MTLPixelFormatBGRA8Unorm:            return EDEN_VKM_FMT_BGRA8_UNORM;
+        case MTLPixelFormatBGRA8Unorm_sRGB:       return EDEN_VKM_FMT_BGRA8_SRGB;
+        case MTLPixelFormatRGBA16Float:           return EDEN_VKM_FMT_RGBA16_FLOAT;
+        case MTLPixelFormatRGBA32Float:           return EDEN_VKM_FMT_RGBA32_FLOAT;
+        case MTLPixelFormatDepth32Float:          return EDEN_VKM_FMT_DEPTH32_FLOAT;
+        case MTLPixelFormatDepth24Unorm_Stencil8: return EDEN_VKM_FMT_DEPTH24_STENCIL8;
+        default:                                  return EDEN_VKM_FMT_INVALID;
     }
 }
 
-static NSUInteger pixelFormatBytesPerPixel(MTLPixelFormat fmt) {
-    switch (fmt) {
-    case MTLPixelFormatRGBA32Float:   return 16;
-    case MTLPixelFormatR8Unorm:       return 1;
-    default:                          return 4;
+static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
+    MTLStorageMode sm = (MTLStorageMode)((opts >> 4) & 0xF);
+    switch (sm) {
+        case MTLStorageModePrivate: return EDEN_VKM_STORAGE_PRIVATE;
+        case MTLStorageModeManaged: return EDEN_VKM_STORAGE_MANAGED;
+        case MTLStorageModeShared:
+        default:                    return EDEN_VKM_STORAGE_SHARED;
     }
 }
 
-static eden_vkm_prim_t mapPrimitiveType(MTLPrimitiveType p) {
-    switch (p) {
-    case MTLPrimitiveTypePoint:         return EDEN_VKM_PRIM_POINT;
-    case MTLPrimitiveTypeLine:          return EDEN_VKM_PRIM_LINE;
-    case MTLPrimitiveTypeLineStrip:     return EDEN_VKM_PRIM_LINE_STRIP;
-    case MTLPrimitiveTypeTriangleStrip: return EDEN_VKM_PRIM_TRIANGLE_STRIP;
-    case MTLPrimitiveTypeTriangle:
-    default:                            return EDEN_VKM_PRIM_TRIANGLE;
-    }
-}
+/* ------------------------------------------------------------------------- */
+/* Forward Declarations                                                      */
+/* ------------------------------------------------------------------------- */
 
-// ============================================================================
-// Descriptor Classes
-// ============================================================================
+@class EdenMTLDevice;
+@class EdenMTLBuffer;
+@class EdenMTLTexture;
+@class EdenMTLSamplerState;
+@class EdenMTLDepthStencilState;
+@class EdenMTLHeap;
+@class EdenMTLLibrary;
+@class EdenMTLFunction;
+@class EdenMTLArgumentEncoder;
+@class EdenMTLRenderPipelineState;
+@class EdenMTLComputePipelineState;
+@class EdenMTLCommandQueue;
+@class EdenMTLCommandBuffer;
+@class EdenCAMetalDrawable;
+
+/* ------------------------------------------------------------------------- */
+/* Descriptor Classes                                                        */
+/* ------------------------------------------------------------------------- */
 
 @implementation MTLTextureDescriptor
-+ (MTLTextureDescriptor *)texture2DDescriptorWithPixelFormat:(MTLPixelFormat)pixelFormat
-                                                       width:(NSUInteger)width
-                                                      height:(NSUInteger)height
-                                                   mipmapped:(BOOL)mipmapped {
-    MTLTextureDescriptor *d = [[[MTLTextureDescriptor alloc] init] autorelease];
-    d.textureType = MTLTextureType2D;
-    d.pixelFormat = pixelFormat;
-    d.width = width;
-    d.height = height;
-    d.depth = 1;
-    d.mipmapLevelCount = mipmapped ? 1 : 1;
-    d.sampleCount = 1;
-    d.arrayLength = 1;
-    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
-    return d;
-}
+@synthesize textureType = _textureType;
+@synthesize pixelFormat = _pixelFormat;
+@synthesize width = _width;
+@synthesize height = _height;
+@synthesize depth = _depth;
+@synthesize mipmapLevelCount = _mipmapLevelCount;
+@synthesize sampleCount = _sampleCount;
+@synthesize arrayLength = _arrayLength;
+@synthesize resourceOptions = _resourceOptions;
+@synthesize storageMode = _storageMode;
+@synthesize usage = _usage;
 
 - (instancetype)init {
     self = [super init];
     if (self) {
         _textureType = MTLTextureType2D;
-        _pixelFormat = MTLPixelFormatBGRA8Unorm;
+        _pixelFormat = MTLPixelFormatRGBA8Unorm;
         _width = 1;
         _height = 1;
         _depth = 1;
         _mipmapLevelCount = 1;
         _sampleCount = 1;
         _arrayLength = 1;
-        _usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+        _storageMode = MTLStorageModeShared;
+        _resourceOptions = MTLResourceStorageModeShared;
+        _usage = MTLTextureUsageShaderRead;
     }
     return self;
 }
 
++ (MTLTextureDescriptor *)texture2DDescriptorWithPixelFormat:(MTLPixelFormat)pixelFormat
+                                                       width:(NSUInteger)width
+                                                      height:(NSUInteger)height
+                                                   mipmapped:(BOOL)mipmapped {
+    (void)mipmapped;
+    MTLTextureDescriptor *d = [[[MTLTextureDescriptor alloc] init] autorelease];
+    d.textureType = MTLTextureType2D;
+    d.pixelFormat = pixelFormat;
+    d.width = width;
+    d.height = height;
+    return d;
+}
+
 - (id)copyWithZone:(NSZone *)zone {
-    MTLTextureDescriptor *c = [[MTLTextureDescriptor allocWithZone:zone] init];
+    MTLTextureDescriptor *c = [[[self class] allocWithZone:zone] init];
     c.textureType = _textureType;
     c.pixelFormat = _pixelFormat;
     c.width = _width;
@@ -110,6 +153,9 @@ static eden_vkm_prim_t mapPrimitiveType(MTLPrimitiveType p) {
 @end
 
 @implementation MTLCompileOptions
+@synthesize fastMathEnabled = _fastMathEnabled;
+@synthesize languageVersion = _languageVersion;
+
 - (instancetype)init {
     self = [super init];
     if (self) {
@@ -118,8 +164,9 @@ static eden_vkm_prim_t mapPrimitiveType(MTLPrimitiveType p) {
     }
     return self;
 }
+
 - (id)copyWithZone:(NSZone *)zone {
-    MTLCompileOptions *c = [[MTLCompileOptions allocWithZone:zone] init];
+    MTLCompileOptions *c = [[[self class] allocWithZone:zone] init];
     c.fastMathEnabled = _fastMathEnabled;
     c.languageVersion = _languageVersion;
     return c;
@@ -127,6 +174,13 @@ static eden_vkm_prim_t mapPrimitiveType(MTLPrimitiveType p) {
 @end
 
 @implementation MTLSamplerDescriptor
+@synthesize minFilter = _minFilter;
+@synthesize magFilter = _magFilter;
+@synthesize sAddressMode = _sAddressMode;
+@synthesize tAddressMode = _tAddressMode;
+@synthesize rAddressMode = _rAddressMode;
+@synthesize normalizedCoordinates = _normalizedCoordinates;
+
 - (instancetype)init {
     self = [super init];
     if (self) {
@@ -139,8 +193,9 @@ static eden_vkm_prim_t mapPrimitiveType(MTLPrimitiveType p) {
     }
     return self;
 }
+
 - (id)copyWithZone:(NSZone *)zone {
-    MTLSamplerDescriptor *c = [[MTLSamplerDescriptor allocWithZone:zone] init];
+    MTLSamplerDescriptor *c = [[[self class] allocWithZone:zone] init];
     c.minFilter = _minFilter;
     c.magFilter = _magFilter;
     c.sAddressMode = _sAddressMode;
@@ -151,87 +206,197 @@ static eden_vkm_prim_t mapPrimitiveType(MTLPrimitiveType p) {
 }
 @end
 
-@implementation MTLRenderPassAttachmentDescriptor
+@implementation MTLDepthStencilDescriptor
+@synthesize depthCompareFunction = _depthCompareFunction;
+@synthesize depthWriteEnabled = _depthWriteEnabled;
+@synthesize label = _label;
+
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _loadAction = MTLLoadActionDontCare;
-        _storeAction = MTLStoreActionStore;
+        _depthCompareFunction = MTLCompareFunctionAlways;
+        _depthWriteEnabled = NO;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_label release];
+    [super dealloc];
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    MTLDepthStencilDescriptor *c = [[[self class] allocWithZone:zone] init];
+    c.depthCompareFunction = _depthCompareFunction;
+    c.depthWriteEnabled = _depthWriteEnabled;
+    c.label = _label;
+    return c;
+}
+@end
+
+@implementation MTLVertexAttributeDescriptor
+@synthesize format = _format;
+@synthesize offset = _offset;
+@synthesize bufferIndex = _bufferIndex;
+
+- (id)copyWithZone:(NSZone *)zone {
+    MTLVertexAttributeDescriptor *c = [[[self class] allocWithZone:zone] init];
+    c.format = _format;
+    c.offset = _offset;
+    c.bufferIndex = _bufferIndex;
+    return c;
+}
+@end
+
+@implementation MTLVertexAttributeDescriptorArray {
+    MTLVertexAttributeDescriptor *_items[31];
+}
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        for (int i = 0; i < 31; i++) _items[i] = [[MTLVertexAttributeDescriptor alloc] init];
     }
     return self;
 }
 - (void)dealloc {
-    [_texture release];
+    for (int i = 0; i < 31; i++) [_items[i] release];
     [super dealloc];
+}
+- (MTLVertexAttributeDescriptor *)objectAtIndexedSubscript:(NSUInteger)index {
+    return (index < 31) ? _items[index] : nil;
+}
+- (void)setObject:(MTLVertexAttributeDescriptor *)desc atIndexedSubscript:(NSUInteger)index {
+    if (index >= 31) return;
+    [_items[index] release];
+    _items[index] = desc ? [desc copy] : [[MTLVertexAttributeDescriptor alloc] init];
 }
 @end
 
-@implementation MTLRenderPassColorAttachmentDescriptor
+@implementation MTLVertexBufferLayoutDescriptor
+@synthesize stride = _stride;
+@synthesize stepFunction = _stepFunction;
+@synthesize stepRate = _stepRate;
+
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 1.0);
+        _stride = 0;
+        _stepFunction = MTLVertexStepFunctionPerVertex;
+        _stepRate = 1;
     }
     return self;
 }
+
+- (id)copyWithZone:(NSZone *)zone {
+    MTLVertexBufferLayoutDescriptor *c = [[[self class] allocWithZone:zone] init];
+    c.stride = _stride;
+    c.stepFunction = _stepFunction;
+    c.stepRate = _stepRate;
+    return c;
+}
 @end
 
-@implementation MTLRenderPassColorAttachmentDescriptorArray {
-    MTLRenderPassColorAttachmentDescriptor *_slots[8];
+@implementation MTLVertexBufferLayoutDescriptorArray {
+    MTLVertexBufferLayoutDescriptor *_items[31];
 }
 - (instancetype)init {
     self = [super init];
     if (self) {
-        for (int i = 0; i < 8; i++)
-            _slots[i] = [[MTLRenderPassColorAttachmentDescriptor alloc] init];
-    }
-    return self;
-}
-- (void)dealloc {
-    for (int i = 0; i < 8; i++)
-        [_slots[i] release];
-    [super dealloc];
-}
-- (MTLRenderPassColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)idx {
-    return (idx < 8) ? _slots[idx] : nil;
-}
-- (void)setObject:(MTLRenderPassColorAttachmentDescriptor *)att atIndexedSubscript:(NSUInteger)idx {
-    if (idx < 8 && att != _slots[idx]) {
-        [_slots[idx] release];
-        _slots[idx] = [att retain];
-    }
-}
-@end
-
-@implementation MTLRenderPassDescriptor
-+ (MTLRenderPassDescriptor *)renderPassDescriptor {
-    return [[[MTLRenderPassDescriptor alloc] init] autorelease];
-}
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _colorAttachments = [[MTLRenderPassColorAttachmentDescriptorArray alloc] init];
+        for (int i = 0; i < 31; i++) _items[i] = [[MTLVertexBufferLayoutDescriptor alloc] init];
     }
     return self;
 }
 - (void)dealloc {
-    [_colorAttachments release];
+    for (int i = 0; i < 31; i++) [_items[i] release];
     [super dealloc];
+}
+- (MTLVertexBufferLayoutDescriptor *)objectAtIndexedSubscript:(NSUInteger)index {
+    return (index < 31) ? _items[index] : nil;
+}
+- (void)setObject:(MTLVertexBufferLayoutDescriptor *)desc atIndexedSubscript:(NSUInteger)index {
+    if (index >= 31) return;
+    [_items[index] release];
+    _items[index] = desc ? [desc copy] : [[MTLVertexBufferLayoutDescriptor alloc] init];
+}
+@end
+
+@implementation MTLVertexDescriptor {
+    MTLVertexBufferLayoutDescriptorArray *_layouts;
+    MTLVertexAttributeDescriptorArray *_attributes;
+}
+@synthesize layouts = _layouts;
+@synthesize attributes = _attributes;
+
++ (MTLVertexDescriptor *)vertexDescriptor {
+    return [[[MTLVertexDescriptor alloc] init] autorelease];
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _layouts = [[MTLVertexBufferLayoutDescriptorArray alloc] init];
+        _attributes = [[MTLVertexAttributeDescriptorArray alloc] init];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_layouts release];
+    [_attributes release];
+    [super dealloc];
+}
+
+- (void)reset {
+    for (NSUInteger i = 0; i < 31; i++) {
+        _attributes[i].format = MTLVertexFormatInvalid;
+        _attributes[i].offset = 0;
+        _attributes[i].bufferIndex = 0;
+        _layouts[i].stride = 0;
+        _layouts[i].stepFunction = MTLVertexStepFunctionPerVertex;
+        _layouts[i].stepRate = 1;
+    }
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    MTLVertexDescriptor *c = [[[self class] allocWithZone:zone] init];
+    for (NSUInteger i = 0; i < 31; i++) {
+        c.attributes[i] = _attributes[i];
+        c.layouts[i] = _layouts[i];
+    }
+    return c;
+}
+@end
+
+@implementation MTLHeapDescriptor
+@synthesize size = _size;
+@synthesize storageMode = _storageMode;
+@synthesize cpuCacheMode = _cpuCacheMode;
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _size = 0;
+        _storageMode = MTLStorageModeShared;
+        _cpuCacheMode = MTLCPUCacheModeDefaultCache;
+    }
+    return self;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    MTLHeapDescriptor *c = [[[self class] allocWithZone:zone] init];
+    c.size = _size;
+    c.storageMode = _storageMode;
+    c.cpuCacheMode = _cpuCacheMode;
+    return c;
 }
 @end
 
 @implementation MTLRenderPipelineColorAttachmentDescriptor
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _pixelFormat = MTLPixelFormatBGRA8Unorm;
-        _blendingEnabled = NO;
-    }
-    return self;
-}
+@synthesize pixelFormat = _pixelFormat;
+@synthesize blendingEnabled = _blendingEnabled;
+
 - (id)copyWithZone:(NSZone *)zone {
-    MTLRenderPipelineColorAttachmentDescriptor *c =
-        [[MTLRenderPipelineColorAttachmentDescriptor allocWithZone:zone] init];
+    MTLRenderPipelineColorAttachmentDescriptor *c = [[[self class] allocWithZone:zone] init];
     c.pixelFormat = _pixelFormat;
     c.blendingEnabled = _blendingEnabled;
     return c;
@@ -239,258 +404,412 @@ static eden_vkm_prim_t mapPrimitiveType(MTLPrimitiveType p) {
 @end
 
 @implementation MTLRenderPipelineColorAttachmentDescriptorArray {
-    MTLRenderPipelineColorAttachmentDescriptor *_slots[8];
+    MTLRenderPipelineColorAttachmentDescriptor *_items[8];
 }
 - (instancetype)init {
     self = [super init];
     if (self) {
-        for (int i = 0; i < 8; i++)
-            _slots[i] = [[MTLRenderPipelineColorAttachmentDescriptor alloc] init];
+        for (int i = 0; i < 8; i++) _items[i] = [[MTLRenderPipelineColorAttachmentDescriptor alloc] init];
     }
     return self;
 }
 - (void)dealloc {
-    for (int i = 0; i < 8; i++)
-        [_slots[i] release];
+    for (int i = 0; i < 8; i++) [_items[i] release];
     [super dealloc];
 }
-- (MTLRenderPipelineColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)idx {
-    return (idx < 8) ? _slots[idx] : nil;
+- (MTLRenderPipelineColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)index {
+    return (index < 8) ? _items[index] : nil;
 }
-- (void)setObject:(MTLRenderPipelineColorAttachmentDescriptor *)att atIndexedSubscript:(NSUInteger)idx {
-    if (idx < 8 && att != _slots[idx]) {
-        [_slots[idx] release];
-        _slots[idx] = [att retain];
-    }
+- (void)setObject:(MTLRenderPipelineColorAttachmentDescriptor *)att atIndexedSubscript:(NSUInteger)index {
+    if (index >= 8) return;
+    [_items[index] release];
+    _items[index] = att ? [att copy] : [[MTLRenderPipelineColorAttachmentDescriptor alloc] init];
 }
 @end
 
-@implementation MTLRenderPipelineDescriptor
+@implementation MTLRenderPipelineDescriptor {
+    MTLRenderPipelineColorAttachmentDescriptorArray *_colorAttachments;
+}
+@synthesize label = _label;
+@synthesize vertexFunction = _vertexFunction;
+@synthesize fragmentFunction = _fragmentFunction;
+@synthesize vertexDescriptor = _vertexDescriptor;
+@synthesize colorAttachments = _colorAttachments;
+@synthesize depthAttachmentPixelFormat = _depthAttachmentPixelFormat;
+@synthesize sampleCount = _sampleCount;
+
 - (instancetype)init {
     self = [super init];
     if (self) {
         _colorAttachments = [[MTLRenderPipelineColorAttachmentDescriptorArray alloc] init];
+        _depthAttachmentPixelFormat = MTLPixelFormatInvalid;
         _sampleCount = 1;
     }
     return self;
 }
+
 - (void)dealloc {
     [_label release];
     [_vertexFunction release];
     [_fragmentFunction release];
+    [_vertexDescriptor release];
     [_colorAttachments release];
     [super dealloc];
 }
+
 - (id)copyWithZone:(NSZone *)zone {
-    MTLRenderPipelineDescriptor *c = [[MTLRenderPipelineDescriptor allocWithZone:zone] init];
+    MTLRenderPipelineDescriptor *c = [[[self class] allocWithZone:zone] init];
     c.label = _label;
     c.vertexFunction = _vertexFunction;
     c.fragmentFunction = _fragmentFunction;
+    c.vertexDescriptor = _vertexDescriptor;
     c.depthAttachmentPixelFormat = _depthAttachmentPixelFormat;
     c.sampleCount = _sampleCount;
-    for (int i = 0; i < 8; i++) {
-        c.colorAttachments[i].pixelFormat = _colorAttachments[i].pixelFormat;
-        c.colorAttachments[i].blendingEnabled = _colorAttachments[i].blendingEnabled;
-    }
+    for (NSUInteger i = 0; i < 8; i++) c.colorAttachments[i] = _colorAttachments[i];
     return c;
 }
 @end
 
-// ============================================================================
-// Forward declarations for internal concrete classes
-// ============================================================================
+@implementation MTLRenderPassAttachmentDescriptor
+@synthesize texture = _texture;
+@synthesize level = _level;
+@synthesize slice = _slice;
+@synthesize loadAction = _loadAction;
+@synthesize storeAction = _storeAction;
 
-@class EdenMTLDevice;
-@class EdenMTLBuffer;
-@class EdenMTLTexture;
-@class EdenMTLSamplerState;
-@class EdenMTLLibrary;
-@class EdenMTLFunction;
-@class EdenMTLRenderPipelineState;
-@class EdenMTLComputePipelineState;
-@class EdenMTLCommandQueue;
-@class EdenMTLCommandBuffer;
-
-// ============================================================================
-// EdenMTLDevice
-// ============================================================================
-
-@interface EdenMTLDevice : NSObject <MTLDevice> {
-    eden_vkm_device_t *_vkm;
-    NSString *_name;
-    uint64_t _registryID;
-    MTLSize _maxThreads;
-    BOOL _virgl3DAvailable;
-    uint32_t _virglCapsets;
+- (void)dealloc {
+    [_texture release];
+    [super dealloc];
 }
-@property (readonly) eden_vkm_device_t *vkmDevice;
-@property (readonly) BOOL virgl3DAvailable;
 @end
 
-// ============================================================================
-// EdenMTLBuffer
-// ============================================================================
-
-@interface EdenMTLBuffer : NSObject <MTLBuffer> {
-    EdenMTLDevice *_device;
-    eden_vkm_buffer_t *_vkmBuf;
-    NSUInteger _length;
-    MTLStorageMode _storageMode;
-    NSString *_label;
-}
-@property (readonly) eden_vkm_buffer_t *vkmBuf;
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev
-                        length:(NSUInteger)length
-                         bytes:(const void *)bytes
-                       options:(MTLResourceOptions)options;
-@end
-
-@implementation EdenMTLBuffer
-@synthesize device = _device, length = _length, storageMode = _storageMode, label = _label, vkmBuf = _vkmBuf;
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev
-                        length:(NSUInteger)length
-                         bytes:(const void *)bytes
-                       options:(MTLResourceOptions)options {
+@implementation MTLRenderPassColorAttachmentDescriptor
+@synthesize clearColor = _clearColor;
+- (instancetype)init {
     self = [super init];
     if (self) {
-        _device = [dev retain];
-        _length = length;
-        _storageMode = (MTLStorageMode)((options >> 4) & 0xF);
-        _vkmBuf = eden_vkm_buffer_create(dev.vkmDevice, length, bytes);
-        if (!_vkmBuf) {
-            [self release];
-            return nil;
-        }
+        _clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 1.0);
+        self.loadAction = MTLLoadActionDontCare;
+        self.storeAction = MTLStoreActionStore;
+    }
+    return self;
+}
+@end
+
+@implementation MTLRenderPassDepthAttachmentDescriptor
+@synthesize clearDepth = _clearDepth;
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _clearDepth = 1.0;
+        self.loadAction = MTLLoadActionClear;
+        self.storeAction = MTLStoreActionDontCare;
+    }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    MTLRenderPassDepthAttachmentDescriptor *c = [[[self class] allocWithZone:zone] init];
+    c.texture = self.texture;
+    c.level = self.level;
+    c.slice = self.slice;
+    c.loadAction = self.loadAction;
+    c.storeAction = self.storeAction;
+    c.clearDepth = _clearDepth;
+    return c;
+}
+@end
+
+@implementation MTLRenderPassColorAttachmentDescriptorArray {
+    MTLRenderPassColorAttachmentDescriptor *_items[8];
+}
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        for (int i = 0; i < 8; i++) _items[i] = [[MTLRenderPassColorAttachmentDescriptor alloc] init];
+    }
+    return self;
+}
+- (void)dealloc {
+    for (int i = 0; i < 8; i++) [_items[i] release];
+    [super dealloc];
+}
+- (MTLRenderPassColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)index {
+    return (index < 8) ? _items[index] : nil;
+}
+- (void)setObject:(MTLRenderPassColorAttachmentDescriptor *)att atIndexedSubscript:(NSUInteger)index {
+    if (index >= 8) return;
+    [_items[index] release];
+    _items[index] = [att retain];
+}
+@end
+
+@implementation MTLRenderPassDescriptor {
+    MTLRenderPassColorAttachmentDescriptorArray *_colorAttachments;
+    MTLRenderPassDepthAttachmentDescriptor *_depthAttachment;
+}
+@synthesize colorAttachments = _colorAttachments;
+
++ (MTLRenderPassDescriptor *)renderPassDescriptor {
+    return [[[MTLRenderPassDescriptor alloc] init] autorelease];
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _colorAttachments = [[MTLRenderPassColorAttachmentDescriptorArray alloc] init];
+        _depthAttachment = [[MTLRenderPassDepthAttachmentDescriptor alloc] init];
     }
     return self;
 }
 
 - (void)dealloc {
-    if (_vkmBuf && _device && _device.vkmDevice)
-        eden_vkm_buffer_destroy(_device.vkmDevice, _vkmBuf);
-    [_label release];
-    [_device release];
+    [_colorAttachments release];
+    [_depthAttachment release];
     [super dealloc];
 }
 
-- (void *)contents {
-    return eden_vkm_buffer_contents(_vkmBuf);
+- (MTLRenderPassDepthAttachmentDescriptor *)depthAttachment {
+    if (!_depthAttachment) _depthAttachment = [[MTLRenderPassDepthAttachmentDescriptor alloc] init];
+    return _depthAttachment;
 }
 
-- (void)didModifyRange:(NSRange)range {
-    (void)range;
+- (void)setDepthAttachment:(MTLRenderPassDepthAttachmentDescriptor *)depthAttachment {
+    [_depthAttachment release];
+    _depthAttachment = depthAttachment ? [depthAttachment copy] : [[MTLRenderPassDepthAttachmentDescriptor alloc] init];
 }
 @end
 
-// ============================================================================
-// EdenMTLTexture (Vulkan VkImage + optional IOSurfaceRef backing)
-// ============================================================================
+/* ------------------------------------------------------------------------- */
+/* Concrete Indium-backed Metal Objects                                      */
+/* ------------------------------------------------------------------------- */
+
+@interface EdenMTLDevice : NSObject <MTLDevice> {
+@public
+    eden_vkm_device_t *_vkm;
+    eden_vkm_device_info_t _info;
+    NSString *_name;
+}
+@end
+
+@interface EdenMTLBuffer : NSObject <MTLBuffer> {
+@public
+    EdenMTLDevice *_device;
+    eden_vkm_buffer_t *_vkm;
+    NSUInteger _length;
+    MTLStorageMode _storageMode;
+    MTLCPUCacheMode _cpuCacheMode;
+    NSString *_label;
+}
+@end
 
 @interface EdenMTLTexture : NSObject <MTLTexture> {
+@public
     EdenMTLDevice *_device;
-    eden_vkm_texture_t *_vkmTex;
+    eden_vkm_texture_t *_vkm;
     MTLTextureType _textureType;
     MTLPixelFormat _pixelFormat;
     NSUInteger _width;
     NSUInteger _height;
     NSUInteger _depth;
     NSUInteger _mipmapLevelCount;
+    NSUInteger _sampleCount;
     NSUInteger _arrayLength;
     MTLTextureUsage _usage;
     MTLStorageMode _storageMode;
-    NSString *_label;
+    MTLCPUCacheMode _cpuCacheMode;
     IOSurfaceRef _iosurface;
-    NSUInteger _iosurfacePlane;
-    void *_shadowPixels;
-    size_t _shadowStride;
+    NSString *_label;
 }
-@property (readonly) eden_vkm_texture_t *vkmTex;
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev
-                    descriptor:(MTLTextureDescriptor *)desc
-                     iosurface:(IOSurfaceRef)surface
-                         plane:(NSUInteger)plane;
+- (void)syncToIOSurface;
 @end
 
-@implementation EdenMTLTexture
-@synthesize device = _device, textureType = _textureType, pixelFormat = _pixelFormat,
-            width = _width, height = _height, depth = _depth,
-            mipmapLevelCount = _mipmapLevelCount, arrayLength = _arrayLength,
-            usage = _usage, storageMode = _storageMode, label = _label,
-            iosurface = _iosurface, iosurfacePlane = _iosurfacePlane, vkmTex = _vkmTex;
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev
-                    descriptor:(MTLTextureDescriptor *)desc
-                     iosurface:(IOSurfaceRef)surface
-                         plane:(NSUInteger)plane {
-    self = [super init];
-    if (self) {
-        _device = [dev retain];
-        _textureType = desc.textureType;
-        _pixelFormat = desc.pixelFormat;
-        _width = desc.width;
-        _height = desc.height;
-        _depth = desc.depth;
-        _mipmapLevelCount = desc.mipmapLevelCount;
-        _arrayLength = desc.arrayLength;
-        _usage = desc.usage;
-        _storageMode = desc.storageMode;
-        _iosurfacePlane = plane;
-
-        void *extPtr = NULL;
-        size_t extStride = 0;
-
-        if (surface) {
-            _iosurface = (IOSurfaceRef)CFRetain(surface);
-            IOSurfaceLock(_iosurface, 0, NULL);
-            extPtr = IOSurfaceGetBaseAddress(_iosurface);
-            extStride = IOSurfaceGetBytesPerRow(_iosurface);
-            IOSurfaceUnlock(_iosurface, 0, NULL);
-            if (_width == 0) _width = IOSurfaceGetWidth(_iosurface);
-            if (_height == 0) _height = IOSurfaceGetHeight(_iosurface);
-        } else {
-            NSUInteger bpp = pixelFormatBytesPerPixel(_pixelFormat);
-            _shadowStride = _width * bpp;
-            _shadowPixels = calloc(_height, _shadowStride);
-            extPtr = _shadowPixels;
-            extStride = _shadowStride;
-        }
-
-        _vkmTex = eden_vkm_texture_create(dev.vkmDevice,
-                                          (uint32_t)_width,
-                                          (uint32_t)_height,
-                                          mapPixelFormat(_pixelFormat),
-                                          extPtr, extStride);
-        if (!_vkmTex) {
-            [self release];
-            return nil;
-        }
-    }
-    return self;
+@interface EdenMTLSamplerState : NSObject <MTLSamplerState> {
+@public
+    EdenMTLDevice *_device;
+    eden_vkm_sampler_t *_vkm;
+    NSString *_label;
 }
+@end
+
+@interface EdenMTLDepthStencilState : NSObject <MTLDepthStencilState> {
+@public
+    EdenMTLDevice *_device;
+    eden_vkm_depth_stencil_t *_vkm;
+    NSString *_label;
+}
+@end
+
+@interface EdenMTLHeap : NSObject <MTLHeap> {
+@public
+    EdenMTLDevice *_device;
+    eden_vkm_heap_t *_vkm;
+    MTLStorageMode _storageMode;
+    NSString *_label;
+}
+@end
+
+@interface EdenMTLLibrary : NSObject <MTLLibrary> {
+@public
+    EdenMTLDevice *_device;
+    eden_vkm_library_t *_vkm;
+}
+@end
+
+@interface EdenMTLFunction : NSObject <MTLFunction> {
+@public
+    EdenMTLDevice *_device;
+    EdenMTLLibrary *_library;
+    eden_vkm_function_t *_vkm;
+    NSString *_name;
+}
+@end
+
+@interface EdenMTLArgumentEncoder : NSObject <MTLArgumentEncoder> {
+@public
+    EdenMTLDevice *_device;
+    eden_vkm_arg_encoder_t *_vkm;
+    NSString *_label;
+}
+@end
+
+@interface EdenMTLRenderPipelineState : NSObject <MTLRenderPipelineState> {
+@public
+    EdenMTLDevice *_device;
+    eden_vkm_render_pipe_t *_vkm;
+    NSString *_label;
+}
+@end
+
+@interface EdenMTLComputePipelineState : NSObject <MTLComputePipelineState> {
+@public
+    EdenMTLDevice *_device;
+    eden_vkm_compute_pipe_t *_vkm;
+    NSString *_label;
+}
+@end
+
+@interface EdenMTLCommandQueue : NSObject <MTLCommandQueue> {
+@public
+    EdenMTLDevice *_device;
+    eden_vkm_cmd_queue_t *_vkm;
+    NSString *_label;
+}
+@end
+
+@interface EdenMTLRenderCommandEncoder : NSObject <MTLRenderCommandEncoder> {
+@public
+    EdenMTLDevice *_device;
+    EdenMTLCommandBuffer *_cmdBuf;
+    eden_vkm_render_enc_t *_vkm;
+    NSString *_label;
+    BOOL _ended;
+}
+@end
+
+@interface EdenMTLComputeCommandEncoder : NSObject <MTLComputeCommandEncoder> {
+@public
+    EdenMTLDevice *_device;
+    EdenMTLCommandBuffer *_cmdBuf;
+    eden_vkm_compute_enc_t *_vkm;
+    NSString *_label;
+    BOOL _ended;
+}
+@end
+
+@interface EdenMTLBlitCommandEncoder : NSObject <MTLBlitCommandEncoder> {
+@public
+    EdenMTLDevice *_device;
+    EdenMTLCommandBuffer *_cmdBuf;
+    eden_vkm_blit_enc_t *_vkm;
+    NSString *_label;
+    BOOL _ended;
+}
+@end
+
+@interface EdenMTLCommandBuffer : NSObject <MTLCommandBuffer> {
+@public
+    EdenMTLDevice *_device;
+    EdenMTLCommandQueue *_queue;
+    eden_vkm_cmd_buf_t *_vkm;
+    MTLCommandBufferStatus _status;
+    NSError *_error;
+    NSString *_label;
+    NSMutableArray *_retainedObjects;
+    NSMutableArray *_drawablesToPresent;
+    pthread_mutex_t _cbLock;
+    pthread_cond_t _cbCond;
+    int _pendingCallbacks;
+}
+@end
+
+/* ------------------------------------------------------------------------- */
+/* Buffer                                                                    */
+/* ------------------------------------------------------------------------- */
+
+@implementation EdenMTLBuffer
+@synthesize label = _label;
+@synthesize storageMode = _storageMode;
+@synthesize cpuCacheMode = _cpuCacheMode;
+@synthesize length = _length;
+
+- (id<MTLDevice>)device { return _device; }
+- (void *)contents { return _vkm ? eden_vkm_buffer_contents(_vkm) : NULL; }
+- (void)didModifyRange:(NSRange)range { (void)range; }
 
 - (void)dealloc {
-    if (_vkmTex && _device && _device.vkmDevice)
-        eden_vkm_texture_destroy(_device.vkmDevice, _vkmTex);
-    if (_iosurface)
-        CFRelease(_iosurface);
-    if (_shadowPixels)
-        free(_shadowPixels);
+    if (_vkm && _device) eden_vkm_buffer_destroy(_device->_vkm, _vkm);
     [_label release];
     [_device release];
     [super dealloc];
 }
+@end
+
+/* ------------------------------------------------------------------------- */
+/* Texture                                                                   */
+/* ------------------------------------------------------------------------- */
+
+@implementation EdenMTLTexture
+@synthesize label = _label;
+@synthesize storageMode = _storageMode;
+@synthesize cpuCacheMode = _cpuCacheMode;
+@synthesize textureType = _textureType;
+@synthesize pixelFormat = _pixelFormat;
+@synthesize width = _width;
+@synthesize height = _height;
+@synthesize depth = _depth;
+@synthesize mipmapLevelCount = _mipmapLevelCount;
+@synthesize sampleCount = _sampleCount;
+@synthesize arrayLength = _arrayLength;
+@synthesize usage = _usage;
+@synthesize iosurface = _iosurface;
+
+- (id<MTLDevice>)device { return _device; }
 
 - (void)replaceRegion:(MTLRegion)region
           mipmapLevel:(NSUInteger)level
             withBytes:(const void *)pixelBytes
           bytesPerRow:(NSUInteger)bytesPerRow {
     (void)level;
-    if (!pixelBytes || !_vkmTex) return;
-    eden_vkm_texture_upload(_device.vkmDevice, _vkmTex,
+    if (!_vkm || !pixelBytes) return;
+    eden_vkm_texture_upload(_device->_vkm, _vkm,
                             (uint32_t)region.origin.x, (uint32_t)region.origin.y,
                             (uint32_t)region.size.width, (uint32_t)region.size.height,
                             pixelBytes, bytesPerRow);
+    if (_iosurface) {
+        IOSurfaceLock(_iosurface, 0, NULL);
+        uint8_t *dstBase = (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+        size_t dstStride = IOSurfaceGetBytesPerRow(_iosurface);
+        size_t bpp = MTLPixelFormatBytesPerPixel(_pixelFormat);
+        size_t copyBytes = region.size.width * bpp;
+        if (dstBase && copyBytes > 0) {
+            for (NSUInteger row = 0; row < region.size.height; row++) {
+                memcpy(dstBase + (region.origin.y + row) * dstStride + region.origin.x * bpp,
+                       (const uint8_t *)pixelBytes + row * bytesPerRow,
+                       copyBytes);
+            }
+        }
+        IOSurfaceUnlock(_iosurface, 0, NULL);
+    }
 }
 
 - (void)getBytes:(void *)pixelBytes
@@ -498,821 +817,1018 @@ static eden_vkm_prim_t mapPrimitiveType(MTLPrimitiveType p) {
       fromRegion:(MTLRegion)region
      mipmapLevel:(NSUInteger)level {
     (void)level;
-    if (!pixelBytes || !_vkmTex) return;
-    eden_vkm_texture_readback(_device.vkmDevice, _vkmTex,
+    if (!_vkm || !pixelBytes) return;
+    eden_vkm_texture_readback(_device->_vkm, _vkm,
                               (uint32_t)region.origin.x, (uint32_t)region.origin.y,
                               (uint32_t)region.size.width, (uint32_t)region.size.height,
                               pixelBytes, bytesPerRow);
 }
-@end
 
-// ============================================================================
-// EdenMTLSamplerState
-// ============================================================================
-
-@interface EdenMTLSamplerState : NSObject <MTLSamplerState> {
-    EdenMTLDevice *_device;
-    eden_vkm_sampler_t *_vkmSamp;
-    NSString *_label;
-}
-@property (readonly) eden_vkm_sampler_t *vkmSamp;
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev descriptor:(MTLSamplerDescriptor *)desc;
-@end
-
-@implementation EdenMTLSamplerState
-@synthesize device = _device, label = _label, vkmSamp = _vkmSamp;
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev descriptor:(MTLSamplerDescriptor *)desc {
-    self = [super init];
-    if (self) {
-        _device = [dev retain];
-        int linMin = (desc.minFilter == MTLSamplerMinMagFilterLinear) ? 1 : 0;
-        int linMag = (desc.magFilter == MTLSamplerMinMagFilterLinear) ? 1 : 0;
-        int clampS = (desc.sAddressMode == MTLSamplerAddressModeClampToEdge) ? 1 : 0;
-        int clampT = (desc.tAddressMode == MTLSamplerAddressModeClampToEdge) ? 1 : 0;
-        _vkmSamp = eden_vkm_sampler_create(dev.vkmDevice, linMin, linMag, clampS, clampT);
-        if (!_vkmSamp) {
-            [self release];
-            return nil;
-        }
+- (void)syncToIOSurface {
+    if (!_iosurface || !_vkm) return;
+    IOSurfaceLock(_iosurface, 0, NULL);
+    void *base = IOSurfaceGetBaseAddress(_iosurface);
+    size_t stride = IOSurfaceGetBytesPerRow(_iosurface);
+    if (base && stride > 0) {
+        eden_vkm_texture_readback(_device->_vkm, _vkm,
+                                  0, 0, (uint32_t)_width, (uint32_t)_height,
+                                  base, stride);
     }
-    return self;
+    IOSurfaceUnlock(_iosurface, 0, NULL);
 }
 
 - (void)dealloc {
-    if (_vkmSamp && _device && _device.vkmDevice)
-        eden_vkm_sampler_destroy(_device.vkmDevice, _vkmSamp);
+    if (_vkm && _device) eden_vkm_texture_destroy(_device->_vkm, _vkm);
+    if (_iosurface) CFRelease(_iosurface);
     [_label release];
     [_device release];
     [super dealloc];
 }
 @end
 
-// ============================================================================
-// EdenMTLLibrary & EdenMTLFunction
-// ============================================================================
+/* ------------------------------------------------------------------------- */
+/* Sampler / DepthStencil / Heap / Library / Function / ArgumentEncoder      */
+/* ------------------------------------------------------------------------- */
 
-@interface EdenMTLFunction : NSObject <MTLFunction> {
-    EdenMTLDevice *_device;
-    NSString *_name;
-    NSString *_source;
-    NSData *_binaryData;
+@implementation EdenMTLSamplerState
+@synthesize label = _label;
+- (id<MTLDevice>)device { return _device; }
+- (void)dealloc {
+    if (_vkm && _device) eden_vkm_sampler_destroy(_device->_vkm, _vkm);
+    [_label release];
+    [_device release];
+    [super dealloc];
 }
-@property (readonly) NSString *source;
-@property (readonly) NSData *binaryData;
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev
-                          name:(NSString *)name
-                        source:(NSString *)source
-                    binaryData:(NSData *)binaryData;
+@end
+
+@implementation EdenMTLDepthStencilState
+@synthesize label = _label;
+- (id<MTLDevice>)device { return _device; }
+- (void)dealloc {
+    if (_vkm && _device) eden_vkm_depth_stencil_destroy(_device->_vkm, _vkm);
+    [_label release];
+    [_device release];
+    [super dealloc];
+}
+@end
+
+@implementation EdenMTLHeap
+@synthesize label = _label;
+@synthesize storageMode = _storageMode;
+
+- (id<MTLDevice>)device { return _device; }
+- (NSUInteger)size { return _vkm ? eden_vkm_heap_size(_vkm) : 0; }
+- (NSUInteger)usedSize { return _vkm ? eden_vkm_heap_used_size(_vkm) : 0; }
+
+- (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options {
+    if (!_vkm || length == 0) return nil;
+    eden_vkm_buffer_t *b = eden_vkm_heap_new_buffer(_device->_vkm, _vkm, length,
+                                                    eden_mtl_storage_mode(options));
+    if (!b) return nil;
+    EdenMTLBuffer *buf = [[EdenMTLBuffer alloc] init];
+    buf->_device = [_device retain];
+    buf->_vkm = b;
+    buf->_length = length;
+    buf->_storageMode = _storageMode;
+    return buf;
+}
+
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor {
+    if (!_vkm || !descriptor) return nil;
+    eden_vkm_format_t fmt = eden_mtl_to_vkm_format(descriptor.pixelFormat);
+    if (fmt == EDEN_VKM_FMT_INVALID) return nil;
+    eden_vkm_texture_t *t = eden_vkm_heap_new_texture(_device->_vkm, _vkm,
+                                                      (uint32_t)descriptor.width,
+                                                      (uint32_t)descriptor.height,
+                                                      fmt, (uint32_t)descriptor.usage,
+                                                      eden_mtl_storage_mode(descriptor.resourceOptions));
+    if (!t) return nil;
+    EdenMTLTexture *tex = [[EdenMTLTexture alloc] init];
+    tex->_device = [_device retain];
+    tex->_vkm = t;
+    tex->_textureType = descriptor.textureType;
+    tex->_pixelFormat = descriptor.pixelFormat;
+    tex->_width = descriptor.width;
+    tex->_height = descriptor.height;
+    tex->_depth = 1;
+    tex->_mipmapLevelCount = 1;
+    tex->_sampleCount = 1;
+    tex->_arrayLength = 1;
+    tex->_usage = descriptor.usage;
+    tex->_storageMode = _storageMode;
+    return tex;
+}
+
+- (void)dealloc {
+    if (_vkm && _device) eden_vkm_heap_destroy(_device->_vkm, _vkm);
+    [_label release];
+    [_device release];
+    [super dealloc];
+}
+@end
+
+@implementation EdenMTLArgumentEncoder
+@synthesize label = _label;
+- (id<MTLDevice>)device { return _device; }
+- (NSUInteger)encodedLength { return _vkm ? eden_vkm_arg_encoder_encoded_length(_vkm) : 0; }
+- (NSUInteger)alignment { return _vkm ? eden_vkm_arg_encoder_alignment(_vkm) : 8; }
+
+- (void)setArgumentBuffer:(id<MTLBuffer>)argumentBuffer offset:(NSUInteger)offset {
+    EdenMTLBuffer *b = (EdenMTLBuffer *)argumentBuffer;
+    eden_vkm_arg_encoder_set_arg_buffer(_vkm, b ? b->_vkm : NULL, offset);
+}
+- (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    EdenMTLBuffer *b = (EdenMTLBuffer *)buffer;
+    eden_vkm_arg_encoder_set_buffer(_vkm, b ? b->_vkm : NULL, offset, index);
+}
+- (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
+    EdenMTLTexture *t = (EdenMTLTexture *)texture;
+    eden_vkm_arg_encoder_set_texture(_vkm, t ? t->_vkm : NULL, index);
+}
+- (void)setSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
+    EdenMTLSamplerState *s = (EdenMTLSamplerState *)sampler;
+    eden_vkm_arg_encoder_set_sampler(_vkm, s ? s->_vkm : NULL, index);
+}
+- (void *)constantDataAtIndex:(NSUInteger)index {
+    return eden_vkm_arg_encoder_constant_data(_vkm, index);
+}
+
+- (void)dealloc {
+    if (_vkm) eden_vkm_arg_encoder_destroy(_vkm);
+    [_label release];
+    [_device release];
+    [super dealloc];
+}
 @end
 
 @implementation EdenMTLFunction
-@synthesize device = _device, name = _name, source = _source, binaryData = _binaryData;
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev
-                          name:(NSString *)name
-                        source:(NSString *)source
-                    binaryData:(NSData *)binaryData {
-    self = [super init];
-    if (self) {
-        _device = [dev retain];
-        _name = [name copy];
-        _source = [source copy];
-        _binaryData = [binaryData copy];
+@synthesize name = _name;
+- (id<MTLDevice>)device { return _device; }
+- (MTLFunctionType)functionType {
+    if (!_vkm) return MTLFunctionTypeVertex;
+    switch (eden_vkm_function_stage(_vkm)) {
+        case EDEN_VKM_STAGE_FRAGMENT: return MTLFunctionTypeFragment;
+        case EDEN_VKM_STAGE_COMPUTE:  return MTLFunctionTypeKernel;
+        case EDEN_VKM_STAGE_VERTEX:
+        default:                      return MTLFunctionTypeVertex;
     }
-    return self;
 }
-
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)bufferIndex {
+    if (!_vkm) return nil;
+    eden_vkm_arg_encoder_t *e = eden_vkm_arg_encoder_create(_vkm, bufferIndex);
+    if (!e) return nil;
+    EdenMTLArgumentEncoder *enc = [[EdenMTLArgumentEncoder alloc] init];
+    enc->_device = [_device retain];
+    enc->_vkm = e;
+    return enc;
+}
 - (void)dealloc {
-    [_device release];
+    if (_vkm) eden_vkm_function_destroy(_vkm);
     [_name release];
-    [_source release];
-    [_binaryData release];
+    [_library release];
+    [_device release];
     [super dealloc];
 }
-@end
-
-@interface EdenMTLLibrary : NSObject <MTLLibrary> {
-    EdenMTLDevice *_device;
-    NSString *_source;
-    NSData *_binaryData;
-}
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev source:(NSString *)src binaryData:(NSData *)bin;
 @end
 
 @implementation EdenMTLLibrary
-@synthesize device = _device;
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev source:(NSString *)src binaryData:(NSData *)bin {
-    self = [super init];
-    if (self) {
-        _device = [dev retain];
-        _source = [src copy];
-        _binaryData = [bin copy];
+- (id<MTLDevice>)device { return _device; }
+- (NSArray<NSString *> *)functionNames {
+    NSMutableArray *arr = [NSMutableArray array];
+    if (_vkm) {
+        size_t n = eden_vkm_library_function_count(_vkm);
+        for (size_t i = 0; i < n; i++) {
+            const char *s = eden_vkm_library_function_name_at(_vkm, i);
+            if (s) [arr addObject:[NSString stringWithUTF8String:s]];
+        }
     }
-    return self;
+    return arr;
 }
-
+- (id<MTLFunction>)newFunctionWithName:(NSString *)functionName {
+    if (!_vkm || !functionName) return nil;
+    char err[256] = {0};
+    eden_vkm_function_t *fn = eden_vkm_library_new_function(_vkm, [functionName UTF8String],
+                                                            err, sizeof(err));
+    if (!fn) return nil;
+    EdenMTLFunction *f = [[EdenMTLFunction alloc] init];
+    f->_device = [_device retain];
+    f->_library = [self retain];
+    f->_vkm = fn;
+    f->_name = [functionName copy];
+    return f;
+}
 - (void)dealloc {
+    if (_vkm) eden_vkm_library_destroy(_vkm);
     [_device release];
-    [_source release];
-    [_binaryData release];
     [super dealloc];
 }
-
-- (NSArray<NSString *> *)functionNames {
-    return @[];
-}
-
-- (nullable id<MTLFunction>)newFunctionWithName:(NSString *)functionName {
-    if (!functionName || functionName.length == 0) return nil;
-    return [[EdenMTLFunction alloc] initWithDevice:_device
-                                              name:functionName
-                                            source:_source
-                                        binaryData:_binaryData];
-}
 @end
 
-// ============================================================================
-// EdenMTLRenderPipelineState & EdenMTLComputePipelineState
-// ============================================================================
-
-@interface EdenMTLRenderPipelineState : NSObject <MTLRenderPipelineState> {
-    EdenMTLDevice *_device;
-    NSString *_label;
-    eden_vkm_render_pipe_t *_vkmPipe;
-}
-@property (readonly) eden_vkm_render_pipe_t *vkmPipe;
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev
-                    descriptor:(MTLRenderPipelineDescriptor *)desc
-                         error:(NSError **)error;
-@end
+/* ------------------------------------------------------------------------- */
+/* Pipelines                                                                 */
+/* ------------------------------------------------------------------------- */
 
 @implementation EdenMTLRenderPipelineState
-@synthesize device = _device, label = _label, vkmPipe = _vkmPipe;
-
-static int compileFunctionToSpirv(EdenMTLFunction *fn, eden_vkm_stage_t stage,
-                                  uint32_t **outWords, size_t *outCount,
-                                  char *errBuf, size_t errCap) {
-    if (fn.binaryData && fn.binaryData.length >= 4) {
-        return eden_vkm_load_binary_shader(fn.binaryData.bytes, fn.binaryData.length,
-                                           fn.name.UTF8String, stage,
-                                           outWords, outCount, errBuf, errCap);
-    }
-    if (fn.source) {
-        return eden_vkm_compile_shader(fn.source.UTF8String, fn.name.UTF8String, stage,
-                                       outWords, outCount, errBuf, errCap);
-    }
-    snprintf(errBuf, errCap, "MTLFunction '%s' has neither source nor binary data",
-             fn.name ? fn.name.UTF8String : "");
-    return -1;
-}
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev
-                    descriptor:(MTLRenderPipelineDescriptor *)desc
-                         error:(NSError **)error {
-    self = [super init];
-    if (self) {
-        _device = [dev retain];
-        _label = [desc.label copy];
-
-        EdenMTLFunction *vs = (EdenMTLFunction *)desc.vertexFunction;
-        EdenMTLFunction *fs = (EdenMTLFunction *)desc.fragmentFunction;
-        if (!vs || !fs) {
-            if (error) *error = makeMetalError(@"RenderPipelineDescriptor missing vertex or fragment function");
-            [self release];
-            return nil;
-        }
-
-        uint32_t *vsWords = NULL, *fsWords = NULL;
-        size_t vsCount = 0, fsCount = 0;
-        char errBuf[1024] = {0};
-
-        if (compileFunctionToSpirv(vs, EDEN_VKM_STAGE_VERTEX, &vsWords, &vsCount, errBuf, sizeof(errBuf)) != 0) {
-            if (error) *error = makeMetalError([NSString stringWithUTF8String:errBuf]);
-            [self release];
-            return nil;
-        }
-        if (compileFunctionToSpirv(fs, EDEN_VKM_STAGE_FRAGMENT, &fsWords, &fsCount, errBuf, sizeof(errBuf)) != 0) {
-            eden_vkm_free_spirv(vsWords);
-            if (error) *error = makeMetalError([NSString stringWithUTF8String:errBuf]);
-            [self release];
-            return nil;
-        }
-
-        MTLRenderPipelineColorAttachmentDescriptor *ca0 = desc.colorAttachments[0];
-        eden_vkm_format_t cfmt = mapPixelFormat(ca0 ? ca0.pixelFormat : MTLPixelFormatBGRA8Unorm);
-        int blend = (ca0 && ca0.isBlendingEnabled) ? 1 : 0;
-
-        _vkmPipe = eden_vkm_render_pipeline_create(dev.vkmDevice,
-                                                   vsWords, vsCount,
-                                                   fsWords, fsCount,
-                                                   cfmt, blend,
-                                                   errBuf, sizeof(errBuf));
-        eden_vkm_free_spirv(vsWords);
-        eden_vkm_free_spirv(fsWords);
-
-        if (!_vkmPipe) {
-            if (error) *error = makeMetalError([NSString stringWithUTF8String:errBuf]);
-            [self release];
-            return nil;
-        }
-    }
-    return self;
-}
-
+@synthesize label = _label;
+- (id<MTLDevice>)device { return _device; }
 - (void)dealloc {
-    if (_vkmPipe && _device && _device.vkmDevice)
-        eden_vkm_render_pipeline_destroy(_device.vkmDevice, _vkmPipe);
+    if (_vkm) eden_vkm_render_pipeline_destroy(_vkm);
     [_label release];
     [_device release];
     [super dealloc];
 }
-@end
-
-@interface EdenMTLComputePipelineState : NSObject <MTLComputePipelineState> {
-    EdenMTLDevice *_device;
-    NSString *_label;
-    eden_vkm_compute_pipe_t *_vkmPipe;
-    NSUInteger _maxThreads;
-    NSUInteger _threadWidth;
-}
-@property (readonly) eden_vkm_compute_pipe_t *vkmPipe;
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev
-                      function:(id<MTLFunction>)fn
-                         error:(NSError **)error;
 @end
 
 @implementation EdenMTLComputePipelineState
-@synthesize device = _device, label = _label, vkmPipe = _vkmPipe,
-            maxTotalThreadsPerThreadgroup = _maxThreads, threadExecutionWidth = _threadWidth;
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev
-                      function:(id<MTLFunction>)fn
-                         error:(NSError **)error {
-    self = [super init];
-    if (self) {
-        _device = [dev retain];
-        _label = [fn.name copy];
-        _maxThreads = 256;
-        _threadWidth = 32;
-
-        EdenMTLFunction *cs = (EdenMTLFunction *)fn;
-        if (!cs) {
-            if (error) *error = makeMetalError(@"Compute function is nil");
-            [self release];
-            return nil;
-        }
-
-        uint32_t *csWords = NULL;
-        size_t csCount = 0;
-        char errBuf[1024] = {0};
-
-        if (compileFunctionToSpirv(cs, EDEN_VKM_STAGE_COMPUTE, &csWords, &csCount, errBuf, sizeof(errBuf)) != 0) {
-            if (error) *error = makeMetalError([NSString stringWithUTF8String:errBuf]);
-            [self release];
-            return nil;
-        }
-
-        _vkmPipe = eden_vkm_compute_pipeline_create(dev.vkmDevice, csWords, csCount, errBuf, sizeof(errBuf));
-        eden_vkm_free_spirv(csWords);
-
-        if (!_vkmPipe) {
-            if (error) *error = makeMetalError([NSString stringWithUTF8String:errBuf]);
-            [self release];
-            return nil;
-        }
-    }
-    return self;
+@synthesize label = _label;
+- (id<MTLDevice>)device { return _device; }
+- (NSUInteger)maxTotalThreadsPerThreadgroup {
+    return _vkm ? eden_vkm_compute_pipeline_max_threads(_vkm) : 256;
 }
-
+- (NSUInteger)threadExecutionWidth { return 32; }
 - (void)dealloc {
-    if (_vkmPipe && _device && _device.vkmDevice)
-        eden_vkm_compute_pipeline_destroy(_device.vkmDevice, _vkmPipe);
+    if (_vkm) eden_vkm_compute_pipeline_destroy(_vkm);
     [_label release];
     [_device release];
     [super dealloc];
 }
 @end
 
-// ============================================================================
-// Recorded Command Operations (Render Pass & Compute Dispatch)
-// ============================================================================
-
-@interface EdenRecordedRenderPass : NSObject {
-@public
-    EdenMTLTexture *colorTarget;
-    MTLLoadAction loadAction;
-    MTLClearColor clearColor;
-    BOOL storeResult;
-    NSMutableArray *retainedObjects;
-    eden_vkm_draw_call_t *draws;
-    uint32_t drawCount;
-    uint32_t drawCap;
-}
-- (void)appendDraw:(const eden_vkm_draw_call_t *)dc;
-@end
-
-@implementation EdenRecordedRenderPass
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        retainedObjects = [[NSMutableArray alloc] init];
-    }
-    return self;
-}
-- (void)appendDraw:(const eden_vkm_draw_call_t *)dc {
-    if (drawCount >= drawCap) {
-        uint32_t ncap = drawCap ? drawCap * 2 : 8;
-        draws = (eden_vkm_draw_call_t *)realloc(draws, ncap * sizeof(eden_vkm_draw_call_t));
-        drawCap = ncap;
-    }
-    draws[drawCount++] = *dc;
-}
-- (void)dealloc {
-    [colorTarget release];
-    [retainedObjects release];
-    free(draws);
-    [super dealloc];
-}
-@end
-
-@interface EdenRecordedComputeDispatch : NSObject {
-@public
-    eden_vkm_compute_dispatch_t dispatch;
-    NSMutableArray *retainedObjects;
-}
-@end
-
-@implementation EdenRecordedComputeDispatch
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        memset(&dispatch, 0, sizeof(dispatch));
-        retainedObjects = [[NSMutableArray alloc] init];
-    }
-    return self;
-}
-- (void)dealloc {
-    [retainedObjects release];
-    [super dealloc];
-}
-@end
-
-// ============================================================================
-// EdenMTLRenderCommandEncoder
-// ============================================================================
-
-@interface EdenMTLRenderCommandEncoder : NSObject <MTLRenderCommandEncoder> {
-    EdenMTLDevice *_device;
-    NSString *_label;
-    EdenRecordedRenderPass *_pass;
-    EdenMTLRenderPipelineState *_curPipe;
-    eden_vkm_buffer_binding_t _vbufs[EDEN_VKM_MAX_BUFFERS];
-    eden_vkm_buffer_binding_t _fbufs[EDEN_VKM_MAX_BUFFERS];
-    eden_vkm_texture_binding_t _ftexs[EDEN_VKM_MAX_TEXTURES];
-    MTLViewport _viewport;
-    BOOL _hasViewport;
-}
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev pass:(EdenRecordedRenderPass *)pass;
-@end
+/* ------------------------------------------------------------------------- */
+/* Encoders                                                                  */
+/* ------------------------------------------------------------------------- */
 
 @implementation EdenMTLRenderCommandEncoder
-@synthesize device = _device, label = _label;
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev pass:(EdenRecordedRenderPass *)pass {
-    self = [super init];
-    if (self) {
-        _device = [dev retain];
-        _pass = [pass retain];
-        memset(_vbufs, 0, sizeof(_vbufs));
-        memset(_fbufs, 0, sizeof(_fbufs));
-        memset(_ftexs, 0, sizeof(_ftexs));
-    }
-    return self;
-}
-
-- (void)dealloc {
-    [_device release];
-    [_label release];
-    [_pass release];
-    [_curPipe release];
-    [super dealloc];
-}
+@synthesize label = _label;
+- (id<MTLDevice>)device { return _device; }
 
 - (void)setRenderPipelineState:(id<MTLRenderPipelineState>)pipelineState {
-    if (pipelineState != _curPipe) {
-        [_curPipe release];
-        _curPipe = [(EdenMTLRenderPipelineState *)pipelineState retain];
-        if (_curPipe) [_pass->retainedObjects addObject:_curPipe];
+    if (_ended || !_vkm) return;
+    EdenMTLRenderPipelineState *p = (EdenMTLRenderPipelineState *)pipelineState;
+    if (p) {
+        [_cmdBuf->_retainedObjects addObject:p];
+        eden_vkm_render_enc_set_pipeline(_vkm, p->_vkm);
     }
 }
 
-- (void)setViewport:(MTLViewport)viewport {
-    _viewport = viewport;
-    _hasViewport = YES;
+- (void)setDepthStencilState:(id<MTLDepthStencilState>)depthStencilState {
+    if (_ended || !_vkm) return;
+    EdenMTLDepthStencilState *ds = (EdenMTLDepthStencilState *)depthStencilState;
+    if (ds) {
+        [_cmdBuf->_retainedObjects addObject:ds];
+        eden_vkm_render_enc_set_depth_stencil(_vkm, ds->_vkm);
+    }
 }
 
-- (void)setScissorRect:(MTLScissorRect)rect {
-    (void)rect;
+- (void)setViewport:(MTLViewport)vp {
+    if (_ended || !_vkm) return;
+    eden_vkm_render_enc_set_viewport(_vkm, vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar);
 }
 
-- (void)setVertexBuffer:(nullable id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
-    if (index >= EDEN_VKM_MAX_BUFFERS) return;
+- (void)setScissorRect:(MTLScissorRect)r {
+    if (_ended || !_vkm) return;
+    eden_vkm_render_enc_set_scissor(_vkm, (uint32_t)r.x, (uint32_t)r.y, (uint32_t)r.width, (uint32_t)r.height);
+}
+
+- (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    if (_ended || !_vkm) return;
     EdenMTLBuffer *b = (EdenMTLBuffer *)buffer;
-    _vbufs[index].buffer = b ? b.vkmBuf : NULL;
-    _vbufs[index].offset = offset;
-    _vbufs[index].length = b ? (b.length - offset) : 0;
-    if (b) [_pass->retainedObjects addObject:b];
+    if (b) [_cmdBuf->_retainedObjects addObject:b];
+    eden_vkm_render_enc_set_vertex_buffer(_vkm, b ? b->_vkm : NULL, offset, index);
 }
 
 - (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
-    if (!bytes || length == 0 || index >= EDEN_VKM_MAX_BUFFERS) return;
-    id<MTLBuffer> tmp = [_device newBufferWithBytes:bytes length:length options:MTLResourceStorageModeShared];
-    if (tmp) {
-        [self setVertexBuffer:tmp offset:0 atIndex:index];
-        [tmp release];
-    }
+    if (_ended || !_vkm || !bytes || length == 0) return;
+    eden_vkm_render_enc_set_vertex_bytes(_vkm, bytes, length, index);
 }
 
-- (void)setFragmentBuffer:(nullable id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
-    if (index >= EDEN_VKM_MAX_BUFFERS) return;
+- (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    if (_ended || !_vkm) return;
     EdenMTLBuffer *b = (EdenMTLBuffer *)buffer;
-    _fbufs[index].buffer = b ? b.vkmBuf : NULL;
-    _fbufs[index].offset = offset;
-    _fbufs[index].length = b ? (b.length - offset) : 0;
-    if (b) [_pass->retainedObjects addObject:b];
+    if (b) [_cmdBuf->_retainedObjects addObject:b];
+    eden_vkm_render_enc_set_fragment_buffer(_vkm, b ? b->_vkm : NULL, offset, index);
 }
 
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
-    if (!bytes || length == 0 || index >= EDEN_VKM_MAX_BUFFERS) return;
-    id<MTLBuffer> tmp = [_device newBufferWithBytes:bytes length:length options:MTLResourceStorageModeShared];
-    if (tmp) {
-        [self setFragmentBuffer:tmp offset:0 atIndex:index];
-        [tmp release];
-    }
+    if (_ended || !_vkm || !bytes || length == 0) return;
+    eden_vkm_render_enc_set_fragment_bytes(_vkm, bytes, length, index);
 }
 
-- (void)setFragmentTexture:(nullable id<MTLTexture>)texture atIndex:(NSUInteger)index {
-    if (index >= EDEN_VKM_MAX_TEXTURES) return;
+- (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
+    if (_ended || !_vkm) return;
     EdenMTLTexture *t = (EdenMTLTexture *)texture;
-    _ftexs[index].texture = t ? t.vkmTex : NULL;
-    if (t) [_pass->retainedObjects addObject:t];
+    if (t) [_cmdBuf->_retainedObjects addObject:t];
+    eden_vkm_render_enc_set_fragment_texture(_vkm, t ? t->_vkm : NULL, index);
 }
 
-- (void)setFragmentSamplerState:(nullable id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
-    if (index >= EDEN_VKM_MAX_TEXTURES) return;
+- (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
+    if (_ended || !_vkm) return;
     EdenMTLSamplerState *s = (EdenMTLSamplerState *)sampler;
-    _ftexs[index].sampler = s ? s.vkmSamp : NULL;
-    if (s) [_pass->retainedObjects addObject:s];
+    if (s) [_cmdBuf->_retainedObjects addObject:s];
+    eden_vkm_render_enc_set_fragment_sampler(_vkm, s ? s->_vkm : NULL, index);
 }
 
-- (void)drawPrimitives:(MTLPrimitiveType)primitiveType
-           vertexStart:(NSUInteger)vertexStart
-           vertexCount:(NSUInteger)vertexCount {
+- (void)drawPrimitives:(MTLPrimitiveType)primitiveType vertexStart:(NSUInteger)vertexStart vertexCount:(NSUInteger)vertexCount {
     [self drawPrimitives:primitiveType vertexStart:vertexStart vertexCount:vertexCount instanceCount:1];
 }
 
-- (void)drawPrimitives:(MTLPrimitiveType)primitiveType
-           vertexStart:(NSUInteger)vertexStart
-           vertexCount:(NSUInteger)vertexCount
-         instanceCount:(NSUInteger)instanceCount {
-    if (!_curPipe || vertexCount == 0) return;
-    eden_vkm_draw_call_t dc;
-    memset(&dc, 0, sizeof(dc));
-    dc.pipeline = _curPipe.vkmPipe;
-    memcpy(dc.vertex_buffers, _vbufs, sizeof(_vbufs));
-    memcpy(dc.fragment_buffers, _fbufs, sizeof(_fbufs));
-    memcpy(dc.fragment_textures, _ftexs, sizeof(_ftexs));
-    dc.primitive_type = mapPrimitiveType(primitiveType);
-    dc.vertex_start = (uint32_t)vertexStart;
-    dc.vertex_count = (uint32_t)vertexCount;
-    dc.instance_count = (uint32_t)(instanceCount ? instanceCount : 1);
-    dc.has_viewport = _hasViewport ? 1 : 0;
-    if (_hasViewport) {
-        dc.vp_x = (float)_viewport.originX;
-        dc.vp_y = (float)_viewport.originY;
-        dc.vp_w = (float)_viewport.width;
-        dc.vp_h = (float)_viewport.height;
-        dc.vp_znear = (float)_viewport.znear;
-        dc.vp_zfar = (float)_viewport.zfar;
-    }
-    [_pass appendDraw:&dc];
+- (void)drawPrimitives:(MTLPrimitiveType)primitiveType vertexStart:(NSUInteger)vertexStart vertexCount:(NSUInteger)vertexCount instanceCount:(NSUInteger)instanceCount {
+    if (_ended || !_vkm) return;
+    eden_vkm_render_enc_draw(_vkm, (eden_vkm_prim_t)primitiveType, vertexStart, vertexCount, instanceCount);
+}
+
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType indexCount:(NSUInteger)indexCount indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)indexBufferOffset {
+    [self drawIndexedPrimitives:primitiveType indexCount:indexCount indexType:indexType indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset instanceCount:1];
+}
+
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType indexCount:(NSUInteger)indexCount indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)indexBufferOffset instanceCount:(NSUInteger)instanceCount {
+    if (_ended || !_vkm || !indexBuffer) return;
+    EdenMTLBuffer *b = (EdenMTLBuffer *)indexBuffer;
+    [_cmdBuf->_retainedObjects addObject:b];
+    eden_vkm_render_enc_draw_indexed(_vkm, (eden_vkm_prim_t)primitiveType, indexCount,
+                                     (eden_vkm_index_type_t)indexType, b->_vkm,
+                                     indexBufferOffset, instanceCount);
 }
 
 - (void)endEncoding {
+    if (_ended) return;
+    _ended = YES;
+    if (_vkm) {
+        eden_vkm_render_enc_end(_vkm);
+        _vkm = NULL;
+    }
 }
-@end
 
-// ============================================================================
-// EdenMTLComputeCommandEncoder
-// ============================================================================
-
-@interface EdenMTLComputeCommandEncoder : NSObject <MTLComputeCommandEncoder> {
-    EdenMTLDevice *_device;
-    NSString *_label;
-    NSMutableArray *_cmdList;
-    EdenMTLComputePipelineState *_curPipe;
-    eden_vkm_buffer_binding_t _bufs[EDEN_VKM_MAX_BUFFERS];
-    eden_vkm_texture_binding_t _texs[EDEN_VKM_MAX_TEXTURES];
-    NSMutableArray *_boundObjs;
+- (void)dealloc {
+    [self endEncoding];
+    [_label release];
+    [_cmdBuf release];
+    [_device release];
+    [super dealloc];
 }
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev commandList:(NSMutableArray *)cmdList;
 @end
 
 @implementation EdenMTLComputeCommandEncoder
-@synthesize device = _device, label = _label;
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev commandList:(NSMutableArray *)cmdList {
-    self = [super init];
-    if (self) {
-        _device = [dev retain];
-        _cmdList = [cmdList retain];
-        _boundObjs = [[NSMutableArray alloc] init];
-        memset(_bufs, 0, sizeof(_bufs));
-        memset(_texs, 0, sizeof(_texs));
-    }
-    return self;
-}
-
-- (void)dealloc {
-    [_device release];
-    [_label release];
-    [_cmdList release];
-    [_curPipe release];
-    [_boundObjs release];
-    [super dealloc];
-}
+@synthesize label = _label;
+- (id<MTLDevice>)device { return _device; }
 
 - (void)setComputePipelineState:(id<MTLComputePipelineState>)state {
-    if (state != _curPipe) {
-        [_curPipe release];
-        _curPipe = [(EdenMTLComputePipelineState *)state retain];
-        if (_curPipe) [_boundObjs addObject:_curPipe];
+    if (_ended || !_vkm) return;
+    EdenMTLComputePipelineState *p = (EdenMTLComputePipelineState *)state;
+    if (p) {
+        [_cmdBuf->_retainedObjects addObject:p];
+        eden_vkm_compute_enc_set_pipeline(_vkm, p->_vkm);
     }
 }
 
-- (void)setBuffer:(nullable id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
-    if (index >= EDEN_VKM_MAX_BUFFERS) return;
+- (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    if (_ended || !_vkm) return;
     EdenMTLBuffer *b = (EdenMTLBuffer *)buffer;
-    _bufs[index].buffer = b ? b.vkmBuf : NULL;
-    _bufs[index].offset = offset;
-    _bufs[index].length = b ? (b.length - offset) : 0;
-    if (b) [_boundObjs addObject:b];
+    if (b) [_cmdBuf->_retainedObjects addObject:b];
+    eden_vkm_compute_enc_set_buffer(_vkm, b ? b->_vkm : NULL, offset, index);
 }
 
 - (void)setBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
-    if (!bytes || length == 0 || index >= EDEN_VKM_MAX_BUFFERS) return;
-    id<MTLBuffer> tmp = [_device newBufferWithBytes:bytes length:length options:MTLResourceStorageModeShared];
-    if (tmp) {
-        [self setBuffer:tmp offset:0 atIndex:index];
-        [tmp release];
-    }
+    if (_ended || !_vkm || !bytes || length == 0) return;
+    eden_vkm_compute_enc_set_bytes(_vkm, bytes, length, index);
 }
 
-- (void)setTexture:(nullable id<MTLTexture>)texture atIndex:(NSUInteger)index {
-    if (index >= EDEN_VKM_MAX_TEXTURES) return;
+- (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
+    if (_ended || !_vkm) return;
     EdenMTLTexture *t = (EdenMTLTexture *)texture;
-    _texs[index].texture = t ? t.vkmTex : NULL;
-    if (t) [_boundObjs addObject:t];
+    if (t) [_cmdBuf->_retainedObjects addObject:t];
+    eden_vkm_compute_enc_set_texture(_vkm, t ? t->_vkm : NULL, index);
 }
 
-- (void)dispatchThreadgroups:(MTLSize)threadgroupsPerGrid
-       threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup {
-    if (!_curPipe) return;
-    EdenRecordedComputeDispatch *rec = [[EdenRecordedComputeDispatch alloc] init];
-    rec->dispatch.pipeline = _curPipe.vkmPipe;
-    memcpy(rec->dispatch.buffers, _bufs, sizeof(_bufs));
-    memcpy(rec->dispatch.textures, _texs, sizeof(_texs));
-    rec->dispatch.group_count_x = (uint32_t)(threadgroupsPerGrid.width ? threadgroupsPerGrid.width : 1);
-    rec->dispatch.group_count_y = (uint32_t)(threadgroupsPerGrid.height ? threadgroupsPerGrid.height : 1);
-    rec->dispatch.group_count_z = (uint32_t)(threadgroupsPerGrid.depth ? threadgroupsPerGrid.depth : 1);
-    rec->dispatch.threads_per_group_x = (uint32_t)(threadsPerThreadgroup.width ? threadsPerThreadgroup.width : 1);
-    rec->dispatch.threads_per_group_y = (uint32_t)(threadsPerThreadgroup.height ? threadsPerThreadgroup.height : 1);
-    rec->dispatch.threads_per_group_z = (uint32_t)(threadsPerThreadgroup.depth ? threadsPerThreadgroup.depth : 1);
-    [rec->retainedObjects addObjectsFromArray:_boundObjs];
-    [_cmdList addObject:rec];
-    [rec release];
+- (void)dispatchThreadgroups:(MTLSize)grid threadsPerThreadgroup:(MTLSize)tg {
+    if (_ended || !_vkm) return;
+    eden_vkm_compute_enc_dispatch_threadgroups(_vkm, grid.width, grid.height, grid.depth,
+                                               tg.width, tg.height, tg.depth);
 }
 
-- (void)dispatchThreads:(MTLSize)threadsPerGrid
-  threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup {
-    NSUInteger tgx = threadsPerThreadgroup.width ? threadsPerThreadgroup.width : 1;
-    NSUInteger tgy = threadsPerThreadgroup.height ? threadsPerThreadgroup.height : 1;
-    NSUInteger tgz = threadsPerThreadgroup.depth ? threadsPerThreadgroup.depth : 1;
-    MTLSize groups = MTLSizeMake((threadsPerGrid.width + tgx - 1) / tgx,
-                                 (threadsPerGrid.height + tgy - 1) / tgy,
-                                 (threadsPerGrid.depth + tgz - 1) / tgz);
-    [self dispatchThreadgroups:groups threadsPerThreadgroup:MTLSizeMake(tgx, tgy, tgz)];
+- (void)dispatchThreads:(MTLSize)grid threadsPerThreadgroup:(MTLSize)tg {
+    if (_ended || !_vkm) return;
+    eden_vkm_compute_enc_dispatch_threads(_vkm, grid.width, grid.height, grid.depth,
+                                          tg.width, tg.height, tg.depth);
 }
 
 - (void)endEncoding {
+    if (_ended) return;
+    _ended = YES;
+    if (_vkm) {
+        eden_vkm_compute_enc_end(_vkm);
+        _vkm = NULL;
+    }
+}
+
+- (void)dealloc {
+    [self endEncoding];
+    [_label release];
+    [_cmdBuf release];
+    [_device release];
+    [super dealloc];
 }
 @end
 
-// ============================================================================
-// EdenMTLCommandBuffer & EdenMTLCommandQueue
-// ============================================================================
+@implementation EdenMTLBlitCommandEncoder
+@synthesize label = _label;
+- (id<MTLDevice>)device { return _device; }
 
-@interface EdenMTLCommandBuffer : NSObject <MTLCommandBuffer> {
-    EdenMTLDevice *_device;
-    MTLCommandBufferStatus _status;
-    NSError *_error;
-    NSString *_label;
-    NSMutableArray *_commands;
-    NSMutableArray *_drawables;
-    NSMutableArray *_completedHandlers;
+- (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer
+          sourceOffset:(NSUInteger)sourceOffset
+              toBuffer:(id<MTLBuffer>)destinationBuffer
+     destinationOffset:(NSUInteger)destinationOffset
+                  size:(NSUInteger)size {
+    if (_ended || !_vkm || !sourceBuffer || !destinationBuffer || size == 0) return;
+    EdenMTLBuffer *s = (EdenMTLBuffer *)sourceBuffer;
+    EdenMTLBuffer *d = (EdenMTLBuffer *)destinationBuffer;
+    [_cmdBuf->_retainedObjects addObject:s];
+    [_cmdBuf->_retainedObjects addObject:d];
+    eden_vkm_blit_enc_copy_buffer(_vkm, s->_vkm, sourceOffset, d->_vkm, destinationOffset, size);
 }
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev;
+
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture
+            sourceSlice:(NSUInteger)sourceSlice
+            sourceLevel:(NSUInteger)sourceLevel
+           sourceOrigin:(MTLOrigin)sourceOrigin
+             sourceSize:(MTLSize)sourceSize
+              toTexture:(id<MTLTexture>)destinationTexture
+       destinationSlice:(NSUInteger)destinationSlice
+       destinationLevel:(NSUInteger)destinationLevel
+      destinationOrigin:(MTLOrigin)destinationOrigin {
+    (void)sourceSlice; (void)sourceLevel; (void)destinationSlice; (void)destinationLevel;
+    if (_ended || !_vkm || !sourceTexture || !destinationTexture) return;
+    EdenMTLTexture *s = (EdenMTLTexture *)sourceTexture;
+    EdenMTLTexture *d = (EdenMTLTexture *)destinationTexture;
+    [_cmdBuf->_retainedObjects addObject:s];
+    [_cmdBuf->_retainedObjects addObject:d];
+    eden_vkm_blit_enc_copy_texture(_vkm, s->_vkm, (uint32_t)sourceOrigin.x, (uint32_t)sourceOrigin.y,
+                                   d->_vkm, (uint32_t)destinationOrigin.x, (uint32_t)destinationOrigin.y,
+                                   (uint32_t)sourceSize.width, (uint32_t)sourceSize.height);
+}
+
+- (void)fillBuffer:(id<MTLBuffer>)buffer range:(NSRange)range value:(uint8_t)value {
+    if (_ended || !_vkm || !buffer || range.length == 0) return;
+    EdenMTLBuffer *b = (EdenMTLBuffer *)buffer;
+    [_cmdBuf->_retainedObjects addObject:b];
+    eden_vkm_blit_enc_fill_buffer(_vkm, b->_vkm, range.location, range.length, value);
+}
+
+- (void)endEncoding {
+    if (_ended) return;
+    _ended = YES;
+    if (_vkm) {
+        eden_vkm_blit_enc_end(_vkm);
+        _vkm = NULL;
+    }
+}
+
+- (void)dealloc {
+    [self endEncoding];
+    [_label release];
+    [_cmdBuf release];
+    [_device release];
+    [super dealloc];
+}
 @end
+
+/* ------------------------------------------------------------------------- */
+/* CommandBuffer & CommandQueue                                              */
+/* ------------------------------------------------------------------------- */
+
+struct EdenCompletedCtx {
+    EdenMTLCommandBuffer *cb;
+    MTLCommandBufferHandler block;
+};
+
+static void eden_vkm_user_completed_trampoline(void *ctx) {
+    struct EdenCompletedCtx *c = (struct EdenCompletedCtx *)ctx;
+    if (!c) return;
+    EdenMTLCommandBuffer *cb = c->cb;
+    MTLCommandBufferHandler blk = c->block;
+    free(c);
+
+    cb->_status = MTLCommandBufferStatusCompleted;
+    if (blk) {
+        blk(cb);
+        Block_release(blk);
+    }
+
+    pthread_mutex_lock(&cb->_cbLock);
+    cb->_pendingCallbacks--;
+    pthread_cond_broadcast(&cb->_cbCond);
+    pthread_mutex_unlock(&cb->_cbLock);
+    [cb release];
+}
+
+static void eden_vkm_present_trampoline(void *ctx) {
+    EdenMTLCommandBuffer *cb = (EdenMTLCommandBuffer *)ctx;
+    if (!cb) return;
+    cb->_status = MTLCommandBufferStatusCompleted;
+    for (id<MTLDrawable> d in cb->_drawablesToPresent) {
+        [d present];
+    }
+    [cb->_drawablesToPresent removeAllObjects];
+
+    pthread_mutex_lock(&cb->_cbLock);
+    cb->_pendingCallbacks--;
+    pthread_cond_broadcast(&cb->_cbCond);
+    pthread_mutex_unlock(&cb->_cbLock);
+    [cb release];
+}
 
 @implementation EdenMTLCommandBuffer
-@synthesize device = _device, status = _status, error = _error, label = _label;
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev {
-    self = [super init];
-    if (self) {
-        _device = [dev retain];
-        _status = MTLCommandBufferStatusNotEnqueued;
-        _commands = [[NSMutableArray alloc] init];
-        _drawables = [[NSMutableArray alloc] init];
-        _completedHandlers = [[NSMutableArray alloc] init];
-    }
-    return self;
-}
-
-- (void)dealloc {
-    [_device release];
-    [_error release];
-    [_label release];
-    [_commands release];
-    [_drawables release];
-    [_completedHandlers release];
-    [super dealloc];
-}
-
-- (nullable id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)desc {
-    if (!desc) return nil;
-    MTLRenderPassColorAttachmentDescriptor *ca0 = desc.colorAttachments[0];
-    EdenRecordedRenderPass *pass = [[EdenRecordedRenderPass alloc] init];
-    pass->colorTarget = [(EdenMTLTexture *)ca0.texture retain];
-    pass->loadAction = ca0.loadAction;
-    pass->clearColor = ca0.clearColor;
-    pass->storeResult = (ca0.storeAction != MTLStoreActionDontCare);
-    [_commands addObject:pass];
-    EdenMTLRenderCommandEncoder *enc = [[[EdenMTLRenderCommandEncoder alloc] initWithDevice:_device pass:pass] autorelease];
-    [pass release];
-    return enc;
-}
-
-- (nullable id<MTLComputeCommandEncoder>)computeCommandEncoder {
-    return [[[EdenMTLComputeCommandEncoder alloc] initWithDevice:_device commandList:_commands] autorelease];
-}
-
-- (void)presentDrawable:(id<MTLDrawable>)drawable {
-    if (drawable)
-        [_drawables addObject:drawable];
-}
-
-- (void)addCompletedHandler:(MTLCommandBufferHandler)block {
-    if (block) {
-        id copy = [block copy];
-        [_completedHandlers addObject:copy];
-        [copy release];
-    }
-}
-
-- (void)commit {
-    _status = MTLCommandBufferStatusCommitted;
-    char errBuf[512] = {0};
-
-    for (id item in _commands) {
-        if ([item isKindOfClass:[EdenRecordedRenderPass class]]) {
-            EdenRecordedRenderPass *rp = (EdenRecordedRenderPass *)item;
-            if (!rp->colorTarget) continue;
-            eden_vkm_render_pass_t vkp;
-            memset(&vkp, 0, sizeof(vkp));
-            vkp.color_target = rp->colorTarget.vkmTex;
-            vkp.load_action = (rp->loadAction == MTLLoadActionClear) ? EDEN_VKM_LOAD_CLEAR
-                            : (rp->loadAction == MTLLoadActionLoad)  ? EDEN_VKM_LOAD_LOAD
-                                                                     : EDEN_VKM_LOAD_DONT_CARE;
-            vkp.clear_color[0] = (float)rp->clearColor.red;
-            vkp.clear_color[1] = (float)rp->clearColor.green;
-            vkp.clear_color[2] = (float)rp->clearColor.blue;
-            vkp.clear_color[3] = (float)rp->clearColor.alpha;
-            vkp.store_result = rp->storeResult ? 1 : 0;
-            vkp.draws = rp->draws;
-            vkp.draw_count = rp->drawCount;
-
-            if (eden_vkm_execute_render(_device.vkmDevice, &vkp, errBuf, sizeof(errBuf)) != 0) {
-                [_error release];
-                _error = [makeMetalError([NSString stringWithUTF8String:errBuf]) retain];
-                _status = MTLCommandBufferStatusError;
-                break;
-            }
-        } else if ([item isKindOfClass:[EdenRecordedComputeDispatch class]]) {
-            EdenRecordedComputeDispatch *cd = (EdenRecordedComputeDispatch *)item;
-            if (eden_vkm_execute_compute(_device.vkmDevice, &cd->dispatch, errBuf, sizeof(errBuf)) != 0) {
-                [_error release];
-                _error = [makeMetalError([NSString stringWithUTF8String:errBuf]) retain];
-                _status = MTLCommandBufferStatusError;
-                break;
-            }
-        }
-    }
-
-    if (_status != MTLCommandBufferStatusError) {
-        for (id<MTLDrawable> d in _drawables) {
-            [d present];
-        }
-        _status = MTLCommandBufferStatusCompleted;
-    }
-
-    for (MTLCommandBufferHandler handler in _completedHandlers) {
-        handler(self);
-    }
-}
-
-- (void)waitUntilCompleted {
-    // Synchronous Vulkan queue submission completes in commit.
-}
-@end
-
-@interface EdenMTLCommandQueue : NSObject <MTLCommandQueue> {
-    EdenMTLDevice *_device;
-    NSString *_label;
-}
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev;
-@end
-
-@implementation EdenMTLCommandQueue
-@synthesize device = _device, label = _label;
-
-- (instancetype)initWithDevice:(EdenMTLDevice *)dev {
-    self = [super init];
-    if (self) {
-        _device = [dev retain];
-    }
-    return self;
-}
-
-- (void)dealloc {
-    [_device release];
-    [_label release];
-    [super dealloc];
-}
-
-- (nullable id<MTLCommandBuffer>)commandBuffer {
-    return [[[EdenMTLCommandBuffer alloc] initWithDevice:_device] autorelease];
-}
-@end
-
-// ============================================================================
-// EdenMTLDevice implementation
-// ============================================================================
-
-@implementation EdenMTLDevice
-@synthesize name = _name, registryID = _registryID, maxThreadsPerThreadgroup = _maxThreads,
-            vkmDevice = _vkm, virgl3DAvailable = _virgl3DAvailable;
+@synthesize status = _status;
+@synthesize error = _error;
+@synthesize label = _label;
 
 - (instancetype)init {
     self = [super init];
     if (self) {
-        char errBuf[512] = {0};
-        _vkm = eden_vkm_device_create(errBuf, sizeof(errBuf));
-        if (!_vkm) {
-            fprintf(stderr, "Metal.framework: eden_vkm_device_create failed: %s\n", errBuf);
-            [self release];
-            return nil;
-        }
-
-        eden_vkm_device_info_t info;
-        eden_vkm_device_get_info(_vkm, &info);
-        _name = [[NSString stringWithFormat:@"EdenOS Metal/Vulkan (%s)", info.device_name] retain];
-        _registryID = 0xED000001ULL;
-        _maxThreads = MTLSizeMake(info.max_workgroup_size[0] ? info.max_workgroup_size[0] : 256,
-                                  info.max_workgroup_size[1] ? info.max_workgroup_size[1] : 256,
-                                  info.max_workgroup_size[2] ? info.max_workgroup_size[2] : 64);
-
-        // Probe IOVirtIOGPUAccelerator for Virgl/Venus 3D transport hook
-        io_service_t accel = IOServiceGetMatchingService(kIOMasterPortDefault,
-                                                         IOServiceMatching("IOVirtIOGPUAccelerator"));
-        if (accel != IO_OBJECT_NULL) {
-            io_connect_t conn = IO_OBJECT_NULL;
-            if (IOServiceOpen(accel, mach_task_self(), 0, &conn) == KERN_SUCCESS) {
-                uint64_t out[4] = {0};
-                uint32_t outCnt = 4;
-                if (IOConnectCallScalarMethod(conn, 5 /* kVirtIOGPUSelectorAccelInfo */,
-                                              NULL, 0, out, &outCnt) == KERN_SUCCESS) {
-                    _virgl3DAvailable = (out[0] != 0);
-                    _virglCapsets = (uint32_t)out[1];
-                }
-                IOServiceClose(conn);
-            }
-            IOObjectRelease(accel);
-        }
+        _retainedObjects = [[NSMutableArray alloc] init];
+        _drawablesToPresent = [[NSMutableArray alloc] init];
+        pthread_mutex_init(&_cbLock, NULL);
+        pthread_cond_init(&_cbCond, NULL);
+        _pendingCallbacks = 0;
     }
     return self;
+}
+
+- (id<MTLDevice>)device { return _device; }
+
+- (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)desc {
+    if (!_vkm || !desc) return nil;
+    MTLRenderPassColorAttachmentDescriptor *ca = desc.colorAttachments[0];
+    MTLRenderPassDepthAttachmentDescriptor *da = desc.depthAttachment;
+    EdenMTLTexture *colorTex = (EdenMTLTexture *)ca.texture;
+    EdenMTLTexture *depthTex = (EdenMTLTexture *)da.texture;
+
+    eden_vkm_render_pass_desc_t rpd;
+    memset(&rpd, 0, sizeof(rpd));
+    if (colorTex) {
+        [_retainedObjects addObject:colorTex];
+        rpd.color_target = colorTex->_vkm;
+        rpd.color_load = (eden_vkm_load_action_t)ca.loadAction;
+        rpd.color_store = (eden_vkm_store_action_t)ca.storeAction;
+        rpd.clear_color[0] = ca.clearColor.red;
+        rpd.clear_color[1] = ca.clearColor.green;
+        rpd.clear_color[2] = ca.clearColor.blue;
+        rpd.clear_color[3] = ca.clearColor.alpha;
+    }
+    if (depthTex) {
+        [_retainedObjects addObject:depthTex];
+        rpd.depth_target = depthTex->_vkm;
+        rpd.depth_load = (eden_vkm_load_action_t)da.loadAction;
+        rpd.depth_store = (eden_vkm_store_action_t)da.storeAction;
+        rpd.clear_depth = da.clearDepth;
+    }
+
+    char err[256] = {0};
+    eden_vkm_render_enc_t *re = eden_vkm_render_enc_begin(_vkm, &rpd, err, sizeof(err));
+    if (!re) return nil;
+    EdenMTLRenderCommandEncoder *enc = [[[EdenMTLRenderCommandEncoder alloc] init] autorelease];
+    enc->_device = [_device retain];
+    enc->_cmdBuf = [self retain];
+    enc->_vkm = re;
+    return enc;
+}
+
+- (id<MTLComputeCommandEncoder>)computeCommandEncoder {
+    if (!_vkm) return nil;
+    eden_vkm_compute_enc_t *ce = eden_vkm_compute_enc_begin(_vkm);
+    if (!ce) return nil;
+    EdenMTLComputeCommandEncoder *enc = [[[EdenMTLComputeCommandEncoder alloc] init] autorelease];
+    enc->_device = [_device retain];
+    enc->_cmdBuf = [self retain];
+    enc->_vkm = ce;
+    return enc;
+}
+
+- (id<MTLBlitCommandEncoder>)blitCommandEncoder {
+    if (!_vkm) return nil;
+    eden_vkm_blit_enc_t *be = eden_vkm_blit_enc_begin(_vkm);
+    if (!be) return nil;
+    EdenMTLBlitCommandEncoder *enc = [[[EdenMTLBlitCommandEncoder alloc] init] autorelease];
+    enc->_device = [_device retain];
+    enc->_cmdBuf = [self retain];
+    enc->_vkm = be;
+    return enc;
+}
+
+- (void)presentDrawable:(id<MTLDrawable>)drawable {
+    if (drawable) [_drawablesToPresent addObject:drawable];
+}
+
+- (void)addCompletedHandler:(MTLCommandBufferHandler)block {
+    if (!_vkm || !block) return;
+    struct EdenCompletedCtx *ctx = (struct EdenCompletedCtx *)malloc(sizeof(*ctx));
+    if (!ctx) return;
+    ctx->cb = [self retain];
+    ctx->block = Block_copy(block);
+    pthread_mutex_lock(&_cbLock);
+    _pendingCallbacks++;
+    pthread_mutex_unlock(&_cbLock);
+    eden_vkm_cmdbuf_add_completed_handler(_vkm, eden_vkm_user_completed_trampoline, ctx);
+}
+
+- (void)commit {
+    if (!_vkm) return;
+    if ([_drawablesToPresent count] > 0) {
+        pthread_mutex_lock(&_cbLock);
+        _pendingCallbacks++;
+        pthread_mutex_unlock(&_cbLock);
+        eden_vkm_cmdbuf_add_completed_handler(_vkm, eden_vkm_present_trampoline, [self retain]);
+    }
+    _status = MTLCommandBufferStatusCommitted;
+    eden_vkm_cmdbuf_commit(_vkm);
+}
+
+- (void)waitUntilCompleted {
+    if (!_vkm) return;
+    eden_vkm_cmdbuf_wait_until_completed(_vkm);
+    pthread_mutex_lock(&_cbLock);
+    while (_pendingCallbacks > 0) {
+        pthread_cond_wait(&_cbCond, &_cbLock);
+    }
+    pthread_mutex_unlock(&_cbLock);
+    _status = MTLCommandBufferStatusCompleted;
+}
+
+- (void)dealloc {
+    if (_vkm) eden_vkm_cmdbuf_destroy(_vkm);
+    pthread_cond_destroy(&_cbCond);
+    pthread_mutex_destroy(&_cbLock);
+    [_drawablesToPresent release];
+    [_retainedObjects release];
+    [_error release];
+    [_label release];
+    [_queue release];
+    [_device release];
+    [super dealloc];
+}
+@end
+
+@implementation EdenMTLCommandQueue
+@synthesize label = _label;
+- (id<MTLDevice>)device { return _device; }
+
+- (id<MTLCommandBuffer>)commandBuffer {
+    if (!_vkm) return nil;
+    eden_vkm_cmd_buf_t *cb = eden_vkm_cmdbuf_create(_vkm);
+    if (!cb) return nil;
+    EdenMTLCommandBuffer *buf = [[[EdenMTLCommandBuffer alloc] init] autorelease];
+    buf->_device = [_device retain];
+    buf->_queue = [self retain];
+    buf->_vkm = cb;
+    buf->_status = MTLCommandBufferStatusNotEnqueued;
+    return buf;
+}
+
+- (void)dealloc {
+    if (_vkm) eden_vkm_queue_destroy(_vkm);
+    [_label release];
+    [_device release];
+    [super dealloc];
+}
+@end
+
+/* ------------------------------------------------------------------------- */
+/* Device                                                                    */
+/* ------------------------------------------------------------------------- */
+
+@implementation EdenMTLDevice
+
+- (instancetype)initWithVKM:(eden_vkm_device_t *)vkm {
+    self = [super init];
+    if (self) {
+        _vkm = vkm;
+        eden_vkm_device_get_info(_vkm, &_info);
+        _name = [[NSString alloc] initWithUTF8String:_info.device_name[0]
+                    ? _info.device_name : "EdenOS Vulkan 1.3 (Indium)"];
+    }
+    return self;
+}
+
+- (NSString *)name { return _name; }
+- (uint64_t)registryID { return ((uint64_t)_info.vendor_id << 32) | (uint64_t)_info.device_id; }
+- (MTLSize)maxThreadsPerThreadgroup {
+    return MTLSizeMake(_info.max_workgroup_size[0] ? _info.max_workgroup_size[0] : 256,
+                       _info.max_workgroup_size[1] ? _info.max_workgroup_size[1] : 256,
+                       _info.max_workgroup_size[2] ? _info.max_workgroup_size[2] : 64);
+}
+- (BOOL)isLowPower { return NO; }
+- (BOOL)isHeadless { return NO; }
+- (BOOL)hasUnifiedMemory { return YES; }
+
+- (id<MTLCommandQueue>)newCommandQueue {
+    eden_vkm_cmd_queue_t *q = eden_vkm_queue_create(_vkm);
+    if (!q) return nil;
+    EdenMTLCommandQueue *queue = [[EdenMTLCommandQueue alloc] init];
+    queue->_device = [self retain];
+    queue->_vkm = q;
+    return queue;
+}
+
+- (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options {
+    if (length == 0) return nil;
+    eden_vkm_buffer_t *b = eden_vkm_buffer_create(_vkm, length, NULL, eden_mtl_storage_mode(options));
+    if (!b) return nil;
+    EdenMTLBuffer *buf = [[EdenMTLBuffer alloc] init];
+    buf->_device = [self retain];
+    buf->_vkm = b;
+    buf->_length = length;
+    buf->_storageMode = (MTLStorageMode)((options >> 4) & 0xF);
+    return buf;
+}
+
+- (id<MTLBuffer>)newBufferWithBytes:(const void *)pointer length:(NSUInteger)length options:(MTLResourceOptions)options {
+    if (!pointer || length == 0) return nil;
+    eden_vkm_buffer_t *b = eden_vkm_buffer_create(_vkm, length, pointer, eden_mtl_storage_mode(options));
+    if (!b) return nil;
+    EdenMTLBuffer *buf = [[EdenMTLBuffer alloc] init];
+    buf->_device = [self retain];
+    buf->_vkm = b;
+    buf->_length = length;
+    buf->_storageMode = (MTLStorageMode)((options >> 4) & 0xF);
+    return buf;
+}
+
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor {
+    return [self newTextureWithDescriptor:descriptor iosurface:NULL plane:0];
+}
+
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
+                                 iosurface:(IOSurfaceRef)iosurface
+                                     plane:(NSUInteger)plane {
+    (void)plane;
+    if (!descriptor) return nil;
+    eden_vkm_format_t fmt = eden_mtl_to_vkm_format(descriptor.pixelFormat);
+    if (fmt == EDEN_VKM_FMT_INVALID) return nil;
+
+    void *extPtr = NULL;
+    size_t extStride = 0;
+    if (iosurface) {
+        extPtr = IOSurfaceGetBaseAddress(iosurface);
+        extStride = IOSurfaceGetBytesPerRow(iosurface);
+    }
+
+    eden_vkm_texture_t *t = eden_vkm_texture_create(_vkm,
+                                                    (uint32_t)descriptor.width,
+                                                    (uint32_t)descriptor.height,
+                                                    fmt, (uint32_t)descriptor.usage,
+                                                    eden_mtl_storage_mode(descriptor.resourceOptions),
+                                                    extPtr, extStride);
+    if (!t) return nil;
+    EdenMTLTexture *tex = [[EdenMTLTexture alloc] init];
+    tex->_device = [self retain];
+    tex->_vkm = t;
+    tex->_textureType = descriptor.textureType;
+    tex->_pixelFormat = descriptor.pixelFormat;
+    tex->_width = descriptor.width;
+    tex->_height = descriptor.height;
+    tex->_depth = descriptor.depth ? descriptor.depth : 1;
+    tex->_mipmapLevelCount = descriptor.mipmapLevelCount ? descriptor.mipmapLevelCount : 1;
+    tex->_sampleCount = descriptor.sampleCount ? descriptor.sampleCount : 1;
+    tex->_arrayLength = descriptor.arrayLength ? descriptor.arrayLength : 1;
+    tex->_usage = descriptor.usage;
+    tex->_storageMode = descriptor.storageMode;
+    if (iosurface) {
+        CFRetain(iosurface);
+        tex->_iosurface = iosurface;
+    }
+    return tex;
+}
+
+- (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)descriptor {
+    if (!descriptor) return nil;
+    eden_vkm_sampler_t *s = eden_vkm_sampler_create(_vkm,
+                                                    descriptor.minFilter == MTLSamplerMinMagFilterLinear,
+                                                    descriptor.magFilter == MTLSamplerMinMagFilterLinear,
+                                                    descriptor.sAddressMode == MTLSamplerAddressModeClampToEdge,
+                                                    descriptor.tAddressMode == MTLSamplerAddressModeClampToEdge,
+                                                    descriptor.normalizedCoordinates ? 1 : 0);
+    if (!s) return nil;
+    EdenMTLSamplerState *samp = [[EdenMTLSamplerState alloc] init];
+    samp->_device = [self retain];
+    samp->_vkm = s;
+    return samp;
+}
+
+- (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)descriptor {
+    if (!descriptor) return nil;
+    eden_vkm_depth_stencil_t *ds = eden_vkm_depth_stencil_create(
+        _vkm, (eden_vkm_compare_fn_t)descriptor.depthCompareFunction,
+        descriptor.depthWriteEnabled ? 1 : 0);
+    if (!ds) return nil;
+    EdenMTLDepthStencilState *st = [[EdenMTLDepthStencilState alloc] init];
+    st->_device = [self retain];
+    st->_vkm = ds;
+    st->_label = [descriptor.label copy];
+    return st;
+}
+
+- (id<MTLHeap>)newHeapWithDescriptor:(MTLHeapDescriptor *)descriptor {
+    if (!descriptor || descriptor.size == 0) return nil;
+    eden_vkm_storage_mode_t sm = (descriptor.storageMode == MTLStorageModePrivate)
+        ? EDEN_VKM_STORAGE_PRIVATE : EDEN_VKM_STORAGE_SHARED;
+    eden_vkm_heap_t *h = eden_vkm_heap_create(_vkm, descriptor.size, sm);
+    if (!h) return nil;
+    EdenMTLHeap *heap = [[EdenMTLHeap alloc] init];
+    heap->_device = [self retain];
+    heap->_vkm = h;
+    heap->_storageMode = descriptor.storageMode;
+    return heap;
+}
+
+- (id<MTLLibrary>)newDefaultLibrary {
+    NSString *path = [[NSBundle mainBundle] pathForResource:@"default" ofType:@"metallib"];
+    if (!path) {
+        char exe[1024];
+        uint32_t sz = sizeof(exe);
+        if (_NSGetExecutablePath(exe, &sz) == 0) {
+            NSString *dir = [[NSString stringWithUTF8String:exe] stringByDeletingLastPathComponent];
+            NSString *cand = [dir stringByAppendingPathComponent:@"default.metallib"];
+            if ([[NSFileManager defaultManager] fileExistsAtPath:cand]) {
+                path = cand;
+            }
+        }
+    }
+    if (!path) return nil;
+    return [self newLibraryWithFile:path error:NULL];
+}
+
+- (id<MTLLibrary>)newLibraryWithSource:(NSString *)source
+                               options:(MTLCompileOptions *)options
+                                 error:(NSError **)error {
+    (void)options;
+    if (!source) {
+        if (error) *error = eden_mtl_error(1, "nil MSL source");
+        return nil;
+    }
+    char err[1024] = {0};
+    eden_vkm_library_t *lib = eden_vkm_library_create_from_source(_vkm, [source UTF8String],
+                                                                  err, sizeof(err));
+    if (!lib) {
+        if (error) *error = eden_mtl_error(2, err);
+        return nil;
+    }
+    EdenMTLLibrary *m = [[EdenMTLLibrary alloc] init];
+    m->_device = [self retain];
+    m->_vkm = lib;
+    return m;
+}
+
+- (id<MTLLibrary>)newLibraryWithBytes:(const void *)bytes length:(size_t)len error:(NSError **)error {
+    if (!bytes || len < 4) {
+        if (error) *error = eden_mtl_error(3, "empty library data");
+        return nil;
+    }
+    char err[1024] = {0};
+    const uint8_t *p = (const uint8_t *)bytes;
+    eden_vkm_library_t *lib = NULL;
+    if (p[0] == 'M' && p[1] == 'T' && p[2] == 'L' && p[3] == 'B') {
+        lib = eden_vkm_library_create_from_metallib(_vkm, bytes, len, err, sizeof(err));
+    } else {
+        char *str = (char *)malloc(len + 1);
+        if (str) {
+            memcpy(str, bytes, len);
+            str[len] = '\0';
+            lib = eden_vkm_library_create_from_source(_vkm, str, err, sizeof(err));
+            free(str);
+        }
+    }
+    if (!lib) {
+        if (error) *error = eden_mtl_error(4, err);
+        return nil;
+    }
+    EdenMTLLibrary *m = [[EdenMTLLibrary alloc] init];
+    m->_device = [self retain];
+    m->_vkm = lib;
+    return m;
+}
+
+- (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError **)error {
+    if (!data) {
+        if (error) *error = eden_mtl_error(3, "nil dispatch_data");
+        return nil;
+    }
+    size_t total = dispatch_data_get_size(data);
+    if (total < 4) {
+        if (error) *error = eden_mtl_error(3, "library data too short");
+        return nil;
+    }
+    uint8_t *buf = (uint8_t *)malloc(total);
+    if (!buf) {
+        if (error) *error = eden_mtl_error(5, "out of memory");
+        return nil;
+    }
+    dispatch_data_apply(data, ^bool(dispatch_data_t region, size_t offset, const void *buffer, size_t size) {
+        (void)region;
+        memcpy(buf + offset, buffer, size);
+        return true;
+    });
+    id<MTLLibrary> res = [self newLibraryWithBytes:buf length:total error:error];
+    free(buf);
+    return res;
+}
+
+- (id<MTLLibrary>)newLibraryWithFile:(NSString *)filepath error:(NSError **)error {
+    if (!filepath) {
+        if (error) *error = eden_mtl_error(6, "nil filepath");
+        return nil;
+    }
+    NSData *d = [NSData dataWithContentsOfFile:filepath options:0 error:error];
+    if (!d) return nil;
+    return [self newLibraryWithBytes:[d bytes] length:[d length] error:error];
+}
+
+- (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError **)error {
+    if (!url) {
+        if (error) *error = eden_mtl_error(6, "nil URL");
+        return nil;
+    }
+    return [self newLibraryWithFile:[url path] error:error];
+}
+
+- (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
+                                                             error:(NSError **)error {
+    if (!descriptor || !descriptor.vertexFunction) {
+        if (error) *error = eden_mtl_error(7, "missing vertexFunction");
+        return nil;
+    }
+    EdenMTLFunction *vs = (EdenMTLFunction *)descriptor.vertexFunction;
+    EdenMTLFunction *fs = (EdenMTLFunction *)descriptor.fragmentFunction;
+
+    eden_vkm_render_pipe_desc_t rpd;
+    memset(&rpd, 0, sizeof(rpd));
+    rpd.vs_fn = vs->_vkm;
+    rpd.fs_fn = fs ? fs->_vkm : NULL;
+    MTLRenderPipelineColorAttachmentDescriptor *ca0 = descriptor.colorAttachments[0];
+    rpd.color_fmt = eden_mtl_to_vkm_format(ca0.pixelFormat);
+    rpd.depth_fmt = eden_mtl_to_vkm_format(descriptor.depthAttachmentPixelFormat);
+    rpd.blend_enable = ca0.blendingEnabled ? 1 : 0;
+
+    eden_vkm_vertex_attr_t attrs[EDEN_VKM_MAX_VERT_ATTRS];
+    eden_vkm_vertex_layout_t layouts[EDEN_VKM_MAX_VERT_BUFS];
+    uint32_t na = 0, nl = 0;
+    MTLVertexDescriptor *vd = descriptor.vertexDescriptor;
+    if (vd) {
+        for (uint32_t i = 0; i < EDEN_VKM_MAX_VERT_ATTRS; i++) {
+            MTLVertexAttributeDescriptor *a = vd.attributes[i];
+            if (a && a.format != MTLVertexFormatInvalid) {
+                attrs[na].index = i;
+                attrs[na].format = (uint32_t)a.format;
+                attrs[na].offset = (uint32_t)a.offset;
+                attrs[na].buffer_index = (uint32_t)a.bufferIndex;
+                na++;
+            }
+        }
+        for (uint32_t i = 0; i < EDEN_VKM_MAX_VERT_BUFS; i++) {
+            MTLVertexBufferLayoutDescriptor *l = vd.layouts[i];
+            if (l && l.stride > 0) {
+                layouts[nl].buffer_index = i;
+                layouts[nl].stride = (uint32_t)l.stride;
+                layouts[nl].step_function = (uint32_t)l.stepFunction;
+                layouts[nl].step_rate = (uint32_t)(l.stepRate ? l.stepRate : 1);
+                nl++;
+            }
+        }
+    }
+    rpd.attr_count = na;
+    rpd.attrs = na ? attrs : NULL;
+    rpd.layout_count = nl;
+    rpd.layouts = nl ? layouts : NULL;
+
+    char err[512] = {0};
+    eden_vkm_render_pipe_t *p = eden_vkm_render_pipeline_create(_vkm, &rpd, err, sizeof(err));
+    if (!p) {
+        if (error) *error = eden_mtl_error(8, err);
+        return nil;
+    }
+    EdenMTLRenderPipelineState *pso = [[EdenMTLRenderPipelineState alloc] init];
+    pso->_device = [self retain];
+    pso->_vkm = p;
+    pso->_label = [descriptor.label copy];
+    return pso;
+}
+
+- (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction
+                                                             error:(NSError **)error {
+    if (!computeFunction) {
+        if (error) *error = eden_mtl_error(9, "missing computeFunction");
+        return nil;
+    }
+    EdenMTLFunction *cs = (EdenMTLFunction *)computeFunction;
+    char err[512] = {0};
+    eden_vkm_compute_pipe_t *p = eden_vkm_compute_pipeline_create(_vkm, cs->_vkm, err, sizeof(err));
+    if (!p) {
+        if (error) *error = eden_mtl_error(10, err);
+        return nil;
+    }
+    EdenMTLComputePipelineState *pso = [[EdenMTLComputePipelineState alloc] init];
+    pso->_device = [self retain];
+    pso->_vkm = p;
+    return pso;
 }
 
 - (void)dealloc {
@@ -1320,208 +1836,267 @@ static int compileFunctionToSpirv(EdenMTLFunction *fn, eden_vkm_stage_t stage,
     [_name release];
     [super dealloc];
 }
-
-- (BOOL)isLowPower { return YES; }
-- (BOOL)isHeadless { return NO; }
-- (BOOL)hasUnifiedMemory { return YES; }
-
-- (nullable id<MTLCommandQueue>)newCommandQueue {
-    return [[EdenMTLCommandQueue alloc] initWithDevice:self];
-}
-
-- (nullable id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options {
-    return [[EdenMTLBuffer alloc] initWithDevice:self length:length bytes:NULL options:options];
-}
-
-- (nullable id<MTLBuffer>)newBufferWithBytes:(const void *)pointer
-                                      length:(NSUInteger)length
-                                     options:(MTLResourceOptions)options {
-    return [[EdenMTLBuffer alloc] initWithDevice:self length:length bytes:pointer options:options];
-}
-
-- (nullable id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor {
-    if (!descriptor) return nil;
-    return [[EdenMTLTexture alloc] initWithDevice:self descriptor:descriptor iosurface:NULL plane:0];
-}
-
-- (nullable id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
-                                          iosurface:(IOSurfaceRef)iosurface
-                                              plane:(NSUInteger)plane {
-    if (!descriptor || !iosurface) return nil;
-    return [[EdenMTLTexture alloc] initWithDevice:self descriptor:descriptor iosurface:iosurface plane:plane];
-}
-
-- (nullable id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)descriptor {
-    if (!descriptor) return nil;
-    return [[EdenMTLSamplerState alloc] initWithDevice:self descriptor:descriptor];
-}
-
-- (nullable id<MTLLibrary>)newDefaultLibrary {
-    return [[EdenMTLLibrary alloc] initWithDevice:self source:@"" binaryData:nil];
-}
-
-- (nullable id<MTLLibrary>)newLibraryWithSource:(NSString *)source
-                                        options:(nullable MTLCompileOptions *)options
-                                          error:(NSError **)error {
-    (void)options;
-    if (!source || source.length == 0) {
-        if (error) *error = makeMetalError(@"Empty shader source");
-        return nil;
-    }
-    return [[EdenMTLLibrary alloc] initWithDevice:self source:source binaryData:nil];
-}
-
-- (nullable id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError **)error {
-    if (!data) {
-        if (error) *error = makeMetalError(@"Nil library data");
-        return nil;
-    }
-    const void *buf = NULL;
-    size_t sz = 0;
-    dispatch_data_t contig = dispatch_data_create_map(data, &buf, &sz);
-    NSData *nsd = (buf && sz > 0) ? [NSData dataWithBytes:buf length:sz] : nil;
-    if (contig) dispatch_release(contig);
-    if (!nsd) {
-        if (error) *error = makeMetalError(@"Failed to map library data");
-        return nil;
-    }
-    return [[EdenMTLLibrary alloc] initWithDevice:self source:nil binaryData:nsd];
-}
-
-- (nullable id<MTLLibrary>)newLibraryWithFile:(NSString *)filepath error:(NSError **)error {
-    NSData *nsd = [NSData dataWithContentsOfFile:filepath options:0 error:error];
-    if (!nsd) return nil;
-    return [[EdenMTLLibrary alloc] initWithDevice:self source:nil binaryData:nsd];
-}
-
-- (nullable id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
-                                                                      error:(NSError **)error {
-    return [[EdenMTLRenderPipelineState alloc] initWithDevice:self descriptor:descriptor error:error];
-}
-
-- (nullable id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction
-                                                                      error:(NSError **)error {
-    return [[EdenMTLComputePipelineState alloc] initWithDevice:self function:computeFunction error:error];
-}
 @end
 
-static EdenMTLDevice *gDefaultDevice = nil;
+/* ------------------------------------------------------------------------- */
+/* Global Device Factory                                                     */
+/* ------------------------------------------------------------------------- */
+
+static pthread_mutex_t g_device_lock = PTHREAD_MUTEX_INITIALIZER;
+static EdenMTLDevice *g_default_device = nil;
 
 id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
-    if (!gDefaultDevice) {
-        gDefaultDevice = [[EdenMTLDevice alloc] init];
+    pthread_mutex_lock(&g_device_lock);
+    if (!g_default_device) {
+        char err[512] = {0};
+        eden_vkm_device_t *vkm = eden_vkm_device_create(err, sizeof(err));
+        if (vkm) {
+            g_default_device = [[EdenMTLDevice alloc] initWithVKM:vkm];
+        } else {
+            fprintf(stderr, "Metal.framework: MTLCreateSystemDefaultDevice failed: %s\n", err);
+        }
     }
-    return [gDefaultDevice retain];
+    id<MTLDevice> dev = [g_default_device retain];
+    pthread_mutex_unlock(&g_device_lock);
+    return dev;
 }
 
 NSArray<id<MTLDevice>> *MTLCopyAllDevices(void) {
-    id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-    if (!dev) return @[];
-    NSArray *arr = @[dev];
-    [dev release];
+    id<MTLDevice> d = MTLCreateSystemDefaultDevice();
+    if (!d) return [[NSArray alloc] init];
+    NSArray *arr = [[NSArray alloc] initWithObjects:&d count:1];
+    [d release];
     return arr;
 }
 
-// ============================================================================
-// CAMetalLayer & EdenCAMetalDrawable (IOSurface-backed presentation)
-// ============================================================================
+/* ------------------------------------------------------------------------- */
+/* CAMetalLayer: 3-Surface IOSurface Swapchain Ring                          */
+/* ------------------------------------------------------------------------- */
+
+#define EDEN_SWAPCHAIN_MAX_SLOTS 3
+
+typedef struct {
+    IOSurfaceRef surface;
+    EdenMTLTexture *texture;
+    BOOL inUse;
+} EdenSwapchainSlot;
+
+@interface CAMetalLayer ()
+- (void)_retireSlotIndex:(NSUInteger)slotIndex;
+@end
 
 @interface EdenCAMetalDrawable : NSObject <CAMetalDrawable> {
-    id<MTLTexture> _texture;
+@public
     CAMetalLayer *_layer;
-    IOSurfaceRef _surface;
+    EdenMTLTexture *_texture;
+    NSUInteger _slotIndex;
+    BOOL _presented;
 }
-- (instancetype)initWithLayer:(CAMetalLayer *)layer texture:(id<MTLTexture>)tex surface:(IOSurfaceRef)surf;
 @end
 
 @implementation EdenCAMetalDrawable
-@synthesize texture = _texture, layer = _layer;
+- (id<MTLTexture>)texture { return _texture; }
+- (CAMetalLayer *)layer { return _layer; }
 
-- (instancetype)initWithLayer:(CAMetalLayer *)layer texture:(id<MTLTexture>)tex surface:(IOSurfaceRef)surf {
-    self = [super init];
-    if (self) {
-        _layer = [layer retain];
-        _texture = [tex retain];
-        _surface = surf ? (IOSurfaceRef)CFRetain(surf) : NULL;
+- (void)present {
+    if (_presented) return;
+    _presented = YES;
+    [_texture syncToIOSurface];
+    if (_texture && _texture->_iosurface) {
+        _layer.contents = (id)_texture->_iosurface;
     }
-    return self;
+    [_layer _retireSlotIndex:_slotIndex];
 }
 
 - (void)dealloc {
-    [_layer release];
-    [_texture release];
-    if (_surface) CFRelease(_surface);
-    [super dealloc];
-}
-
-- (void)present {
-    if (_layer && _surface) {
-        // Assign IOSurface directly to CALayer.contents so SkyLight/CARenderServer composites it
-        _layer.contents = (id)_surface;
+    if (!_presented && _layer) {
+        [_layer _retireSlotIndex:_slotIndex];
     }
+    [_texture release];
+    [_layer release];
+    [super dealloc];
 }
 @end
 
-@implementation CAMetalLayer
+@implementation CAMetalLayer {
+    id<MTLDevice> _device;
+    MTLPixelFormat _pixelFormat;
+    BOOL _framebufferOnly;
+    CGSize _drawableSize;
+    BOOL _presentsWithTransaction;
+    NSUInteger _maximumDrawableCount;
+
+    pthread_mutex_t _ringLock;
+    pthread_cond_t _ringCond;
+    EdenSwapchainSlot _slots[EDEN_SWAPCHAIN_MAX_SLOTS];
+    NSUInteger _nextCursor;
+    uint32_t _ringWidth;
+    uint32_t _ringHeight;
+    MTLPixelFormat _ringFormat;
+}
+
+@synthesize device = _device;
+@synthesize pixelFormat = _pixelFormat;
+@synthesize framebufferOnly = _framebufferOnly;
+@synthesize drawableSize = _drawableSize;
+@synthesize presentsWithTransaction = _presentsWithTransaction;
 
 - (instancetype)init {
     self = [super init];
     if (self) {
         _pixelFormat = MTLPixelFormatBGRA8Unorm;
-        _framebufferOnly = NO;
-        _drawableSize = CGSizeMake(256, 256);
-        _maximumDrawableCount = 2;
+        _framebufferOnly = YES;
+        _maximumDrawableCount = 3;
+        pthread_mutex_init(&_ringLock, NULL);
+        pthread_cond_init(&_ringCond, NULL);
+        memset(_slots, 0, sizeof(_slots));
     }
     return self;
 }
 
-- (void)dealloc {
-    [_device release];
-    [super dealloc];
+- (NSUInteger)maximumDrawableCount {
+    return _maximumDrawableCount;
 }
 
-- (nullable id<CAMetalDrawable>)nextDrawable {
-    id<MTLDevice> dev = _device ?: MTLCreateSystemDefaultDevice();
+- (void)setMaximumDrawableCount:(NSUInteger)count {
+    if (count < 2) count = 2;
+    if (count > EDEN_SWAPCHAIN_MAX_SLOTS) count = EDEN_SWAPCHAIN_MAX_SLOTS;
+    _maximumDrawableCount = count;
+}
+
+- (void)_resetRingLocked {
+    for (NSUInteger i = 0; i < EDEN_SWAPCHAIN_MAX_SLOTS; i++) {
+        [_slots[i].texture release];
+        _slots[i].texture = nil;
+        if (_slots[i].surface) {
+            CFRelease(_slots[i].surface);
+            _slots[i].surface = NULL;
+        }
+        _slots[i].inUse = NO;
+    }
+    _nextCursor = 0;
+}
+
+- (void)_retireSlotIndex:(NSUInteger)slotIndex {
+    pthread_mutex_lock(&_ringLock);
+    if (slotIndex < EDEN_SWAPCHAIN_MAX_SLOTS) {
+        _slots[slotIndex].inUse = NO;
+        pthread_cond_signal(&_ringCond);
+    }
+    pthread_mutex_unlock(&_ringLock);
+}
+
+static IOSurfaceRef eden_create_swapchain_iosurface(uint32_t w, uint32_t h, MTLPixelFormat fmt) {
+    uint32_t bpp = (uint32_t)MTLPixelFormatBytesPerPixel(fmt);
+    if (bpp == 0) bpp = 4;
+    uint32_t bpr = ((w * bpp) + 63u) & ~63u;
+    uint32_t allocSize = bpr * h;
+    uint32_t fourcc = (fmt == MTLPixelFormatRGBA8Unorm || fmt == MTLPixelFormatRGBA8Unorm_sRGB)
+        ? 0x52474241u /* 'RGBA' */
+        : 0x42475241u /* 'BGRA' */;
+
+    NSDictionary *props = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithUnsignedInt:w],         (id)kIOSurfaceWidth,
+        [NSNumber numberWithUnsignedInt:h],         (id)kIOSurfaceHeight,
+        [NSNumber numberWithUnsignedInt:bpp],       (id)kIOSurfaceBytesPerElement,
+        [NSNumber numberWithUnsignedInt:bpr],       (id)kIOSurfaceBytesPerRow,
+        [NSNumber numberWithUnsignedInt:allocSize], (id)kIOSurfaceAllocSize,
+        [NSNumber numberWithUnsignedInt:fourcc],    (id)kIOSurfacePixelFormat,
+        nil];
+    return IOSurfaceCreate((CFDictionaryRef)props);
+}
+
+- (id<CAMetalDrawable>)nextDrawable {
+    id<MTLDevice> dev = _device;
+    if (!dev) {
+        dev = [MTLCreateSystemDefaultDevice() autorelease];
+        self.device = dev;
+    }
     if (!dev) return nil;
 
-    NSUInteger w = (_drawableSize.width >= 1.0) ? (NSUInteger)_drawableSize.width : (NSUInteger)self.bounds.size.width;
-    NSUInteger h = (_drawableSize.height >= 1.0) ? (NSUInteger)_drawableSize.height : (NSUInteger)self.bounds.size.height;
-    if (w == 0) w = 256;
-    if (h == 0) h = 256;
+    uint32_t w = (uint32_t)_drawableSize.width;
+    uint32_t h = (uint32_t)_drawableSize.height;
+    if (w == 0 || h == 0) {
+        CGRect b = self.bounds;
+        CGFloat scale = self.contentsScale > 0.0 ? self.contentsScale : 1.0;
+        w = (uint32_t)(b.size.width * scale);
+        h = (uint32_t)(b.size.height * scale);
+    }
+    if (w == 0) w = 1;
+    if (h == 0) h = 1;
 
-    NSUInteger bpp = pixelFormatBytesPerPixel(_pixelFormat);
-    NSUInteger bpr = ((w * bpp) + 63) & ~(NSUInteger)63;
-    uint32_t pixFmt = 'BGRA';
+    MTLPixelFormat fmt = _pixelFormat ? _pixelFormat : MTLPixelFormatBGRA8Unorm;
+    NSUInteger ringCount = _maximumDrawableCount ? _maximumDrawableCount : 3;
+    if (ringCount > EDEN_SWAPCHAIN_MAX_SLOTS) ringCount = EDEN_SWAPCHAIN_MAX_SLOTS;
 
-    NSDictionary *props = @{
-        (id)kIOSurfaceWidth: @(w),
-        (id)kIOSurfaceHeight: @(h),
-        (id)kIOSurfaceBytesPerElement: @(bpp),
-        (id)kIOSurfaceBytesPerRow: @(bpr),
-        (id)kIOSurfaceAllocSize: @(bpr * h),
-        (id)kIOSurfacePixelFormat: @(pixFmt),
-    };
-    IOSurfaceRef surf = IOSurfaceCreate((CFDictionaryRef)props);
-    if (!surf) {
-        if (!_device) [dev release];
-        return nil;
+    pthread_mutex_lock(&_ringLock);
+
+    if (_ringWidth != w || _ringHeight != h || _ringFormat != fmt) {
+        [self _resetRingLocked];
+        _ringWidth = w;
+        _ringHeight = h;
+        _ringFormat = fmt;
     }
 
-    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_pixelFormat
-                                                                                    width:w
-                                                                                   height:h
-                                                                                mipmapped:NO];
-    desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-    id<MTLTexture> tex = [dev newTextureWithDescriptor:desc iosurface:surf plane:0];
-    if (!_device) [dev release];
-    if (!tex) {
-        CFRelease(surf);
-        return nil;
+    NSUInteger chosen = NSNotFound;
+    while (chosen == NSNotFound) {
+        for (NSUInteger i = 0; i < ringCount; i++) {
+            NSUInteger idx = (_nextCursor + i) % ringCount;
+            if (!_slots[idx].inUse) {
+                chosen = idx;
+                break;
+            }
+        }
+        if (chosen == NSNotFound) {
+            /* Wait for a retired surface via timeline-semaphore completion handler */
+            pthread_cond_wait(&_ringCond, &_ringLock);
+        }
     }
 
-    EdenCAMetalDrawable *drawable = [[[EdenCAMetalDrawable alloc] initWithLayer:self texture:tex surface:surf] autorelease];
-    [tex release];
-    CFRelease(surf);
+    if (!_slots[chosen].surface) {
+        IOSurfaceRef surf = eden_create_swapchain_iosurface(w, h, fmt);
+        if (!surf) {
+            pthread_mutex_unlock(&_ringLock);
+            return nil;
+        }
+        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt
+                                                                                      width:w
+                                                                                     height:h
+                                                                                  mipmapped:NO];
+        td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        td.storageMode = MTLStorageModeShared;
+        td.resourceOptions = MTLResourceStorageModeShared;
+        EdenMTLTexture *tex = (EdenMTLTexture *)[dev newTextureWithDescriptor:td iosurface:surf plane:0];
+        if (!tex) {
+            CFRelease(surf);
+            pthread_mutex_unlock(&_ringLock);
+            return nil;
+        }
+        _slots[chosen].surface = surf;
+        _slots[chosen].texture = tex;
+    }
+
+    _slots[chosen].inUse = YES;
+    _nextCursor = (chosen + 1) % ringCount;
+    EdenMTLTexture *slotTex = [_slots[chosen].texture retain];
+
+    pthread_mutex_unlock(&_ringLock);
+
+    EdenCAMetalDrawable *drawable = [[[EdenCAMetalDrawable alloc] init] autorelease];
+    drawable->_layer = [self retain];
+    drawable->_texture = slotTex;
+    drawable->_slotIndex = chosen;
+    drawable->_presented = NO;
     return drawable;
+}
+
+- (void)dealloc {
+    pthread_mutex_lock(&_ringLock);
+    [self _resetRingLocked];
+    pthread_mutex_unlock(&_ringLock);
+    pthread_cond_destroy(&_ringCond);
+    pthread_mutex_destroy(&_ringLock);
+    [_device release];
+    [super dealloc];
 }
 @end

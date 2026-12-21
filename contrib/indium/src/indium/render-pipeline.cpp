@@ -1,0 +1,461 @@
+#include <indium/render-pipeline.private.hpp>
+#include <indium/device.private.hpp>
+#include <indium/library.private.hpp>
+#include <indium/shader-capabilities.private.hpp>
+#include <indium/types.private.hpp>
+#include <indium/dynamic-vk.hpp>
+#include <indium/vertex-plan.private.hpp>
+
+#include <stdexcept>
+
+Indium::RenderPipelineState::~RenderPipelineState() {};
+
+std::shared_ptr<Indium::Device> Indium::PrivateRenderPipelineState::device() {
+	return _privateDevice;
+};
+
+Indium::PrivateRenderPipelineState::PrivateRenderPipelineState(std::shared_ptr<PrivateDevice> device, const RenderPipelineDescriptor& descriptor):
+	_privateDevice(device),
+	_descriptorSetLayouts(_privateDevice)
+{
+	_colorAttachments = descriptor.colorAttachments;
+	_vertexDescriptor = descriptor.vertexDescriptor;
+	_primitiveTopology = descriptor.inputPrimitiveTopology;
+	_rasterSampleCount = sampleCountToVk(descriptor.rasterSampleCount);
+
+	_vertexFunction = std::dynamic_pointer_cast<PrivateFunction>(descriptor.vertexFunction);
+	_fragmentFunction = std::dynamic_pointer_cast<PrivateFunction>(descriptor.fragmentFunction);
+
+	if (!_vertexFunction) {
+		throw std::runtime_error("Vertex function cannot be null in render pipeline");
+	}
+	if (_fragmentFunction && _fragmentFunction->functionInfo().writesStencilUnsupported) {
+		throw std::runtime_error("The fragment function writes the stencil reference, which this device cannot do (it has no VK_EXT_shader_stencil_export)");
+	}
+
+	// the descriptor set limits apply to the sets of both stages together
+	if (hasResourceArrays(_vertexFunction->functionInfo()) || (_fragmentFunction && hasResourceArrays(_fragmentFunction->functionInfo()))) {
+		auto totals = descriptorTotals(_vertexFunction->functionInfo());
+		if (_fragmentFunction) {
+			totals += descriptorTotals(_fragmentFunction->functionInfo());
+		}
+		auto reason = exceedsDescriptorSetLimits(_privateDevice->properties().limits, totals, "The render pipeline");
+		if (!reason.empty()) {
+			throw std::runtime_error(reason);
+		}
+	}
+
+	_descriptorSetLayouts.processFunction(_vertexFunction, 0);
+	_descriptorSetLayouts.processFunction(_fragmentFunction, 1);
+
+	if (_vertexDescriptor) {
+		// the locations the vertex function reads; a function that lists none (reflection from a
+		// producer that does not report inputs) keeps every described attribute
+		std::optional<std::unordered_set<size_t>> consumedLocations;
+		for (const auto& binding: _vertexFunction->functionInfo().bindings) {
+			if (binding.type == BindingType::VertexInput) {
+				if (!consumedLocations) {
+					consumedLocations.emplace();
+				}
+				consumedLocations->insert(binding.index);
+			}
+		}
+
+		auto plan = planVertexInput(*_vertexDescriptor, consumedLocations, PrivateDevice::fallbackBufferSize);
+
+		for (size_t vulkanIndex = 0; vulkanIndex < plan.bindings.size(); ++vulkanIndex) {
+			const auto& binding = plan.bindings[vulkanIndex];
+
+			VkVertexInputBindingDescription bindingDesc {};
+			bindingDesc.binding = vulkanIndex;
+			bindingDesc.stride = binding.stride;
+			bindingDesc.inputRate = binding.perInstance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
+			_vertexBindingDescs.push_back(bindingDesc);
+
+			_vertexInputBindings.push_back(binding.metalIndex);
+			_vertexInputFallbackSafe.push_back(binding.fallbackSafe);
+		}
+
+		for (const auto& attribute: plan.attributes) {
+			VkVertexInputAttributeDescription attrDesc {};
+			attrDesc.location = attribute.location;
+			attrDesc.binding = attribute.binding;
+			attrDesc.format = vertexFormatToVkFormat(attribute.format);
+			attrDesc.offset = attribute.offset;
+			_vertexAttrDescs.push_back(attrDesc);
+		}
+	}
+
+	VkPipelineLayoutCreateInfo layoutCreateInfo {};
+	layoutCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+	layoutCreateInfo.setLayoutCount = _descriptorSetLayouts.layouts.size();
+	layoutCreateInfo.pSetLayouts = _descriptorSetLayouts.layouts.data();
+
+	// the per-draw texture flags of the functions that read them (see FunctionReflection::textureFlags)
+	std::vector<VkPushConstantRange> pushRanges;
+	for (const auto& [function, stage]: { std::pair { _vertexFunction, VK_SHADER_STAGE_VERTEX_BIT }, std::pair { _fragmentFunction, VK_SHADER_STAGE_FRAGMENT_BIT } }) {
+		if (function) {
+			if (auto flags = function->functionInfo().textureFlags) {
+				pushRanges.push_back({ static_cast<VkShaderStageFlags>(stage), flags->pushConstantOffset, flags->pushConstantSize });
+			}
+		}
+	}
+	layoutCreateInfo.pushConstantRangeCount = pushRanges.size();
+	layoutCreateInfo.pPushConstantRanges = pushRanges.data();
+
+	if (DynamicVK::vkCreatePipelineLayout(_privateDevice->device(), &layoutCreateInfo, nullptr, &_pipelineLayout) != VK_SUCCESS) {
+		abort();
+	}
+};
+
+// Everything vkCreateGraphicsPipelines takes by pointer lives here, so that it outlives recreatePipeline() and a
+// variant can be created from it later. The members are only ever assigned to after construction, never moved.
+struct Indium::PrivateRenderPipelineState::PipelineRecipe {
+	std::string vertexFunctionName;
+	std::string fragmentFunctionName;
+	std::vector<VkPipelineShaderStageCreateInfo> stages;
+	// the fragment function's specialization with its sample count added, when it reads one
+	std::vector<VkSpecializationMapEntry> fragmentSpecializationEntries;
+	std::vector<uint32_t> fragmentSpecializationData;
+	VkSpecializationInfo fragmentSpecialization {};
+	VkPipelineVertexInputStateCreateInfo vertexInputState {};
+	VkPipelineInputAssemblyStateCreateInfo inputAssemblyState {};
+	VkPipelineTessellationStateCreateInfo tesselationState {};
+	VkPipelineViewportStateCreateInfo viewportState {};
+	VkPipelineRasterizationStateCreateInfo rasterizationState {};
+	VkPipelineMultisampleStateCreateInfo multisampleState {};
+	VkPipelineDepthStencilStateCreateInfo depthStencilState {};
+	std::vector<VkPipelineColorBlendAttachmentState> colorBlendStates;
+	VkPipelineColorBlendStateCreateInfo colorBlendState {};
+	std::vector<VkDynamicState> dynamicStates;
+	VkPipelineDynamicStateCreateInfo dynamicState {};
+	VkGraphicsPipelineCreateInfo pipelineCreateInfo {};
+
+	// a topology class is 0 for points, 1 for lines and 2 for triangles
+	// `renderPass` is the one the draw that asks for the pipeline is made in: any pass compatible with the one the
+	// recipe was first made for does, and unlike that one it is known to be alive
+	VkPipeline create(Indium::PrivateDevice& device, size_t topologyClass, bool lines, bool clamp, VkRenderPass renderPass) {
+		static constexpr VkPrimitiveTopology topologies[3] = {
+			VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+		};
+		inputAssemblyState.topology = topologies[topologyClass];
+		rasterizationState.polygonMode = lines ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
+		rasterizationState.depthClampEnable = clamp ? VK_TRUE : VK_FALSE;
+		pipelineCreateInfo.renderPass = renderPass;
+
+		VkPipeline pipeline = VK_NULL_HANDLE;
+		if (device.createGraphicsPipeline(pipelineCreateInfo, &pipeline) != VK_SUCCESS) {
+			return VK_NULL_HANDLE;
+		}
+		return pipeline;
+	}
+};
+
+Indium::PrivateRenderPipelineState::~PrivateRenderPipelineState() {
+	std::unique_lock lock(_mutex);
+	for (auto& passClass: _passClasses) {
+		destroyVariantsLocked(passClass);
+		destroyPipelinesLocked(passClass);
+	}
+
+	if (_pipelineLayout) {
+		DynamicVK::vkDestroyPipelineLayout(_privateDevice->device(), _pipelineLayout, nullptr);
+		_pipelineLayout = VK_NULL_HANDLE;
+	}
+};
+
+void Indium::PrivateRenderPipelineState::recreatePipeline(VkRenderPass compatibleRenderPass, bool force, bool inputAttachments) {
+	// without VK_FORMAT_A8_UNORM_KHR an A8Unorm attachment is the red channel of an R8 image (see PrivateDevice::textureVkFormat)
+	auto a8UnormIsStoredAsR8 = [this](PixelFormat format) {
+		return format == PixelFormat::A8Unorm && !_privateDevice->nativeA8UnormEnabled();
+	};
+	std::unique_lock lock(_mutex);
+	auto& passClass = _passClasses[inputAttachments ? 1 : 0];
+
+	if (!force && passClass.recipe) {
+		// assumes that the current pipeline is compatible with the given render pass
+		return;
+	}
+
+	destroyVariantsLocked(passClass);
+	destroyPipelinesLocked(passClass);
+
+	auto recipe = std::make_shared<PipelineRecipe>();
+
+	auto& vertexFunctionName = recipe->vertexFunctionName;
+	auto& fragmentFunctionName = recipe->fragmentFunctionName;
+	vertexFunctionName = _vertexFunction->name();
+	if (_fragmentFunction) {
+		fragmentFunctionName = _fragmentFunction->name();
+	}
+	auto& stages = recipe->stages;
+
+	VkPipelineShaderStageCreateInfo shaderStage {};
+	shaderStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+
+	shaderStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+	shaderStage.module = _vertexFunction->library()->shaderModule();
+	shaderStage.pName = vertexFunctionName.c_str();
+	shaderStage.pSpecializationInfo = _vertexFunction->specializationInfo();
+	stages.push_back(shaderStage);
+
+	if (_fragmentFunction) {
+		shaderStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+		// QUIRK: the source color of a blend into an extended-range attachment is clamped to the range of the format (codes 0 to
+		// 1023, alpha 0 to 1) before it is blended, so the fragment function clamps its outputs for those attachments. Other
+		// formats are not clamped. Not documented. Evidence: black-box observation on macOS 27.0.1 arm64 (tier 2).
+		// Test: the blend check of test/extended-range-formats.
+		std::vector<OutputClamp> clamps;
+		for (size_t i = 0; i < _colorAttachments.size(); ++i) {
+			const auto& attachment = _colorAttachments[i];
+			if (a8UnormIsStoredAsR8(attachment.pixelFormat)) {
+				clamps.push_back({ static_cast<uint32_t>(i), {}, {}, true });
+				continue;
+			}
+			if (attachment.blendingEnabled && pixelFormatIsExtendedRange(attachment.pixelFormat)) {
+				bool srgb = ExtendedRange::isSRGB(attachment.pixelFormat);
+				float low = ExtendedRange::decodeColor(0, srgb), high = ExtendedRange::decodeColor(ExtendedRange::maxRenderedCode, srgb);
+				clamps.push_back({ static_cast<uint32_t>(i), { low, low, low, 0.0f }, { high, high, high, 1.0f } });
+			}
+		}
+		shaderStage.module = _fragmentFunction->library()->fragmentModuleLinkedTo(fragmentFunctionName, _vertexFunction->functionInfo().stageInterface, clamps);
+		if (shaderStage.module == VK_NULL_HANDLE) {
+			shaderStage.module = _fragmentFunction->library()->shaderModule();
+		}
+		shaderStage.pName = fragmentFunctionName.c_str();
+		shaderStage.pSpecializationInfo = _fragmentFunction->specializationInfo();
+		if (auto id = _fragmentFunction->functionInfo().numSamplesSpecializationID) {
+			auto& entries = recipe->fragmentSpecializationEntries;
+			auto& data = recipe->fragmentSpecializationData;
+			if (auto functionSpecialization = shaderStage.pSpecializationInfo) {
+				entries.assign(functionSpecialization->pMapEntries, functionSpecialization->pMapEntries + functionSpecialization->mapEntryCount);
+				auto words = static_cast<const uint32_t*>(functionSpecialization->pData);
+				data.assign(words, words + functionSpecialization->dataSize / sizeof(uint32_t));
+			}
+			VkSpecializationMapEntry entry {};
+			entry.constantID = *id;
+			entry.offset = data.size() * sizeof(uint32_t);
+			entry.size = sizeof(uint32_t);
+			entries.push_back(entry);
+			// a VkSampleCountFlagBits value is the count it stands for
+			data.push_back(static_cast<uint32_t>(_rasterSampleCount));
+			auto& specialization = recipe->fragmentSpecialization;
+			specialization.mapEntryCount = entries.size();
+			specialization.pMapEntries = entries.data();
+			specialization.dataSize = data.size() * sizeof(uint32_t);
+			specialization.pData = data.data();
+			shaderStage.pSpecializationInfo = &specialization;
+		}
+		stages.push_back(shaderStage);
+	}
+
+	auto& vertexInputState = recipe->vertexInputState;
+	vertexInputState.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+	vertexInputState.vertexBindingDescriptionCount = _vertexBindingDescs.size();
+	vertexInputState.pVertexBindingDescriptions = _vertexBindingDescs.data();
+	vertexInputState.vertexAttributeDescriptionCount = _vertexAttrDescs.size();
+	vertexInputState.pVertexAttributeDescriptions = _vertexAttrDescs.data();
+
+	auto& inputAssemblyState = recipe->inputAssemblyState;
+	inputAssemblyState.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+
+	auto& tesselationState = recipe->tesselationState;
+	tesselationState.sType = VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO;
+
+	auto& viewportState = recipe->viewportState;
+	viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+
+	auto& rasterizationState = recipe->rasterizationState;
+	rasterizationState.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+	// polygonMode and depthClampEnable are set per pipeline in PipelineRecipe::create(): they have no core
+	// dynamic state, so a fill mode or depth clip mode other than the default is a variant of these pipelines
+	rasterizationState.lineWidth = 1.0f;
+
+	auto& multisampleState = recipe->multisampleState;
+	multisampleState.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+	multisampleState.rasterizationSamples = _rasterSampleCount;
+	multisampleState.minSampleShading = 1.0f;
+
+	auto& depthStencilState = recipe->depthStencilState;
+	depthStencilState.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+
+	auto& colorBlendStates = recipe->colorBlendStates;
+	for (const auto& colorInfo: _colorAttachments) {
+		VkPipelineColorBlendAttachmentState tmp;
+		tmp.blendEnable = colorInfo.blendingEnabled;
+		tmp.srcColorBlendFactor = blendFactorToVkBlendFactor(colorInfo.sourceRGBBlendFactor);
+		tmp.dstColorBlendFactor = blendFactorToVkBlendFactor(colorInfo.destinationRGBBlendFactor);
+		tmp.colorBlendOp = blendOperationToVkBlendOp(colorInfo.rgbBlendOperation);
+		tmp.srcAlphaBlendFactor = blendFactorToVkBlendFactor(colorInfo.sourceAlphaBlendFactor);
+		tmp.dstAlphaBlendFactor = blendFactorToVkBlendFactor(colorInfo.destinationAlphaBlendFactor);
+		tmp.alphaBlendOp = blendOperationToVkBlendOp(colorInfo.alphaBlendOperation);
+		tmp.colorWriteMask = colorWriteMaskToVkColorComponentFlags(colorInfo.writeMask);
+		if (a8UnormIsStoredAsR8(colorInfo.pixelFormat)) {
+			// An A8Unorm texture is the red channel of an R8 image: what Metal blends and masks as alpha is the red of the
+			// image, so the alpha equation is the color equation of the attachment and the alpha bit of the write mask is the
+			// red bit (the fragment's alpha is moved into the red of the output, see OutputClamp::alphaToRed).
+			// The primary source's alpha stays in its alpha and is also in its red, while a dual-source
+			// secondary blend output (Index 1) is not shuffled and keeps its alpha in alpha, so Source1Color
+			// factors map to Source1Alpha as well.
+			tmp.srcColorBlendFactor = a8UnormAlphaFactorAsRed(tmp.srcAlphaBlendFactor);
+			tmp.dstColorBlendFactor = a8UnormAlphaFactorAsRed(tmp.dstAlphaBlendFactor);
+			tmp.colorBlendOp = tmp.alphaBlendOp;
+			tmp.colorWriteMask = (colorInfo.writeMask & ColorWriteMask::Alpha) != ColorWriteMask::None ? VK_COLOR_COMPONENT_R_BIT : 0;
+		}
+		if (colorInfo.pixelFormat == PixelFormat::A8Unorm) {
+			// An A8Unorm attachment has only the alpha channel, so the alpha operation is the only one that applies (the
+			// colour operation of the descriptor does not reach the stored byte). Vulkan evaluates the alpha operation for
+			// the alpha component, but a driver that blends an alpha-only format as a colour channel (lavapipe does) would
+			// apply the colour operation: make both the alpha one. The R8 fallback above does that already.
+			tmp.colorBlendOp = tmp.alphaBlendOp;
+		}
+		// an attachment slot without a format has nothing to write to
+		if (colorInfo.pixelFormat == PixelFormat::Invalid) {
+			tmp.colorWriteMask = 0;
+		}
+		colorBlendStates.push_back(tmp);
+	}
+	// as many attachments as the subpass of a render pass this pipeline draws in, which leaves out the slots
+	// after its last one with a texture (see PrivateRenderCommandEncoder): the slots after the last one with a
+	// pixel format, since a pipeline draws only in a pass whose textures have its formats
+	for (size_t slot = _colorAttachments.size(); slot > 0 && _colorAttachments[slot - 1].pixelFormat == PixelFormat::Invalid; --slot) {
+		colorBlendStates.pop_back();
+	}
+	auto& colorBlendState = recipe->colorBlendState;
+	colorBlendState.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+	colorBlendState.attachmentCount = colorBlendStates.size();
+	colorBlendState.pAttachments = colorBlendStates.data();
+
+	auto& dynamicStates = recipe->dynamicStates;
+	dynamicStates = {
+		VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT,
+		VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT,
+		VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY,
+		VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE,
+		VK_DYNAMIC_STATE_CULL_MODE,
+		VK_DYNAMIC_STATE_FRONT_FACE,
+
+		VK_DYNAMIC_STATE_DEPTH_BIAS,
+		VK_DYNAMIC_STATE_DEPTH_BOUNDS,
+		VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
+		VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
+		VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
+		VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+		VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE,
+
+		VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
+		VK_DYNAMIC_STATE_STENCIL_OP,
+		VK_DYNAMIC_STATE_STENCIL_REFERENCE,
+		VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE,
+		VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
+
+		VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+		VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE,
+	};
+	auto& dynamicState = recipe->dynamicState;
+	dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+	dynamicState.dynamicStateCount = dynamicStates.size();
+	dynamicState.pDynamicStates = dynamicStates.data();
+
+	auto& pipelineCreateInfo = recipe->pipelineCreateInfo;
+	pipelineCreateInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+	pipelineCreateInfo.stageCount = stages.size();
+	pipelineCreateInfo.pStages = stages.data();
+	pipelineCreateInfo.pVertexInputState = &vertexInputState;
+	pipelineCreateInfo.pInputAssemblyState = &inputAssemblyState;
+	pipelineCreateInfo.pTessellationState = &tesselationState;
+	pipelineCreateInfo.pViewportState = &viewportState;
+	pipelineCreateInfo.pRasterizationState = &rasterizationState;
+	pipelineCreateInfo.pMultisampleState = &multisampleState;
+	pipelineCreateInfo.pDepthStencilState = &depthStencilState;
+	pipelineCreateInfo.pColorBlendState = &colorBlendState;
+	pipelineCreateInfo.pDynamicState = &dynamicState;
+	pipelineCreateInfo.layout = _pipelineLayout;
+	pipelineCreateInfo.renderPass = compatibleRenderPass;
+
+	// we can set the primitive topology dynamically, but unfortunately, we can only set it for a different topology
+	// in the same topology class that the pipeline was created for. this means we need up to 3 pipelines
+	// (one for each topology class) rather than 5 (one for each primitive topology). A driver compiles the shaders
+	// for each of them, and most pipeline states only ever draw one class of primitives (triangles), so each is made
+	// when the first draw of its class asks for it (pipelineFor()), together with the other fill and depth clip modes.
+	passClass.recipe = std::move(recipe);
+};
+
+std::string Indium::PrivateRenderPipelineState::timingName() const {
+	return "render " + _vertexFunction->name() + " " + (_fragmentFunction ? _fragmentFunction->name() : std::string());
+};
+
+const Indium::FunctionInfo& Indium::PrivateRenderPipelineState::vertexFunctionInfo() {
+	return _vertexFunction->functionInfo();
+};
+
+const Indium::FunctionInfo& Indium::PrivateRenderPipelineState::fragmentFunctionInfo() {
+	if (!_fragmentFunction) {
+		static const FunctionInfo empty {};
+		return empty;
+	}
+	return _fragmentFunction->functionInfo();
+};
+
+void Indium::PrivateRenderPipelineState::destroyPipelinesLocked(PassClass& passClass) {
+	for (auto& pipeline: passClass.pipelines) {
+		if (pipeline != VK_NULL_HANDLE) {
+			DynamicVK::vkDestroyPipeline(_privateDevice->device(), pipeline, nullptr);
+			pipeline = VK_NULL_HANDLE;
+		}
+	}
+};
+
+void Indium::PrivateRenderPipelineState::destroyVariantsLocked(PassClass& passClass) {
+	for (auto& [key, pipeline]: passClass.variants) {
+		if (pipeline != VK_NULL_HANDLE) {
+			DynamicVK::vkDestroyPipeline(_privateDevice->device(), pipeline, nullptr);
+		}
+	}
+	passClass.variants.clear();
+};
+
+VkPipeline Indium::PrivateRenderPipelineState::pipelineFor(size_t topologyClass, bool lines, bool clamp, bool inputAttachments, VkRenderPass renderPass) {
+	std::unique_lock lock(_mutex);
+	auto& passClass = _passClasses[inputAttachments ? 1 : 0];
+
+	// a mode the device cannot do is ignored, and so are the ones that mean nothing for the topology
+	lines = lines && topologyClass == 2 && _privateDevice->fillModeNonSolidEnabled();
+	clamp = clamp && _privateDevice->depthClampEnabled();
+
+	if (!passClass.recipe) {
+		// recreatePipeline() has not been called for this class of passes, so there is nothing to draw with
+		abort();
+	}
+
+	// the default fill mode and depth clip mode of the class: the other combinations are variants of it
+	VkPipeline& defaultPipeline = passClass.pipelines[topologyClass];
+	if (defaultPipeline == VK_NULL_HANDLE) {
+		defaultPipeline = passClass.recipe->create(*_privateDevice, topologyClass, false, false, renderPass);
+		if (defaultPipeline == VK_NULL_HANDLE) {
+			std::set<uint32_t> caps = _vertexFunction->library()->capabilities();
+			if (_fragmentFunction) {
+				const auto& fragCaps = _fragmentFunction->library()->capabilities();
+				caps.insert(fragCaps.begin(), fragCaps.end());
+			}
+			throw std::runtime_error(formatPipelineCreationFailure(
+				timingName(), caps, _privateDevice->shaderCapabilityFeatures()));
+		}
+	}
+
+	if (!lines && !clamp) {
+		return defaultPipeline;
+	}
+
+	uint32_t key = static_cast<uint32_t>(topologyClass) | (lines ? 4u : 0u) | (clamp ? 8u : 0u);
+
+	auto found = passClass.variants.find(key);
+	if (found != passClass.variants.end()) {
+		return found->second != VK_NULL_HANDLE ? found->second : defaultPipeline;
+	}
+
+	// a variant that cannot be made is remembered as such, and the draw uses the default pipeline
+	VkPipeline variant = passClass.recipe->create(*_privateDevice, topologyClass, lines, clamp, renderPass);
+	passClass.variants.emplace(key, variant);
+	return variant != VK_NULL_HANDLE ? variant : defaultPipeline;
+};
