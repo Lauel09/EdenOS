@@ -176,6 +176,12 @@ static void dlTick(void *ctx) {
                     kCVTimeStampRateScalarValid;
         out = now;
         out.videoTime = (int64_t)(frame + 1) * period;
+        uint64_t period_ns = (vb_ref_ns > 0) ? vb_ref_ns : (1000000000ULL / 60ULL);
+        uint64_t period_ticks = (uint64_t)((double)period_ns *
+            (double)(dl->timebase.denom ? dl->timebase.denom : 1) /
+            (double)(dl->timebase.numer ? dl->timebase.numer : 1));
+        if (period_ticks == 0) period_ticks = 1;
+        out.hostTime = host + period_ticks;
         CVOptionFlags flagsOut = 0;
         cb((CVDisplayLinkRef)dl, &now, &out, 0, &flagsOut, info);
     }

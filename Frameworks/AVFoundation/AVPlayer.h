@@ -4,6 +4,7 @@
 
 #import <Foundation/Foundation.h>
 #import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
 #import <AVFoundation/AVAsset.h>
 
 typedef NS_ENUM(NSInteger, AVPlayerItemStatus) {
@@ -18,6 +19,25 @@ typedef NS_ENUM(NSInteger, AVPlayerStatus) {
     AVPlayerStatusFailed      = 2
 };
 
+@interface AVPlayerItemOutput : NSObject
+
+- (CMTime)itemTimeForHostTime:(CFTimeInterval)hostTimeInSeconds;
+- (CMTime)itemTimeForMachAbsoluteTime:(int64_t)machAbsoluteTime;
+
+@property (nonatomic) BOOL suppressesPlayerRendering;
+
+@end
+
+@interface AVPlayerItemVideoOutput : AVPlayerItemOutput
+
+- (instancetype)initWithPixelBufferAttributes:(NSDictionary *)pixelBufferAttributes;
+
+- (BOOL)hasNewPixelBufferForItemTime:(CMTime)itemTime;
+- (CVPixelBufferRef)copyPixelBufferForItemTime:(CMTime)itemTime
+                            itemTimeForDisplay:(CMTime *)outItemTimeForDisplay CF_RETURNS_RETAINED;
+
+@end
+
 @interface AVPlayerItem : NSObject
 
 + (instancetype)playerItemWithURL:(NSURL *)URL;
@@ -29,8 +49,12 @@ typedef NS_ENUM(NSInteger, AVPlayerStatus) {
 @property (nonatomic, readonly) AVPlayerItemStatus status;
 @property (nonatomic, readonly) NSError *error;
 @property (nonatomic, readonly) CMTime duration;
+@property (nonatomic, readonly) CMTimebaseRef timebase;
+@property (nonatomic, readonly) NSArray *outputs;
 
 - (CMTime)currentTime;
+- (void)addOutput:(AVPlayerItemOutput *)output;
+- (void)removeOutput:(AVPlayerItemOutput *)output;
 - (void)seekToTime:(CMTime)time completionHandler:(void (^)(BOOL finished))completionHandler;
 - (void)seekToTime:(CMTime)time
    toleranceBefore:(CMTime)toleranceBefore

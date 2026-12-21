@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
-# AVFoundation.framework -- Clean-room AVAudio*, AVAsset*, AVPlayer*,
-# and AVCaptureDevice wired onto EdenOS CoreAudio, AudioToolbox,
-# CoreVideo, and CoreMedia.
+# AVFoundation.framework -- Clean-room AVAudio*, AVAsset*, AVAssetReader,
+# AVPlayer*, AVPlayerLayer, and AVCaptureDevice wired onto EdenOS CoreAudio,
+# AudioToolbox, CoreVideo, CoreMedia, VideoToolbox, QuartzCore, and shared
+# LGPL FFmpeg (.dylib).
 
 FRAMEWORK = AVFoundation
 FMWK_VERSION = A
@@ -11,22 +12,27 @@ SUBDIR =
 MK_WERROR = no
 MK_INSTALLLIB = no
 
-SRCS = AVAudio.m AVAssetPlayer.m
+SRCS = AVAudio.m AVAssetPlayer.m AVAssetReader.m AVPlayerLayer.m
 HEADERS = AVFoundation.h AVMediaFormat.h AVAudioFormat.h AVAudioBuffer.h \
-	AVAudioFile.h AVAudioPlayer.h AVAudioEngine.h AVAsset.h AVPlayer.h AVCaptureDevice.h
+	AVAudioFile.h AVAudioPlayer.h AVAudioEngine.h AVAsset.h AVAssetReader.h \
+	AVPlayer.h AVPlayerLayer.h AVCaptureDevice.h
 RESOURCES = Info.plist
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \
 	-I${.CURDIR} -I${.CURDIR}/.. \
+	-I${SYSROOT_DIR}/usr/include \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-Wall -Wextra -Wno-four-char-constants -Wno-nullability-completeness
 LDFLAGS += --sysroot=${EDEN_SDKROOT} \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
+	-L${SYSROOT_DIR}/usr/lib \
 	-framework Foundation -framework CoreFoundation -framework CoreMedia \
 	-framework CoreAudio -framework AudioToolbox -framework CoreVideo \
-	-lobjc -lm -lSystem \
+	-framework VideoToolbox -framework QuartzCore -framework IOSurface -framework CoreGraphics \
+	-lavformat -lavcodec -lswresample -lavutil \
+	-lobjc -lm -lpthread -lSystem \
 	-Wl,-current_version,2.0.0 -Wl,-compatibility_version,1.0.0
 
 fmwk-install-hook:

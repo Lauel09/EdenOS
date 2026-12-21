@@ -1,8 +1,8 @@
 FRAMEWORK=CoreVideo
 FMWK_VERSION=A
 
-SRCS= CVBase.m CVBuffer.m CVPixelBuffer.m CVDisplayLink.m
-HEADERS= CVBase.h CVBuffer.h CVImageBuffer.h CVPixelBuffer.h CVPixelBufferIOSurface.h CVDisplayLink.h CVReturn.h CoreVideo.h
+SRCS= CVBase.m CVBuffer.m CVPixelBuffer.m CVPixelBufferPool.m CVDisplayLink.m
+HEADERS= CVBase.h CVBuffer.h CVImageBuffer.h CVPixelBuffer.h CVPixelBufferIOSurface.h CVPixelBufferPool.h CVDisplayLink.h CVReturn.h CoreVideo.h
 RESOURCES=Info.plist
 
 SLF = /System/Library/Frameworks

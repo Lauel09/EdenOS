@@ -1,10 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* CVPixelBuffer: IOSurface-backed and heap-backed image buffers with planar
-   and packed layouts, lock/base-address accounting and CVBuffer attachments.
-   Host-pinned geometry (tools/tests/F176-corevideo-accelerate): row stride is
-   64-byte aligned, 420 chroma planes share the luma stride, a buffer is only
-   addressable while locked, and pixel-buffer creation rejects unknown format
-   codes (-6680) and zero dimensions (-6661). */
+   and packed layouts, lock/base-address accounting, CVPixelBufferPool
+   recycling, and CVBuffer attachments. */
 #import "CVBufferInternal.h"
 #import <CoreVideo/CVPixelBuffer.h>
 #import <CoreVideo/CVPixelBufferIOSurface.h>
@@ -23,21 +20,28 @@ const CFStringRef kCVPixelBufferCGImageCompatibilityKey = CFSTR("CGImageCompatib
 const CFStringRef kCVPixelBufferCGBitmapContextCompatibilityKey = CFSTR("CGBitmapContextCompatibility");
 const CFStringRef kCVPixelBufferMetalCompatibilityKey = CFSTR("MetalCompatibility");
 
+typedef void (*CVPoolRecycleFn)(void *poolState, IOSurfaceRef surface, void *heapBuf, size_t dataSize);
+
 typedef struct {
     OSType pf;
     uint8_t planes;
-    uint8_t bpp;
+    uint8_t bpp;       /* plane 0 bytes per pixel/element */
+    uint8_t chromaBpe; /* chroma plane(s) bytes per element: 2 for NV12 (CbCr), 1 for YUV420P */
     uint8_t subsW;
     uint8_t subsH;
 } CVFormatInfo;
 
 static const CVFormatInfo kFormats[] = {
-    { 'BGRA', 1, 4, 1, 1 },
-    { 'L008', 1, 1, 1, 1 },
-    { '2vuy', 1, 2, 1, 1 },
-    { '420v', 2, 1, 2, 2 },
-    { '420f', 2, 1, 2, 2 },
-    { 'y420', 3, 1, 2, 2 },
+    { 'BGRA', 1, 4, 0, 1, 1 },
+    { 'RGBA', 1, 4, 0, 1, 1 },
+    { 'ABGR', 1, 4, 0, 1, 1 },
+    { 0x00000020, 1, 4, 0, 1, 1 }, /* 32ARGB */
+    { 'L008', 1, 1, 0, 1, 1 },
+    { '2vuy', 1, 2, 0, 1, 1 },
+    { 'yuvs', 1, 2, 0, 1, 1 },
+    { '420v', 2, 1, 2, 2, 2 },     /* NV12 video range: Y (1 B/px) + CbCr (2 B/chroma-sample) */
+    { '420f', 2, 1, 2, 2, 2 },     /* NV12 full range */
+    { 'y420', 3, 1, 1, 2, 2 },     /* I420 planar: Y + U + V (1 B/sample each) */
 };
 
 static const CVFormatInfo *format_info(OSType pf) {
@@ -55,6 +59,7 @@ typedef struct {
     int planeCount;
     size_t planeWidth[4];
     size_t planeHeight[4];
+    size_t planeBpe[4];
     size_t planeBpr[4];
     size_t planeOffset[4];
     int lockCount;
@@ -62,6 +67,8 @@ typedef struct {
     int ownsMemory;
     void (*releaseCallback)(void *releaseRefCon, const void *baseAddress);
     void *releaseRefCon;
+    void *poolState;
+    CVPoolRecycleFn poolRecycleFn;
     OSType pixelFormat;
     pthread_mutex_t lock;
 } CVPixelBufferStorage;
@@ -71,11 +78,21 @@ static CFTypeID cvTypeID = _kCFRuntimeNotATypeID;
 
 static void cvFinalize(CFTypeRef cf) {
     CVPixelBufferStorage *pb = (CVPixelBufferStorage *)(uintptr_t)cf;
-    if (pb->iosurface) CFRelease(pb->iosurface);
+    if (pb->poolRecycleFn) {
+        IOSurfaceRef s = pb->iosurface;
+        void *heap = pb->ownsMemory ? pb->baseAddress : NULL;
+        size_t dsz = pb->dataSize;
+        pb->iosurface = NULL;
+        pb->baseAddress = NULL;
+        pb->ownsMemory = 0;
+        pb->poolRecycleFn(pb->poolState, s, heap, dsz);
+    } else {
+        if (pb->iosurface) CFRelease(pb->iosurface);
+        if (pb->releaseCallback) pb->releaseCallback(pb->releaseRefCon, pb->baseAddress);
+        else if (pb->ownsMemory) free(pb->baseAddress);
+    }
     for (int i = 0; i < 2; i++)
         if (pb->buf.attachments[i]) CFRelease(pb->buf.attachments[i]);
-    if (pb->releaseCallback) pb->releaseCallback(pb->releaseRefCon, pb->baseAddress);
-    else if (pb->ownsMemory) free(pb->baseAddress);
     pthread_mutex_destroy(&pb->lock);
 }
 
@@ -100,23 +117,41 @@ static CVPixelBufferStorage *cvAlloc(void) {
     return pb;
 }
 
-static size_t align64(size_t v) {
-    return (v + 63) & ~(size_t)63;
+static size_t alignUp(size_t v, size_t a) {
+    if (a < 64) a = 64;
+    return (v + a - 1) & ~(a - 1);
 }
 
-static void computeGeometry(CVPixelBufferStorage *pb, const CVFormatInfo *fi, size_t w, size_t h) {
+static size_t requestedAlignment(CFDictionaryRef attrs) {
+    size_t align = 64;
+    if (attrs) {
+        CFTypeRef v = CFDictionaryGetValue(attrs, kCVPixelBufferBytesPerRowAlignmentKey);
+        if (v && CFGetTypeID(v) == CFNumberGetTypeID()) {
+            long long av = 0;
+            if (CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &av) && av > 64) {
+                size_t u = (size_t)av;
+                /* Round up to power of two if needed */
+                if ((u & (u - 1)) == 0 && u <= 4096) align = u;
+            }
+        }
+    }
+    return align;
+}
+
+static void computeGeometry(CVPixelBufferStorage *pb, const CVFormatInfo *fi, size_t w, size_t h, size_t align) {
     pb->planeCount = fi->planes;
     size_t off = 0;
     for (int i = 0; i < fi->planes; i++) {
         size_t pw = i ? (w + fi->subsW - 1) / fi->subsW : w;
         size_t ph = i ? (h + fi->subsH - 1) / fi->subsH : h;
-        size_t bpp = i ? 1 : fi->bpp;
-        size_t bpr = align64(pw * bpp);
+        size_t bpe = i ? (size_t)fi->chromaBpe : (size_t)fi->bpp;
+        size_t bpr = alignUp(pw * bpe, align);
         pb->planeWidth[i] = pw;
         pb->planeHeight[i] = ph;
+        pb->planeBpe[i] = bpe;
         pb->planeBpr[i] = bpr;
         pb->planeOffset[i] = off;
-        off = align64(off + bpr * ph);
+        off = alignUp(off + bpr * ph, 64);
     }
     pb->bytesPerRow = pb->planeBpr[0];
     pb->dataSize = off;
@@ -149,7 +184,7 @@ static IOSurfaceRef createIOSurface(CVPixelBufferStorage *pb, CFDictionaryRef at
                 &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
             setint(pd, kIOSurfacePlaneWidth, (long long)pb->planeWidth[i]);
             setint(pd, kIOSurfacePlaneHeight, (long long)pb->planeHeight[i]);
-            setint(pd, kIOSurfacePlaneBytesPerElement, 1);
+            setint(pd, kIOSurfacePlaneBytesPerElement, (long long)pb->planeBpe[i]);
             setint(pd, kIOSurfacePlaneBytesPerRow, (long long)pb->planeBpr[i]);
             setint(pd, kIOSurfacePlaneOffset, (long long)pb->planeOffset[i]);
             setint(pd, kIOSurfacePlaneSize, (long long)(pb->planeBpr[i] * pb->planeHeight[i]));
@@ -166,8 +201,39 @@ static IOSurfaceRef createIOSurface(CVPixelBufferStorage *pb, CFDictionaryRef at
     return s;
 }
 
-static CVReturn cvCreateCommon(size_t width, size_t height, OSType pf, CFDictionaryRef attrs,
-                               int wantIOSurface, CVPixelBufferRef *out) {
+static void syncGeometryFromIOSurface(CVPixelBufferStorage *pb, IOSurfaceRef surface, const CVFormatInfo *fi) {
+    size_t sp = IOSurfaceGetPlaneCount(surface);
+    if (sp > 1 && sp <= 4) {
+        pb->planeCount = (int)sp;
+        for (size_t i = 0; i < sp; i++) {
+            pb->planeWidth[i] = IOSurfaceGetWidthOfPlane(surface, i);
+            pb->planeHeight[i] = IOSurfaceGetHeightOfPlane(surface, i);
+            pb->planeBpe[i] = IOSurfaceGetBytesPerElementOfPlane(surface, i);
+            pb->planeBpr[i] = IOSurfaceGetBytesPerRowOfPlane(surface, i);
+            pb->planeOffset[i] = IOSurfaceGetOffsetOfPlane(surface, i);
+        }
+        pb->bytesPerRow = pb->planeBpr[0];
+        pb->dataSize = IOSurfaceGetAllocSize(surface);
+    } else if (fi && fi->planes > 1) {
+        /* Fallback if surface has planar pixel format without plane dicts */
+        computeGeometry(pb, fi, IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface), 64);
+    } else {
+        pb->planeCount = 1;
+        pb->planeWidth[0] = IOSurfaceGetWidth(surface);
+        pb->planeHeight[0] = IOSurfaceGetHeight(surface);
+        pb->planeBpe[0] = IOSurfaceGetBytesPerElement(surface);
+        pb->planeBpr[0] = IOSurfaceGetBytesPerRow(surface);
+        pb->planeOffset[0] = 0;
+        pb->bytesPerRow = pb->planeBpr[0];
+        pb->dataSize = pb->bytesPerRow * pb->planeHeight[0];
+    }
+}
+
+CVReturn _CVPixelBufferCreateWithRecycledBacking(
+    size_t width, size_t height, OSType pf, CFDictionaryRef attrs,
+    int wantIOSurface, IOSurfaceRef recycledSurface, void *recycledHeap, size_t recycledHeapSize,
+    void *poolState, CVPoolRecycleFn recycleFn, CVPixelBufferRef *out)
+{
     if (!out) return kCVReturnInvalidArgument;
     *out = NULL;
     const CVFormatInfo *fi = format_info(pf);
@@ -178,19 +244,33 @@ static CVReturn cvCreateCommon(size_t width, size_t height, OSType pf, CFDiction
     pb->pixelFormat = pf;
     pb->buf.width = (int32_t)width;
     pb->buf.height = (int32_t)height;
-    computeGeometry(pb, fi, width, height);
+    computeGeometry(pb, fi, width, height, requestedAlignment(attrs));
     if (wantIOSurface) {
-        IOSurfaceRef s = createIOSurface(pb, attrs, width, height, pf, fi);
+        IOSurfaceRef s = recycledSurface ? recycledSurface : createIOSurface(pb, attrs, width, height, pf, fi);
         if (!s) { CFRelease(pb); return kCVReturnAllocationFailed; }
         pb->iosurface = s;
         pb->baseAddress = IOSurfaceGetBaseAddress(s);
+        syncGeometryFromIOSurface(pb, s, fi);
     } else {
-        pb->baseAddress = calloc(1, pb->dataSize ? pb->dataSize : 1);
-        if (!pb->baseAddress) { CFRelease(pb); return kCVReturnAllocationFailed; }
+        if (recycledHeap && recycledHeapSize >= pb->dataSize) {
+            pb->baseAddress = recycledHeap;
+        } else {
+            if (recycledHeap) free(recycledHeap);
+            pb->baseAddress = calloc(1, pb->dataSize ? pb->dataSize : 1);
+            if (!pb->baseAddress) { CFRelease(pb); return kCVReturnAllocationFailed; }
+        }
         pb->ownsMemory = 1;
     }
+    pb->poolState = poolState;
+    pb->poolRecycleFn = recycleFn;
     *out = (CVPixelBufferRef)pb;
     return kCVReturnSuccess;
+}
+
+static CVReturn cvCreateCommon(size_t width, size_t height, OSType pf, CFDictionaryRef attrs,
+                               int wantIOSurface, CVPixelBufferRef *out) {
+    return _CVPixelBufferCreateWithRecycledBacking(
+        width, height, pf, attrs, wantIOSurface, NULL, NULL, 0, NULL, NULL, out);
 }
 
 CVPixelBufferRef CVPixelBufferRetain(CVPixelBufferRef texture) {
@@ -232,6 +312,7 @@ CVReturn CVPixelBufferCreateWithBytes(CFAllocatorRef allocator, size_t width, si
     pb->planeCount = 1;
     pb->planeWidth[0] = width;
     pb->planeHeight[0] = height;
+    pb->planeBpe[0] = fi->bpp;
     pb->planeBpr[0] = bytesPerRow;
     pb->bytesPerRow = bytesPerRow;
     pb->dataSize = bytesPerRow * height;
@@ -253,21 +334,16 @@ CVReturn CVPixelBufferCreateWithIOSurface(CFAllocatorRef allocator, IOSurfaceRef
     OSType pf = IOSurfaceGetPixelFormat(surface);
     if (w == 0 || h == 0) return kCVReturnInvalidArgument;
     const CVFormatInfo *fi = format_info(pf);
-    if (!fi || fi->planes > 1) return kCVReturnInvalidPixelFormat;
+    if (!fi) return kCVReturnInvalidPixelFormat;
     CVPixelBufferStorage *pb = cvAlloc();
     if (!pb) return kCVReturnAllocationFailed;
     pb->pixelFormat = pf;
     pb->buf.width = (int32_t)w;
     pb->buf.height = (int32_t)h;
-    pb->planeCount = 1;
-    pb->planeWidth[0] = w;
-    pb->planeHeight[0] = h;
-    pb->planeBpr[0] = IOSurfaceGetBytesPerRow(surface);
-    pb->bytesPerRow = pb->planeBpr[0];
-    pb->dataSize = pb->bytesPerRow * h;
     CFRetain(surface);
     pb->iosurface = surface;
     pb->baseAddress = IOSurfaceGetBaseAddress(surface);
+    syncGeometryFromIOSurface(pb, surface, fi);
     *pixelBufferOut = (CVPixelBufferRef)pb;
     return kCVReturnSuccess;
 }

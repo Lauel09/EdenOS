@@ -7,6 +7,7 @@
 #import <CoreAudio/CoreAudio.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreVideo/CoreVideo.h>
+#import <VideoToolbox/VideoToolbox.h>
 
 #import <AVFoundation/AVMediaFormat.h>
 #import <AVFoundation/AVAudioFormat.h>
@@ -15,7 +16,9 @@
 #import <AVFoundation/AVAudioPlayer.h>
 #import <AVFoundation/AVAudioEngine.h>
 #import <AVFoundation/AVAsset.h>
+#import <AVFoundation/AVAssetReader.h>
 #import <AVFoundation/AVPlayer.h>
+#import <AVFoundation/AVPlayerLayer.h>
 #import <AVFoundation/AVCaptureDevice.h>
 
 #endif /* EDEN_AVFOUNDATION_H */
