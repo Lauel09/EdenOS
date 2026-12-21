@@ -11,9 +11,9 @@ Updated: 2026-12-21. **Director & workers: read this file + `HARD-BLOCKERS.md` +
 
 ## Priority 0 — Live QEMU Desktop & Kernel Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
 Dispatch these **first** whenever a slot is free:
-1. **`P0-LIVE-2`** — Global text Y-coordinate/flip bug across `O2Font`/`AppKit`/`SystemUIServer`/`Dock` + broken `Atlas.app` fonts (`O2Font` half DONE; `P8-FONT-4` closes AppKit half).
-2. **`P0-LIVE-8`** — `amd64` `SkyLightServer` `set_surface` port lookup failures (`IOSurfaceRoot unavailable`) breaking menus, status icons, Dock & apps (`QA-03`).
-3. **`P0-LIVE-6` + `P0-LIVE-14`** — `loginwindow` Lock Screen pointer shielding & valid `eden` password unlock (`QA-01`, `QA-33`).
+1. **`P0-LIVE-8`** — `amd64` `SkyLightServer` `set_surface` port lookup failures (`IOSurfaceRoot unavailable`) breaking menus, status icons, Dock & apps (`QA-03`).
+2. **`P0-LIVE-6` + `P0-LIVE-14`** — `loginwindow` Lock Screen pointer shielding & valid `eden` password unlock (`QA-01`, `QA-33`).
+3. **`P0-LIVE-12` (`QA-31` + `QA-45`)** — Top-bar Eden/App/File menu click `SIGSEGV` across frontmost & background apps (`SystemUIServer`/`AppKit`).
 4. **`P0-LIVE-5` + `P0-LIVE-15`** — `Alacritty.app` blank window / `Cmd+C` dual `SIGSEGV` (`QA-37`) + stop staging test harnesses in `/Applications` (`P0-LIVE-5a` Dock filter DONE).
 5. **`P0-LIVE-11`** — Resolution- & HiDPI-independent desktop across `1280x800@1x`, `1920x1080@1x`, `2560x1600@2x` (`arm64` + `amd64`).
 
@@ -25,7 +25,7 @@ Dispatch these **first** whenever a slot is free:
 | Pri | Ticket | Scope & Spec | Status / Dependency |
 |---:|---|---|---|
 | **1a** | **`P8-FONT-3`** | HarfBuzz 14.4 (`MIT`) + ICU 78.3 `CoreText` + `COLRv1`, deleted `KTShaping.m` / `gperf` / `gettext-tiny` / `xz` | **DONE** (`18/18` dual-arch bit-identical PASS); unblocks `P8-FONT-4` & `P8-WEB-2..4` |
-| **1b** | **`P8-FONT-4`** | Delete legacy `AppKit/{KTFont_FT,O2Font_FT,O2Context_builtin_FT}.*`, route `NSWindow` -> `O2Context_builtin`, `13pt` defaults, typography gate | **UNBLOCKED** (`P8-FONT-3` DONE; also closes `P0-LIVE-2`/`P0-LIVE-9`/`P2-LIVE-1` AppKit text bugs!) |
+| **1b** | **`P8-FONT-4`** | Delete legacy `AppKit/{KTFont_FT,O2Font_FT,O2Context_builtin_FT}.*`, route `NSWindow` -> `O2Context_builtin`, `13pt` defaults, typography gate | **DONE** (`32/32` dual-arch `diff-oracle` PASS; closes `P0-LIVE-2`/`P0-LIVE-9`!) |
 | **2** | **`P8-SUI-4`** | Close Stage 4 SwiftUI to 100%: SDK `.swiftinterface`/`.swiftmodule`/`.tbd` + `2x` Retina Light/Dark visual & ABI parity gate (`Docs/research/swiftui-combine-attributegraph-architecture.md`) | Unblocked |
 | **3** | **`P8-WEB-2..4`** | Real upstream WPE WebKit 2.54+ (`WPEPlatform-Eden` `IOSurface` -> `WKWPEBridge.mm` -> ANGLE Vulkan + media), replacing `WKHTMLDOM`/`WKLayoutRender`/`WKJSBridge` (`Docs/research/webkit-wkwebview-architecture.md`) | **UNBLOCKED** (`P8-FONT-3` DONE) |
 | **4** | **`P8-APPKIT-1,3b,4`** | `amoeba` Cassowary Auto Layout (`1`), Storyboard/Scene segues (`3b`), Harmony chrome (`4`); **`P8-APPKIT-2` & `P8-APPKIT-3a` DONE** (`Docs/research/appkit-autolayout-modern-views-nib-architecture.md`) | Unblocked (strictly 1 slot in `Frameworks/AppKit` at a time!) |

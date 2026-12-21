@@ -287,10 +287,7 @@ SRCS = \
     nib.subproj/NSNibHelpConnector.m \
     nib.subproj/NSNibLoading.m \
     nib.subproj/NSNibOutletConnector.m \
-    nib.subproj/NSWindowTemplate.m \
-    O2Font_FT.m \
-    KTFont_FT.m \
-    O2Context_builtin_FT.m
+    nib.subproj/NSWindowTemplate.m
 
 
 HEADERS = \
@@ -579,10 +576,7 @@ HEADERS = \
     nib.subproj/NSNibHelpConnector.h \
     nib.subproj/NSNibLoading.h \
     nib.subproj/NSNibOutletConnector.h \
-    nib.subproj/NSWindowTemplate.h \
-    KTFont_FT.h \
-    O2Context_builtin_FT.h \
-    O2Font_FT.h
+    nib.subproj/NSWindowTemplate.h
 
 RESOURCES = Info.plist en.lproj de.lproj fr.lproj \
 	NSToolbar.subproj/NSToolbarPrintItem.tiff \
@@ -625,14 +619,11 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
     -I${.CURDIR:H} -I${.CURDIR}/Headers -I${.CURDIR:H}/Foundation/Headers \
     -I${.CURDIR:H}/Foundation/platform_posix \
     -I${.CURDIR} -I${.OBJDIR} \
-	-I${ROOT_SOURCE_DIR}/Frameworks/Onyx2D/freetype/include \
-	-I${ROOT_SOURCE_DIR}/Frameworks/CoreText/fontconfig/include \
-	-I${ROOT_SOURCE_DIR}/Frameworks/CoreText/fontconfig/fontconfig \
 	-I${ROOT_SOURCE_DIR}/Kernel/IOKitUser/hid.subproj \
 	-I${ROOT_SOURCE_DIR}/Kernel/IOKitUser/hidsystem.subproj \
 	-I${ROOT_SOURCE_DIR}/Libraries/zlib \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
-	-D_BuildingFramework -DFREETYPE_PRESENT -pthread
+	-D_BuildingFramework -pthread
 
 CFLAGS.NSDiffableDataSource.m += -O2
 CFLAGS.NSTableView.m += -O2
@@ -646,14 +637,13 @@ LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks \
     -framework CoreGraphics -framework CoreText -framework CoreData \
     -framework QuartzCore -framework SkyLight -framework IOSurface -framework IOKit \
     -framework OpenGL -framework Onyx2D -framework CoreUI \
-	-lfontconfig -lxml2 ${SYSROOT_DIR}/usr/lib/libiconv.2.dylib ${SYSROOT_DIR}/usr/lib/liblzma.5.dylib -lz -lobjc -lSystem \
+	-lz -lobjc -lSystem \
 	-Wl,-current_version,2685.10.108 -Wl,-compatibility_version,45 \
 	-Wl,-reexport_framework,ApplicationServices \
 	-Wl,-reexport_framework,UIFoundation \
 	-Wl,-reexport_framework,CoreAutoLayout
 
-# fontconfig is linked statically (libfontconfig.a, built by
-# Frameworks/CoreText/fontconfig).  Not available yet: an OpenGL implementation, and CGSOrderedWindowNumbers (declared extern in
+# Not available yet: an OpenGL implementation, and CGSOrderedWindowNumbers (declared extern in
 # NSApplication.m, never defined anywhere).  Allowed undefined *by name*, not
 # via -undefined dynamic_lookup (ld64 rejects that for /System dylibs).
 UNDEFINED_OK = CGLChoosePixelFormat CGLCreateContext CGLDescribePixelFormat CGLFlushDrawable CGLGetParameter CGLLockContext CGLReleaseContext CGLReleasePixelFormat CGLSetCurrentContext CGLSetParameter CGLUnlockContext CGSOrderedWindowNumbers

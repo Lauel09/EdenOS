@@ -70,7 +70,7 @@
 #import <objc/runtime.h>
 #import <SkyLight/SkyLight.h>
 #import <IOSurface/IOSurfaceRef.h>
-#import "O2Context_builtin_FT.h"
+#import <Onyx2D/O2Context_builtin.h>
 #include <math.h>
 
 @interface NSVisualEffectView (EdenWindowSync)
@@ -440,6 +440,8 @@ static char kEdenStandardWindowButtonsKey;
     [_title release];
     [_miniwindowTitle release];
     [_miniwindowImage release];
+    [_contentView _edenTeardownLayoutEngine];
+    [_backgroundView _edenTeardownLayoutEngine];
     [_backgroundView _setWindow:nil];
     [_backgroundView release];
     [_menu release];
@@ -577,7 +579,7 @@ static char kEdenWindowBackingScaleKey;
                 width:w height:h
                 bitsPerComponent:8 bytesPerRow:bpr colorSpace:colorSpace
                 bitmapInfo:kO2BitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst];
-        _context = [[O2Context_builtin_FT alloc] initWithSurface:surface flipped:NO];
+        _context = [[O2Context_builtin alloc] initWithSurface:surface flipped:NO];
         [surface release];
         O2ColorSpaceRelease(colorSpace);
 
@@ -1131,6 +1133,9 @@ static char kEdenWindowBackingScaleKey;
         NSSize oldSize = [_backgroundView frame].size;
         [_backgroundView setFrameSize:_frame.size];
         [_backgroundView resizeSubviewsWithOldSize:oldSize];
+        if (_contentView != nil) {
+            [_contentView _edenLiveResizeToSize:[_contentView bounds].size];
+        }
         [self invalidateContextsWithNewSize:_frame.size forceRebuild:YES];
         [self resetCursorRects];
         [self saveFrameUsingName:_autosaveFrameName];
@@ -2133,7 +2138,15 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
     [self flushWindow];
 }
 
+-(void)updateConstraintsIfNeeded {
+   if(_contentView != nil)
+    [_contentView updateConstraintsForSubtreeIfNeeded];
+   else if(_backgroundView != nil)
+    [_backgroundView updateConstraintsForSubtreeIfNeeded];
+}
+
 -(void)layoutIfNeeded {
+   [self updateConstraintsIfNeeded];
    if(_backgroundView != nil)
     [_backgroundView layoutSubtreeIfNeeded];
 }

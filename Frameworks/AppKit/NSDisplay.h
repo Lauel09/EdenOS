@@ -73,7 +73,7 @@ SOFTWARE. */
 - (NSSet *)allFontFamilyNames;
 - (NSArray *)fontTypefacesForFamilyName:(NSString *)name;
 
-/* Font enumeration is fontconfig data, not display data: these class methods
+/* Font enumeration is CoreText data, not display data: these class methods
  * work without a WindowServer (offscreen rendering, CLI tools). */
 + (NSSet *)fontFamilyNames;
 + (NSArray *)fontTypefacesForFamilyName:(NSString *)name;

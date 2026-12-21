@@ -25,9 +25,12 @@ tier1 | P8-APPKIT-2-views   | both | sh tools/tests/HB-P8-APPKIT-2-dataviews-gat
 tier1 | P8-APPKIT-3a-nib    | both | sh tools/tests/HB-P8-APPKIT-3a-nib-gate.sh --arch {ARCH}
 tier1 | P8-FONT-3-harfbuzz  | both | sh tools/tests/HB-P8-FONT-3-coretext-harfbuzz-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-2-o2font    | both | sh tools/tests/HB-P0-LIVE-2-o2font-gate.sh --arch {ARCH}
+tier1 | P8-FONT-4-appkit    | both | sh tools/tests/HB-P8-FONT-4-appkit-typography-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-1-swap-xts  | both | sh tools/tests/HB-P0-LIVE-1-swap-jetsam-gate.sh --arch {ARCH}
+tier1 | P7-T9-menubar-sui   | both | sh tools/tests/HB-P7-menubar-statusitem-gate.sh --arch {ARCH}
 
 # --- Tier 2: Desktop Multi-Resolution Image Staging & Dry-Run Matrix ---
 tier2 | DESK-RES-1280-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1280x800 --hidpi 1 --autologin --dry-run
 tier2 | DESK-RES-1920-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1920x1080 --hidpi 1 --autologin --dry-run
 tier2 | DESK-RES-2560-2x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 2560x1600 --hidpi 2 --autologin --dry-run
+tier2 | P8-FILER-atlas      | both | sh tools/tests/HB-P8-filer-gate.sh --arch {ARCH}

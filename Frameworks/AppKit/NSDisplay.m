@@ -39,10 +39,9 @@ SOFTWARE. */
 #import <AppKit/NSScreen.h>
 #import <Foundation/NSFileManager.h>
 #import <Foundation/NSPathUtilities.h>
+#import <CoreText/CoreText.h>
 #import <Onyx2D/O2Font.h>
-#import <AppKit/O2Font_FT.h>
 #import <SkyLight/SkyLight.h>
-#import <fontconfig.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -994,83 +993,84 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
 }
 
 +(NSSet *)fontFamilyNames {
-   int i;
-   FcPattern *pat=FcPatternCreate();
-   FcObjectSet *props=FcObjectSetBuild(FC_FAMILY, NULL);
-   
-   FcFontSet *set = FcFontList (O2FontSharedFontConfig(), pat, props);
-   NSMutableSet* ret=[NSMutableSet set];
-   
-   for(i = 0; i < set->nfont; i++)
-   {
-      FcChar8 *family;
-      if (FcPatternGetString (set->fonts[i], FC_FAMILY, 0, &family) == FcResultMatch) {
-         [ret addObject:[NSString stringWithUTF8String:(char*)family]];
+   NSMutableSet *ret = [NSMutableSet set];
+   CFArrayRef families = CTFontManagerCopyAvailableFontFamilyNames();
+   if (families != NULL) {
+      CFIndex count = CFArrayGetCount(families);
+      for (CFIndex i = 0; i < count; i++) {
+         NSString *family = (NSString *)CFArrayGetValueAtIndex(families, i);
+         if (family != nil && [family length] > 0) {
+            [ret addObject:family];
+         }
       }
+      CFRelease(families);
    }
-   
-   FcPatternDestroy(pat);
-   FcObjectSetDestroy(props);
-   FcFontSetDestroy(set);
    return ret;
 }
 
 +(NSArray *)fontTypefacesForFamilyName:(NSString *)familyName {
-   int i;
-   FcPattern *pat=FcPatternCreate();
-   FcPatternAddString(pat, FC_FAMILY, (unsigned char*)[familyName UTF8String]);
-   FcObjectSet *props=FcObjectSetBuild(FC_FAMILY, FC_STYLE, FC_SLANT, FC_WIDTH, FC_WEIGHT, NULL);
-
-   FcFontSet *set = FcFontList (O2FontSharedFontConfig(), pat, props);
-   NSMutableArray* ret=[NSMutableArray array];
-   
-   for(i = 0; i < set->nfont; i++)
-   {
-      FcChar8 *typeface;
-      FcPattern *p=set->fonts[i];
-      if (FcPatternGetString (p, FC_STYLE, 0, &typeface) == FcResultMatch) {
-         NSString* traitName=[NSString stringWithUTF8String:(char*)typeface];
-         FcChar8* pattern=FcNameUnparse(p);
-         NSString* name=[NSString stringWithUTF8String:(char*)pattern];
-         FcStrFree(pattern);
-         
-         NSFontTraitMask traits=0;
-         int slant, width, weight;
-         
-         FcPatternGetInteger(p, FC_SLANT, FC_SLANT_ROMAN, &slant);
-         FcPatternGetInteger(p, FC_WIDTH, FC_WIDTH_NORMAL, &width);
-         FcPatternGetInteger(p, FC_WEIGHT, 0, &weight);
-
-         switch(slant) {
-            case FC_SLANT_OBLIQUE:
-            case FC_SLANT_ITALIC:
-               traits|=NSItalicFontMask;
-               break;
-         }
-         
-         if(weight>FC_WEIGHT_SEMIBOLD)
-            traits|=NSBoldFontMask;
-
-         if(width<=FC_WIDTH_SEMICONDENSED)
-            traits|=NSNarrowFontMask;
-         else if(width>=FC_WIDTH_SEMIEXPANDED)
-            traits|=NSExpandedFontMask;
-
-        // FIXME: we should set FixedPitch (monospace) and other attrs too (see NSFontManager.h)
-         
-         name = [NSString stringWithFormat:@"%@-%@",
-            [[[[name componentsSeparatedByString:@":"] firstObject] // strip off any 'style=XXX' stuff
-            componentsSeparatedByString:@","] firstObject],         // and any multiple names
-            traitName]; // and append "-Traits"
-         NSFontTypeface *face=[[NSFontTypeface alloc] initWithName:name traitName:traitName traits:traits];
-         [ret addObject:face];
-         [face release];
-      }
+   NSMutableArray *ret = [NSMutableArray array];
+   if (familyName == nil || [familyName length] == 0) {
+      return ret;
    }
-   
-   FcPatternDestroy(pat);
-   FcObjectSetDestroy(props);
-   FcFontSetDestroy(set);
+
+   NSDictionary *attrs = [NSDictionary dictionaryWithObject:familyName
+                                                     forKey:(id)kCTFontFamilyNameAttribute];
+   CTFontDescriptorRef query = CTFontDescriptorCreateWithAttributes((CFDictionaryRef)attrs);
+   if (query == NULL) {
+      return ret;
+   }
+
+   CFArrayRef matches = CTFontDescriptorCreateMatchingFontDescriptors(query, NULL);
+   CFRelease(query);
+   if (matches == NULL) {
+      return ret;
+   }
+
+   CFIndex count = CFArrayGetCount(matches);
+   NSMutableSet *seen = [NSMutableSet setWithCapacity:(NSUInteger)count];
+   for (CFIndex i = 0; i < count; i++) {
+      CTFontDescriptorRef desc = (CTFontDescriptorRef)CFArrayGetValueAtIndex(matches, i);
+      NSString *psName = [(NSString *)CTFontDescriptorCopyAttribute(desc, kCTFontNameAttribute) autorelease];
+      NSString *styleName = [(NSString *)CTFontDescriptorCopyAttribute(desc, kCTFontStyleNameAttribute) autorelease];
+      if (styleName == nil || [styleName length] == 0) {
+         styleName = @"Regular";
+      }
+      if (psName == nil || [psName length] == 0) {
+         psName = [NSString stringWithFormat:@"%@-%@", familyName, styleName];
+      }
+      if ([seen containsObject:psName]) {
+         continue;
+      }
+      [seen addObject:psName];
+
+      NSFontTraitMask traits = 0;
+      NSDictionary *traitDict = [(NSDictionary *)CTFontDescriptorCopyAttribute(desc, kCTFontTraitsAttribute) autorelease];
+      if ([traitDict isKindOfClass:[NSDictionary class]]) {
+         NSNumber *symNum = [traitDict objectForKey:(id)kCTFontSymbolicTrait];
+         CTFontSymbolicTraits sym = (symNum != nil) ? [symNum unsignedIntValue] : 0;
+         if (sym & kCTFontTraitItalic) {
+            traits |= NSItalicFontMask;
+         }
+         if (sym & kCTFontTraitBold) {
+            traits |= NSBoldFontMask;
+         }
+         if (sym & kCTFontTraitCondensed) {
+            traits |= NSNarrowFontMask;
+         }
+         if (sym & kCTFontTraitExpanded) {
+            traits |= NSExpandedFontMask;
+         }
+         if (sym & kCTFontTraitMonoSpace) {
+            traits |= NSFixedPitchFontMask;
+         }
+      }
+
+      NSFontTypeface *face = [[NSFontTypeface alloc] initWithName:psName traitName:styleName traits:traits];
+      [ret addObject:face];
+      [face release];
+   }
+   CFRelease(matches);
    return ret;
 }
 
