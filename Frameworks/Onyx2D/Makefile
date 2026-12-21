@@ -317,6 +317,27 @@ fmwk-install-hook:
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
 .endfor
 
+# WebP, AVIF and EXR codecs (also needed by libtiff and PDFium below).
+.if !exists(${SYSROOT_DIR}/usr/lib/libwebp.dylib) || !exists(${SYSROOT_DIR}/usr/lib/libavif.dylib)
+.BEGIN:
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    bash ${ROOT_SOURCE_DIR}/tools/build-imageio-codecs.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+.endif
+
+# PDFium links the jpeg, png and freetype libraries built above, and the
+# PDF sources need its headers, so build it between the two.
+.if !exists(${SYSROOT_DIR}/usr/lib/libpdfium.dylib)
+pdfium-deps: libjpeg.a libpng.a freetype
+.if !exists(${SYSROOT_DIR}/usr/lib/liblcms2.a)
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    bash ${ROOT_SOURCE_DIR}/contrib/lcms2/build-lcms2.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+.endif
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    ONYX2D_OBJDIR=${.OBJDIR} \
+	    bash ${ROOT_SOURCE_DIR}/tools/build-pdfium-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+O2PDFDocument.o O2PDFPage.o: pdfium-deps
+.endif
+
 .include <rvn.framework.mk>
 
 ${OBJS}: libjpeg.a libpng.a libtiff.a

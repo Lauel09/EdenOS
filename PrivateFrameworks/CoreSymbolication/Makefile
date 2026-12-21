@@ -120,6 +120,13 @@ LDFLAGS := \
 
 LLVM_LIB_PATHS := $(addprefix $(LLVM_BUILD)/lib/,$(LLVM_LIBS))
 
+# Nothing else produces these, so build them before compiling against them.
+LLVM_STAMP := $(LLVM_BUILD)/.eden-built
+$(LLVM_STAMP):
+	EDEN_BUILD_DIR=$(BUILD) sh $(ROOT)/tools/build-llvm-symbolize.sh --arch $(TARGET_ARCH)
+	touch $@
+$(OBJS): | $(LLVM_STAMP)
+
 .PHONY: build-arch
 build-arch: $(OUT_DYLIB)
 	@echo "=== [$(TARGET_ARCH)] Staging CoreSymbolication.framework -> $(FW_DIR) ==="

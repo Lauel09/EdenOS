@@ -19,7 +19,7 @@ BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
-EDEN_SDK="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+EDEN_SDK=${EDEN_SDKROOT:-$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 
 OPENSSL_VER="${OPENSSL_VER:-3.5.10}"
@@ -164,7 +164,8 @@ verify_staged_dylib() {
                 exit 1
                 ;;
         esac
-        if [ ! -e "$sysroot$dep" ]; then
+        # On a clean sysroot libSystem is built after these libraries.
+        if [ "$dep" != /usr/lib/libSystem.B.dylib ] && [ ! -e "$sysroot$dep" ]; then
             echo "FAIL: $dylib links $dep which is missing from $sysroot" >&2
             exit 1
         fi

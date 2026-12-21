@@ -4,7 +4,11 @@
 
 function(eden_add_framework_node NAME VERSION)
     set(_stamp "${EDEN_STAMP_DIR}/fw-${NAME}.stamp")
-    if(NAME STREQUAL "SkyLight")
+    set(_subdir "${NAME}")
+    if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/PrivateFrameworks/${NAME}")
+        set(_subdir "../PrivateFrameworks/${NAME}")
+    endif()
+    if(NAME STREQUAL "SkyLight" OR NOT _subdir STREQUAL NAME)
         set(_out_bin "${EDEN_SYSROOT}/System/Library/PrivateFrameworks/${NAME}.framework/Versions/${VERSION}/${NAME}")
     elseif(NAME STREQUAL "FSEvents")
         set(_out_bin "${EDEN_SYSROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/${NAME}.framework/Versions/${VERSION}/${NAME}")
@@ -28,15 +32,15 @@ function(eden_add_framework_node NAME VERSION)
             "SYSROOT_DIR=${EDEN_SYSROOT}"
             "EDEN_SDKROOT=${EDEN_SDKROOT}"
             "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
-            "HOST_CC=/usr/bin/clang"
-            "HOST_CXX=/usr/bin/clang++"
+            "HOST_CC=${EDEN_HOST_CC}"
+            "HOST_CXX=${EDEN_HOST_CXX}"
             "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
             "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
             "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"
             "LLVM_VERSION=${EDEN_LLVM_VERSION}"
             "SKIP_STAGE_DEPS=1"
             "TOP_SUBDIR=Frameworks"
-            "FMWK_SUBDIR=${NAME}"
+            "FMWK_SUBDIR=${_subdir}"
             Frameworks
         COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
         DEPENDS ${ARGN}
@@ -50,20 +54,31 @@ eden_add_framework_node(CoreFoundation      A eden-liblzma)
 eden_add_framework_node(Security            A CoreFoundation)
 eden_add_framework_node(CoreServices        A CoreFoundation Security)
 eden_add_framework_node(FSEvents            A CoreFoundation CoreServices)
-eden_add_framework_node(Foundation          C CoreFoundation CoreServices)
-eden_add_framework_node(Onyx2D              A CoreFoundation Foundation)
-eden_add_framework_node(SkyLight            A CoreFoundation Foundation)
+eden_add_framework_node(Network             A CoreFoundation Security)
+eden_add_framework_node(SystemConfiguration A CoreFoundation)
+eden_add_framework_node(CFNetwork           A CoreFoundation CoreServices Security Network SystemConfiguration)
+eden_add_framework_node(Foundation          C CoreFoundation CoreServices Network CFNetwork)
+eden_add_framework_node(JavaScriptCore      A CoreFoundation Foundation)
 eden_add_framework_node(IOSurface           A CoreFoundation Foundation)
-eden_add_framework_node(OpenGL              A CoreFoundation Foundation)
+eden_add_framework_node(SkyLight            A CoreFoundation Foundation IOSurface)
+eden_add_framework_node(OpenGL              A CoreFoundation Foundation IOSurface)
 eden_add_framework_node(ColorSync           A CoreFoundation)
 eden_add_framework_node(CoreAudio           A CoreFoundation)
 eden_add_framework_node(AudioToolbox        A CoreAudio CoreFoundation)
+# Onyx2D links libdav1d (staged by AudioToolbox) and lcms2 (by ColorSync).
+eden_add_framework_node(Onyx2D              A CoreFoundation Foundation AudioToolbox ColorSync)
 eden_add_framework_node(CoreGraphics        A CoreFoundation Onyx2D SkyLight IOSurface)
 eden_add_framework_node(ImageIO             A CoreFoundation Foundation CoreGraphics)
 eden_add_framework_node(CoreText            A CoreFoundation Foundation Onyx2D CoreGraphics)
 eden_add_framework_node(CoreData            A CoreFoundation Foundation)
-eden_add_framework_node(QuartzCore          A CoreFoundation Foundation CoreGraphics Onyx2D OpenGL)
-eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D)
+eden_add_framework_node(DiskArbitration     A CoreFoundation)
+eden_add_framework_node(CoreWLAN            A CoreFoundation Foundation)
+eden_add_framework_node(CoreVideo           A CoreFoundation Foundation CoreGraphics IOSurface OpenGL)
+eden_add_framework_node(QuartzCore          A CoreFoundation Foundation CoreGraphics Onyx2D OpenGL CoreVideo)
+eden_add_framework_node(CoreAutoLayout      A CoreFoundation Foundation)
+eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
+eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
+eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
 eden_add_framework_node(ApplicationServices A CoreGraphics CoreText ImageIO CoreServices ColorSync)
 eden_add_framework_node(Cocoa               A AppKit CoreData Foundation ApplicationServices)
 
@@ -71,5 +86,6 @@ add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore AppKit ApplicationServices Cocoa
-    CoreAudio AudioToolbox
+    CoreAudio AudioToolbox Network CFNetwork SystemConfiguration CoreVideo
+    CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN JavaScriptCore
 )

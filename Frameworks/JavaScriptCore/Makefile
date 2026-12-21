@@ -31,13 +31,18 @@ HEADERS = \
 RESOURCES = Info.plist
 
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-JSC_UPSTREAM_DIR ?= /Users/ariya/eden-os/build/jsc-arm64
+JSC_UPSTREAM_DIR ?= ${ROOT_SOURCE_DIR}/../build/jsc-arm64
 .else
-JSC_UPSTREAM_DIR ?= /Users/ariya/eden-os/build/jsc-amd64
+JSC_UPSTREAM_DIR ?= ${ROOT_SOURCE_DIR}/../build/jsc-amd64
 CFLAGS += -mno-avx -mno-avx2
 .endif
 
 JSC_UPSTREAM_DYLIB = ${JSC_UPSTREAM_DIR}/lib/libJavaScriptCore.dylib
+
+# Fetch and build WebKit's JavaScriptCore the first time.
+.BEGIN:
+	[ -f ${JSC_UPSTREAM_DYLIB} ] || env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    bash ${ROOT_SOURCE_DIR}/tools/build-jsc-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fblocks \
 	-I${.CURDIR} -I${.CURDIR}/.. \

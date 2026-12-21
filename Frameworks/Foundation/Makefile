@@ -453,4 +453,15 @@ fmwk-install-hook:
 	[ -f ${CG_SDK_DIR}/${h} ] || cp -f ${.CURDIR:H}/CoreGraphics/${h} ${CG_SDK_DIR}/
 .endfor
 
+# compression, curl and sqlite3 must be in the sysroot before compiling.
+.if !exists(${SYSROOT_DIR}/usr/lib/libcompression.dylib) || !exists(${SYSROOT_DIR}/usr/lib/libcurl.dylib)
+DEPS_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+DEPS_ENV = env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}"
+.BEGIN:
+	${DEPS_ENV} bash ${ROOT_SOURCE_DIR}/tools/build-compression-deps.sh --arch ${DEPS_ARCH}
+	${DEPS_ENV} gmake -C ${ROOT_SOURCE_DIR}/Libraries/libcompression ARCH=${DEPS_ARCH} \
+	    EDEN_SDKROOT=${EDEN_SDKROOT} install
+	${DEPS_ENV} bash ${ROOT_SOURCE_DIR}/tools/build-sysroot-pcre-curl.sh --arch ${DEPS_ARCH}
+.endif
+
 .include <rvn.framework.mk>

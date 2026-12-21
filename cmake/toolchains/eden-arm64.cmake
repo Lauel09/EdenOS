@@ -19,6 +19,12 @@ set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Develope
     CACHE PATH "Path to arm64 ravynOS SDK")
 set(EDEN_SYSROOT "${EDEN_BUILD_DIR}/sysroot-arm64"
     CACHE PATH "Path to arm64 sysroot")
+# CMake needs the compiler to exist at configure time.
+execute_process(
+    COMMAND sh "${CMAKE_CURRENT_LIST_DIR}/../../tools/build/bootstrap-toolchain.sh" "${EDEN_BUILD_DIR}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
 file(MAKE_DIRECTORY "${EDEN_SDKROOT}" "${EDEN_SYSROOT}")
 
 set(CMAKE_C_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang")

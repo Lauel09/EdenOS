@@ -30,4 +30,16 @@ typedef uint64_t kqueue_id_t;
 #ifndef kUSBHostVendorIDAppleComputer
 #define kUSBHostVendorIDAppleComputer 0x05AC
 #endif
+/* The installed Kernel.framework OSMetaClass.h has its XNU_KERNEL_PRIVATE
+ * section stripped, so it would pad vtables unlike the kernel (padding 0).
+ * Include it once with TARGET_OS_IPHONE=1; its include guard keeps that
+ * layout, and the value is restored for everything else. */
+#ifdef __cplusplus
+#include <TargetConditionals.h>
+#pragma push_macro("TARGET_OS_IPHONE")
+#undef TARGET_OS_IPHONE
+#define TARGET_OS_IPHONE 1
+#include <libkern/c++/OSMetaClass.h>
+#pragma pop_macro("TARGET_OS_IPHONE")
+#endif
 #endif /* _ravyn_arm64_private_ */

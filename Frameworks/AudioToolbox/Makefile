@@ -1,6 +1,7 @@
+MK_WERROR = no
 FRAMEWORK=AudioToolbox
 VERSION=A
-SRCS=AudioFile.c AudioConverter.c ExtAudioFile.c AudioUnit.c AudioQueue.c FFmpegBridge.c
+SRCS=AudioFile.c AudioConverter.c ExtAudioFile.c AudioUnit.c AudioQueue.c FFmpegBridge.c ALACBridge.cpp
 INCS=AudioToolbox.h AudioQueue.h
 
 # Dynamically link upstream LGPL-2.1+ FFmpeg (.dylib, zero static libav*.a)
@@ -14,9 +15,17 @@ MEDIA_PREFIX?=  ${BUILD_ROOT}/third_party/math-media-amd64
 SYSROOT_DIR?=   ${BUILD_ROOT}/sysroot-arm64
 MEDIA_PREFIX?=  ${BUILD_ROOT}/third_party/math-media-arm64
 .endif
-ALAC_PREFIX?=   ${BUILD_ROOT}/third_party/alac-${MACHINE_ARCH}
+# build-math-media-upstream.sh stages libalac.a with the other media libraries
+ALAC_PREFIX?=   ${MEDIA_PREFIX}
 ALAC_LIBDIR?=   ${ALAC_PREFIX}/lib
 ALAC_INCDIR?=   ${.CURDIR}/../../contrib/alac/codec
+
+# Third-party libraries this framework links must be built first.
+.if !exists(${MEDIA_PREFIX}/lib/libavformat.dylib)
+.BEGIN:
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    bash ${ROOT_SOURCE_DIR}/tools/build-math-media-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+.endif
 
 CFLAGS+= -I${.CURDIR} -I${ALAC_INCDIR} -I${MEDIA_PREFIX}/include -I${SYSROOT_DIR}/usr/include \
          -I${.CURDIR}/../CoreAudio -I${.CURDIR}/../CoreFoundation \
@@ -28,4 +37,4 @@ LDFLAGS+= -F${.OBJDIR}/../CoreAudio -F${.OBJDIR}/../CoreFoundation \
           -lavformat -lavcodec -lswresample -lavutil \
           -lspeexdsp -lsamplerate -lopus -lalac -lc++ -lm -lpthread
 
-.include <ravyn.framework.mk>
+.include <rvn.framework.mk>

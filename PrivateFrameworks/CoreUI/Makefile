@@ -30,4 +30,11 @@ fmwk-install-hook:
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
 .endfor
 
+# CoreUI links the static PlutoSVG.
+.if !exists(${SYSROOT_DIR}/usr/lib/libplutosvg.a)
+.BEGIN:
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    sh ${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/build-plutosvg.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+.endif
+
 .include <rvn.framework.mk>

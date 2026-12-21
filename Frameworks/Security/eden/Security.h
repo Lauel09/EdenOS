@@ -6,6 +6,12 @@
 #include <sys/types.h>
 #if __has_include(<mach/message.h>)
 #include <mach/message.h>
+
+/* Keychain status codes (values as in Security/SecBase.h). */
+enum {
+    errSecSuccess = 0,
+    errSecDuplicateItem = -25299,
+};
 #else
 typedef struct { uint32_t val[8]; } audit_token_t;
 

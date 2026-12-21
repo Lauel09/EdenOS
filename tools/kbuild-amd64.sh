@@ -39,9 +39,9 @@ if [ ! -d "${SDK}/usr/include" ]; then
   cp -a "${SRCSDK}/." "${SDK}/"
 fi
 mkdir -p "${SDK}/usr/lib" "${SDK}/usr/local/lib/kernel" "${OBJ}"
-cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.osx.a \
+cp -f "$("${HOST_CC:-clang}" --print-resource-dir)"/lib/darwin/libclang_rt.osx.a \
   "${SDK}/usr/lib/libclang_rt.osx.a"
-cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.cc_kext.a \
+cp -f "$("${HOST_CC:-clang}" --print-resource-dir)"/lib/darwin/libclang_rt.cc_kext.a \
   "${SDK}/usr/local/lib/kernel/libcc_kext.a"
 
 export PATH="${TC}/usr/bin:/opt/homebrew/bin:${PATH}"

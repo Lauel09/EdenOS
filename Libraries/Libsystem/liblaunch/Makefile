@@ -17,9 +17,9 @@ COMMONFLAGS = --sysroot=${EDEN_SDKROOT} -g -DPRIVATE \
 	-I${EDEN_SDKROOT}/usr/local/include/kernel \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc \
 	-I${.CURDIR:H} -I${.OBJDIR} -I${.CURDIR:H}/private \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/san
+	-idirafter${MAKEOBJDIRPREFIX:U${ROOT_BINARY_DIR}}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
+	-idirafter${MAKEOBJDIRPREFIX:U${ROOT_BINARY_DIR}}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/san
 
 CFLAGS = ${COMMONFLAGS}
 #	-include${EDEN_SDKROOT}/usr/include/sys/_types/_mach_port_t.h \

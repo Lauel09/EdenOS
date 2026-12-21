@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 MK_WERROR = no
 PROG = mount_exfat
+MAN=
 SRCS = mount_exfat.c
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -std=c11 -O2 -Wall -Wextra \

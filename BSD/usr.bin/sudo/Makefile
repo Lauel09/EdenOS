@@ -1,6 +1,7 @@
 .include <bsd.prog.mk>
 
 PROG=                   sudo
+MAN=
 CONFIGURE_ARGS+=        --disable-root-mailer --enable-shell-sets-home
 CONFIGURE_ARGS+=        --enable-pie --disable-leaks --enable-static-sudoers
 CONFIGURE_ARGS+=        --disable-shared-libutil --disable-log-server

@@ -469,10 +469,9 @@ build_mesa_arch() {
     local sysroot="$BUILD_ROOT/sysroot-$arch"
     local mesa_build="$THIRD_PARTY/mesa-build-$arch"
     [ -d "$sysroot/usr/lib" ] || { echo "FAIL: missing sysroot $sysroot" >&2; exit 1; }
-    [ -f "$sysroot/usr/lib/libvk_swiftshader.dylib" ] || {
-        echo "FAIL: missing $sysroot/usr/lib/libvk_swiftshader.dylib" >&2
-        exit 1
-    }
+    # SwiftShader is an optional last-resort fallback and is not built from this tree.
+    [ -f "$sysroot/usr/lib/libvk_swiftshader.dylib" ] || \
+        echo "note: no libvk_swiftshader.dylib in sysroot; Vulkan will not have the SwiftShader fallback"
 
     # Build Vulkan loader first so headers and /usr/lib/libvulkan.1.dylib are staged
     build_vulkan_loader_arch "$arch"

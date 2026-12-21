@@ -19,6 +19,12 @@ set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Develope
     CACHE PATH "Path to x86_64 ravynOS SDK")
 set(EDEN_SYSROOT "${EDEN_BUILD_DIR}/sysroot-amd64"
     CACHE PATH "Path to amd64/x86_64 sysroot")
+# CMake needs the compiler to exist at configure time.
+execute_process(
+    COMMAND sh "${CMAKE_CURRENT_LIST_DIR}/../../tools/build/bootstrap-toolchain.sh" "${EDEN_BUILD_DIR}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
 file(MAKE_DIRECTORY "${EDEN_SDKROOT}" "${EDEN_SYSROOT}")
 
 # Strict QEMU TCG Penryn baseline: zero AVX/AVX2/FMA instructions allowed.

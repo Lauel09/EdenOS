@@ -200,6 +200,8 @@ SRCS = \
     NSSpellingViewController.m \
     NSSplitView.m \
     NSStackView.m \
+    NSGridView.m \
+    NSLayoutGuide.m \
     NSStatusBar.m \
     NSStatusItem.m \
     NSStepper.m \
@@ -488,6 +490,8 @@ HEADERS = \
     NSSpellingViewController.h \
     NSSplitView.h \
     NSStackView.h \
+    NSGridView.h \
+    NSLayoutGuide.h \
     NSStatusBar.h \
     NSStatusItem.h \
     NSStatusItem+Private.h \

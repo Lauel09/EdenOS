@@ -12,7 +12,7 @@ RTLIB2 = ${SYSROOT_DIR}/usr/lib/system/libcompiler_rt.dylib
 # /usr/lib/dyld executable is a separate nested target and links against the
 # startup archives produced by Libsystem, so schedule it after Libsystem.
 SUBDIR = libfirehose_kernel CrashReporterClient MiscLibs objc4 dyld Libsystem \
-	openbsm/libbsm ICU zlib libiconv libxml2 HarfBuzz dyld/dyld \
+	openbsm/libbsm ICU zlib libiconv libxml2 HarfBuzz libbom dyld/dyld \
 	../CoreServices/WindowServer/mtdev \
 	../CoreServices/WindowServer/libevdev \
 	../CoreServices/WindowServer/libinput
@@ -25,6 +25,8 @@ SUBDIR_DEPEND_libiconv = Libsystem
 SUBDIR_DEPEND_../CoreServices/WindowServer/libinput = ../CoreServices/WindowServer/mtdev ../CoreServices/WindowServer/libevdev MiscLibs
 # ICU links libc++ and compiler-rt, which the Libraries `all' target builds.
 all_subdir_ICU: libcxx_dylib compiler_rt
+# CoreText links the static HarfBuzz, which is C++.
+all_subdir_HarfBuzz: libcxx_dylib
 
 # Don't try to link Foundation or System
 MK_OBJC_RUNTIME = no

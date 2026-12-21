@@ -1,3 +1,4 @@
+MK_WERROR = no
 FRAMEWORK=CoreVideo
 FMWK_VERSION=A
 

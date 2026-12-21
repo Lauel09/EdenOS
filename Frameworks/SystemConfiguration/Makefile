@@ -56,8 +56,10 @@ config.h: configUser.c
 EdenSC.o: config.h
 
 fmwk-install-hook:
-	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
-	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
+.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks ${SYSROOT_DIR}/System/Library/Frameworks
+	mkdir -p ${dir}
+	rm -rf ${dir}/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
 
 .include <rvn.framework.mk>

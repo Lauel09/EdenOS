@@ -153,6 +153,15 @@ all: ${PLATFORM_DIR} ${TOOLS}/unifdef .EXEC
 	cp -f ${.CURDIR}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders/sys/_posix_availability.h \
 		${EDEN_SDKROOT}/usr/include/sys/
 	${CLT_LIBSYSTEM_COPY}
+	# Newer CLT stubs list arm64e but not arm64; add it so arm64 links resolve.
+	find ${EDEN_SDKROOT}/usr/lib ${EDEN_SDKROOT}/System/Library/Frameworks \
+	    -type f -name '*.tbd' | while read f; do \
+		if head -n 6 "$$f" | grep -q arm64e-macos && \
+		    ! head -n 6 "$$f" | grep -q 'arm64-macos'; then \
+			sed 's/arm64e-macos/arm64-macos, arm64e-macos/g' "$$f" > "$$f.tmp" && \
+			    mv -f "$$f.tmp" "$$f" || exit 1; \
+		fi; \
+	done
 	cp -f ${ROOT_SOURCE_DIR}/Libraries/Libsystem/private/pthread/tsd_private.h \
 		${EDEN_SDKROOT}/usr/local/include/pthread/
 	${ROOT_SOURCE_DIR}/Kernel/xnu/bsd/sys/make_symbol_aliasing.sh \

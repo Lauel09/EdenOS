@@ -1,0 +1,12 @@
+--- !tapi-tbd
+# SPDX-License-Identifier: MPL-2.0
+# The digest calls dyld takes from libSystem, which is built after libdyld.
+# Stated here so the link does not depend on what an earlier build left in the SDK.
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+install-name:    '/usr/lib/libSystem.B.dylib'
+current-version: 1356
+exports:
+  - targets:     [ x86_64-macos, arm64-macos, arm64e-macos ]
+    symbols:     [ _ccdigest_init, _ccdigest_update, _ccsha1_di, _ccsha256_di, _ccsha384_di ]
+...

@@ -30,6 +30,13 @@ LDFLAGS += -L${SYSROOT_DIR}/System/Library/Frameworks/OpenGL.framework/Versions/
 
 gl_dispatch.o: ${FRAMEWORK_DIR} _copy_headers
 
+# Mesa (libEGL and friends) is staged into OpenGL.framework/Libraries first.
+.if !exists(${SYSROOT_DIR}/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libEGL.1.dylib)
+.BEGIN:
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    bash ${ROOT_SOURCE_DIR}/tools/build-upstream-opengl.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+.endif
+
 fmwk-install-hook:
 	cp -f ${.CURDIR}/Info.plist ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/Info.plist
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
@@ -37,6 +44,10 @@ fmwk-install-hook:
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/OpenGL ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/OpenGL
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/
+	ln -sfn ${FMWK_VERSION} ${dir}${FRAMEWORK}.framework/Versions/Current
+.for link in ${FRAMEWORK} Headers Resources
+	ln -sfn Versions/Current/${link} ${dir}${FRAMEWORK}.framework/${link}
+.endfor
 .endfor
 
 .include <rvn.framework.mk>

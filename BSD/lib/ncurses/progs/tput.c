@@ -292,7 +292,7 @@ tput_cmd(int fd, TTY * settings, int argc, char **argv, int *used)
 	    break;
 	case Numbers:
 	case Other:
-	    analyzed = _nc_tparm_analyze(NULL, s, p_is_s, &popcount);
+	    analyzed = _nc_tparm_analyze(s, p_is_s, &popcount);
 	    break;
 	}
 	if (analyzed < popcount) {

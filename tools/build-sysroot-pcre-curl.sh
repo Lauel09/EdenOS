@@ -17,6 +17,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+. "$ROOT/tools/build/host-tools.sh"
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
@@ -420,7 +421,7 @@ build_curl_arch() {
         CFLAGS="$cc_flags" \
         CPPFLAGS="$cpp_flags" \
         LDFLAGS="$ld_flags" \
-        PKG_CONFIG="/opt/homebrew/bin/pkg-config" \
+        PKG_CONFIG="$(command -v pkg-config)" \
         PKG_CONFIG_PATH="" \
         PKG_CONFIG_LIBDIR="$sysroot/usr/lib/pkgconfig" \
         PKG_CONFIG_SYSROOT_DIR="$sysroot" \

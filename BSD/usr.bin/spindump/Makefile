@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # BSD/usr.bin/spindump/Makefile
 
+MK_WERROR = no
 PROG = spindump
 SRCS = spindump.c
 MAN =

@@ -140,6 +140,7 @@ build_arch() {
         onyx_obj="$BUILD_ROOT/out/amd64-obj$ROOT/Frameworks/Onyx2D"
     fi
 
+    onyx_obj="${ONYX2D_OBJDIR:-$onyx_obj}"
     [ -d "$sdk/usr/include" ] || sdk="$HOST_SDK"
 
     for req in "$onyx_obj/freetype/libfreetype.a" "$onyx_obj/jpeg/libjpeg.a" "$onyx_obj/png/libpng.a"; do
