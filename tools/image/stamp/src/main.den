@@ -9,12 +9,12 @@ pub enum Fail {
 }
 
 fn fail(m: string) -> Fail {
-    return Fail.Msg(m.clone())
+    return .Msg(m.clone())
 }
 
 fn len_u64(n: int) -> u64 {
     if n < 0 {
-        return u64(0)
+        return 0
     }
     return u64(n & 2147483647)
 }
@@ -23,23 +23,23 @@ fn u8_of(v: u64) -> u8 {
     if v <= u64(255) {
         return u8(v)
     }
-    return u8(0)
+    return 0
 }
 
 fn byte_at(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi >= b.len {
-        return u64(0)
+        return 0
     }
     return u64(b[oi])
 }
 
 fn u64_at(xs: []u64, idx: int) -> u64 {
     if idx < 0 || idx >= xs.len {
-        return u64(0)
+        return 0
     }
     return xs[idx]
 }
@@ -61,7 +61,7 @@ fn substr_from(s: string, lo: int, hi: int) -> string {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return [..]u8{}
+        return list()
     }
     return b[lo..hi].clone()
 }
@@ -73,9 +73,9 @@ struct Dec {
 }
 
 fn decode_utf8(b: []u8, i: int) -> Dec {
-    bad := Dec{cp: u32(0), nb: 1, ok: false}
+    bad := Dec{cp: 0, nb: 1, ok: false}
     if i < 0 || i >= b.len {
-        return Dec{cp: u32(0), nb: 0, ok: false}
+        return Dec{cp: 0, nb: 0, ok: false}
     }
     lead := u32(b[i])
     if lead < u32(0x80) {
@@ -85,7 +85,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
         if 1 < b.len - i {
             c1 := u32(b[i + 1])
             if c1 >= u32(0x80) && c1 <= u32(0xBF) {
-                return Dec{cp: ((lead & u32(31)) << 6) | (c1 & u32(63)), nb: 2, ok: true}
+                return Dec{cp: ((lead & 31) << 6) | (c1 & 63), nb: 2, ok: true}
             }
         }
         return bad
@@ -123,7 +123,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 }
 
 fn utf8_replace(b: []u8) -> [..]u8 {
-    mut out := [..]u8{}
+    mut out := list()
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -141,7 +141,7 @@ fn utf8_replace(b: []u8) -> [..]u8 {
                 out.push(part[j])
             }
         } else {
-            out.push(u8(63))
+            out.push(63)
         }
         i = math.sat_add(i, step)
     }
@@ -172,7 +172,7 @@ fn strict_first_bad(b: []u8) -> BadRes {
         i = math.sat_add(i, step)
         cp_idx = math.sat_add(cp_idx, 1)
     }
-    return BadRes{found: false, cp_idx: cp_idx, bad: u8(0)}
+    return BadRes{found: false, cp_idx: cp_idx, bad: 0}
 }
 
 fn disp_backslash(s: string) -> string {
@@ -209,12 +209,12 @@ fn hex_val(c: u8) -> u64 {
     if c >= u8(65) && c <= u8(70) {
         return u64(int(c) - 55)
     }
-    return u64(0)
+    return 0
 }
 
 fn hex_decode(s: string) -> [..]u8 {
     b := []u8(s)
-    mut out := [..]u8{}
+    mut out := list()
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -284,14 +284,14 @@ fn octal_str(v0: u64) -> string {
     if v0 == u64(0) {
         return "0"
     }
-    mut rev := [..]string{}
+    mut rev := list()
     mut v := v0
     for _ in 0..24 {
         if v == u64(0) {
             break
         }
-        rev.push(octal_digits(v % u64(8)))
-        v = v / u64(8)
+        rev.push(octal_digits(v % 8))
+        v = v / 8
     }
     mut out := strings.Builder.with_cap(16)
     for ri in 0..rev.len {
@@ -355,7 +355,7 @@ fn bytes_to_string(b: []u8) -> string {
 
 fn split_on(s: string, sep: u8) -> [..]string {
     b := []u8(s)
-    mut out := [..]string{}
+    mut out := list()
     mut start := 0
     mut i := 0
     for _ in 0..b.len {
@@ -409,9 +409,9 @@ fn push_triple(mut args: [..]string, op: string, a: string, b: string) {
 
 fn proc_exit_code(e: proc.Exit) -> int {
     switch e.clone() {
-        case proc.Exit.Code(c):
+        case .Code(c):
             return c
-        case proc.Exit.Signal(s):
+        case .Signal(s):
             return math.sat_mul(s, -1)
     }
 }
@@ -559,203 +559,203 @@ fn rotr32(x: u64, n: int) -> u64 {
 
 fn k_at(i: int) -> u64 {
     if i == 0 {
-        return u64(0x428A2F98)
+        return 0x428A2F98
     }
     if i == 1 {
-        return u64(0x71374491)
+        return 0x71374491
     }
     if i == 2 {
-        return u64(0xB5C0FBCF)
+        return 0xB5C0FBCF
     }
     if i == 3 {
-        return u64(0xE9B5DBA5)
+        return 0xE9B5DBA5
     }
     if i == 4 {
-        return u64(0x3956C25B)
+        return 0x3956C25B
     }
     if i == 5 {
-        return u64(0x59F111F1)
+        return 0x59F111F1
     }
     if i == 6 {
-        return u64(0x923F82A4)
+        return 0x923F82A4
     }
     if i == 7 {
-        return u64(0xAB1C5ED5)
+        return 0xAB1C5ED5
     }
     if i == 8 {
-        return u64(0xD807AA98)
+        return 0xD807AA98
     }
     if i == 9 {
-        return u64(0x12835B01)
+        return 0x12835B01
     }
     if i == 10 {
-        return u64(0x243185BE)
+        return 0x243185BE
     }
     if i == 11 {
-        return u64(0x550C7DC3)
+        return 0x550C7DC3
     }
     if i == 12 {
-        return u64(0x72BE5D74)
+        return 0x72BE5D74
     }
     if i == 13 {
-        return u64(0x80DEB1FE)
+        return 0x80DEB1FE
     }
     if i == 14 {
-        return u64(0x9BDC06A7)
+        return 0x9BDC06A7
     }
     if i == 15 {
-        return u64(0xC19BF174)
+        return 0xC19BF174
     }
     if i == 16 {
-        return u64(0xE49B69C1)
+        return 0xE49B69C1
     }
     if i == 17 {
-        return u64(0xEFBE4786)
+        return 0xEFBE4786
     }
     if i == 18 {
-        return u64(0x0FC19DC6)
+        return 0x0FC19DC6
     }
     if i == 19 {
-        return u64(0x240CA1CC)
+        return 0x240CA1CC
     }
     if i == 20 {
-        return u64(0x2DE92C6F)
+        return 0x2DE92C6F
     }
     if i == 21 {
-        return u64(0x4A7484AA)
+        return 0x4A7484AA
     }
     if i == 22 {
-        return u64(0x5CB0A9DC)
+        return 0x5CB0A9DC
     }
     if i == 23 {
-        return u64(0x76F988DA)
+        return 0x76F988DA
     }
     if i == 24 {
-        return u64(0x983E5152)
+        return 0x983E5152
     }
     if i == 25 {
-        return u64(0xA831C66D)
+        return 0xA831C66D
     }
     if i == 26 {
-        return u64(0xB00327C8)
+        return 0xB00327C8
     }
     if i == 27 {
-        return u64(0xBF597FC7)
+        return 0xBF597FC7
     }
     if i == 28 {
-        return u64(0xC6E00BF3)
+        return 0xC6E00BF3
     }
     if i == 29 {
-        return u64(0xD5A79147)
+        return 0xD5A79147
     }
     if i == 30 {
-        return u64(0x06CA6351)
+        return 0x06CA6351
     }
     if i == 31 {
-        return u64(0x14292967)
+        return 0x14292967
     }
     if i == 32 {
-        return u64(0x27B70A85)
+        return 0x27B70A85
     }
     if i == 33 {
-        return u64(0x2E1B2138)
+        return 0x2E1B2138
     }
     if i == 34 {
-        return u64(0x4D2C6DFC)
+        return 0x4D2C6DFC
     }
     if i == 35 {
-        return u64(0x53380D13)
+        return 0x53380D13
     }
     if i == 36 {
-        return u64(0x650A7354)
+        return 0x650A7354
     }
     if i == 37 {
-        return u64(0x766A0ABB)
+        return 0x766A0ABB
     }
     if i == 38 {
-        return u64(0x81C2C92E)
+        return 0x81C2C92E
     }
     if i == 39 {
-        return u64(0x92722C85)
+        return 0x92722C85
     }
     if i == 40 {
-        return u64(0xA2BFE8A1)
+        return 0xA2BFE8A1
     }
     if i == 41 {
-        return u64(0xA81A664B)
+        return 0xA81A664B
     }
     if i == 42 {
-        return u64(0xC24B8B70)
+        return 0xC24B8B70
     }
     if i == 43 {
-        return u64(0xC76C51A3)
+        return 0xC76C51A3
     }
     if i == 44 {
-        return u64(0xD192E819)
+        return 0xD192E819
     }
     if i == 45 {
-        return u64(0xD6990624)
+        return 0xD6990624
     }
     if i == 46 {
-        return u64(0xF40E3585)
+        return 0xF40E3585
     }
     if i == 47 {
-        return u64(0x106AA070)
+        return 0x106AA070
     }
     if i == 48 {
-        return u64(0x19A4C116)
+        return 0x19A4C116
     }
     if i == 49 {
-        return u64(0x1E376C08)
+        return 0x1E376C08
     }
     if i == 50 {
-        return u64(0x2748774C)
+        return 0x2748774C
     }
     if i == 51 {
-        return u64(0x34B0BCB5)
+        return 0x34B0BCB5
     }
     if i == 52 {
-        return u64(0x391C0CB3)
+        return 0x391C0CB3
     }
     if i == 53 {
-        return u64(0x4ED8AA4A)
+        return 0x4ED8AA4A
     }
     if i == 54 {
-        return u64(0x5B9CCA4F)
+        return 0x5B9CCA4F
     }
     if i == 55 {
-        return u64(0x682E6FF3)
+        return 0x682E6FF3
     }
     if i == 56 {
-        return u64(0x748F82EE)
+        return 0x748F82EE
     }
     if i == 57 {
-        return u64(0x78A5636F)
+        return 0x78A5636F
     }
     if i == 58 {
-        return u64(0x84C87814)
+        return 0x84C87814
     }
     if i == 59 {
-        return u64(0x8CC70208)
+        return 0x8CC70208
     }
     if i == 60 {
-        return u64(0x90BEFFFA)
+        return 0x90BEFFFA
     }
     if i == 61 {
-        return u64(0xA4506CEB)
+        return 0xA4506CEB
     }
     if i == 62 {
-        return u64(0xBEF9A3F7)
+        return 0xBEF9A3F7
     }
     if i == 63 {
-        return u64(0xC67178F2)
+        return 0xC67178F2
     }
-    return u64(0)
+    return 0
 }
 
 fn w_at(w: []u64, idx: int) -> u64 {
     if idx < 0 || idx >= w.len {
-        return u64(0)
+        return 0
     }
     return w[idx]
 }
@@ -769,9 +769,9 @@ fn w_set(mut w: [..]u64, idx: int, v: u64) {
 
 fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
     mask := u64(0xFFFFFFFF)
-    mut w := [..]u64{}
+    mut w := list()
     for _ in 0..64 {
-        w.push(u64(0))
+        w.push(0)
     }
     for i in 0..16 {
         off := math.sat_add(math.sat_mul(blk, 64), math.sat_mul(i, 4))
@@ -825,46 +825,46 @@ fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
 }
 
 fn sha256(data: []u8) -> [..]u8 {
-    mut msg := [..]u8{}
+    mut msg := list()
     for i in 0..data.len {
         msg.push(data[i])
     }
     bitlen := math.sat_mul(len_u64(data.len), u64(8))
-    msg.push(u8(128))
+    msg.push(128)
     for _ in 0..128 {
         if msg.len % 64 == 56 {
             break
         }
-        msg.push(u8(0))
+        msg.push(0)
     }
-    msg.push(u8_of((bitlen >> 56) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 48) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 40) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 32) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 24) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 16) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 8) & u64(0xFF)))
-    msg.push(u8_of(bitlen & u64(0xFF)))
-    mut hs := [..]u64{}
-    hs.push(u64(0x6A09E667))
-    hs.push(u64(0xBB67AE85))
-    hs.push(u64(0x3C6EF372))
-    hs.push(u64(0xA54FF53A))
-    hs.push(u64(0x510E527F))
-    hs.push(u64(0x9B05688C))
-    hs.push(u64(0x1F83D9AB))
-    hs.push(u64(0x5BE0CD19))
+    msg.push(u8_of((bitlen >> 56) & 0xFF))
+    msg.push(u8_of((bitlen >> 48) & 0xFF))
+    msg.push(u8_of((bitlen >> 40) & 0xFF))
+    msg.push(u8_of((bitlen >> 32) & 0xFF))
+    msg.push(u8_of((bitlen >> 24) & 0xFF))
+    msg.push(u8_of((bitlen >> 16) & 0xFF))
+    msg.push(u8_of((bitlen >> 8) & 0xFF))
+    msg.push(u8_of(bitlen & 0xFF))
+    mut hs := list()
+    hs.push(0x6A09E667)
+    hs.push(0xBB67AE85)
+    hs.push(0x3C6EF372)
+    hs.push(0xA54FF53A)
+    hs.push(0x510E527F)
+    hs.push(0x9B05688C)
+    hs.push(0x1F83D9AB)
+    hs.push(0x5BE0CD19)
     blocks := msg.len / 64
     for blk in 0..blocks {
         sha_block(msg.clone(), blk, mut hs)
     }
-    mut out := [..]u8{}
+    mut out := list()
     for hi in 0..hs.len {
         v := u64_at(hs.clone(), hi)
-        out.push(u8_of((v >> 24) & u64(0xFF)))
-        out.push(u8_of((v >> 16) & u64(0xFF)))
-        out.push(u8_of((v >> 8) & u64(0xFF)))
-        out.push(u8_of(v & u64(0xFF)))
+        out.push(u8_of((v >> 24) & 0xFF))
+        out.push(u8_of((v >> 16) & 0xFF))
+        out.push(u8_of((v >> 8) & 0xFF))
+        out.push(u8_of(v & 0xFF))
     }
     return out
 }
@@ -884,7 +884,7 @@ fn unicode_err_text(bad: u8, pos: int) -> string {
 
 fn ubyte(b: []u8, idx: int) -> u8 {
     if idx < 0 || idx >= b.len {
-        return u8(0)
+        return 0
     }
     return b[idx]
 }
@@ -900,7 +900,7 @@ struct Parsed {
 
 fn parse_args(argv: []string) -> Parsed {
     mut p := Parsed{root: "", build: "", sysroot_name: "sysroot",
-        jobs: [..]string{}, err_arg: "", has_err: false}
+        jobs: list(), err_arg: "", has_err: false}
     if argv.len < 3 {
         return p
     }
@@ -970,14 +970,14 @@ fn push_jobs(mut ops: [..]string, jobs: [..]string) {
 fn build_rargs(root: string, build: string, sysroot_name: string
     jobs: [..]string) -> [..]string {
     sysroot := pjoin(build.clone(), sysroot_name.clone())
-    mut ops := [..]string{}
+    mut ops := list()
     push_walks(mut ops, sysroot.clone(), sysroot_trees())
     push_adds(mut ops, sysroot.clone(), "sysroot:", sysroot_files())
     push_walks(mut ops, sysroot.clone(), sysroot_dirs())
     push_adds(mut ops, root.clone(), "source:", source_files())
     push_walks(mut ops, root.clone(), source_dirs())
     push_jobs(mut ops, jobs.clone())
-    mut rargs := [..]string{}
+    mut rargs := list()
     rargs.push("-e")
     rargs.push(ruby_src())
     rargs.push("--")
@@ -988,13 +988,13 @@ fn build_rargs(root: string, build: string, sysroot_name: string
 }
 
 fn process_records(stdout: string, mut out: [..]u8) -> Result[int in 0..=255, Fail] {
-    lines := split_on(stdout, u8(10))
+    lines := split_on(stdout, 10)
     for li in 0..lines.len {
         line := lines[li].clone()
         if line.len == 0 {
             continue
         }
-        toks := split_on(line.clone(), u8(32))
+        toks := split_on(line.clone(), 32)
         if toks.len == 0 {
             continue
         }
@@ -1049,7 +1049,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         eprint("stamp.py: unknown arg {disp_backslash(p.err_arg.clone())}")
         return 2
     }
-    mut out := [..]u8{}
+    mut out := list()
     if p.sysroot_name == "sysroot" {
         app_s(mut out, "ravyn-rootimg-stamp-v1\n")
     } else {
@@ -1099,7 +1099,7 @@ fn main() {
                 os.exit(1)
             }
             os.exit(code)
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("stamp.py: {m}")
             os.exit(1)
     }

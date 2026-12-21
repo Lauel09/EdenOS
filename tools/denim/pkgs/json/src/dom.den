@@ -10,7 +10,7 @@ pub struct DomField {
     pub value: Dom
 }
 
-pub enum Dom {
+pub enum Dom: fmt.Format {
     Null
     Bool(value: bool)
     Int(value: i64)
@@ -18,137 +18,7 @@ pub enum Dom {
     String(value: string)
     Array(items: [..]Dom)
     Object(fields: [..]DomField)
-}
 
-// Parses `src` into an owned `Dom` tree with default max depth (1024).
-pub fn parse_dom(src: []u8) -> Result[Dom, Error] {
-    return parse_dom_with_depth(src, DEFAULT_MAX_DEPTH)
-}
-
-// Parses `src` into an owned `Dom` tree with a custom maximum nesting depth.
-pub fn parse_dom_with_depth(src: []u8, max_depth: int in 1..=DEFAULT_MAX_DEPTH) -> Result[Dom, Error] {
-    doc := parse_with_depth(src, max_depth)?
-    return doc.root(src).to_dom()
-}
-
-impl Value {
-    // Materializes this tape `Value` subtree into an owned `Dom` tree.
-    pub fn to_dom(self) -> Result[Dom, Error] {
-        if self.idx < 0 {
-            return .Null
-        }
-        return node_to_dom(self.src, self.nodes, self.idx)
-    }
-}
-
-fn node_to_dom(src: []u8, nodes: []Node, idx: int in 0..nodes.len) -> Result[Dom, Error] {
-    n := nodes[idx]
-    n_off := n.start_offset()
-    k := n.tag & TAG_KIND_MASK
-    if k == TAG_NULL {
-        return .Null
-    }
-    if k == TAG_FALSE {
-        return .Bool(false)
-    }
-    if k == TAG_TRUE {
-        return .Bool(true)
-    }
-    if k == TAG_NUMBER {
-        raw := node_slice(src, n)
-        if !n.has_aux() {
-            switch parse_i64(raw) {
-                case Ok(i):
-                    return .Int(i)
-                case Err(_):
-            }
-        }
-        f := parse_f64_valid(raw) or e {
-            return Err(Error.at(e.kind, n_off).with_src(src))
-        }
-        return .Float(f)
-    }
-    if k == TAG_STRING {
-        raw := node_slice(src, n)
-        if !n.has_aux() {
-            s := raw.raw_str().try_clone() or _ {
-                return Err(Error.at(.OutOfMemory, n_off).with_src(src))
-            }
-            return .String(own s)
-        }
-        s := unescape(raw) or e {
-            return Err(e.with_src(src))
-        }
-        return .String(own s)
-    }
-    if k == TAG_ARRAY {
-        mut items := list()
-        end := int(n.next)
-        mut cur := idx + 1
-        for cur < end && cur < nodes.len {
-            elem := node_to_dom(src, nodes, cur)?
-            items.try_push(own elem) or _ {
-                return Err(Error.at(.OutOfMemory, n_off).with_src(src))
-            }
-            nxt := int(nodes[cur].next)
-            if nxt <= cur {
-                break
-            }
-            cur = nxt
-        }
-        return .Array(own items)
-    }
-    if k == TAG_OBJECT {
-        mut fields := list()
-        end := int(n.next)
-        mut cur := idx + 1
-        for cur < end && cur < nodes.len {
-            val_idx := cur + 1
-            if val_idx >= end || val_idx >= nodes.len {
-                break
-            }
-            k_node := nodes[cur]
-            k_off := k_node.start_offset()
-            k_raw := node_slice(src, k_node)
-            mut key := ""
-            if !k_node.has_aux() {
-                key = k_raw.raw_str().try_clone() or _ {
-                    return Err(Error.at(.OutOfMemory, k_off).with_src(src))
-                }
-            } else {
-                key = unescape(k_raw) or e {
-                    return Err(e.with_src(src))
-                }
-            }
-            val := node_to_dom(src, nodes, val_idx)?
-            mut existing := -1
-            mut fi := 0
-            for fi < fields.len {
-                if fields[fi].key == key {
-                    existing = fi
-                    break
-                }
-                fi += 1
-            }
-            if existing >= 0 && existing < fields.len {
-                fields[existing].value = own val
-            } else {
-                fields.try_push(DomField{key: own key, value: own val}) or _ {
-                    return Err(Error.at(.OutOfMemory, k_off).with_src(src))
-                }
-            }
-            nxt := int(nodes[val_idx].next)
-            if nxt <= val_idx {
-                break
-            }
-            cur = nxt
-        }
-        return .Object(own fields)
-    }
-    return .Null
-}
-
-impl Dom {
     pub fn is_null(self) -> bool {
         return switch self {
             case .Null: true
@@ -343,6 +213,124 @@ impl Dom {
                 w.write_byte('}')
         }
     }
+}
+
+// Parses `src` into an owned `Dom` tree with default max depth (1024).
+pub fn parse_dom(src: []u8) -> Result[Dom, Error] {
+    return parse_dom_with_depth(src, DEFAULT_MAX_DEPTH)
+}
+
+// Parses `src` into an owned `Dom` tree with a custom maximum nesting depth.
+pub fn parse_dom_with_depth(src: []u8, max_depth: int in 1..=DEFAULT_MAX_DEPTH) -> Result[Dom, Error] {
+    doc := parse_with_depth(src, max_depth)?
+    return doc.root(src).to_dom()
+}
+
+fn node_to_dom(src: []u8, nodes: []Node, idx: int in 0..nodes.len) -> Result[Dom, Error] {
+    n := nodes[idx]
+    n_off := n.start_offset()
+    k := n.tag & TAG_KIND_MASK
+    if k == TAG_NULL {
+        return .Null
+    }
+    if k == TAG_FALSE {
+        return .Bool(false)
+    }
+    if k == TAG_TRUE {
+        return .Bool(true)
+    }
+    if k == TAG_NUMBER {
+        raw := node_slice(src, n)
+        if !n.has_aux() {
+            switch parse_i64(raw) {
+                case Ok(i):
+                    return .Int(i)
+                case Err(_):
+            }
+        }
+        f := parse_f64_valid(raw) or e {
+            return Err(Error.at(e.kind, n_off).with_src(src))
+        }
+        return .Float(f)
+    }
+    if k == TAG_STRING {
+        raw := node_slice(src, n)
+        if !n.has_aux() {
+            s := raw.raw_str().try_clone() or _ {
+                return Err(Error.at(.OutOfMemory, n_off).with_src(src))
+            }
+            return .String(own s)
+        }
+        s := unescape(raw) or e {
+            return Err(e.with_src(src))
+        }
+        return .String(own s)
+    }
+    if k == TAG_ARRAY {
+        mut items := list()
+        end := int(n.next)
+        mut cur := idx + 1
+        for cur < end && cur < nodes.len {
+            elem := node_to_dom(src, nodes, cur)?
+            items.try_push(own elem) or _ {
+                return Err(Error.at(.OutOfMemory, n_off).with_src(src))
+            }
+            nxt := int(nodes[cur].next)
+            if nxt <= cur {
+                break
+            }
+            cur = nxt
+        }
+        return .Array(own items)
+    }
+    if k == TAG_OBJECT {
+        mut fields := list()
+        end := int(n.next)
+        mut cur := idx + 1
+        for cur < end && cur < nodes.len {
+            val_idx := cur + 1
+            if val_idx >= end || val_idx >= nodes.len {
+                break
+            }
+            k_node := nodes[cur]
+            k_off := k_node.start_offset()
+            k_raw := node_slice(src, k_node)
+            mut key := ""
+            if !k_node.has_aux() {
+                key = k_raw.raw_str().try_clone() or _ {
+                    return Err(Error.at(.OutOfMemory, k_off).with_src(src))
+                }
+            } else {
+                key = unescape(k_raw) or e {
+                    return Err(e.with_src(src))
+                }
+            }
+            val := node_to_dom(src, nodes, val_idx)?
+            mut existing := -1
+            mut fi := 0
+            for fi < fields.len {
+                if fields[fi].key == key {
+                    existing = fi
+                    break
+                }
+                fi += 1
+            }
+            if existing >= 0 && existing < fields.len {
+                fields[existing].value = own val
+            } else {
+                fields.try_push(DomField{key: own key, value: own val}) or _ {
+                    return Err(Error.at(.OutOfMemory, k_off).with_src(src))
+                }
+            }
+            nxt := int(nodes[val_idx].next)
+            if nxt <= val_idx {
+                break
+            }
+            cur = nxt
+        }
+        return .Object(own fields)
+    }
+    return .Null
 }
 
 fn format_dom_nested(d: Dom, mut w: fmt.Writer) {

@@ -32,23 +32,71 @@ pub const SIGNPOST_SCOPE_SYSTEM: u8 = 3
 
 pub const STATS_FRAME_SIZE: int = 156
 
-pub enum Source {
+pub enum Source: fmt.Format {
     Kernel
     OsLog
     Signpost
     Syslog
     Activity
+
+    pub fn to_u8(self) -> u8 {
+        return switch self {
+            case .Kernel: 0
+            case .OsLog: 1
+            case .Signpost: 2
+            case .Syslog: 3
+            case .Activity: 4
+        }
+    }
+
+    pub fn name(self) -> string {
+        return switch self {
+            case .Kernel: "kernel"
+            case .OsLog: "os_log"
+            case .Signpost: "signpost"
+            case .Syslog: "syslog"
+            case .Activity: "activity"
+        }
+    }
+
+    pub fn format(self, mut w: fmt.Writer) {
+        w.write(self.name())
+    }
 }
 
-pub enum Level {
+pub enum Level: fmt.Format {
     Debug
     Info
     Default
     Error
     Fault
+
+    pub fn to_u8(self) -> u8 {
+        return switch self {
+            case .Debug: 0
+            case .Info: 1
+            case .Default: 2
+            case .Error: 3
+            case .Fault: 4
+        }
+    }
+
+    pub fn name(self) -> string {
+        return switch self {
+            case .Debug: "debug"
+            case .Info: "info"
+            case .Default: "default"
+            case .Error: "error"
+            case .Fault: "fault"
+        }
+    }
+
+    pub fn format(self, mut w: fmt.Writer) {
+        w.write(self.name())
+    }
 }
 
-pub enum DecodeError {
+pub enum DecodeError: fmt.Format {
     Truncated
     BadMagic
     BadVersion(v: u8)
@@ -56,6 +104,25 @@ pub enum DecodeError {
     BadLevel(l: u8)
     LengthMismatch
     BadCrc(expected: u32, actual: u32)
+
+    pub fn format(self, mut w: fmt.Writer) {
+        switch self {
+            case .Truncated:
+                w.write("truncated frame")
+            case .BadMagic:
+                w.write("bad magic")
+            case .BadVersion(v):
+                w.write("unsupported version {v}")
+            case .BadSource(s):
+                w.write("invalid source {s}")
+            case .BadLevel(l):
+                w.write("invalid level {l}")
+            case .LengthMismatch:
+                w.write("frame length mismatch")
+            case .BadCrc(expected, actual):
+                w.write("crc32 mismatch: expected 0x{expected:08x}, got 0x{actual:08x}")
+        }
+    }
 }
 
 pub struct Record {
@@ -102,32 +169,6 @@ pub struct Stats {
     pub client_dropped: u64
 }
 
-impl Source {
-    pub fn to_u8(self) -> u8 {
-        return switch self {
-            case .Kernel: 0
-            case .OsLog: 1
-            case .Signpost: 2
-            case .Syslog: 3
-            case .Activity: 4
-        }
-    }
-
-    pub fn name(self) -> string {
-        return switch self {
-            case .Kernel: "kernel"
-            case .OsLog: "os_log"
-            case .Signpost: "signpost"
-            case .Syslog: "syslog"
-            case .Activity: "activity"
-        }
-    }
-
-    pub fn format(self, mut w: fmt.Writer) {
-        w.write(self.name())
-    }
-}
-
 pub fn source_from_u8(v: u8) -> Result[Source, DecodeError] {
     return switch v {
         case 0: .Kernel
@@ -157,32 +198,6 @@ pub fn parse_source(s: string) -> Option[Source] {
         return .Activity
     }
     return None
-}
-
-impl Level {
-    pub fn to_u8(self) -> u8 {
-        return switch self {
-            case .Debug: 0
-            case .Info: 1
-            case .Default: 2
-            case .Error: 3
-            case .Fault: 4
-        }
-    }
-
-    pub fn name(self) -> string {
-        return switch self {
-            case .Debug: "debug"
-            case .Info: "info"
-            case .Default: "default"
-            case .Error: "error"
-            case .Fault: "fault"
-        }
-    }
-
-    pub fn format(self, mut w: fmt.Writer) {
-        w.write(self.name())
-    }
 }
 
 pub fn level_from_u8(v: u8) -> Result[Level, DecodeError] {
@@ -222,27 +237,6 @@ pub fn signpost_type_name(t: u8) -> string {
         case 2: "begin"
         case 3: "end"
         default: "none"
-    }
-}
-
-impl DecodeError {
-    pub fn format(self, mut w: fmt.Writer) {
-        switch self {
-            case .Truncated:
-                w.write("truncated frame")
-            case .BadMagic:
-                w.write("bad magic")
-            case .BadVersion(v):
-                w.write("unsupported version {v}")
-            case .BadSource(s):
-                w.write("invalid source {s}")
-            case .BadLevel(l):
-                w.write("invalid level {l}")
-            case .LengthMismatch:
-                w.write("frame length mismatch")
-            case .BadCrc(expected, actual):
-                w.write("crc32 mismatch: expected 0x{expected:08x}, got 0x{actual:08x}")
-        }
     }
 }
 
@@ -319,7 +313,7 @@ pub fn encode_record(rec: Record) -> [..]u8 {
     spname := clamp_str(rec.signpost_name, MAX_SPNAME_LEN)
     flags := if rec.dropped_before > 0 then FLAG_DROPPED_BEFORE else 0
 
-    mut out := [..]u8{}
+    mut out := list()
     out.reserve(HEADER_SIZE + sub.len + cat.len + proc.len + msg.len + spname.len + TRAILER_SIZE)
 
     // 0..8: magic "ELOG", version=2, flags, source, level
@@ -502,7 +496,7 @@ pub fn decode_record(frame: []u8) -> Result[Record, DecodeError] {
 }
 
 pub fn encode_stats(st: Stats) -> [..]u8 {
-    mut out := [..]u8{}
+    mut out := list()
     out.reserve(STATS_FRAME_SIZE)
     // Magic "ELST"
     out.push(0x45)

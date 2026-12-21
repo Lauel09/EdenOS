@@ -271,6 +271,7 @@ pub fn cli_run_stats(argv: []string, stats_wire: []u8, now_wall_ns: u64) -> int 
     mut disk_os_log := 0
     mut disk_signpost := 0
     mut disk_syslog := 0
+    mut disk_activity := 0
     mut disk_debug := 0
     mut disk_info := 0
     mut disk_default := 0
@@ -298,6 +299,8 @@ pub fn cli_run_stats(argv: []string, stats_wire: []u8, now_wall_ns: u64) -> int 
                     disk_signpost = sat_add(disk_signpost, 1)
                 case .Syslog:
                     disk_syslog = sat_add(disk_syslog, 1)
+                case .Activity:
+                    disk_activity = sat_add(disk_activity, 1)
             }
             switch rec.level {
                 case .Debug:
@@ -320,6 +323,7 @@ pub fn cli_run_stats(argv: []string, stats_wire: []u8, now_wall_ns: u64) -> int 
         src_os_log: disk_os_log,
         src_signpost: disk_signpost,
         src_syslog: disk_syslog,
+        src_activity: disk_activity,
         lvl_debug: disk_debug,
         lvl_info: disk_info,
         lvl_default: disk_default,
@@ -351,7 +355,7 @@ pub fn cli_run_stats(argv: []string, stats_wire: []u8, now_wall_ns: u64) -> int 
         print(elog.format_stats_json(st))
     } else {
         print("boot_id: {st.boot_id:016x}")
-        print("sources: kernel={st.src_kernel} os_log={st.src_os_log} signpost={st.src_signpost} syslog={st.src_syslog}")
+        print("sources: kernel={st.src_kernel} os_log={st.src_os_log} signpost={st.src_signpost} syslog={st.src_syslog} activity={st.src_activity}")
         print("levels: debug={st.lvl_debug} info={st.lvl_info} default={st.lvl_default} error={st.lvl_error} fault={st.lvl_fault}")
         print("ring: count={st.ring_count} bytes={st.ring_bytes} dropped={st.dropped_count}")
         print("segments: count={st.segment_count} bytes={st.segment_bytes} corrupt_records={st.corrupt_count}")

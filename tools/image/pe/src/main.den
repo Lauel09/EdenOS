@@ -10,7 +10,7 @@ pub enum Fail {
 }
 
 pub fn fail(m: string) -> Fail {
-    return Fail.Msg(m.clone())
+    return .Msg(m.clone())
 }
 
 pub enum ArgFail {
@@ -18,7 +18,7 @@ pub enum ArgFail {
 }
 
 fn argfail(m: string) -> ArgFail {
-    return ArgFail.Msg(m.clone())
+    return .Msg(m.clone())
 }
 
 pub enum Bound {
@@ -38,7 +38,7 @@ struct Args {
 
 fn default_args() -> Args {
     return Args{path: "", path_found: false, quiet: false, req_present: false,
-        req: Bound.Pos(u64(0)), json_path: "", help: false}
+        req: .Pos(0), json_path: "", help: false}
 }
 
 fn eprint_usage() {
@@ -101,9 +101,9 @@ struct Dec {
 }
 
 fn decode_utf8(b: []u8, i: int) -> Dec {
-    bad := Dec{cp: u32(0), nb: 1, ok: false}
+    bad := Dec{cp: 0, nb: 1, ok: false}
     if i < 0 || i >= b.len {
-        return Dec{cp: u32(0), nb: 0, ok: false}
+        return Dec{cp: 0, nb: 0, ok: false}
     }
     lead := u32(b[i])
     if lead < u32(0x80) {
@@ -113,7 +113,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
         if 1 < b.len - i {
             c1 := u32(b[i + 1])
             if c1 >= u32(0x80) && c1 <= u32(0xBF) {
-                return Dec{cp: ((lead & u32(31)) << 6) | (c1 & u32(63)), nb: 2, ok: true}
+                return Dec{cp: ((lead & 31) << 6) | (c1 & 63), nb: 2, ok: true}
             }
         }
         return bad
@@ -152,7 +152,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return [..]u8{}
+        return list()
     }
     return b[lo..hi].clone()
 }
@@ -256,7 +256,7 @@ fn hex_digits(v: u64) -> string {
     if v == u64(0) {
         return "0"
     }
-    mut buf := [..]u8{}
+    mut buf := list()
     mut rem := v
     for _ in 0..16 {
         if rem == u64(0) {
@@ -304,22 +304,22 @@ fn hex06(v: u64) -> string {
 
 fn rd16(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 2 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8)
 }
 
 fn rd32(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 4 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
     (u64(b[oi + 3]) << 24)
@@ -327,11 +327,11 @@ fn rd32(b: []u8, off: u64) -> u64 {
 
 fn rd64(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 8 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
     (u64(b[oi + 3]) << 24) | (u64(b[oi + 4]) << 32) | (u64(b[oi + 5]) << 40) |
@@ -403,9 +403,9 @@ fn parse_int10(s: string) -> Option[Bound] {
         return None
     }
     if neg && v != u64(0) {
-        return Bound.Neg(v)
+        return .Neg(v)
     }
-    return Bound.Pos(v)
+    return .Pos(v)
 }
 
 fn opt_name(kind: int) -> string {
@@ -550,7 +550,7 @@ fn set_req_arg(a: Args, val: string) -> Result[Args, ArgFail] {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras := [..]string{}
+    mut extras := list()
     mut terminated := false
     mut just_filled := false
     mut i := 1
@@ -730,13 +730,13 @@ fn name_too_long(path: string) -> bool {
 
 fn errno_msg(path: string, e: fs.Error, verb: string) -> string {
     switch e {
-        case fs.Error.NotFound(_):
+        case .NotFound(_):
             return "{verb} {disp(path)}: [Errno 2] No such file or directory: {py_repr(path)}"
-        case fs.Error.PermissionDenied(_):
+        case .PermissionDenied(_):
             return "{verb} {disp(path)}: [Errno 13] Permission denied: {py_repr(path)}"
-        case fs.Error.Exists(_):
+        case .Exists(_):
             return "{verb} {disp(path)}: [Errno 17] File exists: {py_repr(path)}"
-        case fs.Error.Io(_):
+        case .Io(_):
             if is_dir(path) {
                 return "{verb} {disp(path)}: [Errno 21] Is a directory: {py_repr(path)}"
             }
@@ -749,13 +749,13 @@ fn errno_msg(path: string, e: fs.Error, verb: string) -> string {
 
 fn read_errno_msg(path: string, e: fs.Error) -> string {
     switch e {
-        case fs.Error.NotFound(_):
+        case .NotFound(_):
             return "{disp(path)}: [Errno 2] No such file or directory: {py_repr(path)}"
-        case fs.Error.PermissionDenied(_):
+        case .PermissionDenied(_):
             return "{disp(path)}: [Errno 13] Permission denied: {py_repr(path)}"
-        case fs.Error.Exists(_):
+        case .Exists(_):
             return "{disp(path)}: [Errno 17] File exists: {py_repr(path)}"
-        case fs.Error.Io(_):
+        case .Io(_):
             if is_dir(path) {
                 return "{disp(path)}: [Errno 21] Is a directory: {py_repr(path)}"
             }
@@ -908,12 +908,12 @@ struct Info {
 }
 
 fn default_info() -> Info {
-    return Info{file: "", machine: u64(0), mname: "", subsystem: u64(0),
-        sname: "", uefi: false, entry_rva: u64(0), entry_section: "",
-        image_base: u64(0), image_size: u64(0), size_of_headers: u64(0),
-        section_align: u64(0), file_align: u64(0), characteristics: u64(0),
-        exec_image: false, dll: false, sections: [..]Section{},
-        dirs: [..]DirEnt{}, nbytes: 0}
+    return Info{file: "", machine: 0, mname: "", subsystem: 0,
+        sname: "", uefi: false, entry_rva: 0, entry_section: "",
+        image_base: 0, image_size: 0, size_of_headers: 0,
+        section_align: 0, file_align: 0, characteristics: 0,
+        exec_image: false, dll: false, sections: list(),
+        dirs: list(), nbytes: 0}
 }
 
 fn parse_pe(data: string) -> Result[Info, Fail] {
@@ -926,7 +926,7 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
         return Err(fail("missing the DOS 'MZ' signature: not a PE image"))
     }
     len_u := u64(len_n & 2147483647)
-    e_lfanew := rd32(b, u64(0x3C))
+    e_lfanew := rd32(b, 0x3C)
     if e_lfanew < u64(0x40) || math.sat_add(e_lfanew, u64(4)) > len_u {
         return Err(fail("PE header offset {e_lfanew} is outside the file"))
     }
@@ -998,7 +998,7 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
     }
     section_table := math.sat_add(opt, opt_size)
     nsec := to_int(nsections)
-    mut sections := [..]Section{}
+    mut sections := list()
     for i in 0..nsec {
         off_u := math.sat_add(section_table, math.sat_mul(u64(i & 2147483647), u64(40)))
         if math.sat_add(off_u, u64(40)) > len_u {
@@ -1027,9 +1027,9 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
             if c < u8(0x80) {
                 nb.buf.push(c)
             } else {
-                nb.buf.push(u8(0xEF))
-                nb.buf.push(u8(0xBF))
-                nb.buf.push(u8(0xBD))
+                nb.buf.push(0xEF)
+                nb.buf.push(0xBF)
+                nb.buf.push(0xBD)
             }
         }
         name := nb.finish()
@@ -1095,7 +1095,7 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
     if !entry_exec {
         return Err(fail("entry point {hexalt(entry_rva)} is in {entry_name}, which is not executable"))
     }
-    mut dirs := [..]DirEnt{}
+    mut dirs := list()
     mut maxd := to_int(num_dirs)
     if maxd > 16 {
         maxd = 16
@@ -1153,11 +1153,11 @@ fn validate_file(path: string, a: Args) -> Result[Info, Fail] {
         mut wanted := ""
         mut req_str := ""
         switch a.req {
-            case Bound.Pos(m):
+            case .Pos(m):
                 matches = m == info.subsystem
                 wanted = subsystem_wanted(m)
                 req_str = "{m}"
-            case Bound.Neg(m):
+            case .Neg(m):
                 matches = false
                 wanted = "-{m}"
                 req_str = "-{m}"
@@ -1244,7 +1244,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch parsed {
         case Ok(v):
             a = v.clone()
-        case Err(ArgFail.Msg(m)):
+        case Err(.Msg(m)):
             eprint_usage()
             eprint("pe.py: error: {m}")
             return 2
@@ -1257,7 +1257,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch validate_file(a.path.clone(), a.clone()) {
         case Ok(v):
             info = v.clone()
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("pe: invalid UEFI image: {m}")
             return 1
     }
@@ -1286,7 +1286,7 @@ fn main() {
                 os.exit(1)
             }
             os.exit(code)
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("pe: {m}")
             os.exit(1)
     }

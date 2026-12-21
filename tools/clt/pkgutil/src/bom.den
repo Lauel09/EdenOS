@@ -97,7 +97,7 @@ fn parse_bom(data: []u8) -> Result[[..]BomEntry, BomError] {
     if block_cnt <= 0 || block_cnt > 2000000 {
         return Err(berr("BOM invalid block count"))
     }
-    mut blocks := [..]BlockSpan{}
+    mut blocks := list()
     blocks.reserve(block_cnt)
     table_start := math.sat_add(idx_off, 4)
     for i in 0..block_cnt {
@@ -161,13 +161,13 @@ fn parse_bom(data: []u8) -> Result[[..]BomEntry, BomError] {
         }
         ncnt := int(bom_be16(data, math.sat_add(nblk.addr, 2)))
         if ncnt <= 0 {
-            return [..]BomEntry{}
+            return list()
         }
         node_idx = int(bom_be32(data, math.sat_add(nblk.addr, 12)) & u32(0x7FFFFFFF))
     }
 
     // Walk leaf nodes via forward pointers
-    mut entries := [..]BomEntry{}
+    mut entries := list()
     mut visited := 0
     for _ in 0..1000000 {
         if node_idx == 0 || visited > 1000000 {
@@ -240,7 +240,7 @@ fn parse_bom(data: []u8) -> Result[[..]BomEntry, BomError] {
 
     // Reconstruct full paths from parent IDs
     for i in 0..entries.len {
-        mut segs := [..]string{}
+        mut segs := list()
         mut cur_name := entries[i].name.clone()
         mut cur_parent := entries[i].parent
         segs.push(own cur_name)
@@ -283,7 +283,7 @@ fn parse_bom(data: []u8) -> Result[[..]BomEntry, BomError] {
 }
 
 fn sorted_entry_indices(entries: []BomEntry) -> [..]int {
-    mut idxs := [..]int{}
+    mut idxs := list()
     idxs.reserve(entries.len)
     for i in 0..entries.len {
         idxs.push(i)
@@ -319,7 +319,7 @@ fn format_octal_u16(v: u16) -> string {
     if v == 0 {
         return "0"
     }
-    mut digits := [..]u8{}
+    mut digits := list()
     mut x := u32(v)
     for _ in 0..8 {
         if x == 0 {
@@ -329,7 +329,7 @@ fn format_octal_u16(v: u16) -> string {
         digits.push(d)
         x = x >> 3
     }
-    mut out := [..]u8{}
+    mut out := list()
     mut i := math.sat_sub(digits.len, 1)
     for _ in 0..digits.len {
         if i < 0 || i >= digits.len {

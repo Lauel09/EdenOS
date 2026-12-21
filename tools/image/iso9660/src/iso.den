@@ -47,24 +47,24 @@ struct Layout {
 
 fn push_upper_cp(mut out: strings.Builder, cp: u32) {
     if cp >= u32(97) && cp <= u32(122) {
-        push_cp(mut out, cp - u32(32))
+        push_cp(mut out, cp - 32)
     } else if cp == u32(0xDF) {
-        push_cp(mut out, u32(83))
-        push_cp(mut out, u32(83))
+        push_cp(mut out, 83)
+        push_cp(mut out, 83)
     } else if cp >= u32(0xE0) && cp <= u32(0xFE) && cp != u32(0xF7) {
-        push_cp(mut out, cp - u32(32))
+        push_cp(mut out, cp - 32)
     } else if cp == u32(0xFF) {
-        push_cp(mut out, u32(0x178))
+        push_cp(mut out, 0x178)
     } else if cp >= u32(0x3B1) && cp <= u32(0x3CB) {
         if cp == u32(0x3C2) {
-            push_cp(mut out, u32(0x3A3))
+            push_cp(mut out, 0x3A3)
         } else {
-            push_cp(mut out, cp - u32(32))
+            push_cp(mut out, cp - 32)
         }
     } else if cp >= u32(0x430) && cp <= u32(0x44F) {
-        push_cp(mut out, cp - u32(32))
+        push_cp(mut out, cp - 32)
     } else if cp >= u32(0x450) && cp <= u32(0x45F) {
-        push_cp(mut out, cp - u32(80))
+        push_cp(mut out, cp - 80)
     } else {
         push_cp(mut out, cp)
     }
@@ -94,9 +94,9 @@ fn upper_str(s: string) -> string {
     return out.finish()
 }
 
-fn ascii_case_eq(s: string, target: string) -> bool {
+fn ascii_case_eq(s: string, other: string) -> bool {
     a := upper_str(s)
-    return a == target
+    return a == other
 }
 
 fn is_auto_word(s: string) -> bool {
@@ -152,7 +152,7 @@ fn keep_d(s: string) -> string {
         if good {
             out.buf.push(u8_of(u64(d.cp)))
         } else {
-            out.buf.push(u8(95))
+            out.buf.push(95)
         }
         i = math.sat_add(i, step)
     }
@@ -354,32 +354,32 @@ fn errno_text_io(path: string) -> string {
 
 fn errno_text(path: string, e: fs.Error) -> string {
     switch e.clone() {
-        case fs.Error.NotFound(_):
+        case .NotFound(_):
             return "[Errno 2] No such file or directory: {py_repr(path)}"
-        case fs.Error.PermissionDenied(_):
+        case .PermissionDenied(_):
             return "[Errno 13] Permission denied: {py_repr(path)}"
-        case fs.Error.Io(_):
+        case .Io(_):
             return errno_text_io(path.clone())
-        case fs.Error.Exists(_):
+        case .Exists(_):
             return "[Errno 17] File exists: {py_repr(path)}"
     }
 }
 
 fn err_text_for_list_root(srcdir: string, e: fs.Error) -> string {
     switch e.clone() {
-        case fs.Error.PermissionDenied(_):
+        case .PermissionDenied(_):
             return "[Errno 13] Permission denied: {py_repr(srcdir)}"
-        case fs.Error.NotFound(_):
+        case .NotFound(_):
             return "not a directory: {disp(srcdir)}"
-        case fs.Error.Io(_):
+        case .Io(_):
             return "not a directory: {disp(srcdir)}"
-        case fs.Error.Exists(_):
+        case .Exists(_):
             return "not a directory: {disp(srcdir)}"
     }
 }
 
 fn sort_entry_indices(entries: [..]fs.DirEntry) -> [..]int {
-    mut out := [..]int{}
+    mut out := list()
     for i in 0..entries.len {
         out.push(i)
     }
@@ -411,7 +411,7 @@ fn sort_entry_indices(entries: [..]fs.DirEntry) -> [..]int {
 
 fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
     dir_idx: int, rel: string, level: int) -> Result[void, Fail] {
-    mut entries := [..]fs.DirEntry{}
+    mut entries := list()
     switch fs.list(path.clone()) {
         case Ok(v):
             entries = v.clone()
@@ -419,7 +419,7 @@ fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
             return Err(fail(errno_text(path.clone(), e.clone())))
     }
     order := sort_entry_indices(entries.clone())
-    mut used := [..]string{}
+    mut used := list()
     for oi in 0..order.len {
         eidx := order[oi]
         if eidx < 0 || eidx >= entries.len {
@@ -439,8 +439,8 @@ fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
         if entry.is_dir {
             child_idx := dirs.len
             dirs.push(DirRec{name: name.clone(), parent: dir_idx,
-                rel: child_rel.clone(), ident: [..]u8{}, extent: u64(0),
-                size: u64(0), number: 0})
+                rel: child_rel.clone(), ident: list(), extent: 0,
+                size: 0, number: 0})
             _ := walk(mut dirs, mut files, full.clone(), child_idx,
                 child_rel.clone(), level)?
             ident_s := unique_ident(mangle(name.clone(), level), mut used, level)?
@@ -463,14 +463,14 @@ fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
             fsize := len_u64(([]u8(data.clone())).len)
             files.push(FileRec{name: name.clone(), rel: child_rel.clone(),
                 parent: dir_idx, ident: owned_bytes(ident_s), data: data.clone(),
-                extent: u64(0), size: fsize})
+                extent: 0, size: fsize})
         }
     }
     return
 }
 
 fn dir_child_dirs(dirs: []DirRec, didx: int) -> [..]int {
-    mut out := [..]int{}
+    mut out := list()
     for i in 0..dirs.len {
         if dirs[i].parent == didx {
             out.push(i)
@@ -502,7 +502,7 @@ fn dir_child_dirs(dirs: []DirRec, didx: int) -> [..]int {
 }
 
 fn dir_child_files(files: []FileRec, didx: int) -> [..]int {
-    mut out := [..]int{}
+    mut out := list()
     for i in 0..files.len {
         if files[i].parent == didx {
             out.push(i)
@@ -534,7 +534,7 @@ fn dir_child_files(files: []FileRec, didx: int) -> [..]int {
 }
 
 fn assign_numbers(mut dirs: [..]DirRec) -> [..]int {
-    mut ordered := [..]int{}
+    mut ordered := list()
     if dirs.len == 0 {
         return ordered
     }
@@ -560,21 +560,21 @@ fn assign_numbers(mut dirs: [..]DirRec) -> [..]int {
 }
 
 fn sectors_for(n: u64) -> u64 {
-    return math.sat_add(n, u64(2047)) / u64(2048)
+    return math.sat_add(n, u64(2047)) / 2048
 }
 
 fn both32_into(mut out: [..]u8, v: u64) -> Result[void, Fail] {
     if v > u64(0xFFFFFFFF) {
         return Err(fail("both32 out of range: {v}"))
     }
-    out.push(u8_of(v & u64(0xFF)))
-    out.push(u8_of((v >> 8) & u64(0xFF)))
-    out.push(u8_of((v >> 16) & u64(0xFF)))
-    out.push(u8_of((v >> 24) & u64(0xFF)))
-    out.push(u8_of((v >> 24) & u64(0xFF)))
-    out.push(u8_of((v >> 16) & u64(0xFF)))
-    out.push(u8_of((v >> 8) & u64(0xFF)))
-    out.push(u8_of(v & u64(0xFF)))
+    out.push(u8_of(v & 0xFF))
+    out.push(u8_of((v >> 8) & 0xFF))
+    out.push(u8_of((v >> 16) & 0xFF))
+    out.push(u8_of((v >> 24) & 0xFF))
+    out.push(u8_of((v >> 24) & 0xFF))
+    out.push(u8_of((v >> 16) & 0xFF))
+    out.push(u8_of((v >> 8) & 0xFF))
+    out.push(u8_of(v & 0xFF))
     return
 }
 
@@ -582,10 +582,10 @@ fn both16_into(mut out: [..]u8, v: u64) -> Result[void, Fail] {
     if v > u64(0xFFFF) {
         return Err(fail("both16 out of range: {v}"))
     }
-    out.push(u8_of(v & u64(0xFF)))
-    out.push(u8_of((v >> 8) & u64(0xFF)))
-    out.push(u8_of((v >> 8) & u64(0xFF)))
-    out.push(u8_of(v & u64(0xFF)))
+    out.push(u8_of(v & 0xFF))
+    out.push(u8_of((v >> 8) & 0xFF))
+    out.push(u8_of((v >> 8) & 0xFF))
+    out.push(u8_of(v & 0xFF))
     return
 }
 
@@ -594,15 +594,15 @@ fn pack32_into(mut out: [..]u8, v: u64, big: bool) -> Result[void, Fail] {
         return Err(fail("'I' format requires 0 <= number <= 4294967295"))
     }
     if big {
-        out.push(u8_of((v >> 24) & u64(0xFF)))
-        out.push(u8_of((v >> 16) & u64(0xFF)))
-        out.push(u8_of((v >> 8) & u64(0xFF)))
-        out.push(u8_of(v & u64(0xFF)))
+        out.push(u8_of((v >> 24) & 0xFF))
+        out.push(u8_of((v >> 16) & 0xFF))
+        out.push(u8_of((v >> 8) & 0xFF))
+        out.push(u8_of(v & 0xFF))
     } else {
-        out.push(u8_of(v & u64(0xFF)))
-        out.push(u8_of((v >> 8) & u64(0xFF)))
-        out.push(u8_of((v >> 16) & u64(0xFF)))
-        out.push(u8_of((v >> 24) & u64(0xFF)))
+        out.push(u8_of(v & 0xFF))
+        out.push(u8_of((v >> 8) & 0xFF))
+        out.push(u8_of((v >> 16) & 0xFF))
+        out.push(u8_of((v >> 24) & 0xFF))
     }
     return
 }
@@ -612,20 +612,20 @@ fn pack16_into(mut out: [..]u8, v: u64, big: bool) -> Result[void, Fail] {
         return Err(fail("'H' format requires 0 <= number <= 65535"))
     }
     if big {
-        out.push(u8_of((v >> 8) & u64(0xFF)))
-        out.push(u8_of(v & u64(0xFF)))
+        out.push(u8_of((v >> 8) & 0xFF))
+        out.push(u8_of(v & 0xFF))
     } else {
-        out.push(u8_of(v & u64(0xFF)))
-        out.push(u8_of((v >> 8) & u64(0xFF)))
+        out.push(u8_of(v & 0xFF))
+        out.push(u8_of((v >> 8) & 0xFF))
     }
     return
 }
 
 fn dir_record(ident: [..]u8, extent: u64, size: u64, is_dir: bool
     c: Civil) -> Result[[..]u8, Fail] {
-    mut rec := [..]u8{}
-    rec.push(u8(0))
-    rec.push(u8(0))
+    mut rec := list()
+    rec.push(0)
+    rec.push(0)
     _ := both32_into(mut rec, extent)?
     _ := both32_into(mut rec, size)?
     dd := dir_date_bytes(c)
@@ -633,19 +633,19 @@ fn dir_record(ident: [..]u8, extent: u64, size: u64, is_dir: bool
         rec.push(dd[i])
     }
     if is_dir {
-        rec.push(u8(2))
+        rec.push(2)
     } else {
-        rec.push(u8(0))
+        rec.push(0)
     }
-    rec.push(u8(0))
-    rec.push(u8(0))
-    _ := both16_into(mut rec, u64(1))?
+    rec.push(0)
+    rec.push(0)
+    _ := both16_into(mut rec, 1)?
     rec.push(u8_of(len_u64(ident.len)))
     for i in 0..ident.len {
         rec.push(ident[i])
     }
     if rec.len % 2 != 0 {
-        rec.push(u8(0))
+        rec.push(0)
     }
     if rec.len > 0 {
         rec[0] = u8_of(len_u64(rec.len))
@@ -658,7 +658,7 @@ fn pack_record(mut out: [..]u8, rec: [..]u8) {
     if rec.len > room {
         mut k := 0
         for k < room {
-            out.push(u8(0))
+            out.push(0)
             k += 1
         }
     }
@@ -678,10 +678,10 @@ fn dir_data(didx: int, dirs: []DirRec, files: []FileRec
         parent_idx = node.parent
     }
     parent := dirs[parent_idx].clone()
-    mut out := [..]u8{}
-    r0 := dir_record(one_byte(u8(0)), node.extent, node.size, true, c)?
+    mut out := list()
+    r0 := dir_record(one_byte(0), node.extent, node.size, true, c)?
     pack_record(mut out, r0)
-    r1 := dir_record(one_byte(u8(1)), parent.extent, parent.size, true, c)?
+    r1 := dir_record(one_byte(1), parent.extent, parent.size, true, c)?
     pack_record(mut out, r1)
     kids_d := dir_child_dirs(dirs, didx)
     for ki in 0..kids_d.len {
@@ -708,7 +708,7 @@ fn dir_data(didx: int, dirs: []DirRec, files: []FileRec
     }
     mut k := 0
     for k < padn {
-        out.push(u8(0))
+        out.push(0)
         k += 1
     }
     return out
@@ -716,33 +716,33 @@ fn dir_data(didx: int, dirs: []DirRec, files: []FileRec
 
 fn path_table(ordered: [..]int, dirs: []DirRec
     big: bool) -> Result[[..]u8, Fail] {
-    mut out := [..]u8{}
+    mut out := list()
     for oi in 0..ordered.len {
         idx := ordered[oi]
         if idx < 0 || idx >= dirs.len {
             continue
         }
         node := dirs[idx].clone()
-        mut ident := one_byte(u8(0))
+        mut ident := one_byte(0)
         if node.parent >= 0 {
             ident = node.ident.clone()
         }
         out.push(u8_of(len_u64(ident.len)))
-        out.push(u8(0))
+        out.push(0)
         _ := pack32_into(mut out, node.extent, big)?
         _ := pack16_into(mut out, len_u64(node.number), big)?
         for i in 0..ident.len {
             out.push(ident[i])
         }
         if ident.len % 2 != 0 {
-            out.push(u8(0))
+            out.push(0)
         }
     }
     return out
 }
 
 fn pad_ascii(text: string, width: int, padbyte: u8) -> [..]u8 {
-    mut out := [..]u8{}
+    mut out := list()
     b := []u8(text)
     mut i := 0
     for _ in 0..b.len {
@@ -762,10 +762,10 @@ fn pad_ascii(text: string, width: int, padbyte: u8) -> [..]u8 {
             if d.cp < u32(128) {
                 out.push(u8_of(u64(d.cp)))
             } else {
-                out.push(u8(63))
+                out.push(63)
             }
         } else {
-            out.push(u8(63))
+            out.push(63)
         }
         i = math.sat_add(i, step)
     }
@@ -796,9 +796,9 @@ fn put_byte(mut b: [..]u8, off: int, v: u8) {
 }
 
 fn zeros_sector() -> [..]u8 {
-    mut out := [..]u8{}
+    mut out := list()
     for _ in 0..2048 {
-        out.push(u8(0))
+        out.push(0)
     }
     return out
 }
@@ -807,66 +807,66 @@ fn primary_volume_descriptor(volume_id: string, total_sectors: u64
     path_table_size: u64, l_path_lba: u64, m_path_lba: u64
     root_extent: u64, root_size: u64, c: Civil) -> Result[[..]u8, Fail] {
     mut d := zeros_sector()
-    put_byte(mut d, 0, u8(1))
+    put_byte(mut d, 0, 1)
     put_slice(mut d, 1, owned_bytes("CD001"))
-    put_byte(mut d, 6, u8(1))
-    put_slice(mut d, 8, pad_ascii("RAVYNOS", 32, u8(32)))
-    put_slice(mut d, 40, pad_ascii(volume_id, 32, u8(32)))
-    mut tmp := [..]u8{}
+    put_byte(mut d, 6, 1)
+    put_slice(mut d, 8, pad_ascii("RAVYNOS", 32, 32))
+    put_slice(mut d, 40, pad_ascii(volume_id, 32, 32))
+    mut tmp := list()
     _ := both32_into(mut tmp, total_sectors)?
     put_slice(mut d, 80, tmp.clone())
-    tmp = [..]u8{}
-    _ := both16_into(mut tmp, u64(1))?
+    tmp = list()
+    _ := both16_into(mut tmp, 1)?
     put_slice(mut d, 120, tmp.clone())
-    tmp = [..]u8{}
-    _ := both16_into(mut tmp, u64(1))?
+    tmp = list()
+    _ := both16_into(mut tmp, 1)?
     put_slice(mut d, 124, tmp.clone())
-    tmp = [..]u8{}
-    _ := both16_into(mut tmp, u64(2048))?
+    tmp = list()
+    _ := both16_into(mut tmp, 2048)?
     put_slice(mut d, 128, tmp.clone())
-    tmp = [..]u8{}
+    tmp = list()
     _ := both32_into(mut tmp, path_table_size)?
     put_slice(mut d, 132, tmp.clone())
-    tmp = [..]u8{}
+    tmp = list()
     _ := pack32_into(mut tmp, l_path_lba, false)?
     put_slice(mut d, 140, tmp.clone())
-    tmp = [..]u8{}
-    _ := pack32_into(mut tmp, u64(0), false)?
+    tmp = list()
+    _ := pack32_into(mut tmp, 0, false)?
     put_slice(mut d, 144, tmp.clone())
-    tmp = [..]u8{}
+    tmp = list()
     _ := pack32_into(mut tmp, m_path_lba, true)?
     put_slice(mut d, 148, tmp.clone())
-    tmp = [..]u8{}
-    _ := pack32_into(mut tmp, u64(0), true)?
+    tmp = list()
+    _ := pack32_into(mut tmp, 0, true)?
     put_slice(mut d, 152, tmp.clone())
-    root_rec := dir_record(one_byte(u8(0)), root_extent, root_size, true, c)?
+    root_rec := dir_record(one_byte(0), root_extent, root_size, true, c)?
     put_slice(mut d, 156, root_rec)
-    put_slice(mut d, 190, pad_ascii("", 128, u8(32)))
-    put_slice(mut d, 318, pad_ascii("", 128, u8(32)))
-    put_slice(mut d, 446, pad_ascii("RAVYNOS PORTABLE PIPELINE", 128, u8(32)))
-    put_slice(mut d, 574, pad_ascii("RAVYNOS PORTABLE PIPELINE", 128, u8(32)))
-    put_slice(mut d, 702, pad_ascii("", 37, u8(32)))
-    put_slice(mut d, 739, pad_ascii("", 37, u8(32)))
-    put_slice(mut d, 776, pad_ascii("", 37, u8(32)))
+    put_slice(mut d, 190, pad_ascii("", 128, 32))
+    put_slice(mut d, 318, pad_ascii("", 128, 32))
+    put_slice(mut d, 446, pad_ascii("RAVYNOS PORTABLE PIPELINE", 128, 32))
+    put_slice(mut d, 574, pad_ascii("RAVYNOS PORTABLE PIPELINE", 128, 32))
+    put_slice(mut d, 702, pad_ascii("", 37, 32))
+    put_slice(mut d, 739, pad_ascii("", 37, 32))
+    put_slice(mut d, 776, pad_ascii("", 37, 32))
     put_slice(mut d, 813, vol_date_bytes(c))
     put_slice(mut d, 830, vol_date_bytes(c))
-    mut exp := [..]u8{}
+    mut exp := list()
     for _ in 0..16 {
-        exp.push(u8(48))
+        exp.push(48)
     }
-    exp.push(u8(0))
+    exp.push(0)
     put_slice(mut d, 847, exp.clone())
     put_slice(mut d, 864, exp)
-    put_byte(mut d, 881, u8(1))
+    put_byte(mut d, 881, 1)
     return d
 }
 
 fn boot_record_descriptor(catalog_lba: u64) -> Result[[..]u8, Fail] {
     mut d := zeros_sector()
     put_slice(mut d, 1, owned_bytes("CD001"))
-    put_byte(mut d, 6, u8(1))
-    put_slice(mut d, 7, pad_ascii("EL TORITO SPECIFICATION", 32, u8(0)))
-    mut tmp := [..]u8{}
+    put_byte(mut d, 6, 1)
+    put_slice(mut d, 7, pad_ascii("EL TORITO SPECIFICATION", 32, 0))
+    mut tmp := list()
     _ := pack32_into(mut tmp, catalog_lba, false)?
     put_slice(mut d, 71, tmp)
     return d
@@ -879,31 +879,31 @@ fn catalog_entry(lba: u64, load_sectors: u64) -> Result[[..]u8, Fail] {
     if lba > u64(0xFFFFFFFF) {
         return Err(fail("'I' format requires 0 <= number <= 4294967295"))
     }
-    mut e := [..]u8{}
+    mut e := list()
     for _ in 0..32 {
-        e.push(u8(0))
+        e.push(0)
     }
-    put_byte(mut e, 0, u8(0x88))
-    put_byte(mut e, 6, u8_of(load_sectors & u64(0xFF)))
-    put_byte(mut e, 7, u8_of((load_sectors >> 8) & u64(0xFF)))
-    put_byte(mut e, 8, u8_of(lba & u64(0xFF)))
-    put_byte(mut e, 9, u8_of((lba >> 8) & u64(0xFF)))
-    put_byte(mut e, 10, u8_of((lba >> 16) & u64(0xFF)))
-    put_byte(mut e, 11, u8_of((lba >> 24) & u64(0xFF)))
+    put_byte(mut e, 0, 0x88)
+    put_byte(mut e, 6, u8_of(load_sectors & 0xFF))
+    put_byte(mut e, 7, u8_of((load_sectors >> 8) & 0xFF))
+    put_byte(mut e, 8, u8_of(lba & 0xFF))
+    put_byte(mut e, 9, u8_of((lba >> 8) & 0xFF))
+    put_byte(mut e, 10, u8_of((lba >> 16) & 0xFF))
+    put_byte(mut e, 11, u8_of((lba >> 24) & 0xFF))
     return e
 }
 
 fn boot_catalog(has_bios: bool, bios_lba: u64, bios_load: u64
     has_efi: bool, efi_lba: u64, efi_load: u64) -> Result[[..]u8, Fail] {
     mut cat := zeros_sector()
-    mut val := [..]u8{}
+    mut val := list()
     for _ in 0..32 {
-        val.push(u8(0))
+        val.push(0)
     }
-    put_byte(mut val, 0, u8(1))
-    put_slice(mut val, 4, pad_ascii("RAVYNOS", 24, u8(0)))
-    put_byte(mut val, 30, u8(0x55))
-    put_byte(mut val, 31, u8(0xAA))
+    put_byte(mut val, 0, 1)
+    put_slice(mut val, 4, pad_ascii("RAVYNOS", 24, 0))
+    put_byte(mut val, 30, 0x55)
+    put_byte(mut val, 31, 0xAA)
     mut sum := u64(0)
     mut off := 0
     for _ in 0..16 {
@@ -915,19 +915,19 @@ fn boot_catalog(has_bios: bool, bios_lba: u64, bios_load: u64
     masked := sum & u64(0xFFFF)
     mut checksum := u64(0)
     if masked != u64(0) {
-        checksum = u64(65536) - masked
+        checksum = 65536 - masked
     }
-    put_byte(mut val, 28, u8_of(checksum & u64(0xFF)))
-    put_byte(mut val, 29, u8_of((checksum >> 8) & u64(0xFF)))
+    put_byte(mut val, 28, u8_of(checksum & 0xFF))
+    put_byte(mut val, 29, u8_of((checksum >> 8) & 0xFF))
     put_slice(mut cat, 0, val.clone())
     if has_bios {
         ent := catalog_entry(bios_lba, bios_load)?
         put_slice(mut cat, 32, ent)
     }
     if has_efi {
-        put_byte(mut cat, 64, u8(0x91))
-        put_byte(mut cat, 65, u8(0xEF))
-        put_byte(mut cat, 66, u8(1))
+        put_byte(mut cat, 64, 0x91)
+        put_byte(mut cat, 65, 0xEF)
+        put_byte(mut cat, 66, 1)
         ent2 := catalog_entry(efi_lba, efi_load)?
         put_slice(mut cat, 96, ent2)
     }
@@ -936,14 +936,14 @@ fn boot_catalog(has_bios: bool, bios_lba: u64, bios_load: u64
 
 fn terminator_sector() -> [..]u8 {
     mut d := zeros_sector()
-    put_byte(mut d, 0, u8(255))
+    put_byte(mut d, 0, 255)
     put_slice(mut d, 1, owned_bytes("CD001"))
-    put_byte(mut d, 6, u8(1))
+    put_byte(mut d, 6, 1)
     return d
 }
 
 fn split_parts(relpath: string) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     b := []u8(relpath)
     mut start := 0
     mut i := 0
@@ -1014,13 +1014,13 @@ fn find_entry(dirs: []DirRec, files: []FileRec
 fn resolve_efi_load(file_idx: int, files: []FileRec
     requested: string) -> Result[u64, Fail] {
     if file_idx < 0 || file_idx >= files.len {
-        return u64(1)
+        return 1
     }
     fsize := files[file_idx].size
     needed0 := math.sat_add(fsize, u64(511)) / u64(512)
     mut needed := needed0
     if needed < u64(1) {
-        needed = u64(1)
+        needed = 1
     }
     if is_auto_word(requested) {
         return needed
@@ -1031,9 +1031,9 @@ fn resolve_efi_load(file_idx: int, files: []FileRec
             return Err(fail("efi load size {py_repr(requested)} is neither 'auto' nor a whole number of 512-byte sectors"))
         case Some(bv):
             switch bv.clone() {
-                case Bound.Neg(_):
+                case .Neg(_):
                     return Err(fail("efi load size must be at least one sector"))
-                case Bound.Pos(m):
+                case .Pos(m):
                     if m < u64(1) {
                         return Err(fail("efi load size must be at least one sector"))
                     }
@@ -1052,7 +1052,7 @@ fn layout(mut dirs: [..]DirRec, mut files: [..]FileRec, has_boot: bool
     pt_size := len_u64(pt0.len)
     mut pt_sectors := sectors_for(pt_size)
     if pt_sectors < u64(1) {
-        pt_sectors = u64(1)
+        pt_sectors = 1
     }
     mut lba := u64(16)
     pvd_lba := lba
@@ -1084,7 +1084,7 @@ fn layout(mut dirs: [..]DirRec, mut files: [..]FileRec, has_boot: bool
         dirs[idx].size = dsize
         lba = math.sat_add(lba, dsize / u64(2048))
     }
-    mut manifest := [..]ManEnt{}
+    mut manifest := list()
     for oi in 0..ordered.len {
         idx := ordered[oi]
         kids := dir_child_files(files.clone(), idx)

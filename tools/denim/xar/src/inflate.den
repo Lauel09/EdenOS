@@ -22,9 +22,7 @@ struct BitReader {
     pos: int
     bit_buf: u32
     bit_cnt: int
-}
 
-impl BitReader {
     fn new(src: []u8, start: int) -> BitReader {
         mut copy := list()
         copy.reserve(src.len)

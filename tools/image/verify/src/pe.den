@@ -128,12 +128,12 @@ struct PeInfo {
 }
 
 fn default_pe_info() -> PeInfo {
-    return PeInfo{file: "", machine: u64(0), mname: "", subsystem: u64(0),
-        sname: "", uefi: false, entry_rva: u64(0), entry_section: "",
-        image_base: u64(0), image_size: u64(0), size_of_headers: u64(0),
-        section_align: u64(0), file_align: u64(0), characteristics: u64(0),
-        exec_image: false, dll: false, sections: [..]PeSection{},
-        dirs: [..]PeDirEnt{}, nbytes: 0}
+    return PeInfo{file: "", machine: 0, mname: "", subsystem: 0,
+        sname: "", uefi: false, entry_rva: 0, entry_section: "",
+        image_base: 0, image_size: 0, size_of_headers: 0,
+        section_align: 0, file_align: 0, characteristics: 0,
+        exec_image: false, dll: false, sections: list(),
+        dirs: list(), nbytes: 0}
 }
 
 fn parse_pe(data: string) -> Result[PeInfo, Fail] {
@@ -146,7 +146,7 @@ fn parse_pe(data: string) -> Result[PeInfo, Fail] {
         return Err(fail("missing the DOS 'MZ' signature: not a PE image"))
     }
     len_u := u64(len_n & 2147483647)
-    e_lfanew := rd32(b, u64(0x3C))
+    e_lfanew := rd32(b, 0x3C)
     if e_lfanew < u64(0x40) || math.sat_add(e_lfanew, u64(4)) > len_u {
         return Err(fail("PE header offset {e_lfanew} is outside the file"))
     }
@@ -218,7 +218,7 @@ fn parse_pe(data: string) -> Result[PeInfo, Fail] {
     }
     section_table := math.sat_add(opt, opt_size)
     nsec := to_int(nsections)
-    mut sections := [..]PeSection{}
+    mut sections := list()
     for i in 0..nsec {
         off_u := math.sat_add(section_table, math.sat_mul(u64(i & 2147483647), u64(40)))
         if math.sat_add(off_u, u64(40)) > len_u {
@@ -247,9 +247,9 @@ fn parse_pe(data: string) -> Result[PeInfo, Fail] {
             if c < u8(0x80) {
                 nb.buf.push(c)
             } else {
-                nb.buf.push(u8(0xEF))
-                nb.buf.push(u8(0xBF))
-                nb.buf.push(u8(0xBD))
+                nb.buf.push(0xEF)
+                nb.buf.push(0xBF)
+                nb.buf.push(0xBD)
             }
         }
         name := nb.finish()
@@ -315,7 +315,7 @@ fn parse_pe(data: string) -> Result[PeInfo, Fail] {
     if !entry_exec {
         return Err(fail("entry point {hexalt(entry_rva)} is in {entry_name}, which is not executable"))
     }
-    mut dirs := [..]PeDirEnt{}
+    mut dirs := list()
     mut maxd := to_int(num_dirs)
     if maxd > 16 {
         maxd = 16

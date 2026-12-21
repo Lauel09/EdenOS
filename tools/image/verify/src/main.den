@@ -10,7 +10,7 @@ pub enum ArgFail {
 }
 
 fn argfail(m: string) -> ArgFail {
-    return ArgFail.Msg(m.clone())
+    return .Msg(m.clone())
 }
 
 struct Args {
@@ -276,7 +276,7 @@ fn fill_or_extra(a: Args, arg: string
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras := [..]string{}
+    mut extras := list()
     mut terminated := false
     mut i := 1
     for i < argv.len {
@@ -410,13 +410,13 @@ fn name_too_long(path: string) -> bool {
 
 fn errno_text(path: string, e: fs.Error) -> string {
     switch e {
-        case fs.Error.NotFound(_):
+        case .NotFound(_):
             return "[Errno 2] No such file or directory: {py_repr(path)}"
-        case fs.Error.PermissionDenied(_):
+        case .PermissionDenied(_):
             return "[Errno 13] Permission denied: {py_repr(path)}"
-        case fs.Error.Exists(_):
+        case .Exists(_):
             return "[Errno 17] File exists: {py_repr(path)}"
-        case fs.Error.Io(_):
+        case .Io(_):
             if is_dir(path.clone()) {
                 return "[Errno 21] Is a directory: {py_repr(path)}"
             }
@@ -741,7 +741,7 @@ fn run(argv: []string) -> int in 0..=255 {
     switch parsed {
         case Ok(v):
             a = v.clone()
-        case Err(ArgFail.Msg(m)):
+        case Err(.Msg(m)):
             eprint_usage()
             eprint("verify.py: error: {m}")
             return 2
@@ -762,7 +762,7 @@ fn run(argv: []string) -> int in 0..=255 {
     switch read_image(a.image.clone()) {
         case Ok(v):
             data = v.clone()
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             fail_out(a.clone(), m.clone())
             return 1
     }
@@ -777,7 +777,7 @@ fn run(argv: []string) -> int in 0..=255 {
                     print("VERIFY OK")
                 }
                 return 0
-            case Err(Fail.Msg(m)):
+            case Err(.Msg(m)):
                 fail_out(a.clone(), m.clone())
                 return 1
         }
@@ -792,7 +792,7 @@ fn run(argv: []string) -> int in 0..=255 {
                     print("VERIFY OK")
                 }
                 return 0
-            case Err(Fail.Msg(m)):
+            case Err(.Msg(m)):
                 fail_out(a.clone(), m.clone())
                 return 1
         }
@@ -806,7 +806,7 @@ fn run(argv: []string) -> int in 0..=255 {
                 print("VERIFY OK")
             }
             return 0
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             fail_out(a.clone(), m.clone())
             return 1
     }

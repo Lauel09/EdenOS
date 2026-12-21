@@ -252,7 +252,7 @@ fn parse_hdr(b: []u8) -> Result[Hdr, string] {
     sizeofcmds := read_u32(b, 20, le)
     flags := read_u32(b, 24, le)
     hdr_size := if is64 then 32 else 28
-    return Ok(Hdr{
+    return Hdr{
         is64: is64,
         le: le,
         cputype: cputype,
@@ -262,7 +262,7 @@ fn parse_hdr(b: []u8) -> Result[Hdr, string] {
         ncmds: ncmds,
         sizeofcmds: sizeofcmds,
         hdr_size: hdr_size,
-    })
+    }
 }
 
 fn scan(b: []u8, h: Hdr) -> Li {
@@ -379,7 +379,7 @@ fn scan(b: []u8, h: Hdr) -> Li {
 }
 
 fn fixed_str(b: []u8, off: int, max_len: int) -> string {
-    mut out := [..]u8{}
+    mut out := list()
     for i in 0..max_len {
         c := byte_at(b, math.sat_add(off, i))
         if c == 0 {
@@ -391,7 +391,7 @@ fn fixed_str(b: []u8, off: int, max_len: int) -> string {
 }
 
 fn str_at(b: []u8, off: int, limit: int) -> string {
-    mut out := [..]u8{}
+    mut out := list()
     mut i := 0
     for _ in 0..limit {
         if i >= limit {
@@ -408,7 +408,7 @@ fn str_at(b: []u8, off: int, limit: int) -> string {
 }
 
 fn read_syms(b: []u8, h: Hdr, li: Li) -> [..]Sym {
-    mut out := [..]Sym{}
+    mut out := list()
     esz := if h.is64 then 16 else 12
     for i in 0..li.nsyms {
         off := math.sat_add(li.symoff, math.sat_mul(i, esz))
@@ -624,7 +624,7 @@ fn parse_opts(argv: []string, pr: string) -> Opts {
         Aflag: false, nflag: false, Nflag: false, iflag: false, vflag: false,
         no_uuid: false, no_split: false, no_atom: false, no_cs_warn: false,
         ofile: "", sfile: "", Rfile: "", dfile: "",
-        archs: [..]string{}, files: [..]string{},
+        archs: list(), files: list(),
     }
     mut i := 1
     mut no_more := false
@@ -748,7 +748,7 @@ fn read_name_list(file: string, pr: string) -> [..]string {
         eprint("error: {pr}: can't open: {file} (No such file or directory)")
         os.exit(1)
     }
-    mut out := [..]string{}
+    mut out := list()
     for line in data.split("\n") {
         t := line.trim().clone()
         if t.len == 0 || t.starts_with("#") {
@@ -905,7 +905,7 @@ fn add_regions(mut out: [..]Region, b: []u8, h: Hdr, cmd: u32, pos: int) {
 }
 
 fn collect_regions(b: []u8, h: Hdr) -> [..]Region {
-    mut out := [..]Region{}
+    mut out := list()
     mut pos := h.hdr_size
     for _ in 0..h.ncmds {
         if pos < 0 || math.sat_add(pos, 8) > b.len {
@@ -988,7 +988,7 @@ struct Strtab {
 }
 
 fn build_strtab(b: []u8, li: Li, syms: []Sym, kept: []bool) -> Strtab {
-    mut wanted := [..]bool{}
+    mut wanted := list()
     for i in 0..syms.len {
         if i < kept.len && kept[i] {
             sx := int(syms[i].strx)
@@ -1000,12 +1000,12 @@ fn build_strtab(b: []u8, li: Li, syms: []Sym, kept: []bool) -> Strtab {
             }
         }
     }
-    mut st := [..]u8{}
+    mut st := list()
     st.push(0)
     st.push(0)
     st.push(0)
     st.push(0)
-    mut newmap := [..]int{}
+    mut newmap := list()
     for _ in 0..wanted.len {
         newmap.push(-1)
     }
@@ -1030,7 +1030,7 @@ fn build_strtab(b: []u8, li: Li, syms: []Sym, kept: []bool) -> Strtab {
 }
 
 fn section_relocs(b: []u8, h: Hdr) -> [..]RelRange {
-    mut out := [..]RelRange{}
+    mut out := list()
     mut pos := h.hdr_size
     for _ in 0..h.ncmds {
         if pos < 0 || math.sat_add(pos, 8) > b.len {
@@ -1083,7 +1083,7 @@ fn push_bad_reloc(mut bad: [..]string, b: []u8, h: Hdr, li: Li, map: []int, syms
 }
 
 fn check_section_relocs(b: []u8, h: Hdr, li: Li, map: []int, syms: []Sym) -> [..]string {
-    mut bad := [..]string{}
+    mut bad := list()
     for rr in section_relocs(b, h) {
         for k32 in 0..rr.n {
             k := int(k32)
@@ -1119,7 +1119,7 @@ fn patch_section_relocs(mut b: [..]u8, h: Hdr, map: []int) {
 }
 
 fn check_relocs(b: []u8, h: Hdr, li: Li, map: []int, syms: []Sym, n: u32) -> [..]string {
-    mut bad := [..]string{}
+    mut bad := list()
     for k32 in 0..n {
         k := int(k32)
         eoff := math.sat_add(li.extreloff, math.sat_mul(k, 8))
@@ -1132,7 +1132,7 @@ fn check_relocs(b: []u8, h: Hdr, li: Li, map: []int, syms: []Sym, n: u32) -> [..
 }
 
 fn fix_indirect(mut b: [..]u8, h: Hdr, li: Li, map: []int, syms: []Sym, n: u32) -> [..]string {
-    mut bad := [..]string{}
+    mut bad := list()
     for k32 in 0..n {
         k := int(k32)
         ioff := math.sat_add(li.indirectoff, math.sat_mul(k, 4))
@@ -1290,7 +1290,7 @@ struct Layout {
 fn place_regions(mut b: [..]u8, h: Hdr, regions: []Region, old_sym_end: int, old_stroff: int, start: int, st: []u8) -> Layout {
     mut base := start
     mut stroff := -1
-    mut seen := [..]Placed{}
+    mut seen := list()
     for q in 0..regions.len {
         rr := regions[q]
         if rr.old < old_sym_end {
@@ -1325,7 +1325,7 @@ fn place_regions(mut b: [..]u8, h: Hdr, regions: []Region, old_sym_end: int, old
 }
 
 fn missing_saved(b: []u8, li: Li, syms: []Sym, snames: []string) -> [..]string {
-    mut missing := [..]string{}
+    mut missing := list()
     for i in 0..snames.len {
         nm := snames[i]
         mut found := false
@@ -1358,14 +1358,14 @@ fn strip_thin(b0: []u8, rl: Rules, o: Opts, label: string, pr: string) -> Result
     }
     li := scan(b, h)
     if li.symtab_lc < 0 {
-        return Ok(b)
+        return b
     }
     esz := if h.is64 then 16 else 12
     if li.nsyms == 0 {
         if h0.filetype == 1 {
             eprint("{pr}: warning: input object file already stripped: {label}")
         }
-        return Ok(b)
+        return b
     }
     old_sym_end := math.sat_add(li.symoff, math.sat_mul(li.nsyms, esz))
     if li.stroff < old_sym_end {
@@ -1373,8 +1373,8 @@ fn strip_thin(b0: []u8, rl: Rules, o: Opts, label: string, pr: string) -> Result
         return Err(.Failed)
     }
     syms := read_syms(b, h, li)
-    mut map := [..]int{}
-    mut kept := [..]bool{}
+    mut map := list()
+    mut kept := list()
     mut nkept := 0
     for i in 0..syms.len {
         s := syms[i]
@@ -1406,7 +1406,7 @@ fn strip_thin(b0: []u8, rl: Rules, o: Opts, label: string, pr: string) -> Result
     for _ in 0..pad {
         st.push(0)
     }
-    mut newstrx := [..]u32{}
+    mut newstrx := list()
     for i in 0..syms.len {
         if i >= syms.len {
             break
@@ -1492,7 +1492,7 @@ fn strip_thin(b0: []u8, rl: Rules, o: Opts, label: string, pr: string) -> Result
             b.push(0)
         }
     }
-    return Ok(b)
+    return b
 }
 
 struct FatSlice {
@@ -1511,7 +1511,7 @@ struct FatPiece {
 }
 
 fn parse_fat(b: []u8) -> [..]FatSlice {
-    mut out := [..]FatSlice{}
+    mut out := list()
     if b.len < 8 {
         return out
     }
@@ -1552,7 +1552,7 @@ fn slice_bytes(b: []u8, s: FatSlice) -> Result[[]u8, StripErr] {
     if start > end {
         return Err(.Failed)
     }
-    return Ok(b[start..end])
+    return b[start..end]
 }
 
 fn align_pow(a: u32) -> int {
@@ -1569,7 +1569,7 @@ fn align_pow(a: u32) -> int {
 fn build_fat(pieces: []FatPiece, is64: bool) -> [..]u8 {
     esz := if is64 then 32 else 20
     hdr := math.sat_add(8, math.sat_mul(pieces.len, esz))
-    mut offs := [..]int{}
+    mut offs := list()
     mut cur := hdr
     for p in pieces {
         a := align_pow(p.align)
@@ -1579,7 +1579,7 @@ fn build_fat(pieces: []FatPiece, is64: bool) -> [..]u8 {
         offs.push(cur)
         cur = math.sat_add(cur, p.data.len)
     }
-    mut out := [..]u8{}
+    mut out := list()
     out.append(zeros(hdr))
     put_u32(mut out, 0, if is64 then FAT_MAGIC_64 else FAT_MAGIC, false)
     put_u32(mut out, 4, to_u32(pieces.len), false)
@@ -1610,7 +1610,7 @@ fn build_fat(pieces: []FatPiece, is64: bool) -> [..]u8 {
 }
 
 fn zeros(n: int) -> [..]u8 {
-    mut out := [..]u8{}
+    mut out := list()
     for _ in 0..n {
         out.push(0)
     }
@@ -1641,7 +1641,7 @@ fn strip_archive(data: []u8, o: Opts, names: Names, pr: string, label: string, a
     now := if zero_ar_date() then 0 else sd_mtime
     auid := if zero_ar_date() then 0 else sd_uid
     agid := if zero_ar_date() then 0 else sd_gid
-    mut kept := [..]archive.Member{}
+    mut kept := list()
     mut failed := false
     for m in all {
         if archive.is_symdef_name(m.name) {
@@ -1669,7 +1669,7 @@ fn strip_archive(data: []u8, o: Opts, names: Names, pr: string, label: string, a
     if failed {
         return Err(.Failed)
     }
-    return Ok(archive.build(kept, with_symdef, true, to_u32(now), to_u32(auid), to_u32(agid)))
+    return archive.build(kept, with_symdef, true, to_u32(now), to_u32(auid), to_u32(agid))
 }
 
 fn process_unit(data: []u8, o: Opts, names: Names, pr: string, label: string, arch: string, force_s: bool) -> Result[[..]u8, StripErr] {
@@ -1689,7 +1689,7 @@ fn process_data(data: []u8, o: Opts, names: Names, pr: string, label: string) ->
     if is_fat(data) {
         slices := parse_fat(data)
         is64 := read_u32(data, 0, false) == FAT_MAGIC_64
-        mut pieces := [..]FatPiece{}
+        mut pieces := list()
         mut failed := false
         for s in slices {
             sb := slice_bytes(data, s) or {
@@ -1717,7 +1717,7 @@ fn process_data(data: []u8, o: Opts, names: Names, pr: string, label: string) ->
         if failed {
             return Err(.Failed)
         }
-        return Ok(build_fat(pieces, is64))
+        return build_fat(pieces, is64)
     }
     return process_unit(data, o, names, pr, label, "", false)
 }
@@ -1750,7 +1750,7 @@ fn process_file(o: Opts, names: Names, pr: string, path: string) -> bool {
 fn run(argv: []string) -> int {
     pr := prog(argv)
     o := parse_opts(argv, pr)
-    mut names := Names{save: [..]string{}, remove: [..]string{}}
+    mut names := Names{save: list(), remove: list()}
     if o.sfile.len > 0 {
         names.save = read_name_list(o.sfile, pr)
     }

@@ -65,7 +65,7 @@ pub fn u64_to_int(v: u64) -> Result[int, DmgError] {
 
 pub fn owned_bytes(s: string) -> [..]u8 {
     b := []u8(s)
-    mut out := [..]u8{}
+    mut out := list()
     out.reserve(b.len)
     for i in 0..b.len {
         out.push(b[i])

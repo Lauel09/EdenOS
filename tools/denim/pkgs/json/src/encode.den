@@ -14,133 +14,7 @@ pub struct Writer {
     is_obj: [16]w64
     has_items: [16]w64
     expect_value: bool
-}
 
-fn push_byte(mut buf: [..]u8, b: u8) -> Result[void, Error] {
-    buf.try_push(b) or _ {
-        return Err(Error.at(.OutOfMemory, 0))
-    }
-    return
-}
-
-fn push_bytes(mut buf: [..]u8, data: []u8) -> Result[void, Error] {
-    buf.try_append(data) or _ {
-        return Err(Error.at(.OutOfMemory, 0))
-    }
-    return
-}
-
-fn write_escaped_string_bytes(mut buf: [..]u8, s: string) -> Result[void, Error] {
-    push_byte(mut buf, '"')?
-    b := []u8(s)
-    mut i := 0
-    for i < b.len {
-        run_start := i
-        for i < b.len {
-            c := b[i]
-            if c == '"' || c == '\\' || c < 0x20 {
-                break
-            }
-            i += 1
-        }
-        if i > run_start && i <= b.len {
-            push_bytes(mut buf, b[run_start..i])?
-        }
-        if i >= b.len {
-            break
-        }
-        c := b[i]
-        switch c {
-            case '"':
-                push_bytes(mut buf, `\"`)?
-            case '\\':
-                push_bytes(mut buf, `\\`)?
-            case '\n':
-                push_bytes(mut buf, `\n`)?
-            case '\r':
-                push_bytes(mut buf, `\r`)?
-            case '\t':
-                push_bytes(mut buf, `\t`)?
-            case 0x08:
-                push_bytes(mut buf, `\b`)?
-            case 0x0C:
-                push_bytes(mut buf, `\f`)?
-            default:
-                if c < 0x20 {
-                    push_bytes(mut buf, `\u00`)?
-                    push_byte(mut buf, hex_char(c >> 4))?
-                    push_byte(mut buf, hex_char(c % 16))?
-                } else {
-                    push_byte(mut buf, c)?
-                }
-        }
-        i += 1
-    }
-    push_byte(mut buf, '"')?
-    return
-}
-
-fn write_u64_digits(mut buf: [..]u8, v: u64) -> Result[void, Error] {
-    if v == 0 {
-        return push_byte(mut buf, '0')
-    }
-    mut tmp := [24]u8{}
-    mut n := 0
-    mut x := v
-    for x > 0 && n < 24 {
-        d := x % 10
-        tmp[n] = u8(d) + '0'
-        x = x / 10
-        n += 1
-    }
-    mut i := n
-    for i > 0 && i <= 24 {
-        i -= 1
-        push_byte(mut buf, tmp[i])?
-    }
-    return
-}
-
-fn write_i64_digits(mut buf: [..]u8, v: i64) -> Result[void, Error] {
-    if v < 0 {
-        push_byte(mut buf, '-')?
-        // Compute magnitude in wrapping u64 so `i64.MIN` never overflows.
-        mag := u64(w64(0) - w64(v))
-        return write_u64_digits(mut buf, mag)
-    }
-    return write_u64_digits(mut buf, u64(v))
-}
-
-fn write_f64_digits(mut buf: [..]u8, v: f64) -> Result[void, Error] {
-    if !v.is_finite() {
-        return Err(Error.at(.InvalidNumber, 0))
-    }
-    // Preserve IEEE 754 representation while ensuring float tokens never collapse to integer tokens.
-    mut sb := strings.Builder.try_with_cap(32) or _ {
-        return Err(Error.at(.OutOfMemory, 0))
-    }
-    sb.try_write("{v}") or _ {
-        return Err(Error.at(.OutOfMemory, 0))
-    }
-    b := []u8(sb.str())
-    push_bytes(mut buf, b)?
-    mut has_marker := false
-    mut i := 0
-    for i < b.len {
-        c := b[i]
-        if c == '.' || c == 'e' || c == 'E' {
-            has_marker = true
-            break
-        }
-        i += 1
-    }
-    if !has_marker {
-        push_bytes(mut buf, ".0")?
-    }
-    return
-}
-
-impl Writer {
     // Creates a compact single-line JSON writer (zero initial allocation).
     pub fn new() -> Writer {
         return Writer.with_indent(0)
@@ -512,6 +386,130 @@ impl Writer {
                 return self.end_object()
         }
     }
+}
+
+fn push_byte(mut buf: [..]u8, b: u8) -> Result[void, Error] {
+    buf.try_push(b) or _ {
+        return Err(Error.at(.OutOfMemory, 0))
+    }
+    return
+}
+
+fn push_bytes(mut buf: [..]u8, data: []u8) -> Result[void, Error] {
+    buf.try_append(data) or _ {
+        return Err(Error.at(.OutOfMemory, 0))
+    }
+    return
+}
+
+fn write_escaped_string_bytes(mut buf: [..]u8, s: string) -> Result[void, Error] {
+    push_byte(mut buf, '"')?
+    b := []u8(s)
+    mut i := 0
+    for i < b.len {
+        run_start := i
+        for i < b.len {
+            c := b[i]
+            if c == '"' || c == '\\' || c < 0x20 {
+                break
+            }
+            i += 1
+        }
+        if i > run_start && i <= b.len {
+            push_bytes(mut buf, b[run_start..i])?
+        }
+        if i >= b.len {
+            break
+        }
+        c := b[i]
+        switch c {
+            case '"':
+                push_bytes(mut buf, `\"`)?
+            case '\\':
+                push_bytes(mut buf, `\\`)?
+            case '\n':
+                push_bytes(mut buf, `\n`)?
+            case '\r':
+                push_bytes(mut buf, `\r`)?
+            case '\t':
+                push_bytes(mut buf, `\t`)?
+            case 0x08:
+                push_bytes(mut buf, `\b`)?
+            case 0x0C:
+                push_bytes(mut buf, `\f`)?
+            default:
+                if c < 0x20 {
+                    push_bytes(mut buf, `\u00`)?
+                    push_byte(mut buf, hex_char(c >> 4))?
+                    push_byte(mut buf, hex_char(c % 16))?
+                } else {
+                    push_byte(mut buf, c)?
+                }
+        }
+        i += 1
+    }
+    push_byte(mut buf, '"')?
+    return
+}
+
+fn write_u64_digits(mut buf: [..]u8, v: u64) -> Result[void, Error] {
+    if v == 0 {
+        return push_byte(mut buf, '0')
+    }
+    mut tmp := [24]u8{}
+    mut n := 0
+    mut x := v
+    for x > 0 && n < 24 {
+        d := x % 10
+        tmp[n] = u8(d) + '0'
+        x = x / 10
+        n += 1
+    }
+    mut i := n
+    for i > 0 && i <= 24 {
+        i -= 1
+        push_byte(mut buf, tmp[i])?
+    }
+    return
+}
+
+fn write_i64_digits(mut buf: [..]u8, v: i64) -> Result[void, Error] {
+    if v < 0 {
+        push_byte(mut buf, '-')?
+        // Compute magnitude in wrapping u64 so `i64.MIN` never overflows.
+        mag := u64(w64(0) - w64(v))
+        return write_u64_digits(mut buf, mag)
+    }
+    return write_u64_digits(mut buf, u64(v))
+}
+
+fn write_f64_digits(mut buf: [..]u8, v: f64) -> Result[void, Error] {
+    if !v.is_finite() {
+        return Err(Error.at(.InvalidNumber, 0))
+    }
+    // Preserve IEEE 754 representation while ensuring float tokens never collapse to integer tokens.
+    mut sb := strings.Builder.try_with_cap(32) or _ {
+        return Err(Error.at(.OutOfMemory, 0))
+    }
+    sb.try_write("{v}") or _ {
+        return Err(Error.at(.OutOfMemory, 0))
+    }
+    b := []u8(sb.str())
+    push_bytes(mut buf, b)?
+    mut has_marker := false
+    mut i := 0
+    for i < b.len {
+        c := b[i]
+        if c == '.' || c == 'e' || c == 'E' {
+            has_marker = true
+            break
+        }
+        i += 1
+    }
+    if !has_marker {
+        push_bytes(mut buf, ".0")?
+    }
+    return
 }
 
 // Encodes `val` as compact single-line RFC 8259 JSON (ideal for NDJSON/log streams).

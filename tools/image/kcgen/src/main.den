@@ -4,7 +4,6 @@ use json
 use std.fs
 use std.math
 use std.os
-use std.strings
 
 struct Args {
     kernel: string
@@ -124,9 +123,9 @@ fn parse_int_base0(s: string) -> Option[int] {
 }
 
 fn default_args() -> Args {
-    return Args{kernel: "", out: "", kexts: [..]string{},
-        kext_dirs: [..]string{}, library_kexts: [..]string{},
-        format: "coalesced", page_size: PAGE, exports: [..]string{},
+    return Args{kernel: "", out: "", kexts: list(),
+        kext_dirs: list(), library_kexts: list(),
+        format: "coalesced", page_size: PAGE, exports: list(),
         check: false, allow: false, manifest: "", help: false}
 }
 
@@ -310,7 +309,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch parse_args(argv) {
         case Ok(v):
             args = own v
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint_usage()
             eprint("kcgen.py: error: {m}")
             return 2
@@ -319,7 +318,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         print_help()
         return 0
     }
-    mut real_paths := [..]string{}
+    mut real_paths := list()
     for p in args.kexts {
         if !is_library_bundle(p) {
             real_paths.push(p.clone())
@@ -331,7 +330,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         eprint("kcgen.py: error: no kext bundles given (--kext/--kext-dir)")
         return 2
     }
-    mut lib_explicit := [..]string{}
+    mut lib_explicit := list()
     for p in args.library_kexts {
         lib_explicit.push(p.clone())
     }
@@ -340,9 +339,9 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
             lib_explicit.push(p.clone())
         }
     }
-    mut library_paths := [..]string{}
+    mut library_paths := list()
     if args.kernel.len > 0 {
-        library_paths = discover_library_bundles(lib_explicit, args.kext_dirs, Some(args.kernel.clone()))
+        library_paths = discover_library_bundles(lib_explicit, args.kext_dirs, args.kernel.clone())
     } else {
         library_paths = discover_library_bundles(lib_explicit, args.kext_dirs, None)
     }
@@ -358,7 +357,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         }
         print("CHECK PASS: {res.order.len} kexts, all undefined symbols resolve; {res.lib_selected.len} library kexts satisfied")
         if args.manifest.len > 0 {
-            mut empty_va := [..]u64{}
+            mut empty_va := list()
             write_manifest(args.manifest, res.kexts, res.order, args.format,
                 false, empty_va, "", res.libraries, res.lib_selected,
                 res.bad)?
@@ -375,7 +374,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         eprint("kcgen.py: error: --kernel is required unless --check (use --check with --kernel-exports before A1 links)")
         return 2
     }
-    result := build_kernelcache(Some(args.kernel.clone()), bundles, args.format,
+    result := build_kernelcache(args.kernel.clone(), bundles, args.format,
         page, args.exports, args.allow, library_paths)?
     switch result.kernel {
         case Some(k):
@@ -411,7 +410,7 @@ fn main() {
                 os.exit(1)
             }
             os.exit(code)
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("kcgen: error: {m}")
             os.exit(1)
     }

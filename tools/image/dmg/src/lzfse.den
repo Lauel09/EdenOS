@@ -57,9 +57,7 @@ struct FseIn {
     accum: u64
     nbits: int
     pos: int
-}
 
-impl FseIn {
     fn init(mut self, nbits: int, end: int, start: int, data: []u8) -> Result[void, LzfseError] {
         if nbits > 0 || nbits < -64 {
             return Err(lerr("invalid FSE bit count"))
@@ -372,8 +370,8 @@ fn decode_sym(mut s: FseIn, state: int, table: []DecEntry) -> Result[SymResult, 
         return Err(lerr("FSE symbol state out of range"))
     }
     e := table[state]
-    bits := s.pull(e.k) or e {
-        return Err(e)
+    bits := s.pull(e.k) or err {
+        return Err(err)
     }
     nb := u64_checked_int(bits)
     if nb < 0 {
@@ -396,8 +394,8 @@ fn decode_val(mut s: FseIn, state: int, table: []ValEntry) -> Result[ValResult, 
         return Err(lerr("FSE value state out of range"))
     }
     e := table[state]
-    bits := s.pull(e.total_bits) or e {
-        return Err(e)
+    bits := s.pull(e.total_bits) or err {
+        return Err(err)
     }
     vb := e.value_bits
     if vb < 0 || vb >= 64 {
@@ -476,10 +474,10 @@ fn empty_header() -> BlockHeader {
         l_state: 0,
         m_state: 0,
         d_state: 0,
-        l_freq: [..]int{},
-        m_freq: [..]int{},
-        d_freq: [..]int{},
-        literal_freq: [..]int{},
+        l_freq: list(),
+        m_freq: list(),
+        d_freq: list(),
+        literal_freq: list(),
         hdr_size: 0,
     }
 }
@@ -646,28 +644,28 @@ fn decode_fse_block(data: []u8, h: BlockHeader, pay: int, pay_len: int, mut out:
         }
     }
 
-    mut lit_table := [..]DecEntry{}
+    mut lit_table := list()
     lit_table.reserve(LITERAL_STATES)
     build_dec_table(LITERAL_STATES, LITERAL_SYMBOLS, h.literal_freq, mut lit_table) or e {
         return Err(e)
     }
-    mut l_table := [..]ValEntry{}
+    mut l_table := list()
     l_table.reserve(L_STATES)
     build_val_table(L_STATES, L_SYMBOLS, h.l_freq, L_EXTRA_BITS[..], L_BASE_VALUE[..], mut l_table) or e {
         return Err(e)
     }
-    mut m_table := [..]ValEntry{}
+    mut m_table := list()
     m_table.reserve(M_STATES)
     build_val_table(M_STATES, M_SYMBOLS, h.m_freq, M_EXTRA_BITS[..], M_BASE_VALUE[..], mut m_table) or e {
         return Err(e)
     }
-    mut d_table := [..]ValEntry{}
+    mut d_table := list()
     d_table.reserve(D_STATES)
     build_val_table(D_STATES, D_SYMBOLS, h.d_freq, D_EXTRA_BITS[..], D_BASE_VALUE[..], mut d_table) or e {
         return Err(e)
     }
 
-    mut literals := [..]u8{}
+    mut literals := list()
     literals.reserve(h.n_literals)
     if h.n_literals > 0 {
         mut lit_in := FseIn{accum: 0, nbits: 0, pos: 0}
@@ -942,7 +940,7 @@ pub fn lzfse_decode(src: []u8, cap: int) -> Result[[..]u8, LzfseError] {
     if cap < 0 {
         return Err(lerr("invalid LZFSE output capacity"))
     }
-    mut out := [..]u8{}
+    mut out := list()
     out.reserve(cap)
     mut pos := 0
     for _ in 0..1000000 {

@@ -7,7 +7,7 @@ pub enum Fail {
 }
 
 pub fn fail(m: string) -> Fail {
-    return Fail.Msg(m.clone())
+    return .Msg(m.clone())
 }
 
 pub fn align_up(x: u64, a: u64) -> u64 {
@@ -223,7 +223,7 @@ pub fn hex(x: u64) -> string {
 const B64_TBL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 pub fn base64(data: []u8, wrap: int) -> string {
-    mut out := [..]u8{}
+    mut out := list()
     out.reserve(math.sat_add(math.sat_mul(data.len, 2), 8))
     mut col := 0
     mut b0 := u8(0)
@@ -263,17 +263,17 @@ pub fn base64(data: []u8, wrap: int) -> string {
 
 fn put_pad(mut out: [..]u8, mut col: int, wrap: int) {
     if col >= wrap && wrap > 0 {
-        out.push(u8(10))
+        out.push(10)
         col = 0
     }
-    out.push(u8(61))
+    out.push(61)
     col = math.sat_add(col, 1)
 }
 
 fn put_b64(mut out: [..]u8, mut col: int, wrap: int, c: u8) {
     assert(B64_TBL.len >= 64)
     if col >= wrap && wrap > 0 {
-        out.push(u8(10))
+        out.push(10)
         col = 0
     }
     out.push([]u8(B64_TBL)[int(c) & 63])

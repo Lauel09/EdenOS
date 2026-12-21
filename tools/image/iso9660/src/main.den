@@ -11,7 +11,7 @@ pub enum ArgFail {
 }
 
 fn argfail(m: string, level: int) -> ArgFail {
-    return ArgFail.Msg(m.clone(), level)
+    return .Msg(m.clone(), level)
 }
 
 struct Args {
@@ -34,7 +34,7 @@ struct Args {
 fn default_args() -> Args {
     return Args{cmd: 0, help_level: 0, srcdir: "", srcdir_found: false,
         output: "", output_found: false, volume_id: "RAVYNOS",
-        boot_image: "", boot_load_size: Bound.Pos(u64(4)), efi_image: "",
+        boot_image: "", boot_load_size: .Pos(4), efi_image: "",
         efi_load_size: "auto", level: 2, timestamp: "", print_manifest: ""}
 }
 
@@ -324,11 +324,11 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int
 
 fn byte_at(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi >= b.len {
-        return u64(0)
+        return 0
     }
     return u64(b[oi])
 }
@@ -355,7 +355,7 @@ fn set_level(a: Args, val: string) -> Result[Args, ArgFail] {
     switch parsed {
         case Some(v):
             switch v.clone() {
-                case Bound.Pos(m):
+                case .Pos(m):
                     if m == u64(1) {
                         out.level = 1
                         return out
@@ -365,7 +365,7 @@ fn set_level(a: Args, val: string) -> Result[Args, ArgFail] {
                         return out
                     }
                     return Err(argfail("argument --level: invalid choice: {m} (choose from 1, 2)", 1))
-                case Bound.Neg(m):
+                case .Neg(m):
                     return Err(argfail("argument --level: invalid choice: -{m} (choose from 1, 2)", 1))
             }
         case None:
@@ -392,8 +392,8 @@ fn next_value_ok(argv: []string, i: int) -> bool {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras_top := [..]string{}
-    mut extras_sub := [..]string{}
+    mut extras_top := list()
+    mut extras_sub := list()
     mut mode := 0
     mut terminated := false
     mut just_filled := false
@@ -621,7 +621,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if mode == 0 {
         return Err(argfail("the following arguments are required: cmd", 0))
     }
-    mut missing := [..]string{}
+    mut missing := list()
     if !a.srcdir_found {
         missing.push("srcdir")
     }
@@ -631,12 +631,12 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if missing.len > 0 {
         return Err(argfail("the following arguments are required: {join_comma(missing)}", 1))
     }
-    mut all_extras := [..]string{}
-    for i in 0..extras_top.len {
-        all_extras.push(extras_top[i].clone())
+    mut all_extras := list()
+    for extra in extras_top {
+        all_extras.push(extra.clone())
     }
-    for i in 0..extras_sub.len {
-        all_extras.push(extras_sub[i].clone())
+    for extra in extras_sub {
+        all_extras.push(extra.clone())
     }
     if all_extras.len > 0 {
         return Err(argfail("unrecognized arguments: {join_space(all_extras)}", 0))
@@ -664,16 +664,16 @@ fn write_text_file(path: string, text: string) -> Result[void, Fail] {
 
 fn boot_too_small(b: Bound) -> bool {
     switch b.clone() {
-        case Bound.Pos(m):
+        case .Pos(m):
             return m < u64(1)
-        case Bound.Neg(_):
+        case .Neg(_):
             return true
     }
 }
 
 fn epoch_bound(ts: string) -> Result[Bound, Fail] {
     if ts.len == 0 {
-        return Bound.Pos(u64(315532800))
+        return .Pos(315532800)
     }
     if ascii_case_eq(ts, "SOURCE_DATE_EPOCH") {
         mut raw := ""
@@ -689,10 +689,10 @@ fn epoch_bound(ts: string) -> Result[Bound, Fail] {
                 case Some(bv):
                     return bv.clone()
                 case None:
-                    return Bound.Pos(u64(315532800))
+                    return .Pos(315532800)
             }
         }
-        return Bound.Pos(u64(315532800))
+        return .Pos(315532800)
     }
     parsed := parse_int10(ts)
     switch parsed {
@@ -703,13 +703,10 @@ fn epoch_bound(ts: string) -> Result[Bound, Fail] {
     }
 }
 
-fn match_stream(r: Result[io.Stream, fs.Error]
+fn match_stream(own r: Result[io.Stream, fs.Error]
     path: string) -> Result[io.Stream, Fail] {
-    switch r {
-        case Ok(v):
-            return v.clone()
-        case Err(e):
-            return Err(fail(errno_text(path.clone(), e.clone())))
+    return r or e {
+        return Err(fail(errno_text(path.clone(), e.clone())))
     }
 }
 
@@ -734,7 +731,7 @@ fn write_zeros(path: string, st: io.Stream, zeros: [..]u8
     mut remaining := total
     mut ticks := total / chunk
     if ticks > u64(2000000000) {
-        ticks = u64(2000000000)
+        ticks = 2000000000
     }
     for _ in 0..math.sat_add(to_int(ticks), 1) {
         if remaining == u64(0) {
@@ -745,7 +742,7 @@ fn write_zeros(path: string, st: io.Stream, zeros: [..]u8
             remaining -= chunk
         } else {
             _ := write_all(path, st, slice_b(zeros, 0, to_int(remaining)))?
-            remaining = u64(0)
+            remaining = 0
         }
     }
     return
@@ -762,8 +759,8 @@ fn mib_str(total_bytes: u64) -> string {
     } else if twice == den && q % u64(2) == u64(1) {
         q = math.sat_add(q, u64(1))
     }
-    whole := dec_u64(q / u64(100))
-    frac := pad_left(dec_u64(q % u64(100)), 2, u8(48))
+    whole := dec_u64(q / 100)
+    frac := pad_left(dec_u64(q % 100), 2, 48)
     mut out := strings.Builder.with_cap(24)
     out.write(whole.clone())
     out.write(".")
@@ -803,10 +800,10 @@ fn do_build(a: Args) -> Result[void, Fail] {
             return Err(fail("timestamp out of range for platform time_t"))
     }
     _ := root_list_check(a.srcdir.clone())?
-    mut dirs := [..]DirRec{}
-    mut files := [..]FileRec{}
-    dirs.push(DirRec{name: "", parent: -1, rel: "", ident: [..]u8{},
-        extent: u64(0), size: u64(0), number: 0})
+    mut dirs := list()
+    mut files := list()
+    dirs.push(DirRec{name: "", parent: -1, rel: "", ident: list(),
+        extent: 0, size: 0, number: 0})
     _ := walk(mut dirs, mut files, a.srcdir.clone(), 0, "", a.level)?
     mut boot_idx := -1
     if a.boot_image.len > 0 {
@@ -818,10 +815,10 @@ fn do_build(a: Args) -> Result[void, Fail] {
     }
     mut boot_load := u64(4)
     switch a.boot_load_size.clone() {
-        case Bound.Pos(m):
+        case .Pos(m):
             boot_load = m
-        case Bound.Neg(_):
-            boot_load = u64(4)
+        case .Neg(_):
+            boot_load = 4
     }
     efi_load := resolve_efi_load(efi_idx, files.clone(), a.efi_load_size.clone())?
     has_boot := boot_idx >= 0 || efi_idx >= 0
@@ -835,12 +832,12 @@ fn do_build(a: Args) -> Result[void, Fail] {
     pvd := primary_volume_descriptor(a.volume_id.clone(), lay.total,
         lay.pt_size, lay.l_path_lba, lay.m_path_lba, root_extent,
         root_size, civil)?
-    mut br := [..]u8{}
+    mut br := list()
     if has_boot {
         br = boot_record_descriptor(lay.catalog_lba)?
     }
     term := terminator_sector()
-    mut catalog := [..]u8{}
+    mut catalog := list()
     if has_boot {
         mut bios_lba := u64(0)
         if boot_idx >= 0 && boot_idx < files.len {
@@ -855,7 +852,7 @@ fn do_build(a: Args) -> Result[void, Fail] {
     }
     lpt := path_table(lay.ordered.clone(), dirs.clone(), false)?
     mpt := path_table(lay.ordered.clone(), dirs.clone(), true)?
-    mut dir_datas := [..][..]u8{}
+    mut dir_datas := list()
     for oi in 0..lay.ordered.len {
         idx := lay.ordered[oi]
         dd := dir_data(idx, dirs.clone(), files.clone(), civil)?
@@ -864,7 +861,7 @@ fn do_build(a: Args) -> Result[void, Fail] {
     mut st := match_stream(fs.create(a.output.clone()), a.output.clone())?
     mut zeros := [..]u8{}
     for _ in 0..65536 {
-        zeros.push(u8(0))
+        zeros.push(0)
     }
     _ := write_zeros(a.output.clone(), st, zeros.clone(), u64(16 * 2048))?
     _ := write_all(a.output.clone(), st, pvd)?
@@ -913,7 +910,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch parse_args(argv) {
         case Ok(v):
             a = v.clone()
-        case Err(ArgFail.Msg(m, level)):
+        case Err(.Msg(m, level)):
             eprint_usage(level)
             eprint("{err_prefix(level)} {m}")
             return 2
@@ -930,7 +927,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch do_build(a.clone()) {
         case Ok():
             return 0
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("iso9660: {m}")
             return 1
     }
@@ -945,7 +942,7 @@ fn main() {
                 os.exit(1)
             }
             os.exit(code)
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("iso9660: {m}")
             os.exit(1)
     }

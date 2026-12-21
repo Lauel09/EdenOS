@@ -333,7 +333,7 @@ fn build_superblob(body: []u8, code_limit: int, ident: string, layout: MachoLayo
         return Err(err_msg("signature blob overflow"))
     }
 
-    mut ent_blob := [..]u8{}
+    mut ent_blob := list()
     if has_ent {
         ent_blob.reserve(ent_blob_len)
         push_u32_be(mut ent_blob, CSMAGIC_EMBEDDED_ENTITLEMENTS)
@@ -343,7 +343,7 @@ fn build_superblob(body: []u8, code_limit: int, ident: string, layout: MachoLayo
         }
     }
 
-    mut blob := [..]u8{}
+    mut blob := list()
     blob.reserve(super_len)
     // SuperBlob header (12 bytes) + n_blobs BlobIndex entries (8 bytes each)
     push_u32_be(mut blob, CSMAGIC_EMBEDDED_SIGNATURE)
@@ -443,7 +443,7 @@ fn sign_thin_adhoc(data: []u8, ident: string, force: bool, file_path: string, ex
     }
 
     // Build body up to code_limit (zero-padded to 16 bytes)
-    mut out := [..]u8{}
+    mut out := list()
     out.reserve(math.sat_add(code_limit, super_len))
     mut copy_end := base_len
     if copy_end > data.len {
@@ -514,10 +514,10 @@ fn sign_fat_adhoc(data: []u8, ident_opt: Option[string], default_name: string, f
     if nfat <= 0 || nfat > 64 || math.sat_add(8, math.sat_mul(nfat, 20)) > data.len {
         return Err(err_msg("{file_path}: invalid fat header"))
     }
-    mut cts := [..]u32{}
-    mut csts := [..]u32{}
-    mut aligns := [..]u32{}
-    mut slices := [..][..]u8{}
+    mut cts := list()
+    mut csts := list()
+    mut aligns := list()
+    mut slices := list()
     mut warned := false
     for i in 0..nfat {
         base := math.sat_add(8, math.sat_mul(i, 20))
@@ -555,7 +555,7 @@ fn sign_fat_adhoc(data: []u8, ident_opt: Option[string], default_name: string, f
     }
     hdr_len := math.sat_add(8, math.sat_mul(nfat, 20))
     mut cur := hdr_len
-    mut offsets := [..]int{}
+    mut offsets := list()
     for i in 0..nfat {
         step := pow2_align(aligns[i])
         if step > 0 {
@@ -564,7 +564,7 @@ fn sign_fat_adhoc(data: []u8, ident_opt: Option[string], default_name: string, f
         offsets.push(cur)
         cur = math.sat_add(cur, slices[i].len)
     }
-    mut out := [..]u8{}
+    mut out := list()
     out.reserve(cur)
     push_u32_be(mut out, FAT_MAGIC)
     push_u32_be(mut out, u32(nfat))
@@ -607,13 +607,13 @@ struct SbInfo {
     ent_size: int
 }
 
-fn parse_superblob(target: []u8, layout: MachoLayout, file_path: string) -> Result[SbInfo, CsError] {
+fn parse_superblob(macho_data: []u8, layout: MachoLayout, file_path: string) -> Result[SbInfo, CsError] {
     off := layout.codesig_dataoff
     end := math.sat_add(off, layout.codesig_datasize)
-    if layout.codesig_cmd_off < 0 || layout.codesig_datasize < 20 || off < 0 || end < off || end > target.len {
+    if layout.codesig_cmd_off < 0 || layout.codesig_datasize < 20 || off < 0 || end < off || end > macho_data.len {
         return Err(err_msg("{file_path}: invalid LC_CODE_SIGNATURE bounds"))
     }
-    sb := target[off..end]
+    sb := macho_data[off..end]
     if sb.len < 12 || read_u32_be(sb, 0) != CSMAGIC_EMBEDDED_SIGNATURE {
         return Err(err_msg("{file_path}: invalid SuperBlob magic"))
     }
@@ -633,17 +633,17 @@ fn parse_superblob(target: []u8, layout: MachoLayout, file_path: string) -> Resu
             if slot_type == CSSLOT_CODEDIRECTORY {
                 cd_off = abs_off
                 if math.sat_add(abs_off, 8) <= end {
-                    cd_size = int(read_u32_be(target, math.sat_add(abs_off, 4)))
+                    cd_size = int(read_u32_be(macho_data, math.sat_add(abs_off, 4)))
                 }
             } else if slot_type == CSSLOT_REQUIREMENTS {
                 req_off = abs_off
                 if math.sat_add(abs_off, 8) <= end {
-                    req_size = int(read_u32_be(target, math.sat_add(abs_off, 4)))
+                    req_size = int(read_u32_be(macho_data, math.sat_add(abs_off, 4)))
                 }
             } else if slot_type == CSSLOT_ENTITLEMENTS {
                 ent_off = abs_off
                 if math.sat_add(abs_off, 8) <= end {
-                    ent_size = int(read_u32_be(target, math.sat_add(abs_off, 4)))
+                    ent_size = int(read_u32_be(macho_data, math.sat_add(abs_off, 4)))
                 }
             }
         }
@@ -651,7 +651,7 @@ fn parse_superblob(target: []u8, layout: MachoLayout, file_path: string) -> Resu
     if cd_off < 0 || math.sat_add(cd_off, 40) > end {
         return Err(err_msg("{file_path}: missing CodeDirectory"))
     }
-    if read_u32_be(target, cd_off) != CSMAGIC_CODEDIRECTORY {
+    if read_u32_be(macho_data, cd_off) != CSMAGIC_CODEDIRECTORY {
         return Err(err_msg("{file_path}: invalid CodeDirectory magic"))
     }
     return SbInfo{
@@ -675,7 +675,7 @@ fn absolute_path(p: string) -> string {
 }
 
 fn flag_desc(flags: u32) -> string {
-    mut parts := [..]string{}
+    mut parts := list()
     if (flags & CS_ADHOC) != 0 {
         parts.push("adhoc")
     }
@@ -698,7 +698,7 @@ fn flag_desc(flags: u32) -> string {
 }
 
 fn fat_archs(data: []u8) -> [..]string {
-    mut archs := [..]string{}
+    mut archs := list()
     nfat := int(read_u32_be(data, 4))
     for i in 0..nfat {
         base := math.sat_add(8, math.sat_mul(i, 20))
@@ -758,8 +758,8 @@ fn display_signature(file_path: string, data: []u8, verbose: bool, ent_path: Opt
     if target_lo < 0 || target_hi < target_lo || target_hi > data.len {
         return Err(err_msg("{file_path}: invalid fat slice"))
     }
-    target := data[target_lo..target_hi]
-    layout := scan_macho(target)?
+    macho_data := data[target_lo..target_hi]
+    layout := scan_macho(macho_data)?
     if format_str.is_empty() {
         format_str = "Mach-O thin ({arch_label(layout.cputype, layout.cpusubtype)})"
     }
@@ -767,11 +767,11 @@ fn display_signature(file_path: string, data: []u8, verbose: bool, ent_path: Opt
         eprint("{file_path}: code object is not signed at all")
         return 1
     }
-    info := parse_superblob(target, layout, file_path)?
-    if info.cd_off < 0 || info.sb_end < info.cd_off || info.sb_end > target.len {
+    info := parse_superblob(macho_data, layout, file_path)?
+    if info.cd_off < 0 || info.sb_end < info.cd_off || info.sb_end > macho_data.len {
         return Err(err_msg("{file_path}: invalid CodeDirectory bounds"))
     }
-    cd := target[info.cd_off..info.sb_end]
+    cd := macho_data[info.cd_off..info.sb_end]
     cd_ver := read_u32_be(cd, 8)
     cd_flags := read_u32_be(cd, 12)
     ident_off := int(read_u32_be(cd, 20))
@@ -793,7 +793,7 @@ fn display_signature(file_path: string, data: []u8, verbose: bool, ent_path: Opt
         if info.req_off >= 0 {
             mut count := 0
             if math.sat_add(info.req_off, 12) <= info.sb_end {
-                count = int(read_u32_be(target, math.sat_add(info.req_off, 8)))
+                count = int(read_u32_be(macho_data, math.sat_add(info.req_off, 8)))
             }
             eprint("Internal requirements count={count} size={info.req_size}")
         } else {
@@ -804,8 +804,8 @@ fn display_signature(file_path: string, data: []u8, verbose: bool, ent_path: Opt
         if ep.contains(":") {
             eprint("warning: Specifying ':' in the path is deprecated and will not work in a future release")
         }
-        if info.ent_off >= 0 && info.ent_size > 8 && math.sat_add(info.ent_off, info.ent_size) <= target.len {
-            raw := read_cstr(target, math.sat_add(info.ent_off, 8), math.sat_add(info.ent_off, info.ent_size))
+        if info.ent_off >= 0 && info.ent_size > 8 && math.sat_add(info.ent_off, info.ent_size) <= macho_data.len {
+            raw := read_cstr(macho_data, math.sat_add(info.ent_off, 8), math.sat_add(info.ent_off, info.ent_size))
             if raw.starts_with("<") {
                 if ep == ":-" || ep == "-" {
                     print("{raw}")
@@ -818,8 +818,8 @@ fn display_signature(file_path: string, data: []u8, verbose: bool, ent_path: Opt
     return 0
 }
 
-fn verify_thin(file_path: string, target: []u8, arch: string, arch_on_unsigned: bool) -> Result[bool, CsError] {
-    layout := scan_macho(target)?
+fn verify_thin(file_path: string, macho_data: []u8, arch: string, arch_on_unsigned: bool) -> Result[bool, CsError] {
+    layout := scan_macho(macho_data)?
     if layout.codesig_cmd_off < 0 || layout.codesig_datasize < 20 {
         eprint("{file_path}: code object is not signed at all")
         if arch_on_unsigned {
@@ -827,11 +827,11 @@ fn verify_thin(file_path: string, target: []u8, arch: string, arch_on_unsigned: 
         }
         return false
     }
-    info := parse_superblob(target, layout, file_path)?
-    if info.cd_off < 0 || info.sb_end < info.cd_off || info.sb_end > target.len {
+    info := parse_superblob(macho_data, layout, file_path)?
+    if info.cd_off < 0 || info.sb_end < info.cd_off || info.sb_end > macho_data.len {
         return Err(err_msg("{file_path}: invalid CodeDirectory bounds"))
     }
-    cd := target[info.cd_off..info.sb_end]
+    cd := macho_data[info.cd_off..info.sb_end]
     hash_size := int(byte_at(cd, 36))
     hash_type := byte_at(cd, 37)
     page_log := byte_at(cd, 39)
@@ -839,14 +839,14 @@ fn verify_thin(file_path: string, target: []u8, arch: string, arch_on_unsigned: 
     n_code := int(read_u32_be(cd, 28))
     code_limit := int(read_u32_be(cd, 32))
     hash_off := int(read_u32_be(cd, 16))
-    mut ok := hash_size == 32 && hash_type == 2 && page_log > 0 && page_log <= 16 && code_limit >= 0 && code_limit <= target.len
+    mut ok := hash_size == 32 && hash_type == 2 && page_log > 0 && page_log <= 16 && code_limit >= 0 && code_limit <= macho_data.len
     if ok && info.ent_off >= 0 && info.ent_size >= 8 && n_special >= 5 {
         ent_end := math.sat_add(info.ent_off, info.ent_size)
         need := math.sat_mul(5, hash_size)
-        if info.ent_off <= ent_end && ent_end <= target.len && need >= 0 && hash_off >= need {
+        if info.ent_off <= ent_end && ent_end <= macho_data.len && need >= 0 && hash_off >= need {
             slot_off := hash_off - need
             if math.sat_add(slot_off, hash_size) <= cd.len {
-                edigest := sha256(target[info.ent_off..ent_end])
+                edigest := sha256(macho_data[info.ent_off..ent_end])
                 for k in 0..hash_size {
                     if k < edigest.len && byte_at(cd, math.sat_add(slot_off, k)) != edigest[k] {
                         ok = false
@@ -878,11 +878,11 @@ fn verify_thin(file_path: string, target: []u8, arch: string, arch_on_unsigned: 
             if end > code_limit {
                 end = code_limit
             }
-            if start < 0 || start > end || end > target.len {
+            if start < 0 || start > end || end > macho_data.len {
                 ok = false
                 break
             }
-            digest := sha256(target[start..end])
+            digest := sha256(macho_data[start..end])
             hoff := math.sat_add(hash_off, math.sat_mul(i, hash_size))
             for k in 0..hash_size {
                 if k < digest.len && byte_at(cd, math.sat_add(hoff, k)) != digest[k] {
@@ -948,7 +948,7 @@ fn run(argv: []string) -> Result[int in 0..=255, CsError] {
     mut ident_opt := None
     mut ent_opt := None
     mut extra_flags := 0
-    mut targets := [..]string{}
+    mut targets := list()
 
     mut i := 1
     for _ in 0..argv.len {
@@ -1025,7 +1025,7 @@ fn run(argv: []string) -> Result[int in 0..=255, CsError] {
         return Err(err_msg("no target file specified"))
     }
     if do_sign {
-        mut ent_bytes := [..]u8{}
+        mut ent_bytes := list()
         if ep := ent_opt {
             eraw := fs.read(ep) or _ {
                 return Err(err_msg("{ep}: cannot read entitlements file"))
@@ -1042,7 +1042,7 @@ fn run(argv: []string) -> Result[int in 0..=255, CsError] {
             }
             orig_mode := fs.stat(tpath) or fs.Info{kind: .File, size: 0, mode: 0o755, modified_ns: 0}
             data := []u8(raw)
-            mut signed := [..]u8{}
+            mut signed := list()
             if data.len >= 8 && read_u32_be(data, 0) == FAT_MAGIC {
                 signed = sign_fat_adhoc(data, ident_opt, path.of(tpath).name(), force, tpath, extra_flags, ent_bytes)?
             } else {

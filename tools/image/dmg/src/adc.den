@@ -23,7 +23,7 @@ pub fn adc_decode(src: []u8, want: int) -> Result[[..]u8, DmgError] {
     if want < 0 {
         return Err(derr("invalid ADC output size"))
     }
-    mut out := [..]u8{}
+    mut out := list()
     out.reserve(want)
     mut pos := 0
     for _ in 0..100000000 {

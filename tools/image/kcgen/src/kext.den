@@ -2,7 +2,6 @@
 // Kext bundle loading, OSKext version rules, discovery and ordering.
 use std.fs
 use std.math
-use std.os
 use std.path
 
 const KPI_IDS = ["com.apple.kpi.mach", "com.apple.kpi.bsd",
@@ -65,16 +64,16 @@ fn ends_with_kext(name: string) -> bool {
 }
 
 fn sorted_names(entries: [..]fs.DirEntry) -> [..]string {
-    mut names := [..]string{}
+    mut names := list()
     for i in 0..entries.len {
         names.push(entries[i].name.clone())
     }
-    mut idx := [..]int{}
+    mut idx := list()
     for i in 0..names.len {
         idx.push(i)
     }
     s := sort_idx_str(names, idx)
-    mut out := [..]string{}
+    mut out := list()
     for i in 0..s.len {
         si := s[i]
         if si >= 0 && si < names.len {
@@ -85,7 +84,7 @@ fn sorted_names(entries: [..]fs.DirEntry) -> [..]string {
 }
 
 fn kext_bundles_in(dir: string) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     entries := fs.list(dir) or { return out }
     names := sorted_names(entries)
     for i in 0..names.len {
@@ -109,7 +108,7 @@ fn is_dir_entry(entries: [..]fs.DirEntry, name: string) -> bool {
 }
 
 fn expand_library_paths(paths: []string) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     for i in 0..paths.len {
         p := paths[i].clone()
         plugins := path.join(p, "PlugIns")
@@ -140,8 +139,8 @@ fn add_unique(mut out: [..]string, mut seen: [..]string, p: string) {
 }
 
 fn discover_library_bundles(explicit_paths: []string, kext_dirs: []string, kernel_path: Option[string]) -> [..]string {
-    mut found := [..]string{}
-    mut seen := [..]string{}
+    mut found := list()
+    mut seen := list()
     for p in expand_library_paths(explicit_paths) {
         add_unique(mut found, mut seen, p)
     }
@@ -168,7 +167,7 @@ fn discover_library_bundles(explicit_paths: []string, kext_dirs: []string, kerne
 }
 
 fn discover_kexts(kext_paths: []string, kext_dirs: []string) -> Result[[..]string, Fail] {
-    mut bundles := [..]string{}
+    mut bundles := list()
     for i in 0..kext_dirs.len {
         d := kext_dirs[i].clone()
         if !dir_exists(d) {
@@ -186,8 +185,8 @@ fn discover_kexts(kext_paths: []string, kext_dirs: []string) -> Result[[..]strin
     for p in kext_paths {
         bundles.push(p.clone())
     }
-    mut out := [..]string{}
-    mut seen := [..]string{}
+    mut out := list()
+    mut seen := list()
     for i in 0..bundles.len {
         key := path.clean(bundles[i])
         mut dup := false
@@ -225,7 +224,7 @@ fn parse_osx_version(s: string) -> i64 {
     if n == 0 || b[0] < u8(48) || b[0] > u8(57) {
         return -1
     }
-    mut comps := [i64(0), i64(0), i64(0)]
+    mut comps := [i64(0), 0, 0]
     mut i := 0
     mut stage := int(9)
     mut level := 0
@@ -348,7 +347,7 @@ fn bundle_executable(info: Plist) -> string {
 }
 
 fn bundle_libraries(info: Plist) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     dict := dict_find(info, info.root, "OSBundleLibraries") or { return out }
     if node_kind(info, dict) != P_DICT {
         return out
@@ -357,23 +356,22 @@ fn bundle_libraries(info: Plist) -> [..]string {
         return out
     }
     mut k := 0
-    with kids := info.nodes[dict].kids {
-        for _ in 0..kids.len {
-            if math.sat_add(k, 1) >= kids.len {
-                break
-            }
-            if k < 0 || k >= kids.len {
-                break
-            }
-            ki := kids[k]
-            if ki >= 0 {
-                if ki < info.nodes.len {
-                    key := info.nodes[ki].sval.clone()
-                    out.push(own key)
-                }
-            }
-            k = math.sat_add(k, 2)
+    kids := info.nodes[dict].kids
+    for _ in 0..kids.len {
+        if math.sat_add(k, 1) >= kids.len {
+            break
         }
+        if k < 0 || k >= kids.len {
+            break
+        }
+        ki := kids[k]
+        if ki >= 0 {
+            if ki < info.nodes.len {
+                key := info.nodes[ki].sval.clone()
+                out.push(own key)
+            }
+        }
+        k = math.sat_add(k, 2)
     }
     return out
 }
@@ -411,7 +409,7 @@ fn load_kext(bundle_path: string) -> Result[Kext, Fail] {
         return Err(fail("{exec_path}: executable missing"))
     }
     macho := parse_macho(exec_path, own exec_data)?
-    mut deps := [..]string{}
+    mut deps := list()
     for d in bundle_libraries(info) {
         if !str_contains(KPI_IDS, d) {
             deps.push(d.clone())
@@ -420,8 +418,8 @@ fn load_kext(bundle_path: string) -> Result[Kext, Fail] {
     return Kext{bundle: bundle_path.clone(), info: own info,
         identifier: own identifier,
         exec_relpath: "Contents/MacOS/{exec_name}", macho: own macho,
-        deps: own deps, load_addr: u64(0), exec_size: u64(0),
-        kmod_info_va: u64(0), kaslr_offsets: [..]u64{}, pc_relocs_fixed: 0}
+        deps: own deps, load_addr: 0, exec_size: 0,
+        kmod_info_va: 0, kaslr_offsets: list(), pc_relocs_fixed: 0}
 }
 
 fn load_pseudo(bundle_path: string) -> Result[PseudoKext, Fail] {
@@ -444,11 +442,11 @@ fn load_pseudo(bundle_path: string) -> Result[PseudoKext, Fail] {
         return Err(fail("{bundle_path}: no CFBundleIdentifier"))
     }
     return PseudoKext{bundle: bundle_path.clone(), info: own info,
-        identifier: own identifier, required_by: [..]string{}}
+        identifier: own identifier, required_by: list()}
 }
 
 fn load_library_records(paths: []string) -> Result[[..]PseudoKext, Fail] {
-    mut records := [..]PseudoKext{}
+    mut records := list()
     for p in expand_library_paths(paths) {
         rec := load_pseudo(p)?
         for i in 0..records.len {
@@ -489,20 +487,20 @@ fn find_kext_in(order: []int, kexts: [..]Kext, id: string) -> int {
 }
 
 fn topo_sort(kexts: [..]Kext) -> Result[Topo, Fail] {
-    mut by_id := [..]IdIdx{}
+    mut by_id := list()
     for i in 0..kexts.len {
         if find_kext_in_index(by_id, kexts[i].identifier) >= 0 {
             return Err(fail("duplicate bundle id {kexts[i].identifier}"))
         }
         by_id.push(IdIdx{id: kexts[i].identifier.clone(), idx: i})
     }
-    mut state := [..]int{}
+    mut state := list()
     for _ in 0..kexts.len {
         state.push(0)
     }
-    mut order := [..]int{}
+    mut order := list()
     for i in 0..kexts.len {
-        visit_kext(kexts, by_id, mut state, mut order, i, [..]string{})?
+        visit_kext(kexts, by_id, mut state, mut order, i, list())?
     }
     return Topo{order: own order, by_id: own by_id}
 }
@@ -556,7 +554,7 @@ struct LibraryCheck {
 }
 
 fn check_library_dependencies(kexts: [..]Kext, order: []int, mut records: [..]PseudoKext) -> LibraryCheck {
-    mut providers := [..]string{}
+    mut providers := list()
     for i in 0..kexts.len {
         providers.push(kexts[i].identifier.clone())
     }
@@ -565,9 +563,9 @@ fn check_library_dependencies(kexts: [..]Kext, order: []int, mut records: [..]Ps
             providers.push(records[i].identifier.clone())
         }
     }
-    mut selected := [..]int{}
-    mut queue_ids := [..]string{}
-    mut queue_req := [..]string{}
+    mut selected := list()
+    mut queue_ids := list()
+    mut queue_req := list()
     for oi in order {
         if oi < 0 || oi >= kexts.len {
             continue
@@ -615,8 +613,8 @@ fn check_library_dependencies(kexts: [..]Kext, order: []int, mut records: [..]Ps
             }
         }
     }
-    mut failures := [..]string{}
-    mut seen_req := [..]string{}
+    mut failures := list()
+    mut seen_req := list()
     for oi in order {
         if oi < 0 || oi >= kexts.len {
             continue
@@ -624,12 +622,12 @@ fn check_library_dependencies(kexts: [..]Kext, order: []int, mut records: [..]Ps
         check_one_library(kexts, records, selected, providers, kexts[oi].identifier, kexts[oi].info, mut failures, mut seen_req)
     }
     mut sel_sorted := selected.clone()
-    mut idx := [..]int{}
+    mut idx := list()
     for i in 0..sel_sorted.len {
         idx.push(i)
     }
     // selection order is BFS; Python sorts the selected ids for output order
-    mut ids := [..]string{}
+    mut ids := list()
     for i in 0..sel_sorted.len {
         si := sel_sorted[i]
         if si >= 0 && si < records.len {
@@ -637,7 +635,7 @@ fn check_library_dependencies(kexts: [..]Kext, order: []int, mut records: [..]Ps
         }
     }
     sidx := sort_idx_str(ids, idx)
-    mut sorted_sel := [..]int{}
+    mut sorted_sel := list()
     for i in 0..sidx.len {
         si := sidx[i]
         if si >= 0 && si < sel_sorted.len {
@@ -669,7 +667,7 @@ fn find_record_idx(records: [..]PseudoKext, selected: []int, id: string) -> int 
 
 fn check_one_library(kexts: [..]Kext, records: [..]PseudoKext, selected: []int, providers: []string, requirer: string, info: Plist, mut failures: [..]string, mut seen_req: [..]string) {
     libs := bundle_libraries(info)
-    mut idxs := [..]int{}
+    mut idxs := list()
     for i in 0..libs.len {
         idxs.push(i)
     }

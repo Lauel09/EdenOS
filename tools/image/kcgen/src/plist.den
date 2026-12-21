@@ -25,7 +25,7 @@ pub struct Plist {
 }
 
 pub fn new_node(kind: int) -> PNode {
-    return PNode{kind: kind, sval: "", ival: 0, bval: false, kids: [..]int{}}
+    return PNode{kind: kind, sval: "", ival: 0, bval: false, kids: list()}
 }
 
 pub fn add_str(mut nodes: [..]PNode, s: string) -> int {
@@ -83,7 +83,7 @@ pub fn node_str(pl: Plist, idx: int) -> Option[string] {
     if pl.nodes[idx].kind != P_STR {
         return None
     }
-    return Some(pl.nodes[idx].sval.clone())
+    return pl.nodes[idx].sval.clone()
 }
 
 pub fn node_int(pl: Plist, idx: int) -> Option[i64] {
@@ -93,7 +93,7 @@ pub fn node_int(pl: Plist, idx: int) -> Option[i64] {
     if pl.nodes[idx].kind != P_INT {
         return None
     }
-    return Some(pl.nodes[idx].ival)
+    return pl.nodes[idx].ival
 }
 
 pub fn node_kind(pl: Plist, idx: int) -> int {
@@ -145,13 +145,12 @@ pub fn dict_find(pl: Plist, dict_idx: int, key: string) -> Option[int] {
     if pl.nodes[dict_idx].kind != P_DICT {
         return None
     }
-    with kids := pl.nodes[dict_idx].kids {
-        ni := find_pair(pl.nodes, kids, key, true)
-        if ni < 0 || ni >= kids.len {
-            return None
-        }
-        return Some(kids[ni])
+    kids := pl.nodes[dict_idx].kids
+    ni := find_pair(pl.nodes, kids, key, true)
+    if ni < 0 || ni >= kids.len {
+        return None
     }
+    return kids[ni]
 }
 
 pub fn dict_find_str(pl: Plist, dict_idx: int, key: string) -> Option[string] {
@@ -213,8 +212,8 @@ pub fn clone_tree(src: Plist, old: int, mut dst: [..]PNode, mut map: [..]int) ->
 }
 
 pub fn clone_plist(src: Plist) -> Result[Plist, Fail] {
-    mut nodes := [..]PNode{}
-    mut map := [..]int{}
+    mut nodes := list()
+    mut map := list()
     for _ in 0..src.nodes.len {
         map.push(-1)
     }
@@ -270,7 +269,7 @@ fn skip_ws(mut p: XmlParser) {
 fn find_from(p: XmlParser, from: int, s: string) -> Option[int] {
     sb := []u8(s)
     if sb.len == 0 {
-        return Some(from)
+        return from
     }
     mut i := from
     for _ in 0..p.data.len {
@@ -288,7 +287,7 @@ fn find_from(p: XmlParser, from: int, s: string) -> Option[int] {
             }
         }
         if ok {
-            return Some(i)
+            return i
         }
         i += 1
     }
@@ -412,7 +411,7 @@ fn hex_digit(c: u8) -> int {
 }
 
 fn decode_text(raw: []u8) -> Result[string, Fail] {
-    mut out := [..]u8{}
+    mut out := list()
     out.reserve(raw.len)
     mut i := 0
     for i < raw.len {
@@ -427,26 +426,26 @@ fn decode_text(raw: []u8) -> Result[string, Fail] {
             }
             ent := raw[i + 1..end]
             if ent.len == 2 && ent[0] == u8(97) && ent[1] == u8(109) {
-                out.push(u8(38))
+                out.push(38)
             } else if ent.len == 2 && ent[0] == u8(108) && ent[1] == u8(116) {
-                out.push(u8(60))
+                out.push(60)
             } else if ent.len == 2 && ent[0] == u8(103) && ent[1] == u8(116) {
-                out.push(u8(62))
+                out.push(62)
             } else if ent.len == 3 && ent[0] == u8(97) && ent[1] == u8(109) &&
             ent[2] == u8(112) {
-                out.push(u8(38))
+                out.push(38)
             } else if ent.len == 4 && ent[0] == u8(113) && ent[1] == u8(117) &&
             ent[2] == u8(111) && ent[3] == u8(116) {
-                out.push(u8(34))
+                out.push(34)
             } else if ent.len == 4 && ent[0] == u8(97) && ent[1] == u8(112) &&
             ent[2] == u8(111) && ent[3] == u8(115) {
-                out.push(u8(39))
+                out.push(39)
             } else if ent.len > 1 && ent[0] == u8(35) {
                 mut cp := u32(0)
                 mut base := u32(10)
                 mut j := 1
                 if ent.len > 1 && (ent[1] == u8(120) || ent[1] == u8(88)) {
-                    base = u32(16)
+                    base = 16
                     j = 2
                 }
                 if j >= ent.len {
@@ -466,7 +465,7 @@ fn decode_text(raw: []u8) -> Result[string, Fail] {
             }
             i = end + 1
         } else if c == u8(13) {
-            out.push(u8(10))
+            out.push(10)
             i += 1
             if i < raw.len && raw[i] == u8(10) {
                 i += 1
@@ -670,7 +669,7 @@ fn dict_set_nodes(mut nodes: [..]PNode, dict_idx: int, key: string, val_idx: int
 }
 
 fn parse_plist(own data: string) -> Result[Plist, Fail] {
-    mut p := XmlParser{data: own data, pos: 0, nodes: [..]PNode{}}
+    mut p := XmlParser{data: own data, pos: 0, nodes: list()}
     skip_misc(mut p)?
     root_tag := open_tag(mut p)?
     if root_tag.name != "plist" {
@@ -707,7 +706,7 @@ fn b64_val(c: u8) -> int {
 
 fn base64_decode(s: string) -> Result[string, Fail] {
     b := []u8(s)
-    mut out := [..]u8{}
+    mut out := list()
     mut acc := u32(0)
     mut nbits := 0
     mut pad := 0
@@ -724,7 +723,7 @@ fn base64_decode(s: string) -> Result[string, Fail] {
         if v < 0 {
             return Err(fail("bad base64 in plist data"))
         }
-        acc = ((acc & u32(0x3FFF)) << 6) | u32(v)
+        acc = ((acc & 0x3FFF) << 6) | u32(v)
         nbits += 6
         if nbits >= 8 {
             nbits -= 8
@@ -892,7 +891,7 @@ fn emit_value(nodes: []PNode, idx: int, level: int, mut out: strings.Builder) ->
             simple_element(mut out, level, "dict")
         } else {
             kids := nodes[idx].kids.clone()
-            mut keys := [..]int{}
+            mut keys := list()
             mut i := 0
             for _ in 0..kids.len {
                 if i < 0 || i >= kids.len {

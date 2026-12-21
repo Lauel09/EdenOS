@@ -800,11 +800,11 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
         return Err(argfail("the following arguments are required: {join_comma(missing)}", mode))
     }
     mut all_extras := list()
-    for i in 0..extras_top.len {
-        all_extras.push(extras_top[i].clone())
+    for extra in extras_top {
+        all_extras.push(extra.clone())
     }
-    for i in 0..extras_sub.len {
-        all_extras.push(extras_sub[i].clone())
+    for extra in extras_sub {
+        all_extras.push(extra.clone())
     }
     if all_extras.len > 0 {
         return Err(argfail("unrecognized arguments: {join_space(all_extras)}", 0))
@@ -845,13 +845,10 @@ fn epoch_for(a: Args) -> Result[Bound, Fail] {
     }
 }
 
-fn match_stream(r: Result[io.Stream, fs.Error]
+fn match_stream(own r: Result[io.Stream, fs.Error]
     path: string) -> Result[io.Stream, Fail] {
-    switch r {
-        case Ok(v):
-            return v.clone()
-        case Err(e):
-            return Err(fail(errno_text(path.clone(), e.clone())))
+    return r or e {
+        return Err(fail(errno_text(path.clone(), e.clone())))
     }
 }
 

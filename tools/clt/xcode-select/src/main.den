@@ -235,8 +235,8 @@ fn parse_num(s: string) -> int {
 }
 
 fn installed_versions() -> [..]string {
-    entries := fs.list(clt_prefix()) or _ { return [..]string{} }
-    mut vers := [..]string{}
+    entries := fs.list(clt_prefix()) or _ { return list() }
+    mut vers := list()
     for e in entries {
         if e.is_dir && e.name.starts_with("CommandLineTools-") {
             v := e.name.trim_prefix("CommandLineTools-")
@@ -351,7 +351,7 @@ fn fetch(src: string, dest: string) -> Result[void, string] {
     if src.starts_with("http://") || src.starts_with("https://") {
         e := proc.status(proc.Cmd{
             bin: "curl",
-            args: [..]string{"-fsSL", "--retry", "2", "--connect-timeout", "30", "-o", dest.clone(), src.clone()},
+            args: list("-fsSL", "--retry", "2", "--connect-timeout", "30", "-o", dest.clone(), src.clone()),
             dir: None,
             env: None,
             input: "",
@@ -368,7 +368,7 @@ fn fetch(src: string, dest: string) -> Result[void, string] {
 
 fn file_sha256(p: string) -> Result[string, string] {
     for tool in ["shasum", "sha256sum", "sha256"] {
-        args := if tool == "shasum" then [..]string{"-a", "256", p.clone()} else if tool == "sha256" then [..]string{"-q", p.clone()} else [..]string{p.clone()}
+        args := if tool == "shasum" then list("-a", "256", p.clone()) else if tool == "sha256" then list("-q", p.clone()) else list(p.clone())
         cmd := proc.Cmd{bin: tool, args: own args, dir: None, env: None, input: ""}
         out := proc.run(cmd) or { continue }
         if !exit_ok(out.exit) {
@@ -397,11 +397,11 @@ fn extract(ext: string, archive: string, dest: string) -> Result[void, string] {
     switch ext {
         case ".zip":
             if target.os == .MacOs {
-                return run_cmd("ditto", [..]string{"-x", "-k", archive.clone(), dest.clone()})
+                return run_cmd("ditto", list("-x", "-k", archive.clone(), dest.clone()))
             }
-            return run_cmd("unzip", [..]string{"-q", archive.clone(), "-d", dest.clone()})
+            return run_cmd("unzip", list("-q", archive.clone(), "-d", dest.clone()))
         case ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar":
-            return run_cmd("tar", [..]string{"-xf", archive.clone(), "-C", dest.clone()})
+            return run_cmd("tar", list("-xf", archive.clone(), "-C", dest.clone()))
         default:
             return Err("unsupported archive format: {ext}")
     }
@@ -412,7 +412,7 @@ fn has_clt_shape(p: string) -> bool {
 }
 
 fn find_clt_root(base: string) -> Option[string] {
-    direct := [..]string{path.join(base, "CommandLineTools"), path.join(base, "Library/Developer/CommandLineTools"), base.clone()}
+    direct := list(path.join(base, "CommandLineTools"), path.join(base, "Library/Developer/CommandLineTools"), base.clone())
     for c in direct {
         if has_clt_shape(c) {
             return c.clone()

@@ -3,9 +3,7 @@
 struct DepthStack {
     bits: [16]w64
     depth: int in 0..=DEFAULT_MAX_DEPTH
-}
 
-impl DepthStack {
     fn new() -> DepthStack {
         return DepthStack{bits: [16]w64{}, depth: 0}
     }

@@ -101,7 +101,7 @@ fn append_chain_bytes(b: []u8, chain: []u64, data_start: int
 }
 
 fn lfn_text(data: []u8, pos: int) -> string {
-    mut chunk := [..]u8{}
+    mut chunk := list()
     mut k := 1
     for k < 11 {
         chunk.push(u8_at(data, len_u64(math.sat_add(pos, k))))
@@ -269,22 +269,22 @@ fn parse_entries(b: []u8, data: []u8, path: string, depth: int, follow: bool
 }
 
 fn verify_fat16(part: []u8, label: string) -> Result[FatInfo, Fail] {
-    if rd16le(part, u64(510)) != u64(0xAA55) {
+    if rd16le(part, 510) != u64(0xAA55) {
         return Err(fail("{label}: boot sector does not end with 0x55AA"))
     }
-    bps := rd16le(part, u64(11))
+    bps := rd16le(part, 11)
     if bps != u64(512) {
         return Err(fail("{label}: bytes per sector is {bps}, expected 512"))
     }
-    spc := byte_at(part, u64(13))
+    spc := byte_at(part, 13)
     if spc == u64(0) || (spc & (spc - u64(1))) != u64(0) {
         return Err(fail("{label}: sectors per cluster {spc} is not a power of two"))
     }
-    reserved := rd16le(part, u64(14))
-    nfats := byte_at(part, u64(16))
-    root_entries := rd16le(part, u64(17))
-    total16 := rd16le(part, u64(19))
-    total32 := rd32le(part, u64(32))
+    reserved := rd16le(part, 14)
+    nfats := byte_at(part, 16)
+    root_entries := rd16le(part, 17)
+    total16 := rd16le(part, 19)
+    total32 := rd32le(part, 32)
     mut total := total16
     if total == u64(0) {
         total = total32
@@ -296,7 +296,7 @@ fn verify_fat16(part: []u8, label: string) -> Result[FatInfo, Fail] {
     if math.sat_mul(total, u64(512)) > plen {
         return Err(fail("{label}: filesystem claims {total} sectors but the partition holds {plen / u64(512)}"))
     }
-    fat_sectors := rd16le(part, u64(22))
+    fat_sectors := rd16le(part, 22)
     if reserved == u64(0) || nfats == u64(0) || fat_sectors == u64(0) {
         return Err(fail("{label}: reserved/FAT counts are zero"))
     }

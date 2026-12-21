@@ -156,9 +156,9 @@ fn upper_str(s: string) -> string {
     return cps_to_string(upper_cps(cps_of(s)))
 }
 
-fn ascii_case_eq(s: string, target: string) -> bool {
+fn ascii_case_eq(s: string, other: string) -> bool {
     a := upper_cps(cps_of(s))
-    b := cps_of(target)
+    b := cps_of(other)
     if a.len != b.len {
         return false
     }
@@ -477,7 +477,7 @@ fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
             if dir_idx >= 0 && dir_idx < dirs.len {
                 mut kids := dirs[dir_idx].children.clone()
                 kids.push(ChildEnt{kind: 0, idx: child_idx})
-                dirs[dir_idx].children = kids
+                dirs[dir_idx].children = own kids
             }
             _ := walk(mut dirs, mut files, full.clone(), child_idx,
                 child_rel.clone())?
@@ -496,7 +496,7 @@ fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
             if dir_idx >= 0 && dir_idx < dirs.len {
                 mut kids := dirs[dir_idx].children.clone()
                 kids.push(ChildEnt{kind: 1, idx: fidx})
-                dirs[dir_idx].children = kids
+                dirs[dir_idx].children = own kids
             }
         }
     }
@@ -1527,14 +1527,14 @@ fn try_volume(mut dirs: [..]DirRec, mut files: [..]FileRec
         dirs[idx].nclusters = ncl
         next = ar.next
     }
-    for fi in 0..files.len {
+    for mut file in files {
         mut ncl := 0
         cb_u := len_u64(cluster_bytes)
-        if files[fi].size > u64(0) && cb_u != u64(0) {
-            ncl = to_int_sat_u64(math.sat_add(files[fi].size, math.sat_sub(cb_u, u64(1))) / cb_u)
+        if file.size > u64(0) && cb_u != u64(0) {
+            ncl = to_int_sat_u64(math.sat_add(file.size, math.sat_sub(cb_u, u64(1))) / cb_u)
         }
         ar2 := alloc_clusters(mut fat, next, ncl, clusters)?
-        files[fi].cluster = ar2.first
+        file.cluster = ar2.first
         next = ar2.next
     }
     mut blobs := list()
@@ -1598,7 +1598,7 @@ fn estimate_tree_bytes(dirs: []DirRec, files: []FileRec) -> u64 {
     for i in 0..dirs.len {
         mut extra := u64(2)
         if i == 0 {
-            extra = u64(1)
+            extra = 1
         }
         cnt := math.sat_add(len_u64(dirs[i].children.len), extra)
         total = math.sat_add(total, math.sat_mul(math.sat_mul(u64(32), cnt), u64(2)))

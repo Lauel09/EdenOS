@@ -6,9 +6,7 @@ use std.strings
 struct XmlCursor {
     b: [..]u8
     pos: int
-}
 
-impl XmlCursor {
     fn new(data: []u8) -> XmlCursor {
         mut copy := list()
         copy.reserve(data.len)

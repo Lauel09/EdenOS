@@ -47,9 +47,7 @@ struct XarEntry {
 struct XmlCursor {
     buf: [..]u8
     pos: int
-}
 
-impl XmlCursor {
     fn new(src: []u8) -> XmlCursor {
         mut copy := list()
         copy.reserve(src.len)

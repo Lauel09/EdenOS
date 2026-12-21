@@ -292,12 +292,12 @@ fn walk_into(path: string, parent_idx: int, parent_rel: string
         }
         cnid := math.sat_add(len_u64(all.len), u64(15))
         lk := lstat_kind(full.clone())
-        kind := u64_at(lk, u64(0))
-        imode := u64_at(lk, u64(1))
+        kind := u64_at(lk, 0)
+        imode := u64_at(lk, 1)
         if kind == u64(0) || (kind == u64(4) && entry.is_dir) {
             mut m := imode
             if m == u64(0) {
-                m = u64(493)
+                m = 493
             }
             idx := all.len
             all.push(Staged{name: name.clone(), rel: rel.clone(), is_dir: true,
@@ -324,7 +324,7 @@ fn walk_into(path: string, parent_idx: int, parent_rel: string
             }
             mut m := imode
             if kind == u64(4) {
-                m = u64(420)
+                m = 420
             }
             all.push(Staged{name: name.clone(), rel: rel.clone(), is_dir: false,
                 is_link: false, mode: m, data: own data, cnid: cnid,
@@ -347,8 +347,8 @@ fn collect(root: string, has_root: bool, label: string
                 return Err(fail("staging root is not a directory: {root}"))
         }
         lk := lstat_kind(root.clone())
-        if u64_at(lk, u64(0)) != u64(4) {
-            root_mode = u64_at(lk, u64(1))
+        if u64_at(lk, 0) != u64(4) {
+            root_mode = u64_at(lk, 1)
         }
         if root_mode == u64(0) {
             root_mode = 493
@@ -478,15 +478,15 @@ fn append_bytes(mut out: [..]u8, data: []u8) {
 }
 
 fn p16be(mut out: [..]u8, v: u64) {
-    out.push(u8_of((v >> 8) & u64(255)))
-    out.push(u8_of(v & u64(255)))
+    out.push(u8_of((v >> 8) & 255))
+    out.push(u8_of(v & 255))
 }
 
 fn p32be(mut out: [..]u8, v: u64) {
-    out.push(u8_of((v >> 24) & u64(255)))
-    out.push(u8_of((v >> 16) & u64(255)))
-    out.push(u8_of((v >> 8) & u64(255)))
-    out.push(u8_of(v & u64(255)))
+    out.push(u8_of((v >> 24) & 255))
+    out.push(u8_of((v >> 16) & 255))
+    out.push(u8_of((v >> 8) & 255))
+    out.push(u8_of(v & 255))
 }
 
 fn p64be(mut out: [..]u8, v: u64) {
@@ -495,15 +495,15 @@ fn p64be(mut out: [..]u8, v: u64) {
 }
 
 fn p16le(mut out: [..]u8, v: u64) {
-    out.push(u8_of(v & u64(255)))
-    out.push(u8_of((v >> 8) & u64(255)))
+    out.push(u8_of(v & 255))
+    out.push(u8_of((v >> 8) & 255))
 }
 
 fn p32le(mut out: [..]u8, v: u64) {
-    out.push(u8_of(v & u64(255)))
-    out.push(u8_of((v >> 8) & u64(255)))
-    out.push(u8_of((v >> 16) & u64(255)))
-    out.push(u8_of((v >> 24) & u64(255)))
+    out.push(u8_of(v & 255))
+    out.push(u8_of((v >> 8) & 255))
+    out.push(u8_of((v >> 16) & 255))
+    out.push(u8_of((v >> 24) & 255))
 }
 
 fn dec_u64(v: u64) -> string {
@@ -708,10 +708,10 @@ fn pack_btree_node(kind: int, height: int, recs: [..][..]u8, node_size: int
     p32be_at(mut buf, 4, blink)
     mut kb := len_u64(kind)
     if kind < 0 {
-        kb = u64(255)
+        kb = 255
     }
-    put_byte_at(mut buf, 8, u8_of(kb & u64(255)))
-    put_byte_at(mut buf, 9, u8_of(len_u64(height) & u64(255)))
+    put_byte_at(mut buf, 8, u8_of(kb & 255))
+    put_byte_at(mut buf, 9, u8_of(len_u64(height) & 255))
     p16be_at(mut buf, 10, len_u64(recs.len))
     mut offset := 14
     mut offs := list()
@@ -751,15 +751,15 @@ fn put_byte_at(mut b: [..]u8, off: int, v: u8) {
 }
 
 fn p16be_at(mut b: [..]u8, off: int, v: u64) {
-    put_byte_at(mut b, off, u8_of((v >> 8) & u64(255)))
-    put_byte_at(mut b, math.sat_add(off, 1), u8_of(v & u64(255)))
+    put_byte_at(mut b, off, u8_of((v >> 8) & 255))
+    put_byte_at(mut b, math.sat_add(off, 1), u8_of(v & 255))
 }
 
 fn p32be_at(mut b: [..]u8, off: int, v: u64) {
-    put_byte_at(mut b, off, u8_of((v >> 24) & u64(255)))
-    put_byte_at(mut b, math.sat_add(off, 1), u8_of((v >> 16) & u64(255)))
-    put_byte_at(mut b, math.sat_add(off, 2), u8_of((v >> 8) & u64(255)))
-    put_byte_at(mut b, math.sat_add(off, 3), u8_of(v & u64(255)))
+    put_byte_at(mut b, off, u8_of((v >> 24) & 255))
+    put_byte_at(mut b, math.sat_add(off, 1), u8_of((v >> 16) & 255))
+    put_byte_at(mut b, math.sat_add(off, 2), u8_of((v >> 8) & 255))
+    put_byte_at(mut b, math.sat_add(off, 3), u8_of(v & 255))
 }
 
 fn mark_bits(mut bitmap: [..]u8, start: u64, count: int) {
@@ -798,7 +798,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
     mut first_leaf := 0
     mut last_leaf := 0
     mut leaf_records := 0
-    mut internal := [..][..]u8{}
+    mut internal := list()
     if items.len == 0 {
         if total_nodes < 2 {
             total_nodes = 2
@@ -836,7 +836,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
         }
         next_num = math.sat_add(next_num, len_u64(groups.len))
         leaf_records = len_u64(items.len)
-        mut by_idx := [..]NodeGrp{}
+        mut by_idx := list()
         for gi in 0..groups.len {
             grp := groups[gi].clone()
             num := u64_at(leaf_nums, len_u64(gi))
@@ -977,7 +977,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
     p16be(mut hdr, 0)
     p32be(mut hdr, clump & 0xFFFFFFFF)
     hdr.push(0)
-    hdr.push(u8_of(cmp_type & u64(255)))
+    hdr.push(u8_of(cmp_type & 255))
     p32be(mut hdr, attrs & 0xFFFFFFFF)
     for _ in 0..64 {
         hdr.push(0)
@@ -1290,8 +1290,8 @@ fn build_volume(root: string, has_root: bool, label: string
         e0 := all[ei].clone()
         if !e0.is_dir {
             parts := frag_parts(to_int(math.sat_add(e0.blocks, u64(0))), ff_active, ff_min)
-            mut sbs := [..]u64{}
-            mut bcs := [..]u64{}
+            mut sbs := list()
+            mut bcs := list()
             for pi in 0..parts.len {
                 pb := parts[pi]
                 if pb > 0 {
@@ -1510,12 +1510,12 @@ fn max_int(a: int, b: int) -> int {
 
 fn headroom_blocks_of(free_mb: Bound) -> int {
     switch free_mb.clone() {
-        case Bound.Pos(m):
+        case .Pos(m):
             if m > u64(8388608) {
                 return 2147483647
             }
             return to_int(math.sat_mul(m, u64(256)))
-        case Bound.Neg(m):
+        case .Neg(m):
             if m > u64(8388608) {
                 return -2147483647
             }
@@ -1603,12 +1603,12 @@ fn do_build_write(output: string, root: string, has_root: bool, label: string
     mut size_bytes := 0
     if size_found {
         switch size.clone() {
-            case Bound.Pos(m):
+            case .Pos(m):
                 if m > u64(2147483647) {
                     return Err(fail("cannot fit 'int' into an index-sized integer"))
                 }
                 size_bytes = to_int_wrap(m)
-            case Bound.Neg(m):
+            case .Neg(m):
                 size_bytes = 0 - to_int_wrap(m)
         }
         if partition_mbr {
@@ -1638,13 +1638,10 @@ fn do_build_write(output: string, root: string, has_root: bool, label: string
         sectors: part_sectors}
 }
 
-fn match_stream(r: Result[io.Stream, fs.Error]
+fn match_stream(own r: Result[io.Stream, fs.Error]
     path: string) -> Result[io.Stream, Fail] {
-    switch r {
-        case Ok(v):
-            return v.clone()
-        case Err(e):
-            return Err(fail(errno_text(path.clone(), e.clone())))
+    return r or e {
+        return Err(fail(errno_text(path.clone(), e.clone())))
     }
 }
 

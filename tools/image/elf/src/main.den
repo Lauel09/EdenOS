@@ -10,7 +10,7 @@ pub enum Fail {
 }
 
 pub fn fail(m: string) -> Fail {
-    return Fail.Msg(m.clone())
+    return .Msg(m.clone())
 }
 
 pub enum ArgFail {
@@ -18,7 +18,7 @@ pub enum ArgFail {
 }
 
 fn argfail(m: string) -> ArgFail {
-    return ArgFail.Msg(m.clone())
+    return .Msg(m.clone())
 }
 
 pub enum Bound {
@@ -108,9 +108,9 @@ struct Dec {
 }
 
 fn decode_utf8(b: []u8, i: int) -> Dec {
-    bad := Dec{cp: u32(0), nb: 1, ok: false}
+    bad := Dec{cp: 0, nb: 1, ok: false}
     if i < 0 || i >= b.len {
-        return Dec{cp: u32(0), nb: 0, ok: false}
+        return Dec{cp: 0, nb: 0, ok: false}
     }
     lead := u32(b[i])
     if lead < u32(0x80) {
@@ -120,7 +120,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
         if 1 < b.len - i {
             c1 := u32(b[i + 1])
             if c1 >= u32(0x80) && c1 <= u32(0xBF) {
-                return Dec{cp: ((lead & u32(31)) << 6) | (c1 & u32(63)), nb: 2, ok: true}
+                return Dec{cp: ((lead & 31) << 6) | (c1 & 63), nb: 2, ok: true}
             }
         }
         return bad
@@ -159,7 +159,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return [..]u8{}
+        return list()
     }
     return b[lo..hi].clone()
 }
@@ -263,7 +263,7 @@ fn hex_digits(v: u64) -> string {
     if v == u64(0) {
         return "0"
     }
-    mut buf := [..]u8{}
+    mut buf := list()
     mut rem := v
     for _ in 0..16 {
         if rem == u64(0) {
@@ -302,7 +302,7 @@ fn add128(a: u64, b: u64) -> U128 {
     lo := u64(w64(a) + w64(b))
     mut hi := u64(0)
     if b != u64(0) && lo < a {
-        hi = u64(1)
+        hi = 1
     }
     return U128{hi: hi, lo: lo}
 }
@@ -342,22 +342,22 @@ fn pad_spaces(s: string, width: int) -> string {
 
 fn rd16(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 2 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8)
 }
 
 fn rd32(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 4 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
     (u64(b[oi + 3]) << 24)
@@ -365,11 +365,11 @@ fn rd32(b: []u8, off: u64) -> u64 {
 
 fn rd64(b: []u8, off: u64) -> u64 {
     if off > u64(2147483647) {
-        return u64(0)
+        return 0
     }
     oi := int(off)
     if oi < 0 || oi > b.len || 8 > b.len - oi {
-        return u64(0)
+        return 0
     }
     return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
     (u64(b[oi + 3]) << 24) | (u64(b[oi + 4]) << 32) | (u64(b[oi + 5]) << 40) |
@@ -490,9 +490,9 @@ fn parse_bound(s: string) -> Option[Bound] {
         return None
     }
     if neg && v != u64(0) {
-        return Bound.Neg(v)
+        return .Neg(v)
     }
-    return Bound.Pos(v)
+    return .Pos(v)
 }
 
 fn opt_name(kind: int) -> string {
@@ -646,7 +646,7 @@ fn set_bound_arg(a: Args, kind: int, val: string) -> Result[Args, ArgFail] {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras := [..]string{}
+    mut extras := list()
     mut terminated := false
     mut just_filled := false
     mut i := 1
@@ -833,13 +833,13 @@ fn name_too_long(path: string) -> bool {
 
 fn errno_msg(path: string, e: fs.Error, verb: string) -> string {
     switch e {
-        case fs.Error.NotFound(_):
+        case .NotFound(_):
             return "{verb} {disp(path)}: [Errno 2] No such file or directory: {py_repr(path)}"
-        case fs.Error.PermissionDenied(_):
+        case .PermissionDenied(_):
             return "{verb} {disp(path)}: [Errno 13] Permission denied: {py_repr(path)}"
-        case fs.Error.Exists(_):
+        case .Exists(_):
             return "{verb} {disp(path)}: [Errno 17] File exists: {py_repr(path)}"
-        case fs.Error.Io(_):
+        case .Io(_):
             if is_dir(path) {
                 return "{verb} {disp(path)}: [Errno 21] Is a directory: {py_repr(path)}"
             }
@@ -891,13 +891,13 @@ fn parse_info(path: string) -> Result[Info, Fail] {
     if b[5] != u8(1) {
         return Err(fail("ELF data encoding {int(b[5])} is not little-endian"))
     }
-    etype := rd16(b, u64(16))
-    machine := rd16(b, u64(18))
-    entry := rd64(b, u64(24))
-    phoff := rd64(b, u64(32))
-    phentsize := rd16(b, u64(54))
-    phnum := rd16(b, u64(56))
-    mut phdrs := [..]Phdr{}
+    etype := rd16(b, 16)
+    machine := rd16(b, 18)
+    entry := rd64(b, 24)
+    phoff := rd64(b, 32)
+    phentsize := rd16(b, 54)
+    phnum := rd16(b, 56)
+    mut phdrs := list()
     if phnum != u64(0) {
         len_u := u64(b.len & 2147483647)
         total := math.sat_add(phoff, math.sat_mul(phnum, phentsize))
@@ -935,7 +935,7 @@ fn exceeds_max(vaddr: u64, memsz: u64, maxm: u64) -> bool {
 }
 
 fn sorted_load_indices(info: Info) -> [..]int {
-    mut idx := [..]int{}
+    mut idx := list()
     for pi in 0..info.phdrs.len {
         p := info.phdrs[pi].clone()
         if p.ptype == u64(1) {
@@ -970,7 +970,7 @@ fn sorted_load_indices(info: Info) -> [..]int {
 }
 
 fn problems(info: Info, a: Args) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     if info.etype != u64(2) {
         out.push("e_type is {info.etype}, expected ET_EXEC (2): the loader does not relocate")
     }
@@ -1004,20 +1004,20 @@ fn problems(info: Info, a: Args) -> [..]string {
             out.push("PT_LOAD at {hexalt(p.vaddr)}: MemSiz {hexalt(p.memsz)} < FileSiz {hexalt(p.filesz)}")
         }
         switch a.min_v {
-            case Some(Bound.Pos(m)):
+            case Some(.Pos(m)):
                 if p.vaddr < m {
                     out.push("PT_LOAD at {hexalt(p.vaddr)} is below the required minimum {hexalt(m)}")
                 }
-            case Some(Bound.Neg(_)):
+            case Some(.Neg(_)):
             case None:
         }
         switch a.max_v {
-            case Some(Bound.Pos(m)):
+            case Some(.Pos(m)):
                 if exceeds_max(p.vaddr, p.memsz, m) {
                     e := add128(p.vaddr, p.memsz)
                     out.push("PT_LOAD ends at {hex128(e.hi, e.lo)}, past the allowed maximum {hexalt(m)}")
                 }
-            case Some(Bound.Neg(m)):
+            case Some(.Neg(m)):
                 e := add128(p.vaddr, p.memsz)
                 out.push("PT_LOAD ends at {hex128(e.hi, e.lo)}, past the allowed maximum -{hexalt(m)}")
             case None:
@@ -1132,7 +1132,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch parsed {
         case Ok(v):
             a = v.clone()
-        case Err(ArgFail.Msg(m)):
+        case Err(.Msg(m)):
             eprint_usage()
             eprint("elf.py: error: {m}")
             return 2
@@ -1177,7 +1177,7 @@ fn main() {
                 os.exit(1)
             }
             os.exit(code)
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("elf: {m}")
             os.exit(1)
     }

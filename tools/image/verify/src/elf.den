@@ -11,7 +11,7 @@ fn add128(a: u64, b: u64) -> U128 {
     lo := u64(w64(a) + w64(b))
     mut hi := u64(0)
     if b != u64(0) && lo < a {
-        hi = u64(1)
+        hi = 1
     }
     return U128{hi: hi, lo: lo}
 }
@@ -71,13 +71,13 @@ fn parse_elf_bytes(data_str: string) -> Result[ElfInfo, Fail] {
     if b[5] != u8(1) {
         return Err(fail("ELF data encoding {int(b[5])} is not little-endian"))
     }
-    etype := rd16(b, u64(16))
-    machine := rd16(b, u64(18))
-    entry := rd64(b, u64(24))
-    phoff := rd64(b, u64(32))
-    phentsize := rd16(b, u64(54))
-    phnum := rd16(b, u64(56))
-    mut phdrs := [..]ElfPhdr{}
+    etype := rd16(b, 16)
+    machine := rd16(b, 18)
+    entry := rd64(b, 24)
+    phoff := rd64(b, 32)
+    phentsize := rd16(b, 54)
+    phnum := rd16(b, 56)
+    mut phdrs := list()
     if phnum != u64(0) {
         len_u := u64(b.len & 2147483647)
         total := math.sat_add(phoff, math.sat_mul(phnum, phentsize))
@@ -115,7 +115,7 @@ fn exceeds_max(vaddr: u64, memsz: u64, maxm: u64) -> bool {
 }
 
 fn elf_sorted_load_indices(info: ElfInfo) -> [..]int {
-    mut idx := [..]int{}
+    mut idx := list()
     for pi in 0..info.phdrs.len {
         p := info.phdrs[pi].clone()
         if p.ptype == u64(1) {
@@ -150,7 +150,7 @@ fn elf_sorted_load_indices(info: ElfInfo) -> [..]int {
 }
 
 fn elf_problems(info: ElfInfo) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     if info.etype != u64(2) {
         out.push("e_type is {info.etype}, expected ET_EXEC (2): the loader does not relocate")
     }
@@ -186,7 +186,7 @@ fn elf_problems(info: ElfInfo) -> [..]string {
         if p.vaddr < u64(0x100000) {
             out.push("PT_LOAD at {hexalt(p.vaddr)} is below the required minimum 0x100000")
         }
-        if exceeds_max(p.vaddr, p.memsz, u64(0x100000000)) {
+        if exceeds_max(p.vaddr, p.memsz, 0x100000000) {
             e := add128(p.vaddr, p.memsz)
             out.push("PT_LOAD ends at {hex128(e.hi, e.lo)}, past the allowed maximum 0x100000000")
         }

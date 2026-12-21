@@ -11,7 +11,7 @@ fn usage(pr: string) {
 fn main() {
     argv := os.args()
     pr := if argv.len > 0 then argv[0].clone() else "ranlib"
-    mut archives := [..]string{}
+    mut archives := list()
     mut i := 1
     for _ in 0..argv.len {
         if i < 0 || i >= argv.len {

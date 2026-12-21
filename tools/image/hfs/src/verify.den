@@ -107,8 +107,8 @@ fn ov_lookup(ov: []OvRec, fid: u64, fabn: u64) -> Option[[..]Ext] {
 
 fn read_fork(vol: []u8, fork_b: []u8, total_blocks: u64, block_size: u64
     ov: []OvRec, has_fid: bool, fid: u64) -> Result[ForkData, Fail] {
-    lsize := rd64be(fork_b, u64(0))
-    tblks := rd32be(fork_b, u64(12))
+    lsize := rd64be(fork_b, 0)
+    tblks := rd32be(fork_b, 12)
     mut extents := list()
     for i in 0..8 {
         sb := rd32be(fork_b, len_u64(math.sat_add(math.sat_mul(i, 8), 16)))
@@ -171,18 +171,18 @@ fn parse_extents_tree(ext_b: []u8) -> [..]OvRec {
     if ext_b.len < 120 {
         return result
     }
-    if s8_at(ext_b, u64(8)) != 1 {
+    if s8_at(ext_b, 8) != 1 {
         return result
     }
-    first_leaf := rd32be(ext_b, u64(24))
-    node_size := rd16be(ext_b, u64(32))
-    total_nodes := rd32be(ext_b, u64(36))
+    first_leaf := rd32be(ext_b, 24)
+    node_size := rd16be(ext_b, 32)
+    total_nodes := rd32be(ext_b, 36)
     if node_size == u64(0) ||
     math.sat_mul(total_nodes, node_size) > len_u64(ext_b.len) {
         return result
     }
     mut node := first_leaf
-    mut seen := [..]u64{}
+    mut seen := list()
     for _ in 0..math.sat_add(to_int(total_nodes), 2) {
         if node == u64(0) || node >= total_nodes {
             break
@@ -193,11 +193,11 @@ fn parse_extents_tree(ext_b: []u8) -> [..]OvRec {
         seen.push(node)
         blk := vol_slice(ext_b, math.sat_mul(node, node_size),
             math.sat_mul(math.sat_add(node, u64(1)), node_size))
-        if s8_at(blk, u64(8)) != -1 {
+        if s8_at(blk, 8) != -1 {
             break
         }
-        fl := rd32be(blk, u64(0))
-        nrecs := to_int(rd16be(blk, u64(10)))
+        fl := rd32be(blk, 0)
+        nrecs := to_int(rd16be(blk, 10))
         ns_i := to_int(node_size)
         mut offs := list()
         for i in 0..math.sat_add(nrecs, 1) {
@@ -215,9 +215,9 @@ fn parse_extents_tree(ext_b: []u8) -> [..]OvRec {
             if rec.len < 76 {
                 continue
             }
-            fork_type := byte_at(rec, u64(2))
-            file_id := rd32be(rec, u64(4))
-            start_block := rd32be(rec, u64(8))
+            fork_type := byte_at(rec, 2)
+            file_id := rd32be(rec, 4)
+            start_block := rd32be(rec, 8)
             mut vals := list()
             for j in 0..8 {
                 vals.push(Ext{sb: rd32be(rec, len_u64(math.sat_add(math.sat_mul(j, 8), 12))),
@@ -247,11 +247,11 @@ fn parse_node(cat: []u8, node_size: u64, total_nodes: u64
     }
     base := math.sat_mul(node_num, node_size)
     node := vol_slice(cat, base, math.sat_add(base, node_size))
-    fl := rd32be(node, u64(0))
-    bl := rd32be(node, u64(4))
-    kind := s8_at(node, u64(8))
-    height := to_int(byte_at(node, u64(9)))
-    nrecs := to_int(rd16be(node, u64(10)))
+    fl := rd32be(node, 0)
+    bl := rd32be(node, 4)
+    kind := s8_at(node, 8)
+    height := to_int(byte_at(node, 9))
+    nrecs := to_int(rd16be(node, 10))
     if node_num != u64(0) && (fl == node_num || bl == node_num) {
         return Err(fail("node {node_num} links to itself"))
     }
@@ -428,7 +428,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
     if len_u64(raw.len) < u64(8192) || raw.len % 512 != 0 {
         return Err(fail("image size is too small or not a multiple of 512B"))
     }
-    probe_sig := rd16be(raw, u64(1024))
+    probe_sig := rd16be(raw, 1024)
     mut part_off := 0
     mut part_size := len_u64(raw.len)
     mut has_mbr := false
@@ -437,7 +437,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
         if probe_sig == u64(0x482B) || probe_sig == u64(0x4858) {
             return Err(fail("slice_index given for a bare HFS+/HFSX volume"))
         }
-        if rd16le(raw, u64(510)) != u64(0xAA55) {
+        if rd16le(raw, 510) != u64(0xAA55) {
             return Err(fail("no valid 0xAA55 MBR on the multi-partition disk"))
         }
         if slice_index < 0 || slice_index > 3 {
@@ -445,7 +445,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
         }
         entry_off = len_u64(math.sat_add(math.sat_mul(slice_index, 16), 446))
     } else if probe_sig != u64(0x482B) && probe_sig != u64(0x4858) {
-        if rd16le(raw, u64(510)) != u64(0xAA55) {
+        if rd16le(raw, 510) != u64(0xAA55) {
             return Err(fail("neither bare HFS+/HFSX nor valid 0xAA55 MBR"))
         }
     }
@@ -476,16 +476,16 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
     if !bytes_eq(vh, alt) {
         return Err(fail("primary and alternate HFSPlusVolumeHeader differ"))
     }
-    sig := rd16be(vh, u64(0))
-    ver := rd16be(vh, u64(2))
-    attrs := rd32be(vh, u64(4))
-    jib := rd32be(vh, u64(12))
-    file_count := rd32be(vh, u64(32))
-    folder_count := rd32be(vh, u64(36))
-    block_size := rd32be(vh, u64(40))
-    total_blocks := rd32be(vh, u64(44))
-    free_blocks := rd32be(vh, u64(48))
-    next_cnid := rd32be(vh, u64(64))
+    sig := rd16be(vh, 0)
+    ver := rd16be(vh, 2)
+    attrs := rd32be(vh, 4)
+    jib := rd32be(vh, 12)
+    file_count := rd32be(vh, 32)
+    folder_count := rd32be(vh, 36)
+    block_size := rd32be(vh, 40)
+    total_blocks := rd32be(vh, 44)
+    free_blocks := rd32be(vh, 48)
+    next_cnid := rd32be(vh, 64)
     mut sensitive := false
     if sig == u64(0x4858) {
         if ver != u64(5) {
@@ -540,18 +540,18 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
     cat_res := read_fork(vol, slice_b(vh, 272, 352), total_blocks,
         block_size, empty_ov, false, 0)?
     cat := cat_res.data.clone()
-    if s8_at(cat, u64(8)) != 1 || byte_at(cat, u64(9)) != u64(0) ||
-    rd16be(cat, u64(10)) != u64(3) {
+    if s8_at(cat, 8) != 1 || byte_at(cat, 9) != u64(0) ||
+    rd16be(cat, 10) != u64(3) {
         return Err(fail("invalid catalog B-tree header node descriptor"))
     }
-    tree_depth := to_int(rd16be(cat, u64(14)))
-    root_node := rd32be(cat, u64(16))
-    leaf_records := rd32be(cat, u64(20))
-    first_leaf := rd32be(cat, u64(24))
-    last_leaf := rd32be(cat, u64(28))
-    node_size := rd16be(cat, u64(32))
-    total_nodes := rd32be(cat, u64(36))
-    key_cmp_type := byte_at(cat, u64(51))
+    tree_depth := to_int(rd16be(cat, 14))
+    root_node := rd32be(cat, 16)
+    leaf_records := rd32be(cat, 20)
+    first_leaf := rd32be(cat, 24)
+    last_leaf := rd32be(cat, 28)
+    node_size := rd16be(cat, 32)
+    total_nodes := rd32be(cat, 36)
+    key_cmp_type := byte_at(cat, 51)
     if len_u64(cat.len) != math.sat_mul(total_nodes, node_size) {
         return Err(fail("catalog fork size != totalNodes * nodeSize"))
     }
@@ -643,7 +643,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
         rtype := s16be(payload, 0)
         nm := decode_units(rec.units.clone())
         if rtype == 1 {
-            fid := rd32be(payload, u64(8))
+            fid := rd32be(payload, 8)
             frec := FolderRec{fid: fid, parent: rec.parent,
                 name: nm.clone()}
             ex := find_folder(folders, fid)
@@ -653,11 +653,11 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
                 folders.push(own frec)
             }
         } else if rtype == 2 {
-            fid := rd32be(payload, u64(8))
-            fmode := rd16be(payload, u64(42))
+            fid := rd32be(payload, 8)
+            fmode := rd16be(payload, 42)
             if (fmode & u64(0xF000)) == u64(0xA000) {
-                fd_type := rd32be(payload, u64(48))
-                fd_creator := rd32be(payload, u64(52))
+                fd_type := rd32be(payload, 48)
+                fd_creator := rd32be(payload, 52)
                 if fd_type != u64(0x736C6E6B) || fd_creator != u64(0x72686170) {
                     return Err(fail("symlink missing slnk/rhap Finder type/creator"))
                 }
@@ -671,8 +671,8 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
             if rec.units.len != 0 {
                 return Err(fail("thread record key must have empty nodeName"))
             }
-            t_parent := rd32be(payload, u64(4))
-            t_ulen := to_int(rd16be(payload, u64(8)))
+            t_parent := rd32be(payload, 4)
+            t_ulen := to_int(rd16be(payload, 8))
             mut t_units := list()
             for ui in 0..t_ulen {
                 t_units.push(rd16be32(payload,

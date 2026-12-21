@@ -71,7 +71,7 @@ fn read_u64(b: []u8, off: int, le: bool) -> u64 {
 }
 
 fn fixed_str(b: []u8, off: int, max_len: int) -> string {
-    mut out := [..]u8{}
+    mut out := list()
     for i in 0..max_len {
         c := byte_at(b, math.sat_add(off, i))
         if c == 0 {
@@ -206,7 +206,7 @@ fn emit(data: []u8, start: int, end: int, print_base: int, min_len: int, radix: 
     if len < min_len || len <= 0 {
         return
     }
-    mut run := [..]u8{}
+    mut run := list()
     for j in start..end {
         run.push(byte_at(data, j))
     }
@@ -470,7 +470,7 @@ fn fs_err_text(e: fs.Error) -> string {
 }
 
 fn read_stdin() -> [..]u8 {
-    mut out := [..]u8{}
+    mut out := list()
     stream := io.stdin()
     mut buf := [65536]u8{}
     for _ in 0..1_000_000 {
@@ -510,8 +510,8 @@ fn parse_args(argv: []string) -> Result[Options, Fail] {
         radix: 0,
         min_len: DEFAULT_MIN,
         arch_all: false,
-        archs: [..]string{},
-        files: [..]string{},
+        archs: list(),
+        files: list(),
     }
     mut end_opts := false
     mut i := 1

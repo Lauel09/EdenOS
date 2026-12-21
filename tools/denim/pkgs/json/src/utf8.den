@@ -451,8 +451,8 @@ fn bytes_eq(a: []u8, b: []u8) -> bool {
     return true
 }
 
-// Zero-allocation equality between an already-validated JSON-escaped raw string and an unescaped target.
-fn unescaped_bytes_eq(raw: []u8, target: []u8) -> bool {
+// Zero-allocation equality between an already-validated JSON-escaped raw string and an unescaped expected.
+fn unescaped_bytes_eq(raw: []u8, expected: []u8) -> bool {
     mut i := 0
     mut t := 0
     mut tmp := [4]u8{}
@@ -460,7 +460,7 @@ fn unescaped_bytes_eq(raw: []u8, target: []u8) -> bool {
     for i < raw.len {
         b := raw[i]
         if b != '\\' {
-            if t >= target.len || target[t] != b {
+            if t >= expected.len || expected[t] != b {
                 return false
             }
             i += 1
@@ -492,12 +492,12 @@ fn unescaped_bytes_eq(raw: []u8, target: []u8) -> bool {
                 return false
             }
             n := encode_utf8_buf(cp, mut tmp, 0) or _ { return false }
-            if target.len - t < n {
+            if expected.len - t < n {
                 return false
             }
             mut k := 0
             for k < n {
-                if target[t + k] != tmp[k] {
+                if expected[t + k] != tmp[k] {
                     return false
                 }
                 k += 1
@@ -505,7 +505,7 @@ fn unescaped_bytes_eq(raw: []u8, target: []u8) -> bool {
             t += n
         } else {
             decoded := decode_simple_escape(esc) or { return false }
-            if t >= target.len || target[t] != decoded {
+            if t >= expected.len || expected[t] != decoded {
                 return false
             }
             i += 2
@@ -513,7 +513,7 @@ fn unescaped_bytes_eq(raw: []u8, target: []u8) -> bool {
         }
     }
 
-    return t == target.len
+    return t == expected.len
 }
 
 // Writes an unescaped JSON string directly into `fmt.Writer` with zero allocation (used by `Value.format`).

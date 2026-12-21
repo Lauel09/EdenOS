@@ -32,7 +32,7 @@ struct Args {
 fn default_args() -> Args {
     return Args{cmd: 0, help_level: 0, esp: "", esp_found: false, hfs: "",
         hfs_found: false, output: "", output_found: false,
-        align: Bound.Pos(u64(2048)), image: "", image_found: false,
+        align: .Pos(2048), image: "", image_found: false,
         json: false}
 }
 
@@ -840,11 +840,11 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
         }
     }
     mut all_extras := list()
-    for i in 0..extras_top.len {
-        all_extras.push(extras_top[i].clone())
+    for extra in extras_top {
+        all_extras.push(extra.clone())
     }
-    for i in 0..extras_sub.len {
-        all_extras.push(extras_sub[i].clone())
+    for extra in extras_sub {
+        all_extras.push(extra.clone())
     }
     if all_extras.len > 0 {
         return Err(argfail("unrecognized arguments: {join_space(all_extras)}", 0))
@@ -976,7 +976,7 @@ fn write_zeros(path: string, st: io.Stream, zeros: []u8
     mut remaining := total
     mut ticks := total / chunk
     if ticks > u64(2000000000) {
-        ticks = u64(2000000000)
+        ticks = 2000000000
     }
     for _ in 0..math.sat_add(to_int(ticks), 1) {
         if remaining == u64(0) {
@@ -1031,12 +1031,12 @@ fn do_build(a: Args) -> Result[void, Fail] {
     }
     mut align := 0
     switch a.align.clone() {
-        case Bound.Pos(m):
+        case .Pos(m):
             align = m
             if align == u64(0) || align % u64(8) != u64(0) {
                 return Err(fail("align_lba must be a positive multiple of 8"))
             }
-        case Bound.Neg(_):
+        case .Neg(_):
             return Err(fail("align_lba must be a positive multiple of 8"))
     }
     esp_sectors := len_u64(esp.len) / u64(512)
@@ -1064,26 +1064,26 @@ fn do_build(a: Args) -> Result[void, Fail] {
         }
         off := math.sat_add(446, math.sat_mul(pi, 16))
         put_byte(mut mbr, off, u8_of(p.bootid))
-        put_byte(mut mbr, math.sat_add(off, 1), u8(0xFE))
-        put_byte(mut mbr, math.sat_add(off, 2), u8(0xFF))
-        put_byte(mut mbr, math.sat_add(off, 3), u8(0xFF))
+        put_byte(mut mbr, math.sat_add(off, 1), 0xFE)
+        put_byte(mut mbr, math.sat_add(off, 2), 0xFF)
+        put_byte(mut mbr, math.sat_add(off, 3), 0xFF)
         put_byte(mut mbr, math.sat_add(off, 4), u8_of(p.typ))
-        put_byte(mut mbr, math.sat_add(off, 5), u8(0xFE))
-        put_byte(mut mbr, math.sat_add(off, 6), u8(0xFF))
-        put_byte(mut mbr, math.sat_add(off, 7), u8(0xFF))
+        put_byte(mut mbr, math.sat_add(off, 5), 0xFE)
+        put_byte(mut mbr, math.sat_add(off, 6), 0xFF)
+        put_byte(mut mbr, math.sat_add(off, 7), 0xFF)
         s32 := p.start & u64(0xFFFFFFFF)
         c32 := p.count & u64(0xFFFFFFFF)
-        put_byte(mut mbr, math.sat_add(off, 8), u8_of(s32 & u64(0xFF)))
-        put_byte(mut mbr, math.sat_add(off, 9), u8_of((s32 >> 8) & u64(0xFF)))
-        put_byte(mut mbr, math.sat_add(off, 10), u8_of((s32 >> 16) & u64(0xFF)))
-        put_byte(mut mbr, math.sat_add(off, 11), u8_of((s32 >> 24) & u64(0xFF)))
-        put_byte(mut mbr, math.sat_add(off, 12), u8_of(c32 & u64(0xFF)))
-        put_byte(mut mbr, math.sat_add(off, 13), u8_of((c32 >> 8) & u64(0xFF)))
-        put_byte(mut mbr, math.sat_add(off, 14), u8_of((c32 >> 16) & u64(0xFF)))
-        put_byte(mut mbr, math.sat_add(off, 15), u8_of((c32 >> 24) & u64(0xFF)))
+        put_byte(mut mbr, math.sat_add(off, 8), u8_of(s32 & 0xFF))
+        put_byte(mut mbr, math.sat_add(off, 9), u8_of((s32 >> 8) & 0xFF))
+        put_byte(mut mbr, math.sat_add(off, 10), u8_of((s32 >> 16) & 0xFF))
+        put_byte(mut mbr, math.sat_add(off, 11), u8_of((s32 >> 24) & 0xFF))
+        put_byte(mut mbr, math.sat_add(off, 12), u8_of(c32 & 0xFF))
+        put_byte(mut mbr, math.sat_add(off, 13), u8_of((c32 >> 8) & 0xFF))
+        put_byte(mut mbr, math.sat_add(off, 14), u8_of((c32 >> 16) & 0xFF))
+        put_byte(mut mbr, math.sat_add(off, 15), u8_of((c32 >> 24) & 0xFF))
     }
-    put_byte(mut mbr, 510, u8(0x55))
-    put_byte(mut mbr, 511, u8(0xAA))
+    put_byte(mut mbr, 510, 0x55)
+    put_byte(mut mbr, 511, 0xAA)
     mut st := match_stream(fs.create(a.output.clone()), a.output.clone())?
     write_stream_all(a.output.clone(), st, mbr)?
     mut zeros := list()
@@ -1102,13 +1102,10 @@ fn do_build(a: Args) -> Result[void, Fail] {
     return
 }
 
-fn match_stream(r: Result[io.Stream, fs.Error]
+fn match_stream(own r: Result[io.Stream, fs.Error]
     path: string) -> Result[io.Stream, Fail] {
-    switch r {
-        case Ok(v):
-            return v.clone()
-        case Err(e):
-            return Err(fail(errno_text(path.clone(), e)))
+    return r or e {
+        return Err(fail(errno_text(path.clone(), e)))
     }
 }
 
@@ -1152,7 +1149,7 @@ fn do_verify(a: Args) -> Result[void, Fail] {
     if b.len < 512 {
         return Err(fail("image is smaller than one 512-byte sector"))
     }
-    if rd16le(b, u64(510)) != u64(0xAA55) {
+    if rd16le(b, 510) != u64(0xAA55) {
         return Err(fail("missing 0xAA55 MBR signature at offset 510"))
     }
     mut parts := list()
@@ -1235,7 +1232,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         switch do_build(a.clone()) {
             case Ok():
                 return 0
-            case Err(Fail.Msg(m)):
+            case Err(.Msg(m)):
                 eprint("disk: {m}")
                 return 1
         }
@@ -1243,7 +1240,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     switch do_verify(a.clone()) {
         case Ok():
             return 0
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("disk: {m}")
             return 1
     }
@@ -1258,7 +1255,7 @@ fn main() {
                 os.exit(1)
             }
             os.exit(code)
-        case Err(Fail.Msg(m)):
+        case Err(.Msg(m)):
             eprint("disk: {m}")
             os.exit(1)
     }

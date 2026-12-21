@@ -158,7 +158,7 @@ fn parse_segment(b: []u8, off: int) -> Result[Segment, Fail] {
     if math.sat_add(math.sat_mul(u64(nsects), u64(80)), u64(72)) > u64(b.len & 2147483647) {
         return Err(fail("segment sections exceed file"))
     }
-    mut secs := [..]Section{}
+    mut secs := list()
     mut soff := off + 72
     for _ in 0..int(nsects) {
         secs.push(parse_section(b, soff)?)
@@ -167,7 +167,7 @@ fn parse_segment(b: []u8, off: int) -> Result[Segment, Fail] {
     return Segment{segname: own segname, vmaddr: vmaddr, vmsize: vmsize,
         fileoff: fileoff, filesize: filesize, maxprot: maxprot,
         initprot: initprot, nsects: nsects, flags: flags, sections: own secs,
-        cmd_off: off, new_vmaddr: u64(0)}
+        cmd_off: off, new_vmaddr: 0}
 }
 
 fn dysymtab_u32(path: string, b: []u8, off: int, rel: int) -> Result[u32, Fail] {
@@ -203,13 +203,13 @@ pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
     if int(sizeofcmds) > buf.len - 32 {
         return Err(fail("{path}: load commands exceed file"))
     }
-    mut m := MachO{path: "", data: [..]u8{}, filetype: filetype,
+    mut m := MachO{path: "", data: list(), filetype: filetype,
         ncmds: ncmds, sizeofcmds: sizeofcmds,
-        hdr_size: 32 + int(sizeofcmds), segments: [..]Segment{},
-        symbols: [..]Symbol{}, sections_flat: [..]Section{},
+        hdr_size: 32 + int(sizeofcmds), segments: list(),
+        symbols: list(), sections_flat: list(),
         symoff: 0, nsyms: 0, stroff: 0, strsize: 0, has_symtab: false,
         extreloff: 0, nextrel: 0, locreloff: 0, nlocrel: 0,
-        has_dysymtab: false, has_split_info: false, cmd_offsets: [..]CmdOff{}}
+        has_dysymtab: false, has_split_info: false, cmd_offsets: list()}
     if ncmds > u32(2147483647) {
         return Err(fail("{path}: bad load command"))
     }
@@ -260,15 +260,14 @@ pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
     m.path = path.clone()
     m.data = own buf
     m.symbols = read_symbols(m)?
-    mut flat := [..]Section{}
+    mut flat := list()
     for si in 0..m.segments.len {
         if si < 0 || si >= m.segments.len {
             continue
         }
-        with secs := m.segments[si].sections {
-            for ci in 0..secs.len {
-                flat.push(copy_section(secs[ci]))
-            }
+        secs := m.segments[si].sections
+        for ci in 0..secs.len {
+            flat.push(copy_section(secs[ci]))
         }
     }
     m.sections_flat = own flat
@@ -282,7 +281,7 @@ fn copy_section(s: Section) -> Section {
 }
 
 fn read_symbols(m: MachO) -> Result[[..]Symbol, Fail] {
-    mut out := [..]Symbol{}
+    mut out := list()
     if !m.has_symtab {
         return out
     }
@@ -368,7 +367,7 @@ fn symbol_by_name(m: MachO, name: string) -> Option[int] {
 }
 
 fn globals(m: MachO) -> [..]int {
-    mut out := [..]int{}
+    mut out := list()
     for i in 0..m.symbols.len {
         if symbol_external_defined(m.symbols[i]) && m.symbols[i].name.len > 0 {
             out.push(i)
@@ -378,8 +377,8 @@ fn globals(m: MachO) -> [..]int {
 }
 
 fn relocs(m: MachO) -> Result[Relocs, Fail] {
-    mut ext := [..]Reloc{}
-    mut loc := [..]Reloc{}
+    mut ext := list()
+    mut loc := list()
     if !m.has_dysymtab {
         return Relocs{ext: own ext, loc: own loc}
     }
@@ -418,9 +417,9 @@ fn read_reloc(b: []u8, off: int) -> Reloc {
     assert(8 <= b.len - off)
     addr := i32_at(b, off)
     word := u32_at(b, off + 4)
-    return Reloc{r_address: addr, r_symbolnum: word & u32(0xFFFFFF),
-        r_pcrel: (word >> 24) & u32(1), r_length: (word >> 25) & u32(3),
-        r_extern: (word >> 27) & u32(1), r_type: (word >> 28) & u32(0xF)}
+    return Reloc{r_address: addr, r_symbolnum: word & 0xFFFFFF,
+        r_pcrel: (word >> 24) & 1, r_length: (word >> 25) & 3,
+        r_extern: (word >> 27) & 1, r_type: (word >> 28) & 0xF}
 }
 
 fn reloc_scattered(r: Reloc) -> bool {

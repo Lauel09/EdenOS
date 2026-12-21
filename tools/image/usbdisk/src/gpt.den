@@ -27,12 +27,12 @@ fn append_bytes(mut out: [..]u8, data: []u8) {
 }
 
 fn zeros_vec(n: int) -> [..]u8 {
-    mut out := [..]u8{}
+    mut out := list()
     if n <= 0 {
         return out
     }
     for _ in 0..n {
-        out.push(u8(0))
+        out.push(0)
     }
     return out
 }
@@ -91,203 +91,203 @@ fn set_u64(mut xs: [..]u64, idx: int, v: u64) {
 
 fn k_at(i: int) -> u64 {
     if i == 0 {
-        return u64(0x428A2F98)
+        return 0x428A2F98
     }
     if i == 1 {
-        return u64(0x71374491)
+        return 0x71374491
     }
     if i == 2 {
-        return u64(0xB5C0FBCF)
+        return 0xB5C0FBCF
     }
     if i == 3 {
-        return u64(0xE9B5DBA5)
+        return 0xE9B5DBA5
     }
     if i == 4 {
-        return u64(0x3956C25B)
+        return 0x3956C25B
     }
     if i == 5 {
-        return u64(0x59F111F1)
+        return 0x59F111F1
     }
     if i == 6 {
-        return u64(0x923F82A4)
+        return 0x923F82A4
     }
     if i == 7 {
-        return u64(0xAB1C5ED5)
+        return 0xAB1C5ED5
     }
     if i == 8 {
-        return u64(0xD807AA98)
+        return 0xD807AA98
     }
     if i == 9 {
-        return u64(0x12835B01)
+        return 0x12835B01
     }
     if i == 10 {
-        return u64(0x243185BE)
+        return 0x243185BE
     }
     if i == 11 {
-        return u64(0x550C7DC3)
+        return 0x550C7DC3
     }
     if i == 12 {
-        return u64(0x72BE5D74)
+        return 0x72BE5D74
     }
     if i == 13 {
-        return u64(0x80DEB1FE)
+        return 0x80DEB1FE
     }
     if i == 14 {
-        return u64(0x9BDC06A7)
+        return 0x9BDC06A7
     }
     if i == 15 {
-        return u64(0xC19BF174)
+        return 0xC19BF174
     }
     if i == 16 {
-        return u64(0xE49B69C1)
+        return 0xE49B69C1
     }
     if i == 17 {
-        return u64(0xEFBE4786)
+        return 0xEFBE4786
     }
     if i == 18 {
-        return u64(0x0FC19DC6)
+        return 0x0FC19DC6
     }
     if i == 19 {
-        return u64(0x240CA1CC)
+        return 0x240CA1CC
     }
     if i == 20 {
-        return u64(0x2DE92C6F)
+        return 0x2DE92C6F
     }
     if i == 21 {
-        return u64(0x4A7484AA)
+        return 0x4A7484AA
     }
     if i == 22 {
-        return u64(0x5CB0A9DC)
+        return 0x5CB0A9DC
     }
     if i == 23 {
-        return u64(0x76F988DA)
+        return 0x76F988DA
     }
     if i == 24 {
-        return u64(0x983E5152)
+        return 0x983E5152
     }
     if i == 25 {
-        return u64(0xA831C66D)
+        return 0xA831C66D
     }
     if i == 26 {
-        return u64(0xB00327C8)
+        return 0xB00327C8
     }
     if i == 27 {
-        return u64(0xBF597FC7)
+        return 0xBF597FC7
     }
     if i == 28 {
-        return u64(0xC6E00BF3)
+        return 0xC6E00BF3
     }
     if i == 29 {
-        return u64(0xD5A79147)
+        return 0xD5A79147
     }
     if i == 30 {
-        return u64(0x06CA6351)
+        return 0x06CA6351
     }
     if i == 31 {
-        return u64(0x14292967)
+        return 0x14292967
     }
     if i == 32 {
-        return u64(0x27B70A85)
+        return 0x27B70A85
     }
     if i == 33 {
-        return u64(0x2E1B2138)
+        return 0x2E1B2138
     }
     if i == 34 {
-        return u64(0x4D2C6DFC)
+        return 0x4D2C6DFC
     }
     if i == 35 {
-        return u64(0x53380D13)
+        return 0x53380D13
     }
     if i == 36 {
-        return u64(0x650A7354)
+        return 0x650A7354
     }
     if i == 37 {
-        return u64(0x766A0ABB)
+        return 0x766A0ABB
     }
     if i == 38 {
-        return u64(0x81C2C92E)
+        return 0x81C2C92E
     }
     if i == 39 {
-        return u64(0x92722C85)
+        return 0x92722C85
     }
     if i == 40 {
-        return u64(0xA2BFE8A1)
+        return 0xA2BFE8A1
     }
     if i == 41 {
-        return u64(0xA81A664B)
+        return 0xA81A664B
     }
     if i == 42 {
-        return u64(0xC24B8B70)
+        return 0xC24B8B70
     }
     if i == 43 {
-        return u64(0xC76C51A3)
+        return 0xC76C51A3
     }
     if i == 44 {
-        return u64(0xD192E819)
+        return 0xD192E819
     }
     if i == 45 {
-        return u64(0xD6990624)
+        return 0xD6990624
     }
     if i == 46 {
-        return u64(0xF40E3585)
+        return 0xF40E3585
     }
     if i == 47 {
-        return u64(0x106AA070)
+        return 0x106AA070
     }
     if i == 48 {
-        return u64(0x19A4C116)
+        return 0x19A4C116
     }
     if i == 49 {
-        return u64(0x1E376C08)
+        return 0x1E376C08
     }
     if i == 50 {
-        return u64(0x2748774C)
+        return 0x2748774C
     }
     if i == 51 {
-        return u64(0x34B0BCB5)
+        return 0x34B0BCB5
     }
     if i == 52 {
-        return u64(0x391C0CB3)
+        return 0x391C0CB3
     }
     if i == 53 {
-        return u64(0x4ED8AA4A)
+        return 0x4ED8AA4A
     }
     if i == 54 {
-        return u64(0x5B9CCA4F)
+        return 0x5B9CCA4F
     }
     if i == 55 {
-        return u64(0x682E6FF3)
+        return 0x682E6FF3
     }
     if i == 56 {
-        return u64(0x748F82EE)
+        return 0x748F82EE
     }
     if i == 57 {
-        return u64(0x78A5636F)
+        return 0x78A5636F
     }
     if i == 58 {
-        return u64(0x84C87814)
+        return 0x84C87814
     }
     if i == 59 {
-        return u64(0x8CC70208)
+        return 0x8CC70208
     }
     if i == 60 {
-        return u64(0x90BEFFFA)
+        return 0x90BEFFFA
     }
     if i == 61 {
-        return u64(0xA4506CEB)
+        return 0xA4506CEB
     }
     if i == 62 {
-        return u64(0xBEF9A3F7)
+        return 0xBEF9A3F7
     }
     if i == 63 {
-        return u64(0xC67178F2)
+        return 0xC67178F2
     }
-    return u64(0)
+    return 0
 }
 
 fn w_at(w: []u64, idx: int) -> u64 {
     if idx < 0 || idx >= w.len {
-        return u64(0)
+        return 0
     }
     return w[idx]
 }
@@ -301,9 +301,9 @@ fn w_set(mut w: [..]u64, idx: int, v: u64) {
 
 fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
     mask := u64(0xFFFFFFFF)
-    mut w := [..]u64{}
+    mut w := list()
     for _ in 0..64 {
-        w.push(u64(0))
+        w.push(0)
     }
     for i in 0..16 {
         off := math.sat_add(math.sat_mul(blk, 64), math.sat_mul(i, 4))
@@ -357,46 +357,46 @@ fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
 }
 
 fn sha256(data: []u8) -> [..]u8 {
-    mut msg := [..]u8{}
+    mut msg := list()
     for i in 0..data.len {
         msg.push(data[i])
     }
     bitlen := math.sat_mul(len_u64(data.len), u64(8))
-    msg.push(u8(128))
+    msg.push(128)
     for _ in 0..128 {
         if msg.len % 64 == 56 {
             break
         }
-        msg.push(u8(0))
+        msg.push(0)
     }
-    msg.push(u8_of((bitlen >> 56) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 48) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 40) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 32) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 24) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 16) & u64(0xFF)))
-    msg.push(u8_of((bitlen >> 8) & u64(0xFF)))
-    msg.push(u8_of(bitlen & u64(0xFF)))
-    mut hs := [..]u64{}
-    hs.push(u64(0x6A09E667))
-    hs.push(u64(0xBB67AE85))
-    hs.push(u64(0x3C6EF372))
-    hs.push(u64(0xA54FF53A))
-    hs.push(u64(0x510E527F))
-    hs.push(u64(0x9B05688C))
-    hs.push(u64(0x1F83D9AB))
-    hs.push(u64(0x5BE0CD19))
+    msg.push(u8_of((bitlen >> 56) & 0xFF))
+    msg.push(u8_of((bitlen >> 48) & 0xFF))
+    msg.push(u8_of((bitlen >> 40) & 0xFF))
+    msg.push(u8_of((bitlen >> 32) & 0xFF))
+    msg.push(u8_of((bitlen >> 24) & 0xFF))
+    msg.push(u8_of((bitlen >> 16) & 0xFF))
+    msg.push(u8_of((bitlen >> 8) & 0xFF))
+    msg.push(u8_of(bitlen & 0xFF))
+    mut hs := list()
+    hs.push(0x6A09E667)
+    hs.push(0xBB67AE85)
+    hs.push(0x3C6EF372)
+    hs.push(0xA54FF53A)
+    hs.push(0x510E527F)
+    hs.push(0x9B05688C)
+    hs.push(0x1F83D9AB)
+    hs.push(0x5BE0CD19)
     blocks := msg.len / 64
     for blk in 0..blocks {
         sha_block(msg.clone(), blk, mut hs)
     }
-    mut out := [..]u8{}
+    mut out := list()
     for hi in 0..hs.len {
         v := u64_at(hs.clone(), hi)
-        out.push(u8_of((v >> 24) & u64(0xFF)))
-        out.push(u8_of((v >> 16) & u64(0xFF)))
-        out.push(u8_of((v >> 8) & u64(0xFF)))
-        out.push(u8_of(v & u64(0xFF)))
+        out.push(u8_of((v >> 24) & 0xFF))
+        out.push(u8_of((v >> 16) & 0xFF))
+        out.push(u8_of((v >> 8) & 0xFF))
+        out.push(u8_of(v & 0xFF))
     }
     return out
 }
@@ -408,7 +408,7 @@ fn crc32_of(data: []u8) -> u64 {
         crc = (crc ^ byte_at(data, len_u64(i))) & mask
         for _ in 0..8 {
             if (crc & u64(1)) == u64(1) {
-                crc = ((crc >> 1) ^ u64(0xEDB88320)) & mask
+                crc = ((crc >> 1) ^ 0xEDB88320) & mask
             } else {
                 crc = (crc >> 1) & mask
             }
@@ -422,23 +422,23 @@ fn det_guid_le(seed: string) -> [..]u8 {
     sb.write("ravynos-image:")
     sb.write(seed.clone())
     digest := sha256(owned_bytes(sb.finish()))
-    mut d := [..]u8{}
+    mut d := list()
     for i in 0..16 {
         d.push(u8_of(byte_at(digest, len_u64(i))))
     }
-    b6 := byte_at(d, u64(6))
-    b8 := byte_at(d, u64(8))
-    put_byte(mut d, 6, u8_of((b6 & u64(15)) | u64(64)))
-    put_byte(mut d, 8, u8_of((b8 & u64(63)) | u64(128)))
-    mut out := [..]u8{}
-    out.push(u8_of(byte_at(d, u64(3))))
-    out.push(u8_of(byte_at(d, u64(2))))
-    out.push(u8_of(byte_at(d, u64(1))))
-    out.push(u8_of(byte_at(d, u64(0))))
-    out.push(u8_of(byte_at(d, u64(5))))
-    out.push(u8_of(byte_at(d, u64(4))))
-    out.push(u8_of(byte_at(d, u64(7))))
-    out.push(u8_of(byte_at(d, u64(6))))
+    b6 := byte_at(d, 6)
+    b8 := byte_at(d, 8)
+    put_byte(mut d, 6, u8_of((b6 & 15) | 64))
+    put_byte(mut d, 8, u8_of((b8 & 63) | 128))
+    mut out := list()
+    out.push(u8_of(byte_at(d, 3)))
+    out.push(u8_of(byte_at(d, 2)))
+    out.push(u8_of(byte_at(d, 1)))
+    out.push(u8_of(byte_at(d, 0)))
+    out.push(u8_of(byte_at(d, 5)))
+    out.push(u8_of(byte_at(d, 4)))
+    out.push(u8_of(byte_at(d, 7)))
+    out.push(u8_of(byte_at(d, 6)))
     for i in 8..16 {
         out.push(u8_of(byte_at(d, len_u64(i))))
     }
@@ -446,23 +446,23 @@ fn det_guid_le(seed: string) -> [..]u8 {
 }
 
 fn esp_guid_le() -> [..]u8 {
-    mut out := [..]u8{}
-    out.push(u8(0x28))
-    out.push(u8(0x73))
-    out.push(u8(0x2A))
-    out.push(u8(0xC1))
-    out.push(u8(0x1F))
-    out.push(u8(0xF8))
-    out.push(u8(0xD2))
-    out.push(u8(0x11))
-    out.push(u8(0xBA))
-    out.push(u8(0x4B))
-    out.push(u8(0x00))
-    out.push(u8(0xA0))
-    out.push(u8(0xC9))
-    out.push(u8(0x3E))
-    out.push(u8(0xC9))
-    out.push(u8(0x3B))
+    mut out := list()
+    out.push(0x28)
+    out.push(0x73)
+    out.push(0x2A)
+    out.push(0xC1)
+    out.push(0x1F)
+    out.push(0xF8)
+    out.push(0xD2)
+    out.push(0x11)
+    out.push(0xBA)
+    out.push(0x4B)
+    out.push(0x00)
+    out.push(0xA0)
+    out.push(0xC9)
+    out.push(0x3E)
+    out.push(0xC9)
+    out.push(0x3B)
     return out
 }
 
@@ -471,7 +471,7 @@ fn serial_bytes(label_s: string) -> [..]u8 {
     sb.write("ravynos-fat:")
     sb.write(label_s.clone())
     digest := sha256(owned_bytes(sb.finish()))
-    mut out := [..]u8{}
+    mut out := list()
     for i in 0..4 {
         out.push(u8_of(byte_at(digest, len_u64(i))))
     }
@@ -479,26 +479,26 @@ fn serial_bytes(label_s: string) -> [..]u8 {
 }
 
 fn put_le16(mut dst: [..]u8, off: int, v: u64) {
-    put_byte(mut dst, off, u8_of(v & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 1), u8_of((v >> 8) & u64(0xFF)))
+    put_byte(mut dst, off, u8_of(v & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 1), u8_of((v >> 8) & 0xFF))
 }
 
 fn put_le32(mut dst: [..]u8, off: int, v: u64) {
-    put_byte(mut dst, off, u8_of(v & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 1), u8_of((v >> 8) & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 2), u8_of((v >> 16) & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 3), u8_of((v >> 24) & u64(0xFF)))
+    put_byte(mut dst, off, u8_of(v & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 1), u8_of((v >> 8) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 2), u8_of((v >> 16) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 3), u8_of((v >> 24) & 0xFF))
 }
 
 fn put_le64(mut dst: [..]u8, off: int, v: u64) {
-    put_byte(mut dst, off, u8_of(v & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 1), u8_of((v >> 8) & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 2), u8_of((v >> 16) & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 3), u8_of((v >> 24) & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 4), u8_of((v >> 32) & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 5), u8_of((v >> 40) & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 6), u8_of((v >> 48) & u64(0xFF)))
-    put_byte(mut dst, math.sat_add(off, 7), u8_of((v >> 56) & u64(0xFF)))
+    put_byte(mut dst, off, u8_of(v & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 1), u8_of((v >> 8) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 2), u8_of((v >> 16) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 3), u8_of((v >> 24) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 4), u8_of((v >> 32) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 5), u8_of((v >> 40) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 6), u8_of((v >> 48) & 0xFF))
+    put_byte(mut dst, math.sat_add(off, 7), u8_of((v >> 56) & 0xFF))
 }
 
 fn le32_at(b: []u8, off: int) -> u64 {
@@ -524,22 +524,22 @@ fn le64_at(b: []u8, off: int) -> u64 {
 fn protective_mbr_u(total: u64) -> [..]u8 {
     mut mbr := zeros_vec(512)
     mut entry := zeros_vec(16)
-    put_byte(mut entry, 4, u8(0xEE))
-    put_byte(mut entry, 1, u8(0))
-    put_byte(mut entry, 2, u8(2))
-    put_byte(mut entry, 3, u8(0))
-    put_byte(mut entry, 5, u8(255))
-    put_byte(mut entry, 6, u8(255))
-    put_byte(mut entry, 7, u8(255))
-    put_le32(mut entry, 8, u64(1))
+    put_byte(mut entry, 4, 0xEE)
+    put_byte(mut entry, 1, 0)
+    put_byte(mut entry, 2, 2)
+    put_byte(mut entry, 3, 0)
+    put_byte(mut entry, 5, 255)
+    put_byte(mut entry, 6, 255)
+    put_byte(mut entry, 7, 255)
+    put_le32(mut entry, 8, 1)
     mut sz := math.sat_sub(total, u64(1))
     if sz > u64(4294967295) {
-        sz = u64(4294967295)
+        sz = 4294967295
     }
     put_le32(mut entry, 12, sz)
     put_bytes_at(mut mbr, 446, entry.clone())
-    put_byte(mut mbr, 510, u8(85))
-    put_byte(mut mbr, 511, u8(170))
+    put_byte(mut mbr, 510, 85)
+    put_byte(mut mbr, 511, 170)
     return mbr
 }
 
@@ -548,16 +548,16 @@ fn gpt_header_u(current_lba: u64, backup_lba: u64, first_usable: u64
     entries_crc: u64) -> [..]u8 {
     mut hdr := zeros_vec(512)
     put_bytes_at(mut hdr, 0, owned_bytes("EFI PART"))
-    put_le32(mut hdr, 8, u64(65536))
-    put_le32(mut hdr, 12, u64(92))
+    put_le32(mut hdr, 8, 65536)
+    put_le32(mut hdr, 12, 92)
     put_le64(mut hdr, 24, current_lba)
     put_le64(mut hdr, 32, backup_lba)
     put_le64(mut hdr, 40, first_usable)
     put_le64(mut hdr, 48, last_usable)
     put_bytes_at(mut hdr, 56, disk_guid)
     put_le64(mut hdr, 72, entries_lba)
-    put_le32(mut hdr, 80, u64(128))
-    put_le32(mut hdr, 84, u64(128))
+    put_le32(mut hdr, 80, 128)
+    put_le32(mut hdr, 84, 128)
     put_le32(mut hdr, 88, entries_crc)
     crc := crc32_of(slice_b(hdr.clone(), 0, 92))
     put_le32(mut hdr, 16, crc)
@@ -572,10 +572,10 @@ fn gpt_entries_u(partition_start: u64, partition_end: u64
     put_bytes_at(mut e, 16, part_guid)
     put_le64(mut e, 32, partition_start)
     put_le64(mut e, 40, partition_end)
-    put_le64(mut e, 48, u64(0))
+    put_le64(mut e, 48, 0)
     name := "EFI System Partition"
     nb := owned_bytes(name)
-    mut enc := [..]u8{}
+    mut enc := list()
     mut i := 0
     for i < nb.len {
         if enc.len >= 72 {
@@ -584,7 +584,7 @@ fn gpt_entries_u(partition_start: u64, partition_end: u64
         b0 := byte_at(nb, len_u64(i))
         enc.push(u8_of(b0))
         if enc.len < 72 {
-            enc.push(u8(0))
+            enc.push(0)
         }
         i += 1
     }
@@ -595,17 +595,17 @@ fn gpt_entries_u(partition_start: u64, partition_end: u64
 
 fn data_mbr_sector(part_sectors: u64) -> [..]u8 {
     mut mbr := zeros_vec(512)
-    put_byte(mut mbr, 446, u8(0))
-    put_byte(mut mbr, 447, u8(0xFE))
-    put_byte(mut mbr, 448, u8(0xFF))
-    put_byte(mut mbr, 449, u8(0xFF))
-    put_byte(mut mbr, 450, u8(0x0C))
-    put_byte(mut mbr, 451, u8(0xFE))
-    put_byte(mut mbr, 452, u8(0xFF))
-    put_byte(mut mbr, 453, u8(0xFF))
-    put_le32(mut mbr, 454, u64(2048))
+    put_byte(mut mbr, 446, 0)
+    put_byte(mut mbr, 447, 0xFE)
+    put_byte(mut mbr, 448, 0xFF)
+    put_byte(mut mbr, 449, 0xFF)
+    put_byte(mut mbr, 450, 0x0C)
+    put_byte(mut mbr, 451, 0xFE)
+    put_byte(mut mbr, 452, 0xFF)
+    put_byte(mut mbr, 453, 0xFF)
+    put_le32(mut mbr, 454, 2048)
     put_le32(mut mbr, 458, part_sectors)
-    put_byte(mut mbr, 510, u8(85))
-    put_byte(mut mbr, 511, u8(170))
+    put_byte(mut mbr, 510, 85)
+    put_byte(mut mbr, 511, 170)
     return mbr
 }

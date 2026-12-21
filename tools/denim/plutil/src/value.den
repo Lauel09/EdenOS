@@ -26,9 +26,7 @@ pub enum NodeKind {
 pub struct PlistDoc {
     pub nodes: [..]NodeKind
     pub root: int
-}
 
-impl PlistDoc {
     pub fn new() -> PlistDoc {
         return PlistDoc{nodes: list(), root: -1}
     }

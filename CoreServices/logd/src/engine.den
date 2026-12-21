@@ -88,7 +88,7 @@ pub fn engine_init(journal_dir: string, boot_id: u64) -> Engine {
         corrupt_count: 0,
         client_dropped: 0,
     }
-    mut ring := [..]RingEntry{}
+    mut ring := list()
     return Engine{
         boot_id: boot_id,
         next_seq: 1,
@@ -117,7 +117,7 @@ fn evict_oldest(mut eng: Engine) {
             eng.ring_bytes = 0
         }
     }
-    eng.ring[eng.ring_head] = RingEntry{frame: [..]u8{}}
+    eng.ring[eng.ring_head] = RingEntry{frame: list()}
     eng.ring_count -= 1
     if eng.ring_head + 1 < eng.ring.len && eng.ring_head < MAX_RING_SLOTS {
         eng.ring_head += 1
@@ -138,7 +138,7 @@ fn push_ring(mut eng: Engine, frame: []u8) {
         budget -= 1
     }
 
-    mut copy_buf := [..]u8{}
+    mut copy_buf := list()
     copy_buf.append(frame)
 
     if eng.ring.len < MAX_RING_SLOTS && eng.ring_head == 0 && eng.ring_count == eng.ring.len {
@@ -196,7 +196,7 @@ pub fn engine_ingest_frame(mut eng: Engine, raw: []u8, mono_ns: u64, wall_ns: u6
             return ingest_record(mut eng, r)
         case Err(_):
             eng.stats.dropped_count = sat_inc(eng.stats.dropped_count)
-            return [..]u8{}
+            return list()
     }
 }
 
@@ -229,12 +229,12 @@ fn strip_klog_prefix(line: string) -> string {
 pub fn engine_ingest_klog(mut eng: Engine, line: string, mono_ns: u64, wall_ns: u64) -> [..]u8 {
     trimmed := line.trim()
     if trimmed.is_empty() {
-        return [..]u8{}
+        return list()
     }
     lvl := parse_klog_level(trimmed)
     msg := strip_klog_prefix(trimmed)
     if msg.is_empty() {
-        return [..]u8{}
+        return list()
     }
     rec := elog.Record{
         boot_id: eng.boot_id,
@@ -297,7 +297,7 @@ pub fn engine_ingest_syslog(mut eng: Engine, pri: u8, pid: u32, proc_name: strin
 }
 
 pub fn engine_dump_ring(eng: Engine) -> [..]u8 {
-    mut out := [..]u8{}
+    mut out := list()
     cap := eng.ring.len
     if cap == 0 || eng.ring_count == 0 {
         return out

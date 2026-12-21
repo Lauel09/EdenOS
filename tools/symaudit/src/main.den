@@ -224,7 +224,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn cps_of(s: string) -> [..]u32 {
     b := []u8(s)
-    mut out := [..]u32{}
+    mut out := list()
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -350,7 +350,7 @@ fn py_repr(s: string) -> string {
 }
 
 fn sorted_name_indices(names: []string) -> [..]int {
-    mut out := [..]int{}
+    mut out := list()
     for i in 0..names.len {
         out.push(i)
     }
@@ -402,7 +402,7 @@ fn dirname_of(s: string) -> string {
 
 fn normalize_posix(path: string) -> string {
     is_abs := path.starts_with("/")
-    mut parts := [..]string{}
+    mut parts := list()
     for seg in path.split("/") {
         if seg.len == 0 || seg == "." {
             continue
@@ -490,7 +490,7 @@ fn sep_len_at(b: []u8, i: int) -> int {
 
 fn split_lines(text: string) -> [..]string {
     b := []u8(text)
-    mut lines := [..]string{}
+    mut lines := list()
     mut start := 0
     mut i := 0
     for _ in 0..b.len {
@@ -1018,9 +1018,9 @@ fn parse_fixup(line: string) -> FixRes {
 }
 
 fn parse_otool(lines: []string) -> Result[DepsRes, Fail] {
-    mut deps := [..]string{}
-    mut reexports := [..]string{}
-    mut rpaths := [..]string{}
+    mut deps := list()
+    mut reexports := list()
+    mut rpaths := list()
     for k in 0..lines.len {
         line := str_at(lines, k)
         m := match_cmd_word(line)
@@ -1050,8 +1050,8 @@ fn parse_otool(lines: []string) -> Result[DepsRes, Fail] {
 }
 
 fn parse_nm(lines: []string) -> NmRes {
-    mut exports := [..]string{}
-    mut undef := [..]Undef{}
+    mut exports := list()
+    mut undef := list()
     for li in 0..lines.len {
         line := str_at(lines, li)
         b := []u8(line)
@@ -1079,8 +1079,8 @@ fn parse_nm(lines: []string) -> NmRes {
 }
 
 fn parse_dyld(lines: []string) -> DyldRes {
-    mut loadtime := [..]string{}
-    mut lazy := [..]string{}
+    mut loadtime := list()
+    mut lazy := list()
     for li in 0..lines.len {
         line := str_at(lines, li)
         fr := parse_fixup(line)
@@ -1101,7 +1101,7 @@ fn parse_dyld(lines: []string) -> DyldRes {
 }
 
 fn parse_dyld_exports(lines: []string) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     mut in_exports := false
     for li in 0..lines.len {
         line := str_at(lines, li)
@@ -1172,8 +1172,8 @@ fn img_has_export(imgs: []Img, idx: int, sym: string) -> bool {
 }
 
 fn exported(imgs: []Img, inst: string, sym: string) -> bool {
-    mut seen := [..]string{}
-    mut stack := [..]string{}
+    mut seen := list()
+    mut stack := list()
     stack.push(inst.clone())
     for _ in 0..100000000 {
         if stack.len == 0 {
@@ -1240,7 +1240,7 @@ fn run_tool_text(bin: string, args: [..]string) -> Result[string, Fail] {
 }
 
 fn with_arch(arch: []string, a: string, b: string) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     for x in arch {
         out.push(x.clone())
     }
@@ -1251,16 +1251,16 @@ fn with_arch(arch: []string, a: string, b: string) -> [..]string {
 
 
 fn slice_args(p: string) -> Result[[..]string, Fail] {
-    mut archs := [..]string{}
+    mut archs := list()
     if v := os.var("TARGET_ARCH") {
         if v == "arm64" {
-            archs = [..]string{"arm64e", "arm64"}
+            archs = list("arm64e", "arm64")
         } else if v == "x86_64" || v == "amd64" {
-            archs = [..]string{"x86_64h", "x86_64"}
+            archs = list("x86_64h", "x86_64")
         }
     }
-    have_out := run_tool_text("lipo", [..]string{"-archs", p.clone()})?
-    mut have := [..]string{}
+    have_out := run_tool_text("lipo", list("-archs", p.clone()))?
+    mut have := list()
     for w in have_out.trim().split(" ") {
         if w.len > 0 {
             have.push(w.clone())
@@ -1268,10 +1268,10 @@ fn slice_args(p: string) -> Result[[..]string, Fail] {
     }
     for a in archs {
         if contains_str(have, a) {
-            return [..]string{"-arch", a.clone()}
+            return list("-arch", a.clone())
         }
     }
-    return [..]string{}
+    return list()
 }
 
 fn exists_follow(path: string) -> bool {
@@ -1286,7 +1286,7 @@ fn group_add(mut groups: [..]Group, key: string, e: Entry) {
             return
         }
     }
-    mut g := Group{key: key.clone(), entries: [..]Entry{}}
+    mut g := Group{key: key.clone(), entries: list()}
     g.entries.push(e.clone())
     groups.push(own g)
 }
@@ -1299,7 +1299,7 @@ fn group_count(groups: []Group, idx: int) -> int {
 }
 
 fn group_order(groups: []Group) -> [..]int {
-    mut out := [..]int{}
+    mut out := list()
     for i in 0..groups.len {
         out.push(i)
     }
@@ -1367,7 +1367,7 @@ fn cmp_entry(a: Entry, b: Entry) -> int {
 }
 
 fn sort_entries(entries: []Entry) -> [..]Entry {
-    mut out := [..]Entry{}
+    mut out := list()
     for i in 0..entries.len {
         out.push(entries[i].clone())
     }
@@ -1489,7 +1489,7 @@ fn expand_at_token(p: string, loader_dir: string, exec_dir: string) -> string {
     return p.clone()
 }
 
-fn resolve_dep_path(root: string, dep: string, loader_install: string,
+fn resolve_dep_path(root: string, dep: string, loader_install: string
     exec_install: string, rpaths: []string) -> string {
     loader_dir := dirname_of(loader_install)
     exec_dir := dirname_of(exec_install)
@@ -1510,7 +1510,7 @@ fn resolve_dep_path(root: string, dep: string, loader_install: string,
 }
 
 fn merge_unique_strs(base: []string, extra: []string) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     for s in base {
         out.push(s.clone())
     }
@@ -1522,22 +1522,22 @@ fn merge_unique_strs(base: []string, extra: []string) -> [..]string {
     return out
 }
 
-fn resolve_dep_list(root: string, deps: []string, loader_install: string,
+fn resolve_dep_list(root: string, deps: []string, loader_install: string
     exec_install: string, rpaths: []string) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     for d in deps {
         out.push(resolve_dep_path(root, d, loader_install, exec_install, rpaths))
     }
     return out
 }
 
-fn load_one_img(root: string, install: string, exec_install: string,
+fn load_one_img(root: string, install: string, exec_install: string
     mut rpath_pool: [..]string) -> Result[Img, Fail] {
     path := concat2(root, install)
     if !exists_follow(path) {
         return Img{install: install.clone(), missing: true,
-            deps: [..]string{}, reexports: [..]string{}, exports: [..]string{},
-            undef: [..]Undef{}, loadtime: [..]string{}, lazy: [..]string{}}
+            deps: list(), reexports: list(), exports: list(),
+            undef: list(), loadtime: list(), lazy: list()}
     }
     arch := slice_args(path)?
     oto := run_tool_text("otool", with_arch(arch, "-l", path)) or e {
@@ -1575,9 +1575,9 @@ fn load_one_img(root: string, install: string, exec_install: string,
 }
 
 fn load_all(root: string, argv: []string) -> Result[[..]Img, Fail] {
-    mut imgs := [..]Img{}
-    mut stack := [..]string{}
-    mut rpath_pool := [..]string{}
+    mut imgs := list()
+    mut stack := list()
+    mut rpath_pool := list()
     mut exec_install := ""
     nroots := math.sat_sub(argv.len, 2)
     if nroots > 0 {
@@ -1619,8 +1619,8 @@ fn load_all(root: string, argv: []string) -> Result[[..]Img, Fail] {
 }
 
 fn classify(imgs: []Img) -> ClassRes {
-    mut loadsyms := [..]string{}
-    mut lazysyms := [..]string{}
+    mut loadsyms := list()
+    mut lazysyms := list()
     for i in 0..imgs.len {
         for k in 0..imgs[i].loadtime.len {
             v := str_at(imgs[i].loadtime, k)
@@ -1635,13 +1635,13 @@ fn classify(imgs: []Img) -> ClassRes {
             }
         }
     }
-    mut names := [..]string{}
+    mut names := list()
     for i in 0..imgs.len {
         names.push(imgs[i].install.clone())
     }
     order := sorted_name_indices(names)
-    mut loadbad := [..]Group{}
-    mut lazybad := [..]Group{}
+    mut loadbad := list()
+    mut lazybad := list()
     mut weakbad := 0
     mut oi := 0
     for _ in 0..order.len {
@@ -1656,8 +1656,8 @@ fn classify(imgs: []Img) -> ClassRes {
         if imgs[ii].missing {
             continue
         }
-        mut ordkeys := [..]string{}
-        mut ordvals := [..]string{}
+        mut ordkeys := list()
+        mut ordvals := list()
         mut di := 0
         for _ in 0..imgs[ii].deps.len {
             if di < 0 || di >= imgs[ii].deps.len {
@@ -1709,7 +1709,7 @@ fn classify(imgs: []Img) -> ClassRes {
                 if u.weak {
                     weakbad = math.sat_add(weakbad, 1)
                 } else {
-                    mut where2 := [..]string{}
+                    mut where2 := list()
                     for wi in 0..imgs.len {
                         if where2.len >= 2 {
                             break
@@ -1738,7 +1738,7 @@ fn render_text(imgs: []Img, own cls: ClassRes) -> string {
     weakbad := cls.weakbad
     loadn := total_entries(loadbad)
     lazyn := total_entries(lazybad)
-    mut names := [..]string{}
+    mut names := list()
     for i in 0..imgs.len {
         names.push(imgs[i].install.clone())
     }
@@ -1760,7 +1760,7 @@ fn render_text(imgs: []Img, own cls: ClassRes) -> string {
             continue
         }
         k := imgs[ii].install.clone()
-        mut who := [..]string{}
+        mut who := list()
         for wi in 0..imgs.len {
             if contains_str(imgs[wi].deps, k) {
                 who.push(short_name(imgs[wi].install))

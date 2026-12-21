@@ -13,9 +13,7 @@ pub enum Kind {
 pub struct RawString {
     pub bytes: []u8
     pub has_escapes: bool
-}
 
-impl RawString {
     // Returns a zero-copy string view if the string has no escape sequences, or `None` if unescaping is needed.
     pub fn as_unescaped_str(self) -> Option[string] {
         if self.has_escapes {
@@ -50,12 +48,12 @@ impl RawString {
         return unescape(self.bytes)
     }
 
-    // Compares this JSON string against `target` with zero heap allocation, even when escaped.
-    pub fn equals(self, target: string) -> bool {
+    // Compares this JSON string against `other` with zero heap allocation, even when escaped.
+    pub fn equals(self, other: string) -> bool {
         if !self.has_escapes {
-            return bytes_eq(self.bytes, target)
+            return bytes_eq(self.bytes, other)
         }
-        return unescaped_bytes_eq(self.bytes, target)
+        return unescaped_bytes_eq(self.bytes, other)
     }
 }
 
@@ -71,9 +69,7 @@ pub struct Reader {
     seen: [16]w64
     // True once a root value has been consumed (used by `finish`).
     root_done: bool
-}
 
-impl Reader {
     pub fn new(src: []u8) -> Reader {
         return Reader.with_max_depth(src, DEFAULT_MAX_DEPTH)
     }

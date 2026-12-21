@@ -47,20 +47,20 @@ struct BootInfo {
 }
 
 fn default_payload() -> Payload {
-    return Payload{path: "", size: u64(0), kernel: default_kernel(),
-        boot: "", machine: "", subsystem: "", entry_rva: u64(0)}
+    return Payload{path: "", size: 0, kernel: default_kernel(),
+        boot: "", machine: "", subsystem: "", entry_rva: 0}
 }
 
 fn default_boot_entry() -> BootEntry {
-    return BootEntry{kind: "", bootable: false, media: u64(0),
-        load_segment: u64(0), load_sectors: u64(0), load_lba: u64(0),
+    return BootEntry{kind: "", bootable: false, media: 0,
+        load_segment: 0, load_sectors: 0, load_lba: 0,
         warning: "", has_warning: false, has_payload: false,
         payload: default_payload()}
 }
 
 fn default_boot_info() -> BootInfo {
-    return BootInfo{catalog_lba: u64(0), platform: u64(0),
-        entries: [..]BootEntry{}}
+    return BootInfo{catalog_lba: 0, platform: 0,
+        entries: list()}
 }
 
 struct IsoRes {
@@ -168,7 +168,7 @@ fn torito_entry(cat: []u8, off: int, label: string, total: u64) -> Result[EntryR
         }
         mut need := math.sat_add(math.sat_mul(load_count, u64(512)), u64(2047)) / u64(2048)
         if need < u64(1) {
-            need = u64(1)
+            need = 1
         }
         if math.sat_add(lba, need) > total {
             return Err(fail("{label} boot entry points past the end of the image"))
@@ -190,10 +190,10 @@ fn parse_el_torito(image: []u8, catalog_lba: u64, total: u64) -> Result[BootInfo
         return Err(fail("El Torito catalog at LBA {catalog_lba} is outside the image"))
     }
     cat := vol_slice(image, off, math.sat_add(off, u64(2048)))
-    if byte_at(cat, u64(0)) != u64(1) {
-        return Err(fail("El Torito validation entry header id is {hexalt(byte_at(cat, u64(0)))}, expected 0x01"))
+    if byte_at(cat, 0) != u64(1) {
+        return Err(fail("El Torito validation entry header id is {hexalt(byte_at(cat, 0))}, expected 0x01"))
     }
-    if byte_at(cat, u64(30)) != u64(0x55) || byte_at(cat, u64(31)) != u64(0xAA) {
+    if byte_at(cat, 30) != u64(0x55) || byte_at(cat, 31) != u64(0xAA) {
         return Err(fail("El Torito validation entry keys are not 0x55AA"))
     }
     mut sumv := u64(0)
@@ -203,7 +203,7 @@ fn parse_el_torito(image: []u8, catalog_lba: u64, total: u64) -> Result[BootInfo
     if (sumv & u64(0xFFFF)) != u64(0) {
         return Err(fail("El Torito validation entry checksum is wrong"))
     }
-    platform := byte_at(cat, u64(1))
+    platform := byte_at(cat, 1)
     mut result := default_boot_info()
     result.catalog_lba = catalog_lba
     result.platform = platform
@@ -274,7 +274,7 @@ fn check_uefi_payload(image: []u8, boot_in: BootInfo
         }
         e0 := entries[ei].clone()
         if e0.kind == "uefi" && e0.bootable {
-            mut rec := IsoFile{path: "", lba: u64(0), size: u64(0)}
+            mut rec := IsoFile{path: "", lba: 0, size: 0}
             mut have_rec := false
             for fi in 0..files.len {
                 f := files[fi].clone()
@@ -313,7 +313,7 @@ fn check_uefi_payload(image: []u8, boot_in: BootInfo
                 return Err(fail("UEFI boot image {rec.path} has no EFI/BOOT/BOOTX64.EFI (or BOOTAA64.EFI)"))
             }
             mut bimg := EfiImage{path: "", machine: "", subsystem: "",
-                entry_rva: u64(0), size: u64(0)}
+                entry_rva: 0, size: 0}
             mut have_img := false
             mut pi := 0
             for _ in 0..3 {
@@ -437,34 +437,34 @@ fn verify_iso(image: []u8, path: string) -> Result[IsoRes, Fail] {
         return Err(fail("image size {ilen} is not a multiple of 2048"))
     }
     pvd := vol_slice(image, u64(16 * 2048), u64(17 * 2048))
-    if byte_at(pvd, u64(0)) != u64(1) {
-        return Err(fail("volume descriptor at sector 16 has type {byte_at(pvd, u64(0))}, expected 1 (primary)"))
+    if byte_at(pvd, 0) != u64(1) {
+        return Err(fail("volume descriptor at sector 16 has type {byte_at(pvd, 0)}, expected 1 (primary)"))
     }
-    if byte_at(pvd, u64(1)) != u64(67) || byte_at(pvd, u64(2)) != u64(68) ||
-    byte_at(pvd, u64(3)) != u64(48) || byte_at(pvd, u64(4)) != u64(48) ||
-    byte_at(pvd, u64(5)) != u64(49) {
+    if byte_at(pvd, 1) != u64(67) || byte_at(pvd, 2) != u64(68) ||
+    byte_at(pvd, 3) != u64(48) || byte_at(pvd, 4) != u64(48) ||
+    byte_at(pvd, 5) != u64(49) {
         return Err(fail("volume descriptor identifier is {bytes_repr(pvd.clone(), 1, 6)}, expected b'CD001'"))
     }
-    if byte_at(pvd, u64(6)) != u64(1) {
-        return Err(fail("volume descriptor version is {byte_at(pvd, u64(6))}, expected 1"))
+    if byte_at(pvd, 6) != u64(1) {
+        return Err(fail("volume descriptor version is {byte_at(pvd, 6)}, expected 1"))
     }
-    total := check_both32(pvd.clone(), u64(80), "volume space size")?
+    total := check_both32(pvd.clone(), 80, "volume space size")?
     if total != ilen / u64(2048) {
         return Err(fail("declared space size {total} sectors != file size {ilen / u64(2048)} sectors"))
     }
-    block_size := check_both16(pvd.clone(), u64(128), "logical block size")?
+    block_size := check_both16(pvd.clone(), 128, "logical block size")?
     if block_size != u64(2048) {
         return Err(fail("logical block size is {block_size}, expected 2048"))
     }
-    path_table_size := check_both32(pvd.clone(), u64(132), "path table size")?
-    l_path := rd32le(pvd.clone(), u64(140))
-    m_path := rd32be(pvd.clone(), u64(148))
+    path_table_size := check_both32(pvd.clone(), 132, "path table size")?
+    l_path := rd32le(pvd.clone(), 140)
+    m_path := rd32be(pvd.clone(), 148)
     if path_table_size == u64(0) {
         return Err(fail("path table size is zero"))
     }
     mut pt_need := math.sat_add(path_table_size, u64(2047)) / u64(2048)
     if pt_need < u64(1) {
-        pt_need = u64(1)
+        pt_need = 1
     }
     if math.sat_add(l_path, pt_need) > total {
         return Err(fail("L path table at LBA {l_path} runs past the end of the image"))
@@ -489,12 +489,12 @@ fn verify_iso(image: []u8, path: string) -> Result[IsoRes, Fail] {
         }
         voff := math.sat_mul(lba, u64(2048))
         vd := vol_slice(image, voff, math.sat_add(voff, u64(2048)))
-        if byte_at(vd.clone(), u64(1)) != u64(67) || byte_at(vd.clone(), u64(2)) != u64(68) ||
-        byte_at(vd.clone(), u64(3)) != u64(48) || byte_at(vd.clone(), u64(4)) != u64(48) ||
-        byte_at(vd.clone(), u64(5)) != u64(49) {
+        if byte_at(vd.clone(), 1) != u64(67) || byte_at(vd.clone(), 2) != u64(68) ||
+        byte_at(vd.clone(), 3) != u64(48) || byte_at(vd.clone(), 4) != u64(48) ||
+        byte_at(vd.clone(), 5) != u64(49) {
             return Err(fail("volume descriptor at LBA {lba} lost the CD001 identifier"))
         }
-        vtype := byte_at(vd.clone(), u64(0))
+        vtype := byte_at(vd.clone(), 0)
         if vtype == u64(255) {
             saw_term = true
             break
@@ -507,11 +507,11 @@ fn verify_iso(image: []u8, path: string) -> Result[IsoRes, Fail] {
                 }
                 sysend -= 1
             }
-            sysid := str_of_chunk(vol_slice(vd.clone(), u64(7), len_u64(sysend)))
+            sysid := str_of_chunk(vol_slice(vd.clone(), 7, len_u64(sysend)))
             if sysid != "EL TORITO SPECIFICATION" {
                 return Err(fail("boot record descriptor has an unexpected system identifier"))
             }
-            catalog_lba = rd32le(vd.clone(), u64(71))
+            catalog_lba = rd32le(vd.clone(), 71)
             catalog_found = true
         }
         lba = math.sat_add(lba, u64(1))
@@ -519,8 +519,8 @@ fn verify_iso(image: []u8, path: string) -> Result[IsoRes, Fail] {
     if !saw_term {
         return Err(fail("volume descriptor set has no terminator"))
     }
-    mut visited := [..]u64{}
-    mut files := [..]IsoFile{}
+    mut visited := list()
+    mut files := list()
     walk_dir(image, root.clone(), "", 0, total, mut visited, mut files)?
     volid := cps_to_string(cps_rstrip_ws(ascii_replace_cps(pvd.clone(), 40, 72)))
     mut res := IsoRes{volume_id: own volid, sectors: total, nbytes: ilen,

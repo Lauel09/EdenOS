@@ -23,9 +23,7 @@ pub struct Node {
     start: i32 >= 0
     end: i32 >= 0
     next: i32 >= 0
-}
 
-impl Node {
     fn make(
         tag: u32
         start: int in 0..=MAX_TAPE_INPUT
@@ -66,9 +64,7 @@ impl Node {
 pub struct Document {
     nodes: [..]Node
     assert(nodes.len >= 1)
-}
 
-impl Document {
     // Number of tape nodes in this parsed document.
     pub fn node_count(self) -> int >= 1 {
         return self.nodes.len
@@ -597,88 +593,116 @@ fn parse_into_core(
 
 // Zero-copy view handle pointing to a single JSON value inside a parsed flat tape.
 // `idx == -1` represents a missing value returned by null-propagating `.field()` / `.elem()` chains.
-pub struct Value {
+pub struct Value: fmt.Format {
     src: []u8
     nodes: []Node
     idx: int in -1..nodes.len
-}
 
-// One key/value entry yielded by `Value.fields()`.
-pub struct Field {
-    pub key: RawString
-    pub value: Value
-}
-
-// Zero-allocation cursor over elements of a JSON array (`mut it := val.elements(); for elem := it.next() { ... }`).
-pub struct ArrayIter {
-    src: []u8
-    nodes: []Node
-    cur: int >= 0
-    end: int >= 0
-}
-
-impl ArrayIter {
-    pub fn next(mut self) -> Option[Value] {
-        if self.cur >= self.end || self.cur >= self.nodes.len {
-            return None
+    // Materializes this tape `Value` subtree into an owned `Dom` tree.
+    pub fn to_dom(self) -> Result[Dom, Error] {
+        if self.idx < 0 {
+            return .Null
         }
-        i := self.cur
-        nxt := int(self.nodes[i].next)
-        self.cur = if nxt > i then nxt else self.end
-        return Value{src: self.src, nodes: self.nodes, idx: i}
+        return node_to_dom(self.src, self.nodes, self.idx)
     }
-}
 
-// Zero-allocation cursor over key/value pairs of a JSON object (`mut it := val.fields(); for f := it.next() { ... }`).
-pub struct ObjectIter {
-    src: []u8
-    nodes: []Node
-    cur: int >= 0
-    end: int >= 0
-}
+    // Builds an O(1) insertion-ordered `ObjectIndex` for a JSON object.
+    // Returns `Err(.TypeMismatch)` if `self` is not an Object; uses only fallible allocation (`oom = "error"` safe).
+    // If the object contains duplicate keys, the later entry wins (matching RFC 8259 / JS semantics).
+    pub fn index(self) -> Result[ObjectIndex, Error] {
+        return self.build_index(false)
+    }
 
-impl ObjectIter {
-    pub fn next(mut self) -> Option[Field] {
-        if self.cur >= self.end || self.cur >= self.nodes.len {
-            return None
+    // Builds an O(1) `ObjectIndex`, rejecting duplicate keys with `Err(.DuplicateKey)`.
+    pub fn index_unique(self) -> Result[ObjectIndex, Error] {
+        return self.build_index(true)
+    }
+
+    fn build_index(self, reject_duplicates: bool) -> Result[ObjectIndex, Error] {
+        if self.idx < 0 {
+            return Err(Error.at(.TypeMismatch, 0))
         }
-        k_idx := self.cur
-        v_idx := k_idx + 1
-        if v_idx >= self.end || v_idx >= self.nodes.len {
-            return None
+        n := self.nodes[self.idx]
+        n_off := n.start_offset()
+        if (n.tag & TAG_KIND_MASK) != TAG_OBJECT {
+            return Err(Error.at(.TypeMismatch, n_off).with_src(self.src))
         }
-        k_node := self.nodes[k_idx]
-        nxt := int(self.nodes[v_idx].next)
-        self.cur = if nxt > v_idx then nxt else self.end
-
-        ks := int(k_node.start)
-        ke := int(k_node.end)
-        raw_bytes := if ks >= 0 && ke >= ks && ke <= self.src.len then self.src[ks..ke] else self.src[0..0]
-        return Field{
-            key: RawString{bytes: raw_bytes, has_escapes: k_node.has_aux()},
-            value: Value{src: self.src, nodes: self.nodes, idx: v_idx},
+        n_fields := self.count()
+        mut entries := list()
+        mut buckets := list()
+        if n_fields == 0 {
+            return ObjectIndex{entries: own entries, buckets: own buckets}
         }
-    }
-}
+        entries.try_reserve(n_fields) or _ {
+            return Err(Error.at(.OutOfMemory, n_off).with_src(self.src))
+        }
+        bcap := next_pow2_cap(n_fields)
+        buckets.try_reserve(bcap) or _ {
+            return Err(Error.at(.OutOfMemory, n_off).with_src(self.src))
+        }
+        mut bi := 0
+        for bi < bcap {
+            buckets.try_push(-1) or _ {
+                return Err(Error.at(.OutOfMemory, n_off).with_src(self.src))
+            }
+            bi += 1
+        }
+        if buckets.len == 0 {
+            return ObjectIndex{entries: own entries, buckets: own buckets}
+        }
 
-fn node_slice(src: []u8, n: Node) -> []u8 {
-    s := int(n.start)
-    e := int(n.end)
-    if s < 0 || e < s || e > src.len {
-        return src[0..0]
+        end := int(n.next)
+        mut cur := self.idx + 1
+        for cur < end && cur < self.nodes.len {
+            val_idx := cur + 1
+            if val_idx >= end || val_idx >= self.nodes.len {
+                break
+            }
+            k_node := self.nodes[cur]
+            k_off := k_node.start_offset()
+            raw := node_slice(self.src, k_node)
+            mut key := ""
+            if !k_node.has_aux() {
+                key = raw.raw_str().try_clone() or _ {
+                    return Err(Error.at(.OutOfMemory, k_off).with_src(self.src))
+                }
+            } else {
+                key = unescape(raw) or e {
+                    return Err(e.with_src(self.src))
+                }
+            }
+            h := fnv1a_hash(key)
+            if existing := find_entry(entries, buckets, key, h) {
+                if reject_duplicates {
+                    return Err(Error.at(.DuplicateKey, k_off).with_src(self.src))
+                }
+                entries[existing].val_idx = val_idx
+            } else {
+                new_idx := entries.len
+                entries.try_push(IndexEntry{key: own key, hash: h, val_idx: val_idx}) or _ {
+                    return Err(Error.at(.OutOfMemory, k_off).with_src(self.src))
+                }
+                blen := buckets.len
+                mut slot := bucket_slot(h, blen)
+                for _ in 0..blen {
+                    if slot < buckets.len {
+                        if buckets[slot] < 0 {
+                            buckets[slot] = new_idx
+                            break
+                        }
+                    }
+                    slot = if slot + 1 < blen then slot + 1 else 0
+                }
+            }
+            nxt := int(self.nodes[val_idx].next)
+            if nxt <= val_idx {
+                break
+            }
+            cur = nxt
+        }
+        return ObjectIndex{entries: own entries, buckets: own buckets}
     }
-    return src[s..e]
-}
 
-fn key_matches_node(src: []u8, n: Node, key: []u8) -> bool {
-    raw := node_slice(src, n)
-    if !n.has_aux() {
-        return bytes_eq(raw, key)
-    }
-    return unescaped_bytes_eq(raw, key)
-}
-
-impl Value {
     // False for missing values produced by `.field()` / `.elem()` chains; true for any present JSON value (including `null`).
     pub fn exists(self) -> bool {
         return self.idx >= 0
@@ -1116,6 +1140,77 @@ impl Value {
         }
         return None
     }
+}
+
+// One key/value entry yielded by `Value.fields()`.
+pub struct Field {
+    pub key: RawString
+    pub value: Value
+}
+
+// Zero-allocation cursor over elements of a JSON array (`mut it := val.elements(); for elem := it.next() { ... }`).
+pub struct ArrayIter {
+    src: []u8
+    nodes: []Node
+    cur: int >= 0
+    end: int >= 0
+
+    pub fn next(mut self) -> Option[Value] {
+        if self.cur >= self.end || self.cur >= self.nodes.len {
+            return None
+        }
+        i := self.cur
+        nxt := int(self.nodes[i].next)
+        self.cur = if nxt > i then nxt else self.end
+        return Value{src: self.src, nodes: self.nodes, idx: i}
+    }
+}
+
+// Zero-allocation cursor over key/value pairs of a JSON object (`mut it := val.fields(); for f := it.next() { ... }`).
+pub struct ObjectIter {
+    src: []u8
+    nodes: []Node
+    cur: int >= 0
+    end: int >= 0
+
+    pub fn next(mut self) -> Option[Field] {
+        if self.cur >= self.end || self.cur >= self.nodes.len {
+            return None
+        }
+        k_idx := self.cur
+        v_idx := k_idx + 1
+        if v_idx >= self.end || v_idx >= self.nodes.len {
+            return None
+        }
+        k_node := self.nodes[k_idx]
+        nxt := int(self.nodes[v_idx].next)
+        self.cur = if nxt > v_idx then nxt else self.end
+
+        ks := int(k_node.start)
+        ke := int(k_node.end)
+        raw_bytes := if ks >= 0 && ke >= ks && ke <= self.src.len then self.src[ks..ke] else self.src[0..0]
+        return Field{
+            key: RawString{bytes: raw_bytes, has_escapes: k_node.has_aux()},
+            value: Value{src: self.src, nodes: self.nodes, idx: v_idx},
+        }
+    }
+}
+
+fn node_slice(src: []u8, n: Node) -> []u8 {
+    s := int(n.start)
+    e := int(n.end)
+    if s < 0 || e < s || e > src.len {
+        return src[0..0]
+    }
+    return src[s..e]
+}
+
+fn key_matches_node(src: []u8, n: Node, key: []u8) -> bool {
+    raw := node_slice(src, n)
+    if !n.has_aux() {
+        return bytes_eq(raw, key)
+    }
+    return unescaped_bytes_eq(raw, key)
 }
 
 // Parses an RFC 6901 array index: "0" or [1-9][0-9]* (rejects leading zeros and "-").

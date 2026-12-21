@@ -218,15 +218,15 @@ fn plist_field(text: string, key: string) -> Option[string] {
 
 fn platform_roots(devdir: string) -> [..]string {
     base := path.join(devdir, "Platforms")
-    entries := fs.list(base) or _ { return [..]string{} }
-    mut names := [..]string{}
+    entries := fs.list(base) or _ { return list() }
+    mut names := list()
     for e in entries {
         if e.name.ends_with(".platform") && is_dir(path.join(base, e.name)) {
             names.push(e.name.clone())
         }
     }
     sort(mut names)
-    mut out := [..]string{}
+    mut out := list()
     for n in names {
         out.push(path.join(base, n))
     }
@@ -235,7 +235,7 @@ fn platform_roots(devdir: string) -> [..]string {
 
 fn collect_sdks(base: string, mut out: [..]string) {
     entries := fs.list(base) or _ { return }
-    mut names := [..]string{}
+    mut names := list()
     for e in entries {
         if e.name.ends_with(".sdk") && is_dir(path.join(base, e.name)) {
             names.push(e.name.clone())
@@ -248,7 +248,7 @@ fn collect_sdks(base: string, mut out: [..]string) {
 }
 
 fn sdk_dirs(devdir: string) -> [..]string {
-    mut out := [..]string{}
+    mut out := list()
     collect_sdks(path.join(devdir, "SDKs"), mut out)
     for p in platform_roots(devdir) {
         collect_sdks(path.join(p, "Developer/SDKs"), mut out)
@@ -501,7 +501,7 @@ fn toolchain_name(cli_name: string) -> string {
 }
 
 fn toolchain_roots(devdir: string) -> [..]string {
-    return [..]string{path.join(devdir, "Toolchains"), "/Library/Developer/Toolchains"}
+    return list(path.join(devdir, "Toolchains"), "/Library/Developer/Toolchains")
 }
 
 fn toolchain_dir(devdir: string, name: string) -> string {
@@ -613,7 +613,7 @@ fn cache_store(ctx: Ctx, key: string, toolpath: string) {
 }
 
 fn search_dirs(ctx: Ctx) -> [..]string {
-    mut dirs := [..]string{}
+    mut dirs := list()
     if !ctx.toolchain.is_empty() {
         dirs.push(path.join(ctx.toolchain, "usr/bin"))
     }
@@ -692,7 +692,7 @@ fn find_tool(ctx: Ctx, name: string, skip_usr_bin: bool) -> Option[string] {
 }
 
 fn manpath(devdir: string, sdk: string, toolchain: string) -> string {
-    mut parts := [..]string{path.join(sdk, "usr/share/man"), path.join(devdir, "usr/share/man")}
+    mut parts := list(path.join(sdk, "usr/share/man"), path.join(devdir, "usr/share/man"))
     if !toolchain.is_empty() {
         parts.push(path.join(toolchain, "usr/share/man"))
     }
@@ -700,7 +700,7 @@ fn manpath(devdir: string, sdk: string, toolchain: string) -> string {
 }
 
 fn build_cmd(toolpath: string, rest: []string, sdk: string, man: string) -> proc.Cmd {
-    mut cmd_args := [..]string{}
+    mut cmd_args := list()
     for a in rest {
         cmd_args.push(a.clone())
     }
@@ -708,13 +708,13 @@ fn build_cmd(toolpath: string, rest: []string, sdk: string, man: string) -> proc
         bin: toolpath,
         args: own cmd_args,
         dir: None,
-        env: [..]os.Var{os.Var{name: "SDKROOT", value: sdk}, os.Var{name: "MANPATH", value: man}},
+        env: list(os.Var{name: "SDKROOT", value: sdk}, os.Var{name: "MANPATH", value: man}),
         input: "",
     }
 }
 
 fn log_command(toolpath: string, rest: []string, sdk: string) {
-    mut cmd_args := [..]string{"SDKROOT={sdk}", toolpath.clone()}
+    mut cmd_args := list("SDKROOT={sdk}", toolpath.clone())
     for a in rest {
         cmd_args.push(a.clone())
     }
@@ -765,7 +765,7 @@ fn parse_cli(argv: []string) -> Result[Cli, args.Error] {
     mut no_cache := false
     mut kill_cache := false
     mut tool := ""
-    mut rest := [..]string{}
+    mut rest := list()
 
     for arg := a.next()? {
         switch arg {
@@ -868,7 +868,7 @@ fn dispatch_shim(invoked: string, all: []string, devdir: string) -> never {
         eprint("xcrun: error: unable to find utility \"{invoked}\", not a developer tool or in PATH")
         os.exit(72)
     }
-    mut rest := [..]string{}
+    mut rest := list()
     if all.len > 1 {
         for a in all[1..] {
             rest.push(a.clone())
