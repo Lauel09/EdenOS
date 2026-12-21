@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` + `QA-DESKTOP-5` triage `QA-28..33`).
+Updated: 2026-12-21 (`main` + `QA-DESKTOP-6` triage `QA-34..36`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -11,7 +11,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P0-LIVE-2` (Global Text Y-Coordinate / Flip Bug + Legacy AppKit `O2Font_FT` Bypass):**
   - *(O2Font half FIXED: `O2Font_freetype` now matches `Inter-SemiBold` & variable-font `wght` with 0 warnings on both arches.)* Remaining AppKit root cause: `Frameworks/AppKit/Makefile:293` / `O2Font_FT.m:19` / `NSFont.m:383` compile legacy FontConfig-backed `O2Font_FT` instead of `O2Font_freetype`, and `O2Context_builtin_FT.m:516,535` rasterizes at 1× while advancing by 2× `scaleFactor`.
 - **`P0-LIVE-3` (Top Bar Popover Controls & Missing `amd64` Status Icons):**
-  - *(QA-DESKTOP-5 partial fix on `arm64`: status-item hit-testing, Clock + Date&Time popover, and Sound slider drag `100%->23%` now WORK.)* Remaining: Sound `Mute Output` button and Appearance popover `Dark` tile remain non-responsive on `arm64`; top-right status icons missing on `amd64` due to `P0-LIVE-8`.
+  - *(QA-DESKTOP-5/6 progress on `arm64`: status-item hit-testing, Clock + Date&Time popover, Sound slider drag `100%->23%`, and live Appearance popover `Dark` tile now WORK.)* Remaining: Sound `Mute Output` button on `arm64`; top-right status icons missing on `amd64` due to `P0-LIVE-8`.
 - **`P0-LIVE-5` (Dock App Cleanup + `Alacritty` Blank Window & App `SIGSEGV`/`SIGABRT` Crashes):**
   - `Alacritty.app` opens as a blank black window and crashes (`SIGSEGV`/`SIGABRT`). Internal test-gate harnesses (`HBStatusApp.app`, `HB-L5-StoryboardGate.app`, `HBPhase4Cocoa.app`, `WMAlpha.app`, `WMBeta.app`) clutter `/Applications` and the Dock (11 tiles) and crash when launched.
 - **`P0-LIVE-6` (`QA-01`, Lock Screen Fails to Block Pointer Input — Security Bypass, `arm64`):**
@@ -21,7 +21,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P0-LIVE-9` (`QA-04`, Global Missing ASCII Digits `0–8` in AppKit `NSTextField` Label Rendering, `arm64`):**
   - Digits `0–8` fail to render in `NSTextField` labels across `System Settings` (`Kernel . . • arm`, `Memory GB`, `Storage (/) MB available of . GB`) and `Atlas` (`Dec , at :... bytes`), while `9` renders sporadically and digits work in `NSButton`/editable fields and menu bar (`O2Font_freetype`/CoreText proven 100% clean). Isolated to `Frameworks/AppKit/` (`NSStringDrawer` / `NSTypesetter_concrete` / `O2Font_FT` / `O2Context_builtin_FT`).
 - **`P0-LIVE-11` (Resolution- & HiDPI-Independent Desktop — Zero Tiny/Misplaced/Broken UI on ANY Sensible Resolution, `arm64` + `amd64`):**
-  - Observed live with default `sh tools/qemu/eden-desktop.sh --autologin` (`2560x1600 @ 2x HiDPI`): fonts break, UI elements/windows render tiny and misplaced while cursor coordinates stay right, and apps fail to behave properly.
+  - Observed live with default `sh tools/qemu/eden-desktop.sh --autologin` (`2560x1600 @ 2x HiDPI`): fonts break, UI elements/windows (`Atlas`, `System Settings`) render at tiny 1x physical size with 1x-raster/2x-advance micro-glyphs while cursor coordinates stay right, and `Alacritty` renders in only the top-left 1/4 quadrant (`QA-35`), whereas a fresh `1280x800@1x` stage scales cleanly (see also `QA-34` `--reuse-img` scanout override).
   - The entire desktop stack (`SkyLightServer`, `AppKit`, `Onyx2D`/`CoreText`, `SystemUIServer`, `Dock`, `loginwindow`, `Atlas`, `System Settings`, `Alacritty`) MUST be cleanly resolution- and backing-scale-independent — zero hardcoded `1280`/`1920` pixel coordinates, zero fixed-width Dock overflow, consistent logical-point vs physical-pixel geometry, font scaling, and pointer hit-testing across **any sensible resolution & scale** (`1280x800@1x`, `1920x1080@1x`, `2560x1600@2x`, and arbitrary `--res WxH` at `1x`/`2x`). Verify live via `earzu-qemu-mcp` on at least `1280x800@1x`, `1920x1080@1x`, and `2560x1600@2x` (both `arm64` HVF and `amd64` TCG).
 
 - **`P0-LIVE-12` (`QA-31`, `SIGSEGV` on Top-Left Eden/App Menu Click While `alacritty` or `Atlas` is Frontmost, `arm64`):**
@@ -51,6 +51,9 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-16` (`QA-28`, `CoreServices/SystemUIServer`, `arm64`):** Menu-bar click-to-switch broken: clicking an adjacent top-bar menu while one is open (Eden->App, File->Edit, View->Window) closes the menu instead of switching; Eden menu `System Settings...` click does not launch `System Settings`.
 - **`P1-LIVE-17` (`QA-30`, `CoreServices/SystemUIServer`, `arm64`):** Wi-Fi popover reports `Ethernet (en0)` with `IPv4: 127.0.0.1` loopback instead of SLIRP DHCP IPv4; clicking `Refresh Network Status` dismisses the popover.
 - **`P2-LIVE-4` (`QA-29`, `CoreServices/SystemUIServer`, `arm64`):** Sound & Wi-Fi top-bar + popover header icons render as tiny 5×5/3×3 black squares/dots instead of speaker/Wi-Fi glyphs.
+- **`P1-LIVE-18` (`QA-34`, `tools/qemu/eden-desktop.sh` / `CoreServices/SkyLightServer`, `arm64`):** `--preset 1280x800 --hidpi 1 --reuse-img` on a 2x-staged image ignores `virtio-gpu-pci xres=1280,yres=800` and boots `2560x1600@2x` (baked `EDEN_HIDPI=2` / `/etc/eden-display-mode` overrides scanout; fresh 1x stage boots `1280x800@1x`).
+- **`P1-LIVE-19` (`QA-35`, `Alacritty` / `Frameworks/AppKit`, `arm64`):** At `2560x1600@2x`, Alacritty renders its black viewport in only the top-left 1/4 quadrant (`~400x300px`) of its `802x632` window while the remaining 3/4 stays bright white even in live Dark Mode (fills full window at `1280x800@1x` and `amd64`).
+- **`P2-LIVE-5` (`QA-36`, `CoreServices/Dock`, `arm64`):** Opening overlapping AppKit windows (`Alacritty` + `Atlas` + `Settings` + `Cmd+N`) multiplies 5–6 duplicate generic blank-window Dock tiles (drops to 3 on `Cmd+W`).
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
