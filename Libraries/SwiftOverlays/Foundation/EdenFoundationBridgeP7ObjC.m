@@ -151,3 +151,65 @@ void eden_objc_autorelease_borrowed(id obj) {
     if (!obj) return;
     objc_autorelease(objc_retain(obj));
 }
+
+id eden_nsdate_create(double ti) {
+    Class cls = objc_getClass("NSDate");
+    id res = ((id (*)(id, SEL, double))objc_msgSend)(
+        (id)cls, sel_registerName("dateWithTimeIntervalSinceReferenceDate:"), ti);
+    return retain_ret(res);
+}
+
+double eden_nsdate_time_interval_since_ref(id date) {
+    if (!date) return 0.0;
+    return ((double (*)(id, SEL))objc_msgSend)(date, sel_registerName("timeIntervalSinceReferenceDate"));
+}
+
+int eden_is_nsnumber(id obj) {
+    if (!obj) return 0;
+    Class cls = objc_getClass("NSNumber");
+    if (!cls) return 0;
+    return ((BOOL (*)(id, SEL, Class))objc_msgSend)(obj, sel_registerName("isKindOfClass:"), cls) ? 1 : 0;
+}
+
+int eden_is_nsstring(id obj) {
+    if (!obj) return 0;
+    Class cls = objc_getClass("NSString");
+    if (!cls) return 0;
+    return ((BOOL (*)(id, SEL, Class))objc_msgSend)(obj, sel_registerName("isKindOfClass:"), cls) ? 1 : 0;
+}
+
+long long eden_nsnumber_to_long_long(id num) {
+    if (!num) return 0;
+    return ((long long (*)(id, SEL))objc_msgSend)(num, sel_registerName("longLongValue"));
+}
+
+static id eden_swift_objectForKeyedSubscript(id self, SEL _cmd, id key) {
+    (void)_cmd;
+    id val = ((id (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("objectForKey:"), key);
+    if (!val && key) {
+        SEL utf8Sel = sel_registerName("UTF8String");
+        if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(key, sel_registerName("respondsToSelector:"), utf8Sel)) {
+            const char *u = ((const char *(*)(id, SEL))objc_msgSend)(key, utf8Sel);
+            if (u) {
+                Class strCls = objc_getClass("NSString");
+                id normKey = ((id (*)(id, SEL, const char *))objc_msgSend)(
+                    (id)strCls, sel_registerName("stringWithUTF8String:"), u);
+                if (normKey) {
+                    val = ((id (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("objectForKey:"), normKey);
+                }
+            }
+        }
+    }
+    return val;
+}
+
+__attribute__((constructor))
+static void eden_register_swift_foundation_objc_selectors(void) {
+    Class dictCls = objc_getClass("NSDictionary");
+    if (dictCls) {
+        SEL sel = sel_registerName("__swift_objectForKeyedSubscript:");
+        if (!class_getInstanceMethod(dictCls, sel)) {
+            class_addMethod(dictCls, sel, (IMP)eden_swift_objectForKeyedSubscript, "@@:@");
+        }
+    }
+}

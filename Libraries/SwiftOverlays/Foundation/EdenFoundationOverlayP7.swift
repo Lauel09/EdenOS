@@ -249,9 +249,70 @@ extension Dictionary {
   }
 }
 
-extension Int {
+@_silgen_name("eden_is_nsnumber")
+private func _eden_is_nsnumber(_ obj: AnyObject) -> Int32
+
+@_silgen_name("eden_is_nsstring")
+private func _eden_is_nsstring(_ obj: AnyObject) -> Int32
+
+@_silgen_name("eden_nsnumber_to_long_long")
+private func _eden_nsnumber_to_long_long(_ num: AnyObject) -> Int64
+
+extension String : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSString.self
+  }
+
+  @_silgen_name("eden_string_bridge_to_objc")
+  public func _bridgeToObjectiveC() -> NSString {
+    return _eden_make_nsstring(self) as! NSString
+  }
+
+  @_silgen_name("eden_string_force_bridge_from_objc")
+  public static func _forceBridgeFromObjectiveC(_ x: NSString, result: inout String?) {
+    result = _eden_read_nsstring(x)
+  }
+
+  @_silgen_name("eden_string_cond_bridge_from_objc")
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSString, result: inout String?) -> Bool {
+    if _eden_is_nsstring(x) != 0 {
+      result = _eden_read_nsstring(x)
+      return true
+    }
+    return false
+  }
+
+  @_silgen_name("eden_string_uncond_bridge_from_objc")
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSString?) -> String {
+    guard let x = source else { return "" }
+    return _eden_read_nsstring(x)
+  }
+}
+
+extension Int : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
   public func _bridgeToObjectiveC() -> NSNumber {
     return _eden_nsnumber_from_long_long(Int64(self))
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout Int?) {
+    result = Int(_eden_nsnumber_to_long_long(x))
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout Int?) -> Bool {
+    if _eden_is_nsnumber(x) != 0 {
+      result = Int(_eden_nsnumber_to_long_long(x))
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Int {
+    guard let x = source else { return 0 }
+    return Int(_eden_nsnumber_to_long_long(x))
   }
 }
 
@@ -330,6 +391,37 @@ extension NSPredicate {
     let nsFmt = _eden_make_nsstring(predicateFormat)
     return withVaList(args) { va in
       _eden_nspredicate_with_format_valist(nsFmt, va)
+    }
+  }
+}
+
+// MARK: - NSArray(arrayLiteral:) / NSDictionary(dictionaryLiteral:)
+
+extension NSArray {
+  @_silgen_name("$sSo7NSArrayC10FoundationE12arrayLiteralABypd_tcfC")
+  public static func _eden_init_arrayLiteral(_ elements: Any...) -> NSArray {
+    return elements._bridgeToObjectiveC()
+  }
+}
+
+extension NSDictionary {
+  @_silgen_name("$sSo12NSDictionaryC10FoundationE17dictionaryLiteralAByp_yptd_tcfC")
+  public static func _eden_init_dictionaryLiteral(_ elements: (Any, Any)...) -> NSDictionary {
+    if elements.isEmpty {
+      return _eden_nsdict_create(nil, nil, 0)
+    }
+    var keys: [AnyObject] = []
+    var vals: [AnyObject] = []
+    keys.reserveCapacity(elements.count)
+    vals.reserveCapacity(elements.count)
+    for (k, v) in elements {
+      keys.append(_eden_bridge_any_to_objc(k))
+      vals.append(_eden_bridge_any_to_objc(v))
+    }
+    return keys.withUnsafeBufferPointer { kbuf in
+      vals.withUnsafeBufferPointer { vbuf in
+        _eden_nsdict_create(kbuf.baseAddress, vbuf.baseAddress, kbuf.count)
+      }
     }
   }
 }

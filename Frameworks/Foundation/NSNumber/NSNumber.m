@@ -412,23 +412,102 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
--(NSComparisonResult)compare:(NSNumber *)other {
-    double d1 = [self doubleValue];
-    double d2 = [other doubleValue];
+static BOOL NSNumberIsFloatObjCType(const char *t) {
+   return (t && (t[0] == 'f' || t[0] == 'd'));
+}
 
-    if (isnan(d1) && isnan(d2))
-        return NSOrderedSame;
-    if (d1 == d2)
-        return NSOrderedSame;
-    else if (d1 > d2)
-        return NSOrderedDescending;
-    else
-        return NSOrderedAscending;
+static BOOL NSNumberIsUnsigned64ObjCType(const char *t) {
+   return (t && (t[0] == 'Q' || (t[0] == 'L' && sizeof(unsigned long) == 8)));
+}
+
+static NSComparisonResult NSNumberCompareSignedDouble(int64_t s, double d) {
+   if (isnan(d)) return NSOrderedDescending;
+   if (d < -9223372036854775808.0) return NSOrderedDescending;
+   if (d >= 9223372036854775808.0) return NSOrderedAscending;
+   int64_t di = (int64_t)d;
+   if (s < di) return NSOrderedAscending;
+   if (s > di) return NSOrderedDescending;
+   double frac = d - (double)di;
+   if (frac > 0.0) return NSOrderedAscending;
+   if (frac < 0.0) return NSOrderedDescending;
+   return NSOrderedSame;
+}
+
+static NSComparisonResult NSNumberCompareUnsignedDouble(uint64_t u, double d) {
+   if (isnan(d)) return NSOrderedDescending;
+   if (d < 0.0) return NSOrderedDescending;
+   if (d >= 18446744073709551616.0) return NSOrderedAscending;
+   uint64_t du = (uint64_t)d;
+   if (u < du) return NSOrderedAscending;
+   if (u > du) return NSOrderedDescending;
+   double frac = d - (double)du;
+   if (frac > 0.0) return NSOrderedAscending;
+   return NSOrderedSame;
+}
+
+-(NSComparisonResult)compare:(NSNumber *)other {
+   if (self == other)
+      return NSOrderedSame;
+   if (other == nil)
+      return NSOrderedDescending;
+
+   const char *t1 = [self objCType];
+   const char *t2 = [other objCType];
+   BOOL f1 = NSNumberIsFloatObjCType(t1);
+   BOOL f2 = NSNumberIsFloatObjCType(t2);
+   BOOL u1 = NSNumberIsUnsigned64ObjCType(t1);
+   BOOL u2 = NSNumberIsUnsigned64ObjCType(t2);
+
+   if (f1 && f2) {
+      double d1 = [self doubleValue];
+      double d2 = [other doubleValue];
+      if (isnan(d1) && isnan(d2)) return NSOrderedSame;
+      if (isnan(d1)) return NSOrderedAscending;
+      if (isnan(d2)) return NSOrderedDescending;
+      if (d1 < d2) return NSOrderedAscending;
+      if (d1 > d2) return NSOrderedDescending;
+      return NSOrderedSame;
+   }
+   if (f1) {
+      double d1 = [self doubleValue];
+      if (isnan(d1)) return NSOrderedAscending;
+      NSComparisonResult r = u2 ? NSNumberCompareUnsignedDouble([other unsignedLongLongValue], d1)
+                                : NSNumberCompareSignedDouble([other longLongValue], d1);
+      return -r;
+   }
+   if (f2) {
+      double d2 = [other doubleValue];
+      if (isnan(d2)) return NSOrderedDescending;
+      return u1 ? NSNumberCompareUnsignedDouble([self unsignedLongLongValue], d2)
+                : NSNumberCompareSignedDouble([self longLongValue], d2);
+   }
+   if (u1 && u2) {
+      uint64_t a = [self unsignedLongLongValue];
+      uint64_t b = [other unsignedLongLongValue];
+      return (a < b) ? NSOrderedAscending : (a > b) ? NSOrderedDescending : NSOrderedSame;
+   }
+   if (u1) {
+      uint64_t a = [self unsignedLongLongValue];
+      int64_t b = [other longLongValue];
+      if (b < 0) return NSOrderedDescending;
+      uint64_t ub = (uint64_t)b;
+      return (a < ub) ? NSOrderedAscending : (a > ub) ? NSOrderedDescending : NSOrderedSame;
+   }
+   if (u2) {
+      int64_t a = [self longLongValue];
+      uint64_t b = [other unsignedLongLongValue];
+      if (a < 0) return NSOrderedAscending;
+      uint64_t ua = (uint64_t)a;
+      return (ua < b) ? NSOrderedAscending : (ua > b) ? NSOrderedDescending : NSOrderedSame;
+   }
+   int64_t a = [self longLongValue];
+   int64_t b = [other longLongValue];
+   return (a < b) ? NSOrderedAscending : (a > b) ? NSOrderedDescending : NSOrderedSame;
 }
 
 -(BOOL)isEqual:other {
-   if(self==other)
-    return YES;
+   if(other==nil)
+    return NO;
 
    if(![other isKindOfClass:objc_lookUpClass("NSNumber")])
     return NO;
@@ -437,6 +516,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)isEqualToNumber:(NSNumber *)other {
+   if(other==nil)
+    return NO;
+   const char *t1 = [self objCType];
+   const char *t2 = [other objCType];
+   if (NSNumberIsFloatObjCType(t1) && isnan([self doubleValue]))
+      return NO;
+   if (NSNumberIsFloatObjCType(t2) && isnan([other doubleValue]))
+      return NO;
    if(self==other)
     return YES;
 
@@ -468,13 +555,54 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(Boolean)_getValue:(void *)value forType:(CFNumberType)type {
    if (value == NULL) return false;
+   const char *objcT = [self objCType];
+   BOOL isU64 = NSNumberIsUnsigned64ObjCType(objcT);
    switch (type) {
-    case kCFNumberSInt8Type: { int8_t v = (int8_t)[self longLongValue]; memcpy(value, &v, sizeof(v)); return true; }
-    case kCFNumberSInt16Type: { int16_t v = (int16_t)[self longLongValue]; memcpy(value, &v, sizeof(v)); return true; }
-    case kCFNumberSInt32Type: { int32_t v = (int32_t)[self longLongValue]; memcpy(value, &v, sizeof(v)); return true; }
-    case kCFNumberSInt64Type: { int64_t v = (int64_t)[self longLongValue]; memcpy(value, &v, sizeof(v)); return true; }
-    case kCFNumberFloat32Type: { float v = (float)[self doubleValue]; memcpy(value, &v, sizeof(v)); return true; }
-    case kCFNumberFloat64Type: { double v = [self doubleValue]; memcpy(value, &v, sizeof(v)); return true; }
+    case kCFNumberSInt8Type:
+    case kCFNumberCharType: {
+       int8_t v = (int8_t)[self longLongValue];
+       memcpy(value, &v, sizeof(v));
+       return true;
+    }
+    case kCFNumberSInt16Type:
+    case kCFNumberShortType: {
+       int16_t v = (int16_t)[self longLongValue];
+       memcpy(value, &v, sizeof(v));
+       return true;
+    }
+    case kCFNumberSInt32Type:
+    case kCFNumberIntType: {
+       int32_t v = (int32_t)[self longLongValue];
+       memcpy(value, &v, sizeof(v));
+       return true;
+    }
+    case kCFNumberSInt64Type:
+    case kCFNumberLongType:
+    case kCFNumberLongLongType:
+    case kCFNumberCFIndexType:
+    case kCFNumberNSIntegerType: {
+       if (isU64) {
+          uint64_t u = [self unsignedLongLongValue];
+          memcpy(value, &u, sizeof(u));
+          return true;
+       }
+       int64_t v = (int64_t)[self longLongValue];
+       memcpy(value, &v, sizeof(v));
+       return true;
+    }
+    case kCFNumberFloat32Type:
+    case kCFNumberFloatType: {
+       float v = (float)[self doubleValue];
+       memcpy(value, &v, sizeof(v));
+       return true;
+    }
+    case kCFNumberFloat64Type:
+    case kCFNumberDoubleType:
+    case kCFNumberCGFloatType: {
+       double v = [self doubleValue];
+       memcpy(value, &v, sizeof(v));
+       return true;
+    }
     default: return false;
    }
 }

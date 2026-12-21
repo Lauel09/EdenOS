@@ -75,3 +75,22 @@ extension Data {
     return Data(bytes: ptr, count: len)
   }
 }
+
+@_silgen_name("eden_nsdate_create")
+private func _eden_nsdate_create(_ ti: Double) -> AnyObject
+
+@_silgen_name("eden_nsdate_time_interval_since_ref")
+private func _eden_nsdate_time_interval_since_ref(_ date: AnyObject) -> Double
+
+extension Date {
+  @_silgen_name("$s10Foundation4DateV19_bridgeToObjectiveCSo6NSDateCyF")
+  public func _eden_date_bridgeToObjectiveC() -> AnyObject {
+    return _eden_nsdate_create(self.timeIntervalSinceReferenceDate)
+  }
+
+  @_silgen_name("$s10Foundation4DateV36_unconditionallyBridgeFromObjectiveCyACSo6NSDateCSgFZ")
+  public static func _eden_date_unconditionallyBridgeFromObjectiveC(_ source: AnyObject?) -> Date {
+    guard let nsdate = source else { return Date(timeIntervalSinceReferenceDate: 0) }
+    return Date(timeIntervalSinceReferenceDate: _eden_nsdate_time_interval_since_ref(nsdate))
+  }
+}

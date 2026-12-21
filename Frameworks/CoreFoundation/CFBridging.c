@@ -52,6 +52,18 @@ CF_EXPORT int _CFRuntimeRegisterObjCClass(CFTypeID typeID, uintptr_t cls)
     return 0;
 }
 
+extern CFTypeID CFDateGetTypeID(void);
+extern CFTypeID CFURLGetTypeID(void);
+extern CFTypeID CFLocaleGetTypeID(void);
+extern CFTypeID CFCalendarGetTypeID(void);
+extern CFTypeID CFTimeZoneGetTypeID(void);
+extern CFTypeID CFErrorGetTypeID(void);
+extern CFTypeID CFCharacterSetGetTypeID(void);
+extern CFTypeID CFAttributedStringGetTypeID(void);
+extern CFTypeID CFReadStreamGetTypeID(void);
+extern CFTypeID CFWriteStreamGetTypeID(void);
+extern CFTypeID CFRunLoopTimerGetTypeID(void);
+
 CF_EXPORT void CFSetupFoundationBridging(void)
 {
     extern Boolean __CFInitialized;
@@ -76,5 +88,17 @@ CF_EXPORT void CFSetupFoundationBridging(void)
         _CFRuntimeRegisterObjCClass(CFDataGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFData"));
         _CFRuntimeRegisterObjCClass(CFNumberGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFNumber"));
         _CFRuntimeRegisterObjCClass(CFUUIDGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFType"));
+        /* Remaining 10 canonical Apple toll-free bridged pairs (P8-FND-1). */
+        _CFRuntimeRegisterObjCClass(CFDateGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFDate"));
+        _CFRuntimeRegisterObjCClass(CFURLGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFURL"));
+        _CFRuntimeRegisterObjCClass(CFLocaleGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFLocale"));
+        _CFRuntimeRegisterObjCClass(CFCalendarGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFCalendar"));
+        _CFRuntimeRegisterObjCClass(CFTimeZoneGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFTimeZone"));
+        _CFRuntimeRegisterObjCClass(CFErrorGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFError"));
+        _CFRuntimeRegisterObjCClass(CFCharacterSetGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFCharacterSet"));
+        _CFRuntimeRegisterObjCClass(CFAttributedStringGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFAttributedString"));
+        _CFRuntimeRegisterObjCClass(CFReadStreamGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFInputStream"));
+        _CFRuntimeRegisterObjCClass(CFWriteStreamGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFOutputStream"));
+        _CFRuntimeRegisterObjCClass(CFRunLoopTimerGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFTimer"));
     }
 }

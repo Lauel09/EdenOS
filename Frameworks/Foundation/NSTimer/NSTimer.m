@@ -7,10 +7,13 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSTimer.h>
 #import <Foundation/NSRunLoop.h>
+#import <Foundation/NSDate.h>
 #import <Foundation/NSTimer_targetAction.h>
 #import <Foundation/NSTimer_invocation.h>
 #import <Foundation/NSAutoreleasePool-private.h>
 #import <Foundation/NSRaise.h>
+#import <CoreFoundation/CFRunLoop.h>
+#include <Block.h>
 
 @implementation NSTimer : NSObject
 
@@ -24,6 +27,43 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -initWithFireDate:(NSDate *)date interval:(NSTimeInterval)interval target:target selector:(SEL)selector userInfo:userInfo repeats:(BOOL)repeats {
    NSInvalidAbstractInvocation();
    return self;
+}
+
+-initWithFireDate:(NSDate *)date interval:(NSTimeInterval)interval repeats:(BOOL)repeats block:(void (^)(NSTimer *timer))block {
+   [self release];
+   if (!block) return nil;
+   void (^copied)(NSTimer *) = Block_copy(block);
+   CFAbsoluteTime fireAt = date ? (CFAbsoluteTime)[date timeIntervalSinceReferenceDate] : CFAbsoluteTimeGetCurrent();
+   CFTimeInterval rep = repeats ? (interval > 0.0 ? interval : 0.0001) : 0.0;
+   CFRunLoopTimerRef cfTimer = CFRunLoopTimerCreateWithHandler(
+       kCFAllocatorDefault, fireAt, rep, 0, 0, ^(CFRunLoopTimerRef t) {
+           copied((NSTimer *)t);
+       });
+   Block_release(copied);
+   return (id)cfTimer;
+}
+
++(NSTimer *)timerWithTimeInterval:(NSTimeInterval)timeInterval
+  repeats:(BOOL)repeats block:(void (^)(NSTimer *timer))block {
+   if (!block) return nil;
+   void (^copied)(NSTimer *) = Block_copy(block);
+   CFAbsoluteTime fireAt = CFAbsoluteTimeGetCurrent() + (timeInterval > 0.0 ? timeInterval : 0.0);
+   CFTimeInterval rep = repeats ? (timeInterval > 0.0 ? timeInterval : 0.0001) : 0.0;
+   CFRunLoopTimerRef cfTimer = CFRunLoopTimerCreateWithHandler(
+       kCFAllocatorDefault, fireAt, rep, 0, 0, ^(CFRunLoopTimerRef t) {
+           copied((NSTimer *)t);
+       });
+   Block_release(copied);
+   return [(NSTimer *)cfTimer autorelease];
+}
+
++(NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)timeInterval
+  repeats:(BOOL)repeats block:(void (^)(NSTimer *timer))block {
+   NSTimer *result = [self timerWithTimeInterval:timeInterval repeats:repeats block:block];
+   if (result) {
+      [[NSRunLoop currentRunLoop] addTimer:result forMode:NSDefaultRunLoopMode];
+   }
+   return result;
 }
 
 +(NSTimer *)timerWithTimeInterval:(NSTimeInterval)timeInterval
@@ -71,6 +111,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSTimeInterval)timeInterval {
    NSInvalidAbstractInvocation();
    return 0;
+}
+
+-(NSTimeInterval)tolerance {
+   return 0.0;
+}
+
+-(void)setTolerance:(NSTimeInterval)tolerance {
+   (void)tolerance;
+}
+
+-(CFAbsoluteTime)_cffireTime {
+   return (CFAbsoluteTime)[[self fireDate] timeIntervalSinceReferenceDate];
 }
 
 -userInfo {

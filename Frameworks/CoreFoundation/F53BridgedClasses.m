@@ -18,6 +18,7 @@
 #import <Foundation/NSConnection.h>
 #import <Foundation/NSMethodSignature.h>
 #import <Foundation/NSNumber.h>
+#import <Foundation/NSException.h>
 #import <objc/runtime.h>
 #import <mach/mach.h>
 #include <stdlib.h>
@@ -153,7 +154,105 @@ extern unsigned long CFMachPortGetTypeID(void);
 + (BOOL)supportsSecureCoding { return YES; }
 @end
 
-#pragma mark - Tagged pointer string faces
+#pragma mark - Tagged pointer string faces (dual-arch arm64 + x86_64)
+
+#define F53_OBJC_TAG_NSString 2
+
+extern uintptr_t objc_debug_taggedpointer_obfuscator;
+extern uintptr_t objc_debug_taggedpointer_mask;
+extern void _objc_registerTaggedPointerClass(uint16_t tag, Class cls);
+extern Class _objc_getClassForTag(uint16_t tag);
+extern unsigned long CFStringGetTypeID(void);
+
+#if defined(__x86_64__)
+#define F53_TAG_MASK           1UL
+#define F53_TAG_INDEX_SHIFT    1
+#define F53_TAG_PAYLOAD_LSHIFT 0
+#define F53_TAG_PAYLOAD_RSHIFT 4
+#else /* arm64 / MSB tagged pointers */
+#define F53_TAG_MASK           (1UL << 63)
+#define F53_TAG_INDEX_SHIFT    60
+#define F53_TAG_PAYLOAD_LSHIFT 4
+#define F53_TAG_PAYLOAD_RSHIFT 4
+#endif
+
+static inline BOOL f53_is_tagged_ptr(const void *ptr) {
+    return (objc_debug_taggedpointer_mask != 0) &&
+           (((uintptr_t)ptr & F53_TAG_MASK) == F53_TAG_MASK);
+}
+
+static inline id f53_make_tagged_string(uintptr_t payload60) {
+    if (objc_debug_taggedpointer_mask == 0) return nil;
+    uintptr_t raw = F53_TAG_MASK |
+                    ((uintptr_t)F53_OBJC_TAG_NSString << F53_TAG_INDEX_SHIFT) |
+                    ((payload60 << F53_TAG_PAYLOAD_RSHIFT) >> F53_TAG_PAYLOAD_LSHIFT);
+    return (id)(raw ^ objc_debug_taggedpointer_obfuscator);
+}
+
+static inline uintptr_t f53_get_tagged_payload(const void *ptr) {
+    uintptr_t val = (uintptr_t)ptr ^ objc_debug_taggedpointer_obfuscator;
+    return (val << F53_TAG_PAYLOAD_LSHIFT) >> F53_TAG_PAYLOAD_RSHIFT;
+}
+
+/* Apple 6-bit (len 8..9) and 5-bit (len 10..11) tagged string alphabets. */
+static const char kF53TagAlphabet6[64] =
+    "eilotrm.apdnsIc ufkMShjTRxgC4013bDNvwyUL2O856P-B79AFKEWV_zGJ/HYX";
+
+static NSUInteger f53_decode_tagged_bytes(const void *ptr, uint8_t out[12]) {
+    uintptr_t payload = f53_get_tagged_payload(ptr);
+    NSUInteger len = (NSUInteger)(payload & 0xFU);
+    uint64_t data = (uint64_t)(payload >> 4);
+    if (len <= 7) {
+        for (NSUInteger i = 0; i < len; i++) {
+            out[i] = (uint8_t)((data >> (i * 8)) & 0xFFU);
+        }
+    } else if (len <= 9) {
+        for (NSUInteger i = 0; i < len; i++) {
+            unsigned idx = (unsigned)((data >> ((len - 1 - i) * 6)) & 0x3FU);
+            out[i] = (uint8_t)kF53TagAlphabet6[idx];
+        }
+    } else if (len <= 11) {
+        for (NSUInteger i = 0; i < len; i++) {
+            unsigned idx = (unsigned)((data >> ((len - 1 - i) * 5)) & 0x1FU);
+            out[i] = (uint8_t)kF53TagAlphabet6[idx];
+        }
+    } else {
+        len = 0;
+    }
+    out[len] = '\0';
+    return len;
+}
+
+static id f53_try_encode_tagged_ascii(const char *bytes, NSUInteger len) {
+    if (objc_debug_taggedpointer_mask == 0 || !bytes || len > 11) return nil;
+    uint64_t data = 0;
+    if (len <= 7) {
+        for (NSUInteger i = 0; i < len; i++) {
+            uint8_t c = (uint8_t)bytes[i];
+            if (c >= 0x80) return nil;
+            data |= ((uint64_t)c << (i * 8));
+        }
+    } else if (len <= 9) {
+        for (NSUInteger i = 0; i < len; i++) {
+            const char *p = memchr(kF53TagAlphabet6, bytes[i], 64);
+            if (!p) return nil;
+            data = (data << 6) | (uint64_t)(p - kF53TagAlphabet6);
+        }
+    } else {
+        for (NSUInteger i = 0; i < len; i++) {
+            const char *p = memchr(kF53TagAlphabet6, bytes[i], 32);
+            if (!p) return nil;
+            data = (data << 5) | (uint64_t)(p - kF53TagAlphabet6);
+        }
+    }
+    uintptr_t payload = (uintptr_t)((data << 4) | (len & 0xFU));
+    return f53_make_tagged_string(payload);
+}
+
+__attribute__((visibility("default")))
+id _NSTaggedPointerStringCreateWithASCIIBytes(const char *bytes, NSUInteger length) {
+    return f53_try_encode_tagged_ascii(bytes, length);
+}
 
 @interface NSString (F53Locale)
 - (NSString *)lowercaseStringWithLocale:(id)locale;
@@ -163,6 +262,8 @@ extern unsigned long CFMachPortGetTypeID(void);
 @interface NSTaggedPointerString : NSString {
     NSString *_storage;
 }
++ (void)_setAsTaggedStringClass;
++ (NSString *)_taggedStringWithASCIIBytes:(const char *)bytes length:(NSUInteger)length;
 @end
 
 @interface NSIndirectTaggedPointerString : NSString {
@@ -203,21 +304,182 @@ extern unsigned long CFMachPortGetTypeID(void);
 - (id)copyWithZone:(NSZone *)zone { return [self retain]; }
 
 @implementation NSTaggedPointerString
-F53_STRING_PRIMITIVES(NSTaggedPointerString)
++ (void)load {
+    [self _setAsTaggedStringClass];
+}
++ (void)_setAsTaggedStringClass {
+    if (objc_debug_taggedpointer_mask != 0 && _objc_getClassForTag(F53_OBJC_TAG_NSString) == Nil) {
+        _objc_registerTaggedPointerClass(F53_OBJC_TAG_NSString, self);
+    }
+}
++ (NSString *)_taggedStringWithASCIIBytes:(const char *)bytes length:(NSUInteger)length {
+    id tagged = f53_try_encode_tagged_ascii(bytes, length);
+    if (tagged) return (NSString *)tagged;
+    return [[[NSString alloc] initWithBytes:bytes length:length encoding:NSASCIIStringEncoding] autorelease];
+}
+- (id)init {
+    if (f53_is_tagged_ptr(self)) return self;
+    if ((self = [super init])) _storage = [@"" retain];
+    return self;
+}
+- (id)initWithString:(NSString *)s {
+    if (f53_is_tagged_ptr(self)) return self;
+    if ((self = [super init])) _storage = [s copy];
+    return self;
+}
+- (id)retain { return f53_is_tagged_ptr(self) ? self : [super retain]; }
+- (oneway void)release { if (!f53_is_tagged_ptr(self)) [super release]; }
+- (id)autorelease { return f53_is_tagged_ptr(self) ? self : [super autorelease]; }
+- (NSUInteger)retainCount { return f53_is_tagged_ptr(self) ? NSUIntegerMax : [super retainCount]; }
+- (void)dealloc {
+    if (f53_is_tagged_ptr(self)) return;
+    [_storage release];
+    [super dealloc];
+}
+- (NSUInteger)length {
+    if (f53_is_tagged_ptr(self)) {
+        return (NSUInteger)(f53_get_tagged_payload(self) & 0xFU);
+    }
+    return _storage ? [_storage length] : 0;
+}
+- (unsigned short)characterAtIndex:(NSUInteger)index {
+    if (f53_is_tagged_ptr(self)) {
+        uint8_t buf[12];
+        NSUInteger len = f53_decode_tagged_bytes(self, buf);
+        if (index >= len) {
+            [NSException raise:NSRangeException format:@"Index %lu out of bounds for tagged string of length %lu",
+             (unsigned long)index, (unsigned long)len];
+        }
+        return (unsigned short)buf[index];
+    }
+    return [_storage characterAtIndex:index];
+}
+- (void)getCharacters:(unsigned short *)buffer range:(NSRange)range {
+    if (f53_is_tagged_ptr(self)) {
+        uint8_t buf[12];
+        NSUInteger len = f53_decode_tagged_bytes(self, buf);
+        if (range.location + range.length > len) {
+            [NSException raise:NSRangeException format:@"Range {%lu,%lu} out of bounds for length %lu",
+             (unsigned long)range.location, (unsigned long)range.length, (unsigned long)len];
+        }
+        for (NSUInteger i = 0; i < range.length; i++) {
+            buffer[i] = (unsigned short)buf[range.location + i];
+        }
+        return;
+    }
+    [_storage getCharacters:buffer range:range];
+}
+- (const char *)UTF8String {
+    if (f53_is_tagged_ptr(self)) {
+        uint8_t buf[12];
+        NSUInteger len = f53_decode_tagged_bytes(self, buf);
+        NSData *d = [NSData dataWithBytes:buf length:len + 1];
+        return (const char *)[d bytes];
+    }
+    return _storage ? [_storage UTF8String] : "";
+}
+- (const char *)_fastCStringContents:(BOOL)nullTerminated { return NULL; }
+- (const unsigned short *)_fastCharacterContents { return NULL; }
+- (BOOL)getCString:(char *)buffer maxLength:(NSUInteger)maxLength encoding:(NSStringEncoding)encoding {
+    if (f53_is_tagged_ptr(self)) {
+        uint8_t buf[12];
+        NSUInteger len = f53_decode_tagged_bytes(self, buf);
+        if (maxLength <= len) return NO;
+        memcpy(buffer, buf, len + 1);
+        return YES;
+    }
+    return _storage ? [_storage getCString:buffer maxLength:maxLength encoding:encoding] : NO;
+}
+- (BOOL)_getCString:(char *)buffer maxLength:(NSUInteger)maxLength encoding:(NSStringEncoding)encoding {
+    return [self getCString:buffer maxLength:maxLength encoding:encoding];
+}
+- (BOOL)_isCString { return NO; }
+- (NSStringEncoding)fastestEncoding {
+    return f53_is_tagged_ptr(self) ? NSASCIIStringEncoding : (_storage ? [_storage fastestEncoding] : NSASCIIStringEncoding);
+}
+- (NSStringEncoding)smallestEncoding {
+    return f53_is_tagged_ptr(self) ? NSASCIIStringEncoding : (_storage ? [_storage smallestEncoding] : NSASCIIStringEncoding);
+}
+- (BOOL)isNSString__ { return YES; }
+- (unsigned)_cfTypeID { return (unsigned)CFStringGetTypeID(); }
+- (NSString *)substringWithRange:(NSRange)range {
+    if (f53_is_tagged_ptr(self)) {
+        uint8_t buf[12];
+        NSUInteger len = f53_decode_tagged_bytes(self, buf);
+        if (range.location + range.length > len) {
+            [NSException raise:NSRangeException format:@"Range out of bounds"];
+        }
+        return [NSTaggedPointerString _taggedStringWithASCIIBytes:(const char *)(buf + range.location) length:range.length];
+    }
+    return [_storage substringWithRange:range];
+}
+- (NSComparisonResult)compare:(NSString *)string options:(NSUInteger)mask range:(NSRange)range locale:(id)locale {
+    if (f53_is_tagged_ptr(self)) {
+        return [super compare:string options:mask range:range locale:locale];
+    }
+    return [_storage compare:string options:mask range:range locale:locale];
+}
+- (NSUInteger)hash {
+    if (f53_is_tagged_ptr(self)) {
+        return [super hash];
+    }
+    return _storage ? [_storage hash] : 0;
+}
+- (BOOL)isEqual:(id)other {
+    if (self == other) return YES;
+    if (f53_is_tagged_ptr(self)) {
+        if (!other || ![other isKindOfClass:[NSString class]]) return NO;
+        return [self isEqualToString:(NSString *)other];
+    }
+    return _storage ? [_storage isEqual:other] : [super isEqual:other];
+}
+- (BOOL)isEqualToString:(NSString *)other {
+    if (self == other) return YES;
+    if (!other) return NO;
+    if (f53_is_tagged_ptr(self)) {
+        uint8_t buf[12];
+        NSUInteger len = f53_decode_tagged_bytes(self, buf);
+        if ([other length] != len) return NO;
+        unichar otherChars[12];
+        [other getCharacters:otherChars range:NSMakeRange(0, len)];
+        for (NSUInteger i = 0; i < len; i++) {
+            if (otherChars[i] != (unichar)buf[i]) return NO;
+        }
+        return YES;
+    }
+    return _storage ? [_storage isEqualToString:other] : NO;
+}
+- (const char *)cStringUsingEncoding:(NSStringEncoding)encoding {
+    if (f53_is_tagged_ptr(self)) return [self UTF8String];
+    return [_storage cStringUsingEncoding:encoding];
+}
+- (BOOL)getBytes:(void *)buffer maxLength:(NSUInteger)maxLength usedLength:(NSUInteger *)usedLength
+        encoding:(NSStringEncoding)encoding options:(NSUInteger)options range:(NSRange)range remainingRange:(NSRangePointer)remainingRange {
+    if (f53_is_tagged_ptr(self)) {
+        return [super getBytes:buffer maxLength:maxLength usedLength:usedLength encoding:encoding
+                       options:options range:range remainingRange:remainingRange];
+    }
+    return [_storage getBytes:buffer maxLength:maxLength usedLength:usedLength encoding:encoding
+                      options:options range:range remainingRange:remainingRange];
+}
+- (id)copyWithZone:(NSZone *)zone { return [self retain]; }
 - (NSString *)lowercaseStringWithLocale:(id)locale {
+    if (f53_is_tagged_ptr(self)) return [super lowercaseString];
     if ([_storage respondsToSelector:@selector(lowercaseStringWithLocale:)]) return [_storage lowercaseStringWithLocale:locale];
     return [_storage lowercaseString];
 }
 - (NSString *)uppercaseStringWithLocale:(id)locale {
+    if (f53_is_tagged_ptr(self)) return [super uppercaseString];
     if ([_storage respondsToSelector:@selector(uppercaseStringWithLocale:)]) return [_storage uppercaseStringWithLocale:locale];
     return [_storage uppercaseString];
 }
-+ (void)_setAsTaggedStringClass { }
 @end
 
 @implementation NSIndirectTaggedPointerString
 F53_STRING_PRIMITIVES(NSIndirectTaggedPointerString)
 + (id)newIndirectTaggedNSStringWithConstantNullTerminatedASCIIBytes_:(const char *)bytes length_:(NSUInteger)length {
+    id tagged = f53_try_encode_tagged_ascii(bytes, length);
+    if (tagged) return tagged;
     NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSASCIIStringEncoding];
     id result = [[self alloc] initWithString:s];
     [s release];

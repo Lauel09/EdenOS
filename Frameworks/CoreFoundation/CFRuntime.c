@@ -506,6 +506,11 @@ CFTypeID __CFGenericTypeID(const void *cf) {
     return __CFGenericTypeID_inline(cf);
 }
 
+CF_EXPORT CFTypeID _CFRuntimeGetTypeID(CFTypeRef cf) {
+    if (NULL == cf) return _kCFRuntimeNotATypeID;
+    return __CFGenericTypeID_inline(cf);
+}
+
 CFTypeID CFTypeGetTypeID(void) {
     return __kCFTypeTypeID;
 }
@@ -539,6 +544,7 @@ static CFTypeRef _CFRetain(CFTypeRef cf, Boolean tryR);
 
 extern id objc_retain(id);
 extern void objc_release(id);
+extern id objc_autorelease(id);
 
 CFTypeRef CFRetain(CFTypeRef cf) {
     if (NULL == cf) { CRSetCrashLogMessage("*** CFRetain() called with NULL ***"); HALT; }
@@ -551,7 +557,7 @@ CFTypeRef CFRetain(CFTypeRef cf) {
 
 CFTypeRef CFAutorelease(CFTypeRef __attribute__((cf_consumed)) cf) {
     if (NULL == cf) { CRSetCrashLogMessage("*** CFAutorelease() called with NULL ***"); HALT; }
-    return cf;
+    return (CFTypeRef)objc_autorelease((id)cf);
 }
 
 static void _CFRelease(CFTypeRef cf);
@@ -933,6 +939,18 @@ CF_PRIVATE Boolean __CFProphylacticAutofsAccess = false;
 CF_PRIVATE Boolean __CFInitializing = 0;
 CF_PRIVATE Boolean __CFInitialized = 0;
 
+extern CFTypeID CFDateGetTypeID(void);
+extern CFTypeID CFURLGetTypeID(void);
+extern CFTypeID CFLocaleGetTypeID(void);
+extern CFTypeID CFCalendarGetTypeID(void);
+extern CFTypeID CFTimeZoneGetTypeID(void);
+extern CFTypeID CFErrorGetTypeID(void);
+extern CFTypeID CFCharacterSetGetTypeID(void);
+extern CFTypeID CFAttributedStringGetTypeID(void);
+extern CFTypeID CFReadStreamGetTypeID(void);
+extern CFTypeID CFWriteStreamGetTypeID(void);
+extern CFTypeID CFRunLoopTimerGetTypeID(void);
+
 /* See __CFISAForTypeID in CFInternal.h.  The faces are Foundation classes;
  * dyld may initialize Foundation before CF, in which case its bridging call
  * is wiped by the memset in __CFInitialize.  Register each type's face on
@@ -955,6 +973,17 @@ CF_PRIVATE uintptr_t _CFRuntimeFaceForTypeID(CFTypeID t) {
             else if (t == CFStringGetTypeID()) name = "NSCFString";
             else if (t == CFUUIDGetTypeID()) name = "__NSCFType";
             else if (t == CFBooleanGetTypeID()) name = "NSNumber_BOOL";
+            else if (t == CFDateGetTypeID()) name = "__NSCFDate";
+            else if (t == CFURLGetTypeID()) name = "__NSCFURL";
+            else if (t == CFLocaleGetTypeID()) name = "__NSCFLocale";
+            else if (t == CFCalendarGetTypeID()) name = "__NSCFCalendar";
+            else if (t == CFTimeZoneGetTypeID()) name = "__NSCFTimeZone";
+            else if (t == CFErrorGetTypeID()) name = "__NSCFError";
+            else if (t == CFCharacterSetGetTypeID()) name = "__NSCFCharacterSet";
+            else if (t == CFAttributedStringGetTypeID()) name = "__NSCFAttributedString";
+            else if (t == CFReadStreamGetTypeID()) name = "__NSCFInputStream";
+            else if (t == CFWriteStreamGetTypeID()) name = "__NSCFOutputStream";
+            else if (t == CFRunLoopTimerGetTypeID()) name = "__NSCFTimer";
             if (name) cls = (uintptr_t)objc_lookUpClass(name);
             if (cls) __CFRuntimeObjCClassTable[t] = cls;
             registering = 0;

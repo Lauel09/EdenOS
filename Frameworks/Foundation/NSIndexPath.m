@@ -7,6 +7,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSIndexPath.h>
+#import <Foundation/NSCoder.h>
+#import <Foundation/NSData.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSMutableString.h>
 #import <Foundation/NSException.h>
@@ -93,6 +95,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	memcpy(indexes, _indexes, _length * sizeof(NSUInteger));
 }
 
+- (void) getIndexes: (NSUInteger*) indexes range: (NSRange) positionRange {
+	if (NSMaxRange(positionRange) > _length) {
+		[NSException raise:NSRangeException
+		            format:@"-[NSIndexPath getIndexes:range:]: range {%lu, %lu} out of bounds for length %lu",
+		                   (unsigned long)positionRange.location, (unsigned long)positionRange.length, (unsigned long)_length];
+	}
+	if (positionRange.length > 0 && indexes != NULL) {
+		memcpy(indexes, _indexes + positionRange.location, positionRange.length * sizeof(NSUInteger));
+	}
+}
+
 /** Note: Sorting an array of indexPaths using this comparison method results in an array representing nodes in depth-first traversal order. */
 - (NSComparisonResult) compare: (NSIndexPath*) otherObject {
 	NSUInteger i, common = _length < otherObject->_length ? _length : otherObject->_length;
@@ -140,13 +153,60 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+@end
+
+@interface NSIndexPath (EdenSecureCoding) <NSSecureCoding>
+@end
+
+@implementation NSIndexPath (EdenSecureCoding)
+
 -(void)encodeWithCoder: (NSCoder*) coder {
-   NSUnimplementedMethod();
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeInteger:(NSInteger)_length forKey:@"NSIndexPathLength"];
+      if (_length > 0 && _indexes != NULL) {
+         NSData *data = [NSData dataWithBytes:_indexes length:_length * sizeof(NSUInteger)];
+         [coder encodeObject:data forKey:@"NSIndexPathData"];
+      }
+   } else {
+      [coder encodeValueOfObjCType:@encode(NSUInteger) at:&_length];
+      for (NSUInteger i = 0; i < _length; i++) {
+         [coder encodeValueOfObjCType:@encode(NSUInteger) at:&_indexes[i]];
+      }
+   }
 }
 
 - initWithCoder: (NSCoder*) coder {
-   NSUnimplementedMethod();
-   return nil;
+   if ([coder allowsKeyedCoding]) {
+      NSInteger len = [coder decodeIntegerForKey:@"NSIndexPathLength"];
+      if (len < 0) {
+         [self release];
+         return nil;
+      }
+      NSUInteger ulen = (NSUInteger)len;
+      if (ulen == 0) {
+         return [self initWithIndexes:NULL length:0];
+      }
+      NSData *data = [coder decodeObjectOfClass:[NSData class] forKey:@"NSIndexPathData"];
+      if (data == nil || [data length] < ulen * sizeof(NSUInteger)) {
+         [self release];
+         return nil;
+      }
+      return [self initWithIndexes:(NSUInteger *)[data bytes] length:ulen];
+   } else {
+      NSUInteger ulen = 0;
+      [coder decodeValueOfObjCType:@encode(NSUInteger) at:&ulen];
+      NSUInteger *buf = ulen > 0 ? (NSUInteger *)malloc(ulen * sizeof(NSUInteger)) : NULL;
+      for (NSUInteger i = 0; i < ulen; i++) {
+         [coder decodeValueOfObjCType:@encode(NSUInteger) at:&buf[i]];
+      }
+      id res = [self initWithIndexes:buf length:ulen];
+      if (buf) free(buf);
+      return res;
+   }
 }
 
 @end

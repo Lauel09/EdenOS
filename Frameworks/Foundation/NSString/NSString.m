@@ -23,6 +23,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #include <math.h>
 #include <limits.h>
+#include <pthread.h>
 
 #include <unicode/unorm2.h>
 #include <unicode/ubrk.h>
@@ -589,12 +590,33 @@ static void NSFoldBufferFree(NSFoldBuffer *folded) {
    ICU's full mapping (sharp s -> ss, ligature fi -> fi); diacritic folding is
    canonical decomposition with combining marks dropped.  Both are what the
    host does for the corresponding compare/search options (F163 host golden). */
-static NSFoldBuffer NSFoldSubstring(NSString *string, NSRange range, NSStringCompareOptions options) {
+static BOOL NSIsTurkicLocale(NSLocale *locale) {
+   if (locale == nil)
+      return NO;
+   NSString *ident = [locale localeIdentifier];
+   if (ident == nil || [ident length] < 2)
+      return NO;
+   unichar c0 = [ident characterAtIndex:0];
+   unichar c1 = [ident characterAtIndex:1];
+   if (c0 >= 'A' && c0 <= 'Z') c0 += 32;
+   if (c1 >= 'A' && c1 <= 'Z') c1 += 32;
+   if ((c0 == 't' && c1 == 'r') || (c0 == 'a' && c1 == 'z')) {
+      if ([ident length] == 2)
+         return YES;
+      unichar c2 = [ident characterAtIndex:2];
+      return (c2 == '_' || c2 == '-' || c2 == '@');
+   }
+   return NO;
+}
+
+static NSFoldBuffer NSFoldSubstringWithLocale(NSString *string, NSRange range, NSStringCompareOptions options, NSLocale *locale, BOOL preservePrecomposedIfUnneeded) {
    NSFoldBuffer folded;
    NSUInteger   length = range.length;
    NSUInteger   capacity = length + 32;
    BOOL         foldCase = (options & NSCaseInsensitiveSearch) != 0;
    BOOL         stripMarks = (options & NSDiacriticInsensitiveSearch) != 0;
+   BOOL         foldWidth = (options & NSWidthInsensitiveSearch) != 0;
+   uint32_t     foldFlags = NSIsTurkicLocale(locale) ? U_FOLD_CASE_EXCLUDE_SPECIAL_I : U_FOLD_CASE_DEFAULT;
 
    folded.chars = NSZoneMalloc(NULL, sizeof(unichar) * capacity);
    folded.startMap = NSZoneMalloc(NULL, sizeof(NSUInteger) * capacity);
@@ -605,6 +627,16 @@ static NSFoldBuffer NSFoldSubstring(NSString *string, NSRange range, NSStringCom
 
    unichar *src = NSZoneMalloc(NULL, sizeof(unichar) * length);
    [string getCharacters:src range:range];
+
+   UErrorCode normErr = U_ZERO_ERROR;
+   const UNormalizer2 *normalizer = NULL;
+   if (foldWidth) {
+      normalizer = stripMarks ? unorm2_getNFKDInstance(&normErr) : unorm2_getNFKCInstance(&normErr);
+   } else if (stripMarks || !preservePrecomposedIfUnneeded) {
+      normalizer = unorm2_getNFDInstance(&normErr);
+   }
+   if (U_FAILURE(normErr))
+      normalizer = NULL;
 
    NSUInteger i = 0;
    while (i < length) {
@@ -625,16 +657,11 @@ static NSFoldBuffer NSFoldSubstring(NSString *string, NSRange range, NSStringCom
       unichar decomposed[16];
       NSUInteger decomposedLength = srcLength;
       memcpy(decomposed, unit, sizeof(unichar) * srcLength);
-      {
-         /* plain compare: is canonically ordered (host: precomposed U+00C1
-            sorts like A + U+0301); stripMarks drops the marks afterwards */
+      if (normalizer != NULL) {
          UErrorCode status = U_ZERO_ERROR;
-         const UNormalizer2 *nfd = unorm2_getNFDInstance(&status);
          unichar normalized[16];
-         int32_t n = 0;
-         if (U_SUCCESS(status))
-            n = unorm2_normalize(nfd, (const UChar *)unit, (int32_t)srcLength,
-                                (UChar *)normalized, 16, &status);
+         int32_t n = unorm2_normalize(normalizer, (const UChar *)unit, (int32_t)srcLength,
+                                      (UChar *)normalized, 16, &status);
          if (U_SUCCESS(status)) {
             decomposedLength = 0;
             for (int32_t k = 0; k < n; k++) {
@@ -654,7 +681,7 @@ static NSFoldBuffer NSFoldSubstring(NSString *string, NSRange range, NSStringCom
       if (foldCase) {
          UErrorCode status = U_ZERO_ERROR;
          int32_t n = u_strFoldCase((UChar *)result, 32, (const UChar *)decomposed,
-                                   (int32_t)decomposedLength, U_FOLD_CASE_DEFAULT, &status);
+                                   (int32_t)decomposedLength, foldFlags, &status);
          if (U_SUCCESS(status) && n >= 0)
             resultLength = n;
       }
@@ -672,6 +699,10 @@ static NSFoldBuffer NSFoldSubstring(NSString *string, NSRange range, NSStringCom
    }
    NSZoneFree(NULL, src);
    return folded;
+}
+
+static NSFoldBuffer NSFoldSubstring(NSString *string, NSRange range, NSStringCompareOptions options) {
+   return NSFoldSubstringWithLocale(string, range, options, nil, NO);
 }
 
 static NSComparisonResult compareWithOptions(NSString *self,NSString *other,NSStringCompareOptions options,NSRange range){
@@ -1752,37 +1783,89 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
 }
 
 -(NSString *)stringByFoldingWithOptions:(NSStringCompareOptions)options locale:(NSLocale *)locale {
-   (void)locale;
-   if ((options & (NSCaseInsensitiveSearch|NSDiacriticInsensitiveSearch)) == 0)
-      return self; /* fullwidth forms kept: no width table */
-   NSFoldBuffer folded = NSFoldSubstring(self, NSMakeRange(0, [self length]), options);
+   if ((options & (NSCaseInsensitiveSearch|NSDiacriticInsensitiveSearch|NSWidthInsensitiveSearch)) == 0)
+      return [[self copy] autorelease];
+   NSFoldBuffer folded = NSFoldSubstringWithLocale(self, NSMakeRange(0, [self length]), options, locale, YES);
    NSString *result = [NSString stringWithCharacters:folded.chars length:folded.length];
    NSFoldBufferFree(&folded);
    return result;
 }
 
+/* Per-thread ICU UBreakIterator pool (eliminates O(N^2) ubrk_open/ubrk_close
+ * churn in rangeOfComposedCharacterSequenceAtIndex: and substring enumeration). */
+typedef struct {
+   UBreakIterator *iter[4]; /* 0:CHAR, 1:WORD, 2:LINE, 3:SENTENCE */
+} NSICUBreakPool;
+
+static pthread_key_t sBreakPoolKey;
+static pthread_once_t sBreakPoolOnce = PTHREAD_ONCE_INIT;
+
+static void NSICUBreakPoolDestroy(void *ptr) {
+   NSICUBreakPool *pool = (NSICUBreakPool *)ptr;
+   if (!pool) return;
+   for (int i = 0; i < 4; i++) {
+      if (pool->iter[i]) ubrk_close(pool->iter[i]);
+   }
+   free(pool);
+}
+
+static void NSICUBreakPoolInitKey(void) {
+   pthread_key_create(&sBreakPoolKey, NSICUBreakPoolDestroy);
+}
+
+static UBreakIterator *NSICUBreakIteratorForType(UBreakIteratorType type, const unichar *chars, NSUInteger length) {
+   int slot = 0;
+   switch (type) {
+      case UBRK_CHARACTER: slot = 0; break;
+      case UBRK_WORD:      slot = 1; break;
+      case UBRK_LINE:      slot = 2; break;
+      case UBRK_SENTENCE:  slot = 3; break;
+      default: return NULL;
+   }
+   pthread_once(&sBreakPoolOnce, NSICUBreakPoolInitKey);
+   NSICUBreakPool *pool = (NSICUBreakPool *)pthread_getspecific(sBreakPoolKey);
+   if (!pool) {
+      pool = (NSICUBreakPool *)calloc(1, sizeof(NSICUBreakPool));
+      if (!pool) return NULL;
+      pthread_setspecific(sBreakPoolKey, pool);
+   }
+   UErrorCode status = U_ZERO_ERROR;
+   if (!pool->iter[slot]) {
+      pool->iter[slot] = ubrk_open(type, "", NULL, 0, &status);
+      if (U_FAILURE(status)) {
+         pool->iter[slot] = NULL;
+         return NULL;
+      }
+   }
+   status = U_ZERO_ERROR;
+   ubrk_setText(pool->iter[slot], (const UChar *)chars, (int32_t)length, &status);
+   if (U_FAILURE(status))
+      return NULL;
+   return pool->iter[slot];
+}
+
 static NSRange NSComposedCharacterRange(NSString *self, NSUInteger index, NSRange range, BOOL forRange) {
-   NSUInteger length=[self length];
+   NSUInteger length = [self length];
    if (index >= length)
       return NSMakeRange(length, 0);
-   unichar *chars=NSZoneMalloc(NULL, length*sizeof(unichar));
+   unichar stackBuf[256];
+   unichar *chars = (length <= 256) ? stackBuf : NSZoneMalloc(NULL, length * sizeof(unichar));
    [self getCharacters:chars];
-   UErrorCode status=U_ZERO_ERROR;
-   UBreakIterator *iterator=ubrk_open(UBRK_CHARACTER, NULL, chars, (int32_t)length, &status);
-   NSRange result=NSMakeRange(index, 0);
-   if (U_SUCCESS(status)) {
-      int32_t start=ubrk_isBoundary(iterator, (int32_t)index) ?
-         (int32_t)index : ubrk_preceding(iterator, (int32_t)index+1);
-      int32_t end=ubrk_following(iterator, (int32_t)index);
+   UBreakIterator *iterator = NSICUBreakIteratorForType(UBRK_CHARACTER, chars, length);
+   NSRange result = NSMakeRange(index, 0);
+   if (iterator != NULL) {
+      int32_t start = ubrk_isBoundary(iterator, (int32_t)index) ?
+         (int32_t)index : ubrk_preceding(iterator, (int32_t)index + 1);
+      int32_t end = ubrk_following(iterator, (int32_t)index);
       if (forRange && range.length > 0) {
-         start=ubrk_preceding(iterator, (int32_t)range.location+1);
-         end=ubrk_following(iterator, (int32_t)NSMaxRange(range)-1);
+         start = ubrk_preceding(iterator, (int32_t)range.location + 1);
+         end = ubrk_following(iterator, (int32_t)NSMaxRange(range) - 1);
       }
       if (start >= 0 && end > start)
-         result=NSMakeRange((NSUInteger)start, (NSUInteger)(end-start));
-      ubrk_close(iterator);
+         result = NSMakeRange((NSUInteger)start, (NSUInteger)(end - start));
    }
-   NSZoneFree(NULL, chars);
+   if (chars != stackBuf)
+      NSZoneFree(NULL, chars);
    return result;
 }
 
@@ -1792,6 +1875,138 @@ static NSRange NSComposedCharacterRange(NSString *self, NSUInteger index, NSRang
 
 -(NSRange)rangeOfComposedCharacterSequencesForRange:(NSRange)range {
    return NSComposedCharacterRange(self, range.location, range, YES);
+}
+
+enum {
+   kNSEnumByLines = 0,
+   kNSEnumByParagraphs = 1,
+   kNSEnumByComposedCharacterSequences = 2,
+   kNSEnumByWords = 3,
+   kNSEnumBySentences = 4,
+   kNSEnumReverse = (1UL << 8),
+   kNSEnumSubstringNotRequired = (1UL << 9),
+   kNSEnumLocalized = (1UL << 10)
+};
+
+-(void)enumerateSubstringsInRange:(NSRange)range options:(NSUInteger)opts usingBlock:(void (^)(NSString *substring, NSRange substringRange, NSRange enclosingRange, BOOL *stop))block {
+   if (!block) return;
+   NSUInteger totalLen = [self length];
+   if (NSMaxRange(range) > totalLen)
+      [NSException raise:NSRangeException format:@"-[%@ %s] range {%lu, %lu} beyond length %lu", object_getClass(self), sel_getName(_cmd), (unsigned long)range.location, (unsigned long)range.length, (unsigned long)totalLen];
+   if (range.length == 0)
+      return;
+
+   NSUInteger unit = opts & 0xFF;
+   BOOL reverse = (opts & kNSEnumReverse) != 0;
+   BOOL skipSub = (opts & kNSEnumSubstringNotRequired) != 0;
+   BOOL stop = NO;
+
+   if (unit == kNSEnumByLines || unit == kNSEnumByParagraphs) {
+      NSUInteger cap = 32, count = 0;
+      NSRange *subRanges = (NSRange *)malloc(cap * sizeof(NSRange));
+      NSRange *encRanges = (NSRange *)malloc(cap * sizeof(NSRange));
+      NSUInteger pos = range.location;
+      NSUInteger endLimit = NSMaxRange(range);
+      while (pos < endLimit) {
+         NSUInteger s = 0, e = 0, ce = 0;
+         if (unit == kNSEnumByLines)
+            [self getLineStart:&s end:&e contentsEnd:&ce forRange:NSMakeRange(pos, 1)];
+         else
+            [self getParagraphStart:&s end:&e contentsEnd:&ce forRange:NSMakeRange(pos, 1)];
+         if (s < range.location) s = range.location;
+         if (e > endLimit) e = endLimit;
+         if (ce > endLimit) ce = endLimit;
+         if (ce < s) ce = s;
+         if (count == cap) {
+            cap *= 2;
+            subRanges = (NSRange *)realloc(subRanges, cap * sizeof(NSRange));
+            encRanges = (NSRange *)realloc(encRanges, cap * sizeof(NSRange));
+         }
+         subRanges[count] = NSMakeRange(s, ce - s);
+         encRanges[count] = NSMakeRange(s, e - s);
+         count++;
+         if (e <= pos) break;
+         pos = e;
+      }
+      if (reverse) {
+         for (NSUInteger idx = count; idx > 0 && !stop; idx--) {
+            NSRange sr = subRanges[idx - 1];
+            NSRange er = encRanges[idx - 1];
+            NSString *sub = skipSub ? nil : [self substringWithRange:sr];
+            block(sub, sr, er, &stop);
+         }
+      } else {
+         for (NSUInteger idx = 0; idx < count && !stop; idx++) {
+            NSRange sr = subRanges[idx];
+            NSRange er = encRanges[idx];
+            NSString *sub = skipSub ? nil : [self substringWithRange:sr];
+            block(sub, sr, er, &stop);
+         }
+      }
+      free(subRanges);
+      free(encRanges);
+      return;
+   }
+
+   UBreakIteratorType brkType = UBRK_CHARACTER;
+   if (unit == kNSEnumByWords) brkType = UBRK_WORD;
+   else if (unit == kNSEnumBySentences) brkType = UBRK_SENTENCE;
+   else brkType = UBRK_CHARACTER;
+
+   unichar stackBuf[256];
+   unichar *chars = (range.length <= 256) ? stackBuf : NSZoneMalloc(NULL, range.length * sizeof(unichar));
+   [self getCharacters:chars range:range];
+
+   UBreakIterator *it = NSICUBreakIteratorForType(brkType, chars, range.length);
+   NSUInteger cap = 32, count = 0;
+   NSRange *subRanges = (NSRange *)malloc(cap * sizeof(NSRange));
+   NSRange *encRanges = (NSRange *)malloc(cap * sizeof(NSRange));
+
+   if (it != NULL) {
+      int32_t prev = ubrk_first(it);
+      int32_t next = ubrk_next(it);
+      while (next != UBRK_DONE) {
+         BOOL keep = YES;
+         if (brkType == UBRK_WORD) {
+            int32_t rule = ubrk_getRuleStatus(it);
+            if (rule == UBRK_WORD_NONE) keep = NO;
+         }
+         if (keep && next > prev) {
+            if (count == cap) {
+               cap *= 2;
+               subRanges = (NSRange *)realloc(subRanges, cap * sizeof(NSRange));
+               encRanges = (NSRange *)realloc(encRanges, cap * sizeof(NSRange));
+            }
+            NSRange r = NSMakeRange(range.location + (NSUInteger)prev, (NSUInteger)(next - prev));
+            subRanges[count] = r;
+            encRanges[count] = r;
+            count++;
+         }
+         prev = next;
+         next = ubrk_next(it);
+      }
+   }
+
+   if (chars != stackBuf)
+      NSZoneFree(NULL, chars);
+
+   if (reverse) {
+      for (NSUInteger idx = count; idx > 0 && !stop; idx--) {
+         NSRange sr = subRanges[idx - 1];
+         NSRange er = encRanges[idx - 1];
+         NSString *sub = skipSub ? nil : [self substringWithRange:sr];
+         block(sub, sr, er, &stop);
+      }
+   } else {
+      for (NSUInteger idx = 0; idx < count && !stop; idx++) {
+         NSRange sr = subRanges[idx];
+         NSRange er = encRanges[idx];
+         NSString *sub = skipSub ? nil : [self substringWithRange:sr];
+         block(sub, sr, er, &stop);
+      }
+   }
+   free(subRanges);
+   free(encRanges);
 }
 
 typedef enum {

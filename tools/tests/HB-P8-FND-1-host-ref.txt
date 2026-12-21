@@ -1,0 +1,56 @@
+# HB-P8-FND-1 Host macOS Reference Output (arm64)
+=== OBJC ===
+CHECK PASS tfb_1_CFString
+CHECK PASS tfb_2_CFBoolean
+CHECK PASS tfb_3_CFArray
+CHECK PASS tfb_3_CFArray_immutable_mutation_throws
+CHECK PASS tfb_3_CFArray_fast_enum_and_copy
+CHECK PASS tfb_4_CFDictionary
+CHECK PASS tfb_5_CFSet
+CHECK PASS tfb_6_CFData
+CHECK PASS tfb_6_CFMutableData_ops
+CHECK PASS tfb_7_CFNumber
+CHECK PASS tfb_8_CFUUID
+CHECK PASS tfb_9_CFDate
+CHECK PASS tfb_10_CFURL
+CHECK PASS tfb_11_CFLocale
+CHECK PASS tfb_12_CFCalendar
+CHECK PASS tfb_13_CFTimeZone
+CHECK PASS tfb_14_CFError
+CHECK PASS tfb_15_CFCharacterSet
+CHECK PASS tfb_16_CFAttributedString
+CHECK PASS tfb_17a_CFReadStream
+CHECK PASS tfb_17b_CFWriteStream
+CHECK PASS tfb_18_CFRunLoopTimer
+CHECK PASS num_uint64_max_neq_minus1
+CHECK PASS num_uint64_max_gt_neg1
+CHECK PASS num_nan_vs_one
+CHECK PASS num_cfboolean_eq_one
+CHECK PASS num_uint64_value_roundtrip
+CHECK PASS enumerator_10k_bounded_rss
+CHECK PASS tagged_str_basic
+CHECK PASS runloop_main_matches_cf
+CHECK PASS runloop_current_matches_cf
+CHECK PASS runloop_gcd_main_queue_drained
+CHECK PASS runloop_nstimer_block_fired
+CHECK PASS runloop_perform_block_fired
+CHECK PASS nsstring_composed_char_zwj
+CHECK PASS nsstring_enumerate_substrings
+CHECK PASS nsstring_folding_turkic_and_width
+CHECK PASS nsvalue_getvalue_size_and_secure_coding
+CHECK PASS nsindexpath_getindexes_and_secure_coding
+CHECK PASS nsordered_collection_diff
+CHECKS=40
+FAILS=0
+HB-P8-FND-1-OBJC-PROBE-DONE
+=== SWIFT ===
+CHECK PASS swift_uuid_roundtrip
+CHECK PASS swift_data_utf8
+CHECK PASS swift_url_components
+CHECK PASS swift_date_interval
+CHECK PASS swift_json_codable_roundtrip
+CHECK PASS swift_objc_collection_bridging
+CHECK PASS swift_runloop_gcd_main
+CHECKS=7
+FAILS=0
+HB-P8-FND-1-SWIFT-PROBE-DONE

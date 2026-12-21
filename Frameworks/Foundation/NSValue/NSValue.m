@@ -10,6 +10,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSValue.h>
 #import <Foundation/NSData.h>
+#import <Foundation/NSCoder.h>
+#import <Foundation/NSException.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSAutoreleasePool-private.h>
 #import <Foundation/NSObjCRuntime.h>
@@ -120,6 +122,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSInvalidAbstractInvocation();
 }
 
+-(void)getValue:(void *)value size:(NSUInteger)size {
+   const char *type = [self objCType];
+   NSUInteger actualSize = 0, alignment = 0;
+   NSGetSizeAndAlignment(type, &actualSize, &alignment);
+   if (size < actualSize) {
+      [NSException raise:NSInvalidArgumentException
+                  format:@"-[NSValue getValue:size:]: buffer size %lu is smaller than value size %lu for type '%s'",
+                         (unsigned long)size, (unsigned long)actualSize, type ? type : ""];
+   }
+   [self getValue:value];
+}
+
 -(const char *)objCType {
    NSInvalidAbstractInvocation();
    return NULL;
@@ -133,13 +147,64 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return objc_lookUpClass("NSValue");
 }
 
++(BOOL)supportsSecureCoding {
+   return YES;
+}
+
+@end
+
+@interface NSValue (EdenSecureCoding) <NSSecureCoding>
+@end
+
+@implementation NSValue (EdenSecureCoding)
+
 -initWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
-   return self;
+   if ([coder allowsKeyedCoding]) {
+      NSString *typeStr = [coder decodeObjectOfClass:[NSString class] forKey:@"NS.type"];
+      NSData *bytesData = [coder decodeObjectOfClass:[NSData class] forKey:@"NS.bytes"];
+      if (typeStr == nil || bytesData == nil) {
+         [self release];
+         return nil;
+      }
+      const char *type = [typeStr UTF8String];
+      NSUInteger expectedSize = 0, alignment = 0;
+      NSGetSizeAndAlignment(type, &expectedSize, &alignment);
+      if ([bytesData length] < expectedSize) {
+         [self release];
+         return nil;
+      }
+      return [self initWithBytes:[bytesData bytes] objCType:type];
+   } else {
+      char *type = NULL;
+      [coder decodeValueOfObjCType:@encode(char *) at:&type];
+      if (type == NULL) {
+         [self release];
+         return nil;
+      }
+      NSUInteger size = 0, alignment = 0;
+      NSGetSizeAndAlignment(type, &size, &alignment);
+      void *buf = malloc(size > 0 ? size : 1);
+      [coder decodeValueOfObjCType:type at:buf];
+      id result = [self initWithBytes:buf objCType:type];
+      free(buf);
+      return result;
+   }
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   const char *type = [self objCType];
+   NSUInteger size = 0, alignment = 0;
+   NSGetSizeAndAlignment(type, &size, &alignment);
+   void *buf = malloc(size > 0 ? size : 1);
+   [self getValue:buf];
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeObject:[NSString stringWithUTF8String:type] forKey:@"NS.type"];
+      [coder encodeObject:[NSData dataWithBytes:buf length:size] forKey:@"NS.bytes"];
+   } else {
+      [coder encodeValueOfObjCType:@encode(char *) at:&type];
+      [coder encodeValueOfObjCType:type at:buf];
+   }
+   free(buf);
 }
 
 -nonretainedObjectValue {
