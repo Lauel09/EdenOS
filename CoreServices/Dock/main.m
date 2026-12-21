@@ -61,6 +61,7 @@
 
 #define DOCK_MAX_TILES 24
 #define DOCK_MAX_PINNED 16
+#define DOCK_MAX_TILE_WIDS 16
 #define DOCK_MAX_STACK_APPS 16
 #define DOCK_ICON_CACHE_SZ 32
 #define DOCK_ICON_TEX_DIM 128
@@ -108,8 +109,11 @@ typedef struct dock_tile {
     int is_minimized;
     int is_running;
     uint32_t wid;
+    uint32_t wids[DOCK_MAX_TILE_WIDS];
+    int wid_count;
     pid_t pid;
     char name[64];
+    char win_title[CA_TITLE_MAX];
     char exec_name[64];
     char bundle_id[64];
     char app_path[256];
@@ -155,6 +159,7 @@ enum {
 
 typedef struct dock_stack_app {
     char name[64];
+    char bundle_id[64];
     char app_path[256];
     int icon_src;
     uint8_t cr, cg, cb;
@@ -403,6 +408,7 @@ static void dock_close_ctx_locked(void);
 static void dock_close_stack_locked(void);
 static void dock_render_ctx_locked(void);
 static void dock_render_stack_locked(void);
+static const char *dock_harmony_icon_id(const char *name, const char *bundle_id);
 
 /* ---- Emergency 5x7 fallback font (only used if CoreText unavailable) ---- */
 static const uint8_t kFont[96][7] = {
@@ -1243,6 +1249,124 @@ static void dock_sls_flush(uint32_t wid, int w, int h) {
     mach_port_destroy(mach_task_self(), reply);
 }
 
+/* Window-ID -> (PID, app_name) owner cache populated from CA_MSG_WM_QUERY.
+ * AppKit client-side-decorated windows omit SLSSetWindowTitle so wi->title is empty;
+ * tracking focused_wid -> (active_pid, active_app) groups them accurately under their app. */
+#define DOCK_WID_OWNER_MAX 64
+typedef struct dock_wid_owner {
+    uint32_t wid;
+    pid_t pid;
+    char app_name[CA_TITLE_MAX];
+} dock_wid_owner_t;
+
+static pthread_mutex_t g_owner_lock = PTHREAD_MUTEX_INITIALIZER;
+static dock_wid_owner_t g_wid_owners[DOCK_WID_OWNER_MAX];
+
+static void dock_owner_record(uint32_t wid, pid_t pid, const char *app_name) {
+    if (wid == 0 || (pid <= 0 && (!app_name || !app_name[0])))
+        return;
+    pthread_mutex_lock(&g_owner_lock);
+    int slot = -1;
+    for (int i = 0; i < DOCK_WID_OWNER_MAX; i++) {
+        if (g_wid_owners[i].wid == wid) {
+            slot = i;
+            break;
+        }
+        if (g_wid_owners[i].wid == 0 && slot < 0)
+            slot = i;
+    }
+    if (slot < 0)
+        slot = DOCK_WID_OWNER_MAX - 1;
+    g_wid_owners[slot].wid = wid;
+    if (pid > 0)
+        g_wid_owners[slot].pid = pid;
+    if (app_name && app_name[0]) {
+        strncpy(g_wid_owners[slot].app_name, app_name, sizeof(g_wid_owners[slot].app_name) - 1);
+        g_wid_owners[slot].app_name[sizeof(g_wid_owners[slot].app_name) - 1] = '\0';
+    }
+    pthread_mutex_unlock(&g_owner_lock);
+}
+
+static int dock_owner_lookup(uint32_t wid, pid_t *out_pid, char *out_app, size_t out_sz) {
+    if (out_pid)
+        *out_pid = 0;
+    if (out_app && out_sz > 0)
+        out_app[0] = '\0';
+    if (wid == 0)
+        return 0;
+    int found = 0;
+    pthread_mutex_lock(&g_owner_lock);
+    for (int i = 0; i < DOCK_WID_OWNER_MAX; i++) {
+        if (g_wid_owners[i].wid == wid) {
+            if (out_pid)
+                *out_pid = g_wid_owners[i].pid;
+            if (out_app && out_sz > 0) {
+                strncpy(out_app, g_wid_owners[i].app_name, out_sz - 1);
+                out_app[out_sz - 1] = '\0';
+            }
+            found = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_owner_lock);
+    return found;
+}
+
+static void dock_owner_prune(const ca_msg_win_list_rep_t *wl) {
+    if (!wl)
+        return;
+    pthread_mutex_lock(&g_owner_lock);
+    for (int i = 0; i < DOCK_WID_OWNER_MAX; i++) {
+        if (g_wid_owners[i].wid == 0)
+            continue;
+        int alive = 0;
+        for (uint32_t j = 0; j < wl->count; j++) {
+            if (wl->wins[j].wid == g_wid_owners[i].wid) {
+                alive = 1;
+                break;
+            }
+        }
+        if (!alive)
+            memset(&g_wid_owners[i], 0, sizeof(g_wid_owners[i]));
+    }
+    pthread_mutex_unlock(&g_owner_lock);
+}
+
+static void dock_sls_poll_active_owner(void) {
+    if (g_carender == MACH_PORT_NULL)
+        return;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return;
+    ca_msg_wm_query_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = g_carender;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_WM_QUERY;
+    req.wid = 0;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
+                 500, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union {
+            ca_msg_wm_query_rep_t rep;
+            unsigned char raw[4096];
+        } rbuf;
+        memset(&rbuf, 0, sizeof(rbuf));
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply, 500,
+                     MACH_PORT_NULL) == KERN_SUCCESS &&
+            rbuf.rep.header.msgh_id == CA_MSG_WM_QUERY + 100 && rbuf.rep.status == 0) {
+            if (rbuf.rep.focused_wid != 0 &&
+                (rbuf.rep.active_pid > 0 || rbuf.rep.active_app[0] != '\0')) {
+                const char *aname =
+                    rbuf.rep.active_app[0] ? rbuf.rep.active_app : rbuf.rep.active_title;
+                dock_owner_record(rbuf.rep.focused_wid, (pid_t)rbuf.rep.active_pid, aname);
+            }
+        }
+    }
+    mach_port_destroy(mach_task_self(), reply);
+}
+
 static int dock_sls_win_list(ca_msg_win_list_rep_t *out) {
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
@@ -1270,6 +1394,8 @@ static int dock_sls_win_list(ca_msg_win_list_rep_t *out) {
         }
     }
     mach_port_destroy(mach_task_self(), reply);
+    if (rc == 0)
+        dock_sls_poll_active_owner();
     return rc;
 }
 
@@ -1924,9 +2050,97 @@ static void dock_compute_layout_locked(void) {
     }
 }
 
+static int dock_window_is_aux_or_hidden(const ca_win_info_t *wi) {
+    if (!wi || wi->wid == 0)
+        return 1;
+    if (!wi->onscreen)
+        return 1;
+    if (wi->w < 32 || wi->h < 32)
+        return 1;
+    /* Allow client-side-decorated AppKit windows (titled=0, title="") if full-sized or owned */
+    if (!wi->titled && !wi->title[0]) {
+        if (wi->w < 160 || wi->h < 100) {
+            if (!dock_owner_lookup(wi->wid, NULL, NULL, 0))
+                return 1;
+        }
+    }
+    return 0;
+}
+
+static int dock_title_matches_tile(const char *title, const dock_tile_t *t) {
+    if (!title || !title[0] || !t)
+        return 0;
+    if (t->name[0] &&
+        (strncasecmp(title, t->name, strlen(t->name)) == 0 || strcasestr(title, t->name) != NULL))
+        return 1;
+    if (t->exec_name[0] && strcasestr(title, t->exec_name) != NULL)
+        return 1;
+    if (t->win_title[0] && strcasecmp(title, t->win_title) == 0)
+        return 1;
+
+    /* Known EdenOS app window title conventions (Atlas/Filer, System Settings, Alacritty) */
+    int is_atlas = (strcasestr(t->bundle_id, "finder") != NULL ||
+                    strcasecmp(t->name, "Atlas") == 0 || strcasecmp(t->name, "Filer") == 0);
+    if (is_atlas) {
+        if (strcasestr(title, "Atlas") != NULL || strcasestr(title, "Filer") != NULL ||
+            strcasestr(title, "Finder") != NULL || strcasecmp(title, "Info") == 0 ||
+            dock_str_has_suffix_ci(title, " Info"))
+            return 1;
+    }
+    int is_settings = (strcasestr(t->bundle_id, "systempreferences") != NULL ||
+                       strcasestr(t->name, "Settings") != NULL);
+    if (is_settings) {
+        if (strcasestr(title, "System Settings") != NULL ||
+            strcasestr(title, "SystemSettings") != NULL ||
+            strcasestr(title, "System Preferences") != NULL ||
+            strcasestr(title, "Change Password") != NULL)
+            return 1;
+    }
+    int is_alacritty =
+        (strcasestr(t->bundle_id, "alacritty") != NULL || strcasecmp(t->name, "Alacritty") == 0 ||
+         strcasecmp(t->name, "Terminal") == 0);
+    if (is_alacritty) {
+        if (strcasestr(title, "Alacritty") != NULL || strcasestr(title, "Terminal") != NULL ||
+            strcasecmp(title, "zsh") == 0 || strcasecmp(title, "bash") == 0 ||
+            strcasecmp(title, "sh") == 0 || strcasecmp(title, "fish") == 0 ||
+            strcasecmp(title, "login") == 0 || strcasestr(title, "root@") != NULL ||
+            strcasestr(title, "eden@") != NULL || strstr(title, ":~") != NULL ||
+            dock_str_has_prefix_ci(title, "~/") || strcmp(title, "~") == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static void dock_tile_attach_window(dock_tile_t *t, const ca_win_info_t *wi, pid_t owner_pid) {
+    if (!t || !wi || wi->wid == 0)
+        return;
+    t->is_running = 1;
+    int seen = 0;
+    for (int k = 0; k < t->wid_count; k++) {
+        if (t->wids[k] == wi->wid) {
+            seen = 1;
+            break;
+        }
+    }
+    if (!seen && t->wid_count < DOCK_MAX_TILE_WIDS)
+        t->wids[t->wid_count++] = wi->wid;
+    if (t->wid == 0 || wi->focused || (wi->titled && wi->title[0] && !t->win_title[0])) {
+        t->wid = wi->wid;
+        if (wi->title[0]) {
+            strncpy(t->win_title, wi->title, sizeof(t->win_title) - 1);
+            t->win_title[sizeof(t->win_title) - 1] = '\0';
+        }
+    }
+    if (owner_pid > 0)
+        t->pid = owner_pid;
+    else if (t->pid == 0)
+        t->pid = dock_find_pid_for_app(t->name, t->exec_name, NULL, 0);
+}
+
 static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
     dock_init_pinned_apps_locked();
     g_tile_count = 0;
+    dock_owner_prune(wl);
 
     /* 1. Pinned apps (from com.apple.dock.plist or default Alacritty-first list) */
     for (int i = 0; i < g_pinned_count && g_tile_count < DOCK_MAX_TILES - 4; i++) {
@@ -1942,26 +2156,69 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
         t->icon_src = ic ? ic->source_kind : 0;
     }
 
-    /* 2. Match running windows from SkyLightServer -> mark pinned running or add transient */
+    /* 2. Match running windows from SkyLightServer -> group by app under pinned or transient tile */
     if (wl != NULL) {
         for (uint32_t i = 0; i < wl->count; i++) {
             const ca_win_info_t *wi = &wl->wins[i];
-            if (wi->minimized)
+            if (wi->minimized || dock_window_is_aux_or_hidden(wi))
                 continue;
+            pid_t opid = 0;
+            char oapp[CA_TITLE_MAX] = "";
+            (void)dock_owner_lookup(wi->wid, &opid, oapp, sizeof(oapp));
+
             int matched = 0;
             for (int j = 0; j < g_tile_count; j++) {
                 if (g_tiles[j].kind != DOCK_TILE_PINNED && g_tiles[j].kind != DOCK_TILE_TRANSIENT)
                     continue;
-                if (wi->title[0] &&
-                    (strncasecmp(wi->title, g_tiles[j].name, strlen(g_tiles[j].name)) == 0 ||
-                     strcasestr(wi->title, g_tiles[j].name) != NULL ||
-                     (g_tiles[j].exec_name[0] &&
-                      strcasestr(wi->title, g_tiles[j].exec_name) != NULL))) {
-                    g_tiles[j].is_running = 1;
-                    g_tiles[j].wid = wi->wid;
-                    if (g_tiles[j].pid == 0)
-                        g_tiles[j].pid =
-                            dock_find_pid_for_app(g_tiles[j].name, g_tiles[j].exec_name, NULL, 0);
+                if ((opid > 0 && g_tiles[j].pid == opid) ||
+                    (oapp[0] && dock_title_matches_tile(oapp, &g_tiles[j])) ||
+                    (wi->title[0] && dock_title_matches_tile(wi->title, &g_tiles[j]))) {
+                    dock_tile_attach_window(&g_tiles[j], wi, opid);
+                    matched = 1;
+                    break;
+                }
+            }
+            if (matched)
+                continue;
+
+            const char *eff_name = oapp[0] ? oapp : wi->title;
+            /* Never spawn a generic blank "App" tile for untitled helper/backing windows */
+            if (!eff_name[0]) {
+                for (int j = 0; j < g_tile_count; j++) {
+                    if (g_tiles[j].kind != DOCK_TILE_PINNED || g_tiles[j].wid != 0)
+                        continue;
+                    pid_t rp =
+                        dock_find_pid_for_app(g_tiles[j].name, g_tiles[j].exec_name, NULL, 0);
+                    if (rp > 0) {
+                        dock_tile_attach_window(&g_tiles[j], wi, rp);
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            /* Resolve PID/bundle before creating a transient tile so multi-window apps group cleanly */
+            char bpath[256] = "";
+            pid_t wpid =
+                opid > 0 ? opid : dock_find_pid_for_app(eff_name, NULL, bpath, sizeof(bpath));
+            if (!bpath[0]) {
+                char cand[256];
+                snprintf(cand, sizeof(cand), "/Applications/%s.app", eff_name);
+                if (access(cand, F_OK) == 0) {
+                    strncpy(bpath, cand, sizeof(bpath) - 1);
+                } else {
+                    snprintf(cand, sizeof(cand), "/usr/local/share/%s.app", eff_name);
+                    if (access(cand, F_OK) == 0)
+                        strncpy(bpath, cand, sizeof(bpath) - 1);
+                }
+            }
+            for (int j = 0; j < g_tile_count; j++) {
+                if (g_tiles[j].kind != DOCK_TILE_PINNED && g_tiles[j].kind != DOCK_TILE_TRANSIENT)
+                    continue;
+                if ((wpid > 0 && g_tiles[j].pid == wpid) ||
+                    (bpath[0] && g_tiles[j].app_path[0] &&
+                     strcmp(g_tiles[j].app_path, bpath) == 0)) {
+                    dock_tile_attach_window(&g_tiles[j], wi, wpid);
                     matched = 1;
                     break;
                 }
@@ -1972,29 +2229,15 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                 t->used = 1;
                 t->kind = DOCK_TILE_TRANSIENT;
                 t->is_pinned = 0;
-                t->is_running = 1;
-                t->wid = wi->wid;
-                strncpy(t->name, wi->title[0] ? wi->title : "App", sizeof(t->name) - 1);
+                t->pid = wpid;
+                strncpy(t->name, eff_name, sizeof(t->name) - 1);
                 dock_color_for_name(t->name, &t->cr, &t->cg, &t->cb);
-
-                char bpath[256] = "";
-                t->pid = dock_find_pid_for_app(t->name, NULL, bpath, sizeof(bpath));
-                if (!bpath[0]) {
-                    char cand[256];
-                    snprintf(cand, sizeof(cand), "/Applications/%s.app", t->name);
-                    if (access(cand, F_OK) == 0) {
-                        strncpy(bpath, cand, sizeof(bpath) - 1);
-                    } else {
-                        snprintf(cand, sizeof(cand), "/usr/local/share/%s.app", t->name);
-                        if (access(cand, F_OK) == 0)
-                            strncpy(bpath, cand, sizeof(bpath) - 1);
-                    }
-                }
                 if (bpath[0]) {
                     populate_tile_from_bundle(t, bpath);
                     dock_icon_entry_t *ic = dock_load_icon_locked(t->app_path);
                     t->icon_src = ic ? ic->source_kind : 0;
                 }
+                dock_tile_attach_window(t, wi, wpid);
             }
         }
     }
@@ -2128,10 +2371,11 @@ static void dock_write_ready_file_locked(void) {
             continue;
         fprintf(f,
                 "tile[%d]=%s cx=%d cy=%d running=%d min=%d badge=%s pinned=%d scale=%.2f "
-                "icon_src=%d pid=%d\n",
+                "icon_src=%d pid=%d wid=%u wids=%d\n",
                 ti++, g_tiles[i].name, g_dock_x + g_tiles[i].local_x, tile_cy,
                 g_tiles[i].is_running, g_tiles[i].is_minimized, g_tiles[i].badge,
-                g_tiles[i].is_pinned, g_tiles[i].scale, g_tiles[i].icon_src, (int)g_tiles[i].pid);
+                g_tiles[i].is_pinned, g_tiles[i].scale, g_tiles[i].icon_src, (int)g_tiles[i].pid,
+                g_tiles[i].wid, g_tiles[i].wid_count);
     }
     if (stack_idx >= 0) {
         int apps_open = (g_stack_open && g_stack_kind == DOCK_TILE_STACK_APPS) ? 1 : 0;
@@ -2140,6 +2384,16 @@ static void dock_write_ready_file_locked(void) {
                 "popup_h=%d\n",
                 g_dock_x + g_tiles[stack_idx].local_x, tile_cy, apps_open,
                 apps_open ? g_stack_app_count : 0, g_stack_x, g_stack_y, g_stack_w, g_stack_h);
+        if (apps_open) {
+            for (int si = 0; si < g_stack_app_count; si++) {
+                const char *hid =
+                    dock_harmony_icon_id(g_stack_apps[si].name, g_stack_apps[si].bundle_id);
+                fprintf(f, "stack_item[%d]=%s bundle_id=%s icon_src=%d harmony=%s\n", si,
+                        g_stack_apps[si].name,
+                        g_stack_apps[si].bundle_id[0] ? g_stack_apps[si].bundle_id : "-",
+                        g_stack_apps[si].icon_src, hid ? hid : "-");
+            }
+        }
     }
     if (downloads_idx >= 0) {
         int dl_open = (g_stack_open && g_stack_kind == DOCK_TILE_STACK_DOWNLOADS) ? 1 : 0;
@@ -2501,16 +2755,17 @@ static dock_harmony_icon_entry_t *dock_load_harmony_icon_locked(const char *app_
     return &g_harmony_icons[slot];
 }
 
-static void dock_draw_tile_icon_locked(uint8_t *base, size_t bpr, int W, int H,
-                                       const dock_tile_t *t, int tx, int ty, int sz, int pressed) {
-    if (t->kind == DOCK_TILE_STACK_APPS || t->kind == DOCK_TILE_STACK_DOWNLOADS) {
-        squircle_style_t st = dock_style_for_app(t->name, t->bundle_id, t->kind);
+static void dock_draw_app_icon_locked(uint8_t *base, size_t bpr, int W, int H, const char *name,
+                                      const char *bundle_id, const char *app_path,
+                                      dock_tile_kind_t kind, int tx, int ty, int sz, int pressed) {
+    if (kind == DOCK_TILE_STACK_APPS || kind == DOCK_TILE_STACK_DOWNLOADS) {
+        squircle_style_t st = dock_style_for_app(name, bundle_id, kind);
         dock_draw_squircle_icon_locked(base, bpr, W, H, tx, ty, sz, pressed, &st);
         return;
     }
 
     /* 1. EdenOS CoreUI Harmony first-party app icon (Modern vs Classic) */
-    const char *hid = dock_harmony_icon_id(t->name, t->bundle_id);
+    const char *hid = dock_harmony_icon_id(name, bundle_id);
     if (hid != NULL) {
         dock_harmony_icon_entry_t *hic = dock_load_harmony_icon_locked(hid, g_harmony_family);
         if (hic && hic->pixels) {
@@ -2526,7 +2781,7 @@ static void dock_draw_tile_icon_locked(uint8_t *base, size_t bpr, int W, int H,
     }
 
     /* 2. Real high-res bundle icon (Assets.car / CFBundleIconFile .icns / fallback .icns) */
-    dock_icon_entry_t *ic = t->app_path[0] ? dock_load_icon_locked(t->app_path) : NULL;
+    dock_icon_entry_t *ic = (app_path && app_path[0]) ? dock_load_icon_locked(app_path) : NULL;
     if (ic != NULL && ic->source_kind >= 1 && ic->source_kind <= 3) {
         int rad = sz / 4;
         fill_rrect(base, bpr, W, H, tx + 1, ty + 3, sz - 2, sz - 1, rad, 6, 10, 22,
@@ -2539,8 +2794,14 @@ static void dock_draw_tile_icon_locked(uint8_t *base, size_t bpr, int W, int H,
     }
 
     /* 3. Squircle + CoreUI vector symbol for generic apps */
-    squircle_style_t st = dock_style_for_app(t->name, t->bundle_id, t->kind);
+    squircle_style_t st = dock_style_for_app(name, bundle_id, kind);
     dock_draw_squircle_icon_locked(base, bpr, W, H, tx, ty, sz, pressed, &st);
+}
+
+static void dock_draw_tile_icon_locked(uint8_t *base, size_t bpr, int W, int H,
+                                       const dock_tile_t *t, int tx, int ty, int sz, int pressed) {
+    dock_draw_app_icon_locked(base, bpr, W, H, t->name, t->bundle_id, t->app_path, t->kind, tx, ty,
+                              sz, pressed);
 }
 
 static int dock_ensure_surface_size(IOSurfaceRef *surf_ptr, int *cur_w, int *cur_h, CGSWindowID wid,
@@ -3058,7 +3319,8 @@ static void dock_scan_applications_stack_locked(void) {
     g_stack_app_count = 0;
     char paths[DOCK_MAX_STACK_APPS][256];
     int n = 0;
-    static const char *const kScanDirs[] = {"/Applications", "/System/Applications", NULL};
+    static const char *const kScanDirs[] = {"/Applications", "/System/Applications",
+                                            "/usr/local/Applications", NULL};
     for (int di = 0; kScanDirs[di] != NULL && n < DOCK_MAX_STACK_APPS; di++) {
         DIR *d = opendir(kScanDirs[di]);
         if (d == NULL)
@@ -3066,23 +3328,28 @@ static void dock_scan_applications_stack_locked(void) {
         struct dirent *de;
         while ((de = readdir(d)) != NULL && n < DOCK_MAX_STACK_APPS) {
             size_t len = strlen(de->d_name);
-            if (len > 4 && strcmp(de->d_name + len - 4, ".app") == 0) {
+            if (len > 4 && strcasecmp(de->d_name + len - 4, ".app") == 0) {
                 char cand[256];
                 snprintf(cand, sizeof(cand), "%s/%s", kScanDirs[di], de->d_name);
-                dock_stack_add_candidate(paths, &n, DOCK_MAX_STACK_APPS, cand);
+                char plist_p[300], macos_p[300];
+                snprintf(plist_p, sizeof(plist_p), "%s/Contents/Info.plist", cand);
+                snprintf(macos_p, sizeof(macos_p), "%s/Contents/MacOS", cand);
+                if (access(plist_p, F_OK) == 0 || access(macos_p, F_OK) == 0)
+                    dock_stack_add_candidate(paths, &n, DOCK_MAX_STACK_APPS, cand);
             }
         }
         closedir(d);
     }
-    /* Include user-facing Atlas file manager in the Applications stack */
-    dock_stack_add_candidate(paths, &n, DOCK_MAX_STACK_APPS,
-                             "/System/Library/CoreServices/Atlas.app");
+    /* Include user-facing CoreServices apps in the Applications stack */
+    static const char *const kCoreUserApps[] = {"/System/Library/CoreServices/Atlas.app",
+                                                "/System/Library/CoreServices/DiskImageMounter.app",
+                                                "/System/Library/CoreServices/Installer.app", NULL};
+    for (int ci = 0; kCoreUserApps[ci] != NULL && n < DOCK_MAX_STACK_APPS; ci++) {
+        dock_stack_add_candidate(paths, &n, DOCK_MAX_STACK_APPS, kCoreUserApps[ci]);
+    }
 
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     for (int i = 0; i < n && g_stack_app_count < 12; i++) {
-        dock_stack_app_t *sa = &g_stack_apps[g_stack_app_count++];
-        memset(sa, 0, sizeof(*sa));
-        strncpy(sa->app_path, paths[i], sizeof(sa->app_path) - 1);
         NSString *nsPath = [NSString stringWithUTF8String:paths[i]];
         NSDictionary *info =
             [NSDictionary dictionaryWithContentsOfFile:
@@ -3092,7 +3359,29 @@ static void dock_scan_applications_stack_locked(void) {
             name = [info objectForKey:@"CFBundleName"];
         if (!name)
             name = [[nsPath lastPathComponent] stringByDeletingPathExtension];
-        strncpy(sa->name, [name UTF8String] ?: "App", sizeof(sa->name) - 1);
+        NSString *bid = [info objectForKey:@"CFBundleIdentifier"];
+        const char *name_c = [name isKindOfClass:[NSString class]] ? [name UTF8String] : "App";
+        const char *bid_c = [bid isKindOfClass:[NSString class]] ? [bid UTF8String] : "";
+
+        /* Deduplicate aliases/symlinks by bundle ID or display name */
+        int dup = 0;
+        for (int j = 0; j < g_stack_app_count; j++) {
+            if ((bid_c[0] && g_stack_apps[j].bundle_id[0] &&
+                 strcasecmp(g_stack_apps[j].bundle_id, bid_c) == 0) ||
+                strcasecmp(g_stack_apps[j].name, name_c) == 0) {
+                dup = 1;
+                break;
+            }
+        }
+        if (dup)
+            continue;
+
+        dock_stack_app_t *sa = &g_stack_apps[g_stack_app_count++];
+        memset(sa, 0, sizeof(*sa));
+        strncpy(sa->app_path, paths[i], sizeof(sa->app_path) - 1);
+        strncpy(sa->name, name_c ?: "App", sizeof(sa->name) - 1);
+        if (bid_c[0])
+            strncpy(sa->bundle_id, bid_c, sizeof(sa->bundle_id) - 1);
         dock_color_for_name(sa->name, &sa->cr, &sa->cg, &sa->cb);
         dock_icon_entry_t *ic = dock_load_icon_locked(sa->app_path);
         sa->icon_src = ic ? ic->source_kind : 0;
@@ -3178,57 +3467,62 @@ static void dock_render_stack_locked(void) {
     uint8_t sel_r = 15, sel_g = 118, sel_b = 110;
     dock_get_accent_rgb(&sel_r, &sel_g, &sel_b);
 
+    double sc = hm_clamp_scale(g_backing_scale);
+    int pad_x = hm_pt_to_px((double)STACK_PAD_X, sc);
+    int pad_y = hm_pt_to_px((double)STACK_PAD_Y, sc);
+    int hdr_h = hm_pt_to_px((double)STACK_HEADER_H, sc);
+    int cell_w = hm_pt_to_px((double)STACK_CELL_W, sc);
+    int cell_h = hm_pt_to_px((double)STACK_CELL_H, sc);
+    int cnt_w = hm_pt_to_px(80.0, sc);
+    int isz = hm_pt_to_px(44.0, sc);
+    int pad2 = hm_pt_to_px(2.0, sc);
+    int pad4 = hm_pt_to_px(4.0, sc);
+    int pad6 = hm_pt_to_px(6.0, sc);
+    int lbl_h = hm_pt_to_px(20.0, sc);
+
     /* Header title + subtle right-aligned item count */
     const char *sname = (g_stack_kind == DOCK_TILE_STACK_DOWNLOADS) ? "Downloads" : "Applications";
     char cnt_str[32];
     snprintf(cnt_str, sizeof(cnt_str), "%d %s", g_stack_app_count,
              g_stack_app_count == 1 ? "item" : "items");
-    dock_draw_ct_text(base, bpr, W, H, sname, g_font_hdr, STACK_PAD_X, 2, W - STACK_PAD_X * 2 - 64,
-                      STACK_HEADER_H - 4, 0, (double)(W - STACK_PAD_X * 2 - 64), fg_r, fg_g, fg_b,
-                      255);
-    dock_draw_ct_text(base, bpr, W, H, cnt_str, g_font_hdr_sub, W - STACK_PAD_X - 72, 2, 72,
-                      STACK_HEADER_H - 4, 2, 72.0, sub_r, sub_g, sub_b, 255);
-    fill_rrect(base, bpr, W, H, STACK_PAD_X, STACK_HEADER_H - 1, W - STACK_PAD_X * 2, 1, 0, sep_r,
+    dock_draw_ct_text(base, bpr, W, H, sname, g_font_hdr, pad_x, pad2, W - pad_x * 2 - cnt_w,
+                      hdr_h - pad4, 0, (double)(W - pad_x * 2 - cnt_w), fg_r, fg_g, fg_b, 255);
+    dock_draw_ct_text(base, bpr, W, H, cnt_str, g_font_hdr_sub, W - pad_x - cnt_w, pad2, cnt_w,
+                      hdr_h - pad4, 2, (double)cnt_w, sub_r, sub_g, sub_b, 255);
+    fill_rrect(base, bpr, W, H, pad_x, hdr_h - 1, W - pad_x * 2, (sc >= 1.5) ? 2 : 1, 0, sep_r,
                sep_g, sep_b, sep_a);
 
     if (g_stack_app_count == 0) {
-        dock_draw_ct_text(base, bpr, W, H, "Folder is empty", g_font_ctx, 0,
-                          STACK_HEADER_H + STACK_PAD_Y, W, STACK_CELL_H, 1, (double)(W - 24), sub_r,
-                          sub_g, sub_b, 255);
+        dock_draw_ct_text(base, bpr, W, H, "Folder is empty", g_font_ctx, 0, hdr_h + pad_y, W,
+                          cell_h, 1, (double)(W - pad_x * 2), sub_r, sub_g, sub_b, 255);
     }
 
     for (int i = 0; i < g_stack_app_count; i++) {
         int col = i % STACK_COLS;
         int row = i / STACK_COLS;
-        int cx0 = STACK_PAD_X + col * STACK_CELL_W;
-        int cy0 = STACK_HEADER_H + STACK_PAD_Y + row * STACK_CELL_H;
+        int cx0 = pad_x + col * cell_w;
+        int cy0 = hdr_h + pad_y + row * cell_h;
         int hov = (i == g_stack_hover_idx);
 
         if (hov) {
-            fill_rrect(base, bpr, W, H, cx0 + 3, cy0 + 2, STACK_CELL_W - 6, STACK_CELL_H - 4, 9,
-                       sel_r, sel_g, sel_b, g_dark_mode ? 225 : 230);
+            fill_rrect(base, bpr, W, H, cx0 + pad2, cy0 + pad2, cell_w - pad4, cell_h - pad4,
+                       hm_pt_to_px(9.0, sc), sel_r, sel_g, sel_b, g_dark_mode ? 225 : 230);
         }
 
-        int isz = 44;
-        int ix = cx0 + (STACK_CELL_W - isz) / 2;
-        int iy = cy0 + 6;
-        dock_icon_entry_t *ic =
-            (g_stack_kind == DOCK_TILE_STACK_APPS || g_stack_apps[i].icon_src != 0)
-                ? dock_load_icon_locked(g_stack_apps[i].app_path)
-                : NULL;
-        if (ic && ic->source_kind >= 1 && ic->source_kind <= 3) {
-            fill_rrect(base, bpr, W, H, ix + 1, iy + 3, isz - 2, isz - 1, isz / 4, 6, 10, 20,
-                       g_dark_mode ? 84 : 52);
-            dock_blit_premul_scaled(base, bpr, W, H, ic->pixels, DOCK_ICON_TEX_DIM,
-                                    DOCK_ICON_TEX_DIM, ix, iy, isz, isz);
+        int ix = cx0 + (cell_w - isz) / 2;
+        int iy = cy0 + pad6;
+        if (g_stack_kind == DOCK_TILE_STACK_APPS || g_stack_apps[i].icon_src != 0) {
+            dock_draw_app_icon_locked(base, bpr, W, H, g_stack_apps[i].name,
+                                      g_stack_apps[i].bundle_id, g_stack_apps[i].app_path,
+                                      DOCK_TILE_PINNED, ix, iy, isz, 0);
         } else {
             squircle_style_t st = dock_style_for_app(g_stack_apps[i].name, "", DOCK_TILE_PINNED);
             dock_draw_squircle_icon_locked(base, bpr, W, H, ix, iy, isz, 0, &st);
         }
 
         /* Crisp CoreText centered label with automatic ellipsis truncation */
-        dock_draw_ct_text(base, bpr, W, H, g_stack_apps[i].name, g_font_stack, cx0 + 4,
-                          iy + isz + 4, STACK_CELL_W - 8, 20, 1, (double)(STACK_CELL_W - 10),
+        dock_draw_ct_text(base, bpr, W, H, g_stack_apps[i].name, g_font_stack, cx0 + pad2,
+                          iy + isz + pad4, cell_w - pad4, lbl_h, 1, (double)(cell_w - pad6),
                           hov ? 255 : fg_r, hov ? 255 : fg_g, hov ? 255 : fg_b,
                           hov ? 255 : (g_dark_mode ? 236 : 230));
     }
@@ -3254,8 +3548,11 @@ static void dock_close_stack_locked(void) {
 }
 
 static void dock_open_stack_locked(dock_tile_kind_t kind) {
+    double sc = hm_clamp_scale(g_backing_scale);
+    int box_w = hm_pt_to_px((double)STACK_MAX_W, sc);
+    int max_h = hm_pt_to_px((double)STACK_MAX_H, sc);
     if (!dock_ensure_popup_window(&g_stack_wid, &g_stack_surf, &g_stack_surf_w, &g_stack_surf_h,
-                                  STACK_MAX_W, STACK_MAX_H, 23))
+                                  box_w, max_h, 23))
         return;
     dock_close_ctx_locked();
     g_stack_kind = kind;
@@ -3269,30 +3566,31 @@ static void dock_open_stack_locked(dock_tile_kind_t kind) {
         rows = 1;
     if (rows > 3)
         rows = 3;
-    int box_h = STACK_HEADER_H + STACK_PAD_Y * 2 + rows * STACK_CELL_H;
-    if (box_h > STACK_MAX_H)
-        box_h = STACK_MAX_H;
+    int box_h = hm_pt_to_px((double)(STACK_HEADER_H + STACK_PAD_Y * 2 + rows * STACK_CELL_H), sc);
+    if (box_h > max_h)
+        box_h = max_h;
 
     /* Find stack tile center */
-    int anchor_x = g_dock_x + g_dock_w - 40;
+    int anchor_x = g_dock_x + g_dock_w - hm_pt_to_px(40.0, sc);
     for (int i = 0; i < g_tile_count; i++) {
         if (g_tiles[i].kind == kind) {
             anchor_x = g_dock_x + g_tiles[i].local_x;
             break;
         }
     }
-    int px = anchor_x - STACK_MAX_W / 2;
-    if (px + STACK_MAX_W > g_disp_w - 8)
-        px = g_disp_w - STACK_MAX_W - 8;
-    if (px < 8)
-        px = 8;
-    int py = g_dock_y + g_pill_y_local - box_h - hm_pt_to_px(10.0, hm_clamp_scale(g_backing_scale));
-    if (py < CA_MENUBAR_HEIGHT + 8)
-        py = CA_MENUBAR_HEIGHT + 8;
+    int margin = hm_pt_to_px(8.0, sc);
+    int px = anchor_x - box_w / 2;
+    if (px + box_w > g_disp_w - margin)
+        px = g_disp_w - box_w - margin;
+    if (px < margin)
+        px = margin;
+    int py = g_dock_y + g_pill_y_local - box_h - hm_pt_to_px(10.0, sc);
+    if (py < CA_MENUBAR_HEIGHT + margin)
+        py = CA_MENUBAR_HEIGHT + margin;
 
     g_stack_x = px;
     g_stack_y = py;
-    g_stack_w = STACK_MAX_W;
+    g_stack_w = box_w;
     g_stack_h = box_h;
     g_stack_hover_idx = -1;
     g_stack_open = 1;
@@ -3493,12 +3791,94 @@ static void *dock_action_worker(void *arg) {
     if (!chosen)
         return NULL;
     int did_activate = 0;
-    if ((chosen->is_running || chosen->is_minimized) && chosen->wid != 0) {
-        int rc = dock_sls_activate(chosen->wid, chosen->name);
-        fprintf(stderr, "DOCK: click tile=%s activate wid=%u rc=%d\n", chosen->name, chosen->wid,
+    ca_msg_win_list_rep_t pre_wl;
+    memset(&pre_wl, 0, sizeof(pre_wl));
+    int have_pre_wl = (dock_sls_win_list(&pre_wl) == 0);
+
+    if (chosen->is_minimized && chosen->wid != 0) {
+        const char *atitle = chosen->win_title[0] ? chosen->win_title : chosen->name;
+        int rc = dock_sls_activate(chosen->wid, atitle);
+        fprintf(stderr, "DOCK: click tile=%s unminimize wid=%u rc=%d\n", chosen->name, chosen->wid,
                 rc);
         did_activate = 1;
-    } else if (chosen->app_path[0] != '\0') {
+    } else if (have_pre_wl) {
+        /* Raise all live onscreen windows matching this app, ending with its primary window */
+        uint32_t match_wids[DOCK_MAX_TILE_WIDS];
+        char match_titles[DOCK_MAX_TILE_WIDS][CA_TITLE_MAX];
+        int mcnt = 0;
+        uint32_t min_wid = 0;
+        char min_title[CA_TITLE_MAX] = "";
+        for (uint32_t i = 0; i < pre_wl.count; i++) {
+            const ca_win_info_t *wi = &pre_wl.wins[i];
+            int is_known_wid = (chosen->wid != 0 && wi->wid == chosen->wid);
+            for (int k = 0; !is_known_wid && k < chosen->wid_count; k++) {
+                if (chosen->wids[k] == wi->wid)
+                    is_known_wid = 1;
+            }
+            pid_t opid = 0;
+            char oapp[CA_TITLE_MAX] = "";
+            int owner_hit = 0;
+            if (dock_owner_lookup(wi->wid, &opid, oapp, sizeof(oapp))) {
+                if ((chosen->pid > 0 && opid == chosen->pid) ||
+                    (oapp[0] && dock_title_matches_tile(oapp, chosen)))
+                    owner_hit = 1;
+            }
+            int title_hit = dock_title_matches_tile(wi->title, chosen);
+            if (!is_known_wid && !owner_hit && !title_hit)
+                continue;
+            if (wi->minimized) {
+                if (min_wid == 0) {
+                    min_wid = wi->wid;
+                    strncpy(min_title, wi->title, sizeof(min_title) - 1);
+                }
+                continue;
+            }
+            if (dock_window_is_aux_or_hidden(wi))
+                continue;
+            if (mcnt < DOCK_MAX_TILE_WIDS) {
+                match_wids[mcnt] = wi->wid;
+                strncpy(match_titles[mcnt], wi->title, CA_TITLE_MAX - 1);
+                match_titles[mcnt][CA_TITLE_MAX - 1] = '\0';
+                mcnt++;
+            }
+        }
+        if (mcnt > 0) {
+            int primary = mcnt - 1;
+            for (int m = 0; m < mcnt; m++) {
+                if (match_wids[m] == chosen->wid) {
+                    primary = m;
+                    break;
+                }
+            }
+            int rc = -1;
+            for (int m = 0; m < mcnt; m++) {
+                if (m == primary)
+                    continue;
+                (void)dock_sls_activate(match_wids[m],
+                                        match_titles[m][0] ? match_titles[m] : chosen->name);
+            }
+            rc = dock_sls_activate(match_wids[primary],
+                                   match_titles[primary][0] ? match_titles[primary] : chosen->name);
+            fprintf(stderr, "DOCK: click tile=%s activate wid=%u count=%d rc=%d\n", chosen->name,
+                    match_wids[primary], mcnt, rc);
+            did_activate = 1;
+        } else if (min_wid != 0) {
+            int rc = dock_sls_activate(min_wid, min_title[0] ? min_title : chosen->name);
+            fprintf(stderr, "DOCK: click tile=%s restore-min wid=%u rc=%d\n", chosen->name, min_wid,
+                    rc);
+            did_activate = 1;
+        }
+    }
+
+    if (!did_activate && (chosen->is_running || chosen->is_minimized) && chosen->wid != 0) {
+        const char *atitle = chosen->win_title[0] ? chosen->win_title : chosen->name;
+        int rc = dock_sls_activate(chosen->wid, atitle);
+        fprintf(stderr, "DOCK: click tile=%s activate-fallback wid=%u rc=%d\n", chosen->name,
+                chosen->wid, rc);
+        did_activate = 1;
+    }
+
+    if (!did_activate && chosen->app_path[0] != '\0') {
         struct stat sb;
         Boolean is_dir = (stat(chosen->app_path, &sb) == 0 && S_ISDIR(sb.st_mode)) ? true : false;
         CFURLRef url = CFURLCreateFromFileSystemRepresentation(
@@ -3628,11 +4008,17 @@ static void dock_handle_left_click(int sx, int sy) {
     if (g_stack_open) {
         if (sx >= g_stack_x && sx < g_stack_x + g_stack_w && sy >= g_stack_y &&
             sy < g_stack_y + g_stack_h) {
-            int lx = sx - g_stack_x - STACK_PAD_X;
-            int ly = sy - (g_stack_y + STACK_HEADER_H + STACK_PAD_Y);
-            if (lx >= 0 && ly >= 0) {
-                int col = lx / STACK_CELL_W;
-                int row = ly / STACK_CELL_H;
+            double sc = hm_clamp_scale(g_backing_scale);
+            int pad_x = hm_pt_to_px((double)STACK_PAD_X, sc);
+            int pad_y = hm_pt_to_px((double)STACK_PAD_Y, sc);
+            int hdr_h = hm_pt_to_px((double)STACK_HEADER_H, sc);
+            int cell_w = hm_pt_to_px((double)STACK_CELL_W, sc);
+            int cell_h = hm_pt_to_px((double)STACK_CELL_H, sc);
+            int lx = sx - g_stack_x - pad_x;
+            int ly = sy - (g_stack_y + hdr_h + pad_y);
+            if (lx >= 0 && ly >= 0 && cell_w > 0 && cell_h > 0) {
+                int col = lx / cell_w;
+                int row = ly / cell_h;
                 int idx = row * STACK_COLS + col;
                 if (col >= 0 && col < STACK_COLS && idx >= 0 && idx < g_stack_app_count) {
                     memset(&stack_launch, 0, sizeof(stack_launch));
@@ -3820,11 +4206,17 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
         int ns = -1;
         if (g_cur_x >= g_stack_x && g_cur_x < g_stack_x + g_stack_w && g_cur_y >= g_stack_y &&
             g_cur_y < g_stack_y + g_stack_h) {
-            int lx = g_cur_x - g_stack_x - STACK_PAD_X;
-            int ly = g_cur_y - (g_stack_y + STACK_HEADER_H + STACK_PAD_Y);
-            if (lx >= 0 && ly >= 0) {
-                int col = lx / STACK_CELL_W;
-                int row = ly / STACK_CELL_H;
+            double sc = hm_clamp_scale(g_backing_scale);
+            int pad_x = hm_pt_to_px((double)STACK_PAD_X, sc);
+            int pad_y = hm_pt_to_px((double)STACK_PAD_Y, sc);
+            int hdr_h = hm_pt_to_px((double)STACK_HEADER_H, sc);
+            int cell_w = hm_pt_to_px((double)STACK_CELL_W, sc);
+            int cell_h = hm_pt_to_px((double)STACK_CELL_H, sc);
+            int lx = g_cur_x - g_stack_x - pad_x;
+            int ly = g_cur_y - (g_stack_y + hdr_h + pad_y);
+            if (lx >= 0 && ly >= 0 && cell_w > 0 && cell_h > 0) {
+                int col = lx / cell_w;
+                int row = ly / cell_h;
                 int idx = row * STACK_COLS + col;
                 if (col >= 0 && col < STACK_COLS && idx >= 0 && idx < g_stack_app_count)
                     ns = idx;
