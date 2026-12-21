@@ -4,7 +4,7 @@ MK_WERROR = no
 MK_PIE = no
 SRCS = main.m
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-I${.CURDIR} -I${.CURDIR}/../SkyLightServer -I${ROOT_SOURCE_DIR}/Frameworks \
+	-I${.CURDIR} -I${.CURDIR}/../SkyLightServer -I${ROOT_SOURCE_DIR}/Frameworks -I${ROOT_SOURCE_DIR}/include \
 	-iframework ${EDEN_SDKROOT}/System/Library/Frameworks \
 	-iframework ${SYSROOT_DIR}/System/Library/Frameworks \
 	-iframework ${SYSROOT_DIR}/System/Library/PrivateFrameworks \

@@ -150,6 +150,7 @@ build_and_stage() {
         -I"$ROOT/CoreServices/Dock" \
         -I"$ROOT/CoreServices/SkyLightServer" \
         -I"$ROOT/Frameworks" \
+        -I"$ROOT/include" \
         -iframework "$sdk/System/Library/Frameworks" \
         -iframework "$sysroot/System/Library/Frameworks" \
         -iframework "$sysroot/System/Library/PrivateFrameworks" \
