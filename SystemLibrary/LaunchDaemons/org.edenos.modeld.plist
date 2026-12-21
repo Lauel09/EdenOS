@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.edenos.modeld</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/System/Library/CoreServices/eden-modeld</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>org.edenos.modeld</key>
+		<true/>
+		<key>org.edenos.modeld.xpc</key>
+		<true/>
+	</dict>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>KeepAlive</key>
+	<false/>
+	<key>EnablePressuredExit</key>
+	<true/>
+	<key>EnableTransactions</key>
+	<true/>
+	<key>ExitTimeOut</key>
+	<integer>15</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>POSIXSpawnType</key>
+	<string>Adaptive</string>
+	<key>JetsamProperties</key>
+	<dict>
+		<key>JetsamPriority</key>
+		<integer>40</integer>
+		<key>JetsamMemoryLimit</key>
+		<integer>1024</integer>
+		<key>ActiveHardMemoryLimit</key>
+		<integer>1024</integer>
+		<key>InactiveHardMemoryLimit</key>
+		<integer>64</integer>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>
