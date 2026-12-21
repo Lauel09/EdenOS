@@ -15,6 +15,7 @@ SRCS = \
     algorithms/e7_utils.c \
     algorithms/e7_digests.c \
     algorithms/e7_aes.c \
+    algorithms/e7_aes_xts.c \
     algorithms/yarrow/comp.c \
     algorithms/yarrow/smf.c \
     algorithms/yarrow/sha1mod.c \
@@ -71,6 +72,8 @@ SRCS += algorithms/ccrandom.c
 .if defined(XNU12377_HDRS)
 CFLAGS := -I${XNU12377_HDRS} ${CFLAGS}
 .endif
+.else
+CFLAGS += -mno-avx -mno-avx2 -mno-fma
 .endif
 
 .include <rvn.kext.mk>

@@ -9,6 +9,7 @@
 #include <corecrypto/ccaes.h>
 #include <stdint.h>
 #include <string.h>
+#include "e7_aes_internal.h"
 
 /* Legacy AES128_* context contract (11 round keys of 16 bytes for AES-128).
  * Declared locally so the old unknown-origin aes128.h can be deleted. */
@@ -57,7 +58,7 @@ static const uint8_t inv_sbox[256] = {
 0x17,0x2b,0x04,0x7e,0xba,0x77,0xd6,0x26,0xe1,0x69,0x14,0x63,0x55,0x21,0x0c,0x7d
 };
 
-struct e7_aes_ctx { uint8_t rk[240]; unsigned nr; };
+/* struct e7_aes_ctx defined in e7_aes_internal.h */
 
 static uint8_t gmul(uint8_t a, uint8_t b)
 {
@@ -235,3 +236,10 @@ void AES128_CBC_decrypt(const struct _pdcmode_aes128_ctx *ctx, struct pdccbc_iv 
     struct e7_aes_ctx tmp; e7_legacy_load(&tmp, ctx);
     e7_cbc_dec((const cccbc_ctx *)&tmp, (cccbc_iv *)iv, nb, in, out);
 }
+
+int e7_aes_set_key(struct e7_aes_ctx *ctx, size_t klen, const void *key)
+{ return e7_set_key(ctx, klen, key); }
+void e7_aes_block_encrypt(const struct e7_aes_ctx *ctx, const uint8_t *in, uint8_t *out)
+{ e7_block_encrypt(ctx, in, out); }
+void e7_aes_block_decrypt(const struct e7_aes_ctx *ctx, const uint8_t *in, uint8_t *out)
+{ e7_block_decrypt(ctx, in, out); }

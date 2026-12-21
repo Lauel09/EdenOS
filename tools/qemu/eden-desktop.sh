@@ -638,10 +638,10 @@ PY
     printf '#!/bin/sh\nexec /usr/bin/touch -h "$@"\n' > "$_mk_bin/touch"
     chmod +x "$_mk_bin/touch"
     if [ -n "$BOOT_ARGS" ]; then
-        PATH="$_mk_bin:$PATH" sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 128 \
+        PATH="$_mk_bin:$PATH" sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
             --root "$STAGE_ROOT" --boot-args "$BOOT_ARGS" -o "$DISK_IMG"
     else
-        PATH="$_mk_bin:$PATH" sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 128 \
+        PATH="$_mk_bin:$PATH" sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
             --root "$STAGE_ROOT" -o "$DISK_IMG"
     fi
     rm -rf "$_mk_bin" "$STAGE_ROOT"

@@ -3493,6 +3493,9 @@ memorystatus_avail_pages_below_pressure(void)
  * key off of the system having dynamic swap support. With full swap support,
  * the system shouldn't really need to worry about various page thresholds.
  */
+	if (VM_CONFIG_SWAP_IS_ACTIVE) {
+		return FALSE;
+	}
 	return memorystatus_available_pages <= memorystatus_available_pages_pressure;
 #else /* CONFIG_EMBEDDED */
 	return FALSE;
@@ -3503,6 +3506,9 @@ static boolean_t
 memorystatus_avail_pages_below_critical(void)
 {
 #if CONFIG_EMBEDDED
+	if (VM_CONFIG_SWAP_IS_ACTIVE) {
+		return FALSE;
+	}
 	return memorystatus_available_pages <= memorystatus_available_pages_critical;
 #else /* CONFIG_EMBEDDED */
 	return FALSE;
@@ -3548,6 +3554,12 @@ static boolean_t
 memorystatus_action_needed(void)
 {
 #if CONFIG_EMBEDDED
+	if (VM_CONFIG_SWAP_IS_ACTIVE) {
+		return is_reason_thrashing(kill_under_pressure_cause) ||
+		       is_reason_zone_map_exhaustion(kill_under_pressure_cause) ||
+		       ((memorystatus_available_pages <= memorystatus_available_pages_critical) &&
+		        (memstat_bucket[JETSAM_PRIORITY_IDLE].count > 0));
+	}
 	return is_reason_thrashing(kill_under_pressure_cause) ||
 	       is_reason_zone_map_exhaustion(kill_under_pressure_cause) ||
 	       memorystatus_available_pages <= memorystatus_available_pages_pressure;
@@ -4004,6 +4016,7 @@ memorystatus_thread(void *param __unused, wait_result_t wr __unused)
 
 		/* Only unlimited jetsam threads should act aggressive */
 		if (!jetsam_thread->limit_to_low_bands &&
+		    !(VM_CONFIG_SWAP_IS_ACTIVE && cause == kMemorystatusKilledVMPageShortage) &&
 		    memorystatus_act_aggressive(cause, jetsam_reason, &jld_idle_kills, &corpse_list_purged, &post_snapshot, &memory_reclaimed)) {
 			total_memory_reclaimed += memory_reclaimed;
 			goto done;
@@ -4873,7 +4886,17 @@ memorystatus_pages_update(unsigned int pages_avail)
 	vm_pressure_response();
 
 	if (memorystatus_available_pages <= memorystatus_available_pages_pressure) {
-		if (memorystatus_hwm_candidates || (memorystatus_available_pages <= memorystatus_available_pages_critical)) {
+		if (!VM_CONFIG_SWAP_IS_ACTIVE) {
+			if (memorystatus_hwm_candidates || (memorystatus_available_pages <= memorystatus_available_pages_critical)) {
+				memorystatus_thread_wake();
+			}
+		} else if ((memorystatus_available_pages <= memorystatus_available_pages_critical) &&
+		    (memstat_bucket[JETSAM_PRIORITY_IDLE].count > 0)) {
+			/*
+			 * With dynamic swap active on arm64 desktop, only wake jetsam on
+			 * page shortage when explicit JETSAM_PRIORITY_IDLE candidates exist;
+			 * non-idle processes should compress and swap cleanly instead.
+			 */
 			memorystatus_thread_wake();
 		}
 	}
@@ -5333,6 +5356,11 @@ memorystatus_kill_top_process(boolean_t any, boolean_t sort_flag, uint32_t cause
 	}
 
 	local_max_kill_prio = max_kill_priority;
+	if (VM_CONFIG_SWAP_IS_ACTIVE &&
+	    cause == kMemorystatusKilledVMPageShortage &&
+	    local_max_kill_prio > JETSAM_PRIORITY_IDLE) {
+		local_max_kill_prio = JETSAM_PRIORITY_IDLE;
+	}
 
 	force_new_snapshot = FALSE;
 
