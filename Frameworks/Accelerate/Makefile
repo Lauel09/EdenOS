@@ -39,11 +39,14 @@ LD_PATH_FLAG =
 
 THIRD_PARTY_MATH_MEDIA ?= ${.CURDIR:H:H:H}/build/third_party/math-media-${MATH_MEDIA_ARCH}
 THIRD_PARTY_ACCEL_DEPS ?= ${.CURDIR:H:H:H}/build/third_party/accelerate-deps-${MATH_MEDIA_ARCH}
+THIRD_PARTY_VIMAGE_DEPS ?= ${.CURDIR:H:H:H}/build/third_party/vimage-deps-${MATH_MEDIA_ARCH}
 OPENBLAS_LP64  = ${THIRD_PARTY_MATH_MEDIA}/lib/libopenblas_lp64.a
 OPENBLAS_ILP64 = ${THIRD_PARTY_MATH_MEDIA}/lib/libopenblas_ilp64.a
 POCKETFFT_LIB  = ${THIRD_PARTY_MATH_MEDIA}/lib/libpocketfft.a
 SLEEF_LIB      = ${THIRD_PARTY_ACCEL_DEPS}/lib/libsleef.a
 EIGEN_INC      = ${THIRD_PARTY_ACCEL_DEPS}/include/eigen3
+LIBYUV_LIB     = ${THIRD_PARTY_VIMAGE_DEPS}/lib/libyuv.a
+LIBYUV_INC     = ${THIRD_PARTY_VIMAGE_DEPS}/include
 
 .if defined(MAKEOBJDIRPREFIX) && !empty(MAKEOBJDIRPREFIX) && "${.OBJDIR}" == "${.CURDIR}"
 BUILD_OUT = ${MAKEOBJDIRPREFIX}${.CURDIR}
@@ -93,6 +96,8 @@ COMMON_LDFLAGS = -arch ${CLANG_ARCH} --target=${TARGET_TRIPLE} \
 
 PLACEHOLDER_LIBS = libBNNS
 
+VIMAGE_HEADERS = vImage.h vImage_Types.h vImage_Utilities.h Alpha.h Conversion.h Convolution.h Geometry.h Histogram.h Transform.h
+VIMAGE_SRCS    = vImage_buffer vImage_alpha vImage_geometry vImage_convert_yuv vImage_convolve vImage_histogram
 VECLIB_HEADERS = vecLib.h lapack_version.h lapack_types.h thread_api.h cblas.h lapack.h vDSP.h vForce.h
 VECLIB_LA_HEADERS = LinearAlgebra.h base.h object.h matrix.h vector.h arithmetic.h norms.h linear_systems.h splat.h
 VECLIB_SPARSE_HEADERS = Sparse.h Types.h BLAS.h Solve.h
@@ -112,7 +117,9 @@ build-accelerate:
 		"${VECLIB_VER}/Modules" "${VECLIB_VER}/Resources"
 	# 1. Stage headers & bundle symlinks
 	cp -f "${.CURDIR}/Accelerate.h" "${ACCEL_VER}/Headers/Accelerate.h"
-	cp -f "${.CURDIR}/vImage/vImage.h" "${VIMAGE_VER}/Headers/vImage.h"
+.for h in ${VIMAGE_HEADERS}
+	cp -f "${.CURDIR}/vImage/${h}" "${VIMAGE_VER}/Headers/${h}"
+.endfor
 .for h in ${VECLIB_HEADERS}
 	cp -f "${.CURDIR}/vecLib/${h}" "${VECLIB_VER}/Headers/${h}"
 .endfor
@@ -157,11 +164,21 @@ build-accelerate:
 		> "${VIMAGE_VER}/Modules/module.modulemap"
 	# 2. Compile shared empty.o for pure umbrellas & placeholder slots
 	${CC} ${COMMON_CFLAGS} -c "${.CURDIR}/vecLib/empty.c" -o "${BUILD_OUT}/obj/empty.o"
-	# 3. Build vImage.framework/Versions/A/vImage (cur 627.1.1, compat 1.0.0)
-	${CC} ${COMMON_CFLAGS} -I"${.CURDIR}/vImage" \
-		-c "${.CURDIR}/vImage/vImage.c" -o "${BUILD_OUT}/obj/vImage.o"
+	# 3. Build vImage.framework/Versions/A/vImage (cur 627.1.1, compat 1.0.0, libyuv BSD-3-Clause)
+.for s in ${VIMAGE_SRCS}
+	${CC} ${COMMON_CFLAGS} -F"${SUBFWS_DIR}" -I"${.CURDIR}/vImage" -I"${LIBYUV_INC}" \
+		-c "${.CURDIR}/vImage/${s}.c" -o "${BUILD_OUT}/obj/${s}.o"
+.endfor
 	${CC} -shared -dylib ${COMMON_LDFLAGS} \
-		-o "${VIMAGE_VER}/vImage" "${BUILD_OUT}/obj/vImage.o" \
+		-o "${VIMAGE_VER}/vImage" \
+		"${BUILD_OUT}/obj/vImage_buffer.o" \
+		"${BUILD_OUT}/obj/vImage_alpha.o" \
+		"${BUILD_OUT}/obj/vImage_geometry.o" \
+		"${BUILD_OUT}/obj/vImage_convert_yuv.o" \
+		"${BUILD_OUT}/obj/vImage_convolve.o" \
+		"${BUILD_OUT}/obj/vImage_histogram.o" \
+		"${LIBYUV_LIB}" \
+		-Wl,-exported_symbols_list,"${.CURDIR}/vImage/exports.txt" \
 		-Wl,-install_name,"${VIMAGE_INAME}" \
 		-Wl,-current_version,627.1.1 -Wl,-compatibility_version,1.0.0 \
 		-lm -lSystem
