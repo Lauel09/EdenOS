@@ -36,6 +36,19 @@ int sl_vk_comp_resize(uint32_t width, uint32_t height);
 /* Upload pre-baked twilight wallpaper into resident VkImage (zero per-frame memcpy). */
 int sl_vk_comp_upload_wallpaper(const uint32_t *bgra, uint32_t width, uint32_t height);
 
+/* Callback invoked by SLVulkanCompositor to rasterize a window's titlebar into
+ * a cached premultiplied BGRA8888 texture (width = win->w, height = CA_TITLEBAR_HEIGHT). */
+typedef void (*sl_vk_titlebar_render_fn)(uint8_t *dst_bgra,
+                                         uint32_t dst_stride,
+                                         const ca_window_snapshot_t *win,
+                                         int dark_mode,
+                                         const ca_desktop_snapshot_t *desk,
+                                         float backing_scale);
+
+/* Register the titlebar rasterizer so titled windows are composited in exact
+ * back-to-front Z-order inside the Vulkan frame pass. */
+void sl_vk_comp_set_titlebar_renderer(sl_vk_titlebar_render_fn fn);
+
 /* Evict a closed/dead IOSurfaceID immediately from the GPU texture cache. */
 void sl_vk_comp_evict_surface(uint32_t iosurface_id);
 

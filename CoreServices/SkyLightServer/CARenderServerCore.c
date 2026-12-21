@@ -445,6 +445,12 @@ static void virtiogpu_flush_rect_locked(int x, int y, int w, int h)
 static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h);
 struct ca_chrome_lut;
 static const struct ca_chrome_lut *get_chrome_lut(float scale);
+static void vk_render_window_titlebar_cb(uint8_t *dst_bgra,
+                                         uint32_t dst_stride,
+                                         const ca_window_snapshot_t *win,
+                                         int dark_mode,
+                                         const ca_desktop_snapshot_t *desk,
+                                         float backing_scale);
 
 static void ca_display_probe_internal_locked(int force_reprobe)
 {
@@ -486,9 +492,14 @@ static void ca_display_probe_internal_locked(int force_reprobe)
         return;
     }
 
-    /* On initial boot with IOVirtIOGPU, ensure default 1280x800 mode */
-    if (first_probe && (fb.fb_width != (int)CA_DEFAULT_DISP_WIDTH ||
-                        fb.fb_height != (int)CA_DEFAULT_DISP_HEIGHT)) {
+    /* On initial boot with IOVirtIOGPU, ensure default 1280x800 mode unless
+     * EDEN_HIDPI=2 explicitly requests preserving a 2x Retina (>=2560x1440) boot mode. */
+    const char *hidpi_env = getenv("EDEN_HIDPI");
+    int keep_hidpi_boot = (hidpi_env != NULL && strcmp(hidpi_env, "2") == 0 &&
+                           fb.fb_width >= 2560 && fb.fb_height >= 1440);
+    if (first_probe && !keep_hidpi_boot &&
+        (fb.fb_width != (int)CA_DEFAULT_DISP_WIDTH ||
+         fb.fb_height != (int)CA_DEFAULT_DISP_HEIGHT)) {
         if (virtiogpu_set_mode_locked(CA_DEFAULT_DISP_WIDTH, CA_DEFAULT_DISP_HEIGHT) == 0) {
             memset(&fb, 0, sizeof(fb));
             stride = 0;
@@ -603,9 +614,12 @@ static void ca_display_probe_internal_locked(int force_reprobe)
     } else {
         (void)sl_vk_comp_resize(g_disp.width, g_disp.height);
     }
-    if (sl_vk_comp_is_active() && g_disp.wallpaper_cache != NULL) {
-        (void)sl_vk_comp_upload_wallpaper(g_disp.wallpaper_cache,
-                                          g_disp.width, g_disp.height);
+    if (sl_vk_comp_is_active()) {
+        sl_vk_comp_set_titlebar_renderer(vk_render_window_titlebar_cb);
+        if (g_disp.wallpaper_cache != NULL) {
+            (void)sl_vk_comp_upload_wallpaper(g_disp.wallpaper_cache,
+                                              g_disp.width, g_disp.height);
+        }
     }
 
     vblank_page_init_locked();
@@ -1787,6 +1801,32 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
                 }
             }
         }
+    } else if (!dark_mode) {
+        /* Subtle warm-parchment translucent wash so Light-mode translucent titlebars
+         * harmonize with the content body and preserve crisp dark title text contrast. */
+        uint8_t wr = win->focused ? 244 : 236;
+        uint8_t wg = win->focused ? 241 : 233;
+        uint8_t wb = win->focused ? 235 : 226;
+        uint8_t wa = win->focused ? 168 : 148;
+        for (int py = tb_clip.y0; py < tb_clip.y1; py++) {
+            int ty_rel = py - tb_y;
+            uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
+            for (int px_x = tb_clip.x0; px_x < tb_clip.x1; px_x++) {
+                uint8_t ca = 255;
+                if (ty_rel < r) {
+                    int lx = px_x - x;
+                    int rx = (x + w - 1) - px_x;
+                    if (lx < r) ca = lut->corner_alpha[ty_rel][lx];
+                    else if (rx < r) ca = lut->corner_alpha[ty_rel][rx];
+                }
+                if (ca == 0) continue;
+                uint8_t ea = (uint8_t)(((uint32_t)wa * ca + 127u) / 255u);
+                uint8_t sr = (uint8_t)(((uint32_t)wr * ea + 127u) / 255u);
+                uint8_t sg = (uint8_t)(((uint32_t)wg * ea + 127u) / 255u);
+                uint8_t sb = (uint8_t)(((uint32_t)wb * ea + 127u) / 255u);
+                row[px_x] = blend_src_over_bgra(row[px_x], sr, sg, sb, ea);
+            }
+        }
     }
 
     /* Subtle top inner specular highlight across the straight titlebar crown */
@@ -1853,6 +1893,23 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
         fill_solid_bgra(base, stride, full, x + r, tb_y, w - 2 * r, 2, 15, 118, 110, 255);
         fill_solid_bgra(base, stride, full, x + r, y + h - 1, w - 2 * r, 2, 15, 118, 110, 255);
     }
+}
+
+static void vk_render_window_titlebar_cb(uint8_t *dst_bgra,
+                                         uint32_t dst_stride,
+                                         const ca_window_snapshot_t *win,
+                                         int dark_mode,
+                                         const ca_desktop_snapshot_t *desk,
+                                         float backing_scale)
+{
+    if (dst_bgra == NULL || win == NULL || win->w <= 0)
+        return;
+    ca_window_snapshot_t local_win = *win;
+    local_win.x = 0;
+    local_win.y = CA_TITLEBAR_HEIGHT;
+    struct ca_clip tb_full = { 0, 0, local_win.w, CA_TITLEBAR_HEIGHT };
+    const struct ca_chrome_lut *lut = get_chrome_lut(backing_scale);
+    draw_window_chrome_bgra(dst_bgra, dst_stride, tb_full, &local_win, dark_mode, desk, lut);
 }
 
 static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
@@ -2676,17 +2733,11 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                         wins, nwins, &desk, g_disp.backing_scale,
                         &presented_via_blob);
                     if (vk_used) {
-                        /* Overlay titlebar chrome, layer contexts, menubar, HUD, and fallback cursor */
+                        /* Window titlebars and specular rims were composited in exact Z-order
+                         * inside SLVulkanCompositor; overlay only top-most layer contexts,
+                         * menubar, menubar extras, HUD, and fallback cursor. */
                         for (int i = 0; i < nclips; i++) {
                             struct ca_clip dirty = clips[i];
-                            for (size_t wi = 0; wi < nwins; wi++) {
-                                if (wins[wi].menubar_extra || !wins[wi].titled)
-                                    continue;
-                                int eff_dark = (wins[wi].backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT) ? 0 :
-                                               (wins[wi].backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK)  ? 1 :
-                                               desk.dark_mode;
-                                draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, &wins[wi], eff_dark, &desk, lut);
-                            }
                             for (int ci = 0; ci < CA_MAX_CONTEXTS; ci++) {
                                 if (g_contexts[ci].used && g_contexts[ci].node_count > 0) {
                                     composite_context_into_buffer_clipped(

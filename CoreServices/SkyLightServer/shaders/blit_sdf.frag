@@ -54,46 +54,14 @@ void main() {
     }
 
     if (mode == 2) {
-        // Fast Blur-OFF tinted rounded surface + 1px outer hairline + 1px inner specular rim
-        // extra.y = dark_mode (0 or 1), extra.z = focused (0 or 1), extra.w = scale
+        // Fast Blur-OFF tinted rounded surface (rim is drawn in mode 4 on top of content)
         float d = rounded_box_sdf(p, half_sz, cr);
         float cov = smoothstep(0.5, -0.5, d);
         if (cov <= 0.001) discard;
 
-        float dark = pc.extra.y;
-        float focused = pc.extra.z;
-        float sc = max(pc.extra.w, 1.0);
-
-        // Base tinted fill (straight -> premultiplied)
         vec3 col = pc.color.rgb;
         float a = pc.color.a * pc.uv_off.w;
-
-        // 1px inner specular rim (d in [-1.5*sc, -0.25*sc])
-        float inner_band = smoothstep(-1.75 * sc, -0.75 * sc, d) * smoothstep(0.25 * sc, -0.25 * sc, d);
-        float inner_a = mix(focused > 0.5 ? 0.30 : 0.18, focused > 0.5 ? 0.16 : 0.09, dark);
-        vec3 inner_col = vec3(1.0);
-        // Subtle top-edge specular boost
-        float top_boost = mix(1.0, 1.35, clamp(-p.y / max(half_sz.y, 1.0), 0.0, 1.0));
-        inner_a = clamp(inner_a * top_boost, 0.0, 0.45);
-
-        // 1px outer hairline (d in [-0.6*sc, 0.5*sc])
-        float outer_band = smoothstep(-0.75 * sc, 0.0, d) * smoothstep(0.75 * sc, 0.0, d);
-        float outer_a = mix(focused > 0.5 ? 0.16 : 0.10, focused > 0.5 ? 0.42 : 0.28, dark);
-        vec3 outer_col = vec3(0.0);
-
-        // Composite inner rim over tint, then outer hairline
-        vec3 out_rgb = col * a;
-        float out_a = a;
-
-        float ia = inner_band * inner_a * pc.uv_off.w;
-        out_rgb = inner_col * ia + out_rgb * (1.0 - ia);
-        out_a = ia + out_a * (1.0 - ia);
-
-        float oa = outer_band * outer_a * pc.uv_off.w;
-        out_rgb = outer_col * oa + out_rgb * (1.0 - oa);
-        out_a = oa + out_a * (1.0 - oa);
-
-        out_color = vec4(out_rgb * cov, out_a * cov);
+        out_color = vec4(col * (a * cov), a * cov);
         return;
     }
 
@@ -124,6 +92,42 @@ void main() {
         float shadow_a = clamp((amb * 0.34 + con * 0.22) * density * pc.uv_off.w * mask_out, 0.0, 0.72);
         if (shadow_a <= 0.002) discard;
         out_color = vec4(0.0, 0.0, 0.0, shadow_a);
+        return;
+    }
+
+    if (mode == 4) {
+        // Analytical 1px outer hairline + 1px inner specular rim (drawn after content & titlebar)
+        // extra.y = dark_mode (0 or 1), extra.z = focused (0 or 1), extra.w = scale
+        float sc = max(pc.extra.w, 1.0);
+        float d = rounded_box_sdf(p, half_sz, cr);
+        if (d < -2.4 * sc || d > 1.0 * sc) discard;
+
+        float cov = smoothstep(0.65 * sc, -0.35 * sc, d);
+        if (cov <= 0.001) discard;
+
+        float dark = pc.extra.y;
+        float focused = pc.extra.z;
+
+        // 1px inner specular rim (d in [-1.8*sc, -0.35*sc])
+        float inner_band = smoothstep(-2.0 * sc, -1.0 * sc, d) * smoothstep(-0.15 * sc, -0.65 * sc, d);
+        float inner_a = mix(focused > 0.5 ? 0.36 : 0.20, focused > 0.5 ? 0.24 : 0.14, dark);
+        vec3 inner_col = mix(vec3(1.0, 0.99, 0.97), vec3(0.96, 0.95, 0.92), dark);
+        float top_boost = mix(1.0, 1.40, clamp(-p.y / max(half_sz.y, 1.0), 0.0, 1.0));
+        inner_a = clamp(inner_a * top_boost, 0.0, 0.55);
+
+        // 1px outer hairline (d in [-0.65*sc, 0.55*sc])
+        float outer_band = smoothstep(-0.85 * sc, -0.1 * sc, d) * smoothstep(0.65 * sc, -0.1 * sc, d);
+        float outer_a = mix(focused > 0.5 ? 0.22 : 0.14, focused > 0.5 ? 0.48 : 0.32, dark);
+        vec3 outer_col = mix(vec3(0.08, 0.07, 0.06), vec3(0.0, 0.0, 0.0), dark);
+
+        float ia = inner_band * inner_a * pc.uv_off.w;
+        float oa = outer_band * outer_a * pc.uv_off.w;
+        vec3 out_rgb = inner_col * ia;
+        float out_a = ia;
+        out_rgb = outer_col * oa + out_rgb * (1.0 - oa);
+        out_a = oa + out_a * (1.0 - oa);
+        if (out_a <= 0.002) discard;
+        out_color = vec4(out_rgb * cov, out_a * cov);
         return;
     }
 
