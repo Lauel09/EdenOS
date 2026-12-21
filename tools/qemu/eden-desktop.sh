@@ -24,7 +24,7 @@ case "$HOST_ARCH" in
     *)             ARCH="amd64" ;;
 esac
 
-PRESET="1920x1080"
+PRESET=""
 CUSTOM_RES=""
 HIDPI=""
 RAM="2G"
@@ -41,6 +41,8 @@ HEADLESS=0
 QMP_SOCK=""
 SERIAL_LOG=""
 DRY_RUN=0
+PRINT_MCP_ARGS=0
+PREPARE_IMG=0
 
 usage() {
     cat <<'EOF'
@@ -52,9 +54,11 @@ Shared sysroots (../build/sysroot-{arm64,amd64}) are treated as strictly read-on
 Options:
   --arch arm64|amd64            Target architecture (default: arm64 on Apple Silicon)
   --preset 1280x800|1920x1080|2560x1600
-                                Display resolution preset (default: 1920x1080)
+                                Display resolution preset (default: 2560x1600 on Retina
+                                host displays, else 1920x1080)
   --res WxH                     Custom display resolution (overrides --preset)
-  --hidpi 1|2                   Retina backing scale (default: 2 for 2560x1600, else 1)
+  --hidpi 1|2                   Retina backing scale (default: auto-detected from host
+                                display; 2 for >=2560x1440, else 1)
   --ram SIZE                    Guest RAM, e.g. 2G, 4G, 2048M (default: 2G, capped at 4G)
   --smp N                       vCPU count (default: 2)
   --share DIR                   Share host directory into guest as mount tag 'edenhost'
@@ -71,6 +75,8 @@ Options:
   --headless                    Run without a host GUI window (-display none)
   --qmp PATH                    Expose QMP control socket at unix:PATH
   --serial-log FILE             Tee serial console output to FILE
+  --prepare-img                 Stage/build disk images without launching QEMU
+  --print-mcp-args              Print JSON arguments for earzu-qemu-mcp qemu_boot and exit
   --dry-run                     Print resolved plan and QEMU command without running
   -h, --help                    Show this help message
 
@@ -89,6 +95,39 @@ die() {
 
 warn() {
     printf 'eden-desktop: warning: %s\n' "$*" >&2
+}
+
+detect_host_retina() {
+    # Optional override for testing/CI (0 = non-Retina, 1 = Retina)
+    case "${EDEN_HOST_RETINA:-}" in
+        1|true|yes) return 0 ;;
+        0|false|no) return 1 ;;
+    esac
+    [ "$(uname -s 2>/dev/null || true)" = "Darwin" ] || return 1
+    [ -x /usr/bin/python3 ] || return 1
+    /usr/bin/python3 - <<'PY' >/dev/null 2>&1
+import ctypes, sys
+try:
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cg.CGMainDisplayID.restype = ctypes.c_uint32
+    cg.CGDisplayCopyDisplayMode.argtypes = [ctypes.c_uint32]
+    cg.CGDisplayCopyDisplayMode.restype = ctypes.c_void_p
+    cg.CGDisplayModeGetPixelWidth.argtypes = [ctypes.c_void_p]
+    cg.CGDisplayModeGetPixelWidth.restype = ctypes.c_size_t
+    cg.CGDisplayModeGetWidth.argtypes = [ctypes.c_void_p]
+    cg.CGDisplayModeGetWidth.restype = ctypes.c_size_t
+    cg.CGDisplayModeRelease.argtypes = [ctypes.c_void_p]
+    did = cg.CGMainDisplayID()
+    mode = cg.CGDisplayCopyDisplayMode(did) if did else None
+    if not mode:
+        sys.exit(1)
+    pw = cg.CGDisplayModeGetPixelWidth(mode)
+    w = cg.CGDisplayModeGetWidth(mode)
+    cg.CGDisplayModeRelease(mode)
+    sys.exit(0 if (w > 0 and pw >= w * 2) else 1)
+except Exception:
+    sys.exit(1)
+PY
 }
 
 # --------------------------------------------------------------------------
@@ -125,6 +164,8 @@ while [ $# -gt 0 ]; do
         --qmp=*)       QMP_SOCK="${1#*=}"; shift ;;
         --serial-log)  [ $# -ge 2 ] || die "--serial-log requires a file path"; SERIAL_LOG="$2"; shift 2 ;;
         --serial-log=*) SERIAL_LOG="${1#*=}"; shift ;;
+        --prepare-img) PREPARE_IMG=1; shift ;;
+        --print-mcp-args) PRINT_MCP_ARGS=1; HEADLESS=1; shift ;;
         --dry-run)     DRY_RUN=1; shift ;;
         -h|--help)     usage; exit 0 ;;
         *)             die "unknown option: $1 (try --help)" ;;
@@ -151,6 +192,20 @@ case "$ARCH" in
         die "invalid --arch '$ARCH' (expected arm64 or amd64)"
         ;;
 esac
+
+if [ -z "$CUSTOM_RES" ] && [ -z "$PRESET" ]; then
+    if [ "$HIDPI" = "2" ]; then
+        PRESET="2560x1600"
+    elif [ "$HIDPI" = "1" ]; then
+        PRESET="1920x1080"
+    elif [ "$HEADLESS" -eq 0 ] && detect_host_retina; then
+        PRESET="2560x1600"
+        HIDPI="2"
+    else
+        PRESET="1920x1080"
+        HIDPI="1"
+    fi
+fi
 
 if [ -n "$CUSTOM_RES" ]; then
     RES="$CUSTOM_RES"
@@ -217,6 +272,7 @@ fi
 if [ "$RAM_MB" -gt 4096 ]; then
     warn "--ram $RAM exceeds safe cap of 4G; capping guest RAM to 4G"
     RAM="4G"
+    RAM_MB=4096
 fi
 
 if [ -n "$SSH_PORT" ]; then
@@ -367,7 +423,7 @@ if [ "$HEADLESS" -eq 1 ]; then
     set -- "$@" -display none -monitor none -no-reboot
     [ "$ARCH" = "amd64" ] && set -- "$@" -no-shutdown
 else
-    set -- "$@" -display cocoa
+    set -- "$@" -display cocoa,zoom-to-fit=on
 fi
 
 # QMP control socket (unix:/path or pipe:/prefix for sandboxed CI)
@@ -419,7 +475,67 @@ print_summary() {
     printf '  Sysroot    : %s (read-only)\n' "$SYSROOT"
 }
 
-print_summary
+print_mcp_json() {
+    if [ "$ARCH" = "arm64" ]; then
+        _mcp_arch="aarch64"
+        _mcp_machine="virt,gic-version=3,highmem=on"
+        _mcp_accel="hvf"
+        _mcp_cpu="host"
+        _mcp_extra="-bios ${FW_PATH} -device virtio-rng-device -device ahci,id=ahci0 -drive if=none,id=root,format=raw,file=${HFS_IMG}${LOCK_OPT} -device ide-hd,drive=root,bus=ahci0.0 -device virtio-gpu-pci,xres=${RES_W},yres=${RES_H}"
+    else
+        _mcp_arch="x86_64"
+        _mcp_machine="q35"
+        _mcp_accel="tcg"
+        _mcp_cpu="Penryn"
+        _mcp_extra="-device virtio-rng-pci -drive file=${HFS_IMG},format=raw${LOCK_OPT} -drive if=pflash,format=raw,readonly=on,file=${FW_PATH} -vga none -device virtio-gpu-pci,xres=${RES_W},yres=${RES_H}"
+    fi
+    _mcp_extra="${_mcp_extra} -device virtio-keyboard-pci,id=vkbd -device virtio-tablet-pci,id=vtab"
+    if [ "$NO_AUDIO" -eq 0 ]; then
+        _mcp_extra="${_mcp_extra} -audiodev none,id=aud0 -device ich9-intel-hda -device hda-duplex,audiodev=aud0"
+    fi
+    if [ "$NO_NET" -eq 0 ]; then
+        if [ -n "$SSH_PORT" ]; then
+            _mcp_extra="${_mcp_extra} -netdev user,id=net0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22 -device virtio-net-pci,netdev=net0"
+        else
+            _mcp_extra="${_mcp_extra} -netdev user,id=net0 -device virtio-net-pci,netdev=net0"
+        fi
+    fi
+    if [ -n "$SHARE_DIR" ]; then
+        _mcp_extra="${_mcp_extra} -fsdev local,id=hostshare,path=${SHARE_DIR},security_model=none -device virtio-9p-pci,fsdev=hostshare,mount_tag=edenhost,disable-legacy=on"
+    fi
+    if [ "$PERSISTENT" -eq 0 ]; then
+        _mcp_extra="${_mcp_extra} -snapshot"
+    fi
+    /usr/bin/python3 - "$ARCH" "$_mcp_arch" "$_mcp_machine" "$_mcp_accel" "$_mcp_cpu" "$RAM_MB" "$SMP" "$ESP_IMG" "$_mcp_extra" <<'PY'
+import json, sys
+arch_label, qarch, machine, accel, cpu, ram_mb, smp, disk, extra = sys.argv[1:10]
+payload = {
+    "name": f"edenos-{arch_label}",
+    "arch": qarch,
+    "machine": machine,
+    "accel": accel,
+    "cpu": cpu,
+    "memory_mb": int(ram_mb),
+    "smp": int(smp),
+    "disk": disk,
+    "auto_tablet": False,
+    "no_reboot": True,
+    "no_shutdown": True,
+    "max_runtime_s": 300,
+    "extra_args": extra,
+}
+print(json.dumps(payload, indent=2))
+PY
+}
+
+if [ "$PRINT_MCP_ARGS" -eq 1 ] && [ "$PREPARE_IMG" -eq 0 ]; then
+    print_mcp_json
+    exit 0
+fi
+
+if [ "$PRINT_MCP_ARGS" -eq 0 ]; then
+    print_summary
+fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
     printf '\nDRY-RUN QEMU COMMAND:\n'
@@ -533,6 +649,15 @@ PY
 fi
 
 [ -f "$ESP_IMG" ] && [ -f "$HFS_IMG" ] || die "missing ESP or HFS image in $IMG_DIR"
+
+if [ "$PRINT_MCP_ARGS" -eq 1 ]; then
+    print_mcp_json
+    exit 0
+fi
+if [ "$PREPARE_IMG" -eq 1 ]; then
+    printf '[eden-desktop] Disk images ready in %s\n' "$IMG_DIR"
+    exit 0
+fi
 
 printf '[eden-desktop] Launching QEMU (%s)...\n' "$ARCH"
 "$@" <&0 &

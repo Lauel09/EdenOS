@@ -60,6 +60,8 @@ only — never `bmake world` in a worktree (see Build and boot rules).
 
 ## Principles
 
+- **Compiled languages:** this OS uses only C/C++, Swift, Denim and
+  Objective-C.
 - **Match Apple exactly**: ABI, struct layouts, symbol and install names,
   errno and error-code values, default limits, paths, output formats and log
   semantics.
@@ -229,6 +231,22 @@ wherever the result is recorded, and never count as OS parity.
 - Timed boots use `--fast`; untimed boots on an idle host run on efficiency
   cores and are several times slower.
 - Read logs with grep and line ranges; never dump whole logs or disassembly.
+
+### Interactive GUI testing & debugging (`earzu-qemu-mcp`)
+
+- For all GUI, compositor, AppKit/SwiftUI/PDFKit, Harmony shell, and interactive
+  QEMU debugging (or when a scripted gate fails ambiguously), use the configured
+  `earzu-qemu-mcp` MCP server paired with `tools/qemu/eden-desktop.sh`:
+  1. Run `sh tools/qemu/eden-desktop.sh --arch <arm64|amd64> --reuse-img --prepare-img --print-mcp-args`
+     to stage images and emit exact `qemu_boot` arguments (`auto_tablet: false`,
+     `no_reboot: true`, `no_shutdown: true`, `max_runtime_s: 300`, `virtio-tablet-pci`
+     as sole absolute pointer).
+  2. Drive the VM interactively via `qemu_boot` → `qemu_wait_serial` →
+     `qemu_screenshot(wait_stable: true)` → `qemu_click`/`qemu_drag`/`qemu_scroll`/`qemu_type`/`qemu_qmp`
+     → `qemu_serial` (`0` panics/`SIGSEGV`) → `qemu_stop(force: true)` on exit.
+- Keep lightweight headless serial/shell probes for pure non-GUI kernel, libc,
+  math, and CLI unit tests. Respect host-heat concurrency limits and never leave
+  a QEMU VM running when done.
 
 ## Fast commands (agents and scripts)
 

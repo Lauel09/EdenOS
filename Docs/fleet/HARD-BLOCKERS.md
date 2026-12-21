@@ -4,9 +4,7 @@ Updated: 2026-12-21 (`main` @ `8cd952b1b` + `P8-ACCEL-4`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Urgent Infrastructure
-- **`P0-INFRA-QEMU-MCP` — Integrate `EarzuChan/EarzuQemuMcp` for Agent-Driven Interactive GUI Testing:**
-  - **Why:** Scripted QMP gates missed `P0-DESK-1..4` (triangle cursor, blurry scaling, dead drags, click-to-crash apps). `EarzuChan/EarzuQemuMcp` (MIT, fork of `0xmortuex/qemu-mcp`) provides pixel-accurate `qemu_click`, interpolated `qemu_drag`, `qemu_scroll`, `qemu_screenshot` (PNG/JPEG crop+scale + `wait_stable`), `qemu_wait_serial`/`qemu_serial`, and `qemu_qmp`.
-  - **Required Work & Gate:** Follow `Docs/fleet/notes/qemu-mcp-integration.md` — install `earzu-qemu-mcp` in an isolated tool env, wire it into Antigravity (`agy`) / fleet MCP config, add a `tools/qemu/eden-desktop.sh` helper outputting exact `qemu_boot` args (`auto_tablet=false` with EdenOS `virtio-tablet-pci`, `max_runtime_s` guard) for both `arm64` HVF and `amd64`, and pass an end-to-end interactive boot → screenshot → click → drag → serial-check → clean-stop smoke test.
+*(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
 
 ## Open — Upstream-First Cleanup Debt
 - **`CLEANUP-upstream-opengl` (Upstream-first refactor):** Replace custom GL 3.3 software rasterizer (`Frameworks/OpenGL/glstubs.c`) with clean, reusable **Mesa (`zink` over existing Vulkan 1.3 + SwiftShader, or `llvmpipe`) / ANGLE** behind Apple `OpenGL.framework` ABI (`arm64` + `amd64`, Alacritty + GL gates green).
@@ -20,6 +18,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`git push origin main`:** Push accumulated local commits whenever network/host permissions are available.
 
 ## Recently Closed (2026-12-17 → 2026-12-21, verified on `main`)
+- `P0-INFRA-QEMU-MCP`: Installed `EarzuChan/EarzuQemuMcp` (`v0.2.0`, MIT) via `uv tool install`, wired into Antigravity CLI/Desktop/IDE + Gemini CLI + OpenCode MCP configs, added `tools/qemu/eden-desktop.sh --prepare-img --print-mcp-args` (`arm64` HVF + `amd64` TCG, `auto_tablet=false`, `virtio-tablet-pci` sole pointer, `max_runtime_s=300`), updated `Docs/DESKTOP-QUICKSTART.md` / `AGENTS.md` / `tools/fleet/preamble.txt` / fleet prompts, and passed dual-arch `arm64` + `amd64` interactive MCP boot → screenshot → click → drag → serial-check → clean-stop smoke test
 - `P8-PERF-2`: Dual-arch XNU VM compressor (`vm_compressor_mode=4`, `CMODE_HYB` WKdm+LZ4 on both `arm64` + `amd64`), `encrypted_swap`, clean R/O root fallback to `mode=2`, `CONFIG_VNODES=16384`, and desktop Jetsam `JETSAM_PRIORITY_BACKGROUND` cap (`arm64` HVF `150.06 MiB` idle RSS / `64,584` pages compressed + `amd64` TCG `216.24 MiB` idle RSS / `70,366` pages compressed, writable + R/O fallback `FAILS=0`, `0` panics/corpses, `0` AVX/AVX2/FMA on `amd64`)
 - `P8-IMG-2`: Standalone `/System/Library/Frameworks/PDFKit.framework` (`MPL-2.0`) dynamically backed by upstream `PDFium` (`/usr/lib/libpdfium.dylib`, `BSD-3-Clause`/`Apache-2.0`), `Quartz.framework` compatibility symlink, bounded `512x512` `<= 32 MiB` LRU tile cache, Harmony Light/Dark `PDFView` + `PDFThumbnailView` (`2`-pass `2x` Retina QMP PNG visual critique verified), dual-arch `arm64` HVF + `amd64` TCG `-cpu Penryn` `9/9 PASS` (`FAILS=0`, `0` panics/corpses/leaks, `0` AVX/AVX2/FMA on `amd64`)
 - `P8-NLP-2`: Shared `Libraries/ggml/` (`ggml-org/ggml v1.2.0` `MIT`, `/usr/lib/libggml{,-base}.dylib`, dynamic `/usr/lib/ggml/libggml-{cpu,blas,vulkan}.dylib`, CMake/pkg-config exports; dual-arch `arm64` HVF + `amd64` TCG `FAILS=0 PASSES=15`, `0` panics/corpses/leaks, `0` AVX/AVX2/FMA on `amd64`)
