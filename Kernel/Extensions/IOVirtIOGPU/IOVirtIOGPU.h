@@ -88,6 +88,10 @@ public:
     IOReturn updateHardwareCursor(uint32_t x, uint32_t y,
                                   uint32_t hotX, uint32_t hotY, bool visible);
     IOReturn moveHardwareCursor(uint32_t x, uint32_t y);
+    IOReturn setHardwareCursorImage(const void *pixels, uint32_t size,
+                                    uint32_t width, uint32_t height);
+    IOReturn setHardwareCursorImageDescriptor(IOMemoryDescriptor *desc,
+                                              uint32_t width, uint32_t height);
     IOReturn getCapsetInfo(uint32_t capsetIndex, uint32_t *outId,
                            uint32_t *outMaxVersion, uint32_t *outMaxSize);
     IOReturn getCapset(uint32_t capsetId, uint32_t capsetVersion,

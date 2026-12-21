@@ -36,10 +36,11 @@
 #include <IOSurface/IOSurfaceRef.h>
 #include <IOKit/IOKitLib.h>
 
-#define kVirtIOGPUSelectorSetMode      1u
-#define kVirtIOGPUSelectorFlush        2u
-#define kVirtIOGPUSelectorUpdateCursor 3u
-#define kVirtIOGPUSelectorMoveCursor   4u
+#define kVirtIOGPUSelectorSetMode        1u
+#define kVirtIOGPUSelectorFlush          2u
+#define kVirtIOGPUSelectorUpdateCursor   3u
+#define kVirtIOGPUSelectorMoveCursor     4u
+#define kVirtIOGPUSelectorSetCursorImage 22u
 
 typedef struct eden_vblank_page {
     uint64_t         magic;
@@ -147,7 +148,14 @@ struct ca_display_state {
     uint32_t scale_changes;
     int      last_dark_mode;
     int      hw_cursor_ready;
+    int      hw_cursor_bitmap_ok;
+    uint32_t hw_cursor_shape;
+    int      hw_cursor_scale;
+    int      hw_cursor_custom;
     uint64_t hw_cursor_moves;
+    int      cursor_mirror_fb;
+    int32_t  cursor_mirror_prev_x;
+    int32_t  cursor_mirror_prev_y;
     int      vk_comp_inited;
 };
 
@@ -299,7 +307,8 @@ void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h,
 {
     if (out == NULL)
         return;
-    int32_t top_y = titled ? (y - CA_TITLEBAR_HEIGHT) : y;
+    int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
+    int32_t top_y = titled ? (y - tb_h) : y;
     if (titled || has_shadow) {
         int32_t smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
         out->x0 = x - CA_SHADOW_MARGIN_L * smul;
@@ -383,14 +392,57 @@ static IOSurfaceRef create_compositor_surface(uint32_t w, uint32_t h,
     return surf;
 }
 
+/* Parse optional /etc/eden-display-mode config: "WIDTHxHEIGHT" or "WIDTHxHEIGHT@SCALE[x]".
+ * Returns 1 if a valid mode was parsed, 0 otherwise (graceful fallback). */
+static int parse_display_mode_config(uint32_t *out_w, uint32_t *out_h, float *out_scale)
+{
+    FILE *fp = fopen("/etc/eden-display-mode", "r");
+    if (!fp)
+        return 0;
+    char line[128];
+    int found = 0;
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0' || *p == '\n' || *p == '\r' || *p == '#')
+            continue;
+        unsigned int w = 0, h = 0;
+        float sc = 0.0f;
+        int n = sscanf(p, "%ux%u@%f", &w, &h, &sc);
+        if (n < 2)
+            n = sscanf(p, "%uX%u@%f", &w, &h, &sc);
+        if (n >= 2 && w >= 640u && w <= 7680u && h >= 400u && h <= 4320u) {
+            *out_w = (uint32_t)w;
+            *out_h = (uint32_t)h;
+            if (n >= 3 && (sc >= 0.9f && sc <= 2.1f))
+                *out_scale = (sc >= 1.5f) ? 2.0f : 1.0f;
+            else
+                *out_scale = 0.0f;
+            found = 1;
+            break;
+        }
+    }
+    fclose(fp);
+    return found;
+}
+
 static float compute_default_scale(uint32_t w, uint32_t h)
 {
-    const char *env_scale = getenv("EDEN_HIDPI");
-    if (env_scale != NULL && strcmp(env_scale, "2") == 0)
-        return 2.0f;
+    /* Derive backing_scale strictly from the actual live framebuffer dimensions
+     * so scale and framebuffer never desync (2x Retina only when >= 2560x1440). */
     if (w >= 2560u && h >= 1440u)
         return 2.0f;
     return 1.0f;
+}
+
+int32_t ca_render_server_get_titlebar_height(void)
+{
+    return ca_scaled_titlebar_h(g_disp.backing_scale);
+}
+
+int32_t ca_render_server_get_menubar_height(void)
+{
+    return ca_scaled_menubar_h(g_disp.backing_scale);
 }
 
 static io_connect_t virtiogpu_ensure_conn_locked(void)
@@ -492,26 +544,42 @@ static void ca_display_probe_internal_locked(int force_reprobe)
         return;
     }
 
-    /* On initial boot with IOVirtIOGPU, ensure default 1280x800 mode unless
-     * EDEN_HIDPI=2 explicitly requests preserving a 2x Retina (>=2560x1440) boot mode. */
-    const char *hidpi_env = getenv("EDEN_HIDPI");
-    int keep_hidpi_boot = (hidpi_env != NULL && strcmp(hidpi_env, "2") == 0 &&
-                           fb.fb_width >= 2560 && fb.fb_height >= 1440);
-    if (first_probe && !keep_hidpi_boot &&
-        (fb.fb_width != (int)CA_DEFAULT_DISP_WIDTH ||
-         fb.fb_height != (int)CA_DEFAULT_DISP_HEIGHT)) {
-        if (virtiogpu_set_mode_locked(CA_DEFAULT_DISP_WIDTH, CA_DEFAULT_DISP_HEIGHT) == 0) {
-            memset(&fb, 0, sizeof(fb));
-            stride = 0;
-            if (ioctl(fd, FBIOGTYPE, &fb) < 0 ||
-                ioctl(fd, FBIO_GETLINEWIDTH, &stride) < 0) {
-                if (opened_new)
-                    close(fd);
-                return;
+    /* P0-DESK-1: Determine target boot display mode:
+     *  1) Explicit /etc/eden-display-mode (WIDTHxHEIGHT or WIDTHxHEIGHT@SCALE)
+     *  2) EDEN_HIDPI=2 -> actively switch IOVirtIOGPU to 2560x1600@32 (2x Retina)
+     *  3) Default -> 1280x800@32 (1x standard)
+     * Always actively modeset when initial scanout (e.g. QEMU 640x400) differs. */
+    float cfg_explicit_scale = 0.0f;
+    if (first_probe) {
+        uint32_t target_w = CA_DEFAULT_DISP_WIDTH;
+        uint32_t target_h = CA_DEFAULT_DISP_HEIGHT;
+        uint32_t cfg_w = 0, cfg_h = 0;
+        float cfg_sc = 0.0f;
+        if (parse_display_mode_config(&cfg_w, &cfg_h, &cfg_sc)) {
+            target_w = cfg_w;
+            target_h = cfg_h;
+            cfg_explicit_scale = cfg_sc;
+        } else {
+            const char *hidpi_env = getenv("EDEN_HIDPI");
+            if (hidpi_env != NULL && strcmp(hidpi_env, "2") == 0) {
+                target_w = 2560u;
+                target_h = 1600u;
             }
         }
-    } else if (first_probe) {
-        (void)virtiogpu_ensure_conn_locked();
+        if (fb.fb_width != (int)target_w || fb.fb_height != (int)target_h) {
+            if (virtiogpu_set_mode_locked(target_w, target_h) == 0) {
+                memset(&fb, 0, sizeof(fb));
+                stride = 0;
+                if (ioctl(fd, FBIOGTYPE, &fb) < 0 ||
+                    ioctl(fd, FBIO_GETLINEWIDTH, &stride) < 0) {
+                    if (opened_new)
+                        close(fd);
+                    return;
+                }
+            }
+        } else {
+            (void)virtiogpu_ensure_conn_locked();
+        }
     }
 
     if (fb.fb_width <= 0 || fb.fb_height <= 0 ||
@@ -570,7 +638,9 @@ static void ca_display_probe_internal_locked(int force_reprobe)
     g_disp.map_bytes = map_bytes;
     g_disp.fb_map = (uint8_t *)map;
     g_disp.available = 1;
-    g_disp.default_scale = compute_default_scale(g_disp.width, g_disp.height);
+    g_disp.default_scale = (cfg_explicit_scale > 0.0f)
+        ? cfg_explicit_scale
+        : compute_default_scale(g_disp.width, g_disp.height);
     if (!g_disp.scale_user_set)
         g_disp.backing_scale = g_disp.default_scale;
 
@@ -591,14 +661,29 @@ static void ca_display_probe_internal_locked(int force_reprobe)
     (void)get_chrome_lut(2.0f);
     sl_chrome_warmup();
 
-    /* Probe decoupled VirtIO-GPU hardware cursor plane (unless EDEN_HW_CURSOR=0) */
+    /* Probe decoupled VirtIO-GPU hardware cursor plane (unless EDEN_HW_CURSOR=0)
+     * and upload crisp 1x/2x Harmony pointer arrow bitmap (P0-DESK-2). */
     const char *hwc_env = getenv("EDEN_HW_CURSOR");
     int hwc_allowed = (hwc_env == NULL || strcmp(hwc_env, "0") != 0);
+    const char *cm_env = getenv("EDEN_CURSOR_MIRROR_FB");
+    g_disp.cursor_mirror_fb = (cm_env != NULL && strcmp(cm_env, "1") == 0) ? 1 : 0;
+    g_disp.cursor_mirror_prev_x = -1;
+    g_disp.cursor_mirror_prev_y = -1;
+    int32_t init_hx = 0, init_hy = 0;
+    g_disp.hw_cursor_bitmap_ok = 0;
+    g_disp.hw_cursor_scale = 0;
+    g_disp.hw_cursor_custom = 0;
     if (hwc_allowed && g_disp.gpu_conn != MACH_PORT_NULL) {
+        g_disp.hw_cursor_ready = 1;
+        if (ca_render_server_hw_cursor_set_shape(CA_CURSOR_ARROW, &init_hx, &init_hy) == 0) {
+            g_disp.hw_cursor_bitmap_ok = 1;
+        }
         uint64_t cin[5] = {
             (uint64_t)(g_disp.width / 2u),
             (uint64_t)(g_disp.height / 2u),
-            0ULL, 0ULL, 1ULL
+            (uint64_t)(init_hx > 0 ? init_hx : 0),
+            (uint64_t)(init_hy > 0 ? init_hy : 0),
+            1ULL
         };
         kern_return_t ckr = IOConnectCallScalarMethod(
             g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor, cin, 5, NULL, NULL);
@@ -625,10 +710,11 @@ static void ca_display_probe_internal_locked(int force_reprobe)
     vblank_page_init_locked();
 
     ca_damage_mark_full();
-    fprintf(stderr, "SLCompositor: backend=%s scanout=%s hw_cursor=%s backdrop_blur=%s\n",
+    fprintf(stderr, "SLCompositor: backend=%s scanout=%s hw_cursor=%s cursor_bitmap=%s backdrop_blur=%s\n",
             sl_vk_comp_backend_name(),
             sl_vk_comp_scanout_mode_name(),
             g_disp.hw_cursor_ready ? "on" : "off",
+            g_disp.hw_cursor_bitmap_ok ? ((g_disp.backing_scale >= 1.5f) ? "harmony-64x64" : "harmony-32x32") : "fallback",
             sl_backdrop_blur_is_enabled() ? "on" : "off");
     fprintf(stderr, "NEON-CA display ready fb=%ux%u@%ubpp stride=%u scale=%.1f comp_surf=%u\n",
             g_disp.width, g_disp.height, g_disp.depth, g_disp.stride,
@@ -655,6 +741,19 @@ void ca_render_server_hw_cursor_move(int32_t x, int32_t y)
                                   in, 2, NULL, NULL) == KERN_SUCCESS) {
         __sync_fetch_and_add(&g_disp.hw_cursor_moves, 1ULL);
     }
+    if (g_disp.cursor_mirror_fb) {
+        int32_t pad = (g_disp.backing_scale >= 1.5f) ? 72 : 40;
+        if (g_disp.cursor_mirror_prev_x >= 0) {
+            ca_damage_mark_rect(g_disp.cursor_mirror_prev_x - 16,
+                                g_disp.cursor_mirror_prev_y - 16,
+                                g_disp.cursor_mirror_prev_x + pad,
+                                g_disp.cursor_mirror_prev_y + pad);
+        }
+        ca_damage_mark_rect(x - 16, y - 16, x + pad, y + pad);
+        g_disp.cursor_mirror_prev_x = x;
+        g_disp.cursor_mirror_prev_y = y;
+        ca_damage_notify();
+    }
 }
 
 void ca_render_server_hw_cursor_update(int32_t x, int32_t y,
@@ -674,6 +773,234 @@ void ca_render_server_hw_cursor_update(int32_t x, int32_t y,
     };
     (void)IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor,
                                     in, 5, NULL, NULL);
+}
+
+/* ---- Crisp 4x4 supersampled 1x/2x Harmony Cursor Rasterizer (P0-DESK-2) ---- */
+static int harmony_point_in_poly(float px, float py, const float *vx, const float *vy, int n)
+{
+    int inside = 0;
+    for (int i = 0, j = n - 1; i < n; j = i++) {
+        if (((vy[i] > py) != (vy[j] > py)) &&
+            (px < (vx[j] - vx[i]) * (py - vy[i]) / (vy[j] - vy[i]) + vx[i])) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+static float harmony_dist_seg(float px, float py, float ax, float ay, float bx, float by)
+{
+    float dx = bx - ax, dy = by - ay;
+    float l2 = dx * dx + dy * dy;
+    float t = (l2 > 1e-6f) ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0.0f;
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    float cx = ax + t * dx - px, cy = ay + t * dy - py;
+    return sqrtf(cx * cx + cy * cy);
+}
+
+static float harmony_dist_poly_edges(float px, float py, const float *vx, const float *vy, int n)
+{
+    float best = 1e9f;
+    for (int i = 0; i < n; i++) {
+        int j = (i + 1) % n;
+        float d = harmony_dist_seg(px, py, vx[i], vy[i], vx[j], vy[j]);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+static uint32_t harmony_blend_bgra(uint32_t dst, uint8_t sr, uint8_t sg, uint8_t sb, uint8_t sa)
+{
+    if (sa == 0) return dst;
+    if (sa == 255) return ((uint32_t)255u << 24) | ((uint32_t)sr << 16) | ((uint32_t)sg << 8) | (uint32_t)sb;
+    uint32_t da = (dst >> 24) & 0xffu;
+    uint32_t dr = (dst >> 16) & 0xffu;
+    uint32_t dg = (dst >> 8)  & 0xffu;
+    uint32_t db =  dst        & 0xffu;
+    uint32_t inv = 255u - (uint32_t)sa;
+    uint32_t out_a = (uint32_t)sa + (da * inv + 127u) / 255u;
+    if (out_a == 0) return 0;
+    uint32_t out_r = ((uint32_t)sr * sa + (dr * da * inv + 127u) / 255u + out_a / 2u) / out_a;
+    uint32_t out_g = ((uint32_t)sg * sa + (dg * da * inv + 127u) / 255u + out_a / 2u) / out_a;
+    uint32_t out_b = ((uint32_t)sb * sa + (db * da * inv + 127u) / 255u + out_a / 2u) / out_a;
+    if (out_r > 255u) out_r = 255u;
+    if (out_g > 255u) out_g = 255u;
+    if (out_b > 255u) out_b = 255u;
+    return (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b;
+}
+
+static void harmony_render_cursor_shape_bgra(uint32_t shape, int scale,
+                                             uint32_t *out64,
+                                             int32_t *out_hx, int32_t *out_hy)
+{
+    memset(out64, 0, 64u * 64u * sizeof(uint32_t));
+    int s = (scale >= 2) ? 2 : 1;
+    float sf = (float)s;
+    int dim = (s == 2) ? 64 : 32;
+    int32_t hx = 0, hy = 0;
+
+    /* Standard macOS/Harmony arrow polygon in 1x logical points (tip at (2, 2)) */
+    static const float kArrowX[7] = { 2.0f, 2.0f,  6.2f,  9.2f, 11.4f,  8.5f, 14.0f };
+    static const float kArrowY[7] = { 2.0f, 18.2f, 14.2f, 20.5f, 19.4f, 13.2f, 13.2f };
+    /* Pointing hand silhouette in 1x logical points (tip at (6.5, 2.0)) */
+    static const float kHandX[12] = { 5.5f, 7.8f, 7.8f, 10.5f, 13.0f, 15.2f, 15.2f, 13.5f, 6.2f, 2.8f, 4.2f, 5.5f };
+    static const float kHandY[12] = { 2.0f, 2.0f, 8.2f,  8.2f,  8.8f,  9.8f, 15.2f, 18.5f, 18.5f, 13.2f, 11.8f, 13.0f };
+
+    switch (shape) {
+    case CA_CURSOR_IBEAM:
+        hx = 10 * s; hy = 11 * s;
+        break;
+    case CA_CURSOR_POINTING_HAND:
+        hx = 6 * s; hy = 2 * s;
+        break;
+    case CA_CURSOR_RESIZE_EW:
+    case CA_CURSOR_RESIZE_NS:
+    case CA_CURSOR_RESIZE_NWSE:
+    case CA_CURSOR_RESIZE_NESW:
+        hx = 11 * s; hy = 11 * s;
+        break;
+    default:
+        hx = 2 * s; hy = 2 * s;
+        break;
+    }
+    if (out_hx) *out_hx = hx;
+    if (out_hy) *out_hy = hy;
+
+    for (int py = 0; py < dim; py++) {
+        for (int px = 0; px < dim; px++) {
+            int fill_hits = 0, out_hits = 0, shd_hits = 0;
+            for (int sy = 0; sy < 4; sy++) {
+                for (int sx = 0; sx < 4; sx++) {
+                    float lx = ((float)px + ((float)sx + 0.5f) * 0.25f) / sf;
+                    float ly = ((float)py + ((float)sy + 0.5f) * 0.25f) / sf;
+                    float slx = lx - 1.1f;
+                    float sly = ly - 1.6f;
+                    int in_f = 0, in_o = 0, in_s = 0;
+                    if (shape == CA_CURSOR_IBEAM) {
+                        float d_stem = harmony_dist_seg(lx, ly, 10.0f, 4.0f, 10.0f, 18.0f);
+                        float d_top  = harmony_dist_seg(lx, ly, 7.0f, 3.5f, 13.0f, 3.5f);
+                        float d_bot  = harmony_dist_seg(lx, ly, 7.0f, 18.5f, 13.0f, 18.5f);
+                        float d = d_stem;
+                        if (d_top < d) d = d_top;
+                        if (d_bot < d) d = d_bot;
+                        if (d <= 0.75f) in_f = 1;
+                        else if (d <= 1.75f) in_o = 1;
+                        float ds_stem = harmony_dist_seg(slx, sly, 10.0f, 4.0f, 10.0f, 18.0f);
+                        if (ds_stem <= 2.1f) in_s = 1;
+                    } else if (shape == CA_CURSOR_POINTING_HAND) {
+                        if (harmony_point_in_poly(lx, ly, kHandX, kHandY, 12)) in_f = 1;
+                        else if (harmony_dist_poly_edges(lx, ly, kHandX, kHandY, 12) <= 1.15f) in_o = 1;
+                        if (harmony_point_in_poly(slx, sly, kHandX, kHandY, 12) ||
+                            harmony_dist_poly_edges(slx, sly, kHandX, kHandY, 12) <= 1.5f) in_s = 1;
+                    } else if (shape == CA_CURSOR_RESIZE_EW || shape == CA_CURSOR_RESIZE_NS ||
+                               shape == CA_CURSOR_RESIZE_NWSE || shape == CA_CURSOR_RESIZE_NESW) {
+                        float cx = lx - 11.0f, cy = ly - 11.0f;
+                        float scx = slx - 11.0f, scy = sly - 11.0f;
+                        float rx = cx, ry = cy, srx = scx, sry = scy;
+                        if (shape == CA_CURSOR_RESIZE_NS) { rx = cy; ry = -cx; srx = scy; sry = -scx; }
+                        else if (shape == CA_CURSOR_RESIZE_NWSE) { rx = (cx + cy) * 0.7071f; ry = (-cx + cy) * 0.7071f; srx = (scx + scy) * 0.7071f; sry = (-scx + scy) * 0.7071f; }
+                        else if (shape == CA_CURSOR_RESIZE_NESW) { rx = (cx - cy) * 0.7071f; ry = (cx + cy) * 0.7071f; srx = (scx - scy) * 0.7071f; sry = (scx + scy) * 0.7071f; }
+                        float arx = fabsf(rx), ary = fabsf(ry);
+                        int body = ((arx <= 4.2f && ary <= 1.1f) || (arx >= 3.8f && arx <= 8.2f && ary <= (8.2f - arx) * 0.92f));
+                        int ring = ((arx <= 5.2f && ary <= 2.1f) || (arx >= 2.8f && arx <= 9.4f && ary <= (9.4f - arx) * 0.95f));
+                        if (body) in_f = 1;
+                        else if (ring) in_o = 1;
+                        float sarx = fabsf(srx), sary = fabsf(sry);
+                        if ((sarx <= 5.4f && sary <= 2.3f) || (sarx >= 2.6f && sarx <= 9.6f && sary <= (9.6f - sarx) * 0.96f)) in_s = 1;
+                    } else {
+                        /* Crisp Harmony Pointer Arrow */
+                        if (harmony_point_in_poly(lx, ly, kArrowX, kArrowY, 7)) in_f = 1;
+                        else if (harmony_dist_poly_edges(lx, ly, kArrowX, kArrowY, 7) <= 1.25f) in_o = 1;
+                        if (harmony_point_in_poly(slx, sly, kArrowX, kArrowY, 7) ||
+                            harmony_dist_poly_edges(slx, sly, kArrowX, kArrowY, 7) <= 1.65f) in_s = 1;
+                    }
+                    if (in_f) fill_hits++;
+                    else if (in_o) out_hits++;
+                    if (in_s) shd_hits++;
+                }
+            }
+            uint32_t px_out = 0;
+            if (shd_hits > 0 && (fill_hits + out_hits) < 16) {
+                uint8_t sa = (uint8_t)((shd_hits * 72 + 8) / 16);
+                px_out = harmony_blend_bgra(px_out, 0, 0, 0, sa);
+            }
+            if (out_hits > 0) {
+                uint8_t oa = (uint8_t)((out_hits * 255 + 8) / 16);
+                px_out = harmony_blend_bgra(px_out, 0xF8, 0xF8, 0xF6, oa);
+            }
+            if (fill_hits > 0) {
+                uint8_t fa = (uint8_t)((fill_hits * 255 + 8) / 16);
+                px_out = harmony_blend_bgra(px_out, 0x14, 0x17, 0x16, fa);
+            }
+            out64[(size_t)py * 64u + (size_t)px] = px_out;
+        }
+    }
+}
+
+int ca_render_server_hw_cursor_set_shape(uint32_t shape,
+                                         int32_t *out_hx,
+                                         int32_t *out_hy)
+{
+    int scale = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
+    int32_t hx = 0, hy = 0;
+    uint32_t buf[64 * 64];
+    harmony_render_cursor_shape_bgra(shape, scale, buf, &hx, &hy);
+    if (out_hx) *out_hx = hx;
+    if (out_hy) *out_hy = hy;
+    if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
+        return -1;
+    if (g_disp.hw_cursor_bitmap_ok && !g_disp.hw_cursor_custom &&
+        g_disp.hw_cursor_shape == shape && g_disp.hw_cursor_scale == scale)
+        return 0;
+    uint64_t in[4] = { 64ULL, 64ULL, (uint64_t)hx, (uint64_t)hy };
+    kern_return_t kr = IOConnectCallMethod(
+        g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage,
+        in, 4, buf, sizeof(buf),
+        NULL, NULL, NULL, NULL);
+    if (kr == KERN_SUCCESS) {
+        g_disp.hw_cursor_bitmap_ok = 1;
+        g_disp.hw_cursor_shape = shape;
+        g_disp.hw_cursor_scale = scale;
+        g_disp.hw_cursor_custom = 0;
+        return 0;
+    }
+    return -1;
+}
+
+int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels,
+                                          uint32_t width, uint32_t height,
+                                          int32_t hot_x, int32_t hot_y)
+{
+    if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
+        return -1;
+    if (rgba_pixels == NULL || width == 0 || height == 0 || width > 64u || height > 64u)
+        return -1;
+    uint32_t buf[64 * 64];
+    memset(buf, 0, sizeof(buf));
+    for (uint32_t y = 0; y < height; y++) {
+        for (uint32_t x = 0; x < width; x++) {
+            const uint8_t *p = rgba_pixels + ((size_t)y * width + x) * 4u;
+            /* Convert RGBA8888 to BGRA8888 */
+            buf[(size_t)y * 64u + x] = ((uint32_t)p[3] << 24) |
+                                       ((uint32_t)p[0] << 16) |
+                                       ((uint32_t)p[1] << 8)  |
+                                       (uint32_t)p[2];
+        }
+    }
+    if (hot_x < 0) hot_x = 0;
+    if (hot_y < 0) hot_y = 0;
+    uint64_t in[4] = { 64ULL, 64ULL, (uint64_t)hot_x, (uint64_t)hot_y };
+    kern_return_t kr = IOConnectCallMethod(
+        g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage,
+        in, 4, buf, sizeof(buf),
+        NULL, NULL, NULL, NULL);
+    if (kr == KERN_SUCCESS) {
+        g_disp.hw_cursor_bitmap_ok = 1;
+        g_disp.hw_cursor_custom = 1;
+        return 0;
+    }
+    return -1;
 }
 
 void ca_render_server_evict_surface(uint32_t iosurface_id)
@@ -1703,29 +2030,31 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
     int y = win->y;
     int w = win->w;
     int h = win->h;
-    int tb_y = y - CA_TITLEBAR_HEIGHT;
-    int total_h = h + CA_TITLEBAR_HEIGHT;
+    int smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
+    int tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
+    int tb_y = y - tb_h;
+    int total_h = h + tb_h;
     uint32_t theme_family = desk ? desk->theme_family : SL_HARMONY_THEME_MODERN;
     uint32_t accent_color = desk ? desk->accent_color : SL_HARMONY_ACCENT_TEAL;
     int high_contrast = (desk && desk->increase_contrast) ? 1 : 0;
     int classic = (theme_family == SL_HARMONY_THEME_CLASSIC) ? 1 : 0;
-    int r = classic ? 6 : lut->corner_r;
+    int r = classic ? (6 * smul) : lut->corner_r;
     if (r > lut->corner_r) r = lut->corner_r;
     if (r > w / 2) r = w / 2;
-    if (r > CA_TITLEBAR_HEIGHT) r = CA_TITLEBAR_HEIGHT;
+    if (r > tb_h) r = tb_h;
 
     (void)total_h;
     /* Note: two-layer drop shadow & 1px hairline rim are rendered around the
      * full window frame in composite_single_rect_locked. */
 
-    /* 2. 26px Harmony titlebar (warm Modern flat/elevated or Classic beveled) */
+    /* 2. Harmony titlebar (26pt -> 26px @ 1x, 52px @ 2x) */
     struct ca_clip tb_clip = clip_intersect(full, (struct ca_clip){ x, tb_y, x + w, y });
     int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                         win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
     if (!has_backdrop) {
         for (int py = tb_clip.y0; py < tb_clip.y1; py++) {
             int ty_rel = py - tb_y;
-            float t = (float)ty_rel / (float)(CA_TITLEBAR_HEIGHT - 1);
+            float t = (float)ty_rel / (float)(tb_h - 1);
             uint8_t tr, tg, tb;
             if (dark_mode) {
                 if (classic) {
@@ -1831,7 +2160,7 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
 
     /* Subtle top inner specular highlight across the straight titlebar crown */
     if (w > 2 * r) {
-        uint8_t hi_a = dark_mode ? (win->focused ? 26 : 14) : (win->focused ? 148 : 84);
+        uint8_t hi_a = dark_mode ? (win->focused ? 46 : 24) : (win->focused ? 148 : 84);
         fill_solid_bgra(base, stride, tb_clip, x + r, tb_y + 1, w - 2 * r, 1, 255, 252, 246, hi_a);
     }
 
@@ -1847,29 +2176,32 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
 
     /* 3. EdenOS Harmony 16x16pt geometric window controls (x, -, zoom)
      *    with always-visible idle glyphs and semantic per-button hover tinting. */
-    int btn_cy = tb_y + CA_TITLEBAR_HEIGHT / 2;
+    int btn_cy = tb_y + tb_h / 2;
     sl_clip_rect_t sl_tb_clip = { tb_clip.x0, tb_clip.y0, tb_clip.x1, tb_clip.y1 };
     sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip,
-                                        x + 14, btn_cy, 1, win->focused,
+                                        x + 14 * smul, btn_cy, 1, win->focused,
                                         (win->hover_button == 1), dark_mode,
-                                        theme_family, accent_color, high_contrast);
+                                        theme_family, accent_color, high_contrast,
+                                        g_disp.backing_scale);
     sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip,
-                                        x + 34, btn_cy, 2, win->focused,
+                                        x + 34 * smul, btn_cy, 2, win->focused,
                                         (win->hover_button == 2), dark_mode,
-                                        theme_family, accent_color, high_contrast);
+                                        theme_family, accent_color, high_contrast,
+                                        g_disp.backing_scale);
     sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip,
-                                        x + 54, btn_cy, 3, win->focused,
+                                        x + 54 * smul, btn_cy, 3, win->focused,
                                         (win->hover_button == 3), dark_mode,
-                                        theme_family, accent_color, high_contrast);
+                                        theme_family, accent_color, high_contrast,
+                                        g_disp.backing_scale);
 
     /* 4. Crisp cached Retina CoreText centered title with ellipsis truncation */
     const char *title = (win->title[0] != '\0') ? win->title : "Window";
-    int title_left = x + 70;
-    int title_right = x + w - 70;
-    if (title_right - title_left < 84)
-        title_right = x + w - 12;
-    if (title_right > title_left + 8) {
-        struct ca_clip tclip = clip_intersect(tb_clip, (struct ca_clip){ x + 68, tb_y, x + w - 8, y });
+    int title_left = x + 70 * smul;
+    int title_right = x + w - 70 * smul;
+    if (title_right - title_left < 84 * smul)
+        title_right = x + w - 12 * smul;
+    if (title_right > title_left + 8 * smul) {
+        struct ca_clip tclip = clip_intersect(tb_clip, (struct ca_clip){ x + 68 * smul, tb_y, x + w - 8 * smul, y });
         sl_clip_rect_t sl_tclip = { tclip.x0, tclip.y0, tclip.x1, tclip.y1 };
         uint8_t tr, tg, tb_c, ta;
         if (dark_mode) {
@@ -1883,15 +2215,15 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
                                  title,
                                  win->focused ? SL_TEXT_STYLE_TITLEBAR_FOCUSED
                                               : SL_TEXT_STYLE_TITLEBAR_UNFOCUSED,
-                                 title_left, tb_y, title_right - title_left, CA_TITLEBAR_HEIGHT,
+                                 title_left, tb_y, title_right - title_left, tb_h,
                                  SL_TEXT_ALIGN_CENTER,
                                  tr, tg, tb_c, ta, g_disp.backing_scale);
     }
 
     /* Subtle live-resize highlight border when actively resizing (Eden Teal) */
     if (win->resizing) {
-        fill_solid_bgra(base, stride, full, x + r, tb_y, w - 2 * r, 2, 15, 118, 110, 255);
-        fill_solid_bgra(base, stride, full, x + r, y + h - 1, w - 2 * r, 2, 15, 118, 110, 255);
+        fill_solid_bgra(base, stride, full, x + r, tb_y, w - 2 * r, 2 * smul, 15, 118, 110, 255);
+        fill_solid_bgra(base, stride, full, x + r, y + h - smul, w - 2 * r, 2 * smul, 15, 118, 110, 255);
     }
 }
 
@@ -1904,10 +2236,11 @@ static void vk_render_window_titlebar_cb(uint8_t *dst_bgra,
 {
     if (dst_bgra == NULL || win == NULL || win->w <= 0)
         return;
+    int tb_h = ca_scaled_titlebar_h(backing_scale);
     ca_window_snapshot_t local_win = *win;
     local_win.x = 0;
-    local_win.y = CA_TITLEBAR_HEIGHT;
-    struct ca_clip tb_full = { 0, 0, local_win.w, CA_TITLEBAR_HEIGHT };
+    local_win.y = tb_h;
+    struct ca_clip tb_full = { 0, 0, local_win.w, tb_h };
     const struct ca_chrome_lut *lut = get_chrome_lut(backing_scale);
     draw_window_chrome_bgra(dst_bgra, dst_stride, tb_full, &local_win, dark_mode, desk, lut);
 }
@@ -1916,7 +2249,8 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
                               uint32_t stride, struct ca_clip clip,
                               const ca_desktop_snapshot_t *desk)
 {
-    int mb_h = CA_MENUBAR_HEIGHT;
+    int smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
+    int mb_h = ca_scaled_menubar_h(g_disp.backing_scale);
     if ((int)h < mb_h)
         mb_h = (int)h;
     struct ca_clip bar = clip_intersect(clip, (struct ca_clip){ 0, 0, (int)w, mb_h });
@@ -1939,20 +2273,21 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
     }
 
     /* Small geometric EdenOS diamond accent mark (Eden Teal + Terracotta) */
-    int ecx = 14, ecy = mb_h / 2;
-    for (int dy = -5; dy <= 5; dy++) {
-        int span = 5 - (dy < 0 ? -dy : dy);
+    int ecx = 14 * smul, ecy = mb_h / 2;
+    int rad = 5 * smul;
+    for (int dy = -rad; dy <= rad; dy++) {
+        int span = rad - (dy < 0 ? -dy : dy);
         for (int dx = -span; dx <= span; dx++) {
             if (dy <= 0)
-                put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 15, 118, 110, 255);
+                put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 31, 122, 99, 255);
             else
                 put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 184, 74, 57, 255);
         }
     }
 
-    int right_limit = (int)w - 64;
-    if (right_limit < 120) right_limit = (int)w;
-    struct ca_clip menu_clip = clip_intersect(bar, (struct ca_clip){ 26, 0, right_limit, mb_h });
+    int right_limit = (int)w - 64 * smul;
+    if (right_limit < 120 * smul) right_limit = (int)w;
+    struct ca_clip menu_clip = clip_intersect(bar, (struct ca_clip){ 26 * smul, 0, right_limit, mb_h });
     sl_clip_rect_t sl_menu_clip = { menu_clip.x0, menu_clip.y0, menu_clip.x1, menu_clip.y1 };
 
     /* Active-application left-side menu bar: SemiBold App Name + Medium App Menus */
@@ -1961,7 +2296,7 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
         app_name = desk->active_app;
     else if (desk != NULL && desk->active_title[0] != '\0')
         app_name = desk->active_title;
-    int cur_x = 28;
+    int cur_x = 28 * smul;
     uint8_t tr = dark ? 244 : 18, tg = dark ? 246 : 24, tb = dark ? 252 : 34;
     uint8_t mr = dark ? 214 : 38, mg = dark ? 220 : 46, mb_ = dark ? 232 : 58;
     int app_w = sl_chrome_draw_text_bgra(base, stride, sl_menu_clip,
@@ -1969,11 +2304,11 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
                                          cur_x, 0, right_limit - cur_x, mb_h,
                                          SL_TEXT_ALIGN_LEFT,
                                          tr, tg, tb, 244, g_disp.backing_scale);
-    cur_x += (app_w > 0 ? app_w : (int)strlen(app_name) * 7) + 16;
+    cur_x += (app_w > 0 ? app_w : (int)strlen(app_name) * 7 * smul) + 16 * smul;
 
     const char *menus = (desk != NULL && desk->active_menu[0] != '\0')
         ? desk->active_menu : "File   Edit   View   Window   Help";
-    if (cur_x < right_limit - 20) {
+    if (cur_x < right_limit - 20 * smul) {
         (void)sl_chrome_draw_text_bgra(base, stride, sl_menu_clip,
                                        menus, SL_TEXT_STYLE_MENUBAR_REGULAR,
                                        cur_x, 0, right_limit - cur_x, mb_h,
@@ -1995,11 +2330,11 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
         } else {
             snprintf(clock_buf, sizeof(clock_buf), "00:00");
         }
-        if ((int)w > 160) {
+        if ((int)w > 160 * smul) {
             sl_clip_rect_t sl_bar = { bar.x0, bar.y0, bar.x1, bar.y1 };
             (void)sl_chrome_draw_text_bgra(base, stride, sl_bar,
                                            clock_buf, SL_TEXT_STYLE_MENUBAR_BOLD,
-                                           120, 0, (int)w - 134, mb_h,
+                                           120 * smul, 0, (int)w - 134 * smul, mb_h,
                                            SL_TEXT_ALIGN_RIGHT,
                                            tr, tg, tb, 242, g_disp.backing_scale);
         }
@@ -2287,28 +2622,31 @@ static void draw_cursor_bgra(uint8_t *base, uint32_t stride, struct ca_clip full
             }
         return;
     }
-    switch (desk->cursor_shape) {
-    case CA_CURSOR_IBEAM:
-        draw_cursor_ascii_bgra(base, stride, full, cx - 3, cy - 9, kCursorIBeam, 7, 18);
-        break;
-    case CA_CURSOR_POINTING_HAND:
-        draw_cursor_ascii_bgra(base, stride, full, cx - 4, cy, kCursorHand, 14, 18);
-        break;
-    case CA_CURSOR_RESIZE_EW:
-        draw_cursor_ascii_bgra(base, stride, full, cx - 7, cy - 5, kCursorResizeEW, 15, 11);
-        break;
-    case CA_CURSOR_RESIZE_NS:
-        draw_cursor_ascii_bgra(base, stride, full, cx - 4, cy - 7, kCursorResizeNS, 9, 15);
-        break;
-    case CA_CURSOR_RESIZE_NWSE:
-        draw_cursor_ascii_bgra(base, stride, full, cx - 6, cy - 6, kCursorResizeNWSE, 13, 13);
-        break;
-    case CA_CURSOR_RESIZE_NESW:
-        draw_cursor_ascii_bgra(base, stride, full, cx - 6, cy - 6, kCursorResizeNESW, 13, 13);
-        break;
-    default:
-        draw_cursor_ascii_bgra(base, stride, full, cx, cy, kCursorArrow, 14, 20);
-        break;
+    /* Software fallback (hw_cursor=off): blit cached crisp 1x/2x Harmony cursor */
+    static uint32_t sw_buf[64 * 64];
+    static uint32_t sw_shape = 0xFFFFFFFFu;
+    static int sw_scale = 0;
+    static int32_t sw_hx = 0, sw_hy = 0;
+    int sc = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
+    if (sw_shape != desk->cursor_shape || sw_scale != sc) {
+        harmony_render_cursor_shape_bgra(desk->cursor_shape, sc, sw_buf, &sw_hx, &sw_hy);
+        sw_shape = desk->cursor_shape;
+        sw_scale = sc;
+    }
+    int dim = (sc == 2) ? 64 : 32;
+    int dx0 = cx - sw_hx;
+    int dy0 = cy - sw_hy;
+    for (y = 0; y < dim; y++) {
+        for (x = 0; x < dim; x++) {
+            uint32_t p = sw_buf[(size_t)y * 64u + (size_t)x];
+            uint8_t pa = (uint8_t)((p >> 24) & 0xffu);
+            if (pa != 0) {
+                put_pixel_bgra(base, stride, full, dx0 + x, dy0 + y,
+                               (uint8_t)((p >> 16) & 0xffu),
+                               (uint8_t)((p >> 8)  & 0xffu),
+                               (uint8_t)(p & 0xffu), pa);
+            }
+        }
     }
 }
 
@@ -2321,9 +2659,13 @@ int ca_render_server_check_clock_dirty(void)
 
     int changed = 0;
     uint32_t dw = 0;
+    int32_t mb_h = CA_MENUBAR_HEIGHT;
+    int32_t smul = 1;
     pthread_mutex_lock(&g_ca_lock);
     if (g_disp.available) {
         dw = g_disp.width;
+        mb_h = ca_scaled_menubar_h(g_disp.backing_scale);
+        smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
         if (!g_disp.clock_drawn ||
             g_disp.last_clock_hour != tm_now.tm_hour ||
             g_disp.last_clock_min != tm_now.tm_min) {
@@ -2333,8 +2675,9 @@ int ca_render_server_check_clock_dirty(void)
     pthread_mutex_unlock(&g_ca_lock);
 
     if (changed && dw > 0) {
-        int32_t x0 = (dw > 80) ? (int32_t)(dw - 80) : 0;
-        ca_damage_mark_rect(x0, 0, (int32_t)dw, CA_MENUBAR_HEIGHT);
+        int32_t cw = 80 * smul;
+        int32_t x0 = ((int32_t)dw > cw) ? ((int32_t)dw - cw) : 0;
+        ca_damage_mark_rect(x0, 0, (int32_t)dw, mb_h);
     }
     return changed;
 }
@@ -2455,10 +2798,11 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         if (wclip.x0 >= wclip.x1 || wclip.y0 >= wclip.y1)
             continue;
 
+        int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
         int32_t fx = wins[i].x;
-        int32_t fy = wins[i].titled ? (wins[i].y - CA_TITLEBAR_HEIGHT) : wins[i].y;
+        int32_t fy = wins[i].titled ? (wins[i].y - tb_h) : wins[i].y;
         int32_t fw = wins[i].w;
-        int32_t fh = wins[i].titled ? (wins[i].h + CA_TITLEBAR_HEIGHT) : wins[i].h;
+        int32_t fh = wins[i].titled ? (wins[i].h + tb_h) : wins[i].h;
         float cr = sl_backdrop_resolve_corner_radius(wins[i].backdrop_material,
                                                      wins[i].backdrop_corner_radius,
                                                      wins[i].titled,
@@ -2467,16 +2811,11 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
                        (wins[i].backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK)  ? 1 :
                        desk->dark_mode;
 
-#if defined(__x86_64__)
-        /* TCG-only adaptive pacing during active drag/resize when frame time
-         * exceeded 33ms: simplify heavy separable blur + two-layer shadow while
-         * dragging/resizing, then repaint at 100% P7-VF1 craft at rest.
-         * Never active on arm64 HVF. */
+        /* Adaptive fast shadow during active drag/resize at 2x HiDPI (or x86_64 TCG):
+         * uses O(border) 9-slice LUT shadow while dragging to keep 2560x1600 frames
+         * under 16.67ms (60Hz), then repaints full two-layer SDF shadow at rest. */
         int tcg_fast = ((wins[i].dragging || wins[i].resizing) &&
-                        g_disp.perf_last_us > 33000ULL);
-#else
-        int tcg_fast = 0;
-#endif
+                        (g_disp.backing_scale >= 1.5f || g_disp.perf_last_us > 12000ULL));
 
         /* A. Real separable backdrop blur + vibrancy + Light/Dark glass tint
          *    (applied BEFORE this window's own drop shadow so the padded blur
@@ -2538,20 +2877,37 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         if (wins[i].titled)
             draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, &wins[i], eff_dark, desk, lut);
 
-        /* D. Window backing IOSurface with smooth AA SDF rounded corner clipping */
+        /* D. Window backing IOSurface with smooth AA SDF rounded corner clipping.
+         * For Alacritty (whose AppKit NSThemeFrame draws a 32pt client titlebar
+         * inside its IOSurface), crop the top 32pt so only the single crisp
+         * server-side Harmony titlebar is shown without stretching or double chrome. */
         struct ca_clip wr = {
             wins[i].x, wins[i].y,
             wins[i].x + wins[i].w, wins[i].y + wins[i].h
         };
         struct ca_clip clip = clip_intersect(dirty, wr);
         if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
-            if (cr > 0.5f) {
+            int32_t crop_top = 0;
+            int32_t crop_bot = 0;
+            if (wins[i].titled && wins[i].h > 80 &&
+                strcasestr(wins[i].title, "Alacritty") != NULL) {
+                crop_top = 32;
+                crop_bot = 32;
+            }
+            if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
+                extern void sl_blit_iosurface_rounded_cropped_bgra(
+                    uint8_t *dst_base, uint32_t dst_stride, sl_clip_rect_t clip,
+                    int32_t rx0, int32_t ry0, int32_t rw, int32_t rh,
+                    IOSurfaceRef src, float opacity, float corner_radius,
+                    int clip_top_corners, int clip_bottom_corners,
+                    int32_t crop_top_px, int32_t crop_bottom_px);
                 sl_clip_rect_t sc = { clip.x0, clip.y0, clip.x1, clip.y1 };
-                sl_blit_iosurface_rounded_bgra(base, (uint32_t)bpr, sc,
-                                               wins[i].x, wins[i].y,
-                                               wins[i].w, wins[i].h,
-                                               wins[i].surface, wins[i].alpha,
-                                               cr, wins[i].titled ? 0 : 1, 1);
+                sl_blit_iosurface_rounded_cropped_bgra(
+                    base, (uint32_t)bpr, sc,
+                    wins[i].x, wins[i].y,
+                    wins[i].w, wins[i].h,
+                    wins[i].surface, wins[i].alpha,
+                    cr, wins[i].titled ? 0 : 1, 1, crop_top, crop_bot);
             } else {
                 blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip,
                                         wins[i].x, wins[i].y,
@@ -2578,8 +2934,8 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         }
     }
 
-    /* 4. 26px top menu bar (hidden on login screen until session ready) */
-    if (!(desk->login_mode && !desk->session_ready) && dirty.y0 < CA_MENUBAR_HEIGHT) {
+    /* 4. Top menu bar (26pt -> 26px @ 1x, 52px @ 2x) */
+    if (!(desk->login_mode && !desk->session_ready) && dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
         draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, desk);
     }
 
@@ -2618,16 +2974,20 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         draw_drag_overlay_bgra(base, (uint32_t)bpr, dirty, desk);
     }
 
-    /* 5. Crisp alpha-blended cursor if it intersects dirty rect (software fallback only) */
-    if (desk->cursor_visible && !g_disp.hw_cursor_ready) {
+    /* 5. Crisp alpha-blended Harmony cursor (software fallback or EDEN_CURSOR_MIRROR_FB=1) */
+    if (desk->cursor_visible && (!g_disp.hw_cursor_ready || g_disp.cursor_mirror_fb)) {
         int cx = desk->cursor_x;
         int cy = desk->cursor_y;
-        int x0 = cx - 10;
-        int y0 = cy - 10;
-        struct ca_clip cb = { x0, y0, cx + 24, cy + 24 };
+        int pad = (g_disp.backing_scale >= 1.5f) ? 68 : 36;
+        struct ca_clip cb = { cx - 16, cy - 16, cx + pad, cy + pad };
         struct ca_clip ci = clip_intersect(dirty, cb);
-        if (ci.x0 < ci.x1 && ci.y0 < ci.y1)
+        if (ci.x0 < ci.x1 && ci.y0 < ci.y1) {
             draw_cursor_bgra(base, (uint32_t)bpr, dirty, cx, cy, desk);
+            if (g_disp.cursor_mirror_fb) {
+                g_disp.cursor_mirror_prev_x = cx;
+                g_disp.cursor_mirror_prev_y = cy;
+            }
+        }
     }
 }
 
@@ -2705,7 +3065,8 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                 if ((desk.switcher_active || switcher_edge) && c.x0 == 0 && c.x1 == (int)g_disp.width) {
                     int hy0 = ((int)g_disp.height - 118) / 2 - 40;
                     int hy1 = ((int)g_disp.height + 118) / 2 + 68;
-                    if (hy0 < CA_MENUBAR_HEIGHT) hy0 = CA_MENUBAR_HEIGHT;
+                    int32_t mb_h_hud = ca_scaled_menubar_h(g_disp.backing_scale);
+                    if (hy0 < mb_h_hud) hy0 = mb_h_hud;
                     if (hy1 > (int)g_disp.height) hy1 = (int)g_disp.height;
                     if (c.y0 > hy0) c.y0 = hy0;
                     if (c.y1 < hy1) c.y1 = hy1;
@@ -2744,7 +3105,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                                         &g_contexts[ci], base, (uint32_t)bpr, 0, 0, dirty);
                                 }
                             }
-                            if (!(desk.login_mode && !desk.session_ready) && dirty.y0 < CA_MENUBAR_HEIGHT) {
+                            if (!(desk.login_mode && !desk.session_ready) && dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
                                 draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, &desk);
                             }
                             if (!(desk.login_mode && !desk.session_ready)) {

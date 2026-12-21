@@ -357,5 +357,6 @@ enum {
     kVirtIOGPUSelectorWaitFence             = 19, /* in[2]: fence_id, timeout_ms -> out[1]: completed_fence */
     kVirtIOGPUSelectorSetScanoutBlob        = 20, /* in[6]: scanout_id, res_id, w, h, fmt, stride -> out[0] */
     kVirtIOGPUSelectorSetRefreshSuppression = 21, /* in[1]: suppress (0/1) -> out[1]: prev_state */
-    kVirtIOGPUSelectorCount                 = 22
+    kVirtIOGPUSelectorSetCursorImage        = 22, /* in[2]: w, h; structIn/Desc: BGRA8888 -> out[0] */
+    kVirtIOGPUSelectorCount                 = 23
 };

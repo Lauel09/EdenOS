@@ -1223,6 +1223,108 @@ IOVirtIOGPU::setupScanoutLocked(uint32_t w, uint32_t h)
     return true;
 }
 
+static inline bool
+pointInCursorArrowPoly(int32_t px, int32_t py)
+{
+    /* Classic Harmony pointer arrow polygon scaled x16 (fits in 24x32 box, tip at (2,2)).
+     * Vertices in 16x subpixel coordinates:
+     *   (32, 32) -> (32, 416) -> (120, 328) -> (192, 464) -> (248, 436)
+     *   -> (176, 304) -> (288, 304) -> close
+     */
+    static const int32_t vx[7] = {  32,  32, 120, 192, 248, 176, 288 };
+    static const int32_t vy[7] = {  32, 416, 328, 464, 436, 304, 304 };
+    bool inside = false;
+    for (int i = 0, j = 6; i < 7; j = i++) {
+        int32_t yi = vy[i], yj = vy[j];
+        int32_t xi = vx[i], xj = vx[j];
+        if (((yi > py) != (yj > py))) {
+            int64_t lhs = (int64_t)(px - xi) * (int64_t)(yj - yi);
+            int64_t rhs = (int64_t)(xj - xi) * (int64_t)(py - yi);
+            bool cond = (yj > yi) ? (lhs < rhs) : (lhs > rhs);
+            if (cond)
+                inside = !inside;
+        }
+    }
+    return inside;
+}
+
+static void
+renderDefaultHarmonyCursor(uint32_t *px, uint32_t stridePx)
+{
+    /* Pure-integer 4x4 supersampled default pointer arrow with crisp white halo
+     * outline (#FFFFFF), deep basalt-obsidian fill (#141716), and subtle soft drop
+     * shadow in premultiplied/straight B8G8R8A8_UNORM. SkyLightServer overrides this
+     * with scale-matched 1x (32x32) or 2x (64x64) Harmony cursors on startup. */
+    uint8_t fillCov[40][40];
+    bzero(fillCov, sizeof(fillCov));
+
+    for (int y = 0; y < 36; y++) {
+        for (int x = 0; x < 30; x++) {
+            int hits = 0;
+            for (int sy = 0; sy < 4; sy++) {
+                int32_t py = y * 16 + sy * 4 + 2;
+                for (int sx = 0; sx < 4; sx++) {
+                    int32_t px16 = x * 16 + sx * 4 + 2;
+                    if (pointInCursorArrowPoly(px16, py))
+                        hits++;
+                }
+            }
+            fillCov[y][x] = (uint8_t)((hits * 255 + 8) / 16);
+        }
+    }
+
+    for (int y = 0; y < 38; y++) {
+        for (int x = 0; x < 32; x++) {
+            int maxNb = 0;
+            for (int dy = -1; dy <= 1; dy++) {
+                int ny = y + dy;
+                if (ny < 0 || ny >= 36) continue;
+                for (int dx = -1; dx <= 1; dx++) {
+                    int nx = x + dx;
+                    if (nx < 0 || nx >= 30) continue;
+                    int c = fillCov[ny][nx];
+                    if (dx != 0 && dy != 0)
+                        c = (c * 180) / 255;
+                    if (c > maxNb)
+                        maxNb = c;
+                }
+            }
+
+            /* Subtle offset drop shadow (+1, +2) */
+            int sh = 0;
+            if (y >= 2 && x >= 1 && y - 2 < 36 && x - 1 < 30)
+                sh = (fillCov[y - 2][x - 1] * 85) / 255;
+
+            int fc = (y < 36 && x < 30) ? fillCov[y][x] : 0;
+            int outAlpha = maxNb;
+            if (fc > outAlpha) outAlpha = fc;
+
+            /* Composite shadow -> white outline (#F8F8F6) -> dark fill (#141716) */
+            int r = 0, g = 0, b = 0, a = sh;
+            if (outAlpha > 0) {
+                int inv = 255 - outAlpha;
+                r = (248 * outAlpha + r * inv) / 255;
+                g = (248 * outAlpha + g * inv) / 255;
+                b = (246 * outAlpha + b * inv) / 255;
+                a = outAlpha + (a * inv) / 255;
+            }
+            if (fc > 0) {
+                int inv = 255 - fc;
+                r = (20 * fc + r * inv) / 255;
+                g = (23 * fc + g * inv) / 255;
+                b = (22 * fc + b * inv) / 255;
+                a = fc + (a * inv) / 255;
+            }
+            if (a > 255) a = 255;
+            if (a > 0) {
+                px[(uint32_t)y * stridePx + (uint32_t)x] =
+                    ((uint32_t)a << 24) | ((uint32_t)r << 16) |
+                    ((uint32_t)g << 8) | (uint32_t)b;
+            }
+        }
+    }
+}
+
 bool
 IOVirtIOGPU::setupCursorResourceLocked()
 {
@@ -1236,14 +1338,7 @@ IOVirtIOGPU::setupCursorResourceLocked()
     fCursorPixelsPhys = (uint64_t)fCursorPixelsMem->getPhysicalAddress();
     bzero(fCursorPixelsPtr, cursorBytes);
 
-    // Draw a crisp 16x16 white arrow with black border in B8G8R8A8_UNORM
-    uint32_t *px = (uint32_t *)fCursorPixelsPtr;
-    for (uint32_t y = 0; y < 16; y++) {
-        for (uint32_t x = 0; x <= y && x < 16; x++) {
-            bool edge = (x == 0 || x == y || y == 15);
-            px[y * kCursorDim + x] = edge ? 0xFF000000u : 0xFFFFFFFFu;
-        }
-    }
+    renderDefaultHarmonyCursor((uint32_t *)fCursorPixelsPtr, kCursorDim);
 
     uint32_t resId = fNextResourceId++;
     if (!cmdResourceCreate2DLocked(resId, VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM,
@@ -1600,6 +1695,69 @@ IOVirtIOGPU::moveHardwareCursor(uint32_t x, uint32_t y)
     IOLockLock(fCursorLock);
     bool ok = sendCursorCmdLocked(&cmd);
     IOLockUnlock(fCursorLock);
+    return ok ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn
+IOVirtIOGPU::setHardwareCursorImage(const void *pixels, uint32_t size,
+                                    uint32_t width, uint32_t height)
+{
+    if (!fCmdLock || !fCursorPixelsPtr || fCursorResId == 0)
+        return kIOReturnNotReady;
+    if (!pixels || width == 0 || height == 0 || width > kCursorDim || height > kCursorDim)
+        return kIOReturnBadArgument;
+    uint32_t need = width * height * 4u;
+    if (size < need)
+        return kIOReturnBadArgument;
+
+    const uint32_t cursorBytes = kCursorDim * kCursorDim * 4u;
+    IOLockLock(fCmdLock);
+    bzero(fCursorPixelsPtr, cursorBytes);
+    const uint8_t *src = (const uint8_t *)pixels;
+    uint8_t *dst = (uint8_t *)fCursorPixelsPtr;
+    for (uint32_t row = 0; row < height; row++) {
+        memcpy(dst + row * (kCursorDim * 4u), src + row * (width * 4u), width * 4u);
+    }
+    bool ok = cmdTransferToHost2DLocked(fCursorResId, 0, 0, kCursorDim, kCursorDim, 0);
+    IOLockUnlock(fCmdLock);
+    return ok ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn
+IOVirtIOGPU::setHardwareCursorImageDescriptor(IOMemoryDescriptor *desc,
+                                              uint32_t width, uint32_t height)
+{
+    if (!fCmdLock || !fCursorPixelsPtr || fCursorResId == 0)
+        return kIOReturnNotReady;
+    if (!desc || width == 0 || height == 0 || width > kCursorDim || height > kCursorDim)
+        return kIOReturnBadArgument;
+    uint32_t need = width * height * 4u;
+    if ((uint64_t)desc->getLength() < (uint64_t)need)
+        return kIOReturnBadArgument;
+
+    if (desc->prepare(kIODirectionOut) != kIOReturnSuccess)
+        return kIOReturnVMError;
+
+    const uint32_t cursorBytes = kCursorDim * kCursorDim * 4u;
+    IOLockLock(fCmdLock);
+    bzero(fCursorPixelsPtr, cursorBytes);
+    uint8_t *dst = (uint8_t *)fCursorPixelsPtr;
+    bool readOk = true;
+    if (width == kCursorDim && height == kCursorDim) {
+        readOk = (desc->readBytes(0, dst, need) == need);
+    } else {
+        for (uint32_t row = 0; row < height; row++) {
+            if (desc->readBytes((IOByteCount)(row * width * 4u),
+                                dst + row * (kCursorDim * 4u),
+                                (IOByteCount)(width * 4u)) != (IOByteCount)(width * 4u)) {
+                readOk = false;
+                break;
+            }
+        }
+    }
+    bool ok = readOk && cmdTransferToHost2DLocked(fCursorResId, 0, 0, kCursorDim, kCursorDim, 0);
+    IOLockUnlock(fCmdLock);
+    desc->complete(kIODirectionOut);
     return ok ? kIOReturnSuccess : kIOReturnIOError;
 }
 
@@ -2786,6 +2944,18 @@ dispatchGPUSelector(IOVirtIOGPU *gpu, void *ownerClient, uint32_t selector,
             args->scalarOutputCount = 1;
         }
         return kr;
+    }
+    case kVirtIOGPUSelectorSetCursorImage: {
+        uint32_t cw = (args->scalarInputCount >= 1 && args->scalarInput[0] > 0)
+                          ? (uint32_t)args->scalarInput[0] : 64u;
+        uint32_t ch = (args->scalarInputCount >= 2 && args->scalarInput[1] > 0)
+                          ? (uint32_t)args->scalarInput[1] : 64u;
+        if (args->structureInputDescriptor)
+            return gpu->setHardwareCursorImageDescriptor(args->structureInputDescriptor, cw, ch);
+        if (args->structureInput && args->structureInputSize > 0)
+            return gpu->setHardwareCursorImage(args->structureInput,
+                                               (uint32_t)args->structureInputSize, cw, ch);
+        return kIOReturnBadArgument;
     }
     default:
         return kIOReturnUnsupported;

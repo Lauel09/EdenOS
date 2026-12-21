@@ -58,7 +58,8 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride,
                                          int hovered, int dark_mode,
                                          uint32_t theme_family,
                                          uint32_t accent_color,
-                                         int high_contrast);
+                                         int high_contrast,
+                                         float backing_scale);
 
 /* Draw the Cmd+Tab app switcher HUD with SLBackdropMaterialHUDWindow,
  * Harmony rounded corners, hairline specular rim, two-layer drop shadow,

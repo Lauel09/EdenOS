@@ -230,7 +230,7 @@ static inline float rounded_rect_sdf(float px, float py,
     float qy = fabsf(py - cy) - (hh - r);
     float ox = qx > 0.0f ? qx : 0.0f;
     float oy = qy > 0.0f ? qy : 0.0f;
-    float outside = sqrtf(ox * ox + oy * oy);
+    float outside = (ox > 0.0f && oy > 0.0f) ? sqrtf(ox * ox + oy * oy) : (ox + oy);
     float inside = (qx > qy ? qx : qy);
     if (inside > 0.0f) inside = 0.0f;
     return outside + inside - r;
@@ -249,9 +249,9 @@ static inline uint32_t blend_straight_over_bgra(uint32_t dst,
     uint32_t db =  dst        & 0xffu;
     uint32_t dg = (dst >>  8) & 0xffu;
     uint32_t dr = (dst >> 16) & 0xffu;
-    uint32_t ob = (sb * sa + db * inv + 127u) / 255u;
-    uint32_t og = (sg * sa + dg * inv + 127u) / 255u;
-    uint32_t or_ = (sr * sa + dr * inv + 127u) / 255u;
+    uint32_t ob  = ((sb * sa + db * inv + 128u) * 257u) >> 16;
+    uint32_t og  = ((sg * sa + dg * inv + 128u) * 257u) >> 16;
+    uint32_t or_ = ((sr * sa + dr * inv + 128u) * 257u) >> 16;
     return (255u << 24) | (or_ << 16) | (og << 8) | ob;
 }
 
@@ -896,22 +896,35 @@ void sl_draw_two_layer_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
     int can_skip_interior = (skip_x1 > skip_x0 + 4 && skip_y1 > skip_y0 + 4);
 
     float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
+    float inv_amb_r = (amb_r > 0.0f) ? ((float)(SL_SH_LUT_SIZE - 1) / amb_r) : 0.0f;
+    float inv_con_r = (con_r > 0.0f) ? ((float)(SL_SH_LUT_SIZE - 1) / con_r) : 0.0f;
+    int32_t con_pad = (int32_t)ceilf(con_r) + 1;
+    int32_t con_x0 = wx + (int32_t)con_ox - con_pad;
+    int32_t con_x1 = wx + ww + (int32_t)con_ox + con_pad;
+    int32_t con_y0 = wy + (int32_t)con_oy - con_pad;
+    int32_t con_y1 = wy + wh + (int32_t)con_oy + con_pad;
+    /* Straight-edge interior skip: between corner bands we can skip all the way to wx+2..wx+ww-2 */
+    int32_t mid_skip_x0 = wx + 2;
+    int32_t mid_skip_x1 = wx + ww - 2;
+    int can_mid_skip = (mid_skip_x1 > mid_skip_x0 + 4 && skip_y1 > skip_y0 + 4);
 
     for (int32_t py = vis.y0; py < vis.y1; py++) {
         uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
         float fpy = (float)py + 0.5f;
-        int row_in_interior = can_skip_interior && (py >= skip_y0 && py < skip_y1);
+        int row_in_mid = can_mid_skip && (py >= skip_y0 && py < skip_y1);
+        int row_in_win = (py >= wy - 1 && py <= wy + wh);
+        int row_in_con = (py >= con_y0 && py <= con_y1);
 
         for (int32_t px = vis.x0; px < vis.x1; px++) {
-            if (row_in_interior && px >= skip_x0 && px < skip_x1) {
-                px = skip_x1 - 1;
+            if (row_in_mid && px >= mid_skip_x0 && px < mid_skip_x1) {
+                px = mid_skip_x1 - 1;
                 continue;
             }
             float fpx = (float)px + 0.5f;
 
             /* Mask out interior of the window so frosted glass is never muddied. */
             float outer_mask = 1.0f;
-            if (px >= wx - 1 && px <= wx + ww && py >= wy - 1 && py <= wy + wh) {
+            if (row_in_win && px >= wx - 1 && px <= wx + ww) {
                 float d_win = rounded_rect_sdf(fpx, fpy, cx, cy, hw, hh, cr);
                 if (d_win <= -0.5f)
                     continue;
@@ -920,23 +933,49 @@ void sl_draw_two_layer_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
             }
 
             float d_amb = rounded_rect_sdf(fpx, fpy, amb_cx, amb_cy, amb_hw, amb_hh, amb_cr);
-            float a1 = (d_amb < amb_r) ? (amb_a * sample_shadow_falloff(d_amb, amb_r)) : 0.0f;
+            float a1 = 0.0f;
+            if (d_amb < amb_r) {
+                if (d_amb <= 0.0f) {
+                    a1 = amb_a;
+                } else {
+                    float u = d_amb * inv_amb_r;
+                    int idx = (int)u;
+                    if (idx < SL_SH_LUT_SIZE - 1) {
+                        float frac = u - (float)idx;
+                        a1 = amb_a * (g_sh_gauss_lut[idx] + frac * (g_sh_gauss_lut[idx + 1] - g_sh_gauss_lut[idx]));
+                    }
+                }
+            }
 
-            float d_con = rounded_rect_sdf(fpx, fpy, con_cx, con_cy, hw, hh, cr);
-            float a2 = (d_con < con_r) ? (con_a * sample_shadow_falloff(d_con, con_r)) : 0.0f;
+            float a2 = 0.0f;
+            if (row_in_con && px >= con_x0 && px <= con_x1) {
+                float d_con = rounded_rect_sdf(fpx, fpy, con_cx, con_cy, hw, hh, cr);
+                if (d_con < con_r) {
+                    if (d_con <= 0.0f) {
+                        a2 = con_a;
+                    } else {
+                        float u = d_con * inv_con_r;
+                        int idx = (int)u;
+                        if (idx < SL_SH_LUT_SIZE - 1) {
+                            float frac = u - (float)idx;
+                            a2 = con_a * (g_sh_gauss_lut[idx] + frac * (g_sh_gauss_lut[idx + 1] - g_sh_gauss_lut[idx]));
+                        }
+                    }
+                }
+            }
 
-            float a_tot = (1.0f - (1.0f - a1) * (1.0f - a2)) * outer_mask * win_a;
+            float a_tot = (a1 + a2 - a1 * a2) * outer_mask * win_a;
             if (a_tot <= 0.002f)
                 continue;
 
-            uint32_t sa = (uint32_t)lroundf(a_tot * 255.0f);
+            uint32_t sa = (uint32_t)(a_tot * 255.0f + 0.5f);
             if (sa == 0) continue;
             if (sa > 255) sa = 255;
             uint32_t inv = 255u - sa;
             uint32_t dst = drow[px];
-            uint32_t db = (( dst        & 0xffu) * inv + 127u) / 255u;
-            uint32_t dg = (((dst >>  8) & 0xffu) * inv + 127u) / 255u;
-            uint32_t dr = (((dst >> 16) & 0xffu) * inv + 127u) / 255u;
+            uint32_t db = ((( dst        & 0xffu) * inv + 128u) * 257u) >> 16;
+            uint32_t dg = ((((dst >>  8) & 0xffu) * inv + 128u) * 257u) >> 16;
+            uint32_t dr = ((((dst >> 16) & 0xffu) * inv + 128u) * 257u) >> 16;
             drow[px] = (255u << 24) | (dr << 16) | (dg << 8) | db;
         }
     }
@@ -944,16 +983,19 @@ void sl_draw_two_layer_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
 
 /* -------------------------------------------------------------------------
  * Premultiplied-safe BGRA IOSurface blitter with AA SDF rounded corners
+ * and optional top-crop (e.g. 32pt NSThemeFrame client titlebar suppression).
  * ------------------------------------------------------------------------- */
 
-void sl_blit_iosurface_rounded_bgra(uint8_t *dst_base, uint32_t dst_stride,
-                                    sl_clip_rect_t clip,
-                                    int32_t rx0, int32_t ry0,
-                                    int32_t rw, int32_t rh,
-                                    IOSurfaceRef src, float opacity,
-                                    float corner_radius,
-                                    int clip_top_corners,
-                                    int clip_bottom_corners)
+void sl_blit_iosurface_rounded_cropped_bgra(uint8_t *dst_base, uint32_t dst_stride,
+                                            sl_clip_rect_t clip,
+                                            int32_t rx0, int32_t ry0,
+                                            int32_t rw, int32_t rh,
+                                            IOSurfaceRef src, float opacity,
+                                            float corner_radius,
+                                            int clip_top_corners,
+                                            int clip_bottom_corners,
+                                            int32_t crop_top_px,
+                                            int32_t crop_bottom_px)
 {
     if (src == NULL || dst_base == NULL || rw <= 0 || rh <= 0 || opacity <= 0.0f)
         return;
@@ -971,6 +1013,17 @@ void sl_blit_iosurface_rounded_bgra(uint8_t *dst_base, uint32_t dst_stride,
         return;
     }
 
+    size_t src_y0 = 0;
+    if (crop_top_px > 0) {
+        src_y0 = (size_t)(((int64_t)crop_top_px * (int64_t)sh + rh / 2) / rh);
+        if (src_y0 >= sh) src_y0 = sh - 1;
+    }
+    size_t src_y_bot = 0;
+    if (crop_bottom_px > 0) {
+        src_y_bot = (size_t)(((int64_t)crop_bottom_px * (int64_t)sh + rh / 2) / rh);
+        if (src_y0 + src_y_bot >= sh) src_y_bot = (sh > src_y0 + 1) ? (sh - src_y0 - 1) : 0;
+    }
+
     float hw = (float)rw * 0.5f;
     float hh = (float)rh * 0.5f;
     float cx = (float)rx0 + hw;
@@ -979,10 +1032,18 @@ void sl_blit_iosurface_rounded_bgra(uint8_t *dst_base, uint32_t dst_stride,
     int32_t cr_band = (cr > 0.5f) ? ((int32_t)ceilf(cr) + 2) : 0;
 
     float op = sl_clampf(opacity, 0.0f, 1.0f);
-    uint32_t op_u8 = (uint32_t)lroundf(op * 255.0f);
+    uint32_t op_u8 = (uint32_t)(op * 255.0f + 0.5f);
+    size_t eff_sh = (sh > src_y0 + src_y_bot) ? (sh - src_y0 - src_y_bot) : 1;
+    int is_1to1_x = (rw == (int32_t)sw);
+    int is_1to1_y = (rh == (int32_t)eff_sh);
 
     for (int32_t y = clip.y0; y < clip.y1; y++) {
-        size_t sy = (size_t)(((int64_t)(y - ry0) * (int64_t)sh) / rh);
+        size_t sy;
+        if (is_1to1_y) {
+            sy = (size_t)(y - ry0) + src_y0;
+        } else {
+            sy = src_y0 + (size_t)(((int64_t)(y - ry0) * (int64_t)eff_sh) / rh);
+        }
         if (sy >= sh) sy = sh - 1;
         const uint32_t *srow = (const uint32_t *)(src_base + sy * sbpr);
         uint32_t *drow = (uint32_t *)(dst_base + (size_t)y * dst_stride);
@@ -991,7 +1052,33 @@ void sl_blit_iosurface_rounded_bgra(uint8_t *dst_base, uint32_t dst_stride,
         int in_bot_band = clip_bottom_corners && cr_band > 0 && (ry0 + rh - 1 - y) < cr_band;
         int in_y_corner = in_top_band || in_bot_band;
 
-        for (int32_t x = clip.x0; x < clip.x1; x++) {
+        if (!in_y_corner && op_u8 >= 255u && is_1to1_x) {
+            const uint32_t *srow_x = srow + (clip.x0 - rx0);
+            uint32_t *drow_x = drow + clip.x0;
+            int32_t n = clip.x1 - clip.x0;
+            for (int32_t i = 0; i < n; i++) {
+                uint32_t spx = srow_x[i];
+                uint32_t sa = spx >> 24;
+                if (sa == 255u) {
+                    drow_x[i] = spx;
+                } else if (sa != 0u) {
+                    uint32_t inv = 255u - sa;
+                    uint32_t dst = drow_x[i];
+                    uint32_t ob = (spx & 0xffu) + ((((dst & 0xffu) * inv + 128u) * 257u) >> 16);
+                    uint32_t og = ((spx >> 8) & 0xffu) + (((((dst >> 8) & 0xffu) * inv + 128u) * 257u) >> 16);
+                    uint32_t or_ = ((spx >> 16) & 0xffu) + (((((dst >> 16) & 0xffu) * inv + 128u) * 257u) >> 16);
+                    if (ob > 255u) ob = 255u;
+                    if (og > 255u) og = 255u;
+                    if (or_ > 255u) or_ = 255u;
+                    drow_x[i] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
+                }
+            }
+            continue;
+        }
+
+        uint64_t sx_step = ((uint64_t)sw << 16) / (uint64_t)rw;
+        uint64_t sx_acc = (uint64_t)(clip.x0 - rx0) * sx_step;
+        for (int32_t x = clip.x0; x < clip.x1; x++, sx_acc += sx_step) {
             uint32_t mask_u8 = op_u8;
             if (in_y_corner &&
                 ((x - rx0) < cr_band || (rx0 + rw - 1 - x) < cr_band)) {
@@ -1000,12 +1087,12 @@ void sl_blit_iosurface_rounded_bgra(uint8_t *dst_base, uint32_t dst_stride,
                 float cov = sl_clampf(0.5f - d, 0.0f, 1.0f);
                 if (cov <= 0.002f)
                     continue;
-                mask_u8 = (uint32_t)lroundf(cov * op * 255.0f);
+                mask_u8 = (uint32_t)(cov * op * 255.0f + 0.5f);
                 if (mask_u8 == 0)
                     continue;
             }
 
-            size_t sx = (size_t)(((int64_t)(x - rx0) * (int64_t)sw) / rw);
+            size_t sx = is_1to1_x ? (size_t)(x - rx0) : (size_t)(sx_acc >> 16);
             if (sx >= sw) sx = sw - 1;
             uint32_t spx = srow[sx];
             uint32_t sa = (spx >> 24) & 0xffu;
@@ -1018,10 +1105,10 @@ void sl_blit_iosurface_rounded_bgra(uint8_t *dst_base, uint32_t dst_stride,
             uint32_t sg = (spx >>  8) & 0xffu;
             uint32_t sr = (spx >> 16) & 0xffu;
             if (mask_u8 < 255u) {
-                sb = (sb * mask_u8 + 127u) / 255u;
-                sg = (sg * mask_u8 + 127u) / 255u;
-                sr = (sr * mask_u8 + 127u) / 255u;
-                sa = (sa * mask_u8 + 127u) / 255u;
+                sb = ((sb * mask_u8 + 128u) * 257u) >> 16;
+                sg = ((sg * mask_u8 + 128u) * 257u) >> 16;
+                sr = ((sr * mask_u8 + 128u) * 257u) >> 16;
+                sa = ((sa * mask_u8 + 128u) * 257u) >> 16;
             }
             if (sa == 0)
                 continue;
@@ -1033,9 +1120,9 @@ void sl_blit_iosurface_rounded_bgra(uint8_t *dst_base, uint32_t dst_stride,
                 uint32_t db =  dst        & 0xffu;
                 uint32_t dg = (dst >>  8) & 0xffu;
                 uint32_t dr = (dst >> 16) & 0xffu;
-                uint32_t ob = sb + (db * inv + 127u) / 255u;
-                uint32_t og = sg + (dg * inv + 127u) / 255u;
-                uint32_t or_ = sr + (dr * inv + 127u) / 255u;
+                uint32_t ob = sb + (((db * inv + 128u) * 257u) >> 16);
+                uint32_t og = sg + (((dg * inv + 128u) * 257u) >> 16);
+                uint32_t or_ = sr + (((dr * inv + 128u) * 257u) >> 16);
                 if (ob > 255u) ob = 255u;
                 if (og > 255u) og = 255u;
                 if (or_ > 255u) or_ = 255u;
@@ -1045,6 +1132,21 @@ void sl_blit_iosurface_rounded_bgra(uint8_t *dst_base, uint32_t dst_stride,
     }
 
     IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
+}
+
+void sl_blit_iosurface_rounded_bgra(uint8_t *dst_base, uint32_t dst_stride,
+                                    sl_clip_rect_t clip,
+                                    int32_t rx0, int32_t ry0,
+                                    int32_t rw, int32_t rh,
+                                    IOSurfaceRef src, float opacity,
+                                    float corner_radius,
+                                    int clip_top_corners,
+                                    int clip_bottom_corners)
+{
+    sl_blit_iosurface_rounded_cropped_bgra(dst_base, dst_stride, clip,
+                                           rx0, ry0, rw, rh, src, opacity,
+                                           corner_radius, clip_top_corners,
+                                           clip_bottom_corners, 0, 0);
 }
 
 /* -------------------------------------------------------------------------
@@ -1089,31 +1191,43 @@ void sl_draw_specular_rim_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
     float outer_a      = sl_clampf((dark_mode ? (focused ? 0.46f : 0.30f) : (focused ? 0.18f : 0.12f)) * hc_boost, 0.0f, 0.80f);
 
     int32_t cr_i = (int32_t)ceilf(cr) + rpad + 2;
-    int32_t skip_x0 = wx + cr_i;
-    int32_t skip_x1 = wx + ww - cr_i;
+    int32_t skip_x0_cr = wx + cr_i;
+    int32_t skip_x1_cr = wx + ww - cr_i;
+    int32_t skip_x0_st = wx + rpad + 1;
+    int32_t skip_x1_st = wx + ww - rpad - 1;
     int32_t skip_y0 = wy + rpad + 1;
     int32_t skip_y1 = wy + wh - rpad - 1;
-    int can_skip_mid = (skip_x1 > skip_x0 + 2 && skip_y1 > skip_y0 + 2);
+    int32_t straight_y0 = wy + cr_i;
+    int32_t straight_y1 = wy + wh - cr_i;
 
     float top_grad_h = cr > (8.0f * scale) ? (cr + 6.0f * scale) : (14.0f * scale);
+    float inv_top_grad_h = 1.0f / top_grad_h;
     float out_center = 0.5f * rim_w;
     float out_half   = 0.75f * rim_w;
+    float inv_out_half = 1.0f / out_half;
     float in_center  = -0.55f * rim_w;
     float in_half    = 0.85f * rim_w;
+    float inv_in_half = 1.0f / in_half;
+    float out_scale  = outer_a * win_a * 255.0f;
 
     for (int32_t py = vis.y0; py < vis.y1; py++) {
         uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
         float fpy = (float)py + 0.5f;
-        int row_mid = can_skip_mid && (py >= skip_y0 && py < skip_y1);
+        int32_t sx0 = 0, sx1 = 0;
+        if (py >= straight_y0 && py < straight_y1 && skip_x1_st > skip_x0_st + 2) {
+            sx0 = skip_x0_st; sx1 = skip_x1_st;
+        } else if (py >= skip_y0 && py < skip_y1 && skip_x1_cr > skip_x0_cr + 2) {
+            sx0 = skip_x0_cr; sx1 = skip_x1_cr;
+        }
 
         /* Smoothly weight top sheen vs side/bottom rim. */
         float dy_top = (float)(py - wy);
-        float top_w = (dy_top <= 0.0f) ? 1.0f : sl_clampf(1.0f - (dy_top / top_grad_h), 0.0f, 1.0f);
-        float inner_a = inner_side_a + (inner_top_a - inner_side_a) * top_w;
+        float top_w = (dy_top <= 0.0f) ? 1.0f : sl_clampf(1.0f - dy_top * inv_top_grad_h, 0.0f, 1.0f);
+        float in_scale = (inner_side_a + (inner_top_a - inner_side_a) * top_w) * win_a * 255.0f;
 
         for (int32_t px = vis.x0; px < vis.x1; px++) {
-            if (row_mid && px >= skip_x0 && px < skip_x1) {
-                px = skip_x1 - 1;
+            if (sx1 > sx0 && px >= sx0 && px < sx1) {
+                px = sx1 - 1;
                 continue;
             }
             float fpx = (float)px + 0.5f;
@@ -1122,8 +1236,7 @@ void sl_draw_specular_rim_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
             /* Outer hairline */
             float do_dist = fabsf(d - out_center);
             if (do_dist < out_half) {
-                float w_out = 1.0f - do_dist / out_half;
-                uint32_t oa = (uint32_t)lroundf(w_out * outer_a * win_a * 255.0f);
+                uint32_t oa = (uint32_t)((1.0f - do_dist * inv_out_half) * out_scale + 0.5f);
                 if (oa > 0)
                     drow[px] = blend_straight_over_bgra(drow[px], 0, 0, 0, oa);
             }
@@ -1131,8 +1244,7 @@ void sl_draw_specular_rim_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
             /* Inner 1px specular rim */
             float di_dist = fabsf(d - in_center);
             if (di_dist < in_half) {
-                float w_in = 1.0f - di_dist / in_half;
-                uint32_t ia = (uint32_t)lroundf(w_in * inner_a * win_a * 255.0f);
+                uint32_t ia = (uint32_t)((1.0f - di_dist * inv_in_half) * in_scale + 0.5f);
                 if (ia > 0)
                     drow[px] = blend_straight_over_bgra(drow[px], 255, 255, 255, ia);
             }

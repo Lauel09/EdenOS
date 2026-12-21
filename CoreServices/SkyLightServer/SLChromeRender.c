@@ -503,11 +503,14 @@ static sl_text_cache_entry_t *get_or_render_text_locked(const char *utf8,
     }
 
     init_fonts_locked();
-    /* Render at 2x supersampled resolution when Retina (scale_key == 2) and
-     * downsample 2x2 cleanly into box_h so glyphs stay razor-sharp inside
-     * fixed 26px titlebars without overflowing vertically. */
-    int supersample = (scale_key == 2) ? 2 : 1;
-    sl_CTFontRef font = g_fonts[st_idx][supersample == 2 ? 1 : 0];
+    /* When Retina (scale_key == 2) and rendering into a native 2x physical
+     * chrome box (box_h >= 40, e.g. 52px Retina titlebar/menubar), rasterize
+     * directly at 2x font size without 2x2 downsampling for crisp Retina type.
+     * For compact 1x-height boxes at 2x, keep 2x supersampling + 2x2 downsample. */
+    int native_2x = (scale_key == 2 && box_h >= 40) ? 1 : 0;
+    int supersample = (scale_key == 2 && !native_2x) ? 2 : 1;
+    int font_scale = (scale_key == 2) ? 2 : 1;
+    sl_CTFontRef font = g_fonts[st_idx][font_scale == 2 ? 1 : 0];
     if (!font) font = g_fonts[st_idx][0];
     if (!font) return NULL;
 
@@ -516,10 +519,11 @@ static sl_text_cache_entry_t *get_or_render_text_locked(const char *utf8,
     if (!line)
         return NULL;
 
-    CGFloat asc = 10.0 * supersample, desc = 3.0 * supersample, lead = 0.0;
+    CGFloat asc = 10.0 * font_scale, desc = 3.0 * font_scale, lead = 0.0;
     double line_w = (double)CTLineGetTypographicBounds(line, &asc, &desc, &lead);
-    int rw = (int)ceil(line_w) + 4 * supersample;
-    if (rw < 4 * supersample) rw = 4 * supersample;
+    int pad_x = 2 * font_scale;
+    int rw = (int)ceil(line_w) + 2 * pad_x;
+    if (rw < 2 * pad_x) rw = 2 * pad_x;
     if (rw > max_w * supersample) rw = max_w * supersample;
     int rh = box_h * supersample;
 
@@ -732,14 +736,17 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride,
                                          int hovered, int dark_mode,
                                          uint32_t theme_family,
                                          uint32_t accent_color,
-                                         int high_contrast)
+                                         int high_contrast,
+                                         float backing_scale)
 {
     if (!base)
         return;
 
     int classic = (theme_family == SL_HARMONY_THEME_CLASSIC) ? 1 : 0;
-    const float half_sz = 8.0f; /* 16x16pt geometric control */
-    const float radius  = classic ? 3.0f : 4.5f;
+    const float s       = (backing_scale >= 1.5f) ? 2.0f : 1.0f;
+    const float half_sz = 8.0f * s; /* 16x16pt geometric control */
+    const float radius  = (classic ? 3.0f : 4.5f) * s;
+    const int   ir      = (int)(9.0f * s + 0.5f);
 
     uint8_t fr, fg, fb, fa;
     uint8_t br, bg, bb, ba;
@@ -821,12 +828,13 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride,
         }
     }
 
-    for (int dy = -9; dy <= 9; dy++) {
+    const float border_w = (s >= 1.5f) ? 1.25f : 1.05f;
+    for (int dy = -ir; dy <= ir; dy++) {
         int py = cy + dy;
         if (py < clip.y0 || py >= clip.y1)
             continue;
         float fdy = (float)dy;
-        for (int dx = -9; dx <= 9; dx++) {
+        for (int dx = -ir; dx <= ir; dx++) {
             int px = cx + dx;
             if (px < clip.x0 || px >= clip.x1)
                 continue;
@@ -858,10 +866,10 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride,
                           (uint8_t)(fill_cov * (float)fa + 0.5f));
             }
 
-            /* 1px hairline border around the rounded square */
-            if (ba > 0 && sdf > -1.6f) {
+            /* Hairline border around the rounded square */
+            if (ba > 0 && sdf > -(border_w + 0.75f)) {
                 float border_cov = sl_clampf(0.5f - sdf, 0.0f, 1.0f) -
-                                   sl_clampf(-0.55f - sdf, 0.0f, 1.0f);
+                                   sl_clampf(0.5f - border_w - sdf, 0.0f, 1.0f);
                 if (border_cov > 0.0f) {
                     sl_put_px(base, stride, clip, px, py, br, bg, bb,
                               (uint8_t)(border_cov * (float)ba + 0.5f));
@@ -869,33 +877,35 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride,
             }
 
             /* Crisp always-visible geometric SDF glyphs inside the 16x16pt button */
-            if (fabsf(fdx) <= 5.5f && fabsf(fdy) <= 5.5f) {
+            float gdx = fdx / s;
+            float gdy = fdy / s;
+            if (fabsf(gdx) <= 5.5f && fabsf(gdy) <= 5.5f) {
                 float gd = 100.0f;
                 if (button_kind == 1) {
                     /* Close 'x' (2 diagonal strokes) */
-                    float d1 = dist_to_segment(fdx, fdy, -3.0f, -3.0f,  3.0f,  3.0f);
-                    float d2 = dist_to_segment(fdx, fdy, -3.0f,  3.0f,  3.0f, -3.0f);
+                    float d1 = dist_to_segment(gdx, gdy, -3.0f, -3.0f,  3.0f,  3.0f);
+                    float d2 = dist_to_segment(gdx, gdy, -3.0f,  3.0f,  3.0f, -3.0f);
                     gd = (d1 < d2) ? d1 : d2;
                 } else if (button_kind == 2) {
                     /* Minimize '-' (clean horizontal bar) */
-                    gd = dist_to_segment(fdx, fdy, -3.4f, 0.0f, 3.4f, 0.0f);
+                    gd = dist_to_segment(gdx, gdy, -3.4f, 0.0f, 3.4f, 0.0f);
                 } else if (classic) {
                     /* Classic Maximize: crisp hollow geometric square */
-                    float top = dist_to_segment(fdx, fdy, -3.0f, -2.8f,  3.0f, -2.8f);
-                    float bot = dist_to_segment(fdx, fdy, -3.0f,  2.8f,  3.0f,  2.8f);
-                    float lft = dist_to_segment(fdx, fdy, -3.0f, -2.8f, -3.0f,  2.8f);
-                    float rgt = dist_to_segment(fdx, fdy,  3.0f, -2.8f,  3.0f,  2.8f);
+                    float top = dist_to_segment(gdx, gdy, -3.0f, -2.8f,  3.0f, -2.8f);
+                    float bot = dist_to_segment(gdx, gdy, -3.0f,  2.8f,  3.0f,  2.8f);
+                    float lft = dist_to_segment(gdx, gdy, -3.0f, -2.8f, -3.0f,  2.8f);
+                    float rgt = dist_to_segment(gdx, gdy,  3.0f, -2.8f,  3.0f,  2.8f);
                     gd = top;
                     if (bot < gd) gd = bot;
                     if (lft < gd) gd = lft;
                     if (rgt < gd) gd = rgt;
                 } else {
                     /* Modern Maximize/Zoom: diagonal expand arrows (NE/SW corners) */
-                    float diag = dist_to_segment(fdx, fdy, -2.9f,  2.9f,  2.9f, -2.9f);
-                    float ne_h = dist_to_segment(fdx, fdy,  0.4f, -3.0f,  3.0f, -3.0f);
-                    float ne_v = dist_to_segment(fdx, fdy,  3.0f, -3.0f,  3.0f, -0.4f);
-                    float sw_h = dist_to_segment(fdx, fdy, -3.0f,  3.0f, -0.4f,  3.0f);
-                    float sw_v = dist_to_segment(fdx, fdy, -3.0f,  0.4f, -3.0f,  3.0f);
+                    float diag = dist_to_segment(gdx, gdy, -2.9f,  2.9f,  2.9f, -2.9f);
+                    float ne_h = dist_to_segment(gdx, gdy,  0.4f, -3.0f,  3.0f, -3.0f);
+                    float ne_v = dist_to_segment(gdx, gdy,  3.0f, -3.0f,  3.0f, -0.4f);
+                    float sw_h = dist_to_segment(gdx, gdy, -3.0f,  3.0f, -0.4f,  3.0f);
+                    float sw_v = dist_to_segment(gdx, gdy, -3.0f,  0.4f, -3.0f,  3.0f);
                     gd = diag;
                     if (ne_h < gd) gd = ne_h;
                     if (ne_v < gd) gd = ne_v;
@@ -903,8 +913,8 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride,
                     if (sw_v < gd) gd = sw_v;
                 }
 
-                float half_stroke = high_contrast ? 0.72f : 0.62f;
-                float gcov = sl_clampf(half_stroke - gd + 0.5f, 0.0f, 1.0f);
+                float half_stroke = (high_contrast ? 0.72f : 0.62f) * s;
+                float gcov = sl_clampf(half_stroke - (gd * s) + 0.5f, 0.0f, 1.0f);
                 if (gcov > 0.0f) {
                     uint8_t out_a = (uint8_t)(gcov * (float)ga + 0.5f);
                     sl_put_px(base, stride, clip, px, py, gr, gg, gb, out_a);

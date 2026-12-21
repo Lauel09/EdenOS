@@ -122,6 +122,20 @@ void ca_render_server_get_display_metrics(uint32_t *out_present_seq,
                                           uint32_t *out_h,
                                           float *out_scale);
 
+/* HiDPI-scaled physical chrome metrics (26px @ 1x, 52px @ 2x). */
+static inline int32_t ca_scaled_titlebar_h(float scale)
+{
+    return (scale >= 1.5f) ? (CA_TITLEBAR_HEIGHT * 2) : CA_TITLEBAR_HEIGHT;
+}
+
+static inline int32_t ca_scaled_menubar_h(float scale)
+{
+    return (scale >= 1.5f) ? (CA_MENUBAR_HEIGHT * 2) : CA_MENUBAR_HEIGHT;
+}
+
+int32_t ca_render_server_get_titlebar_height(void);
+int32_t ca_render_server_get_menubar_height(void);
+
 /* Attempt dynamic modeset via IOVirtIOGPU / framebuffer and reprobe /dev/fb. */
 int ca_render_server_set_display_mode(uint32_t width, uint32_t height);
 
@@ -180,6 +194,12 @@ void ca_render_server_hw_cursor_move(int32_t x, int32_t y);
 void ca_render_server_hw_cursor_update(int32_t x, int32_t y,
                                        int32_t hot_x, int32_t hot_y,
                                        int visible);
+int  ca_render_server_hw_cursor_set_shape(uint32_t shape,
+                                          int32_t *out_hx,
+                                          int32_t *out_hy);
+int  ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels,
+                                           uint32_t width, uint32_t height,
+                                           int32_t hot_x, int32_t hot_y);
 
 /* Evict a destroyed/closed IOSurfaceID from the Vulkan compositor LRU cache. */
 void ca_render_server_evict_surface(uint32_t iosurface_id);

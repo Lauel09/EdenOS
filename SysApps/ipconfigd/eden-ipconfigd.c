@@ -303,8 +303,11 @@ static int dhcp_exchange(int s, unsigned char msgtype,
     dst.sin_port = htons(67);
     dst.sin_addr.s_addr = htonl(0xffffffffu);
     if (sendto(s, pkt, plen, 0, (struct sockaddr *)&dst, sizeof(dst)) < 0) {
-        logmsg("eden-ipconfigd: DHCP TX msg=%u failed errno=%d %s",
-               msgtype, errno, strerror(errno));
+        int err = errno;
+        if (err != ENETUNREACH && err != EHOSTUNREACH) {
+            logmsg("eden-ipconfigd: DHCP TX msg=%u failed errno=%d %s",
+                   msgtype, err, strerror(err));
+        }
         return -1;
     }
     while (time(NULL) < end) {
@@ -428,6 +431,27 @@ static size_t dhcp_bpf_frame(unsigned char *frame, unsigned char msgtype,
     udp->uh_sport = htons(68);
     udp->uh_dport = htons(67);
     udp->uh_ulen = htons((unsigned short)(sizeof(*udp) + plen));
+    {
+        /* Compute RFC 768 UDP checksum over IPv4 pseudo-header + UDP + payload */
+        uint32_t sum = 0;
+        uint32_t src = ntohl(ip->ip_src.s_addr);
+        uint32_t dst = ntohl(ip->ip_dst.s_addr);
+        uint16_t ulen = (uint16_t)(sizeof(*udp) + plen);
+        const unsigned char *up = (const unsigned char *)udp;
+        size_t i;
+
+        sum += (src >> 16) + (src & 0xffffu);
+        sum += (dst >> 16) + (dst & 0xffffu);
+        sum += (uint32_t)IPPROTO_UDP + (uint32_t)ulen;
+        for (i = 0; i + 1 < (size_t)ulen; i += 2)
+            sum += ((uint32_t)up[i] << 8) | (uint32_t)up[i + 1];
+        if (ulen & 1u)
+            sum += (uint32_t)up[ulen - 1] << 8;
+        while (sum >> 16)
+            sum = (sum & 0xffffu) + (sum >> 16);
+        uint16_t csum = (uint16_t)(~sum);
+        udp->uh_sum = htons(csum == 0 ? 0xffffu : csum);
+    }
     return ETHER_HDR_LEN + sizeof(*ip) + sizeof(*udp) + plen;
 }
 
@@ -745,19 +769,47 @@ static void write_resolv(const struct dhcp_lease *lease)
     notify_mdnsresponder_retry();
 }
 
-static int run_dhcp(struct dhcp_lease *lease)
+static int iface_is_running(const char *name)
+{
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    struct ifreq ifr;
+    int running = 0;
+
+    if (s < 0)
+        return 0;
+    memset(&ifr, 0, sizeof(ifr));
+    strlcpy(ifr.ifr_name, name, sizeof(ifr.ifr_name));
+    if (ioctl(s, SIOCGIFFLAGS, &ifr) == 0) {
+        if ((ifr.ifr_flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING))
+            running = 1;
+    }
+    close(s);
+    return running;
+}
+
+static int run_dhcp(struct dhcp_lease *lease, int verbose_log)
 {
     struct dhcp_lease offer;
-    int mt;
+    int mt = -1;
+    int has_v4;
 
     memset(&offer, 0, sizeof(offer));
     memset(lease, 0, sizeof(*lease));
+    if (!iface_is_running(g_ifname))
+        return -1;
+
     g_xid = ((uint32_t)time(NULL) << 16) ^ ((uint32_t)getpid() & 0xffff) ^ 0xD8C9;
-    mt = dhcp_udp(&offer, lease);
-    if (mt != 5 && !iface_has_inet(g_ifname)) {
+    has_v4 = iface_has_inet(g_ifname);
+
+    /* P0-DESK-4: Only attempt UDP broadcast DHCP when the interface already has
+     * an IPv4 address/route (avoiding ENETUNREACH errno=51 spam on unconfigured NICs).
+     * When unconfigured, go straight to BPF L2 DHCP first. */
+    if (has_v4) {
+        mt = dhcp_udp(&offer, lease);
+    } else {
         mt = dhcp_bpf(&offer, lease);
-        if (mt != 5)
-            logmsg("eden-ipconfigd: BPF DHCP path gave no ACK");
+        if (mt != 5 && verbose_log)
+            logmsg("eden-ipconfigd: BPF DHCP path gave no ACK on %s", g_ifname);
     }
     if (mt != 5 && !iface_has_inet(g_ifname) && qemu_mac()) {
         struct dhcp_lease boot;
@@ -766,14 +818,17 @@ static int run_dhcp(struct dhcp_lease *lease)
         inet_pton(AF_INET, QEMU_BOOTSTRAP_IP, &boot.ip);
         inet_pton(AF_INET, QEMU_BOOTSTRAP_MASK, &boot.mask);
         inet_pton(AF_INET, QEMU_BOOTSTRAP_GW, &boot.gw);
-        logmsg("eden-ipconfigd: QEMU MAC, temporary %s/24 bootstrap for the "
-               "broadcast DHCP send (documented QEMU user-net fallback)",
-               QEMU_BOOTSTRAP_IP);
+        if (verbose_log) {
+            logmsg("eden-ipconfigd: QEMU MAC, temporary %s/24 bootstrap for the "
+                   "broadcast DHCP send (documented QEMU user-net fallback)",
+                   QEMU_BOOTSTRAP_IP);
+        }
         configure_addr(&boot);
         mt = dhcp_udp(&offer, lease);
     }
     if (mt != 5) {
-        logmsg("eden-ipconfigd: no DHCP ACK");
+        if (verbose_log)
+            logmsg("eden-ipconfigd: no DHCP ACK on %s (backing off)", g_ifname);
         return -1;
     }
     return 0;
@@ -807,6 +862,9 @@ struct nic_state {
     int has_lease;
     struct dhcp_lease lease;
     time_t next_renew;
+    unsigned backoff_s;
+    unsigned fail_count;
+    time_t last_fail_log;
 };
 
 static struct nic_state g_nics[MAX_NICS];
@@ -1067,7 +1125,10 @@ int main(void)
         for (i = 0; i < g_nic_count; i++) {
             if (!g_nics[i].active)
                 continue;
-            if (primary_idx < 0 || strcmp(g_nics[i].name, "en0") == 0)
+            if (primary_idx < 0 ||
+                (g_nics[i].has_lease && !g_nics[primary_idx].has_lease) ||
+                (g_nics[i].has_lease == g_nics[primary_idx].has_lease &&
+                 strcmp(g_nics[i].name, "en0") == 0))
                 primary_idx = i;
         }
 
@@ -1083,26 +1144,43 @@ int main(void)
             g_ifindex = nic->ifindex;
             iface_up();
 
-            need_dhcp = (!nic->has_lease || !iface_has_inet(nic->name) || now >= nic->next_renew);
+            /* P0-DESK-4: Always honor next_renew backoff timer so unleased NICs
+             * never spin in a tight retry loop. */
+            need_dhcp = (now >= nic->next_renew);
             if (need_dhcp) {
                 struct dhcp_lease lease;
                 unsigned renew_s;
+                int verbose_log = (nic->fail_count == 0 || (now - nic->last_fail_log) >= 60);
 
-                if (run_dhcp(&lease) == 0) {
+                if (run_dhcp(&lease, verbose_log) == 0) {
+                    int is_primary;
                     nic->lease = lease;
                     nic->has_lease = 1;
+                    nic->backoff_s = 0;
+                    nic->fail_count = 0;
+                    if (primary_idx < 0 || !g_nics[primary_idx].has_lease)
+                        primary_idx = i;
+                    is_primary = (i == primary_idx);
                     log_lease(&lease);
                     configure_addr(&lease);
-                    if (i == primary_idx)
+                    if (is_primary)
                         write_resolv(&lease);
-                    publish_lease_to_configd(nic, i == primary_idx);
+                    publish_lease_to_configd(nic, is_primary);
                     renew_s = lease.lease_s ? lease.lease_s / 2 : 1800;
                     if (renew_s < LEASE_MIN_S)
                         renew_s = LEASE_MIN_S;
                     nic->next_renew = time(NULL) + (time_t)renew_s;
                 } else {
                     publish_nic_ipv6(ensure_sc_store(), nic->name);
-                    nic->next_renew = time(NULL) + (iface_has_inet(nic->name) ? 15 : 3);
+                    nic->fail_count++;
+                    if (verbose_log)
+                        nic->last_fail_log = time(NULL);
+                    /* Bounded exponential backoff: 1 -> 2 -> 4 -> 8 -> 16 -> 30s */
+                    if (nic->backoff_s == 0)
+                        nic->backoff_s = 1;
+                    else if (nic->backoff_s < 30)
+                        nic->backoff_s = (nic->backoff_s * 2 > 30) ? 30 : (nic->backoff_s * 2);
+                    nic->next_renew = time(NULL) + (time_t)nic->backoff_s;
                 }
             } else {
                 publish_nic_ipv6(ensure_sc_store(), nic->name);
@@ -1125,8 +1203,23 @@ int main(void)
             pfd.revents = 0;
             if (poll(&pfd, 1, wait_ms) > 0 && (pfd.revents & POLLIN)) {
                 char rbuf[2048];
-                while (read(rt_fd, rbuf, sizeof(rbuf)) > 0) {
-                    /* drain PF_ROUTE notifications */
+                ssize_t rn;
+                int link_event = 0;
+                while ((rn = read(rt_fd, rbuf, sizeof(rbuf))) > 0) {
+                    if ((size_t)rn >= sizeof(struct rt_msghdr)) {
+                        const struct rt_msghdr *rtm = (const struct rt_msghdr *)rbuf;
+                        if (rtm->rtm_type == RTM_IFINFO || rtm->rtm_type == RTM_NEWADDR)
+                            link_event = 1;
+                    }
+                }
+                if (link_event) {
+                    /* Reset backoff immediately on PF_ROUTE interface/link-up event */
+                    for (i = 0; i < g_nic_count; i++) {
+                        if (!g_nics[i].has_lease) {
+                            g_nics[i].backoff_s = 0;
+                            g_nics[i].next_renew = 0;
+                        }
+                    }
                 }
             }
         } else {

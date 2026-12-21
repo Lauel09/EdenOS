@@ -779,7 +779,7 @@ static sl_vk_tb_slot_t *acquire_window_titlebar(const ca_window_snapshot_t *w,
     if (g_vk.tb_render_fn == NULL || !w->titled || w->w <= 0)
         return NULL;
     uint32_t tb_w = (uint32_t)w->w;
-    uint32_t tb_h = (uint32_t)CA_TITLEBAR_HEIGHT;
+    uint32_t tb_h = (uint32_t)ca_scaled_titlebar_h(backing_scale);
     uint64_t shash = compute_titlebar_hash(w, win_dark, desk, backing_scale);
 
     sl_vk_tb_slot_t *slot = NULL;
@@ -1385,8 +1385,9 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base,
         if (w->backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT) win_dark = 0;
         else if (w->backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK) win_dark = 1;
 
-        int32_t top_y = w->titled ? (w->y - CA_TITLEBAR_HEIGHT) : w->y;
-        int32_t full_h = w->titled ? (w->h + CA_TITLEBAR_HEIGHT) : w->h;
+        int32_t tb_h = ca_scaled_titlebar_h(backing_scale);
+        int32_t top_y = w->titled ? (w->y - tb_h) : w->y;
+        int32_t full_h = w->titled ? (w->h + tb_h) : w->h;
 
         /* Opt-in Pass 2: Dual-Kawase 2-pass blur ONLY when EDEN_BACKDROP_BLUR=1,
          * tightly scissored to (window ∩ dirty_union) expanded by Dual-Kawase halo. */
@@ -1590,7 +1591,7 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base,
         if (w->titled && tb_slots[i] != NULL && tb_slots[i]->desc_set != VK_NULL_HANDLE) {
             sl_vk_quad_pc_t tbq = {0};
             tbq.rect[0] = (float)w->x; tbq.rect[1] = (float)top_y;
-            tbq.rect[2] = (float)w->w; tbq.rect[3] = (float)CA_TITLEBAR_HEIGHT;
+            tbq.rect[2] = (float)w->w; tbq.rect[3] = (float)tb_h;
             tbq.fb_uv[0] = (float)fb_w; tbq.fb_uv[1] = (float)fb_h;
             tbq.fb_uv[2] = 1.0f; tbq.fb_uv[3] = 1.0f;
             tbq.uv_off[2] = cr;
