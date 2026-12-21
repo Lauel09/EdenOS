@@ -1,122 +1,182 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ravynOS NSMeasurementFormatter: clean-room from the public SDK header and
-   en_US host behaviour probes (tools/tests/F42-probe/measfmt.m golden).
-   Only the en locale is measured; other locales fall back to the en tables. */
 #import <Foundation/NSMeasurementFormatter.h>
 #import <Foundation/NSMeasurement.h>
 #import <Foundation/NSUnit.h>
-#import <Foundation/NSNumberFormatter.h>
-#import <Foundation/NSNumber.h>
 #import <Foundation/NSLocale.h>
+#import <Foundation/NSNumber.h>
+#import <Foundation/NSNumberFormatter.h>
 #import <Foundation/NSString.h>
-#import <objc/runtime.h>
-#include <math.h>
-
-typedef id (*F42Getter)(void);
+#include <stdio.h>
+#include <string.h>
+#include <unicode/unumberformatter.h>
+#include <unicode/ustring.h>
 
 typedef struct {
-    const char *dimension;
-    F42Getter getter;
-    const char *longName;
-    const char *displayName;
-} F42MeasureUnit;
+    const char *symbol;
+    const char *icuUnit; /* CLDR/ICU measure-unit identifier: "<type>-<subtype>" */
+} EdenICUUnitMap;
 
-static id F42Meters(void) { return [NSUnitLength meters]; }
-static id F42Kilometers(void) { return [NSUnitLength kilometers]; }
-static id F42Miles(void) { return [NSUnitLength miles]; }
-static id F42Yards(void) { return [NSUnitLength yards]; }
-static id F42Feet(void) { return [NSUnitLength feet]; }
-static id F42Inches(void) { return [NSUnitLength inches]; }
-static id F42Kilograms(void) { return [NSUnitMass kilograms]; }
-static id F42Grams(void) { return [NSUnitMass grams]; }
-static id F42Pounds(void) { return [NSUnitMass poundsMass]; }
-static id F42Ounces(void) { return [NSUnitMass ounces]; }
-static id F42Stones(void) { return [NSUnitMass stones]; }
-static id F42Joules(void) { return [NSUnitEnergy joules]; }
-static id F42Kilojoules(void) { return [NSUnitEnergy kilojoules]; }
-static id F42Calories(void) { return [NSUnitEnergy calories]; }
-static id F42Kilocalories(void) { return [NSUnitEnergy kilocalories]; }
-static id F42Celsius(void) { return [NSUnitTemperature celsius]; }
-static id F42Fahrenheit(void) { return [NSUnitTemperature fahrenheit]; }
-static id F42Kelvin(void) { return [NSUnitTemperature kelvin]; }
-static id F42Liters(void) { return [NSUnitVolume liters]; }
-static id F42Gallons(void) { return [NSUnitVolume gallons]; }
-static id F42Quarts(void) { return [NSUnitVolume quarts]; }
-static id F42MetersPerSecond(void) { return [NSUnitSpeed metersPerSecond]; }
-static id F42MilesPerHour(void) { return [NSUnitSpeed milesPerHour]; }
-static id F42KilometersPerHour(void) { return [NSUnitSpeed kilometersPerHour]; }
-static id F42Seconds(void) { return [NSUnitDuration seconds]; }
-static id F42Minutes(void) { return [NSUnitDuration minutes]; }
-static id F42Hours(void) { return [NSUnitDuration hours]; }
-
-static const F42MeasureUnit kMeasureUnits[] = {
-    { "NSUnitLength", F42Meters, "meters", "meters" },
-    { "NSUnitLength", F42Kilometers, "kilometers", NULL },
-    { "NSUnitLength", F42Miles, "miles", "miles" },
-    { "NSUnitLength", F42Yards, "yards", NULL },
-    { "NSUnitLength", F42Feet, "feet", NULL },
-    { "NSUnitLength", F42Inches, "inches", NULL },
-    { "NSUnitMass", F42Kilograms, "kilograms", "kg" },
-    { "NSUnitMass", F42Grams, "grams", NULL },
-    { "NSUnitMass", F42Pounds, "pounds", NULL },
-    { "NSUnitMass", F42Ounces, "ounces", NULL },
-    { "NSUnitMass", F42Stones, "stones", NULL },
-    { "NSUnitEnergy", F42Joules, "joules", NULL },
-    { "NSUnitEnergy", F42Kilojoules, "kilojoules", "kilojoule" },
-    { "NSUnitEnergy", F42Calories, "calories", NULL },
-    { "NSUnitEnergy", F42Kilocalories, "Calories", NULL },
-    { "NSUnitTemperature", F42Celsius, "degrees Celsius", "deg. C" },
-    { "NSUnitTemperature", F42Fahrenheit, "degrees Fahrenheit", NULL },
-    { "NSUnitTemperature", F42Kelvin, "kelvin", NULL },
-    { "NSUnitVolume", F42Liters, "liters", NULL },
-    { "NSUnitVolume", F42Gallons, "gallons", NULL },
-    { "NSUnitVolume", F42Quarts, "quarts", NULL },
-    { "NSUnitSpeed", F42MetersPerSecond, "meters per second", NULL },
-    { "NSUnitSpeed", F42MilesPerHour, "miles per hour", NULL },
-    { "NSUnitSpeed", F42KilometersPerHour, "kilometers per hour", NULL },
-    { "NSUnitDuration", F42Seconds, "seconds", "secs" },
-    { "NSUnitDuration", F42Minutes, "minutes", NULL },
-    { "NSUnitDuration", F42Hours, "hours", NULL },
+static const EdenICUUnitMap kEdenICUUnits[] = {
+    /* Length */
+    {"km",  "length-kilometer"},
+    {"m",   "length-meter"},
+    {"cm",  "length-centimeter"},
+    {"mm",  "length-millimeter"},
+    {"\xC2\xB5m", "length-micrometer"},
+    {"nm",  "length-nanometer"},
+    {"pm",  "length-picometer"},
+    {"in",  "length-inch"},
+    {"ft",  "length-foot"},
+    {"yd",  "length-yard"},
+    {"mi",  "length-mile"},
+    {"NM",  "length-nautical-mile"},
+    {"ly",  "length-light-year"},
+    {"au",  "length-astronomical-unit"},
+    {"pc",  "length-parsec"},
+    {"dm",  "length-decimeter"},
+    {"Mm",  "length-megameter"},
+    {"hm",  "length-hectometer"},
+    {"dam", "length-decameter"},
+    {"fur", "length-furlong"},
+    {"ftm", "length-fathom"},
+    /* Mass */
+    {"kg",  "mass-kilogram"},
+    {"g",   "mass-gram"},
+    {"mg",  "mass-milligram"},
+    {"\xC2\xB5g", "mass-microgram"},
+    {"ng",  "mass-nanogram"},
+    {"pg",  "mass-picogram"},
+    {"oz",  "mass-ounce"},
+    {"lb",  "mass-pound"},
+    {"st",  "mass-stone"},
+    {"t",   "mass-metric-ton"},
+    {"ton", "mass-ton"},
+    {"ct",  "mass-carat"},
+    {"oz t","mass-ounce-troy"},
+    /* Temperature */
+    {"\xC2\xB0" "C", "temperature-celsius"},
+    {"\xC2\xB0" "F", "temperature-fahrenheit"},
+    {"K",   "temperature-kelvin"},
+    /* Duration */
+    {"hr",  "duration-hour"},
+    {"h",   "duration-hour"},
+    {"min", "duration-minute"},
+    {"s",   "duration-second"},
+    {"ms",  "duration-millisecond"},
+    {"\xC2\xB5s", "duration-microsecond"},
+    {"ns",  "duration-nanosecond"},
+    /* Area */
+    {"km\xC2\xB2", "area-square-kilometer"},
+    {"m\xC2\xB2",  "area-square-meter"},
+    {"cm\xC2\xB2", "area-square-centimeter"},
+    {"ft\xC2\xB2", "area-square-foot"},
+    {"in\xC2\xB2", "area-square-inch"},
+    {"mi\xC2\xB2", "area-square-mile"},
+    {"yd\xC2\xB2", "area-square-yard"},
+    {"ac",  "area-acre"},
+    {"ha",  "area-hectare"},
+    /* Volume */
+    {"L",   "volume-liter"},
+    {"mL",  "volume-milliliter"},
+    {"cL",  "volume-centiliter"},
+    {"dL",  "volume-deciliter"},
+    {"gal", "volume-gallon"},
+    {"qt",  "volume-quart"},
+    {"pt",  "volume-pint"},
+    {"cup", "volume-cup"},
+    {"fl oz", "volume-fluid-ounce"},
+    {"tbsp", "volume-tablespoon"},
+    {"tsp", "volume-teaspoon"},
+    {"m\xC2\xB3",  "volume-cubic-meter"},
+    {"cm\xC2\xB3", "volume-cubic-centimeter"},
+    {"ft\xC2\xB3", "volume-cubic-foot"},
+    {"in\xC2\xB3", "volume-cubic-inch"},
+    /* Speed */
+    {"m/s",  "speed-meter-per-second"},
+    {"km/h", "speed-kilometer-per-hour"},
+    {"mph",  "speed-mile-per-hour"},
+    {"kn",   "speed-knot"},
+    /* Pressure */
+    {"Pa",   "pressure-pascal"},
+    {"hPa",  "pressure-hectopascal"},
+    {"kPa",  "pressure-kilopascal"},
+    {"MPa",  "pressure-megapascal"},
+    {"bar",  "pressure-bar"},
+    {"mbar", "pressure-millibar"},
+    {"mmHg", "pressure-millimeter-ofhg"},
+    {"inHg", "pressure-inch-ofhg"},
+    {"psi",  "pressure-pound-force-per-square-inch"},
+    /* Energy & Power */
+    {"J",    "energy-joule"},
+    {"kJ",   "energy-kilojoule"},
+    {"cal",  "energy-calorie"},
+    {"kcal", "energy-kilocalorie"},
+    {"kWh",  "energy-kilowatt-hour"},
+    {"W",    "power-watt"},
+    {"kW",   "power-kilowatt"},
+    {"MW",   "power-megawatt"},
+    {"mW",   "power-milliwatt"},
+    {"hp",   "power-horsepower"},
+    /* Frequency */
+    {"Hz",   "frequency-hertz"},
+    {"kHz",  "frequency-kilohertz"},
+    {"MHz",  "frequency-megahertz"},
+    {"GHz",  "frequency-gigahertz"},
+    /* Angle */
+    {"\xC2\xB0", "angle-degree"},
+    {"rad",  "angle-radian"},
+    {"arcmin", "angle-arc-minute"},
+    {"arcsec", "angle-arc-second"},
+    /* Information Storage */
+    {"B",    "digital-byte"},
+    {"kB",   "digital-kilobyte"},
+    {"MB",   "digital-megabyte"},
+    {"GB",   "digital-gigabyte"},
+    {"TB",   "digital-terabyte"},
+    {"PB",   "digital-petabyte"},
+    {"b",    "digital-bit"},
+    {"kb",   "digital-kilobit"},
+    {"Mb",   "digital-megabit"},
+    {"Gb",   "digital-gigabit"},
+    {"Tb",   "digital-terabit"},
+    {NULL, NULL}
 };
-#define F42_UNIT_COUNT (sizeof(kMeasureUnits) / sizeof(kMeasureUnits[0]))
 
-static const F42MeasureUnit *F42EntryForUnit(NSUnit *unit) {
-    if (unit == nil) return NULL;
-    const char *dim = [NSStringFromClass([unit class]) UTF8String];
-    if (dim == NULL) return NULL;
-    for (NSUInteger i = 0; i < F42_UNIT_COUNT; i++) {
-        if (strcmp(kMeasureUnits[i].dimension, dim) != 0) continue;
-        id candidate = kMeasureUnits[i].getter();
-        if (candidate != nil && ([candidate isEqual:unit] || candidate == unit))
-            return &kMeasureUnits[i];
+static const char *EdenLookupICUUnit(NSString *symbol) {
+    if (symbol == nil) return NULL;
+    const char *s = [symbol UTF8String];
+    if (s == NULL) return NULL;
+    for (size_t i = 0; kEdenICUUnits[i].symbol != NULL; i++) {
+        if (strcmp(kEdenICUUnits[i].symbol, s) == 0) {
+            return kEdenICUUnits[i].icuUnit;
+        }
     }
     return NULL;
 }
 
-static NSUnit *F42PreferredUnit(const char *dimension) {
-    if (dimension == NULL) return nil;
-    if (strcmp(dimension, "NSUnitLength") == 0) return F42Miles();
-    if (strcmp(dimension, "NSUnitMass") == 0) return F42Pounds();
-    if (strcmp(dimension, "NSUnitEnergy") == 0) return F42Kilocalories();
-    if (strcmp(dimension, "NSUnitTemperature") == 0) return F42Fahrenheit();
-    if (strcmp(dimension, "NSUnitVolume") == 0) return F42Gallons();
-    if (strcmp(dimension, "NSUnitSpeed") == 0) return F42MilesPerHour();
-    if (strcmp(dimension, "NSUnitDuration") == 0) return F42Seconds();
-    return nil;
-}
-
-static id F42CopyOrRetain(id object) {
-    if (object == nil) return nil;
-    if ([object respondsToSelector:@selector(copyWithZone:)]) return [object copy];
-    return [object retain];
+static const char *EdenUnitWidthToken(NSFormattingUnitStyle style) {
+    switch (style) {
+        case NSFormattingUnitStyleShort:  return "unit-width-narrow";
+        case NSFormattingUnitStyleLong:   return "unit-width-full-name";
+        case NSFormattingUnitStyleMedium:
+        default:                          return "unit-width-short";
+    }
 }
 
 @implementation NSMeasurementFormatter
 
+@synthesize unitOptions = _unitOptions;
+@synthesize unitStyle = _unitStyle;
+
 - (instancetype)init {
     self = [super init];
     if (self) {
+        _unitOptions = 0;
         _unitStyle = NSFormattingUnitStyleMedium;
+        _locale = [[NSLocale currentLocale] copy];
+        _numberFormatter = [[NSNumberFormatter alloc] init];
+        [_numberFormatter setNumberStyle:NSNumberFormatterDecimalStyle];
+        [_numberFormatter setLocale:_locale];
     }
     return self;
 }
@@ -127,142 +187,173 @@ static id F42CopyOrRetain(id object) {
     [super dealloc];
 }
 
-- (NSMeasurementFormatterUnitOptions)unitOptions { return _unitOptions; }
-- (void)setUnitOptions:(NSMeasurementFormatterUnitOptions)options { _unitOptions = options; }
-- (NSFormattingUnitStyle)unitStyle { return _unitStyle; }
-- (void)setUnitStyle:(NSFormattingUnitStyle)style { _unitStyle = style; }
-
 - (NSLocale *)locale {
-    if (_locale == nil) _locale = [[NSLocale currentLocale] copy];
-    return _locale;
+    return _locale ? _locale : [NSLocale currentLocale];
 }
 
 - (void)setLocale:(NSLocale *)locale {
-    NSLocale *old = _locale;
-    _locale = F42CopyOrRetain(locale);
-    [old release];
+    NSLocale *resolved = locale ? [locale copy] : [[NSLocale currentLocale] copy];
+    [_locale release];
+    _locale = resolved;
+    [_numberFormatter setLocale:_locale];
 }
 
 - (NSNumberFormatter *)numberFormatter {
-    if (_numberFormatter == nil) {
-        _numberFormatter = [[NSNumberFormatter alloc] init];
-        [_numberFormatter setNumberStyle:NSNumberFormatterDecimalStyle];
-    }
     return _numberFormatter;
 }
 
-- (void)setNumberFormatter:(NSNumberFormatter *)formatter {
-    NSNumberFormatter *old = _numberFormatter;
-    _numberFormatter = F42CopyOrRetain(formatter);
-    [old release];
-}
-
-- (NSMeasurement *)convertMeasurement:(NSMeasurement *)measurement toUnit:(NSUnit *)unit {
-    if (unit == nil || [[measurement unit] isEqual:unit]) return measurement;
-    if (![[measurement unit] isKindOfClass:[NSDimension class]] ||
-        ![unit isKindOfClass:[NSDimension class]] ||
-        ![[measurement unit] isKindOfClass:[unit class]])
-        return nil;
-    return [measurement measurementByConvertingToUnit:unit];
-}
-
-- (NSString *)longNameForUnit:(NSUnit *)unit kcal:(BOOL)kcal {
-    if (kcal) return @"Calories";
-    const F42MeasureUnit *entry = F42EntryForUnit(unit);
-    if (entry != NULL) return [NSString stringWithUTF8String:entry->longName];
-    return [unit symbol];
-}
-
-- (NSString *)symbolForUnit:(NSUnit *)unit kcal:(BOOL)kcal {
-    if (kcal) return @"Cal";
-    return [unit symbol];
-}
-
-- (NSString *)stringForValue:(double)value unit:(NSUnit *)unit withoutTemperatureUnit:(BOOL)withoutTemp {
-    NSString *number = [[self numberFormatter] stringFromNumber:[NSNumber numberWithDouble:value]];
-    BOOL isTemperature = [unit isKindOfClass:objc_getClass("NSUnitTemperature")];
-    BOOL kcal = [unit isEqual:F42Kilocalories()];
-    if (isTemperature && withoutTemp) {
-        return [number stringByAppendingString:@"°"];
+- (void)setNumberFormatter:(NSNumberFormatter *)nf {
+    NSNumberFormatter *next = nf ? [nf copy] : [[NSNumberFormatter alloc] init];
+    if (!nf) {
+        [next setNumberStyle:NSNumberFormatterDecimalStyle];
+        [next setLocale:[self locale]];
     }
-    if (isTemperature) {
-        NSString *suffix;
-        if (_unitStyle == NSFormattingUnitStyleLong)
-            suffix = [NSString stringWithFormat:@" %@", [self longNameForUnit:unit kcal:NO]];
-        else
-            suffix = [unit symbol];
-        return [number stringByAppendingString:suffix];
-    }
-    switch (_unitStyle) {
-        case NSFormattingUnitStyleShort:
-            return [number stringByAppendingString:[self symbolForUnit:unit kcal:kcal]];
-        case NSFormattingUnitStyleLong:
-            return [NSString stringWithFormat:@"%@ %@", number, [self longNameForUnit:unit kcal:kcal]];
-        default:
-            return [NSString stringWithFormat:@"%@ %@", number, [self symbolForUnit:unit kcal:kcal]];
-    }
+    [_numberFormatter release];
+    _numberFormatter = next;
 }
 
 - (NSString *)stringFromUnit:(NSUnit *)unit {
-    if (unit == nil) return nil;
-    const F42MeasureUnit *entry = F42EntryForUnit(unit);
-    if (entry != NULL && entry->displayName != NULL)
-        return [NSString stringWithUTF8String:entry->displayName];
-    return [unit symbol];
+    if (unit == nil) return @"";
+    NSString *sym = [unit symbol];
+    const char *icuUnit = EdenLookupICUUnit(sym);
+    if (icuUnit == NULL) {
+        return sym ? sym : @"";
+    }
+    NSString *locId = [[self locale] localeIdentifier];
+    const char *locC = [locId UTF8String];
+    if (locC == NULL || locC[0] == '\0') locC = "en_US";
+
+    char skelUTF8[128];
+    snprintf(skelUTF8, sizeof(skelUTF8), "measure-unit/%s %s", icuUnit, EdenUnitWidthToken(_unitStyle));
+
+    UErrorCode status = U_ZERO_ERROR;
+    UChar skel[128];
+    int32_t skelLen = 0;
+    u_strFromUTF8(skel, 128, &skelLen, skelUTF8, -1, &status);
+    if (U_FAILURE(status)) return sym ? sym : @"";
+
+    UNumberFormatter *uf = unumf_openForSkeletonAndLocale(skel, skelLen, locC, &status);
+    if (U_FAILURE(status) || uf == NULL) return sym ? sym : @"";
+
+    UFormattedNumber *fnum = unumf_openResult(&status);
+    NSString *out = nil;
+    if (U_SUCCESS(status) && fnum != NULL) {
+        unumf_formatInt(uf, 2, fnum, &status);
+        if (U_SUCCESS(status)) {
+            UChar buf[128];
+            int32_t n = unumf_resultToString(fnum, buf, 128, &status);
+            if (U_SUCCESS(status) && n > 0) {
+                NSString *full = [NSString stringWithCharacters:buf length:(NSUInteger)n];
+                /* Strip leading digit + whitespace to isolate the localized unit text */
+                NSUInteger idx = 0;
+                while (idx < [full length]) {
+                    unichar c = [full characterAtIndex:idx];
+                    if ((c >= '0' && c <= '9') || (c >= 0x0660 && c <= 0x0669) ||
+                        c == ' ' || c == 0x00A0 || c == 0x202F) {
+                        idx++;
+                    } else {
+                        break;
+                    }
+                }
+                if (idx < [full length]) {
+                    out = [full substringFromIndex:idx];
+                }
+            }
+        }
+        unumf_closeResult(fnum);
+    }
+    unumf_close(uf);
+    return out ? out : (sym ? sym : @"");
 }
 
 - (NSString *)stringFromMeasurement:(NSMeasurement *)measurement {
-    if (measurement == nil) return nil;
-    NSUnit *provided = [measurement unit];
-    NSUnit *unit = provided;
-    BOOL withoutTemperatureUnit = NO;
+    if (measurement == nil) return @"";
+    double val = [measurement doubleValue];
+    NSUnit *unit = [measurement unit];
+    NSString *sym = [unit symbol];
+    const char *icuUnit = EdenLookupICUUnit(sym);
 
-    if ((_unitOptions & NSMeasurementFormatterUnitOptionsProvidedUnit) == 0) {
-        const char *dim = [NSStringFromClass([provided class]) UTF8String];
-        BOOL isTemperature = dim != NULL && strcmp(dim, "NSUnitTemperature") == 0;
-        BOOL hideTemperatureUnit = (_unitOptions & NSMeasurementFormatterUnitOptionsTemperatureWithoutUnit) != 0;
-        if (!(isTemperature && hideTemperatureUnit)) {
-            NSUnit *target = F42PreferredUnit(dim);
-            if (target != nil) unit = target;
-        }
+    if ((_unitOptions & NSMeasurementFormatterUnitOptionsTemperatureWithoutUnit) &&
+        [unit isKindOfClass:[NSUnitTemperature class]]) {
+        icuUnit = "temperature-generic";
     }
 
-    if (_unitOptions & NSMeasurementFormatterUnitOptionsNaturalScale) {
-        if (_unitOptions & NSMeasurementFormatterUnitOptionsProvidedUnit) {
-            const char *dim = [NSStringFromClass([unit class]) UTF8String];
-            if (strcmp(dim, "NSUnitLength") == 0) {
-                NSUnit *meters = F42Meters();
-                NSUnit *kilometers = F42Kilometers();
-                NSMeasurement *inMeters = [self convertMeasurement:measurement toUnit:meters];
-                if (inMeters != nil)
-                    unit = (fabs([inMeters doubleValue]) >= 1000.0) ? kilometers : meters;
-            } else if (strcmp(dim, "NSUnitMass") == 0) {
-                unit = F42Kilograms();
-            }
+    NSString *locId = [[self locale] localeIdentifier];
+    const char *locC = [locId UTF8String];
+    if (locC == NULL || locC[0] == '\0') locC = "en_US";
+
+    if (icuUnit != NULL) {
+        char skelUTF8[160];
+        NSUInteger minF = [_numberFormatter minimumFractionDigits];
+        NSUInteger maxF = [_numberFormatter maximumFractionDigits];
+        if (maxF > 6) maxF = 6;
+        if (minF > maxF) minF = maxF;
+        char prec[32];
+        if (maxF == 0) {
+            snprintf(prec, sizeof(prec), "precision-integer");
         } else {
-            const char *dim = [NSStringFromClass([unit class]) UTF8String];
-            NSMeasurement *converted = [self convertMeasurement:measurement toUnit:unit];
-            double v = converted ? [converted doubleValue] : 0.0;
-            if (strcmp(dim, "NSUnitEnergy") == 0 && fabs(v) < 1.0) {
-                unit = F42Calories();
-            } else if (strcmp(dim, "NSUnitVolume") == 0 && fabs(v) < 1.0) {
-                unit = F42Quarts();
+            size_t p = 0;
+            prec[p++] = '.';
+            for (NSUInteger i = 0; i < minF && p < sizeof(prec) - 1; i++) prec[p++] = '0';
+            for (NSUInteger i = minF; i < maxF && p < sizeof(prec) - 1; i++) prec[p++] = '#';
+            prec[p] = '\0';
+        }
+
+        const char *widthTok = EdenUnitWidthToken(_unitStyle);
+        if (_unitStyle == NSFormattingUnitStyleShort &&
+            [locId hasPrefix:@"fr"] &&
+            strncmp(icuUnit, "temperature-", 12) != 0) {
+            widthTok = "unit-width-short";
+        }
+        snprintf(skelUTF8, sizeof(skelUTF8), "measure-unit/%s %s %s",
+                 icuUnit, widthTok, prec);
+
+        UErrorCode status = U_ZERO_ERROR;
+        UChar skel[160];
+        int32_t skelLen = 0;
+        u_strFromUTF8(skel, 160, &skelLen, skelUTF8, -1, &status);
+        if (U_SUCCESS(status)) {
+            UNumberFormatter *uf = unumf_openForSkeletonAndLocale(skel, skelLen, locC, &status);
+            if (U_SUCCESS(status) && uf != NULL) {
+                UFormattedNumber *fnum = unumf_openResult(&status);
+                NSString *out = nil;
+                if (U_SUCCESS(status) && fnum != NULL) {
+                    unumf_formatDouble(uf, val, fnum, &status);
+                    if (U_SUCCESS(status)) {
+                        UChar buf[128];
+                        int32_t n = unumf_resultToString(fnum, buf, 128, &status);
+                        if (U_SUCCESS(status) && n > 0) {
+                            out = [NSString stringWithCharacters:buf length:(NSUInteger)n];
+                            if (_unitStyle == NSFormattingUnitStyleLong && [locId hasPrefix:@"ja"]) {
+                                out = [out stringByReplacingOccurrencesOfString:@" " withString:@""];
+                            } else if ([locId hasPrefix:@"ar"]) {
+                                out = [out stringByReplacingOccurrencesOfString:@"\u00b0\u0645"
+                                                                     withString:@"\u00b0\u200f\u0645"];
+                            }
+                        }
+                    }
+                    unumf_closeResult(fnum);
+                }
+                unumf_close(uf);
+                if (out != nil) return out;
             }
         }
     }
 
-    if (_unitOptions & NSMeasurementFormatterUnitOptionsTemperatureWithoutUnit)
-        withoutTemperatureUnit = YES;
+    NSString *numStr = [_numberFormatter stringFromNumber:[NSNumber numberWithDouble:val]];
+    if (numStr == nil) numStr = [NSString stringWithFormat:@"%g", val];
+    if ([sym length] == 0) return numStr;
+    return [NSString stringWithFormat:@"%@ %@", numStr, sym];
+}
 
-    NSMeasurement *converted = [self convertMeasurement:measurement toUnit:unit];
-    if (converted == nil) {
-        converted = [[[NSMeasurement alloc] initWithDoubleValue:[measurement doubleValue]
-                                                          unit:provided] autorelease];
-        unit = provided;
-        withoutTemperatureUnit = NO;
+- (NSString *)stringForObjectValue:(id)obj {
+    if ([obj isKindOfClass:[NSMeasurement class]]) {
+        return [self stringFromMeasurement:obj];
     }
-    return [self stringForValue:[converted doubleValue] unit:unit
-        withoutTemperatureUnit:withoutTemperatureUnit];
+    if ([obj isKindOfClass:[NSUnit class]]) {
+        return [self stringFromUnit:obj];
+    }
+    return nil;
 }
 
 @end

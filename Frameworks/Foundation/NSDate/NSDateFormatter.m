@@ -26,6 +26,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // Apple-derived CoreFoundation formatter for -stringFromDate: instead.
 // Host probe: X5-fprobe S3_datefmt / S3_iso8601.
 #import <CoreFoundation/CoreFoundation.h>
+#include <os/lock.h>
 extern const CFStringRef kCFDateFormatterTimeZoneKey;
 
 /* Eden stock ICU en_001/en_IN day periods are lowercase am/pm; Apple
@@ -37,15 +38,28 @@ static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
     }
 }
 
-@implementation NSDateFormatter
+static NSString *EdenDateFormatterLocaleIdent(NSString *ident, NSCalendar *calendar) {
+    if (calendar == nil && ([ident isEqualToString:@"ar_SA"] || [ident isEqualToString:@"ar-SA"])) {
+        return @"ar_SA@calendar=islamic-umalqura";
+    }
+    return ident;
+}
+
+@implementation NSDateFormatter {
+    os_unfair_lock _fmtLock;
+    CFDateFormatterRef _cachedFmt;
+    BOOL _fmtDirty;
+    NSCalendar *_calendar;
+}
 
 -initWithDateFormat:(NSString *)format allowNaturalLanguage:(BOOL)flag {
     return [self initWithDateFormat:format allowNaturalLanguage:flag locale:[[NSUserDefaults standardUserDefaults] dictionaryRepresentation]];
 }
 
 -initWithDateFormat:(NSString *)format allowNaturalLanguage:(BOOL)flag locale:(NSDictionary *)locale {
-    [super init];
-    _behavior=NSDateFormatterBehavior10_0;
+    self = [super init];
+    if (!self) return nil;
+    _behavior = NSDateFormatterBehavior10_4;
     _dateFormat10_0 = [format copy];
     _dateFormat = [format copy];
     _allowsNaturalLanguage = flag;
@@ -53,6 +67,10 @@ static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
     _tz = [[NSTimeZone defaultTimeZone] retain];
     _dateStyle = NSDateFormatterNoStyle;
     _timeStyle = NSDateFormatterNoStyle;
+    _fmtLock = OS_UNFAIR_LOCK_INIT;
+    _cachedFmt = NULL;
+    _fmtDirty = YES;
+    _calendar = nil;
 
     return self;
 }
@@ -62,18 +80,29 @@ static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
 }
 
 -(void)dealloc {
+    os_unfair_lock_lock(&_fmtLock);
+    if (_cachedFmt != NULL) {
+        CFRelease(_cachedFmt);
+        _cachedFmt = NULL;
+    }
+    os_unfair_lock_unlock(&_fmtLock);
     [_dateFormat10_0 release];
     [_dateFormat release];
     [_locale release];
     [_tz release];
     [_defaultDate release];
     [_twoDigitStartDate release];
+    [_calendar release];
 
     [super dealloc];
 }
 
 -initWithCoder:(NSCoder*)coder {
-   [super initWithCoder:coder];
+   self = [super initWithCoder:coder];
+   if (!self) return nil;
+   _fmtLock = OS_UNFAIR_LOCK_INIT;
+   _cachedFmt = NULL;
+   _fmtDirty = YES;
 
    if([coder allowsKeyedCoding]){
     NSDictionary *attributes=[coder decodeObjectForKey:@"NS.attributes"];
@@ -91,7 +120,7 @@ static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
    return self;
 }
 
--(NSString *)dateFormat {
+- (NSString *)_computedDateFormatLocked {
     if ([_dateFormat length] > 0)
         return _dateFormat;
     if (_dateStyle == NSDateFormatterNoStyle && _timeStyle == NSDateFormatterNoStyle)
@@ -100,38 +129,140 @@ static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
     NSString *ident = nil;
     if ([_locale respondsToSelector:@selector(localeIdentifier)])
         ident = [(NSLocale *)_locale localeIdentifier];
-    if ([ident length] > 0)
-        loc = CFLocaleCreate(NULL, (CFStringRef)ident);
+    NSString *cfIdent = EdenDateFormatterLocaleIdent(ident, _calendar);
+    if ([cfIdent length] > 0)
+        loc = CFLocaleCreate(NULL, (CFStringRef)cfIdent);
     if (loc == NULL)
         loc = (CFLocaleRef)CFLocaleGetSystem();
     CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc, (CFDateFormatterStyle)_dateStyle, (CFDateFormatterStyle)_timeStyle);
     CFStringRef pattern = fmt ? CFDateFormatterGetFormat(fmt) : NULL;
     NSString *result = pattern ? [[(NSString *)pattern retain] autorelease] : @"";
     if (fmt) CFRelease(fmt);
-    if ([result length] > 0 && _dateStyle != NSDateFormatterNoStyle && _timeStyle != NSDateFormatterNoStyle && [ident hasPrefix:@"en_US"]) {
-        /* Eden ICU combines date+time patterns with the root ", " joiner;
-           Apple en_US data uses " 'at' ". Rebuild only when the combined
-           pattern is exactly datePattern + glue + timePattern. */
-        CFDateFormatterRef dfmt = CFDateFormatterCreate(NULL, loc, (CFDateFormatterStyle)_dateStyle, kCFDateFormatterNoStyle);
-        CFStringRef dpat = dfmt ? CFDateFormatterGetFormat(dfmt) : NULL;
-        NSString *datePat = dpat ? (NSString *)dpat : nil;
-        CFDateFormatterRef tfmt = CFDateFormatterCreate(NULL, loc, kCFDateFormatterNoStyle, (CFDateFormatterStyle)_timeStyle);
-        CFStringRef tpat = tfmt ? CFDateFormatterGetFormat(tfmt) : NULL;
-        NSString *timePat = tpat ? (NSString *)tpat : nil;
-        if ([datePat length] > 0 && [timePat length] > 0 &&
-            [result hasPrefix:datePat] && [result hasSuffix:timePat] &&
-            [result length] >= [datePat length] + [timePat length])
-            result = [NSString stringWithFormat:@"%@ 'at' %@", datePat, timePat];
-        if (dfmt) CFRelease(dfmt);
-        if (tfmt) CFRelease(tfmt);
+    if ([result length] > 0 && _dateStyle != NSDateFormatterNoStyle && _timeStyle != NSDateFormatterNoStyle) {
+        NSString *joiner = nil;
+        if ([ident hasPrefix:@"en_US"] && _dateStyle != NSDateFormatterShortStyle) {
+            joiner = @" 'at' ";
+        } else if ([ident hasPrefix:@"fr"] && _dateStyle == NSDateFormatterMediumStyle && _timeStyle == NSDateFormatterMediumStyle) {
+            joiner = @" '\u00e0' ";
+        }
+        if (joiner != nil) {
+            CFDateFormatterRef dfmt = CFDateFormatterCreate(NULL, loc, (CFDateFormatterStyle)_dateStyle, kCFDateFormatterNoStyle);
+            CFStringRef dpat = dfmt ? CFDateFormatterGetFormat(dfmt) : NULL;
+            NSString *datePat = dpat ? (NSString *)dpat : nil;
+            CFDateFormatterRef tfmt = CFDateFormatterCreate(NULL, loc, kCFDateFormatterNoStyle, (CFDateFormatterStyle)_timeStyle);
+            CFStringRef tpat = tfmt ? CFDateFormatterGetFormat(tfmt) : NULL;
+            NSString *timePat = tpat ? (NSString *)tpat : nil;
+            if ([datePat length] > 0 && [timePat length] > 0 &&
+                [result hasPrefix:datePat] && [result hasSuffix:timePat] &&
+                [result length] >= [datePat length] + [timePat length])
+                result = [NSString stringWithFormat:@"%@%@%@", datePat, joiner, timePat];
+            if (dfmt) CFRelease(dfmt);
+            if (tfmt) CFRelease(tfmt);
+        }
     }
     if ([ident hasPrefix:@"ja"] && [result length] > 0) {
-        /* Apple ja Full date pattern has a space before the weekday;
-           Eden ICU data does not (host probe: out/F98 explore7). */
         result = [result stringByReplacingOccurrencesOfString:@"\u65e5EEEE" withString:@"\u65e5 EEEE"];
+    }
+    if (_calendar == nil && ([ident isEqualToString:@"ar_SA"] || [ident isEqualToString:@"ar-SA"]) && [result length] > 0) {
+        if (_dateStyle == NSDateFormatterShortStyle) {
+            CFDateFormatterRef sfmt = CFDateFormatterCreate(NULL, loc, kCFDateFormatterShortStyle, kCFDateFormatterNoStyle);
+            CFStringRef spat = sfmt ? CFDateFormatterGetFormat(sfmt) : NULL;
+            if (spat != NULL) {
+                result = [result stringByReplacingOccurrencesOfString:(NSString *)spat withString:@"d MMMM\u060c y G"];
+            }
+            if (sfmt) CFRelease(sfmt);
+        }
+        result = [result stringByReplacingOccurrencesOfString:@"\u200f\u00a0" withString:@" "];
+        result = [result stringByReplacingOccurrencesOfString:@"d\u00a0MMM" withString:@"d MMM"];
+        result = [result stringByReplacingOccurrencesOfString:@"MMM y" withString:@"MMM\u060c y"];
+        result = [result stringByReplacingOccurrencesOfString:@" '\u0641\u064a' " withString:@"\u060c "];
+        result = [result stringByReplacingOccurrencesOfString:@" \u0641\u064a " withString:@"\u060c "];
     }
     if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
     return result;
+}
+
+- (CFDateFormatterRef)_lockedFormatter {
+    /* Caller must hold _fmtLock */
+    if (_cachedFmt != NULL && !_fmtDirty) {
+        return _cachedFmt;
+    }
+    if (_cachedFmt != NULL) {
+        CFRelease(_cachedFmt);
+        _cachedFmt = NULL;
+    }
+
+    NSString *format = [self _computedDateFormatLocked];
+    CFLocaleRef loc = NULL;
+    NSString *ident = nil;
+    if ([_locale respondsToSelector:@selector(localeIdentifier)])
+        ident = [(NSLocale *)_locale localeIdentifier];
+    NSString *cfIdent = EdenDateFormatterLocaleIdent(ident, _calendar);
+    if ([cfIdent length] > 0)
+        loc = CFLocaleCreate(NULL, (CFStringRef)cfIdent);
+    if (loc == NULL)
+        loc = (CFLocaleRef)CFLocaleGetSystem();
+
+    CFDateFormatterStyle ds = kCFDateFormatterNoStyle, ts = kCFDateFormatterNoStyle;
+    if ([format length] == 0) {
+        ds = (CFDateFormatterStyle)_dateStyle;
+        ts = (CFDateFormatterStyle)_timeStyle;
+    }
+    CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc, ds, ts);
+    if (fmt != NULL) {
+        if ([format length] > 0)
+            CFDateFormatterSetFormat(fmt, (CFStringRef)format);
+        EdenApplyAppleAMPMSymbols(fmt, ident);
+        CFDateFormatterSetProperty(fmt, kCFDateFormatterIsLenient,
+            _lenient ? kCFBooleanTrue : kCFBooleanFalse);
+        if (_twoDigitStartDate != nil) {
+            CFDateRef value = CFDateCreate(NULL, (CFAbsoluteTime)[_twoDigitStartDate timeIntervalSinceReferenceDate]);
+            if (value != NULL) {
+                CFDateFormatterSetProperty(fmt, kCFDateFormatterTwoDigitStartDate, value);
+                CFRelease(value);
+            }
+        }
+        if (_defaultDate != nil) {
+            CFDateRef value = CFDateCreate(NULL, (CFAbsoluteTime)[_defaultDate timeIntervalSinceReferenceDate]);
+            if (value != NULL) {
+                CFDateFormatterSetProperty(fmt, kCFDateFormatterDefaultDate, value);
+                CFRelease(value);
+            }
+        }
+        if (_calendar != nil) {
+            NSString *calId = [_calendar calendarIdentifier];
+            if ([calId length] > 0) {
+                CFCalendarRef cfCal = CFCalendarCreateWithIdentifier(NULL, (CFStringRef)calId);
+                if (cfCal != NULL) {
+                    CFDateFormatterSetProperty(fmt, kCFDateFormatterCalendar, cfCal);
+                    CFRelease(cfCal);
+                }
+            }
+        }
+        CFTimeZoneRef tz = NULL;
+        NSString *tzName = nil;
+        if ([_tz respondsToSelector:@selector(name)])
+            tzName = [_tz name];
+        if ([tzName length] > 0)
+            tz = CFTimeZoneCreateWithName(NULL, (CFStringRef)tzName, true);
+        if (tz == NULL && _tz != nil)
+            tz = CFTimeZoneCreateWithTimeIntervalFromGMT(NULL, (CFTimeInterval)[_tz secondsFromGMT]);
+        if (tz != NULL) {
+            CFDateFormatterSetProperty(fmt, kCFDateFormatterTimeZoneKey, tz);
+            CFRelease(tz);
+        }
+    }
+    if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
+    _cachedFmt = fmt;
+    _fmtDirty = NO;
+    return _cachedFmt;
+}
+
+-(NSString *)dateFormat {
+    os_unfair_lock_lock(&_fmtLock);
+    NSString *res = [[self _computedDateFormatLocked] retain];
+    os_unfair_lock_unlock(&_fmtLock);
+    return [res autorelease];
 }
 
 -(BOOL)allowsNaturalLanguage {
@@ -146,21 +277,40 @@ static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
     return _locale;
 }
 
--(void)setDateFormat:(NSString *)format {
-   format=[format copy];
-   [_dateFormat10_0 release];
-   _dateFormat10_0 = format;
+-(NSCalendar *)calendar {
+    return _calendar;
+}
 
-   format=[format copy];
+-(void)setCalendar:(NSCalendar *)calendar {
+    os_unfair_lock_lock(&_fmtLock);
+    calendar = [calendar copy];
+    [_calendar release];
+    _calendar = calendar;
+    _fmtDirty = YES;
+    os_unfair_lock_unlock(&_fmtLock);
+}
+
+-(void)setDateFormat:(NSString *)format {
+   os_unfair_lock_lock(&_fmtLock);
+   NSString *f1 = [format copy];
+   [_dateFormat10_0 release];
+   _dateFormat10_0 = f1;
+
+   NSString *f2 = [format copy];
    [_dateFormat release];
-   _dateFormat = format;
+   _dateFormat = f2;
+   _fmtDirty = YES;
+   os_unfair_lock_unlock(&_fmtLock);
 }
 
 -(void)setTimeZone:(NSTimeZone*)tz {
+    os_unfair_lock_lock(&_fmtLock);
     if (tz == nil)
         tz = [NSTimeZone defaultTimeZone];
     [_tz autorelease];
     _tz = [tz retain];
+    _fmtDirty = YES;
+    os_unfair_lock_unlock(&_fmtLock);
 }
 
 -(NSTimeZone*)timeZone {
@@ -171,139 +321,102 @@ static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
 -(NSDateFormatterStyle)timeStyle { return _timeStyle; }
 
 -(void)setDateStyle:(NSDateFormatterStyle)style {
-    _dateStyle=style;
+    os_unfair_lock_lock(&_fmtLock);
+    _dateStyle = style;
     [_dateFormat release];
-    _dateFormat=[@"" copy];
+    _dateFormat = [@"" copy];
+    _fmtDirty = YES;
+    os_unfair_lock_unlock(&_fmtLock);
 }
 
 -(void)setTimeStyle:(NSDateFormatterStyle)style {
-    _timeStyle=style;
+    os_unfair_lock_lock(&_fmtLock);
+    _timeStyle = style;
     [_dateFormat release];
-    _dateFormat=[@"" copy];
+    _dateFormat = [@"" copy];
+    _fmtDirty = YES;
+    os_unfair_lock_unlock(&_fmtLock);
 }
 
 -(void)setLocale:(id)locale {
+   os_unfair_lock_lock(&_fmtLock);
    [_locale release];
    _locale = [locale retain];
+   _fmtDirty = YES;
+   os_unfair_lock_unlock(&_fmtLock);
 }
 
 - (NSString *)stringFromDate:(NSDate *)date {
    if (date == nil)
       return nil;
-   NSString *format = [self dateFormat];
-
-   CFLocaleRef loc = NULL;
+   NSString *result = nil;
    NSString *ident = nil;
+   BOOL customFmt = NO;
+   BOOL isZeroTZ = NO;
+   os_unfair_lock_lock(&_fmtLock);
    if ([_locale respondsToSelector:@selector(localeIdentifier)])
-      ident = [(NSLocale *)_locale localeIdentifier];
-   if ([ident length] > 0)
-      loc = CFLocaleCreate(NULL, (CFStringRef)ident);
-   if (loc == NULL)
-      loc = (CFLocaleRef)CFLocaleGetSystem();
-
-   /* A custom Unicode pattern uses NoStyle + SetFormat (Apple's 10.4
-    * behaviour); a standard date/time style is passed straight to ICU so
-    * locale-specific full/medium patterns (e.g. de_DE) come from CLDR.
-    * Host probe: Z3-fprobe en_US_POSIX_datefull / de_DE_datefull. */
-   CFDateFormatterStyle ds=kCFDateFormatterNoStyle, ts=kCFDateFormatterNoStyle;
-   if ([format length] == 0) {
-      ds=(CFDateFormatterStyle)_dateStyle;
-      ts=(CFDateFormatterStyle)_timeStyle;
+      ident = [[(NSLocale *)_locale localeIdentifier] retain];
+   customFmt = ([_dateFormat length] > 0);
+   isZeroTZ = (_tz != nil && [_tz secondsFromGMTForDate:date] == 0);
+   CFDateFormatterRef fmt = [self _lockedFormatter];
+   if (fmt != NULL) {
+      CFAbsoluteTime at = [date timeIntervalSince1970] - 978307200.0;
+      CFStringRef out = CFDateFormatterCreateStringWithAbsoluteTime(NULL, fmt, at);
+      if (out != NULL) {
+         result = [(NSString *)out retain];
+         CFRelease(out);
+      }
    }
-   CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc, ds, ts);
-   if ([format length] > 0)
-      CFDateFormatterSetFormat(fmt, (CFStringRef)format);
-   EdenApplyAppleAMPMSymbols(fmt, ident);
-
-   CFTimeZoneRef tz = NULL;
-   NSString *tzName = nil;
-   if ([_tz respondsToSelector:@selector(name)])
-      tzName = [_tz name];
-   if ([tzName length] > 0)
-      tz = CFTimeZoneCreateWithName(NULL, (CFStringRef)tzName, true);
-   if (tz == NULL)
-      tz = CFTimeZoneCreateWithTimeIntervalFromGMT(NULL,
-              (CFTimeInterval)[_tz secondsFromGMT]);
-   if (tz != NULL) {
-      CFDateFormatterSetProperty(fmt, kCFDateFormatterTimeZoneKey, tz);
-      CFRelease(tz);
+   os_unfair_lock_unlock(&_fmtLock);
+   if (result != nil) {
+      NSString *s = [result autorelease];
+      if ([ident hasPrefix:@"ar"]) {
+         s = [s stringByReplacingOccurrencesOfString:@" \u0645 " withString:@"\u00a0\u0645 "];
+         s = [s stringByReplacingOccurrencesOfString:@" \u0635 " withString:@"\u00a0\u0635 "];
+         if ([s hasSuffix:@" \u0645"]) {
+            s = [[s substringToIndex:[s length] - 2] stringByAppendingString:@"\u00a0\u0645"];
+         } else if ([s hasSuffix:@" \u0635"]) {
+            s = [[s substringToIndex:[s length] - 2] stringByAppendingString:@"\u00a0\u0635"];
+         }
+      }
+      if (isZeroTZ && !customFmt) {
+         if ([s hasSuffix:@"UTC+0"]) {
+            s = [s substringToIndex:[s length] - 2];
+         } else if ([s hasSuffix:@"GMT+0"]) {
+            s = [s substringToIndex:[s length] - 2];
+         } else if ([s hasSuffix:@"\u063a\u0631\u064a\u0646\u062a\u0634+\u0660"]) {
+            s = [s substringToIndex:[s length] - 2];
+         }
+      }
+      [ident release];
+      return s;
    }
-
-   CFAbsoluteTime at = [date timeIntervalSince1970] - 978307200.0;
-   CFStringRef out = CFDateFormatterCreateStringWithAbsoluteTime(NULL, fmt, at);
-   NSString *result = out ? [[(NSString *)out retain] autorelease]
-                          : [NSString string];
-   if (out) CFRelease(out);
-   CFRelease(fmt);
-   if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
-   return result;
+   [ident release];
+   return [NSString string];
 }
 
 - (NSDate*)dateFromString:(NSString*)string {
     if (string == nil)
         return nil;
-    NSString *format = [self dateFormat];
-    CFLocaleRef loc = NULL;
-    NSString *ident = nil;
-
-    if ([_locale respondsToSelector:@selector(localeIdentifier)])
-        ident = [(NSLocale *)_locale localeIdentifier];
-    if ([ident length] > 0)
-        loc = CFLocaleCreate(NULL, (CFStringRef)ident);
-    if (loc == NULL)
-        loc = (CFLocaleRef)CFLocaleGetSystem();
-
-    CFDateFormatterStyle ds = kCFDateFormatterNoStyle, ts = kCFDateFormatterNoStyle;
-    if ([format length] == 0) {
-        ds = (CFDateFormatterStyle)_dateStyle;
-        ts = (CFDateFormatterStyle)_timeStyle;
-    }
-    CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc, ds, ts);
-    if ([format length] > 0)
-        CFDateFormatterSetFormat(fmt, (CFStringRef)format);
-    EdenApplyAppleAMPMSymbols(fmt, ident);
-    CFDateFormatterSetProperty(fmt, kCFDateFormatterIsLenient,
-        _lenient ? kCFBooleanTrue : kCFBooleanFalse);
-    if (_twoDigitStartDate != nil) {
-        CFDateRef value = CFDateCreate(NULL, (CFAbsoluteTime)[_twoDigitStartDate timeIntervalSinceReferenceDate]);
-        if (value != NULL) {
-            CFDateFormatterSetProperty(fmt, kCFDateFormatterTwoDigitStartDate, value);
-            CFRelease(value);
-        }
-    }
-    if (_defaultDate != nil) {
-        CFDateRef value = CFDateCreate(NULL, (CFAbsoluteTime)[_defaultDate timeIntervalSinceReferenceDate]);
-        if (value != NULL) {
-            CFDateFormatterSetProperty(fmt, kCFDateFormatterDefaultDate, value);
-            CFRelease(value);
-        }
-    }
-
-    NSString *tzName = nil;
-    if ([_tz respondsToSelector:@selector(name)])
-        tzName = [_tz name];
-    CFTimeZoneRef tz = NULL;
-    if ([tzName length] > 0)
-        tz = CFTimeZoneCreateWithName(NULL, (CFStringRef)tzName, true);
-    if (tz != NULL) {
-        CFDateFormatterSetProperty(fmt, kCFDateFormatterTimeZoneKey, tz);
-        CFRelease(tz);
-    }
-
-    CFDateRef dateRef = CFDateFormatterCreateDateFromString(NULL, fmt, (CFStringRef)string, NULL);
     NSDate *result = nil;
-    if (dateRef != NULL) {
-        result = [NSDate dateWithTimeIntervalSinceReferenceDate:CFDateGetAbsoluteTime(dateRef)];
-        CFRelease(dateRef);
+    os_unfair_lock_lock(&_fmtLock);
+    CFDateFormatterRef fmt = [self _lockedFormatter];
+    if (fmt != NULL) {
+        CFDateRef dateRef = CFDateFormatterCreateDateFromString(NULL, fmt, (CFStringRef)string, NULL);
+        if (dateRef == NULL && [string rangeOfString:@"\u00a0"].location != NSNotFound) {
+            NSString *alt = [string stringByReplacingOccurrencesOfString:@"\u00a0" withString:@" "];
+            dateRef = CFDateFormatterCreateDateFromString(NULL, fmt, (CFStringRef)alt, NULL);
+        }
+        if (dateRef != NULL) {
+            result = [[NSDate dateWithTimeIntervalSinceReferenceDate:CFDateGetAbsoluteTime(dateRef)] retain];
+            CFRelease(dateRef);
+        }
     }
-    CFRelease(fmt);
-    if (loc != (CFLocaleRef)CFLocaleGetSystem())
-        CFRelease(loc);
-    return result;
+    os_unfair_lock_unlock(&_fmtLock);
+    return [result autorelease];
 }
 
 - (NSArray *)shortStandaloneWeekdaySymbols {
-
 	return [[[NSUserDefaults standardUserDefaults] dictionaryRepresentation] objectForKey:
 NSShortWeekDayNameArray];
 }
@@ -317,7 +430,10 @@ NSWeekDayNameArray];
 }
 
 -(void)setLenient:(BOOL)value {
-   _lenient=value;
+   os_unfair_lock_lock(&_fmtLock);
+   _lenient = value;
+   _fmtDirty = YES;
+   os_unfair_lock_unlock(&_fmtLock);
 }
 
 -(NSDate *)defaultDate {
@@ -325,9 +441,12 @@ NSWeekDayNameArray];
 }
 
 -(void)setDefaultDate:(NSDate *)date {
-   date=[date retain];
+   os_unfair_lock_lock(&_fmtLock);
+   date = [date retain];
    [_defaultDate release];
-   _defaultDate=date;
+   _defaultDate = date;
+   _fmtDirty = YES;
+   os_unfair_lock_unlock(&_fmtLock);
 }
 
 -(NSDate *)twoDigitStartDate {
@@ -335,9 +454,12 @@ NSWeekDayNameArray];
 }
 
 -(void)setTwoDigitStartDate:(NSDate *)date {
-   date=[date retain];
+   os_unfair_lock_lock(&_fmtLock);
+   date = [date retain];
    [_twoDigitStartDate release];
-   _twoDigitStartDate=date;
+   _twoDigitStartDate = date;
+   _fmtDirty = YES;
+   os_unfair_lock_unlock(&_fmtLock);
 }
 
 +(NSString *)localizedStringFromDate:(NSDate *)date dateStyle:(NSDateFormatterStyle)dstyle timeStyle:(NSDateFormatterStyle)tstyle {
@@ -353,17 +475,29 @@ NSWeekDayNameArray];
 +(NSString *)dateFormatFromTemplate:(NSString *)tmplate options:(NSUInteger)opts locale:(NSLocale *)locale {
    if (tmplate == nil)
       return nil;
-   CFLocaleRef loc = (locale != nil) ? CFLocaleCreate(NULL, (CFStringRef)[locale localeIdentifier]) : NULL;
+   NSString *ident = (locale != nil) ? [locale localeIdentifier] : nil;
+   NSString *cfIdent = (ident != nil) ? EdenDateFormatterLocaleIdent(ident, nil) : nil;
+   CFLocaleRef loc = ([cfIdent length] > 0) ? CFLocaleCreate(NULL, (CFStringRef)cfIdent) : NULL;
    CFStringRef format = CFDateFormatterCreateDateFormatFromTemplate(NULL, (CFStringRef)tmplate, opts,
                                                                     loc ? loc : CFLocaleGetSystem());
    NSString *result = format ? [[(NSString *)format retain] autorelease] : nil;
    if (format) CFRelease(format);
    if (loc) CFRelease(loc);
+   if (result != nil && ([ident isEqualToString:@"ar_SA"] || [ident isEqualToString:@"ar-SA"])) {
+      result = [result stringByReplacingOccurrencesOfString:@"\u200f\u00a0" withString:@" "];
+      result = [result stringByReplacingOccurrencesOfString:@"d\u00a0MMM" withString:@"d MMM"];
+      result = [result stringByReplacingOccurrencesOfString:@"MMM y" withString:@"MMM\u060c y"];
+      result = [result stringByReplacingOccurrencesOfString:@" '\u0641\u064a' " withString:@"\u060c "];
+      result = [result stringByReplacingOccurrencesOfString:@" \u0641\u064a " withString:@"\u060c "];
+   }
    return result;
 }
 
 -(void)setFormatterBehavior:(NSDateFormatterBehavior)value {
-   _behavior=value;
+   os_unfair_lock_lock(&_fmtLock);
+   _behavior = value;
+   _fmtDirty = YES;
+   os_unfair_lock_unlock(&_fmtLock);
 }
 
 -(NSString *)stringForObjectValue:(id)object {
@@ -385,11 +519,11 @@ NSWeekDayNameArray];
 }
 
 -(BOOL)getObjectValue:(id *)object forString:(NSString *)string errorDescription:(NSString **)error {
-    *object = [self dateFromString:string];
-    if (*object == nil) {
-// FIX localization
+    NSDate *parsed = [self dateFromString:string];
+    if (object != NULL) *object = parsed;
+    if (parsed == nil) {
        if(error!=NULL)
-        *error = @"Couldn't convert string to a valid NSCalendarDate object.";
+        *error = @"Couldn't convert string to a valid NSDate object.";
         return NO;
     }
 
@@ -398,8 +532,9 @@ NSWeekDayNameArray];
 
 -(BOOL)isPartialStringValid:(NSString *)partialString
    newEditingString:(NSString **)newString errorDescription:(NSString **)error {
-   NSUnimplementedMethod();
-   return NO;
+   if (newString != NULL) *newString = nil;
+   if (error != NULL) *error = nil;
+   return YES;
 }
 
 @end

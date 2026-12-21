@@ -499,16 +499,43 @@ static BOOL requireChar(Cursor *c, char ch) {
 }
 
 + (BOOL)supportsSecureCoding { return YES; }
+- (id)copyWithZone:(NSZone *)zone {
+    NSISO8601DateFormatter *c = [[[self class] allocWithZone:zone] init];
+    c.formatOptions = _formatOptions;
+    c.timeZone = _timeZone;
+    return c;
+}
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeInteger:(NSInteger)_formatOptions forKey:@"NS.formatOptions"];
-    [coder encodeObject:_timeZone forKey:@"NS.timeZone"];
+    if (_timeZone != nil) {
+        NSString *tzName = [_timeZone name];
+        if ([tzName length] > 0) {
+            [coder encodeObject:tzName forKey:@"NS.timeZoneName"];
+        }
+        [coder encodeInteger:[_timeZone secondsFromGMT] forKey:@"NS.timeZoneOffset"];
+        [coder encodeBool:YES forKey:@"NS.hasTimeZoneOffset"];
+    }
 }
 - (instancetype)initWithCoder:(NSCoder *)coder {
     self = [super init];
     if (self) {
         _formatOptions = (NSISO8601DateFormatOptions)[coder decodeIntegerForKey:@"NS.formatOptions"];
-        _timeZone = [[coder decodeObjectForKey:@"NS.timeZone"] retain];
-        if (_timeZone == nil) _timeZone = [[NSTimeZone timeZoneForSecondsFromGMT:0] retain];
+        NSTimeZone *tz = nil;
+        NSString *tzName = [coder decodeObjectOfClass:[NSString class] forKey:@"NS.timeZoneName"];
+        if ([tzName length] > 0 && ![tzName hasPrefix:@"GMT"] && ![tzName hasPrefix:@"UTC"]) {
+            tz = [NSTimeZone timeZoneWithName:tzName];
+        }
+        if (tz == nil && [coder decodeBoolForKey:@"NS.hasTimeZoneOffset"]) {
+            NSInteger offset = [coder decodeIntegerForKey:@"NS.timeZoneOffset"];
+            tz = [NSTimeZone timeZoneForSecondsFromGMT:offset];
+        }
+        if (tz == nil && [tzName length] > 0) {
+            tz = [NSTimeZone timeZoneWithName:tzName];
+        }
+        if (tz == nil) {
+            tz = [NSTimeZone timeZoneForSecondsFromGMT:0];
+        }
+        _timeZone = [tz retain];
     }
     return self;
 }
