@@ -531,15 +531,23 @@ size_t    O2FontGetNumberOfGlyphs(O2FontRef self) {
 
 BOOL O2FontGetGlyphAdvances(O2FontRef self,const O2Glyph *glyphs,size_t count,int *advances) {
    size_t i;
-   
-   if(self->_advances==NULL)
-    [self fetchAdvances];
-    
+   int *table = __atomic_load_n(&self->_advances, __ATOMIC_ACQUIRE);
+
+   if (table == NULL) {
+       [self fetchAdvances];
+       table = __atomic_load_n(&self->_advances, __ATOMIC_ACQUIRE);
+   }
+   if (table == NULL) {
+       for (i = 0; i < count; i++)
+           advances[i] = 0;
+       return NO;
+   }
+
    for(i=0;i<count;i++){
     O2Glyph glyph=glyphs[i];
     
     if(glyph<self->_numberOfGlyphs)
-     advances[i]=self->_advances[glyph];
+        advances[i] = table[glyph];
     else {
      NSLog(@"unknown glyph %d",glyph);
      advances[i]=0;

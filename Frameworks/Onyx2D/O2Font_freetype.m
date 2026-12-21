@@ -219,13 +219,16 @@ BOOL O2FontFreeTypeIsCFF(O2Font_freetype *self) {
    the O2Font base class raises O2InvalidAbstractInvocation here. */
 -(NSData *)copyTableForTag:(uint32_t)tag {
    FT_ULong length=0;
-   if(_face==nil)
-    return nil;
-   if(FT_Load_Sfnt_Table(_face,(FT_Tag)tag,0,NULL,&length)!=0 || length==0)
-    return nil;
-   NSMutableData *data=[NSMutableData dataWithLength:length];
-   if(FT_Load_Sfnt_Table(_face,(FT_Tag)tag,0,[data mutableBytes],&length)!=0)
-    return nil;
+   NSMutableData *data = nil;
+   if (_face == NULL)
+       return nil;
+   pthread_mutex_lock(&_faceLock);
+   if (FT_Load_Sfnt_Table(_face, (FT_Tag)tag, 0, NULL, &length) == 0 && length > 0) {
+       data = [NSMutableData dataWithLength:length];
+       if (FT_Load_Sfnt_Table(_face, (FT_Tag)tag, 0, [data mutableBytes], &length) != 0)
+           data = nil;
+   }
+   pthread_mutex_unlock(&_faceLock);
    return [data retain];
 }
 
@@ -387,6 +390,7 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
    FT_Fixed *coords;
    FT_UInt i;
    uint32_t hash=2166136261u;
+   int *oldAdvances;
 
    pthread_mutex_lock(&_faceLock);
    if(!O2FontHasVariations(_face) || FT_Get_MM_Var(_face,&mm)!=0 || mm==NULL){
@@ -399,6 +403,10 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
     NSNumber *value=O2FontLookupAxisNumber(_face,i,axis,_variations);
 
     coords[i]=value!=nil ? (FT_Fixed)llround([value doubleValue]*65536.0) : axis->def;
+    if (coords[i] < axis->minimum)
+        coords[i] = axis->minimum;
+    if (coords[i] > axis->maximum)
+        coords[i] = axis->maximum;
     uint32_t v=(uint32_t)coords[i];
     hash^=(v&0xffu); hash*=16777619u;
     hash^=((v>>8)&0xffu); hash*=16777619u;
@@ -407,9 +415,46 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
    }
    FT_Set_Var_Design_Coordinates(_face,mm->num_axis,coords);
    _variationHash=hash;
+   oldAdvances = __atomic_exchange_n(&_advances, NULL, __ATOMIC_ACQ_REL);
+   if (oldAdvances != NULL)
+       NSZoneFree(NULL, oldAdvances);
    NSZoneFree(NULL,coords);
    FT_Done_MM_Var(freeTypeLibrary,mm);
    pthread_mutex_unlock(&_faceLock);
+}
+
+- (void)applyNamedWeightIfVariable:(int)weightRank {
+    FT_MM_Var *mm = NULL;
+    CFStringRef wghtName = NULL;
+    double clamped = (double)weightRank;
+
+    pthread_mutex_lock(&_faceLock);
+    if (O2FontHasVariations(_face) && FT_Get_MM_Var(_face, &mm) == 0 && mm != NULL) {
+        FT_UInt i;
+        for (i = 0; i < mm->num_axis; i++) {
+            FT_Var_Axis *axis = &mm->axis[i];
+            if (axis->tag == FT_MAKE_TAG('w', 'g', 'h', 't')) {
+                double minVal = axis->minimum / 65536.0;
+                double maxVal = axis->maximum / 65536.0;
+                if (clamped < minVal)
+                    clamped = minVal;
+                if (clamped > maxVal)
+                    clamped = maxVal;
+                wghtName = O2FontAxisName(_face, i, axis);
+                break;
+            }
+        }
+        FT_Done_MM_Var(freeTypeLibrary, mm);
+    }
+    pthread_mutex_unlock(&_faceLock);
+
+    if (wghtName != NULL) {
+        NSDictionary *vars = [NSDictionary dictionaryWithObject:[NSNumber numberWithDouble:clamped]
+                                                         forKey:(NSString *)wghtName];
+        CFRelease(wghtName);
+        [self setVariations:vars];
+        [self applyVariationCoordinates];
+    }
 }
 
 -(NSString *)copyPostScriptName {
@@ -417,8 +462,12 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
    BOOL allDefault=YES;
    FT_UInt i;
 
-   if(_variations==nil || !O2FontHasVariations(_face) || FT_Get_MM_Var(_face,&mm)!=0 || mm==NULL)
-    return [super copyPostScriptName];
+   pthread_mutex_lock(&_faceLock);
+   if (_variations == nil || !O2FontHasVariations(_face) || FT_Get_MM_Var(_face, &mm) != 0 ||
+       mm == NULL) {
+       pthread_mutex_unlock(&_faceLock);
+       return [super copyPostScriptName];
+   }
 
    for(i=0;i<mm->num_axis;i++){
     if(O2FontAxisFixedValue(_face,i,&mm->axis[i],_variations)!=mm->axis[i].def)
@@ -426,6 +475,7 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
    }
    if(allDefault){
     FT_Done_MM_Var(freeTypeLibrary,mm);
+    pthread_mutex_unlock(&_faceLock);
     return [_name copy];
    }
    for(i=0;i<mm->num_namedstyles;i++){
@@ -443,6 +493,7 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
      NSString *name=O2FontSfntName(_face,style->psid);
      if(name!=nil){
       FT_Done_MM_Var(freeTypeLibrary,mm);
+      pthread_mutex_unlock(&_faceLock);
       return name;
      }
     }
@@ -467,6 +518,7 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
       used+=snprintf(buffer+used,sizeof(buffer)-used,"%llX",fixed);
     }
     FT_Done_MM_Var(freeTypeLibrary,mm);
+    pthread_mutex_unlock(&_faceLock);
     return (NSString *)CFStringCreateWithCString(NULL,buffer,kCFStringEncodingUTF8);
    }
 }
@@ -475,12 +527,17 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
    subfamily appended ("Inter Variable" + "Regular"); static fonts use the
    plain full name. */
 -(NSString *)copyFullName {
-   NSString *full=O2FontSfntName(_face,4);
+    NSString *full;
 
-   if(full==nil)
-    return [super copyFullName];
+    pthread_mutex_lock(&_faceLock);
+    full = O2FontSfntName(_face, 4);
+    if (full == nil) {
+        pthread_mutex_unlock(&_faceLock);
+        return [super copyFullName];
+    }
    if(O2FontHasVariations(_face)){
     NSString *style=O2FontSfntName(_face,2);
+    pthread_mutex_unlock(&_faceLock);
 
     if(style!=nil){
      const char *fullCString=[full UTF8String];
@@ -494,7 +551,9 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
      [style release];
      return (NSString *)combined;
     }
+    return full;
    }
+   pthread_mutex_unlock(&_faceLock);
    return full;
 }
 
@@ -548,28 +607,37 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
 -(NSArray *)copyTableTags {
    NSMutableArray *result=[NSMutableArray array];
 
-   if(_face!=nil){
-    FT_ULong tag=0,length=0;
-    FT_Int   i=0;
+   pthread_mutex_lock(&_faceLock);
+   if (_face != NULL) {
+       FT_ULong tag = 0, length = 0;
+       FT_Int i = 0;
 
-    while(FT_Sfnt_Table_Info(_face,i,&tag,&length)==0){
-     [result addObject:[NSNumber numberWithUnsignedInt:(unsigned int)tag]];
-     tag=0;
-     length=0;
-     i++;
-    }
+       while (FT_Sfnt_Table_Info(_face, i, &tag, &length) == 0) {
+           [result addObject:[NSNumber numberWithUnsignedInt:(unsigned int)tag]];
+           tag = 0;
+           length = 0;
+           i++;
+       }
    }
+   pthread_mutex_unlock(&_faceLock);
    return [result retain];
 }
 
 -(void)fetchAdvances {
    O2Glyph glyph;
-   BOOL isColor=FT_HAS_COLOR(_face)!=0;
+   BOOL isColor;
+   int *advances;
 
    pthread_mutex_lock(&_faceLock);
+   if (__atomic_load_n(&_advances, __ATOMIC_ACQUIRE) != NULL || _face == NULL ||
+       _numberOfGlyphs == 0) {
+       pthread_mutex_unlock(&_faceLock);
+       return;
+   }
+   isColor = FT_HAS_COLOR(_face) != 0;
    FT_Set_Char_Size(_face,0,(FT_F26Dot6)(_unitsPerEm*64),72,72);
 
-   _advances=NSZoneMalloc(NULL,sizeof(int)*_numberOfGlyphs);
+   advances = NSZoneMalloc(NULL, sizeof(int) * _numberOfGlyphs);
 
    for(glyph=0;glyph<_numberOfGlyphs;glyph++){
     FT_Load_Glyph(_face, glyph, FT_LOAD_NO_HINTING|FT_LOAD_NO_AUTOHINT);
@@ -578,15 +646,16 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
        0 advance from FreeType despite 1.0em square glyphs; fall back to upem. */
     if(isColor && adv<=0 && _unitsPerEm>0)
      adv=(int)_unitsPerEm;
-    _advances[glyph]=adv;
+    advances[glyph] = adv;
    }
+   __atomic_store_n(&_advances, advances, __ATOMIC_RELEASE);
    pthread_mutex_unlock(&_faceLock);
 }
 
 -(NSString *)copyGlyphNameForGlyph:(O2Glyph)glyph {
    char buffer[256];
-   if(_face==nil)
-    return nil;
+   if (_face == NULL)
+       return nil;
    pthread_mutex_lock(&_faceLock);
    int err=FT_Get_Glyph_Name(_face,glyph,buffer,sizeof(buffer));
    pthread_mutex_unlock(&_faceLock);
@@ -596,8 +665,21 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
 }
 
 -(O2Glyph)glyphWithGlyphName:(NSString *)name {
-   pthread_mutex_lock(&_faceLock);
-   O2Glyph g=FT_Get_Name_Index(_face,(char *)[name cString]);
+    const char *utf8;
+    O2Glyph g = 0;
+
+    if (name == nil || _face == NULL)
+        return 0;
+    utf8 = [name UTF8String];
+    if (utf8 == NULL)
+        return 0;
+    pthread_mutex_lock(&_faceLock);
+    g = (O2Glyph)FT_Get_Name_Index(_face, (FT_String *)utf8);
+    if (g == 0 && strcmp(utf8, ".notdef") != 0) {
+        uint16_t code = O2FontUnicodeForGlyphName((CFStringRef)name);
+        if (code != 0)
+            g = (O2Glyph)FT_Get_Char_Index(_face, code);
+    }
    pthread_mutex_unlock(&_faceLock);
    return g;
 }
@@ -632,9 +714,11 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
 
 -(void)getGlyphsForCodePoints:(uint16_t *)codes:(O2Glyph *)glyphs:(int)length {
    int i;
-   
+
+   pthread_mutex_lock(&_faceLock);
    for(i=0;i<length;i++)
     glyphs[i]=FT_Get_Char_Index(_face,codes[i]);
+   pthread_mutex_unlock(&_faceLock);
 }
 
 -(O2Encoding *)unicode_createEncodingForTextEncoding:(O2TextEncoding)encoding {
@@ -711,42 +795,51 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
    Families that macOS ships but this image does not (Helvetica, Times,
    Courier) map to their metric-compatible URW clones. */
 static NSArray *O2FontCandidatePaths(void) {
-   static NSArray *paths=nil;
+    static pthread_mutex_t sPathsLock = PTHREAD_MUTEX_INITIALIZER;
+    static NSArray *paths = nil;
 
-   if(paths==nil){
-    NSMutableArray *result=[NSMutableArray array];
-    const char *directories[]={"/System/Library/Fonts","/System/Library/Fonts/TTF","/Library/Fonts",NULL};
-    int d;
+    pthread_mutex_lock(&sPathsLock);
+    if (paths == nil) {
+        NSMutableArray *result = [NSMutableArray array];
+        const char *directories[] = {"/System/Library/Fonts", "/System/Library/Fonts/TTF",
+                                     "/Library/Fonts", NULL};
+        int d;
 
-    for(d=0;directories[d]!=NULL;d++){
-     DIR *dir=opendir(directories[d]);
-     struct dirent *entry;
+        for (d = 0; directories[d] != NULL; d++) {
+            DIR *dir = opendir(directories[d]);
+            struct dirent *entry;
 
-     if(dir==NULL)
-      continue;
+            if (dir == NULL)
+                continue;
 
-     while((entry=readdir(dir))!=NULL){
-      const char *extension=strrchr(entry->d_name,'.');
+            while ((entry = readdir(dir)) != NULL) {
+                const char *extension = strrchr(entry->d_name, '.');
 
-      if(extension==NULL)
-       continue;
-      if(strcasecmp(extension,".ttf")!=0 && strcasecmp(extension,".otf")!=0 && strcasecmp(extension,".ttc")!=0)
-       continue;
-      [result addObject:[NSString stringWithFormat:@"%s/%s",directories[d],entry->d_name]];
-     }
-     closedir(dir);
+                if (extension == NULL)
+                    continue;
+                if (strcasecmp(extension, ".ttf") != 0 && strcasecmp(extension, ".otf") != 0 &&
+                    strcasecmp(extension, ".ttc") != 0)
+                    continue;
+                [result
+                    addObject:[NSString stringWithFormat:@"%s/%s", directories[d], entry->d_name]];
+            }
+            closedir(dir);
+        }
+        [result sortUsingSelector:@selector(compare:)];
+        paths = [result copy];
     }
-    [result sortUsingSelector:@selector(compare:)];
-    paths=[result copy];
-   }
-   return paths;
+    pthread_mutex_unlock(&sPathsLock);
+    return paths;
 }
 
 static NSString *O2FontNormalizedName(NSString *name) {
-   name=[name lowercaseString];
-   name=[name stringByReplacingOccurrencesOfString:@" " withString:@""];
-   name=[name stringByReplacingOccurrencesOfString:@"-" withString:@""];
-   return name;
+    if (name == nil)
+        return @"";
+    name = [name lowercaseString];
+    name = [name stringByReplacingOccurrencesOfString:@" " withString:@""];
+    name = [name stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    name = [name stringByReplacingOccurrencesOfString:@"_" withString:@""];
+    return name;
 }
 
 static NSString *O2FontFamilyAlias(NSString *normalized) {
@@ -779,26 +872,46 @@ static NSString *O2FontFamilyAlias(NSString *normalized) {
     return @"dejavusans";
    if([normalized hasPrefix:@"notosanssymbols"])
     return @"notosanssymbols2";
-   if([normalized hasPrefix:@".applesystemuifont"] || [normalized hasPrefix:@".sfns"] ||
-      [normalized hasPrefix:@".sfui"] || [normalized hasPrefix:@"sfpro"] ||
-      [normalized hasPrefix:@"sanfrancisco"] || [normalized hasPrefix:@"lucidagrande"] ||
-      [normalized hasPrefix:@"geneva"] || [normalized hasPrefix:@"systemui"] ||
-      [normalized hasPrefix:@"uisansserif"] || [normalized isEqualToString:@"sansserif"] ||
-      [normalized hasPrefix:@"inter"])
-    return @"inter";
+   if ([normalized hasPrefix:@".applesystemuifont"] || [normalized hasPrefix:@".sfns"] ||
+       [normalized hasPrefix:@".sfui"] || [normalized hasPrefix:@"sfpro"] ||
+       [normalized hasPrefix:@"sfcompact"] || [normalized hasPrefix:@"sanfrancisco"] ||
+       [normalized hasPrefix:@"lucidagrande"] || [normalized hasPrefix:@"geneva"] ||
+       [normalized hasPrefix:@"systemui"] || [normalized hasPrefix:@"systemfont"] ||
+       [normalized isEqualToString:@"system"] || [normalized hasPrefix:@"uisansserif"] ||
+       [normalized isEqualToString:@"sansserif"] || [normalized hasPrefix:@"inter"])
+       return @"inter";
    return normalized;
 }
 
 static int O2FontWeightRank(NSString *normalized) {
-   if([normalized rangeOfString:@"thin"].location!=NSNotFound) return 100;
-   if([normalized rangeOfString:@"extralight"].location!=NSNotFound || [normalized rangeOfString:@"ultralight"].location!=NSNotFound) return 200;
-   if([normalized rangeOfString:@"light"].location!=NSNotFound) return 300;
-   if([normalized rangeOfString:@"medium"].location!=NSNotFound) return 500;
-   if([normalized rangeOfString:@"semibold"].location!=NSNotFound || [normalized rangeOfString:@"demibold"].location!=NSNotFound) return 600;
-   if([normalized rangeOfString:@"extrabold"].location!=NSNotFound || [normalized rangeOfString:@"ultrabold"].location!=NSNotFound) return 800;
-   if([normalized rangeOfString:@"black"].location!=NSNotFound || [normalized rangeOfString:@"heavy"].location!=NSNotFound) return 900;
-   if([normalized rangeOfString:@"bold"].location!=NSNotFound) return 700;
-   return 400;
+    if ([normalized rangeOfString:@"thin"].location != NSNotFound ||
+        [normalized rangeOfString:@"hairline"].location != NSNotFound)
+        return 100;
+    if ([normalized rangeOfString:@"extralight"].location != NSNotFound ||
+        [normalized rangeOfString:@"ultralight"].location != NSNotFound)
+        return 200;
+    if ([normalized rangeOfString:@"light"].location != NSNotFound)
+        return 300;
+    if ([normalized rangeOfString:@"medium"].location != NSNotFound)
+        return 500;
+    if ([normalized rangeOfString:@"semibold"].location != NSNotFound ||
+        [normalized rangeOfString:@"demibold"].location != NSNotFound)
+        return 600;
+    if ([normalized rangeOfString:@"extrabold"].location != NSNotFound ||
+        [normalized rangeOfString:@"ultrabold"].location != NSNotFound)
+        return 800;
+    if ([normalized rangeOfString:@"black"].location != NSNotFound ||
+        [normalized rangeOfString:@"heavy"].location != NSNotFound)
+        return 900;
+    if ([normalized rangeOfString:@"bold"].location != NSNotFound)
+        return 700;
+    return 400;
+}
+
+static BOOL O2FontBaseIsVariable(NSString *base) {
+    return [base rangeOfString:@"variable"].location != NSNotFound ||
+           [base rangeOfString:@"[wght]"].location != NSNotFound ||
+           [base rangeOfString:@"wght]"].location != NSNotFound;
 }
 
 static NSString *O2FontPathForName(NSString *name) {
@@ -816,6 +929,7 @@ static NSString *O2FontPathForName(NSString *name) {
     NSString *path=[candidates objectAtIndex:i];
     NSString *base=O2FontNormalizedName([[path lastPathComponent] stringByDeletingPathExtension]);
     int baseWeight=O2FontWeightRank(base);
+    BOOL isVariable = O2FontBaseIsVariable(base);
     BOOL italic=[base rangeOfString:@"italic"].location!=NSNotFound || [base rangeOfString:@"oblique"].location!=NSNotFound;
     BOOL display=[base rangeOfString:@"display"].location!=NSNotFound;
     int score=-1;
@@ -828,13 +942,18 @@ static NSString *O2FontPathForName(NSString *name) {
      score=80;
 
     if(score>=0){
-     int diff=abs(baseWeight-wantedWeight);
-     if(diff==0)
-      score+=30;
-     else
-      score+=MAX(0,20-(diff/50));
+        if (isVariable) {
+            /* Variable fonts satisfy any requested wght coordinate via FT_Set_Var_Design_Coordinates. */
+            score += 30;
+        } else {
+            int diff = abs(baseWeight - wantedWeight);
+            if (diff == 0)
+                score += 30;
+            else
+                score += MAX(0, 20 - (diff / 50));
+        }
      if(italic==wantedItalic)
-      score+=10;
+         score += 40;
      if(display==wantedDisplay)
       score+=8;
      if(wantedWeight==400 && [base rangeOfString:@"regular"].location!=NSNotFound)
@@ -851,15 +970,16 @@ static NSString *O2FontPathForName(NSString *name) {
 
     for(i=0;i<[preferred count] && best==nil;i++){
      NSString *preferredName=O2FontNormalizedName([preferred objectAtIndex:i]);
+     NSString *preferredAlias = O2FontFamilyAlias(preferredName);
      NSUInteger j;
 
      for(j=0;j<count;j++){
       NSString *path=[candidates objectAtIndex:j];
       NSString *base=O2FontNormalizedName([[path lastPathComponent] stringByDeletingPathExtension]);
 
-      if([base isEqualToString:preferredName]){
-       best=path;
-       break;
+      if ([base isEqualToString:preferredName] || [base hasPrefix:preferredAlias]) {
+          best = path;
+          break;
       }
      }
     }
@@ -889,6 +1009,10 @@ O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
    provider=[[O2DataProvider alloc] initWithData:data];
    font=[[O2Font_freetype alloc] initWithDataProvider:provider];
    O2DataProviderRelease(provider);
+   if (font != nil && name != nil) {
+       NSString *wanted = O2FontNormalizedName(name);
+       [font applyNamedWeightIfVariable:O2FontWeightRank(wanted)];
+   }
    return font;
 }
 
