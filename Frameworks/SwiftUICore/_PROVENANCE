@@ -1,0 +1,20 @@
+SPDX-License-Identifier: MPL-2.0
+
+Component: SwiftUICore.framework (OpenSwiftUI MIT + EdenOS AttributeGraph/DisplayList Engine)
+Upstream Repository: https://github.com/OpenSwiftUIProject/OpenSwiftUI
+Upstream Commit: 31bca7acbbbb87d16384c02187f852fe8054bf79
+Upstream License: MIT License (Copyright (c) 2023-2025 Kyle-Ye)
+Local Directory: Frameworks/SwiftUICore/OpenSwiftUI/
+EdenOS Glue License: MPL-2.0 (Info.plist, EdenSwiftUICore/*, tools/build-swiftui.sh)
+
+Notes:
+- Vendors upstream MIT OpenSwiftUIProject/OpenSwiftUI (OpenSwiftUI_SPI, OpenSwiftUICore,
+  OpenSwiftUI, COpenSwiftUI) pinned to commit 31bca7acbbbb87d16384c02187f852fe8054bf79.
+- Compiles upstream OpenSwiftUI_SPI C primitives (MovableLock, TLS, RenderUtil) and
+  EdenOS SwiftUICore engine directly against EdenOS AttributeGraph.framework (P8-SUI-2),
+  Combine.framework + libswiftObservation.dylib (P8-SUI-1), CoreGraphics (Onyx2D),
+  CoreText, and QuartzCore.
+- Zero DarwinPrivateFrameworks usage; zero GPL/AGPL code.
+- Staged as /System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore
+  with canonical Apple module name SwiftUICore (-module-alias OpenSwiftUICore=SwiftUICore,
+  -enable-library-evolution).

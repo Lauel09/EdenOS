@@ -1,0 +1,4 @@
+module EdenOpenSwiftUISPI {
+    header "EdenOpenSwiftUISPI.h"
+    export *
+}

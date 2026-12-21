@@ -1,0 +1,18 @@
+SPDX-License-Identifier: MPL-2.0
+
+Component: SwiftUI.framework (OpenSwiftUI MIT + EdenOS AppKit/Harmony Bridge)
+Upstream Repository: https://github.com/OpenSwiftUIProject/OpenSwiftUI
+Upstream Commit: 31bca7acbbbb87d16384c02187f852fe8054bf79
+Upstream License: MIT License (Copyright (c) 2023-2025 Kyle-Ye)
+Local Directory: Frameworks/SwiftUICore/OpenSwiftUI/Sources/OpenSwiftUI/
+EdenOS Glue License: MPL-2.0 (Info.plist, EdenSwiftUI/*, tools/build-swiftui.sh)
+
+Notes:
+- Re-exports SwiftUICore.framework (-Wl,-reexport_framework,SwiftUICore) under canonical
+  Apple module name SwiftUI (-module-alias OpenSwiftUI=SwiftUI, -enable-library-evolution).
+- Bridges NSHostingView, NSHostingController, WindowGroup, App, DisplayList rendering,
+  semantic Harmony Light/Dark Colors, NSVisualEffectView/SkyLight Materials (blur OFF by
+  default), and CoreUI/Phosphor MIT Image(systemName:) directly to EdenOS AppKit,
+  QuartzCore (CADisplayLink), SkyLight, CoreUI, Onyx2D, and CoreText at 2x Retina.
+- Zero DarwinPrivateFrameworks usage; zero Apple SF Symbols/trademarks; zero GPL/AGPL code.
+- Staged as /System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI.

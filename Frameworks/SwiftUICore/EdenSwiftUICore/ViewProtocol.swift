@@ -1,0 +1,745 @@
+// SPDX-License-Identifier: MPL-2.0
+// ViewProtocol.swift — SwiftUICore View protocol, ViewBuilder, primitive views,
+// layout containers (VStack/HStack/ZStack), and modifiers.
+
+import Foundation
+import CoreGraphics
+
+// MARK: - View Protocol
+
+public protocol View {
+    associatedtype Body: View
+    @ViewBuilder var body: Self.Body { get }
+}
+
+extension Never: View {
+    public typealias Body = Never
+    public var body: Never { fatalError("Never.body should never be called") }
+}
+
+public protocol _LayoutNodeConvertible {
+    func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode
+}
+
+public func resolveViewToLayoutNode<V: View>(_ view: V, environment: EnvironmentValues) -> LayoutNode {
+    if let convertible = view as? _LayoutNodeConvertible {
+        return convertible._makeLayoutNode(environment: environment)
+    }
+    let prevPath = ActiveEvaluationContext.currentPath
+    let prevSlot = ActiveEvaluationContext.stateSlotIndex
+    let prevEnv = ActiveEvaluationContext.currentEnvironment
+
+    ActiveEvaluationContext.currentPath = prevPath + [String(describing: V.self)]
+    ActiveEvaluationContext.stateSlotIndex = 0
+    ActiveEvaluationContext.currentEnvironment = environment
+
+    defer {
+        ActiveEvaluationContext.currentPath = prevPath
+        ActiveEvaluationContext.stateSlotIndex = prevSlot
+        ActiveEvaluationContext.currentEnvironment = prevEnv
+    }
+
+    return resolveViewToLayoutNode(view.body, environment: environment)
+}
+
+// MARK: - EmptyView, TupleView, ConditionalContent, AnyView, Group, ForEach
+
+public struct EmptyView: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public init() {}
+    public var body: Never { fatalError() }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode { .empty }
+}
+
+public struct TupleView<T>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public var value: T
+    public init(_ value: T) { self.value = value }
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let children = extractChildren(environment: environment)
+        return .group(children)
+    }
+
+    public func extractChildren(environment: EnvironmentValues) -> [LayoutNode] {
+        var result: [LayoutNode] = []
+        let mirror = Mirror(reflecting: value)
+        for (idx, child) in mirror.children.enumerated() {
+            if let v = child.value as? any View {
+                let prevPath = ActiveEvaluationContext.currentPath
+                ActiveEvaluationContext.currentPath = prevPath + ["tuple[\(idx)]"]
+                let node = _resolveExistentialView(v, environment: environment)
+                ActiveEvaluationContext.currentPath = prevPath
+                if case .group(let nested) = node {
+                    result.append(contentsOf: nested)
+                } else if case .empty = node {
+                    continue
+                } else {
+                    result.append(node)
+                }
+            }
+        }
+        return result
+    }
+}
+
+private func _resolveExistentialView<V: View>(_ view: V, environment: EnvironmentValues) -> LayoutNode {
+    resolveViewToLayoutNode(view, environment: environment)
+}
+
+public struct _ConditionalContent<TrueContent: View, FalseContent: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public enum Storage {
+        case trueContent(TrueContent)
+        case falseContent(FalseContent)
+    }
+    public let storage: Storage
+    public init(storage: Storage) { self.storage = storage }
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        switch storage {
+        case .trueContent(let v):
+            return resolveViewToLayoutNode(v, environment: environment)
+        case .falseContent(let v):
+            return resolveViewToLayoutNode(v, environment: environment)
+        }
+    }
+}
+
+public struct AnyView: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    private let builder: (EnvironmentValues) -> LayoutNode
+
+    public init<V: View>(_ view: V) {
+        self.builder = { env in resolveViewToLayoutNode(view, environment: env) }
+    }
+
+    public var body: Never { fatalError() }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode { builder(environment) }
+}
+
+public struct Group<Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let content: Content
+    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+    public var body: Never { fatalError() }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        resolveViewToLayoutNode(content, environment: environment)
+    }
+}
+
+public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let data: Data
+    public let id: KeyPath<Data.Element, ID>
+    public let content: (Data.Element) -> Content
+
+    public init(_ data: Data, id: KeyPath<Data.Element, ID>, @ViewBuilder content: @escaping (Data.Element) -> Content) {
+        self.data = data
+        self.id = id
+        self.content = content
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        var nodes: [LayoutNode] = []
+        for (idx, item) in data.enumerated() {
+            let prevPath = ActiveEvaluationContext.currentPath
+            ActiveEvaluationContext.currentPath = prevPath + ["forEach[\(idx)]"]
+            nodes.append(resolveViewToLayoutNode(content(item), environment: environment))
+            ActiveEvaluationContext.currentPath = prevPath
+        }
+        return .group(nodes)
+    }
+}
+
+extension ForEach where Data.Element: Identifiable, ID == Data.Element.ID {
+    public init(_ data: Data, @ViewBuilder content: @escaping (Data.Element) -> Content) {
+        self.init(data, id: \.id, content: content)
+    }
+}
+
+extension ForEach where Data == Range<Int>, ID == Int {
+    public init(_ data: Range<Int>, @ViewBuilder content: @escaping (Int) -> Content) {
+        self.init(data, id: \.self, content: content)
+    }
+}
+
+// MARK: - ViewBuilder
+
+@resultBuilder
+public struct ViewBuilder {
+    public static func buildBlock() -> EmptyView { EmptyView() }
+    public static func buildBlock<Content: View>(_ content: Content) -> Content { content }
+    public static func buildBlock<C0: View, C1: View>(_ c0: C0, _ c1: C1) -> TupleView<(C0, C1)> {
+        TupleView((c0, c1))
+    }
+    public static func buildBlock<C0: View, C1: View, C2: View>(_ c0: C0, _ c1: C1, _ c2: C2) -> TupleView<(C0, C1, C2)> {
+        TupleView((c0, c1, c2))
+    }
+    public static func buildBlock<C0: View, C1: View, C2: View, C3: View>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3) -> TupleView<(C0, C1, C2, C3)> {
+        TupleView((c0, c1, c2, c3))
+    }
+    public static func buildBlock<C0: View, C1: View, C2: View, C3: View, C4: View>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4) -> TupleView<(C0, C1, C2, C3, C4)> {
+        TupleView((c0, c1, c2, c3, c4))
+    }
+    public static func buildBlock<C0: View, C1: View, C2: View, C3: View, C4: View, C5: View>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4, _ c5: C5) -> TupleView<(C0, C1, C2, C3, C4, C5)> {
+        TupleView((c0, c1, c2, c3, c4, c5))
+    }
+    public static func buildBlock<C0: View, C1: View, C2: View, C3: View, C4: View, C5: View, C6: View>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4, _ c5: C5, _ c6: C6) -> TupleView<(C0, C1, C2, C3, C4, C5, C6)> {
+        TupleView((c0, c1, c2, c3, c4, c5, c6))
+    }
+    public static func buildBlock<C0: View, C1: View, C2: View, C3: View, C4: View, C5: View, C6: View, C7: View>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4, _ c5: C5, _ c6: C6, _ c7: C7) -> TupleView<(C0, C1, C2, C3, C4, C5, C6, C7)> {
+        TupleView((c0, c1, c2, c3, c4, c5, c6, c7))
+    }
+    public static func buildBlock<C0: View, C1: View, C2: View, C3: View, C4: View, C5: View, C6: View, C7: View, C8: View>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4, _ c5: C5, _ c6: C6, _ c7: C7, _ c8: C8) -> TupleView<(C0, C1, C2, C3, C4, C5, C6, C7, C8)> {
+        TupleView((c0, c1, c2, c3, c4, c5, c6, c7, c8))
+    }
+    public static func buildBlock<C0: View, C1: View, C2: View, C3: View, C4: View, C5: View, C6: View, C7: View, C8: View, C9: View>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4, _ c5: C5, _ c6: C6, _ c7: C7, _ c8: C8, _ c9: C9) -> TupleView<(C0, C1, C2, C3, C4, C5, C6, C7, C8, C9)> {
+        TupleView((c0, c1, c2, c3, c4, c5, c6, c7, c8, c9))
+    }
+
+    public static func buildOptional<Content: View>(_ content: Content?) -> _ConditionalContent<Content, EmptyView> {
+        if let content {
+            return _ConditionalContent(storage: .trueContent(content))
+        } else {
+            return _ConditionalContent(storage: .falseContent(EmptyView()))
+        }
+    }
+
+    public static func buildEither<TrueContent: View, FalseContent: View>(first: TrueContent) -> _ConditionalContent<TrueContent, FalseContent> {
+        _ConditionalContent(storage: .trueContent(first))
+    }
+
+    public static func buildEither<TrueContent: View, FalseContent: View>(second: FalseContent) -> _ConditionalContent<TrueContent, FalseContent> {
+        _ConditionalContent(storage: .falseContent(second))
+    }
+}
+
+// MARK: - Primitive Views (Text, Image, Color, Spacer, Divider, Shapes, Button)
+
+public struct Text: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let string: String
+    public var fontOverride: Font?
+    public var colorOverride: Color?
+    public var alignment: TextAlignment = .leading
+    public var lineLimit: Int? = nil
+
+    public init(_ content: String) {
+        self.string = content
+    }
+
+    public init(verbatim content: String) {
+        self.string = content
+    }
+
+    public var body: Never { fatalError() }
+
+    public func font(_ font: Font?) -> Text {
+        var copy = self
+        copy.fontOverride = font
+        return copy
+    }
+
+    public func bold() -> Text {
+        var copy = self
+        copy.fontOverride = (copy.fontOverride ?? .body).bold()
+        return copy
+    }
+
+    public func fontWeight(_ weight: Font.Weight?) -> Text {
+        var copy = self
+        if let weight {
+            copy.fontOverride = (copy.fontOverride ?? .body).weight(weight)
+        }
+        return copy
+    }
+
+    public func foregroundColor(_ color: Color?) -> Text {
+        var copy = self
+        copy.colorOverride = color
+        return copy
+    }
+
+    public func foregroundStyle(_ color: Color) -> Text {
+        foregroundColor(color)
+    }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let resolvedFont = fontOverride ?? environment.font
+        let resolvedColor = colorOverride ?? environment.foregroundColor
+        return .text(string, font: resolvedFont, color: resolvedColor, alignment: alignment, lineLimit: lineLimit)
+    }
+}
+
+public struct Image: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public enum Source: Equatable, Hashable, Sendable {
+        case systemName(String)
+    }
+
+    public let source: Source
+    public var isResizable: Bool = false
+    public var renderingSize: CGFloat? = nil
+
+    public init(systemName: String) {
+        self.source = .systemName(systemName)
+    }
+
+    public var body: Never { fatalError() }
+
+    public func resizable() -> Image {
+        var copy = self
+        copy.isResizable = true
+        return copy
+    }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        switch source {
+        case .systemName(let name):
+            let pointSize = renderingSize ?? max(16, environment.font.size * 1.15)
+            return .symbolImage(name: name, pointSize: pointSize, color: environment.foregroundColor, resizable: isResizable)
+        }
+    }
+}
+
+extension Color: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public var body: Never { fatalError() }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        .colorFill(self)
+    }
+}
+
+public struct Spacer: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let minLength: CGFloat
+
+    public init(minLength: CGFloat? = nil) {
+        self.minLength = minLength ?? 8
+    }
+
+    public var body: Never { fatalError() }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        .spacer(minLength: minLength)
+    }
+}
+
+public struct Divider: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public init() {}
+    public var body: Never { fatalError() }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        .divider
+    }
+}
+
+// MARK: - Shapes
+
+public enum ClipShapeKind: Equatable, Hashable, Sendable {
+    case rectangle
+    case roundedRectangle(cornerRadius: CGFloat)
+    case circle
+    case capsule
+}
+
+public protocol Shape: View {
+    var _clipShapeKind: ClipShapeKind { get }
+}
+
+public struct Rectangle: Shape, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public init() {}
+    public var body: Never { fatalError() }
+    public var _clipShapeKind: ClipShapeKind { .rectangle }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        .shape(.rectangle, fill: environment.foregroundColor, stroke: nil, lineWidth: 0)
+    }
+    public func fill(_ color: Color) -> _FilledShapeView { _FilledShapeView(kind: .rectangle, fill: color) }
+    public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .rectangle, stroke: color, lineWidth: lineWidth) }
+}
+
+public struct RoundedRectangle: Shape, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let cornerRadius: CGFloat
+    public init(cornerRadius: CGFloat) { self.cornerRadius = cornerRadius }
+    public var body: Never { fatalError() }
+    public var _clipShapeKind: ClipShapeKind { .roundedRectangle(cornerRadius: cornerRadius) }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        .shape(.roundedRectangle(cornerRadius: cornerRadius), fill: environment.foregroundColor, stroke: nil, lineWidth: 0)
+    }
+    public func fill(_ color: Color) -> _FilledShapeView { _FilledShapeView(kind: .roundedRectangle(cornerRadius: cornerRadius), fill: color) }
+    public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .roundedRectangle(cornerRadius: cornerRadius), stroke: color, lineWidth: lineWidth) }
+}
+
+public struct Circle: Shape, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public init() {}
+    public var body: Never { fatalError() }
+    public var _clipShapeKind: ClipShapeKind { .circle }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        .shape(.circle, fill: environment.foregroundColor, stroke: nil, lineWidth: 0)
+    }
+    public func fill(_ color: Color) -> _FilledShapeView { _FilledShapeView(kind: .circle, fill: color) }
+    public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .circle, stroke: color, lineWidth: lineWidth) }
+}
+
+public struct Capsule: Shape, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public init() {}
+    public var body: Never { fatalError() }
+    public var _clipShapeKind: ClipShapeKind { .capsule }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        .shape(.capsule, fill: environment.foregroundColor, stroke: nil, lineWidth: 0)
+    }
+    public func fill(_ color: Color) -> _FilledShapeView { _FilledShapeView(kind: .capsule, fill: color) }
+    public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .capsule, stroke: color, lineWidth: lineWidth) }
+}
+
+public struct _FilledShapeView: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let kind: ClipShapeKind
+    public let fill: Color
+    public var body: Never { fatalError() }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        .shape(kind, fill: fill, stroke: nil, lineWidth: 0)
+    }
+}
+
+public struct _StrokedShapeView: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let kind: ClipShapeKind
+    public let stroke: Color
+    public let lineWidth: CGFloat
+    public var body: Never { fatalError() }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        .shape(kind, fill: nil, stroke: stroke, lineWidth: lineWidth)
+    }
+}
+
+// MARK: - Button
+
+public struct Button<Label: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let action: () -> Void
+    public let label: Label
+    public var identifier: String?
+
+    public init(action: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        self.action = action
+        self.label = label()
+    }
+
+    public init(_ title: String, action: @escaping () -> Void) where Label == Text {
+        self.action = action
+        self.label = Text(title)
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        var childEnv = environment
+        let style = environment.buttonStyleKind
+        if style == .borderedProminent || style == .automatic {
+            childEnv.foregroundColor = .white
+            childEnv.font = Font.system(size: 13.5, weight: .semibold)
+        } else if style == .bordered {
+            childEnv.foregroundColor = .primary
+            childEnv.font = Font.system(size: 13.5, weight: .medium)
+        }
+        let childNode = resolveViewToLayoutNode(label, environment: childEnv)
+        return .button(label: childNode, style: style, action: action, identifier: identifier)
+    }
+}
+
+// MARK: - Stacks (VStack, HStack, ZStack)
+
+private func flattenGroupChildren(_ node: LayoutNode) -> [LayoutNode] {
+    switch node {
+    case .empty:
+        return []
+    case .group(let children):
+        return children.flatMap(flattenGroupChildren)
+    default:
+        return [node]
+    }
+}
+
+public struct VStack<Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let alignment: HorizontalAlignment
+    public let spacing: CGFloat
+    public let content: Content
+
+    public init(alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.alignment = alignment
+        self.spacing = spacing ?? 8
+        self.content = content()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let raw = resolveViewToLayoutNode(content, environment: environment)
+        return .vstack(alignment: alignment, spacing: spacing, children: flattenGroupChildren(raw))
+    }
+}
+
+public struct HStack<Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let alignment: VerticalAlignment
+    public let spacing: CGFloat
+    public let content: Content
+
+    public init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.alignment = alignment
+        self.spacing = spacing ?? 8
+        self.content = content()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let raw = resolveViewToLayoutNode(content, environment: environment)
+        return .hstack(alignment: alignment, spacing: spacing, children: flattenGroupChildren(raw))
+    }
+}
+
+public struct ZStack<Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let alignment: Alignment
+    public let content: Content
+
+    public init(alignment: Alignment = .center, @ViewBuilder content: () -> Content) {
+        self.alignment = alignment
+        self.content = content()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let raw = resolveViewToLayoutNode(content, environment: environment)
+        return .zstack(alignment: alignment, children: flattenGroupChildren(raw))
+    }
+}
+
+// MARK: - View Modifiers
+
+public struct _ModifiedView<Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let content: Content
+    public let transform: (Content, EnvironmentValues) -> LayoutNode
+
+    public init(content: Content, transform: @escaping (Content, EnvironmentValues) -> LayoutNode) {
+        self.content = content
+        self.transform = transform
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        transform(content, environment)
+    }
+}
+
+extension View {
+    public func padding(_ insets: EdgeInsets) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            .padding(insets, resolveViewToLayoutNode(content, environment: env))
+        }
+    }
+
+    public func padding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> _ModifiedView<Self> {
+        let v = length ?? 16
+        let insets = EdgeInsets(
+            top: edges.contains(.top) ? v : 0,
+            leading: edges.contains(.leading) ? v : 0,
+            bottom: edges.contains(.bottom) ? v : 0,
+            trailing: edges.contains(.trailing) ? v : 0
+        )
+        return padding(insets)
+    }
+
+    public func padding(_ length: CGFloat) -> _ModifiedView<Self> {
+        padding(.all, length)
+    }
+
+    public func frame(
+        width: CGFloat? = nil,
+        height: CGFloat? = nil,
+        alignment: Alignment = .center
+    ) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            .frame(
+                width: width, height: height,
+                minWidth: nil, maxWidth: nil, minHeight: nil, maxHeight: nil,
+                alignment: alignment,
+                child: resolveViewToLayoutNode(content, environment: env)
+            )
+        }
+    }
+
+    public func frame(
+        minWidth: CGFloat? = nil,
+        idealWidth: CGFloat? = nil,
+        maxWidth: CGFloat? = nil,
+        minHeight: CGFloat? = nil,
+        idealHeight: CGFloat? = nil,
+        maxHeight: CGFloat? = nil,
+        alignment: Alignment = .center
+    ) -> _ModifiedView<Self> {
+        _ = idealWidth
+        _ = idealHeight
+        return _ModifiedView(content: self) { content, env in
+            .frame(
+                width: nil, height: nil,
+                minWidth: minWidth, maxWidth: maxWidth,
+                minHeight: minHeight, maxHeight: maxHeight,
+                alignment: alignment,
+                child: resolveViewToLayoutNode(content, environment: env)
+            )
+        }
+    }
+
+    public func font(_ font: Font?) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            if let font { next.font = font }
+            return resolveViewToLayoutNode(content, environment: next)
+        }
+    }
+
+    public func foregroundColor(_ color: Color?) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            if let color { next.foregroundColor = color }
+            return resolveViewToLayoutNode(content, environment: next)
+        }
+    }
+
+    public func foregroundStyle(_ color: Color) -> _ModifiedView<Self> {
+        foregroundColor(color)
+    }
+
+    public func background(_ color: Color) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            .background(
+                background: .colorFill(color),
+                child: resolveViewToLayoutNode(content, environment: env)
+            )
+        }
+    }
+
+    public func background(_ material: Material) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            .background(
+                background: .material(material, cornerRadius: 0),
+                child: resolveViewToLayoutNode(content, environment: env)
+            )
+        }
+    }
+
+    public func background<S: Shape>(_ material: Material, in shape: S) -> _ModifiedView<Self> {
+        let radius: CGFloat
+        switch shape._clipShapeKind {
+        case .roundedRectangle(let r): radius = r
+        case .capsule: radius = 999
+        case .circle: radius = 999
+        case .rectangle: radius = 0
+        }
+        return _ModifiedView(content: self) { content, env in
+            .background(
+                background: .material(material, cornerRadius: radius),
+                child: resolveViewToLayoutNode(content, environment: env)
+            )
+        }
+    }
+
+    public func background<V: View>(alignment: Alignment = .center, @ViewBuilder content bg: @escaping () -> V) -> _ModifiedView<Self> {
+        _ = alignment
+        return _ModifiedView(content: self) { content, env in
+            .background(
+                background: resolveViewToLayoutNode(bg(), environment: env),
+                child: resolveViewToLayoutNode(content, environment: env)
+            )
+        }
+    }
+
+    public func overlay<V: View>(alignment: Alignment = .center, @ViewBuilder content ov: @escaping () -> V) -> _ModifiedView<Self> {
+        _ = alignment
+        return _ModifiedView(content: self) { content, env in
+            .overlay(
+                overlay: resolveViewToLayoutNode(ov(), environment: env),
+                child: resolveViewToLayoutNode(content, environment: env)
+            )
+        }
+    }
+
+    public func cornerRadius(_ radius: CGFloat) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            .clip(.roundedRectangle(cornerRadius: radius), resolveViewToLayoutNode(content, environment: env))
+        }
+    }
+
+    public func clipShape<S: Shape>(_ shape: S) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            .clip(shape._clipShapeKind, resolveViewToLayoutNode(content, environment: env))
+        }
+    }
+
+    public func shadow(color: Color = Color.black.opacity(0.18), radius: CGFloat, x: CGFloat = 0, y: CGFloat = 0) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            .shadow(color: color, radius: radius, x: x, y: y, child: resolveViewToLayoutNode(content, environment: env))
+        }
+    }
+
+    public func opacity(_ opacity: Double) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            .opacity(CGFloat(opacity), resolveViewToLayoutNode(content, environment: env))
+        }
+    }
+
+    public func environment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next[keyPath: keyPath] = value
+            return resolveViewToLayoutNode(content, environment: next)
+        }
+    }
+
+    public func preferredColorScheme(_ colorScheme: ColorScheme?) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            if let colorScheme { next.colorScheme = colorScheme }
+            return resolveViewToLayoutNode(content, environment: next)
+        }
+    }
+
+    public func buttonStyle<S: ButtonStyle>(_ style: S) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next.buttonStyleKind = style._styleKind
+            return resolveViewToLayoutNode(content, environment: next)
+        }
+    }
+
+    public func accessibilityIdentifier(_ identifier: String) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            let child = resolveViewToLayoutNode(content, environment: env)
+            if case .button(let label, let style, let action, _) = child {
+                return .button(label: label, style: style, action: action, identifier: identifier)
+            }
+            return child
+        }
+    }
+
+    public func onTapGesture(perform action: @escaping () -> Void) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            .button(label: resolveViewToLayoutNode(content, environment: env), style: .plain, action: action, identifier: nil)
+        }
+    }
+}

@@ -1,0 +1,609 @@
+// SPDX-License-Identifier: MPL-2.0
+// CoreTypes.swift — Core SwiftUICore geometry, typography, color, material,
+// and transaction value types for EdenOS.
+
+import Foundation
+import CoreGraphics
+
+// MARK: - Edge & EdgeInsets
+
+public enum Edge: Int8, CaseIterable, Hashable, Sendable {
+    case top
+    case leading
+    case bottom
+    case trailing
+
+    public struct Set: OptionSet, Hashable, Sendable {
+        public let rawValue: Int8
+        public init(rawValue: Int8) { self.rawValue = rawValue }
+
+        public static let top = Edge.Set(rawValue: 1 << Edge.top.rawValue)
+        public static let leading = Edge.Set(rawValue: 1 << Edge.leading.rawValue)
+        public static let bottom = Edge.Set(rawValue: 1 << Edge.bottom.rawValue)
+        public static let trailing = Edge.Set(rawValue: 1 << Edge.trailing.rawValue)
+        public static let all: Edge.Set = [.top, .leading, .bottom, .trailing]
+        public static let horizontal: Edge.Set = [.leading, .trailing]
+        public static let vertical: Edge.Set = [.top, .bottom]
+
+        public init(_ edge: Edge) {
+            self.init(rawValue: 1 << edge.rawValue)
+        }
+    }
+}
+
+public struct EdgeInsets: Equatable, Hashable, Sendable {
+    public var top: CGFloat
+    public var leading: CGFloat
+    public var bottom: CGFloat
+    public var trailing: CGFloat
+
+    public init(top: CGFloat, leading: CGFloat, bottom: CGFloat, trailing: CGFloat) {
+        self.top = top
+        self.leading = leading
+        self.bottom = bottom
+        self.trailing = trailing
+    }
+
+    public init() {
+        self.init(top: 0, leading: 0, bottom: 0, trailing: 0)
+    }
+
+    public static let zero = EdgeInsets()
+}
+
+// MARK: - Axis
+
+public enum Axis: Int8, CaseIterable, Hashable, Sendable {
+    case horizontal
+    case vertical
+
+    public struct Set: OptionSet, Hashable, Sendable {
+        public let rawValue: Int8
+        public init(rawValue: Int8) { self.rawValue = rawValue }
+        public static let horizontal = Axis.Set(rawValue: 1 << Axis.horizontal.rawValue)
+        public static let vertical = Axis.Set(rawValue: 1 << Axis.vertical.rawValue)
+    }
+}
+
+// MARK: - Alignment
+
+public struct HorizontalAlignment: Equatable, Hashable, Sendable {
+    public let fraction: CGFloat
+    public init(fraction: CGFloat) { self.fraction = fraction }
+
+    public static let leading = HorizontalAlignment(fraction: 0.0)
+    public static let center = HorizontalAlignment(fraction: 0.5)
+    public static let trailing = HorizontalAlignment(fraction: 1.0)
+}
+
+public struct VerticalAlignment: Equatable, Hashable, Sendable {
+    public let fraction: CGFloat
+    public init(fraction: CGFloat) { self.fraction = fraction }
+
+    public static let top = VerticalAlignment(fraction: 0.0)
+    public static let center = VerticalAlignment(fraction: 0.5)
+    public static let bottom = VerticalAlignment(fraction: 1.0)
+    public static let firstTextBaseline = VerticalAlignment(fraction: 0.5)
+    public static let lastTextBaseline = VerticalAlignment(fraction: 0.5)
+}
+
+public struct Alignment: Equatable, Hashable, Sendable {
+    public var horizontal: HorizontalAlignment
+    public var vertical: VerticalAlignment
+
+    public init(horizontal: HorizontalAlignment, vertical: VerticalAlignment) {
+        self.horizontal = horizontal
+        self.vertical = vertical
+    }
+
+    public static let center = Alignment(horizontal: .center, vertical: .center)
+    public static let leading = Alignment(horizontal: .leading, vertical: .center)
+    public static let trailing = Alignment(horizontal: .trailing, vertical: .center)
+    public static let top = Alignment(horizontal: .center, vertical: .top)
+    public static let bottom = Alignment(horizontal: .center, vertical: .bottom)
+    public static let topLeading = Alignment(horizontal: .leading, vertical: .top)
+    public static let topTrailing = Alignment(horizontal: .trailing, vertical: .top)
+    public static let bottomLeading = Alignment(horizontal: .leading, vertical: .bottom)
+    public static let bottomTrailing = Alignment(horizontal: .trailing, vertical: .bottom)
+}
+
+public enum TextAlignment: Hashable, CaseIterable, Sendable {
+    case leading
+    case center
+    case trailing
+}
+
+public struct UnitPoint: Equatable, Hashable, Sendable {
+    public var x: CGFloat
+    public var y: CGFloat
+
+    public init(x: CGFloat = 0, y: CGFloat = 0) {
+        self.x = x
+        self.y = y
+    }
+
+    public static let zero = UnitPoint(x: 0, y: 0)
+    public static let center = UnitPoint(x: 0.5, y: 0.5)
+    public static let leading = UnitPoint(x: 0, y: 0.5)
+    public static let trailing = UnitPoint(x: 1, y: 0.5)
+    public static let top = UnitPoint(x: 0.5, y: 0)
+    public static let bottom = UnitPoint(x: 0.5, y: 1)
+    public static let topLeading = UnitPoint(x: 0, y: 0)
+    public static let topTrailing = UnitPoint(x: 1, y: 0)
+    public static let bottomLeading = UnitPoint(x: 0, y: 1)
+    public static let bottomTrailing = UnitPoint(x: 1, y: 1)
+}
+
+public struct Angle: Equatable, Hashable, Comparable, Sendable {
+    public var radians: Double
+    public var degrees: Double {
+        get { radians * 180.0 / .pi }
+        set { radians = newValue * .pi / 180.0 }
+    }
+
+    public init() { self.radians = 0 }
+    public init(radians: Double) { self.radians = radians }
+    public init(degrees: Double) { self.radians = degrees * .pi / 180.0 }
+
+    public static let zero = Angle(radians: 0)
+    public static func radians(_ radians: Double) -> Angle { Angle(radians: radians) }
+    public static func degrees(_ degrees: Double) -> Angle { Angle(degrees: degrees) }
+
+    public static func < (lhs: Angle, rhs: Angle) -> Bool { lhs.radians < rhs.radians }
+}
+
+// MARK: - ProposedViewSize
+
+public struct ProposedViewSize: Equatable, Hashable, Sendable {
+    public var width: CGFloat?
+    public var height: CGFloat?
+
+    public static let zero = ProposedViewSize(width: 0, height: 0)
+    public static let unspecified = ProposedViewSize(width: nil, height: nil)
+    public static let infinity = ProposedViewSize(width: .infinity, height: .infinity)
+
+    public init(width: CGFloat?, height: CGFloat?) {
+        self.width = width
+        self.height = height
+    }
+
+    public init(_ size: CGSize) {
+        self.width = size.width
+        self.height = size.height
+    }
+
+    public func replacingUnspecifiedDimensions(by proposal: CGSize = CGSize(width: 10, height: 10)) -> CGSize {
+        CGSize(width: width ?? proposal.width, height: height ?? proposal.height)
+    }
+}
+
+// MARK: - ColorScheme & ControlSize
+
+public enum ColorScheme: Hashable, CaseIterable, Sendable {
+    case light
+    case dark
+}
+
+public enum ControlSize: Hashable, CaseIterable, Sendable {
+    case mini
+    case small
+    case regular
+    case large
+}
+
+// MARK: - Transaction & Animation
+
+public struct Animation: Equatable, Hashable, Sendable {
+    public enum Curve: Equatable, Hashable, Sendable {
+        case linear
+        case easeIn
+        case easeOut
+        case easeInOut
+        case spring(response: Double, dampingFraction: Double)
+    }
+
+    public var duration: Double
+    public var curve: Curve
+
+    public init(duration: Double = 0.25, curve: Curve = .easeInOut) {
+        self.duration = duration
+        self.curve = curve
+    }
+
+    public static let `default` = Animation(duration: 0.25, curve: .easeInOut)
+    public static func linear(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .linear) }
+    public static func easeIn(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .easeIn) }
+    public static func easeOut(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .easeOut) }
+    public static func easeInOut(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .easeInOut) }
+    public static func spring(response: Double = 0.35, dampingFraction: Double = 0.82) -> Animation {
+        Animation(duration: response, curve: .spring(response: response, dampingFraction: dampingFraction))
+    }
+}
+
+public struct Transaction: Sendable {
+    public var animation: Animation?
+    public var disablesAnimations: Bool
+
+    public init(animation: Animation? = nil) {
+        self.animation = animation
+        self.disablesAnimations = false
+    }
+}
+
+public func withAnimation<Result>(_ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result {
+    _ = animation
+    return try body()
+}
+
+public func withTransaction<Result>(_ transaction: Transaction, _ body: () throws -> Result) rethrows -> Result {
+    _ = transaction
+    return try body()
+}
+
+// MARK: - Font
+
+public struct Font: Equatable, Hashable, Sendable {
+    public enum Weight: Int, Equatable, Hashable, Sendable {
+        case ultraLight = 100
+        case thin = 200
+        case light = 300
+        case regular = 400
+        case medium = 500
+        case semibold = 600
+        case bold = 700
+        case heavy = 800
+        case black = 900
+    }
+
+    public enum Design: Equatable, Hashable, Sendable {
+        case `default`
+        case serif
+        case rounded
+        case monospaced
+    }
+
+    public enum TextStyle: Equatable, Hashable, CaseIterable, Sendable {
+        case largeTitle
+        case title
+        case title2
+        case title3
+        case headline
+        case subheadline
+        case body
+        case callout
+        case footnote
+        case caption
+        case caption2
+    }
+
+    public var size: CGFloat
+    public var weight: Weight
+    public var design: Design
+    public var isMonospacedDigit: Bool
+
+    public init(size: CGFloat, weight: Weight = .regular, design: Design = .default, isMonospacedDigit: Bool = false) {
+        self.size = size
+        self.weight = weight
+        self.design = design
+        self.isMonospacedDigit = isMonospacedDigit
+    }
+
+    public static let largeTitle = Font(size: 26, weight: .bold)
+    public static let title = Font(size: 22, weight: .semibold)
+    public static let title2 = Font(size: 18, weight: .semibold)
+    public static let title3 = Font(size: 16, weight: .medium)
+    public static let headline = Font(size: 14, weight: .semibold)
+    public static let subheadline = Font(size: 13, weight: .regular)
+    public static let body = Font(size: 13.5, weight: .regular)
+    public static let callout = Font(size: 12.5, weight: .regular)
+    public static let footnote = Font(size: 11.5, weight: .regular)
+    public static let caption = Font(size: 11, weight: .medium)
+    public static let caption2 = Font(size: 10, weight: .regular)
+
+    public static func system(size: CGFloat, weight: Weight = .regular, design: Design = .default) -> Font {
+        Font(size: size, weight: weight, design: design)
+    }
+
+    public static func system(_ style: TextStyle, design: Design = .default, weight: Weight? = nil) -> Font {
+        var base: Font
+        switch style {
+        case .largeTitle: base = .largeTitle
+        case .title: base = .title
+        case .title2: base = .title2
+        case .title3: base = .title3
+        case .headline: base = .headline
+        case .subheadline: base = .subheadline
+        case .body: base = .body
+        case .callout: base = .callout
+        case .footnote: base = .footnote
+        case .caption: base = .caption
+        case .caption2: base = .caption2
+        }
+        base.design = design
+        if let weight { base.weight = weight }
+        return base
+    }
+
+    public func weight(_ weight: Weight) -> Font {
+        var copy = self
+        copy.weight = weight
+        return copy
+    }
+
+    public func bold() -> Font { weight(.bold) }
+
+    public func monospacedDigit() -> Font {
+        var copy = self
+        copy.isMonospacedDigit = true
+        return copy
+    }
+}
+
+// MARK: - Color & Harmony Semantic Resolution
+
+public struct ResolvedRGBA: Equatable, Hashable, Sendable {
+    public var red: CGFloat
+    public var green: CGFloat
+    public var blue: CGFloat
+    public var alpha: CGFloat
+
+    public init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat = 1.0) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.alpha = alpha
+    }
+
+    public func withAlphaMultiplier(_ m: CGFloat) -> ResolvedRGBA {
+        ResolvedRGBA(red: red, green: green, blue: blue, alpha: max(0, min(1, alpha * m)))
+    }
+}
+
+public enum SemanticColorToken: String, Equatable, Hashable, Sendable {
+    case primary
+    case secondary
+    case tertiary
+    case accentColor
+    case windowBackground
+    case cardSurface
+    case secondarySurface
+    case border
+    case separator
+    case controlFill
+    case red
+    case green
+    case blue
+    case orange
+    case yellow
+    case gray
+    case teal
+    case mint
+    case indigo
+    case purple
+}
+
+public protocol ColorResolverDelegate: AnyObject {
+    func resolveSemanticColor(_ token: SemanticColorToken, colorScheme: ColorScheme) -> ResolvedRGBA
+}
+
+public final class ColorResolutionRegistry {
+    public static var delegate: (any ColorResolverDelegate)?
+}
+
+public struct Color: Equatable, Hashable, Sendable {
+    public enum Storage: Equatable, Hashable, Sendable {
+        case rgba(ResolvedRGBA)
+        case semantic(SemanticColorToken, opacity: CGFloat)
+    }
+
+    public let storage: Storage
+
+    public init(storage: Storage) {
+        self.storage = storage
+    }
+
+    public init(red: Double, green: Double, blue: Double, opacity: Double = 1.0) {
+        self.storage = .rgba(ResolvedRGBA(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: CGFloat(opacity)))
+    }
+
+    public init(white: Double, opacity: Double = 1.0) {
+        self.init(red: white, green: white, blue: white, opacity: opacity)
+    }
+
+    public init(hex: UInt32, opacity: Double = 1.0) {
+        let r = Double((hex >> 16) & 0xFF) / 255.0
+        let g = Double((hex >> 8) & 0xFF) / 255.0
+        let b = Double(hex & 0xFF) / 255.0
+        self.init(red: r, green: g, blue: b, opacity: opacity)
+    }
+
+    public func opacity(_ opacity: Double) -> Color {
+        switch storage {
+        case .rgba(let c):
+            return Color(storage: .rgba(c.withAlphaMultiplier(CGFloat(opacity))))
+        case .semantic(let tok, let prev):
+            return Color(storage: .semantic(tok, opacity: prev * CGFloat(opacity)))
+        }
+    }
+
+    public func resolve(in colorScheme: ColorScheme) -> ResolvedRGBA {
+        switch storage {
+        case .rgba(let c):
+            return c
+        case .semantic(let token, let mult):
+            if let delegate = ColorResolutionRegistry.delegate {
+                return delegate.resolveSemanticColor(token, colorScheme: colorScheme).withAlphaMultiplier(mult)
+            }
+            return Color.defaultHarmonyFallback(token, colorScheme: colorScheme).withAlphaMultiplier(mult)
+        }
+    }
+
+    /// EdenOS Harmony Light (#F6F5F1 sunlit alabaster, #1F7A63 Emerald/Jade)
+    /// and Dark (#141716 forest-basalt, #34B391 Jade) default tokens.
+    public static func defaultHarmonyFallback(_ token: SemanticColorToken, colorScheme: ColorScheme) -> ResolvedRGBA {
+        let isDark = (colorScheme == .dark)
+        switch token {
+        case .primary:
+            return isDark
+                ? ResolvedRGBA(red: 0.949, green: 0.957, blue: 0.949, alpha: 1.0) // #F2F4F2
+                : ResolvedRGBA(red: 0.110, green: 0.129, blue: 0.125, alpha: 1.0) // #1C2120
+        case .secondary:
+            return isDark
+                ? ResolvedRGBA(red: 0.659, green: 0.706, blue: 0.686, alpha: 1.0) // #A8B4AF
+                : ResolvedRGBA(red: 0.341, green: 0.388, blue: 0.373, alpha: 1.0) // #57635F
+        case .tertiary:
+            return isDark
+                ? ResolvedRGBA(red: 0.486, green: 0.533, blue: 0.514, alpha: 1.0)
+                : ResolvedRGBA(red: 0.478, green: 0.518, blue: 0.506, alpha: 1.0)
+        case .accentColor:
+            return isDark
+                ? ResolvedRGBA(red: 0.204, green: 0.702, blue: 0.569, alpha: 1.0) // #34B391
+                : ResolvedRGBA(red: 0.122, green: 0.478, blue: 0.388, alpha: 1.0) // #1F7A63
+        case .windowBackground:
+            return isDark
+                ? ResolvedRGBA(red: 0.078, green: 0.090, blue: 0.086, alpha: 1.0) // #141716 forest-basalt
+                : ResolvedRGBA(red: 0.965, green: 0.961, blue: 0.945, alpha: 1.0) // #F6F5F1 sunlit alabaster
+        case .cardSurface:
+            return isDark
+                ? ResolvedRGBA(red: 0.118, green: 0.141, blue: 0.133, alpha: 1.0) // #1E2422
+                : ResolvedRGBA(red: 1.000, green: 0.998, blue: 0.992, alpha: 1.0) // #FFFEFD
+        case .secondarySurface:
+            return isDark
+                ? ResolvedRGBA(red: 0.153, green: 0.184, blue: 0.173, alpha: 1.0) // #272F2C
+                : ResolvedRGBA(red: 0.929, green: 0.922, blue: 0.894, alpha: 1.0) // #EDEBE4
+        case .border:
+            return isDark
+                ? ResolvedRGBA(red: 0.212, green: 0.255, blue: 0.239, alpha: 1.0) // #36413D
+                : ResolvedRGBA(red: 0.839, green: 0.827, blue: 0.792, alpha: 1.0) // #D6D3CA
+        case .separator:
+            return isDark
+                ? ResolvedRGBA(red: 0.200, green: 0.239, blue: 0.224, alpha: 0.85)
+                : ResolvedRGBA(red: 0.820, green: 0.808, blue: 0.773, alpha: 0.90)
+        case .controlFill:
+            return isDark
+                ? ResolvedRGBA(red: 0.176, green: 0.212, blue: 0.200, alpha: 1.0)
+                : ResolvedRGBA(red: 0.910, green: 0.902, blue: 0.875, alpha: 1.0)
+        case .red:
+            return isDark ? ResolvedRGBA(red: 0.94, green: 0.36, blue: 0.34, alpha: 1) : ResolvedRGBA(red: 0.82, green: 0.21, blue: 0.20, alpha: 1)
+        case .green:
+            return isDark ? ResolvedRGBA(red: 0.26, green: 0.78, blue: 0.56, alpha: 1) : ResolvedRGBA(red: 0.14, green: 0.56, blue: 0.38, alpha: 1)
+        case .blue:
+            return isDark ? ResolvedRGBA(red: 0.32, green: 0.64, blue: 0.98, alpha: 1) : ResolvedRGBA(red: 0.12, green: 0.45, blue: 0.82, alpha: 1)
+        case .orange:
+            return isDark ? ResolvedRGBA(red: 0.96, green: 0.62, blue: 0.24, alpha: 1) : ResolvedRGBA(red: 0.82, green: 0.44, blue: 0.08, alpha: 1)
+        case .yellow:
+            return isDark ? ResolvedRGBA(red: 0.96, green: 0.82, blue: 0.28, alpha: 1) : ResolvedRGBA(red: 0.78, green: 0.62, blue: 0.08, alpha: 1)
+        case .gray:
+            return isDark ? ResolvedRGBA(red: 0.58, green: 0.62, blue: 0.60, alpha: 1) : ResolvedRGBA(red: 0.48, green: 0.51, blue: 0.50, alpha: 1)
+        case .teal:
+            return isDark ? ResolvedRGBA(red: 0.204, green: 0.702, blue: 0.569, alpha: 1) : ResolvedRGBA(red: 0.122, green: 0.478, blue: 0.388, alpha: 1)
+        case .mint:
+            return isDark ? ResolvedRGBA(red: 0.34, green: 0.84, blue: 0.72, alpha: 1) : ResolvedRGBA(red: 0.16, green: 0.62, blue: 0.52, alpha: 1)
+        case .indigo:
+            return isDark ? ResolvedRGBA(red: 0.48, green: 0.46, blue: 0.94, alpha: 1) : ResolvedRGBA(red: 0.28, green: 0.25, blue: 0.78, alpha: 1)
+        case .purple:
+            return isDark ? ResolvedRGBA(red: 0.72, green: 0.48, blue: 0.94, alpha: 1) : ResolvedRGBA(red: 0.52, green: 0.26, blue: 0.76, alpha: 1)
+        }
+    }
+
+    public static let primary = Color(storage: .semantic(.primary, opacity: 1.0))
+    public static let secondary = Color(storage: .semantic(.secondary, opacity: 1.0))
+    public static let accentColor = Color(storage: .semantic(.accentColor, opacity: 1.0))
+    public static let clear = Color(red: 0, green: 0, blue: 0, opacity: 0)
+    public static let white = Color(red: 1, green: 1, blue: 1, opacity: 1)
+    public static let black = Color(red: 0, green: 0, blue: 0, opacity: 1)
+    public static let red = Color(storage: .semantic(.red, opacity: 1.0))
+    public static let green = Color(storage: .semantic(.green, opacity: 1.0))
+    public static let blue = Color(storage: .semantic(.blue, opacity: 1.0))
+    public static let orange = Color(storage: .semantic(.orange, opacity: 1.0))
+    public static let yellow = Color(storage: .semantic(.yellow, opacity: 1.0))
+    public static let gray = Color(storage: .semantic(.gray, opacity: 1.0))
+    public static let teal = Color(storage: .semantic(.teal, opacity: 1.0))
+    public static let mint = Color(storage: .semantic(.mint, opacity: 1.0))
+    public static let indigo = Color(storage: .semantic(.indigo, opacity: 1.0))
+    public static let purple = Color(storage: .semantic(.purple, opacity: 1.0))
+
+    // EdenOS Harmony semantic surfaces
+    public static let harmonyWindowBackground = Color(storage: .semantic(.windowBackground, opacity: 1.0))
+    public static let harmonyCardSurface = Color(storage: .semantic(.cardSurface, opacity: 1.0))
+    public static let harmonySecondarySurface = Color(storage: .semantic(.secondarySurface, opacity: 1.0))
+    public static let harmonyBorder = Color(storage: .semantic(.border, opacity: 1.0))
+}
+
+// MARK: - Material
+
+public struct Material: Equatable, Hashable, Sendable {
+    public enum Kind: String, Equatable, Hashable, Sendable {
+        case ultraThin
+        case thin
+        case regular
+        case thick
+        case ultraThick
+        case bar
+    }
+
+    public let kind: Kind
+    public init(kind: Kind) { self.kind = kind }
+
+    public static let ultraThinMaterial = Material(kind: .ultraThin)
+    public static let thinMaterial = Material(kind: .thin)
+    public static let regularMaterial = Material(kind: .regular)
+    public static let thickMaterial = Material(kind: .thick)
+    public static let ultraThickMaterial = Material(kind: .ultraThick)
+    public static let bar = Material(kind: .bar)
+}
+
+// MARK: - ButtonStyleKind
+
+public enum ButtonStyleKind: Equatable, Hashable, Sendable {
+    case automatic
+    case borderedProminent
+    case bordered
+    case plain
+    case borderless
+}
+
+public protocol ButtonStyle {
+    var _styleKind: ButtonStyleKind { get }
+}
+
+public struct AutomaticButtonStyle: ButtonStyle {
+    public init() {}
+    public var _styleKind: ButtonStyleKind { .automatic }
+}
+
+public struct BorderedProminentButtonStyle: ButtonStyle {
+    public init() {}
+    public var _styleKind: ButtonStyleKind { .borderedProminent }
+}
+
+public struct BorderedButtonStyle: ButtonStyle {
+    public init() {}
+    public var _styleKind: ButtonStyleKind { .bordered }
+}
+
+public struct PlainButtonStyle: ButtonStyle {
+    public init() {}
+    public var _styleKind: ButtonStyleKind { .plain }
+}
+
+public struct BorderlessButtonStyle: ButtonStyle {
+    public init() {}
+    public var _styleKind: ButtonStyleKind { .borderless }
+}
+
+extension ButtonStyle where Self == AutomaticButtonStyle {
+    public static var automatic: AutomaticButtonStyle { AutomaticButtonStyle() }
+}
+extension ButtonStyle where Self == BorderedProminentButtonStyle {
+    public static var borderedProminent: BorderedProminentButtonStyle { BorderedProminentButtonStyle() }
+}
+extension ButtonStyle where Self == BorderedButtonStyle {
+    public static var bordered: BorderedButtonStyle { BorderedButtonStyle() }
+}
+extension ButtonStyle where Self == PlainButtonStyle {
+    public static var plain: PlainButtonStyle { PlainButtonStyle() }
+}
+extension ButtonStyle where Self == BorderlessButtonStyle {
+    public static var borderless: BorderlessButtonStyle { BorderlessButtonStyle() }
+}

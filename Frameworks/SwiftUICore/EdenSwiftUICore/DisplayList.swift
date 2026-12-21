@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: MPL-2.0
+// DisplayList.swift — Z-ordered DisplayList IR and 2-pass SwiftUI Layout Engine.
+
+import Foundation
+import CoreGraphics
+
+// MARK: - Text Measurement Hook (Implemented by SwiftUI via CoreText)
+
+public protocol TextMeasurerDelegate: AnyObject {
+    func measureText(_ string: String, font: Font, maxWidth: CGFloat?) -> CGSize
+}
+
+public final class TextMeasurerRegistry {
+    public static var delegate: (any TextMeasurerDelegate)?
+}
+
+// MARK: - DisplayList IR
+
+public struct DisplayList {
+    public struct ActionTarget {
+        public let rect: CGRect
+        public let identifier: String?
+        public let action: () -> Void
+
+        public init(rect: CGRect, identifier: String?, action: @escaping () -> Void) {
+            self.rect = rect
+            self.identifier = identifier
+            self.action = action
+        }
+    }
+
+    public enum Primitive {
+        case colorFill(ResolvedRGBA)
+        case shape(ClipShapeKind, fill: ResolvedRGBA?, stroke: ResolvedRGBA?, lineWidth: CGFloat)
+        case material(Material, cornerRadius: CGFloat, colorScheme: ColorScheme, backdropBlurEnabled: Bool)
+        case text(String, font: Font, color: ResolvedRGBA, alignment: TextAlignment)
+        case symbolImage(name: String, pointSize: CGFloat, color: ResolvedRGBA)
+        case divider(ResolvedRGBA)
+        case buttonChrome(style: ButtonStyleKind, colorScheme: ColorScheme, accent: ResolvedRGBA, fill: ResolvedRGBA, border: ResolvedRGBA, isPressed: Bool)
+        case pushClip(ClipShapeKind, CGRect)
+        case popClip
+        case pushShadow(ResolvedRGBA, radius: CGFloat, offset: CGSize)
+        case popShadow
+        case pushOpacity(CGFloat)
+        case popOpacity
+    }
+
+    public struct Item {
+        public let frame: CGRect
+        public let primitive: Primitive
+
+        public init(frame: CGRect, primitive: Primitive) {
+            self.frame = frame
+            self.primitive = primitive
+        }
+    }
+
+    public var items: [Item] = []
+    public var actions: [ActionTarget] = []
+
+    public init() {}
+
+    public mutating func append(_ primitive: Primitive, frame: CGRect) {
+        items.append(Item(frame: frame, primitive: primitive))
+    }
+
+    public mutating func registerAction(rect: CGRect, identifier: String?, action: @escaping () -> Void) {
+        actions.append(ActionTarget(rect: rect, identifier: identifier, action: action))
+    }
+
+    public func hitTestAction(at point: CGPoint) -> ActionTarget? {
+        for target in actions.reversed() {
+            if target.rect.contains(point) {
+                return target
+            }
+        }
+        return nil
+    }
+
+    public func findAction(identifier: String) -> ActionTarget? {
+        actions.first { $0.identifier == identifier }
+    }
+}
+
+// MARK: - LayoutNode & 2-Pass Layout Engine
+
+public indirect enum LayoutNode {
+    case empty
+    case group([LayoutNode])
+    case text(String, font: Font, color: Color, alignment: TextAlignment, lineLimit: Int?)
+    case symbolImage(name: String, pointSize: CGFloat, color: Color, resizable: Bool)
+    case colorFill(Color)
+    case material(Material, cornerRadius: CGFloat)
+    case spacer(minLength: CGFloat)
+    case divider
+    case shape(ClipShapeKind, fill: Color?, stroke: Color?, lineWidth: CGFloat)
+    case button(label: LayoutNode, style: ButtonStyleKind, action: () -> Void, identifier: String?)
+    case vstack(alignment: HorizontalAlignment, spacing: CGFloat, children: [LayoutNode])
+    case hstack(alignment: VerticalAlignment, spacing: CGFloat, children: [LayoutNode])
+    case zstack(alignment: Alignment, children: [LayoutNode])
+    case padding(EdgeInsets, LayoutNode)
+    case frame(width: CGFloat?, height: CGFloat?, minWidth: CGFloat?, maxWidth: CGFloat?, minHeight: CGFloat?, maxHeight: CGFloat?, alignment: Alignment, child: LayoutNode)
+    case background(background: LayoutNode, child: LayoutNode)
+    case overlay(overlay: LayoutNode, child: LayoutNode)
+    case clip(ClipShapeKind, LayoutNode)
+    case shadow(color: Color, radius: CGFloat, x: CGFloat, y: CGFloat, child: LayoutNode)
+    case opacity(CGFloat, LayoutNode)
+
+    private var isSpacer: Bool {
+        if case .spacer = self { return true }
+        return false
+    }
+
+    private var expandsHorizontally: Bool {
+        switch self {
+        case .spacer, .divider, .colorFill, .material:
+            return true
+        case .frame(_, _, _, let maxW, _, _, _, _):
+            return maxW == .infinity
+        case .hstack(_, _, let children):
+            return children.contains(where: { $0.expandsHorizontally })
+        case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c):
+            return c.expandsHorizontally
+        default:
+            return false
+        }
+    }
+
+    private var expandsVertically: Bool {
+        switch self {
+        case .spacer, .colorFill, .material:
+            return true
+        case .frame(_, _, _, _, _, let maxH, _, _):
+            return maxH == .infinity
+        case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c):
+            return c.expandsVertically
+        default:
+            return false
+        }
+    }
+
+    private static func buttonInsets(for style: ButtonStyleKind) -> EdgeInsets {
+        switch style {
+        case .plain, .borderless:
+            return .zero
+        case .automatic, .borderedProminent, .bordered:
+            return EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
+        }
+    }
+
+    // MARK: Pass 1 — Measure
+
+    public func measure(proposal: ProposedViewSize, environment: EnvironmentValues) -> CGSize {
+        let propW = proposal.width
+        let propH = proposal.height
+
+        switch self {
+        case .empty:
+            return .zero
+
+        case .group(let children):
+            guard let first = children.first else { return .zero }
+            return first.measure(proposal: proposal, environment: environment)
+
+        case .text(let str, let font, _, _, _):
+            if let measurer = TextMeasurerRegistry.delegate {
+                return measurer.measureText(str, font: font, maxWidth: propW)
+            }
+            let approxCharW = font.size * 0.56
+            let w = min(propW ?? .greatestFiniteMagnitude, max(1, CGFloat(str.count) * approxCharW))
+            return CGSize(width: ceil(w), height: ceil(font.size * 1.38))
+
+        case .symbolImage(_, let pointSize, _, let resizable):
+            if resizable, let w = propW, let h = propH, w.isFinite, h.isFinite {
+                return CGSize(width: w, height: h)
+            }
+            return CGSize(width: pointSize, height: pointSize)
+
+        case .colorFill, .material:
+            return CGSize(
+                width: (propW != nil && propW!.isFinite) ? propW! : 100,
+                height: (propH != nil && propH!.isFinite) ? propH! : 44
+            )
+
+        case .spacer(let minLen):
+            return CGSize(width: minLen, height: minLen)
+
+        case .divider:
+            return CGSize(width: (propW != nil && propW!.isFinite) ? propW! : 120, height: 1)
+
+        case .shape:
+            return CGSize(
+                width: (propW != nil && propW!.isFinite) ? propW! : 40,
+                height: (propH != nil && propH!.isFinite) ? propH! : 40
+            )
+
+        case .button(let label, let style, _, _):
+            let ins = Self.buttonInsets(for: style)
+            let innerProposal = ProposedViewSize(
+                width: propW.map { max(0, $0 - ins.leading - ins.trailing) },
+                height: propH.map { max(0, $0 - ins.top - ins.bottom) }
+            )
+            let ls = label.measure(proposal: innerProposal, environment: environment)
+            let minH: CGFloat = (style == .plain || style == .borderless) ? 0 : 32
+            return CGSize(width: ls.width + ins.leading + ins.trailing, height: max(minH, ls.height + ins.top + ins.bottom))
+
+        case .padding(let ins, let child):
+            let inner = ProposedViewSize(
+                width: propW.map { max(0, $0 - ins.leading - ins.trailing) },
+                height: propH.map { max(0, $0 - ins.top - ins.bottom) }
+            )
+            let cs = child.measure(proposal: inner, environment: environment)
+            return CGSize(width: cs.width + ins.leading + ins.trailing, height: cs.height + ins.top + ins.bottom)
+
+        case .frame(let w, let h, let minW, let maxW, let minH, let maxH, _, let child):
+            var innerW = w ?? propW
+            if let mw = maxW, mw.isFinite {
+                innerW = innerW.map { min($0, mw) } ?? mw
+            }
+            var innerH = h ?? propH
+            if let mh = maxH, mh.isFinite {
+                innerH = innerH.map { min($0, mh) } ?? mh
+            }
+            let cs = child.measure(proposal: ProposedViewSize(width: innerW, height: innerH), environment: environment)
+            var outW = w ?? cs.width
+            if let minW { outW = max(outW, minW) }
+            if let maxW {
+                if maxW == .infinity, let pw = propW, pw.isFinite {
+                    outW = max(outW, pw)
+                } else if maxW.isFinite {
+                    outW = min(outW, maxW)
+                }
+            }
+            var outH = h ?? cs.height
+            if let minH { outH = max(outH, minH) }
+            if let maxH {
+                if maxH == .infinity, let ph = propH, ph.isFinite {
+                    outH = max(outH, ph)
+                } else if maxH.isFinite {
+                    outH = min(outH, maxH)
+                }
+            }
+            return CGSize(width: outW, height: outH)
+
+        case .background(_, let child), .overlay(_, let child), .clip(_, let child), .shadow(_, _, _, _, let child), .opacity(_, let child):
+            return child.measure(proposal: proposal, environment: environment)
+
+        case .vstack(_, let spacing, let children):
+            guard !children.isEmpty else { return .zero }
+            let totalSpacing = spacing * CGFloat(max(0, children.count - 1))
+            var maxW: CGFloat = 0
+            var totalH: CGFloat = totalSpacing
+            var spacerCount = 0
+            for c in children {
+                if c.isSpacer {
+                    spacerCount += 1
+                    let s = c.measure(proposal: ProposedViewSize(width: propW, height: nil), environment: environment)
+                    totalH += s.height
+                } else {
+                    let s = c.measure(proposal: ProposedViewSize(width: propW, height: nil), environment: environment)
+                    maxW = max(maxW, s.width)
+                    totalH += s.height
+                }
+            }
+            if spacerCount > 0, let ph = propH, ph.isFinite, ph > totalH {
+                totalH = ph
+            }
+            return CGSize(width: maxW, height: totalH)
+
+        case .hstack(_, let spacing, let children):
+            guard !children.isEmpty else { return .zero }
+            let totalSpacing = spacing * CGFloat(max(0, children.count - 1))
+            var totalW: CGFloat = totalSpacing
+            var maxH: CGFloat = 0
+            var flexCount = 0
+            for c in children {
+                if c.isSpacer || c.expandsHorizontally {
+                    flexCount += 1
+                }
+                let s = c.measure(proposal: ProposedViewSize(width: nil, height: propH), environment: environment)
+                totalW += s.width
+                if !c.isSpacer {
+                    maxH = max(maxH, s.height)
+                }
+            }
+            if flexCount > 0, let pw = propW, pw.isFinite, pw > totalW {
+                totalW = pw
+            }
+            return CGSize(width: totalW, height: maxH)
+
+        case .zstack(_, let children):
+            var maxW: CGFloat = 0
+            var maxH: CGFloat = 0
+            for c in children {
+                let s = c.measure(proposal: proposal, environment: environment)
+                maxW = max(maxW, s.width)
+                maxH = max(maxH, s.height)
+            }
+            return CGSize(width: maxW, height: maxH)
+        }
+    }
+
+    // MARK: Pass 2 — Render into DisplayList
+
+    public func render(in rect: CGRect, environment: EnvironmentValues, into list: inout DisplayList) {
+        let cs = environment.colorScheme
+
+        switch self {
+        case .empty:
+            return
+
+        case .group(let children):
+            for c in children {
+                c.render(in: rect, environment: environment, into: &list)
+            }
+
+        case .text(let str, let font, let color, let alignment, _):
+            list.append(.text(str, font: font, color: color.resolve(in: cs), alignment: alignment), frame: rect)
+
+        case .symbolImage(let name, let pointSize, let color, _):
+            list.append(.symbolImage(name: name, pointSize: pointSize, color: color.resolve(in: cs)), frame: rect)
+
+        case .colorFill(let color):
+            list.append(.colorFill(color.resolve(in: cs)), frame: rect)
+
+        case .material(let mat, let cornerRadius):
+            list.append(.material(mat, cornerRadius: cornerRadius, colorScheme: cs, backdropBlurEnabled: environment.harmonyBackdropBlurEnabled), frame: rect)
+
+        case .spacer:
+            return
+
+        case .divider:
+            let sep = Color(storage: .semantic(.separator, opacity: 1.0)).resolve(in: cs)
+            let lineRect = CGRect(x: rect.minX, y: rect.midY, width: rect.width, height: 1.0)
+            list.append(.divider(sep), frame: lineRect)
+
+        case .shape(let kind, let fill, let stroke, let lineWidth):
+            list.append(.shape(kind, fill: fill?.resolve(in: cs), stroke: stroke?.resolve(in: cs), lineWidth: lineWidth), frame: rect)
+
+        case .button(let label, let style, let action, let identifier):
+            let ins = Self.buttonInsets(for: style)
+            if style != .plain && style != .borderless {
+                let accent = Color.accentColor.resolve(in: cs)
+                let fill = Color(storage: .semantic(.controlFill, opacity: 1.0)).resolve(in: cs)
+                let border = Color(storage: .semantic(.border, opacity: 1.0)).resolve(in: cs)
+                list.append(.buttonChrome(style: style, colorScheme: cs, accent: accent, fill: fill, border: border, isPressed: false), frame: rect)
+            }
+            let inner = CGRect(
+                x: rect.minX + ins.leading,
+                y: rect.minY + ins.top,
+                width: max(0, rect.width - ins.leading - ins.trailing),
+                height: max(0, rect.height - ins.top - ins.bottom)
+            )
+            let labelSize = label.measure(proposal: ProposedViewSize(inner.size), environment: environment)
+            let lx = inner.minX + (inner.width - labelSize.width) * 0.5
+            let ly = inner.minY + (inner.height - labelSize.height) * 0.5
+            label.render(in: CGRect(origin: CGPoint(x: lx, y: ly), size: labelSize), environment: environment, into: &list)
+            list.registerAction(rect: rect, identifier: identifier, action: action)
+
+        case .padding(let ins, let child):
+            let inner = CGRect(
+                x: rect.minX + ins.leading,
+                y: rect.minY + ins.top,
+                width: max(0, rect.width - ins.leading - ins.trailing),
+                height: max(0, rect.height - ins.top - ins.bottom)
+            )
+            child.render(in: inner, environment: environment, into: &list)
+
+        case .frame(_, _, _, _, _, _, let alignment, let child):
+            let childSize = child.measure(proposal: ProposedViewSize(rect.size), environment: environment)
+            let w = min(rect.width, childSize.width)
+            let h = min(rect.height, childSize.height)
+            let x = rect.minX + (rect.width - w) * alignment.horizontal.fraction
+            let y = rect.minY + (rect.height - h) * alignment.vertical.fraction
+            child.render(in: CGRect(x: x, y: y, width: w, height: h), environment: environment, into: &list)
+
+        case .background(let bg, let child):
+            bg.render(in: rect, environment: environment, into: &list)
+            child.render(in: rect, environment: environment, into: &list)
+
+        case .overlay(let ov, let child):
+            child.render(in: rect, environment: environment, into: &list)
+            ov.render(in: rect, environment: environment, into: &list)
+
+        case .clip(let kind, let child):
+            list.append(.pushClip(kind, rect), frame: rect)
+            child.render(in: rect, environment: environment, into: &list)
+            list.append(.popClip, frame: rect)
+
+        case .shadow(let color, let radius, let x, let y, let child):
+            list.append(.pushShadow(color.resolve(in: cs), radius: radius, offset: CGSize(width: x, height: y)), frame: rect)
+            child.render(in: rect, environment: environment, into: &list)
+            list.append(.popShadow, frame: rect)
+
+        case .opacity(let alpha, let child):
+            list.append(.pushOpacity(alpha), frame: rect)
+            child.render(in: rect, environment: environment, into: &list)
+            list.append(.popOpacity, frame: rect)
+
+        case .vstack(let alignment, let spacing, let children):
+            guard !children.isEmpty else { return }
+            let totalSpacing = spacing * CGFloat(max(0, children.count - 1))
+            var sizes: [CGSize] = []
+            var fixedH: CGFloat = totalSpacing
+            var spacerCount = 0
+            for c in children {
+                let s = c.measure(proposal: ProposedViewSize(width: rect.width, height: nil), environment: environment)
+                sizes.append(s)
+                if c.isSpacer {
+                    spacerCount += 1
+                } else {
+                    fixedH += s.height
+                }
+            }
+            let remainingH = max(0, rect.height - fixedH)
+            let spacerH = spacerCount > 0 ? remainingH / CGFloat(spacerCount) : 0
+            let contentTotalH = spacerCount > 0 ? rect.height : fixedH
+            var cursorY = rect.minY + max(0, (rect.height - contentTotalH) * 0.5)
+
+            for (idx, c) in children.enumerated() {
+                let h = c.isSpacer ? max(sizes[idx].height, spacerH) : sizes[idx].height
+                let w = c.expandsHorizontally ? rect.width : min(rect.width, sizes[idx].width)
+                let x = rect.minX + (rect.width - w) * alignment.fraction
+                c.render(in: CGRect(x: x, y: cursorY, width: w, height: h), environment: environment, into: &list)
+                cursorY += h + spacing
+            }
+
+        case .hstack(let alignment, let spacing, let children):
+            guard !children.isEmpty else { return }
+            let totalSpacing = spacing * CGFloat(max(0, children.count - 1))
+            var sizes: [CGSize] = []
+            var fixedW: CGFloat = totalSpacing
+            var spacerCount = 0
+            var expandCount = 0
+            for c in children {
+                let s = c.measure(proposal: ProposedViewSize(width: nil, height: rect.height), environment: environment)
+                sizes.append(s)
+                if c.isSpacer {
+                    spacerCount += 1
+                } else if c.expandsHorizontally {
+                    expandCount += 1
+                } else {
+                    fixedW += s.width
+                }
+            }
+            let remainingW = max(0, rect.width - fixedW)
+            let flexTotal = spacerCount + expandCount
+            let equalSlotW = expandCount > 0 ? remainingW / CGFloat(flexTotal) : 0
+            let spacerW = (spacerCount > 0 && expandCount == 0) ? remainingW / CGFloat(spacerCount) : equalSlotW
+            let contentTotalW = flexTotal > 0 ? rect.width : fixedW
+            var cursorX = rect.minX + max(0, (rect.width - contentTotalW) * 0.5)
+
+            for (idx, c) in children.enumerated() {
+                let w: CGFloat
+                if c.isSpacer {
+                    w = max(sizes[idx].width, spacerW)
+                } else if c.expandsHorizontally {
+                    w = equalSlotW
+                } else {
+                    w = sizes[idx].width
+                }
+                let h = c.expandsVertically ? rect.height : min(rect.height, sizes[idx].height)
+                let y = rect.minY + (rect.height - h) * alignment.fraction
+                c.render(in: CGRect(x: cursorX, y: y, width: w, height: h), environment: environment, into: &list)
+                cursorX += w + spacing
+            }
+
+        case .zstack(let alignment, let children):
+            for c in children {
+                let s = c.measure(proposal: ProposedViewSize(rect.size), environment: environment)
+                let w = c.expandsHorizontally ? rect.width : min(rect.width, s.width)
+                let h = c.expandsVertically ? rect.height : min(rect.height, s.height)
+                let x = rect.minX + (rect.width - w) * alignment.horizontal.fraction
+                let y = rect.minY + (rect.height - h) * alignment.vertical.fraction
+                c.render(in: CGRect(x: x, y: y, width: w, height: h), environment: environment, into: &list)
+            }
+        }
+    }
+}
