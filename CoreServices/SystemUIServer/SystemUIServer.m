@@ -2280,8 +2280,16 @@ static void sui_populate_menu_rows_locked(int idx)
             {"Redo", "\xE2\x87\xA7\xE2\x8C\x98Z", 0, 0, 0},
             {"", "", 1, 0, 0},
             {"Cut", "\xE2\x8C\x98X", 0, 0, 1},
-            {"Copy", "\xE2\x8C\x98" "C", 0, 0, 1},
+            {"Copy",
+             "\xE2\x8C\x98"
+             "C",
+             0, 0, 1},
             {"Paste", "\xE2\x8C\x98V", 0, 0, 1},
+            {"Select All",
+             "\xE2\x8C\x98"
+             "A",
+             0, 0, 1},
+            {"", "", 1, 0, 0},
             {"Find", "", 0, 1, 1},
         };
         g_menu_row_count = (int)(sizeof(kEdit) / sizeof(kEdit[0]));
@@ -3662,9 +3670,11 @@ int main(int argc, char **argv)
         return 1;
     }
     if (!g_surf_attached) {
-        fprintf(stderr, "SYSTEMUISERVER: sui_sls_set_surface failed; continuing with fallback surface\n");
+        fprintf(stderr,
+                "SYSTEMUISERVER: sui_sls_set_surface failed; continuing with fallback surface\n");
     }
     sui_sls_set_attrs(g_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_MENUBAR_EXTRA, 26, 1);
+    sui_sls_set_attrs(g_wid, CA_WIN_ATTR_OPAQUE, 26, 0);
     SLSOrderWindow(g_cid, g_wid, kCGSOrderAbove, 0);
 
     /* Create reusable floating popover window (ordered out until clicked) */
@@ -3815,6 +3825,26 @@ int main(int argc, char **argv)
             fprintf(stderr, "SYSTEMUISERVER: synced live Harmony state dark=%d family=%u accent=%u blur=%u\n",
                     cur_dark, cur_fam, cur_acc, cur_blur);
             need_render = 1;
+        }
+
+        {
+            char cur_app[64] = "";
+            char cur_menu[256] = "";
+            if (sui_query_wm_active_menu(cur_app, sizeof(cur_app), cur_menu, sizeof(cur_menu)) ==
+                0) {
+                int mb_changed = 0;
+                pthread_mutex_lock(&g_lock);
+                if (strcmp(cur_app, g_mb_active_app) != 0 ||
+                    strcmp(cur_menu, g_mb_active_menu) != 0) {
+                    if (g_active_menu_idx >= 0)
+                        sui_close_menu_locked(0);
+                    sui_sync_menubar_titles_locked();
+                    mb_changed = 1;
+                }
+                pthread_mutex_unlock(&g_lock);
+                if (mb_changed)
+                    need_render = 1;
+            }
         }
 
         time_t now2 = time(NULL);
