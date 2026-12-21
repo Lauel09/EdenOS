@@ -57,14 +57,14 @@ extern int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode);
 #define SUI_STRIP_W      540
 #define SUI_STRIP_H      CA_MENUBAR_HEIGHT
 #define SUI_POP_W        268
-#define SUI_POP_H        184
+#define SUI_POP_H 192
 #define SUI_MENU_W       228
-#define SUI_MENU_H       224
+#define SUI_MENU_H 320
 #define SUI_SUBMENU_W    196
-#define SUI_SUBMENU_H    140
+#define SUI_SUBMENU_H 160
 #define SUI_MENU_ROW_H   24
 #define SUI_MENU_PAD_Y   7
-#define SUI_MAX_MENU_ROWS 8
+#define SUI_MAX_MENU_ROWS 16
 #define SUI_MAX_SCAN     4
 
 typedef struct sui_menu_row {
@@ -244,6 +244,7 @@ static struct {
     sui_cg_ctx_t (*CGBitmapContextCreate)(void *, size_t, size_t, size_t, size_t, sui_cg_cs_t, uint32_t);
     void (*CGContextRelease)(sui_cg_ctx_t);
     void (*CGContextScaleCTM)(sui_cg_ctx_t, CGFloat, CGFloat);
+    void (*CGContextTranslateCTM)(sui_cg_ctx_t, CGFloat, CGFloat);
     void (*CGContextSetTextMatrix)(sui_cg_ctx_t, sui_cg_affine_t);
     void (*CGContextSetTextPosition)(sui_cg_ctx_t, CGFloat, CGFloat);
     void (*CGContextSetAllowsAntialiasing)(sui_cg_ctx_t, bool);
@@ -298,6 +299,7 @@ static void sui_gfx_init(void)
         g_gfx.CGBitmapContextCreate          = dlsym(cg, "CGBitmapContextCreate");
         g_gfx.CGContextRelease               = dlsym(cg, "CGContextRelease");
         g_gfx.CGContextScaleCTM              = dlsym(cg, "CGContextScaleCTM");
+        g_gfx.CGContextTranslateCTM = dlsym(cg, "CGContextTranslateCTM");
         g_gfx.CGContextSetTextMatrix         = dlsym(cg, "CGContextSetTextMatrix");
         g_gfx.CGContextSetTextPosition       = dlsym(cg, "CGContextSetTextPosition");
         g_gfx.CGContextSetAllowsAntialiasing = dlsym(cg, "CGContextSetAllowsAntialiasing");
@@ -648,12 +650,14 @@ static void sui_draw_text_pt(uint8_t *base, size_t bpr, int W_px, int H_px,
             CGFloat capH = g_gfx.CTFontGetCapHeight ? g_gfx.CTFontGetCapHeight(font) : ((CGFloat)pt_size * (CGFloat)sc * 0.72);
             CGFloat box_bottom_cg = (CGFloat)H_px - (CGFloat)((box_y_pt + box_h_pt) * sc);
             CGFloat baseline_y = floor(box_bottom_cg + ((CGFloat)(box_h_pt * sc) - capH) * 0.5 + 0.5);
+            if (g_gfx.CGContextTranslateCTM)
+                g_gfx.CGContextTranslateCTM(ctx, (CGFloat)(x_pt * sc), baseline_y);
             if (g_gfx.CGContextSetTextMatrix) {
                 sui_cg_affine_t id = { 1, 0, 0, 1, 0, 0 };
                 g_gfx.CGContextSetTextMatrix(ctx, id);
             }
             if (g_gfx.CGContextSetTextPosition)
-                g_gfx.CGContextSetTextPosition(ctx, (CGFloat)(x_pt * sc), baseline_y);
+                g_gfx.CGContextSetTextPosition(ctx, 0.0, 0.0);
             g_gfx.CTLineDraw(line, ctx);
             CFRelease(line);
         }
@@ -1971,12 +1975,15 @@ static void sui_render_popover_locked(void)
                          g_audio_muted ? 255 : fg_b, 255);
 
         fill_rect_pt(base, bpr, W_px, H_px, 14, 142, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 149, 16, "Output: CoreAudio HAL", 11.0f, 0, sub_r, sub_g, sub_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 164, 16, "Press Esc or click outside to close", 11.0f, 0, sub_r, sub_g, sub_b, 210);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 150, 16, "Output: CoreAudio HAL", 11.0f, 0,
+                         sub_r, sub_g, sub_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 168, 16, "Press Esc or click outside to close",
+                         11.0f, 0, sub_r, sub_g, sub_b, 210);
     } else if (g_active_popover == SUI_POPOVER_NETWORK) {
         int up = (g_wifi_up || g_net_up);
         sui_draw_wifi_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5, up, fg_r, fg_g, fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Wi-Fi & Network", 13.0f, 1, fg_r, fg_g, fg_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Wi-Fi", 13.0f, 1, fg_r, fg_g, fg_b,
+                         255);
 
         /* Interactive Wi-Fi Power / Rescan pill: x=W-78..W-14, y=8..28 */
         const char *btn_lbl = g_wifi_up ? "Wi-Fi On" : "Rescan";
@@ -1994,9 +2001,8 @@ static void sui_render_popover_locked(void)
         /* Active connection pill row */
         fill_rounded_rect_pt(base, bpr, W_px, H_px, 12, 43, W - 24, 28, 7.0f,
                              acc_r, acc_g, acc_b, up ? 235 : 44);
-        sui_draw_symbol_pt(base, bpr, W_px, H_px, 26, 57,
-                           g_wifi_up ? "wifi" : "network", 13.0,
-                           up ? 255 : fg_r, up ? 255 : fg_g, up ? 255 : fg_b, 255);
+        sui_draw_wifi_icon_pt(base, bpr, W_px, H_px, 26, 57, 13.0, up, up ? 255 : fg_r,
+                              up ? 255 : fg_g, up ? 255 : fg_b, 255);
         char line[64];
         if (g_wifi_up && g_wifi_ssid[0])
             snprintf(line, sizeof(line), "%.22s (%ddBm)", g_wifi_ssid, g_wifi_rssi);
@@ -2040,36 +2046,39 @@ static void sui_render_popover_locked(void)
         sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5, g_dark_mode, fg_r, fg_g, fg_b, 255);
         sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Appearance", 13.0f, 1, fg_r, fg_g, fg_b, 255);
         const char *mode = g_dark_mode ? "Dark" : "Light";
-        int mw = sui_measure_text_pt(mode, 12.0f, 0);
-        sui_draw_text_pt(base, bpr, W_px, H_px, W - 16 - mw, 8, 22, mode, 12.0f, 0, sub_r, sub_g, sub_b, 255);
+        int mw = sui_measure_text_pt(mode, 12.0f, 1);
+        sui_draw_text_pt(base, bpr, W_px, H_px, W - 16 - mw, 8, 22, mode, 12.0f, 1, sub_r, sub_g,
+                         sub_b, 255);
 
-        /* Light card: x=18..126, y=54..120 */
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, 18, 54, 108, 66, 9.0f,
-                             !g_dark_mode ? acc_r : card_r,
-                             !g_dark_mode ? acc_g : card_g,
-                             !g_dark_mode ? acc_b : card_b,
-                             !g_dark_mode ? 245   : card_a);
-        sui_draw_symbol_pt(base, bpr, W_px, H_px, 72, 76, "sun.max.fill", 18.0,
-                           !g_dark_mode ? 255 : fg_r, !g_dark_mode ? 255 : fg_g, !g_dark_mode ? 255 : fg_b, 255);
+        /* Light card: x=18..126, y=50..116 */
+        fill_rounded_rect_pt(base, bpr, W_px, H_px, 18, 50, 108, 66, 9.0f,
+                             !g_dark_mode ? acc_r : card_r, !g_dark_mode ? acc_g : card_g,
+                             !g_dark_mode ? acc_b : card_b, !g_dark_mode ? 245 : card_a);
+        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, 72, 72, 18.0, 0,
+                                    !g_dark_mode ? 255 : fg_r, !g_dark_mode ? 255 : fg_g,
+                                    !g_dark_mode ? 255 : fg_b, 255);
         int lw = sui_measure_text_pt("Light", 12.0f, 1);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 18 + (108 - lw) / 2, 94, 20, "Light", 12.0f, 1,
-                         !g_dark_mode ? 255 : fg_r, !g_dark_mode ? 255 : fg_g, !g_dark_mode ? 255 : fg_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 18 + (108 - lw) / 2, 92, 20, "Light", 12.0f, 1,
+                         !g_dark_mode ? 255 : fg_r, !g_dark_mode ? 255 : fg_g,
+                         !g_dark_mode ? 255 : fg_b, 255);
 
-        /* Dark card: x=142..250, y=54..120 */
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, 142, 54, 108, 66, 9.0f,
-                             g_dark_mode ? acc_r : card_r,
-                             g_dark_mode ? acc_g : card_g,
-                             g_dark_mode ? acc_b : card_b,
-                             g_dark_mode ? 245   : card_a);
-        sui_draw_symbol_pt(base, bpr, W_px, H_px, 196, 76, "moon.fill", 18.0,
-                           g_dark_mode ? 255 : fg_r, g_dark_mode ? 255 : fg_g, g_dark_mode ? 255 : fg_b, 255);
+        /* Dark card: x=142..250, y=50..116 */
+        fill_rounded_rect_pt(base, bpr, W_px, H_px, 142, 50, 108, 66, 9.0f,
+                             g_dark_mode ? acc_r : card_r, g_dark_mode ? acc_g : card_g,
+                             g_dark_mode ? acc_b : card_b, g_dark_mode ? 245 : card_a);
+        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, 196, 72, 18.0, 1,
+                                    g_dark_mode ? 255 : fg_r, g_dark_mode ? 255 : fg_g,
+                                    g_dark_mode ? 255 : fg_b, 255);
         int dw = sui_measure_text_pt("Dark", 12.0f, 1);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 142 + (108 - dw) / 2, 94, 20, "Dark", 12.0f, 1,
-                         g_dark_mode ? 255 : fg_r, g_dark_mode ? 255 : fg_g, g_dark_mode ? 255 : fg_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 142 + (108 - dw) / 2, 92, 20, "Dark", 12.0f, 1,
+                         g_dark_mode ? 255 : fg_r, g_dark_mode ? 255 : fg_g,
+                         g_dark_mode ? 255 : fg_b, 255);
 
-        fill_rect_pt(base, bpr, W_px, H_px, 14, 132, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 141, 16, "Updates EdenOS Harmony", 11.0f, 0, sub_r, sub_g, sub_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 157, 16, "appearance & theme live", 11.0f, 0, sub_r, sub_g, sub_b, 255);
+        fill_rect_pt(base, bpr, W_px, H_px, 14, 130, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 142, 16, "Updates EdenOS Harmony", 11.0f, 0,
+                         sub_r, sub_g, sub_b, 255);
+        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 160, 16, "appearance & theme live", 11.0f, 0,
+                         sub_r, sub_g, sub_b, 255);
     } else if (g_active_popover == SUI_POPOVER_CLOCK) {
         sui_draw_symbol_pt(base, bpr, W_px, H_px, 22, 19, "clock", 15.5, fg_r, fg_g, fg_b, 255);
         sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Date & Time", 13.0f, 1, fg_r, fg_g, fg_b, 255);
@@ -2223,13 +2232,17 @@ static void sui_populate_menu_rows_locked(int idx)
 
     if (idx == 0) {
         static const sui_menu_row_t kEdenMenu[] = {
-            {"About EdenOS", "", 0, 0, 1},
+            {"About This Eden", "", 0, 0, 1},
             {"", "", 1, 0, 0},
             {"System Settings...", "\xE2\x8C\x98,", 0, 0, 1},
             {"Recent Items", "", 0, 1, 1},
             {"", "", 1, 0, 0},
             {"Sleep", "", 0, 0, 1},
             {"Restart...", "", 0, 0, 1},
+            {"Shut Down...", "", 0, 0, 1},
+            {"", "", 1, 0, 0},
+            {"Lock Screen", "", 0, 0, 1},
+            {"Log Out", "", 0, 0, 1},
         };
         g_menu_row_count = (int)(sizeof(kEdenMenu) / sizeof(kEdenMenu[0]));
         memcpy(g_menu_rows, kEdenMenu, sizeof(kEdenMenu));
@@ -2560,7 +2573,7 @@ static void sui_open_or_scrub_menu_locked(int idx, int is_scrub)
 
     g_active_menu_idx = idx;
     sui_populate_menu_rows_locked(idx);
-    g_menu_hover_row = (g_menu_row_count > 0 && !g_menu_rows[0].is_sep && g_menu_rows[0].enabled) ? 0 : -1;
+    g_menu_hover_row = -1;
 
     int mx = g_mb_titles[idx].x;
     if (mx + g_menu_w > g_disp_w - 8) mx = g_disp_w - g_menu_w - 8;
@@ -3202,7 +3215,7 @@ static void sui_handle_popover_click(int px, int py)
             return;
         }
     } else if (pop == SUI_POPOVER_APPEARANCE) {
-        if (py >= 54 && py <= 120) {
+        if (py >= 50 && py <= 116) {
             if (px >= 18 && px <= 126)
                 sui_apply_appearance_toggle(0);
             else if (px >= 142 && px <= 250)
