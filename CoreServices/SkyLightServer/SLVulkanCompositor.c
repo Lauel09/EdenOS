@@ -35,6 +35,8 @@
 #define SL_VK_SURFACE_CACHE_MAX          64
 #define SL_VK_TB_CACHE_MAX               32
 #define SL_VK_MAX_DESC_SETS              192
+#define SL_VK_FRAME_SLOTS 2
+#define SL_VK_MAX_DIRTY_RECTS 8
 
 typedef struct sl_vk_quad_pc {
     float rect[4];    /* x, y, w, h */
@@ -93,8 +95,12 @@ static struct {
     uint32_t          queue_family;
     VkQueue           queue;
     VkCommandPool     cmd_pool;
-    VkCommandBuffer   cmd_buf;
-    VkFence           fence;
+    VkCommandBuffer cmd_bufs[SL_VK_FRAME_SLOTS];
+    VkFence fences[SL_VK_FRAME_SLOTS];
+    int fence_submitted[SL_VK_FRAME_SLOTS];
+    uint32_t frame_slot;
+    VkCommandBuffer upload_cmd_buf;
+    VkFence upload_fence;
     VkSampler         sampler;
 
     VkDescriptorSetLayout desc_layout;
@@ -150,6 +156,17 @@ static struct {
     .backend_name = "cpu",
     .scanout_mode = "2d-fb",
 };
+
+static void wait_all_frame_fences(void) {
+    if (g_vk.device == VK_NULL_HANDLE)
+        return;
+    for (uint32_t i = 0; i < SL_VK_FRAME_SLOTS; i++) {
+        if (g_vk.fences[i] != VK_NULL_HANDLE && g_vk.fence_submitted[i]) {
+            (void)vkWaitForFences(g_vk.device, 1, &g_vk.fences[i], VK_TRUE, UINT64_MAX);
+            g_vk.fence_submitted[i] = 0;
+        }
+    }
+}
 
 static uint32_t find_mem_type(uint32_t type_bits, VkMemoryPropertyFlags props)
 {
@@ -543,22 +560,21 @@ static int create_host_texture(uint32_t w, uint32_t h, const uint32_t *bgra,
     VkCommandBufferBeginInfo bi = {0};
     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkResetCommandBuffer(g_vk.cmd_buf, 0);
-    vkBeginCommandBuffer(g_vk.cmd_buf, &bi);
-    cmd_image_barrier(g_vk.cmd_buf, *out_img,
-                      VK_IMAGE_LAYOUT_PREINITIALIZED,
-                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                      VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-                      VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-    vkEndCommandBuffer(g_vk.cmd_buf);
+    vkResetCommandBuffer(g_vk.upload_cmd_buf, 0);
+    vkBeginCommandBuffer(g_vk.upload_cmd_buf, &bi);
+    cmd_image_barrier(g_vk.upload_cmd_buf, *out_img, VK_IMAGE_LAYOUT_PREINITIALIZED,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_HOST_WRITE_BIT,
+                      VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    vkEndCommandBuffer(g_vk.upload_cmd_buf);
 
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
-    si.pCommandBuffers = &g_vk.cmd_buf;
-    vkResetFences(g_vk.device, 1, &g_vk.fence);
-    vkQueueSubmit(g_vk.queue, 1, &si, g_vk.fence);
-    vkWaitForFences(g_vk.device, 1, &g_vk.fence, VK_TRUE, UINT64_MAX);
+    si.pCommandBuffers = &g_vk.upload_cmd_buf;
+    vkResetFences(g_vk.device, 1, &g_vk.upload_fence);
+    vkQueueSubmit(g_vk.queue, 1, &si, g_vk.upload_fence);
+    vkWaitForFences(g_vk.device, 1, &g_vk.upload_fence, VK_TRUE, UINT64_MAX);
     return 1;
 }
 
@@ -891,21 +907,20 @@ static sl_vk_tb_slot_t *acquire_window_titlebar(const ca_window_snapshot_t *w,
     VkCommandBufferBeginInfo bi = {0};
     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkResetCommandBuffer(g_vk.cmd_buf, 0);
-    vkBeginCommandBuffer(g_vk.cmd_buf, &bi);
-    cmd_image_barrier(g_vk.cmd_buf, slot->image,
-                      VK_IMAGE_LAYOUT_PREINITIALIZED,
-                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                      VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-                      VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-    vkEndCommandBuffer(g_vk.cmd_buf);
+    vkResetCommandBuffer(g_vk.upload_cmd_buf, 0);
+    vkBeginCommandBuffer(g_vk.upload_cmd_buf, &bi);
+    cmd_image_barrier(g_vk.upload_cmd_buf, slot->image, VK_IMAGE_LAYOUT_PREINITIALIZED,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_HOST_WRITE_BIT,
+                      VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    vkEndCommandBuffer(g_vk.upload_cmd_buf);
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
-    si.pCommandBuffers = &g_vk.cmd_buf;
-    vkResetFences(g_vk.device, 1, &g_vk.fence);
-    vkQueueSubmit(g_vk.queue, 1, &si, g_vk.fence);
-    vkWaitForFences(g_vk.device, 1, &g_vk.fence, VK_TRUE, UINT64_MAX);
+    si.pCommandBuffers = &g_vk.upload_cmd_buf;
+    vkResetFences(g_vk.device, 1, &g_vk.upload_fence);
+    vkQueueSubmit(g_vk.queue, 1, &si, g_vk.upload_fence);
+    vkWaitForFences(g_vk.device, 1, &g_vk.upload_fence, VK_TRUE, UINT64_MAX);
 
     if (slot->desc_set == VK_NULL_HANDLE)
         slot->desc_set = alloc_and_bind_image_desc(slot->view);
@@ -1046,18 +1061,28 @@ int sl_vk_comp_init(uint32_t width, uint32_t height, io_connect_t gpu_conn)
     if (vkCreateCommandPool(g_vk.device, &cpci, NULL, &g_vk.cmd_pool) != VK_SUCCESS)
         goto fail;
 
+    VkCommandBuffer alloc_cbs[SL_VK_FRAME_SLOTS + 1] = {0};
     VkCommandBufferAllocateInfo cbai = {0};
     cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cbai.commandPool = g_vk.cmd_pool;
     cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cbai.commandBufferCount = 1;
-    if (vkAllocateCommandBuffers(g_vk.device, &cbai, &g_vk.cmd_buf) != VK_SUCCESS)
+    cbai.commandBufferCount = SL_VK_FRAME_SLOTS + 1;
+    if (vkAllocateCommandBuffers(g_vk.device, &cbai, alloc_cbs) != VK_SUCCESS)
         goto fail;
+    for (uint32_t i = 0; i < SL_VK_FRAME_SLOTS; i++)
+        g_vk.cmd_bufs[i] = alloc_cbs[i];
+    g_vk.upload_cmd_buf = alloc_cbs[SL_VK_FRAME_SLOTS];
 
     VkFenceCreateInfo fci = {0};
     fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    if (vkCreateFence(g_vk.device, &fci, NULL, &g_vk.fence) != VK_SUCCESS)
+    for (uint32_t i = 0; i < SL_VK_FRAME_SLOTS; i++) {
+        if (vkCreateFence(g_vk.device, &fci, NULL, &g_vk.fences[i]) != VK_SUCCESS)
+            goto fail;
+        g_vk.fence_submitted[i] = 0;
+    }
+    if (vkCreateFence(g_vk.device, &fci, NULL, &g_vk.upload_fence) != VK_SUCCESS)
         goto fail;
+    g_vk.frame_slot = 0;
 
     VkSamplerCreateInfo sci = {0};
     sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -1173,7 +1198,12 @@ int sl_vk_comp_resize(uint32_t width, uint32_t height)
     if (g_vk.main_rt.w == width && g_vk.main_rt.h == height && g_vk.main_rt.image != VK_NULL_HANDLE)
         return 1;
 
-    vkDeviceWaitIdle(g_vk.device);
+    if (g_vk.active) {
+        vkDeviceWaitIdle(g_vk.device);
+        g_vk.stats.vk_wait_idle_count++;
+    }
+    for (uint32_t i = 0; i < SL_VK_FRAME_SLOTS; i++)
+        g_vk.fence_submitted[i] = 0;
     destroy_blur_targets();
     if (!create_rt(&g_vk.main_rt, width, height, VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
         return 0;
@@ -1190,23 +1220,21 @@ int sl_vk_comp_resize(uint32_t width, uint32_t height)
     VkCommandBufferBeginInfo bi = {0};
     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkResetCommandBuffer(g_vk.cmd_buf, 0);
-    vkBeginCommandBuffer(g_vk.cmd_buf, &bi);
-    cmd_image_barrier(g_vk.cmd_buf, g_vk.main_rt.image,
-                      VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                      0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                      VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+    vkResetCommandBuffer(g_vk.upload_cmd_buf, 0);
+    vkBeginCommandBuffer(g_vk.upload_cmd_buf, &bi);
+    cmd_image_barrier(g_vk.upload_cmd_buf, g_vk.main_rt.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
+                      VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
-    vkEndCommandBuffer(g_vk.cmd_buf);
+    vkEndCommandBuffer(g_vk.upload_cmd_buf);
 
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
-    si.pCommandBuffers = &g_vk.cmd_buf;
-    vkResetFences(g_vk.device, 1, &g_vk.fence);
-    vkQueueSubmit(g_vk.queue, 1, &si, g_vk.fence);
-    vkWaitForFences(g_vk.device, 1, &g_vk.fence, VK_TRUE, UINT64_MAX);
+    si.pCommandBuffers = &g_vk.upload_cmd_buf;
+    vkResetFences(g_vk.device, 1, &g_vk.upload_fence);
+    vkQueueSubmit(g_vk.queue, 1, &si, g_vk.upload_fence);
+    vkWaitForFences(g_vk.device, 1, &g_vk.upload_fence, VK_TRUE, UINT64_MAX);
     return 1;
 }
 
@@ -1218,7 +1246,7 @@ int sl_vk_comp_upload_wallpaper(const uint32_t *bgra, uint32_t width, uint32_t h
     if (g_vk.wp_uploaded && g_vk.wp_w == width && g_vk.wp_h == height && g_vk.wp_hash == whash)
         return 1;
 
-    vkDeviceWaitIdle(g_vk.device);
+    wait_all_frame_fences();
     if (g_vk.wp_view != VK_NULL_HANDLE) vkDestroyImageView(g_vk.device, g_vk.wp_view, NULL);
     if (g_vk.wp_image != VK_NULL_HANDLE) vkDestroyImage(g_vk.device, g_vk.wp_image, NULL);
     if (g_vk.wp_mem != VK_NULL_HANDLE) vkFreeMemory(g_vk.device, g_vk.wp_mem, NULL);
@@ -1247,7 +1275,7 @@ void sl_vk_comp_evict_surface(uint32_t iosurface_id)
         return;
     for (int i = 0; i < SL_VK_SURFACE_CACHE_MAX; i++) {
         if (g_vk.surf_cache[i].used && g_vk.surf_cache[i].iosurface_id == iosurface_id) {
-            vkDeviceWaitIdle(g_vk.device);
+            wait_all_frame_fences();
             free_surf_slot(&g_vk.surf_cache[i]);
             if (g_vk.stats.cached_surfaces > 0)
                 g_vk.stats.cached_surfaces--;
@@ -1288,7 +1316,7 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base,
     uint32_t fb_h = g_vk.main_rt.h;
     int blur_on = sl_backdrop_blur_is_enabled();
     if (!blur_on && g_vk.blur_targets_ready) {
-        vkDeviceWaitIdle(g_vk.device);
+        wait_all_frame_fences();
         destroy_blur_targets();
     }
 
@@ -1328,7 +1356,14 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base,
     if (ux0 >= ux1 || uy0 >= uy1)
         return 1;
 
-    VkCommandBuffer cmd = g_vk.cmd_buf;
+    uint32_t slot_idx = g_vk.frame_slot;
+    g_vk.frame_slot = (slot_idx + 1u) % SL_VK_FRAME_SLOTS;
+    VkCommandBuffer cmd = g_vk.cmd_bufs[slot_idx];
+    VkFence fence = g_vk.fences[slot_idx];
+    if (g_vk.fence_submitted[slot_idx]) {
+        (void)vkWaitForFences(g_vk.device, 1, &fence, VK_TRUE, UINT64_MAX);
+        g_vk.fence_submitted[slot_idx] = 0;
+    }
     VkCommandBufferBeginInfo bi = {0};
     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1634,7 +1669,92 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base,
 
     vkCmdEndRenderPass(cmd);
 
-    /* Pass 4: Copy scissored union dirty rect to linear readback buffer */
+    /* Pass 4 (P8-PERF-3): Per-rect vkCmdCopyImageToBuffer over clips[0..nclips-1]
+     * with uint64_t overflow-safe bounds checks against fb_w/fb_h and readback_size. */
+    VkBufferImageCopy copies[SL_VK_MAX_DIRTY_RECTS];
+    struct {
+        int32_t x0, y0;
+        uint32_t w, h;
+        uint64_t off;
+    } copy_meta[SL_VK_MAX_DIRTY_RECTS];
+    uint32_t copy_count = 0;
+    uint64_t cur_off = 0;
+    uint64_t frame_pixels = 0;
+
+    int max_c = (nclips < SL_VK_MAX_DIRTY_RECTS) ? nclips : SL_VK_MAX_DIRTY_RECTS;
+    for (int i = 0; i < max_c; i++) {
+        int32_t rx0 = clips[i].x0;
+        int32_t ry0 = clips[i].y0;
+        int32_t rx1 = clips[i].x1;
+        int32_t ry1 = clips[i].y1;
+        if (rx0 < 0)
+            rx0 = 0;
+        if (ry0 < 0)
+            ry0 = 0;
+        if (rx1 > (int32_t)fb_w)
+            rx1 = (int32_t)fb_w;
+        if (ry1 > (int32_t)fb_h)
+            ry1 = (int32_t)fb_h;
+        if (rx0 >= rx1 || ry0 >= ry1)
+            continue;
+        uint32_t rw = (uint32_t)(rx1 - rx0);
+        uint32_t rh = (uint32_t)(ry1 - ry0);
+        uint64_t rect_px = (uint64_t)rw * (uint64_t)rh;
+        uint64_t rect_bytes = rect_px * 4ULL;
+        /* Align staging offset to 16 bytes for Vulkan bufferImageCopy optimality */
+        uint64_t aligned_off = (cur_off + 15ULL) & ~15ULL;
+        if (rect_bytes == 0 || aligned_off > (uint64_t)g_vk.readback_size ||
+            rect_bytes > (uint64_t)g_vk.readback_size - aligned_off) {
+            copy_count = 0;
+            break;
+        }
+        memset(&copies[copy_count], 0, sizeof(copies[copy_count]));
+        copies[copy_count].bufferOffset = (VkDeviceSize)aligned_off;
+        copies[copy_count].bufferRowLength = rw;
+        copies[copy_count].bufferImageHeight = rh;
+        copies[copy_count].imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        copies[copy_count].imageSubresource.layerCount = 1;
+        copies[copy_count].imageOffset.x = rx0;
+        copies[copy_count].imageOffset.y = ry0;
+        copies[copy_count].imageExtent.width = rw;
+        copies[copy_count].imageExtent.height = rh;
+        copies[copy_count].imageExtent.depth = 1;
+        copy_meta[copy_count].x0 = rx0;
+        copy_meta[copy_count].y0 = ry0;
+        copy_meta[copy_count].w = rw;
+        copy_meta[copy_count].h = rh;
+        copy_meta[copy_count].off = aligned_off;
+        copy_count++;
+        cur_off = aligned_off + rect_bytes;
+        frame_pixels += rect_px;
+    }
+
+    if (copy_count == 0) {
+        uint32_t copy_w = (uint32_t)(ux1 - ux0);
+        uint32_t copy_h = (uint32_t)(uy1 - uy0);
+        uint64_t rect_px = (uint64_t)copy_w * (uint64_t)copy_h;
+        if (rect_px * 4ULL > (uint64_t)g_vk.readback_size)
+            return 0;
+        memset(&copies[0], 0, sizeof(copies[0]));
+        copies[0].bufferOffset = 0;
+        copies[0].bufferRowLength = copy_w;
+        copies[0].bufferImageHeight = copy_h;
+        copies[0].imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        copies[0].imageSubresource.layerCount = 1;
+        copies[0].imageOffset.x = ux0;
+        copies[0].imageOffset.y = uy0;
+        copies[0].imageExtent.width = copy_w;
+        copies[0].imageExtent.height = copy_h;
+        copies[0].imageExtent.depth = 1;
+        copy_meta[0].x0 = ux0;
+        copy_meta[0].y0 = uy0;
+        copy_meta[0].w = copy_w;
+        copy_meta[0].h = copy_h;
+        copy_meta[0].off = 0;
+        copy_count = 1;
+        frame_pixels = rect_px;
+    }
+
     cmd_image_barrier(cmd, g_vk.main_rt.image,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -1642,21 +1762,8 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base,
                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                       VK_PIPELINE_STAGE_TRANSFER_BIT);
 
-    uint32_t copy_w = (uint32_t)(ux1 - ux0);
-    uint32_t copy_h = (uint32_t)(uy1 - uy0);
-    VkBufferImageCopy bic = {0};
-    bic.bufferOffset = 0;
-    bic.bufferRowLength = copy_w;
-    bic.bufferImageHeight = copy_h;
-    bic.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    bic.imageSubresource.layerCount = 1;
-    bic.imageOffset.x = ux0;
-    bic.imageOffset.y = uy0;
-    bic.imageExtent.width = copy_w;
-    bic.imageExtent.height = copy_h;
-    bic.imageExtent.depth = 1;
     vkCmdCopyImageToBuffer(cmd, g_vk.main_rt.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           g_vk.readback_buf, 1, &bic);
+                           g_vk.readback_buf, copy_count, copies);
 
     cmd_image_barrier(cmd, g_vk.main_rt.image,
                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -1672,22 +1779,29 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base,
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
-    vkResetFences(g_vk.device, 1, &g_vk.fence);
-    if (vkQueueSubmit(g_vk.queue, 1, &si, g_vk.fence) != VK_SUCCESS)
+    vkResetFences(g_vk.device, 1, &fence);
+    if (vkQueueSubmit(g_vk.queue, 1, &si, fence) != VK_SUCCESS)
         return 0;
-    if (vkWaitForFences(g_vk.device, 1, &g_vk.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+    g_vk.fence_submitted[slot_idx] = 1;
+    if (vkWaitForFences(g_vk.device, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
         return 0;
+    g_vk.fence_submitted[slot_idx] = 0;
 
-    /* Copy scissored dirty rows into comp_surface */
-    const uint8_t *src = (const uint8_t *)g_vk.readback_ptr;
-    size_t row_bytes = (size_t)copy_w * 4u;
-    for (uint32_t y = 0; y < copy_h; y++) {
-        memcpy(dst_base + (size_t)(uy0 + (int32_t)y) * dst_stride + (size_t)ux0 * 4u,
-               src + (size_t)y * row_bytes,
-               row_bytes);
+    /* Copy only each dirty rect's rows directly into dst_base (/dev/fb or surface) */
+    const uint8_t *rb_base = (const uint8_t *)g_vk.readback_ptr;
+    for (uint32_t i = 0; i < copy_count; i++) {
+        const uint8_t *src = rb_base + copy_meta[i].off;
+        size_t row_bytes = (size_t)copy_meta[i].w * 4u;
+        for (uint32_t y = 0; y < copy_meta[i].h; y++) {
+            memcpy(dst_base + (size_t)(copy_meta[i].y0 + (int32_t)y) * dst_stride +
+                       (size_t)copy_meta[i].x0 * 4u,
+                   src + (size_t)y * row_bytes, row_bytes);
+        }
     }
 
     g_vk.stats.vk_frames++;
+    g_vk.stats.dirty_pixels_copied += frame_pixels;
+    g_vk.stats.readback_rects_count += copy_count;
     return 1;
 }
 
@@ -1699,7 +1813,7 @@ size_t sl_vk_comp_blur_buffer_bytes(void) { return g_vk.stats.blur_buffer_bytes;
 void sl_vk_comp_drop_blur_targets(void)
 {
     if (g_vk.active && g_vk.device != VK_NULL_HANDLE && g_vk.blur_targets_ready) {
-        vkDeviceWaitIdle(g_vk.device);
+        wait_all_frame_fences();
         destroy_blur_targets();
     }
 }
@@ -1736,7 +1850,12 @@ void sl_vk_comp_destroy(void)
         if (g_vk.desc_pool != VK_NULL_HANDLE) vkDestroyDescriptorPool(g_vk.device, g_vk.desc_pool, NULL);
         if (g_vk.desc_layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(g_vk.device, g_vk.desc_layout, NULL);
         if (g_vk.sampler != VK_NULL_HANDLE) vkDestroySampler(g_vk.device, g_vk.sampler, NULL);
-        if (g_vk.fence != VK_NULL_HANDLE) vkDestroyFence(g_vk.device, g_vk.fence, NULL);
+        for (uint32_t i = 0; i < SL_VK_FRAME_SLOTS; i++) {
+            if (g_vk.fences[i] != VK_NULL_HANDLE)
+                vkDestroyFence(g_vk.device, g_vk.fences[i], NULL);
+        }
+        if (g_vk.upload_fence != VK_NULL_HANDLE)
+            vkDestroyFence(g_vk.device, g_vk.upload_fence, NULL);
         if (g_vk.cmd_pool != VK_NULL_HANDLE) vkDestroyCommandPool(g_vk.device, g_vk.cmd_pool, NULL);
         vkDestroyDevice(g_vk.device, NULL);
     }

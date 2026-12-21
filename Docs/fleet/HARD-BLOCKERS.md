@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` + `P1-LIVE-2`/`P1-LIVE-6` closed).
+Updated: 2026-12-21 (`main` + `P0-LIVE-4` closed).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -12,8 +12,6 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
   - Shared Y-offset/flip misrendering across `O2Font` / `AppKit` / `SystemUIServer` / `Dock`, plus broken fonts in `Atlas.app` (`SkyLightServer` logs `O2Font: no exact match for Inter-SemiBold, using DejaVuSans-Bold.ttf` on `arm64`, regression after `P8-FONT-2`).
 - **`P0-LIVE-3` (Top Bar Status-Item Hit-Testing + Broken Light, Wi-Fi & Sound Popovers/Controls + Missing Clock):**
   - Clicking **Wi-Fi** opens **Sound** (off-by-one status-item routing); clicking `View` opens `Window` items; Light/Dark, Wi-Fi, and Sound controls broken end-to-end; top-right clock missing on `arm64` (inverted on `amd64`: clock visible, status icons missing due to `P0-LIVE-8`).
-- **`P0-LIVE-4` (SkyLight Window Drag Pointer Grab Leak — Atlas Dragging Bleeds into Alacritty):**
-  - Dragging on `Atlas.app` leaks pointer drag events onto `Alacritty.app` underneath (and spams `W7SKY wm focus-raise`), instead of holding an exclusive pointer grab on the active/dragged window.
 - **`P0-LIVE-5` (Dock App Cleanup + `Alacritty` Blank Window & App `SIGSEGV`/`SIGABRT` Crashes):**
   - `Alacritty.app` opens as a blank black window and crashes (`SIGSEGV`/`SIGABRT`). Internal test-gate harnesses (`HBStatusApp.app`, `HB-L5-StoryboardGate.app`, `HBPhase4Cocoa.app`, `WMAlpha.app`, `WMBeta.app`) clutter `/Applications` and the Dock (11 tiles) and crash when launched.
 - **`P0-LIVE-6` (`QA-01`, Lock Screen Fails to Block Pointer Input — Security Bypass, `arm64`):**
@@ -60,6 +58,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`git push origin main`:** Push accumulated local commits whenever network/host permissions are available.
 
 ## Recently Closed (2026-12-17 → 2026-12-21, verified on `main`)
+- `P0-LIVE-4` (`CoreServices/SkyLightServer`): Exclusive drag/resize/content pointer grab (`g_grab_wid`/`g_grab_conn`, `deliver_event_locked`, owner-only `cursor_btn` in `handle_win_get_state`, zero `W7SKY wm focus-raise` spam during continuous drags, vblank animation stepping; dual-arch `verify-code.sh`/`verify-bin.sh` PASS `0` leaks/`0` AVX, `HB-P0-DESK-display-cursor-drag-gate.sh --arch both` PASS `FAILS=0`, 2-pass Light+Dark `2560x1600@2x` Retina QA PASS `0` panics/`SIGSEGV`).
 - `P1-LIVE-2` + `P1-LIVE-6` (`CoreServices/Filer` / `Atlas.app`): Fixed titlebar overdraw on directory navigation/theme changes (`_clearTitlebarBacking` + `_invalidateTitlebarAndChrome` in `FLBrowserController.m`/`FLInspectorPanel.m`) and `Cmd+W` `SIGSEGV` crash (`setReleasedWhenClosed:NO`, deferred main-queue teardown & controller untracking in `FilerMain.m`; dual-arch `verify-code.sh`/`verify-bin.sh` PASS `0` leaks/`0` AVX, `arm64` HVF Light+Dark `2x` Retina + `Cmd+W`/`Cmd+N` PASS `0` panics/crashes). *(Residual AppKit follow-up noted: `NSWindow -setTitle:` / `NSThemeFrame` backing clear & default `_releaseWhenClosed` ARC safety.)*
 - `P0-INFRA-QEMU-MCP`: Installed `EarzuChan/EarzuQemuMcp` (`v0.2.0`, MIT) via `uv tool install`, wired into Antigravity CLI/Desktop/IDE + Gemini CLI + OpenCode MCP configs, added `tools/qemu/eden-desktop.sh --prepare-img --print-mcp-args` (`arm64` HVF + `amd64` TCG, `auto_tablet=false`, `virtio-tablet-pci` sole pointer, `max_runtime_s=300`), updated `Docs/DESKTOP-QUICKSTART.md` / `AGENTS.md` / `tools/fleet/preamble.txt` / fleet prompts, and passed dual-arch `arm64` + `amd64` interactive MCP boot → screenshot → click → drag → serial-check → clean-stop smoke test
 - `P8-PERF-2`: Dual-arch XNU VM compressor (`vm_compressor_mode=4`, `CMODE_HYB` WKdm+LZ4 on both `arm64` + `amd64`), `encrypted_swap`, clean R/O root fallback to `mode=2`, `CONFIG_VNODES=16384`, and desktop Jetsam `JETSAM_PRIORITY_BACKGROUND` cap (`arm64` HVF `150.06 MiB` idle RSS / `64,584` pages compressed + `amd64` TCG `216.24 MiB` idle RSS / `70,366` pages compressed, writable + R/O fallback `FAILS=0`, `0` panics/corpses, `0` AVX/AVX2/FMA on `amd64`)

@@ -61,6 +61,12 @@
 #define CA_MSG_DRAG_CANCEL          50138
 #define CA_MSG_DRAG_QUERY           50139
 
+/* Phase 8 P8-PERF-3: Capture client mirror attach/detach */
+#define CA_MSG_CAPTURE_CLIENT 50140
+#define CA_CAPTURE_ACT_DETACH 0u
+#define CA_CAPTURE_ACT_ATTACH 1u
+#define CA_CAPTURE_ACT_QUERY 2u
+
 #define CA_DRAG_PBOARD_MAX          128
 
 /* EdenOS Harmony Design System preference enums (P8-HARM-3) */
@@ -546,6 +552,15 @@ typedef struct ca_msg_comp_stats_rep {
     uint32_t          session_resets;
     uint32_t          active_windows;
     uint32_t          active_surfaces;
+    /* Phase 8 P8-PERF-3 telemetry (appended for backwards compatibility) */
+    uint64_t dirty_pixels_copied;
+    uint64_t readback_rects_count;
+    uint64_t full_repaints;
+    uint64_t vk_wait_idle_count;
+    uint64_t frames_presented;
+    uint64_t blur_buffer_bytes;
+    uint32_t capture_clients;
+    uint32_t direct_fb_active;
 } ca_msg_comp_stats_rep_t;
 
 typedef struct ca_msg_scale_notify {
@@ -723,5 +738,20 @@ typedef struct ca_msg_drag_event {
     uint32_t          accepted;
     char              pboard_name[CA_DRAG_PBOARD_MAX];
 } ca_msg_drag_event_t;
+
+typedef struct ca_msg_capture_client_req {
+    mach_msg_header_t header;
+    uint32_t action; /* CA_CAPTURE_ACT_* */
+    uint32_t flags;
+} ca_msg_capture_client_req_t;
+
+typedef struct ca_msg_capture_client_rep {
+    mach_msg_header_t header;
+    int32_t status;
+    uint32_t capture_clients;
+    uint32_t compositor_surface_id;
+    uint32_t disp_width;
+    uint32_t disp_height;
+} ca_msg_capture_client_rep_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

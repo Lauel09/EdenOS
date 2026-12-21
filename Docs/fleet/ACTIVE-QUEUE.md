@@ -14,8 +14,8 @@ Dispatch these **first** whenever a slot is free:
 1. **`P0-LIVE-1`** — Kernel panic in `_xts_start` (NULL fn ptr in encrypted swap) + desktop RAM/Jetsam storm + HFS+ LowDisk (~128 MB free).
 2. **`P0-LIVE-2`** — Global text Y-coordinate/flip bug across `O2Font`/`AppKit`/`SystemUIServer`/`Dock` + broken `Atlas.app` fonts (`O2Font: no exact match for Inter-SemiBold`).
 3. **`P0-LIVE-3`** — `SystemUIServer` top-bar hit-testing off-by-one (Wi-Fi opens Sound, View opens Window), broken Light/Wi-Fi/Sound controls, missing clock.
-4. **`P0-LIVE-4`** — `SkyLightServer` drag pointer grab leak (`Atlas.app` drag bleeds into `Alacritty.app` underneath).
-5. **`P0-LIVE-5`** — Remove internal test harnesses (`HBStatusApp`, `HB-L5-StoryboardGate`, `HBPhase4Cocoa`, `WMAlpha`, `WMBeta`) from user `/Applications` & Dock + fix `Alacritty.app` blank window & `SIGSEGV`.
+4. **`P0-LIVE-5`** — Remove internal test harnesses (`HBStatusApp`, `HB-L5-StoryboardGate`, `HBPhase4Cocoa`, `WMAlpha`, `WMBeta`) from user `/Applications` & Dock + fix `Alacritty.app` blank window & `SIGSEGV`.
+5. **`P0-LIVE-8`** — `amd64` `SkyLightServer` `set_surface` port lookup failures breaking menus, status icons, Dock & apps (`QA-03`).
 
 ---
 

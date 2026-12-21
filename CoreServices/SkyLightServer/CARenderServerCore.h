@@ -113,6 +113,10 @@ void sls_get_choreography_stats(ca_choreography_stats_t *out);
 /* Implemented by SkyLightServer.c: broadcasts live backing scale change to clients. */
 void sls_broadcast_scale_change(float scale, uint32_t scale_changes);
 
+/* Implemented by SkyLightServer.c: steps active animations on compositor vblank.
+ * Returns 1 if animations remain active, 0 when idle. */
+int sls_step_animations_vblank(void);
+
 /* Query runtime-discovered display size (returns 0,0 if display unavailable). */
 void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h);
 
@@ -210,6 +214,11 @@ void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family,
 
 /* Query total bytes currently allocated in the active backend's blur cache. */
 size_t ca_render_server_get_blur_cache_bytes(void);
+
+/* P8-PERF-3: Capture client reference counting for lazy comp_surface mirroring. */
+uint32_t ca_render_server_capture_attach(void);
+uint32_t ca_render_server_capture_detach(void);
+uint32_t ca_render_server_capture_count(void);
 
 /* Shared present-completion VBlank page for CoreVideo CVDisplayLink pacing. */
 #define EDEN_DISPLAY_VBLANK_PATH  "/tmp/.eden_display_vblank"

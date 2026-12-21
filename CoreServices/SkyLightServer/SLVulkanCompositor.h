@@ -23,6 +23,9 @@ typedef struct sl_vk_comp_stats {
     uint64_t surface_evictions;
     uint32_t cached_surfaces;
     size_t   blur_buffer_bytes;
+    uint64_t dirty_pixels_copied;
+    uint64_t readback_rects_count;
+    uint64_t vk_wait_idle_count;
 } sl_vk_comp_stats_t;
 
 /* Probe EDEN_COMP_BACKEND / Vulkan ICD availability and initialize the Vulkan

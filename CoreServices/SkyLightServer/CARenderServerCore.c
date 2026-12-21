@@ -157,6 +157,9 @@ struct ca_display_state {
     int32_t  cursor_mirror_prev_x;
     int32_t  cursor_mirror_prev_y;
     int      vk_comp_inited;
+    uint32_t capture_clients;
+    uint64_t perf_dirty_pixels_copied;
+    uint64_t perf_readback_rects;
 };
 
 static pthread_mutex_t g_ca_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -2742,6 +2745,11 @@ void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out)
     if (out == NULL)
         return;
     pthread_mutex_lock(&g_ca_lock);
+    sl_vk_comp_stats_t vks;
+    memset(&vks, 0, sizeof(vks));
+    int vk_active = sl_vk_comp_is_active();
+    if (vk_active)
+        sl_vk_comp_get_stats(&vks);
     out->status = 0;
     out->frames_total = g_disp.perf_frames;
     out->p99_us = compute_p99_us_locked();
@@ -2756,6 +2764,16 @@ void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out)
     out->backing_scale = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
     out->scale_changes = g_disp.scale_changes;
     out->anim_frames = g_disp.perf_anim_frames;
+    out->dirty_pixels_copied = g_disp.perf_dirty_pixels_copied;
+    out->readback_rects_count = g_disp.perf_readback_rects;
+    out->full_repaints = g_disp.perf_full_flushes;
+    out->vk_wait_idle_count = vk_active ? vks.vk_wait_idle_count : 0;
+    out->frames_presented = (uint64_t)g_disp.present_seq;
+    out->blur_buffer_bytes =
+        (uint64_t)(vk_active ? sl_vk_comp_blur_buffer_bytes() : sl_backdrop_blur_buffer_bytes());
+    out->capture_clients = g_disp.capture_clients;
+    out->direct_fb_active =
+        (g_disp.available && g_disp.depth == 32 && g_disp.fb_map != NULL) ? 1u : 0u;
     pthread_mutex_unlock(&g_ca_lock);
 
     ca_choreography_stats_t cs;
@@ -3076,12 +3094,29 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
             }
         }
         if (nclips > 0) {
-            if (IOSurfaceLock(g_disp.comp_surface, 0, NULL) == KERN_SUCCESS) {
-                uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
-                size_t bpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
+            /* P8-PERF-3: Single-copy direct /dev/fb present on 32bpp scanout.
+             * Only mirror into comp_surface (IOSurface) when capture_clients > 0. */
+            int use_direct_fb = (g_disp.depth == 32 && g_disp.fb_map != NULL);
+            uint8_t *base = NULL;
+            size_t bpr = 0;
+            int locked_comp = 0;
+            if (use_direct_fb) {
+                base = g_disp.fb_map;
+                bpr = g_disp.stride;
+            } else if (g_disp.comp_surface != NULL &&
+                       IOSurfaceLock(g_disp.comp_surface, 0, NULL) == KERN_SUCCESS) {
+                base = (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
+                bpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
+                locked_comp = 1;
+            }
+            if (base != NULL) {
                 int vk_used = 0;
                 int presented_via_blob = 0;
-                if (base != NULL && sl_vk_comp_is_active()) {
+                if (sl_vk_comp_is_active()) {
+                    sl_vk_comp_stats_t vk_before, vk_after;
+                    memset(&vk_before, 0, sizeof(vk_before));
+                    memset(&vk_after, 0, sizeof(vk_after));
+                    sl_vk_comp_get_stats(&vk_before);
                     ca_dirty_rect_t vk_clips[CA_MAX_DIRTY_RECTS];
                     for (int i = 0; i < nclips; i++) {
                         vk_clips[i].x0 = clips[i].x0;
@@ -3094,6 +3129,13 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                         wins, nwins, &desk, g_disp.backing_scale,
                         &presented_via_blob);
                     if (vk_used) {
+                        sl_vk_comp_get_stats(&vk_after);
+                        if (vk_after.dirty_pixels_copied >= vk_before.dirty_pixels_copied)
+                            g_disp.perf_dirty_pixels_copied +=
+                                (vk_after.dirty_pixels_copied - vk_before.dirty_pixels_copied);
+                        if (vk_after.readback_rects_count >= vk_before.readback_rects_count)
+                            g_disp.perf_readback_rects +=
+                                (vk_after.readback_rects_count - vk_before.readback_rects_count);
                         /* Window titlebars and specular rims were composited in exact Z-order
                          * inside SLVulkanCompositor; overlay only top-most layer contexts,
                          * menubar, menubar extras, HUD, and fallback cursor. */
@@ -3142,25 +3184,92 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                         }
                     }
                 }
-                if (base != NULL && !vk_used) {
+                if (!vk_used) {
                     for (int i = 0; i < nclips; i++) {
                         composite_single_rect_locked(base, bpr, clips[i], wins, nwins, &desk, lut);
+                        int w_i = clips[i].x1 - clips[i].x0;
+                        int h_i = clips[i].y1 - clips[i].y0;
+                        if (w_i > 0 && h_i > 0) {
+                            g_disp.perf_dirty_pixels_copied += (uint64_t)w_i * (uint64_t)h_i;
+                            g_disp.perf_readback_rects++;
+                        }
                     }
                 }
-                IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
-                for (int i = 0; i < nclips; i++) {
-                    int w_i = clips[i].x1 - clips[i].x0;
-                    int h_i = clips[i].y1 - clips[i].y0;
-                    if (w_i > total_dirty_w) total_dirty_w = w_i;
-                    if (h_i > total_dirty_h) total_dirty_h = h_i;
-                    int p = present_iosurface_rect_to_fb_locked(
-                        g_disp.comp_surface, clips[i],
-                        (out_crc != NULL && i == nclips - 1) ? &crc : NULL);
-                    if (p) {
+                if (use_direct_fb) {
+                    int touched_top_left = 0;
+                    for (int i = 0; i < nclips; i++) {
+                        int w_i = clips[i].x1 - clips[i].x0;
+                        int h_i = clips[i].y1 - clips[i].y0;
+                        if (w_i <= 0 || h_i <= 0)
+                            continue;
+                        if (w_i > total_dirty_w)
+                            total_dirty_w = w_i;
+                        if (h_i > total_dirty_h)
+                            total_dirty_h = h_i;
+                        if (clips[i].x0 < 64 && clips[i].y0 < 64)
+                            touched_top_left = 1;
+                        virtiogpu_flush_rect_locked(clips[i].x0, clips[i].y0, w_i, h_i);
                         presented = 1;
                         flushed_rects++;
                     }
+                    if (presented) {
+                        vblank_publish_present_locked();
+                        crc = g_disp.last_frame_crc;
+                        if (out_crc != NULL || g_disp.present_seq == 0 || touched_top_left) {
+                            crc = fb_checksum(g_disp.fb_map, g_disp.width, g_disp.height,
+                                              g_disp.depth, g_disp.stride);
+                        }
+                        g_disp.present_seq++;
+                        g_disp.last_frame_crc = crc;
+                        /* Mirror dirty rects to comp_surface ONLY when capture clients are active */
+                        if (g_disp.capture_clients > 0 && g_disp.comp_surface != NULL &&
+                            IOSurfaceLock(g_disp.comp_surface, 0, NULL) == KERN_SUCCESS) {
+                            uint8_t *cbase =
+                                (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
+                            size_t cbpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
+                            size_t cw = IOSurfaceGetWidth(g_disp.comp_surface);
+                            size_t ch = IOSurfaceGetHeight(g_disp.comp_surface);
+                            if (cbase != NULL) {
+                                for (int i = 0; i < nclips; i++) {
+                                    int x0 = clips[i].x0;
+                                    int y0 = clips[i].y0;
+                                    int x1 = clips[i].x1 < (int)cw ? clips[i].x1 : (int)cw;
+                                    int y1 = clips[i].y1 < (int)ch ? clips[i].y1 : (int)ch;
+                                    if (x0 >= x1 || y0 >= y1)
+                                        continue;
+                                    size_t row_bytes = (size_t)(x1 - x0) * 4u;
+                                    size_t x_off = (size_t)x0 * 4u;
+                                    for (int y = y0; y < y1; y++) {
+                                        memcpy(cbase + (size_t)y * cbpr + x_off,
+                                               g_disp.fb_map + (size_t)y * g_disp.stride + x_off,
+                                               row_bytes);
+                                    }
+                                }
+                            }
+                            IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
+                        }
+                    }
+                } else {
+                    if (locked_comp)
+                        IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
+                    for (int i = 0; i < nclips; i++) {
+                        int w_i = clips[i].x1 - clips[i].x0;
+                        int h_i = clips[i].y1 - clips[i].y0;
+                        if (w_i > total_dirty_w)
+                            total_dirty_w = w_i;
+                        if (h_i > total_dirty_h)
+                            total_dirty_h = h_i;
+                        int p = present_iosurface_rect_to_fb_locked(
+                            g_disp.comp_surface, clips[i],
+                            (out_crc != NULL && i == nclips - 1) ? &crc : NULL);
+                        if (p) {
+                            presented = 1;
+                            flushed_rects++;
+                        }
+                    }
                 }
+            } else if (locked_comp) {
+                IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
             }
         }
     }
@@ -3251,7 +3360,8 @@ void ca_render_server_run_compositor_loop(void)
     uint64_t next_deadline = 0;
 
     for (;;) {
-        if (ca_damage_has_pending()) {
+        int anim_more = sls_step_animations_vblank();
+        if (anim_more || ca_damage_has_pending()) {
             uint64_t now = mach_absolute_time();
             if (next_deadline != 0 && now < next_deadline) {
                 (void)mach_wait_until(next_deadline);
@@ -3277,12 +3387,82 @@ void ca_render_server_run_compositor_loop(void)
     }
 }
 
+static void sync_fb_to_comp_surface_locked(void) {
+    if (!g_disp.available || g_disp.depth != 32 || g_disp.fb_map == NULL ||
+        g_disp.comp_surface == NULL)
+        return;
+    if (IOSurfaceLock(g_disp.comp_surface, 0, NULL) != KERN_SUCCESS)
+        return;
+    uint8_t *cbase = (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
+    size_t cbpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
+    size_t cw = IOSurfaceGetWidth(g_disp.comp_surface);
+    size_t ch = IOSurfaceGetHeight(g_disp.comp_surface);
+    if (cbase != NULL && cw > 0 && ch > 0) {
+        uint32_t copy_w = (uint32_t)(cw < g_disp.width ? cw : g_disp.width);
+        uint32_t copy_h = (uint32_t)(ch < g_disp.height ? ch : g_disp.height);
+        size_t row_bytes = (size_t)copy_w * 4u;
+        for (uint32_t y = 0; y < copy_h; y++) {
+            memcpy(cbase + (size_t)y * cbpr, g_disp.fb_map + (size_t)y * g_disp.stride, row_bytes);
+        }
+    }
+    IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
+}
+
+uint32_t ca_render_server_capture_attach(void) {
+    pthread_mutex_lock(&g_ca_lock);
+    if (!g_disp.available)
+        ca_display_probe_locked();
+    uint32_t prev = g_disp.capture_clients;
+    g_disp.capture_clients++;
+    if (prev == 0)
+        sync_fb_to_comp_surface_locked();
+    uint32_t count = g_disp.capture_clients;
+    pthread_mutex_unlock(&g_ca_lock);
+    return count;
+}
+
+uint32_t ca_render_server_capture_detach(void) {
+    pthread_mutex_lock(&g_ca_lock);
+    if (g_disp.capture_clients > 0)
+        g_disp.capture_clients--;
+    uint32_t count = g_disp.capture_clients;
+    pthread_mutex_unlock(&g_ca_lock);
+    return count;
+}
+
+uint32_t ca_render_server_capture_count(void) {
+    pthread_mutex_lock(&g_ca_lock);
+    uint32_t count = g_disp.capture_clients;
+    pthread_mutex_unlock(&g_ca_lock);
+    return count;
+}
+
 static void handle_comp_stats(mach_msg_header_t *h)
 {
     ca_msg_comp_stats_rep_t rep;
     memset(&rep, 0, sizeof(rep));
     ca_render_server_get_comp_stats(&rep);
     send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMP_STATS, sizeof(rep));
+}
+
+static void handle_capture_client(mach_msg_header_t *h) {
+    ca_msg_capture_client_req_t *req = (ca_msg_capture_client_req_t *)h;
+    ca_msg_capture_client_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    if (req->action == CA_CAPTURE_ACT_ATTACH) {
+        rep.capture_clients = ca_render_server_capture_attach();
+    } else if (req->action == CA_CAPTURE_ACT_DETACH) {
+        rep.capture_clients = ca_render_server_capture_detach();
+    } else {
+        rep.capture_clients = ca_render_server_capture_count();
+    }
+    pthread_mutex_lock(&g_ca_lock);
+    rep.compositor_surface_id = g_disp.comp_surface_id;
+    rep.disp_width = g_disp.width;
+    rep.disp_height = g_disp.height;
+    rep.status = 0;
+    pthread_mutex_unlock(&g_ca_lock);
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_CAPTURE_CLIENT, sizeof(rep));
 }
 
 static void handle_present_surf_port(mach_msg_header_t *h)
@@ -3514,6 +3694,9 @@ int ca_render_server_dispatch(mach_msg_header_t *h)
         return 1;
     case CA_MSG_COMP_STATS:
         handle_comp_stats(h);
+        return 1;
+    case CA_MSG_CAPTURE_CLIENT:
+        handle_capture_client(h);
         return 1;
     default:
         return 0;
