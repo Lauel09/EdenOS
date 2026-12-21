@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-21 (`main` + `QA-DESKTOP-10` triage `QA-46..51`).
+Updated: 2026-12-21 (`main` + `QA-DESKTOP-11` triage `QA-52..53`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -56,6 +56,8 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-26` (`QA-50`, `CoreServices/Filer`, `arm64`):** `Atlas` Grid view clips the left characters of all item labels in both Light & Dark modes.
 - **`P2-LIVE-8` (`QA-47`, `CoreServices/SystemUIServer`, `arm64`):** Dismissing the Clock popover via `Escape` leaves the top-bar Clock highlight pill stuck active.
 - **`P2-LIVE-9` (`QA-49`, `BSD/usr.bin` / image staging, `arm64`):** `uptime` command is missing from the desktop image (`zsh: command not found`).
+- **`P1-LIVE-27` (`QA-53`, `CoreServices/SkyLightServer`, `arm64` 2x):** Clicking the exposed titlebar of an unfocused background window (`Alacritty`) logs `wm drag-start`/`drag-end` without `wm focus-raise`, leaving the window buried behind `System Settings`.
+- **`P2-LIVE-10` (`QA-52`, `CoreServices/Filer`, `arm64` 2x):** Unfocused selected row in Atlas Light Mode renders white text on pale beige highlight (`#D5CEC3`), reducing legibility until focused.
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
