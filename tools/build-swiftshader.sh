@@ -1,0 +1,183 @@
+#!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
+# build-swiftshader.sh -- Reproducible out-of-tree dual-arch (arm64 + amd64)
+# builder for upstream Khronos glslang (BSD-3-Clause/Apache-2.0) and Google
+# SwiftShader Vulkan 1.3 CPU ICD (Apache-2.0).
+#
+# Output layout (relative to repo parent ../build):
+#   ../build/third_party/glslang
+#   ../build/third_party/SwiftShader
+#   ../build/vk-{arm64,x86_64}/install/lib/libglslang*.a
+#   ../build/vk-{arm64,x86_64}/install/lib/libvk_swiftshader.dylib
+#   ../build/sysroot-{arm64,amd64}/usr/lib/libvk_swiftshader.dylib
+#
+# Usage: tools/build-swiftshader.sh [--arch arm64|amd64|both] [--clean]
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+EDEN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+BUILD_ROOT="${BUILD_ROOT:-$(cd "$EDEN_ROOT/.." && pwd)/build}"
+THIRD_PARTY="$BUILD_ROOT/third_party"
+
+GLSLANG_REPO="${GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
+GLSLANG_REV="${GLSLANG_REV:-3bd74a3}"
+GLSLANG_SRC="${GLSLANG_SRC:-$THIRD_PARTY/glslang}"
+
+SWIFTSHADER_REPO="${SWIFTSHADER_REPO:-https://swiftshader.googlesource.com/SwiftShader}"
+SWIFTSHADER_REV="${SWIFTSHADER_REV:-8c473a1}"
+SWIFTSHADER_SRC="${SWIFTSHADER_SRC:-$THIRD_PARTY/SwiftShader}"
+
+CMAKE_BIN="${CMAKE_BIN:-$(command -v cmake || true)}"
+NINJA_BIN="${NINJA_BIN:-$(command -v ninja || true)}"
+CCACHE_BIN="${CCACHE_BIN:-$(command -v ccache || true)}"
+
+[ -n "$CMAKE_BIN" ] || { echo "ERROR: cmake not found in PATH" >&2; exit 1; }
+[ -n "$NINJA_BIN" ] || { echo "ERROR: ninja not found in PATH" >&2; exit 1; }
+
+ARCH_MODE="both"
+DO_CLEAN=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --arch)
+            shift
+            ARCH_MODE="${1:-both}"
+            ;;
+        --arch=*)
+            ARCH_MODE="${1#--arch=}"
+            ;;
+        --clean)
+            DO_CLEAN=1
+            ;;
+        -h|--help)
+            echo "Usage: $0 [--arch arm64|amd64|both] [--clean]"
+            exit 0
+            ;;
+        *)
+            echo "Unknown argument: $1" >&2
+            exit 1
+            ;;
+    esac
+    shift
+done
+
+case "$ARCH_MODE" in
+    arm64|amd64|both) ;;
+    *) echo "ERROR: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
+esac
+
+export CCACHE_DIR="${CCACHE_DIR:-$BUILD_ROOT/ccache}"
+mkdir -p "$CCACHE_DIR" "$THIRD_PARTY"
+
+HOST_JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8)"
+
+fetch_repo() {
+    local name="$1" url="$2" rev="$3" dest="$4"
+    if [ -d "$dest/.git" ]; then
+        echo "[fetch] Using existing $name checkout at $dest"
+        return 0
+    fi
+    echo "[fetch] Cloning $name ($rev) from $url..."
+    git clone --depth 1 "$url" "$dest"
+    if ! git -C "$dest" checkout "$rev" 2>/dev/null; then
+        git -C "$dest" fetch --depth 1 origin "$rev" && git -C "$dest" checkout FETCH_HEAD
+    fi
+}
+
+fetch_repo "glslang" "$GLSLANG_REPO" "$GLSLANG_REV" "$GLSLANG_SRC"
+fetch_repo "SwiftShader" "$SWIFTSHADER_REPO" "$SWIFTSHADER_REV" "$SWIFTSHADER_SRC"
+
+build_arch() {
+    local arch="$1"
+    local vk_arch osx_arch triple sdk sysroot
+    if [ "$arch" = "arm64" ]; then
+        vk_arch="arm64"
+        osx_arch="arm64"
+        triple="aarch64-apple-darwin19"
+        sdk="${SDK_ARM64:-$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}"
+        sysroot="$BUILD_ROOT/sysroot-arm64"
+    else
+        vk_arch="x86_64"
+        osx_arch="x86_64"
+        triple="x86_64-apple-darwin19"
+        sdk="${SDK_AMD64:-$EDEN_ROOT/out/amd64-sdk}"
+        sysroot="$BUILD_ROOT/sysroot-amd64"
+    fi
+
+    [ -d "$sdk" ] || { echo "ERROR: SDK not found at $sdk" >&2; exit 1; }
+
+    local vk_root="$BUILD_ROOT/vk-$vk_arch"
+    local glslang_build="$vk_root/glslang-build"
+    local ss_build="$vk_root/swiftshader-build"
+    local install_dir="$vk_root/install"
+
+    if [ "$DO_CLEAN" -eq 1 ]; then
+        rm -rf "$glslang_build" "$ss_build" "$install_dir"
+    fi
+    mkdir -p "$glslang_build" "$ss_build" "$install_dir/lib"
+
+    local common_flags="--target=$triple -mmacos-version-min=10.15 -isysroot $sdk"
+    local launcher_args=()
+    if [ -n "$CCACHE_BIN" ]; then
+        launcher_args=(-DCMAKE_C_COMPILER_LAUNCHER="$CCACHE_BIN" -DCMAKE_CXX_COMPILER_LAUNCHER="$CCACHE_BIN")
+    fi
+
+    echo "=== [$arch] Building glslang ==="
+    "$CMAKE_BIN" -S "$GLSLANG_SRC" -B "$glslang_build" -G Ninja \
+        -DCMAKE_MAKE_PROGRAM="$NINJA_BIN" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_OSX_ARCHITECTURES="$osx_arch" \
+        -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
+        -DCMAKE_OSX_SYSROOT="$sdk" \
+        -DCMAKE_C_FLAGS="$common_flags" \
+        -DCMAKE_CXX_FLAGS="$common_flags" \
+        -DCMAKE_INSTALL_PREFIX="$install_dir" \
+        -DENABLE_SPIRV=ON \
+        -DENABLE_EXCEPTIONS=OFF \
+        -DENABLE_RTTI=OFF \
+        -DENABLE_GLSLANG_BINARIES=OFF \
+        -DENABLE_GLSLANG_JS=OFF \
+        -DENABLE_HLSL=OFF \
+        -DENABLE_OPT=OFF \
+        -DENABLE_PCH=OFF \
+        -DGLSLANG_ENABLE_INSTALL=ON \
+        "${launcher_args[@]}"
+    "$CMAKE_BIN" --build "$glslang_build" -j "$HOST_JOBS"
+    "$CMAKE_BIN" --install "$glslang_build"
+
+    echo "=== [$arch] Building SwiftShader ==="
+    "$CMAKE_BIN" -S "$SWIFTSHADER_SRC" -B "$ss_build" -G Ninja \
+        -DCMAKE_MAKE_PROGRAM="$NINJA_BIN" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_OSX_ARCHITECTURES="$osx_arch" \
+        -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
+        -DCMAKE_OSX_SYSROOT="$sdk" \
+        -DCMAKE_C_FLAGS="$common_flags" \
+        -DCMAKE_CXX_FLAGS="$common_flags" \
+        -DREACTOR_BACKEND=LLVM \
+        -DSWIFTSHADER_BUILD_TESTS=OFF \
+        -DSWIFTSHADER_BUILD_BENCHMARKS=OFF \
+        -DSWIFTSHADER_BUILD_PVR=OFF \
+        -DSWIFTSHADER_BUILD_WSI_MACOS=OFF \
+        -DSWIFTSHADER_ENABLE_ASTC=OFF \
+        "${launcher_args[@]}"
+    "$CMAKE_BIN" --build "$ss_build" --target vk_swiftshader -j "$HOST_JOBS"
+
+    local dylib="$ss_build/Darwin/libvk_swiftshader.dylib"
+    [ -f "$dylib" ] || { echo "ERROR: expected $dylib after SwiftShader build" >&2; exit 1; }
+
+    cp -f "$dylib" "$install_dir/lib/libvk_swiftshader.dylib"
+    install_name_tool -id /usr/lib/libvk_swiftshader.dylib "$install_dir/lib/libvk_swiftshader.dylib"
+
+    if [ -d "$sysroot/usr/lib" ]; then
+        cp -f "$install_dir/lib/libvk_swiftshader.dylib" "$sysroot/usr/lib/libvk_swiftshader.dylib"
+        echo "  staged $sysroot/usr/lib/libvk_swiftshader.dylib"
+    fi
+}
+
+if [ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ]; then
+    build_arch arm64
+fi
+if [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ]; then
+    build_arch amd64
+fi

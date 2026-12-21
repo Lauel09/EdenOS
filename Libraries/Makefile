@@ -12,7 +12,7 @@ RTLIB2 = ${SYSROOT_DIR}/usr/lib/system/libcompiler_rt.dylib
 # /usr/lib/dyld executable is a separate nested target and links against the
 # startup archives produced by Libsystem, so schedule it after Libsystem.
 SUBDIR = libfirehose_kernel CrashReporterClient MiscLibs objc4 dyld Libsystem \
-	openbsm/libbsm ICU zlib libiconv libxml2 dyld/dyld \
+	openbsm/libbsm ICU zlib libiconv libxml2 HarfBuzz dyld/dyld \
 	../CoreServices/WindowServer/mtdev \
 	../CoreServices/WindowServer/libevdev \
 	../CoreServices/WindowServer/libinput

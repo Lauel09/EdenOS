@@ -25,6 +25,7 @@ when redistributing any part of this tree.
 | `contrib/libarchive` | BSD-2-Clause | `contrib/libarchive/COPYING` |
 | `contrib/mandoc` | ISC-style (see file) | `contrib/mandoc/LICENSE` |
 | `Frameworks/Onyx2D/freetype` (FreeType 2.14.3) | FTL | `Frameworks/Onyx2D/freetype/_PROVENANCE`, `Frameworks/Onyx2D/freetype/docs/FTL.TXT` |
+| `Libraries/HarfBuzz` (HarfBuzz 14.4.0) | MIT | `Libraries/HarfBuzz/_PROVENANCE`, `Libraries/HarfBuzz/COPYING` |
 | `SystemLibrary/Fonts` (Inter Variable, JetBrains Mono Variable, Source Serif 4 Variable, Liberation 2.1.5, DejaVu 2.37, Noto Sans Symbols 2, Noto Color Emoji COLRv1) | SIL OFL-1.1 / Bitstream Vera & Arev | `SystemLibrary/Fonts/_PROVENANCE` |
 | Mesa 24.3.4 (`Zink`, `Venus` Vulkan 1.3 ICD `libvulkan_virtio.dylib`) & Khronos Vulkan C headers | MIT / Apache-2.0 | `tools/build-upstream-opengl.sh`, `tools/patches/mesa-24.3.4/vn_renderer_eden.c` |
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |

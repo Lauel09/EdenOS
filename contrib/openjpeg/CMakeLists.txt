@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MPL-2.0
+# EdenOS CMake wrapper for upstream OpenJPEG 2.5.4 (BSD-2-Clause).
+# Shared by PDFium (JPXDecode) and ImageIO (public.jpeg-2000).
+
+cmake_minimum_required(VERSION 3.16)
+project(eden_openjpeg LANGUAGES C)
+
+if(NOT DEFINED OPENJPEG_SRC_DIR)
+    message(FATAL_ERROR "OPENJPEG_SRC_DIR must point to extracted openjpeg-2.5.4 source")
+endif()
+
+set(BUILD_CODEC OFF CACHE BOOL "" FORCE)
+set(BUILD_JPIP OFF CACHE BOOL "" FORCE)
+set(BUILD_JPIP_SERVER OFF CACHE BOOL "" FORCE)
+set(BUILD_VIEWER OFF CACHE BOOL "" FORCE)
+set(BUILD_JAVA OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(BUILD_DOC OFF CACHE BOOL "" FORCE)
+set(BUILD_PKGCONFIG_FILES OFF CACHE BOOL "" FORCE)
+set(BUILD_THIRDPARTY OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
+set(OPJ_USE_THREAD ON CACHE BOOL "" FORCE)
+
+add_subdirectory("${OPENJPEG_SRC_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/openjpeg")
