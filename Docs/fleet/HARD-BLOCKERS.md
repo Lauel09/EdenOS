@@ -1,18 +1,19 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-22 (`main` + `QA-DESKTOP-33` triage; **zero P0s open** — `P0-LIVE-21` networking closed!).
+Updated: 2026-12-22 (`main` + `QA-DESKTOP-34` triage; **zero P0s open** — `P0-LIVE-21` networking closed!).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
 *(None open — `P0-LIVE-21` desktop boot networking closed 2026-12-22!)*
 
-## P1 / P2 — Live QEMU Desktop QA Findings (`QA-DESKTOP-33`, 2026-12-22, `arm64` HVF @ `a19fd3a82`)
-- **`P1-LIVE-45` (`QA-97`, `Applications/Beacon` / `Frameworks/AppKit`, `arm64` 2x):** `Beacon.app` cold-launch (`Cmd+Space`) paints blank white for >1.2s until keystrokes, and text input inserts in reverse with caret stuck at index 0 (`"Pulse"` -> `"|esluP"`, `"2+2"` -> `"+2"`).
-- **`P1-LIVE-46` (`QA-98`, `Applications/Pulse`, `arm64` 2x):** `Pulse.app` Processes tab clips the table to a 1-char-wide left column (`"F,1,9..0"`) with blank body and clipped top-right button, and logs heavy `O2Font.m:4909` glyph-map spam.
-- **`P1-LIVE-47` (`QA-99`, `CoreServices/SystemSettings` / `CoreServices/Filer` / `Frameworks/AppKit`, `arm64` 1x+2x):** Cold-launch of `System Settings` (Dark `@2x` or Light `@1x`) or `Atlas` (Light `@2x`), or Dock Z-order raise, repaints a blank solid surface until next input; `System Settings` idle sidebar clicks still lag by 1 click (`Appearance` -> paints `General`, `Displays` -> switches to `Appearance`). *(Observed on `a19fd3a82`; re-verify against `134855a0c` when fixing.)*
-- **`P1-LIVE-48` (`QA-100`, `CoreServices/Filer`, `arm64` 2x):** After dragging `Atlas` `+250,+80`, clicking `Downloads` leaves the content pane partially blank until next event and highlights `Downloads` while header/list stays on `Applications`; after theme toggle, left sidebar labels clip ~40px on the left (`"esktop"`, `"pplications"`).
+## P1 / P2 — Live QEMU Desktop QA Findings (`QA-DESKTOP-34`, 2026-12-22, `arm64` HVF @ `53b4ea25d`)
+- **`P1-LIVE-45` (`QA-97`, `Applications/Beacon` / `Frameworks/AppKit`, `arm64` 2x):** `Beacon.app` cold-launch (`Cmd+Space`) paints blank white for >1.5s until keystrokes, and text input inserts in reverse with caret stuck at index 0 (`"Pulse"` -> `"|esluP"`, `"2+2"` -> `"+2esluP"`).
+- **`P1-LIVE-46` (`QA-98`, `Applications/Pulse` / `Frameworks/Onyx2D`, `arm64` 2x):** `Pulse.app` Processes tab clips the table to a 1-char-wide left column (`"F,1,9..0"`) with blank body and clipped top-right button, and logs heavy `O2Font.m:4909` glyph-map spam (`14,300` lines in 4.5s; also seen in Beacon/Hex Fiend/MacVim).
+- **`P1-LIVE-47` (`QA-99`, `CoreServices/SystemSettings`, `arm64` 2x):** `System Settings` 1st sidebar click (`Appearance`) stays on `General` while 2nd click (`Displays`) switches (1-click lag). *(Unfocused Dark repaint did NOT repro on `53b4ea25d`.)*
+- **`P1-LIVE-48` (`QA-100`, `CoreServices/Filer`, `arm64` 2x):** After dragging `Atlas` `+250,+80`, clicking `Downloads` highlights `Downloads` while header/breadcrumb/list remain on `Applications`. *(Unfocused Dark repaint & sidebar clip did NOT repro on `53b4ea25d`.)*
 - **`P2-LIVE-25` (`QA-101`, `CoreServices/SkyLightServer`, `arm64` 2x):** After bottom-right resize drag of `Alacritty` `@2x`, top prompt row clips ~40% under titlebar + bottom-right gray artifact bar.
-- **`P2-LIVE-26` (`QA-102`, `CoreServices/SystemUIServer`, `arm64` 2x):** Sound status-bar icon click at `(2180,24)` is a no-op.
+- **`P2-LIVE-27` (`QA-103`, `Frameworks/AppKit` / `CoreServices/SkyLightServer`, `arm64` 2x):** `Alacritty` 0.17.0 mouse wheel-up scroll is a no-op (`diff=0.000000`) while `Shift+PageUp` scrollback passes (`diff=0.008354`).
+- *(App diagnostics from `QA-DESKTOP-34`, tracked in `APP-SCOREBOARD.md`: `APP-HEXFIEND-1` CLI file arg opens 0-byte doc at `(0,0)` & `Cmd+S` crashes `SIGSEGV(11) addr=0x10` in `libobjc.A.dylib+0x5f90 -> AppKit+0x1a9ec -> AppKit+0xc735c`; `APP-MACVIM-1` shows modal `"MacVim could not set up its connection"` in `Foundation` `NSConnection`/`NSMachBootstrapServer`.)*
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
