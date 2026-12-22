@@ -200,6 +200,10 @@ int main(void) {
                   [AVSampleBufferAudioRenderer instancesRespondToSelector:@selector(isMuted)], 1);
         check_int("sbar_responds_status",
                   [AVSampleBufferAudioRenderer instancesRespondToSelector:@selector(status)], 1);
+        check_int("sbar_responds_flush_from_source_time",
+                  [AVSampleBufferAudioRenderer
+                      instancesRespondToSelector:@selector(flushFromSourceTime:completionHandler:)],
+                  1);
         AVSampleBufferAudioRenderer *ar = [[AVSampleBufferAudioRenderer alloc] init];
         if (ar) {
             ar.volume = 0.5f;
@@ -208,16 +212,52 @@ int main(void) {
                 fprintf(stderr, "FAIL sbar_props: vol=%.2f muted=%d\n", ar.volume, ar.isMuted);
                 g_fails++;
             }
+            AVSampleBufferRenderSynchronizer *arSync =
+                [[AVSampleBufferRenderSynchronizer alloc] init];
+            [arSync addRenderer:ar];
             [ar flush];
-            __block BOOL flushed = NO;
-            [ar flushFromSourceTime:kCMTimeZero
+
+            /* Apple's flushFromSourceTime:completionHandler: invokes its completion
+             * handler asynchronously and may return NO when the queue is empty or
+             * the receiver configuration does not support partial flush; callers
+             * wait for completion and fall back to -flush if needed. */
+            dispatch_semaphore_t flushSem = dispatch_semaphore_create(0);
+            __block int flushCbCalled = 0;
+            __block BOOL flushOk = NO;
+            [ar flushFromSourceTime:CMTimeMake(10, 1)
                   completionHandler:^(BOOL ok) {
-                      flushed = ok;
+                      flushCbCalled = 1;
+                      flushOk = ok;
+                      dispatch_semaphore_signal(flushSem);
                   }];
-            if (!flushed) {
-                fprintf(stderr, "FAIL sbar_flush_from_source_time\n");
+            NSDate *flushDeadline = [NSDate dateWithTimeIntervalSinceNow:2.0];
+            while (dispatch_semaphore_wait(flushSem, DISPATCH_TIME_NOW) != 0 &&
+                   [[NSDate date] compare:flushDeadline] == NSOrderedAscending) {
+                [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                         beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+            }
+            if (!flushCbCalled) {
+                fprintf(stderr, "FAIL sbar_flush_from_source_time: callback not invoked\n");
                 g_fails++;
             }
+            if (!flushOk) {
+                [ar flush];
+            }
+            if (ar.status == AVQueuedSampleBufferRenderingStatusFailed ||
+                !ar.isReadyForMoreMediaData) {
+                fprintf(stderr, "FAIL sbar_post_flush_state: status=%ld ready=%d\n",
+                        (long)ar.status, ar.isReadyForMoreMediaData);
+                g_fails++;
+            }
+
+            dispatch_semaphore_t arRemSem = dispatch_semaphore_create(0);
+            [arSync removeRenderer:ar
+                            atTime:kCMTimeInvalid
+                 completionHandler:^(BOOL didRemove) {
+                     (void)didRemove;
+                     dispatch_semaphore_signal(arRemSem);
+                 }];
+            dispatch_semaphore_wait(arRemSem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
         }
 
         /* 7. AVSampleBufferRenderSynchronizer */

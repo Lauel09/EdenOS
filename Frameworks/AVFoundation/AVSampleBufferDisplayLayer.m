@@ -445,10 +445,37 @@ static void sbdl_init_recursive_mutex(pthread_mutex_t *mtx) {
 }
 
 - (void)flushFromSourceTime:(CMTime)time completionHandler:(void (^)(BOOL flushSucceeded))completionHandler {
-    (void)time;
-    [self flush];
+    BOOL succeeded = NO;
+    pthread_mutex_lock(&_lock);
+    if (_status != AVQueuedSampleBufferRenderingStatusFailed && CMTIME_IS_NUMERIC(time)) {
+        CMTimebaseRef tb = _syncTimebase ?: _internalTimebase;
+        CMTime curTime = tb ? CMTimebaseGetTime(tb) : kCMTimeInvalid;
+        Float64 rate = tb ? CMTimebaseGetRate(tb) : 0.0;
+        BOOL tooEarly = (rate != 0.0 && CMTIME_IS_NUMERIC(curTime) && CMTimeCompare(time, curTime) < 0);
+        if (!tooEarly) {
+            NSMutableArray *kept = [[NSMutableArray alloc] initWithCapacity:_sampleQueue.count];
+            for (id item in _sampleQueue) {
+                CMSampleBufferRef sbuf = (__bridge CMSampleBufferRef)item;
+                CMTime pts = CMSampleBufferGetPresentationTimeStamp(sbuf);
+                if (CMTIME_IS_NUMERIC(pts) && CMTimeCompare(pts, time) < 0) {
+                    [kept addObject:item];
+                }
+            }
+            [_sampleQueue setArray:kept];
+            if (_sampleQueue.count == 0) {
+                _hasSufficientMediaData = NO;
+            }
+            _readyForMoreMediaData = YES;
+            succeeded = YES;
+        }
+    }
+    pthread_mutex_unlock(&_lock);
+
     if (completionHandler) {
-        completionHandler(YES);
+        void (^cb)(BOOL) = [completionHandler copy];
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            cb(succeeded);
+        });
     }
 }
 

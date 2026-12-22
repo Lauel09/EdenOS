@@ -29,8 +29,10 @@ CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \
 	-Wall -Wextra -Wno-four-char-constants -Wno-nullability-completeness
 LDFLAGS += --sysroot=${EDEN_SDKROOT} \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-L${SYSROOT_DIR}/usr/lib \
+	-L${SYSROOT_DIR}/usr/lib/system \
 	-framework Foundation -framework CoreFoundation -framework CoreMedia \
 	-framework CoreAudio -framework AudioToolbox -framework CoreVideo \
 	-framework VideoToolbox -framework QuartzCore -framework IOSurface -framework CoreGraphics \
