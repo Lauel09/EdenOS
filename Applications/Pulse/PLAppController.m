@@ -417,6 +417,110 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 
 @end
 
+/* ---- Shared Process Table Column Geometry & Single-Line Drawing ---- */
+
+typedef struct {
+    CGFloat pidX, pidW;
+    CGFloat nameX, nameW;
+    CGFloat stateX, stateW;
+    CGFloat cpuX, cpuW;
+    CGFloat memX, memW;
+} PLProcessColumns;
+
+static PLProcessColumns PLComputeProcessColumns(CGFloat width) {
+    PLProcessColumns c;
+    CGFloat w = MAX(320.0, width);
+    CGFloat pad = 12.0;
+    CGFloat gap = 10.0;
+    c.pidX = pad;
+    c.pidW = 60.0;
+    c.memW = 84.0;
+    c.memX = w - pad - c.memW;
+    c.cpuW = 68.0;
+    c.cpuX = c.memX - gap - c.cpuW;
+    c.stateW = 84.0;
+    c.stateX = c.cpuX - gap - c.stateW;
+    c.nameX = c.pidX + c.pidW + gap;
+    c.nameW = MAX(80.0, c.stateX - gap - c.nameX);
+    return c;
+}
+
+static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary *attrs,
+                                      NSTextAlignment align) {
+    if (!text || text.length == 0 || rect.size.width < 4.0)
+        return;
+    NSString *drawStr = text;
+    NSSize sz = [drawStr sizeWithAttributes:attrs];
+    if (sz.width > rect.size.width) {
+        NSString *ellipsis = @"...";
+        CGFloat ellW = [ellipsis sizeWithAttributes:attrs].width;
+        if (rect.size.width <= ellW) {
+            drawStr = ellipsis;
+            sz = [drawStr sizeWithAttributes:attrs];
+        } else {
+            NSUInteger lo = 0;
+            NSUInteger hi = text.length;
+            while (lo < hi) {
+                NSUInteger mid = lo + (hi - lo + 1) / 2;
+                NSString *cand = [[text substringToIndex:mid] stringByAppendingString:ellipsis];
+                if ([cand sizeWithAttributes:attrs].width <= rect.size.width) {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            drawStr = [[text substringToIndex:lo] stringByAppendingString:ellipsis];
+            sz = [drawStr sizeWithAttributes:attrs];
+        }
+    }
+    CGFloat x = rect.origin.x;
+    if (align == NSTextAlignmentRight) {
+        x = NSMaxX(rect) - sz.width;
+        if (x < rect.origin.x)
+            x = rect.origin.x;
+    }
+    CGFloat y = rect.origin.y + floor((rect.size.height - sz.height) * 0.5);
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(rect);
+    [drawStr drawAtPoint:NSMakePoint(x, y) withAttributes:attrs];
+    [NSGraphicsContext restoreGraphicsState];
+}
+
+/* ---- Custom Column Header View (1:1 aligned with PLProcessListView columns) ---- */
+
+@interface PLTableHeaderView : PLSolidView
+@property (nonatomic, strong) PLTheme *theme;
+@property (nonatomic, assign) CGFloat columnWidth;
+@end
+
+@implementation PLTableHeaderView
+
+- (void)drawRect:(NSRect)dirtyRect {
+    [super drawRect:dirtyRect];
+    PLTheme *t = self.theme ?: [PLTheme themeForDark:NO];
+    NSRect b = [self bounds];
+    CGFloat w = (self.columnWidth >= 320.0) ? self.columnWidth : b.size.width;
+    PLProcessColumns cols = PLComputeProcessColumns(w);
+    NSDictionary *attrs = @{
+        NSFontAttributeName : [NSFont systemFontOfSize:HM_FONT_CAPTION_PT
+                                                weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName : t.secondaryText
+    };
+    CGFloat h = b.size.height;
+    PLDrawSingleLineTruncated(@"PID", NSMakeRect(cols.pidX, 0, cols.pidW, h), attrs,
+                              NSTextAlignmentLeft);
+    PLDrawSingleLineTruncated(@"PROCESS NAME", NSMakeRect(cols.nameX, 0, cols.nameW, h), attrs,
+                              NSTextAlignmentLeft);
+    PLDrawSingleLineTruncated(@"STATE", NSMakeRect(cols.stateX, 0, cols.stateW, h), attrs,
+                              NSTextAlignmentLeft);
+    PLDrawSingleLineTruncated(@"CPU %", NSMakeRect(cols.cpuX, 0, cols.cpuW, h), attrs,
+                              NSTextAlignmentRight);
+    PLDrawSingleLineTruncated(@"MEMORY", NSMakeRect(cols.memX, 0, cols.memW, h), attrs,
+                              NSTextAlignmentRight);
+}
+
+@end
+
 /* ---- Custom Process List Rows View (crisp Light/Dark rendering + hit-testing) ---- */
 
 @interface PLProcessListView : NSView
@@ -429,6 +533,10 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 
 @implementation PLProcessListView
 
+- (BOOL)isFlipped {
+    return YES;
+}
+
 - (BOOL)isOpaque {
     return YES;
 }
@@ -439,7 +547,6 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-    (void)dirtyRect;
     PLTheme *t = self.theme ?: [PLTheme themeForDark:NO];
     NSRect b = [self bounds];
     [t.cardBg setFill];
@@ -463,8 +570,9 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
     };
 
     CGFloat w = b.size.width;
+    PLProcessColumns cols = PLComputeProcessColumns(w);
     for (NSUInteger i = 0; i < count; i++) {
-        CGFloat y = b.size.height - (CGFloat)(i + 1) * kPLRowHeightPt;
+        CGFloat y = (CGFloat)i * kPLRowHeightPt;
         if (y + kPLRowHeightPt < dirtyRect.origin.y || y > NSMaxY(dirtyRect))
             continue;
 
@@ -478,26 +586,29 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
             NSRectFill(rRect);
         }
 
-        CGFloat ty = y + 6.0;
         NSString *pidStr = [NSString stringWithFormat:@"%d", (int)p.pid];
-        [pidStr drawInRect:NSMakeRect(16.0, ty, 64.0, 18.0) withAttributes:monoAttrs];
-        [p.name drawInRect:NSMakeRect(86.0, ty, MAX(120.0, w - 360.0), 18.0)
-            withAttributes:nameAttrs];
-        [p.state drawInRect:NSMakeRect(w - 266.0, ty, 84.0, 18.0) withAttributes:secAttrs];
+        PLDrawSingleLineTruncated(pidStr, NSMakeRect(cols.pidX, y, cols.pidW, kPLRowHeightPt),
+                                  monoAttrs, NSTextAlignmentLeft);
+        PLDrawSingleLineTruncated(p.name ?: @"",
+                                  NSMakeRect(cols.nameX, y, cols.nameW, kPLRowHeightPt), nameAttrs,
+                                  NSTextAlignmentLeft);
+        PLDrawSingleLineTruncated(p.state ?: @"",
+                                  NSMakeRect(cols.stateX, y, cols.stateW, kPLRowHeightPt), secAttrs,
+                                  NSTextAlignmentLeft);
         NSString *cpuStr = [NSString stringWithFormat:@"%.1f%%", p.cpuPercent];
-        [cpuStr drawInRect:NSMakeRect(w - 176.0, ty, 70.0, 18.0) withAttributes:monoAttrs];
+        PLDrawSingleLineTruncated(cpuStr, NSMakeRect(cols.cpuX, y, cols.cpuW, kPLRowHeightPt),
+                                  monoAttrs, NSTextAlignmentRight);
         NSString *memStr = [PLMetricsCollector formatBytes:p.rssBytes];
-        [memStr drawInRect:NSMakeRect(w - 100.0, ty, 88.0, 18.0) withAttributes:monoAttrs];
+        PLDrawSingleLineTruncated(memStr, NSMakeRect(cols.memX, y, cols.memW, kPLRowHeightPt),
+                                  monoAttrs, NSTextAlignmentRight);
     }
 }
 
 - (void)mouseDown:(NSEvent *)event {
     NSPoint pt = [self convertPoint:[event locationInWindow] fromView:nil];
-    NSRect b = [self bounds];
-    CGFloat fromTop = b.size.height - pt.y;
-    if (fromTop < 0.0)
+    if (pt.y < 0.0)
         return;
-    NSUInteger idx = (NSUInteger)(fromTop / kPLRowHeightPt);
+    NSUInteger idx = (NSUInteger)(pt.y / kPLRowHeightPt);
     if (idx < self.rows.count) {
         self.selectedPID = self.rows[idx].pid;
         [self setNeedsDisplay:YES];
@@ -539,7 +650,7 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 @property (nonatomic, strong) NSSegmentedControl *sortControl;
 @property (nonatomic, strong) NSButton *endProcessButton;
 @property (nonatomic, strong) NSTextField *statusLabel;
-@property (nonatomic, strong) PLSolidView *tableHeaderView;
+@property (nonatomic, strong) PLTableHeaderView *tableHeaderView;
 @property (nonatomic, strong) NSScrollView *processScrollView;
 @property (nonatomic, strong) PLProcessListView *processListView;
 
@@ -611,6 +722,7 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
                                                   defer:NO];
     [self.window setTitle:@"Pulse — System Monitor"];
     [self.window setMinSize:NSMakeSize(720, 500)];
+    [self.window setReleasedWhenClosed:NO];
     [self.window setDelegate:self];
 
     NSView *content = [self.window contentView];
@@ -674,7 +786,7 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
     CGFloat barY = bodyRect.size.height - 44.0;
     self.searchField =
         [[NSSearchField alloc] initWithFrame:NSMakeRect(HM_SPACING_LG_PT, barY, 240.0, 28.0)];
-    [[self.searchField cell] setPlaceholderString:@"Filter processes by name or PID"];
+    [[self.searchField cell] setPlaceholderString:@"Filter by name or PID"];
     [self.searchField setTarget:self];
     [self.searchField setAction:@selector(searchChanged:)];
     [self.searchField setAutoresizingMask:NSViewMinYMargin];
@@ -722,11 +834,11 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
     /* Column Header Strip */
     CGFloat colH = 26.0;
     CGFloat colY = barY - colH - 8.0;
-    self.tableHeaderView = [[PLSolidView alloc]
+    self.tableHeaderView = [[PLTableHeaderView alloc]
         initWithFrame:NSMakeRect(HM_SPACING_LG_PT, colY,
                                  bodyRect.size.width - HM_SPACING_LG_PT * 2.0, colH)];
+    self.tableHeaderView.theme = self.theme;
     [self.tableHeaderView setAutoresizingMask:(NSViewWidthSizable | NSViewMinYMargin)];
-    [self _populateTableHeaderLabels];
     [self.processesContainer addSubview:self.tableHeaderView];
 
     /* Scrollable Process List */
@@ -750,36 +862,97 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
     [self.processesContainer addSubview:self.processScrollView];
 
     [content addSubview:self.processesContainer];
+    [self _layoutSubviews];
     [self _applyThemeNow];
 }
 
-- (void)_populateTableHeaderLabels {
-    for (NSView *v in [[self.tableHeaderView subviews] copy]) {
-        [v removeFromSuperview];
+- (void)_populateTableHeaderLabelsForWidth:(CGFloat)colWidth {
+    self.tableHeaderView.theme = self.theme;
+    self.tableHeaderView.columnWidth = colWidth;
+    [self.tableHeaderView setNeedsDisplay:YES];
+}
+
+- (void)_layoutSubviews {
+    if (!self.window)
+        return;
+    NSView *content = [self.window contentView];
+    if (!content)
+        return;
+    NSRect cb = [content bounds];
+    CGFloat headerH = 58.0;
+    CGFloat bw = cb.size.width;
+    CGFloat bh = MAX(120.0, cb.size.height - headerH);
+
+    /* Header bar */
+    [self.headerView setFrame:NSMakeRect(0, bh, bw, headerH)];
+    CGFloat refreshW = 88.0;
+    CGFloat refreshX = MAX(HM_SPACING_LG_PT, bw - HM_SPACING_LG_PT - refreshW);
+    [self.refreshButton setFrame:NSMakeRect(refreshX, 15.0, refreshW, 28.0)];
+
+    CGFloat tabW = 220.0;
+    CGFloat tabX = floor((bw - tabW) * 0.5);
+    if (tabX + tabW + 12.0 > refreshX) {
+        tabX = MAX(180.0, refreshX - 12.0 - tabW);
     }
-    CGFloat w = self.tableHeaderView.bounds.size.width;
-    NSFont *f = [NSFont systemFontOfSize:HM_FONT_CAPTION_PT weight:NSFontWeightSemibold];
-    NSColor *c = self.theme.secondaryText;
+    [self.tabControl setFrame:NSMakeRect(tabX, 15.0, tabW, 28.0)];
 
-    NSTextField *hPid = [self _makeLabel:@"PID" font:f color:c];
-    [hPid setFrame:NSMakeRect(16.0, 5.0, 64.0, 16.0)];
-    NSTextField *hName = [self _makeLabel:@"PROCESS NAME" font:f color:c];
-    [hName setFrame:NSMakeRect(86.0, 5.0, 180.0, 16.0)];
-    NSTextField *hState = [self _makeLabel:@"STATE" font:f color:c];
-    [hState setFrame:NSMakeRect(w - 266.0, 5.0, 84.0, 16.0)];
-    [hState setAutoresizingMask:NSViewMinXMargin];
-    NSTextField *hCpu = [self _makeLabel:@"CPU %" font:f color:c];
-    [hCpu setFrame:NSMakeRect(w - 176.0, 5.0, 70.0, 16.0)];
-    [hCpu setAutoresizingMask:NSViewMinXMargin];
-    NSTextField *hMem = [self _makeLabel:@"MEMORY" font:f color:c];
-    [hMem setFrame:NSMakeRect(w - 100.0, 5.0, 88.0, 16.0)];
-    [hMem setAutoresizingMask:NSViewMinXMargin];
+    CGFloat leftAvail = MAX(120.0, tabX - HM_SPACING_LG_PT - 12.0);
+    [self.titleLabel setFrame:NSMakeRect(HM_SPACING_LG_PT, 26.0, MIN(220.0, leftAvail), 24.0)];
+    [self.subtitleLabel setFrame:NSMakeRect(HM_SPACING_LG_PT, 8.0, leftAvail, 16.0)];
 
-    [self.tableHeaderView addSubview:hPid];
-    [self.tableHeaderView addSubview:hName];
-    [self.tableHeaderView addSubview:hState];
-    [self.tableHeaderView addSubview:hCpu];
-    [self.tableHeaderView addSubview:hMem];
+    /* Body containers */
+    NSRect bodyRect = NSMakeRect(0, 0, bw, bh);
+    [self.overviewView setFrame:bodyRect];
+    [self.processesContainer setFrame:bodyRect];
+
+    /* Processes toolbar */
+    CGFloat barY = bh - 44.0;
+    CGFloat endW = 124.0;
+    CGFloat endX = MAX(HM_SPACING_LG_PT, bw - HM_SPACING_LG_PT - endW);
+    [self.endProcessButton setFrame:NSMakeRect(endX, barY, endW, 28.0)];
+
+    CGFloat searchW = MIN(230.0, MAX(150.0, bw - 500.0));
+    [self.searchField setFrame:NSMakeRect(HM_SPACING_LG_PT, barY, searchW, 28.0)];
+
+    CGFloat sortX = HM_SPACING_LG_PT + searchW + 12.0;
+    CGFloat sortW = 224.0;
+    [self.sortControl setFrame:NSMakeRect(sortX, barY, sortW, 28.0)];
+
+    CGFloat statusX = sortX + sortW + 12.0;
+    CGFloat statusW = MAX(0.0, endX - 12.0 - statusX);
+    [self.statusLabel setFrame:NSMakeRect(statusX, barY + 6.0, statusW, 16.0)];
+    [self.statusLabel setHidden:(statusW < 40.0)];
+
+    /* Column header + scroll view */
+    CGFloat colH = 26.0;
+    CGFloat colY = barY - colH - 8.0;
+    CGFloat listW = MAX(320.0, bw - HM_SPACING_LG_PT * 2.0);
+    CGFloat scrollH = MAX(100.0, colY - HM_SPACING_LG_PT);
+    [self.tableHeaderView setFrame:NSMakeRect(HM_SPACING_LG_PT, colY, listW, colH)];
+    [self.processScrollView
+        setFrame:NSMakeRect(HM_SPACING_LG_PT, HM_SPACING_LG_PT, listW, scrollH)];
+
+    [self.processScrollView tile];
+    NSClipView *clip = [self.processScrollView contentView];
+    NSRect clipBounds = clip ? [clip bounds] : NSZeroRect;
+    CGFloat docW = (clipBounds.size.width >= 1.0) ? clipBounds.size.width : listW;
+    docW = MAX(320.0, docW);
+    CGFloat clipH = (clipBounds.size.height >= 1.0) ? clipBounds.size.height : scrollH;
+    CGFloat docH = MAX(clipH, (CGFloat)self.processListView.rows.count * kPLRowHeightPt);
+    [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
+    [self.processScrollView tile];
+
+    clipBounds = clip ? [clip bounds] : NSZeroRect;
+    if (clipBounds.size.width >= 320.0 && fabs(clipBounds.size.width - docW) > 0.5) {
+        docW = clipBounds.size.width;
+        clipH = (clipBounds.size.height >= 1.0) ? clipBounds.size.height : scrollH;
+        docH = MAX(clipH, (CGFloat)self.processListView.rows.count * kPLRowHeightPt);
+        [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
+    }
+    if (clip) {
+        [self.processScrollView reflectScrolledClipView:clip];
+    }
+    [self _populateTableHeaderLabelsForWidth:docW];
 }
 
 - (void)_presentWindowImmediately {
@@ -820,9 +993,10 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 
     self.overviewView.theme = t;
     self.processesContainer.fillColor = t.windowBg;
+    self.tableHeaderView.theme = t;
     self.tableHeaderView.fillColor = t.headerBg;
     self.tableHeaderView.bottomBorderColor = t.cardBorder;
-    [self _populateTableHeaderLabels];
+    [self _layoutSubviews];
 
     [self.processScrollView setBackgroundColor:t.cardBg];
     NSClipView *clip = [self.processScrollView contentView];
@@ -903,10 +1077,7 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 - (void)_reloadProcessList {
     NSArray<PLProcessInfo *> *rows = [self _filteredAndSortedProcesses];
     self.processListView.rows = rows;
-    CGFloat w = MAX(320.0, self.processScrollView.bounds.size.width);
-    CGFloat h =
-        MAX(self.processScrollView.bounds.size.height, (CGFloat)rows.count * kPLRowHeightPt);
-    [self.processListView setFrame:NSMakeRect(0, 0, w, h)];
+    [self _layoutSubviews];
     [self.processListView setNeedsDisplay:YES];
 
     pid_t sel = self.processListView.selectedPID;
@@ -946,8 +1117,14 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
     [self.tabControl setSelectedSegment:self.activeTab];
     [self.overviewView setHidden:(self.activeTab != 0)];
     [self.processesContainer setHidden:(self.activeTab != 1)];
+    [self _layoutSubviews];
     if (self.activeTab == 1) {
         [self _reloadProcessList];
+        NSClipView *clip = [self.processScrollView contentView];
+        if (clip) {
+            [clip scrollToPoint:NSZeroPoint];
+            [self.processScrollView reflectScrolledClipView:clip];
+        }
     }
     [self _presentWindowImmediately];
 }
@@ -1021,6 +1198,7 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 
 - (void)windowDidResize:(NSNotification *)notification {
     (void)notification;
+    [self _layoutSubviews];
     [self _reloadProcessList];
     [self _presentWindowImmediately];
 }
@@ -1080,6 +1258,38 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 
 /* ---- Deterministic Headless Self-Test ---- */
 
+static BOOL PLViewInsideSuperview(NSView *v) {
+    if (!v || ![v superview])
+        return NO;
+    NSRect f = [v frame];
+    NSRect sb = [[v superview] bounds];
+    return (f.size.width > 0.0 && f.size.height > 0.0 && NSMinX(f) >= -0.5 && NSMinY(f) >= -0.5 &&
+            NSMaxX(f) <= sb.size.width + 0.5 && NSMaxY(f) <= sb.size.height + 0.5);
+}
+
+static BOOL PLVerifyProcessesLayout(PLAppController *ctrl) {
+    if (!ctrl || !ctrl.processScrollView || !ctrl.processListView)
+        return NO;
+    if ([ctrl.processScrollView documentView] != ctrl.processListView)
+        return NO;
+    if (![ctrl.processListView isFlipped])
+        return NO;
+    NSClipView *clip = [ctrl.processScrollView contentView];
+    CGFloat clipW = clip ? clip.bounds.size.width : 0.0;
+    CGFloat docW = ctrl.processListView.frame.size.width;
+    if (docW < 320.0 || docW + 0.5 < clipW)
+        return NO;
+    if (!PLViewInsideSuperview(ctrl.tableHeaderView))
+        return NO;
+    if (!PLViewInsideSuperview(ctrl.endProcessButton))
+        return NO;
+    if (!PLViewInsideSuperview(ctrl.refreshButton))
+        return NO;
+    if (!PLViewInsideSuperview(ctrl.processScrollView))
+        return NO;
+    return YES;
+}
+
 static int PLRunSelfTest(void) {
     @autoreleasepool {
         int fails = 0;
@@ -1101,12 +1311,35 @@ static int PLRunSelfTest(void) {
                           ? 1
                           : 0;
 
+        (void)[NSApplication sharedApplication];
+        PLAppController *ctrl = [[PLAppController alloc] init];
+        [ctrl _buildWindow];
+        ctrl.latestSnapshot = snap;
+        [ctrl _switchToTab:1];
+        BOOL layoutOk = PLVerifyProcessesLayout(ctrl);
+        NSNotification *resizeNote =
+            [NSNotification notificationWithName:NSWindowDidResizeNotification object:ctrl.window];
+        if (layoutOk) {
+            [ctrl.window setFrame:NSMakeRect(100, 90, 720, 500) display:NO];
+            [ctrl windowDidResize:resizeNote];
+            layoutOk = PLVerifyProcessesLayout(ctrl);
+        }
+        if (layoutOk) {
+            [ctrl.window setFrame:NSMakeRect(100, 90, 1100, 700) display:NO];
+            [ctrl windowDidResize:resizeNote];
+            layoutOk = PLVerifyProcessesLayout(ctrl);
+        }
+        [ctrl.window setDelegate:nil];
+        [ctrl.window orderOut:nil];
+        int procsLayoutOk = layoutOk ? 1 : 0;
+
         printf("CHECK PULSE_CPU_OK: %d\n", cpuOk);
         printf("CHECK PULSE_MEM_OK: %d\n", memOk);
         printf("CHECK PULSE_PROCS_COUNT: %lu\n", (unsigned long)procCount);
         printf("CHECK PULSE_DISK_OK: %d\n", diskOk);
         printf("CHECK PULSE_UPTIME_OK: %d\n", uptimeOk);
         printf("CHECK PULSE_THEME_OK: %d\n", themeOk);
+        printf("CHECK PULSE_PROCESSES_LAYOUT_OK: %d\n", procsLayoutOk);
 
         if (!cpuOk)
             fails++;
@@ -1119,6 +1352,8 @@ static int PLRunSelfTest(void) {
         if (!uptimeOk)
             fails++;
         if (!themeOk)
+            fails++;
+        if (!procsLayoutOk)
             fails++;
 
         printf("PULSE_SELF_TEST_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);

@@ -62,12 +62,13 @@ assert_pulse_checks() {
     grep -q "CHECK PULSE_CPU_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_CPU_OK: 1"
     grep -q "CHECK PULSE_MEM_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_MEM_OK: 1"
     grep -q "CHECK PULSE_DISK_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_DISK_OK: 1"
+    grep -q "CHECK PULSE_PROCESSES_LAYOUT_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_PROCESSES_LAYOUT_OK: 1"
     grep -q "PULSE_SELF_TEST_RESULT=PASS FAILS=0" "$_log" || gate_die "[$_label] missing FAILS=0"
     _pcount=$(awk '/^CHECK PULSE_PROCS_COUNT:/ {print $3; exit}' "$_log" | tr -d '\r')
     if [ -z "$_pcount" ] || [ "$_pcount" -lt 5 ] 2>/dev/null; then
         gate_die "[$_label] CHECK PULSE_PROCS_COUNT expected >=5, got '${_pcount:-empty}'"
     fi
-    echo "OK [$_label] Pulse --self-test PASS (procs=$_pcount, FAILS=0)"
+    echo "OK [$_label] Pulse --self-test PASS (procs=$_pcount, layout=1, FAILS=0)"
 }
 
 gate_info "Building & staging Pulse.app (arm64 + amd64)"
@@ -258,6 +259,15 @@ PYEOF
 
     tr -d '\r' < "$_out/serial.log" > "$_out/guest-clean.txt"
     assert_pulse_checks "$_out/guest-clean.txt" "guest-$_arch"
+
+    _o2_spam=$(grep -c "unable to map glyph name" "$_out/guest-clean.txt" 2>/dev/null || true)
+    _o2_spam=$(printf '%s' "$_o2_spam" | tr -d ' \r\n')
+    if [ "${_o2_spam:-0}" -ne 0 ]; then
+        grep -n "unable to map glyph name" "$_out/guest-clean.txt" | head -n 20 >&2
+        cleanup_gate
+        gate_die "[$_arch] found $_o2_spam O2Font glyph-map spam lines in $_out/guest-clean.txt"
+    fi
+    echo "CHECK PULSE_O2FONT_SPAM_ZERO: 1"
 
     cleanup_gate
     trap - INT TERM EXIT

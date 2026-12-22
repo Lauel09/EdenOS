@@ -590,8 +590,26 @@ NSArray  *O2FontCopyTableTags(O2FontRef self) {
    return [self copyTableTags];
 }
 
+static BOOL O2ParseUppercaseHex(NSString *str, NSUInteger start, NSUInteger count, uint32_t *outVal) {
+   uint32_t value = 0;
+   for (NSUInteger i = 0; i < count; i++) {
+    unichar ch = [str characterAtIndex:(start + i)];
+    uint32_t digit;
+    if (ch >= '0' && ch <= '9')
+     digit = (uint32_t)(ch - '0');
+    else if (ch >= 'A' && ch <= 'F')
+     digit = (uint32_t)(ch - 'A' + 10);
+    else
+     return NO;
+    value = (value << 4) | digit;
+   }
+   if (outVal != NULL)
+    *outVal = value;
+   return YES;
+}
+
 uint16_t O2FontUnicodeForGlyphName(CFStringRef name){
-   struct {
+   static const struct {
     NSString *name;
     unichar   code;
    } entries[]={
@@ -4900,13 +4918,54 @@ uint16_t O2FontUnicodeForGlyphName(CFStringRef name){
 {@"zukatakana",0x30BA},
 {nil,0}
 };
+   if (name == NULL)
+    return 0;
+
+   NSString *glyphName = (NSString *)name;
+   NSUInteger length = [glyphName length];
+   if (length == 0 || [glyphName isEqualToString:@".notdef"])
+    return 0;
+
+   NSRange dotRange = [glyphName rangeOfString:@"."];
+   if (dotRange.location == 0)
+    return 0;
+   if (dotRange.location != NSNotFound) {
+    glyphName = [glyphName substringToIndex:dotRange.location];
+    length = [glyphName length];
+    if (length == 0)
+     return 0;
+   }
+
+   /* Standard Adobe Glyph List (AGL) uniXXXX / uniXXXXYYYY hex names */
+   if (length >= 7 && ((length - 3) % 4) == 0 && [glyphName hasPrefix:@"uni"]) {
+    uint32_t firstCP = 0;
+    BOOL allValid = YES;
+    for (NSUInteger pos = 3; pos < length; pos += 4) {
+     uint32_t cp = 0;
+     if (!O2ParseUppercaseHex(glyphName, pos, 4, &cp) || (cp >= 0xD800 && cp <= 0xDFFF)) {
+      allValid = NO;
+      break;
+     }
+     if (pos == 3)
+      firstCP = cp;
+    }
+    if (allValid)
+     return (uint16_t)firstCP;
+   }
+
+   /* Standard AGL uXXXX / uXXXXX / uXXXXXX hex names */
+   if (length >= 5 && length <= 7 && [glyphName characterAtIndex:0] == 'u') {
+    uint32_t cp = 0;
+    if (O2ParseUppercaseHex(glyphName, 1, length - 1, &cp) && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF)) {
+     return (cp <= 0xFFFF) ? (uint16_t)cp : 0;
+    }
+   }
+
    int i;
-   
-   for(i=0;entries[i].name!=nil;i++)
-    if([entries[i].name isEqualToString:(NSString *)name])
+   for (i = 0; entries[i].name != nil; i++)
+    if ([entries[i].name isEqualToString:glyphName])
      return entries[i].code;
-   
-   NSLog(@"%s %d unable to map glyph name %@",__FILE__,__LINE__,name);
+
    return 0;
 }
 
