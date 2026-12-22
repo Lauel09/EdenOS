@@ -199,6 +199,8 @@ SRCS = \
     NSSpellCheckerTagData.m \
     NSSpellingViewController.m \
     NSSplitView.m \
+    NSSplitViewController.m \
+    NSSplitViewItem.m \
     NSStackView.m \
     NSStatusBar.m \
     NSStatusItem.m \
@@ -488,6 +490,8 @@ HEADERS = \
     NSSpellProtocol.h \
     NSSpellingViewController.h \
     NSSplitView.h \
+    NSSplitViewController.h \
+    NSSplitViewItem.h \
     NSStackView.h \
     NSStatusBar.h \
     NSStatusItem.h \

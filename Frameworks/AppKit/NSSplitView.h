@@ -7,65 +7,73 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSView.h>
+#import <CoreAutoLayout/CoreAutoLayout.h>
+
+@class NSColor, NSSplitView;
 
 APPKIT_EXPORT NSString *const NSSplitViewDidResizeSubviewsNotification;
 APPKIT_EXPORT NSString *const NSSplitViewWillResizeSubviewsNotification;
 
-typedef enum {
+typedef NS_ENUM(NSInteger, NSSplitViewDividerStyle) {
     NSSplitViewDividerStyleThick = 1,
-    NSSplitViewDividerStyleThin,
-    NSSplitViewDividerStylePaneSplitter,
-} NSSplitViewDividerStyle;
+    NSSplitViewDividerStyleThin = 2,
+    NSSplitViewDividerStylePaneSplitter = 3,
+};
+
+@protocol NSSplitViewDelegate <NSObject>
+@optional
+- (BOOL)splitView:(NSSplitView *)splitView canCollapseSubview:(NSView *)subview;
+- (BOOL)splitView:(NSSplitView *)splitView shouldCollapseSubview:(NSView *)subview forDoubleClickOnDividerAtIndex:(NSInteger)dividerIndex;
+- (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)dividerIndex;
+- (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)dividerIndex;
+- (CGFloat)splitView:(NSSplitView *)splitView constrainSplitPosition:(CGFloat)proposedPosition ofSubviewAt:(NSInteger)dividerIndex;
+- (void)splitView:(NSSplitView *)splitView resizeSubviewsWithOldSize:(NSSize)oldSize;
+- (BOOL)splitView:(NSSplitView *)splitView shouldAdjustSizeOfSubview:(NSView *)view;
+- (BOOL)splitView:(NSSplitView *)splitView shouldHideDividerAtIndex:(NSInteger)dividerIndex;
+- (NSRect)splitView:(NSSplitView *)splitView effectiveRect:(NSRect)proposedEffectiveRect forDrawnRect:(NSRect)drawnRect ofDividerAtIndex:(NSInteger)dividerIndex;
+- (NSRect)splitView:(NSSplitView *)splitView additionalEffectiveRectOfDividerAtIndex:(NSInteger)dividerIndex;
+- (void)splitViewWillResizeSubviews:(NSNotification *)notification;
+- (void)splitViewDidResizeSubviews:(NSNotification *)notification;
+@end
 
 @interface NSSplitView : NSView {
-    id _delegate;
+    id<NSSplitViewDelegate> _delegate;
     BOOL _isVertical;
     NSSplitViewDividerStyle _dividerStyle;
+    BOOL _arrangesAllSubviews;
+    NSMutableArray *_arrangedSubviews;
+    NSMutableArray *_holdingPriorities;
+    NSString *_autosaveName;
 }
 
-- (id)delegate;
-- (BOOL)isVertical;
+@property (assign) id<NSSplitViewDelegate> delegate;
+@property (getter=isVertical) BOOL vertical;
+@property NSSplitViewDividerStyle dividerStyle;
+@property (copy) NSString *autosaveName;
+@property (readonly) CGFloat dividerThickness;
+@property (readonly, copy) NSColor *dividerColor;
 
-- (void)setDelegate:(id)delegate;
-- (void)setVertical:(BOOL)flag;
+@property BOOL arrangesAllSubviews;
+@property (readonly, copy) NSArray *arrangedSubviews;
+
+- (void)addArrangedSubview:(NSView *)view;
+- (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index;
+- (void)removeArrangedSubview:(NSView *)view;
+
+- (NSLayoutPriority)holdingPriorityForSubviewAtIndex:(NSInteger)subviewIndex;
+- (void)setHoldingPriority:(NSLayoutPriority)priority forSubviewAtIndex:(NSInteger)subviewIndex;
 
 - (void)adjustSubviews;
-
-- (float)dividerThickness;
 - (void)drawDividerInRect:(NSRect)rect;
 
 - (BOOL)isSubviewCollapsed:(NSView *)subview;
 
-- (void)setDividerStyle:(NSSplitViewDividerStyle)style;
-- (NSSplitViewDividerStyle)dividerStyle;
-
-/* Get the minimum or maximum possible position of a divider */
-- (float)minPossiblePositionOfDividerAtIndex:(int)index;
-- (float)maxPossiblePositionOfDividerAtIndex:(int)index;
-
-/** Set the position of a divider */
-- (void)setPosition:(float)position ofDividerAtIndex:(int)index;
+- (CGFloat)minPossiblePositionOfDividerAtIndex:(NSInteger)dividerIndex;
+- (CGFloat)maxPossiblePositionOfDividerAtIndex:(NSInteger)dividerIndex;
+- (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)dividerIndex;
 
 @end
 
-// nb. it looks like the API for this is changed in MacOS X, replacing splitView:constrainMix:max:ofSubviewAt
-// with two individual methods for each.
 @interface NSObject (NSSplitView_delegate)
-- (BOOL)splitView:(NSSplitView *)splitView canCollapseSubview:(NSView *)subview;
-- (BOOL)splitView:(NSSplitView *)splitView shouldCollapseSubview:(NSView *)subview forDoubleClickOnDividerAtIndex:(int)index;
-- (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(int)index;
-- (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(int)index;
-
 - (void)splitView:(NSSplitView *)splitView constrainMinCoordinate:(float *)min maxCoordinate:(float *)max ofSubviewAt:(int)index;
-- (float)splitView:(NSSplitView *)splitView constrainSplitPosition:(float)pos ofSubviewAt:(int)index;
-- (void)splitView:(NSSplitView *)splitView resizeSubviewsWithOldSize:(NSSize)size;
-
-- (BOOL)splitView:(NSSplitView *)splitView shouldAdjustSizeOfSubview:(NSView *)view;
-- (BOOL)splitView:(NSSplitView *)splitView shouldHideDividerAtIndex:(int)index;
-
-- (NSRect)splitView:(NSSplitView *)splitView effectiveRect:(NSRect)proposedEffectiveRect forDrawnRect:(NSRect)drawnRect ofDividerAtIndex:(int)index;
-- (NSRect)splitView:(NSSplitView *)splitView additionalEffectiveRectOfDividerAtIndex:(NSInteger)index;
-
-- (void)splitViewDidResizeSubviews:(NSNotification *)note;
-- (void)splitViewWillResizeSubviews:(NSNotification *)note;
 @end
