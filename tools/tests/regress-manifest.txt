@@ -81,3 +81,4 @@ tier2 | APP-ALACRITTY-1-alacritty | arm64 | sh tools/tests/desktop-e2e/app-score
 tier1 | APP-MACVIM-QL-quicklook | arm64 | sh tools/tests/HB-APP-MACVIM-QL-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-4-carbon | arm64 | sh tools/tests/HB-APP-sublime-carbon-gate.sh --arch {ARCH}
 tier1 | FND-CORESERVICES-LS-1 | arm64 | sh tools/tests/HB-FND-coreservices-ls-gate.sh --arch {ARCH}
+tier1 | APP-TRANSMISSION-QLUI | arm64 | sh tools/tests/HB-APP-TRANSMISSION-QLUI-gate.sh --arch {ARCH}

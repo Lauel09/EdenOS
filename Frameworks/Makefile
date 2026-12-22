@@ -30,6 +30,8 @@ SUBDIR += AppKit
 SUBDIR += ColorSync
 SUBDIR += ApplicationServices
 SUBDIR += Cocoa
+SUBDIR += QuickLookUI
+SUBDIR += Quartz
 .endif
 
 all: ${SUBDIR}
@@ -66,6 +68,8 @@ SUBDIR_DEPEND_QuartzCore = CoreFoundation Foundation CoreGraphics Onyx2D OpenGL 
 SUBDIR_DEPEND_AppKit = CoreFoundation CoreServices Foundation CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D
 SUBDIR_DEPEND_ApplicationServices = CoreGraphics CoreText ImageIO CoreServices ColorSync
 SUBDIR_DEPEND_Cocoa = AppKit CoreData Foundation ApplicationServices
+SUBDIR_DEPEND_QuickLookUI = CoreFoundation Foundation AppKit QuickLook
+SUBDIR_DEPEND_Quartz = QuickLookUI QuartzCore
 .endif
 
 .include <bsd.subdir.mk>
