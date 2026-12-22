@@ -143,6 +143,10 @@ extern NSSize _NSToolbarIconSizeSmall;
    _visibilityPriority=NSToolbarItemVisibilityPriorityStandard;
    _autovalidates=NO;
    _isEnabled=YES;
+   _navigational=NO;
+   _bordered=NO;
+   _title=[@"" copy];
+   _possibleLabels=[[NSSet alloc] init];
    [self _configureAsStandardItemIfNeeded];
 
    return self;
@@ -156,6 +160,8 @@ extern NSSize _NSToolbarIconSizeSmall;
    [_paletteLabel release];
    [_menuFormRepresentation release];
    [_view release];
+   [_title release];
+   [_possibleLabels release];
    [super dealloc];
 }
 
@@ -170,6 +176,10 @@ extern NSSize _NSToolbarIconSizeSmall;
    copy->_paletteLabel=[_paletteLabel copy];
    copy->_menuFormRepresentation=[_menuFormRepresentation copy];
    copy->_view=[_view copy];
+   copy->_title=[_title copy];
+   copy->_possibleLabels=[_possibleLabels copy];
+   copy->_navigational=_navigational;
+   copy->_bordered=_bordered;
 
    return copy;
 }
@@ -224,7 +234,7 @@ extern NSSize _NSToolbarIconSizeSmall;
    return _maxSize;
 }
 
--(NSInteger)visibilityPriority {
+-(NSToolbarItemVisibilityPriority)visibilityPriority {
    return _visibilityPriority;
 }
 
@@ -234,6 +244,22 @@ extern NSSize _NSToolbarIconSizeSmall;
 
 -(BOOL)allowsDuplicatesInToolbar {
    return NO;
+}
+
+-(BOOL)isNavigational {
+   return _navigational;
+}
+
+-(BOOL)isBordered {
+   return _bordered && [_title length] == 0;
+}
+
+-(NSString *)title {
+   return _title;
+}
+
+-(NSSet *)possibleLabels {
+   return _possibleLabels;
 }
 
 -(void)_didChange {
@@ -287,13 +313,37 @@ extern NSSize _NSToolbarIconSizeSmall;
    [self _didChange];
 }
 
--(void)setVisibilityPriority:(NSInteger)value {
-    _visibilityPriority=value;
+-(void)setVisibilityPriority:(NSToolbarItemVisibilityPriority)value {
+   _visibilityPriority=value;
    [self _didChange];
 }
 
 -(void)setAutovalidates:(BOOL)value {
    _autovalidates=value;
+}
+
+-(void)setNavigational:(BOOL)navigational {
+   _navigational=navigational;
+   [self _didChange];
+}
+
+-(void)setBordered:(BOOL)bordered {
+   _bordered=bordered;
+   [self _didChange];
+}
+
+-(void)setTitle:(NSString *)title {
+   NSString *copy = title ? [title copy] : [@"" copy];
+   [_title release];
+   _title = copy;
+   [self _didChange];
+}
+
+-(void)setPossibleLabels:(NSSet *)possibleLabels {
+   NSSet *copy = possibleLabels ? [possibleLabels copy] : [[NSSet alloc] init];
+   [_possibleLabels release];
+   _possibleLabels = copy;
+   [self _didChange];
 }
 
 
@@ -591,6 +641,14 @@ extern NSSize _NSToolbarIconSizeSmall;
     [self setAutovalidates:[coder decodeBoolForKey:@"NSToolbarItemAutovalidates"]];
     [self setToolTip:[coder decodeObjectForKey:@"NSToolbarItemToolTip"]];
     [self setVisibilityPriority:[coder decodeIntForKey:@"NSToolbarItemVisibilityPriority"]];
+    _title = [@"" copy];
+    _possibleLabels = [[NSSet alloc] init];
+    _navigational = [coder decodeBoolForKey:@"NSToolbarItemNavigational"];
+    _bordered = [coder decodeBoolForKey:@"NSToolbarItemBordered"];
+    NSString *decodedTitle = [coder decodeObjectForKey:@"NSToolbarItemTitle"];
+    if (decodedTitle != nil) {
+     [self setTitle:decodedTitle];
+    }
 
       /*
        NSToolbarIsUserRemovable = 1;

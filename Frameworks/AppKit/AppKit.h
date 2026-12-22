@@ -163,9 +163,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSTokenField.h>
 #import <AppKit/NSTokenFieldCell.h>
+#import <AppKit/NSSearchToolbarItem.h>
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbarItemGroup.h>
+#import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSTouchBar.h>
 #import <AppKit/NSATSTypesetter.h>
 #import <AppKit/NSKeyBindingManager.h>
@@ -180,6 +182,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSViewController+Storyboard.h>
 #import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSWindow+ToolbarStyle.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSWorkspace.h>
 

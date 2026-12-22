@@ -9,7 +9,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <AppKit/AppKitExport.h>
 
-@class NSString, NSMutableArray, NSArray, NSDictionary, NSNotification, NSMutableDictionary, NSWindow, NSView, NSToolbarItem, NSToolbarView, NSToolbarCustomizationPalette;
+@class NSString, NSMutableArray, NSArray, NSSet, NSDictionary, NSNotification, NSMutableDictionary, NSWindow, NSView, NSToolbarItem, NSToolbarView, NSToolbarCustomizationPalette;
+
+#ifndef EDEN_NS_TOOLBAR_IDENTIFIER_DEFINED
+#define EDEN_NS_TOOLBAR_IDENTIFIER_DEFINED
+typedef NSString *NSToolbarIdentifier;
+typedef NSString *NSToolbarItemIdentifier;
+#endif
 
 typedef enum {
     NSToolbarSizeModeDefault,
@@ -47,6 +53,7 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
     BOOL _allowsUserCustomization;
     BOOL _isLoadingConfiguration;
     BOOL _loadDefaultItems;
+    NSSet *_centeredItemIdentifiers;
 }
 
 - initWithIdentifier:(NSString *)identifier;
@@ -63,6 +70,8 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
 - (BOOL)autosavesConfiguration;
 - (BOOL)allowsUserCustomization;
 - (NSString *)selectedItemIdentifier;
+- (NSSet *)centeredItemIdentifiers;
+- (NSToolbarItemIdentifier)centeredItemIdentifier;
 
 - (void)setDelegate:delegate;
 - (void)setVisible:(BOOL)flag;
@@ -73,6 +82,8 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
 - (void)setAutosavesConfiguration:(BOOL)flag;
 - (void)setAllowsUserCustomization:(BOOL)flag;
 - (void)setSelectedItemIdentifier:(NSString *)identifier;
+- (void)setCenteredItemIdentifiers:(NSSet *)identifiers;
+- (void)setCenteredItemIdentifier:(NSToolbarItemIdentifier)identifier;
 
 - (void)insertItemWithItemIdentifier:(NSString *)identifier atIndex:(int)index;
 - (void)removeItemAtIndex:(int)index;
@@ -88,6 +99,16 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
 
 - (Class)toolbarItemClass;
 
+@end
+
+@protocol NSToolbarDelegate <NSObject>
+@optional
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier willBeInsertedIntoToolbar:(BOOL)flag;
+- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar;
+- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar;
+- (NSArray *)toolbarSelectableItemIdentifiers:(NSToolbar *)toolbar;
+- (void)toolbarWillAddItem:(NSNotification *)note;
+- (void)toolbarDidRemoveItem:(NSNotification *)note;
 @end
 
 @interface NSObject (NSToolbar_delegate)

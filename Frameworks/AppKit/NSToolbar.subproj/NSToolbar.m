@@ -86,6 +86,7 @@ NSString * const NSToolbarChangeAppearanceNotification = @"__NSToolbarChangeAppe
    _allowsUserCustomization=YES;
    _isLoadingConfiguration=NO;
    _loadDefaultItems=YES;
+   _centeredItemIdentifiers=[[NSSet alloc] init];
    
    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(toolbarChangedAppearance:) name:NSToolbarChangeAppearanceNotification object:nil];
    // these cause notification loops
@@ -104,6 +105,7 @@ NSString * const NSToolbarChangeAppearanceNotification = @"__NSToolbarChangeAppe
    [_defaultItems release];
    [_selectableItems release];
    [_identifiedItems release];
+   [_centeredItemIdentifiers release];
    _window=nil;
    [_view release];
    _palette=nil;
@@ -187,6 +189,14 @@ NSString * const NSToolbarChangeAppearanceNotification = @"__NSToolbarChangeAppe
 
 -(NSString *)selectedItemIdentifier {
    return _selectedItemIdentifier;
+}
+
+-(NSSet *)centeredItemIdentifiers {
+   return _centeredItemIdentifiers;
+}
+
+-(NSToolbarItemIdentifier)centeredItemIdentifier {
+   return [_centeredItemIdentifiers anyObject];
 }
 
 -(NSArray *)itemIdentifiers {
@@ -473,6 +483,21 @@ static BOOL isStandardItemIdentifier(NSString *identifier){
    [_view setNeedsDisplay:YES];
 }
 
+-(void)setCenteredItemIdentifiers:(NSSet *)identifiers {
+   NSSet *copy = identifiers ? [identifiers copy] : [[NSSet alloc] init];
+   [_centeredItemIdentifiers release];
+   _centeredItemIdentifiers = copy;
+   [_view layoutViews];
+}
+
+-(void)setCenteredItemIdentifier:(NSToolbarItemIdentifier)identifier {
+   if (identifier != nil) {
+      [self setCenteredItemIdentifiers:[NSSet setWithObject:identifier]];
+   } else {
+      [self setCenteredItemIdentifiers:[NSSet set]];
+   }
+}
+
 -(void)validateVisibleItems {
    NSArray *visibleItems=[self visibleItems];
    NSInteger i, count = [visibleItems count];
@@ -512,8 +537,12 @@ static BOOL isStandardItemIdentifier(NSString *identifier){
    [NSApp beginSheet:_palette modalForWindow:_window modalDelegate:self didEndSelector:@selector(sheetDidEnd:returnCode:contextInfo:) contextInfo:NULL];
 }
 
--(void)_setWindow:(NSWindow *)window {    
+-(void)_setWindow:(NSWindow *)window {
    _window=window;
+}
+
+-(NSWindow *)_window {
+   return _window;
 }
 
 -(NSArray *)_allowedToolbarItems {
@@ -552,6 +581,7 @@ static BOOL isStandardItemIdentifier(NSString *identifier){
       _allowsUserCustomization=[coder decodeBoolForKey:@"NSToolbarAllowsUserCustomization"];
       _isLoadingConfiguration=NO;
       _loadDefaultItems=NO;
+      _centeredItemIdentifiers=[[NSSet alloc] init];
       [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(toolbarChangedAppearance:) name:NSToolbarChangeAppearanceNotification object:nil];
       /*
        NSToolbarPrefersToBeShown = 1;

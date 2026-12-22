@@ -251,6 +251,7 @@ SRCS = \
     NSTokenFieldCell.m \
     NSToolTipWindow.m \
     NSTouchBar.m \
+    NSToolbar.subproj/NSSearchToolbarItem.m \
     NSToolbar.subproj/NSToolbar.m \
     NSToolbar.subproj/NSToolbarCustomizationPalette.m \
     NSToolbar.subproj/NSToolbarCustomizationView.m \
@@ -258,6 +259,7 @@ SRCS = \
     NSToolbar.subproj/NSToolbarItemGroup.m \
     NSToolbar.subproj/NSToolbarItemView.m \
     NSToolbar.subproj/NSToolbarView.m \
+    NSToolbar.subproj/NSTrackingSeparatorToolbarItem.m \
     NSTrackingArea.m \
     NSTreeNode.m \
     NSView.m \
@@ -270,6 +272,7 @@ SRCS = \
     NSVisualEffectView.m \
     NSWindow-Drag.m \
     NSWindow.m \
+    NSWindow+ToolbarStyle.m \
     RTF.subproj/NSRichTextReader.m \
     RTF.subproj/NSRichTextWriter.m \
     NSWindowAnimationContext.m \
@@ -544,6 +547,7 @@ HEADERS = \
     NSTokenFieldCell.h \
     NSToolTipWindow.h \
     NSTouchBar.h \
+    NSToolbar.subproj/NSSearchToolbarItem.h \
     NSToolbar.subproj/NSToolbar.h \
     NSToolbar.subproj/NSToolbarCustomizationPalette.h \
     NSToolbar.subproj/NSToolbarCustomizationView.h \
@@ -551,6 +555,7 @@ HEADERS = \
     NSToolbar.subproj/NSToolbarItemGroup.h \
     NSToolbar.subproj/NSToolbarItemView.h \
     NSToolbar.subproj/NSToolbarView.h \
+    NSToolbar.subproj/NSTrackingSeparatorToolbarItem.h \
     NSTrackingArea.h \
     NSTreeNode.h \
     NSUserInterfaceValidation.h \
@@ -565,6 +570,7 @@ HEADERS = \
     NSWindow-Drag.h \
     NSWindow-Private.h \
     NSWindow.h \
+    NSWindow+ToolbarStyle.h \
     NSWindowAnimationContext.h \
     RTF.subproj/NSRichTextReader.h \
     RTF.subproj/NSRichTextWriter.h \

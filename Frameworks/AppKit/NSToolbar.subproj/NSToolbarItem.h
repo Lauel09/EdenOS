@@ -11,7 +11,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSUserInterfaceValidation.h>
 
-@class NSString, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView;
+@class NSString, NSSet, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView;
+
+#ifndef EDEN_NS_TOOLBAR_IDENTIFIER_DEFINED
+#define EDEN_NS_TOOLBAR_IDENTIFIER_DEFINED
+typedef NSString *NSToolbarIdentifier;
+typedef NSString *NSToolbarItemIdentifier;
+#endif
+
+typedef NSInteger NSToolbarItemVisibilityPriority;
 
 enum {
     NSToolbarItemVisibilityPriorityStandard = 0,
@@ -46,9 +54,13 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
 
     NSSize _minSize;
     NSSize _maxSize;
-    NSInteger _visibilityPriority;
+    NSToolbarItemVisibilityPriority _visibilityPriority;
     BOOL _autovalidates;
     BOOL _isEnabled;
+    BOOL _navigational;
+    BOOL _bordered;
+    NSString *_title;
+    NSSet *_possibleLabels;
 }
 
 - initWithItemIdentifier:(NSString *)identifier;
@@ -62,9 +74,13 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
 - (NSView *)view;
 - (NSSize)minSize;
 - (NSSize)maxSize;
-- (NSInteger)visibilityPriority;
+- (NSToolbarItemVisibilityPriority)visibilityPriority;
 - (BOOL)autovalidates;
 - (BOOL)allowsDuplicatesInToolbar;
+- (BOOL)isNavigational;
+- (BOOL)isBordered;
+- (NSString *)title;
+- (NSSet *)possibleLabels;
 
 - (void)setLabel:(NSString *)label;
 - (void)setPaletteLabel:(NSString *)label;
@@ -72,8 +88,12 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
 - (void)setView:(NSView *)view;
 - (void)setMinSize:(NSSize)size;
 - (void)setMaxSize:(NSSize)size;
-- (void)setVisibilityPriority:(NSInteger)value;
+- (void)setVisibilityPriority:(NSToolbarItemVisibilityPriority)value;
 - (void)setAutovalidates:(BOOL)value;
+- (void)setNavigational:(BOOL)navigational;
+- (void)setBordered:(BOOL)bordered;
+- (void)setTitle:(NSString *)title;
+- (void)setPossibleLabels:(NSSet *)possibleLabels;
 
 - (NSImage *)image;
 - target;

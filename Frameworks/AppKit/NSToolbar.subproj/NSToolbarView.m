@@ -27,6 +27,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSWindow+ToolbarStyle.h>
+#import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMenu.h>
 
@@ -37,6 +39,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSToolbarItem *)_itemForItemIdentifier:(NSString*)identifier willBeInsertedIntoToolbar:(BOOL)toolbar;
 -(void)_setItemsWithIdentifiersFromArray:(NSArray *)identifiers;
 -(NSArray *)itemIdentifiers;
+-(NSWindow *)_window;
+@end
+
+@interface NSTrackingSeparatorToolbarItem (Private)
+-(CGFloat)_edenTrackedDividerXInView:(NSView *)targetView;
 @end
 
 @interface NSToolbarItem(private)
@@ -219,10 +226,69 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
    }
 
+   NSWindow *win = [_toolbar _window];
+   NSWindowToolbarStyle tbStyle = win ? [win toolbarStyle] : NSWindowToolbarStyleAutomatic;
+   if (tbStyle == NSWindowToolbarStyleUnified) {
+    resultHeight = 52.0;
+   } else if (tbStyle == NSWindowToolbarStyleUnifiedCompact) {
+    resultHeight = 38.0;
+   } else if (tbStyle == NSWindowToolbarStyleAutomatic && win != nil &&
+              (([win styleMask] & NSWindowStyleMaskFullSizeContentView) != 0 ||
+               [win titleVisibility] == NSWindowTitleHidden)) {
+    resultHeight = 52.0;
+   }
+
    if(setFrame){
     NSRect frame=[self frame];
 
     [self setFrame:NSMakeRect(frame.origin.x,frame.origin.y,desiredWidth,resultHeight)];
+   }
+
+   if (tbStyle == NSWindowToolbarStylePreference && totalVisibleNonSpace > 0) {
+    CGFloat maxItemW = 0.0;
+    for (i = 0; i < count; i++) {
+     if (visible[i] && notSpace[i] && frames[i].size.width > maxItemW) {
+      maxItemW = frames[i].size.width;
+     }
+    }
+    CGFloat totalPrefW = maxItemW * (CGFloat)totalVisibleNonSpace;
+    CGFloat startX = floor((desiredWidth - totalPrefW) * 0.5);
+    if (startX < leftMargin) {
+     startX = leftMargin;
+    }
+    CGFloat px = startX;
+    for (i = 0; i < count; i++) {
+     NSToolbarItem *item = [items objectAtIndex:i];
+     if (!visible[i] || !notSpace[i]) {
+      [[item _enclosingView] removeFromSuperview];
+      continue;
+     }
+     frames[i].size.width = maxItemW;
+     frames[i].origin.x = px;
+     frames[i].origin.y = floor((resultHeight - frames[i].size.height) * 0.5);
+     [item _setItemViewFrame:frames[i]];
+     if ([item _enclosingView] != self) {
+      [self addSubview:[item _enclosingView]];
+     }
+     [[item _enclosingView] setToolTip:[item toolTip]];
+     px += maxItemW;
+    }
+    [self setNeedsDisplay:YES];
+    return;
+   }
+
+   NSSet *centeredIds = [_toolbar centeredItemIdentifiers];
+   CGFloat centeredTotalW = 0.0;
+   NSInteger firstCenteredIdx = -1;
+   if ([centeredIds count] > 0) {
+    for (i = 0; i < count; i++) {
+     if (visible[i] && [centeredIds containsObject:[[items objectAtIndex:i] itemIdentifier]]) {
+      if (firstCenteredIdx < 0) {
+       firstCenteredIdx = i;
+      }
+      centeredTotalW += frames[i].size.width;
+     }
+    }
    }
 
    CGFloat x=leftMargin;
@@ -232,8 +298,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     if(!visible[i])
      [[item _enclosingView] removeFromSuperview];
     else {
+     if ([item isKindOfClass:[NSTrackingSeparatorToolbarItem class]]) {
+      CGFloat divX = [(NSTrackingSeparatorToolbarItem *)item _edenTrackedDividerXInView:self];
+      if (divX >= leftMargin && divX <= desiredWidth - rightMargin) {
+       x = divX;
+      }
+     } else if (i == firstCenteredIdx && centeredTotalW > 0.0) {
+      CGFloat idealX = floor((desiredWidth - centeredTotalW) * 0.5);
+      if (idealX > x && idealX + centeredTotalW <= desiredWidth - rightMargin) {
+       x = idealX;
+      }
+     }
 
      frames[i].origin.x=x;
+     frames[i].origin.y=floor((resultHeight - frames[i].size.height) * 0.5);
      [item _setItemViewFrame:frames[i]];
      if([item _enclosingView]!=self)
       [self addSubview:[item _enclosingView]];
@@ -250,6 +328,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)drawRect:(NSRect)rect {
    NSRect bounds = [self bounds];
+   NSWindow *win = [_toolbar _window];
+   BOOL transparent = win ? [win titlebarAppearsTransparent] : NO;
+   NSTitlebarSeparatorStyle sepStyle = win ? [win titlebarSeparatorStyle] : NSTitlebarSeparatorStyleAutomatic;
    NSAppearance *effApp = [self effectiveAppearance];
    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
    CUIHarmonyAppearance appCode = effApp
@@ -257,17 +338,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        : CUIHarmonyAppearanceLight;
    CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
 
-   double r = 0.94, g = 0.94, b = 0.93, a = 1.0;
-   if (CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBackgroundColor", &r, &g, &b, &a)) {
-       [[NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a] setFill];
-       NSRectFill(rect);
+   if (!transparent) {
+       double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
+       if (CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBackgroundColor", &r, &g, &b, &a)) {
+           [[NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a] setFill];
+           NSRectFill(rect);
+       } else {
+           [[NSColor windowBackgroundColor] setFill];
+           NSRectFill(rect);
+       }
    }
-   double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.14;
-   double bw = 1.0;
-   CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa);
-   CUIHarmonyThemeGetMetric(family, "borderWidth", &bw);
-   [[NSColor colorWithSRGBRed:(CGFloat)sr green:(CGFloat)sg blue:(CGFloat)sb alpha:(CGFloat)sa] setFill];
-   NSRectFill(NSMakeRect(bounds.origin.x, bounds.origin.y, bounds.size.width, (CGFloat)(bw >= 1.0 ? bw : 1.0)));
+   if (sepStyle != NSTitlebarSeparatorStyleNone) {
+       double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.0;
+       double bw = 1.0;
+       if (CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa)) {
+           [[NSColor colorWithSRGBRed:(CGFloat)sr green:(CGFloat)sg blue:(CGFloat)sb alpha:(CGFloat)sa] setFill];
+       } else {
+           [[NSColor separatorColor] setFill];
+       }
+       CUIHarmonyThemeGetMetric(family, "borderWidth", &bw);
+       NSRectFill(NSMakeRect(bounds.origin.x, bounds.origin.y, bounds.size.width, (CGFloat)(bw >= 1.0 ? bw : 1.0)));
+   }
 
    if(_overflow){
     NSSize imageSize=[[self overflowImage] size];

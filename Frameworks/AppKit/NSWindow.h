@@ -19,14 +19,48 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSView, NSViewController, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen, NSText, NSTextView, CGWindow, NSPasteboard, NSSheetContext, NSUndoManager, NSButton, NSButtonCell, NSDrawer, NSDockTile, NSToolbar, NSWindowAnimationContext, NSTrackingArea, NSThemeFrame, NSWindowController, NSMenuItem, CARenderer;
 
-enum {
-    NSBorderlessWindowMask = 0x00,
-    NSTitledWindowMask = 0x01,
-    NSClosableWindowMask = 0x02,
-    NSMiniaturizableWindowMask = 0x04,
-    NSResizableWindowMask = 0x08,
-    NSTexturedBackgroundWindowMask = 0x100,
+typedef NS_OPTIONS(NSUInteger, NSWindowStyleMask) {
+    NSWindowStyleMaskBorderless = 0,
+    NSWindowStyleMaskTitled = 1 << 0,
+    NSWindowStyleMaskClosable = 1 << 1,
+    NSWindowStyleMaskMiniaturizable = 1 << 2,
+    NSWindowStyleMaskResizable = 1 << 3,
+    NSWindowStyleMaskTexturedBackground = 1 << 8,
+    NSWindowStyleMaskFullSizeContentView = 1 << 15,
 };
+
+enum {
+    NSBorderlessWindowMask = NSWindowStyleMaskBorderless,
+    NSTitledWindowMask = NSWindowStyleMaskTitled,
+    NSClosableWindowMask = NSWindowStyleMaskClosable,
+    NSMiniaturizableWindowMask = NSWindowStyleMaskMiniaturizable,
+    NSResizableWindowMask = NSWindowStyleMaskResizable,
+    NSTexturedBackgroundWindowMask = NSWindowStyleMaskTexturedBackground,
+    NSFullSizeContentViewWindowMask = NSWindowStyleMaskFullSizeContentView,
+};
+
+typedef NS_ENUM(NSInteger, NSWindowTitleVisibility) {
+    NSWindowTitleVisible = 0,
+    NSWindowTitleHidden = 1,
+};
+
+typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
+    NSWindowToolbarStyleAutomatic = 0,
+    NSWindowToolbarStyleExpanded = 1,
+    NSWindowToolbarStylePreference = 2,
+    NSWindowToolbarStyleUnified = 3,
+    NSWindowToolbarStyleUnifiedCompact = 4,
+};
+
+#ifndef EDEN_NS_TITLEBAR_SEPARATOR_STYLE_DEFINED
+#define EDEN_NS_TITLEBAR_SEPARATOR_STYLE_DEFINED
+typedef NS_ENUM(NSInteger, NSTitlebarSeparatorStyle) {
+    NSTitlebarSeparatorStyleAutomatic = 0,
+    NSTitlebarSeparatorStyleNone = 1,
+    NSTitlebarSeparatorStyleLine = 2,
+    NSTitlebarSeparatorStyleShadow = 3,
+};
+#endif
 
 typedef enum {
     NSBackingStoreRetained = 0,
