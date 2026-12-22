@@ -2275,12 +2275,18 @@ static int SSRunEdenAuth(NSArray<NSString *> *args, NSString *stdinPassword, NSS
 - (BOOL)_harmonyOptInBoolForKey:(CFStringRef)key {
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
+    CFPreferencesAppSynchronize(CFSTR("org.edenos.Harmony"));
     CFPropertyListRef val = CFPreferencesCopyValue(
         key, CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     BOOL enabled = NO;
     if (val) {
         if (CFGetTypeID(val) == CFBooleanGetTypeID()) {
             enabled = CFBooleanGetValue((CFBooleanRef)val) ? YES : NO;
+        } else if (CFGetTypeID(val) == CFNumberGetTypeID()) {
+            int num = 0;
+            if (CFNumberGetValue((CFNumberRef)val, kCFNumberIntType, &num)) {
+                enabled = (num != 0);
+            }
         }
         CFRelease(val);
     }
@@ -2293,6 +2299,7 @@ static int SSRunEdenAuth(NSArray<NSString *> *args, NSString *stdinPassword, NSS
                           kCFPreferencesAnyHost);
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
+    CFPreferencesAppSynchronize(CFSTR("org.edenos.Harmony"));
     return YES;
 }
 

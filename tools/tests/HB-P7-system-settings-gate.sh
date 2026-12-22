@@ -108,6 +108,7 @@ run_host_checks() {
     verify_arch_and_otool "$ROOT/out/system-settings/amd64/System Settings.app/Contents/MacOS/System Settings" "x86_64"
 
     EDEN_WALLPAPERS_DIR="$WALLPAPERS_DIR" "$host_app" --smoke-test-headless | tee "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_PRIVACY_POSTURE=PASS default_off=1 on_posture=1 off_posture=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_RESULT=PASS FAILS=0$" "$OUT/host-smoke.log"
 
     local host_probe="$OUT/host-probe"
@@ -253,6 +254,7 @@ PY
     check  "GUI shell sidebar 8-row hit-test" "^SS_GUI_SMOKE_SIDEBAR_HITTEST=PASS"
     check  "GUI shell immediate external theme sync" "^SS_GUI_SMOKE_THEME=PASS dark_sync=1 light_sync=1"
     check  "GUI shell display scale readback" "^SS_GUI_SMOKE_DISPLAY_SCALE=PASS"
+    check  "GUI shell Privacy Posture live toggle" "^SS_GUI_SMOKE_PRIVACY_POSTURE=PASS default_off=1 on_posture=1 off_posture=1$"
     check  "GUI smoke exit code 0" "^GUI_SMOKE_RC=0$"
     check  "Pane 1: About sysctl/statvfs" "PASS  ABOUT_SYSCTL_STATVFS"
     check  "Pane 2: Wallpapers staged & thumbnail" "PASS  WALLPAPER_STAGED_AND_THUMBNAIL"

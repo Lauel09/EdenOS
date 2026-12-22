@@ -119,10 +119,18 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 @interface SSToggleSwitch : NSSwitch {
     __weak id _ssTarget;
     SEL _ssAction;
+    BOOL _ssDisabled;
 }
 @end
 
 @implementation SSToggleSwitch
+- (BOOL)isEnabled {
+    return !_ssDisabled;
+}
+- (void)setEnabled:(BOOL)enabled {
+    _ssDisabled = !enabled;
+    [self setNeedsDisplay:YES];
+}
 - (id)target {
     return _ssTarget;
 }
@@ -134,6 +142,39 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 }
 - (void)setAction:(SEL)action {
     _ssAction = action;
+}
+- (void)performClick:(id)sender {
+    (void)sender;
+    if (_ssDisabled)
+        return;
+    [self setState:([self state] == NSControlStateValueOn ? NSControlStateValueOff
+                                                          : NSControlStateValueOn)];
+    [self setNeedsDisplay:YES];
+    id target = _ssTarget;
+    SEL action = _ssAction;
+    if (target && action) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [target performSelector:action withObject:self];
+#pragma clang diagnostic pop
+    }
+}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    [self performClick:self];
+}
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+}
+- (void)rightMouseDown:(NSEvent *)event {
+    (void)event;
+}
+- (void)rightMouseUp:(NSEvent *)event {
+    (void)event;
 }
 - (BOOL)isOpaque {
     return NO;
@@ -643,6 +684,20 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 - (void)scheduleRebuildUI {
     if (self.rebuildScheduled)
         return;
+    if ([NSThread isMainThread]) {
+        self.rebuildScheduled = YES;
+        [self rebuildUI];
+        self.rebuildScheduled = NO;
+        [self.rootView setNeedsDisplay:YES];
+        [[self.rootView superview] setNeedsDisplay:YES];
+        NSWindow *win = [self.rootView window];
+        if (win && [win isVisible]) {
+            [[win contentView] setNeedsDisplay:YES];
+            [win display];
+            [win flushWindow];
+        }
+        return;
+    }
     self.rebuildScheduled = YES;
     __weak SSBasePaneController *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -654,8 +709,11 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         [strongSelf.rootView setNeedsDisplay:YES];
         [[strongSelf.rootView superview] setNeedsDisplay:YES];
         NSWindow *win = [strongSelf.rootView window];
-        [win displayIfNeeded];
-        [win flushWindowIfNeeded];
+        if (win && [win isVisible]) {
+            [[win contentView] setNeedsDisplay:YES];
+            [win display];
+            [win flushWindow];
+        }
     });
     if (NSApp) {
         NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
@@ -887,31 +945,26 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 - (void)selectLightMode:(id)sender {
     (void)sender;
     [[SSBackend sharedBackend] setDarkMode:NO];
-    [self scheduleRebuildUI];
 }
 
 - (void)selectDarkMode:(id)sender {
     (void)sender;
     [[SSBackend sharedBackend] setDarkMode:YES];
-    [self scheduleRebuildUI];
 }
 
 - (void)selectThemeFamilySegment:(NSSegmentedControl *)sender {
     NSInteger seg = [sender selectedSegment];
     [[SSBackend sharedBackend] setHarmonyThemeFamily:(seg == 1 ? 1 : 0)];
-    [self scheduleRebuildUI];
 }
 
 - (void)selectAccentSwatch:(SSAccentSwatchView *)sender {
     NSInteger tag = sender.accentTag;
     [[SSBackend sharedBackend] setHarmonyAccentColor:tag];
-    [self scheduleRebuildUI];
 }
 
 - (void)toggleBackdropBlur:(NSSwitch *)sender {
     BOOL en = ([sender state] == NSControlStateValueOn);
     [[SSBackend sharedBackend] setBackdropBlurEnabled:en];
-    [self scheduleRebuildUI];
 }
 
 - (void)selectWallpaperTile:(SSWallpaperTileView *)sender {
@@ -2146,32 +2199,96 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 @property (nonatomic, strong) NSSwitch *locationSwitch;
 @property (nonatomic, strong) NSSwitch *telemetrySwitch;
 @property (nonatomic, strong) NSSwitch *cloudSyncSwitch;
+@property (nonatomic, strong) NSTextField *aiSubtitleLabel;
+@property (nonatomic, strong) NSTextField *locationSubtitleLabel;
+@property (nonatomic, strong) NSTextField *telemetrySubtitleLabel;
+@property (nonatomic, strong) NSTextField *cloudSyncSubtitleLabel;
+@property (nonatomic, strong) SSAlignedLabelView *postureValueLabel;
 @end
 
 @implementation SSPrivacyPaneController
 
+- (NSString *)_postureStringForCount:(NSInteger)enabledCount {
+    return (enabledCount == 0) ? @"All optional services off (zero phone-home)"
+                               : [NSString stringWithFormat:@"%ld of 4 opt-in services enabled",
+                                                            (long)enabledCount];
+}
+
+- (NSString *)privacyPostureText {
+    if (self.postureValueLabel && self.postureValueLabel.text.length > 0) {
+        return self.postureValueLabel.text;
+    }
+    SSBackend *be = [SSBackend sharedBackend];
+    NSInteger enabledCount =
+        ([be isLocalAIEnabled] ? 1 : 0) + ([be isLocationServicesEnabled] ? 1 : 0) +
+        ([be isDiagnosticsTelemetryEnabled] ? 1 : 0) + ([be isCloudSyncEnabled] ? 1 : 0);
+    return [self _postureStringForCount:enabledCount];
+}
+
+- (void)_refreshPrivacyStatusViews {
+    SSBackend *be = [SSBackend sharedBackend];
+    BOOL aiOn = [be isLocalAIEnabled];
+    BOOL locOn = [be isLocationServicesEnabled];
+    BOOL telOn = [be isDiagnosticsTelemetryEnabled];
+    BOOL cloudOn = [be isCloudSyncEnabled];
+
+    [self.aiSwitch setState:(aiOn ? NSControlStateValueOn : NSControlStateValueOff)];
+    [self.locationSwitch setState:(locOn ? NSControlStateValueOn : NSControlStateValueOff)];
+    [self.telemetrySwitch setState:(telOn ? NSControlStateValueOn : NSControlStateValueOff)];
+    [self.cloudSyncSwitch setState:(cloudOn ? NSControlStateValueOn : NSControlStateValueOff)];
+
+    [self.aiSubtitleLabel
+        setStringValue:aiOn ? @"Local on-device inference enabled (no cloud prompts)"
+                            : @"Off by default. Zero background models or cloud prompts."];
+    [self.locationSubtitleLabel
+        setStringValue:locOn ? @"Apps may request device location with your permission"
+                             : @"Off by default. No app or service accesses your location."];
+    [self.telemetrySubtitleLabel
+        setStringValue:telOn
+                           ? @"Opted in to share anonymized diagnostic summaries"
+                           : @"Off by default. Zero crash or analytics uploads; logs stay local."];
+    [self.cloudSyncSubtitleLabel
+        setStringValue:cloudOn
+                           ? @"Opted in to sync preferences and files across devices"
+                           : @"Off by default. All settings and data stay local to this device."];
+
+    NSInteger enabledCount = (aiOn ? 1 : 0) + (locOn ? 1 : 0) + (telOn ? 1 : 0) + (cloudOn ? 1 : 0);
+    [self.postureValueLabel setStringValue:[self _postureStringForCount:enabledCount]];
+
+    [self.postureValueLabel setNeedsDisplay:YES];
+    [[self.postureValueLabel superview] setNeedsDisplay:YES];
+    [self.rootView setNeedsDisplay:YES];
+    [[self.rootView superview] setNeedsDisplay:YES];
+    NSWindow *win = [self.rootView window];
+    if (win && [win isVisible]) {
+        [[win contentView] setNeedsDisplay:YES];
+        [win display];
+        [win flushWindow];
+    }
+}
+
 - (void)toggleLocalAI:(NSSwitch *)sender {
     BOOL enabled = ([sender state] == NSControlStateValueOn);
     [[SSBackend sharedBackend] setLocalAIEnabled:enabled];
-    [self scheduleRebuildUI];
+    [self _refreshPrivacyStatusViews];
 }
 
 - (void)toggleLocationServices:(NSSwitch *)sender {
     BOOL enabled = ([sender state] == NSControlStateValueOn);
     [[SSBackend sharedBackend] setLocationServicesEnabled:enabled];
-    [self scheduleRebuildUI];
+    [self _refreshPrivacyStatusViews];
 }
 
 - (void)toggleDiagnosticsTelemetry:(NSSwitch *)sender {
     BOOL enabled = ([sender state] == NSControlStateValueOn);
     [[SSBackend sharedBackend] setDiagnosticsTelemetryEnabled:enabled];
-    [self scheduleRebuildUI];
+    [self _refreshPrivacyStatusViews];
 }
 
 - (void)toggleCloudSync:(NSSwitch *)sender {
     BOOL enabled = ([sender state] == NSControlStateValueOn);
     [[SSBackend sharedBackend] setCloudSyncEnabled:enabled];
-    [self scheduleRebuildUI];
+    [self _refreshPrivacyStatusViews];
 }
 
 - (void)rebuildUI {
@@ -2205,10 +2322,12 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     [card addSubview:SSMakeLabel(NSMakeRect(16, 12, cardW - 88, 20),
                                  @"AI & FoundationModels (Local/On-Device)", 13.0,
                                  NSFontWeightMedium, [NSColor labelColor])];
-    [card addSubview:SSMakeLabel(NSMakeRect(16, 34, cardW - 88, 18),
-                                 aiOn ? @"Local on-device inference enabled (no cloud prompts)"
-                                      : @"Off by default. Zero background models or cloud prompts.",
-                                 11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.aiSubtitleLabel =
+        SSMakeLabel(NSMakeRect(16, 34, cardW - 88, 18),
+                    aiOn ? @"Local on-device inference enabled (no cloud prompts)"
+                         : @"Off by default. Zero background models or cloud prompts.",
+                    11.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
+    [card addSubview:self.aiSubtitleLabel];
     self.aiSwitch =
         SSMakeSwitch(NSMakeRect(cardW - 54, 22, 38, 22), aiOn, self, @selector(toggleLocalAI:));
     [card addSubview:self.aiSwitch];
@@ -2218,11 +2337,12 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     CGFloat r1 = rowH;
     [card addSubview:SSMakeLabel(NSMakeRect(16, r1 + 12, cardW - 88, 20), @"Location Services",
                                  13.0, NSFontWeightMedium, [NSColor labelColor])];
-    [card
-        addSubview:SSMakeLabel(NSMakeRect(16, r1 + 34, cardW - 88, 18),
-                               locOn ? @"Apps may request device location with your permission"
-                                     : @"Off by default. No app or service accesses your location.",
-                               11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.locationSubtitleLabel =
+        SSMakeLabel(NSMakeRect(16, r1 + 34, cardW - 88, 18),
+                    locOn ? @"Apps may request device location with your permission"
+                          : @"Off by default. No app or service accesses your location.",
+                    11.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
+    [card addSubview:self.locationSubtitleLabel];
     self.locationSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, r1 + 22, 38, 22), locOn, self,
                                        @selector(toggleLocationServices:));
     [card addSubview:self.locationSwitch];
@@ -2233,12 +2353,12 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     [card
         addSubview:SSMakeLabel(NSMakeRect(16, r2 + 12, cardW - 88, 20), @"Diagnostics & Telemetry",
                                13.0, NSFontWeightMedium, [NSColor labelColor])];
-    [card
-        addSubview:SSMakeLabel(
-                       NSMakeRect(16, r2 + 34, cardW - 88, 18),
-                       telOn ? @"Opted in to share anonymized diagnostic summaries"
-                             : @"Off by default. Zero crash or analytics uploads; logs stay local.",
-                       11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.telemetrySubtitleLabel =
+        SSMakeLabel(NSMakeRect(16, r2 + 34, cardW - 88, 18),
+                    telOn ? @"Opted in to share anonymized diagnostic summaries"
+                          : @"Off by default. Zero crash or analytics uploads; logs stay local.",
+                    11.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
+    [card addSubview:self.telemetrySubtitleLabel];
     self.telemetrySwitch = SSMakeSwitch(NSMakeRect(cardW - 54, r2 + 22, 38, 22), telOn, self,
                                         @selector(toggleDiagnosticsTelemetry:));
     [card addSubview:self.telemetrySwitch];
@@ -2248,12 +2368,12 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     CGFloat r3 = rowH * 3.0;
     [card addSubview:SSMakeLabel(NSMakeRect(16, r3 + 12, cardW - 88, 20), @"Cloud Sync", 13.0,
                                  NSFontWeightMedium, [NSColor labelColor])];
-    [card addSubview:SSMakeLabel(
-                         NSMakeRect(16, r3 + 34, cardW - 88, 18),
-                         cloudOn
-                             ? @"Opted in to sync preferences and files across devices"
-                             : @"Off by default. All settings and data stay local to this device.",
-                         11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.cloudSyncSubtitleLabel =
+        SSMakeLabel(NSMakeRect(16, r3 + 34, cardW - 88, 18),
+                    cloudOn ? @"Opted in to sync preferences and files across devices"
+                            : @"Off by default. All settings and data stay local to this device.",
+                    11.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
+    [card addSubview:self.cloudSyncSubtitleLabel];
     self.cloudSyncSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, r3 + 22, 38, 22), cloudOn, self,
                                         @selector(toggleCloudSync:));
     [card addSubview:self.cloudSyncSwitch];
@@ -2263,12 +2383,14 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
     NSInteger enabledCount = (aiOn ? 1 : 0) + (locOn ? 1 : 0) + (telOn ? 1 : 0) + (cloudOn ? 1 : 0);
     SSFlippedView *postureCard = SSMakeCard(NSMakeRect(24, y, cardW, 44));
-    SSAddKeyValueRow(
-        postureCard, 2, cardW, @"Privacy Posture",
-        (enabledCount == 0)
-            ? @"All optional services off (zero phone-home)"
-            : [NSString stringWithFormat:@"%ld of 4 opt-in services enabled", (long)enabledCount],
-        NO);
+    NSTextField *postureKey = SSMakeLabel(NSMakeRect(16, 12, 170, 20), @"Privacy Posture", 13.0,
+                                          NSFontWeightRegular, [NSColor labelColor]);
+    self.postureValueLabel = SSMakeAlignedLabel(
+        NSMakeRect(190, 12, cardW - 206, 20), [self _postureStringForCount:enabledCount], 13.0,
+        NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
+    [self.postureValueLabel setAutoresizingMask:NSViewWidthSizable];
+    [postureCard addSubview:postureKey];
+    [postureCard addSubview:self.postureValueLabel];
     [root addSubview:postureCard];
     y += 68.0;
 

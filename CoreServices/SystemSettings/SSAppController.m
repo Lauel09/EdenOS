@@ -8,6 +8,11 @@
 
 static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.SelectPane";
 
+@interface SSPrivacyPaneController (SSSmokeSupport)
+- (NSSwitch *)aiSwitch;
+- (NSString *)privacyPostureText;
+@end
+
 @implementation SSPaneDescriptor
 @end
 
@@ -477,11 +482,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)profileHeaderClicked:(id)sender {
     (void)sender;
-    __weak SSAppController *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [weakSelf selectPaneByNameOrURL:@"users"];
-    });
-    [self _wakeMainRunLoop];
+    [self selectPaneByNameOrURL:@"users"];
 }
 
 - (void)_buildWindow {
@@ -619,11 +620,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     NSString *paneID = [row.paneIdentifier copy];
     if (paneID.length == 0)
         return;
-    __weak SSAppController *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [weakSelf selectPaneByNameOrURL:paneID];
-    });
-    [self _wakeMainRunLoop];
+    [self selectPaneByNameOrURL:paneID];
 }
 
 - (void)searchFieldChanged:(id)sender {
@@ -683,7 +680,13 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [self.detailScrollView setBackgroundColor:[SSTheme currentTheme].detailBackground];
 
     [self _rebuildSidebarRows];
-    [self.window displayIfNeeded];
+    if ([self.window isVisible]) {
+        [[self.window contentView] setNeedsDisplay:YES];
+        [self.window display];
+        [self.window flushWindow];
+    } else {
+        [self.window displayIfNeeded];
+    }
     if (getenv("SS_VF6E_READY_MARKER")) {
         printf("SS_VF6E_PANE_READY=%s\n", [self.currentPaneID UTF8String]);
         fflush(stdout);
@@ -770,8 +773,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [self.splitView setNeedsDisplay:YES];
     [[self.window contentView] setNeedsDisplay:YES];
     [[[self.window contentView] superview] setNeedsDisplay:YES];
-    [self.window display];
-    [self.window flushWindow];
+    if ([self.window isVisible]) {
+        [self.window display];
+        [self.window flushWindow];
+    }
     _applyingLocalTheme = NO;
     if (getenv("SS_VF6E_READY_MARKER")) {
         printf("SS_VF6E_THEME_READY=%d\n", th.dark ? 1 : 0);
@@ -1033,6 +1038,34 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     BOOL scaleOk = (scale == 1.0 || scale == 2.0);
     printf("SS_GUI_SMOKE_DISPLAY_SCALE=%s scale=%.1f\n", scaleOk ? "PASS" : "FAIL", scale);
     if (!scaleOk)
+        fails++;
+
+    /* 8. Verify Privacy Posture live toggle ON -> OFF updates immediately & leaves all 4 OFF */
+    [self selectPaneByNameOrURL:@"privacy"];
+    SSPrivacyPaneController *privCtrl = (SSPrivacyPaneController *)self.paneControllers[@"privacy"];
+    SSBackend *be = [SSBackend sharedBackend];
+    BOOL privDefaultOff = (![be isLocalAIEnabled] && ![be isLocationServicesEnabled] &&
+                           ![be isDiagnosticsTelemetryEnabled] && ![be isCloudSyncEnabled] &&
+                           [[privCtrl privacyPostureText]
+                               isEqualToString:@"All optional services off (zero phone-home)"]);
+    BOOL privOnOk = NO;
+    BOOL privOffOk = NO;
+    if (privCtrl && [privCtrl aiSwitch]) {
+        [[privCtrl aiSwitch] performClick:nil];
+        privOnOk =
+            ([be isLocalAIEnabled] &&
+             [[privCtrl privacyPostureText] isEqualToString:@"1 of 4 opt-in services enabled"]);
+        [[privCtrl aiSwitch] performClick:nil];
+        privOffOk = (![be isLocalAIEnabled] && ![be isLocationServicesEnabled] &&
+                     ![be isDiagnosticsTelemetryEnabled] && ![be isCloudSyncEnabled] &&
+                     [[privCtrl privacyPostureText]
+                         isEqualToString:@"All optional services off (zero phone-home)"]);
+    }
+    BOOL privPostureOk = (privDefaultOff && privOnOk && privOffOk);
+    printf("SS_GUI_SMOKE_PRIVACY_POSTURE=%s default_off=%d on_posture=%d off_posture=%d\n",
+           privPostureOk ? "PASS" : "FAIL", privDefaultOff ? 1 : 0, privOnOk ? 1 : 0,
+           privOffOk ? 1 : 0);
+    if (!privPostureOk)
         fails++;
 
     printf("SS_GUI_SMOKE_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
