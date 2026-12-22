@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <sys/param.h>
+#include <CoreFoundation/CFString.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSStringHashing.h>
@@ -29,6 +30,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 //    const char *data;
 //  };
 
+
+extern CFHashCode CFStringHashCharacters(const UniChar *characters, CFIndex len);
+extern CFHashCode CFStringHashISOLatin1CString(const uint8_t *bytes, CFIndex len);
 
 @implementation NSConstantString(Impl)
 
@@ -141,9 +145,9 @@ static inline NSUInteger lengthInUnicode(NSConstantString *self){
    NSUInteger length=lengthInUnicode(self);
 
    if(storageIsASCII(self))
-    return NSStringHashASCII(_bytes,MIN(length,NSHashStringLength));
+    return (NSUInteger)CFStringHashISOLatin1CString((const uint8_t *)_bytes,(CFIndex)length);
    else {
-    return NSStringHashUnicode(_bytes,MIN(length,NSHashStringLength));
+    return (NSUInteger)CFStringHashCharacters((const UniChar *)_bytes,(CFIndex)length);
    }
 }
 

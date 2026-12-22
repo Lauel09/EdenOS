@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <string.h>
 #include <sys/param.h>
+#include <CoreFoundation/CFString.h>
 
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSData.h>
@@ -23,6 +24,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSString_nextstep.h"
 #import "NSString_isoLatin1.h"
 #import "NSString_win1252.h"
+
+extern CFHashCode CFStringHashCharacters(const UniChar *characters, CFIndex len);
 
 @implementation NSMutableString_unicodePtr
 
@@ -110,7 +113,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSUInteger)hash {
-   return NSStringHashUnicode(_unicode,MIN(_length,NSHashStringLength));
+   return (NSUInteger)CFStringHashCharacters(_unicode,(CFIndex)_length);
 }
 
 static inline NSUInteger roundCapacityUp(NSUInteger capacity){

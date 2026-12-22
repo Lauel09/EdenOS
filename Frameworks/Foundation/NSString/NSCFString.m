@@ -32,6 +32,7 @@
 
 extern unichar *NSUTF8ToUnicode(const char *,NSUInteger,NSUInteger *,NSZone *);
 extern char *NSUnicodeToUTF8(const unichar *,NSUInteger,BOOL,NSUInteger *,NSZone *,BOOL);
+extern CFHashCode CFStringHashNSString(CFStringRef str);
 
 @implementation NSCFString
 
@@ -224,11 +225,7 @@ extern int _CFStringCheckAndGetCharacters(CFStringRef str, CFRange range, UniCha
 }
 
 -(NSUInteger)hash {
-    NSUInteger length = [self length];
-    NSUInteger max = MIN(length, NSHashStringLength);
-    unichar buffer[NSHashStringLength];
-    [self getCharacters:buffer range:NSMakeRange(0, max)];
-    return NSStringHashUnicode(buffer, max);
+    return (NSUInteger)CFStringHashNSString((CFStringRef)self);
 }
 
 @end

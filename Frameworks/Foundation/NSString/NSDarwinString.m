@@ -54,6 +54,8 @@ extern int __CFConstantStringClassReference[12];
 @end
 
 
+extern CFHashCode CFStringHashNSString(CFStringRef str);
+
 @implementation NSDarwinString
 
 NSString *NSDarwinStringNewWithCharacters(NSZone *zone, const unichar *characters, NSUInteger length, BOOL lossy)
@@ -245,7 +247,7 @@ NSUInteger NSGetDarwinCStringWithMaxLength(const unichar *characters, NSUInteger
 }
 
 -(NSUInteger)hash {
-    return NSStringHashASCII([self _fastCStringContents:NO], MIN([self length], NSHashStringLength));
+    return (NSUInteger)CFStringHashNSString((CFStringRef)self);
 }
 
 @end

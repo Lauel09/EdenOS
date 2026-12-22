@@ -10,9 +10,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaiseException.h>
 #include <string.h>
 #include <sys/param.h>
+#include <CoreFoundation/CFString.h>
 
 #import "NSString_unicode.h"
 #import "NSString_cString.h"
+
+extern CFHashCode CFStringHashCharacters(const UniChar *characters, CFIndex len);
 
 @implementation NSString_unicode
 
@@ -84,7 +87,7 @@ char *NSUnicodeToUnicode(const unichar *characters,NSUInteger length,NSUInteger 
 }
 
 -(NSUInteger)hash {
-   return NSStringHashUnicode(_unicode,MIN(_length,NSHashStringLength));
+   return (NSUInteger)CFStringHashCharacters(_unicode,(CFIndex)_length);
 }
 
 @end

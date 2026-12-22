@@ -81,6 +81,7 @@ extern NSString *NSCFStringNewWithBytes(NSZone *zone, const char *bytes,
         NSUInteger length);
 extern unichar *NSBytesToUnicode(const char *, NSUInteger, NSStringEncoding,
         NSUInteger *, NSZone *);
+extern CFHashCode CFStringHashNSString(CFStringRef str);
 
 @implementation NSString
 
@@ -847,15 +848,7 @@ static UCollator *NSICUCollatorForLocale(NSString *localeIdentifier, BOOL numeri
 }
 
 -(NSUInteger)hash {
-   NSRange  range={0,[self length]};
-   unichar  unicode[NSHashStringLength];
-
-   if(range.length>NSHashStringLength)
-    range.length=NSHashStringLength;
-
-   [self getCharacters:unicode range:range];
-
-   return NSStringHashUnicode(unicode,range.length);
+   return (NSUInteger)CFStringHashNSString((CFStringRef)self);
 }
 
 static inline BOOL isEqualString(NSString *str1,NSString *str2){

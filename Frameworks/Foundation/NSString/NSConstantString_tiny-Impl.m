@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <sys/param.h>
+#include <CoreFoundation/CFString.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSStringHashing.h>
@@ -18,6 +19,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // ASCII characters in the high 56 bits, followed by a 4-bit length and a
 // 3-bit tag (which is always 4).
 // We support these using the libobjc2 "small object" interface
+
+extern CFHashCode CFStringHashISOLatin1CString(const uint8_t *bytes, CFIndex len);
 
 @implementation NSConstantString_tiny
 
@@ -103,10 +106,10 @@ static inline char characterAt(NSConstantString_tiny *self, NSUInteger location)
 -(NSUInteger)hash {
    NSUInteger length=extractLength(self);
 
-   char buffer[9];
+   uint8_t buffer[9];
    for(int i=0; i<length; i++)
-    buffer[i] = characterAt(self, i);
-   return NSStringHashASCII(buffer,MIN(length,NSHashStringLength));
+    buffer[i] = (uint8_t)characterAt(self, i);
+   return (NSUInteger)CFStringHashISOLatin1CString(buffer,(CFIndex)length);
 }
 
 @end
