@@ -1,7 +1,7 @@
 MK_WERROR = no
 FRAMEWORK = HIServices
 FMWK_VERSION = A
-SRCS = HIServices.c HIServices_Proc.c
+SRCS = HIServices.c HIServices_Proc.c HIServices_Pasteboard.c
 HEADERS = HIServices.h AXError.h AXValue.h AXUIElement.h
 RESOURCES = Info.plist
 SLF = /System/Library/Frameworks

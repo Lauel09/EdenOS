@@ -94,6 +94,36 @@ extern OSStatus UAZoomChangeFocus(const CGRect *inRect,
                                   const CGRect *inHighlightRect,
                                   UAZoomChangeFocusType inType);
 
+/* Pasteboard Manager APIs (MacOSX.sdk HIServices/Pasteboard.h ABI) */
+typedef struct OpaquePasteboardRef *PasteboardRef;
+typedef void *PasteboardItemID;
+typedef UInt32 PasteboardSyncFlags;
+
+enum {
+    badPasteboardSyncErr = -25130,
+    badPasteboardIndexErr = -25131,
+    badPasteboardItemErr = -25132,
+    badPasteboardFlavorErr = -25133,
+    duplicatePasteboardFlavorErr = -25134,
+    notPasteboardOwnerErr = -25135,
+    noPasteboardPromiseKeeperErr = -25136
+};
+
+enum {
+    kPasteboardModified = (1 << 0),
+    kPasteboardClientIsOwner = (1 << 1)
+};
+
+#define kPasteboardClipboard CFSTR("com.apple.pasteboard.clipboard")
+#define kPasteboardFind CFSTR("com.apple.pasteboard.find")
+#define kPasteboardUniqueName ((CFStringRef)NULL)
+
+extern CFTypeID PasteboardGetTypeID(void);
+extern OSStatus PasteboardCreate(CFStringRef inName, PasteboardRef *outPasteboard);
+extern PasteboardSyncFlags PasteboardSynchronize(PasteboardRef inPasteboard);
+extern OSStatus PasteboardSetPasteLocation(PasteboardRef inPasteboard, CFURLRef inPasteLocation);
+extern OSStatus PasteboardCopyPasteLocation(PasteboardRef inPasteboard, CFURLRef *outPasteLocation);
+
 #ifdef __cplusplus
 }
 #endif

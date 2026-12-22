@@ -118,7 +118,16 @@ _build_hiservices: .PHONY
 	  ROOT_SOURCE_DIR=${ROOT_SOURCE_DIR} \
 	  all
 
-_stage_subframework_stubs: _build_hiservices
+_build_printcore: .PHONY
+	${MAKE} -C ${.CURDIR}/PrintCore \
+	  TARGET_ARCH=${TARGET_ARCH} \
+	  EDEN_SDKROOT=${EDEN_SDKROOT} \
+	  SYSROOT_DIR=${SYSROOT_DIR} \
+	  ROOT_BINARY_DIR=${ROOT_BINARY_DIR} \
+	  ROOT_SOURCE_DIR=${ROOT_SOURCE_DIR} \
+	  all
+
+_stage_subframework_stubs: _build_hiservices _build_printcore
 
 .include <rvn.framework.mk>
 
