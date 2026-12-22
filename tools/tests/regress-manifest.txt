@@ -17,6 +17,7 @@ tier0 | UNIT-SKYLIGHT-CSD   | host | sh tools/fleet/verify-code.sh --asan tools/
 tier0 | UNIT-SKYLIGHT-SWITCHER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/switcher_state_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-ZORDER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live44_zorder_bleed_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-ALACRITTY | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/alacritty_chrome_crop_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
+tier0 | UNIT-SKYLIGHT-BEACON | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/beacon_hotkey_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-FREEDOM-PRIV   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/freedom/privacy_defaults_test.c -- -Iinclude -std=c11
 
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---

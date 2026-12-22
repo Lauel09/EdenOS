@@ -440,12 +440,15 @@ typedef struct sls_switcher_state {
     int shift_right;
     int ctrl_left;
     int ctrl_right;
+    int alt_left;
+    int alt_right;
     int active;
     int count;
     int selected;
     int suppress_tab_up;
     int suppress_esc_up;
     int suppress_lock_q_up;
+    int suppress_beacon_space_up;
 } sls_switcher_state_t;
 
 typedef enum {
@@ -456,6 +459,7 @@ typedef enum {
     SLS_SW_ACT_SWALLOW = 4,
     SLS_SW_ACT_SHIELD_BLOCKED = 5,
     SLS_SW_ACT_LOCK_SCREEN = 6,
+    SLS_SW_ACT_TOGGLE_BEACON = 7,
 } sls_switcher_key_action_t;
 
 static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_state_t *st,
@@ -479,15 +483,29 @@ static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_sta
         st->ctrl_left = (down != 0);
     else if (usage == 0xE4u)
         st->ctrl_right = (down != 0);
+    else if (usage == 0xE2u)
+        st->alt_left = (down != 0);
+    else if (usage == 0xE6u)
+        st->alt_right = (down != 0);
 
     int cmd_held = st->cmd_left || st->cmd_right;
     int shift_held = st->shift_left || st->shift_right;
     int ctrl_held = st->ctrl_left || st->ctrl_right;
+    int alt_held = st->alt_left || st->alt_right;
 
     /* Swallow the matching 'q' key-up from Ctrl+Cmd+Q even if the Lock-Screen
      * shield has already activated in between key-down and key-up (P2-LIVE-20). */
     if (usage == 0x14u && down == 0 && st->suppress_lock_q_up) {
         st->suppress_lock_q_up = 0;
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_SWALLOW;
+    }
+
+    /* Swallow the matching Space key-up from Cmd+Space so the previously
+     * focused app never receives a stray space (P1-LIVE-3). */
+    if (usage == 0x2Cu && down == 0 && st->suppress_beacon_space_up) {
+        st->suppress_beacon_space_up = 0;
         if (out_consumed != NULL)
             *out_consumed = 1;
         return SLS_SW_ACT_SWALLOW;
@@ -499,7 +517,7 @@ static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_sta
         st->suppress_esc_up = 0;
         if (cmd_held && down != 0 &&
             (usage == 0x2Bu || usage == 0x14u || usage == 0x1Au || usage == 0x10u ||
-             usage == 0x0Bu || usage == 0x35u)) {
+             usage == 0x0Bu || usage == 0x35u || usage == 0x2Cu)) {
             if (out_consumed != NULL)
                 *out_consumed = 1;
             return SLS_SW_ACT_SHIELD_BLOCKED;
@@ -513,6 +531,14 @@ static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_sta
         if (out_consumed != NULL)
             *out_consumed = 1;
         return SLS_SW_ACT_LOCK_SCREEN;
+    }
+
+    /* Cmd+Space: launch or toggle Beacon.app (P1-LIVE-3). */
+    if (!st->active && cmd_held && !ctrl_held && !alt_held && usage == 0x2Cu && down != 0) {
+        st->suppress_beacon_space_up = 1;
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_TOGGLE_BEACON;
     }
 
     if (cmd_held && usage == 0x2Bu && down != 0) {

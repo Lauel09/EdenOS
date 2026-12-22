@@ -10,9 +10,13 @@
 #include <unistd.h>
 #include <math.h>
 #include <signal.h>
+#include <spawn.h>
+#include <errno.h>
 #include <pthread.h>
 #include <time.h>
 #include <fcntl.h>
+
+extern char **environ;
 #include <sys/event.h>
 #if __has_include(<libproc.h>)
 #include <libproc.h>
@@ -4224,6 +4228,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
     }
 
     if (type == kIOHIDEventTypeKeyboard) {
+        static pid_t g_beacon_spawn_pid = 0;
+        static int64_t g_beacon_last_spawn_ns = 0;
         CFIndex usage = IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldKeyboardUsage);
         CFIndex down = IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldKeyboardDown);
         struct sconn *focus_conn = NULL;
@@ -4232,6 +4238,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         int dirty = 0;
         int consumed = 0;
         int trigger_lock = 0;
+        int beacon_action = 0; /* 1=toggle notify, 2=launch posix_spawn */
+        pid_t beacon_pid = 0;
         pthread_mutex_lock(&g_wlock);
         struct swin *active_shield = wm_active_shield_locked();
         int cmd_before = g_switcher.cmd_left || g_switcher.cmd_right;
@@ -4251,6 +4259,51 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             trigger_lock = 1;
             fprintf(stderr, "W7SKY wm ctrl-cmd-q lock-screen\n");
             break;
+        case SLS_SW_ACT_TOGGLE_BEACON: {
+            int64_t now_ns = sky_mono_ns();
+            for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+                if (c->dead || c->pid <= 0)
+                    continue;
+                if (strcasecmp(c->app_name, "Beacon") == 0 && kill(c->pid, 0) == 0) {
+                    beacon_pid = c->pid;
+                    break;
+                }
+            }
+            if (beacon_pid <= 0) {
+                for (int i = 0; i < MAX_WIN; i++) {
+                    struct swin *w = &g_wins[i];
+                    if (!w->used || w->conn == NULL || w->conn->dead || w->conn->pid <= 0)
+                        continue;
+                    if ((strcasecmp(w->title, "Beacon") == 0 ||
+                         strcasecmp(w->conn->app_name, "Beacon") == 0) &&
+                        kill(w->conn->pid, 0) == 0) {
+                        beacon_pid = w->conn->pid;
+                        break;
+                    }
+                }
+            }
+            if (beacon_pid > 0) {
+                g_beacon_spawn_pid = beacon_pid;
+                beacon_action = 1;
+                fprintf(stderr, "W7SKY wm cmd-space beacon toggle pid=%d\n", (int)beacon_pid);
+            } else {
+                if (g_beacon_spawn_pid > 0 && kill(g_beacon_spawn_pid, 0) != 0) {
+                    g_beacon_spawn_pid = 0;
+                }
+                if (g_beacon_spawn_pid > 0) {
+                    beacon_action = 1;
+                    beacon_pid = g_beacon_spawn_pid;
+                    fprintf(stderr, "W7SKY wm cmd-space beacon toggle pending pid=%d\n",
+                            (int)beacon_pid);
+                } else if (now_ns - g_beacon_last_spawn_ns < 1500000000LL) {
+                    fprintf(stderr, "W7SKY wm cmd-space beacon launch debounced\n");
+                } else {
+                    g_beacon_last_spawn_ns = now_ns;
+                    beacon_action = 2;
+                }
+            }
+            break;
+        }
         case SLS_SW_ACT_OPEN_OR_STEP:
             wm_mark_switcher_dirty_locked();
             dirty = 1;
@@ -4388,6 +4441,44 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         pthread_mutex_unlock(&g_wlock);
         if (trigger_lock)
             (void)notify_post("org.edenos.loginwindow.lockScreen");
+        if (beacon_action == 1) {
+            (void)notify_post("org.edenos.beacon.toggle");
+        } else if (beacon_action == 2) {
+            static const char kBeaconBin[] =
+                "/System/Applications/Beacon.app/Contents/MacOS/Beacon";
+            char *const argv_beacon[] = {(char *)kBeaconBin, NULL};
+            posix_spawnattr_t attr;
+            pid_t spawned_pid = 0;
+            int spawn_rc = -1;
+            if (posix_spawnattr_init(&attr) == 0) {
+                sigset_t sigdef;
+                sigemptyset(&sigdef);
+                sigaddset(&sigdef, SIGCHLD);
+                sigaddset(&sigdef, SIGPIPE);
+                sigaddset(&sigdef, SIGHUP);
+                (void)posix_spawnattr_setsigdefault(&attr, &sigdef);
+                (void)posix_spawnattr_setpgroup(&attr, 0);
+                (void)posix_spawnattr_setflags(&attr,
+                                               POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
+                spawn_rc = posix_spawn(&spawned_pid, kBeaconBin, NULL, &attr, argv_beacon, environ);
+                posix_spawnattr_destroy(&attr);
+            } else {
+                spawn_rc = posix_spawn(&spawned_pid, kBeaconBin, NULL, NULL, argv_beacon, environ);
+            }
+            pthread_mutex_lock(&g_wlock);
+            if (spawn_rc == 0 && spawned_pid > 0) {
+                g_beacon_spawn_pid = spawned_pid;
+            } else {
+                g_beacon_last_spawn_ns = 0;
+            }
+            pthread_mutex_unlock(&g_wlock);
+            if (spawn_rc == 0) {
+                fprintf(stderr, "W7SKY wm cmd-space beacon launch pid=%d\n", (int)spawned_pid);
+            } else {
+                fprintf(stderr, "W7SKY wm cmd-space beacon launch failed rc=%d (%s)\n", spawn_rc,
+                        strerror(spawn_rc));
+            }
+        }
         if (dirty)
             ca_damage_notify();
         if ((down || consumed) && sky_log_input_events_enabled()) {
@@ -4628,6 +4719,7 @@ int main(int argc, char **argv) {
     setvbuf(stderr, NULL, _IONBF, 0);
     signal(SIGPIPE, SIG_IGN);
     signal(SIGHUP, SIG_IGN);
+    signal(SIGCHLD, SIG_IGN);
     make_uuid();
     {
         uint32_t r = rand32();
