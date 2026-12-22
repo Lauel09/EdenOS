@@ -49,6 +49,7 @@ SUBDIR += CoreMIDI
 SUBDIR += AddressBook
 SUBDIR += IOBluetooth
 SUBDIR += UniformTypeIdentifiers
+SUBDIR += AuthenticationServices
 .endif
 
 all: ${SUBDIR}
@@ -104,6 +105,7 @@ SUBDIR_DEPEND_CoreMIDI = CoreFoundation
 SUBDIR_DEPEND_AddressBook = Foundation CoreFoundation
 SUBDIR_DEPEND_IOBluetooth = Foundation CoreFoundation
 SUBDIR_DEPEND_UniformTypeIdentifiers = Foundation CoreFoundation
+SUBDIR_DEPEND_AuthenticationServices = Foundation CoreFoundation
 .endif
 
 .include <bsd.subdir.mk>

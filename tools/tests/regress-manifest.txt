@@ -119,3 +119,4 @@ tier1 | FND-IOKIT-1 | arm64 | sh tools/tests/HB-FND-iokit-compat-gate.sh --arch 
 tier1 | FND-IOBLUETOOTH-1 | arm64 | sh tools/tests/HB-FND-iobluetooth-gate.sh --arch {ARCH}
 tier1 | APP-MACVIM-3 | arm64 | sh tools/tests/HB-APP-MACVIM-foundation-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-52-hexfiend-edit | arm64 | sh tools/tests/HB-P1-LIVE-52-hexfiend-edit-gate.sh --arch {ARCH}
+tier1 | FND-AUTHSERV-1 | arm64 | sh tools/tests/HB-FND-authenticationservices-gate.sh --arch {ARCH}
