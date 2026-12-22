@@ -10,16 +10,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSRaise.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <Block.h>
 
 static char kSavePanelAllowedTypesKey;
+static char kSavePanelAllowedContentTypesKey;
 static char kSavePanelAllowsOtherKey;
 static char kSavePanelCanCreateDirsKey;
 static char kSavePanelNameFieldKey;
 static char kSavePanelActiveW10Key;
+static char kSavePanelShowsTagFieldKey;
+static char kSavePanelTagNamesKey;
+static char kSavePanelShowsContentTypesKey;
 
 @implementation NSSavePanel
+
+@dynamic allowedContentTypes;
+@dynamic allowedFileTypes;
+@dynamic allowsOtherFileTypes;
+@dynamic canCreateDirectories;
+@dynamic showsTagField;
+@dynamic tagNames;
+@dynamic showsContentTypes;
 
 +(NSSavePanel *)savePanel {
    return [[self new] autorelease];
@@ -224,8 +237,58 @@ static char kSavePanelActiveW10Key;
    return n ? [n boolValue] : NO;
 }
 
+-(void)setAllowedContentTypes:(NSArray *)types {
+   NSArray *copied = (types != nil) ? [types copy] : [[NSArray alloc] init];
+   objc_setAssociatedObject(self, &kSavePanelAllowedContentTypesKey, copied, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if ([copied count] == 0) {
+      objc_setAssociatedObject(self, &kSavePanelAllowedTypesKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+   } else {
+      NSMutableArray *bridged = [NSMutableArray arrayWithCapacity:[copied count]];
+      for (id obj in copied) {
+         NSString *ext = nil;
+         if ([obj respondsToSelector:@selector(preferredFilenameExtension)])
+            ext = [obj preferredFilenameExtension];
+         if (ext != nil && [ext length] > 0) {
+            [bridged addObject:ext];
+         } else if ([obj respondsToSelector:@selector(identifier)]) {
+            NSString *ident = [obj identifier];
+            if (ident != nil && [ident length] > 0)
+               [bridged addObject:ident];
+         }
+      }
+      objc_setAssociatedObject(self, &kSavePanelAllowedTypesKey, bridged, OBJC_ASSOCIATION_COPY_NONATOMIC);
+   }
+   [copied release];
+}
+
+-(NSArray *)allowedContentTypes {
+   NSArray *cts = objc_getAssociatedObject(self, &kSavePanelAllowedContentTypesKey);
+   return cts ? cts : [NSArray array];
+}
+
 -(void)setAllowedFileTypes:(NSArray *)value {
    objc_setAssociatedObject(self, &kSavePanelAllowedTypesKey, value, OBJC_ASSOCIATION_COPY_NONATOMIC);
+   if (value == nil || [value count] == 0) {
+      objc_setAssociatedObject(self, &kSavePanelAllowedContentTypesKey, [NSArray array], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   } else {
+      NSMutableArray *bridged = [NSMutableArray arrayWithCapacity:[value count]];
+      for (id entry in value) {
+         if (![entry isKindOfClass:[NSString class]])
+            continue;
+         NSString *s = (NSString *)entry;
+         UTType *ut = nil;
+         if ([s rangeOfString:@"."].location != NSNotFound) {
+            ut = [UTType typeWithIdentifier:s];
+         }
+         if (ut == nil) {
+            ut = [UTType typeWithFilenameExtension:s];
+         }
+         if (ut != nil) {
+            [bridged addObject:ut];
+         }
+      }
+      objc_setAssociatedObject(self, &kSavePanelAllowedContentTypesKey, bridged, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
 }
 
 -(NSArray *)allowedFileTypes {
@@ -238,6 +301,35 @@ static char kSavePanelActiveW10Key;
 
 -(BOOL)allowsOtherFileTypes {
    NSNumber *n = objc_getAssociatedObject(self, &kSavePanelAllowsOtherKey);
+   return n ? [n boolValue] : NO;
+}
+
+-(void)setShowsTagField:(BOOL)flag {
+   objc_setAssociatedObject(self, &kSavePanelShowsTagFieldKey, [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(BOOL)showsTagField {
+   NSNumber *n = objc_getAssociatedObject(self, &kSavePanelShowsTagFieldKey);
+   return n ? [n boolValue] : YES;
+}
+
+-(void)setTagNames:(NSArray *)tagNames {
+   objc_setAssociatedObject(self, &kSavePanelTagNamesKey, tagNames, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+-(NSArray *)tagNames {
+   if (![self showsTagField])
+      return nil;
+   NSArray *tags = objc_getAssociatedObject(self, &kSavePanelTagNamesKey);
+   return tags ? tags : [NSArray array];
+}
+
+-(void)setShowsContentTypes:(BOOL)flag {
+   objc_setAssociatedObject(self, &kSavePanelShowsContentTypesKey, [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(BOOL)showsContentTypes {
+   NSNumber *n = objc_getAssociatedObject(self, &kSavePanelShowsContentTypesKey);
    return n ? [n boolValue] : NO;
 }
 

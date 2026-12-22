@@ -16,6 +16,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSOpenPanel
 
+@dynamic accessoryViewDisclosed;
+
 +(NSOpenPanel *)openPanel {
    return [[self new] autorelease];
 }
@@ -29,6 +31,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _canChooseDirectories=NO;
    _canChooseFiles=YES;
    _resolvesAliases=YES;
+   _accessoryViewDisclosed=NO;
+   [self setShowsTagField:NO];
    return self;
 }
 
@@ -104,6 +108,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _resolvesAliases;
 }
 
+-(BOOL)isAccessoryViewDisclosed {
+   return _accessoryViewDisclosed;
+}
+
 -(void)setAllowsMultipleSelection:(BOOL)flag {
    _allowsMultipleSelection=flag;
 }
@@ -118,6 +126,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setResolvesAliases:(BOOL)value {
    _resolvesAliases=value;
+}
+
+-(void)setAccessoryViewDisclosed:(BOOL)flag {
+   _accessoryViewDisclosed=flag;
 }
 
 #pragma mark -

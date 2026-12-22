@@ -35,8 +35,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (id)_initWithPasteboard:(NSPasteboard *)pb
                    source:(id<NSDraggingSource>)source
                  location:(NSPoint)location
-             slsSessionID:(uint32_t)sessionID;
+             slsSessionID:(uint32_t)sessionID
+                    items:(NSArray *)items;
 - (uint32_t)_slsSessionID;
+- (void)_setSlsSessionID:(uint32_t)sid;
 - (id<NSDraggingSource>)_source;
 - (void)_setDraggingLocation:(NSPoint)pt;
 @end
@@ -45,17 +47,38 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)_attachToPasteboard:(NSPasteboard *)pasteboard itemID:(uint64_t)itemID;
 @end
 
+NSDraggingImageComponentKey const NSDraggingImageComponentIconKey = @"icon";
+NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey = @"label";
+
+static volatile int32_t gEdenDragSeqCounter = 0;
+
+static NSOperationQueue *_edenDefaultFilePromiseQueue(void) {
+    static NSOperationQueue *q = nil;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    if (q == nil) {
+        q = [[NSOperationQueue alloc] init];
+        [q setMaxConcurrentOperationCount:4];
+    }
+    pthread_mutex_unlock(&mu);
+    return q;
+}
+
 /* ========================================================================= */
 /* NSDraggingImageComponent                                                  */
 /* ========================================================================= */
 
 @implementation NSDraggingImageComponent
 
-+ (NSDraggingImageComponent *)draggingImageComponentWithKey:(NSString *)key {
+@dynamic key;
+@dynamic contents;
+@dynamic frame;
+
++ (NSDraggingImageComponent *)draggingImageComponentWithKey:(NSDraggingImageComponentKey)key {
     return [[[self alloc] initWithKey:key] autorelease];
 }
 
-- (id)initWithKey:(NSString *)key {
+- (id)initWithKey:(NSDraggingImageComponentKey)key {
     if ((self = [super init])) {
         _key = [key copy];
         _frame = NSZeroRect;
@@ -69,8 +92,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [super dealloc];
 }
 
-- (NSString *)key { return _key; }
-- (void)setKey:(NSString *)key {
+- (NSDraggingImageComponentKey)key { return _key; }
+- (void)setKey:(NSDraggingImageComponentKey)key {
     if (_key != key) {
         [_key release];
         _key = [key copy];
@@ -96,6 +119,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSDraggingItem
 
+@dynamic item;
+@dynamic draggingFrame;
+@dynamic imageComponents;
+
 - (id)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter {
     if ((self = [super init])) {
         _item = [pasteboardWriter retain];
@@ -117,7 +144,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setDraggingFrame:(NSRect)frame contents:(id)contents {
     _draggingFrame = frame;
     if (contents != nil) {
-        NSDraggingImageComponent *comp = [NSDraggingImageComponent draggingImageComponentWithKey:@"NSDraggingImageComponentIconKey"];
+        NSDraggingImageComponent *comp = [NSDraggingImageComponent draggingImageComponentWithKey:NSDraggingImageComponentIconKey];
         [comp setContents:contents];
         [comp setFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
         [_imageComponents release];
@@ -135,19 +162,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSDraggingSession
 
+@dynamic draggingFormation;
+@dynamic animatesToStartingPositionsOnCancelOrFail;
+@dynamic draggingLeaderIndex;
+@dynamic draggingPasteboard;
+@dynamic draggingSequenceNumber;
+@dynamic draggingLocation;
+
 - (id)_initWithPasteboard:(NSPasteboard *)pb
                    source:(id<NSDraggingSource>)source
                  location:(NSPoint)location
-             slsSessionID:(uint32_t)sessionID {
+             slsSessionID:(uint32_t)sessionID
+                    items:(NSArray *)items {
     if ((self = [super init])) {
         _draggingPasteboard = [pb retain];
         _source = [source retain];
         _draggingLocation = location;
         _slsSessionID = sessionID;
-        _draggingSequenceNumber = (NSInteger)sessionID;
+        int32_t fallbackSeq = __sync_add_and_fetch(&gEdenDragSeqCounter, 1);
+        _draggingSequenceNumber = (sessionID != 0) ? (NSInteger)sessionID : (NSInteger)fallbackSeq;
         _draggingFormation = NSDraggingFormationDefault;
         _animatesToStartingPositionsOnCancelOrFail = YES;
         _draggingLeaderIndex = 0;
+        _draggingItems = [items copy];
     }
     return self;
 }
@@ -155,6 +192,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)dealloc {
     [_draggingPasteboard release];
     [_source release];
+    [_draggingItems release];
     [super dealloc];
 }
 
@@ -168,8 +206,45 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSInteger)draggingSequenceNumber { return _draggingSequenceNumber; }
 - (NSPoint)draggingLocation { return _draggingLocation; }
 - (uint32_t)_slsSessionID { return _slsSessionID; }
+- (void)_setSlsSessionID:(uint32_t)sid {
+    _slsSessionID = sid;
+    if (sid != 0)
+        _draggingSequenceNumber = (NSInteger)sid;
+}
 - (id<NSDraggingSource>)_source { return _source; }
 - (void)_setDraggingLocation:(NSPoint)pt { _draggingLocation = pt; }
+
+- (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)enumOpts
+                                  forView:(NSView *)view
+                                  classes:(NSArray *)classArray
+                            searchOptions:(NSDictionary *)searchOptions
+                               usingBlock:(void (^)(NSDraggingItem *draggingItem, NSInteger idx, BOOL *stop))block {
+    (void)enumOpts;
+    (void)view;
+    (void)searchOptions;
+    if (block == nil || _draggingItems == nil)
+        return;
+
+    NSInteger count = (NSInteger)[_draggingItems count];
+    for (NSInteger i = 0; i < count; i++) {
+        NSDraggingItem *di = [_draggingItems objectAtIndex:(NSUInteger)i];
+        BOOL match = (classArray == nil || [classArray count] == 0);
+        if (!match && [di item] != nil) {
+            for (Class cls in classArray) {
+                if ([[di item] isKindOfClass:cls]) {
+                    match = YES;
+                    break;
+                }
+            }
+        }
+        if (match) {
+            BOOL stop = NO;
+            block(di, i, &stop);
+            if (stop)
+                break;
+        }
+    }
+}
 
 @end
 
@@ -178,6 +253,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 /* ========================================================================= */
 
 @implementation NSFilePromiseProvider
+
+@dynamic fileType;
+@dynamic delegate;
+@dynamic userInfo;
 
 - (id)initWithFileType:(NSString *)fileType delegate:(id<NSFilePromiseProviderDelegate>)delegate {
     if ((self = [super init])) {
@@ -239,6 +318,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         NSURL *destDir = [_currentPasteboard _dropDestinationURL];
         if (destDir == nil)
             destDir = [NSURL fileURLWithPath:@"/tmp"];
+        NSString *dirPath = [destDir path];
+        if (dirPath != nil && [dirPath length] > 0) {
+            [[NSFileManager defaultManager] createDirectoryAtPath:dirPath
+                                      withIntermediateDirectories:YES
+                                                       attributes:nil
+                                                            error:NULL];
+        }
         NSString *fname = nil;
         if ([_delegate respondsToSelector:@selector(filePromiseProvider:fileNameForType:)]) {
             fname = [_delegate filePromiseProvider:self
@@ -248,8 +334,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
             fname = @"promised-file.dat";
         NSURL *destURL = [destDir URLByAppendingPathComponent:fname];
 
-        /* Synchronously wait for the delegate's completionHandler (up to 2s)
-         * so pboard receives the materialized file URL atomically. */
+        /* Deliver asynchronously on the delegate's NSOperationQueue (or the
+         * shared background promise queue) with zero TCC/sandbox prompts, then
+         * wait for completionHandler so pboard receives the URL atomically. */
         __block pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
         __block pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
         __block BOOL done = NO;
@@ -268,17 +355,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         if ([_delegate respondsToSelector:@selector(operationQueueForFilePromiseProvider:)]) {
             q = [_delegate operationQueueForFilePromiseProvider:self];
         }
-        if (q != nil) {
-            [q addOperationWithBlock:^{
-                [_delegate filePromiseProvider:self
-                             writePromiseToURL:destURL
-                             completionHandler:completion];
-            }];
-        } else {
+        if (q == nil) {
+            q = _edenDefaultFilePromiseQueue();
+        }
+        [q addOperationWithBlock:^{
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
             [_delegate filePromiseProvider:self
                          writePromiseToURL:destURL
                          completionHandler:completion];
-        }
+            [pool drain];
+        }];
 
         pthread_mutex_lock(&mu);
         if (!done) {
@@ -310,6 +396,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 /* ========================================================================= */
 
 @implementation NSFilePromiseReceiver
+
+@dynamic fileTypes;
+@dynamic fileNames;
 
 + (NSArray *)readableDraggedTypes {
     return [NSArray arrayWithObjects:
@@ -814,10 +903,17 @@ static void *_edenDragEventThreadMain(void *arg) {
     int32_t slX = (int32_t)appkitScreenPt.x;
     int32_t slY = (int32_t)(screenH - appkitScreenPt.y);
 
+    NSDraggingSession *sess = [[NSDraggingSession alloc]
+        _initWithPasteboard:dragPB
+                     source:source
+                   location:appkitScreenPt
+               slsSessionID:0
+                      items:items];
+
     NSDragOperation allowedOps = NSDragOperationCopy | NSDragOperationMove;
     if (source != nil &&
         [source respondsToSelector:@selector(draggingSession:sourceOperationMaskForDraggingContext:)]) {
-        allowedOps = [source draggingSession:nil
+        allowedOps = [source draggingSession:sess
            sourceOperationMaskForDraggingContext:NSDraggingContextOutsideApplication];
     }
 
@@ -833,12 +929,8 @@ static void *_edenDragEventThreadMain(void *arg) {
                            (int32_t)(leaderFrame.size.height * 0.5),
                            &sessionID);
     }
-
-    NSDraggingSession *sess = [[NSDraggingSession alloc]
-        _initWithPasteboard:dragPB
-                     source:source
-                   location:appkitScreenPt
-               slsSessionID:sessionID];
+    if (sessionID != 0)
+        [sess _setSlsSessionID:sessionID];
 
     pthread_mutex_lock(&_lock);
     [_activeSession release];

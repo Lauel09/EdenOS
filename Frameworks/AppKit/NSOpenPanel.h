@@ -14,7 +14,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     BOOL _canChooseDirectories;
     BOOL _canChooseFiles;
     BOOL _resolvesAliases;
+    BOOL _accessoryViewDisclosed;
 }
+
+@property (getter=isAccessoryViewDisclosed) BOOL accessoryViewDisclosed;
 
 + (NSOpenPanel *)openPanel;
 
@@ -28,11 +31,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (BOOL)canChooseDirectories;
 - (BOOL)canChooseFiles;
 - (BOOL)resolvesAliases;
+- (BOOL)isAccessoryViewDisclosed;
 
 - (void)setAllowsMultipleSelection:(BOOL)flag;
 - (void)setCanChooseDirectories:(BOOL)flag;
 - (void)setCanChooseFiles:(BOOL)flag;
 - (void)setResolvesAliases:(BOOL)value;
+- (void)setAccessoryViewDisclosed:(BOOL)flag;
 
 - (void)beginSheetForDirectory:(NSString *)path
                           file:(NSString *)name

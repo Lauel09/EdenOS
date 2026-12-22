@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSPanel.h>
 
 @class NSView;
+@class UTType;
 
 enum {
     NSFileHandlingPanelCancelButton = NSCancelButton,
@@ -27,6 +28,14 @@ enum {
     BOOL _treatsFilePackagesAsDirectories;
     NSView *_accessoryView;
 }
+
+@property (copy) NSArray *allowedContentTypes;
+@property (copy) NSArray *allowedFileTypes;
+@property BOOL allowsOtherFileTypes;
+@property BOOL canCreateDirectories;
+@property BOOL showsTagField;
+@property (copy) NSArray *tagNames;
+@property BOOL showsContentTypes;
 
 + (NSSavePanel *)savePanel;
 
@@ -50,10 +59,18 @@ enum {
 - (void)setAccessoryView:(NSView *)view;
 - (void)setCanCreateDirectories:(BOOL)value;
 - (BOOL)canCreateDirectories;
+- (void)setAllowedContentTypes:(NSArray *)types;
+- (NSArray *)allowedContentTypes;
 - (void)setAllowedFileTypes:(NSArray *)value;
 - (NSArray *)allowedFileTypes;
 - (void)setAllowsOtherFileTypes:(BOOL)value;
 - (BOOL)allowsOtherFileTypes;
+- (void)setShowsTagField:(BOOL)flag;
+- (BOOL)showsTagField;
+- (void)setTagNames:(NSArray *)tagNames;
+- (NSArray *)tagNames;
+- (void)setShowsContentTypes:(BOOL)flag;
+- (BOOL)showsContentTypes;
 
 - (NSURL *)directoryURL;
 - (void)setDirectoryURL:(NSURL *)url;

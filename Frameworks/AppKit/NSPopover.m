@@ -1,14 +1,19 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <AppKit/NSPopover.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSScreen.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSWindow.h>
+#import <CoreUI/HarmonyTheme.h>
 #import <Foundation/NSNotification.h>
+#include <math.h>
 
 @interface NSAppearance (EdenPopoverPrivate)
 + (NSAppearance *)_systemAppearance;
@@ -20,17 +25,105 @@
 - (NSAppearance *)effectiveAppearance;
 @end
 
+@interface NSPopover (EdenInternal)
+- (BOOL)_attemptDetachToWindow;
+- (NSRectEdge)_effectiveEdge;
+- (NSWindow *)_popoverWindow;
+@end
+
 NSString *const NSPopoverCloseReasonKey = @"NSPopoverCloseReasonKey";
-NSString *const NSPopoverCloseReasonStandard = @"NSPopoverCloseReasonStandard";
-NSString *const NSPopoverCloseReasonDetachToWindow = @"NSPopoverCloseReasonDetachToWindow";
+NSPopoverCloseReasonValue const NSPopoverCloseReasonStandard = @"NSPopoverCloseReasonStandard";
+NSPopoverCloseReasonValue const NSPopoverCloseReasonDetachToWindow = @"NSPopoverCloseReasonDetachToWindow";
 
 NSString *const NSPopoverWillShowNotification = @"NSPopoverWillShowNotification";
 NSString *const NSPopoverDidShowNotification = @"NSPopoverDidShowNotification";
 NSString *const NSPopoverWillCloseNotification = @"NSPopoverWillCloseNotification";
 NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification";
 
-/* Modern macOS rounded popover container view with Light/Dark semantic tokens. */
-@interface _EdenPopoverContainerView : NSView
+static const CGFloat kEdenPopoverCornerRadius = 12.0;
+static const CGFloat kEdenPopoverArrowHeight = 8.0;
+static const CGFloat kEdenPopoverArrowBase = 16.0;
+static const CGFloat kEdenPopoverDetachDragThreshold = 12.0;
+
+static NSRectEdge _edenOppositeEdge(NSRectEdge edge) {
+    switch (edge) {
+        case NSMinXEdge: return NSMaxXEdge;
+        case NSMaxXEdge: return NSMinXEdge;
+        case NSMinYEdge: return NSMaxYEdge;
+        case NSMaxYEdge:
+        default:         return NSMinYEdge;
+    }
+}
+
+static NSRect _edenPopoverWindowFrameForEdge(NSRectEdge edge,
+                                             NSRect anchorRect,
+                                             NSSize contentSize,
+                                             CGFloat arrowHeight) {
+    CGFloat winW = contentSize.width;
+    CGFloat winH = contentSize.height;
+    CGFloat x = 0.0;
+    CGFloat y = 0.0;
+
+    switch (edge) {
+        case NSMinXEdge:
+            winW += arrowHeight;
+            x = NSMinX(anchorRect) - winW;
+            y = NSMidY(anchorRect) - winH * 0.5;
+            break;
+        case NSMaxXEdge:
+            winW += arrowHeight;
+            x = NSMaxX(anchorRect);
+            y = NSMidY(anchorRect) - winH * 0.5;
+            break;
+        case NSMinYEdge:
+            winH += arrowHeight;
+            x = NSMidX(anchorRect) - winW * 0.5;
+            y = NSMinY(anchorRect) - winH;
+            break;
+        case NSMaxYEdge:
+        default:
+            winH += arrowHeight;
+            x = NSMidX(anchorRect) - winW * 0.5;
+            y = NSMaxY(anchorRect);
+            break;
+    }
+    return NSMakeRect(floor(x), floor(y), ceil(winW), ceil(winH));
+}
+
+static BOOL _edenFrameFitsPrimaryAxis(NSRect frame, NSRect visFrame, NSRectEdge edge) {
+    switch (edge) {
+        case NSMinXEdge: return NSMinX(frame) >= NSMinX(visFrame);
+        case NSMaxXEdge: return NSMaxX(frame) <= NSMaxX(visFrame);
+        case NSMinYEdge: return NSMinY(frame) >= NSMinY(visFrame);
+        case NSMaxYEdge:
+        default:         return NSMaxY(frame) <= NSMaxY(visFrame);
+    }
+}
+
+static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
+    if (NSMinX(frame) < NSMinX(visFrame))
+        frame.origin.x = NSMinX(visFrame);
+    if (NSMaxX(frame) > NSMaxX(visFrame))
+        frame.origin.x = NSMaxX(visFrame) - frame.size.width;
+    if (NSMinY(frame) < NSMinY(visFrame))
+        frame.origin.y = NSMinY(visFrame);
+    if (NSMaxY(frame) > NSMaxY(visFrame))
+        frame.origin.y = NSMaxY(visFrame) - frame.size.height;
+    return frame;
+}
+
+/* Arrowed 12pt rounded-corner Harmony popover container (flat translucent tint;
+ * heavy compositor backdrop blur strictly OFF by default). */
+@interface _EdenPopoverContainerView : NSView {
+    NSPopover *_ownerPopover; /* non-retained */
+    NSRectEdge _arrowEdge;
+    CGFloat _arrowOffset;
+    NSPoint _dragStartPoint;
+    BOOL _trackingDetachDrag;
+}
+- (void)setOwnerPopover:(NSPopover *)popover;
+- (void)setArrowEdge:(NSRectEdge)edge offset:(CGFloat)offset;
+- (NSRect)cardContentRect;
 @end
 
 @implementation _EdenPopoverContainerView
@@ -39,31 +132,152 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
     return NO;
 }
 
+- (void)setOwnerPopover:(NSPopover *)popover {
+    _ownerPopover = popover;
+}
+
+- (void)setArrowEdge:(NSRectEdge)edge offset:(CGFloat)offset {
+    _arrowEdge = edge;
+    _arrowOffset = offset;
+    [self setNeedsDisplay:YES];
+}
+
+- (NSRect)cardContentRect {
+    NSRect b = [self bounds];
+    CGFloat ah = kEdenPopoverArrowHeight;
+    switch (_arrowEdge) {
+        case NSMinXEdge: return NSMakeRect(ah, 0.0, b.size.width - ah, b.size.height);
+        case NSMaxXEdge: return NSMakeRect(0.0, 0.0, b.size.width - ah, b.size.height);
+        case NSMinYEdge: return NSMakeRect(0.0, ah, b.size.width, b.size.height - ah);
+        case NSMaxYEdge:
+        default:         return NSMakeRect(0.0, 0.0, b.size.width, b.size.height - ah);
+    }
+}
+
+- (NSBezierPath *)_popoverPathForCardRect:(NSRect)card {
+    CGFloat r = kEdenPopoverCornerRadius;
+    CGFloat ah = kEdenPopoverArrowHeight;
+    CGFloat halfBase = kEdenPopoverArrowBase * 0.5;
+
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(card, 0.5, 0.5)
+                                                        xRadius:r
+                                                        yRadius:r];
+
+    /* Add 8pt directional arrow triangle pointing toward the anchor edge. */
+    NSBezierPath *arrow = [NSBezierPath bezierPath];
+    CGFloat minX = NSMinX(card) + 0.5;
+    CGFloat maxX = NSMaxX(card) - 0.5;
+    CGFloat minY = NSMinY(card) + 0.5;
+    CGFloat maxY = NSMaxY(card) - 0.5;
+
+    if (_arrowEdge == NSMinYEdge) {
+        CGFloat cx = _arrowOffset;
+        if (cx < minX + r + halfBase) cx = minX + r + halfBase;
+        if (cx > maxX - r - halfBase) cx = maxX - r - halfBase;
+        [arrow moveToPoint:NSMakePoint(cx - halfBase, minY + 1.0)];
+        [arrow lineToPoint:NSMakePoint(cx, minY - ah + 0.5)];
+        [arrow lineToPoint:NSMakePoint(cx + halfBase, minY + 1.0)];
+        [arrow closePath];
+    } else if (_arrowEdge == NSMaxYEdge) {
+        CGFloat cx = _arrowOffset;
+        if (cx < minX + r + halfBase) cx = minX + r + halfBase;
+        if (cx > maxX - r - halfBase) cx = maxX - r - halfBase;
+        [arrow moveToPoint:NSMakePoint(cx - halfBase, maxY - 1.0)];
+        [arrow lineToPoint:NSMakePoint(cx, maxY + ah - 0.5)];
+        [arrow lineToPoint:NSMakePoint(cx + halfBase, maxY - 1.0)];
+        [arrow closePath];
+    } else if (_arrowEdge == NSMinXEdge) {
+        CGFloat cy = _arrowOffset;
+        if (cy < minY + r + halfBase) cy = minY + r + halfBase;
+        if (cy > maxY - r - halfBase) cy = maxY - r - halfBase;
+        [arrow moveToPoint:NSMakePoint(minX + 1.0, cy - halfBase)];
+        [arrow lineToPoint:NSMakePoint(minX - ah + 0.5, cy)];
+        [arrow lineToPoint:NSMakePoint(minX + 1.0, cy + halfBase)];
+        [arrow closePath];
+    } else {
+        CGFloat cy = _arrowOffset;
+        if (cy < minY + r + halfBase) cy = minY + r + halfBase;
+        if (cy > maxY - r - halfBase) cy = maxY - r - halfBase;
+        [arrow moveToPoint:NSMakePoint(maxX - 1.0, cy - halfBase)];
+        [arrow lineToPoint:NSMakePoint(maxX + ah - 0.5, cy)];
+        [arrow lineToPoint:NSMakePoint(maxX - 1.0, cy + halfBase)];
+        [arrow closePath];
+    }
+
+    [path appendBezierPath:arrow];
+    return path;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
-    NSRect bounds = [self bounds];
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 0.5, 0.5)
-                                                        xRadius:10.0
-                                                        yRadius:10.0];
-    [[NSColor controlBackgroundColor] setFill];
+    NSRect card = [self cardContentRect];
+    NSBezierPath *path = [self _popoverPathForCardRect:card];
+
+    NSAppearance *effApp = [self effectiveAppearance];
+    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+    CUIHarmonyAppearance appCode = effApp
+        ? (CUIHarmonyAppearance)[effApp _harmonyAppearanceCode]
+        : CUIHarmonyAppearanceLight;
+    CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+
+    double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
+    if (CUIHarmonyThemeCopyColor(family, appCode, accent, "popoverBackgroundColor", &r, &g, &b, &a) ||
+        CUIHarmonyThemeCopyColor(family, appCode, accent, "windowBackgroundColor", &r, &g, &b, &a)) {
+        [[NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a] setFill];
+    } else {
+        [[NSColor controlBackgroundColor] setFill];
+    }
     [path fill];
 
-    [[NSColor separatorColor] setStroke];
-    [path setLineWidth:1.0];
+    double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.0;
+    double bw = 1.0;
+    if (CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa)) {
+        [[NSColor colorWithSRGBRed:(CGFloat)sr green:(CGFloat)sg blue:(CGFloat)sb alpha:(CGFloat)sa] setStroke];
+    } else {
+        [[NSColor separatorColor] setStroke];
+    }
+    CUIHarmonyThemeGetMetric(family, "borderWidth", &bw);
+    [path setLineWidth:(CGFloat)(bw >= 1.0 ? bw : 1.0)];
     [path stroke];
+}
 
-    /* Subtle inner highlight rim for crisp macOS popover depth */
-    NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 1.5, 1.5)
-                                                         xRadius:9.0
-                                                         yRadius:9.0];
-    [[NSColor colorWithCalibratedWhite:1.0 alpha:0.12] setStroke];
-    [inner setLineWidth:1.0];
-    [inner stroke];
+- (void)mouseDown:(NSEvent *)event {
+    _dragStartPoint = [event locationInWindow];
+    _trackingDetachDrag = YES;
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    if (!_trackingDetachDrag || _ownerPopover == nil)
+        return;
+    NSPoint cur = [event locationInWindow];
+    CGFloat dx = cur.x - _dragStartPoint.x;
+    CGFloat dy = cur.y - _dragStartPoint.y;
+    if (hypot(dx, dy) >= kEdenPopoverDetachDragThreshold) {
+        _trackingDetachDrag = NO;
+        [_ownerPopover _attemptDetachToWindow];
+    }
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+    _trackingDetachDrag = NO;
 }
 
 @end
 
 @implementation NSPopover
+
+@dynamic contentViewController;
+@dynamic contentSize;
+@dynamic behavior;
+@dynamic animates;
+@dynamic shown;
+@dynamic detached;
+@dynamic delegate;
+@dynamic appearance;
+@dynamic effectiveAppearance;
+@dynamic positioningRect;
+@dynamic hasFullSizeContent;
 
 - (id)init {
     self = [super init];
@@ -72,8 +286,12 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
         _animates = YES;
         _shown = NO;
         _detached = NO;
+        _hasFullSizeContent = NO;
+        _observingDismissal = NO;
         _contentSize = NSZeroSize;
         _positioningRect = NSZeroRect;
+        _preferredEdge = NSMaxYEdge;
+        _effectiveEdge = NSMaxYEdge;
     }
     return self;
 }
@@ -97,11 +315,24 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
     }
 }
 
+- (void)_removeDismissalObservers {
+    if (_observingDismissal) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self];
+        _observingDismissal = NO;
+    }
+}
+
 - (void)dealloc {
+    [self _removeDismissalObservers];
     if (_popoverWindow != nil) {
         [_popoverWindow orderOut:nil];
         [_popoverWindow release];
         _popoverWindow = nil;
+    }
+    if (_detachedWindow != nil) {
+        [_detachedWindow orderOut:nil];
+        [_detachedWindow release];
+        _detachedWindow = nil;
     }
     [_contentViewController release];
     [_appearance release];
@@ -137,9 +368,11 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
 
 - (void)setContentSize:(NSSize)size {
     _contentSize = size;
-    if (_popoverWindow != nil && _shown) {
+    if (_popoverWindow != nil && _shown && !_detached) {
         NSRect f = [_popoverWindow frame];
-        f.size = size;
+        CGFloat addW = (_effectiveEdge == NSMinXEdge || _effectiveEdge == NSMaxXEdge) ? kEdenPopoverArrowHeight : 0.0;
+        CGFloat addH = (_effectiveEdge == NSMinYEdge || _effectiveEdge == NSMaxYEdge) ? kEdenPopoverArrowHeight : 0.0;
+        f.size = NSMakeSize(size.width + addW, size.height + addH);
         [_popoverWindow setFrame:f display:YES];
     }
 }
@@ -187,6 +420,8 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
     _appearance = [appearance retain];
     if (_popoverWindow != nil)
         [_popoverWindow setAppearance:_appearance];
+    if (_detachedWindow != nil)
+        [_detachedWindow setAppearance:_appearance];
 }
 
 - (NSAppearance *)effectiveAppearance {
@@ -205,10 +440,70 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
     _positioningRect = rect;
 }
 
+- (BOOL)hasFullSizeContent {
+    return _hasFullSizeContent;
+}
+
+- (void)setHasFullSizeContent:(BOOL)flag {
+    _hasFullSizeContent = flag;
+}
+
+- (NSRectEdge)_effectiveEdge {
+    return _effectiveEdge;
+}
+
+- (NSWindow *)_popoverWindow {
+    return _popoverWindow;
+}
+
+- (void)_installDismissalObserversForParentWindow:(NSWindow *)parentWindow {
+    [self _removeDismissalObservers];
+    if (_behavior != NSPopoverBehaviorTransient && _behavior != NSPopoverBehaviorSemitransient)
+        return;
+
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    if (_popoverWindow != nil) {
+        [nc addObserver:self
+               selector:@selector(_handleOutsideDismissalNotification:)
+                   name:NSWindowDidResignKeyNotification
+                 object:_popoverWindow];
+    }
+    if (parentWindow != nil) {
+        [nc addObserver:self
+               selector:@selector(_handleOutsideDismissalNotification:)
+                   name:NSWindowDidBecomeKeyNotification
+                 object:parentWindow];
+    }
+    if (_behavior == NSPopoverBehaviorTransient) {
+        [nc addObserver:self
+               selector:@selector(_handleOutsideDismissalNotification:)
+                   name:NSApplicationDidResignActiveNotification
+                 object:nil];
+    }
+    _observingDismissal = YES;
+}
+
+- (void)_handleOutsideDismissalNotification:(NSNotification *)note {
+    (void)note;
+    if (!_shown || _detached)
+        return;
+    [self performClose:nil];
+}
+
+- (void)_handleDetachedWindowWillClose:(NSNotification *)note {
+    (void)note;
+    if (!_shown || !_detached)
+        return;
+    [self close];
+}
+
 - (void)showRelativeToRect:(NSRect)positioningRect
                     ofView:(NSView *)positioningView
              preferredEdge:(NSRectEdge)preferredEdge {
     _positioningRect = positioningRect;
+    _positioningView = positioningView;
+    _preferredEdge = preferredEdge;
+    _detached = NO;
 
     NSSize size = [self contentSize];
     if (size.width < 40.0) size.width = 240.0;
@@ -226,27 +521,25 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
                                       winRect.size.height);
     }
 
-    NSRect popFrame = NSMakeRect(0, 0, size.width, size.height);
-    const CGFloat gap = 6.0;
-    switch (preferredEdge) {
-        case NSMinXEdge:
-            popFrame.origin.x = NSMinX(anchorScreenRect) - size.width - gap;
-            popFrame.origin.y = NSMidY(anchorScreenRect) - size.height * 0.5;
-            break;
-        case NSMaxXEdge:
-            popFrame.origin.x = NSMaxX(anchorScreenRect) + gap;
-            popFrame.origin.y = NSMidY(anchorScreenRect) - size.height * 0.5;
-            break;
-        case NSMinYEdge:
-            popFrame.origin.x = NSMidX(anchorScreenRect) - size.width * 0.5;
-            popFrame.origin.y = NSMinY(anchorScreenRect) - size.height - gap;
-            break;
-        case NSMaxYEdge:
-        default:
-            popFrame.origin.x = NSMidX(anchorScreenRect) - size.width * 0.5;
-            popFrame.origin.y = NSMaxY(anchorScreenRect) + gap;
-            break;
+    NSScreen *screen = parentWindow ? [parentWindow screen] : [NSScreen mainScreen];
+    if (screen == nil)
+        screen = [NSScreen mainScreen];
+    NSRect visFrame = screen ? [screen visibleFrame] : NSMakeRect(0.0, 0.0, 1280.0, 800.0);
+    if (NSIsEmptyRect(visFrame))
+        visFrame = NSMakeRect(0.0, 0.0, 1280.0, 800.0);
+
+    NSRectEdge chosenEdge = preferredEdge;
+    NSRect popFrame = _edenPopoverWindowFrameForEdge(chosenEdge, anchorScreenRect, size, kEdenPopoverArrowHeight);
+    if (!_edenFrameFitsPrimaryAxis(popFrame, visFrame, chosenEdge)) {
+        NSRectEdge opposite = _edenOppositeEdge(chosenEdge);
+        NSRect flippedFrame = _edenPopoverWindowFrameForEdge(opposite, anchorScreenRect, size, kEdenPopoverArrowHeight);
+        if (_edenFrameFitsPrimaryAxis(flippedFrame, visFrame, opposite)) {
+            chosenEdge = opposite;
+            popFrame = flippedFrame;
+        }
     }
+    popFrame = _edenClampPopoverFrame(popFrame, visFrame);
+    _effectiveEdge = chosenEdge;
 
     NSNotification *willShow = [NSNotification notificationWithName:NSPopoverWillShowNotification object:self];
     if ([_delegate respondsToSelector:@selector(popoverWillShow:)])
@@ -269,11 +562,20 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
     if (_appearance != nil)
         [_popoverWindow setAppearance:_appearance];
 
-    _EdenPopoverContainerView *container = [[[_EdenPopoverContainerView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)] autorelease];
+    NSRect containerBounds = NSMakeRect(0.0, 0.0, popFrame.size.width, popFrame.size.height);
+    _EdenPopoverContainerView *container = [[[_EdenPopoverContainerView alloc] initWithFrame:containerBounds] autorelease];
+    [container setOwnerPopover:self];
+
+    NSRectEdge arrowEdge = _edenOppositeEdge(_effectiveEdge);
+    CGFloat arrowOffset = (_effectiveEdge == NSMinYEdge || _effectiveEdge == NSMaxYEdge)
+        ? (NSMidX(anchorScreenRect) - NSMinX(popFrame))
+        : (NSMidY(anchorScreenRect) - NSMinY(popFrame));
+    [container setArrowEdge:arrowEdge offset:arrowOffset];
+
     if (_contentViewController != nil) {
         NSView *contentView = [_contentViewController view];
         if (contentView != nil) {
-            [contentView setFrame:NSMakeRect(0, 0, size.width, size.height)];
+            [contentView setFrame:[container cardContentRect]];
             [container addSubview:contentView];
         }
     }
@@ -283,11 +585,105 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
     if (parentWindow != nil) {
         [_popoverWindow orderFront:nil];
     }
+    [self _installDismissalObserversForParentWindow:parentWindow];
 
     NSNotification *didShow = [NSNotification notificationWithName:NSPopoverDidShowNotification object:self];
     if ([_delegate respondsToSelector:@selector(popoverDidShow:)])
         [_delegate popoverDidShow:didShow];
     [[NSNotificationCenter defaultCenter] postNotification:didShow];
+}
+
+- (void)_closeWithReason:(NSPopoverCloseReasonValue)reason {
+    if (!_shown)
+        return;
+
+    [self _removeDismissalObservers];
+
+    NSDictionary *info = [NSDictionary dictionaryWithObject:reason
+                                                     forKey:NSPopoverCloseReasonKey];
+    NSNotification *willClose = [NSNotification notificationWithName:NSPopoverWillCloseNotification
+                                                              object:self
+                                                            userInfo:info];
+    if ([_delegate respondsToSelector:@selector(popoverWillClose:)])
+        [_delegate popoverWillClose:willClose];
+    [[NSNotificationCenter defaultCenter] postNotification:willClose];
+
+    _shown = NO;
+    _detached = NO;
+    if (_popoverWindow != nil)
+        [_popoverWindow orderOut:nil];
+    if (_detachedWindow != nil) {
+        [_detachedWindow orderOut:nil];
+        [_detachedWindow release];
+        _detachedWindow = nil;
+    }
+
+    NSNotification *didClose = [NSNotification notificationWithName:NSPopoverDidCloseNotification
+                                                             object:self
+                                                           userInfo:info];
+    if ([_delegate respondsToSelector:@selector(popoverDidClose:)])
+        [_delegate popoverDidClose:didClose];
+    [[NSNotificationCenter defaultCenter] postNotification:didClose];
+}
+
+- (BOOL)_attemptDetachToWindow {
+    if (!_shown || _detached)
+        return NO;
+    if (![_delegate respondsToSelector:@selector(popoverShouldDetach:)] ||
+        ![_delegate popoverShouldDetach:self]) {
+        return NO;
+    }
+
+    if ([_delegate respondsToSelector:@selector(detachableWindowForPopover:)]) {
+        NSWindow *customWindow = [_delegate detachableWindowForPopover:self];
+        if (customWindow != nil) {
+            [self _closeWithReason:NSPopoverCloseReasonDetachToWindow];
+            [customWindow makeKeyAndOrderFront:self];
+            return YES;
+        }
+    }
+
+    /* Implicit detached window retains contentViewController and keeps isDetached == YES. */
+    [self _removeDismissalObservers];
+    NSSize size = [self contentSize];
+    if (size.width < 40.0) size.width = 240.0;
+    if (size.height < 30.0) size.height = 160.0;
+
+    NSPoint origin = _popoverWindow ? [_popoverWindow frame].origin : NSMakePoint(140.0, 140.0);
+    NSRect winRect = NSMakeRect(origin.x, origin.y, size.width, size.height);
+    NSWindow *detached = [[NSWindow alloc] initWithContentRect:winRect
+                                                     styleMask:(NSTitledWindowMask | NSClosableWindowMask)
+                                                       backing:NSBackingStoreBuffered
+                                                         defer:NO];
+    if (_appearance != nil)
+        [detached setAppearance:_appearance];
+    NSString *title = [_contentViewController title];
+    if (title != nil)
+        [detached setTitle:title];
+    if (_contentViewController != nil) {
+        NSView *cv = [_contentViewController view];
+        if (cv != nil) {
+            [cv removeFromSuperview];
+            [cv setFrame:NSMakeRect(0.0, 0.0, size.width, size.height)];
+            [detached setContentView:cv];
+        }
+    }
+
+    [_popoverWindow orderOut:nil];
+    [_detachedWindow release];
+    _detachedWindow = detached;
+    _detached = YES;
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(_handleDetachedWindowWillClose:)
+                                                 name:NSWindowWillCloseNotification
+                                               object:_detachedWindow];
+    _observingDismissal = YES;
+    [_detachedWindow makeKeyAndOrderFront:self];
+
+    if ([_delegate respondsToSelector:@selector(popoverDidDetach:)])
+        [_delegate popoverDidDetach:self];
+    return YES;
 }
 
 - (void)performClose:(id)sender {
@@ -302,28 +698,7 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
 }
 
 - (void)close {
-    if (!_shown)
-        return;
-
-    NSDictionary *info = [NSDictionary dictionaryWithObject:NSPopoverCloseReasonStandard
-                                                     forKey:NSPopoverCloseReasonKey];
-    NSNotification *willClose = [NSNotification notificationWithName:NSPopoverWillCloseNotification
-                                                              object:self
-                                                            userInfo:info];
-    if ([_delegate respondsToSelector:@selector(popoverWillClose:)])
-        [_delegate popoverWillClose:willClose];
-    [[NSNotificationCenter defaultCenter] postNotification:willClose];
-
-    _shown = NO;
-    if (_popoverWindow != nil)
-        [_popoverWindow orderOut:nil];
-
-    NSNotification *didClose = [NSNotification notificationWithName:NSPopoverDidCloseNotification
-                                                             object:self
-                                                           userInfo:info];
-    if ([_delegate respondsToSelector:@selector(popoverDidClose:)])
-        [_delegate popoverDidClose:didClose];
-    [[NSNotificationCenter defaultCenter] postNotification:didClose];
+    [self _closeWithReason:NSPopoverCloseReasonStandard];
 }
 
 @end

@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKitExport.h>
 #import <AppKit/NSPasteboard.h>
 
 @class NSPasteboard, NSWindow, NSImage, NSEvent, NSView, NSOperationQueue;
@@ -40,6 +41,16 @@ enum {
     NSDraggingContextOutsideApplication = 0,
     NSDraggingContextWithinApplication = 1
 };
+
+typedef NSUInteger NSDraggingItemEnumerationOptions;
+enum {
+    NSDraggingItemEnumerationConcurrent = (1UL << 0),
+    NSDraggingItemEnumerationClearNonenumeratedImages = (1UL << 16)
+};
+
+typedef NSString *NSDraggingImageComponentKey;
+APPKIT_EXPORT NSDraggingImageComponentKey const NSDraggingImageComponentIconKey;
+APPKIT_EXPORT NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey;
 
 @protocol NSDraggingInfo
 - (NSPasteboard *)draggingPasteboard;
@@ -80,10 +91,14 @@ enum {
     id _contents;
     NSRect _frame;
 }
-+ (NSDraggingImageComponent *)draggingImageComponentWithKey:(NSString *)key;
-- (id)initWithKey:(NSString *)key;
-- (NSString *)key;
-- (void)setKey:(NSString *)key;
+@property (copy) NSDraggingImageComponentKey key;
+@property (retain) id contents;
+@property NSRect frame;
+
++ (NSDraggingImageComponent *)draggingImageComponentWithKey:(NSDraggingImageComponentKey)key;
+- (id)initWithKey:(NSDraggingImageComponentKey)key;
+- (NSDraggingImageComponentKey)key;
+- (void)setKey:(NSDraggingImageComponentKey)key;
 - (id)contents;
 - (void)setContents:(id)contents;
 - (NSRect)frame;
@@ -95,6 +110,10 @@ enum {
     NSRect _draggingFrame;
     NSArray *_imageComponents;
 }
+@property (readonly, retain) id item;
+@property NSRect draggingFrame;
+@property (readonly, copy) NSArray *imageComponents;
+
 - (id)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter;
 - (id)item;
 - (NSRect)draggingFrame;
@@ -112,7 +131,15 @@ enum {
     NSPoint _draggingLocation;
     uint32_t _slsSessionID;
     id<NSDraggingSource> _source;
+    NSArray *_draggingItems;
 }
+@property NSDraggingFormation draggingFormation;
+@property BOOL animatesToStartingPositionsOnCancelOrFail;
+@property NSInteger draggingLeaderIndex;
+@property (readonly, retain) NSPasteboard *draggingPasteboard;
+@property (readonly) NSInteger draggingSequenceNumber;
+@property (readonly) NSPoint draggingLocation;
+
 - (NSDraggingFormation)draggingFormation;
 - (void)setDraggingFormation:(NSDraggingFormation)formation;
 - (BOOL)animatesToStartingPositionsOnCancelOrFail;
@@ -122,6 +149,11 @@ enum {
 - (NSPasteboard *)draggingPasteboard;
 - (NSInteger)draggingSequenceNumber;
 - (NSPoint)draggingLocation;
+- (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)enumOpts
+                                  forView:(NSView *)view
+                                  classes:(NSArray *)classArray
+                            searchOptions:(NSDictionary *)searchOptions
+                               usingBlock:(void (^)(NSDraggingItem *draggingItem, NSInteger idx, BOOL *stop))block;
 @end
 
 @protocol NSFilePromiseProviderDelegate <NSObject>
@@ -137,6 +169,10 @@ enum {
     id _userInfo;
     NSPasteboard *_currentPasteboard; /* non-retained */
 }
+@property (copy) NSString *fileType;
+@property (assign) id<NSFilePromiseProviderDelegate> delegate;
+@property (retain) id userInfo;
+
 - (id)initWithFileType:(NSString *)fileType delegate:(id<NSFilePromiseProviderDelegate>)delegate;
 - (NSString *)fileType;
 - (void)setFileType:(NSString *)fileType;
@@ -152,6 +188,9 @@ enum {
     NSPasteboard *_pasteboard;
     uint64_t _itemID;
 }
+@property (readonly, copy) NSArray *fileTypes;
+@property (readonly, copy) NSArray *fileNames;
+
 + (NSArray *)readableDraggedTypes;
 - (NSArray *)fileTypes;
 - (NSArray *)fileNames;

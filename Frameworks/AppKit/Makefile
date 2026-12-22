@@ -653,6 +653,7 @@ LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks \
     -framework CoreGraphics -framework CoreText -framework CoreData \
     -framework QuartzCore -framework SkyLight -framework IOSurface -framework IOKit \
     -framework OpenGL -framework Onyx2D -framework CoreUI \
+    -framework UniformTypeIdentifiers \
 	-lz -lobjc -lSystem \
 	-Wl,-current_version,2685.10.108 -Wl,-compatibility_version,45 \
 	-Wl,-reexport_framework,ApplicationServices \
