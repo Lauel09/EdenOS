@@ -10,7 +10,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSZone.h>
 
-@class NSString, NSData, NSSet;
+@class NSString, NSData, NSSet, NSError;
+
+typedef NSInteger NSDecodingFailurePolicy;
+enum {
+    NSDecodingFailurePolicyRaiseException = 0,
+    NSDecodingFailurePolicySetErrorAndReturn = 1,
+};
 
 @interface NSCoder : NSObject
 
@@ -20,6 +26,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSZone *)objectZone;
 
 - (BOOL)allowsKeyedCoding;
+- (BOOL)requiresSecureCoding;
+- (NSSet *)allowedClasses;
+- (NSDecodingFailurePolicy)decodingFailurePolicy;
+- (NSError *)error;
+- (void)failWithError:(NSError *)error;
 
 - (void)encodeValueOfObjCType:(const char *)type at:(const void *)ptr;
 - (void)encodeDataObject:(NSData *)data;
@@ -84,6 +95,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - decodeObjectForKey:(NSString *)key;
 - (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key;
 - (id)decodeObjectOfClasses:(NSSet *)classes forKey:(NSString *)key;
+- (id)decodeTopLevelObjectForKey:(NSString *)key error:(NSError **)error;
+- (id)decodeTopLevelObjectOfClass:(Class)aClass forKey:(NSString *)key error:(NSError **)error;
+- (id)decodeTopLevelObjectOfClasses:(NSSet *)classes forKey:(NSString *)key error:(NSError **)error;
 
 - (int32_t)decodeInt32ForKey:(NSString *)key;
 - (int64_t)decodeInt64ForKey:(NSString *)key;

@@ -291,17 +291,28 @@ static BOOL W5ValidOpenStepValue(id v);
     case NSPropertyListOpenStepFormat:
 		return [NSPropertyListWriter_vintage dataWithPropertyList:plist];
 
-     
     case NSPropertyListXMLFormat_v1_0:
-     return [NSPropertyListWriter_xml1 dataWithPropertyList:plist];
-     
     case NSPropertyListBinaryFormat_v1_0: {
      CFTypeRef cf = W5FoundationToCF(plist);
-     if (cf == NULL) return nil;
+     if (cf == NULL) {
+      if (errorDescriptionp != NULL)
+       *errorDescriptionp = @"Property list invalid for format";
+      return nil;
+     }
+     CFPropertyListFormat cfFormat = (format == NSPropertyListXMLFormat_v1_0)
+         ? kCFPropertyListXMLFormat_v1_0
+         : kCFPropertyListBinaryFormat_v1_0;
+     CFErrorRef cfError = NULL;
      CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, cf,
-         kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+         cfFormat, 0, &cfError);
      CFRelease(cf);
-     if (data == NULL) return nil;
+     if (data == NULL) {
+      if (errorDescriptionp != NULL)
+       *errorDescriptionp = @"Property list could not be serialized";
+      if (cfError != NULL)
+       CFRelease(cfError);
+      return nil;
+     }
      NSData *result = [NSData dataWithBytes:CFDataGetBytePtr(data)
                                      length:CFDataGetLength(data)];
      CFRelease(data);

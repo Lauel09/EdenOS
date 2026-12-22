@@ -20,6 +20,10 @@ float powf(float, float);
 #import <Foundation/CFUID.h>
 #import <Foundation/NSCFTypeID.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSError.h>
+#import <Foundation/NSSet.h>
+#import <Foundation/NSPropertyList.h>
+#import <Foundation/NSKeyedArchiver.h>
 
 NSString* NSInvalidUnarchiveOperationException=@"NSInvalidUnarchiveOperationException";
 
@@ -35,17 +39,70 @@ NSString* NSInvalidUnarchiveOperationException=@"NSInvalidUnarchiveOperationExce
 
 @end
 
-@implementation NSKeyedUnarchiver
+@implementation NSKeyedUnarchiver {
+   BOOL _requiresSecureCoding;
+   NSDecodingFailurePolicy _decodingFailurePolicy;
+   NSError *_error;
+   NSMutableArray *_allowedClassesStack;
+}
 
 -initForReadingWithData:(NSData *)data {
    _nameToReplacementClass=[NSMutableDictionary new];
    _propertyList=[[NSPropertyListReader propertyListFromData:data] retain];
    _objects=[[_propertyList objectForKey:@"$objects"] retain];
    _plistStack=[NSMutableArray new];
-   [_plistStack addObject:[_propertyList objectForKey:@"$top"]];
+   id top = [_propertyList objectForKey:@"$top"];
+   if (top != nil)
+      [_plistStack addObject:top];
    _uidToObject=NSCreateMapTable(NSIntMapKeyCallBacks,NSNonOwnedPointerMapValueCallBacks,0);
    _objectToUid=NSCreateMapTable(NSNonOwnedPointerMapKeyCallBacks,NSIntMapValueCallBacks,0);
    _classVersions=NSCreateMapTable(NSObjectMapKeyCallBacks,NSIntMapValueCallBacks,0);
+   _requiresSecureCoding = NO;
+   _decodingFailurePolicy = NSDecodingFailurePolicyRaiseException;
+   _error = nil;
+   _allowedClassesStack = [NSMutableArray new];
+   return self;
+}
+
+-(instancetype)initForReadingFromData:(NSData *)data error:(NSError **)error {
+   self = [super init];
+   if (self == nil)
+      return nil;
+
+   NSError *plistError = nil;
+   id plist = (data != nil)
+       ? [NSPropertyListSerialization propertyListWithData:data
+                                                   options:NSPropertyListImmutable
+                                                    format:NULL
+                                                     error:&plistError]
+       : nil;
+   id objects = ([plist isKindOfClass:[NSDictionary class]]) ? [plist objectForKey:@"$objects"] : nil;
+   id top = ([plist isKindOfClass:[NSDictionary class]]) ? [plist objectForKey:@"$top"] : nil;
+   if (![plist isKindOfClass:[NSDictionary class]] ||
+       ![objects isKindOfClass:[NSArray class]] ||
+       ![top isKindOfClass:[NSDictionary class]]) {
+      if (error != NULL) {
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                      code:4864
+                                  userInfo:[NSDictionary dictionaryWithObject:@"The data couldn\u2019t be read because it isn\u2019t in the correct format."
+                                                                       forKey:NSLocalizedDescriptionKey]];
+      }
+      [self release];
+      return nil;
+   }
+
+   _nameToReplacementClass = [NSMutableDictionary new];
+   _propertyList = [plist retain];
+   _objects = [objects retain];
+   _plistStack = [NSMutableArray new];
+   [_plistStack addObject:top];
+   _uidToObject = NSCreateMapTable(NSIntMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
+   _objectToUid = NSCreateMapTable(NSNonOwnedPointerMapKeyCallBacks, NSIntMapValueCallBacks, 0);
+   _classVersions = NSCreateMapTable(NSObjectMapKeyCallBacks, NSIntMapValueCallBacks, 0);
+   _requiresSecureCoding = YES;
+   _decodingFailurePolicy = NSDecodingFailurePolicySetErrorAndReturn;
+   _error = nil;
+   _allowedClassesStack = [NSMutableArray new];
    return self;
 }
 
@@ -54,6 +111,8 @@ NSString* NSInvalidUnarchiveOperationException=@"NSInvalidUnarchiveOperationExce
    [_propertyList release];
    [_objects release];
    [_plistStack release];
+   [_error release];
+   [_allowedClassesStack release];
    if(_uidToObject!=NULL)
     NSFreeMapTable(_uidToObject);
    if(_objectToUid!=NULL)
@@ -64,6 +123,109 @@ NSString* NSInvalidUnarchiveOperationException=@"NSInvalidUnarchiveOperationExce
 }
 
 -(BOOL)allowsKeyedCoding {
+   return YES;
+}
+
+-(BOOL)requiresSecureCoding {
+   return _requiresSecureCoding;
+}
+
+-(void)setRequiresSecureCoding:(BOOL)flag {
+   if (_requiresSecureCoding && !flag) {
+      [NSException raise:NSInvalidUnarchiveOperationException
+                  format:@"Once requiresSecureCoding is set to YES, it cannot be changed back to NO"];
+   }
+   _requiresSecureCoding = flag;
+}
+
+-(NSDecodingFailurePolicy)decodingFailurePolicy {
+   return _decodingFailurePolicy;
+}
+
+-(void)setDecodingFailurePolicy:(NSDecodingFailurePolicy)policy {
+   _decodingFailurePolicy = policy;
+}
+
+-(NSError *)error {
+   if (_decodingFailurePolicy == NSDecodingFailurePolicyRaiseException)
+      return nil;
+   return _error;
+}
+
+-(NSSet *)allowedClasses {
+   if (!_requiresSecureCoding)
+      return nil;
+   NSSet *top = [_allowedClassesStack lastObject];
+   return [[top copy] autorelease];
+}
+
+-(void)failWithError:(NSError *)error {
+   NSError *effective = error;
+   if (effective == nil) {
+      effective = [NSError errorWithDomain:NSCocoaErrorDomain
+                                      code:4864
+                                  userInfo:[NSDictionary dictionaryWithObject:@"The data couldn\u2019t be read because it isn\u2019t in the correct format."
+                                                                       forKey:NSLocalizedDescriptionKey]];
+   }
+   if (_decodingFailurePolicy == NSDecodingFailurePolicySetErrorAndReturn) {
+      if (_error == nil)
+         _error = [effective copy];
+      return;
+   }
+   NSString *reason = ([effective localizedDescription] != nil)
+       ? [effective localizedDescription]
+       : @"The data couldn\u2019t be read because it isn\u2019t in the correct format.";
+   NSDictionary *info = [NSDictionary dictionaryWithObject:effective forKey:NSUnderlyingErrorKey];
+   [[NSException exceptionWithName:NSInvalidUnarchiveOperationException
+                            reason:reason
+                          userInfo:info] raise];
+}
+
+-(BOOL)_validateDecodedClass:(Class)cls requireSecureProtocol:(BOOL)requireProtocol {
+   if (!_requiresSecureCoding)
+      return YES;
+   if (cls == Nil) {
+      NSError *err = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:4864
+                                     userInfo:[NSDictionary dictionaryWithObject:@"The data couldn\u2019t be read because it isn\u2019t in the correct format."
+                                                                          forKey:NSLocalizedDescriptionKey]];
+      [self failWithError:err];
+      return NO;
+   }
+   if (requireProtocol) {
+      if (![cls conformsToProtocol:@protocol(NSSecureCoding)] ||
+          ![cls respondsToSelector:@selector(supportsSecureCoding)] ||
+          ![cls supportsSecureCoding]) {
+         NSString *msg = [NSString stringWithFormat:@"Class '%@' does not adopt NSSecureCoding", NSStringFromClass(cls)];
+         NSError *err = [NSError errorWithDomain:NSCocoaErrorDomain
+                                            code:4864
+                                        userInfo:[NSDictionary dictionaryWithObjectsAndKeys:
+                                                  @"The data couldn\u2019t be read because it isn\u2019t in the correct format.", NSLocalizedDescriptionKey,
+                                                  msg, @"NSDebugDescription", nil]];
+         [self failWithError:err];
+         return NO;
+      }
+   }
+   NSSet *allowed = [_allowedClassesStack lastObject];
+   BOOL ok = NO;
+   if (allowed != nil) {
+      for (Class allowedCls in allowed) {
+         if ([cls isSubclassOfClass:allowedCls]) {
+            ok = YES;
+            break;
+         }
+      }
+   }
+   if (!ok) {
+      NSString *msg = [NSString stringWithFormat:@"Value for key was of unexpected class '%@'", NSStringFromClass(cls)];
+      NSError *err = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:4864
+                                     userInfo:[NSDictionary dictionaryWithObjectsAndKeys:
+                                               @"The data couldn\u2019t be read because it isn\u2019t in the correct format.", NSLocalizedDescriptionKey,
+                                               msg, @"NSDebugDescription", nil]];
+      [self failWithError:err];
+      return NO;
+   }
    return YES;
 }
 
@@ -86,63 +248,103 @@ static inline int integerFromCFUID(id object){
    //unused
    NSDictionary *classes=[profile objectForKey:@"$classes"];
    NSString     *className=[profile objectForKey:@"$classname"];
+   (void)classes;
 
    // TODO: decode class version
 
    if((result=[_nameToReplacementClass objectForKey:className])==Nil)
-    if((result=NSClassFromString(className))==Nil)
-     [NSException raise:NSInvalidArgumentException format:@"Unable to find class named %@",className];
+    if((result=NSClassFromString(className))==Nil) {
+     NSError *err = [NSError errorWithDomain:NSCocoaErrorDomain
+                                        code:4864
+                                    userInfo:[NSDictionary dictionaryWithObject:[NSString stringWithFormat:@"Unable to find class named %@", className]
+                                                                         forKey:NSLocalizedDescriptionKey]];
+     [self failWithError:err];
+     return Nil;
+    }
 
    return result;
 }
 
 -decodeObjectForUID:(NSInteger )uidIntValue {
-   id result=NSMapGet(_uidToObject,(void *)uidIntValue);
+   if (_error != nil)
+    return nil;
 
-   if(result==nil){
-    id plist=[_objects objectAtIndex:uidIntValue];
-    unsigned typeID=[plist _cfTypeID];
-
-    if(typeID==kNSCFTypeString){
-     if([plist isEqualToString:@"$null"])
-      result=nil;
-     else {
-      result=plist;
-      NSMapInsert(_uidToObject,(void *)uidIntValue,result);
-      NSMapInsert(_objectToUid,result,(void *)uidIntValue);
-     }
-    }
-    else if(typeID==kNSCFTypeDictionary){
-     Class class=[self decodeClassFromDictionary:plist];
-
-     [_plistStack addObject:plist];
-     result=[class allocWithKeyedUnarchiver:self];
-     NSMapInsert(_uidToObject,(void *)uidIntValue,result);
-     NSMapInsert(_objectToUid,result,(void *)uidIntValue);
-     result=[result initWithCoder:self];
-     NSMapInsert(_uidToObject,(void *)uidIntValue,result);
-     NSMapInsert(_objectToUid,result,(void *)uidIntValue);
-     result=[result awakeAfterUsingCoder:self];
-     [result autorelease];
-     if([_delegate respondsToSelector:@selector(unarchiver:didDecodeObject:)])
-      result=[_delegate unarchiver:self didDecodeObject:result];
-     NSMapInsert(_uidToObject,(void *)uidIntValue,result);
-     NSMapInsert(_objectToUid,result,(void *)uidIntValue);
-     [_plistStack removeLastObject];
-    }
-    else if(typeID==kNSCFTypeNumber || typeID==kNSCFTypeBoolean){
-     result=plist;
-     NSMapInsert(_uidToObject,(void *)uidIntValue,result);
-     NSMapInsert(_objectToUid,result,(void *)uidIntValue);
-    }
-    else if (typeID==kNSCFTypeData) {
-     result=plist;
-     NSMapInsert(_uidToObject,(void *)uidIntValue,result);
-     NSMapInsert(_objectToUid,result,(void *)uidIntValue);
-    }
-    else
-     NSLog(@"plist of class %@",[plist class]);
+   if (uidIntValue < 0 || (NSUInteger)uidIntValue >= [_objects count]) {
+    NSError *err = [NSError errorWithDomain:NSCocoaErrorDomain
+                                       code:4864
+                                   userInfo:[NSDictionary dictionaryWithObject:@"Invalid archive UID"
+                                                                        forKey:NSLocalizedDescriptionKey]];
+    [self failWithError:err];
+    return nil;
    }
+
+   id result=NSMapGet(_uidToObject,(void *)uidIntValue);
+   if (result != nil) {
+    if (_requiresSecureCoding && ![self _validateDecodedClass:[result class] requireSecureProtocol:NO])
+     return nil;
+    return result;
+   }
+
+   id plist=[_objects objectAtIndex:uidIntValue];
+   unsigned typeID=[plist _cfTypeID];
+
+   if(typeID==kNSCFTypeString){
+    if([plist isEqualToString:@"$null"])
+     result=nil;
+    else {
+     if (_requiresSecureCoding && ![self _validateDecodedClass:[plist class] requireSecureProtocol:NO])
+      return nil;
+     result=plist;
+     NSMapInsert(_uidToObject,(void *)uidIntValue,result);
+     NSMapInsert(_objectToUid,result,(void *)uidIntValue);
+    }
+   }
+   else if(typeID==kNSCFTypeDictionary){
+    Class class=[self decodeClassFromDictionary:plist];
+    if (class == Nil)
+     return nil;
+    /* Pre-instantiation NSSecureCoding allowlist & protocol check: must reject
+     * BEFORE +allocWithKeyedUnarchiver: / -initWithCoder: is invoked. */
+    if (_requiresSecureCoding && ![self _validateDecodedClass:class requireSecureProtocol:YES])
+     return nil;
+
+    [_plistStack addObject:plist];
+    result=[class allocWithKeyedUnarchiver:self];
+    NSMapInsert(_uidToObject,(void *)uidIntValue,result);
+    NSMapInsert(_objectToUid,result,(void *)uidIntValue);
+    result=[result initWithCoder:self];
+    if (_error != nil) {
+     [result release];
+     NSMapRemove(_uidToObject,(void *)uidIntValue);
+     [_plistStack removeLastObject];
+     return nil;
+    }
+    NSMapInsert(_uidToObject,(void *)uidIntValue,result);
+    NSMapInsert(_objectToUid,result,(void *)uidIntValue);
+    result=[result awakeAfterUsingCoder:self];
+    [result autorelease];
+    if([_delegate respondsToSelector:@selector(unarchiver:didDecodeObject:)])
+     result=[_delegate unarchiver:self didDecodeObject:result];
+    NSMapInsert(_uidToObject,(void *)uidIntValue,result);
+    NSMapInsert(_objectToUid,result,(void *)uidIntValue);
+    [_plistStack removeLastObject];
+   }
+   else if(typeID==kNSCFTypeNumber || typeID==kNSCFTypeBoolean){
+    if (_requiresSecureCoding && ![self _validateDecodedClass:[plist class] requireSecureProtocol:NO])
+     return nil;
+    result=plist;
+    NSMapInsert(_uidToObject,(void *)uidIntValue,result);
+    NSMapInsert(_objectToUid,result,(void *)uidIntValue);
+   }
+   else if (typeID==kNSCFTypeData) {
+    if (_requiresSecureCoding && ![self _validateDecodedClass:[plist class] requireSecureProtocol:NO])
+     return nil;
+    result=plist;
+    NSMapInsert(_uidToObject,(void *)uidIntValue,result);
+    NSMapInsert(_objectToUid,result,(void *)uidIntValue);
+   }
+   else
+    NSLog(@"plist of class %@",[plist class]);
 
    return result;
 }
@@ -173,51 +375,28 @@ static inline int integerFromCFUID(id object){
    return result;
 }
 
-static BOOL NSObjectGraphInClasses(id object, NSSet *classes) {
-   if (object == nil)
-      return YES;
-   /* Host-pinned (F168 survey secBack): secure-only decoding refuses classes
-      that do not conform to NSSecureCoding or do not support it. */
-   Class cls = [object class];
-   if (![cls conformsToProtocol:@protocol(NSSecureCoding)] ||
-       ![cls respondsToSelector:@selector(supportsSecureCoding)] ||
-       ![cls supportsSecureCoding])
-      return NO;
-   BOOL allowed = NO;
-   for (Class cls in classes)
-      if ([object isKindOfClass:cls]) { allowed = YES; break; }
-   if (!allowed)
-      return NO;
-   if ([object isKindOfClass:[NSArray class]]) {
-      for (id child in (NSArray *)object)
-         if (!NSObjectGraphInClasses(child, classes)) return NO;
-   } else if ([object isKindOfClass:[NSDictionary class]]) {
-      for (id key in (NSDictionary *)object) {
-         if (!NSObjectGraphInClasses(key, classes)) return NO;
-         if (!NSObjectGraphInClasses([(NSDictionary *)object objectForKey:key], classes)) return NO;
-      }
-   } else if ([object isKindOfClass:[NSSet class]]) {
-      for (id child in (NSSet *)object)
-         if (!NSObjectGraphInClasses(child, classes)) return NO;
-   }
-   return YES;
-}
-
 + (id)unarchivedObjectOfClasses:(NSSet *)classes fromData:(NSData *)data error:(NSError **)error {
-   id result = nil;
-   @try {
-      NSKeyedUnarchiver *unarchiver = [[[self alloc] initForReadingWithData:data] autorelease];
-      result = [unarchiver decodeRootObject];
-      if (result != nil && classes != nil &&
-          !NSObjectGraphInClasses(result, classes))
-         result = nil;
-   } @catch (id exception) {
-      result = nil;
+   NSError *initErr = nil;
+   NSKeyedUnarchiver *unarchiver = [[[self alloc] initForReadingFromData:data error:&initErr] autorelease];
+   if (unarchiver == nil) {
+      if (error != NULL)
+         *error = initErr;
+      return nil;
    }
-   if (result == nil && error != NULL) {
-      *error = [NSError errorWithDomain:NSCocoaErrorDomain code:4864
-         userInfo:[NSDictionary dictionaryWithObject:@"The data couldn\u2019t be read because it isn\u2019t in the correct format."
-                                              forKey:@"NSDebugDescription"]];
+
+   NSString *rootKey = NSKeyedArchiveRootObjectKey;
+   if (![unarchiver containsValueForKey:rootKey]) {
+      NSDictionary *top = [unarchiver->_propertyList objectForKey:@"$top"];
+      NSArray *keys = [top allKeys];
+      if ([keys count] == 1)
+         rootKey = [keys objectAtIndex:0];
+   }
+
+   id result = [unarchiver decodeObjectOfClasses:classes forKey:rootKey];
+   if ([unarchiver error] != nil) {
+      if (error != NULL)
+         *error = [unarchiver error];
+      return nil;
    }
    return result;
 }
@@ -637,6 +816,9 @@ static inline NSNumber *_numberForKey(NSKeyedUnarchiver *self,NSString *key){
 }
 
 -decodeObjectForKey:(NSString *)key {
+   if (_error != nil)
+    return nil;
+
    id result;
 
    id plist=[[_plistStack lastObject] objectForKey:key];
@@ -646,7 +828,29 @@ static inline NSNumber *_numberForKey(NSKeyedUnarchiver *self,NSString *key){
    else
     result=[self _decodeObjectWithPropertyList:plist];
 
-   return result;
+   return (_error != nil) ? nil : result;
+}
+
+-(id)decodeObjectOfClasses:(NSSet *)classes forKey:(NSString *)key {
+   if (_error != nil)
+    return nil;
+   if (!_requiresSecureCoding)
+    return [self decodeObjectForKey:key];
+
+   NSSet *pushed = (classes != nil) ? classes : [NSSet set];
+   [_allowedClassesStack addObject:pushed];
+   id result = nil;
+   @try {
+      result = [self decodeObjectForKey:key];
+   } @finally {
+      [_allowedClassesStack removeLastObject];
+   }
+   return (_error != nil) ? nil : result;
+}
+
+-(id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key {
+   NSSet *classes = (aClass != Nil) ? [NSSet setWithObject:aClass] : nil;
+   return [self decodeObjectOfClasses:classes forKey:key];
 }
 
 

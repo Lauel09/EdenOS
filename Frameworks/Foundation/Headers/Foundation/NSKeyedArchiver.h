@@ -31,6 +31,10 @@ FOUNDATION_EXPORT NSString *const NSKeyedArchiveRootObjectKey;
 + (BOOL)archiveRootObject:rootObject toFile:(NSString *)path;
 
 - initForWritingWithMutableData:(NSMutableData *)data;
+- (instancetype)initRequiringSecureCoding:(BOOL)requiresSecureCoding;
+- (BOOL)requiresSecureCoding;
+- (void)setRequiresSecureCoding:(BOOL)flag;
+- (NSData *)encodedData;
 
 + (NSString *)classNameForClass:(Class)aClass;
 + (void)setClassName:(NSString *)className forClass:(Class)aClass;
@@ -72,3 +76,11 @@ FOUNDATION_EXPORT NSString *const NSKeyedArchiveRootObjectKey;
 @end
 
 #import <Foundation/NSKeyedUnarchiver.h>
+
+@interface NSKeyedUnarchiver (NSSecureCoding)
+- (instancetype)initForReadingFromData:(NSData *)data error:(NSError **)error;
+- (BOOL)requiresSecureCoding;
+- (void)setRequiresSecureCoding:(BOOL)flag;
+- (NSDecodingFailurePolicy)decodingFailurePolicy;
+- (void)setDecodingFailurePolicy:(NSDecodingFailurePolicy)policy;
+@end

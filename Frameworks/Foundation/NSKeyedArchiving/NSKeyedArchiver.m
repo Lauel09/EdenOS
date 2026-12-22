@@ -13,9 +13,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSPropertyList.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSError.h>
+#import <Foundation/NSException.h>
 
 
-@implementation NSKeyedArchiver
+@implementation NSKeyedArchiver {
+   BOOL _requiresSecureCoding;
+   BOOL _finished;
+}
 
 static NSMapTable *_globalNameToClass=NULL;
 
@@ -36,13 +41,27 @@ static NSMapTable *_globalNameToClass=NULL;
 }
 
 +(NSData *)archivedDataWithRootObject:(id)rootObject requiringSecureCoding:(BOOL)requiresSecureCoding error:(NSError **)error {
-    NSMutableData *data = [NSMutableData data];
-    NSKeyedArchiver *archiver = [[[self class] alloc] initForWritingWithMutableData:data];
-
-    [archiver encodeObject:rootObject forKey:@"root"];
-    [archiver finishEncoding];
-    [archiver release];
-    return data;
+   NSKeyedArchiver *archiver = [[[self class] alloc] initRequiringSecureCoding:requiresSecureCoding];
+   NSData *result = nil;
+   @try {
+      [archiver encodeObject:rootObject forKey:NSKeyedArchiveRootObjectKey];
+      [archiver finishEncoding];
+      result = [[archiver encodedData] copy];
+   } @catch (NSException *exc) {
+      result = nil;
+      if (error != NULL) {
+         NSString *reason = ([exc reason] != nil)
+             ? [exc reason]
+             : @"The data couldn\u2019t be written because it isn\u2019t in the correct format.";
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                      code:4866
+                                  userInfo:[NSDictionary dictionaryWithObject:reason
+                                                                       forKey:NSLocalizedDescriptionKey]];
+      }
+   } @finally {
+      [archiver release];
+   }
+   return [result autorelease];
 }
 
 +(BOOL)archiveRootObject:rootObject toFile:(NSString *)path {
@@ -87,6 +106,28 @@ static NSMapTable *_globalNameToClass=NULL;
 
 -init {
    return [self initForWritingWithMutableData:[NSMutableData data]];
+}
+
+-(instancetype)initRequiringSecureCoding:(BOOL)requiresSecureCoding {
+   self = [self initForWritingWithMutableData:[NSMutableData data]];
+   if (self != nil) {
+      _requiresSecureCoding = requiresSecureCoding;
+   }
+   return self;
+}
+
+-(BOOL)requiresSecureCoding {
+   return _requiresSecureCoding;
+}
+
+-(void)setRequiresSecureCoding:(BOOL)flag {
+   _requiresSecureCoding = flag;
+}
+
+-(NSData *)encodedData {
+   if (!_finished)
+      [self finishEncoding];
+   return _data;
 }
 
 -(void)dealloc {
@@ -210,6 +251,15 @@ static NSMapTable *_globalNameToClass=NULL;
 
 
 -plistForObject:object flag:(BOOL)flag {
+   if (_requiresSecureCoding && object != nil && !flag) {
+      Class cls = [object classForKeyedArchiver];
+      if (![cls conformsToProtocol:@protocol(NSSecureCoding)] ||
+          ![cls respondsToSelector:@selector(supportsSecureCoding)] ||
+          ![cls supportsSecureCoding]) {
+         [NSException raise:NSInvalidArchiveOperationException
+                     format:@"This archiver cannot encode class '%@' because it does not conform to NSSecureCoding", NSStringFromClass(cls)];
+      }
+   }
    NSNumber *uid=NSMapGet(_objectToUid,object);
    
    if(uid==nil){
@@ -308,7 +358,10 @@ static NSMapTable *_globalNameToClass=NULL;
 }
 
 
--(void)finishEncoding {   
+-(void)finishEncoding {
+   if (_finished)
+      return;
+   _finished = YES;
    NSData *newData = [NSPropertyListSerialization dataFromPropertyList:[_plistStack lastObject]
                                                   format:_outputFormat
                                                   errorDescription:NULL];

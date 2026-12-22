@@ -10,6 +10,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSError.h>
+#import <Foundation/NSException.h>
+#import <Foundation/NSSet.h>
+#import <Foundation/NSDictionary.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -30,6 +34,36 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(BOOL)allowsKeyedCoding {
    return NO;
+}
+
+-(BOOL)requiresSecureCoding {
+   return NO;
+}
+
+-(NSSet *)allowedClasses {
+   return nil;
+}
+
+-(NSDecodingFailurePolicy)decodingFailurePolicy {
+   return NSDecodingFailurePolicyRaiseException;
+}
+
+-(NSError *)error {
+   return nil;
+}
+
+-(void)failWithError:(NSError *)error {
+   if ([self decodingFailurePolicy] == NSDecodingFailurePolicyRaiseException) {
+      NSString *reason = (error != nil && [error localizedDescription] != nil)
+          ? [error localizedDescription]
+          : @"The data couldn\u2019t be read because it isn\u2019t in the correct format.";
+      NSDictionary *info = (error != nil)
+          ? [NSDictionary dictionaryWithObject:error forKey:NSUnderlyingErrorKey]
+          : nil;
+      [[NSException exceptionWithName:@"NSInvalidUnarchiveOperationException"
+                               reason:reason
+                             userInfo:info] raise];
+   }
 }
 
 -(void)encodeValueOfObjCType:(const char *)type at:(const void *)ptr {
@@ -335,24 +369,91 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key {
-   id object=[self decodeObjectForKey:key];
-
-   if(object!=nil && ![object isKindOfClass:aClass])
-    return nil;
-
-   return object;
+   NSSet *classes = (aClass != Nil) ? [NSSet setWithObject:aClass] : nil;
+   return [self decodeObjectOfClasses:classes forKey:key];
 }
 
 -(id)decodeObjectOfClasses:(NSSet *)classes forKey:(NSString *)key {
-   id object=[self decodeObjectForKey:key];
+   if (![self requiresSecureCoding])
+      return [self decodeObjectForKey:key];
 
-   if(object==nil)
-    return nil;
-   for(Class cls in classes)
-    if([object isKindOfClass:cls])
-     return object;
+   id object = [self decodeObjectForKey:key];
+   if (object == nil)
+      return nil;
 
-   return nil;
+   Class cls = [object class];
+   BOOL secure = [cls conformsToProtocol:@protocol(NSSecureCoding)] &&
+                 [cls respondsToSelector:@selector(supportsSecureCoding)] &&
+                 [cls supportsSecureCoding];
+   BOOL allowed = NO;
+   if (secure && classes != nil) {
+      for (Class allowedCls in classes) {
+         if ([object isKindOfClass:allowedCls]) {
+            allowed = YES;
+            break;
+         }
+      }
+   }
+   if (!allowed) {
+      NSError *err = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:4864
+                                     userInfo:[NSDictionary dictionaryWithObject:@"The data couldn\u2019t be read because it isn\u2019t in the correct format."
+                                                                          forKey:NSLocalizedDescriptionKey]];
+      [self failWithError:err];
+      return nil;
+   }
+   return object;
+}
+
+-(id)decodeTopLevelObjectForKey:(NSString *)key error:(NSError **)error {
+   id result = nil;
+   @try {
+      result = [self decodeObjectForKey:key];
+   } @catch (NSException *exc) {
+      result = nil;
+      if (error != NULL) {
+         NSError *underlying = [[exc userInfo] objectForKey:NSUnderlyingErrorKey];
+         *error = (underlying != nil) ? underlying
+             : [NSError errorWithDomain:NSCocoaErrorDomain
+                                   code:4864
+                               userInfo:[NSDictionary dictionaryWithObject:([exc reason] ?: @"Decode failed")
+                                                                    forKey:NSLocalizedDescriptionKey]];
+      }
+   }
+   if ([self error] != nil) {
+      if (error != NULL)
+         *error = [self error];
+      return nil;
+   }
+   return result;
+}
+
+-(id)decodeTopLevelObjectOfClass:(Class)aClass forKey:(NSString *)key error:(NSError **)error {
+   NSSet *classes = (aClass != Nil) ? [NSSet setWithObject:aClass] : nil;
+   return [self decodeTopLevelObjectOfClasses:classes forKey:key error:error];
+}
+
+-(id)decodeTopLevelObjectOfClasses:(NSSet *)classes forKey:(NSString *)key error:(NSError **)error {
+   id result = nil;
+   @try {
+      result = [self decodeObjectOfClasses:classes forKey:key];
+   } @catch (NSException *exc) {
+      result = nil;
+      if (error != NULL) {
+         NSError *underlying = [[exc userInfo] objectForKey:NSUnderlyingErrorKey];
+         *error = (underlying != nil) ? underlying
+             : [NSError errorWithDomain:NSCocoaErrorDomain
+                                   code:4864
+                               userInfo:[NSDictionary dictionaryWithObject:([exc reason] ?: @"Decode failed")
+                                                                    forKey:NSLocalizedDescriptionKey]];
+      }
+   }
+   if ([self error] != nil) {
+      if (error != NULL)
+         *error = [self error];
+      return nil;
+   }
+   return result;
 }
 
 -(NSInteger)decodeIntegerForKey:(NSString *)key {

@@ -28,6 +28,7 @@
 #include <limits.h>
 #include <math.h>
 #include <ctype.h>
+#include <xlocale.h>
 
 static void appendBytes(NSMutableData *data, const char *bytes, NSUInteger len) {
     [data appendBytes:bytes length:len];
@@ -37,9 +38,7 @@ static void appendLiteral(NSMutableData *data, const char *s) {
     appendBytes(data, s, strlen(s));
 }
 
-static BOOL jsonWriteFailed;
-
-static void appendJSONString(NSMutableData *data, NSString *str, NSJSONWritingOptions opt) {
+static void appendJSONString(NSMutableData *data, NSString *str, NSJSONWritingOptions opt, BOOL *failed) {
     appendLiteral(data, "\"");
     NSUInteger i, n = [str length];
     for (i = 0; i < n; i++) {
@@ -75,7 +74,7 @@ static void appendJSONString(NSMutableData *data, NSString *str, NSJSONWritingOp
                         appendBytes(data, utf8, 4);
                         i++;
                     } else {
-                        jsonWriteFailed = YES;
+                        if (failed != NULL) *failed = YES;
                     }
                 } else {
                     char utf8[4];
@@ -415,21 +414,25 @@ static id jnumber(JReader *r) {
     if (!isDouble) {
         char *end = NULL;
         errno = 0;
-        long long v = strtoll(buf, &end, 10);
+        long long v = strtoll_l(buf, &end, 10, NULL);
         if (errno == 0 && end == buf + n) result = [NSNumber numberWithLongLong:v];
         else if (buf[0] == '-') {
             /* below int64 range: host falls back to NSDecimalNumber */
-            result = [NSDecimalNumber decimalNumberWithString:[[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding]];
+            NSString *numStr = [[[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding] autorelease];
+            result = [NSDecimalNumber decimalNumberWithString:numStr];
         } else {
             errno = 0;
-            unsigned long long uv = strtoull(buf, &end, 10);
+            unsigned long long uv = strtoull_l(buf, &end, 10, NULL);
             if (errno == 0 && end == buf + n) result = [NSNumber numberWithUnsignedLongLong:uv];
-            else result = [NSDecimalNumber decimalNumberWithString:[[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding]];
+            else {
+                NSString *numStr = [[[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding] autorelease];
+                result = [NSDecimalNumber decimalNumberWithString:numStr];
+            }
         }
     }
     if (result == nil) {
         char *end = NULL;
-        double d = strtod(buf, &end);
+        double d = strtod_l(buf, &end, NULL);
         if (isnan(d) || (d == HUGE_VAL && buf[0] != '-')) jfail(r, @"Number wound up as NaN", start);
         else if (end == buf + n) result = [NSNumber numberWithDouble:d];
         else jfail(r, @"Invalid value", start);
@@ -507,12 +510,19 @@ static id jnumber5(JReader *r) {
     if (!isDouble) {
         char *end = NULL;
         errno = 0;
-        long long v = strtoll(buf, &end, 10);
-        if (errno == 0 && end == buf + n) result = [NSNumber numberWithLongLong:v];
+        long long v = strtoll_l(buf, &end, 10, NULL);
+        if (errno == 0 && end == buf + n) {
+            result = [NSNumber numberWithLongLong:v];
+        } else if (buf[0] != '-') {
+            errno = 0;
+            unsigned long long uv = strtoull_l(buf, &end, 10, NULL);
+            if (errno == 0 && end == buf + n)
+                result = [NSNumber numberWithUnsignedLongLong:uv];
+        }
     }
     if (result == nil) {
         char *end = NULL;
-        double d = strtod(buf, &end);
+        double d = strtod_l(buf, &end, NULL);
         if (isnan(d) || (d == HUGE_VAL && buf[0] != '-')) jfail(r, @"Number wound up as NaN", start);
         else if (d == -HUGE_VAL && buf[0] != '-') jfail(r, @"Number wound up as NaN", start);
         else if (end == buf + n) result = [NSNumber numberWithDouble:d];
@@ -565,30 +575,38 @@ static id jtldDict(JReader *r) {
     return jfinishDict(r, d);
 }
 
-static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions opt, NSUInteger depth) {
+static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions opt, NSUInteger depth, BOOL *failed) {
     if (obj == nil || [obj isKindOfClass:[NSNull class]]) {
         appendLiteral(data, "null");
     } else if ([obj isKindOfClass:[NSString class]]) {
-        appendJSONString(data, (NSString *)obj, opt);
+        appendJSONString(data, (NSString *)obj, opt, failed);
     } else if ([obj isKindOfClass:[NSNumber class]]) {
         const char *type = [(NSNumber *)obj objCType];
         BOOL boolean = NO;
         if (type && (strcmp(type, "c") == 0 || strcmp(type, "B") == 0))
             boolean = (CFGetTypeID((CFTypeRef)obj) == CFBooleanGetTypeID());
-        if (boolean)
+        if (boolean) {
             appendLiteral(data, [(NSNumber *)obj boolValue] ? "true" : "false");
-        else if (type && (strcmp(type, "d") == 0 || strcmp(type, "f") == 0)) {
+        } else if (type && (strcmp(type, "d") == 0 || strcmp(type, "f") == 0)) {
             double dv = [(NSNumber *)obj doubleValue];
             if (isnan(dv))
                 [NSException raise:NSInvalidArgumentException format:@"Invalid number value (NaN) in JSON write"];
             if (!isfinite(dv))
                 [NSException raise:NSInvalidArgumentException format:@"Invalid number value (infinite) in JSON write"];
             char numbuf[64];
-            snprintf(numbuf, sizeof(numbuf), "%.17g", dv);
+            snprintf_l(numbuf, sizeof(numbuf), NULL, "%.17g", dv);
             appendLiteral(data, numbuf);
-        }
-        else
+        } else if (type && (strcmp(type, "Q") == 0 || strcmp(type, "L") == 0 || strcmp(type, "I") == 0 || strcmp(type, "S") == 0 || strcmp(type, "C") == 0)) {
+            char numbuf[32];
+            snprintf_l(numbuf, sizeof(numbuf), NULL, "%llu", [(NSNumber *)obj unsignedLongLongValue]);
+            appendLiteral(data, numbuf);
+        } else if (type && (strcmp(type, "q") == 0 || strcmp(type, "l") == 0 || strcmp(type, "i") == 0 || strcmp(type, "s") == 0 || strcmp(type, "c") == 0)) {
+            char numbuf[32];
+            snprintf_l(numbuf, sizeof(numbuf), NULL, "%lld", [(NSNumber *)obj longLongValue]);
+            appendLiteral(data, numbuf);
+        } else {
             appendLiteral(data, [[(NSNumber *)obj stringValue] UTF8String]);
+        }
     } else if ([obj isKindOfClass:[NSArray class]]) {
         NSArray *a = (NSArray *)obj;
         NSUInteger i, n = [a count];
@@ -597,7 +615,7 @@ static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions op
         for (i = 0; i < n; i++) {
             if (i) appendLiteral(data, ",");
             if (pretty) appendIndent(data, depth + 1);
-            appendJSONValue(data, [a objectAtIndex:i], opt, depth + 1);
+            appendJSONValue(data, [a objectAtIndex:i], opt, depth + 1, failed);
         }
         if (pretty && n) appendIndent(data, depth);
         else if (pretty) { appendLiteral(data, "\n\n"); NSUInteger si; for (si = 0; si < depth; si++) appendLiteral(data, "  "); }
@@ -618,9 +636,9 @@ static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions op
                 [NSException raise:NSInvalidArgumentException format:@"Invalid (non-string) key in JSON dictionary"];
             if (i) appendLiteral(data, ",");
             if (pretty) appendIndent(data, depth + 1);
-            appendJSONString(data, (NSString *)key, opt);
+            appendJSONString(data, (NSString *)key, opt, failed);
             appendLiteral(data, pretty ? " : " : ":");
-            appendJSONValue(data, [d objectForKey:key], opt, depth + 1);
+            appendJSONValue(data, [d objectForKey:key], opt, depth + 1, failed);
         }
         if (pretty && n) appendIndent(data, depth);
         else if (pretty) { appendLiteral(data, "\n\n"); NSUInteger si; for (si = 0; si < depth; si++) appendLiteral(data, "  "); }
@@ -681,9 +699,9 @@ static BOOL isValidJSONValue(id obj, NSUInteger depth) {
         [NSException raise:NSInvalidArgumentException
                     format:@"*** +[NSJSONSerialization dataWithJSONObject:options:error:]: Invalid top-level type in JSON write"];
     NSMutableData *data = [NSMutableData dataWithCapacity:64];
-    jsonWriteFailed = NO;
-    appendJSONValue(data, obj, opt, 0);
-    if (jsonWriteFailed) {
+    BOOL writeFailed = NO;
+    appendJSONValue(data, obj, opt, 0, &writeFailed);
+    if (writeFailed) {
         if (error != NULL) {
             NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
                 @"The data couldn\u2019t be written because of an error in the content of the data.", NSLocalizedDescriptionKey, nil];
