@@ -51,7 +51,7 @@ SEVERITY_ORDER = {"high": 3, "medium": 2, "low": 1}
 
 # Directories that are never interesting to scan.
 SKIP_DIRS = {
-    ".git", "build", "node_modules", "__pycache__", ".venv", "venv",
+    ".git", "build", "out", "obj", "node_modules", "__pycache__", ".venv", "venv",
     ".mypy_cache", ".pytest_cache", "tests_data",
 }
 

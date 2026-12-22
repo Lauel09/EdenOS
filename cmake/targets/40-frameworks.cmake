@@ -80,12 +80,13 @@ eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
 eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
 eden_add_framework_node(ApplicationServices A CoreGraphics CoreText ImageIO CoreServices ColorSync)
+eden_add_framework_node(WebKit              A CoreFoundation Foundation CFNetwork ImageIO CoreText CoreGraphics AppKit JavaScriptCore IOSurface)
 eden_add_framework_node(Cocoa               A AppKit CoreData Foundation ApplicationServices)
 
 add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
-    CoreData QuartzCore AppKit ApplicationServices Cocoa
+    CoreData QuartzCore AppKit ApplicationServices WebKit Cocoa
     CoreAudio AudioToolbox Network CFNetwork SystemConfiguration CoreVideo
     CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN JavaScriptCore
 )

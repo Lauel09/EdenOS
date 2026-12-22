@@ -61,7 +61,7 @@ BUILD_DIR = ${.CURDIR}/../../../build
 WPE_DEPS_DIR ?= ${BUILD_DIR}/wpe-deps-${WPE_ARCH}
 
 .if "${WPE_ARCH}" == "amd64"
-ARCH_EXTRA_FLAGS += -isystem ${BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include/c++/v1 -isystem ${BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include
+ARCH_EXTRA_FLAGS += -isystem ${EDEN_SDKROOT}/usr/include/c++/v1 -isystem ${EDEN_SDKROOT}/usr/include
 .endif
 
 WPE_INCLUDES = \
@@ -107,6 +107,13 @@ LDFLAGS += -arch ${CLANG_ARCH} \
 	-framework CoreFoundation \
 	-lc++ -lobjc -lm -lSystem \
 	-Wl,-current_version,622.1.22 -Wl,-compatibility_version,1.0.0
+
+# Clean-clone wiring: build/restore WPE WebKit 2.54.5 + WPEPlatform-Eden if absent.
+.if !exists(${SYSROOT_DIR}/usr/lib/libWPEWebKit-2.0.dylib) || !exists(${SYSROOT_DIR}/usr/lib/libWPEPlatformEden.dylib)
+.BEGIN:
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    sh ${ROOT_SOURCE_DIR}/tools/build-wpewebkit.sh --arch ${WPE_ARCH}
+.endif
 
 fmwk-install-hook:
 	@for dir in ${SYSROOT_DIR}/System/Library/Frameworks/ ${EDEN_SDKROOT}/System/Library/Frameworks/; do \

@@ -120,17 +120,24 @@ eden_add_guest_probe(d16appkit
     DEPENDS Foundation AppKit CoreFoundation
 )
 
-eden_add_guest_probe(B2-sectrust-probe
-    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/B2-sectrust-probe.c"
-    FRAMEWORKS Security CoreFoundation
-    LINK_OPTIONS "-Wl,-rpath,/System/Library/Frameworks/Security.framework/Versions/A"
-    DEPENDS Security CoreFoundation
-)
+set(_eden_b2_probes "")
+if(EXISTS "${CMAKE_SOURCE_DIR}/tools/tests/B2-sectrust-probe.c")
+    eden_add_guest_probe(B2-sectrust-probe
+        SRCS "${CMAKE_SOURCE_DIR}/tools/tests/B2-sectrust-probe.c"
+        FRAMEWORKS Security CoreFoundation
+        LINK_OPTIONS "-Wl,-rpath,/System/Library/Frameworks/Security.framework/Versions/A"
+        DEPENDS Security CoreFoundation
+    )
+    list(APPEND _eden_b2_probes B2-sectrust-probe)
+endif()
 
-eden_add_guest_probe(B2-csload-probe
-    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/B2-csload-probe.c"
-    DEPENDS CoreServices Security
-)
+if(EXISTS "${CMAKE_SOURCE_DIR}/tools/tests/B2-csload-probe.c")
+    eden_add_guest_probe(B2-csload-probe
+        SRCS "${CMAKE_SOURCE_DIR}/tools/tests/B2-csload-probe.c"
+        DEPENDS CoreServices Security
+    )
+    list(APPEND _eden_b2_probes B2-csload-probe)
+endif()
 
 # ----------------------------------------------------------------------------
 # WindowServer (native CMake + Ninja + ccache) + WindowServer.app bundle
@@ -242,8 +249,51 @@ else()
 endif()
 add_custom_target(eden-c27-stage DEPENDS "${_c27_stamp}")
 
+# ----------------------------------------------------------------------------
+# Harmony System Applications (Pulse.app, Beacon.app) -- dual-arch staged
+# ----------------------------------------------------------------------------
+if(EDEN_TARGET_ARCH STREQUAL "x86_64")
+    set(_eden_app_arch "amd64")
+else()
+    set(_eden_app_arch "${EDEN_TARGET_ARCH}")
+endif()
+
+set(_pulse_bin "${EDEN_SYSROOT}/System/Applications/Pulse.app/Contents/MacOS/Pulse")
+add_custom_command(
+    OUTPUT "${_pulse_bin}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Applications/Pulse"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        stage-arch
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Applications/Pulse/Makefile"
+        "${CMAKE_SOURCE_DIR}/Applications/Pulse/PLMetrics.m"
+        "${CMAKE_SOURCE_DIR}/Applications/Pulse/PLAppController.m"
+        "${CMAKE_SOURCE_DIR}/Applications/Pulse/Info.plist"
+        Cocoa
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Pulse.app"
+)
+add_custom_target(eden-app-pulse DEPENDS "${_pulse_bin}")
+
+set(_beacon_bin "${EDEN_SYSROOT}/System/Applications/Beacon.app/Contents/MacOS/Beacon")
+add_custom_command(
+    OUTPUT "${_beacon_bin}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Applications/Beacon"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        stage-arch
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Applications/Beacon/Makefile"
+        "${CMAKE_SOURCE_DIR}/Applications/Beacon/BCSearchEngine.m"
+        "${CMAKE_SOURCE_DIR}/Applications/Beacon/BCAppController.m"
+        "${CMAKE_SOURCE_DIR}/Applications/Beacon/Info.plist"
+        Cocoa
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Beacon.app"
+)
+add_custom_target(eden-app-beacon DEPENDS "${_beacon_bin}")
+
 # Umbrella targets replacing ad-hoc side build scripts
-add_custom_target(B2-targets DEPENDS Security CoreServices B2-sectrust-probe B2-csload-probe)
+add_custom_target(B2-targets DEPENDS Security CoreServices ${_eden_b2_probes})
 add_custom_target(A12-targets DEPENDS CoreServices Foundation Onyx2D SkyLight CoreGraphics mathtest fdntest d14fbtest d14drawtest)
 add_custom_target(A13-targets DEPENDS AppKit d16appkit)
 if(_eden_has_ws)
@@ -255,8 +305,9 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
+    eden-app-pulse eden-app-beacon
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit
-    B2-sectrust-probe B2-csload-probe
+    ${_eden_b2_probes}
     ${_eden_ws_extras}
 )

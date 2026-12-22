@@ -293,7 +293,7 @@ EOF
     local built_lib=""
     for cand in "$build_dir/bin/libllama.dylib" "$build_dir/src/libllama.dylib"; do
         if [ -e "$cand" ]; then
-            built_lib="$(readlink -f "$cand")"
+            built_lib="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$cand")"
             break
         fi
     done
