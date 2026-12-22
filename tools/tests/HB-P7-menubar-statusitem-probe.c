@@ -20,7 +20,9 @@
 #include <math.h>
 #include <signal.h>
 #include <time.h>
+#include <sys/socket.h>
 #include <sys/sysctl.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
@@ -409,9 +411,76 @@ static IOSurfaceRef create_test_icon_surface(void)
     return s;
 }
 
-int main(void)
+static int lw_send_cmd(const char *cmd, char *out, size_t out_sz)
+{
+    if (out && out_sz > 0)
+        out[0] = '\0';
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+        return -1;
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    strncpy(sa.sun_path, "/var/run/eden-loginwindow.sock", sizeof(sa.sun_path) - 1);
+    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+        close(fd);
+        return -1;
+    }
+    size_t len = strlen(cmd);
+    if (write(fd, cmd, len) != (ssize_t)len) {
+        close(fd);
+        return -1;
+    }
+    if (out && out_sz > 1) {
+        ssize_t n = read(fd, out, out_sz - 1);
+        if (n > 0) {
+            out[n] = '\0';
+            while (n > 0 && (out[n - 1] == '\n' || out[n - 1] == '\r'))
+                out[--n] = '\0';
+        }
+    }
+    close(fd);
+    return 0;
+}
+
+static int auth_loginwindow_session(void)
+{
+    char rep[256] = "";
+    int connected = 0;
+    for (int i = 0; i < 50; i++) {
+        if (lw_send_cmd("STATUS\n", rep, sizeof(rep)) == 0) {
+            connected = 1;
+            break;
+        }
+        usleep(100000);
+    }
+    if (!connected) {
+        printf("SUI_GATE_AUTH: no loginwindow socket (continuing)\n");
+        return 0;
+    }
+    if (strstr(rep, "state=SESSION") != NULL) {
+        printf("SUI_GATE_AUTH: already active (%s)\n", rep);
+        return 0;
+    }
+    char auth_rep[256] = "";
+    (void)lw_send_cmd("AUTH edenpass\n", auth_rep, sizeof(auth_rep));
+    for (int i = 0; i < 150; i++) {
+        if (lw_send_cmd("STATUS\n", rep, sizeof(rep)) == 0 &&
+            strstr(rep, "state=SESSION") != NULL) {
+            printf("SUI_GATE_AUTH: session ready (%s)\n", rep);
+            return 0;
+        }
+        usleep(200000);
+    }
+    printf("SUI_GATE_AUTH: timeout waiting for SESSION (last='%s', auth='%s')\n", rep, auth_rep);
+    return 1;
+}
+
+int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc > 1 && strcmp(argv[1], "--auth-session") == 0)
+        return auth_loginwindow_session();
     mach_port_t sui = lookup_sui();
     if (sui == MACH_PORT_NULL) {
         report_check("SUI_SERVICE_LIVE", 0, "com.apple.systemuiserver not found");

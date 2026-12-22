@@ -2140,14 +2140,10 @@ static void sui_write_ready_locked(void) {
 }
 
 static void sui_render_locked(void) {
-    if (g_locked) {
-        sui_write_ready_locked();
-        return;
-    }
-    if (!g_surf)
+    if (!g_surf && !g_locked)
         return;
     int W = SUI_STRIP_W, H = SUI_STRIP_H;
-    int do_draw = g_surf_attached;
+    int do_draw = (g_surf != NULL && g_surf_attached && !g_locked);
     uint8_t *base = NULL;
     size_t bpr = 0;
     int W_px = 0, H_px = 0;

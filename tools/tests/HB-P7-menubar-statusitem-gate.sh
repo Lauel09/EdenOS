@@ -25,7 +25,7 @@ case "$ARCH" in arm64|amd64|both) ;; *) echo "Invalid --arch: $ARCH" >&2; exit 2
 
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD="$ROOT/../coord"
-FLEET_DIR="/Users/ariya/eden-os/fleet"
+FLEET_DIR="${FLEET_DIR:-$ROOT/../fleet}"
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 [ -x "$TC/usr/bin/clang" ] || TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk"
@@ -163,8 +163,9 @@ argv = sys.argv[5:]
 timeout = float(timeout_s)
 guest_cmd = (
     "ps -axo pid,comm | grep -q '[S]kyLightServer' || (/usr/local/bin/SkyLightServer >/tmp/skylight.log 2>&1 & sleep 2); "
+    "/usr/local/bin/HB-P7-menubar-statusitem-probe --auth-session || true; "
     "ps -axo pid,comm | grep -q '[S]ystemUIServer' || (/System/Library/CoreServices/SystemUIServer >/tmp/systemuiserver.log 2>&1 & sleep 2); "
-    "i=0; while [ $i -lt 90 ] && [ ! -f /tmp/systemuiserver.ready ]; do sleep 1; i=$((i+1)); done; "
+    "i=0; while [ $i -lt 90 ] && ! grep -q 'locked=0' /tmp/systemuiserver.ready 2>/dev/null; do sleep 1; i=$((i+1)); done; "
     "cat /tmp/systemuiserver.ready 2>/dev/null || true; "
     "/usr/local/bin/HB-P7-menubar-statusitem-probe; echo PROBE_RC=$?; "
     "echo CRASH_COUNT=$(ls -1 /Library/Logs/DiagnosticReports/*.crash /Library/Logs/DiagnosticReports/*.ips 2>/dev/null | wc -l | tr -d ' '); "
