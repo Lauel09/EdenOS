@@ -10,9 +10,9 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 5 | ? | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 0 / 15 | ? | ? | ? |
 | 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 3 / 28 | ? | ? | ? |
-| 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 10 / 147 | ? | ? | ? |
-| 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 23 / 446 | ? | ? | ? |
-| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 14 / 1059 | ? | ? | ? |
+| 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 9 / 144 | ? | ? | ? |
+| 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 22 / 443 | ? | ? | ? |
+| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 13 / 1054 | ? | ? | ? |
 | 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 13 / 2619 | ? | ? | ? |
 
 `?` = not measured on current `main`; `FAIL (ticket)`; `PASS (commit)`. Earlier app gates do not count here.
@@ -27,6 +27,6 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 /usr/bin/python3 tools/tests/desktop-e2e/app_scoreboard.py audit --app <id>   # details: ../build/app-corpus/audit-arm64/<id>.json
 ```
 
-Frameworks absent from the `arm64` sysroot (audit of 2026-12-22) that 3+ apps link, for the Foundations lane: `Accessibility` (coteditor, firefox, vscodium); `CoreLocation` (firefox, iterm2, vscodium); `LocalAuthentication` (firefox, iterm2, vscodium).
+Frameworks absent from the `arm64` sysroot (audit of 2026-12-22) that 3+ apps link, for the Foundations lane: `Accessibility` (coteditor, firefox, vscodium); `LocalAuthentication` (firefox, iterm2, vscodium).
 
 Rules: never patch or re-sign an app, never add app-specific workarounds to system code, and check how the same app behaves on macOS before calling a difference a bug. The Director updates a cell only with the evidence `AGENTS.md` requires; a step that regresses goes back to `FAIL`.
