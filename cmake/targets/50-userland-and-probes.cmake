@@ -136,9 +136,10 @@ eden_add_guest_probe(B2-csload-probe
 # WindowServer (native CMake + Ninja + ccache) + WindowServer.app bundle
 # ----------------------------------------------------------------------------
 set(_ws_src "${CMAKE_SOURCE_DIR}/CoreServices/WindowServer")
-set(_ws_obj "${CMAKE_BINARY_DIR}/bmake-obj${CMAKE_SOURCE_DIR}/CoreServices/WindowServer")
-set(_ws_misc "${CMAKE_BINARY_DIR}/bmake-obj${CMAKE_SOURCE_DIR}/Libraries/MiscLibs")
-set(_appkit_hdr "${CMAKE_BINARY_DIR}/bmake-obj${CMAKE_SOURCE_DIR}/Frameworks/AppKit/hdr")
+file(REAL_PATH "${CMAKE_SOURCE_DIR}" _eden_src_real)
+set(_ws_obj "${CMAKE_BINARY_DIR}/bmake-obj${_eden_src_real}/CoreServices/WindowServer")
+set(_ws_misc "${CMAKE_BINARY_DIR}/bmake-obj${_eden_src_real}/Libraries/MiscLibs")
+set(_appkit_hdr "${CMAKE_BINARY_DIR}/bmake-obj${_eden_src_real}/Frameworks/AppKit/hdr")
 
 set(_eden_has_ws FALSE)
 if(EXISTS "${_ws_src}/main.m")

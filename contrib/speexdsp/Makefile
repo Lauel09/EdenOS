@@ -55,6 +55,7 @@ CFLAGS := -target $(TARGET_TRIPLE) $(ARCH_FLAGS) -isysroot $(SDKROOT) \
 
 LDFLAGS := -target $(TARGET_TRIPLE) $(ARCH_FLAGS) -isysroot $(SDKROOT) \
 	-mmacos-version-min=10.15 \
+	--ld-path=$(TOOLCHAIN)/usr/bin/ld64 \
 	-Wl,-install_name,/usr/lib/$(LIBNAME) \
 	-Wl,-current_version,1.5.2 -Wl,-compatibility_version,1.0.0 \
 	-lm -lSystem

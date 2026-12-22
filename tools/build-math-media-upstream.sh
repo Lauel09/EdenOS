@@ -704,7 +704,7 @@ pkgconfig = '$(command -v pkg-config)'
 
 [built-in options]
 c_args = ['-target', '$triple', '-arch', '$clang_arch', '-isysroot', '$sdk', '-mmacos-version-min=10.15', $extra_c_args '-O2']
-c_link_args = ['-target', '$triple', '-arch', '$clang_arch', '-isysroot', '$sdk', '-mmacos-version-min=10.15']
+c_link_args = ['-target', '$triple', '-arch', '$clang_arch', '-isysroot', '$sdk', '-mmacos-version-min=10.15', '-fuse-ld=lld']
 
 [host_machine]
 system = 'darwin'
@@ -723,8 +723,13 @@ EOF
         -Denable_examples=false \
         -Denable_docs=false \
         -Denable_asm="$enable_asm"
-    PYTHONPATH="$THIRD_PARTY/.mesa-pylib" ninja -C "$work/build" -j"$JOBS"
-    PYTHONPATH="$THIRD_PARTY/.mesa-pylib" ninja -C "$work/build" install
+    if command -v meson >/dev/null 2>&1; then
+        ninja -C "$work/build" -j"$JOBS"
+        ninja -C "$work/build" install
+    else
+        PYTHONPATH="$THIRD_PARTY/.mesa-pylib" ninja -C "$work/build" -j"$JOBS"
+        PYTHONPATH="$THIRD_PARTY/.mesa-pylib" ninja -C "$work/build" install
+    fi
 
     local real_lib="libdav1d.7.dylib"
     install_name_tool -id /usr/lib/libdav1d.7.dylib "$prefix/lib/$real_lib"
@@ -817,7 +822,7 @@ build_ffmpeg_arch() {
     local clang_arch="arm64"
     local ff_arch="arm64"
     local triple="arm64-apple-darwin19"
-    local extra_cfg=()
+    local extra_cfg=(--enable-cross-compile)
     local sdk sr prefix work
     sdk=$(eden_sdk_for_arch "$arch")
     sr=$(sysroot_for_arch "$arch")
@@ -833,7 +838,7 @@ build_ffmpeg_arch() {
         triple="x86_64-apple-darwin19"
         extra_cflags="-target $triple -arch x86_64 -mmacos-version-min=10.15 -isysroot $sdk -O2 -fno-common -D_MALLOC_NP_H_ -msse2 -mno-avx -mno-avx2 -I$prefix/include"
         extra_ldflags="-target $triple -arch x86_64 -mmacos-version-min=10.15 -isysroot $sdk -L$prefix/lib"
-        extra_cfg+=(--enable-cross-compile --cpu=core2 --disable-avx --disable-avx2 --disable-avx512)
+        extra_cfg+=(--cpu=core2 --disable-avx --disable-avx2 --disable-avx512)
     fi
 
     # Remove any legacy static FFmpeg archives so nothing can link them statically

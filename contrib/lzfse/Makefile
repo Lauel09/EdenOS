@@ -3,8 +3,8 @@
 # Builds cleanly for both arm64 and amd64 into isolated sysroots.
 
 TARGET_ARCH ?= arm64
-ROOT_SOURCE_DIR ?= /Users/ariya/eden-os/EdenOS
-ROOT_BINARY_DIR ?= /Users/ariya/eden-os/build
+ROOT_SOURCE_DIR ?= $(abspath $(CURDIR)/../..)
+ROOT_BINARY_DIR ?= $(abspath $(ROOT_SOURCE_DIR)/../build)
 TOOLCHAIN_BIN ?= $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 EDEN_CC = $(TOOLCHAIN_BIN)/clang
 EDEN_AR = $(TOOLCHAIN_BIN)/llvm-ar

@@ -82,9 +82,18 @@ build_arch() {
     fi
     mkdir -p "$out/lib" "$out/include" "$obj_static" "$obj_dylib"
 
+    local arch_sdk
+    if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include/machine" ]; then
+        arch_sdk="$EDEN_SDKROOT"
+    elif [ "$arch" = "arm64" ]; then
+        arch_sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+    else
+        arch_sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+    fi
+
     local sdk_flag="$HOST_SDK"
-    if [ -d "$EDEN_SDK/usr/include" ]; then
-        sdk_flag="$EDEN_SDK"
+    if [ -d "$arch_sdk/usr/include/machine" ]; then
+        sdk_flag="$arch_sdk"
     fi
 
     local base_cflags="-arch ${clang_arch} -isysroot ${sdk_flag} -mmacosx-version-min=11.0 -O2 -fPIC -DCMS_NO_REGISTER_KEYWORD=1 -I${LCMS_DIR}/include -I${LCMS_DIR}/src ${extra_flags}"

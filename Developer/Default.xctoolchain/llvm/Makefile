@@ -79,7 +79,7 @@ ${TOOLS}/clang ${TOOLS}/clang++: ${TOOLCHAIN}/usr/libexec/migcom ${.CURDIR}/Make
 	ln -sf llvm-${tool} ${TOOLCHAIN}/usr/bin/${tool}
 .endfor
 	ln -sf lld ${TOOLCHAIN}/usr/bin/ld64.lld
-	ln -sf ld64.lld ${TOOLCHAIN}/usr/bin/ld
+	ln -sf ld64 ${TOOLCHAIN}/usr/bin/ld
 	ln -sf clang ${TOOLCHAIN}/usr/bin/cc
 	ln -sf clang ${TOOLCHAIN}/usr/bin/c89
 	ln -sf clang ${TOOLCHAIN}/usr/bin/c99

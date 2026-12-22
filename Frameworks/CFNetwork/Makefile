@@ -31,6 +31,7 @@ CFLAGS += --sysroot=${EDEN_SDKROOT} -fblocks -I${.CURDIR} -I${.CURDIR:H} \
 	-I${.CURDIR:H}/Security/eden -I${.CURDIR}/../../Libraries/Libsystem/libsystem_network \
 	-I${.CURDIR}/../../BSD/usr.sbin/mDNSResponder/mDNSShared \
 	-I${EDEN_SDKROOT}/usr/include -I${EDEN_SDKROOT}/usr/include/arpa \
+	-I${SYSROOT_DIR}/usr/include \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-Wno-nullability-completeness -Wno-deprecated-declarations \
 	-Wno-int-to-void-pointer-cast -Wno-pointer-to-int-cast \
@@ -47,5 +48,12 @@ fmwk-install-hook:
 	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
 .endfor
+
+# libcurl (and curl/curl.h) must be staged in the sysroot before compiling.
+.if !exists(${SYSROOT_DIR}/usr/lib/libcurl.dylib) || !exists(${SYSROOT_DIR}/usr/include/curl/curl.h)
+.BEGIN:
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    bash ${ROOT_SOURCE_DIR}/tools/build-sysroot-pcre-curl.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+.endif
 
 .include <rvn.framework.mk>

@@ -322,6 +322,7 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 all: copy_headers .WAIT libkxld.a kext.subproj ${FRAMEWORK} .WAIT to-sysroot
 
 to-sysroot: ${FRAMEWORK}
+	mkdir -p ${EDEN_SDKROOT}/System/Library/Frameworks ${SYSROOT_DIR}/System/Library/Frameworks
 	cp -Rf ${.OBJDIR}/IOKit.framework ${EDEN_SDKROOT}/System/Library/Frameworks/
 	cp -Rf ${.OBJDIR}/IOKit.framework ${SYSROOT_DIR}/System/Library/Frameworks/
 
