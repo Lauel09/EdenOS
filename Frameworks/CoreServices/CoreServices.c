@@ -1167,3 +1167,551 @@ const char *GetMacOSStatusCommentString(OSStatus err)
     default:   return "";
     }
 }
+
+/* =========================================================================
+ * CarbonCore File/Folder Manager: FSRefMakePath, FSCompareFSRefs, FSFindFolder
+ * ========================================================================= */
+_Static_assert(sizeof(LSLaunchFSRefSpec) == 44, "LSLaunchFSRefSpec must be 44 bytes");
+_Static_assert(offsetof(LSLaunchFSRefSpec, numDocs) == 8, "LSLaunchFSRefSpec.numDocs offset mismatch");
+_Static_assert(offsetof(LSLaunchFSRefSpec, itemRefs) == 16, "LSLaunchFSRefSpec.itemRefs offset mismatch");
+_Static_assert(offsetof(LSLaunchFSRefSpec, passThruParams) == 24, "LSLaunchFSRefSpec.passThruParams offset mismatch");
+_Static_assert(offsetof(LSLaunchFSRefSpec, launchFlags) == 32, "LSLaunchFSRefSpec.launchFlags offset mismatch");
+_Static_assert(offsetof(LSLaunchFSRefSpec, asyncRefCon) == 36, "LSLaunchFSRefSpec.asyncRefCon offset mismatch");
+
+#define EDEN_DIFF_VOL_ERR             (-1303)
+#define EDEN_FS_REFS_DIFFERENT_ERR    (-1420)
+#define EDEN_PATH_TOO_LONG_ERR        (-2110)
+#define EDEN_LS_APP_NOT_FOUND_ERR     (-10814)
+#define EDEN_LS_ATTR_NOT_FOUND_ERR    (-10817)
+
+OSStatus FSRefMakePath(const FSRef *ref, UInt8 *path, UInt32 maxPathSize)
+{
+    if (ref == NULL || path == NULL || maxPathSize == 0) {
+        return paramErr;
+    }
+    char buf[PATH_MAX];
+    int  rc = fsref_extract_path(ref, buf, sizeof(buf), NULL);
+    if (rc != 0) {
+        return rc;
+    }
+    size_t len = strlen(buf);
+    if (len + 1U > (size_t)maxPathSize) {
+        return EDEN_PATH_TOO_LONG_ERR;
+    }
+    memcpy(path, buf, len + 1U);
+    return EDEN_NO_ERR;
+}
+
+OSErr FSCompareFSRefs(const FSRef *ref1, const FSRef *ref2)
+{
+    if (ref1 == NULL || ref2 == NULL) {
+        return (OSErr)paramErr;
+    }
+    char     p1[PATH_MAX];
+    char     p2[PATH_MAX];
+    uint32_t f1 = 0;
+    uint32_t f2 = 0;
+    int      rc = fsref_extract_path(ref1, p1, sizeof(p1), &f1);
+    if (rc != 0) {
+        return (OSErr)rc;
+    }
+    rc = fsref_extract_path(ref2, p2, sizeof(p2), &f2);
+    if (rc != 0) {
+        return (OSErr)rc;
+    }
+    struct stat st1;
+    struct stat st2;
+    if (((f1 & EDEN_FSREF_FLAG_NOFOLLOW) ? lstat(p1, &st1) : stat(p1, &st1)) != 0) {
+        return (OSErr)errno_to_osstatus(errno);
+    }
+    if (((f2 & EDEN_FSREF_FLAG_NOFOLLOW) ? lstat(p2, &st2) : stat(p2, &st2)) != 0) {
+        return (OSErr)errno_to_osstatus(errno);
+    }
+    if (st1.st_dev != st2.st_dev) {
+        return (OSErr)EDEN_DIFF_VOL_ERR;
+    }
+    if (st1.st_ino == st2.st_ino) {
+        return EDEN_NO_ERR;
+    }
+    return (OSErr)EDEN_FS_REFS_DIFFERENT_ERR;
+}
+
+static int eden_mkdir_p(const char *path, mode_t mode)
+{
+    char tmp[PATH_MAX];
+    if (strlcpy(tmp, path, sizeof(tmp)) >= sizeof(tmp)) {
+        return -1;
+    }
+    size_t len = strlen(tmp);
+    if (len == 0) {
+        return -1;
+    }
+    if (len > 1 && tmp[len - 1] == '/') {
+        tmp[len - 1] = '\0';
+    }
+    for (char *p = tmp + 1; *p != '\0'; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            (void)mkdir(tmp, mode);
+            *p = '/';
+        }
+    }
+    if (mkdir(tmp, mode) != 0 && errno != EEXIST) {
+        return -1;
+    }
+    return 0;
+}
+
+OSErr FSFindFolder(FSVolumeRefNum vRefNum, OSType folderType, Boolean createFolder, FSRef *foundRef)
+{
+    if (foundRef == NULL) {
+        return (OSErr)paramErr;
+    }
+
+    const char *home = getenv("HOME");
+    if (home == NULL || home[0] == '\0') {
+        home = "/tmp";
+    }
+
+    int is_system = (vRefNum == (FSVolumeRefNum)kSystemDomain);
+    int is_local  = (vRefNum == (FSVolumeRefNum)kLocalDomain);
+    int is_user   = !is_system && !is_local;
+
+    char target[PATH_MAX];
+    target[0] = '\0';
+
+    switch (folderType) {
+    case kDesktopFolderType:
+        snprintf(target, sizeof(target), "%s/Desktop", home);
+        break;
+    case kDocumentsFolderType:
+        snprintf(target, sizeof(target), "%s/Documents", home);
+        break;
+    case kApplicationSupportFolderType:
+        if (is_system) {
+            strlcpy(target, "/System/Library/Application Support", sizeof(target));
+        } else if (is_local) {
+            strlcpy(target, "/Library/Application Support", sizeof(target));
+        } else {
+            snprintf(target, sizeof(target), "%s/Library/Application Support", home);
+        }
+        break;
+    case kPreferencesFolderType:
+        if (is_system) {
+            strlcpy(target, "/System/Library/Preferences", sizeof(target));
+        } else if (is_local) {
+            strlcpy(target, "/Library/Preferences", sizeof(target));
+        } else {
+            snprintf(target, sizeof(target), "%s/Library/Preferences", home);
+        }
+        break;
+    case kCachedDataFolderType:
+        if (is_system) {
+            strlcpy(target, "/System/Library/Caches", sizeof(target));
+        } else if (is_local) {
+            strlcpy(target, "/Library/Caches", sizeof(target));
+        } else {
+            snprintf(target, sizeof(target), "%s/Library/Caches", home);
+        }
+        break;
+    case kTemporaryFolderType: {
+        const char *tmp = getenv("TMPDIR");
+        struct stat st;
+        if (tmp != NULL && tmp[0] != '\0' && stat(tmp, &st) == 0 && S_ISDIR(st.st_mode)) {
+            strlcpy(target, tmp, sizeof(target));
+        } else {
+            strlcpy(target, "/tmp", sizeof(target));
+        }
+        break;
+    }
+    case kDomainLibraryFolderType:
+        if (is_system) {
+            strlcpy(target, "/System/Library", sizeof(target));
+        } else if (is_local) {
+            strlcpy(target, "/Library", sizeof(target));
+        } else {
+            snprintf(target, sizeof(target), "%s/Library", home);
+        }
+        break;
+    case kApplicationsFolderType:
+        if (is_system) {
+            strlcpy(target, "/System/Applications", sizeof(target));
+        } else if (is_user && vRefNum == (FSVolumeRefNum)kUserDomain) {
+            snprintf(target, sizeof(target), "%s/Applications", home);
+        } else {
+            strlcpy(target, "/Applications", sizeof(target));
+        }
+        break;
+    case kTrashFolderType:
+        snprintf(target, sizeof(target), "%s/.Trash", home);
+        break;
+    case kUsersFolderType:
+        strlcpy(target, "/Users", sizeof(target));
+        break;
+    case kCurrentUserFolderType:
+        strlcpy(target, home, sizeof(target));
+        break;
+    default:
+        return (OSErr)-43; /* fnfErr */
+    }
+
+    if (createFolder) {
+        (void)eden_mkdir_p(target, 0755);
+    }
+
+    return (OSErr)FSPathMakeRef((const UInt8 *)target, foundRef, NULL);
+}
+
+/* =========================================================================
+ * LaunchServices, UTType, Metadata & Private SPIs (firefox & vscodium)
+ * ========================================================================= */
+const CFStringRef kLSItemDisplayName      = CFSTR("LSItemDisplayName");
+const CFStringRef kLSItemExtension        = CFSTR("LSItemExtension");
+const CFStringRef kLSItemContentType      = CFSTR("LSItemContentType");
+const CFStringRef kLSItemIsInvisible      = CFSTR("LSItemIsInvisible");
+const CFStringRef kUTTagClassNSPboardType = CFSTR("com.apple.nspboard-type");
+const CFStringRef kMDItemWhereFroms       = CFSTR("kMDItemWhereFroms");
+
+/* Externs provided by re-exported LaunchServices subframework (LSRegistry.c). */
+extern const CFStringRef kUTTagClassFilenameExtension;
+extern const CFStringRef kUTTagClassMIMEType;
+extern CFStringRef       UTTypeCreatePreferredIdentifierForTag(CFStringRef inTagClass,
+                                                               CFStringRef inTag,
+                                                               CFStringRef inConformingToUTI);
+extern OSStatus          LSFindApplicationForInfo(OSType      inCreator,
+                                                  CFStringRef inBundleID,
+                                                  CFStringRef inName,
+                                                  FSRef      *outAppRef,
+                                                  CFURLRef   *outAppURL);
+
+typedef struct eden_ls_launch_url_spec {
+    CFURLRef        appURL;
+    void           *asyncRefCon;
+    CFArrayRef      itemURLs;
+    OptionBits      launchFlags;
+    const void     *passThruParams;
+    CFArrayRef      taskArgs;
+    CFDictionaryRef taskEnv;
+} eden_ls_launch_url_spec_t;
+
+extern OSStatus LSOpenFromURLSpec(const eden_ls_launch_url_spec_t *inLaunchSpec,
+                                  CFURLRef                        *outLaunchedURL);
+
+OSStatus LSCopyItemAttribute(const FSRef *inItem,
+                             OptionBits   inRoles,
+                             CFStringRef  inAttributeName,
+                             CFTypeRef   *outValue)
+{
+    (void)inRoles;
+    if (inItem == NULL || inAttributeName == NULL || outValue == NULL) {
+        return paramErr;
+    }
+    *outValue = NULL;
+
+    char     path[PATH_MAX];
+    uint32_t flags = 0;
+    int      rc    = fsref_extract_path(inItem, path, sizeof(path), &flags);
+    if (rc != 0) {
+        return rc;
+    }
+
+    struct stat st;
+    if (((flags & EDEN_FSREF_FLAG_NOFOLLOW) ? lstat(path, &st) : stat(path, &st)) != 0) {
+        return errno_to_osstatus(errno);
+    }
+
+    char baseBuf[PATH_MAX];
+    strlcpy(baseBuf, path, sizeof(baseBuf));
+    const char *base = basename(baseBuf);
+    if (base == NULL) {
+        base = path;
+    }
+
+    if (CFEqual(inAttributeName, kLSItemDisplayName)) {
+        *outValue = CFStringCreateWithCString(kCFAllocatorDefault, base, kCFStringEncodingUTF8);
+        return EDEN_NO_ERR;
+    }
+    if (CFEqual(inAttributeName, kLSItemExtension)) {
+        const char *dot = strrchr(base, '.');
+        if (dot != NULL && dot != base && dot[1] != '\0') {
+            *outValue = CFStringCreateWithCString(kCFAllocatorDefault, dot + 1, kCFStringEncodingUTF8);
+        }
+        return EDEN_NO_ERR;
+    }
+    if (CFEqual(inAttributeName, kLSItemContentType)) {
+        if (S_ISDIR(st.st_mode)) {
+            *outValue = CFRetain(CFSTR("public.folder"));
+            return EDEN_NO_ERR;
+        }
+        const char *dot = strrchr(base, '.');
+        if (dot != NULL && dot != base && dot[1] != '\0') {
+            CFStringRef ext = CFStringCreateWithCString(kCFAllocatorDefault, dot + 1, kCFStringEncodingUTF8);
+            if (ext != NULL) {
+                CFStringRef uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, ext, NULL);
+                CFRelease(ext);
+                if (uti != NULL) {
+                    *outValue = uti;
+                    return EDEN_NO_ERR;
+                }
+            }
+        }
+        *outValue = CFRetain(CFSTR("public.data"));
+        return EDEN_NO_ERR;
+    }
+    if (CFEqual(inAttributeName, kLSItemIsInvisible)) {
+        *outValue = (base[0] == '.') ? kCFBooleanTrue : kCFBooleanFalse;
+        return EDEN_NO_ERR;
+    }
+    return EDEN_LS_ATTR_NOT_FOUND_ERR;
+}
+
+CFStringRef UTTypeCopyDescription(CFStringRef inUTI)
+{
+    if (inUTI == NULL) {
+        return NULL;
+    }
+    static const struct {
+        const char *uti;
+        const char *desc;
+    } kUTIDescs[] = {
+        {"public.plain-text", "Plain Text Document"},
+        {"public.utf8-plain-text", "UTF-8 Plain Text Document"},
+        {"public.text", "Text"},
+        {"public.html", "HTML document"},
+        {"public.xml", "XML text"},
+        {"public.json", "JSON"},
+        {"public.pdf", "PDF document"},
+        {"public.png", "PNG image"},
+        {"public.jpeg", "JPEG image"},
+        {"public.gif", "GIF image"},
+        {"public.tiff", "TIFF image"},
+        {"public.svg-image", "SVG image"},
+        {"public.mp3", "MP3 audio"},
+        {"public.mpeg-4", "MPEG-4 movie"},
+        {"public.folder", "Folder"},
+        {"public.data", "Data"},
+        {"public.item", "Item"},
+        {"com.apple.application", "Application"},
+        {"com.apple.application-bundle", "Application"},
+        {"com.apple.bundle", "Bundle"},
+        {"public.zip-archive", "ZIP archive"},
+    };
+
+    char buf[128];
+    if (!CFStringGetCString(inUTI, buf, (CFIndex)sizeof(buf), kCFStringEncodingUTF8)) {
+        return NULL;
+    }
+    for (size_t i = 0; i < sizeof(kUTIDescs) / sizeof(kUTIDescs[0]); i++) {
+        if (strcmp(buf, kUTIDescs[i].uti) == 0) {
+            return CFStringCreateWithCString(kCFAllocatorDefault, kUTIDescs[i].desc, kCFStringEncodingUTF8);
+        }
+    }
+    return NULL;
+}
+
+OSStatus LSCopyApplicationForMIMEType(CFStringRef inMIMEType, OptionBits inRoleMask, CFURLRef *outAppURL)
+{
+    if (inMIMEType == NULL || outAppURL == NULL) {
+        return paramErr;
+    }
+    *outAppURL = NULL;
+
+    CFStringRef uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassMIMEType, inMIMEType, NULL);
+    if (uti == NULL) {
+        return EDEN_LS_APP_NOT_FOUND_ERR;
+    }
+    CFStringRef bundleID = LSCopyDefaultRoleHandlerForContentType(uti, inRoleMask);
+    CFRelease(uti);
+    if (bundleID == NULL) {
+        return EDEN_LS_APP_NOT_FOUND_ERR;
+    }
+    OSStatus st = LSFindApplicationForInfo(0, bundleID, NULL, NULL, outAppURL);
+    CFRelease(bundleID);
+    if (st != EDEN_NO_ERR || *outAppURL == NULL) {
+        return EDEN_LS_APP_NOT_FOUND_ERR;
+    }
+    return EDEN_NO_ERR;
+}
+
+OSStatus LSGetApplicationForInfo(OSType      inType,
+                                 OSType      inCreator,
+                                 CFStringRef inExtension,
+                                 OptionBits  inRoleMask,
+                                 FSRef      *outAppRef,
+                                 CFURLRef   *outAppURL)
+{
+    (void)inType;
+    if (outAppRef != NULL) {
+        memset(outAppRef, 0, sizeof(*outAppRef));
+    }
+    if (outAppURL != NULL) {
+        *outAppURL = NULL;
+    }
+
+    CFStringRef bundleID = NULL;
+    if (inExtension != NULL) {
+        CFStringRef uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, inExtension, NULL);
+        if (uti != NULL) {
+            bundleID = LSCopyDefaultRoleHandlerForContentType(uti, inRoleMask);
+            CFRelease(uti);
+        }
+    }
+    if (bundleID == NULL && inCreator == 0) {
+        return EDEN_LS_APP_NOT_FOUND_ERR;
+    }
+
+    CFURLRef appURL = NULL;
+    OSStatus st     = LSFindApplicationForInfo(inCreator, bundleID, NULL, outAppRef, &appURL);
+    if (bundleID != NULL) {
+        CFRelease(bundleID);
+    }
+    if (st != EDEN_NO_ERR || appURL == NULL) {
+        if (appURL != NULL) {
+            CFRelease(appURL);
+        }
+        return EDEN_LS_APP_NOT_FOUND_ERR;
+    }
+
+    if (outAppRef != NULL) {
+        UInt8 appPath[PATH_MAX];
+        if (CFURLGetFileSystemRepresentation(appURL, true, appPath, (CFIndex)sizeof(appPath))) {
+            (void)FSPathMakeRef(appPath, outAppRef, NULL);
+        }
+    }
+    if (outAppURL != NULL) {
+        *outAppURL = appURL;
+    } else {
+        CFRelease(appURL);
+    }
+    return EDEN_NO_ERR;
+}
+
+OSStatus LSOpenFromRefSpec(const LSLaunchFSRefSpec *inLaunchSpec, FSRef *outLaunchedRef)
+{
+    if (inLaunchSpec == NULL) {
+        return paramErr;
+    }
+    if (inLaunchSpec->appRef == NULL && (inLaunchSpec->numDocs == 0 || inLaunchSpec->itemRefs == NULL)) {
+        return paramErr;
+    }
+
+    CFURLRef          appURL   = NULL;
+    CFMutableArrayRef itemURLs = NULL;
+    UInt8             pathBuf[PATH_MAX];
+
+    if (inLaunchSpec->appRef != NULL) {
+        OSStatus rc = FSRefMakePath(inLaunchSpec->appRef, pathBuf, (UInt32)sizeof(pathBuf));
+        if (rc != EDEN_NO_ERR) {
+            return rc;
+        }
+        struct stat st;
+        Boolean     isDir = (stat((const char *)pathBuf, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
+        appURL            = CFURLCreateFromFileSystemRepresentation(
+            kCFAllocatorDefault, pathBuf, (CFIndex)strlen((const char *)pathBuf), isDir);
+        if (appURL == NULL) {
+            return EDEN_MEM_FULL_ERR;
+        }
+    }
+
+    if (inLaunchSpec->numDocs > 0 && inLaunchSpec->itemRefs != NULL) {
+        itemURLs = CFArrayCreateMutable(kCFAllocatorDefault, (CFIndex)inLaunchSpec->numDocs, &kCFTypeArrayCallBacks);
+        if (itemURLs == NULL) {
+            if (appURL != NULL) {
+                CFRelease(appURL);
+            }
+            return EDEN_MEM_FULL_ERR;
+        }
+        for (ItemCount i = 0; i < inLaunchSpec->numDocs; i++) {
+            OSStatus rc = FSRefMakePath(&inLaunchSpec->itemRefs[i], pathBuf, (UInt32)sizeof(pathBuf));
+            if (rc != EDEN_NO_ERR) {
+                CFRelease(itemURLs);
+                if (appURL != NULL) {
+                    CFRelease(appURL);
+                }
+                return rc;
+            }
+            struct stat st;
+            Boolean     isDir = (stat((const char *)pathBuf, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
+            CFURLRef    u     = CFURLCreateFromFileSystemRepresentation(
+                kCFAllocatorDefault, pathBuf, (CFIndex)strlen((const char *)pathBuf), isDir);
+            if (u != NULL) {
+                CFArrayAppendValue(itemURLs, u);
+                CFRelease(u);
+            }
+        }
+    }
+
+    eden_ls_launch_url_spec_t urlSpec;
+    memset(&urlSpec, 0, sizeof(urlSpec));
+    urlSpec.appURL         = appURL;
+    urlSpec.itemURLs       = itemURLs;
+    urlSpec.passThruParams = inLaunchSpec->passThruParams;
+    urlSpec.launchFlags    = inLaunchSpec->launchFlags;
+    urlSpec.asyncRefCon    = inLaunchSpec->asyncRefCon;
+
+    CFURLRef launchedURL = NULL;
+    OSStatus st          = LSOpenFromURLSpec(&urlSpec, (outLaunchedRef != NULL) ? &launchedURL : NULL);
+
+    if (outLaunchedRef != NULL && launchedURL != NULL) {
+        if (CFURLGetFileSystemRepresentation(launchedURL, true, pathBuf, (CFIndex)sizeof(pathBuf))) {
+            (void)FSPathMakeRef(pathBuf, outLaunchedRef, NULL);
+        }
+    }
+    if (launchedURL != NULL) {
+        CFRelease(launchedURL);
+    }
+    if (itemURLs != NULL) {
+        CFRelease(itemURLs);
+    }
+    if (appURL != NULL) {
+        CFRelease(appURL);
+    }
+    return st;
+}
+
+MDItemRef MDItemCreate(CFAllocatorRef allocator, CFStringRef path)
+{
+    if (path == NULL) {
+        return NULL;
+    }
+    char cpath[PATH_MAX];
+    if (!CFStringGetCString(path, cpath, (CFIndex)sizeof(cpath), kCFStringEncodingUTF8) || cpath[0] == '\0') {
+        return NULL;
+    }
+    struct stat st;
+    if (lstat(cpath, &st) != 0) {
+        return NULL;
+    }
+    const void *keys[1] = {CFSTR("kMDItemPath")};
+    const void *vals[1] = {path};
+    CFDictionaryRef d = CFDictionaryCreate(allocator ? allocator : kCFAllocatorDefault,
+                                           keys, vals, 1,
+                                           &kCFTypeDictionaryKeyCallBacks,
+                                           &kCFTypeDictionaryValueCallBacks);
+    return (MDItemRef)d;
+}
+
+void _CSCheckFixDisable(void)
+{
+    /* Intentional no-op matching macOS CoreServices private SPI. */
+}
+
+typedef struct eden_block_literal {
+    void *isa;
+    int   flags;
+    int   reserved;
+    void (*invoke)(void *, CFDictionaryRef);
+    void *descriptor;
+} eden_block_literal_t;
+
+OSStatus _LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, void *block)
+{
+    (void)flags;
+    if (block != NULL) {
+        eden_block_literal_t *lit = (eden_block_literal_t *)block;
+        if (lit->invoke != NULL) {
+            lit->invoke(block, NULL);
+        }
+    }
+    return EDEN_NO_ERR;
+}

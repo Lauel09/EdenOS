@@ -338,6 +338,65 @@ extern void  HUnlock(Handle h);
 /* CarbonCore Debugging / OSStatus diagnostics */
 extern const char *GetMacOSStatusCommentString(OSStatus err);
 
+/* CarbonCore File/Folder Manager extensions (firefox) */
+enum {
+    kOnSystemDisk      = -32768,
+    kOnAppropriateDisk = -32767,
+    kSystemDomain      = -32766,
+    kLocalDomain       = -32765,
+    kNetworkDomain     = -32764,
+    kUserDomain        = -32763
+};
+
+enum {
+    kDesktopFolderType            = 'desk',
+    kDocumentsFolderType          = 'docs',
+    kApplicationSupportFolderType = 'asup',
+    kPreferencesFolderType        = 'pref',
+    kCachedDataFolderType         = 'cach',
+    kTemporaryFolderType          = 'temp',
+    kDomainLibraryFolderType      = 'dlib',
+    kApplicationsFolderType       = 'apps',
+    kTrashFolderType              = 'trsh',
+    kUsersFolderType              = 'usrs',
+    kCurrentUserFolderType        = 'cusr'
+};
+
+extern OSStatus FSRefMakePath(const FSRef *ref, UInt8 *path, UInt32 maxPathSize);
+extern OSErr    FSCompareFSRefs(const FSRef *ref1, const FSRef *ref2);
+extern OSErr    FSFindFolder(FSVolumeRefNum vRefNum, OSType folderType, Boolean createFolder, FSRef *foundRef);
+
+/* LaunchServices / UTType / Metadata / Private SPIs (firefox & vscodium) */
+typedef unsigned long ItemCount;
+typedef struct __MDItem *MDItemRef;
+
+extern const CFStringRef kLSItemDisplayName;
+extern const CFStringRef kLSItemExtension;
+extern const CFStringRef kLSItemContentType;
+extern const CFStringRef kLSItemIsInvisible;
+extern const CFStringRef kUTTagClassNSPboardType;
+extern const CFStringRef kMDItemWhereFroms;
+
+#pragma pack(push, 2)
+typedef struct LSLaunchFSRefSpec {
+    const FSRef  *appRef;
+    ItemCount     numDocs;
+    const FSRef  *itemRefs;
+    const AEDesc *passThruParams;
+    OptionBits    launchFlags;
+    void         *asyncRefCon;
+} LSLaunchFSRefSpec;
+#pragma pack(pop)
+
+extern OSStatus    LSCopyApplicationForMIMEType(CFStringRef inMIMEType, OptionBits inRoleMask, CFURLRef *outAppURL);
+extern OSStatus    LSCopyItemAttribute(const FSRef *inItem, OptionBits inRoles, CFStringRef inAttributeName, CFTypeRef *outValue);
+extern OSStatus    LSGetApplicationForInfo(OSType inType, OSType inCreator, CFStringRef inExtension, OptionBits inRoleMask, FSRef *outAppRef, CFURLRef *outAppURL);
+extern OSStatus    LSOpenFromRefSpec(const LSLaunchFSRefSpec *inLaunchSpec, FSRef *outLaunchedRef);
+extern CFStringRef UTTypeCopyDescription(CFStringRef inUTI);
+extern MDItemRef   MDItemCreate(CFAllocatorRef allocator, CFStringRef path);
+extern void        _CSCheckFixDisable(void);
+extern OSStatus    _LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, void *block);
+
 extern const CFStringRef kUTTypeApplication;
 extern const CFStringRef kUTTypeBundle;
 extern const CFStringRef kUTTypeText;
