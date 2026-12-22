@@ -17,6 +17,7 @@ SRCS = \
 	O2Color.m \
 	O2ColorSpace+PDF.m \
 	O2ColorSpace.m \
+	O2ColorTransformCache.c \
 	O2Context.m \
 	O2Context_builtin.m \
 	O2Context_distill.m \
@@ -119,6 +120,7 @@ HEADERS = \
 	O2Color.h \
 	O2ColorSpace+PDF.h \
 	O2ColorSpace.h \
+	O2ColorTransformCache.h \
 	O2Context.h \
 	O2Context_builtin.h \
 	O2Context_distill.h \
@@ -224,12 +226,13 @@ CFLAGS += -I${.CURDIR} -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
 CFLAGS += -I${.CURDIR}/freetype/include \
 	-I${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/plutovg/include \
 	-I${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/plutovg/source \
+	-I${SYSROOT_DIR}/usr/include \
 	-I${SYSROOT_DIR}/usr/include/pdfium \
 	-include${EDEN_SDKROOT}/usr/include/sys/param.h
 LDFLAGS += ${.OBJDIR}/jpeg/libjpeg.a ${.OBJDIR}/png/libpng.a \
 	${.OBJDIR}/tiff/libtiff/libtiff.a ${.OBJDIR}/freetype/libfreetype.a \
 	${.OBJDIR}/plutovg/libplutovg_core.a \
-	-L${SYSROOT_DIR}/usr/lib -lpdfium -lwebp \
+	-L${SYSROOT_DIR}/usr/lib -lpdfium -lwebp -llcms2 \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework CoreFoundation -framework Foundation -lz
 
@@ -322,6 +325,13 @@ fmwk-install-hook:
 .BEGIN:
 	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
 	    bash ${ROOT_SOURCE_DIR}/tools/build-imageio-codecs.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+.endif
+
+# LittleCMS 2 color management library (used by O2ColorTransformCache).
+.if !exists(${SYSROOT_DIR}/usr/lib/liblcms2.dylib) || !exists(${SYSROOT_DIR}/usr/include/lcms2.h)
+.BEGIN:
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    bash ${ROOT_SOURCE_DIR}/contrib/lcms2/build-lcms2.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
 .endif
 
 # PDFium links the jpeg, png and freetype libraries built above, and the

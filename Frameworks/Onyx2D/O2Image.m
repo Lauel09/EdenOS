@@ -28,6 +28,8 @@
  *-------------------------------------------------------------------*/
 
 #import <Onyx2D/O2Image.h>
+#import <Onyx2D/O2ColorTransformCache.h>
+#include <math.h>
 #import <Onyx2D/O2ImageSource.h>
 #import <Onyx2D/O2Surface.h>
 #import <Onyx2D/O2ColorSpace.h>
@@ -201,6 +203,7 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,size_t bitsPerCom
           break;
 
          case kO2ImageAlphaPremultipliedFirst:
+         case kO2ImageAlphaFirst:
           switch(bitmapInfo&kO2BitmapByteOrderMask){
            case kO2BitmapByteOrder16Little:
            case kO2BitmapByteOrder32Little:
@@ -213,9 +216,6 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,size_t bitsPerCom
             self->_read_argb8u=O2ImageRead_ARGB8888_to_argb8u;
             return YES;
           }
-          break;
-                    
-         case kO2ImageAlphaFirst:
           break;
           
          case kO2ImageAlphaNoneSkipLast:
@@ -376,6 +376,7 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,size_t bitsPerCompon
 		switch(bitmapInfo&kO2BitmapAlphaInfoMask){
 		case kO2ImageAlphaLast:
 		case kO2ImageAlphaPremultipliedLast:
+		case kO2ImageAlphaFirst:
 		case kO2ImageAlphaNoneSkipLast:
 		case kO2ImageAlphaNoneSkipFirst:
 		case kO2ImageAlphaNone:
@@ -543,8 +544,112 @@ static O2Image *O2ImageDecodedFromProvider(O2DataProvider *provider) {
 }
 
 -copyWithMaskingColors:(const O2Float *)components {
-   O2UnimplementedMethod();
-   return nil;
+   if (components == NULL || _colorSpace == nil || _isMask || _width == 0 || _height == 0)
+    return nil;
+
+   O2ImageAlphaInfo alphaInfo = _bitmapInfo & kO2BitmapAlphaInfoMask;
+   if (alphaInfo != kO2ImageAlphaNone &&
+       alphaInfo != kO2ImageAlphaNoneSkipLast &&
+       alphaInfo != kO2ImageAlphaNoneSkipFirst)
+    return nil;
+
+   size_t nComp = O2ColorSpaceGetNumberOfComponents(_colorSpace);
+   if (nComp == 0 || nComp > 4)
+    return nil;
+
+   size_t maskLen = _width * _height;
+   uint8_t *maskBytes = (uint8_t *)malloc(maskLen);
+   if (maskBytes == NULL)
+    return nil;
+
+   O2ColorSpaceModel model = O2ColorSpaceGetModel(_colorSpace);
+   BOOL isFloat = (_bitmapInfo & kO2BitmapFloatComponents) != 0;
+   double maxVal = (_bitsPerComponent == 16) ? 65535.0
+                 : ((_bitsPerComponent == 8) ? 255.0 : (double)((1u << _bitsPerComponent) - 1u));
+
+   O2argb8u *span8 = NULL;
+   O2argb32f *span32f = NULL;
+   BOOL useCMYKDirect = (model == kO2ColorSpaceModelCMYK && _bitsPerComponent == 8 && _bitsPerPixel == 32);
+   BOOL use8u = (!useCMYKDirect && !isFloat && _bitsPerComponent == 8);
+   if (use8u) {
+    span8 = (O2argb8u *)malloc(_width * sizeof(O2argb8u));
+    if (span8 == NULL) {
+     free(maskBytes);
+     return nil;
+    }
+   } else if (!useCMYKDirect) {
+    span32f = (O2argb32f *)malloc(_width * sizeof(O2argb32f));
+    if (span32f == NULL) {
+     free(maskBytes);
+     return nil;
+    }
+   }
+
+   for (size_t y = 0; y < _height; y++) {
+    uint8_t *maskRow = maskBytes + y * _width;
+    if (useCMYKDirect) {
+     const uint8_t *scanline = (const uint8_t *)scanlineAtY(self, (int)y);
+     for (size_t x = 0; x < _width; x++) {
+      if (scanline == NULL) {
+       maskRow[x] = 0xFF;
+       continue;
+      }
+      BOOL masked = YES;
+      for (size_t c = 0; c < 4; c++) {
+       double v = (double)scanline[x * 4 + c];
+       if (v < (double)components[2 * c] || v > (double)components[2 * c + 1]) {
+        masked = NO;
+        break;
+       }
+      }
+      maskRow[x] = masked ? 0x00 : 0xFF;
+     }
+    } else if (use8u) {
+     O2argb8u *row = self->_read_argb8u(self, 0, (int)y, span8, (int)_width);
+     if (row == NULL)
+      row = span8;
+     for (size_t x = 0; x < _width; x++) {
+      double vals[3] = { (double)row[x].r, (double)row[x].g, (double)row[x].b };
+      BOOL masked = YES;
+      for (size_t c = 0; c < nComp && c < 3; c++) {
+       if (vals[c] < (double)components[2 * c] || vals[c] > (double)components[2 * c + 1]) {
+        masked = NO;
+        break;
+       }
+      }
+      maskRow[x] = masked ? 0x00 : 0xFF;
+     }
+    } else {
+     O2argb32f *row = self->_read_argb32f(self, 0, (int)y, span32f, (int)_width);
+     if (row == NULL)
+      row = span32f;
+     for (size_t x = 0; x < _width; x++) {
+      double vals[3] = { (double)row[x].r, (double)row[x].g, (double)row[x].b };
+      BOOL masked = YES;
+      for (size_t c = 0; c < nComp && c < 3; c++) {
+       double v = isFloat ? vals[c] : floor(vals[c] * maxVal + 0.5);
+       if (v < (double)components[2 * c] || v > (double)components[2 * c + 1]) {
+        masked = NO;
+        break;
+       }
+      }
+      maskRow[x] = masked ? 0x00 : 0xFF;
+     }
+    }
+   }
+
+   free(span8);
+   free(span32f);
+
+   NSData *maskData = [NSData dataWithBytesNoCopy:maskBytes length:maskLen freeWhenDone:YES];
+   O2DataProviderRef provider = O2DataProviderCreateWithCFData((CFDataRef)maskData);
+   O2ImageRef mask = O2ImageMaskCreate(_width, _height, 8, 8, _width, provider, NULL, _interpolate);
+   O2DataProviderRelease(provider);
+   if (mask == nil)
+    return nil;
+   O2ImageRef result = [self copyWithMask:mask];
+   O2ImageRelease(mask);
+   return result;
 }
 
 ONYX2D_STATIC_INLINE const void *directBytes(O2Image *self){
@@ -636,36 +741,60 @@ O2ImageRef O2ImageCreateWithPNGDataProvider(O2DataProviderRef pngProvider,const 
 }
 
 O2ImageRef O2ImageCreateWithImageInRect(O2ImageRef self,O2Rect rect) {
-   rect=O2RectIntegral(rect);
-   size_t         x=MAX(0,rect.origin.x);
-   size_t         y=MAX(0,rect.origin.y);
-   size_t         col,width=rect.size.width;
-   size_t         row,height=rect.size.height;
-   size_t         childBytesPerRow=(width*self->_bitsPerPixel+7)/8;
-   uint8_t       *childPixelBytes=malloc(height*childBytesPerRow);
-   size_t         childIndex=0;
-   const uint8_t *pixelBytes=directBytes(self);
-   
-   pixelBytes+=self->_bytesPerRow*y;
-   
-   for(row=0;row<height;row++){
-    const uint8_t *rowBytes=pixelBytes+(x*self->_bitsPerPixel)/8;
-    
-    for(col=0;col<childBytesPerRow;col++){
-		// Copy all of the needed bytes for the row
-     childPixelBytes[childIndex++]=rowBytes[col];
-	}
+   if (self == NULL || self->_width == 0 || self->_height == 0)
+    return NULL;
+   if (rect.size.width <= 0 || rect.size.height <= 0)
+    return NULL;
 
-    pixelBytes+=self->_bytesPerRow;
+   rect = O2RectIntegral(rect);
+   double x0 = rect.origin.x;
+   double y0 = rect.origin.y;
+   double x1 = x0 + rect.size.width;
+   double y1 = y0 + rect.size.height;
+   if (x0 < 0.0)
+    x0 = 0.0;
+   if (y0 < 0.0)
+    y0 = 0.0;
+   if (x1 > (double)self->_width)
+    x1 = (double)self->_width;
+   if (y1 > (double)self->_height)
+    y1 = (double)self->_height;
+   if (x1 <= x0 || y1 <= y0)
+    return NULL;
+
+   size_t         x = (size_t)x0;
+   size_t         y = (size_t)y0;
+   size_t         width = (size_t)(x1 - x0);
+   size_t         height = (size_t)(y1 - y0);
+   size_t         childBytesPerRow = (width * self->_bitsPerPixel + 7) / 8;
+   const uint8_t *pixelBytes = directBytes(self);
+   if (pixelBytes == NULL || childBytesPerRow == 0)
+    return NULL;
+
+   uint8_t       *childPixelBytes = (uint8_t *)calloc(height, childBytesPerRow);
+   if (childPixelBytes == NULL)
+    return NULL;
+   size_t         childIndex = 0;
+   size_t         rowOffsetBytes = (x * self->_bitsPerPixel) / 8;
+
+   for (size_t row = 0; row < height; row++) {
+    size_t srcRowBase = (y + row) * self->_bytesPerRow;
+    size_t srcStart = srcRowBase + rowOffsetBytes;
+    if (srcStart < self->_directLength) {
+     size_t avail = self->_directLength - srcStart;
+     size_t toCopy = (childBytesPerRow < avail) ? childBytesPerRow : avail;
+     memcpy(childPixelBytes + childIndex, pixelBytes + srcStart, toCopy);
+    }
+    childIndex += childBytesPerRow;
    }
-   
-   NSData *data=[NSData dataWithBytesNoCopy:childPixelBytes length:childIndex];
-   O2DataProviderRef provider=O2DataProviderCreateWithCFData((CFDataRef)data);
 
-   O2ImageRef result=O2ImageCreate(width,height,self->_bitsPerComponent,self->_bitsPerPixel,childBytesPerRow,self->_colorSpace,self->_bitmapInfo,provider,self->_decode,self->_interpolate,self->_renderingIntent);
-   
+   NSData *data = [NSData dataWithBytesNoCopy:childPixelBytes length:childIndex freeWhenDone:YES];
+   O2DataProviderRef provider = O2DataProviderCreateWithCFData((CFDataRef)data);
+
+   O2ImageRef result = O2ImageCreate(width, height, self->_bitsPerComponent, self->_bitsPerPixel, childBytesPerRow, self->_colorSpace, self->_bitmapInfo, provider, self->_decode, self->_interpolate, self->_renderingIntent);
+
    O2DataProviderRelease(provider);
-   
+
    return result;
 }
 
@@ -835,11 +964,9 @@ O2argb32f *O2ImageRead_ANY_to_argb8u_to_argb32f(O2Image *self,int x,int y,O2argb
    if(direct!=NULL)
     span8888=direct;
 
-   /* The paint pipeline works with premultiplied samples.  Images with
-      unassociated alpha (PNG decode gives AlphaLast) must be premultiplied
-      here, and skipped alpha bytes must not make an opaque image transparent. */
+   /* _read_argb8u already normalizes straight alpha (AlphaLast / AlphaFirst)
+      and skipped alpha via O2ImageNormalizeArgb8u, so do not premultiply twice. */
    O2ImageAlphaInfo alphaInfo=O2ImageGetAlphaInfo(self);
-   BOOL premultiply=(alphaInfo==kO2ImageAlphaLast || alphaInfo==kO2ImageAlphaFirst);
    BOOL opaque=(alphaInfo==kO2ImageAlphaNone || alphaInfo==kO2ImageAlphaNoneSkipLast || alphaInfo==kO2ImageAlphaNoneSkipFirst);
 
    int i;
@@ -849,12 +976,7 @@ O2argb32f *O2ImageRead_ANY_to_argb8u_to_argb32f(O2Image *self,int x,int y,O2argb
     result.r = O2Float32FromByte(span8888[i].r);
     result.g = O2Float32FromByte(span8888[i].g);
     result.b = O2Float32FromByte(span8888[i].b);
-	result.a = opaque ? 1.0f : O2Float32FromByte(span8888[i].a);
-    if(premultiply){
-     result.r *= result.a;
-     result.g *= result.a;
-     result.b *= result.a;
-    }
+    result.a = opaque ? 1.0f : O2Float32FromByte(span8888[i].a);
     *span++=result;
    }
    return NULL;
@@ -935,21 +1057,9 @@ static O2Float shortLittleToFloat(const uint8_t *p){
    return (O2Float)((p[1]<<8)|p[0])/(O2Float)0xFFFF;
 }
 
-/* 16-bit samples go through the same 8-bit rounding the host uses for
-   RGBA64: round to 8 bits, premultiply in 8 bits, back to float. */
-static O2Float shortToFloat8(uint16_t v){
-   return (O2Float)((v*255u+32767u)/65535u)/(O2Float)0xFF;
-}
-
-static O2Float premultiplyFloat8(O2Float c,O2Float a){
-   int ci=(int)(c*(O2Float)0xFF+(O2Float)0.5f);
-   int ai=(int)(a*(O2Float)0xFF+(O2Float)0.5f);
-
-   return (O2Float)((ci*ai+127)/255)/(O2Float)0xFF;
-}
-
 O2argb32f *O2ImageRead_RGBA64BE_to_argb32f(O2Image *self,int x,int y,O2argb32f *span,int length){
    const uint8_t *scanline = scanlineAtY(self,y);
+   O2ImageAlphaInfo alphaInfo = self->_bitmapInfo & kO2BitmapAlphaInfoMask;
    int i;
 
    if(scanline==NULL)
@@ -959,14 +1069,14 @@ O2argb32f *O2ImageRead_RGBA64BE_to_argb32f(O2Image *self,int x,int y,O2argb32f *
    for(i=0;i<length;i++){
     O2argb32f result;
 
-    result.r=shortToFloat8((scanline[0]<<8)|scanline[1]); scanline+=2;
-    result.g=shortToFloat8((scanline[0]<<8)|scanline[1]); scanline+=2;
-    result.b=shortToFloat8((scanline[0]<<8)|scanline[1]); scanline+=2;
-    result.a=shortToFloat8((scanline[0]<<8)|scanline[1]); scanline+=2;
-    if((self->_bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaLast){
-     result.r=premultiplyFloat8(result.r,result.a);
-     result.g=premultiplyFloat8(result.g,result.a);
-     result.b=premultiplyFloat8(result.b,result.a);
+    result.r=shortBigToFloat(scanline); scanline+=2;
+    result.g=shortBigToFloat(scanline); scanline+=2;
+    result.b=shortBigToFloat(scanline); scanline+=2;
+    result.a=(alphaInfo==kO2ImageAlphaNoneSkipLast) ? 1.0f : shortBigToFloat(scanline); scanline+=2;
+    if(alphaInfo==kO2ImageAlphaLast){
+     result.r *= result.a;
+     result.g *= result.a;
+     result.b *= result.a;
     }
     *span++=result;
    }
@@ -975,6 +1085,7 @@ O2argb32f *O2ImageRead_RGBA64BE_to_argb32f(O2Image *self,int x,int y,O2argb32f *
 
 O2argb32f *O2ImageRead_RGBA64LE_to_argb32f(O2Image *self,int x,int y,O2argb32f *span,int length){
    const uint8_t *scanline = scanlineAtY(self,y);
+   O2ImageAlphaInfo alphaInfo = self->_bitmapInfo & kO2BitmapAlphaInfoMask;
    int i;
 
    if(scanline==NULL)
@@ -984,14 +1095,14 @@ O2argb32f *O2ImageRead_RGBA64LE_to_argb32f(O2Image *self,int x,int y,O2argb32f *
    for(i=0;i<length;i++){
     O2argb32f result;
 
-    result.r=shortToFloat8((scanline[1]<<8)|scanline[0]); scanline+=2;
-    result.g=shortToFloat8((scanline[1]<<8)|scanline[0]); scanline+=2;
-    result.b=shortToFloat8((scanline[1]<<8)|scanline[0]); scanline+=2;
-    result.a=shortToFloat8((scanline[1]<<8)|scanline[0]); scanline+=2;
-    if((self->_bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaLast){
-     result.r=premultiplyFloat8(result.r,result.a);
-     result.g=premultiplyFloat8(result.g,result.a);
-     result.b=premultiplyFloat8(result.b,result.a);
+    result.r=shortLittleToFloat(scanline); scanline+=2;
+    result.g=shortLittleToFloat(scanline); scanline+=2;
+    result.b=shortLittleToFloat(scanline); scanline+=2;
+    result.a=(alphaInfo==kO2ImageAlphaNoneSkipLast) ? 1.0f : shortLittleToFloat(scanline); scanline+=2;
+    if(alphaInfo==kO2ImageAlphaLast){
+     result.r *= result.a;
+     result.g *= result.a;
+     result.b *= result.a;
     }
     *span++=result;
    }
@@ -1389,7 +1500,8 @@ O2argb8u *O2ImageRead_BGRA8888_to_argb8u(O2Image *self,int x,int y,O2argb8u *spa
 
    scanline+=x*4;
 #ifdef __LITTLE_ENDIAN__
-   return (O2argb8u *)scanline;
+   if (O2ImageGetAlphaInfo(self) == kO2ImageAlphaPremultipliedFirst)
+    return (O2argb8u *)scanline;
 #endif
    
    for(i=0;i<length;i++){
@@ -1564,26 +1676,50 @@ O2argb8u *O2ImageRead_RGBA2222_to_argb8u(O2Image *self,int x,int y,O2argb8u *spa
 }
 
 O2argb8u *O2ImageRead_CMYK8888_to_argb8u(O2Image *self,int x,int y,O2argb8u *span,int length){
-// poor results
    const uint8_t *scanline = scanlineAtY(self,y);
    int i;
-   
+
    if(scanline==NULL)
     return NULL;
 
    scanline+=x*4;
+   if (self->_colorSpace != nil) {
+    size_t iccLen = 0;
+    const void *iccBytes = O2ColorSpaceGetICCDataBytes(self->_colorSpace, &iccLen);
+    if (iccBytes != NULL && iccLen > 0) {
+     O2ColorTransformSpaceDesc srcDesc = {
+      (int)O2ColorSpaceGetModel(self->_colorSpace),
+      (int)O2ColorSpaceGetProfile(self->_colorSpace),
+      iccBytes,
+      iccLen
+     };
+     O2ColorTransformSpaceDesc dstDesc = {
+      (int)kO2ColorSpaceModelRGB,
+      (int)kO2ColorSpaceProfileSRGB,
+      NULL,
+      0
+     };
+     O2ColorTransformRef xform = O2ColorTransformCacheGet(&srcDesc, &dstDesc, (int)self->_renderingIntent);
+     if (xform != NULL) {
+      bool ok = O2ColorTransformApplyCMYK8ToARGB8uSpan(xform, scanline, span, length);
+      O2ColorTransformRelease(xform);
+      if (ok)
+       return NULL;
+     }
+    }
+   }
    for(i=0;i<length;i++){
     O2argb8u  result;
-    unsigned char c=*scanline++;
-    unsigned char y=*scanline++;
-    unsigned char m=*scanline++;
-    unsigned char k=*scanline++;
-    unsigned char w=0xff-k;
-    
-    result.r = c>w?0:w-c;
-    result.g = m>w?0:w-m;
-    result.b = y>w?0:w-y;
-	result.a = 1;
+    unsigned int c = *scanline++;
+    unsigned int m = *scanline++;
+    unsigned int yComp = *scanline++;
+    unsigned int k = *scanline++;
+    unsigned int invK = 255u - k;
+
+    result.r = (uint8_t)(((255u - c) * invK + 127u) / 255u);
+    result.g = (uint8_t)(((255u - m) * invK + 127u) / 255u);
+    result.b = (uint8_t)(((255u - yComp) * invK + 127u) / 255u);
+    result.a = 255;
     *span++=result;
    }
    return NULL;
@@ -1779,8 +1915,8 @@ ONYX2D_STATIC_INLINE O2argb8u bicubic_largb8u_PRE(O2argb8u a,O2argb8u b,O2argb8u
   O2argb8u result;
   
   result.r=cubic_8(a.r, b.r, c.r, d.r, fraction);
-  result.b=cubic_8(a.g, b.g, c.g, d.g, fraction);
-  result.g=cubic_8(a.b, b.b, c.b, d.b, fraction);
+  result.g=cubic_8(a.g, b.g, c.g, d.g, fraction);
+  result.b=cubic_8(a.b, b.b, c.b, d.b, fraction);
   result.a=cubic_8(a.a, b.a, c.a, d.a, fraction);
   
   return result;

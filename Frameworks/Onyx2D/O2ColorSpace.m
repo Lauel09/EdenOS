@@ -7,11 +7,14 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Onyx2D/O2ColorSpace.h>
+#import <Onyx2D/O2ColorTransformCache.h>
 #import <Foundation/NSString.h>
 #import <CoreFoundation/CFBase.h>
+#import <CoreFoundation/CFData.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* Profile side table: O2ColorSpace's layout is shared with prebuilt clients
    (CoreGraphics, CoreText), so no ivar may be added to it.  Use a dynamically
@@ -20,6 +23,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 typedef struct {
    O2ColorSpaceRef space;
    O2ColorSpaceProfile profile;
+   uint8_t *iccBytes;
+   size_t iccLength;
 } O2ColorSpaceProfileEntry;
 
 static O2ColorSpaceProfileEntry *sProfileEntries = NULL;
@@ -191,11 +196,91 @@ void O2ColorSpaceSetProfile(O2ColorSpaceRef self, O2ColorSpaceProfile profile) {
      sProfileEntries = newEntries;
      sProfileCapacity = newCap;
     }
+    sProfileEntries[i].iccBytes = NULL;
+    sProfileEntries[i].iccLength = 0;
     sProfileCount++;
    }
    sProfileEntries[i].space = self;
    sProfileEntries[i].profile = profile;
    pthread_mutex_unlock(&sProfileLock);
+}
+
+void O2ColorSpaceSetICCDataBytes(O2ColorSpaceRef self, const void *bytes, size_t length) {
+   size_t i;
+   uint8_t *copy = NULL;
+
+   if (self == nil)
+    return;
+   if (bytes != NULL && length > 0) {
+    copy = (uint8_t *)malloc(length);
+    if (copy == NULL)
+     return;
+    memcpy(copy, bytes, length);
+   }
+   pthread_mutex_lock(&sProfileLock);
+   for (i = 0; i < sProfileCount; i++)
+    if (sProfileEntries[i].space == self)
+     break;
+   if (i == sProfileCount) {
+    if (sProfileCount == sProfileCapacity) {
+     size_t newCap = sProfileCapacity == 0 ? 256 : sProfileCapacity * 2;
+     O2ColorSpaceProfileEntry *newEntries = (O2ColorSpaceProfileEntry *)realloc(
+         sProfileEntries, newCap * sizeof(O2ColorSpaceProfileEntry));
+     if (newEntries == NULL) {
+      pthread_mutex_unlock(&sProfileLock);
+      free(copy);
+      return;
+     }
+     sProfileEntries = newEntries;
+     sProfileCapacity = newCap;
+    }
+    sProfileEntries[i].space = self;
+    sProfileEntries[i].profile = kO2ColorSpaceProfileUnknown;
+    sProfileEntries[i].iccBytes = NULL;
+    sProfileEntries[i].iccLength = 0;
+    sProfileCount++;
+   }
+   free(sProfileEntries[i].iccBytes);
+   sProfileEntries[i].iccBytes = copy;
+   sProfileEntries[i].iccLength = (copy != NULL) ? length : 0;
+   pthread_mutex_unlock(&sProfileLock);
+}
+
+const void *O2ColorSpaceGetICCDataBytes(O2ColorSpaceRef self, size_t *outLength) {
+   const uint8_t *bytes = NULL;
+   size_t len = 0;
+   size_t i;
+
+   if (outLength != NULL)
+    *outLength = 0;
+   if (self == nil)
+    return NULL;
+   pthread_mutex_lock(&sProfileLock);
+   for (i = 0; i < sProfileCount; i++) {
+    if (sProfileEntries[i].space == self) {
+     bytes = sProfileEntries[i].iccBytes;
+     len = sProfileEntries[i].iccLength;
+     break;
+    }
+   }
+   pthread_mutex_unlock(&sProfileLock);
+   if (bytes != NULL && len > 0) {
+    if (outLength != NULL)
+     *outLength = len;
+    return bytes;
+   }
+   if ([(id)self respondsToSelector:@selector(iccData)]) {
+    CFDataRef data = (CFDataRef)[(id)self performSelector:@selector(iccData)];
+    if (data != NULL) {
+     CFIndex dataLen = CFDataGetLength(data);
+     if (dataLen > 0) {
+      if (outLength != NULL)
+       *outLength = (size_t)dataLen;
+      return CFDataGetBytePtr(data);
+     }
+    }
+   }
+   return NULL;
 }
 
 - (void)dealloc {
@@ -204,6 +289,7 @@ void O2ColorSpaceSetProfile(O2ColorSpaceRef self, O2ColorSpaceProfile profile) {
    pthread_mutex_lock(&sProfileLock);
    for (i = 0; i < sProfileCount; i++)
     if (sProfileEntries[i].space == self) {
+     free(sProfileEntries[i].iccBytes);
      sProfileEntries[i] = sProfileEntries[--sProfileCount];
      break;
     }
@@ -271,6 +357,12 @@ static double encodeSRGB(double value) {
 }
 
 BOOL O2ColorSpaceConvertComponents(O2ColorSpaceRef source, const O2Float *sourceComponents, size_t sourceCount, O2ColorSpaceRef destination, O2Float *destinationComponents, size_t destinationCount) {
+   return O2ColorSpaceConvertComponentsWithIntent(source, sourceComponents, sourceCount,
+                                                  destination, destinationComponents, destinationCount,
+                                                  kO2RenderingIntentDefault);
+}
+
+BOOL O2ColorSpaceConvertComponentsWithIntent(O2ColorSpaceRef source, const O2Float *sourceComponents, size_t sourceCount, O2ColorSpaceRef destination, O2Float *destinationComponents, size_t destinationCount, O2ColorRenderingIntent intent) {
    O2ColorSpaceProfile sourceProfile = O2ColorSpaceGetProfile(source);
    O2ColorSpaceProfile destinationProfile = O2ColorSpaceGetProfile(destination);
    size_t sourceComponentsCount = O2ColorSpaceGetNumberOfComponents(source);
@@ -298,8 +390,44 @@ BOOL O2ColorSpaceConvertComponents(O2ColorSpaceRef source, const O2Float *source
           baseComps[i] = palette[index * baseCount + i] / 255.0f;
          if (hasAlpha)
           baseComps[baseCount] = sourceComponents[sourceComponentsCount];
-         return O2ColorSpaceConvertComponents(base, baseComps, baseCount + (hasAlpha ? 1 : 0),
-                                              destination, destinationComponents, destinationCount);
+         return O2ColorSpaceConvertComponentsWithIntent(base, baseComps, baseCount + (hasAlpha ? 1 : 0),
+                                                        destination, destinationComponents, destinationCount,
+                                                        intent);
+      }
+
+      /* Try the 3-tier O2ColorTransformCache (Tier-0 identity, Tier-1 sRGB<->P3,
+         Tier-2 lcms2 ICC/CMYK/all-4-intents) for non-calibrated/Lab spaces. */
+      if (![source isKindOfClass:[O2ColorSpace_calibrated class]] &&
+          ![source isKindOfClass:[O2ColorSpace_lab class]] &&
+          ![destination isKindOfClass:[O2ColorSpace_calibrated class]] &&
+          ![destination isKindOfClass:[O2ColorSpace_lab class]] &&
+          sourceCount <= 8 && destinationCount <= 8) {
+         size_t srcIccLen = 0;
+         size_t dstIccLen = 0;
+         const void *srcIcc = O2ColorSpaceGetICCDataBytes(source, &srcIccLen);
+         const void *dstIcc = O2ColorSpaceGetICCDataBytes(destination, &dstIccLen);
+         BOOL hasICC = (srcIcc != NULL && srcIccLen > 0) || (dstIcc != NULL && dstIccLen > 0);
+         BOOL isP3Pair = (sourceProfile == kO2ColorSpaceProfileSRGB && destinationProfile == kO2ColorSpaceProfileDisplayP3) ||
+                         (sourceProfile == kO2ColorSpaceProfileDisplayP3 && destinationProfile == kO2ColorSpaceProfileSRGB);
+         if (hasICC || isP3Pair) {
+            O2ColorTransformSpaceDesc srcDesc = { (int)sourceModel, (int)sourceProfile, srcIcc, srcIccLen };
+            O2ColorTransformSpaceDesc dstDesc = { (int)destinationModel, (int)destinationProfile, dstIcc, dstIccLen };
+            O2ColorTransformRef xform = O2ColorTransformCacheGet(&srcDesc, &dstDesc, (int)intent);
+            if (xform != NULL) {
+               float srcF[8];
+               float dstF[8];
+               for (i = 0; i < sourceCount; i++)
+                srcF[i] = (float)sourceComponents[i];
+               bool ok = O2ColorTransformApplyComponents(xform, srcF, sourceCount, dstF, destinationCount);
+               O2ColorTransformRelease(xform);
+               if (ok) {
+                  size_t outN = destinationComponentsCount + (hasAlpha ? 1 : 0);
+                  for (i = 0; i < outN; i++)
+                   destinationComponents[i] = (O2Float)dstF[i];
+                  return YES;
+               }
+            }
+         }
       }
 
       if (sourceModel == kO2ColorSpaceModelCMYK && destinationModel == kO2ColorSpaceModelCMYK) {

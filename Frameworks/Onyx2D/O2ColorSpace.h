@@ -77,10 +77,14 @@ O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self);
 O2ColorSpaceProfile O2ColorSpaceGetProfile(O2ColorSpaceRef self);
 void O2ColorSpaceSetProfile(O2ColorSpaceRef self, O2ColorSpaceProfile profile);
 
+const void *O2ColorSpaceGetICCDataBytes(O2ColorSpaceRef self, size_t *outLength);
+void O2ColorSpaceSetICCDataBytes(O2ColorSpaceRef self, const void *bytes, size_t length);
+
 /* Convert source colour components (including alpha when present) into the
    destination space's components. Returns NO when either space has no known
    colorimetry or the models cannot be related. */
 BOOL O2ColorSpaceConvertComponents(O2ColorSpaceRef source, const O2Float *sourceComponents, size_t sourceCount, O2ColorSpaceRef destination, O2Float *destinationComponents, size_t destinationCount);
+BOOL O2ColorSpaceConvertComponentsWithIntent(O2ColorSpaceRef source, const O2Float *sourceComponents, size_t sourceCount, O2ColorSpaceRef destination, O2Float *destinationComponents, size_t destinationCount, O2ColorRenderingIntent intent);
 
 - initWithPlatformRGB;
 
