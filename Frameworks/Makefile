@@ -43,6 +43,7 @@ SUBDIR += CoreImage
 SUBDIR += CoreLocation
 SUBDIR += LocalAuthentication
 SUBDIR += Accessibility
+SUBDIR += ScriptingBridge
 .endif
 
 all: ${SUBDIR}
@@ -92,6 +93,7 @@ SUBDIR_DEPEND_CoreImage = QuartzCore CoreFoundation Foundation CoreGraphics
 SUBDIR_DEPEND_CoreLocation = CoreFoundation Foundation
 SUBDIR_DEPEND_LocalAuthentication = CoreFoundation Foundation Security
 SUBDIR_DEPEND_Accessibility = CoreFoundation Foundation CoreGraphics
+SUBDIR_DEPEND_ScriptingBridge = CoreFoundation Foundation CoreServices
 .endif
 
 .include <bsd.subdir.mk>
