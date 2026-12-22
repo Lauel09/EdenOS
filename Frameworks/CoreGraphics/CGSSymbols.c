@@ -298,3 +298,65 @@ int CGSGetWindowShadowAndRimParameters(CGSConnectionID c, CGSWindowID w,
 int CGSSetWindowBackgroundBlurRadius(CGSConnectionID c, CGSWindowID w, int radius)
 { (void)c; (void)w; (void)radius; return 0; }
 
+/* APP-VLC-COREGRAPHICS: CGS SPIs required by vlc, firefox, and vscodium. */
+typedef struct CGColorSpace *CGColorSpaceRef;
+typedef void *CGContextRef;
+typedef struct CGImage *CGImageRef;
+typedef struct CGAffineTransform {
+    CGFloat a, b, c, d, tx, ty;
+} CGAffineTransform;
+
+extern CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void);
+extern void CGColorSpaceRelease(CGColorSpaceRef space);
+extern CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height,
+                                          size_t bitsPerComponent, size_t bytesPerRow,
+                                          CGColorSpaceRef space, uint32_t bitmapInfo);
+extern CGImageRef CGBitmapContextCreateImage(CGContextRef context);
+extern void CGContextRelease(CGContextRef context);
+
+int CGSCreateRegisteredCursorImage(CGSConnectionID cid, const char *cursorName,
+                                   CGImageRef *imageOut)
+{
+    (void)cid;
+    if (cursorName == NULL || cursorName[0] == '\0' || imageOut == NULL)
+        return 1001; /* kCGErrorIllegalArgument */
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    if (cs == NULL)
+        return 1000; /* kCGErrorFailure */
+
+    /* kCGImageAlphaPremultipliedLast == 1 */
+    CGContextRef ctx = CGBitmapContextCreate(NULL, 16, 16, 8, 16 * 4, cs, 1);
+    CGColorSpaceRelease(cs);
+    if (ctx == NULL)
+        return 1000; /* kCGErrorFailure */
+
+    CGImageRef img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (img == NULL)
+        return 1000; /* kCGErrorFailure */
+
+    *imageOut = img;
+    return 0; /* kCGErrorSuccess */
+}
+
+int CGSSetDenyWindowServerConnections(bool deny)
+{
+    (void)deny;
+    return 0; /* kCGErrorSuccess */
+}
+
+int CGSSetWindowTransform(CGSConnectionID cid, CGSWindowID wid,
+                          CGAffineTransform transform)
+{
+    (void)cid;
+    (void)wid;
+    (void)transform;
+    return 0; /* kCGErrorSuccess */
+}
+
+int CGSShutdownServerConnections(void)
+{
+    return 0; /* kCGErrorSuccess */
+}
+

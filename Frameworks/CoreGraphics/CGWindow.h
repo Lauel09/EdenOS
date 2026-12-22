@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <CoreGraphics/CGWindowLevel.h>
+#import <CoreGraphics/CGImage.h>
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFDictionary.h>
 
@@ -34,6 +35,17 @@ enum {
     kCGWindowListOptionIncludingWindow = (1 << 3),
     kCGWindowListExcludeDesktopElements = (1 << 4)
 };
+
+typedef uint32_t CGWindowImageOption;
+enum {
+    kCGWindowImageDefault = 0,
+    kCGWindowImageBoundsIgnoreFraming = (1 << 0),
+    kCGWindowImageShouldBeOpaque = (1 << 1),
+    kCGWindowImageOnlyShadows = (1 << 2),
+    kCGWindowImageBestResolution = (1 << 3),
+    kCGWindowImageNominalResolution = (1 << 4)
+};
+
 extern CFStringRef kCGWindowNumber, kCGWindowStoreType, kCGWindowLayer,
     kCGWindowBounds, kCGWindowSharingState, kCGWindowAlpha, kCGWindowOwnerPID,
     kCGWindowMemoryUsage, kCGWindowWorkspace, kCGWindowOwnerName, kCGWindowName,
@@ -41,3 +53,9 @@ extern CFStringRef kCGWindowNumber, kCGWindowStoreType, kCGWindowLayer,
 CFArrayRef CGWindowListCopyWindowInfo(CGWindowListOption option, CGWindowID relativeToWindow);
 CFArrayRef CGWindowListCreate(CGWindowListOption option, CGWindowID relativeToWindow);
 CFArrayRef CGWindowListCreateDescriptionFromArray(CFArrayRef windowArray);
+CGImageRef CGWindowListCreateImage(CGRect screenBounds, CGWindowListOption listOption,
+    CGWindowID windowID, CGWindowImageOption imageOption);
+CGImageRef CGWindowListCreateImageFromArray(CGRect screenBounds, CFArrayRef windowArray,
+    CGWindowImageOption imageOption);
+bool CGPreflightScreenCaptureAccess(void);
+bool CGRequestScreenCaptureAccess(void);

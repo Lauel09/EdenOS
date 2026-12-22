@@ -9,21 +9,17 @@
  */
 #include <sys/types.h>
 #include <unistd.h>
+#include <math.h>
 #include <CoreFoundation/CoreFoundation.h>
+#import <CoreGraphics/CGWindow.h>
+#import <CoreGraphics/CGGeometry.h>
+#import <CoreGraphics/CGColorSpace.h>
+#import <CoreGraphics/CGBitmapContext.h>
+#import <CoreGraphics/CGDirectDisplay.h>
+#import <CoreGraphics/CGImage.h>
 
-typedef unsigned int CGWindowID;
-typedef unsigned int CGWindowListOption;
 typedef int CGSConnectionID;
 typedef unsigned int CGSWindowID;
-
-enum {
-    kCGWindowListOptionAll = 0,
-    kCGWindowListOptionOnScreenOnly = (1 << 0),
-    kCGWindowListOptionOnScreenAboveWindow = (1 << 1),
-    kCGWindowListOptionOnScreenBelowWindow = (1 << 2),
-    kCGWindowListOptionIncludingWindow = (1 << 3),
-    kCGWindowListExcludeDesktopElements = (1 << 4)
-};
 
 extern CGSConnectionID SLSMainConnectionID(void);
 /* Docs/specs/skylight-abi-audit.md §1: the 2nd argument is a target
@@ -176,4 +172,116 @@ CFArrayRef CGWindowListCreateDescriptionFromArray(CFArrayRef windowArray)
         CFRelease(desc);
     }
     return out;
+}
+
+static CGRect cg_resolve_capture_bounds(CGRect screenBounds, CFArrayRef windowArray)
+{
+    if (CGRectIsNull(screenBounds)) {
+        CGRect acc = CGRectNull;
+        if (windowArray != NULL) {
+            CFIndex count = CFArrayGetCount(windowArray);
+            CGSConnectionID cid = SLSMainConnectionID();
+            for (CFIndex i = 0; i < count; i++) {
+                CFTypeRef v = CFArrayGetValueAtIndex(windowArray, i);
+                if (v == NULL || CFGetTypeID(v) != CFNumberGetTypeID())
+                    continue;
+                int32_t w = 0;
+                if (!CFNumberGetValue((CFNumberRef)v, kCFNumberSInt32Type, &w) || w <= 0)
+                    continue;
+                double b[4] = {0.0, 0.0, 0.0, 0.0};
+                if (SLSGetWindowBounds(cid, (CGSWindowID)w, b) == 0 && b[2] > 0.0 && b[3] > 0.0) {
+                    CGRect wr = CGRectMake(b[0], b[1], b[2], b[3]);
+                    acc = CGRectIsNull(acc) ? wr : CGRectUnion(acc, wr);
+                }
+            }
+        }
+        if (CGRectIsNull(acc)) {
+            CGRect disp = CGDisplayBounds(CGMainDisplayID());
+            if (!CGRectIsEmpty(disp) && !CGRectIsNull(disp) && !CGRectIsInfinite(disp))
+                acc = disp;
+        }
+        return acc;
+    }
+
+    if (CGRectIsInfinite(screenBounds)) {
+        CGRect disp = CGDisplayBounds(CGMainDisplayID());
+        if (!CGRectIsEmpty(disp) && !CGRectIsNull(disp) && !CGRectIsInfinite(disp))
+            return disp;
+        return CGRectMake(0.0, 0.0, 1024.0, 768.0);
+    }
+
+    if (isnan(screenBounds.origin.x) || isnan(screenBounds.origin.y) ||
+        isnan(screenBounds.size.width) || isnan(screenBounds.size.height) ||
+        isinf(screenBounds.size.width) || isinf(screenBounds.size.height))
+        return CGRectNull;
+
+    CGRect std = CGRectStandardize(screenBounds);
+    if (std.size.width <= 0.0 || std.size.height <= 0.0)
+        return CGRectNull;
+    return std;
+}
+
+static CGImageRef cg_create_window_capture_image(CGRect captureRect,
+                                                 CGWindowImageOption imageOption)
+{
+    if (CGRectIsNull(captureRect) || CGRectIsEmpty(captureRect) || CGRectIsInfinite(captureRect))
+        return NULL;
+    if (captureRect.size.width <= 0.0 || captureRect.size.height <= 0.0)
+        return NULL;
+
+    double cw = ceil(captureRect.size.width);
+    double ch = ceil(captureRect.size.height);
+    if (cw < 1.0 || ch < 1.0 || cw > 16384.0 || ch > 16384.0)
+        return NULL;
+
+    size_t w = (size_t)cw;
+    size_t h = (size_t)ch;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    if (cs == NULL)
+        return NULL;
+
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs,
+                                             kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (ctx == NULL)
+        return NULL;
+
+    if (imageOption & kCGWindowImageShouldBeOpaque) {
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+        CGContextFillRect(ctx, CGRectMake(0.0, 0.0, (CGFloat)w, (CGFloat)h));
+    }
+
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return image;
+}
+
+CGImageRef CGWindowListCreateImage(CGRect screenBounds,
+                                   CGWindowListOption listOption,
+                                   CGWindowID windowID,
+                                   CGWindowImageOption imageOption)
+{
+    if (!CGRectIsNull(screenBounds) && !CGRectIsInfinite(screenBounds)) {
+        if (isnan(screenBounds.size.width) || isnan(screenBounds.size.height) ||
+            screenBounds.size.width <= 0.0 || screenBounds.size.height <= 0.0)
+            return NULL;
+    }
+
+    CFArrayRef ids = window_ids(listOption, windowID);
+    CGRect bounds = cg_resolve_capture_bounds(screenBounds, ids);
+    if (ids != NULL)
+        CFRelease(ids);
+
+    return cg_create_window_capture_image(bounds, imageOption);
+}
+
+CGImageRef CGWindowListCreateImageFromArray(CGRect screenBounds,
+                                            CFArrayRef windowArray,
+                                            CGWindowImageOption imageOption)
+{
+    if (windowArray == NULL || CFArrayGetCount(windowArray) == 0)
+        return NULL;
+
+    CGRect bounds = cg_resolve_capture_bounds(screenBounds, windowArray);
+    return cg_create_window_capture_image(bounds, imageOption);
 }

@@ -292,6 +292,8 @@ COREGRAPHICS_EXPORT void CGContextEndPage(CGContextRef context);
 // **PRIVATE** These are private in Apple's implementation as well as ours.
 
 COREGRAPHICS_EXPORT void CGContextSetCTM(CGContextRef context, CGAffineTransform matrix);
+COREGRAPHICS_EXPORT void CGContextSetBaseCTM(CGContextRef context, CGAffineTransform ctm);
+COREGRAPHICS_EXPORT CGAffineTransform CGContextGetBaseCTM(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextResetClip(CGContextRef context);
 
 // Temporary hacks

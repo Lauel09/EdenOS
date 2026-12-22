@@ -243,6 +243,7 @@ COREGRAPHICS_EXPORT CGEventRef CGEventCreateFromData(CFAllocatorRef allocator, C
 COREGRAPHICS_EXPORT CGEventRef CGEventCreateMouseEvent(CGEventSourceRef source, CGEventType mouseType, CGPoint mouseCursorPosition, CGMouseButton mouseButton);
 COREGRAPHICS_EXPORT CGEventRef CGEventCreateKeyboardEvent(CGEventSourceRef source, CGKeyCode virtualKey, bool keyDown);
 COREGRAPHICS_EXPORT CGEventRef CGEventCreateScrollWheelEvent(CGEventSourceRef source, CGScrollEventUnit units, uint32_t wheelCount, int32_t wheel1, ...);
+COREGRAPHICS_EXPORT CGEventRef CGEventCreateScrollWheelEvent2(CGEventSourceRef source, CGScrollEventUnit units, uint32_t wheelCount, int32_t wheel1, int32_t wheel2, int32_t wheel3);
 COREGRAPHICS_EXPORT CGEventRef CGEventCreateCopy(CGEventRef event);
 COREGRAPHICS_EXPORT CGEventSourceRef CGEventCreateSourceFromEvent(CGEventRef event);
 COREGRAPHICS_EXPORT void CGEventSetSource(CGEventRef event, CGEventSourceRef source);
@@ -261,6 +262,11 @@ COREGRAPHICS_EXPORT int64_t CGEventGetIntegerValueField(CGEventRef event, CGEven
 COREGRAPHICS_EXPORT void CGEventSetIntegerValueField(CGEventRef event, CGEventField field, int64_t value);
 COREGRAPHICS_EXPORT double CGEventGetDoubleValueField(CGEventRef event, CGEventField field);
 COREGRAPHICS_EXPORT void CGEventSetDoubleValueField(CGEventRef event, CGEventField field, double value);
+
+// Access preflight / request (EdenOS FREEDOM: always granted without TCC lockdown)
+COREGRAPHICS_EXPORT bool CGPreflightListenEventAccess(void);
+COREGRAPHICS_EXPORT bool CGPreflightScreenCaptureAccess(void);
+COREGRAPHICS_EXPORT bool CGRequestScreenCaptureAccess(void);
 
 // Callbacks
 typedef CGEventRef (*CGEventTapCallBack)(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *userInfo);

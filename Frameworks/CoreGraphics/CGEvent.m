@@ -120,7 +120,12 @@ CGEventRef CGEventCreateMouseEvent(CGEventSourceRef source, CGEventType mouseTyp
     return (CGEventRef)ev;
 }
 
-CGEventRef CGEventCreateScrollWheelEvent(CGEventSourceRef source, CGScrollEventUnit units, uint32_t wheelCount, int32_t wheel1, ...) {
+static CGEventRef cg_create_scroll_wheel_event_internal(CGEventSourceRef source,
+                                                        CGScrollEventUnit units,
+                                                        uint32_t wheelCount,
+                                                        const int32_t wheel[3]) {
+    if(wheelCount == 0)
+        return NULL;
     struct __CGEvent *ev = (struct __CGEvent *)CGEventCreate(source);
     if(ev == NULL)
         return NULL;
@@ -131,19 +136,45 @@ CGEventRef CGEventCreateScrollWheelEvent(CGEventSourceRef source, CGScrollEventU
     if(ev->pixelsPerLine <= 0.0)
         ev->pixelsPerLine = 10.0;
 
+    /* Host probe (kCGScrollEventUnitLine, wheel1=3): DeltaAxis1=3,
+     * FixedPtDeltaAxis1=3.0, PointDeltaAxis1=30.0; Pixel wheel1=25 gives
+     * 2 / 2.5 / 25.0.  The internal representation is therefore lines. */
+    uint32_t active = wheelCount > 3 ? 3 : wheelCount;
+    for(uint32_t i = 0; i < 3; i++) {
+        int32_t v = (i < active) ? wheel[i] : 0;
+        ev->scrollLines[i] = (units == kCGScrollEventUnitLine)
+            ? (double)v : (double)v / ev->pixelsPerLine;
+    }
+    return (CGEventRef)ev;
+}
+
+CGEventRef CGEventCreateScrollWheelEvent(CGEventSourceRef source, CGScrollEventUnit units, uint32_t wheelCount, int32_t wheel1, ...) {
+    if(wheelCount == 0)
+        return NULL;
     int32_t wheel[3] = { wheel1, 0, 0 };
     va_list ap;
     va_start(ap, wheel1);
     for(uint32_t i = 1; i < 3 && i < wheelCount; i++)
         wheel[i] = va_arg(ap, int32_t);
     va_end(ap);
-    /* Host probe (kCGScrollEventUnitLine, wheel1=3): DeltaAxis1=3,
-     * FixedPtDeltaAxis1=3.0, PointDeltaAxis1=30.0; Pixel wheel1=25 gives
-     * 2 / 2.5 / 25.0.  The internal representation is therefore lines. */
-    for(uint32_t i = 0; i < 3; i++)
-        ev->scrollLines[i] = (units == kCGScrollEventUnitLine)
-            ? (double)wheel[i] : (double)wheel[i] / ev->pixelsPerLine;
-    return (CGEventRef)ev;
+    return cg_create_scroll_wheel_event_internal(source, units, wheelCount, wheel);
+}
+
+CGEventRef CGEventCreateScrollWheelEvent2(CGEventSourceRef source, CGScrollEventUnit units, uint32_t wheelCount, int32_t wheel1, int32_t wheel2, int32_t wheel3) {
+    int32_t wheel[3] = { wheel1, wheel2, wheel3 };
+    return cg_create_scroll_wheel_event_internal(source, units, wheelCount, wheel);
+}
+
+bool CGPreflightListenEventAccess(void) {
+    return true;
+}
+
+bool CGPreflightScreenCaptureAccess(void) {
+    return true;
+}
+
+bool CGRequestScreenCaptureAccess(void) {
+    return true;
 }
 
 CGEventType CGEventGetType(CGEventRef event) {
@@ -221,12 +252,18 @@ int64_t CGEventGetIntegerValueField(CGEventRef event, CGEventField field) {
             return ev->virtualKey;
         case kCGKeyboardEventKeyboardType:
             return Y1_DEFAULT_KEYBOARD_TYPE;
+        case kCGScrollWheelEventIsContinuous:
+            return (ev->scrollUnits == kCGScrollEventUnitPixel) ? 1 : 0;
         default:
             break;
     }
     int axis = cg_scroll_axis(field);
-    if(axis >= 0)
-        return (int64_t)ev->scrollLines[axis];
+    if(axis >= 0) {
+        int64_t d = (int64_t)ev->scrollLines[axis];
+        if(d == 0 && ev->scrollLines[axis] != 0.0)
+            d = (ev->scrollLines[axis] > 0.0) ? 1 : -1;
+        return d;
+    }
     return 0;
 }
 

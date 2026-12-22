@@ -203,6 +203,26 @@ CGRect CGContextConvertRectToUserSpace(CGContextRef context,CGRect rect) {
    return O2ContextConvertRectToUserSpace(context,rect);
 }
 
+static char cg_base_ctm_assoc_key;
+
+void CGContextSetBaseCTM(CGContextRef context, CGAffineTransform ctm) {
+   if (context == NULL)
+      return;
+   NSValue *val = [NSValue valueWithBytes:&ctm objCType:@encode(CGAffineTransform)];
+   objc_setAssociatedObject((id)context, &cg_base_ctm_assoc_key, val, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+CGAffineTransform CGContextGetBaseCTM(CGContextRef context) {
+   if (context == NULL)
+      return CGAffineTransformIdentity;
+   NSValue *val = objc_getAssociatedObject((id)context, &cg_base_ctm_assoc_key);
+   if (val == nil)
+      return CGAffineTransformIdentity;
+   CGAffineTransform ctm = CGAffineTransformIdentity;
+   [val getValue:&ctm];
+   return ctm;
+}
+
 void CGContextSetCTM(CGContextRef context,CGAffineTransform matrix) {
    O2ContextSetCTM(context,O2AffineTransformFromCG(matrix));
 }
