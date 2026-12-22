@@ -9,6 +9,7 @@
 #   5. Enforces SPDX-License-Identifier on newly added Eden-original source/script files
 #   6. Runs diff-scoped clang-format check (tools/fleet/check-format.sh --staged) on Eden C/C++/ObjC
 #   7. Runs compdb-aware cppcheck (tools/fleet/verify-code.sh) on staged Eden C/C++/ObjC files
+#   8. Blocks hardcoded user/host paths (/Users/..., /home/..., unguarded /opt/homebrew) in staged build files
 #
 # Emergency bypass only when explicitly intended: git commit --no-verify
 set -eu
@@ -113,6 +114,27 @@ if [ -x "$REPO_ROOT/tools/fleet/verify-code.sh" ] && command -v cppcheck >/dev/n
         fi
     fi
 fi
+
+# 8. Block hardcoded user/host/Homebrew paths in staged build scripts, Makefiles, and CMake files
+for f in $STAGED; do
+    case "$f" in
+        Makefile|*/Makefile|*.mk|CMakeLists.txt|*/CMakeLists.txt|*.cmake|macbuild.sh|tools/macbuild.sh|tools/mkimage.sh|tools/cold-build-gate.sh|tools/build*.sh|tools/build/*.sh)
+            ADDED_LINES=$(git diff --cached -U0 -- "$f" 2>/dev/null | grep -E '^\+[^+]' | grep -vE '^\+[[:space:]]*#' || true)
+            if [ -n "$ADDED_LINES" ]; then
+                BAD_USER_PATH=$(printf '%s\n' "$ADDED_LINES" | grep -E '(/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/)' || true)
+                if [ -n "$BAD_USER_PATH" ]; then
+                    fail "Hardcoded user home path in build file $f (derive paths from ROOT/BUILD/HOME instead):
+$BAD_USER_PATH"
+                fi
+                BAD_BREW_PATH=$(printf '%s\n' "$ADDED_LINES" | grep -E '(/opt/homebrew|/usr/local/opt/|/opt/local/)' | grep -vE '(brew[[:space:]]+--prefix|HOMEBREW_PREFIX|:-|#.*probe)' || true)
+                if [ -n "$BAD_BREW_PATH" ]; then
+                    fail "Unguarded Homebrew/MacPorts path in build file $f (probe via brew --prefix / HOMEBREW_PREFIX fallback instead):
+$BAD_BREW_PATH"
+                fi
+            fi
+            ;;
+    esac
+done
 
 if [ "$FAIL" -ne 0 ]; then
     echo "PRE-COMMIT: rejected commit. Fix the issues above and re-stage." >&2
