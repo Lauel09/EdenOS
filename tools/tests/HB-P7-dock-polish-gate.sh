@@ -207,6 +207,73 @@ PLIST
     verify_binary "$probe_bin" "$lipo_want" || return 1
 }
 
+verify_dock_geometry() {
+    local arch_tag="$1" dir="$2"
+    python3 - "$arch_tag" "$dir" <<'PY'
+import os, re, sys
+
+arch, d = sys.argv[1], sys.argv[2]
+ppm_path = os.path.join(d, "probe_dim.ppm")
+ser_path = os.path.join(d, "serial.log")
+
+if not os.path.exists(ppm_path) or not os.path.exists(ser_path):
+    print(f"  FAIL  [{arch}] DOCK_DISPLAY_GEOMETRY_AND_CENTERING (missing probe_dim.ppm or serial.log)", flush=True)
+    sys.exit(1)
+
+data = open(ppm_path, "rb").read(256)
+toks = []
+i = 2
+while len(toks) < 3 and i < len(data):
+    while i < len(data) and data[i] in b" \t\r\n":
+        i += 1
+    if i < len(data) and data[i] == ord("#"):
+        while i < len(data) and data[i] != ord("\n"):
+            i += 1
+        continue
+    j = i
+    while j < len(data) and data[j] not in b" \t\r\n":
+        j += 1
+    toks.append(data[i:j].decode("ascii"))
+    i = j
+fb_w, fb_h = int(toks[0]), int(toks[1])
+
+ser = open(ser_path, "rb").read().decode("utf-8", "replace").replace("\r", "")
+timed_out = "DOCK: display geometry wait timed out" in ser
+
+matches = list(re.finditer(
+    r"ready=1\s+pid=\d+\s+x=(\d+)\s+y=(\d+)\s+w=(\d+)\s+h=(\d+)\s+disp_w=(\d+)\s+disp_h=(\d+)\s+scale=([0-9.]+)",
+    ser,
+))
+if not matches:
+    print(f"  FAIL  [{arch}] DOCK_DISPLAY_GEOMETRY_AND_CENTERING (no ready=1 disp_w/disp_h telemetry in serial.log)", flush=True)
+    sys.exit(1)
+
+m = matches[-1]
+x, y, w, h, disp_w, disp_h = map(int, m.groups()[:6])
+scale = float(m.group(7))
+center_err = abs((x + w // 2) - (disp_w // 2))
+bottom_gap = disp_h - (y + h)
+ok = (
+    disp_w == fb_w
+    and disp_h == fb_h
+    and center_err <= 1
+    and x >= 0
+    and y >= 0
+    and x + w <= disp_w
+    and y + h <= disp_h
+    and bottom_gap <= 32
+)
+tag = "PASS" if ok else "FAIL"
+print(
+    f"  {tag}  [{arch}] DOCK_DISPLAY_GEOMETRY_AND_CENTERING "
+    f"(disp={disp_w}x{disp_h} fb={fb_w}x{fb_h} scale={scale:.1f} rect=({x},{y} {w}x{h}) "
+    f"center_err={center_err}px bottom_gap={bottom_gap}px timed_out={timed_out})",
+    flush=True,
+)
+sys.exit(0 if ok else 1)
+PY
+}
+
 run_arm64() {
     local dir="$OUT/arm64"; mkdir -p "$dir"
     acquire_buildlock
@@ -234,6 +301,9 @@ run_arm64() {
         -snapshot -display none -monitor none \
         -no-reboot -no-shutdown -serial stdio || rc=$?
     release_bootslot
+    if [ "$rc" -eq 0 ]; then
+        verify_dock_geometry arm64 "$dir" || rc=$?
+    fi
     return "$rc"
 }
 
@@ -252,6 +322,7 @@ run_amd64() {
     python3 "$QMP_DRIVER" amd64 "$dir" "$AMD64_TIMEOUT" \
         qemu-system-x86_64 -M q35 -cpu Penryn -m 2G -accel tcg \
         -device virtio-rng-pci \
+        -vga none -device virtio-gpu-pci,xres=1440,yres=900 \
         -drive "file=$dir/dock-polish.esp.img,format=raw,file.locking=off" \
         -drive "file=$dir/dock-polish.hfs.img,format=raw,file.locking=off" \
         -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64" \
@@ -263,6 +334,9 @@ run_amd64() {
         -no-reboot -no-shutdown -serial stdio || rc=$?
     release_bootslot
     rm -f "$FLEET_DIR/x86-boot-allowed"
+    if [ "$rc" -eq 0 ]; then
+        verify_dock_geometry amd64 "$dir" || rc=$?
+    fi
     return "$rc"
 }
 

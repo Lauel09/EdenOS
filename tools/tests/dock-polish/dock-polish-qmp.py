@@ -348,11 +348,15 @@ def parse_dock_ready(txt):
     return info
 
 
-def poll_dock(guest, pred, timeout=12.0, interval=0.35):
-    dl = time.time() + timeout
+_POLL_SCALE = 1.0
+
+
+def poll_dock(guest, pred, timeout=12.0, interval=0.35, scale=True):
+    eff_timeout = timeout * _POLL_SCALE if scale else timeout
+    dl = time.time() + eff_timeout
     last = None
     while time.time() < dl:
-        raw = guest.run("cat /tmp/dock.ready 2>/dev/null || true", timeout=15.0)
+        raw = guest.run("cat /tmp/dock.ready 2>/dev/null || true", timeout=20.0)
         last = parse_dock_ready(raw)
         if pred(last):
             return last
@@ -361,7 +365,9 @@ def poll_dock(guest, pred, timeout=12.0, interval=0.35):
 
 
 def main():
+    global _POLL_SCALE
     arch = sys.argv[1]
+    _POLL_SCALE = 3.0 if arch == "amd64" else 1.0
     out_dir = sys.argv[2]
     timeout_s = float(sys.argv[3])
     qemu_argv = sys.argv[4:]
@@ -397,6 +403,7 @@ def main():
         guest.login_root(timeout=min(220.0, timeout_s * 0.6))
 
         # Bring up clean desktop session: autologin + wait for single launchd/loginwindow Dock.app
+        wait_iters = 30 if arch == "amd64" else 8
         guest.run(
             "touch /etc/eden-autologin; "
             "rm -f /tmp/dock.ready /var/root/Library/Preferences/com.apple.dock.plist /var/root/Library/Preferences/.GlobalPreferences.plist; "
@@ -404,12 +411,17 @@ def main():
             "sleep 5; "
             "ps -axo comm | grep -q '[h]idd' || (/usr/libexec/hidd >/tmp/hidd.log 2>&1 & sleep 1); "
             "ps -axo comm | grep -q '[S]kyLightServer' || (/usr/local/bin/SkyLightServer >/tmp/skylight.log 2>&1 & sleep 2); "
-            "for _i in 1 2 3 4 5; do [ -f /tmp/dock.ready ] && break; sleep 1; done; "
-            "ps -axo comm | grep -q '[D]ock' || (/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock >/tmp/dock.log 2>&1 &)",
-            timeout=35.0,
+            f"i=0; while [ $i -lt {wait_iters} ]; do [ -f /tmp/dock.ready ] && break; ps -axo comm | grep -q '[D]ock' && break; sleep 1; i=$((i+1)); done; "
+            "ps -axo comm | grep -q '[D]ock' || ps -axo comm | grep -q '[l]oginwindow' || (/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock >/tmp/dock.log 2>&1 &)",
+            timeout=60.0 if arch == "amd64" else 35.0,
         )
 
-        st = poll_dock(guest, lambda d: d.get("ready") == 1 and len(d["tiles"]) >= 1, timeout=25.0)
+        st = poll_dock(
+            guest,
+            lambda d: d.get("ready") == 1 and len(d["tiles"]) >= 1,
+            timeout=60.0 if arch == "amd64" else 25.0,
+            scale=False,
+        )
         if not st or st.get("ready") != 1:
             dock_log = guest.run("cat /tmp/dock.log 2>/dev/null || true")
             raise RuntimeError(f"Dock did not become ready. dock.log:\n{dock_log}")

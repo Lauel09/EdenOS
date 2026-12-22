@@ -240,6 +240,42 @@ static dock_CTFontRef dock_make_font(const char *primary, const char *fallback, 
     return f;
 }
 
+static void dock_reload_coretext_fonts(void) {
+    if (!p_CTFontCreateWithName)
+        return;
+    if (g_font_tip) {
+        CFRelease(g_font_tip);
+        g_font_tip = NULL;
+    }
+    if (g_font_ctx) {
+        CFRelease(g_font_ctx);
+        g_font_ctx = NULL;
+    }
+    if (g_font_hdr) {
+        CFRelease(g_font_hdr);
+        g_font_hdr = NULL;
+    }
+    if (g_font_hdr_sub) {
+        CFRelease(g_font_hdr_sub);
+        g_font_hdr_sub = NULL;
+    }
+    if (g_font_stack) {
+        CFRelease(g_font_stack);
+        g_font_stack = NULL;
+    }
+    if (g_font_badge) {
+        CFRelease(g_font_badge);
+        g_font_badge = NULL;
+    }
+    CGFloat sc = (CGFloat)hm_clamp_scale(g_backing_scale);
+    g_font_tip = dock_make_font("Inter-Medium", "Helvetica", 12.0 * sc);
+    g_font_ctx = dock_make_font("Inter-Regular", "Helvetica", 13.0 * sc);
+    g_font_hdr = dock_make_font("Inter-SemiBold", "Helvetica", 13.0 * sc);
+    g_font_hdr_sub = dock_make_font("Inter-Regular", "Helvetica", 11.0 * sc);
+    g_font_stack = dock_make_font("Inter-Medium", "Helvetica", 11.0 * sc);
+    g_font_badge = dock_make_font("Inter-SemiBold", "Helvetica", 10.0 * sc);
+}
+
 static void dock_init_coretext_once(void) {
     if (g_ct_init)
         return;
@@ -265,15 +301,7 @@ static void dock_init_coretext_once(void) {
     g_kCTFontAttr = (kf && *kf) ? *kf : CFSTR("NSFont");
     g_kCTColorAttr = (kc && *kc) ? *kc : CFSTR("CTForegroundColor");
 
-    if (p_CTFontCreateWithName) {
-        CGFloat sc = (CGFloat)hm_clamp_scale(g_backing_scale);
-        g_font_tip = dock_make_font("Inter-Medium", "Helvetica", 12.0 * sc);
-        g_font_ctx = dock_make_font("Inter-Regular", "Helvetica", 13.0 * sc);
-        g_font_hdr = dock_make_font("Inter-SemiBold", "Helvetica", 13.0 * sc);
-        g_font_hdr_sub = dock_make_font("Inter-Regular", "Helvetica", 11.0 * sc);
-        g_font_stack = dock_make_font("Inter-Medium", "Helvetica", 11.0 * sc);
-        g_font_badge = dock_make_font("Inter-SemiBold", "Helvetica", 10.0 * sc);
-    }
+    dock_reload_coretext_fonts();
 }
 
 /* ---- Global State ---- */
@@ -357,6 +385,8 @@ static int g_disp_w = (int)CA_DEFAULT_DISP_WIDTH;
 static int g_disp_h = (int)CA_DEFAULT_DISP_HEIGHT;
 static int g_dock_x = 0, g_dock_y = 0, g_dock_w = 0, g_dock_h = DOCK_HEIGHT;
 static int g_cur_x = 0, g_cur_y = 0;
+static uint64_t g_last_hid_move_ms = 0;
+static uint64_t g_last_abs_hid_ms = 0;
 static uint32_t g_prev_btn = 0;
 static uint64_t g_btn_senders[4];
 static uint32_t g_btn_masks[4];
@@ -864,13 +894,13 @@ static int dock_query_sls_dark_mode(void) {
     req.header.msgh_id = CA_MSG_COMP_STATS;
     int dark = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
-                 500, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 1500, MACH_PORT_NULL) == KERN_SUCCESS) {
         union {
             ca_msg_comp_stats_rep_t rep;
             unsigned char raw[256];
         } rbuf;
-        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply, 500,
-                     MACH_PORT_NULL) == KERN_SUCCESS &&
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
+                     1500, MACH_PORT_NULL) == KERN_SUCCESS &&
             rbuf.rep.status == 0) {
             dark = rbuf.rep.dark_mode ? 1 : 0;
         }
@@ -1182,13 +1212,13 @@ static int dock_sls_set_surface(uint32_t wid, IOSurfaceRef surf) {
     req.wid = wid;
     int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
-                 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 2500, MACH_PORT_NULL) == KERN_SUCCESS) {
         union {
             ca_msg_win_rep_t rep;
             unsigned char raw[128];
         } rbuf;
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
-                     1000, MACH_PORT_NULL) == KERN_SUCCESS)
+                     2500, MACH_PORT_NULL) == KERN_SUCCESS)
             rc = rbuf.rep.status;
     }
     mach_port_destroy(mach_task_self(), reply);
@@ -1212,13 +1242,13 @@ static void dock_sls_set_attrs(uint32_t wid, uint32_t mask, int32_t level, uint3
     req.level = level;
     req.opaque = opaque;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
-                 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 2500, MACH_PORT_NULL) == KERN_SUCCESS) {
         union {
             ca_msg_win_rep_t rep;
             unsigned char raw[128];
         } rbuf;
         (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
-                       1000, MACH_PORT_NULL);
+                       2500, MACH_PORT_NULL);
     }
     mach_port_destroy(mach_task_self(), reply);
 }
@@ -1238,13 +1268,13 @@ static void dock_sls_flush(uint32_t wid, int w, int h) {
     req.dirty_w = w;
     req.dirty_h = h;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
-                 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 2500, MACH_PORT_NULL) == KERN_SUCCESS) {
         union {
             ca_msg_win_rep_t rep;
             unsigned char raw[128];
         } rbuf;
         (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
-                       1000, MACH_PORT_NULL);
+                       2500, MACH_PORT_NULL);
     }
     mach_port_destroy(mach_task_self(), reply);
 }
@@ -1347,14 +1377,14 @@ static void dock_sls_poll_active_owner(void) {
     req.header.msgh_id = CA_MSG_WM_QUERY;
     req.wid = 0;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
-                 500, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 1500, MACH_PORT_NULL) == KERN_SUCCESS) {
         union {
             ca_msg_wm_query_rep_t rep;
             unsigned char raw[4096];
         } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
-        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply, 500,
-                     MACH_PORT_NULL) == KERN_SUCCESS &&
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
+                     1500, MACH_PORT_NULL) == KERN_SUCCESS &&
             rbuf.rep.header.msgh_id == CA_MSG_WM_QUERY + 100 && rbuf.rep.status == 0) {
             if (rbuf.rep.focused_wid != 0 &&
                 (rbuf.rep.active_pid > 0 || rbuf.rep.active_app[0] != '\0')) {
@@ -1380,14 +1410,14 @@ static int dock_sls_win_list(ca_msg_win_list_rep_t *out) {
     req.header.msgh_id = CA_MSG_WIN_LIST;
     int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
-                 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 2500, MACH_PORT_NULL) == KERN_SUCCESS) {
         union {
             ca_msg_win_list_rep_t rep;
             unsigned char raw[4096];
         } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
-                     1000, MACH_PORT_NULL) == KERN_SUCCESS &&
+                     2500, MACH_PORT_NULL) == KERN_SUCCESS &&
             rbuf.rep.header.msgh_id == CA_MSG_WIN_LIST + 100 && rbuf.rep.status == 0) {
             *out = rbuf.rep;
             rc = 0;
@@ -1416,13 +1446,13 @@ static int dock_sls_activate(uint32_t wid, const char *title) {
         strncpy(req.title, title, CA_TITLE_MAX - 1);
     int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
-                 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 2500, MACH_PORT_NULL) == KERN_SUCCESS) {
         union {
             ca_msg_win_activate_rep_t rep;
             unsigned char raw[128];
         } rbuf;
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
-                     1000, MACH_PORT_NULL) == KERN_SUCCESS)
+                     2500, MACH_PORT_NULL) == KERN_SUCCESS)
             rc = rbuf.rep.status;
     }
     mach_port_destroy(mach_task_self(), reply);
@@ -1909,13 +1939,19 @@ static void dock_update_metrics_locked(void) {
         new_w = max_w_px;
     if (new_w < hm_pt_to_px(160.0, sc))
         new_w = hm_pt_to_px(160.0, sc);
+    if (new_w > g_disp_w)
+        new_w = g_disp_w;
     int new_h = hm_pt_to_px(dock_h_pt, sc);
+    if (new_h > g_disp_h)
+        new_h = g_disp_h;
     int new_x = (g_disp_w - new_w) / 2;
     int new_y = g_disp_h - new_h - (is_classic ? 0 : hm_pt_to_px(4.0, sc));
     if (new_y < 0)
         new_y = 0;
     g_pill_y_local = is_classic ? (new_h - g_pill_h_px)
                                 : (new_h - g_pill_h_px - hm_pt_to_px(HM_DOCK_BOTTOM_MARGIN_PT, sc));
+    if (g_pill_y_local < 0)
+        g_pill_y_local = 0;
 
     if (new_w != g_dock_w || new_h != g_dock_h || new_x != g_dock_x || new_y != g_dock_y) {
         if (g_hover_active && g_hover_local_x >= 0) {
@@ -2358,11 +2394,12 @@ static void dock_write_ready_file_locked(void) {
         else
             app_tile_count++;
     }
-    fprintf(
-        f,
-        "ready=1 pid=%d x=%d y=%d w=%d h=%d tiles=%d dark=%d hover=%d bounce=%d ctx=%d stack=%d\n",
-        (int)getpid(), g_dock_x, g_dock_y, g_dock_w, g_dock_h, app_tile_count, g_dark_mode,
-        g_hover_idx, g_bounce_active, g_ctx_open, g_stack_open);
+    fprintf(f,
+            "ready=1 pid=%d x=%d y=%d w=%d h=%d disp_w=%d disp_h=%d scale=%.1f tiles=%d dark=%d "
+            "hover=%d bounce=%d ctx=%d stack=%d\n",
+            (int)getpid(), g_dock_x, g_dock_y, g_dock_w, g_dock_h, g_disp_w, g_disp_h,
+            g_backing_scale, app_tile_count, g_dark_mode, g_hover_idx, g_bounce_active, g_ctx_open,
+            g_stack_open);
     double sc = hm_clamp_scale(g_backing_scale);
     int tile_cy = g_dock_y + g_pill_y_local + g_pill_h_px / 2 - hm_pt_to_px(2.0, sc);
     int ti = 0;
@@ -2897,6 +2934,8 @@ static void dock_update_tooltip_locked(int show, const char *text, int anchor_lo
     int sy = g_dock_y + tile_top_y - h - hm_pt_to_px(10.0, sc);
     if (sy < g_dock_y + hm_pt_to_px(2.0, sc))
         sy = g_dock_y + hm_pt_to_px(2.0, sc);
+    if (sy < 0)
+        sy = 0;
 
     if (sx != g_tip_x || sy != g_tip_y || w != g_tip_w || h != g_tip_h) {
         g_tip_x = sx;
@@ -3089,6 +3128,7 @@ static void dock_render_locked(void) {
 
         /* Red NSDockTile notification badge pill (top-right) */
         if (t->badge[0] != '\0') {
+            dock_init_coretext_once();
             double bw_f = dock_measure_text(t->badge, g_font_badge);
             int bw = (int)ceil(bw_f) + hm_pt_to_px(10.0, sc);
             int min_bw = hm_pt_to_px(17.0, sc);
@@ -3122,15 +3162,17 @@ static void dock_render_locked(void) {
 static void dock_render_ctx_locked(void) {
     if (!g_ctx_surf || g_ctx_wid == 0 || !g_ctx_open)
         return;
+    dock_init_coretext_once();
 
+    double sc = hm_clamp_scale(g_backing_scale);
     /* Sync Harmony backdrop appearance + tight bounds */
-    float ctx_rad = (g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0f : 10.0f;
-    float ctx_blur = g_harmony_blur ? 22.0f : 0.0f;
+    float ctx_rad = (float)(((g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0 : 10.0) * sc);
+    float ctx_blur = g_harmony_blur ? (float)(22.0 * sc) : 0.0f;
     (void)SLSWindowSetBackdropMaterial(g_cid, g_ctx_wid, SLBackdropMaterialMenu,
                                        g_dark_mode ? SLBackdropAppearanceDark
                                                    : SLBackdropAppearanceLight,
                                        ctx_blur, ctx_rad, -1.0f);
-    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_ctx_wid, 14.0, 0.32, 0, 5, 1);
+    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_ctx_wid, 14.0 * sc, 0.32, 0, 5.0 * sc, 1);
 
     int W = g_ctx_w, H = g_ctx_h;
     if (dock_ensure_surface_size(&g_ctx_surf, &g_ctx_surf_w, &g_ctx_surf_h, g_ctx_wid, W, H) != 0)
@@ -3155,23 +3197,31 @@ static void dock_render_ctx_locked(void) {
     uint8_t sel_r = 15, sel_g = 118, sel_b = 110;
     dock_get_accent_rgb(&sel_r, &sel_g, &sel_b);
 
+    int sep_inset = hm_pt_to_px(12.0, sc);
+    int sep_h = (sc >= 1.5) ? 2 : 1;
+    int hov_inset = hm_pt_to_px(5.0, sc);
+    int hov_pad_y = hm_pt_to_px(1.0, sc);
+    int hov_rad = hm_pt_to_px(5.0, sc);
+    int txt_x = hm_pt_to_px(14.0, sc);
+
     for (int i = 0; i < g_ctx_item_count; i++) {
         dock_ctx_item_t *it = &g_ctx_items[i];
         if (it->is_sep) {
             int sy = (it->y0 + it->y1) / 2;
-            fill_rrect(base, bpr, W, H, 12, sy, W - 24, 1, 0, sep_r, sep_g, sep_b, sep_a);
+            fill_rrect(base, bpr, W, H, sep_inset, sy, W - sep_inset * 2, sep_h, 0, sep_r, sep_g,
+                       sep_b, sep_a);
             continue;
         }
         int hov = (i == g_ctx_hover_row && it->enabled);
         if (hov) {
-            fill_rrect(base, bpr, W, H, 5, it->y0 + 1, W - 10, (it->y1 - it->y0) - 2, 5, sel_r,
-                       sel_g, sel_b, 255);
+            fill_rrect(base, bpr, W, H, hov_inset, it->y0 + hov_pad_y, W - hov_inset * 2,
+                       (it->y1 - it->y0) - hov_pad_y * 2, hov_rad, sel_r, sel_g, sel_b, 255);
         }
         uint8_t tr = hov ? 255 : (it->enabled ? fg_r : dim_r);
         uint8_t tg = hov ? 255 : (it->enabled ? fg_g : dim_g);
         uint8_t tb = hov ? 255 : (it->enabled ? fg_b : dim_b);
-        dock_draw_ct_text(base, bpr, W, H, it->label, g_font_ctx, 14, it->y0, W - 28,
-                          it->y1 - it->y0, 0, (double)(W - 28), tr, tg, tb, 255);
+        dock_draw_ct_text(base, bpr, W, H, it->label, g_font_ctx, txt_x, it->y0, W - txt_x * 2,
+                          it->y1 - it->y0, 0, (double)(W - txt_x * 2), tr, tg, tb, 255);
     }
 
     IOSurfaceUnlock(g_ctx_surf, 0, NULL);
@@ -3196,8 +3246,14 @@ static void dock_close_ctx_locked(void) {
 static void dock_open_ctx_locked(int tile_idx) {
     if (tile_idx < 0 || tile_idx >= g_tile_count)
         return;
-    if (!dock_ensure_popup_window(&g_ctx_wid, &g_ctx_surf, &g_ctx_surf_w, &g_ctx_surf_h, CTX_MENU_W,
-                                  CTX_MAX_H, 24))
+    double sc = hm_clamp_scale(g_backing_scale);
+    int menu_w = hm_pt_to_px((double)CTX_MENU_W, sc);
+    int max_h = hm_pt_to_px((double)CTX_MAX_H, sc);
+    int pad_y = hm_pt_to_px((double)CTX_PAD_Y, sc);
+    int row_h = hm_pt_to_px((double)CTX_ROW_H, sc);
+    int sep_h = hm_pt_to_px(9.0, sc);
+    if (!dock_ensure_popup_window(&g_ctx_wid, &g_ctx_surf, &g_ctx_surf_w, &g_ctx_surf_h, menu_w,
+                                  max_h, 24))
         return;
     if (g_tiles[tile_idx].kind == DOCK_TILE_STACK_APPS ||
         g_tiles[tile_idx].kind == DOCK_TILE_STACK_DOWNLOADS)
@@ -3209,7 +3265,7 @@ static void dock_open_ctx_locked(int tile_idx) {
     g_ctx_item_count = 0;
     g_ctx_hover_row = -1;
 
-    int y = CTX_PAD_Y;
+    int y = pad_y;
     /* Row 0: Open or Show */
     dock_ctx_item_t *it = &g_ctx_items[g_ctx_item_count++];
     memset(it, 0, sizeof(*it));
@@ -3217,16 +3273,16 @@ static void dock_open_ctx_locked(int tile_idx) {
     it->enabled = 1;
     snprintf(it->label, sizeof(it->label), "%s", g_ctx_target.is_running ? "Show" : "Open");
     it->y0 = y;
-    it->y1 = y + CTX_ROW_H;
-    y += CTX_ROW_H;
+    it->y1 = y + row_h;
+    y += row_h;
 
     /* Separator */
     it = &g_ctx_items[g_ctx_item_count++];
     memset(it, 0, sizeof(*it));
     it->is_sep = 1;
     it->y0 = y;
-    it->y1 = y + 9;
-    y += 9;
+    it->y1 = y + sep_h;
+    y += sep_h;
 
     /* Options -> Keep in Dock / Remove from Dock */
     it = &g_ctx_items[g_ctx_item_count++];
@@ -3241,8 +3297,8 @@ static void dock_open_ctx_locked(int tile_idx) {
         snprintf(it->label, sizeof(it->label), "Keep in Dock");
     }
     it->y0 = y;
-    it->y1 = y + CTX_ROW_H;
-    y += CTX_ROW_H;
+    it->y1 = y + row_h;
+    y += row_h;
 
     /* Quit (when running) */
     if (g_ctx_target.is_running) {
@@ -3250,8 +3306,8 @@ static void dock_open_ctx_locked(int tile_idx) {
         memset(it, 0, sizeof(*it));
         it->is_sep = 1;
         it->y0 = y;
-        it->y1 = y + 9;
-        y += 9;
+        it->y1 = y + sep_h;
+        y += sep_h;
 
         it = &g_ctx_items[g_ctx_item_count++];
         memset(it, 0, sizeof(*it));
@@ -3259,24 +3315,26 @@ static void dock_open_ctx_locked(int tile_idx) {
         it->enabled = 1;
         snprintf(it->label, sizeof(it->label), "Quit");
         it->y0 = y;
-        it->y1 = y + CTX_ROW_H;
-        y += CTX_ROW_H;
+        it->y1 = y + row_h;
+        y += row_h;
     }
 
-    g_ctx_h = y + CTX_PAD_Y;
-    if (g_ctx_h > CTX_MAX_H)
-        g_ctx_h = CTX_MAX_H;
+    g_ctx_w = menu_w;
+    g_ctx_h = y + pad_y;
+    if (g_ctx_h > max_h)
+        g_ctx_h = max_h;
 
+    int margin = hm_pt_to_px(8.0, sc);
+    int menubar_h = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT, sc);
     int anchor_x = g_dock_x + g_ctx_target.local_x;
     int px = anchor_x - g_ctx_w / 2;
-    if (px < 8)
-        px = 8;
-    if (px + g_ctx_w > g_disp_w - 8)
-        px = g_disp_w - g_ctx_w - 8;
-    int py =
-        g_dock_y + g_pill_y_local - g_ctx_h - hm_pt_to_px(10.0, hm_clamp_scale(g_backing_scale));
-    if (py < CA_MENUBAR_HEIGHT + 8)
-        py = CA_MENUBAR_HEIGHT + 8;
+    if (px < margin)
+        px = margin;
+    if (px + g_ctx_w > g_disp_w - margin)
+        px = g_disp_w - g_ctx_w - margin;
+    int py = g_dock_y + g_pill_y_local - g_ctx_h - hm_pt_to_px(10.0, sc);
+    if (py < menubar_h + margin)
+        py = menubar_h + margin;
     g_ctx_x = px;
     g_ctx_y = py;
     g_ctx_open = 1;
@@ -3434,14 +3492,17 @@ static void dock_scan_downloads_stack_locked(void) {
 static void dock_render_stack_locked(void) {
     if (!g_stack_surf || g_stack_wid == 0 || !g_stack_open)
         return;
+    dock_init_coretext_once();
 
+    double sc_mat = hm_clamp_scale(g_backing_scale);
     /* Sync frosted glass popover backdrop material */
     (void)SLSWindowSetBackdropMaterial(
         g_cid, g_stack_wid, SLBackdropMaterialPopover,
         g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
-        g_harmony_blur ? 24.0f : 0.0f,
-        (g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 6.0f : 14.0f, -1.0f);
-    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_stack_wid, 18.0, 0.36, 0, 6, 1);
+        g_harmony_blur ? (float)(24.0 * sc_mat) : 0.0f,
+        (float)(((g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 6.0 : 14.0) * sc_mat), -1.0f);
+    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_stack_wid, 18.0 * sc_mat, 0.36, 0,
+                                             6.0 * sc_mat, 1);
 
     int W = g_stack_w, H = g_stack_h;
     if (dock_ensure_surface_size(&g_stack_surf, &g_stack_surf_w, &g_stack_surf_h, g_stack_wid, W,
@@ -3584,9 +3645,10 @@ static void dock_open_stack_locked(dock_tile_kind_t kind) {
         px = g_disp_w - box_w - margin;
     if (px < margin)
         px = margin;
+    int menubar_h = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT, sc);
     int py = g_dock_y + g_pill_y_local - box_h - hm_pt_to_px(10.0, sc);
-    if (py < CA_MENUBAR_HEIGHT + margin)
-        py = CA_MENUBAR_HEIGHT + margin;
+    if (py < menubar_h + margin)
+        py = menubar_h + margin;
 
     g_stack_x = px;
     g_stack_y = py;
@@ -3742,7 +3804,7 @@ static int dock_query_cursor(int *out_x, int *out_y) {
     u.req.action = CA_DESKTOP_ACT_QUERY;
     int rc = -1;
     if (mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
-                 sizeof(u.req), sizeof(u), reply, 200, MACH_PORT_NULL) == KERN_SUCCESS &&
+                 sizeof(u.req), sizeof(u), reply, 400, MACH_PORT_NULL) == KERN_SUCCESS &&
         u.rep.status == 0) {
         *out_x = u.rep.cursor_x;
         *out_y = u.rep.cursor_y;
@@ -4130,6 +4192,7 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
         int max_y = (g_disp_h > 1) ? (g_disp_h - 1) : g_disp_h;
         g_cur_x = (int)llround(rx * (double)max_x);
         g_cur_y = (int)llround(ry * (double)max_y);
+        g_last_hid_move_ms = g_last_abs_hid_ms = dock_now_ms();
     } else if (rx != 0.0 || ry != 0.0) {
         g_cur_x += (int)llround(rx);
         g_cur_y += (int)llround(ry);
@@ -4141,6 +4204,7 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
             g_cur_x = g_disp_w - 1;
         if (g_cur_y >= g_disp_h)
             g_cur_y = g_disp_h - 1;
+        g_last_hid_move_ms = dock_now_ms();
     }
 
     uint32_t combined = dock_combine_buttons(sid, btn);
@@ -4150,19 +4214,23 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
     g_prev_btn = combined;
 
     if (right_down || (left_down && (g_ctrl_left || g_ctrl_right))) {
-        int qx = g_cur_x, qy = g_cur_y;
-        if (dock_query_cursor(&qx, &qy) == 0) {
-            g_cur_x = qx;
-            g_cur_y = qy;
+        if (g_last_abs_hid_ms == 0 || (dock_now_ms() - g_last_abs_hid_ms > 2000)) {
+            int qx = g_cur_x, qy = g_cur_y;
+            if (dock_query_cursor(&qx, &qy) == 0) {
+                g_cur_x = qx;
+                g_cur_y = qy;
+            }
         }
         dock_handle_right_click(g_cur_x, g_cur_y);
         return;
     }
     if (left_down) {
-        int qx = g_cur_x, qy = g_cur_y;
-        if (dock_query_cursor(&qx, &qy) == 0) {
-            g_cur_x = qx;
-            g_cur_y = qy;
+        if (g_last_abs_hid_ms == 0 || (dock_now_ms() - g_last_abs_hid_ms > 2000)) {
+            int qx = g_cur_x, qy = g_cur_y;
+            if (dock_query_cursor(&qx, &qy) == 0) {
+                g_cur_x = qx;
+                g_cur_y = qy;
+            }
         }
         dock_handle_left_click(g_cur_x, g_cur_y);
         return;
@@ -4319,6 +4387,217 @@ static int dock_acquire_single_instance_lock(void) {
     return 1;
 }
 
+static void dock_relookup_carender(void) {
+    mach_port_t fresh = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &fresh) == KERN_SUCCESS &&
+        fresh != MACH_PORT_NULL) {
+        if (g_carender != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), g_carender);
+        g_carender = fresh;
+    }
+}
+
+static int dock_query_display_geometry(int *out_w, int *out_h, double *out_scale, int timeout_ms) {
+    if (g_carender == MACH_PORT_NULL)
+        dock_relookup_carender();
+    if (g_carender == MACH_PORT_NULL)
+        return -1;
+
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return -1;
+
+    union {
+        ca_msg_desktop_ctrl_req_t req;
+        ca_msg_desktop_ctrl_rep_t rep;
+        uint8_t pad[sizeof(ca_msg_desktop_ctrl_rep_t) + 64];
+    } u;
+    memset(&u, 0, sizeof(u));
+    u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    u.req.header.msgh_size = sizeof(u.req);
+    u.req.header.msgh_remote_port = g_carender;
+    u.req.header.msgh_local_port = reply;
+    u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
+    u.req.action = CA_DESKTOP_ACT_QUERY;
+
+    kern_return_t kr =
+        mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
+                 sizeof(u.req), sizeof(u), reply, (mach_msg_timeout_t)timeout_ms, MACH_PORT_NULL);
+    mach_port_destroy(mach_task_self(), reply);
+
+    if (kr != KERN_SUCCESS) {
+        if (kr != MACH_RCV_TIMED_OUT && kr != MACH_SEND_TIMED_OUT)
+            dock_relookup_carender();
+        return -1;
+    }
+    if (u.rep.status != 0 || u.rep.disp_width == 0 || u.rep.disp_height == 0)
+        return -1;
+
+    int w = (int)u.rep.disp_width;
+    int h = (int)u.rep.disp_height;
+    double sc = 1.0;
+    if (SLSGetDisplayBackingScaleFactor(SLMainDisplayID(), &sc) == kSLSErrorSuccess && sc >= 1.0)
+        sc = hm_clamp_scale(sc);
+    else
+        sc = hm_default_scale_for_pixels(w, h);
+
+    if (out_w)
+        *out_w = w;
+    if (out_h)
+        *out_h = h;
+    if (out_scale)
+        *out_scale = sc;
+    return 0;
+}
+
+static int dock_wait_for_display_ready(int max_wait_ms, int poll_ms) {
+    uint64_t start_ms = dock_now_ms();
+    int attempts = 0;
+
+    while (!g_stop) {
+        if ((int)(dock_now_ms() - start_ms) >= max_wait_ms)
+            break;
+
+        if (g_carender == MACH_PORT_NULL)
+            dock_relookup_carender();
+        if (g_carender == MACH_PORT_NULL) {
+            usleep((useconds_t)poll_ms * 1000u);
+            continue;
+        }
+
+        mach_port_t reply = MACH_PORT_NULL;
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+            usleep((useconds_t)poll_ms * 1000u);
+            continue;
+        }
+
+        union {
+            ca_msg_desktop_ctrl_req_t req;
+            ca_msg_desktop_ctrl_rep_t rep;
+            uint8_t pad[sizeof(ca_msg_desktop_ctrl_rep_t) + 64];
+        } u;
+        memset(&u, 0, sizeof(u));
+        u.req.header.msgh_bits =
+            MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        u.req.header.msgh_size = sizeof(u.req);
+        u.req.header.msgh_remote_port = g_carender;
+        u.req.header.msgh_local_port = reply;
+        u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
+        u.req.action = CA_DESKTOP_ACT_QUERY;
+
+        attempts++;
+        kern_return_t skr = mach_msg(&u.req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                     sizeof(u.req), 0, MACH_PORT_NULL, 500, MACH_PORT_NULL);
+        if (skr != KERN_SUCCESS) {
+            mach_port_destroy(mach_task_self(), reply);
+            if (skr != MACH_SEND_TIMED_OUT)
+                dock_relookup_carender();
+            usleep((useconds_t)poll_ms * 1000u);
+            continue;
+        }
+
+        /* Keep this single reply port alive across poll_ms slices while SkyLightServer
+         * initializes or renders a slow TCG frame, avoiding queued stale requests and
+         * MACH_SEND_INVALID_DEST bounces. Re-lookup only if g_carender becomes a dead name. */
+        int got_reply = 0;
+        while (!g_stop) {
+            uint64_t now = dock_now_ms();
+            if ((int)(now - start_ms) >= max_wait_ms)
+                break;
+            mach_port_type_t ptype = 0;
+            if (mach_port_type(mach_task_self(), g_carender, &ptype) != KERN_SUCCESS ||
+                (ptype & MACH_PORT_TYPE_DEAD_NAME) != 0) {
+                dock_relookup_carender();
+                break;
+            }
+
+            memset(&u, 0, sizeof(u));
+            kern_return_t rkr =
+                mach_msg(&u.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(u), reply,
+                         (mach_msg_timeout_t)poll_ms, MACH_PORT_NULL);
+            if (rkr == MACH_RCV_TIMED_OUT)
+                continue;
+            if (rkr == KERN_SUCCESS)
+                got_reply = 1;
+            break;
+        }
+        mach_port_destroy(mach_task_self(), reply);
+
+        if (got_reply && u.rep.status == 0 && u.rep.disp_width > 0 && u.rep.disp_height > 0) {
+            g_disp_w = (int)u.rep.disp_width;
+            g_disp_h = (int)u.rep.disp_height;
+            double sc = 1.0;
+            if (SLSGetDisplayBackingScaleFactor(SLMainDisplayID(), &sc) == kSLSErrorSuccess &&
+                sc >= 1.0)
+                g_backing_scale = hm_clamp_scale(sc);
+            else
+                g_backing_scale = hm_default_scale_for_pixels(g_disp_w, g_disp_h);
+            uint64_t waited = dock_now_ms() - start_ms;
+            if (attempts > 1 || waited >= (uint64_t)poll_ms) {
+                fprintf(stderr, "DOCK: display ready %dx%d scale=%.1f (waited %llums)\n", g_disp_w,
+                        g_disp_h, g_backing_scale, (unsigned long long)waited);
+            }
+            return 0;
+        }
+
+        if (!got_reply)
+            dock_relookup_carender();
+        if ((int)(dock_now_ms() - start_ms) < max_wait_ms)
+            usleep((useconds_t)poll_ms * 1000u);
+    }
+
+    g_backing_scale = hm_default_scale_for_pixels(g_disp_w, g_disp_h);
+    fprintf(stderr,
+            "DOCK: display geometry wait timed out after %llums; using fallback %dx%d scale=%.1f\n",
+            (unsigned long long)(dock_now_ms() - start_ms), g_disp_w, g_disp_h, g_backing_scale);
+    return -1;
+}
+
+static void dock_handle_display_change_locked(int new_w, int new_h, double new_scale) {
+    if (new_w <= 0 || new_h <= 0)
+        return;
+    new_scale = hm_clamp_scale(new_scale);
+    int scale_changed = (fabs(new_scale - g_backing_scale) > 0.01);
+    g_disp_w = new_w;
+    g_disp_h = new_h;
+    g_backing_scale = new_scale;
+
+    if (scale_changed) {
+        dock_reload_coretext_fonts();
+        g_pill_dark_applied = -1;
+        g_tip_dark_applied = -1;
+    }
+
+    /* Dismiss any open tooltip, context menu, or stack popover so stale coordinates never linger */
+    if (g_tip_visible && g_tip_wid != 0) {
+        g_tip_visible = 0;
+        SLSOrderWindow(g_cid, g_tip_wid, kCGSOrderOut, 0);
+    }
+    g_tip_x = g_tip_y = g_tip_w = g_tip_h = -1;
+    if (g_ctx_open) {
+        g_ctx_open = 0;
+        g_ctx_tile_idx = -1;
+        g_ctx_hover_row = -1;
+        if (g_ctx_wid != 0)
+            SLSOrderWindow(g_cid, g_ctx_wid, kCGSOrderOut, 0);
+    }
+    if (g_stack_open) {
+        g_stack_open = 0;
+        g_stack_hover_idx = -1;
+        if (g_stack_wid != 0)
+            SLSOrderWindow(g_cid, g_stack_wid, kCGSOrderOut, 0);
+    }
+    g_hover_active = 0;
+    g_hover_local_x = -1;
+    g_hover_idx = -1;
+    g_press_idx = -1;
+
+    dock_update_metrics_locked();
+    dock_render_locked();
+    fprintf(stderr, "DOCK: display geometry updated %dx%d scale=%.1f rect=(%d,%d %dx%d)\n",
+            g_disp_w, g_disp_h, g_backing_scale, g_dock_x, g_dock_y, g_dock_w, g_dock_h);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -4361,42 +4640,37 @@ int main(int argc, char **argv) {
         fprintf(stderr, "DOCK: checked in %s port=%u\n", EDEN_DOCK_SERVICE_NAME, svc);
     }
 
-    /* Query live display dimensions & backing scale from SkyLightServer */
-    {
-        union {
-            ca_msg_desktop_ctrl_req_t req;
-            ca_msg_desktop_ctrl_rep_t rep;
-            uint8_t pad[sizeof(ca_msg_desktop_ctrl_rep_t) + 64];
-        } u;
-        memset(&u, 0, sizeof(u));
-        mach_port_t rp = mig_get_reply_port();
-        u.req.header.msgh_bits =
-            MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
-        u.req.header.msgh_size = sizeof(u.req);
-        u.req.header.msgh_remote_port = g_carender;
-        u.req.header.msgh_local_port = rp;
-        u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
-        u.req.action = CA_DESKTOP_ACT_QUERY;
-        if (mach_msg(&u.req.header,
-                     MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
-                     sizeof(u.req), sizeof(u), rp, 2000, MACH_PORT_NULL) == KERN_SUCCESS &&
-            u.rep.disp_width > 0 && u.rep.disp_height > 0) {
-            g_disp_w = (int)u.rep.disp_width;
-            g_disp_h = (int)u.rep.disp_height;
-        }
-        double sc = 1.0;
-        if (SLSGetDisplayBackingScaleFactor(SLMainDisplayID(), &sc) == kSLSErrorSuccess &&
-            sc >= 1.0)
-            g_backing_scale = sc;
-        else
-            g_backing_scale = hm_default_scale_for_pixels(g_disp_w, g_disp_h);
-    }
-
-    dock_init_coretext_once();
+    /* Wait for SkyLightServer display geometry & backing scale (P1-LIVE-24 / QA-44).
+     * 30s ceiling covers slow amd64 TCG framebuffer bring-up while returning immediately on HVF. */
+    int disp_ready = dock_wait_for_display_ready(30000, 150);
 
     g_cid = SLSMainConnectionID();
     if (g_cid == 0)
         return 1;
+
+    /* If SkyLightServer took longer than 15s (e.g. heavily loaded amd64 TCG),
+     * re-query now that SLSMainConnectionID() has connected to the live server.
+     * Also refresh backing scale once g_cid is live so explicit HiDPI overrides take effect. */
+    if (disp_ready != 0) {
+        int pw = 0, ph = 0;
+        double psc = 1.0;
+        if (dock_query_display_geometry(&pw, &ph, &psc, 2000) == 0) {
+            g_disp_w = pw;
+            g_disp_h = ph;
+            g_backing_scale = psc;
+            fprintf(stderr, "DOCK: display ready %dx%d scale=%.1f (post-connect)\n", g_disp_w,
+                    g_disp_h, g_backing_scale);
+        }
+    } else {
+        double live_sc = 1.0;
+        if (SLSGetDisplayBackingScaleFactor(SLMainDisplayID(), &live_sc) == kSLSErrorSuccess &&
+            live_sc >= 1.0) {
+            g_backing_scale = hm_clamp_scale(live_sc);
+        }
+    }
+
+    /* CoreText fonts initialize lazily on first tooltip/context-menu/stack/badge render
+     * to keep Dock startup latency minimal on both HVF and TCG. */
 
     /* Compute initial dynamic Dock geometry from logical display size & backing scale */
     pthread_mutex_lock(&g_lock);
@@ -4468,9 +4742,10 @@ int main(int argc, char **argv) {
     dock_render_locked();
     pthread_mutex_unlock(&g_lock);
 
-    fprintf(stderr, "DOCK: ready pid=%d rect=(%d,%d %dx%d) tiles=%d dark=%d scale=%.1f\n",
-            (int)getpid(), g_dock_x, g_dock_y, g_dock_w, g_dock_h, g_tile_count, g_dark_mode,
-            g_backing_scale);
+    fprintf(stderr,
+            "DOCK: ready pid=%d rect=(%d,%d %dx%d) disp=%dx%d tiles=%d dark=%d scale=%.1f\n",
+            (int)getpid(), g_dock_x, g_dock_y, g_dock_w, g_dock_h, g_disp_w, g_disp_h, g_tile_count,
+            g_dark_mode, g_backing_scale);
 
     CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
     if (dist != NULL) {
@@ -4495,6 +4770,8 @@ int main(int argc, char **argv) {
 
     uint32_t last_wl_hash = hash_win_list(&wl);
     uint64_t last_poll_ms = dock_now_ms();
+    uint64_t last_disp_poll_ms = last_poll_ms;
+    uint64_t last_harmony_poll_ms = last_poll_ms;
     while (!g_stop) {
         double slice = g_bounce_active ? 0.033 : 0.25;
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, slice, false);
@@ -4502,6 +4779,20 @@ int main(int argc, char **argv) {
             break;
 
         uint64_t now_ms = dock_now_ms();
+
+        /* Poll live display geometry & backing scale at ~1 Hz (P0-LIVE-11) */
+        if (now_ms - last_disp_poll_ms >= 1000) {
+            last_disp_poll_ms = now_ms;
+            int live_w = 0, live_h = 0;
+            double live_sc = g_backing_scale;
+            if (dock_query_display_geometry(&live_w, &live_h, &live_sc, 2000) == 0 &&
+                (live_w != g_disp_w || live_h != g_disp_h ||
+                 fabs(live_sc - g_backing_scale) > 0.01)) {
+                pthread_mutex_lock(&g_lock);
+                dock_handle_display_change_locked(live_w, live_h, live_sc);
+                pthread_mutex_unlock(&g_lock);
+            }
+        }
 
         /* Animate launch bounce at ~30fps */
         if (g_bounce_active) {
@@ -4535,12 +4826,19 @@ int main(int argc, char **argv) {
             int cur_dark = g_dark_mode;
             uint32_t cur_fam = g_harmony_family, cur_acc = g_harmony_accent,
                      cur_blur = g_harmony_blur;
-            int theme_changed = dock_sync_harmony_state(&cur_dark, &cur_fam, &cur_acc, &cur_blur) ||
-                                harmony_notified;
+            int plist_dark = dock_read_global_plist_dark_mode();
+            int theme_changed = harmony_notified;
+            if (harmony_notified || (plist_dark >= 0 && plist_dark != g_dark_mode) ||
+                (now_ms - last_harmony_poll_ms >= 1000)) {
+                last_harmony_poll_ms = now_ms;
+                if (dock_sync_harmony_state(&cur_dark, &cur_fam, &cur_acc, &cur_blur))
+                    theme_changed = 1;
+            }
 
             /* Guard against stuck magnification or stale tooltip after rapid pointer sweeps */
             int hover_cleared = 0;
-            if (g_hover_active && !g_ctx_open && !g_stack_open) {
+            if (g_hover_active && !g_ctx_open && !g_stack_open &&
+                (now_ms - g_last_hid_move_ms >= 1500)) {
                 int qx = g_cur_x, qy = g_cur_y;
                 if (dock_query_cursor(&qx, &qy) == 0) {
                     pthread_mutex_lock(&g_lock);
