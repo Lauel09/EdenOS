@@ -7,6 +7,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <sys/param.h>
+#import <math.h>
+#import <objc/runtime.h>
 #import <AppKit/NSLayoutManager.h>
 #import <AppKit/NSGlyphGenerator.h>
 #import <AppKit/NSTypesetter.h>
@@ -2109,8 +2111,53 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
     return [self characterRangeForGlyphRange:result actualGlyphRange:NULL];
 }
 
--(float)defaultLineHeightForFont:(NSFont *)font {
-   return [font defaultLineHeightForFont];
+static CGFloat _ak_defaultLineHeightForFont(id self, SEL _cmd, NSFont *font) {
+   (void)self;
+   (void)_cmd;
+   if (font == nil) {
+      return 0.0;
+   }
+   CGFloat lh = [font defaultLineHeightForFont];
+   if (lh <= 0.0) {
+      lh = ceil(fabs([font ascender]) + fabs([font descender]) + fabs([font leading]));
+   }
+   return lh;
+}
+
+static CGFloat _ak_defaultBaselineOffsetForFont(id self, SEL _cmd, NSFont *font) {
+   (void)self;
+   (void)_cmd;
+   if (font == nil) {
+      return 0.0;
+   }
+   return floor([font ascender] + 0.5);
+}
+
+__attribute__((constructor))
+static void _ak_installLayoutManagerFontMetrics(void) {
+   /* AppKit re-exports UIFoundation, whose NSLayoutManager class can win
+    * ObjC class registration at launch; ensure the active runtime class
+    * exposes Cocoa's CGFloat font-metric methods. */
+   Class activeLM = objc_getClass("NSLayoutManager");
+   if (activeLM == Nil) {
+      return;
+   }
+   if (!class_respondsToSelector(activeLM, @selector(defaultLineHeightForFont:))) {
+      class_addMethod(activeLM, @selector(defaultLineHeightForFont:),
+                      (IMP)_ak_defaultLineHeightForFont, "d@:@");
+   }
+   if (!class_respondsToSelector(activeLM, @selector(defaultBaselineOffsetForFont:))) {
+      class_addMethod(activeLM, @selector(defaultBaselineOffsetForFont:),
+                      (IMP)_ak_defaultBaselineOffsetForFont, "d@:@");
+   }
+}
+
+-(CGFloat)defaultLineHeightForFont:(NSFont *)font {
+   return _ak_defaultLineHeightForFont(self, _cmd, font);
+}
+
+-(CGFloat)defaultBaselineOffsetForFont:(NSFont *)font {
+   return _ak_defaultBaselineOffsetForFont(self, _cmd, font);
 }
 
 - (NSDictionary *)temporaryAttributesAtCharacterIndex:(NSUInteger)charIndex effectiveRange:(NSRangePointer)effectiveCharRange
