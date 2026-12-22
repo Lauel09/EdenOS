@@ -5,13 +5,77 @@
 #import "FLFileOps.h"
 #import "FLSidebarView.h"
 #import "FLInspectorPanel.h"
+#include <eden/HarmonyMetrics.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <stdio.h>
 
+/* Safe bottom Dock clearance (48pt icon + 12pt pad + 6pt margin + 22pt shelf/label room). */
+static const CGFloat kFLDockReservePt =
+    HM_DOCK_ICON_DEFAULT_PT + (2.0 * HM_DOCK_PADDING_PT) + HM_DOCK_BOTTOM_MARGIN_PT + 22.0;
+
+static NSString *FLSanitizeSearchQuery(NSString *raw) {
+    if (!raw || raw.length == 0)
+        return @"";
+    NSMutableCharacterSet *strip = [NSMutableCharacterSet whitespaceAndNewlineCharacterSet];
+    [strip formUnionWithCharacterSet:[NSCharacterSet controlCharacterSet]];
+    [strip formUnionWithCharacterSet:[NSCharacterSet illegalCharacterSet]];
+    return [raw stringByTrimmingCharactersInSet:strip] ?: @"";
+}
+
+/* Draw single-line tail-truncated text using drawAtPoint: (never wraps or justifies in Cocotron) and strict clip rect. */
+static void FLDrawSingleLineTruncatedText(NSString *text, NSRect rect, NSFont *font, NSColor *color,
+                                          NSTextAlignment alignment) {
+    if (!text || text.length == 0 || rect.size.width <= 2.0 || rect.size.height <= 2.0)
+        return;
+    NSDictionary *attrs = @{
+        NSFontAttributeName : font ?: [NSFont systemFontOfSize:12.0],
+        NSForegroundColorAttributeName : color ?: [NSColor labelColor],
+    };
+    NSString *drawStr = text;
+    NSSize sz = [drawStr sizeWithAttributes:attrs];
+    if (sz.width > rect.size.width) {
+        NSString *ell = @"...";
+        NSSize ellSz = [ell sizeWithAttributes:attrs];
+        if (ellSz.width >= rect.size.width) {
+            return;
+        }
+        NSUInteger lo = 0;
+        NSUInteger hi = text.length;
+        while (lo < hi) {
+            NSUInteger mid = (lo + hi + 1) / 2;
+            NSString *cand = [[text substringToIndex:mid] stringByAppendingString:ell];
+            if ([cand sizeWithAttributes:attrs].width <= rect.size.width) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        drawStr = (lo > 0) ? [[text substringToIndex:lo] stringByAppendingString:ell] : ell;
+        sz = [drawStr sizeWithAttributes:attrs];
+    }
+    CGFloat drawX = rect.origin.x;
+    if (alignment == NSTextAlignmentRight) {
+        drawX = NSMaxX(rect) - sz.width;
+    } else if (alignment == NSTextAlignmentCenter) {
+        drawX = rect.origin.x + floor((rect.size.width - sz.width) * 0.5);
+    }
+    CGFloat drawY = rect.origin.y + floor((rect.size.height - sz.height) * 0.5);
+    CGContextRef ctx = (CGContextRef)[[NSGraphicsContext currentContext] graphicsPort];
+    if (ctx) {
+        CGContextSaveGState(ctx);
+        CGContextClipToRect(ctx, NSRectToCGRect(rect));
+    }
+    [drawStr drawAtPoint:NSMakePoint(drawX, drawY) withAttributes:attrs];
+    if (ctx) {
+        CGContextRestoreGState(ctx);
+    }
+}
+
 /* ABI-safe NSTableColumn width setter: EdenOS AppKit uses float, macOS SDK uses CGFloat (double). */
 static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
-    if (!col) return;
+    if (!col)
+        return;
     Method m = class_getInstanceMethod([col class], sel);
     char argType[16] = {0};
     if (m && method_getNumberOfArguments(m) >= 3) {
@@ -30,8 +94,12 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 @end
 
 @implementation FLSplitView
-- (BOOL)isOpaque { return NO; }
-- (CGFloat)dividerThickness { return 1.0; }
+- (BOOL)isOpaque {
+    return NO;
+}
+- (CGFloat)dividerThickness {
+    return 1.0;
+}
 - (void)drawDividerInRect:(NSRect)rect {
     [[NSColor separatorColor] setFill];
     NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
@@ -57,10 +125,11 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     CGFloat textX = cellFrame.origin.x + 2.0;
 
     if (self.iconImage) {
-        NSRect iconRect = NSMakeRect(cellFrame.origin.x + 2.0,
-                                     floor(cellFrame.origin.y + (cellFrame.size.height - iconSz) * 0.5),
-                                     iconSz, iconSz);
-        if ([self.iconImage respondsToSelector:@selector(drawInRect:fromRect:operation:fraction:respectFlipped:hints:)]) {
+        NSRect iconRect = NSMakeRect(
+            cellFrame.origin.x + 2.0,
+            floor(cellFrame.origin.y + (cellFrame.size.height - iconSz) * 0.5), iconSz, iconSz);
+        if ([self.iconImage respondsToSelector:@selector(drawInRect:fromRect:operation:fraction:
+                                                         respectFlipped:hints:)]) {
             [self.iconImage drawInRect:iconRect
                               fromRect:NSZeroRect
                              operation:NSCompositingOperationSourceOver
@@ -85,11 +154,34 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         textX = NSMaxX(iconRect) + 7.0;
     }
 
-    NSRect textRect = NSMakeRect(textX,
-                                 cellFrame.origin.y,
-                                 MAX(10.0, NSMaxX(cellFrame) - textX - 4.0),
-                                 cellFrame.size.height);
-    [super drawInteriorWithFrame:textRect inView:controlView];
+    CGFloat availW = NSMaxX(cellFrame) - textX - 4.0;
+    if (availW > 4.0) {
+        NSRect textRect = NSMakeRect(textX, cellFrame.origin.y, availW, cellFrame.size.height);
+        NSString *val = [self stringValue] ?: @"";
+        NSFont *font = [self font] ?: [NSFont systemFontOfSize:13.0];
+        NSColor *fg = [self textColor] ?: [NSColor labelColor];
+        FLDrawSingleLineTruncatedText(val, textRect, font, fg, NSTextAlignmentLeft);
+    }
+}
+
+@end
+
+/* ---- Single-Line Clipped Table Text Cell (prevents wrapping/bleed in Date/Size/Kind columns) ---- */
+
+@interface FLTableTextCell : NSTextFieldCell
+@end
+
+@implementation FLTableTextCell
+
+- (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
+    (void)controlView;
+    NSRect textRect = NSInsetRect(cellFrame, 3.0, 0.0);
+    if (textRect.size.width <= 4.0)
+        return;
+    NSString *val = [self stringValue] ?: @"";
+    NSFont *font = [self font] ?: [NSFont systemFontOfSize:12.0];
+    NSColor *fg = [self textColor] ?: [NSColor secondaryLabelColor];
+    FLDrawSingleLineTruncatedText(val, textRect, font, fg, [self alignment]);
 }
 
 @end
@@ -110,6 +202,13 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (NSRange)columnsInRect:(NSRect)rect {
     (void)rect;
     return NSMakeRange(0, (NSUInteger)[self numberOfColumns]);
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    NSColor *bg = [self backgroundColor] ?: [NSColor controlBackgroundColor];
+    [bg setFill];
+    NSRectFill(dirtyRect);
+    [super drawRect:dirtyRect];
 }
 
 - (void)keyDown:(NSEvent *)event {
@@ -153,7 +252,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     return self;
 }
 
-- (BOOL)isOpaque { return NO; }
+- (BOOL)isOpaque {
+    return NO;
+}
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
@@ -162,7 +263,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     /* Subtle rounded button plate */
     NSRect plate = NSInsetRect(b, 0.5, 0.5);
     NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:plate xRadius:6.0 yRadius:6.0];
-    NSColor *fill = [[NSColor controlBackgroundColor] colorWithAlphaComponent:self.enabled ? 0.65 : 0.30];
+    NSColor *fill =
+        [[NSColor controlBackgroundColor] colorWithAlphaComponent:self.enabled ? 0.65 : 0.30];
     [fill setFill];
     [bp fill];
     [[[NSColor separatorColor] colorWithAlphaComponent:self.enabled ? 0.85 : 0.40] setStroke];
@@ -170,14 +272,13 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [bp stroke];
 
     NSColor *tint = self.enabled
-        ? (self.destructive ? [NSColor systemRedColor] : [NSColor labelColor])
-        : [NSColor tertiaryLabelColor];
+                        ? (self.destructive ? [NSColor systemRedColor] : [NSColor labelColor])
+                        : [NSColor tertiaryLabelColor];
     NSImage *sym = FLSystemSymbolImage(self.symbolName, 14.0, tint);
     if (sym) {
         CGFloat sz = 15.0;
-        NSRect ir = NSMakeRect(floor((b.size.width - sz) * 0.5),
-                               floor((b.size.height - sz) * 0.5),
-                               sz, sz);
+        NSRect ir =
+            NSMakeRect(floor((b.size.width - sz) * 0.5), floor((b.size.height - sz) * 0.5), sz, sz);
         [sym drawInRect:ir
                fromRect:NSZeroRect
               operation:NSCompositingOperationSourceOver
@@ -187,7 +288,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
-    if (!self.enabled) return;
+    if (!self.enabled)
+        return;
     if (self.target && self.action) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
@@ -205,11 +307,44 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 @property (nonatomic, copy) NSString *itemCountText;
 @property (nonatomic, assign) CGFloat titleMinX;
 @property (nonatomic, assign) CGFloat titleMaxX;
+- (CGFloat)effectiveTitleMaxX;
+- (NSRect)itemCountRect;
 @end
 
 @implementation FLToolbarContentView
 
-- (BOOL)isOpaque { return NO; }
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (CGFloat)effectiveTitleMaxX {
+    NSRect b = [self bounds];
+    CGFloat tx = self.titleMinX > 0.0 ? self.titleMinX : 82.0;
+    CGFloat limit = (self.titleMaxX > tx) ? self.titleMaxX : (b.size.width - 12.0);
+    for (NSView *sub in [self subviews]) {
+        if ([sub isHidden])
+            continue;
+        CGFloat sx = sub.frame.origin.x;
+        if (sx > tx) {
+            CGFloat cand = sx - 10.0;
+            if (cand < limit)
+                limit = cand;
+        }
+    }
+    return MAX(tx + 24.0, limit);
+}
+
+- (NSRect)itemCountRect {
+    NSRect b = [self bounds];
+    CGFloat tx = self.titleMinX > 0.0 ? self.titleMinX : 82.0;
+    CGFloat maxX = [self effectiveTitleMaxX];
+    CGFloat maxW = MAX(0.0, maxX - tx);
+    NSString *s = self.itemCountText ?: @"";
+    NSFont *subFont = [NSFont systemFontOfSize:11.0];
+    NSDictionary *attrs = @{NSFontAttributeName : subFont};
+    CGFloat w = MIN(maxW, ceil([s sizeWithAttributes:attrs].width));
+    return NSMakeRect(tx, floor(b.size.height * 0.5) - 16.0, w, 15.0);
+}
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
@@ -219,28 +354,23 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [[NSColor separatorColor] setFill];
     NSRectFillUsingOperation(NSMakeRect(0, 0, b.size.width, 1.0), NSCompositingOperationSourceOver);
 
-    CGFloat tx = self.titleMinX > 0 ? self.titleMinX : 82.0;
-    CGFloat maxX = self.titleMaxX > tx ? self.titleMaxX : (b.size.width - 360.0);
-    CGFloat tw = MAX(60.0, maxX - tx);
+    CGFloat tx = self.titleMinX > 0.0 ? self.titleMinX : 82.0;
+    CGFloat maxX = [self effectiveTitleMaxX];
+    CGFloat tw = MAX(0.0, maxX - tx);
+    if (tw <= 4.0)
+        return;
 
-    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
-    [ps setLineBreakMode:NSLineBreakByTruncatingTail];
-
-    NSDictionary *titleAttrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold],
-        NSForegroundColorAttributeName: [NSColor labelColor],
-        NSParagraphStyleAttributeName: ps,
-    };
-    NSDictionary *subAttrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:11.0],
-        NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
-        NSParagraphStyleAttributeName: ps,
-    };
-
+    NSFont *titleFont = [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold];
+    NSFont *subFont = [NSFont systemFontOfSize:11.0];
     NSString *t = self.folderTitle ?: @"Atlas";
     NSString *s = self.itemCountText ?: @"";
-    [t drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 1.0, tw, 19.0) withAttributes:titleAttrs];
-    [s drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 16.0, tw, 15.0) withAttributes:subAttrs];
+
+    NSRect titleRect = NSMakeRect(tx, floor(b.size.height * 0.5) - 1.0, tw, 19.0);
+    NSRect subRect = NSMakeRect(tx, floor(b.size.height * 0.5) - 16.0, tw, 15.0);
+    FLDrawSingleLineTruncatedText(t, titleRect, titleFont, [NSColor labelColor],
+                                  NSTextAlignmentLeft);
+    FLDrawSingleLineTruncatedText(s, subRect, subFont, [NSColor secondaryLabelColor],
+                                  NSTextAlignmentLeft);
 }
 
 @end
@@ -258,21 +388,25 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 @implementation FLIconTileView
 
-- (BOOL)isOpaque { return NO; }
+- (BOOL)isOpaque {
+    return NO;
+}
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     NSRect b = [self bounds];
-    if (!self.item) return;
+    if (!self.item)
+        return;
 
     /* Icon well (upper region) */
     CGFloat wellW = 58.0, wellH = 54.0;
-    NSRect wellRect = NSMakeRect(floor((b.size.width - wellW) * 0.5),
-                                 b.size.height - wellH - 6.0,
-                                 wellW, wellH);
+    NSRect wellRect =
+        NSMakeRect(floor((b.size.width - wellW) * 0.5), b.size.height - wellH - 6.0, wellW, wellH);
 
     if (self.selected) {
-        NSBezierPath *wp = [NSBezierPath bezierPathWithRoundedRect:wellRect xRadius:10.0 yRadius:10.0];
+        NSBezierPath *wp = [NSBezierPath bezierPathWithRoundedRect:wellRect
+                                                           xRadius:10.0
+                                                           yRadius:10.0];
         [[[NSColor controlAccentColor] colorWithAlphaComponent:0.16] setFill];
         [wp fill];
         [[[NSColor controlAccentColor] colorWithAlphaComponent:0.45] setStroke];
@@ -285,8 +419,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     if (sym) {
         CGFloat sz = 40.0;
         NSRect ir = NSMakeRect(floor(NSMidX(wellRect) - sz * 0.5),
-                               floor(NSMidY(wellRect) - sz * 0.5),
-                               sz, sz);
+                               floor(NSMidY(wellRect) - sz * 0.5), sz, sz);
         [sym drawInRect:ir
                fromRect:NSZeroRect
               operation:NSCompositingOperationSourceOver
@@ -298,14 +431,13 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [ps setAlignment:NSTextAlignmentCenter];
     [ps setLineBreakMode:NSLineBreakByTruncatingTail];
 
-    NSFont *font = self.selected
-        ? [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium]
-        : [NSFont systemFontOfSize:11.5];
+    NSFont *font = self.selected ? [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium]
+                                 : [NSFont systemFontOfSize:11.5];
     NSColor *fg = self.selected ? [NSColor whiteColor] : [NSColor labelColor];
     NSDictionary *attrs = @{
-        NSFontAttributeName: font,
-        NSForegroundColorAttributeName: fg,
-        NSParagraphStyleAttributeName: ps,
+        NSFontAttributeName : font,
+        NSForegroundColorAttributeName : fg,
+        NSParagraphStyleAttributeName : ps,
     };
 
     NSString *name = self.item.name ?: @"";
@@ -316,15 +448,16 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     NSRect pillRect = NSMakeRect(floor((b.size.width - pillW) * 0.5), 8.0, pillW, pillH);
 
     if (self.selected) {
-        NSBezierPath *lp = [NSBezierPath bezierPathWithRoundedRect:pillRect xRadius:5.0 yRadius:5.0];
+        NSBezierPath *lp = [NSBezierPath bezierPathWithRoundedRect:pillRect
+                                                           xRadius:5.0
+                                                           yRadius:5.0];
         [[NSColor selectedContentBackgroundColor] setFill];
         [lp fill];
     }
 
     NSRect drawRect = NSMakeRect(pillRect.origin.x + 4.0,
                                  pillRect.origin.y + floor((pillH - textSz.height) * 0.5),
-                                 pillRect.size.width - 8.0,
-                                 textSz.height + 2.0);
+                                 pillRect.size.width - 8.0, textSz.height + 2.0);
     [name drawInRect:drawRect withAttributes:attrs];
 }
 
@@ -358,7 +491,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 @implementation FLIconGridView
 
-- (BOOL)isFlipped { return YES; }
+- (BOOL)isFlipped {
+    return YES;
+}
 
 - (void)drawRect:(NSRect)dirtyRect {
     [[NSColor controlBackgroundColor] setFill];
@@ -367,7 +502,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (void)reloadGridForWidth:(CGFloat)containerWidth {
     NSArray *subs = [[self subviews] copy];
-    for (NSView *v in subs) [v removeFromSuperview];
+    for (NSView *v in subs)
+        [v removeFromSuperview];
 
     CGFloat w = MAX(240.0, containerWidth);
     CGFloat tileW = 108.0;
@@ -390,7 +526,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         CGFloat x = padX + c * (tileW + gapX);
         CGFloat y = padY + r * (tileH + gapY);
 
-        FLIconTileView *tile = [[FLIconTileView alloc] initWithFrame:NSMakeRect(x, y, tileW, tileH)];
+        FLIconTileView *tile =
+            [[FLIconTileView alloc] initWithFrame:NSMakeRect(x, y, tileW, tileH)];
         tile.item = self.items[(NSUInteger)i];
         tile.index = i;
         tile.selected = (i == self.selectedIndex);
@@ -472,7 +609,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
     /* Top 1px separator */
     [[NSColor separatorColor] setFill];
-    NSRectFillUsingOperation(NSMakeRect(0, b.size.height - 1.0, b.size.width, 1.0), NSCompositingOperationSourceOver);
+    NSRectFillUsingOperation(NSMakeRect(0, b.size.height - 1.0, b.size.width, 1.0),
+                             NSCompositingOperationSourceOver);
 
     [self.segmentRects removeAllObjects];
     [self.segmentPaths removeAllObjects];
@@ -485,7 +623,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         NSArray<NSString *> *comps = [std pathComponents];
         NSString *acc = @"/";
         for (NSString *c in comps) {
-            if ([c isEqualToString:@"/"] || c.length == 0) continue;
+            if ([c isEqualToString:@"/"] || c.length == 0)
+                continue;
             acc = [acc stringByAppendingPathComponent:c];
             [parts addObject:acc];
             [labels addObject:c];
@@ -505,12 +644,14 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
         NSString *lbl = labels[i];
         NSDictionary *attrs = @{
-            NSFontAttributeName: isLast ? lastFont : font,
-            NSForegroundColorAttributeName: isLast ? [NSColor labelColor] : [NSColor secondaryLabelColor],
+            NSFontAttributeName : isLast ? lastFont : font,
+            NSForegroundColorAttributeName : isLast ? [NSColor labelColor]
+                                                    : [NSColor secondaryLabelColor],
         };
         NSSize sz = [lbl sizeWithAttributes:attrs];
         CGFloat segW = (icon ? 16.0 : 0.0) + ceil(sz.width) + 6.0;
-        if (x + segW > b.size.width - 10.0) break;
+        if (x + segW > b.size.width - 10.0)
+            break;
 
         NSRect segRect = NSMakeRect(x, 1.0, segW, b.size.height - 2.0);
         [self.segmentRects addObject:[NSValue valueWithRect:segRect]];
@@ -518,7 +659,10 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
         if (icon) {
             NSRect ir = NSMakeRect(x, floor((b.size.height - 12.0) * 0.5), 12.0, 12.0);
-            [icon drawInRect:ir fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+            [icon drawInRect:ir
+                    fromRect:NSZeroRect
+                   operation:NSCompositingOperationSourceOver
+                    fraction:1.0];
         }
         CGFloat tx = x + (icon ? 16.0 : 0.0);
         CGFloat ty = floor((b.size.height - sz.height) * 0.5);
@@ -527,7 +671,10 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         x += segW;
         if (!isLast && chev && x + 14.0 < b.size.width - 10.0) {
             NSRect cr = NSMakeRect(x + 1.0, floor((b.size.height - 9.0) * 0.5), 9.0, 9.0);
-            [chev drawInRect:cr fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.85];
+            [chev drawInRect:cr
+                    fromRect:NSZeroRect
+                   operation:NSCompositingOperationSourceOver
+                    fraction:0.85];
             x += 14.0;
         }
     }
@@ -568,11 +715,12 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     NSRectFill(b);
 
     [[NSColor separatorColor] setFill];
-    NSRectFillUsingOperation(NSMakeRect(0, b.size.height - 1.0, b.size.width, 1.0), NSCompositingOperationSourceOver);
+    NSRectFillUsingOperation(NSMakeRect(0, b.size.height - 1.0, b.size.width, 1.0),
+                             NSCompositingOperationSourceOver);
 
     NSDictionary *attrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:11.0],
-        NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+        NSFontAttributeName : [NSFont systemFontOfSize:11.0],
+        NSForegroundColorAttributeName : [NSColor secondaryLabelColor],
     };
     NSString *s = self.statusText ?: @"";
     NSSize sz = [s sizeWithAttributes:attrs];
@@ -605,9 +753,11 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
     NSPasteboard *pb = [sender draggingPasteboard];
-    if (![[pb types] containsObject:NSPasteboardTypeFileURL]) return NO;
-    NSArray *urls = [pb readObjectsForClasses:@[[NSURL class]] options:nil];
-    if (urls.count > 0 && [self.dropDelegate respondsToSelector:@selector(handleDroppedFileURLs:)]) {
+    if (![[pb types] containsObject:NSPasteboardTypeFileURL])
+        return NO;
+    NSArray *urls = [pb readObjectsForClasses:@[ [NSURL class] ] options:nil];
+    if (urls.count > 0 &&
+        [self.dropDelegate respondsToSelector:@selector(handleDroppedFileURLs:)]) {
         return [self.dropDelegate handleDroppedFileURLs:urls];
     }
     return NO;
@@ -619,7 +769,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 /* FLBrowserController                                                       */
 /* ========================================================================= */
 
-@interface FLBrowserController () <FLSidebarViewDelegate, FLFileTableKeyDelegate, FLDropTargetDelegate>
+@interface FLBrowserController () <FLSidebarViewDelegate, FLFileTableKeyDelegate,
+                                   FLDropTargetDelegate>
 
 @property (nonatomic, readwrite, strong) NSWindow *window;
 @property (nonatomic, readwrite, copy) NSString *currentPath;
@@ -662,6 +813,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 /* Inspector */
 @property (nonatomic, strong) FLInspectorPanel *inspectorPanel;
 @property (nonatomic, assign) BOOL isClosing;
+@property (nonatomic, assign) BOOL isClampingFrame;
 
 @end
 
@@ -701,8 +853,10 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     CGFloat wx = 160.0, wy = 118.0;
     const char *envX = getenv("ATLAS_WINDOW_X");
     const char *envY = getenv("ATLAS_WINDOW_Y");
-    if (envX && envX[0]) wx = (CGFloat)atof(envX);
-    if (envY && envY[0]) wy = (CGFloat)atof(envY);
+    if (envX && envX[0])
+        wx = (CGFloat)atof(envX);
+    if (envY && envY[0])
+        wy = (CGFloat)atof(envY);
     NSRect winRect = NSMakeRect(wx, wy, 960, 584);
     NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                        NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
@@ -717,7 +871,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.window setDelegate:self];
     FLApplyAppearance(FLIsDarkMode(), self.window);
     [self.window setBackgroundColor:[NSColor windowBackgroundColor]];
-    [self.window registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+    [self.window registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
 
     NSView *content = [self.window contentView];
     NSRect cb = [content bounds];
@@ -730,15 +884,17 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
     /* Left frosted sidebar (212pt) */
     CGFloat sidebarW = 212.0;
-    self.sidebarView = [[FLSidebarView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
+    self.sidebarView =
+        [[FLSidebarView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
     self.sidebarView.delegate = self;
     [self.sidebarView setAutoresizingMask:NSViewHeightSizable];
 
     /* Right content container */
     CGFloat rightW = cb.size.width - sidebarW - 1.0;
-    self.rightContainer = [[FLDropContainerView alloc] initWithFrame:NSMakeRect(sidebarW + 1.0, 0, rightW, cb.size.height)];
+    self.rightContainer = [[FLDropContainerView alloc]
+        initWithFrame:NSMakeRect(sidebarW + 1.0, 0, rightW, cb.size.height)];
     self.rightContainer.dropDelegate = self;
-    [self.rightContainer registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+    [self.rightContainer registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
     [self.rightContainer setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
 
     [self _buildToolbarInContainer:self.rightContainer];
@@ -755,13 +911,15 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     NSRect cb = [container bounds];
     CGFloat tbH = 50.0;
 
-    self.toolbarEffectView = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, cb.size.height - tbH, cb.size.width, tbH)];
+    self.toolbarEffectView = [[NSVisualEffectView alloc]
+        initWithFrame:NSMakeRect(0, cb.size.height - tbH, cb.size.width, tbH)];
     [self.toolbarEffectView setMaterial:NSVisualEffectMaterialHeaderView];
     [self.toolbarEffectView setBlendingMode:NSVisualEffectBlendingModeWithinWindow];
     [self.toolbarEffectView setState:NSVisualEffectStateFollowsWindowActiveState];
     [self.toolbarEffectView setAutoresizingMask:(NSViewWidthSizable | NSViewMinYMargin)];
 
-    self.toolbarContent = [[FLToolbarContentView alloc] initWithFrame:[self.toolbarEffectView bounds]];
+    self.toolbarContent =
+        [[FLToolbarContentView alloc] initWithFrame:[self.toolbarEffectView bounds]];
     [self.toolbarContent setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
     [self.toolbarEffectView addSubview:self.toolbarContent];
 
@@ -785,7 +943,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
     /* Live search field */
     CGFloat searchW = 166.0;
-    self.searchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(rightEdge - searchW, 12, searchW, 26)];
+    self.searchField =
+        [[NSSearchField alloc] initWithFrame:NSMakeRect(rightEdge - searchW, 12, searchW, 26)];
     [[self.searchField cell] setPlaceholderString:@"Filter"];
     [self.searchField setAutoresizingMask:NSViewMinXMargin];
     [self.searchField setTarget:self];
@@ -795,10 +954,15 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
                                              selector:@selector(_searchTextDidChange:)
                                                  name:NSControlTextDidChangeNotification
                                                object:self.searchField];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(_searchTextDidEndEditing:)
+                                                 name:NSControlTextDidEndEditingNotification
+                                               object:self.searchField];
     rightEdge -= (searchW + 10.0);
 
     /* Action buttons: Trash, Info, New Folder */
-    self.trashButton = [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(rightEdge - 28, 11, 28, 28)];
+    self.trashButton =
+        [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(rightEdge - 28, 11, 28, 28)];
     self.trashButton.symbolName = @"trash";
     self.trashButton.destructive = YES;
     self.trashButton.target = self;
@@ -807,7 +971,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.toolbarContent addSubview:self.trashButton];
     rightEdge -= 34.0;
 
-    self.infoButton = [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(rightEdge - 28, 11, 28, 28)];
+    self.infoButton =
+        [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(rightEdge - 28, 11, 28, 28)];
     self.infoButton.symbolName = @"info.circle";
     self.infoButton.target = self;
     self.infoButton.action = @selector(showGetInfo:);
@@ -815,7 +980,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.toolbarContent addSubview:self.infoButton];
     rightEdge -= 34.0;
 
-    self.createFolderButton = [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(rightEdge - 28, 11, 28, 28)];
+    self.createFolderButton =
+        [[FLToolbarIconButton alloc] initWithFrame:NSMakeRect(rightEdge - 28, 11, 28, 28)];
     self.createFolderButton.symbolName = @"folder.badge.plus";
     self.createFolderButton.target = self;
     self.createFolderButton.action = @selector(newFolder:);
@@ -825,7 +991,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
     /* View-mode NSSegmentedControl (List | Grid) */
     CGFloat segW = 92.0;
-    self.viewModeControl = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(rightEdge - segW, 12, segW, 26)];
+    self.viewModeControl =
+        [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(rightEdge - segW, 12, segW, 26)];
     [self.viewModeControl setSegmentCount:2];
     [self.viewModeControl setWidth:44.0 forSegment:0];
     [self.viewModeControl setWidth:44.0 forSegment:1];
@@ -849,19 +1016,31 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.toolbarContent addSubview:self.emptyTrashButton];
 
     self.toolbarContent.titleMinX = 82.0;
-    self.toolbarContent.titleMaxX = rightEdge - 8.0;
+    [self _updateToolbarTitleBounds];
 
     [container addSubview:self.toolbarEffectView];
+}
+
+- (void)_updateToolbarTitleBounds {
+    if (!self.toolbarContent || !self.viewModeControl)
+        return;
+    CGFloat rightBound = self.viewModeControl.frame.origin.x - 10.0;
+    if (self.emptyTrashButton && ![self.emptyTrashButton isHidden]) {
+        rightBound = MIN(rightBound, self.emptyTrashButton.frame.origin.x - 10.0);
+    }
+    self.toolbarContent.titleMaxX = rightBound;
 }
 
 - (void)_buildBottomBarsInContainer:(NSView *)container {
     NSRect cb = [container bounds];
 
-    self.statusBarView = [[FLStatusBarView alloc] initWithFrame:NSMakeRect(0, 0, cb.size.width, 26.0)];
+    self.statusBarView =
+        [[FLStatusBarView alloc] initWithFrame:NSMakeRect(0, 0, cb.size.width, 26.0)];
     [self.statusBarView setAutoresizingMask:(NSViewWidthSizable | NSViewMaxYMargin)];
     [container addSubview:self.statusBarView];
 
-    self.pathBarView = [[FLPathBarView alloc] initWithFrame:NSMakeRect(0, 26.0, cb.size.width, 26.0)];
+    self.pathBarView =
+        [[FLPathBarView alloc] initWithFrame:NSMakeRect(0, 26.0, cb.size.width, 26.0)];
     self.pathBarView.target = self;
     self.pathBarView.navigateAction = @selector(_pathBarClicked:);
     [self.pathBarView setAutoresizingMask:(NSViewWidthSizable | NSViewMaxYMargin)];
@@ -872,7 +1051,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     NSRect cb = [container bounds];
     CGFloat bottomH = 52.0;
     CGFloat topH = 50.0;
-    NSRect contentRect = NSMakeRect(0, bottomH, cb.size.width, MAX(120.0, cb.size.height - topH - bottomH));
+    NSRect contentRect =
+        NSMakeRect(0, bottomH, cb.size.width, MAX(120.0, cb.size.height - topH - bottomH));
 
     /* ---- List View (NSTableView) ---- */
     self.listScrollView = [[NSScrollView alloc] initWithFrame:contentRect];
@@ -900,11 +1080,15 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     NSTableColumn *nameCol = [[NSTableColumn alloc] initWithIdentifier:@"name"];
     [[nameCol headerCell] setStringValue:@"Name ▴"];
     FLSetColumnFloatProp(nameCol, @selector(setMinWidth:), 160.0);
-    FLSetColumnFloatProp(nameCol, @selector(setWidth:), 270.0);
+    FLSetColumnFloatProp(nameCol, @selector(setWidth:), 250.0);
     [nameCol setEditable:NO];
     FLFileNameCell *nameCell = [[FLFileNameCell alloc] initTextCell:@""];
     [nameCell setFont:[NSFont systemFontOfSize:13.0]];
+    [nameCell setWraps:NO];
     [nameCell setLineBreakMode:NSLineBreakByTruncatingTail];
+    if ([nameCell respondsToSelector:@selector(setUsesSingleLineMode:)]) {
+        [nameCell setUsesSingleLineMode:YES];
+    }
     [nameCol setDataCell:nameCell];
     [self.tableView addTableColumn:nameCol];
 
@@ -913,26 +1097,45 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     FLSetColumnFloatProp(modCol, @selector(setMinWidth:), 120.0);
     FLSetColumnFloatProp(modCol, @selector(setWidth:), 186.0);
     [modCol setEditable:NO];
-    [[modCol dataCell] setFont:[NSFont systemFontOfSize:12.0]];
-    [[modCol dataCell] setLineBreakMode:NSLineBreakByTruncatingTail];
+    FLTableTextCell *modCell = [[FLTableTextCell alloc] initTextCell:@""];
+    [modCell setFont:[NSFont systemFontOfSize:12.0]];
+    [modCell setWraps:NO];
+    [modCell setLineBreakMode:NSLineBreakByTruncatingTail];
+    if ([modCell respondsToSelector:@selector(setUsesSingleLineMode:)]) {
+        [modCell setUsesSingleLineMode:YES];
+    }
+    [modCol setDataCell:modCell];
     [self.tableView addTableColumn:modCol];
 
     NSTableColumn *sizeCol = [[NSTableColumn alloc] initWithIdentifier:@"size"];
     [[sizeCol headerCell] setStringValue:@"Size"];
     FLSetColumnFloatProp(sizeCol, @selector(setMinWidth:), 64.0);
-    FLSetColumnFloatProp(sizeCol, @selector(setWidth:), 86.0);
+    FLSetColumnFloatProp(sizeCol, @selector(setWidth:), 84.0);
     [sizeCol setEditable:NO];
-    [[sizeCol dataCell] setFont:[NSFont systemFontOfSize:12.0]];
-    [[sizeCol dataCell] setAlignment:NSTextAlignmentRight];
+    FLTableTextCell *sizeCell = [[FLTableTextCell alloc] initTextCell:@""];
+    [sizeCell setFont:[NSFont systemFontOfSize:12.0]];
+    [sizeCell setAlignment:NSTextAlignmentRight];
+    [sizeCell setWraps:NO];
+    [sizeCell setLineBreakMode:NSLineBreakByTruncatingTail];
+    if ([sizeCell respondsToSelector:@selector(setUsesSingleLineMode:)]) {
+        [sizeCell setUsesSingleLineMode:YES];
+    }
+    [sizeCol setDataCell:sizeCell];
     [self.tableView addTableColumn:sizeCol];
 
     NSTableColumn *kindCol = [[NSTableColumn alloc] initWithIdentifier:@"kind"];
     [[kindCol headerCell] setStringValue:@"Kind"];
-    FLSetColumnFloatProp(kindCol, @selector(setMinWidth:), 80.0);
+    FLSetColumnFloatProp(kindCol, @selector(setMinWidth:), 110.0);
     FLSetColumnFloatProp(kindCol, @selector(setWidth:), 164.0);
     [kindCol setEditable:NO];
-    [[kindCol dataCell] setFont:[NSFont systemFontOfSize:12.0]];
-    [[kindCol dataCell] setLineBreakMode:NSLineBreakByTruncatingTail];
+    FLTableTextCell *kindCell = [[FLTableTextCell alloc] initTextCell:@""];
+    [kindCell setFont:[NSFont systemFontOfSize:12.0]];
+    [kindCell setWraps:NO];
+    [kindCell setLineBreakMode:NSLineBreakByTruncatingTail];
+    if ([kindCell respondsToSelector:@selector(setUsesSingleLineMode:)]) {
+        [kindCell setUsesSingleLineMode:YES];
+    }
+    [kindCol setDataCell:kindCell];
     [self.tableView addTableColumn:kindCol];
 
     [self.tableView setDataSource:self];
@@ -953,7 +1156,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.gridScrollView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
     [self.gridScrollView setHidden:YES];
 
-    self.gridView = [[FLIconGridView alloc] initWithFrame:NSMakeRect(0, 0, contentRect.size.width, contentRect.size.height)];
+    self.gridView = [[FLIconGridView alloc]
+        initWithFrame:NSMakeRect(0, 0, contentRect.size.width, contentRect.size.height)];
     self.gridView.selectedIndex = -1;
     self.gridView.target = self;
     self.gridView.selectionAction = @selector(_gridSelectionChanged:);
@@ -962,45 +1166,129 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [container addSubview:self.gridScrollView];
 }
 
+- (NSRect)_workAreaForScreen:(nullable NSScreen *)screen {
+    NSScreen *scr = screen ?: [self.window screen] ?: [NSScreen mainScreen];
+    NSRect sf = scr ? [scr frame] : NSMakeRect(0.0, 0.0, 1280.0, 800.0);
+    if (sf.size.width <= 0.0 || sf.size.height <= 0.0) {
+        sf = NSMakeRect(0.0, 0.0, 1280.0, 800.0);
+    }
+    CGFloat scale = (scr && [scr respondsToSelector:@selector(backingScaleFactor)])
+                        ? [scr backingScaleFactor]
+                        : 1.0;
+    if (scale < 1.0)
+        scale = 1.0;
+    HarmonyRectPt wa = hm_work_area_pt(sf.size.width, sf.size.height, kFLDockReservePt);
+    CGFloat extraTop = 0.0;
+    if (scale > 1.0 && sf.size.height <= 900.0) {
+        extraTop =
+            MAX(0.0, ((CGFloat)HM_MENUBAR_HEIGHT_PT * scale) - (CGFloat)HM_MENUBAR_HEIGHT_PT);
+    }
+    NSRect harmonyArea = NSMakeRect(sf.origin.x + wa.x, sf.origin.y + kFLDockReservePt, wa.width,
+                                    MAX(240.0, wa.height - extraTop));
+    if (scr) {
+        NSRect vf = [scr visibleFrame];
+        if (vf.size.width > 100.0 && vf.size.height > 100.0) {
+            NSRect inter = NSIntersectionRect(vf, harmonyArea);
+            if (inter.size.width >= 320.0 && inter.size.height >= 240.0) {
+                return inter;
+            }
+        }
+    }
+    return harmonyArea;
+}
+
+- (NSRect)_clampFrameToWorkArea:(NSRect)frame forScreen:(nullable NSScreen *)screen {
+    NSRect wa = [self _workAreaForScreen:screen];
+    NSSize minSz = self.window ? [self.window minSize] : NSMakeSize(760.0, 480.0);
+    if (frame.size.width > wa.size.width)
+        frame.size.width = wa.size.width;
+    if (frame.size.height > wa.size.height)
+        frame.size.height = wa.size.height;
+    if (minSz.width > 0.0 && wa.size.width >= minSz.width && frame.size.width < minSz.width) {
+        frame.size.width = minSz.width;
+    }
+    if (minSz.height > 0.0 && wa.size.height >= minSz.height && frame.size.height < minSz.height) {
+        frame.size.height = minSz.height;
+    }
+    if (frame.origin.x < NSMinX(wa))
+        frame.origin.x = NSMinX(wa);
+    if (NSMaxX(frame) > NSMaxX(wa))
+        frame.origin.x = MAX(NSMinX(wa), NSMaxX(wa) - frame.size.width);
+    if (frame.origin.y < NSMinY(wa))
+        frame.origin.y = NSMinY(wa);
+    if (NSMaxY(frame) > NSMaxY(wa))
+        frame.origin.y = MAX(NSMinY(wa), NSMaxY(wa) - frame.size.height);
+    return frame;
+}
+
+- (NSRect)clampedStandardFrame {
+    NSRect wa = [self _workAreaForScreen:[self.window screen]];
+    NSRect target = wa;
+    if (wa.size.width > 780.0 && wa.size.height > 500.0) {
+        target = NSInsetRect(wa, 4.0, 4.0);
+    }
+    return [self _clampFrameToWorkArea:target forScreen:[self.window screen]];
+}
+
 - (void)_layoutTableColumns {
-    CGFloat avail = self.listScrollView.bounds.size.width - 28.0;
-    if (avail < 400.0) avail = 700.0;
-    CGFloat sizeW = 86.0;
-    CGFloat modW = 190.0;
-    CGFloat kindW = 152.0;
+    CGFloat scrollW = self.listScrollView.bounds.size.width;
+    if (scrollW < 420.0)
+        scrollW = 740.0;
+    /* Account for 4 columns * 6pt intercellSpacing (24pt) + inset/scroller margin (24pt). */
+    CGFloat avail = MAX(400.0, scrollW - 48.0);
+    CGFloat sizeW = 84.0;
+    CGFloat modW = 186.0;
+    CGFloat kindW = 164.0;
     CGFloat nameW = MAX(180.0, avail - sizeW - modW - kindW);
+    if (nameW + modW + sizeW + kindW > avail) {
+        CGFloat excess = (nameW + modW + sizeW + kindW) - avail;
+        CGFloat trimMod = MIN(40.0, excess * 0.5);
+        modW -= trimMod;
+        kindW = MAX(124.0, kindW - (excess - trimMod));
+    }
 
     NSTableColumn *nameCol = [self.tableView tableColumnWithIdentifier:@"name"];
-    NSTableColumn *modCol  = [self.tableView tableColumnWithIdentifier:@"modified"];
+    NSTableColumn *modCol = [self.tableView tableColumnWithIdentifier:@"modified"];
     NSTableColumn *sizeCol = [self.tableView tableColumnWithIdentifier:@"size"];
     NSTableColumn *kindCol = [self.tableView tableColumnWithIdentifier:@"kind"];
 
     FLSetColumnFloatProp(nameCol, @selector(setWidth:), nameW);
-    FLSetColumnFloatProp(modCol,  @selector(setWidth:), modW);
+    FLSetColumnFloatProp(modCol, @selector(setWidth:), modW);
     FLSetColumnFloatProp(sizeCol, @selector(setWidth:), sizeW);
     FLSetColumnFloatProp(kindCol, @selector(setWidth:), kindW);
 
     [self.tableView tile];
+    if (kindCol && [kindCol width] < 120.0) {
+        FLSetColumnFloatProp(kindCol, @selector(setWidth:), 120.0);
+    }
     [self.tableView setNeedsDisplay:YES];
     [[self.tableView headerView] setNeedsDisplay:YES];
 }
 
 - (void)showWindow {
     [self.window center];
-    NSRect f = [self.window frame];
+    NSRect f = [self _clampFrameToWorkArea:[self.window frame] forScreen:[self.window screen]];
     if (f.origin.y < 116.0) {
-        f.origin.y = 116.0;
-        [self.window setFrame:f display:NO];
+        NSRect wa = [self _workAreaForScreen:[self.window screen]];
+        if (116.0 + f.size.height <= NSMaxY(wa)) {
+            f.origin.y = 116.0;
+        }
     }
+    [self.window setFrame:f display:NO];
+    [self.splitView adjustSubviews];
+    [self _updateToolbarTitleBounds];
     [self _layoutTableColumns];
+    [[self.listScrollView contentView] scrollToPoint:NSZeroPoint];
+    [self.listScrollView reflectScrolledClipView:[self.listScrollView contentView]];
+    [self.tableView reloadData];
+    if (self.displayedItems.count > 0) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    }
+    [self.listScrollView setNeedsDisplay:YES];
+    [self.tableView setNeedsDisplay:YES];
     [NSApp activateIgnoringOtherApps:YES];
     [self.window makeKeyAndOrderFront:nil];
     [self.window makeMainWindow];
-    if (self.displayedItems.count > 0) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
-        [self.tableView reloadData];
-    }
-    [self.window displayIfNeeded];
     [self _emitGateMarker:@"LAUNCH_READY" detail:self.currentPath];
 }
 
@@ -1012,13 +1300,14 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 }
 
 - (void)_clearTitlebarBacking {
-    if (!self.window || self.isClosing) return;
+    if (!self.window || self.isClosing)
+        return;
     NSView *themeFrame = [[self.window contentView] superview];
     if (themeFrame && [self.window isVisible] && [themeFrame lockFocusIfCanDraw]) {
         NSRect tb = [themeFrame bounds];
         CGFloat titleH = 34.0;
-        NSRect titleBarRect = NSMakeRect(0.0, MAX(0.0, tb.size.height - titleH),
-                                         tb.size.width, MIN(titleH, tb.size.height));
+        NSRect titleBarRect = NSMakeRect(0.0, MAX(0.0, tb.size.height - titleH), tb.size.width,
+                                         MIN(titleH, tb.size.height));
         CGContextRef ctx = (CGContextRef)[[NSGraphicsContext currentContext] graphicsPort];
         if (ctx) {
             CGContextClearRect(ctx, NSRectToCGRect(titleBarRect));
@@ -1028,7 +1317,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 }
 
 - (void)_invalidateTitlebarAndChrome {
-    if (!self.window || self.isClosing) return;
+    if (!self.window || self.isClosing)
+        return;
     [self _clearTitlebarBacking];
     NSView *themeFrame = [[self.window contentView] superview];
     if (themeFrame) {
@@ -1046,7 +1336,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 /* ========================================================================= */
 
 - (void)navigateToPath:(NSString *)path pushHistory:(BOOL)pushHistory {
-    if (!path || path.length == 0 || self.isClosing) return;
+    if (!path || path.length == 0 || self.isClosing)
+        return;
     NSString *std = [path stringByStandardizingPath];
     BOOL isDir = NO;
     if (![[NSFileManager defaultManager] fileExistsAtPath:std isDirectory:&isDir] || !isDir) {
@@ -1077,9 +1368,10 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.window setTitle:[NSString stringWithFormat:@"Atlas — %@", title]];
     self.toolbarContent.folderTitle = title;
 
-    BOOL isTrash = [[std stringByStandardizingPath] isEqualToString:[[FLFileModel trashDirectory] stringByStandardizingPath]];
+    BOOL isTrash = [[std stringByStandardizingPath]
+        isEqualToString:[[FLFileModel trashDirectory] stringByStandardizingPath]];
     [self.emptyTrashButton setHidden:!isTrash];
-    self.toolbarContent.titleMaxX = self.viewModeControl.frame.origin.x - (isTrash ? 104.0 : 12.0);
+    [self _updateToolbarTitleBounds];
 
     [self _updateNavigationButtons];
     [self reloadDirectory];
@@ -1089,7 +1381,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (void)_updateNavigationButtons {
     self.backButton.enabled = (self.historyIndex > 0);
-    self.forwardButton.enabled = (self.historyIndex >= 0 && self.historyIndex < (NSInteger)self.history.count - 1);
+    self.forwardButton.enabled =
+        (self.historyIndex >= 0 && self.historyIndex < (NSInteger)self.history.count - 1);
     [self.backButton setNeedsDisplay:YES];
     [self.forwardButton setNeedsDisplay:YES];
 }
@@ -1112,46 +1405,77 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (void)goEnclosingFolder:(nullable id)sender {
     (void)sender;
-    if (!self.currentPath || [self.currentPath isEqualToString:@"/"]) return;
+    if (!self.currentPath || [self.currentPath isEqualToString:@"/"])
+        return;
     NSString *parent = [self.currentPath stringByDeletingLastPathComponent];
-    if (parent.length == 0) parent = @"/";
+    if (parent.length == 0)
+        parent = @"/";
     [self navigateToPath:parent pushHistory:YES];
 }
 
 - (void)reloadDirectory {
     NSError *err = nil;
-    self.allItems = [FLFileModel contentsOfDirectoryAtPath:self.currentPath showHidden:NO error:&err];
+    self.allItems = [FLFileModel contentsOfDirectoryAtPath:self.currentPath
+                                                showHidden:NO
+                                                     error:&err];
     [self _applyFilterAndSort];
 }
 
 - (void)_applyFilterAndSort {
-    NSArray<FLFileItem *> *filtered = [FLFileModel filterItems:self.allItems withQuery:self.searchQuery];
-    self.displayedItems = [FLFileModel sortItems:filtered byKey:self.sortKey ascending:self.sortAscending];
+    if (self.allItems.count == 0 && self.currentPath.length > 0) {
+        self.allItems = [FLFileModel contentsOfDirectoryAtPath:self.currentPath
+                                                    showHidden:NO
+                                                         error:nil];
+    }
+    NSString *cleanQuery = FLSanitizeSearchQuery(self.searchQuery);
+    NSArray<FLFileItem *> *filtered = [FLFileModel filterItems:self.allItems withQuery:cleanQuery];
+    self.displayedItems = [FLFileModel sortItems:filtered
+                                           byKey:self.sortKey
+                                       ascending:self.sortAscending];
 
+    [[self.listScrollView contentView] scrollToPoint:NSZeroPoint];
+    [self.listScrollView reflectScrolledClipView:[self.listScrollView contentView]];
     [self.tableView reloadData];
-    if (self.displayedItems.count > 0 && [self.tableView selectedRow] < 0) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [self.tableView tile];
+
+    if (self.displayedItems.count > 0) {
+        NSInteger curSel = [self.tableView selectedRow];
+        if (curSel < 0 || curSel >= (NSInteger)self.displayedItems.count) {
+            [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0]
+                        byExtendingSelection:NO];
+        }
+    } else {
+        [self.tableView deselectAll:nil];
     }
 
     self.gridView.items = self.displayedItems;
     NSInteger selIdx = [self.tableView selectedRow];
-    self.gridView.selectedIndex = (selIdx >= 0 && selIdx < (NSInteger)self.displayedItems.count) ? selIdx : -1;
+    self.gridView.selectedIndex =
+        (selIdx >= 0 && selIdx < (NSInteger)self.displayedItems.count) ? selIdx : -1;
     [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
 
     [self _updateStatusAndCounts];
+    [self.listScrollView setNeedsDisplay:YES];
+    [[self.listScrollView contentView] setNeedsDisplay:YES];
+    [self.tableView setNeedsDisplay:YES];
     [self.toolbarEffectView setNeedsDisplay:YES];
     [self.toolbarContent setNeedsDisplay:YES];
+    if ([self.window isVisible]) {
+        [self.window displayIfNeeded];
+    }
 }
 
 - (void)_updateStatusAndCounts {
     NSUInteger n = self.displayedItems.count;
-    NSString *countStr = (n == 1) ? @"1 item" : [NSString stringWithFormat:@"%lu items", (unsigned long)n];
+    NSString *countStr =
+        (n == 1) ? @"1 item" : [NSString stringWithFormat:@"%lu items", (unsigned long)n];
     self.toolbarContent.itemCountText = countStr;
 
     NSString *freeStr = [FLFileModel freeSpaceStringForPath:self.currentPath];
     FLFileItem *sel = [self _selectedItem];
     if (sel) {
-        self.statusBarView.statusText = [NSString stringWithFormat:@"1 of %@ selected  •  %@", countStr, freeStr];
+        self.statusBarView.statusText =
+            [NSString stringWithFormat:@"1 of %@ selected  •  %@", countStr, freeStr];
     } else {
         self.statusBarView.statusText = [NSString stringWithFormat:@"%@, %@", countStr, freeStr];
     }
@@ -1161,7 +1485,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 }
 
 - (nullable FLFileItem *)_selectedItem {
-    NSInteger idx = (self.viewMode == FLViewModeList) ? [self.tableView selectedRow] : self.gridView.selectedIndex;
+    NSInteger idx = (self.viewMode == FLViewModeList) ? [self.tableView selectedRow]
+                                                      : self.gridView.selectedIndex;
     if (idx >= 0 && idx < (NSInteger)self.displayedItems.count) {
         return self.displayedItems[(NSUInteger)idx];
     }
@@ -1174,9 +1499,12 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     if (mode == FLViewModeList) {
         [self.listScrollView setHidden:NO];
         [self.gridScrollView setHidden:YES];
-        if (self.gridView.selectedIndex >= 0 && self.gridView.selectedIndex < (NSInteger)self.displayedItems.count) {
-            [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.gridView.selectedIndex]
-                        byExtendingSelection:NO];
+        if (self.gridView.selectedIndex >= 0 &&
+            self.gridView.selectedIndex < (NSInteger)self.displayedItems.count) {
+            [self.tableView
+                    selectRowIndexes:[NSIndexSet
+                                         indexSetWithIndex:(NSUInteger)self.gridView.selectedIndex]
+                byExtendingSelection:NO];
         }
         [self.tableView reloadData];
     } else {
@@ -1184,7 +1512,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         [self.gridScrollView setHidden:NO];
         NSInteger r = [self.tableView selectedRow];
         self.gridView.items = self.displayedItems;
-        self.gridView.selectedIndex = (r >= 0 && r < (NSInteger)self.displayedItems.count) ? r : (self.displayedItems.count > 0 ? 0 : -1);
+        self.gridView.selectedIndex = (r >= 0 && r < (NSInteger)self.displayedItems.count)
+                                          ? r
+                                          : (self.displayedItems.count > 0 ? 0 : -1);
         [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
     }
     [self _updateStatusAndCounts];
@@ -1196,30 +1526,121 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self setViewMode:([sender selectedSegment] == 1 ? FLViewModeGrid : FLViewModeList)];
 }
 
+- (NSString *)_currentSearchFieldText {
+    NSText *editor = [self.searchField currentEditor];
+    NSString *raw = editor ? [editor string] : [self.searchField stringValue];
+    return FLSanitizeSearchQuery(raw);
+}
+
 - (void)setSearchQuery:(NSString *)query {
-    _searchQuery = [query copy] ?: @"";
+    NSString *clean = FLSanitizeSearchQuery(query);
+    _searchQuery = [clean copy];
     if (![[self.searchField stringValue] isEqualToString:_searchQuery]) {
         [self.searchField setStringValue:_searchQuery];
     }
     [self _applyFilterAndSort];
-    [self _emitGateMarker:@"SEARCH_READY" detail:[NSString stringWithFormat:@"%lu", (unsigned long)self.displayedItems.count]];
+    [self _emitGateMarker:@"SEARCH_READY"
+                   detail:[NSString
+                              stringWithFormat:@"%lu", (unsigned long)self.displayedItems.count]];
 }
 
 - (void)focusSearchField:(nullable id)sender {
     (void)sender;
     [self.window makeFirstResponder:self.searchField];
+    if ([self.searchField respondsToSelector:@selector(selectText:)]) {
+        [self.searchField selectText:nil];
+    }
 }
 
 - (void)_searchFieldAction:(id)sender {
     (void)sender;
-    _searchQuery = [[self.searchField stringValue] copy] ?: @"";
+    _searchQuery = [[self _currentSearchFieldText] copy];
     [self _applyFilterAndSort];
 }
 
 - (void)_searchTextDidChange:(NSNotification *)note {
     (void)note;
-    _searchQuery = [[self.searchField stringValue] copy] ?: @"";
+    _searchQuery = [[self _currentSearchFieldText] copy];
     [self _applyFilterAndSort];
+}
+
+- (void)_searchTextDidEndEditing:(NSNotification *)note {
+    (void)note;
+    _searchQuery = [[self _currentSearchFieldText] copy];
+    [self _applyFilterAndSort];
+}
+
+- (BOOL)isSearchFieldFirstResponder {
+    if (!self.window || !self.searchField)
+        return NO;
+    NSResponder *fr = [self.window firstResponder];
+    if (!fr)
+        return NO;
+    if (fr == self.searchField || fr == [self.searchField currentEditor])
+        return YES;
+    if ([fr isKindOfClass:[NSText class]]) {
+        NSView *tv = (NSView *)fr;
+        if ([tv isDescendantOf:self.searchField])
+            return YES;
+        if ([(NSText *)fr delegate] == (id)self.searchField)
+            return YES;
+    }
+    return NO;
+}
+
+- (BOOL)performTextEditAction:(SEL)action sender:(nullable id)sender {
+    if (!self.window || !action)
+        return NO;
+    NSResponder *fr = [self.window firstResponder];
+    BOOL isTextResponder = [self isSearchFieldFirstResponder] ||
+                           [fr isKindOfClass:[NSText class]] ||
+                           [fr isKindOfClass:[NSTextField class]];
+    if (!isTextResponder)
+        return NO;
+
+    id target = fr;
+    if (fr == self.searchField && [self.searchField currentEditor]) {
+        target = [self.searchField currentEditor];
+    }
+    if ([target respondsToSelector:action]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [target performSelector:action withObject:sender];
+#pragma clang diagnostic pop
+        if ([self isSearchFieldFirstResponder] &&
+            (action == @selector(cut:) || action == @selector(paste:))) {
+            _searchQuery = [[self _currentSearchFieldText] copy];
+            [self _applyFilterAndSort];
+        }
+        return YES;
+    }
+    return [NSApp sendAction:action to:nil from:sender];
+}
+
+- (void)selectAllItems:(nullable id)sender {
+    if ([self performTextEditAction:@selector(selectAll:) sender:sender]) {
+        return;
+    }
+    if (self.viewMode == FLViewModeList && self.displayedItems.count > 0) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+        [self _updateStatusAndCounts];
+    }
+}
+
+- (NSRect)toolbarItemCountRect {
+    return self.toolbarContent ? [self.toolbarContent itemCountRect] : NSZeroRect;
+}
+
+- (NSRect)viewModeControlFrame {
+    return self.viewModeControl ? self.viewModeControl.frame : NSZeroRect;
+}
+
+- (NSInteger)tableRowCount {
+    return self.tableView ? [self.tableView numberOfRows] : 0;
+}
+
+- (NSArray<NSTableColumn *> *)tableColumns {
+    return self.tableView ? ([self.tableView tableColumns] ?: @[]) : @[];
 }
 
 - (void)_pathBarClicked:(FLPathBarView *)bar {
@@ -1230,8 +1651,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (void)_gridSelectionChanged:(FLIconGridView *)grid {
     if (grid.selectedIndex >= 0 && grid.selectedIndex < (NSInteger)self.displayedItems.count) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)grid.selectedIndex]
-                    byExtendingSelection:NO];
+        [self.tableView
+                selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)grid.selectedIndex]
+            byExtendingSelection:NO];
     }
     [self _updateStatusAndCounts];
 }
@@ -1244,7 +1666,10 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     (void)sender;
     NSString *created = nil;
     NSError *err = nil;
-    if ([FLFileOps createNewFolderInDirectory:self.currentPath baseName:@"untitled folder" createdPath:&created error:&err]) {
+    if ([FLFileOps createNewFolderInDirectory:self.currentPath
+                                     baseName:@"untitled folder"
+                                  createdPath:&created
+                                        error:&err]) {
         [self reloadDirectory];
         [self _selectItemAtPath:created];
     } else if (err) {
@@ -1253,10 +1678,12 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 }
 
 - (void)_selectItemAtPath:(nullable NSString *)path {
-    if (!path) return;
+    if (!path)
+        return;
     for (NSUInteger i = 0; i < self.displayedItems.count; i++) {
         if ([self.displayedItems[i].path isEqualToString:path]) {
-            [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
+            [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:i]
+                        byExtendingSelection:NO];
             [self.tableView scrollRowToVisible:(int)i];
             self.gridView.selectedIndex = (NSInteger)i;
             [self _updateStatusAndCounts];
@@ -1268,7 +1695,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)openSelectedItem:(nullable id)sender {
     (void)sender;
     FLFileItem *item = [self _selectedItem];
-    if (!item) return;
+    if (!item)
+        return;
 
     if (item.isDirectory && !item.isPackage) {
         [self navigateToPath:item.path pushHistory:YES];
@@ -1302,7 +1730,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)renameSelectedItem:(nullable id)sender {
     (void)sender;
     FLFileItem *item = [self _selectedItem];
-    if (!item) return;
+    if (!item)
+        return;
 
     NSAlert *alert = [[NSAlert alloc] init];
     [alert setMessageText:[NSString stringWithFormat:@"Rename \"%@\"", item.name]];
@@ -1330,7 +1759,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)duplicateSelectedItem:(nullable id)sender {
     (void)sender;
     FLFileItem *item = [self _selectedItem];
-    if (!item) return;
+    if (!item)
+        return;
     NSString *newPath = nil;
     NSError *err = nil;
     if ([FLFileOps duplicateItemAtPath:item.path newPath:&newPath error:&err]) {
@@ -1342,15 +1772,17 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)copySelectedItem:(nullable id)sender {
     (void)sender;
     FLFileItem *item = [self _selectedItem];
-    if (!item) return;
-    [FLFileOps copyPathsToPasteboard:@[item.path] cut:NO];
+    if (!item)
+        return;
+    [FLFileOps copyPathsToPasteboard:@[ item.path ] cut:NO];
 }
 
 - (void)cutSelectedItem:(nullable id)sender {
     (void)sender;
     FLFileItem *item = [self _selectedItem];
-    if (!item) return;
-    [FLFileOps copyPathsToPasteboard:@[item.path] cut:YES];
+    if (!item)
+        return;
+    [FLFileOps copyPathsToPasteboard:@[ item.path ] cut:YES];
 }
 
 - (void)pasteItems:(nullable id)sender {
@@ -1359,14 +1791,16 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     NSError *err = nil;
     if ([FLFileOps pasteItemsIntoDirectory:self.currentPath createdPaths:&created error:&err]) {
         [self reloadDirectory];
-        if (created.count > 0) [self _selectItemAtPath:created[0]];
+        if (created.count > 0)
+            [self _selectItemAtPath:created[0]];
     }
 }
 
 - (void)moveSelectedToTrash:(nullable id)sender {
     (void)sender;
     FLFileItem *item = [self _selectedItem];
-    if (!item) return;
+    if (!item)
+        return;
     NSError *err = nil;
     if ([FLFileOps moveItemToTrash:item.path trashedPath:NULL error:&err]) {
         [self reloadDirectory];
@@ -1386,7 +1820,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 /* ========================================================================= */
 
 - (void)applyThemeWithDarkMode:(BOOL)dark {
-    if (!self.window || self.isClosing) return;
+    if (!self.window || self.isClosing)
+        return;
     [self _clearTitlebarBacking];
     FLApplyAppearance(dark, self.window);
     [self.window setBackgroundColor:[NSColor windowBackgroundColor]];
@@ -1451,10 +1886,14 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (BOOL)handleDroppedFileURLs:(NSArray<NSURL *> *)urls {
     NSArray<NSString *> *copied = nil;
     NSError *err = nil;
-    BOOL ok = [FLFileOps copyDroppedURLs:urls intoDirectory:self.currentPath copiedPaths:&copied error:&err];
+    BOOL ok = [FLFileOps copyDroppedURLs:urls
+                           intoDirectory:self.currentPath
+                             copiedPaths:&copied
+                                   error:&err];
     if (ok) {
         [self reloadDirectory];
-        if (copied.count > 0) [self _selectItemAtPath:copied[0]];
+        if (copied.count > 0)
+            [self _selectItemAtPath:copied[0]];
     }
     return ok;
 }
@@ -1466,20 +1905,31 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     return (NSInteger)self.displayedItems.count;
 }
 
-- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+- (id)tableView:(NSTableView *)tableView
+    objectValueForTableColumn:(NSTableColumn *)tableColumn
+                          row:(NSInteger)row {
     (void)tableView;
-    if (row < 0 || row >= (NSInteger)self.displayedItems.count) return @"";
+    if (row < 0 || row >= (NSInteger)self.displayedItems.count)
+        return @"";
     FLFileItem *item = self.displayedItems[(NSUInteger)row];
     NSString *cid = [tableColumn identifier];
-    if ([cid isEqualToString:@"name"])     return item.name ?: @"";
-    if ([cid isEqualToString:@"modified"]) return [item formattedModifiedDate];
-    if ([cid isEqualToString:@"size"])     return [item formattedSize];
-    if ([cid isEqualToString:@"kind"])     return item.kind ?: @"";
+    if ([cid isEqualToString:@"name"])
+        return item.name ?: @"";
+    if ([cid isEqualToString:@"modified"])
+        return [item formattedModifiedDate];
+    if ([cid isEqualToString:@"size"])
+        return [item formattedSize];
+    if ([cid isEqualToString:@"kind"])
+        return item.kind ?: @"";
     return @"";
 }
 
-- (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
-    if (row < 0 || row >= (NSInteger)self.displayedItems.count) return;
+- (void)tableView:(NSTableView *)tableView
+    willDisplayCell:(id)cell
+     forTableColumn:(NSTableColumn *)tableColumn
+                row:(NSInteger)row {
+    if (row < 0 || row >= (NSInteger)self.displayedItems.count)
+        return;
     FLFileItem *item = self.displayedItems[(NSUInteger)row];
     BOOL selected = [tableView isRowSelected:(int)row];
     NSString *cid = [tableColumn identifier];
@@ -1490,7 +1940,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         nc.iconImage = FLSystemSymbolImage(item.symbolName, 15.0, tint);
         [nc setTextColor:selected ? [NSColor whiteColor] : [NSColor labelColor]];
     } else if ([cell isKindOfClass:[NSTextFieldCell class]]) {
-        [(NSTextFieldCell *)cell setTextColor:selected ? [NSColor whiteColor] : [NSColor secondaryLabelColor]];
+        [(NSTextFieldCell *)cell
+            setTextColor:selected ? [NSColor whiteColor] : [NSColor secondaryLabelColor]];
     }
 }
 
@@ -1501,13 +1952,17 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self _updateStatusAndCounts];
 }
 
-- (void)tableView:(NSTableView *)tableView mouseDownInHeaderOfTableColumn:(NSTableColumn *)tableColumn {
+- (void)tableView:(NSTableView *)tableView
+    mouseDownInHeaderOfTableColumn:(NSTableColumn *)tableColumn {
     (void)tableView;
     NSString *cid = [tableColumn identifier];
     FLSortKey nextKey = FLSortKeyName;
-    if ([cid isEqualToString:@"modified"]) nextKey = FLSortKeyDateModified;
-    else if ([cid isEqualToString:@"size"]) nextKey = FLSortKeySize;
-    else if ([cid isEqualToString:@"kind"]) nextKey = FLSortKeyKind;
+    if ([cid isEqualToString:@"modified"])
+        nextKey = FLSortKeyDateModified;
+    else if ([cid isEqualToString:@"size"])
+        nextKey = FLSortKeySize;
+    else if ([cid isEqualToString:@"kind"])
+        nextKey = FLSortKeyKind;
 
     if (nextKey == self.sortKey) {
         self.sortAscending = !self.sortAscending;
@@ -1517,14 +1972,16 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
 
     /* Update column header sort triangles */
-    NSArray<NSString *> *ids = @[@"name", @"modified", @"size", @"kind"];
-    NSArray<NSString *> *titles = @[@"Name", @"Date Modified", @"Size", @"Kind"];
+    NSArray<NSString *> *ids = @[ @"name", @"modified", @"size", @"kind" ];
+    NSArray<NSString *> *titles = @[ @"Name", @"Date Modified", @"Size", @"Kind" ];
     for (NSUInteger i = 0; i < ids.count; i++) {
         NSTableColumn *col = [self.tableView tableColumnWithIdentifier:ids[i]];
-        if (!col) continue;
+        if (!col)
+            continue;
         if ((FLSortKey)i == self.sortKey) {
-            [[col headerCell] setStringValue:[NSString stringWithFormat:@"%@ %@",
-                                              titles[i], self.sortAscending ? @"▴" : @"▾"]];
+            [[col headerCell]
+                setStringValue:[NSString stringWithFormat:@"%@ %@", titles[i],
+                                                          self.sortAscending ? @"▴" : @"▾"]];
         } else {
             [[col headerCell] setStringValue:titles[i]];
         }
@@ -1534,47 +1991,90 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 /* ---- NSSplitViewDelegate & NSWindowDelegate ---- */
 
-- (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)dividerIndex {
-    (void)splitView; (void)dividerIndex;
+- (CGFloat)splitView:(NSSplitView *)splitView
+    constrainMinCoordinate:(CGFloat)proposedMinimumPosition
+               ofSubviewAt:(NSInteger)dividerIndex {
+    (void)splitView;
+    (void)dividerIndex;
     return MAX(proposedMinimumPosition, 180.0);
 }
 
-- (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)dividerIndex {
-    (void)splitView; (void)dividerIndex;
+- (CGFloat)splitView:(NSSplitView *)splitView
+    constrainMaxCoordinate:(CGFloat)proposedMaximumPosition
+               ofSubviewAt:(NSInteger)dividerIndex {
+    (void)splitView;
+    (void)dividerIndex;
     return MIN(proposedMaximumPosition, 260.0);
 }
 
 - (void)splitView:(NSSplitView *)splitView resizeSubviewsWithOldSize:(NSSize)oldSize {
     (void)oldSize;
     NSArray *subs = [splitView subviews];
-    if (subs.count < 2) return;
+    if (subs.count < 2)
+        return;
     NSView *left = subs[0];
     NSView *right = subs[1];
     NSRect sb = [splitView bounds];
     CGFloat div = [splitView dividerThickness];
-    CGFloat leftW = MAX(180.0, MIN(260.0, left.frame.size.width > 0 ? left.frame.size.width : 212.0));
+    CGFloat leftW =
+        MAX(180.0, MIN(260.0, left.frame.size.width > 0 ? left.frame.size.width : 212.0));
     [left setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
-    [right setFrame:NSMakeRect(leftW + div, 0, MAX(360.0, sb.size.width - leftW - div), sb.size.height)];
+    [right setFrame:NSMakeRect(leftW + div, 0, MAX(360.0, sb.size.width - leftW - div),
+                               sb.size.height)];
+    [self _updateToolbarTitleBounds];
     [self _layoutTableColumns];
     if (self.viewMode == FLViewModeGrid) {
         [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
     }
 }
 
+- (NSRect)windowWillUseStandardFrame:(NSWindow *)window defaultFrame:(NSRect)newFrame {
+    (void)newFrame;
+    NSRect wa = [self _workAreaForScreen:[window screen]];
+    NSRect target = wa;
+    if (wa.size.width > 780.0 && wa.size.height > 500.0) {
+        target = NSInsetRect(wa, 4.0, 4.0);
+    }
+    return [self _clampFrameToWorkArea:target forScreen:[window screen]];
+}
+
+- (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)frameSize {
+    NSRect wa = [self _workAreaForScreen:[sender screen]];
+    if (frameSize.width > wa.size.width)
+        frameSize.width = wa.size.width;
+    if (frameSize.height > wa.size.height)
+        frameSize.height = wa.size.height;
+    return frameSize;
+}
+
 - (void)windowDidResize:(NSNotification *)notification {
     (void)notification;
-    if (self.isClosing) return;
+    if (self.isClosing)
+        return;
+    if (!self.isClampingFrame && self.window) {
+        NSRect cur = [self.window frame];
+        NSRect clamped = [self _clampFrameToWorkArea:cur forScreen:[self.window screen]];
+        if (fabs(cur.origin.x - clamped.origin.x) > 0.5 ||
+            fabs(cur.origin.y - clamped.origin.y) > 0.5 ||
+            fabs(cur.size.width - clamped.size.width) > 0.5 ||
+            fabs(cur.size.height - clamped.size.height) > 0.5) {
+            self.isClampingFrame = YES;
+            [self.window setFrame:clamped display:NO];
+            self.isClampingFrame = NO;
+        }
+    }
+    [self _updateToolbarTitleBounds];
     [self _layoutTableColumns];
     if (self.viewMode == FLViewModeGrid) {
         [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
     }
-    self.toolbarContent.titleMaxX = self.viewModeControl.frame.origin.x - (self.emptyTrashButton.isHidden ? 12.0 : 104.0);
     [self _invalidateTitlebarAndChrome];
 }
 
 - (void)windowWillClose:(NSNotification *)notification {
     (void)notification;
-    if (self.isClosing) return;
+    if (self.isClosing)
+        return;
     self.isClosing = YES;
 
     [self.inspectorPanel closePanel];
@@ -1611,7 +2111,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
      * SkyLight teardown, then detach controller & release on next runloop turn. */
     NSWindow *closingWindow = self.window;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (cb) cb(self);
+        if (cb)
+            cb(self);
         self.window = nil;
         (void)closingWindow;
     });

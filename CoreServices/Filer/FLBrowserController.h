@@ -9,7 +9,8 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
     FLViewModeGrid = 1,
 };
 
-@interface FLBrowserController : NSObject <NSWindowDelegate, NSSplitViewDelegate, NSTableViewDataSource, NSTableViewDelegate>
+@interface FLBrowserController
+    : NSObject <NSWindowDelegate, NSSplitViewDelegate, NSTableViewDataSource, NSTableViewDelegate>
 
 @property (nonatomic, readonly, strong) NSWindow *window;
 @property (nonatomic, readonly, copy) NSString *currentPath;
@@ -43,5 +44,15 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
 - (void)pasteItems:(nullable id)sender;
 - (void)moveSelectedToTrash:(nullable id)sender;
 - (void)emptyTrash:(nullable id)sender;
+- (void)selectAllItems:(nullable id)sender;
+
+/* Responder & layout inspection helpers */
+- (BOOL)isSearchFieldFirstResponder;
+- (BOOL)performTextEditAction:(SEL)action sender:(nullable id)sender;
+- (NSRect)clampedStandardFrame;
+- (NSRect)toolbarItemCountRect;
+- (NSRect)viewModeControlFrame;
+- (NSInteger)tableRowCount;
+- (NSArray<NSTableColumn *> *)tableColumns;
 
 @end

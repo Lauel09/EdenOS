@@ -437,14 +437,21 @@ try:
         "sleep 1",
         "wait_desktop_and_seed", cmd_tmo)
 
-    # 1. Automated File Operations Self-Test (create folder, copy/rename, pasteboard, filter, Trash)
+    # 1. Automated File Operations & UI Invariants Self-Test
     rc_st, st_out = run_cmd(
         "export HOME=/var/root; "
         "/System/Library/CoreServices/Filer.app/Contents/MacOS/Filer --self-test 2>&1",
         "filer_selftest", cmd_tmo)
     check("FILE_OPS_SELFTEST",
           rc_st == 0 and "FILER_SELFTEST_RESULT=PASS FAILS=0" in st_out,
-          f"rc={rc_st} " + ("all 5 ops PASS" if "FILER_SELFTEST_RESULT=PASS FAILS=0" in st_out else st_out[-240:].replace("\n", " ")))
+          f"rc={rc_st} " + ("all selftests PASS" if "FILER_SELFTEST_RESULT=PASS FAILS=0" in st_out else st_out[-320:].replace("\n", " ")))
+    for marker in (
+        "FILER_SELFTEST_ZOOM_WORKAREA=PASS",
+        "FILER_SELFTEST_FILTER_CLEAR=PASS",
+        "FILER_SELFTEST_NEW_WINDOW_ROWS=PASS",
+        "FILER_SELFTEST_TOOLBAR_LAYOUT=PASS",
+    ):
+        check(marker.split("=")[0], marker in st_out, f"{marker} in selftest output")
 
     if use_scale2x:
         run_cmd("/usr/local/bin/HB-P8-filer-driver --scale2x", "scale2x", cmd_tmo)
@@ -518,6 +525,33 @@ try:
         "dark_info", step_tmo)
     pump(settle)
     w6, h6, rgb_di, png_di = screendump_png("dark-info")
+
+    # 8. Live Filter->Clear, Zoom, and New Window visual captures (arm64 HVF)
+    if is_arm:
+        run_cmd(
+            "/usr/local/bin/HB-P8-filer-driver --ctl close_info; "
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -c 'FILER_INFO_CLOSED=1' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 2 ]; do sleep {poll_s}; i=$((i+1)); done; "
+            "/usr/local/bin/HB-P8-filer-driver --ctl search Architecture; "
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -c 'FILER_SEARCH_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done; "
+            "/usr/local/bin/HB-P8-filer-driver --ctl search ''; "
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -c 'FILER_SEARCH_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 2 ]; do sleep {poll_s}; i=$((i+1)); done",
+            "live_filter_clear", step_tmo)
+        pump(settle)
+        _, _, _, png_fc = screendump_png("dark-filter-cleared")
+
+        run_cmd(
+            "/usr/local/bin/HB-P8-filer-driver --ctl zoom; "
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -c 'FILER_ZOOM_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done",
+            "live_zoom", step_tmo)
+        pump(settle)
+        _, _, _, png_zm = screendump_png("dark-zoomed")
+
+        run_cmd(
+            "/usr/local/bin/HB-P8-filer-driver --ctl new_window; "
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -c 'FILER_NEW_WINDOW_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done",
+            "live_new_window", step_tmo)
+        pump(settle)
+        _, _, _, png_nw = screendump_png("dark-new-window")
 
     # Clean shutdown + log & crash checks
     rc_log, log_txt = run_cmd(

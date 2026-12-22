@@ -6,6 +6,7 @@
 #import "FLFileModel.h"
 #import "FLFileOps.h"
 #import "FLSidebarView.h"
+#include <eden/HarmonyMetrics.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -32,7 +33,8 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 - (nullable FLBrowserController *)activeController {
     NSWindow *keyWin = [NSApp keyWindow];
     for (FLBrowserController *c in self.controllers) {
-        if (c.window == keyWin) return c;
+        if (c.window == keyWin)
+            return c;
     }
     return [self.controllers lastObject];
 }
@@ -54,16 +56,23 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     /* File menu */
     NSMenuItem *fileItem = [[NSMenuItem alloc] initWithTitle:@"File" action:NULL keyEquivalent:@""];
     NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
-    [fileMenu addItemWithTitle:@"New Atlas Window" action:@selector(menuNewWindow:) keyEquivalent:@"n"];
-    NSMenuItem *newFolderItem = [fileMenu addItemWithTitle:@"New Folder" action:@selector(menuNewFolder:) keyEquivalent:@"N"];
-    [newFolderItem setKeyEquivalentModifierMask:(NSEventModifierFlagCommand | NSEventModifierFlagShift)];
+    [fileMenu addItemWithTitle:@"New Atlas Window"
+                        action:@selector(menuNewWindow:)
+                 keyEquivalent:@"n"];
+    NSMenuItem *newFolderItem = [fileMenu addItemWithTitle:@"New Folder"
+                                                    action:@selector(menuNewFolder:)
+                                             keyEquivalent:@"N"];
+    [newFolderItem
+        setKeyEquivalentModifierMask:(NSEventModifierFlagCommand | NSEventModifierFlagShift)];
     [fileMenu addItem:[NSMenuItem separatorItem]];
     [fileMenu addItemWithTitle:@"Open" action:@selector(menuOpen:) keyEquivalent:@"o"];
     [fileMenu addItemWithTitle:@"Get Info" action:@selector(menuGetInfo:) keyEquivalent:@"i"];
     [fileMenu addItemWithTitle:@"Rename..." action:@selector(menuRename:) keyEquivalent:@""];
     [fileMenu addItemWithTitle:@"Duplicate" action:@selector(menuDuplicate:) keyEquivalent:@"d"];
     [fileMenu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *trashItem = [fileMenu addItemWithTitle:@"Move to Trash" action:@selector(menuMoveToTrash:) keyEquivalent:@"\b"];
+    NSMenuItem *trashItem = [fileMenu addItemWithTitle:@"Move to Trash"
+                                                action:@selector(menuMoveToTrash:)
+                                         keyEquivalent:@"\b"];
     [trashItem setKeyEquivalentModifierMask:NSEventModifierFlagCommand];
     [fileMenu addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
     [fileItem setSubmenu:fileMenu];
@@ -75,6 +84,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     [editMenu addItemWithTitle:@"Cut" action:@selector(menuCut:) keyEquivalent:@"x"];
     [editMenu addItemWithTitle:@"Copy" action:@selector(menuCopy:) keyEquivalent:@"c"];
     [editMenu addItemWithTitle:@"Paste" action:@selector(menuPaste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:@"Select All" action:@selector(menuSelectAll:) keyEquivalent:@"a"];
     [editMenu addItem:[NSMenuItem separatorItem]];
     [editMenu addItemWithTitle:@"Find..." action:@selector(menuFocusSearch:) keyEquivalent:@"f"];
     [editItem setSubmenu:editMenu];
@@ -96,9 +106,13 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     [goMenu addItemWithTitle:@"Back" action:@selector(menuGoBack:) keyEquivalent:@"["];
     [goMenu addItemWithTitle:@"Forward" action:@selector(menuGoForward:) keyEquivalent:@"]"];
     NSString *upKey = [NSString stringWithFormat:@"%C", (unichar)NSUpArrowFunctionKey];
-    [goMenu addItemWithTitle:@"Enclosing Folder" action:@selector(menuGoEnclosing:) keyEquivalent:upKey];
+    [goMenu addItemWithTitle:@"Enclosing Folder"
+                      action:@selector(menuGoEnclosing:)
+               keyEquivalent:upKey];
     [goMenu addItem:[NSMenuItem separatorItem]];
-    [goMenu addItemWithTitle:@"Applications" action:@selector(menuGoApplications:) keyEquivalent:@""];
+    [goMenu addItemWithTitle:@"Applications"
+                      action:@selector(menuGoApplications:)
+               keyEquivalent:@""];
     [goMenu addItemWithTitle:@"Desktop" action:@selector(menuGoDesktop:) keyEquivalent:@""];
     [goMenu addItemWithTitle:@"Documents" action:@selector(menuGoDocuments:) keyEquivalent:@""];
     [goMenu addItemWithTitle:@"Downloads" action:@selector(menuGoDownloads:) keyEquivalent:@""];
@@ -108,7 +122,9 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     [mainMenu addItem:goItem];
 
     /* Window menu */
-    NSMenuItem *winItem = [[NSMenuItem alloc] initWithTitle:@"Window" action:NULL keyEquivalent:@""];
+    NSMenuItem *winItem = [[NSMenuItem alloc] initWithTitle:@"Window"
+                                                     action:NULL
+                                              keyEquivalent:@""];
     NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"Window"];
     [winMenu addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
     [winMenu addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
@@ -143,33 +159,118 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 
 - (void)menuNewWindow:(id)sender {
     (void)sender;
-    FLBrowserController *c = [self _createAndTrackControllerWithPath:[self activeController].currentPath ?: @"/Applications"];
+    FLBrowserController *prev = [self activeController];
+    FLBrowserController *c =
+        [self _createAndTrackControllerWithPath:prev.currentPath ?: @"/Applications"];
+    if (prev.window && c.window) {
+        NSRect pf = prev.window.frame;
+        NSRect nf = c.window.frame;
+        nf.origin.x = pf.origin.x + 26.0;
+        nf.origin.y = pf.origin.y - 26.0;
+        [c.window setFrame:nf display:NO];
+    }
     [c showWindow];
 }
 
-- (void)menuNewFolder:(id)sender      { [[self activeController] newFolder:sender]; }
-- (void)menuOpen:(id)sender           { [[self activeController] openSelectedItem:sender]; }
-- (void)menuGetInfo:(id)sender        { [[self activeController] showGetInfo:sender]; }
-- (void)menuRename:(id)sender         { [[self activeController] renameSelectedItem:sender]; }
-- (void)menuDuplicate:(id)sender      { [[self activeController] duplicateSelectedItem:sender]; }
-- (void)menuCut:(id)sender            { [[self activeController] cutSelectedItem:sender]; }
-- (void)menuCopy:(id)sender           { [[self activeController] copySelectedItem:sender]; }
-- (void)menuPaste:(id)sender          { [[self activeController] pasteItems:sender]; }
-- (void)menuMoveToTrash:(id)sender    { [[self activeController] moveSelectedToTrash:sender]; }
-- (void)menuEmptyTrash:(id)sender     { [[self activeController] emptyTrash:sender]; }
-- (void)menuFocusSearch:(id)sender    { [[self activeController] focusSearchField:sender]; }
-- (void)menuViewGrid:(id)sender       { (void)sender; [[self activeController] setViewMode:FLViewModeGrid]; }
-- (void)menuViewList:(id)sender       { (void)sender; [[self activeController] setViewMode:FLViewModeList]; }
-- (void)menuRefresh:(id)sender        { (void)sender; [[self activeController] reloadDirectory]; }
-- (void)menuGoBack:(id)sender         { [[self activeController] goBack:sender]; }
-- (void)menuGoForward:(id)sender      { [[self activeController] goForward:sender]; }
-- (void)menuGoEnclosing:(id)sender    { [[self activeController] goEnclosingFolder:sender]; }
-- (void)menuGoApplications:(id)sender { (void)sender; [[self activeController] navigateToPath:@"/Applications" pushHistory:YES]; }
-- (void)menuGoDesktop:(id)sender      { (void)sender; [[self activeController] navigateToPath:[[FLFileModel homeDirectory] stringByAppendingPathComponent:@"Desktop"] pushHistory:YES]; }
-- (void)menuGoDocuments:(id)sender    { (void)sender; [[self activeController] navigateToPath:[[FLFileModel homeDirectory] stringByAppendingPathComponent:@"Documents"] pushHistory:YES]; }
-- (void)menuGoDownloads:(id)sender    { (void)sender; [[self activeController] navigateToPath:[[FLFileModel homeDirectory] stringByAppendingPathComponent:@"Downloads"] pushHistory:YES]; }
-- (void)menuGoHome:(id)sender         { (void)sender; [[self activeController] navigateToPath:[FLFileModel homeDirectory] pushHistory:YES]; }
-- (void)menuGoRoot:(id)sender         { (void)sender; [[self activeController] navigateToPath:@"/" pushHistory:YES]; }
+- (void)menuNewFolder:(id)sender {
+    [[self activeController] newFolder:sender];
+}
+- (void)menuOpen:(id)sender {
+    [[self activeController] openSelectedItem:sender];
+}
+- (void)menuGetInfo:(id)sender {
+    [[self activeController] showGetInfo:sender];
+}
+- (void)menuRename:(id)sender {
+    [[self activeController] renameSelectedItem:sender];
+}
+- (void)menuDuplicate:(id)sender {
+    [[self activeController] duplicateSelectedItem:sender];
+}
+- (void)menuCut:(id)sender {
+    FLBrowserController *c = [self activeController];
+    if ([c performTextEditAction:@selector(cut:) sender:sender])
+        return;
+    [c cutSelectedItem:sender];
+}
+- (void)menuCopy:(id)sender {
+    FLBrowserController *c = [self activeController];
+    if ([c performTextEditAction:@selector(copy:) sender:sender])
+        return;
+    [c copySelectedItem:sender];
+}
+- (void)menuPaste:(id)sender {
+    FLBrowserController *c = [self activeController];
+    if ([c performTextEditAction:@selector(paste:) sender:sender])
+        return;
+    [c pasteItems:sender];
+}
+- (void)menuSelectAll:(id)sender {
+    FLBrowserController *c = [self activeController];
+    if ([c performTextEditAction:@selector(selectAll:) sender:sender])
+        return;
+    [c selectAllItems:sender];
+}
+- (void)menuMoveToTrash:(id)sender {
+    [[self activeController] moveSelectedToTrash:sender];
+}
+- (void)menuEmptyTrash:(id)sender {
+    [[self activeController] emptyTrash:sender];
+}
+- (void)menuFocusSearch:(id)sender {
+    [[self activeController] focusSearchField:sender];
+}
+- (void)menuViewGrid:(id)sender {
+    (void)sender;
+    [[self activeController] setViewMode:FLViewModeGrid];
+}
+- (void)menuViewList:(id)sender {
+    (void)sender;
+    [[self activeController] setViewMode:FLViewModeList];
+}
+- (void)menuRefresh:(id)sender {
+    (void)sender;
+    [[self activeController] reloadDirectory];
+}
+- (void)menuGoBack:(id)sender {
+    [[self activeController] goBack:sender];
+}
+- (void)menuGoForward:(id)sender {
+    [[self activeController] goForward:sender];
+}
+- (void)menuGoEnclosing:(id)sender {
+    [[self activeController] goEnclosingFolder:sender];
+}
+- (void)menuGoApplications:(id)sender {
+    (void)sender;
+    [[self activeController] navigateToPath:@"/Applications" pushHistory:YES];
+}
+- (void)menuGoDesktop:(id)sender {
+    (void)sender;
+    [[self activeController]
+        navigateToPath:[[FLFileModel homeDirectory] stringByAppendingPathComponent:@"Desktop"]
+           pushHistory:YES];
+}
+- (void)menuGoDocuments:(id)sender {
+    (void)sender;
+    [[self activeController]
+        navigateToPath:[[FLFileModel homeDirectory] stringByAppendingPathComponent:@"Documents"]
+           pushHistory:YES];
+}
+- (void)menuGoDownloads:(id)sender {
+    (void)sender;
+    [[self activeController]
+        navigateToPath:[[FLFileModel homeDirectory] stringByAppendingPathComponent:@"Downloads"]
+           pushHistory:YES];
+}
+- (void)menuGoHome:(id)sender {
+    (void)sender;
+    [[self activeController] navigateToPath:[FLFileModel homeDirectory] pushHistory:YES];
+}
+- (void)menuGoRoot:(id)sender {
+    (void)sender;
+    [[self activeController] navigateToPath:@"/" pushHistory:YES];
+}
 
 /* ---- Distributed Notification Handlers (Live Theme & Gate Control) ---- */
 
@@ -183,7 +284,8 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
                                       subtype:0
                                         data1:0
                                         data2:0];
-    if (ev) [NSApp postEvent:ev atStart:NO];
+    if (ev)
+        [NSApp postEvent:ev atStart:NO];
 }
 
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
@@ -206,7 +308,8 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     NSDictionary *info = [note.userInfo copy];
     dispatch_block_t work = ^{
         FLBrowserController *c = [self activeController];
-        if (!c) return;
+        if (!c)
+            return;
         NSString *action = info[@"action"];
         NSString *arg = info[@"arg"];
         if ([action isEqualToString:@"navigate"] && arg.length > 0) {
@@ -219,6 +322,25 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
             [c closeGetInfo:nil];
         } else if ([action isEqualToString:@"search"]) {
             [c setSearchQuery:(arg ?: @"")];
+            if (getenv("FILER_GATE_READY_MARKER")) {
+                printf("FILER_SEARCH_READY=%lu\n", (unsigned long)c.displayedItems.count);
+                fflush(stdout);
+            }
+        } else if ([action isEqualToString:@"zoom"]) {
+            [c.window performZoom:nil];
+            if (getenv("FILER_GATE_READY_MARKER")) {
+                NSRect zf = c.window.frame;
+                printf("FILER_ZOOM_READY=%.0f,%.0f,%.0f,%.0f\n", zf.origin.x, zf.origin.y,
+                       zf.size.width, zf.size.height);
+                fflush(stdout);
+            }
+        } else if ([action isEqualToString:@"new_window"]) {
+            [self menuNewWindow:nil];
+            FLBrowserController *nc = [self activeController];
+            if (getenv("FILER_GATE_READY_MARKER")) {
+                printf("FILER_NEW_WINDOW_READY=%lu\n", (unsigned long)nc.tableRowCount);
+                fflush(stdout);
+            }
         } else if ([action isEqualToString:@"refresh"]) {
             [c reloadDirectory];
         }
@@ -243,48 +365,137 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     /* 1. Create folder */
     NSString *createdDir = nil;
     NSError *err = nil;
-    BOOL mkOk = [FLFileOps createNewFolderInDirectory:sandbox baseName:@"ProjectAlpha" createdPath:&createdDir error:&err];
+    BOOL mkOk = [FLFileOps createNewFolderInDirectory:sandbox
+                                             baseName:@"ProjectAlpha"
+                                          createdPath:&createdDir
+                                                error:&err];
     BOOL dirExists = NO;
-    mkOk = mkOk && createdDir && [fm fileExistsAtPath:createdDir isDirectory:&dirExists] && dirExists;
-    printf("FILER_SELFTEST_NEW_FOLDER=%s path=%s\n", mkOk ? "PASS" : "FAIL", [createdDir UTF8String] ?: "");
-    if (!mkOk) fails++;
+    mkOk =
+        mkOk && createdDir && [fm fileExistsAtPath:createdDir isDirectory:&dirExists] && dirExists;
+    printf("FILER_SELFTEST_NEW_FOLDER=%s path=%s\n", mkOk ? "PASS" : "FAIL",
+           [createdDir UTF8String] ?: "");
+    if (!mkOk)
+        fails++;
 
     /* 2. Write file, duplicate, rename */
     NSString *fileA = [sandbox stringByAppendingPathComponent:@"notes.txt"];
-    [@"EdenOS Filer test payload\n" writeToFile:fileA atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    [@"EdenOS Filer test payload\n" writeToFile:fileA
+                                     atomically:YES
+                                       encoding:NSUTF8StringEncoding
+                                          error:nil];
     NSString *dupPath = nil;
     BOOL dupOk = [FLFileOps duplicateItemAtPath:fileA newPath:&dupPath error:&err];
     NSString *renPath = nil;
-    BOOL renOk = dupOk && [FLFileOps renameItemAtPath:dupPath toNewName:@"renamed-notes.txt" newPath:&renPath error:&err];
+    BOOL renOk = dupOk && [FLFileOps renameItemAtPath:dupPath
+                                            toNewName:@"renamed-notes.txt"
+                                              newPath:&renPath
+                                                error:&err];
     BOOL renExists = renOk && [fm fileExistsAtPath:renPath] && ![fm fileExistsAtPath:dupPath];
-    printf("FILER_SELFTEST_COPY_RENAME=%s path=%s\n", renExists ? "PASS" : "FAIL", [renPath UTF8String] ?: "");
-    if (!renExists) fails++;
+    printf("FILER_SELFTEST_COPY_RENAME=%s path=%s\n", renExists ? "PASS" : "FAIL",
+           [renPath UTF8String] ?: "");
+    if (!renExists)
+        fails++;
 
     /* 3. Pasteboard copy + paste into subfolder */
-    [FLFileOps copyPathsToPasteboard:@[fileA] cut:NO];
+    [FLFileOps copyPathsToPasteboard:@[ fileA ] cut:NO];
     NSArray<NSString *> *pasted = nil;
     BOOL pasteOk = [FLFileOps pasteItemsIntoDirectory:createdDir createdPaths:&pasted error:&err];
     BOOL pasteExists = pasteOk && pasted.count == 1 && [fm fileExistsAtPath:pasted[0]];
-    printf("FILER_SELFTEST_PASTEBOARD=%s count=%lu\n", pasteExists ? "PASS" : "FAIL", (unsigned long)pasted.count);
-    if (!pasteExists) fails++;
+    printf("FILER_SELFTEST_PASTEBOARD=%s count=%lu\n", pasteExists ? "PASS" : "FAIL",
+           (unsigned long)pasted.count);
+    if (!pasteExists)
+        fails++;
 
     /* 4. Directory enumeration + live search filter + sort */
-    NSArray<FLFileItem *> *all = [FLFileModel contentsOfDirectoryAtPath:sandbox showHidden:NO error:&err];
+    NSArray<FLFileItem *> *all = [FLFileModel contentsOfDirectoryAtPath:sandbox
+                                                             showHidden:NO
+                                                                  error:&err];
     NSArray<FLFileItem *> *filtered = [FLFileModel filterItems:all withQuery:@"renamed"];
-    BOOL filterOk = (all.count == 3 && filtered.count == 1 && [filtered[0].name isEqualToString:@"renamed-notes.txt"]);
-    printf("FILER_SELFTEST_FILTER=%s all=%lu filtered=%lu\n",
-           filterOk ? "PASS" : "FAIL", (unsigned long)all.count, (unsigned long)filtered.count);
-    if (!filterOk) fails++;
+    BOOL filterOk = (all.count == 3 && filtered.count == 1 &&
+                     [filtered[0].name isEqualToString:@"renamed-notes.txt"]);
+    printf("FILER_SELFTEST_FILTER=%s all=%lu filtered=%lu\n", filterOk ? "PASS" : "FAIL",
+           (unsigned long)all.count, (unsigned long)filtered.count);
+    if (!filterOk)
+        fails++;
 
-    /* 5. Move to ~/.Trash and verify on disk */
+    /* 5. Live UI invariants: Zoom work-area clamping, filter clear, Cmd+N rows, toolbar count layout */
+    FLBrowserController *ctrl1 = [[FLBrowserController alloc] initWithInitialPath:sandbox];
+    NSRect screenF = (ctrl1.window.screen ?: [NSScreen mainScreen]).frame;
+    if (screenF.size.width < 640.0 || screenF.size.height < 480.0) {
+        screenF = NSMakeRect(0, 0, 1280.0, 800.0);
+    }
+    NSRect zoomedF = [ctrl1 windowWillUseStandardFrame:ctrl1.window
+                                          defaultFrame:NSMakeRect(0, 0, 2560.0, 1600.0)];
+    CGFloat maxAllowedTop = NSMaxY(screenF) - (CGFloat)HM_MENUBAR_HEIGHT_PT + 0.5;
+    BOOL zoomOk = (zoomedF.size.width > 0.0 && zoomedF.size.height > 0.0 &&
+                   zoomedF.origin.y >= screenF.origin.y + 48.0 &&
+                   NSMaxY(zoomedF) <= maxAllowedTop && zoomedF.size.height < screenF.size.height);
+    printf("FILER_SELFTEST_ZOOM_WORKAREA=%s frame=%.0f,%.0f,%.0f,%.0f screen=%.0f,%.0f\n",
+           zoomOk ? "PASS" : "FAIL", zoomedF.origin.x, zoomedF.origin.y, zoomedF.size.width,
+           zoomedF.size.height, screenF.size.width, screenF.size.height);
+    if (!zoomOk)
+        fails++;
+
+    [ctrl1 setSearchQuery:@"renamed"];
+    NSUInteger narrowedCount = ctrl1.displayedItems.count;
+    NSInteger narrowedRows = ctrl1.tableRowCount;
+    [ctrl1 setSearchQuery:@""];
+    NSUInteger restoredCount = ctrl1.displayedItems.count;
+    NSInteger restoredRows = ctrl1.tableRowCount;
+    [ctrl1 setSearchQuery:@"\x7f"];
+    NSUInteger ctrlCharCount = ctrl1.displayedItems.count;
+    BOOL filterClearOk = (narrowedCount == 1 && narrowedRows == 1 && restoredCount == 3 &&
+                          restoredRows == 3 && ctrlCharCount == 3);
+    printf("FILER_SELFTEST_FILTER_CLEAR=%s narrowed=%lu/%ld restored=%lu/%ld ctrl=%lu\n",
+           filterClearOk ? "PASS" : "FAIL", (unsigned long)narrowedCount, (long)narrowedRows,
+           (unsigned long)restoredCount, (long)restoredRows, (unsigned long)ctrlCharCount);
+    if (!filterClearOk)
+        fails++;
+
+    FLBrowserController *ctrl2 = [[FLBrowserController alloc] initWithInitialPath:sandbox];
+    NSArray<NSTableColumn *> *cols = [ctrl2 tableColumns];
+    BOOL colsOk = (cols.count == 4);
+    for (NSTableColumn *col in cols) {
+        NSCell *cell = col.dataCell;
+        if (col.width < 64.0 || cell.lineBreakMode != NSLineBreakByTruncatingTail || cell.wraps) {
+            colsOk = NO;
+        }
+    }
+    BOOL newWinOk = (ctrl2.displayedItems.count == 3 && ctrl2.tableRowCount == 3 && colsOk);
+    printf("FILER_SELFTEST_NEW_WINDOW_ROWS=%s items=%lu rows=%ld cols=%lu colsOk=%d\n",
+           newWinOk ? "PASS" : "FAIL", (unsigned long)ctrl2.displayedItems.count,
+           (long)ctrl2.tableRowCount, (unsigned long)cols.count, colsOk ? 1 : 0);
+    if (!newWinOk)
+        fails++;
+
+    NSRect countRect = [ctrl1 toolbarItemCountRect];
+    NSRect segRect = [ctrl1 viewModeControlFrame];
+    BOOL toolbarOk = (countRect.size.width > 0.0 && countRect.size.height > 0.0 &&
+                      segRect.size.width > 0.0 && NSMaxX(countRect) <= NSMinX(segRect));
+    printf(
+        "FILER_SELFTEST_TOOLBAR_LAYOUT=%s count=(%.0f,%.0f,%.0f,%.0f) seg=(%.0f,%.0f,%.0f,%.0f)\n",
+        toolbarOk ? "PASS" : "FAIL", countRect.origin.x, countRect.origin.y, countRect.size.width,
+        countRect.size.height, segRect.origin.x, segRect.origin.y, segRect.size.width,
+        segRect.size.height);
+    if (!toolbarOk)
+        fails++;
+
+    [ctrl2.window close];
+    [ctrl1.window close];
+
+    /* 6. Move to ~/.Trash and verify on disk */
     NSString *trashedPath = nil;
     BOOL trashOk = [FLFileOps moveItemToTrash:renPath trashedPath:&trashedPath error:&err];
-    BOOL trashVerified = trashOk && trashedPath && [fm fileExistsAtPath:trashedPath] && ![fm fileExistsAtPath:renPath];
-    printf("FILER_SELFTEST_TRASH=%s trashed=%s\n", trashVerified ? "PASS" : "FAIL", [trashedPath UTF8String] ?: "");
-    if (!trashVerified) fails++;
+    BOOL trashVerified = trashOk && trashedPath && [fm fileExistsAtPath:trashedPath] &&
+                         ![fm fileExistsAtPath:renPath];
+    printf("FILER_SELFTEST_TRASH=%s trashed=%s\n", trashVerified ? "PASS" : "FAIL",
+           [trashedPath UTF8String] ?: "");
+    if (!trashVerified)
+        fails++;
 
     /* Clean up sandbox + trashed test artifact */
-    if (trashedPath) [fm removeItemAtPath:trashedPath error:nil];
+    if (trashedPath)
+        [fm removeItemAtPath:trashedPath error:nil];
     [fm removeItemAtPath:sandbox error:nil];
 
     printf("FILER_SELFTEST_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
@@ -302,10 +513,11 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     FLApplyAppearance(FLIsDarkMode(), nil);
     [self _buildMainMenu];
 
-    [[NSDistributedNotificationCenter defaultCenter] addObserver:self
-                                                        selector:@selector(_onDistributedThemeChanged:)
-                                                            name:FLAppleInterfaceThemeChangedNotification
-                                                          object:nil];
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver:self
+           selector:@selector(_onDistributedThemeChanged:)
+               name:FLAppleInterfaceThemeChangedNotification
+             object:nil];
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self
                                                         selector:@selector(_onDistributedControl:)
                                                             name:FLControlNotification
@@ -351,8 +563,10 @@ int main(int argc, const char *argv[]) {
                 delegate.initialPath = [NSString stringWithUTF8String:argv[++i]];
             } else if (strcmp(argv[i], "--view") == 0 && i + 1 < argc) {
                 const char *v = argv[++i];
-                if (strcasecmp(v, "grid") == 0) delegate.initialViewMode = FLViewModeGrid;
-                else delegate.initialViewMode = FLViewModeList;
+                if (strcasecmp(v, "grid") == 0)
+                    delegate.initialViewMode = FLViewModeGrid;
+                else
+                    delegate.initialViewMode = FLViewModeList;
             }
         }
         [app setDelegate:delegate];

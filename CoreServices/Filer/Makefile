@@ -14,7 +14,7 @@ OUT_DIR       := $(ROOT)/out/filer
 SRCS := FLFileModel.m FLFileOps.m FLSidebarView.m FLInspectorPanel.m FLBrowserController.m FilerMain.m
 
 COMMON_CFLAGS := -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations -Wno-nullability-completeness \
-                 -mmacosx-version-min=11.0 -isysroot "$(APPLE_SDK)"
+                 -I"$(ROOT)/include" -mmacosx-version-min=11.0 -isysroot "$(APPLE_SDK)"
 FRAMEWORKS    := -framework Cocoa -framework CoreFoundation -framework CoreServices \
                  -framework CoreGraphics -framework QuartzCore
 
