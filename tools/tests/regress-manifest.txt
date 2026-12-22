@@ -25,6 +25,7 @@ tier1 | P8-IMG-3-imageio    | both | sh tools/tests/HB-P8-IMG-3-imageio-codecs-g
 tier1 | P8-OBS-4-kdebug     | both | sh tools/tests/HB-P8-OBS-4-kdebug-telemetry-gate.sh --arch {ARCH}
 tier1 | P8-APPKIT-2-views   | both | sh tools/tests/HB-P8-APPKIT-2-dataviews-gate.sh --arch {ARCH}
 tier1 | P8-APPKIT-3a-nib    | both | sh tools/tests/HB-P8-APPKIT-3a-nib-gate.sh --arch {ARCH}
+tier1 | P8-APPKIT-3b-storyboard | both | sh tools/tests/HB-P8-APPKIT-3b-storyboard-gate.sh --arch {ARCH}
 tier1 | P8-FONT-3-harfbuzz  | both | sh tools/tests/HB-P8-FONT-3-coretext-harfbuzz-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-2-o2font    | both | sh tools/tests/HB-P0-LIVE-2-o2font-gate.sh --arch {ARCH}
 tier1 | P8-FONT-4-appkit    | both | sh tools/tests/HB-P8-FONT-4-appkit-typography-gate.sh --arch {ARCH}

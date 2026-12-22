@@ -264,6 +264,7 @@ SRCS = \
     NSViewBackingLayer.m \
     NSViewController.m \
     NSViewController+Hosting.m \
+    NSViewController+Storyboard.m \
     NSVisualEffectView.m \
     NSWindow-Drag.m \
     NSWindow.m \
@@ -555,6 +556,7 @@ HEADERS = \
     NSViewBackingLayer.h \
     NSViewController.h \
     NSViewController+Hosting.h \
+    NSViewController+Storyboard.h \
     NSVisualEffectView.h \
     NSWindow-Drag.h \
     NSWindow-Private.h \

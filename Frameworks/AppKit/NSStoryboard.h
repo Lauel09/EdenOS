@@ -6,7 +6,13 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 
-@class NSWindowController, NSViewController;
+@class NSWindowController, NSViewController, NSCoder;
+
+typedef NSString *NSStoryboardName;
+typedef NSString *NSStoryboardSceneIdentifier;
+typedef NSString *NSStoryboardSegueIdentifier;
+
+typedef id (^NSStoryboardControllerCreator)(NSCoder *coder);
 
 APPKIT_EXPORT
 @interface NSStoryboard : NSObject {
@@ -16,14 +22,20 @@ APPKIT_EXPORT
     NSDictionary *_infoPlist;
 }
 
-+ (NSStoryboard *)storyboardWithName:(NSString *)name bundle:(NSBundle *)storyboardBundleOrNil;
++ (NSStoryboard *)mainStoryboard;
++ (instancetype)storyboardWithName:(NSStoryboardName)name
+                            bundle:(NSBundle *)storyboardBundleOrNil;
 
 - (id)instantiateInitialController;
-- (id)instantiateControllerWithIdentifier:(NSString *)identifier;
+- (id)instantiateInitialControllerWithCreator:(NSStoryboardControllerCreator)block;
+- (id)instantiateControllerWithIdentifier:(NSStoryboardSceneIdentifier)identifier;
+- (id)instantiateControllerWithIdentifier:(NSStoryboardSceneIdentifier)identifier
+                                  creator:(NSStoryboardControllerCreator)block;
 
-/* Internal helpers used by NSApplicationMain / relationship segues */
+/* Internal helpers used by NSApplicationMain / relationship segues / creator: */
 - (NSString *)_mainMenuNibName;
 - (BOOL)_instantiateMainMenuWithOwner:(id)owner;
++ (id)_invokeActiveCreatorWithCoder:(NSCoder *)coder;
 
 @end
 
@@ -35,16 +47,16 @@ APPKIT_EXPORT
     void (^_performHandler)(void);
 }
 
-+ (instancetype)segueWithIdentifier:(NSString *)identifier
++ (instancetype)segueWithIdentifier:(NSStoryboardSegueIdentifier)identifier
                              source:(id)sourceController
                         destination:(id)destinationController
                      performHandler:(void (^)(void))performHandler;
 
-- (instancetype)initWithIdentifier:(NSString *)identifier
+- (instancetype)initWithIdentifier:(NSStoryboardSegueIdentifier)identifier
                             source:(id)sourceController
                        destination:(id)destinationController;
 
-- (NSString *)identifier;
+- (NSStoryboardSegueIdentifier)identifier;
 - (id)sourceController;
 - (id)destinationController;
 - (void)perform;
@@ -54,6 +66,6 @@ APPKIT_EXPORT
 @protocol NSSeguePerforming <NSObject>
 @optional
 - (void)prepareForSegue:(NSStoryboardSegue *)segue sender:(id)sender;
-- (void)performSegueWithIdentifier:(NSString *)identifier sender:(id)sender;
-- (BOOL)shouldPerformSegueWithIdentifier:(NSString *)identifier sender:(id)sender;
+- (void)performSegueWithIdentifier:(NSStoryboardSegueIdentifier)identifier sender:(id)sender;
+- (BOOL)shouldPerformSegueWithIdentifier:(NSStoryboardSegueIdentifier)identifier sender:(id)sender;
 @end

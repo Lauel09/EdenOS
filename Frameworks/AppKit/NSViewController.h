@@ -1,8 +1,9 @@
 #import <AppKit/NSResponder.h>
+#import <AppKit/NSStoryboard.h>
 
-@class NSView, NSStoryboard;
+@class NSView;
 
-@interface NSViewController : NSResponder {
+@interface NSViewController : NSResponder <NSSeguePerforming> {
     NSString *_nibName;
     NSBundle *_nibBundle;
     id _representedObject;

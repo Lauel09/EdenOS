@@ -7,10 +7,11 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSResponder.h>
+#import <AppKit/NSStoryboard.h>
 
-@class NSWindow, NSDocument, NSViewController, NSStoryboard;
+@class NSWindow, NSDocument, NSViewController;
 
-@interface NSWindowController : NSResponder {
+@interface NSWindowController : NSResponder <NSSeguePerforming> {
     NSWindow *_window;
     NSString *_nibName;
     NSString *_nibPath;
@@ -61,5 +62,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)synchronizeWindowTitleWithDocumentName;
 - (NSString *)windowTitleForDocumentDisplayName:(NSString *)displayName;
+
+- (IBAction)dismissController:(id)sender;
+- (BOOL)shouldPerformSegueWithIdentifier:(NSStoryboardSegueIdentifier)identifier sender:(id)sender;
+- (void)prepareForSegue:(NSStoryboardSegue *)segue sender:(id)sender;
+- (void)performSegueWithIdentifier:(NSStoryboardSegueIdentifier)identifier sender:(id)sender;
+
+- (NSArray *)_storyboardSegueTemplates;
+- (void)_setStoryboardSegueTemplates:(NSArray *)templates;
+- (void)_addStoryboardSegueTemplate:(id)segueTemplate;
 
 @end

@@ -1,4 +1,5 @@
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSViewController+Storyboard.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSStoryboard.h>
 #import <AppKit/NSNibLoading.h>
@@ -20,6 +21,11 @@ static char kVCViewLoadedKey;
 }
 
 -initWithCoder:(NSCoder *)coder {
+   id custom=[NSStoryboard _invokeActiveCreatorWithCoder:coder];
+   if(custom!=nil){
+    [self release];
+    return [custom retain];
+   }
    if((self=[super initWithCoder:coder])!=nil){
     if([coder allowsKeyedCoding]){
      _nibName=[[coder decodeObjectForKey:@"NSNibName"] copy];
@@ -30,6 +36,11 @@ static char kVCViewLoadedKey;
      NSView *codedView=[coder decodeObjectForKey:@"NSView"];
      if(codedView!=nil)
       [self setView:codedView];
+     NSArray *segues=[coder decodeObjectForKey:@"NSStoryboardSegueTemplates"];
+     if(segues==nil)
+      segues=[coder decodeObjectForKey:@"UIStoryboardSegueTemplates"];
+     if([segues isKindOfClass:[NSArray class]])
+      [self _setStoryboardSegueTemplates:segues];
     }
    }
 

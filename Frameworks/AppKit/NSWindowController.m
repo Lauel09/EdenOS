@@ -15,8 +15,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSApplication.h>
 #import <objc/runtime.h>
 
+@interface NSObject (NSWCStoryboardSegueTemplateDispatch)
+- (NSString *)identifier;
+- (void)_performWithSource:(id)source sender:(id)sender;
+@end
+
 static char kWCContentViewControllerKey;
 static char kWCStoryboardKey;
+static char kWCSegueTemplatesKey;
 
 @implementation NSWindowController
 
@@ -63,6 +69,11 @@ static char kWCStoryboardKey;
 }
 
 -initWithCoder:(NSCoder *)coder {
+   id custom=[NSStoryboard _invokeActiveCreatorWithCoder:coder];
+   if(custom!=nil){
+    [self release];
+    return [custom retain];
+   }
    self=[self initWithWindow:nil];
    if(self!=nil && [coder allowsKeyedCoding]){
     NSWindow *codedWindow=[coder decodeObjectForKey:@"NSWindow"];
@@ -76,6 +87,11 @@ static char kWCStoryboardKey;
     NSString *nibName=[coder decodeObjectForKey:@"NSWindowNibName"];
     if(nibName!=nil)
      _nibName=[nibName copy];
+    NSArray *segues=[coder decodeObjectForKey:@"NSStoryboardSegueTemplates"];
+    if(segues==nil)
+     segues=[coder decodeObjectForKey:@"UIStoryboardSegueTemplates"];
+    if([segues isKindOfClass:[NSArray class]])
+     [self _setStoryboardSegueTemplates:segues];
    }
    return self;
 }
@@ -290,6 +306,62 @@ static char kWCStoryboardKey;
     return [NSString stringWithFormat:@"%@ - %@", displayName, appName];
   else
     return displayName;
+}
+
+-(IBAction)dismissController:(id)sender {
+   (void)sender;
+   [self close];
+}
+
+-(NSArray *)_storyboardSegueTemplates {
+   NSMutableArray *arr = objc_getAssociatedObject(self, &kWCSegueTemplatesKey);
+   return arr ? [NSArray arrayWithArray:arr] : [NSArray array];
+}
+
+-(void)_setStoryboardSegueTemplates:(NSArray *)templates {
+   NSMutableArray *arr = templates ? [NSMutableArray arrayWithArray:templates] : [NSMutableArray array];
+   objc_setAssociatedObject(self, &kWCSegueTemplatesKey, arr, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(void)_addStoryboardSegueTemplate:(id)segueTemplate {
+   if (!segueTemplate) return;
+   NSMutableArray *arr = objc_getAssociatedObject(self, &kWCSegueTemplatesKey);
+   if (!arr) {
+    arr = [NSMutableArray array];
+    objc_setAssociatedObject(self, &kWCSegueTemplatesKey, arr, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   if ([arr indexOfObjectIdenticalTo:segueTemplate] == NSNotFound)
+    [arr addObject:segueTemplate];
+}
+
+-(BOOL)shouldPerformSegueWithIdentifier:(NSStoryboardSegueIdentifier)identifier sender:(id)sender {
+   (void)identifier;
+   (void)sender;
+   return YES;
+}
+
+-(void)prepareForSegue:(NSStoryboardSegue *)segue sender:(id)sender {
+   (void)segue;
+   (void)sender;
+}
+
+-(void)performSegueWithIdentifier:(NSStoryboardSegueIdentifier)identifier sender:(id)sender {
+   if (!identifier || [identifier length] == 0)
+    return;
+   NSArray *templates = [self _storyboardSegueTemplates];
+   id matched = nil;
+   for (id tmpl in templates) {
+    if ([tmpl respondsToSelector:@selector(identifier)] &&
+        [[tmpl identifier] isEqualToString:identifier]) {
+     matched = tmpl;
+     break;
+    }
+   }
+   if (!matched)
+    return;
+   if (![self shouldPerformSegueWithIdentifier:identifier sender:sender])
+    return;
+   [matched _performWithSource:self sender:sender];
 }
 
 @end

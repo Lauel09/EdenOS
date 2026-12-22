@@ -175,6 +175,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSView+LayoutHosting.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSViewController+Hosting.h>
+#import <AppKit/NSViewController+Storyboard.h>
 #import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowController.h>
