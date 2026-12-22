@@ -10,13 +10,19 @@ SRCS= \
 	CABase.m \
 	CABasicAnimation.m \
 	CADisplayLink.m \
+	CAEDRMetadata.m \
+	CAEmitterCell.m \
+	CAEmitterLayer.m \
+	CAFrameRateRange.m \
 	CAGradientLayer.m \
 	CAKeyframeAnimation.m \
 	CALayer.m \
+	CALayerHost.m \
 	CAOpenGLLayer.m \
 	CAReplicatorLayer.m \
 	CAScrollLayer.m \
 	CAShapeLayer.m \
+	CASpringAnimation.m \
 	CATextLayer.m \
 	CALayerContext.m \
 	CAMediaTimingFunction.m \
@@ -26,6 +32,7 @@ SRCS= \
 	CATransaction.m \
 	CATransactionGroup.m \
 	CATransform3D.m \
+	CATransformLayer.m \
 	CATransition.m \
 	CAValueFunction.m \
 	CAWindowOpenGLContext.m \
@@ -47,13 +54,19 @@ INCS= \
 	CABasicAnimation.h \
 	CAContext.h \
 	CADisplayLink.h \
+	CAEDRMetadata.h \
+	CAEmitterCell.h \
+	CAEmitterLayer.h \
+	CAFrameRateRange.h \
 	CAGradientLayer.h \
 	CAKeyframeAnimation.h \
 	CALayer.h \
+	CALayerHost.h \
 	CAOpenGLLayer.h \
 	CAReplicatorLayer.h \
 	CAScrollLayer.h \
 	CAShapeLayer.h \
+	CASpringAnimation.h \
 	CATextLayer.h \
 	CALayerContext.h \
 	CAMediaTiming.h \
@@ -67,6 +80,7 @@ INCS= \
 	CATransaction.h \
 	CATransactionGroup.h \
 	CATransform3D.h \
+	CATransformLayer.h \
 	CATransition.h \
 	CAValueFunction.h \
 	CAWindowOpenGLContext.h \
@@ -95,7 +109,8 @@ GL_UNDEFINED = CGLChoosePixelFormat CGLCreateContext CGLReleaseContext CGLRetain
 .for sym in ${GL_UNDEFINED}
 LDFLAGS+= -Wl,-U,_${sym}
 .endfor
-LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
+LDFLAGS+= -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-framework OpenGL -framework CoreGraphics -framework Onyx2D \
 	-framework CoreText -framework CoreVideo -framework IOSurface -framework SkyLight \

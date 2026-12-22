@@ -8,27 +8,9 @@
 #import <Foundation/Foundation.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <QuartzCore/CABase.h>
+#import <QuartzCore/CAFrameRateRange.h>
 
 NS_ASSUME_NONNULL_BEGIN
-
-typedef struct CAFrameRateRange {
-    float minimum;
-    float maximum;
-    float preferred;
-} CAFrameRateRange;
-
-extern const CAFrameRateRange CAFrameRateRangeDefault;
-
-static inline CAFrameRateRange CAFrameRateRangeMake(float minimum, float maximum, float preferred) {
-    CAFrameRateRange range = { minimum, maximum, preferred };
-    return range;
-}
-
-static inline BOOL CAFrameRateRangeIsEqualToRange(CAFrameRateRange range, CAFrameRateRange other) {
-    return range.minimum == other.minimum &&
-           range.maximum == other.maximum &&
-           range.preferred == other.preferred;
-}
 
 @interface CADisplayLink : NSObject
 

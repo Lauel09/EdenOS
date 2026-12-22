@@ -21,3 +21,10 @@
 #import <QuartzCore/CARemoteLayerServer.h>
 #import <QuartzCore/CAContext.h>
 #import <QuartzCore/CARenderServer.h>
+#import <QuartzCore/CAFrameRateRange.h>
+#import <QuartzCore/CASpringAnimation.h>
+#import <QuartzCore/CAEmitterCell.h>
+#import <QuartzCore/CAEmitterLayer.h>
+#import <QuartzCore/CATransformLayer.h>
+#import <QuartzCore/CAEDRMetadata.h>
+#import <QuartzCore/CALayerHost.h>
