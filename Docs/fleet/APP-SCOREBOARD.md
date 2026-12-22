@@ -10,8 +10,8 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 5 | ? | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 0 / 15 | ? | ? | ? |
 | 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 1 / 27 | ? | ? | ? |
-| 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 2 / 59 | ? | ? | ? |
-| 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 16 / 285 | ? | ? | ? |
+| 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 1 / 30 | ? | ? | ? |
+| 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 15 / 234 | ? | ? | ? |
 | 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 12 / 1037 | ? | ? | ? |
 | 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 12 / 2614 | ? | ? | ? |
 
