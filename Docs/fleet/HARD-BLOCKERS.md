@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-22 (`main` + `QA-DESKTOP-15` triage: closed `P1-LIVE-23`/`P1-LIVE-27`; confirmed `P0-LIVE-16`/`P1-LIVE-15`/`P1-LIVE-26`; added `QA-62..63`).
+Updated: 2026-12-22 (`main` + `QA-DESKTOP-16` triage: added `QA-64..67`; confirmed 4-app 143s soak `0` crashes/Jetsam, `About This Eden`, `Cmd+F` clip, `Cmd+I`, `Installer.app`, `uname`/`uptime`/`w`+`Ctrl+C`).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -33,6 +33,10 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-31` (`QA-62`, `CoreServices/SkyLightServer`, `arm64` `2560x1600@2x`):** At 2x HiDPI, SkyLightServer's 2x-scaled CSD hitboxes mismatch 1x-rendered AppKit chrome: clicking Atlas's visual minimize `-` (`dx=+43, dy=+15`) triggers `W7SKY wm close` (minimize hitbox sits at `dx=+86`), and toolbar `List`/`Grid` clicks (`dy=+55`) are swallowed as `W7SKY wm drag-start` by the 64px drag zone.
 - **`P2-LIVE-14` (`QA-63`, `CoreServices/loginwindow` + `CoreServices/SkyLightServer`, `amd64` TCG):** Under host load, `loginwindow`'s 30s display-ready poll can time out ~1s before `SkyLightServer` finishes TCG cold init (`disp=0x0` x2 at 30.1s), and `NEON-CA reply id=50224 kr=268435459` spams under TCG.
 - **`P2-LIVE-10` (`QA-52`, reopened note from `QA-DESKTOP-15`, `CoreServices/Filer` / `Frameworks/AppKit`, `arm64` 2x):** When focusing `System Settings` over `Atlas`, `Atlas`'s selected row remains focused teal/white (`09_arm64_b1_unfocused_light.png`) instead of transitioning to unfocused state (cross-process resign-key/main notification).
+- **`P2-LIVE-15` (`QA-64`, `Alacritty`, `arm64` 2x):** `Ctrl+L` fails to clear the terminal viewport and duplicates the prompt inline (`@localhost root % @localhost root %`, `04_arm64_a_ctrll.png`).
+- **`P1-LIVE-32` (`QA-65`, `Alacritty` / `Frameworks/AppKit` / `OpenGL`, `amd64` TCG `1280x800@1x`):** Autologin `Alacritty` window stays hidden until Dock click (`515,755`) and renders a blank solid cream viewport with no terminal text (`57..60_amd64_*.png`).
+- **`P1-LIVE-33` (`QA-66`, `CoreServices/SystemUIServer` + `CoreServices/Dock`, `amd64` TCG `1280x800@1x`):** `Eden -> About`, Dock `Atlas`, and Dock `/Applications` stack clicks fail to open windows/popups under TCG (`62..67_amd64_*.png`; likely coupled to `QA-63` `disp=0x0` / `NEON-CA` TCG timing).
+- **`P1-LIVE-34` (`QA-67`, `CoreServices/loginwindow` + `CoreServices/SkyLightServer`, `arm64` + `amd64`):** `Ctrl+Cmd+Q` (`ctrl+meta_l+q`) fails to activate Lock Screen when an app window is focused (`39_arm64_c_lock.png`, `68_amd64_c_lock.png`).
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
