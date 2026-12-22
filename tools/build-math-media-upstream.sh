@@ -15,7 +15,17 @@
 # Usage: tools/build-math-media-upstream.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+    elif [ -x /usr/local/bin/brew ]; then
+        BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+    fi
+fi
+export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
@@ -376,7 +386,22 @@ build_openblas_arch() {
         local ilp64_raw="$work_ilp64/libopenblas64_.a"
         [ -f "$ilp64_raw" ] || ilp64_raw="$work_ilp64/libopenblas.a"
         local llvm_objcopy="$TOOLCHAIN/usr/bin/llvm-objcopy"
-        [ -x "$llvm_objcopy" ] || llvm_objcopy="/opt/homebrew/opt/llvm/bin/llvm-objcopy"
+        if [ ! -x "$llvm_objcopy" ]; then
+            llvm_objcopy="$(command -v llvm-objcopy 2>/dev/null || true)"
+        fi
+        if [ -z "$llvm_objcopy" ] || [ ! -x "$llvm_objcopy" ]; then
+            if [ -n "${BREW_PREFIX:-}" ] && [ -x "$BREW_PREFIX/opt/llvm/bin/llvm-objcopy" ]; then
+                llvm_objcopy="$BREW_PREFIX/opt/llvm/bin/llvm-objcopy"
+            elif command -v brew >/dev/null 2>&1; then
+                local _llvm_pfx
+                _llvm_pfx="$(brew --prefix llvm 2>/dev/null || true)"
+                [ -n "$_llvm_pfx" ] && [ -x "$_llvm_pfx/bin/llvm-objcopy" ] && llvm_objcopy="$_llvm_pfx/bin/llvm-objcopy"
+            fi
+        fi
+        if [ -z "$llvm_objcopy" ] || [ ! -x "$llvm_objcopy" ]; then
+            echo "FAIL: llvm-objcopy not found in toolchain, PATH, or Homebrew llvm" >&2
+            exit 1
+        fi
         local redef_file="$work_ilp64/ilp64-redefine-syms.txt"
         python3 - "$ilp64_raw" "$redef_file" << 'PYEOF'
 import subprocess, sys

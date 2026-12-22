@@ -1,31 +1,82 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Single-command cold-build + boot gate for EdenOS (arm64).
+# Single-command cold-build + boot gate for EdenOS (arm64 | amd64).
 #
-# Wipes ../build/sysroot-arm64, ravynOS-arm64.sdk, and the Ninja build dir
+# Wipes ../build/sysroot-<arch>, ravynOS-<arch>.sdk, and the Ninja build dir
 # (preserving ../build/ccache and Default.xctoolchain), builds everything
-# in one command via CMake + Ninja + ccache, and boots tools/tests/A64-ladder.sh
-# asserting R1-R9 PASS.
+# in one command via CMake + Ninja + ccache, and on arm64 boots
+# tools/tests/A64-ladder.sh asserting R1-R9 PASS.
+# (amd64 never boots a VM in this gate; --skip-boot is enforced on amd64.)
 #
 # Usage:
-#   tools/cold-build-gate.sh [--skip-boot]
+#   tools/cold-build-gate.sh [--arch arm64|amd64] [--skip-boot] [-h|--help]
 
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+ARCH="arm64"
 SKIP_BOOT=0
-for arg in "$@"; do
-    case "$arg" in
-        --skip-boot) SKIP_BOOT=1 ;;
-        *) echo "usage: $0 [--skip-boot]" >&2; exit 2 ;;
+
+usage() {
+    echo "usage: $0 [--arch arm64|amd64] [--skip-boot] [-h|--help]"
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --arch)
+            [ $# -ge 2 ] || { usage >&2; exit 2; }
+            ARCH="$2"
+            shift 2
+            ;;
+        --arch=*)
+            ARCH="${1#--arch=}"
+            shift
+            ;;
+        --skip-boot)
+            SKIP_BOOT=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage >&2
+            exit 2
+            ;;
     esac
 done
 
-echo "==> cold-build-gate: wiping sysroot-arm64, ravynOS-arm64.sdk, and ninja-arm64 (keeping ccache + toolchain)"
-rm -rf "$BUILD/sysroot-arm64" \
-       "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk" \
-       "$BUILD/ninja-arm64"
+case "$ARCH" in
+    arm64)
+        CMAKE_PRESET="arm64"
+        SYSROOT_DIR="$BUILD/sysroot-arm64"
+        SDK_DIR="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        NINJA_DIR="$BUILD/ninja-arm64"
+        EXTRA_NINJA_DIR=""
+        ;;
+    amd64)
+        CMAKE_PRESET="x86_64"
+        SYSROOT_DIR="$BUILD/sysroot-amd64"
+        SDK_DIR="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk"
+        NINJA_DIR="$BUILD/ninja-amd64"
+        EXTRA_NINJA_DIR="$BUILD/ninja-x86_64"
+        if [ "$SKIP_BOOT" = 0 ]; then
+            echo "==> cold-build-gate: enforcing --skip-boot on amd64 (build gates never boot an amd64 VM)"
+            SKIP_BOOT=1
+        fi
+        ;;
+    *)
+        echo "cold-build-gate: unsupported --arch '$ARCH' (expected arm64|amd64)" >&2
+        usage >&2
+        exit 2
+        ;;
+esac
+
+echo "==> cold-build-gate [$ARCH]: wiping $(basename "$SYSROOT_DIR"), $(basename "$SDK_DIR"), and $(basename "$NINJA_DIR") (keeping ccache + toolchain)"
+rm -rf "$SYSROOT_DIR" "$SDK_DIR" "$NINJA_DIR"
+[ -n "$EXTRA_NINJA_DIR" ] && rm -rf "$EXTRA_NINJA_DIR"
 
 cd "$ROOT"
 export CCACHE_DIR="${EDEN_CCACHE_DIR:-$BUILD/ccache}"
@@ -35,20 +86,20 @@ export CCACHE_MAXSIZE="${EDEN_CCACHE_MAXSIZE:-20G}"
 mkdir -p "$CCACHE_DIR"
 
 start=$(date +%s)
-echo "==> cold-build-gate: cmake --preset arm64"
-cmake --preset arm64
+echo "==> cold-build-gate [$ARCH]: cmake --preset $CMAKE_PRESET"
+cmake --preset "$CMAKE_PRESET"
 
-echo "==> cold-build-gate: cmake --build --preset arm64 --target sysroot"
-cmake --build --preset arm64 --target sysroot
+echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
+cmake --build --preset "$CMAKE_PRESET" --target sysroot
 
 elapsed=$(( $(date +%s) - start ))
-echo "==> cold-build-gate: cold build succeeded in ${elapsed}s"
+echo "==> cold-build-gate [$ARCH]: cold build succeeded in ${elapsed}s"
 
 if command -v ccache >/dev/null 2>&1; then
-    CCACHE_DIR="$BUILD/ccache" ccache -s | grep -E 'Hits:|Misses:|Cache size' || true
+    CCACHE_DIR="$CCACHE_DIR" ccache -s | grep -E 'Hits:|Misses:|Cache size' || true
 fi
 
 if [ "$SKIP_BOOT" = 0 ]; then
-    echo "==> cold-build-gate: running tools/tests/A64-ladder.sh"
+    echo "==> cold-build-gate [arm64]: running tools/tests/A64-ladder.sh"
     sh "$ROOT/tools/tests/A64-ladder.sh"
 fi

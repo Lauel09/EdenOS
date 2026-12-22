@@ -7,11 +7,21 @@
 #   tools/tests/HB-W4-corpus-tui-10-gate.sh [--host-only] [--arch arm64|amd64|both] [--out DIR]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+    elif [ -x /usr/local/bin/brew ]; then
+        BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+    fi
+fi
+export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
-FLEET_DIR="/Users/ariya/eden-os/fleet"
+FLEET_DIR="${EDEN_FLEET_DIR:-$(dirname "$ROOT")/fleet}"
 CORPUS_DIR="$ROOT/tools/tests/corpus-tui-10"
 HOST_SDK="${HOST_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}"
 
@@ -296,9 +306,11 @@ run_guest_arch() {
 
     acquire_bootslot
     if [ "$arch" = "arm64" ]; then
+        local qbin_arm64="${EDEN_QEMU_ARM64:-$(command -v qemu-system-aarch64 2>/dev/null || printf '%s' "${BREW_PREFIX:-/usr/local}/bin/qemu-system-aarch64")}"
+        local fw_arm64="${LADDER_FW:-${BREW_PREFIX:-/usr/local}/share/qemu/edk2-aarch64-code.fd}"
         run_qemu_serial_gate "$ser" "$qerr" "$guest_cmd" "CORPUS-TUI10-arm64-DONE" "${ARM64_TIMEOUT:-240}" \
-            /opt/homebrew/bin/qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp 2 \
-            -bios "${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}" \
+            "$qbin_arm64" -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp 2 \
+            -bios "$fw_arm64" \
             -drive "if=none,id=esp,format=raw,file=$esp" \
             -device virtio-blk-device,drive=esp \
             -device virtio-rng-device -display none -monitor none -no-reboot -no-shutdown \
@@ -310,12 +322,14 @@ run_guest_arch() {
         mkdir -p "$FLEET_DIR"
         touch "$FLEET_DIR/x86-boot-allowed"
         X86_FLAG=1
+        local qbin_amd64="${EDEN_QEMU_AMD64:-$(command -v qemu-system-x86_64 2>/dev/null || printf '%s' "${BREW_PREFIX:-/usr/local}/bin/qemu-system-x86_64")}"
+        local fw_amd64="${OVMF_CODE:-${BREW_PREFIX:-/usr/local}/share/qemu/edk2-x86_64-code.fd}"
         run_qemu_serial_gate "$ser" "$qerr" "$guest_cmd" "CORPUS-TUI10-amd64-DONE" "${AMD64_TIMEOUT:-420}" \
-            /opt/homebrew/bin/qemu-system-x86_64 -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
+            "$qbin_amd64" -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
             -device virtio-rng-pci \
             -drive "file=$esp,format=raw,file.locking=off" \
             -drive "file=$hfs,format=raw,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}" \
+            -drive "if=pflash,format=raw,readonly=on,file=$fw_amd64" \
             -snapshot -display none -monitor none \
             -no-reboot -no-shutdown -serial stdio || true
         rm -f "$FLEET_DIR/x86-boot-allowed"

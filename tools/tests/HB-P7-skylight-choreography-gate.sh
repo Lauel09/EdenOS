@@ -17,12 +17,23 @@
 #   sh tools/tests/HB-P7-skylight-choreography-gate.sh [--arch arm64|amd64|both]
 set -eu
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+    elif [ -x /usr/local/bin/brew ]; then
+        BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+    fi
+fi
+export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
+FLEET_DIR="${EDEN_FLEET_DIR:-$(dirname "$ROOT")/fleet}"
 SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64-H10.sdk"
-X86_ALLOW="/Users/ariya/eden-os/fleet/x86-boot-allowed"
+X86_ALLOW="$FLEET_DIR/x86-boot-allowed"
 WORK="/tmp/hb-p7-skylight-choreography-gate"
 mkdir -p "$WORK" "$COORD"
 
@@ -174,9 +185,11 @@ run_guest_arch() {
 
     if [ "$_arch" = "arm64" ]; then
         TIMEOUT_S="${P7_TIMEOUT_ARM64:-180}"
-        set -- /opt/homebrew/bin/qemu-system-aarch64 \
+        _qbin="${EDEN_QEMU_ARM64:-$(command -v qemu-system-aarch64 2>/dev/null || printf '%s' "${BREW_PREFIX:-/usr/local}/bin/qemu-system-aarch64")}"
+        _qfw="${EDEN_FW_ARM64:-${BREW_PREFIX:-/usr/local}/share/qemu/edk2-aarch64-code.fd}"
+        set -- "$_qbin" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
-            -bios /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+            -bios "$_qfw" \
             -device virtio-gpu-pci \
             -device virtio-keyboard-pci,id=vkbd \
             -device virtio-tablet-pci,id=vtab \
@@ -190,7 +203,9 @@ run_guest_arch() {
             -display none -monitor none -no-reboot -serial stdio
     else
         TIMEOUT_S="${P7_TIMEOUT_AMD64:-420}"
-        set -- /opt/homebrew/bin/qemu-system-x86_64 \
+        _qbin="${EDEN_QEMU_AMD64:-$(command -v qemu-system-x86_64 2>/dev/null || printf '%s' "${BREW_PREFIX:-/usr/local}/bin/qemu-system-x86_64")}"
+        _qfw="${EDEN_FW_AMD64:-${BREW_PREFIX:-/usr/local}/share/qemu/edk2-x86_64-code.fd}"
+        set -- "$_qbin" \
             -M q35 -cpu Penryn -m 2G -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \
             -device virtio-rng-pci \
@@ -200,7 +215,7 @@ run_guest_arch() {
             -chardev "pipe,id=qmp0,path=$QB" -mon chardev=qmp0,mode=control \
             -drive "file=$_out/gate.esp.img,format=raw,file.locking=off" \
             -drive "file=$_out/gate.hfs.img,format=raw,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd" \
+            -drive "if=pflash,format=raw,readonly=on,file=$_qfw" \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     fi
 
