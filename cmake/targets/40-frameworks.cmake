@@ -73,6 +73,7 @@ eden_add_framework_node(CoreText            A CoreFoundation Foundation Onyx2D C
 eden_add_framework_node(CoreData            A CoreFoundation Foundation)
 eden_add_framework_node(DiskArbitration     A CoreFoundation)
 eden_add_framework_node(CoreWLAN            A CoreFoundation Foundation)
+eden_add_framework_node(OpenDirectory       A CoreFoundation Foundation)
 eden_add_framework_node(CoreVideo           A CoreFoundation Foundation CoreGraphics IOSurface OpenGL)
 eden_add_framework_node(QuartzCore          A CoreFoundation Foundation CoreGraphics Onyx2D OpenGL CoreVideo)
 eden_add_framework_node(CoreAutoLayout      A CoreFoundation Foundation)
@@ -88,5 +89,5 @@ add_custom_target(eden-frameworks DEPENDS
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore AppKit ApplicationServices WebKit Cocoa
     CoreAudio AudioToolbox Network CFNetwork SystemConfiguration CoreVideo
-    CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN JavaScriptCore
+    CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory JavaScriptCore
 )

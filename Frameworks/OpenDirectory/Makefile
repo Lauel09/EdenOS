@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MPL-2.0
+MK_WERROR = no
+
+FRAMEWORK = OpenDirectory
+FMWK_VERSION = A
+VERSION = 230.0.0
+INFO_PLIST = Framework/Info.plist
+
+HEADERS = Framework/OpenDirectory.h Framework/NSOpenDirectory.h \
+	Framework/ODSession.h Framework/ODNode.h \
+	Framework/ODQuery.h Framework/ODRecord.h
+SRCS = EdenOpenDirectory.m
+
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+
+CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \
+	-I${.CURDIR} \
+	-F${EDEN_SDKROOT}/System/Library/Frameworks \
+	-Wno-nullability-completeness
+LDFLAGS += -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
+	-Wl,-current_version,230.0.0 -Wl,-compatibility_version,1.0.0 \
+	-framework CoreFoundation -framework Foundation -lobjc -lSystem
+
+fmwk-install-hook:
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks/
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ "${TARGET_ARCH}" = "arm64" ] || ! realpath "${EDEN_SDKROOT}" 2>/dev/null | grep -q "arm64"; then \
+		mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+		cp -Rf "${.OBJDIR}/${FRAMEWORK}.framework" "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+	fi
+
+.include <rvn.framework.mk>
+
+LDFLAGS += --sysroot=${SYSROOT_DIR}

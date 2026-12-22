@@ -71,3 +71,4 @@ tier1 | P8-CG-3a-color-image | arm64 | sh tools/tests/HB-P8-CG-3a-color-image-ga
 tier1 | P8-FND-4a-libxpc-objc-pipe | arm64 | sh tools/tests/HB-P8-FND-4a-libxpc-objc-pipe-gate.sh --arch {ARCH}
 tier1 | P8-WEB-4a-media-plugins | arm64 | tools/tests/HB-P8-WEB-4a-media-plugins-gate.sh
 tier1 | APP-MACVIM-1-coreservices | arm64 | sh tools/tests/HB-APP-macvim-coreservices-gate.sh --arch {ARCH}
+tier1 | APP-SUBLIME-1-opendirectory | arm64 | sh tools/tests/HB-APP-sublime-opendirectory-gate.sh --arch {ARCH}
