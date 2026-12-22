@@ -1313,6 +1313,13 @@ static char kEdenWindowBackingScaleKey;
    return (![self isKindOfClass:[NSPanel class]] && [self isVisible] && ![self isExcludedFromWindowsMenu])?YES:NO;
 }
 
+-(void)_updatePlatformWindowTitle {
+    [self _updateWSState];
+    [_backgroundView setNeedsDisplay:YES];
+    if ([self _isApplicationWindow])
+        [NSApp changeWindowsItem:self title:(_title ? _title : @"") filename:NO];
+}
+
 -(void)setTitle:(NSString *)title {
     title=[title copy];
     [_title release];
@@ -1321,16 +1328,7 @@ static char kEdenWindowBackingScaleKey;
     [_miniwindowTitle release];
     _miniwindowTitle=[title copy];
 
-    NSString *winTitle;
-    if(_isDocumentEdited)
-        winTitle=[@"* " stringByAppendingString:_title];
-    else
-        winTitle = _title;
-
-    [self _updateWSState];
-
-    if ([self _isApplicationWindow])
-        [NSApp changeWindowsItem:self title:title filename:NO];
+    [self _updatePlatformWindowTitle];
 }
 
 -(void)setTitleWithRepresentedFilename:(NSString *)filename {

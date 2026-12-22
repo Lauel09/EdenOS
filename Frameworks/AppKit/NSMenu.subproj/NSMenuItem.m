@@ -11,7 +11,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSEvent.h>
+#import <AppKit/NSView.h>
 #import <Foundation/NSKeyedArchiver.h>
+
+@interface NSView (EdenEnclosingMenuItem)
+-(void)_setEnclosingMenuItem:(NSMenuItem *)item;
+@end
 
 @implementation NSMenuItem
 
@@ -100,7 +105,12 @@ static BOOL _usesUserKeyEquivalents=NO;
 }
 
 -(void)dealloc {
-    [_title release];
+   if (_view != nil) {
+      [_view _setEnclosingMenuItem:nil];
+      [_view release];
+      _view = nil;
+   }
+   [_title release];
    [_atitle release];
    [_keyEquivalent release];
    [_submenu release];
@@ -109,6 +119,7 @@ static BOOL _usesUserKeyEquivalents=NO;
    [_mixedStateImage release];
    [_offStateImage release];
    [_representedObject release];
+   [_toolTip release];
    [super dealloc];
 }
 
@@ -126,6 +137,8 @@ static BOOL _usesUserKeyEquivalents=NO;
     copy->_mixedStateImage=[_mixedStateImage retain];
     copy->_offStateImage=[_offStateImage retain];
     copy->_representedObject=[_representedObject retain];
+    copy->_view=nil;
+    copy->_toolTip=[_toolTip copyWithZone:zone];
     return copy;
 }
 
@@ -462,8 +475,10 @@ static BOOL _usesUserKeyEquivalents=NO;
 
 -(void)setView:(NSView *)view {
    if(_view!=view){
+    [_view _setEnclosingMenuItem:nil];
     [_view release];
     _view=[view retain];
+    [_view _setEnclosingMenuItem:self];
    }
 }
 

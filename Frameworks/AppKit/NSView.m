@@ -638,8 +638,18 @@ static const char kNSViewIdentifierKey = 0;
    return result;
 }
 
+static const char kNSViewEnclosingMenuItemKey = 0;
+
+-(void)_setEnclosingMenuItem:(NSMenuItem *)item {
+   objc_setAssociatedObject(self, &kNSViewEnclosingMenuItemKey, item, OBJC_ASSOCIATION_ASSIGN);
+}
+
 -(NSMenuItem *)enclosingMenuItem {
-   NSUnimplementedMethod();
+   for (NSView *view = self; view != nil; view = [view superview]) {
+      NSMenuItem *item = objc_getAssociatedObject(view, &kNSViewEnclosingMenuItemKey);
+      if (item != nil)
+         return item;
+   }
    return nil;
 }
 

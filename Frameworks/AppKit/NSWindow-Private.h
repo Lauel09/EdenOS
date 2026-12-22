@@ -47,4 +47,5 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (BOOL)_hasActiveBehindWindowVisualEffectView;
 - (void)_updateVisualEffectBackdrop;
 - (void)_invalidateVisualEffectViews;
+- (void)_updatePlatformWindowTitle;
 @end
