@@ -12,6 +12,19 @@ NSString * const kCAFilterLinear=@"linear";
 NSString * const kCAFilterNearest=@"nearest";
 NSString * const kCAFilterTrilinear=@"trilinear";
 
+NSString * const kCAGravityCenter=@"center";
+NSString * const kCAGravityTop=@"top";
+NSString * const kCAGravityBottom=@"bottom";
+NSString * const kCAGravityLeft=@"left";
+NSString * const kCAGravityRight=@"right";
+NSString * const kCAGravityTopLeft=@"topLeft";
+NSString * const kCAGravityTopRight=@"topRight";
+NSString * const kCAGravityBottomLeft=@"bottomLeft";
+NSString * const kCAGravityBottomRight=@"bottomRight";
+NSString * const kCAGravityResize=@"resize";
+NSString * const kCAGravityResizeAspect=@"resizeAspect";
+NSString * const kCAGravityResizeAspectFill=@"resizeAspectFill";
+
 static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    return t.m13==0 && t.m14==0 && t.m23==0 && t.m24==0 &&
           t.m31==0 && t.m32==0 && t.m33==1 && t.m34==0 &&
@@ -190,6 +203,16 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    value=[value retain];
    [_contents release];
    _contents=value;
+}
+
+-(NSString *)contentsGravity {
+   return _contentsGravity;
+}
+
+-(void)setContentsGravity:(NSString *)value {
+   value=[value copy];
+   [_contentsGravity release];
+   _contentsGravity=value;
 }
 
 -(CATransform3D)transform {
@@ -398,6 +421,7 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    _opacity=1.0;
    _opaque=YES;
    _contents=nil;
+   _contentsGravity=[kCAGravityResize copy];
    _backgroundColor=NULL;
    _hidden=NO;
    _cornerRadius=0.0;
@@ -431,6 +455,7 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    if (_borderColor != NULL)
       CGColorRelease(_borderColor);
    [_contents release];
+   [_contentsGravity release];
    [_name release];
    [_sublayers release];
    [_animations release];

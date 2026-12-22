@@ -7,12 +7,12 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 | 1 | `alacritty` 0.17.0 | run a shell command and scroll its output | 0 / 0 | PASS (`289c2737d`) | FAIL (`APP-ALACRITTY-1`: Shift+PageUp scroll diff=0) | PASS (`289c2737d`) |
 | 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 11 | PASS (`289c2737d`) | FAIL (`APP-HEXFIEND-1`: bytes unchanged after edit+Cmd+S) | PASS (`289c2737d`) |
 | 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 1 / 9 | PASS (`289c2737d`) | FAIL (`APP-MACVIM-1`: edit+:wq did not write token) | PASS (`289c2737d`) |
-| 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 11 | ? | ? | ? |
+| 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 9 | ? | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 3 / 32 | ? | ? | ? |
-| 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 5 / 106 | ? | ? | ? |
-| 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 11 / 250 | ? | ? | ? |
-| 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 27 / 568 | ? | ? | ? |
-| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 17 / 1108 | ? | ? | ? |
+| 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 5 / 104 | ? | ? | ? |
+| 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 11 / 248 | ? | ? | ? |
+| 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 27 / 566 | ? | ? | ? |
+| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 17 / 1106 | ? | ? | ? |
 | 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 14 / 2622 | ? | ? | ? |
 
 `?` = not measured on current `main`; `FAIL (ticket)`; `PASS (commit)`. Earlier app gates do not count here.

@@ -13,6 +13,7 @@ SRCS= \
 	CAGradientLayer.m \
 	CAKeyframeAnimation.m \
 	CALayer.m \
+	CAOpenGLLayer.m \
 	CAReplicatorLayer.m \
 	CAScrollLayer.m \
 	CAShapeLayer.m \
@@ -49,6 +50,7 @@ INCS= \
 	CAGradientLayer.h \
 	CAKeyframeAnimation.h \
 	CALayer.h \
+	CAOpenGLLayer.h \
 	CAReplicatorLayer.h \
 	CAScrollLayer.h \
 	CAShapeLayer.h \

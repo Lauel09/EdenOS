@@ -6,6 +6,7 @@
 #import <QuartzCore/CAKeyframeAnimation.h>
 #import <QuartzCore/CAGradientLayer.h>
 #import <QuartzCore/CALayer.h>
+#import <QuartzCore/CAOpenGLLayer.h>
 #import <QuartzCore/CAReplicatorLayer.h>
 #import <QuartzCore/CAScrollLayer.h>
 #import <QuartzCore/CATextLayer.h>
