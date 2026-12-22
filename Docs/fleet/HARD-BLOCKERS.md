@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-22 (`main` + `QA-DESKTOP-13` triage: closed `P0-LIVE-3`/`P0-LIVE-12`; added `QA-58..59`; reopened `P0-LIVE-14`/`P1-LIVE-1`/`P1-LIVE-21`/`P1-LIVE-22`/`P2-LIVE-4/8`).
+Updated: 2026-12-22 (`main` + `QA-DESKTOP-14` triage: added `QA-60..61`; confirmed `P2-LIVE-6`, `P0-LIVE-5` staging, `P1-LIVE-8`, `P1-LIVE-18`, `P2-LIVE-9`, 4/4 Privacy OFF-by-default).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -25,11 +25,13 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-24` (`QA-44`, `CoreServices/Dock`, `amd64` TCG `1920x1080`):** *(SystemUIServer startup display-ready wait + 1Hz multi-res/HiDPI reflow FIXED.)* Remaining: `Dock` startup display-ready wait & live multi-res/HiDPI reflow (in flight in Slot #9).
 - **`P1-LIVE-27` (`QA-53`, `CoreServices/SkyLightServer`, `arm64` 2x):** *(Root cause `NSNormalWindowLevel` `4 -> 0` fixed in `SkyLightServer.c`.)* Remaining: confirm clicking exposed background `Alacritty` titlebar raises it above `System Settings` in next Slot #8 QA sweep before closing.
 - **`P1-LIVE-28` (`QA-54`, `CoreServices/SystemSettings`, `arm64` 2x):** `System Settings -> Displays` misreports `Scale Factor "1.0x (Standard)"` & `"Enable HiDPI (2x)" OFF` even when `SkyLightServer` boots `scale=2.0` (in flight in Slot #4).
-- **`P1-LIVE-29` (`QA-58`, `CoreServices/SystemSettings` + `CoreServices/Filer`, `arm64` 2x):** Live Appearance `Light -> Dark` from the top-bar popover blanks `System Settings` solid cream white (`11_dark_mode.png`); toggling back `Dark -> Light` renders `System Settings` Dark (1-transition lag) while `Atlas` remains Light (`12_light_mode.png`) (SystemSettings half in flight in Slot #4).
+- **`P1-LIVE-29` (`QA-58`, `CoreServices/SystemSettings` + `CoreServices/Filer`, `arm64` 2x):** Live Appearance `Light -> Dark` (from Top-Bar popover OR `System Settings -> Appearance` itself) blanks `System Settings` solid cream white (`11_dark_mode.png`, `26..28`); toggling back `Dark -> Light` renders `System Settings` Dark (1-transition lag) while `Atlas` remains Light (`12_light_mode.png`) (SystemSettings half in flight in Slot #4).
 - **`P1-LIVE-30` (`QA-59`, `CoreServices/Filer`, `arm64` 2x):** `Cmd+N` and `File -> New Window` fail to spawn a visible second `Atlas` window (`21_atlas_cmd_n.png`, `24_atlas_new_window.png`).
 - **`P1-LIVE-21` (`QA-40`, REOPENED by `QA-DESKTOP-13`, `CoreServices/Filer`, `arm64` 2x):** Clicking Atlas Zoom blanks the pane, then clips the titlebar under the menu bar and hides the status bar behind the Dock (`25_atlas_dragged.png`).
 - **`P1-LIVE-22` (REOPENED by `QA-DESKTOP-13`, `CoreServices/SystemUIServer`, `arm64` 2x):** Pressing `Esc` closes the Clock popover, but the gray active highlight pill stays stuck in the top bar (`09_clock_escaped.png`).
 - **`P2-LIVE-4` + `P2-LIVE-8` (REOPENED by `QA-DESKTOP-13`, `CoreServices/SystemUIServer`, `arm64` 2x + `amd64` 1x):** `Refresh Network Status` remains `127.0.0.1`, and Sound (`■`) / Wi-Fi (`.`) render as stub glyphs instead of crisp vectors on both arches.
+- **`P2-LIVE-12` (`QA-60`, `CoreServices/SystemSettings`, `arm64` 2x):** In `Privacy & Security`, toggling `AI & FoundationModels` ON turns the switch teal ON, but the bottom `Privacy Posture` row stays stale (`"All optional services off (zero phone-home)"`).
+- **`P2-LIVE-13` (`QA-61`, `CoreServices/Filer`, `arm64` 2x + `amd64` 1x):** Initial Dark-Mode `Atlas` open renders a blank content pane until a sidebar item is clicked (`32_arm64_2x_atlas_check.png`), and `Atlas` body also went blank after a focus switch on `amd64` TCG (`61_amd64_1x_soak_end.png`).
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
