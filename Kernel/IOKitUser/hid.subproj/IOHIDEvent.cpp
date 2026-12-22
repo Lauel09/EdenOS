@@ -304,6 +304,12 @@ IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField key)
     return (double)IOHIDEventGetIntegerValue(event, key);
 }
 
+extern "C" IOHIDFloat
+IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField key)
+{
+    return (IOHIDFloat)IOHIDEventGetDoubleValue(event, key);
+}
+
 extern "C" void
 IOHIDEventSetIntegerValue(IOHIDEventRef event, IOHIDEventField key, CFIndex value)
 {

@@ -6,6 +6,8 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreFoundation/CFRuntime.h>
 #include <IOKit/hidsystem/IOHIDServiceClient.h>
+#include <IOKit/hid/IOHIDEventTypes.h>
+#include "IOHIDEvent.h"
 #include <pthread.h>
 #include <string.h>
 #include <stdio.h>
@@ -128,6 +130,17 @@ CFStringRef IOHIDServiceClientCopyDescription(IOHIDServiceClientRef service)
     return CFStringCreateWithFormat(kCFAllocatorDefault, NULL,
         CFSTR("<IOHIDServiceClient page=%u usage=%u product=%@>"),
         s->usagePage, s->usage, s->product ? s->product : CFSTR(""));
+}
+
+IOHIDEventRef IOHIDServiceClientCopyEvent(IOHIDServiceClientRef service,
+    IOHIDEventType type, IOHIDEventRef matching, IOOptionBits options)
+{
+    (void)type;
+    (void)matching;
+    (void)options;
+    if (!service)
+        return NULL;
+    return NULL;
 }
 
 void _IOHIDServiceClientReleasePrivate(IOHIDServiceClientRef service)

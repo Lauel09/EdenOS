@@ -64,6 +64,7 @@ CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField key);
 void IOHIDEventSetIntegerValue(IOHIDEventRef event, IOHIDEventField key, CFIndex value);
 double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField key);
 void IOHIDEventSetDoubleValue(IOHIDEventRef event, IOHIDEventField key, double value);
+IOHIDFloat IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField key);
 CFArrayRef IOHIDEventGetChildren(IOHIDEventRef event);
 
 void IOHIDEventGetVendorDefinedData(IOHIDEventRef event,

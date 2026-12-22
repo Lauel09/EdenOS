@@ -51,6 +51,10 @@ IOHIDEventSystemClientRef IOHIDEventSystemClientCreateWithType(
     void* _Nullable data);
 
 CF_EXPORT _Nullable
+IOHIDEventSystemClientRef IOHIDEventSystemClientCreate(
+    CFAllocatorRef _Nullable allocator);
+
+CF_EXPORT _Nullable
 CFTypeRef IOHIDServiceClientCopyProperty(
     IOHIDServiceClientRef _Nonnull serviceClient,
     CFStringRef _Nonnull key);

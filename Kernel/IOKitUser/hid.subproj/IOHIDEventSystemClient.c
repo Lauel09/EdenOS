@@ -378,6 +378,12 @@ IOHIDEventSystemClientCreateSimpleClient(CFAllocatorRef allocator)
     return IOHIDEventSystemClientCreateWithType(allocator, kIOHIDEventSystemClientTypePassive, NULL);
 }
 
+IOHIDEventSystemClientRef
+IOHIDEventSystemClientCreate(CFAllocatorRef allocator)
+{
+    return IOHIDEventSystemClientCreateWithType(allocator, kIOHIDEventSystemClientTypePassive, NULL);
+}
+
 static bool __encodePropPayload(CFStringRef key, CFTypeRef property, W2PropPayload *out)
 {
     memset(out, 0, sizeof(*out));

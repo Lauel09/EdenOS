@@ -29,6 +29,14 @@ CFNumberRef _Nullable IOHIDServiceClientGetRegistryID(
     IOHIDServiceClientRef _Nonnull client
 );
 
+CF_EXPORT
+struct __IOHIDEvent * _Nullable IOHIDServiceClientCopyEvent(
+    IOHIDServiceClientRef _Nonnull service,
+    uint32_t type,
+    struct __IOHIDEvent * _Nullable matching,
+    IOOptionBits options
+);
+
 CF_IMPLICIT_BRIDGING_DISABLED
 CF_ASSUME_NONNULL_END
 
