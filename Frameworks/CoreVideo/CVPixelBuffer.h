@@ -28,6 +28,11 @@ COREVIDEO_EXPORT const CFStringRef kCVPixelBufferIOSurfacePropertiesKey;
 COREVIDEO_EXPORT const CFStringRef kCVPixelBufferCGImageCompatibilityKey;
 COREVIDEO_EXPORT const CFStringRef kCVPixelBufferCGBitmapContextCompatibilityKey;
 COREVIDEO_EXPORT const CFStringRef kCVPixelBufferMetalCompatibilityKey;
+COREVIDEO_EXPORT const CFStringRef kCVPixelBufferOpenGLCompatibilityKey;
+COREVIDEO_EXPORT const CFStringRef kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey;
+
+typedef void (*CVPixelBufferReleasePlanarBytesCallback)(void *releaseRefCon, const void *dataPtr,
+    size_t dataSize, size_t numberOfPlanes, const void *planeAddresses[]);
 
 COREVIDEO_EXPORT CFTypeID CVPixelBufferGetTypeID(void);
 COREVIDEO_EXPORT CVPixelBufferRef CVPixelBufferRetain(CVPixelBufferRef texture);
@@ -38,6 +43,11 @@ COREVIDEO_EXPORT CVReturn CVPixelBufferCreate(CFAllocatorRef allocator, size_t w
 COREVIDEO_EXPORT CVReturn CVPixelBufferCreateWithBytes(CFAllocatorRef allocator, size_t width, size_t height,
     OSType pixelFormatType, void *baseAddress, size_t bytesPerRow,
     void (*releaseCallback)(void *releaseRefCon, const void *baseAddress), void *releaseRefCon,
+    CFDictionaryRef pixelBufferAttributes, CVPixelBufferRef *pixelBufferOut);
+COREVIDEO_EXPORT CVReturn CVPixelBufferCreateWithPlanarBytes(CFAllocatorRef allocator, size_t width, size_t height,
+    OSType pixelFormatType, void *dataPtr, size_t dataSize, size_t numberOfPlanes,
+    void *planeBaseAddress[], size_t planeWidth[], size_t planeHeight[], size_t planeBytesPerRow[],
+    CVPixelBufferReleasePlanarBytesCallback releaseCallback, void *releaseRefCon,
     CFDictionaryRef pixelBufferAttributes, CVPixelBufferRef *pixelBufferOut);
 
 COREVIDEO_EXPORT CVReturn CVPixelBufferLockBaseAddress(CVPixelBufferRef pixelBuffer, CVPixelBufferLockFlags lockFlags);

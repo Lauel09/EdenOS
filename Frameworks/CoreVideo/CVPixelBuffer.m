@@ -19,6 +19,8 @@ const CFStringRef kCVPixelBufferIOSurfacePropertiesKey = CFSTR("IOSurfacePropert
 const CFStringRef kCVPixelBufferCGImageCompatibilityKey = CFSTR("CGImageCompatibility");
 const CFStringRef kCVPixelBufferCGBitmapContextCompatibilityKey = CFSTR("CGBitmapContextCompatibility");
 const CFStringRef kCVPixelBufferMetalCompatibilityKey = CFSTR("MetalCompatibility");
+const CFStringRef kCVPixelBufferOpenGLCompatibilityKey = CFSTR("OpenGLCompatibility");
+const CFStringRef kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey = CFSTR("IOSurfaceOpenGLTextureCompatibility");
 
 typedef void (*CVPoolRecycleFn)(void *poolState, IOSurfaceRef surface, void *heapBuf, size_t dataSize);
 
@@ -62,10 +64,14 @@ typedef struct {
     size_t planeBpe[4];
     size_t planeBpr[4];
     size_t planeOffset[4];
+    void *planeBaseAddress[4];
+    int hasPlanarBaseAddresses;
+    void *planarDataPtr;
     int lockCount;
     CVPixelBufferLockFlags lockFlags;
     int ownsMemory;
     void (*releaseCallback)(void *releaseRefCon, const void *baseAddress);
+    CVPixelBufferReleasePlanarBytesCallback releasePlanarCallback;
     void *releaseRefCon;
     void *poolState;
     CVPoolRecycleFn poolRecycleFn;
@@ -88,8 +94,17 @@ static void cvFinalize(CFTypeRef cf) {
         pb->poolRecycleFn(pb->poolState, s, heap, dsz);
     } else {
         if (pb->iosurface) CFRelease(pb->iosurface);
-        if (pb->releaseCallback) pb->releaseCallback(pb->releaseRefCon, pb->baseAddress);
-        else if (pb->ownsMemory) free(pb->baseAddress);
+        if (pb->releasePlanarCallback) {
+            const void *planeAddrs[4];
+            int n = pb->planeCount < 4 ? pb->planeCount : 4;
+            for (int i = 0; i < n; i++) planeAddrs[i] = pb->planeBaseAddress[i];
+            pb->releasePlanarCallback(pb->releaseRefCon, pb->planarDataPtr,
+                                      pb->dataSize, (size_t)pb->planeCount, planeAddrs);
+        } else if (pb->releaseCallback) {
+            pb->releaseCallback(pb->releaseRefCon, pb->baseAddress);
+        } else if (pb->ownsMemory) {
+            free(pb->baseAddress);
+        }
     }
     for (int i = 0; i < 2; i++)
         if (pb->buf.attachments[i]) CFRelease(pb->buf.attachments[i]);
@@ -323,6 +338,50 @@ CVReturn CVPixelBufferCreateWithBytes(CFAllocatorRef allocator, size_t width, si
     return kCVReturnSuccess;
 }
 
+CVReturn CVPixelBufferCreateWithPlanarBytes(CFAllocatorRef allocator, size_t width, size_t height,
+                                            OSType pixelFormatType, void *dataPtr, size_t dataSize,
+                                            size_t numberOfPlanes, void *planeBaseAddress[],
+                                            size_t planeWidth[], size_t planeHeight[],
+                                            size_t planeBytesPerRow[],
+                                            CVPixelBufferReleasePlanarBytesCallback releaseCallback,
+                                            void *releaseRefCon, CFDictionaryRef pixelBufferAttributes,
+                                            CVPixelBufferRef *pixelBufferOut) {
+    (void)allocator; (void)pixelBufferAttributes;
+    if (!pixelBufferOut) return kCVReturnInvalidArgument;
+    *pixelBufferOut = NULL;
+    if (width == 0 || height == 0 || numberOfPlanes == 0 || numberOfPlanes > 4)
+        return kCVReturnInvalidArgument;
+    if (!planeBaseAddress || !planeWidth || !planeHeight || !planeBytesPerRow)
+        return kCVReturnInvalidArgument;
+    for (size_t i = 0; i < numberOfPlanes; i++) {
+        if (!planeBaseAddress[i] || planeWidth[i] == 0 || planeHeight[i] == 0 || planeBytesPerRow[i] == 0)
+            return kCVReturnInvalidArgument;
+    }
+    CVPixelBufferStorage *pb = cvAlloc();
+    if (!pb) return kCVReturnAllocationFailed;
+    pb->pixelFormat = pixelFormatType;
+    pb->buf.width = (int32_t)width;
+    pb->buf.height = (int32_t)height;
+    pb->planeCount = (int)numberOfPlanes;
+    pb->hasPlanarBaseAddresses = 1;
+    pb->planarDataPtr = dataPtr;
+    pb->baseAddress = dataPtr ? dataPtr : planeBaseAddress[0];
+    pb->dataSize = dataSize;
+    pb->bytesPerRow = planeBytesPerRow[0];
+    for (size_t i = 0; i < numberOfPlanes; i++) {
+        pb->planeBaseAddress[i] = planeBaseAddress[i];
+        pb->planeWidth[i] = planeWidth[i];
+        pb->planeHeight[i] = planeHeight[i];
+        pb->planeBpr[i] = planeBytesPerRow[i];
+        pb->planeBpe[i] = 1;
+        pb->planeOffset[i] = 0;
+    }
+    pb->releasePlanarCallback = releaseCallback;
+    pb->releaseRefCon = releaseRefCon;
+    *pixelBufferOut = (CVPixelBufferRef)pb;
+    return kCVReturnSuccess;
+}
+
 CVReturn CVPixelBufferCreateWithIOSurface(CFAllocatorRef allocator, IOSurfaceRef surface,
                                           CFDictionaryRef pixelBufferAttributes,
                                           CVPixelBufferRef *pixelBufferOut) {
@@ -411,12 +470,13 @@ size_t CVPixelBufferGetDataSize(CVPixelBufferRef pixelBuffer) {
 }
 Boolean CVPixelBufferIsPlanar(CVPixelBufferRef pixelBuffer) {
     if (!pixelBuffer) return false;
-    return ((CVPixelBufferStorage *)pixelBuffer)->planeCount > 1;
+    CVPixelBufferStorage *pb = (CVPixelBufferStorage *)pixelBuffer;
+    return pb->planeCount > 1 || pb->hasPlanarBaseAddresses;
 }
 size_t CVPixelBufferGetPlaneCount(CVPixelBufferRef pixelBuffer) {
     if (!pixelBuffer) return 0;
     CVPixelBufferStorage *pb = (CVPixelBufferStorage *)pixelBuffer;
-    return pb->planeCount > 1 ? (size_t)pb->planeCount : 0;
+    return (pb->planeCount > 1 || pb->hasPlanarBaseAddresses) ? (size_t)pb->planeCount : 0;
 }
 size_t CVPixelBufferGetWidthOfPlane(CVPixelBufferRef pixelBuffer, size_t planeIndex) {
     if (!pixelBuffer) return 0;
@@ -433,6 +493,7 @@ void *CVPixelBufferGetBaseAddressOfPlane(CVPixelBufferRef pixelBuffer, size_t pl
     CVPixelBufferStorage *pb = (CVPixelBufferStorage *)pixelBuffer;
     if (pb->lockCount == 0 || planeIndex >= (size_t)pb->planeCount) return NULL;
     if (pb->iosurface) return IOSurfaceGetBaseAddressOfPlane(pb->iosurface, planeIndex);
+    if (pb->hasPlanarBaseAddresses) return pb->planeBaseAddress[planeIndex];
     return (char *)pb->baseAddress + pb->planeOffset[planeIndex];
 }
 size_t CVPixelBufferGetBytesPerRowOfPlane(CVPixelBufferRef pixelBuffer, size_t planeIndex) {
