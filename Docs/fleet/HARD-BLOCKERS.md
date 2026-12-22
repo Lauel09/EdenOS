@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-22 (`main` + `QA-DESKTOP-22` triage on `4d3c1e63d`, `P0-LIVE-19`/`QA-38`, `P2-LIVE-14`, `P1-LIVE-24` closed).
+Updated: 2026-12-22 (`main` + `QA-DESKTOP-23` triage on `0ccefd6d8`: `0` P0s, `0` panics/crashes/leaks on `arm64`+`amd64`; `P0-LIVE-19`/`QA-38`, `P2-LIVE-14`, `P1-LIVE-24` closed).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -23,7 +23,10 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-37` (`QA-76`, `CoreServices/SystemSettings` / `Frameworks/AppKit`, `arm64` 2x):** Clicking in `System Settings` (e.g. sidebar or `Appearance -> Dark`) stalls repaint while idle (`1.5s`, `test_direct_click.png` / `A12`) until the next pointer move or click (`test_after_move.png` / `A12_light`), even though Top Bar/Dock/Alacritty repaint immediately on Dark toggle.
 - **`P2-LIVE-16` (`QA-71`, `SysApps/ipconfigd` / `configd`, `arm64` 1x+2x):** `ifconfig -a` shows `lo0` (`127.0.0.1`) UP, but both `en0` (Wi-Fi) and `en1` (VirtIO-net SLIRP, `status: active`) remain `DOWN` with no DHCP IPv4 assigned on desktop boot (explains `127.0.0.1` in `P2-LIVE-4`).
 - **`P2-LIVE-18` (`QA-73`, `CoreServices/loginwindow` / `CoreServices/SystemUIServer`, `arm64` 2x + `amd64` 1x):** On Lock Screen (`A17` `x~2465..2515, y~56`; `B05`), persistent SystemUIServer top bar overlaps Lock Screen's top-right battery/status icons on both arches. *(Also note `amd64` q35 HID drops `/`, `m`, `-`, `n`, `.` during `HB-L6-alacritty-qmp.py` R4 typing.)*
-- **`P2-LIVE-19` (`QA-75`, `CoreServices/Filer/FLInspectorPanel.m`, `arm64` 2x):** Atlas `Get Info` / Inspector panel ignores `Cmd+I`, `Cmd+W`, and `Esc` (only closes by clicking the close button, `QA-DESKTOP-21` `A05b`–`A07d`).
+- **`P2-LIVE-19` (`QA-75`, `CoreServices/Filer/FLInspectorPanel.m`, `arm64` 2x):** Atlas `Get Info` / Inspector panel ignores `Cmd+I`, `Cmd+W`, and `Esc` (only closes by clicking the close button, `QA-DESKTOP-21` `A05b`–`A07d`; `Cmd+I` reconfirmed in `QA-DESKTOP-23` `A18` while toolbar `(i)` works `A20`).
+- **`P1-LIVE-38` (`QA-77`, `CoreServices/SkyLightServer` / `Frameworks/AppKit`, `arm64` 2x):** After dragging `Atlas` (`A14`) and minimizing/unminimizing from Dock (`A15 -> A16`), clicks at shifted coordinates (`List=(1619,658)`, `EdenOS=(1091,864)`) do not register (stale window origin/hitbox sync after drag + unminimize; un-dragged window responds normally in `A18_info`, `QA-DESKTOP-23`).
+- **`P2-LIVE-20` (`QA-78`, `CoreServices/loginwindow` / `CoreServices/SkyLightServer` / `Frameworks/AppKit`, `arm64` 2x + `amd64` 1x):** Triggering Lock Screen via `Ctrl+Cmd+Q` leaks a literal `q` keystroke into focused `Alacritty` (`zsh: command not found: q`, `QA-DESKTOP-23` `A04/A05/A19`, `B03`).
+- **`P2-LIVE-21` (`QA-79`, `CoreServices/loginwindow`, `amd64` TCG `1920x1080@1x`):** Lock Screen takes `>4.5s` to appear under TCG after `Ctrl+Cmd+Q` and opens without an active cursor caret in the password box (`QA-DESKTOP-23` `B03-B04`).
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
