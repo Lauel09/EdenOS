@@ -6,23 +6,37 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <unicode/unumberformatter.h>
 #include <unicode/ustring.h>
 
-static NSString *EdenBCFUnitToken(int idx, BOOL singular) {
+static const char *EdenBCFNormalizeLocale(const char *localeId) {
+    if (localeId == NULL || localeId[0] == '\0' ||
+        strcasecmp(localeId, "c") == 0 || strncasecmp(localeId, "c.", 2) == 0 ||
+        strncasecmp(localeId, "posix", 5) == 0 ||
+        strcasecmp(localeId, "en_us_posix") == 0) {
+        return "en_US";
+    }
+    return localeId;
+}
+
+static NSString *EdenBCFUnitToken(int idx, BOOL singular, const char *localeId) {
     /* ICU skeleton unit identifier for each magnitude */
     static const char *const kICUSkeletons[8] = {
-        "unit/byte unit-width-full-name",
-        "unit/kilobyte unit-width-short",
-        "unit/megabyte unit-width-short",
-        "unit/gigabyte unit-width-short",
-        "unit/terabyte unit-width-short",
-        "unit/petabyte unit-width-short",
-        "unit/exabyte unit-width-short",
-        "unit/exabyte unit-width-short"
+        "measure-unit/digital-byte unit-width-full-name",
+        "measure-unit/digital-kilobyte unit-width-short",
+        "measure-unit/digital-megabyte unit-width-short",
+        "measure-unit/digital-gigabyte unit-width-short",
+        "measure-unit/digital-terabyte unit-width-short",
+        "measure-unit/digital-petabyte unit-width-short",
+        "measure-unit/digital-petabyte unit-width-short",
+        "measure-unit/digital-petabyte unit-width-short"
     };
     if (idx < 0) idx = 0;
     if (idx > 7) idx = 7;
+    if (idx == 6) return @"EB";
+    if (idx == 7) return @"ZB";
+    const char *loc = EdenBCFNormalizeLocale(localeId);
 
     UErrorCode status = U_ZERO_ERROR;
     UChar skel[64];
@@ -30,7 +44,7 @@ static NSString *EdenBCFUnitToken(int idx, BOOL singular) {
     u_strFromUTF8(skel, 64, &skelLen, kICUSkeletons[idx], -1, &status);
     if (U_FAILURE(status)) return @"bytes";
 
-    UNumberFormatter *uf = unumf_openForSkeletonAndLocale(skel, skelLen, "en_US", &status);
+    UNumberFormatter *uf = unumf_openForSkeletonAndLocale(skel, skelLen, loc, &status);
     if (U_FAILURE(status) || uf == NULL) return @"bytes";
 
     UFormattedNumber *fnum = unumf_openResult(&status);
@@ -42,9 +56,18 @@ static NSString *EdenBCFUnitToken(int idx, BOOL singular) {
             int32_t n = unumf_resultToString(fnum, buf, 64, &status);
             if (U_SUCCESS(status) && n > 0) {
                 NSString *full = [NSString stringWithCharacters:buf length:(NSUInteger)n];
-                NSRange sp = [full rangeOfString:@" "];
-                if (sp.location != NSNotFound && sp.location + 1 < [full length]) {
-                    unitOut = [full substringFromIndex:sp.location + 1];
+                NSUInteger pos = 0;
+                while (pos < [full length]) {
+                    unichar c = [full characterAtIndex:pos];
+                    if ((c >= '0' && c <= '9') || (c >= 0x0660 && c <= 0x0669) ||
+                        c == ' ' || c == 0x00A0 || c == 0x202F) {
+                        pos++;
+                    } else {
+                        break;
+                    }
+                }
+                if (pos < [full length]) {
+                    unitOut = [full substringFromIndex:pos];
                 }
             }
         }
@@ -52,7 +75,7 @@ static NSString *EdenBCFUnitToken(int idx, BOOL singular) {
     }
     unumf_close(uf);
 
-    /* Apple NSByteCountFormatter uses uppercase KB (ICU CLDR en_US uses kB). */
+    /* Apple NSByteCountFormatter uses uppercase KB (ICU CLDR uses kB). */
     if ([unitOut isEqualToString:@"kB"]) {
         unitOut = @"KB";
     }
@@ -83,7 +106,7 @@ static NSString *EdenBCFFormatNumber(double val, int maxFrac, BOOL zeroPad, cons
     u_strFromUTF8(skel, 96, &skelLen, skelUTF8, -1, &status);
     if (U_FAILURE(status)) return [NSString stringWithFormat:@"%.0f", val];
 
-    const char *loc = (localeId && localeId[0]) ? localeId : "en_US";
+    const char *loc = EdenBCFNormalizeLocale(localeId);
     UNumberFormatter *uf = unumf_openForSkeletonAndLocale(skel, skelLen, loc, &status);
     if (U_FAILURE(status) || uf == NULL) {
         return [NSString stringWithFormat:@"%.0f", val];
@@ -147,11 +170,10 @@ static NSString *EdenBCFFormatNumber(double val, int maxFrac, BOOL zeroPad, cons
 
 - (NSString *)stringFromByteCount:(long long)byteCount {
     NSString *locStr = [[NSLocale currentLocale] localeIdentifier];
-    const char *locC = [locStr UTF8String];
-    if (locC == NULL || locC[0] == '\0') locC = "en_US";
+    const char *locC = EdenBCFNormalizeLocale([locStr UTF8String]);
 
     if (byteCount == 0 && _allowsNonnumericFormatting && _includesCount && _includesUnit) {
-        return [NSString stringWithFormat:@"Zero %@", EdenBCFUnitToken(1, NO)];
+        return [NSString stringWithFormat:@"Zero %@", EdenBCFUnitToken(1, NO, locC)];
     }
 
     double base = (_countStyle == NSByteCountFormatterCountStyleMemory ||
@@ -196,7 +218,7 @@ static NSString *EdenBCFFormatNumber(double val, int maxFrac, BOOL zeroPad, cons
 
     double signedVal = neg ? -scaled : scaled;
     NSString *numStr = EdenBCFFormatNumber(signedVal, maxFrac, _zeroPadsFractionDigits, locC);
-    NSString *unitStr = EdenBCFUnitToken(unitIdx, (mag == 1 && unitIdx == 0));
+    NSString *unitStr = EdenBCFUnitToken(unitIdx, (mag == 1 && unitIdx == 0), locC);
 
     NSMutableString *out = [NSMutableString string];
     if (_includesCount) [out appendString:numStr];
@@ -206,7 +228,7 @@ static NSString *EdenBCFFormatNumber(double val, int maxFrac, BOOL zeroPad, cons
     }
     if (_includesActualByteCount && unitIdx > 0) {
         NSString *exactNum = EdenBCFFormatNumber((double)byteCount, 0, NO, locC);
-        NSString *exactUnit = EdenBCFUnitToken(0, mag == 1);
+        NSString *exactUnit = EdenBCFUnitToken(0, mag == 1, locC);
         [out appendFormat:@" (%@ %@)", exactNum, exactUnit];
     }
     return out;

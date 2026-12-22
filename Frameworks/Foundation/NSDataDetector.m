@@ -84,7 +84,7 @@
     }
     if (checkingTypes & NSTextCheckingTypeAddress) {
         _addressRegex = [[NSRegularExpression alloc]
-            initWithPattern:@"\\b(\\d{1,6}\\s+[A-Za-z0-9.'-]+(?:\\s+[A-Za-z0-9.'-]+){0,3}\\s+(?:St(?:reet)?|Ave(?:nue)?|Rd|Road|Blvd|Boulevard|Dr(?:ive)?|Ln|Lane|Way|Ct|Court|Pl(?:ace)?|Pkwy|Parkway)\\.?)(?:,\\s*([A-Za-z .'-]+),\\s*([A-Z]{2})\\s+(\\d{5}(?:-\\d{4})?))?\\b"
+            initWithPattern:@"(?<![:\\d-])\\b(\\d{1,6}\\s+[A-Za-z0-9.'-]+(?:\\s+[A-Za-z0-9.'-]+){0,3}\\s+(?:St(?:reet)?|Ave(?:nue)?|Rd|Road|Blvd|Boulevard|Dr(?:ive)?|Ln|Lane|Way|Ct|Court|Pl(?:ace)?|Pkwy|Parkway|Loop|Cir(?:cle)?|Ter(?:race)?|Sq(?:uare)?|Trl|Trail)\\.?)(?:,\\s*([A-Za-z .'-]+),\\s*([A-Z]{2})\\s+(\\d{5}(?:-\\d{4})?))?\\b"
                     options:0
                       error:NULL];
     }

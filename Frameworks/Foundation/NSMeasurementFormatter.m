@@ -266,10 +266,77 @@ static const char *EdenUnitWidthToken(NSFormattingUnitStyle style) {
     return out ? out : (sym ? sym : @"");
 }
 
+static const char *EdenRoundingModeToken(NSNumberFormatterRoundingMode mode) {
+    switch (mode) {
+        case NSNumberFormatterRoundCeiling:  return "rounding-mode-ceiling";
+        case NSNumberFormatterRoundFloor:    return "rounding-mode-floor";
+        case NSNumberFormatterRoundDown:     return "rounding-mode-down";
+        case NSNumberFormatterRoundUp:       return "rounding-mode-up";
+        case NSNumberFormatterRoundHalfDown: return "rounding-mode-half-down";
+        case NSNumberFormatterRoundHalfUp:   return "rounding-mode-half-up";
+        case NSNumberFormatterRoundHalfEven:
+        default:                             return "rounding-mode-half-even";
+    }
+}
+
+static BOOL EdenLocaleUsesImperial(NSLocale *locale, NSString *locId) {
+    if (locale != nil) {
+        NSNumber *metric = [locale objectForKey:NSLocaleUsesMetricSystem];
+        if (metric != nil) {
+            return ![metric boolValue];
+        }
+    }
+    if (locId != nil && ([locId hasSuffix:@"_US"] || [locId hasSuffix:@"-US"] ||
+                         [locId hasSuffix:@"_LR"] || [locId hasSuffix:@"_MM"])) {
+        return YES;
+    }
+    return NO;
+}
+
 - (NSString *)stringFromMeasurement:(NSMeasurement *)measurement {
     if (measurement == nil) return @"";
-    double val = [measurement doubleValue];
-    NSUnit *unit = [measurement unit];
+
+    NSLocale *loc = [self locale];
+    NSString *locId = [loc localeIdentifier];
+    const char *locC = [locId UTF8String];
+    if (locC == NULL || locC[0] == '\0') locC = "en_US";
+
+    NSMeasurement *effective = measurement;
+    if ((_unitOptions & NSMeasurementFormatterUnitOptionsProvidedUnit) == 0) {
+        NSUnit *origUnit = [measurement unit];
+        BOOL imperial = EdenLocaleUsesImperial(loc, locId);
+        if (imperial) {
+            if ([origUnit isKindOfClass:[NSUnitTemperature class]]) {
+                effective = [measurement measurementByConvertingToUnit:[NSUnitTemperature fahrenheit]];
+            } else if ([origUnit isKindOfClass:[NSUnitLength class]]) {
+                NSString *origSym = [origUnit symbol];
+                if ([origSym isEqualToString:@"km"]) {
+                    effective = [measurement measurementByConvertingToUnit:[NSUnitLength miles]];
+                } else if ([origSym isEqualToString:@"m"]) {
+                    double mVal = [measurement doubleValue];
+                    effective = [measurement measurementByConvertingToUnit:
+                        (mVal >= 1000.0 || mVal <= -1000.0) ? [NSUnitLength miles] : [NSUnitLength feet]];
+                } else if ([origSym isEqualToString:@"cm"] || [origSym isEqualToString:@"mm"]) {
+                    effective = [measurement measurementByConvertingToUnit:[NSUnitLength inches]];
+                }
+            } else if ([origUnit isKindOfClass:[NSUnitMass class]]) {
+                NSString *origSym = [origUnit symbol];
+                if ([origSym isEqualToString:@"kg"]) {
+                    effective = [measurement measurementByConvertingToUnit:[NSUnitMass pounds]];
+                } else if ([origSym isEqualToString:@"g"]) {
+                    effective = [measurement measurementByConvertingToUnit:[NSUnitMass ounces]];
+                }
+            } else if ([origUnit isKindOfClass:[NSUnitSpeed class]]) {
+                NSString *origSym = [origUnit symbol];
+                if ([origSym isEqualToString:@"km/h"] || [origSym isEqualToString:@"m/s"]) {
+                    effective = [measurement measurementByConvertingToUnit:[NSUnitSpeed milesPerHour]];
+                }
+            }
+        }
+    }
+
+    double val = [effective doubleValue];
+    NSUnit *unit = [effective unit];
     NSString *sym = [unit symbol];
     const char *icuUnit = EdenLookupICUUnit(sym);
 
@@ -278,12 +345,8 @@ static const char *EdenUnitWidthToken(NSFormattingUnitStyle style) {
         icuUnit = "temperature-generic";
     }
 
-    NSString *locId = [[self locale] localeIdentifier];
-    const char *locC = [locId UTF8String];
-    if (locC == NULL || locC[0] == '\0') locC = "en_US";
-
     if (icuUnit != NULL) {
-        char skelUTF8[160];
+        char skelUTF8[192];
         NSUInteger minF = [_numberFormatter minimumFractionDigits];
         NSUInteger maxF = [_numberFormatter maximumFractionDigits];
         if (maxF > 6) maxF = 6;
@@ -305,13 +368,14 @@ static const char *EdenUnitWidthToken(NSFormattingUnitStyle style) {
             strncmp(icuUnit, "temperature-", 12) != 0) {
             widthTok = "unit-width-short";
         }
-        snprintf(skelUTF8, sizeof(skelUTF8), "measure-unit/%s %s %s",
-                 icuUnit, widthTok, prec);
+        const char *roundTok = EdenRoundingModeToken([_numberFormatter roundingMode]);
+        snprintf(skelUTF8, sizeof(skelUTF8), "measure-unit/%s %s %s %s",
+                 icuUnit, widthTok, prec, roundTok);
 
         UErrorCode status = U_ZERO_ERROR;
-        UChar skel[160];
+        UChar skel[192];
         int32_t skelLen = 0;
-        u_strFromUTF8(skel, 160, &skelLen, skelUTF8, -1, &status);
+        u_strFromUTF8(skel, 192, &skelLen, skelUTF8, -1, &status);
         if (U_SUCCESS(status)) {
             UNumberFormatter *uf = unumf_openForSkeletonAndLocale(skel, skelLen, locC, &status);
             if (U_SUCCESS(status) && uf != NULL) {

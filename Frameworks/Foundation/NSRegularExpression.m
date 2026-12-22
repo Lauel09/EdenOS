@@ -18,7 +18,7 @@
     ranges:(NSRange *)ranges count:(NSUInteger)count properties:(NSDictionary *)properties;
 @end
 
-#define NSREGEX_CLONE_POOL_CAP 4
+#define NSREGEX_CLONE_POOL_CAP 8
 
 typedef struct {
     void (^block)(NSTextCheckingResult *result, NSMatchingFlags flags, BOOL *stop);
@@ -48,6 +48,7 @@ static UBool _NSRegexMatchProgressCallback(const void *context, int32_t steps) {
     os_unfair_lock _poolLock;
     URegularExpression *_clonePool[NSREGEX_CLONE_POOL_CAP];
     int _clonePoolCount;
+    NSUInteger _captureGroupCount;
 }
 
 + (NSRegularExpression *)regularExpressionWithPattern:(NSString *)pattern
@@ -112,6 +113,9 @@ static UBool _NSRegexMatchProgressCallback(const void *context, int32_t steps) {
     }
 
     _internal = rx;
+    UErrorCode gcStatus = U_ZERO_ERROR;
+    int32_t gc = uregex_groupCount(rx, &gcStatus);
+    _captureGroupCount = (U_SUCCESS(gcStatus) && gc > 0) ? (NSUInteger)gc : 0;
     return self;
 }
 
@@ -136,18 +140,15 @@ static UBool _NSRegexMatchProgressCallback(const void *context, int32_t steps) {
 
 - (URegularExpression *)_acquireRegexClone:(UErrorCode *)statusOut {
     URegularExpression *clone = NULL;
+    UErrorCode status = U_ZERO_ERROR;
     os_unfair_lock_lock(&_poolLock);
     if (_clonePoolCount > 0) {
         clone = _clonePool[--_clonePoolCount];
         _clonePool[_clonePoolCount] = NULL;
+    } else if (_internal != NULL) {
+        clone = uregex_clone((const URegularExpression *)_internal, &status);
     }
     os_unfair_lock_unlock(&_poolLock);
-
-    if (clone != NULL) {
-        return clone;
-    }
-    UErrorCode status = U_ZERO_ERROR;
-    clone = uregex_clone((const URegularExpression *)_internal, &status);
     if (statusOut) *statusOut = status;
     return clone;
 }
@@ -177,10 +178,7 @@ static UBool _NSRegexMatchProgressCallback(const void *context, int32_t steps) {
 - (NSRegularExpressionOptions)options { return _options; }
 
 - (NSUInteger)numberOfCaptureGroups {
-    if (!_internal) return 0;
-    UErrorCode status = U_ZERO_ERROR;
-    int32_t n = uregex_groupCount((URegularExpression *)_internal, &status);
-    return (U_SUCCESS(status) && n > 0) ? (NSUInteger)n : 0;
+    return _captureGroupCount;
 }
 
 - (id)copyWithZone:(NSZone *)zone {
