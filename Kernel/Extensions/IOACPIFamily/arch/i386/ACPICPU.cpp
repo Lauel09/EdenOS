@@ -192,5 +192,9 @@ OSDefineMetaClassAndStructors(ACPICPUInterruptController, IOCPUInterruptControll
 
 IOReturn ACPICPUInterruptController::handleInterrupt(void *refCon,
         IOService *nub, int source) {
-    return ((ACPIPlatformExpert *)getPlatform())->handleInterrupt(refCon, nub, source);
+    ACPIPlatformExpert *pe = static_cast<ACPIPlatformExpert *>(getPlatform());
+    if (!pe) {
+        return kIOReturnNotFound;
+    }
+    return pe->handleInterrupt(refCon, nub, source);
 }

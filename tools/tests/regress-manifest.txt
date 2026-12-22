@@ -47,3 +47,4 @@ tier2 | P7-T8-dock-polish   | both | sh tools/tests/HB-P7-dock-polish-gate.sh --
 tier1 | P0-LIVE-11-appkit-hidpi | both | sh tools/tests/unittests/appkit/p0_live11_appkit_hidpi_gate.sh --arch {ARCH}
 tier1 | P8-APPKIT-4a-splitview | both | sh tools/tests/HB-P8-APPKIT-4a-splitview-gate.sh --arch {ARCH}
 tier1 | P8-APPKIT-4b-toolbar | both | sh tools/tests/HB-P8-APPKIT-4b-toolbar-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-40-ioacpi-irq | both | sh tools/tests/unittests/kernel/p1_live40_ioacpi_irq_gate.sh --arch {ARCH}

@@ -731,6 +731,12 @@ bool ACPIPlatformExpert::init(OSDictionary *properties)
 
 void ACPIPlatformExpert::free(void)
 {
+#if defined(__i386__) || defined(__x86_64__)
+    AppleAPIC *prev = __atomic_exchange_n(&_apic, NULL, __ATOMIC_ACQ_REL);
+    if (prev) {
+        prev->release();
+    }
+#endif
     if (_interruptControllerName) {
         _interruptControllerName->release();
         _interruptControllerName = NULL;
@@ -1908,33 +1914,47 @@ void ACPIPlatformExpert::setupAPIC(IOService *nub)
     setNubInterruptVectors(nub, vectors, kSystemIRQCount);
 }
 
+#if defined(__i386__) || defined(__x86_64__)
+IOReturn ACPIPlatformExpert::registerInterruptController(
+    OSSymbol *name, IOInterruptController *interruptController)
+{
+    IOReturn ret = super::registerInterruptController(name, interruptController);
+    if (ret == kIOReturnSuccess && interruptController) {
+        AppleAPIC *apic = OSDynamicCast(AppleAPICInterruptController, interruptController);
+        if (apic &&
+            (__atomic_load_n(&_apic, __ATOMIC_RELAXED) == NULL ||
+             (name && _interruptControllerName && name->isEqualTo(_interruptControllerName)))) {
+            apic->retain();
+            AppleAPIC *prev = __atomic_exchange_n(&_apic, apic, __ATOMIC_ACQ_REL);
+            if (prev) {
+                prev->release();
+            }
+        }
+    }
+    return ret;
+}
+
+IOReturn ACPIPlatformExpert::deregisterInterruptController(OSSymbol *name)
+{
+    if (name && _interruptControllerName && name->isEqualTo(_interruptControllerName)) {
+        AppleAPIC *prev = __atomic_exchange_n(&_apic, NULL, __ATOMIC_ACQ_REL);
+        if (prev) {
+            prev->release();
+        }
+    }
+    return super::deregisterInterruptController(name);
+}
+#endif
+
 IOReturn ACPIPlatformExpert::handleInterrupt(void *refCon, IOService *nub, int source)
 {
 #if defined(__i386__) || defined(__x86_64__)
-    if (!_apic) {
-        OSIterator *iter = getChildIterator(gIOServicePlane);
-        if (iter) {
-            OSObject *obj = NULL;
-            while ((obj = iter->getNextObject()) != NULL) {
-                IOService *io = OSDynamicCast(IOService, obj);
-                OSString *compat = io ? OSDynamicCast(OSString, io->getProperty("compatible")) : NULL;
-                if (io && compat && compat->isEqualTo("io-apic")) {
-                    OSIterator *subiter = io->getChildIterator(gIOServicePlane);
-                    if (subiter) {
-                        _apic = OSDynamicCast(AppleAPICInterruptController, subiter->getNextObject());
-                        subiter->release();
-                    }
-                    if (_apic) break;
-                }
-            }
-            iter->release();
-        }
-        if (!_apic) {
-            lapic_end_of_interrupt();
-            return kIOReturnNotFound;
-        }
+    AppleAPIC *apic = __atomic_load_n(&_apic, __ATOMIC_ACQUIRE);
+    if (!apic) {
+        lapic_end_of_interrupt();
+        return kIOReturnNotFound;
     }
-    IOReturn ret = _apic->handleInterrupt(refCon, nub, source);
+    IOReturn ret = apic->handleInterrupt(refCon, nub, source);
     lapic_end_of_interrupt();
     return ret;
 #else

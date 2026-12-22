@@ -286,6 +286,11 @@ public:
     virtual bool getModelName(char *name, int maxLengh) APPLE_KEXT_OVERRIDE;
     virtual bool getMachineName(char *name, int maxLength) APPLE_KEXT_OVERRIDE;
     virtual void setupAPIC(IOService *nub);
+#if defined(__i386__) || defined(__x86_64__)
+    virtual IOReturn registerInterruptController(OSSymbol *name,
+                                                 IOInterruptController *interruptController) APPLE_KEXT_OVERRIDE;
+    virtual IOReturn deregisterInterruptController(OSSymbol *name) APPLE_KEXT_OVERRIDE;
+#endif
     IOReturn handleInterrupt(void *refCon, IOService *nub, int source);
 };
 
