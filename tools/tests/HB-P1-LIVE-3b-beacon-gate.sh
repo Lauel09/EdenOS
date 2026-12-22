@@ -66,8 +66,11 @@ assert_beacon_checks() {
     grep -q "CHECK BEACON_CALC_OK: 1" "$_log" || gate_die "[$_label] missing CHECK BEACON_CALC_OK: 1"
     grep -q "CHECK BEACON_RANKING_OK: 1" "$_log" || gate_die "[$_label] missing CHECK BEACON_RANKING_OK: 1"
     grep -q "CHECK BEACON_THEME_OK: 1" "$_log" || gate_die "[$_label] missing CHECK BEACON_THEME_OK: 1"
+    grep -q "CHECK BEACON_COLD_PAINT_OK: 1" "$_log" || gate_die "[$_label] missing CHECK BEACON_COLD_PAINT_OK: 1"
+    grep -q "CHECK BEACON_FORWARD_TYPING_OK: 1" "$_log" || gate_die "[$_label] missing CHECK BEACON_FORWARD_TYPING_OK: 1"
+    grep -q "CHECK BEACON_ESC_RESET_OK: 1" "$_log" || gate_die "[$_label] missing CHECK BEACON_ESC_RESET_OK: 1"
     grep -q "BEACON_SELF_TEST_RESULT=PASS FAILS=0" "$_log" || gate_die "[$_label] missing FAILS=0"
-    echo "OK [$_label] Beacon --self-test PASS (privacy=OFF, net_sockets=0, apps+files+calc=OK, FAILS=0)"
+    echo "OK [$_label] Beacon --self-test PASS (privacy=OFF, net_sockets=0, apps+files+calc+cold-paint+forward-typing+esc-reset=OK, FAILS=0)"
 }
 
 gate_info "Building & staging Beacon.app (arm64 + amd64)"

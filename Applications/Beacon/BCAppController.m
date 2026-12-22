@@ -22,24 +22,50 @@ static NSColor *BCColorFromHex(uint32_t hex, CGFloat alpha) {
 }
 
 static NSFont *BCFont(CGFloat size, BOOL bold) {
+    static NSMutableDictionary<NSString *, NSFont *> *sFontCache = nil;
+    if (!sFontCache) {
+        sFontCache = [[NSMutableDictionary alloc] init];
+    }
+    NSString *key = [NSString stringWithFormat:@"ui-%.1f-%d", (double)size, bold ? 1 : 0];
+    NSFont *cached = sFontCache[key];
+    if (cached) {
+        return cached;
+    }
+    NSFont *f = nil;
     if ([NSFont respondsToSelector:@selector(systemFontOfSize:weight:)]) {
         NSFontWeight w = bold ? NSFontWeightSemibold : NSFontWeightRegular;
-        NSFont *f = [NSFont systemFontOfSize:size weight:w];
-        if (f) {
-            return f;
-        }
+        f = [NSFont systemFontOfSize:size weight:w];
     }
-    return bold ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
+    if (!f) {
+        f = bold ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
+    }
+    if (f) {
+        sFontCache[key] = f;
+    }
+    return f;
 }
 
 static NSFont *BCMonoFont(CGFloat size) {
-    if ([NSFont respondsToSelector:@selector(userFixedPitchFontOfSize:)]) {
-        NSFont *f = [NSFont userFixedPitchFontOfSize:size];
-        if (f) {
-            return f;
-        }
+    static NSMutableDictionary<NSString *, NSFont *> *sMonoCache = nil;
+    if (!sMonoCache) {
+        sMonoCache = [[NSMutableDictionary alloc] init];
     }
-    return BCFont(size, NO);
+    NSString *key = [NSString stringWithFormat:@"mono-%.1f", (double)size];
+    NSFont *cached = sMonoCache[key];
+    if (cached) {
+        return cached;
+    }
+    NSFont *f = nil;
+    if ([NSFont respondsToSelector:@selector(userFixedPitchFontOfSize:)]) {
+        f = [NSFont userFixedPitchFontOfSize:size];
+    }
+    if (!f) {
+        f = BCFont(size, NO);
+    }
+    if (f) {
+        sMonoCache[key] = f;
+    }
+    return f;
 }
 
 static BOOL BCIsSystemDarkMode(void) {
@@ -497,6 +523,9 @@ static const CGFloat kBCFooterHeight = 32.0;
 @property (nonatomic, strong) NSTimer *themeTimer;
 @property (nonatomic, assign) int themeNotifyToken;
 @property (nonatomic, assign) int toggleNotifyToken;
+@property (nonatomic, assign) NSUInteger showGeneration;
+@property (nonatomic, assign) BOOL initialPaintCompleted;
+@property (nonatomic, assign) BOOL hasShownOnce;
 @end
 
 @implementation BCAppController
@@ -527,7 +556,6 @@ static const CGFloat kBCFooterHeight = 32.0;
     (void)note;
     [self buildWindow];
     [self registerNotifications];
-    [self runSearchForString:@""];
     [self showAndFocusPanel];
 }
 
@@ -571,6 +599,8 @@ static const CGFloat kBCFooterHeight = 32.0;
                                    winW - 2.0 * HM_SPACING_LG_PT - 52.0, 28.0);
     self.searchField = [[NSTextField alloc] initWithFrame:fieldFrame];
     self.searchField.delegate = self;
+    self.searchField.editable = YES;
+    self.searchField.selectable = YES;
     self.searchField.bordered = NO;
     self.searchField.bezeled = NO;
     self.searchField.drawsBackground = NO;
@@ -589,28 +619,47 @@ static const CGFloat kBCFooterHeight = 32.0;
     self.resultsView.delegate = self;
     [self.rootView addSubview:self.resultsView];
 
-    [self applyThemeColors];
+    [self applyThemeColorsWithoutFlush];
 }
 
-- (void)applyThemeColors {
+- (void)configureFieldEditor:(NSText *)editor resetSelection:(BOOL)resetSelection {
+    if (!editor) {
+        return;
+    }
+    NSUInteger textLen = editor.string.length;
+    NSRange savedRange = resetSelection ? NSMakeRange(0, 0) : [editor selectedRange];
+    if (savedRange.location > textLen) {
+        savedRange = NSMakeRange(textLen, 0);
+    } else if (savedRange.location + savedRange.length > textLen) {
+        savedRange.length = textLen - savedRange.location;
+    }
+    [editor setTextColor:[self.theme primaryText]];
+    if ([editor isKindOfClass:[NSTextView class]]) {
+        NSTextView *tv = (NSTextView *)editor;
+        [tv setDrawsBackground:NO];
+        [tv setBackgroundColor:[self.theme cardBackground]];
+        [tv setInsertionPointColor:[self.theme accentColor]];
+        [tv setTypingAttributes:@{
+            NSFontAttributeName : self.searchField.font ?: BCFont(HM_FONT_TITLE3_PT, NO),
+            NSForegroundColorAttributeName : [self.theme primaryText],
+        }];
+    }
+    /* Restore caret explicitly: EdenOS NSTextView attribute writes reset selection to {0, 0}. */
+    [editor setSelectedRange:savedRange];
+    [editor setNeedsDisplay:YES];
+}
+
+- (void)applyThemeColorsWithoutFlush {
     self.window.backgroundColor = [self.theme windowBackground];
     self.searchField.textColor = [self.theme primaryText];
     self.searchField.backgroundColor = [self.theme cardBackground];
-    NSText *editor = [self.searchField currentEditor];
-    if (editor) {
-        [editor setTextColor:[self.theme primaryText]];
-        if ([editor isKindOfClass:[NSTextView class]]) {
-            NSTextView *tv = (NSTextView *)editor;
-            [tv setInsertionPointColor:[self.theme accentColor]];
-            [tv setTypingAttributes:@{
-                NSFontAttributeName : self.searchField.font ?: BCFont(HM_FONT_TITLE3_PT, NO),
-                NSForegroundColorAttributeName : [self.theme primaryText],
-            }];
-        }
-        [editor setNeedsDisplay:YES];
-    }
+    [self configureFieldEditor:[self.searchField currentEditor] resetSelection:NO];
     self.rootView.theme = self.theme;
     self.resultsView.theme = self.theme;
+}
+
+- (void)applyThemeColors {
+    [self applyThemeColorsWithoutFlush];
     [self flushWindowAtomically];
 }
 
@@ -618,14 +667,23 @@ static const CGFloat kBCFooterHeight = 32.0;
     if (!self.window) {
         return;
     }
+    NSView *themeFrame = [self.window.contentView superview];
+    if (themeFrame) {
+        [themeFrame setNeedsDisplay:YES];
+    }
     [self.rootView setNeedsDisplay:YES];
     [self.resultsView setNeedsDisplay:YES];
     [self.searchField setNeedsDisplay:YES];
+    NSText *editor = [self.searchField currentEditor];
+    if (editor) {
+        [editor setNeedsDisplay:YES];
+    }
     [self.window disableFlushWindow];
     [self.window display];
     [self.window enableFlushWindow];
     [self.window flushWindow];
     [self.window setViewsNeedDisplay:NO];
+    self.initialPaintCompleted = YES;
 }
 
 - (void)registerNotifications {
@@ -668,27 +726,7 @@ static const CGFloat kBCFooterHeight = 32.0;
     }
 }
 
-- (void)showAndFocusPanel {
-    [self refreshThemeIfChanged];
-    [self.window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
-    [self.window makeFirstResponder:self.searchField];
-    [self flushWindowAtomically];
-}
-
-- (void)dismissPanel {
-    [self.window orderOut:nil];
-}
-
-- (void)togglePanel {
-    if ([self.window isVisible]) {
-        [self dismissPanel];
-    } else {
-        [self showAndFocusPanel];
-    }
-}
-
-- (void)runSearchForString:(NSString *)rawQuery {
+- (void)populateSearchResultsForString:(NSString *)rawQuery {
     NSString *trimmed = [rawQuery
         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSArray<BCSearchResult *> *hits = [self.engine searchForQuery:trimmed];
@@ -704,6 +742,77 @@ static const CGFloat kBCFooterHeight = 32.0;
     self.resultsView.results = hits;
     self.resultsView.selectedIndex = (hits.count > 0) ? 0 : -1;
     self.rootView.statusText = @"Up/Down Navigate   |   Return Open   |   Esc Dismiss";
+}
+
+- (void)resetSearchStateWithoutFlush {
+    NSText *editor = [self.searchField currentEditor];
+    if (editor) {
+        [editor setString:@""];
+        [editor setSelectedRange:NSMakeRange(0, 0)];
+    }
+    [self.searchField abortEditing];
+    self.searchField.stringValue = @"";
+    [self populateSearchResultsForString:@""];
+}
+
+- (void)showAndFocusPanel {
+    self.showGeneration++;
+    NSUInteger gen = self.showGeneration;
+    BOOL isColdShow = !self.hasShownOnce;
+    self.hasShownOnce = YES;
+
+    self.theme.dark = BCIsSystemDarkMode();
+    [self resetSearchStateWithoutFlush];
+    [self applyThemeColorsWithoutFlush];
+
+    [self.window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    /* Force fresh field-editor attachment even if searchField remained firstResponder
+     * after abortEditing (NSWindow -makeFirstResponder: short-circuits on identity). */
+    [self.window makeFirstResponder:nil];
+    [self.window makeFirstResponder:self.searchField];
+    if (![self.searchField currentEditor]) {
+        [self.searchField selectText:nil];
+    }
+    NSText *editor = [self.searchField currentEditor];
+    if (editor) {
+        [self.window makeFirstResponder:editor];
+        [self configureFieldEditor:editor resetSelection:YES];
+    }
+    [self flushWindowAtomically];
+
+    /* Bounded post-show repaint settle (~100ms) on cold launch, cancelled on user input
+     * or dismiss, so the SkyLight surface is non-blank in both Light and Dark Mode. */
+    if (isColdShow) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(100 * NSEC_PER_MSEC)),
+                       dispatch_get_main_queue(), ^{
+                           BCAppController *strongSelf = weakSelf;
+                           if (!strongSelf || strongSelf.showGeneration != gen ||
+                               ![strongSelf.window isVisible]) {
+                               return;
+                           }
+                           [strongSelf flushWindowAtomically];
+                       });
+    }
+}
+
+- (void)dismissPanel {
+    self.showGeneration++;
+    [self resetSearchStateWithoutFlush];
+    [self.window orderOut:nil];
+}
+
+- (void)togglePanel {
+    if ([self.window isVisible]) {
+        [self dismissPanel];
+    } else {
+        [self showAndFocusPanel];
+    }
+}
+
+- (void)runSearchForString:(NSString *)rawQuery {
+    [self populateSearchResultsForString:rawQuery];
     [self flushWindowAtomically];
 }
 
@@ -754,17 +863,40 @@ static const CGFloat kBCFooterHeight = 32.0;
  * NSTextFieldDelegate & Keyboard Handling
  * ========================================================================= */
 
+- (void)controlTextDidBeginEditing:(NSNotification *)obj {
+    (void)obj;
+    [self configureFieldEditor:[self.searchField currentEditor] resetSelection:NO];
+}
+
 - (void)controlTextDidChange:(NSNotification *)obj {
     (void)obj;
+    self.showGeneration++;
     NSText *editor = [self.searchField currentEditor];
-    if ([editor isKindOfClass:[NSTextView class]]) {
-        [(NSTextView *)editor setTextColor:[self.theme primaryText]];
-        [(NSTextView *)editor setTypingAttributes:@{
-            NSFontAttributeName : self.searchField.font ?: BCFont(HM_FONT_TITLE3_PT, NO),
-            NSForegroundColorAttributeName : [self.theme primaryText],
-        }];
+    NSRange savedRange = editor ? [editor selectedRange] : NSMakeRange(0, 0);
+    NSString *query = editor ? (editor.string ?: @"") : (self.searchField.stringValue ?: @"");
+
+    /* Do NOT call [editor setTextColor:] here: mutating textStorage attributes on
+     * EdenOS AppKit resets NSTextView selectedRange to {0, 0}, causing reversed typing. */
+    [self runSearchForString:query];
+
+    NSText *activeEditor = [self.searchField currentEditor];
+    if (activeEditor && activeEditor == editor) {
+        if ([activeEditor isKindOfClass:[NSTextView class]]) {
+            [(NSTextView *)activeEditor setTypingAttributes:@{
+                NSFontAttributeName : self.searchField.font ?: BCFont(HM_FONT_TITLE3_PT, NO),
+                NSForegroundColorAttributeName : [self.theme primaryText],
+            }];
+        }
+        NSUInteger len = activeEditor.string.length;
+        if (savedRange.location > len) {
+            savedRange = NSMakeRange(len, 0);
+        } else if (savedRange.location + savedRange.length > len) {
+            savedRange.length = len - savedRange.location;
+        }
+        if (!NSEqualRanges([activeEditor selectedRange], savedRange)) {
+            [activeEditor setSelectedRange:savedRange];
+        }
     }
-    [self runSearchForString:self.searchField.stringValue ?: @""];
 }
 
 - (BOOL)control:(NSControl *)control
@@ -792,6 +924,7 @@ static const CGFloat kBCFooterHeight = 32.0;
 }
 
 - (BOOL)handlePanelKeyEvent:(NSEvent *)event {
+    self.showGeneration++;
     unsigned short kc = [event keyCode];
     if (kc == 53) { /* Escape */
         [self dismissPanel];
@@ -980,6 +1113,101 @@ static int BCRunSelfTest(NSString *sysrootOverride) {
         fails++;
     }
 
+    /* 9. P1-LIVE-45: Cold-show non-blank initial surface/layout check */
+    (void)[NSApplication sharedApplication];
+    BCAppController *ctrl = [[BCAppController alloc] init];
+    ctrl.engine = engine;
+    [ctrl buildWindow];
+    [ctrl showAndFocusPanel];
+
+    BOOL coldWindowOk =
+        (ctrl.window != nil && ctrl.rootView != nil && ctrl.searchField != nil &&
+         ctrl.resultsView != nil && ctrl.initialPaintCompleted &&
+         NSWidth(ctrl.rootView.bounds) >= 600.0 && NSHeight(ctrl.rootView.bounds) >= 400.0 &&
+         NSWidth(ctrl.resultsView.bounds) >= 600.0 && NSHeight(ctrl.resultsView.bounds) >= 200.0);
+    BOOL coldQuickLaunchOk =
+        ([ctrl.resultsView.sectionHeader isEqualToString:@"QUICK LAUNCH"] &&
+         ctrl.resultsView.results.count > 0 && [ctrl.searchField.stringValue length] == 0);
+    int coldPaintOk = (coldWindowOk && coldQuickLaunchOk) ? 1 : 0;
+    printf("CHECK BEACON_COLD_PAINT_OK: %d (painted=%d results=%lu)\n", coldPaintOk,
+           ctrl.initialPaintCompleted ? 1 : 0, (unsigned long)ctrl.resultsView.results.count);
+    if (!coldPaintOk) {
+        fails++;
+    }
+
+    /* 10. P1-LIVE-45: Sequential character insertion ("Pulse") -> forward order & caret=5 */
+    NSText *editor = [ctrl.searchField currentEditor];
+    if (!editor) {
+        [ctrl.window makeFirstResponder:ctrl.searchField];
+        editor = [ctrl.searchField currentEditor];
+    }
+    NSArray<NSString *> *chars = @[ @"P", @"u", @"l", @"s", @"e" ];
+    for (NSString *ch in chars) {
+        if ([editor isKindOfClass:[NSTextView class]]) {
+            [(NSTextView *)editor insertText:ch];
+        } else if (editor) {
+            NSRange sel = [editor selectedRange];
+            [editor replaceCharactersInRange:sel withString:ch];
+            [editor setSelectedRange:NSMakeRange(sel.location + ch.length, 0)];
+            NSNotification *note =
+                [NSNotification notificationWithName:NSControlTextDidChangeNotification
+                                              object:ctrl.searchField];
+            [ctrl controlTextDidChange:note];
+        }
+    }
+    NSString *typedStr = editor ? (editor.string ?: @"") : (ctrl.searchField.stringValue ?: @"");
+    NSRange typedCaret = editor ? [editor selectedRange] : NSMakeRange(NSNotFound, 0);
+    BOOL forwardTypingOk = ([typedStr isEqualToString:@"Pulse"] && typedCaret.location == 5 &&
+                            typedCaret.length == 0 && ctrl.resultsView.results.count > 0);
+    printf("CHECK BEACON_FORWARD_TYPING_OK: %d (text=\"%s\" caret=%lu)\n", forwardTypingOk ? 1 : 0,
+           [typedStr UTF8String], (unsigned long)typedCaret.location);
+    if (!forwardTypingOk) {
+        fails++;
+    }
+
+    /* 11. P1-LIVE-45: Esc dismiss + reopen clears query, resets caret=0, reattaches editor */
+    [ctrl dismissPanel];
+    BOOL afterDismissEmpty = ([ctrl.searchField.stringValue length] == 0 &&
+                              [ctrl.resultsView.sectionHeader isEqualToString:@"QUICK LAUNCH"]);
+    [ctrl showAndFocusPanel];
+    NSText *reopenEditor = [ctrl.searchField currentEditor];
+    NSString *reopenStr =
+        reopenEditor ? (reopenEditor.string ?: @"") : (ctrl.searchField.stringValue ?: @"");
+    NSRange reopenCaret = reopenEditor ? [reopenEditor selectedRange] : NSMakeRange(NSNotFound, 0);
+    BOOL cleanReopen = (afterDismissEmpty && reopenEditor != nil && reopenStr.length == 0 &&
+                        reopenCaret.location == 0 && reopenCaret.length == 0 &&
+                        [ctrl.resultsView.sectionHeader isEqualToString:@"QUICK LAUNCH"] &&
+                        ctrl.resultsView.results.count > 0);
+    /* Verify typing works immediately after Esc + reopen ("2+2" -> "= 4") */
+    NSArray<NSString *> *calcChars = @[ @"2", @"+", @"2" ];
+    for (NSString *ch in calcChars) {
+        if ([reopenEditor isKindOfClass:[NSTextView class]]) {
+            [(NSTextView *)reopenEditor insertText:ch];
+        } else if (reopenEditor) {
+            NSRange sel = [reopenEditor selectedRange];
+            [reopenEditor replaceCharactersInRange:sel withString:ch];
+            [reopenEditor setSelectedRange:NSMakeRange(sel.location + ch.length, 0)];
+            NSNotification *note =
+                [NSNotification notificationWithName:NSControlTextDidChangeNotification
+                                              object:ctrl.searchField];
+            [ctrl controlTextDidChange:note];
+        }
+    }
+    NSString *retypeStr = reopenEditor ? (reopenEditor.string ?: @"") : @"";
+    NSRange retypeCaret = reopenEditor ? [reopenEditor selectedRange] : NSMakeRange(NSNotFound, 0);
+    BOOL retypeCalcOk = ([retypeStr isEqualToString:@"2+2"] && retypeCaret.location == 3 &&
+                         ctrl.resultsView.results.count > 0 &&
+                         ctrl.resultsView.results[0].category == BCResultCategoryCalc &&
+                         [ctrl.resultsView.results[0].calcValueString isEqualToString:@"4"]);
+    BOOL escResetOk = (cleanReopen && retypeCalcOk);
+    printf("CHECK BEACON_ESC_RESET_OK: %d (reopen=\"%s\" retype=\"%s\" caret=%lu)\n",
+           escResetOk ? 1 : 0, [reopenStr UTF8String], [retypeStr UTF8String],
+           (unsigned long)retypeCaret.location);
+    if (!escResetOk) {
+        fails++;
+    }
+
+    [ctrl dismissPanel];
     [fm removeItemAtPath:tmpDir error:nil];
 
     printf("BEACON_SELF_TEST_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
