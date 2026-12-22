@@ -1,3 +1,0 @@
-sleep 60
-ls /dev
-echo E2DISK$((6*7))-DONE

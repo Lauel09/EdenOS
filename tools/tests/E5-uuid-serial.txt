@@ -1,3 +1,0 @@
-echo E5UUIDSHELL
-/usr/local/bin/E5-uuidprobe; echo E5UUIDPROBE-RC=$?
-echo E5UUIDDONE-$((6*7))

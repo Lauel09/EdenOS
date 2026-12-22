@@ -1,2 +1,0 @@
-/usr/local/bin/C10probe
-echo "C10PROBE-$((6*7))-DONE"

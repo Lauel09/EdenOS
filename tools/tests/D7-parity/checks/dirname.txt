@@ -1,5 +1,0 @@
-plain	dirname /a/b/c
-one	dirname /a
-root	dirname /
-trailing	dirname /a/b/
-none	dirname

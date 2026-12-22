@@ -1,3 +1,0 @@
-# C7 cold-boot control: ordinary multi-user login on a fresh qcow2 base.
-root
-echo C7-COLD-OK-$((6*8))

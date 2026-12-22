@@ -1,2 +1,0 @@
-echo E5ADDRSHELL
-echo E5ADDRDONE-$((6*7))

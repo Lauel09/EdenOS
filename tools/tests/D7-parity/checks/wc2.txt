@@ -1,5 +1,0 @@
-linec	wc -l lines nums
-all	wc txt
-zerobyte	wc -c empty
-dash	wc -l -
-badopt	wc -Z txt

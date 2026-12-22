@@ -1,4 +1,0 @@
-root
-E6-dtprobe
-sysctl kern.bootargs
-echo E6-BA-D$(printf ONE)-$((6*7))

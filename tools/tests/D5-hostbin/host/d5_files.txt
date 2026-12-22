@@ -1,3 +1,0 @@
-D5P:files:written=8 size=8
-D5P:files:read=8 bytes=hello-d5
-D5P:files:unlinked=yes

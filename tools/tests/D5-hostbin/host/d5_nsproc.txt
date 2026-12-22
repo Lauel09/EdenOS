@@ -1,2 +1,0 @@
-D5P:nsproc:d5_nsproc
-D5P:nsproc:argc=1

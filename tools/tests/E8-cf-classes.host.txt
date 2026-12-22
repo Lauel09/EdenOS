@@ -1,3 +1,0 @@
-E8C:date:ref=0 later=yes
-E8C:defs:val=e8v sync=yes
-E8CDONE

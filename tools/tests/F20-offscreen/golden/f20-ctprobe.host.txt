@@ -1,8 +1,0 @@
-font 10 asc=9.1699 desc=2.1924 lead=0.0000 cap=6.9287 xh=4.8145 upem=2048
-frame 10 n=3 suggestH=34.0000 origins: 391.0000 380.0000 369.0000
-font 24 asc=22.0078 desc=5.2617 lead=0.0000 cap=16.6289 xh=11.5547 upem=2048
-line width=240.5742 asc=22.0078 desc=5.2617 lead=0.0000
-frame 24 n=7 suggestH=190.0000 origins: 378.0000 351.0000 324.0000 297.0000 270.0000 243.0000 216.0000
-pix 2c261c5fb2f27698
-font 48 asc=44.0156 desc=10.5234 lead=0.0000 cap=33.2578 xh=23.1094 upem=2048
-F20-CTPROBE END

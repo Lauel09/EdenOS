@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: MPL-2.0
-# Host-only quirks of macOS 26 liblaunch, documented in Docs/compat/C42.md.
-# launch_data_set_integer traps (SIGTRAP) on the host; Eden returns success.
-extra: ld.set_integer: ok=1 value=7
-extra: ld.set_integer.exit: signaled=0 status=0
-missing: ld.set_integer.exit: signaled=1 sig=5

@@ -1,3 +1,0 @@
-D5P:nsstring:len=4
-D5P:nsstring:n-42
-D5P:nsstring:N-42

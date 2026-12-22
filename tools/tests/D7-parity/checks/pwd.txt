@@ -1,5 +1,0 @@
-here	pwd
-physical	pwd -P
-sub	cd sub && pwd
-logical	cd link && pwd -L
-badopt	pwd -Z

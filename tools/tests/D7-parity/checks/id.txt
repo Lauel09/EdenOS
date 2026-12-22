@@ -1,5 +1,0 @@
-userroot	id -u root
-grouproot	id -g root
-nouser	id nosuchuser_xyz
-badopt	id -Z
-unumber	id -u

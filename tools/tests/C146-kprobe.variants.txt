@@ -1,4 +1,0 @@
-mach.ports_reg1 kr=0	MIG leaves the OOL-ports copy field uninitialized (Docs/arm64/A11.md round 5) and the kernel rejects it with MACH_SEND_INVALID_TYPE; MIG/toolchain side, not libsystem_kernel
-mach.ports_lookup1 kr=0 count_pos=1 first_nonzero=1	consequence of mach.ports_reg1 failing (nothing was registered)
-csr.fs rc=-1 errno=1	guest kernel has no csrctl (no _csr_check in the kernel, syscall 483 -> ENOSYS 78); Eden never enforces SIP so the wanted answer is 0 (allowed); kernel side (CONFIG_CSR), not libsystem_kernel
-csr.task_for_pid rc=-1 errno=1	guest kernel has no csrctl (no _csr_check in the kernel, syscall 483 -> ENOSYS 78); Eden never enforces SIP so the wanted answer is 0 (allowed); kernel side (CONFIG_CSR), not libsystem_kernel

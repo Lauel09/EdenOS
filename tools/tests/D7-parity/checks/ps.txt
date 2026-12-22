@@ -1,5 +1,0 @@
-badopt	ps -Z
-badfmt	ps -o nosuchcolumn
-nopid	ps -p 999999
-help	ps --help
-pid1	ps -p 1 -o comm=

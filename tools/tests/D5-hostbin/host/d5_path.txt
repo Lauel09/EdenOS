@@ -1,2 +1,0 @@
-D5P:path:etc=/private/etc
-D5P:path:binX=yes

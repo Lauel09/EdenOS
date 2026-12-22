@@ -1,8 +1,0 @@
-C21-PROBE mode=host check=all
-C21-BEGIN execstress
-C21-exec ok=200 hang=0 fail=0 total=200
-C21-END execstress rc=0
-C21-BEGIN pagein
-C21-pagein ok=40 fail=0 total=40
-C21-END pagein rc=0
-C21-RESULT: PASS

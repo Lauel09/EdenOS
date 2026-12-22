@@ -1,3 +1,0 @@
-/sbin/mount_hfs -o update /dev/disk1s1 /
-/usr/local/bin/w4cgprobe
-echo W4-PROBE-DONE=$((6*7))

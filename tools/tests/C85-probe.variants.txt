@@ -1,3 +1,0 @@
-# SPDX-License-Identifier: MPL-2.0
-# C85 variant lines: exact guest outputs accepted in place of the host golden line with the same c85.<name> prefix (see Docs/compat/C85.md).
-c85.catanf_9=3fc7a3d3 b9016c00 0 10

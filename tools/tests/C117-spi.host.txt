@@ -1,8 +1,0 @@
-C117SPI-BEGIN
-C117SPI fc_create sess=1 err_null=1 desc=Session<(anonymous)>(Active)
-C117SPI fc_send sess=1 send_err_null=1 got=1
-C117SPI fc_audit sess=1 sum=0
-C117SPI ep_audit sess=1 sum=0
-C117SPI fc_cancel sess=1 desc=Session<(anonymous)>(Canceled) conn_send_after=0
-C117SPI fc_inactive sess=1 desc0=Session<(anonymous)>(Inactive) activate=1 desc1=Session<(anonymous)>(Active)
-C117SPI-DONE

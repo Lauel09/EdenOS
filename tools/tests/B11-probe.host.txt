@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: MPL-2.0
-# Host reference values probed by B11-probe.sh ruby_check (ruby_run compares
-# guest output against these; ravynOS runs Portable Ruby where macOS uses
-# /usr/bin/ruby, so values are regenerated from the guest if they drift).
-VERSION=2.6.10
-JSON={"a":1}
-YAML=---|a: 1
-SHA=2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881

@@ -1,5 +1,0 @@
-ports.reg2 kr=0
-ports.lookup kr=0 eq0=1 eq1=1 null2=1
-ports.reg4 kr=4
-ports.reg0 kr=0
-ports.reset kr=0 all_null=1

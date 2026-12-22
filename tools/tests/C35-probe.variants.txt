@@ -1,7 +1,0 @@
-clone.basic: rc=0 errno=0 exists=1 content_eq=1	HFS kext has no VNOP_CLONEFILE: guest returns ENOTSUP(45); kernel gap handed to K5
-clone.exists: rc=-1 errno=17	HFS kext has no VNOP_CLONEFILE: guest returns ENOTSUP(45) instead of EEXIST; kernel gap handed to K5
-clone.nofollow: rc=0 errno=0	HFS kext has no VNOP_CLONEFILE: guest returns ENOTSUP(45); kernel gap handed to K5
-clone.nofollow.dst: is_link=1	HFS kext has no VNOP_CLONEFILE: clone fails so no destination exists; kernel gap handed to K5
-clone.at: rc=0 errno=0 exists=1	HFS kext has no VNOP_CLONEFILE: guest returns ENOTSUP(45); kernel gap handed to K5
-clone.fd: rc=0 errno=0 exists=1	HFS kext has no VNOP_CLONEFILE: guest returns ENOTSUP(45); kernel gap handed to K5
-clone.dir: rc=0 errno=0 is_dir=1	HFS kext has no VNOP_CLONEFILE: guest returns ENOTSUP(45); kernel gap handed to K5

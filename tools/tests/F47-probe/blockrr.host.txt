@@ -1,5 +1,0 @@
-RR isa=__NSMallocBlock__ super=NSBlock
-RR retain f0=c1000002 f1=c1000004 same=1 CUSTOM
-RR msg f0=c1000004 f1=c1000006 METHOD
-RR array release=c1000002 add=c1000004 remove=c1000002
-RR done

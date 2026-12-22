@@ -1,2 +1,0 @@
-# SPDX-License-Identifier: MPL-2.0
-# C69 variants: none expected (all host values replicated in guest).

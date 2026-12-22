@@ -1,4 +1,0 @@
-umbrella.tbd=11
-umbrella.actual=11
-umbrella.unresolved.count=0
-umbrella: PASS

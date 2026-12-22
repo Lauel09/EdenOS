@@ -1,6 +1,0 @@
-echo WSALIVE-BEGIN
-/sbin/mount_hfs -o update /dev/disk1s1 /
-/bin/launchctl load /System/Library/LaunchDaemons/org.eden.d16ws.plist
-/bin/sleep 65
-/bin/ps aux
-echo WSALIVE-DONE

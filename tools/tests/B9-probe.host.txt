@@ -1,4 +1,0 @@
-B9-CHECK iface SKIP hostcheck does not configure the host
-B9-CHECK resolv SKIP hostcheck: host resolver is not /etc/resolv.conf
-B9-CHECK gai PASS example.com=AF_INET
-B9-CHECK tcp PASS example.com:80

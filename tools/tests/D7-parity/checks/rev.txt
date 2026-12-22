@@ -1,5 +1,0 @@
-file	rev txt
-two	printf 'abc\ndef\n' | rev
-lines	rev lines
-missing	rev nosuchfile
-one	printf 'a' | rev

@@ -1,5 +1,0 @@
-DATA len=10 val=data-copy
-STR len=8 val=str-copy
-FMT val=fmt-7
-ARR count=2
-F19-XPC-DONE

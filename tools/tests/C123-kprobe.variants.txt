@@ -1,3 +1,0 @@
-# C123 variants: none.  The six libcopyfile gaps (self-copy truncation,
-# COPYFILE_CHECK bits, COPYFILE_STATE_COPIED, FORBID_CROSS_MOUNT state,
-# status callback) were fixed in C128; every check is strict now.

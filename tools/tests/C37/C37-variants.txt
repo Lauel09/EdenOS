@@ -1,7 +1,0 @@
-# C37 documented host-vs-guest variants: <case> <host-verdict> <guest-verdict> <reason>
-C37-dyldinfo-rebase-past-eof accept error dyld2 validates overlapping rebase/bind ranges of corrupt LC_DYLD_INFO; dyld4 does not validate LC_DYLD_INFO layout for the main executable (a host experiment shows rebase_off 0 and past-EOF accepted, an overlapping range crashes)
-C37-build-version-ios kill accept host exec refuses an iOS-platform binary before dyld; the guest kernel runs it (FREEDOM: no platform gating)
-C37-build-version-visionos error accept on the host a visionOS main executable makes dyld bypass the shared cache and /usr/lib/libSystem.B.dylib exists only inside the cache (macOS 26); the guest sysroot has libSystem on disk, so it runs (FREEDOM: no platform gating)
-C37-codesig-dataoff-past-eof kill accept FREEDOM: host signature check kills; Eden never enforces signatures (AGENTS.md freedom policy)
-C37-chained-bind-ordinal-bad crash error dyld4 crashes indexing an out-of-range chained bind ordinal; dyld2 reports the diagnostic and exits
-C37-chained-format-invalid crash error dyld4 SIGBUS on an unknown chained pointer format; dyld2 reports "unsupported pointer chain format"

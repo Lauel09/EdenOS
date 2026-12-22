@@ -1,5 +1,0 @@
-sha1	shasum -a 1 txt
-sha256	shasum -a 256 txt
-sha512	shasum -a 512 txt
-binary	shasum -b txt
-missing	shasum nosuchfile

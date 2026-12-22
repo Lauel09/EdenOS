@@ -1,5 +1,0 @@
-ostype	sysctl -n kern.ostype
-badname	sysctl nosuch.name.xyz
-badnameN	sysctl -n nosuch.name.xyz
-hostname	sysctl -n kern.hostname
-maxproc	sysctl -n kern.maxproc
