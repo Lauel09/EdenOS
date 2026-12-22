@@ -440,7 +440,7 @@ try:
     # 1. Automated File Operations & UI Invariants Self-Test
     rc_st, st_out = run_cmd(
         "export HOME=/var/root; "
-        "/System/Library/CoreServices/Filer.app/Contents/MacOS/Filer --self-test 2>&1",
+        "/System/Library/CoreServices/Filer.app/Contents/MacOS/Filer --self-test 2>/tmp/filer-selftest.err",
         "filer_selftest", cmd_tmo)
     check("FILE_OPS_SELFTEST",
           rc_st == 0 and "FILER_SELFTEST_RESULT=PASS FAILS=0" in st_out,
@@ -453,6 +453,9 @@ try:
         "FILER_SELFTEST_DARK_GRID_LIST_USR=PASS",
         "FILER_SELFTEST_GRID_LABEL_CLIP=PASS",
         "FILER_SELFTEST_UNFOCUSED_LIGHT_CONTRAST=PASS",
+        "FILER_SELFTEST_NEW_WINDOW_CASCADE=PASS",
+        "FILER_SELFTEST_ZOOM_REPAINT=PASS",
+        "FILER_SELFTEST_LIST_HEADER_AND_NAV=PASS",
     ):
         check(marker.split("=")[0], marker in st_out, f"{marker} in selftest output")
 
@@ -558,7 +561,7 @@ try:
             f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -ac 'FILER_ZOOM_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done",
             "live_zoom", step_tmo)
         pump(settle)
-        _, _, _, png_zm = screendump_png("dark-zoomed")
+        w_zm, h_zm, rgb_zm, png_zm = screendump_png("dark-zoomed")
 
         run_cmd(
             "/usr/local/bin/HB-P8-filer-driver --ctl new_window; "
@@ -640,6 +643,10 @@ try:
 
     if is_arm:
         check("LIVE_DARK_USR_NAV", "FILER_NAV_READY=/usr" in log_txt, "FILER_NAV_READY=/usr logged")
+        zm_ml, zm_sl, zm_mc, zm_bk = rect_stats(rgb_zm, w_zm, h_zm, 0.14, 0.14, 0.86, 0.78, step=3)
+        zm_vs_dl = rect_diff_ratio(rgb_zm, rgb_dl, w_zm, h_zm, 0.02, 0.10, 0.98, 0.78, step=3)
+        check("LIVE_ZOOM_NONBLANK", zm_bk >= 20 and zm_ml < 65.0 and zm_vs_dl >= 0.05,
+              f"zoom mean_luma={zm_ml:.1f} std={zm_sl:.1f} buckets={zm_bk} diff_vs_unzoomed={zm_vs_dl*100:.1f}%")
 
     has_dyld = ("dyld:" in log_txt) or ("Symbol not found" in log_txt) or ("Library not loaded" in log_txt)
     has_panic = (b"panic(" in sbuf) or (b"Kernel Panic" in sbuf) or (b"Kernel panic" in sbuf)

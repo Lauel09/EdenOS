@@ -189,7 +189,59 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 @end
 
-/* ---- Keyboard-aware NSTableView subclass ---- */
+/* ---- Scroll-wheel-aware NSScrollView subclass ---- */
+
+@interface FLScrollView : NSScrollView
+- (void)scrollByDeltaY:(CGFloat)deltaY;
+@end
+
+@implementation FLScrollView
+
+- (void)scrollByDeltaY:(CGFloat)deltaY {
+    NSClipView *clip = [self contentView];
+    NSView *doc = [self documentView];
+    if (!clip || !doc)
+        return;
+    NSRect cb = [clip bounds];
+    NSRect df = [doc frame];
+    CGFloat maxY = MAX(0.0, df.size.height - cb.size.height);
+    CGFloat newY = [doc isFlipped] ? (cb.origin.y - deltaY) : (cb.origin.y + deltaY);
+    if (newY < 0.0)
+        newY = 0.0;
+    if (newY > maxY)
+        newY = maxY;
+    if (fabs(newY - cb.origin.y) < 0.25)
+        return;
+    [clip scrollToPoint:NSMakePoint(cb.origin.x, newY)];
+    [self reflectScrolledClipView:clip];
+    [clip setNeedsDisplay:YES];
+    [doc setNeedsDisplay:YES];
+    [self setNeedsDisplay:YES];
+    if ([self window] && [[self window] isVisible]) {
+        [[self window] displayIfNeeded];
+    }
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    CGFloat dy = 0.0;
+    if ([event respondsToSelector:@selector(scrollingDeltaY)]) {
+        dy = [event scrollingDeltaY];
+        if ([event respondsToSelector:@selector(hasPreciseScrollingDeltas)] &&
+            ![event hasPreciseScrollingDeltas]) {
+            dy *= 24.0;
+        }
+    }
+    if (fabs(dy) < 0.01) {
+        dy = [event deltaY] * 24.0;
+    }
+    if (fabs(dy) < 0.01)
+        return;
+    [self scrollByDeltaY:dy];
+}
+
+@end
+
+/* ---- Keyboard & scroll-wheel-aware NSTableView subclass ---- */
 
 @protocol FLFileTableKeyDelegate <NSObject>
 - (void)fileTableDidPressReturn;
@@ -198,9 +250,14 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 @interface FLFileTableView : NSTableView
 @property (nonatomic, weak, nullable) id<FLFileTableKeyDelegate> keyDelegate;
+- (BOOL)moveSelectionByDelta:(NSInteger)delta;
 @end
 
 @implementation FLFileTableView
+
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
 
 - (NSRange)columnsInRect:(NSRect)rect {
     (void)rect;
@@ -214,10 +271,74 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [super drawRect:dirtyRect];
 }
 
+- (BOOL)moveSelectionByDelta:(NSInteger)delta {
+    NSInteger numRows = [self numberOfRows];
+    if (numRows <= 0)
+        return NO;
+    NSInteger cur = [self selectedRow];
+    NSInteger next = (cur < 0) ? 0 : (cur + delta);
+    if (next < 0)
+        next = 0;
+    if (next >= numRows)
+        next = numRows - 1;
+    [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)next] byExtendingSelection:NO];
+    [self scrollRowToVisible:(int)next];
+    [self setNeedsDisplay:YES];
+    [[self enclosingScrollView] setNeedsDisplay:YES];
+    if ([self window] && [[self window] isVisible]) {
+        [[self window] displayIfNeeded];
+    }
+    return (next != cur || cur < 0);
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    NSScrollView *sv = [self enclosingScrollView];
+    if (sv) {
+        [sv scrollWheel:event];
+    } else {
+        [super scrollWheel:event];
+    }
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSEventModifierFlags flags =
+        [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+    if ((flags & NSEventModifierFlagCommand) != 0 && (flags & NSEventModifierFlagShift) == 0 &&
+        (flags & NSEventModifierFlagOption) == 0 && (flags & NSEventModifierFlagControl) == 0) {
+        NSString *chars = [[event charactersIgnoringModifiers] lowercaseString];
+        if ([chars isEqualToString:@"n"]) {
+            return [NSApp sendAction:@selector(menuNewWindow:) to:nil from:self];
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+
 - (void)keyDown:(NSEvent *)event {
     NSString *chars = [event charactersIgnoringModifiers];
     unichar ch = (chars.length > 0) ? [chars characterAtIndex:0] : 0;
-    if (ch == '\r' || ch == '\n' || ch == 0x03) {
+    if (ch == NSDownArrowFunctionKey) {
+        [self moveSelectionByDelta:1];
+        return;
+    } else if (ch == NSUpArrowFunctionKey) {
+        [self moveSelectionByDelta:-1];
+        return;
+    } else if (ch == NSPageDownFunctionKey) {
+        [self moveSelectionByDelta:10];
+        return;
+    } else if (ch == NSPageUpFunctionKey) {
+        [self moveSelectionByDelta:-10];
+        return;
+    } else if (ch == NSHomeFunctionKey) {
+        NSInteger cur = [self selectedRow];
+        [self moveSelectionByDelta:(cur > 0 ? -cur : 0)];
+        return;
+    } else if (ch == NSEndFunctionKey) {
+        NSInteger numRows = [self numberOfRows];
+        if (numRows > 0) {
+            [self moveSelectionByDelta:numRows];
+        }
+        return;
+    } else if (ch == '\r' || ch == '\n' || ch == 0x03) {
         if ([self.keyDelegate respondsToSelector:@selector(fileTableDidPressReturn)]) {
             [self.keyDelegate fileTableDidPressReturn];
             return;
@@ -494,6 +615,10 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
 }
 
+- (void)scrollWheel:(NSEvent *)event {
+    [[self superview] scrollWheel:event];
+}
+
 @end
 
 /* ---- Icon Grid Document View (flipped top-down flow of non-flipped FLIconTileView) ---- */
@@ -516,6 +641,15 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)drawRect:(NSRect)dirtyRect {
     [[NSColor controlBackgroundColor] setFill];
     NSRectFill(dirtyRect);
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    NSScrollView *sv = [self enclosingScrollView];
+    if (sv) {
+        [sv scrollWheel:event];
+    } else {
+        [super scrollWheel:event];
+    }
 }
 
 - (void)reloadGridForWidth:(CGFloat)containerWidth {
@@ -819,9 +953,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 @property (nonatomic, strong) NSSearchField *searchField;
 
 /* Content views */
-@property (nonatomic, strong) NSScrollView *listScrollView;
+@property (nonatomic, strong) FLScrollView *listScrollView;
 @property (nonatomic, strong) FLFileTableView *tableView;
-@property (nonatomic, strong) NSScrollView *gridScrollView;
+@property (nonatomic, strong) FLScrollView *gridScrollView;
 @property (nonatomic, strong) FLIconGridView *gridView;
 
 /* Bottom bars */
@@ -1073,7 +1207,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         NSMakeRect(0, bottomH, cb.size.width, MAX(120.0, cb.size.height - topH - bottomH));
 
     /* ---- List View (NSTableView) ---- */
-    self.listScrollView = [[NSScrollView alloc] initWithFrame:contentRect];
+    self.listScrollView = [[FLScrollView alloc] initWithFrame:contentRect];
     [self.listScrollView setHasVerticalScroller:YES];
     [self.listScrollView setHasHorizontalScroller:NO];
     [self.listScrollView setAutohidesScrollers:YES];
@@ -1161,10 +1295,11 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.tableView setTarget:self];
     [self.tableView setDoubleAction:@selector(openSelectedItem:)];
     [self.listScrollView setDocumentView:self.tableView];
+    [self.listScrollView tile];
     [container addSubview:self.listScrollView];
 
     /* ---- Icon Grid View ---- */
-    self.gridScrollView = [[NSScrollView alloc] initWithFrame:contentRect];
+    self.gridScrollView = [[FLScrollView alloc] initWithFrame:contentRect];
     [self.gridScrollView setHasVerticalScroller:YES];
     [self.gridScrollView setHasHorizontalScroller:NO];
     [self.gridScrollView setAutohidesScrollers:YES];
@@ -1195,13 +1330,16 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
                         : 1.0;
     if (scale < 1.0)
         scale = 1.0;
-    HarmonyRectPt wa = hm_work_area_pt(sf.size.width, sf.size.height, kFLDockReservePt);
-    CGFloat extraTop = 0.0;
-    if (scale > 1.0 && sf.size.height <= 900.0) {
-        extraTop =
-            MAX(0.0, ((CGFloat)HM_MENUBAR_HEIGHT_PT * scale) - (CGFloat)HM_MENUBAR_HEIGHT_PT);
-    }
-    NSRect harmonyArea = NSMakeRect(sf.origin.x + wa.x, sf.origin.y + kFLDockReservePt, wa.width,
+    /* SystemUIServer menu bar and Dock scale with display backingScaleFactor.
+     * At 2x on 1280x800 logical / 2560x1600 physical, menu bar is ~52-56px tall
+     * and the Dock extends ~152px from the bottom edge. */
+    CGFloat topReserve = (CGFloat)HM_MENUBAR_HEIGHT_PT * scale;
+    CGFloat dockReserve =
+        (scale > 1.0) ? ((sf.size.height <= 900.0) ? (80.0 * scale) : (kFLDockReservePt * scale))
+                      : kFLDockReservePt;
+    HarmonyRectPt wa = hm_work_area_pt(sf.size.width, sf.size.height, dockReserve);
+    CGFloat extraTop = MAX(0.0, topReserve - (CGFloat)HM_MENUBAR_HEIGHT_PT);
+    NSRect harmonyArea = NSMakeRect(sf.origin.x + wa.x, sf.origin.y + dockReserve, wa.width,
                                     MAX(240.0, wa.height - extraTop));
     if (scr) {
         NSRect vf = [scr visibleFrame];
@@ -1213,6 +1351,10 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         }
     }
     return harmonyArea;
+}
+
+- (NSRect)currentWorkArea {
+    return [self _workAreaForScreen:[self.window screen]];
 }
 
 - (NSRect)_clampFrameToWorkArea:(NSRect)frame forScreen:(nullable NSScreen *)screen {
@@ -1279,17 +1421,62 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     if (kindCol && [kindCol width] < 120.0) {
         FLSetColumnFloatProp(kindCol, @selector(setWidth:), 120.0);
     }
+    [self.listScrollView tile];
     [self.tableView setNeedsDisplay:YES];
     [[self.tableView headerView] setNeedsDisplay:YES];
+    [[[self.tableView headerView] superview] setNeedsDisplay:YES];
+}
+
+- (void)_flushWindowDisplayNow {
+    if (!self.window || self.isClosing)
+        return;
+    NSView *themeFrame = [[self.window contentView] superview];
+    [themeFrame setNeedsDisplay:YES];
+    [[self.window contentView] setNeedsDisplay:YES];
+    [self.splitView setNeedsDisplay:YES];
+    [self.sidebarView setNeedsDisplay:YES];
+    [self.rightContainer setNeedsDisplay:YES];
+    [self.toolbarEffectView setNeedsDisplay:YES];
+    [self.toolbarContent setNeedsDisplay:YES];
+    [self.listScrollView setNeedsDisplay:YES];
+    [self.tableView setNeedsDisplay:YES];
+    [[self.tableView headerView] setNeedsDisplay:YES];
+    [[[self.tableView headerView] superview] setNeedsDisplay:YES];
+    [self.gridScrollView setNeedsDisplay:YES];
+    [self.gridView setNeedsDisplay:YES];
+    [self.pathBarView setNeedsDisplay:YES];
+    [self.statusBarView setNeedsDisplay:YES];
+    if ([self.window isVisible] && !getenv("FILER_SELFTEST_MODE")) {
+        [self.window display];
+    }
 }
 
 - (void)showWindow {
-    [self.window center];
-    NSRect f = [self _clampFrameToWorkArea:[self.window frame] forScreen:[self.window screen]];
-    if (f.origin.y < 116.0) {
-        NSRect wa = [self _workAreaForScreen:[self.window screen]];
-        if (116.0 + f.size.height <= NSMaxY(wa)) {
-            f.origin.y = 116.0;
+    [self showWindowCascadedFromWindow:nil];
+}
+
+- (void)showWindowCascadedFromWindow:(nullable NSWindow *)prevWindow {
+    NSRect wa = [self _workAreaForScreen:(prevWindow ? [prevWindow screen] : [self.window screen])];
+    NSRect f;
+    if (prevWindow) {
+        NSRect pf = [prevWindow frame];
+        f = [self.window frame];
+        f.origin.x = pf.origin.x + 28.0;
+        f.origin.y = pf.origin.y - 28.0;
+        f = [self _clampFrameToWorkArea:f forScreen:[prevWindow screen]];
+        if (fabs(f.origin.x - pf.origin.x) < 12.0 && fabs(f.origin.y - pf.origin.y) < 12.0) {
+            f.origin.x =
+                (pf.origin.x - 28.0 >= NSMinX(wa)) ? (pf.origin.x - 28.0) : (NSMinX(wa) + 28.0);
+            f.origin.y = (pf.origin.y + 28.0 + f.size.height <= NSMaxY(wa))
+                             ? (pf.origin.y + 28.0)
+                             : (NSMaxY(wa) - f.size.height - 16.0);
+            f = [self _clampFrameToWorkArea:f forScreen:[prevWindow screen]];
+        }
+    } else {
+        [self.window center];
+        f = [self _clampFrameToWorkArea:[self.window frame] forScreen:[self.window screen]];
+        if (f.origin.y < NSMinY(wa)) {
+            f.origin.y = NSMinY(wa);
         }
     }
     [self.window setFrame:f display:NO];
@@ -1302,11 +1489,17 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     if (self.displayedItems.count > 0) {
         [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
     }
+    [self.window setInitialFirstResponder:self.tableView];
     [self.listScrollView setNeedsDisplay:YES];
     [self.tableView setNeedsDisplay:YES];
+    if (getenv("FILER_SELFTEST_MODE")) {
+        [self.window setViewsNeedDisplay:NO];
+    }
     [NSApp activateIgnoringOtherApps:YES];
     [self.window makeKeyAndOrderFront:nil];
     [self.window makeMainWindow];
+    [self.window makeFirstResponder:self.tableView];
+    [self _flushWindowDisplayNow];
     [self _emitGateMarker:@"LAUNCH_READY" detail:self.currentPath];
 }
 
@@ -1686,8 +1879,35 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     return self.tableView ? [self.tableView numberOfRows] : 0;
 }
 
+- (NSInteger)selectedTableRow {
+    return self.tableView ? [self.tableView selectedRow] : -1;
+}
+
 - (NSArray<NSTableColumn *> *)tableColumns {
     return self.tableView ? ([self.tableView tableColumns] ?: @[]) : @[];
+}
+
+- (BOOL)hasVisibleTableHeader {
+    NSView *hdr = [self.tableView headerView];
+    if (!hdr || [hdr isHidden])
+        return NO;
+    NSView *hdrParent = [hdr superview];
+    if (!hdrParent || [hdrParent isHidden])
+        return NO;
+    return ([hdr frame].size.height > 10.0 && [hdrParent frame].size.height > 10.0 &&
+            [hdrParent superview] == self.listScrollView);
+}
+
+- (BOOL)selectNextRowAndScroll {
+    return self.tableView ? [self.tableView moveSelectionByDelta:1] : NO;
+}
+
+- (CGFloat)listScrollOriginY {
+    return self.listScrollView ? [[self.listScrollView contentView] bounds].origin.y : 0.0;
+}
+
+- (void)scrollListByDeltaY:(CGFloat)deltaY {
+    [self.listScrollView scrollByDeltaY:deltaY];
 }
 
 - (NSRect)gridLabelRectForName:(NSString *)name tileBounds:(NSRect)tileBounds {
@@ -2134,7 +2354,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         [self.listScrollView setNeedsDisplay:YES];
         [self.tableView setNeedsDisplay:YES];
         [self.gridView setNeedsDisplay:YES];
-        if (self.window && [self.window isVisible]) {
+        if (self.window && [self.window isVisible] && !getenv("FILER_SELFTEST_MODE")) {
             [self.window displayIfNeeded];
         }
     }
@@ -2146,7 +2366,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         [self.listScrollView setNeedsDisplay:YES];
         [self.tableView setNeedsDisplay:YES];
         [self.gridView setNeedsDisplay:YES];
-        if (self.window && [self.window isVisible]) {
+        if (self.window && [self.window isVisible] && !getenv("FILER_SELFTEST_MODE")) {
             [self.window displayIfNeeded];
         }
     }
@@ -2157,7 +2377,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     if (!self.isClosing) {
         [self.listScrollView setNeedsDisplay:YES];
         [self.tableView setNeedsDisplay:YES];
-        if (self.window && [self.window isVisible]) {
+        if (self.window && [self.window isVisible] && !getenv("FILER_SELFTEST_MODE")) {
             [self.window displayIfNeeded];
         }
     }
@@ -2168,7 +2388,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     if (!self.isClosing) {
         [self.listScrollView setNeedsDisplay:YES];
         [self.tableView setNeedsDisplay:YES];
-        if (self.window && [self.window isVisible]) {
+        if (self.window && [self.window isVisible] && !getenv("FILER_SELFTEST_MODE")) {
             [self.window displayIfNeeded];
         }
     }
@@ -2190,11 +2410,13 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
             self.isClampingFrame = NO;
         }
     }
+    [self.splitView adjustSubviews];
     [self _updateToolbarTitleBounds];
     [self _layoutTableColumns];
     if (self.viewMode == FLViewModeGrid) {
         [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
     }
+    [self _flushWindowDisplayNow];
     [self _invalidateTitlebarAndChrome];
 }
 

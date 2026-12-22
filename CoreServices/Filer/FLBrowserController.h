@@ -20,6 +20,7 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
 
 - (instancetype)initWithInitialPath:(nullable NSString *)initialPath;
 - (void)showWindow;
+- (void)showWindowCascadedFromWindow:(nullable NSWindow *)prevWindow;
 
 - (void)navigateToPath:(NSString *)path pushHistory:(BOOL)pushHistory;
 - (void)goBack:(nullable id)sender;
@@ -49,11 +50,17 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
 /* Responder & layout inspection helpers */
 - (BOOL)isSearchFieldFirstResponder;
 - (BOOL)performTextEditAction:(SEL)action sender:(nullable id)sender;
+- (NSRect)currentWorkArea;
 - (NSRect)clampedStandardFrame;
 - (NSRect)toolbarItemCountRect;
 - (NSRect)viewModeControlFrame;
 - (NSInteger)tableRowCount;
+- (NSInteger)selectedTableRow;
 - (NSArray<NSTableColumn *> *)tableColumns;
+- (BOOL)hasVisibleTableHeader;
+- (BOOL)selectNextRowAndScroll;
+- (CGFloat)listScrollOriginY;
+- (void)scrollListByDeltaY:(CGFloat)deltaY;
 - (NSRect)gridLabelRectForName:(NSString *)name tileBounds:(NSRect)tileBounds;
 - (NSColor *)selectedRowTextColorForFocused:(BOOL)focused darkMode:(BOOL)dark primary:(BOOL)primary;
 

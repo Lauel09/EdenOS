@@ -56,9 +56,10 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     /* File menu */
     NSMenuItem *fileItem = [[NSMenuItem alloc] initWithTitle:@"File" action:NULL keyEquivalent:@""];
     NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
-    [fileMenu addItemWithTitle:@"New Atlas Window"
-                        action:@selector(menuNewWindow:)
-                 keyEquivalent:@"n"];
+    NSMenuItem *newWinItem = [fileMenu addItemWithTitle:@"New Atlas Window"
+                                                 action:@selector(menuNewWindow:)
+                                          keyEquivalent:@"n"];
+    [newWinItem setTarget:self];
     NSMenuItem *newFolderItem = [fileMenu addItemWithTitle:@"New Folder"
                                                     action:@selector(menuNewFolder:)
                                              keyEquivalent:@"N"];
@@ -162,14 +163,15 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     FLBrowserController *prev = [self activeController];
     FLBrowserController *c =
         [self _createAndTrackControllerWithPath:prev.currentPath ?: @"/Applications"];
-    if (prev.window && c.window) {
-        NSRect pf = prev.window.frame;
-        NSRect nf = c.window.frame;
-        nf.origin.x = pf.origin.x + 26.0;
-        nf.origin.y = pf.origin.y - 26.0;
-        [c.window setFrame:nf display:NO];
-    }
-    [c showWindow];
+    [c showWindowCascadedFromWindow:prev.window];
+}
+
+- (void)newWindow:(id)sender {
+    [self menuNewWindow:sender];
+}
+
+- (void)newDocument:(id)sender {
+    [self menuNewWindow:sender];
 }
 
 - (void)menuNewFolder:(id)sender {
@@ -328,6 +330,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
             }
         } else if ([action isEqualToString:@"zoom"]) {
             [c.window performZoom:nil];
+            [c.window display];
             if (getenv("FILER_GATE_READY_MARKER")) {
                 NSRect zf = c.window.frame;
                 printf("FILER_ZOOM_READY=%.0f,%.0f,%.0f,%.0f\n", zf.origin.x, zf.origin.y,
@@ -338,7 +341,10 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
             [self menuNewWindow:nil];
             FLBrowserController *nc = [self activeController];
             if (getenv("FILER_GATE_READY_MARKER")) {
-                printf("FILER_NEW_WINDOW_READY=%lu\n", (unsigned long)nc.tableRowCount);
+                NSRect nf = nc.window.frame;
+                printf("FILER_NEW_WINDOW_READY=%lu frame=%.0f,%.0f,%.0f,%.0f count=%lu\n",
+                       (unsigned long)nc.tableRowCount, nf.origin.x, nf.origin.y, nf.size.width,
+                       nf.size.height, (unsigned long)self.controllers.count);
                 fflush(stdout);
             }
         } else if ([action isEqualToString:@"refresh"]) {
@@ -356,6 +362,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 /* ---- Automated Self-Test for File Operations (used by HB-P8-filer-gate.sh) ---- */
 
 - (int)runSelfTest {
+    setenv("FILER_SELFTEST_MODE", "1", 1);
     int fails = 0;
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *sandbox = [NSString stringWithFormat:@"/tmp/filer-selftest-%d", (int)getpid()];
@@ -537,6 +544,60 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     if (!contrastOk)
         fails++;
 
+    /* 5e. P1-LIVE-30: newWindow spawns a 2nd cascaded visible window inside work area */
+    [self.controllers addObject:ctrl1];
+    [ctrl1 showWindowCascadedFromWindow:nil];
+    NSRect win1F = ctrl1.window.frame;
+    [self menuNewWindow:nil];
+    FLBrowserController *ctrl3 = [self.controllers lastObject];
+    NSRect win3F = ctrl3 ? ctrl3.window.frame : NSZeroRect;
+    NSRect wa3 = ctrl3 ? [ctrl3 currentWorkArea] : NSZeroRect;
+    BOOL cascadeOk = (ctrl3 != nil && ctrl3 != ctrl1 && [ctrl3.window isVisible] &&
+                      win3F.size.width >= 760.0 && win3F.size.height >= 480.0 &&
+                      (fabs(win3F.origin.x - win1F.origin.x) >= 12.0 ||
+                       fabs(win3F.origin.y - win1F.origin.y) >= 12.0) &&
+                      win3F.origin.y >= NSMinY(wa3) - 0.5 && NSMaxY(win3F) <= NSMaxY(wa3) + 0.5);
+    printf("FILER_SELFTEST_NEW_WINDOW_CASCADE=%s w1=(%.0f,%.0f) w2=(%.0f,%.0f,%.0f,%.0f) vis=%d\n",
+           cascadeOk ? "PASS" : "FAIL", win1F.origin.x, win1F.origin.y, win3F.origin.x,
+           win3F.origin.y, win3F.size.width, win3F.size.height,
+           (ctrl3 && [ctrl3.window isVisible]) ? 1 : 0);
+    if (!cascadeOk)
+        fails++;
+
+    /* 5f. P1-LIVE-21 (reopened): performZoom clamps strictly inside work area & repaints */
+    [ctrl1.window performZoom:nil];
+    NSRect zActual = ctrl1.window.frame;
+    NSRect wa1 = [ctrl1 currentWorkArea];
+    BOOL zoomRepaintOk =
+        (zActual.size.width >= 760.0 && zActual.size.height >= 480.0 &&
+         zActual.origin.y >= NSMinY(wa1) - 0.5 && NSMaxY(zActual) <= NSMaxY(wa1) + 0.5);
+    printf("FILER_SELFTEST_ZOOM_REPAINT=%s frame=(%.0f,%.0f,%.0f,%.0f) wa=(%.0f,%.0f,%.0f,%.0f)\n",
+           zoomRepaintOk ? "PASS" : "FAIL", zActual.origin.x, zActual.origin.y, zActual.size.width,
+           zActual.size.height, wa1.origin.x, wa1.origin.y, wa1.size.width, wa1.size.height);
+    if (!zoomRepaintOk)
+        fails++;
+
+    /* 5g. P1-LIVE-10: initial List header visible + Down-arrow row advance & scroll in /usr/bin */
+    BOOL initHeaderOk = [ctrl2 hasVisibleTableHeader];
+    [ctrl2 navigateToPath:@"/usr/bin" pushHistory:YES];
+    NSInteger rowBefore = [ctrl2 selectedTableRow];
+    BOOL movedDown = [ctrl2 selectNextRowAndScroll];
+    NSInteger rowAfter = [ctrl2 selectedTableRow];
+    CGFloat scrollBefore = [ctrl2 listScrollOriginY];
+    [ctrl2 scrollListByDeltaY:-120.0];
+    CGFloat scrollAfter = [ctrl2 listScrollOriginY];
+    BOOL listNavOk = (initHeaderOk && movedDown && rowAfter == rowBefore + 1 &&
+                      (ctrl2.tableRowCount <= 15 || scrollAfter > scrollBefore));
+    printf("FILER_SELFTEST_LIST_HEADER_AND_NAV=%s hdr=%d row=%ld->%ld scroll=%.0f->%.0f rows=%ld\n",
+           listNavOk ? "PASS" : "FAIL", initHeaderOk ? 1 : 0, (long)rowBefore, (long)rowAfter,
+           scrollBefore, scrollAfter, (long)ctrl2.tableRowCount);
+    if (!listNavOk)
+        fails++;
+
+    if (ctrl3 && ctrl3 != ctrl1) {
+        [ctrl3.window close];
+    }
+    [self.controllers removeAllObjects];
     [ctrl2.window close];
     [ctrl1.window close];
 
