@@ -1,13 +1,18 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-22 (`main` + `QA-DESKTOP-32` triage; `P0-LIVE-21` networking open).
+Updated: 2026-12-22 (`main` + `QA-DESKTOP-33` triage; `P0-LIVE-21` networking open).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
 - **`P0-LIVE-21` (was `P2-LIVE-16`, `QA-71`; `SysApps/{ipconfigd,configd}`, `arm64` 1x+2x):** desktop boot has no network. `ifconfig -a` shows `lo0` UP, but `en0` (Wi-Fi) and `en1` (virtio-net SLIRP, `status: active`) stay `DOWN` with no DHCP IPv4 address. Find the root cause in the real DHCP/link-up path; remove the hardcoded `QEMU_BOOTSTRAP_*` fallback in `eden-ipconfigd.c` instead of relying on it. Exit: on a cold `eden-desktop.sh --arch arm64 --autologin` boot the NIC gets a DHCP lease, DNS resolves, and an unmodified `curl` fetches an HTTPS page, with a gate registered in `regress-manifest.txt`.
 
-## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..5 Findings (2026-12-21)
-*(None open — `P1-LIVE-37` and `P1-LIVE-42` closed on `main` 2026-12-22.)*
+## P1 / P2 — Live QEMU Desktop QA Findings (`QA-DESKTOP-33`, 2026-12-22, `arm64` HVF @ `a19fd3a82`)
+- **`P1-LIVE-45` (`QA-97`, `Applications/Beacon` / `Frameworks/AppKit`, `arm64` 2x):** `Beacon.app` cold-launch (`Cmd+Space`) paints blank white for >1.2s until keystrokes, and text input inserts in reverse with caret stuck at index 0 (`"Pulse"` -> `"|esluP"`, `"2+2"` -> `"+2"`).
+- **`P1-LIVE-46` (`QA-98`, `Applications/Pulse`, `arm64` 2x):** `Pulse.app` Processes tab clips the table to a 1-char-wide left column (`"F,1,9..0"`) with blank body and clipped top-right button, and logs heavy `O2Font.m:4909` glyph-map spam.
+- **`P1-LIVE-47` (`QA-99`, `CoreServices/SystemSettings` / `CoreServices/Filer` / `Frameworks/AppKit`, `arm64` 1x+2x):** Cold-launch of `System Settings` (Dark `@2x` or Light `@1x`) or `Atlas` (Light `@2x`), or Dock Z-order raise, repaints a blank solid surface until next input; `System Settings` idle sidebar clicks still lag by 1 click (`Appearance` -> paints `General`, `Displays` -> switches to `Appearance`). *(Observed on `a19fd3a82`; re-verify against `134855a0c` when fixing.)*
+- **`P1-LIVE-48` (`QA-100`, `CoreServices/Filer`, `arm64` 2x):** After dragging `Atlas` `+250,+80`, clicking `Downloads` leaves the content pane partially blank until next event and highlights `Downloads` while header/list stays on `Applications`; after theme toggle, left sidebar labels clip ~40px on the left (`"esktop"`, `"pplications"`).
+- **`P2-LIVE-25` (`QA-101`, `CoreServices/SkyLightServer`, `arm64` 2x):** After bottom-right resize drag of `Alacritty` `@2x`, top prompt row clips ~40% under titlebar + bottom-right gray artifact bar.
+- **`P2-LIVE-26` (`QA-102`, `CoreServices/SystemUIServer`, `arm64` 2x):** Sound status-bar icon click at `(2180,24)` is a no-op.
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
