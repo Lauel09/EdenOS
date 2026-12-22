@@ -44,6 +44,9 @@
 #include "IOHIDSystem.h"
 #include "IOHIDDebug.h"
 
+extern "C" void _IOHIDModernClientOpened(void);
+extern "C" void _IOHIDModernClientClosed(void);
+
 #define kIOHIDSystemUserAccessServiceEntitlement "com.apple.hid.system.user-access-service"
 
 #define kIOHIDSystemServerAccessEntitlement "com.apple.hid.system.server-access"
@@ -410,6 +413,8 @@ bool IOHIDEventSystemUserClient::start( IOService * provider )
        return false;
     }
 
+    _IOHIDModernClientOpened();
+
     return( true );
 }
 
@@ -430,6 +435,7 @@ void IOHIDEventSystemUserClient::stop( IOService * provider)
     }
     
     releaseNotificationPort(_port);
+    _IOHIDModernClientClosed();
     
     super::stop(provider);
 }

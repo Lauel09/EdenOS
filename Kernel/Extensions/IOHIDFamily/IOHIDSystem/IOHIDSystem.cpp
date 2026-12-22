@@ -83,6 +83,7 @@
     {
         #include <UserNotification/KUNCUserNotifications.h>
         void cons_cinput( char c);
+        bool _IOHIDHasActiveModernClients(void);
     }
 #endif
 
@@ -2445,7 +2446,7 @@ void IOHIDSystem::keyboardEventGated(unsigned   eventType,
             /* extPID */   0,
             /* processKEQ*/false
             );
-    } else {
+    } else if ( !_IOHIDHasActiveModernClients() ) {
         static const char cursorCodes[] = { 'D', 'A', 'C', 'B' };
         if( (eventType == NX_KEYDOWN) && ((flags & NX_ALTERNATEMASK) != NX_ALTERNATEMASK)) {
             if( (charSet == NX_SYMBOLSET)

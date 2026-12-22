@@ -33,6 +33,9 @@
 #include <sys/proc.h>
 #include <stdatomic.h>
 
+extern "C" void _IOHIDModernClientOpened(void);
+extern "C" void _IOHIDModernClientClosed(void);
+
 #define kQueueSizeMin   0
 #define kQueueSizeMax   16384
 
@@ -369,6 +372,7 @@ IOReturn IOHIDEventServiceFastPathUserClient::open(IOOptionBits  options, OSDict
     }
 	
     _opened = true;
+    _IOHIDModernClientOpened();
 
 exit:
     return result;
@@ -394,12 +398,19 @@ IOReturn IOHIDEventServiceFastPathUserClient::_close (
 //==============================================================================
 IOReturn IOHIDEventServiceFastPathUserClient::close ()
 {
-    if (_owner && _opened) {
+    if (_owner) {
+        bool wasOpened = false;
         IOLockLock (_lock);
-        _opened = false;
+        if (_opened) {
+            _opened = false;
+            wasOpened = true;
+        }
         IOLockUnlock (_lock);
 
-        _owner->closeForClient(this, _clientContext, _options);
+        if (wasOpened) {
+            _owner->closeForClient(this, _clientContext, _options);
+            _IOHIDModernClientClosed();
+        }
  	}
     
     return kIOReturnSuccess;

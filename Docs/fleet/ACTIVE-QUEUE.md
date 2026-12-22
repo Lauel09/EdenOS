@@ -12,8 +12,7 @@ Updated: 2026-12-22. **Director & workers: read this file + `HARD-BLOCKERS.md` +
 ## Priority 0 — Live QEMU Desktop & Kernel Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
 Dispatch these **first** whenever a slot is free:
 1. **`P0-LIVE-11`** — Resolution- & HiDPI-independent desktop across `1280x800@1x`, `1920x1080@1x`, `2560x1600@2x` (`arm64` + `amd64`; `SystemUIServer`, `SkyLightServer` cursor centering & 2x CSD hitboxes, `System Settings` Displays scale, & `AppKit`/`OpenGL` 2x HiDPI viewport DONE; `Dock` multi-res/HiDPI remaining).
-2. **`P0-LIVE-19` (`QA-38`, escalated from `P1-LIVE-20`)** — `virtio-keyboard-pci` GUI keystrokes leak plaintext into serial console `login:` TTY (including Lock Screen passwords on `arm64` and Alacritty typing on `amd64`; in flight in Slot #7).
-*(Recently CLOSED: `P0-LIVE-3`, `P0-LIVE-5`, `P0-LIVE-6`, `P0-LIVE-8`, `P0-LIVE-12`, `P0-LIVE-14`, `P0-LIVE-15`, `P0-LIVE-16`, `P0-LIVE-17`, `P0-LIVE-18`!)*
+*(Recently CLOSED: `P0-LIVE-3`, `P0-LIVE-5`, `P0-LIVE-6`, `P0-LIVE-8`, `P0-LIVE-12`, `P0-LIVE-14`, `P0-LIVE-15`, `P0-LIVE-16`, `P0-LIVE-17`, `P0-LIVE-18`, `P0-LIVE-19`!)*
 
 ---
 

@@ -137,6 +137,29 @@ IOReturn IOBSDConsole::message(UInt32 type, IOService * provider,
 
 extern "C" {
   void cons_cinput( char c);
+
+  static volatile SInt32 gIOHIDModernActiveClients = 0;
+
+  void _IOHIDModernClientOpened(void)
+  {
+      __atomic_add_fetch(&gIOHIDModernActiveClients, 1, __ATOMIC_RELEASE);
+  }
+
+  void _IOHIDModernClientClosed(void)
+  {
+      SInt32 cur = __atomic_load_n(&gIOHIDModernActiveClients, __ATOMIC_ACQUIRE);
+      while (cur > 0) {
+          if (__atomic_compare_exchange_n(&gIOHIDModernActiveClients, &cur, cur - 1,
+                  false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+              break;
+          }
+      }
+  }
+
+  bool _IOHIDHasActiveModernClients(void)
+  {
+      return __atomic_load_n(&gIOHIDModernActiveClients, __ATOMIC_ACQUIRE) > 0;
+  }
 }
 //#warning REMOVE cons_cinput DECLARATION FROM HERE
 
@@ -161,6 +184,10 @@ void IOBSDConsole::keyboardEvent(OSObject * target,
     if ( ((IOBSDConsole *)target)->displayManager != NULL ) {
         // if there is a display manager, tell it there is user activity
         ((IOBSDConsole *)target)->displayManager->activityTickle(kIOPMSuperclassPolicy1);
+    }
+
+    if ( _IOHIDHasActiveModernClients() ) {
+        return;
     }
 
     if( (eventType == NX_KEYDOWN) && ((flags & NX_ALTERNATEMASK) != NX_ALTERNATEMASK)) {

@@ -65,6 +65,8 @@
 
 extern "C" int  kern_stack_snapshot_with_reason(char *reason);
 extern "C" kern_return_t sysdiagnose_notify_user(uint32_t keycode);
+extern "C" void _IOHIDModernClientOpened(void);
+extern "C" void _IOHIDModernClientClosed(void);
 
 enum {
     kBootProtocolNone   = 0,
@@ -1098,7 +1100,8 @@ void IOHIDEventService::free()
     }
     
     if ( _clientDict ) {
-        if (_clientDict->getCount()) {
+        UInt32 leakedClients = _clientDict->getCount();
+        if (leakedClients) {
             _clientDict->iterateObjects(^bool(const OSSymbol *key,
                                               OSObject *object __unused) {
                 IOService *client = OSDynamicCast(IOService, key);
@@ -1110,6 +1113,9 @@ void IOHIDEventService::free()
                 
                 return false;
             });
+            while (leakedClients--) {
+                _IOHIDModernClientClosed();
+            }
         }
         _clientDict->release();
         _clientDict = NULL;
@@ -1173,6 +1179,7 @@ bool IOHIDEventService::handleOpen(IOService *  client,
                                     void *       argument)
 {
     bool accept = false;
+    bool added = false;
     OSDictionary * clientDict;
 
     IOLockLock(_clientDictLock);
@@ -1196,9 +1203,14 @@ bool IOHIDEventService::handleOpen(IOService *  client,
                 !_clientDict->setObject((const OSSymbol *)client, (IOHIDClientData *)argument))
             break;
 
+        added = true;
         accept = true;
     } while (false);
     IOLockUnlock(_clientDictLock);
+
+    if (added) {
+        _IOHIDModernClientOpened();
+    }
 
     return accept;
 }
@@ -1209,6 +1221,7 @@ bool IOHIDEventService::handleOpen(IOService *  client,
 void IOHIDEventService::handleClose(IOService * client, IOOptionBits options __unused)
 {
     OSDictionary * clientDict;
+    bool removed = false;
 
     IOLockLock(_clientDictLock);
 
@@ -1219,11 +1232,17 @@ void IOHIDEventService::handleClose(IOService * client, IOOptionBits options __u
     _clientDict->release();
     _clientDict = clientDict;
 
-    if ( _clientDict->getObject((const OSSymbol *)client) )
+    if ( _clientDict->getObject((const OSSymbol *)client) ) {
         _clientDict->removeObject((const OSSymbol *)client);
+        removed = true;
+    }
 
 exit:
     IOLockUnlock(_clientDictLock);
+
+    if (removed) {
+        _IOHIDModernClientClosed();
+    }
 }
 
 //==============================================================================
