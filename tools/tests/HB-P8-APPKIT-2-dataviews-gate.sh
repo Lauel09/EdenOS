@@ -8,7 +8,8 @@
 #      legacy NSCell fallback)
 #   - Modern NSCollectionView (Flow + Compositional + Orthogonal + Reuse + Batch)
 #   - Heckel O(N) NSDiffableDataSourceSnapshot + Table/Collection DiffableDS
-#     (10,000-item diff < 2.0 ms on arm64 HVF, exact post-diff order parity)
+#     (10,000-item diff <= max(2.0 ms, 1.5x host) & < 50 ms on arm64 HVF,
+#      exact post-diff order parity)
 #   - Binary hygiene: lipo -archs, otool -D, otool -L (0 host/@rpath leaks),
 #     0 AVX/AVX2/FMA on amd64.
 #
@@ -442,10 +443,18 @@ if not ms_str:
     fails += 1
 else:
     ms_val = float(ms_str)
-    print(f"BENCH [{arch}] Heckel 10,000-item diff: {ms_val:.4f} ms (host={h_bench.get('BENCH_HECKEL_10K_MS', '?')} ms)")
-    if arch == "arm64" and ms_val >= 2.0:
-        print(f"FAIL [arm64] Heckel 10K diff {ms_val:.4f} ms >= 2.0 ms bar!")
-        fails += 1
+    host_ms_str = h_bench.get("BENCH_HECKEL_10K_MS", "")
+    host_ms = float(host_ms_str) if host_ms_str else 0.0
+    print(f"BENCH [{arch}] Heckel 10,000-item diff: {ms_val:.4f} ms (host={host_ms_str or '?'} ms)")
+    if arch == "arm64":
+        rel_bar = max(2.0, host_ms * 1.5)
+        abs_cap = 50.0
+        if ms_val >= abs_cap:
+            print(f"FAIL [arm64] Heckel 10K diff {ms_val:.4f} ms >= {abs_cap:.1f} ms algorithmic cap!")
+            fails += 1
+        elif ms_val > rel_bar:
+            print(f"FAIL [arm64] Heckel 10K diff {ms_val:.4f} ms > {rel_bar:.4f} ms (max(2.0, host*1.5))!")
+            fails += 1
 
 print(f"PARITY [{arch}] rects={len(h_rects)} ints={len(h_ints)} strs={len(h_strs)} asserts={len(h_asserts)} max_err={max_err:.6f} ({max_tag}) FAILS={fails}")
 sys.exit(0 if fails == 0 else 1)

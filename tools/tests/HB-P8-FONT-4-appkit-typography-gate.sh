@@ -56,8 +56,27 @@ if grep -rnE 'O2Font_FT|KTFont_FT|O2Context_builtin_FT|fontconfig\.h|FcPattern|F
 fi
 echo "OK [source] 0 legacy FT files and 0 fontconfig references in Frameworks/AppKit"
 
-gate_info "2. Running host macOS differential oracle"
-gate_diff_host "$PROBE_SRC" "$HOST_REF" -- -Wno-deprecated-declarations -framework AppKit -framework CoreGraphics -framework Foundation
+gate_info "2. Running host macOS differential oracle (isolated from user font prefs)"
+_host_bin="$GATE_OUT/host-p8_font4_appkit_typography"
+_host_home="$GATE_OUT/host-clean-home"
+rm -rf "$_host_home"
+mkdir -p "$_host_home"
+/usr/bin/clang -O2 -Wall -Wextra -Wno-deprecated-declarations \
+    "$PROBE_SRC" -framework AppKit -framework CoreGraphics -framework Foundation \
+    -o "$_host_bin"
+HOME="$_host_home" "$_host_bin" \
+    -AppleMenuBarFontSize regular \
+    -NSFontSize 0 \
+    -NSFixedPitchFontSize 0 \
+    -NSMessageFontSize 0 \
+    -NSLabelFontSize 0 \
+    -NSToolTipsFontSize 0 \
+    -NSControlContentFontSize 0 \
+    -NSMenuFontSize 0 \
+    -NSMenuBarFontSize 0 \
+    > "$HOST_REF"
+_host_checks=$(grep -c '^CHECK ' "$HOST_REF" || true)
+echo "DIFF-ORACLE [host]: ran $PROBE_SRC -> $HOST_REF ($_host_checks CHECK line(s))"
 if ! grep -q "PROBE_DONE FAILS=0" "$HOST_REF"; then
     cat "$HOST_REF" >&2
     gate_die "Host reference probe reported failures"
