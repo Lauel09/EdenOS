@@ -15,6 +15,7 @@
 @property (nonatomic, copy) NSString *paneTitle;
 @property (nonatomic, copy) NSString *paneSubtitle;
 - (instancetype)initWithWidth:(CGFloat)width;
+- (void)updateLayoutForWidth:(CGFloat)width;
 - (void)rebuildUI;
 @end
 

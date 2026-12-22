@@ -164,6 +164,10 @@ static void SSPresentWindowForViewNow(NSView *view) {
         [view setNeedsDisplay:YES];
         return;
     }
+    NSAppearance *app = [SSTheme currentAppearance];
+    if (app) {
+        [NSAppearance setCurrentAppearance:app];
+    }
     [win disableFlushWindow];
     [view display];
     [win enableFlushWindow];
@@ -739,6 +743,19 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     return self.rootView;
 }
 
+- (void)updateLayoutForWidth:(CGFloat)width {
+    CGFloat clamped = (width > 360.0) ? width : 580.0;
+    if (fabs(clamped - self.contentWidth) < 1.0 &&
+        fabs(self.rootView.frame.size.width - clamped) < 1.0) {
+        return;
+    }
+    self.contentWidth = clamped;
+    NSRect f = self.rootView.frame;
+    f.size.width = clamped;
+    self.rootView.frame = f;
+    [self rebuildUI];
+}
+
 - (void)rebuildUI {
     /* Subclasses override */
 }
@@ -746,13 +763,6 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 - (void)scheduleRebuildUI {
     if (self.rebuildScheduled)
         return;
-    if ([NSThread isMainThread]) {
-        self.rebuildScheduled = YES;
-        [self rebuildUI];
-        self.rebuildScheduled = NO;
-        SSPresentWindowForViewNow(self.rootView);
-        return;
-    }
     self.rebuildScheduled = YES;
     __weak SSBasePaneController *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{

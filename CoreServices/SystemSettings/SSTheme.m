@@ -276,8 +276,15 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     if (NSApp && ![[NSApp appearance] isEqual:app]) {
         [NSApp setAppearance:app];
     }
-    if (window && ![[window appearance] isEqual:app]) {
-        [window setAppearance:app];
+    if (window) {
+        if (![[window appearance] isEqual:app]) {
+            [window setAppearance:app];
+        }
+        NSView *content = [window contentView];
+        if (content && [content respondsToSelector:@selector(setAppearance:)] &&
+            ![[content appearance] isEqual:app]) {
+            [content setAppearance:app];
+        }
     }
 }
 

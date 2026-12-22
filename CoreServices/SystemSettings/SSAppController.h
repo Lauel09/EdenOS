@@ -20,6 +20,7 @@
 - (NSArray<SSPaneDescriptor *> *)filteredPanesForQuery:(NSString *)query;
 - (NSString *)activePaneIdentifier;
 - (NSWindow *)mainWindow;
+- (CGFloat)sidebarWidth;
 - (NSArray<NSView *> *)sidebarRowViews;
 - (NSString *)paneIdentifierForSidebarRowView:(NSView *)rowView;
 - (NSView *)hitTestWindowPoint:(NSPoint)windowPoint;

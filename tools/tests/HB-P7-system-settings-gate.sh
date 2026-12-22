@@ -110,13 +110,15 @@ run_host_checks() {
     EDEN_WALLPAPERS_DIR="$WALLPAPERS_DIR" "$host_app" --smoke-test-headless | tee "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_PRIVACY_POSTURE=PASS default_off=1 on_posture=1 off_posture=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_RAPID_THEME=PASS steps=1 reentrant=1 final=1 panes=1$" "$OUT/host-smoke.log"
-    grep -q "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS " "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS .*unsuppressed=1$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_COLD_DARK_PAINT=PASS dark=1 win_app=1 unsuppressed=1 content=1$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_SIDEBAR_RATIO=PASS .*right_pane=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_RESULT=PASS FAILS=0$" "$OUT/host-smoke.log"
 
     local host_probe="$OUT/host-probe"
     /usr/bin/clang -arch arm64 -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
         -mmacosx-version-min=11.0 -isysroot "$APPLE_SDK" \
-        -I"$SS_DIR" \
+        -I"$SS_DIR" -I"$ROOT/include" \
         "$PROBE_SRC" "$SS_DIR/SSTheme.m" "$SS_DIR/SSBackend.m" "$SS_DIR/SSPaneViews.m" "$SS_DIR/SSAppController.m" \
         -framework Cocoa -framework CoreFoundation -framework CoreGraphics \
         -framework CoreAudio -framework SystemConfiguration -framework CoreWLAN \
@@ -135,7 +137,7 @@ stage_for_arch() {
     local probe_bin="$sysroot/usr/local/bin/HB-P7-system-settings-probe"
     /usr/bin/clang -arch "$clang_arch" -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
         -DEDEN_GUEST=1 -mmacosx-version-min=11.0 -isysroot "$APPLE_SDK" \
-        -I"$SS_DIR" \
+        -I"$SS_DIR" -I"$ROOT/include" \
         "$PROBE_SRC" "$SS_DIR/SSTheme.m" "$SS_DIR/SSBackend.m" "$SS_DIR/SSPaneViews.m" "$SS_DIR/SSAppController.m" \
         -framework Cocoa -framework CoreFoundation -framework CoreGraphics \
         -framework CoreAudio -framework SystemConfiguration -framework CoreWLAN \
@@ -258,7 +260,9 @@ PY
     check  "GUI shell display scale readback" "^SS_GUI_SMOKE_DISPLAY_SCALE=PASS"
     check  "GUI shell Privacy Posture live toggle" "^SS_GUI_SMOKE_PRIVACY_POSTURE=PASS default_off=1 on_posture=1 off_posture=1$"
     check  "GUI shell rapid Light<->Dark theme stress" "^SS_GUI_SMOKE_RAPID_THEME=PASS steps=1 reentrant=1 final=1 panes=1$"
-    check  "GUI shell immediate idle click flush" "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS "
+    check  "GUI shell immediate idle click flush" "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS .*unsuppressed=1$"
+    check  "GUI shell fresh Dark Mode cold paint" "^SS_GUI_SMOKE_COLD_DARK_PAINT=PASS dark=1 win_app=1 unsuppressed=1 content=1$"
+    check  "GUI shell 1x & 2x sidebar width ratio <=32%" "^SS_GUI_SMOKE_SIDEBAR_RATIO=PASS .*right_pane=1$"
     check  "GUI smoke exit code 0" "^GUI_SMOKE_RC=0$"
     check  "Pane 1: About sysctl/statvfs" "PASS  ABOUT_SYSCTL_STATVFS"
     check  "Pane 2: Wallpapers staged & thumbnail" "PASS  WALLPAPER_STAGED_AND_THUMBNAIL"

@@ -15,6 +15,7 @@ WALLPAPERS_DIR := $(ROOT)/Resources/Wallpapers
 SRCS := main.m SSTheme.m SSBackend.m SSPaneViews.m SSAppController.m
 
 COMMON_CFLAGS := -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
+                 -I"$(ROOT)/include" \
                  -mmacosx-version-min=11.0 -isysroot "$(APPLE_SDK)"
 FRAMEWORKS    := -framework Cocoa -framework CoreFoundation -framework CoreGraphics \
                  -framework CoreAudio -framework SystemConfiguration -framework CoreWLAN \

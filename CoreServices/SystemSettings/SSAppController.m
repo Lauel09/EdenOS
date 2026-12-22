@@ -4,10 +4,15 @@
 #import "SSBackend.h"
 #import "SSTheme.h"
 #import <CoreFoundation/CoreFoundation.h>
+#import <eden/HarmonyMetrics.h>
 #import <notify.h>
 #import <stdatomic.h>
 
 static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.SelectPane";
+static const CGFloat kSSSidebarDefaultWidthPt = 236.0;
+static const CGFloat kSSSidebarMinWidthPt = 220.0;
+static const CGFloat kSSSidebarMaxWidthPt = 250.0;
+static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
 
 @interface NSApplication (SSWakeSupport)
 - (void)_wakeUp;
@@ -43,6 +48,15 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (CGFloat)dividerThickness {
     return 1.0;
+}
+
+- (void)adjustSubviews {
+    if ([self subviews].count == 2 &&
+        [[self delegate] respondsToSelector:@selector(splitView:resizeSubviewsWithOldSize:)]) {
+        [[self delegate] splitView:self resizeSubviewsWithOldSize:[self bounds].size];
+        return;
+    }
+    [super adjustSubviews];
 }
 
 - (void)drawDividerInRect:(NSRect)rect {
@@ -280,6 +294,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     BOOL _localThemeReapplyNeeded;
     NSUInteger _presentFlushCount;
     NSUInteger _themeApplyCount;
+    CGFloat _preferredSidebarWidth;
 }
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) SSSplitView *splitView;
@@ -310,6 +325,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         _localThemeReapplyNeeded = NO;
         _presentFlushCount = 0;
         _themeApplyCount = 0;
+        _preferredSidebarWidth = kSSSidebarDefaultWidthPt;
         _paneControllers = [NSMutableDictionary dictionary];
         _searchQuery = @"";
         [self _buildPaneCatalog];
@@ -541,8 +557,9 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [self.splitView setDelegate:self];
     [self.splitView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
 
-    /* Left frosted sidebar (236pt) powered by real NSVisualEffectView */
-    CGFloat sidebarW = 236.0;
+    /* Left frosted sidebar (logical points via HarmonyMetrics) powered by NSVisualEffectView */
+    CGFloat sidebarW = [self _clampedSidebarWidthForTotalWidth:cb.size.width
+                                                 proposedWidth:_preferredSidebarWidth];
     self.sidebarEffectView =
         [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
     [self.sidebarEffectView setMaterial:NSVisualEffectMaterialSidebar];
@@ -698,16 +715,26 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
+- (void)_clearRedundantDisplaySuppression {
+    if ([self.window isKindOfClass:[SSMainWindow class]]) {
+        ((SSMainWindow *)self.window).suppressRedundantDisplayUntil = 0.0;
+    }
+}
+
 - (void)_presentWindowImmediately {
     if (!self.window)
         return;
+    [self _clearRedundantDisplaySuppression];
+    [SSTheme applyAppearanceToWindow:self.window];
     if ([self.window isVisible]) {
+        [[self.window contentView] setNeedsDisplay:YES];
+        [self.splitView setNeedsDisplay:YES];
+        [self.sidebarEffectView setNeedsDisplay:YES];
+        [self.sidebarContentView setNeedsDisplay:YES];
+        [self.detailScrollView setNeedsDisplay:YES];
         [self.window display];
+        [self.window flushWindow];
         [self.window setViewsNeedDisplay:NO];
-        if ([self.window isKindOfClass:[SSMainWindow class]]) {
-            ((SSMainWindow *)self.window).suppressRedundantDisplayUntil =
-                CFAbsoluteTimeGetCurrent() + 0.50;
-        }
         _presentFlushCount++;
         [self _wakeMainRunLoop];
     }
@@ -716,8 +743,13 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 - (void)_presentViewsImmediately:(NSArray<NSView *> *)views {
     if (!self.window)
         return;
+    [self _clearRedundantDisplaySuppression];
     if (![self.window isVisible])
         return;
+    NSAppearance *app = [SSTheme currentAppearance];
+    if (app) {
+        [NSAppearance setCurrentAppearance:app];
+    }
     [self.window disableFlushWindow];
     for (NSView *v in views) {
         if (v && [v window] == self.window) {
@@ -727,10 +759,6 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [self.window enableFlushWindow];
     [self.window flushWindow];
     [self.window setViewsNeedDisplay:NO];
-    if ([self.window isKindOfClass:[SSMainWindow class]]) {
-        ((SSMainWindow *)self.window).suppressRedundantDisplayUntil =
-            CFAbsoluteTimeGetCurrent() + 0.35;
-    }
     _presentFlushCount++;
     [self _wakeMainRunLoop];
 }
@@ -781,11 +809,14 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         return NO;
 
     self.currentPaneID = targetID;
+    CGFloat scrollW = self.detailScrollView.bounds.size.width;
+    if (scrollW > 200.0) {
+        [ctrl updateLayoutForWidth:scrollW];
+    }
     [ctrl reloadData];
 
     NSView *paneView = [ctrl view];
     NSRect pf = paneView.frame;
-    CGFloat scrollW = self.detailScrollView.bounds.size.width;
     if (scrollW > 200.0) {
         pf.size.width = scrollW;
         paneView.frame = pf;
@@ -801,7 +832,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     }
 
     [self _rebuildSidebarRows];
-    [self _presentViewsImmediately:@[ self.sidebarListView, self.detailScrollView ]];
+    [self _presentViewsImmediately:@[ self.sidebarEffectView, self.detailScrollView ]];
     if (getenv("SS_VF6E_READY_MARKER")) {
         printf("SS_VF6E_PANE_READY=%s\n", [self.currentPaneID UTF8String]);
         fflush(stdout);
@@ -819,6 +850,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
            AppKit full-window redraw queued by NSApplication's theme observer. */
         if (_themeApplyCount == before && self.window && !_applyingLocalTheme) {
             [self.window setViewsNeedDisplay:NO];
+            if ([self.window isKindOfClass:[SSMainWindow class]]) {
+                ((SSMainWindow *)self.window).suppressRedundantDisplayUntil =
+                    CFAbsoluteTimeGetCurrent() + 0.15;
+            }
         }
         return;
     }
@@ -837,6 +872,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         if (strongSelf->_themeApplyCount == before && strongSelf.window &&
             !strongSelf->_applyingLocalTheme) {
             [strongSelf.window setViewsNeedDisplay:NO];
+            if ([strongSelf.window isKindOfClass:[SSMainWindow class]]) {
+                ((SSMainWindow *)strongSelf.window).suppressRedundantDisplayUntil =
+                    CFAbsoluteTimeGetCurrent() + 0.15;
+            }
         }
     });
     [self _wakeMainRunLoop];
@@ -947,22 +986,53 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [self.window makeKeyAndOrderFront:nil];
 }
 
-/* ---- NSSplitViewDelegate ---- */
+/* ---- NSSplitViewDelegate & HarmonyMetrics Sidebar Sizing ---- */
+
+- (CGFloat)_clampedSidebarWidthForTotalWidth:(CGFloat)totalW proposedWidth:(CGFloat)proposedW {
+    double scale = hm_clamp_scale(self.window ? [self.window backingScaleFactor] : 1.0);
+    CGFloat maxByRatio =
+        (totalW > 0.0) ? floor(totalW * kSSSidebarMaxWidthRatio) : kSSSidebarMaxWidthPt;
+    CGFloat maxW = MIN(kSSSidebarMaxWidthPt, maxByRatio);
+    CGFloat minW = (maxW >= kSSSidebarMinWidthPt) ? kSSSidebarMinWidthPt : MAX(180.0, maxW);
+    CGFloat target = (proposedW > 0.0) ? proposedW : kSSSidebarDefaultWidthPt;
+    CGFloat clamped = MAX(minW, MIN(maxW, target));
+    return (CGFloat)hm_pixel_align(clamped, scale);
+}
+
+- (CGFloat)sidebarWidth {
+    if (!self.window) {
+        [self _buildWindow];
+    }
+    return self.sidebarEffectView ? self.sidebarEffectView.frame.size.width : 0.0;
+}
 
 - (CGFloat)splitView:(NSSplitView *)splitView
     constrainMinCoordinate:(CGFloat)proposedMinimumPosition
                ofSubviewAt:(NSInteger)dividerIndex {
-    (void)splitView;
     (void)dividerIndex;
-    return MAX(proposedMinimumPosition, 210.0);
+    CGFloat totalW = splitView ? splitView.bounds.size.width : 860.0;
+    CGFloat maxW = MIN(kSSSidebarMaxWidthPt, floor(totalW * kSSSidebarMaxWidthRatio));
+    CGFloat minW = (maxW >= kSSSidebarMinWidthPt) ? kSSSidebarMinWidthPt : MAX(180.0, maxW);
+    return MAX(proposedMinimumPosition, minW);
 }
 
 - (CGFloat)splitView:(NSSplitView *)splitView
     constrainMaxCoordinate:(CGFloat)proposedMaximumPosition
                ofSubviewAt:(NSInteger)dividerIndex {
-    (void)splitView;
     (void)dividerIndex;
-    return MIN(proposedMaximumPosition, 280.0);
+    CGFloat totalW = splitView ? splitView.bounds.size.width : 860.0;
+    CGFloat maxW = MIN(kSSSidebarMaxWidthPt, floor(totalW * kSSSidebarMaxWidthRatio));
+    return MIN(proposedMaximumPosition, maxW);
+}
+
+- (CGFloat)splitView:(NSSplitView *)splitView
+    constrainSplitPosition:(CGFloat)proposedPosition
+               ofSubviewAt:(NSInteger)dividerIndex {
+    (void)dividerIndex;
+    CGFloat clamped = [self _clampedSidebarWidthForTotalWidth:splitView.bounds.size.width
+                                                proposedWidth:proposedPosition];
+    _preferredSidebarWidth = clamped;
+    return clamped;
 }
 
 - (void)splitView:(NSSplitView *)splitView resizeSubviewsWithOldSize:(NSSize)oldSize {
@@ -974,19 +1044,46 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     NSView *right = subs[1];
     NSRect sb = [splitView bounds];
     CGFloat div = [splitView dividerThickness];
-    CGFloat leftW =
-        MAX(210.0, MIN(270.0, left.frame.size.width > 0 ? left.frame.size.width : 236.0));
+    CGFloat leftW = [self _clampedSidebarWidthForTotalWidth:sb.size.width
+                                              proposedWidth:_preferredSidebarWidth];
+    CGFloat detailW = MAX(300.0, sb.size.width - leftW - div);
     [left setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
-    [right setFrame:NSMakeRect(leftW + div, 0, MAX(300.0, sb.size.width - leftW - div),
-                               sb.size.height)];
+    [right setFrame:NSMakeRect(leftW + div, 0, detailW, sb.size.height)];
     if (self.sidebarContentView) {
         [self.sidebarContentView setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
+    }
+    if (self.searchField) {
+        [self.searchField setFrame:NSMakeRect(14, 14, MAX(40.0, leftW - 28.0), 26)];
+    }
+    if (self.profileView) {
+        [self.profileView setFrame:NSMakeRect(0, 48, leftW, 52)];
     }
     if (self.profileDivider) {
         [self.profileDivider setFrame:NSMakeRect(14, 106, MAX(0.0, leftW - 28.0), 1)];
     }
     if (self.sidebarListView) {
         [self.sidebarListView setFrame:NSMakeRect(0, 114, leftW, MAX(0.0, sb.size.height - 114.0))];
+        for (NSView *row in [self.sidebarListView subviews]) {
+            NSRect rf = row.frame;
+            if (fabs(rf.size.width - leftW) >= 0.5) {
+                rf.size.width = leftW;
+                row.frame = rf;
+            }
+        }
+    }
+    if (self.currentPaneID) {
+        SSBasePaneController *cur = self.paneControllers[self.currentPaneID];
+        if (cur && detailW > 200.0) {
+            [cur updateLayoutForWidth:detailW];
+        }
+    }
+}
+
+- (void)windowDidResize:(NSNotification *)notification {
+    (void)notification;
+    if (self.splitView) {
+        [self splitView:self.splitView resizeSubviewsWithOldSize:self.splitView.bounds.size];
+        [self _presentWindowImmediately];
     }
 }
 
@@ -994,6 +1091,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    [SSTheme refreshFromSystem];
     [SSTheme currentTheme];
     [self _buildMainMenu];
     [self _buildWindow];
@@ -1042,10 +1140,30 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
             [self.window setFrameOrigin:f.origin];
         }
     }
+    [SSTheme applyAppearanceToWindow:self.window];
     [NSApp activateIgnoringOtherApps:YES];
     [self.window makeKeyAndOrderFront:nil];
     [self.window makeMainWindow];
     [self _presentWindowImmediately];
+    /* Guarantee non-blank initial paint in both Light and Dark Mode once SkyLight
+       finishes mapping/focusing the backing surface on the first runloop tick. */
+    __weak SSAppController *weakLaunchSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SSAppController *strongSelf = weakLaunchSelf;
+        if (!strongSelf || !strongSelf.window)
+            return;
+        [SSTheme refreshFromSystem];
+        [SSTheme applyAppearanceToWindow:strongSelf.window];
+        [strongSelf _presentWindowImmediately];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_MSEC)),
+                   dispatch_get_main_queue(), ^{
+                       SSAppController *strongSelf = weakLaunchSelf;
+                       if (!strongSelf || !strongSelf.window)
+                           return;
+                       [SSTheme applyAppearanceToWindow:strongSelf.window];
+                       [strongSelf _presentWindowImmediately];
+                   });
     if (getenv("SS_VF6E_READY_MARKER")) {
         printf("SS_VF6E_LAUNCH_READY=%s\n", [self.currentPaneID UTF8String]);
         fflush(stdout);
@@ -1227,27 +1345,109 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     if (!rapidThemeOk)
         fails++;
 
-    /* 10. Immediate click-to-flush without subsequent pointer motion (P1-LIVE-37) */
+    /* 10. Immediate 4-pane idle click-to-flush with 0 suppressed repaints (P1-LIVE-37) */
     NSUInteger flushBefore = _presentFlushCount;
-    BOOL paneSwitchOk = NO;
+    NSArray<NSString *> *clickTargets = @[ @"displays", @"appearance", @"sound", @"network" ];
     NSArray<NSView *> *clickRows = [self sidebarRowViews];
-    for (NSView *rv in clickRows) {
-        if ([[self paneIdentifierForSidebarRowView:rv] isEqualToString:@"displays"]) {
-            [self sidebarRowClicked:(SSSidebarRowView *)rv];
-            break;
+    NSUInteger clicksMatched = 0;
+    BOOL noSuppressOnClick = YES;
+    for (NSString *tid in clickTargets) {
+        for (NSView *rv in clickRows) {
+            if ([[self paneIdentifierForSidebarRowView:rv] isEqualToString:tid]) {
+                [self sidebarRowClicked:(SSSidebarRowView *)rv];
+                break;
+            }
+        }
+        if ([self.currentPaneID isEqualToString:tid] &&
+            [self.detailScrollView documentView] != nil) {
+            clicksMatched++;
+        }
+        if ([self.window isKindOfClass:[SSMainWindow class]] &&
+            ((SSMainWindow *)self.window).suppressRedundantDisplayUntil > 0.0) {
+            noSuppressOnClick = NO;
         }
     }
-    if ([self.currentPaneID isEqualToString:@"displays"] &&
-        [self.detailScrollView documentView] != nil) {
-        paneSwitchOk = YES;
-    }
+    BOOL paneSwitchOk = (clicksMatched == clickTargets.count);
     NSUInteger flushDelta = _presentFlushCount - flushBefore;
-    BOOL flushedOk = (![self.window isVisible]) || (flushDelta >= 1);
-    BOOL idleClickOk = (paneSwitchOk && flushedOk);
-    printf("SS_GUI_SMOKE_IDLE_CLICK_FLUSH=%s pane_switch=%d flushed=%d flushes=%lu\n",
-           idleClickOk ? "PASS" : "FAIL", paneSwitchOk ? 1 : 0, flushedOk ? 1 : 0,
-           (unsigned long)flushDelta);
+    BOOL flushedOk = (![self.window isVisible]) || (flushDelta >= clickTargets.count);
+    BOOL idleClickOk = (paneSwitchOk && flushedOk && noSuppressOnClick);
+    printf(
+        "SS_GUI_SMOKE_IDLE_CLICK_FLUSH=%s pane_switch=%d flushed=%d flushes=%lu unsuppressed=%d\n",
+        idleClickOk ? "PASS" : "FAIL", paneSwitchOk ? 1 : 0, flushedOk ? 1 : 0,
+        (unsigned long)flushDelta, noSuppressOnClick ? 1 : 0);
     if (!idleClickOk)
+        fails++;
+
+    /* 11. Fresh Dark Mode cold-launch appearance sync & non-suppressed paint (P1-LIVE-43) */
+    BOOL coldOrigDark = [SSTheme isDarkMode];
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), CFSTR("Dark"), kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    [SSTheme refreshFromSystem];
+    [SSTheme applyAppearanceToWindow:self.window];
+    [self _presentWindowImmediately];
+    BOOL darkActive = [SSTheme currentTheme].dark;
+    BOOL winAppDark = ([[self.window appearance].name isEqualToString:NSAppearanceNameDarkAqua]);
+    BOOL noColdSuppress = (![self.window isKindOfClass:[SSMainWindow class]] ||
+                           ((SSMainWindow *)self.window).suppressRedundantDisplayUntil == 0.0);
+    BOOL contentPresent = ([self.detailScrollView documentView] != nil);
+    /* Restore original Dark Mode preference */
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), coldOrigDark ? CFSTR("Dark") : NULL,
+                          kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    [SSTheme refreshFromSystem];
+    [SSTheme applyAppearanceToWindow:self.window];
+    BOOL coldDarkOk = (darkActive && winAppDark && noColdSuppress && contentPresent);
+    printf("SS_GUI_SMOKE_COLD_DARK_PAINT=%s dark=%d win_app=%d unsuppressed=%d content=%d\n",
+           coldDarkOk ? "PASS" : "FAIL", darkActive ? 1 : 0, winAppDark ? 1 : 0,
+           noColdSuppress ? 1 : 0, contentPresent ? 1 : 0);
+    if (!coldDarkOk)
+        fails++;
+
+    /* 12. 1x & 2x HarmonyMetrics sidebar width clamping (<=32%, zero clipping) (P2-LIVE-24) */
+    NSRect origWinFrame = [self.window frame];
+    CGFloat testWidths[3] = {860.0, 780.0, 1024.0};
+    BOOL ratioOk = YES;
+    BOOL rightPaneOk = YES;
+    CGFloat measuredDefaultW = 0.0;
+    CGFloat measuredDefaultRatio = 0.0;
+    for (int i = 0; i < 3; i++) {
+        CGFloat tw = testWidths[i];
+        [self.window setContentSize:NSMakeSize(tw, 600.0)];
+        [self.splitView setFrame:NSMakeRect(0, 0, tw, 600.0)];
+        [self.splitView adjustSubviews];
+        CGFloat sw = [self sidebarWidth];
+        CGFloat ratio = (tw > 0.0) ? (sw / tw) : 1.0;
+        if (i == 0) {
+            measuredDefaultW = sw;
+            measuredDefaultRatio = ratio;
+        }
+        if (sw < kSSSidebarMinWidthPt || sw > kSSSidebarMaxWidthPt || ratio > 0.32) {
+            ratioOk = NO;
+        }
+        [self selectPaneByNameOrURL:@"appearance"];
+        CGFloat detailW = self.detailScrollView.bounds.size.width;
+        NSView *appDoc = [self.detailScrollView documentView];
+        if (!appDoc || detailW < 500.0 || appDoc.frame.size.width > detailW + 1.0) {
+            rightPaneOk = NO;
+        }
+        [self selectPaneByNameOrURL:@"displays"];
+        NSView *dispDoc = [self.detailScrollView documentView];
+        if (!dispDoc || dispDoc.frame.size.width > detailW + 1.0) {
+            rightPaneOk = NO;
+        }
+    }
+    [self.window setFrame:origWinFrame display:NO];
+    [self.splitView setFrame:[[self.window contentView] bounds]];
+    [self.splitView adjustSubviews];
+    BOOL sidebarRatioOk = (ratioOk && rightPaneOk);
+    printf("SS_GUI_SMOKE_SIDEBAR_RATIO=%s width=%.1f ratio=%.3f right_pane=%d\n",
+           sidebarRatioOk ? "PASS" : "FAIL", measuredDefaultW, measuredDefaultRatio,
+           rightPaneOk ? 1 : 0);
+    if (!sidebarRatioOk)
         fails++;
 
     printf("SS_GUI_SMOKE_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
