@@ -26,14 +26,36 @@
 #include <string.h>
 #include <unistd.h>
 
-AVMediaType const AVMediaTypeVideo         = @"vide";
-AVMediaType const AVMediaTypeAudio         = @"soun";
-AVMediaType const AVMediaTypeText          = @"text";
-AVMediaType const AVMediaTypeClosedCaption = @"clcp";
-AVMediaType const AVMediaTypeSubtitle      = @"sbtl";
-AVMediaType const AVMediaTypeTimecode      = @"tmcd";
-AVMediaType const AVMediaTypeMetadata      = @"meta";
-AVMediaType const AVMediaTypeMuxed         = @"muxx";
+NSString *const AVFoundationErrorDomain      = @"AVFoundationErrorDomain";
+
+AVMediaType const AVMediaTypeVideo           = @"vide";
+AVMediaType const AVMediaTypeAudio           = @"soun";
+AVMediaType const AVMediaTypeText            = @"text";
+AVMediaType const AVMediaTypeClosedCaption   = @"clcp";
+AVMediaType const AVMediaTypeSubtitle        = @"sbtl";
+AVMediaType const AVMediaTypeTimecode        = @"tmcd";
+AVMediaType const AVMediaTypeMetadata        = @"meta";
+AVMediaType const AVMediaTypeMuxed           = @"muxx";
+
+NSString *const AVVideoCodecKey                     = @"AVVideoCodecKey";
+AVVideoCodecType const AVVideoCodecTypeJPEG         = @"jpeg";
+AVVideoCodecType const AVVideoCodecTypeH264         = @"avc1";
+AVVideoCodecType const AVVideoCodecTypeHEVC         = @"hvc1";
+NSString *const AVVideoWidthKey                     = @"AVVideoWidthKey";
+NSString *const AVVideoHeightKey                    = @"AVVideoHeightKey";
+NSString *const AVVideoScalingModeKey               = @"AVVideoScalingModeKey";
+NSString *const AVVideoScalingModeFit               = @"AVVideoScalingModeFit";
+NSString *const AVVideoScalingModeResize            = @"AVVideoScalingModeResize";
+NSString *const AVVideoScalingModeResizeAspect      = @"AVVideoScalingModeResizeAspect";
+NSString *const AVVideoScalingModeResizeAspectFill  = @"AVVideoScalingModeResizeAspectFill";
+
+AVCaptureDeviceType const AVCaptureDeviceTypeBuiltInWideAngleCamera = @"AVCaptureDeviceTypeBuiltInWideAngleCamera";
+AVCaptureDeviceType const AVCaptureDeviceTypeBuiltInMicrophone      = @"AVCaptureDeviceTypeMicrophone";
+AVCaptureDeviceType const AVCaptureDeviceTypeExternalUnknown        = @"AVCaptureDeviceTypeExternal";
+AVCaptureDeviceType const AVCaptureDeviceTypeExternal               = @"AVCaptureDeviceTypeExternal";
+
+NSNotificationName const AVCaptureDeviceWasConnectedNotification    = @"AVCaptureDeviceWasConnectedNotification";
+NSNotificationName const AVCaptureDeviceWasDisconnectedNotification = @"AVCaptureDeviceWasDisconnectedNotification";
 
 static FourCharCode avp_fourcc_for_video_codec(enum AVCodecID cid) {
     switch (cid) {
@@ -1257,31 +1279,40 @@ static CVReturn avp_display_link_cb(
     NSString *_modelID;
     NSString *_localizedName;
     AVMediaType _mediaType;
+    AVCaptureDeviceType _deviceType;
+    AVCaptureDevicePosition _position;
 }
 
 - (instancetype)initWithUniqueID:(NSString *)uid
                          modelID:(NSString *)mid
                    localizedName:(NSString *)name
-                       mediaType:(AVMediaType)mt {
+                       mediaType:(AVMediaType)mt
+                      deviceType:(AVCaptureDeviceType)dt
+                        position:(AVCaptureDevicePosition)pos {
     self = [super init];
     if (self) {
         _uniqueID = [uid copy];
         _modelID = [mid copy];
         _localizedName = [name copy];
         _mediaType = [mt copy];
+        _deviceType = [dt copy];
+        _position = pos;
     }
     return self;
 }
 
 + (NSArray *)devices {
     static NSArray *s_devices = nil;
-    if (!s_devices) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
         AVCaptureDevice *audio = [[AVCaptureDevice alloc] initWithUniqueID:@"eden-default-audio-in"
                                                                    modelID:@"EdenAudioVirtualInput"
                                                              localizedName:@"EdenOS Audio Input"
-                                                                 mediaType:AVMediaTypeAudio];
+                                                                 mediaType:AVMediaTypeAudio
+                                                                deviceType:AVCaptureDeviceTypeBuiltInMicrophone
+                                                                  position:AVCaptureDevicePositionUnspecified];
         s_devices = @[audio];
-    }
+    });
     return s_devices;
 }
 
@@ -1299,6 +1330,25 @@ static CVReturn avp_display_link_cb(
     return list.count > 0 ? list[0] : nil;
 }
 
++ (AVCaptureDevice *)deviceWithUniqueID:(NSString *)deviceUniqueID {
+    if (!deviceUniqueID) return nil;
+    for (AVCaptureDevice *d in [self devices]) {
+        if ([d.uniqueID isEqualToString:deviceUniqueID]) return d;
+    }
+    return nil;
+}
+
++ (AVCaptureDevice *)defaultDeviceWithDeviceType:(AVCaptureDeviceType)deviceType
+                                       mediaType:(AVMediaType)mediaType
+                                        position:(AVCaptureDevicePosition)position {
+    NSArray *types = deviceType ? @[deviceType] : @[];
+    AVCaptureDeviceDiscoverySession *s =
+        [AVCaptureDeviceDiscoverySession discoverySessionWithDeviceTypes:types
+                                                               mediaType:mediaType
+                                                                position:position];
+    return s.devices.count > 0 ? s.devices[0] : nil;
+}
+
 + (AVAuthorizationStatus)authorizationStatusForMediaType:(AVMediaType)mediaType {
     (void)mediaType;
     return AVAuthorizationStatusAuthorized;
@@ -1312,10 +1362,63 @@ static CVReturn avp_display_link_cb(
 - (NSString *)uniqueID { return _uniqueID; }
 - (NSString *)modelID { return _modelID; }
 - (NSString *)localizedName { return _localizedName; }
+- (AVCaptureDeviceType)deviceType { return _deviceType; }
+- (AVCaptureDevicePosition)position { return _position; }
 - (BOOL)isConnected { return YES; }
 
 - (BOOL)hasMediaType:(AVMediaType)mediaType {
     return mediaType && [_mediaType isEqualToString:mediaType];
+}
+
+@end
+
+/* ========================================================================
+ * AVCaptureDeviceDiscoverySession
+ * ======================================================================== */
+
+@implementation AVCaptureDeviceDiscoverySession {
+    NSArray *_deviceTypes;
+    AVMediaType _mediaType;
+    AVCaptureDevicePosition _position;
+}
+
++ (instancetype)discoverySessionWithDeviceTypes:(NSArray *)deviceTypes
+                                      mediaType:(AVMediaType)mediaType
+                                       position:(AVCaptureDevicePosition)position {
+    return [[self alloc] initWithDeviceTypes:deviceTypes mediaType:mediaType position:position];
+}
+
+- (instancetype)initWithDeviceTypes:(NSArray *)deviceTypes
+                          mediaType:(AVMediaType)mediaType
+                           position:(AVCaptureDevicePosition)position {
+    self = [super init];
+    if (self) {
+        _deviceTypes = deviceTypes ? [deviceTypes copy] : @[];
+        _mediaType = [mediaType copy];
+        _position = position;
+    }
+    return self;
+}
+
+- (NSArray *)devices {
+    NSMutableArray *matched = [[NSMutableArray alloc] init];
+    for (AVCaptureDevice *d in [AVCaptureDevice devices]) {
+        if (_deviceTypes.count > 0 && (!d.deviceType || ![_deviceTypes containsObject:d.deviceType])) {
+            continue;
+        }
+        if (_mediaType && ![d hasMediaType:_mediaType]) {
+            continue;
+        }
+        if (_position != AVCaptureDevicePositionUnspecified && d.position != _position) {
+            continue;
+        }
+        [matched addObject:d];
+    }
+    return [matched copy];
+}
+
+- (NSArray *)supportedMultiCamDeviceSets {
+    return @[];
 }
 
 @end

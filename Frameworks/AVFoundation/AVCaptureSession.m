@@ -433,6 +433,179 @@ static NSDictionary *av_default_audio_output_settings(void) {
 @end
 
 /* ========================================================================
+ * AVCapturePhotoSettings
+ * ======================================================================== */
+
+static int64_t s_photoSettingsNextID = 0;
+
+@implementation AVCapturePhotoSettings {
+    int64_t _uniqueID;
+    NSDictionary *_format;
+    AVCaptureFlashMode _flashMode;
+    BOOL _highResolutionPhotoEnabled;
+}
+
++ (instancetype)photoSettings {
+    return [[self alloc] initWithFormat:nil];
+}
+
++ (instancetype)photoSettingsWithFormat:(NSDictionary *)format {
+    return [[self alloc] initWithFormat:format];
+}
+
++ (instancetype)photoSettingsFromPhotoSettings:(AVCapturePhotoSettings *)photoSettings {
+    if (!photoSettings) {
+        return [self photoSettings];
+    }
+    AVCapturePhotoSettings *s = [[self alloc] initWithFormat:photoSettings.format];
+    s.flashMode = photoSettings.flashMode;
+    s.highResolutionPhotoEnabled = photoSettings.highResolutionPhotoEnabled;
+    return s;
+}
+
+- (instancetype)init {
+    return [self initWithFormat:nil];
+}
+
+- (instancetype)initWithFormat:(NSDictionary *)format {
+    self = [super init];
+    if (self) {
+        _uniqueID = __sync_add_and_fetch(&s_photoSettingsNextID, 1);
+        if (format && format.count > 0) {
+            _format = [format copy];
+        } else {
+            _format = @{ AVVideoCodecKey: AVVideoCodecTypeJPEG };
+        }
+        _flashMode = AVCaptureFlashModeOff;
+        _highResolutionPhotoEnabled = NO;
+    }
+    return self;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    AVCapturePhotoSettings *copy = [[[self class] allocWithZone:zone] initWithFormat:_format];
+    copy.flashMode = _flashMode;
+    copy.highResolutionPhotoEnabled = _highResolutionPhotoEnabled;
+    return copy;
+}
+
+- (int64_t)uniqueID { return _uniqueID; }
+- (NSDictionary *)format { return _format; }
+- (AVCaptureFlashMode)flashMode { return _flashMode; }
+- (void)setFlashMode:(AVCaptureFlashMode)flashMode { _flashMode = flashMode; }
+- (BOOL)isHighResolutionPhotoEnabled { return _highResolutionPhotoEnabled; }
+- (void)setHighResolutionPhotoEnabled:(BOOL)v { _highResolutionPhotoEnabled = v; }
+
+- (NSArray *)availablePreviewPhotoPixelFormatTypes {
+    return @[
+        @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+        @(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange),
+        @(kCVPixelFormatType_32BGRA),
+    ];
+}
+
+@end
+
+/* ========================================================================
+ * AVCapturePhotoOutput
+ * ======================================================================== */
+
+@implementation AVCapturePhotoOutput {
+    BOOL _highResolutionCaptureEnabled;
+    int64_t _lastCapturedUniqueID;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _highResolutionCaptureEnabled = NO;
+        _lastCapturedUniqueID = 0;
+    }
+    return self;
+}
+
+- (AVMediaType)_acceptedMediaType {
+    return AVMediaTypeVideo;
+}
+
+- (NSArray *)availablePhotoCodecTypes {
+    AVCaptureConnection *conn = [self connectionWithMediaType:AVMediaTypeVideo];
+    if (!conn) return @[];
+    return @[ AVVideoCodecTypeJPEG ];
+}
+
+- (NSArray *)availablePhotoPixelFormatTypes {
+    static NSArray *s_formats = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        s_formats = @[
+            @(kCVPixelFormatType_422YpCbCr8),
+            @(kCVPixelFormatType_422YpCbCr8_yuvs),
+            @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+            @(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange),
+            @(kCVPixelFormatType_32ARGB),
+            @(kCVPixelFormatType_32BGRA),
+        ];
+    });
+    return s_formats;
+}
+
+- (NSArray *)supportedFlashModes {
+    return @[ @(AVCaptureFlashModeOff) ];
+}
+
+- (BOOL)isHighResolutionCaptureEnabled {
+    pthread_mutex_lock(&_lock);
+    BOOL v = _highResolutionCaptureEnabled;
+    pthread_mutex_unlock(&_lock);
+    return v;
+}
+
+- (void)setHighResolutionCaptureEnabled:(BOOL)v {
+    pthread_mutex_lock(&_lock);
+    _highResolutionCaptureEnabled = v;
+    pthread_mutex_unlock(&_lock);
+}
+
+- (BOOL)isStillImageStabilizationSupported {
+    return NO;
+}
+
+- (void)capturePhotoWithSettings:(AVCapturePhotoSettings *)settings
+                        delegate:(id<AVCapturePhotoCaptureDelegate>)delegate {
+    if (!settings) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"AVCapturePhotoOutput capturePhotoWithSettings: requires non-nil settings"];
+        return;
+    }
+    if (!delegate) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"AVCapturePhotoOutput capturePhotoWithSettings: requires non-nil delegate"];
+        return;
+    }
+    pthread_mutex_lock(&_lock);
+    if (settings.uniqueID == _lastCapturedUniqueID) {
+        pthread_mutex_unlock(&_lock);
+        [NSException raise:NSInvalidArgumentException
+                    format:@"AVCapturePhotoSettings instance cannot be reused for multiple captures"];
+        return;
+    }
+    _lastCapturedUniqueID = settings.uniqueID;
+    pthread_mutex_unlock(&_lock);
+
+    NSError *err = [NSError errorWithDomain:AVFoundationErrorDomain
+                                       code:kAVErrorDeviceNotConnected
+                                   userInfo:@{ NSLocalizedDescriptionKey: @"No active video capture connection" }];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([delegate respondsToSelector:@selector(captureOutput:didFinishCaptureForResolvedSettings:error:)]) {
+            [delegate captureOutput:self didFinishCaptureForResolvedSettings:settings error:err];
+        }
+    });
+}
+
+@end
+
+/* ========================================================================
  * AVCaptureSession
  * ======================================================================== */
 

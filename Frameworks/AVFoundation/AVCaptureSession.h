@@ -118,6 +118,47 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 @end
 
+@interface AVCapturePhotoSettings : NSObject <NSCopying>
+
++ (instancetype)photoSettings;
++ (instancetype)photoSettingsWithFormat:(NSDictionary *)format;
++ (instancetype)photoSettingsFromPhotoSettings:(AVCapturePhotoSettings *)photoSettings;
+
+@property (nonatomic, readonly) int64_t uniqueID;
+@property (nonatomic, readonly, copy) NSDictionary *format;
+@property (nonatomic) AVCaptureFlashMode flashMode;
+@property (nonatomic, getter=isHighResolutionPhotoEnabled) BOOL highResolutionPhotoEnabled;
+@property (nonatomic, readonly) NSArray *availablePreviewPhotoPixelFormatTypes;
+
+@end
+
+@class AVCapturePhotoOutput;
+
+@protocol AVCapturePhotoCaptureDelegate <NSObject>
+@optional
+- (void)captureOutput:(AVCapturePhotoOutput *)output
+willBeginCaptureForResolvedSettings:(id)resolvedSettings;
+- (void)captureOutput:(AVCapturePhotoOutput *)output
+didFinishCaptureForResolvedSettings:(id)resolvedSettings
+                error:(NSError *)error;
+- (void)captureOutput:(AVCapturePhotoOutput *)output
+didFinishProcessingPhoto:(id)photo
+                error:(NSError *)error;
+@end
+
+@interface AVCapturePhotoOutput : AVCaptureOutput
+
+@property (nonatomic, readonly) NSArray *availablePhotoCodecTypes;
+@property (nonatomic, readonly) NSArray *availablePhotoPixelFormatTypes;
+@property (nonatomic, readonly) NSArray *supportedFlashModes;
+@property (nonatomic, getter=isHighResolutionCaptureEnabled) BOOL highResolutionCaptureEnabled;
+@property (nonatomic, readonly, getter=isStillImageStabilizationSupported) BOOL stillImageStabilizationSupported;
+
+- (void)capturePhotoWithSettings:(AVCapturePhotoSettings *)settings
+                        delegate:(id<AVCapturePhotoCaptureDelegate>)delegate;
+
+@end
+
 @interface AVCaptureSession : NSObject
 
 @property (nonatomic, copy) AVCaptureSessionPreset sessionPreset;

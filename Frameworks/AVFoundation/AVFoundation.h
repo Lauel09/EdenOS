@@ -20,7 +20,9 @@
 #import <AVFoundation/AVAssetReader.h>
 #import <AVFoundation/AVPlayer.h>
 #import <AVFoundation/AVPlayerLayer.h>
+#import <AVFoundation/AVSampleBufferDisplayLayer.h>
 #import <AVFoundation/AVCaptureDevice.h>
 #import <AVFoundation/AVCaptureSession.h>
+#import <AVFoundation/AVSpeechSynthesis.h>
 
 #endif /* EDEN_AVFOUNDATION_H */
