@@ -12,7 +12,7 @@ Updated: 2026-12-21. **Director & workers: read this file + `HARD-BLOCKERS.md` +
 ## Priority 0 — Live QEMU Desktop & Kernel Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
 Dispatch these **first** whenever a slot is free:
 1. **`P0-LIVE-12` (`QA-31` + `QA-45` + `QA-46`)** — Top-bar Eden/App/File/Clock click `SIGSEGV` (`SystemUIServer` & `AppKit` halves DONE; confirm in next live QA sweep).
-2. **`P0-LIVE-5`** — `Alacritty.app` blank/1/4-quadrant window & stop staging test harnesses in `/Applications` (`P0-LIVE-5a` Dock filter & `P0-LIVE-15` `Cmd+C` dual `SIGSEGV` DONE; Alacritty 2x viewport in flight).
+2. **`P0-LIVE-5`** — `Alacritty.app` blank/1/4-quadrant window (`P0-LIVE-5a` Dock filter, `/Applications` harness stripping, & `P0-LIVE-15` `Cmd+C` dual `SIGSEGV` DONE; Alacritty 2x viewport in flight in Slot #2).
 3. **`P0-LIVE-11`** — Resolution- & HiDPI-independent desktop across `1280x800@1x`, `1920x1080@1x`, `2560x1600@2x` (`arm64` + `amd64`).
 4. **`P0-LIVE-16` (`QA-51`)** — `Atlas` `SIGSEGV` navigating `EdenOS -> usr` after Dark Mode `Grid -> List` switch (in flight in Slot #3).
 5. **`P0-LIVE-3`** — Confirm `amd64` top-right status icons in next live QA sweep (`P0-LIVE-8` now CLOSED).

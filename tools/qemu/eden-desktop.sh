@@ -165,7 +165,7 @@ while [ $# -gt 0 ]; do
         --serial-log)  [ $# -ge 2 ] || die "--serial-log requires a file path"; SERIAL_LOG="$2"; shift 2 ;;
         --serial-log=*) SERIAL_LOG="${1#*=}"; shift ;;
         --prepare-img) PREPARE_IMG=1; shift ;;
-        --print-mcp-args) PRINT_MCP_ARGS=1; HEADLESS=1; shift ;;
+        --print-mcp-args) PRINT_MCP_ARGS=1; shift ;;
         --dry-run)     DRY_RUN=1; shift ;;
         -h|--help)     usage; exit 0 ;;
         *)             die "unknown option: $1 (try --help)" ;;
@@ -299,6 +299,8 @@ fi
 DISK_IMG="$IMG_DIR/desktop.img"
 ESP_IMG="$IMG_DIR/desktop.esp.img"
 HFS_IMG="$IMG_DIR/desktop.hfs.img"
+MODE_STAMP="$IMG_DIR/.display-mode"
+REQ_DISPLAY_MODE="${RES_W}x${RES_H}@${HIDPI}x"
 
 # --------------------------------------------------------------------------
 # Cleanup trap (zero orphan QEMU processes, zero leftover temp dirs)
@@ -581,8 +583,26 @@ fi
 # --------------------------------------------------------------------------
 # Build disk image from an isolated APFS clone (NEVER mutates $SYSROOT)
 # --------------------------------------------------------------------------
+NEED_STAGE=0
 if [ "$REUSE_IMG" -eq 0 ] || [ ! -f "$ESP_IMG" ] || [ ! -f "$HFS_IMG" ]; then
-    printf '[eden-desktop] Staging isolated %s root copy (sysroot stays read-only)...\n' "$ARCH"
+    NEED_STAGE=1
+else
+    _cached_mode=""
+    if [ -f "$MODE_STAMP" ]; then
+        _cached_mode=$(tr -d '\r\n' < "$MODE_STAMP" 2>/dev/null || true)
+    fi
+    if [ "$_cached_mode" != "$REQ_DISPLAY_MODE" ]; then
+        printf '[eden-desktop] Cached display mode (%s) != requested (%s); re-staging %s image...\n' \
+            "${_cached_mode:-missing}" "$REQ_DISPLAY_MODE" "$ARCH" >&2
+        NEED_STAGE=1
+    else
+        printf '[eden-desktop] Reusing cached %s image in %s (%s)\n' \
+            "$ARCH" "$IMG_DIR" "$REQ_DISPLAY_MODE" >&2
+    fi
+fi
+
+if [ "$NEED_STAGE" -eq 1 ]; then
+    printf '[eden-desktop] Staging isolated %s root copy (sysroot stays read-only)...\n' "$ARCH" >&2
     STAGE_ROOT="$IMG_DIR/.stage-root.$$"
     rm -rf "$STAGE_ROOT"
     # Fast APFS copy-on-write clone on macOS (target must not pre-exist), falling back to cp -a
@@ -592,8 +612,18 @@ if [ "$REUSE_IMG" -eq 0 ] || [ ! -f "$ESP_IMG" ] || [ ! -f "$HFS_IMG" ]; then
         cp -a "$SYSROOT/." "$STAGE_ROOT/"
     fi
 
-    # Strip gate-only autorun commands from the staged copy
+    # Strip gate-only autorun commands and internal test harnesses from /Applications (P0-LIVE-5)
     rm -f "$STAGE_ROOT/usr/local/share/gate-cmds.sh"
+    if [ -d "$STAGE_ROOT/Applications" ]; then
+        rm -rf \
+            "$STAGE_ROOT/Applications/HBStatusApp.app" \
+            "$STAGE_ROOT/Applications/HB-L5-StoryboardGate.app" \
+            "$STAGE_ROOT/Applications/HBPhase4Cocoa.app" \
+            "$STAGE_ROOT/Applications/WMAlpha.app" \
+            "$STAGE_ROOT/Applications/WMBeta.app" \
+            "$STAGE_ROOT/Applications/Y9-HostApp.app" \
+            "$STAGE_ROOT/Applications"/HB-*.app
+    fi
 
     mkdir -p "$STAGE_ROOT/etc"
     # Ensure default desktop user exists in the staged copy if not already present
@@ -613,23 +643,23 @@ if [ "$REUSE_IMG" -eq 0 ] || [ ! -f "$ESP_IMG" ] || [ ! -f "$HFS_IMG" ]; then
     fi
 
     # Record requested display mode & wire EDEN_HIDPI into staged WindowServer plist
-    printf '%sx%s@%sx\n' "$RES_W" "$RES_H" "$HIDPI" > "$STAGE_ROOT/etc/eden-display-mode"
+    printf '%s\n' "$REQ_DISPLAY_MODE" > "$STAGE_ROOT/etc/eden-display-mode"
     _ws_plist="$STAGE_ROOT/System/Library/LaunchDaemons/com.apple.WindowServer.plist"
-    if [ "$HIDPI" = "2" ] && [ -f "$_ws_plist" ]; then
-        /usr/bin/python3 - "$_ws_plist" <<'PY'
+    if [ -f "$_ws_plist" ]; then
+        /usr/bin/python3 - "$_ws_plist" "$HIDPI" <<'PY'
 import plistlib, sys
-p = sys.argv[1]
+p, hidpi = sys.argv[1], sys.argv[2]
 with open(p, "rb") as f:
     d = plistlib.load(f)
 env = d.setdefault("EnvironmentVariables", {})
-env["EDEN_HIDPI"] = "2"
+env["EDEN_HIDPI"] = hidpi
 with open(p, "wb") as f:
     plistlib.dump(d, f)
 PY
     fi
 
-    printf '[eden-desktop] Building %s desktop disk image in %s...\n' "$ARCH" "$IMG_DIR"
-    rm -f "$DISK_IMG" "$ESP_IMG" "$HFS_IMG"
+    printf '[eden-desktop] Building %s desktop disk image in %s...\n' "$ARCH" "$IMG_DIR" >&2
+    rm -f "$DISK_IMG" "$ESP_IMG" "$HFS_IMG" "$MODE_STAMP"
     # On macOS, touch without -h fails on guest-absolute symlinks in mkimage.sh's
     # normalize_mtimes, triggering a slow per-file fork fallback. Use a temporary
     # touch -h shim strictly for mkimage.sh so image staging finishes in ~20s.
@@ -639,11 +669,12 @@ PY
     chmod +x "$_mk_bin/touch"
     if [ -n "$BOOT_ARGS" ]; then
         PATH="$_mk_bin:$PATH" sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
-            --root "$STAGE_ROOT" --boot-args "$BOOT_ARGS" -o "$DISK_IMG"
+            --root "$STAGE_ROOT" --boot-args "$BOOT_ARGS" -o "$DISK_IMG" >&2
     else
         PATH="$_mk_bin:$PATH" sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
-            --root "$STAGE_ROOT" -o "$DISK_IMG"
+            --root "$STAGE_ROOT" -o "$DISK_IMG" >&2
     fi
+    printf '%s\n' "$REQ_DISPLAY_MODE" > "$MODE_STAMP"
     rm -rf "$_mk_bin" "$STAGE_ROOT"
     STAGE_ROOT=""
 fi

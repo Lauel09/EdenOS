@@ -65,8 +65,8 @@ EFI_LOAD_SIZE=auto
 KERNEL=
 SHELL=
 EFI_INCLUDES=
-VOLUME_ID=RAVYNOS
-FAT_LABEL=RAVYNOS
+VOLUME_ID=EdenOS
+FAT_LABEL=EdenOS
 TIMESTAMP_SPEC=git
 MANIFEST=
 JSON_OUT=
@@ -116,8 +116,8 @@ Options:
   --efi-include REL      extra staged file to place inside the FAT volume that
                          wraps --efi-payload (repeatable; the kernel and shell
                          paths above are included automatically)
-  --volume-id ID         ISO volume identifier (default RAVYNOS)
-  --label ID             FAT volume label (default RAVYNOS)
+  --volume-id ID         ISO/HFS volume identifier (default EdenOS)
+  --label ID             FAT volume label (default EdenOS)
   --timestamp SPEC       epoch seconds, "SOURCE_DATE_EPOCH", or "git"
                          (default: git -- the commit time, so rebuilds match)
   --manifest PATH        write the text manifest here
