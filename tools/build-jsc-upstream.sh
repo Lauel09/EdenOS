@@ -5,7 +5,7 @@
 # DFG + FTL/B3 JIT + BBQ/OMG WebAssembly + bmalloc/libpas).
 #
 # Output layout (out-of-tree, never inside EdenOS git):
-#   ../build/third_party/webkit/webkit-2.54.5  (sparse checkout)
+#   ../build/third_party/webkit/jsc-2.54.5  (sparse checkout)
 #   ../build/jsc-arm64/{lib,bin,include,build} (arm64)
 #   ../build/jsc-amd64/{lib,bin,include,build} (x86_64)
 #
@@ -28,7 +28,8 @@ BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 . "$ROOT/tools/lib/prebuilt-cache.sh"
 WEBKIT_TAG="wpewebkit-2.54.5"
 WEBKIT_REPO="https://github.com/WebKit/WebKit.git"
-WEBKIT_SRC="$BUILD_ROOT/third_party/webkit/webkit-2.54.5"
+# Not shared with build-wpewebkit.sh, whose WPE patches would change this build.
+WEBKIT_SRC="$BUILD_ROOT/third_party/webkit/jsc-2.54.5"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 export CCACHE_DIR="${CCACHE_DIR:-$BUILD_ROOT/ccache}"

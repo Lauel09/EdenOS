@@ -137,8 +137,10 @@ ensure_webkit_source() {
         git clone --depth 1 --branch "$WEBKIT_TAG" --filter=blob:none --sparse \
             https://github.com/WebKit/WebKit.git "$WEBKIT_SRC"
     fi
-    if [ ! -d "$WEBKIT_SRC/Source/WebKit" ] || [ ! -d "$WEBKIT_SRC/Source/ThirdParty/skia" ]; then
+    if [ ! -d "$WEBKIT_SRC/Source/WebKit" ] || [ ! -d "$WEBKIT_SRC/Source/JavaScriptCore" ]; then
         git -C "$WEBKIT_SRC" sparse-checkout add \
+            Source/cmake Source/bmalloc Source/WTF Source/JavaScriptCore \
+            Source/ThirdParty/unifdef Source/ThirdParty/gtest Tools/Scripts Tools/TestWebKitAPI \
             Source/WebCore Source/WebKit Source/ThirdParty/skia Source/ThirdParty/xdgmime Tools/glib
     fi
 
@@ -158,10 +160,10 @@ if old in s:
 # 2. Source/WebKit/CMakeLists.txt: skip WebKitLegacy / -fobjc-weak on WPE
 p = os.path.join(wk, "Source/WebKit/CMakeLists.txt")
 s = open(p).read()
-s2 = s.replace("if (APPLE)\n    list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES",
-               'if (APPLE AND NOT PORT STREQUAL "WPE")\n    list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES')
-s2 = s2.replace("if (APPLE)\n    target_compile_options(WebKit PRIVATE -fobjc-weak)",
-                'if (APPLE AND NOT PORT STREQUAL "WPE")\n    target_compile_options(WebKit PRIVATE -fobjc-weak)')
+s2 = s.replace("if (APPLE)\n    list(APPEND WebKit_FRAMEWORKS WebKitLegacy)",
+               'if (APPLE AND NOT PORT STREQUAL "WPE")\n    list(APPEND WebKit_FRAMEWORKS WebKitLegacy)')
+s2 = s2.replace("if (APPLE)\n    WEBKIT_ADD_TARGET_CXX_FLAGS(WebKit -fobjc-weak)",
+                'if (APPLE AND NOT PORT STREQUAL "WPE")\n    WEBKIT_ADD_TARGET_CXX_FLAGS(WebKit -fobjc-weak)')
 if s2 != s:
     open(p, "w").write(s2)
 
@@ -385,7 +387,7 @@ p = os.path.join(wk, "Source/WebKit/WebProcess/glib/WebProcessGLib.cpp")
 s = open(p).read()
 old_crash = '    WTFLogAlways("Could not create EGL display: no supported platform available. Aborting...");\n    CRASH();'
 new_ret = '    if (!m_rendererBufferTransportMode.contains(RendererBufferTransportMode::Hardware))\n        return;\n    WTFLogAlways("Could not create EGL display: no supported platform available. Aborting...");\n    CRASH();'
-if old_crash in s and "!m_rendererBufferTransportMode.contains(RendererBufferTransportMode::Hardware)\n        return;" not in s:
+if old_crash in s and "!m_rendererBufferTransportMode.contains(RendererBufferTransportMode::Hardware))\n        return;" not in s:
     open(p, "w").write(s.replace(old_crash, new_ret, 1))
 
 p = os.path.join(wk, "Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp")
@@ -532,6 +534,24 @@ new_cr = """double contrastRatio(const Color& colorA, const Color& colorB)
 }"""
 if old_cr in s:
     open(p, "w").write(s.replace(old_cr, new_cr, 1))
+
+# 14. EdenOS CPU limits, as in build-jsc-upstream.sh: arm64 EL0 traps MRS CNTVCT_EL0; x86_64 may lack AVX
+p = os.path.join(wk, "Source/WTF/wtf/UnbarrieredMonotonicTime.h")
+s = open(p).read()
+old_mt = "#if OS(DARWIN) && CPU(ARM64)\n#define USE_HARDWARE_UNBARRIERED_MONOTONIC_TIME 1"
+if old_mt in s:
+    open(p, "w").write(s.replace(old_mt, old_mt.replace("#if OS", "#if 0 && OS"), 1))
+
+p = os.path.join(wk, "Source/JavaScriptCore/assembler/MacroAssemblerX86_64.cpp")
+s = open(p).read()
+old_probe = """#if OS(DARWIN)
+            s_avxCheckState = CPUIDCheckState::Set;
+#else
+            s_avxCheckState = (cpuid[2] & (1 << 28)) ? CPUIDCheckState::Set : CPUIDCheckState::Clear;
+#endif"""
+new_probe = """            s_avxCheckState = ((cpuid[2] & (1 << 28)) && (cpuid[2] & (1 << 27))) ? CPUIDCheckState::Set : CPUIDCheckState::Clear;"""
+if old_probe in s:
+    open(p, "w").write(s.replace(old_probe, new_probe, 1))
 PYEOF
 }
 # wpe-recipe-end

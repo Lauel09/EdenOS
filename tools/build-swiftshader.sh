@@ -125,7 +125,7 @@ build_arch() {
     fi
     mkdir -p "$glslang_build" "$ss_build" "$install_dir/lib"
 
-    local common_flags="--target=$triple -mmacos-version-min=10.15 -isysroot $sdk"
+    local common_flags="--target=$triple -mmacos-version-min=10.15 -isysroot $sdk -Wno-incompatible-sysroot"
     local launcher_args=()
     if [ -n "$CCACHE_BIN" ]; then
         launcher_args=(-DCMAKE_C_COMPILER_LAUNCHER="$CCACHE_BIN" -DCMAKE_CXX_COMPILER_LAUNCHER="$CCACHE_BIN")
