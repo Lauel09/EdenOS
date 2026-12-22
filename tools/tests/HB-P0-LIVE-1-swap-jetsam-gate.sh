@@ -153,7 +153,7 @@ run_guest_arch() {
 
     echo "=== HB-P0-LIVE-1: [$_arch] cold-booting QEMU (-m ${_mem_mb}M) & running encrypted swap roundtrip ==="
     if /usr/bin/python3 -u - "$_arch" "$_out" "$QB" "$_timeout" "$@" << 'PY'
-import json, os, select, subprocess, sys, time
+import json, os, re, select, subprocess, sys, time
 
 arch, out, qb, timeout_s = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 cmd = sys.argv[5:]
@@ -256,13 +256,35 @@ for line in txt.splitlines():
         if "printf 'PROBE_DONE'" not in line:
             print(f"    [{arch}] {line.strip()}")
 
+# macOS XNU idle-exit semantics (kern_memorystatus.c): under VM_CONFIG_SWAP_IS_ACTIVE,
+# reclaiming JETSAM_PRIORITY_IDLE (band 0) processes via killing_idle_process is expected
+# during vm-pageshortage before/during swap. Any non-idle kill (top/highwater/fg/specific/
+# aggressive/elevated/high-band) or any kill of pid <= 1 or probe/critical daemons must fail.
+_IDLE_EXIT_OK_RE = re.compile(
+    r"memorystatus: killing_idle_process pid (\d+) \[([^\]]+)\] "
+    r"(?:\((?:vm-pageshortage|idle-exit) 0\)|jetsam_reason->osr_code:)"
+)
+_PROTECTED_PROCS = {
+    "hb-p0-live1-probe", "WindowServer", "SystemUIServer",
+    "loginwindow", "syslogd", "diskarbitrationd", "configd",
+}
+
+def _has_non_idle_jetsam(text):
+    for m in re.finditer(r"memorystatus: killing", text):
+        im = _IDLE_EXIT_OK_RE.match(text, m.start())
+        if not im:
+            return True
+        if int(im.group(1)) <= 1 or im.group(2) in _PROTECTED_PROCS:
+            return True
+    return False
+
 checks = [
     ("AES_XTS_KAT_PASS", "AES-XTS-128/256 KAT PASS" in txt),
     ("PROBE_PASS_MARKER", "HB-P0-LIVE-1-PROBE: PASS FAILS=0" in txt),
     ("PROBE_EXIT_ZERO", "PROBE_DONE_RC=0" in txt),
     ("ZERO_LOWDISK", "hfs: set LowDisk" not in txt),
     ("ZERO_PANICS", ("panic(" not in txt) and ("_xts_start" not in txt)),
-    ("ZERO_JETSAM", "memorystatus: killing" not in txt),
+    ("ZERO_JETSAM", not _has_non_idle_jetsam(txt)),
     ("ZERO_SIGSEGV", "SIGSEGV" not in txt),
 ]
 

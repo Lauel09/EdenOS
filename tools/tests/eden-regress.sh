@@ -20,6 +20,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 TIER="tier1"
 ARCH_SEL="both"
 FILTER=""
+ONLY=""
 TIMEOUT_S=600
 LOG_DIR="/tmp/eden-regress-logs"
 LIST_ONLY=0
@@ -33,6 +34,7 @@ Options:
   --tier tier0|tier1|tier2|all   Which regression tier to run (default: tier1)
   --arch arm64|amd64|both  Target architecture(s) (default: both)
   --filter SUBSTR          Only run entries whose ID contains SUBSTR
+  --only ID[,ID...]        Only run entries whose exact ID is in comma-separated list
   --timeout SEC            Per-gate hard timeout in seconds (default: 600)
   --log-dir DIR            Directory for per-gate logs (default: /tmp/eden-regress-logs)
   --list                   List matching manifest entries and exit
@@ -46,6 +48,7 @@ while [ $# -gt 0 ]; do
         --tier)    TIER="$2"; shift 2 ;;
         --arch)    ARCH_SEL="$2"; shift 2 ;;
         --filter)  FILTER="$2"; shift 2 ;;
+        --only)    ONLY="$2"; shift 2 ;;
         --timeout) TIMEOUT_S="$2"; shift 2 ;;
         --log-dir) LOG_DIR="$2"; shift 2 ;;
         --list)    LIST_ONLY=1; shift ;;
@@ -101,6 +104,12 @@ while IFS= read -r RAW || [ -n "$RAW" ]; do
             *) continue ;;
         esac
     fi
+    if [ -n "$ONLY" ]; then
+        case ",$ONLY," in
+            *",$E_ID,"*) ;;
+            *) continue ;;
+        esac
+    fi
 
     if [ "$E_SCOPE" = "host" ]; then
         RUN_ARCHES="host"
@@ -133,7 +142,7 @@ while IFS= read -r RAW || [ -n "$RAW" ]; do
         set -e
         ELAPSED=$(( $(date +%s) - START_TS ))
 
-        PANIC_HIT=$(grep -E "panic\(cpu|Kernel instruction fetch abort|Kernel data abort|EXC_BAD_ACCESS|SIGSEGV" "$LOG_FILE" | head -n 1 || true)
+        PANIC_HIT=$(grep -vE '^[[:space:]]*(\[[A-Za-z0-9_.-]+\][[:space:]]+)?(PY_)?PASS([[:space:]]+ZERO_(SIGSEGV|PANICS)[[:space:]]*$|:[[:space:]].*0[[:space:]]+panics[[:space:]]*/[[:space:]]*SIGSEGV)' "$LOG_FILE" | grep -E "panic\(cpu|Kernel instruction fetch abort|Kernel data abort|EXC_BAD_ACCESS|SIGSEGV" | head -n 1 || true)
 
         if [ "$RC" -eq 0 ] && [ -z "$PANIC_HIT" ]; then
             printf 'PASS (%ss)\n' "$ELAPSED"
