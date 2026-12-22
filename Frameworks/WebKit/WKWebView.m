@@ -1,14 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import "WKInternal.h"
+#import "WKWPEBridge.h"
 
 @implementation WKWebView {
     WKWebViewConfiguration *_configuration;
     WKBackForwardList *_backForwardList;
-    WKLiteHTMLDocument *_document;
-    WKJSPageContext *_jsPage;
+    WKWPEBridge *_bridge;
     WKNavigation *_activeNavigation;
-    NSURLSessionDataTask *_activeDataTask;
-    WKURLSchemeTaskImpl *_activeSchemeTask;
     NSString *_title;
     NSURL *_URL;
     BOOL _loading;
@@ -18,19 +16,20 @@
 
 #pragma mark - Initialization
 
+- (void)_initWPEBridgeWithFrame:(CGRect)frame {
+    CGSize sz = frame.size;
+    if (sz.width <= 0.0 || sz.height <= 0.0) {
+        sz = CGSizeMake(320.0, 240.0);
+    }
+    CGFloat scale = (self.window && self.window.backingScaleFactor > 0.0) ? self.window.backingScaleFactor : 2.0;
+    _bridge = [[WKWPEBridge alloc] initWithWebView:self configuration:_configuration initialSize:sz scale:scale];
+}
+
 - (instancetype)initWithFrame:(CGRect)frame configuration:(WKWebViewConfiguration *)configuration {
     self = [super initWithFrame:frame];
     if (self) {
         _configuration = configuration ? [configuration copy] : [[WKWebViewConfiguration alloc] init];
         _backForwardList = [[WKBackForwardList alloc] init];
-        _document = [WKLiteHTMLDocument documentWithHTML:@"<html><head></head><body></body></html>"
-                                               urlString:@"about:blank"
-                                           configuration:_configuration
-                                                 webView:self];
-        _jsPage = [[WKJSPageContext alloc] initWithWebView:self
-                                                  document:_document
-                                     userContentController:_configuration.userContentController];
-        [_jsPage installDOMAndMessageHandlers];
         _title = @"";
         _URL = nil;
         _loading = NO;
@@ -39,6 +38,7 @@
         _pageZoom = 1.0;
         _magnification = 1.0;
         _allowsLinkPreview = YES;
+        [self _initWPEBridgeWithFrame:frame];
     }
     return self;
 }
@@ -52,385 +52,253 @@
     if (self) {
         _configuration = [[WKWebViewConfiguration alloc] init];
         _backForwardList = [[WKBackForwardList alloc] init];
-        _document = [WKLiteHTMLDocument documentWithHTML:@"<html><head></head><body></body></html>"
-                                               urlString:@"about:blank"
-                                           configuration:_configuration
-                                                 webView:self];
-        _jsPage = [[WKJSPageContext alloc] initWithWebView:self
-                                                  document:_document
-                                     userContentController:_configuration.userContentController];
-        [_jsPage installDOMAndMessageHandlers];
         _title = @"";
         _pageZoom = 1.0;
         _magnification = 1.0;
+        _allowsLinkPreview = YES;
+        [self _initWPEBridgeWithFrame:self.bounds];
     }
     return self;
 }
 
 - (void)dealloc {
-    [self stopLoading];
+    [_bridge invalidate];
+    _bridge = nil;
 }
 
 #pragma mark - Properties
 
-- (WKWebViewConfiguration *)configuration { return [_configuration copy]; }
-- (WKBackForwardList *)backForwardList { return _backForwardList; }
-- (NSString *)title { return _title; }
-- (NSURL *)URL { return _URL; }
-- (BOOL)isLoading { return _loading; }
-- (double)estimatedProgress { return _estimatedProgress; }
-- (BOOL)hasOnlySecureContent { return _hasOnlySecureContent; }
-- (BOOL)canGoBack { return [_backForwardList _canGoBack]; }
-- (BOOL)canGoForward { return [_backForwardList _canGoForward]; }
+- (WKWebViewConfiguration *)configuration {
+    return [_configuration copy];
+}
+
+- (WKBackForwardList *)backForwardList {
+    return _backForwardList;
+}
+
+- (NSString *)title {
+    return _title;
+}
+
+- (NSURL *)URL {
+    return _URL;
+}
+
+- (BOOL)isLoading {
+    return _loading;
+}
+
+- (double)estimatedProgress {
+    return _estimatedProgress;
+}
+
+- (BOOL)hasOnlySecureContent {
+    return _hasOnlySecureContent;
+}
+
+- (BOOL)canGoBack {
+    return [_bridge canGoBack];
+}
+
+- (BOOL)canGoForward {
+    return [_bridge canGoForward];
+}
+
+- (void)setCustomUserAgent:(NSString *)customUserAgent {
+    _customUserAgent = [customUserAgent copy];
+    [_bridge setCustomUserAgent:_customUserAgent];
+}
+
+- (void)setPageZoom:(CGFloat)pageZoom {
+    _pageZoom = pageZoom;
+    [_bridge setPageZoom:pageZoom];
+}
+
+- (void)setMagnification:(CGFloat)magnification {
+    _magnification = magnification;
+    [_bridge setMagnification:magnification];
+}
 
 + (BOOL)handlesURLScheme:(NSString *)urlScheme {
-    if (!urlScheme.length) return NO;
+    if (!urlScheme.length) {
+        return NO;
+    }
     NSString *s = [urlScheme lowercaseString];
-    return [s isEqualToString:@"http"] || [s isEqualToString:@"https"] ||
-           [s isEqualToString:@"file"] || [s isEqualToString:@"data"] ||
-           [s isEqualToString:@"about"];
+    return [s isEqualToString:@"http"] || [s isEqualToString:@"https"] || [s isEqualToString:@"file"] ||
+           [s isEqualToString:@"data"] || [s isEqualToString:@"about"];
 }
 
-#pragma mark - Navigation Core
+#pragma mark - View Sizing & Backing Scale
 
-- (void)_cancelActiveLoads {
-    if (_activeNavigation) {
-        _activeNavigation._cancelled = YES;
-        _activeNavigation = nil;
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    CGFloat scale = (self.window && self.window.backingScaleFactor > 0.0) ? self.window.backingScaleFactor : 2.0;
+    [_bridge resizeToSize:newSize scale:scale];
+}
+
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (self.window) {
+        CGFloat scale = (self.window.backingScaleFactor > 0.0) ? self.window.backingScaleFactor : 2.0;
+        [_bridge resizeToSize:self.bounds.size scale:scale];
     }
-    if (_activeDataTask) {
-        [_activeDataTask cancel];
-        _activeDataTask = nil;
+}
+
+#pragma mark - WPE Bridge Callbacks (KVO + WKNavigationDelegate)
+
+- (void)_wpeSyncTitle:(NSString *)title
+                  URL:(nullable NSURL *)url
+              loading:(BOOL)loading
+    estimatedProgress:(double)progress {
+    NSString *newTitle = title ?: @"";
+    if (![_title isEqualToString:newTitle]) {
+        [self willChangeValueForKey:@"title"];
+        _title = [newTitle copy];
+        [self didChangeValueForKey:@"title"];
+        [_backForwardList _updateCurrentTitle:_title];
     }
-    if (_activeSchemeTask) {
-        _activeSchemeTask.stopped = YES;
-        NSString *scheme = _activeSchemeTask.request.URL.scheme;
-        id<WKURLSchemeHandler> handler = [_configuration urlSchemeHandlerForURLScheme:scheme];
-        if (handler && [handler respondsToSelector:@selector(webView:stopURLSchemeTask:)]) {
-            [handler webView:self stopURLSchemeTask:_activeSchemeTask];
+
+    if (url != _URL && ![_URL isEqual:url]) {
+        [self willChangeValueForKey:@"URL"];
+        _URL = [url copy];
+        [self didChangeValueForKey:@"URL"];
+        BOOL secure = [[_URL.scheme lowercaseString] isEqualToString:@"https"];
+        if (_hasOnlySecureContent != secure) {
+            [self willChangeValueForKey:@"hasOnlySecureContent"];
+            _hasOnlySecureContent = secure;
+            [self didChangeValueForKey:@"hasOnlySecureContent"];
         }
-        _activeSchemeTask = nil;
+    }
+
+    if (_loading != loading) {
+        [self willChangeValueForKey:@"loading"];
+        _loading = loading;
+        [self didChangeValueForKey:@"loading"];
+    }
+
+    if (fabs(_estimatedProgress - progress) > 1e-4) {
+        [self willChangeValueForKey:@"estimatedProgress"];
+        _estimatedProgress = progress;
+        [self didChangeValueForKey:@"estimatedProgress"];
     }
 }
 
-- (void)stopLoading {
-    [self _cancelActiveLoads];
-    _loading = NO;
+- (WKNavigation *)_ensureActiveNavigation {
+    if (!_activeNavigation) {
+        _activeNavigation = [[WKNavigation alloc] init];
+        _activeNavigation._targetURL = _URL;
+    }
+    return _activeNavigation;
 }
 
-- (void)_failProvisionalNavigation:(WKNavigation *)nav error:(NSError *)error {
-    if (nav._cancelled) return;
-    _loading = NO;
-    _estimatedProgress = 0.0;
-    if (_activeNavigation == nav) _activeNavigation = nil;
+- (void)_wpeDidStartProvisionalNavigation {
+    WKNavigation *nav = [self _ensureActiveNavigation];
     id<WKNavigationDelegate> del = self.navigationDelegate;
-    if (del && [del respondsToSelector:@selector(webView:didFailProvisionalNavigation:withError:)]) {
-        [del webView:self didFailProvisionalNavigation:nav withError:error];
+    if (del && [del respondsToSelector:@selector(webView:didStartProvisionalNavigation:)]) {
+        [del webView:self didStartProvisionalNavigation:nav];
     }
 }
 
-- (void)_commitAndFinishHTML:(NSString *)html
-                         url:(NSURL *)url
-                     baseURL:(NSURL *)baseURL
-                  navigation:(WKNavigation *)nav
-                 pushHistory:(BOOL)pushHistory {
-    if (nav._cancelled) return;
+- (void)_wpeDidReceiveServerRedirect {
+    WKNavigation *nav = [self _ensureActiveNavigation];
+    id<WKNavigationDelegate> del = self.navigationDelegate;
+    if (del && [del respondsToSelector:@selector(webView:didReceiveServerRedirectForProvisionalNavigation:)]) {
+        [del webView:self didReceiveServerRedirectForProvisionalNavigation:nav];
+    }
+}
 
-    NSURL *effectiveURL = url ?: baseURL ?: [NSURL URLWithString:@"about:blank"];
-    _URL = [effectiveURL copy];
-    _hasOnlySecureContent = [[effectiveURL.scheme lowercaseString] isEqualToString:@"https"];
-    _estimatedProgress = 0.5;
-
-    if (pushHistory) {
-        WKBackForwardListItem *item = [[WKBackForwardListItem alloc] _initWithURL:effectiveURL
-                                                                       initialURL:effectiveURL
-                                                                            title:nil
-                                                                             html:html
-                                                                          baseURL:baseURL];
+- (void)_wpeDidCommitNavigation {
+    WKNavigation *nav = [self _ensureActiveNavigation];
+    NSURL *effURL = _URL ?: nav._targetURL ?: [NSURL URLWithString:@"about:blank"];
+    if (effURL && (![_backForwardList.currentItem.URL isEqual:effURL])) {
+        WKBackForwardListItem *item = [[WKBackForwardListItem alloc] _initWithURL:effURL
+                                                                       initialURL:effURL
+                                                                            title:_title
+                                                                             html:nil
+                                                                          baseURL:effURL];
         [_backForwardList _pushItem:item];
     }
-
     id<WKNavigationDelegate> del = self.navigationDelegate;
     if (del && [del respondsToSelector:@selector(webView:didCommitNavigation:)]) {
         [del webView:self didCommitNavigation:nav];
     }
-    if (nav._cancelled) return;
+}
 
-    /* Parse HTML into live upstream litehtml + gumbo-parser document */
-    _document = [WKLiteHTMLDocument documentWithHTML:html ?: @""
-                                           urlString:effectiveURL.absoluteString ?: @"about:blank"
-                                       configuration:_configuration
-                                             webView:self];
-    CGSize vp = self.bounds.size;
-    if (vp.width <= 0 || vp.height <= 0) vp = CGSizeMake(320.0, 240.0);
-    _document.lastViewportSize = vp;
-    _document.readyState = @"loading";
-
-    /* Create fresh JSContext and bind DOM + message handlers */
-    _jsPage = [[WKJSPageContext alloc] initWithWebView:self
-                                              document:_document
-                                 userContentController:_configuration.userContentController];
-    [_jsPage installDOMAndMessageHandlers];
-
-    BOOL jsEnabled = _configuration.defaultWebpagePreferences.allowsContentJavaScript &&
-                     _configuration.preferences.javaScriptEnabled;
-
-    /* AtDocumentStart user scripts */
-    if (jsEnabled) {
-        [_jsPage runUserScriptsForInjectionTime:WKUserScriptInjectionTimeAtDocumentStart];
-    }
-
-    /* Execute <script> tags in document order */
-    if (jsEnabled) {
-        [_jsPage executeDocumentScripts];
-    }
-    _document.readyState = @"interactive";
-
-    /* AtDocumentEnd user scripts */
-    if (jsEnabled) {
-        [_jsPage runUserScriptsForInjectionTime:WKUserScriptInjectionTimeAtDocumentEnd];
-    }
-    _document.readyState = @"complete";
-
-    /* Sync title and history item */
-    _title = [_document.title copy] ?: @"";
+- (void)_wpeDidFinishNavigation {
+    WKNavigation *nav = [self _ensureActiveNavigation];
     [_backForwardList _updateCurrentTitle:_title];
-
-    /* Compute initial upstream litehtml layout */
-    [_document layoutForViewportSize:vp];
-
-    _loading = NO;
-    _estimatedProgress = 1.0;
-    if (_activeNavigation == nav) _activeNavigation = nil;
-
+    _activeNavigation = nil;
     [self setNeedsDisplay:YES];
 
+    id<WKNavigationDelegate> del = self.navigationDelegate;
     if (del && [del respondsToSelector:@selector(webView:didFinishNavigation:)]) {
         [del webView:self didFinishNavigation:nav];
     }
 }
 
-- (void)_beginNavigationWithRequest:(NSURLRequest *)request
-                     navigationType:(WKNavigationType)navType
-                         inlineHTML:(nullable NSString *)inlineHTML
-                            baseURL:(nullable NSURL *)baseURL
-                        pushHistory:(BOOL)pushHistory
-                         navigation:(WKNavigation *)nav {
-    NSURL *reqURL = request.URL ?: baseURL ?: [NSURL URLWithString:@"about:blank"];
-    NSURLRequest *effectiveReq = request ?: [NSURLRequest requestWithURL:reqURL];
-
-    WKFrameInfo *frameInfo = [[WKFrameInfo alloc] _initWithRequest:effectiveReq mainFrame:YES webView:self];
-    WKNavigationAction *action = [[WKNavigationAction alloc] _initWithRequest:effectiveReq
-                                                               navigationType:navType
-                                                                  sourceFrame:frameInfo
-                                                                  targetFrame:frameInfo];
-
-    void (^proceedWithPolicy)(WKNavigationActionPolicy) = ^(WKNavigationActionPolicy policy) {
-        if (nav._cancelled) return;
-        if (policy == WKNavigationActionPolicyCancel) {
-            NSError *cancelErr = [NSError errorWithDomain:WKErrorDomain
-                                                     code:102
-                                                 userInfo:@{ NSLocalizedDescriptionKey: @"Frame load interrupted" }];
-            [self _failProvisionalNavigation:nav error:cancelErr];
-            return;
+- (void)_wpeDidFailNavigation:(NSError *)error provisional:(BOOL)provisional {
+    WKNavigation *nav = [self _ensureActiveNavigation];
+    _activeNavigation = nil;
+    id<WKNavigationDelegate> del = self.navigationDelegate;
+    if (provisional) {
+        if (del && [del respondsToSelector:@selector(webView:didFailProvisionalNavigation:withError:)]) {
+            [del webView:self didFailProvisionalNavigation:nav withError:error];
         }
-
-        self->_loading = YES;
-        self->_estimatedProgress = 0.1;
-        id<WKNavigationDelegate> del = self.navigationDelegate;
-        if (del && [del respondsToSelector:@selector(webView:didStartProvisionalNavigation:)]) {
-            [del webView:self didStartProvisionalNavigation:nav];
+    } else {
+        if (del && [del respondsToSelector:@selector(webView:didFailNavigation:withError:)]) {
+            [del webView:self didFailNavigation:nav withError:error];
         }
-        if (nav._cancelled) return;
+    }
+}
 
-        /* Case 1: Inline HTML (loadHTMLString / loadData / cached back-forward item) */
-        if (inlineHTML != nil) {
-            [self _commitAndFinishHTML:inlineHTML url:reqURL baseURL:baseURL navigation:nav pushHistory:pushHistory];
-            return;
-        }
+- (uint64_t)_wpeFrameCount {
+    return [_bridge frameCount];
+}
 
-        NSString *scheme = [reqURL.scheme lowercaseString] ?: @"";
-
-        /* Case 2: Registered custom WKURLSchemeHandler */
-        id<WKURLSchemeHandler> customHandler = [self->_configuration urlSchemeHandlerForURLScheme:scheme];
-        if (customHandler) {
-            WKURLSchemeTaskImpl *task = [[WKURLSchemeTaskImpl alloc] initWithRequest:effectiveReq];
-            self->_activeSchemeTask = task;
-            __weak WKWebView *weakSelf = self;
-            task.onComplete = ^(NSURLResponse *resp, NSData *data, NSError *err) {
-                WKDispatchMain(^{
-                    WKWebView *strongSelf = weakSelf;
-                    if (!strongSelf || nav._cancelled) return;
-                    if (strongSelf->_activeSchemeTask == task) strongSelf->_activeSchemeTask = nil;
-                    if (err) {
-                        [strongSelf _failProvisionalNavigation:nav error:err];
-                        return;
-                    }
-                    NSString *html = [[NSString alloc] initWithData:data ?: [NSData data] encoding:NSUTF8StringEncoding];
-                    if (!html) html = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] ?: @"";
-                    [strongSelf _commitAndFinishHTML:html url:reqURL baseURL:reqURL navigation:nav pushHistory:pushHistory];
-                });
-            };
-            [customHandler webView:self startURLSchemeTask:task];
-            return;
-        }
-
-        /* Case 3: about:blank */
-        if ([scheme isEqualToString:@"about"]) {
-            [self _commitAndFinishHTML:@"<html><head></head><body></body></html>"
-                                   url:reqURL
-                               baseURL:reqURL
-                            navigation:nav
-                           pushHistory:pushHistory];
-            return;
-        }
-
-        /* Case 4: data: URL */
-        if ([scheme isEqualToString:@"data"]) {
-            NSString *abs = reqURL.absoluteString ?: @"";
-            NSRange comma = [abs rangeOfString:@","];
-            NSString *html = @"";
-            if (comma.location != NSNotFound) {
-                NSString *meta = [abs substringToIndex:comma.location];
-                NSString *payload = [abs substringFromIndex:comma.location + 1];
-                if ([meta rangeOfString:@";base64" options:NSCaseInsensitiveSearch].location != NSNotFound) {
-                    NSData *decoded = [[NSData alloc] initWithBase64EncodedString:payload options:NSDataBase64DecodingIgnoreUnknownCharacters];
-                    html = [[NSString alloc] initWithData:decoded ?: [NSData data] encoding:NSUTF8StringEncoding] ?: @"";
-                } else {
-                    html = [payload stringByRemovingPercentEncoding] ?: payload;
-                }
-            }
-            [self _commitAndFinishHTML:html url:reqURL baseURL:reqURL navigation:nav pushHistory:pushHistory];
-            return;
-        }
-
-        /* Case 5: file:// URL */
-        if ([scheme isEqualToString:@"file"]) {
-            NSError *readErr = nil;
-            NSData *data = [NSData dataWithContentsOfURL:reqURL options:0 error:&readErr];
-            if (!data) {
-                [self _failProvisionalNavigation:nav error:readErr ?: [NSError errorWithDomain:NSCocoaErrorDomain code:260 userInfo:nil]];
-                return;
-            }
-            NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
-                ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding]
-                ?: @"";
-            [self _commitAndFinishHTML:html url:reqURL baseURL:[reqURL URLByDeletingLastPathComponent] navigation:nav pushHistory:pushHistory];
-            return;
-        }
-
-        /* Case 6: http:// or https:// via NSURLSession */
-        if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
-            NSURLSession *session = [NSURLSession sharedSession];
-            __weak WKWebView *weakSelf = self;
-            __block NSURLSessionDataTask *dataTask = nil;
-            dataTask = [session dataTaskWithRequest:effectiveReq
-                                                        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                WKDispatchMain(^{
-                    WKWebView *strongSelf = weakSelf;
-                    if (!strongSelf || nav._cancelled) return;
-                    if (strongSelf->_activeDataTask == dataTask) strongSelf->_activeDataTask = nil;
-                    if (error) {
-                        [strongSelf _failProvisionalNavigation:nav error:error];
-                        return;
-                    }
-                    NSString *html = [[NSString alloc] initWithData:data ?: [NSData data] encoding:NSUTF8StringEncoding];
-                    if (!html) html = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] ?: @"";
-                    NSURL *finalURL = response.URL ?: reqURL;
-
-                    id<WKNavigationDelegate> d = strongSelf.navigationDelegate;
-                    if (d && response && [d respondsToSelector:@selector(webView:decidePolicyForNavigationResponse:decisionHandler:)]) {
-                        WKNavigationResponse *navResp = [[WKNavigationResponse alloc] _initWithResponse:response
-                                                                                           forMainFrame:YES
-                                                                                        canShowMIMEType:YES];
-                        [d webView:strongSelf decidePolicyForNavigationResponse:navResp decisionHandler:^(WKNavigationResponsePolicy rpol) {
-                            if (nav._cancelled) return;
-                            if (rpol == WKNavigationResponsePolicyCancel) {
-                                NSError *ce = [NSError errorWithDomain:WKErrorDomain code:102 userInfo:@{ NSLocalizedDescriptionKey: @"Frame load interrupted" }];
-                                [strongSelf _failProvisionalNavigation:nav error:ce];
-                                return;
-                            }
-                            [strongSelf _commitAndFinishHTML:html url:finalURL baseURL:finalURL navigation:nav pushHistory:pushHistory];
-                        }];
-                    } else {
-                        [strongSelf _commitAndFinishHTML:html url:finalURL baseURL:finalURL navigation:nav pushHistory:pushHistory];
-                    }
-                });
-            }];
-            self->_activeDataTask = dataTask;
-            [dataTask resume];
-            return;
-        }
-
-        NSError *unsupported = [NSError errorWithDomain:@"NSURLErrorDomain"
-                                                   code:-1002
-                                               userInfo:@{ NSLocalizedDescriptionKey: @"Unsupported URL scheme" }];
-        [self _failProvisionalNavigation:nav error:unsupported];
-    };
-
-    WKDispatchMain(^{
-        if (nav._cancelled) return;
-        id<WKNavigationDelegate> del = self.navigationDelegate;
-        if (del && [del respondsToSelector:@selector(webView:decidePolicyForNavigationAction:preferences:decisionHandler:)]) {
-            WKWebpagePreferences *prefs = [self->_configuration.defaultWebpagePreferences copy];
-            [del webView:self decidePolicyForNavigationAction:action preferences:prefs decisionHandler:^(WKNavigationActionPolicy policy, WKWebpagePreferences *updatedPrefs) {
-                (void)updatedPrefs;
-                if ([NSThread isMainThread]) {
-                    proceedWithPolicy(policy);
-                } else {
-                    WKDispatchMain(^{ proceedWithPolicy(policy); });
-                }
-            }];
-        } else if (del && [del respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
-            [del webView:self decidePolicyForNavigationAction:action decisionHandler:^(WKNavigationActionPolicy policy) {
-                if ([NSThread isMainThread]) {
-                    proceedWithPolicy(policy);
-                } else {
-                    WKDispatchMain(^{ proceedWithPolicy(policy); });
-                }
-            }];
-        } else {
-            proceedWithPolicy(WKNavigationActionPolicyAllow);
-        }
-    });
+- (nullable IOSurfaceRef)_wpeCopyLatestIOSurface {
+    return [_bridge copyLatestIOSurface];
 }
 
 #pragma mark - Public Load & History Methods
 
+- (void)stopLoading {
+    if (_activeNavigation) {
+        _activeNavigation._cancelled = YES;
+        _activeNavigation = nil;
+    }
+    [_bridge stopLoading];
+    if (_loading) {
+        [self willChangeValueForKey:@"loading"];
+        _loading = NO;
+        [self didChangeValueForKey:@"loading"];
+    }
+}
+
 - (WKNavigation *)loadRequest:(NSURLRequest *)request {
-    if (!request) return nil;
-    [self _cancelActiveLoads];
+    if (!request || !request.URL) {
+        return nil;
+    }
     WKNavigation *nav = [[WKNavigation alloc] init];
     nav._targetURL = request.URL;
     _activeNavigation = nav;
-    [self _beginNavigationWithRequest:request
-                       navigationType:WKNavigationTypeOther
-                           inlineHTML:nil
-                              baseURL:request.URL
-                          pushHistory:YES
-                           navigation:nav];
+    [_bridge loadRequest:request];
     return nav;
 }
 
 - (WKNavigation *)loadFileURL:(NSURL *)URL allowingReadAccessToURL:(NSURL *)readAccessURL {
     (void)readAccessURL;
-    if (!URL) return nil;
+    if (!URL) {
+        return nil;
+    }
     return [self loadRequest:[NSURLRequest requestWithURL:URL]];
 }
 
 - (WKNavigation *)loadHTMLString:(NSString *)string baseURL:(NSURL *)baseURL {
-    [self _cancelActiveLoads];
     NSURL *effURL = baseURL ?: [NSURL URLWithString:@"about:blank"];
-    NSURLRequest *req = [NSURLRequest requestWithURL:effURL];
     WKNavigation *nav = [[WKNavigation alloc] init];
     nav._targetURL = effURL;
     _activeNavigation = nav;
-    [self _beginNavigationWithRequest:req
-                       navigationType:WKNavigationTypeOther
-                           inlineHTML:string ?: @""
-                              baseURL:effURL
-                          pushHistory:YES
-                           navigation:nav];
+    [_bridge loadHTMLString:string ?: @"" baseURL:baseURL];
     return nav;
 }
 
@@ -438,62 +306,59 @@
                   MIMEType:(NSString *)MIMEType
      characterEncodingName:(NSString *)characterEncodingName
                    baseURL:(NSURL *)baseURL {
-    (void)MIMEType;
-    (void)characterEncodingName;
-    NSString *html = [[NSString alloc] initWithData:data ?: [NSData data] encoding:NSUTF8StringEncoding];
-    if (!html) {
-        html = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] ?: @"";
-    }
-    return [self loadHTMLString:html baseURL:baseURL];
-}
-
-- (WKNavigation *)goToBackForwardListItem:(WKBackForwardListItem *)item {
-    if (!item || ![_backForwardList _goToItem:item]) return nil;
-    [self _cancelActiveLoads];
+    NSURL *effURL = baseURL ?: [NSURL URLWithString:@"about:blank"];
     WKNavigation *nav = [[WKNavigation alloc] init];
-    nav._targetURL = item.URL;
+    nav._targetURL = effURL;
     _activeNavigation = nav;
-    NSURLRequest *req = [NSURLRequest requestWithURL:item.URL ?: [NSURL URLWithString:@"about:blank"]];
-    [self _beginNavigationWithRequest:req
-                       navigationType:WKNavigationTypeBackForward
-                           inlineHTML:item._cachedHTML
-                              baseURL:item._cachedBaseURL ?: item.URL
-                          pushHistory:NO
-                           navigation:nav];
+    [_bridge loadData:data ?: [NSData data]
+                     MIMEType:MIMEType
+        characterEncodingName:characterEncodingName
+                      baseURL:baseURL];
     return nav;
 }
 
+- (WKNavigation *)goToBackForwardListItem:(WKBackForwardListItem *)item {
+    if (!item || !item.URL) {
+        return nil;
+    }
+    [_backForwardList _goToItem:item];
+    return [self loadRequest:[NSURLRequest requestWithURL:item.URL]];
+}
+
 - (WKNavigation *)goBack {
-    WKBackForwardListItem *item = _backForwardList.backItem;
-    if (!item) return nil;
-    return [self goToBackForwardListItem:item];
+    if (![_bridge canGoBack]) {
+        return nil;
+    }
+    WKNavigation *nav = [[WKNavigation alloc] init];
+    _activeNavigation = nav;
+    [_bridge goBack];
+    return nav;
 }
 
 - (WKNavigation *)goForward {
-    WKBackForwardListItem *item = _backForwardList.forwardItem;
-    if (!item) return nil;
-    return [self goToBackForwardListItem:item];
+    if (![_bridge canGoForward]) {
+        return nil;
+    }
+    WKNavigation *nav = [[WKNavigation alloc] init];
+    _activeNavigation = nav;
+    [_bridge goForward];
+    return nav;
 }
 
 - (WKNavigation *)reload {
-    WKBackForwardListItem *cur = _backForwardList.currentItem;
-    if (!cur) return nil;
-    [self _cancelActiveLoads];
     WKNavigation *nav = [[WKNavigation alloc] init];
-    nav._targetURL = cur.URL;
+    nav._targetURL = _URL;
     _activeNavigation = nav;
-    NSURLRequest *req = [NSURLRequest requestWithURL:cur.URL ?: [NSURL URLWithString:@"about:blank"]];
-    [self _beginNavigationWithRequest:req
-                       navigationType:WKNavigationTypeReload
-                           inlineHTML:cur._cachedHTML
-                              baseURL:cur._cachedBaseURL ?: cur.URL
-                          pushHistory:NO
-                           navigation:nav];
+    [_bridge reloadFromOrigin:NO];
     return nav;
 }
 
 - (WKNavigation *)reloadFromOrigin {
-    return [self reload];
+    WKNavigation *nav = [[WKNavigation alloc] init];
+    nav._targetURL = _URL;
+    _activeNavigation = nav;
+    [_bridge reloadFromOrigin:YES];
+    return nav;
 }
 
 #pragma mark - JavaScript Evaluation
@@ -511,23 +376,8 @@
             inContentWorld:(WKContentWorld *)contentWorld
          completionHandler:(void (^)(id _Nullable, NSError * _Nullable))completionHandler {
     (void)frame;
-    (void)contentWorld;
-    WKDispatchMain(^{
-        NSError *err = nil;
-        id result = [self->_jsPage evaluateScript:javaScriptString error:&err];
-        if (!err && self->_document) {
-            if (![self->_title isEqualToString:self->_document.title ?: @""]) {
-                self->_title = [self->_document.title copy] ?: @"";
-                [self->_backForwardList _updateCurrentTitle:self->_title];
-            }
-            if (self->_document.layoutDirty) {
-                [self setNeedsDisplay:YES];
-            }
-        }
-        if (completionHandler) {
-            completionHandler(result, err);
-        }
-    });
+    NSString *worldName = contentWorld ? contentWorld.name : nil;
+    [_bridge evaluateJavaScript:javaScriptString ?: @"" worldName:worldName completionHandler:completionHandler];
 }
 
 #pragma mark - Drawing & Snapshots
@@ -537,16 +387,27 @@
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
     CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    if (!ctx) return;
+    if (!ctx) {
+        return;
+    }
     CGSize vp = self.bounds.size;
-    if (vp.width <= 0 || vp.height <= 0) return;
+    if (vp.width <= 0.0 || vp.height <= 0.0) {
+        return;
+    }
 
+    CGImageRef frameImg = [_bridge createCurrentFrameCGImage];
     CGContextSaveGState(ctx);
-    /* Since isFlipped == YES, flip back to standard CG bottom-up coordinates for WKLiteHTMLDocument */
     CGContextTranslateCTM(ctx, 0.0, vp.height);
     CGContextScaleCTM(ctx, 1.0, -1.0);
-    [_document renderInContext:ctx viewportSize:vp clipRect:dirtyRect];
+    if (frameImg) {
+        CGContextDrawImage(ctx, CGRectMake(0.0, 0.0, vp.width, vp.height), frameImg);
+        CGImageRelease(frameImg);
+    } else {
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+        CGContextFillRect(ctx, CGRectMake(0.0, 0.0, vp.width, vp.height));
+    }
     CGContextRestoreGState(ctx);
 }
 
@@ -554,12 +415,13 @@
                     completionHandler:(void (^)(NSImage * _Nullable, NSError * _Nullable))completionHandler {
     WKDispatchMain(^{
         CGSize vp = self.bounds.size;
-        if (vp.width <= 0 || vp.height <= 0) {
+        if (vp.width <= 0.0 || vp.height <= 0.0) {
             vp = CGSizeMake(320.0, 240.0);
         }
 
-        CGRect snapRect = CGRectMake(0, 0, vp.width, vp.height);
-        if (snapshotConfiguration && !CGRectIsNull(snapshotConfiguration.rect) && !CGRectIsEmpty(snapshotConfiguration.rect)) {
+        CGRect snapRect = CGRectMake(0.0, 0.0, vp.width, vp.height);
+        if (snapshotConfiguration && !CGRectIsNull(snapshotConfiguration.rect) &&
+            !CGRectIsEmpty(snapshotConfiguration.rect)) {
             snapRect = snapshotConfiguration.rect;
         }
 
@@ -575,42 +437,12 @@
         size_t pxW = (size_t)fmax(1.0, ceil(outW));
         size_t pxH = (size_t)fmax(1.0, ceil(outH));
 
-        /* Recompute upstream litehtml layout for viewport */
-        self->_document.layoutDirty = YES;
-        [self->_document layoutForViewportSize:vp];
-
-        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        CGBitmapInfo info = (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
-        CGContextRef bmp = CGBitmapContextCreate(NULL, pxW, pxH, 8, pxW * 4, cs, info);
-        CGColorSpaceRelease(cs);
-
-        if (!bmp) {
-            if (completionHandler) {
-                NSError *err = [NSError errorWithDomain:WKErrorDomain
-                                                   code:WKErrorUnknown
-                                               userInfo:@{ NSLocalizedDescriptionKey: @"Failed to allocate snapshot bitmap context" }];
-                completionHandler(nil, err);
-            }
-            return;
-        }
-
-        CGFloat sx = (CGFloat)pxW / fmax(1.0, snapRect.size.width);
-        CGFloat sy = (CGFloat)pxH / fmax(1.0, snapRect.size.height);
-        CGContextScaleCTM(bmp, sx, sy);
-        if (snapRect.origin.x != 0 || snapRect.origin.y != 0) {
-            CGContextTranslateCTM(bmp, -snapRect.origin.x, -(vp.height - snapRect.origin.y - snapRect.size.height));
-        }
-
-        [self->_document renderInContext:bmp viewportSize:vp clipRect:snapRect];
-
-        CGImageRef cgImg = CGBitmapContextCreateImage(bmp);
-        CGContextRelease(bmp);
-
+        CGImageRef cgImg = [self->_bridge createSnapshotCGImageForRect:snapRect outputWidth:pxW outputHeight:pxH];
         if (!cgImg) {
             if (completionHandler) {
                 NSError *err = [NSError errorWithDomain:WKErrorDomain
                                                    code:WKErrorUnknown
-                                               userInfo:@{ NSLocalizedDescriptionKey: @"Failed to create snapshot CGImage" }];
+                                               userInfo:@{ NSLocalizedDescriptionKey : @"Failed to capture snapshot" }];
                 completionHandler(nil, err);
             }
             return;

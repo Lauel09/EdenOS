@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # WebKit.framework -- MPL-2.0 Apple WKWebView ABI implementation
-# backed by upstream litehtml (BSD-3-Clause) + gumbo-parser (Apache-2.0),
-# JavaScriptCore (quickjs-ng), CFNetwork/NSURLSession, CoreGraphics, CoreText, ImageIO, and AppKit.
+# backed by upstream WPE WebKit 2.54.5 (BSD-2-Clause + LGPL-2.1 dynamic .dylib),
+# WPEPlatform-Eden (MPL-2.0 IOSurface compositor), JavaScriptCore, AppKit, and CoreGraphics.
 
 FRAMEWORK = WebKit
 FMWK_VERSION = A
@@ -11,7 +11,7 @@ SUBDIR =
 MK_WERROR = no
 MK_INSTALLLIB = no
 
-SRCS = WKTypes.m WKLiteHTMLContainer.mm WKLiteHTMLDocument.mm WKJSBridge.m WKWebView.m \
+SRCS = WKTypes.m WKWPEBridge.mm WKWebView.m \
 	WKContentRuleListStore.m WebPreferences.m WebView.m
 HEADERS = \
 	WebKit.h \
@@ -45,18 +45,29 @@ HEADERS = \
 RESOURCES_FILES = Info.plist
 
 .if "${MACHINE_ARCH}" == "x86_64" || "${MACHINE_ARCH}" == "amd64" || "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"
-LITEHTML_ARCH = amd64
+WPE_ARCH = amd64
 CLANG_ARCH = x86_64
-EDEN_HDR_SDK ?= /Users/ariya/eden-os/build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-ARCH_EXTRA_FLAGS = -mno-avx -mno-avx2 -isysroot ${EDEN_HDR_SDK}
-ARCH_EXTRA_CXX_FLAGS =
+ARCH_EXTRA_FLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma
 .else
-LITEHTML_ARCH = arm64
+WPE_ARCH = arm64
 CLANG_ARCH = arm64
 ARCH_EXTRA_FLAGS =
-ARCH_EXTRA_CXX_FLAGS =
 .endif
-LITEHTML_PREFIX ?= /Users/ariya/eden-os/build/litehtml-${LITEHTML_ARCH}
+
+BUILD_DIR ?= ${ROOT_BINARY_DIR}
+.if empty(BUILD_DIR)
+BUILD_DIR = ${.CURDIR}/../../../build
+.endif
+WPE_DEPS_DIR ?= ${BUILD_DIR}/wpe-deps-${WPE_ARCH}
+
+WPE_INCLUDES = \
+	-I${WPE_DEPS_DIR}/include/wpe-webkit-2.0 \
+	-I${WPE_DEPS_DIR}/include/wpe-platform-2.0 \
+	-I${WPE_DEPS_DIR}/include/glib-2.0 \
+	-I${WPE_DEPS_DIR}/lib/glib-2.0/include \
+	-I${WPE_DEPS_DIR}/include/gio-unix-2.0 \
+	-I${WPE_DEPS_DIR}/include/libsoup-3.0 \
+	-I${WPE_DEPS_DIR}/include
 
 CFLAGS += -arch ${CLANG_ARCH} ${ARCH_EXTRA_FLAGS} --sysroot=${EDEN_SDKROOT} -fblocks \
 	-I${.CURDIR} -I${.CURDIR}/.. \
@@ -64,9 +75,9 @@ CFLAGS += -arch ${CLANG_ARCH} ${ARCH_EXTRA_FLAGS} --sysroot=${EDEN_SDKROOT} -fbl
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-Wall -Wextra -Wno-unused-parameter -Wno-nullability-completeness
 OBJCFLAGS += -fobjc-arc
-OBJCXXFLAGS += -arch ${CLANG_ARCH} ${ARCH_EXTRA_CXX_FLAGS} ${ARCH_EXTRA_FLAGS} --sysroot=${EDEN_SDKROOT} -fblocks -fobjc-arc -std=c++17 \
+OBJCXXFLAGS += -arch ${CLANG_ARCH} ${ARCH_EXTRA_FLAGS} --sysroot=${EDEN_SDKROOT} -fblocks -fobjc-arc -std=c++17 \
 	-I${.CURDIR} -I${.CURDIR}/.. \
-	-I${LITEHTML_PREFIX}/include \
+	${WPE_INCLUDES} \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-Wall -Wextra -Wno-unused-parameter -Wno-nullability-completeness
@@ -75,8 +86,12 @@ LDFLAGS += -arch ${CLANG_ARCH} \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-L${SYSROOT_DIR}/usr/lib \
-	${LITEHTML_PREFIX}/lib/liblitehtml.a \
-	${LITEHTML_PREFIX}/lib/libgumbo.a \
+	${SYSROOT_DIR}/usr/lib/libWPEWebKit-2.0.dylib \
+	${SYSROOT_DIR}/usr/lib/libWPEPlatformEden.dylib \
+	${SYSROOT_DIR}/usr/lib/libgio-2.0.0.dylib \
+	${SYSROOT_DIR}/usr/lib/libgobject-2.0.0.dylib \
+	${SYSROOT_DIR}/usr/lib/libglib-2.0.0.dylib \
+	-framework IOSurface \
 	-framework JavaScriptCore \
 	-framework AppKit \
 	-framework CoreGraphics \
@@ -89,13 +104,11 @@ LDFLAGS += -arch ${CLANG_ARCH} \
 	-Wl,-current_version,622.1.22 -Wl,-compatibility_version,1.0.0
 
 fmwk-install-hook:
-	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks/
-	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
-.if "${LITEHTML_ARCH}" == "arm64"
-	mkdir -p ${EDEN_SDKROOT}/System/Library/Frameworks/
-	rm -rf ${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${EDEN_SDKROOT}/System/Library/Frameworks/
-.endif
+	@for dir in ${SYSROOT_DIR}/System/Library/Frameworks/ ${EDEN_SDKROOT}/System/Library/Frameworks/; do \
+		case "$$dir" in /Library/Developer/*|"") continue ;; esac; \
+		mkdir -p "$$dir"; \
+		rm -rf "$${dir}${FRAMEWORK}.framework"; \
+		cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "$$dir"; \
+	done
 
 .include <rvn.framework.mk>
