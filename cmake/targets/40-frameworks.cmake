@@ -90,6 +90,7 @@ eden_add_framework_node(MediaPlayer         A CoreFoundation Foundation CoreGrap
 eden_add_framework_node(CoreMIDI            A CoreFoundation)
 eden_add_framework_node(AddressBook         A Foundation CoreFoundation)
 eden_add_framework_node(IOBluetooth         A Foundation CoreFoundation)
+eden_add_framework_node(UniformTypeIdentifiers A Foundation CoreFoundation)
 eden_add_framework_node(CoreAutoLayout      A CoreFoundation Foundation)
 eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
@@ -102,10 +103,35 @@ eden_add_framework_node(Quartz              A QuickLookUI QuartzCore)
 eden_add_framework_node(WebKit              A CoreFoundation Foundation CFNetwork ImageIO CoreText CoreGraphics AppKit JavaScriptCore IOSurface)
 eden_add_framework_node(Cocoa               A AppKit CoreData Foundation ApplicationServices)
 
+# Standalone gmake-based frameworks (parameterized for both arm64 and amd64).
+if(EDEN_TARGET_ARCH STREQUAL "arm64")
+    set(_eden_gmake_fw_arch "arm64")
+else()
+    set(_eden_gmake_fw_arch "amd64")
+endif()
+
+foreach(_gfw IN ITEMS ServiceManagement UserNotifications)
+    set(_gfw_stamp "${EDEN_STAMP_DIR}/fw-${_gfw}.stamp")
+    set(_gfw_bin "${EDEN_SYSROOT}/System/Library/Frameworks/${_gfw}.framework/Versions/A/${_gfw}")
+    add_custom_command(
+        OUTPUT "${_gfw_stamp}" "${_gfw_bin}"
+        COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Frameworks/${_gfw}"
+            "ARCH=${_eden_gmake_fw_arch}"
+            "BUILD_ROOT=${EDEN_BUILD_DIR}"
+            "SYSROOT_DIR=${EDEN_SYSROOT}"
+            "EDEN_SDKROOT=${EDEN_SDKROOT}"
+            install
+        COMMAND ${CMAKE_COMMAND} -E touch "${_gfw_stamp}"
+        DEPENDS CoreFoundation Foundation
+        COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] framework ${_gfw}"
+    )
+    add_custom_target(${_gfw} DEPENDS "${_gfw_stamp}" "${_gfw_bin}")
+endforeach()
+
 add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz WebKit Cocoa
-    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFoundation
+    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFoundation
     CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
 )

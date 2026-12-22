@@ -77,7 +77,7 @@ static NSString *sm_writable_dir_for_domain(CFStringRef domain) {
 }
 
 static NSArray<NSString *> *sm_search_dirs_for_domain(CFStringRef domain) {
-    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    NSMutableArray *dirs = [NSMutableArray array];
     if (sm_is_system_domain(domain)) {
         [dirs addObject:@"/Library/LaunchDaemons"];
         [dirs addObject:@"/System/Library/LaunchDaemons"];
@@ -210,8 +210,8 @@ SM_EXPORT CFArrayRef
 SMCopyAllJobDictionaries(CFStringRef domain) {
     @autoreleasepool {
         NSFileManager *fm = [NSFileManager defaultManager];
-        NSMutableArray<NSDictionary *> *jobs = [NSMutableArray array];
-        NSMutableSet<NSString *> *seenLabels = [NSMutableSet set];
+        NSMutableArray *jobs = [NSMutableArray array];
+        NSMutableSet *seenLabels = [NSMutableSet set];
 
         for (NSString *dir in sm_search_dirs_for_domain(domain)) {
             NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:dir error:nil];
