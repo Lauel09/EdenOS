@@ -279,57 +279,145 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
 
 @end
 
-/* ---- Main Window Subclass (suppresses redundant AppKit echo & pre-click redraws) ---- */
+/* ---- Main Window Subclass (prevents focus-transition blanking & redundant redraws) ---- */
+
+static void SSClearNeedsDisplayRecursive(NSView *view) {
+    if (!view)
+        return;
+    [view setNeedsDisplay:NO];
+    for (NSView *sub in [view subviews]) {
+        SSClearNeedsDisplayRecursive(sub);
+    }
+}
 
 @interface SSMainWindow : NSWindow
 @property (nonatomic, assign) CFTimeInterval suppressRedundantDisplayUntil;
+@property (nonatomic, assign) BOOL hasPresentedInitialFrame;
 @property (nonatomic, assign) BOOL deferDisplayForPendingClick;
 @property (nonatomic, assign) CFTimeInterval deferDisplayDeadline;
-@property (nonatomic, assign) BOOL needsFullPresentOnClick;
+@property (nonatomic, assign) BOOL needsTitlebarPresent;
 @property (nonatomic, assign) BOOL didPresentDuringMouseDown;
 @property (nonatomic, assign) BOOL userInteracted;
+@property (nonatomic, assign) BOOL forceFullBackgroundDisplay;
 @property (nonatomic, assign) NSUInteger focusDeferSeq;
+@property (nonatomic, assign) NSUInteger fullBackgroundDisplayCount;
+- (void)clearBackgroundSubtreeNeedsDisplay;
+- (void)paintTitlebarStripOnly;
 @end
 
 @implementation SSMainWindow
 
-- (void)_deferDisplayForFocusTransition {
+- (void)clearBackgroundSubtreeNeedsDisplay {
+    NSView *content = [self contentView];
+    NSView *bg = [content superview] ?: content;
+    SSClearNeedsDisplayRecursive(bg);
+    [self setViewsNeedDisplay:NO];
+}
+
+- (void)paintTitlebarStripOnly {
+    if (![self isVisible])
+        return;
+    NSView *content = [self contentView];
+    NSView *bg = [content superview];
+    if (!bg)
+        return;
+    NSRect b = [bg bounds];
+    CGFloat titleY = NSMaxY([content frame]);
+    CGFloat titleH = b.size.height - titleY;
+    if (titleH <= 0.5)
+        return;
+    NSRect titleRect = NSMakeRect(0.0, titleY, b.size.width, titleH);
+    [bg displayRect:titleRect];
+}
+
+- (void)_deferTitlebarForFocusTransition {
     self.deferDisplayForPendingClick = YES;
-    self.deferDisplayDeadline = CFAbsoluteTimeGetCurrent() + 0.05;
-    self.needsFullPresentOnClick = YES;
+    self.deferDisplayDeadline = CFAbsoluteTimeGetCurrent() + 0.035;
+    self.needsTitlebarPresent = YES;
     NSUInteger seq = ++self.focusDeferSeq;
     __weak SSMainWindow *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(40 * NSEC_PER_MSEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(35 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{
                        SSMainWindow *strongSelf = weakSelf;
                        if (!strongSelf || strongSelf.focusDeferSeq != seq)
                            return;
-                       if (!strongSelf.deferDisplayForPendingClick &&
-                           !strongSelf.needsFullPresentOnClick)
-                           return;
                        strongSelf.deferDisplayForPendingClick = NO;
                        strongSelf.deferDisplayDeadline = 0.0;
-                       strongSelf.needsFullPresentOnClick = NO;
+                       if (!strongSelf.needsTitlebarPresent)
+                           return;
+                       strongSelf.needsTitlebarPresent = NO;
                        if ([strongSelf isVisible]) {
-                           [strongSelf displayIfNeeded];
+                           [strongSelf disableFlushWindow];
+                           [strongSelf paintTitlebarStripOnly];
+                           [strongSelf enableFlushWindow];
+                           [strongSelf flushWindow];
+                           [strongSelf clearBackgroundSubtreeNeedsDisplay];
                        }
                    });
 }
 
 - (void)becomeKeyWindow {
     [super becomeKeyWindow];
-    [self _deferDisplayForFocusTransition];
+    if (self.hasPresentedInitialFrame) {
+        [self clearBackgroundSubtreeNeedsDisplay];
+        [self _deferTitlebarForFocusTransition];
+    }
 }
 
 - (void)becomeMainWindow {
     [super becomeMainWindow];
-    [self _deferDisplayForFocusTransition];
+    if (self.hasPresentedInitialFrame) {
+        [self clearBackgroundSubtreeNeedsDisplay];
+        [self _deferTitlebarForFocusTransition];
+    }
+}
+
+- (void)resignKeyWindow {
+    [super resignKeyWindow];
+    if (self.hasPresentedInitialFrame) {
+        self.focusDeferSeq++;
+        self.deferDisplayForPendingClick = NO;
+        self.deferDisplayDeadline = 0.0;
+        self.needsTitlebarPresent = NO;
+        [self clearBackgroundSubtreeNeedsDisplay];
+        if ([self isVisible]) {
+            [self disableFlushWindow];
+            [self paintTitlebarStripOnly];
+            [self enableFlushWindow];
+            [self flushWindow];
+            [self clearBackgroundSubtreeNeedsDisplay];
+        }
+    }
+}
+
+- (void)resignMainWindow {
+    [super resignMainWindow];
+    if (self.hasPresentedInitialFrame) {
+        [self clearBackgroundSubtreeNeedsDisplay];
+        if ([self isVisible]) {
+            [self disableFlushWindow];
+            [self paintTitlebarStripOnly];
+            [self enableFlushWindow];
+            [self flushWindow];
+            [self clearBackgroundSubtreeNeedsDisplay];
+        }
+    }
+}
+
+- (void)display {
+    if (self.hasPresentedInitialFrame && !self.forceFullBackgroundDisplay) {
+        self.fullBackgroundDisplayCount++;
+    }
+    [super display];
+    if ([self isVisible]) {
+        self.hasPresentedInitialFrame = YES;
+    }
 }
 
 - (void)displayIfNeeded {
     if (self.suppressRedundantDisplayUntil > 0.0 &&
         CFAbsoluteTimeGetCurrent() < self.suppressRedundantDisplayUntil) {
-        [self setViewsNeedDisplay:NO];
+        [self clearBackgroundSubtreeNeedsDisplay];
         return;
     }
     if (self.deferDisplayForPendingClick) {
@@ -339,7 +427,24 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
         self.deferDisplayForPendingClick = NO;
         self.deferDisplayDeadline = 0.0;
     }
+    if (self.hasPresentedInitialFrame && !self.forceFullBackgroundDisplay) {
+        NSView *bg = [[self contentView] superview];
+        if (bg && [bg needsDisplay]) {
+            if ([self isVisible]) {
+                [self disableFlushWindow];
+                [self paintTitlebarStripOnly];
+                [bg setNeedsDisplay:NO];
+                [self enableFlushWindow];
+                [self flushWindow];
+            } else {
+                [bg setNeedsDisplay:NO];
+            }
+        }
+    }
     [super displayIfNeeded];
+    if ([self isVisible]) {
+        self.hasPresentedInitialFrame = YES;
+    }
 }
 
 - (void)sendEvent:(NSEvent *)event {
@@ -350,14 +455,19 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
     }
     if (et == NSEventTypeLeftMouseDown) {
         self.focusDeferSeq++;
+        self.suppressRedundantDisplayUntil = 0.0;
         self.deferDisplayForPendingClick = NO;
         self.deferDisplayDeadline = 0.0;
         self.didPresentDuringMouseDown = NO;
         [super sendEvent:event];
-        if (self.needsFullPresentOnClick) {
-            self.needsFullPresentOnClick = NO;
+        if (self.needsTitlebarPresent) {
+            self.needsTitlebarPresent = NO;
             if (!self.didPresentDuringMouseDown && [self isVisible]) {
-                [self displayIfNeeded];
+                [self disableFlushWindow];
+                [self paintTitlebarStripOnly];
+                [self enableFlushWindow];
+                [self flushWindow];
+                [self clearBackgroundSubtreeNeedsDisplay];
             }
         }
         return;
@@ -812,21 +922,36 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
     if (!self.window)
         return;
     [self _clearRedundantDisplaySuppression];
-    if ([self.window isKindOfClass:[SSMainWindow class]]) {
-        SSMainWindow *mw = (SSMainWindow *)self.window;
-        mw.needsFullPresentOnClick = NO;
+    SSMainWindow *mw =
+        [self.window isKindOfClass:[SSMainWindow class]] ? (SSMainWindow *)self.window : nil;
+    if (mw) {
+        mw.needsTitlebarPresent = NO;
         mw.didPresentDuringMouseDown = YES;
     }
     [SSTheme applyAppearanceToWindow:self.window];
     if ([self.window isVisible]) {
-        [[self.window contentView] setNeedsDisplay:YES];
-        [self.splitView setNeedsDisplay:YES];
-        [self.sidebarEffectView setNeedsDisplay:YES];
-        [self.sidebarContentView setNeedsDisplay:YES];
-        [self.detailScrollView setNeedsDisplay:YES];
-        [self.window display];
-        [self.window flushWindow];
-        [self.window setViewsNeedDisplay:NO];
+        if (mw && mw.hasPresentedInitialFrame && !mw.forceFullBackgroundDisplay && self.splitView &&
+            [self.splitView window] == self.window) {
+            [self.window disableFlushWindow];
+            [mw paintTitlebarStripOnly];
+            [self.splitView display];
+            [self.window enableFlushWindow];
+            [self.window flushWindow];
+            [mw clearBackgroundSubtreeNeedsDisplay];
+        } else {
+            [[self.window contentView] setNeedsDisplay:YES];
+            [self.splitView setNeedsDisplay:YES];
+            [self.sidebarEffectView setNeedsDisplay:YES];
+            [self.sidebarContentView setNeedsDisplay:YES];
+            [self.detailScrollView setNeedsDisplay:YES];
+            [self.window display];
+            if (mw) {
+                mw.hasPresentedInitialFrame = YES;
+                [mw clearBackgroundSubtreeNeedsDisplay];
+            } else {
+                [self.window setViewsNeedDisplay:NO];
+            }
+        }
         _presentFlushCount++;
         [self _wakeMainRunLoop];
     }
@@ -835,12 +960,9 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
 - (void)_presentViewsImmediately:(NSArray<NSView *> *)views {
     if (!self.window)
         return;
-    if ([self.window isKindOfClass:[SSMainWindow class]]) {
-        SSMainWindow *mw = (SSMainWindow *)self.window;
-        if (mw.needsFullPresentOnClick) {
-            [self _presentWindowImmediately];
-            return;
-        }
+    SSMainWindow *mw =
+        [self.window isKindOfClass:[SSMainWindow class]] ? (SSMainWindow *)self.window : nil;
+    if (mw) {
         mw.didPresentDuringMouseDown = YES;
     }
     [self _clearRedundantDisplaySuppression];
@@ -851,6 +973,10 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
         [NSAppearance setCurrentAppearance:app];
     }
     [self.window disableFlushWindow];
+    if (mw && mw.needsTitlebarPresent) {
+        mw.needsTitlebarPresent = NO;
+        [mw paintTitlebarStripOnly];
+    }
     for (NSView *v in views) {
         if (v && [v window] == self.window) {
             [v display];
@@ -858,7 +984,12 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
     }
     [self.window enableFlushWindow];
     [self.window flushWindow];
-    [self.window setViewsNeedDisplay:NO];
+    if (mw) {
+        mw.hasPresentedInitialFrame = YES;
+        [mw clearBackgroundSubtreeNeedsDisplay];
+    } else {
+        [self.window setViewsNeedDisplay:NO];
+    }
     _presentFlushCount++;
     [self _wakeMainRunLoop];
 }
@@ -1183,7 +1314,14 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
     (void)notification;
     if (self.splitView) {
         [self splitView:self.splitView resizeSubviewsWithOldSize:self.splitView.bounds.size];
-        [self _presentWindowImmediately];
+        if ([self.window isKindOfClass:[SSMainWindow class]]) {
+            SSMainWindow *mw = (SSMainWindow *)self.window;
+            mw.forceFullBackgroundDisplay = YES;
+            [self _presentWindowImmediately];
+            mw.forceFullBackgroundDisplay = NO;
+        } else {
+            [self _presentWindowImmediately];
+        }
     }
 }
 
@@ -1243,29 +1381,20 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
     [SSTheme applyAppearanceToWindow:self.window];
     [NSApp activateIgnoringOtherApps:YES];
     [self.window makeKeyAndOrderFront:nil];
-    [self.window makeMainWindow];
-    [self _presentWindowImmediately];
-    /* Single guarded post-map repaint for cold-launch Light/Dark backing sync;
-       yields immediately if the user has already clicked or queued a click. */
-    __weak SSAppController *weakLaunchSelf = self;
-    NSString *initialPaneCopy = [startPane copy];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)),
-                   dispatch_get_main_queue(), ^{
-                       SSAppController *strongSelf = weakLaunchSelf;
-                       if (!strongSelf || !strongSelf.window)
-                           return;
-                       if ([strongSelf.window isKindOfClass:[SSMainWindow class]]) {
-                           SSMainWindow *mw = (SSMainWindow *)strongSelf.window;
-                           if (mw.userInteracted || mw.deferDisplayForPendingClick)
-                               return;
-                       }
-                       if (initialPaneCopy &&
-                           ![strongSelf.currentPaneID isEqualToString:initialPaneCopy])
-                           return;
-                       [SSTheme refreshFromSystem];
-                       [SSTheme applyAppearanceToWindow:strongSelf.window];
-                       [strongSelf _presentWindowImmediately];
-                   });
+    if ([self.window isKindOfClass:[SSMainWindow class]]) {
+        SSMainWindow *mw = (SSMainWindow *)self.window;
+        if (!mw.hasPresentedInitialFrame) {
+            [self _presentWindowImmediately];
+        } else {
+            mw.focusDeferSeq++;
+            mw.deferDisplayForPendingClick = NO;
+            mw.deferDisplayDeadline = 0.0;
+            mw.needsTitlebarPresent = NO;
+            [mw clearBackgroundSubtreeNeedsDisplay];
+        }
+    } else {
+        [self _presentWindowImmediately];
+    }
     if (getenv("SS_VF6E_READY_MARKER")) {
         printf("SS_VF6E_LAUNCH_READY=%s\n", [self.currentPaneID UTF8String]);
         fflush(stdout);
@@ -1552,7 +1681,9 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
     if (!sidebarRatioOk)
         fails++;
 
-    /* 13. First-click real NSEvent hit-test & pane switch on inactive window (P1-LIVE-47) */
+    /* 13. Unfocused 1st sidebar click in Light & Dark mode with 0 full-bg wipes (P1-LIVE-47) */
+    BOOL fcOrigDark = [SSTheme isDarkMode];
+    [[SSBackend sharedBackend] setDarkMode:NO];
     [self selectPaneByNameOrURL:@"about"];
     NSArray<NSView *> *fcRows = [self sidebarRowViews];
     SSSidebarRowView *appearRow = nil;
@@ -1572,15 +1703,21 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
          [self.sidebarContentView acceptsFirstMouse:nil] &&
          [self.sidebarListView acceptsFirstMouse:nil] && appearRow != nil &&
          [appearRow acceptsFirstMouse:nil] && dispRow != nil && [dispRow acceptsFirstMouse:nil]);
-    BOOL deferredOnFocusOk = NO;
-    BOOL firstPaneOk = NO;
-    BOOL secondPaneOk = NO;
+    BOOL lightClickOk = NO;
+    BOOL darkClickOk = NO;
+    BOOL noBlankWipeOk = NO;
+    NSUInteger bgWipes = 99;
     if (appearRow && dispRow && [self.window isKindOfClass:[SSMainWindow class]]) {
         SSMainWindow *mw = (SSMainWindow *)self.window;
+        mw.hasPresentedInitialFrame = YES;
+        NSUInteger wipesBefore = mw.fullBackgroundDisplayCount;
+
+        /* 13a. Light mode: about -> unfocused -> 1st click Appearance -> Displays */
         mw.userInteracted = NO;
         mw.deferDisplayForPendingClick = NO;
-        mw.needsFullPresentOnClick = NO;
+        mw.needsTitlebarPresent = NO;
         [mw resignKeyWindow];
+        [mw resignMainWindow];
 
         NSRect ab = [appearRow bounds];
         NSPoint appearWinPt = [appearRow convertPoint:NSMakePoint(NSMidX(ab), NSMidY(ab))
@@ -1597,20 +1734,21 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
         NSView *firstHit =
             firstClick ? [self hitTestWindowPoint:[firstClick locationInWindow]] : nil;
         [mw becomeKeyWindow];
-        deferredOnFocusOk = (mw.deferDisplayForPendingClick && mw.needsFullPresentOnClick);
+        [mw becomeMainWindow];
+        BOOL lightDeferred = (mw.deferDisplayForPendingClick && mw.needsTitlebarPresent &&
+                              (mw.deferDisplayDeadline - CFAbsoluteTimeGetCurrent()) <= 0.25);
         if (firstClick) {
             [mw sendEvent:firstClick];
         }
-        /* Headless host macOS NSWindow.sendEvent: skips mouse dispatch on unmapped windows;
-           when unmapped, deliver the real NSEvent directly to the hit-tested responder. */
         if (![self.currentPaneID isEqualToString:@"appearance"] && ![mw isVisible] &&
             firstHit == appearRow && [firstHit acceptsFirstMouse:firstClick]) {
             [firstHit mouseDown:firstClick];
         }
-        firstPaneOk =
-            (firstHit == appearRow && [self.currentPaneID isEqualToString:@"appearance"] &&
+        BOOL lightFirstOk =
+            (lightDeferred && firstHit == appearRow &&
+             [self.currentPaneID isEqualToString:@"appearance"] &&
              [self.detailScrollView documentView] != nil && appearRow.selected &&
-             !mw.deferDisplayForPendingClick && !mw.needsFullPresentOnClick && mw.userInteracted);
+             !mw.deferDisplayForPendingClick && !mw.needsTitlebarPresent && mw.userInteracted);
 
         NSRect db = [dispRow bounds];
         NSPoint dispWinPt = [dispRow convertPoint:NSMakePoint(NSMidX(db), NSMidY(db)) toView:nil];
@@ -1632,14 +1770,55 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
                 [secondHit mouseDown:secondClick];
             }
         }
-        secondPaneOk = (secondHit == dispRow && [self.currentPaneID isEqualToString:@"displays"] &&
+        lightClickOk = (lightFirstOk && secondHit == dispRow &&
+                        [self.currentPaneID isEqualToString:@"displays"] &&
                         [self.detailScrollView documentView] != nil && dispRow.selected);
+
+        /* 13b. Dark mode: Privacy -> unfocused -> 1st click Appearance */
+        [[SSBackend sharedBackend] setDarkMode:YES];
+        [self selectPaneByNameOrURL:@"privacy"];
+        mw.userInteracted = NO;
+        mw.deferDisplayForPendingClick = NO;
+        mw.needsTitlebarPresent = NO;
+        [mw resignKeyWindow];
+        [mw resignMainWindow];
+
+        NSEvent *darkClick = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                                location:appearWinPt
+                                           modifierFlags:0
+                                               timestamp:0.0
+                                            windowNumber:0
+                                                 context:nil
+                                             eventNumber:3
+                                              clickCount:1
+                                                pressure:1.0];
+        NSView *darkHit = darkClick ? [self hitTestWindowPoint:[darkClick locationInWindow]] : nil;
+        [mw becomeKeyWindow];
+        [mw becomeMainWindow];
+        BOOL darkDeferred = (mw.deferDisplayForPendingClick && mw.needsTitlebarPresent &&
+                             (mw.deferDisplayDeadline - CFAbsoluteTimeGetCurrent()) <= 0.25);
+        if (darkClick) {
+            [mw sendEvent:darkClick];
+        }
+        if (![self.currentPaneID isEqualToString:@"appearance"] && ![mw isVisible] &&
+            darkHit == appearRow && [darkHit acceptsFirstMouse:darkClick]) {
+            [darkHit mouseDown:darkClick];
+        }
+        darkClickOk =
+            ([SSTheme currentTheme].dark && darkDeferred && darkHit == appearRow &&
+             [self.currentPaneID isEqualToString:@"appearance"] &&
+             [self.detailScrollView documentView] != nil && appearRow.selected &&
+             !mw.deferDisplayForPendingClick && !mw.needsTitlebarPresent && mw.userInteracted);
+
+        bgWipes = mw.fullBackgroundDisplayCount - wipesBefore;
+        noBlankWipeOk = (bgWipes == 0);
     }
-    BOOL firstClickOk = (firstMouseChainOk && deferredOnFocusOk && firstPaneOk && secondPaneOk);
-    printf("SS_GUI_SMOKE_FIRST_CLICK=%s first_mouse=%d deferred=%d first_click=%d "
-           "second_click=%d\n",
-           firstClickOk ? "PASS" : "FAIL", firstMouseChainOk ? 1 : 0, deferredOnFocusOk ? 1 : 0,
-           firstPaneOk ? 1 : 0, secondPaneOk ? 1 : 0);
+    [[SSBackend sharedBackend] setDarkMode:fcOrigDark];
+    BOOL firstClickOk = (firstMouseChainOk && lightClickOk && darkClickOk && noBlankWipeOk);
+    printf("SS_GUI_SMOKE_FIRST_CLICK=%s first_mouse=%d light_click=%d dark_click=%d "
+           "no_blank_wipe=%d wipes=%lu\n",
+           firstClickOk ? "PASS" : "FAIL", firstMouseChainOk ? 1 : 0, lightClickOk ? 1 : 0,
+           darkClickOk ? 1 : 0, noBlankWipeOk ? 1 : 0, (unsigned long)bgWipes);
     if (!firstClickOk)
         fails++;
 

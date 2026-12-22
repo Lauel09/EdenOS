@@ -8,7 +8,15 @@
 
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+    BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+elif [ -x /opt/homebrew/bin/brew ]; then # probe
+    BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+elif [ -x /usr/local/bin/brew ]; then # probe
+    BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+fi
+export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)"
 cd "$ROOT"
 
@@ -31,8 +39,22 @@ FLEET_X86_ALLOW="$ROOT/../fleet/x86-boot-allowed"
 APPLE_SDK="$(xcrun --sdk macosx --show-sdk-path)"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
+find_edk2() {
+    local fname="$1" p
+    for p in \
+        ${BREW_PREFIX:+"$BREW_PREFIX/share/qemu/$fname"} \
+        "/usr/local/share/qemu/$fname" \
+        "/usr/share/qemu/$fname" \
+        "/usr/share/AAVMF/$fname" \
+        "/usr/share/OVMF/$fname"; do
+        [ -f "$p" ] && { printf '%s
+' "$p"; return 0; }
+    done
+    printf '%s
+' "${BREW_PREFIX:-/usr/local}/share/qemu/$fname"
+}
+FW_ARM64="${LADDER_FW:-$(find_edk2 edk2-aarch64-code.fd)}"
+FW_AMD64="${OVMF_CODE:-$(find_edk2 edk2-x86_64-code.fd)}"
 ARM64_TIMEOUT="${SS_ARM64_TIMEOUT:-240}"
 AMD64_TIMEOUT="${SS_AMD64_TIMEOUT:-420}"
 
@@ -113,7 +135,7 @@ run_host_checks() {
     grep -q "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS .*unsuppressed=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_COLD_DARK_PAINT=PASS dark=1 win_app=1 unsuppressed=1 content=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_SIDEBAR_RATIO=PASS .*right_pane=1$" "$OUT/host-smoke.log"
-    grep -q "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 deferred=1 first_click=1 second_click=1$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 light_click=1 dark_click=1 no_blank_wipe=1 wipes=0$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_RESULT=PASS FAILS=0$" "$OUT/host-smoke.log"
 
     local host_probe="$OUT/host-probe"
@@ -264,7 +286,7 @@ PY
     check  "GUI shell immediate idle click flush" "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS .*unsuppressed=1$"
     check  "GUI shell fresh Dark Mode cold paint" "^SS_GUI_SMOKE_COLD_DARK_PAINT=PASS dark=1 win_app=1 unsuppressed=1 content=1$"
     check  "GUI shell 1x & 2x sidebar width ratio <=32%" "^SS_GUI_SMOKE_SIDEBAR_RATIO=PASS .*right_pane=1$"
-    check  "GUI shell 1st sidebar click immediate switch" "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 deferred=1 first_click=1 second_click=1$"
+    check  "GUI shell 1st sidebar click Light+Dark zero-blank" "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 light_click=1 dark_click=1 no_blank_wipe=1 wipes=0$"
     check  "GUI smoke exit code 0" "^GUI_SMOKE_RC=0$"
     check  "Pane 1: About sysctl/statvfs" "PASS  ABOUT_SYSCTL_STATVFS"
     check  "Pane 2: Wallpapers staged & thumbnail" "PASS  WALLPAPER_STAGED_AND_THUMBNAIL"

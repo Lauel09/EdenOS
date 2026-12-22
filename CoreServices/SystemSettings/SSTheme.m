@@ -223,11 +223,14 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     return en;
 }
 
-- (void)applyDark:(BOOL)dark {
+- (void)_applyDark:(BOOL)dark
+       themeFamily:(NSInteger)fam
+       accentIndex:(NSInteger)acc
+      backdropBlur:(BOOL)blur {
     self.dark = dark;
-    self.themeFamily = [SSTheme harmonyThemeFamily];
-    self.accentIndex = [SSTheme harmonyAccentColor];
-    self.backdropBlurEnabled = [SSTheme isBackdropBlurEnabled];
+    self.themeFamily = fam;
+    self.accentIndex = acc;
+    self.backdropBlurEnabled = blur;
     NSAppearance *app =
         [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
     self.appearance = app;
@@ -254,6 +257,13 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     self.bannerBackground =
         [[NSColor systemOrangeColor] colorWithAlphaComponent:(dark ? 0.22 : 0.14)];
     self.bannerText = [NSColor labelColor];
+}
+
+- (void)applyDark:(BOOL)dark {
+    [self _applyDark:dark
+         themeFamily:[SSTheme harmonyThemeFamily]
+         accentIndex:[SSTheme harmonyAccentColor]
+        backdropBlur:[SSTheme isBackdropBlurEnabled]];
 }
 
 + (instancetype)currentTheme {
@@ -307,7 +317,7 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
         newBlur == theme.backdropBlurEnabled && !appOutOfSync) {
         return;
     }
-    [theme applyDark:newDark];
+    [theme _applyDark:newDark themeFamily:newFam accentIndex:newAcc backdropBlur:newBlur];
     [[NSNotificationCenter defaultCenter] postNotificationName:SSThemeChangedNotification
                                                         object:theme];
 }
@@ -360,7 +370,6 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-    (void)dirtyRect;
     NSRect bounds = [self bounds];
     if (self.fillColor) {
         [self.fillColor setFill];
@@ -402,10 +411,13 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
                 [path stroke];
             }
         } else {
-            if ([self.fillColor alphaComponent] >= 0.999) {
-                NSRectFill(bounds);
-            } else {
-                NSRectFillUsingOperation(bounds, NSCompositingOperationSourceOver);
+            NSRect fillRect = NSIntersectionRect(bounds, dirtyRect);
+            if (!NSIsEmptyRect(fillRect)) {
+                if ([self.fillColor alphaComponent] >= 0.999) {
+                    NSRectFill(fillRect);
+                } else {
+                    NSRectFillUsingOperation(fillRect, NSCompositingOperationSourceOver);
+                }
             }
             if (self.borderColor) {
                 [self.borderColor setStroke];
