@@ -73,3 +73,26 @@ bash tools/build-wpewebkit.sh --arch both   # or --arch arm64 | --arch amd64
 - `/usr/libexec/wpe-webkit-2.0/WPEWebProcess`
 - `/usr/libexec/wpe-webkit-2.0/WPENetworkProcess`
 - Relocatable `.pc` files in `../build/wpe-deps-{arm64,amd64}/lib/pkgconfig/`: `wpe-webkit-2.0.pc`, `wpe-platform-2.0.pc`, `wpe-platform-eden-2.0.pc`.
+
+## LGPL-2.1 GStreamer 1.24 Media Stack & EdenOS Plugins (`P8-WEB-4a`)
+
+### Build Command
+
+```sh
+bash tools/build-wpewebkit-media.sh --arch both   # or --arch arm64 | --arch amd64 [--from-source]
+```
+
+- Builds and caches content-hashed prebuilt archives in `../build/prebuilt-cache/wpe-media-1.24.12-<arch>-<hash>.tar.zst` (+ `.sha256`), reusing cached archives by default unless `--from-source` is passed.
+- Reuses existing sysroot `GLib`/`GIO` (`../build/wpe-deps-<arch>`) and `P8-MEDIA-3` `FFmpeg n7.1.2` (`libavcodec.61`, `libavformat.61`, `libavutil.59`, `libswresample.5`, `libswscale.8`, `libdav1d`, `libopus`) with zero duplicate vendoring.
+- Strictly **LGPL-2.1** dynamic `.dylib`s only: `gstreamer`, `gst-plugins-base`, `gst-plugins-good`, `gst-libav` — **no `gst-plugins-ugly`, no GPL/AGPL**.
+- Compiles `amd64` with `-march=penryn -mno-avx -mno-avx2 -mno-fma` and runs `sh tools/fleet/verify-bin.sh` on every staged `libgst*.dylib` and `/usr/lib/gstreamer-1.0/*.dylib`.
+
+### Staged Media Runtime & EdenOS Plugins
+
+- Core & base/good/libav libraries: `/usr/lib/libgstreamer-1.0.0.dylib`, `libgstbase-1.0.0.dylib`, `libgstvideo-1.0.0.dylib`, `libgstaudio-1.0.0.dylib`, `libgstpbutils-1.0.0.dylib`, `libgstapp-1.0.0.dylib`, `libgsttag-1.0.0.dylib`, `libgstriff-1.0.0.dylib`, `libgstrtp-1.0.0.dylib`, `libgstrtsp-1.0.0.dylib`, `libgstsdp-1.0.0.dylib`, `libgstfft-1.0.0.dylib`, `libgstallocators-1.0.0.dylib`, `libgstcontroller-1.0.0.dylib`, `libgstnet-1.0.0.dylib`.
+- Upstream plugins (`/usr/lib/gstreamer-1.0/`): `libgstcoreelements.dylib`, `libgstplayback.dylib`, `libgsttypefindfunctions.dylib`, `libgstaudioconvert.dylib`, `libgstaudioresample.dylib`, `libgstvideoconvertscale.dylib`, `libgstaudiotestsrc.dylib`, `libgstvideotestsrc.dylib`, `libgstapp.dylib`, `libgstisomp4.dylib`, `libgstmatroska.dylib`, `libgstautodetect.dylib`, `libgstlibav.dylib` (exposing `avdec_h264`, `avdec_av1`/`avdec_libdav1d`, `avdec_opus`/`avdec_libopus` linked against `/usr/lib/libavcodec.61.dylib`), plus supporting plugins.
+- EdenOS `MPL-2.0` plugins (`Libraries/WebKitEngine/media-plugins/`):
+  - `gst_edenaudio.c` -> `/usr/lib/gstreamer-1.0/libgstedenaudio.dylib` (`edenaudiosink`, `S16LE`/`F32LE` PCM -> `AudioToolbox` `AudioQueue` / `coreaudiod`, headless-safe `frames-rendered` property).
+  - `gst_edenvideo.c` -> `/usr/lib/gstreamer-1.0/libgstedenvideo.dylib` (`edenvideosink`, `BGRA` -> global `IOSurface`, `last-surface-id` and `frame-count` properties for `WPEPlatform-Eden` / `CALayer`).
+- Relocatable `.pc` files emitted into `../build/wpe-deps-{arm64,amd64}/lib/pkgconfig/`: `gstreamer-1.0.pc`, `gstreamer-base-1.0.pc`, `gstreamer-video-1.0.pc`, `gstreamer-audio-1.0.pc`, `gstreamer-pbutils-1.0.pc`, `gstreamer-app-1.0.pc`, `gstreamer-tag-1.0.pc`, `gstreamer-fft-1.0.pc`, `gstreamer-allocators-1.0.pc`, `gstreamer-rtp-1.0.pc`, `gstreamer-rtsp-1.0.pc`, `gstreamer-sdp-1.0.pc`, `gstreamer-riff-1.0.pc`, `gstreamer-controller-1.0.pc`, `gstreamer-net-1.0.pc`.
+- Verification gate: `sh tools/tests/HB-P8-WEB-4a-media-plugins-gate.sh --arch arm64` (registered in `tools/tests/regress-manifest.txt` as `tier1 | P8-WEB-4a-media-plugins`).
