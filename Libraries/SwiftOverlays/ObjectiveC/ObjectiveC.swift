@@ -146,6 +146,10 @@ extension NSObject : Equatable, Hashable {
     hasher.combine(hash)
   }
 
+  public func _rawHashValue(seed: Int) -> Int {
+    return hash._rawHashValue(seed: seed)
+  }
+
 }
 
 extension NSObject : CVarArg {
