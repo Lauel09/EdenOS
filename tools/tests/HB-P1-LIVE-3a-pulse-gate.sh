@@ -63,6 +63,8 @@ assert_pulse_checks() {
     grep -q "CHECK PULSE_MEM_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_MEM_OK: 1"
     grep -q "CHECK PULSE_DISK_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_DISK_OK: 1"
     grep -q "CHECK PULSE_PROCESSES_LAYOUT_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_PROCESSES_LAYOUT_OK: 1"
+    grep -q "CHECK PULSE_RESIZE_NO_OCCLUSION_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_RESIZE_NO_OCCLUSION_OK: 1"
+    grep -q "CHECK PULSE_PROC_METRICS_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_PROC_METRICS_OK: 1"
     grep -q "PULSE_SELF_TEST_RESULT=PASS FAILS=0" "$_log" || gate_die "[$_label] missing FAILS=0"
     _pcount=$(awk '/^CHECK PULSE_PROCS_COUNT:/ {print $3; exit}' "$_log" | tr -d '\r')
     if [ -z "$_pcount" ] || [ "$_pcount" -lt 5 ] 2>/dev/null; then

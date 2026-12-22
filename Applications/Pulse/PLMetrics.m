@@ -5,18 +5,20 @@
 #include <errno.h>
 #include <mach/mach.h>
 #include <mach/mach_host.h>
+#include <mach/mach_time.h>
 #include <mach/processor_info.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/param.h>
 #include <sys/proc.h>
+#include <sys/resource.h>
 #include <sys/statvfs.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <unistd.h>
 
-/* Dynamic optional lookup for proc_pidinfo(PROC_PIDTASKINFO) so binary works
+/* Dynamic optional lookup for proc_pidinfo / proc_pid_rusage so binary works
    cleanly on both host macOS and EdenOS XNU without hard symbol coupling. */
 typedef struct {
     uint64_t pti_virtual_size;
@@ -39,9 +41,63 @@ typedef struct {
     int32_t pti_priority;
 } PLProcTaskInfo;
 
-typedef int (*PLProcPidInfoFn)(int pid, int flavor, uint64_t arg, void *buffer, int buffersize);
+typedef struct {
+    uint32_t pbi_flags;
+    uint32_t pbi_status;
+    uint32_t pbi_xstatus;
+    uint32_t pbi_pid;
+    uint32_t pbi_ppid;
+    uint32_t pbi_uid;
+    uint32_t pbi_gid;
+    uint32_t pbi_ruid;
+    uint32_t pbi_rgid;
+    uint32_t pbi_svuid;
+    uint32_t pbi_svgid;
+    uint32_t rfu_1;
+    char pbi_comm[16];
+    char pbi_name[32];
+    uint32_t pbi_nfiles;
+    uint32_t pbi_pgid;
+    uint32_t pbi_pjobc;
+    uint32_t e_tdev;
+    uint32_t e_tpgid;
+    int32_t pbi_nice;
+    uint64_t pbi_start_tvsec;
+    uint64_t pbi_start_tvusec;
+} PLProcBSDInfo;
 
+typedef struct {
+    PLProcBSDInfo pbsd;
+    PLProcTaskInfo ptinfo;
+} PLProcTaskAllInfo;
+
+typedef struct {
+    uint8_t ri_uuid[16];
+    uint64_t ri_user_time;
+    uint64_t ri_system_time;
+    uint64_t ri_pkg_idle_wkups;
+    uint64_t ri_interrupt_wkups;
+    uint64_t ri_pageins;
+    uint64_t ri_wired_size;
+    uint64_t ri_resident_size;
+    uint64_t ri_phys_footprint;
+    uint64_t ri_proc_start_abstime;
+    uint64_t ri_proc_exit_abstime;
+} PLRusageInfoV0;
+
+typedef int (*PLProcPidInfoFn)(int pid, int flavor, uint64_t arg, void *buffer, int buffersize);
+typedef int (*PLProcPidRusageFn)(int pid, int flavor, void *buffer);
+
+static const int kPLProcPidTaskAllInfoFlavor = 2;
 static const int kPLProcPidTaskInfoFlavor = 4;
+static const int kPLRusageInfoV0Flavor = 0;
+
+static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
+    if (tb.denom == 0) {
+        return ticks;
+    }
+    return (uint64_t)(((__uint128_t)ticks * (__uint128_t)tb.numer) / (__uint128_t)tb.denom);
+}
 
 @implementation PLProcessInfo
 @end
@@ -56,7 +112,11 @@ static const int kPLProcPidTaskInfoFlavor = 4;
     uint64_t _prevIdle;
     uint64_t _prevNice;
     PLProcPidInfoFn _procPidInfoFn;
+    PLProcPidRusageFn _procPidRusageFn;
     BOOL _probedProcPidInfo;
+    mach_timebase_info_data_t _timebase;
+    NSMutableDictionary<NSNumber *, NSNumber *> *_prevProcCpuNs;
+    uint64_t _prevProcSampleWallNs;
 }
 @end
 
@@ -71,17 +131,37 @@ static const int kPLProcPidTaskInfoFlavor = 4;
         _prevIdle = 0;
         _prevNice = 0;
         _procPidInfoFn = NULL;
+        _procPidRusageFn = NULL;
         _probedProcPidInfo = NO;
+        _timebase.numer = 1;
+        _timebase.denom = 1;
+        (void)mach_timebase_info(&_timebase);
+        if (_timebase.denom == 0) {
+            _timebase.numer = 1;
+            _timebase.denom = 1;
+        }
+        _prevProcCpuNs = [NSMutableDictionary dictionary];
+        _prevProcSampleWallNs = 0;
     }
     return self;
 }
 
-- (PLProcPidInfoFn)_resolveProcPidInfo {
+- (void)_probeProcInfoSymbols {
     if (!_probedProcPidInfo) {
         _probedProcPidInfo = YES;
         _procPidInfoFn = (PLProcPidInfoFn)dlsym(RTLD_DEFAULT, "proc_pidinfo");
+        _procPidRusageFn = (PLProcPidRusageFn)dlsym(RTLD_DEFAULT, "proc_pid_rusage");
     }
+}
+
+- (PLProcPidInfoFn)_resolveProcPidInfo {
+    [self _probeProcInfoSymbols];
     return _procPidInfoFn;
+}
+
+- (PLProcPidRusageFn)_resolveProcPidRusage {
+    [self _probeProcInfoSymbols];
+    return _procPidRusageFn;
 }
 
 - (void)_collectCPUInto:(PLSystemSnapshot *)snap {
@@ -249,7 +329,16 @@ static NSString *PLProcessStateString(char pstat) {
     size_t count = bufSize / sizeof(struct kinfo_proc);
     uint64_t pageBytes = (uint64_t)getpagesize();
     PLProcPidInfoFn pidInfoFn = [self _resolveProcPidInfo];
+    PLProcPidRusageFn pidRusageFn = [self _resolveProcPidRusage];
+    uint64_t nowWallNs = PLMachTicksToNs(mach_absolute_time(), _timebase);
+    uint64_t deltaWallNs = (_prevProcSampleWallNs > 0 && nowWallNs > _prevProcSampleWallNs)
+                               ? (nowWallNs - _prevProcSampleWallNs)
+                               : 0;
+    double maxCpuPct = 100.0 * (double)(snap.cpuCoreCount > 0 ? snap.cpuCoreCount : 1u);
+    pid_t selfPid = getpid();
     NSMutableArray<PLProcessInfo *> *list = [NSMutableArray arrayWithCapacity:count];
+    NSMutableDictionary<NSNumber *, NSNumber *> *nextProcCpuNs =
+        [NSMutableDictionary dictionaryWithCapacity:count];
 
     for (size_t i = 0; i < count; i++) {
         const struct kinfo_proc *kp = &procs[i];
@@ -269,27 +358,102 @@ static NSString *PLProcessStateString(char pstat) {
         info.name = (name.length > 0) ? name : @"(unknown)";
         info.state = PLProcessStateString(kp->kp_proc.p_stat);
 
-        double pct = 0.0;
-        if (FSCALE > 0) {
-            pct = 100.0 * (double)kp->kp_proc.p_pctcpu / (double)FSCALE;
-        }
-        info.cpuPercent = (pct >= 0.0) ? pct : 0.0;
-
+        BOOL hasCpuSample = NO;
+        uint64_t totalCpuNs = 0;
         uint64_t rss = 0;
+
         if (pidInfoFn && pid > 0) {
             PLProcTaskInfo ti;
             memset(&ti, 0, sizeof(ti));
             int ret = pidInfoFn((int)pid, kPLProcPidTaskInfoFlavor, 0, &ti, (int)sizeof(ti));
-            if (ret == (int)sizeof(ti) && ti.pti_resident_size > 0) {
-                rss = ti.pti_resident_size;
+            if (ret == (int)sizeof(ti)) {
+                hasCpuSample = YES;
+                totalCpuNs = PLMachTicksToNs(ti.pti_total_user + ti.pti_total_system, _timebase);
+                if (ti.pti_resident_size > 0) {
+                    rss = ti.pti_resident_size;
+                }
+            }
+            if (!hasCpuSample || rss == 0) {
+                PLProcTaskAllInfo tai;
+                memset(&tai, 0, sizeof(tai));
+                int allRet =
+                    pidInfoFn((int)pid, kPLProcPidTaskAllInfoFlavor, 0, &tai, (int)sizeof(tai));
+                if (allRet == (int)sizeof(tai)) {
+                    if (!hasCpuSample) {
+                        hasCpuSample = YES;
+                        totalCpuNs = PLMachTicksToNs(
+                            tai.ptinfo.pti_total_user + tai.ptinfo.pti_total_system, _timebase);
+                    }
+                    if (rss == 0 && tai.ptinfo.pti_resident_size > 0) {
+                        rss = tai.ptinfo.pti_resident_size;
+                    }
+                }
             }
         }
+
+        if ((!hasCpuSample || rss == 0) && pidRusageFn && pid > 0) {
+            PLRusageInfoV0 ri;
+            memset(&ri, 0, sizeof(ri));
+            if (pidRusageFn((int)pid, kPLRusageInfoV0Flavor, &ri) == 0) {
+                if (!hasCpuSample) {
+                    hasCpuSample = YES;
+                    totalCpuNs = PLMachTicksToNs(ri.ri_user_time + ri.ri_system_time, _timebase);
+                }
+                if (rss == 0) {
+                    rss = (ri.ri_resident_size > 0) ? ri.ri_resident_size : ri.ri_phys_footprint;
+                }
+            }
+        }
+
+        if (pid == selfPid && (!hasCpuSample || rss == 0)) {
+            struct rusage ru;
+            memset(&ru, 0, sizeof(ru));
+            if (getrusage(RUSAGE_SELF, &ru) == 0) {
+                if (!hasCpuSample) {
+                    hasCpuSample = YES;
+                    uint64_t uNs = (uint64_t)ru.ru_utime.tv_sec * 1000000000ULL +
+                                   (uint64_t)ru.ru_utime.tv_usec * 1000ULL;
+                    uint64_t sNs = (uint64_t)ru.ru_stime.tv_sec * 1000000000ULL +
+                                   (uint64_t)ru.ru_stime.tv_usec * 1000ULL;
+                    totalCpuNs = uNs + sNs;
+                }
+                if (rss == 0 && ru.ru_maxrss > 0) {
+                    rss = (uint64_t)ru.ru_maxrss;
+                }
+            }
+        }
+
         if (rss == 0 && kp->kp_eproc.e_xrssize > 0) {
             rss = (uint64_t)kp->kp_eproc.e_xrssize * pageBytes;
         }
+
+        double pct = 0.0;
+        if (FSCALE > 0) {
+            pct = 100.0 * (double)kp->kp_proc.p_pctcpu / (double)FSCALE;
+        }
+        if (hasCpuSample) {
+            NSNumber *pidKey = @(pid);
+            nextProcCpuNs[pidKey] = @(totalCpuNs);
+            NSNumber *prevNum = _prevProcCpuNs[pidKey];
+            if (prevNum && deltaWallNs > 0) {
+                uint64_t prevNs = [prevNum unsignedLongLongValue];
+                uint64_t deltaCpuNs = (totalCpuNs >= prevNs) ? (totalCpuNs - prevNs) : 0;
+                pct = 100.0 * (double)deltaCpuNs / (double)deltaWallNs;
+            }
+        }
+        if (pct < 0.0) {
+            pct = 0.0;
+        } else if (pct > maxCpuPct) {
+            pct = maxCpuPct;
+        }
+
+        info.cpuPercent = pct;
         info.rssBytes = rss;
         [list addObject:info];
     }
+
+    _prevProcCpuNs = nextProcCpuNs;
+    _prevProcSampleWallNs = nowWallNs;
 
     free(procs);
     snap.processes = list;

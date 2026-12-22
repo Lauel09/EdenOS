@@ -5,8 +5,10 @@
 #import <eden/HarmonyMetrics.h>
 #import <notify.h>
 #import <stdatomic.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 static NSString *const kPLAppleThemeChangedNotification = @"AppleInterfaceThemeChangedNotification";
@@ -636,6 +638,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *cpuHistory;
 @property (nonatomic, strong) PLTheme *theme;
 @property (nonatomic, strong) NSTimer *refreshTimer;
+@property (nonatomic, strong) NSTimer *resizeSyncTimer;
 
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) PLSolidView *headerView;
@@ -682,6 +685,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
         _harmonyNotifyToken = -1;
     }
     [_refreshTimer invalidate];
+    [_resizeSyncTimer invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
 }
@@ -726,25 +730,29 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self.window setDelegate:self];
 
     NSView *content = [self.window contentView];
+    [content setAutoresizesSubviews:NO];
     NSRect cb = [content bounds];
 
     /* Top Header Bar (58pt) */
     CGFloat headerH = 58.0;
     self.headerView = [[PLSolidView alloc]
         initWithFrame:NSMakeRect(0, cb.size.height - headerH, cb.size.width, headerH)];
-    [self.headerView setAutoresizingMask:(NSViewWidthSizable | NSViewMinYMargin)];
+    [self.headerView setAutoresizesSubviews:NO];
+    [self.headerView setAutoresizingMask:NSViewNotSizable];
 
     self.titleLabel = [self _makeLabel:@"Pulse"
                                   font:[NSFont systemFontOfSize:HM_FONT_TITLE2_PT
                                                          weight:NSFontWeightBold]
                                  color:self.theme.primaryText];
     [self.titleLabel setFrame:NSMakeRect(HM_SPACING_LG_PT, 26.0, 220.0, 24.0)];
+    [self.titleLabel setAutoresizingMask:NSViewNotSizable];
     [self.headerView addSubview:self.titleLabel];
 
     self.subtitleLabel = [self _makeLabel:@"Live System Monitor"
                                      font:[NSFont systemFontOfSize:HM_FONT_CAPTION_PT]
                                     color:self.theme.secondaryText];
     [self.subtitleLabel setFrame:NSMakeRect(HM_SPACING_LG_PT, 8.0, 320.0, 16.0)];
+    [self.subtitleLabel setAutoresizingMask:NSViewNotSizable];
     [self.headerView addSubview:self.subtitleLabel];
 
     self.tabControl = [[NSSegmentedControl alloc]
@@ -757,7 +765,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self.tabControl setSelectedSegment:0];
     [self.tabControl setTarget:self];
     [self.tabControl setAction:@selector(tabSelectionChanged:)];
-    [self.tabControl setAutoresizingMask:(NSViewMinXMargin | NSViewMaxXMargin)];
+    [self.tabControl setAutoresizingMask:NSViewNotSizable];
     [self.headerView addSubview:self.tabControl];
 
     self.refreshButton =
@@ -766,22 +774,22 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self.refreshButton setBezelStyle:NSBezelStyleRounded];
     [self.refreshButton setTarget:self];
     [self.refreshButton setAction:@selector(refreshNow:)];
-    [self.refreshButton setAutoresizingMask:NSViewMinXMargin];
+    [self.refreshButton setAutoresizingMask:NSViewNotSizable];
     [self.headerView addSubview:self.refreshButton];
 
     [content addSubview:self.headerView];
 
-    /* Overview View */
+    /* Overview View (attached as initial active tab; inactive tab stays detached) */
     NSRect bodyRect = NSMakeRect(0, 0, cb.size.width, cb.size.height - headerH);
     self.overviewView = [[PLOverviewView alloc] initWithFrame:bodyRect];
     self.overviewView.theme = self.theme;
-    [self.overviewView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+    [self.overviewView setAutoresizingMask:NSViewNotSizable];
     [content addSubview:self.overviewView];
 
-    /* Processes Container */
+    /* Processes Container (detached until Processes tab is selected) */
     self.processesContainer = [[PLSolidView alloc] initWithFrame:bodyRect];
-    [self.processesContainer setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
-    [self.processesContainer setHidden:YES];
+    [self.processesContainer setAutoresizesSubviews:NO];
+    [self.processesContainer setAutoresizingMask:NSViewNotSizable];
 
     CGFloat barY = bodyRect.size.height - 44.0;
     self.searchField =
@@ -789,7 +797,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [[self.searchField cell] setPlaceholderString:@"Filter by name or PID"];
     [self.searchField setTarget:self];
     [self.searchField setAction:@selector(searchChanged:)];
-    [self.searchField setAutoresizingMask:NSViewMinYMargin];
+    [self.searchField setAutoresizingMask:NSViewNotSizable];
     [self.processesContainer addSubview:self.searchField];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(searchTextDidChange:)
@@ -810,7 +818,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self.sortControl setSelectedSegment:0];
     [self.sortControl setTarget:self];
     [self.sortControl setAction:@selector(sortChanged:)];
-    [self.sortControl setAutoresizingMask:NSViewMinYMargin];
+    [self.sortControl setAutoresizingMask:NSViewNotSizable];
     [self.processesContainer addSubview:self.sortControl];
 
     self.endProcessButton =
@@ -820,7 +828,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self.endProcessButton setEnabled:NO];
     [self.endProcessButton setTarget:self];
     [self.endProcessButton setAction:@selector(endSelectedProcess:)];
-    [self.endProcessButton setAutoresizingMask:(NSViewMinXMargin | NSViewMinYMargin)];
+    [self.endProcessButton setAutoresizingMask:NSViewNotSizable];
     [self.processesContainer addSubview:self.endProcessButton];
 
     self.statusLabel = [self _makeLabel:@""
@@ -828,7 +836,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
                                   color:self.theme.secondaryText];
     [self.statusLabel
         setFrame:NSMakeRect(502.0, barY + 6.0, MAX(100.0, bodyRect.size.width - 644.0), 16.0)];
-    [self.statusLabel setAutoresizingMask:(NSViewWidthSizable | NSViewMinYMargin)];
+    [self.statusLabel setAutoresizingMask:NSViewNotSizable];
     [self.processesContainer addSubview:self.statusLabel];
 
     /* Column Header Strip */
@@ -838,7 +846,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
         initWithFrame:NSMakeRect(HM_SPACING_LG_PT, colY,
                                  bodyRect.size.width - HM_SPACING_LG_PT * 2.0, colH)];
     self.tableHeaderView.theme = self.theme;
-    [self.tableHeaderView setAutoresizingMask:(NSViewWidthSizable | NSViewMinYMargin)];
+    [self.tableHeaderView setAutoresizingMask:NSViewNotSizable];
     [self.processesContainer addSubview:self.tableHeaderView];
 
     /* Scrollable Process List */
@@ -851,17 +859,17 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self.processScrollView setAutohidesScrollers:YES];
     [self.processScrollView setBorderType:NSNoBorder];
     [self.processScrollView setDrawsBackground:YES];
-    [self.processScrollView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+    [self.processScrollView setAutoresizingMask:NSViewNotSizable];
 
     self.processListView = [[PLProcessListView alloc]
         initWithFrame:NSMakeRect(0, 0, self.processScrollView.bounds.size.width, 200.0)];
     self.processListView.theme = self.theme;
     self.processListView.target = self;
     self.processListView.selectionAction = @selector(processRowSelected:);
+    [self.processListView setAutoresizingMask:NSViewNotSizable];
     [self.processScrollView setDocumentView:self.processListView];
     [self.processesContainer addSubview:self.processScrollView];
 
-    [content addSubview:self.processesContainer];
     [self _layoutSubviews];
     [self _applyThemeNow];
 }
@@ -934,6 +942,19 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
 
     [self.processScrollView tile];
     NSClipView *clip = [self.processScrollView contentView];
+    if (clip) {
+        NSRect cf = [clip frame];
+        if (cf.size.width < 1.0 || cf.size.height < 1.0) {
+            cf = NSMakeRect(0, 0, listW, scrollH);
+            [clip setFrame:cf];
+        }
+        NSRect cbClip = [clip bounds];
+        if (fabs(cbClip.size.width - cf.size.width) > 0.5 ||
+            fabs(cbClip.size.height - cf.size.height) > 0.5) {
+            [clip setBoundsSize:cf.size];
+        }
+    }
+
     NSRect clipBounds = clip ? [clip bounds] : NSZeroRect;
     CGFloat docW = (clipBounds.size.width >= 1.0) ? clipBounds.size.width : listW;
     docW = MAX(320.0, docW);
@@ -942,14 +963,26 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
     [self.processScrollView tile];
 
-    clipBounds = clip ? [clip bounds] : NSZeroRect;
-    if (clipBounds.size.width >= 320.0 && fabs(clipBounds.size.width - docW) > 0.5) {
-        docW = clipBounds.size.width;
-        clipH = (clipBounds.size.height >= 1.0) ? clipBounds.size.height : scrollH;
-        docH = MAX(clipH, (CGFloat)self.processListView.rows.count * kPLRowHeightPt);
-        [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
-    }
     if (clip) {
+        NSRect cf = [clip frame];
+        NSRect cbClip = [clip bounds];
+        if (fabs(cbClip.size.width - cf.size.width) > 0.5 ||
+            fabs(cbClip.size.height - cf.size.height) > 0.5) {
+            [clip setBoundsSize:cf.size];
+        }
+        clipBounds = [clip bounds];
+        if (clipBounds.size.width >= 320.0 && fabs(clipBounds.size.width - docW) > 0.5) {
+            docW = clipBounds.size.width;
+            clipH = (clipBounds.size.height >= 1.0) ? clipBounds.size.height : scrollH;
+            docH = MAX(clipH, (CGFloat)self.processListView.rows.count * kPLRowHeightPt);
+            [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
+        }
+        NSPoint curOrigin = [clip bounds].origin;
+        CGFloat maxScrollY = MAX(0.0, docH - [clip bounds].size.height);
+        CGFloat clampedY = MIN(MAX(0.0, curOrigin.y), maxScrollY);
+        if (fabs(curOrigin.x) > 0.5 || fabs(curOrigin.y - clampedY) > 0.5) {
+            [clip scrollToPoint:NSMakePoint(0.0, clampedY)];
+        }
         [self.processScrollView reflectScrolledClipView:clip];
     }
     [self _populateTableHeaderLabelsForWidth:docW];
@@ -962,12 +995,26 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
         [NSAppearance setCurrentAppearance:self.theme.appearance];
     }
     if ([self.window isVisible]) {
+        NSView *content = [self.window contentView];
+        NSView *bgView = [content superview];
         [self.window disableFlushWindow];
-        [[self.window contentView] setNeedsDisplay:YES];
+        if (bgView) {
+            [bgView setNeedsDisplay:YES];
+        }
+        [content setNeedsDisplay:YES];
         [self.headerView setNeedsDisplay:YES];
-        [self.overviewView setNeedsDisplay:YES];
-        [self.processesContainer setNeedsDisplay:YES];
-        [self.processListView setNeedsDisplay:YES];
+        if (self.activeTab == 0) {
+            [self.overviewView setNeedsDisplay:YES];
+        } else {
+            [self.processesContainer setNeedsDisplay:YES];
+            [self.tableHeaderView setNeedsDisplay:YES];
+            [self.processScrollView setNeedsDisplay:YES];
+            NSClipView *clip = [self.processScrollView contentView];
+            if (clip) {
+                [clip setNeedsDisplay:YES];
+            }
+            [self.processListView setNeedsDisplay:YES];
+        }
         [self.window display];
         [self.window enableFlushWindow];
         [self.window flushWindow];
@@ -1077,7 +1124,22 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
 - (void)_reloadProcessList {
     NSArray<PLProcessInfo *> *rows = [self _filteredAndSortedProcesses];
     self.processListView.rows = rows;
-    [self _layoutSubviews];
+
+    NSClipView *clip = [self.processScrollView contentView];
+    NSRect clipBounds = clip ? [clip bounds] : NSZeroRect;
+    NSRect curDoc = [self.processListView frame];
+    CGFloat docW =
+        (clipBounds.size.width >= 320.0) ? clipBounds.size.width : MAX(320.0, curDoc.size.width);
+    CGFloat clipH =
+        (clipBounds.size.height >= 1.0) ? clipBounds.size.height : MAX(100.0, curDoc.size.height);
+    CGFloat docH = MAX(clipH, (CGFloat)rows.count * kPLRowHeightPt);
+    if (fabs(curDoc.size.width - docW) > 0.5 || fabs(curDoc.size.height - docH) > 0.5) {
+        [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
+        [self.processScrollView tile];
+        if (clip) {
+            [self.processScrollView reflectScrolledClipView:clip];
+        }
+    }
     [self.processListView setNeedsDisplay:YES];
 
     pid_t sel = self.processListView.selectedPID;
@@ -1085,7 +1147,85 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self.endProcessButton setEnabled:canEnd];
 }
 
+typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds);
+
+- (BOOL)_syncWindowSizeFromSkyLightIfNeeded {
+    if (!self.window || ![self.window isVisible])
+        return NO;
+    SEL cidSel = NSSelectorFromString(@"_slsConnection");
+    SEL widSel = NSSelectorFromString(@"_slsWindowID");
+    if (![self.window respondsToSelector:cidSel] || ![self.window respondsToSelector:widSel])
+        return NO;
+
+    static PLSLSGetWindowBoundsFn sGetBounds = NULL;
+    static BOOL sLookedUp = NO;
+    if (!sLookedUp) {
+        sLookedUp = YES;
+        sGetBounds = (PLSLSGetWindowBoundsFn)dlsym(RTLD_DEFAULT, "SLSGetWindowBounds");
+    }
+    if (!sGetBounds)
+        return NO;
+
+    int cid = ((int (*)(id, SEL))[self.window methodForSelector:cidSel])(self.window, cidSel);
+    unsigned int wid =
+        ((unsigned int (*)(id, SEL))[self.window methodForSelector:widSel])(self.window, widSel);
+    if (cid == 0 || wid == 0)
+        return NO;
+
+    CGRect slBounds = CGRectZero;
+    if (sGetBounds(cid, wid, &slBounds) != 0)
+        return NO;
+    if (slBounds.size.width < 1.0 || slBounds.size.height < 1.0)
+        return NO;
+
+    double scale = (double)[self.window backingScaleFactor];
+    if (scale < 1.0 || scale > 4.0)
+        scale = 1.0;
+
+    double newW = round((double)slBounds.size.width / scale);
+    double newH = round((double)slBounds.size.height / scale);
+    NSSize minSz = [self.window minSize];
+    if (minSz.width > 0.0 && newW < minSz.width)
+        newW = minSz.width;
+    if (minSz.height > 0.0 && newH < minSz.height)
+        newH = minSz.height;
+
+    NSRect curFrame = [self.window frame];
+    if (fabs(newW - (double)curFrame.size.width) < 1.0 &&
+        fabs(newH - (double)curFrame.size.height) < 1.0) {
+        return NO;
+    }
+
+    double physScreenH = 0.0;
+    SEL shSel = NSSelectorFromString(@"_slsScreenHeight");
+    if ([self.window respondsToSelector:shSel]) {
+        physScreenH = (double)((CGFloat (*)(id, SEL))[self.window methodForSelector:shSel])(
+            self.window, shSel);
+    }
+    if (physScreenH <= 0.0) {
+        NSScreen *scr = [self.window screen] ?: [NSScreen mainScreen];
+        physScreenH = scr ? ((double)[scr frame].size.height * scale) : 800.0;
+    }
+
+    double logX = (double)slBounds.origin.x / scale;
+    double logY = (physScreenH - (double)slBounds.origin.y) / scale - newH;
+    NSRect newFrame = NSMakeRect((CGFloat)logX, (CGFloat)logY, (CGFloat)newW, (CGFloat)newH);
+    [self.window setFrame:newFrame display:NO];
+    NSPoint postOrigin = [self.window frame].origin;
+    if (fabs(postOrigin.x - newFrame.origin.x) > 0.5 ||
+        fabs(postOrigin.y - newFrame.origin.y) > 0.5) {
+        [self.window setFrameOrigin:newFrame.origin];
+    }
+    return YES;
+}
+
+- (void)_pollSkyLightWindowSize:(NSTimer *)timer {
+    (void)timer;
+    [self _syncWindowSizeFromSkyLightIfNeeded];
+}
+
 - (void)_sampleAndUpdateUI {
+    [self _syncWindowSizeFromSkyLightIfNeeded];
     [self _refreshThemeFromSystem];
     PLSystemSnapshot *snap = [self.collector collectSnapshot];
     self.latestSnapshot = snap;
@@ -1101,22 +1241,37 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
                                             [PLMetricsCollector formatUptime:snap.uptimeSeconds],
                                             snap.cpuCoreCount,
                                             (unsigned long)snap.processes.count]];
+    [self.headerView setNeedsDisplayInRect:[self.subtitleLabel frame]];
 
     self.overviewView.snapshot = snap;
     self.overviewView.cpuHistory = self.cpuHistory;
-    [self.overviewView setNeedsDisplay:YES];
-
-    [self _reloadProcessList];
-    [self _presentWindowImmediately];
+    if (self.activeTab == 0) {
+        [self.overviewView setNeedsDisplay:YES];
+    } else {
+        [self _reloadProcessList];
+    }
 }
 
 /* ---- Actions ---- */
 
 - (void)_switchToTab:(NSInteger)idx {
+    [self _syncWindowSizeFromSkyLightIfNeeded];
     self.activeTab = (idx == 1) ? 1 : 0;
     [self.tabControl setSelectedSegment:self.activeTab];
-    [self.overviewView setHidden:(self.activeTab != 0)];
-    [self.processesContainer setHidden:(self.activeTab != 1)];
+    NSView *content = [self.window contentView];
+    if (self.activeTab == 0) {
+        [self.processesContainer removeFromSuperview];
+        if (content && [self.overviewView superview] != content) {
+            [content addSubview:self.overviewView];
+        }
+        [self.overviewView setHidden:NO];
+    } else {
+        [self.overviewView removeFromSuperview];
+        if (content && [self.processesContainer superview] != content) {
+            [content addSubview:self.processesContainer];
+        }
+        [self.processesContainer setHidden:NO];
+    }
     [self _layoutSubviews];
     if (self.activeTab == 1) {
         [self _reloadProcessList];
@@ -1152,20 +1307,17 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     (void)sender;
     self.searchQuery = [self.searchField stringValue] ?: @"";
     [self _reloadProcessList];
-    [self _presentWindowImmediately];
 }
 
 - (void)searchTextDidChange:(NSNotification *)note {
     (void)note;
     self.searchQuery = [self.searchField stringValue] ?: @"";
     [self _reloadProcessList];
-    [self _presentWindowImmediately];
 }
 
 - (void)sortChanged:(NSSegmentedControl *)sender {
     self.sortColumn = (PLSortColumn)[sender selectedSegment];
     [self _reloadProcessList];
-    [self _presentWindowImmediately];
 }
 
 - (void)processRowSelected:(id)sender {
@@ -1175,8 +1327,8 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self.endProcessButton setEnabled:canEnd];
     if (sel > 0) {
         [self.statusLabel setStringValue:[NSString stringWithFormat:@"Selected PID %d", (int)sel]];
+        [self.processesContainer setNeedsDisplayInRect:[self.statusLabel frame]];
     }
-    [self _presentWindowImmediately];
 }
 
 - (void)endSelectedProcess:(id)sender {
@@ -1191,7 +1343,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     } else {
         [self.statusLabel setStringValue:(err ?: @"Unable to end process")];
     }
-    [self _presentWindowImmediately];
+    [self.processesContainer setNeedsDisplayInRect:[self.statusLabel frame]];
 }
 
 /* ---- NSWindowDelegate & NSApplicationDelegate ---- */
@@ -1201,6 +1353,33 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self _layoutSubviews];
     [self _reloadProcessList];
     [self _presentWindowImmediately];
+    if (getenv("PULSE_DEBUG_RESIZE") != NULL) {
+        NSView *c = [self.window contentView];
+        fprintf(stderr,
+                "PULSE_RESIZE win=%.0fx%.0f content=%.0fx%.0f vis=%.0fx%.0f "
+                "hdrVis=%.0fx%.0f tblVis=%.0fx%.0f svVis=%.0fx%.0f\n",
+                [self.window frame].size.width, [self.window frame].size.height,
+                [c frame].size.width, [c frame].size.height, [c visibleRect].size.width,
+                [c visibleRect].size.height, [self.headerView visibleRect].size.width,
+                [self.headerView visibleRect].size.height,
+                [self.tableHeaderView visibleRect].size.width,
+                [self.tableHeaderView visibleRect].size.height,
+                [self.processScrollView visibleRect].size.width,
+                [self.processScrollView visibleRect].size.height);
+        fflush(stderr);
+    }
+}
+
+- (void)windowDidEndLiveResize:(NSNotification *)notification {
+    (void)notification;
+    [self _layoutSubviews];
+    [self _reloadProcessList];
+    [self _presentWindowImmediately];
+}
+
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    (void)notification;
+    [self _syncWindowSizeFromSkyLightIfNeeded];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -1235,18 +1414,23 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     __weak PLAppController *weakLaunchSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         [weakLaunchSelf _refreshThemeFromSystem];
-        [weakLaunchSelf _presentWindowImmediately];
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_MSEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{
-                       [weakLaunchSelf _presentWindowImmediately];
+                       [weakLaunchSelf _sampleAndUpdateUI];
                    });
 
-    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:1.5
+    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:2.0
                                                          target:self
                                                        selector:@selector(refreshNow:)
                                                        userInfo:nil
                                                         repeats:YES];
+    self.resizeSyncTimer =
+        [NSTimer scheduledTimerWithTimeInterval:0.25
+                                         target:self
+                                       selector:@selector(_pollSkyLightWindowSize:)
+                                       userInfo:nil
+                                        repeats:YES];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
@@ -1290,12 +1474,123 @@ static BOOL PLVerifyProcessesLayout(PLAppController *ctrl) {
     return YES;
 }
 
+static BOOL PLVerifyNoResizeOcclusion(PLAppController *ctrl, CGFloat expectedWinW) {
+    if (!PLVerifyProcessesLayout(ctrl))
+        return NO;
+    NSView *content = [ctrl.window contentView];
+    if (!content)
+        return NO;
+    /* Inactive Overview tab must be detached so no hidden sibling can occlude Processes. */
+    if ([ctrl.overviewView superview] != nil)
+        return NO;
+    if ([ctrl.processesContainer superview] != content)
+        return NO;
+    if ([content subviews].count != 2)
+        return NO;
+
+    NSRect cb = [content bounds];
+    if (fabs(cb.size.width - expectedWinW) > 4.0)
+        return NO;
+    NSRect pcFrame = [ctrl.processesContainer frame];
+    if (fabs(pcFrame.size.width - cb.size.width) > 1.0)
+        return NO;
+
+    CGFloat expectedListW = MAX(320.0, cb.size.width - HM_SPACING_LG_PT * 2.0);
+    NSRect hdrFrame = [ctrl.tableHeaderView frame];
+    NSRect svFrame = [ctrl.processScrollView frame];
+    if (fabs(hdrFrame.size.width - expectedListW) > 1.0 ||
+        fabs(svFrame.size.width - expectedListW) > 1.0)
+        return NO;
+
+    NSClipView *clip = [ctrl.processScrollView contentView];
+    if (!clip)
+        return NO;
+    NSRect cf = [clip frame];
+    NSRect clipB = [clip bounds];
+    if (fabs(cf.size.width - clipB.size.width) > 1.0 ||
+        fabs(cf.size.height - clipB.size.height) > 1.0)
+        return NO;
+    if (fabs(clipB.origin.x) > 0.5)
+        return NO;
+    NSRect docF = [ctrl.processListView frame];
+    if (fabs(docF.size.width - clipB.size.width) > 1.0)
+        return NO;
+    if (ctrl.processListView.rows.count > 0 && docF.size.height + 0.5 < clipB.size.height)
+        return NO;
+
+    /* Offscreen repaint verification: draw processListView at resized bounds and confirm
+       the pre-resize left/top region (rows 1..14, PID/Name columns) paints non-blank pixels. */
+    NSInteger bmpW = (NSInteger)MIN(1200.0, MAX(320.0, floor(docF.size.width)));
+    NSInteger bmpH = (NSInteger)MIN(420.0, MAX(120.0, floor(clipB.size.height)));
+    NSBitmapImageRep *rep =
+        [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                pixelsWide:bmpW
+                                                pixelsHigh:bmpH
+                                             bitsPerSample:8
+                                           samplesPerPixel:4
+                                                  hasAlpha:YES
+                                                  isPlanar:NO
+                                            colorSpaceName:NSCalibratedRGBColorSpace
+                                               bytesPerRow:bmpW * 4
+                                              bitsPerPixel:32];
+    if (!rep)
+        return NO;
+    NSGraphicsContext *prevCtx = [NSGraphicsContext currentContext];
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    if (!ctx)
+        return NO;
+    [NSGraphicsContext setCurrentContext:ctx];
+    [ctrl.processListView drawRect:NSMakeRect(0, 0, (CGFloat)bmpW, (CGFloat)bmpH)];
+    [ctx flushGraphics];
+    [NSGraphicsContext setCurrentContext:prevCtx];
+
+    const unsigned char *px = [rep bitmapData];
+    if (!px)
+        return NO;
+    /* Sample pixel variance in the left/top region (x in [10..340], y in [0..bmpH-1]). */
+    unsigned char r0 = px[0], g0 = px[1], b0 = px[2];
+    NSUInteger diffPixels = 0;
+    NSInteger sampleMaxX = MIN(bmpW, 340);
+    for (NSInteger y = 0; y < bmpH; y += 2) {
+        const unsigned char *row = px + y * (bmpW * 4);
+        for (NSInteger x = 10; x < sampleMaxX; x += 2) {
+            const unsigned char *p = row + x * 4;
+            int dr = (int)p[0] - (int)r0;
+            int dg = (int)p[1] - (int)g0;
+            int db = (int)p[2] - (int)b0;
+            if (dr * dr + dg * dg + db * db > 200) {
+                diffPixels++;
+            }
+        }
+    }
+    return (diffPixels >= 40);
+}
+
+static void PLBurnBriefCPU(void) {
+    /* Deterministic ~45ms user-space work so self-PID delta CPU % is measurably > 0. */
+    struct timeval t0, t1;
+    gettimeofday(&t0, NULL);
+    volatile uint64_t acc = 0;
+    for (;;) {
+        for (int i = 0; i < 200000; i++) {
+            acc = (acc * 1103515245ULL + (uint64_t)i + 12345ULL);
+        }
+        gettimeofday(&t1, NULL);
+        int64_t elapsedUs = ((int64_t)t1.tv_sec - (int64_t)t0.tv_sec) * 1000000LL +
+                            ((int64_t)t1.tv_usec - (int64_t)t0.tv_usec);
+        if (elapsedUs >= 45000LL) {
+            break;
+        }
+    }
+    (void)acc;
+}
+
 static int PLRunSelfTest(void) {
     @autoreleasepool {
         int fails = 0;
         PLMetricsCollector *collector = [[PLMetricsCollector alloc] init];
         (void)[collector collectSnapshot];
-        usleep(60000);
+        PLBurnBriefCPU();
         PLSystemSnapshot *snap = [collector collectSnapshot];
 
         int cpuOk = (snap.cpuOK && snap.cpuCoreCount >= 1) ? 1 : 0;
@@ -1303,6 +1598,21 @@ static int PLRunSelfTest(void) {
         NSUInteger procCount = snap.processes.count;
         int diskOk = (snap.diskOK && snap.diskTotalBytes > 0) ? 1 : 0;
         int uptimeOk = snap.uptimeOK ? 1 : 0;
+
+        pid_t selfPid = getpid();
+        double selfCpu = 0.0;
+        uint64_t selfRss = 0;
+        NSUInteger nonZeroRssCount = 0;
+        for (PLProcessInfo *p in snap.processes) {
+            if (p.rssBytes > 0) {
+                nonZeroRssCount++;
+            }
+            if (p.pid == selfPid) {
+                selfCpu = p.cpuPercent;
+                selfRss = p.rssBytes;
+            }
+        }
+        int procMetricsOk = (selfCpu > 0.0 && selfRss > 0 && nonZeroRssCount >= 1) ? 1 : 0;
 
         PLTheme *light = [PLTheme themeForDark:NO];
         PLTheme *dark = [PLTheme themeForDark:YES];
@@ -1317,21 +1627,29 @@ static int PLRunSelfTest(void) {
         ctrl.latestSnapshot = snap;
         [ctrl _switchToTab:1];
         BOOL layoutOk = PLVerifyProcessesLayout(ctrl);
+        BOOL noOcclusionOk = PLVerifyNoResizeOcclusion(ctrl, 880.0);
         NSNotification *resizeNote =
             [NSNotification notificationWithName:NSWindowDidResizeNotification object:ctrl.window];
         if (layoutOk) {
             [ctrl.window setFrame:NSMakeRect(100, 90, 720, 500) display:NO];
             [ctrl windowDidResize:resizeNote];
             layoutOk = PLVerifyProcessesLayout(ctrl);
+            noOcclusionOk = noOcclusionOk && PLVerifyNoResizeOcclusion(ctrl, 720.0);
         }
         if (layoutOk) {
             [ctrl.window setFrame:NSMakeRect(100, 90, 1100, 700) display:NO];
             [ctrl windowDidResize:resizeNote];
             layoutOk = PLVerifyProcessesLayout(ctrl);
+            noOcclusionOk = noOcclusionOk && PLVerifyNoResizeOcclusion(ctrl, 1100.0);
+        }
+        if (layoutOk) {
+            [ctrl refreshNow:nil];
+            noOcclusionOk = noOcclusionOk && PLVerifyNoResizeOcclusion(ctrl, 1100.0);
         }
         [ctrl.window setDelegate:nil];
         [ctrl.window orderOut:nil];
         int procsLayoutOk = layoutOk ? 1 : 0;
+        int resizeNoOcclusionOk = noOcclusionOk ? 1 : 0;
 
         printf("CHECK PULSE_CPU_OK: %d\n", cpuOk);
         printf("CHECK PULSE_MEM_OK: %d\n", memOk);
@@ -1340,6 +1658,9 @@ static int PLRunSelfTest(void) {
         printf("CHECK PULSE_UPTIME_OK: %d\n", uptimeOk);
         printf("CHECK PULSE_THEME_OK: %d\n", themeOk);
         printf("CHECK PULSE_PROCESSES_LAYOUT_OK: %d\n", procsLayoutOk);
+        printf("CHECK PULSE_RESIZE_NO_OCCLUSION_OK: %d\n", resizeNoOcclusionOk);
+        printf("CHECK PULSE_PROC_METRICS_OK: %d (self_cpu=%.1f%% self_rss=%llu nonzero_rss=%lu)\n",
+               procMetricsOk, selfCpu, (unsigned long long)selfRss, (unsigned long)nonZeroRssCount);
 
         if (!cpuOk)
             fails++;
@@ -1354,6 +1675,10 @@ static int PLRunSelfTest(void) {
         if (!themeOk)
             fails++;
         if (!procsLayoutOk)
+            fails++;
+        if (!resizeNoOcclusionOk)
+            fails++;
+        if (!procMetricsOk)
             fails++;
 
         printf("PULSE_SELF_TEST_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
