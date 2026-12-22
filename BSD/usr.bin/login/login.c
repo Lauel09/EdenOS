@@ -239,7 +239,10 @@ main(int argc, char *argv[])
 	    pw->pw_shell : "/bin/sh", overwrite);
 	setenv("USER", pw->pw_name, 1);
 	setenv("LOGNAME", pw->pw_name, 1);
-	setenv("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", overwrite);
+	/* Homebrew's prefix is user-writable: search it last, and never for root. */
+	setenv("PATH", pw->pw_uid == 0 ?
+	    "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" :
+	    "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin", overwrite);
 	if (getenv("TERM") == NULL)
 		setenv("TERM", "xterm-256color", 1);
 
