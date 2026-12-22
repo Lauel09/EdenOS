@@ -113,6 +113,7 @@ run_host_checks() {
     grep -q "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS .*unsuppressed=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_COLD_DARK_PAINT=PASS dark=1 win_app=1 unsuppressed=1 content=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_SIDEBAR_RATIO=PASS .*right_pane=1$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 deferred=1 first_click=1 second_click=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_RESULT=PASS FAILS=0$" "$OUT/host-smoke.log"
 
     local host_probe="$OUT/host-probe"
@@ -263,6 +264,7 @@ PY
     check  "GUI shell immediate idle click flush" "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS .*unsuppressed=1$"
     check  "GUI shell fresh Dark Mode cold paint" "^SS_GUI_SMOKE_COLD_DARK_PAINT=PASS dark=1 win_app=1 unsuppressed=1 content=1$"
     check  "GUI shell 1x & 2x sidebar width ratio <=32%" "^SS_GUI_SMOKE_SIDEBAR_RATIO=PASS .*right_pane=1$"
+    check  "GUI shell 1st sidebar click immediate switch" "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 deferred=1 first_click=1 second_click=1$"
     check  "GUI smoke exit code 0" "^GUI_SMOKE_RC=0$"
     check  "Pane 1: About sysctl/statvfs" "PASS  ABOUT_SYSCTL_STATVFS"
     check  "Pane 2: Wallpapers staged & thumbnail" "PASS  WALLPAPER_STAGED_AND_THUMBNAIL"
