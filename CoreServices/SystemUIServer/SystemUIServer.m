@@ -301,6 +301,80 @@ static struct {
     sui_ct_font_t font_mb_bold;
 } g_gfx;
 
+static void sui_gfx_reload_fonts_locked(void) {
+    if (g_gfx.font_mb_bold && g_gfx.font_mb_bold != g_gfx.font_bold_13)
+        CFRelease((CFTypeRef)g_gfx.font_mb_bold);
+    if (g_gfx.font_mb_reg && g_gfx.font_mb_reg != g_gfx.font_reg_13)
+        CFRelease((CFTypeRef)g_gfx.font_mb_reg);
+    g_gfx.font_mb_bold = NULL;
+    g_gfx.font_mb_reg = NULL;
+    if (g_gfx.font_reg_11) {
+        CFRelease((CFTypeRef)g_gfx.font_reg_11);
+        g_gfx.font_reg_11 = NULL;
+    }
+    if (g_gfx.font_bold_11) {
+        CFRelease((CFTypeRef)g_gfx.font_bold_11);
+        g_gfx.font_bold_11 = NULL;
+    }
+    if (g_gfx.font_reg_12) {
+        CFRelease((CFTypeRef)g_gfx.font_reg_12);
+        g_gfx.font_reg_12 = NULL;
+    }
+    if (g_gfx.font_bold_12) {
+        CFRelease((CFTypeRef)g_gfx.font_bold_12);
+        g_gfx.font_bold_12 = NULL;
+    }
+    if (g_gfx.font_reg_13) {
+        CFRelease((CFTypeRef)g_gfx.font_reg_13);
+        g_gfx.font_reg_13 = NULL;
+    }
+    if (g_gfx.font_bold_13) {
+        CFRelease((CFTypeRef)g_gfx.font_bold_13);
+        g_gfx.font_bold_13 = NULL;
+    }
+    if (g_gfx.font_bold_20) {
+        CFRelease((CFTypeRef)g_gfx.font_bold_20);
+        g_gfx.font_bold_20 = NULL;
+    }
+    g_gfx.has_ct = 0;
+
+    if (!(g_gfx.rgb_cs && g_gfx.CGBitmapContextCreate && g_gfx.CGContextRelease &&
+          g_gfx.CGColorCreate && g_gfx.CGColorRelease && g_gfx.CTFontCreateUIFontForLanguage &&
+          g_gfx.CTLineCreateWithAttributedString && g_gfx.CTLineDraw &&
+          g_gfx.CTLineGetTypographicBounds && g_gfx.kCTFontAttr && g_gfx.kCTFgColorAttr))
+        return;
+
+    /* 2 = kCTFontUIFontSystem (Regular), 3 = kCTFontUIFontEmphasizedSystem (Bold).
+     * Create fonts at physical pixel size (pt * g_scale) so CTLineDraw runs with
+     * an identity CTM (matching SLChromeRender.c) and never clips at 2x Retina. */
+    double fs = hm_clamp_scale(g_scale);
+    g_gfx.font_reg_11 = g_gfx.CTFontCreateUIFontForLanguage(2, HM_FONT_CAPTION_PT * fs, NULL);
+    g_gfx.font_bold_11 = g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_CAPTION_PT * fs, NULL);
+    g_gfx.font_reg_12 = g_gfx.CTFontCreateUIFontForLanguage(2, HM_FONT_MONO_PT * fs, NULL);
+    g_gfx.font_bold_12 = g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_MONO_PT * fs, NULL);
+    g_gfx.font_reg_13 = g_gfx.CTFontCreateUIFontForLanguage(2, HM_FONT_MENUBAR_PT * fs, NULL);
+    g_gfx.font_bold_13 = g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_MENUBAR_PT * fs, NULL);
+    g_gfx.font_bold_20 = g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_TITLE2_PT * fs, NULL);
+    if (g_gfx.CTFontCreateWithName) {
+        g_gfx.font_mb_bold =
+            g_gfx.CTFontCreateWithName(CFSTR("Inter-SemiBold"), HM_FONT_MENUBAR_PT * fs, NULL);
+        if (!g_gfx.font_mb_bold)
+            g_gfx.font_mb_bold =
+                g_gfx.CTFontCreateWithName(CFSTR("Helvetica-Bold"), HM_FONT_MENUBAR_PT * fs, NULL);
+        g_gfx.font_mb_reg =
+            g_gfx.CTFontCreateWithName(CFSTR("Inter-Medium"), HM_FONT_MENUBAR_PT * fs, NULL);
+        if (!g_gfx.font_mb_reg)
+            g_gfx.font_mb_reg =
+                g_gfx.CTFontCreateWithName(CFSTR("Helvetica"), HM_FONT_MENUBAR_PT * fs, NULL);
+    }
+    if (!g_gfx.font_mb_bold)
+        g_gfx.font_mb_bold = g_gfx.font_bold_13;
+    if (!g_gfx.font_mb_reg)
+        g_gfx.font_mb_reg = g_gfx.font_reg_13;
+    if (g_gfx.font_reg_13 && g_gfx.font_bold_13)
+        g_gfx.has_ct = 1;
+}
+
 static void sui_gfx_init(void) {
     if (g_gfx.inited)
         return;
@@ -357,46 +431,7 @@ static void sui_gfx_init(void) {
             g_gfx.kCTFontAttr = *pFontAttr;
         if (pColorAttr)
             g_gfx.kCTFgColorAttr = *pColorAttr;
-
-        if (g_gfx.CGBitmapContextCreate && g_gfx.CGContextRelease && g_gfx.CGColorCreate &&
-            g_gfx.CGColorRelease && g_gfx.CTFontCreateUIFontForLanguage &&
-            g_gfx.CTLineCreateWithAttributedString && g_gfx.CTLineDraw &&
-            g_gfx.CTLineGetTypographicBounds && g_gfx.kCTFontAttr && g_gfx.kCTFgColorAttr) {
-            /* 2 = kCTFontUIFontSystem (Regular), 3 = kCTFontUIFontEmphasizedSystem (Bold).
-             * Create fonts at physical pixel size (pt * g_scale) so CTLineDraw runs with
-             * an identity CTM (matching SLChromeRender.c) and never clips at 2x Retina. */
-            double fs = hm_clamp_scale(g_scale);
-            g_gfx.font_reg_11 =
-                g_gfx.CTFontCreateUIFontForLanguage(2, HM_FONT_CAPTION_PT * fs, NULL);
-            g_gfx.font_bold_11 =
-                g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_CAPTION_PT * fs, NULL);
-            g_gfx.font_reg_12 = g_gfx.CTFontCreateUIFontForLanguage(2, HM_FONT_MONO_PT * fs, NULL);
-            g_gfx.font_bold_12 = g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_MONO_PT * fs, NULL);
-            g_gfx.font_reg_13 =
-                g_gfx.CTFontCreateUIFontForLanguage(2, HM_FONT_MENUBAR_PT * fs, NULL);
-            g_gfx.font_bold_13 =
-                g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_MENUBAR_PT * fs, NULL);
-            g_gfx.font_bold_20 =
-                g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_TITLE2_PT * fs, NULL);
-            if (g_gfx.CTFontCreateWithName) {
-                g_gfx.font_mb_bold = g_gfx.CTFontCreateWithName(CFSTR("Inter-SemiBold"),
-                                                                HM_FONT_MENUBAR_PT * fs, NULL);
-                if (!g_gfx.font_mb_bold)
-                    g_gfx.font_mb_bold = g_gfx.CTFontCreateWithName(CFSTR("Helvetica-Bold"),
-                                                                    HM_FONT_MENUBAR_PT * fs, NULL);
-                g_gfx.font_mb_reg = g_gfx.CTFontCreateWithName(CFSTR("Inter-Medium"),
-                                                               HM_FONT_MENUBAR_PT * fs, NULL);
-                if (!g_gfx.font_mb_reg)
-                    g_gfx.font_mb_reg = g_gfx.CTFontCreateWithName(CFSTR("Helvetica"),
-                                                                   HM_FONT_MENUBAR_PT * fs, NULL);
-            }
-            if (!g_gfx.font_mb_bold)
-                g_gfx.font_mb_bold = g_gfx.font_bold_13;
-            if (!g_gfx.font_mb_reg)
-                g_gfx.font_mb_reg = g_gfx.font_reg_13;
-            if (g_gfx.font_reg_13 && g_gfx.font_bold_13)
-                g_gfx.has_ct = 1;
-        }
+        sui_gfx_reload_fonts_locked();
     }
 
     if (cui && g_gfx.CGImageGetWidth && g_gfx.CGImageGetHeight && g_gfx.CGImageGetBytesPerRow &&
@@ -1789,11 +1824,11 @@ static void sui_write_ready_locked(void) {
     uint32_t open_surf =
         ((g_active_menu_idx >= 0) ? 1u : 0u) + ((g_active_popover != SUI_POPOVER_NONE) ? 1u : 0u);
     fprintf(f,
-            "ready=1 pid=%d x=%d y=0 w=%d h=%d dark=%d scale=%.1f popover=%u menu=%d submenu=%d "
-            "open_surfaces=%u clock=\"%s\" net=%d wifi=%d vol=%.2f muted=%d\n",
-            (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H, g_dark_mode, g_scale,
-            g_active_popover, g_active_menu_idx, g_active_submenu_row, open_surf, g_clock_str,
-            g_net_up, g_wifi_up, g_audio_vol, g_audio_muted);
+            "ready=1 pid=%d x=%d y=0 w=%d h=%d disp_w=%d disp_h=%d dark=%d scale=%.1f popover=%u "
+            "menu=%d submenu=%d open_surfaces=%u clock=\"%s\" net=%d wifi=%d vol=%.2f muted=%d\n",
+            (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H, g_disp_w, g_disp_h, g_dark_mode,
+            g_scale, g_active_popover, g_active_menu_idx, g_active_submenu_row, open_surf,
+            g_clock_str, g_net_up, g_wifi_up, g_audio_vol, g_audio_muted);
     for (int i = 0; i < g_mb_title_count; i++) {
         fprintf(f, "menubar[%d]=%s cx=%d cy=%d x=%d w=%d\n", i, g_mb_titles[i].title,
                 g_mb_titles[i].x + g_mb_titles[i].w / 2, SUI_STRIP_H / 2, g_mb_titles[i].x,
@@ -3911,6 +3946,129 @@ static void sui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef e
     [pool release];
 }
 
+static int sui_query_display_geometry(int *out_w_px, int *out_h_px, double *out_scale) {
+    if (g_carender == MACH_PORT_NULL)
+        return -1;
+
+    union {
+        ca_msg_desktop_ctrl_req_t req;
+        ca_msg_desktop_ctrl_rep_t rep;
+        uint8_t pad[sizeof(ca_msg_desktop_ctrl_rep_t) + 64];
+    } u;
+    memset(&u, 0, sizeof(u));
+    mach_port_t rp = mig_get_reply_port();
+    u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    u.req.header.msgh_size = sizeof(u.req);
+    u.req.header.msgh_remote_port = g_carender;
+    u.req.header.msgh_local_port = rp;
+    u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
+    u.req.action = CA_DESKTOP_ACT_QUERY;
+    if (mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
+                 sizeof(u.req), sizeof(u), rp, 2000, MACH_PORT_NULL) != KERN_SUCCESS ||
+        u.rep.disp_width == 0 || u.rep.disp_height == 0)
+        return -1;
+
+    if (out_w_px)
+        *out_w_px = (int)u.rep.disp_width;
+    if (out_h_px)
+        *out_h_px = (int)u.rep.disp_height;
+    if (out_scale) {
+        double backing_scale = 1.0;
+        if (SLSGetDisplayBackingScaleFactor(0, &backing_scale) == kSLSErrorSuccess &&
+            backing_scale >= 1.5)
+            *out_scale = hm_clamp_scale(2.0);
+        else
+            *out_scale = hm_clamp_scale(1.0);
+    }
+    return 0;
+}
+
+/* Dynamically reflow strip, popovers, and menus whenever SkyLight display
+ * resolution or HiDPI backing scale changes (e.g., Displays -> Apply Mode). */
+static int sui_sync_display_geometry_locked(int new_w_px, int new_h_px, double new_scale) {
+    if (new_w_px <= 0 || new_h_px <= 0)
+        return 0;
+    double clamped_scale = hm_clamp_scale(new_scale);
+    int new_scale_i = (int)llround(clamped_scale);
+    if (new_w_px == g_disp_w_px && new_h_px == g_disp_h_px && new_scale_i == g_scale_i)
+        return 0;
+
+    int scale_changed = (new_scale_i != g_scale_i);
+    g_disp_w_px = new_w_px;
+    g_disp_h_px = new_h_px;
+    g_scale = clamped_scale;
+    g_scale_i = new_scale_i;
+    g_disp_w = (int)llround(hm_px_to_pt((double)g_disp_w_px, g_scale));
+    g_disp_h = (int)llround(hm_px_to_pt((double)g_disp_h_px, g_scale));
+    g_strip_x = g_disp_w - SUI_STRIP_W;
+    if (g_strip_x < 0)
+        g_strip_x = 0;
+
+    sui_dismiss_all_locked();
+
+    float strip_x_px = (float)hm_pt_to_px((double)g_strip_x, g_scale);
+    if (scale_changed) {
+        int sw_px = (int)hm_pt_to_px((double)SUI_STRIP_W, g_scale);
+        int sh_px = (int)hm_pt_to_px((double)SUI_STRIP_H, g_scale);
+        if (g_wid != 0) {
+            CGRect sr = CGRectMake(0, 0, (CGFloat)sw_px, (CGFloat)sh_px);
+            CGSRegionRef rgn = NULL;
+            if (SLSNewRegionWithRect(&sr, &rgn) == kSLSErrorSuccess && rgn) {
+                (void)SLSSetWindowShape(g_cid, g_wid, strip_x_px, 0.0f, rgn);
+                SLSReleaseRegion(rgn);
+            }
+            IOSurfaceRef ns = sui_create_surface(sw_px, sh_px);
+            if (ns && sui_sls_set_surface(g_wid, ns) == 0) {
+                if (g_surf)
+                    CFRelease(g_surf);
+                g_surf = ns;
+                g_surf_attached = 1;
+            } else if (ns) {
+                CFRelease(ns);
+            }
+        }
+        if (g_pop_wid != 0) {
+            int pw_px = (int)hm_pt_to_px((double)SUI_POP_W, g_scale);
+            int ph_px = (int)hm_pt_to_px((double)SUI_POP_H, g_scale);
+            int px_pt = g_disp_w - SUI_POP_W - 8;
+            if (px_pt < 0)
+                px_pt = 0;
+            CGRect pr = CGRectMake(0, 0, (CGFloat)pw_px, (CGFloat)ph_px);
+            CGSRegionRef prgn = NULL;
+            if (SLSNewRegionWithRect(&pr, &prgn) == kSLSErrorSuccess && prgn) {
+                (void)SLSSetWindowShape(
+                    g_cid, g_pop_wid, (float)hm_pt_to_px((double)px_pt, g_scale),
+                    (float)hm_pt_to_px((double)(SUI_STRIP_H + 4), g_scale), prgn);
+                SLSReleaseRegion(prgn);
+            }
+            IOSurfaceRef nps = sui_create_surface(pw_px, ph_px);
+            if (nps && sui_sls_set_surface(g_pop_wid, nps) == 0) {
+                if (g_pop_surf)
+                    CFRelease(g_pop_surf);
+                g_pop_surf = nps;
+                g_pop_surf_attached = 1;
+            } else if (nps) {
+                CFRelease(nps);
+            }
+        }
+        /* Force menu & submenu surfaces to reallocate at the new scale on next open */
+        g_menu_surf_h = 0;
+        g_submenu_surf_h = 0;
+        sui_gfx_reload_fonts_locked();
+        sui_invalidate_sym_cache_locked();
+        sui_apply_window_materials_locked();
+        sui_sync_menubar_titles_locked();
+    } else if (g_wid != 0) {
+        CGPoint pt = CGPointMake((CGFloat)strip_x_px, 0.0f);
+        SLSMoveWindow(g_cid, g_wid, &pt);
+    }
+
+    fprintf(stderr,
+            "SYSTEMUISERVER: display geometry updated %dx%d@%dx -> logical=%dx%d strip_x=%d\n",
+            g_disp_w_px, g_disp_h_px, g_scale_i, g_disp_w, g_disp_h, g_strip_x);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -3946,37 +4104,30 @@ int main(int argc, char **argv) {
 
     (void)mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_dead_port);
 
-    /* Query live display dimensions & HiDPI backing scale from SkyLightServer */
-    {
-        union {
-            ca_msg_desktop_ctrl_req_t req;
-            ca_msg_desktop_ctrl_rep_t rep;
-            uint8_t pad[sizeof(ca_msg_desktop_ctrl_rep_t) + 64];
-        } u;
-        memset(&u, 0, sizeof(u));
-        mach_port_t rp = mig_get_reply_port();
-        u.req.header.msgh_bits =
-            MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
-        u.req.header.msgh_size = sizeof(u.req);
-        u.req.header.msgh_remote_port = g_carender;
-        u.req.header.msgh_local_port = rp;
-        u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
-        u.req.action = CA_DESKTOP_ACT_QUERY;
-        if (mach_msg(&u.req.header,
-                     MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
-                     sizeof(u.req), sizeof(u), rp, 2000, MACH_PORT_NULL) == KERN_SUCCESS &&
-            u.rep.disp_width > 0 && u.rep.disp_height > 0) {
-            g_disp_w_px = (int)u.rep.disp_width;
-            g_disp_h_px = (int)u.rep.disp_height;
+    /* Wait (bounded up to 5s, 100ms backoff) for SkyLightServer to publish live
+     * display dimensions so we never lock onto hardcoded 1280x800 on slower boots. */
+    int disp_ready = 0;
+    for (int attempt = 0; attempt < 50 && !g_stop; attempt++) {
+        int q_w = 0, q_h = 0;
+        double q_scale = 1.0;
+        if (sui_query_display_geometry(&q_w, &q_h, &q_scale) == 0) {
+            g_disp_w_px = q_w;
+            g_disp_h_px = q_h;
+            g_scale = q_scale;
+            disp_ready = 1;
+            break;
         }
+        usleep(100000);
     }
-
-    double backing_scale = 1.0;
-    if (SLSGetDisplayBackingScaleFactor(0, &backing_scale) == kSLSErrorSuccess &&
-        backing_scale >= 1.5) {
-        g_scale = hm_clamp_scale(2.0);
-    } else {
-        g_scale = hm_clamp_scale(1.0);
+    if (!disp_ready) {
+        double backing_scale = 1.0;
+        if (SLSGetDisplayBackingScaleFactor(0, &backing_scale) == kSLSErrorSuccess &&
+            backing_scale >= 1.5)
+            g_scale = hm_clamp_scale(2.0);
+        else
+            g_scale = hm_clamp_scale(1.0);
+        fprintf(stderr, "SYSTEMUISERVER: display query timed out; falling back to %dx%d@%.1fx\n",
+                g_disp_w_px, g_disp_h_px, g_scale);
     }
     g_scale_i = (int)llround(g_scale);
 
@@ -3989,13 +4140,14 @@ int main(int argc, char **argv) {
         g_strip_x = 0;
 
     /* Create menu bar strip window (retry briefly if SkyLightServer is busy on first frame) */
-    CGRect localR = CGRectMake(0, 0, SUI_STRIP_W * g_scale_i, SUI_STRIP_H * g_scale_i);
+    CGRect localR = CGRectMake(0, 0, (CGFloat)hm_pt_to_px((double)SUI_STRIP_W, g_scale),
+                               (CGFloat)hm_pt_to_px((double)SUI_STRIP_H, g_scale));
     for (int attempt = 0; attempt < 25 && !g_stop; attempt++) {
         g_cid = SLSMainConnectionID();
         CGSRegionRef rgn = NULL;
         if (g_cid != 0 && SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn) {
-            if (SLSNewWindow(g_cid, 2, (float)(g_strip_x * g_scale_i), 0.0f, rgn, &g_wid) ==
-                    kSLSErrorSuccess &&
+            if (SLSNewWindow(g_cid, 2, (float)hm_pt_to_px((double)g_strip_x, g_scale), 0.0f, rgn,
+                             &g_wid) == kSLSErrorSuccess &&
                 g_wid != 0) {
                 SLSReleaseRegion(rgn);
                 break;
@@ -4143,6 +4295,7 @@ int main(int argc, char **argv) {
 
     /* Minute-boundary clock update loop (no busy-polling) */
     time_t last_net_poll = time(NULL);
+    time_t last_geom_poll = last_net_poll;
     while (!g_stop) {
         NSAutoreleasePool *loop_pool = [[NSAutoreleasePool alloc] init];
         time_t now = time(NULL);
@@ -4218,6 +4371,17 @@ int main(int argc, char **argv) {
         }
 
         time_t now2 = time(NULL);
+        if (now2 - last_geom_poll >= 1) {
+            last_geom_poll = now2;
+            int cur_w_px = 0, cur_h_px = 0;
+            double cur_scale = g_scale;
+            if (sui_query_display_geometry(&cur_w_px, &cur_h_px, &cur_scale) == 0) {
+                pthread_mutex_lock(&g_lock);
+                if (sui_sync_display_geometry_locked(cur_w_px, cur_h_px, cur_scale))
+                    need_render = 1;
+                pthread_mutex_unlock(&g_lock);
+            }
+        }
         if (now2 - last_net_poll >= 10) {
             last_net_poll = now2;
             int prev_net = g_net_up, prev_wifi = g_wifi_up;

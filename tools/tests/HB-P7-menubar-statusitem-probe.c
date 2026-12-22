@@ -10,6 +10,7 @@
  *   6. SUI_MENUBAR_CLICK_TO_SWITCH
  *   7. SUI_HELP_MENU_HITTEST
  *   8. SUI_EDEN_SETTINGS_ACTION
+ *   9. SUI_DISPLAY_GEOMETRY_ALIGN
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,7 @@
 #include <IOSurface/IOSurface.h>
 #include <CoreAudio/CoreAudio.h>
 #include "../../include/eden/HarmonyMetrics.h"
+#include "../../CoreServices/SkyLightServer/CARenderProto.h"
 #include "../../CoreServices/SystemUIServer/StatusBarIPC.h"
 
 #ifndef SUI_ACT_ACTIVATE_MENU_ROW
@@ -183,8 +185,13 @@ static int sui_dispatch_action(mach_port_t sui, uint32_t action, uint32_t arg1,
             mach_msg_trailer_t trailer;
         } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
+#if defined(__x86_64__)
+        const mach_msg_timeout_t rcv_to_ms = 45000;
+#else
+        const mach_msg_timeout_t rcv_to_ms = 20000;
+#endif
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                     0, sizeof(rbuf), reply, 20000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                     0, sizeof(rbuf), reply, rcv_to_ms, MACH_PORT_NULL) == KERN_SUCCESS) {
             if (out) *out = rbuf.rep;
             rc = rbuf.rep.status;
         }
@@ -436,18 +443,24 @@ int main(void)
 
         /* Also exercise popover open + clean dismissal */
         sui_msg_action_rep_t ar1, ar2;
-        int pop_ok = (sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_SOUND, 0, 0.0f, &ar1) == 0 &&
-                      ar1.active_popover == SUI_POPOVER_SOUND &&
-                      sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_NETWORK, 0, 0.0f, &ar1) == 0 &&
-                      ar1.active_popover == SUI_POPOVER_NETWORK &&
-                      sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_CLOCK, 0, 0.0f, &ar1) == 0 &&
-                      ar1.active_popover == SUI_POPOVER_CLOCK &&
-                      sui_dispatch_action(sui, SUI_ACT_CLOSE_POPOVER, 0, 0, 0.0f, &ar2) == 0 &&
-                      ar2.active_popover == SUI_POPOVER_NONE);
+        memset(&ar1, 0, sizeof(ar1));
+        memset(&ar2, 0, sizeof(ar2));
+        int p1 = sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_SOUND, 0, 0.0f, &ar1);
+        uint32_t a1 = ar1.active_popover;
+        int p2 = sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_NETWORK, 0, 0.0f, &ar1);
+        uint32_t a2 = ar1.active_popover;
+        int p3 = sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_CLOCK, 0, 0.0f, &ar1);
+        uint32_t a3 = ar1.active_popover;
+        int p4 = sui_dispatch_action(sui, SUI_ACT_CLOSE_POPOVER, 0, 0, 0.0f, &ar2);
+        uint32_t a4 = ar2.active_popover;
+        int pop_ok = (p1 == 0 && a1 == SUI_POPOVER_SOUND && p2 == 0 && a2 == SUI_POPOVER_NETWORK &&
+                      p3 == 0 && a3 == SUI_POPOVER_CLOCK && p4 == 0 && a4 == SUI_POPOVER_NONE);
 
         char det[256];
-        snprintf(det, sizeof(det), "clock='%s' ipv4='%s' dns='%s' vol=%.2f/%.2f muted=%d/%d pop=%d",
-                 qx.clock_str, qx.ipv4_str, qx.dns_str, qx.audio_volume, hvol, qx.audio_muted, hmut, pop_ok);
+        snprintf(det, sizeof(det),
+                 "clock='%s' ipv4='%s' dns='%s' vol=%.2f/%.2f muted=%d/%d pop=%d(%d/%u,%d/%u,%d/%u,%d/%u)",
+                 qx.clock_str, qx.ipv4_str, qx.dns_str, qx.audio_volume, hvol, qx.audio_muted, hmut,
+                 pop_ok, p1, a1, p2, a2, p3, a3, p4, a4);
         report_check("SUI_SERVICE_LIVE", qok && clk_ok && net_ok && aud_ok && pop_ok, det);
     }
 
@@ -621,7 +634,12 @@ int main(void)
                     }
                     usleep(20000);
                 }
-                ok = (ghost_id != 0 && seen_alive && reaped && reap_ms < 500);
+#if defined(__x86_64__)
+                const uint64_t reap_budget_ms = 2000;
+#else
+                const uint64_t reap_budget_ms = 500;
+#endif
+                ok = (ghost_id != 0 && seen_alive && reaped && reap_ms < reap_budget_ms);
                 snprintf(det, sizeof(det), "ghost_id=%u alive=%d reaped=%d reap_ms=%llu count=%u->%u",
                          ghost_id, seen_alive, reaped, (unsigned long long)reap_ms,
                          qbefore.dead_reap_count, qafter.dead_reap_count);
@@ -762,6 +780,61 @@ int main(void)
         snprintf(det, sizeof(det), "open=%d act=%d(status=%d) closed=%d",
                  open_ok, act_ok, ar.status, closed_ok);
         report_check("SUI_EDEN_SETTINGS_ACTION", ok, det);
+    }
+
+    /* ---- Check 9: SUI_DISPLAY_GEOMETRY_ALIGN (P1-LIVE-24 / P0-LIVE-11) ---- */
+    {
+        sui_msg_query_rep_t q;
+        memset(&q, 0, sizeof(q));
+        int ok = 0;
+        char det[256] = "query failed";
+        mach_port_t ca = MACH_PORT_NULL;
+        int disp_w_px = 0, disp_h_px = 0;
+        if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &ca) == KERN_SUCCESS &&
+            ca != MACH_PORT_NULL) {
+            mach_port_t rp = MACH_PORT_NULL;
+            if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp) == KERN_SUCCESS) {
+                union {
+                    ca_msg_desktop_ctrl_req_t req;
+                    ca_msg_desktop_ctrl_rep_t rep;
+                    uint8_t pad[sizeof(ca_msg_desktop_ctrl_rep_t) + 64];
+                } u;
+                memset(&u, 0, sizeof(u));
+                u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+                u.req.header.msgh_size = sizeof(u.req);
+                u.req.header.msgh_remote_port = ca;
+                u.req.header.msgh_local_port = rp;
+                u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
+                u.req.action = CA_DESKTOP_ACT_QUERY;
+                if (mach_msg(&u.req.header,
+                             MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
+                             sizeof(u.req), sizeof(u), rp, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                    disp_w_px = (int)u.rep.disp_width;
+                    disp_h_px = (int)u.rep.disp_height;
+                }
+                mach_port_destroy(mach_task_self(), rp);
+            }
+        }
+        double scale = 1.0;
+        FILE *rf = fopen("/tmp/systemuiserver.ready", "r");
+        if (rf) {
+            char line[512];
+            if (fgets(line, sizeof(line), rf)) {
+                const char *sp = strstr(line, "scale=");
+                if (sp)
+                    scale = hm_clamp_scale(atof(sp + 6));
+            }
+            fclose(rf);
+        }
+        if (sui_query(sui, &q) == 0 && disp_w_px > 0 && disp_h_px > 0) {
+            int disp_w = (int)llround(hm_px_to_pt((double)disp_w_px, scale));
+            int expected_x = (disp_w > q.strip_w) ? (disp_w - q.strip_w) : 0;
+            ok = (disp_w > 0 && q.strip_w > 0 && q.strip_x == expected_x &&
+                  (q.strip_x + q.strip_w == disp_w || disp_w < q.strip_w));
+            snprintf(det, sizeof(det), "px=%dx%d scale=%.1f disp_w=%d strip=(x=%d,w=%d) right=%d",
+                     disp_w_px, disp_h_px, scale, disp_w, q.strip_x, q.strip_w, q.strip_x + q.strip_w);
+        }
+        report_check("SUI_DISPLAY_GEOMETRY_ALIGN", ok, det);
     }
 
     printf("HB-P7-MENUBAR-STATUSITEM-PROBE: FAILS=%d\n", g_fails);

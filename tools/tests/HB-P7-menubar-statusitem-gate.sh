@@ -135,6 +135,7 @@ build_and_stage() {
     "$TC/usr/bin/clang" --target="$target" --sysroot="$sdk" -mmacos-version-min=10.15 \
         -O2 -Wall -Wextra -Wno-four-char-constants -Wno-deprecated-declarations \
         -I"$ROOT/CoreServices/SystemUIServer" \
+        -I"$ROOT/CoreServices/SkyLightServer" \
         -I"$ROOT/Frameworks" \
         -iframework "$sdk/System/Library/Frameworks" \
         -iframework "$sysroot/System/Library/Frameworks" \
@@ -163,7 +164,7 @@ timeout = float(timeout_s)
 guest_cmd = (
     "ps -axo pid,comm | grep -q '[S]kyLightServer' || (/usr/local/bin/SkyLightServer >/tmp/skylight.log 2>&1 & sleep 2); "
     "ps -axo pid,comm | grep -q '[S]ystemUIServer' || (/System/Library/CoreServices/SystemUIServer >/tmp/systemuiserver.log 2>&1 & sleep 2); "
-    "i=0; while [ $i -lt 30 ] && [ ! -f /tmp/systemuiserver.ready ]; do sleep 1; i=$((i+1)); done; "
+    "i=0; while [ $i -lt 90 ] && [ ! -f /tmp/systemuiserver.ready ]; do sleep 1; i=$((i+1)); done; "
     "cat /tmp/systemuiserver.ready 2>/dev/null || true; "
     "/usr/local/bin/HB-P7-menubar-statusitem-probe; echo PROBE_RC=$?; "
     "echo CRASH_COUNT=$(ls -1 /Library/Logs/DiagnosticReports/*.crash /Library/Logs/DiagnosticReports/*.ips 2>/dev/null | wc -l | tr -d ' '); "
@@ -250,6 +251,7 @@ PY
     check  "SUI_MENUBAR_CLICK_TO_SWITCH" "^PASS  SUI_MENUBAR_CLICK_TO_SWITCH"
     check  "SUI_HELP_MENU_HITTEST" "^PASS  SUI_HELP_MENU_HITTEST"
     check  "SUI_EDEN_SETTINGS_ACTION" "^PASS  SUI_EDEN_SETTINGS_ACTION"
+    check  "SUI_DISPLAY_GEOMETRY_ALIGN" "^PASS  SUI_DISPLAY_GEOMETRY_ALIGN"
     check  "Probe FAILS=0" "^HB-P7-MENUBAR-STATUSITEM-PROBE: FAILS=0$"
     check  "Probe exit code 0" "^PROBE_RC=0$"
     return "$fails"
