@@ -41,7 +41,7 @@ EdenAHCIDisk::initWithPort(EdenAHCIPort *parent, UInt32 portIndex)
 {
     char buf[32];
 
-    if (!parent) return false;
+    if (!parent || parent->sectorCount(portIndex) == 0) return false;
     if (!init(NULL)) return false;
     fParent    = parent;
     fPortIndex = portIndex;
@@ -194,7 +194,7 @@ EdenAHCIDisk::reportMaxValidBlock(UInt64 *maxBlock)
 IOReturn
 EdenAHCIDisk::reportMediaState(bool *mediaPresent, bool *changedState)
 {
-    if (mediaPresent) *mediaPresent = (fParent != NULL);
+    if (mediaPresent) *mediaPresent = (fParent != NULL && fParent->sectorCount(fPortIndex) > 0);
     if (changedState) *changedState = false;
     return kIOReturnSuccess;
 }

@@ -255,6 +255,7 @@ void AHCI_Log(const char *fmt, ...)
     va_list args;
     va_start(args, fmt);
     vsnprintf(buf, sizeof(buf) - 1, fmt, args);
+    va_end(args);
     kprintf("[EdenAHCIPort] %s\n", buf);
 }
 
@@ -363,6 +364,8 @@ bool EdenAHCIPort::start(IOService *provider)
      * stack's GPT scheme + AppleFileSystemDriver boot-uuid match sort it out
      * is both correct and matches how the real IOAHCIBlockStorage works. */
     bzero(fDiskNubs, sizeof(fDiskNubs));
+    bzero(fPorts, sizeof(fPorts));
+    bzero(fPortErrorIS, sizeof(fPortErrorIS));
     int disksPublished = 0;
 
     for (int p = 0; p < 32; p++) {
@@ -374,14 +377,14 @@ bool EdenAHCIPort::start(IOService *provider)
 
         /* AHCI 1.3.1: PxSIG is 0xffffffff after an HBA reset and only takes
          * the device signature once COMRESET has completed and the device is
-         * detected (3.3.5, 12.1.2).  Reading it before the port is brought up
-         * sees the reset placeholder and makes a present ATA disk look like
-         * "non-disk".  Bring the link up first, then re-read the signature.
-         * 0x00000101 is the ATA disk signature (3.3.6); ATAPI is 0xEB140101.
+         * detected (3.3.5, 12.1.2).  Ensure the command engine is stopped
+         * before issuing COMRESET (10.4.2), bring the link up, then re-read
+         * the signature.  0x00000101 is ATA (3.3.6); 0xEB140101 is ATAPI.
          */
         uint32_t sig = portRead32(p, PORT_SIG);
         if (det == PORT_SSTS_DET_PRESENT) {
-            if (!resetPort(p))
+            stopPortEngine((uint32_t)p);
+            if (!resetPort((uint32_t)p))
                 AHCI_Log("warning: COMRESET did not complete on port %d, continuing", p);
             for (uint32_t retry = 0; retry < 100 && sig == 0xFFFFFFFFU; retry++) {
                 IOSleep(1);
@@ -407,23 +410,31 @@ bool EdenAHCIPort::start(IOService *provider)
 
         PortState &portState = fPorts[p];
         bzero(&portState, sizeof(portState));
-        portState.valid = true;
         portState.port = (uint32_t)p;
-
-        if (fInterruptsEnabled)
-            portWrite32(p, PORT_IE, 0xFFFFFFFFU);
+        __atomic_store_n(&portState.valid, false, __ATOMIC_RELEASE);
 
         uint16_t identifyData[256];
-        if (!identifyDevice(portState, identifyData)) {
-            AHCI_Log("IDENTIFY failed on port %d, skipping", p);
+        if (!identifyDevice(portState, identifyData) || portState.sectorCount == 0) {
+            AHCI_Log("IDENTIFY failed or zero sectors on port %d, skipping", p);
+            stopPortEngine((uint32_t)p);
+            freePortMemory(portState);
             continue;
         }
 
-        /* Sanity check: read LBA 0 (PMBR) and LBA 1 (Pri GPT) */
+        /* Sanity check: read LBA 0 (PMBR) and LBA 1 (Pri GPT) before exposing
+         * the nub to IOKit/BSD so root-mount never observes an unready port. */
         uint8_t sector0[512];
-        if (!readDMAExt(portState, 0, 1, sector0, sizeof(sector0)))
-            AHCI_Log("READ LBA0 failed for port %d", p);
-        else {
+        bool lba0Ok = readDMAExt(portState, 0, 1, sector0, sizeof(sector0));
+        if (!lba0Ok) {
+            AHCI_Log("READ LBA0 failed for port %d, retrying once", p);
+            lba0Ok = readDMAExt(portState, 0, 1, sector0, sizeof(sector0));
+        }
+        if (!lba0Ok) {
+            AHCI_Log("READ LBA0 failed for port %d, skipping", p);
+            stopPortEngine((uint32_t)p);
+            freePortMemory(portState);
+            continue;
+        } else {
             const uint16_t mbrSig = (uint16_t)sector0[510] | ((uint16_t)sector0[511] << 8);
             const uint8_t partType = sector0[446 + 4];
             const uint32_t partLBA = (uint32_t)sector0[446 + 8] |
@@ -444,21 +455,35 @@ bool EdenAHCIPort::start(IOService *provider)
             AHCI_Debug("Port %d LBA1 signature='%.8s'", p, gptSig);
         }
 
+        /* Publish port readiness with release semantics before creating and
+         * registering the disk nub so concurrent IOKit/BSD probes on arm64
+         * observe initialized PortState, sectorCount, and DMA descriptors. */
+        __atomic_store_n(&portState.valid, true, __ATOMIC_RELEASE);
+
         EdenAHCIDisk *diskNub = new EdenAHCIDisk();
         if (!diskNub) {
             AHCI_Log("Failed to allocate disk nub for port %d", p);
+            __atomic_store_n(&portState.valid, false, __ATOMIC_RELEASE);
+            stopPortEngine((uint32_t)p);
+            freePortMemory(portState);
             continue;
         }
 
         if (!diskNub->initWithPort(this, (uint32_t)p)) {
             AHCI_Log("Disk nub init failed for port %d", p);
             diskNub->release();
+            __atomic_store_n(&portState.valid, false, __ATOMIC_RELEASE);
+            stopPortEngine((uint32_t)p);
+            freePortMemory(portState);
             continue;
         }
 
         if (!diskNub->attach(this)) {
             AHCI_Log("Disk nub attach failed for port %d", p);
             diskNub->release();
+            __atomic_store_n(&portState.valid, false, __ATOMIC_RELEASE);
+            stopPortEngine((uint32_t)p);
+            freePortMemory(portState);
             continue;
         }
 
@@ -466,10 +491,13 @@ bool EdenAHCIPort::start(IOService *provider)
             AHCI_Log("Disk nub start failed for port %d", p);
             diskNub->detach(this);
             diskNub->release();
+            __atomic_store_n(&portState.valid, false, __ATOMIC_RELEASE);
+            stopPortEngine((uint32_t)p);
+            freePortMemory(portState);
             continue;
         }
 
-        fDiskNubs[p] = diskNub;
+        __atomic_store_n(&fDiskNubs[p], diskNub, __ATOMIC_RELEASE);
         diskNub->registerService();
         disksPublished++;
     }
@@ -489,12 +517,18 @@ EdenAHCIPort::stop(IOService *provider)
 {
     AHCI_Debug("stop provider=%p", provider);
     for (int p = 0; p < 32; p++) {
-        EdenAHCIDisk *diskNub = fDiskNubs[p];
-        if (!diskNub) continue;
-        diskNub->stop(this);
-        diskNub->detach(this);
-        diskNub->release();
-        fDiskNubs[p] = NULL;
+        EdenAHCIDisk *diskNub = __atomic_load_n(&fDiskNubs[p], __ATOMIC_ACQUIRE);
+        if (diskNub) {
+            diskNub->stop(this);
+            diskNub->detach(this);
+            diskNub->release();
+            __atomic_store_n(&fDiskNubs[p], (EdenAHCIDisk *)NULL, __ATOMIC_RELEASE);
+        }
+        if (isPortValid((uint32_t)p)) {
+            __atomic_store_n(&fPorts[p].valid, false, __ATOMIC_RELEASE);
+            stopPortEngine((uint32_t)p);
+            freePortMemory(fPorts[p]);
+        }
     }
 
     if (fWorkLoop && fInterruptSource)
@@ -591,20 +625,25 @@ EdenAHCIPort::stopPortEngine(uint32_t port)
     uint32_t cmd = portRead32(port, PORT_CMD);
     cmd &= ~PORT_CMD_ST;
     portWrite32(port, PORT_CMD, cmd);
+    ahciMmioBarrier();
 
+    bool crStopped = false;
     for (uint32_t i = 0; i < 500; i++) {
-        if ((portRead32(port, PORT_CMD) & PORT_CMD_CR) == 0)
+        if ((portRead32(port, PORT_CMD) & PORT_CMD_CR) == 0) {
+            crStopped = true;
             break;
+        }
         IOSleep(1);
     }
 
     cmd = portRead32(port, PORT_CMD);
     cmd &= ~PORT_CMD_FRE;
     portWrite32(port, PORT_CMD, cmd);
+    ahciMmioBarrier();
 
     for (uint32_t i = 0; i < 500; i++) {
         if ((portRead32(port, PORT_CMD) & PORT_CMD_FR) == 0)
-            return true;
+            return crStopped;
         IOSleep(1);
     }
 
@@ -616,15 +655,58 @@ EdenAHCIPort::stopPortEngine(uint32_t port)
 bool
 EdenAHCIPort::startPortEngine(uint32_t port)
 {
+    /* AHCI 1.3.1 10.3.1: wait for CR==0, enable FRE and wait for FR==1,
+     * ensure device is not BSY, then enable ST and confirm CR==1. */
+    bool crClear = false;
+    for (uint32_t i = 0; i < 500; i++) {
+        if ((portRead32(port, PORT_CMD) & PORT_CMD_CR) == 0) {
+            crClear = true;
+            break;
+        }
+        IOSleep(1);
+    }
+    if (!crClear) {
+        AHCI_Log("Engine start timeout waiting for CR==0 cmd=%08x on port %u",
+                 portRead32(port, PORT_CMD), port);
+        return false;
+    }
+
     uint32_t cmd = portRead32(port, PORT_CMD);
     cmd |= PORT_CMD_FRE;
     portWrite32(port, PORT_CMD, cmd);
+    ahciMmioBarrier();
+
+    bool frRunning = false;
+    for (uint32_t i = 0; i < 500; i++) {
+        if ((portRead32(port, PORT_CMD) & PORT_CMD_FR) != 0) {
+            frRunning = true;
+            break;
+        }
+        IOSleep(1);
+    }
+    if (!frRunning) {
+        AHCI_Log("Engine start timeout waiting for FR==1 cmd=%08x on port %u",
+                 portRead32(port, PORT_CMD), port);
+        return false;
+    }
+
+    if (!waitWhileBusy(port, 1000))
+        return false;
 
     cmd = portRead32(port, PORT_CMD);
     cmd |= PORT_CMD_ST;
     portWrite32(port, PORT_CMD, cmd);
+    ahciMmioBarrier();
 
-    return true;
+    for (uint32_t i = 0; i < 500; i++) {
+        if ((portRead32(port, PORT_CMD) & PORT_CMD_CR) != 0)
+            return true;
+        IOSleep(1);
+    }
+
+    AHCI_Log("Engine start timeout waiting for CR==1 cmd=%08x on port %u",
+             portRead32(port, PORT_CMD), port);
+    return false;
 }
 
 bool
@@ -634,11 +716,13 @@ EdenAHCIPort::resetPort(uint32_t port)
     sctl &= ~PORT_SCTL_DET_MASK;
     sctl |= PORT_SCTL_DET_INIT;
     portWrite32(port, PORT_SCTL, sctl);
+    ahciMmioBarrier();
     IOSleep(5);
 
     sctl &= ~PORT_SCTL_DET_MASK;
     sctl |= PORT_SCTL_DET_NONE;
     portWrite32(port, PORT_SCTL, sctl);
+    ahciMmioBarrier();
 
     for (uint32_t i = 0; i < AHCI_RESET_TIMEOUT_MS; i++) {
         uint32_t ssts = portRead32(port, PORT_SSTS);
@@ -697,11 +781,19 @@ EdenAHCIPort::rebasePort(PortState &portState)
         if (cmd & PORT_CMD_CPD)
             cmd |= PORT_CMD_POD;
         portWrite32(portState.port, PORT_CMD, cmd);
+        ahciMmioBarrier();
         if (cap & AHCI_CAP_SSS)
             IOSleep(10); /* let the device begin spinning up before COMRESET */
     }
 
     if (!stopPortEngine(portState.port)) return false;
+
+    /* Zero descriptor/FIS/DMA memory and drain writes before handing base
+     * addresses to the HBA (prevents stale CLB/FB reads on weak-ordered arm64). */
+    bzero((void *)portState.memVirt, kPortMemBytes);
+    portState.mem->prepare(kIODirectionInOut);
+    ahciDmaWriteBarrier();
+    portState.mem->complete(kIODirectionInOut);
 
     portWrite32(portState.port, PORT_CLB,
                 (uint32_t)(portState.memPhys + kPortCLBOffset));
@@ -711,17 +803,25 @@ EdenAHCIPort::rebasePort(PortState &portState)
                 (uint32_t)(portState.memPhys + kPortFISOffset));
     portWrite32(portState.port, PORT_FBU,
                 (uint32_t)((uint64_t)(portState.memPhys + kPortFISOffset) >> 32));
+    ahciMmioBarrier();
 
     portWrite32(portState.port, PORT_IS,   0xFFFFFFFFU);
     portWrite32(portState.port, PORT_SERR, 0xFFFFFFFFU);
     portWrite32(portState.port, PORT_IE,   0);
-
-    bzero((void *)portState.memVirt, kPortMemBytes);
+    __atomic_store_n(&fPortErrorIS[portState.port], 0U, __ATOMIC_RELEASE);
+    ahciMmioBarrier();
 
     if (!waitWhileBusy(portState.port, 1000))
         return false;
 
-    return startPortEngine(portState.port);
+    if (!startPortEngine(portState.port))
+        return false;
+
+    if (fInterruptsEnabled) {
+        portWrite32(portState.port, PORT_IE, 0xFFFFFFFFU);
+        ahciMmioBarrier();
+    }
+    return true;
 }
 
 void
@@ -740,12 +840,17 @@ EdenAHCIPort::interruptOccurred(IOInterruptEventSource *sender, int count)
     if (!is)
         return;
 
-    /* Ack each port that fired (write-1-to-clear), then the global bits. */
+    /* Latch fatal error bits before write-1-to-clear so issueCommand() cannot
+     * miss PORT_IS_TFES when an MSI fires between CI completion and status read. */
     for (int p = 0; p < 32; p++) {
         if (!(is & (1U << p))) continue;
-        portWrite32(p, PORT_IS, portRead32(p, PORT_IS));
+        uint32_t portIS = portRead32(p, PORT_IS);
+        if (portIS & PORT_IS_TFES)
+            __atomic_fetch_or(&fPortErrorIS[p], portIS, __ATOMIC_RELEASE);
+        portWrite32(p, PORT_IS, portIS);
     }
     hbaWrite32(AHCI_IS, is);
+    ahciMmioBarrier();
 
     /* issueCommand() re-checks CI/IS itself on wake, so a plain broadcast
      * (no lock held here) is sufficient - this only ever shortens the
@@ -770,9 +875,16 @@ EdenAHCIPort::recoverWedgedPort(uint32_t port)
     stopPortEngine(port);
     if (!resetPort(port))
         AHCI_Log("warning: recovery reset did not complete on port %u", port);
-    startPortEngine(port);
     portWrite32(port, PORT_SERR, 0xFFFFFFFFU);
     portWrite32(port, PORT_IS,   0xFFFFFFFFU);
+    __atomic_store_n(&fPortErrorIS[port], 0U, __ATOMIC_RELEASE);
+    ahciMmioBarrier();
+    waitWhileBusy(port, 1000);
+    startPortEngine(port);
+    if (fInterruptsEnabled) {
+        portWrite32(port, PORT_IE, 0xFFFFFFFFU);
+        ahciMmioBarrier();
+    }
 }
 
 bool
@@ -850,6 +962,8 @@ EdenAHCIPort::issueCommand(PortState &portState,
 
     portWrite32(portState.port, PORT_IS,   0xFFFFFFFFU);
     portWrite32(portState.port, PORT_SERR, 0xFFFFFFFFU);
+    __atomic_store_n(&fPortErrorIS[portState.port], 0U, __ATOMIC_RELEASE);
+    ahciMmioBarrier();
 
     uint32_t ci = portRead32(portState.port, PORT_CI);
     if (ci & 1U) {
@@ -861,21 +975,23 @@ EdenAHCIPort::issueCommand(PortState &portState,
     }
 
     /* arm64: push CPU-written command/DMA memory to the point of DMA
-     * coherence before the HBA reads it. QEMU virt is coherent and
-     * prepare() is a no-op there, but the IOKit DMA API is the contract
-     * on every arch (no x86 coherence assumptions in the driver). */
+     * coherence and issue a full DSB SY barrier before the MMIO doorbell
+     * write so the HBA never fetches stale descriptors or bounce data. */
     portState.mem->prepare(kIODirectionInOut);
+    ahciDmaWriteBarrier();
 
     portWrite32(portState.port, PORT_CI, 1U);
+    ahciMmioBarrier();
 
     for (uint32_t i = 0; i < AHCI_TIMEOUT_MS; i++) {
-        uint32_t is    = portRead32(portState.port, PORT_IS);
-        uint32_t ciNow = portRead32(portState.port, PORT_CI);
-        uint32_t tfd   = portRead32(portState.port, PORT_TFD);
+        uint32_t is        = portRead32(portState.port, PORT_IS);
+        uint32_t latchedIS = __atomic_load_n(&fPortErrorIS[portState.port], __ATOMIC_ACQUIRE);
+        uint32_t ciNow     = portRead32(portState.port, PORT_CI);
+        uint32_t tfd       = portRead32(portState.port, PORT_TFD);
 
-        if (is & PORT_IS_TFES) {
-            AHCI_Log("Command 0x%02x failed port=%u IS=%08x TFD=%08x",
-                    ataCommand, portState.port, is, tfd);
+        if ((is | latchedIS) & PORT_IS_TFES) {
+            AHCI_Log("Command 0x%02x failed port=%u IS=%08x latched=%08x TFD=%08x",
+                    ataCommand, portState.port, is, latchedIS, tfd);
             portState.mem->complete(kIODirectionInOut);
             recoverWedgedPort(portState.port);
             unlock();
@@ -883,8 +999,19 @@ EdenAHCIPort::issueCommand(PortState &portState,
         }
 
         if ((ciNow & 1U) == 0) {
-            /* DMA-written bounce buffer is visible only after complete()
-             * on non-coherent platforms; harmless no-op on coherent ones. */
+            uint32_t postIS = portRead32(portState.port, PORT_IS) |
+                              __atomic_load_n(&fPortErrorIS[portState.port], __ATOMIC_ACQUIRE);
+            if (postIS & PORT_IS_TFES) {
+                AHCI_Log("Command 0x%02x completed with TFES port=%u IS=%08x TFD=%08x",
+                        ataCommand, portState.port, postIS, portRead32(portState.port, PORT_TFD));
+                portState.mem->complete(kIODirectionInOut);
+                recoverWedgedPort(portState.port);
+                unlock();
+                return false;
+            }
+            /* Order CI completion observation before reading DMA-written
+             * bounce buffer (prevents speculative arm64 reads of zeroed data). */
+            ahciDmaReadBarrier();
             portState.mem->complete(kIODirectionInOut);
             if (!write)
                 bcopy((const void *)dmaBuf, buffer, byteCount);
@@ -923,12 +1050,11 @@ EdenAHCIPort::identifyDevice(PortState &portState, uint16_t *identifyWords512)
 
     bzero(identifyWords512, 512);
 
+    /* AHCI 1.3.1 10.4.2: COMRESET already ran with the port engine stopped
+     * in start(). Rebase descriptors and start the engine without issuing a
+     * second COMRESET while PORT_CMD.ST is active. */
     if (!rebasePort(portState))
         return false;
-
-    if (!resetPort(portState.port))
-        // Not fatal on all HBAs; some devices are already link-up and ready.
-        AHCI_Log("warning: port %u reset did not complete, continuing", portState.port);
 
     if (!waitWhileBusy(portState.port, 1000))
         return false;
@@ -1046,7 +1172,7 @@ EdenAHCIPort::doRead(uint32_t               portIndex,
                       IOMemoryDescriptor * buffer,
                       uint64_t               bufOff)
 {
-    if (portIndex >= 32 || !fPorts[portIndex].valid)
+    if (!isPortValid(portIndex))
         return kIOReturnNoDevice;
 
     PortState &portState = fPorts[portIndex];
@@ -1099,7 +1225,7 @@ EdenAHCIPort::doWrite(uint32_t               portIndex,
                        IOMemoryDescriptor * buffer,
                        uint64_t               bufOff)
 {
-    if (portIndex >= 32 || !fPorts[portIndex].valid)
+    if (!isPortValid(portIndex))
         return kIOReturnNoDevice;
 
     PortState &portState = fPorts[portIndex];
@@ -1148,7 +1274,7 @@ EdenAHCIPort::doWrite(uint32_t               portIndex,
 IOReturn
 EdenAHCIPort::doFlush(uint32_t portIndex)
 {
-    if (portIndex >= 32 || !fPorts[portIndex].valid)
+    if (!isPortValid(portIndex))
         return kIOReturnNoDevice;
     return flushCache(fPorts[portIndex]) ? kIOReturnSuccess : kIOReturnIOError;
 }
@@ -1156,28 +1282,28 @@ EdenAHCIPort::doFlush(uint32_t portIndex)
 uint64_t
 EdenAHCIPort::sectorCount(uint32_t portIndex) const
 {
-    if (portIndex >= 32 || !fPorts[portIndex].valid) return 0;
+    if (!isPortValid(portIndex)) return 0;
     return fPorts[portIndex].sectorCount;
 }
 
 const char *
 EdenAHCIPort::modelString(uint32_t portIndex) const
 {
-    if (portIndex >= 32 || !fPorts[portIndex].valid) return "";
+    if (!isPortValid(portIndex)) return "";
     return fPorts[portIndex].model;
 }
 
 const char *
 EdenAHCIPort::serialString(uint32_t portIndex) const
 {
-    if (portIndex >= 32 || !fPorts[portIndex].valid) return "";
+    if (!isPortValid(portIndex)) return "";
     return fPorts[portIndex].serial;
 }
 
 const char *
 EdenAHCIPort::firmwareString(uint32_t portIndex) const
 {
-    if (portIndex >= 32 || !fPorts[portIndex].valid) return "";
+    if (!isPortValid(portIndex)) return "";
     return fPorts[portIndex].firmware;
 }
 
