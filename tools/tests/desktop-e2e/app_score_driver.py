@@ -446,6 +446,12 @@ def run_live_score(args: argparse.Namespace) -> int:
             )
             watcher.pump(3.0)
 
+        # Close loginwindow's auto-launched Alacritty so it cannot race with
+        # 01-desktop.png or falsely satisfy diff_launch > 0.005 before the
+        # scored app finishes rendering its window.
+        run_guest("killall -9 alacritty 2>/dev/null || true", wait_s=15.0)
+        watcher.pump(0.5)
+
         _, img_desk = qmp.screendump(png_dir / "01-desktop.png", as_png=True)
         vb_desk = img_desk.variance_and_non_blank(step=2)
         write_checkpoint(img_desk, png_dir / "01-desktop.png", meta={"app": app_id, "step": "desktop"})
@@ -561,14 +567,27 @@ def run_live_score(args: argparse.Namespace) -> int:
                 print(f"  [{app_id}] JOB={'PASS' if job_ok else 'FAIL'} ({job_msg})", flush=True)
 
             elif app_id == "hex-fiend":
-                qmp.click(sw * 0.45, sh * 0.45, sw=sw, sh=sh)
-                watcher.pump(0.5)
-                qmp.type_text("4142")
-                watcher.pump(0.5)
-                qmp.chord(["cmd"], "s")
-                watcher.pump(1.5)
-                qmp.cmd_q()
+                qmp.click(sw * 0.16, sh * 0.28, sw=sw, sh=sh)
                 watcher.pump(2.0)
+                qmp.type_text("4142")
+                watcher.pump(3.0)
+                qmp.chord(["cmd"], "s")
+                save_dl = time.monotonic() + 12.0
+                while time.monotonic() < save_dl:
+                    watcher.pump(1.0)
+                    cur_hex = run_guest(
+                        f"test -f {HEXFIEND_FIXTURE_PATH} && od -An -tx1 {HEXFIEND_FIXTURE_PATH} | tr -d ' \\n' || echo __MISSING__",
+                        wait_s=15.0,
+                    )
+                    if cur_hex and "__MISSING__" not in cur_hex and bytes.fromhex(cur_hex) != HEXFIEND_ORIG_BYTES:
+                        break
+                qmp.cmd_q()
+                quit_dl = time.monotonic() + 8.0
+                while time.monotonic() < quit_dl:
+                    watcher.pump(1.0)
+                    st_q = run_guest(f"kill -0 {pid} 2>/dev/null && echo ALIVE=1 || echo ALIVE=0", wait_s=15.0)
+                    if "ALIVE=0" in st_q:
+                        break
                 run_guest(f"kill -0 {pid} 2>/dev/null && kill {pid} 2>/dev/null || true", wait_s=15.0)
                 hex_out = run_guest(
                     f"test -f {HEXFIEND_FIXTURE_PATH} && od -An -tx1 {HEXFIEND_FIXTURE_PATH} | tr -d ' \\n' || echo __MISSING__",

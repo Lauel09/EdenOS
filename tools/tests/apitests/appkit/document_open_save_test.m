@@ -1,0 +1,230 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * document_open_save_test.m -- Host-first macOS & EdenOS parity reference test
+ * for APP-HEXFIEND-1 (NSMenuItem submenu target lifecycle, NSMenu Shift-aware
+ * performKeyEquivalent:, NSView identifier, NSColor semantic colors, and
+ * NSDocument/NSDocumentController save & reload).
+ */
+
+#import <AppKit/AppKit.h>
+#import <Foundation/Foundation.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static int gFails = 0;
+
+static void check_cond(const char *name, BOOL cond) {
+    printf("CHECK %s: %d\n", name, cond ? 1 : 0);
+    if (!cond) {
+        fprintf(stderr, "FAIL: %s\n", name);
+        gFails++;
+    }
+}
+
+@interface TestMenuTarget : NSObject {
+    int _saveCount;
+    int _saveAsCount;
+}
+- (int)saveCount;
+- (int)saveAsCount;
+- (void)doSave:(id)sender;
+- (void)doSaveAs:(id)sender;
+@end
+
+@implementation TestMenuTarget
+- (int)saveCount {
+    return _saveCount;
+}
+- (int)saveAsCount {
+    return _saveAsCount;
+}
+- (void)doSave:(id)sender {
+    (void)sender;
+    _saveCount++;
+}
+- (void)doSaveAs:(id)sender {
+    (void)sender;
+    _saveAsCount++;
+}
+@end
+
+@interface TestBinaryDoc : NSDocument {
+    NSData *_payload;
+}
+- (NSData *)payload;
+- (void)setPayload:(NSData *)data;
+@end
+
+@implementation TestBinaryDoc
+- (void)dealloc {
+    [_payload release];
+    [super dealloc];
+}
+- (NSData *)payload {
+    return _payload;
+}
+- (void)setPayload:(NSData *)data {
+    NSData *copy = [data copy];
+    [_payload release];
+    _payload = copy;
+}
+- (BOOL)readFromData:(NSData *)data ofType:(NSString *)typeName error:(NSError **)outError {
+    (void)typeName;
+    (void)outError;
+    [self setPayload:data];
+    return YES;
+}
+- (NSData *)dataOfType:(NSString *)typeName error:(NSError **)outError {
+    (void)typeName;
+    (void)outError;
+    return _payload ? _payload : [NSData data];
+}
+@end
+
+int main(int argc, const char *argv[]) {
+    (void)argc;
+    (void)argv;
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+
+        /* 1. NSMenuItem setSubmenu: target/action lifecycle (no dangling target) */
+        NSMenu *root = [[NSMenu alloc] initWithTitle:@"Root"];
+        NSMenuItem *subItem = [[NSMenuItem alloc] initWithTitle:@"Grouping"
+                                                         action:NULL
+                                                  keyEquivalent:@""];
+        [root addItem:subItem];
+
+        NSMenu *m1 = [[NSMenu alloc] initWithTitle:@"M1"];
+        [subItem setSubmenu:m1];
+        check_cond("submenu_set_action", [subItem action] == @selector(submenuAction:));
+        check_cond("submenu_set_target", [subItem target] == m1);
+        check_cond("submenu_set_supermenu", [m1 supermenu] == root);
+
+        NSMenu *m2 = [[NSMenu alloc] initWithTitle:@"M2"];
+        [subItem setSubmenu:m2];
+        [m1 release];
+        m1 = nil;
+        check_cond("submenu_replace_target_m2", [subItem target] == m2);
+        check_cond("submenu_replace_supermenu", [m2 supermenu] == root);
+
+        /* Menu update after m1 is freed must not touch freed m1 */
+        [root update];
+        check_cond("submenu_update_after_replace", [subItem target] == m2);
+
+        NSMenuItem *copied = [subItem copy];
+        check_cond("submenu_copy_distinct",
+                   [copied submenu] != nil && [copied submenu] != m2 && [copied target] != nil);
+        [copied release];
+
+        [subItem setSubmenu:nil];
+        check_cond("submenu_clear_target", [subItem target] == nil);
+        check_cond("submenu_clear_action", [subItem action] == NULL);
+        check_cond("submenu_clear_supermenu", [m2 supermenu] == nil);
+        [m2 release];
+        [subItem release];
+        [root release];
+
+        /* 2. NSMenu performKeyEquivalent: Shift vs non-Shift matching */
+        NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
+        TestMenuTarget *tgt = [[TestMenuTarget alloc] init];
+
+        NSMenuItem *saveAs = [[NSMenuItem alloc] initWithTitle:@"Save As"
+                                                        action:@selector(doSaveAs:)
+                                                 keyEquivalent:@"S"];
+        [saveAs setTarget:tgt];
+        [saveAs setKeyEquivalentModifierMask:(NSCommandKeyMask | NSShiftKeyMask)];
+        [fileMenu addItem:saveAs];
+
+        NSMenuItem *save = [[NSMenuItem alloc] initWithTitle:@"Save"
+                                                      action:@selector(doSave:)
+                                               keyEquivalent:@"s"];
+        [save setTarget:tgt];
+        [save setKeyEquivalentModifierMask:NSCommandKeyMask];
+        [fileMenu addItem:save];
+
+        NSEvent *cmdS = [NSEvent keyEventWithType:NSKeyDown
+                                         location:NSZeroPoint
+                                    modifierFlags:NSCommandKeyMask
+                                        timestamp:0.0
+                                     windowNumber:0
+                                          context:nil
+                                       characters:@"s"
+                      charactersIgnoringModifiers:@"s"
+                                        isARepeat:NO
+                                          keyCode:1];
+        BOOL handledCmdS = [fileMenu performKeyEquivalent:cmdS];
+        check_cond("menu_cmds_handled", handledCmdS);
+        check_cond("menu_cmds_save_count", [tgt saveCount] == 1 && [tgt saveAsCount] == 0);
+
+        NSEvent *cmdShiftS = [NSEvent keyEventWithType:NSKeyDown
+                                              location:NSZeroPoint
+                                         modifierFlags:(NSCommandKeyMask | NSShiftKeyMask)
+                                             timestamp:0.0
+                                          windowNumber:0
+                                               context:nil
+                                            characters:@"S"
+                           charactersIgnoringModifiers:@"S"
+                                             isARepeat:NO
+                                               keyCode:1];
+        BOOL handledCmdShiftS = [fileMenu performKeyEquivalent:cmdShiftS];
+        check_cond("menu_cmd_shifts_handled", handledCmdShiftS);
+        check_cond("menu_cmd_shifts_saveas_count", [tgt saveCount] == 1 && [tgt saveAsCount] == 1);
+
+        [save release];
+        [saveAs release];
+        [tgt release];
+        [fileMenu release];
+
+        /* 3. NSView identifier (NSUserInterfaceItemIdentification) */
+        NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)];
+        check_cond("view_ident_default_nil", [v identifier] == nil);
+        NSMutableString *mutId = [NSMutableString stringWithString:@"saveLabelField"];
+        [v setIdentifier:mutId];
+        [mutId appendString:@"_mutated"];
+        check_cond("view_ident_copied", [[v identifier] isEqualToString:@"saveLabelField"]);
+        [v setIdentifier:nil];
+        check_cond("view_ident_cleared", [v identifier] == nil);
+        [v release];
+
+        /* 4. NSColor semantic colors */
+        check_cond("color_text_insertion_point", [NSColor textInsertionPointColor] != nil);
+        check_cond("color_link", [NSColor linkColor] != nil);
+        check_cond("color_find_highlight", [NSColor findHighlightColor] != nil);
+        check_cond("color_unemph_sel_text", [NSColor unemphasizedSelectedTextColor] != nil);
+        check_cond("color_unemph_sel_bg", [NSColor unemphasizedSelectedTextBackgroundColor] != nil);
+
+        /* 5. NSDocumentController selector + NSDocument save & reload */
+        check_cond("doc_ctrl_open_completion_sel",
+                   [NSDocumentController
+                       instancesRespondToSelector:
+                           @selector(openDocumentWithContentsOfURL:display:completionHandler:)]);
+
+        NSString *tmpPath =
+            [NSString stringWithFormat:@"/tmp/eden-doc-save-test-%d.bin", (int)getpid()];
+        NSURL *tmpURL = [NSURL fileURLWithPath:tmpPath];
+        NSData *origData = [NSData dataWithBytes:"EDEN_HEX_000000\n" length:16];
+        [origData writeToURL:tmpURL atomically:YES];
+
+        NSError *err = nil;
+        TestBinaryDoc *doc = [[TestBinaryDoc alloc] initWithContentsOfURL:tmpURL
+                                                                   ofType:@"public.data"
+                                                                    error:&err];
+        check_cond("doc_open_ok", doc != nil && [[doc payload] isEqualToData:origData]);
+
+        NSData *modData = [NSData dataWithBytes:"ABEDEN_HEX_000000\n" length:18];
+        [doc setPayload:modData];
+        BOOL saved = [doc writeSafelyToURL:tmpURL
+                                    ofType:@"public.data"
+                          forSaveOperation:NSSaveOperation
+                                     error:&err];
+        check_cond("doc_save_ok", saved);
+        [doc release];
+
+        NSData *reloaded = [NSData dataWithContentsOfURL:tmpURL];
+        check_cond("doc_reload_persisted",
+                   reloaded != nil && [reloaded length] == 18 && [reloaded isEqualToData:modData]);
+        [[NSFileManager defaultManager] removeItemAtURL:tmpURL error:nil];
+    }
+    printf("PROBE_DONE FAILS=%d\n", gFails);
+    return gFails == 0 ? 0 : 1;
+}

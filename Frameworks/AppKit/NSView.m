@@ -141,6 +141,11 @@ static BOOL NSViewLayersEnabled=YES;
     _layerContentsRedrawPolicy=[keyed decodeIntegerForKey:@"NSViewLayerContentsRedrawPolicy"];
 
     _contentFilters=[[keyed decodeObjectForKey:@"NSViewContentFilters"] retain];
+    NSString *ident=[keyed decodeObjectForKey:@"NSReuseIdentifierKey"];
+    if(ident==nil)
+     ident=[keyed decodeObjectForKey:@"NSUserInterfaceItemIdentifier"];
+    if([ident isKindOfClass:[NSString class]])
+     [self setIdentifier:ident];
    }
    else {
     [NSException raise:NSInvalidArgumentException format:@"%@ can not initWithCoder:%@",[self class], [coder class]];
@@ -462,6 +467,16 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 
 -(NSFocusRingType)focusRingType {
    return _focusRingType;
+}
+
+static const char kNSViewIdentifierKey = 0;
+
+-(NSString *)identifier {
+   return objc_getAssociatedObject(self, &kNSViewIdentifierKey);
+}
+
+-(void)setIdentifier:(NSString *)identifier {
+   objc_setAssociatedObject(self, &kNSViewIdentifierKey, identifier, OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 -(int)tag {

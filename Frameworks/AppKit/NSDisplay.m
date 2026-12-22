@@ -870,7 +870,15 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
 
     pthread_mutex_lock(&_eventQueueLock);
     NSDate *waitDate = untilDate;
-    if([_eventQueue count])
+    BOOL hasMatching = NO;
+    for (NSUInteger i = 0; i < [_eventQueue count]; i++) {
+        NSEvent *check = [_eventQueue objectAtIndex:i];
+        if (NSEventMaskFromType([check type]) & mask) {
+            hasMatching = YES;
+            break;
+        }
+    }
+    if(hasMatching)
         waitDate=[NSDate date];
     else {
         NSDate *cap = [NSDate dateWithTimeIntervalSinceNow:0.05];
@@ -888,40 +896,36 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [[NSRunLoop currentRunLoop] removeInputSource:[NSApp inputSource] forMode:mode];
 
     pthread_mutex_lock(&_eventQueueLock);
-    while(result==nil && [_eventQueue count]>0) {
-        NSEvent *check=[_eventQueue objectAtIndex:0];
-    
-    if(!(NSEventMaskFromType([check type])&mask)) {
-         /* A24-H4: silent discard of a posted event (mask mismatch). */
-         if(getenv("A24_TRACE") != NULL)
-             NSLog(@"A24-H4 discard type=%d mask=0x%x", (int)[check type], mask);
-         [_eventQueue removeObjectAtIndex:0];
-    }
-    else {
-         result=[[check retain] autorelease];
-         if(getenv("A24_TRACE") != NULL)
-             NSLog(@"A24-H4 dequeue type=%d win=%s", (int)[result type],
-                   [[result window] ? NSStringFromClass([[result window] class]) : @"nil" UTF8String]);
+    for (NSUInteger i = 0; i < [_eventQueue count]; i++) {
+        NSEvent *check = [_eventQueue objectAtIndex:i];
 
-         NSEventType _type = [result type];
-         /* A20: button down/up also move the pointer (menu tracking reads
-          * +mouseLocation from the press point before any move event). */
-         if(_type == NSMouseMoved || _type == NSLeftMouseDragged || _type == NSRightMouseDragged ||
-            _type == NSLeftMouseDown || _type == NSLeftMouseUp ||
-            _type == NSRightMouseDown || _type == NSRightMouseUp) {
-             /* Apple: +[NSEvent mouseLocation] is in screen coordinates, while
-              * an event's location is in its window's base coordinates. */
-             NSWindow *eventWindow = [result window];
-             if(eventWindow != nil)
-                 pointerPos = [eventWindow convertBaseToScreen:[result locationInWindow]];
-             else
-                 pointerPos = [result locationInWindow];
-         }
+        if(!(NSEventMaskFromType([check type])&mask)) {
+            continue;
+        }
+        result=[[check retain] autorelease];
+        if(getenv("A24_TRACE") != NULL)
+            NSLog(@"A24-H4 dequeue type=%d win=%s", (int)[result type],
+                  [[result window] ? NSStringFromClass([[result window] class]) : @"nil" UTF8String]);
+
+        NSEventType _type = [result type];
+        /* A20: button down/up also move the pointer (menu tracking reads
+         * +mouseLocation from the press point before any move event). */
+        if(_type == NSMouseMoved || _type == NSLeftMouseDragged || _type == NSRightMouseDragged ||
+           _type == NSLeftMouseDown || _type == NSLeftMouseUp ||
+           _type == NSRightMouseDown || _type == NSRightMouseUp) {
+            /* Apple: +[NSEvent mouseLocation] is in screen coordinates, while
+             * an event's location is in its window's base coordinates. */
+            NSWindow *eventWindow = [result window];
+            if(eventWindow != nil)
+                pointerPos = [eventWindow convertBaseToScreen:[result locationInWindow]];
+            else
+                pointerPos = [result locationInWindow];
+        }
 
         if(dequeue)
-            [_eventQueue removeObjectAtIndex:0];
-       }
-   }
+            [_eventQueue removeObjectAtIndex:i];
+        break;
+    }
 
     pthread_mutex_unlock(&_eventQueueLock);
 
@@ -943,7 +947,8 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
    }
 
    while(--count>=0){
-    if(NSEventMaskFromType([event type])&mask)
+    NSEvent *check=[_eventQueue objectAtIndex:count];
+    if(NSEventMaskFromType([check type])&mask)
      [_eventQueue removeObjectAtIndex:count];
    }
    pthread_mutex_unlock(&_eventQueueLock);

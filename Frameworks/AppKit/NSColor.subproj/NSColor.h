@@ -94,6 +94,11 @@ typedef NS_ENUM(NSInteger, NSColorType) {
 + (NSColor *)controlAccentColor;
 + (NSColor *)selectedContentBackgroundColor;
 + (NSColor *)unemphasizedSelectedContentBackgroundColor;
++ (NSColor *)unemphasizedSelectedTextColor;
++ (NSColor *)unemphasizedSelectedTextBackgroundColor;
++ (NSColor *)textInsertionPointColor;
++ (NSColor *)linkColor;
++ (NSColor *)findHighlightColor;
 + (NSArray *)alternatingContentBackgroundColors;
 
 + (NSColor *)blackColor;

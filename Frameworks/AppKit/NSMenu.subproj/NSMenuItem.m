@@ -118,6 +118,8 @@ static BOOL _usesUserKeyEquivalents=NO;
     copy->_title=[_title copyWithZone:zone];
     copy->_atitle=[_atitle copyWithZone:zone];
     copy->_submenu=[_submenu copyWithZone:zone];
+    if (_target == _submenu)
+        copy->_target = copy->_submenu;
     copy->_keyEquivalent=[_keyEquivalent copyWithZone:zone];;
     copy->_image=[_image retain];
     copy->_onStateImage=[_onStateImage retain];
@@ -343,10 +345,26 @@ static BOOL _usesUserKeyEquivalents=NO;
 }
 
 -(void)setSubmenu:(NSMenu *)submenu {
-    submenu=[submenu retain];
-   [_submenu release];
-   _submenu=submenu;
+   NSMenu *oldSubmenu=_submenu;
+   if(oldSubmenu==submenu){
     [submenu setSupermenu:_menu];
+    return;
+   }
+   [oldSubmenu setSupermenu:nil];
+   _submenu=[submenu retain];
+   [_submenu setSupermenu:_menu];
+   if(_submenu!=nil){
+    if(_action==NULL)
+     _action=@selector(submenuAction:);
+    if(_target==nil || _target==oldSubmenu)
+     _target=_submenu;
+   } else {
+    if(_target==oldSubmenu)
+     _target=nil;
+    if(_action==@selector(submenuAction:))
+     _action=NULL;
+   }
+   [oldSubmenu release];
 }
 
 -(void)setEnabled:(BOOL)flag {

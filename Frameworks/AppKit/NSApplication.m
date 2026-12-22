@@ -1414,8 +1414,6 @@ static BOOL appkit_system_owns_menubar(void) {
     return NO;
 }
 
-static int g_trace_pointer = 0;
-
 -(BOOL)_ownsShieldingWindow {
     os_unfair_lock_lock(&sWindowsLock);
     NSArray *wins = [NSArray arrayWithArray:_windows];
@@ -1459,7 +1457,6 @@ static int g_trace_pointer = 0;
     NSWindow *best = nil;
     NSInteger bestLevel = NSIntegerMin;
     unsigned bestSeq = 0;
-    BOOL trace = g_trace_pointer;
     os_unfair_lock_lock(&sWindowsLock);
     NSArray *wins = [NSArray arrayWithArray:_windows];
     os_unfair_lock_unlock(&sWindowsLock);
@@ -1470,11 +1467,6 @@ static int g_trace_pointer = 0;
         if(NSPointInRect(screenPt, [w frame])) {
             NSInteger lvl = [w level];
             unsigned seq = [w _orderSeq];
-            if(trace)
-                NSLog(@"W10TRACE cand win=%d level=%d seq=%u frame=%d,%d,%d,%d",
-                      [w windowNumber], (int)lvl, seq,
-                      (int)[w frame].origin.x, (int)[w frame].origin.y,
-                      (int)[w frame].size.width, (int)[w frame].size.height);
             if(best == nil || lvl > bestLevel || (lvl == bestLevel && seq > bestSeq)) {
                 best = w;
                 bestLevel = lvl;
@@ -1564,7 +1556,6 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         uint32_t prev = st->prevBtnMask;
         st->prevBtnMask = btnMask;
         int btnTransition = (((prev ^ btnMask) & 3) != 0);
-        g_trace_pointer = btnTransition && (getenv("W10_TRACE") != NULL);
 
         NSWindow *win = nil;
         BOOL deliver = NO;
@@ -1615,12 +1606,6 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
             win = [app _windowForScreenPoint:screenPt];
             deliver = (win != nil);
         }
-
-        if (g_trace_pointer)
-            NSLog(@"W10TRACE hit screen=%d,%d deliver=%d win=%d shield=%d cap=%u",
-                  (int)screenPt.x, (int)screenPt.y, (int)deliver,
-                  win ? [win windowNumber] : -1, (int)shieldActive, st->capturedWinNum);
-        g_trace_pointer = 0;
 
         if (haveSL && btnTransition) {
             uint32_t focusedWid = 0;
@@ -2373,35 +2358,68 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
 -(BOOL)openFiles
 {
-   BOOL opened = NO;
-   if(_delegate) {
-      id nsOpen = [[NSUserDefaults standardUserDefaults] objectForKey:@"NSOpen"];
-      NSArray *openFiles = nil;
-      if ([nsOpen isKindOfClass:[NSString class]] && [nsOpen length]) {
-         openFiles = [NSArray arrayWithObject:nsOpen];
-      } else if ([nsOpen isKindOfClass:[NSArray class]]) {
-         openFiles = nsOpen;
+   __block BOOL opened = NO;
+   id nsOpen = [[NSUserDefaults standardUserDefaults] objectForKey:@"NSOpen"];
+   NSArray *openFiles = nil;
+   if ([nsOpen isKindOfClass:[NSString class]] && [nsOpen length]) {
+      openFiles = [NSArray arrayWithObject:nsOpen];
+   } else if ([nsOpen isKindOfClass:[NSArray class]]) {
+      openFiles = nsOpen;
+   }
+   [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"NSOpen"];
+
+   if ([openFiles count] == 0) {
+      return NO;
+   }
+
+   BOOL handledByDelegate = NO;
+   if (_delegate) {
+      if ([_delegate respondsToSelector:@selector(application:openURLs:)]) {
+         NSMutableArray *urls = [NSMutableArray arrayWithCapacity:[openFiles count]];
+         for (NSString *aFile in openFiles) {
+            [urls addObject:[NSURL fileURLWithPath:aFile]];
+         }
+         [_delegate application:self openURLs:urls];
+         opened = YES;
+         handledByDelegate = YES;
+      } else if ([openFiles count] == 1 && [_delegate respondsToSelector:@selector(application:openFile:)]) {
+         if ([_delegate application:self openFile:[openFiles lastObject]]) {
+            opened = YES;
+         }
+         handledByDelegate = YES;
+      } else if ([_delegate respondsToSelector:@selector(application:openFiles:)]) {
+         [_delegate application:self openFiles:openFiles];
+         opened = YES;
+         handledByDelegate = YES;
+      } else if ([_delegate respondsToSelector:@selector(application:openFile:)]) {
+         for (NSString *aFile in openFiles) {
+            opened |= [_delegate application:self openFile:aFile];
+         }
+         handledByDelegate = YES;
       }
-      if ([openFiles count] > 0) {
-         if ([openFiles count] == 1 && [_delegate respondsToSelector: @selector(application:openFile:)]) {
+   }
 
-            if([_delegate application: self openFile: [openFiles lastObject]]) {
-               opened = YES;
-            }
-         } else {
-            if ([_delegate respondsToSelector: @selector(application:openFiles:)]) {
-               [_delegate application: self openFiles: openFiles];
-               opened = YES;
-
-            } else if ([_delegate respondsToSelector: @selector(application:openFile:)]) {
-               for (NSString *aFile in openFiles) {
-                  opened |= [_delegate application: self openFile: aFile];
-               }
+   if (!handledByDelegate) {
+      id types = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"];
+      if ([types count] > 0) {
+         NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+         for (NSString *aFile in openFiles) {
+            NSURL *url = [NSURL fileURLWithPath:aFile];
+            if (url != nil) {
+               [controller openDocumentWithContentsOfURL:url
+                                                 display:YES
+                                       completionHandler:^(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error) {
+                                          (void)documentWasAlreadyOpen;
+                                          (void)error;
+                                          if (document != nil) {
+                                             opened = YES;
+                                          }
+                                       }];
             }
          }
       }
-      [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"NSOpen"];
    }
+
    return opened;
 }
 
@@ -3032,10 +3050,6 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
         }
 
         NSWindow          *window=[event window];
-
-        if(getenv("W10_TRACE")!=NULL && ([event type]==NSLeftMouseDown || [event type]==NSLeftMouseUp))
-            NSLog(@"W10TRACE modal-loop type=%d win=%d modal=%d", (int)[event type],
-                  window ? (int)[window windowNumber] : -1, (int)[[session modalWindow] windowNumber]);
 
         // in theory this could get weird, but all we want is the ESC-cancel keybinding, afaik NSApp doesn't respond to any other doCommandBySelectors...
         if([event type]==NSKeyDown && window == [session modalWindow])

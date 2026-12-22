@@ -274,13 +274,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [item setSubmenu:submenu];
 }
 
+-(void)submenuAction:(id)sender {
+   (void)sender;
+}
+
 BOOL itemIsEnabled(NSMenuItem *item) {
     BOOL enabled=NO;
     
     if([item action]!=NULL){
-        id target=[item target];
-        
-        target=[NSApp targetForAction:[item action] to:[item target] from:nil];
+        id target=[NSApp targetForAction:[item action] to:[item target] from:nil];
         
         if ((target == nil) || ![target respondsToSelector:[item action]]) {
             enabled = NO;
@@ -327,22 +329,25 @@ BOOL itemIsEnabled(NSMenuItem *item) {
     int       i,count=[_itemArray count];
     NSString *characters=[event charactersIgnoringModifiers];
     unsigned  modifiers=[event modifierFlags];
+    BOOL      eventShift=(modifiers & NSShiftKeyMask) != 0;
     
     if (_autoenablesItems)
         [self update];
     
     for(i=0;i<count;i++){
         NSMenuItem *item=[_itemArray objectAtIndex:i];
-        unsigned    itemModifiers=[item keyEquivalentModifierMask]&(NSCommandKeyMask|NSAlternateKeyMask|NSControlKeyMask);
+        unsigned    rawItemMods=[item keyEquivalentModifierMask];
+        unsigned    itemModifiers=rawItemMods&(NSCommandKeyMask|NSAlternateKeyMask|NSControlKeyMask);
         NSString *key=[item keyEquivalent];
         
         if([key length] > 0 && (modifiers&(NSCommandKeyMask|NSAlternateKeyMask|NSControlKeyMask))==itemModifiers){
-            
-            if([key caseInsensitiveCompare:characters] == NSOrderedSame){
-                /* This *must* accurately reflect menu validation when ignoring or processing
-                    key equivalents. Relying on update to keep isEnabled in the proper state is
-                    unfortunately too tenuous.
-                 */
+            BOOL itemWantsShift = (rawItemMods & NSShiftKeyMask) != 0;
+            if (!itemWantsShift && [key length] == 1) {
+                unichar kc = [key characterAtIndex:0];
+                if (kc >= 'A' && kc <= 'Z')
+                    itemWantsShift = YES;
+            }
+            if(eventShift == itemWantsShift && [key caseInsensitiveCompare:characters] == NSOrderedSame){
                 if (itemIsEnabled(item))
                     return [NSApp sendAction:[item action] to:[item target] from:item];
             }

@@ -674,7 +674,8 @@ static int untitled_document_number = 0;
       NSString * path = [_fileURL path];
       NSDictionary * attributes = [fileManager fileAttributesAtPath:path traverseLink:YES];
       NSDate * dateModified = [attributes objectForKey:NSFileModificationDate];
-      if (attributes != nil && ![dateModified isEqualToDate:_fileModificationDate])
+      if (attributes != nil && _fileModificationDate != nil && dateModified != nil &&
+          ![dateModified isEqualToDate:_fileModificationDate])
         {
           int result = NSRunAlertPanel([self displayName],
                                        NSLocalizedStringFromTableInBundle(@"Another user or process has changed this document's file on disk.\n\nIf you save now, those changes will be lost. Save anyway?", nil, [NSBundle bundleForClass: [NSDocument class]], @""),

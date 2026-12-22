@@ -597,6 +597,11 @@ static void _edenParseComponentBytes(const uint8_t *bytes, NSUInteger length, CG
 +(NSColor *)controlAccentColor { return D2SystemColor(@"controlAccentColor", 0, 122, 255, 255); }
 +(NSColor *)selectedContentBackgroundColor { return D2SystemColor(@"selectedContentBackgroundColor", 0, 99, 225, 255); }
 +(NSColor *)unemphasizedSelectedContentBackgroundColor { return D2SystemColor(@"unemphasizedSelectedContentBackgroundColor", 220, 220, 220, 255); }
++(NSColor *)unemphasizedSelectedTextColor { return D2SystemColor(@"unemphasizedSelectedTextColor", 0, 0, 0, 255); }
++(NSColor *)unemphasizedSelectedTextBackgroundColor { return D2SystemColor(@"unemphasizedSelectedTextBackgroundColor", 220, 220, 220, 255); }
++(NSColor *)textInsertionPointColor { return D2SystemColor(@"textInsertionPointColor", 0, 122, 255, 255); }
++(NSColor *)linkColor { return D2SystemColor(@"linkColor", 0, 104, 218, 255); }
++(NSColor *)findHighlightColor { return D2SystemColor(@"findHighlightColor", 255, 255, 0, 255); }
 
 /* Apple's standard colors: SDK NSColor.h lines 176-192 give fixed components
  * and, for apps built against the 10.13+ SDK, sRGB / genericGamma22Gray

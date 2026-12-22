@@ -147,6 +147,8 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (NSFocusRingType)focusRingType;
 
 - (int)tag;
+- (NSString *)identifier;
+- (void)setIdentifier:(NSString *)identifier;
 - (BOOL)isFlipped;
 - (BOOL)isOpaque;
 - (CGFloat)alphaValue;

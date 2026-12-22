@@ -2530,10 +2530,6 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    }
 
    [self postNotificationName:NSWindowDidMoveNotification];
-
-   if(getenv("W10_TRACE")!=NULL)
-    NSLog(@"W10TRACE order win=%d place=%d rel=%d seq=%u visible=%d",
-          [self windowNumber],(int)place,relativeTo,_orderSeq,(int)_isVisible);
 }
 
 -(void)orderFrontRegardless {
@@ -2624,26 +2620,17 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
     case NSLeftMouseDown:{
         NSView *view=[_backgroundView hitTest:[event locationInWindow]];
 
-        if(getenv("W10_TRACE")!=NULL)
-         NSLog(@"W10TRACE win-down win=%d loc=%d,%d hit=%@",[self windowNumber],
-          (int)[event locationInWindow].x,(int)[event locationInWindow].y,[view class]);
         if([view acceptsFirstResponder]){
-            if([view needsPanelToBecomeKey]) {
-                [self makeFirstResponder:view];
-            }
+            [self makeFirstResponder:view];
         }
 
+        _mouseDownLocationInWindow=[event locationInWindow];
         // Event goes to view, not first responder
         [view mouseDown:event];
-        _mouseDownLocationInWindow=[event locationInWindow];
      }
      break;
 
     case NSLeftMouseUp:
-     if(getenv("W10_TRACE")!=NULL)
-      NSLog(@"W10TRACE win-up win=%d loc=%d,%d down=%d,%d",[self windowNumber],
-       (int)[event locationInWindow].x,(int)[event locationInWindow].y,
-       (int)_mouseDownLocationInWindow.x,(int)_mouseDownLocationInWindow.y);
      [[_backgroundView hitTest:_mouseDownLocationInWindow] mouseUp:event];
      _mouseDownLocationInWindow=NSMakePoint(NAN,NAN);
      break;

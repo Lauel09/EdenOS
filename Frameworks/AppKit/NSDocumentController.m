@@ -134,18 +134,23 @@ static NSDocumentController *shared=nil;
 
 -(NSString *)typeFromFileExtension:(NSString *)extension {
    int i,count=[_fileTypes count];
+   NSString *wildcardMatch=nil;
 
    extension=[extension lowercaseString];
    for(i=0;i<count;i++){
     NSDictionary *check=[_fileTypes objectAtIndex:i];
     NSArray      *names=[check objectForKey:@"CFBundleTypeExtensions"];
-    int           count=[names count];
-    
-    while(--count>=0)
-     if([[[names objectAtIndex:count] lowercaseString] isEqual:extension])
+    int           extCount=[names count];
+
+    while(--extCount>=0){
+     NSString *candidate=[[names objectAtIndex:extCount] lowercaseString];
+     if([candidate isEqualToString:extension])
       return [check objectForKey:@"CFBundleTypeName"];
+     if(wildcardMatch==nil && [candidate isEqualToString:@"*"])
+      wildcardMatch=[check objectForKey:@"CFBundleTypeName"];
+    }
    }
-   return nil;
+   return wildcardMatch;
 }
 
 -(void)setAutosavingDelay:(NSTimeInterval)value {
@@ -221,12 +226,27 @@ static NSDocumentController *shared=nil;
 -(NSString *)typeForContentsOfURL:(NSURL *)url error:(NSError **)error {
    if(![url isFileURL])
     return nil;
-    
+
    NSString *extension=[[url path] pathExtension];
-   if(extension==nil)
-    return nil;
-       
-   return [self typeFromFileExtension:extension];
+   if(extension!=nil){
+    NSString *matched=[self typeFromFileExtension:extension];
+    if(matched!=nil)
+     return matched;
+   }
+
+   int i,count=[_fileTypes count];
+   for(i=0;i<count;i++){
+    NSDictionary *check=[_fileTypes objectAtIndex:i];
+    NSArray *utis=[check objectForKey:@"LSItemContentTypes"];
+    for(NSString *uti in utis){
+     if([uti isEqualToString:@"public.data"] ||
+        [uti isEqualToString:@"public.item"] ||
+        [uti isEqualToString:@"public.content"])
+      return [check objectForKey:@"CFBundleTypeName"];
+    }
+   }
+
+   return nil;
 }
 
 -makeDocumentWithContentsOfFile:(NSString *)path ofType:(NSString *)type {
@@ -242,7 +262,7 @@ static NSDocumentController *shared=nil;
    id    result;
    Class class=[self documentClassForType:type];
 
-   result=[[[class alloc] initWithContentsOfURL:url ofType:type] autorelease];
+   result=[[[class alloc] initWithContentsOfURL:url ofType:type error:error] autorelease];
 
    return result;
 }
@@ -361,17 +381,16 @@ static NSDocumentController *shared=nil;
 -openDocumentWithContentsOfURL:(NSURL *)url display:(BOOL)display error:(NSError **)error {
    IMP mine=[NSDocumentController instanceMethodForSelector:@selector(openDocumentWithContentsOfFile:display:)];
    IMP theirs=[self methodForSelector:@selector(openDocumentWithContentsOfFile:display:)];
-      
+
    if([url isFileURL] && mine!=theirs)
     return [self openDocumentWithContentsOfFile:[url path] display:display];
    else {
     NSDocument *result=[self documentForURL:url];
 
     if(result==nil){
-     NSString   *extension=[[url path] pathExtension];
-     NSString   *type=[self typeFromFileExtension:extension];
-     
-     result=[self makeDocumentWithContentsOfURL:url ofType:type error:error];
+     NSString *type=[self typeForContentsOfURL:url error:error];
+     if(type!=nil)
+      result=[self makeDocumentWithContentsOfURL:url ofType:type error:error];
 
      if(result!=nil){
       [self addDocument:result];
@@ -379,12 +398,48 @@ static NSDocumentController *shared=nil;
       [self noteNewRecentDocument:result];
      }
     }
-    if(display)
+    if(display && result!=nil)
      [result showWindows];
-     
+
     return result;
    }
-} 
+}
+
+-(void)openDocumentWithContentsOfURL:(NSURL *)url
+                             display:(BOOL)displayDocument
+                   completionHandler:(void (^)(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error))completionHandler {
+   if(url==nil){
+    if(completionHandler!=nil)
+     completionHandler(nil, NO, nil);
+    return;
+   }
+
+   NSDocument *existing=[self documentForURL:url];
+   if(existing!=nil){
+    if(displayDocument)
+     [existing showWindows];
+    if(completionHandler!=nil)
+     completionHandler(existing, YES, nil);
+    return;
+   }
+
+   NSError *error=nil;
+   NSString *type=[self typeForContentsOfURL:url error:&error];
+   NSDocument *document=nil;
+   if(type!=nil)
+    document=[self makeDocumentWithContentsOfURL:url ofType:type error:&error];
+
+   if(document!=nil){
+    [self addDocument:document];
+    [document makeWindowControllers];
+    if(displayDocument)
+     [document showWindows];
+    [self noteNewRecentDocument:document];
+   }
+
+   if(completionHandler!=nil)
+    completionHandler(document, NO, error);
+}
 
 -(BOOL)reopenDocumentForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsUL error:(NSError **)error {
    NSUnimplementedMethod();
