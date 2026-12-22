@@ -208,3 +208,8 @@ CFDataRef CGFontCreatePostScriptEncoding(CGFontRef self,const CGGlyph encoding[2
    }
    return (CFDataRef)[result copy];
 }
+
+bool CGFontRenderingGetFontSmoothingDisabled(void) {
+   /* Host macOS disables subpixel font smoothing by default. */
+   return true;
+}

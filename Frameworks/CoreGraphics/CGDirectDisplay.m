@@ -33,6 +33,7 @@
 #import <CoreFoundation/CFBundle.h>
 #import <WindowServer/message.h>
 #import <WindowServer/rpc.h>
+#include <dlfcn.h>
 #include <pthread.h>
 
 const CFStringRef kCGDisplayStreamSourceRect = CFSTR("kCGDisplayStreamSourceRect");
@@ -649,6 +650,29 @@ uint32_t CGDisplayUnitNumber(CGDirectDisplayID display) {
 
 boolean_t CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID display) {
     return FALSE; // FIXME: implement with Quartz Extreme
+}
+
+bool CGDisplayUsesForceToGray(void) {
+    return false;
+}
+
+typedef id (*CGMetalCreateDefaultDeviceFn)(void);
+static CGMetalCreateDefaultDeviceFn sMetalCreateDefaultDevice = NULL;
+static pthread_once_t sMetalResolveOnce = PTHREAD_ONCE_INIT;
+
+static void cgResolveMetalCreateDefaultDevice(void) {
+    void *h = dlopen("/System/Library/Frameworks/Metal.framework/Versions/A/Metal", RTLD_LAZY);
+    if (h != NULL)
+        sMetalCreateDefaultDevice = (CGMetalCreateDefaultDeviceFn)dlsym(h, "MTLCreateSystemDefaultDevice");
+}
+
+id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID display) {
+    if (display == kCGNullDirectDisplay || !CGDisplayIsActive(display))
+        return nil;
+    pthread_once(&sMetalResolveOnce, cgResolveMetalCreateDefaultDevice);
+    if (sMetalCreateDefaultDevice == NULL)
+        return nil;
+    return sMetalCreateDefaultDevice();
 }
 
 uint32_t CGDisplayVendorNumber(CGDirectDisplayID display) {

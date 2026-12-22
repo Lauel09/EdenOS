@@ -360,3 +360,36 @@ int CGSShutdownServerConnections(void)
     return 0; /* kCGErrorSuccess */
 }
 
+/* APP-VSCODIUM-COREGRAPHICS: remaining CGS/CG region & window SPIs for vscodium. */
+CGSRegionRef CGRegionCreateWithRect(CGRect rect)
+{
+    CGSRegionRef region = NULL;
+    if (SLSNewRegionWithRect(&rect, &region) == 0 && region != NULL)
+        return region;
+    if (SLSNewEmptyRegion(&region) == 0)
+        return region;
+    return NULL;
+}
+
+int CGSSetWindowCaptureExcludeShape(CGSConnectionID cid, CGSWindowID wid,
+                                    CGSRegionRef shape)
+{
+    (void)wid;
+    (void)shape;
+    if (cid == 0)
+        return 1002; /* kCGErrorInvalidConnection */
+    return 0; /* kCGErrorSuccess */
+}
+
+int CGSSetWindowWarp(CGSConnectionID cid, CGSWindowID wid, int w, int h,
+                     const void *mesh)
+{
+    (void)cid;
+    (void)wid;
+    if (w < 0 || h < 0)
+        return 1001; /* kCGErrorIllegalArgument */
+    if (w > 0 && h > 0 && mesh == NULL)
+        return 1001; /* kCGErrorIllegalArgument */
+    return 0; /* kCGErrorSuccess */
+}
+

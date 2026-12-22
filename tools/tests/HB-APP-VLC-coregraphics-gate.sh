@@ -285,14 +285,14 @@ check_app_audit() {
 import json, os, sys
 
 audit_dir = sys.argv[1]
-for app in ("vlc", "firefox", "iterm2"):
+for app in ("vlc", "firefox", "iterm2", "vscodium"):
     with open(os.path.join(audit_dir, f"{app}.json")) as f:
         d = json.load(f)
     cg_syms = d.get("missing_by_library", {}).get("CoreGraphics", [])
     if cg_syms:
         print(f"AUDIT-FAIL {app}: missing CoreGraphics syms={cg_syms}", file=sys.stderr)
         sys.exit(1)
-print("AUDIT-PASS vlc/firefox/iterm2=(0 CoreGraphics missing symbols)")
+print("AUDIT-PASS vlc/firefox/iterm2/vscodium=(0 CoreGraphics missing symbols)")
 PY
 }
 

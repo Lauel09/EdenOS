@@ -206,6 +206,12 @@ COREGRAPHICS_EXPORT uint32_t CGDisplaySerialNumber(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT uint32_t CGDisplayUnitNumber(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT boolean_t CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT uint32_t CGDisplayVendorNumber(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT bool CGDisplayUsesForceToGray(void);
+#ifdef __OBJC__
+COREGRAPHICS_EXPORT id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID display);
+#else
+COREGRAPHICS_EXPORT void *CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID display);
+#endif
 
 // Registering for config change notices
 COREGRAPHICS_EXPORT CGError CGDisplayRegisterReconfigurationCallback(CGDisplayReconfigurationCallBack callback, void *userInfo);

@@ -60,6 +60,7 @@ COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithPlatformFont(void *platformFontRef
 
 COREGRAPHICS_EXPORT bool CGFontCanCreatePostScriptSubset(CGFontRef self, CGFontPostScriptFormat format);
 COREGRAPHICS_EXPORT CFDataRef CGFontCreatePostScriptEncoding(CGFontRef self, const CGGlyph encoding[256]);
+COREGRAPHICS_EXPORT bool CGFontRenderingGetFontSmoothingDisabled(void);
 
 COREGRAPHICS_EXPORT const CFStringRef kCGFontVariationAxisName;
 COREGRAPHICS_EXPORT const CFStringRef kCGFontVariationAxisMinValue;

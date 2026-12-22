@@ -164,17 +164,203 @@ static void test_window_list_image_edges(void) {
     }
 }
 
-static void test_dlsym_all_11(void) {
-    static const char *const kSymbols[11] = {
-        "CGSCreateRegisteredCursorImage",    "CGContextSetBaseCTM",
-        "CGSSetDenyWindowServerConnections", "CGSSetWindowTransform",
-        "CGSShutdownServerConnections",      "CGWindowListCreateImage",
-        "CGWindowListCreateImageFromArray",  "CGEventCreateScrollWheelEvent2",
-        "CGPreflightListenEventAccess",      "CGPreflightScreenCaptureAccess",
+static void test_color_match_to_space(void) {
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGColorSpaceRef gray = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
+    CGColorSpaceRef dev_rgb = CGColorSpaceCreateDeviceRGB();
+    CGColorSpaceRef dev_gray = CGColorSpaceCreateDeviceGray();
+    CGColorSpaceRef dev_cmyk = CGColorSpaceCreateDeviceCMYK();
+
+    CGFloat red_comps[4] = {1.0, 0.0, 0.0, 0.5};
+    CGColorRef red_srgb = CGColorCreate(srgb, red_comps);
+
+    check_i64(
+        "color_match_null_both",
+        CGColorCreateCopyByMatchingToColorSpace(NULL, kCGRenderingIntentDefault, NULL, NULL) == NULL
+            ? 1
+            : 0,
+        1);
+    check_i64("color_match_null_space",
+              CGColorCreateCopyByMatchingToColorSpace(NULL, kCGRenderingIntentDefault, red_srgb,
+                                                      NULL) == NULL
+                  ? 1
+                  : 0,
+              1);
+    check_i64(
+        "color_match_null_color",
+        CGColorCreateCopyByMatchingToColorSpace(srgb, kCGRenderingIntentDefault, NULL, NULL) == NULL
+            ? 1
+            : 0,
+        1);
+
+    CGFloat sample_comps[4] = {1.0, 0.25, 0.5, 0.75};
+    CGColorRef sample_srgb = CGColorCreate(srgb, sample_comps);
+    CGColorRef same =
+        CGColorCreateCopyByMatchingToColorSpace(srgb, kCGRenderingIntentDefault, sample_srgb, NULL);
+    check_i64("color_match_same_nonnull", same != NULL ? 1 : 0, 1);
+    if (same != NULL) {
+        const CGFloat *c = CGColorGetComponents(same);
+        check_i64("color_match_same_n", (int64_t)CGColorGetNumberOfComponents(same), 4);
+        check_dbl("color_match_same_r", c[0], 1.0);
+        check_dbl("color_match_same_g", c[1], 0.25);
+        check_dbl("color_match_same_b", c[2], 0.5);
+        check_dbl("color_match_same_a", c[3], 0.75);
+        CGColorRelease(same);
+    }
+    CGColorRelease(sample_srgb);
+
+    CGFloat gray_comps[2] = {0.5, 0.75};
+    CGColorRef mid_gray = CGColorCreate(gray, gray_comps);
+    CGColorRef gray_to_srgb =
+        CGColorCreateCopyByMatchingToColorSpace(srgb, kCGRenderingIntentDefault, mid_gray, NULL);
+    check_i64("color_match_gray_srgb_nonnull", gray_to_srgb != NULL ? 1 : 0, 1);
+    if (gray_to_srgb != NULL) {
+        const CGFloat *c = CGColorGetComponents(gray_to_srgb);
+        check_i64("color_match_gray_srgb_n", (int64_t)CGColorGetNumberOfComponents(gray_to_srgb),
+                  4);
+        check_dbl("color_match_gray_srgb_r", c[0], 0.5);
+        check_dbl("color_match_gray_srgb_g", c[1], 0.5);
+        check_dbl("color_match_gray_srgb_b", c[2], 0.5);
+        check_dbl("color_match_gray_srgb_a", c[3], 0.75);
+        CGColorRelease(gray_to_srgb);
+    }
+    CGColorRelease(mid_gray);
+
+    CGColorRef red_to_gray =
+        CGColorCreateCopyByMatchingToColorSpace(gray, kCGRenderingIntentDefault, red_srgb, NULL);
+    check_i64("color_match_red_gray_nonnull", red_to_gray != NULL ? 1 : 0, 1);
+    if (red_to_gray != NULL) {
+        const CGFloat *c = CGColorGetComponents(red_to_gray);
+        check_i64("color_match_red_gray_n", (int64_t)CGColorGetNumberOfComponents(red_to_gray), 2);
+        check_i64("color_match_red_gray_range", (c[0] > 0.2 && c[0] < 0.8) ? 1 : 0, 1);
+        check_dbl("color_match_red_gray_a", c[1], 0.5);
+        CGColorRelease(red_to_gray);
+    }
+
+    CGColorRef dev_red = CGColorCreate(dev_rgb, red_comps);
+    CGColorRef dev_to_gray =
+        CGColorCreateCopyByMatchingToColorSpace(dev_gray, kCGRenderingIntentDefault, dev_red, NULL);
+    check_i64("color_match_dev_gray_nonnull", dev_to_gray != NULL ? 1 : 0, 1);
+    if (dev_to_gray != NULL) {
+        const CGFloat *c = CGColorGetComponents(dev_to_gray);
+        check_i64("color_match_dev_gray_n", (int64_t)CGColorGetNumberOfComponents(dev_to_gray), 2);
+        check_i64("color_match_dev_gray_range", (c[0] > 0.2 && c[0] < 0.8) ? 1 : 0, 1);
+        check_dbl("color_match_dev_gray_a", c[1], 0.5);
+        CGColorRelease(dev_to_gray);
+    }
+    CGColorRelease(dev_red);
+
+    CGFloat white_comps[4] = {1.0, 1.0, 1.0, 0.6};
+    CGColorRef dev_white = CGColorCreate(dev_rgb, white_comps);
+    CGColorRef white_to_cmyk = CGColorCreateCopyByMatchingToColorSpace(
+        dev_cmyk, kCGRenderingIntentDefault, dev_white, NULL);
+    check_i64("color_match_cmyk_nonnull", white_to_cmyk != NULL ? 1 : 0, 1);
+    if (white_to_cmyk != NULL) {
+        const CGFloat *c = CGColorGetComponents(white_to_cmyk);
+        check_i64("color_match_cmyk_n", (int64_t)CGColorGetNumberOfComponents(white_to_cmyk), 5);
+        check_i64("color_match_cmyk_white_ok", (c[0] < 0.05 && c[3] < 0.05) ? 1 : 0, 1);
+        check_dbl("color_match_cmyk_a", c[4], 0.6);
+        CGColorRelease(white_to_cmyk);
+    }
+    CGColorRelease(dev_white);
+
+    CGColorRelease(red_srgb);
+    CGColorSpaceRelease(srgb);
+    CGColorSpaceRelease(gray);
+    CGColorSpaceRelease(dev_rgb);
+    CGColorSpaceRelease(dev_gray);
+    CGColorSpaceRelease(dev_cmyk);
+}
+
+static void test_display_font_region_cgs(void) {
+    typedef void *(*cg_metal_fn)(CGDirectDisplayID);
+    typedef bool (*cg_bool_void_fn)(void);
+    typedef const void *(*cg_reg_rect_fn)(CGRect);
+    typedef CGError (*cgs_reg_bounds_fn)(const void *, CGRect *);
+    typedef CGError (*cgs_reg_rel_fn)(const void *);
+    typedef CGError (*cgs_excl_fn)(int32_t, uint32_t, const void *);
+    typedef CGError (*cgs_warp_fn)(int32_t, uint32_t, int, int, const void *);
+
+    cg_metal_fn fn_metal =
+        (cg_metal_fn)dlsym(RTLD_DEFAULT, "CGDirectDisplayCopyCurrentMetalDevice");
+    if (fn_metal != NULL) {
+        check_i64("metal_null_disp_is_null", fn_metal(kCGNullDirectDisplay) == NULL ? 1 : 0, 1);
+        check_i64("metal_bad_disp_is_null", fn_metal(0xFFFFFFFFu) == NULL ? 1 : 0, 1);
+    }
+
+    cg_bool_void_fn fn_gray = (cg_bool_void_fn)dlsym(RTLD_DEFAULT, "CGDisplayUsesForceToGray");
+    if (fn_gray != NULL) {
+        check_i64("display_force_gray", fn_gray() ? 1 : 0, 0);
+    }
+
+    cg_bool_void_fn fn_smooth =
+        (cg_bool_void_fn)dlsym(RTLD_DEFAULT, "CGFontRenderingGetFontSmoothingDisabled");
+    if (fn_smooth != NULL) {
+        check_i64("font_smoothing_disabled", fn_smooth() ? 1 : 0, 1);
+    }
+
+    cg_reg_rect_fn fn_reg = (cg_reg_rect_fn)dlsym(RTLD_DEFAULT, "CGRegionCreateWithRect");
+    cgs_reg_bounds_fn fn_bounds = (cgs_reg_bounds_fn)dlsym(RTLD_DEFAULT, "CGSGetRegionBounds");
+    cgs_reg_rel_fn fn_rel = (cgs_reg_rel_fn)dlsym(RTLD_DEFAULT, "CGSReleaseRegion");
+    if (fn_reg != NULL && fn_bounds != NULL && fn_rel != NULL) {
+        const void *r = fn_reg(CGRectMake(10.0, 20.0, 100.0, 50.0));
+        check_i64("region_rect_nonnull", r != NULL ? 1 : 0, 1);
+        if (r != NULL) {
+            CGRect b = CGRectZero;
+            CGError berr = fn_bounds(r, &b);
+            check_i64("region_bounds_err", (int64_t)berr, (int64_t)kCGErrorSuccess);
+            check_dbl("region_bounds_x", b.origin.x, 10.0);
+            check_dbl("region_bounds_y", b.origin.y, 20.0);
+            check_dbl("region_bounds_w", b.size.width, 100.0);
+            check_dbl("region_bounds_h", b.size.height, 50.0);
+            fn_rel(r);
+        }
+        const void *r_zero = fn_reg(CGRectZero);
+        check_i64("region_zero_nonnull", r_zero != NULL ? 1 : 0, 1);
+        if (r_zero != NULL)
+            fn_rel(r_zero);
+        const void *r_null = fn_reg(CGRectNull);
+        check_i64("region_null_nonnull", r_null != NULL ? 1 : 0, 1);
+        if (r_null != NULL)
+            fn_rel(r_null);
+    }
+
+    cgs_excl_fn fn_excl = (cgs_excl_fn)dlsym(RTLD_DEFAULT, "CGSSetWindowCaptureExcludeShape");
+    if (fn_excl != NULL) {
+        check_i64("cgs_excl_zero_cid", (int64_t)fn_excl(0, 0, NULL),
+                  (int64_t)kCGErrorInvalidConnection);
+    }
+
+    cgs_warp_fn fn_warp = (cgs_warp_fn)dlsym(RTLD_DEFAULT, "CGSSetWindowWarp");
+    if (fn_warp != NULL) {
+        check_i64("cgs_warp_clear_ok", (int64_t)fn_warp(0, 0, 0, 0, NULL),
+                  (int64_t)kCGErrorSuccess);
+    }
+}
+
+static void test_dlsym_all_18(void) {
+    static const char *const kSymbols[18] = {
+        "CGSCreateRegisteredCursorImage",
+        "CGContextSetBaseCTM",
+        "CGSSetDenyWindowServerConnections",
+        "CGSSetWindowTransform",
+        "CGSShutdownServerConnections",
+        "CGWindowListCreateImage",
+        "CGWindowListCreateImageFromArray",
+        "CGEventCreateScrollWheelEvent2",
+        "CGPreflightListenEventAccess",
+        "CGPreflightScreenCaptureAccess",
         "CGRequestScreenCaptureAccess",
+        "CGColorCreateCopyByMatchingToColorSpace",
+        "CGDirectDisplayCopyCurrentMetalDevice",
+        "CGDisplayUsesForceToGray",
+        "CGFontRenderingGetFontSmoothingDisabled",
+        "CGRegionCreateWithRect",
+        "CGSSetWindowCaptureExcludeShape",
+        "CGSSetWindowWarp",
     };
 
-    for (int i = 0; i < 11; i++) {
+    for (int i = 0; i < 18; i++) {
         void *sym = dlsym(RTLD_DEFAULT, kSymbols[i]);
         char key[96];
         snprintf(key, sizeof(key), "dlsym_%s", kSymbols[i]);
@@ -186,7 +372,9 @@ int main(void) {
     test_scroll_wheel_event2();
     test_context_set_base_ctm();
     test_window_list_image_edges();
-    test_dlsym_all_11();
+    test_color_match_to_space();
+    test_display_font_region_cgs();
+    test_dlsym_all_18();
 
     printf("CHECKS=%d\n", g_checks);
     printf("FAILS=%d\n", g_fails);
