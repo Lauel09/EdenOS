@@ -144,6 +144,8 @@ static int g_wake_pipe[2] = {-1, -1};
 static CFRunLoopRef g_active_runloop = NULL;
 static int g_ctrl_listen_fd = -1;
 static int g_lock_notify_tok = -1;
+static uint32_t g_last_disp_w = 0;
+static uint32_t g_last_disp_h = 0;
 
 static void lw_drain_lock_notify(void) {
     if (g_lock_notify_tok >= 0) {
@@ -494,12 +496,16 @@ static int send_desktop_control_ex(mach_port_t srv, uint32_t action, const char 
         unsigned char raw[256];
     } rbuf;
     memset(&rbuf, 0, sizeof(rbuf));
-    kr = mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply, 2000,
+    kr = mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply, 10000,
                   MACH_PORT_NULL);
     mach_port_destroy(mach_task_self(), reply);
     if (kr != KERN_SUCCESS || rbuf.rep.header.msgh_id != CA_MSG_DESKTOP_CONTROL + 100)
         return -1;
 
+    if (rbuf.rep.disp_width > 0 && rbuf.rep.disp_height > 0) {
+        g_last_disp_w = rbuf.rep.disp_width;
+        g_last_disp_h = rbuf.rep.disp_height;
+    }
     if (out_rep != NULL)
         *out_rep = rbuf.rep;
     return rbuf.rep.status;
@@ -608,7 +614,7 @@ static int lw_win_set_surface(mach_port_t srv, uint32_t wid, IOSurfaceRef surf) 
             unsigned char raw[128];
         } rbuf;
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
-                     2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                     10000, MACH_PORT_NULL) == KERN_SUCCESS) {
             rc = rbuf.rep.status;
         }
     }
@@ -650,7 +656,7 @@ static void lw_win_set_level(mach_port_t srv, uint32_t wid, int32_t level, int i
                 unsigned char raw[128];
             } rbuf;
             (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
-                           reply, 2000, MACH_PORT_NULL);
+                           reply, 10000, MACH_PORT_NULL);
         }
         mach_port_destroy(mach_task_self(), reply);
     }
@@ -1407,17 +1413,16 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
                                       lw_user_info_t *user_inout) {
     ca_msg_desktop_ctrl_rep_t rep;
     memset(&rep, 0, sizeof(rep));
-    if (is_lock) {
-        send_desktop_control(carender, CA_DESKTOP_ACT_QUERY, "", &rep);
-    } else {
-        send_desktop_control(carender, CA_DESKTOP_ACT_LOGIN_SCREEN, "Login", &rep);
-    }
+    send_desktop_control(carender, CA_DESKTOP_ACT_LOGIN_SCREEN, is_lock ? "Lock" : "Login", &rep);
 
     /* CARenderServer returns physical framebuffer pixels (e.g. 2560x1600 at 2x).
      * Convert to logical points via HarmonyMetrics so layout & CoreText CTM
      * scale 1:1 onto the physical IOSurface without double-scaling (P1-LIVE-1). */
-    int phys_w = rep.disp_width ? (int)rep.disp_width : (int)CA_DEFAULT_DISP_WIDTH;
-    int phys_h = rep.disp_height ? (int)rep.disp_height : (int)CA_DEFAULT_DISP_HEIGHT;
+    int phys_w = rep.disp_width ? (int)rep.disp_width
+                                : (g_last_disp_w ? (int)g_last_disp_w : (int)CA_DEFAULT_DISP_WIDTH);
+    int phys_h = rep.disp_height
+                     ? (int)rep.disp_height
+                     : (g_last_disp_h ? (int)g_last_disp_h : (int)CA_DEFAULT_DISP_HEIGHT);
 
     double backing_scale = 1.0;
     (void)SLSGetDisplayBackingScaleFactor(0, &backing_scale);
@@ -2130,6 +2135,7 @@ int main(int argc, char **argv) {
                 }
                 if (lact == LW_ACTION_AUTH_OK) {
                     lw_set_state(LW_STATE_SESSION);
+                    send_desktop_control(carender, CA_DESKTOP_ACT_SESSION_READY, "Desktop", NULL);
                 } else if (lact == LW_ACTION_LOGOUT || lact == LW_ACTION_RESTART ||
                            lact == LW_ACTION_SHUTDOWN) {
                     session_exit_action = lact;

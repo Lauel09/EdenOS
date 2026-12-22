@@ -44,7 +44,7 @@ FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 PROBE_SRC="$ROOT/tools/tests/HB-P7-login-logout-lifecycle-probe.c"
 SMP="${P7_SMP:-4}"
 ARM64_TIMEOUT="${P7_ARM64_TIMEOUT:-240}"
-AMD64_TIMEOUT="${P7_AMD64_TIMEOUT:-600}"
+AMD64_TIMEOUT="${P7_AMD64_TIMEOUT:-900}"
 
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
@@ -107,7 +107,7 @@ PY
 
 build_and_stage_arch() {
     local arch_tag="$1"
-    local target_triple expected_arch sysroot sdkroot objprefix
+    local target_triple expected_arch sysroot sdkroot objprefix extra_cflags
 
     if [ "$arch_tag" = "arm64" ]; then
         target_triple="aarch64-apple-darwin"
@@ -115,20 +115,22 @@ build_and_stage_arch() {
         sysroot="$SYSROOT_ARM64"
         sdkroot="$SDK_ARM64"
         objprefix="$BUILD/obj-p7t10-arm64"
+        extra_cflags=""
     else
         target_triple="x86_64-apple-darwin"
         expected_arch="x86_64"
         sysroot="$SYSROOT_AMD64"
         sdkroot="$SDK_AMD64"
         objprefix="$BUILD/obj-p7t10-amd64"
+        extra_cflags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
     fi
 
     echo "=== Building P7-T10 loginwindow & probe for $arch_tag ==="
     mkdir -p "$objprefix/tools" "$objprefix/loginwindow" "$sysroot/usr/local/bin"
     if [ -n "$CCACHE" ]; then
-        printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s" "%s/clang" --target=%s "$@"\n' "$CCACHE" "$TC" "$target_triple" > "$objprefix/tools/clang-$arch_tag"
+        printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s" "%s/clang" --target=%s %s "$@"\n' "$CCACHE" "$TC" "$target_triple" "$extra_cflags" > "$objprefix/tools/clang-$arch_tag"
     else
-        printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s" "%s/clang" --target=%s "$@"\n' "$TC" "$target_triple" > "$objprefix/tools/clang-$arch_tag"
+        printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/clang" --target=%s %s "$@"\n' "$TC" "$target_triple" "$extra_cflags" > "$objprefix/tools/clang-$arch_tag"
     fi
     chmod +x "$objprefix/tools/clang-$arch_tag"
 
@@ -521,6 +523,17 @@ if [ "\$C1_OK" -eq 1 ]; then
     done
     echo "LOCKED-STATUS: \$ST"
 
+    # Verify P2-LIVE-18 / QA-73: SystemUIServer shields its top bar & popovers while locked
+    SUI_LOCKED_LINE=""
+    i=0
+    while [ \$i -lt 50 ]; do
+        SUI_LOCKED_LINE=\$(head -n 1 /tmp/systemuiserver.ready 2>/dev/null || true)
+        if echo "\$SUI_LOCKED_LINE" | grep -q "locked=1"; then break; fi
+        sleep 0.1 2>/dev/null || sleep 1
+        i=\$((i + 1))
+    done
+    echo "SUI-LOCKED-READY: \$SUI_LOCKED_LINE"
+
     BAD_UL=\$(\$PROBE --cmd "UNLOCK badlockpass" 2>&1 || true)
     echo "BAD-UNLOCK-REPLY: \$BAD_UL"
     ST_STILL=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
@@ -541,8 +554,20 @@ if [ "\$C1_OK" -eq 1 ]; then
     done
     echo "UNLOCKED-STATUS: \$ST_POST"
 
+    SUI_UNLOCKED_LINE=""
+    i=0
+    while [ \$i -lt 50 ]; do
+        SUI_UNLOCKED_LINE=\$(head -n 1 /tmp/systemuiserver.ready 2>/dev/null || true)
+        if echo "\$SUI_UNLOCKED_LINE" | grep -q "locked=0"; then break; fi
+        sleep 0.1 2>/dev/null || sleep 1
+        i=\$((i + 1))
+    done
+    echo "SUI-UNLOCKED-READY: \$SUI_UNLOCKED_LINE"
+
     ALIVE_AFTER_UNLOCK=0
     kill -0 "\$USER_APP_PID" 2>/dev/null && ALIVE_AFTER_UNLOCK=1
+    SUI_ALIVE_AFTER_UNLOCK=0
+    kill -0 "\$SUI1_PID" 2>/dev/null && SUI_ALIVE_AFTER_UNLOCK=1
 
     if echo "\$ST" | grep -q "state=LOCKED" && \
        (echo "\$BAD_UL" | grep -q "ERR auth_failed" || echo "\$ST_STILL" | grep -q "auth_failures=2") && \
@@ -558,6 +583,15 @@ if [ "\$LOCK_OK" -eq 1 ]; then
     echo "P7T10-CHECK-LOCK_AND_UNLOCK=PASS pid_continuity=\$USER_APP_PID"
 else
     echo "P7T10-CHECK-LOCK_AND_UNLOCK=FAIL"
+fi
+if [ "\$LOCK_OK" -eq 1 ] && \
+   echo "\$SUI_LOCKED_LINE" | grep -q "locked=1" && \
+   echo "\$SUI_LOCKED_LINE" | grep -q "open_surfaces=0" && \
+   echo "\$SUI_UNLOCKED_LINE" | grep -q "locked=0" && \
+   [ "\$SUI_ALIVE_AFTER_UNLOCK" -eq 1 ]; then
+    echo "P7T10-CHECK-LOCK_SHIELDS_SYSTEMUISERVER=PASS sui_pid=\$SUI1_PID"
+else
+    echo "P7T10-CHECK-LOCK_SHIELDS_SYSTEMUISERVER=FAIL"
 fi
 
 # ------------------------------------------------------------------
@@ -914,7 +948,7 @@ run_arch() {
         printf "  PASS  [%s] Zero kernel panics\n" "$arch_tag"
     fi
 
-    for chk in AUTH_BAD_PASSWORD_REJECTED LOGIN_CYCLE_1 LOCK_AND_UNLOCK NOTIFY_LOCK_AND_UNLOCK LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2 HIDPI_RENDER_AND_STATUS_REDRAW; do
+    for chk in AUTH_BAD_PASSWORD_REJECTED LOGIN_CYCLE_1 LOCK_AND_UNLOCK LOCK_SHIELDS_SYSTEMUISERVER NOTIFY_LOCK_AND_UNLOCK LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2 HIDPI_RENDER_AND_STATUS_REDRAW; do
         local line
         line=$(grep -a "P7T10-CHECK-${chk}=" "$ser" 2>/dev/null | tail -n 1 | tr -d '\r' || true)
         if echo "$line" | grep -q "=PASS"; then

@@ -2791,8 +2791,14 @@ void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out) {
 
     ca_choreography_stats_t cs;
     sls_get_choreography_stats(&cs);
+    ca_desktop_snapshot_t desk;
+    sls_get_desktop_snapshot(&desk);
+    if (desk.min_anim_surface != NULL)
+        CFRelease(desk.min_anim_surface);
+    if (desk.drag_overlay_surface != NULL)
+        CFRelease(desk.drag_overlay_surface);
     out->anim_active = cs.anim_active;
-    out->shield_active = cs.shield_active;
+    out->shield_active = (cs.shield_active || (desk.login_mode && !desk.session_ready)) ? 1u : 0u;
     out->shield_blocked_events = cs.shield_blocked_events;
     out->session_resets = cs.session_resets;
 
@@ -2953,13 +2959,13 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     }
 
     /* 4. Top menu bar (26pt -> 26px @ 1x, 52px @ 2x) */
-    if (!(desk->login_mode && !desk->session_ready) &&
-        dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
+    int shielded = (desk->shield_active || (desk->login_mode && !desk->session_ready));
+    if (!shielded && dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
         draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, desk);
     }
 
     /* 4b. SystemUIServer top-right menu bar extras composited over menu bar */
-    if (!(desk->login_mode && !desk->session_ready)) {
+    if (!shielded) {
         for (size_t i = 0; i < nwins; i++) {
             if (!wins[i].menubar_extra)
                 continue;
@@ -2979,12 +2985,12 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     }
 
     /* 4d. Cmd+Tab frosted MRU switcher HUD overlay if active */
-    if (desk->switcher_active && desk->switcher_count > 0) {
+    if (!shielded && desk->switcher_active && desk->switcher_count > 0) {
         draw_app_switcher_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, desk, lut);
     }
 
     /* 4e. Cross-process drag-and-drop overlay surface (0.78 alpha) */
-    if (desk->drag_overlay_active) {
+    if (!shielded && desk->drag_overlay_active) {
         draw_drag_overlay_bgra(base, (uint32_t)bpr, dirty, desk);
     }
 
@@ -3148,12 +3154,13 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                                         &g_contexts[ci], base, (uint32_t)bpr, 0, 0, dirty);
                                 }
                             }
-                            if (!(desk.login_mode && !desk.session_ready) &&
-                                dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
+                            int shielded =
+                                (desk.shield_active || (desk.login_mode && !desk.session_ready));
+                            if (!shielded && dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
                                 draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr,
                                                   dirty, &desk);
                             }
-                            if (!(desk.login_mode && !desk.session_ready)) {
+                            if (!shielded) {
                                 for (size_t wi = 0; wi < nwins; wi++) {
                                     if (!wins[wi].menubar_extra)
                                         continue;
@@ -3172,11 +3179,11 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                             if (desk.min_anim_active) {
                                 draw_minimize_anim_bgra(base, (uint32_t)bpr, dirty, &desk);
                             }
-                            if (desk.switcher_active && desk.switcher_count > 0) {
+                            if (!shielded && desk.switcher_active && desk.switcher_count > 0) {
                                 draw_app_switcher_bgra(base, g_disp.width, g_disp.height,
                                                        (uint32_t)bpr, dirty, &desk, lut);
                             }
-                            if (desk.drag_overlay_active) {
+                            if (!shielded && desk.drag_overlay_active) {
                                 draw_drag_overlay_bgra(base, (uint32_t)bpr, dirty, &desk);
                             }
                             if (desk.cursor_visible && !g_disp.hw_cursor_ready) {

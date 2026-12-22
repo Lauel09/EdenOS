@@ -183,6 +183,8 @@ static uint32_t g_harmony_family = CUIHarmonyThemeFamilyModern;
 static uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
 static uint32_t g_harmony_blur = 0;
 static int g_harmony_notify_tok = -1;
+static int g_lock_notify_tok = -1;
+static int g_locked = 0;
 static char g_clock_str[24] = "Sat 12:00 AM";
 static char g_date_str[48] = "Saturday, January 1, 2026";
 static char g_tz_str[32] = "UTC";
@@ -225,6 +227,7 @@ static void sui_render_menu_locked(void);
 static void sui_render_submenu_locked(void);
 static void sui_reap_item_by_id_locked(uint32_t item_id);
 static void sui_apply_window_materials_locked(void);
+static void sui_set_locked_locked(int locked);
 static IOSurfaceRef sui_create_surface(int w_px, int h_px);
 static int sui_sls_set_surface(uint32_t wid, IOSurfaceRef surf);
 
@@ -1091,7 +1094,11 @@ static int sui_ensure_menu_surface_locked(CGSWindowID wid, IOSurfaceRef *io_surf
 
 /* ---- Appearance / Harmony Theme (SkyLight + org.edenos.harmony.themeChanged) ---- */
 
-static int sui_query_sls_dark_mode(void) {
+static int sui_query_comp_state(int *out_dark, int *out_locked) {
+    if (out_dark)
+        *out_dark = -1;
+    if (out_locked)
+        *out_locked = -1;
     if (g_carender == MACH_PORT_NULL)
         return -1;
     mach_port_t reply = MACH_PORT_NULL;
@@ -1104,26 +1111,33 @@ static int sui_query_sls_dark_mode(void) {
     req.header.msgh_remote_port = g_carender;
     req.header.msgh_local_port = reply;
     req.header.msgh_id = CA_MSG_COMP_STATS;
-    int dark = -1;
+    int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
                  500, MACH_PORT_NULL) == KERN_SUCCESS) {
         union {
             ca_msg_comp_stats_rep_t rep;
             unsigned char raw[256];
         } rbuf;
+        memset(&rbuf, 0, sizeof(rbuf));
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply, 500,
                      MACH_PORT_NULL) == KERN_SUCCESS &&
             rbuf.rep.status == 0) {
-            dark = rbuf.rep.dark_mode ? 1 : 0;
+            if (out_dark)
+                *out_dark = rbuf.rep.dark_mode ? 1 : 0;
+            if (out_locked)
+                *out_locked = (rbuf.rep.shield_active != 0) ? 1 : 0;
+            rc = 0;
         }
     }
     mach_port_destroy(mach_task_self(), reply);
-    return dark;
+    return rc;
 }
 
-static int sui_sync_harmony_prefs(int *out_dark, uint32_t *out_family, uint32_t *out_accent,
-                                  uint32_t *out_blur) {
-    int dark = sui_query_sls_dark_mode();
+static int sui_sync_harmony_prefs(int pre_dark, int *out_dark, uint32_t *out_family,
+                                  uint32_t *out_accent, uint32_t *out_blur) {
+    int dark = pre_dark;
+    if (dark < 0)
+        (void)sui_query_comp_state(&dark, NULL);
     if (dark < 0)
         dark = g_dark_mode;
     uint32_t fam = g_harmony_family;
@@ -1217,7 +1231,7 @@ static void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer,
     (void)userInfo;
     int dark = g_dark_mode;
     uint32_t fam = g_harmony_family, acc = g_harmony_accent, blur = g_harmony_blur;
-    (void)sui_sync_harmony_prefs(&dark, &fam, &acc, &blur);
+    (void)sui_sync_harmony_prefs(-1, &dark, &fam, &acc, &blur);
     if (name != NULL && CFStringCompare(name, CFSTR("AppleInterfaceThemeChangedNotification"), 0) ==
                             kCFCompareEqualTo) {
         int cf_dark = sui_read_cf_dark_mode();
@@ -1477,7 +1491,7 @@ static void sui_refresh_system_status(int include_wifi_scan) {
     /* 1. Theme (sync live SkyLightServer Harmony state) */
     int dark = g_dark_mode;
     uint32_t fam = g_harmony_family, acc = g_harmony_accent, blur = g_harmony_blur;
-    (void)sui_sync_harmony_prefs(&dark, &fam, &acc, &blur);
+    (void)sui_sync_harmony_prefs(-1, &dark, &fam, &acc, &blur);
     g_last_sls_dark = dark;
     g_harmony_family = fam;
     g_harmony_accent = acc;
@@ -2096,11 +2110,11 @@ static void sui_write_ready_locked(void) {
     uint32_t open_surf =
         ((g_active_menu_idx >= 0) ? 1u : 0u) + ((g_active_popover != SUI_POPOVER_NONE) ? 1u : 0u);
     fprintf(f,
-            "ready=1 pid=%d x=%d y=0 w=%d h=%d disp_w=%d disp_h=%d dark=%d scale=%.1f popover=%u "
-            "menu=%d submenu=%d open_surfaces=%u hover_builtin=%d hover_item=%d "
+            "ready=1 pid=%d x=%d y=0 w=%d h=%d disp_w=%d disp_h=%d dark=%d locked=%d scale=%.1f "
+            "popover=%u menu=%d submenu=%d open_surfaces=%u hover_builtin=%d hover_item=%d "
             "clock=\"%s\" net=%d wifi=%d ipv4=\"%s\" vol=%.2f muted=%d\n",
             (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H, g_disp_w, g_disp_h, g_dark_mode,
-            g_scale, g_active_popover, g_active_menu_idx, g_active_submenu_row, open_surf,
+            g_locked, g_scale, g_active_popover, g_active_menu_idx, g_active_submenu_row, open_surf,
             g_hover_builtin, g_hover_item_id, g_clock_str, g_net_up, g_wifi_up, g_ipv4_str,
             g_audio_vol, g_audio_muted);
     for (int i = 0; i < g_mb_title_count; i++) {
@@ -2126,6 +2140,10 @@ static void sui_write_ready_locked(void) {
 }
 
 static void sui_render_locked(void) {
+    if (g_locked) {
+        sui_write_ready_locked();
+        return;
+    }
     if (!g_surf)
         return;
     int W = SUI_STRIP_W, H = SUI_STRIP_H;
@@ -3179,6 +3197,9 @@ static int sui_execute_menu_action(int menu_idx, const char *label, int is_subme
             return sui_launch_or_focus_settings(kSystemSettingsPaths);
         }
         if (strcmp(label, "Lock Screen") == 0) {
+            pthread_mutex_lock(&g_lock);
+            sui_set_locked_locked(1);
+            pthread_mutex_unlock(&g_lock);
             (void)notify_post("org.edenos.loginwindow.lockScreen");
             (void)notify_post("org.edenos.screenlock");
             fprintf(stderr, "SYSTEMUISERVER: posted Lock Screen notification\n");
@@ -3235,6 +3256,8 @@ static void sui_open_submenu_locked(int row_idx) {
 }
 
 static void sui_open_or_scrub_menu_locked(int idx, int is_scrub) {
+    if (g_locked)
+        return;
     if (g_mb_title_count == 0)
         sui_sync_menubar_titles_locked();
     if (idx < 0 || idx >= g_mb_title_count || g_menu_wid == 0)
@@ -3311,7 +3334,32 @@ static void sui_dismiss_all_locked(void) {
     }
 }
 
+static void sui_set_locked_locked(int locked) {
+    int want = locked ? 1 : 0;
+    if (g_locked == want)
+        return;
+    if (want) {
+        g_locked = 1;
+        sui_dismiss_all_locked();
+        if (g_wid != 0)
+            SLSOrderWindow(g_cid, g_wid, kCGSOrderOut, 0);
+        sui_write_ready_locked();
+        fprintf(stderr, "SYSTEMUISERVER: shielded for lock screen (ordered out wid=%u)\n",
+                (unsigned)g_wid);
+    } else {
+        g_locked = 0;
+        if (g_wid != 0)
+            SLSOrderWindow(g_cid, g_wid, kCGSOrderAbove, 0);
+        sui_apply_window_materials_locked();
+        sui_render_locked();
+        fprintf(stderr, "SYSTEMUISERVER: restored top bar after unlock (wid=%u)\n",
+                (unsigned)g_wid);
+    }
+}
+
 static void sui_open_popover_locked(uint32_t kind) {
+    if (g_locked)
+        return;
     if (kind == SUI_POPOVER_NONE) {
         sui_close_popover_locked();
         return;
@@ -3998,7 +4046,7 @@ static void sui_handle_popover_click(int px, int py) {
 }
 
 static void sui_hid_cb_impl(IOHIDEventRef event) {
-    if (!event)
+    if (!event || g_locked)
         return;
 
     uint32_t etype = (uint32_t)IOHIDEventGetType(event);
@@ -4695,6 +4743,13 @@ int main(int argc, char **argv) {
     /* Wire live CoreAudio property listeners + Harmony theme notifications */
     sui_init_audio_listeners();
     (void)notify_register_check("org.edenos.harmony.themeChanged", &g_harmony_notify_tok);
+    if (notify_register_check("org.edenos.loginwindow.lockScreen", &g_lock_notify_tok) ==
+        NOTIFY_STATUS_OK) {
+        int chk = 0;
+        (void)notify_check(g_lock_notify_tok, &chk);
+    } else {
+        g_lock_notify_tok = -1;
+    }
     CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
     if (dist != NULL) {
         CFNotificationCenterAddObserver(dist, NULL, sui_theme_changed_cb,
@@ -4705,7 +4760,7 @@ int main(int argc, char **argv) {
     {
         int init_dark = 0;
         uint32_t fam = CUIHarmonyThemeFamilyModern, acc = CUIHarmonyAccentTeal, blur = 0;
-        (void)sui_sync_harmony_prefs(&init_dark, &fam, &acc, &blur);
+        (void)sui_sync_harmony_prefs(-1, &init_dark, &fam, &acc, &blur);
         g_dark_mode = init_dark;
         g_last_sls_dark = init_dark;
         g_harmony_family = fam;
@@ -4756,6 +4811,21 @@ int main(int argc, char **argv) {
             break;
         }
 
+        int lock_notified = 0;
+        if (g_lock_notify_tok >= 0) {
+            int chk = 0;
+            if (notify_check(g_lock_notify_tok, &chk) == NOTIFY_STATUS_OK && chk)
+                lock_notified = 1;
+        }
+        int sls_dark = -1, sls_locked = -1;
+        (void)sui_query_comp_state(&sls_dark, &sls_locked);
+        if (lock_notified || sls_locked >= 0) {
+            int want_locked = (lock_notified || sls_locked == 1) ? 1 : 0;
+            pthread_mutex_lock(&g_lock);
+            sui_set_locked_locked(want_locked);
+            pthread_mutex_unlock(&g_lock);
+        }
+
         char prev_clock[24];
         int prev_dark = g_dark_mode;
         pthread_mutex_lock(&g_lock);
@@ -4772,7 +4842,8 @@ int main(int argc, char **argv) {
         }
         int cur_dark = g_dark_mode;
         uint32_t cur_fam = g_harmony_family, cur_acc = g_harmony_accent, cur_blur = g_harmony_blur;
-        int harmony_changed = sui_sync_harmony_prefs(&cur_dark, &cur_fam, &cur_acc, &cur_blur);
+        int harmony_changed =
+            sui_sync_harmony_prefs(sls_dark, &cur_dark, &cur_fam, &cur_acc, &cur_blur);
         if (harmony_notified || harmony_changed || cur_dark != prev_dark) {
             pthread_mutex_lock(&g_lock);
             g_dark_mode = cur_dark;
@@ -4837,7 +4908,7 @@ int main(int argc, char **argv) {
                 need_render = 1;
         }
 
-        if (need_render) {
+        if (need_render && !g_locked) {
             pthread_mutex_lock(&g_lock);
             sui_render_locked();
             if (g_active_popover != SUI_POPOVER_NONE)
@@ -4851,23 +4922,49 @@ int main(int argc, char **argv) {
         [loop_pool release];
     }
 
-    if (hid != NULL)
+    if (hid != NULL) {
+        IOHIDEventSystemClientUnscheduleWithRunLoop(hid, CFRunLoopGetCurrent(),
+                                                    kCFRunLoopDefaultMode);
         CFRelease(hid);
-    if (g_submenu_wid != 0)
+    }
+    pthread_mutex_lock(&g_lock);
+    if (g_submenu_wid != 0) {
         SLSOrderWindow(g_cid, g_submenu_wid, kCGSOrderOut, 0);
-    if (g_submenu_surf)
+        g_submenu_wid = 0;
+    }
+    if (g_submenu_surf) {
         CFRelease(g_submenu_surf);
-    if (g_menu_wid != 0)
+        g_submenu_surf = NULL;
+    }
+    if (g_menu_wid != 0) {
         SLSOrderWindow(g_cid, g_menu_wid, kCGSOrderOut, 0);
-    if (g_menu_surf)
+        g_menu_wid = 0;
+    }
+    if (g_menu_surf) {
         CFRelease(g_menu_surf);
-    if (g_pop_wid != 0)
+        g_menu_surf = NULL;
+    }
+    if (g_pop_wid != 0) {
         SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderOut, 0);
-    if (g_pop_surf)
+        g_pop_wid = 0;
+    }
+    g_pop_surf_attached = 0;
+    if (g_pop_surf) {
         CFRelease(g_pop_surf);
-    SLSOrderWindow(g_cid, g_wid, kCGSOrderOut, 0);
-    if (g_surf)
+        g_pop_surf = NULL;
+    }
+    if (g_wid != 0) {
+        SLSOrderWindow(g_cid, g_wid, kCGSOrderOut, 0);
+        g_wid = 0;
+    }
+    g_surf_attached = 0;
+    if (g_surf) {
         CFRelease(g_surf);
+        g_surf = NULL;
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (g_lock_notify_tok >= 0)
+        (void)notify_cancel(g_lock_notify_tok);
     if (g_dead_port != MACH_PORT_NULL)
         mach_port_destroy(mach_task_self(), g_dead_port);
     return 0;
