@@ -613,10 +613,12 @@ CGLError CGLIsEnabled(CGLContextObj context, CGLContextEnable pname, int *enable
         pthread_mutex_lock(&ctx->lock);
         *enable = (ctx->enable_mask & (1u << bit)) ? 1 : 0;
         pthread_mutex_unlock(&ctx->lock);
-    } else {
-        *enable = 0;
+        return kCGLNoError;
     }
-    return kCGLNoError;
+    *enable = 0;
+    if (bit == -2)
+        return kCGLNoError;
+    return kCGLBadEnumeration;
 }
 
 CGLError CGLSetVirtualScreen(CGLContextObj context, int screen)

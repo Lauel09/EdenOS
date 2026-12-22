@@ -131,8 +131,12 @@ int main(void) {
                    (long)kCGLNoError);
     emit_check_int("disable_unknown_enum", (long)CGLDisable(ctx, (CGLContextEnable)9999),
                    (long)kCGLNoError);
-    emit_check_int("isenabled_unknown_enum", (long)CGLIsEnabled(ctx, (CGLContextEnable)9999, &en),
-                   (long)kCGLNoError);
+    /* macOS AGXGLDriver returns kCGLBadEnumeration (10010) for unknown CGLContextEnable,
+     * whereas Apple Software Renderer (headless fallback) returns kCGLNoError (0); both
+     * clear *enable to 0. */
+    CGLError is_unk_err = CGLIsEnabled(ctx, (CGLContextEnable)9999, &en);
+    emit_check_int("isenabled_unknown_enum",
+                   (is_unk_err == kCGLBadEnumeration || is_unk_err == kCGLNoError) ? 1 : 0, 1);
     emit_check_int("isenabled_unknown_val", (long)en, 0);
 
     /* Default-off toggleable enables */
