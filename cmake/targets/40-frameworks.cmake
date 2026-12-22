@@ -86,6 +86,7 @@ eden_add_framework_node(CoreLocation        A CoreFoundation Foundation)
 eden_add_framework_node(LocalAuthentication A CoreFoundation Foundation Security)
 eden_add_framework_node(Accessibility       A CoreFoundation Foundation CoreGraphics)
 eden_add_framework_node(ScriptingBridge     A CoreFoundation Foundation CoreServices)
+eden_add_framework_node(MediaPlayer         A CoreFoundation Foundation CoreGraphics)
 eden_add_framework_node(CoreAutoLayout      A CoreFoundation Foundation)
 eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
@@ -101,7 +102,7 @@ eden_add_framework_node(Cocoa               A AppKit CoreData Foundation Applica
 add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
-    CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz WebKit Cocoa
+    CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz WebKit Cocoa
     CoreAudio AudioToolbox AudioUnit Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFoundation
     CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
 )

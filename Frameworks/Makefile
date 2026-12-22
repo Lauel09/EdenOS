@@ -44,6 +44,7 @@ SUBDIR += CoreLocation
 SUBDIR += LocalAuthentication
 SUBDIR += Accessibility
 SUBDIR += ScriptingBridge
+SUBDIR += MediaPlayer
 .endif
 
 all: ${SUBDIR}
@@ -94,6 +95,7 @@ SUBDIR_DEPEND_CoreLocation = CoreFoundation Foundation
 SUBDIR_DEPEND_LocalAuthentication = CoreFoundation Foundation Security
 SUBDIR_DEPEND_Accessibility = CoreFoundation Foundation CoreGraphics
 SUBDIR_DEPEND_ScriptingBridge = CoreFoundation Foundation CoreServices
+SUBDIR_DEPEND_MediaPlayer = CoreFoundation Foundation CoreGraphics
 .endif
 
 .include <bsd.subdir.mk>
