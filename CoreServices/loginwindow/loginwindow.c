@@ -46,6 +46,7 @@
 #include <sys/un.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
+#include <notify.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurface.h>
 #include <IOKit/hid/IOHIDEvent.h>
@@ -71,6 +72,7 @@ extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
 #define LW_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
 
 #define LW_CTRL_SOCK_PATH "/var/run/eden-loginwindow.sock"
+#define LW_LOCK_NOTIFY_NAME "org.edenos.loginwindow.lockScreen"
 #define LW_EDEN_AUTH_BIN "/usr/libexec/eden-auth"
 #define LW_LAUNCHCTL_BIN "/bin/launchctl"
 #define LW_REBOOT_BIN "/sbin/reboot"
@@ -141,6 +143,21 @@ static lw_cmd_req_t *g_cmd_tail = NULL;
 static int g_wake_pipe[2] = {-1, -1};
 static CFRunLoopRef g_active_runloop = NULL;
 static int g_ctrl_listen_fd = -1;
+static int g_lock_notify_tok = -1;
+
+static void lw_drain_lock_notify(void) {
+    if (g_lock_notify_tok >= 0) {
+        int chk = 0;
+        (void)notify_check(g_lock_notify_tok, &chk);
+    }
+}
+
+static void lw_cleanup_notify(void) {
+    if (g_lock_notify_tok >= 0) {
+        (void)notify_cancel(g_lock_notify_tok);
+        g_lock_notify_tok = -1;
+    }
+}
 
 static int64_t lw_now_ms(void) {
     struct timespec ts;
@@ -499,7 +516,7 @@ static int send_desktop_control(mach_port_t srv, uint32_t action, const char *la
 static int lw_wait_desktop_session_ready(mach_port_t *carender_io,
                                          ca_msg_desktop_ctrl_rep_t *out_rep) {
     const int64_t start_ms = lw_now_ms();
-    const int64_t deadline_ms = start_ms + 30000;
+    const int64_t deadline_ms = start_ms + 60000;
     int attempts = 0;
     int st = -1;
     ca_msg_desktop_ctrl_rep_t rep;
@@ -1559,6 +1576,7 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
         if (g_sig_lock) {
             g_sig_lock = 0;
         }
+        lw_drain_lock_notify();
 
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
 
@@ -1853,6 +1871,7 @@ static long lw_teardown_session(uid_t uid) {
 static void lw_trigger_power(int is_reboot) {
     const char *bin = is_reboot ? LW_REBOOT_BIN : LW_POWEROFF_BIN;
     lw_set_state(LW_STATE_POWERING);
+    lw_cleanup_notify();
     fprintf(stderr, "LOGINWINDOW: triggering %s\n", bin);
     LW_LOG_INFO("triggering %s", bin);
     /* Flush dirty buffers and let the control-socket client exit cleanly before halt.
@@ -1925,6 +1944,16 @@ int main(int argc, char **argv) {
 
     lw_start_ctrl_server();
 
+    if (notify_register_check(LW_LOCK_NOTIFY_NAME, &g_lock_notify_tok) == NOTIFY_STATUS_OK) {
+        lw_drain_lock_notify();
+        fprintf(stderr, "LOGINWINDOW: listening for Darwin notification %s\n", LW_LOCK_NOTIFY_NAME);
+        LW_LOG_INFO("listening for Darwin notification %s", LW_LOCK_NOTIFY_NAME);
+    } else {
+        g_lock_notify_tok = -1;
+        fprintf(stderr, "LOGINWINDOW: notify_register_check(%s) failed\n", LW_LOCK_NOTIFY_NAME);
+        LW_LOG_ERROR("notify_register_check(%s) failed", LW_LOCK_NOTIFY_NAME);
+    }
+
     mach_port_t carender = MACH_PORT_NULL;
     for (int i = 0; i < 60 && !g_stop; i++) {
         kr = bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &carender);
@@ -1940,6 +1969,7 @@ int main(int argc, char **argv) {
         write_ready_marker("/tmp/loginwindow.ready", "root", 0, 0, 0);
         while (!g_stop)
             sleep(30);
+        lw_cleanup_notify();
         return 0;
     }
 
@@ -2072,6 +2102,14 @@ int main(int argc, char **argv) {
                 session_exit_action = LW_ACTION_LOGOUT;
                 break;
             }
+            if (g_lock_notify_tok >= 0) {
+                int chk = 0;
+                if (notify_check(g_lock_notify_tok, &chk) == NOTIFY_STATUS_OK && chk) {
+                    fprintf(stderr, "LOGINWINDOW: received %s notification\n", LW_LOCK_NOTIFY_NAME);
+                    LW_LOG_INFO("received %s notification", LW_LOCK_NOTIFY_NAME);
+                    shid.want_lock = 1;
+                }
+            }
             if (g_sig_lock || shid.want_lock) {
                 g_sig_lock = 0;
                 shid.want_lock = 0;
@@ -2082,6 +2120,7 @@ int main(int argc, char **argv) {
                     IOHIDEventSystemClientUnscheduleWithRunLoop(hid, srl, kCFRunLoopDefaultMode);
                 }
                 lw_action_t lact = lw_run_auth_screen(carender, 1, &uinfo);
+                lw_drain_lock_notify();
                 shid.ctrl_down = 0;
                 shid.cmd_down = 0;
                 shid.want_lock = 0;
@@ -2164,6 +2203,7 @@ int main(int argc, char **argv) {
         /* LW_ACTION_LOGOUT -> loop back cleanly to LW_STATE_LOGIN! */
     }
 
+    lw_cleanup_notify();
     if (g_ctrl_listen_fd >= 0) {
         close(g_ctrl_listen_fd);
         unlink(LW_CTRL_SOCK_PATH);

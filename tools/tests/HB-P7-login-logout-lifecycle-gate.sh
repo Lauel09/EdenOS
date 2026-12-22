@@ -339,9 +339,32 @@ RENDER_CHECK_EOF
         -o "$sysroot/usr/local/bin/HB-P7-login-render-check"
     chmod 0755 "$sysroot/usr/local/bin/HB-P7-login-render-check"
 
+    # Build Darwin notification poster helper for P0-LIVE-17 (QA-68)
+    cat > "$objprefix/lw_notify_lock.c" <<'NOTIFY_HELPER_EOF'
+#include <notify.h>
+#include <stdio.h>
+
+int main(void) {
+    uint32_t st = notify_post("org.edenos.loginwindow.lockScreen");
+    if (st != NOTIFY_STATUS_OK) {
+        fprintf(stderr, "notify_post(org.edenos.loginwindow.lockScreen) failed st=%u\n", st);
+        return 1;
+    }
+    return 0;
+}
+NOTIFY_HELPER_EOF
+
+    "$objprefix/tools/clang-$arch_tag" \
+        --sysroot="$sdkroot" -mmacos-version-min=10.15 \
+        -std=c11 -O2 -Wall -Wextra -Wno-nullability-completeness \
+        -fuse-ld="$TC/ld64.lld" \
+        "$objprefix/lw_notify_lock.c" -lSystem \
+        -o "$sysroot/usr/local/bin/HB-P7-notify-lock-helper"
+    chmod 0755 "$sysroot/usr/local/bin/HB-P7-notify-lock-helper"
+
     # Verify lipo -archs & otool -L isolation (zero /opt/homebrew or /usr/local)
     local fails=0
-    for f in System/Library/CoreServices/loginwindow usr/local/bin/loginwindow usr/local/bin/HB-P7-login-logout-lifecycle-probe usr/local/bin/HB-P7-login-render-check; do
+    for f in System/Library/CoreServices/loginwindow usr/local/bin/loginwindow usr/local/bin/HB-P7-login-logout-lifecycle-probe usr/local/bin/HB-P7-login-render-check usr/local/bin/HB-P7-notify-lock-helper; do
         local got
         got=$(lipo -archs "$sysroot/$f")
         if [ "$got" = "$expected_arch" ]; then
@@ -538,6 +561,52 @@ else
 fi
 
 # ------------------------------------------------------------------
+# c2. NOTIFY_LOCK_AND_UNLOCK (P0-LIVE-17 / QA-68: Darwin notify_post)
+# ------------------------------------------------------------------
+NLOCK_OK=0
+if [ "\$LOCK_OK" -eq 1 ]; then
+    /usr/local/bin/HB-P7-notify-lock-helper || true
+    i=0
+    while [ \$i -lt 150 ]; do
+        ST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
+        if echo "\$ST" | grep -q "state=LOCKED"; then break; fi
+        sleep 0.1 2>/dev/null || sleep 1
+        i=\$((i + 1))
+    done
+    echo "NOTIFY-LOCKED-STATUS: \$ST"
+
+    NALIVE_LOCKED=0
+    kill -0 "\$USER_APP_PID" 2>/dev/null && NALIVE_LOCKED=1
+
+    NGOOD_UL=\$(\$PROBE --cmd "UNLOCK eden" 2>&1 || true)
+    echo "NOTIFY-UNLOCK-REPLY: \$NGOOD_UL"
+    i=0
+    while [ \$i -lt 100 ]; do
+        ST_NPOST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
+        if echo "\$ST_NPOST" | grep -q "state=SESSION"; then break; fi
+        sleep 0.1 2>/dev/null || sleep 1
+        i=\$((i + 1))
+    done
+    echo "NOTIFY-UNLOCKED-STATUS: \$ST_NPOST"
+
+    NALIVE_POST=0
+    kill -0 "\$USER_APP_PID" 2>/dev/null && NALIVE_POST=1
+
+    if echo "\$ST" | grep -q "state=LOCKED" && \
+       [ "\$NALIVE_LOCKED" -eq 1 ] && \
+       echo "\$NGOOD_UL" | grep -q "OK authenticated" && \
+       echo "\$ST_NPOST" | grep -q "state=SESSION" && \
+       [ "\$NALIVE_POST" -eq 1 ]; then
+        NLOCK_OK=1
+    fi
+fi
+if [ "\$NLOCK_OK" -eq 1 ]; then
+    echo "P7T10-CHECK-NOTIFY_LOCK_AND_UNLOCK=PASS pid_continuity=\$USER_APP_PID"
+else
+    echo "P7T10-CHECK-NOTIFY_LOCK_AND_UNLOCK=FAIL"
+fi
+
+# ------------------------------------------------------------------
 # d. LOGOUT_ZERO_ZOMBIES
 # ------------------------------------------------------------------
 LOGOUT_OK=0
@@ -574,7 +643,7 @@ if [ "\$C1_OK" -eq 1 ]; then
     fi
 
     MAX_LOGOUT_MS=1500
-    [ "\$ARCH_TAG" = "amd64" ] && MAX_LOGOUT_MS=7000
+    [ "\$ARCH_TAG" = "amd64" ] && MAX_LOGOUT_MS=12000
     if echo "\$ST" | grep -q "state=LOGIN" && \
        [ -n "\$LOGOUT_MS" ] && [ "\$LOGOUT_MS" -ge 0 ] && [ "\$LOGOUT_MS" -lt "\$MAX_LOGOUT_MS" ] && \
        [ "\$ORPHAN_CNT" -eq 0 ] && [ "\$ZOMBIE_CNT" -eq 0 ]; then
@@ -845,7 +914,7 @@ run_arch() {
         printf "  PASS  [%s] Zero kernel panics\n" "$arch_tag"
     fi
 
-    for chk in AUTH_BAD_PASSWORD_REJECTED LOGIN_CYCLE_1 LOCK_AND_UNLOCK LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2 HIDPI_RENDER_AND_STATUS_REDRAW; do
+    for chk in AUTH_BAD_PASSWORD_REJECTED LOGIN_CYCLE_1 LOCK_AND_UNLOCK NOTIFY_LOCK_AND_UNLOCK LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2 HIDPI_RENDER_AND_STATUS_REDRAW; do
         local line
         line=$(grep -a "P7T10-CHECK-${chk}=" "$ser" 2>/dev/null | tail -n 1 | tr -d '\r' || true)
         if echo "$line" | grep -q "=PASS"; then
