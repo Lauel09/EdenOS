@@ -108,8 +108,8 @@ build_arch() {
             RAVYN_SDKROOT="$_sdk" MAKEOBJDIRPREFIX="$_obj" \
             ROOT_SOURCE_DIR="$ROOT" MACOS_VERSION_MIN="11.0" \
             HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ \
-            CFLAGS.NSURLCredentialStorage.o="-DerrSecSuccess=0 -DerrSecDuplicateItem=-25299" \
-            all install > "$OUT_BASE/foundation-build-$_arch.log" 2>&1
+            all install > "$OUT_BASE/foundation-build-$_arch.log" 2>&1 \
+            || { tail -n 40 "$OUT_BASE/foundation-build-$_arch.log" >&2; exit 1; }
     )
 
     echo "=== [$_arch] Binary & symbol export hygiene audit ==="
@@ -273,16 +273,33 @@ run_gate() {
 
     echo "=== [$_arch] Cold-booting QEMU ==="
     python3 - "$_arch" "$_out" << 'PYEOF'
-import os, select, subprocess, sys, time
+import os, select, shutil, subprocess, sys, time
 
 arch, out = sys.argv[1], sys.argv[2]
 esp, hfs = os.path.join(out, "gate.esp.img"), os.path.join(out, "gate.hfs.img")
 
+def find_tool(name):
+    p = shutil.which(name)
+    if p:
+        return p
+    for prefix in ("/opt/homebrew", "/usr/local"):
+        cand = os.path.join(prefix, "bin", name)
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    raise RuntimeError(f"Missing required tool: {name}")
+
+def find_edk2(fd_name):
+    for prefix in ("/opt/homebrew", "/usr/local", "/usr"):
+        cand = os.path.join(prefix, "share", "qemu", fd_name)
+        if os.path.isfile(cand):
+            return cand
+    raise RuntimeError(f"Missing EDK2 firmware: {fd_name}")
+
 if arch == "arm64":
     argv = [
-        "/opt/homebrew/bin/qemu-system-aarch64", "-M", "virt,gic-version=3,highmem=on",
+        find_tool("qemu-system-aarch64"), "-M", "virt,gic-version=3,highmem=on",
         "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
-        "-bios", "/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
+        "-bios", find_edk2("edk2-aarch64-code.fd"),
         "-drive", f"if=none,id=esp,format=raw,file={esp},file.locking=off",
         "-device", "virtio-blk-device,drive=esp", "-device", "virtio-rng-device",
         "-device", "ahci,id=ahci0",
@@ -292,15 +309,16 @@ if arch == "arm64":
     ]
 else:
     argv = [
-        "/opt/homebrew/bin/qemu-system-x86_64", "-M", "q35", "-cpu", "Penryn",
+        find_tool("qemu-system-x86_64"), "-M", "q35", "-cpu", "Penryn",
         "-m", "2G", "-accel", "tcg", "-device", "virtio-rng-pci",
         "-drive", f"file={esp},format=raw,file.locking=off",
         "-drive", f"file={hfs},format=raw,file.locking=off",
-        "-drive", "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={find_edk2('edk2-x86_64-code.fd')}",
         "-device", "virtio-gpu-pci,xres=1280,yres=800",
     ]
 
 argv += [
+    "-nic", "none",
     "-device", "virtio-keyboard-pci,id=vkbd",
     "-device", "virtio-tablet-pci,id=vtab",
     "-device", "virtio-mouse-pci,id=vmouse",
@@ -348,20 +366,20 @@ finally:
     ser.close()
 PYEOF
 
-    if grep -q "panic(" "$_out/serial.log" 2>/dev/null; then
+    if grep -aq "panic(" "$_out/serial.log" 2>/dev/null; then
         echo "FAIL [$_arch] kernel panic detected in $_out/serial.log" >&2
         tail -n 40 "$_out/serial.log" >&2
         cleanup_gate
         exit 1
     fi
-    if ! grep -q "GATE-OK" "$_out/serial.log" 2>/dev/null; then
+    if ! grep -aq "GATE-OK" "$_out/serial.log" 2>/dev/null; then
         echo "FAIL [$_arch] missing GATE-OK in $_out/serial.log" >&2
         tail -n 80 "$_out/serial.log" >&2
         cleanup_gate
         exit 1
     fi
 
-    grep -E "^(=== P8-ACCEL-4-GUEST|PASS |FAIL |SUMMARY |P8-ACCEL-4-GUEST)" "$_out/serial.log" || true
+    grep -aE "^(=== P8-ACCEL-4-GUEST|PASS |FAIL |SUMMARY |P8-ACCEL-4-GUEST)" "$_out/serial.log" || true
 
     echo "=== [$_arch] Reverse cross-decode: EdenOS guest blobs -> Host macOS libcompression + Foundation ==="
     _gfix="$_out/guest-fixtures"
