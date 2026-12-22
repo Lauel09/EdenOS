@@ -12,3 +12,4 @@
 4. **Differential host-macOS oracle:** Emit `CHECK <key>: <val>` lines (and `FREEDOM <key>: <reason>` for intentional no-lockdown deltas) and compare via `tools/tests/diff-oracle.sh`.
 5. **Register permanently:** Add every landed gate/regression to `tools/tests/regress-manifest.txt` and run `sh tools/tests/eden-regress.sh --tier <tier0|tier1|tier2> --arch both`.
 6. **Zero scratch logs in git:** Never write `.txt`, `.log`, `.qmp`, or `.png` outputs into `tools/tests/` — write all runtime outputs to `/tmp/eden-gate-*`.
+7. **Legacy archive (`tools/tests/legacy/`):** Historical phase probes (`A0..G*`, `W*`, `F100..F135`) with zero active references live in `tools/tests/legacy/`. Do not add new tests there.

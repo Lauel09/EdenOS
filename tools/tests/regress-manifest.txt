@@ -13,6 +13,8 @@
 # --- Tier 0: Instant Compile-Time macOS SDK ABI Parity & Host ASan/UBSan Unit Floor ---
 tier0 | ABI-DARWIN-SDK      | both | sh tools/tests/abi-check.sh --arch {ARCH}
 tier0 | UNIT-HARMONY-DIAG   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/harmony/metrics_and_diag_test.c -- -Iinclude -std=c11
+tier0 | UNIT-SKYLIGHT-CSD   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/csd_hitbox_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
+tier0 | UNIT-FREEDOM-PRIV   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/freedom/privacy_defaults_test.c -- -Iinclude -std=c11
 
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
 tier1 | P8-PERF-1-boot      | both | sh tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}
