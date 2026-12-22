@@ -3083,11 +3083,8 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
             int32_t crop_top = 0;
             int32_t crop_bot = 0;
-            if (wins[i].titled && wins[i].h > 80 &&
-                strcasestr(wins[i].title, "Alacritty") != NULL) {
-                crop_top = 32;
-                crop_bot = 32;
-            }
+            ca_alacritty_surface_crop(wins[i].titled, wins[i].h, wins[i].title,
+                                      g_disp.backing_scale, &crop_top, &crop_bot);
             int force_opaque = ca_window_should_force_opaque(wins[i].opaque, has_backdrop);
             if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
                 if (force_opaque) {

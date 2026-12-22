@@ -641,6 +641,80 @@ static inline void sls_switcher_compute_layout(uint32_t disp_w, uint32_t disp_h,
     out->dirty_y0 = y0;
     out->dirty_y1 = y1;
 }
+
+/* Strict-C11 ASCII case-insensitive substring match (safe under -std=c11). */
+static inline int ca_ascii_contains_ci(const char *haystack, const char *needle) {
+    if (haystack == NULL || needle == NULL || needle[0] == '\0')
+        return 0;
+    for (const char *h = haystack; *h != '\0'; h++) {
+        const char *p = h;
+        const char *q = needle;
+        while (*p != '\0' && *q != '\0') {
+            unsigned char cp = (unsigned char)*p;
+            unsigned char cq = (unsigned char)*q;
+            if (cp >= 'A' && cp <= 'Z')
+                cp = (unsigned char)(cp + ('a' - 'A'));
+            if (cq >= 'A' && cq <= 'Z')
+                cq = (unsigned char)(cq + ('a' - 'A'));
+            if (cp != cq)
+                break;
+            p++;
+            q++;
+        }
+        if (*q == '\0')
+            return 1;
+    }
+    return 0;
+}
+
+/* P2-LIVE-22: Scale Alacritty's client NSThemeFrame 32pt titlebar crop by
+ * backing_scale via HarmonyMetrics so @1x crops 32px and @2x crops 64px,
+ * leaving zero clipped duplicate titlebar and zero bottom clipping (crop_bot=0). */
+static inline void ca_alacritty_surface_crop(int titled, int32_t win_h, const char *title,
+                                             float backing_scale, int32_t *out_crop_top,
+                                             int32_t *out_crop_bot) {
+    int32_t top = 0;
+    int32_t bot = 0;
+    double sc = hm_clamp_scale((double)(backing_scale >= 1.0f ? backing_scale : 1.0f));
+    int32_t min_h = hm_pt_to_px(80.0, sc);
+    if (titled && win_h > min_h && ca_ascii_contains_ci(title, "Alacritty")) {
+        top = hm_pt_to_px(32.0, sc);
+        if (top >= win_h)
+            top = 0;
+        bot = 0;
+    }
+    if (out_crop_top != NULL)
+        *out_crop_top = top;
+    if (out_crop_bot != NULL)
+        *out_crop_bot = bot;
+}
+
+/* P2-LIVE-1: Optically center single-line chrome text (titlebar/menubar) in
+ * Quartz bottom-left coordinates [0, box_h] using capHeight when available,
+ * clamped so ascenders and descenders never clip at 1x (26px) or 2x (52px). */
+static inline double ca_chrome_text_baseline_y(double box_h, double asc, double desc,
+                                               double cap_h) {
+    if (box_h <= 0.0)
+        return 0.0;
+    double abs_desc = (desc < 0.0) ? -desc : desc;
+    double fallback = (box_h - (asc - abs_desc)) * 0.5;
+    double y = (cap_h > 0.0) ? ((box_h - cap_h) * 0.5) : fallback;
+    double min_y = abs_desc + 0.5;
+    double max_y = box_h - asc - 0.5;
+    if (min_y <= max_y) {
+        if (y < min_y)
+            y = min_y;
+        if (y > max_y)
+            y = max_y;
+    } else {
+        y = fallback;
+        if (y < 0.0)
+            y = 0.0;
+        if (y > box_h)
+            y = box_h;
+    }
+    return y;
+}
 #endif
 
 /* P1-LIVE-44: Opaque-window compositing & multi-window Z-order invariants.

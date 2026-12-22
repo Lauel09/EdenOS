@@ -1638,11 +1638,22 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base,
 
         /* Pass 3d: Textured IOSurface window content with analytical SDF corner clip */
         if (win_slots[i] != NULL && win_slots[i]->desc_set != VK_NULL_HANDLE) {
+            int32_t crop_top = 0, crop_bot = 0;
+            ca_alacritty_surface_crop(w->titled, w->h, w->title, backing_scale, &crop_top,
+                                      &crop_bot);
+            float uv_off_y = 0.0f;
+            float uv_scale_y = 1.0f;
+            if ((crop_top > 0 || crop_bot > 0) && w->h > crop_top + crop_bot) {
+                uv_off_y = (float)crop_top / (float)w->h;
+                uv_scale_y = (float)(w->h - crop_top - crop_bot) / (float)w->h;
+            }
             sl_vk_quad_pc_t wb = {0};
             wb.rect[0] = (float)w->x; wb.rect[1] = (float)w->y;
             wb.rect[2] = (float)w->w; wb.rect[3] = (float)w->h;
             wb.fb_uv[0] = (float)fb_w; wb.fb_uv[1] = (float)fb_h;
-            wb.fb_uv[2] = 1.0f; wb.fb_uv[3] = 1.0f;
+            wb.fb_uv[2] = 1.0f;
+            wb.fb_uv[3] = uv_scale_y;
+            wb.uv_off[1] = uv_off_y;
             wb.uv_off[2] = cr;
             wb.uv_off[3] = w->alpha;
             wb.extra[0] = 1.0f; /* mode 1: SDF textured blit */

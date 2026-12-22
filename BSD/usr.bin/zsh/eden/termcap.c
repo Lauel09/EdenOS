@@ -43,7 +43,7 @@ static const struct {
 	  "LE=\\E[%dD:RI=\\E[%dC:UP=\\E[%dA:DO=\\E[%dB:" },
 	{ "xterm|xterm-color|xterm-256color|xterm-vt220|vt220|screen|"
 	  "screen-256color|tmux|tmux-256color|linux|cons25|cons25w|"
-	  "xterm-new|rxvt|rxvt-unicode|ansi80x25",
+	  "xterm-new|rxvt|rxvt-unicode|ansi80x25|alacritty|alacritty-direct",
 	  "co#80:li#24:am:xn:bs:km:mi:ms:cl=\\E[H\\E[2J:"
 	  "cm=\\E[%i%d;%dH:ho=\\E[H:ce=\\E[K:cd=\\E[J:le=^H:nd=\\E[C:"
 	  "up=\\E[A:do=^J:cr=^M:so=\\E[7m:se=\\E[27m:us=\\E[4m:ue=\\E[24m:"

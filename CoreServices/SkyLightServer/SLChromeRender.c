@@ -33,6 +33,7 @@ extern CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t heigh
                                           size_t bitsPerComponent, size_t bytesPerRow,
                                           CGColorSpaceRef space, CGBitmapInfo bitmapInfo);
 extern void CGContextRelease(CGContextRef c);
+extern void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty);
 extern void CGContextSetTextMatrix(CGContextRef c, CGAffineTransform t);
 extern void CGContextSetTextPosition(CGContextRef c, CGFloat x, CGFloat y);
 extern void CGContextSetBlendMode(CGContextRef c, int mode);
@@ -46,6 +47,7 @@ enum { SL_CT_TRUNCATION_END = 1 };
 
 extern sl_CTFontRef CTFontCreateWithName(CFStringRef name, CGFloat size,
                                          const CGAffineTransform *matrix);
+extern CGFloat CTFontGetCapHeight(sl_CTFontRef font);
 extern sl_CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef string);
 extern void CTLineDraw(sl_CTLineRef line, CGContextRef context);
 extern CGFloat CTLineGetTypographicBounds(sl_CTLineRef line, CGFloat *ascent, CGFloat *descent,
@@ -557,11 +559,14 @@ static sl_text_cache_entry_t *get_or_render_text_locked(const char *utf8, sl_tex
         CGColorSpaceRelease(cs);
 
     if (ctx) {
-        /* Exact vertical baseline centering in Quartz bottom-left coordinates */
-        double top_y = ((double)rh - ((double)asc + (double)desc)) * 0.5 + (double)asc;
-        double cg_y = (double)rh - top_y;
+        /* Optical vertical baseline centering in Quartz bottom-left coordinates.
+         * Translate the CTM and keep textPosition at (0,0) so CoreText CTLineDraw
+         * + Onyx2D O2ContextShowGlyphsAtPositions never double-add textPosition. */
+        double cap_h = (double)CTFontGetCapHeight(font);
+        double cg_y = ca_chrome_text_baseline_y((double)rh, (double)asc, (double)desc, cap_h);
+        CGContextTranslateCTM(ctx, (CGFloat)(1 * supersample), (CGFloat)round(cg_y));
         CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
-        CGContextSetTextPosition(ctx, (CGFloat)(1 * supersample), (CGFloat)round(cg_y));
+        CGContextSetTextPosition(ctx, 0.0, 0.0);
         CTLineDraw(line, ctx);
         CGContextRelease(ctx);
     }
