@@ -64,6 +64,20 @@ extern AXError AXObserverAddNotification(AXObserverRef observer, AXUIElementRef 
 extern AXError AXObserverRemoveNotification(AXObserverRef observer, AXUIElementRef element, CFStringRef notification);
 extern CFRunLoopSourceRef AXObserverGetRunLoopSource(AXObserverRef observer);
 
+/* AXTextMarkerRef & AXTextMarkerRangeRef (CFRuntime types) */
+typedef const struct __AXTextMarker *AXTextMarkerRef;
+typedef const struct __AXTextMarkerRange *AXTextMarkerRangeRef;
+
+extern CFTypeID AXTextMarkerGetTypeID(void);
+extern AXTextMarkerRef AXTextMarkerCreate(CFAllocatorRef allocator, const UInt8 *bytes, CFIndex length);
+extern CFIndex AXTextMarkerGetLength(AXTextMarkerRef marker);
+extern const UInt8 *AXTextMarkerGetBytePtr(AXTextMarkerRef marker);
+
+extern CFTypeID AXTextMarkerRangeGetTypeID(void);
+extern AXTextMarkerRangeRef AXTextMarkerRangeCreate(CFAllocatorRef allocator, AXTextMarkerRef startMarker, AXTextMarkerRef endMarker);
+extern AXTextMarkerRef AXTextMarkerRangeCopyStartMarker(AXTextMarkerRangeRef textMarkerRange);
+extern AXTextMarkerRef AXTextMarkerRangeCopyEndMarker(AXTextMarkerRangeRef textMarkerRange);
+
 /* Canonical AX Attribute Constants */
 #define kAXRoleAttribute                     CFSTR("AXRole")
 #define kAXSubroleAttribute                  CFSTR("AXSubrole")

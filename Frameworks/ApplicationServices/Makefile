@@ -6,8 +6,10 @@ HEADERS = ApplicationServices.h
 RESOURCES = Info.plist
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
-NESTED_FW = ${EDEN_SDKROOT}/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks
-LDFLAGS = -F${EDEN_SDKROOT}/System/Library/Frameworks \
+NESTED_FW = ${SYSROOT_DIR}/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks
+LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
+	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${NESTED_FW} \
 	-Wl,-reexport_framework,CoreGraphics -Wl,-reexport_framework,CoreText \
 	-Wl,-reexport_framework,ImageIO -Wl,-reexport_framework,ColorSync \
@@ -77,8 +79,9 @@ _stage_subframework_stubs: .PHONY
 	  _bin="${.OBJDIR}/stubs/$$_name"; \
 	  ${CC} -shared -dylib --sysroot=${EDEN_SDKROOT} \
 	    -mmacos-version-min=${MACOS_VERSION_MIN} \
+	    -L"${SYSROOT_DIR}/usr/lib" -L"${SYSROOT_DIR}/usr/lib/system" \
 	    -F"${SYSROOT_DIR}/${AS_SUBFW_REL}" \
-	    -o "$$_bin" ${ROOT_SOURCE_DIR}/tools/tests/B2-substub.c \
+	    -o "$$_bin" ${ROOT_SOURCE_DIR}/tools/tests/legacy/B2-substub.c \
 	    ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
 	    $$_extra \
 	    -Wl,-install_name,"$$_install" \
@@ -106,6 +109,19 @@ _stage_subframework_stubs: .PHONY
 	    "/${AS_SUBFW_REL}/$$_sub.framework/Versions/A/$$_sub" "$$_cur" "$$_extra"; \
 	done
 
+_build_hiservices: .PHONY
+	${MAKE} -C ${.CURDIR}/HIServices \
+	  TARGET_ARCH=${TARGET_ARCH} \
+	  EDEN_SDKROOT=${EDEN_SDKROOT} \
+	  SYSROOT_DIR=${SYSROOT_DIR} \
+	  ROOT_BINARY_DIR=${ROOT_BINARY_DIR} \
+	  ROOT_SOURCE_DIR=${ROOT_SOURCE_DIR} \
+	  all
+
+_stage_subframework_stubs: _build_hiservices
+
 .include <rvn.framework.mk>
+
+LDFLAGS += --sysroot=${SYSROOT_DIR}
 
 ${FRAMEWORK}: _stage_subframework_stubs
