@@ -1,8 +1,12 @@
 MK_WERROR = no
 FRAMEWORK=AudioToolbox
 VERSION=A
+FMWK_VERSION=A
+INSTALL_NAME_DIR=/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SRCS=AudioFile.c AudioFileStream.c AudioConverter.c ExtAudioFile.c AudioUnit.c AudioQueue.c AudioServices.c FFmpegBridge.c ALACBridge.cpp
 INCS=AudioToolbox.h AudioQueue.h
+HEADERS=AudioToolbox.h AudioQueue.h AudioFile.h AudioConverter.h AudioUnit.h AudioComponent.h ExtendedAudioFile.h ALACDecoder.h FFmpegBridge.h
+RESOURCES_FILES=Info.plist
 
 # Dynamically link upstream LGPL-2.1+ FFmpeg (.dylib, zero static libav*.a)
 # and permissive BSD DSP/codec libraries (speexdsp, libsamplerate, libopus)
@@ -36,8 +40,32 @@ CFLAGS+= -I${.CURDIR} -I${ALAC_INCDIR} -I${MEDIA_PREFIX}/include -I${SYSROOT_DIR
 LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
           -F${.OBJDIR}/../CoreAudio -F${.OBJDIR}/../CoreFoundation \
           -L${SYSROOT_DIR}/usr/lib -L${MEDIA_PREFIX}/lib -L${ALAC_LIBDIR} \
+          -Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0 \
           -framework CoreAudio -framework CoreFoundation \
           -lavformat -lavcodec -lswresample -lavutil \
           -lspeexdsp -lsamplerate -lopus -lalac -lc++ -lm -lpthread
+
+fmwk-install-hook:
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Modules \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources
+	cp -f ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK} \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK}
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers/. \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers/
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Modules/. \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Modules/
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/. \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/
+	ln -sfn ${FMWK_VERSION} \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/Current
+	ln -sfn Versions/Current/${FRAMEWORK} \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/${FRAMEWORK}
+	ln -sfn Versions/Current/Headers \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Headers
+	ln -sfn Versions/Current/Modules \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Modules
+	ln -sfn Versions/Current/Resources \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Resources
 
 .include <rvn.framework.mk>

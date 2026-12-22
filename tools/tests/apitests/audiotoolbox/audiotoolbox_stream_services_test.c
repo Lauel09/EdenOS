@@ -251,48 +251,54 @@ static void test_audiounit_property_listeners(void) {
         memset(&c1, 0, sizeof(c1));
         memset(&c2, 0, sizeof(c2));
 
-        OSStatus add1 = au ? AudioUnitAddPropertyListener(au, kAudioUnitProperty_StreamFormat,
-                                                          au_prop_listener, &c1)
-                           : -1;
-        OSStatus add2 = au ? AudioUnitAddPropertyListener(au, kAudioUnitProperty_StreamFormat,
-                                                          au_prop_listener, &c2)
-                           : -1;
+        /*
+         * Use kAudioUnitProperty_MaximumFramesPerSlice on Global scope (element 0):
+         * on macOS AUBase::SetMaxFramesPerSlice unconditionally fires PropertyChanged
+         * exactly once on Global/0, whereas StreamFormat silently no-ops when the
+         * requested ASBD matches AUGenericOutput's 44.1 kHz default.
+         */
+        UInt32 cur_max = 0;
+        UInt32 max_sz = sizeof(cur_max);
+        if (au) {
+            (void)AudioUnitGetProperty(au, kAudioUnitProperty_MaximumFramesPerSlice,
+                                       kAudioUnitScope_Global, 0, &cur_max, &max_sz);
+        }
+        UInt32 v1 = (cur_max == 512U) ? 256U : 512U;
+        UInt32 v2 = (v1 == 512U) ? 768U : 512U;
+        UInt32 v3 = 1024U;
 
-        AudioStreamBasicDescription asbd;
-        memset(&asbd, 0, sizeof(asbd));
-        asbd.mSampleRate = 44100.0;
-        asbd.mFormatID = kAudioFormatLinearPCM;
-        asbd.mFormatFlags =
-            kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
-        asbd.mBytesPerPacket = 4;
-        asbd.mFramesPerPacket = 1;
-        asbd.mBytesPerFrame = 4;
-        asbd.mChannelsPerFrame = 2;
-        asbd.mBitsPerChannel = 32;
+        OSStatus add1 =
+            au ? AudioUnitAddPropertyListener(au, kAudioUnitProperty_MaximumFramesPerSlice,
+                                              au_prop_listener, &c1)
+               : -1;
+        OSStatus add2 =
+            au ? AudioUnitAddPropertyListener(au, kAudioUnitProperty_MaximumFramesPerSlice,
+                                              au_prop_listener, &c2)
+               : -1;
 
-        OSStatus set1 = au ? AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat,
-                                                  kAudioUnitScope_Input, 0, &asbd, sizeof(asbd))
+        OSStatus set1 = au ? AudioUnitSetProperty(au, kAudioUnitProperty_MaximumFramesPerSlice,
+                                                  kAudioUnitScope_Global, 0, &v1, sizeof(v1))
                            : -1;
         int fired_ok = (comp != NULL && st == noErr && au != NULL && add1 == noErr &&
                         add2 == noErr && set1 == noErr && c1.count == 1 && c2.count == 1 &&
-                        c1.last_id == kAudioUnitProperty_StreamFormat &&
-                        c1.last_scope == kAudioUnitScope_Input && c1.last_elem == 0);
+                        c1.last_id == kAudioUnitProperty_MaximumFramesPerSlice &&
+                        c1.last_scope == kAudioUnitScope_Global && c1.last_elem == 0);
         check_eq_ll("au_listener_add_and_fire", fired_ok ? 1 : 0, 1);
 
-        OSStatus rem1 = au ? AudioUnitRemovePropertyListenerWithUserData(
-                                 au, kAudioUnitProperty_StreamFormat, au_prop_listener, &c1)
-                           : -1;
-        asbd.mSampleRate = 48000.0;
-        OSStatus set2 = au ? AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat,
-                                                  kAudioUnitScope_Input, 0, &asbd, sizeof(asbd))
+        OSStatus rem1 =
+            au ? AudioUnitRemovePropertyListenerWithUserData(
+                     au, kAudioUnitProperty_MaximumFramesPerSlice, au_prop_listener, &c1)
+               : -1;
+        OSStatus set2 = au ? AudioUnitSetProperty(au, kAudioUnitProperty_MaximumFramesPerSlice,
+                                                  kAudioUnitScope_Global, 0, &v2, sizeof(v2))
                            : -1;
 
-        OSStatus rem2 = au ? AudioUnitRemovePropertyListenerWithUserData(
-                                 au, kAudioUnitProperty_StreamFormat, au_prop_listener, &c2)
-                           : -1;
-        asbd.mSampleRate = 44100.0;
-        OSStatus set3 = au ? AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat,
-                                                  kAudioUnitScope_Input, 0, &asbd, sizeof(asbd))
+        OSStatus rem2 =
+            au ? AudioUnitRemovePropertyListenerWithUserData(
+                     au, kAudioUnitProperty_MaximumFramesPerSlice, au_prop_listener, &c2)
+               : -1;
+        OSStatus set3 = au ? AudioUnitSetProperty(au, kAudioUnitProperty_MaximumFramesPerSlice,
+                                                  kAudioUnitScope_Global, 0, &v3, sizeof(v3))
                            : -1;
         int rem_ok = (rem1 == noErr && set2 == noErr && c1.count == 1 && c2.count == 2 &&
                       rem2 == noErr && set3 == noErr && c2.count == 2);

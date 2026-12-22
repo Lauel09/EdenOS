@@ -756,7 +756,6 @@ OSStatus AudioUnitRemovePropertyListenerWithUserData(AudioUnit inUnit,
             au->prop_listeners[i].proc == inProc &&
             au->prop_listeners[i].refcon == inProcUserData) {
             au->prop_listeners[i].active = false;
-            break;
         }
     }
     pthread_mutex_unlock(&au->lock);
@@ -895,6 +894,7 @@ OSStatus AudioUnitSetProperty(AudioUnit inUnit,
 
     pthread_mutex_lock(&au->lock);
     OSStatus st = noErr;
+    bool notify_listeners = true;
 
     switch (inID) {
         case kAudioUnitProperty_StreamFormat: {
@@ -908,10 +908,18 @@ OSStatus AudioUnitSetProperty(AudioUnit inUnit,
             }
             if (inScope == kAudioUnitScope_Input) {
                 if (inElement >= au->input_bus_count) { st = kAudioUnitErr_InvalidElement; break; }
-                au->in_bus[inElement].format = *asbd;
+                if (memcmp(&au->in_bus[inElement].format, asbd, sizeof(*asbd)) == 0) {
+                    notify_listeners = false;
+                } else {
+                    au->in_bus[inElement].format = *asbd;
+                }
             } else if (inScope == kAudioUnitScope_Output) {
                 if (inElement >= au->output_bus_count) { st = kAudioUnitErr_InvalidElement; break; }
-                au->out_bus[inElement].format = *asbd;
+                if (memcmp(&au->out_bus[inElement].format, asbd, sizeof(*asbd)) == 0) {
+                    notify_listeners = false;
+                } else {
+                    au->out_bus[inElement].format = *asbd;
+                }
             } else {
                 st = kAudioUnitErr_InvalidScope;
             }
@@ -921,9 +929,17 @@ OSStatus AudioUnitSetProperty(AudioUnit inUnit,
             if (!inData || inDataSize < sizeof(Float64)) { st = kAudioUnitErr_InvalidPropertyValue; break; }
             Float64 sr = *(const Float64 *)inData;
             if (inScope == kAudioUnitScope_Input && inElement < au->input_bus_count) {
-                au->in_bus[inElement].format.mSampleRate = sr;
+                if (au->in_bus[inElement].format.mSampleRate == sr) {
+                    notify_listeners = false;
+                } else {
+                    au->in_bus[inElement].format.mSampleRate = sr;
+                }
             } else {
-                au->out_bus[0].format.mSampleRate = sr;
+                if (au->out_bus[0].format.mSampleRate == sr) {
+                    notify_listeners = false;
+                } else {
+                    au->out_bus[0].format.mSampleRate = sr;
+                }
             }
             break;
         }
@@ -939,6 +955,8 @@ OSStatus AudioUnitSetProperty(AudioUnit inUnit,
             break;
         }
         case kAudioUnitProperty_MaximumFramesPerSlice:
+            if (inScope != kAudioUnitScope_Global) { st = kAudioUnitErr_InvalidScope; break; }
+            if (inElement != 0) { st = kAudioUnitErr_InvalidElement; break; }
             if (!inData || inDataSize < sizeof(UInt32)) { st = kAudioUnitErr_InvalidPropertyValue; break; }
             au->max_frames = *(const UInt32 *)inData;
             break;
@@ -991,7 +1009,7 @@ OSStatus AudioUnitSetProperty(AudioUnit inUnit,
 
     au_prop_listener_t snap[AU_MAX_PROP_LISTENERS];
     UInt32 snap_count = 0;
-    if (st == noErr) {
+    if (st == noErr && notify_listeners) {
         for (UInt32 i = 0; i < AU_MAX_PROP_LISTENERS; i++) {
             if (au->prop_listeners[i].active && au->prop_listeners[i].prop_id == inID) {
                 snap[snap_count++] = au->prop_listeners[i];
