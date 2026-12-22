@@ -74,3 +74,4 @@ tier1 | APP-MACVIM-1-coreservices | arm64 | sh tools/tests/HB-APP-macvim-coreser
 tier1 | APP-SUBLIME-1-opendirectory | arm64 | sh tools/tests/HB-APP-sublime-opendirectory-gate.sh --arch {ARCH}
 tier1 | FND-HISERVICES-proc-ax | arm64 | sh tools/tests/HB-FND-hiservices-proc-ax-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-2-quartzcore | arm64 | sh tools/tests/HB-APP-sublime-quartzcore-gate.sh --arch {ARCH}
+tier1 | APP-SUBLIME-3-opengl | arm64 | sh tools/tests/HB-APP-sublime-opengl-gate.sh --arch {ARCH}

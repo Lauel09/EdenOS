@@ -107,6 +107,17 @@ typedef enum {
 typedef uint32_t CGLPixelFormatAttribute;
 
 typedef enum {
+    kCGLCESwapRectangle = 201,
+    kCGLCESwapLimit = 203,
+    kCGLCERasterization = 221,
+    kCGLCEStateValidation = 301,
+    kCGLCESurfaceBackingSize = 305,
+    kCGLCEDisplayListOptimization = 307,
+    kCGLCEMPEngine = 313,
+    kCGLCECrashOnRemovedFunctions = 316,
+} CGLContextEnable;
+
+typedef enum {
     kCGLCPSwapInterval = 222,
     kCGLCPSurfaceOpacity = 236,
     kCGLCPSurfaceBackingSize = 304,

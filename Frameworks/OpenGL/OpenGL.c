@@ -81,6 +81,8 @@ typedef struct EdenGLContext {
     int swap_interval;
     int surface_opacity;
     int surface_hidden;
+    uint32_t enable_mask;
+    int virtual_screen;
     uint32_t flush_seq;
 } EdenGLContext;
 
@@ -405,6 +407,9 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share,
     ctx->fb_h = 600;
     ctx->surface_opacity = 1;
     ctx->swap_interval = 1;
+    /* macOS defaults: rasterization (bit 2) and display list optimization (bit 5) enabled. */
+    ctx->enable_mask = (1u << 2) | (1u << 5);
+    ctx->virtual_screen = 0;
 
     *result = (CGLContextObj)ctx;
     return kCGLNoError;
@@ -541,6 +546,101 @@ CGLError CGLGetParameter(CGLContextObj context, CGLContextParameter parameter,
     case kCGLCPSurfaceHidden:      value[0] = ctx->surface_hidden; break;
     default:                       value[0] = 0; break;
     }
+    pthread_mutex_unlock(&ctx->lock);
+    return kCGLNoError;
+}
+
+CGLPixelFormatObj CGLGetPixelFormat(CGLContextObj context)
+{
+    EdenGLContext *ctx = (EdenGLContext *)context;
+    if (!ctx)
+        return NULL;
+    return (CGLPixelFormatObj)ctx->pf;
+}
+
+static int eden_cgl_enable_bit(CGLContextEnable pname)
+{
+    switch ((int)pname) {
+    case kCGLCESwapRectangle:           return 0;
+    case kCGLCESwapLimit:               return -2;
+    case kCGLCERasterization:           return 2;
+    case kCGLCEStateValidation:         return 3;
+    case kCGLCESurfaceBackingSize:      return 4;
+    case kCGLCEDisplayListOptimization: return 5;
+    case kCGLCEMPEngine:                return 6;
+    case kCGLCECrashOnRemovedFunctions: return 7;
+    default:                            return -1;
+    }
+}
+
+CGLError CGLEnable(CGLContextObj context, CGLContextEnable pname)
+{
+    EdenGLContext *ctx = (EdenGLContext *)context;
+    if (!ctx)
+        return kCGLBadContext;
+    int bit = eden_cgl_enable_bit(pname);
+    if (bit >= 0) {
+        pthread_mutex_lock(&ctx->lock);
+        ctx->enable_mask |= (1u << bit);
+        pthread_mutex_unlock(&ctx->lock);
+    }
+    return kCGLNoError;
+}
+
+CGLError CGLDisable(CGLContextObj context, CGLContextEnable pname)
+{
+    EdenGLContext *ctx = (EdenGLContext *)context;
+    if (!ctx)
+        return kCGLBadContext;
+    int bit = eden_cgl_enable_bit(pname);
+    if (bit >= 0) {
+        pthread_mutex_lock(&ctx->lock);
+        ctx->enable_mask &= ~(1u << bit);
+        pthread_mutex_unlock(&ctx->lock);
+    }
+    return kCGLNoError;
+}
+
+CGLError CGLIsEnabled(CGLContextObj context, CGLContextEnable pname, int *enable)
+{
+    EdenGLContext *ctx = (EdenGLContext *)context;
+    if (!ctx)
+        return kCGLBadContext;
+    if (!enable)
+        return kCGLBadAddress;
+    int bit = eden_cgl_enable_bit(pname);
+    if (bit >= 0) {
+        pthread_mutex_lock(&ctx->lock);
+        *enable = (ctx->enable_mask & (1u << bit)) ? 1 : 0;
+        pthread_mutex_unlock(&ctx->lock);
+    } else {
+        *enable = 0;
+    }
+    return kCGLNoError;
+}
+
+CGLError CGLSetVirtualScreen(CGLContextObj context, int screen)
+{
+    EdenGLContext *ctx = (EdenGLContext *)context;
+    if (!ctx)
+        return kCGLBadContext;
+    if (screen < 0 || screen >= 1)
+        return kCGLBadValue;
+    pthread_mutex_lock(&ctx->lock);
+    ctx->virtual_screen = screen;
+    pthread_mutex_unlock(&ctx->lock);
+    return kCGLNoError;
+}
+
+CGLError CGLGetVirtualScreen(CGLContextObj context, int *screen)
+{
+    EdenGLContext *ctx = (EdenGLContext *)context;
+    if (!ctx)
+        return kCGLBadContext;
+    if (!screen)
+        return kCGLBadAddress;
+    pthread_mutex_lock(&ctx->lock);
+    *screen = ctx->virtual_screen;
     pthread_mutex_unlock(&ctx->lock);
     return kCGLNoError;
 }

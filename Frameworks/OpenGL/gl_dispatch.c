@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define GL_APICALL extern
+#define GL_APIENTRY
 #ifndef GL_GLEXT_PROTOTYPES
 #define GL_GLEXT_PROTOTYPES 1
 #endif
@@ -125,6 +127,12 @@ EDEN_GL_VOID(glUniform4iv, (GLint loc, GLsizei count, const GLint *value), (loc,
 EDEN_GL_VOID(glUniformMatrix2fv, (GLint loc, GLsizei count, GLboolean transpose, const GLfloat *value), (loc, count, transpose, value))
 EDEN_GL_VOID(glUniformMatrix3fv, (GLint loc, GLsizei count, GLboolean transpose, const GLfloat *value), (loc, count, transpose, value))
 EDEN_GL_VOID(glUniformMatrix4fv, (GLint loc, GLsizei count, GLboolean transpose, const GLfloat *value), (loc, count, transpose, value))
+EDEN_GL_VOID(glUniformMatrix2x3fv, (GLint loc, GLsizei count, GLboolean transpose, const GLfloat *value), (loc, count, transpose, value))
+EDEN_GL_VOID(glUniformMatrix3x2fv, (GLint loc, GLsizei count, GLboolean transpose, const GLfloat *value), (loc, count, transpose, value))
+EDEN_GL_VOID(glUniformMatrix2x4fv, (GLint loc, GLsizei count, GLboolean transpose, const GLfloat *value), (loc, count, transpose, value))
+EDEN_GL_VOID(glUniformMatrix4x2fv, (GLint loc, GLsizei count, GLboolean transpose, const GLfloat *value), (loc, count, transpose, value))
+EDEN_GL_VOID(glUniformMatrix3x4fv, (GLint loc, GLsizei count, GLboolean transpose, const GLfloat *value), (loc, count, transpose, value))
+EDEN_GL_VOID(glUniformMatrix4x3fv, (GLint loc, GLsizei count, GLboolean transpose, const GLfloat *value), (loc, count, transpose, value))
 
 /* --- VAOs, VBOs, Vertex Attributes --- */
 EDEN_GL_VOID(glGenVertexArrays, (GLsizei n, GLuint *arrays), (n, arrays))
@@ -166,6 +174,7 @@ EDEN_GL_VOID(glTexImage2D, (GLenum target, GLint level, GLint internalformat, GL
 EDEN_GL_VOID(glTexSubImage2D, (GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels), (target, level, xoffset, yoffset, width, height, format, type, pixels))
 EDEN_GL_VOID(glTexImage3D, (GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void *pixels), (target, level, internalformat, width, height, depth, border, format, type, pixels))
 EDEN_GL_VOID(glTexSubImage3D, (GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void *pixels), (target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels))
+EDEN_GL_VOID(glTexStorage2D, (GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height), (target, levels, internalformat, width, height))
 EDEN_GL_VOID(glTexParameteri, (GLenum target, GLenum pname, GLint param), (target, pname, param))
 EDEN_GL_VOID(glTexParameterf, (GLenum target, GLenum pname, GLfloat param), (target, pname, param))
 EDEN_GL_VOID(glTexParameterfv, (GLenum target, GLenum pname, const GLfloat *params), (target, pname, params))
@@ -315,5 +324,6 @@ EDEN_GL_VOID(glOrtho, (GLdouble left, GLdouble right, GLdouble bottom, GLdouble 
 EDEN_GL_VOID(glPopMatrix, (void), ())
 EDEN_GL_VOID(glPushMatrix, (void), ())
 EDEN_GL_VOID(glTexCoordPointer, (GLint size, GLenum type, GLsizei stride, const void *ptr), (size, type, stride, ptr))
+EDEN_GL_VOID(glTexEnvf, (GLenum target, GLenum pname, GLfloat param), (target, pname, param))
 EDEN_GL_VOID(glTranslatef, (GLfloat x, GLfloat y, GLfloat z), (x, y, z))
 EDEN_GL_VOID(glVertexPointer, (GLint size, GLenum type, GLsizei stride, const void *ptr), (size, type, stride, ptr))

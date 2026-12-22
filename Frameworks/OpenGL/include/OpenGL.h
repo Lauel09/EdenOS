@@ -32,6 +32,13 @@ CGL_EXPORT CGLError CGLSetParameter(CGLContextObj context, CGLContextParameter p
 CGL_EXPORT CGLError CGLGetParameter(CGLContextObj context, CGLContextParameter parameter, GLint *value);
 CGL_EXPORT CGLError CGLFlushDrawable(CGLContextObj context);
 
+CGL_EXPORT CGLPixelFormatObj CGLGetPixelFormat(CGLContextObj ctx);
+CGL_EXPORT CGLError CGLEnable(CGLContextObj ctx, CGLContextEnable pname);
+CGL_EXPORT CGLError CGLDisable(CGLContextObj ctx, CGLContextEnable pname);
+CGL_EXPORT CGLError CGLIsEnabled(CGLContextObj ctx, CGLContextEnable pname, GLint *enable);
+CGL_EXPORT CGLError CGLSetVirtualScreen(CGLContextObj ctx, GLint screen);
+CGL_EXPORT CGLError CGLGetVirtualScreen(CGLContextObj ctx, GLint *screen);
+
 CGL_EXPORT CGLError CGLChoosePixelFormat(const CGLPixelFormatAttribute *attributes, CGLPixelFormatObj *pixelFormatp, GLint *numberOfScreensp);
 CGL_EXPORT CGLPixelFormatObj CGLRetainPixelFormat(CGLPixelFormatObj pixelFormat);
 CGL_EXPORT void CGLReleasePixelFormat(CGLPixelFormatObj pixelFormat);
