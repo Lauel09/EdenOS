@@ -619,6 +619,42 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
 #include <time.h>
 
 #import <SkyLight/SkyLight.h>
+#include <math.h>
+
+extern void _appkit_skylight_origin_to_logical_origin(double slX, double slY,
+                                                      NSSize logicalSize,
+                                                      double physScreenH,
+                                                      double backingScale,
+                                                      NSPoint *outOrigin);
+
+@interface NSWindow (EdenDragFocusSync)
+-(BOOL)_syncOriginFromSkyLightX:(double)slX
+                              y:(double)slY
+                   screenHeight:(double)physScreenH
+                   backingScale:(double)scale;
+-(BOOL)_syncFrameFromSkyLight;
+@end
+
+__attribute__((visibility("default"))) void
+_appkit_reconcile_external_focus(uint32_t focusedWid,
+                                 BOOL (^ownsWid)(uint32_t wid),
+                                 uint32_t currentKeyWid,
+                                 uint32_t currentMainWid,
+                                 BOOL *outShouldResign,
+                                 uint32_t *outShouldFocusWid) {
+    BOOL shouldResign = NO;
+    uint32_t shouldFocus = 0;
+    BOOL ownsFocused = (focusedWid != 0 && ownsWid != nil && ownsWid(focusedWid));
+    if (!ownsFocused) {
+        shouldResign = (currentKeyWid != 0 || currentMainWid != 0);
+    } else if (focusedWid != currentKeyWid) {
+        shouldFocus = focusedWid;
+    }
+    if (outShouldResign)
+        *outShouldResign = shouldResign;
+    if (outShouldFocusWid)
+        *outShouldFocusWid = shouldFocus;
+}
 #include "../../CoreServices/SkyLightServer/CARenderProto.h"
 #import "NSMenu.subproj/NSMenuBarView.h"
 #include <IOKit/hid/IOHIDEventTypes.h>
@@ -1475,14 +1511,44 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                   win ? [win windowNumber] : -1, (int)shieldActive, st->capturedWinNum);
         g_trace_pointer = 0;
 
+        if (haveSL && btnTransition) {
+            uint32_t focusedWid = 0;
+            BOOL switcherActive = NO;
+            double wmScale = backingScale;
+            if (appkit_ca_query_wm(st, &focusedWid, &switcherActive, &wmScale)) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [app _reconcileSkyLightFocus:focusedWid];
+                });
+                posted = YES;
+            }
+        }
+
         if (deliver && win != nil) {
             NSPoint loc = NSMakePoint(screenPt.x - [win frame].origin.x,
                                       screenPt.y - [win frame].origin.y);
             if (haveSL && haveList && targetWid != 0) {
                 for (uint32_t i = 0; i < slCount; i++) {
                     if (slWins[i].wid == targetWid && slWins[i].w > 0 && slWins[i].h > 0) {
+                        double slWinX = (double)slWins[i].x;
+                        double slWinY = (double)slWins[i].y;
+                        double slDispH = dispH;
+                        double slScale = backingScale;
+                        NSPoint syncedOrigin = NSZeroPoint;
+                        _appkit_skylight_origin_to_logical_origin(
+                            slWinX, slWinY, [win frame].size, slDispH, slScale, &syncedOrigin);
+                        if (fabs((double)syncedOrigin.x - (double)[win frame].origin.x) >= 0.5 ||
+                            fabs((double)syncedOrigin.y - (double)[win frame].origin.y) >= 0.5) {
+                            NSWindow *syncWin = [win retain];
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                [syncWin _syncOriginFromSkyLightX:slWinX
+                                                                y:slWinY
+                                                     screenHeight:slDispH
+                                                     backingScale:slScale];
+                                [syncWin release];
+                            });
+                        }
                         _appkit_hid_physical_to_logical_window_point(
-                            st->curX, st->curY, (double)slWins[i].x, (double)slWins[i].y,
+                            st->curX, st->curY, slWinX, slWinY,
                             (double)slWins[i].h, backingScale, &loc);
                         break;
                     }
@@ -2460,6 +2526,94 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    return YES;
 }
 
+-(void)_reconcileSkyLightFocus:(uint32_t)focusedWid {
+    NSWindow *curKey = [self keyWindow];
+    NSWindow *curMain = [self mainWindow];
+    uint32_t curKeyWid = (curKey != nil && curKey != _menuBarWindow)
+                             ? (uint32_t)[curKey windowNumber]
+                             : 0;
+    uint32_t curMainWid = (curMain != nil && curMain != _menuBarWindow)
+                              ? (uint32_t)[curMain windowNumber]
+                              : 0;
+    BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
+        NSWindow *owned = [self windowWithWindowNumber:(NSInteger)wid];
+        return (owned != nil && owned != self->_menuBarWindow && [owned isVisible]);
+    };
+    BOOL shouldResign = NO;
+    uint32_t shouldFocusWid = 0;
+    _appkit_reconcile_external_focus(focusedWid, ownsWid, curKeyWid, curMainWid,
+                                     &shouldResign, &shouldFocusWid);
+    if (shouldResign) {
+        BOOL wasActive = _isActive;
+        if (wasActive) {
+            [[NSNotificationCenter defaultCenter]
+                postNotificationName:NSApplicationWillResignActiveNotification
+                              object:self];
+            _isActive = NO;
+        }
+        NSWindow *oldKey = [curKey retain];
+        NSWindow *oldMain = [curMain retain];
+        if (oldKey != nil) {
+            [self _setKeyWindow:nil];
+            [oldKey resignKeyWindow];
+        }
+        if (oldMain != nil) {
+            [self _setMainWindow:nil];
+            [oldMain resignMainWindow];
+        }
+        if (oldKey != nil && [oldKey isVisible])
+            [oldKey displayIfNeeded];
+        if (oldMain != nil && oldMain != oldKey && [oldMain isVisible])
+            [oldMain displayIfNeeded];
+        [oldKey release];
+        [oldMain release];
+        if (wasActive) {
+            [[NSNotificationCenter defaultCenter]
+                postNotificationName:NSApplicationDidResignActiveNotification
+                              object:self];
+        }
+    } else if (shouldFocusWid != 0) {
+        NSWindow *target = [self windowWithWindowNumber:(NSInteger)shouldFocusWid];
+        if (target != nil && target != _menuBarWindow && [target isVisible]) {
+            BOOL wasActive = _isActive;
+            if (!wasActive) {
+                [[NSNotificationCenter defaultCenter]
+                    postNotificationName:NSApplicationWillBecomeActiveNotification
+                                  object:self];
+                _isActive = YES;
+            }
+            if ([target canBecomeKeyWindow])
+                [target becomeKeyWindow];
+            if ([target canBecomeMainWindow])
+                [target becomeMainWindow];
+            [target displayIfNeeded];
+            if (!wasActive) {
+                [[NSNotificationCenter defaultCenter]
+                    postNotificationName:NSApplicationDidBecomeActiveNotification
+                                  object:self];
+            }
+        }
+    }
+}
+
+-(void)_pollSkyLightFocusIfNeeded {
+    CGSConnectionID cid = SLSMainConnectionID();
+    if (cid == 0)
+        return;
+    static double sLastPollSec = 0.0;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return;
+    double nowSec = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+    if ((nowSec - sLastPollSec) < 0.1)
+        return;
+    sLastPollSec = nowSec;
+    uint32_t focusedWid = 0;
+    if (SLSQueryWMState(cid, &focusedWid, NULL, NULL, NULL, NULL, 0, NULL, 0) == kSLSErrorSuccess) {
+        [self _reconcileSkyLightFocus:focusedWid];
+    }
+}
+
 -(void)sendEvent:(NSEvent *)event {
     if(event == nil)
         return;
@@ -2469,8 +2623,16 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
    if([event type]==NSLeftMouseDown){
     NSWindow *w=[event window];
-    if(w!=nil && w!=_menuBarWindow && [w canBecomeKeyWindow] && w!=[self keyWindow]){
-     [w makeKeyAndOrderFront:self];
+    if(w!=nil && w!=_menuBarWindow){
+     [w _syncFrameFromSkyLight];
+     if(!_isActive){
+      [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillBecomeActiveNotification object:self];
+      _isActive = YES;
+      [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self];
+     }
+     if([w canBecomeKeyWindow] && w!=[self keyWindow]){
+      [w makeKeyAndOrderFront:self];
+     }
     }
    }
 
@@ -2504,6 +2666,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
     [[NSApp windows] makeObjectsPerformSelector:@selector(_makeSureIsOnAScreen)];
 
+    [self _pollSkyLightFocusIfNeeded];
     [self _checkForAppActivation];
      [self _displayAllWindowsIfNeeded];
 

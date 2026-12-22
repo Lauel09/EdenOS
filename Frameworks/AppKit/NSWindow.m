@@ -293,6 +293,19 @@ _appkit_window_logical_to_skylight_origin(NSRect logicalFrame, double physScreen
         *outSlY = slY;
 }
 
+__attribute__((visibility("default"))) void
+_appkit_skylight_origin_to_logical_origin(double slX, double slY,
+                                          NSSize logicalSize, double physScreenH,
+                                          double backingScale, NSPoint *outOrigin) {
+    double s = (backingScale >= 1.0 && backingScale <= 4.0) ? backingScale : 1.0;
+    double logX = slX / s;
+    double logY = (physScreenH - slY) / s - logicalSize.height;
+    if (outOrigin) {
+        outOrigin->x = (CGFloat)logX;
+        outOrigin->y = (CGFloat)logY;
+    }
+}
+
 __attribute__((visibility("default"))) CGRect
 _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backingScale) {
     double s = (backingScale >= 1.0 && backingScale <= 4.0) ? backingScale : 1.0;
@@ -1183,7 +1196,7 @@ static char kEdenWindowBackingScaleKey;
 
     // Sync WS to our new geometry & position before redisplaying
     if(tellWS)
-        [self _updateWSState];
+        [self _updateWSStateMovingOrigin:didMove];
 
     // If you setFrame:display:YES before rearranging views with only setFrame:
     // calls (which do not mark the view for display) Cocoa will properly
@@ -1926,6 +1939,15 @@ static char kEdenWindowBackingScaleKey;
    [self becomeMainWindow];
 }
 
+static void _invalidateSubtreeForKeyState(NSView *view) {
+    if (view == nil)
+        return;
+    [view setNeedsDisplay:YES];
+    for (NSView *sub in [view subviews]) {
+        _invalidateSubtreeForKeyState(sub);
+    }
+}
+
 -(void)becomeKeyWindow {
 
     // The platform should always be told to become key when we want to
@@ -1946,11 +1968,10 @@ static char kEdenWindowBackingScaleKey;
    if(_firstResponder!=self && [_firstResponder respondsToSelector:_cmd])
     [_firstResponder performSelector:_cmd];
 
-   /* Apple: key-state changes immediately repaint the title-bar controls
-    * (active -> full colour, inactive -> gray). */
+   /* Apple: key-state changes immediately repaint titlebar controls and
+    * selection-bearing subviews (e.g. sidebar rows, outline/table views). */
    [self _updateVisualEffectBackdrop];
-   [self _invalidateVisualEffectViews];
-   [_backgroundView setNeedsDisplay:YES];
+   _invalidateSubtreeForKeyState(_backgroundView);
    [self postNotificationName:NSWindowDidBecomeKeyNotification];
 }
 
@@ -1959,8 +1980,7 @@ static char kEdenWindowBackingScaleKey;
     [_firstResponder performSelector:_cmd];
 
    [self _updateVisualEffectBackdrop];
-   [self _invalidateVisualEffectViews];
-   [_backgroundView setNeedsDisplay:YES];
+   _invalidateSubtreeForKeyState(_backgroundView);
    [self postNotificationName:NSWindowDidResignKeyNotification];
 }
 
@@ -1973,15 +1993,13 @@ static char kEdenWindowBackingScaleKey;
     [mainWindow resignMainWindow];
 
     [self _updateVisualEffectBackdrop];
-    [self _invalidateVisualEffectViews];
-    [_backgroundView setNeedsDisplay:YES];
+    _invalidateSubtreeForKeyState(_backgroundView);
     [self postNotificationName:NSWindowDidBecomeMainNotification];
 }
 
 -(void)resignMainWindow {
     [self _updateVisualEffectBackdrop];
-    [self _invalidateVisualEffectViews];
-    [_backgroundView setNeedsDisplay:YES];
+    _invalidateSubtreeForKeyState(_backgroundView);
     [self postNotificationName:NSWindowDidResignMainNotification];
 }
 
@@ -2135,6 +2153,7 @@ static char kEdenWindowBackingScaleKey;
         if(!([self isOpaque] && [_contentView isKindOfClass:[NSOpenGLView class]] && [_contentView isOpaque])) {
             O2ContextFlush(_context);
             if(_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
+                [self _syncFrameFromSkyLight];
                 SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
                                _appkit_window_logical_to_skylight_local_rect(
                                    _frame.size, (double)[self backingScaleFactor]));
@@ -3603,17 +3622,55 @@ static void _invalidateVEVSubtree(NSView *view) {
     }
 }
 
--(BOOL)_updateWSState {
+-(BOOL)_syncOriginFromSkyLightX:(double)slX
+                              y:(double)slY
+                   screenHeight:(double)physScreenH
+                   backingScale:(double)scale {
+    NSPoint newOrigin = NSZeroPoint;
+    _appkit_skylight_origin_to_logical_origin(slX, slY, _frame.size, physScreenH,
+                                              scale, &newOrigin);
+    if (fabs((double)newOrigin.x - (double)_frame.origin.x) < 0.5 &&
+        fabs((double)newOrigin.y - (double)_frame.origin.y) < 0.5) {
+        return NO;
+    }
+    _frame.origin = newOrigin;
+    [self saveFrameUsingName:_autosaveFrameName];
+    [self postNotificationName:NSWindowDidMoveNotification];
+    [self _setSheetOriginAndFront];
+    [_childWindows makeObjectsPerformSelector:@selector(_parentWindowDidChangeFrame:) withObject:self];
+    [_drawers makeObjectsPerformSelector:@selector(parentWindowDidChangeFrame:) withObject:self];
+    return YES;
+}
+
+-(BOOL)_syncFrameFromSkyLight {
+    if (_slsConnection == 0 || _slsWindowID == 0)
+        return NO;
+    CGRect slBounds = CGRectZero;
+    if (SLSGetWindowBounds(_slsConnection, _slsWindowID, &slBounds) != kSLSErrorSuccess)
+        return NO;
+    if (slBounds.size.width <= 0.0 || slBounds.size.height <= 0.0)
+        return NO;
+    return [self _syncOriginFromSkyLightX:(double)slBounds.origin.x
+                                        y:(double)slBounds.origin.y
+                             screenHeight:(double)[self _slsScreenHeight]
+                             backingScale:(double)[self backingScaleFactor]];
+}
+
+-(BOOL)_updateWSStateMovingOrigin:(BOOL)moveOrigin {
     if(_slsConnection == 0 || _slsWindowID == 0)
         return NO;
-    CGFloat screenH = [self _slsScreenHeight];
-    float slX = 0.0f;
-    float slY = 0.0f;
-    _appkit_window_logical_to_skylight_origin(_frame, (double)screenH,
-                                              (double)[self backingScaleFactor],
-                                              &slX, &slY);
-    CGPoint slOrigin = CGPointMake(slX, slY);
-    SLSMoveWindow(_slsConnection, _slsWindowID, &slOrigin);
+    if (moveOrigin) {
+        CGFloat screenH = [self _slsScreenHeight];
+        float slX = 0.0f;
+        float slY = 0.0f;
+        _appkit_window_logical_to_skylight_origin(_frame, (double)screenH,
+                                                  (double)[self backingScaleFactor],
+                                                  &slX, &slY);
+        CGPoint slOrigin = CGPointMake(slX, slY);
+        SLSMoveWindow(_slsConnection, _slsWindowID, &slOrigin);
+    } else {
+        [self _syncFrameFromSkyLight];
+    }
     SLSSetWindowLevel(_slsConnection, _slsWindowID, (int)_level);
     SLSSetWindowAlpha(_slsConnection, _slsWindowID, (float)_alphaValue);
     BOOL effectiveOpaque = _isOpaque && ![self _hasActiveBehindWindowVisualEffectView];
@@ -3622,6 +3679,10 @@ static void _invalidateVEVSubtree(NSView *view) {
      * dynamic Light/Dark title text, and translucent backdrop integration),
      * so omit server-side SLSSetWindowTitle to prevent stacked double titlebars. */
     return YES;
+}
+
+-(BOOL)_updateWSState {
+    return [self _updateWSStateMovingOrigin:NO];
 }
 
 @end
