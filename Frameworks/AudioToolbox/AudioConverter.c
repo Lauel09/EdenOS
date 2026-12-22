@@ -373,7 +373,7 @@ static bool ac_append_alac_packet(struct OpaqueAudioConverter *ac,
 
     double scale = (double)(1ULL << (ac->alac.cfg.bit_depth - 1U));
     UInt32 out_ch = ac->dst.mChannelsPerFrame;
-    float tmp_in[AC_MAX_CHANNELS];
+    float tmp_in[AC_MAX_CHANNELS] = { 0 };
 
     for (uint32_t f = 0; f < decoded; f++) {
         for (uint32_t c = 0; c < in_ch; c++) {
@@ -425,7 +425,7 @@ static bool ac_append_ff_packet(struct OpaqueAudioConverter *ac,
     if (!ac_fifo_reserve(ac, decoded)) return false;
 
     UInt32 out_ch = ac->dst.mChannelsPerFrame;
-    float tmp_in[AC_MAX_CHANNELS];
+    float tmp_in[AC_MAX_CHANNELS] = { 0 };
     for (size_t f = 0; f < decoded; f++) {
         for (UInt32 c = 0; c < in_ch; c++) {
             tmp_in[c] = (float)ac->ff_tmp_buf[f * in_ch + c];
@@ -1362,4 +1362,521 @@ OSStatus AudioConverterFillComplexBuffer(AudioConverterRef inAudioConverter,
 
     *ioOutputDataPacketSize = produced;
     return noErr;
+}
+
+/* ========================================================================
+ * AudioFormat Property API (SDK: AudioToolbox/AudioFormat.h)
+ * ======================================================================== */
+
+typedef struct {
+    AudioChannelLayoutTag tag;
+    UInt32                num_channels;
+    UInt32                bitmap;
+    const char           *name;
+    AudioChannelLabel     labels[8];
+} af_layout_entry_t;
+
+static const af_layout_entry_t g_af_layouts[] = {
+    {
+        kAudioChannelLayoutTag_Mono,
+        1U,
+        kAudioChannelBit_Center,
+        "Mono",
+        { kAudioChannelLabel_Mono }
+    },
+    {
+        kAudioChannelLayoutTag_Stereo,
+        2U,
+        kAudioChannelBit_Left | kAudioChannelBit_Right,
+        "Stereo",
+        { kAudioChannelLabel_Left, kAudioChannelLabel_Right }
+    },
+    {
+        kAudioChannelLayoutTag_StereoHeadphones,
+        2U,
+        kAudioChannelBit_Left | kAudioChannelBit_Right,
+        "Stereo Headphones",
+        { kAudioChannelLabel_Left, kAudioChannelLabel_Right }
+    },
+    {
+        kAudioChannelLayoutTag_MPEG_3_0_A,
+        3U,
+        kAudioChannelBit_Left | kAudioChannelBit_Right | kAudioChannelBit_Center,
+        "3.0",
+        { kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center }
+    },
+    {
+        kAudioChannelLayoutTag_Quadraphonic,
+        4U,
+        kAudioChannelBit_Left | kAudioChannelBit_Right |
+            kAudioChannelBit_LeftSurround | kAudioChannelBit_RightSurround,
+        "Quadraphonic",
+        { kAudioChannelLabel_Left, kAudioChannelLabel_Right,
+          kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround }
+    },
+    {
+        kAudioChannelLayoutTag_MPEG_5_1_A,
+        6U,
+        kAudioChannelBit_Left | kAudioChannelBit_Right | kAudioChannelBit_Center |
+            kAudioChannelBit_LFEScreen | kAudioChannelBit_LeftSurround |
+            kAudioChannelBit_RightSurround,
+        "5.1 (L R C LFE Ls Rs)",
+        { kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center,
+          kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LeftSurround,
+          kAudioChannelLabel_RightSurround }
+    },
+    {
+        kAudioChannelLayoutTag_MPEG_5_1_B,
+        6U,
+        kAudioChannelBit_Left | kAudioChannelBit_Right | kAudioChannelBit_Center |
+            kAudioChannelBit_LFEScreen | kAudioChannelBit_LeftSurround |
+            kAudioChannelBit_RightSurround,
+        "5.1 (L R Ls Rs C LFE)",
+        { kAudioChannelLabel_Left, kAudioChannelLabel_Right,
+          kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround,
+          kAudioChannelLabel_Center, kAudioChannelLabel_LFEScreen }
+    },
+    {
+        kAudioChannelLayoutTag_MPEG_5_1_C,
+        6U,
+        kAudioChannelBit_Left | kAudioChannelBit_Right | kAudioChannelBit_Center |
+            kAudioChannelBit_LFEScreen | kAudioChannelBit_LeftSurround |
+            kAudioChannelBit_RightSurround,
+        "5.1 (L C R Ls Rs LFE)",
+        { kAudioChannelLabel_Left, kAudioChannelLabel_Center, kAudioChannelLabel_Right,
+          kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround,
+          kAudioChannelLabel_LFEScreen }
+    },
+    {
+        kAudioChannelLayoutTag_MPEG_5_1_D,
+        6U,
+        kAudioChannelBit_Left | kAudioChannelBit_Right | kAudioChannelBit_Center |
+            kAudioChannelBit_LFEScreen | kAudioChannelBit_LeftSurround |
+            kAudioChannelBit_RightSurround,
+        "5.1 (C L R Ls Rs LFE)",
+        { kAudioChannelLabel_Center, kAudioChannelLabel_Left, kAudioChannelLabel_Right,
+          kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround,
+          kAudioChannelLabel_LFEScreen }
+    },
+    {
+        kAudioChannelLayoutTag_MPEG_7_1_A,
+        8U,
+        kAudioChannelBit_Left | kAudioChannelBit_Right | kAudioChannelBit_Center |
+            kAudioChannelBit_LFEScreen | kAudioChannelBit_LeftSurround |
+            kAudioChannelBit_RightSurround | kAudioChannelBit_LeftCenter |
+            kAudioChannelBit_RightCenter,
+        "7.1 (L R C LFE Ls Rs Lc Rc)",
+        { kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center,
+          kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LeftSurround,
+          kAudioChannelLabel_RightSurround, kAudioChannelLabel_LeftCenter,
+          kAudioChannelLabel_RightCenter }
+    },
+    {
+        kAudioChannelLayoutTag_MPEG_7_1_C,
+        8U,
+        kAudioChannelBit_Left | kAudioChannelBit_Right | kAudioChannelBit_Center |
+            kAudioChannelBit_LFEScreen | kAudioChannelBit_LeftSurround |
+            kAudioChannelBit_RightSurround | kAudioChannelBit_LeftSurroundDirect |
+            kAudioChannelBit_RightSurroundDirect,
+        "7.1 (L R C LFE Ls Rs Rls Rrs)",
+        { kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center,
+          kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LeftSurround,
+          kAudioChannelLabel_RightSurround, kAudioChannelLabel_LeftSurroundDirect,
+          kAudioChannelLabel_RightSurroundDirect }
+    }
+};
+
+#define NUM_AF_LAYOUTS (sizeof(g_af_layouts) / sizeof(g_af_layouts[0]))
+
+static const af_layout_entry_t *af_find_layout_by_tag(AudioChannelLayoutTag tag) {
+    for (size_t i = 0; i < NUM_AF_LAYOUTS; i++) {
+        if (g_af_layouts[i].tag == tag) return &g_af_layouts[i];
+    }
+    return NULL;
+}
+
+static const af_layout_entry_t *af_find_layout_by_bitmap(UInt32 bitmap) {
+    for (size_t i = 0; i < NUM_AF_LAYOUTS; i++) {
+        if (g_af_layouts[i].bitmap == bitmap) return &g_af_layouts[i];
+    }
+    return NULL;
+}
+
+static const af_layout_entry_t *af_find_layout_by_descriptions(const AudioChannelLayout *layout) {
+    UInt32 n = layout->mNumberChannelDescriptions;
+    for (size_t i = 0; i < NUM_AF_LAYOUTS; i++) {
+        if (g_af_layouts[i].num_channels != n) continue;
+        bool match = true;
+        for (UInt32 c = 0; c < n; c++) {
+            if (layout->mChannelDescriptions[c].mChannelLabel != g_af_layouts[i].labels[c]) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return &g_af_layouts[i];
+    }
+    return NULL;
+}
+
+static UInt32 af_layout_byte_size(UInt32 num_descriptions) {
+    return (UInt32)(offsetof(AudioChannelLayout, mChannelDescriptions) +
+                    (size_t)num_descriptions * sizeof(AudioChannelDescription));
+}
+
+static UInt32 af_channels_for_layout(const AudioChannelLayout *layout) {
+    AudioChannelLayoutTag tag = layout->mChannelLayoutTag;
+    if (tag == kAudioChannelLayoutTag_UseChannelDescriptions) {
+        return layout->mNumberChannelDescriptions;
+    }
+    if (tag == kAudioChannelLayoutTag_UseChannelBitmap) {
+        return (UInt32)__builtin_popcount(layout->mChannelBitmap);
+    }
+    const af_layout_entry_t *e = af_find_layout_by_tag(tag);
+    if (e) return e->num_channels;
+    return tag & 0xFFFFU;
+}
+
+OSStatus AudioFormatGetPropertyInfo(AudioFormatPropertyID inPropertyID,
+                                    UInt32 inSpecifierSize,
+                                    const void *inSpecifier,
+                                    UInt32 *outPropertyDataSize) {
+    if (!outPropertyDataSize) return kAudio_ParamError;
+
+    switch (inPropertyID) {
+        case kAudioFormatProperty_FormatInfo:
+            *outPropertyDataSize = sizeof(AudioStreamBasicDescription);
+            return noErr;
+
+        case kAudioFormatProperty_FormatIsVBR:
+        case kAudioFormatProperty_FormatIsExternallyFramed:
+            if (!inSpecifier || inSpecifierSize < sizeof(AudioStreamBasicDescription)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            *outPropertyDataSize = sizeof(UInt32);
+            return noErr;
+
+        case kAudioFormatProperty_FormatIsEncrypted:
+            if (!inSpecifier || inSpecifierSize < sizeof(UInt32)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            *outPropertyDataSize = sizeof(UInt32);
+            return noErr;
+
+        case kAudioFormatProperty_ChannelLayoutForTag: {
+            if (!inSpecifier || inSpecifierSize < sizeof(AudioChannelLayoutTag)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            AudioChannelLayoutTag tag = *(const AudioChannelLayoutTag *)inSpecifier;
+            if (tag == kAudioChannelLayoutTag_UseChannelBitmap ||
+                tag == kAudioChannelLayoutTag_UseChannelDescriptions) {
+                return kAudioFormatUnknownFormatError;
+            }
+            const af_layout_entry_t *e = af_find_layout_by_tag(tag);
+            if (!e) return kAudioFormatUnknownFormatError;
+            *outPropertyDataSize = af_layout_byte_size(e->num_channels);
+            return noErr;
+        }
+
+        case kAudioFormatProperty_TagForChannelLayout:
+            if (!inSpecifier || inSpecifierSize < offsetof(AudioChannelLayout, mChannelDescriptions)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            *outPropertyDataSize = sizeof(AudioChannelLayoutTag);
+            return noErr;
+
+        case kAudioFormatProperty_NumberOfChannelsForLayout:
+            if (!inSpecifier || inSpecifierSize < offsetof(AudioChannelLayout, mChannelDescriptions)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            *outPropertyDataSize = sizeof(UInt32);
+            return noErr;
+
+        case kAudioFormatProperty_BitmapForLayoutTag: {
+            if (!inSpecifier || inSpecifierSize < sizeof(AudioChannelLayoutTag)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            AudioChannelLayoutTag tag = *(const AudioChannelLayoutTag *)inSpecifier;
+            if (!af_find_layout_by_tag(tag)) return kAudioFormatUnknownFormatError;
+            *outPropertyDataSize = sizeof(UInt32);
+            return noErr;
+        }
+
+        case kAudioFormatProperty_ChannelLayoutName:
+            if (!inSpecifier || inSpecifierSize < offsetof(AudioChannelLayout, mChannelDescriptions)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            *outPropertyDataSize = sizeof(CFStringRef);
+            return noErr;
+
+        case kAudioFormatProperty_FormatName:
+            if (!inSpecifier || inSpecifierSize < sizeof(AudioStreamBasicDescription)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            *outPropertyDataSize = sizeof(CFStringRef);
+            return noErr;
+
+        default:
+            return kAudioFormatUnsupportedPropertyError;
+    }
+}
+
+OSStatus AudioFormatGetProperty(AudioFormatPropertyID inPropertyID,
+                                UInt32 inSpecifierSize,
+                                const void *inSpecifier,
+                                UInt32 *ioPropertyDataSize,
+                                void *outPropertyData) {
+    if (!ioPropertyDataSize) return kAudio_ParamError;
+
+    switch (inPropertyID) {
+        case kAudioFormatProperty_FormatInfo: {
+            if (!outPropertyData) {
+                *ioPropertyDataSize = sizeof(AudioStreamBasicDescription);
+                return noErr;
+            }
+            if (*ioPropertyDataSize < sizeof(AudioStreamBasicDescription)) {
+                return kAudioFormatBadPropertySizeError;
+            }
+            AudioStreamBasicDescription *asbd = (AudioStreamBasicDescription *)outPropertyData;
+            if (asbd->mFormatID == kAudioFormatLinearPCM) {
+                if (asbd->mFramesPerPacket == 0) asbd->mFramesPerPacket = 1U;
+                bool non_inter = (asbd->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
+                UInt32 ch = asbd->mChannelsPerFrame;
+                UInt32 bpc = (asbd->mBitsPerChannel > 0) ? ((asbd->mBitsPerChannel + 7U) / 8U) : 0U;
+                if (asbd->mBytesPerFrame == 0 && bpc > 0 && ch > 0) {
+                    asbd->mBytesPerFrame = non_inter ? bpc : (bpc * ch);
+                }
+                if (asbd->mBytesPerPacket == 0 && asbd->mBytesPerFrame > 0) {
+                    asbd->mBytesPerPacket = asbd->mBytesPerFrame * asbd->mFramesPerPacket;
+                }
+                if (asbd->mBitsPerChannel == 0 && asbd->mBytesPerFrame > 0 && ch > 0) {
+                    UInt32 per_ch = non_inter ? asbd->mBytesPerFrame : (asbd->mBytesPerFrame / ch);
+                    asbd->mBitsPerChannel = per_ch * 8U;
+                }
+            } else if (asbd->mFormatID == kAudioFormatMPEG4AAC) {
+                if (asbd->mFramesPerPacket == 0) asbd->mFramesPerPacket = 1024U;
+            } else if (asbd->mFormatID == kAudioFormatAppleLossless) {
+                if (asbd->mFramesPerPacket == 0) asbd->mFramesPerPacket = 4096U;
+            } else if (asbd->mFormatID == kAudioFormatMPEGLayer3) {
+                if (asbd->mFramesPerPacket == 0) asbd->mFramesPerPacket = 1152U;
+            }
+            *ioPropertyDataSize = sizeof(AudioStreamBasicDescription);
+            return noErr;
+        }
+
+        case kAudioFormatProperty_FormatIsVBR: {
+            if (!inSpecifier || inSpecifierSize < sizeof(AudioStreamBasicDescription)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            if (!outPropertyData) {
+                *ioPropertyDataSize = sizeof(UInt32);
+                return noErr;
+            }
+            if (*ioPropertyDataSize < sizeof(UInt32)) {
+                return kAudioFormatBadPropertySizeError;
+            }
+            const AudioStreamBasicDescription *asbd = (const AudioStreamBasicDescription *)inSpecifier;
+            UInt32 is_vbr = (asbd->mFormatID == kAudioFormatLinearPCM)
+                            ? 0U
+                            : ((asbd->mBytesPerPacket == 0) ? 1U : 0U);
+            *(UInt32 *)outPropertyData = is_vbr;
+            *ioPropertyDataSize = sizeof(UInt32);
+            return noErr;
+        }
+
+        case kAudioFormatProperty_FormatIsExternallyFramed: {
+            if (!inSpecifier || inSpecifierSize < sizeof(AudioStreamBasicDescription)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            if (!outPropertyData) {
+                *ioPropertyDataSize = sizeof(UInt32);
+                return noErr;
+            }
+            if (*ioPropertyDataSize < sizeof(UInt32)) {
+                return kAudioFormatBadPropertySizeError;
+            }
+            const AudioStreamBasicDescription *asbd = (const AudioStreamBasicDescription *)inSpecifier;
+            UInt32 ext_framed = (asbd->mFormatID == kAudioFormatLinearPCM) ? 0U : 1U;
+            *(UInt32 *)outPropertyData = ext_framed;
+            *ioPropertyDataSize = sizeof(UInt32);
+            return noErr;
+        }
+
+        case kAudioFormatProperty_FormatIsEncrypted: {
+            if (!inSpecifier || inSpecifierSize < sizeof(UInt32)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            if (!outPropertyData) {
+                *ioPropertyDataSize = sizeof(UInt32);
+                return noErr;
+            }
+            if (*ioPropertyDataSize < sizeof(UInt32)) {
+                return kAudioFormatBadPropertySizeError;
+            }
+            *(UInt32 *)outPropertyData = 0U;
+            *ioPropertyDataSize = sizeof(UInt32);
+            return noErr;
+        }
+
+        case kAudioFormatProperty_ChannelLayoutForTag: {
+            if (!inSpecifier || inSpecifierSize < sizeof(AudioChannelLayoutTag)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            AudioChannelLayoutTag tag = *(const AudioChannelLayoutTag *)inSpecifier;
+            if (tag == kAudioChannelLayoutTag_UseChannelBitmap ||
+                tag == kAudioChannelLayoutTag_UseChannelDescriptions) {
+                return kAudioFormatUnknownFormatError;
+            }
+            const af_layout_entry_t *e = af_find_layout_by_tag(tag);
+            if (!e) return kAudioFormatUnknownFormatError;
+            UInt32 need = af_layout_byte_size(e->num_channels);
+            if (!outPropertyData) {
+                *ioPropertyDataSize = need;
+                return noErr;
+            }
+            if (*ioPropertyDataSize < need) {
+                return kAudioFormatBadPropertySizeError;
+            }
+            AudioChannelLayout *acl = (AudioChannelLayout *)outPropertyData;
+            memset(acl, 0, need);
+            acl->mChannelLayoutTag = e->tag;
+            acl->mChannelBitmap = 0U;
+            acl->mNumberChannelDescriptions = e->num_channels;
+            for (UInt32 i = 0; i < e->num_channels; i++) {
+                acl->mChannelDescriptions[i].mChannelLabel = e->labels[i];
+            }
+            *ioPropertyDataSize = need;
+            return noErr;
+        }
+
+        case kAudioFormatProperty_TagForChannelLayout: {
+            if (!inSpecifier || inSpecifierSize < offsetof(AudioChannelLayout, mChannelDescriptions)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            if (!outPropertyData) {
+                *ioPropertyDataSize = sizeof(AudioChannelLayoutTag);
+                return noErr;
+            }
+            if (*ioPropertyDataSize < sizeof(AudioChannelLayoutTag)) {
+                return kAudioFormatBadPropertySizeError;
+            }
+            const AudioChannelLayout *acl = (const AudioChannelLayout *)inSpecifier;
+            AudioChannelLayoutTag out_tag = kAudioChannelLayoutTag_Unknown;
+            if (acl->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelBitmap) {
+                const af_layout_entry_t *e = af_find_layout_by_bitmap(acl->mChannelBitmap);
+                if (!e) return kAudioFormatUnknownFormatError;
+                out_tag = e->tag;
+            } else if (acl->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions) {
+                UInt32 need_spec = af_layout_byte_size(acl->mNumberChannelDescriptions);
+                if (inSpecifierSize < need_spec) return kAudioFormatBadSpecifierSizeError;
+                const af_layout_entry_t *e = af_find_layout_by_descriptions(acl);
+                if (!e) return kAudioFormatUnknownFormatError;
+                out_tag = e->tag;
+            } else {
+                out_tag = acl->mChannelLayoutTag;
+            }
+            *(AudioChannelLayoutTag *)outPropertyData = out_tag;
+            *ioPropertyDataSize = sizeof(AudioChannelLayoutTag);
+            return noErr;
+        }
+
+        case kAudioFormatProperty_NumberOfChannelsForLayout: {
+            if (!inSpecifier || inSpecifierSize < offsetof(AudioChannelLayout, mChannelDescriptions)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            if (!outPropertyData) {
+                *ioPropertyDataSize = sizeof(UInt32);
+                return noErr;
+            }
+            if (*ioPropertyDataSize < sizeof(UInt32)) {
+                return kAudioFormatBadPropertySizeError;
+            }
+            const AudioChannelLayout *acl = (const AudioChannelLayout *)inSpecifier;
+            *(UInt32 *)outPropertyData = af_channels_for_layout(acl);
+            *ioPropertyDataSize = sizeof(UInt32);
+            return noErr;
+        }
+
+        case kAudioFormatProperty_BitmapForLayoutTag: {
+            if (!inSpecifier || inSpecifierSize < sizeof(AudioChannelLayoutTag)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            AudioChannelLayoutTag tag = *(const AudioChannelLayoutTag *)inSpecifier;
+            const af_layout_entry_t *e = af_find_layout_by_tag(tag);
+            if (!e) return kAudioFormatUnknownFormatError;
+            if (!outPropertyData) {
+                *ioPropertyDataSize = sizeof(UInt32);
+                return noErr;
+            }
+            if (*ioPropertyDataSize < sizeof(UInt32)) {
+                return kAudioFormatBadPropertySizeError;
+            }
+            *(UInt32 *)outPropertyData = e->bitmap;
+            *ioPropertyDataSize = sizeof(UInt32);
+            return noErr;
+        }
+
+        case kAudioFormatProperty_ChannelLayoutName: {
+            if (!inSpecifier || inSpecifierSize < offsetof(AudioChannelLayout, mChannelDescriptions)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            if (!outPropertyData) {
+                *ioPropertyDataSize = sizeof(CFStringRef);
+                return noErr;
+            }
+            if (*ioPropertyDataSize < sizeof(CFStringRef)) {
+                return kAudioFormatBadPropertySizeError;
+            }
+            const AudioChannelLayout *acl = (const AudioChannelLayout *)inSpecifier;
+            const af_layout_entry_t *e = NULL;
+            if (acl->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelBitmap) {
+                e = af_find_layout_by_bitmap(acl->mChannelBitmap);
+            } else if (acl->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions) {
+                if (inSpecifierSize >= af_layout_byte_size(acl->mNumberChannelDescriptions)) {
+                    e = af_find_layout_by_descriptions(acl);
+                }
+            } else {
+                e = af_find_layout_by_tag(acl->mChannelLayoutTag);
+            }
+            const char *cname = e ? e->name : "Custom";
+            CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, cname, kCFStringEncodingUTF8);
+            if (!s) return kAudioFormatUnspecifiedError;
+            *(CFStringRef *)outPropertyData = s;
+            *ioPropertyDataSize = sizeof(CFStringRef);
+            return noErr;
+        }
+
+        case kAudioFormatProperty_FormatName: {
+            if (!inSpecifier || inSpecifierSize < sizeof(AudioStreamBasicDescription)) {
+                return kAudioFormatBadSpecifierSizeError;
+            }
+            if (!outPropertyData) {
+                *ioPropertyDataSize = sizeof(CFStringRef);
+                return noErr;
+            }
+            if (*ioPropertyDataSize < sizeof(CFStringRef)) {
+                return kAudioFormatBadPropertySizeError;
+            }
+            const AudioStreamBasicDescription *asbd = (const AudioStreamBasicDescription *)inSpecifier;
+            const char *fname = "Audio Format";
+            switch (asbd->mFormatID) {
+                case kAudioFormatLinearPCM:     fname = "Linear PCM"; break;
+                case kAudioFormatMPEG4AAC:      fname = "AAC"; break;
+                case kAudioFormatAppleLossless: fname = "Apple Lossless"; break;
+                case kAudioFormatFLAC:          fname = "FLAC"; break;
+                case kAudioFormatOpus:          fname = "Opus"; break;
+                case kAudioFormatMPEGLayer3:    fname = "MP3"; break;
+                case kAudioFormatMPEGLayer2:    fname = "MP2"; break;
+                case kAudioFormatMPEGLayer1:    fname = "MP1"; break;
+                default: break;
+            }
+            CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, fname, kCFStringEncodingUTF8);
+            if (!s) return kAudioFormatUnspecifiedError;
+            *(CFStringRef *)outPropertyData = s;
+            *ioPropertyDataSize = sizeof(CFStringRef);
+            return noErr;
+        }
+
+        default:
+            return kAudioFormatUnsupportedPropertyError;
+    }
 }

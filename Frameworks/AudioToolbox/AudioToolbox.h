@@ -36,6 +36,7 @@ typedef uint32_t OSType;
 
 /* ---- Additional CoreAudio Base Types ---- */
 
+#if !defined(CoreAudioTypes_CoreAudioBaseTypes_h)
 enum {
     kAudioFormatMPEG4AAC      = 'aac ',
     kAudioFormatMPEGLayer1    = '.mp1',
@@ -58,6 +59,7 @@ typedef struct AudioStreamPacketDescription {
     UInt32 mVariableFramesInPacket;
     UInt32 mDataByteSize;
 } AudioStreamPacketDescription;
+#endif
 
 /* ========================================================================
  * 1. AudioFile API (SDK: AudioToolbox/AudioFile.h)
@@ -702,6 +704,117 @@ AT_EXTERN OSStatus AUGraphUpdate(AUGraph inGraph, Boolean *outIsUpdated);
 AT_EXTERN OSStatus AUGraphIsOpen(AUGraph inGraph, Boolean *outIsOpen);
 AT_EXTERN OSStatus AUGraphIsInitialized(AUGraph inGraph, Boolean *outIsInitialized);
 AT_EXTERN OSStatus AUGraphIsRunning(AUGraph inGraph, Boolean *outIsRunning);
+
+/* ========================================================================
+ * 6. AudioFormat API (SDK: AudioToolbox/AudioFormat.h)
+ * ======================================================================== */
+
+typedef UInt32 AudioFormatPropertyID;
+
+#if !defined(CoreAudioTypes_CoreAudioBaseTypes_h) && !defined(__CoreAudioTypes_h__)
+enum {
+    kAudio_ParamError = -50
+};
+#endif
+
+enum {
+    kAudioFormatProperty_FormatInfo                = 'fmti',
+    kAudioFormatProperty_FormatName                = 'fnam',
+    kAudioFormatProperty_FormatIsVBR               = 'fvbr',
+    kAudioFormatProperty_FormatIsExternallyFramed  = 'fexf',
+    kAudioFormatProperty_FormatIsEncrypted         = 'cryp',
+    kAudioFormatProperty_BitmapForLayoutTag        = 'bmtg',
+    kAudioFormatProperty_NumberOfChannelsForLayout = 'nchm',
+    kAudioFormatProperty_ChannelLayoutForTag       = 'cmpl',
+    kAudioFormatProperty_TagForChannelLayout       = 'cmpt',
+    kAudioFormatProperty_ChannelLayoutName         = 'lonm'
+};
+
+enum {
+    kAudioFormatUnspecifiedError           = 'what',
+    kAudioFormatUnsupportedPropertyError   = 'prop',
+    kAudioFormatBadPropertySizeError       = '!siz',
+    kAudioFormatBadSpecifierSizeError      = '!spc',
+    kAudioFormatUnsupportedDataFormatError = 'fmt?',
+    kAudioFormatUnknownFormatError         = '!fmt'
+};
+
+#if !defined(CoreAudioTypes_CoreAudioBaseTypes_h) && !defined(__CoreAudioTypes_h__)
+enum {
+    kAudioChannelLayoutTag_UseChannelDescriptions = (0U << 16) | 0U,
+    kAudioChannelLayoutTag_UseChannelBitmap       = (1U << 16) | 0U,
+    kAudioChannelLayoutTag_StereoHeadphones       = (102U << 16) | 2U,
+    kAudioChannelLayoutTag_Quadraphonic           = (108U << 16) | 4U,
+    kAudioChannelLayoutTag_MPEG_1_0               = kAudioChannelLayoutTag_Mono,
+    kAudioChannelLayoutTag_MPEG_2_0               = kAudioChannelLayoutTag_Stereo,
+    kAudioChannelLayoutTag_MPEG_3_0_A             = (113U << 16) | 3U,
+    kAudioChannelLayoutTag_MPEG_5_1_A             = (121U << 16) | 6U,
+    kAudioChannelLayoutTag_MPEG_5_1_B             = (122U << 16) | 6U,
+    kAudioChannelLayoutTag_MPEG_5_1_C             = (123U << 16) | 6U,
+    kAudioChannelLayoutTag_MPEG_5_1_D             = (124U << 16) | 6U,
+    kAudioChannelLayoutTag_MPEG_7_1_A             = (126U << 16) | 8U,
+    kAudioChannelLayoutTag_MPEG_7_1_C             = (128U << 16) | 8U,
+    kAudioChannelLayoutTag_AudioUnit_5_1          = kAudioChannelLayoutTag_MPEG_5_1_A,
+    kAudioChannelLayoutTag_AudioUnit_7_1          = kAudioChannelLayoutTag_MPEG_7_1_C,
+    kAudioChannelLayoutTag_Unknown                = 0xFFFF0000U
+};
+
+enum {
+    kAudioChannelLabel_Unknown             = 0xFFFFFFFFU,
+    kAudioChannelLabel_Left                = 1,
+    kAudioChannelLabel_Right               = 2,
+    kAudioChannelLabel_Center              = 3,
+    kAudioChannelLabel_LFEScreen           = 4,
+    kAudioChannelLabel_LeftSurround        = 5,
+    kAudioChannelLabel_RightSurround       = 6,
+    kAudioChannelLabel_LeftCenter          = 7,
+    kAudioChannelLabel_RightCenter         = 8,
+    kAudioChannelLabel_CenterSurround      = 9,
+    kAudioChannelLabel_LeftSurroundDirect  = 10,
+    kAudioChannelLabel_RightSurroundDirect = 11,
+    kAudioChannelLabel_Mono                = 42
+};
+
+enum {
+    kAudioChannelBit_Left                = (1U << 0),
+    kAudioChannelBit_Right               = (1U << 1),
+    kAudioChannelBit_Center              = (1U << 2),
+    kAudioChannelBit_LFEScreen           = (1U << 3),
+    kAudioChannelBit_LeftSurround        = (1U << 4),
+    kAudioChannelBit_RightSurround       = (1U << 5),
+    kAudioChannelBit_LeftCenter          = (1U << 6),
+    kAudioChannelBit_RightCenter         = (1U << 7),
+    kAudioChannelBit_CenterSurround      = (1U << 8),
+    kAudioChannelBit_LeftSurroundDirect  = (1U << 9),
+    kAudioChannelBit_RightSurroundDirect = (1U << 10)
+};
+#endif
+
+AT_EXTERN OSStatus AudioFormatGetPropertyInfo(
+    AudioFormatPropertyID inPropertyID,
+    UInt32                inSpecifierSize,
+    const void           *inSpecifier,
+    UInt32               *outPropertyDataSize);
+
+AT_EXTERN OSStatus AudioFormatGetProperty(
+    AudioFormatPropertyID inPropertyID,
+    UInt32                inSpecifierSize,
+    const void           *inSpecifier,
+    UInt32               *ioPropertyDataSize,
+    void                 *outPropertyData);
+
+/* ========================================================================
+ * 7. MusicDevice API (SDK: AudioToolbox/MusicDevice.h)
+ * ======================================================================== */
+
+typedef AudioComponentInstance MusicDeviceComponent;
+
+AT_EXTERN OSStatus MusicDeviceMIDIEvent(
+    MusicDeviceComponent inUnit,
+    UInt32               inStatus,
+    UInt32               inData1,
+    UInt32               inData2,
+    UInt32               inOffsetSampleFrame);
 
 #if defined(__cplusplus)
 }

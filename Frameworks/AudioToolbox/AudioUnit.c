@@ -1727,3 +1727,20 @@ OSStatus AUGraphUpdate(AUGraph inGraph, Boolean *outIsUpdated) {
     if (outIsUpdated) *outIsUpdated = 1;
     return noErr;
 }
+
+/* ========================================================================
+ * MusicDevice API (SDK: AudioToolbox/MusicDevice.h)
+ * ======================================================================== */
+
+OSStatus MusicDeviceMIDIEvent(MusicDeviceComponent inUnit,
+                              UInt32 inStatus,
+                              UInt32 inData1,
+                              UInt32 inData2,
+                              UInt32 inOffsetSampleFrame) {
+    (void)inStatus;
+    (void)inData1;
+    (void)inData2;
+    (void)inOffsetSampleFrame;
+    if (!inUnit) return kAudio_ParamError;
+    return noErr;
+}
