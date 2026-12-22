@@ -422,14 +422,22 @@ void CGLReleaseContext(CGLContextObj context)
 {
     EdenGLContext *ctx = (EdenGLContext *)context;
     if (ctx && __sync_sub_and_fetch(&ctx->refcount, 1) <= 0) {
+        pthread_mutex_lock(&ctx->lock);
         if (tls_current_ctx == ctx) {
             eglMakeCurrent(ctx->egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             tls_current_ctx = NULL;
         }
-        if (ctx->egl_ctx != EGL_NO_CONTEXT)
+        if (ctx->egl_ctx != EGL_NO_CONTEXT) {
             eglDestroyContext(ctx->egl_dpy, ctx->egl_ctx);
-        if (ctx->egl_surface != EGL_NO_SURFACE)
+            ctx->egl_ctx = EGL_NO_CONTEXT;
+        }
+        if (ctx->egl_surface != EGL_NO_SURFACE) {
             eglDestroySurface(ctx->egl_dpy, ctx->egl_surface);
+            ctx->egl_surface = EGL_NO_SURFACE;
+        }
+        ctx->fb_w = 0;
+        ctx->fb_h = 0;
+        pthread_mutex_unlock(&ctx->lock);
         CGLReleasePixelFormat((CGLPixelFormatObj)ctx->pf);
         pthread_mutex_destroy(&ctx->lock);
         free(ctx);
@@ -695,21 +703,63 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
     return kCGLNoError;
 }
 
+int CGLBlitBGRABottomUp(const uint32_t *src, int src_w, int src_h,
+                        uint32_t *dst, int dst_w, int dst_h, int dst_stride_px)
+{
+    if (!src || !dst || src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0 ||
+        src_w > 4096 || src_h > 4096 || dst_w > 16384 || dst_h > 16384 ||
+        dst_stride_px < dst_w || dst_stride_px > 32768)
+        return -1;
+
+    /* OpenGL framebuffer is bottom-up; IOSurface is top-down. */
+    if (src_w == dst_w && src_h == dst_h) {
+        for (int y = 0; y < dst_h; y++) {
+            int src_y = src_h - 1 - y;
+            memcpy(dst + (size_t)y * (size_t)dst_stride_px,
+                   src + (size_t)src_y * (size_t)src_w,
+                   (size_t)dst_w * sizeof(uint32_t));
+        }
+        return 0;
+    }
+
+    /* Nearest-neighbor scale when GL framebuffer size differs from destination
+     * backing size (e.g. 1x GL surface on 2x Retina or mid-resize frame). */
+    for (int y = 0; y < dst_h; y++) {
+        int sy = (int)(((int64_t)y * (int64_t)src_h) / (int64_t)dst_h);
+        if (sy < 0) sy = 0;
+        if (sy >= src_h) sy = src_h - 1;
+        int src_y = src_h - 1 - sy;
+        const uint32_t *src_row = src + (size_t)src_y * (size_t)src_w;
+        uint32_t *dst_row = dst + (size_t)y * (size_t)dst_stride_px;
+        for (int x = 0; x < dst_w; x++) {
+            int sx = (int)(((int64_t)x * (int64_t)src_w) / (int64_t)dst_w);
+            if (sx < 0) sx = 0;
+            if (sx >= src_w) sx = src_w - 1;
+            dst_row[x] = src_row[sx];
+        }
+    }
+    return 0;
+}
+
 int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst,
                                   int dst_w, int dst_h, int dst_stride_px)
 {
     EdenGLContext *ctx = (EdenGLContext *)context;
-    if (!ctx || !dst || dst_w <= 0 || dst_h <= 0 || dst_stride_px < dst_w)
+    if (!ctx || !dst || dst_w <= 0 || dst_h <= 0 ||
+        dst_w > 16384 || dst_h > 16384 ||
+        dst_stride_px < dst_w || dst_stride_px > 32768)
         return -1;
     pthread_mutex_lock(&ctx->lock);
-    if (ctx->fb_w <= 0 || ctx->fb_h <= 0) {
+    if (ctx->fb_w <= 0 || ctx->fb_h <= 0 || ctx->fb_w > 4096 || ctx->fb_h > 4096 ||
+        ctx->egl_dpy == EGL_NO_DISPLAY || ctx->egl_ctx == EGL_NO_CONTEXT ||
+        ctx->egl_surface == EGL_NO_SURFACE) {
         pthread_mutex_unlock(&ctx->lock);
         return -1;
     }
 
-    int cw = (ctx->fb_w < dst_w) ? ctx->fb_w : dst_w;
-    int ch = (ctx->fb_h < dst_h) ? ctx->fb_h : dst_h;
-    uint32_t *tmp = (uint32_t *)malloc((size_t)cw * (size_t)ch * sizeof(uint32_t));
+    int src_w = ctx->fb_w;
+    int src_h = ctx->fb_h;
+    uint32_t *tmp = (uint32_t *)calloc((size_t)src_w * (size_t)src_h, sizeof(uint32_t));
     if (!tmp) {
         pthread_mutex_unlock(&ctx->lock);
         return -1;
@@ -734,7 +784,7 @@ int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst,
     if (fn_ps)
         fn_ps(EDEN_GL_PACK_ALIGNMENT, 4);
     if (fn_rp)
-        fn_rp(0, 0, cw, ch, EDEN_GL_BGRA, EDEN_GL_UNSIGNED_INT_8_8_8_8_REV, tmp);
+        fn_rp(0, 0, src_w, src_h, EDEN_GL_BGRA, EDEN_GL_UNSIGNED_INT_8_8_8_8_REV, tmp);
 
     if (switched) {
         if (prev)
@@ -743,16 +793,10 @@ int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst,
             eglMakeCurrent(ctx->egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     }
 
-    /* OpenGL framebuffer is bottom-up; IOSurface is top-down. */
-    for (int y = 0; y < ch; y++) {
-        int src_y = ch - 1 - y;
-        memcpy(dst + (size_t)y * (size_t)dst_stride_px,
-               tmp + (size_t)src_y * (size_t)cw,
-               (size_t)cw * sizeof(uint32_t));
-    }
+    int rc = CGLBlitBGRABottomUp(tmp, src_w, src_h, dst, dst_w, dst_h, dst_stride_px);
     free(tmp);
     pthread_mutex_unlock(&ctx->lock);
-    return 0;
+    return rc;
 }
 
 int CGLCopyContextFramebufferToIOSurface(void *context, void *ioSurface)

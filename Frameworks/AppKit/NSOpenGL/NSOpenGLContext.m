@@ -7,12 +7,37 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSOpenGLContext.h>
 #import <AppKit/NSOpenGLPixelFormat.h>
+#import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow-Private.h>
 #import <OpenGL/OpenGL.h>
 #import <Foundation/NSThread-Private.h>
+#include <math.h>
+
+__attribute__((visibility("default")))
+void _appkit_gl_compute_backing_size(double logicalW, double logicalH,
+                                     double backingScale, BOOL bestResolution,
+                                     int *outW, int *outH) {
+   double s = (bestResolution && backingScale >= 1.0) ? backingScale : 1.0;
+   if (s > 4.0)
+      s = 4.0;
+   int w = (logicalW > 0.0) ? (int)llround(logicalW * s) : 1;
+   int h = (logicalH > 0.0) ? (int)llround(logicalH * s) : 1;
+   if (w < 1)
+      w = 1;
+   if (h < 1)
+      h = 1;
+   if (w > 4096)
+      w = 4096;
+   if (h > 4096)
+      h = 4096;
+   if (outW)
+      *outW = w;
+   if (outH)
+      *outH = h;
+}
 
 @interface NSOpenGLContext(private)
 -(void)_clearCurrentContext;
@@ -48,14 +73,18 @@ static inline void _clearCurrentContext(){
         // Cocoa's NSOpenGLContext can withstand a double init and I know of at least one app that does it
         // Maybe Cocoa just leaks, we don't
         [_pixelFormat release];
-        _pixelFormat==nil;
-        CGLReleaseContext(_glContext);
-        _glContext=NULL;
+        _pixelFormat=nil;
+        if (_glContext != NULL) {
+            CGLReleaseContext(_glContext);
+            _glContext=NULL;
+        }
     }
     
    _pixelFormat=[pixelFormat retain];
-   if((error=CGLCreateContext([_pixelFormat CGLPixelFormatObj],[shareContext CGLContextObj],(CGLContextObj *)&_glContext))!=kCGLNoError)
+   if((error=CGLCreateContext([_pixelFormat CGLPixelFormatObj],[shareContext CGLContextObj],(CGLContextObj *)&_glContext))!=kCGLNoError) {
     NSLog(@"CGLCreateContext failed with %d in %s %d",error,__FILE__,__LINE__);
+    _glContext = NULL;
+   }
         
    return self;
 }
@@ -65,10 +94,13 @@ static inline void _clearCurrentContext(){
    if(_currentContext()==self)
       _clearCurrentContext();
    [_pixelFormat release];
+   _pixelFormat = nil;
    _view=nil;
    
-   
-   CGLReleaseContext(_glContext);
+   if (_glContext != NULL) {
+      CGLReleaseContext(_glContext);
+      _glContext = NULL;
+   }
    [super dealloc];
 }
 
@@ -95,33 +127,63 @@ static inline void _clearCurrentContext(){
    return _glContext;
 }
 
--(void)getValues:(GLint *)vals forParameter:(NSOpenGLContextParameter)parameter {   
+-(void)getValues:(GLint *)vals forParameter:(NSOpenGLContextParameter)parameter {
+   if (_glContext == NULL || vals == NULL)
+      return;
    CGLGetParameter(_glContext,parameter,vals);
 }
 
--(void)setValues:(const GLint *)vals forParameter:(NSOpenGLContextParameter)parameter {   
+-(void)setValues:(const GLint *)vals forParameter:(NSOpenGLContextParameter)parameter {
+   if (_glContext == NULL || vals == NULL)
+      return;
    CGLSetParameter(_glContext,parameter,vals);
 }
 
 -(void)updateViewParameters {
-    NSRect rect=[_view bounds];
-    
-    if([_view window]!=nil)
-        rect=[_view convertRect:rect toView:nil];
-   
-   GLint size[2]={
-    rect.size.width,
-    rect.size.height };
-   GLint origin[2]={
-    rect.origin.x,
-    rect.origin.y };
-   GLint hidden[1]= {
-    [_view isHidden] ? 1 : 0
+   CGLContextObj ctx = _glContext;
+   if (ctx == NULL)
+      return;
+   CGLRetainContext(ctx);
+
+   NSView *view = _view;
+   if (view == nil) {
+      GLint hidden[1] = { 1 };
+      CGLSetParameter(ctx, kCGLCPSurfaceHidden, hidden);
+      CGLReleaseContext(ctx);
+      return;
+   }
+
+   NSRect rect = [view bounds];
+   NSWindow *win = [view window];
+   if (win != nil)
+      rect = [view convertRect:rect toView:nil];
+
+   CGFloat scale = (win != nil) ? [win backingScaleFactor] : 1.0;
+   if (scale < 1.0)
+      scale = 1.0;
+   BOOL bestRes = YES;
+   if ([view isKindOfClass:[NSOpenGLView class]] &&
+       ![(NSOpenGLView *)view wantsBestResolutionOpenGLSurface]) {
+      bestRes = NO;
+   }
+
+   int backingW = 1, backingH = 1;
+   _appkit_gl_compute_backing_size((double)rect.size.width, (double)rect.size.height,
+                                   (double)scale, bestRes, &backingW, &backingH);
+   double effScale = (bestRes && scale >= 1.0) ? (double)scale : 1.0;
+   GLint size[2] = { (GLint)backingW, (GLint)backingH };
+   GLint origin[2] = {
+      (GLint)llround((double)rect.origin.x * effScale),
+      (GLint)llround((double)rect.origin.y * effScale)
    };
-   
-   CGLSetParameter(_glContext,kCGLCPSurfaceBackingSize,size);
-   CGLSetParameter(_glContext,kCGLCPSurfaceBackingOrigin,origin);
-   CGLSetParameter(_glContext,kCGLCPSurfaceHidden,hidden);
+   GLint hidden[1] = {
+      [view isHidden] ? 1 : 0
+   };
+
+   CGLSetParameter(ctx, kCGLCPSurfaceBackingSize, size);
+   CGLSetParameter(ctx, kCGLCPSurfaceBackingOrigin, origin);
+   CGLSetParameter(ctx, kCGLCPSurfaceHidden, hidden);
+   CGLReleaseContext(ctx);
 }
 
 -(void)setView:(NSView *)view {
@@ -129,20 +191,27 @@ static inline void _clearCurrentContext(){
     _hasPrepared=NO;
     
    _view=view;
-      
-   CGLLockContext(_glContext);
+
+   CGLContextObj ctx = _glContext;
+   if (ctx == NULL)
+      return;
+   CGLRetainContext(ctx);
+   CGLLockContext(ctx);
    
    GLint num[1]={[[_view window] windowNumber]};
    
-   CGLSetParameter(_glContext,kCGLCPSurfaceWindowNumber,num);
+   CGLSetParameter(ctx,kCGLCPSurfaceWindowNumber,num);
    
    [self update];
 
-   CGLUnlockContext(_glContext);
+   CGLUnlockContext(ctx);
+   CGLReleaseContext(ctx);
 }
 
 -(void)makeCurrentContext {
    CGLError error;
+   if (_glContext == NULL)
+      return;
    
    if((error=CGLSetCurrentContext(_glContext))!=kCGLNoError)
     NSLog(@"CGLSetCurrentContext failed with %d in %s %d",error,__FILE__,__LINE__);
@@ -222,11 +291,18 @@ static inline void _clearCurrentContext(){
 }
 
 -(void)flushBuffer {
-   CGLFlushDrawable(_glContext);
-   NSWindow *win = [_view window];
+   CGLContextObj ctx = _glContext;
+   if (ctx == NULL)
+      return;
+   CGLRetainContext(ctx);
+   CGLFlushDrawable(ctx);
+   NSView *view = _view;
+   NSWindow *win = (view != nil) ? [[view window] retain] : nil;
    if (win != nil && [win respondsToSelector:@selector(_edenBlitGLContext:)]) {
-      [win performSelector:@selector(_edenBlitGLContext:) withObject:(id)_glContext];
+      [win performSelector:@selector(_edenBlitGLContext:) withObject:(id)ctx];
    }
+   [win release];
+   CGLReleaseContext(ctx);
 }
 
 @end

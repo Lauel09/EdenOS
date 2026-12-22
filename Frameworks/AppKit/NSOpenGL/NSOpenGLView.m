@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSOpenGLPixelFormat.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
+
+static char kEdenOpenGLViewBestResKey;
 
 @implementation NSOpenGLView
 
@@ -52,9 +55,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (void)dealloc {
+        [_context clearDrawable];
         [_pixelFormat release];
         [_context release];
+        _pixelFormat = nil;
+        _context = nil;
         [super dealloc];
+}
+
+- (BOOL)wantsBestResolutionOpenGLSurface {
+        NSNumber *val = objc_getAssociatedObject(self, &kEdenOpenGLViewBestResKey);
+        return (val != nil) ? [val boolValue] : YES;
+}
+
+- (void)setWantsBestResolutionOpenGLSurface:(BOOL)flag {
+        BOOL normalized = flag ? YES : NO;
+        BOOL prev = [self wantsBestResolutionOpenGLSurface];
+        objc_setAssociatedObject(self, &kEdenOpenGLViewBestResKey,
+                                 [NSNumber numberWithBool:normalized],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (prev != normalized) {
+                _needsReshape = YES;
+                [self update];
+        }
 }
 
 - (NSOpenGLPixelFormat *)pixelFormat {
@@ -65,15 +88,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         if (_context == nil) {
                 _context = [[NSOpenGLContext alloc] initWithFormat:_pixelFormat shareContext:nil];
                 [_context setView:self];
-        _needsReshape=YES;
+                _needsReshape = YES;
         }
 
         return _context;
 }
 
 - (void) _setWindow:(NSWindow *)window {
-    [super _setWindow:window];
-    [_context setView:self];
+        [super _setWindow:window];
+        if (window == nil) {
+                [_context clearDrawable];
+        } else {
+                [_context setView:self];
+        }
 }
 
 - (void)setPixelFormat:(NSOpenGLPixelFormat *)pixelFormat {
@@ -88,7 +115,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         [_context release];
         _context = context;
         [_context setView:self];
-   _needsReshape=YES;
+        _needsReshape = YES;
 }
 
 - (void)update {
@@ -105,38 +132,48 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (BOOL)isOpaque {
-   return YES;
+        return YES;
 }
 
 -(void)viewDidHide {
-// reflect hidden setting
-    [_context setView:self];
+        // reflect hidden setting
+        [_context setView:self];
 }
 
 -(void)viewDidUnhide {
-// reflect hidden setting
-    [_context setView:self];
+        // reflect hidden setting
+        [_context setView:self];
+}
+
+- (void)viewDidChangeBackingProperties {
+        _needsReshape = YES;
+        [self update];
 }
 
 - (void)lockFocus {
         [super lockFocus];
-    // create if needed
-    NSOpenGLContext *context = [self openGLContext];
+        // create if needed
+        NSOpenGLContext *context = [self openGLContext];
+        void *cglCtx = [context CGLContextObj];
+        if (cglCtx == NULL)
+                return;
 
-    CGLLockContext([context CGLContextObj]);
-    [_context setView:self];
+        CGLLockContext(cglCtx);
+        [context setView:self];
         [context makeCurrentContext];
 
-        if (_needsReshape){
+        if (_needsReshape) {
                 [self reshape];
                 _needsReshape = NO;
         }
 }
 
 - (void)unlockFocus {
-// Cocoa _does not_ flushBuffer
-// Single buffered contexts need to be updated somehow else
-    CGLUnlockContext([_context CGLContextObj]);
+        // Cocoa _does not_ flushBuffer
+        // Single buffered contexts need to be updated somehow else
+        void *cglCtx = [_context CGLContextObj];
+        if (cglCtx != NULL)
+                CGLUnlockContext(cglCtx);
 
         [super unlockFocus];
 }
@@ -144,11 +181,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)clearGLContext {
         [_context clearDrawable];
         [_context release];
-        _context=nil;
+        _context = nil;
 }
 
 - (void)setFrame:(NSRect)frame {
         [super setFrame:frame];
+        _needsReshape = YES;
+        [self update];
+}
+
+- (void)setBounds:(NSRect)bounds {
+        [super setBounds:bounds];
         _needsReshape = YES;
         [self update];
 }

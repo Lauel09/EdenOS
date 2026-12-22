@@ -509,6 +509,9 @@ static char kEdenWindowBackingScaleKey;
         objc_setAssociatedObject(self, &kEdenWindowBackingScaleKey, [NSNumber numberWithDouble:(double)scale], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [self invalidateContextsWithNewSize:_frame.size forceRebuild:YES];
+    if (_contentView != nil && [_contentView respondsToSelector:@selector(viewDidChangeBackingProperties)]) {
+        [_contentView performSelector:@selector(viewDidChangeBackingProperties)];
+    }
     [_backgroundView setNeedsDisplay:YES];
 }
 
@@ -2109,6 +2112,42 @@ static char kEdenWindowBackingScaleKey;
 }
 
 extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w, int dst_h, int dst_stride_px);
+extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, CGFloat *left,
+                                              CGFloat *bottom, CGFloat *right);
+
+__attribute__((visibility("default")))
+BOOL _appkit_gl_compute_blit_rect(int surfW, int surfH, int stridePx,
+                                  unsigned styleMask, double backingScale,
+                                  int *outX, int *outY, int *outW, int *outH) {
+    if (surfW <= 0 || surfH <= 0 || stridePx < surfW ||
+        surfW > 16384 || surfH > 16384 || stridePx > 32768) {
+        if (outX) *outX = 0;
+        if (outY) *outY = 0;
+        if (outW) *outW = 0;
+        if (outH) *outH = 0;
+        return NO;
+    }
+    double scale = (backingScale >= 1.0) ? backingScale : 1.0;
+    if (scale > 4.0)
+        scale = 4.0;
+    CGFloat top = 0, left = 0, bottom = 0, right = 0;
+    CGNativeBorderFrameWidthsForStyle(styleMask, &top, &left, &bottom, &right);
+    int dstX = (int)llround((double)left * scale);
+    int dstY = (int)llround((double)top * scale);
+    if (dstX < 0 || dstX >= surfW)
+        dstX = 0;
+    if (dstY < 0 || dstY >= surfH)
+        dstY = 0;
+    int dstW = surfW - dstX;
+    int dstH = surfH - dstY;
+    if (dstW <= 0 || dstH <= 0)
+        return NO;
+    if (outX) *outX = dstX;
+    if (outY) *outY = dstY;
+    if (outW) *outW = dstW;
+    if (outH) *outH = dstH;
+    return YES;
+}
 
 -(void)_edenBlitGLContext:(void *)glContext {
     if (glContext == NULL)
@@ -2117,16 +2156,34 @@ extern int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst, int dst_w
     if (_ioSurface == NULL)
         return;
     IOSurfaceRef surf = (IOSurfaceRef)_ioSurface;
+    CFRetain(surf);
     if (IOSurfaceLock(surf, 0, NULL) == KERN_SUCCESS) {
         uint32_t *base = (uint32_t *)IOSurfaceGetBaseAddress(surf);
         int sw = (int)IOSurfaceGetWidth(surf);
         int sh = (int)IOSurfaceGetHeight(surf);
-        int stride_px = (int)(IOSurfaceGetBytesPerRow(surf) / 4);
-        if (base != NULL && sw > 0 && sh > 0 && stride_px >= sw) {
-            CGLCopyContextFramebufferBGRA(glContext, base, sw, sh, stride_px);
+        size_t bpr = IOSurfaceGetBytesPerRow(surf);
+        int stride_px = (int)(bpr / 4);
+        int dstX = 0, dstY = 0, dstW = 0, dstH = 0;
+        if (base != NULL && bpr >= (size_t)sw * 4 &&
+            _appkit_gl_compute_blit_rect(sw, sh, stride_px, _styleMask,
+                                         (double)[self backingScaleFactor],
+                                         &dstX, &dstY, &dstW, &dstH) &&
+            dstX >= 0 && dstY >= 0 && dstX + dstW <= sw && dstY + dstH <= sh) {
+            uint32_t *dstPtr = base + (size_t)dstY * (size_t)stride_px + (size_t)dstX;
+            int rc = CGLCopyContextFramebufferBGRA(glContext, dstPtr, dstW, dstH, stride_px);
+            if (rc == 0 && dstX > 0) {
+                for (int y = dstY; y < dstY + dstH; y++) {
+                    uint32_t *row = base + (size_t)y * (size_t)stride_px;
+                    uint32_t edgePx = row[dstX];
+                    for (int x = 0; x < dstX; x++) {
+                        row[x] = edgePx;
+                    }
+                }
+            }
         }
         IOSurfaceUnlock(surf, 0, NULL);
     }
+    CFRelease(surf);
     if (_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
         SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
                        CGRectMake(0, 0, _frame.size.width, _frame.size.height));
