@@ -1,11 +1,11 @@
 # App Scoreboard
 
-Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 1 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
+Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 2 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
 
 | # | App | Its main job | Load gaps | Launch | Job | Soak |
 |---:|---|---|---|---|---|---|
 | 1 | `alacritty` 0.17.0 | run a shell command and scroll its output | 0 / 0 | PASS (`81581f724`) | PASS (`81581f724`) | PASS (`81581f724`) |
-| 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 11 | PASS (`APP-HEXFIEND-1`) | PASS (`P1-LIVE-52`: `deadbeef` edit + `Cmd+S` persisted on disk, 0 crashes; confirm Launch+Job+Soak on same `main` commit in next QA) | PASS (`APP-HEXFIEND-1`) |
+| 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 11 | PASS (`b4629ee73`; body pane blank white per `P1-LIVE-51` in flight) | PASS (`b4629ee73`: `deadbeef` edit + `Cmd+S` + `Cmd+Q` + `xxd` disk verify + reopen, 0 crashes) | PASS (`b4629ee73`: `QA-DESKTOP-39` multi-app soak, 0 crashes) |
 | 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | FAIL (`APP-MACVIM-3`: E254 fixed via Foundation CFString/NSString hash parity; MacVim creates `wid=263` alive=True crashes=0, child Vim falls back to terminal mode / window not visible) | FAIL (`APP-MACVIM-3`) | FAIL (`APP-MACVIM-3`) |
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 5 | ? | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 0 / 15 | ? | ? | ? |
