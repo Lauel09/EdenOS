@@ -12,13 +12,14 @@ RTLIB2 = ${SYSROOT_DIR}/usr/lib/system/libcompiler_rt.dylib
 # /usr/lib/dyld executable is a separate nested target and links against the
 # startup archives produced by Libsystem, so schedule it after Libsystem.
 SUBDIR = libfirehose_kernel CrashReporterClient MiscLibs objc4 dyld Libsystem \
-	openbsm/libbsm ICU zlib libiconv libxml2 HarfBuzz libbom dyld/dyld \
+	openbsm/libbsm ICU zlib libiconv libxml2 HarfBuzz libbom libsandbox dyld/dyld \
 	../CoreServices/WindowServer/mtdev \
 	../CoreServices/WindowServer/libevdev \
 	../CoreServices/WindowServer/libinput
 # Preserve this edge when a caller opts into SUBDIR_PARALLEL.
 SUBDIR_DEPEND_dyld/dyld = Libsystem
 SUBDIR_DEPEND_openbsm/libbsm = Libsystem
+SUBDIR_DEPEND_libsandbox = Libsystem
 # C2: the two system dylibs link ICU/zlib (libxml2) and libcharset (libiconv).
 SUBDIR_DEPEND_libxml2 = ICU zlib
 SUBDIR_DEPEND_libiconv = Libsystem

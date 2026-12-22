@@ -122,3 +122,4 @@ tier1 | P1-LIVE-52-hexfiend-edit | arm64 | sh tools/tests/HB-P1-LIVE-52-hexfiend
 tier1 | FND-AUTHSERV-1 | arm64 | sh tools/tests/HB-FND-authenticationservices-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-CUPS-1 | arm64 | sh tools/tests/HB-APP-FIREFOX-cups-gate.sh --arch {ARCH}
 tier1 | FND-VISION-1 | arm64 | sh tools/tests/HB-FND-vision-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-SANDBOX-1 | arm64 | sh tools/tests/HB-APP-VSCODIUM-sandbox-gate.sh --arch {ARCH}
