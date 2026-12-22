@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <CoreFoundation/CoreFoundation.h>
 
 const CFStringRef kTISPropertyUnicodeKeyLayoutData = CFSTR("TISPropertyUnicodeKeyLayoutData");
@@ -32,7 +33,30 @@ const CFStringRef kTISNotifyEnabledKeyboardInputSourcesChanged =
 /* Carbon OSStatus error codes (MacErrors.h / CarbonEventsCore.h). */
 #define EDEN_NO_ERR                   0
 #define EDEN_PARAM_ERR                (-50)
+#define EDEN_ERR_AE_EVENT_NOT_HANDLED (-1708)
 #define EDEN_EVENT_PARAM_NOT_FOUND    (-9870)
+#define EDEN_EVENT_LOOP_TIMED_OUT_ERR (-9875)
+
+/* PhysicalKeyboardLayoutType FourCC values (HIToolbox/Keyboards.h). */
+#define EDEN_KBD_ANSI    0x414e5349U /* 'ANSI' */
+#define EDEN_KBD_ISO     0x49534f20U /* 'ISO ' */
+#define EDEN_KBD_JIS     0x4a495320U /* 'JIS ' */
+#define EDEN_KBD_UNKNOWN 0x3f3f3f3fU /* '????' */
+
+/* AppleEvent Carbon event class/kind (HIToolbox/CarbonEvents.h). */
+#define EDEN_EVENT_CLASS_APPLE_EVENT 0x65707063U /* 'eppc' */
+#define EDEN_EVENT_KIND_APPLE_EVENT  1U
+
+/* HITheme / Appearance button constants (HIToolbox/Appearance.h). */
+#define EDEN_THEME_STATE_INACTIVE   0U
+#define EDEN_THEME_STATE_ACTIVE     1U
+#define EDEN_THEME_STATE_PRESSED    2U
+#define EDEN_THEME_CHECK_BOX        1U
+#define EDEN_THEME_RADIO_BUTTON     2U
+#define EDEN_THEME_CHECK_BOX_SMALL  21U
+#define EDEN_THEME_RADIO_BTN_SMALL  22U
+#define EDEN_THEME_CHECK_BOX_MINI   25U
+#define EDEN_THEME_RADIO_BTN_MINI   26U
 
 /* Carbon Event Manager modifier masks (HIToolbox/Events.h). */
 #define EDEN_CARBON_CMD_KEY     0x0100U
@@ -84,6 +108,32 @@ typedef struct EdenEventHotKeyNode {
     struct EdenEventHotKeyNode *next;
 } EdenEventHotKeyNode;
 
+typedef struct EdenCarbonEventNode {
+    uint32_t event_class;
+    uint32_t event_kind;
+    uint32_t refcount;
+    Boolean queued;
+    struct EdenCarbonEventNode *next;
+} EdenCarbonEventNode;
+
+typedef struct EdenHIRect {
+    double x;
+    double y;
+    double width;
+    double height;
+} EdenHIRect;
+
+#pragma pack(push, 2)
+typedef struct EdenHIThemeButtonDrawInfo {
+    uint32_t version;
+    uint32_t state;
+    uint16_t kind;
+    uint16_t value;
+    uint16_t adornment;
+    uint8_t animation[16];
+} EdenHIThemeButtonDrawInfo;
+#pragma pack(pop)
+
 static pthread_mutex_t s_tis_lock = PTHREAD_MUTEX_INITIALIZER;
 static CFStringRef s_current_source_id = NULL;
 static CFStringRef s_ascii_source_id = NULL;
@@ -101,6 +151,7 @@ static int s_app_event_target_sentinel = 1;
 static int s_dispatcher_event_target_sentinel = 2;
 static EdenEventHandlerNode *s_event_handlers = NULL;
 static EdenEventHotKeyNode *s_hotkeys = NULL;
+static EdenCarbonEventNode *s_carbon_events = NULL;
 
 void *TISGetInputSourceProperty(void *inputSource, CFStringRef propertyKey);
 
@@ -125,6 +176,60 @@ static CFArrayRef tis_cached_lang_array(CFArrayRef *slot, CFStringRef code)
 uint8_t LMGetKbdType(void)
 {
     return 40;
+}
+
+uint8_t LMGetKbdLast(void)
+{
+    return LMGetKbdType();
+}
+
+uint32_t KBGetLayoutType(int16_t iKeyboardType)
+{
+    /* Matches macOS HIToolbox KBGetLayoutType mapping for legacy & USB IDs. */
+    static const uint32_t k_legacy_map[28] = {
+        EDEN_KBD_UNKNOWN, /* 0 */
+        EDEN_KBD_ANSI,    /* 1 */
+        EDEN_KBD_ANSI,    /* 2 */
+        EDEN_KBD_ANSI,    /* 3 */
+        EDEN_KBD_ISO,     /* 4 */
+        EDEN_KBD_ISO,     /* 5 */
+        EDEN_KBD_ANSI,    /* 6 */
+        EDEN_KBD_ISO,     /* 7 */
+        EDEN_KBD_ANSI,    /* 8 */
+        EDEN_KBD_ISO,     /* 9 */
+        EDEN_KBD_UNKNOWN, /* 10 */
+        EDEN_KBD_UNKNOWN, /* 11 */
+        EDEN_KBD_ANSI,    /* 12 */
+        EDEN_KBD_ISO,     /* 13 */
+        EDEN_KBD_UNKNOWN, /* 14 */
+        EDEN_KBD_UNKNOWN, /* 15 */
+        EDEN_KBD_ANSI,    /* 16 */
+        EDEN_KBD_ISO,     /* 17 */
+        EDEN_KBD_JIS,     /* 18 */
+        EDEN_KBD_UNKNOWN, /* 19 */
+        EDEN_KBD_ISO,     /* 20 */
+        EDEN_KBD_JIS,     /* 21 */
+        EDEN_KBD_JIS,     /* 22 */
+        EDEN_KBD_JIS,     /* 23 */
+        EDEN_KBD_ANSI,    /* 24 */
+        EDEN_KBD_ISO,     /* 25 */
+        EDEN_KBD_JIS,     /* 26 */
+        EDEN_KBD_ANSI     /* 27 */
+    };
+    if (iKeyboardType <= 0) {
+        return EDEN_KBD_UNKNOWN;
+    }
+    if (iKeyboardType < 28) {
+        return k_legacy_map[iKeyboardType];
+    }
+    switch ((iKeyboardType - 28) % 3) {
+    case 0:
+        return EDEN_KBD_ANSI;
+    case 1:
+        return EDEN_KBD_ISO;
+    default:
+        return EDEN_KBD_JIS;
+    }
 }
 
 /* Returns current hardware keyboard modifier state using Carbon Events.h bits. */
@@ -729,4 +834,210 @@ int32_t UnregisterEventHotKey(void *inHotKey)
     }
     pthread_mutex_unlock(&s_carbon_lock);
     return status;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Carbon Event Queue, Refcounting & AppleEvent Dispatch                     */
+/* ------------------------------------------------------------------------- */
+
+static Boolean carbon_event_matches_list(const EdenCarbonEventNode *ev, size_t num_types,
+                                         const EdenEventTypeSpec *list)
+{
+    if (num_types == 0 || list == NULL) {
+        return TRUE;
+    }
+    for (size_t i = 0; i < num_types; i++) {
+        if (list[i].eventClass == ev->event_class && list[i].eventKind == ev->event_kind) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+int32_t ReceiveNextEvent(size_t inNumTypes, const EdenEventTypeSpec *inList, double inTimeout,
+                         Boolean inPullEvent, void **outEvent)
+{
+    if (outEvent == NULL) {
+        return EDEN_PARAM_ERR;
+    }
+    *outEvent = NULL;
+
+    pthread_mutex_lock(&s_carbon_lock);
+    EdenCarbonEventNode *node = s_carbon_events;
+    while (node != NULL) {
+        if (node->queued && carbon_event_matches_list(node, inNumTypes, inList)) {
+            if (inPullEvent) {
+                node->queued = FALSE;
+            }
+            node->refcount++;
+            *outEvent = (void *)node;
+            pthread_mutex_unlock(&s_carbon_lock);
+            return EDEN_NO_ERR;
+        }
+        node = node->next;
+    }
+    pthread_mutex_unlock(&s_carbon_lock);
+
+    if (inTimeout > 0.0 && inTimeout <= 0.25) {
+        struct timespec ts;
+        ts.tv_sec = 0;
+        ts.tv_nsec = (long)(inTimeout * 1000000000.0);
+        if (ts.tv_nsec > 0) {
+            nanosleep(&ts, NULL);
+        }
+    }
+    return EDEN_EVENT_LOOP_TIMED_OUT_ERR;
+}
+
+void ReleaseEvent(void *inEvent)
+{
+    if (inEvent == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&s_carbon_lock);
+    EdenCarbonEventNode **pp = &s_carbon_events;
+    while (*pp != NULL) {
+        if ((void *)(*pp) == inEvent) {
+            EdenCarbonEventNode *ev = *pp;
+            if (ev->refcount > 1) {
+                ev->refcount--;
+            } else {
+                *pp = ev->next;
+                free(ev);
+            }
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    pthread_mutex_unlock(&s_carbon_lock);
+}
+
+int32_t AEProcessEvent(void *inEvent)
+{
+    if (inEvent == NULL) {
+        return EDEN_PARAM_ERR;
+    }
+    int32_t status = EDEN_PARAM_ERR;
+    pthread_mutex_lock(&s_carbon_lock);
+    EdenCarbonEventNode *node = s_carbon_events;
+    while (node != NULL) {
+        if ((void *)node == inEvent) {
+            if (node->event_class == EDEN_EVENT_CLASS_APPLE_EVENT &&
+                node->event_kind == EDEN_EVENT_KIND_APPLE_EVENT) {
+                status = EDEN_ERR_AE_EVENT_NOT_HANDLED;
+            }
+            break;
+        }
+        node = node->next;
+    }
+    pthread_mutex_unlock(&s_carbon_lock);
+    return status;
+}
+
+/* ------------------------------------------------------------------------- */
+/* HITheme Metrics & Button Drawing                                          */
+/* ------------------------------------------------------------------------- */
+
+/* Standard macOS ThemeMetric table (indices 0..141 from HIToolbox/HITheme.h). */
+static const int32_t s_theme_metrics[142] = {
+    15, 11, 18, 18,  2,  1,  1,  4,  3,  0, /*   0..  9 */
+    23, 12,  3, -1,  1, 19, 10, 20, 20, 20, /*  10.. 19 */
+    17, 16, 21, 18, 19, 13, 13, 21, 13,  9, /*  20.. 29 */
+    20, 17, 16, 20, 17, 17, 15, 10, 15, 11, /*  30.. 39 */
+    25, 22,  5, 15,  4, 22,  5, 15,  4, 13, /*  40.. 49 */
+    18, 14, 18, 14, 13, 14,  6,  6, 12,  4, /*  50.. 59 */
+     2,  1,  1, 18,  9,  3,  0, 22, 12,  6, /*  60.. 69 */
+     2,  2,  1,  2, 17, 14, 13, 13,  2,  3, /*  70.. 79 */
+    17,  0, 15,  0, 15, 11, 18, 12, 11, 10, /*  80.. 89 */
+    15, 19, 12, 11,  4,  5, 15, 15, 16, 11, /*  90.. 99 */
+    10,  8,  2, 15,  0, 11,  5,  4, 12, 25, /* 100..109 */
+    23, 10,  2, 11, 11,  3, 21, 16, 14,  2, /* 110..119 */
+    12, 12,  3, 24, 20,  2,  0,  7,  9,  9, /* 120..129 */
+    19, 20, 26, 26, 20, 20, 18, 17,  1, 21, /* 130..139 */
+    18, 25                                   /* 140..141 */
+};
+
+int32_t GetThemeMetric(uint32_t inMetric, int32_t *outMetric)
+{
+    if (outMetric == NULL) {
+        return EDEN_PARAM_ERR;
+    }
+    if (inMetric >= (uint32_t)(sizeof(s_theme_metrics) / sizeof(s_theme_metrics[0]))) {
+        *outMetric = 0;
+        return EDEN_PARAM_ERR;
+    }
+    *outMetric = s_theme_metrics[inMetric];
+    return EDEN_NO_ERR;
+}
+
+int32_t HIThemeDrawButton(const EdenHIRect *inBounds, const EdenHIThemeButtonDrawInfo *inDrawInfo,
+                          void *inContext, uint32_t inOrientation, EdenHIRect *outLabelRect)
+{
+    typedef void (*cg_void_fn)(void *);
+    typedef void (*cg_color_fn)(void *, double, double, double, double);
+    typedef void (*cg_width_fn)(void *, double);
+    typedef void (*cg_rect_fn)(void *, EdenHIRect);
+
+    (void)inOrientation;
+    if (inBounds == NULL || inDrawInfo == NULL || inContext == NULL) {
+        return EDEN_PARAM_ERR;
+    }
+
+    if (outLabelRect != NULL) {
+        Boolean is_choice = (inDrawInfo->kind == EDEN_THEME_CHECK_BOX ||
+                             inDrawInfo->kind == EDEN_THEME_RADIO_BUTTON ||
+                             inDrawInfo->kind == EDEN_THEME_CHECK_BOX_SMALL ||
+                             inDrawInfo->kind == EDEN_THEME_RADIO_BTN_SMALL ||
+                             inDrawInfo->kind == EDEN_THEME_CHECK_BOX_MINI ||
+                             inDrawInfo->kind == EDEN_THEME_RADIO_BTN_MINI);
+        if (is_choice) {
+            double inset = (inDrawInfo->kind == EDEN_THEME_CHECK_BOX ||
+                            inDrawInfo->kind == EDEN_THEME_RADIO_BUTTON)
+                               ? 20.0
+                               : 16.0;
+            outLabelRect->x = inBounds->x + inset;
+            outLabelRect->y = inBounds->y;
+            outLabelRect->width = (inBounds->width > inset) ? (inBounds->width - inset) : 0.0;
+            outLabelRect->height = inBounds->height;
+        } else {
+            outLabelRect->x = inBounds->x + 2.0;
+            outLabelRect->y = inBounds->y + 2.0;
+            outLabelRect->width = (inBounds->width > 4.0) ? (inBounds->width - 4.0) : 0.0;
+            outLabelRect->height = (inBounds->height > 4.0) ? (inBounds->height - 4.0) : 0.0;
+        }
+    }
+
+    cg_void_fn save_gstate = (cg_void_fn)dlsym(RTLD_DEFAULT, "CGContextSaveGState");
+    cg_void_fn restore_gstate = (cg_void_fn)dlsym(RTLD_DEFAULT, "CGContextRestoreGState");
+    cg_color_fn set_fill = (cg_color_fn)dlsym(RTLD_DEFAULT, "CGContextSetRGBFillColor");
+    cg_color_fn set_stroke = (cg_color_fn)dlsym(RTLD_DEFAULT, "CGContextSetRGBStrokeColor");
+    cg_width_fn set_lw = (cg_width_fn)dlsym(RTLD_DEFAULT, "CGContextSetLineWidth");
+    cg_rect_fn fill_rect = (cg_rect_fn)dlsym(RTLD_DEFAULT, "CGContextFillRect");
+    cg_rect_fn stroke_rect = (cg_rect_fn)dlsym(RTLD_DEFAULT, "CGContextStrokeRect");
+
+    if (save_gstate != NULL) {
+        save_gstate(inContext);
+    }
+    if (set_fill != NULL && fill_rect != NULL) {
+        double fill_gray = 0.94;
+        if (inDrawInfo->state == EDEN_THEME_STATE_PRESSED) {
+            fill_gray = 0.80;
+        } else if (inDrawInfo->state == EDEN_THEME_STATE_INACTIVE) {
+            fill_gray = 0.96;
+        }
+        set_fill(inContext, fill_gray, fill_gray, fill_gray, 1.0);
+        fill_rect(inContext, *inBounds);
+    }
+    if (set_stroke != NULL && stroke_rect != NULL) {
+        if (set_lw != NULL) {
+            set_lw(inContext, 1.0);
+        }
+        double stroke_gray = (inDrawInfo->state == EDEN_THEME_STATE_INACTIVE) ? 0.78 : 0.62;
+        set_stroke(inContext, stroke_gray, stroke_gray, stroke_gray, 1.0);
+        stroke_rect(inContext, *inBounds);
+    }
+    if (restore_gstate != NULL) {
+        restore_gstate(inContext);
+    }
+    return EDEN_NO_ERR;
 }
