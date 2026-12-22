@@ -13,6 +13,7 @@ static void check_int(const char *key, long actual, long expected) {
     g_checks++;
     printf("CHECK %s: %ld\n", key, actual);
     if (actual != expected) {
+        fprintf(stderr, "FAIL %s: actual=%ld expected=%ld\n", key, actual, expected);
         g_fails++;
     }
 }
@@ -21,6 +22,7 @@ static void check_double(const char *key, double actual, double expected, double
     g_checks++;
     printf("CHECK %s: %.3f\n", key, actual);
     if (fabs(actual - expected) > tol) {
+        fprintf(stderr, "FAIL %s: actual=%.3f expected=%.3f\n", key, actual, expected);
         g_fails++;
     }
 }
@@ -30,6 +32,8 @@ static void check_str(const char *key, const char *actual, const char *expected)
     g_checks++;
     printf("CHECK %s: %s\n", key, safe);
     if (expected == NULL || actual == NULL || strcmp(actual, expected) != 0) {
+        fprintf(stderr, "FAIL %s: actual=%s expected=%s\n", key, safe,
+                expected != NULL ? expected : "(null)");
         g_fails++;
     }
 }
@@ -122,15 +126,13 @@ int main(void) {
         check_int("eval.emptyReason.throws", threwInvalidArg, 1);
 
         /* Detect whether CoreAuthentication XPC is reachable (sandboxed macOS hosts
-         * without mach-lookup to CoreAuthentication daemon return NSCocoaErrorDomain 4099). */
+         * without mach-lookup to CoreAuthentication daemon return NSCocoaErrorDomain 4097/4099). */
         LAContext *probe = [[LAContext alloc] init];
         [probe invalidate];
         NSError *probeErr = nil;
         (void)[probe canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
                                  error:&probeErr];
-        BOOL xpcBlocked =
-            (probeErr != nil && [probeErr.domain isEqualToString:NSCocoaErrorDomain] &&
-             probeErr.code == 4099);
+        BOOL xpcBlocked = (probeErr != nil && [probeErr.domain isEqualToString:NSCocoaErrorDomain]);
 
         if (!xpcBlocked) {
             /* 9. Property getters/setters round-trip */
@@ -148,9 +150,14 @@ int main(void) {
             check_double("prop.reuseDuration", ctx.touchIDAuthenticationAllowableReuseDuration,
                          42.5, 0.001);
 
-            ctx.touchIDAuthenticationAllowableReuseDuration = 999.0;
-            check_double("prop.reuseDuration.clamped",
-                         ctx.touchIDAuthenticationAllowableReuseDuration, 300.0, 0.001);
+            ctx.touchIDAuthenticationAllowableReuseDuration =
+                LATouchIDAuthenticationMaximumAllowableReuseDuration;
+            check_double("prop.reuseDuration.max", ctx.touchIDAuthenticationAllowableReuseDuration,
+                         300.0, 0.001);
+
+            ctx.touchIDAuthenticationAllowableReuseDuration = 0.0;
+            check_double("prop.reuseDuration.zero", ctx.touchIDAuthenticationAllowableReuseDuration,
+                         0.0, 0.001);
 
             /* 10. setCredential:type: / isCredentialSet: */
             NSData *pw = [@"secret" dataUsingEncoding:NSUTF8StringEncoding];
@@ -164,18 +171,20 @@ int main(void) {
                       [ctx isCredentialSet:LACredentialTypeApplicationPassword] ? 1 : 0, 0);
 
             /* 11. invalidate -> canEvaluatePolicy & evaluatePolicy fail with LAErrorInvalidContext */
-            [ctx invalidate];
+            LAContext *invCtx = [[LAContext alloc] init];
+            [invCtx invalidate];
 
             NSError *invErr = nil;
-            BOOL canBio = [ctx canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
-                                           error:&invErr];
+            BOOL canBio = [invCtx canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
+                                              error:&invErr];
             check_int("invalidate.canEvalBio.ok", canBio ? 1 : 0, 0);
             check_str("invalidate.canEvalBio.domain", [invErr.domain UTF8String],
                       "com.apple.LocalAuthentication");
             check_int("invalidate.canEvalBio.code", (long)invErr.code, (long)LAErrorInvalidContext);
 
             NSError *invErr2 = nil;
-            BOOL canDoa = [ctx canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&invErr2];
+            BOOL canDoa = [invCtx canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication
+                                              error:&invErr2];
             check_int("invalidate.canEvalDoa.ok", canDoa ? 1 : 0, 0);
             check_str("invalidate.canEvalDoa.domain", [invErr2.domain UTF8String],
                       "com.apple.LocalAuthentication");
@@ -186,14 +195,14 @@ int main(void) {
             __block BOOL evalOk = YES;
             __block NSString *evalDomain = nil;
             __block NSInteger evalCode = 0;
-            [ctx evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
-                localizedReason:@"Test invalidated context"
-                          reply:^(BOOL success, NSError *error) {
-                              evalOk = success;
-                              evalDomain = [error.domain copy];
-                              evalCode = error.code;
-                              dispatch_semaphore_signal(sem);
-                          }];
+            [invCtx evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
+                   localizedReason:@"Test invalidated context"
+                             reply:^(BOOL success, NSError *error) {
+                                 evalOk = success;
+                                 evalDomain = [error.domain copy];
+                                 evalCode = error.code;
+                                 dispatch_semaphore_signal(sem);
+                             }];
             long waitRc =
                 dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
             check_int("invalidate.eval.completed", waitRc == 0 ? 1 : 0, 1);

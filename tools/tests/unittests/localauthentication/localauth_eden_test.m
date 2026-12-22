@@ -101,7 +101,15 @@ int main(void) {
                   (aclDomain != nil && [aclDomain isEqualToString:LAErrorDomain]) ? 1 : 0, 1);
         check_int("eden.evalAcl.code", (long)aclCode, (long)LAErrorBiometryNotAvailable);
 
-        /* 5. invalidate clears credentials and yields LAErrorInvalidContext */
+        /* 5. Defensive clamping of touchIDAuthenticationAllowableReuseDuration */
+        ctx.touchIDAuthenticationAllowableReuseDuration = 999.0;
+        check_int("eden.reuseDuration.clampHigh",
+                  ctx.touchIDAuthenticationAllowableReuseDuration == 300.0 ? 1 : 0, 1);
+        ctx.touchIDAuthenticationAllowableReuseDuration = -5.0;
+        check_int("eden.reuseDuration.clampLow",
+                  ctx.touchIDAuthenticationAllowableReuseDuration == 0.0 ? 1 : 0, 1);
+
+        /* 6. invalidate clears credentials and yields LAErrorInvalidContext */
         NSData *pw = [@"eden-secret" dataUsingEncoding:NSUTF8StringEncoding];
         check_int("eden.cred.set",
                   [ctx setCredential:pw type:LACredentialTypeApplicationPassword] ? 1 : 0, 1);
@@ -119,7 +127,7 @@ int main(void) {
         check_int("eden.invalidate.ok", canAfterInv ? 1 : 0, 0);
         check_int("eden.invalidate.code", (long)invErr.code, (long)LAErrorInvalidContext);
 
-        /* 6. Zero network sockets opened */
+        /* 7. Zero network sockets opened */
         int socketsAfter = count_open_sockets();
         check_int("eden.zero_new_sockets", (socketsAfter - socketsBefore) == 0 ? 1 : 0, 1);
 
