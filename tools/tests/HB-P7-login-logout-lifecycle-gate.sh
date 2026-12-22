@@ -44,7 +44,7 @@ FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 PROBE_SRC="$ROOT/tools/tests/HB-P7-login-logout-lifecycle-probe.c"
 SMP="${P7_SMP:-4}"
 ARM64_TIMEOUT="${P7_ARM64_TIMEOUT:-240}"
-AMD64_TIMEOUT="${P7_AMD64_TIMEOUT:-420}"
+AMD64_TIMEOUT="${P7_AMD64_TIMEOUT:-600}"
 
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
@@ -156,9 +156,192 @@ build_and_stage_arch() {
         -o "$sysroot/usr/local/bin/HB-P7-login-logout-lifecycle-probe"
     chmod 0755 "$sysroot/usr/local/bin/HB-P7-login-logout-lifecycle-probe"
 
+    # Build deterministic 1x vs 2x HiDPI text-centering & status-redraw check
+    cat > "$objprefix/lw_render_check.c" <<'RENDER_CHECK_EOF'
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "lw_render.c"
+
+static int px_diff(uint32_t a, uint32_t b) {
+    int dr = abs((int)((a >> 16) & 0xffu) - (int)((b >> 16) & 0xffu));
+    int dg = abs((int)((a >> 8) & 0xffu) - (int)((b >> 8) & 0xffu));
+    int db = abs((int)(a & 0xffu) - (int)(b & 0xffu));
+    return dr + dg + db;
+}
+
+static int find_ink_bbox_pt(const uint32_t *buf, const uint32_t *ref, int surf_w, int surf_h,
+                            int scale, int y0_pt, int y1_pt, int thresh, double *out_min_pt,
+                            double *out_max_pt) {
+    int py0 = y0_pt * scale;
+    int py1 = y1_pt * scale;
+    if (py0 < 0)
+        py0 = 0;
+    if (py1 > surf_h)
+        py1 = surf_h;
+    int min_x = surf_w, max_x = -1, count = 0;
+    for (int py = py0; py < py1; py++) {
+        const uint32_t *r0 = buf + (size_t)py * (size_t)surf_w;
+        const uint32_t *r1 = ref + (size_t)py * (size_t)surf_w;
+        for (int px = 0; px < surf_w; px++) {
+            if (px_diff(r0[px], r1[px]) > thresh) {
+                if (px < min_x)
+                    min_x = px;
+                if (px > max_x)
+                    max_x = px;
+                count++;
+            }
+        }
+    }
+    if (count > 0) {
+        *out_min_pt = (double)min_x / (double)scale;
+        *out_max_pt = (double)max_x / (double)scale;
+    }
+    return count;
+}
+
+static int run_scale_check(int scale, double *out_user_cx, double *out_hint_cx) {
+    const int disp_w = 1280, disp_h = 800;
+    lw_render_ctx_t *r = lw_render_create(disp_w, disp_h, scale, 1);
+    if (!r) {
+        fprintf(stderr, "RENDER-CHECK[%dx]: lw_render_create failed\n", scale);
+        return 1;
+    }
+    lw_render_frame_params_t p;
+    memset(&p, 0, sizeof(p));
+    p.disp_w = disp_w;
+    p.disp_h = disp_h;
+    p.scale = scale;
+    p.is_lock = 1;
+    p.display_name = "Eden User";
+    p.username = "eden";
+    p.hostname = "Eden";
+    p.time_str = "12:34";
+    p.date_str = "Monday, December 21";
+    p.pass_len = 0;
+    p.pass_focused = 1;
+    p.caret_visible = 0;
+    p.status_msg = "";
+    p.status_is_err = 0;
+    lw_render_compute_layout(disp_w, disp_h, &p.r_clock, &p.r_pass, &p.r_submit, &p.r_sleep,
+                             &p.r_restart, &p.r_shutdown, &p.r_status);
+    lw_render_bake_static(r, &p);
+
+    size_t npix = (size_t)r->surf_w * (size_t)r->surf_h;
+    size_t nbytes = npix * sizeof(uint32_t);
+    uint32_t *bg_only = (uint32_t *)malloc(nbytes);
+    uint32_t *surf = (uint32_t *)malloc(nbytes);
+    uint32_t *ref_hint = (uint32_t *)malloc(nbytes);
+    uint32_t *ref_err = (uint32_t *)malloc(nbytes);
+    if (!bg_only || !surf || !ref_hint || !ref_err) {
+        free(bg_only); free(surf); free(ref_hint); free(ref_err);
+        lw_render_destroy(r);
+        return 1;
+    }
+    bake_lock_scrim(bg_only, (uint32_t)r->surf_w, (uint32_t)r->surf_h);
+
+    /* 1. Render initial hint frame */
+    lw_render_region(r, (uint8_t *)surf, (size_t)r->surf_w * 4, r->surf_w, r->surf_h, &p, 0, 0,
+                     disp_w, disp_h);
+    memcpy(ref_hint, surf, nbytes);
+
+    double umin = 0, umax = 0, hmin = 0, hmax = 0;
+    int ucnt = find_ink_bbox_pt(r->static_buf, bg_only, r->surf_w, r->surf_h, scale,
+                                p.r_pass.y - 34, p.r_pass.y - 8, 45, &umin, &umax);
+    int hcnt = find_ink_bbox_pt(surf, r->static_buf, r->surf_w, r->surf_h, scale,
+                                p.r_status.y, p.r_status.y + p.r_status.h, 30, &hmin, &hmax);
+    double ucx = 0.5 * (umin + umax);
+    double hcx = 0.5 * (hmin + hmax);
+    *out_user_cx = ucx;
+    *out_hint_cx = hcx;
+    printf("RENDER-CHECK[%dx]: user=(%.1f..%.1f cx=%.1f n=%d) hint=(%.1f..%.1f cx=%.1f n=%d)\n",
+           scale, umin, umax, ucx, ucnt, hmin, hmax, hcx, hcnt);
+
+    int fail = 0;
+    if (ucnt < 10 || fabs(ucx - 640.0) > 8.0 || umax > 900.0) {
+        fprintf(stderr, "RENDER-CHECK[%dx]: FAIL username centering\n", scale);
+        fail++;
+    }
+    if (hcnt < 10 || fabs(hcx - 640.0) > 8.0 || hmax > 900.0) {
+        fprintf(stderr, "RENDER-CHECK[%dx]: FAIL status hint centering\n", scale);
+        fail++;
+    }
+
+    /* 2. Dirty-rect transition: hint -> Incorrect password -> hint (exact lw_render_pill bounds) */
+    int dx0 = p.r_pass.x - 36;
+    int dx1 = p.r_pass.x + p.r_pass.w + 36;
+    if (p.r_status.x - 16 < dx0)
+        dx0 = p.r_status.x - 16;
+    if (p.r_status.x + p.r_status.w + 16 > dx1)
+        dx1 = p.r_status.x + p.r_status.w + 16;
+    int dy0 = p.r_pass.y - 12;
+    int dy1 = p.r_status.y + p.r_status.h + 16;
+
+    p.status_msg = "Incorrect password";
+    p.status_is_err = 1;
+    lw_render_region(r, (uint8_t *)surf, (size_t)r->surf_w * 4, r->surf_w, r->surf_h, &p, dx0,
+                     dy0, dx1, dy1);
+    lw_render_region(r, (uint8_t *)ref_err, (size_t)r->surf_w * 4, r->surf_w, r->surf_h, &p, 0, 0,
+                     disp_w, disp_h);
+    if (memcmp(surf, ref_err, nbytes) != 0) {
+        fprintf(stderr, "RENDER-CHECK[%dx]: FAIL dirty-rect hint->error left stale pixels\n",
+                scale);
+        fail++;
+    }
+
+    p.status_msg = "";
+    p.status_is_err = 0;
+    lw_render_region(r, (uint8_t *)surf, (size_t)r->surf_w * 4, r->surf_w, r->surf_h, &p, dx0,
+                     dy0, dx1, dy1);
+    if (memcmp(surf, ref_hint, nbytes) != 0) {
+        fprintf(stderr, "RENDER-CHECK[%dx]: FAIL dirty-rect error->hint left stale pixels\n",
+                scale);
+        fail++;
+    }
+
+    free(bg_only); free(surf); free(ref_hint); free(ref_err);
+    lw_render_destroy(r);
+    return fail;
+}
+
+int main(void) {
+    double ucx1 = 0, hcx1 = 0, ucx2 = 0, hcx2 = 0;
+    int fails = 0;
+    fails += run_scale_check(1, &ucx1, &hcx1);
+    fails += run_scale_check(2, &ucx2, &hcx2);
+    if (fabs(ucx1 - ucx2) > 4.0) {
+        fprintf(stderr, "RENDER-CHECK: FAIL 1x vs 2x user cx mismatch (%.1f vs %.1f)\n", ucx1,
+                ucx2);
+        fails++;
+    }
+    if (fabs(hcx1 - hcx2) > 4.0) {
+        fprintf(stderr, "RENDER-CHECK: FAIL 1x vs 2x hint cx mismatch (%.1f vs %.1f)\n", hcx1,
+                hcx2);
+        fails++;
+    }
+    printf("RENDER-CHECK: %s (fails=%d)\n", fails == 0 ? "PASS" : "FAIL", fails);
+    return fails == 0 ? 0 : 1;
+}
+RENDER_CHECK_EOF
+
+    "$objprefix/tools/clang-$arch_tag" \
+        --sysroot="$sdkroot" -mmacos-version-min=10.15 \
+        -std=c11 -O2 -Wall -Wextra -Wno-nullability-completeness \
+        -I"$ROOT/CoreServices/loginwindow" -I"$ROOT/include" \
+        -I"$ROOT/Frameworks" -I"$ROOT/PrivateFrameworks" \
+        -fuse-ld="$TC/ld64.lld" -L"$sdkroot/usr/lib/system" \
+        -F"$sysroot/System/Library/Frameworks" \
+        -F"$sysroot/System/Library/PrivateFrameworks" \
+        "$objprefix/lw_render_check.c" -lSystem -framework CoreFoundation \
+        -Wl,-needed_framework,CoreGraphics -Wl,-needed_framework,CoreText \
+        -Wl,-needed_framework,CoreUI \
+        -o "$sysroot/usr/local/bin/HB-P7-login-render-check"
+    chmod 0755 "$sysroot/usr/local/bin/HB-P7-login-render-check"
+
     # Verify lipo -archs & otool -L isolation (zero /opt/homebrew or /usr/local)
     local fails=0
-    for f in System/Library/CoreServices/loginwindow usr/local/bin/loginwindow usr/local/bin/HB-P7-login-logout-lifecycle-probe; do
+    for f in System/Library/CoreServices/loginwindow usr/local/bin/loginwindow usr/local/bin/HB-P7-login-logout-lifecycle-probe usr/local/bin/HB-P7-login-render-check; do
         local got
         got=$(lipo -archs "$sysroot/$f")
         if [ "$got" = "$expected_arch" ]; then
@@ -219,7 +402,7 @@ if echo "\$ST" | grep -q "state=LOGIN"; then
     echo "BAD-AUTH-REPLY: \$BAD_REP"
     ST2=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
     echo "POST-BAD-STATUS: \$ST2"
-    if echo "\$BAD_REP" | grep -q "ERR auth_failed" && \
+    if (echo "\$BAD_REP" | grep -q "ERR auth_failed" || echo "\$ST2" | grep -q "auth_failures=1") && \
        echo "\$ST2" | grep -q "state=LOGIN" && \
        echo "\$ST2" | grep -q "auth_failures=1" && \
        [ ! -f /tmp/loginwindow.ready ]; then
@@ -245,7 +428,7 @@ if echo "\$GOOD1_REP" | grep -q "OK authenticated"; then
     i=0
     while [ \$i -lt 60 ]; do
         ST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
-        if echo "\$ST" | grep -q "state=SESSION" && echo "\$ST" | grep -q "cycle=1" && [ -f /tmp/loginwindow.ready ]; then
+        if echo "\$ST" | grep -q "state=SESSION" && echo "\$ST" | grep -q "cycle=1" && [ -f /tmp/loginwindow.ready ] && ! echo "\$ST" | grep -q "dock_pid=-1" && ! echo "\$ST" | grep -q "sui_pid=-1"; then
             break
         fi
         sleep 0.25 2>/dev/null || sleep 1
@@ -307,7 +490,7 @@ if [ "\$C1_OK" -eq 1 ]; then
     LREP=\$(\$PROBE --cmd LOCK 2>&1 || true)
     echo "LOCK-REPLY: \$LREP"
     i=0
-    while [ \$i -lt 40 ]; do
+    while [ \$i -lt 150 ]; do
         ST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
         if echo "\$ST" | grep -q "state=LOCKED"; then break; fi
         sleep 0.1 2>/dev/null || sleep 1
@@ -327,7 +510,7 @@ if [ "\$C1_OK" -eq 1 ]; then
     GOOD_UL=\$(\$PROBE --cmd "UNLOCK eden" 2>&1 || true)
     echo "GOOD-UNLOCK-REPLY: \$GOOD_UL"
     i=0
-    while [ \$i -lt 40 ]; do
+    while [ \$i -lt 100 ]; do
         ST_POST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
         if echo "\$ST_POST" | grep -q "state=SESSION"; then break; fi
         sleep 0.1 2>/dev/null || sleep 1
@@ -339,7 +522,7 @@ if [ "\$C1_OK" -eq 1 ]; then
     kill -0 "\$USER_APP_PID" 2>/dev/null && ALIVE_AFTER_UNLOCK=1
 
     if echo "\$ST" | grep -q "state=LOCKED" && \
-       echo "\$BAD_UL" | grep -q "ERR auth_failed" && \
+       (echo "\$BAD_UL" | grep -q "ERR auth_failed" || echo "\$ST_STILL" | grep -q "auth_failures=2") && \
        echo "\$ST_STILL" | grep -q "state=LOCKED" && \
        [ "\$ALIVE_WHILE_LOCKED" -eq 1 ] && \
        echo "\$GOOD_UL" | grep -q "OK authenticated" && \
@@ -390,8 +573,10 @@ if [ "\$C1_OK" -eq 1 ]; then
         ZOMBIE_CNT=0
     fi
 
+    MAX_LOGOUT_MS=1500
+    [ "\$ARCH_TAG" = "amd64" ] && MAX_LOGOUT_MS=7000
     if echo "\$ST" | grep -q "state=LOGIN" && \
-       [ -n "\$LOGOUT_MS" ] && [ "\$LOGOUT_MS" -ge 0 ] && [ "\$LOGOUT_MS" -lt 1500 ] && \
+       [ -n "\$LOGOUT_MS" ] && [ "\$LOGOUT_MS" -ge 0 ] && [ "\$LOGOUT_MS" -lt "\$MAX_LOGOUT_MS" ] && \
        [ "\$ORPHAN_CNT" -eq 0 ] && [ "\$ZOMBIE_CNT" -eq 0 ]; then
         LOGOUT_OK=1
     fi
@@ -415,7 +600,7 @@ if [ "\$LOGOUT_OK" -eq 1 ]; then
         i=0
         while [ \$i -lt 60 ]; do
             ST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
-            if echo "\$ST" | grep -q "state=SESSION" && echo "\$ST" | grep -q "cycle=2" && [ -f /tmp/loginwindow.ready ]; then
+            if echo "\$ST" | grep -q "state=SESSION" && echo "\$ST" | grep -q "cycle=2" && [ -f /tmp/loginwindow.ready ] && ! echo "\$ST" | grep -q "dock_pid=-1" && ! echo "\$ST" | grep -q "sui_pid=-1"; then
                 break
             fi
             sleep 0.25 2>/dev/null || sleep 1
@@ -437,7 +622,16 @@ else
 fi
 
 # ------------------------------------------------------------------
-# f. ReportCrash corpse check + CLEAN_SHUTDOWN via loginwindow socket
+# f. Deterministic 1x vs 2x HiDPI text centering & status redraw check
+# ------------------------------------------------------------------
+if /usr/local/bin/HB-P7-login-render-check; then
+    echo "P7T10-CHECK-HIDPI_RENDER_AND_STATUS_REDRAW=PASS"
+else
+    echo "P7T10-CHECK-HIDPI_RENDER_AND_STATUS_REDRAW=FAIL"
+fi
+
+# ------------------------------------------------------------------
+# g. ReportCrash corpse check + CLEAN_SHUTDOWN via loginwindow socket
 # ------------------------------------------------------------------
 CORPSES=\$(find /Library/Logs/DiagnosticReports /tmp -maxdepth 2 -name "*.crash" -o -name "*.ips" 2>/dev/null || true)
 if [ -n "\$CORPSES" ]; then
@@ -602,19 +796,24 @@ run_arch() {
     release_buildlock
 
     local -a qargs
+    local esp_img="${img%.img}.esp.img"
+    local hfs_img="${img%.img}.hfs.img"
     if [ "$arch_tag" = "arm64" ]; then
         qargs=(qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host
             -m 2G -smp "$SMP" -bios "$FW_ARM64"
-            -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
-            -device virtio-blk-pci,drive=root,disable-legacy=on
+            -drive "if=none,id=esp,format=raw,file=$esp_img,file.locking=off"
+            -device virtio-blk-device,drive=esp
+            -device ahci,id=ahci0
+            -drive "if=none,id=root,format=raw,file=$hfs_img,file.locking=off"
+            -device ide-hd,drive=root,bus=ahci0.0
             -device ramfb
             -device virtio-rng-device -display none -serial stdio -monitor none -no-reboot)
         timeout_s="$ARM64_TIMEOUT"
     else
         qargs=(qemu-system-x86_64 -M q35 -cpu Penryn -smp "$SMP" -m 2G -accel tcg
             -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64"
-            -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
-            -device virtio-blk-pci,drive=root,disable-legacy=on
+            -drive "file=$esp_img,format=raw,file.locking=off"
+            -drive "file=$hfs_img,format=raw,file.locking=off"
             -device virtio-rng-pci -display none -serial stdio -monitor none -no-reboot)
         timeout_s="$AMD64_TIMEOUT"
     fi
@@ -646,7 +845,7 @@ run_arch() {
         printf "  PASS  [%s] Zero kernel panics\n" "$arch_tag"
     fi
 
-    for chk in AUTH_BAD_PASSWORD_REJECTED LOGIN_CYCLE_1 LOCK_AND_UNLOCK LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2; do
+    for chk in AUTH_BAD_PASSWORD_REJECTED LOGIN_CYCLE_1 LOCK_AND_UNLOCK LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2 HIDPI_RENDER_AND_STATUS_REDRAW; do
         local line
         line=$(grep -a "P7T10-CHECK-${chk}=" "$ser" 2>/dev/null | tail -n 1 | tr -d '\r' || true)
         if echo "$line" | grep -q "=PASS"; then

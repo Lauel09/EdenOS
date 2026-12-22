@@ -110,6 +110,7 @@ typedef struct lw_cmd_req {
     lw_cmd_type_t type;
     char arg[128];
     int done;
+    int orphaned;
     char reply[256];
     pthread_cond_t cond;
     struct lw_cmd_req *next;
@@ -241,55 +242,68 @@ static void lw_emit_ready_oslog(const char *msg) {
 
 static void lw_cmd_enqueue_and_wait(lw_cmd_type_t type, const char *arg, char *out_reply,
                                     size_t rlen) {
-    lw_cmd_req_t req;
-    memset(&req, 0, sizeof(req));
-    req.type = type;
-    if (arg != NULL) {
-        strncpy(req.arg, arg, sizeof(req.arg) - 1);
-        req.arg[sizeof(req.arg) - 1] = '\0';
+    lw_cmd_req_t *req = (lw_cmd_req_t *)calloc(1, sizeof(*req));
+    if (!req) {
+        snprintf(out_reply, rlen, "ERR oom\n");
+        return;
     }
-    pthread_cond_init(&req.cond, NULL);
+    req->type = type;
+    if (arg != NULL) {
+        strncpy(req->arg, arg, sizeof(req->arg) - 1);
+        req->arg[sizeof(req->arg) - 1] = '\0';
+    }
+    pthread_cond_init(&req->cond, NULL);
 
     pthread_mutex_lock(&g_cmd_mu);
     if (g_cmd_tail) {
-        g_cmd_tail->next = &req;
-        g_cmd_tail = &req;
+        g_cmd_tail->next = req;
+        g_cmd_tail = req;
     } else {
-        g_cmd_head = g_cmd_tail = &req;
+        g_cmd_head = g_cmd_tail = req;
     }
     lw_wake_main();
 
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_sec += 10;
-    while (!req.done && !g_stop) {
-        int rc = pthread_cond_timedwait(&req.cond, &g_cmd_mu, &ts);
+    while (!req->done && !g_stop) {
+        int rc = pthread_cond_timedwait(&req->cond, &g_cmd_mu, &ts);
         if (rc == ETIMEDOUT)
             break;
     }
-    if (!req.done) {
-        /* Unlink if still queued */
+    int should_free = 1;
+    if (!req->done) {
+        /* Unlink if still queued; if already popped by main thread, hand off ownership. */
+        int unlinked = 0;
         lw_cmd_req_t **pp = &g_cmd_head;
         while (*pp) {
-            if (*pp == &req) {
-                *pp = req.next;
+            if (*pp == req) {
+                *pp = req->next;
+                unlinked = 1;
                 break;
             }
             pp = &(*pp)->next;
         }
-        if (g_cmd_tail == &req) {
+        if (g_cmd_tail == req) {
             lw_cmd_req_t *cur = g_cmd_head;
             while (cur && cur->next)
                 cur = cur->next;
             g_cmd_tail = cur;
         }
-        snprintf(req.reply, sizeof(req.reply), "ERR timeout\n");
+        if (!unlinked) {
+            req->orphaned = 1;
+            should_free = 0;
+        }
+        snprintf(out_reply, rlen, "ERR timeout\n");
+    } else {
+        strncpy(out_reply, req->reply, rlen - 1);
+        out_reply[rlen - 1] = '\0';
     }
     pthread_mutex_unlock(&g_cmd_mu);
-    pthread_cond_destroy(&req.cond);
-
-    strncpy(out_reply, req.reply, rlen - 1);
-    out_reply[rlen - 1] = '\0';
+    if (should_free) {
+        pthread_cond_destroy(&req->cond);
+        free(req);
+    }
 }
 
 static lw_cmd_req_t *lw_cmd_pop(void) {
@@ -309,6 +323,12 @@ static void lw_cmd_complete(lw_cmd_req_t *req, const char *reply) {
     if (!req)
         return;
     pthread_mutex_lock(&g_cmd_mu);
+    if (req->orphaned) {
+        pthread_mutex_unlock(&g_cmd_mu);
+        pthread_cond_destroy(&req->cond);
+        free(req);
+        return;
+    }
     strncpy(req->reply, reply, sizeof(req->reply) - 1);
     req->reply[sizeof(req->reply) - 1] = '\0';
     req->done = 1;
@@ -1046,19 +1066,15 @@ static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, in
 
     IOSurfaceUnlock(ui->surf, 0, NULL);
     /* Flush in physical framebuffer pixel coordinates matching SLSNewWindow. */
-    if (ui->is_lock) {
-        lw_win_flush_rect(ui->carender, ui->wid, 0, 0, ui->phys_w, ui->phys_h);
-    } else {
-        int fx0 = hm_pt_to_px((double)rx0, (double)ui->scale);
-        int fy0 = hm_pt_to_px((double)ry0, (double)ui->scale);
-        int fx1 = hm_pt_to_px((double)rx1, (double)ui->scale);
-        int fy1 = hm_pt_to_px((double)ry1, (double)ui->scale);
-        if (fx1 > ui->phys_w)
-            fx1 = ui->phys_w;
-        if (fy1 > ui->phys_h)
-            fy1 = ui->phys_h;
-        lw_win_flush_rect(ui->carender, ui->wid, fx0, fy0, fx1 - fx0, fy1 - fy0);
-    }
+    int fx0 = hm_pt_to_px((double)rx0, (double)ui->scale);
+    int fy0 = hm_pt_to_px((double)ry0, (double)ui->scale);
+    int fx1 = hm_pt_to_px((double)rx1, (double)ui->scale);
+    int fy1 = hm_pt_to_px((double)ry1, (double)ui->scale);
+    if (fx1 > ui->phys_w)
+        fx1 = ui->phys_w;
+    if (fy1 > ui->phys_h)
+        fy1 = ui->phys_h;
+    lw_win_flush_rect(ui->carender, ui->wid, fx0, fy0, fx1 - fx0, fy1 - fy0);
 }
 
 static void lw_render_full(lw_ui_state_t *ui) {
@@ -1066,15 +1082,15 @@ static void lw_render_full(lw_ui_state_t *ui) {
 }
 
 static void lw_render_pill(lw_ui_state_t *ui) {
-    /* Cover both the shaking password pill and the full r_status width so
-     * status/error redraws never leave ghosted text behind (P1-LIVE-1). */
+    /* Cover both the shaking password pill and the full r_status width + shadow
+     * bleed so status/error redraws never leave ghosted text behind (P1-LIVE-1). */
     int x0 = ui->r_pass.x - 36;
     int x1 = ui->r_pass.x + ui->r_pass.w + 36;
-    if (ui->r_status.x - 8 < x0)
-        x0 = ui->r_status.x - 8;
-    if (ui->r_status.x + ui->r_status.w + 8 > x1)
-        x1 = ui->r_status.x + ui->r_status.w + 8;
-    lw_ui_render_region(ui, x0, ui->r_pass.y - 12, x1, ui->r_status.y + ui->r_status.h + 12);
+    if (ui->r_status.x - 16 < x0)
+        x0 = ui->r_status.x - 16;
+    if (ui->r_status.x + ui->r_status.w + 16 > x1)
+        x1 = ui->r_status.x + ui->r_status.w + 16;
+    lw_ui_render_region(ui, x0, ui->r_pass.y - 12, x1, ui->r_status.y + ui->r_status.h + 16);
 }
 
 static void lw_play_shake_animation(lw_ui_state_t *ui) {

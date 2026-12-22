@@ -13,10 +13,9 @@ Updated: 2026-12-22. **Director & workers: read this file + `HARD-BLOCKERS.md` +
 Dispatch these **first** whenever a slot is free:
 1. **`P0-LIVE-5`** — `Alacritty.app` blank/1/4-quadrant window at 2x (`P0-LIVE-5a` Dock filter, `/Applications` harness stripping, & `P0-LIVE-15` `Cmd+C` dual `SIGSEGV` DONE; Alacritty 2x viewport in flight in Slot #2).
 2. **`P0-LIVE-11`** — Resolution- & HiDPI-independent desktop across `1280x800@1x`, `1920x1080@1x`, `2560x1600@2x` (`arm64` + `amd64`; `SystemUIServer`, `SkyLightServer` cursor centering & `System Settings` Displays scale DONE; `Dock` in flight in Slot #9).
-3. **`P0-LIVE-14` (`QA-33` + `P1-LIVE-1`)** — Lock Screen 2x right-shifted/clipped text & `"Incorrect password"` overlap (in flight in Slot #7).
-4. **`P0-LIVE-17` (`QA-68`)** — `Eden -> Lock Screen` menu click does not lock (`SystemUIServer.m:3038` posts `notify_post("org.edenos.loginwindow.lockScreen")`, while `loginwindow.c` only listens on `/var/run/eden-loginwindow.sock` `LOCK` / `SIGUSR1`).
-5. **`P0-LIVE-18` (`QA-70`)** — Deterministic `System Settings` `SIGABRT` (2/2) on `arm64` `2560x1600@2x` when clicking sidebar panes (`Displays`, `Appearance`).
-*(Recently CLOSED: `P0-LIVE-3`, `P0-LIVE-6`, `P0-LIVE-8`, `P0-LIVE-12`, `P0-LIVE-15`, `P0-LIVE-16`!)*
+3. **`P0-LIVE-17` (`QA-68`)** — `Eden -> Lock Screen` menu click does not lock (`SystemUIServer.m:3038` posts `notify_post("org.edenos.loginwindow.lockScreen")`, while `loginwindow.c` only listens on `/var/run/eden-loginwindow.sock` `LOCK` / `SIGUSR1`; chaining in Slot #7).
+4. **`P0-LIVE-18` (`QA-70`)** — Deterministic `System Settings` `SIGABRT` (2/2) on `arm64` `2560x1600@2x` when clicking sidebar panes (`Displays`, `Appearance`).
+*(Recently CLOSED: `P0-LIVE-3`, `P0-LIVE-6`, `P0-LIVE-8`, `P0-LIVE-12`, `P0-LIVE-14`, `P0-LIVE-15`, `P0-LIVE-16`!)*
 
 ---
 

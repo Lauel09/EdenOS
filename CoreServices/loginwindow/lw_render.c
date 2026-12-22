@@ -55,6 +55,9 @@ typedef struct lw_gfx_api {
     lw_CGContextRef (*CGBitmapContextCreate)(void *, size_t, size_t, size_t, size_t,
                                              lw_CGColorSpaceRef, uint32_t);
     void (*CGContextRelease)(lw_CGContextRef);
+    void (*CGContextSaveGState)(lw_CGContextRef);
+    void (*CGContextRestoreGState)(lw_CGContextRef);
+    void (*CGContextTranslateCTM)(lw_CGContextRef, double, double);
     void (*CGContextScaleCTM)(lw_CGContextRef, double, double);
     void (*CGContextSetAllowsAntialiasing)(lw_CGContextRef, bool);
     void (*CGContextSetShouldAntialias)(lw_CGContextRef, bool);
@@ -120,6 +123,9 @@ static void lw_gfx_init(void) {
     g_lw_gfx.CGColorRelease = lw_dlsym_any(h_cg, "CGColorRelease");
     g_lw_gfx.CGBitmapContextCreate = lw_dlsym_any(h_cg, "CGBitmapContextCreate");
     g_lw_gfx.CGContextRelease = lw_dlsym_any(h_cg, "CGContextRelease");
+    g_lw_gfx.CGContextSaveGState = lw_dlsym_any(h_cg, "CGContextSaveGState");
+    g_lw_gfx.CGContextRestoreGState = lw_dlsym_any(h_cg, "CGContextRestoreGState");
+    g_lw_gfx.CGContextTranslateCTM = lw_dlsym_any(h_cg, "CGContextTranslateCTM");
     g_lw_gfx.CGContextScaleCTM = lw_dlsym_any(h_cg, "CGContextScaleCTM");
     g_lw_gfx.CGContextSetAllowsAntialiasing = lw_dlsym_any(h_cg, "CGContextSetAllowsAntialiasing");
     g_lw_gfx.CGContextSetShouldAntialias = lw_dlsym_any(h_cg, "CGContextSetShouldAntialias");
@@ -780,11 +786,15 @@ static double measure_text_pt(lw_render_ctx_t *r, lw_font_id_t fid, const char *
     if (attrs)
         CFRelease(attrs);
     CFRelease(cfStr);
-    return w;
+    /* Fonts are created at physical pixel size (pt * r->scale); return logical points. */
+    return hm_px_to_pt(w, (double)r->scale);
 }
 
+/* Draw a CoreText line at physical pixel origin (x_px, baseline_y_px) using an
+ * identity CTM + TranslateCTM + SetTextPosition(0, 0) so Onyx2D/CoreText never
+ * double-scales or clips text at 2x HiDPI (matching SystemUIServer.m). */
 static void draw_text_line_cg(lw_render_ctx_t *r, lw_CGContextRef ctx, lw_font_id_t fid,
-                              const char *utf8, double x_pt, double baseline_y_cg, uint8_t cr,
+                              const char *utf8, double x_px, double baseline_y_px, uint8_t cr,
                               uint8_t cg, uint8_t cb, uint8_t ca) {
     if (!r || !ctx || !utf8 || !utf8[0] || ca == 0 || !r->fonts[fid] || !g_lw_gfx.CGColorCreate ||
         !g_lw_gfx.CGColorRelease || !g_lw_gfx.CTLineCreateWithAttributedString ||
@@ -807,11 +817,23 @@ static void draw_text_line_cg(lw_render_ctx_t *r, lw_CGContextRef ctx, lw_font_i
         lw_CTLineRef line = astr ? g_lw_gfx.CTLineCreateWithAttributedString(astr) : NULL;
         if (line) {
             static const lw_CGAffineTransform_t kIdent = {1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
-            if (g_lw_gfx.CGContextSetTextMatrix)
-                g_lw_gfx.CGContextSetTextMatrix(ctx, kIdent);
-            if (g_lw_gfx.CGContextSetTextPosition)
-                g_lw_gfx.CGContextSetTextPosition(ctx, x_pt, baseline_y_cg);
+            if (g_lw_gfx.CGContextSaveGState)
+                g_lw_gfx.CGContextSaveGState(ctx);
+            if (g_lw_gfx.CGContextTranslateCTM) {
+                g_lw_gfx.CGContextTranslateCTM(ctx, x_px, baseline_y_px);
+                if (g_lw_gfx.CGContextSetTextMatrix)
+                    g_lw_gfx.CGContextSetTextMatrix(ctx, kIdent);
+                if (g_lw_gfx.CGContextSetTextPosition)
+                    g_lw_gfx.CGContextSetTextPosition(ctx, 0.0, 0.0);
+            } else {
+                if (g_lw_gfx.CGContextSetTextMatrix)
+                    g_lw_gfx.CGContextSetTextMatrix(ctx, kIdent);
+                if (g_lw_gfx.CGContextSetTextPosition)
+                    g_lw_gfx.CGContextSetTextPosition(ctx, x_px, baseline_y_px);
+            }
             g_lw_gfx.CTLineDraw(line, ctx);
+            if (g_lw_gfx.CGContextRestoreGState)
+                g_lw_gfx.CGContextRestoreGState(ctx);
             CFRelease(line);
         }
         if (astr)
@@ -841,8 +863,8 @@ static void draw_text_pt(lw_render_ctx_t *r, uint8_t *base, size_t bpr, int W_px
     if (!ctx)
         return;
 
-    if (r->scale > 1 && g_lw_gfx.CGContextScaleCTM)
-        g_lw_gfx.CGContextScaleCTM(ctx, (double)r->scale, (double)r->scale);
+    /* Keep identity CTM: fonts are sized at physical pixels (pt * r->scale) so
+     * CoreText/Onyx2D positions and clips identically at 1x and 2x HiDPI. */
     if (g_lw_gfx.CGContextSetAllowsAntialiasing)
         g_lw_gfx.CGContextSetAllowsAntialiasing(ctx, true);
     if (g_lw_gfx.CGContextSetShouldAntialias)
@@ -852,32 +874,36 @@ static void draw_text_pt(lw_render_ctx_t *r, uint8_t *base, size_t bpr, int W_px
     if (g_lw_gfx.CGContextSetShouldSmoothFonts)
         g_lw_gfx.CGContextSetShouldSmoothFonts(ctx, true);
 
+    double sc = (double)r->scale;
     double tw = measure_text_pt(r, fid, utf8);
     double draw_x = (double)x_pt;
     if (align == 1)
         draw_x = (double)x_pt + ((double)box_w_pt - tw) * 0.5;
     else if (align == 2)
         draw_x = (double)(x_pt + box_w_pt) - tw;
+    double draw_x_px = draw_x * sc;
 
-    double capH = g_lw_gfx.CTFontGetCapHeight ? g_lw_gfx.CTFontGetCapHeight(r->fonts[fid]) : 12.0;
-    if (capH <= 1.0)
-        capH = 12.0;
-    double H_pt = (double)H_px / (double)r->scale;
-    double box_bottom_cg = H_pt - (double)(box_y_pt + box_h_pt);
-    double baseline_y = floor(box_bottom_cg + ((double)box_h_pt - capH) * 0.5 + 0.5);
+    double capH_px =
+        g_lw_gfx.CTFontGetCapHeight ? g_lw_gfx.CTFontGetCapHeight(r->fonts[fid]) : (12.0 * sc);
+    if (capH_px <= 1.0)
+        capH_px = 12.0 * sc;
+    double box_bottom_cg_px = (double)H_px - (double)(box_y_pt + box_h_pt) * sc;
+    double baseline_y_px = floor(box_bottom_cg_px + ((double)box_h_pt * sc - capH_px) * 0.5 + 0.5);
 
     if (shadow_strength >= 2) {
         /* Multi-tap soft ambient drop shadow for large luminous Sonoma clock */
-        draw_text_line_cg(r, ctx, fid, utf8, draw_x - 1.5, baseline_y - 3.0, 6, 10, 22, 26);
-        draw_text_line_cg(r, ctx, fid, utf8, draw_x + 1.5, baseline_y - 3.0, 6, 10, 22, 26);
-        draw_text_line_cg(r, ctx, fid, utf8, draw_x, baseline_y - 4.0, 6, 10, 22, 30);
-        draw_text_line_cg(r, ctx, fid, utf8, draw_x, baseline_y - 2.0, 6, 10, 22, 46);
+        draw_text_line_cg(r, ctx, fid, utf8, draw_x_px - 1.5 * sc, baseline_y_px - 3.0 * sc, 6, 10,
+                          22, 26);
+        draw_text_line_cg(r, ctx, fid, utf8, draw_x_px + 1.5 * sc, baseline_y_px - 3.0 * sc, 6, 10,
+                          22, 26);
+        draw_text_line_cg(r, ctx, fid, utf8, draw_x_px, baseline_y_px - 4.0 * sc, 6, 10, 22, 30);
+        draw_text_line_cg(r, ctx, fid, utf8, draw_x_px, baseline_y_px - 2.0 * sc, 6, 10, 22, 46);
     } else if (shadow_strength == 1) {
-        draw_text_line_cg(r, ctx, fid, utf8, draw_x, baseline_y - 1.5, 6, 10, 22, 54);
-        draw_text_line_cg(r, ctx, fid, utf8, draw_x, baseline_y - 0.8, 6, 10, 22, 42);
+        draw_text_line_cg(r, ctx, fid, utf8, draw_x_px, baseline_y_px - 1.5 * sc, 6, 10, 22, 54);
+        draw_text_line_cg(r, ctx, fid, utf8, draw_x_px, baseline_y_px - 0.8 * sc, 6, 10, 22, 42);
     }
 
-    draw_text_line_cg(r, ctx, fid, utf8, draw_x, baseline_y, cr, cg, cb, ca);
+    draw_text_line_cg(r, ctx, fid, utf8, draw_x_px, baseline_y_px, cr, cg, cb, ca);
     g_lw_gfx.CGContextRelease(ctx);
 }
 
@@ -1009,6 +1035,11 @@ static int draw_symbol_centered_pt(lw_render_ctx_t *r, uint8_t *base, size_t bpr
 
 /* ---- Public API ---- */
 
+/* Process-wide font cache keyed by scale (1x vs 2x) so repeated Lock/Unlock
+ * cycles never release/recreate underlying Onyx2D FreeType font handles. */
+static lw_CTFontRef g_lw_font_cache[2][LW_FONT_COUNT];
+static int g_lw_font_cache_init[2];
+
 lw_render_ctx_t *lw_render_create(int disp_w, int disp_h, int scale, int is_lock) {
     if (disp_w <= 0 || disp_h <= 0)
         return NULL;
@@ -1039,14 +1070,28 @@ lw_render_ctx_t *lw_render_create(int disp_w, int disp_h, int scale, int is_lock
 
     r->rgb_cs =
         g_lw_gfx.CGColorSpaceCreateDeviceRGB ? g_lw_gfx.CGColorSpaceCreateDeviceRGB() : NULL;
-    /* Sonoma/Sequoia typography hierarchy using weighted Inter Display / Inter */
-    r->fonts[LW_FONT_CLOCK] = load_font_weighted("Inter Display", 78.0, 0.40, 1, 3);
-    r->fonts[LW_FONT_DATE] = load_font_weighted("Inter Display", 19.0, 0.30, 0, 3);
-    r->fonts[LW_FONT_USERNAME] = load_font_weighted("Inter Display", 18.0, 0.30, 0, 3);
-    r->fonts[LW_FONT_PLACEHOLDER] = load_font_weighted("Inter", HM_FONT_BODY_PT, 0.20, 0, 2);
-    r->fonts[LW_FONT_STATUS] = load_font_weighted("Inter", 12.5, 0.20, 0, 2);
-    r->fonts[LW_FONT_ACTION] = load_font_weighted("Inter", 12.0, 0.20, 0, 2);
-    r->fonts[LW_FONT_HINT] = load_font_weighted("Inter", 11.5, 0.20, 0, 2);
+    /* Sonoma/Sequoia typography hierarchy at physical pixel sizes (pt * scale)
+     * so CTLineDraw runs with an identity CTM and never double-offsets or clips
+     * at 2x Retina (matching SystemUIServer.m). */
+    int sidx = (s >= 2) ? 1 : 0;
+    if (!g_lw_font_cache_init[sidx]) {
+        double fs = (double)s;
+        g_lw_font_cache[sidx][LW_FONT_CLOCK] =
+            load_font_weighted("Inter Display", 78.0 * fs, 0.40, 1, 3);
+        g_lw_font_cache[sidx][LW_FONT_DATE] =
+            load_font_weighted("Inter Display", 19.0 * fs, 0.30, 0, 3);
+        g_lw_font_cache[sidx][LW_FONT_USERNAME] =
+            load_font_weighted("Inter Display", 18.0 * fs, 0.30, 0, 3);
+        g_lw_font_cache[sidx][LW_FONT_PLACEHOLDER] =
+            load_font_weighted("Inter", HM_FONT_BODY_PT * fs, 0.20, 0, 2);
+        g_lw_font_cache[sidx][LW_FONT_STATUS] = load_font_weighted("Inter", 12.5 * fs, 0.20, 0, 2);
+        g_lw_font_cache[sidx][LW_FONT_ACTION] = load_font_weighted("Inter", 12.0 * fs, 0.20, 0, 2);
+        g_lw_font_cache[sidx][LW_FONT_HINT] = load_font_weighted("Inter", 11.5 * fs, 0.20, 0, 2);
+        g_lw_font_cache_init[sidx] = 1;
+    }
+    for (int i = 0; i < LW_FONT_COUNT; i++) {
+        r->fonts[i] = g_lw_font_cache[sidx][i];
+    }
 
     return r;
 }
@@ -1056,10 +1101,6 @@ void lw_render_destroy(lw_render_ctx_t *r) {
         return;
     for (int i = 0; i < LW_SYM_CACHE_CAP; i++) {
         free(r->syms[i].pixels);
-    }
-    for (int i = 0; i < LW_FONT_COUNT; i++) {
-        if (r->fonts[i])
-            CFRelease(r->fonts[i]);
     }
     if (r->rgb_cs && g_lw_gfx.CGColorSpaceRelease)
         g_lw_gfx.CGColorSpaceRelease(r->rgb_cs);
@@ -1416,7 +1457,7 @@ void lw_render_region(lw_render_ctx_t *r, uint8_t *surf_base, size_t surf_bpr, i
     }
 
     /* 3. Inline status / error pill or subtle hint below password capsule */
-    if (ry0 < p->r_status.y + p->r_status.h && ry1 > p->r_status.y) {
+    if (ry0 < p->r_status.y + p->r_status.h + 10 && ry1 > p->r_status.y - 6) {
         if (p->status_msg && p->status_msg[0]) {
             int tw = (int)ceil(measure_text_pt(r, LW_FONT_STATUS, p->status_msg));
             int pw = tw + 26;
