@@ -46,6 +46,7 @@ SUBDIR += Accessibility
 SUBDIR += ScriptingBridge
 SUBDIR += MediaPlayer
 SUBDIR += CoreMIDI
+SUBDIR += AddressBook
 .endif
 
 all: ${SUBDIR}
@@ -98,6 +99,7 @@ SUBDIR_DEPEND_Accessibility = CoreFoundation Foundation CoreGraphics
 SUBDIR_DEPEND_ScriptingBridge = CoreFoundation Foundation CoreServices
 SUBDIR_DEPEND_MediaPlayer = CoreFoundation Foundation CoreGraphics
 SUBDIR_DEPEND_CoreMIDI = CoreFoundation
+SUBDIR_DEPEND_AddressBook = Foundation CoreFoundation
 .endif
 
 .include <bsd.subdir.mk>
