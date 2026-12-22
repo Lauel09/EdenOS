@@ -577,6 +577,86 @@
     [_bridge evaluateJavaScript:javaScriptString ?: @"" worldName:worldName completionHandler:completionHandler];
 }
 
+- (void)findString:(NSString *)string
+    withConfiguration:(nullable WKFindConfiguration *)configuration
+    completionHandler:(void (^)(WKFindResult *result))completionHandler {
+    if (!completionHandler) {
+        return;
+    }
+    BOOL backwards = configuration ? configuration.backwards : NO;
+    BOOL caseSensitive = configuration ? configuration.caseSensitive : NO;
+    BOOL wraps = configuration ? configuration.wraps : YES;
+    [_bridge findString:string ?: @""
+              backwards:backwards
+          caseSensitive:caseSensitive
+                  wraps:wraps
+      completionHandler:^(BOOL matchFound, NSUInteger matchCount) {
+          WKFindResult *res = [[WKFindResult alloc] _initWithMatchFound:matchFound matchCount:matchCount];
+          completionHandler(res);
+      }];
+}
+
+- (void)createPDFWithConfiguration:(nullable WKPDFConfiguration *)pdfConfiguration
+                 completionHandler:(void (^)(NSData * _Nullable pdfDocumentData,
+                                             NSError * _Nullable error))completionHandler {
+    if (!completionHandler) {
+        return;
+    }
+    WKDispatchMain(^{
+        CGSize vp = self.bounds.size;
+        if (vp.width <= 0.0 || vp.height <= 0.0) {
+            vp = CGSizeMake(612.0, 792.0);
+        }
+
+        CGRect pdfRect = CGRectMake(0.0, 0.0, vp.width, vp.height);
+        if (pdfConfiguration && !CGRectIsNull(pdfConfiguration.rect) && !CGRectIsEmpty(pdfConfiguration.rect)) {
+            pdfRect = pdfConfiguration.rect;
+        }
+
+        size_t pxW = (size_t)fmax(1.0, ceil(pdfRect.size.width));
+        size_t pxH = (size_t)fmax(1.0, ceil(pdfRect.size.height));
+        CGImageRef cgImg = [self->_bridge createSnapshotCGImageForRect:pdfRect outputWidth:pxW outputHeight:pxH];
+
+        CFMutableDataRef pdfData = CFDataCreateMutable(kCFAllocatorDefault, 0);
+        CGDataConsumerRef consumer = pdfData ? CGDataConsumerCreateWithCFData(pdfData) : NULL;
+        CGRect mediaBox = CGRectMake(0.0, 0.0, pdfRect.size.width, pdfRect.size.height);
+        CGContextRef pdfCtx = consumer ? CGPDFContextCreate(consumer, &mediaBox, NULL) : NULL;
+
+        if (!pdfCtx) {
+            if (cgImg) {
+                CGImageRelease(cgImg);
+            }
+            if (consumer) {
+                CGDataConsumerRelease(consumer);
+            }
+            if (pdfData) {
+                CFRelease(pdfData);
+            }
+            NSError *err = [NSError errorWithDomain:WKErrorDomain
+                                               code:WKErrorUnknown
+                                           userInfo:@{ NSLocalizedDescriptionKey : @"Failed to create PDF context" }];
+            completionHandler(nil, err);
+            return;
+        }
+
+        CGPDFContextBeginPage(pdfCtx, NULL);
+        CGContextSetRGBFillColor(pdfCtx, 1.0, 1.0, 1.0, 1.0);
+        CGContextFillRect(pdfCtx, mediaBox);
+        if (cgImg) {
+            CGContextDrawImage(pdfCtx, mediaBox, cgImg);
+            CGImageRelease(cgImg);
+        }
+        CGPDFContextEndPage(pdfCtx);
+        CGPDFContextClose(pdfCtx);
+        CGContextRelease(pdfCtx);
+        CGDataConsumerRelease(consumer);
+
+        NSData *resultData = [(__bridge NSData *)pdfData copy];
+        CFRelease(pdfData);
+        completionHandler(resultData, nil);
+    });
+}
+
 #pragma mark - Drawing & Snapshots
 
 - (BOOL)isFlipped {

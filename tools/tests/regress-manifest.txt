@@ -42,6 +42,7 @@ tier1 | P8-WEB-2a-wpe-deps  | both | sh tools/tests/HB-P8-WEB-2a-wpe-deps-gate.s
 tier1 | P8-WEB-2b-wpe-engine | both | sh tools/tests/HB-P8-WEB-2b-wpe-engine-gate.sh --arch {ARCH}
 tier1 | P8-WEB-3a-wkwebview | both | sh tools/tests/HB-P8-WEB-3a-wkwebview-gate.sh --arch {ARCH}
 tier1 | P8-WEB-3b-input-store | both | sh tools/tests/HB-P8-WEB-3b-input-store-gate.sh --arch {ARCH}
+tier1 | P8-WEB-3c-rules-gui | both | sh tools/tests/HB-P8-WEB-3c-rules-gui-gate.sh --arch {ARCH}
 
 # --- Tier 2: Desktop Multi-Resolution Image Staging & Dry-Run Matrix ---
 tier2 | DESK-RES-1280-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1280x800 --hidpi 1 --autologin --dry-run

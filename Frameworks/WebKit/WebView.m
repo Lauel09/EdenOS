@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * WebView.m -- Thin legacy WebKit1 WebView compatibility layer delegating
  * HTML loading, rendering, navigation, and JavaScript evaluation directly
- * to EdenOS's existing upstream litehtml-backed WKWebView.
+ * to EdenOS's WPE WebKit 2.54.5-backed WKWebView.
  */
 #import <WebKit/WebView.h>
 #import <WebKit/WKWebViewConfiguration.h>
@@ -237,7 +237,7 @@ textEncodingName:(NSString *)encodingName
         }
         done = YES;
     }];
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2.0];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10.0];
     while (!done && [deadline timeIntervalSinceNow] > 0) {
         [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
                                  beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];

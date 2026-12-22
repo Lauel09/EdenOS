@@ -325,6 +325,8 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
     NSMutableArray *_scripts;
     NSMutableDictionary *_handlers;
     NSMutableDictionary *_replyHandlers;
+    NSMutableArray *_contentRuleLists;
+    NSHashTable *_attachedBridges;
 }
 
 + (BOOL)supportsSecureCoding { return YES; }
@@ -335,6 +337,8 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
         _scripts = [NSMutableArray array];
         _handlers = [NSMutableDictionary dictionary];
         _replyHandlers = [NSMutableDictionary dictionary];
+        _contentRuleLists = [NSMutableArray array];
+        _attachedBridges = [NSHashTable weakObjectsHashTable];
     }
     return self;
 }
@@ -409,6 +413,37 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
     [_replyHandlers removeAllObjects];
 }
 
+- (void)addContentRuleList:(WKContentRuleList *)contentRuleList {
+    if (!contentRuleList) return;
+    if (![_contentRuleLists containsObject:contentRuleList]) {
+        [_contentRuleLists addObject:contentRuleList];
+    }
+    WKWPEContentFilterBridge *fb = [contentRuleList _filterBridge];
+    if (fb) {
+        for (WKWPEBridge *bridge in [_attachedBridges allObjects]) {
+            [bridge addContentFilter:fb];
+        }
+    }
+}
+
+- (void)removeContentRuleList:(WKContentRuleList *)contentRuleList {
+    if (!contentRuleList) return;
+    [_contentRuleLists removeObject:contentRuleList];
+    WKWPEContentFilterBridge *fb = [contentRuleList _filterBridge];
+    if (fb) {
+        for (WKWPEBridge *bridge in [_attachedBridges allObjects]) {
+            [bridge removeContentFilter:fb];
+        }
+    }
+}
+
+- (void)removeAllContentRuleLists {
+    [_contentRuleLists removeAllObjects];
+    for (WKWPEBridge *bridge in [_attachedBridges allObjects]) {
+        [bridge removeAllContentFilters];
+    }
+}
+
 - (NSDictionary *)_allMessageHandlers {
     return [_handlers copy];
 }
@@ -423,6 +458,22 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 
 - (id<WKScriptMessageHandlerWithReply>)_replyMessageHandlerForName:(NSString *)name {
     return name ? _replyHandlers[name] : nil;
+}
+
+- (NSArray *)_allContentRuleLists {
+    return [_contentRuleLists copy];
+}
+
+- (void)_attachWPEBridge:(WKWPEBridge *)bridge {
+    if (bridge) {
+        [_attachedBridges addObject:bridge];
+    }
+}
+
+- (void)_detachWPEBridge:(WKWPEBridge *)bridge {
+    if (bridge) {
+        [_attachedBridges removeObject:bridge];
+    }
 }
 
 @end
@@ -855,6 +906,67 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
     copy.rect = self.rect;
     copy.snapshotWidth = self.snapshotWidth;
     copy.afterScreenUpdates = self.afterScreenUpdates;
+    return copy;
+}
+
+@end
+
+#pragma mark - WKFindConfiguration, WKFindResult & WKPDFConfiguration
+
+@implementation WKFindConfiguration
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _backwards = NO;
+        _caseSensitive = NO;
+        _wraps = YES;
+    }
+    return self;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    WKFindConfiguration *copy = [[WKFindConfiguration allocWithZone:zone] init];
+    copy.backwards = self.backwards;
+    copy.caseSensitive = self.caseSensitive;
+    copy.wraps = self.wraps;
+    return copy;
+}
+
+@end
+
+@implementation WKFindResult {
+    BOOL _matchFound;
+    NSUInteger _matchCount;
+}
+
+- (instancetype)_initWithMatchFound:(BOOL)matchFound matchCount:(NSUInteger)matchCount {
+    self = [super init];
+    if (self) {
+        _matchFound = matchFound;
+        _matchCount = matchCount;
+    }
+    return self;
+}
+
+- (BOOL)matchFound { return _matchFound; }
+- (NSUInteger)matchCount { return _matchCount; }
+
+@end
+
+@implementation WKPDFConfiguration
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _rect = CGRectNull;
+    }
+    return self;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    WKPDFConfiguration *copy = [[WKPDFConfiguration allocWithZone:zone] init];
+    copy.rect = self.rect;
     return copy;
 }
 

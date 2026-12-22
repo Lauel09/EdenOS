@@ -16,6 +16,26 @@ extern "C" {
 
 NS_ASSUME_NONNULL_BEGIN
 
+@interface WKWPEContentFilterBridge : NSObject
+@property (nonatomic, readonly, copy) NSString *identifier;
+@property (nonatomic, readonly, copy, nullable) NSArray *fallbackRules;
+- (nullable void *)wpeFilterPtr;
+@end
+
+@interface WKWPEContentRuleListStoreBridge : NSObject
+- (instancetype)initWithStoragePath:(NSString *)storagePath;
+- (void)compileRuleListForIdentifier:(NSString *)identifier
+                         encodedJSON:(NSString *)encodedJSON
+                   completionHandler:(void (^ _Nullable)(WKWPEContentFilterBridge * _Nullable filter,
+                                                         NSError * _Nullable error))completionHandler;
+- (void)lookUpRuleListForIdentifier:(NSString *)identifier
+                  completionHandler:(void (^)(WKWPEContentFilterBridge * _Nullable filter,
+                                              NSError * _Nullable error))completionHandler;
+- (void)removeRuleListForIdentifier:(NSString *)identifier
+                  completionHandler:(void (^ _Nullable)(NSError * _Nullable error))completionHandler;
+- (void)fetchIdentifiersWithCompletionHandler:(void (^)(NSArray * _Nullable identifiers))completionHandler;
+@end
+
 @interface WKWPEDataStoreBridge : NSObject
 
 - (instancetype)initPersistent:(BOOL)persistent;
@@ -106,6 +126,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable CGImageRef)createSnapshotCGImageForRect:(CGRect)rect
                                         outputWidth:(size_t)outW
                                        outputHeight:(size_t)outH CF_RETURNS_RETAINED;
+
+- (void)addContentFilter:(WKWPEContentFilterBridge *)filter;
+- (void)removeContentFilter:(WKWPEContentFilterBridge *)filter;
+- (void)removeAllContentFilters;
+
+- (void)findString:(NSString *)string
+         backwards:(BOOL)backwards
+     caseSensitive:(BOOL)caseSensitive
+             wraps:(BOOL)wraps
+ completionHandler:(void (^)(BOOL matchFound, NSUInteger matchCount))completionHandler;
 
 - (void)pumpEventsOnce;
 

@@ -383,6 +383,415 @@ static NSHTTPCookie *WKWPEConvertSoupCookie(SoupCookie *sc) {
     return [NSHTTPCookie cookieWithProperties:props];
 }
 
+#pragma mark - WKWPEContentFilterBridge & WKWPEContentRuleListStoreBridge
+
+static NSString *const kWKWPEFallbackRuleSuffix = @".wkcr.json";
+
+static NSArray *WKWPEParseAndValidateRuleJSON(NSString *encodedJSON, NSError **outErr) {
+    if (encodedJSON.length == 0) {
+        if (outErr) {
+            *outErr = [NSError errorWithDomain:WKErrorDomain
+                                          code:WKErrorContentRuleListStoreCompileFailed
+                                      userInfo:@{ NSLocalizedDescriptionKey : @"Empty content rule list JSON" }];
+        }
+        return nil;
+    }
+    NSData *data = [encodedJSON dataUsingEncoding:NSUTF8StringEncoding];
+    NSError *jsonErr = nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
+    if (![obj isKindOfClass:[NSArray class]]) {
+        if (outErr) {
+            *outErr = jsonErr ?: [NSError errorWithDomain:WKErrorDomain
+                                                     code:WKErrorContentRuleListStoreCompileFailed
+                                                 userInfo:@{ NSLocalizedDescriptionKey : @"Content rule list must be a JSON array" }];
+        }
+        return nil;
+    }
+    NSArray *arr = (NSArray *)obj;
+    NSMutableArray *validated = [NSMutableArray arrayWithCapacity:arr.count];
+    for (id item in arr) {
+        if (![item isKindOfClass:[NSDictionary class]]) {
+            if (outErr) {
+                *outErr = [NSError errorWithDomain:WKErrorDomain
+                                              code:WKErrorContentRuleListStoreCompileFailed
+                                          userInfo:@{ NSLocalizedDescriptionKey : @"Each content rule must be an object" }];
+            }
+            return nil;
+        }
+        NSDictionary *rule = (NSDictionary *)item;
+        NSDictionary *trigger = [rule[@"trigger"] isKindOfClass:[NSDictionary class]] ? rule[@"trigger"] : nil;
+        NSDictionary *action = [rule[@"action"] isKindOfClass:[NSDictionary class]] ? rule[@"action"] : nil;
+        NSString *urlFilter = [trigger[@"url-filter"] isKindOfClass:[NSString class]] ? trigger[@"url-filter"] : nil;
+        NSString *actionType = [action[@"type"] isKindOfClass:[NSString class]] ? action[@"type"] : nil;
+        if (urlFilter.length == 0 || actionType.length == 0) {
+            if (outErr) {
+                *outErr = [NSError errorWithDomain:WKErrorDomain
+                                              code:WKErrorContentRuleListStoreCompileFailed
+                                          userInfo:@{ NSLocalizedDescriptionKey : @"Rule missing trigger.url-filter or action.type" }];
+            }
+            return nil;
+        }
+        NSError *rxErr = nil;
+        NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:urlFilter options:0 error:&rxErr];
+        if (!rx || rxErr) {
+            if (outErr) {
+                *outErr = rxErr ?: [NSError errorWithDomain:WKErrorDomain
+                                                       code:WKErrorContentRuleListStoreCompileFailed
+                                                   userInfo:@{ NSLocalizedDescriptionKey : @"Invalid trigger.url-filter regex" }];
+            }
+            return nil;
+        }
+        [validated addObject:rule];
+    }
+    return [validated copy];
+}
+
+static void WKWPECleanupOrphanRuleTemps(NSString *storagePath) {
+    if (storagePath.length == 0) {
+        return;
+    }
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *entries = [fm contentsOfDirectoryAtPath:storagePath error:nil];
+    for (NSString *name in entries) {
+        if ([name hasPrefix:@"ContentRuleList-"]) {
+            [fm removeItemAtPath:[storagePath stringByAppendingPathComponent:name] error:nil];
+        }
+    }
+}
+
+static NSString *WKWPEFallbackRulePath(NSString *storagePath, NSString *identifier) {
+    return [storagePath stringByAppendingPathComponent:[identifier stringByAppendingString:kWKWPEFallbackRuleSuffix]];
+}
+
+@implementation WKWPEContentFilterBridge {
+    WebKitUserContentFilter *_filter;
+    NSString *_identifier;
+    NSArray *_fallbackRules;
+}
+
+- (instancetype)initWithWPEFilter:(WebKitUserContentFilter *)filter identifier:(nullable NSString *)identifier {
+    self = [super init];
+    if (self) {
+        if (filter) {
+            _filter = webkit_user_content_filter_ref(filter);
+        }
+        if (identifier.length > 0) {
+            _identifier = [identifier copy];
+        } else if (filter) {
+            const char *cid = webkit_user_content_filter_get_identifier(filter);
+            _identifier = cid ? [NSString stringWithUTF8String:cid] : @"";
+        } else {
+            _identifier = @"";
+        }
+    }
+    return self;
+}
+
+- (instancetype)initWithIdentifier:(NSString *)identifier fallbackRules:(NSArray *)rules {
+    self = [super init];
+    if (self) {
+        _identifier = [identifier copy] ?: @"";
+        _fallbackRules = [rules copy];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (_filter) {
+        webkit_user_content_filter_unref(_filter);
+        _filter = NULL;
+    }
+}
+
+- (NSString *)identifier {
+    return _identifier;
+}
+
+- (nullable NSArray *)fallbackRules {
+    return _fallbackRules;
+}
+
+- (nullable void *)wpeFilterPtr {
+    return (void *)_filter;
+}
+
+@end
+
+struct WKWPEFilterAsyncCtx {
+    NSString *identifier;
+    NSString *storagePath;
+    NSString *encodedJSON;
+    void (^completion)(WKWPEContentFilterBridge * _Nullable, NSError * _Nullable);
+};
+
+struct WKWPEErrorAsyncCtx {
+    BOOL removedLocally;
+    void (^completion)(NSError * _Nullable);
+};
+
+struct WKWPEIdsAsyncCtx {
+    NSString *storagePath;
+    void (^completion)(NSArray * _Nullable);
+};
+
+static NSError *WKWPEMakeGError(GError *err, NSInteger fallbackCode, NSString *fallbackMsg) {
+    NSString *msg = (err && err->message) ? [NSString stringWithUTF8String:err->message] : fallbackMsg;
+    return [NSError errorWithDomain:WKErrorDomain
+                               code:err ? (NSInteger)err->code : fallbackCode
+                           userInfo:@{ NSLocalizedDescriptionKey : msg ?: fallbackMsg }];
+}
+
+static void WKWPEFilterSaveFinishedCB(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WKWPEFilterAsyncCtx *ctx = static_cast<WKWPEFilterAsyncCtx *>(user_data);
+    GError *err = NULL;
+    WebKitUserContentFilter *wf = webkit_user_content_filter_store_save_finish(
+        WEBKIT_USER_CONTENT_FILTER_STORE(source), res, &err);
+    WKWPEContentFilterBridge *bridge = nil;
+    NSError *nsErr = nil;
+    if (wf) {
+        bridge = [[WKWPEContentFilterBridge alloc] initWithWPEFilter:wf identifier:ctx ? ctx->identifier : nil];
+        webkit_user_content_filter_unref(wf);
+    } else {
+        BOOL isIOError = (err && err->message && strstr(err->message, "I/O") != NULL);
+        if (isIOError && ctx && ctx->storagePath.length > 0 && ctx->encodedJSON.length > 0) {
+            WKWPECleanupOrphanRuleTemps(ctx->storagePath);
+            NSError *parseErr = nil;
+            NSArray *rules = WKWPEParseAndValidateRuleJSON(ctx->encodedJSON, &parseErr);
+            if (rules && !parseErr) {
+                NSString *path = WKWPEFallbackRulePath(ctx->storagePath, ctx->identifier);
+                NSError *writeErr = nil;
+                if ([ctx->encodedJSON writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&writeErr]) {
+                    bridge = [[WKWPEContentFilterBridge alloc] initWithIdentifier:ctx->identifier fallbackRules:rules];
+                } else {
+                    nsErr = writeErr;
+                }
+            } else {
+                nsErr = parseErr;
+            }
+        }
+        if (!bridge && !nsErr) {
+            nsErr = WKWPEMakeGError(err, WKErrorContentRuleListStoreCompileFailed, @"Content rule list compile failed");
+        }
+        g_clear_error(&err);
+    }
+    void (^cb)(WKWPEContentFilterBridge * _Nullable, NSError * _Nullable) = nil;
+    if (ctx) {
+        cb = ctx->completion;
+    }
+    delete ctx;
+    if (cb) {
+        cb(bridge, nsErr);
+    }
+}
+
+static void WKWPEFilterLoadFinishedCB(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WKWPEFilterAsyncCtx *ctx = static_cast<WKWPEFilterAsyncCtx *>(user_data);
+    GError *err = NULL;
+    WebKitUserContentFilter *wf = webkit_user_content_filter_store_load_finish(
+        WEBKIT_USER_CONTENT_FILTER_STORE(source), res, &err);
+    WKWPEContentFilterBridge *bridge = nil;
+    NSError *nsErr = nil;
+    if (wf) {
+        bridge = [[WKWPEContentFilterBridge alloc] initWithWPEFilter:wf identifier:ctx ? ctx->identifier : nil];
+        webkit_user_content_filter_unref(wf);
+    } else {
+        if (ctx && ctx->storagePath.length > 0 && ctx->identifier.length > 0) {
+            NSString *path = WKWPEFallbackRulePath(ctx->storagePath, ctx->identifier);
+            NSString *json = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+            if (json.length > 0) {
+                NSArray *rules = WKWPEParseAndValidateRuleJSON(json, NULL);
+                if (rules) {
+                    bridge = [[WKWPEContentFilterBridge alloc] initWithIdentifier:ctx->identifier fallbackRules:rules];
+                }
+            }
+        }
+        if (!bridge) {
+            nsErr = WKWPEMakeGError(err, WKErrorContentRuleListStoreLookUpFailed, @"Content rule list lookup failed");
+        }
+        g_clear_error(&err);
+    }
+    void (^cb)(WKWPEContentFilterBridge * _Nullable, NSError * _Nullable) = nil;
+    if (ctx) {
+        cb = ctx->completion;
+    }
+    delete ctx;
+    if (cb) {
+        cb(bridge, nsErr);
+    }
+}
+
+static void WKWPEFilterRemoveFinishedCB(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WKWPEErrorAsyncCtx *ctx = static_cast<WKWPEErrorAsyncCtx *>(user_data);
+    GError *err = NULL;
+    gboolean ok = webkit_user_content_filter_store_remove_finish(
+        WEBKIT_USER_CONTENT_FILTER_STORE(source), res, &err);
+    NSError *nsErr = nil;
+    if (!ok) {
+        if (!(ctx && ctx->removedLocally)) {
+            nsErr = WKWPEMakeGError(err, WKErrorContentRuleListStoreRemoveFailed, @"Content rule list remove failed");
+        }
+        g_clear_error(&err);
+    }
+    void (^cb)(NSError * _Nullable) = nil;
+    if (ctx) {
+        cb = ctx->completion;
+    }
+    delete ctx;
+    if (cb) {
+        cb(nsErr);
+    }
+}
+
+static void WKWPEFilterFetchIdsFinishedCB(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WKWPEIdsAsyncCtx *ctx = static_cast<WKWPEIdsAsyncCtx *>(user_data);
+    gchar **ids = webkit_user_content_filter_store_fetch_identifiers_finish(
+        WEBKIT_USER_CONTENT_FILTER_STORE(source), res);
+    NSMutableOrderedSet *result = [NSMutableOrderedSet orderedSet];
+    if (ids) {
+        for (gchar **p = ids; *p != NULL; p++) {
+            NSString *s = [NSString stringWithUTF8String:*p];
+            if (s.length > 0 && ![s hasPrefix:@"ContentRuleList-"] && ![s hasSuffix:kWKWPEFallbackRuleSuffix]) {
+                [result addObject:s];
+            }
+        }
+        g_strfreev(ids);
+    }
+    if (ctx && ctx->storagePath.length > 0) {
+        NSArray *entries = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:ctx->storagePath error:nil];
+        for (NSString *entry in entries) {
+            if ([entry hasSuffix:kWKWPEFallbackRuleSuffix] && entry.length > kWKWPEFallbackRuleSuffix.length) {
+                NSString *ident = [entry substringToIndex:entry.length - kWKWPEFallbackRuleSuffix.length];
+                if (ident.length > 0) {
+                    [result addObject:ident];
+                }
+            }
+        }
+    }
+    void (^cb)(NSArray * _Nullable) = nil;
+    if (ctx) {
+        cb = ctx->completion;
+    }
+    delete ctx;
+    if (cb) {
+        cb([result array]);
+    }
+}
+
+@implementation WKWPEContentRuleListStoreBridge {
+    WebKitUserContentFilterStore *_store;
+    NSString *_storagePath;
+    BOOL _pumpRetained;
+}
+
+- (instancetype)initWithStoragePath:(NSString *)storagePath {
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+    WKWPEEnsureEnvironment();
+    NSString *dir = storagePath.length > 0
+                        ? storagePath
+                        : [NSTemporaryDirectory() stringByAppendingPathComponent:@"eden-webkit-content-rules"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    _storagePath = [dir copy];
+    _store = webkit_user_content_filter_store_new([dir UTF8String]);
+    [_WKWPEGlibPump retainPump];
+    _pumpRetained = YES;
+    return self;
+}
+
+- (void)dealloc {
+    g_clear_object(&_store);
+    if (_pumpRetained) {
+        _pumpRetained = NO;
+        [_WKWPEGlibPump releasePump];
+    }
+}
+
+- (void)compileRuleListForIdentifier:(NSString *)identifier
+                         encodedJSON:(NSString *)encodedJSON
+                   completionHandler:(void (^ _Nullable)(WKWPEContentFilterBridge * _Nullable, NSError * _Nullable))completionHandler {
+    if (!_store || identifier.length == 0 || encodedJSON.length == 0) {
+        if (completionHandler) {
+            NSError *err = [NSError errorWithDomain:WKErrorDomain
+                                               code:WKErrorContentRuleListStoreCompileFailed
+                                           userInfo:@{ NSLocalizedDescriptionKey : @"Invalid rule list parameters" }];
+            WKDispatchMain(^{ completionHandler(nil, err); });
+        }
+        return;
+    }
+    NSData *utf8 = [encodedJSON dataUsingEncoding:NSUTF8StringEncoding];
+    GBytes *bytes = g_bytes_new(utf8.bytes ?: "", utf8.length);
+    WKWPEFilterAsyncCtx *ctx = new WKWPEFilterAsyncCtx();
+    ctx->identifier = [identifier copy];
+    ctx->storagePath = [_storagePath copy];
+    ctx->encodedJSON = [encodedJSON copy];
+    ctx->completion = [completionHandler copy];
+    webkit_user_content_filter_store_save(_store, [identifier UTF8String], bytes, NULL, WKWPEFilterSaveFinishedCB, ctx);
+    g_bytes_unref(bytes);
+}
+
+- (void)lookUpRuleListForIdentifier:(NSString *)identifier
+                  completionHandler:(void (^)(WKWPEContentFilterBridge * _Nullable, NSError * _Nullable))completionHandler {
+    if (!_store || identifier.length == 0) {
+        if (completionHandler) {
+            NSError *err = [NSError errorWithDomain:WKErrorDomain
+                                               code:WKErrorContentRuleListStoreLookUpFailed
+                                           userInfo:@{ NSLocalizedDescriptionKey : @"Invalid rule list identifier" }];
+            WKDispatchMain(^{ completionHandler(nil, err); });
+        }
+        return;
+    }
+    WKWPEFilterAsyncCtx *ctx = new WKWPEFilterAsyncCtx();
+    ctx->identifier = [identifier copy];
+    ctx->storagePath = [_storagePath copy];
+    ctx->completion = [completionHandler copy];
+    webkit_user_content_filter_store_load(_store, [identifier UTF8String], NULL, WKWPEFilterLoadFinishedCB, ctx);
+}
+
+- (void)removeRuleListForIdentifier:(NSString *)identifier
+                  completionHandler:(void (^ _Nullable)(NSError * _Nullable))completionHandler {
+    if (!_store || identifier.length == 0) {
+        if (completionHandler) {
+            NSError *err = [NSError errorWithDomain:WKErrorDomain
+                                               code:WKErrorContentRuleListStoreRemoveFailed
+                                           userInfo:@{ NSLocalizedDescriptionKey : @"Invalid rule list identifier" }];
+            WKDispatchMain(^{ completionHandler(err); });
+        }
+        return;
+    }
+    BOOL removedLocal = NO;
+    if (_storagePath.length > 0) {
+        NSString *path = WKWPEFallbackRulePath(_storagePath, identifier);
+        if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
+            removedLocal = [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+        }
+    }
+    WKWPEErrorAsyncCtx *ctx = new WKWPEErrorAsyncCtx();
+    ctx->removedLocally = removedLocal;
+    ctx->completion = [completionHandler copy];
+    webkit_user_content_filter_store_remove(_store, [identifier UTF8String], NULL, WKWPEFilterRemoveFinishedCB, ctx);
+}
+
+- (void)fetchIdentifiersWithCompletionHandler:(void (^)(NSArray * _Nullable))completionHandler {
+    if (!completionHandler) {
+        return;
+    }
+    if (!_store) {
+        WKDispatchMain(^{ completionHandler(@[]); });
+        return;
+    }
+    WKWPEIdsAsyncCtx *ctx = new WKWPEIdsAsyncCtx();
+    ctx->storagePath = [_storagePath copy];
+    ctx->completion = [completionHandler copy];
+    webkit_user_content_filter_store_fetch_identifiers(_store, NULL, WKWPEFilterFetchIdsFinishedCB, ctx);
+}
+
+@end
+
 #pragma mark - WKWPEDataStoreBridge
 
 struct WKWPEVoidAsyncCtx {
@@ -672,6 +1081,8 @@ struct WKWPEEvalJSCtx {
 - (BOOL)_handleScriptDialog:(WebKitScriptDialog *)dialog;
 - (nullable WebKitWebView *)_handleCreateWebView:(WebKitNavigationAction *)action;
 - (void)_handleBackForwardChanged;
+- (void)_handleFindFound:(guint)matchCount;
+- (void)_handleFindFailed;
 - (void)_syncPropertiesFromWPE;
 - (void)_drainFrames;
 @end
@@ -739,6 +1150,18 @@ static void WKWPEBackForwardChangedCB(WebKitBackForwardList *list,
     (void)itemsRemoved;
     WKWPEBridge *bridge = (__bridge WKWPEBridge *)user_data;
     [bridge _handleBackForwardChanged];
+}
+
+static void WKWPEFindFoundCB(WebKitFindController *fc, guint match_count, gpointer user_data) {
+    (void)fc;
+    WKWPEBridge *bridge = (__bridge WKWPEBridge *)user_data;
+    [bridge _handleFindFound:match_count];
+}
+
+static void WKWPEFindFailedCB(WebKitFindController *fc, gpointer user_data) {
+    (void)fc;
+    WKWPEBridge *bridge = (__bridge WKWPEBridge *)user_data;
+    [bridge _handleFindFailed];
 }
 
 static void WKWPEScriptMessageCB(WebKitUserContentManager *manager,
@@ -825,6 +1248,11 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     NSEventModifierFlags _lastModifiers;
     NSMutableSet *_registeredHandlers;
     NSMutableSet *_registeredReplyHandlers;
+    NSMutableArray *_fallbackFilters;
+    WebKitUserScript *_fallbackFilterScript;
+    WebKitUserStyleSheet *_fallbackFilterStyleSheet;
+    BOOL _findSignalsConnected;
+    void (^_pendingFindCompletion)(BOOL, NSUInteger);
 }
 
 - (nullable instancetype)initWithWebView:(WKWebView *)webView
@@ -842,6 +1270,7 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     _configuration = configuration;
     _registeredHandlers = [NSMutableSet set];
     _registeredReplyHandlers = [NSMutableSet set];
+    _fallbackFilters = [NSMutableArray array];
 
     _display = wpe_display_eden_new();
     if (!_display) {
@@ -879,6 +1308,7 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
 
     _userContentManager = webkit_user_content_manager_new();
     [self _installUserContent:_configuration.userContentController];
+    [_configuration.userContentController _attachWPEBridge:self];
 
     _wpeWebView = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
                                                "display",
@@ -937,6 +1367,13 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     WebKitBackForwardList *bfList = webkit_web_view_get_back_forward_list(_wpeWebView);
     if (bfList) {
         g_signal_connect(bfList, "changed", G_CALLBACK(WKWPEBackForwardChangedCB), (__bridge void *)self);
+    }
+
+    WebKitFindController *fc = webkit_web_view_get_find_controller(_wpeWebView);
+    if (fc) {
+        g_signal_connect(fc, "found-text", G_CALLBACK(WKWPEFindFoundCB), (__bridge void *)self);
+        g_signal_connect(fc, "failed-to-find-text", G_CALLBACK(WKWPEFindFailedCB), (__bridge void *)self);
+        _findSignalsConnected = YES;
     }
 
     _framePollId = g_timeout_add(16, WKWPEFramePollCB, (__bridge void *)self);
@@ -1009,6 +1446,13 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
         webkit_user_content_manager_register_script_message_handler_with_reply(_userContentManager, cname, NULL);
         [_registeredReplyHandlers addObject:name];
     }
+
+    for (WKContentRuleList *ruleList in [ucc _allContentRuleLists]) {
+        WKWPEContentFilterBridge *fb = [ruleList _filterBridge];
+        if (fb) {
+            [self addContentFilter:fb];
+        }
+    }
 }
 
 - (void)invalidate {
@@ -1016,6 +1460,9 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
         return;
     }
     _invalidated = YES;
+    _pendingFindCompletion = nil;
+
+    [_configuration.userContentController _detachWPEBridge:self];
 
     if (_framePollId != 0) {
         g_source_remove(_framePollId);
@@ -1023,6 +1470,13 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     }
 
     if (_wpeWebView) {
+        if (_findSignalsConnected) {
+            WebKitFindController *fc = webkit_web_view_get_find_controller(_wpeWebView);
+            if (fc) {
+                g_signal_handlers_disconnect_by_data(fc, (__bridge void *)self);
+            }
+            _findSignalsConnected = NO;
+        }
         WebKitBackForwardList *bfList = webkit_web_view_get_back_forward_list(_wpeWebView);
         if (bfList) {
             g_signal_handlers_disconnect_by_data(bfList, (__bridge void *)self);
@@ -1030,6 +1484,17 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
         g_signal_handlers_disconnect_by_data(_wpeWebView, (__bridge void *)self);
     }
     if (_userContentManager) {
+        if (_fallbackFilterScript) {
+            webkit_user_content_manager_remove_script(_userContentManager, _fallbackFilterScript);
+            webkit_user_script_unref(_fallbackFilterScript);
+            _fallbackFilterScript = NULL;
+        }
+        if (_fallbackFilterStyleSheet) {
+            webkit_user_content_manager_remove_style_sheet(_userContentManager, _fallbackFilterStyleSheet);
+            webkit_user_style_sheet_unref(_fallbackFilterStyleSheet);
+            _fallbackFilterStyleSheet = NULL;
+        }
+        [_fallbackFilters removeAllObjects];
         for (NSString *name in _registeredHandlers) {
             webkit_user_content_manager_unregister_script_message_handler(
                 _userContentManager, [name UTF8String], NULL);
@@ -1475,6 +1940,203 @@ static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem
     webkit_web_view_execute_editing_command_with_argument(_wpeWebView, "InsertText", [text UTF8String]);
 }
 
+- (void)_rebuildFallbackContentFilters {
+    if (!_userContentManager) {
+        return;
+    }
+    if (_fallbackFilterScript) {
+        webkit_user_content_manager_remove_script(_userContentManager, _fallbackFilterScript);
+        webkit_user_script_unref(_fallbackFilterScript);
+        _fallbackFilterScript = NULL;
+    }
+    if (_fallbackFilterStyleSheet) {
+        webkit_user_content_manager_remove_style_sheet(_userContentManager, _fallbackFilterStyleSheet);
+        webkit_user_style_sheet_unref(_fallbackFilterStyleSheet);
+        _fallbackFilterStyleSheet = NULL;
+    }
+    if (_fallbackFilters.count == 0) {
+        return;
+    }
+
+    NSMutableArray *blockPatterns = [NSMutableArray array];
+    NSMutableArray *hideSelectors = [NSMutableArray array];
+    for (WKWPEContentFilterBridge *fb in _fallbackFilters) {
+        for (NSDictionary *rule in fb.fallbackRules) {
+            NSDictionary *trigger = [rule[@"trigger"] isKindOfClass:[NSDictionary class]] ? rule[@"trigger"] : nil;
+            NSDictionary *action = [rule[@"action"] isKindOfClass:[NSDictionary class]] ? rule[@"action"] : nil;
+            NSString *urlFilter = [trigger[@"url-filter"] isKindOfClass:[NSString class]] ? trigger[@"url-filter"] : nil;
+            NSString *actionType = [action[@"type"] isKindOfClass:[NSString class]] ? action[@"type"] : nil;
+            if ([actionType isEqualToString:@"block"] && urlFilter.length > 0) {
+                [blockPatterns addObject:urlFilter];
+            } else if ([actionType isEqualToString:@"css-display-none"]) {
+                NSString *sel = [action[@"selector"] isKindOfClass:[NSString class]] ? action[@"selector"] : nil;
+                if (sel.length > 0) {
+                    [hideSelectors addObject:sel];
+                }
+            }
+        }
+    }
+
+    if (blockPatterns.count > 0) {
+        NSData *jsonBytes = [NSJSONSerialization dataWithJSONObject:blockPatterns options:0 error:nil];
+        NSString *patternsJSON = jsonBytes ? [[NSString alloc] initWithData:jsonBytes encoding:NSUTF8StringEncoding] : @"[]";
+        NSString *js = [NSString stringWithFormat:
+            @"(function(){"
+             "var pats=(%@).map(function(p){try{return new RegExp(p);}catch(e){return null;}}).filter(Boolean);"
+             "function absUrl(u){try{return new URL(String(u),location.href).href;}catch(e){return String(u||'');}}"
+             "function blocked(u){var s=absUrl(u);for(var i=0;i<pats.length;i++){if(pats[i].test(s))return true;}return false;}"
+             "document.addEventListener('beforeload',function(e){if(e&&e.url&&blocked(e.url)){e.preventDefault();}},true);"
+             "var origFetch=window.fetch;"
+             "if(origFetch){window.fetch=function(input,init){var u=(typeof input==='string')?input:(input&&input.url?input.url:'');"
+             "if(blocked(u))return Promise.reject(new TypeError('Blocked by content rule list'));return origFetch.apply(this,arguments);};}"
+             "var origOpen=XMLHttpRequest.prototype.open;"
+             "XMLHttpRequest.prototype.open=function(m,u){this.__wkBlocked=blocked(u);return origOpen.apply(this,arguments);};"
+             "var origSend=XMLHttpRequest.prototype.send;"
+             "XMLHttpRequest.prototype.send=function(){if(this.__wkBlocked){throw new DOMException('Blocked by content rule list','NetworkError');}return origSend.apply(this,arguments);};"
+             "var origSetAttr=Element.prototype.setAttribute;"
+             "Element.prototype.setAttribute=function(k,v){if((k==='src'||k==='href')&&blocked(v))return;return origSetAttr.apply(this,arguments);};"
+             "['HTMLScriptElement','HTMLImageElement','HTMLIFrameElement'].forEach(function(cls){"
+             "var proto=window[cls]&&window[cls].prototype;if(!proto)return;"
+             "var desc=Object.getOwnPropertyDescriptor(proto,'src');if(!desc||!desc.set)return;"
+             "Object.defineProperty(proto,'src',{configurable:true,get:desc.get,set:function(v){if(blocked(v))return;desc.set.call(this,v);}});});"
+             "})();",
+            patternsJSON ?: @"[]"];
+        _fallbackFilterScript = webkit_user_script_new(
+            [js UTF8String], WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, NULL, NULL);
+        if (_fallbackFilterScript) {
+            webkit_user_content_manager_add_script(_userContentManager, _fallbackFilterScript);
+        }
+    }
+
+    if (hideSelectors.count > 0) {
+        NSString *css = [NSString stringWithFormat:@"%@ { display: none !important; }",
+                                                   [hideSelectors componentsJoinedByString:@", "]];
+        _fallbackFilterStyleSheet = webkit_user_style_sheet_new(
+            [css UTF8String], WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_STYLE_LEVEL_USER, NULL, NULL);
+        if (_fallbackFilterStyleSheet) {
+            webkit_user_content_manager_add_style_sheet(_userContentManager, _fallbackFilterStyleSheet);
+        }
+    }
+}
+
+- (BOOL)_fallbackBlocksURLString:(NSString *)urlStr {
+    if (urlStr.length == 0 || _fallbackFilters.count == 0) {
+        return NO;
+    }
+    NSRange fullRange = NSMakeRange(0, urlStr.length);
+    for (WKWPEContentFilterBridge *fb in _fallbackFilters) {
+        for (NSDictionary *rule in fb.fallbackRules) {
+            NSDictionary *trigger = [rule[@"trigger"] isKindOfClass:[NSDictionary class]] ? rule[@"trigger"] : nil;
+            NSDictionary *action = [rule[@"action"] isKindOfClass:[NSDictionary class]] ? rule[@"action"] : nil;
+            NSString *urlFilter = [trigger[@"url-filter"] isKindOfClass:[NSString class]] ? trigger[@"url-filter"] : nil;
+            NSString *actionType = [action[@"type"] isKindOfClass:[NSString class]] ? action[@"type"] : nil;
+            if ([actionType isEqualToString:@"block"] && urlFilter.length > 0) {
+                NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:urlFilter options:0 error:nil];
+                if (rx && [rx firstMatchInString:urlStr options:0 range:fullRange] != nil) {
+                    return YES;
+                }
+            }
+        }
+    }
+    return NO;
+}
+
+- (void)addContentFilter:(WKWPEContentFilterBridge *)filter {
+    if (_invalidated || !_userContentManager || !filter) {
+        return;
+    }
+    WebKitUserContentFilter *wf = static_cast<WebKitUserContentFilter *>([filter wpeFilterPtr]);
+    if (wf) {
+        webkit_user_content_manager_add_filter(_userContentManager, wf);
+    } else if (filter.fallbackRules.count > 0) {
+        [_fallbackFilters removeObject:filter];
+        [_fallbackFilters addObject:filter];
+        [self _rebuildFallbackContentFilters];
+    }
+}
+
+- (void)removeContentFilter:(WKWPEContentFilterBridge *)filter {
+    if (_invalidated || !_userContentManager || !filter) {
+        return;
+    }
+    WebKitUserContentFilter *wf = static_cast<WebKitUserContentFilter *>([filter wpeFilterPtr]);
+    if (wf) {
+        webkit_user_content_manager_remove_filter(_userContentManager, wf);
+    } else if (filter.identifier.length > 0) {
+        webkit_user_content_manager_remove_filter_by_id(_userContentManager, [filter.identifier UTF8String]);
+    }
+    BOOL removedFallback = NO;
+    for (NSInteger i = (NSInteger)_fallbackFilters.count - 1; i >= 0; i--) {
+        WKWPEContentFilterBridge *fb = _fallbackFilters[(NSUInteger)i];
+        if (fb == filter || (filter.identifier.length > 0 && [fb.identifier isEqualToString:filter.identifier])) {
+            [_fallbackFilters removeObjectAtIndex:(NSUInteger)i];
+            removedFallback = YES;
+        }
+    }
+    if (removedFallback) {
+        [self _rebuildFallbackContentFilters];
+    }
+}
+
+- (void)removeAllContentFilters {
+    if (_invalidated || !_userContentManager) {
+        return;
+    }
+    webkit_user_content_manager_remove_all_filters(_userContentManager);
+    if (_fallbackFilters.count > 0) {
+        [_fallbackFilters removeAllObjects];
+        [self _rebuildFallbackContentFilters];
+    }
+}
+
+- (void)findString:(NSString *)string
+         backwards:(BOOL)backwards
+     caseSensitive:(BOOL)caseSensitive
+             wraps:(BOOL)wraps
+ completionHandler:(void (^)(BOOL matchFound, NSUInteger matchCount))completionHandler {
+    if (_invalidated || !_wpeWebView || string.length == 0) {
+        if (completionHandler) {
+            WKDispatchMain(^{ completionHandler(NO, 0); });
+        }
+        return;
+    }
+    WebKitFindController *fc = webkit_web_view_get_find_controller(_wpeWebView);
+    if (!fc) {
+        if (completionHandler) {
+            WKDispatchMain(^{ completionHandler(NO, 0); });
+        }
+        return;
+    }
+    _pendingFindCompletion = [completionHandler copy];
+    guint32 opts = WEBKIT_FIND_OPTIONS_NONE;
+    if (!caseSensitive) {
+        opts |= WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE;
+    }
+    if (backwards) {
+        opts |= WEBKIT_FIND_OPTIONS_BACKWARDS;
+    }
+    if (wraps) {
+        opts |= WEBKIT_FIND_OPTIONS_WRAP_AROUND;
+    }
+    webkit_find_controller_search(fc, [string UTF8String], opts, 1000U);
+}
+
+- (void)_handleFindFound:(guint)matchCount {
+    void (^cb)(BOOL, NSUInteger) = _pendingFindCompletion;
+    _pendingFindCompletion = nil;
+    if (cb) {
+        cb(matchCount > 0, (NSUInteger)matchCount);
+    }
+}
+
+- (void)_handleFindFailed {
+    void (^cb)(BOOL, NSUInteger) = _pendingFindCompletion;
+    _pendingFindCompletion = nil;
+    if (cb) {
+        cb(NO, 0);
+    }
+}
+
 - (void)pumpEventsOnce {
     [_WKWPEGlibPump pumpOnce];
     [self _drainFrames];
@@ -1569,6 +2231,16 @@ static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem
 - (BOOL)_handleDecidePolicy:(WebKitPolicyDecision *)decision type:(WebKitPolicyDecisionType)type {
     if (_invalidated || type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
         return FALSE;
+    }
+    if (_fallbackFilters.count > 0) {
+        WebKitNavigationPolicyDecision *navDec0 = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
+        WebKitNavigationAction *wpeAct0 = webkit_navigation_policy_decision_get_navigation_action(navDec0);
+        WebKitURIRequest *wpeReq0 = wpeAct0 ? webkit_navigation_action_get_request(wpeAct0) : NULL;
+        const char *cURI0 = wpeReq0 ? webkit_uri_request_get_uri(wpeReq0) : NULL;
+        if (cURI0 && cURI0[0] != '\0' && [self _fallbackBlocksURLString:[NSString stringWithUTF8String:cURI0]]) {
+            webkit_policy_decision_ignore(decision);
+            return TRUE;
+        }
     }
     WKWebView *wv = _webView;
     id<WKNavigationDelegate> del = wv.navigationDelegate;

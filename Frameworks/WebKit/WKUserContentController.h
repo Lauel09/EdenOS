@@ -6,6 +6,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class WKContentRuleList;
 @class WKContentWorld;
 @class WKUserScript;
 @protocol WKScriptMessageHandler;
@@ -37,6 +38,10 @@ WK_EXTERN
 
 - (void)removeAllScriptMessageHandlersFromContentWorld:(WKContentWorld *)contentWorld;
 - (void)removeAllScriptMessageHandlers;
+
+- (void)addContentRuleList:(WKContentRuleList *)contentRuleList;
+- (void)removeContentRuleList:(WKContentRuleList *)contentRuleList;
+- (void)removeAllContentRuleLists;
 
 @end
 

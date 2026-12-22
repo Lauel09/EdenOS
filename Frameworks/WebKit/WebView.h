@@ -64,7 +64,7 @@ WK_EXTERN
 
 - (nullable NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script;
 
-/* Accessor to the underlying litehtml-backed WKWebView. */
+/* Accessor to the underlying WPE WebKit-backed WKWebView. */
 @property (nonatomic, readonly, strong) WKWebView *edenWKWebView;
 
 @end

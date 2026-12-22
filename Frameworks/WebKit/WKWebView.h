@@ -20,6 +20,24 @@ NS_ASSUME_NONNULL_BEGIN
 @protocol WKUIDelegate;
 
 WK_EXTERN
+@interface WKFindConfiguration : NSObject <NSCopying>
+@property (nonatomic) BOOL backwards;
+@property (nonatomic) BOOL caseSensitive;
+@property (nonatomic) BOOL wraps;
+@end
+
+WK_EXTERN
+@interface WKFindResult : NSObject <NSCopying>
+@property (nonatomic, readonly) BOOL matchFound;
+@property (nonatomic, readonly) NSUInteger matchCount;
+@end
+
+WK_EXTERN
+@interface WKPDFConfiguration : NSObject <NSCopying>
+@property (nonatomic) CGRect rect;
+@end
+
+WK_EXTERN
 @interface WKWebView : NSView
 
 @property (nonatomic, readonly, copy) WKWebViewConfiguration *configuration;
@@ -63,6 +81,13 @@ WK_EXTERN
                    inFrame:(nullable WKFrameInfo *)frame
             inContentWorld:(WKContentWorld *)contentWorld
          completionHandler:(WK_SWIFT_UI_ACTOR void (^ _Nullable)(id WK_NULLABLE_RESULT, NSError * _Nullable error))completionHandler;
+
+- (void)findString:(NSString *)string
+    withConfiguration:(nullable WKFindConfiguration *)configuration
+    completionHandler:(WK_SWIFT_UI_ACTOR void (^)(WKFindResult *result))completionHandler;
+
+- (void)createPDFWithConfiguration:(nullable WKPDFConfiguration *)pdfConfiguration
+                 completionHandler:(WK_SWIFT_UI_ACTOR void (^)(NSData * _Nullable pdfDocumentData, NSError * _Nullable error))completionHandler;
 
 - (void)takeSnapshotWithConfiguration:(nullable WKSnapshotConfiguration *)snapshotConfiguration
                     completionHandler:(WK_SWIFT_UI_ACTOR void (^)(NSImage * _Nullable snapshotImage, NSError * _Nullable error))completionHandler;

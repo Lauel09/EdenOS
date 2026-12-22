@@ -23,6 +23,8 @@ extern "C" {
 NS_ASSUME_NONNULL_BEGIN
 
 @class WKWPEBridge;
+@class WKWPEContentFilterBridge;
+@class WKWPEContentRuleListStoreBridge;
 @class WKWPEDataStoreBridge;
 
 #ifdef __cplusplus
@@ -77,6 +79,18 @@ void WKDispatchMain(void (^block)(void));
 - (nullable id<WKScriptMessageHandler>)_messageHandlerForName:(NSString *)name;
 - (NSDictionary *)_allReplyMessageHandlers;
 - (nullable id<WKScriptMessageHandlerWithReply>)_replyMessageHandlerForName:(NSString *)name;
+- (NSArray *)_allContentRuleLists;
+- (void)_attachWPEBridge:(WKWPEBridge *)bridge;
+- (void)_detachWPEBridge:(WKWPEBridge *)bridge;
+@end
+
+@interface WKContentRuleList (WKInternal)
+- (instancetype)_initWithIdentifier:(NSString *)identifier filterBridge:(WKWPEContentFilterBridge *)filterBridge;
+- (nullable WKWPEContentFilterBridge *)_filterBridge;
+@end
+
+@interface WKFindResult (WKInternal)
+- (instancetype)_initWithMatchFound:(BOOL)matchFound matchCount:(NSUInteger)matchCount;
 @end
 
 @interface WKHTTPCookieStore (WKInternal)
