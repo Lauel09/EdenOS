@@ -48,6 +48,28 @@ All LGPL-2.1 libraries are built and shipped strictly as dynamic `.dylib`s (pres
 
 ```sh
 sh tools/tests/HB-P8-WEB-2a-wpe-deps-gate.sh --arch both
+sh tools/tests/HB-P8-WEB-2b-wpe-engine-gate.sh --arch both
 ```
 
-Registered in `tools/tests/regress-manifest.txt` as `tier1 | P8-WEB-2a-wpe-deps`.
+Registered in `tools/tests/regress-manifest.txt` as `tier1 | P8-WEB-2a-wpe-deps` and `tier1 | P8-WEB-2b-wpe-engine`.
+
+## Upstream WPE WebKit 2.54.5 Core Engine & `WPEPlatform-Eden` (`P8-WEB-2b`)
+
+### Build Command
+
+```sh
+bash tools/build-wpewebkit.sh --arch both   # or --arch arm64 | --arch amd64
+```
+
+- Builds upstream `WPE WebKit 2.54.5` (`-DPORT=WPE`, Skia CPU rasterizer, `-DENABLE_BUBBLEWRAP_SANDBOX=OFF -DENABLE_VIDEO=OFF -DENABLE_WEB_AUDIO=OFF -DENABLE_WEBGL=OFF -DENABLE_GAMEPAD=OFF -DENABLE_JOURNALD_LOG=OFF -DUSE_GSTREAMER=OFF`) out-of-tree in `../build/wpewebkit-{arm64,amd64}/build` with `ccache` (`../build/ccache`).
+- Builds `WPEPlatform-Eden` (`Libraries/WebKitEngine/WPEPlatformEden/`, `SPDX-License-Identifier: MPL-2.0`) providing `WPEDisplayEden`, `WPEViewEden`, and `WPEBufferIOSurface` to export `2x` Retina `BGRA8` `IOSurface` frames over UNIX `socketpair()`.
+- Additional WPE 2.54.5 runtime deps staged (reusing in-tree `Frameworks/Onyx2D/freetype` & `Libraries/HarfBuzz/src/hb-icu.cc` and sysroot `libxml2`, `libz`, `libwebp`, `liblcms2`, `libicucore`, `libjpeg` with zero duplicate vendoring): `libpng 1.6.47` (`libpng-2.0`), `FreeType 2.14.3` (`FTL`), `HarfBuzz-ICU 14.4.0` (`MIT`), `fontconfig 2.15.0` (`MIT`), `libepoxy 1.5.10` (`MIT`), `libgpg-error 1.51` (`LGPL-2.1`), `libgcrypt 1.11.0` (`LGPL-2.1`), `libtasn1 4.20.0` (`LGPL-2.1`), `libxkbcommon 1.7.0` (`MIT`).
+
+### Staged Engine Binaries & Pkg-Config
+
+- `/usr/lib/libWPEWebKit-2.0.dylib` (`LGPL-2.1` / `BSD-2-Clause`)
+- `/usr/lib/libWPEPlatform-2.0.dylib` (`BSD-2-Clause`)
+- `/usr/lib/libWPEPlatformEden.dylib` (`MPL-2.0`)
+- `/usr/libexec/wpe-webkit-2.0/WPEWebProcess`
+- `/usr/libexec/wpe-webkit-2.0/WPENetworkProcess`
+- Relocatable `.pc` files in `../build/wpe-deps-{arm64,amd64}/lib/pkgconfig/`: `wpe-webkit-2.0.pc`, `wpe-platform-2.0.pc`, `wpe-platform-eden-2.0.pc`.

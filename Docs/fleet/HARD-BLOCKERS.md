@@ -23,7 +23,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
 
 ## Open — Upstream-First Cleanup Debt
-- **`CLEANUP-upstream-webkit` (Upstream-first refactor):** Replace hand-rolled `Frameworks/WebKit/{WKHTMLDOM,WKLayoutRender,WKJSBridge}.m` with real upstream WPE WebKit 2.54+ behind Apple `WKWebView` ABI (`arm64` + `amd64`, UNBLOCKED — `P8-FONT-3` landed).
+- **`CLEANUP-upstream-webkit` (Upstream-first refactor):** Replace hand-rolled `Frameworks/WebKit/{WKHTMLDOM,WKLayoutRender,WKJSBridge}.m` with real upstream WPE WebKit 2.54.5 behind Apple `WKWebView` ABI (`arm64` + `amd64`, **READY FOR `P8-WEB-3`** — `P8-WEB-2b` dual-arch engine + `WPEPlatform-Eden` `IOSurface` landed!).
 
 ## Maintenance
 - **Upstream-first replacement debt (see `ROADMAP.md`):** Never accept new from-scratch reimplementations of commodity protocols/engines/codecs.
