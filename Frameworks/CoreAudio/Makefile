@@ -9,13 +9,16 @@ SUBDIR =
 MK_WERROR = no
 MK_INSTALLLIB = no
 
-SRCS = AudioHardware.c HALEngine.c
-HEADERS = CoreAudio.h AudioHardware.h
+SRCS = AudioHardware.c HALEngine.c CATapDescription.m
+HEADERS = CoreAudio.h AudioHardware.h CATapDescription.h
 RESOURCES = Info.plist
 
 CFLAGS += -I${.CURDIR} -I${.CURDIR}/../../Services/coreaudiod -std=c11 -fblocks -Wall -Wextra -Wno-four-char-constants
-LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
-	-framework CoreFoundation -lSystem \
+LDFLAGS += -Wl,-syslibroot,${SYSROOT_DIR} \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
+	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
+	-framework Foundation -framework CoreFoundation -lobjc -lSystem \
 	-Wl,-current_version,5.0 -Wl,-compatibility_version,1.0
 
 fmwk-install-hook:

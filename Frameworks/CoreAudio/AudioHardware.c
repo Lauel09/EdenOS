@@ -25,6 +25,11 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#if defined(__BLOCKS__)
+#include <Block.h>
+#include <dispatch/dispatch.h>
+#endif
+
 /* ---- os_workgroup declarations (libdispatch, arch-neutral) ---- */
 
 typedef struct os_workgroup_s *ca_workgroup_t;
@@ -50,6 +55,24 @@ typedef struct {
     void                           *client_data;
     bool                            in_use;
 } ca_listener_t;
+
+#if defined(__BLOCKS__)
+typedef struct {
+    AudioObjectID                    obj_id;
+    AudioObjectPropertyAddress       addr;
+    dispatch_queue_t                 queue;
+    AudioObjectPropertyListenerBlock block;
+    const void                      *orig_block;
+    bool                             in_use;
+} ca_block_listener_t;
+#endif
+
+typedef struct {
+    AudioDeviceID device_id;
+    Float32       duck_level;
+    Float32       ramp_duration;
+    bool          active;
+} ca_duck_state_t;
 
 typedef struct {
     pthread_mutex_t          lock;
@@ -78,6 +101,10 @@ typedef struct {
 
     ca_workgroup_t           workgroup;
     ca_listener_t            listeners[CA_MAX_LISTENERS];
+#if defined(__BLOCKS__)
+    ca_block_listener_t      block_listeners[CA_MAX_LISTENERS];
+#endif
+    ca_duck_state_t          duck_states[CA_MAX_DEVICES];
 } ca_hal_client_t;
 
 static ca_hal_client_t g_hal = {
@@ -338,6 +365,10 @@ void ca_hal_notify_property(AudioObjectID obj_id,
                             AudioObjectPropertyElement elem) {
     ca_listener_t snapshot[CA_MAX_LISTENERS];
     size_t count = 0;
+#if defined(__BLOCKS__)
+    ca_block_listener_t bsnap[CA_MAX_LISTENERS];
+    size_t bcount = 0;
+#endif
 
     pthread_mutex_lock(&g_hal.lock);
     for (size_t i = 0; i < CA_MAX_LISTENERS; i++) {
@@ -351,12 +382,51 @@ void ca_hal_notify_property(AudioObjectID obj_id,
             snapshot[count++] = *l;
         }
     }
+#if defined(__BLOCKS__)
+    for (size_t i = 0; i < CA_MAX_LISTENERS; i++) {
+        ca_block_listener_t *bl = &g_hal.block_listeners[i];
+        if (!bl->in_use || !bl->block) continue;
+        if (bl->obj_id != obj_id) continue;
+        bool sel_ok   = (bl->addr.mSelector == sel || bl->addr.mSelector == kAudioObjectPropertyScopeWildcard);
+        bool scope_ok = (bl->addr.mScope == scope || bl->addr.mScope == kAudioObjectPropertyScopeWildcard);
+        bool elem_ok  = (bl->addr.mElement == elem || bl->addr.mElement == kAudioObjectPropertyElementWildcard);
+        if (sel_ok && scope_ok && elem_ok) {
+            bsnap[bcount] = *bl;
+            bsnap[bcount].block = Block_copy(bl->block);
+            if (bsnap[bcount].queue) {
+                dispatch_retain(bsnap[bcount].queue);
+            }
+            bcount++;
+        }
+    }
+#endif
     pthread_mutex_unlock(&g_hal.lock);
 
     AudioObjectPropertyAddress fired = { sel, scope, elem };
     for (size_t i = 0; i < count; i++) {
         snapshot[i].proc(obj_id, 1, &fired, snapshot[i].client_data);
     }
+#if defined(__BLOCKS__)
+    for (size_t i = 0; i < bcount; i++) {
+        AudioObjectPropertyListenerBlock blk = bsnap[i].block;
+        dispatch_queue_t q = bsnap[i].queue;
+        if (!blk) {
+            if (q) dispatch_release(q);
+            continue;
+        }
+        if (q) {
+            AudioObjectPropertyAddress fired_copy = fired;
+            dispatch_async(q, ^{
+                blk(1, &fired_copy);
+                Block_release(blk);
+            });
+            dispatch_release(q);
+        } else {
+            blk(1, &fired);
+            Block_release(blk);
+        }
+    }
+#endif
 }
 
 static void *ca_notify_thread_main(void *arg) {
@@ -613,7 +683,7 @@ static OSStatus hal_get_property(AudioObjectID oid,
             return write_prop_bytes(&s, sizeof(s), ioSize, outData);
         }
         if (sel == kAudioHardwarePropertyDevices || sel == kAudioObjectPropertyOwnedObjects) {
-            AudioDeviceID ids[CA_MAX_DEVICES];
+            AudioDeviceID ids[CA_MAX_DEVICES] = { 0 };
             pthread_mutex_lock(&g_hal.lock);
             uint32_t n = g_hal.device_count;
             for (uint32_t i = 0; i < n; i++) ids[i] = g_hal.devices[i].device_id;
@@ -1063,6 +1133,138 @@ OSStatus AudioObjectRemovePropertyListener(AudioObjectID inObjectID,
         }
     }
     pthread_mutex_unlock(&g_hal.lock);
+    return kAudioHardwareNoError;
+}
+
+static bool ca_is_valid_object(AudioObjectID inObjectID) {
+    if (inObjectID == kAudioObjectSystemObject) return true;
+    if (inObjectID == kAudioObjectUnknown) return false;
+    ca_refresh_devices();
+    bool is_stream = false;
+    bool is_in_stream = false;
+    pthread_mutex_lock(&g_hal.lock);
+    bool found = lookup_object_locked(inObjectID, NULL, &is_stream, &is_in_stream);
+    pthread_mutex_unlock(&g_hal.lock);
+    return found;
+}
+
+#if defined(__BLOCKS__)
+OSStatus AudioObjectAddPropertyListenerBlock(AudioObjectID inObjectID,
+                                             const AudioObjectPropertyAddress *inAddress,
+                                             dispatch_queue_t inDispatchQueue,
+                                             AudioObjectPropertyListenerBlock inListener) {
+    if (!inAddress || !inListener) return kAudioHardwareIllegalOperationError;
+    if (!ca_is_valid_object(inObjectID)) return kAudioHardwareBadObjectError;
+
+    pthread_mutex_lock(&g_hal.lock);
+    for (size_t i = 0; i < CA_MAX_LISTENERS; i++) {
+        ca_block_listener_t *bl = &g_hal.block_listeners[i];
+        if (bl->in_use && bl->obj_id == inObjectID &&
+            bl->addr.mSelector == inAddress->mSelector &&
+            bl->addr.mScope == inAddress->mScope &&
+            bl->addr.mElement == inAddress->mElement &&
+            bl->queue == inDispatchQueue &&
+            (bl->block == inListener || bl->orig_block == (const void *)inListener)) {
+            pthread_mutex_unlock(&g_hal.lock);
+            return kAudioHardwareIllegalOperationError;
+        }
+    }
+    for (size_t i = 0; i < CA_MAX_LISTENERS; i++) {
+        ca_block_listener_t *bl = &g_hal.block_listeners[i];
+        if (!bl->in_use) {
+            AudioObjectPropertyListenerBlock copied = Block_copy(inListener);
+            if (!copied) {
+                pthread_mutex_unlock(&g_hal.lock);
+                return kAudioHardwareUnspecifiedError;
+            }
+            if (inDispatchQueue) {
+                dispatch_retain(inDispatchQueue);
+            }
+            bl->obj_id     = inObjectID;
+            bl->addr       = *inAddress;
+            bl->queue      = inDispatchQueue;
+            bl->block      = copied;
+            bl->orig_block = (const void *)inListener;
+            bl->in_use     = true;
+            ca_ensure_notify_thread_locked();
+            pthread_mutex_unlock(&g_hal.lock);
+            return kAudioHardwareNoError;
+        }
+    }
+    pthread_mutex_unlock(&g_hal.lock);
+    return kAudioHardwareUnspecifiedError;
+}
+
+OSStatus AudioObjectRemovePropertyListenerBlock(AudioObjectID inObjectID,
+                                                const AudioObjectPropertyAddress *inAddress,
+                                                dispatch_queue_t inDispatchQueue,
+                                                AudioObjectPropertyListenerBlock inListener) {
+    if (!inAddress || !inListener) return kAudioHardwareIllegalOperationError;
+    if (!ca_is_valid_object(inObjectID)) return kAudioHardwareBadObjectError;
+
+    AudioObjectPropertyListenerBlock to_release = NULL;
+    dispatch_queue_t q_to_release = NULL;
+
+    pthread_mutex_lock(&g_hal.lock);
+    for (size_t i = 0; i < CA_MAX_LISTENERS; i++) {
+        ca_block_listener_t *bl = &g_hal.block_listeners[i];
+        if (bl->in_use && bl->obj_id == inObjectID &&
+            bl->addr.mSelector == inAddress->mSelector &&
+            bl->addr.mScope == inAddress->mScope &&
+            bl->addr.mElement == inAddress->mElement &&
+            bl->queue == inDispatchQueue &&
+            (bl->block == inListener || bl->orig_block == (const void *)inListener)) {
+            to_release     = bl->block;
+            q_to_release   = bl->queue;
+            bl->block      = NULL;
+            bl->orig_block = NULL;
+            bl->queue      = NULL;
+            bl->in_use     = false;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_hal.lock);
+
+    if (to_release) Block_release(to_release);
+    if (q_to_release) dispatch_release(q_to_release);
+    return kAudioHardwareNoError;
+}
+#endif
+
+/* ---- Device Ducking API ---- */
+
+OSStatus AudioDeviceDuck(AudioDeviceID inDevice,
+                         Float32 inDuckedLevel,
+                         const AudioTimeStamp *inStartTime,
+                         Float32 inRampDuration) {
+    (void)inStartTime;
+    if (inDevice == kAudioObjectUnknown || inDevice == kAudioObjectSystemObject ||
+        !ca_hal_is_valid_device(inDevice)) {
+        return kAudioHardwareBadDeviceError;
+    }
+
+    Float32 clamped_level = ca_clamp_scalar(inDuckedLevel);
+    Float32 clamped_ramp = (isnan(inRampDuration) || inRampDuration < 0.0f) ? 0.0f : inRampDuration;
+
+    pthread_mutex_lock(&g_hal.lock);
+    size_t slot = CA_MAX_DEVICES;
+    for (size_t i = 0; i < CA_MAX_DEVICES; i++) {
+        if (g_hal.duck_states[i].active && g_hal.duck_states[i].device_id == inDevice) {
+            slot = i;
+            break;
+        }
+        if (slot == CA_MAX_DEVICES && !g_hal.duck_states[i].active) {
+            slot = i;
+        }
+    }
+    if (slot < CA_MAX_DEVICES) {
+        g_hal.duck_states[slot].device_id     = inDevice;
+        g_hal.duck_states[slot].duck_level    = clamped_level;
+        g_hal.duck_states[slot].ramp_duration = clamped_ramp;
+        g_hal.duck_states[slot].active        = true;
+    }
+    pthread_mutex_unlock(&g_hal.lock);
+
     return kAudioHardwareNoError;
 }
 

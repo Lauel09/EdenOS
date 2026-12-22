@@ -291,6 +291,12 @@ typedef OSStatus (*AudioDeviceIOProc)(
 typedef AudioDeviceIOProc AudioDeviceIOProcID;
 
 #if defined(__BLOCKS__)
+#include <dispatch/dispatch.h>
+
+typedef void (^AudioObjectPropertyListenerBlock)(
+    UInt32                            inNumberAddresses,
+    const AudioObjectPropertyAddress *inAddresses);
+
 typedef void (^AudioDeviceIOBlock)(
     const AudioTimeStamp  *inNow,
     const AudioBufferList *inInputData,
@@ -344,6 +350,20 @@ CA_EXTERN OSStatus AudioObjectRemovePropertyListener(
     const AudioObjectPropertyAddress *inAddress,
     AudioObjectPropertyListenerProc   inListener,
     void                             *inClientData);
+
+#if defined(__BLOCKS__)
+CA_EXTERN OSStatus AudioObjectAddPropertyListenerBlock(
+    AudioObjectID                    inObjectID,
+    const AudioObjectPropertyAddress *inAddress,
+    dispatch_queue_t                 inDispatchQueue,
+    AudioObjectPropertyListenerBlock inListener);
+
+CA_EXTERN OSStatus AudioObjectRemovePropertyListenerBlock(
+    AudioObjectID                    inObjectID,
+    const AudioObjectPropertyAddress *inAddress,
+    dispatch_queue_t                 inDispatchQueue,
+    AudioObjectPropertyListenerBlock inListener);
+#endif
 
 /* ---- Aggregate Device API ---- */
 
@@ -418,6 +438,12 @@ CA_EXTERN OSStatus AudioDeviceTranslateTime(
     AudioObjectID         inDevice,
     const AudioTimeStamp *inTime,
     AudioTimeStamp       *outTime);
+
+CA_EXTERN OSStatus AudioDeviceDuck(
+    AudioDeviceID         inDevice,
+    Float32               inDuckedLevel,
+    const AudioTimeStamp *inStartTime,
+    Float32               inRampDuration);
 
 /* ---- HostTime API (SDK: CoreAudio/HostTime.h) ---- */
 
