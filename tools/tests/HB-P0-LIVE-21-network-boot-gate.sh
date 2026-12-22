@@ -115,7 +115,7 @@ run_cold_desktop_gate() {
 
     gate_info "[$_arch] Cold-booting desktop VM (eden-desktop.sh --arch $_arch --autologin --headless)"
     python3 - "$_arch" "$GATE_ROOT/tools/qemu/eden-desktop.sh" "$_img_dir" "$_serial" "$_qlog" "$TARGET_HOST" "$TARGET_URL" <<'PYEOF'
-import os, select, signal, subprocess, sys, time
+import atexit, os, select, signal, subprocess, sys, time
 
 arch, desktop_sh, img_dir, serial_path, qlog_path, target_host, target_url = sys.argv[1:8]
 
@@ -223,6 +223,10 @@ argv = [
 
 ser = open(serial_path, "wb", buffering=0)
 qlog = open(qlog_path, "wb", buffering=0)
+# A killed gate must not orphan QEMU (it runs in its own session): turn
+# TERM/HUP into a normal exit so cleanup runs, with a group kill as backstop.
+for _s in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(_s, lambda *_: sys.exit(143))
 p = subprocess.Popen(
     argv,
     stdin=subprocess.PIPE,
@@ -231,6 +235,7 @@ p = subprocess.Popen(
     bufsize=0,
     start_new_session=True,
 )
+atexit.register(lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))
 
 buf = bytearray()
 sent_login = False
