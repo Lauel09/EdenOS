@@ -3,7 +3,7 @@ FRAMEWORK = CoreServices
 FMWK_VERSION = A
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
-SRCS = CoreServices.c
+SRCS = CoreServices.c CoreServices_TEC.c CoreServices_AE.c
 HEADERS = CoreServices.h 
 
 RESOURCES=Info.plist English.lproj
@@ -27,7 +27,8 @@ LDFLAGS = -Wl,-current_version,1226.0.0 -Wl,-compatibility_version,1.0.0 \
 	-Wl,-reexport_framework,LaunchServices -Wl,-reexport_framework,Metadata \
 	-Wl,-reexport_framework,OSServices -Wl,-reexport_framework,SearchKit \
 	-Wl,-reexport_framework,SharedFileList \
-	-Wl,-reexported_symbols_list,${.CURDIR}/CoreServices.reexports -lSystem
+	-Wl,-reexported_symbols_list,${.CURDIR}/CoreServices.reexports \
+	${SYSROOT_DIR}/usr/lib/libicucore.A.dylib -lSystem
 
 CFN_SUBFW = ${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CFNetwork.framework
 CFNETWORK_HEADERS = CFFTPStream.h CFHost.h CFHTTPAuthentication.h CFHTTPMessage.h \
@@ -110,7 +111,7 @@ _stage_subframework_stubs: .PHONY
 	  _bin="${.OBJDIR}/stubs/$$_name"; \
 	  ${CC} -shared -dylib --sysroot=${EDEN_SDKROOT} \
 	    -mmacos-version-min=${MACOS_VERSION_MIN} \
-	    -o "$$_bin" ${ROOT_SOURCE_DIR}/tools/tests/B2-substub.c \
+	    -o "$$_bin" ${ROOT_SOURCE_DIR}/tools/tests/legacy/B2-substub.c \
 	    ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
 	    -Wl,-install_name,"$$_install" \
 	    -Wl,-current_version,$$_cur -Wl,-compatibility_version,$$_comp \

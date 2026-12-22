@@ -27,6 +27,7 @@ typedef UInt32 AEEventID;
 typedef Ptr AEDataStorageType;
 typedef AEDataStorageType *AEDataStorage;
 
+#pragma pack(push, 2)
 struct AEDesc {
     DescType descriptorType;
     AEDataStorage dataHandle;
@@ -38,6 +39,7 @@ struct AEKeyDesc {
     AEDesc descContent;
 };
 typedef struct AEKeyDesc AEKeyDesc;
+#pragma pack(pop)
 typedef AEDesc AEDescList;
 typedef AEDescList AERecord;
 typedef AEDesc AEAddressDesc;
@@ -74,10 +76,16 @@ enum {
     typeProcessSerialNumber = 'psn ',
     typeKernelProcessID = 'kpid',
     typeApplicationBundleID = 'bund',
-    typeApplicationURL = 'aprl'
+    typeApplicationURL = 'aprl',
+    typeWildCard = '****'
 };
 
 typedef SInt32 AESendMode;
+typedef SInt16 AESendPriority;
+enum {
+    kAENormalPriority = 0x0000,
+    kAEHighPriority = 0x0001
+};
 enum {
     kAENoReply = 0x00000001,
     kAEQueueReply = 0x00000002,
@@ -96,7 +104,17 @@ enum {
 
 enum {
     kAutoGenerateReturnID = -1,
-    kAnyTransactionID = 0
+    kAnyTransactionID = 0,
+    kAEDefaultTimeout = -1,
+    kNoTimeOut = -2
+};
+
+enum {
+    procNotFound = -600,
+    errAEDescNotFound = -1701,
+    errAEWrongDataType = -1703,
+    errAENotAEDesc = -1704,
+    errAEEventNotHandled = -1708
 };
 
 #endif /* __AEDATAMODEL__ */
@@ -223,6 +241,77 @@ extern OSStatus UCConvertSecondsToCFAbsoluteTime(UInt32 seconds, CFAbsoluteTime 
 
 extern const CFStringRef kUTTypeApplication;
 extern const CFStringRef kUTTypeBundle;
+extern const CFStringRef kUTTypeText;
+
+/* Apple Events (AE.framework) */
+extern OSStatus AESendMessage(const AppleEvent *event, AppleEvent *reply, AESendMode sendMode, long timeOutInTicks);
+extern OSErr    AEGetParamDesc(const AppleEvent *theAppleEvent, AEKeyword theAEKeyword, DescType desiredType, AEDesc *result);
+
+/* CarbonCore Gestalt */
+enum {
+    gestaltSystemVersion       = 'sysv',
+    gestaltSystemVersionMajor  = 'sys1',
+    gestaltSystemVersionMinor  = 'sys2',
+    gestaltSystemVersionBugFix = 'sys3',
+    gestaltSysArchitecture     = 'sysa',
+    gestalt68k                 = 1,
+    gestaltPowerPC             = 2,
+    gestaltIntel               = 10,
+    gestaltUndefSelectorErr    = -5551
+};
+extern OSErr Gestalt(OSType selector, SInt32 *response);
+
+/* CarbonCore TextCommon / TextEncodingConverter (TEC) */
+typedef UInt32 TextEncoding;
+typedef UInt32 TextEncodingBase;
+typedef UInt32 TextEncodingVariant;
+typedef UInt32 TextEncodingFormat;
+typedef struct OpaqueTECObjectRef *TECObjectRef;
+typedef unsigned long ByteCount;
+typedef UInt8 *TextPtr;
+typedef const UInt8 *ConstTextPtr;
+
+enum {
+    paramErr                      = -50,
+    kTextUnsupportedEncodingErr   = -8738,
+    kTextMalformedInputErr        = -8739,
+    kTextUndefinedElementErr      = -8740,
+    kTECCorruptConverterErr       = -8748,
+    kTECNoConversionPathErr       = -8749,
+    kTECBufferBelowMinimumSizeErr = -8750,
+    kTECPartialCharErr            = -8753,
+    kTECUnmappableElementErr      = -8754,
+    kTECIncompleteElementErr      = -8755,
+    kTECOutputBufferFullStatus    = -8785,
+    kTECUsedFallbacksStatus       = -8783
+};
+
+enum {
+    kTextEncodingDefaultVariant = 0,
+    kTextEncodingDefaultFormat  = 0,
+    kTextEncodingMacRoman       = 0x0000,
+    kTextEncodingMacJapanese    = 0x0001,
+    kTextEncodingUnicodeDefault = 0x0100,
+    kTextEncodingISOLatin1      = 0x0201,
+    kTextEncodingDOSJapanese    = 0x0420,
+    kTextEncodingWindowsLatin1  = 0x0500,
+    kTextEncodingUS_ASCII       = 0x0600,
+    kTextEncodingEUC_JP         = 0x0920,
+    kTextEncodingShiftJIS       = 0x0A01,
+    kUnicode16BitFormat         = 0,
+    kUnicodeUTF8Format          = 2,
+    kUnicodeUTF32Format         = 3,
+    kUnicodeUTF16BEFormat       = 4,
+    kUnicodeUTF16LEFormat       = 5,
+    kUnicodeUTF32BEFormat       = 6,
+    kUnicodeUTF32LEFormat       = 7
+};
+
+extern TextEncoding CreateTextEncoding(TextEncodingBase encodingBase, TextEncodingVariant encodingVariant, TextEncodingFormat encodingFormat);
+extern OSStatus TECCreateConverter(TECObjectRef *newEncodingConverter, TextEncoding inputEncoding, TextEncoding outputEncoding);
+extern OSStatus TECConvertText(TECObjectRef encodingConverter, ConstTextPtr inputBuffer, ByteCount inputBufferLength, ByteCount *actualInputLength, TextPtr outputBuffer, ByteCount outputBufferLength, ByteCount *actualOutputLength);
+extern OSStatus TECFlushText(TECObjectRef encodingConverter, TextPtr outputBuffer, ByteCount outputBufferLength, ByteCount *actualOutputLength);
+extern OSStatus TECDisposeConverter(TECObjectRef newEncodingConverter);
 
 #ifdef __cplusplus
 }

@@ -28,6 +28,94 @@ char CoreServicesVersionString[] = "@(#)PROGRAM:CoreServices  PROJECT:CoreServic
 /* LaunchServices UTType constants */
 const CFStringRef kUTTypeApplication = CFSTR("com.apple.application");
 const CFStringRef kUTTypeBundle      = CFSTR("com.apple.bundle");
+const CFStringRef kUTTypeText        = CFSTR("public.text");
+
+/* =========================================================================
+ * CarbonCore Gestalt
+ * ========================================================================= */
+static pthread_once_t s_gestalt_once = PTHREAD_ONCE_INIT;
+static SInt32 s_sys_major = 15;
+static SInt32 s_sys_minor = 0;
+static SInt32 s_sys_bugfix = 0;
+
+static void gestalt_init_version(void)
+{
+    FILE *f = fopen("/System/Library/CoreServices/SystemVersion.plist", "rb");
+    if (f == NULL) {
+        return;
+    }
+    char buf[4096];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+
+    const char *key = strstr(buf, "<key>ProductVersion</key>");
+    if (key == NULL) {
+        return;
+    }
+    const char *sopen = strstr(key, "<string>");
+    if (sopen == NULL) {
+        return;
+    }
+    sopen += 8;
+    int maj = 0;
+    int min = 0;
+    int fix = 0;
+    int parsed = sscanf(sopen, "%d.%d.%d", &maj, &min, &fix);
+    if (parsed >= 1 && maj > 0) {
+        s_sys_major = (SInt32)maj;
+        s_sys_minor = (parsed >= 2 && min >= 0) ? (SInt32)min : 0;
+        s_sys_bugfix = (parsed >= 3 && fix >= 0) ? (SInt32)fix : 0;
+    }
+}
+
+OSErr Gestalt(OSType selector, SInt32 *response)
+{
+    pthread_once(&s_gestalt_once, gestalt_init_version);
+    SInt32 val = 0;
+    switch (selector) {
+    case gestaltSystemVersion: {
+        SInt32 maj = s_sys_major;
+        SInt32 min = s_sys_minor;
+        SInt32 fix = s_sys_bugfix;
+        if (maj > 99) {
+            maj = 99;
+        }
+        if (min > 9) {
+            min = 9;
+        }
+        if (fix > 9) {
+            fix = 9;
+        }
+        val = ((maj / 10) << 12) | ((maj % 10) << 8) | (min << 4) | fix;
+        break;
+    }
+    case gestaltSystemVersionMajor:
+        val = s_sys_major;
+        break;
+    case gestaltSystemVersionMinor:
+        val = s_sys_minor;
+        break;
+    case gestaltSystemVersionBugFix:
+        val = s_sys_bugfix;
+        break;
+    case gestaltSysArchitecture:
+#if defined(__aarch64__) || defined(__arm64__)
+        val = 20; /* Apple Silicon (matches host macOS arm64 Gestalt('sysa')) */
+#elif defined(__x86_64__) || defined(__i386__)
+        val = gestaltIntel;
+#else
+        val = gestaltPowerPC;
+#endif
+        break;
+    default:
+        return (OSErr)gestaltUndefSelectorErr;
+    }
+    if (response != NULL) {
+        *response = val;
+    }
+    return 0;
+}
 
 /* US-QWERTY virtual keycode -> ASCII translation for UCKeyTranslate (CarbonCore). */
 static const uint8_t s_vk_lower[128] = {
