@@ -10,10 +10,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 */
 
+#include <Block.h>
+#include <dispatch/dispatch.h>
+#include <os/lock.h>
 #include <string.h>
 
 #import <Foundation/NSThread.h>
 #import <Foundation/NSAutoreleasePool.h>
+#import <Foundation/NSDictionary.h>
 #import <Foundation/NSLock.h>
 #import <Foundation/NSMutableArray.h>
 #import <Foundation/NSDebug.h>
@@ -21,260 +25,485 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSOperationQueue.h>
 #import <Foundation/NSRaise.h>
 
-static NSMutableArray *gEdenQueues = nil;
+static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQueue";
 
-@implementation NSOperationQueue
+@interface NSOperation (EdenOperationInternal)
+- (void)_edenAddFinishObserver:(void (^)(void))observer;
+@end
 
--init {
-	if (self = [super init]) {
-		workAvailable = [[NSCondition alloc] init];
-		suspendedCondition = [[NSCondition alloc] init];
-		allWorkDone = [[NSCondition alloc] init];
-		isSuspended = NO;
-		_operations = [[NSMutableArray alloc] init];
-		_maxConcurrentOperationCount = NSOperationQueueDefaultMaxConcurrentOperationCount;
-		_thread = [[NSThread alloc] initWithTarget: self selector: @selector( _workThread ) object: nil];
-		[_thread start];
-		@synchronized([NSOperationQueue class]) {
-			if (gEdenQueues == nil)
-				gEdenQueues = [[NSMutableArray alloc] init];
-			[gEdenQueues addObject: self];
-		}
-	}
-	return self;
+@interface _EdenOperationQueueBarrier : NSOperation {
+    void (^_barrierBlock)(void);
+}
+- (id)initWithBlock:(void (^)(void))block;
+- (BOOL)_edenIsBarrier;
+@end
+
+@implementation _EdenOperationQueueBarrier
+
+- (id)initWithBlock:(void (^)(void))block {
+    self = [super init];
+    if (self != nil) {
+        _barrierBlock = block ? Block_copy(block) : NULL;
+    }
+    return self;
 }
 
--(void) resume {
-   [suspendedCondition lock];
-	if (isSuspended) {
-		isSuspended = NO;
-		[suspendedCondition broadcast];
-	}
-	[suspendedCondition unlock];
+- (BOOL)_edenIsBarrier {
+    return YES;
 }
 
--(void) suspend {
-	[suspendedCondition lock];
-	isSuspended = YES;
-	[suspendedCondition unlock];
+- (void)main {
+    if (_barrierBlock != NULL) {
+        _barrierBlock();
+    }
 }
 
-
-- (void)stop
-{
-	[_thread cancel];
-	[self resume];
-	[workAvailable broadcast];
+- (void)dealloc {
+    if (_barrierBlock != NULL) {
+        Block_release(_barrierBlock);
+        _barrierBlock = NULL;
+    }
+    [super dealloc];
 }
 
+@end
 
-- (void)dealloc
-{
-	[self stop];
-	
-	[_operations release];
-	[_thread release];
-	[workAvailable release];
-	[suspendedCondition release];
-	@synchronized([NSOperationQueue class]) {
-		NSUInteger index = 0;
-		while (index < [gEdenQueues count]) {
-			if ([gEdenQueues objectAtIndex:index] == self)
-				[gEdenQueues removeObjectAtIndex:index];
-			else
-				index++;
-		}
-	}
-	
-	[super dealloc];
+@implementation NSOperationQueue {
+    os_unfair_lock _qLock;
+    dispatch_queue_t _dispatchQueue;
+    dispatch_queue_t _underlyingQueue;
+    dispatch_group_t _workGroup;
+    NSMutableArray *_activeOperations;
+    BOOL _barrierActive;
+    BOOL _isMainQueue;
 }
 
-- (void)addOperation: (NSOperation *)op
-{
-	@synchronized(self) {
-		[_operations addObject: op];
-		[_operations sortUsingSelector: @selector(comparePriority:)];
-	}
-	[workAvailable lock];
-	[workAvailable signal];
-	[workAvailable unlock];
+- (id)init {
+    self = [super init];
+    if (self != nil) {
+        _qLock = OS_UNFAIR_LOCK_INIT;
+        isSuspended = NO;
+        _operations = [[NSMutableArray alloc] init];
+        _activeOperations = [[NSMutableArray alloc] init];
+        _runningOperations = 0;
+        _maxConcurrentOperationCount = NSOperationQueueDefaultMaxConcurrentOperationCount;
+        _barrierActive = NO;
+        _isMainQueue = NO;
+        _underlyingQueue = NULL;
+        _dispatchQueue = dispatch_queue_create("org.edenos.NSOperationQueue", DISPATCH_QUEUE_CONCURRENT);
+        _workGroup = dispatch_group_create();
+    }
+    return self;
+}
+
+- (id)_initMainQueue {
+    self = [self init];
+    if (self != nil) {
+        _isMainQueue = YES;
+        _maxConcurrentOperationCount = 1;
+        dispatch_set_target_queue(_dispatchQueue, dispatch_get_main_queue());
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_operations release];
+    [_activeOperations release];
+    [_name release];
+    if (_dispatchQueue != NULL) {
+        dispatch_release(_dispatchQueue);
+        _dispatchQueue = NULL;
+    }
+    if (_underlyingQueue != NULL) {
+        dispatch_release(_underlyingQueue);
+        _underlyingQueue = NULL;
+    }
+    if (_workGroup != NULL) {
+        dispatch_release(_workGroup);
+        _workGroup = NULL;
+    }
+    [super dealloc];
+}
+
+- (void)_sortSegmentSinceLastBarrierLocked {
+    NSUInteger count = [_operations count];
+    if (count < 2) {
+        return;
+    }
+    NSUInteger start = count;
+    while (start > 0) {
+        id item = [_operations objectAtIndex:start - 1];
+        if ([item isKindOfClass:[_EdenOperationQueueBarrier class]]) {
+            break;
+        }
+        start--;
+    }
+    NSUInteger segLen = count - start;
+    if (segLen < 2) {
+        return;
+    }
+    /* Insertion sort preserves FIFO order for equal-priority operations. */
+    for (NSUInteger i = start + 1; i < count; i++) {
+        NSOperation *key = [_operations objectAtIndex:i];
+        NSOperationQueuePriority keyP = [key queuePriority];
+        NSUInteger j = i;
+        while (j > start) {
+            NSOperation *prev = [_operations objectAtIndex:j - 1];
+            if ([prev queuePriority] >= keyP) {
+                break;
+            }
+            [_operations replaceObjectAtIndex:j withObject:prev];
+            j--;
+        }
+        [_operations replaceObjectAtIndex:j withObject:key];
+    }
+}
+
+- (void)_schedule {
+    NSMutableArray *toLaunch = nil;
+    _EdenOperationQueueBarrier *barrierToLaunch = nil;
+    dispatch_queue_t targetQ = NULL;
+
+    os_unfair_lock_lock(&_qLock);
+    if (isSuspended || _barrierActive) {
+        os_unfair_lock_unlock(&_qLock);
+        return;
+    }
+
+    targetQ = _dispatchQueue;
+    if (targetQ != NULL) {
+        dispatch_retain(targetQ);
+    }
+
+    NSUInteger idx = 0;
+    while (idx < [_operations count]) {
+        NSOperation *op = [_operations objectAtIndex:idx];
+        if ([op isKindOfClass:[_EdenOperationQueueBarrier class]]) {
+            /* Barrier must wait until all earlier pending ops and active ops finish. */
+            if (idx == 0 && _runningOperations == 0) {
+                barrierToLaunch = [(_EdenOperationQueueBarrier *)op retain];
+                [_operations removeObjectAtIndex:0];
+                _barrierActive = YES;
+                _runningOperations++;
+            }
+            break;
+        }
+
+        if (_maxConcurrentOperationCount > 0 &&
+            (NSInteger)_runningOperations >= _maxConcurrentOperationCount) {
+            break;
+        }
+
+        if ([op isReady]) {
+            if (toLaunch == nil) {
+                toLaunch = [[NSMutableArray alloc] init];
+            }
+            [toLaunch addObject:op];
+            [_activeOperations addObject:op];
+            [_operations removeObjectAtIndex:idx];
+            _runningOperations++;
+            /* Do not increment idx because we removed the element at idx. */
+        } else {
+            idx++;
+        }
+    }
+    os_unfair_lock_unlock(&_qLock);
+
+    if (barrierToLaunch != nil && targetQ != NULL) {
+        [self retain];
+        dispatch_async(targetQ, ^{
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+            NSMutableDictionary *tdict = [[NSThread currentThread] threadDictionary];
+            id prevQ = [[tdict objectForKey:kEdenCurrentOperationQueueKey] retain];
+            [tdict setObject:self forKey:kEdenCurrentOperationQueueKey];
+
+            [barrierToLaunch start];
+
+            if (prevQ != nil) {
+                [tdict setObject:prevQ forKey:kEdenCurrentOperationQueueKey];
+                [prevQ release];
+            } else {
+                [tdict removeObjectForKey:kEdenCurrentOperationQueueKey];
+            }
+
+            os_unfair_lock_lock(&_qLock);
+            _barrierActive = NO;
+            if (_runningOperations > 0) {
+                _runningOperations--;
+            }
+            os_unfair_lock_unlock(&_qLock);
+
+            dispatch_group_leave(_workGroup);
+            [barrierToLaunch release];
+            [self _schedule];
+            [self release];
+            [pool release];
+        });
+    } else if (barrierToLaunch != nil) {
+        [barrierToLaunch release];
+    }
+
+    if (toLaunch != nil) {
+        if (targetQ != NULL) {
+            for (NSOperation *op in toLaunch) {
+                [op retain];
+                [self retain];
+                dispatch_async(targetQ, ^{
+                    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                    NSMutableDictionary *tdict = [[NSThread currentThread] threadDictionary];
+                    id prevQ = [[tdict objectForKey:kEdenCurrentOperationQueueKey] retain];
+                    [tdict setObject:self forKey:kEdenCurrentOperationQueueKey];
+
+                    [op start];
+
+                    if (prevQ != nil) {
+                        [tdict setObject:prevQ forKey:kEdenCurrentOperationQueueKey];
+                        [prevQ release];
+                    } else {
+                        [tdict removeObjectForKey:kEdenCurrentOperationQueueKey];
+                    }
+
+                    os_unfair_lock_lock(&_qLock);
+                    [_activeOperations removeObjectIdenticalTo:op];
+                    if (_runningOperations > 0) {
+                        _runningOperations--;
+                    }
+                    os_unfair_lock_unlock(&_qLock);
+
+                    dispatch_group_leave(_workGroup);
+                    [op release];
+                    [self _schedule];
+                    [self release];
+                    [pool release];
+                });
+            }
+        }
+        [toLaunch release];
+    }
+
+    if (targetQ != NULL) {
+        dispatch_release(targetQ);
+    }
+}
+
+- (void)_registerDependencyObserversForOperation:(NSOperation *)op {
+    NSArray *deps = [op dependencies];
+    for (NSOperation *dep in deps) {
+        if (![dep isFinished]) {
+            [self retain];
+            [dep _edenAddFinishObserver:^{
+                [self _schedule];
+                [self release];
+            }];
+        }
+    }
+}
+
+- (void)addOperation:(NSOperation *)op {
+    if (op == nil) {
+        return;
+    }
+    dispatch_group_enter(_workGroup);
+    os_unfair_lock_lock(&_qLock);
+    [_operations addObject:op];
+    [self _sortSegmentSinceLastBarrierLocked];
+    os_unfair_lock_unlock(&_qLock);
+
+    [self _registerDependencyObserversForOperation:op];
+    [self _schedule];
 }
 
 - (void)addOperations:(NSArray *)ops waitUntilFinished:(BOOL)wait {
-	@synchronized(self) {
-		[_operations addObjectsFromArray: ops];
-		[_operations sortUsingSelector: @selector(comparePriority:)];
-	}
-	[workAvailable lock];
-	[workAvailable broadcast];
-	[workAvailable unlock];
-	if (wait) {
-		[self waitUntilAllOperationsAreFinished];
-	}
+    if ([ops count] > 0) {
+        for (NSOperation *op in ops) {
+            if (op == nil) {
+                continue;
+            }
+            dispatch_group_enter(_workGroup);
+            os_unfair_lock_lock(&_qLock);
+            [_operations addObject:op];
+            os_unfair_lock_unlock(&_qLock);
+        }
+        os_unfair_lock_lock(&_qLock);
+        [self _sortSegmentSinceLastBarrierLocked];
+        os_unfair_lock_unlock(&_qLock);
+
+        for (NSOperation *op in ops) {
+            if (op != nil) {
+                [self _registerDependencyObserversForOperation:op];
+            }
+        }
+        [self _schedule];
+    }
+    if (wait) {
+        [self waitUntilAllOperationsAreFinished];
+    }
 }
 
 - (void)addOperationWithBlock:(void (^)(void))block {
-	[self addOperation:[NSBlockOperation blockOperationWithBlock:block]];
+    if (block == NULL) {
+        return;
+    }
+    [self addOperation:[NSBlockOperation blockOperationWithBlock:block]];
+}
+
+- (void)addBarrierBlock:(void (^)(void))barrier {
+    if (barrier == NULL) {
+        return;
+    }
+    _EdenOperationQueueBarrier *op = [[_EdenOperationQueueBarrier alloc] initWithBlock:barrier];
+    dispatch_group_enter(_workGroup);
+    os_unfair_lock_lock(&_qLock);
+    [_operations addObject:op];
+    os_unfair_lock_unlock(&_qLock);
+    [op release];
+
+    [self _schedule];
 }
 
 - (void)cancelAllOperations {
-	[[self operations] makeObjectsPerformSelector:@selector(cancel)];
+    NSArray *snapshot = [self operations];
+    for (NSOperation *op in snapshot) {
+        [op cancel];
+    }
 }
 
 - (NSInteger)maxConcurrentOperationCount {
-	return _maxConcurrentOperationCount;
+    os_unfair_lock_lock(&_qLock);
+    NSInteger c = _maxConcurrentOperationCount;
+    os_unfair_lock_unlock(&_qLock);
+    return c;
 }
 
 - (void)setMaxConcurrentOperationCount:(NSInteger)count {
-	if (count == 0)
-		[NSException raise:NSInvalidArgumentException format:@"maxConcurrentOperationCount cannot be 0"];
-	_maxConcurrentOperationCount = count;
+    if (count == 0) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"maxConcurrentOperationCount cannot be 0"];
+    }
+    os_unfair_lock_lock(&_qLock);
+    _maxConcurrentOperationCount = count;
+    os_unfair_lock_unlock(&_qLock);
+    [self _schedule];
+}
+
+- (dispatch_queue_t)underlyingQueue {
+    os_unfair_lock_lock(&_qLock);
+    dispatch_queue_t q = _underlyingQueue;
+    os_unfair_lock_unlock(&_qLock);
+    return q;
+}
+
+- (void)setUnderlyingQueue:(dispatch_queue_t)queue {
+    os_unfair_lock_lock(&_qLock);
+    if (_isMainQueue) {
+        os_unfair_lock_unlock(&_qLock);
+        return;
+    }
+    if (_underlyingQueue != queue) {
+        if (queue != NULL) {
+            dispatch_retain(queue);
+        }
+        if (_underlyingQueue != NULL) {
+            dispatch_release(_underlyingQueue);
+        }
+        _underlyingQueue = queue;
+        dispatch_queue_t target = _underlyingQueue ? _underlyingQueue
+            : dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+        dispatch_set_target_queue(_dispatchQueue, target);
+    }
+    os_unfair_lock_unlock(&_qLock);
 }
 
 - (NSString *)name {
-	return _name ? _name : [NSString stringWithFormat:@"NSOperationQueue %p", self];
+    os_unfair_lock_lock(&_qLock);
+    NSString *res = _name ? [_name retain] : nil;
+    os_unfair_lock_unlock(&_qLock);
+    return res ? [res autorelease] : [NSString stringWithFormat:@"NSOperationQueue %p", self];
 }
 
--(void)setName:(NSString *)newName {
-	if (_name != newName) {
-		[_name release];
-		_name = [newName copy];
-	}
+- (void)setName:(NSString *)newName {
+    NSString *copied = [newName copy];
+    os_unfair_lock_lock(&_qLock);
+    NSString *old = _name;
+    _name = copied;
+    os_unfair_lock_unlock(&_qLock);
+    [old release];
 }
 
 - (NSArray *)operations {
-	NSArray* curOps = nil;
-	@synchronized(self) {
-		curOps = [_operations copy];
-	}
-	return [curOps autorelease];
+    NSMutableArray *all = [[NSMutableArray alloc] init];
+    os_unfair_lock_lock(&_qLock);
+    for (NSOperation *op in _activeOperations) {
+        if (![op isKindOfClass:[_EdenOperationQueueBarrier class]]) {
+            [all addObject:op];
+        }
+    }
+    for (NSOperation *op in _operations) {
+        if (![op isKindOfClass:[_EdenOperationQueueBarrier class]]) {
+            [all addObject:op];
+        }
+    }
+    os_unfair_lock_unlock(&_qLock);
+    return [all autorelease];
 }
 
 - (NSUInteger)operationCount {
-    return [_operations count];
+    os_unfair_lock_lock(&_qLock);
+    NSUInteger count = 0;
+    for (NSOperation *op in _activeOperations) {
+        if (![op isKindOfClass:[_EdenOperationQueueBarrier class]]) {
+            count++;
+        }
+    }
+    for (NSOperation *op in _operations) {
+        if (![op isKindOfClass:[_EdenOperationQueueBarrier class]]) {
+            count++;
+        }
+    }
+    os_unfair_lock_unlock(&_qLock);
+    return count;
 }
 
 - (BOOL)isSuspended {
-	[suspendedCondition lock];
-	BOOL result = isSuspended;
-	[suspendedCondition unlock];
-	return result;
+    os_unfair_lock_lock(&_qLock);
+    BOOL result = isSuspended;
+    os_unfair_lock_unlock(&_qLock);
+    return result;
 }
 
--(void)setSuspended:(BOOL)suspend {
-	if (suspend)
-     [self suspend];
-	else
-     [self resume];
+- (void)setSuspended:(BOOL)suspend {
+    os_unfair_lock_lock(&_qLock);
+    BOOL wasSuspended = isSuspended;
+    isSuspended = suspend;
+    os_unfair_lock_unlock(&_qLock);
+    if (wasSuspended && !suspend) {
+        [self _schedule];
+    }
 }
 
--(BOOL) hasMoreWork {
-	@synchronized(self) {
-		return [_operations count] > 0;
-	}	
-	return NO;
+- (void)waitUntilAllOperationsAreFinished {
+    dispatch_group_wait(_workGroup, DISPATCH_TIME_FOREVER);
 }
 
--(BOOL)_hasWorkIncludingRunning {
-	@synchronized(self) {
-		return [_operations count] > 0 || _runningOperations > 0;
-	}
++ (id)currentQueue {
+    NSMutableDictionary *tdict = [[NSThread currentThread] threadDictionary];
+    NSOperationQueue *q = [tdict objectForKey:kEdenCurrentOperationQueueKey];
+    if (q != nil) {
+        return q;
+    }
+    if ([NSThread isMainThread]) {
+        return [self mainQueue];
+    }
+    return nil;
 }
 
--(void)waitUntilAllOperationsAreFinished {
-	[allWorkDone lock];
-	while ([self _hasWorkIncludingRunning])
-		[allWorkDone wait];
-	[allWorkDone unlock];
-}
-
-- (void)_workThread
-{
-	NSAutoreleasePool *outerPool = [[NSAutoreleasePool alloc] init];
-	
-	NSThread *thread = [NSThread currentThread];
-	
-	BOOL didRun = NO;
-	while( ![thread isCancelled] )
-	{
-		NSAutoreleasePool *innerPool = [[NSAutoreleasePool alloc] init];
-
-		[suspendedCondition lock];
-        
-		while (isSuspended)
-         [suspendedCondition wait];
-         
-		[suspendedCondition unlock];
-		
-		if( !didRun ) {
-			[workAvailable lock];
-            
-            if(![self hasMoreWork]){
-             [allWorkDone signal];
-            }
-            
-			while (![self hasMoreWork] && ![thread isCancelled])
-             [workAvailable wait];
-
-			[workAvailable unlock];
-		}
-		
-		id op = nil;
-		@synchronized(self) {
-			// Find an operation that can be run
-			NSUInteger index = 0;
-			NSUInteger count = [_operations count];
-			while (op == nil && index < count) {
-				op = [_operations objectAtIndex: index];
-				if ([op isReady]) {
-					[op retain]; // we're going to remove it from the queue - so make sure it doesn't die on us
-					[_operations removeObjectAtIndex: index];
-				} else {
-					// Try the another one
-					op = nil;
-				}
-				index++;
-			}	
-		}
-		if (op) {
-			@synchronized(self) { _runningOperations++; }
-			[op start];
-			@synchronized(self) { _runningOperations--; }
-			[op release];
-			[allWorkDone lock];
-			[allWorkDone signal];
-			[allWorkDone unlock];
-		}
-		[innerPool release];
-	}
-
-	[outerPool release];
-}
-
-+ (id)currentQueue
-{
-	NSThread *thread = [NSThread currentThread];
-	@synchronized([NSOperationQueue class]) {
-		NSUInteger i, count = [gEdenQueues count];
-		for (i = 0; i < count; i++) {
-			NSOperationQueue *queue = [gEdenQueues objectAtIndex:i];
-			if (queue->_thread == thread)
-				return queue;
-		}
-	}
-	return nil;
-}
-
-+ (id)mainQueue
-{
-	static NSOperationQueue *mainQueue = nil;
-	@synchronized([NSOperationQueue class]) {
-		if (mainQueue == nil) {
-			mainQueue = [[NSOperationQueue alloc] init];
-			[mainQueue setMaxConcurrentOperationCount:1];
-		}
-	}
-	return mainQueue;
++ (id)mainQueue {
+    static NSOperationQueue *mainQueue = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        mainQueue = [[NSOperationQueue alloc] _initMainQueue];
+    });
+    return mainQueue;
 }
 
 @end

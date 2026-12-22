@@ -10,6 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 */
 
+#include <Block.h>
+#include <dispatch/dispatch.h>
+#include <os/lock.h>
 #import <Foundation/NSOperation.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSMethodSignature.h>
@@ -17,139 +20,287 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSInvocation.h>
-#include <Block.h>
 
-@implementation NSOperation
-
--(void)main {
-	NSLog( @"NSOperation is an abstract class, implement -[%@ %@]", [self class], NSStringFromSelector( _cmd ) );
-	[self doesNotRecognizeSelector: _cmd];
+@implementation NSOperation {
+    os_unfair_lock _opLock;
+    NSMutableArray *_finishObservers;
+    dispatch_semaphore_t _finishSem;
 }
 
--(NSArray *)dependencies {
-	return dependencies;
+- (id)init {
+    self = [super init];
+    if (self != nil) {
+        _opLock = OS_UNFAIR_LOCK_INIT;
+        _finishObservers = nil;
+        _finishSem = NULL;
+    }
+    return self;
 }
 
--(void)addDependency:(NSOperation *)operation {
-	if (nil == dependencies) {
-		dependencies = [[NSMutableArray alloc] init];
-	}
-	[dependencies addObject: operation];
+- (void)main {
+    NSLog(@"NSOperation is an abstract class, implement -[%@ %@]", [self class], NSStringFromSelector(_cmd));
+    [self doesNotRecognizeSelector:_cmd];
 }
 
--(void)removeDependency:(NSOperation *)operation {
-	if (nil != dependencies) {
-		[dependencies removeObject: operation];
-	}
+- (NSArray *)dependencies {
+    os_unfair_lock_lock(&_opLock);
+    NSArray *copy = dependencies ? [[NSArray alloc] initWithArray:dependencies] : [[NSArray alloc] init];
+    os_unfair_lock_unlock(&_opLock);
+    return [copy autorelease];
 }
 
--(NSOperationQueuePriority)queuePriority {
-	return priority;
+- (void)addDependency:(NSOperation *)operation {
+    if (operation == nil || operation == self) {
+        return;
+    }
+    os_unfair_lock_lock(&_opLock);
+    if (dependencies == nil) {
+        dependencies = [[NSMutableArray alloc] init];
+    }
+    if (![dependencies containsObject:operation]) {
+        [dependencies addObject:operation];
+    }
+    os_unfair_lock_unlock(&_opLock);
 }
 
--(void)setQueuePriority:(NSOperationQueuePriority)newPriority {
-	// Queue priority is supposed to be coerced into one of the legit values
-	if (newPriority < NSOperationQueuePriorityVeryLow) {
-		newPriority = NSOperationQueuePriorityVeryLow;
-	}
-	else if (newPriority < NSOperationQueuePriorityLow) {
-		newPriority = NSOperationQueuePriorityLow;
-	}
-	else if (newPriority > NSOperationQueuePriorityVeryHigh) {
-		newPriority = NSOperationQueuePriorityVeryHigh;
-	}
-	else if (newPriority > NSOperationQueuePriorityHigh) {
-		newPriority = NSOperationQueuePriorityHigh;
-	}
-	else {
-		newPriority = NSOperationQueuePriorityNormal;
-	}
-	
-	priority = newPriority;
+- (void)removeDependency:(NSOperation *)operation {
+    if (operation == nil) {
+        return;
+    }
+    os_unfair_lock_lock(&_opLock);
+    if (dependencies != nil) {
+        [dependencies removeObject:operation];
+    }
+    os_unfair_lock_unlock(&_opLock);
 }
 
-- (NSComparisonResult)comparePriority:(NSOperation*)op
-{
-	if ([op queuePriority] > priority) {
-		return NSOrderedDescending;
-	}
-	if ([op queuePriority] < priority) {
-		return NSOrderedAscending;
-	}
-	return NSOrderedSame;
+- (void)_edenAddFinishObserver:(void (^)(void))observer {
+    if (observer == NULL) {
+        return;
+    }
+    BOOL alreadyFinished = NO;
+    os_unfair_lock_lock(&_opLock);
+    if (finished) {
+        alreadyFinished = YES;
+    } else {
+        if (_finishObservers == nil) {
+            _finishObservers = [[NSMutableArray alloc] init];
+        }
+        void (^copied)(void) = Block_copy(observer);
+        [_finishObservers addObject:(id)copied];
+        Block_release(copied);
+    }
+    os_unfair_lock_unlock(&_opLock);
+
+    if (alreadyFinished) {
+        observer();
+    }
 }
 
--(BOOL)isCancelled {
-	return cancelled;
+- (void)_edenNotifyFinished {
+    NSArray *observers = nil;
+    dispatch_semaphore_t sem = NULL;
+
+    os_unfair_lock_lock(&_opLock);
+    if (_finishObservers != nil) {
+        observers = _finishObservers;
+        _finishObservers = nil;
+    }
+    sem = _finishSem;
+    os_unfair_lock_unlock(&_opLock);
+
+    if (sem != NULL) {
+        dispatch_semaphore_signal(sem);
+    }
+    if (observers != nil) {
+        for (id blkObj in observers) {
+            void (^blk)(void) = (void (^)(void))blkObj;
+            blk();
+        }
+        [observers release];
+    }
 }
 
--(void)cancel {
-	[self willChangeValueForKey: @"isCancelled"];
-	cancelled = 1;
-	[self didChangeValueForKey: @"isCancelled"];
+- (NSOperationQueuePriority)queuePriority {
+    os_unfair_lock_lock(&_opLock);
+    NSOperationQueuePriority p = priority;
+    os_unfair_lock_unlock(&_opLock);
+    return p;
 }
 
--(BOOL)isConcurrent {
-	return NO;
+- (void)setQueuePriority:(NSOperationQueuePriority)newPriority {
+    if (newPriority <= NSOperationQueuePriorityVeryLow) {
+        newPriority = NSOperationQueuePriorityVeryLow;
+    } else if (newPriority <= NSOperationQueuePriorityLow) {
+        newPriority = NSOperationQueuePriorityLow;
+    } else if (newPriority >= NSOperationQueuePriorityVeryHigh) {
+        newPriority = NSOperationQueuePriorityVeryHigh;
+    } else if (newPriority >= NSOperationQueuePriorityHigh) {
+        newPriority = NSOperationQueuePriorityHigh;
+    } else {
+        newPriority = NSOperationQueuePriorityNormal;
+    }
+    os_unfair_lock_lock(&_opLock);
+    priority = newPriority;
+    os_unfair_lock_unlock(&_opLock);
 }
 
--(BOOL)isExecuting {
-	return executing;
+- (NSComparisonResult)comparePriority:(NSOperation *)op {
+    NSOperationQueuePriority selfP = [self queuePriority];
+    NSOperationQueuePriority otherP = [op queuePriority];
+    if (otherP > selfP) {
+        return NSOrderedDescending;
+    }
+    if (otherP < selfP) {
+        return NSOrderedAscending;
+    }
+    return NSOrderedSame;
 }
 
--(BOOL)isFinished {
-	return finished;
+- (BOOL)isCancelled {
+    os_unfair_lock_lock(&_opLock);
+    BOOL c = cancelled ? YES : NO;
+    os_unfair_lock_unlock(&_opLock);
+    return c;
 }
 
--(BOOL)isReady {
-	for (NSOperation *op in dependencies) {
-    if (![op isFinished])
-     return NO;
-	}
-	return YES;
+- (void)cancel {
+    [self willChangeValueForKey:@"isCancelled"];
+    os_unfair_lock_lock(&_opLock);
+    cancelled = 1;
+    os_unfair_lock_unlock(&_opLock);
+    [self didChangeValueForKey:@"isCancelled"];
 }
 
--(void)setCompletionBlock:(void (^)(void))block {
-	if (completionBlock != block) {
-		Block_release(completionBlock);
-		completionBlock = Block_copy(block);
-	}
+- (BOOL)isConcurrent {
+    return NO;
 }
 
--(void (^)(void))completionBlock {
-	return completionBlock;
+- (BOOL)isAsynchronous {
+    return [self isConcurrent];
 }
 
--(void)start {
-	if (!executing && !finished) {
-		if (!cancelled) {
-			[self willChangeValueForKey: @"isExecuting"];
-			executing = 1;
-			[self didChangeValueForKey: @"isExecuting"];
-			
-			[self main];
-		}
-		
-		[self willChangeValueForKey: @"isExecuting"];
-		[self willChangeValueForKey: @"isFinished"];
-		executing = 0;
-		finished = 1;
-		[self didChangeValueForKey: @"isFinished"];
-		[self didChangeValueForKey: @"isExecuting"];
-	}
-
-	if (completionBlock != NULL) {
-		void (^block)(void) = completionBlock;
-		completionBlock = NULL;
-		block();
-		Block_release(block);
-	}
+- (BOOL)isExecuting {
+    os_unfair_lock_lock(&_opLock);
+    BOOL e = executing ? YES : NO;
+    os_unfair_lock_unlock(&_opLock);
+    return e;
 }
 
--(void)dealloc {
-   [dependencies release];
-	Block_release(completionBlock);
-	[super dealloc];
+- (BOOL)isFinished {
+    os_unfair_lock_lock(&_opLock);
+    BOOL f = finished ? YES : NO;
+    os_unfair_lock_unlock(&_opLock);
+    return f;
+}
+
+- (BOOL)isReady {
+    os_unfair_lock_lock(&_opLock);
+    NSArray *deps = dependencies ? [[NSArray alloc] initWithArray:dependencies] : nil;
+    os_unfair_lock_unlock(&_opLock);
+
+    BOOL ready = YES;
+    if (deps != nil) {
+        for (NSOperation *op in deps) {
+            if (![op isFinished]) {
+                ready = NO;
+                break;
+            }
+        }
+        [deps release];
+    }
+    return ready;
+}
+
+- (void)setCompletionBlock:(void (^)(void))block {
+    void (^copied)(void) = block ? Block_copy(block) : NULL;
+    os_unfair_lock_lock(&_opLock);
+    void (^old)(void) = completionBlock;
+    completionBlock = copied;
+    os_unfair_lock_unlock(&_opLock);
+    if (old != NULL) {
+        Block_release(old);
+    }
+}
+
+- (void (^)(void))completionBlock {
+    os_unfair_lock_lock(&_opLock);
+    void (^block)(void) = completionBlock ? Block_copy(completionBlock) : NULL;
+    os_unfair_lock_unlock(&_opLock);
+    return block ? [block autorelease] : NULL;
+}
+
+- (void)waitUntilFinished {
+    os_unfair_lock_lock(&_opLock);
+    if (finished) {
+        os_unfair_lock_unlock(&_opLock);
+        return;
+    }
+    if (_finishSem == NULL) {
+        _finishSem = dispatch_semaphore_create(0);
+    }
+    dispatch_semaphore_t sem = _finishSem;
+    dispatch_retain(sem);
+    os_unfair_lock_unlock(&_opLock);
+
+    dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+    dispatch_semaphore_signal(sem);
+    dispatch_release(sem);
+}
+
+- (void)start {
+    os_unfair_lock_lock(&_opLock);
+    BOOL shouldRun = (!executing && !finished);
+    BOOL wasCancelled = (cancelled != 0);
+    os_unfair_lock_unlock(&_opLock);
+
+    if (shouldRun) {
+        if (!wasCancelled) {
+            [self willChangeValueForKey:@"isExecuting"];
+            os_unfair_lock_lock(&_opLock);
+            executing = 1;
+            os_unfair_lock_unlock(&_opLock);
+            [self didChangeValueForKey:@"isExecuting"];
+
+            [self main];
+        }
+
+        [self willChangeValueForKey:@"isExecuting"];
+        [self willChangeValueForKey:@"isFinished"];
+        os_unfair_lock_lock(&_opLock);
+        executing = 0;
+        finished = 1;
+        os_unfair_lock_unlock(&_opLock);
+        [self didChangeValueForKey:@"isFinished"];
+        [self didChangeValueForKey:@"isExecuting"];
+
+        [self _edenNotifyFinished];
+    }
+
+    void (^block)(void) = NULL;
+    os_unfair_lock_lock(&_opLock);
+    block = completionBlock;
+    completionBlock = NULL;
+    os_unfair_lock_unlock(&_opLock);
+
+    if (block != NULL) {
+        block();
+        Block_release(block);
+    }
+}
+
+- (void)dealloc {
+    [dependencies release];
+    [_finishObservers release];
+    if (completionBlock != NULL) {
+        Block_release(completionBlock);
+        completionBlock = NULL;
+    }
+    if (_finishSem != NULL) {
+        dispatch_release(_finishSem);
+        _finishSem = NULL;
+    }
+    [super dealloc];
 }
 
 static NSString *NSStringFromQueuePriority(NSOperationQueuePriority priority) {
@@ -165,12 +316,12 @@ static NSString *NSStringFromQueuePriority(NSOperationQueuePriority priority) {
         case NSOperationQueuePriorityVeryHigh:
             return @"very high";
         default:
-            return [NSString stringWithFormat: @"%d", priority];
+            return [NSString stringWithFormat:@"%ld", (long)priority];
     }
 }
 
 - (NSString *)description {
-    return [NSString stringWithFormat: @"%@, priority: %@", [super description], NSStringFromQueuePriority(priority)];
+    return [NSString stringWithFormat:@"%@, priority: %@", [super description], NSStringFromQueuePriority([self queuePriority])];
 }
 
 @end
@@ -178,67 +329,64 @@ static NSString *NSStringFromQueuePriority(NSOperationQueuePriority priority) {
 NSString * const NSInvocationOperationVoidResultException = @"NSInvocationOperationVoidResultException";
 NSString * const NSInvocationOperationCancelledException = @"NSInvocationOperationCancelledException";
 
-
 @implementation NSInvocationOperation
 
--init {
-   [self release];
-   return nil;
-}
-
--initWithInvocation:(NSInvocation *)invocation {
-   if([super init]==nil)
+- (id)init {
+    [self release];
     return nil;
-    
-   _invocation = [invocation retain];
-   [_invocation retainArguments];
-   
-	return self;
 }
 
--initWithTarget:target selector:(SEL)selector object:argument {
-   NSMethodSignature *signature=[target methodSignatureForSelector:selector];
-   NSInvocation      *invocation=[NSInvocation invocationWithMethodSignature:signature];
-	
-   [invocation setTarget:target];
-   [invocation setSelector:selector];
-	if ([signature numberOfArguments] > 2) {
-		[invocation setArgument:&argument atIndex:2];
-	}
-	return [self initWithInvocation:invocation];
+- (id)initWithInvocation:(NSInvocation *)invocation {
+    if ([super init] == nil) {
+        return nil;
+    }
+    _invocation = [invocation retain];
+    [_invocation retainArguments];
+    return self;
 }
 
--(NSInvocation *)invocation {
-	return _invocation;
+- (id)initWithTarget:(id)target selector:(SEL)selector object:(id)argument {
+    NSMethodSignature *signature = [target methodSignatureForSelector:selector];
+    NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+
+    [invocation setTarget:target];
+    [invocation setSelector:selector];
+    if ([signature numberOfArguments] > 2) {
+        [invocation setArgument:&argument atIndex:2];
+    }
+    return [self initWithInvocation:invocation];
 }
 
--result {
-   if ([self isCancelled])
-    [NSException raise: NSInvocationOperationCancelledException format: @"" ];
-
-	id result = 0;
-	
-   if ([[_invocation methodSignature] methodReturnLength] != sizeof( result ))
-    [NSException raise: NSInvocationOperationVoidResultException format: @""];
-	
-   [_invocation getReturnValue: &result];
-	return result;
+- (NSInvocation *)invocation {
+    return _invocation;
 }
 
--(void)dealloc {
-   [_invocation release];
-	[super dealloc];
+- (id)result {
+    if ([self isCancelled]) {
+        [NSException raise:NSInvocationOperationCancelledException format:@""];
+    }
+
+    id result = 0;
+    if ([[_invocation methodSignature] methodReturnLength] != sizeof(result)) {
+        [NSException raise:NSInvocationOperationVoidResultException format:@""];
+    }
+    [_invocation getReturnValue:&result];
+    return result;
 }
 
--(void)main {
-   [_invocation invoke];
+- (void)dealloc {
+    [_invocation release];
+    [super dealloc];
+}
+
+- (void)main {
+    [_invocation invoke];
 }
 
 #pragma mark - Debugging
 
 - (NSString *)description {
-    return [NSString stringWithFormat: @"%@, selector: %@", [super description], NSStringFromSelector([_invocation selector])];
+    return [NSString stringWithFormat:@"%@, selector: %@", [super description], NSStringFromSelector([_invocation selector])];
 }
 
 @end
-
