@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/xattr.h>
@@ -22,6 +23,17 @@ _Static_assert(sizeof(FSCatalogInfo) == 148, "FSCatalogInfo must be 148 bytes");
 _Static_assert(offsetof(FSCatalogInfo, createDate) == 16, "createDate offset mismatch");
 _Static_assert(offsetof(FSCatalogInfo, dataLogicalSize) == 108, "dataLogicalSize offset mismatch");
 _Static_assert(sizeof(HFSUniStr255) == 512, "HFSUniStr255 must be 512 bytes");
+_Static_assert(sizeof(GetVolParmsInfoBuffer) == 44, "GetVolParmsInfoBuffer must be 44 bytes");
+_Static_assert(offsetof(GetVolParmsInfoBuffer, vMAttrib) == 2, "vMAttrib offset mismatch");
+_Static_assert(offsetof(GetVolParmsInfoBuffer, vMLocalHand) == 6, "vMLocalHand offset mismatch");
+_Static_assert(offsetof(GetVolParmsInfoBuffer, vMExtendedAttributes) == 24, "vMExtendedAttributes offset mismatch");
+_Static_assert(offsetof(GetVolParmsInfoBuffer, vMDeviceID) == 28, "vMDeviceID offset mismatch");
+_Static_assert(offsetof(GetVolParmsInfoBuffer, vMMaxNameLength) == 36, "vMMaxNameLength offset mismatch");
+_Static_assert(sizeof(AliasRecord) == 6, "AliasRecord must be 6 bytes");
+_Static_assert(sizeof(FSAliasInfo) == 42, "FSAliasInfo must be 42 bytes");
+_Static_assert(offsetof(FSAliasInfo, parentDirID) == 24, "parentDirID offset mismatch");
+_Static_assert(offsetof(FSAliasInfo, volumeIsBootVolume) == 36, "volumeIsBootVolume offset mismatch");
+_Static_assert(offsetof(FSAliasInfo, isDirectory) == 40, "isDirectory offset mismatch");
 
 double CoreServicesVersionNumber = 1226.0;
 char CoreServicesVersionString[] = "@(#)PROGRAM:CoreServices  PROJECT:CoreServices-1226\n";
@@ -696,4 +708,462 @@ OSStatus CSBackupSetItemExcluded(CFURLRef item, Boolean exclude, Boolean exclude
         return (OSStatus)(100000 + errno);
     }
     return 0;
+}
+
+/* =========================================================================
+ * CarbonCore Memory Manager: Handle table (PtrToHand, DisposeHandle,
+ * GetHandleSize, HLock, HUnlock)
+ * ========================================================================= */
+#define EDEN_HANDLE_MAGIC   0x4544484DU /* 'EDHM' */
+#define EDEN_HANDLE_BUCKETS 256U
+
+#define EDEN_NO_ERR         0
+#define EDEN_NSV_ERR        (-35)
+#define EDEN_MEM_FULL_ERR   (-108)
+#define EDEN_NIL_HANDLE_ERR (-109)
+#define EDEN_MEM_BC_ERR     (-116)
+
+typedef struct eden_handle_entry {
+    Ptr                       master_ptr; /* &master_ptr is the Handle returned to callers */
+    Size                      size;
+    int                       locked;
+    uint32_t                  magic;
+    struct eden_handle_entry *next;
+} eden_handle_entry_t;
+
+static pthread_mutex_t      s_handle_lock = PTHREAD_MUTEX_INITIALIZER;
+static eden_handle_entry_t *s_handle_buckets[EDEN_HANDLE_BUCKETS];
+static _Thread_local OSErr  s_mem_err = 0;
+
+static size_t handle_bucket_idx(Handle h)
+{
+    uintptr_t v = (uintptr_t)h;
+    return (size_t)((v >> 4) ^ (v >> 12)) & (EDEN_HANDLE_BUCKETS - 1U);
+}
+
+static eden_handle_entry_t *handle_find_locked(Handle h)
+{
+    if (h == NULL) {
+        return NULL;
+    }
+    eden_handle_entry_t *cur = s_handle_buckets[handle_bucket_idx(h)];
+    while (cur != NULL) {
+        if (&cur->master_ptr == h && cur->magic == EDEN_HANDLE_MAGIC) {
+            return cur;
+        }
+        cur = cur->next;
+    }
+    return NULL;
+}
+
+OSErr PtrToHand(const void *srcPtr, Handle *dstHndl, long size)
+{
+    if (dstHndl == NULL) {
+        s_mem_err = (OSErr)paramErr;
+        return (OSErr)paramErr;
+    }
+    *dstHndl = NULL;
+    if (size < 0) {
+        s_mem_err = (OSErr)EDEN_MEM_BC_ERR;
+        return (OSErr)EDEN_MEM_BC_ERR;
+    }
+    if (size > 0 && srcPtr == NULL) {
+        s_mem_err = (OSErr)paramErr;
+        return (OSErr)paramErr;
+    }
+
+    eden_handle_entry_t *entry = (eden_handle_entry_t *)calloc(1, sizeof(*entry));
+    if (entry == NULL) {
+        s_mem_err = (OSErr)EDEN_MEM_FULL_ERR;
+        return (OSErr)EDEN_MEM_FULL_ERR;
+    }
+    size_t alloc_sz = (size > 0) ? (size_t)size : 1U;
+    char  *buf      = (char *)malloc(alloc_sz);
+    if (buf == NULL) {
+        free(entry);
+        s_mem_err = (OSErr)EDEN_MEM_FULL_ERR;
+        return (OSErr)EDEN_MEM_FULL_ERR;
+    }
+    if (size > 0) {
+        memcpy(buf, srcPtr, (size_t)size);
+    } else {
+        buf[0] = '\0';
+    }
+
+    entry->master_ptr = buf;
+    entry->size       = (Size)size;
+    entry->locked     = 0;
+    entry->magic      = EDEN_HANDLE_MAGIC;
+
+    Handle h = &entry->master_ptr;
+    size_t b = handle_bucket_idx(h);
+    pthread_mutex_lock(&s_handle_lock);
+    entry->next         = s_handle_buckets[b];
+    s_handle_buckets[b] = entry;
+    pthread_mutex_unlock(&s_handle_lock);
+
+    *dstHndl  = h;
+    s_mem_err = EDEN_NO_ERR;
+    return EDEN_NO_ERR;
+}
+
+void DisposeHandle(Handle h)
+{
+    if (h == NULL) {
+        s_mem_err = EDEN_NO_ERR;
+        return;
+    }
+    size_t b = handle_bucket_idx(h);
+    pthread_mutex_lock(&s_handle_lock);
+    eden_handle_entry_t **pp  = &s_handle_buckets[b];
+    eden_handle_entry_t  *cur = *pp;
+    while (cur != NULL) {
+        if (&cur->master_ptr == h && cur->magic == EDEN_HANDLE_MAGIC) {
+            *pp = cur->next;
+            pthread_mutex_unlock(&s_handle_lock);
+            cur->magic = 0;
+            free(cur->master_ptr);
+            cur->master_ptr = NULL;
+            free(cur);
+            s_mem_err = EDEN_NO_ERR;
+            return;
+        }
+        pp  = &cur->next;
+        cur = cur->next;
+    }
+    pthread_mutex_unlock(&s_handle_lock);
+    s_mem_err = (OSErr)EDEN_NIL_HANDLE_ERR;
+}
+
+Size GetHandleSize(Handle h)
+{
+    if (h == NULL) {
+        s_mem_err = (OSErr)EDEN_NIL_HANDLE_ERR;
+        return 0;
+    }
+    pthread_mutex_lock(&s_handle_lock);
+    eden_handle_entry_t *entry = handle_find_locked(h);
+    Size                 sz    = 0;
+    if (entry != NULL) {
+        sz        = entry->size;
+        s_mem_err = EDEN_NO_ERR;
+    } else {
+        s_mem_err = (OSErr)EDEN_NIL_HANDLE_ERR;
+    }
+    pthread_mutex_unlock(&s_handle_lock);
+    return sz;
+}
+
+void HLock(Handle h)
+{
+    if (h == NULL) {
+        s_mem_err = EDEN_NO_ERR;
+        return;
+    }
+    pthread_mutex_lock(&s_handle_lock);
+    eden_handle_entry_t *entry = handle_find_locked(h);
+    if (entry != NULL) {
+        entry->locked = 1;
+        s_mem_err     = EDEN_NO_ERR;
+    } else {
+        s_mem_err = (OSErr)EDEN_NIL_HANDLE_ERR;
+    }
+    pthread_mutex_unlock(&s_handle_lock);
+}
+
+void HUnlock(Handle h)
+{
+    if (h == NULL) {
+        s_mem_err = EDEN_NO_ERR;
+        return;
+    }
+    pthread_mutex_lock(&s_handle_lock);
+    eden_handle_entry_t *entry = handle_find_locked(h);
+    if (entry != NULL) {
+        entry->locked = 0;
+        s_mem_err     = EDEN_NO_ERR;
+    } else {
+        s_mem_err = (OSErr)EDEN_NIL_HANDLE_ERR;
+    }
+    pthread_mutex_unlock(&s_handle_lock);
+}
+
+/* =========================================================================
+ * CarbonCore File Manager & Alias Manager:
+ * FSPathMakeRef, FSGetVolumeParms, FSNewAlias, FSCopyAliasInfo
+ * ========================================================================= */
+OSStatus FSPathMakeRef(const UInt8 *path, FSRef *ref, Boolean *isDirectory)
+{
+    return FSPathMakeRefWithOptions(path, kFSPathMakeRefDefaultOptions, ref, isDirectory);
+}
+
+static pthread_mutex_t s_voldev_lock = PTHREAD_MUTEX_INITIALIZER;
+static char            s_root_voldev[128];
+
+OSStatus FSGetVolumeParms(FSVolumeRefNum volume, GetVolParmsInfoBuffer *buffer, ByteCount bufferSize)
+{
+    if (buffer == NULL) {
+        return paramErr;
+    }
+    if (volume != (FSVolumeRefNum)-100) {
+        return EDEN_NSV_ERR;
+    }
+    if (bufferSize == 0) {
+        return EDEN_NO_ERR;
+    }
+
+    struct statfs sfs;
+    memset(&sfs, 0, sizeof(sfs));
+    if (statfs("/", &sfs) != 0) {
+        return errno_to_osstatus(errno);
+    }
+
+    const char *dev = sfs.f_mntfromname;
+    if (strncmp(dev, "/dev/", 5) == 0) {
+        dev += 5;
+    }
+    pthread_mutex_lock(&s_voldev_lock);
+    strlcpy(s_root_voldev, (dev[0] != '\0') ? dev : "disk0", sizeof(s_root_voldev));
+    pthread_mutex_unlock(&s_voldev_lock);
+
+    GetVolParmsInfoBuffer full;
+    memset(&full, 0, sizeof(full));
+    full.vMVersion = 5;
+    full.vMAttrib  = (1 << bHasFolderLock) | (1 << bSupportsAsyncRequests);
+    full.vMExtendedAttributes = (1 << bSupportsHFSPlusAPIs) | (1 << bSupports2TBFiles) |
+                                (1 << bSupportsLongNames) | (1 << bSupportsMultiScriptNames);
+    if ((sfs.f_flags & MNT_REMOVABLE) != 0) {
+        full.vMExtendedAttributes |= (1 << bIsEjectable);
+    }
+    full.vMDeviceID = (void *)s_root_voldev;
+    long max_name   = pathconf("/", _PC_NAME_MAX);
+    full.vMMaxNameLength = (max_name > 0) ? (UniCharCount)max_name : 255UL;
+
+    size_t copy_len = (bufferSize < sizeof(full)) ? (size_t)bufferSize : sizeof(full);
+    memcpy(buffer, &full, copy_len);
+    return EDEN_NO_ERR;
+}
+
+#define EDEN_ALIAS_MAGIC 0x4544414CU /* 'EDAL' */
+
+typedef struct {
+    AliasRecord header;
+    uint32_t    magic;
+    uint32_t    path_len;
+    uint32_t    vol_name_len;
+    uint32_t    parent_dir_id;
+    uint32_t    node_id;
+    UTCDateTime vol_create_date;
+    UTCDateTime target_create_date;
+    uint16_t    filesystem_id;
+    uint16_t    signature;
+    uint8_t     is_directory;
+    uint8_t     vol_is_boot;
+    uint8_t     vol_is_automounted;
+    uint8_t     vol_is_ejectable;
+    uint8_t     vol_has_persistent_ids;
+    uint8_t     reserved[3];
+} eden_alias_payload_t;
+
+static void fill_hfsunistr255_from_utf8(HFSUniStr255 *dst, const char *utf8)
+{
+    memset(dst, 0, sizeof(*dst));
+    if (utf8 == NULL || utf8[0] == '\0') {
+        return;
+    }
+    CFStringRef cf = CFStringCreateWithCString(kCFAllocatorDefault, utf8, kCFStringEncodingUTF8);
+    if (cf == NULL) {
+        return;
+    }
+    CFIndex len = CFStringGetLength(cf);
+    if (len > 255) {
+        len = 255;
+    }
+    dst->length = (UInt16)len;
+    if (len > 0) {
+        CFStringGetCharacters(cf, CFRangeMake(0, len), dst->unicode);
+    }
+    CFRelease(cf);
+}
+
+OSErr FSNewAlias(const FSRef *fromFile, const FSRef *target, AliasHandle *inAlias)
+{
+    (void)fromFile;
+    if (target == NULL || inAlias == NULL) {
+        return (OSErr)paramErr;
+    }
+    *inAlias = NULL;
+
+    char     path[PATH_MAX];
+    uint32_t flags = 0;
+    int      rc    = fsref_extract_path(target, path, sizeof(path), &flags);
+    if (rc != 0) {
+        return (OSErr)rc;
+    }
+
+    struct stat st;
+    int         noFollow = (flags & EDEN_FSREF_FLAG_NOFOLLOW) != 0;
+    if ((noFollow ? lstat(path, &st) : stat(path, &st)) != 0) {
+        return (OSErr)errno_to_osstatus(errno);
+    }
+
+    char parentBuf[PATH_MAX];
+    strlcpy(parentBuf, path, sizeof(parentBuf));
+    const char *parentPath = dirname(parentBuf);
+    uint32_t    parentId   = 0;
+    struct stat pst;
+    if (parentPath != NULL && stat(parentPath, &pst) == 0) {
+        parentId = (uint32_t)pst.st_ino;
+    }
+
+    struct statfs sfs;
+    memset(&sfs, 0, sizeof(sfs));
+    int has_sfs = (statfs(path, &sfs) == 0);
+
+    const char *volName = "EdenOS";
+    char        mntCopy[PATH_MAX];
+    if (has_sfs && sfs.f_mntonname[0] != '\0' && strcmp(sfs.f_mntonname, "/") != 0) {
+        strlcpy(mntCopy, sfs.f_mntonname, sizeof(mntCopy));
+        const char *mbase = basename(mntCopy);
+        if (mbase != NULL && mbase[0] != '\0' && strcmp(mbase, "/") != 0) {
+            volName = mbase;
+        }
+    }
+
+    size_t path_len     = strlen(path);
+    size_t vol_name_len = strlen(volName);
+    size_t total        = sizeof(eden_alias_payload_t) + path_len + 1U + vol_name_len + 1U;
+
+    uint8_t *raw = (uint8_t *)calloc(1, total);
+    if (raw == NULL) {
+        return (OSErr)EDEN_MEM_FULL_ERR;
+    }
+
+    eden_alias_payload_t payload;
+    memset(&payload, 0, sizeof(payload));
+    payload.header.userType  = 0;
+    payload.header.aliasSize = (unsigned short)((total <= 65535U) ? total : 65535U);
+    payload.magic            = EDEN_ALIAS_MAGIC;
+    payload.path_len         = (uint32_t)path_len;
+    payload.vol_name_len     = (uint32_t)vol_name_len;
+    payload.parent_dir_id    = parentId;
+    payload.node_id          = (uint32_t)st.st_ino;
+    payload.target_create_date = unix_time_to_utcdatetime(
+        st.st_birthtimespec.tv_sec ? st.st_birthtimespec.tv_sec : st.st_mtime);
+    struct stat rootSt;
+    if (stat("/", &rootSt) == 0) {
+        payload.vol_create_date = unix_time_to_utcdatetime(
+            rootSt.st_birthtimespec.tv_sec ? rootSt.st_birthtimespec.tv_sec : rootSt.st_mtime);
+    }
+    payload.filesystem_id          = 0;
+    payload.signature              = 0x482BU; /* 'H+' */
+    payload.is_directory           = S_ISDIR(st.st_mode) ? 1U : 0U;
+    payload.vol_is_boot            = (!has_sfs || strcmp(sfs.f_mntonname, "/") == 0) ? 1U : 0U;
+    payload.vol_is_automounted     = (has_sfs && (sfs.f_flags & MNT_AUTOMOUNTED) != 0) ? 1U : 0U;
+    payload.vol_is_ejectable       = (has_sfs && (sfs.f_flags & MNT_REMOVABLE) != 0) ? 1U : 0U;
+    payload.vol_has_persistent_ids = 1U;
+
+    memcpy(raw, &payload, sizeof(payload));
+    memcpy(raw + sizeof(payload), path, path_len + 1U);
+    memcpy(raw + sizeof(payload) + path_len + 1U, volName, vol_name_len + 1U);
+
+    OSErr err = PtrToHand(raw, (Handle *)inAlias, (long)total);
+    free(raw);
+    return err;
+}
+
+OSErr FSCopyAliasInfo(AliasHandle        inAlias,
+                      HFSUniStr255      *targetName,
+                      HFSUniStr255      *volumeName,
+                      CFStringRef       *pathString,
+                      FSAliasInfoBitmap *whichInfo,
+                      FSAliasInfo       *info)
+{
+    if (inAlias == NULL || *inAlias == NULL) {
+        return (OSErr)paramErr;
+    }
+    Size sz = GetHandleSize((Handle)inAlias);
+    if (sz < (Size)sizeof(eden_alias_payload_t)) {
+        return (OSErr)paramErr;
+    }
+
+    const uint8_t       *raw = (const uint8_t *)(*inAlias);
+    eden_alias_payload_t payload;
+    memcpy(&payload, raw, sizeof(payload));
+    if (payload.magic != EDEN_ALIAS_MAGIC) {
+        return (OSErr)paramErr;
+    }
+    size_t needed = sizeof(payload) + (size_t)payload.path_len + 1U + (size_t)payload.vol_name_len + 1U;
+    if (needed > (size_t)sz) {
+        return (OSErr)paramErr;
+    }
+
+    const char *path    = (const char *)(raw + sizeof(payload));
+    const char *volName = (const char *)(raw + sizeof(payload) + payload.path_len + 1U);
+    if (path[payload.path_len] != '\0' || volName[payload.vol_name_len] != '\0') {
+        return (OSErr)paramErr;
+    }
+
+    if (targetName != NULL) {
+        if (strcmp(path, "/") == 0) {
+            fill_hfsunistr255_from_utf8(targetName, volName);
+        } else {
+            char baseBuf[PATH_MAX];
+            strlcpy(baseBuf, path, sizeof(baseBuf));
+            const char *base = basename(baseBuf);
+            fill_hfsunistr255_from_utf8(targetName, (base != NULL) ? base : path);
+        }
+    }
+    if (volumeName != NULL) {
+        fill_hfsunistr255_from_utf8(volumeName, volName);
+    }
+    if (pathString != NULL) {
+        *pathString = CFStringCreateWithCString(kCFAllocatorDefault, path, kCFStringEncodingUTF8);
+    }
+    if (info != NULL) {
+        memset(info, 0, sizeof(*info));
+        info->volumeCreateDate           = payload.vol_create_date;
+        info->targetCreateDate           = payload.target_create_date;
+        info->parentDirID                = payload.parent_dir_id;
+        info->nodeID                     = payload.node_id;
+        info->filesystemID               = payload.filesystem_id;
+        info->signature                  = payload.signature;
+        info->volumeIsBootVolume         = payload.vol_is_boot ? 1 : 0;
+        info->volumeIsAutomounted        = payload.vol_is_automounted ? 1 : 0;
+        info->volumeIsEjectable          = payload.vol_is_ejectable ? 1 : 0;
+        info->volumeHasPersistentFileIDs = payload.vol_has_persistent_ids ? 1 : 0;
+        info->isDirectory                = payload.is_directory ? 1 : 0;
+    }
+    if (whichInfo != NULL) {
+        *whichInfo = kFSAliasInfoVolumeCreateDate | kFSAliasInfoTargetCreateDate |
+                     kFSAliasInfoIsDirectory | kFSAliasInfoIDs | kFSAliasInfoFSInfo |
+                     kFSAliasInfoVolumeFlags;
+    }
+    return EDEN_NO_ERR;
+}
+
+/* =========================================================================
+ * CarbonCore Debugging: GetMacOSStatusCommentString
+ * ========================================================================= */
+const char *GetMacOSStatusCommentString(OSStatus err)
+{
+    switch (err) {
+    case 0:    return "Call succeeded with no error";
+    case -34:  return "disk full";
+    case -35:  return "no such volume";
+    case -36:  return "I/O error (bummers)";
+    case -39:  return "End of file";
+    case -43:  return "File not found";
+    case -48:  return "duplicate filename (rename)";
+    case -50:  return "error in user parameter list";
+    case -54:  return "permissions error (on file open)";
+    case -108: return "Not enough room in heap zone /";
+    case -109: return "Master Pointer was NIL in HandleZone or other";
+    case -111: return "WhichZone failed (applied to free block)";
+    case -116: return "Size Check failed";
+    case -117: return "trying to move a locked block (MoveHHi)";
+    case -120: return "Directory not found";
+    case -128: return "User canceled";
+    default:   return "";
+    }
 }

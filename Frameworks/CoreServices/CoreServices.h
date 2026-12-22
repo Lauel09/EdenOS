@@ -248,13 +248,95 @@ typedef struct FSCatalogInfo {
     UInt32           textEncodingHint;
 } FSCatalogInfo;
 
+typedef unsigned long UniCharCount;
+
+enum {
+    bHasFolderLock            = 10,
+    bHasFileIDs               = 6,
+    bHasBlankAccessPrivileges = 4,
+    bSupportsAsyncRequests    = 3
+};
+
+enum {
+    bIsEjectable              = 0,
+    bSupportsHFSPlusAPIs      = 1,
+    bSupports2TBFiles         = 4,
+    bSupportsLongNames        = 5,
+    bSupportsMultiScriptNames = 6
+};
+
+struct GetVolParmsInfoBuffer {
+    SInt16       vMVersion;
+    SInt32       vMAttrib;
+    Handle       vMLocalHand;
+    SInt32       vMServerAdr;
+    SInt32       vMVolumeGrade;
+    SInt16       vMForeignPrivID;
+    SInt32       vMExtendedAttributes;
+    void        *vMDeviceID;
+    UniCharCount vMMaxNameLength;
+};
+typedef struct GetVolParmsInfoBuffer GetVolParmsInfoBuffer;
+
+typedef UInt32 FSAliasInfoBitmap;
+enum {
+    kFSAliasInfoNone             = 0x00000000,
+    kFSAliasInfoVolumeCreateDate = 0x00000001,
+    kFSAliasInfoTargetCreateDate = 0x00000002,
+    kFSAliasInfoFinderInfo       = 0x00000004,
+    kFSAliasInfoIsDirectory      = 0x00000008,
+    kFSAliasInfoIDs              = 0x00000010,
+    kFSAliasInfoFSInfo           = 0x00000020,
+    kFSAliasInfoVolumeFlags      = 0x00000040
+};
+
+struct AliasRecord {
+    OSType         userType;
+    unsigned short aliasSize;
+};
+typedef struct AliasRecord AliasRecord;
+typedef AliasRecord *AliasPtr;
+typedef AliasPtr *AliasHandle;
+
+struct FSAliasInfo {
+    UTCDateTime volumeCreateDate;
+    UTCDateTime targetCreateDate;
+    OSType      fileType;
+    OSType      fileCreator;
+    UInt32      parentDirID;
+    UInt32      nodeID;
+    UInt16      filesystemID;
+    UInt16      signature;
+    Boolean     volumeIsBootVolume;
+    Boolean     volumeIsAutomounted;
+    Boolean     volumeIsEjectable;
+    Boolean     volumeHasPersistentFileIDs;
+    Boolean     isDirectory;
+};
+typedef struct FSAliasInfo FSAliasInfo;
+typedef FSAliasInfo *FSAliasInfoPtr;
+
 #pragma pack(pop)
 
+extern OSStatus FSPathMakeRef(const UInt8 *path, FSRef *ref, Boolean *isDirectory);
 extern OSStatus FSPathMakeRefWithOptions(const UInt8 *path, OptionBits options, FSRef *ref, Boolean *isDirectory);
 extern OSErr    FSGetCatalogInfo(const FSRef *ref, FSCatalogInfoBitmap whichInfo, FSCatalogInfo *catalogInfo, HFSUniStr255 *outName, void *fsSpec, FSRef *parentRef);
 extern OSStatus FSCopyObjectSync(const FSRef *source, const FSRef *destDir, CFStringRef destName, FSRef *target, OptionBits options);
+extern OSStatus FSGetVolumeParms(FSVolumeRefNum volume, GetVolParmsInfoBuffer *buffer, unsigned long bufferSize);
+extern OSErr    FSNewAlias(const FSRef *fromFile, const FSRef *target, AliasHandle *inAlias);
+extern OSErr    FSCopyAliasInfo(AliasHandle inAlias, HFSUniStr255 *targetName, HFSUniStr255 *volumeName, CFStringRef *pathString, FSAliasInfoBitmap *whichInfo, FSAliasInfo *info);
 extern OSStatus UCConvertSecondsToCFAbsoluteTime(UInt32 seconds, CFAbsoluteTime *outAbsoluteTime);
 extern OSStatus CSBackupSetItemExcluded(CFURLRef item, Boolean exclude, Boolean excludeByPath);
+
+/* CarbonCore Memory Manager (Handle APIs) */
+extern OSErr PtrToHand(const void *srcPtr, Handle *dstHndl, long size);
+extern void  DisposeHandle(Handle h);
+extern Size  GetHandleSize(Handle h);
+extern void  HLock(Handle h);
+extern void  HUnlock(Handle h);
+
+/* CarbonCore Debugging / OSStatus diagnostics */
+extern const char *GetMacOSStatusCommentString(OSStatus err);
 
 extern const CFStringRef kUTTypeApplication;
 extern const CFStringRef kUTTypeBundle;

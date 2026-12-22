@@ -9,7 +9,7 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 | 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | FAIL (`APP-MACVIM-1`: NSConnection fixed; SIGABRT in AppKit startup) | FAIL (`APP-MACVIM-1`) | FAIL (`APP-MACVIM-1`) |
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 5 | ? | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 0 / 16 | ? | ? | ? |
-| 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 3 / 47 | ? | ? | ? |
+| 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 3 / 37 | ? | ? | ? |
 | 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 10 / 166 | ? | ? | ? |
 | 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 23 / 459 | ? | ? | ? |
 | 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 14 / 1067 | ? | ? | ? |
