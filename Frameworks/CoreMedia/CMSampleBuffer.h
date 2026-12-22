@@ -3,6 +3,7 @@
 #define EDEN_COREMEDIA_CMSAMPLEBUFFER_H
 
 #include <CoreMedia/CMBase.h>
+#include <CoreMedia/CMAttachment.h>
 #include <CoreMedia/CMTime.h>
 #include <CoreMedia/CMBlockBuffer.h>
 #include <CoreMedia/CMFormatDescription.h>
@@ -33,6 +34,10 @@ enum {
     kCMSampleBufferError_Invalidated                 = -12744,
     kCMSampleBufferError_DataFailed                  = -16750,
     kCMSampleBufferError_DataCanceled                = -16751
+};
+
+enum {
+    kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment = (1U << 0)
 };
 
 typedef struct opaqueCMSampleBuffer *CMSampleBufferRef;
@@ -88,12 +93,30 @@ CM_EXPORT OSStatus CMSampleBufferCreateForImageBuffer(
     const CMSampleTimingInfo *sampleTiming,
     CMSampleBufferRef *sampleBufferOut);
 
+CM_EXPORT OSStatus CMSampleBufferCreateReadyWithImageBuffer(
+    CFAllocatorRef allocator,
+    CVImageBufferRef imageBuffer,
+    CMVideoFormatDescriptionRef formatDescription,
+    const CMSampleTimingInfo *sampleTiming,
+    CMSampleBufferRef *sampleBufferOut);
+
+CM_EXPORT OSStatus CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+    CMSampleBufferRef sbuf,
+    size_t *bufferListSizeNeededOut,
+    AudioBufferList *bufferListOut,
+    size_t bufferListSize,
+    CFAllocatorRef blockBufferStructureAllocator,
+    CFAllocatorRef blockBufferBlockAllocator,
+    uint32_t flags,
+    CMBlockBufferRef *blockBufferOut);
+
 CM_EXPORT CMBlockBufferRef CMSampleBufferGetDataBuffer(CMSampleBufferRef sbuf);
 CM_EXPORT CVImageBufferRef CMSampleBufferGetImageBuffer(CMSampleBufferRef sbuf);
 CM_EXPORT CMFormatDescriptionRef CMSampleBufferGetFormatDescription(CMSampleBufferRef sbuf);
 CM_EXPORT CMItemCount CMSampleBufferGetNumSamples(CMSampleBufferRef sbuf);
 CM_EXPORT CMTime CMSampleBufferGetPresentationTimeStamp(CMSampleBufferRef sbuf);
 CM_EXPORT CMTime CMSampleBufferGetDuration(CMSampleBufferRef sbuf);
+CM_EXPORT CMTime CMSampleBufferGetOutputDuration(CMSampleBufferRef sbuf);
 CM_EXPORT CMTime CMSampleBufferGetDecodeTimeStamp(CMSampleBufferRef sbuf);
 CM_EXPORT size_t CMSampleBufferGetTotalSampleSize(CMSampleBufferRef sbuf);
 CM_EXPORT size_t CMSampleBufferGetSampleSize(CMSampleBufferRef sbuf, CMItemIndex sampleIndex);
@@ -118,6 +141,7 @@ CM_EXPORT const CFStringRef kCMSampleAttachmentKey_DependsOnOthers;
 CM_EXPORT const CFStringRef kCMSampleAttachmentKey_EarlierDisplayTimesAllowed;
 CM_EXPORT const CFStringRef kCMSampleAttachmentKey_DisplayImmediately;
 CM_EXPORT const CFStringRef kCMSampleAttachmentKey_DoNotDisplay;
+CM_EXPORT const CFStringRef kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding;
 
 #ifdef __cplusplus
 }

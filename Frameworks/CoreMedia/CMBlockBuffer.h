@@ -99,6 +99,16 @@ CM_EXPORT OSStatus CMBlockBufferGetDataPointer(
     size_t *totalLengthOut,
     char **dataPointerOut);
 
+CM_EXPORT OSStatus CMBlockBufferCreateContiguous(
+    CFAllocatorRef structureAllocator,
+    CMBlockBufferRef sourceBuffer,
+    CFAllocatorRef blockAllocator,
+    const CMBlockBufferCustomBlockSource *customBlockSource,
+    size_t offsetToData,
+    size_t dataLength,
+    CMBlockBufferFlags flags,
+    CMBlockBufferRef *blockBufferOut);
+
 CM_EXPORT Boolean CMBlockBufferIsRangeContiguous(
     CMBlockBufferRef theBuffer,
     size_t offset,

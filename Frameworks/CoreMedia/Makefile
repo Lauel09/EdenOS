@@ -11,7 +11,7 @@ MK_WERROR = no
 MK_INSTALLLIB = no
 
 SRCS = CMTime.c CMBlockBuffer.c CMFormatDescription.c CMSampleBuffer.c CMSync.c
-HEADERS = CoreMedia.h CMBase.h CMTime.h CMTimeRange.h CMBlockBuffer.h CMFormatDescription.h CMSampleBuffer.h CMSync.h
+HEADERS = CoreMedia.h CMBase.h CMAttachment.h CMTime.h CMTimeRange.h CMBlockBuffer.h CMFormatDescription.h CMSampleBuffer.h CMSync.h
 RESOURCES = Info.plist
 
 CFLAGS += -I${.CURDIR} -I${.CURDIR}/.. -I${.CURDIR}/../../Services/coreaudiod -std=c11 -Wall -Wextra -Wno-four-char-constants

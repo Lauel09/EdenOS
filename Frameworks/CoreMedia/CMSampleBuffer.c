@@ -5,6 +5,196 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* --- Thread-safe CMAttachment storage for CMAttachmentBearerRef --- */
+
+typedef struct {
+    const void *target;
+    CFMutableDictionaryRef prop;
+    CFMutableDictionaryRef noprop;
+} CMAttachmentEntry;
+
+static pthread_mutex_t g_att_mutex = PTHREAD_MUTEX_INITIALIZER;
+static CMAttachmentEntry *g_att_entries = NULL;
+static size_t g_att_count = 0;
+static size_t g_att_cap = 0;
+
+static CMAttachmentEntry *att_find_locked(const void *target) {
+    for (size_t i = 0; i < g_att_count; i++) {
+        if (g_att_entries[i].target == target) {
+            return &g_att_entries[i];
+        }
+    }
+    return NULL;
+}
+
+static CMAttachmentEntry *att_get_or_create_locked(const void *target) {
+    CMAttachmentEntry *e = att_find_locked(target);
+    if (e) return e;
+    if (g_att_count == g_att_cap) {
+        size_t new_cap = g_att_cap ? g_att_cap * 2 : 16;
+        CMAttachmentEntry *ne = (CMAttachmentEntry *)realloc(
+            g_att_entries, new_cap * sizeof(CMAttachmentEntry));
+        if (!ne) return NULL;
+        g_att_entries = ne;
+        g_att_cap = new_cap;
+    }
+    e = &g_att_entries[g_att_count++];
+    e->target = target;
+    e->prop = NULL;
+    e->noprop = NULL;
+    return e;
+}
+
+static void att_erase_locked(const void *target) {
+    for (size_t i = 0; i < g_att_count; i++) {
+        if (g_att_entries[i].target == target) {
+            if (g_att_entries[i].prop) CFRelease(g_att_entries[i].prop);
+            if (g_att_entries[i].noprop) CFRelease(g_att_entries[i].noprop);
+            g_att_entries[i] = g_att_entries[g_att_count - 1];
+            g_att_count--;
+            return;
+        }
+    }
+}
+
+void _CMRemoveAllAttachmentsForBearer(CFTypeRef target) {
+    if (!target) return;
+    pthread_mutex_lock(&g_att_mutex);
+    att_erase_locked(target);
+    pthread_mutex_unlock(&g_att_mutex);
+}
+
+void CMSetAttachment(
+    CMAttachmentBearerRef target,
+    CFStringRef key,
+    CFTypeRef value,
+    CMAttachmentMode attachmentMode)
+{
+    if (!target || !key) return;
+    if (attachmentMode != kCMAttachmentMode_ShouldNotPropagate &&
+        attachmentMode != kCMAttachmentMode_ShouldPropagate) {
+        return;
+    }
+    pthread_mutex_lock(&g_att_mutex);
+    CMAttachmentEntry *e = att_get_or_create_locked(target);
+    if (!e) {
+        pthread_mutex_unlock(&g_att_mutex);
+        return;
+    }
+    if (e->prop) CFDictionaryRemoveValue(e->prop, key);
+    if (e->noprop) CFDictionaryRemoveValue(e->noprop, key);
+    if (value) {
+        CFMutableDictionaryRef *dst = (attachmentMode == kCMAttachmentMode_ShouldPropagate)
+            ? &e->prop : &e->noprop;
+        if (!*dst) {
+            *dst = CFDictionaryCreateMutable(
+                kCFAllocatorDefault, 0,
+                &kCFTypeDictionaryKeyCallBacks,
+                &kCFTypeDictionaryValueCallBacks);
+        }
+        if (*dst) {
+            CFDictionarySetValue(*dst, key, value);
+        }
+    }
+    pthread_mutex_unlock(&g_att_mutex);
+}
+
+CFTypeRef CMGetAttachment(
+    CMAttachmentBearerRef target,
+    CFStringRef key,
+    CMAttachmentMode *attachmentModeOut)
+{
+    if (!target || !key) return NULL;
+    CFTypeRef result = NULL;
+    CMAttachmentMode mode = kCMAttachmentMode_ShouldNotPropagate;
+    pthread_mutex_lock(&g_att_mutex);
+    CMAttachmentEntry *e = att_find_locked(target);
+    if (e) {
+        if (e->prop && CFDictionaryGetValueIfPresent(e->prop, key, (const void **)&result)) {
+            mode = kCMAttachmentMode_ShouldPropagate;
+        } else if (e->noprop && CFDictionaryGetValueIfPresent(e->noprop, key, (const void **)&result)) {
+            mode = kCMAttachmentMode_ShouldNotPropagate;
+        }
+    }
+    pthread_mutex_unlock(&g_att_mutex);
+    if (result && attachmentModeOut) *attachmentModeOut = mode;
+    return result;
+}
+
+void CMRemoveAttachment(CMAttachmentBearerRef target, CFStringRef key) {
+    if (!target || !key) return;
+    pthread_mutex_lock(&g_att_mutex);
+    CMAttachmentEntry *e = att_find_locked(target);
+    if (e) {
+        if (e->prop) CFDictionaryRemoveValue(e->prop, key);
+        if (e->noprop) CFDictionaryRemoveValue(e->noprop, key);
+    }
+    pthread_mutex_unlock(&g_att_mutex);
+}
+
+void CMRemoveAllAttachments(CMAttachmentBearerRef target) {
+    _CMRemoveAllAttachmentsForBearer(target);
+}
+
+CFDictionaryRef CMCopyDictionaryOfAttachments(
+    CFAllocatorRef allocator,
+    CMAttachmentBearerRef target,
+    CMAttachmentMode attachmentMode)
+{
+    if (!target) return NULL;
+    if (attachmentMode != kCMAttachmentMode_ShouldNotPropagate &&
+        attachmentMode != kCMAttachmentMode_ShouldPropagate) {
+        return NULL;
+    }
+    CFAllocatorRef alloc = allocator ? allocator : kCFAllocatorDefault;
+    CFDictionaryRef copy = NULL;
+    pthread_mutex_lock(&g_att_mutex);
+    CMAttachmentEntry *e = att_find_locked(target);
+    if (e) {
+        CFMutableDictionaryRef src = (attachmentMode == kCMAttachmentMode_ShouldPropagate)
+            ? e->prop : e->noprop;
+        if (src && CFDictionaryGetCount(src) > 0) {
+            copy = CFDictionaryCreateCopy(alloc, src);
+        }
+    }
+    pthread_mutex_unlock(&g_att_mutex);
+    return copy;
+}
+
+typedef struct {
+    CMAttachmentBearerRef target;
+    CMAttachmentMode mode;
+} CMSetAttCtx;
+
+static void cm_set_att_applier(const void *key, const void *value, void *context) {
+    CMSetAttCtx *ctx = (CMSetAttCtx *)context;
+    CMSetAttachment(ctx->target, (CFStringRef)key, (CFTypeRef)value, ctx->mode);
+}
+
+void CMSetAttachments(
+    CMAttachmentBearerRef target,
+    CFDictionaryRef theAttachments,
+    CMAttachmentMode attachmentMode)
+{
+    if (!target || !theAttachments) return;
+    CMSetAttCtx ctx = { target, attachmentMode };
+    CFDictionaryApplyFunction(theAttachments, cm_set_att_applier, &ctx);
+}
+
+void CMPropagateAttachments(
+    CMAttachmentBearerRef source,
+    CMAttachmentBearerRef destination)
+{
+    if (!source || !destination) return;
+    CFDictionaryRef prop = CMCopyDictionaryOfAttachments(
+        kCFAllocatorDefault, source, kCMAttachmentMode_ShouldPropagate);
+    if (!prop) return;
+    CMSetAttachments(destination, prop, kCMAttachmentMode_ShouldPropagate);
+    CFRelease(prop);
+}
+
+/* --- CMSampleBuffer --- */
+
 const CMSampleTimingInfo kCMTimingInfoInvalid = {
     { 0, 0, 0, 0 },
     { 0, 0, 0, 0 },
@@ -39,12 +229,15 @@ const CFStringRef kCMSampleAttachmentKey_DependsOnOthers            = CFSTR("Dep
 const CFStringRef kCMSampleAttachmentKey_EarlierDisplayTimesAllowed = CFSTR("EarlierDisplayTimesAllowed");
 const CFStringRef kCMSampleAttachmentKey_DisplayImmediately         = CFSTR("DisplayImmediately");
 const CFStringRef kCMSampleAttachmentKey_DoNotDisplay               = CFSTR("DoNotDisplay");
+const CFStringRef kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding =
+    CFSTR("ResetDecoderBeforeDecoding");
 
 static pthread_once_t g_sb_once = PTHREAD_ONCE_INIT;
 static CFTypeID g_sb_type_id = _kCFRuntimeNotATypeID;
 
 static void sb_finalize(CFTypeRef cf) {
     struct opaqueCMSampleBuffer *sb = (struct opaqueCMSampleBuffer *)(uintptr_t)cf;
+    _CMRemoveAllAttachmentsForBearer(cf);
     if (sb->data_buffer) CFRelease(sb->data_buffer);
     if (sb->image_buffer) CFRelease(sb->image_buffer);
     if (sb->format_desc) CFRelease(sb->format_desc);
@@ -175,6 +368,109 @@ OSStatus CMSampleBufferCreateForImageBuffer(
     return noErr;
 }
 
+OSStatus CMSampleBufferCreateReadyWithImageBuffer(
+    CFAllocatorRef allocator,
+    CVImageBufferRef imageBuffer,
+    CMVideoFormatDescriptionRef formatDescription,
+    const CMSampleTimingInfo *sampleTiming,
+    CMSampleBufferRef *sampleBufferOut)
+{
+    return CMSampleBufferCreateForImageBuffer(
+        allocator, imageBuffer, true, NULL, NULL,
+        formatDescription, sampleTiming, sampleBufferOut);
+}
+
+OSStatus CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+    CMSampleBufferRef sbuf,
+    size_t *bufferListSizeNeededOut,
+    AudioBufferList *bufferListOut,
+    size_t bufferListSize,
+    CFAllocatorRef blockBufferStructureAllocator,
+    CFAllocatorRef blockBufferBlockAllocator,
+    uint32_t flags,
+    CMBlockBufferRef *blockBufferOut)
+{
+    if (!sbuf) return kCMSampleBufferError_RequiredParameterMissing;
+    if (!sbuf->is_valid) return kCMSampleBufferError_Invalidated;
+    if (!sbuf->format_desc || CMFormatDescriptionGetMediaType(sbuf->format_desc) != kCMMediaType_Audio) {
+        return kCMSampleBufferError_InvalidMediaTypeForOperation;
+    }
+    const AudioStreamBasicDescription *asbd =
+        CMAudioFormatDescriptionGetStreamBasicDescription(sbuf->format_desc);
+    if (!asbd) return kCMSampleBufferError_InvalidMediaFormat;
+
+    bool non_interleaved = (asbd->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
+    UInt32 num_buffers = non_interleaved
+        ? (asbd->mChannelsPerFrame ? asbd->mChannelsPerFrame : 1)
+        : 1;
+    size_t needed = offsetof(AudioBufferList, mBuffers) + (size_t)num_buffers * sizeof(AudioBuffer);
+    if (bufferListSizeNeededOut) *bufferListSizeNeededOut = needed;
+
+    if (!bufferListOut) {
+        return noErr;
+    }
+    if (bufferListSize < needed) {
+        return kCMSampleBufferError_ArrayTooSmall;
+    }
+    if (!sbuf->data_buffer) {
+        return kCMSampleBufferError_BufferNotReady;
+    }
+
+    CMBlockBufferFlags bb_flags = 0;
+    if (flags & kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment) {
+        char *probe_ptr = NULL;
+        size_t len_at_off = 0;
+        size_t total_len = 0;
+        if (CMBlockBufferGetDataPointer(sbuf->data_buffer, 0, &len_at_off, &total_len, &probe_ptr) != kCMBlockBufferNoErr ||
+            len_at_off < total_len || (((uintptr_t)probe_ptr) & 15U) != 0) {
+            bb_flags |= kCMBlockBufferAlwaysCopyDataFlag;
+        }
+    }
+
+    CMBlockBufferRef contig = NULL;
+    OSStatus st = CMBlockBufferCreateContiguous(
+        blockBufferStructureAllocator,
+        sbuf->data_buffer,
+        blockBufferBlockAllocator,
+        NULL,
+        0,
+        0,
+        bb_flags,
+        &contig);
+    if (st != kCMBlockBufferNoErr) return st;
+
+    char *data_ptr = NULL;
+    size_t total_len = 0;
+    if (CMBlockBufferGetDataLength(contig) > 0) {
+        st = CMBlockBufferGetDataPointer(contig, 0, NULL, &total_len, &data_ptr);
+        if (st != kCMBlockBufferNoErr) {
+            CFRelease(contig);
+            return st;
+        }
+    }
+
+    bufferListOut->mNumberBuffers = num_buffers;
+    if (!non_interleaved) {
+        bufferListOut->mBuffers[0].mNumberChannels = asbd->mChannelsPerFrame ? asbd->mChannelsPerFrame : 1;
+        bufferListOut->mBuffers[0].mDataByteSize = (UInt32)total_len;
+        bufferListOut->mBuffers[0].mData = data_ptr;
+    } else {
+        size_t per_ch = num_buffers ? (total_len / num_buffers) : 0;
+        for (UInt32 i = 0; i < num_buffers; i++) {
+            bufferListOut->mBuffers[i].mNumberChannels = 1;
+            bufferListOut->mBuffers[i].mDataByteSize = (UInt32)per_ch;
+            bufferListOut->mBuffers[i].mData = data_ptr ? (data_ptr + (size_t)i * per_ch) : NULL;
+        }
+    }
+
+    if (blockBufferOut) {
+        *blockBufferOut = contig;
+    } else {
+        CFRelease(contig);
+    }
+    return noErr;
+}
+
 CMBlockBufferRef CMSampleBufferGetDataBuffer(CMSampleBufferRef sbuf) {
     return (sbuf && sbuf->is_valid) ? sbuf->data_buffer : NULL;
 }
@@ -208,6 +504,10 @@ CMTime CMSampleBufferGetDuration(CMSampleBufferRef sbuf) {
         total = CMTimeAdd(total, sbuf->timings[i].duration);
     }
     return total;
+}
+
+CMTime CMSampleBufferGetOutputDuration(CMSampleBufferRef sbuf) {
+    return CMSampleBufferGetDuration(sbuf);
 }
 
 CMTime CMSampleBufferGetDecodeTimeStamp(CMSampleBufferRef sbuf) {

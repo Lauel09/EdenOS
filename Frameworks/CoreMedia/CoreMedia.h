@@ -3,6 +3,7 @@
 #define EDEN_COREMEDIA_H
 
 #include <CoreMedia/CMBase.h>
+#include <CoreMedia/CMAttachment.h>
 #include <CoreMedia/CMTime.h>
 #include <CoreMedia/CMTimeRange.h>
 #include <CoreMedia/CMBlockBuffer.h>

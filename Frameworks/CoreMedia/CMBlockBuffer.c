@@ -45,8 +45,11 @@ static void subblock_free(CMSubBlock *sb) {
     sb->base = NULL;
 }
 
+extern void _CMRemoveAllAttachmentsForBearer(CFTypeRef target);
+
 static void bb_finalize(CFTypeRef cf) {
     struct OpaqueCMBlockBuffer *bb = (struct OpaqueCMBlockBuffer *)(uintptr_t)cf;
+    _CMRemoveAllAttachmentsForBearer(cf);
     for (uint32_t i = 0; i < bb->count; i++) {
         subblock_free(&bb->blocks[i]);
     }
@@ -378,4 +381,70 @@ Boolean CMBlockBufferIsRangeContiguous(
         cur += sb->data_len;
     }
     return false;
+}
+
+OSStatus CMBlockBufferCreateContiguous(
+    CFAllocatorRef structureAllocator,
+    CMBlockBufferRef sourceBuffer,
+    CFAllocatorRef blockAllocator,
+    const CMBlockBufferCustomBlockSource *customBlockSource,
+    size_t offsetToData,
+    size_t dataLength,
+    CMBlockBufferFlags flags,
+    CMBlockBufferRef *blockBufferOut)
+{
+    if (!sourceBuffer || !blockBufferOut) return kCMBlockBufferBadPointerParameterErr;
+    *blockBufferOut = NULL;
+    if (customBlockSource && customBlockSource->version != kCMBlockBufferCustomBlockSourceVersion) {
+        return kCMBlockBufferBadCustomBlockSourceErr;
+    }
+    if (offsetToData > sourceBuffer->total_len) return kCMBlockBufferBadOffsetParameterErr;
+    if (dataLength == 0) {
+        dataLength = sourceBuffer->total_len - offsetToData;
+    }
+    if (dataLength > sourceBuffer->total_len - offsetToData) {
+        return kCMBlockBufferBadLengthParameterErr;
+    }
+
+    bool always_copy = (flags & kCMBlockBufferAlwaysCopyDataFlag) != 0;
+    if (!always_copy && offsetToData == 0 && dataLength == sourceBuffer->total_len &&
+        sourceBuffer->count <= 1 &&
+        (sourceBuffer->count == 0 || sourceBuffer->blocks[0].base != NULL)) {
+        CFRetain(sourceBuffer);
+        *blockBufferOut = sourceBuffer;
+        return kCMBlockBufferNoErr;
+    }
+
+    if (dataLength == 0) {
+        return CMBlockBufferCreateEmpty(structureAllocator, 0, flags, blockBufferOut);
+    }
+
+    CMBlockBufferRef out_buf = NULL;
+    OSStatus st = CMBlockBufferCreateWithMemoryBlock(
+        structureAllocator,
+        NULL,
+        dataLength,
+        blockAllocator,
+        customBlockSource,
+        0,
+        dataLength,
+        (flags & ~kCMBlockBufferAlwaysCopyDataFlag) | kCMBlockBufferAssureMemoryNowFlag,
+        &out_buf);
+    if (st != kCMBlockBufferNoErr) return st;
+
+    char *dst_ptr = NULL;
+    st = CMBlockBufferGetDataPointer(out_buf, 0, NULL, NULL, &dst_ptr);
+    if (st != kCMBlockBufferNoErr || !dst_ptr) {
+        CFRelease(out_buf);
+        return st != kCMBlockBufferNoErr ? st : kCMBlockBufferBlockAllocationFailedErr;
+    }
+
+    st = CMBlockBufferCopyDataBytes(sourceBuffer, offsetToData, dataLength, dst_ptr);
+    if (st != kCMBlockBufferNoErr) {
+        CFRelease(out_buf);
+        return st;
+    }
+
+    *blockBufferOut = out_buf;
+    return kCMBlockBufferNoErr;
 }
