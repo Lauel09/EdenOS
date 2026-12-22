@@ -42,6 +42,10 @@ extern BOOL _appkit_hid_update_modifiers(uint8_t *modKeysDown, uint32_t usage, B
 extern void _appkit_hid_translate_key(uint32_t usage, NSUInteger modFlags,
                                       unsigned short *outKeyCode, uint8_t *outChar,
                                       uint8_t *outCharIg, BOOL *outHasChar, BOOL *outHasCharIg);
+extern void _appkit_hid_translate_key_u16(uint32_t usage, NSUInteger modFlags,
+                                          unsigned short *outKeyCode, unichar *outChar,
+                                          unichar *outCharIg, BOOL *outHasChar, BOOL *outHasCharIg,
+                                          NSUInteger *outEventModFlags);
 extern BOOL _appkit_should_create_menubar_window(BOOL skyLightAvailable, BOOL hasMainMenu);
 
 static int g_fails = 0;
@@ -279,7 +283,80 @@ int main(int argc, const char *argv[]) {
                    [[ctrlCEv charactersIgnoringModifiers] isEqualToString:@"c"],
                "nsevent_ctrl_c_roundtrip_preserves_flag_and_chars");
 
-    /* 8. P1-LIVE-7 (QA-17 AppKit half): suppress duplicate AppKit menu bar under SkyLight */
+    /* 8. APP-ALACRITTY-1: Nav, arrow & F1-F12 UTF-16 HID translation */
+    struct {
+        const char *name;
+        uint32_t usage;
+        NSUInteger inMods;
+        unsigned short wantKC;
+        unichar wantCh;
+        NSUInteger wantMods;
+    } navCases[] = {
+        {"pageup", 0x4B, 0, 0x74, NSPageUpFunctionKey, NSFunctionKeyMask},
+        {"shift_pageup", 0x4B, NSShiftKeyMask, 0x74, NSPageUpFunctionKey,
+         NSShiftKeyMask | NSFunctionKeyMask},
+        {"pagedown", 0x4E, 0, 0x79, NSPageDownFunctionKey, NSFunctionKeyMask},
+        {"shift_pagedown", 0x4E, NSShiftKeyMask, 0x79, NSPageDownFunctionKey,
+         NSShiftKeyMask | NSFunctionKeyMask},
+        {"home", 0x4A, 0, 0x73, NSHomeFunctionKey, NSFunctionKeyMask},
+        {"end", 0x4D, 0, 0x77, NSEndFunctionKey, NSFunctionKeyMask},
+        {"forward_delete", 0x4C, 0, 0x75, NSDeleteFunctionKey, NSFunctionKeyMask},
+        {"help_insert", 0x49, 0, 0x72, NSHelpFunctionKey, NSFunctionKeyMask},
+        {"right_arrow", 0x4F, 0, 0x7C, NSRightArrowFunctionKey,
+         NSFunctionKeyMask | NSNumericPadKeyMask},
+        {"left_arrow", 0x50, 0, 0x7B, NSLeftArrowFunctionKey,
+         NSFunctionKeyMask | NSNumericPadKeyMask},
+        {"down_arrow", 0x51, 0, 0x7D, NSDownArrowFunctionKey,
+         NSFunctionKeyMask | NSNumericPadKeyMask},
+        {"up_arrow", 0x52, 0, 0x7E, NSUpArrowFunctionKey, NSFunctionKeyMask | NSNumericPadKeyMask},
+        {"f1", 0x3A, 0, 0x7A, NSF1FunctionKey, NSFunctionKeyMask},
+        {"f2", 0x3B, 0, 0x78, NSF2FunctionKey, NSFunctionKeyMask},
+        {"f3", 0x3C, 0, 0x63, NSF3FunctionKey, NSFunctionKeyMask},
+        {"f4", 0x3D, 0, 0x76, NSF4FunctionKey, NSFunctionKeyMask},
+        {"f5", 0x3E, 0, 0x60, NSF5FunctionKey, NSFunctionKeyMask},
+        {"f6", 0x3F, 0, 0x61, NSF6FunctionKey, NSFunctionKeyMask},
+        {"f7", 0x40, 0, 0x62, NSF7FunctionKey, NSFunctionKeyMask},
+        {"f8", 0x41, 0, 0x64, NSF8FunctionKey, NSFunctionKeyMask},
+        {"f9", 0x42, 0, 0x65, NSF9FunctionKey, NSFunctionKeyMask},
+        {"f10", 0x43, 0, 0x6D, NSF10FunctionKey, NSFunctionKeyMask},
+        {"f11", 0x44, 0, 0x67, NSF11FunctionKey, NSFunctionKeyMask},
+        {"f12", 0x45, 0, 0x6F, NSF12FunctionKey, NSFunctionKeyMask},
+    };
+    for (size_t i = 0; i < sizeof(navCases) / sizeof(navCases[0]); i++) {
+        unsigned short uKC = 0;
+        unichar uCh = 0, uChIg = 0;
+        BOOL uHas = NO, uHasIg = NO;
+        NSUInteger uMods = 0;
+        _appkit_hid_translate_key_u16(navCases[i].usage, navCases[i].inMods, &uKC, &uCh, &uChIg,
+                                      &uHas, &uHasIg, &uMods);
+        char label[96];
+        snprintf(label, sizeof(label), "hid_u16_%s", navCases[i].name);
+        check_cond(uKC == navCases[i].wantKC && uHas && uHasIg && uCh == navCases[i].wantCh &&
+                       uChIg == navCases[i].wantCh && uMods == navCases[i].wantMods,
+                   label);
+    }
+
+    /* NSEvent UTF-16 roundtrip for Shift+PageUp */
+    unichar pgUpCh = NSPageUpFunctionKey;
+    NSString *pgUpStr = [NSString stringWithCharacters:&pgUpCh length:1];
+    NSEvent *pgUpEv = [NSEvent keyEventWithType:NSKeyDown
+                                       location:NSZeroPoint
+                                  modifierFlags:(NSShiftKeyMask | NSFunctionKeyMask)
+                                         window:nil
+                                     characters:pgUpStr
+                    charactersIgnoringModifiers:pgUpStr
+                                      isARepeat:NO
+                                        keyCode:0x74];
+    check_cond(pgUpEv != nil && [pgUpEv keyCode] == 0x74 &&
+                   ([pgUpEv modifierFlags] & (NSShiftKeyMask | NSFunctionKeyMask)) ==
+                       (NSShiftKeyMask | NSFunctionKeyMask) &&
+                   [[pgUpEv characters] length] == 1 &&
+                   [[pgUpEv characters] characterAtIndex:0] == NSPageUpFunctionKey &&
+                   [[pgUpEv charactersIgnoringModifiers] length] == 1 &&
+                   [[pgUpEv charactersIgnoringModifiers] characterAtIndex:0] == NSPageUpFunctionKey,
+               "nsevent_shift_pageup_u16_roundtrip");
+
+    /* 9. P1-LIVE-7 (QA-17 AppKit half): suppress duplicate AppKit menu bar under SkyLight */
     check_cond(!_appkit_should_create_menubar_window(YES, YES),
                "menubar_window_suppressed_when_skylight_active");
     check_cond(_appkit_should_create_menubar_window(NO, YES),

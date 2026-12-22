@@ -529,7 +529,10 @@ def run_live_score(args: argparse.Namespace) -> int:
             if app_id == "alacritty":
                 qmp.click(sw * 0.5, sh * 0.5, sw=sw, sh=sh)
                 watcher.pump(0.5)
-                qmp.type_text(f"echo {ALACRITTY_MARKER_TEXT} > {ALACRITTY_MARKER_PATH}; seq 1 80")
+                qmp.type_text(
+                    f"echo {ALACRITTY_MARKER_TEXT} > {ALACRITTY_MARKER_PATH}; "
+                    "i=1; while [ $i -le 80 ]; do echo $i; i=$((i+1)); done"
+                )
                 qmp.press_return()
                 # Poll up to 12s for marker file
                 marker_content: Optional[str] = None

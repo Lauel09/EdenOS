@@ -1153,35 +1153,51 @@ static BOOL appkit_hid_sender_in_list(const uint64_t *list, int count, uint64_t 
     return NO;
 }
 
-static void appkit_hid_map_usage(uint32_t usage, BOOL shift, unsigned short *outKeyCode,
-                                 char *outChar, char *outCharIg) {
+static void appkit_hid_map_usage_u16(uint32_t usage, BOOL shift, unsigned short *outKeyCode,
+                                     unichar *outChar, unichar *outCharIg,
+                                     NSUInteger *outExtraMods) {
     *outKeyCode = 0;
     *outChar = 0;
     *outCharIg = 0;
-    if(usage >= 0x04 && usage <= 0x1D) {
+    if (outExtraMods != NULL)
+        *outExtraMods = 0;
+    if (usage >= 0x04 && usage <= 0x1D) {
         static const unsigned short letterKC[26] = {
             0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26,
             0x28, 0x25, 0x2E, 0x2D, 0x1F, 0x23, 0x0C, 0x0F, 0x01, 0x11,
             0x20, 0x09, 0x0D, 0x07, 0x10, 0x06
         };
-        char base = (char)('a' + (usage - 0x04));
+        unichar base = (unichar)('a' + (usage - 0x04));
         *outKeyCode = letterKC[usage - 0x04];
         *outCharIg = base;
-        *outChar = shift ? (char)('A' + (usage - 0x04)) : base;
+        *outChar = shift ? (unichar)('A' + (usage - 0x04)) : base;
         return;
     }
-    if(usage >= 0x1E && usage <= 0x27) {
+    if (usage >= 0x1E && usage <= 0x27) {
         static const unsigned short numKC[10] = {
             0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19, 0x1D
         };
         static const char numBase[10]  = { '1','2','3','4','5','6','7','8','9','0' };
         static const char numShift[10] = { '!','@','#','$','%','^','&','*','(',')' };
         *outKeyCode = numKC[usage - 0x1E];
-        *outCharIg = numBase[usage - 0x1E];
-        *outChar = shift ? numShift[usage - 0x1E] : numBase[usage - 0x1E];
+        *outCharIg = (unichar)numBase[usage - 0x1E];
+        *outChar = (unichar)(shift ? numShift[usage - 0x1E] : numBase[usage - 0x1E]);
         return;
     }
-    switch(usage) {
+    if (usage >= 0x3A && usage <= 0x45) {
+        static const unsigned short fnKC[12] = {
+            0x7A, 0x78, 0x63, 0x76, 0x60, 0x61,
+            0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F
+        };
+        unichar fnCh = (unichar)(NSF1FunctionKey + (usage - 0x3A));
+        *outKeyCode = fnKC[usage - 0x3A];
+        *outChar = fnCh;
+        *outCharIg = fnCh;
+        if (outExtraMods != NULL)
+            *outExtraMods = NSFunctionKeyMask;
+        return;
+    }
+    switch (usage) {
         case 0x28: *outKeyCode = 0x24; *outChar = '\r';   *outCharIg = '\r';   break;
         case 0x29: *outKeyCode = 0x35; *outChar = 0x1B;  *outCharIg = 0x1B;  break;
         case 0x2A: *outKeyCode = 0x33; *outChar = 0x7F;  *outCharIg = 0x7F;  break;
@@ -1198,6 +1214,76 @@ static void appkit_hid_map_usage(uint32_t usage, BOOL shift, unsigned short *out
         case 0x36: *outKeyCode = 0x2B; *outCharIg = ','; *outChar = shift ? '<' : ','; break;
         case 0x37: *outKeyCode = 0x2F; *outCharIg = '.'; *outChar = shift ? '>' : '.'; break;
         case 0x38: *outKeyCode = 0x2C; *outCharIg = '/'; *outChar = shift ? '?' : '/'; break;
+        case 0x49:
+            *outKeyCode = 0x72;
+            *outChar = NSHelpFunctionKey;
+            *outCharIg = NSHelpFunctionKey;
+            if (outExtraMods != NULL)
+                *outExtraMods = NSFunctionKeyMask;
+            break;
+        case 0x4A:
+            *outKeyCode = 0x73;
+            *outChar = NSHomeFunctionKey;
+            *outCharIg = NSHomeFunctionKey;
+            if (outExtraMods != NULL)
+                *outExtraMods = NSFunctionKeyMask;
+            break;
+        case 0x4B:
+            *outKeyCode = 0x74;
+            *outChar = NSPageUpFunctionKey;
+            *outCharIg = NSPageUpFunctionKey;
+            if (outExtraMods != NULL)
+                *outExtraMods = NSFunctionKeyMask;
+            break;
+        case 0x4C:
+            *outKeyCode = 0x75;
+            *outChar = NSDeleteFunctionKey;
+            *outCharIg = NSDeleteFunctionKey;
+            if (outExtraMods != NULL)
+                *outExtraMods = NSFunctionKeyMask;
+            break;
+        case 0x4D:
+            *outKeyCode = 0x77;
+            *outChar = NSEndFunctionKey;
+            *outCharIg = NSEndFunctionKey;
+            if (outExtraMods != NULL)
+                *outExtraMods = NSFunctionKeyMask;
+            break;
+        case 0x4E:
+            *outKeyCode = 0x79;
+            *outChar = NSPageDownFunctionKey;
+            *outCharIg = NSPageDownFunctionKey;
+            if (outExtraMods != NULL)
+                *outExtraMods = NSFunctionKeyMask;
+            break;
+        case 0x4F:
+            *outKeyCode = 0x7C;
+            *outChar = NSRightArrowFunctionKey;
+            *outCharIg = NSRightArrowFunctionKey;
+            if (outExtraMods != NULL)
+                *outExtraMods = NSFunctionKeyMask | NSNumericPadKeyMask;
+            break;
+        case 0x50:
+            *outKeyCode = 0x7B;
+            *outChar = NSLeftArrowFunctionKey;
+            *outCharIg = NSLeftArrowFunctionKey;
+            if (outExtraMods != NULL)
+                *outExtraMods = NSFunctionKeyMask | NSNumericPadKeyMask;
+            break;
+        case 0x51:
+            *outKeyCode = 0x7D;
+            *outChar = NSDownArrowFunctionKey;
+            *outCharIg = NSDownArrowFunctionKey;
+            if (outExtraMods != NULL)
+                *outExtraMods = NSFunctionKeyMask | NSNumericPadKeyMask;
+            break;
+        case 0x52:
+            *outKeyCode = 0x7E;
+            *outChar = NSUpArrowFunctionKey;
+            *outCharIg = NSUpArrowFunctionKey;
+            if (outExtraMods != NULL)
+                *outExtraMods = NSFunctionKeyMask | NSNumericPadKeyMask;
+            break;
         default: break;
     }
 }
@@ -1243,22 +1329,24 @@ BOOL _appkit_hid_update_modifiers(uint8_t *modKeysDown, uint32_t usage, BOOL dow
 }
 
 __attribute__((visibility("default")))
-void _appkit_hid_translate_key(uint32_t usage, NSUInteger modFlags,
-                               unsigned short *outKeyCode,
-                               uint8_t *outChar, uint8_t *outCharIg,
-                               BOOL *outHasChar, BOOL *outHasCharIg) {
+void _appkit_hid_translate_key_u16(uint32_t usage, NSUInteger modFlags,
+                                   unsigned short *outKeyCode,
+                                   unichar *outChar, unichar *outCharIg,
+                                   BOOL *outHasChar, BOOL *outHasCharIg,
+                                   NSUInteger *outEventModFlags) {
     unsigned short kc = 0;
-    char ch = 0, chIg = 0;
+    unichar ch = 0, chIg = 0;
+    NSUInteger extraMods = 0;
     BOOL shift = (modFlags & NSShiftKeyMask) != 0;
-    appkit_hid_map_usage(usage, shift, &kc, &ch, &chIg);
+    appkit_hid_map_usage_u16(usage, shift, &kc, &ch, &chIg, &extraMods);
     BOOL hasChar = (ch != 0);
     BOOL hasCharIg = (chIg != 0);
 
-    if ((modFlags & NSControlKeyMask) && !(modFlags & NSCommandKeyMask) && hasChar) {
+    if ((modFlags & NSControlKeyMask) && !(modFlags & NSCommandKeyMask) && hasChar && ch < 0x80) {
         if (ch >= 'a' && ch <= 'z') {
-            ch = (char)(ch - 'a' + 1);
+            ch = (unichar)(ch - 'a' + 1);
         } else if (ch >= 'A' && ch <= 'Z') {
-            ch = (char)(ch - 'A' + 1);
+            ch = (unichar)(ch - 'A' + 1);
         } else if (ch == '@' || ch == ' ') {
             ch = 0x00;
         } else if (ch == '[') {
@@ -1279,13 +1367,36 @@ void _appkit_hid_translate_key(uint32_t usage, NSUInteger modFlags,
     if (outKeyCode != NULL)
         *outKeyCode = kc;
     if (outChar != NULL)
-        *outChar = (uint8_t)ch;
+        *outChar = ch;
     if (outCharIg != NULL)
-        *outCharIg = (uint8_t)chIg;
+        *outCharIg = chIg;
     if (outHasChar != NULL)
         *outHasChar = hasChar;
     if (outHasCharIg != NULL)
         *outHasCharIg = hasCharIg;
+    if (outEventModFlags != NULL)
+        *outEventModFlags = modFlags | extraMods;
+}
+
+__attribute__((visibility("default")))
+void _appkit_hid_translate_key(uint32_t usage, NSUInteger modFlags,
+                               unsigned short *outKeyCode,
+                               uint8_t *outChar, uint8_t *outCharIg,
+                               BOOL *outHasChar, BOOL *outHasCharIg) {
+    unsigned short kc = 0;
+    unichar ch = 0, chIg = 0;
+    BOOL hasChar = NO, hasCharIg = NO;
+    _appkit_hid_translate_key_u16(usage, modFlags, &kc, &ch, &chIg, &hasChar, &hasCharIg, NULL);
+    if (outKeyCode != NULL)
+        *outKeyCode = kc;
+    if (outChar != NULL)
+        *outChar = (hasChar && ch < 0x100) ? (uint8_t)ch : 0;
+    if (outCharIg != NULL)
+        *outCharIg = (hasCharIg && chIg < 0x100) ? (uint8_t)chIg : 0;
+    if (outHasChar != NULL)
+        *outHasChar = (hasChar && ch < 0x100);
+    if (outHasCharIg != NULL)
+        *outHasCharIg = (hasCharIg && chIg < 0x100);
 }
 
 __attribute__((visibility("default")))
@@ -1690,19 +1801,21 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                     posted = YES;
                 } else {
                     unsigned short kc = 0;
-                    uint8_t ch = 0, chIg = 0;
+                    unichar ch = 0, chIg = 0;
                     BOOL hasChar = NO, hasCharIg = NO;
-                    _appkit_hid_translate_key((uint32_t)usage, st->modFlags,
-                                              &kc, &ch, &chIg, &hasChar, &hasCharIg);
+                    NSUInteger eventMods = st->modFlags;
+                    _appkit_hid_translate_key_u16((uint32_t)usage, st->modFlags,
+                                                  &kc, &ch, &chIg, &hasChar, &hasCharIg,
+                                                  &eventMods);
                     NSString *chars = hasChar
-                        ? [[[NSString alloc] initWithBytes:&ch length:1 encoding:NSUTF8StringEncoding] autorelease]
+                        ? [NSString stringWithCharacters:&ch length:1]
                         : @"";
                     NSString *charsIg = hasCharIg
-                        ? [[[NSString alloc] initWithBytes:&chIg length:1 encoding:NSUTF8StringEncoding] autorelease]
+                        ? [NSString stringWithCharacters:&chIg length:1]
                         : @"";
                     NSEvent *e = [NSEvent keyEventWithType:(down ? NSKeyDown : NSKeyUp)
                                                   location:NSZeroPoint
-                                             modifierFlags:st->modFlags
+                                             modifierFlags:eventMods
                                                     window:win
                                                 characters:chars
                                charactersIgnoringModifiers:charsIg
