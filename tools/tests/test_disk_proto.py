@@ -34,13 +34,13 @@ def _proto_bin():
     exe = os.environ.get("PROTO")
     if exe:
         return exe
-    found = shutil.which("proto")
+    found = shutil.which("denim")
     if found:
         return found
-    cand = os.path.expanduser("~/.local/bin/proto")
+    cand = os.path.expanduser("~/.local/bin/denim")
     if os.path.exists(cand):
         return cand
-    raise unittest.SkipTest("proto compiler not found (set PROTO)")
+    raise unittest.SkipTest("denim compiler not found (set PROTO)")
 
 
 USAGE_CASES = [

@@ -511,30 +511,30 @@ if [ -n "$BOOT_ARGS" ]; then
     log_info "ESP boot-args '$BOOT_ARGS'"
 fi
 
-ensure_proto_stamp() {
-    _stampbin="$OUT/.stamp-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        log_fatal "EDEN_STAMP=proto needs the proto compiler (~/.local/bin/proto)" 2
+ensure_denim_stamp() {
+    _stampbin="$OUT/.stamp-denim"
+    _denim=$(command -v denim 2>/dev/null || true)
+    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
+    [ -x "$_denim" ] ||
+        log_fatal "EDEN_STAMP=denim needs the denim compiler (~/.local/bin/denim)" 2
     _stale=0
     [ -x "$_stampbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
-        for _src in "$ROOT/tools/image/stamp/src/"*.pk \
+        for _src in "$ROOT/tools/image/stamp/src/"*.den \
                     "$ROOT/tools/image/stamp/package.toml"; do
             [ "$_src" -nt "$_stampbin" ] && _stale=1
         done
     fi
     [ "$_stale" = 0 ] && return 0
-    log_info "building protolang stamp ($_proto)"
-    "$_proto" build "$ROOT/tools/image/stamp" -o "$_stampbin" ||
-        log_fatal "protolang stamp build failed (tools/image/stamp)" 2
+    log_info "building denim stamp ($_denim)"
+    "$_denim" build "$ROOT/tools/image/stamp" -o "$_stampbin" ||
+        log_fatal "denim stamp build failed (tools/image/stamp)" 2
     rm -rf "$ROOT/tools/image/stamp/out"
 }
 
 run_stamp() {
-    if [ "${EDEN_STAMP:-python}" = proto ]; then
-        "$OUT/.stamp-proto" "$@"
+    if [ "${EDEN_STAMP:-python}" = denim ]; then
+        "$OUT/.stamp-denim" "$@"
     else
         python3 "$ROOT/tools/image/stamp.py" "$@"
     fi
@@ -597,7 +597,7 @@ if [ "$USE_ROOT" = 1 ]; then
     # --qcow2 uses the same stamp as its conversion-cache key.  Reuse itself is
     # still gated on REUSE_IMAGE exactly as before.
     if [ -z "$ROOT_DIR_OPT" ] && [ -f "$ROOT/tools/image/stamp.py" ]; then
-        [ "${EDEN_STAMP:-python}" = proto ] && ensure_proto_stamp
+        [ "${EDEN_STAMP:-python}" = denim ] && ensure_denim_stamp
         jobargs=""
         for job in $TEST_JOB; do jobargs="$jobargs --job $job"; done
         img_stamp=$(run_stamp "$ROOT" "$BUILD_DIR" --sysroot "$SYSROOT_NAME" $jobargs 2>/dev/null || echo "")

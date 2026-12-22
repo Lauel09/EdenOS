@@ -271,26 +271,101 @@ STAGE=$(mktempdir ravynos-stage)
 register_tmpdir "$STAGE"
 mkdir -p "$STAGE/root"
 
-ensure_proto_bootstub() {
-    _bsbin="${OUT:-$BASE}.bootstub-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        die "EDEN_BOOTSTUB=proto needs the proto compiler (~/.local/bin/proto)"
-    _stale=0
-    [ -x "$_bsbin" ] || _stale=1
-    if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/bootstub/src/"*.pk \
-                    "$SCRIPT_DIR/image/bootstub/package.toml"; do
-            [ "$_src" -nt "$_bsbin" ] && _stale=1
-        done
+# Persistent dir for host tools this script compiles; worktrees share it.
+host_tools_dir() {
+    if [ -n "${EDEN_BUILD_DIR:-}" ]; then
+        echo "$EDEN_BUILD_DIR/tools"
+        return 0
     fi
-    [ "$_stale" = 0 ] && return 0
-    log "  building protolang bootstub ($_proto)"
-    "$_proto" build "$SCRIPT_DIR/image/bootstub" -o "$_bsbin" ||
-        die "protolang bootstub build failed (tools/image/bootstub)"
-    rm -rf "$SCRIPT_DIR/image/bootstub/out"
+    _p1=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+    if [ "$(basename "$_p1")" = "wt" ]; then
+        echo "$(dirname "$_p1")/build/tools"
+    else
+        echo "$_p1/build/tools"
+    fi
 }
+
+# denim_tool NAME CHOICE: build tools/image/NAME and set DENIM_TOOL to it.
+# Returns 1 when the python version should run instead.
+#   CHOICE empty   Denim, or python when Denim is missing or does not build
+#   CHOICE denim   Denim, or stop with an error
+#   CHOICE python  python
+# Binaries are named by source checksum, so an image build compiles a tool
+# only when its source changed.
+denim_tool() {
+    DENIM_TOOL=
+    case $2 in
+        ''|denim) ;;
+        python) return 1 ;;
+        *) die "unknown backend '$2' for the $1 image tool (use denim or python)" 2 ;;
+    esac
+    _pkg=$SCRIPT_DIR/image/$1
+    _sum=$(cat "$_pkg/package.toml" "$_pkg"/src/*.den \
+        "$SCRIPT_DIR"/denim/pkgs/*/src/*.den | cksum | tr ' ' '-')
+    _dir=$(host_tools_dir)
+    mkdir -p "$_dir" 2>/dev/null && [ -w "$_dir" ] || _dir=/tmp/eden-tools-$(id -u)
+    _bin=$_dir/denim-$1-$_sum
+    if [ ! -x "$_bin" ] && ! build_denim_tool "$1"; then
+        [ "$2" = denim ] && die "could not build tools/image/$1 with Denim"
+        warn "Denim $1 is unavailable; using $1.py"
+        return 1
+    fi
+    DENIM_TOOL=$_bin
+}
+
+build_denim_tool() {
+    _denim=$(command -v denim 2>/dev/null || echo "$HOME/.local/bin/denim")
+    [ -x "$_denim" ] || return 1
+    mkdir -p "$_dir" || return 1
+    # Denim writes <package>/out, so builds of one package must not overlap.
+    _waited=0
+    until mkdir "$_bin.lock" 2>/dev/null; do
+        # A killed build leaves its lock behind.
+        [ "$_waited" -ne 180 ] || rmdir "$_bin.lock" 2>/dev/null || true
+        [ "$_waited" -lt 360 ] || return 1
+        _waited=$((_waited + 1))
+        sleep 1
+    done
+    _rc=0
+    if [ ! -x "$_bin" ]; then
+        log "  building Denim $1 (once per source change)" >&2
+        if "$_denim" build "$_pkg" -o "$_bin.tmp.$$" >"$_bin.log" 2>&1 &&
+           mv -f "$_bin.tmp.$$" "$_bin"; then
+            rm -rf "$_bin.log" "$_bin.tmp.$$.dSYM"
+        else
+            _rc=1
+            warn "Denim build of $1 failed; see $_bin.log"
+        fi
+        rm -rf "$_pkg/out"
+    fi
+    rmdir "$_bin.lock" 2>/dev/null || true
+    return "$_rc"
+}
+
+# need_backend NAME CHOICE WHAT: stop early if neither version can run.
+need_backend() {
+    denim_tool "$1" "$2" || [ -n "${PYTHON:-}" ] ||
+        die "$3 needs the denim compiler or python3"
+}
+
+run_image_tool() {
+    _name=$1
+    _choice=$2
+    shift 2
+    if denim_tool "$_name" "$_choice"; then
+        "$DENIM_TOOL" "$@"
+    else
+        [ -n "${PYTHON:-}" ] || die "$_name needs the denim compiler or python3"
+        "$PYTHON" "$SCRIPT_DIR/image/$_name.py" "$@"
+    fi
+}
+
+run_elf() { run_image_tool elf "${EDEN_ELF:-}" "$@"; }
+run_pe() { run_image_tool pe "${EDEN_PE:-}" "$@"; }
+run_verify() { run_image_tool verify "${EDEN_VERIFY:-}" "$@"; }
+run_disk() { run_image_tool disk "${EDEN_DISK:-}" "$@"; }
+run_fat() { run_image_tool fat "${EDEN_FAT:-}" "$@"; }
+run_iso9660() { run_image_tool iso9660 "${EDEN_ISO9660:-}" "$@"; }
 
 
 stage_stub() {
@@ -303,14 +378,18 @@ stage_stub() {
     fi
     mkdir -p "$STAGE/root/BOOT"
     [ -n "$BOOT_IMAGE" ] || BOOT_IMAGE=BOOT/BOOTSTUB.BIN
-    if [ "${EDEN_BOOTSTUB:-auto}" = proto ] || \
-       { [ "${EDEN_BOOTSTUB:-auto}" = auto ] && ! have nasm; }; then
-        ensure_proto_bootstub
+    _bs=${EDEN_BOOTSTUB:-auto}
+    case $_bs in
+        auto|denim|python) ;;
+        *) die "unknown EDEN_BOOTSTUB '$_bs' (use auto, denim or python)" 2 ;;
+    esac
+    if { [ "$_bs" = denim ] && denim_tool bootstub denim; } ||
+       { [ "$_bs" = auto ] && ! have nasm && denim_tool bootstub ''; }; then
         # shellcheck disable=SC2086 -- the marker list is intentionally split
-        "${OUT:-$BASE}.bootstub-proto" -o "$STAGE/root/$BOOT_IMAGE" $marker_args \
-            || die "boot stub generation failed (protolang)"
-        log "staged boot stub with the protolang generator"
-    elif have nasm; then
+        "$DENIM_TOOL" -o "$STAGE/root/$BOOT_IMAGE" $marker_args \
+            || die "boot stub generation failed (Denim)"
+        log "staged boot stub with the Denim generator"
+    elif [ "$_bs" = auto ] && have nasm; then
         # Keep the readable .asm sources authoritative when an assembler
         # exists; the python generator is the fallback for bare hosts.
         case $MODE in
@@ -452,147 +531,6 @@ stage_minimal_root() {
     rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.eden.d16ws*.plist
 }
 
-ensure_denim_elf() {
-    _elfbin="${OUT:-$BASE}.elf-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        die "EDEN_ELF=denim needs the denim compiler (~/.local/bin/denim)"
-    _stale=0
-    [ -x "$_elfbin" ] || _stale=1
-    if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/elf/src/"*.den \
-                    "$SCRIPT_DIR/image/elf/package.toml"; do
-            [ "$_src" -nt "$_elfbin" ] && _stale=1
-        done
-    fi
-    [ "$_stale" = 0 ] && return 0
-    log "  building denim elf validator ($_denim)"
-    "$_denim" build "$SCRIPT_DIR/image/elf" -o "$_elfbin" ||
-        die "denim elf validator build failed (tools/image/elf)"
-    rm -rf "$SCRIPT_DIR/image/elf/out"
-}
-
-ensure_denim_pe() {
-    _pebin="${OUT:-$BASE}.pe-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        die "EDEN_PE=denim needs the denim compiler (~/.local/bin/denim)"
-    _stale=0
-    [ -x "$_pebin" ] || _stale=1
-    if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/pe/src/"*.den \
-                    "$SCRIPT_DIR/image/pe/package.toml"; do
-            [ "$_src" -nt "$_pebin" ] && _stale=1
-        done
-    fi
-    [ "$_stale" = 0 ] && return 0
-    log "  building denim pe validator ($_denim)"
-    "$_denim" build "$SCRIPT_DIR/image/pe" -o "$_pebin" ||
-        die "denim pe validator build failed (tools/image/pe)"
-    rm -rf "$SCRIPT_DIR/image/pe/out"
-}
-
-run_pe() {
-    if [ "${EDEN_PE:-python}" = denim ]; then
-        ensure_denim_pe
-        "${OUT:-$BASE}.pe-denim" "$@"
-    else
-        "$PYTHON" "$SCRIPT_DIR/image/pe.py" "$@"
-    fi
-}
-
-ensure_denim_verify() {
-    _verifybin="${OUT:-$BASE}.verify-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        die "EDEN_VERIFY=denim needs the denim compiler (~/.local/bin/denim)"
-    _stale=0
-    [ -x "$_verifybin" ] || _stale=1
-    if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/verify/src/"*.den \
-                    "$SCRIPT_DIR/image/verify/package.toml"; do
-            [ "$_src" -nt "$_verifybin" ] && _stale=1
-        done
-    fi
-    [ "$_stale" = 0 ] && return 0
-    log "  building denim verify validator ($_denim)"
-    "$_denim" build "$SCRIPT_DIR/image/verify" -o "$_verifybin" ||
-        die "denim verify validator build failed (tools/image/verify)"
-    rm -rf "$SCRIPT_DIR/image/verify/out"
-}
-
-run_verify() {
-    if [ "${EDEN_VERIFY:-python}" = denim ]; then
-        ensure_denim_verify
-        "${OUT:-$BASE}.verify-denim" "$@"
-    else
-        "$PYTHON" "$SCRIPT_DIR/image/verify.py" "$@"
-    fi
-}
-
-ensure_proto_disk() {
-    _diskbin="${OUT:-$BASE}.disk-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        die "EDEN_DISK=proto needs the proto compiler (~/.local/bin/proto)"
-    _stale=0
-    [ -x "$_diskbin" ] || _stale=1
-    if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/disk/src/"*.pk \
-                    "$SCRIPT_DIR/image/disk/package.toml"; do
-            [ "$_src" -nt "$_diskbin" ] && _stale=1
-        done
-    fi
-    [ "$_stale" = 0 ] && return 0
-    log "  building protolang disk packer ($_proto)"
-    "$_proto" build "$SCRIPT_DIR/image/disk" -o "$_diskbin" ||
-        die "protolang disk packer build failed (tools/image/disk)"
-    rm -rf "$SCRIPT_DIR/image/disk/out"
-}
-
-run_disk() {
-    if [ "${EDEN_DISK:-python}" = proto ]; then
-        ensure_proto_disk
-        "${OUT:-$BASE}.disk-proto" "$@"
-    else
-        "$PYTHON" "$SCRIPT_DIR/image/disk.py" "$@"
-    fi
-}
-
-ensure_proto_fat() {
-    _fatbin="${OUT:-$BASE}.fat-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        die "EDEN_FAT=proto needs the proto compiler (~/.local/bin/proto)"
-    _stale=0
-    [ -x "$_fatbin" ] || _stale=1
-    if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/fat/src/"*.pk \
-                    "$SCRIPT_DIR/image/fat/package.toml"; do
-            [ "$_src" -nt "$_fatbin" ] && _stale=1
-        done
-    fi
-    [ "$_stale" = 0 ] && return 0
-    log "  building protolang fat writer ($_proto)"
-    "$_proto" build "$SCRIPT_DIR/image/fat" -o "$_fatbin" ||
-        die "protolang fat writer build failed (tools/image/fat)"
-    rm -rf "$SCRIPT_DIR/image/fat/out"
-}
-
-run_fat() {
-    if [ "${EDEN_FAT:-python}" = proto ]; then
-        ensure_proto_fat
-        "${OUT:-$BASE}.fat-proto" "$@"
-    else
-        "$PYTHON" "$SCRIPT_DIR/image/fat.py" "$@"
-    fi
-}
-
 
 stage_root() {
     [ -d "$ROOT_DIR" ] || die "staging root is not a directory: $ROOT_DIR"
@@ -606,8 +544,6 @@ stage_root() {
         # The loader searches EFI/KERNEL.ELF first and BOOT/KERNEL second
         # (see tools/bootloader/uefi_stub.c); stage both names so either
         # convention works and the shell's `kernel` builtin finds it.
-        [ "${EDEN_ELF:-denim}" = denim ] || [ -n "${PYTHON:-}" ] ||
-            die "validating --kernel needs python3"
         if [ "$REAL" = 1 ]; then
             kmagic=$(od -An -tx1 -N4 "$KERNEL" | tr -d ' \n') ||
                 die "cannot read --kernel $KERNEL"
@@ -617,16 +553,11 @@ stage_root() {
             # tools/image/elf.py validates EM_X86_64 only; arm64 kernels are
             # Mach-O and reach images through --format real.
             die "--kernel ELF validation is x86_64-only; for --arch arm64 use --format real with a Mach-O kernel" 2
-        elif [ "${EDEN_ELF:-denim}" = denim ]; then
-            ensure_denim_elf
-            "${OUT:-$BASE}.elf-denim" "$KERNEL" --require-load \
-                --min-vaddr 0x100000 --max-end 0x100000000 -q ||
-                die "--kernel $KERNEL is not a loadable x86-64 kernel ELF"
-            log "validated --kernel with the denim elf validator"
         else
-            "$PYTHON" "$SCRIPT_DIR/image/elf.py" "$KERNEL" --require-load \
+            run_elf "$KERNEL" --require-load \
                 --min-vaddr 0x100000 --max-end 0x100000000 -q ||
                 die "--kernel $KERNEL is not a loadable x86-64 kernel ELF"
+            log "validated --kernel"
         fi
         mkdir -p "$STAGE/root/EFI" "$STAGE/root/BOOT"
         cp "$KERNEL" "$STAGE/root/EFI/KERNEL.ELF"
@@ -635,7 +566,7 @@ stage_root() {
     fi
     if [ -n "$SHELL" ]; then
         [ -f "$SHELL" ] || die "shell not found: $SHELL"
-        [ "${EDEN_PE:-python}" = denim ] || [ -n "${PYTHON:-}" ] || die "validating --shell needs python3"
+        need_backend pe "${EDEN_PE:-}" "validating --shell"
         run_pe "$SHELL" --require-subsystem 10 -q ||
             die "--shell $SHELL is not a PE32+ EFI application"
         mkdir -p "$STAGE/root/EFI"
@@ -658,7 +589,7 @@ stage_root() {
         # wrap the application in the FAT volume every UEFI ISO ships.
         [ -f "$STAGE/root/$EFI_PAYLOAD" ] ||
             die "--efi-payload $EFI_PAYLOAD is not present in the staged root"
-        [ "${EDEN_PE:-python}" = denim ] || [ -n "${PYTHON:-}" ] || die "--efi-payload needs python3"
+        need_backend pe "${EDEN_PE:-}" "--efi-payload"
         if ! run_pe "$STAGE/root/$EFI_PAYLOAD" \
                 --require-subsystem 10 -q; then
             die "--efi-payload $EFI_PAYLOAD is not a PE32+ EFI application (see above)"
@@ -722,7 +653,8 @@ stage_root() {
     # old instruction) is caught here with an actionable message instead of
     # being discovered as a timeout.
     if [ -n "$EFI_IMAGE" ] && [ -z "$EFI_PAYLOAD" ] && [ "$_want_efi_entry" = 1 ]; then
-        [ "${EDEN_PE:-python}" = denim ] || [ "${EDEN_VERIFY:-python}" = denim ] || [ -n "${PYTHON:-}" ] || die "validating --efi-image needs python3"
+        need_backend verify "${EDEN_VERIFY:-}" "validating --efi-image"
+        need_backend pe "${EDEN_PE:-}" "validating --efi-image"
         if ! run_verify efiboot \
                 "$STAGE/root/$EFI_IMAGE" -q 2>/dev/null; then
             if run_pe "$STAGE/root/$EFI_IMAGE" \
@@ -839,6 +771,7 @@ if [ "$DRY_RUN" = 1 ]; then
     # macOS and Linux (no hdiutil/cp -c/BSD sed -i/stat -f), so this is the
     # complete Linux command plan too.  Host-only fsck gates skip on Linux.
     printf '  command plan (portable, rootless):\n'
+    printf '    # the Denim build of each tool runs instead when denim is installed (not hfs)\n'
     printf '    python3 tools/image/iso9660.py build  # when --format iso, python backend\n'
     printf '    python3 tools/image/fat.py build      # when --format img, python backend\n'
     if [ "$REAL" = 1 ]; then
@@ -906,27 +839,6 @@ ensure_arm64_loader() {
 }
 
 
-ensure_proto_kcgen() {
-    _kcbin="${OUT:-$BASE}.kcgen-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        die "EDEN_KCGEN=proto needs the proto compiler (~/.local/bin/proto)"
-    _stale=0
-    [ -x "$_kcbin" ] || _stale=1
-    if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/kcgen/src/"*.pk \
-                    "$SCRIPT_DIR/image/kcgen/package.toml"; do
-            [ "$_src" -nt "$_kcbin" ] && _stale=1
-        done
-    fi
-    [ "$_stale" = 0 ] && return 0
-    log "  real ESP: building protolang kcgen ($_proto)"
-    "$_proto" build "$SCRIPT_DIR/image/kcgen" -o "$_kcbin" ||
-        die "protolang kcgen build failed (tools/image/kcgen)"
-    rm -rf "$SCRIPT_DIR/image/kcgen/out"
-}
-
 
 # Build the EFI system partition for a real boot.  OVMF loads
 # EFI/BOOT/BOOTX64.EFI from it, and that loader reads the kernel and kexts from
@@ -941,25 +853,25 @@ stage_real_esp() {
     if [ -n "$ESP_ROOT" ]; then
         cp -R "$ESP_ROOT/." "$esp/" || die "cannot copy --esp-root $ESP_ROOT"
     else
-        if [ "$ARCH" = arm64 ] && [ "${EDEN_KCGEN:-python}" = proto ]; then
+        if [ "$ARCH" = arm64 ] && [ "${EDEN_KCGEN:-}" = denim ]; then
             _kern_in=
             for candidate in System/Library/Kernels/kernel EFI/KERNEL.ELF BOOT/KERNEL; do
                 [ -f "$STAGE/root/$candidate" ] && { _kern_in="$STAGE/root/$candidate"; break; }
             done
             [ -n "$_kern_in" ] || _kern_in="$SCRIPT_DIR/$SYSROOT_FALLBACK/System/Library/Kernels/kernel"
-            [ -f "$_kern_in" ] || die "EDEN_KCGEN=proto: no kernel to build a kernelcache from"
+            [ -f "$_kern_in" ] || die "EDEN_KCGEN=denim: no kernel to build a kernelcache from"
             _kext_in="$STAGE/root/System/Library/Extensions"
             if [ ! -d "$_kext_in/." ] || [ -z "$(ls -A "$_kext_in" 2>/dev/null)" ]; then
                 _kext_in="$SCRIPT_DIR/$SYSROOT_FALLBACK/System/Library/Extensions"
             fi
-            [ -d "$_kext_in" ] || die "EDEN_KCGEN=proto: no kext directory"
-            ensure_proto_kcgen
+            [ -d "$_kext_in" ] || die "EDEN_KCGEN=denim: no kext directory"
+            denim_tool kcgen denim
             mkdir -p "$STAGE/root/System/Library/Kernels"
-            "${OUT:-$BASE}.kcgen-proto" --format coalesced \
+            "$DENIM_TOOL" --format coalesced \
                 --kernel "$_kern_in" --kext-dir "$_kext_in" \
                 --out "$STAGE/root/System/Library/Kernels/kernelcache" ||
-                die "protolang kcgen failed"
-            log "  real ESP: kernelcache regenerated by protolang kcgen"
+                die "Denim kcgen failed"
+            log "  real ESP: kernelcache regenerated by Denim kcgen"
         fi
         # The loader: prefer one staged in the root, else this build's own.
         # arm64 firmware loads \EFI\BOOT\BOOTAA64.EFI; x86_64 loads BOOTX64.EFI.
@@ -1094,27 +1006,6 @@ stage_real_esp() {
     log "  real ESP: $(find "$esp" -type f | wc -l | tr -d ' ') files"
 }
 
-ensure_proto_hfs() {
-    _hfsbin="${OUT:-$BASE}.hfs-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        die "EDEN_HFS=proto needs the proto compiler (~/.local/bin/proto)"
-    _stale=0
-    [ -x "$_hfsbin" ] || _stale=1
-    if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/hfs/src/"*.pk \
-                    "$SCRIPT_DIR/image/hfs/package.toml"; do
-            [ "$_src" -nt "$_hfsbin" ] && _stale=1
-        done
-    fi
-    [ "$_stale" = 0 ] && return 0
-    log "  building protolang hfs writer ($_proto)"
-    "$_proto" build "$SCRIPT_DIR/image/hfs" -o "$_hfsbin" ||
-        die "protolang hfs writer build failed (tools/image/hfs)"
-    rm -rf "$SCRIPT_DIR/image/hfs/out"
-}
-
 MKHFS_BIN=
 MKHFS_ACTIVE=0
 ensure_native_hfs() {
@@ -1127,16 +1018,7 @@ ensure_native_hfs() {
     [ -f "$_src" ] || return 1
     _cc=$(command -v clang 2>/dev/null || command -v cc 2>/dev/null || true)
     [ -n "$_cc" ] || return 1
-    if [ -n "${EDEN_BUILD_DIR:-}" ]; then
-        _bindir="$EDEN_BUILD_DIR/tools"
-    else
-        _p1=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
-        if [ "$(basename "$_p1")" = "wt" ]; then
-            _bindir="$(dirname "$_p1")/build/tools"
-        else
-            _bindir="$_p1/build/tools"
-        fi
-    fi
+    _bindir=$(host_tools_dir)
     if mkdir -p "$_bindir" 2>/dev/null && [ -w "$_bindir" ]; then
         MKHFS_BIN="$_bindir/mkhfs"
     else
@@ -1159,6 +1041,8 @@ ensure_native_hfs() {
     return 0
 }
 
+# HFS stays on the C writer: the Denim port copies whole files per folder and
+# needs minutes and gigabytes for a full sysroot (EDEN_HFS=denim opts in).
 run_hfs() {
     case "${EDEN_HFS:-native}" in
         native|c)
@@ -1168,12 +1052,8 @@ run_hfs() {
             fi
             "$PYTHON" "$SCRIPT_DIR/image/hfs.py" "$@"
             ;;
-        proto)
-            ensure_proto_hfs
-            "${OUT:-$BASE}.hfs-proto" "$@"
-            ;;
         *)
-            "$PYTHON" "$SCRIPT_DIR/image/hfs.py" "$@"
+            run_image_tool hfs "$EDEN_HFS" "$@"
             ;;
     esac
 }
@@ -1187,7 +1067,7 @@ run_hfs() {
 # host.  Used by tools/tests/w3-fsck.sh and the CI structure job.
 write_hfs_root() {
     out=$1
-    [ "${EDEN_HFS:-native}" = native ] || [ "${EDEN_HFS:-native}" = proto ] || [ -n "${PYTHON:-}" ] || die "--format hfs needs python3"
+    case ${EDEN_HFS:-native} in native|c|denim) ;; *) [ -n "${PYTHON:-}" ] || die "--format hfs needs python3" ;; esac
     normalize_mtimes
     run_hfs build -o "$out" \
         --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
@@ -1197,7 +1077,7 @@ write_hfs_root() {
 
 write_real() {
     out=$1
-    [ "${EDEN_HFS:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "--format real needs python3"
+    [ -n "${PYTHON:-}" ] || die "--format real needs python3"
     normalize_mtimes
 
     stage_real_esp "$STAGE/esp"
@@ -1239,36 +1119,6 @@ write_real() {
     log "  two-drive bundle: $(basename "$base.hfs.img") + $(basename "$base.esp.img")"
 }
 
-ensure_proto_iso9660() {
-    _isobin="${OUT:-$BASE}.iso9660-proto"
-    _proto=$(command -v proto 2>/dev/null || true)
-    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
-    [ -x "$_proto" ] ||
-        die "EDEN_ISO9660=proto needs the proto compiler (~/.local/bin/proto)"
-    _stale=0
-    [ -x "$_isobin" ] || _stale=1
-    if [ "$_stale" = 0 ]; then
-        for _src in "$SCRIPT_DIR/image/iso9660/src/"*.pk \
-                    "$SCRIPT_DIR/image/iso9660/package.toml"; do
-            [ "$_src" -nt "$_isobin" ] && _stale=1
-        done
-    fi
-    [ "$_stale" = 0 ] && return 0
-    log "  building protolang iso9660 writer ($_proto)"
-    "$_proto" build "$SCRIPT_DIR/image/iso9660" -o "$_isobin" ||
-        die "protolang iso9660 writer build failed (tools/image/iso9660)"
-    rm -rf "$SCRIPT_DIR/image/iso9660/out"
-}
-
-run_iso9660() {
-    if [ "${EDEN_ISO9660:-python}" = proto ]; then
-        ensure_proto_iso9660
-        "${OUT:-$BASE}.iso9660-proto" "$@"
-    else
-        "$PYTHON" "$SCRIPT_DIR/image/iso9660.py" "$@"
-    fi
-}
-
 write_iso() {
     out=$1
     if [ "$ISO_BACKEND" = xorriso ]; then
@@ -1297,7 +1147,7 @@ write_iso() {
         [ -n "$EFI_IMAGE" ] && set -- "$@" --efi-image "$EFI_IMAGE" \
             --efi-load-size "$EFI_LOAD_SIZE"
         run_iso9660 build "$STAGE/root" -o "$out" "$@" ||
-            die "python ISO writer failed"
+            die "ISO writer failed"
     fi
 }
 
@@ -1330,7 +1180,7 @@ write_img() {
         set -- --label "$FAT_LABEL" --timestamp "$EPOCH"
         [ -n "$SIZE_MB" ] && set -- "$@" --size-mb "$SIZE_MB"
         run_fat build "$STAGE/root" -o "$out" "$@" ||
-            die "python FAT/GPT writer failed"
+            die "FAT/GPT writer failed"
     fi
 }
 
@@ -1383,7 +1233,7 @@ if [ "$HFS_ONLY" = 1 ]; then make_one hfs; fi
 # --------------------------------------------------------------------------
 verify_failed=0
 if [ "$VERIFY" = 1 ]; then
-    [ "${EDEN_VERIFY:-python}" = denim ] || [ -n "${PYTHON:-}" ] || die "--verify needs python3"
+    need_backend verify "${EDEN_VERIFY:-}" "--verify"
     for artifact in $ARTIFACTS; do
         step "verifying $artifact"
         if [ "$HFS_ONLY" = 1 ]; then

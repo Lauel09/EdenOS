@@ -151,6 +151,17 @@ USAGE_CASES = [
 ]
 
 
+def _ascii_json(data):
+    """Python writes non-ASCII JSON text as \\uXXXX, Denim as UTF-8: same value."""
+    return "".join(c if ord(c) < 128 else "\\u%04x" % ord(c)
+                   for c in data.decode("utf-8")).encode()
+
+
+def _heading(text):
+    """Python before 3.10 titled this help section "optional arguments:"."""
+    return text.replace(b"optional arguments:", b"options:")
+
+
 class VerifyProtoParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -275,8 +286,9 @@ class VerifyProtoParity(unittest.TestCase):
                            cwd=self.tmp.name)
         b = subprocess.run([self.bin] + args, capture_output=True,
                            cwd=self.tmp.name)
-        self.assertEqual((a.returncode, a.stdout, a.stderr),
-                         (b.returncode, b.stdout, b.stderr), args)
+        out = _ascii_json(b.stdout) if "--json" in args else b.stdout
+        self.assertEqual((a.returncode, _heading(a.stdout), a.stderr),
+                         (b.returncode, _heading(out), b.stderr), args)
         return a
 
     def _mut(self, base_path, name, fn, kind):

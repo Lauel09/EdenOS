@@ -74,6 +74,11 @@ def _slurp(path):
         return fh.read()
 
 
+def _heading(text):
+    """Python before 3.10 titled this help section "optional arguments:"."""
+    return text.replace(b"optional arguments:", b"options:")
+
+
 class UsbDiskProtoParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -134,8 +139,8 @@ class UsbDiskProtoParity(unittest.TestCase):
                            cwd=self.tmp.name, env=e)
         b = subprocess.run([self.bin] + args, capture_output=True,
                            cwd=self.tmp.name, env=e)
-        self.assertEqual((a.returncode, a.stdout, a.stderr),
-                         (b.returncode, b.stdout, b.stderr), args)
+        self.assertEqual((a.returncode, _heading(a.stdout), a.stderr),
+                         (b.returncode, _heading(b.stdout), b.stderr), args)
         return a
 
     def _run_traceback_both(self, args):

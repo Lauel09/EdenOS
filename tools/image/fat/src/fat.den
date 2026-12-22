@@ -469,6 +469,14 @@ fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
             b.write(name.clone())
             child_rel = b.finish()
         }
+        switch fs.stat(full.clone()) {
+            case Ok(info):
+                if info.kind == .Link {
+                    return Err(fail("refusing to stage symlink: {disp(full)}"))
+                }
+            case Err(e):
+                return Err(fail(errno_text(full.clone(), e.clone())))
+        }
         if entry.is_dir {
             child_idx := dirs.len
             dirs.push(DirRec{name: name.clone(), parent: dir_idx,

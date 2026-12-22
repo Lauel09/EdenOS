@@ -86,6 +86,17 @@ def pe_bytes(machine=0xAA64, subsystem=10, entry=0x1000, magic=0x20B,
     return bytes(data[:total]) if total >= 0 else bytes(data)
 
 
+def _ascii_json(data):
+    """Python writes non-ASCII JSON text as \\uXXXX, Denim as UTF-8: same value."""
+    return "".join(c if ord(c) < 128 else "\\u%04x" % ord(c)
+                   for c in data.decode("utf-8")).encode()
+
+
+def _heading(text):
+    """Python before 3.10 titled this help section "optional arguments:"."""
+    return text.replace("optional arguments:", "options:")
+
+
 class PeProtoParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -111,8 +122,8 @@ class PeProtoParity(unittest.TestCase):
                            cwd=self.tmp.name)
         b = subprocess.run([self.bin] + args, capture_output=True, text=True,
                            cwd=self.tmp.name)
-        self.assertEqual((a.returncode, a.stdout, a.stderr),
-                         (b.returncode, b.stdout, b.stderr), args)
+        self.assertEqual((a.returncode, _heading(a.stdout), a.stderr),
+                         (b.returncode, _heading(b.stdout), b.stderr), args)
         return a
 
     def _file_case(self, data, extra=()):
@@ -270,7 +281,7 @@ class PeProtoParity(unittest.TestCase):
                 da = fh.read()
             with open(jb, "rb") as fh:
                 db = fh.read()
-            self.assertEqual(da, db)
+            self.assertEqual(da, _ascii_json(db))
 
     def test_json_write_error(self):
         path = self._write("jw.efi", pe_bytes())

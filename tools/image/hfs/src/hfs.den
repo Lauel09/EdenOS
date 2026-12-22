@@ -170,7 +170,29 @@ fn parse_octal(s: string) -> Option[u64] {
 }
 
 // lstat via /usr/bin/stat (BSD %p octal mode): kind 0 dir, 1 link, 2 reg, 3 other, 4 unknown.
+// Returns kind (0 folder, 1 link, 2 file, 3 special, 4 unknown) and mode bits.
 fn lstat_kind(path: string) -> [..]u64 {
+    switch fs.stat(path.clone()) {
+        case Ok(info):
+            mode := u64(info.mode)
+            if info.kind == .Folder {
+                return list(u64(0), mode)
+            }
+            if info.kind == .Link {
+                return list(u64(1), mode)
+            }
+            if info.size > 0 {
+                return list(u64(2), mode)
+            }
+            return stat_tool_kind(path)
+        case Err(_):
+            return list(u64(4), 0)
+    }
+}
+
+// fs.stat reports pipes and devices as files; reading one could hang.
+// They have size 0, so only empty entries pay for a process.
+fn stat_tool_kind(path: string) -> [..]u64 {
     mut out := list(u64(4), 0)
     mut args := list()
     args.push("-f")
@@ -202,27 +224,17 @@ fn lstat_kind(path: string) -> [..]u64 {
 }
 
 fn readlink_bytes(path: string) -> [..]u8 {
-    mut args := list()
-    args.push(path.clone())
-    switch proc.run(proc.Cmd{bin: "/usr/bin/readlink", args: args.clone(), dir: None, input: ""}) {
-        case Ok(r):
-            if proc_exit_code(r.exit.clone()) != 0 {
-                return list()
-            }
-            s := r.stdout.clone()
-            b := []u8(s)
-            mut hi := b.len
-            if hi > 0 && b[hi - 1] == u8(10) {
-                hi -= 1
-            }
-            mut out := list()
-            for i in 0..hi {
+    mut out := list()
+    switch fs.read_link(path.clone()) {
+        case Ok(dest):
+            b := []u8(dest)
+            for i in 0..b.len {
                 out.push(b[i])
             }
-            return out
         case Err(_):
-            return list()
+            return out
     }
+    return out
 }
 
 fn sorted_indices(names: []string) -> [..]int {

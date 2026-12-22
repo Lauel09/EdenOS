@@ -54,6 +54,12 @@ def elf_bytes(phdrs=(), etype=2, mach=0x3E, entry=0x100080, phoff=64,
 STD = ["--require-load", "--min-vaddr", "0x100000", "--max-end", "0x100000000"]
 
 
+def _ascii_json(data):
+    """Python writes non-ASCII JSON text as \\uXXXX, Denim as UTF-8: same value."""
+    return "".join(c if ord(c) < 128 else "\\u%04x" % ord(c)
+                   for c in data.decode("utf-8")).encode()
+
+
 class ElfProtoParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -99,7 +105,7 @@ class ElfProtoParity(unittest.TestCase):
                     jpy = fh.read()
                 with open(p_pr, "rb") as fh:
                     jpr = fh.read()
-                self.assertEqual(jpy, jpr, args)
+                self.assertEqual(jpy, _ascii_json(jpr), args)
         return rc, so, se
 
     def _parity_file(self, name, data, extra=(), json_name=None):

@@ -2,8 +2,7 @@
 """Host-only parity cases for tools/image/fat against fat.py.
 
 Known deliberate divergences (see Docs/fleet/protolang-feedback.md P8):
-- std.fs has no lstat: symlinks are followed instead of refused; dangling
-  links read as Errno 2; special files are read as regular files.
+- std.fs.stat reports special files as regular files, so they are read.
 - std has no clock/rename: absent --timestamp uses the 1980 default epoch;
   output is written directly (no .tmp+replace, partial file stays on error).
 - Python tracebacks (bad timestamp int, gmtime overflow, struct pack errors,
@@ -136,13 +135,18 @@ def _proto_bin():
     exe = os.environ.get("PROTO")
     if exe:
         return exe
-    found = shutil.which("proto")
+    found = shutil.which("denim")
     if found:
         return found
-    cand = os.path.expanduser("~/.local/bin/proto")
+    cand = os.path.expanduser("~/.local/bin/denim")
     if os.path.exists(cand):
         return cand
-    raise unittest.SkipTest("proto compiler not found (set PROTO)")
+    raise unittest.SkipTest("denim compiler not found (set PROTO)")
+
+
+def _heading(text):
+    """Python before 3.10 titled this help section "optional arguments:"."""
+    return text.replace("optional arguments:", "options:")
 
 
 class FatProtoParity(unittest.TestCase):
@@ -223,8 +227,8 @@ class FatProtoParity(unittest.TestCase):
                            text=True, cwd=cwd, env=env)
         b = subprocess.run([self.bin] + args, capture_output=True,
                            text=True, cwd=cwd, env=env)
-        self.assertEqual((a.returncode, a.stdout, a.stderr),
-                         (b.returncode, b.stdout, b.stderr), args)
+        self.assertEqual((a.returncode, _heading(a.stdout), a.stderr),
+                         (b.returncode, _heading(b.stdout), b.stderr), args)
         return a
 
     def _run_both_traceback(self, args, proto_line, cwd=None, env=None):
@@ -507,7 +511,7 @@ class FatProtoParity(unittest.TestCase):
             locked.chmod(0o644)
             sub.chmod(0o755)
 
-    def test_symlink_divergence(self):
+    def test_symlink_refused(self):
         root = Path(self.tmp.name) / "links"
         root.mkdir()
         (root / "real.txt").write_bytes(b"R" * 100)
@@ -524,8 +528,8 @@ class FatProtoParity(unittest.TestCase):
                          % (root, os.sep + "alink"))
         b = subprocess.run([self.bin, "build", str(root), "-o", out,
                             "--timestamp", "0"], capture_output=True, text=True)
-        self.assertEqual(b.returncode, 0, b.stderr)
-        self.assertTrue(os.path.exists(out))
+        self.assertEqual((b.returncode, b.stderr), (1, a.stderr))
+        self.assertFalse(os.path.exists(out))
         dang = Path(self.tmp.name) / "dangle"
         dang.mkdir()
         os.symlink("nope", dang / "dangle")
@@ -536,9 +540,7 @@ class FatProtoParity(unittest.TestCase):
         b2 = subprocess.run([self.bin, "build", str(dang), "-o", out,
                              "--timestamp", "0"], capture_output=True, text=True)
         self.assertEqual(b2.returncode, 1)
-        self.assertEqual(b2.stderr,
-                         "fat: [Errno 2] No such file or directory: %r\n"
-                         % str(dang / "dangle"))
+        self.assertEqual(b2.stderr, a2.stderr)
 
     def test_no_timestamp_default(self):
         da = Path(self.tmp.name) / "nots-a"
