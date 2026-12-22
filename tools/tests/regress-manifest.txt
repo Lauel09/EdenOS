@@ -96,3 +96,4 @@ tier1 | APP-FF-CORESERVICES | arm64 | sh tools/tests/HB-APP-FF-coreservices-gate
 tier1 | APP-VLC-COREGRAPHICS | arm64 | sh tools/tests/HB-APP-VLC-coregraphics-gate.sh --arch {ARCH}
 tier1 | APP-VLC-cfnetwork | arm64 | sh tools/tests/HB-APP-VLC-cfnetwork-gate.sh --arch {ARCH}
 tier1 | FND-CORELOCATION-1 | arm64 | sh tools/tests/HB-FND-corelocation-gate.sh --arch {ARCH}
+tier1 | FND-LOCALAUTH-1 | arm64 | sh tools/tests/HB-FND-localauth-gate.sh --arch {ARCH}

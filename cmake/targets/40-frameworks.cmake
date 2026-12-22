@@ -78,6 +78,7 @@ eden_add_framework_node(OpenDirectory       A CoreFoundation Foundation)
 eden_add_framework_node(CoreVideo           A CoreFoundation Foundation CoreGraphics IOSurface OpenGL)
 eden_add_framework_node(QuartzCore          A CoreFoundation Foundation CoreGraphics Onyx2D OpenGL CoreVideo)
 eden_add_framework_node(CoreImage           A QuartzCore CoreFoundation Foundation CoreGraphics)
+eden_add_framework_node(LocalAuthentication A CoreFoundation Foundation Security)
 eden_add_framework_node(CoreLocation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreAutoLayout      A CoreFoundation Foundation)
 eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
@@ -92,7 +93,7 @@ eden_add_framework_node(Cocoa               A AppKit CoreData Foundation Applica
 add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
-    CoreData QuartzCore CoreImage CoreLocation AppKit ApplicationServices Carbon QuickLook WebKit Cocoa
+    CoreData QuartzCore CoreImage CoreLocation LocalAuthentication AppKit ApplicationServices Carbon QuickLook WebKit Cocoa
     CoreAudio AudioToolbox AudioUnit Network CFNetwork SystemConfiguration CoreVideo
     CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory JavaScriptCore
 )
