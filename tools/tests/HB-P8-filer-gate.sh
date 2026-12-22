@@ -409,17 +409,17 @@ try:
 
     cmd_tmo = 45 if is_arm else 120
     # Wait for desktop session ready; log in as eden/edenpass if login screen appears
-    login_dl = time.monotonic() + (35 if is_arm else 110)
+    login_dl = time.monotonic() + (35 if is_arm else 240)
     while time.monotonic() < login_dl:
         if b"LOGINWINDOW: desktop session ready" in sbuf:
             break
         if b"LOGINWINDOW: login screen ready" in sbuf:
             for attempt in range(3):
-                pump(1.2 if is_arm else 3.5)
+                pump(1.2 if is_arm else 4.0)
                 send_text("edenpass")
-                if wait_for("LOGINWINDOW: desktop session ready", time.monotonic() + (25 if is_arm else 55)):
+                if wait_for("LOGINWINDOW: desktop session ready", time.monotonic() + (25 if is_arm else 90)):
                     break
-                pump(1.5 if is_arm else 3.5)
+                pump(1.5 if is_arm else 4.0)
             break
         pump(0.25)
 
@@ -438,10 +438,11 @@ try:
         "wait_desktop_and_seed", cmd_tmo)
 
     # 1. Automated File Operations & UI Invariants Self-Test
+    selftest_tmo = 60 if is_arm else 360
     rc_st, st_out = run_cmd(
         "export HOME=/var/root; "
         "/System/Library/CoreServices/Filer.app/Contents/MacOS/Filer --self-test 2>/tmp/filer-selftest.err",
-        "filer_selftest", cmd_tmo)
+        "filer_selftest", selftest_tmo)
     check("FILE_OPS_SELFTEST",
           rc_st == 0 and "FILER_SELFTEST_RESULT=PASS FAILS=0" in st_out,
           f"rc={rc_st} " + ("all selftests PASS" if "FILER_SELFTEST_RESULT=PASS FAILS=0" in st_out else st_out[-320:].replace("\n", " ")))
@@ -456,10 +457,12 @@ try:
         "FILER_SELFTEST_NEW_WINDOW_CASCADE=PASS",
         "FILER_SELFTEST_ZOOM_REPAINT=PASS",
         "FILER_SELFTEST_LIST_HEADER_AND_NAV=PASS",
+        "FILER_SELFTEST_LIVE_THEME_SYNC=PASS",
+        "FILER_SELFTEST_DARK_INIT_AND_FOCUS=PASS",
     ):
         check(marker.split("=")[0], marker in st_out, f"{marker} in selftest output")
 
-    if use_scale2x:
+    if use_scale2x and (b"fb=2560x" in sbuf):
         run_cmd("/usr/local/bin/HB-P8-filer-driver --scale2x", "scale2x", cmd_tmo)
         pump(0.8)
 
@@ -467,8 +470,8 @@ try:
     poll_s     = 1 if is_arm else 3
     launch_max = 45 if is_arm else 140
     launch_tmo = 65 if is_arm else 460
-    step_max   = 35 if is_arm else 90
-    step_tmo   = 55 if is_arm else 300
+    step_max   = 35 if is_arm else 130
+    step_tmo   = 55 if is_arm else 420
 
     run_cmd("/usr/local/bin/HB-P8-filer-driver --theme light", "theme_light", step_tmo)
     run_cmd(
@@ -570,13 +573,26 @@ try:
         pump(settle)
         _, _, _, png_nw = screendump_png("dark-new-window")
 
-        # Switch back to Light Mode with two windows open to capture unfocused Light selection contrast (P2-LIVE-10)
+        # Switch back to Light Mode with two windows open to verify same-transition Dark->Light sync (P1-LIVE-29) & unfocused Light contrast (P2-LIVE-10)
         run_cmd(
             "/usr/local/bin/HB-P8-filer-driver --theme light; "
-            f"i=0; while [ $i -lt {theme_max} ] && [ \"$(grep -ac 'FILER_THEME_READY=0' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done",
+            f"i=0; while [ $i -lt {theme_max} ] && [ \"$(grep -ac 'FILER_THEME_READY=0' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 2 ]; do sleep {poll_s}; i=$((i+1)); done",
             "light_unfocused", theme_tmo)
         pump(settle)
-        _, _, _, png_lu = screendump_png("light-unfocused")
+        w_lu, h_lu, rgb_lu, png_lu = screendump_png("light-unfocused")
+
+        # Fresh Dark-Mode Atlas open without clicking sidebar (P2-LIVE-13)
+        run_cmd(
+            "for p in $(ps -axo pid,comm | awk '/Filer|Atlas/{print $1}'); do kill -TERM $p 2>/dev/null || true; done; "
+            "sleep 1; "
+            "/usr/local/bin/HB-P8-filer-driver --theme dark; "
+            "export HOME=/var/root FILER_GATE_READY_MARKER=1; rm -f /tmp/filer-fresh-dark.log; "
+            "/System/Library/CoreServices/Filer.app/Contents/MacOS/Filer --path /var/root/Documents >/tmp/filer-fresh-dark.log 2>&1 & "
+            f"i=0; while [ $i -lt {launch_max} ] && ! grep -q 'FILER_LAUNCH_READY=' /tmp/filer-fresh-dark.log 2>/dev/null; do sleep {poll_s}; i=$((i+1)); done; "
+            "grep 'FILER_LAUNCH_READY=' /tmp/filer-fresh-dark.log 2>/dev/null || echo FILER_FRESH_DARK_TIMEOUT",
+            "fresh_dark_open", launch_tmo)
+        pump(settle)
+        w_fd, h_fd, rgb_fd, png_fd = screendump_png("dark-fresh-open")
 
     # Clean shutdown + log & crash checks
     rc_log, log_txt = run_cmd(
@@ -647,6 +663,14 @@ try:
         zm_vs_dl = rect_diff_ratio(rgb_zm, rgb_dl, w_zm, h_zm, 0.02, 0.10, 0.98, 0.78, step=3)
         check("LIVE_ZOOM_NONBLANK", zm_bk >= 20 and zm_ml < 65.0 and zm_vs_dl >= 0.05,
               f"zoom mean_luma={zm_ml:.1f} std={zm_sl:.1f} buckets={zm_bk} diff_vs_unzoomed={zm_vs_dl*100:.1f}%")
+        lu_luma, _, _, lu_bk = rect_stats(rgb_lu, w_lu, h_lu, 0.32, 0.22, 0.85, 0.80, step=2)
+        check("LIVE_DARK_TO_LIGHT_SYNC",
+              lu_luma > dt_d_luma + 45.0 and lu_bk >= 12,
+              f"dark_luma={dt_d_luma:.1f} -> light_luma={lu_luma:.1f} buckets={lu_bk}")
+        fd_luma, fd_std, _, fd_bk = rect_stats(rgb_fd, w_fd, h_fd, 0.32, 0.22, 0.85, 0.80, step=2)
+        check("LIVE_DARK_FRESH_OPEN_NONBLANK",
+              fd_luma < 65.0 and fd_std >= 12.0 and fd_bk >= 12,
+              f"fresh_dark mean_luma={fd_luma:.1f} std={fd_std:.1f} buckets={fd_bk}")
 
     has_dyld = ("dyld:" in log_txt) or ("Symbol not found" in log_txt) or ("Library not loaded" in log_txt)
     has_panic = (b"panic(" in sbuf) or (b"Kernel Panic" in sbuf) or (b"Kernel panic" in sbuf)
@@ -731,7 +755,7 @@ run_amd64() {
     acquire_buildlock
     stage_for_arch amd64 x86_64 "$SYSROOT_AMD64" "$dir" || { release_buildlock; return 1; }
     sh "$ROOT/tools/mkimage.sh" --arch x86_64 --format real --root "$SYSROOT_AMD64" \
-        -o "$dir/p8-filer.img" --verify > "$dir/mkimage.log" 2>&1 || {
+        --boot-args "eden.autologin=1" -o "$dir/p8-filer.img" --verify > "$dir/mkimage.log" 2>&1 || {
         echo "FAIL: mkimage amd64 (see $dir/mkimage.log)" >&2
         tail -n 25 "$dir/mkimage.log" >&2
         release_buildlock

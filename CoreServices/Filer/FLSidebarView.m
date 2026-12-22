@@ -9,30 +9,33 @@ NSString *const FLAppleInterfaceThemeChangedNotification =
     @"AppleInterfaceThemeChangedNotification";
 
 BOOL FLIsDarkMode(void) {
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+
     SEL refSel = NSSelectorFromString(@"_refreshSystemAppearance");
     if ([NSAppearance respondsToSelector:refSel]) {
         ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])(
             [NSAppearance class], refSel);
     }
-    NSAppearance *app = nil;
-    SEL sysSel = NSSelectorFromString(@"_systemAppearance");
-    if ([NSAppearance respondsToSelector:sysSel]) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        app = [NSAppearance performSelector:sysSel];
-#pragma clang diagnostic pop
+
+    CFPropertyListRef styleVal =
+        CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
+                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (styleVal) {
+        BOOL isDark = NO;
+        if (CFGetTypeID(styleVal) == CFStringGetTypeID()) {
+            isDark = (CFStringCompare((CFStringRef)styleVal, CFSTR("Dark"),
+                                      kCFCompareCaseInsensitive) == kCFCompareEqualTo);
+        }
+        CFRelease(styleVal);
+        return isDark;
     }
-    if (!app && NSApp) {
-        app = [NSApp effectiveAppearance];
-    }
-    if (!app) {
-        app = [NSAppearance currentAppearance];
-    }
-    if (!app)
-        return NO;
-    NSAppearanceName best =
-        [app bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
-    return [best isEqualToString:NSAppearanceNameDarkAqua];
+
+    /* AppleInterfaceStyle is absent (NULL) in Light Mode when toggled via SystemUIServer. */
+    return NO;
 }
 
 void FLApplyAppearance(BOOL dark, NSWindow *_Nullable window) {

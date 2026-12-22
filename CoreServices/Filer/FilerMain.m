@@ -2,6 +2,7 @@
 // FilerMain.m -- EdenOS native Harmony file manager (Atlas.app).
 
 #import <Cocoa/Cocoa.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import "FLBrowserController.h"
 #import "FLFileModel.h"
 #import "FLFileOps.h"
@@ -291,12 +292,18 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 }
 
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
-    (void)note;
+    NSDictionary *info = [note.userInfo copy];
     dispatch_block_t work = ^{
         BOOL dark = FLIsDarkMode();
+        id styleObj = info[@"AppleInterfaceStyle"];
+        if ([styleObj isKindOfClass:[NSString class]]) {
+            dark = ([(NSString *)styleObj caseInsensitiveCompare:@"Dark"] == NSOrderedSame);
+        }
+        FLApplyAppearance(dark, nil);
         for (FLBrowserController *c in [self.controllers copy]) {
             [c applyThemeWithDarkMode:dark];
         }
+        [self _wakeMainRunLoop];
     };
     if ([NSThread isMainThread]) {
         work();
@@ -594,12 +601,83 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     if (!listNavOk)
         fails++;
 
+    /* 5h. P1-LIVE-29: Same-transition Light -> Dark -> Light CFPreferences sync (zero 1-step lag) */
+    CFPropertyListRef savedStyle =
+        CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
+                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), CFSTR("Dark"), kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    BOOL readDark1 = FLIsDarkMode();
+    [ctrl1 applyThemeWithDarkMode:readDark1];
+    NSString *darkAppName = [[ctrl1.window appearance] name] ?: @"";
+    NSInteger darkRows = ctrl1.tableRowCount;
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), NULL, kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    BOOL readLight1 = FLIsDarkMode();
+    [ctrl1 applyThemeWithDarkMode:readLight1];
+    NSString *lightAppName = [[ctrl1.window appearance] name] ?: @"";
+    NSInteger lightRows = ctrl1.tableRowCount;
+    BOOL themeSyncOk =
+        (readDark1 == YES && readLight1 == NO &&
+         [darkAppName isEqualToString:NSAppearanceNameDarkAqua] &&
+         [lightAppName isEqualToString:NSAppearanceNameAqua] && darkRows > 0 && lightRows > 0);
+    printf("FILER_SELFTEST_LIVE_THEME_SYNC=%s dark=%d(%s,rows=%ld) light=%d(%s,rows=%ld)\n",
+           themeSyncOk ? "PASS" : "FAIL", readDark1 ? 1 : 0, [darkAppName UTF8String],
+           (long)darkRows, readLight1 ? 1 : 0, [lightAppName UTF8String], (long)lightRows);
+    if (!themeSyncOk)
+        fails++;
+
     if (ctrl3 && ctrl3 != ctrl1) {
         [ctrl3.window close];
     }
     [self.controllers removeAllObjects];
     [ctrl2.window close];
     [ctrl1.window close];
+
+    /* 5i. P2-LIVE-13: Initial Dark-Mode open + focus transitions keep body populated */
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), CFSTR("Dark"), kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    FLBrowserController *darkInitCtrl = [[FLBrowserController alloc] initWithInitialPath:sandbox];
+    [darkInitCtrl showWindowCascadedFromWindow:nil];
+    NSInteger initDarkRows = darkInitCtrl.tableRowCount;
+    BOOL initDarkHdr = [darkInitCtrl hasVisibleTableHeader];
+    NSString *initDarkApp = [[darkInitCtrl.window appearance] name] ?: @"";
+    [darkInitCtrl
+        windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification
+                                                         object:darkInitCtrl.window]];
+    [darkInitCtrl
+        windowDidResignMain:[NSNotification notificationWithName:NSWindowDidResignMainNotification
+                                                          object:darkInitCtrl.window]];
+    NSInteger resignRows = darkInitCtrl.tableRowCount;
+    [darkInitCtrl
+        windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification
+                                                         object:darkInitCtrl.window]];
+    [darkInitCtrl
+        windowDidBecomeMain:[NSNotification notificationWithName:NSWindowDidBecomeMainNotification
+                                                          object:darkInitCtrl.window]];
+    NSInteger regainRows = darkInitCtrl.tableRowCount;
+    BOOL darkInitFocusOk = (initDarkRows == 3 && initDarkHdr &&
+                            [initDarkApp isEqualToString:NSAppearanceNameDarkAqua] &&
+                            resignRows == 3 && regainRows == 3);
+    printf("FILER_SELFTEST_DARK_INIT_AND_FOCUS=%s init=%ld hdr=%d app=%s resign=%ld regain=%ld\n",
+           darkInitFocusOk ? "PASS" : "FAIL", (long)initDarkRows, initDarkHdr ? 1 : 0,
+           [initDarkApp UTF8String], (long)resignRows, (long)regainRows);
+    if (!darkInitFocusOk)
+        fails++;
+    [darkInitCtrl.window close];
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), savedStyle, kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    if (savedStyle)
+        CFRelease(savedStyle);
+    FLApplyAppearance(FLIsDarkMode(), nil);
 
     /* 6. Move to ~/.Trash and verify on disk */
     NSString *trashedPath = nil;
