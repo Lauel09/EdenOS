@@ -39,6 +39,10 @@ for a in $ARCHES; do
     if [ ! -f "$PLUTOLIB" ]; then
         sh "$ROOT/Libraries/PlutoSVG/build-plutosvg.sh" "$a"
     fi
+    LZFSELIB="$SYSROOT/usr/lib/liblzfse.a"
+    if [ ! -f "$LZFSELIB" ]; then
+        make -C "$ROOT/contrib/lzfse" TARGET_ARCH="$a" install
+    fi
 
     OBJDIR="/tmp/eden-coreui-obj-$a"
     rm -rf "$OBJDIR"
@@ -48,6 +52,7 @@ for a in $ARCHES; do
         -Os -fPIC -Wall -Wextra -Wno-unused-parameter -Wno-incompatible-sysroot -Wno-missing-method-return-type \
         -I$HERE \
         -I$ROOT/Libraries/zlib \
+        -isystem $ROOT/contrib/lzfse/src \
         -I$ROOT/Libraries/PlutoSVG/plutovg/include \
         -I$ROOT/Libraries/PlutoSVG/plutosvg/source \
         -F$SYSROOT/System/Library/Frameworks \
@@ -74,7 +79,7 @@ for a in $ARCHES; do
         -Wl,-syslibroot,"$SYSROOT" \
         -F"$SYSROOT/System/Library/Frameworks" \
         -L"$SYSROOT/usr/lib" -L"$SYSROOT/usr/lib/system" \
-        $OBJS "$PLUTOLIB" \
+        $OBJS "$PLUTOLIB" -Wl,-load_hidden,"$LZFSELIB" \
         -framework Foundation -framework CoreFoundation -framework CoreGraphics \
         -lobjc -lz -lm -lSystem \
         -o "$FW/Versions/A/CoreUI"
