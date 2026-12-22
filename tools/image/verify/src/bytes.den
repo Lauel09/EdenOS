@@ -249,7 +249,7 @@ fn hex04(v: u64) -> string {
 }
 
 fn rd16le(b: []u8, off: u64) -> u64 {
-    if off > u64(2147483647) {
+    if off > u64(int.MAX) {
         return 0
     }
     oi := int(off)
@@ -260,7 +260,7 @@ fn rd16le(b: []u8, off: u64) -> u64 {
 }
 
 fn rd32le(b: []u8, off: u64) -> u64 {
-    if off > u64(2147483647) {
+    if off > u64(int.MAX) {
         return 0
     }
     oi := int(off)
@@ -272,7 +272,7 @@ fn rd32le(b: []u8, off: u64) -> u64 {
 }
 
 fn rd16be(b: []u8, off: u64) -> u64 {
-    if off > u64(2147483647) {
+    if off > u64(int.MAX) {
         return 0
     }
     oi := int(off)
@@ -283,7 +283,7 @@ fn rd16be(b: []u8, off: u64) -> u64 {
 }
 
 fn rd32be(b: []u8, off: u64) -> u64 {
-    if off > u64(2147483647) {
+    if off > u64(int.MAX) {
         return 0
     }
     oi := int(off)
@@ -295,7 +295,7 @@ fn rd32be(b: []u8, off: u64) -> u64 {
 }
 
 fn rd64be(b: []u8, off: u64) -> u64 {
-    if off > u64(2147483647) {
+    if off > u64(int.MAX) {
         return 0
     }
     oi := int(off)
@@ -309,7 +309,7 @@ fn rd64be(b: []u8, off: u64) -> u64 {
 }
 
 fn byte_at(b: []u8, off: u64) -> u64 {
-    if off > u64(2147483647) {
+    if off > u64(int.MAX) {
         return 0
     }
     oi := int(off)
@@ -328,7 +328,7 @@ fn s8_at(b: []u8, off: u64) -> int {
 }
 
 fn to_int(v: u64) -> int {
-    if v > u64(2147483647) {
+    if v > u64(int.MAX) {
         return 0
     }
     return int(v)
@@ -338,7 +338,7 @@ fn len_u64(n: int) -> u64 {
     if n < 0 {
         return 0
     }
-    return u64(n & 2147483647)
+    return u64(n)
 }
 
 fn is_ws(c: u8) -> bool {
@@ -412,7 +412,7 @@ fn u8_of(v: u64) -> u8 {
 }
 
 fn u64_at(xs: []u64, idx: u64) -> u64 {
-    if idx > u64(2147483647) {
+    if idx > u64(int.MAX) {
         return 0
     }
     oi := int(idx)
@@ -423,7 +423,7 @@ fn u64_at(xs: []u64, idx: u64) -> u64 {
 }
 
 fn u8_at(b: []u8, off: u64) -> u8 {
-    if off > u64(2147483647) {
+    if off > u64(int.MAX) {
         return 0
     }
     oi := int(off)
@@ -642,7 +642,7 @@ fn contains_str(xs: []string, v: string) -> bool {
 }
 
 fn rd64le(b: []u8, off: u64) -> u64 {
-    if off > u64(2147483647) {
+    if off > u64(int.MAX) {
         return 0
     }
     oi := int(off)

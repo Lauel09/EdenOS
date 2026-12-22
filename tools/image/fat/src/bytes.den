@@ -207,7 +207,7 @@ fn py_repr(s: string) -> string {
 }
 
 fn to_int(v: u64) -> int {
-    if v > u64(2147483647) {
+    if v > u64(int.MAX) {
         return 0
     }
     return int(v)
@@ -217,7 +217,7 @@ fn len_u64(n: int) -> u64 {
     if n < 0 {
         return 0
     }
-    return u64(n & 2147483647)
+    return u64(n)
 }
 
 fn u8_of(v: u64) -> u8 {
@@ -548,7 +548,7 @@ fn one_byte(v: u8) -> [..]u8 {
 }
 
 fn byte_at(b: []u8, off: u64) -> u64 {
-    if off > u64(2147483647) {
+    if off > u64(int.MAX) {
         return 0
     }
     oi := int(off)

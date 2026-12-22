@@ -805,8 +805,9 @@ print(time.strftime("%Y%m%d%H%M.%S", time.gmtime(int(sys.argv[1]))))' "$EPOCH") 
         { warn "could not format the build timestamp; leaving mtimes alone"
           return 0; }
     # TZ=UTC0 keeps both touch and the formatter on UTC on every host.
-    find "$STAGE/root" -exec env TZ=UTC0 touch -t "$stamp" {} + 2>/dev/null ||
-        find "$STAGE/root" -exec env TZ=UTC0 touch -t "$stamp" {} \; 2>/dev/null ||
+    # -h: stamp the links, not what they point at.  Links are guest paths: here
+    # they dangle (touch would create the target) or name a file on the host.
+    find "$STAGE/root" -exec env TZ=UTC0 touch -h -t "$stamp" {} + 2>/dev/null ||
         warn "could not normalise staged mtimes; output may not be reproducible"
 }
 

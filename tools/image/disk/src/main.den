@@ -955,13 +955,26 @@ fn read_file(path: string) -> Result[string, Fail] {
     }
 }
 
+// macOS refuses a single write of 2 GiB or more, so write in pieces.
 fn write_stream_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
-    switch st.write_all(data) {
-        case Ok():
-            return
-        case Err(_):
-            return Err(fail(errno_text_io(path)))
+    piece := 67108864
+    mut off := 0
+    for _ in 0..math.sat_add(data.len / piece, 1) {
+        mut end := math.sat_add(off, piece)
+        if end > data.len {
+            end = data.len
+        }
+        if off < 0 || off >= end {
+            break
+        }
+        switch st.write_all(data[off..end]) {
+            case Ok():
+                off = end
+            case Err(_):
+                return Err(fail(errno_text_io(path.clone())))
+        }
     }
+    return
 }
 
 fn write_zeros(path: string, st: io.Stream, zeros: []u8
@@ -1039,8 +1052,8 @@ fn do_build(a: Args) -> Result[void, Fail] {
         case .Neg(_):
             return Err(fail("align_lba must be a positive multiple of 8"))
     }
-    esp_sectors := len_u64(esp.len) / u64(512)
-    hfs_sectors := len_u64(hfs.len) / u64(512)
+    esp_sectors := size_u64(esp.len) / u64(512)
+    hfs_sectors := size_u64(hfs.len) / u64(512)
     hfs_start := align
     esp_start := math.sat_mul(((math.sat_add(math.sat_add(hfs_start, hfs_sectors), math.sat_sub(align, u64(1)))) / align), align)
     total_sectors := math.sat_add(esp_start, esp_sectors)
@@ -1166,7 +1179,7 @@ fn do_verify(a: Args) -> Result[void, Fail] {
         if part.typ != u64(0) && part.count != u64(0) {
             offb := math.sat_mul(part.start, u64(512))
             sizeb := math.sat_mul(part.count, u64(512))
-            if math.sat_add(offb, sizeb) > len_u64(b.len) {
+            if math.sat_add(offb, sizeb) > size_u64(b.len) {
                 return Err(fail("partition {part.idx} extends past end of image"))
             }
             live_parts.push(part)

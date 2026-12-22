@@ -154,6 +154,29 @@ class DiskProtoParity(unittest.TestCase):
                         (args, a.stderr))
         self.assertEqual(b.stderr, "disk: %s\n" % msg, args)
 
+    def test_root_volume_over_2gib(self):
+        # Desktop images are this big.  One write() cannot take the volume, and
+        # its size does not fit in 31 bits.
+        size = (2 << 30) + (4 << 20)
+        big = self.root / "big.hfs"
+        out = self.root / "big.img"
+        self.addCleanup(lambda: [f.unlink() for f in (big, out) if f.exists()])
+        with open(big, "wb") as f:
+            f.truncate(size)
+            f.seek(size - 4)
+            f.write(b"tail")
+        r = subprocess.run([self.bin, "build", "--esp", str(self.esp_p),
+                            "--hfs", str(big), "-o", str(out)],
+                           capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertIn("(%d bytes" % out.stat().st_size, r.stdout)
+        with open(out, "rb") as f:
+            parts = diskmod.parse_mbr(f.read(512))
+            hfs = next(p for p in parts if p["type"] == 0xAF)
+            self.assertEqual(hfs["size"], size)
+            f.seek(hfs["offset"] + size - 4)
+            self.assertEqual(f.read(4), b"tail")
+
     def _write(self, name, data):
         self.counter += 1
         path = Path(self.tmp.name) / ("c%d-%s" % (self.counter, name))

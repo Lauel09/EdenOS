@@ -80,7 +80,7 @@ fn append_chain_bytes(b: []u8, chain: []u64, data_start: int
     ds_u := len_u64(data_start)
     spc_u := len_u64(spc)
     cs_u := math.sat_mul(spc_u, u64(512))
-    plen := len_u64(b.len)
+    plen := size_u64(b.len)
     for ci in 0..chain.len {
         cc := chain[ci]
         coff := math.sat_mul(math.sat_add(ds_u, math.sat_mul(math.sat_sub(cc, u64(2)), spc_u)), u64(512))

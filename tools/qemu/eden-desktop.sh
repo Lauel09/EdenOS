@@ -696,22 +696,15 @@ PY
 
     printf '[eden-desktop] Building %s desktop disk image in %s...\n' "$ARCH" "$IMG_DIR" >&2
     rm -f "$DISK_IMG" "$ESP_IMG" "$HFS_IMG" "$MODE_STAMP"
-    # On macOS, touch without -h fails on guest-absolute symlinks in mkimage.sh's
-    # normalize_mtimes, triggering a slow per-file fork fallback. Use a temporary
-    # touch -h shim strictly for mkimage.sh so image staging finishes in ~20s.
-    _mk_bin="$IMG_DIR/.mkbin.$$"
-    mkdir -p "$_mk_bin"
-    printf '#!/bin/sh\nexec /usr/bin/touch -h "$@"\n' > "$_mk_bin/touch"
-    chmod +x "$_mk_bin/touch"
     if [ -n "$BOOT_ARGS" ]; then
-        PATH="$_mk_bin:$PATH" sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
+        sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
             --root "$STAGE_ROOT" --boot-args "$BOOT_ARGS" -o "$DISK_IMG" >&2
     else
-        PATH="$_mk_bin:$PATH" sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
+        sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
             --root "$STAGE_ROOT" -o "$DISK_IMG" >&2
     fi
     printf '%s\n' "$REQ_DISPLAY_MODE" > "$MODE_STAMP"
-    rm -rf "$_mk_bin" "$STAGE_ROOT"
+    rm -rf "$STAGE_ROOT"
     STAGE_ROOT=""
 fi
 

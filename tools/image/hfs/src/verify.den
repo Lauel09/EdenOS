@@ -30,7 +30,7 @@ struct ForkData {
 }
 
 fn vol_slice(b: []u8, lo: u64, hi: u64) -> [..]u8 {
-    bl := len_u64(b.len)
+    bl := size_u64(b.len)
     if lo > bl {
         return list()
     }
@@ -41,7 +41,7 @@ fn vol_slice(b: []u8, lo: u64, hi: u64) -> [..]u8 {
     if hic < lo {
         hic = lo
     }
-    return slice_b(b, to_int(lo), to_int(hic))
+    return slice_b(b, size_int(lo), size_int(hic))
 }
 
 fn py_slice(b: []u8, lo: int, hi: int) -> [..]u8 {
@@ -158,11 +158,11 @@ fn read_fork(vol: []u8, fork_b: []u8, total_blocks: u64, block_size: u64
             out.push(start[bi])
         }
     }
-    if len_u64(out.len) != math.sat_mul(tblks, block_size) ||
-    lsize > len_u64(out.len) {
+    if size_u64(out.len) != math.sat_mul(tblks, block_size) ||
+    lsize > size_u64(out.len) {
         return Err(fail("fork block count mismatch"))
     }
-    data := slice_b(out, 0, to_int(lsize))
+    data := slice_b(out, 0, size_int(lsize))
     return ForkData{data: own data, lsize: lsize}
 }
 
@@ -178,7 +178,7 @@ fn parse_extents_tree(ext_b: []u8) -> [..]OvRec {
     node_size := rd16be(ext_b, 32)
     total_nodes := rd32be(ext_b, 36)
     if node_size == u64(0) ||
-    math.sat_mul(total_nodes, node_size) > len_u64(ext_b.len) {
+    math.sat_mul(total_nodes, node_size) > size_u64(ext_b.len) {
         return result
     }
     mut node := first_leaf
@@ -425,12 +425,12 @@ fn folder_path(folders: []FolderRec, fid: u64) -> Option[string] {
 
 fn verify_hfs_image(raw: []u8, has_slice: bool
     slice_index: int) -> Result[HfsInfo, Fail] {
-    if len_u64(raw.len) < u64(8192) || raw.len % 512 != 0 {
+    if size_u64(raw.len) < u64(8192) || raw.len % 512 != 0 {
         return Err(fail("image size is too small or not a multiple of 512B"))
     }
     probe_sig := rd16be(raw, 1024)
     mut part_off := 0
-    mut part_size := len_u64(raw.len)
+    mut part_size := size_u64(raw.len)
     mut has_mbr := false
     mut entry_off := u64(446)
     if has_slice {
@@ -465,7 +465,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
         }
         part_off = math.sat_mul(relsect, u64(512))
         part_size = math.sat_mul(numsect, u64(512))
-        if math.sat_add(part_off, part_size) > len_u64(raw.len) {
+        if math.sat_add(part_off, part_size) > size_u64(raw.len) {
             return Err(fail("MBR partition extends past end of image"))
         }
         has_mbr = true
@@ -507,7 +507,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
     (block_size & (math.sat_sub(block_size, u64(1)))) != u64(0) {
         return Err(fail("invalid blockSize {block_size}"))
     }
-    if math.sat_mul(total_blocks, block_size) != len_u64(vol.len) {
+    if math.sat_mul(total_blocks, block_size) != size_u64(vol.len) {
         return Err(fail("totalBlocks * blockSize != partition byte size"))
     }
     empty_ov := list()
@@ -552,7 +552,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
     node_size := rd16be(cat, 32)
     total_nodes := rd32be(cat, 36)
     key_cmp_type := byte_at(cat, 51)
-    if len_u64(cat.len) != math.sat_mul(total_nodes, node_size) {
+    if size_u64(cat.len) != math.sat_mul(total_nodes, node_size) {
         return Err(fail("catalog fork size != totalNodes * nodeSize"))
     }
     if sensitive && key_cmp_type != u64(0xBC) {

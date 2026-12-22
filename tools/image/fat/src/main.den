@@ -852,13 +852,26 @@ fn match_stream(own r: Result[io.Stream, fs.Error]
     }
 }
 
+// macOS refuses a single write of 2 GiB or more, so write in pieces.
 fn write_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
-    switch st.write_all(data) {
-        case Ok():
-            return
-        case Err(_):
-            return Err(fail(errno_text_io(path.clone())))
+    piece := 67108864
+    mut off := 0
+    for _ in 0..math.sat_add(data.len / piece, 1) {
+        mut end := math.sat_add(off, piece)
+        if end > data.len {
+            end = data.len
+        }
+        if off < 0 || off >= end {
+            break
+        }
+        switch st.write_all(data[off..end]) {
+            case Ok():
+                off = end
+            case Err(_):
+                return Err(fail(errno_text_io(path.clone())))
+        }
     }
+    return
 }
 
 fn write_text_file(path: string, text: string) -> Result[void, Fail] {

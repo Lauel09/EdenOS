@@ -323,7 +323,7 @@ fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int
 }
 
 fn byte_at(b: []u8, off: u64) -> u64 {
-    if off > u64(2147483647) {
+    if off > u64(int.MAX) {
         return 0
     }
     oi := int(off)
@@ -710,13 +710,26 @@ fn match_stream(own r: Result[io.Stream, fs.Error]
     }
 }
 
+// macOS refuses a single write of 2 GiB or more, so write in pieces.
 fn write_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
-    switch st.write_all(data) {
-        case Ok():
-            return
-        case Err(_):
-            return Err(fail(errno_text_io(path.clone())))
+    piece := 67108864
+    mut off := 0
+    for _ in 0..math.sat_add(data.len / piece, 1) {
+        mut end := math.sat_add(off, piece)
+        if end > data.len {
+            end = data.len
+        }
+        if off < 0 || off >= end {
+            break
+        }
+        switch st.write_all(data[off..end]) {
+            case Ok():
+                off = end
+            case Err(_):
+                return Err(fail(errno_text_io(path.clone())))
+        }
     }
+    return
 }
 
 fn write_zeros(path: string, st: io.Stream, zeros: [..]u8
