@@ -49,6 +49,7 @@ static void require_cond(int cond, const char *msg) {
 - (uint64_t)connectBackend:(in byref id<TestBackendProto>)backend pid:(int)pid;
 - (NSString *)echoString:(in bycopy NSString *)s;
 - (NSArray *)roundtripArray:(in bycopy NSArray *)arr;
+- (NSUInteger)throwRemoteException:(in bycopy NSString *)reason;
 @end
 
 @interface TestBackendObj : NSObject <TestBackendProto> {
@@ -123,6 +124,11 @@ static void require_cond(int cond, const char *msg) {
     NSMutableArray *res = [NSMutableArray arrayWithArray:arr];
     [res addObject:@"server-tag"];
     return res;
+}
+
+- (NSUInteger)throwRemoteException:(in bycopy NSString *)reason {
+    [NSException raise:NSInvalidArgumentException format:@"%@", reason];
+    return 0;
 }
 
 - (void)runServerLoop:(NSMutableDictionary *)ctx {
@@ -417,6 +423,27 @@ int main(int argc, char **argv) {
         } else {
             require_cond(0, "server did not receive connectedBackend proxy");
         }
+
+        /* Remote NSException propagation over DO + connection remains usable afterward */
+        NSString *caughtName = nil;
+        NSString *caughtReason = nil;
+        @try {
+            (void)[(id<TestAppProto>)rootProxy throwRemoteException:@"do-remote-boom"];
+        } @catch (NSException *ex) {
+            caughtName = [ex name];
+            caughtReason = [ex reason];
+        }
+        check_str("xthread_remote_exc_name", caughtName ? [caughtName UTF8String] : "(nil)");
+        BOOL hasReason = (caughtReason != nil &&
+                          [caughtReason rangeOfString:@"do-remote-boom"].location != NSNotFound);
+        check_int("xthread_remote_exc_has_reason", hasReason ? 1 : 0);
+        require_cond([caughtName isEqualToString:NSInvalidArgumentException] && hasReason,
+                     "remote NSException propagation mismatch");
+
+        NSString *afterExc = [(id<TestAppProto>)rootProxy echoString:@"post-exc"];
+        check_str("xthread_post_exc_echo", afterExc ? [afterExc UTF8String] : "(nil)");
+        require_cond([afterExc isEqualToString:@"echo:post-exc"],
+                     "NSConnection unusable after remote exception");
 
         [cliConn invalidate];
         [srvCtx setObject:@YES forKey:@"stop"];
