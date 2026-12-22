@@ -68,5 +68,9 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
 - (NSUInteger)synchronousFlushCount;
 - (BOOL)viewModeControlAcceptsFirstMouse;
 - (BOOL)toolbarControlsAcceptFirstMouse;
+- (nullable NSString *)sidebarSelectedPath;
+- (nullable NSString *)toolbarFolderTitle;
+- (nullable NSString *)pathBarCurrentPath;
+- (BOOL)simulateSidebarClickForPath:(NSString *)path;
 
 @end

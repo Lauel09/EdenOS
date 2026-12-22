@@ -573,10 +573,15 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
         fails++;
 
     /* 5d. P2-LIVE-10: Unfocused Light selected row uses dark ink; focused/Dark use light ink */
+    NSColorSpace *srgb = [NSColorSpace sRGBColorSpace];
     NSColor *unfocusedLight = [ctrl1 selectedRowTextColorForFocused:NO darkMode:NO primary:YES];
+    unfocusedLight = [unfocusedLight colorUsingColorSpace:srgb] ?: unfocusedLight;
     NSColor *focusedLight = [ctrl1 selectedRowTextColorForFocused:YES darkMode:NO primary:YES];
+    focusedLight = [focusedLight colorUsingColorSpace:srgb] ?: focusedLight;
     NSColor *unfocusedDark = [ctrl1 selectedRowTextColorForFocused:NO darkMode:YES primary:YES];
+    unfocusedDark = [unfocusedDark colorUsingColorSpace:srgb] ?: unfocusedDark;
     NSColor *focusedDark = [ctrl1 selectedRowTextColorForFocused:YES darkMode:YES primary:YES];
+    focusedDark = [focusedDark colorUsingColorSpace:srgb] ?: focusedDark;
     CGFloat ulLuma =
         ([unfocusedLight redComponent] * 0.2126 + [unfocusedLight greenComponent] * 0.7152 +
          [unfocusedLight blueComponent] * 0.0722);
@@ -886,6 +891,57 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     if (!unfocusedThemeOk)
         fails++;
 
+    /* 5n. P1-LIVE-48: Post-drag (+250,+80) sidebar clicks update highlight, header, breadcrumb & list */
+    NSString *homeDir = [[FLFileModel homeDirectory] stringByStandardizingPath];
+    NSString *downloadsPath = [homeDir stringByAppendingPathComponent:@"Downloads"];
+    NSString *documentsPath = [homeDir stringByAppendingPathComponent:@"Documents"];
+    NSString *missingNonStdPath =
+        [sandbox stringByAppendingPathComponent:@"nonexistent-sidebar-dir"];
+    [darkInitCtrl navigateToPath:@"/Applications" pushHistory:YES];
+    NSRect preDragF = darkInitCtrl.window.frame;
+    NSRect postDragF = preDragF;
+    postDragF.origin.x += 250.0;
+    postDragF.origin.y += 80.0;
+    [darkInitCtrl.window setFrame:postDragF display:NO];
+    [darkInitCtrl windowDidMove:[NSNotification notificationWithName:NSWindowDidMoveNotification
+                                                              object:darkInitCtrl.window]];
+    NSUInteger pdFl0 = [darkInitCtrl synchronousFlushCount];
+    BOOL dlRowMatched = [darkInitCtrl simulateSidebarClickForPath:downloadsPath];
+    NSUInteger pdFl1 = [darkInitCtrl synchronousFlushCount];
+    BOOL dlNavOk =
+        (dlRowMatched &&
+         [[darkInitCtrl.currentPath stringByStandardizingPath] isEqualToString:downloadsPath] &&
+         [[darkInitCtrl.sidebarSelectedPath stringByStandardizingPath]
+             isEqualToString:downloadsPath] &&
+         [darkInitCtrl.toolbarFolderTitle isEqualToString:@"Downloads"] &&
+         [[darkInitCtrl.pathBarCurrentPath stringByStandardizingPath]
+             isEqualToString:downloadsPath] &&
+         pdFl1 > pdFl0 && ![darkInitCtrl.window viewsNeedDisplay]);
+    BOOL docRowMatched = [darkInitCtrl simulateSidebarClickForPath:documentsPath];
+    NSUInteger pdFl2 = [darkInitCtrl synchronousFlushCount];
+    BOOL docNavOk =
+        (docRowMatched &&
+         [[darkInitCtrl.currentPath stringByStandardizingPath] isEqualToString:documentsPath] &&
+         [[darkInitCtrl.sidebarSelectedPath stringByStandardizingPath]
+             isEqualToString:documentsPath] &&
+         [darkInitCtrl.toolbarFolderTitle isEqualToString:@"Documents"] &&
+         [[darkInitCtrl.pathBarCurrentPath stringByStandardizingPath]
+             isEqualToString:documentsPath] &&
+         pdFl2 > pdFl1 && ![darkInitCtrl.window viewsNeedDisplay]);
+    /* Clicking an arbitrary non-existent path must never desync sidebar highlight from currentPath */
+    [darkInitCtrl simulateSidebarClickForPath:missingNonStdPath];
+    BOOL rejectSyncOk =
+        ([[darkInitCtrl.currentPath stringByStandardizingPath] isEqualToString:documentsPath] &&
+         [[darkInitCtrl.sidebarSelectedPath stringByStandardizingPath]
+             isEqualToString:documentsPath] &&
+         [darkInitCtrl.toolbarFolderTitle isEqualToString:@"Documents"]);
+    BOOL postDragSidebarOk = (dlNavOk && docNavOk && rejectSyncOk);
+    printf("FILER_SELFTEST_POST_DRAG_SIDEBAR_NAV=%s dl=%d doc=%d rejectSync=%d fl=%lu->%lu->%lu\n",
+           postDragSidebarOk ? "PASS" : "FAIL", dlNavOk ? 1 : 0, docNavOk ? 1 : 0,
+           rejectSyncOk ? 1 : 0, (unsigned long)pdFl0, (unsigned long)pdFl1, (unsigned long)pdFl2);
+    if (!postDragSidebarOk)
+        fails++;
+
     [darkInitCtrl.window close];
     CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), savedStyle, kCFPreferencesAnyApplication,
                           kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -975,8 +1031,6 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];
-        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
-
         FilerAppDelegate *delegate = [[FilerAppDelegate alloc] init];
         for (int i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--self-test") == 0) {
@@ -992,6 +1046,11 @@ int main(int argc, const char *argv[]) {
             }
         }
         [app setDelegate:delegate];
+        if (delegate.selfTestMode) {
+            [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
+            return [delegate runSelfTest];
+        }
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
         [app run];
     }
     return 0;

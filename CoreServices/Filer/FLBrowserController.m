@@ -15,6 +15,10 @@
 - (void)_wakeUp;
 @end
 
+@interface FLSidebarView (FLSidebarClickSupport)
+- (BOOL)simulateClickForPath:(NSString *)path;
+@end
+
 /* Safe bottom Dock clearance (48pt icon + 12pt pad + 6pt margin + 22pt shelf/label room). */
 static const CGFloat kFLDockReservePt =
     HM_DOCK_ICON_DEFAULT_PT + (2.0 * HM_DOCK_PADDING_PT) + HM_DOCK_BOTTOM_MARGIN_PT + 22.0;
@@ -1237,6 +1241,7 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 @property (nonatomic, assign) BOOL isFlushingDisplay;
 @property (nonatomic, assign) BOOL isPresentingWindow;
 @property (nonatomic, assign) BOOL isUpdatingItems;
+@property (nonatomic, assign) BOOL isNavigating;
 @property (nonatomic, assign) NSUInteger synchronousFlushCount;
 @property (nonatomic, assign) CFAbsoluteTime lastFocusFlushTime;
 
@@ -1732,6 +1737,14 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
+- (void)_settleWindowFlush {
+    if (!self.window || self.isClosing || getenv("FILER_SELFTEST_MODE"))
+        return;
+    if ([self.window isVisible]) {
+        [self.window flushWindow];
+    }
+}
+
 - (void)_flushWindowDisplayNow {
     if (!self.window || self.isClosing || self.isFlushingDisplay)
         return;
@@ -1749,6 +1762,10 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
         [self.window display];
         [self.window flushWindow];
         [self.window setViewsNeedDisplay:NO];
+        [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                                 selector:@selector(_settleWindowFlush)
+                                                   object:nil];
+        [self performSelector:@selector(_settleWindowFlush) withObject:nil afterDelay:0.08];
     }
     self.isFlushingDisplay = NO;
 }
@@ -1921,13 +1938,54 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 /* Navigation & Directory Loading                                            */
 /* ========================================================================= */
 
+- (BOOL)_ensureStandardFavoriteDirectoryExistsAtPath:(NSString *)stdPath {
+    if (stdPath.length == 0)
+        return NO;
+    NSString *home = [[FLFileModel homeDirectory] stringByStandardizingPath];
+    if (home.length == 0)
+        return NO;
+    NSArray<NSString *> *standardDirs = @[
+        home,
+        [home stringByAppendingPathComponent:@"Desktop"],
+        [home stringByAppendingPathComponent:@"Documents"],
+        [home stringByAppendingPathComponent:@"Downloads"],
+        [home stringByAppendingPathComponent:@".Trash"],
+    ];
+    BOOL isStandard = NO;
+    for (NSString *cand in standardDirs) {
+        if ([stdPath isEqualToString:[cand stringByStandardizingPath]]) {
+            isStandard = YES;
+            break;
+        }
+    }
+    if (!isStandard)
+        return NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if ([fm fileExistsAtPath:stdPath isDirectory:&isDir]) {
+        return isDir;
+    }
+    return [fm createDirectoryAtPath:stdPath
+         withIntermediateDirectories:YES
+                          attributes:nil
+                               error:nil];
+}
+
 - (void)navigateToPath:(NSString *)path pushHistory:(BOOL)pushHistory {
     if (!path || path.length == 0 || self.isClosing)
         return;
     NSString *std = [[path copy] stringByStandardizingPath];
     BOOL isDir = NO;
-    if (![[NSFileManager defaultManager] fileExistsAtPath:std isDirectory:&isDir] || !isDir) {
-        return;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:std isDirectory:&isDir] || !isDir) {
+        if (![self _ensureStandardFavoriteDirectoryExistsAtPath:std] ||
+            ![fm fileExistsAtPath:std isDirectory:&isDir] || !isDir) {
+            if (self.currentPath.length > 0) {
+                self.sidebarView.selectedPath = self.currentPath;
+                [self _flushAndWakeDisplayNow];
+            }
+            return;
+        }
     }
 
     self.currentPath = std;
@@ -1965,7 +2023,9 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     [self _updateToolbarTitleBounds];
 
     [self _updateNavigationButtons];
+    self.isNavigating = YES;
     [self reloadDirectory];
+    self.isNavigating = NO;
     [self _invalidateTitlebarAndChrome];
     [self _flushAndWakeDisplayNow];
     [self _emitGateMarker:@"NAV_READY" detail:std];
@@ -2059,7 +2119,9 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     [self.toolbarEffectView setNeedsDisplay:YES];
     [self.toolbarContent setNeedsDisplay:YES];
     self.isUpdatingItems = NO;
-    [self _flushAndWakeDisplayNow];
+    if (!self.isNavigating) {
+        [self _flushAndWakeDisplayNow];
+    }
 }
 
 - (void)_updateStatusAndCounts {
@@ -2321,6 +2383,22 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
            self.trashButton != nil && [self.trashButton acceptsFirstMouse:nil] &&
            self.emptyTrashButton != nil && [self.emptyTrashButton acceptsFirstMouse:nil] &&
            self.searchField != nil && [self.searchField acceptsFirstMouse:nil];
+}
+
+- (nullable NSString *)sidebarSelectedPath {
+    return self.sidebarView.selectedPath;
+}
+
+- (nullable NSString *)toolbarFolderTitle {
+    return self.toolbarContent.folderTitle;
+}
+
+- (nullable NSString *)pathBarCurrentPath {
+    return self.pathBarView.currentPath;
+}
+
+- (BOOL)simulateSidebarClickForPath:(NSString *)path {
+    return self.sidebarView ? [self.sidebarView simulateClickForPath:path] : NO;
 }
 
 - (void)_gridSelectionChanged:(FLIconGridView *)grid {
@@ -2962,6 +3040,14 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 - (void)windowDidResignMain:(NSNotification *)notification {
     (void)notification;
     [self _refreshContentForFocusChange];
+}
+
+- (void)windowDidMove:(NSNotification *)notification {
+    (void)notification;
+    if (self.isClosing)
+        return;
+    self.lastFocusFlushTime = 0.0;
+    [self _invalidateTitlebarAndChrome];
 }
 
 - (void)windowDidResize:(NSNotification *)notification {

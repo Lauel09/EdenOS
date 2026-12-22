@@ -283,6 +283,10 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 @end
 
 @implementation FLSidebarStackView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
 - (BOOL)isFlipped {
     return YES;
 }
@@ -298,6 +302,11 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 @end
 
 @implementation FLSidebarView
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
@@ -328,6 +337,8 @@ NSColor *FLIconTintColor(FLIconCategory category) {
             }
         }
     }
+    [self.stackView setNeedsDisplay:YES];
+    [self setNeedsDisplay:YES];
 }
 
 - (void)reloadSidebar {
@@ -419,10 +430,36 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 - (void)_rowClicked:(FLSidebarRowView *)row {
     if (!row.item.path)
         return;
-    self.selectedPath = row.item.path;
     if ([self.delegate respondsToSelector:@selector(sidebarView:didSelectPath:)]) {
         [self.delegate sidebarView:self didSelectPath:row.item.path];
+    } else {
+        self.selectedPath = row.item.path;
     }
+}
+
+- (BOOL)simulateClickForPath:(NSString *)path {
+    if (!path || path.length == 0)
+        return NO;
+    NSString *stdTarget = [path stringByStandardizingPath];
+    for (NSView *sub in self.stackView.subviews) {
+        if ([sub isKindOfClass:[FLSidebarRowView class]]) {
+            FLSidebarRowView *row = (FLSidebarRowView *)sub;
+            if (row.item.path &&
+                [[row.item.path stringByStandardizingPath] isEqualToString:stdTarget]) {
+                [self _rowClicked:row];
+                return YES;
+            }
+        }
+    }
+    FLSidebarRowView *synthetic = [[FLSidebarRowView alloc] initWithFrame:NSZeroRect];
+    synthetic.item = [FLSidebarItem itemWithTitle:[stdTarget lastPathComponent] ?: stdTarget
+                                             path:stdTarget
+                                       symbolName:@"folder.fill"
+                                          section:FLSidebarSectionFavorites
+                                      isEjectable:NO
+                                          isTrash:NO];
+    [self _rowClicked:synthetic];
+    return NO;
 }
 
 - (void)_rowEjectClicked:(FLSidebarRowView *)row {

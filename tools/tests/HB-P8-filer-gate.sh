@@ -427,7 +427,8 @@ try:
         "export HOME=/var/root; "
         "i=0; while [ $i -lt 30 ] && [ ! -f /tmp/systemuiserver.ready ]; do sleep 0.5 2>/dev/null || sleep 1; i=$((i+1)); done; "
         "ps -axo pid,comm | grep -q '[S]kyLightServer' || (/usr/local/bin/SkyLightServer >/tmp/skylight.log 2>&1 & sleep 2); "
-        "mkdir -p /var/root/Desktop /var/root/Documents /var/root/Downloads /var/root/.Trash; "
+        "rm -rf /var/root/Downloads; " \
+        "mkdir -p /var/root/Desktop /var/root/Documents /var/root/.Trash; "
         "mkdir -p /var/root/Documents/EdenOS /var/root/Documents/Projects /var/root/Documents/Design; "
         "printf 'EdenOS Native File Manager\\n' > /var/root/Documents/README.md; "
         "printf 'Phase 8 architecture notes\\n' > /var/root/Documents/Architecture.txt; "
@@ -466,6 +467,7 @@ try:
         "FILER_SELFTEST_IDLE_CLICK_FLUSH=PASS",
         "FILER_SELFTEST_ACCEPT_FIRST_MOUSE=PASS",
         "FILER_SELFTEST_UNFOCUSED_THEME_REPAINT=PASS",
+        "FILER_SELFTEST_POST_DRAG_SIDEBAR_NAV=PASS",
     ):
         check(marker.split("=")[0], marker in st_out, f"{marker} in selftest output")
 
