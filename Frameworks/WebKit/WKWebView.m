@@ -73,6 +73,7 @@
 }
 
 - (WKBackForwardList *)backForwardList {
+    [_bridge syncBackForwardList:_backForwardList];
     return _backForwardList;
 }
 
@@ -128,7 +129,12 @@
            [s isEqualToString:@"data"] || [s isEqualToString:@"about"];
 }
 
-#pragma mark - View Sizing & Backing Scale
+#pragma mark - View Sizing, Backing Scale & Responder
+
+- (void)_syncViewportSize {
+    CGFloat scale = (self.window && self.window.backingScaleFactor > 0.0) ? self.window.backingScaleFactor : 2.0;
+    [_bridge resizeToSize:self.bounds.size scale:scale];
+}
 
 - (void)setFrameSize:(NSSize)newSize {
     [super setFrameSize:newSize];
@@ -139,9 +145,192 @@
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
     if (self.window) {
-        CGFloat scale = (self.window.backingScaleFactor > 0.0) ? self.window.backingScaleFactor : 2.0;
-        [_bridge resizeToSize:self.bounds.size scale:scale];
+        [self _syncViewportSize];
     }
+}
+
+- (void)viewDidChangeBackingProperties {
+    [self _syncViewportSize];
+}
+
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+
+- (BOOL)becomeFirstResponder {
+    [_bridge setFocused:YES];
+    return YES;
+}
+
+- (BOOL)resignFirstResponder {
+    [_bridge setFocused:NO];
+    return YES;
+}
+
+#pragma mark - AppKit Input & Clipboard Forwarding
+
+- (CGPoint)_wpePointFromEvent:(NSEvent *)event {
+    NSPoint winPt = event.locationInWindow;
+    if (self.window) {
+        NSPoint local = [self convertPoint:winPt fromView:nil];
+        return CGPointMake(local.x, local.y);
+    }
+    /* Headless fallback: convert AppKit bottom-left coordinates to WPE top-left coordinates. */
+    CGFloat h = self.bounds.size.height;
+    return CGPointMake(winPt.x, h - winPt.y);
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    if (self.window) {
+        [self.window makeFirstResponder:self];
+    }
+    [_bridge sendPointerButton:0
+                       pressed:YES
+                       atPoint:[self _wpePointFromEvent:event]
+                    clickCount:event.clickCount
+                     modifiers:event.modifierFlags
+                     timestamp:event.timestamp];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    [_bridge sendPointerButton:0
+                       pressed:NO
+                       atPoint:[self _wpePointFromEvent:event]
+                    clickCount:event.clickCount
+                     modifiers:event.modifierFlags
+                     timestamp:event.timestamp];
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    [_bridge sendPointerButton:1
+                       pressed:YES
+                       atPoint:[self _wpePointFromEvent:event]
+                    clickCount:event.clickCount
+                     modifiers:event.modifierFlags
+                     timestamp:event.timestamp];
+}
+
+- (void)rightMouseUp:(NSEvent *)event {
+    [_bridge sendPointerButton:1
+                       pressed:NO
+                       atPoint:[self _wpePointFromEvent:event]
+                    clickCount:event.clickCount
+                     modifiers:event.modifierFlags
+                     timestamp:event.timestamp];
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    [_bridge sendPointerMoveToPoint:[self _wpePointFromEvent:event]
+                             deltaX:event.deltaX
+                             deltaY:event.deltaY
+                          modifiers:event.modifierFlags
+                          timestamp:event.timestamp];
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    [_bridge sendPointerMoveToPoint:[self _wpePointFromEvent:event]
+                             deltaX:event.deltaX
+                             deltaY:event.deltaY
+                          modifiers:event.modifierFlags
+                          timestamp:event.timestamp];
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    BOOL precise = event.hasPreciseScrollingDeltas;
+    CGFloat dx = precise ? event.scrollingDeltaX : event.deltaX;
+    CGFloat dy = precise ? event.scrollingDeltaY : event.deltaY;
+    if (!precise && dx == 0.0 && dy == 0.0) {
+        dx = event.scrollingDeltaX;
+        dy = event.scrollingDeltaY;
+    }
+    [_bridge sendScrollDeltaX:dx
+                       deltaY:dy
+                      precise:precise
+                      atPoint:[self _wpePointFromEvent:event]
+                    modifiers:event.modifierFlags
+                    timestamp:event.timestamp];
+}
+
+- (void)_syncSelectionToPasteboardAndCut:(BOOL)cut {
+    [_bridge evaluateJavaScript:@"window.getSelection ? window.getSelection().toString() : ''"
+                      worldName:nil
+              completionHandler:^(id result, NSError *error) {
+                  (void)error;
+                  if ([result isKindOfClass:[NSString class]] && [(NSString *)result length] > 0) {
+                      NSPasteboard *pb = [NSPasteboard generalPasteboard];
+                      [pb clearContents];
+                      [pb setString:(NSString *)result forType:NSPasteboardTypeString];
+                  }
+                  [self->_bridge executeEditingCommand:cut ? @"Cut" : @"Copy"];
+              }];
+}
+
+- (void)copy:(id)sender {
+    (void)sender;
+    [self _syncSelectionToPasteboardAndCut:NO];
+}
+
+- (void)cut:(id)sender {
+    (void)sender;
+    [self _syncSelectionToPasteboardAndCut:YES];
+}
+
+- (void)paste:(id)sender {
+    (void)sender;
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    NSString *text = [pb stringForType:NSPasteboardTypeString];
+    if (text.length > 0) {
+        [_bridge insertText:text];
+    } else {
+        [_bridge executeEditingCommand:@"Paste"];
+    }
+}
+
+- (void)selectAll:(id)sender {
+    (void)sender;
+    [_bridge executeEditingCommand:@"SelectAll"];
+}
+
+- (void)keyDown:(NSEvent *)event {
+    NSEventModifierFlags flags = event.modifierFlags;
+    if (flags & NSCommandKeyMask) {
+        NSString *key = [event.charactersIgnoringModifiers lowercaseString];
+        if ([key isEqualToString:@"c"]) {
+            [self copy:nil];
+            return;
+        }
+        if ([key isEqualToString:@"x"]) {
+            [self cut:nil];
+            return;
+        }
+        if ([key isEqualToString:@"v"]) {
+            [self paste:nil];
+            return;
+        }
+        if ([key isEqualToString:@"a"]) {
+            [self selectAll:nil];
+            return;
+        }
+    }
+    [_bridge sendKeyDown:YES
+              characters:event.characters
+         unmodifiedChars:event.charactersIgnoringModifiers
+                 keyCode:event.keyCode
+               modifiers:flags
+               timestamp:event.timestamp];
+}
+
+- (void)keyUp:(NSEvent *)event {
+    [_bridge sendKeyDown:NO
+              characters:event.characters
+         unmodifiedChars:event.charactersIgnoringModifiers
+                 keyCode:event.keyCode
+               modifiers:event.modifierFlags
+               timestamp:event.timestamp];
+}
+
+- (void)flagsChanged:(NSEvent *)event {
+    [_bridge sendFlagsChanged:event.modifierFlags keyCode:event.keyCode timestamp:event.timestamp];
 }
 
 #pragma mark - WPE Bridge Callbacks (KVO + WKNavigationDelegate)
@@ -183,6 +372,10 @@
     }
 }
 
+- (void)_wpeSyncBackForwardList {
+    [_bridge syncBackForwardList:_backForwardList];
+}
+
 - (WKNavigation *)_ensureActiveNavigation {
     if (!_activeNavigation) {
         _activeNavigation = [[WKNavigation alloc] init];
@@ -209,15 +402,7 @@
 
 - (void)_wpeDidCommitNavigation {
     WKNavigation *nav = [self _ensureActiveNavigation];
-    NSURL *effURL = _URL ?: nav._targetURL ?: [NSURL URLWithString:@"about:blank"];
-    if (effURL && (![_backForwardList.currentItem.URL isEqual:effURL])) {
-        WKBackForwardListItem *item = [[WKBackForwardListItem alloc] _initWithURL:effURL
-                                                                       initialURL:effURL
-                                                                            title:_title
-                                                                             html:nil
-                                                                          baseURL:effURL];
-        [_backForwardList _pushItem:item];
-    }
+    [_bridge syncBackForwardList:_backForwardList];
     id<WKNavigationDelegate> del = self.navigationDelegate;
     if (del && [del respondsToSelector:@selector(webView:didCommitNavigation:)]) {
         [del webView:self didCommitNavigation:nav];
@@ -226,6 +411,7 @@
 
 - (void)_wpeDidFinishNavigation {
     WKNavigation *nav = [self _ensureActiveNavigation];
+    [_bridge syncBackForwardList:_backForwardList];
     [_backForwardList _updateCurrentTitle:_title];
     _activeNavigation = nil;
     [self setNeedsDisplay:YES];
@@ -257,6 +443,10 @@
 
 - (nullable IOSurfaceRef)_wpeCopyLatestIOSurface {
     return [_bridge copyLatestIOSurface];
+}
+
+- (nullable WKWPEBridge *)_wpeBridge {
+    return _bridge;
 }
 
 #pragma mark - Public Load & History Methods
@@ -320,6 +510,13 @@
 - (WKNavigation *)goToBackForwardListItem:(WKBackForwardListItem *)item {
     if (!item || !item.URL) {
         return nil;
+    }
+    NSInteger offset = [_backForwardList _offsetForItem:item];
+    if (offset != NSNotFound && [_bridge goToBackForwardListOffset:offset]) {
+        WKNavigation *nav = [[WKNavigation alloc] init];
+        nav._targetURL = item.URL;
+        _activeNavigation = nav;
+        return nav;
     }
     [_backForwardList _goToItem:item];
     return [self loadRequest:[NSURLRequest requestWithURL:item.URL]];

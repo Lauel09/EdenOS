@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import "WKInternal.h"
+#import "WKWPEBridge.h"
 
 @interface _WKMainBlockRunner : NSObject
 + (void)runBlock:(id)blockObj;
@@ -323,6 +324,7 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 @implementation WKUserContentController {
     NSMutableArray *_scripts;
     NSMutableDictionary *_handlers;
+    NSMutableDictionary *_replyHandlers;
 }
 
 + (BOOL)supportsSecureCoding { return YES; }
@@ -332,6 +334,7 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
     if (self) {
         _scripts = [NSMutableArray array];
         _handlers = [NSMutableDictionary dictionary];
+        _replyHandlers = [NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -360,6 +363,7 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 - (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)scriptMessageHandler
                    contentWorld:(WKContentWorld *)world
                            name:(NSString *)name {
+    (void)world;
     if (scriptMessageHandler && name.length > 0) {
         _handlers[name] = scriptMessageHandler;
     }
@@ -372,10 +376,21 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
                              name:name];
 }
 
+- (void)addScriptMessageHandlerWithReply:(id<WKScriptMessageHandlerWithReply>)scriptMessageHandlerWithReply
+                            contentWorld:(WKContentWorld *)world
+                                    name:(NSString *)name {
+    (void)world;
+    if (scriptMessageHandlerWithReply && name.length > 0) {
+        _replyHandlers[name] = scriptMessageHandlerWithReply;
+    }
+}
+
 - (void)removeScriptMessageHandlerForName:(NSString *)name
                              contentWorld:(WKContentWorld *)contentWorld {
+    (void)contentWorld;
     if (name.length > 0) {
         [_handlers removeObjectForKey:name];
+        [_replyHandlers removeObjectForKey:name];
     }
 }
 
@@ -384,11 +399,14 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 }
 
 - (void)removeAllScriptMessageHandlersFromContentWorld:(WKContentWorld *)contentWorld {
+    (void)contentWorld;
     [_handlers removeAllObjects];
+    [_replyHandlers removeAllObjects];
 }
 
 - (void)removeAllScriptMessageHandlers {
     [_handlers removeAllObjects];
+    [_replyHandlers removeAllObjects];
 }
 
 - (NSDictionary *)_allMessageHandlers {
@@ -397,6 +415,14 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 
 - (id<WKScriptMessageHandler>)_messageHandlerForName:(NSString *)name {
     return name ? _handlers[name] : nil;
+}
+
+- (NSDictionary *)_allReplyMessageHandlers {
+    return [_replyHandlers copy];
+}
+
+- (id<WKScriptMessageHandlerWithReply>)_replyMessageHandlerForName:(NSString *)name {
+    return name ? _replyHandlers[name] : nil;
 }
 
 @end
@@ -468,38 +494,50 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 #pragma mark - WKHTTPCookieStore
 
 @implementation WKHTTPCookieStore {
-    NSMutableArray *_cookies;
+    __weak WKWPEDataStoreBridge *_bridge;
     NSHashTable *_observers;
     WKCookiePolicy _policy;
 }
 
-- (instancetype)_initInternal {
+- (instancetype)_initWithDataStoreBridge:(WKWPEDataStoreBridge *)bridge {
     self = [super init];
     if (self) {
-        _cookies = [NSMutableArray array];
+        _bridge = bridge;
         _observers = [NSHashTable weakObjectsHashTable];
         _policy = WKCookiePolicyAllow;
     }
     return self;
 }
 
+- (void)_notifyObservers {
+    for (id<WKHTTPCookieStoreObserver> obs in [_observers allObjects]) {
+        if ([obs respondsToSelector:@selector(cookiesDidChangeInCookieStore:)]) {
+            [obs cookiesDidChangeInCookieStore:self];
+        }
+    }
+}
+
 - (void)getAllCookies:(void (^)(NSArray *))completionHandler {
-    NSArray *snapshot = [_cookies copy];
-    if (completionHandler) {
-        WKDispatchMain(^{
-            completionHandler(snapshot);
-        });
+    if (!completionHandler) return;
+    WKWPEDataStoreBridge *b = _bridge;
+    if (b) {
+        [b getAllCookies:completionHandler];
+    } else {
+        WKDispatchMain(^{ completionHandler(@[]); });
     }
 }
 
 - (void)setCookie:(NSHTTPCookie *)cookie completionHandler:(void (^)(void))completionHandler {
-    if (cookie) {
-        [_cookies addObject:cookie];
-        for (id<WKHTTPCookieStoreObserver> obs in [_observers allObjects]) {
-            if ([obs respondsToSelector:@selector(cookiesDidChangeInCookieStore:)]) {
-                [obs cookiesDidChangeInCookieStore:self];
+    WKWPEDataStoreBridge *b = _bridge;
+    if (b && cookie) {
+        __weak WKHTTPCookieStore *weakSelf = self;
+        [b setCookie:cookie completionHandler:^{
+            [weakSelf _notifyObservers];
+            if (completionHandler) {
+                completionHandler();
             }
-        }
+        }];
+        return;
     }
     if (completionHandler) {
         WKDispatchMain(^{ completionHandler(); });
@@ -507,8 +545,16 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 }
 
 - (void)deleteCookie:(NSHTTPCookie *)cookie completionHandler:(void (^)(void))completionHandler {
-    if (cookie) {
-        [_cookies removeObject:cookie];
+    WKWPEDataStoreBridge *b = _bridge;
+    if (b && cookie) {
+        __weak WKHTTPCookieStore *weakSelf = self;
+        [b deleteCookie:cookie completionHandler:^{
+            [weakSelf _notifyObservers];
+            if (completionHandler) {
+                completionHandler();
+            }
+        }];
+        return;
     }
     if (completionHandler) {
         WKDispatchMain(^{ completionHandler(); });
@@ -525,7 +571,10 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 
 - (void)setCookiePolicy:(WKCookiePolicy)policy completionHandler:(void (^)(void))completionHandler {
     _policy = policy;
-    if (completionHandler) {
+    WKWPEDataStoreBridge *b = _bridge;
+    if (b) {
+        [b setCookiePolicy:policy completionHandler:completionHandler];
+    } else if (completionHandler) {
         WKDispatchMain(^{ completionHandler(); });
     }
 }
@@ -546,6 +595,7 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 
 @implementation WKWebsiteDataStore {
     BOOL _persistent;
+    WKWPEDataStoreBridge *_bridge;
     WKHTTPCookieStore *_cookieStore;
     NSUUID *_identifier;
 }
@@ -556,9 +606,14 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
     self = [super init];
     if (self) {
         _persistent = persistent;
-        _cookieStore = [[WKHTTPCookieStore alloc] _initInternal];
+        _bridge = [[WKWPEDataStoreBridge alloc] initPersistent:persistent];
+        _cookieStore = [[WKHTTPCookieStore alloc] _initWithDataStoreBridge:_bridge];
     }
     return self;
+}
+
+- (WKWPEDataStoreBridge *)_wpeDataStoreBridge {
+    return _bridge;
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
@@ -599,6 +654,7 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 
 - (void)fetchDataRecordsOfTypes:(NSSet *)dataTypes
               completionHandler:(void (^)(NSArray *))completionHandler {
+    (void)dataTypes;
     if (completionHandler) {
         WKDispatchMain(^{ completionHandler(@[]); });
     }
@@ -607,17 +663,14 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
 - (void)removeDataOfTypes:(NSSet *)dataTypes
            forDataRecords:(NSArray *)dataRecords
         completionHandler:(void (^)(void))completionHandler {
-    if (completionHandler) {
-        WKDispatchMain(^{ completionHandler(); });
-    }
+    (void)dataRecords;
+    [_bridge removeDataOfTypes:dataTypes modifiedSince:[NSDate distantPast] completionHandler:completionHandler];
 }
 
 - (void)removeDataOfTypes:(NSSet *)dataTypes
             modifiedSince:(NSDate *)date
         completionHandler:(void (^)(void))completionHandler {
-    if (completionHandler) {
-        WKDispatchMain(^{ completionHandler(); });
-    }
+    [_bridge removeDataOfTypes:dataTypes modifiedSince:date completionHandler:completionHandler];
 }
 
 @end
@@ -737,6 +790,40 @@ NSString * const WKWebsiteDataTypeIndexedDBDatabases = @"WKWebsiteDataTypeIndexe
     if (cur) {
         cur._title = title;
     }
+}
+
+- (void)_replaceWithBackItems:(NSArray *)backItems
+                  currentItem:(WKBackForwardListItem *)currentItem
+                 forwardItems:(NSArray *)forwardItems {
+    [_items removeAllObjects];
+    if (backItems.count > 0) {
+        [_items addObjectsFromArray:backItems];
+    }
+    if (currentItem) {
+        _currentIndex = (NSInteger)_items.count;
+        [_items addObject:currentItem];
+    } else {
+        _currentIndex = -1;
+    }
+    if (forwardItems.count > 0) {
+        [_items addObjectsFromArray:forwardItems];
+    }
+}
+
+- (NSInteger)_offsetForItem:(WKBackForwardListItem *)item {
+    if (!item || _currentIndex < 0) return NSNotFound;
+    NSUInteger idx = [_items indexOfObjectIdenticalTo:item];
+    if (idx == NSNotFound) {
+        for (NSUInteger i = 0; i < _items.count; i++) {
+            WKBackForwardListItem *cand = _items[i];
+            if ([cand.URL isEqual:item.URL]) {
+                idx = i;
+                break;
+            }
+        }
+    }
+    if (idx == NSNotFound) return NSNotFound;
+    return (NSInteger)idx - _currentIndex;
 }
 
 - (BOOL)_canGoBack {

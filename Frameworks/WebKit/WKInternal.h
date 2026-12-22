@@ -6,6 +6,7 @@
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSPasteboard.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -20,6 +21,9 @@ extern "C" {
 #import "WebKit.h"
 
 NS_ASSUME_NONNULL_BEGIN
+
+@class WKWPEBridge;
+@class WKWPEDataStoreBridge;
 
 #ifdef __cplusplus
 extern "C" {
@@ -71,6 +75,17 @@ void WKDispatchMain(void (^block)(void));
 @interface WKUserContentController (WKInternal)
 - (NSDictionary *)_allMessageHandlers;
 - (nullable id<WKScriptMessageHandler>)_messageHandlerForName:(NSString *)name;
+- (NSDictionary *)_allReplyMessageHandlers;
+- (nullable id<WKScriptMessageHandlerWithReply>)_replyMessageHandlerForName:(NSString *)name;
+@end
+
+@interface WKHTTPCookieStore (WKInternal)
+- (instancetype)_initWithDataStoreBridge:(WKWPEDataStoreBridge *)bridge;
+- (void)_notifyObservers;
+@end
+
+@interface WKWebsiteDataStore (WKInternal)
+- (WKWPEDataStoreBridge *)_wpeDataStoreBridge;
 @end
 
 @interface WKBackForwardListItem (WKInternal)
@@ -88,6 +103,10 @@ void WKDispatchMain(void (^block)(void));
 - (void)_pushItem:(WKBackForwardListItem *)item;
 - (BOOL)_goToItem:(WKBackForwardListItem *)item;
 - (void)_updateCurrentTitle:(nullable NSString *)title;
+- (void)_replaceWithBackItems:(NSArray *)backItems
+                  currentItem:(nullable WKBackForwardListItem *)currentItem
+                 forwardItems:(NSArray *)forwardItems;
+- (NSInteger)_offsetForItem:(WKBackForwardListItem *)item;
 - (BOOL)_canGoBack;
 - (BOOL)_canGoForward;
 @end
@@ -113,6 +132,7 @@ void WKDispatchMain(void (^block)(void));
                   URL:(nullable NSURL *)url
               loading:(BOOL)loading
     estimatedProgress:(double)progress;
+- (void)_wpeSyncBackForwardList;
 - (void)_wpeDidStartProvisionalNavigation;
 - (void)_wpeDidReceiveServerRedirect;
 - (void)_wpeDidCommitNavigation;
@@ -120,6 +140,7 @@ void WKDispatchMain(void (^block)(void));
 - (void)_wpeDidFailNavigation:(NSError *)error provisional:(BOOL)provisional;
 - (uint64_t)_wpeFrameCount;
 - (nullable IOSurfaceRef)_wpeCopyLatestIOSurface CF_RETURNS_RETAINED;
+- (nullable WKWPEBridge *)_wpeBridge;
 @end
 
 NS_ASSUME_NONNULL_END

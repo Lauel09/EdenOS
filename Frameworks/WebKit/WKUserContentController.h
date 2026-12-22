@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class WKContentWorld;
 @class WKUserScript;
 @protocol WKScriptMessageHandler;
+@protocol WKScriptMessageHandlerWithReply;
 
 WK_EXTERN
 @interface WKUserContentController : NSObject <NSSecureCoding>
@@ -24,6 +25,10 @@ WK_EXTERN
 
 - (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)scriptMessageHandler
                            name:(NSString *)name;
+
+- (void)addScriptMessageHandlerWithReply:(id<WKScriptMessageHandlerWithReply>)scriptMessageHandlerWithReply
+                            contentWorld:(WKContentWorld *)world
+                                    name:(NSString *)name;
 
 - (void)removeScriptMessageHandlerForName:(NSString *)name
                              contentWorld:(WKContentWorld *)contentWorld;

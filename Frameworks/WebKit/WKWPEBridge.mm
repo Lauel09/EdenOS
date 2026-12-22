@@ -7,6 +7,7 @@ extern "C" {
 }
 #include <gio/gio.h>
 #include <glib.h>
+#include <libsoup/soup.h>
 #include <math.h>
 #include <poll.h>
 #include <stdint.h>
@@ -15,6 +16,7 @@ extern "C" {
 #include <sys/socket.h>
 #include <wpe/webkit.h>
 #include <wpe/wpe-platform-eden.h>
+#include <wpe/wpe-platform.h>
 
 #pragma mark - Shared GLib / Cocoa RunLoop Pump
 
@@ -72,7 +74,16 @@ static NSTimer *sPumpTimer = nil;
 
 @end
 
-#pragma mark - JSCValue to Objective-C Conversion
+#pragma mark - Environment & Value Conversion Helpers
+
+static void WKWPEEnsureEnvironment(void) {
+    setenv("WEBKIT_EXEC_PATH", "/usr/libexec/wpe-webkit-2.0", 0);
+    setenv("WPE_DISPLAY", "eden", 0);
+    setenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", 0);
+    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
+    setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", 0);
+    setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 0);
+}
 
 static id WKWPEConvertJSCValueDepth(JSCValue *val, int depth) {
     if (!val || depth > 32) {
@@ -144,6 +155,61 @@ static id WKWPEConvertJSCValueDepth(JSCValue *val, int depth) {
     return nil;
 }
 
+static JSCValue *WKWPECreateJSCValueFromObjC(JSCContext *ctx, id obj, int depth) {
+    if (!ctx) {
+        return NULL;
+    }
+    if (!obj || depth > 32) {
+        return jsc_value_new_undefined(ctx);
+    }
+    if ([obj isKindOfClass:[NSNull class]]) {
+        return jsc_value_new_null(ctx);
+    }
+    if ([obj isKindOfClass:[NSNumber class]]) {
+        NSNumber *num = (NSNumber *)obj;
+        const char *enc = [num objCType];
+        if (enc && (strcmp(enc, @encode(BOOL)) == 0 || strcmp(enc, "c") == 0 || strcmp(enc, "B") == 0)) {
+            if (num == (id)kCFBooleanTrue || num == (id)kCFBooleanFalse || strcmp(enc, "B") == 0) {
+                return jsc_value_new_boolean(ctx, [num boolValue] ? TRUE : FALSE);
+            }
+        }
+        return jsc_value_new_number(ctx, [num doubleValue]);
+    }
+    if ([obj isKindOfClass:[NSString class]]) {
+        return jsc_value_new_string(ctx, [(NSString *)obj UTF8String] ?: "");
+    }
+    if ([obj isKindOfClass:[NSArray class]]) {
+        NSArray *arr = (NSArray *)obj;
+        JSCValue *jsArr = jsc_value_new_array(ctx, G_TYPE_NONE);
+        for (NSUInteger i = 0; i < arr.count; i++) {
+            JSCValue *elem = WKWPECreateJSCValueFromObjC(ctx, arr[i], depth + 1);
+            if (elem) {
+                jsc_value_object_set_property_at_index(jsArr, (guint)i, elem);
+                g_object_unref(elem);
+            }
+        }
+        return jsArr;
+    }
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)obj;
+        JSCValue *jsObj = jsc_value_new_object(ctx, NULL, NULL);
+        for (id key in dict) {
+            NSString *kstr = [key isKindOfClass:[NSString class]] ? (NSString *)key : [key description];
+            const char *ckey = [kstr UTF8String];
+            if (!ckey) {
+                continue;
+            }
+            JSCValue *val = WKWPECreateJSCValueFromObjC(ctx, dict[key], depth + 1);
+            if (val) {
+                jsc_value_object_set_property(jsObj, ckey, val);
+                g_object_unref(val);
+            }
+        }
+        return jsObj;
+    }
+    return jsc_value_new_string(ctx, [[obj description] UTF8String] ?: "");
+}
+
 static WKNavigationType WKWPEMapNavigationType(WebKitNavigationType t) {
     switch (t) {
         case WEBKIT_NAVIGATION_TYPE_LINK_CLICKED:
@@ -161,14 +227,415 @@ static WKNavigationType WKWPEMapNavigationType(WebKitNavigationType t) {
     }
 }
 
-static void WKWPEEnsureEnvironment(void) {
-    setenv("WEBKIT_EXEC_PATH", "/usr/libexec/wpe-webkit-2.0", 0);
-    setenv("WPE_DISPLAY", "eden", 0);
-    setenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", 0);
-    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
-    setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", 0);
-    setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 0);
+static WPEModifiers WKWPEMapModifiers(NSEventModifierFlags flags) {
+    guint mods = 0;
+    if (flags & NSControlKeyMask) {
+        mods |= WPE_MODIFIER_KEYBOARD_CONTROL;
+    }
+    if (flags & NSShiftKeyMask) {
+        mods |= WPE_MODIFIER_KEYBOARD_SHIFT;
+    }
+    if (flags & NSAlternateKeyMask) {
+        mods |= WPE_MODIFIER_KEYBOARD_ALT;
+    }
+    if (flags & NSCommandKeyMask) {
+        mods |= WPE_MODIFIER_KEYBOARD_META;
+    }
+    if (flags & NSAlphaShiftKeyMask) {
+        mods |= WPE_MODIFIER_KEYBOARD_CAPS_LOCK;
+    }
+    return (WPEModifiers)mods;
 }
+
+static guint WKWPEMapKeyval(NSString *characters, NSString *unmodifiedChars, unsigned short keyCode) {
+    NSString *src = (characters.length > 0) ? characters : unmodifiedChars;
+    if (src.length > 0) {
+        unichar ch = [src characterAtIndex:0];
+        switch (ch) {
+            case '\r':
+            case '\n':
+            case 0x0003:
+                return WPE_KEY_Return;
+            case '\t':
+                return WPE_KEY_Tab;
+            case 0x0019:
+                return WPE_KEY_ISO_Left_Tab;
+            case 0x0008:
+            case 0x007F:
+                return WPE_KEY_BackSpace;
+            case 0x001B:
+                return WPE_KEY_Escape;
+            case 0xF700:
+                return WPE_KEY_Up;
+            case 0xF701:
+                return WPE_KEY_Down;
+            case 0xF702:
+                return WPE_KEY_Left;
+            case 0xF703:
+                return WPE_KEY_Right;
+            case 0xF728:
+                return WPE_KEY_Delete;
+            case 0xF729:
+                return WPE_KEY_Home;
+            case 0xF72B:
+                return WPE_KEY_End;
+            case 0xF72C:
+                return WPE_KEY_Page_Up;
+            case 0xF72D:
+                return WPE_KEY_Page_Down;
+            default:
+                break;
+        }
+        if (ch >= 0x20 && ch <= 0x7E) {
+            return (guint)ch;
+        }
+        if (ch >= 0xA0 && ch <= 0xFF) {
+            return (guint)ch;
+        }
+        if (ch >= 0x100) {
+            return (guint)(0x01000000U | (guint)ch);
+        }
+    }
+
+    switch (keyCode) {
+        case 36:
+        case 76:
+            return WPE_KEY_Return;
+        case 48:
+            return WPE_KEY_Tab;
+        case 49:
+            return WPE_KEY_space;
+        case 51:
+            return WPE_KEY_BackSpace;
+        case 53:
+            return WPE_KEY_Escape;
+        case 117:
+            return WPE_KEY_Delete;
+        case 123:
+            return WPE_KEY_Left;
+        case 124:
+            return WPE_KEY_Right;
+        case 125:
+            return WPE_KEY_Down;
+        case 126:
+            return WPE_KEY_Up;
+        default:
+            return WPE_KEY_VoidSymbol;
+    }
+}
+
+static guint32 WKWPETimestampMs(NSTimeInterval ts) {
+    if (ts <= 0.0) {
+        return (guint32)(g_get_monotonic_time() / 1000);
+    }
+    return (guint32)(ts * 1000.0);
+}
+
+#pragma mark - SoupCookie <-> NSHTTPCookie Helpers
+
+static SoupCookie *WKWPECreateSoupCookie(NSHTTPCookie *cookie) {
+    if (!cookie || cookie.name.length == 0) {
+        return NULL;
+    }
+    const char *name = [cookie.name UTF8String] ?: "";
+    const char *value = [cookie.value UTF8String] ?: "";
+    const char *domain = (cookie.domain.length > 0) ? [cookie.domain UTF8String] : "localhost";
+    const char *path = (cookie.path.length > 0) ? [cookie.path UTF8String] : "/";
+    int maxAge = -1;
+    if (cookie.expiresDate) {
+        NSTimeInterval delta = [cookie.expiresDate timeIntervalSinceNow];
+        maxAge = (delta > 0.0) ? (int)ceil(delta) : 0;
+    }
+    SoupCookie *sc = soup_cookie_new(name, value, domain, path, maxAge);
+    if (sc) {
+        soup_cookie_set_secure(sc, cookie.isSecure ? TRUE : FALSE);
+        BOOL httpOnly = (cookie.properties && cookie.properties[@"HttpOnly"] != nil);
+        soup_cookie_set_http_only(sc, httpOnly ? TRUE : FALSE);
+    }
+    return sc;
+}
+
+static NSHTTPCookie *WKWPEConvertSoupCookie(SoupCookie *sc) {
+    if (!sc) {
+        return nil;
+    }
+    const char *cName = soup_cookie_get_name(sc);
+    const char *cValue = soup_cookie_get_value(sc);
+    const char *cDomain = soup_cookie_get_domain(sc);
+    const char *cPath = soup_cookie_get_path(sc);
+    if (!cName || cName[0] == '\0') {
+        return nil;
+    }
+
+    NSMutableDictionary *props = [NSMutableDictionary dictionary];
+    props[NSHTTPCookieName] = [NSString stringWithUTF8String:cName] ?: @"";
+    props[NSHTTPCookieValue] = cValue ? ([NSString stringWithUTF8String:cValue] ?: @"") : @"";
+    props[NSHTTPCookieDomain] = (cDomain && cDomain[0] != '\0') ? [NSString stringWithUTF8String:cDomain] : @"localhost";
+    props[NSHTTPCookiePath] = (cPath && cPath[0] != '\0') ? [NSString stringWithUTF8String:cPath] : @"/";
+    if (soup_cookie_get_secure(sc)) {
+        props[NSHTTPCookieSecure] = @"TRUE";
+    }
+    GDateTime *exp = soup_cookie_get_expires(sc);
+    if (exp) {
+        gint64 unixSec = g_date_time_to_unix(exp);
+        props[NSHTTPCookieExpires] = [NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)unixSec];
+    }
+    return [NSHTTPCookie cookieWithProperties:props];
+}
+
+#pragma mark - WKWPEDataStoreBridge
+
+struct WKWPEVoidAsyncCtx {
+    void (^completion)(void);
+};
+
+struct WKWPECookieListAsyncCtx {
+    void (^completion)(NSArray *);
+};
+
+static void WKWPECookieAddFinishedCB(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WKWPEVoidAsyncCtx *ctx = static_cast<WKWPEVoidAsyncCtx *>(user_data);
+    GError *err = NULL;
+    webkit_cookie_manager_add_cookie_finish(WEBKIT_COOKIE_MANAGER(source), res, &err);
+    g_clear_error(&err);
+    void (^cb)(void) = nil;
+    if (ctx) {
+        cb = ctx->completion;
+    }
+    delete ctx;
+    if (cb) {
+        cb();
+    }
+}
+
+static void WKWPECookieDeleteFinishedCB(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WKWPEVoidAsyncCtx *ctx = static_cast<WKWPEVoidAsyncCtx *>(user_data);
+    GError *err = NULL;
+    webkit_cookie_manager_delete_cookie_finish(WEBKIT_COOKIE_MANAGER(source), res, &err);
+    g_clear_error(&err);
+    void (^cb)(void) = nil;
+    if (ctx) {
+        cb = ctx->completion;
+    }
+    delete ctx;
+    if (cb) {
+        cb();
+    }
+}
+
+static void WKWPECookieGetAllFinishedCB(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WKWPECookieListAsyncCtx *ctx = static_cast<WKWPECookieListAsyncCtx *>(user_data);
+    GError *err = NULL;
+    GList *list = webkit_cookie_manager_get_all_cookies_finish(WEBKIT_COOKIE_MANAGER(source), res, &err);
+    g_clear_error(&err);
+
+    NSMutableArray *result = [NSMutableArray array];
+    for (GList *l = list; l != NULL; l = l->next) {
+        SoupCookie *sc = static_cast<SoupCookie *>(l->data);
+        NSHTTPCookie *nc = WKWPEConvertSoupCookie(sc);
+        if (nc) {
+            [result addObject:nc];
+        }
+    }
+    if (list) {
+        g_list_free_full(list, (GDestroyNotify)soup_cookie_free);
+    }
+
+    void (^cb)(NSArray *) = nil;
+    if (ctx) {
+        cb = ctx->completion;
+    }
+    delete ctx;
+    if (cb) {
+        cb([result copy]);
+    }
+}
+
+static void WKWPEDataClearFinishedCB(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WKWPEVoidAsyncCtx *ctx = static_cast<WKWPEVoidAsyncCtx *>(user_data);
+    GError *err = NULL;
+    webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(source), res, &err);
+    g_clear_error(&err);
+    void (^cb)(void) = nil;
+    if (ctx) {
+        cb = ctx->completion;
+    }
+    delete ctx;
+    if (cb) {
+        cb();
+    }
+}
+
+@implementation WKWPEDataStoreBridge {
+    WebKitNetworkSession *_session;
+    BOOL _persistent;
+    BOOL _pumpRetained;
+}
+
+- (instancetype)initPersistent:(BOOL)persistent {
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+
+    WKWPEEnsureEnvironment();
+    _persistent = persistent;
+
+    if (persistent) {
+        NSString *baseDir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"eden-webkit-default"];
+        NSString *dataDir = [baseDir stringByAppendingPathComponent:@"data"];
+        NSString *cacheDir = [baseDir stringByAppendingPathComponent:@"cache"];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        [fm createDirectoryAtPath:dataDir withIntermediateDirectories:YES attributes:nil error:nil];
+        [fm createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
+        _session = webkit_network_session_new([dataDir UTF8String], [cacheDir UTF8String]);
+        if (_session) {
+            WebKitCookieManager *cm = webkit_network_session_get_cookie_manager(_session);
+            if (cm) {
+                NSString *cookiePath = [dataDir stringByAppendingPathComponent:@"cookies.sqlite"];
+                webkit_cookie_manager_set_persistent_storage(
+                    cm, [cookiePath UTF8String], WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+            }
+        }
+    } else {
+        _session = webkit_network_session_new_ephemeral();
+    }
+
+    [_WKWPEGlibPump retainPump];
+    _pumpRetained = YES;
+
+    return self;
+}
+
+- (void)dealloc {
+    g_clear_object(&_session);
+    if (_pumpRetained) {
+        _pumpRetained = NO;
+        [_WKWPEGlibPump releasePump];
+    }
+}
+
+- (nullable void *)networkSessionPtr {
+    return (void *)_session;
+}
+
+- (void)getAllCookies:(void (^)(NSArray *))completionHandler {
+    if (!completionHandler) {
+        return;
+    }
+    WebKitCookieManager *cm = _session ? webkit_network_session_get_cookie_manager(_session) : NULL;
+    if (!cm) {
+        WKDispatchMain(^{ completionHandler(@[]); });
+        return;
+    }
+    WKWPECookieListAsyncCtx *ctx = new WKWPECookieListAsyncCtx();
+    ctx->completion = [completionHandler copy];
+    webkit_cookie_manager_get_all_cookies(cm, NULL, WKWPECookieGetAllFinishedCB, ctx);
+}
+
+- (void)setCookie:(NSHTTPCookie *)cookie completionHandler:(void (^ _Nullable)(void))completionHandler {
+    WebKitCookieManager *cm = _session ? webkit_network_session_get_cookie_manager(_session) : NULL;
+    SoupCookie *sc = WKWPECreateSoupCookie(cookie);
+    if (!cm || !sc) {
+        if (sc) {
+            soup_cookie_free(sc);
+        }
+        if (completionHandler) {
+            WKDispatchMain(^{ completionHandler(); });
+        }
+        return;
+    }
+    WKWPEVoidAsyncCtx *ctx = new WKWPEVoidAsyncCtx();
+    ctx->completion = [completionHandler copy];
+    webkit_cookie_manager_add_cookie(cm, sc, NULL, WKWPECookieAddFinishedCB, ctx);
+    soup_cookie_free(sc);
+}
+
+- (void)deleteCookie:(NSHTTPCookie *)cookie completionHandler:(void (^ _Nullable)(void))completionHandler {
+    WebKitCookieManager *cm = _session ? webkit_network_session_get_cookie_manager(_session) : NULL;
+    SoupCookie *sc = WKWPECreateSoupCookie(cookie);
+    if (!cm || !sc) {
+        if (sc) {
+            soup_cookie_free(sc);
+        }
+        if (completionHandler) {
+            WKDispatchMain(^{ completionHandler(); });
+        }
+        return;
+    }
+    WKWPEVoidAsyncCtx *ctx = new WKWPEVoidAsyncCtx();
+    ctx->completion = [completionHandler copy];
+    webkit_cookie_manager_delete_cookie(cm, sc, NULL, WKWPECookieDeleteFinishedCB, ctx);
+    soup_cookie_free(sc);
+}
+
+- (void)setCookiePolicy:(WKCookiePolicy)policy completionHandler:(void (^ _Nullable)(void))completionHandler {
+    WebKitCookieManager *cm = _session ? webkit_network_session_get_cookie_manager(_session) : NULL;
+    if (cm) {
+        WebKitCookieAcceptPolicy wpePolicy = (policy == WKCookiePolicyDisallow)
+                                                 ? WEBKIT_COOKIE_POLICY_ACCEPT_NEVER
+                                                 : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS;
+        webkit_cookie_manager_set_accept_policy(cm, wpePolicy);
+    }
+    if (completionHandler) {
+        WKDispatchMain(^{ completionHandler(); });
+    }
+}
+
+- (void)removeDataOfTypes:(NSSet *)dataTypes
+            modifiedSince:(NSDate *)date
+        completionHandler:(void (^ _Nullable)(void))completionHandler {
+    WebKitWebsiteDataManager *wdm = _session ? webkit_network_session_get_website_data_manager(_session) : NULL;
+    if (!wdm || dataTypes.count == 0) {
+        if (completionHandler) {
+            WKDispatchMain(^{ completionHandler(); });
+        }
+        return;
+    }
+
+    guint typesMask = 0;
+    if ([dataTypes containsObject:WKWebsiteDataTypeMemoryCache]) {
+        typesMask |= WEBKIT_WEBSITE_DATA_MEMORY_CACHE;
+    }
+    if ([dataTypes containsObject:WKWebsiteDataTypeDiskCache]) {
+        typesMask |= WEBKIT_WEBSITE_DATA_DISK_CACHE;
+    }
+    if ([dataTypes containsObject:WKWebsiteDataTypeOfflineWebApplicationCache]) {
+        typesMask |= WEBKIT_WEBSITE_DATA_OFFLINE_APPLICATION_CACHE;
+    }
+    if ([dataTypes containsObject:WKWebsiteDataTypeSessionStorage]) {
+        typesMask |= WEBKIT_WEBSITE_DATA_SESSION_STORAGE;
+    }
+    if ([dataTypes containsObject:WKWebsiteDataTypeLocalStorage]) {
+        typesMask |= WEBKIT_WEBSITE_DATA_LOCAL_STORAGE;
+    }
+    if ([dataTypes containsObject:WKWebsiteDataTypeIndexedDBDatabases]) {
+        typesMask |= WEBKIT_WEBSITE_DATA_INDEXEDDB_DATABASES;
+    }
+    if ([dataTypes containsObject:WKWebsiteDataTypeCookies]) {
+        typesMask |= WEBKIT_WEBSITE_DATA_COOKIES;
+    }
+    if (typesMask == 0) {
+        if (completionHandler) {
+            WKDispatchMain(^{ completionHandler(); });
+        }
+        return;
+    }
+
+    GTimeSpan timespan = 0;
+    if (date) {
+        NSTimeInterval age = -[date timeIntervalSinceNow];
+        if (age > 0.0 && age < 1e9) {
+            timespan = (GTimeSpan)(age * (double)G_USEC_PER_SEC);
+        }
+    }
+
+    WKWPEVoidAsyncCtx *ctx = new WKWPEVoidAsyncCtx();
+    ctx->completion = [completionHandler copy];
+    webkit_website_data_manager_clear(wdm, (WebKitWebsiteDataTypes)typesMask, timespan, NULL, WKWPEDataClearFinishedCB, ctx);
+}
+
+@end
 
 #pragma mark - Callback Context Structs
 
@@ -197,8 +664,14 @@ struct WKWPEEvalJSCtx {
 - (BOOL)_handleLoadFailed:(WebKitLoadEvent)event uri:(const gchar *)uri error:(GError *)error;
 - (BOOL)_handleDecidePolicy:(WebKitPolicyDecision *)decision type:(WebKitPolicyDecisionType)type;
 - (void)_handleScriptMessage:(JSCValue *)value handlerName:(const char *)name;
+- (BOOL)_handleScriptMessageWithReply:(JSCValue *)value
+                                reply:(WebKitScriptMessageReply *)reply
+                          handlerName:(const char *)name;
 - (void)_handleURISchemeRequest:(WebKitURISchemeRequest *)request;
 - (void)_handleWebProcessTerminated:(WebKitWebProcessTerminationReason)reason;
+- (BOOL)_handleScriptDialog:(WebKitScriptDialog *)dialog;
+- (nullable WebKitWebView *)_handleCreateWebView:(WebKitNavigationAction *)action;
+- (void)_handleBackForwardChanged;
 - (void)_syncPropertiesFromWPE;
 - (void)_drainFrames;
 @end
@@ -245,6 +718,29 @@ static void WKWPEProcessTerminatedCB(WebKitWebView *view,
     [bridge _handleWebProcessTerminated:reason];
 }
 
+static gboolean WKWPEScriptDialogCB(WebKitWebView *view, WebKitScriptDialog *dialog, gpointer user_data) {
+    (void)view;
+    WKWPEBridge *bridge = (__bridge WKWPEBridge *)user_data;
+    return [bridge _handleScriptDialog:dialog] ? TRUE : FALSE;
+}
+
+static WebKitWebView *WKWPECreateWebViewCB(WebKitWebView *view, WebKitNavigationAction *action, gpointer user_data) {
+    (void)view;
+    WKWPEBridge *bridge = (__bridge WKWPEBridge *)user_data;
+    return [bridge _handleCreateWebView:action];
+}
+
+static void WKWPEBackForwardChangedCB(WebKitBackForwardList *list,
+                                      WebKitBackForwardListItem *itemAdded,
+                                      gpointer itemsRemoved,
+                                      gpointer user_data) {
+    (void)list;
+    (void)itemAdded;
+    (void)itemsRemoved;
+    WKWPEBridge *bridge = (__bridge WKWPEBridge *)user_data;
+    [bridge _handleBackForwardChanged];
+}
+
 static void WKWPEScriptMessageCB(WebKitUserContentManager *manager,
                                  JSCValue *value,
                                  gpointer user_data) {
@@ -253,6 +749,18 @@ static void WKWPEScriptMessageCB(WebKitUserContentManager *manager,
     if (ctx && ctx->bridge && ctx->handlerName) {
         [ctx->bridge _handleScriptMessage:value handlerName:ctx->handlerName];
     }
+}
+
+static gboolean WKWPEScriptMessageWithReplyCB(WebKitUserContentManager *manager,
+                                              JSCValue *value,
+                                              WebKitScriptMessageReply *reply,
+                                              gpointer user_data) {
+    (void)manager;
+    WKWPEScriptMsgCtx *ctx = static_cast<WKWPEScriptMsgCtx *>(user_data);
+    if (ctx && ctx->bridge && ctx->handlerName) {
+        return [ctx->bridge _handleScriptMessageWithReply:value reply:reply handlerName:ctx->handlerName] ? TRUE : FALSE;
+    }
+    return FALSE;
 }
 
 static void WKWPEURISchemeCB(WebKitURISchemeRequest *request, gpointer user_data) {
@@ -314,7 +822,9 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     guint _framePollId;
     BOOL _invalidated;
     BOOL _pumpRetained;
+    NSEventModifierFlags _lastModifiers;
     NSMutableSet *_registeredHandlers;
+    NSMutableSet *_registeredReplyHandlers;
 }
 
 - (nullable instancetype)initWithWebView:(WKWebView *)webView
@@ -331,6 +841,7 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     _webView = webView;
     _configuration = configuration;
     _registeredHandlers = [NSMutableSet set];
+    _registeredReplyHandlers = [NSMutableSet set];
 
     _display = wpe_display_eden_new();
     if (!_display) {
@@ -357,7 +868,15 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
         }
     }
 
-    _networkSession = webkit_network_session_new_ephemeral();
+    WKWPEDataStoreBridge *dsBridge = [_configuration.websiteDataStore _wpeDataStoreBridge];
+    WebKitNetworkSession *sharedSession =
+        dsBridge ? static_cast<WebKitNetworkSession *>([dsBridge networkSessionPtr]) : NULL;
+    if (sharedSession) {
+        _networkSession = WEBKIT_NETWORK_SESSION(g_object_ref(sharedSession));
+    } else {
+        _networkSession = webkit_network_session_new_ephemeral();
+    }
+
     _userContentManager = webkit_user_content_manager_new();
     [self _installUserContent:_configuration.userContentController];
 
@@ -405,6 +924,8 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     g_signal_connect(_wpeWebView, "load-changed", G_CALLBACK(WKWPELoadChangedCB), (__bridge void *)self);
     g_signal_connect(_wpeWebView, "load-failed", G_CALLBACK(WKWPELoadFailedCB), (__bridge void *)self);
     g_signal_connect(_wpeWebView, "decide-policy", G_CALLBACK(WKWPEDecidePolicyCB), (__bridge void *)self);
+    g_signal_connect(_wpeWebView, "script-dialog", G_CALLBACK(WKWPEScriptDialogCB), (__bridge void *)self);
+    g_signal_connect(_wpeWebView, "create", G_CALLBACK(WKWPECreateWebViewCB), (__bridge void *)self);
     g_signal_connect(_wpeWebView, "notify::title", G_CALLBACK(WKWPEPropNotifyCB), (__bridge void *)self);
     g_signal_connect(_wpeWebView, "notify::uri", G_CALLBACK(WKWPEPropNotifyCB), (__bridge void *)self);
     g_signal_connect(
@@ -412,6 +933,11 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     g_signal_connect(_wpeWebView, "notify::is-loading", G_CALLBACK(WKWPEPropNotifyCB), (__bridge void *)self);
     g_signal_connect(
         _wpeWebView, "web-process-terminated", G_CALLBACK(WKWPEProcessTerminatedCB), (__bridge void *)self);
+
+    WebKitBackForwardList *bfList = webkit_web_view_get_back_forward_list(_wpeWebView);
+    if (bfList) {
+        g_signal_connect(bfList, "changed", G_CALLBACK(WKWPEBackForwardChangedCB), (__bridge void *)self);
+    }
 
     _framePollId = g_timeout_add(16, WKWPEFramePollCB, (__bridge void *)self);
 
@@ -463,6 +989,26 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
         webkit_user_content_manager_register_script_message_handler(_userContentManager, cname, NULL);
         [_registeredHandlers addObject:name];
     }
+
+    NSDictionary *replyHandlers = [ucc _allReplyMessageHandlers];
+    for (NSString *name in replyHandlers) {
+        const char *cname = [name UTF8String];
+        if (!cname || cname[0] == '\0' || [_registeredReplyHandlers containsObject:name]) {
+            continue;
+        }
+        NSString *sig = [NSString stringWithFormat:@"script-message-with-reply-received::%@", name];
+        WKWPEScriptMsgCtx *ctx = new WKWPEScriptMsgCtx();
+        ctx->bridge = self;
+        ctx->handlerName = g_strdup(cname);
+        g_signal_connect_data(_userContentManager,
+                              [sig UTF8String],
+                              G_CALLBACK(WKWPEScriptMessageWithReplyCB),
+                              ctx,
+                              WKWPEScriptMsgCtxDestroy,
+                              (GConnectFlags)0);
+        webkit_user_content_manager_register_script_message_handler_with_reply(_userContentManager, cname, NULL);
+        [_registeredReplyHandlers addObject:name];
+    }
 }
 
 - (void)invalidate {
@@ -477,6 +1023,10 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     }
 
     if (_wpeWebView) {
+        WebKitBackForwardList *bfList = webkit_web_view_get_back_forward_list(_wpeWebView);
+        if (bfList) {
+            g_signal_handlers_disconnect_by_data(bfList, (__bridge void *)self);
+        }
         g_signal_handlers_disconnect_by_data(_wpeWebView, (__bridge void *)self);
     }
     if (_userContentManager) {
@@ -485,6 +1035,11 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
                 _userContentManager, [name UTF8String], NULL);
         }
         [_registeredHandlers removeAllObjects];
+        for (NSString *name in _registeredReplyHandlers) {
+            webkit_user_content_manager_unregister_script_message_handler(
+                _userContentManager, [name UTF8String], NULL);
+        }
+        [_registeredReplyHandlers removeAllObjects];
     }
 
     if (_latestSurface) {
@@ -510,7 +1065,11 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     [self invalidate];
 }
 
-#pragma mark - Navigation & Sizing
+- (nullable void *)wpeWebViewPtr {
+    return _invalidated ? NULL : (void *)_wpeWebView;
+}
+
+#pragma mark - Navigation, History & Sizing
 
 - (void)resizeToSize:(CGSize)size scale:(CGFloat)scale {
     if (_invalidated || !_display) {
@@ -598,6 +1157,82 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     return (!_invalidated && _wpeWebView && webkit_web_view_can_go_forward(_wpeWebView)) ? YES : NO;
 }
 
+- (BOOL)goToBackForwardListOffset:(NSInteger)offset {
+    if (_invalidated || !_wpeWebView) {
+        return NO;
+    }
+    WebKitBackForwardList *wpeList = webkit_web_view_get_back_forward_list(_wpeWebView);
+    if (!wpeList) {
+        return NO;
+    }
+    WebKitBackForwardListItem *wpeItem = webkit_back_forward_list_get_nth_item(wpeList, (gint)offset);
+    if (!wpeItem) {
+        return NO;
+    }
+    webkit_web_view_go_to_back_forward_list_item(_wpeWebView, wpeItem);
+    return YES;
+}
+
+static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem *wpeItem) {
+    if (!wpeItem) {
+        return nil;
+    }
+    const char *cURI = webkit_back_forward_list_item_get_uri(wpeItem);
+    const char *cOrigURI = webkit_back_forward_list_item_get_original_uri(wpeItem);
+    const char *cTitle = webkit_back_forward_list_item_get_title(wpeItem);
+    NSURL *url = (cURI && cURI[0] != '\0') ? [NSURL URLWithString:[NSString stringWithUTF8String:cURI]]
+                                           : [NSURL URLWithString:@"about:blank"];
+    NSURL *origURL = (cOrigURI && cOrigURI[0] != '\0')
+                         ? [NSURL URLWithString:[NSString stringWithUTF8String:cOrigURI]]
+                         : url;
+    NSString *title = cTitle ? [NSString stringWithUTF8String:cTitle] : nil;
+    return [[WKBackForwardListItem alloc] _initWithURL:url ?: [NSURL URLWithString:@"about:blank"]
+                                            initialURL:origURL ?: (url ?: [NSURL URLWithString:@"about:blank"])
+                                                 title:title
+                                                  html:nil
+                                               baseURL:url];
+}
+
+- (void)syncBackForwardList:(WKBackForwardList *)list {
+    if (_invalidated || !_wpeWebView || !list) {
+        return;
+    }
+    WebKitBackForwardList *wpeList = webkit_web_view_get_back_forward_list(_wpeWebView);
+    if (!wpeList) {
+        return;
+    }
+
+    /* WPE returns back_list most-recent-first; reverse into Apple oldest-first order. */
+    NSMutableArray *backItems = [NSMutableArray array];
+    GList *wpeBack = webkit_back_forward_list_get_back_list(wpeList);
+    for (GList *l = g_list_last(wpeBack); l != NULL; l = l->prev) {
+        WKBackForwardListItem *wrapped = WKWPEWrapBackForwardItem(WEBKIT_BACK_FORWARD_LIST_ITEM(l->data));
+        if (wrapped) {
+            [backItems addObject:wrapped];
+        }
+    }
+    if (wpeBack) {
+        g_list_free(wpeBack);
+    }
+
+    WebKitBackForwardListItem *wpeCur = webkit_back_forward_list_get_current_item(wpeList);
+    WKBackForwardListItem *curItem = WKWPEWrapBackForwardItem(wpeCur);
+
+    NSMutableArray *forwardItems = [NSMutableArray array];
+    GList *wpeFwd = webkit_back_forward_list_get_forward_list(wpeList);
+    for (GList *l = wpeFwd; l != NULL; l = l->next) {
+        WKBackForwardListItem *wrapped = WKWPEWrapBackForwardItem(WEBKIT_BACK_FORWARD_LIST_ITEM(l->data));
+        if (wrapped) {
+            [forwardItems addObject:wrapped];
+        }
+    }
+    if (wpeFwd) {
+        g_list_free(wpeFwd);
+    }
+
+    [list _replaceWithBackItems:backItems currentItem:curItem forwardItems:forwardItems];
+}
+
 - (void)evaluateJavaScript:(NSString *)script
                  worldName:(nullable NSString *)worldName
          completionHandler:(void (^ _Nullable)(id _Nullable, NSError * _Nullable))completionHandler {
@@ -640,6 +1275,206 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     }
 }
 
+#pragma mark - Input & Editing Forwarding
+
+- (void)setFocused:(BOOL)focused {
+    if (_invalidated || !_wpeWebView) {
+        return;
+    }
+    WPEView *wpeView = webkit_web_view_get_wpe_view(_wpeWebView);
+    if (!wpeView) {
+        return;
+    }
+    if (focused) {
+        wpe_view_focus_in(wpeView);
+    } else {
+        wpe_view_focus_out(wpeView);
+    }
+}
+
+- (void)sendPointerButton:(NSInteger)button
+                  pressed:(BOOL)pressed
+                  atPoint:(CGPoint)point
+               clickCount:(NSInteger)clickCount
+                modifiers:(NSEventModifierFlags)modifiers
+                timestamp:(NSTimeInterval)timestamp {
+    if (_invalidated || !_wpeWebView) {
+        return;
+    }
+    WPEView *wpeView = webkit_web_view_get_wpe_view(_wpeWebView);
+    if (!wpeView) {
+        return;
+    }
+    if (pressed) {
+        wpe_view_focus_in(wpeView);
+    }
+    guint wpeBtn = WPE_BUTTON_PRIMARY;
+    if (button == 1) {
+        wpeBtn = WPE_BUTTON_SECONDARY;
+    } else if (button == 2) {
+        wpeBtn = WPE_BUTTON_MIDDLE;
+    }
+    guint presses = pressed ? ((clickCount > 0) ? (guint)clickCount : 1U) : 0U;
+    WPEEvent *ev = wpe_event_pointer_button_new(pressed ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP,
+                                                wpeView,
+                                                WPE_INPUT_SOURCE_MOUSE,
+                                                WKWPETimestampMs(timestamp),
+                                                WKWPEMapModifiers(modifiers),
+                                                wpeBtn,
+                                                (double)point.x,
+                                                (double)point.y,
+                                                presses);
+    if (ev) {
+        wpe_view_event(wpeView, ev);
+        wpe_event_unref(ev);
+    }
+}
+
+- (void)sendPointerMoveToPoint:(CGPoint)point
+                        deltaX:(CGFloat)deltaX
+                        deltaY:(CGFloat)deltaY
+                     modifiers:(NSEventModifierFlags)modifiers
+                     timestamp:(NSTimeInterval)timestamp {
+    if (_invalidated || !_wpeWebView) {
+        return;
+    }
+    WPEView *wpeView = webkit_web_view_get_wpe_view(_wpeWebView);
+    if (!wpeView) {
+        return;
+    }
+    WPEEvent *ev = wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE,
+                                              wpeView,
+                                              WPE_INPUT_SOURCE_MOUSE,
+                                              WKWPETimestampMs(timestamp),
+                                              WKWPEMapModifiers(modifiers),
+                                              (double)point.x,
+                                              (double)point.y,
+                                              (double)deltaX,
+                                              (double)deltaY);
+    if (ev) {
+        wpe_view_event(wpeView, ev);
+        wpe_event_unref(ev);
+    }
+}
+
+- (void)sendScrollDeltaX:(CGFloat)deltaX
+                  deltaY:(CGFloat)deltaY
+                 precise:(BOOL)precise
+                 atPoint:(CGPoint)point
+               modifiers:(NSEventModifierFlags)modifiers
+               timestamp:(NSTimeInterval)timestamp {
+    if (_invalidated || !_wpeWebView) {
+        return;
+    }
+    WPEView *wpeView = webkit_web_view_get_wpe_view(_wpeWebView);
+    if (!wpeView) {
+        return;
+    }
+    WPEEvent *ev = wpe_event_scroll_new(wpeView,
+                                        WPE_INPUT_SOURCE_MOUSE,
+                                        WKWPETimestampMs(timestamp),
+                                        WKWPEMapModifiers(modifiers),
+                                        (double)deltaX,
+                                        (double)deltaY,
+                                        precise ? TRUE : FALSE,
+                                        FALSE,
+                                        (double)point.x,
+                                        (double)point.y);
+    if (ev) {
+        wpe_view_event(wpeView, ev);
+        wpe_event_unref(ev);
+    }
+}
+
+- (void)sendKeyDown:(BOOL)isDown
+         characters:(nullable NSString *)characters
+    unmodifiedChars:(nullable NSString *)unmodifiedChars
+            keyCode:(unsigned short)keyCode
+          modifiers:(NSEventModifierFlags)modifiers
+          timestamp:(NSTimeInterval)timestamp {
+    if (_invalidated || !_wpeWebView) {
+        return;
+    }
+    WPEView *wpeView = webkit_web_view_get_wpe_view(_wpeWebView);
+    if (!wpeView) {
+        return;
+    }
+    guint keyval = WKWPEMapKeyval(characters, unmodifiedChars, keyCode);
+    guint hwCode = (keyCode > 0) ? ((guint)keyCode + 8U) : 0U;
+    WPEEvent *ev = wpe_event_keyboard_new(isDown ? WPE_EVENT_KEYBOARD_KEY_DOWN : WPE_EVENT_KEYBOARD_KEY_UP,
+                                          wpeView,
+                                          WPE_INPUT_SOURCE_KEYBOARD,
+                                          WKWPETimestampMs(timestamp),
+                                          WKWPEMapModifiers(modifiers),
+                                          hwCode,
+                                          keyval);
+    if (ev) {
+        wpe_view_event(wpeView, ev);
+        wpe_event_unref(ev);
+    }
+}
+
+- (void)sendFlagsChanged:(NSEventModifierFlags)modifiers
+                 keyCode:(unsigned short)keyCode
+               timestamp:(NSTimeInterval)timestamp {
+    if (_invalidated || !_wpeWebView) {
+        return;
+    }
+    WPEView *wpeView = webkit_web_view_get_wpe_view(_wpeWebView);
+    if (!wpeView) {
+        return;
+    }
+    NSEventModifierFlags changed = _lastModifiers ^ modifiers;
+    _lastModifiers = modifiers;
+
+    struct ModEntry {
+        NSEventModifierFlags mask;
+        guint keyval;
+    };
+    static const ModEntry kMods[] = {
+        { NSShiftKeyMask, WPE_KEY_Shift_L },
+        { NSControlKeyMask, WPE_KEY_Control_L },
+        { NSAlternateKeyMask, WPE_KEY_Alt_L },
+        { NSCommandKeyMask, WPE_KEY_Meta_L },
+        { NSAlphaShiftKeyMask, WPE_KEY_Caps_Lock },
+    };
+
+    guint32 ts = WKWPETimestampMs(timestamp);
+    WPEModifiers wpeMods = WKWPEMapModifiers(modifiers);
+    guint hwCode = (keyCode > 0) ? ((guint)keyCode + 8U) : 0U;
+
+    for (size_t i = 0; i < sizeof(kMods) / sizeof(kMods[0]); i++) {
+        if (changed & kMods[i].mask) {
+            BOOL pressed = (modifiers & kMods[i].mask) != 0;
+            WPEEvent *ev = wpe_event_keyboard_new(pressed ? WPE_EVENT_KEYBOARD_KEY_DOWN : WPE_EVENT_KEYBOARD_KEY_UP,
+                                                  wpeView,
+                                                  WPE_INPUT_SOURCE_KEYBOARD,
+                                                  ts,
+                                                  wpeMods,
+                                                  hwCode,
+                                                  kMods[i].keyval);
+            if (ev) {
+                wpe_view_event(wpeView, ev);
+                wpe_event_unref(ev);
+            }
+        }
+    }
+}
+
+- (void)executeEditingCommand:(NSString *)command {
+    if (_invalidated || !_wpeWebView || command.length == 0) {
+        return;
+    }
+    webkit_web_view_execute_editing_command(_wpeWebView, [command UTF8String]);
+}
+
+- (void)insertText:(NSString *)text {
+    if (_invalidated || !_wpeWebView || text.length == 0) {
+        return;
+    }
+    webkit_web_view_execute_editing_command_with_argument(_wpeWebView, "InsertText", [text UTF8String]);
+}
+
 - (void)pumpEventsOnce {
     [_WKWPEGlibPump pumpOnce];
     [self _drainFrames];
@@ -666,6 +1501,16 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     [wv _wpeSyncTitle:title URL:url loading:loading estimatedProgress:progress];
 }
 
+- (void)_handleBackForwardChanged {
+    if (_invalidated) {
+        return;
+    }
+    WKWebView *wv = _webView;
+    if (wv) {
+        [wv _wpeSyncBackForwardList];
+    }
+}
+
 - (void)_handleLoadChanged:(WebKitLoadEvent)event {
     if (_invalidated) {
         return;
@@ -685,9 +1530,11 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
             [wv _wpeDidReceiveServerRedirect];
             break;
         case WEBKIT_LOAD_COMMITTED:
+            [wv _wpeSyncBackForwardList];
             [wv _wpeDidCommitNavigation];
             break;
         case WEBKIT_LOAD_FINISHED:
+            [wv _wpeSyncBackForwardList];
             [wv _wpeDidFinishNavigation];
             break;
     }
@@ -782,6 +1629,145 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     return TRUE;
 }
 
+- (BOOL)_handleScriptDialog:(WebKitScriptDialog *)dialog {
+    if (_invalidated || !dialog) {
+        return FALSE;
+    }
+    WKWebView *wv = _webView;
+    id<WKUIDelegate> uiDel = wv.UIDelegate;
+    if (!wv || !uiDel) {
+        return FALSE;
+    }
+
+    NSURL *curURL = wv.URL ?: [NSURL URLWithString:@"about:blank"];
+    WKFrameInfo *frame = [[WKFrameInfo alloc] _initWithRequest:[NSURLRequest requestWithURL:curURL]
+                                                     mainFrame:YES
+                                                       webView:wv];
+    const char *cMsg = webkit_script_dialog_get_message(dialog);
+    NSString *msg = cMsg ? [NSString stringWithUTF8String:cMsg] : @"";
+    WebKitScriptDialogType dtype = webkit_script_dialog_get_dialog_type(dialog);
+
+    if (dtype == WEBKIT_SCRIPT_DIALOG_ALERT) {
+        if (![uiDel respondsToSelector:@selector(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:)]) {
+            return FALSE;
+        }
+        __block BOOL done = NO;
+        __block BOOL inSignal = YES;
+        [uiDel webView:wv
+            runJavaScriptAlertPanelWithMessage:msg
+                              initiatedByFrame:frame
+                             completionHandler:^{
+                                 if (done) {
+                                     return;
+                                 }
+                                 done = YES;
+                                 if (!inSignal) {
+                                     webkit_script_dialog_close(dialog);
+                                     webkit_script_dialog_unref(dialog);
+                                 }
+                             }];
+        inSignal = NO;
+        if (!done) {
+            webkit_script_dialog_ref(dialog);
+        }
+        return TRUE;
+    }
+
+    if (dtype == WEBKIT_SCRIPT_DIALOG_CONFIRM || dtype == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM) {
+        if (![uiDel respondsToSelector:@selector(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:)]) {
+            return FALSE;
+        }
+        __block BOOL done = NO;
+        __block BOOL inSignal = YES;
+        [uiDel webView:wv
+            runJavaScriptConfirmPanelWithMessage:msg
+                                initiatedByFrame:frame
+                               completionHandler:^(BOOL confirmed) {
+                                   if (done) {
+                                       return;
+                                   }
+                                   done = YES;
+                                   webkit_script_dialog_confirm_set_confirmed(dialog, confirmed ? TRUE : FALSE);
+                                   if (!inSignal) {
+                                       webkit_script_dialog_close(dialog);
+                                       webkit_script_dialog_unref(dialog);
+                                   }
+                               }];
+        inSignal = NO;
+        if (!done) {
+            webkit_script_dialog_ref(dialog);
+        }
+        return TRUE;
+    }
+
+    if (dtype == WEBKIT_SCRIPT_DIALOG_PROMPT) {
+        if (![uiDel respondsToSelector:@selector(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:)]) {
+            return FALSE;
+        }
+        const char *cDef = webkit_script_dialog_prompt_get_default_text(dialog);
+        NSString *defText = cDef ? [NSString stringWithUTF8String:cDef] : nil;
+        __block BOOL done = NO;
+        __block BOOL inSignal = YES;
+        [uiDel webView:wv
+            runJavaScriptTextInputPanelWithPrompt:msg
+                                      defaultText:defText
+                                 initiatedByFrame:frame
+                                completionHandler:^(NSString * _Nullable result) {
+                                    if (done) {
+                                        return;
+                                    }
+                                    done = YES;
+                                    webkit_script_dialog_prompt_set_text(dialog, result ? [result UTF8String] : NULL);
+                                    if (!inSignal) {
+                                        webkit_script_dialog_close(dialog);
+                                        webkit_script_dialog_unref(dialog);
+                                    }
+                                }];
+        inSignal = NO;
+        if (!done) {
+            webkit_script_dialog_ref(dialog);
+        }
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+- (nullable WebKitWebView *)_handleCreateWebView:(WebKitNavigationAction *)action {
+    if (_invalidated) {
+        return NULL;
+    }
+    WKWebView *wv = _webView;
+    id<WKUIDelegate> uiDel = wv.UIDelegate;
+    if (!wv || !uiDel ||
+        ![uiDel respondsToSelector:@selector(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:)]) {
+        return NULL;
+    }
+
+    WebKitURIRequest *wpeReq = action ? webkit_navigation_action_get_request(action) : NULL;
+    const char *cURI = wpeReq ? webkit_uri_request_get_uri(wpeReq) : NULL;
+    NSURL *url = (cURI && cURI[0] != '\0') ? [NSURL URLWithString:[NSString stringWithUTF8String:cURI]]
+                                           : [NSURL URLWithString:@"about:blank"];
+    NSURLRequest *nsReq = [NSURLRequest requestWithURL:url ?: [NSURL URLWithString:@"about:blank"]];
+    WKFrameInfo *srcFrame = [[WKFrameInfo alloc] _initWithRequest:nsReq mainFrame:YES webView:wv];
+    WKNavigationType navType =
+        action ? WKWPEMapNavigationType(webkit_navigation_action_get_navigation_type(action)) : WKNavigationTypeOther;
+    WKNavigationAction *nsAct = [[WKNavigationAction alloc] _initWithRequest:nsReq
+                                                              navigationType:navType
+                                                                 sourceFrame:srcFrame
+                                                                 targetFrame:nil];
+    WKWindowFeatures *features = [[WKWindowFeatures alloc] init];
+    WKWebViewConfiguration *childCfg = [_configuration copy];
+    WKWebView *created = [uiDel webView:wv
+        createWebViewWithConfiguration:childCfg
+                   forNavigationAction:nsAct
+                        windowFeatures:features];
+    if (!created) {
+        return NULL;
+    }
+    return static_cast<WebKitWebView *>([[created _wpeBridge] wpeWebViewPtr]);
+}
+
 - (void)_handleScriptMessage:(JSCValue *)value handlerName:(const char *)name {
     if (_invalidated || !name) {
         return;
@@ -807,6 +1793,70 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
                                                         frameInfo:frame
                                                             world:[WKContentWorld pageWorld]];
     [handler userContentController:_configuration.userContentController didReceiveScriptMessage:msg];
+}
+
+- (BOOL)_handleScriptMessageWithReply:(JSCValue *)value
+                                reply:(WebKitScriptMessageReply *)reply
+                          handlerName:(const char *)name {
+    if (_invalidated || !name || !reply) {
+        return FALSE;
+    }
+    WKWebView *wv = _webView;
+    if (!wv) {
+        return FALSE;
+    }
+    NSString *nsName = [NSString stringWithUTF8String:name];
+    id<WKScriptMessageHandlerWithReply> handler =
+        [_configuration.userContentController _replyMessageHandlerForName:nsName];
+    if (!handler) {
+        return FALSE;
+    }
+
+    id body = WKWPEConvertJSCValueDepth(value, 0) ?: [NSNull null];
+    NSURL *curURL = wv.URL ?: [NSURL URLWithString:@"about:blank"];
+    WKFrameInfo *frame = [[WKFrameInfo alloc] _initWithRequest:[NSURLRequest requestWithURL:curURL]
+                                                     mainFrame:YES
+                                                       webView:wv];
+    WKScriptMessage *msg = [[WKScriptMessage alloc] _initWithName:nsName
+                                                             body:body
+                                                          webView:wv
+                                                        frameInfo:frame
+                                                            world:[WKContentWorld pageWorld]];
+
+    JSCContext *jscCtx = value ? jsc_value_get_context(value) : NULL;
+    if (jscCtx) {
+        g_object_ref(jscCtx);
+    } else {
+        jscCtx = jsc_context_new();
+    }
+    webkit_script_message_reply_ref(reply);
+
+    __block BOOL replied = NO;
+    [handler userContentController:_configuration.userContentController
+           didReceiveScriptMessage:msg
+                      replyHandler:^(id _Nullable replyObj, NSString * _Nullable errorMessage) {
+                          if (replied) {
+                              return;
+                          }
+                          replied = YES;
+                          if (errorMessage) {
+                              webkit_script_message_reply_return_error_message(
+                                  reply, [errorMessage UTF8String] ?: "Reply error");
+                          } else {
+                              JSCValue *jsReply = WKWPECreateJSCValueFromObjC(jscCtx, replyObj, 0);
+                              if (jsReply) {
+                                  webkit_script_message_reply_return_value(reply, jsReply);
+                                  g_object_unref(jsReply);
+                              } else {
+                                  webkit_script_message_reply_return_error_message(reply, "Failed to encode reply");
+                              }
+                          }
+                          webkit_script_message_reply_unref(reply);
+                          if (jscCtx) {
+                              g_object_unref(jscCtx);
+                          }
+                      }];
+    return TRUE;
 }
 
 - (void)_handleURISchemeRequest:(WebKitURISchemeRequest *)request {

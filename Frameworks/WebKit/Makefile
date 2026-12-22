@@ -60,6 +60,10 @@ BUILD_DIR = ${.CURDIR}/../../../build
 .endif
 WPE_DEPS_DIR ?= ${BUILD_DIR}/wpe-deps-${WPE_ARCH}
 
+.if "${WPE_ARCH}" == "amd64"
+ARCH_EXTRA_FLAGS += -isystem ${BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include/c++/v1 -isystem ${BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include
+.endif
+
 WPE_INCLUDES = \
 	-I${WPE_DEPS_DIR}/include/wpe-webkit-2.0 \
 	-I${WPE_DEPS_DIR}/include/wpe-platform-2.0 \
@@ -88,6 +92,7 @@ LDFLAGS += -arch ${CLANG_ARCH} \
 	-L${SYSROOT_DIR}/usr/lib \
 	${SYSROOT_DIR}/usr/lib/libWPEWebKit-2.0.dylib \
 	${SYSROOT_DIR}/usr/lib/libWPEPlatformEden.dylib \
+	${SYSROOT_DIR}/usr/lib/libsoup-3.0.0.dylib \
 	${SYSROOT_DIR}/usr/lib/libgio-2.0.0.dylib \
 	${SYSROOT_DIR}/usr/lib/libgobject-2.0.0.dylib \
 	${SYSROOT_DIR}/usr/lib/libglib-2.0.0.dylib \

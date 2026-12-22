@@ -2,6 +2,7 @@
 #ifndef WKWPEBridge_h
 #define WKWPEBridge_h
 
+#import <AppKit/NSEvent.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #ifdef __cplusplus
@@ -15,6 +16,21 @@ extern "C" {
 
 NS_ASSUME_NONNULL_BEGIN
 
+@interface WKWPEDataStoreBridge : NSObject
+
+- (instancetype)initPersistent:(BOOL)persistent;
+- (nullable void *)networkSessionPtr;
+
+- (void)getAllCookies:(void (^)(NSArray *cookies))completionHandler;
+- (void)setCookie:(NSHTTPCookie *)cookie completionHandler:(void (^ _Nullable)(void))completionHandler;
+- (void)deleteCookie:(NSHTTPCookie *)cookie completionHandler:(void (^ _Nullable)(void))completionHandler;
+- (void)setCookiePolicy:(WKCookiePolicy)policy completionHandler:(void (^ _Nullable)(void))completionHandler;
+- (void)removeDataOfTypes:(NSSet *)dataTypes
+            modifiedSince:(NSDate *)date
+        completionHandler:(void (^ _Nullable)(void))completionHandler;
+
+@end
+
 @interface WKWPEBridge : NSObject
 
 @property (nonatomic, readonly) uint64_t frameCount;
@@ -26,6 +42,7 @@ NS_ASSUME_NONNULL_BEGIN
                                    scale:(CGFloat)scale;
 
 - (void)invalidate;
+- (nullable void *)wpeWebViewPtr;
 
 - (void)resizeToSize:(CGSize)size scale:(CGFloat)scale;
 
@@ -42,6 +59,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)goForward;
 - (BOOL)canGoBack;
 - (BOOL)canGoForward;
+- (BOOL)goToBackForwardListOffset:(NSInteger)offset;
+- (void)syncBackForwardList:(WKBackForwardList *)list;
 
 - (void)evaluateJavaScript:(NSString *)script
                  worldName:(nullable NSString *)worldName
@@ -50,6 +69,37 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setCustomUserAgent:(nullable NSString *)userAgent;
 - (void)setPageZoom:(CGFloat)zoom;
 - (void)setMagnification:(CGFloat)magnification;
+
+/* Input & editing forwarding */
+- (void)setFocused:(BOOL)focused;
+- (void)sendPointerButton:(NSInteger)button
+                  pressed:(BOOL)pressed
+                  atPoint:(CGPoint)point
+               clickCount:(NSInteger)clickCount
+                modifiers:(NSEventModifierFlags)modifiers
+                timestamp:(NSTimeInterval)timestamp;
+- (void)sendPointerMoveToPoint:(CGPoint)point
+                        deltaX:(CGFloat)deltaX
+                        deltaY:(CGFloat)deltaY
+                     modifiers:(NSEventModifierFlags)modifiers
+                     timestamp:(NSTimeInterval)timestamp;
+- (void)sendScrollDeltaX:(CGFloat)deltaX
+                  deltaY:(CGFloat)deltaY
+                 precise:(BOOL)precise
+                 atPoint:(CGPoint)point
+               modifiers:(NSEventModifierFlags)modifiers
+               timestamp:(NSTimeInterval)timestamp;
+- (void)sendKeyDown:(BOOL)isDown
+         characters:(nullable NSString *)characters
+    unmodifiedChars:(nullable NSString *)unmodifiedChars
+            keyCode:(unsigned short)keyCode
+          modifiers:(NSEventModifierFlags)modifiers
+          timestamp:(NSTimeInterval)timestamp;
+- (void)sendFlagsChanged:(NSEventModifierFlags)modifiers
+                 keyCode:(unsigned short)keyCode
+               timestamp:(NSTimeInterval)timestamp;
+- (void)executeEditingCommand:(NSString *)command;
+- (void)insertText:(NSString *)text;
 
 - (nullable IOSurfaceRef)copyLatestIOSurface CF_RETURNS_RETAINED;
 - (nullable CGImageRef)createCurrentFrameCGImage CF_RETURNS_RETAINED;
