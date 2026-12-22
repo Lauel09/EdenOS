@@ -125,3 +125,4 @@ tier1 | FND-VISION-1 | arm64 | sh tools/tests/HB-FND-vision-gate.sh --arch {ARCH
 tier1 | APP-VSCODIUM-SANDBOX-1 | arm64 | sh tools/tests/HB-APP-VSCODIUM-sandbox-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-51-hexfiend-body | arm64 | sh tools/tests/HB-P1-LIVE-51-hexfiend-body-gate.sh --arch {ARCH}
 tier1 | APP-ITERM2-DISPATCH-1 | arm64 | sh tools/tests/HB-APP-iterm2-dispatch-gate.sh --arch {ARCH}
+tier1 | APP-ITERM2-AVFOUNDATION-1 | arm64 | sh tools/tests/HB-APP-iterm2-avfoundation-gate.sh --arch {ARCH}

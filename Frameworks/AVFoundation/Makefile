@@ -12,13 +12,14 @@ SUBDIR =
 MK_WERROR = no
 MK_INSTALLLIB = no
 
-SRCS = AVAudio.m AVAssetPlayer.m AVAssetReader.m AVPlayerLayer.m \
-	AVCaptureSession.m AVSampleBufferDisplayLayer.m AVSpeechSynthesis.m
+SRCS = AVAudio.m AVAssetPlayer.m AVAssetReader.m AVMetadataItem.m \
+	AVAssetWriter.m AVPlayerLayer.m AVCaptureSession.m \
+	AVSampleBufferDisplayLayer.m AVSpeechSynthesis.m
 HEADERS = AVFoundation.h AVMediaFormat.h AVAudioSettings.h AVAudioFormat.h \
 	AVAudioBuffer.h AVAudioFile.h AVAudioPlayer.h AVAudioEngine.h \
-	AVAsset.h AVAssetReader.h AVPlayer.h AVPlayerLayer.h \
-	AVSampleBufferDisplayLayer.h AVCaptureDevice.h AVCaptureSession.h \
-	AVSpeechSynthesis.h
+	AVAsset.h AVAssetReader.h AVMetadataItem.h AVAssetWriter.h \
+	AVPlayer.h AVPlayerLayer.h AVSampleBufferDisplayLayer.h \
+	AVCaptureDevice.h AVCaptureSession.h AVSpeechSynthesis.h
 RESOURCES = Info.plist
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \
@@ -36,7 +37,7 @@ LDFLAGS += --sysroot=${EDEN_SDKROOT} \
 	-framework Foundation -framework CoreFoundation -framework CoreMedia \
 	-framework CoreAudio -framework AudioToolbox -framework CoreVideo \
 	-framework VideoToolbox -framework QuartzCore -framework IOSurface -framework CoreGraphics \
-	-lavformat -lavcodec -lswresample -lavutil \
+	-lavformat -lavcodec -lswresample -lswscale -lavutil \
 	-lobjc -lm -lpthread -lSystem \
 	-Wl,-current_version,2.0.0 -Wl,-compatibility_version,1.0.0
 

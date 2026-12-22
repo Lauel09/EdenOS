@@ -18,6 +18,8 @@
 #import <AVFoundation/AVAudioEngine.h>
 #import <AVFoundation/AVAsset.h>
 #import <AVFoundation/AVAssetReader.h>
+#import <AVFoundation/AVMetadataItem.h>
+#import <AVFoundation/AVAssetWriter.h>
 #import <AVFoundation/AVPlayer.h>
 #import <AVFoundation/AVPlayerLayer.h>
 #import <AVFoundation/AVSampleBufferDisplayLayer.h>
