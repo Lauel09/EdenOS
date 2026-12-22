@@ -10,16 +10,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSExpression_self
 
--init {
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- init {
    [super initWithExpressionType:NSEvaluatedObjectExpressionType];
    return self;
 }
 
--expressionValueWithObject:object context:(NSMutableDictionary *)context {
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil)
+      return nil;
+   _type = NSEvaluatedObjectExpressionType;
+   return self;
+}
+
+- expressionValueWithObject:object context:(NSMutableDictionary *)context {
    return object;
 }
 
--(NSString *)description {
+- (NSString *)description {
    return @"SELF";
 }
 

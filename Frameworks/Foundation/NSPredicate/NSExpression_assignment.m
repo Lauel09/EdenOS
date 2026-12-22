@@ -7,17 +7,52 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSExpression_assignment.h"
 #import "NSExpression_operator.h"
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSString.h>
 
 @implementation NSExpression_assignment
 
--initWithVariable:(NSExpression *)variable expression:(NSExpression *)expression {
-   _variable=[variable retain];
-   _expression=[expression retain];
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- initWithVariable:(NSExpression *)variable expression:(NSExpression *)expression {
+   _variable = [variable retain];
+   _expression = [expression retain];
    return self;
 }
 
--(void)dealloc {
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil)
+      return nil;
+   if ([coder allowsKeyedCoding]) {
+      _variable = [[coder decodeObjectOfClass:[NSExpression class] forKey:@"NSVariable"] retain];
+      _expression = [[coder decodeObjectOfClass:[NSExpression class] forKey:@"NSExpression"] retain];
+   } else {
+      _variable = [[coder decodeObject] retain];
+      _expression = [[coder decodeObject] retain];
+   }
+   return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeObject:_variable forKey:@"NSVariable"];
+      [coder encodeObject:_expression forKey:@"NSExpression"];
+   } else {
+      [coder encodeObject:_variable];
+      [coder encodeObject:_expression];
+   }
+}
+
+- (void)allowEvaluation {
+   [_variable allowEvaluation];
+   [_expression allowEvaluation];
+}
+
+- (void)dealloc {
    [_variable release];
    [_expression release];
    [super dealloc];

@@ -57,13 +57,52 @@ static NSString *_edenCanonicalString(id value) {
    return [out lowercaseString];
 }
 
+#import <Foundation/NSCoder.h>
+
 @implementation NSExpression_function
 
--initWithName:(NSString *)name arguments:(NSArray *)arguments {
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- initWithName:(NSString *)name arguments:(NSArray *)arguments {
    [super initWithExpressionType:NSFunctionExpressionType];
-   _name=[name copy];
-   _arguments=[arguments retain];
+   _name = [name copy];
+   _arguments = [arguments retain];
    return self;
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil)
+      return nil;
+   _type = NSFunctionExpressionType;
+   if ([coder allowsKeyedCoding]) {
+      _name = [[coder decodeObjectOfClass:[NSString class] forKey:@"NSFunctionName"] copy];
+      NSSet *classes = [NSSet setWithObjects:[NSArray class], [NSExpression class], nil];
+      _arguments = [[coder decodeObjectOfClasses:classes forKey:@"NSArguments"] retain];
+   } else {
+      _name = [[coder decodeObject] copy];
+      _arguments = [[coder decodeObject] retain];
+   }
+   return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeObject:_name forKey:@"NSFunctionName"];
+      [coder encodeObject:_arguments forKey:@"NSArguments"];
+   } else {
+      [coder encodeObject:_name];
+      [coder encodeObject:_arguments];
+   }
+}
+
+- (void)allowEvaluation {
+   for (NSExpression *e in _arguments) {
+      [e allowEvaluation];
+   }
 }
 
 -(void)dealloc {

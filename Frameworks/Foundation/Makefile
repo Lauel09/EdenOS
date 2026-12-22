@@ -397,6 +397,8 @@ CFLAGS = -fblocks -DAPPLE_RUNTIME_4 -DDARWIN -DNULL=0 -DTARGET_OS_IOSMAC=0 \
 	-I${.CURDIR:H} -I${ROOT_SOURCE_DIR}/Libraries/objc4 \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libsystem_info/lookup.subproj \
         -I${ROOT_SOURCE_DIR}/Libraries/Libsystem/liblaunch \
+	-I${EDEN_SDKROOT}/usr/include/libxml2 \
+	-I${ROOT_SOURCE_DIR}/Libraries/libxml2/include \
 	-F${SYSROOT_DIR}/System/Library/Frameworks
 .if ${TARGET_ARCH} == "x86_64" || ${TARGET_ARCH} == "amd64"
 CFLAGS += -mno-avx -mno-avx2
@@ -416,7 +418,7 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-current_version,1677.104.0 \
 	-L${SYSROOT_DIR}/usr/lib \
 	-Wl,-reexport_framework,CoreFoundation -Wl,-framework,Security \
 	-Wl,-framework,Network -Wl,-framework,CFNetwork \
-	-lcurl -lsqlite3 -lssl -lcrypto -lcompression -lSystem -licucore
+	-lcurl -lsqlite3 -lssl -lcrypto -lcompression -lSystem -licucore -lxml2
 .if exists(${SYSROOT_DIR}/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout)
 LDFLAGS += -F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-Wl,-reexport_framework,CoreAutoLayout

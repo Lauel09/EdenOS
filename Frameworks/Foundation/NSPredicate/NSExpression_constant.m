@@ -6,10 +6,19 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSExpression_constant.h"
-#import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
-#import <Foundation/NSNull.h>
+#import <Foundation/NSCoder.h>
+#import <Foundation/NSData.h>
 #import <Foundation/NSDate.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSNull.h>
+#import <Foundation/NSNumber.h>
+#import <Foundation/NSPredicate.h>
+#import <Foundation/NSSet.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSURL.h>
+#import <Foundation/NSUUID.h>
+#import <Foundation/NSValue.h>
 
 /* Predicate-format rendering of a constant: strings are double-quoted with
    backslash escaping, arrays are brace-delimited with each element rendered
@@ -54,13 +63,44 @@ static NSString *constantDescription(id value) {
 
 @implementation NSExpression_constant
 
--initWithValue:value {
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- initWithValue:value {
    [super initWithExpressionType:NSConstantValueExpressionType];
-   _value=[value retain]; // not copy despite the object being "constant"
+   _value = [value retain]; // not copy despite the object being "constant"
    return self;
 }
 
--(void)dealloc {
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil)
+      return nil;
+   _type = NSConstantValueExpressionType;
+   if ([coder allowsKeyedCoding]) {
+      NSSet *allowed = [NSSet setWithObjects:
+          [NSString class], [NSNumber class], [NSDate class], [NSData class],
+          [NSNull class], [NSArray class], [NSDictionary class], [NSSet class],
+          [NSURL class], [NSUUID class], [NSValue class],
+          [NSExpression class], [NSPredicate class], nil];
+      _value = [[coder decodeObjectOfClasses:allowed forKey:@"NSConstantValue"] retain];
+   } else {
+      _value = [[coder decodeObject] retain];
+   }
+   return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeObject:_value forKey:@"NSConstantValue"];
+   } else {
+      [coder encodeObject:_value];
+   }
+}
+
+- (void)dealloc {
    [_value release];
    [super dealloc];
 }

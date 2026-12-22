@@ -7,14 +7,55 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSExpression_array.h"
 #import <Foundation/NSArray.h>
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSMutableArray.h>
+#import <Foundation/NSSet.h>
 #import <Foundation/NSString.h>
 
 @implementation NSExpression_array
 
--initWithArray:(NSArray *)array {
-   _array=[array retain];
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- initWithArray:(NSArray *)array {
+   [super initWithExpressionType:NSAggregateExpressionType];
+   _array = [array retain];
    return self;
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil)
+      return nil;
+   _type = NSAggregateExpressionType;
+   if ([coder allowsKeyedCoding]) {
+      NSSet *classes = [NSSet setWithObjects:[NSArray class], [NSExpression class], nil];
+      _array = [[coder decodeObjectOfClasses:classes forKey:@"NSArray"] retain];
+   } else {
+      _array = [[coder decodeObject] retain];
+   }
+   return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeObject:_array forKey:@"NSArray"];
+   } else {
+      [coder encodeObject:_array];
+   }
+}
+
+- (void)allowEvaluation {
+   for (NSExpression *e in _array) {
+      [e allowEvaluation];
+   }
+}
+
+- (void)dealloc {
+   [_array release];
+   [super dealloc];
 }
 
 +(NSExpression *)expressionForArray:(NSArray *)array {

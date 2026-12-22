@@ -42,6 +42,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @end
 
+FOUNDATION_EXPORT NSString *const NSXMLParserErrorDomain;
+
 @interface NSXMLParser : NSObject {
     NSData *_data;
     id _delegate;
@@ -69,6 +71,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (NSXMLParser *)initWithData:(NSData *)data;
+- (NSXMLParser *)initWithContentsOfURL:(NSURL *)url;
 - (NSXMLParser *)initWithContentsofURL:(NSURL *)url;
 
 - (id)delegate;

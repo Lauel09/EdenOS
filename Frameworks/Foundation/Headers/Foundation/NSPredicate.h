@@ -9,7 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSArray, NSDictionary;
 
-@interface NSPredicate : NSObject <NSCoding, NSCopying> {
+@interface NSPredicate : NSObject <NSSecureCoding, NSCopying> {
     NSString *_format;
     NSPredicate *_predicate;
 }
@@ -26,5 +26,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (BOOL)evaluateWithObject:object;
 - (BOOL)evaluateWithObject:object substitutionVariables:(NSDictionary *)bindings;
+- (void)allowEvaluation;
 
 @end

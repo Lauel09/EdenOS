@@ -34,14 +34,32 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    F155 pred3-expr2). Types: aggregate 14, union 5, intersect 6, minus 7,
    anyKey 15, block 19, conditional 20, target-function 4. ---- */
 
+#import <Foundation/NSCoder.h>
+
 @interface EdenAggExpression : NSExpression { NSArray *_children; }
 - initWithChildren:(NSArray *)children;
 @end
 @implementation EdenAggExpression
++ (BOOL)supportsSecureCoding { return YES; }
 - initWithChildren:(NSArray *)children {
    [super initWithExpressionType:NSAggregateExpressionType];
    _children = [children retain];
    return self;
+}
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil) return nil;
+   _type = NSAggregateExpressionType;
+   NSSet *classes = [NSSet setWithObjects:[NSArray class], [NSExpression class], nil];
+   _children = [[coder decodeObjectOfClasses:classes forKey:@"NSChildren"] retain];
+   return self;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   [coder encodeObject:_children forKey:@"NSChildren"];
+}
+- (void)allowEvaluation {
+   for (NSExpression *e in _children) [e allowEvaluation];
 }
 - (void)dealloc { [_children release]; [super dealloc]; }
 - expressionValueWithObject:object context:(NSMutableDictionary *)context {
@@ -74,10 +92,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - initWithLeft:(NSExpression *)left right:(NSExpression *)right type:(NSExpressionType)type;
 @end
 @implementation EdenSetExpression
++ (BOOL)supportsSecureCoding { return YES; }
 - initWithLeft:(NSExpression *)left right:(NSExpression *)right type:(NSExpressionType)type {
    [super initWithExpressionType:type];
    _left = [left retain]; _right = [right retain];
    return self;
+}
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil) return nil;
+   _left = [[coder decodeObjectOfClass:[NSExpression class] forKey:@"NSLeft"] retain];
+   _right = [[coder decodeObjectOfClass:[NSExpression class] forKey:@"NSRight"] retain];
+   return self;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   [coder encodeObject:_left forKey:@"NSLeft"];
+   [coder encodeObject:_right forKey:@"NSRight"];
+}
+- (void)allowEvaluation {
+   [_left allowEvaluation];
+   [_right allowEvaluation];
 }
 - (void)dealloc { [_left release]; [_right release]; [super dealloc]; }
 static NSMutableSet *edenSetOf(id v) {
@@ -109,7 +144,14 @@ static NSMutableSet *edenSetOf(id v) {
 @interface EdenAnyKeyExpression : NSExpression
 @end
 @implementation EdenAnyKeyExpression
++ (BOOL)supportsSecureCoding { return YES; }
 - init { return [super initWithExpressionType:NSAnyKeyExpressionType]; }
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil) return nil;
+   _type = NSAnyKeyExpressionType;
+   return self;
+}
 - expressionValueWithObject:object context:(NSMutableDictionary *)context {
    [NSException raise:NSInvalidArgumentException
                format:@"Cannot evaluate an ANYKEY predicate in memory.  This predicate is for Spotlight use only."];
@@ -122,10 +164,31 @@ static NSMutableSet *edenSetOf(id v) {
 - initWithPredicate:(NSPredicate *)p trueExpression:(NSExpression *)t falseExpression:(NSExpression *)f;
 @end
 @implementation EdenConditionalExpression
++ (BOOL)supportsSecureCoding { return YES; }
 - initWithPredicate:(NSPredicate *)p trueExpression:(NSExpression *)t falseExpression:(NSExpression *)f {
    [super initWithExpressionType:NSConditionalExpressionType];
    _predicate = [p retain]; _trueE = [t retain]; _falseE = [f retain];
    return self;
+}
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil) return nil;
+   _type = NSConditionalExpressionType;
+   _predicate = [[coder decodeObjectOfClass:[NSPredicate class] forKey:@"NSPredicate"] retain];
+   _trueE = [[coder decodeObjectOfClass:[NSExpression class] forKey:@"NSTrueExpression"] retain];
+   _falseE = [[coder decodeObjectOfClass:[NSExpression class] forKey:@"NSFalseExpression"] retain];
+   return self;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   [coder encodeObject:_predicate forKey:@"NSPredicate"];
+   [coder encodeObject:_trueE forKey:@"NSTrueExpression"];
+   [coder encodeObject:_falseE forKey:@"NSFalseExpression"];
+}
+- (void)allowEvaluation {
+   [_predicate allowEvaluation];
+   [_trueE allowEvaluation];
+   [_falseE allowEvaluation];
 }
 - (void)dealloc { [_predicate release]; [_trueE release]; [_falseE release]; [super dealloc]; }
 - (NSPredicate *)predicate { return _predicate; }
@@ -160,6 +223,11 @@ static NSMutableSet *edenSetOf(id v) {
    _block = [block copy]; _args = [args retain];
    return self;
 }
+- (void)encodeWithCoder:(NSCoder *)coder {
+   (void)coder;
+   [NSException raise:NSInvalidArgumentException
+               format:@"EdenBlockExpression cannot be encoded or decoded"];
+}
 - (void)dealloc { [_block release]; [_args release]; [super dealloc]; }
 - (NSArray *)arguments { return _args; }
 - expressionValueWithObject:object context:(NSMutableDictionary *)context {
@@ -179,10 +247,31 @@ static NSMutableSet *edenSetOf(id v) {
 - initWithOperand:(NSExpression *)operand selectorName:(NSString *)name arguments:(NSArray *)args;
 @end
 @implementation EdenTargetFunctionExpression
++ (BOOL)supportsSecureCoding { return YES; }
 - initWithOperand:(NSExpression *)operand selectorName:(NSString *)name arguments:(NSArray *)args {
    [super initWithExpressionType:NSFunctionExpressionType];
    _operand = [operand retain]; _selectorName = [name copy]; _args = [args retain];
    return self;
+}
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil) return nil;
+   _type = NSFunctionExpressionType;
+   _operand = [[coder decodeObjectOfClass:[NSExpression class] forKey:@"NSOperand"] retain];
+   _selectorName = [[coder decodeObjectOfClass:[NSString class] forKey:@"NSSelectorName"] copy];
+   NSSet *classes = [NSSet setWithObjects:[NSArray class], [NSExpression class], nil];
+   _args = [[coder decodeObjectOfClasses:classes forKey:@"NSArguments"] retain];
+   return self;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   [coder encodeObject:_operand forKey:@"NSOperand"];
+   [coder encodeObject:_selectorName forKey:@"NSSelectorName"];
+   [coder encodeObject:_args forKey:@"NSArguments"];
+}
+- (void)allowEvaluation {
+   [_operand allowEvaluation];
+   for (NSExpression *e in _args) [e allowEvaluation];
 }
 - (void)dealloc { [_operand release]; [_selectorName release]; [_args release]; [super dealloc]; }
 - (NSExpression *)operand { return _operand; }
@@ -410,18 +499,33 @@ static NSExpression *edenExprParse(EdenExprScanner *sc) {
 
 @implementation NSExpression
 
--initWithExpressionType:(NSExpressionType)type {
-   _type=type;
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- initWithExpressionType:(NSExpressionType)type {
+   _type = type;
    return self;
 }
 
--initWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+- (id)initWithCoder:(NSCoder *)coder {
+   if ([coder allowsKeyedCoding]) {
+      _type = (NSExpressionType)[coder decodeIntegerForKey:@"NSExpressionType"];
+   } else {
+      [coder decodeValueOfObjCType:@encode(NSExpressionType) at:&_type];
+   }
    return self;
 }
 
--(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+- (void)encodeWithCoder:(NSCoder *)coder {
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeInteger:(NSInteger)_type forKey:@"NSExpressionType"];
+   } else {
+      [coder encodeValueOfObjCType:@encode(NSExpressionType) at:&_type];
+   }
+}
+
+- (void)allowEvaluation {
 }
 
 -copyWithZone:(NSZone *)zone {

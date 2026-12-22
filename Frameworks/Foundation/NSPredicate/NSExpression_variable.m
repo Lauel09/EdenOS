@@ -6,19 +6,46 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSExpression_variable.h"
-#import <Foundation/NSString.h>
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSString.h>
 
 @implementation NSExpression_variable
 
--initWithVariable:(NSString *)name {
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- initWithVariable:(NSString *)name {
    [super initWithExpressionType:NSVariableExpressionType];
-   _name=[name copy];
+   _name = [name copy];
    return self;
 }
 
--(void)dealloc {
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil)
+      return nil;
+   _type = NSVariableExpressionType;
+   if ([coder allowsKeyedCoding]) {
+      _name = [[coder decodeObjectOfClass:[NSString class] forKey:@"NSVariable"] copy];
+   } else {
+      _name = [[coder decodeObject] copy];
+   }
+   return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeObject:_name forKey:@"NSVariable"];
+   } else {
+      [coder encodeObject:_name];
+   }
+}
+
+- (void)dealloc {
    [_name release];
    [super dealloc];
 }

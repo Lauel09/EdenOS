@@ -27,27 +27,6 @@ typedef enum {
     NSXMLNotationDeclarationKind
 } NSXMLNodeKind;
 
-enum {
-    NSXMLNodeOptionsNone,
-    NSXMLNodeIsCDATA,
-    NSXMLNodeExpandEmptyElement,
-    NSXMLNodeCompactEmptyElement,
-    NSXMLNodeUseSingleQuotes,
-    NSXMLNodeUseDoubleQuotes,
-    NSXMLNodePrettyPrint,
-    NSXMLNodePreserveNamespaceOrder,
-    NSXMLNodePreserveAttributeOrder,
-    NSXMLNodePreserveEntities,
-    NSXMLNodePreserveCharacterReferences,
-    NSXMLNodePreservePrefixes,
-    NSXMLNodePreserveCDATA,
-    NSXMLNodePreserveWhitespace,
-    NSXMLNodePreserveEmptyElements,
-    NSXMLNodePreserveQuotes,
-    NSXMLNodePreserveDTD,
-    NSXMLNodePreserveAll,
-};
-
 @interface NSXMLNode : NSObject <NSCopying> {
     NSXMLNode *_parent;
     NSMutableArray *_children;

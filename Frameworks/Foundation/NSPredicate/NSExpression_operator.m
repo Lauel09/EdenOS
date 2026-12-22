@@ -28,12 +28,51 @@ static id edenDecimalOf(id v) {
    return [NSDecimalNumber decimalNumberWithString:[v description]];
 }
 
+#import <Foundation/NSCoder.h>
+#import <Foundation/NSSet.h>
+
 @implementation NSExpression_operator
 
--initWithOperator:(NSExpressionOperator)operator arguments:(NSArray *)arguments {
-   _operator=operator;
-   _arguments=[arguments retain];
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- initWithOperator:(NSExpressionOperator)operator arguments:(NSArray *)arguments {
+   _operator = operator;
+   _arguments = [arguments retain];
    return self;
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil)
+      return nil;
+   if ([coder allowsKeyedCoding]) {
+      _operator = (NSExpressionOperator)[coder decodeIntegerForKey:@"NSOperator"];
+      NSSet *classes = [NSSet setWithObjects:[NSArray class], [NSExpression class], nil];
+      _arguments = [[coder decodeObjectOfClasses:classes forKey:@"NSArguments"] retain];
+   } else {
+      [coder decodeValueOfObjCType:@encode(NSExpressionOperator) at:&_operator];
+      _arguments = [[coder decodeObject] retain];
+   }
+   return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeInteger:(NSInteger)_operator forKey:@"NSOperator"];
+      [coder encodeObject:_arguments forKey:@"NSArguments"];
+   } else {
+      [coder encodeValueOfObjCType:@encode(NSExpressionOperator) at:&_operator];
+      [coder encodeObject:_arguments];
+   }
+}
+
+- (void)allowEvaluation {
+   for (NSExpression *e in _arguments) {
+      [e allowEvaluation];
+   }
 }
 
 +(NSExpression *)expressionForOperator:(NSExpressionOperator)operator arguments:(NSArray *)arguments {

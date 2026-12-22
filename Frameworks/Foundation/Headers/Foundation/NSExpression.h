@@ -26,7 +26,7 @@ typedef enum {
     NSConditionalExpressionType = 20
 } NSExpressionType;
 
-@interface NSExpression : NSObject <NSCoding, NSCopying> {
+@interface NSExpression : NSObject <NSSecureCoding, NSCopying> {
     NSExpressionType _type;
 }
 
@@ -62,6 +62,7 @@ typedef enum {
 - (NSExpression *)falseExpression;
 
 - expressionValueWithObject:object context:(NSMutableDictionary *)context;
+- (void)allowEvaluation;
 
 // private
 - (NSExpression *)_expressionWithSubstitutionVariables:(NSDictionary *)variables;

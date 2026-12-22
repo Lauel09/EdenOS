@@ -1,27 +1,68 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import "NSExpression_subquery.h"
 #import <Foundation/NSArray.h>
-#import <Foundation/NSMutableArray.h>
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSDictionary.h>
-#import <Foundation/NSMutableDictionary.h>
 #import <Foundation/NSEnumerator.h>
+#import <Foundation/NSMutableArray.h>
+#import <Foundation/NSMutableDictionary.h>
+#import <Foundation/NSSet.h>
 #import <Foundation/NSString.h>
 
 @implementation NSExpression_subquery
 
-- initWithExpression:(NSExpression *)expression variable:(NSString *)variable predicate:(NSPredicate *)predicate {
-    [super initWithExpressionType:NSFunctionExpressionType];
-    _expression = [expression retain];
-    _variable = [variable copy];
-    _predicate = [predicate retain];
-    return self;
++ (BOOL)supportsSecureCoding {
+   return YES;
 }
 
--(void)dealloc {
-    [_expression release];
-    [_variable release];
-    [_predicate release];
-    [super dealloc];
+- initWithExpression:(NSExpression *)expression variable:(NSString *)variable predicate:(NSPredicate *)predicate {
+   [super initWithExpressionType:NSSubqueryExpressionType];
+   _expression = [expression retain];
+   _variable = [variable copy];
+   _predicate = [predicate retain];
+   return self;
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil)
+      return nil;
+   _type = NSSubqueryExpressionType;
+   if ([coder allowsKeyedCoding]) {
+      _expression = [[coder decodeObjectOfClass:[NSExpression class] forKey:@"NSSubqueryExpression"] retain];
+      _variable = [[coder decodeObjectOfClass:[NSString class] forKey:@"NSSubqueryVariable"] copy];
+      _predicate = [[coder decodeObjectOfClass:[NSPredicate class] forKey:@"NSSubqueryPredicate"] retain];
+   } else {
+      _expression = [[coder decodeObject] retain];
+      _variable = [[coder decodeObject] copy];
+      _predicate = [[coder decodeObject] retain];
+   }
+   return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeObject:_expression forKey:@"NSSubqueryExpression"];
+      [coder encodeObject:_variable forKey:@"NSSubqueryVariable"];
+      [coder encodeObject:_predicate forKey:@"NSSubqueryPredicate"];
+   } else {
+      [coder encodeObject:_expression];
+      [coder encodeObject:_variable];
+      [coder encodeObject:_predicate];
+   }
+}
+
+- (void)allowEvaluation {
+   [_expression allowEvaluation];
+   [_predicate allowEvaluation];
+}
+
+- (void)dealloc {
+   [_expression release];
+   [_variable release];
+   [_predicate release];
+   [super dealloc];
 }
 
 -expressionValueWithObject:object context:(NSMutableDictionary *)context {

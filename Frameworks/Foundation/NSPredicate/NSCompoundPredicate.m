@@ -7,17 +7,51 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSCompoundPredicate.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSCoder.h>
+#import <Foundation/NSSet.h>
 #import <Foundation/NSString.h>
 
 @implementation NSCompoundPredicate
 
--initWithType:(NSCompoundPredicateType)type subpredicates:(NSArray *)predicates {
-   _type=type;
-   _predicates=[predicates retain];
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- initWithType:(NSCompoundPredicateType)type subpredicates:(NSArray *)predicates {
+   _type = type;
+   _predicates = [predicates retain];
    return self;
 }
 
--(void)dealloc {
+- (id)initWithCoder:(NSCoder *)coder {
+   if ([coder allowsKeyedCoding]) {
+      _type = (NSCompoundPredicateType)[coder decodeIntegerForKey:@"NSCompoundPredicateType"];
+      NSSet *classes = [NSSet setWithObjects:[NSArray class], [NSPredicate class], nil];
+      _predicates = [[coder decodeObjectOfClasses:classes forKey:@"NSSubpredicates"] copy];
+   } else {
+      [coder decodeValueOfObjCType:@encode(NSCompoundPredicateType) at:&_type];
+      _predicates = [[coder decodeObject] retain];
+   }
+   return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeInteger:(NSInteger)_type forKey:@"NSCompoundPredicateType"];
+      [coder encodeObject:_predicates forKey:@"NSSubpredicates"];
+   } else {
+      [coder encodeValueOfObjCType:@encode(NSCompoundPredicateType) at:&_type];
+      [coder encodeObject:_predicates];
+   }
+}
+
+- (void)allowEvaluation {
+   for (NSPredicate *sub in _predicates) {
+      [sub allowEvaluation];
+   }
+}
+
+- (void)dealloc {
    [_predicates release];
    [super dealloc];
 }

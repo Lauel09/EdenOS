@@ -6,18 +6,45 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSExpression_keypath.h"
-#import <Foundation/NSString.h>
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSKeyValueCoding.h>
+#import <Foundation/NSString.h>
 
 @implementation NSExpression_keypath
 
--initWithKeyPath:(NSString *)keyPath {
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- initWithKeyPath:(NSString *)keyPath {
    [super initWithExpressionType:NSKeyPathExpressionType];
-   _keyPath=[keyPath copy];
+   _keyPath = [keyPath copy];
    return self;
 }
 
--(void)dealloc {
+- (id)initWithCoder:(NSCoder *)coder {
+   self = [super initWithCoder:coder];
+   if (self == nil)
+      return nil;
+   _type = NSKeyPathExpressionType;
+   if ([coder allowsKeyedCoding]) {
+      _keyPath = [[coder decodeObjectOfClass:[NSString class] forKey:@"NSKeyPath"] copy];
+   } else {
+      _keyPath = [[coder decodeObject] copy];
+   }
+   return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeObject:_keyPath forKey:@"NSKeyPath"];
+   } else {
+      [coder encodeObject:_keyPath];
+   }
+}
+
+- (void)dealloc {
    [_keyPath release];
    [super dealloc];
 }

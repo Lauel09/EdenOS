@@ -1534,13 +1534,20 @@ static NSPredicate *nextTopLevelPredicate(predicateScanner *scanner){
 
 @implementation NSPredicate
 
--initWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+   (void)coder;
    return self;
 }
 
--(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+- (void)encodeWithCoder:(NSCoder *)coder {
+   (void)coder;
+}
+
+- (void)allowEvaluation {
 }
 
 -copyWithZone:(NSZone *)zone {

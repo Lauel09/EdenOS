@@ -5,29 +5,51 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSZone.h>
 #import "NSPredicate_BOOL.h"
 
 @implementation NSPredicate_BOOL
 
--initWithBool:(BOOL)value {
-   _value=value;
++ (BOOL)supportsSecureCoding {
+   return YES;
+}
+
+- initWithBool:(BOOL)value {
+   _value = value;
    return self;
 }
 
--copyWithZone:(NSZone *)zone {
+- (id)initWithCoder:(NSCoder *)coder {
+   if ([coder allowsKeyedCoding]) {
+      _value = [coder decodeBoolForKey:@"NSValue"];
+   } else {
+      [coder decodeValueOfObjCType:@encode(BOOL) at:&_value];
+   }
+   return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeBool:_value forKey:@"NSValue"];
+   } else {
+      [coder encodeValueOfObjCType:@encode(BOOL) at:&_value];
+   }
+}
+
+- copyWithZone:(NSZone *)zone {
    return [self retain];
 }
 
--(BOOL)evaluateWithObject:object {
+- (BOOL)evaluateWithObject:object {
    return _value;
 }
 
--(BOOL)evaluateWithObject:object substitutionVariables:(NSDictionary *)bindings {
+- (BOOL)evaluateWithObject:object substitutionVariables:(NSDictionary *)bindings {
    return _value;
 }
 
--(NSString *)predicateFormat {
+- (NSString *)predicateFormat {
    return _value ? @"TRUEPREDICATE" : @"FALSEPREDICATE";
 }
 
