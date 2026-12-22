@@ -280,13 +280,42 @@ static char kEdenStandardWindowButtonsKey;
    return self;
 }
 
+__attribute__((visibility("default"))) void
+_appkit_window_logical_to_skylight_origin(NSRect logicalFrame, double physScreenH,
+                                          double backingScale, float *outSlX,
+                                          float *outSlY) {
+    double s = (backingScale >= 1.0 && backingScale <= 4.0) ? backingScale : 1.0;
+    float slX = (float)(logicalFrame.origin.x * s);
+    float slY = (float)(physScreenH - (logicalFrame.origin.y + logicalFrame.size.height) * s);
+    if (outSlX)
+        *outSlX = slX;
+    if (outSlY)
+        *outSlY = slY;
+}
+
+__attribute__((visibility("default"))) CGRect
+_appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backingScale) {
+    double s = (backingScale >= 1.0 && backingScale <= 4.0) ? backingScale : 1.0;
+    double w = ceil(logicalSize.width * s);
+    double h = ceil(logicalSize.height * s);
+    if (w < 1.0)
+        w = 1.0;
+    if (h < 1.0)
+        h = 1.0;
+    return CGRectMake(0.0, 0.0, w, h);
+}
+
 -(CGFloat)_slsScreenHeight {
     CGDirectDisplayID did = SLMainDisplayID();
     size_t h = (did != 0) ? SLDisplayPixelsHigh(did) : 0;
     if(h == 0) {
         NSScreen *s = [NSScreen mainScreen];
-        if(s != nil)
-            h = (size_t)[s frame].size.height;
+        if(s != nil) {
+            CGFloat sScale = [s backingScaleFactor];
+            if(sScale < 1.0)
+                sScale = 1.0;
+            h = (size_t)llround([s frame].size.height * sScale);
+        }
     }
     return (h > 0) ? (CGFloat)h : 800.0;
 }
@@ -297,6 +326,7 @@ static char kEdenStandardWindowButtonsKey;
     NSRect contentViewFrame;
 
     _styleMask=styleMask;
+    _preferredScreen = screen;
     _frame=[self frameRectForContentRect:contentRect];
     if((_styleMask & NSAppKitPrivateWindow) == 0)
         _frame=[self constrainFrameRect: _frame toScreen: [NSScreen mainScreen]];
@@ -309,9 +339,11 @@ static char kEdenStandardWindowButtonsKey;
     _ioSurface = NULL;
     if(_slsConnection != 0) {
         CGFloat screenH = [self _slsScreenHeight];
-        float slX = (float)_frame.origin.x;
-        float slY = (float)(screenH - (_frame.origin.y + _frame.size.height));
-        CGRect localR = CGRectMake(0, 0, _frame.size.width, _frame.size.height);
+        double scale = (double)[self backingScaleFactor];
+        float slX = 0.0f;
+        float slY = 0.0f;
+        _appkit_window_logical_to_skylight_origin(_frame, (double)screenH, scale, &slX, &slY);
+        CGRect localR = _appkit_window_logical_to_skylight_local_rect(_frame.size, scale);
         CGSRegionRef rgn = NULL;
         if(SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn != NULL) {
             CGSWindowID wid = 0;
@@ -321,8 +353,6 @@ static char kEdenStandardWindowButtonsKey;
         }
     }
     _number = (_slsWindowID != 0) ? (int)_slsWindowID : ++sNextWindowNumber;
-
-    _preferredScreen = screen;
 
    backgroundFrame.origin=NSMakePoint(0,0);
    backgroundFrame.size=_frame.size;
@@ -1071,7 +1101,8 @@ static char kEdenWindowBackingScaleKey;
     if(!NSEqualSizes(_frame.size,size) || forceRebuild) {
         _frame.size = size;
         if(_slsConnection != 0 && _slsWindowID != 0) {
-            CGRect localR = CGRectMake(0, 0, _frame.size.width, _frame.size.height);
+            CGRect localR = _appkit_window_logical_to_skylight_local_rect(
+                _frame.size, (double)[self backingScaleFactor]);
             CGSRegionRef rgn = NULL;
             if(SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn != NULL) {
                 SLSSetWindowShape(_slsConnection, _slsWindowID, 0.0f, 0.0f, rgn);
@@ -2105,7 +2136,8 @@ static char kEdenWindowBackingScaleKey;
             O2ContextFlush(_context);
             if(_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
                 SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
-                               CGRectMake(0, 0, _frame.size.width, _frame.size.height));
+                               _appkit_window_logical_to_skylight_local_rect(
+                                   _frame.size, (double)[self backingScaleFactor]));
             }
         }
     }
@@ -2186,7 +2218,8 @@ BOOL _appkit_gl_compute_blit_rect(int surfW, int surfH, int stridePx,
     CFRelease(surf);
     if (_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
         SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
-                       CGRectMake(0, 0, _frame.size.width, _frame.size.height));
+                       _appkit_window_logical_to_skylight_local_rect(
+                           _frame.size, (double)[self backingScaleFactor]));
     }
 }
 
@@ -2420,7 +2453,8 @@ BOOL _appkit_gl_compute_blit_rect(int surfW, int surfH, int stridePx,
      if(_slsConnection != 0 && _slsWindowID != 0) {
          SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderAbove, (CGSWindowID)relativeTo);
          SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
-                        CGRectMake(0, 0, _frame.size.width, _frame.size.height));
+                        _appkit_window_logical_to_skylight_local_rect(
+                            _frame.size, (double)[self backingScaleFactor]));
      }
      if(![self isKindOfClass:[NSPanel class]] && ![self isExcludedFromWindowsMenu] && (_styleMask & NSAppKitPrivateWindow) == 0) {
          [NSApp changeWindowsItem:self title:_title filename:NO];
@@ -2438,7 +2472,8 @@ BOOL _appkit_gl_compute_blit_rect(int surfW, int surfH, int stridePx,
      if(_slsConnection != 0 && _slsWindowID != 0) {
          SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderBelow, (CGSWindowID)relativeTo);
          SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
-                        CGRectMake(0, 0, _frame.size.width, _frame.size.height));
+                        _appkit_window_logical_to_skylight_local_rect(
+                            _frame.size, (double)[self backingScaleFactor]));
      }
      if(![self isKindOfClass:[NSPanel class]] && ![self isExcludedFromWindowsMenu] && (_styleMask & NSAppKitPrivateWindow) == 0) {
        [NSApp changeWindowsItem:self title:_title filename:NO];
@@ -3572,8 +3607,12 @@ static void _invalidateVEVSubtree(NSView *view) {
     if(_slsConnection == 0 || _slsWindowID == 0)
         return NO;
     CGFloat screenH = [self _slsScreenHeight];
-    CGPoint slOrigin = CGPointMake(_frame.origin.x,
-                                   screenH - (_frame.origin.y + _frame.size.height));
+    float slX = 0.0f;
+    float slY = 0.0f;
+    _appkit_window_logical_to_skylight_origin(_frame, (double)screenH,
+                                              (double)[self backingScaleFactor],
+                                              &slX, &slY);
+    CGPoint slOrigin = CGPointMake(slX, slY);
     SLSMoveWindow(_slsConnection, _slsWindowID, &slOrigin);
     SLSSetWindowLevel(_slsConnection, _slsWindowID, (int)_level);
     SLSSetWindowAlpha(_slsConnection, _slsWindowID, (float)_alphaValue);

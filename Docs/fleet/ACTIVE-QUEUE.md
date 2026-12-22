@@ -10,9 +10,7 @@ Updated: 2026-12-22. **Director & workers: read this file + `HARD-BLOCKERS.md` +
 ---
 
 ## Priority 0 — Live QEMU Desktop & Kernel Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
-Dispatch these **first** whenever a slot is free:
-1. **`P0-LIVE-11`** — Resolution- & HiDPI-independent desktop across `1280x800@1x`, `1920x1080@1x`, `2560x1600@2x` (`arm64` + `amd64`; `SystemUIServer`, `SkyLightServer` cursor centering & 2x CSD hitboxes, `System Settings` Displays scale, & `Dock` multi-res/HiDPI DONE; `AppKit` 2x backing-store/pointer parity in flight).
-*(Recently CLOSED: `P0-LIVE-3`, `P0-LIVE-5`, `P0-LIVE-6`, `P0-LIVE-8`, `P0-LIVE-12`, `P0-LIVE-14`, `P0-LIVE-15`, `P0-LIVE-16`, `P0-LIVE-17`, `P0-LIVE-18`, `P0-LIVE-19`!)*
+*(None open — all `P0-LIVE-1..20` cleared on `main`! Prioritize open `P1-LIVE-*` desktop stability/responsiveness items alongside Track A P1–P4.)*
 
 ---
 

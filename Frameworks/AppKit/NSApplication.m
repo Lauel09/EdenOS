@@ -850,6 +850,27 @@ BOOL _appkit_should_deliver_pointer(double x, double y, double backingScale,
     return NO;
 }
 
+__attribute__((visibility("default"))) void
+_appkit_hid_physical_to_logical_screen_point(double physX, double physY,
+                                             double physDispH, double backingScale,
+                                             NSPoint *outScreenPt) {
+    double s = (backingScale >= 1.0 && backingScale <= 4.0) ? backingScale : 1.0;
+    if (outScreenPt) {
+        *outScreenPt = NSMakePoint(physX / s, (physDispH - physY) / s);
+    }
+}
+
+__attribute__((visibility("default"))) void
+_appkit_hid_physical_to_logical_window_point(double physX, double physY,
+                                             double physWinX, double physWinY,
+                                             double physWinH, double backingScale,
+                                             NSPoint *outWinPt) {
+    double s = (backingScale >= 1.0 && backingScale <= 4.0) ? backingScale : 1.0;
+    if (outWinPt) {
+        *outWinPt = NSMakePoint((physX - physWinX) / s, ((physWinY + physWinH) - physY) / s);
+    }
+}
+
 __attribute__((visibility("default")))
 BOOL _appkit_should_deliver_keyboard(BOOL shieldActive, BOOL processOwnsShield,
                                      BOOL switcherActive, uint32_t focusedWid,
@@ -1375,9 +1396,22 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         if(st->curX >= dispW) st->curX = dispW - 1.0;
         if(st->curY >= dispH) st->curY = dispH - 1.0;
 
-        double dx = st->curX - oldX;
-        double dy = st->curY - oldY;
-        NSPoint screenPt = NSMakePoint(st->curX, dispH - st->curY);
+        BOOL shieldActive = NO;
+        double backingScale = 1.0;
+        BOOL processOwnsShield = [app _ownsShieldingWindow];
+        BOOL haveSL = appkit_ca_query_stats(st, &shieldActive, &backingScale);
+        if (!haveSL || backingScale < 1.0) {
+            NSScreen *ms = [NSScreen mainScreen];
+            backingScale = (ms != nil) ? (double)[ms backingScaleFactor] : 1.0;
+            if (backingScale < 1.0)
+                backingScale = 1.0;
+        }
+
+        double dx = (st->curX - oldX) / backingScale;
+        double dy = (st->curY - oldY) / backingScale;
+        NSPoint screenPt = NSZeroPoint;
+        _appkit_hid_physical_to_logical_screen_point(st->curX, st->curY, dispH, backingScale,
+                                                     &screenPt);
         [disp _setMouseLocation:screenPt];
 
         uint32_t prev = st->prevBtnMask;
@@ -1385,23 +1419,20 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         int btnTransition = (((prev ^ btnMask) & 3) != 0);
         g_trace_pointer = btnTransition && (getenv("W10_TRACE") != NULL);
 
-        BOOL shieldActive = NO;
-        double backingScale = 1.0;
-        BOOL processOwnsShield = [app _ownsShieldingWindow];
-        BOOL haveSL = appkit_ca_query_stats(st, &shieldActive, &backingScale);
         NSWindow *win = nil;
         BOOL deliver = NO;
+        AppKitSkyLightWinInfo slWins[CA_WIN_LIST_MAX];
+        uint32_t slCount = 0;
+        BOOL haveList = NO;
+        uint32_t targetWid = 0;
 
         if (haveSL) {
-            AppKitSkyLightWinInfo slWins[CA_WIN_LIST_MAX];
-            uint32_t slCount = 0;
-            BOOL haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
-                                                             backingScale, slWins, &slCount);
+            haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
+                                                        backingScale, slWins, &slCount);
             if (shieldActive && !processOwnsShield) {
                 st->capturedWinNum = 0;
                 deliver = NO;
             } else if (haveList) {
-                uint32_t targetWid = 0;
                 uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;
                 BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
                     NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
@@ -1447,6 +1478,16 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         if (deliver && win != nil) {
             NSPoint loc = NSMakePoint(screenPt.x - [win frame].origin.x,
                                       screenPt.y - [win frame].origin.y);
+            if (haveSL && haveList && targetWid != 0) {
+                for (uint32_t i = 0; i < slCount; i++) {
+                    if (slWins[i].wid == targetWid && slWins[i].w > 0 && slWins[i].h > 0) {
+                        _appkit_hid_physical_to_logical_window_point(
+                            st->curX, st->curY, (double)slWins[i].x, (double)slWins[i].y,
+                            (double)slWins[i].h, backingScale, &loc);
+                        break;
+                    }
+                }
+            }
             struct timespec ts;
             clock_gettime(CLOCK_MONOTONIC, &ts);
             NSTimeInterval now = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
@@ -2016,11 +2057,23 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
         }
         return;
     }
-    CGDirectDisplayID did = SLMainDisplayID();
-    CGFloat dispW = (did != 0) ? (CGFloat)SLDisplayPixelsWide(did) : 1280.0;
-    CGFloat dispH = (did != 0) ? (CGFloat)SLDisplayPixelsHigh(did) : 800.0;
-    if(dispW <= 0) dispW = 1280.0;
-    if(dispH <= 0) dispH = 800.0;
+    CGFloat dispW = 0.0;
+    CGFloat dispH = 0.0;
+    NSScreen *ms = [NSScreen mainScreen];
+    if (ms != nil) {
+        dispW = [ms frame].size.width;
+        dispH = [ms frame].size.height;
+    }
+    if (dispW <= 0.0 || dispH <= 0.0) {
+        CGDirectDisplayID did = SLMainDisplayID();
+        CGFloat scale = (ms != nil && [ms backingScaleFactor] >= 1.0) ? [ms backingScaleFactor] : 1.0;
+        dispW = (did != 0) ? (CGFloat)SLDisplayPixelsWide(did) / scale : 1280.0;
+        dispH = (did != 0) ? (CGFloat)SLDisplayPixelsHigh(did) / scale : 800.0;
+    }
+    if (dispW <= 0.0)
+        dispW = 1280.0;
+    if (dispH <= 0.0)
+        dispH = 800.0;
     CGFloat barH = 24.0;
     NSRect barFrame = NSMakeRect(0.0, dispH - barH, dispW, barH);
 

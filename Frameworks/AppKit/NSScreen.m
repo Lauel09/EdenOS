@@ -48,6 +48,26 @@ static CGFloat _edenEnvBackingScale(void) {
     return 1.0;
 }
 
+__attribute__((visibility("default"))) void
+_appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scale,
+                              CGRect *outFrame, CGRect *outVisFrame) {
+    double s = (scale >= 1.0 && scale <= 4.0) ? scale : 1.0;
+    double menuBarInset = physFrame.size.height - physVisFrame.size.height;
+    if (menuBarInset < 0.0)
+        menuBarInset = 0.0;
+    CGRect logicalFrame = CGRectMake(physFrame.origin.x / s, physFrame.origin.y / s,
+                                     physFrame.size.width / s, physFrame.size.height / s);
+    double visH = logicalFrame.size.height - menuBarInset;
+    if (visH < 0.0)
+        visH = 0.0;
+    CGRect logicalVis = CGRectMake(physVisFrame.origin.x / s, physVisFrame.origin.y / s,
+                                   physVisFrame.size.width / s, visH);
+    if (outFrame)
+        *outFrame = logicalFrame;
+    if (outVisFrame)
+        *outVisFrame = logicalVis;
+}
+
 @implementation NSScreen
 
 -initWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame {
@@ -107,8 +127,12 @@ static CGFloat _edenEnvBackingScale(void) {
         size_t modeH = CGDisplayModeGetHeight(mode);
         if (modeW >= 2560u && modeH >= 1440u)
             resolvedScale = 2.0;
+    } else if (mode == NULL && resolvedScale <= 1.0 &&
+               _frame.size.width >= 2560.0 && _frame.size.height >= 1440.0) {
+        resolvedScale = 2.0;
     }
     _backingScaleFactor = (CGFloat)resolvedScale;
+    _appkit_screen_logical_frames(_frame, _visibleFrame, resolvedScale, &_frame, &_visibleFrame);
 
     unsigned int *p = malloc(sizeof(int)*2);
     p[0] = _depth;
