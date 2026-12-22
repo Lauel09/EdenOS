@@ -6,6 +6,10 @@ This file is the index; the per-component `_PROVENANCE` files and
 per-file license headers govern where they differ. Keep every notice
 when redistributing any part of this tree.
 
+EdenOS is derived from [ravynOS](https://github.com/ravynsoft/ravynos),
+imported at `b78040a57`. Files written by the ravynOS authors keep their
+original names and attribution.
+
 | Component | License (SPDX) | Evidence |
 |---|---|---|
 | Kernel/XNU, `Kernel/Extensions/*`, libkmod | APSL-2.0 (some APSL-1.1) | `Kernel/_PROVENANCE`; `@APPLE_OSREFERENCE_LICENSE_HEADER` in sources |

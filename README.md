@@ -1,148 +1,109 @@
 # EdenOS
 
-![EdenOS Desktop Mockup](Docs/assets/desktop-mockup.jpeg)
+![EdenOS desktop mockup](Docs/assets/desktop-mockup.jpeg)
+*Design mockup of the Harmony desktop.*
 
-EdenOS is a standalone operating system — XNU kernel, Darwin layout,
-aiming at macOS binary compatibility — continued from the ravynOS
-`fork/darwin-dev` tree (imported at `b78040a57`, plus EdenOS's own
-changes). EdenOS work in this repository is the new material:
-`tools/package-toolchain.sh`, `tools/fetch-toolchain.sh`, the
-license/status/test indexes, and the orientation and pass-criteria
-rules in `AGENTS.md`. Everything written by the ravynOS authors
-keeps its original name and attribution; component license terms
-are indexed in [LICENSES.md](LICENSES.md).
+EdenOS is an open-source desktop operating system built on Apple's XNU kernel.
+Its goal is to run unmodified Mac apps, on `arm64` and `x86_64`, without the
+lockdown that comes with macOS.
 
-## Spirit & Philosophy
+It is in active development and not ready for daily use.
 
-EdenOS is a **user-first, freedom-centric, privacy-centric** operating system.
-We work on the principle of **Freedom**: users do what **they** want, rather
-than what we or the software want.
+## Principles
 
-- **Full power, no lockdown:** EdenOS does not inherit macOS lockdown
-  (no Gatekeeper/quarantine blocks, no SIP/sealed-system walls, no AMFI
-  code-signing kills, no TCC walls blocking the owner).
-- **Top privacy & opt-in-only by default:** All features and power stay
-  available — whether Location Services, SwiftUI/`FoundationModels` AI,
-  cloud sync, or anything else that can affect user privacy or safety —
-  so anyone who wants that power can easily opt in and use it. By default,
-  every such feature is **strictly off**: zero telemetry, zero forced AI,
-  zero silent downloads, and zero nagging.
+- **Your computer, your rules.** No Gatekeeper or notarization blocks, no
+  sealed system, no code-signing kills, no permission walls against the owner.
+- **Private by default.** AI, location, cloud sync and similar features are
+  available but off until you turn them on. No telemetry, no silent downloads.
+- **Real apps decide the work.** An API is built when a real app needs it, and
+  its behaviour is tested on macOS first, then on EdenOS.
+- **Upstream first.** Proven open-source libraries are used instead of
+  rewriting them.
 
-The upstream ravynOS fork README follows, kept as written:
+## Status
 
----
+EdenOS boots to the Harmony desktop in QEMU. Progress is measured with ten
+unmodified Mac apps, which must launch, do their main job and stay stable for
+ten minutes. **1 of 10** passes today (Alacritty); see the
+[app scoreboard](Docs/fleet/APP-SCOREBOARD.md) for the rest.
 
-# RavynOS Fork — macOS-first, portable pipeline, need-driven RE
+`arm64` is the main development target. `x86_64` is built alongside it and
+tested less often.
 
-This repository is a **fork of [ravynsoft/ravynos](https://github.com/ravynsoft/ravynos)**,
-branched from the upstream `darwin` branch at `60aa4ff4b` ("OpenGL and
-CoreText frameworks"). The default working branch here is `fork/darwin-dev`.
+## Written in Denim
 
-## Why this fork
+Part of EdenOS is written in [Denim](Docs/fleet/notes/denim.md), a compiled
+language whose compiler proves bounds, overflow and similar checks at build
+time. It is used where code reads files it cannot trust, and in daemons and
+binary tools. The desktop, frameworks and kernel stay in Objective-C, Swift,
+C and C++.
 
-RavynOS is the "new generation" RavynOS: an XNU-kernel, Darwin-layout system.
-This fork exists to do three things, in order:
+| Part | Written in Denim |
+|---|---|
+| Runs from boot | `logd`, the system log daemon (its kqueue layer is C) |
+| Command-line tools | `plutil`, `dmg`, `codesign`, `lipo`, `install_name_tool`, `nm`, `otool`, `size`, `strip`, `strings`, `ar`, `ranlib`, `xcrun`, `xcode-select` |
+| Builds the disk images | `disk`, `fat`, `iso9660`, `pe`, `elf`, `verify` in `tools/image/` (default when `denim` is installed, Python otherwise) |
 
-1. **Build on macOS.** The upstream tree is documented for Linux/FreeBSD-style
-   hosts and assumes a full Xcode install. This fork adds guarded, host-specific
-   fixes so `bmake world` completes on an Apple Silicon Mac without breaking the
-   Linux build. Every such fix is prefixed `macbuild:` and guarded with
-   `uname`/`.MAKE.OS` checks.
-2. **Ship a portable pipeline.** A root-free, mount-free, chroot-free one-command
-   path from source to a bootable IMG/ISO to an automated boot verdict, using
-   only `xorriso`, `mtools`, `qemu` and `nasm` — identical on macOS and Linux.
-   It replaces the upstream FreeBSD-host-only, root-requiring `ISO/build.sh`.
-3. **Improve OS fidelity by reverse engineering, need-driven and
-   smallest-subject-first.** Investigations are nominated only by concrete
-   gaps found while building or booting; each ends in a code change or a
-   documented "no change needed". Base layers that are open source (XNU, dyld,
-   launchd, CoreFoundation, libdispatch) are read at source, never decompiled.
+All 34 Denim packages build with `unproved = "error"`: 13,396 checks proved,
+none left to run time (December 2026). Check one with
+`denim check tools/image/dmg`.
 
-## Current status
-
-- **Phase 0** — fork/environment bootstrap: complete.
-- **Phase 1** — building on macOS: active. The host toolchain milestone is
-  done; the failure→fix log lives in [`Docs/PROGRESS-archive.md`](Docs/PROGRESS-archive.md) §3.2 and the
-  conventions in [`Docs/macOS-Host.md`](Docs/macOS-Host.md).
-  `tools/macbuild.sh` drives the loop (preflight, logging, per-stage resume,
-  `--audit`), and `tools/macbuild-audit.py` statically finds the host
-  assumptions that break a build before one is attempted.
-- **Phase 2** — portable image pipeline: **working, with real staging mode.**
-  `tools/mkimage.sh` builds El Torito ISOs (BIOS and/or UEFI entries) and
-  GPT/FAT ESP disk images, root-free, from a stub *or* a staged sysroot, with
-  xorriso/mtools *or* dependency-free Python backends. `tools/bootcheck.sh`
-  turns a QEMU boot into a multi-milestone verdict with logs, screenshots and
-  JSON. `tools/image/verify.py` validates image structure independently of the
-  writers. Reference: [`Docs/Pipeline.md`](Docs/Pipeline.md).
-- **Phase 3** — CI: [`pipeline.yml`](.github/workflows/pipeline.yml) runs
-  tests, per-backend structure checks, reproducibility and real QEMU boots on
-  Ubuntu and macOS; [`build.yml`](.github/workflows/build.yml) and
-  [`nightly.yml`](.github/workflows/nightly.yml) chain `bmake world` →
-  `mkimage` → `bootcheck`.
-- **Phase 4** — reverse-engineering loop: the doctrine is in ROADMAP.md Phase 4;
-  the `work/` workspace (templates, evidence) is created on demand. No
-  investigation is open until Phase 1/2 nominate a real gap.
-- **Phase 5** — parity demos: not started.
-
-Full plan and exit criteria: [`ROADMAP.md`](ROADMAP.md).
+An example of what that buys: `tools/image/dmg` decodes LZFSE. On 600
+deliberately corrupted streams it never crashed, while a hand-written C decoder
+of the same format, since removed from CoreUI, crashed on 4. Apple's own C
+decoder did not crash either; CoreUI now uses that one.
 
 ## Quick start
 
+On an Apple Silicon Mac with the Command Line Tools installed:
+
 ```sh
-# Build (BSD make; the target is x86_64 even on Apple Silicon)
-cd /path/to/ravynos
-tools/macbuild.sh                 # preflight + bmake world, logged and resumable
-bmake world                       # or run bmake directly
+brew install bmake cmake ninja ccache make openssl@3 qemu
 
-# Portable pipeline (no root, no mounts)
-tools/mkimage.sh --stub -o stub.iso
-tools/bootcheck.sh stub.iso
-tools/pipeline-selftest.sh        # the whole loop
-tools/tests/run-tests.sh          # unit tests + CLI contract
+# Build the system into ../build/sysroot-arm64
+cmake --preset arm64
+cmake --build --preset arm64 --target sysroot
 
-# A real image once a staged sysroot exists
-tools/mkimage.sh --root ../build/stage --format both -o out/ravynos --verify
+# Start the desktop in QEMU
+sh tools/qemu/eden-desktop.sh
 ```
 
-Prerequisites on macOS: `brew install bmake cmake ninja make bison flex qemu
-xorriso mtools nasm openssl@3 libxml2 zlib`. See
-[`Docs/BUILDING.md`](Docs/BUILDING.md).
+Log in as `eden` with the password `eden`.
+
+The first build needs a host toolchain, whose LLVM source is not in this
+repository; [restore it first](Docs/SLIM-SNAPSHOT.md).
+[Building EdenOS](Docs/BUILDING.md) covers the toolchain, Linux hosts, `x86_64`
+and build options. The
+[desktop quickstart](Docs/DESKTOP-QUICKSTART.md) covers display, storage and
+audio options.
+
+To test only the disk image tools, without building the system:
+
+```sh
+tools/pipeline-selftest.sh --no-qemu
+```
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `Developer/` | Host toolchain (LLVM, cctools, xcbuild, mig, …) and `ravynOS.sdk` |
-| `Kernel/` | XNU kernel and kexts |
-| `Frameworks/`, `Libraries/`, `BSD/` | System frameworks, libraries and userland |
-| `ISO/` | Legacy FreeBSD-host ISO assembly (superseded by `tools/`) |
-| `tools/` | Portable image pipeline, image writers/verifier, boot smoke tests, macOS build driver |
-| `tools/image/` | Dependency-free ISO 9660/El Torito, FAT16/GPT writers and the structural verifier |
-| `work/` | Reverse-engineering workspace (created on demand): doctrine, templates, evidence |
-| `Docs/` | Build, pipeline, bootloader and macOS-host documentation |
+| `Kernel/` | XNU kernel and drivers |
+| `Libraries/`, `BSD/` | System libraries and Unix userland |
+| `Frameworks/`, `PrivateFrameworks/` | AppKit, Foundation, CoreGraphics, SwiftUI and other frameworks |
+| `CoreServices/`, `Applications/` | Desktop, window server, system services and apps |
+| `Developer/` | Host toolchain and SDK |
+| `contrib/` | Third-party libraries |
+| `tools/` | Build scripts, disk image tools, QEMU launchers and tests |
+| `Docs/` | Documentation |
 
-## Conventions
+## Contributing
 
-- Host-specific build fixes: prefix `macbuild:`, one fix per commit, logged in
-  `PROGRESS.md`.
-- Linux build stays green; host-specific fixes are guarded.
-- No investigation starts without a one-sentence gap; every one closes with a
-  commit or a documented "no change needed".
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first, then [AGENTS.md](AGENTS.md) for
+the project rules. Compiled code is C, C++, Objective-C, Swift or Denim.
 
 ## License
 
-Files written for EdenOS are licensed under the Mozilla Public License 2.0
-(`LICENSES/MPL-2.0.txt`): use them freely; ship a modified Eden file and its
-source must be available under MPL-2.0. Imported Apple, FreeBSD, ravynOS and
-third-party components keep their own licenses; see [LICENSES.md](LICENSES.md).
-
----
-
-## About this slim snapshot
-
-This is a single-commit snapshot derived from the [ravynOS](https://github.com/ravynsoft/ravynos) project (including the macOS host-build and boot-pipeline work from the `arena/*` branches of Lauel09/ravynos, tip `cb9dce7a36`), trimmed to fit small repository size limits. Left out:
-
-- `Developer/Default.xctoolchain/llvm/` — vendored LLVM source. **It must be fetched from upstream before building the toolchain** — see [`Docs/SLIM-SNAPSHOT.md`](Docs/SLIM-SNAPSHOT.md).
-- `BSD/lib/ncurses/obj_s/` — ~2.9 GB of GCC RTL debug dumps (`*.ce1`, `*.reload`, ...) that upstream committed by accident; not source and not needed.
-
-Full history and the complete tree live upstream.
+Files written for EdenOS are under the
+[Mozilla Public License 2.0](LICENSES/MPL-2.0.txt). Imported components keep
+their own licenses, listed in [LICENSES.md](LICENSES.md). The EdenOS name and
+logo are covered by the [trademark policy](TRADEMARK.md).
