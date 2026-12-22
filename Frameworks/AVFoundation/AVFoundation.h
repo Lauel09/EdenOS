@@ -10,6 +10,7 @@
 #import <VideoToolbox/VideoToolbox.h>
 
 #import <AVFoundation/AVMediaFormat.h>
+#import <AVFoundation/AVAudioSettings.h>
 #import <AVFoundation/AVAudioFormat.h>
 #import <AVFoundation/AVAudioBuffer.h>
 #import <AVFoundation/AVAudioFile.h>
@@ -20,5 +21,6 @@
 #import <AVFoundation/AVPlayer.h>
 #import <AVFoundation/AVPlayerLayer.h>
 #import <AVFoundation/AVCaptureDevice.h>
+#import <AVFoundation/AVCaptureSession.h>
 
 #endif /* EDEN_AVFOUNDATION_H */

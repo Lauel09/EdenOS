@@ -12,10 +12,11 @@ SUBDIR =
 MK_WERROR = no
 MK_INSTALLLIB = no
 
-SRCS = AVAudio.m AVAssetPlayer.m AVAssetReader.m AVPlayerLayer.m
-HEADERS = AVFoundation.h AVMediaFormat.h AVAudioFormat.h AVAudioBuffer.h \
-	AVAudioFile.h AVAudioPlayer.h AVAudioEngine.h AVAsset.h AVAssetReader.h \
-	AVPlayer.h AVPlayerLayer.h AVCaptureDevice.h
+SRCS = AVAudio.m AVAssetPlayer.m AVAssetReader.m AVPlayerLayer.m AVCaptureSession.m
+HEADERS = AVFoundation.h AVMediaFormat.h AVAudioSettings.h AVAudioFormat.h \
+	AVAudioBuffer.h AVAudioFile.h AVAudioPlayer.h AVAudioEngine.h \
+	AVAsset.h AVAssetReader.h AVPlayer.h AVPlayerLayer.h \
+	AVCaptureDevice.h AVCaptureSession.h
 RESOURCES = Info.plist
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \

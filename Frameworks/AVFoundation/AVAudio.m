@@ -1,5 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#import <AVFoundation/AVAudioSettings.h>
 #import <AVFoundation/AVAudioFormat.h>
+
+NSString *const AVSampleRateKey             = @"AVSampleRateKey";
+NSString *const AVNumberOfChannelsKey       = @"AVNumberOfChannelsKey";
+NSString *const AVLinearPCMBitDepthKey      = @"AVLinearPCMBitDepthKey";
+NSString *const AVLinearPCMIsBigEndianKey   = @"AVLinearPCMIsBigEndianKey";
+NSString *const AVLinearPCMIsFloatKey       = @"AVLinearPCMIsFloatKey";
+NSString *const AVLinearPCMIsNonInterleaved = @"AVLinearPCMIsNonInterleaved";
 #import <AVFoundation/AVAudioBuffer.h>
 #import <AVFoundation/AVAudioFile.h>
 #import <AVFoundation/AVAudioPlayer.h>
@@ -196,12 +204,13 @@ static AVAudioCommonFormat av_detect_common_format(const AudioStreamBasicDescrip
 
 - (NSDictionary *)settings {
     return @{
-        @"AVFormatIDKey": @(_asbd.mFormatID),
-        @"AVSampleRateKey": @(_asbd.mSampleRate),
-        @"AVNumberOfChannelsKey": @(_asbd.mChannelsPerFrame),
-        @"AVLinearPCMBitDepthKey": @(_asbd.mBitsPerChannel),
-        @"AVLinearPCMIsFloatKey": @((_asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0),
-        @"AVLinearPCMIsNonInterleaved": @((_asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0),
+        AVFormatIDKey: @(_asbd.mFormatID),
+        AVSampleRateKey: @(_asbd.mSampleRate),
+        AVNumberOfChannelsKey: @(_asbd.mChannelsPerFrame),
+        AVLinearPCMBitDepthKey: @(_asbd.mBitsPerChannel),
+        AVLinearPCMIsBigEndianKey: @((_asbd.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0),
+        AVLinearPCMIsFloatKey: @((_asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0),
+        AVLinearPCMIsNonInterleaved: @((_asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0),
     };
 }
 
