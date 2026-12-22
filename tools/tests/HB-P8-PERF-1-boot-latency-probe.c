@@ -3,10 +3,11 @@
  * HB-P8-PERF-1-boot-latency-probe.c
  *
  * Guest-side verification probe for P8-PERF-1:
- *   1. Enumerate idle userland processes via KERN_PROC_ALL and assert <= 9
- *      (excluding kernel_task, this probe, and the invoking serial shell).
+ *   1. Enumerate idle userland processes via KERN_PROC_ALL and assert <= 11
+ *      (excluding kernel_task, this probe, and the invoking serial shell;
+ *      includes +2 P0-LIVE-21 networking boot daemons: configd, eden-ipconfigd).
  *   2. Verify converted on-demand daemons (pboard, lsd, cfprefsd, distnoted,
- *      usernoted, coreaudiod, diskarbitrationd, configd, mDNSResponder,
+ *      usernoted, coreaudiod, diskarbitrationd, mDNSResponder,
  *      securityd, fseventsd, airportd) are NOT running at idle boot.
  *   3. Verify JetsamProperties / ProcessType applied on spawned boot daemons
  *      (logd, notifyd, SkyLightServer, hidd, loginwindow) via
@@ -401,10 +402,13 @@ int main(void) {
 
     /* Note: cfprefsd is RunAtLoad=false/KeepAlive=false but may be on-demand
      * activated by loginwindow reading preferences; its non-KeepAlive lazy
-     * respawn is verified explicitly in test_cfprefsd_ondemand(). */
+     * respawn is verified explicitly in test_cfprefsd_ondemand().
+     * configd and eden-ipconfigd are required P0-LIVE-21 cold-boot networking
+     * daemons (RunAtLoad=true/KeepAlive=true), matching macOS where configd
+     * runs at boot, so configd is excluded from must_be_lazy[]. */
     const char *must_be_lazy[] = {
         "pboard", "lsd", "distnoted", "usernoted",
-        "coreaudiod", "diskarbitrationd", "configd", "mDNSResponder",
+        "coreaudiod", "diskarbitrationd", "mDNSResponder",
         "securityd", "fseventsd", "airportd"
     };
     int eager_leaks = 0;
@@ -417,8 +421,8 @@ int main(void) {
         }
     }
 
-    if (idle_count <= 9 && eager_leaks == 0) {
-        printf("CHECK1_IDLE_PROCS: PASS idle_count=%d (<=9) eager_leaks=0\n", idle_count);
+    if (idle_count <= 11 && eager_leaks == 0) {
+        printf("CHECK1_IDLE_PROCS: PASS idle_count=%d (<=11) eager_leaks=0\n", idle_count);
     } else {
         printf("CHECK1_IDLE_PROCS: FAIL idle_count=%d eager_leaks=%d\n", idle_count, eager_leaks);
         fails++;

@@ -8,7 +8,7 @@
 #   2. Verifies lipo -archs, otool -D, otool -L (zero host/Homebrew leaks).
 #   3. Cold boots QEMU (virtio-blk-pci root disk) on arm64 (HVF) and amd64 (TCG):
 #      - Measures cold-boot latency to ready/login marker (asserts arm64 < 3.0s).
-#      - Asserts idle userland process count <= 9 and 0 lazy-daemon leaks.
+#      - Asserts idle userland process count <= 11 (post-P0-LIVE-21) and 0 lazy-daemon leaks.
 #      - Verifies JetsamProperties / ProcessType applied via memorystatus_control.
 #      - Verifies on-demand lazy activation + first-IPC success for pboard, lsd, cfprefsd.
 #      - Asserts FAILS=0, 0 kernel panics, 0 ReportCrash corpses.
