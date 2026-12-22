@@ -247,6 +247,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     int _harmonyNotifyToken;
     atomic_bool _distributedThemeRefreshPending;
     atomic_bool _localThemeApplyPending;
+    BOOL _applyingLocalTheme;
 }
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) SSSplitView *splitView;
@@ -709,6 +710,11 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
     (void)note;
+    if ([NSThread isMainThread]) {
+        atomic_store(&_distributedThemeRefreshPending, false);
+        [SSTheme refreshFromSystem];
+        return;
+    }
     if (atomic_exchange(&_distributedThemeRefreshPending, true)) {
         return;
     }
@@ -740,20 +746,33 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 }
 
 - (void)_applyLocalThemeChangeNow {
+    if (_applyingLocalTheme) {
+        return;
+    }
+    _applyingLocalTheme = YES;
     SSTheme *th = [SSTheme currentTheme];
     [SSTheme applyAppearanceToWindow:self.window];
     [self.window setBackgroundColor:th.windowBackground];
     [self.detailScrollView setBackgroundColor:th.detailBackground];
+    [[self.detailScrollView contentView] setNeedsDisplay:YES];
+    [[self.detailScrollView documentView] setNeedsDisplay:YES];
     [self _rebuildSidebarRows];
     if (self.currentPaneID) {
         SSBasePaneController *cur = self.paneControllers[self.currentPaneID];
         [cur applyTheme];
+        [[cur view] setNeedsDisplay:YES];
     }
+    [self.sidebarContentView setNeedsDisplay:YES];
+    [self.sidebarListView setNeedsDisplay:YES];
+    [self.profileView setNeedsDisplay:YES];
     [self.sidebarEffectView setNeedsDisplay:YES];
+    [self.detailScrollView setNeedsDisplay:YES];
     [self.splitView setNeedsDisplay:YES];
     [[self.window contentView] setNeedsDisplay:YES];
     [[[self.window contentView] superview] setNeedsDisplay:YES];
-    [self.window displayIfNeeded];
+    [self.window display];
+    [self.window flushWindow];
+    _applyingLocalTheme = NO;
     if (getenv("SS_VF6E_READY_MARKER")) {
         printf("SS_VF6E_THEME_READY=%d\n", th.dark ? 1 : 0);
         fflush(stdout);
@@ -762,6 +781,11 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)_onLocalThemeChanged:(NSNotification *)note {
     (void)note;
+    if ([NSThread isMainThread]) {
+        atomic_store(&_localThemeApplyPending, false);
+        [self _applyLocalThemeChangeNow];
+        return;
+    }
     if (atomic_exchange(&_localThemeApplyPending, true)) {
         return;
     }
@@ -974,9 +998,42 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     if (!hitOk)
         fails++;
 
-    /* 6. Exercise live theme notification re-application */
+    /* 6. Exercise live external theme notification sync (Light -> Dark -> Light, zero lag) */
+    BOOL origDark = [SSTheme isDarkMode];
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), CFSTR("Dark"), kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
     [self _onDistributedThemeChanged:nil];
-    printf("SS_GUI_SMOKE_THEME=PASS dark=%d\n", [SSTheme currentTheme].dark ? 1 : 0);
+    BOOL darkImmediate = [SSTheme currentTheme].dark;
+
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), NULL, kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    [self _onDistributedThemeChanged:nil];
+    BOOL lightImmediate = ![SSTheme currentTheme].dark;
+
+    /* Restore original appearance preference */
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), origDark ? CFSTR("Dark") : NULL,
+                          kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    [self _onDistributedThemeChanged:nil];
+
+    BOOL themeSyncOk = (darkImmediate && lightImmediate);
+    printf("SS_GUI_SMOKE_THEME=%s dark_sync=%d light_sync=%d\n", themeSyncOk ? "PASS" : "FAIL",
+           darkImmediate ? 1 : 0, lightImmediate ? 1 : 0);
+    if (!themeSyncOk)
+        fails++;
+
+    /* 7. Verify displayScaleFactor readback returns valid 1.0 or 2.0 */
+    double scale = [[SSBackend sharedBackend] displayScaleFactor];
+    BOOL scaleOk = (scale == 1.0 || scale == 2.0);
+    printf("SS_GUI_SMOKE_DISPLAY_SCALE=%s scale=%.1f\n", scaleOk ? "PASS" : "FAIL", scale);
+    if (!scaleOk)
+        fails++;
 
     printf("SS_GUI_SMOKE_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
     fflush(stdout);

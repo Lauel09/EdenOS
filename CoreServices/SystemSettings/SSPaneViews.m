@@ -652,7 +652,10 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         strongSelf.rebuildScheduled = NO;
         [strongSelf rebuildUI];
         [strongSelf.rootView setNeedsDisplay:YES];
-        [[strongSelf.rootView window] displayIfNeeded];
+        [[strongSelf.rootView superview] setNeedsDisplay:YES];
+        NSWindow *win = [strongSelf.rootView window];
+        [win displayIfNeeded];
+        [win flushWindowIfNeeded];
     });
     if (NSApp) {
         NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
@@ -682,6 +685,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     self.rebuildScheduled = NO;
     [self rebuildUI];
     [self.rootView setNeedsDisplay:YES];
+    [[self.rootView superview] setNeedsDisplay:YES];
 }
 
 - (CGFloat)addHeaderToView:(SSFlippedView *)container

@@ -56,6 +56,9 @@ typedef struct SS_SLHarmonyPreferences {
 
 typedef int (*SS_SLSMainConnectionIDFn)(void);
 typedef int (*SS_SLSSetAppearanceModeFn)(int, int);
+typedef int (*SS_SLSGetDisplayPropertiesFn)(unsigned int, unsigned int *, unsigned int *, float *,
+                                            uint32_t *, uint32_t *);
+typedef int (*SS_SLSGetDisplayBackingScaleFactorFn)(unsigned int, double *);
 typedef int (*SS_SLSSetDisplayBackingScaleFactorFn)(unsigned int, double);
 typedef int (*SS_SLSSetHarmonyPreferencesFn)(int, const SS_SLHarmonyPreferences *);
 
@@ -850,6 +853,35 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
 }
 
 - (double)displayScaleFactor {
+    /* Query live backing scale factor from EdenOS SkyLightServer first so 2x Retina
+       sessions report 2.0x accurately even before any plist preference is written.
+       Gate on EdenOS-specific SLSSetHarmonyPreferences to avoid calling incompatible
+       private symbols during macOS host verification. */
+    if (SSResolveSkyLightSymbol("SLSSetHarmonyPreferences") != NULL) {
+        SS_SLSGetDisplayPropertiesFn slsGetProps =
+            (SS_SLSGetDisplayPropertiesFn)SSResolveSkyLightSymbol("SLSGetDisplayProperties");
+        if (slsGetProps) {
+            unsigned int w = 0, h = 0;
+            float liveScale = 0.0f;
+            uint32_t presentSeq = 0, dirtyFrames = 0;
+            if (slsGetProps(0, &w, &h, &liveScale, &presentSeq, &dirtyFrames) == 0 &&
+                liveScale >= 0.5f) {
+                double backingScale = (double)liveScale;
+                SS_SLSGetDisplayBackingScaleFactorFn slsGetScale =
+                    (SS_SLSGetDisplayBackingScaleFactorFn)SSResolveSkyLightSymbol(
+                        "SLSGetDisplayBackingScaleFactor");
+                if (slsGetScale) {
+                    double queried = 0.0;
+                    if (slsGetScale(0, &queried) == 0 && queried >= 0.5) {
+                        backingScale = queried;
+                    }
+                }
+                return (backingScale >= 1.5) ? 2.0 : 1.0;
+            }
+        }
+    }
+
+    /* Fallback to persisted preference when SkyLightServer is unreachable (e.g. headless). */
     CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     CFPropertyListRef val =
