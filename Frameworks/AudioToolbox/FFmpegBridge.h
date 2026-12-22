@@ -37,6 +37,11 @@ typedef struct {
     UInt32                      max_packet_size;
 } ff_stream_info_t;
 
+struct AVCodecParameters;
+AudioFileTypeID ff_map_file_type(const char *fmt_name);
+bool            ff_map_codec_to_asbd(const struct AVCodecParameters *par,
+                                     AudioStreamBasicDescription    *asbd);
+
 ff_stream_demuxer_t *ff_stream_demux_open(void                 *io_ctx,
                                           AudioFile_ReadProc    read_fn,
                                           AudioFile_GetSizeProc getsize_fn,

@@ -4,10 +4,12 @@ add_framework(AudioToolbox
     VERSION "A"
     SOURCES
         AudioFile.c
+        AudioFileStream.c
         AudioConverter.c
         ExtAudioFile.c
         AudioUnit.c
         AudioQueue.c
+        AudioServices.c
         FFmpegBridge.c
     DEPENDENCIES
         system

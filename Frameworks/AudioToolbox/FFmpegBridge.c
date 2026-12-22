@@ -75,7 +75,7 @@ static int64_t ff_avio_seek(void *opaque, int64_t offset, int whence) {
     return target;
 }
 
-static AudioFileTypeID ff_map_file_type(const char *fmt_name) {
+AudioFileTypeID ff_map_file_type(const char *fmt_name) {
     if (!fmt_name) return kAudioFileM4AType;
     if (strstr(fmt_name, "mp3"))  return kAudioFileMP3Type;
     if (strstr(fmt_name, "flac")) return kAudioFileFLACType;
@@ -88,7 +88,7 @@ static AudioFileTypeID ff_map_file_type(const char *fmt_name) {
     return kAudioFileM4AType;
 }
 
-static bool ff_map_codec_to_asbd(const AVCodecParameters *par, AudioStreamBasicDescription *asbd) {
+bool ff_map_codec_to_asbd(const AVCodecParameters *par, AudioStreamBasicDescription *asbd) {
     memset(asbd, 0, sizeof(*asbd));
     asbd->mSampleRate       = (Float64)(par->sample_rate > 0 ? par->sample_rate : 44100);
     asbd->mChannelsPerFrame = (UInt32)(par->ch_layout.nb_channels > 0 ? par->ch_layout.nb_channels : 2);

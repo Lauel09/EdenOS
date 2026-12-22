@@ -26,6 +26,7 @@
 #define AU_MAX_BUSES          32U
 #define AU_MAX_CHANNELS       8U
 #define AU_MAX_NOTIFIES       8U
+#define AU_MAX_PROP_LISTENERS 64U
 #define AU_DEFAULT_MAX_FRAMES 4096U
 #define AU_RAMP_FRAMES        64U
 
@@ -169,6 +170,13 @@ typedef struct {
     void            *refcon;
 } au_notify_t;
 
+typedef struct {
+    bool                          active;
+    AudioUnitPropertyID           prop_id;
+    AudioUnitPropertyListenerProc proc;
+    void                         *refcon;
+} au_prop_listener_t;
+
 struct ComponentInstanceRecord {
     AudioComponent              comp;
     pthread_mutex_t             lock;        /* Control-plane only; NEVER locked on RT thread */
@@ -191,6 +199,9 @@ struct ComponentInstanceRecord {
 
     /* Render notifies */
     au_notify_t                 notifies[AU_MAX_NOTIFIES];
+
+    /* Property listeners (protected by au->lock) */
+    au_prop_listener_t          prop_listeners[AU_MAX_PROP_LISTENERS];
 
     /* Pre-allocated RT scratch buffers (allocated in AudioUnitInitialize) */
     float                      *scratch;
@@ -711,6 +722,47 @@ OSStatus AudioUnitRemoveRenderNotify(AudioUnit inUnit, AURenderCallback inProc, 
     return noErr;
 }
 
+OSStatus AudioUnitAddPropertyListener(AudioUnit inUnit,
+                                      AudioUnitPropertyID inID,
+                                      AudioUnitPropertyListenerProc inProc,
+                                      void *inProcUserData) {
+    if (!inUnit || !inProc) return kAudio_ParamError;
+    struct ComponentInstanceRecord *au = inUnit;
+    pthread_mutex_lock(&au->lock);
+    for (UInt32 i = 0; i < AU_MAX_PROP_LISTENERS; i++) {
+        if (!au->prop_listeners[i].active) {
+            au->prop_listeners[i].active  = true;
+            au->prop_listeners[i].prop_id = inID;
+            au->prop_listeners[i].proc    = inProc;
+            au->prop_listeners[i].refcon  = inProcUserData;
+            pthread_mutex_unlock(&au->lock);
+            return noErr;
+        }
+    }
+    pthread_mutex_unlock(&au->lock);
+    return kAudioUnitErr_FailedInitialization;
+}
+
+OSStatus AudioUnitRemovePropertyListenerWithUserData(AudioUnit inUnit,
+                                                     AudioUnitPropertyID inID,
+                                                     AudioUnitPropertyListenerProc inProc,
+                                                     void *inProcUserData) {
+    if (!inUnit || !inProc) return kAudio_ParamError;
+    struct ComponentInstanceRecord *au = inUnit;
+    pthread_mutex_lock(&au->lock);
+    for (UInt32 i = 0; i < AU_MAX_PROP_LISTENERS; i++) {
+        if (au->prop_listeners[i].active &&
+            au->prop_listeners[i].prop_id == inID &&
+            au->prop_listeners[i].proc == inProc &&
+            au->prop_listeners[i].refcon == inProcUserData) {
+            au->prop_listeners[i].active = false;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&au->lock);
+    return noErr;
+}
+
 /* ---- Properties ---- */
 
 OSStatus AudioUnitGetPropertyInfo(AudioUnit inUnit,
@@ -937,7 +989,23 @@ OSStatus AudioUnitSetProperty(AudioUnit inUnit,
             break;
     }
 
+    au_prop_listener_t snap[AU_MAX_PROP_LISTENERS];
+    UInt32 snap_count = 0;
+    if (st == noErr) {
+        for (UInt32 i = 0; i < AU_MAX_PROP_LISTENERS; i++) {
+            if (au->prop_listeners[i].active && au->prop_listeners[i].prop_id == inID) {
+                snap[snap_count++] = au->prop_listeners[i];
+            }
+        }
+    }
+
     pthread_mutex_unlock(&au->lock);
+
+    for (UInt32 i = 0; i < snap_count; i++) {
+        if (snap[i].proc) {
+            snap[i].proc(snap[i].refcon, inUnit, inID, inScope, inElement);
+        }
+    }
     return st;
 }
 

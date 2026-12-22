@@ -649,6 +649,25 @@ AT_EXTERN OSStatus AudioUnitRemoveRenderNotify(
     AURenderCallback inProc,
     void            *inProcUserData);
 
+typedef void (*AudioUnitPropertyListenerProc)(
+    void               *inRefCon,
+    AudioUnit           inUnit,
+    AudioUnitPropertyID inID,
+    AudioUnitScope      inScope,
+    AudioUnitElement    inElement);
+
+AT_EXTERN OSStatus AudioUnitAddPropertyListener(
+    AudioUnit                     inUnit,
+    AudioUnitPropertyID           inID,
+    AudioUnitPropertyListenerProc inProc,
+    void                         *inProcUserData);
+
+AT_EXTERN OSStatus AudioUnitRemovePropertyListenerWithUserData(
+    AudioUnit                     inUnit,
+    AudioUnitPropertyID           inID,
+    AudioUnitPropertyListenerProc inProc,
+    void                         *inProcUserData);
+
 /* ========================================================================
  * 5. AUGraph API (SDK: AudioToolbox/AUGraph.h)
  * ======================================================================== */
@@ -815,6 +834,149 @@ AT_EXTERN OSStatus MusicDeviceMIDIEvent(
     UInt32               inData1,
     UInt32               inData2,
     UInt32               inOffsetSampleFrame);
+
+/* ========================================================================
+ * 8. AudioFileStream API (SDK: AudioToolbox/AudioFileStream.h)
+ * ======================================================================== */
+
+typedef UInt32 AudioFileStreamPropertyID;
+typedef struct OpaqueAudioFileStreamID *AudioFileStreamID;
+typedef UInt32 AudioFileStreamPropertyFlags;
+typedef UInt32 AudioFileStreamParseFlags;
+typedef UInt32 AudioFileStreamSeekFlags;
+
+enum {
+    kAudioFileStreamPropertyFlag_PropertyIsCached = 1,
+    kAudioFileStreamPropertyFlag_CacheProperty    = 2
+};
+
+enum {
+    kAudioFileStreamParseFlag_Discontinuity = 1
+};
+
+enum {
+    kAudioFileStreamSeekFlag_OffsetIsEstimated = 1
+};
+
+typedef void (*AudioFileStream_PropertyListenerProc)(
+    void                         *inClientData,
+    AudioFileStreamID             inAudioFileStream,
+    AudioFileStreamPropertyID     inPropertyID,
+    AudioFileStreamPropertyFlags *ioFlags);
+
+typedef void (*AudioFileStream_PacketsProc)(
+    void                         *inClientData,
+    UInt32                        inNumberBytes,
+    UInt32                        inNumberPackets,
+    const void                   *inInputData,
+    AudioStreamPacketDescription *inPacketDescriptions);
+
+enum {
+    kAudioFileStreamError_UnsupportedFileType      = 'typ?',
+    kAudioFileStreamError_UnsupportedDataFormat    = 'fmt?',
+    kAudioFileStreamError_UnsupportedProperty      = 'pty?',
+    kAudioFileStreamError_BadPropertySize          = '!siz',
+    kAudioFileStreamError_NotOptimized             = 'optm',
+    kAudioFileStreamError_InvalidPacketOffset      = 'pck?',
+    kAudioFileStreamError_InvalidFile              = 'dta?',
+    kAudioFileStreamError_ValueUnknown             = 'unk?',
+    kAudioFileStreamError_DataUnavailable          = 'more',
+    kAudioFileStreamError_IllegalOperation         = 'nope',
+    kAudioFileStreamError_UnspecifiedError         = 'wht?',
+    kAudioFileStreamError_DiscontinuityCantRecover = 'dsc!'
+};
+
+enum {
+    kAudioFileStreamProperty_ReadyToProducePackets     = 'redy',
+    kAudioFileStreamProperty_FileFormat                = 'ffmt',
+    kAudioFileStreamProperty_DataFormat                = 'dfmt',
+    kAudioFileStreamProperty_FormatList                = 'flst',
+    kAudioFileStreamProperty_MagicCookieData           = 'mgic',
+    kAudioFileStreamProperty_AudioDataByteCount        = 'bcnt',
+    kAudioFileStreamProperty_AudioDataPacketCount      = 'pcnt',
+    kAudioFileStreamProperty_MaximumPacketSize         = 'psze',
+    kAudioFileStreamProperty_DataOffset                = 'doff',
+    kAudioFileStreamProperty_ChannelLayout             = 'cmap',
+    kAudioFileStreamProperty_PacketToFrame             = 'pkfr',
+    kAudioFileStreamProperty_FrameToPacket             = 'frpk',
+    kAudioFileStreamProperty_RestrictsRandomAccess     = 'rrap',
+    kAudioFileStreamProperty_PacketToRollDistance      = 'pkrl',
+    kAudioFileStreamProperty_PreviousIndependentPacket = 'pind',
+    kAudioFileStreamProperty_NextIndependentPacket     = 'nind',
+    kAudioFileStreamProperty_PacketToDependencyInfo    = 'pkdp',
+    kAudioFileStreamProperty_PacketToByte              = 'pkby',
+    kAudioFileStreamProperty_ByteToPacket              = 'bypk',
+    kAudioFileStreamProperty_PacketTableInfo           = 'pnfo',
+    kAudioFileStreamProperty_PacketSizeUpperBound      = 'pkub',
+    kAudioFileStreamProperty_AverageBytesPerPacket     = 'abpp',
+    kAudioFileStreamProperty_BitRate                   = 'brat',
+    kAudioFileStreamProperty_InfoDictionary            = 'info'
+};
+
+AT_EXTERN OSStatus AudioFileStreamOpen(
+    void                                *inClientData,
+    AudioFileStream_PropertyListenerProc inPropertyListenerProc,
+    AudioFileStream_PacketsProc          inPacketsProc,
+    AudioFileTypeID                      inFileTypeHint,
+    AudioFileStreamID                   *outAudioFileStream);
+
+AT_EXTERN OSStatus AudioFileStreamParseBytes(
+    AudioFileStreamID         inAudioFileStream,
+    UInt32                    inDataByteSize,
+    const void               *inData,
+    AudioFileStreamParseFlags inFlags);
+
+AT_EXTERN OSStatus AudioFileStreamGetPropertyInfo(
+    AudioFileStreamID         inAudioFileStream,
+    AudioFileStreamPropertyID inPropertyID,
+    UInt32                   *outPropertyDataSize,
+    Boolean                  *outWritable);
+
+AT_EXTERN OSStatus AudioFileStreamGetProperty(
+    AudioFileStreamID         inAudioFileStream,
+    AudioFileStreamPropertyID inPropertyID,
+    UInt32                   *ioPropertyDataSize,
+    void                     *outPropertyData);
+
+AT_EXTERN OSStatus AudioFileStreamClose(AudioFileStreamID inAudioFileStream);
+
+/* ========================================================================
+ * 9. AudioServices API (SDK: AudioToolbox/AudioServices.h)
+ * ======================================================================== */
+
+typedef UInt32 SystemSoundID;
+typedef UInt32 AudioServicesPropertyID;
+
+enum {
+    kAudioServicesNoError                                 = 0,
+    kAudioServicesUnsupportedPropertyError                = 'pty?',
+    kAudioServicesBadPropertySizeError                    = '!siz',
+    kAudioServicesBadSpecifierSizeError                   = '!spc',
+    kAudioServicesSystemSoundUnspecifiedError             = -1500,
+    kAudioServicesSystemSoundClientTimedOutError          = -1501,
+    kAudioServicesSystemSoundExceededMaximumDurationError = -1502
+};
+
+enum {
+    kSystemSoundID_UserPreferredAlert = 0x00001000,
+    kSystemSoundID_FlashScreen        = 0x00000FFE,
+    kUserPreferredAlert               = kSystemSoundID_UserPreferredAlert
+};
+
+enum {
+    kAudioServicesPropertyIsUISound                 = 'isui',
+    kAudioServicesPropertyCompletePlaybackIfAppDies = 'ifdi'
+};
+
+AT_EXTERN OSStatus AudioServicesCreateSystemSoundID(
+    CFURLRef       inFileURL,
+    SystemSoundID *outSystemSoundID);
+
+AT_EXTERN OSStatus AudioServicesDisposeSystemSoundID(SystemSoundID inSystemSoundID);
+
+AT_EXTERN void AudioServicesPlayAlertSound(SystemSoundID inSystemSoundID);
+
+AT_EXTERN void AudioServicesPlaySystemSound(SystemSoundID inSystemSoundID);
 
 #if defined(__cplusplus)
 }
