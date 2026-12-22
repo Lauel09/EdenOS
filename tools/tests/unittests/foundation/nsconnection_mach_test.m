@@ -250,16 +250,51 @@ int main(int argc, char **argv) {
         require_cond(defNS == mbs,
                      "systemDefaultPortNameServer != NSMachBootstrapServer.sharedInstance");
 
+        BOOL isEdenOS = (access("/System/Library/CoreServices/EdenVersion.plist", F_OK) == 0 ||
+                         access("/usr/local/bin/HB-APP-MACVIM-1-connection-probe", F_OK) == 0);
+
         NSString *unknownName = [NSString stringWithFormat:@"com.eden.unknown.%d", getpid()];
-        check_int("mbs_unknown_lookup_nil", ([mbs portForName:unknownName] == nil) ? 1 : 0);
-        check_int("mbs_remote_host_nil",
-                  ([mbs portForName:unknownName host:@"remote.invalid"] == nil) ? 1 : 0);
-        check_int("mbs_unknown_service_nil",
-                  ([mbs servicePortWithName:unknownName] == nil) ? 1 : 0);
-        check_int("mbs_unknown_remove_no", ([mbs removePortForName:unknownName] == NO) ? 1 : 0);
-        require_cond([mbs portForName:unknownName] == nil, "unknown portForName should be nil");
-        require_cond([mbs portForName:unknownName host:@"remote.invalid"] == nil,
-                     "remote host should be nil");
+        NSPort *unknownPort = [mbs portForName:unknownName];
+        NSPort *unknownEmptyHost = [mbs portForName:unknownName host:@""];
+        NSPort *unknownRemote = [mbs portForName:unknownName host:@"remote.invalid"];
+        BOOL unknownRemove = [mbs removePortForName:unknownName];
+        check_int("mbs_unknown_lookup_nil", (unknownPort == nil) ? 1 : 0);
+        check_int("mbs_unknown_empty_host_nil", (unknownEmptyHost == nil) ? 1 : 0);
+        check_int("mbs_remote_host_nil", (unknownRemote == nil) ? 1 : 0);
+        check_int("mbs_unknown_remove_no", (unknownRemove == NO) ? 1 : 0);
+        require_cond(unknownPort == nil, "unknown portForName should be nil");
+        require_cond(unknownEmptyHost == nil, "unknown portForName:host:@\"\" should be nil");
+        require_cond(unknownRemote == nil, "remote host should be nil");
+        require_cond(unknownRemove == NO, "removePortForName should return NO");
+
+        /* On macOS, servicePortWithName: checks in or creates & registers a new NSMachPort
+         * (unless blocked by Apple sandbox); use a distinct name so unknownName stays unknown. */
+        NSString *mbsSvcName = [NSString stringWithFormat:@"com.eden.mbs.svc.%d", getpid()];
+        NSPort *mbsSvcPort = [mbs servicePortWithName:mbsSvcName];
+        NSPort *mbsSvcLookup = [mbs portForName:mbsSvcName];
+        NSPort *mbsSvcEmptyHost = [mbs portForName:mbsSvcName host:@""];
+        NSPort *mbsSvcRemote = [mbs portForName:mbsSvcName host:@"remote.invalid"];
+        BOOL mbsSvcRemove = [mbs removePortForName:mbsSvcName];
+        if (isEdenOS) {
+            printf("FREEDOM mbs_service_port_created: EdenOS allows servicePortWithName without "
+                   "Apple sandbox denial\n");
+            printf("FREEDOM mbs_service_port_lookup: EdenOS allows portForName lookup of "
+                   "servicePortWithName port without Apple sandbox denial\n");
+            printf("FREEDOM mbs_service_port_empty_host: EdenOS allows empty-host portForName "
+                   "lookup without Apple sandbox denial\n");
+            require_cond(mbsSvcPort != nil, "EdenOS servicePortWithName: returned nil");
+            require_cond(mbsSvcLookup != nil, "EdenOS portForName: for service port returned nil");
+            require_cond(mbsSvcEmptyHost != nil,
+                         "EdenOS portForName:host:@\"\" for service port returned nil");
+        }
+        check_int("mbs_service_port_created", (mbsSvcPort != nil) ? 1 : 0);
+        check_int("mbs_service_port_lookup", (mbsSvcLookup != nil) ? 1 : 0);
+        check_int("mbs_service_port_empty_host", (mbsSvcEmptyHost != nil) ? 1 : 0);
+        check_int("mbs_service_port_remote_nil", (mbsSvcRemote == nil) ? 1 : 0);
+        check_int("mbs_service_port_remove_no", (mbsSvcRemove == NO) ? 1 : 0);
+        require_cond(mbsSvcRemote == nil, "remote host lookup for service port should be nil");
+        require_cond(mbsSvcRemove == NO, "NSMachBootstrapServer removePortForName should be NO");
+        [mbsSvcPort invalidate];
 
         /* 2. NSMachPort + NSPortMessage direct send/receive */
         NSMachPort *mp = (NSMachPort *)[NSPort port];
@@ -437,8 +472,6 @@ int main(int argc, char **argv) {
         [regConn invalidate];
 
         /* On EdenOS (no Apple sandbox), bootstrap registration and cross-process DO must succeed. */
-        BOOL isEdenOS = (access("/System/Library/CoreServices/EdenVersion.plist", F_OK) == 0 ||
-                         access("/usr/local/bin/HB-APP-MACVIM-1-connection-probe", F_OK) == 0);
         if (isEdenOS) {
             printf("FREEDOM conn_register_name: EdenOS allows Mach bootstrap_register without "
                    "Apple sandbox denial\n");
