@@ -1,9 +1,9 @@
 # EdenOS Active Track A Queue
 
-Updated: 2026-12-21. **Director & workers: read this file + `HARD-BLOCKERS.md` + `SUBSYSTEM-MAP.md` instead of `ROADMAP-ARCHIVE.md`.**
+Updated: 2026-12-22. **Director & workers: read this file + `HARD-BLOCKERS.md` + `SUBSYSTEM-MAP.md` instead of `ROADMAP-ARCHIVE.md`.**
 
 ## Fleet Configuration
-- **6 Neon Build Slots** (#1–#5, #7): **100% Track A** (Modern macOS App & Desktop Parity), strictly disjoint directories per active wave, **1 vertical slice per prompt (~200–600 LOC, 2–6 files, 1 gate)**.
+- **5 Active Neon Build Slots** (#2–#4, #7, #9): **100% Track A** (Modern macOS App & Desktop Parity), strictly disjoint directories per active wave, **1 vertical slice per prompt (~200–600 LOC, 2–6 files, 1 gate)**.
 - **1 Research Slot** (#6): **FROZEN** (`fleet/gemini-desk/freeze-research`) — 52 tracks already specced in `Docs/research/`.
 - **1 Adversarial Desktop QA Slot** (#8): Read-only live QEMU testing (`arm64` + `amd64`) via `earzu-qemu-mcp` -> reports bugs to Director -> `HARD-BLOCKERS.md`.
 
@@ -11,11 +11,10 @@ Updated: 2026-12-21. **Director & workers: read this file + `HARD-BLOCKERS.md` +
 
 ## Priority 0 — Live QEMU Desktop & Kernel Blockers (`Docs/fleet/HARD-BLOCKERS.md`)
 Dispatch these **first** whenever a slot is free:
-1. **`P0-LIVE-12` (`QA-31` + `QA-45` + `QA-46`)** — Top-bar Eden/App/File/Clock click `SIGSEGV` (`SystemUIServer` & `AppKit` halves DONE; confirm in next live QA sweep).
-2. **`P0-LIVE-5`** — `Alacritty.app` blank/1/4-quadrant window (`P0-LIVE-5a` Dock filter, `/Applications` harness stripping, & `P0-LIVE-15` `Cmd+C` dual `SIGSEGV` DONE; Alacritty 2x viewport in flight in Slot #2).
-3. **`P0-LIVE-11`** — Resolution- & HiDPI-independent desktop across `1280x800@1x`, `1920x1080@1x`, `2560x1600@2x` (`arm64` + `amd64`).
-4. **`P0-LIVE-16` (`QA-51`)** — `Atlas` `SIGSEGV` navigating `EdenOS -> usr` after Dark Mode `Grid -> List` switch (in flight in Slot #3).
-5. **`P0-LIVE-3`** — Confirm `amd64` top-right status icons in next live QA sweep (`P0-LIVE-8` now CLOSED).
+1. **`P0-LIVE-5`** — `Alacritty.app` blank/1/4-quadrant window at 2x (`P0-LIVE-5a` Dock filter, `/Applications` harness stripping, & `P0-LIVE-15` `Cmd+C` dual `SIGSEGV` DONE; Alacritty 2x viewport in flight in Slot #2).
+2. **`P0-LIVE-11`** — Resolution- & HiDPI-independent desktop across `1280x800@1x`, `1920x1080@1x`, `2560x1600@2x` (`arm64` + `amd64`; `SystemUIServer` & `SkyLightServer` cursor centering DONE; `Dock` in flight in Slot #9; `System Settings` Displays scale in flight in Slot #4).
+3. **`P0-LIVE-14` (`QA-33` + `P1-LIVE-1`)** — Lock Screen 2x right-shifted/clipped text & `"Incorrect password"` overlap (in flight in Slot #7).
+*(Recently CLOSED: `P0-LIVE-3`, `P0-LIVE-6`, `P0-LIVE-8`, `P0-LIVE-12`, `P0-LIVE-15`, `P0-LIVE-16`!)*
 
 ---
 

@@ -54,5 +54,7 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
 - (NSRect)viewModeControlFrame;
 - (NSInteger)tableRowCount;
 - (NSArray<NSTableColumn *> *)tableColumns;
+- (NSRect)gridLabelRectForName:(NSString *)name tileBounds:(NSRect)tileBounds;
+- (NSColor *)selectedRowTextColorForFocused:(BOOL)focused darkMode:(BOOL)dark primary:(BOOL)primary;
 
 @end

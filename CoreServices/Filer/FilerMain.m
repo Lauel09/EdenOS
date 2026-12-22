@@ -480,6 +480,63 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     if (!toolbarOk)
         fails++;
 
+    /* 5b. P0-LIVE-16: Dark Mode -> Grid -> List -> navigate "/" -> "/usr" */
+    [ctrl1 applyThemeWithDarkMode:YES];
+    [ctrl1 setViewMode:FLViewModeGrid];
+    [ctrl1 setViewMode:FLViewModeList];
+    [ctrl1 navigateToPath:@"/" pushHistory:YES];
+    NSUInteger rootCount = ctrl1.displayedItems.count;
+    [ctrl1 navigateToPath:@"/usr" pushHistory:YES];
+    BOOL darkUsrOk = ([ctrl1.currentPath isEqualToString:@"/usr"] && rootCount > 0 &&
+                      ctrl1.displayedItems.count > 0 &&
+                      ctrl1.tableRowCount == (NSInteger)ctrl1.displayedItems.count);
+    printf("FILER_SELFTEST_DARK_GRID_LIST_USR=%s root=%lu usr=%lu rows=%ld\n",
+           darkUsrOk ? "PASS" : "FAIL", (unsigned long)rootCount,
+           (unsigned long)ctrl1.displayedItems.count, (long)ctrl1.tableRowCount);
+    if (!darkUsrOk)
+        fails++;
+    [ctrl1 applyThemeWithDarkMode:NO];
+
+    /* 5c. P1-LIVE-26: Grid tile label rect never left-clips short or long filenames */
+    NSRect tileBounds = NSMakeRect(0.0, 0.0, 108.0, 94.0);
+    NSArray<NSString *> *testNames = @[
+        @"bin", @"EdenInstaller.pkg", @"ReleaseImage.dmg",
+        @"VeryLongFilenameThatMustTruncateCleanly.txt"
+    ];
+    BOOL gridLabelOk = YES;
+    for (NSString *tn in testNames) {
+        NSRect lr = [ctrl1 gridLabelRectForName:tn tileBounds:tileBounds];
+        if (lr.origin.x < tileBounds.origin.x || NSMaxX(lr) > NSMaxX(tileBounds) ||
+            lr.size.width <= 0.0 || lr.size.height <= 0.0) {
+            gridLabelOk = NO;
+        }
+    }
+    printf("FILER_SELFTEST_GRID_LABEL_CLIP=%s\n", gridLabelOk ? "PASS" : "FAIL");
+    if (!gridLabelOk)
+        fails++;
+
+    /* 5d. P2-LIVE-10: Unfocused Light selected row uses dark ink; focused/Dark use light ink */
+    NSColor *unfocusedLight = [ctrl1 selectedRowTextColorForFocused:NO darkMode:NO primary:YES];
+    NSColor *focusedLight = [ctrl1 selectedRowTextColorForFocused:YES darkMode:NO primary:YES];
+    NSColor *unfocusedDark = [ctrl1 selectedRowTextColorForFocused:NO darkMode:YES primary:YES];
+    NSColor *focusedDark = [ctrl1 selectedRowTextColorForFocused:YES darkMode:YES primary:YES];
+    CGFloat ulLuma =
+        ([unfocusedLight redComponent] * 0.2126 + [unfocusedLight greenComponent] * 0.7152 +
+         [unfocusedLight blueComponent] * 0.0722);
+    CGFloat flLuma =
+        ([focusedLight redComponent] * 0.2126 + [focusedLight greenComponent] * 0.7152 +
+         [focusedLight blueComponent] * 0.0722);
+    CGFloat udLuma =
+        ([unfocusedDark redComponent] * 0.2126 + [unfocusedDark greenComponent] * 0.7152 +
+         [unfocusedDark blueComponent] * 0.0722);
+    CGFloat fdLuma = ([focusedDark redComponent] * 0.2126 + [focusedDark greenComponent] * 0.7152 +
+                      [focusedDark blueComponent] * 0.0722);
+    BOOL contrastOk = (ulLuma < 0.35 && flLuma > 0.85 && udLuma > 0.85 && fdLuma > 0.85);
+    printf("FILER_SELFTEST_UNFOCUSED_LIGHT_CONTRAST=%s ul=%.2f fl=%.2f ud=%.2f fd=%.2f\n",
+           contrastOk ? "PASS" : "FAIL", ulLuma, flLuma, udLuma, fdLuma);
+    if (!contrastOk)
+        fails++;
+
     [ctrl2.window close];
     [ctrl1.window close];
 

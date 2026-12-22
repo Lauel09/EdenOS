@@ -5,12 +5,14 @@
 #import <CoreFoundation/CoreFoundation.h>
 
 NSString *const FLThemeChangedNotification = @"FLThemeChangedNotification";
-NSString *const FLAppleInterfaceThemeChangedNotification = @"AppleInterfaceThemeChangedNotification";
+NSString *const FLAppleInterfaceThemeChangedNotification =
+    @"AppleInterfaceThemeChangedNotification";
 
 BOOL FLIsDarkMode(void) {
     SEL refSel = NSSelectorFromString(@"_refreshSystemAppearance");
     if ([NSAppearance respondsToSelector:refSel]) {
-        ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])([NSAppearance class], refSel);
+        ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])(
+            [NSAppearance class], refSel);
     }
     NSAppearance *app = nil;
     SEL sysSel = NSSelectorFromString(@"_systemAppearance");
@@ -26,17 +28,18 @@ BOOL FLIsDarkMode(void) {
     if (!app) {
         app = [NSAppearance currentAppearance];
     }
-    if (!app) return NO;
-    NSAppearanceName best = [app bestMatchFromAppearancesWithNames:@[
-        NSAppearanceNameAqua,
-        NSAppearanceNameDarkAqua
-    ]];
+    if (!app)
+        return NO;
+    NSAppearanceName best =
+        [app bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
     return [best isEqualToString:NSAppearanceNameDarkAqua];
 }
 
-void FLApplyAppearance(BOOL dark, NSWindow * _Nullable window) {
-    NSAppearance *app = [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
-    if (!app) return;
+void FLApplyAppearance(BOOL dark, NSWindow *_Nullable window) {
+    NSAppearance *app =
+        [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    if (!app)
+        return;
     [NSAppearance setCurrentAppearance:app];
     if (NSApp) {
         [NSApp setAppearance:app];
@@ -46,13 +49,18 @@ void FLApplyAppearance(BOOL dark, NSWindow * _Nullable window) {
     }
 }
 
-NSImage * _Nullable FLSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor * _Nullable tintColor) {
-    if (!symbolName || symbolName.length == 0) return nil;
-    if (![NSImage respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
+NSImage *_Nullable FLSystemSymbolImage(NSString *symbolName, CGFloat pointSize,
+                                       NSColor *_Nullable tintColor) {
+    if (!symbolName || symbolName.length == 0)
+        return nil;
+    if (![NSImage
+            respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
         return nil;
     }
-    NSImage *base = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:symbolName];
-    if (!base) return nil;
+    NSImage *base = [NSImage imageWithSystemSymbolName:symbolName
+                              accessibilityDescription:symbolName];
+    if (!base)
+        return nil;
 
     if ([base respondsToSelector:@selector(imageWithSymbolConfiguration:)]) {
         NSImageSymbolConfiguration *cfg =
@@ -71,32 +79,45 @@ NSImage * _Nullable FLSystemSymbolImage(NSString *symbolName, CGFloat pointSize,
                     if ([cfg respondsToSelector:applySel]) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-                        NSImageSymbolConfiguration *merged = [cfg performSelector:applySel withObject:colorCfg];
+                        NSImageSymbolConfiguration *merged = [cfg performSelector:applySel
+                                                                       withObject:colorCfg];
 #pragma clang diagnostic pop
-                        if (merged) cfg = merged;
+                        if (merged)
+                            cfg = merged;
                     }
                 }
             }
         }
         NSImage *configured = [base imageWithSymbolConfiguration:cfg];
-        if (configured) return configured;
+        if (configured)
+            return configured;
     }
     return base;
 }
 
 NSColor *FLIconTintColor(FLIconCategory category) {
     switch (category) {
-        case FLIconCategoryFolder:      return [NSColor systemBlueColor];
-        case FLIconCategoryApplication: return [NSColor controlAccentColor];
-        case FLIconCategoryDiskImage:   return [NSColor systemIndigoColor];
-        case FLIconCategoryPackage:     return [NSColor systemOrangeColor];
-        case FLIconCategoryArchive:     return [NSColor systemPurpleColor];
-        case FLIconCategoryText:        return [NSColor systemTealColor];
-        case FLIconCategoryExecutable:  return [NSColor systemGreenColor];
-        case FLIconCategoryVolume:      return [NSColor systemGrayColor];
-        case FLIconCategoryTrash:       return [NSColor secondaryLabelColor];
-        case FLIconCategoryDocument:
-        default:                        return [NSColor secondaryLabelColor];
+    case FLIconCategoryFolder:
+        return [NSColor systemBlueColor];
+    case FLIconCategoryApplication:
+        return [NSColor controlAccentColor];
+    case FLIconCategoryDiskImage:
+        return [NSColor systemIndigoColor];
+    case FLIconCategoryPackage:
+        return [NSColor systemOrangeColor];
+    case FLIconCategoryArchive:
+        return [NSColor systemPurpleColor];
+    case FLIconCategoryText:
+        return [NSColor systemTealColor];
+    case FLIconCategoryExecutable:
+        return [NSColor systemGreenColor];
+    case FLIconCategoryVolume:
+        return [NSColor systemGrayColor];
+    case FLIconCategoryTrash:
+        return [NSColor secondaryLabelColor];
+    case FLIconCategoryDocument:
+    default:
+        return [NSColor secondaryLabelColor];
     }
 }
 
@@ -116,8 +137,8 @@ NSColor *FLIconTintColor(FLIconCategory category) {
     (void)dirtyRect;
     NSRect b = [self bounds];
     NSDictionary *attrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:11.0 weight:NSFontWeightSemibold],
-        NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+        NSFontAttributeName : [NSFont systemFontOfSize:11.0 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName : [NSColor secondaryLabelColor],
     };
     NSString *t = self.title ?: @"";
     NSSize sz = [t sizeWithAttributes:attrs];
@@ -160,9 +181,9 @@ NSColor *FLIconTintColor(FLIconCategory category) {
     }
 
     /* Crisp 15pt CoreGlyphs vector symbol */
-    NSColor *iconColor = self.selected
-        ? [NSColor whiteColor]
-        : (self.item.isTrash ? [NSColor secondaryLabelColor] : [NSColor controlAccentColor]);
+    NSColor *iconColor = self.selected ? [NSColor whiteColor]
+                                       : (self.item.isTrash ? [NSColor secondaryLabelColor]
+                                                            : [NSColor controlAccentColor]);
     NSImage *sym = FLSystemSymbolImage(self.item.symbolName, 15.0, iconColor);
     if (sym) {
         CGFloat symSz = 16.0;
@@ -180,14 +201,13 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 
     NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
     [ps setLineBreakMode:NSLineBreakByTruncatingTail];
-    NSFont *font = self.selected
-        ? [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium]
-        : [NSFont systemFontOfSize:13.0];
+    NSFont *font = self.selected ? [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium]
+                                 : [NSFont systemFontOfSize:13.0];
     NSColor *textColor = self.selected ? [NSColor whiteColor] : [NSColor labelColor];
     NSDictionary *attrs = @{
-        NSFontAttributeName: font,
-        NSForegroundColorAttributeName: textColor,
-        NSParagraphStyleAttributeName: ps,
+        NSFontAttributeName : font,
+        NSForegroundColorAttributeName : textColor,
+        NSParagraphStyleAttributeName : ps,
     };
 
     NSString *title = self.item.title ?: @"";
@@ -211,20 +231,21 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 }
 
 - (void)mouseDown:(NSEvent *)event {
-    NSPoint pt = [self convertPoint:[event locationInWindow] fromView:nil];
-    if (self.item.isEjectable && NSPointInRect(pt, [self _ejectButtonRect])) {
-        if (self.target && self.ejectAction) {
+    FLSidebarRowView *keepAlive = self;
+    NSPoint pt = [keepAlive convertPoint:[event locationInWindow] fromView:nil];
+    if (keepAlive.item.isEjectable && NSPointInRect(pt, [keepAlive _ejectButtonRect])) {
+        if (keepAlive.target && keepAlive.ejectAction) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-            [self.target performSelector:self.ejectAction withObject:self];
+            [keepAlive.target performSelector:keepAlive.ejectAction withObject:keepAlive];
 #pragma clang diagnostic pop
         }
         return;
     }
-    if (self.target && self.selectAction) {
+    if (keepAlive.target && keepAlive.selectAction) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [self.target performSelector:self.selectAction withObject:self];
+        [keepAlive.target performSelector:keepAlive.selectAction withObject:keepAlive];
 #pragma clang diagnostic pop
     }
 }
@@ -237,8 +258,12 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 @end
 
 @implementation FLSidebarStackView
-- (BOOL)isFlipped { return YES; }
-- (BOOL)isOpaque  { return NO; }
+- (BOOL)isFlipped {
+    return YES;
+}
+- (BOOL)isOpaque {
+    return NO;
+}
 @end
 
 /* ---- FLSidebarView ---- */
@@ -282,13 +307,15 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 
 - (void)reloadSidebar {
     NSArray *subs = [[self.stackView subviews] copy];
-    for (NSView *v in subs) [v removeFromSuperview];
+    for (NSView *v in subs)
+        [v removeFromSuperview];
 
     CGFloat w = MAX(180.0, self.bounds.size.width);
     CGFloat y = 12.0;
 
     /* Favorites section */
-    FLSidebarHeaderView *favHdr = [[FLSidebarHeaderView alloc] initWithFrame:NSMakeRect(0, y, w, 20.0)];
+    FLSidebarHeaderView *favHdr =
+        [[FLSidebarHeaderView alloc] initWithFrame:NSMakeRect(0, y, w, 20.0)];
     favHdr.title = @"Favorites";
     [favHdr setAutoresizingMask:NSViewWidthSizable];
     [self.stackView addSubview:favHdr];
@@ -311,7 +338,8 @@ NSColor *FLIconTintColor(FLIconCategory category) {
     y += 12.0;
 
     /* Locations section */
-    FLSidebarHeaderView *locHdr = [[FLSidebarHeaderView alloc] initWithFrame:NSMakeRect(0, y, w, 20.0)];
+    FLSidebarHeaderView *locHdr =
+        [[FLSidebarHeaderView alloc] initWithFrame:NSMakeRect(0, y, w, 20.0)];
     locHdr.title = @"Locations";
     [locHdr setAutoresizingMask:NSViewWidthSizable];
     [self.stackView addSubview:locHdr];
@@ -341,7 +369,8 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 }
 
 - (void)_rowClicked:(FLSidebarRowView *)row {
-    if (!row.item.path) return;
+    if (!row.item.path)
+        return;
     self.selectedPath = row.item.path;
     if ([self.delegate respondsToSelector:@selector(sidebarView:didSelectPath:)]) {
         [self.delegate sidebarView:self didSelectPath:row.item.path];
@@ -349,7 +378,8 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 }
 
 - (void)_rowEjectClicked:(FLSidebarRowView *)row {
-    if (!row.item.path) return;
+    if (!row.item.path)
+        return;
     if ([self.delegate respondsToSelector:@selector(sidebarView:didRequestEjectPath:)]) {
         [self.delegate sidebarView:self didRequestEjectPath:row.item.path];
     }

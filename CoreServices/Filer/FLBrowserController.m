@@ -60,6 +60,9 @@ static void FLDrawSingleLineTruncatedText(NSString *text, NSRect rect, NSFont *f
     } else if (alignment == NSTextAlignmentCenter) {
         drawX = rect.origin.x + floor((rect.size.width - sz.width) * 0.5);
     }
+    if (drawX < rect.origin.x) {
+        drawX = rect.origin.x;
+    }
     CGFloat drawY = rect.origin.y + floor((rect.size.height - sz.height) * 0.5);
     CGContextRef ctx = (CGContextRef)[[NSGraphicsContext currentContext] graphicsPort];
     if (ctx) {
@@ -384,12 +387,32 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 @property (nonatomic, weak) id target;
 @property (nonatomic, assign) SEL clickAction;
 @property (nonatomic, assign) SEL doubleClickAction;
++ (NSRect)pillRectForName:(NSString *)name font:(NSFont *)font inTileBounds:(NSRect)b;
++ (NSRect)labelRectForName:(NSString *)name font:(NSFont *)font inTileBounds:(NSRect)b;
 @end
 
 @implementation FLIconTileView
 
 - (BOOL)isOpaque {
     return NO;
+}
+
++ (NSRect)pillRectForName:(NSString *)name font:(NSFont *)font inTileBounds:(NSRect)b {
+    NSDictionary *measureAttrs = @{NSFontAttributeName : font ?: [NSFont systemFontOfSize:11.5]};
+    NSSize textSz = [(name ?: @"") sizeWithAttributes:measureAttrs];
+    CGFloat maxLabelW = MAX(20.0, b.size.width - 6.0);
+    CGFloat pillW = MIN(maxLabelW, MAX(36.0, ceil(textSz.width) + 10.0));
+    CGFloat pillH = 19.0;
+    CGFloat pillX = MAX(b.origin.x + 3.0, floor(b.origin.x + (b.size.width - pillW) * 0.5));
+    return NSMakeRect(pillX, 8.0, pillW, pillH);
+}
+
++ (NSRect)labelRectForName:(NSString *)name font:(NSFont *)font inTileBounds:(NSRect)b {
+    NSRect pillRect = [self pillRectForName:name font:font inTileBounds:b];
+    CGFloat padX = 4.0;
+    CGFloat lx = MAX(b.origin.x + 2.0, pillRect.origin.x + padX);
+    CGFloat lw = MAX(4.0, MIN(NSMaxX(b) - 2.0 - lx, pillRect.size.width - 2.0 * padX));
+    return NSMakeRect(lx, pillRect.origin.y, lw, pillRect.size.height);
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -426,26 +449,12 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
                fraction:1.0];
     }
 
-    /* Centered truncated label in lower region */
-    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
-    [ps setAlignment:NSTextAlignmentCenter];
-    [ps setLineBreakMode:NSLineBreakByTruncatingTail];
-
+    /* Centered tail-truncated label in lower region (never left-clips in Cocotron). */
     NSFont *font = self.selected ? [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium]
                                  : [NSFont systemFontOfSize:11.5];
     NSColor *fg = self.selected ? [NSColor whiteColor] : [NSColor labelColor];
-    NSDictionary *attrs = @{
-        NSFontAttributeName : font,
-        NSForegroundColorAttributeName : fg,
-        NSParagraphStyleAttributeName : ps,
-    };
-
     NSString *name = self.item.name ?: @"";
-    NSSize textSz = [name sizeWithAttributes:attrs];
-    CGFloat maxLabelW = b.size.width - 10.0;
-    CGFloat pillW = MIN(maxLabelW, MAX(36.0, ceil(textSz.width) + 12.0));
-    CGFloat pillH = 19.0;
-    NSRect pillRect = NSMakeRect(floor((b.size.width - pillW) * 0.5), 8.0, pillW, pillH);
+    NSRect pillRect = [FLIconTileView pillRectForName:name font:font inTileBounds:b];
 
     if (self.selected) {
         NSBezierPath *lp = [NSBezierPath bezierPathWithRoundedRect:pillRect
@@ -455,24 +464,33 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         [lp fill];
     }
 
-    NSRect drawRect = NSMakeRect(pillRect.origin.x + 4.0,
-                                 pillRect.origin.y + floor((pillH - textSz.height) * 0.5),
-                                 pillRect.size.width - 8.0, textSz.height + 2.0);
-    [name drawInRect:drawRect withAttributes:attrs];
+    NSRect drawRect = [FLIconTileView labelRectForName:name font:font inTileBounds:b];
+    FLDrawSingleLineTruncatedText(name, drawRect, font, fg, NSTextAlignmentCenter);
 }
 
 - (void)mouseDown:(NSEvent *)event {
-    if (self.target && self.clickAction) {
+    FLIconTileView *keepAlive = self;
+    id tgt = keepAlive.target;
+    SEL clickSel = keepAlive.clickAction;
+    SEL dblSel = keepAlive.doubleClickAction;
+    NSInteger clicks = [event clickCount];
+    if (tgt && clickSel) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [self.target performSelector:self.clickAction withObject:self];
+        [tgt performSelector:clickSel withObject:keepAlive];
 #pragma clang diagnostic pop
     }
-    if ([event clickCount] >= 2 && self.target && self.doubleClickAction) {
+    if (clicks >= 2 && tgt && dblSel) {
+        __weak id weakTgt = tgt;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            id strongTgt = weakTgt;
+            if (strongTgt) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [self.target performSelector:self.doubleClickAction withObject:self];
+                [strongTgt performSelector:dblSel withObject:keepAlive];
 #pragma clang diagnostic pop
+            }
+        });
     }
 }
 
@@ -1319,16 +1337,26 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)_invalidateTitlebarAndChrome {
     if (!self.window || self.isClosing)
         return;
-    [self _clearTitlebarBacking];
     NSView *themeFrame = [[self.window contentView] superview];
     if (themeFrame) {
         [themeFrame setNeedsDisplay:YES];
     }
     [self.toolbarEffectView setNeedsDisplay:YES];
     [self.toolbarContent setNeedsDisplay:YES];
-    if ([self.window isVisible]) {
-        [self.window display];
-    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.isClosing || !strongSelf.window)
+            return;
+        if ([strongSelf.window isVisible]) {
+            [strongSelf _clearTitlebarBacking];
+            NSView *tf = [[strongSelf.window contentView] superview];
+            [tf setNeedsDisplay:YES];
+            [strongSelf.toolbarEffectView setNeedsDisplay:YES];
+            [strongSelf.toolbarContent setNeedsDisplay:YES];
+            [strongSelf.window displayIfNeeded];
+        }
+    });
 }
 
 /* ========================================================================= */
@@ -1338,7 +1366,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)navigateToPath:(NSString *)path pushHistory:(BOOL)pushHistory {
     if (!path || path.length == 0 || self.isClosing)
         return;
-    NSString *std = [path stringByStandardizingPath];
+    NSString *std = [[path copy] stringByStandardizingPath];
     BOOL isDir = NO;
     if (![[NSFileManager defaultManager] fileExistsAtPath:std isDirectory:&isDir] || !isDir) {
         return;
@@ -1357,14 +1385,19 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         }
     }
 
-    self.searchQuery = @"";
-    [self.searchField setStringValue:@""];
+    /* Reset filter ivar directly so we do not trigger a premature reload with stale allItems. */
+    if (self.window && [self isSearchFieldFirstResponder]) {
+        [self.window endEditingFor:self.searchField];
+    }
+    _searchQuery = @"";
+    if (self.searchField && [[self.searchField stringValue] length] > 0) {
+        [self.searchField setStringValue:@""];
+    }
     self.sidebarView.selectedPath = std;
     self.pathBarView.currentPath = std;
     [self.pathBarView setNeedsDisplay:YES];
 
     NSString *title = [FLFileModel displayTitleForPath:std];
-    [self _clearTitlebarBacking];
     [self.window setTitle:[NSString stringWithFormat:@"Atlas — %@", title]];
     self.toolbarContent.folderTitle = title;
 
@@ -1376,6 +1409,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self _updateNavigationButtons];
     [self reloadDirectory];
     [self _invalidateTitlebarAndChrome];
+    if (self.window && [self.window isVisible]) {
+        [self.window displayIfNeeded];
+    }
     [self _emitGateMarker:@"NAV_READY" detail:std];
 }
 
@@ -1414,29 +1450,32 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 }
 
 - (void)reloadDirectory {
+    if (self.isClosing || !self.currentPath)
+        return;
     NSError *err = nil;
-    self.allItems = [FLFileModel contentsOfDirectoryAtPath:self.currentPath
-                                                showHidden:NO
-                                                     error:&err];
+    self.allItems =
+        [FLFileModel contentsOfDirectoryAtPath:self.currentPath showHidden:NO error:&err] ?: @[];
     [self _applyFilterAndSort];
 }
 
 - (void)_applyFilterAndSort {
+    if (self.isClosing)
+        return;
     if (self.allItems.count == 0 && self.currentPath.length > 0) {
-        self.allItems = [FLFileModel contentsOfDirectoryAtPath:self.currentPath
-                                                    showHidden:NO
-                                                         error:nil];
+        self.allItems =
+            [FLFileModel contentsOfDirectoryAtPath:self.currentPath showHidden:NO error:nil] ?: @[];
     }
     NSString *cleanQuery = FLSanitizeSearchQuery(self.searchQuery);
     NSArray<FLFileItem *> *filtered = [FLFileModel filterItems:self.allItems withQuery:cleanQuery];
-    self.displayedItems = [FLFileModel sortItems:filtered
-                                           byKey:self.sortKey
-                                       ascending:self.sortAscending];
+    self.displayedItems =
+        [FLFileModel sortItems:filtered byKey:self.sortKey ascending:self.sortAscending] ?: @[];
 
-    [[self.listScrollView contentView] scrollToPoint:NSZeroPoint];
-    [self.listScrollView reflectScrolledClipView:[self.listScrollView contentView]];
+    /* Reload table row count BEFORE scrolling or touching selection so NSTableView never
+     * accesses row indices past the new displayedItems count. */
     [self.tableView reloadData];
     [self.tableView tile];
+    [[self.listScrollView contentView] scrollToPoint:NSZeroPoint];
+    [self.listScrollView reflectScrolledClipView:[self.listScrollView contentView]];
 
     if (self.displayedItems.count > 0) {
         NSInteger curSel = [self.tableView selectedRow];
@@ -1452,7 +1491,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     NSInteger selIdx = [self.tableView selectedRow];
     self.gridView.selectedIndex =
         (selIdx >= 0 && selIdx < (NSInteger)self.displayedItems.count) ? selIdx : -1;
-    [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
+    if (self.viewMode == FLViewModeGrid) {
+        [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
+    }
 
     [self _updateStatusAndCounts];
     [self.listScrollView setNeedsDisplay:YES];
@@ -1460,9 +1501,6 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.tableView setNeedsDisplay:YES];
     [self.toolbarEffectView setNeedsDisplay:YES];
     [self.toolbarContent setNeedsDisplay:YES];
-    if ([self.window isVisible]) {
-        [self.window displayIfNeeded];
-    }
 }
 
 - (void)_updateStatusAndCounts {
@@ -1494,19 +1532,27 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 }
 
 - (void)setViewMode:(FLViewMode)mode {
+    if (self.isClosing)
+        return;
     _viewMode = mode;
     [self.viewModeControl setSelectedSegment:(mode == FLViewModeList ? 0 : 1)];
     if (mode == FLViewModeList) {
         [self.listScrollView setHidden:NO];
         [self.gridScrollView setHidden:YES];
+        [self _layoutTableColumns];
+        [self.tableView reloadData];
         if (self.gridView.selectedIndex >= 0 &&
             self.gridView.selectedIndex < (NSInteger)self.displayedItems.count) {
             [self.tableView
                     selectRowIndexes:[NSIndexSet
                                          indexSetWithIndex:(NSUInteger)self.gridView.selectedIndex]
                 byExtendingSelection:NO];
+        } else if (self.displayedItems.count > 0 && [self.tableView selectedRow] < 0) {
+            [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0]
+                        byExtendingSelection:NO];
         }
-        [self.tableView reloadData];
+        [self.listScrollView setNeedsDisplay:YES];
+        [self.tableView setNeedsDisplay:YES];
     } else {
         [self.listScrollView setHidden:YES];
         [self.gridScrollView setHidden:NO];
@@ -1516,6 +1562,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
                                           ? r
                                           : (self.displayedItems.count > 0 ? 0 : -1);
         [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
+        [self.gridScrollView setNeedsDisplay:YES];
     }
     [self _updateStatusAndCounts];
     [self.window displayIfNeeded];
@@ -1641,6 +1688,23 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (NSArray<NSTableColumn *> *)tableColumns {
     return self.tableView ? ([self.tableView tableColumns] ?: @[]) : @[];
+}
+
+- (NSRect)gridLabelRectForName:(NSString *)name tileBounds:(NSRect)tileBounds {
+    NSFont *font = [NSFont systemFontOfSize:11.5];
+    return [FLIconTileView labelRectForName:name font:font inTileBounds:tileBounds];
+}
+
+- (NSColor *)selectedRowTextColorForFocused:(BOOL)focused
+                                   darkMode:(BOOL)dark
+                                    primary:(BOOL)primary {
+    if (focused || dark) {
+        return [NSColor whiteColor];
+    }
+    /* Unfocused Light Mode sits on pale beige (#D5CEC3) unemphasized selection fill:
+     * use high-contrast Harmony dark ink instead of white. */
+    return primary ? [NSColor colorWithSRGBRed:0.11 green:0.11 blue:0.12 alpha:1.0]
+                   : [NSColor colorWithSRGBRed:0.24 green:0.24 blue:0.26 alpha:1.0];
 }
 
 - (void)_pathBarClicked:(FLPathBarView *)bar {
@@ -1822,7 +1886,6 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)applyThemeWithDarkMode:(BOOL)dark {
     if (!self.window || self.isClosing)
         return;
-    [self _clearTitlebarBacking];
     FLApplyAppearance(dark, self.window);
     [self.window setBackgroundColor:[NSColor windowBackgroundColor]];
     [self.listScrollView setBackgroundColor:[NSColor controlBackgroundColor]];
@@ -1842,13 +1905,20 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.pathBarView setNeedsDisplay:YES];
     [self.statusBarView setNeedsDisplay:YES];
     [self.tableView reloadData];
-    [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
+    if (self.viewMode == FLViewModeGrid) {
+        [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
+    } else {
+        [self.gridView setNeedsDisplay:YES];
+    }
     [self.splitView setNeedsDisplay:YES];
     [[self.window contentView] setNeedsDisplay:YES];
     [self _invalidateTitlebarAndChrome];
 
     if ([self.inspectorPanel isVisible]) {
         [self.inspectorPanel applyTheme];
+    }
+    if ([self.window isVisible]) {
+        [self.window displayIfNeeded];
     }
     [self _emitGateMarker:@"THEME_READY" detail:(dark ? @"1" : @"0")];
 }
@@ -1932,16 +2002,27 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         return;
     FLFileItem *item = self.displayedItems[(NSUInteger)row];
     BOOL selected = [tableView isRowSelected:(int)row];
+    BOOL focused = (tableView.window == nil) || [tableView.window isKeyWindow] ||
+                   [tableView.window isMainWindow];
+    BOOL dark = FLIsDarkMode();
+    BOOL useLightInkOnSel = (focused || dark);
     NSString *cid = [tableColumn identifier];
 
     if ([cid isEqualToString:@"name"] && [cell isKindOfClass:[FLFileNameCell class]]) {
         FLFileNameCell *nc = (FLFileNameCell *)cell;
-        NSColor *tint = selected ? [NSColor whiteColor] : FLIconTintColor(item.iconCategory);
+        NSColor *tint = (selected && useLightInkOnSel) ? [NSColor whiteColor]
+                                                       : FLIconTintColor(item.iconCategory);
         nc.iconImage = FLSystemSymbolImage(item.symbolName, 15.0, tint);
-        [nc setTextColor:selected ? [NSColor whiteColor] : [NSColor labelColor]];
+        [nc setTextColor:selected ? [self selectedRowTextColorForFocused:focused
+                                                                darkMode:dark
+                                                                 primary:YES]
+                                  : [NSColor labelColor]];
     } else if ([cell isKindOfClass:[NSTextFieldCell class]]) {
-        [(NSTextFieldCell *)cell
-            setTextColor:selected ? [NSColor whiteColor] : [NSColor secondaryLabelColor]];
+        [(NSTextFieldCell *)cell setTextColor:selected
+                                                  ? [self selectedRowTextColorForFocused:focused
+                                                                                darkMode:dark
+                                                                                 primary:NO]
+                                                  : [NSColor secondaryLabelColor]];
     }
 }
 
@@ -2045,6 +2126,52 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     if (frameSize.height > wa.size.height)
         frameSize.height = wa.size.height;
     return frameSize;
+}
+
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    (void)notification;
+    if (!self.isClosing) {
+        [self.listScrollView setNeedsDisplay:YES];
+        [self.tableView setNeedsDisplay:YES];
+        [self.gridView setNeedsDisplay:YES];
+        if (self.window && [self.window isVisible]) {
+            [self.window displayIfNeeded];
+        }
+    }
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification {
+    (void)notification;
+    if (!self.isClosing) {
+        [self.listScrollView setNeedsDisplay:YES];
+        [self.tableView setNeedsDisplay:YES];
+        [self.gridView setNeedsDisplay:YES];
+        if (self.window && [self.window isVisible]) {
+            [self.window displayIfNeeded];
+        }
+    }
+}
+
+- (void)windowDidBecomeMain:(NSNotification *)notification {
+    (void)notification;
+    if (!self.isClosing) {
+        [self.listScrollView setNeedsDisplay:YES];
+        [self.tableView setNeedsDisplay:YES];
+        if (self.window && [self.window isVisible]) {
+            [self.window displayIfNeeded];
+        }
+    }
+}
+
+- (void)windowDidResignMain:(NSNotification *)notification {
+    (void)notification;
+    if (!self.isClosing) {
+        [self.listScrollView setNeedsDisplay:YES];
+        [self.tableView setNeedsDisplay:YES];
+        if (self.window && [self.window isVisible]) {
+            [self.window displayIfNeeded];
+        }
+    }
 }
 
 - (void)windowDidResize:(NSNotification *)notification {

@@ -450,6 +450,9 @@ try:
         "FILER_SELFTEST_FILTER_CLEAR=PASS",
         "FILER_SELFTEST_NEW_WINDOW_ROWS=PASS",
         "FILER_SELFTEST_TOOLBAR_LAYOUT=PASS",
+        "FILER_SELFTEST_DARK_GRID_LIST_USR=PASS",
+        "FILER_SELFTEST_GRID_LABEL_CLIP=PASS",
+        "FILER_SELFTEST_UNFOCUSED_LIGHT_CONTRAST=PASS",
     ):
         check(marker.split("=")[0], marker in st_out, f"{marker} in selftest output")
 
@@ -526,32 +529,51 @@ try:
     pump(settle)
     w6, h6, rgb_di, png_di = screendump_png("dark-info")
 
-    # 8. Live Filter->Clear, Zoom, and New Window visual captures (arm64 HVF)
+    # 8. Live P0-LIVE-16 (Dark Grid->List->/->/usr), Filter->Clear, Zoom, New Window & Light Unfocused (arm64 HVF)
     if is_arm:
         run_cmd(
             "/usr/local/bin/HB-P8-filer-driver --ctl close_info; "
-            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -c 'FILER_INFO_CLOSED=1' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 2 ]; do sleep {poll_s}; i=$((i+1)); done; "
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -ac 'FILER_INFO_CLOSED=1' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 2 ]; do sleep {poll_s}; i=$((i+1)); done; "
+            "/usr/local/bin/HB-P8-filer-driver --ctl navigate /; "
+            f"i=0; while [ $i -lt {step_max} ] && ! grep -aq 'FILER_NAV_READY=/$' /tmp/filer-gate.log 2>/dev/null; do sleep {poll_s}; i=$((i+1)); done; "
+            "/usr/local/bin/HB-P8-filer-driver --ctl navigate /usr; "
+            f"i=0; while [ $i -lt {step_max} ] && ! grep -aq 'FILER_NAV_READY=/usr$' /tmp/filer-gate.log 2>/dev/null; do sleep {poll_s}; i=$((i+1)); done",
+            "live_dark_root_usr", step_tmo)
+        pump(settle)
+        _, _, _, png_usr = screendump_png("dark-usr")
+
+        run_cmd(
+            "/usr/local/bin/HB-P8-filer-driver --ctl navigate /var/root/Documents; "
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -ac 'FILER_NAV_READY=/var/root/Documents' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 2 ]; do sleep {poll_s}; i=$((i+1)); done; "
             "/usr/local/bin/HB-P8-filer-driver --ctl search Architecture; "
-            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -c 'FILER_SEARCH_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done; "
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -ac 'FILER_SEARCH_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done; "
             "/usr/local/bin/HB-P8-filer-driver --ctl search ''; "
-            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -c 'FILER_SEARCH_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 2 ]; do sleep {poll_s}; i=$((i+1)); done",
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -ac 'FILER_SEARCH_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 2 ]; do sleep {poll_s}; i=$((i+1)); done",
             "live_filter_clear", step_tmo)
         pump(settle)
         _, _, _, png_fc = screendump_png("dark-filter-cleared")
 
         run_cmd(
             "/usr/local/bin/HB-P8-filer-driver --ctl zoom; "
-            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -c 'FILER_ZOOM_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done",
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -ac 'FILER_ZOOM_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done",
             "live_zoom", step_tmo)
         pump(settle)
         _, _, _, png_zm = screendump_png("dark-zoomed")
 
         run_cmd(
             "/usr/local/bin/HB-P8-filer-driver --ctl new_window; "
-            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -c 'FILER_NEW_WINDOW_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done",
+            f"i=0; while [ $i -lt {step_max} ] && [ \"$(grep -ac 'FILER_NEW_WINDOW_READY=' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done",
             "live_new_window", step_tmo)
         pump(settle)
         _, _, _, png_nw = screendump_png("dark-new-window")
+
+        # Switch back to Light Mode with two windows open to capture unfocused Light selection contrast (P2-LIVE-10)
+        run_cmd(
+            "/usr/local/bin/HB-P8-filer-driver --theme light; "
+            f"i=0; while [ $i -lt {theme_max} ] && [ \"$(grep -ac 'FILER_THEME_READY=0' /tmp/filer-gate.log 2>/dev/null || true)\" -lt 1 ]; do sleep {poll_s}; i=$((i+1)); done",
+            "light_unfocused", theme_tmo)
+        pump(settle)
+        _, _, _, png_lu = screendump_png("light-unfocused")
 
     # Clean shutdown + log & crash checks
     rc_log, log_txt = run_cmd(
@@ -559,7 +581,8 @@ try:
         "/usr/local/bin/HB-P8-filer-driver --theme light; "
         "for p in $(ps -axo pid,comm | awk '/Filer/{print $1}'); do kill -TERM $p 2>/dev/null || true; done; "
         "sleep 1; "
-        "echo === FILER_LOG ===; cat /tmp/filer-gate.log 2>/dev/null || true",
+        "echo === FILER_LOG ===; "
+        "grep -aE '^(FILER_|[d]yld:|SIGSEGV|EXC_)' /tmp/filer-gate.log 2>/dev/null || true",
         "cleanup_filer", cmd_tmo)
     rc_cr, crash_txt = run_cmd(
         "N=$(ls /Library/Logs/DiagnosticReports/*.crash /Library/Logs/DiagnosticReports/*.ips 2>/dev/null | wc -l | tr -d ' '); "
@@ -614,6 +637,9 @@ try:
     check("GET_INFO_OPEN_CLOSE",
           li_diff >= 0.03 and info_closed,
           f"panel_delta={li_diff*100:.1f}% closed_marker={info_closed}")
+
+    if is_arm:
+        check("LIVE_DARK_USR_NAV", "FILER_NAV_READY=/usr" in log_txt, "FILER_NAV_READY=/usr logged")
 
     has_dyld = ("dyld:" in log_txt) or ("Symbol not found" in log_txt) or ("Library not loaded" in log_txt)
     has_panic = (b"panic(" in sbuf) or (b"Kernel Panic" in sbuf) or (b"Kernel panic" in sbuf)
