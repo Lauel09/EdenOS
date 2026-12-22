@@ -458,7 +458,7 @@ static void _edenParseComponentBytes(const uint8_t *bytes, NSUInteger length, CG
 }
 
 +(NSColor *)secondarySelectedControlColor {
-    return D2SystemColor(@"unemphasizedSelectedContentBackgroundColor", 220, 220, 220, 255);
+    return D2SystemColor(@"secondarySelectedControlColor", 220, 220, 220, 255);
 }
 
 +(NSColor *)controlTextColor {
@@ -742,29 +742,92 @@ static void _edenParseComponentBytes(const uint8_t *bytes, NSUInteger length, CG
  * (System/Library/Colors), loaded through NSColorList (SDK NSColorList.h:
  * availableColorLists, colorListNamed:).  There is no in-process color table. */
 
+static NSColor *_edenSystemCatalogColorNamed(NSString *colorName) {
+    if (colorName == nil || [colorName length] == 0)
+        return nil;
+    /* Resolve known NSColor System catalog selectors so modern dynamic
+     * system colors match host macOS even when absent from System.clr. */
+    static NSString *const kSystemColorNames[] = {
+        @"alternateSelectedControlColor", @"alternateSelectedControlTextColor",
+        @"controlAccentColor", @"controlBackgroundColor", @"controlColor",
+        @"controlDarkShadowColor", @"controlHighlightColor",
+        @"controlLightHighlightColor", @"controlShadowColor",
+        @"controlTextColor", @"disabledControlTextColor",
+        @"findHighlightColor", @"gridColor", @"headerColor",
+        @"headerTextColor", @"highlightColor", @"keyboardFocusIndicatorColor",
+        @"labelColor", @"linkColor", @"menuBackgroundColor",
+        @"menuItemTextColor", @"placeholderTextColor",
+        @"quaternaryLabelColor", @"secondaryLabelColor",
+        @"secondarySelectedControlColor", @"selectedContentBackgroundColor",
+        @"selectedControlColor", @"selectedControlTextColor",
+        @"selectedMenuItemColor", @"selectedMenuItemTextColor",
+        @"selectedTextBackgroundColor", @"selectedTextColor",
+        @"separatorColor", @"shadowColor", @"systemBlueColor",
+        @"systemBrownColor", @"systemCyanColor", @"systemGrayColor",
+        @"systemGreenColor", @"systemIndigoColor", @"systemMintColor",
+        @"systemOrangeColor", @"systemPinkColor", @"systemPurpleColor",
+        @"systemRedColor", @"systemTealColor", @"systemYellowColor",
+        @"tertiaryLabelColor", @"textBackgroundColor", @"textColor",
+        @"textInsertionPointColor", @"underPageBackgroundColor",
+        @"unemphasizedSelectedContentBackgroundColor",
+        @"unemphasizedSelectedTextBackgroundColor",
+        @"unemphasizedSelectedTextColor", @"windowBackgroundColor",
+        @"windowFrameColor", @"windowFrameTextColor"
+    };
+    size_t count = sizeof(kSystemColorNames) / sizeof(kSystemColorNames[0]);
+    for (size_t i = 0; i < count; i++) {
+        if ([colorName isEqualToString:kSystemColorNames[i]]) {
+            SEL sel = NSSelectorFromString(colorName);
+            if (sel != NULL && [NSColor respondsToSelector:sel]) {
+                id resolved = [NSColor performSelector:sel];
+                if ([resolved isKindOfClass:[NSColor class]])
+                    return (NSColor *)resolved;
+            }
+            break;
+        }
+    }
+    return nil;
+}
+
 +(NSColor *)colorWithCatalogName:(NSString *)catalogName colorName:(NSString *)colorName {
+    if (catalogName == nil || colorName == nil)
+        return nil;
+
+    if ([catalogName isEqualToString:@"System"]) {
+        NSColor *sysColor = _edenSystemCatalogColorNamed(colorName);
+        if (sysColor != nil)
+            return sysColor;
+    }
+
     NSColorList *list = [NSColorList colorListNamed:catalogName];
     if(!list) {
-        NSLog(@"*** Unknown color catalog %@",catalogName);
         return nil;
     }
 
     NSColor *color = [list colorWithKey:colorName];
     if(!color) {
-        NSLog(@"*** Unknown color %@ for catalog %@",colorName,catalogName);
         return nil;
     }
 
-    // handle aliases to other catalog colors
-    while([color isKindOfClass:[NSColor_catalog class]]) {
-        NSValue *value = [color color];
-        if([value isKindOfClass:[NSColor_catalog class]])
-            color = [NSColor colorWithCatalogName:catalogName colorName:[value colorName]];
-        else
-            return value;
+    // Resolve any alias chain to its underlying component color while
+    // preserving the NSColor_catalog wrapper (NSNamedColorSpace / Catalog type).
+    NSColor *resolved = color;
+    int depth = 0;
+    while([resolved isKindOfClass:[NSColor_catalog class]] && depth < 8) {
+        NSColor *inner = [(NSColor_catalog *)resolved color];
+        if (inner == nil || inner == resolved)
+            break;
+        resolved = inner;
+        depth++;
     }
 
-    return color;
+    if ([color isKindOfClass:[NSColor_catalog class]] &&
+        [[(NSColor_catalog *)color catalogName] isEqualToString:catalogName] &&
+        [[(NSColor_catalog *)color colorName] isEqualToString:colorName]) {
+        return color;
+    }
+
+    return [NSColor_catalog colorWithCatalogName:catalogName colorName:colorName color:resolved];
 }
 
 +(NSColor *)colorWithCGColor:(CGColorRef)cgColor {

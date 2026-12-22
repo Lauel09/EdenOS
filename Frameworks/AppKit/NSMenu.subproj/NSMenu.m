@@ -87,7 +87,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	NSMenu *copy=NSCopyObject(self, 0, zone);
 	
 	copy->_title=[_title copyWithZone:zone];
-	copy->_name=[_name copyWithZone:zone];
+	copy->_name=nil;
 	copy->_itemArray = [[NSMutableArray alloc] init];
 	for (NSMenuItem *item in _itemArray) {
 		[copy addItem: [[item copyWithZone:zone] autorelease]];
@@ -383,6 +383,16 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 
 -(NSString *)_name {
    return _name;
+}
+
+-(NSString *)_menuName {
+   return _name;
+}
+
+-(void)_setMenuName:(NSString *)name {
+   name=[name copy];
+   [_name release];
+   _name=name;
 }
 
 -(NSMenu *)_menuWithName:(NSString *)name {

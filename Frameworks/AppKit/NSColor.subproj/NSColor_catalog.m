@@ -206,29 +206,49 @@ static NSColor *_edenHarmonyAccentPaletteColor(CUIHarmonyAccent accent,
    return _colorName;
 }
 
+-(NSString *)catalogNameComponent {
+   return _catalogName;
+}
+
+-(NSString *)colorNameComponent {
+   return _colorName;
+}
+
+-(NSString *)localizedCatalogNameComponent {
+   return _catalogName;
+}
+
+-(NSString *)localizedColorNameComponent {
+   return _colorName;
+}
+
 - (NSColor *)colorUsingColorSpace:(NSColorSpace *)space {
    /* SDK NSColor.h: catalog colors resolve their underlying component color
     * lazily before any color-space operation. */
+   if (space == nil)
+      return nil;
    NSColor *resolved = [self _resolvedColor];
-   if(resolved==nil)
+   if (resolved == nil)
       return nil;
    return [resolved colorUsingColorSpace:space];
 }
 
 -(NSColor *)colorUsingColorSpaceName:(NSString *)colorSpace device:(NSDictionary *)device {
-   NSColor *resolved = [self _resolvedColor];
-   NSColor *result;
-
+   if (colorSpace == nil)
+    return nil;
    if ([colorSpace isEqualToString:[self colorSpaceName]])
     return self;
-   if([colorSpace isEqualToString:[resolved colorSpaceName]])
+
+   NSColor *resolved = [self _resolvedColor];
+   if (resolved == nil)
+    return nil;
+   if ([colorSpace isEqualToString:[resolved colorSpaceName]])
     return resolved;
 
-   result=[resolved colorUsingColorSpaceName:colorSpace device:device];
-   
-   if(result==nil)
-    NSLog(@"result ==nil %@ %@",_colorName,colorSpace);
-    
+   NSColor *result = [resolved colorUsingColorSpaceName:colorSpace device:device];
+   if (result == nil)
+    NSLog(@"result ==nil %@ %@", _colorName, colorSpace);
+
    return result;
 }
 

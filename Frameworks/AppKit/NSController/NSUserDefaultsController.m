@@ -115,6 +115,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_valueProxy revertToInitialValues];  
 }
 
+@end
 
+@implementation NSUserDefaults (AppKitKeyValueCoding)
+
+-(id)valueForKey:(NSString *)key {
+   if([key hasPrefix:@"@"] && [key length] > 1)
+    return [super valueForKey:[key substringFromIndex:1]];
+   return [self objectForKey:key];
+}
+
+-(void)setValue:(id)value forKey:(NSString *)key {
+   if(value == nil)
+    [self removeObjectForKey:key];
+   else
+    [self setObject:value forKey:key];
+}
 
 @end

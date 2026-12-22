@@ -2553,7 +2553,13 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
   if (!didlaunch) {
     didlaunch = YES;
-    [self finishLaunching];
+    @try {
+      [self finishLaunching];
+    } @catch (NSException *ex) {
+      fprintf(stderr, "[AppKit] uncaught NSException in finishLaunching: %s: %s\n",
+              [[ex name] UTF8String], [[ex reason] UTF8String]);
+      @throw;
+    }
   }
 
    while(_isRunning) {
@@ -3528,11 +3534,70 @@ standardAboutPanel] retain];
         [self unhide:nil];
 }
 
+static os_unfair_lock sUISearchHandlersLock = OS_UNFAIR_LOCK_INIT;
+static NSMutableArray *sUISearchHandlers = nil;
+
+-(void)registerUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler {
+    if(handler == nil)
+        return;
+    os_unfair_lock_lock(&sUISearchHandlersLock);
+    if(sUISearchHandlers == nil)
+        sUISearchHandlers = [[NSMutableArray alloc] init];
+    if([sUISearchHandlers indexOfObjectIdenticalTo:handler] == NSNotFound)
+        [sUISearchHandlers addObject:handler];
+    os_unfair_lock_unlock(&sUISearchHandlersLock);
+}
+
+-(void)unregisterUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler {
+    if(handler == nil)
+        return;
+    os_unfair_lock_lock(&sUISearchHandlersLock);
+    if(sUISearchHandlers != nil) {
+        NSUInteger idx = [sUISearchHandlers indexOfObjectIdenticalTo:handler];
+        if(idx != NSNotFound)
+            [sUISearchHandlers removeObjectAtIndex:idx];
+    }
+    os_unfair_lock_unlock(&sUISearchHandlersLock);
+}
+
+-(BOOL)searchString:(NSString *)searchString
+inUserInterfaceItemString:(NSString *)stringToSearch
+        searchRange:(NSRange)searchRange
+         foundRange:(NSRange *)foundRange {
+    if(searchString == nil || stringToSearch == nil || [searchString length] == 0) {
+        if(foundRange != NULL)
+            *foundRange = NSMakeRange(NSNotFound, 0);
+        return NO;
+    }
+    NSUInteger len = [stringToSearch length];
+    if(searchRange.location > len) {
+        if(foundRange != NULL)
+            *foundRange = NSMakeRange(NSNotFound, 0);
+        return NO;
+    }
+    if(searchRange.location + searchRange.length > len)
+        searchRange.length = len - searchRange.location;
+    NSRange r = [stringToSearch rangeOfString:searchString
+                                      options:(NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch)
+                                        range:searchRange];
+    if(foundRange != NULL)
+        *foundRange = r;
+    return (r.location != NSNotFound);
+}
+
 @end
 
 
+static void _NSApplicationUncaughtExceptionHandler(NSException *exception) {
+    NSLog(@"*** Terminating app due to uncaught exception '%@', reason: '%@'",
+          [exception name], [exception reason]);
+}
+
 int NSApplicationMain(int argc, const char *argv[]) {
     __NSInitializeProcess(argc, argv);
+
+    if (NSGetUncaughtExceptionHandler() == NULL)
+        NSSetUncaughtExceptionHandler(_NSApplicationUncaughtExceptionHandler);
 
     NSAutoreleasePool *pool=[NSAutoreleasePool new];
     NSBundle *bundle=[[NSBundle mainBundle] retain];
@@ -3579,8 +3644,14 @@ int NSApplicationMain(int argc, const char *argv[]) {
         }
     } else if([nibFile length] > 0) {
         nibFile=[nibFile stringByDeletingPathExtension];
-        if(![NSBundle loadNibNamed:nibFile owner:NSApp])
-            NSLog(@"Unable to load main nib file %@",nibFile);
+        @try {
+            if(![NSBundle loadNibNamed:nibFile owner:NSApp])
+                NSLog(@"Unable to load main nib file %@",nibFile);
+        } @catch (NSException *ex) {
+            fprintf(stderr, "[AppKit] uncaught NSException in loadNibNamed: %s: %s\n",
+                    [[ex name] UTF8String], [[ex reason] UTF8String]);
+            @throw;
+        }
     }
 
     [pool release];

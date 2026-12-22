@@ -323,6 +323,26 @@ typedef enum {
 
 @end
 
+@protocol NSUserInterfaceItemSearching <NSObject>
+@required
+- (void)searchForItemsWithSearchString:(NSString *)searchString
+                           resultLimit:(NSInteger)resultLimit
+                    matchedItemHandler:(void (^)(NSArray *items))handleMatchedItems;
+- (NSArray *)localizedTitlesForItem:(id)item;
+@optional
+- (void)performActionForItem:(id)item;
+- (void)showAllHelpTopicsForSearchString:(NSString *)searchString;
+@end
+
+@interface NSApplication (NSUserInterfaceItemSearching)
+- (void)registerUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler;
+- (void)unregisterUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler;
+- (BOOL)searchString:(NSString *)searchString
+inUserInterfaceItemString:(NSString *)stringToSearch
+         searchRange:(NSRange)searchRange
+          foundRange:(NSRange *)foundRange;
+@end
+
 APPKIT_EXPORT int NSApplicationMain(int argc, const char *argv[]);
 
 APPKIT_EXPORT void NSUpdateDynamicServices(void);

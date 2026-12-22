@@ -113,3 +113,4 @@ tier1 | APP-HF-CORETEXT-1 | arm64 | sh tools/tests/HB-APP-HF-coretext-gate.sh --
 tier1 | FND-COREAUDIO-1 | arm64 | sh tools/tests/HB-FND-coreaudio-compat-gate.sh --arch {ARCH}
 tier1 | APP-FF-COREMIDI-1 | arm64 | sh tools/tests/HB-APP-FF-coremidi-gate.sh --arch {ARCH}
 tier1 | FND-QUARTZCORE-1 | arm64 | sh tools/tests/HB-FND-quartzcore-compat-gate.sh --arch {ARCH}
+tier1 | APP-MACVIM-2 | arm64 | sh tools/tests/HB-APP-MACVIM-appkit-gate.sh --arch {ARCH}
