@@ -20,8 +20,23 @@
 # Usage: tools/build-wpewebkit-deps.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-CCACHE=$(command -v ccache || true)
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+    elif [ -x /usr/local/bin/brew ]; then
+        BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+    fi
+fi
+_extra_path=""
+[ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/bin" ] && _extra_path="${_extra_path:+$_extra_path:}$BREW_PREFIX/bin"
+[ -d /usr/local/bin ] && _extra_path="${_extra_path:+$_extra_path:}/usr/local/bin"
+export PATH="${_extra_path:+$_extra_path:}${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/usr/bin:/bin:/usr/sbin:/sbin"
+
+CCACHE=$(command -v ccache 2>/dev/null || true)
+PKG_CONFIG_BIN=$(command -v pkg-config 2>/dev/null || true)
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
@@ -358,6 +373,8 @@ write_meson_cross_file() {
         cpp_cmd="'$CCACHE', '/usr/bin/clang++'"
     fi
 
+    [ -n "$PKG_CONFIG_BIN" ] || { echo "FAIL: pkg-config not found in PATH" >&2; exit 1; }
+
     cat > "$cross_file" <<EOF
 [binaries]
 c = [$c_cmd]
@@ -365,7 +382,7 @@ cpp = [$cpp_cmd]
 objc = [$c_cmd]
 ar = '/usr/bin/ar'
 strip = '/usr/bin/strip'
-pkg-config = '/opt/homebrew/bin/pkg-config'
+pkg-config = '$PKG_CONFIG_BIN'
 
 [built-in options]
 c_args = ['-arch', '$clang_arch', $c_extra'-mmacosx-version-min=$min_ver', '-isysroot', '$HOST_SDK', '-I$stage/include', '-I$sysroot/usr/include', '-O2']
@@ -428,9 +445,9 @@ make_relocatable_pcs() {
     local stage="$1"
     local pcdir="$stage/lib/pkgconfig"
     [ -d "$pcdir" ] || return 0
-    python3 - "$pcdir" "$stage" <<'PY'
+    python3 - "$pcdir" "$stage" "${BREW_PREFIX:-}" <<'PY'
 import glob, os, sys
-pcdir, stage = sys.argv[1], sys.argv[2]
+pcdir, stage, brew_prefix = sys.argv[1], sys.argv[2], sys.argv[3]
 for path in glob.glob(os.path.join(pcdir, "*.pc")):
     txt = open(path, encoding="utf-8").read()
     # Make prefix relocatable via ${pcfiledir}/../..
@@ -446,8 +463,9 @@ for path in glob.glob(os.path.join(pcdir, "*.pc")):
             out_lines.append("includedir=${prefix}/include")
         else:
             line = line.replace(stage, "${prefix}")
-            # Never leak /opt/homebrew into .pc files
-            line = line.replace("-L/opt/homebrew/lib", "").replace("-I/opt/homebrew/include", "")
+            # Never leak host Homebrew or /usr/local flags into .pc files
+            for pfx in filter(None, {brew_prefix, "/opt/homebrew", "/usr/local"}):  # probe: strip host prefix
+                line = line.replace(f"-L{pfx}/lib", "").replace(f"-I{pfx}/include", "")
             out_lines.append(line)
     open(path, "w", encoding="utf-8").write("\n".join(out_lines) + "\n")
 PY

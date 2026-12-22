@@ -5,16 +5,29 @@
 # plus ensuring in-tree contrib/lzfse (BSD-3-Clause) is staged into sysroots.
 #
 # Output layout:
-#   /Users/ariya/eden-os/build/upstream-src/lz4
-#   /Users/ariya/eden-os/build/upstream-src/brotli
-#   /Users/ariya/eden-os/build/lz4-{arm64,amd64}/{lib/liblz4.a,include/lz4*.h}
-#   /Users/ariya/eden-os/build/brotli-{arm64,amd64}/{lib/libbrotli{common,enc,dec}.a,include/brotli/*.h}
-#   /Users/ariya/eden-os/build/sysroot-{arm64,amd64}/usr/{lib/liblzfse.a,include/lzfse.h} (from contrib/lzfse)
+#   ../build/upstream-src/lz4
+#   ../build/upstream-src/brotli
+#   ../build/lz4-{arm64,amd64}/{lib/liblz4.a,include/lz4*.h}
+#   ../build/brotli-{arm64,amd64}/{lib/libbrotli{common,enc,dec}.a,include/brotli/*.h}
+#   ../build/sysroot-{arm64,amd64}/usr/{lib/liblzfse.a,include/lzfse.h} (from contrib/lzfse)
 #
 # Usage: tools/build-compression-deps.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+    elif [ -x /usr/local/bin/brew ]; then
+        BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+    fi
+fi
+_extra_path=""
+[ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/bin" ] && _extra_path="${_extra_path:+$_extra_path:}$BREW_PREFIX/bin"
+[ -d /usr/local/bin ] && _extra_path="${_extra_path:+$_extra_path:}/usr/local/bin"
+export PATH="${_extra_path:+$_extra_path:}${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
@@ -43,6 +56,10 @@ while [ $# -gt 0 ]; do
             ;;
         --clean)
             CLEAN_BUILD=1
+            ;;
+        -h|--help)
+            echo "usage: $0 [--arch arm64|amd64|both] [--clean]"
+            exit 0
             ;;
         *)
             echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2

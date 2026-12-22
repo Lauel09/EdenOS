@@ -2,12 +2,31 @@
 # SPDX-License-Identifier: MPL-2.0
 # build-heimdal-openldap.sh -- Reproducible out-of-tree dual-arch (arm64 + amd64) builder
 # for upstream Heimdal (BSD-3-Clause) and OpenLDAP liblber/libldap (OpenLDAP Public License)
-# staged into /Users/ariya/eden-os/build/third_party/{heimdal,openldap}-{arm64,amd64}.
+# staged into ../build/third_party/{heimdal,openldap}-{arm64,amd64}.
 #
 # Usage: tools/build-heimdal-openldap.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+    elif [ -x /usr/local/bin/brew ]; then
+        BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+    fi
+fi
+_extra_path=""
+[ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/bin" ] && _extra_path="${_extra_path:+$_extra_path:}$BREW_PREFIX/bin"
+[ -d /usr/local/bin ] && _extra_path="${_extra_path:+$_extra_path:}/usr/local/bin"
+export PATH="${_extra_path:+$_extra_path:}${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/usr/bin:/bin:/usr/sbin:/sbin"
+
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+    arm64) HOST_BUILD_TRIPLET="aarch64-apple-darwin" ;;
+    *)     HOST_BUILD_TRIPLET="${HOST_ARCH}-apple-darwin" ;;
+esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
@@ -48,6 +67,10 @@ while [ $# -gt 0 ]; do
             ;;
         --clean)
             CLEAN_BUILD=1
+            ;;
+        -h|--help)
+            echo "usage: $0 [--arch arm64|amd64|both] [--clean]"
+            exit 0
             ;;
         *)
             echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2
@@ -200,7 +223,7 @@ build_openldap_arch() {
         ol_cv_pthread_select_yields=yes \
         ac_cv_func_memcmp_working=yes \
         "$OPENLDAP_SRC/configure" \
-            --build=aarch64-apple-darwin \
+            --build="$HOST_BUILD_TRIPLET" \
             --host="$host_triple" \
             --prefix="$pfx" \
             --disable-slapd \
@@ -305,7 +328,7 @@ build_heimdal_arch() {
         ac_cv_func_dn_expand=no \
         ac_cv_func_dns_search=no \
         "$HEIMDAL_SRC/configure" \
-            --build=aarch64-apple-darwin \
+            --build="$HOST_BUILD_TRIPLET" \
             --host="$host_triple" \
             --prefix="$pfx" \
             --disable-shared \

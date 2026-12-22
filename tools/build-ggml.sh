@@ -13,11 +13,37 @@ GGML_SRC="$EDEN_ROOT/Libraries/ggml/upstream"
 GLSLC_SHIM="$EDEN_ROOT/Libraries/ggml/tools/glslc-shim.sh"
 TC="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 SWIFTSHADER_INC="$BUILD_ROOT/third_party/SwiftShader/include"
-HOMEBREW_SPIRV_INC="/opt/homebrew/include/spirv"
-HOMEBREW_SPIRV_CMAKE="/opt/homebrew/share/cmake/SPIRV-Headers"
-CCACHE_BIN="/opt/homebrew/bin/ccache"
-CMAKE_BIN="/opt/homebrew/bin/cmake"
-NINJA_BIN="/opt/homebrew/bin/ninja"
+
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+    elif [ -x /usr/local/bin/brew ]; then
+        BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+    fi
+fi
+_extra_path=""
+[ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/bin" ] && _extra_path="${_extra_path:+$_extra_path:}$BREW_PREFIX/bin"
+[ -d /usr/local/bin ] && _extra_path="${_extra_path:+$_extra_path:}/usr/local/bin"
+export PATH="${_extra_path:+$_extra_path:}${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/usr/bin:/bin:/usr/sbin:/sbin"
+
+CMAKE_BIN="${CMAKE_BIN:-$(command -v cmake 2>/dev/null || true)}"
+NINJA_BIN="${NINJA_BIN:-$(command -v ninja 2>/dev/null || true)}"
+CCACHE_BIN="${CCACHE_BIN:-$(command -v ccache 2>/dev/null || true)}"
+
+SPIRV_PREFIX="${SPIRV_HEADERS_PREFIX:-$BREW_PREFIX}"
+if [ -z "$SPIRV_PREFIX" ] || [ ! -d "$SPIRV_PREFIX/include/spirv" ]; then
+    for _cand in "$BREW_PREFIX" /usr/local /usr; do
+        if [ -n "$_cand" ] && [ -d "$_cand/include/spirv" ]; then
+            SPIRV_PREFIX="$_cand"
+            break
+        fi
+    done
+fi
+SPIRV_INC="${SPIRV_INC:-${SPIRV_PREFIX:+$SPIRV_PREFIX/include/spirv}}"
+SPIRV_CMAKE="${SPIRV_CMAKE:-${SPIRV_PREFIX:+$SPIRV_PREFIX/share/cmake/SPIRV-Headers}}"
 
 ARCH_ARG="both"
 DO_CLEAN=0
@@ -46,6 +72,18 @@ done
 export CCACHE_DIR="$BUILD_ROOT/ccache"
 mkdir -p "$CCACHE_DIR"
 
+if [ -z "$CMAKE_BIN" ] || [ ! -x "$CMAKE_BIN" ]; then
+    echo "ERROR: cmake not found in PATH" >&2
+    exit 1
+fi
+if [ -z "$NINJA_BIN" ] || [ ! -x "$NINJA_BIN" ]; then
+    echo "ERROR: ninja not found in PATH" >&2
+    exit 1
+fi
+if [ -z "$SPIRV_INC" ] || [ ! -d "$SPIRV_INC" ] || [ -z "$SPIRV_CMAKE" ] || [ ! -d "$SPIRV_CMAKE" ]; then
+    echo "ERROR: SPIRV-Headers not found (set SPIRV_HEADERS_PREFIX or install spirv-headers)" >&2
+    exit 1
+fi
 if [ ! -d "$GGML_SRC" ]; then
     echo "ERROR: vendored ggml source not found at $GGML_SRC" >&2
     exit 1
@@ -86,13 +124,23 @@ prepare_stage_inc() {
     fi
 
     # Header-only MIT SPIRV-Headers staged locally so CMake FIND_ROOT_PATH_MODE_* stays ONLY
-    cp -R "$HOMEBREW_SPIRV_INC/"* "$stage_inc/include/spirv/"
-    cp -R "$HOMEBREW_SPIRV_CMAKE/"* "$stage_inc/share/cmake/SPIRV-Headers/"
-    # Patch staged SPIRV-HeadersTargets.cmake if it hardcodes /opt/homebrew
+    cp -R "$SPIRV_INC/"* "$stage_inc/include/spirv/"
+    cp -R "$SPIRV_CMAKE/"* "$stage_inc/share/cmake/SPIRV-Headers/"
+    # Patch staged SPIRV-HeadersTargets.cmake if it hardcodes a host prefix
     if [ -f "$stage_inc/share/cmake/SPIRV-Headers/SPIRV-HeadersTargets.cmake" ]; then
-        sed -i '' "s|/opt/homebrew/include|$stage_inc/include|g" \
-            "$stage_inc/share/cmake/SPIRV-Headers/SPIRV-HeadersTargets.cmake"
+        python3 - "$stage_inc/share/cmake/SPIRV-Headers/SPIRV-HeadersTargets.cmake" "${SPIRV_PREFIX:+$SPIRV_PREFIX/include}" "$stage_inc/include" <<'PY'
+import sys
+path, old_inc, new_inc = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(path, encoding="utf-8").read()
+if old_inc and old_inc in s:
+    s = s.replace(old_inc, new_inc)
+open(path, "w", encoding="utf-8").write(s)
+PY
     fi
+}
+
+resolve_path() {
+    python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"
 }
 
 fix_install_names_and_rpath() {
@@ -180,9 +228,9 @@ audit_sysroot_arch() {
     if [ "$arch" = "amd64" ]; then
         echo "=== Checking amd64 AVX/AVX2/AVX512/FMA instruction absence ==="
         local objdump_bin="$TC/usr/bin/llvm-objdump"
-        if [ ! -x "$objdump_bin" ]; then
-            objdump_bin="/usr/bin/objdump"
-        fi
+        [ -x "$objdump_bin" ] || objdump_bin="$(command -v llvm-objdump 2>/dev/null || true)"
+        [ -x "$objdump_bin" ] || [ -z "$BREW_PREFIX" ] || [ ! -x "$BREW_PREFIX/opt/llvm/bin/llvm-objdump" ] || objdump_bin="$BREW_PREFIX/opt/llvm/bin/llvm-objdump"
+        [ -x "$objdump_bin" ] || objdump_bin="$(command -v objdump 2>/dev/null || echo /usr/bin/objdump)"
         for f in "${files[@]}"; do
             local avx_count
             avx_count="$("$objdump_bin" -d "$f" | grep -Eic '(%ymm|%zmm|\bv(add|sub|mul|div|fmadd|fmsub|fnmadd|fnmsub|mova|movu|movd|movq|broadcast|zeroupper|insert|extract|perm|shuf|cvt|pxor|por|pand|padd|pmul|dp|sqrt|max|min|cmp|blend|gather|maskmov))' || true)"
@@ -201,8 +249,8 @@ build_arch() {
     local sysroot sdk triple cmake_proc osx_arch lipo_arch
     local cpu_flags cmake_cpu_args
 
+    sysroot="$BUILD_ROOT/sysroot-$arch"
     if [ "$arch" = "arm64" ]; then
-        sysroot="$BUILD_ROOT/sysroot-arm64"
         sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
         triple="arm64-apple-darwin21"
         cmake_proc="arm64"
@@ -214,7 +262,6 @@ build_arch() {
             -DGGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod
         )
     elif [ "$arch" = "amd64" ]; then
-        sysroot="$BUILD_ROOT/sysroot-amd64"
         sdk="$EDEN_ROOT/out/amd64-sdk"
         triple="x86_64-apple-darwin21"
         cmake_proc="x86_64"
@@ -275,9 +322,13 @@ build_arch() {
 set(CMAKE_C_COMPILER "/usr/bin/clang")
 set(CMAKE_CXX_COMPILER "/usr/bin/clang++")
 set(CMAKE_OSX_SYSROOT "$HOST_SDK")
+EOF
+    if [ -n "$CCACHE_BIN" ]; then
+        cat >> "$build_dir/host-toolchain.cmake" <<EOF
 set(CMAKE_C_COMPILER_LAUNCHER "$CCACHE_BIN")
 set(CMAKE_CXX_COMPILER_LAUNCHER "$CCACHE_BIN")
 EOF
+    fi
 
     # Target cross-compilation toolchain for EdenOS
     local common_cflags="-target $triple --sysroot=$sdk -isysroot $sdk -Wno-incompatible-sysroot -isystem $sysroot/usr/include -F$sysroot/System/Library/Frameworks -F$sysroot/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks $cpu_flags"
@@ -296,9 +347,14 @@ set(CMAKE_CXX_COMPILER "$TC/usr/bin/clang++")
 set(CMAKE_AR "$TC/usr/bin/ar" CACHE FILEPATH "" FORCE)
 set(CMAKE_RANLIB "$TC/usr/bin/ranlib" CACHE FILEPATH "" FORCE)
 set(CMAKE_LINKER "$TC/usr/bin/ld64" CACHE FILEPATH "" FORCE)
-
+EOF
+    if [ -n "$CCACHE_BIN" ]; then
+        cat >> "$build_dir/edenos-toolchain.cmake" <<EOF
 set(CMAKE_C_COMPILER_LAUNCHER "$CCACHE_BIN")
 set(CMAKE_CXX_COMPILER_LAUNCHER "$CCACHE_BIN")
+EOF
+    fi
+    cat >> "$build_dir/edenos-toolchain.cmake" <<EOF
 
 set(CMAKE_FIND_ROOT_PATH "$sysroot;$sdk;$stage_inc")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
@@ -357,8 +413,8 @@ EOF
 
     # Resolve real binaries (not symlinks) for libggml-base and libggml so canonical .dylib paths are real files
     local base_real ggml_real
-    base_real="$(readlink -f "$stage_dir/usr/lib/libggml-base.dylib")"
-    ggml_real="$(readlink -f "$stage_dir/usr/lib/libggml.dylib")"
+    base_real="$(resolve_path "$stage_dir/usr/lib/libggml-base.dylib")"
+    ggml_real="$(resolve_path "$stage_dir/usr/lib/libggml.dylib")"
 
     rm -f "$sysroot/usr/lib/libggml-base"*.dylib "$sysroot/usr/lib/libggml."*.dylib "$sysroot/usr/lib/libggml.dylib"
     cp -f "$base_real" "$sysroot/usr/lib/libggml-base.dylib"
@@ -369,9 +425,9 @@ EOF
     for plugin in libggml-cpu.dylib libggml-blas.dylib libggml-vulkan.dylib; do
         local p_src=""
         if [ -f "$stage_dir/usr/lib/ggml/$plugin" ]; then
-            p_src="$(readlink -f "$stage_dir/usr/lib/ggml/$plugin")"
+            p_src="$(resolve_path "$stage_dir/usr/lib/ggml/$plugin")"
         elif [ -f "$build_dir/bin/$plugin" ]; then
-            p_src="$(readlink -f "$build_dir/bin/$plugin")"
+            p_src="$(resolve_path "$build_dir/bin/$plugin")"
         fi
         if [ -z "$p_src" ] || [ ! -f "$p_src" ]; then
             echo "ERROR: built plugin $plugin not found in $stage_dir/usr/lib/ggml or $build_dir/bin" >&2

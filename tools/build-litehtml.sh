@@ -4,14 +4,30 @@
 # builder for upstream litehtml v0.10 (BSD-3-Clause) + bundled gumbo-parser (Apache-2.0).
 #
 # Output layout:
-#   /Users/ariya/eden-os/build/upstream-src/litehtml   (cached upstream source)
-#   /Users/ariya/eden-os/build/litehtml-arm64          (arm64 static libs + headers)
-#   /Users/ariya/eden-os/build/litehtml-amd64          (x86_64 static libs + headers)
+#   ../build/upstream-src/litehtml   (cached upstream source)
+#   ../build/litehtml-arm64          (arm64 static libs + headers)
+#   ../build/litehtml-amd64          (x86_64 static libs + headers)
 #
 # Usage: tools/build-litehtml.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+    elif [ -x /usr/local/bin/brew ]; then
+        BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+    fi
+fi
+_extra_path=""
+[ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/bin" ] && _extra_path="${_extra_path:+$_extra_path:}$BREW_PREFIX/bin"
+[ -d /usr/local/bin ] && _extra_path="${_extra_path:+$_extra_path:}/usr/local/bin"
+export PATH="${_extra_path:+$_extra_path:}${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/usr/bin:/bin:/usr/sbin:/sbin"
+
+CMAKE_BIN="${CMAKE_BIN:-$(command -v cmake 2>/dev/null || true)}"
+NINJA_BIN="${NINJA_BIN:-$(command -v ninja 2>/dev/null || true)}"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
@@ -38,6 +54,10 @@ while [ $# -gt 0 ]; do
             ;;
         --clean)
             CLEAN_BUILD=1
+            ;;
+        -h|--help)
+            echo "usage: $0 [--arch arm64|amd64|both] [--clean]"
+            exit 0
             ;;
         *)
             echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2
@@ -111,8 +131,12 @@ build_arch() {
     local c_flags="-arch $clang_arch -mmacosx-version-min=$min_ver -O2 -fPIC -fno-common $extra_flags"
     local cxx_flags="-arch $clang_arch -mmacosx-version-min=$min_ver -O2 -fPIC -fno-common -std=c++17 $extra_flags"
 
-    cmake -S "$LITEHTML_SRC" -B "$work" \
+    [ -n "$CMAKE_BIN" ] && [ -x "$CMAKE_BIN" ] || { echo "FAIL: cmake not found in PATH" >&2; exit 1; }
+    [ -n "$NINJA_BIN" ] && [ -x "$NINJA_BIN" ] || { echo "FAIL: ninja not found in PATH" >&2; exit 1; }
+
+    "$CMAKE_BIN" -S "$LITEHTML_SRC" -B "$work" \
         -G Ninja \
+        -DCMAKE_MAKE_PROGRAM="$NINJA_BIN" \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_SYSTEM_NAME=Darwin \
         -DCMAKE_OSX_ARCHITECTURES="$clang_arch" \
@@ -129,8 +153,8 @@ build_arch() {
         -DLITEHTML_BUILD_TESTING=OFF \
         -DEXTERNAL_GUMBO=OFF
 
-    cmake --build "$work" -j"$JOBS"
-    cmake --install "$work"
+    "$CMAKE_BIN" --build "$work" -j"$JOBS"
+    "$CMAKE_BIN" --install "$work"
 
     # Ensure gumbo headers are installed alongside litehtml headers
     mkdir -p "$prefix/include/gumbo"

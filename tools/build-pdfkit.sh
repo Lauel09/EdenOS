@@ -8,7 +8,21 @@
 #   sh tools/build-pdfkit.sh [--arch arm64|amd64|both]
 
 set -eu
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX=$(brew --prefix 2>/dev/null || true)
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX=$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+    elif [ -x /usr/local/bin/brew ]; then
+        BREW_PREFIX=$(/usr/local/bin/brew --prefix 2>/dev/null || true)
+    fi
+fi
+_extra_path=""
+[ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/bin" ] && _extra_path="${_extra_path:+$_extra_path:}$BREW_PREFIX/bin"
+[ -d /usr/local/bin ] && _extra_path="${_extra_path:+$_extra_path:}/usr/local/bin"
+export PATH="${_extra_path:+$_extra_path:}${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -48,7 +62,9 @@ CLANG="$TC/usr/bin/clang"
 LD64="$TC/usr/bin/ld64"
 APPLE_SDK=$(xcrun --show-sdk-path)
 OBJDUMP="$TC/usr/bin/llvm-objdump"
-[ -x "$OBJDUMP" ] || OBJDUMP=$(command -v llvm-objdump 2>/dev/null || echo "/opt/homebrew/opt/llvm/bin/llvm-objdump")
+[ -x "$OBJDUMP" ] || OBJDUMP=$(command -v llvm-objdump 2>/dev/null || true)
+[ -x "$OBJDUMP" ] || [ -z "$BREW_PREFIX" ] || [ ! -x "$BREW_PREFIX/opt/llvm/bin/llvm-objdump" ] || OBJDUMP="$BREW_PREFIX/opt/llvm/bin/llvm-objdump"
+[ -x "$OBJDUMP" ] || OBJDUMP=$(xcrun -f llvm-objdump 2>/dev/null || command -v objdump 2>/dev/null || true)
 CCACHE_BIN=$(command -v ccache 2>/dev/null || true)
 
 SRC_DIR="$ROOT/Frameworks/PDFKit"
@@ -71,16 +87,15 @@ PDFThumbnailView.m
 
 build_one_arch() {
     _arch="$1"
+    _sys="$BUILD/sysroot-$_arch"
     if [ "$_arch" = "arm64" ]; then
         _ta="arm64"
         _tr="aarch64-apple-darwin"
-        _sys="$BUILD/sysroot-arm64"
         _sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
         _arch_cflags=""
     else
         _ta="x86_64"
         _tr="x86_64-apple-darwin"
-        _sys="$BUILD/sysroot-amd64"
         _sdk="$ROOT/out/amd64-sdk"
         _arch_cflags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2"
     fi
