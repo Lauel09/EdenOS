@@ -292,6 +292,24 @@ add_custom_command(
 )
 add_custom_target(eden-app-beacon DEPENDS "${_beacon_bin}")
 
+set(_ipconfigd_bin "${EDEN_SYSROOT}/usr/libexec/eden-ipconfigd")
+set(_ipconfigd_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.eden.ipconfigd.plist")
+add_custom_command(
+    OUTPUT "${_ipconfigd_bin}" "${_ipconfigd_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/SysApps/ipconfigd"
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        "EDEN_ARCH=${_eden_app_arch}"
+        install
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/SysApps/ipconfigd/Makefile"
+        "${CMAKE_SOURCE_DIR}/SysApps/ipconfigd/eden-ipconfigd.c"
+        "${CMAKE_SOURCE_DIR}/SystemLibrary/LaunchDaemons/org.eden.ipconfigd.plist"
+        CoreFoundation
+        SystemConfiguration
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging eden-ipconfigd"
+)
+add_custom_target(eden-ipconfigd DEPENDS "${_ipconfigd_bin}" "${_ipconfigd_plist}")
+
 # Umbrella targets replacing ad-hoc side build scripts
 add_custom_target(B2-targets DEPENDS Security CoreServices ${_eden_b2_probes})
 add_custom_target(A12-targets DEPENDS CoreServices Foundation Onyx2D SkyLight CoreGraphics mathtest fdntest d14fbtest d14drawtest)
@@ -305,6 +323,7 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
+    eden-ipconfigd
     eden-app-pulse eden-app-beacon
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit

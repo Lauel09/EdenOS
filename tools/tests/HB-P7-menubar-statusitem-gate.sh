@@ -6,7 +6,15 @@
 # Usage: tools/tests/HB-P7-menubar-statusitem-gate.sh [--arch arm64|amd64|both] [--out DIR]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:$PATH"
+BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+    BREW_PREFIX=$(brew --prefix 2>/dev/null || true)
+fi
+if [ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/bin" ]; then
+    export PATH="$BREW_PREFIX/bin:$PATH"
+elif [ -d /opt/homebrew/bin ]; then
+    export PATH="/opt/homebrew/bin:$PATH"
+fi
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 cd "$ROOT"
 
@@ -23,6 +31,24 @@ while [ $# -gt 0 ]; do
 done
 case "$ARCH" in arm64|amd64|both) ;; *) echo "Invalid --arch: $ARCH" >&2; exit 2 ;; esac
 
+find_edk2() {
+    local fname="$1" cand
+    for cand in \
+        ${BREW_PREFIX:+"$BREW_PREFIX/share/qemu/$fname"} \
+        "/opt/homebrew/share/qemu/$fname" \
+        "/usr/local/share/qemu/$fname" \
+        "/usr/share/qemu/$fname" \
+        "/usr/share/edk2/aarch64/$fname" \
+        "/usr/share/edk2/ovmf/$fname"; do
+        if [ -r "$cand" ]; then
+            echo "$cand"
+            return 0
+        fi
+    done
+    echo "FAIL: EDK2 firmware not found: $fname" >&2
+    return 1
+}
+
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD="$ROOT/../coord"
 FLEET_DIR="${FLEET_DIR:-$ROOT/../fleet}"
@@ -31,10 +57,11 @@ TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xcto
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk"
 [ -d "$SDK_ARM64/usr/include" ] || SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SDK_AMD64="$ROOT/out/amd64-sdk"
+[ -d "$SDK_AMD64/usr/include" ] || SDK_AMD64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
+FW_ARM64="${LADDER_FW:-$(find_edk2 edk2-aarch64-code.fd || true)}"
+FW_AMD64="${OVMF_CODE:-$(find_edk2 edk2-x86_64-code.fd || true)}"
 PROBE_SRC="$ROOT/tools/tests/HB-P7-menubar-statusitem-probe.c"
 ARM64_TIMEOUT="${SUI_GATE_ARM64_TIMEOUT:-240}"
 AMD64_TIMEOUT="${SUI_GATE_AMD64_TIMEOUT:-360}"
@@ -84,22 +111,16 @@ release_bootslot() {
 }
 
 verify_binary() {
-    local bin="$1" want_arch="$2" got_arch
-    got_arch=$(lipo -archs "$bin" 2>/dev/null || true)
-    if [ "$got_arch" != "$want_arch" ]; then
-        echo "FAIL: lipo -archs $bin = '$got_arch' (expected '$want_arch')" >&2
-        return 1
-    fi
-    if otool -L "$bin" | tail -n +2 | grep -Eq '/opt/homebrew|/usr/local'; then
-        echo "FAIL: forbidden host library link in $bin:" >&2
-        otool -L "$bin" >&2
-        return 1
-    fi
-    printf "  OK  [%s] %s\n" "$got_arch" "$bin"
+    local arch_tag="$1" bin="$2"
+    sh "$ROOT/tools/fleet/verify-bin.sh" "$arch_tag" "$bin"
 }
 
 build_and_stage() {
     local arch_tag="$1" target="$2" sdk="$3" sysroot="$4" lipo_want="$5" dir="$6"
+    local cpu_flags=""
+    if [ "$arch_tag" = "amd64" ]; then
+        cpu_flags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
+    fi
 
     mkdir -p "$sysroot/System/Library/CoreServices" \
              "$sysroot/System/Library/LaunchAgents" \
@@ -107,7 +128,7 @@ build_and_stage() {
 
     # 1. Build & stage /System/Library/CoreServices/SystemUIServer
     local sui_bin="$sysroot/System/Library/CoreServices/SystemUIServer"
-    "$TC/usr/bin/clang" --target="$target" --sysroot="$sdk" -mmacos-version-min=10.15 \
+    "$TC/usr/bin/clang" --target="$target" $cpu_flags --sysroot="$sdk" -mmacos-version-min=10.15 \
         -O2 -Wall -Wextra -Wno-nullability-completeness -Wno-four-char-constants -Wno-deprecated-declarations \
         -I"$ROOT/CoreServices/SystemUIServer" \
         -I"$ROOT/CoreServices/SkyLightServer" \
@@ -132,7 +153,7 @@ build_and_stage() {
 
     # 2. Build & stage /usr/local/bin/HB-P7-menubar-statusitem-probe
     local probe_bin="$sysroot/usr/local/bin/HB-P7-menubar-statusitem-probe"
-    "$TC/usr/bin/clang" --target="$target" --sysroot="$sdk" -mmacos-version-min=10.15 \
+    "$TC/usr/bin/clang" --target="$target" $cpu_flags --sysroot="$sdk" -mmacos-version-min=10.15 \
         -O2 -Wall -Wextra -Wno-four-char-constants -Wno-deprecated-declarations \
         -I"$ROOT/CoreServices/SystemUIServer" \
         -I"$ROOT/CoreServices/SkyLightServer" \
@@ -148,9 +169,9 @@ build_and_stage() {
         > "$dir/build-probe.log" 2>&1 || { echo "FAIL: build probe ($arch_tag)" >&2; cat "$dir/build-probe.log" >&2; return 1; }
     chmod 755 "$probe_bin"
 
-    # 3. Verify lipo -archs & otool -L
-    verify_binary "$sui_bin" "$lipo_want" || return 1
-    verify_binary "$probe_bin" "$lipo_want" || return 1
+    # 3. Verify lipo -archs, zero host leaks & zero AVX via verify-bin.sh
+    verify_binary "$arch_tag" "$sui_bin" || return 1
+    verify_binary "$arch_tag" "$probe_bin" || return 1
 }
 
 run_qemu_probe() {

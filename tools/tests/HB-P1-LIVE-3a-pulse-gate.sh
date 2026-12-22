@@ -86,7 +86,13 @@ for _a in arm64 amd64; do
 done
 
 gate_info "[host] Running Pulse --self-test on host macOS"
-_host_bin="$GATE_BUILD/sysroot-arm64/System/Applications/Pulse.app/Contents/MacOS/Pulse"
+_HOST_ARCH=$(uname -m)
+case "$_HOST_ARCH" in
+    arm64|aarch64) _host_sysroot_arch="arm64" ;;
+    x86_64|amd64)  _host_sysroot_arch="amd64" ;;
+    *) gate_die "[host] unsupported host arch '$_HOST_ARCH'" ;;
+esac
+_host_bin="$GATE_BUILD/sysroot-${_host_sysroot_arch}/System/Applications/Pulse.app/Contents/MacOS/Pulse"
 if ! "$_host_bin" --self-test > "$GATE_OUT/host-selftest.log" 2>&1; then
     cat "$GATE_OUT/host-selftest.log" >&2
     gate_die "[host] Pulse --self-test exited non-zero"

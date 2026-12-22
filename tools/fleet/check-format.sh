@@ -21,9 +21,12 @@ find_clang_format() {
         command -v clang-format
         return 0
     fi
+    _brew_llvm=""
+    if command -v brew >/dev/null 2>&1; then
+        _brew_llvm=$(brew --prefix llvm 2>/dev/null || true)
+    fi
     for cand in \
-        /opt/homebrew/opt/llvm/bin/clang-format \
-        /usr/local/opt/llvm/bin/clang-format \
+        ${_brew_llvm:+"$_brew_llvm/bin/clang-format"} \
         "$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang-format" \
         "$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang-format"; do
         if [ -x "$cand" ]; then
