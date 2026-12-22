@@ -438,11 +438,14 @@ typedef struct sls_switcher_state {
     int cmd_right;
     int shift_left;
     int shift_right;
+    int ctrl_left;
+    int ctrl_right;
     int active;
     int count;
     int selected;
     int suppress_tab_up;
     int suppress_esc_up;
+    int suppress_lock_q_up;
 } sls_switcher_state_t;
 
 typedef enum {
@@ -452,6 +455,7 @@ typedef enum {
     SLS_SW_ACT_CANCEL = 3,
     SLS_SW_ACT_SWALLOW = 4,
     SLS_SW_ACT_SHIELD_BLOCKED = 5,
+    SLS_SW_ACT_LOCK_SCREEN = 6,
 } sls_switcher_key_action_t;
 
 static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_state_t *st,
@@ -471,9 +475,23 @@ static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_sta
         st->shift_left = (down != 0);
     else if (usage == 0xE5u)
         st->shift_right = (down != 0);
+    else if (usage == 0xE0u)
+        st->ctrl_left = (down != 0);
+    else if (usage == 0xE4u)
+        st->ctrl_right = (down != 0);
 
     int cmd_held = st->cmd_left || st->cmd_right;
     int shift_held = st->shift_left || st->shift_right;
+    int ctrl_held = st->ctrl_left || st->ctrl_right;
+
+    /* Swallow the matching 'q' key-up from Ctrl+Cmd+Q even if the Lock-Screen
+     * shield has already activated in between key-down and key-up (P2-LIVE-20). */
+    if (usage == 0x14u && down == 0 && st->suppress_lock_q_up) {
+        st->suppress_lock_q_up = 0;
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_SWALLOW;
+    }
 
     if (shield_active) {
         st->active = 0;
@@ -487,6 +505,14 @@ static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_sta
             return SLS_SW_ACT_SHIELD_BLOCKED;
         }
         return SLS_SW_ACT_NONE;
+    }
+
+    /* Ctrl+Cmd+Q: intercept and suppress delivery to focused clients (P2-LIVE-20). */
+    if (!st->active && ctrl_held && cmd_held && usage == 0x14u && down != 0) {
+        st->suppress_lock_q_up = 1;
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_LOCK_SCREEN;
     }
 
     if (cmd_held && usage == 0x2Bu && down != 0) {

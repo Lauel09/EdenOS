@@ -1423,12 +1423,12 @@ void lw_render_region(lw_render_ctx_t *r, uint8_t *surf_base, size_t surf_bpr, i
             caret_x_pt = fx + 18 + (int)dots * 10 + 1;
         }
 
-        /* Crisp slim vertical caret when focused */
+        /* Crisp slim vertical caret when focused (P2-LIVE-21) */
         if (p->pass_focused && p->caret_visible && caret_x_pt < fx + fw - 38) {
             draw_aa_rrect_glass_px(surf_base, surf_bpr, surf_w_px, surf_h_px,
-                                   (float)caret_x_pt * (float)s, (float)(fy + 9) * (float)s,
-                                   1.5f * (float)s, (float)(fh - 18) * (float)s, 0.75f * (float)s,
-                                   0.0f, 255, 255, 255, 224, 0, 0, 0, 0, 0);
+                                   (float)caret_x_pt * (float)s, (float)(fy + 8) * (float)s,
+                                   2.0f * (float)s, (float)(fh - 16) * (float)s, 1.0f * (float)s,
+                                   0.0f, 255, 255, 255, 245, 0, 0, 0, 0, 0);
         }
 
         /* Integrated circular submit arrow button at right end of pill */

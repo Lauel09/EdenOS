@@ -15,9 +15,12 @@
 #define USAGE_CMD_R 0xE7u
 #define USAGE_SHIFT_L 0xE1u
 #define USAGE_SHIFT_R 0xE5u
+#define USAGE_CTRL_L 0xE0u
+#define USAGE_CTRL_R 0xE4u
 #define USAGE_TAB 0x2Bu
 #define USAGE_ESC 0x29u
 #define USAGE_A 0x04u
+#define USAGE_Q 0x14u
 
 static int g_pass = 0;
 
@@ -190,6 +193,64 @@ static void test_hud_layout_1x_and_2x_scaling(void) {
     g_pass++;
 }
 
+static void test_ctrl_cmd_q_lock_suppression_and_passthrough(void) {
+    sls_switcher_state_t st;
+    memset(&st, 0, sizeof(st));
+    int consumed = 0;
+
+    /* Plain 'q' passes through */
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 1, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(consumed == 0);
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 0, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(consumed == 0);
+
+    /* Cmd+Q (without Ctrl) passes through */
+    assert(sls_switcher_handle_key(&st, USAGE_CMD_L, 1, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 1, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(consumed == 0);
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 0, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(consumed == 0);
+    assert(sls_switcher_handle_key(&st, USAGE_CMD_L, 0, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+
+    /* Ctrl+Q (without Cmd) passes through */
+    assert(sls_switcher_handle_key(&st, USAGE_CTRL_L, 1, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 1, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(consumed == 0);
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 0, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(consumed == 0);
+    assert(sls_switcher_handle_key(&st, USAGE_CTRL_L, 0, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+
+    /* Ctrl+Cmd+Q triggers LOCK_SCREEN and suppresses both key-down and key-up
+     * (even if the Lock-Screen shield activates before key-up). */
+    assert(sls_switcher_handle_key(&st, USAGE_CTRL_L, 1, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(sls_switcher_handle_key(&st, USAGE_CMD_L, 1, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 1, 0, 2, &consumed) == SLS_SW_ACT_LOCK_SCREEN);
+    assert(consumed == 1 && st.suppress_lock_q_up == 1);
+
+    /* Matching 'q' key-up arrives after shield_active=1 -> still swallowed */
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 0, 1, 2, &consumed) == SLS_SW_ACT_SWALLOW);
+    assert(consumed == 1 && st.suppress_lock_q_up == 0);
+
+    /* Releasing modifiers and typing 'q' on Lock Screen passes through */
+    assert(sls_switcher_handle_key(&st, USAGE_CMD_L, 0, 1, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(sls_switcher_handle_key(&st, USAGE_CTRL_L, 0, 1, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 1, 1, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(consumed == 0);
+
+    /* Right-side Ctrl+Cmd+Q while unlocked also triggers LOCK_SCREEN */
+    assert(sls_switcher_handle_key(&st, USAGE_CTRL_R, 1, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(sls_switcher_handle_key(&st, USAGE_CMD_R, 1, 0, 2, &consumed) == SLS_SW_ACT_NONE);
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 1, 0, 2, &consumed) == SLS_SW_ACT_LOCK_SCREEN);
+    assert(consumed == 1 && st.suppress_lock_q_up == 1);
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 0, 0, 2, &consumed) == SLS_SW_ACT_SWALLOW);
+    assert(consumed == 1 && st.suppress_lock_q_up == 0);
+
+    /* Ctrl+Cmd+Q while shield is already active -> SHIELD_BLOCKED */
+    assert(sls_switcher_handle_key(&st, USAGE_Q, 1, 1, 2, &consumed) == SLS_SW_ACT_SHIELD_BLOCKED);
+    assert(consumed == 1);
+    g_pass++;
+}
+
 int main(void) {
     test_cmd_tab_forward_and_commit();
     test_cmd_shift_tab_reverse_wrap();
@@ -197,6 +258,7 @@ int main(void) {
     test_lock_screen_shield_rejection();
     test_single_and_zero_apps();
     test_hud_layout_1x_and_2x_scaling();
-    printf("switcher_state_test: %d/6 PASS\n", g_pass);
+    test_ctrl_cmd_q_lock_suppression_and_passthrough();
+    printf("switcher_state_test: %d/7 PASS\n", g_pass);
     return 0;
 }

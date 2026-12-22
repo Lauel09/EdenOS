@@ -24,6 +24,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include <mach/mig_errors.h>
 #include <mach/task.h>
 #include <servers/bootstrap.h>
+#include <notify.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/hid/IOHIDEventTypes.h>
 #include <IOKit/hid/IOHIDEventFieldDefs.h>
@@ -2255,6 +2256,7 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h) {
 
     int found = 0;
     int dirty = 0;
+    int is_shield_or_login = 0;
     pthread_mutex_lock(&g_wlock);
     if (req->wid == 0) {
         found = 1;
@@ -2264,6 +2266,7 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h) {
         struct swin *s = swin_find(req->wid);
         if (s != NULL) {
             found = 1;
+            is_shield_or_login = (s->level >= 1000);
             if (s->onscreen && s->surface != NULL) {
                 if (req->dirty_w > 0 && req->dirty_h > 0) {
                     int32_t dx0 = s->x + req->dirty_x;
@@ -2297,8 +2300,10 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h) {
         return;
     }
 
-    if (req->wid == 0) {
-        /* Explicit full-screen sync flush (diagnostics / mode sync). */
+    if (req->wid == 0 || is_shield_or_login) {
+        /* Explicit full-screen sync flush or Login/Lock shielding window
+         * flush (P2-LIVE-21): guarantee the shield is presented to the
+         * framebuffer before returning to loginwindow. */
         ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, &rep.width, &rep.height);
     } else {
         /* P1-LIVE-33: Never block Mach IPC serve_thread on g_ca_lock during per-window
@@ -4177,6 +4182,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         uint32_t fwid = 0;
         int dirty = 0;
         int consumed = 0;
+        int trigger_lock = 0;
         pthread_mutex_lock(&g_wlock);
         struct swin *active_shield = wm_active_shield_locked();
         int cmd_before = g_switcher.cmd_left || g_switcher.cmd_right;
@@ -4191,6 +4197,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         switch (sw_act) {
         case SLS_SW_ACT_SHIELD_BLOCKED:
             g_shield_blocked_events++;
+            break;
+        case SLS_SW_ACT_LOCK_SCREEN:
+            trigger_lock = 1;
+            fprintf(stderr, "W7SKY wm ctrl-cmd-q lock-screen\n");
             break;
         case SLS_SW_ACT_OPEN_OR_STEP:
             wm_mark_switcher_dirty_locked();
@@ -4327,6 +4337,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             }
         }
         pthread_mutex_unlock(&g_wlock);
+        if (trigger_lock)
+            (void)notify_post("org.edenos.loginwindow.lockScreen");
         if (dirty)
             ca_damage_notify();
         if ((down || consumed) && sky_log_input_events_enabled()) {

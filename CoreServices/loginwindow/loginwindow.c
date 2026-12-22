@@ -685,7 +685,7 @@ static void lw_win_flush_rect(mach_port_t srv, uint32_t wid, int x, int y, int w
             unsigned char raw[128];
         } rbuf;
         (void)mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
-                       2000, MACH_PORT_NULL);
+                       10000, MACH_PORT_NULL);
     }
     mach_port_destroy(mach_task_self(), reply);
 }
@@ -1055,9 +1055,9 @@ static void lw_compute_layout(lw_ui_state_t *ui) {
                              &ui->r_sleep, &ui->r_restart, &ui->r_shutdown, &ui->r_status);
 }
 
-static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int ry1) {
+static int lw_ui_paint_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int ry1) {
     if (!ui || !ui->surf || !ui->renderer)
-        return;
+        return 0;
     int W = ui->disp_w, H = ui->disp_h;
     if (rx0 < 0)
         rx0 = 0;
@@ -1068,7 +1068,7 @@ static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, in
     if (ry1 > H)
         ry1 = H;
     if (rx1 <= rx0 || ry1 <= ry0)
-        return;
+        return 0;
 
     char tbuf[16], dbuf[48];
     lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
@@ -1079,7 +1079,7 @@ static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, in
     lw_fill_render_params(ui, tbuf, dbuf, &params);
 
     if (IOSurfaceLock(ui->surf, 0, NULL) != KERN_SUCCESS)
-        return;
+        return 0;
     uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(ui->surf);
     size_t bpr = IOSurfaceGetBytesPerRow(ui->surf);
     int surf_w_px = ui->phys_w;
@@ -1088,6 +1088,21 @@ static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, in
     lw_render_region(ui->renderer, base, bpr, surf_w_px, surf_h_px, &params, rx0, ry0, rx1, ry1);
 
     IOSurfaceUnlock(ui->surf, 0, NULL);
+    return 1;
+}
+
+static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int ry1) {
+    if (!lw_ui_paint_region(ui, rx0, ry0, rx1, ry1))
+        return;
+    int W = ui->disp_w, H = ui->disp_h;
+    if (rx0 < 0)
+        rx0 = 0;
+    if (ry0 < 0)
+        ry0 = 0;
+    if (rx1 > W)
+        rx1 = W;
+    if (ry1 > H)
+        ry1 = H;
     /* Flush in physical framebuffer pixel coordinates matching SLSNewWindow. */
     int fx0 = hm_pt_to_px((double)rx0, (double)ui->scale);
     int fy0 = hm_pt_to_px((double)ry0, (double)ui->scale);
@@ -1098,10 +1113,6 @@ static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, in
     if (fy1 > ui->phys_h)
         fy1 = ui->phys_h;
     lw_win_flush_rect(ui->carender, ui->wid, fx0, fy0, fx1 - fx0, fy1 - fy0);
-}
-
-static void lw_render_full(lw_ui_state_t *ui) {
-    lw_ui_render_region(ui, 0, 0, ui->disp_w, ui->disp_h);
 }
 
 static void lw_render_pill(lw_ui_state_t *ui) {
@@ -1512,10 +1523,21 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
     CFRelease(nPF);
     CFRelease(props);
 
-    if (!ui.surf || lw_win_set_surface(carender, ui.wid, ui.surf) != 0) {
+    if (!ui.surf) {
+        fprintf(stderr, "LOGINWINDOW: failed to create IOSurface\n");
+        SLSReleaseWindow(ui.cid, ui.wid);
+        lw_render_destroy(ui.renderer);
+        return LW_ACTION_NONE;
+    }
+
+    /* Paint the complete initial frame (including active password caret) into
+     * ui.surf BEFORE attaching/ordering the window onscreen so the very first
+     * composited frame is crisp and complete with zero blank flash (P2-LIVE-21). */
+    (void)lw_ui_paint_region(&ui, 0, 0, ui.disp_w, ui.disp_h);
+
+    if (lw_win_set_surface(carender, ui.wid, ui.surf) != 0) {
         fprintf(stderr, "LOGINWINDOW: failed to attach IOSurface\n");
-        if (ui.surf)
-            CFRelease(ui.surf);
+        CFRelease(ui.surf);
         SLSReleaseWindow(ui.cid, ui.wid);
         lw_render_destroy(ui.renderer);
         return LW_ACTION_NONE;
@@ -1527,7 +1549,7 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
     (void)SLSWindowSetBackdropMaterial(ui.cid, ui.wid, SLBackdropMaterialNone,
                                        SLBackdropAppearanceDark, 0.0f, 0.0f, 0.0f);
     SLSOrderWindow(ui.cid, ui.wid, kCGSOrderAbove, 0);
-    lw_render_full(&ui);
+    lw_win_flush_rect(ui.carender, ui.wid, 0, 0, ui.phys_w, ui.phys_h);
 
     if (is_lock) {
         lw_set_state(LW_STATE_LOCKED);
