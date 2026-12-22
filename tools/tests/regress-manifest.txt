@@ -64,6 +64,7 @@ tier1 | P8-FND-2b-predicate-xml | arm64 | sh tools/tests/HB-P8-FND-2b-predicate-
 tier1 | P8-FND-3a-regex-unitfmt | arm64 | sh tools/tests/HB-P8-FND-3a-regex-unitfmt-gate.sh --arch {ARCH}
 tier1 | P8-FND-3b-cal-date-num | arm64 | sh tools/tests/HB-P8-FND-3b-cal-date-num-gate.sh --arch {ARCH}
 tier1 | P8-FND-5a-task-opqueue-cache | arm64 | sh tools/tests/HB-P8-FND-5a-task-opqueue-cache-gate.sh --arch {ARCH}
+tier1 | P8-FND-5b-bundle-fm-url | arm64 | sh tools/tests/HB-P8-FND-5b-bundle-fm-url-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-3a-pulse | both | sh tools/tests/HB-P1-LIVE-3a-pulse-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-3b-beacon | both | sh tools/tests/HB-P1-LIVE-3b-beacon-gate.sh --arch {ARCH}
 tier1 | P8-CG-3a-color-image | arm64 | sh tools/tests/HB-P8-CG-3a-color-image-gate.sh --arch {ARCH}

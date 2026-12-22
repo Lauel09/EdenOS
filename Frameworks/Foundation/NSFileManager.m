@@ -18,8 +18,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSPathUtilities.h>
+#import <objc/runtime.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#ifndef NSItemReplacementDirectory
+#define NSItemReplacementDirectory ((NSSearchPathDirectory)99)
+#endif
 
 NSString * const NSFileType = @"NSFileType";
 NSString * const NSFileTypeRegular = @"NSFileTypeRegular";
@@ -49,6 +59,15 @@ NSString * const NSFileSystemSize=@"NSFileSystemSize";
 NSString * const NSFileSystemFreeSize=@"NSFileSystemFreeSize";
 
 @implementation NSFileManager
+
++(id)allocWithZone:(NSZone *)zone {
+   if (self == [NSFileManager class]) {
+    Class concrete = objc_lookUpClass("NSFileManager_posix");
+    if (concrete != Nil)
+     return NSAllocateObject(concrete, 0, zone);
+   }
+   return NSAllocateObject(self, 0, zone);
+}
 
 +(NSFileManager *)defaultManager {
    return NSThreadSharedInstance(@"NSFileManager");
@@ -242,6 +261,56 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
 }
 
 -(NSURL *)URLForDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain appropriateForURL:(NSURL *)url create:(BOOL)shouldCreate error:(NSError **)error {
+    if (directory == NSItemReplacementDirectory) {
+        NSString *baseDir = nil;
+        if (url != nil && [url isFileURL] && [[url path] length] > 0) {
+            NSString *candidate = [url path];
+            struct stat st;
+            if (stat([candidate fileSystemRepresentation], &st) == 0 && S_ISDIR(st.st_mode)) {
+                baseDir = candidate;
+            } else {
+                baseDir = [candidate stringByDeletingLastPathComponent];
+            }
+            while ([baseDir length] > 1) {
+                struct stat pst;
+                if (stat([baseDir fileSystemRepresentation], &pst) == 0 &&
+                    S_ISDIR(pst.st_mode) &&
+                    access([baseDir fileSystemRepresentation], W_OK | X_OK) == 0) {
+                    break;
+                }
+                NSString *parent = [baseDir stringByDeletingLastPathComponent];
+                if ([parent isEqualToString:baseDir])
+                    break;
+                baseDir = parent;
+            }
+            if (access([baseDir fileSystemRepresentation], W_OK | X_OK) != 0)
+                baseDir = nil;
+        }
+        if (baseDir == nil)
+            baseDir = NSTemporaryDirectory();
+        if (baseDir == nil)
+            baseDir = @"/tmp";
+
+        NSString *tmplStr = [baseDir stringByAppendingPathComponent:@".NSItemReplacement-XXXXXX"];
+        char tmpl[PATH_MAX];
+        if (strlcpy(tmpl, [tmplStr fileSystemRepresentation], sizeof(tmpl)) >= sizeof(tmpl)) {
+            if (error != NULL)
+                *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:ENAMETOOLONG userInfo:nil];
+            return nil;
+        }
+        if (shouldCreate) {
+            if (mkdtemp(tmpl) == NULL) {
+                if (error != NULL)
+                    *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+                return nil;
+            }
+            return [NSURL fileURLWithPath:[NSString stringWithUTF8String:tmpl] isDirectory:YES];
+        }
+        NSString *unique = [baseDir stringByAppendingPathComponent:
+            [NSString stringWithFormat:@".NSItemReplacement-%d-%u", (int)getpid(), (unsigned)arc4random()]];
+        return [NSURL fileURLWithPath:unique isDirectory:YES];
+    }
+
     NSArray *urls = [self URLsForDirectory:directory inDomains:domain];
     if ([urls count] == 0) {
         if (error != NULL)
@@ -309,14 +378,7 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
 }
 
 -(BOOL)fileExistsAtPath:(NSString *)path {
-   /* *** HACK ALERT ***
-    * For some reason (likely the way this object is created), it has a nil
-    * isa which causes all sorts of fun problems. This function is called
-    * early in an app's initialization of NSBundle so we patch it here
-    * until the root cause can be fixed.
-    */
-   *(uintptr_t *)self = (uintptr_t)objc_lookUpClass("NSFileManager_posix");
-   BOOL foo;
+   BOOL foo = NO;
    return [self fileExistsAtPath:path isDirectory:&foo];
 }
 

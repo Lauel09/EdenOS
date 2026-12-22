@@ -10,12 +10,45 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSPropertyList.h>
+#import <Foundation/FoundationErrors.h>
 #include <stdlib.h>
+#include <string.h>
 #include <limits.h>
 #include <unistd.h>
 #include <errno.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/param.h>
+#include <sys/mount.h>
+#include <sys/attr.h>
 
-NSString * const NSURLFileScheme=@"file";
+NSString * const NSURLFileScheme = @"file";
+
+FOUNDATION_EXPORT NSString * const NSURLNameKey = @"NSURLNameKey";
+FOUNDATION_EXPORT NSString * const NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
+FOUNDATION_EXPORT NSString * const NSURLIsRegularFileKey = @"NSURLIsRegularFileKey";
+FOUNDATION_EXPORT NSString * const NSURLIsSymbolicLinkKey = @"NSURLIsSymbolicLinkKey";
+FOUNDATION_EXPORT NSString * const NSURLIsHiddenKey = @"NSURLIsHiddenKey";
+FOUNDATION_EXPORT NSString * const NSURLIsReadableKey = @"NSURLIsReadableKey";
+FOUNDATION_EXPORT NSString * const NSURLIsWritableKey = @"NSURLIsWritableKey";
+FOUNDATION_EXPORT NSString * const NSURLIsExecutableKey = @"NSURLIsExecutableKey";
+FOUNDATION_EXPORT NSString * const NSURLFileSizeKey = @"NSURLFileSizeKey";
+FOUNDATION_EXPORT NSString * const NSURLTotalFileAllocatedSizeKey = @"NSURLTotalFileAllocatedSizeKey";
+FOUNDATION_EXPORT NSString * const NSURLCreationDateKey = @"NSURLCreationDateKey";
+FOUNDATION_EXPORT NSString * const NSURLContentModificationDateKey = @"NSURLContentModificationDateKey";
+FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeKey = @"NSURLFileResourceTypeKey";
+FOUNDATION_EXPORT NSString * const NSURLCanonicalPathKey = @"NSURLCanonicalPathKey";
+FOUNDATION_EXPORT NSString * const NSURLVolumeURLKey = @"NSURLVolumeURLKey";
+
+FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeNamedPipe = @"NSURLFileResourceTypeNamedPipe";
+FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeCharacterSpecial = @"NSURLFileResourceTypeCharacterSpecial";
+FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeDirectory = @"NSURLFileResourceTypeDirectory";
+FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeBlockSpecial = @"NSURLFileResourceTypeBlockSpecial";
+FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeRegular = @"NSURLFileResourceTypeRegular";
+FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeSymbolicLink = @"NSURLFileResourceTypeSymbolicLink";
+FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeSocket = @"NSURLFileResourceTypeSocket";
+FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeUnknown = @"NSURLFileResourceTypeUnknown";
 
 /* RFC 1808, no IPV6
 
@@ -861,7 +894,9 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 }
 
 -propertyForKey:(NSString *)key {
-   NSUnimplementedMethod();
+   id val = nil;
+   if ([self isFileURL] && key != nil && [self getResourceValue:&val forKey:key error:NULL])
+      return val;
    return nil;
 }
 
@@ -1076,53 +1111,398 @@ static NSString *StandardizePathComponents(NSString *path){
 }
 
 -(BOOL)setProperty:property forKey:(NSString *)key {
-   NSUnimplementedMethod();
+   if ([self isFileURL] && key != nil)
+      return [self setResourceValue:property forKey:key error:NULL];
    return NO;
 }
 
 -(BOOL)setResourceData:(NSData *)data {
-   NSUnimplementedMethod();
+   if ([self isFileURL] && data != nil && [self path] != nil)
+      return [data writeToFile:[self path] atomically:YES];
    return NO;
 }
 
 -(NSData *)resourceDataUsingCache:(BOOL)useCache {
-   NSUnimplementedMethod();
+   (void)useCache;
+   if ([self isFileURL] && [self path] != nil)
+      return [NSData dataWithContentsOfFile:[self path]];
    return nil;
 }
 
 -(NSURLHandle *)URLHandleUsingCache:(BOOL)useCache {
-   NSUnimplementedMethod();
+   (void)useCache;
    return nil;
 }
 
 -(void)loadResourceDataNotifyingClient:client usingCache:(BOOL)useCache {
-   NSUnimplementedMethod();
+   (void)client;
+   (void)useCache;
 }
 
+static NSError *NSURLErrorForErrno(int err, BOOL writing) {
+   NSInteger code = writing ? NSFileWriteUnknownError : NSFileReadUnknownError;
+   if (err == ENOENT || err == ENOTDIR)
+      code = writing ? NSFileNoSuchFileError : NSFileReadNoSuchFileError;
+   else if (err == EACCES || err == EPERM)
+      code = writing ? NSFileWriteNoPermissionError : NSFileReadNoPermissionError;
+   return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
+}
 
-// Apple's modern NSURL resource keys (public header omitted by our SDK).
-static NSString * const Y3NSURLNameKey = @"NSURLNameKey";
-static NSString * const Y3NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
+static NSString *NSURLVolumeUUIDStringForPath(const char *cpath) {
+   struct statfs sfs;
+   if (statfs(cpath, &sfs) != 0)
+      return @"";
+   struct attrlist al;
+   memset(&al, 0, sizeof(al));
+   al.bitmapcount = ATTR_BIT_MAP_COUNT;
+   al.volattr = ATTR_VOL_INFO | ATTR_VOL_UUID;
+   struct {
+      uint32_t length;
+      uint8_t uuid[16];
+   } __attribute__((packed)) volBuf;
+   memset(&volBuf, 0, sizeof(volBuf));
+   if (getattrlist(sfs.f_mntonname, &al, &volBuf, sizeof(volBuf), 0) == 0 &&
+       volBuf.length >= sizeof(volBuf)) {
+      const uint8_t *u = volBuf.uuid;
+      return [NSString stringWithFormat:
+          @"%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+          u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
+          u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]];
+   }
+   return [NSString stringWithFormat:@"%08X-%08X",
+       (unsigned)sfs.f_fsid.val[0], (unsigned)sfs.f_fsid.val[1]];
+}
+
+static id NSURLValueForResourceKey(NSString *path, const char *cpath, const struct stat *lst, NSString *key) {
+   if ([key isEqualToString:NSURLNameKey]) {
+      return [path lastPathComponent];
+   } else if ([key isEqualToString:NSURLIsDirectoryKey]) {
+      return [NSNumber numberWithBool:S_ISDIR(lst->st_mode) ? YES : NO];
+   } else if ([key isEqualToString:NSURLIsRegularFileKey]) {
+      return [NSNumber numberWithBool:S_ISREG(lst->st_mode) ? YES : NO];
+   } else if ([key isEqualToString:NSURLIsSymbolicLinkKey]) {
+      return [NSNumber numberWithBool:S_ISLNK(lst->st_mode) ? YES : NO];
+   } else if ([key isEqualToString:NSURLIsHiddenKey]) {
+      BOOL hidden = NO;
+#ifdef UF_HIDDEN
+      if ((lst->st_flags & UF_HIDDEN) != 0)
+         hidden = YES;
+#endif
+      NSString *name = [path lastPathComponent];
+      if (!hidden && [name hasPrefix:@"."] && ![name isEqualToString:@"."] && ![name isEqualToString:@".."])
+         hidden = YES;
+      return [NSNumber numberWithBool:hidden];
+   } else if ([key isEqualToString:NSURLIsReadableKey]) {
+      return [NSNumber numberWithBool:(access(cpath, R_OK) == 0) ? YES : NO];
+   } else if ([key isEqualToString:NSURLIsWritableKey]) {
+      return [NSNumber numberWithBool:(access(cpath, W_OK) == 0) ? YES : NO];
+   } else if ([key isEqualToString:NSURLIsExecutableKey]) {
+      return [NSNumber numberWithBool:(access(cpath, X_OK) == 0) ? YES : NO];
+   } else if ([key isEqualToString:NSURLFileSizeKey]) {
+      if (S_ISREG(lst->st_mode))
+         return [NSNumber numberWithUnsignedLongLong:(unsigned long long)lst->st_size];
+      return nil;
+   } else if ([key isEqualToString:NSURLTotalFileAllocatedSizeKey]) {
+      if (S_ISREG(lst->st_mode))
+         return [NSNumber numberWithUnsignedLongLong:(unsigned long long)lst->st_blocks * 512ULL];
+      return nil;
+   } else if ([key isEqualToString:NSURLCreationDateKey]) {
+      if (lst->st_birthtimespec.tv_sec > 0)
+         return [NSDate dateWithTimeIntervalSince1970:(double)lst->st_birthtimespec.tv_sec +
+                                                      (double)lst->st_birthtimespec.tv_nsec / 1e9];
+      return [NSDate dateWithTimeIntervalSince1970:(double)lst->st_mtimespec.tv_sec +
+                                                   (double)lst->st_mtimespec.tv_nsec / 1e9];
+   } else if ([key isEqualToString:NSURLContentModificationDateKey]) {
+      return [NSDate dateWithTimeIntervalSince1970:(double)lst->st_mtimespec.tv_sec +
+                                                   (double)lst->st_mtimespec.tv_nsec / 1e9];
+   } else if ([key isEqualToString:NSURLFileResourceTypeKey]) {
+      if (S_ISREG(lst->st_mode)) return NSURLFileResourceTypeRegular;
+      if (S_ISDIR(lst->st_mode)) return NSURLFileResourceTypeDirectory;
+      if (S_ISLNK(lst->st_mode)) return NSURLFileResourceTypeSymbolicLink;
+      if (S_ISFIFO(lst->st_mode)) return NSURLFileResourceTypeNamedPipe;
+      if (S_ISCHR(lst->st_mode)) return NSURLFileResourceTypeCharacterSpecial;
+      if (S_ISBLK(lst->st_mode)) return NSURLFileResourceTypeBlockSpecial;
+      if (S_ISSOCK(lst->st_mode)) return NSURLFileResourceTypeSocket;
+      return NSURLFileResourceTypeUnknown;
+   } else if ([key isEqualToString:NSURLCanonicalPathKey]) {
+      char resolved[PATH_MAX];
+      if (realpath(cpath, resolved) != NULL)
+         return [NSString stringWithUTF8String:resolved];
+      return [path stringByStandardizingPath];
+   } else if ([key isEqualToString:NSURLVolumeURLKey]) {
+      struct statfs sfs;
+      if (statfs(cpath, &sfs) == 0)
+         return [NSURL fileURLWithPath:[NSString stringWithUTF8String:sfs.f_mntonname] isDirectory:YES];
+      return [NSURL fileURLWithPath:@"/" isDirectory:YES];
+   }
+   return nil;
+}
+
+- (BOOL)getResourceValue:(out id *)value forKey:(NSString *)key error:(out NSError **)error {
+   if (value != NULL)
+      *value = nil;
+   if (![self isFileURL]) {
+      if (error != NULL)
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError userInfo:nil];
+      return NO;
+   }
+   NSString *path = [self path];
+   const char *cpath = [path fileSystemRepresentation];
+   struct stat lst;
+   if (cpath == NULL || lstat(cpath, &lst) != 0) {
+      if (error != NULL)
+         *error = NSURLErrorForErrno(cpath == NULL ? ENOENT : errno, NO);
+      return NO;
+   }
+   if (value != NULL && [key isKindOfClass:[NSString class]])
+      *value = NSURLValueForResourceKey(path, cpath, &lst, key);
+   return YES;
+}
 
 - (NSDictionary *)resourceValuesForKeys:(NSArray *)keys error:(NSError **)error {
-   NSMutableDictionary *result = [NSMutableDictionary dictionary];
+   if (![self isFileURL]) {
+      if (error != NULL)
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError userInfo:nil];
+      return nil;
+   }
    NSString *path = [self path];
-   if (path == nil) return result;
+   const char *cpath = [path fileSystemRepresentation];
+   struct stat lst;
+   if (cpath == NULL || lstat(cpath, &lst) != 0) {
+      if (error != NULL)
+         *error = NSURLErrorForErrno(cpath == NULL ? ENOENT : errno, NO);
+      return nil;
+   }
+   NSMutableDictionary *result = [NSMutableDictionary dictionary];
    for (id key in keys) {
-      if (![key isKindOfClass:[NSString class]]) continue;
-      if ([key isEqualToString:Y3NSURLNameKey]) {
-         NSString *name = [path lastPathComponent];
-         if (name != nil) [result setObject:name forKey:key];
-      } else if ([key isEqualToString:Y3NSURLIsDirectoryKey]) {
-         BOOL isDir = NO;
-         BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:path
-                                                          isDirectory:&isDir];
-         // Apple reports the key as an NSNumber boolean.  The host probe
-         // normalises the value; the important part is the key/format.
-         [result setObject:[NSNumber numberWithBool:(exists && isDir)] forKey:key];
-      }
+      if (![key isKindOfClass:[NSString class]])
+         continue;
+      id val = NSURLValueForResourceKey(path, cpath, &lst, (NSString *)key);
+      if (val != nil)
+         [result setObject:val forKey:key];
    }
    return result;
+}
+
+- (BOOL)setResourceValue:(id)value forKey:(NSString *)key error:(NSError **)error {
+   if (![self isFileURL]) {
+      if (error != NULL)
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+      return NO;
+   }
+   NSString *path = [self path];
+   const char *cpath = [path fileSystemRepresentation];
+   struct stat lst;
+   if (cpath == NULL || lstat(cpath, &lst) != 0) {
+      if (error != NULL)
+         *error = NSURLErrorForErrno(cpath == NULL ? ENOENT : errno, YES);
+      return NO;
+   }
+   if ([key isEqualToString:NSURLContentModificationDateKey]) {
+      if (![value isKindOfClass:[NSDate class]]) {
+         if (error != NULL)
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+         return NO;
+      }
+      double ts = [(NSDate *)value timeIntervalSince1970];
+      time_t sec = (time_t)ts;
+      suseconds_t usec = (suseconds_t)((ts - (double)sec) * 1e6);
+      if (usec < 0) { sec -= 1; usec += 1000000; }
+      struct timeval tv[2];
+      tv[0].tv_sec = lst.st_atimespec.tv_sec;
+      tv[0].tv_usec = (suseconds_t)(lst.st_atimespec.tv_nsec / 1000);
+      tv[1].tv_sec = sec;
+      tv[1].tv_usec = usec;
+      if (utimes(cpath, tv) != 0) {
+         if (error != NULL)
+            *error = NSURLErrorForErrno(errno, YES);
+         return NO;
+      }
+      return YES;
+   } else if ([key isEqualToString:NSURLCreationDateKey]) {
+      if (![value isKindOfClass:[NSDate class]]) {
+         if (error != NULL)
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+         return NO;
+      }
+      double ts = [(NSDate *)value timeIntervalSince1970];
+      struct timespec cr;
+      cr.tv_sec = (time_t)ts;
+      cr.tv_nsec = (long)((ts - (double)cr.tv_sec) * 1e9);
+      if (cr.tv_nsec < 0) { cr.tv_sec -= 1; cr.tv_nsec += 1000000000L; }
+      struct attrlist al;
+      memset(&al, 0, sizeof(al));
+      al.bitmapcount = ATTR_BIT_MAP_COUNT;
+      al.commonattr = ATTR_CMN_CRTIME;
+      if (setattrlist(cpath, &al, &cr, sizeof(cr), 0) != 0 && errno != ENOTSUP) {
+         if (error != NULL)
+            *error = NSURLErrorForErrno(errno, YES);
+         return NO;
+      }
+      return YES;
+   } else if ([key isEqualToString:NSURLIsHiddenKey]) {
+#ifdef UF_HIDDEN
+      uint32_t newFlags = lst.st_flags;
+      if ([value boolValue])
+         newFlags |= UF_HIDDEN;
+      else
+         newFlags &= ~((uint32_t)UF_HIDDEN);
+      if (chflags(cpath, newFlags) != 0 && errno != ENOTSUP) {
+         if (error != NULL)
+            *error = NSURLErrorForErrno(errno, YES);
+         return NO;
+      }
+#endif
+      return YES;
+   }
+   return YES;
+}
+
+- (BOOL)setResourceValues:(NSDictionary *)keyedValues error:(NSError **)error {
+   for (NSString *key in keyedValues) {
+      if (![self setResourceValue:[keyedValues objectForKey:key] forKey:key error:error])
+         return NO;
+   }
+   return YES;
+}
+
+/* FREEDOM: Zero sandbox/TCC lockdown on security-scoped resources. */
+- (BOOL)startAccessingSecurityScopedResource {
+   return YES;
+}
+
+- (void)stopAccessingSecurityScopedResource {
+   /* Intentional FREEDOM no-op. */
+}
+
+- (NSData *)bookmarkDataWithOptions:(NSUInteger)options
+     includingResourceValuesForKeys:(NSArray *)keys
+                      relativeToURL:(NSURL *)relativeURL
+                              error:(NSError **)error {
+   (void)options;
+   if (![self isFileURL]) {
+      if (error != NULL)
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError userInfo:nil];
+      return nil;
+   }
+   NSString *path = [self path];
+   const char *cpath = [path fileSystemRepresentation];
+   struct stat lst;
+   if (cpath == NULL || lstat(cpath, &lst) != 0) {
+      if (error != NULL)
+         *error = NSURLErrorForErrno(cpath == NULL ? ENOENT : errno, NO);
+      return nil;
+   }
+   NSString *storedPath = [path stringByStandardizingPath];
+   if (!S_ISLNK(lst.st_mode)) {
+      char resolved[PATH_MAX];
+      if (realpath(cpath, resolved) != NULL)
+         storedPath = [NSString stringWithUTF8String:resolved];
+   }
+   NSMutableDictionary *payload = [NSMutableDictionary dictionary];
+   [payload setObject:[NSNumber numberWithInt:1] forKey:@"v"];
+   [payload setObject:storedPath forKey:@"path"];
+   [payload setObject:[NSNumber numberWithUnsignedLongLong:(unsigned long long)lst.st_dev] forKey:@"dev"];
+   [payload setObject:[NSNumber numberWithUnsignedLongLong:(unsigned long long)lst.st_ino] forKey:@"ino"];
+   [payload setObject:[NSNumber numberWithBool:S_ISDIR(lst.st_mode) ? YES : NO] forKey:@"isDir"];
+   [payload setObject:NSURLVolumeUUIDStringForPath(cpath) forKey:@"volUUID"];
+
+   if (relativeURL != nil && [relativeURL isFileURL] && [[relativeURL path] length] > 0) {
+      NSString *relBase = [[relativeURL path] stringByStandardizingPath];
+      char relResolved[PATH_MAX];
+      if (realpath([relBase fileSystemRepresentation], relResolved) != NULL)
+         relBase = [NSString stringWithUTF8String:relResolved];
+      if (![relBase hasSuffix:@"/"])
+         relBase = [relBase stringByAppendingString:@"/"];
+      if ([storedPath hasPrefix:relBase])
+         [payload setObject:[storedPath substringFromIndex:[relBase length]] forKey:@"relPath"];
+   }
+
+   if ([keys count] > 0) {
+      NSDictionary *vals = [self resourceValuesForKeys:keys error:NULL];
+      if ([vals count] > 0)
+         [payload setObject:vals forKey:@"rv"];
+   }
+
+   return [NSPropertyListSerialization dataWithPropertyList:payload
+                                                     format:NSPropertyListBinaryFormat_v1_0
+                                                    options:0
+                                                      error:error];
+}
+
++ (instancetype)URLByResolvingBookmarkData:(NSData *)bookmarkData
+                                   options:(NSUInteger)options
+                             relativeToURL:(NSURL *)relativeURL
+                       bookmarkDataIsStale:(BOOL *)isStale
+                                     error:(NSError **)error {
+   return [[[self alloc] initByResolvingBookmarkData:bookmarkData
+                                             options:options
+                                       relativeToURL:relativeURL
+                                 bookmarkDataIsStale:isStale
+                                               error:error] autorelease];
+}
+
+- (instancetype)initByResolvingBookmarkData:(NSData *)bookmarkData
+                                    options:(NSUInteger)options
+                              relativeToURL:(NSURL *)relativeURL
+                        bookmarkDataIsStale:(BOOL *)isStale
+                                      error:(NSError **)error {
+   (void)options;
+   if (isStale != NULL)
+      *isStale = NO;
+   if (bookmarkData == nil || [bookmarkData length] == 0) {
+      if (error != NULL)
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:nil];
+      [self dealloc];
+      return nil;
+   }
+   id obj = [NSPropertyListSerialization propertyListWithData:bookmarkData
+                                                      options:NSPropertyListImmutable
+                                                       format:NULL
+                                                        error:error];
+   if (![obj isKindOfClass:[NSDictionary class]]) {
+      if (error != NULL && *error == nil)
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:nil];
+      [self dealloc];
+      return nil;
+   }
+   NSDictionary *payload = (NSDictionary *)obj;
+   NSString *storedPath = [payload objectForKey:@"path"];
+   NSString *relPath = [payload objectForKey:@"relPath"];
+   NSString *targetPath = nil;
+
+   if (relativeURL != nil && [relativeURL isFileURL] && [relPath length] > 0) {
+      NSString *candidate = [[relativeURL path] stringByAppendingPathComponent:relPath];
+      struct stat cst;
+      if (lstat([candidate fileSystemRepresentation], &cst) == 0)
+         targetPath = candidate;
+   }
+   if (targetPath == nil)
+      targetPath = storedPath;
+
+   if (![targetPath isKindOfClass:[NSString class]] || [targetPath length] == 0) {
+      if (error != NULL)
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:nil];
+      [self dealloc];
+      return nil;
+   }
+
+   const char *cpath = [targetPath fileSystemRepresentation];
+   struct stat lst;
+   if (cpath == NULL || lstat(cpath, &lst) != 0) {
+      if (error != NULL)
+         *error = NSURLErrorForErrno(cpath == NULL ? ENOENT : errno, NO);
+      [self dealloc];
+      return nil;
+   }
+
+   NSNumber *storedIno = [payload objectForKey:@"ino"];
+   if (isStale != NULL && storedIno != nil) {
+      if ([storedIno unsignedLongLongValue] != (unsigned long long)lst.st_ino)
+         *isStale = YES;
+   }
+
+   return [self initFileURLWithPath:targetPath isDirectory:S_ISDIR(lst.st_mode) ? YES : NO];
 }
 
 - (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent

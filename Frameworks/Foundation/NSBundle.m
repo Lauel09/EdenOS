@@ -27,6 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSNumber.h>
 #import <objc/runtime.h>
 #import <Foundation/NSRaiseException.h>
+#include <CoreFoundation/CoreFoundation.h>
 
 #import <objc/objc.h>
 #include <stdio.h>
@@ -297,7 +298,169 @@ void *NSSymbolInModule(NSModuleHandle handle, const char *symbol) {
 NSString * const NSBundleDidLoadNotification=@"NSBundleDidLoadNotification";
 NSString * const NSLoadedClasses=@"NSLoadedClasses";
 
-@implementation NSBundle
+static CFStringRef NSBundleCFStringCreate(NSString *str) {
+    if (str == nil)
+        return NULL;
+    const char *utf8 = [str UTF8String];
+    if (utf8 == NULL)
+        return NULL;
+    return CFStringCreateWithCString(kCFAllocatorDefault, utf8, kCFStringEncodingUTF8);
+}
+
+static NSString *NSBundleNSStringFromCFString(CFStringRef cfStr) {
+    if (cfStr == NULL)
+        return nil;
+    const char *ptr = CFStringGetCStringPtr(cfStr, kCFStringEncodingUTF8);
+    if (ptr != NULL)
+        return [NSString stringWithUTF8String:ptr];
+    CFIndex len = CFStringGetLength(cfStr);
+    CFIndex maxSize = CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
+    char *buf = (char *)malloc((size_t)maxSize);
+    if (buf == NULL)
+        return nil;
+    NSString *result = nil;
+    if (CFStringGetCString(cfStr, buf, maxSize, kCFStringEncodingUTF8))
+        result = [NSString stringWithUTF8String:buf];
+    free(buf);
+    return result;
+}
+
+static NSString *NSBundleNSStringFromCFURL(CFURLRef cfURL) {
+    if (cfURL == NULL)
+        return nil;
+    CFStringRef cfPath = CFURLCopyFileSystemPath(cfURL, kCFURLPOSIXPathStyle);
+    if (cfPath == NULL)
+        return nil;
+    NSString *result = NSBundleNSStringFromCFString(cfPath);
+    CFRelease(cfPath);
+    return result;
+}
+
+static CFArrayRef NSBundleCFArrayCreateFromNSStringArray(NSArray *array) {
+    if (array == nil)
+        return NULL;
+    CFIndex count = (CFIndex)[array count];
+    CFMutableArrayRef cfArr = CFArrayCreateMutable(kCFAllocatorDefault, count, &kCFTypeArrayCallBacks);
+    if (cfArr == NULL)
+        return NULL;
+    for (id obj in array) {
+        if ([obj isKindOfClass:[NSString class]]) {
+            CFStringRef s = NSBundleCFStringCreate((NSString *)obj);
+            if (s != NULL) {
+                CFArrayAppendValue(cfArr, s);
+                CFRelease(s);
+            }
+        }
+    }
+    return cfArr;
+}
+
+static NSArray *NSBundleNSArrayFromCFStringArray(CFArrayRef cfArr) {
+    if (cfArr == NULL)
+        return nil;
+    CFIndex count = CFArrayGetCount(cfArr);
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+    for (CFIndex i = 0; i < count; i++) {
+        CFTypeRef val = CFArrayGetValueAtIndex(cfArr, i);
+        if (val != NULL && CFGetTypeID(val) == CFStringGetTypeID()) {
+            NSString *s = NSBundleNSStringFromCFString((CFStringRef)val);
+            if (s != nil)
+                [result addObject:s];
+        }
+    }
+    return result;
+}
+
+static id NSBundleNSObjectFromCFType(CFTypeRef cfObj);
+
+static NSDictionary *NSBundleNSDictionaryFromCFDictionary(CFDictionaryRef cfDict) {
+    if (cfDict == NULL)
+        return nil;
+    CFIndex count = CFDictionaryGetCount(cfDict);
+    if (count == 0)
+        return [NSDictionary dictionary];
+    const void **keys = (const void **)malloc((size_t)count * sizeof(void *));
+    const void **vals = (const void **)malloc((size_t)count * sizeof(void *));
+    if (keys == NULL || vals == NULL) {
+        free(keys);
+        free(vals);
+        return nil;
+    }
+    CFDictionaryGetKeysAndValues(cfDict, keys, vals);
+    NSMutableDictionary *result = [NSMutableDictionary dictionaryWithCapacity:(NSUInteger)count];
+    for (CFIndex i = 0; i < count; i++) {
+        id k = NSBundleNSObjectFromCFType((CFTypeRef)keys[i]);
+        id v = NSBundleNSObjectFromCFType((CFTypeRef)vals[i]);
+        if (k != nil && v != nil)
+            [result setObject:v forKey:k];
+    }
+    free(keys);
+    free(vals);
+    return result;
+}
+
+static id NSBundleNSObjectFromCFType(CFTypeRef cfObj) {
+    if (cfObj == NULL)
+        return nil;
+    CFTypeID tid = CFGetTypeID(cfObj);
+    if (tid == CFStringGetTypeID())
+        return NSBundleNSStringFromCFString((CFStringRef)cfObj);
+    if (tid == CFBooleanGetTypeID())
+        return [NSNumber numberWithBool:CFBooleanGetValue((CFBooleanRef)cfObj) ? YES : NO];
+    if (tid == CFNumberGetTypeID()) {
+        if (CFNumberIsFloatType((CFNumberRef)cfObj)) {
+            double d = 0.0;
+            CFNumberGetValue((CFNumberRef)cfObj, kCFNumberFloat64Type, &d);
+            return [NSNumber numberWithDouble:d];
+        } else {
+            long long ll = 0;
+            CFNumberGetValue((CFNumberRef)cfObj, kCFNumberLongLongType, &ll);
+            return [NSNumber numberWithLongLong:ll];
+        }
+    }
+    if (tid == CFDataGetTypeID())
+        return [NSData dataWithBytes:CFDataGetBytePtr((CFDataRef)cfObj)
+                              length:(NSUInteger)CFDataGetLength((CFDataRef)cfObj)];
+    if (tid == CFArrayGetTypeID()) {
+        CFIndex count = CFArrayGetCount((CFArrayRef)cfObj);
+        NSMutableArray *arr = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+        for (CFIndex i = 0; i < count; i++) {
+            id item = NSBundleNSObjectFromCFType(CFArrayGetValueAtIndex((CFArrayRef)cfObj, i));
+            if (item != nil)
+                [arr addObject:item];
+        }
+        return arr;
+    }
+    if (tid == CFDictionaryGetTypeID())
+        return NSBundleNSDictionaryFromCFDictionary((CFDictionaryRef)cfObj);
+    return nil;
+}
+
+static NSArray *NSBundleBCP47Candidates(NSString *tag) {
+    NSMutableArray *out = [NSMutableArray array];
+    if ([tag length] == 0)
+        return out;
+    NSString *norm = [tag stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+    if (![out containsObject:tag])
+        [out addObject:tag];
+    if (![out containsObject:norm])
+        [out addObject:norm];
+    NSString *cur = norm;
+    while (YES) {
+        NSRange dash = [cur rangeOfString:@"-" options:NSBackwardsSearch];
+        if (dash.location == NSNotFound || dash.location == 0)
+            break;
+        cur = [cur substringToIndex:dash.location];
+        if (![out containsObject:cur])
+            [out addObject:cur];
+    }
+    return out;
+}
+
+@implementation NSBundle {
+    CFBundleRef _cfBundle;
+    NSDictionary *_localizedInfoDictionary;
+}
 
 static NSMutableArray *_allBundles=nil;
 static NSMutableArray *_allFrameworks=nil;
@@ -504,29 +667,52 @@ static NSMapTable *pathToObject=NULL;
 
 
 +(NSBundle *)bundleWithIdentifier:(NSString *)identifier {
-   NSUnimplementedMethod();
-   return 0;
+    if ([identifier length] == 0)
+        return nil;
+    for (NSBundle *bundle in _allBundles) {
+        if ([[bundle bundleIdentifier] isEqualToString:identifier])
+            return bundle;
+    }
+    for (NSBundle *bundle in _allFrameworks) {
+        if ([[bundle bundleIdentifier] isEqualToString:identifier])
+            return bundle;
+    }
+    CFStringRef cfId = NSBundleCFStringCreate(identifier);
+    if (cfId != NULL) {
+        CFBundleRef cfBundle = CFBundleGetBundleWithIdentifier(cfId);
+        CFRelease(cfId);
+        if (cfBundle != NULL) {
+            CFURLRef cfURL = CFBundleCopyBundleURL(cfBundle);
+            if (cfURL != NULL) {
+                NSString *path = NSBundleNSStringFromCFURL(cfURL);
+                CFRelease(cfURL);
+                if (path != nil)
+                    return [self bundleWithPath:path];
+            }
+        }
+    }
+    return nil;
 }
 
 
 - initWithPath:(NSString *)path
 {
-    NSBundle *realBundle = NSMapGet(pathToObject, path);
-
     if (path == nil || ![[NSFileManager defaultManager] fileExistsAtPath:path]) {
         [self dealloc];
         return nil;
     }
 
+    NSString *stdPath = [path stringByStandardizingPath];
+    NSBundle *realBundle = NSMapGet(pathToObject, stdPath);
     if (realBundle != nil) {
         [self dealloc];
         return [realBundle retain];
     }
 
-    _path = [[path stringByStandardizingPath] retain];
+    _path = [stdPath retain];
     _resourcePath = [[_path stringByAppendingPathComponent:@"Contents"] stringByAppendingPathComponent:@"Resources"];
     if (![[NSFileManager defaultManager] fileExistsAtPath:_resourcePath]) {
-        _resourcePath = [_path stringByAppendingPathComponent:@"Resources"]; 
+        _resourcePath = [_path stringByAppendingPathComponent:@"Resources"];
     }
     [_resourcePath retain];
 
@@ -537,23 +723,49 @@ static NSMapTable *pathToObject=NULL;
     [_pluginPath retain];
 
     _infoDictionary = nil;
+    _localizedInfoDictionary = nil;
     _localizedTables = nil;
     _isLoaded = NO;
+    _cfBundle = NULL;
 
-    NSMapInsert(pathToObject, path, self);
+    const char *fsPath = [_path fileSystemRepresentation];
+    if (fsPath != NULL) {
+        CFURLRef cfURL = CFURLCreateFromFileSystemRepresentation(
+            kCFAllocatorDefault, (const UInt8 *)fsPath, (CFIndex)strlen(fsPath), true);
+        if (cfURL != NULL) {
+            _cfBundle = CFBundleCreate(kCFAllocatorDefault, cfURL);
+            CFRelease(cfURL);
+        }
+    }
+
+    NSMapInsert(pathToObject, _path, self);
 #ifndef WIN32
-// Need to verify this on Win32
     [_allBundles addObject:self];
 #endif
     return self;
 }
 
+-(id)initWithURL:(NSURL *)url {
+    if (url == nil || ![url isFileURL]) {
+        [self dealloc];
+        return nil;
+    }
+    return [self initWithPath:[url path]];
+}
+
 -(void)dealloc
 {
+	if (_cfBundle != NULL) {
+		CFRelease(_cfBundle);
+		_cfBundle = NULL;
+	}
 	[_path release];
 	[_resourcePath release];
 	[_pluginPath release];
 	[_infoDictionary release];
+	[_localizedInfoDictionary release];
+	[_executablePath release];
+	[_lookInDirectories release];
 	[_localizedTables release];
 	[super dealloc];
 }
@@ -562,63 +774,165 @@ static NSMapTable *pathToObject=NULL;
    return [[[self allocWithZone:NULL] initWithPath:path] autorelease];
 }
 
++(NSBundle *)bundleWithURL:(NSURL *)url {
+   return [[[self allocWithZone:NULL] initWithURL:url] autorelease];
+}
+
 +(NSString *)pathForResource:(NSString *)name ofType:(NSString *)type inDirectory:(NSString *)path {
 	return [[NSBundle bundleWithPath: path] pathForResource:name ofType:type];
 }
 +(NSArray *)pathsForResourcesOfType:(NSString *)type inDirectory:(NSString *)path {
 	return [[NSBundle bundleWithPath: path] pathsForResourcesOfType:type inDirectory: nil];
 }
+
 +(NSArray *)preferredLocalizationsFromArray:(NSArray *)localizations {
-   NSUnimplementedMethod();
-   return 0;
+   return [self preferredLocalizationsFromArray:localizations forPreferences:nil];
 }
+
 +(NSArray *)preferredLocalizationsFromArray:(NSArray *)localizations forPreferences:(NSArray *)preferences {
-   NSUnimplementedMethod();
-   return 0;
+    if ([localizations count] == 0)
+        return [NSArray array];
+
+    CFArrayRef cfLocs = NSBundleCFArrayCreateFromNSStringArray(localizations);
+    CFArrayRef cfPrefs = (preferences != nil) ? NSBundleCFArrayCreateFromNSStringArray(preferences) : NULL;
+    CFArrayRef cfRes = NULL;
+
+    if (cfLocs != NULL) {
+        if (cfPrefs != NULL)
+            cfRes = CFBundleCopyLocalizationsForPreferences(cfLocs, cfPrefs);
+        else
+            cfRes = CFBundleCopyPreferredLocalizationsFromArray(cfLocs);
+    }
+
+    NSArray *result = NSBundleNSArrayFromCFStringArray(cfRes);
+    if (cfRes != NULL)
+        CFRelease(cfRes);
+    if (cfPrefs != NULL)
+        CFRelease(cfPrefs);
+    if (cfLocs != NULL)
+        CFRelease(cfLocs);
+
+    if ([result count] > 0)
+        return result;
+
+    /* BCP-47 fallback if CFBundle returned empty. */
+    NSArray *prefs = (preferences != nil) ? preferences : [NSLocale preferredLanguages];
+    NSMutableArray *matched = [NSMutableArray array];
+    for (NSString *pref in prefs) {
+        for (NSString *cand in NSBundleBCP47Candidates(pref)) {
+            for (NSString *avail in localizations) {
+                if ([[avail lowercaseString] isEqualToString:[cand lowercaseString]]) {
+                    if (![matched containsObject:avail])
+                        [matched addObject:avail];
+                }
+            }
+        }
+    }
+    if ([matched count] == 0) {
+        for (NSString *fallback in [NSArray arrayWithObjects:@"Base", @"en", @"English", nil]) {
+            for (NSString *avail in localizations) {
+                if ([[avail lowercaseString] isEqualToString:[fallback lowercaseString]]) {
+                    [matched addObject:avail];
+                    break;
+                }
+            }
+            if ([matched count] > 0)
+                break;
+        }
+    }
+    if ([matched count] == 0 && [localizations count] > 0)
+        [matched addObject:[localizations objectAtIndex:0]];
+    return matched;
 }
 
 -(NSString *)bundlePath {
    return _path;
 }
 
+-(NSURL *)bundleURL {
+   return (_path != nil) ? [NSURL fileURLWithPath:_path isDirectory:YES] : nil;
+}
+
 -(NSString *)resourcePath {
    return _resourcePath;
+}
+
+-(NSURL *)resourceURL {
+   return (_resourcePath != nil) ? [NSURL fileURLWithPath:_resourcePath isDirectory:YES] : nil;
 }
 
 -(NSString *)builtInPlugInsPath {
    return _pluginPath;
 }
 
+-(NSURL *)builtInPlugInsURL {
+   return (_pluginPath != nil) ? [NSURL fileURLWithPath:_pluginPath isDirectory:YES] : nil;
+}
+
+-(NSURL *)executableURL {
+   NSString *p = [self executablePath];
+   return (p != nil) ? [NSURL fileURLWithPath:p isDirectory:NO] : nil;
+}
+
 -(NSDictionary *)infoDictionary {
    if(_infoDictionary==nil){
+    if (_cfBundle != NULL) {
+     CFDictionaryRef cfInfo = CFBundleGetInfoDictionary(_cfBundle);
+     if (cfInfo != NULL && CFDictionaryGetCount(cfInfo) > 0)
+      _infoDictionary = [NSBundleNSDictionaryFromCFDictionary(cfInfo) retain];
+    }
+    if (_infoDictionary == nil) {
+     NSString *path=[[[_path stringByAppendingPathComponent:@"Contents"] stringByAppendingPathComponent:@"Info"] stringByAppendingPathExtension:@"plist"];
 
-    NSString *path=[[[_path stringByAppendingPathComponent:@"Contents"] stringByAppendingPathComponent:@"Info"] stringByAppendingPathExtension:@"plist"];
+     if(![[NSFileManager defaultManager] fileExistsAtPath:path])
+      path=nil;
 
-    if(![[NSFileManager defaultManager] fileExistsAtPath:path])
-     path=nil;
-
-    if(path==nil)
-     path=[self pathForResource:@"Info" ofType:@"plist"];
+     if(path==nil)
+      path=[self pathForResource:@"Info" ofType:@"plist"];
        
-    if(![[NSFileManager defaultManager] fileExistsAtPath:path])
-        path=[[_path stringByAppendingPathComponent:@"Info"] stringByAppendingPathExtension:@"plist"];
+     if(path==nil || ![[NSFileManager defaultManager] fileExistsAtPath:path])
+      path=[[_path stringByAppendingPathComponent:@"Info"] stringByAppendingPathExtension:@"plist"];
 
-    _infoDictionary=[[NSDictionary allocWithZone:NULL] initWithContentsOfFile:path];
+     _infoDictionary=[[NSDictionary allocWithZone:NULL] initWithContentsOfFile:path];
 
-    if(_infoDictionary==nil)
-     _infoDictionary=[NSDictionary new];
+     if(_infoDictionary==nil)
+      _infoDictionary=[NSDictionary new];
+    }
    }
 
    return _infoDictionary;
 }
 
 -(NSDictionary *)localizedInfoDictionary {
-// FIXME: implement, dont uncomment NSUnimplementedMethod.
-  // NSUnimplementedMethod();
-   return [self infoDictionary];
+   if (_localizedInfoDictionary == nil) {
+    NSDictionary *dict = nil;
+    if (_cfBundle != NULL) {
+     CFDictionaryRef cfLocal = CFBundleGetLocalInfoDictionary(_cfBundle);
+     if (cfLocal != NULL && CFDictionaryGetCount(cfLocal) > 0)
+      dict = NSBundleNSDictionaryFromCFDictionary(cfLocal);
+    }
+    if (dict == nil) {
+     NSString *stringsPath = [self pathForResource:@"InfoPlist" ofType:@"strings"];
+     if (stringsPath != nil) {
+      NSString *contents = [NSString stringWithContentsOfFile:stringsPath encoding:NSUTF8StringEncoding error:NULL];
+      if (contents != nil) {
+       NS_DURING
+        dict = [contents propertyListFromStringsFileFormat];
+       NS_HANDLER
+        dict = nil;
+       NS_ENDHANDLER
+      }
+     }
+    }
+    _localizedInfoDictionary = [(dict != nil ? dict : [NSDictionary dictionary]) retain];
+   }
+   return ([_localizedInfoDictionary count] > 0) ? _localizedInfoDictionary : nil;
 }
 
 -objectForInfoDictionaryKey:(NSString *)key {
+   id val = [[self localizedInfoDictionary] objectForKey:key];
+   if (val != nil)
+    return val;
    return [[self infoDictionary] objectForKey:key];
 }
 
@@ -627,7 +941,15 @@ static NSMapTable *pathToObject=NULL;
 }
 
 -(NSString *)developmentLocalization {
-   return nil;
+   if (_cfBundle != NULL) {
+    CFStringRef dev = CFBundleGetDevelopmentRegion(_cfBundle);
+    if (dev != NULL) {
+     NSString *s = NSBundleNSStringFromCFString(dev);
+     if ([s length] > 0)
+      return s;
+    }
+   }
+   return [[self infoDictionary] objectForKey:@"CFBundleDevelopmentRegion"];
 }
 -(NSArray *)executableArchitectures {
    NSString *path=[self executablePath];
@@ -684,39 +1006,37 @@ static NSMapTable *pathToObject=NULL;
    return result;
 }
 -(NSArray *)preferredLocalizations {
-   NSArray *available=[self localizations];
-   NSArray *languages=[NSLocale preferredLanguages];
-   NSMutableArray *result=[NSMutableArray array];
-   NSString *lang;
-
-   for (lang in languages) {
-      NSString *code=lang;
-      NSRange dash=[lang rangeOfString:@"-"];
-      if (dash.location != NSNotFound)
-         code=[lang substringToIndex:dash.location];
-
-      NSString *match;
-      for (match in available)
-         if ([[match lowercaseString] hasPrefix:[code lowercaseString]])
-            if (![result containsObject:match])
-               [result addObject:match];
-   }
-   if ([result count] == 0)
-      [result addObject:[available count] ? [available objectAtIndex:0] : @"en"];
-
-   return result;
+   return [NSBundle preferredLocalizationsFromArray:[self localizations]];
 }
+
+-(NSString *)_subpathPreferringContents:(NSString *)subpath {
+   NSString *contentsDir = [_path stringByAppendingPathComponent:@"Contents"];
+   BOOL isDir = NO;
+   if ([[NSFileManager defaultManager] fileExistsAtPath:contentsDir isDirectory:&isDir] && isDir)
+      return [contentsDir stringByAppendingPathComponent:subpath];
+   return [_path stringByAppendingPathComponent:subpath];
+}
+
 -(NSString *)privateFrameworksPath {
-   NSUnimplementedMethod();
-   return 0;
+   return [self _subpathPreferringContents:@"Frameworks"];
+}
+-(NSURL *)privateFrameworksURL {
+   NSString *p = [self privateFrameworksPath];
+   return (p != nil) ? [NSURL fileURLWithPath:p isDirectory:YES] : nil;
 }
 -(NSString *)sharedFrameworksPath {
-   NSUnimplementedMethod();
-   return 0;
+   return [self _subpathPreferringContents:@"SharedFrameworks"];
+}
+-(NSURL *)sharedFrameworksURL {
+   NSString *p = [self sharedFrameworksPath];
+   return (p != nil) ? [NSURL fileURLWithPath:p isDirectory:YES] : nil;
 }
 -(NSString *)sharedSupportPath {
-   NSUnimplementedMethod();
-   return 0;
+   return [self _subpathPreferringContents:@"SharedSupport"];
+}
+-(NSURL *)sharedSupportURL {
+   NSString *p = [self sharedSupportPath];
+   return (p != nil) ? [NSURL fileURLWithPath:p isDirectory:YES] : nil;
 }
 
 -(NSString *)pathForAuxiliaryExecutable:(NSString *)executable {
@@ -891,66 +1211,54 @@ static NSMapTable *pathToObject=NULL;
    return YES;
 }
 
--(NSArray *)lookInDirectories {
+-(NSArray *)_lprojSearchOrderForLocalization:(NSString *)localization {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray *candidates = [NSMutableArray array];
 
-    if (_lookInDirectories == nil) {
-        NSLocale *cl = [NSLocale currentLocale];
-        NSFileManager *fm = [NSFileManager defaultManager];
-        NSMutableArray *validDirectories = [NSMutableArray array];
-
-        BOOL isDirectory = NO;
-        if (_resourcePath && [fm fileExistsAtPath:_resourcePath isDirectory:&isDirectory] && isDirectory) {
-            // Check if there's an override on the language preference.
-            NSString *localeid = nil;
-            NSString *language = nil;
-            NSString *longlang = nil;
-
-            // NSUserDefaults uses the NSBundle system during initialization so to avoid a recursion
-            // of doom we'll only check the preferred language once the defaults are available.
-            if ([NSUserDefaults standardUserDefaultsAvailable])
-                language = [[NSUserDefaults standardUserDefaults] objectForKey: @"PreferredLanguage"];
-            
-            if (language == nil || [language isEqualToString: @""]) {
-                // FIXME: This should be based on language preference order, and tested for presence in bundle before adding
-                localeid = [[cl objectForKey:NSLocaleIdentifier] stringByAppendingPathExtension:@"lproj"];
-                language = [cl objectForKey:NSLocaleLanguageCode];
-                if ([language isEqualToString: @"de"])
-                   longlang = @"German.lproj";
-                else if ([language isEqualToString: @"fr"])
-                   longlang = @"French.lproj";
-                else if ([language isEqualToString: @"jp"])
-                   longlang = @"Japanese.lproj";
-                // anything else, including 'en', would default to en.lproj or English.lproj anyway.
-            }
-
-            NSArray *lookInDirectories = nil;
-            if (localeid)
-               if (longlang)
-                  lookInDirectories = [NSArray arrayWithObjects:localeid, [language stringByAppendingPathExtension:@"lproj"], longlang, @"en.lproj", @"English.lproj", @"Base.lproj", @"", nil];
-               else
-                  lookInDirectories = [NSArray arrayWithObjects:localeid, [language stringByAppendingPathExtension:@"lproj"], @"en.lproj", @"English.lproj", @"Base.lproj", @"", nil];
-            else if ([language isEqualToString:@"English"])
-                lookInDirectories = [NSArray arrayWithObjects:@"English.lproj", @"en.lproj", @"Base.lproj", @"", nil];
-            else
-                lookInDirectories = [NSArray arrayWithObjects:[language stringByAppendingPathExtension:@"lproj"], @"en.lproj", @"English.lproj", @"Base.lproj", @"", nil];
-
-            for (NSString *proj in lookInDirectories) {
-                NSString *path = [_resourcePath stringByAppendingPathComponent:proj];
-                BOOL isDirectory = NO;
-                if ([fm fileExistsAtPath:path isDirectory:&isDirectory] && isDirectory) {
-                    [validDirectories addObject:proj];
-                }
-            }
-
-            if ([NSUserDefaults standardUserDefaultsAvailable] == YES) {
-                // Now it's safe to cache
-                _lookInDirectories = [validDirectories retain];
+    if ([localization length] > 0) {
+        for (NSString *tag in NSBundleBCP47Candidates(localization)) {
+            NSString *lproj = [tag stringByAppendingPathExtension:@"lproj"];
+            if (![candidates containsObject:lproj])
+                [candidates addObject:lproj];
+        }
+    } else {
+        NSArray *preferred = [self preferredLocalizations];
+        for (NSString *loc in preferred) {
+            for (NSString *tag in NSBundleBCP47Candidates(loc)) {
+                NSString *lproj = [tag stringByAppendingPathExtension:@"lproj"];
+                if (![candidates containsObject:lproj])
+                    [candidates addObject:lproj];
             }
         }
-        return validDirectories;
-    } else {
-        return _lookInDirectories;
     }
+
+    for (NSString *fallback in [NSArray arrayWithObjects:@"Base.lproj", @"en.lproj", @"English.lproj", @"", nil]) {
+        if (![candidates containsObject:fallback])
+            [candidates addObject:fallback];
+    }
+
+    NSMutableArray *valid = [NSMutableArray array];
+    BOOL isDir = NO;
+    if (_resourcePath != nil && [fm fileExistsAtPath:_resourcePath isDirectory:&isDir] && isDir) {
+        for (NSString *proj in candidates) {
+            NSString *dirPath = ([proj length] > 0) ? [_resourcePath stringByAppendingPathComponent:proj] : _resourcePath;
+            BOOL subIsDir = NO;
+            if ([fm fileExistsAtPath:dirPath isDirectory:&subIsDir] && subIsDir)
+                [valid addObject:proj];
+        }
+    }
+    return valid;
+}
+
+-(NSArray *)lookInDirectories {
+    if (_lookInDirectories == nil) {
+        NSArray *validDirectories = [self _lprojSearchOrderForLocalization:nil];
+        if ([NSUserDefaults standardUserDefaultsAvailable] == YES) {
+            _lookInDirectories = [validDirectories retain];
+        }
+        return validDirectories;
+    }
+    return _lookInDirectories;
 }
 
 -(NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext
@@ -1002,84 +1310,171 @@ static NSMapTable *pathToObject=NULL;
    NSInteger i,count=[lookIn count];
 
    for(i=0;i<count;i++){
-    NSString *path=[_resourcePath stringByAppendingPathComponent:[lookIn objectAtIndex:i]];
-    if(directory!=nil)
+    NSString *lproj = [lookIn objectAtIndex:i];
+    NSString *path = ([lproj length] > 0) ? [_resourcePath stringByAppendingPathComponent:lproj] : _resourcePath;
+    if(directory!=nil && [directory length]>0)
      path=[path stringByAppendingPathComponent:directory];
 
     path=[path stringByAppendingPathComponent:file];
 
-    BOOL value=[[NSFileManager defaultManager] fileExistsAtPath:path];
-
-    if(value){
+    if([[NSFileManager defaultManager] fileExistsAtPath:path])
      return path;
-    }
    }
 
    return nil;
 }
 
 -(NSString *)pathForResource:(NSString *)name ofType:(NSString *)type inDirectory:(NSString *)directory {
-   NSString *file,*path;
+   if ([name length] == 0)
+    return nil;
 
-	if ([type length] && [[name pathExtension] isEqualToString:type]) {
-		// Kill the type form the extension part if it's already there
-		name = [name stringByDeletingPathExtension];
-	}
-    
-#if 0 // Disabled - we don't use that and it's increasing the number of files to check for the resource
-	if(type && [type length]!=0)
-    file=[[name stringByAppendingFormat:@"-%@",NSPlatformResourceNameSuffix] stringByAppendingPathExtension:type];
-   else
-    file=[name stringByAppendingFormat:@"-%@",NSPlatformResourceNameSuffix];
+   if ([type length] && [[name pathExtension] isEqualToString:type])
+    name = [name stringByDeletingPathExtension];
 
-   if((path=[self pathForResourceFile:file inDirectory:directory])!=nil)
-    return path;
-#endif
+   if (_cfBundle != NULL) {
+    CFStringRef cfName = NSBundleCFStringCreate(name);
+    CFStringRef cfType = ([type length] > 0) ? NSBundleCFStringCreate(type) : NULL;
+    CFStringRef cfSub = ([directory length] > 0) ? NSBundleCFStringCreate(directory) : NULL;
+    CFURLRef cfURL = CFBundleCopyResourceURL(_cfBundle, cfName, cfType, cfSub);
+    if (cfName != NULL) CFRelease(cfName);
+    if (cfType != NULL) CFRelease(cfType);
+    if (cfSub != NULL) CFRelease(cfSub);
+    if (cfURL != NULL) {
+     NSString *res = NSBundleNSStringFromCFURL(cfURL);
+     CFRelease(cfURL);
+     if (res != nil)
+      return res;
+    }
+   }
 
-   if(type && [type length]!=0)
-    file=[name stringByAppendingPathExtension:type];
-   else
-	file=name;
-
-   path=[self pathForResourceFile:file inDirectory:directory];
-
-   return path;
+   NSString *file = ([type length] > 0) ? [name stringByAppendingPathExtension:type] : name;
+   return [self pathForResourceFile:file inDirectory:directory];
 }
 
--(NSString *)pathForResource:(NSString *)name ofType:(NSString *)type inDirectory:(NSString *)path forLocalization:(NSString *)localization {
-   NSUnimplementedMethod();
-   return 0;
+-(NSString *)pathForResource:(NSString *)name ofType:(NSString *)type inDirectory:(NSString *)subpath forLocalization:(NSString *)localization {
+   if ([name length] == 0)
+    return nil;
+   if ([localization length] == 0)
+    return [self pathForResource:name ofType:type inDirectory:subpath];
+
+   if ([type length] && [[name pathExtension] isEqualToString:type])
+    name = [name stringByDeletingPathExtension];
+
+   if (_cfBundle != NULL) {
+    CFStringRef cfName = NSBundleCFStringCreate(name);
+    CFStringRef cfType = ([type length] > 0) ? NSBundleCFStringCreate(type) : NULL;
+    CFStringRef cfSub = ([subpath length] > 0) ? NSBundleCFStringCreate(subpath) : NULL;
+    CFStringRef cfLoc = NSBundleCFStringCreate(localization);
+    CFURLRef cfURL = CFBundleCopyResourceURLForLocalization(_cfBundle, cfName, cfType, cfSub, cfLoc);
+    if (cfName != NULL) CFRelease(cfName);
+    if (cfType != NULL) CFRelease(cfType);
+    if (cfSub != NULL) CFRelease(cfSub);
+    if (cfLoc != NULL) CFRelease(cfLoc);
+    if (cfURL != NULL) {
+     NSString *res = NSBundleNSStringFromCFURL(cfURL);
+     CFRelease(cfURL);
+     if (res != nil)
+      return res;
+    }
+   }
+
+   NSString *file = ([type length] > 0) ? [name stringByAppendingPathExtension:type] : name;
+   NSArray *exactDirs = [NSArray arrayWithObjects:[localization stringByAppendingPathExtension:@"lproj"], @"", nil];
+   for (NSString *lproj in exactDirs) {
+    NSString *candidate = ([lproj length] > 0) ? [_resourcePath stringByAppendingPathComponent:lproj] : _resourcePath;
+    if ([subpath length] > 0)
+     candidate = [candidate stringByAppendingPathComponent:subpath];
+    candidate = [candidate stringByAppendingPathComponent:file];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:candidate])
+     return candidate;
+   }
+   return nil;
 }
 
 -(NSString *)pathForResource:(NSString *)name ofType:(NSString *)type {
-   NSString *result=[self pathForResource:name ofType:type inDirectory:nil];
+   return [self pathForResource:name ofType:type inDirectory:nil];
+}
 
+-(NSArray *)pathsForResourcesOfType:(NSString *)type inDirectory:(NSString *)subpath {
+   if (_cfBundle != NULL) {
+    CFStringRef cfType = ([type length] > 0) ? NSBundleCFStringCreate(type) : NULL;
+    CFStringRef cfSub = ([subpath length] > 0) ? NSBundleCFStringCreate(subpath) : NULL;
+    CFArrayRef cfArr = CFBundleCopyResourceURLsOfType(_cfBundle, cfType, cfSub);
+    if (cfType != NULL) CFRelease(cfType);
+    if (cfSub != NULL) CFRelease(cfSub);
+    if (cfArr != NULL) {
+     CFIndex count = CFArrayGetCount(cfArr);
+     NSMutableArray *res = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+     for (CFIndex i = 0; i < count; i++) {
+      CFURLRef u = (CFURLRef)CFArrayGetValueAtIndex(cfArr, i);
+      NSString *p = NSBundleNSStringFromCFURL(u);
+      if (p != nil)
+       [res addObject:p];
+     }
+     CFRelease(cfArr);
+     if ([res count] > 0)
+      return res;
+    }
+   }
+
+   NSMutableArray *result=[NSMutableArray array];
+   NSString       *fullPath=[self resourcePath];
+   if ([subpath length] > 0)
+    fullPath=[fullPath stringByAppendingPathComponent:subpath];
+
+   NSArray  *allFiles=[[NSFileManager defaultManager] directoryContentsAtPath:fullPath];
+   NSInteger i,count=[allFiles count];
+   for(i=0;i<count;i++){
+    NSString *check=[allFiles objectAtIndex:i];
+    if([type length] == 0 || [[check pathExtension] isEqualToString:type])
+     [result addObject:[fullPath stringByAppendingPathComponent:check]];
+   }
    return result;
 }
 
--(NSArray *)pathsForResourcesOfType:(NSString *)type inDirectory:(NSString *)path {
-	NSMutableArray *result=[NSMutableArray array];
- 	NSString       *fullPath=[self resourcePath];
+-(NSArray *)pathsForResourcesOfType:(NSString *)type inDirectory:(NSString *)subpath forLocalization:(NSString *)localization {
+   if ([localization length] == 0)
+    return [self pathsForResourcesOfType:type inDirectory:subpath];
 
-    if(path!=nil)
- 	 fullPath=[fullPath stringByAppendingPathComponent:path];
+   if (_cfBundle != NULL) {
+    CFStringRef cfType = ([type length] > 0) ? NSBundleCFStringCreate(type) : NULL;
+    CFStringRef cfSub = ([subpath length] > 0) ? NSBundleCFStringCreate(subpath) : NULL;
+    CFStringRef cfLoc = NSBundleCFStringCreate(localization);
+    CFArrayRef cfArr = CFBundleCopyResourceURLsOfTypeForLocalization(_cfBundle, cfType, cfSub, cfLoc);
+    if (cfType != NULL) CFRelease(cfType);
+    if (cfSub != NULL) CFRelease(cfSub);
+    if (cfLoc != NULL) CFRelease(cfLoc);
+    if (cfArr != NULL) {
+     CFIndex count = CFArrayGetCount(cfArr);
+     NSMutableArray *res = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+     for (CFIndex i = 0; i < count; i++) {
+      CFURLRef u = (CFURLRef)CFArrayGetValueAtIndex(cfArr, i);
+      NSString *p = NSBundleNSStringFromCFURL(u);
+      if (p != nil)
+       [res addObject:p];
+     }
+     CFRelease(cfArr);
+     if ([res count] > 0)
+      return res;
+    }
+   }
 
-	NSArray  *allFiles=[[NSFileManager defaultManager] directoryContentsAtPath:fullPath];
-	NSInteger i,count=[allFiles count];
-
-	for(i=0;i<count;i++){
-     NSString *check=[allFiles objectAtIndex:i];
-
-     if([type length] == 0 || [[check pathExtension] isEqualToString:type])
-      [result addObject:[fullPath stringByAppendingPathComponent:check]];
-	}
-
+   NSMutableArray *result = [NSMutableArray array];
+   NSArray *searchDirs = [self _lprojSearchOrderForLocalization:localization];
+   for (NSString *lproj in searchDirs) {
+    NSString *dirPath = ([lproj length] > 0) ? [_resourcePath stringByAppendingPathComponent:lproj] : _resourcePath;
+    if ([subpath length] > 0)
+     dirPath = [dirPath stringByAppendingPathComponent:subpath];
+    NSArray *files = [[NSFileManager defaultManager] directoryContentsAtPath:dirPath];
+    for (NSString *check in files) {
+     if ([type length] == 0 || [[check pathExtension] isEqualToString:type]) {
+      NSString *full = [dirPath stringByAppendingPathComponent:check];
+      if (![result containsObject:full])
+       [result addObject:full];
+     }
+    }
+   }
    return result;
-}
-
--(NSArray *)pathsForResourcesOfType:(NSString *)type inDirectory:(NSString *)path forLocalization:(NSString *)localization {
-   NSUnimplementedMethod();
-   return 0;
 }
 
 -(NSString *)localizedStringForKey:(NSString *)key value:(NSString *)value table:(NSString *)table {

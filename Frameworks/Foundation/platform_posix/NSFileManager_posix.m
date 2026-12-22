@@ -32,10 +32,56 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <grp.h>
 #include <time.h>
 #include <utime.h>
+#include <sys/time.h>
 #include <dirent.h>
 #include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/xattr.h>
+
+extern int clonefile(const char *, const char *, uint32_t) __attribute__((weak_import));
+extern int copyfile(const char *, const char *, void *, uint32_t) __attribute__((weak_import));
+
+#ifndef COPYFILE_ALL
+#define COPYFILE_ALL ((1U << 0) | (1U << 1) | (1U << 2) | (1U << 3))
+#endif
+#ifndef COPYFILE_RECURSIVE
+#define COPYFILE_RECURSIVE (1U << 15)
+#endif
 
 static NSError *NSFileManagerErrorForErrno(int err, BOOL writing);
+
+static void NSFileManagerCopyXattrs(const char *src, const char *dst) {
+    ssize_t listSize = listxattr(src, NULL, 0, XATTR_NOFOLLOW);
+    if (listSize <= 0)
+        return;
+    char *names = (char *)malloc((size_t)listSize);
+    if (names == NULL)
+        return;
+    ssize_t got = listxattr(src, names, (size_t)listSize, XATTR_NOFOLLOW);
+    if (got > 0) {
+        const char *p = names;
+        const char *end = names + got;
+        while (p < end) {
+            size_t nlen = strlen(p);
+            if (nlen > 0) {
+                ssize_t vlen = getxattr(src, p, NULL, 0, 0, XATTR_NOFOLLOW);
+                if (vlen >= 0) {
+                    void *vbuf = (vlen > 0) ? malloc((size_t)vlen) : NULL;
+                    if (vlen == 0 || vbuf != NULL) {
+                        ssize_t rgot = getxattr(src, p, vbuf, (size_t)vlen, 0, XATTR_NOFOLLOW);
+                        if (rgot >= 0)
+                            (void)setxattr(dst, p, vbuf, (size_t)rgot, 0, XATTR_NOFOLLOW);
+                    }
+                    free(vbuf);
+                }
+            }
+            p += nlen + 1;
+        }
+    }
+    free(names);
+}
 
 static void NSFileManagerCollectSubpaths(NSFileManager *manager, NSString *path, NSString *base, NSMutableArray *result) {
     NSArray *names = [manager directoryContentsAtPath:path];
@@ -56,7 +102,9 @@ static void NSFileManagerCollectSubpaths(NSFileManager *manager, NSString *path,
 @implementation NSFileManager(posix)
 
 +allocWithZone:(NSZone *)zone {
-   return NSAllocateObject([NSFileManager_posix class],0,NULL);
+   if (self == [NSFileManager class])
+      return NSAllocateObject([NSFileManager_posix class], 0, zone);
+   return NSAllocateObject(self, 0, zone);
 }
 
 @end
@@ -324,98 +372,143 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
 
 -(BOOL)copyItemAtPath:(NSString *)fromPath toPath:(NSString *)toPath error:(NSError **)error
 {
-    BOOL isDirectory;
-    
-    if(![self fileExistsAtPath:fromPath isDirectory:&isDirectory]) {
+    if (fromPath == nil || toPath == nil) {
         if (error != NULL)
             *error = NSFileManagerErrorForErrno(ENOENT, NO);
         return NO;
-    }    
+    }
 
-    if ([self fileExistsAtPath:toPath]) {
+    const char *src = [fromPath fileSystemRepresentation];
+    const char *dst = [toPath fileSystemRepresentation];
+    struct stat srcStat;
+    struct stat dstStat;
+
+    if (src == NULL || lstat(src, &srcStat) != 0) {
         if (error != NULL)
-            *error = NSFileManagerErrorForErrno(EEXIST, YES);
+            *error = NSFileManagerErrorForErrno(src == NULL ? ENOENT : errno, NO);
         return NO;
     }
-    
-    if (!isDirectory){
-        int r, w;
-        char buf[4096];
-        ssize_t count;
-        struct stat srcStat;
-        
-        if ((w = open([toPath fileSystemRepresentation], O_WRONLY|O_CREAT|O_EXCL, FOUNDATION_FILE_MODE)) == -1) {
+
+    if (dst == NULL || lstat(dst, &dstStat) == 0) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(dst == NULL ? EINVAL : EEXIST, YES);
+        return NO;
+    }
+
+    /* 1. Fast CoW + xattr-preserving clonefile(2) when supported by the volume. */
+    if (clonefile != NULL) {
+        if (clonefile(src, dst, 0) == 0)
+            return YES;
+        int cerr = errno;
+        if (cerr != ENOTSUP && cerr != EOPNOTSUPP && cerr != EXDEV &&
+            cerr != EINVAL && cerr != ENOSYS) {
             if (error != NULL)
-                *error = NSFileManagerErrorForErrno(errno, YES);
+                *error = NSFileManagerErrorForErrno(cerr, YES);
             return NO;
         }
-        if ((r = open([fromPath fileSystemRepresentation], O_RDONLY)) == -1) {
+    }
+
+    /* 2. Fallback to copyfile(3) COPYFILE_ALL (preserves data, mode, times, xattrs). */
+    if (copyfile != NULL) {
+        uint32_t flags = COPYFILE_ALL | (S_ISDIR(srcStat.st_mode) ? COPYFILE_RECURSIVE : 0U);
+        if (copyfile(src, dst, NULL, flags) == 0)
+            return YES;
+    }
+
+    /* 3. POSIX + xattr fallback. */
+    if (S_ISLNK(srcStat.st_mode)) {
+        char linkBuf[MAXPATHLEN + 1];
+        ssize_t len = readlink(src, linkBuf, MAXPATHLEN);
+        if (len < 0) {
             if (error != NULL)
                 *error = NSFileManagerErrorForErrno(errno, NO);
-            close(w);
             return NO;
-
         }
-        
-        while ((count = read(r, &buf, sizeof(buf))) > 0) {
-            if (write(w, &buf, count) != count) {
-                count = -1;
-                break;
-            }
-        }
-        
-        close(w);
-        close(r);
-        
-        if (count == -1) {
+        linkBuf[len] = '\0';
+        if (symlink(linkBuf, dst) != 0) {
             if (error != NULL)
                 *error = NSFileManagerErrorForErrno(errno, YES);
             return NO;
         }
-        if (stat([fromPath fileSystemRepresentation], &srcStat) == 0)
-            chmod([toPath fileSystemRepresentation], srcStat.st_mode & 07777);
+        NSFileManagerCopyXattrs(src, dst);
         return YES;
     }
-    else {
-        NSArray *files;
-        NSInteger      i,count;
-        
-        if (mkdir([toPath fileSystemRepresentation], FOUNDATION_DIR_MODE) != 0) {
+
+    if (!S_ISDIR(srcStat.st_mode)) {
+        int r, w;
+        char buf[16384];
+        ssize_t count;
+
+        if ((w = open(dst, O_WRONLY | O_CREAT | O_EXCL, srcStat.st_mode & 07777)) == -1) {
             if (error != NULL)
                 *error = NSFileManagerErrorForErrno(errno, YES);
             return NO;
         }
-        
-        //if (chdir([dest fileSystemRepresentation]) != 0)
-        //    return [self _errorHandler:handler src:src dest:dest operation:@"copyPath: chdir(subdir)"];
-        
-        files = [self directoryContentsAtPath:fromPath];
-        count = [files count];
-        
-        for(i=0;i<count;i++){
-            NSString *name=[files objectAtIndex:i];
-            NSString *subsrc, *subdst;
-            
+        if ((r = open(src, O_RDONLY)) == -1) {
+            int rerr = errno;
+            close(w);
+            unlink(dst);
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(rerr, NO);
+            return NO;
+        }
+
+        while ((count = read(r, buf, sizeof(buf))) > 0) {
+            ssize_t off = 0;
+            while (off < count) {
+                ssize_t written = write(w, buf + off, (size_t)(count - off));
+                if (written < 0) {
+                    count = -1;
+                    break;
+                }
+                off += written;
+            }
+            if (count < 0)
+                break;
+        }
+
+        int ioErr = (count == -1) ? errno : 0;
+        close(w);
+        close(r);
+
+        if (count == -1) {
+            unlink(dst);
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(ioErr, YES);
+            return NO;
+        }
+        chmod(dst, srcStat.st_mode & 07777);
+        struct timeval times[2];
+        times[0].tv_sec = srcStat.st_atimespec.tv_sec;
+        times[0].tv_usec = (suseconds_t)(srcStat.st_atimespec.tv_nsec / 1000);
+        times[1].tv_sec = srcStat.st_mtimespec.tv_sec;
+        times[1].tv_usec = (suseconds_t)(srcStat.st_mtimespec.tv_nsec / 1000);
+        (void)utimes(dst, times);
+        NSFileManagerCopyXattrs(src, dst);
+        return YES;
+    } else {
+        if (mkdir(dst, (srcStat.st_mode & 07777) ? (srcStat.st_mode & 07777) : FOUNDATION_DIR_MODE) != 0) {
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(errno, YES);
+            return NO;
+        }
+
+        NSArray *files = [self directoryContentsAtPath:fromPath];
+        NSInteger i, count = [files count];
+        for (i = 0; i < count; i++) {
+            NSString *name = [files objectAtIndex:i];
             if ([name isEqualToString:@"."] || [name isEqualToString:@".."])
                 continue;
-            
-            subsrc=[fromPath stringByAppendingPathComponent:name];
-            subdst=[toPath stringByAppendingPathComponent:name];
-            
-            if([self copyItemAtPath:subsrc toPath:subdst error:error] == NO) {
-                if (error != NULL) {
-                    //TODO set error
-                }
+            NSString *subsrc = [fromPath stringByAppendingPathComponent:name];
+            NSString *subdst = [toPath stringByAppendingPathComponent:name];
+            if (![self copyItemAtPath:subsrc toPath:subdst error:error])
                 return NO;
-            }
         }
-        
-        //if (chdir("..") != 0)
-        //    return [self _errorHandler:handler src:src dest:dest operation:@"copyPath: chdir(..)"];
+        chmod(dst, srcStat.st_mode & 07777);
+        NSFileManagerCopyXattrs(src, dst);
     }
-    
-    return YES;
 
+    return YES;
 }
 -(NSString *)currentDirectoryPath {
     char  path[MAXPATHLEN+1];
