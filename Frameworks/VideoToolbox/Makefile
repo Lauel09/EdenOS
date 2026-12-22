@@ -14,7 +14,8 @@ MK_INSTALLLIB = no
 SRCS = VideoToolbox.c
 HEADERS = VideoToolbox.h VTBase.h VTErrors.h VTSession.h \
 	VTDecompressionProperties.h VTCompressionProperties.h \
-	VTDecompressionSession.h VTCompressionSession.h
+	VTDecompressionSession.h VTCompressionSession.h \
+	VTPixelTransferSession.h
 RESOURCES = Info.plist
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -std=c11 -fblocks \

@@ -9,5 +9,17 @@
 #include <VideoToolbox/VTCompressionProperties.h>
 #include <VideoToolbox/VTDecompressionSession.h>
 #include <VideoToolbox/VTCompressionSession.h>
+#include <VideoToolbox/VTPixelTransferSession.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+VT_EXPORT Boolean VTIsHardwareDecodeSupported(CMVideoCodecType codecType);
+VT_EXPORT void VTRegisterSupplementalVideoDecoderIfAvailable(CMVideoCodecType codecType);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* EDEN_VIDEOTOOLBOX_H */
