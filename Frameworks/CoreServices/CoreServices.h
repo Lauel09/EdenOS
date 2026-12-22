@@ -15,6 +15,8 @@
 #ifndef __MACTYPES__
 typedef char *Ptr;
 typedef Ptr *Handle;
+typedef long Size;
+typedef void *SRefCon;
 #endif
 
 typedef UInt32 DescType;
@@ -45,6 +47,12 @@ typedef AEDescList AERecord;
 typedef AEDesc AEAddressDesc;
 typedef AERecord AppleEvent;
 typedef AppleEvent *AppleEventPtr;
+
+typedef SInt16 (*AEEventHandlerProcPtr)(const AppleEvent *theAppleEvent,
+                                        AppleEvent *reply,
+                                        SRefCon handlerRefcon);
+typedef AEEventHandlerProcPtr AEEventHandlerUPP;
+typedef struct OpaqueAEStreamRef *AEStreamRef;
 
 enum {
     typeBoolean = 'bool',
@@ -78,6 +86,11 @@ enum {
     typeApplicationBundleID = 'bund',
     typeApplicationURL = 'aprl',
     typeWildCard = '****'
+};
+
+enum {
+    keyDirectObject = '----',
+    keyErrorNumber = 'errn'
 };
 
 typedef SInt32 AESendMode;
@@ -114,7 +127,10 @@ enum {
     errAEDescNotFound = -1701,
     errAEWrongDataType = -1703,
     errAENotAEDesc = -1704,
-    errAEEventNotHandled = -1708
+    errAEEventNotHandled = -1708,
+    errAEHandlerNotFound = -1717,
+    errAEEventNotPermitted = -1743,
+    errAEEventWouldRequireUserConsent = -1744
 };
 
 #endif /* __AEDATAMODEL__ */
@@ -238,6 +254,7 @@ extern OSStatus FSPathMakeRefWithOptions(const UInt8 *path, OptionBits options, 
 extern OSErr    FSGetCatalogInfo(const FSRef *ref, FSCatalogInfoBitmap whichInfo, FSCatalogInfo *catalogInfo, HFSUniStr255 *outName, void *fsSpec, FSRef *parentRef);
 extern OSStatus FSCopyObjectSync(const FSRef *source, const FSRef *destDir, CFStringRef destName, FSRef *target, OptionBits options);
 extern OSStatus UCConvertSecondsToCFAbsoluteTime(UInt32 seconds, CFAbsoluteTime *outAbsoluteTime);
+extern OSStatus CSBackupSetItemExcluded(CFURLRef item, Boolean exclude, Boolean excludeByPath);
 
 extern const CFStringRef kUTTypeApplication;
 extern const CFStringRef kUTTypeBundle;
@@ -306,8 +323,65 @@ extern CFTypeRef LSSharedFileListItemCopyProperty(LSSharedFileListItemRef inItem
 #endif
 
 /* Apple Events (AE.framework) */
-extern OSStatus AESendMessage(const AppleEvent *event, AppleEvent *reply, AESendMode sendMode, long timeOutInTicks);
-extern OSErr    AEGetParamDesc(const AppleEvent *theAppleEvent, AEKeyword theAEKeyword, DescType desiredType, AEDesc *result);
+extern OSErr AECreateDesc(DescType typeCode, const void *dataPtr, Size dataSize, AEDesc *result);
+extern OSErr AEDisposeDesc(AEDesc *theAEDesc);
+extern Size AEGetDescDataSize(const AEDesc *theAEDesc);
+extern OSErr AEGetDescData(const AEDesc *theAEDesc, void *dataPtr, Size maximumSize);
+extern OSErr AECreateAppleEvent(AEEventClass theAEEventClass,
+                                AEEventID theAEEventID,
+                                const AEAddressDesc *target,
+                                AEReturnID returnID,
+                                AETransactionID transactionID,
+                                AppleEvent *result);
+extern OSErr AEPutParamPtr(AppleEvent *theAppleEvent,
+                           AEKeyword theAEKeyword,
+                           DescType typeCode,
+                           const void *dataPtr,
+                           Size dataSize);
+extern OSErr AEPutParamDesc(AppleEvent *theAppleEvent,
+                            AEKeyword theAEKeyword,
+                            const AEDesc *theAEDesc);
+extern OSErr AEGetParamDesc(const AppleEvent *theAppleEvent,
+                            AEKeyword theAEKeyword,
+                            DescType desiredType,
+                            AEDesc *result);
+extern OSErr AEGetParamPtr(const AppleEvent *theAppleEvent,
+                           AEKeyword theAEKeyword,
+                           DescType desiredType,
+                           DescType *actualType,
+                           void *dataPtr,
+                           Size maximumSize,
+                           Size *actualSize);
+extern OSErr AEInstallEventHandler(AEEventClass theAEEventClass,
+                                   AEEventID theAEEventID,
+                                   AEEventHandlerUPP handler,
+                                   SRefCon handlerRefcon,
+                                   Boolean isSysHandler);
+extern OSErr AERemoveEventHandler(AEEventClass theAEEventClass,
+                                  AEEventID theAEEventID,
+                                  AEEventHandlerUPP handler,
+                                  Boolean isSysHandler);
+extern OSStatus AEDeterminePermissionToAutomateTarget(const AEAddressDesc *target,
+                                                      AEEventClass theAEEventClass,
+                                                      AEEventID theAEEventID,
+                                                      Boolean askUserIfNeeded);
+extern AEStreamRef AEStreamCreateEvent(AEEventClass clazz,
+                                       AEEventID id,
+                                       DescType targetType,
+                                       const void *targetData,
+                                       Size targetLength,
+                                       SInt16 returnID,
+                                       SInt32 transactionID);
+extern OSStatus AEStreamWriteKeyDesc(AEStreamRef ref,
+                                     AEKeyword key,
+                                     DescType newType,
+                                     const void *data,
+                                     Size length);
+extern OSStatus AEStreamClose(AEStreamRef ref, AEDesc *desc);
+extern OSStatus AESendMessage(const AppleEvent *event,
+                              AppleEvent *reply,
+                              AESendMode sendMode,
+                              long timeOutInTicks);
 
 /* CarbonCore Gestalt */
 enum {

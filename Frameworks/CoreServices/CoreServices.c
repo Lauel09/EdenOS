@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 _Static_assert(sizeof(FSRef) == 80, "FSRef must be 80 bytes");
@@ -639,6 +640,60 @@ OSStatus FSCopyObjectSync(const FSRef *source,
     }
     if (target != NULL) {
         (void)FSPathMakeRefWithOptions((const UInt8 *)dstPath, kFSPathMakeRefDoNotFollowLeafSymlink, target, NULL);
+    }
+    return 0;
+}
+
+/* =========================================================================
+ * CarbonCore BackupCore: CSBackupSetItemExcluded
+ * ========================================================================= */
+OSStatus CSBackupSetItemExcluded(CFURLRef item, Boolean exclude, Boolean excludeByPath)
+{
+    (void)excludeByPath;
+    if (item == NULL) {
+        return paramErr;
+    }
+
+    char path[PATH_MAX];
+    if (!CFURLGetFileSystemRepresentation(item, true, (UInt8 *)path, (CFIndex)sizeof(path)) ||
+        path[0] == '\0') {
+        return paramErr;
+    }
+
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        return (OSStatus)(100000 + errno); /* kPOSIXErrorBase + errno */
+    }
+
+    static const char kBackupExcludeXattr[] = "com.apple.metadata:com_apple_backup_excludeItem";
+    /* Standard 61-byte bplist00 encoding of "com.apple.backupd". */
+    static const uint8_t kBackupExcludePlist[61] = {
+        'b', 'p', 'l', 'i', 's', 't', '0', '0',
+        0x5F, 0x10, 0x11,
+        'c', 'o', 'm', '.', 'a', 'p', 'p', 'l', 'e', '.', 'b', 'a', 'c', 'k', 'u', 'p', 'd',
+        0x08,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1C
+    };
+
+    if (exclude) {
+        if (setxattr(path, kBackupExcludeXattr, kBackupExcludePlist, sizeof(kBackupExcludePlist),
+                     0, XATTR_NOFOLLOW) != 0) {
+            if (errno == ENOTSUP || errno == EOPNOTSUPP) {
+                return 0;
+            }
+            return (OSStatus)(100000 + errno);
+        }
+        return 0;
+    }
+
+    if (removexattr(path, kBackupExcludeXattr, XATTR_NOFOLLOW) != 0) {
+        if (errno == ENOATTR || errno == ENOENT || errno == ENOTSUP || errno == EOPNOTSUPP) {
+            return 0;
+        }
+        return (OSStatus)(100000 + errno);
     }
     return 0;
 }

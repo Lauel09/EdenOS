@@ -1,11 +1,22 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreServices/CoreServices.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/xattr.h>
+#include <unistd.h>
 
 static int g_checks = 0;
 static int g_fails = 0;
+
+static OSErr dummy_ae_handler(const AppleEvent *ev, AppleEvent *reply, SRefCon refcon) {
+    (void)ev;
+    (void)reply;
+    (void)refcon;
+    return noErr;
+}
 
 static void check_bool(const char *name, int cond) {
     g_checks++;
@@ -273,6 +284,133 @@ int main(void) {
             CFRelease(targetURL);
         }
         CFRelease(list);
+    }
+
+    /* 5. Apple Events (AE) descriptor, record, handler, permission & stream APIs */
+    {
+        AEDesc d = {typeNull, NULL};
+        OSErr rc = AECreateDesc(typeUTF8Text, "hello-ae", 8, &d);
+        Size sz = AEGetDescDataSize(&d);
+        char buf[32] = {0};
+        OSErr rcGet = AEGetDescData(&d, buf, sizeof(buf));
+        char small[4] = {0};
+        OSErr rcTrunc = AEGetDescData(&d, small, 3);
+        OSErr rcDisp = AEDisposeDesc(&d);
+        check_bool("ae_desc_roundtrip", rc == noErr && sz == 8 && rcGet == noErr &&
+                                            strcmp(buf, "hello-ae") == 0 && rcTrunc == noErr &&
+                                            strcmp(small, "hel") == 0 && rcDisp == noErr &&
+                                            d.descriptorType == typeNull && d.dataHandle == NULL);
+
+        AEDesc emptyD = {typeNull, NULL};
+        check_bool("ae_desc_empty_dispose",
+                   AEGetDescDataSize(&emptyD) == 0 && AEDisposeDesc(&emptyD) == noErr);
+
+        AppleEvent ev = {typeNull, NULL};
+        OSErr rcEv =
+            AECreateAppleEvent('aevt', 'odoc', NULL, kAutoGenerateReturnID, kAnyTransactionID, &ev);
+        OSErr rcPut1 = AEPutParamPtr(&ev, keyDirectObject, typeUTF8Text, "direct-param", 12);
+        SInt32 num = 42;
+        AEDesc numDesc = {typeNull, NULL};
+        (void)AECreateDesc(typeSInt32, &num, (Size)sizeof(num), &numDesc);
+        OSErr rcPut2 = AEPutParamDesc(&ev, 'num1', &numDesc);
+        (void)AEDisposeDesc(&numDesc);
+
+        DescType actType = 0;
+        Size actSize = 0;
+        char pbuf[32] = {0};
+        OSErr rcGetP1 = AEGetParamPtr(&ev, keyDirectObject, typeUTF8Text, &actType, pbuf,
+                                      (Size)sizeof(pbuf), &actSize);
+
+        DescType actType2 = 0;
+        Size actSize2 = 0;
+        SInt32 gotNum = 0;
+        OSErr rcGetP2 = AEGetParamPtr(&ev, 'num1', typeWildCard, &actType2, &gotNum,
+                                      (Size)sizeof(gotNum), &actSize2);
+
+        AEDesc gotDesc = {typeNull, NULL};
+        OSErr rcGetD = AEGetParamDesc(&ev, keyDirectObject, typeUTF8Text, &gotDesc);
+        Size gotDescSz = AEGetDescDataSize(&gotDesc);
+        (void)AEDisposeDesc(&gotDesc);
+
+        OSErr rcMiss =
+            AEGetParamPtr(&ev, 'zzzz', typeWildCard, &actType, pbuf, (Size)sizeof(pbuf), &actSize);
+        (void)AEDisposeDesc(&ev);
+
+        check_bool("ae_apple_event_params",
+                   rcEv == noErr && rcPut1 == noErr && rcPut2 == noErr && rcGetP1 == noErr &&
+                       actType == typeUTF8Text && actSize == 12 &&
+                       strcmp(pbuf, "direct-param") == 0 && rcGetP2 == noErr &&
+                       actType2 == typeSInt32 && actSize2 == 4 && gotNum == 42 && rcGetD == noErr &&
+                       gotDescSz == 12 && rcMiss == errAEDescNotFound);
+
+        OSErr rcInst =
+            AEInstallEventHandler('eden', 'test', dummy_ae_handler, (SRefCon)0x1234, false);
+        OSErr rcRem1 = AERemoveEventHandler('eden', 'test', dummy_ae_handler, false);
+        OSErr rcRem2 = AERemoveEventHandler('eden', 'test', dummy_ae_handler, false);
+        check_bool("ae_handler_install_remove",
+                   rcInst == noErr && rcRem1 == noErr && rcRem2 == errAEHandlerNotFound);
+
+        OSStatus rcPermNull = AEDeterminePermissionToAutomateTarget(NULL, 'aevt', 'odoc', false);
+        pid_t pid = getpid();
+        AEAddressDesc selfTarget = {typeNull, NULL};
+        (void)AECreateDesc(typeKernelProcessID, &pid, (Size)sizeof(pid), &selfTarget);
+        OSStatus rcPermSelf =
+            AEDeterminePermissionToAutomateTarget(&selfTarget, 'aevt', 'odoc', false);
+        (void)AEDisposeDesc(&selfTarget);
+        check_bool("ae_determine_permission", rcPermNull == paramErr && rcPermSelf == noErr);
+
+        AEStreamRef st = AEStreamCreateEvent('aevt', 'odoc', typeNull, NULL, 0,
+                                             kAutoGenerateReturnID, kAnyTransactionID);
+        OSStatus rcWrite =
+            st ? AEStreamWriteKeyDesc(st, keyDirectObject, typeUTF8Text, "stream-val", 10)
+               : paramErr;
+        AEDesc stEv = {typeNull, NULL};
+        OSStatus rcClose = st ? AEStreamClose(st, &stEv) : paramErr;
+        char sbuf[32] = {0};
+        Size ssz = 0;
+        DescType stype = 0;
+        OSErr rcStGet = AEGetParamPtr(&stEv, keyDirectObject, typeUTF8Text, &stype, sbuf,
+                                      (Size)sizeof(sbuf), &ssz);
+        (void)AEDisposeDesc(&stEv);
+        check_bool("ae_stream_event_roundtrip",
+                   st != NULL && rcWrite == noErr && rcClose == noErr && rcStGet == noErr &&
+                       stype == typeUTF8Text && ssz == 10 && strcmp(sbuf, "stream-val") == 0);
+    }
+
+    /* 6. Time Machine backup exclusion (CSBackupSetItemExcluded) */
+    {
+        char tmpl[] = "/tmp/eden_backup_test_XXXXXX";
+        int fd = mkstemp(tmpl);
+        int backupOk = 0;
+        if (fd >= 0) {
+            close(fd);
+            CFStringRef pathStr =
+                CFStringCreateWithCString(kCFAllocatorDefault, tmpl, kCFStringEncodingUTF8);
+            CFURLRef fileUrl = CFURLCreateWithFileSystemPath(kCFAllocatorDefault, pathStr,
+                                                             kCFURLPOSIXPathStyle, false);
+            OSStatus rc1 = CSBackupSetItemExcluded(fileUrl, true, false);
+            OSStatus rc2 = CSBackupSetItemExcluded(fileUrl, false, false);
+            OSStatus rc3 = CSBackupSetItemExcluded(fileUrl, false, false);
+
+            CFURLRef missingUrl = CFURLCreateWithFileSystemPath(
+                kCFAllocatorDefault, CFSTR("/tmp/eden_backup_nonexistent_999999"),
+                kCFURLPOSIXPathStyle, false);
+            OSStatus rcMissing = CSBackupSetItemExcluded(missingUrl, true, false);
+
+            backupOk = (rc1 == noErr && rc2 == noErr && rc3 == noErr && rcMissing != noErr);
+
+            if (missingUrl) {
+                CFRelease(missingUrl);
+            }
+            if (fileUrl) {
+                CFRelease(fileUrl);
+            }
+            if (pathStr) {
+                CFRelease(pathStr);
+            }
+            unlink(tmpl);
+        }
+        check_bool("cs_backup_set_item_excluded", backupOk);
     }
 
     printf("CHECKS=%d\n", g_checks);
