@@ -1,11 +1,11 @@
 # App Scoreboard
 
-Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 2 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
+Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 1 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
 
 | # | App | Its main job | Load gaps | Launch | Job | Soak |
 |---:|---|---|---|---|---|---|
 | 1 | `alacritty` 0.17.0 | run a shell command and scroll its output | 0 / 0 | PASS (`81581f724`) | PASS (`81581f724`) | PASS (`81581f724`) |
-| 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 11 | PASS (`APP-HEXFIEND-1`) | PASS (`APP-HEXFIEND-1`) | PASS (`APP-HEXFIEND-1`) |
+| 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 11 | PASS (`APP-HEXFIEND-1`) | FAIL (`P1-LIVE-52`: typing in the hex pane aborts on `enclosingMenuItem`, `QA-DESKTOP-38`) | PASS (`APP-HEXFIEND-1`) |
 | 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | FAIL (`APP-MACVIM-2`: AppKit startup+NSColor landed; Vim E254 caused by `Foundation` `W5CFToFoundation` `CFString` keys in `NSDictionary_mapTable`) | FAIL (`APP-MACVIM-2`) | FAIL (`APP-MACVIM-2`) |
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 5 | ? | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 0 / 15 | ? | ? | ? |
