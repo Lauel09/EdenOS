@@ -715,6 +715,76 @@ static inline void ca_alacritty_surface_crop(int titled, int32_t win_h, const ch
         *out_crop_bot = bot;
 }
 
+/* P2-LIVE-25: Compute source IOSurface row range [y0, y0 + span) directly in
+ * backing-surface pixel coordinates (independent of resized window height rh)
+ * so bottom-right resize at @2x never inflates crop_top_px when rh < sh or
+ * exposes client NSThemeFrame chrome when rh > sh. */
+static inline void ca_surface_crop_src_rows(uint32_t surf_h, int32_t crop_top_px,
+                                            int32_t crop_bot_px, uint32_t *out_y0,
+                                            uint32_t *out_span) {
+    uint32_t y0 = 0;
+    uint32_t yb = 0;
+    if (surf_h == 0) {
+        if (out_y0 != NULL)
+            *out_y0 = 0;
+        if (out_span != NULL)
+            *out_span = 0;
+        return;
+    }
+    if (crop_top_px > 0) {
+        y0 = ((uint32_t)crop_top_px < surf_h) ? (uint32_t)crop_top_px : (surf_h - 1u);
+    }
+    if (crop_bot_px > 0) {
+        uint32_t rem = (surf_h > y0 + 1u) ? (surf_h - y0 - 1u) : 0u;
+        yb = ((uint32_t)crop_bot_px <= rem) ? (uint32_t)crop_bot_px : rem;
+    }
+    uint32_t span = (surf_h > y0 + yb) ? (surf_h - y0 - yb) : 1u;
+    if (out_y0 != NULL)
+        *out_y0 = y0;
+    if (out_span != NULL)
+        *out_span = span;
+}
+
+static inline void ca_surface_crop_uv_y(uint32_t surf_h, int32_t crop_top_px, int32_t crop_bot_px,
+                                        float *out_uv_off_y, float *out_uv_scale_y) {
+    if (surf_h == 0 || (crop_top_px <= 0 && crop_bot_px <= 0)) {
+        if (out_uv_off_y != NULL)
+            *out_uv_off_y = 0.0f;
+        if (out_uv_scale_y != NULL)
+            *out_uv_scale_y = 1.0f;
+        return;
+    }
+    uint32_t y0 = 0, span = 0;
+    ca_surface_crop_src_rows(surf_h, crop_top_px, crop_bot_px, &y0, &span);
+    if (out_uv_off_y != NULL)
+        *out_uv_off_y = (float)y0 / (float)surf_h;
+    if (out_uv_scale_y != NULL)
+        *out_uv_scale_y = (float)span / (float)surf_h;
+}
+
+/* P1-LIVE-51: Clamp normal non-menubar/non-fullscreen window Y below the top
+ * Menu Bar (CSD: y >= mb_h; SSD: y >= mb_h + tb_h) so AppKit CSD windows such
+ * as Hex Fiend cannot place their titlebar behind the Menu Bar, while exempting
+ * fullscreen windows, menubar extras, high-level overlays (Dock/MenuBar/Shield),
+ * and thin untitled menu-bar strip windows. */
+static inline int32_t sls_clamp_window_y_below_menubar(int32_t y, int32_t w, int32_t h, int titled,
+                                                       int menubar_extra, int32_t level,
+                                                       uint32_t disp_w, uint32_t disp_h,
+                                                       float backing_scale) {
+    if (menubar_extra != 0 || level >= 20)
+        return y;
+    if (disp_w > 0 && disp_h > 0 && w >= (int32_t)disp_w && h >= (int32_t)disp_h)
+        return y;
+    double sc = hm_clamp_scale((double)(backing_scale >= 1.0f ? backing_scale : 1.0f));
+    int32_t mb_h = hm_pt_to_px((double)CA_MENUBAR_HEIGHT, sc);
+    int32_t tb_h = hm_pt_to_px((double)CA_TITLEBAR_HEIGHT, sc);
+    int32_t strip_tol = hm_pt_to_px(4.0, sc);
+    if (!titled && h > 0 && h <= mb_h + strip_tol)
+        return y;
+    int32_t min_y = titled ? (mb_h + tb_h) : mb_h;
+    return (y < min_y) ? min_y : y;
+}
+
 /* P2-LIVE-1: Optically center single-line chrome text (titlebar/menubar) in
  * Quartz bottom-left coordinates [0, box_h] using capHeight when available,
  * clamped so ascenders and descenders never clip at 1x (26px) or 2x (52px). */

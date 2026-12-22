@@ -1410,19 +1410,11 @@ static void blit_iosurface_rounded_cropped_opaque_bgra(
         r = (float)rw * 0.5f;
     if (r > (float)rh * 0.5f)
         r = (float)rh * 0.5f;
-    size_t src_y0 = 0;
-    if (crop_top_px > 0) {
-        src_y0 = (size_t)(((int64_t)crop_top_px * (int64_t)sh + rh / 2) / rh);
-        if (src_y0 >= sh)
-            src_y0 = sh - 1;
-    }
-    size_t src_y_bot = 0;
-    if (crop_bottom_px > 0) {
-        src_y_bot = (size_t)(((int64_t)crop_bottom_px * (int64_t)sh + rh / 2) / rh);
-        if (src_y0 + src_y_bot >= sh)
-            src_y_bot = (sh > src_y0 + 1) ? (sh - src_y0 - 1) : 0;
-    }
-    size_t sy_span = (sh > src_y0 + src_y_bot) ? (sh - src_y0 - src_y_bot) : 1;
+    uint32_t src_y0_u32 = 0;
+    uint32_t sy_span_u32 = 0;
+    ca_surface_crop_src_rows((uint32_t)sh, crop_top_px, crop_bottom_px, &src_y0_u32, &sy_span_u32);
+    size_t src_y0 = (size_t)src_y0_u32;
+    size_t sy_span = (size_t)sy_span_u32;
 
     if (src_base != NULL && sw > 0 && sh > 0 && sy_span > 0 && sbpr >= sw * 4) {
         int is_1to1_x = (rw == (int32_t)sw);
@@ -3083,8 +3075,11 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
             int32_t crop_top = 0;
             int32_t crop_bot = 0;
-            ca_alacritty_surface_crop(wins[i].titled, wins[i].h, wins[i].title,
-                                      g_disp.backing_scale, &crop_top, &crop_bot);
+            int32_t surf_h = wins[i].h;
+            if (wins[i].surface != NULL)
+                surf_h = (int32_t)IOSurfaceGetHeight(wins[i].surface);
+            ca_alacritty_surface_crop(wins[i].titled, surf_h, wins[i].title, g_disp.backing_scale,
+                                      &crop_top, &crop_bot);
             int force_opaque = ca_window_should_force_opaque(wins[i].opaque, has_backdrop);
             if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
                 if (force_opaque) {

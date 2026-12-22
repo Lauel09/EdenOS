@@ -1296,6 +1296,14 @@ static void reply_retcode(mach_port_t reply_port, int req_id, int ret) {
     send_simple(reply_port, 0, req_id, 0, w, 3, 36);
 }
 
+static int32_t sls_clamp_win_y(int32_t y, int32_t w, int32_t h, int titled, int menubar_extra,
+                               int32_t level) {
+    uint32_t dw = 0, dh = 0;
+    float sc = 1.0f;
+    ca_render_server_get_display_metrics(NULL, &dw, &dh, &sc);
+    return sls_clamp_window_y_below_menubar(y, w, h, titled, menubar_extra, level, dw, dh, sc);
+}
+
 static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
     int x, y, w, ht;
     region_from_msg(h, &x, &y, &w, &ht);
@@ -1323,13 +1331,12 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h, struct sc
              * draggable Harmony titlebar even when winit/AppKit skips set_title. */
             if (conn != NULL && strcasestr(conn->app_name, "alacritty") != NULL && w >= 160 &&
                 ht >= 100) {
-                int min_y =
-                    ca_render_server_get_menubar_height() + ca_render_server_get_titlebar_height();
                 g_wins[i].titled = 1;
                 snprintf(g_wins[i].title, CA_TITLE_MAX, "Alacritty");
-                if (g_wins[i].y < min_y)
-                    g_wins[i].y = min_y;
             }
+            g_wins[i].y = sls_clamp_win_y(g_wins[i].y, g_wins[i].w, g_wins[i].h, g_wins[i].titled,
+                                          g_wins[i].menubar_extra, g_wins[i].level);
+            y = g_wins[i].y;
             break;
         }
     }
@@ -1559,7 +1566,7 @@ static void handle_30006(mach_msg_header_t *h) {
     struct swin *s = swin_find(w[8]);
     if (s != NULL) {
         int nx = (int)w[9];
-        int ny = (int)w[10];
+        int ny = sls_clamp_win_y((int32_t)w[10], s->w, s->h, s->titled, s->menubar_extra, s->level);
         if (nx != s->x || ny != s->y) {
             if (s->onscreen && s->surface != NULL) {
                 mark_win_dirty_locked(s);
@@ -1586,6 +1593,7 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h) {
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(wid);
     if (s != NULL) {
+        y = sls_clamp_win_y(y, w, ht, s->titled, s->menubar_extra, s->level);
         if (s->x != x || s->y != y || s->w != w || s->h != ht) {
             if (s->onscreen && s->surface != NULL) {
                 mark_win_dirty_locked(s);
@@ -1835,14 +1843,11 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         rep.height = (uint32_t)IOSurfaceGetHeight(surf);
         if (!s->titled && s->level == 0 && !s->menubar_extra && s->w >= 160 && s->h >= 100 &&
             s->conn != NULL && strcasestr(s->conn->app_name, "alacritty") != NULL) {
-            int min_y =
-                ca_render_server_get_menubar_height() + ca_render_server_get_titlebar_height();
             s->titled = 1;
             if (s->title[0] == '\0')
                 snprintf(s->title, CA_TITLE_MAX, "Alacritty");
-            if (s->y < min_y)
-                s->y = min_y;
         }
+        s->y = sls_clamp_win_y(s->y, s->w, s->h, s->titled, s->menubar_extra, s->level);
     }
     if (s->onscreen) {
         wm_recompute_focus_locked();
@@ -1903,6 +1908,14 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
                 s->opaque = op;
                 changed = 1;
             }
+        }
+        int32_t clamped_y =
+            sls_clamp_win_y(s->y, s->w, s->h, s->titled, s->menubar_extra, s->level);
+        if (clamped_y != s->y) {
+            if (s->onscreen && s->surface != NULL)
+                mark_win_dirty_locked(s);
+            s->y = clamped_y;
+            changed = 1;
         }
         if (changed && s->onscreen && s->surface != NULL) {
             uint32_t old_fwid = g_focused_wid;
@@ -2351,11 +2364,14 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h) {
         }
         s->titled = new_titled;
         memcpy(s->title, new_title, CA_TITLE_MAX);
-        if (s->titled && s->level == 0 && !s->menubar_extra) {
-            int min_y =
-                ca_render_server_get_menubar_height() + ca_render_server_get_titlebar_height();
-            if (s->y < min_y)
-                s->y = min_y;
+        int32_t clamped_y =
+            sls_clamp_win_y(s->y, s->w, s->h, s->titled, s->menubar_extra, s->level);
+        if (clamped_y != s->y) {
+            if (!dirty && s->onscreen && s->surface != NULL) {
+                mark_win_dirty_locked(s);
+                dirty = 1;
+            }
+            s->y = clamped_y;
         }
         if (changed) {
             fprintf(stderr, "W7SKY set_title wid=%u titled=%d title=%s\n", s->wid, s->titled,
@@ -2862,7 +2878,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         if (req->w >= WM_MIN_WIN_W && req->h >= WM_MIN_WIN_H) {
             mark_win_dirty_locked(s);
             s->x = req->x;
-            s->y = req->y;
+            s->y = sls_clamp_win_y(req->y, req->w, req->h, s->titled, s->menubar_extra, s->level);
             s->w = req->w;
             s->h = req->h;
             s->zoomed = 0;
@@ -3977,9 +3993,6 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 int ry = g_resize_orig_y;
                 int r_w = g_resize_orig_w;
                 int r_h = g_resize_orig_h;
-                int mb_h = ca_render_server_get_menubar_height();
-                int tb_h = ca_render_server_get_titlebar_height();
-                int min_y = rw->titled ? (mb_h + tb_h) : mb_h;
                 if (g_resize_part == WM_PART_RESIZE_R || g_resize_part == WM_PART_RESIZE_TR ||
                     g_resize_part == WM_PART_RESIZE_BR) {
                     r_w = g_resize_orig_w + dx;
@@ -4005,9 +4018,9 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 if (g_resize_part == WM_PART_RESIZE_T || g_resize_part == WM_PART_RESIZE_TL ||
                     g_resize_part == WM_PART_RESIZE_TR) {
                     int bot_edge = g_resize_orig_y + g_resize_orig_h;
-                    ry = g_resize_orig_y + dy;
-                    if (ry < min_y)
-                        ry = min_y;
+                    ry = sls_clamp_win_y(g_resize_orig_y + dy, r_w,
+                                         bot_edge - (g_resize_orig_y + dy), rw->titled,
+                                         rw->menubar_extra, rw->level);
                     r_h = bot_edge - ry;
                     if (r_h < WM_MIN_WIN_H) {
                         r_h = WM_MIN_WIN_H;
@@ -4038,12 +4051,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             struct swin *dw = swin_find(g_drag_wid);
             if (dw != NULL && dw->onscreen) {
                 int wx = nx - g_drag_off_x;
-                int wy = ny - g_drag_off_y;
-                int mb_h = ca_render_server_get_menubar_height();
-                int tb_h = ca_render_server_get_titlebar_height();
-                int min_y = dw->titled ? (mb_h + tb_h) : mb_h;
-                if (wy < min_y)
-                    wy = min_y;
+                int wy = sls_clamp_win_y(ny - g_drag_off_y, dw->w, dw->h, dw->titled,
+                                         dw->menubar_extra, dw->level);
                 if (wy > (int)disp_h - 20)
                     wy = (int)disp_h - 20;
                 if (wx < -(dw->w - 32))
