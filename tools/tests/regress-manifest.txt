@@ -33,6 +33,7 @@ tier1 | P7-T9-menubar-sui   | both | sh tools/tests/HB-P7-menubar-statusitem-gat
 tier1 | P7-T10-login-logout | both | sh tools/tests/HB-P7-login-logout-lifecycle-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-5-staging   | both | sh tools/tests/HB-P0-LIVE-5-staging-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-19-console  | both | sh tools/tests/unittests/hid/p0_live19_console_leak_gate.sh --arch {ARCH}
+tier1 | P8-WEB-2a-wpe-deps  | both | sh tools/tests/HB-P8-WEB-2a-wpe-deps-gate.sh --arch {ARCH}
 
 # --- Tier 2: Desktop Multi-Resolution Image Staging & Dry-Run Matrix ---
 tier2 | DESK-RES-1280-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1280x800 --hidpi 1 --autologin --dry-run
