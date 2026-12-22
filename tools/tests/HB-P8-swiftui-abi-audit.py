@@ -213,9 +213,12 @@ def get_host_app_swiftui_intersection():
 
 def normalize_swiftui_core_alias(sym: str) -> str:
     """Allow matching SwiftUI symbols implemented in SwiftUICore (re-exported by SwiftUI)."""
-    if sym.startswith("_$s11SwiftUICore"):
-        return "_$s7SwiftUI" + sym[len("_$s11SwiftUICore"):]
-    return sym
+    # SwiftUI extensions on SwiftUICore types mangle as _$s11SwiftUICore<Type>0A2UIE<member>
+    # or _$s11SwiftUICore<Type>7SwiftUIE<member>
+    out = sym.replace("11SwiftUICore", "7SwiftUI")
+    out = out.replace("0A2UIE", "")
+    out = out.replace("7SwiftUIE", "")
+    return out
 
 
 def categorize_symbol(sym: str) -> str:

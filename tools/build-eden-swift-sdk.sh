@@ -155,7 +155,7 @@ stage_arch() {
         target="x86_64-apple-macos15.0"
         sysroot="$BUILD/sysroot-amd64"
         sdk_dir="$BUILD/sdk-edenos-amd64"
-        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2"
+        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma"
     fi
 
     echo "==> [build-eden-swift-sdk][$arch] Verifying sysroot binaries ($slice_arch)"

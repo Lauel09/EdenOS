@@ -40,3 +40,4 @@ tier2 | DESK-RES-1920-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH}
 tier2 | DESK-RES-2560-2x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 2560x1600 --hidpi 2 --autologin --dry-run
 tier2 | P8-FILER-atlas      | both | sh tools/tests/HB-P8-filer-gate.sh --arch {ARCH}
 tier2 | P1-LIVE-19-hidpi-gl | both | sh tools/tests/HB-L6-alacritty-gate.sh --arch {ARCH}
+tier2 | P8-SUI-4-swiftui-visual | both | sh tools/tests/HB-P8-swiftui-visual-gate.sh --arch {ARCH} --reuse-img

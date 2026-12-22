@@ -227,7 +227,12 @@ open class NSHostingView<Content: View>: NSView {
             latestDisplayList = viewGraphHost.renderDisplayList(in: bounds.size)
         }
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        renderer.render(latestDisplayList, into: ctx, pressedIdentifier: nil)
+        renderer.render(
+            latestDisplayList,
+            into: ctx,
+            pressedIdentifier: nil,
+            displayScale: viewGraphHost.environment.displayScale
+        )
     }
 
     open override func mouseDown(with event: NSEvent) {

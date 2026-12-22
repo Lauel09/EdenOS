@@ -263,7 +263,7 @@ struct HarmonyShowcaseView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(.primary)
                     }
-                    Text("Local-first • Zero telemetry • 60 Hz")
+                    Text("Local-first • Zero telemetry")
                         .font(.system(size: 10, weight: .regular))
                         .foregroundColor(.secondary)
                 }
@@ -272,7 +272,7 @@ struct HarmonyShowcaseView: View {
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
             }
             .padding(16)
-            .frame(width: 216)
+            .frame(width: 224)
             .frame(maxHeight: .infinity, alignment: .topLeading)
             .background(palette.sidebarBg)
 
@@ -390,6 +390,7 @@ struct HarmonyShowcaseView: View {
                                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                     .foregroundColor(palette.indigo)
                             }
+                            .frame(width: 268)
                             HStack(spacing: 8) {
                                 Button("-") {
                                     model.stepSlider(-15)
@@ -401,12 +402,12 @@ struct HarmonyShowcaseView: View {
                                 ZStack(alignment: .leading) {
                                     Capsule()
                                         .fill(palette.hairline)
-                                        .frame(width: 170, height: 8)
+                                        .frame(width: 192, height: 8)
                                     Capsule()
                                         .fill(palette.indigo)
-                                        .frame(width: max(18, CGFloat(model.sliderLevel) * 1.7), height: 8)
+                                        .frame(width: max(18, CGFloat(model.sliderLevel) * 1.92), height: 8)
                                 }
-                                .frame(width: 170, height: 12)
+                                .frame(width: 192, height: 12)
 
                                 Button("+") {
                                     model.stepSlider(15)
@@ -416,7 +417,9 @@ struct HarmonyShowcaseView: View {
                                 .accessibilityIdentifier("slider-plus-btn")
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(width: 280, alignment: .leading)
+
+                        Spacer()
 
                         // Interactive Toggle
                         VStack(alignment: .leading, spacing: 6) {
@@ -639,8 +642,9 @@ private final class ShowcaseDelegate: NSObject, NSApplicationDelegate {
 
         let wf = win.frame
         let cf = win.contentRect(forFrameRect: wf)
+        let sf = win.screen?.frame ?? NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let stats = hv.attributeGraphStats
-        print("SUI4_READY win=(\(Int(wf.origin.x)),\(Int(wf.origin.y)),\(Int(wf.size.width)),\(Int(wf.size.height))) content=(\(Int(cf.origin.x)),\(Int(cf.origin.y)),\(Int(cf.size.width)),\(Int(cf.size.height))) mode=\(startDark ? "dark" : "light") bodyEvals=\(stats.bodyEvaluations)")
+        print("SUI4_READY win=(\(Int(wf.origin.x)),\(Int(wf.origin.y)),\(Int(wf.size.width)),\(Int(wf.size.height))) content=(\(Int(cf.origin.x)),\(Int(cf.origin.y)),\(Int(cf.size.width)),\(Int(cf.size.height))) screen=(\(Int(sf.size.width)),\(Int(sf.size.height))) scale=\(win.backingScaleFactor) mode=\(startDark ? "dark" : "light") bodyEvals=\(stats.bodyEvaluations)")
         fflush(nil)
     }
 

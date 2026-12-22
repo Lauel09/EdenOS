@@ -52,7 +52,8 @@ public final class DisplayListRenderer {
         CGColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
     }
 
-    public func render(_ displayList: DisplayList, into ctx: CGContext, pressedIdentifier: String?) {
+    public func render(_ displayList: DisplayList, into ctx: CGContext, pressedIdentifier: String?, displayScale: CGFloat = 2.0) {
+        let scale = max(1.0, displayScale.isFinite ? displayScale : 2.0)
         ctx.saveGState()
         ctx.setShouldAntialias(true)
         ctx.setAllowsAntialiasing(true)
@@ -94,31 +95,31 @@ public final class DisplayListRenderer {
                 switch mat.kind {
                 case .ultraThin, .thin:
                     fillRGBA = isDark
-                        ? ResolvedRGBA(red: 0.133, green: 0.157, blue: 0.149, alpha: blurEnabled ? 0.72 : 0.96)
-                        : ResolvedRGBA(red: 0.988, green: 0.984, blue: 0.973, alpha: blurEnabled ? 0.76 : 0.97)
+                        ? ResolvedRGBA(red: 0.110, green: 0.133, blue: 0.125, alpha: blurEnabled ? 0.74 : 0.98)
+                        : ResolvedRGBA(red: 0.992, green: 0.988, blue: 0.978, alpha: blurEnabled ? 0.76 : 0.98)
                     borderRGBA = isDark
-                        ? ResolvedRGBA(red: 0.235, green: 0.282, blue: 0.267, alpha: 0.90)
-                        : ResolvedRGBA(red: 0.855, green: 0.843, blue: 0.808, alpha: 0.95)
+                        ? ResolvedRGBA(red: 0.215, green: 0.262, blue: 0.246, alpha: 0.96)
+                        : ResolvedRGBA(red: 0.855, green: 0.843, blue: 0.808, alpha: 0.96)
                 case .regular, .bar:
                     fillRGBA = isDark
-                        ? ResolvedRGBA(red: 0.118, green: 0.141, blue: 0.133, alpha: blurEnabled ? 0.78 : 0.98)
-                        : ResolvedRGBA(red: 0.996, green: 0.994, blue: 0.988, alpha: blurEnabled ? 0.82 : 0.98)
+                        ? ResolvedRGBA(red: 0.125, green: 0.149, blue: 0.141, alpha: blurEnabled ? 0.78 : 0.99)
+                        : ResolvedRGBA(red: 0.996, green: 0.994, blue: 0.988, alpha: blurEnabled ? 0.82 : 0.99)
                     borderRGBA = isDark
-                        ? ResolvedRGBA(red: 0.220, green: 0.267, blue: 0.251, alpha: 1.0)
+                        ? ResolvedRGBA(red: 0.235, green: 0.285, blue: 0.268, alpha: 1.0)
                         : ResolvedRGBA(red: 0.835, green: 0.824, blue: 0.788, alpha: 1.0)
                 case .thick, .ultraThick:
                     fillRGBA = isDark
                         ? ResolvedRGBA(red: 0.102, green: 0.122, blue: 0.114, alpha: 1.0)
                         : ResolvedRGBA(red: 1.000, green: 0.998, blue: 0.994, alpha: 1.0)
                     borderRGBA = isDark
-                        ? ResolvedRGBA(red: 0.235, green: 0.282, blue: 0.267, alpha: 1.0)
+                        ? ResolvedRGBA(red: 0.245, green: 0.295, blue: 0.278, alpha: 1.0)
                         : ResolvedRGBA(red: 0.820, green: 0.808, blue: 0.773, alpha: 1.0)
                 @unknown default:
                     fillRGBA = isDark
-                        ? ResolvedRGBA(red: 0.118, green: 0.141, blue: 0.133, alpha: 0.98)
-                        : ResolvedRGBA(red: 0.996, green: 0.994, blue: 0.988, alpha: 0.98)
+                        ? ResolvedRGBA(red: 0.125, green: 0.149, blue: 0.141, alpha: 0.99)
+                        : ResolvedRGBA(red: 0.996, green: 0.994, blue: 0.988, alpha: 0.99)
                     borderRGBA = isDark
-                        ? ResolvedRGBA(red: 0.220, green: 0.267, blue: 0.251, alpha: 1.0)
+                        ? ResolvedRGBA(red: 0.235, green: 0.285, blue: 0.268, alpha: 1.0)
                         : ResolvedRGBA(red: 0.835, green: 0.824, blue: 0.788, alpha: 1.0)
                 }
 
@@ -148,11 +149,15 @@ public final class DisplayListRenderer {
                 guard let path = Self.makePath(kind: .roundedRectangle(cornerRadius: radius), in: rect) else { continue }
                 ctx.saveGState()
                 if style == .borderedProminent || style == .automatic {
+                    // Use WCAG-AA (>=4.7:1) deep Harmony Emerald in Dark mode so white button labels stay crisp
+                    let prominentFill = isDark
+                        ? ResolvedRGBA(red: 0.114, green: 0.514, blue: 0.400, alpha: 1.0)
+                        : accent
                     ctx.addPath(path)
-                    ctx.setFillColor(Self.cgColor(accent))
+                    ctx.setFillColor(Self.cgColor(prominentFill))
                     eden_cg_fill_path(ctx)
                     let highlightColor = isDark
-                        ? ResolvedRGBA(red: 1, green: 1, blue: 1, alpha: 0.16)
+                        ? ResolvedRGBA(red: 0.30, green: 0.78, blue: 0.64, alpha: 0.38)
                         : ResolvedRGBA(red: 1, green: 1, blue: 1, alpha: 0.22)
                     if let strokePath = Self.makePath(kind: .roundedRectangle(cornerRadius: radius), in: rect.insetBy(dx: 0.5, dy: 0.5)) {
                         ctx.addPath(strokePath)
@@ -174,7 +179,7 @@ public final class DisplayListRenderer {
                 ctx.restoreGState()
 
             case .text(let string, let font, let color, let alignment):
-                drawText(string, font: font, color: color, alignment: alignment, in: rect, ctx: ctx)
+                drawText(string, font: font, color: color, alignment: alignment, in: rect, ctx: ctx, displayScale: scale)
 
             case .symbolImage(let name, let pointSize, let color):
                 drawSymbol(name: name, pointSize: pointSize, color: color, in: rect, ctx: ctx)
@@ -211,7 +216,7 @@ public final class DisplayListRenderer {
         _ = pressedIdentifier
     }
 
-    private func drawText(_ string: String, font: Font, color: ResolvedRGBA, alignment: TextAlignment, in rect: CGRect, ctx: CGContext) {
+    private func drawText(_ string: String, font: Font, color: ResolvedRGBA, alignment: TextAlignment, in rect: CGRect, ctx: CGContext, displayScale: CGFloat) {
         guard !string.isEmpty else { return }
         let nsFont = HarmonyBridge.nsFont(for: font)
         let run = HarmonyBridge.shapeText(string, nsFont: nsFont, pointSize: font.size)
@@ -230,8 +235,8 @@ public final class DisplayListRenderer {
         }
         let lineHeight = max(run.ascender - run.descender, run.pointSize)
         let baselineY = rect.minY + (rect.height - lineHeight) * 0.5 + run.ascender
-        let snappedX = floor(drawX * 2.0) / 2.0
-        let snappedY = floor(baselineY * 2.0) / 2.0
+        let snappedX = floor(drawX * displayScale) / displayScale
+        let snappedY = floor(baselineY * displayScale) / displayScale
 
         run.glyphs.withUnsafeBufferPointer { glyphBuf in
             run.advances.withUnsafeBufferPointer { advBuf in
