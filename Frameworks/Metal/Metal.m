@@ -206,7 +206,10 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 }
 @end
 
-@implementation MTLDepthStencilDescriptor
+@implementation MTLDepthStencilDescriptor {
+    MTLStencilDescriptor *_frontFaceStencil;
+    MTLStencilDescriptor *_backFaceStencil;
+}
 @synthesize depthCompareFunction = _depthCompareFunction;
 @synthesize depthWriteEnabled = _depthWriteEnabled;
 @synthesize label = _label;
@@ -216,11 +219,35 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     if (self) {
         _depthCompareFunction = MTLCompareFunctionAlways;
         _depthWriteEnabled = NO;
+        _frontFaceStencil = [[MTLStencilDescriptor alloc] init];
+        _backFaceStencil = [[MTLStencilDescriptor alloc] init];
     }
     return self;
 }
 
+- (MTLStencilDescriptor *)frontFaceStencil {
+    if (!_frontFaceStencil) _frontFaceStencil = [[MTLStencilDescriptor alloc] init];
+    return _frontFaceStencil;
+}
+
+- (void)setFrontFaceStencil:(MTLStencilDescriptor *)frontFaceStencil {
+    [_frontFaceStencil release];
+    _frontFaceStencil = frontFaceStencil ? [frontFaceStencil copy] : [[MTLStencilDescriptor alloc] init];
+}
+
+- (MTLStencilDescriptor *)backFaceStencil {
+    if (!_backFaceStencil) _backFaceStencil = [[MTLStencilDescriptor alloc] init];
+    return _backFaceStencil;
+}
+
+- (void)setBackFaceStencil:(MTLStencilDescriptor *)backFaceStencil {
+    [_backFaceStencil release];
+    _backFaceStencil = backFaceStencil ? [backFaceStencil copy] : [[MTLStencilDescriptor alloc] init];
+}
+
 - (void)dealloc {
+    [_frontFaceStencil release];
+    [_backFaceStencil release];
     [_label release];
     [super dealloc];
 }
@@ -229,8 +256,31 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     MTLDepthStencilDescriptor *c = [[[self class] allocWithZone:zone] init];
     c.depthCompareFunction = _depthCompareFunction;
     c.depthWriteEnabled = _depthWriteEnabled;
+    c.frontFaceStencil = _frontFaceStencil;
+    c.backFaceStencil = _backFaceStencil;
     c.label = _label;
     return c;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[MTLDepthStencilDescriptor class]]) return NO;
+    MTLDepthStencilDescriptor *o = (MTLDepthStencilDescriptor *)object;
+    BOOL labelEq = (_label == o->_label) || (_label && [_label isEqualToString:o->_label]);
+    return _depthCompareFunction == o->_depthCompareFunction &&
+           _depthWriteEnabled == o->_depthWriteEnabled &&
+           labelEq &&
+           [self.frontFaceStencil isEqual:o.frontFaceStencil] &&
+           [self.backFaceStencil isEqual:o.backFaceStencil];
+}
+
+- (NSUInteger)hash {
+    NSUInteger h = (NSUInteger)_depthCompareFunction;
+    h = (h * 31u) ^ (NSUInteger)_depthWriteEnabled;
+    h = (h * 31u) ^ [_label hash];
+    h = (h * 31u) ^ [self.frontFaceStencil hash];
+    h = (h * 31u) ^ [self.backFaceStencil hash];
+    return h;
 }
 @end
 
@@ -1017,6 +1067,26 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     f->_name = [functionName copy];
     return f;
 }
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name
+                        constantValues:(MTLFunctionConstantValues *)constantValues
+                                 error:(NSError **)error {
+    (void)constantValues;
+    id<MTLFunction> fn = [self newFunctionWithName:name];
+    if (!fn && error) {
+        *error = eden_mtl_error(11, "function not found in library");
+    }
+    return fn;
+}
+- (void)newFunctionWithName:(NSString *)name
+             constantValues:(MTLFunctionConstantValues *)constantValues
+          completionHandler:(void (^)(id<MTLFunction>, NSError *))completionHandler {
+    NSError *err = nil;
+    id<MTLFunction> fn = [self newFunctionWithName:name constantValues:constantValues error:&err];
+    if (completionHandler) {
+        completionHandler(fn, err);
+    }
+    [fn release];
+}
 - (void)dealloc {
     if (_vkm) eden_vkm_library_destroy(_vkm);
     [_device release];
@@ -1404,6 +1474,16 @@ static void eden_vkm_present_trampoline(void *ctx) {
     return enc;
 }
 
+- (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDescriptor:(MTLComputePassDescriptor *)computePassDescriptor {
+    (void)computePassDescriptor;
+    return [self computeCommandEncoder];
+}
+
+- (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)dispatchType {
+    (void)dispatchType;
+    return [self computeCommandEncoder];
+}
+
 - (id<MTLBlitCommandEncoder>)blitCommandEncoder {
     if (!_vkm) return nil;
     eden_vkm_blit_enc_t *be = eden_vkm_blit_enc_begin(_vkm);
@@ -1413,6 +1493,28 @@ static void eden_vkm_present_trampoline(void *ctx) {
     enc->_cmdBuf = [self retain];
     enc->_vkm = be;
     return enc;
+}
+
+- (id<MTLBlitCommandEncoder>)blitCommandEncoderWithDescriptor:(MTLBlitPassDescriptor *)blitPassDescriptor {
+    (void)blitPassDescriptor;
+    return [self blitCommandEncoder];
+}
+
+- (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value {
+    if (!event) return;
+    if ([event conformsToProtocol:@protocol(MTLSharedEvent)]) {
+        id<MTLSharedEvent> se = [(id<MTLSharedEvent>)event retain];
+        [self addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+            (void)cb;
+            se.signaledValue = value;
+            [se release];
+        }];
+    }
+}
+
+- (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value {
+    (void)event;
+    (void)value;
 }
 
 - (void)presentDrawable:(id<MTLDrawable>)drawable {
@@ -1829,6 +1931,81 @@ static void eden_vkm_present_trampoline(void *ctx) {
     pso->_device = [self retain];
     pso->_vkm = p;
     return pso;
+}
+
+- (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction
+                                                           options:(MTLPipelineOption)options
+                                                        reflection:(MTLComputePipelineReflection **)reflection
+                                                             error:(NSError **)error {
+    (void)options;
+    id<MTLComputePipelineState> pso = [self newComputePipelineStateWithFunction:computeFunction error:error];
+    if (pso && reflection) {
+        *reflection = [[[MTLComputePipelineReflection alloc] init] autorelease];
+    }
+    return pso;
+}
+
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor
+                                                             options:(MTLPipelineOption)options
+                                                          reflection:(MTLComputePipelineReflection **)reflection
+                                                               error:(NSError **)error {
+    if (!descriptor || !descriptor.computeFunction) {
+        if (error) *error = eden_mtl_error(9, "missing computeFunction in descriptor");
+        return nil;
+    }
+    id<MTLComputePipelineState> pso = [self newComputePipelineStateWithFunction:descriptor.computeFunction
+                                                                        options:options
+                                                                     reflection:reflection
+                                                                          error:error];
+    if (pso && descriptor.label) {
+        ((EdenMTLComputePipelineState *)pso)->_label = [descriptor.label copy];
+    }
+    return pso;
+}
+
+- (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor
+                                      options:(MTLPipelineOption)options
+                            completionHandler:(void (^)(id<MTLComputePipelineState>, MTLComputePipelineReflection *, NSError *))completionHandler {
+    NSError *err = nil;
+    MTLComputePipelineReflection *refl = nil;
+    id<MTLComputePipelineState> pso = [self newComputePipelineStateWithDescriptor:descriptor
+                                                                          options:options
+                                                                       reflection:&refl
+                                                                            error:&err];
+    if (completionHandler) {
+        completionHandler(pso, refl, err);
+    }
+    [pso release];
+}
+
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithArguments:(NSArray<MTLArgumentDescriptor *> *)arguments {
+    return _EdenMTLCreateArgumentEncoderWithArguments(self, arguments);
+}
+
+- (id<MTLIndirectCommandBuffer>)newIndirectCommandBufferWithDescriptor:(MTLIndirectCommandBufferDescriptor *)descriptor
+                                                       maxCommandCount:(NSUInteger)maxCount
+                                                               options:(MTLResourceOptions)options {
+    return _EdenMTLCreateIndirectCommandBuffer(self, descriptor, maxCount, options);
+}
+
+- (id<MTLCounterSampleBuffer>)newCounterSampleBufferWithDescriptor:(MTLCounterSampleBufferDescriptor *)descriptor
+                                                             error:(NSError **)error {
+    return _EdenMTLCreateCounterSampleBuffer(self, descriptor, error);
+}
+
+- (id<MTLEvent>)newEvent {
+    return _EdenMTLCreateEvent(self);
+}
+
+- (id<MTLSharedEvent>)newSharedEvent {
+    return _EdenMTLCreateSharedEvent(self);
+}
+
+- (NSArray<id<MTLCounterSet>> *)counterSets {
+    id<MTLCounterSet> ts = _EdenMTLCreateTimestampCounterSet();
+    NSArray<id<MTLCounterSet>> *arr = [NSArray arrayWithObject:ts];
+    [ts release];
+    return arr;
 }
 
 - (void)dealloc {

@@ -5,7 +5,7 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SUBDIR =
 MK_WERROR = no
 
-SRCS = Metal.m
+SRCS = Metal.m MTLCompat.m
 
 HEADERS = \
 	Metal.h \
@@ -20,6 +20,7 @@ HEADERS = \
 	MTLArgumentEncoder.h \
 	MTLBlitCommandEncoder.h \
 	MTLRenderPass.h \
+	MTLCompat.h \
 	MTLCommandBuffer.h \
 	MTLCommandQueue.h \
 	MTLDevice.h \
@@ -40,7 +41,7 @@ CFLAGS += --target=x86_64-apple-darwin19 -mno-avx -mno-avx2
 LDFLAGS += --target=x86_64-apple-darwin19 -mno-avx -mno-avx2
 .endif
 
-Metal.o: ${FRAMEWORK_DIR} _copy_headers
+Metal.o MTLCompat.o: ${FRAMEWORK_DIR} _copy_headers
 
 fmwk-install-hook:
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/

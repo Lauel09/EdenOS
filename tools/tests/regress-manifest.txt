@@ -100,3 +100,4 @@ tier1 | APP-VLC-cfnetwork | arm64 | sh tools/tests/HB-APP-VLC-cfnetwork-gate.sh 
 tier1 | FND-CORELOCATION-1 | arm64 | sh tools/tests/HB-FND-corelocation-gate.sh --arch {ARCH}
 tier1 | APP-FF-AUDIOTOOLBOX | arm64 | sh tools/tests/HB-APP-FF-audiotoolbox-gate.sh --arch {ARCH}
 tier1 | FND-LOCALAUTH-1 | arm64 | sh tools/tests/HB-FND-localauth-gate.sh --arch {ARCH}
+tier1 | APP-FF-METAL | arm64 | sh tools/tests/HB-APP-FF-metal-gate.sh --arch {ARCH}

@@ -10,6 +10,7 @@
 #import <Metal/MTLDepthStencil.h>
 #import <Metal/MTLPixelFormat.h>
 #import <Metal/MTLRenderPass.h>
+#import <Metal/MTLCompat.h>
 #import <Metal/MTLResource.h>
 #import <Metal/MTLTexture.h>
 #import <Metal/MTLTypes.h>
@@ -84,6 +85,12 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 @property (readonly) id<MTLDevice> device;
 @property (readonly) NSArray<NSString *> *functionNames;
 - (nullable id<MTLFunction>)newFunctionWithName:(NSString *)functionName;
+- (nullable id<MTLFunction>)newFunctionWithName:(NSString *)name
+                                 constantValues:(MTLFunctionConstantValues *)constantValues
+                                          error:(NSError **)error;
+- (void)newFunctionWithName:(NSString *)name
+             constantValues:(MTLFunctionConstantValues *)constantValues
+          completionHandler:(void (^)(id<MTLFunction> _Nullable function, NSError * _Nullable error))completionHandler;
 @end
 
 @interface MTLSamplerDescriptor : NSObject <NSCopying>
@@ -190,7 +197,12 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 
 - (nullable id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)renderPassDescriptor;
 - (nullable id<MTLComputeCommandEncoder>)computeCommandEncoder;
+- (nullable id<MTLComputeCommandEncoder>)computeCommandEncoderWithDescriptor:(MTLComputePassDescriptor *)computePassDescriptor;
+- (nullable id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)dispatchType;
 - (nullable id<MTLBlitCommandEncoder>)blitCommandEncoder;
+- (nullable id<MTLBlitCommandEncoder>)blitCommandEncoderWithDescriptor:(MTLBlitPassDescriptor *)blitPassDescriptor;
+- (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value;
+- (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value;
 - (void)presentDrawable:(id<MTLDrawable>)drawable;
 - (void)addCompletedHandler:(MTLCommandBufferHandler)block;
 - (void)commit;

@@ -14,6 +14,7 @@
 #import <Metal/MTLHeap.h>
 #import <Metal/MTLArgumentEncoder.h>
 #import <Metal/MTLRenderPass.h>
+#import <Metal/MTLCompat.h>
 #import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLDevice.h>
 #import <Metal/CAMetalLayer.h>

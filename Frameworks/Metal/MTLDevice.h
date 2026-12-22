@@ -7,6 +7,7 @@
 
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
+#import <Metal/MTLCompat.h>
 #import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLDepthStencil.h>
 #import <Metal/MTLHeap.h>
@@ -46,6 +47,26 @@
                                                                       error:(NSError **)error;
 - (nullable id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction
                                                                       error:(NSError **)error;
+- (nullable id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction
+                                                                    options:(MTLPipelineOption)options
+                                                                 reflection:(MTLComputePipelineReflection * _Nullable * _Nullable)reflection
+                                                                      error:(NSError **)error;
+- (nullable id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor
+                                                                      options:(MTLPipelineOption)options
+                                                                   reflection:(MTLComputePipelineReflection * _Nullable * _Nullable)reflection
+                                                                        error:(NSError **)error;
+- (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor
+                                      options:(MTLPipelineOption)options
+                            completionHandler:(void (^)(id<MTLComputePipelineState> _Nullable, MTLComputePipelineReflection * _Nullable, NSError * _Nullable))completionHandler;
+- (nullable id<MTLArgumentEncoder>)newArgumentEncoderWithArguments:(NSArray<MTLArgumentDescriptor *> *)arguments;
+- (nullable id<MTLIndirectCommandBuffer>)newIndirectCommandBufferWithDescriptor:(MTLIndirectCommandBufferDescriptor *)descriptor
+                                                                maxCommandCount:(NSUInteger)maxCount
+                                                                        options:(MTLResourceOptions)options;
+- (nullable id<MTLCounterSampleBuffer>)newCounterSampleBufferWithDescriptor:(MTLCounterSampleBufferDescriptor *)descriptor
+                                                                      error:(NSError **)error;
+- (nullable id<MTLEvent>)newEvent;
+- (nullable id<MTLSharedEvent>)newSharedEvent;
+@property (nullable, readonly) NSArray<id<MTLCounterSet>> *counterSets;
 @end
 
 #ifdef __cplusplus
