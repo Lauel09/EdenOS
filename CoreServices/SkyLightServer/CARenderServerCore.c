@@ -1289,9 +1289,9 @@ static void fill_rect_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_cli
     }
 }
 
-static void blit_iosurface_ref_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip,
-                                    int rx0, int ry0, int rw, int rh, IOSurfaceRef src,
-                                    float opacity) {
+static void blit_iosurface_ref_ex_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip,
+                                       int rx0, int ry0, int rw, int rh, IOSurfaceRef src,
+                                       float opacity, int force_opaque) {
     if (src == NULL || clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || rw <= 0 || rh <= 0 ||
         opacity <= 0.0f)
         return;
@@ -1304,28 +1304,183 @@ static void blit_iosurface_ref_bgra(uint8_t *dst_base, uint32_t dst_stride, stru
     uint32_t op_u8 = clamp_u8(opacity);
 
     if (src_base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4) {
+        int is_1to1_x = (rw == (int)sw);
+        int is_1to1_y = (rh == (int)sh);
+        uint64_t step_x = is_1to1_x ? (1ull << 16) : (((uint64_t)sw << 16) / (uint64_t)rw);
+        uint64_t start_x =
+            is_1to1_x ? 0ull : ((((uint64_t)(clip.x0 - rx0) * (uint64_t)sw) << 16) / (uint64_t)rw);
         for (int y = clip.y0; y < clip.y1; y++) {
-            size_t sy = (size_t)(((int64_t)(y - ry0) * (int64_t)sh) / rh);
+            size_t sy =
+                is_1to1_y ? (size_t)(y - ry0) : (size_t)(((int64_t)(y - ry0) * (int64_t)sh) / rh);
             if (sy >= sh)
                 sy = sh - 1;
             const uint32_t *srow = (const uint32_t *)(src_base + sy * sbpr);
             uint32_t *drow = (uint32_t *)(dst_base + (size_t)y * dst_stride);
-            for (int x = clip.x0; x < clip.x1; x++) {
-                size_t sx = (size_t)(((int64_t)(x - rx0) * (int64_t)sw) / rw);
+            if (force_opaque && op_u8 >= 255u && is_1to1_x) {
+                const uint32_t *sx_ptr = srow + (clip.x0 - rx0);
+                uint32_t *dx_ptr = drow + clip.x0;
+                int n = clip.x1 - clip.x0;
+                for (int i = 0; i < n; i++)
+                    dx_ptr[i] = sx_ptr[i] | 0xff000000u;
+                continue;
+            }
+            if (force_opaque && op_u8 >= 255u) {
+                uint64_t acc_x = start_x;
+                for (int x = clip.x0; x < clip.x1; x++, acc_x += step_x) {
+                    size_t sx = (size_t)(acc_x >> 16);
+                    if (sx >= sw)
+                        sx = sw - 1;
+                    drow[x] = srow[sx] | 0xff000000u;
+                }
+                continue;
+            }
+            uint64_t acc_x = start_x;
+            for (int x = clip.x0; x < clip.x1; x++, acc_x += step_x) {
+                size_t sx = is_1to1_x ? (size_t)(x - rx0) : (size_t)(acc_x >> 16);
                 if (sx >= sw)
                     sx = sw - 1;
-                uint32_t sp = srow[sx];
-                uint8_t sb = (uint8_t)(sp & 0xffu);
-                uint8_t sg = (uint8_t)((sp >> 8) & 0xffu);
-                uint8_t sr = (uint8_t)((sp >> 16) & 0xffu);
-                uint8_t sa = (uint8_t)((sp >> 24) & 0xffu);
-                if (op_u8 < 255) {
-                    sb = (uint8_t)((sb * op_u8 + 127u) / 255u);
-                    sg = (uint8_t)((sg * op_u8 + 127u) / 255u);
-                    sr = (uint8_t)((sr * op_u8 + 127u) / 255u);
-                    sa = (uint8_t)((sa * op_u8 + 127u) / 255u);
+                drow[x] = ca_composite_surface_pixel_bgra(drow[x], srow[sx], force_opaque, op_u8);
+            }
+        }
+    }
+    IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
+}
+
+static void blit_iosurface_ref_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip,
+                                    int rx0, int ry0, int rw, int rh, IOSurfaceRef src,
+                                    float opacity) {
+    blit_iosurface_ref_ex_bgra(dst_base, dst_stride, clip, rx0, ry0, rw, rh, src, opacity, 0);
+}
+
+static float ca_rrect_cov(float x, float y, float rx0, float ry0, float rw, float rh, float r,
+                          int clip_top, int clip_bot) {
+    if (r <= 0.5f || (!clip_top && !clip_bot))
+        return 1.0f;
+    float cx = 0.0f, cy = 0.0f;
+    int in_corner = 0;
+    if (clip_top && y < ry0 + r) {
+        if (x < rx0 + r) {
+            cx = rx0 + r;
+            cy = ry0 + r;
+            in_corner = 1;
+        } else if (x > rx0 + rw - r) {
+            cx = rx0 + rw - r;
+            cy = ry0 + r;
+            in_corner = 1;
+        }
+    } else if (clip_bot && y > ry0 + rh - r) {
+        if (x < rx0 + r) {
+            cx = rx0 + r;
+            cy = ry0 + rh - r;
+            in_corner = 1;
+        } else if (x > rx0 + rw - r) {
+            cx = rx0 + rw - r;
+            cy = ry0 + rh - r;
+            in_corner = 1;
+        }
+    }
+    if (!in_corner)
+        return 1.0f;
+    float dx = x - cx;
+    float dy = y - cy;
+    float dist = sqrtf(dx * dx + dy * dy) - r;
+    if (dist <= -0.5f)
+        return 1.0f;
+    if (dist >= 0.5f)
+        return 0.0f;
+    return 0.5f - dist;
+}
+
+static void blit_iosurface_rounded_cropped_opaque_bgra(
+    uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip, int32_t rx0, int32_t ry0,
+    int32_t rw, int32_t rh, IOSurfaceRef src, float opacity, float corner_radius,
+    int clip_top_corners, int clip_bottom_corners, int32_t crop_top_px, int32_t crop_bottom_px) {
+    if (src == NULL || clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || rw <= 0 || rh <= 0 ||
+        opacity <= 0.0f)
+        return;
+    if (IOSurfaceLock(src, kIOSurfaceLockReadOnly, NULL) != KERN_SUCCESS)
+        return;
+    const uint8_t *src_base = (const uint8_t *)IOSurfaceGetBaseAddress(src);
+    size_t sw = IOSurfaceGetWidth(src);
+    size_t sh = IOSurfaceGetHeight(src);
+    size_t sbpr = IOSurfaceGetBytesPerRow(src);
+    uint32_t op_u8 = clamp_u8(opacity);
+    float r = corner_radius;
+    if (r > (float)rw * 0.5f)
+        r = (float)rw * 0.5f;
+    if (r > (float)rh * 0.5f)
+        r = (float)rh * 0.5f;
+    size_t src_y0 = 0;
+    if (crop_top_px > 0) {
+        src_y0 = (size_t)(((int64_t)crop_top_px * (int64_t)sh + rh / 2) / rh);
+        if (src_y0 >= sh)
+            src_y0 = sh - 1;
+    }
+    size_t src_y_bot = 0;
+    if (crop_bottom_px > 0) {
+        src_y_bot = (size_t)(((int64_t)crop_bottom_px * (int64_t)sh + rh / 2) / rh);
+        if (src_y0 + src_y_bot >= sh)
+            src_y_bot = (sh > src_y0 + 1) ? (sh - src_y0 - 1) : 0;
+    }
+    size_t sy_span = (sh > src_y0 + src_y_bot) ? (sh - src_y0 - src_y_bot) : 1;
+
+    if (src_base != NULL && sw > 0 && sh > 0 && sy_span > 0 && sbpr >= sw * 4) {
+        int is_1to1_x = (rw == (int32_t)sw);
+        int is_1to1_y = (rh == (int32_t)sy_span);
+        int32_t cr_band = (r > 0.5f) ? ((int32_t)ceilf(r) + 2) : 0;
+        uint64_t step_x = is_1to1_x ? (1ull << 16) : (((uint64_t)sw << 16) / (uint64_t)rw);
+        uint64_t start_x =
+            is_1to1_x ? 0ull : ((((uint64_t)(clip.x0 - rx0) * (uint64_t)sw) << 16) / (uint64_t)rw);
+
+        for (int y = clip.y0; y < clip.y1; y++) {
+            size_t sy = is_1to1_y
+                            ? ((size_t)(y - ry0) + src_y0)
+                            : (src_y0 + (size_t)(((int64_t)(y - ry0) * (int64_t)sy_span) / rh));
+            if (sy >= sh)
+                sy = sh - 1;
+            const uint32_t *srow = (const uint32_t *)(src_base + sy * sbpr);
+            uint32_t *drow = (uint32_t *)(dst_base + (size_t)y * dst_stride);
+            int in_corner_band =
+                (cr_band > 0 && ((clip_top_corners && (y - ry0) < cr_band) ||
+                                 (clip_bottom_corners && (ry0 + rh - 1 - y) < cr_band)));
+            if (!in_corner_band && op_u8 >= 255u && is_1to1_x) {
+                const uint32_t *sx_ptr = srow + (clip.x0 - rx0);
+                uint32_t *dx_ptr = drow + clip.x0;
+                int32_t n = clip.x1 - clip.x0;
+                for (int32_t i = 0; i < n; i++)
+                    dx_ptr[i] = sx_ptr[i] | 0xff000000u;
+                continue;
+            }
+            if (!in_corner_band && op_u8 >= 255u) {
+                uint64_t acc_x = start_x;
+                for (int x = clip.x0; x < clip.x1; x++, acc_x += step_x) {
+                    size_t sx = (size_t)(acc_x >> 16);
+                    if (sx >= sw)
+                        sx = sw - 1;
+                    drow[x] = srow[sx] | 0xff000000u;
                 }
-                drow[x] = blend_src_over_bgra(drow[x], sr, sg, sb, sa);
+                continue;
+            }
+            uint64_t acc_x = start_x;
+            for (int x = clip.x0; x < clip.x1; x++, acc_x += step_x) {
+                uint32_t eff_u8 = op_u8;
+                if (in_corner_band && ((x - rx0) < cr_band || (rx0 + rw - 1 - x) < cr_band)) {
+                    float cov = ca_rrect_cov((float)x + 0.5f, (float)y + 0.5f, (float)rx0,
+                                             (float)ry0, (float)rw, (float)rh, r, clip_top_corners,
+                                             clip_bottom_corners);
+                    if (cov <= 0.0f)
+                        continue;
+                    if (cov < 1.0f)
+                        eff_u8 = (uint32_t)((float)op_u8 * cov + 0.5f);
+                }
+                size_t sx = is_1to1_x ? (size_t)(x - rx0) : (size_t)(acc_x >> 16);
+                if (sx >= sw)
+                    sx = sw - 1;
+                if (eff_u8 >= 255u) {
+                    drow[x] = srow[sx] | 0xff000000u;
+                } else {
+                    drow[x] = ca_composite_surface_pixel_bgra(drow[x], srow[sx], 1, eff_u8);
+                }
             }
         }
     }
@@ -2933,20 +3088,29 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
                 crop_top = 32;
                 crop_bot = 32;
             }
+            int force_opaque = ca_window_should_force_opaque(wins[i].opaque, has_backdrop);
             if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
-                extern void sl_blit_iosurface_rounded_cropped_bgra(
-                    uint8_t *dst_base, uint32_t dst_stride, sl_clip_rect_t clip, int32_t rx0,
-                    int32_t ry0, int32_t rw, int32_t rh, IOSurfaceRef src, float opacity,
-                    float corner_radius, int clip_top_corners, int clip_bottom_corners,
-                    int32_t crop_top_px, int32_t crop_bottom_px);
-                sl_clip_rect_t sc = {clip.x0, clip.y0, clip.x1, clip.y1};
-                sl_blit_iosurface_rounded_cropped_bgra(
-                    base, (uint32_t)bpr, sc, wins[i].x, wins[i].y, wins[i].w, wins[i].h,
-                    wins[i].surface, wins[i].alpha, cr, wins[i].titled ? 0 : 1, 1, crop_top,
-                    crop_bot);
+                if (force_opaque) {
+                    blit_iosurface_rounded_cropped_opaque_bgra(
+                        base, (uint32_t)bpr, clip, wins[i].x, wins[i].y, wins[i].w, wins[i].h,
+                        wins[i].surface, wins[i].alpha, cr, wins[i].titled ? 0 : 1, 1, crop_top,
+                        crop_bot);
+                } else {
+                    extern void sl_blit_iosurface_rounded_cropped_bgra(
+                        uint8_t *dst_base, uint32_t dst_stride, sl_clip_rect_t clip, int32_t rx0,
+                        int32_t ry0, int32_t rw, int32_t rh, IOSurfaceRef src, float opacity,
+                        float corner_radius, int clip_top_corners, int clip_bottom_corners,
+                        int32_t crop_top_px, int32_t crop_bottom_px);
+                    sl_clip_rect_t sc = {clip.x0, clip.y0, clip.x1, clip.y1};
+                    sl_blit_iosurface_rounded_cropped_bgra(
+                        base, (uint32_t)bpr, sc, wins[i].x, wins[i].y, wins[i].w, wins[i].h,
+                        wins[i].surface, wins[i].alpha, cr, wins[i].titled ? 0 : 1, 1, crop_top,
+                        crop_bot);
+                }
             } else {
-                blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip, wins[i].x, wins[i].y, wins[i].w,
-                                        wins[i].h, wins[i].surface, wins[i].alpha);
+                blit_iosurface_ref_ex_bgra(base, (uint32_t)bpr, clip, wins[i].x, wins[i].y,
+                                           wins[i].w, wins[i].h, wins[i].surface, wins[i].alpha,
+                                           force_opaque);
             }
         }
 

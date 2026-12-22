@@ -643,4 +643,146 @@ static inline void sls_switcher_compute_layout(uint32_t disp_w, uint32_t disp_h,
 }
 #endif
 
+/* P1-LIVE-44: Opaque-window compositing & multi-window Z-order invariants.
+ * Normal opaque windows without a translucent backdrop material must occlude
+ * underlying windows even if their client backing IOSurface (e.g. OpenGL/Mesa)
+ * leaves alpha < 255 in opaque client pixels. */
+static inline int ca_window_should_force_opaque(int opaque, int has_backdrop) {
+    return (opaque != 0 && !has_backdrop) ? 1 : 0;
+}
+
+static inline uint32_t ca_composite_surface_pixel_bgra(uint32_t dst, uint32_t spx, int force_opaque,
+                                                       uint32_t eff_alpha_u8) {
+    if (eff_alpha_u8 == 0u)
+        return dst;
+    uint32_t sb = spx & 0xffu;
+    uint32_t sg = (spx >> 8) & 0xffu;
+    uint32_t sr = (spx >> 16) & 0xffu;
+    uint32_t sa = force_opaque ? 255u : ((spx >> 24) & 0xffu);
+    if (eff_alpha_u8 < 255u) {
+        sb = (sb * eff_alpha_u8 + 127u) / 255u;
+        sg = (sg * eff_alpha_u8 + 127u) / 255u;
+        sr = (sr * eff_alpha_u8 + 127u) / 255u;
+        sa = (sa * eff_alpha_u8 + 127u) / 255u;
+    }
+    if (sa == 0u)
+        return dst;
+    if (sa == 255u)
+        return (255u << 24) | (sr << 16) | (sg << 8) | sb;
+    uint32_t db = dst & 0xffu;
+    uint32_t dg = (dst >> 8) & 0xffu;
+    uint32_t dr = (dst >> 16) & 0xffu;
+    uint32_t ia = 255u - sa;
+    uint32_t rb = sb + (db * ia + 127u) / 255u;
+    uint32_t rg = sg + (dg * ia + 127u) / 255u;
+    uint32_t rr = sr + (dr * ia + 127u) / 255u;
+    if (rb > 255u)
+        rb = 255u;
+    if (rg > 255u)
+        rg = 255u;
+    if (rr > 255u)
+        rr = 255u;
+    return (255u << 24) | (rr << 16) | (rg << 8) | rb;
+}
+
+typedef struct sls_zorder_item {
+    uint32_t wid;
+    uint64_t app_id;
+    int32_t level;
+    uint64_t z_order;
+    int onscreen;
+    int minimized;
+    int closed_by_wm;
+    int menubar_extra;
+    int has_surface;
+} sls_zorder_item_t;
+
+static inline int sls_is_normal_focusable_window(const sls_zorder_item_t *w) {
+    if (w == NULL)
+        return 0;
+    return (w->onscreen && !w->minimized && !w->closed_by_wm && !w->menubar_extra &&
+            w->level < 20 && w->has_surface)
+               ? 1
+               : 0;
+}
+
+/* Stable back-to-front sort: ascending (level, z_order). */
+static inline void sls_sort_zorder_back_to_front(sls_zorder_item_t *items, size_t n) {
+    if (items == NULL || n < 2)
+        return;
+    for (size_t i = 1; i < n; i++) {
+        sls_zorder_item_t key = items[i];
+        size_t j = i;
+        while (j > 0 && (items[j - 1].level > key.level ||
+                         (items[j - 1].level == key.level && items[j - 1].z_order > key.z_order))) {
+            items[j] = items[j - 1];
+            j--;
+        }
+        items[j] = key;
+    }
+}
+
+/* Returns 1 if focused_wid is strictly topmost among all onscreen normal windows. */
+static inline int sls_focused_is_topmost_normal(const sls_zorder_item_t *items, size_t n,
+                                                uint32_t focused_wid) {
+    if (items == NULL || focused_wid == 0)
+        return 0;
+    const sls_zorder_item_t *f = NULL;
+    for (size_t i = 0; i < n; i++) {
+        if (items[i].wid == focused_wid) {
+            f = &items[i];
+            break;
+        }
+    }
+    if (!sls_is_normal_focusable_window(f))
+        return 0;
+    for (size_t i = 0; i < n; i++) {
+        const sls_zorder_item_t *w = &items[i];
+        if (w == f || !sls_is_normal_focusable_window(w))
+            continue;
+        if (w->level > f->level || (w->level == f->level && w->z_order >= f->z_order))
+            return 0;
+    }
+    return 1;
+}
+
+/* Raise target_wid (and its onscreen normal app siblings) strictly above all other
+ * normal windows (< 20), normalizing level drift so target_wid can never remain
+ * trapped beneath another normal window. Returns 1 if target_wid was raised. */
+static inline int sls_raise_app_zorder(sls_zorder_item_t *items, size_t n, uint32_t target_wid,
+                                       uint64_t *next_z) {
+    if (items == NULL || target_wid == 0 || next_z == NULL)
+        return 0;
+    sls_zorder_item_t *target = NULL;
+    int32_t max_normal_level = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (items[i].wid == target_wid)
+            target = &items[i];
+        if (sls_is_normal_focusable_window(&items[i]) && items[i].level > max_normal_level)
+            max_normal_level = items[i].level;
+    }
+    if (target == NULL)
+        return 0;
+    if (!target->menubar_extra && target->level < 20) {
+        if (target->level < max_normal_level)
+            target->level = max_normal_level;
+        if (target->app_id != 0) {
+            for (size_t i = 0; i < n; i++) {
+                sls_zorder_item_t *w = &items[i];
+                if (w == target || w->app_id != target->app_id)
+                    continue;
+                if (!w->onscreen || w->minimized || w->closed_by_wm)
+                    continue;
+                if (w->menubar_extra || w->level >= 20)
+                    continue;
+                if (w->level < target->level)
+                    w->level = target->level;
+                w->z_order = ++(*next_z);
+            }
+        }
+    }
+    target->z_order = ++(*next_z);
+    return 1;
+}
+
 #endif /* _CA_RENDER_SERVER_CORE_H_ */
