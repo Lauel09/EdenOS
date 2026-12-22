@@ -9,6 +9,9 @@ MAN=
 
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness
+.if "${TARGET_ARCH}" == "amd64" || "${TARGET_ARCH}" == "x86_64"
+CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD}
 

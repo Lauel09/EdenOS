@@ -51,17 +51,13 @@ done
 case "$ARCH" in
     arm64)
         CMAKE_PRESET="arm64"
-        SYSROOT_DIR="$BUILD/sysroot-arm64"
         SDK_DIR="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        NINJA_DIR="$BUILD/ninja-arm64"
         EXTRA_NINJA_DIR=""
         ;;
     amd64)
         CMAKE_PRESET="x86_64"
-        SYSROOT_DIR="$BUILD/sysroot-amd64"
         SDK_DIR="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
-        NINJA_DIR="$BUILD/ninja-amd64"
-        EXTRA_NINJA_DIR="$BUILD/ninja-x86_64"
+        EXTRA_NINJA_DIR="$BUILD/ninja-amd64"
         if [ "$SKIP_BOOT" = 0 ]; then
             echo "==> cold-build-gate: enforcing --skip-boot on amd64 (build gates never boot an amd64 VM)"
             SKIP_BOOT=1
@@ -73,6 +69,9 @@ case "$ARCH" in
         exit 2
         ;;
 esac
+
+SYSROOT_DIR="$BUILD/sysroot-$ARCH"
+NINJA_DIR="$BUILD/ninja-$CMAKE_PRESET"
 
 echo "==> cold-build-gate [$ARCH]: wiping $(basename "$SYSROOT_DIR"), $(basename "$SDK_DIR"), and $(basename "$NINJA_DIR") (keeping ccache + toolchain)"
 rm -rf "$SYSROOT_DIR" "$SDK_DIR" "$NINJA_DIR"
@@ -91,6 +90,12 @@ cmake --preset "$CMAKE_PRESET"
 
 echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
 cmake --build --preset "$CMAKE_PRESET" --target sysroot
+
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libcups, login)"
+sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" \
+    "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
+    "$SYSROOT_DIR/usr/lib/libcups.2.dylib" \
+    "$SYSROOT_DIR/usr/bin/login"
 
 elapsed=$(( $(date +%s) - start ))
 echo "==> cold-build-gate [$ARCH]: cold build succeeded in ${elapsed}s"

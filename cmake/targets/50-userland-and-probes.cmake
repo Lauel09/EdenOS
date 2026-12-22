@@ -292,6 +292,29 @@ add_custom_command(
 )
 add_custom_target(eden-app-beacon DEPENDS "${_beacon_bin}")
 
+set(_sys_settings_bin "${EDEN_SYSROOT}/System/Applications/System Settings.app/Contents/MacOS/System Settings")
+add_custom_command(
+    OUTPUT "${_sys_settings_bin}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "stage-${_eden_app_arch}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/Makefile"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/main.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/SSTheme.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/SSBackend.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/SSPaneViews.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/SSAppController.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/Info.plist"
+        Cocoa
+        CoreAudio
+        SystemConfiguration
+        CoreWLAN
+        QuartzCore
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging System Settings.app"
+)
+add_custom_target(eden-app-system-settings DEPENDS "${_sys_settings_bin}")
+
 set(_ipconfigd_bin "${EDEN_SYSROOT}/usr/libexec/eden-ipconfigd")
 set(_ipconfigd_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.eden.ipconfigd.plist")
 add_custom_command(
@@ -310,6 +333,89 @@ add_custom_command(
 )
 add_custom_target(eden-ipconfigd DEPENDS "${_ipconfigd_bin}" "${_ipconfigd_plist}")
 
+# ----------------------------------------------------------------------------
+# Dual-arch core system libraries & userland (libsandbox, libcups, login)
+# ----------------------------------------------------------------------------
+# On warm dual-arch hosts where EdenOS.sdk symlinks to ravynOS-arm64.sdk,
+# prefer out/amd64-sdk for x86_64 builds when present (clean clones use EDEN_SDKROOT).
+set(_eden_target_sdkroot "${EDEN_SDKROOT}")
+if(EDEN_TARGET_ARCH STREQUAL "x86_64" AND EXISTS "${CMAKE_SOURCE_DIR}/out/amd64-sdk/usr/lib/libSystem.B.dylib")
+    set(_eden_target_sdkroot "${CMAKE_SOURCE_DIR}/out/amd64-sdk")
+endif()
+
+set(_libsandbox_dylib "${EDEN_SYSROOT}/usr/lib/libsandbox.1.dylib")
+set(_libsandbox_hdr "${EDEN_SYSROOT}/usr/include/libsandbox.h")
+add_custom_command(
+    OUTPUT "${_libsandbox_dylib}" "${_libsandbox_hdr}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "LD=${CMAKE_LINKER}"
+        ${EDEN_BMAKE} -C "${CMAKE_SOURCE_DIR}/Libraries/libsandbox"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "MACOS_VERSION_MIN=${EDEN_MACOS_VERSION_MIN}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        all
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Libraries/libsandbox/Makefile"
+        "${CMAKE_SOURCE_DIR}/Libraries/libsandbox/libsandbox.c"
+        "${CMAKE_SOURCE_DIR}/Libraries/libsandbox/libsandbox.h"
+        eden-libraries
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging libsandbox.1.dylib"
+)
+add_custom_target(eden-libsandbox DEPENDS "${_libsandbox_dylib}" "${_libsandbox_hdr}")
+
+set(_libcups_dylib "${EDEN_SYSROOT}/usr/lib/libcups.2.dylib")
+add_custom_command(
+    OUTPUT "${_libcups_dylib}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        sh "${CMAKE_SOURCE_DIR}/tools/build-cups.sh" --arch "${_eden_app_arch}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/build-cups.sh"
+        "${CMAKE_SOURCE_DIR}/tools/lib/prebuilt-cache.sh"
+        CoreFoundation
+        eden-libraries
+    USES_TERMINAL
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Staging libcups.2.dylib (prebuilt-cache / source)"
+)
+add_custom_target(eden-libcups DEPENDS "${_libcups_dylib}")
+
+set(_login_bin "${EDEN_SYSROOT}/usr/bin/login")
+add_custom_command(
+    OUTPUT "${_login_bin}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "LD=${CMAKE_LINKER}"
+        ${EDEN_BMAKE} -C "${CMAKE_SOURCE_DIR}/BSD/usr.bin/login"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "MACOS_VERSION_MIN=${EDEN_MACOS_VERSION_MIN}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        all
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/BSD/usr.bin/login/Makefile"
+        "${CMAKE_SOURCE_DIR}/BSD/usr.bin/login/login.c"
+        eden-libraries
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging /usr/bin/login"
+)
+add_custom_target(eden-login DEPENDS "${_login_bin}")
+
 # Umbrella targets replacing ad-hoc side build scripts
 add_custom_target(B2-targets DEPENDS Security CoreServices ${_eden_b2_probes})
 add_custom_target(A12-targets DEPENDS CoreServices Foundation Onyx2D SkyLight CoreGraphics mathtest fdntest d14fbtest d14drawtest)
@@ -323,8 +429,9 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
+    eden-libsandbox eden-libcups eden-login
     eden-ipconfigd
-    eden-app-pulse eden-app-beacon
+    eden-app-pulse eden-app-beacon eden-app-system-settings
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit
     ${_eden_b2_probes}

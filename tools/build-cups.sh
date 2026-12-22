@@ -25,7 +25,7 @@ fi
 export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+BUILD_ROOT=$(CDPATH= cd -- "${BUILD_ROOT:-${EDEN_BUILD_DIR:-$ROOT/../build}}" && pwd -P)
 . "$ROOT/tools/lib/prebuilt-cache.sh"
 
 CUPS_TAG="v2.4.21"
@@ -58,7 +58,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
             shift
-            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|both] [--from-source] [--clean]" >&2; exit 2; }
+            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|x86_64|both] [--from-source] [--clean]" >&2; exit 2; }
             ARCH_MODE="$1"
             ;;
         --arch=*)
@@ -72,7 +72,7 @@ while [ $# -gt 0 ]; do
             EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         *)
-            echo "usage: $0 [--arch arm64|amd64|both] [--from-source] [--clean]" >&2
+            echo "usage: $0 [--arch arm64|amd64|x86_64|both] [--from-source] [--clean]" >&2
             exit 2
             ;;
     esac
@@ -81,13 +81,20 @@ done
 
 case "$ARCH_MODE" in
     arm64|amd64) ARCHES="$ARCH_MODE" ;;
+    x86_64)      ARCHES="amd64" ;;
     both)        ARCHES="arm64 amd64" ;;
-    *)           echo "FAIL: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
+    *)           echo "FAIL: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|x86_64|both)" >&2; exit 2 ;;
 esac
 
 eden_sdk_for_arch() {
-    if [ "$1" = "amd64" ]; then
-        echo "$ROOT/out/amd64-sdk"
+    if [ -n "${EDEN_SDKROOT:-}" ] && [ "$ARCH_MODE" != "both" ]; then
+        echo "$EDEN_SDKROOT"
+    elif [ "$1" = "amd64" ]; then
+        if [ -d "$ROOT/out/amd64-sdk" ]; then
+            echo "$ROOT/out/amd64-sdk"
+        else
+            echo "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+        fi
     else
         echo "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
     fi

@@ -197,17 +197,20 @@ fi
 # pipeline, whose BIOS stub is x86-only.
 [ -n "$ARCH" ] || { [ "$FORMAT" = real ] && ARCH=arm64 || ARCH=x86_64; }
 case $ARCH in
-    arm64)  EFI_LOADER_NAME=BOOTAA64.EFI; SYSROOT_FALLBACK=../../build/sysroot-arm64 ;;
-    x86_64) EFI_LOADER_NAME=BOOTX64.EFI;  SYSROOT_FALLBACK=../../build/sysroot ;;
+    arm64)  EFI_LOADER_NAME=BOOTAA64.EFI; SYSROOT_ARCH=arm64 ;;
+    x86_64) EFI_LOADER_NAME=BOOTX64.EFI;  SYSROOT_ARCH=amd64 ;;
     *)      die "--arch must be arm64 or x86_64, got '$ARCH'" 2 ;;
 esac
-# `mkimage --arch arm64 --format real` with no --root packages the arm64
-# sysroot by default (built by the arm64 lanes into ../build/sysroot-arm64,
-# never the x86_64 ../build/sysroot).
+SYSROOT_FALLBACK="../../build/sysroot-${SYSROOT_ARCH}"
+if [ "$ARCH" = x86_64 ] && [ ! -d "$SCRIPT_DIR/$SYSROOT_FALLBACK" ] && [ -d "$SCRIPT_DIR/../../build/sysroot" ]; then
+    SYSROOT_FALLBACK="../../build/sysroot"
+fi
+# `mkimage --arch arm64 --format real` with no --root packages the default
+# sysroot for the selected arch.
 if [ "$FORMAT" = real ] && [ -z "$MODE" ] && [ "$ARCH" = arm64 ]; then
     MODE=root
-    ROOT_DIR="$SCRIPT_DIR/../../build/sysroot-arm64"
-    [ -d "$ROOT_DIR" ] || die "no --root given and default arm64 sysroot missing: $ROOT_DIR" 2
+    ROOT_DIR="$SCRIPT_DIR/$SYSROOT_FALLBACK"
+    [ -d "$ROOT_DIR" ] || die "no --root given and default ${ARCH} sysroot missing: $ROOT_DIR" 2
 fi
 
 [ -n "$MODE" ] || die "pick a mode: --stub, --stub-milestones or --root DIR" 2

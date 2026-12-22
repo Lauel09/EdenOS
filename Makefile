@@ -54,13 +54,28 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # whose headers were still being installed and unifdef'd.  Each stage still
 # parallelises internally; the leaf programs after BSD build concurrently.
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
-	.WAIT Libraries .WAIT liblzma .WAIT Frameworks .WAIT BSD .WAIT \
+	.WAIT Libraries .WAIT liblzma .WAIT Frameworks .WAIT libcups .WAIT BSD .WAIT \
 	zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
 
 # zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-
 # builds with autoconf in its own objdir).
 zsh:
 	${MAKE} -C ${.CURDIR}/BSD/usr.bin/zsh all
+
+libsandbox:
+	${MAKE} -C ${.CURDIR}/Libraries/libsandbox all
+
+login:
+	${MAKE} -C ${.CURDIR}/BSD/usr.bin/login all
+
+.if "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"
+_CUPS_ARCH = amd64
+.else
+_CUPS_ARCH = arm64
+.endif
+libcups:
+	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_SDKROOT=${EDEN_SDKROOT} \
+		sh ${.CURDIR}/tools/build-cups.sh --arch ${_CUPS_ARCH}
 
 # ------------------------------------------------------------------------
 
