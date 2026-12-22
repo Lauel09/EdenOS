@@ -14,11 +14,18 @@ set -eu
 
 run_guest_gate() {
     PROBE="${PROBE:-/usr/local/bin/HB-FND-coreservices-ls-probe}"
+    UNIT="${UNIT:-/usr/local/bin/HB-FND-coreservices-ls-unit}"
     OUT="/tmp/hb-fnd-coreservices-ls.out"
     ERR="/tmp/hb-fnd-coreservices-ls.err"
+    UOUT="/tmp/hb-fnd-coreservices-ls-unit.out"
+    UERR="/tmp/hb-fnd-coreservices-ls-unit.err"
 
     if [ ! -x "$PROBE" ]; then
         echo "HB-FND-CORESERVICES-LS-FAIL reason=missing_probe path=$PROBE"
+        exit 1
+    fi
+    if [ ! -x "$UNIT" ]; then
+        echo "HB-FND-CORESERVICES-LS-FAIL reason=missing_unit path=$UNIT"
         exit 1
     fi
 
@@ -30,6 +37,14 @@ run_guest_gate() {
         cat "$ERR"
     fi
 
+    URC=0
+    "$UNIT" >"$UOUT" 2>"$UERR" || URC=$?
+    cat "$UOUT"
+    if [ -s "$UERR" ]; then
+        echo "--- UNIT STDERR ---"
+        cat "$UERR"
+    fi
+
     CRASHES=0
     if [ -d /Library/Logs/DiagnosticReports ]; then
         CRASHES=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -cE 'HB-FND-coreservices-ls|\.crash$|\.ips$' || true)
@@ -39,8 +54,13 @@ run_guest_gate() {
         echo "HB-FND-CORESERVICES-LS-FAIL reason=probe_failed rc=$RC crashes=$CRASHES"
         exit 1
     fi
-    if ! grep -q "^CHECK ls_url_scheme_roundtrip: ok=1$" "$OUT" || \
-       ! grep -q "^CHECK ls_content_type_roundtrip: ok=1$" "$OUT" || \
+    if [ "$URC" -ne 0 ] || ! grep -q "^UNIT_FAILS=0$" "$UOUT" || ! grep -q "^HB-FND-CORESERVICES-LS-UNIT-DONE$" "$UOUT"; then
+        echo "HB-FND-CORESERVICES-LS-FAIL reason=unit_failed rc=$URC crashes=$CRASHES"
+        exit 1
+    fi
+    if ! grep -q "^UNIT_CHECK ls_url_scheme_roundtrip: ok=1$" "$UOUT" || \
+       ! grep -q "^UNIT_CHECK ls_content_type_roundtrip: ok=1$" "$UOUT" || \
+       ! grep -q "^UNIT_CHECK ls_handler_param_validation: ok=1$" "$UOUT" || \
        ! grep -q "^CHECK sfl_lifecycle_roundtrip: ok=1$" "$OUT"; then
         echo "HB-FND-CORESERVICES-LS-FAIL reason=missing_roundtrip_check crashes=$CRASHES"
         exit 1
@@ -68,10 +88,12 @@ GATE_OUT="${GATE_OUT:-$GATE_OUT_DEFAULT}"
 gate_init "FND-CORESERVICES-LS-1" "$@"
 
 PROBE_SRC="$GATE_ROOT/tools/tests/apitests/coreservices/coreservices_ls_sharedlist_test.c"
+UNIT_SRC="$GATE_ROOT/tools/tests/unittests/coreservices/coreservices_ls_handlers_unittest.c"
 HOST_OUT="$GATE_OUT/host.out"
 HOST_SDK=$(xcrun --show-sdk-path)
 
 [ -f "$PROBE_SRC" ] || gate_die "Missing probe source: $PROBE_SRC"
+[ -f "$UNIT_SRC" ] || gate_die "Missing unit source: $UNIT_SRC"
 
 # 1. Host macOS ground-truth oracle
 gate_info "Running host macOS differential oracle"
@@ -232,14 +254,17 @@ with open(clean_path, "w") as f:
     f.write(clean)
 
 probe_lines = []
+unit_lines = []
 for line in clean.splitlines():
     if line.startswith(("CHECK ", "CHECKS=", "FAILS=", "HB-FND-CORESERVICES-LS-PROBE-DONE")):
         probe_lines.append(line)
+    elif line.startswith(("UNIT_CHECK ", "UNIT_CHECKS=", "UNIT_FAILS=", "HB-FND-CORESERVICES-LS-UNIT-DONE")):
+        unit_lines.append(line)
 with open(eden_out_path, "w") as f:
     f.write("\n".join(probe_lines) + "\n")
 
 elapsed = time.monotonic() - start
-for line in probe_lines:
+for line in probe_lines + unit_lines:
     print(f"  [{arch}] {line}")
 
 if not done:
@@ -260,12 +285,13 @@ run_arch() {
     _outdir="$GATE_OUT/$_arch"
     mkdir -p "$_outdir"
     _probe_bin="$_outdir/HB-FND-coreservices-ls-probe"
+    _unit_bin="$_outdir/HB-FND-coreservices-ls-unit"
 
     gate_info "[$_arch] Verifying CoreServices + LaunchServices binary hygiene"
     gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices"
     gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices"
 
-    gate_info "[$_arch] Cross-compiling stock-SDK probe binary"
+    gate_info "[$_arch] Cross-compiling stock-SDK probe & unit binaries"
     _slice_arch="arm64"
     _cc_extra=""
     if [ "$_arch" = "amd64" ]; then
@@ -277,14 +303,21 @@ run_arch() {
         -framework CoreServices -framework CoreFoundation \
         "$PROBE_SRC" -o "$_probe_bin"
     gate_verify_bin "$_arch" "$_probe_bin"
+    xcrun clang -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
+        -O2 -Wno-deprecated-declarations $_cc_extra \
+        -framework CoreServices -framework CoreFoundation \
+        "$UNIT_SRC" -o "$_unit_bin"
+    gate_verify_bin "$_arch" "$_unit_bin"
 
-    gate_info "[$_arch] Staging probe & guest runner into $EDEN_SYSROOT"
+    gate_info "[$_arch] Staging probe, unit & guest runner into $EDEN_SYSROOT"
     gate_acquire_lock
     mkdir -p "$EDEN_SYSROOT/usr/local/bin"
     cp -f "$_probe_bin" "$EDEN_SYSROOT/usr/local/bin/HB-FND-coreservices-ls-probe"
+    cp -f "$_unit_bin" "$EDEN_SYSROOT/usr/local/bin/HB-FND-coreservices-ls-unit"
     cp -f "$SCRIPT_DIR/HB-FND-coreservices-ls-gate.sh" "$EDEN_SYSROOT/usr/local/bin/HB-FND-coreservices-ls-gate.sh"
     chmod +x \
         "$EDEN_SYSROOT/usr/local/bin/HB-FND-coreservices-ls-probe" \
+        "$EDEN_SYSROOT/usr/local/bin/HB-FND-coreservices-ls-unit" \
         "$EDEN_SYSROOT/usr/local/bin/HB-FND-coreservices-ls-gate.sh"
 
     _mkarch="$_arch"

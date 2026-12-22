@@ -40,17 +40,6 @@ static void check_cfstr(const char *name, CFStringRef actual, const char *expect
     printf("CHECK %s: %s\n", name, buf[0] ? buf : "<null>");
 }
 
-static int cfstr_equals_cstr(CFStringRef s, const char *expected) {
-    char buf[256];
-    if (s == NULL) {
-        return 0;
-    }
-    if (!CFStringGetCString(s, buf, sizeof(buf), kCFStringEncodingUTF8)) {
-        return 0;
-    }
-    return strcmp(buf, expected) == 0;
-}
-
 int main(void) {
     /* 1. Quarantine ABI constants (exact macOS LSQuarantine.h values) */
     check_cfstr("quarantine_type_key", kLSQuarantineTypeKey, "LSQuarantineType");
@@ -76,7 +65,12 @@ int main(void) {
     check_bool("uttype_png_equal", UTTypeEqual(kUTTypePNG, CFSTR("public.png")) != 0);
     check_bool("uttype_file_url_equal", UTTypeEqual(kUTTypeFileURL, CFSTR("public.file-url")) != 0);
 
-    /* 3. LaunchServices default URL-scheme & content-type handlers */
+    /* 3. LaunchServices default URL-scheme & content-type handler queries
+     * Note: Synthetic unregistered bundle-ID write/persistence roundtrips are
+     * tested in tools/tests/unittests/coreservices/coreservices_ls_handlers_unittest.c
+     * because macOS lsd lowercases bundle IDs, LSCopyAllHandlersForURLScheme only
+     * returns registered .app bundles declaring CFBundleURLTypes, and macOS 12+
+     * restricts synthetic unregistered bundle-ID writes with no delete API. */
     CFStringRef missingScheme =
         LSCopyDefaultHandlerForURLScheme(CFSTR("x-eden-nonexistent-scheme-991"));
     check_bool("ls_copy_default_scheme_missing", missingScheme == NULL);
@@ -98,88 +92,25 @@ int main(void) {
         CFRelease(missingCT);
     }
 
-    OSStatus setSchemeRc = LSSetDefaultHandlerForURLScheme(CFSTR("x-eden-probe-scheme-731"),
-                                                           CFSTR("org.eden.probe.Browser"));
-    if (setSchemeRc == noErr) {
-        int rtOk = 1;
-        CFStringRef got1 = LSCopyDefaultHandlerForURLScheme(CFSTR("X-EDEN-PROBE-SCHEME-731"));
-        if (!cfstr_equals_cstr(got1, "org.eden.probe.Browser")) {
-            rtOk = 0;
-        }
-        if (got1) {
-            CFRelease(got1);
-        }
-
-        CFArrayRef all = LSCopyAllHandlersForURLScheme(CFSTR("x-eden-probe-scheme-731"));
-        int foundInAll = 0;
-        if (all != NULL) {
-            CFIndex n = CFArrayGetCount(all);
-            for (CFIndex i = 0; i < n; i++) {
-                CFStringRef item = (CFStringRef)CFArrayGetValueAtIndex(all, i);
-                if (cfstr_equals_cstr(item, "org.eden.probe.Browser")) {
-                    foundInAll = 1;
-                    break;
-                }
-            }
-            CFRelease(all);
-        }
-        if (!foundInAll) {
-            rtOk = 0;
-        }
-
-        if (LSSetDefaultHandlerForURLScheme(CFSTR("x-eden-probe-scheme-731"),
-                                            CFSTR("org.eden.probe.Browser2")) != noErr) {
-            rtOk = 0;
-        }
-        CFStringRef got2 = LSCopyDefaultHandlerForURLScheme(CFSTR("x-eden-probe-scheme-731"));
-        if (!cfstr_equals_cstr(got2, "org.eden.probe.Browser2")) {
-            rtOk = 0;
-        }
-        if (got2) {
-            CFRelease(got2);
-        }
-
-        /* Clean up test override */
-        (void)LSSetDefaultHandlerForURLScheme(CFSTR("x-eden-probe-scheme-731"), CFSTR(""));
-        check_bool("ls_url_scheme_roundtrip", rtOk);
-    } else if (setSchemeRc != kLSServerCommunicationErr) {
-        check_bool("ls_url_scheme_roundtrip", 0);
+    CFStringRef nullStr = NULL;
+    CFStringRef nullSchemeOut = LSCopyDefaultHandlerForURLScheme(nullStr);
+    CFArrayRef nullAllOut = LSCopyAllHandlersForURLScheme(nullStr);
+    CFStringRef nullCtOut = LSCopyDefaultRoleHandlerForContentType(nullStr, kLSRolesAll);
+    CFStringRef zeroRoleOut =
+        LSCopyDefaultRoleHandlerForContentType(CFSTR("org.eden.nonexistent-uti-991"), 0);
+    check_bool("ls_copy_handler_null_args", nullSchemeOut == NULL && nullAllOut == NULL &&
+                                                nullCtOut == NULL && zeroRoleOut == NULL);
+    if (nullSchemeOut) {
+        CFRelease(nullSchemeOut);
     }
-
-    OSStatus setCtRc = LSSetDefaultRoleHandlerForContentType(
-        CFSTR("org.eden.probe-uti-731"), kLSRolesViewer, CFSTR("org.eden.probe.Viewer"));
-    if (setCtRc == noErr) {
-        int ctOk = 1;
-        CFStringRef gotViewer =
-            LSCopyDefaultRoleHandlerForContentType(CFSTR("org.eden.probe-uti-731"), kLSRolesViewer);
-        if (!cfstr_equals_cstr(gotViewer, "org.eden.probe.Viewer")) {
-            ctOk = 0;
-        }
-        if (gotViewer) {
-            CFRelease(gotViewer);
-        }
-
-        if (LSSetDefaultRoleHandlerForContentType(CFSTR("org.eden.probe-uti-731"), kLSRolesAll,
-                                                  CFSTR("org.eden.probe.AllRole")) != noErr) {
-            ctOk = 0;
-        }
-        CFStringRef gotAll =
-            LSCopyDefaultRoleHandlerForContentType(CFSTR("org.eden.probe-uti-731"), kLSRolesAll);
-        if (!cfstr_equals_cstr(gotAll, "org.eden.probe.AllRole")) {
-            ctOk = 0;
-        }
-        if (gotAll) {
-            CFRelease(gotAll);
-        }
-
-        /* Clean up test overrides */
-        (void)LSSetDefaultRoleHandlerForContentType(CFSTR("org.eden.probe-uti-731"), kLSRolesViewer,
-                                                    CFSTR(""));
-        (void)LSSetDefaultRoleHandlerForContentType(CFSTR("org.eden.probe-uti-731"), kLSRolesAll,
-                                                    CFSTR(""));
-        check_bool("ls_content_type_roundtrip", ctOk);
-    } else if (setCtRc != kLSServerCommunicationErr) {
-        check_bool("ls_content_type_roundtrip", 0);
+    if (nullAllOut) {
+        CFRelease(nullAllOut);
+    }
+    if (nullCtOut) {
+        CFRelease(nullCtOut);
+    }
+    if (zeroRoleOut) {
+        CFRelease(zeroRoleOut);
     }
 
     /* 4. LSSharedFileList constants & lifecycle */
