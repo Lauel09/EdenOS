@@ -33,6 +33,7 @@ SUBDIR += Cocoa
 SUBDIR += QuickLookUI
 SUBDIR += Quartz
 SUBDIR += AudioUnit
+SUBDIR += CoreImage
 .endif
 
 all: ${SUBDIR}
@@ -72,6 +73,7 @@ SUBDIR_DEPEND_Cocoa = AppKit CoreData Foundation ApplicationServices
 SUBDIR_DEPEND_QuickLookUI = CoreFoundation Foundation AppKit QuickLook
 SUBDIR_DEPEND_Quartz = QuickLookUI QuartzCore
 SUBDIR_DEPEND_AudioUnit = AudioToolbox
+SUBDIR_DEPEND_CoreImage = QuartzCore CoreFoundation Foundation CoreGraphics
 .endif
 
 .include <bsd.subdir.mk>

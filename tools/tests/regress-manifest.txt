@@ -88,3 +88,4 @@ tier1 | APP-VLC-AUDIOUNIT | arm64 | sh tools/tests/HB-APP-VLC-audiounit-gate.sh 
 tier1 | FND-VIDEOTOOLBOX-1 | arm64 | sh tools/tests/HB-FND-videotoolbox-transfer-gate.sh --arch {ARCH}
 tier1 | APP-MACVIM-1-connection | arm64 | sh tools/tests/HB-APP-MACVIM-1-connection-gate.sh --arch {ARCH}
 tier1 | APP-VLC-AVFOUNDATION | arm64 | sh tools/tests/HB-APP-VLC-avfoundation-gate.sh --arch {ARCH}
+tier1 | FND-COREIMAGE-1 | arm64 | sh tools/tests/HB-FND-coreimage-gate.sh --arch {ARCH}
