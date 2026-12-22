@@ -82,3 +82,4 @@ tier1 | APP-MACVIM-QL-quicklook | arm64 | sh tools/tests/HB-APP-MACVIM-QL-gate.s
 tier1 | APP-SUBLIME-4-carbon | arm64 | sh tools/tests/HB-APP-sublime-carbon-gate.sh --arch {ARCH}
 tier1 | FND-CORESERVICES-LS-1 | arm64 | sh tools/tests/HB-FND-coreservices-ls-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-QLUI | arm64 | sh tools/tests/HB-APP-TRANSMISSION-QLUI-gate.sh --arch {ARCH}
+tier1 | FND-CORESERVICES-AE-2 | arm64 | sh tools/tests/HB-FND-coreservices-ae-gate.sh --arch {ARCH}
