@@ -78,10 +78,11 @@ case $(uname -s) in
     Linux) _os=linux ;;
     *) die "unsupported host OS: $(uname -s)" ;;
 esac
-case $(uname -m) in
+_HOST_ARCH=$(uname -m)
+case "$_HOST_ARCH" in
     arm64|aarch64) _arch=arm64 ;;
     x86_64|amd64) _arch=x86_64 ;;
-    *) die "unsupported host arch: $(uname -m)" ;;
+    *) die "unsupported host arch: $_HOST_ARCH" ;;
 esac
 HOST_TAG=$_os-$_arch
 
@@ -146,7 +147,7 @@ FILES=$(find "$TOOLCHAIN" -type f | wc -l | tr -d ' ')
 {
     printf 'bundle_format=1\n'
     printf 'host_tag=%s\n' "$HOST_TAG"
-    printf 'host_uname=%s %s\n' "$(uname -s)" "$(uname -m)"
+    printf 'host_uname=%s %s\n' "$(uname -s)" "$_HOST_ARCH"
     printf 'source_rev=%s\n' "$REV_FULL"
     printf 'source_dirty=%s\n' "$DIRTY"
     printf 'prod_version=%s\n' "$(prod_version)"

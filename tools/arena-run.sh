@@ -81,7 +81,8 @@ run_trimmed() {
 }
 
 : >"$LOG"
-say "== arena-run $(date '+%Y-%m-%d %H:%M:%S %Z') on $(hostname -s) ($(sysctl -n hw.model 2>/dev/null || uname -m))"
+_HOST_ARCH=$(uname -m)
+say "== arena-run $(date '+%Y-%m-%d %H:%M:%S %Z') on $(hostname -s) ($(sysctl -n hw.model 2>/dev/null || echo "$_HOST_ARCH"))"
 say "branch: $BRANCH  HEAD: $(git log -1 --format='%h %s')"
 say "commits since $BASE:"
 git log --oneline "$BASE..HEAD" 2>/dev/null | head -10 | sed 's/^/  /' | tee -a "$LOG"

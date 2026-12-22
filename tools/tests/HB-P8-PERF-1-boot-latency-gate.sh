@@ -16,7 +16,14 @@
 # Usage: tools/tests/HB-P8-PERF-1-boot-latency-gate.sh [--arch arm64|amd64|both] [--out DIR]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+    BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+elif [ -x /opt/homebrew/bin/brew ]; then # probe
+    BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+fi
+[ -n "$BREW_PREFIX" ] && [ -d "$BREW_PREFIX/bin" ] && export PATH="$BREW_PREFIX/bin:$PATH"
+export PATH="$PATH:/usr/local/bin"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 cd "$ROOT"
 
@@ -38,14 +45,24 @@ COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 X86_ALLOW="$ROOT/../fleet/x86-boot-allowed"
 TC_ROOT="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 TC="$TC_ROOT/usr/bin"
-BMAKE=$(command -v bmake || echo /opt/homebrew/bin/bmake)
+BMAKE=$(command -v bmake || true)
+[ -n "$BMAKE" ] || { echo "FAIL: bmake not found in PATH" >&2; exit 1; }
 CCACHE=$(command -v ccache || true)
+QEMU_AARCH64=$(command -v qemu-system-aarch64 || true)
+QEMU_X86_64=$(command -v qemu-system-x86_64 || true)
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SDK_AMD64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS.sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
+find_edk2_fw() {
+    local name="$1"
+    for d in "${BREW_PREFIX:+$BREW_PREFIX/share/qemu}" /usr/local/share/qemu /usr/share/qemu /usr/share/OVMF; do
+        [ -n "$d" ] && [ -f "$d/$name" ] && { echo "$d/$name"; return 0; }
+    done
+    echo ""
+}
+FW_ARM64="${LADDER_FW:-$(find_edk2_fw edk2-aarch64-code.fd)}"
+FW_AMD64="${OVMF_CODE:-$(find_edk2_fw edk2-x86_64-code.fd)}"
 PROBE_SRC="$ROOT/tools/tests/HB-P8-PERF-1-boot-latency-probe.c"
 SMP="${P8_PERF1_SMP:-4}"
 ARM64_TIMEOUT="${P8_PERF1_ARM64_TIMEOUT:-120}"
@@ -295,9 +312,11 @@ run_boot_arch() {
 
     local qargs=()
     if [ "$arch_tag" = "arm64" ]; then
+        [ -n "$QEMU_AARCH64" ] || { echo "FAIL: qemu-system-aarch64 not found in PATH" >&2; return 1; }
+        [ -f "$FW_ARM64" ] || { echo "FAIL: missing EDK2 arm64 firmware (set LADDER_FW)" >&2; return 1; }
         timeout_s="$ARM64_TIMEOUT"
         budget_s="$ARM64_BOOT_BUDGET_S"
-        qargs=(/opt/homebrew/bin/qemu-system-aarch64
+        qargs=("$QEMU_AARCH64"
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp "$SMP" -m 2G
             -bios "$FW_ARM64"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
@@ -305,9 +324,11 @@ run_boot_arch() {
             -device virtio-rng-device
             -display none -monitor none -no-reboot -serial stdio)
     else
+        [ -n "$QEMU_X86_64" ] || { echo "FAIL: qemu-system-x86_64 not found in PATH" >&2; return 1; }
+        [ -f "$FW_AMD64" ] || { echo "FAIL: missing EDK2 x86_64 firmware (set OVMF_CODE)" >&2; return 1; }
         timeout_s="$AMD64_TIMEOUT"
         budget_s="0"
-        qargs=(/opt/homebrew/bin/qemu-system-x86_64
+        qargs=("$QEMU_X86_64"
             -M q35 -cpu Penryn -m 2G -accel tcg
             -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"

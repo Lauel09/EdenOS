@@ -13,7 +13,7 @@ MAX=${FLEET_MAX:-6}; ENDED=0; LAST_COORD=0
 mkdir -p "$FLEET/queue" "$FLEET/logs" "$FLEET/done" "$FLEET/running"
 say() { echo "[fleet $(date '+%H:%M:%S')] $*" | tee -a "$FLEET/fleet.log"; }
 pidf() { echo "$FLEET/running/$1.pid"; }
-file_mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
+file_mtime() { [ -e "$1" ] || { echo 0; return; }; python3 -c 'import os,sys; print(int(os.path.getmtime(sys.argv[1])))' "$1" 2>/dev/null || echo 0; }
 is_shared_lane() { case "$1" in COORD|BULKTEST*) return 0 ;; *) return 1 ;; esac; }
 trap 'say "stopping"; kill $CLEANER 2>/dev/null; for f in "$FLEET"/running/*.pid; do [ -f "$f" ] && { p=$(cat "$f"); pkill -TERM -P "$p"; kill "$p"; }; done 2>/dev/null; exit 0' INT TERM
 say "start (max $MAX, repo $LANE_DIR)"

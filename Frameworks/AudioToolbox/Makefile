@@ -12,24 +12,26 @@ RESOURCES_FILES=Info.plist
 # and permissive BSD DSP/codec libraries (speexdsp, libsamplerate, libopus)
 # plus static Apple ALAC (Apache-2.0).
 BUILD_ROOT?=    ${.CURDIR}/../../../build
+ROOT_SOURCE_DIR?= ${.CURDIR}/../..
 _AT_ARCH=       ${TARGET_ARCH:U${MACHINE_ARCH}}
 .if ${_AT_ARCH} == "amd64" || ${_AT_ARCH} == "x86_64"
-SYSROOT_DIR?=   ${BUILD_ROOT}/sysroot-amd64
-MEDIA_PREFIX?=  ${BUILD_ROOT}/third_party/math-media-amd64
+_AT_DIR_ARCH=   amd64
 .else
-SYSROOT_DIR?=   ${BUILD_ROOT}/sysroot-arm64
-MEDIA_PREFIX?=  ${BUILD_ROOT}/third_party/math-media-arm64
+_AT_DIR_ARCH=   arm64
 .endif
+SYSROOT_DIR?=   ${BUILD_ROOT}/sysroot-${_AT_DIR_ARCH}
+MEDIA_PREFIX?=  ${BUILD_ROOT}/third_party/math-media-${_AT_DIR_ARCH}
 # build-math-media-upstream.sh stages libalac.a with the other media libraries
 ALAC_PREFIX?=   ${MEDIA_PREFIX}
 ALAC_LIBDIR?=   ${ALAC_PREFIX}/lib
 ALAC_INCDIR?=   ${.CURDIR}/../../contrib/alac/codec
 
-# Third-party libraries this framework links must be built first.
-.if !exists(${MEDIA_PREFIX}/lib/libavformat.dylib)
+# Third-party libraries this framework (and downstream AVFoundation -lswscale)
+# links must be built and staged into SYSROOT_DIR first.
+.if !exists(${MEDIA_PREFIX}/lib/libavformat.dylib) || !exists(${SYSROOT_DIR}/usr/lib/libavformat.61.dylib) || !exists(${SYSROOT_DIR}/usr/lib/libswscale.8.dylib)
 .BEGIN:
 	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
-	    $$(env | grep '^EDEN_PREBUILT_') bash ${ROOT_SOURCE_DIR}/tools/build-math-media-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+	    $$(env | grep '^EDEN_PREBUILT_' || true) bash ${ROOT_SOURCE_DIR}/tools/build-math-media-upstream.sh --arch ${_AT_DIR_ARCH}
 .endif
 
 CFLAGS+= -I${.CURDIR} -I${ALAC_INCDIR} -I${MEDIA_PREFIX}/include -I${SYSROOT_DIR}/usr/include \

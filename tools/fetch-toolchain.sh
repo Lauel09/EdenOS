@@ -81,10 +81,11 @@ case $(uname -s) in
     Linux) _os=linux ;;
     *) die "unsupported host OS: $(uname -s)" ;;
 esac
-case $(uname -m) in
+_HOST_ARCH=$(uname -m)
+case "$_HOST_ARCH" in
     arm64|aarch64) _arch=arm64 ;;
     x86_64|amd64) _arch=x86_64 ;;
-    *) die "unsupported host arch: $(uname -m)" ;;
+    *) die "unsupported host arch: $_HOST_ARCH" ;;
 esac
 HOST_TAG=$_os-$_arch
 

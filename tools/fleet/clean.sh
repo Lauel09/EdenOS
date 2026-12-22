@@ -26,7 +26,7 @@ KEEP_SMALL=${KEEP_SMALL:-20}
 DRY=${DRY:-0}
 log() { echo "[clean $(date +%H:%M:%S)] $*" >> "$FLEET/clean.log"; }
 rmv() { if [ "$DRY" = 1 ]; then echo "would rm $1"; else rm -rf -- "$1"; log "rm $1"; fi; }
-file_mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
+file_mtime() { [ -e "$1" ] || { echo 0; return; }; python3 -c 'import os,sys; print(int(os.path.getmtime(sys.argv[1])))' "$1" 2>/dev/null || echo 0; }
 
 if [ -d "$FLEET/claims" ]; then
     now_s=$(date +%s)

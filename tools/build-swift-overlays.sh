@@ -120,21 +120,19 @@ build_arch() {
     local arch="$1"
     local slice_arch target sysroot objdir core_dir fdn_dir cc_extra swift_extra
 
+    sysroot="$BUILD/sysroot-$arch"
+    objdir="$BUILD/obj-swift-overlays-$arch"
+    core_dir="$SWIFT_SRC/build-core-$arch"
+
     if [ "$arch" = "arm64" ]; then
         slice_arch="arm64"
         target="arm64-apple-macos15.0"
-        sysroot="$BUILD/sysroot-arm64"
-        objdir="$BUILD/obj-swift-overlays-arm64"
-        core_dir="$SWIFT_SRC/build-core-arm64"
         fdn_dir="$SWIFT_SRC/build-foundation-arm64"
         cc_extra=""
         swift_extra=""
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"
-        sysroot="$BUILD/sysroot-amd64"
-        objdir="$BUILD/obj-swift-overlays-amd64"
-        core_dir="$SWIFT_SRC/build-core-amd64"
         fdn_dir="$SWIFT_SRC/build-overlays-x86_64"
         cc_extra="-mno-avx -mno-avx2"
         swift_extra="-Xcc -mno-avx -Xcc -mno-avx2"

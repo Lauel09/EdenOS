@@ -7,7 +7,7 @@ EVERY=${COORD_CLAUDE_EVERY_S:-1800}; MAXRUN=${COORD_CLAUDE_MAX_S:-1800}
 STAMP="$FLEET/logs/COORD.claude.stamp"
 cd "${LANE_DIR:-$FLEET/../eden-os}" || exit 2
 log() { echo "[coord-claude $(date '+%H:%M:%S')] $*" >> "$LOG"; }
-last=$(stat -f %m "$STAMP" 2>/dev/null || echo 0); now=$(date +%s)
+last=$(python3 -c 'import os,sys; p=sys.argv[1]; print(int(os.path.getmtime(p)) if os.path.exists(p) else 0)' "$STAMP" 2>/dev/null || echo 0); now=$(date +%s)
 fresh=$(find "$FLEET/done" "$FLEET/reports" "$FLEET/test-results" -type f -newer "$STAMP" 2>/dev/null | head -1)
 [ ! -f "$STAMP" ] && fresh=first
 if [ -z "$fresh" ] && [ $((now - last)) -lt "$EVERY" ]; then
