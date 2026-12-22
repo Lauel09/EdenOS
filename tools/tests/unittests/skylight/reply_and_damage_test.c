@@ -77,9 +77,33 @@ static void test_rate_limit_and_suppression_policy(void) {
     check_eq("real_error_rate_limited_7", (int)err_logged, 7);
 }
 
+static void test_adaptive_fast_sw_shadow(void) {
+    /* Fast arm64 HVF frame (4ms last, 5ms avg): keep full two-layer SDF shadow. */
+    check_eq("hvf_fast_rest_sdf", ca_should_use_fast_sw_shadow(0, 2.0f, 4000ULL, 5000ULL, 30ULL),
+             0);
+
+    /* Fast arm64 HVF 2x interactive drag: use O(border) 9-slice LUT shadow. */
+    check_eq("hvf_2x_drag_fast", ca_should_use_fast_sw_shadow(1, 2.0f, 4000ULL, 5000ULL, 30ULL), 1);
+
+    /* Slow amd64 TCG single frame (>50ms): activate O(border) 9-slice LUT shadow. */
+    check_eq("tcg_slow_last_frame", ca_should_use_fast_sw_shadow(0, 1.0f, 85000ULL, 20000ULL, 1ULL),
+             1);
+
+    /* P1-LIVE-33 regression: small cursor/clock dirty rect dips last_us to 15ms on TCG,
+     * but avg_us is still 65ms over 10 frames — must stay on fast shadow so Dock hover
+     * + tooltip wid=259 does not revert to expensive per-pixel SDF shadows. */
+    check_eq("tcg_small_rect_dip_stays_fast",
+             ca_should_use_fast_sw_shadow(0, 1.0f, 15000ULL, 65000ULL, 10ULL), 1);
+
+    /* Interactive 1x drag under slow average frame (>12ms): use fast shadow. */
+    check_eq("tcg_1x_drag_slow_avg", ca_should_use_fast_sw_shadow(1, 1.0f, 8000ULL, 18000ULL, 5ULL),
+             1);
+}
+
 int main(void) {
     test_reply_classification();
     test_rate_limit_and_suppression_policy();
+    test_adaptive_fast_sw_shadow();
     if (g_fails != 0) {
         fprintf(stderr, "reply_and_damage_test: %d failures\n", g_fails);
         return 1;

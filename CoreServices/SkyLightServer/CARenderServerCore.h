@@ -236,6 +236,21 @@ void ca_render_server_get_fast_present_info(uint32_t *out_present_seq, uint32_t 
                                             uint32_t *out_disp_w, uint32_t *out_disp_h);
 uint64_t ca_render_server_get_dead_reply_count(void);
 
+/* Adaptive O(border) 9-slice LUT shadow selector for slow software compositing
+ * (e.g. amd64 TCG) and 2x interactive drag/resize. Stays active across brief
+ * small-dirty-rect dips when the average software frame exceeds 40ms. */
+static inline int ca_should_use_fast_sw_shadow(int interactive_drag_resize, float backing_scale,
+                                               uint64_t last_frame_us, uint64_t avg_frame_us,
+                                               uint64_t perf_frames) {
+    int slow_avg = (perf_frames >= 3ULL && avg_frame_us > 40000ULL);
+    if (last_frame_us > 50000ULL || slow_avg)
+        return 1;
+    if (interactive_drag_resize && (backing_scale >= 1.5f || last_frame_us > 12000ULL ||
+                                    (perf_frames >= 3ULL && avg_frame_us > 12000ULL)))
+        return 1;
+    return 0;
+}
+
 /* Shared present-completion VBlank page for CoreVideo CVDisplayLink pacing. */
 #define EDEN_DISPLAY_VBLANK_PATH "/tmp/.eden_display_vblank"
 #define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL /* "EDVBVLNK" */

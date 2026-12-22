@@ -357,6 +357,12 @@ static int g_tip_x = -1, g_tip_y = -1, g_tip_w = -1, g_tip_h = -1;
 static int g_tip_dark_applied = -1;
 static int g_tip_family_applied = -1;
 static int g_tip_blur_applied = -1;
+static char g_tip_text_applied[128] = "";
+static int g_tip_render_w = -1, g_tip_render_h = -1;
+static int g_tip_render_dark = -1;
+static double g_tip_render_scale = 0.0;
+static int g_hover_render_pending = 0;
+static uint64_t g_last_hover_render_ms = 0;
 
 /* Floating Frosted Context Menu window (level 24, SLBackdropMaterialMenu) */
 static CGSWindowID g_ctx_wid = 0;
@@ -2908,9 +2914,6 @@ static void dock_update_tooltip_locked(int show, const char *text, int anchor_lo
         }
         return;
     }
-    if (!dock_ensure_popup_window(&g_tip_wid, &g_tip_surf, &g_tip_surf_w, &g_tip_surf_h, TIP_MAX_W,
-                                  TIP_MAX_H, 22))
-        return;
 
     dock_init_coretext_once();
     double sc = hm_clamp_scale(g_backing_scale);
@@ -2937,15 +2940,30 @@ static void dock_update_tooltip_locked(int show, const char *text, int anchor_lo
     if (sy < 0)
         sy = 0;
 
-    if (sx != g_tip_x || sy != g_tip_y || w != g_tip_w || h != g_tip_h) {
+    int created = (g_tip_wid == 0 || g_tip_surf == NULL);
+    if (!dock_ensure_popup_window(&g_tip_wid, &g_tip_surf, &g_tip_surf_w, &g_tip_surf_h, w, h, 22))
+        return;
+
+    int bounds_changed = (sx != g_tip_x || sy != g_tip_y || w != g_tip_w || h != g_tip_h);
+    int style_changed =
+        (g_tip_dark_applied != g_dark_mode || g_tip_family_applied != (int)g_harmony_family ||
+         g_tip_blur_applied != (int)g_harmony_blur);
+    int content_changed =
+        (created || strncmp(g_tip_text_applied, text, sizeof(g_tip_text_applied) - 1) != 0 ||
+         g_tip_render_w != w || g_tip_render_h != h || g_tip_render_dark != g_dark_mode ||
+         fabs(g_tip_render_scale - sc) > 0.01);
+
+    if (!bounds_changed && !style_changed && !content_changed && g_tip_visible)
+        return;
+
+    if (bounds_changed) {
         g_tip_x = sx;
         g_tip_y = sy;
         g_tip_w = w;
         g_tip_h = h;
         dock_set_window_bounds(g_tip_wid, sx, sy, w, h);
     }
-    if (g_tip_dark_applied != g_dark_mode || g_tip_family_applied != (int)g_harmony_family ||
-        g_tip_blur_applied != (int)g_harmony_blur) {
+    if (style_changed) {
         g_tip_dark_applied = g_dark_mode;
         g_tip_family_applied = (int)g_harmony_family;
         g_tip_blur_applied = (int)g_harmony_blur;
@@ -2957,21 +2975,28 @@ static void dock_update_tooltip_locked(int show, const char *text, int anchor_lo
         (void)SLSSetWindowShadowAndRimParameters(g_cid, g_tip_wid, 10.0 * sc, 0.28, 0, 3.0 * sc, 1);
     }
 
-    if (dock_ensure_surface_size(&g_tip_surf, &g_tip_surf_w, &g_tip_surf_h, g_tip_wid, w, h) != 0)
-        return;
-    if (IOSurfaceLock(g_tip_surf, 0, NULL) == KERN_SUCCESS) {
-        uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_tip_surf);
-        size_t bpr = IOSurfaceGetBytesPerRow(g_tip_surf);
-        memset(base, 0, bpr * (size_t)h);
-        uint8_t tr = g_dark_mode ? 244 : 22;
-        uint8_t tg = g_dark_mode ? 247 : 26;
-        uint8_t tb = g_dark_mode ? 252 : 36;
-        dock_draw_ct_text(base, bpr, w, h, text, g_font_tip, 0, 0, w, h, 1,
-                          (double)(w - hm_pt_to_px(16.0, sc)), tr, tg, tb, 255);
-        IOSurfaceUnlock(g_tip_surf, 0, NULL);
+    if (content_changed) {
+        if (dock_ensure_surface_size(&g_tip_surf, &g_tip_surf_w, &g_tip_surf_h, g_tip_wid, w, h) !=
+            0)
+            return;
+        if (IOSurfaceLock(g_tip_surf, 0, NULL) == KERN_SUCCESS) {
+            uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_tip_surf);
+            size_t bpr = IOSurfaceGetBytesPerRow(g_tip_surf);
+            memset(base, 0, bpr * (size_t)h);
+            uint8_t tr = g_dark_mode ? 244 : 22;
+            uint8_t tg = g_dark_mode ? 247 : 26;
+            uint8_t tb = g_dark_mode ? 252 : 36;
+            dock_draw_ct_text(base, bpr, w, h, text, g_font_tip, 0, 0, w, h, 1,
+                              (double)(w - hm_pt_to_px(16.0, sc)), tr, tg, tb, 255);
+            IOSurfaceUnlock(g_tip_surf, 0, NULL);
+        }
+        snprintf(g_tip_text_applied, sizeof(g_tip_text_applied), "%s", text);
+        g_tip_render_w = w;
+        g_tip_render_h = h;
+        g_tip_render_dark = g_dark_mode;
+        g_tip_render_scale = sc;
+        dock_sls_flush(g_tip_wid, w, h);
     }
-
-    dock_sls_flush(g_tip_wid, w, h);
     if (!g_tip_visible) {
         g_tip_visible = 1;
         SLSOrderWindow(g_cid, g_tip_wid, kCGSOrderAbove, 0);
@@ -3015,16 +3040,20 @@ static void dock_render_locked(void) {
     if (g_pill_wid != 0) {
         int abs_px = g_dock_x + pill_x;
         int abs_py = g_dock_y + pill_y;
-        int pill_dirty = 0;
+        int need_surf = (g_pill_surf == NULL);
         if (abs_px != g_pill_x || abs_py != g_pill_y || pill_w != g_pill_w || pill_h != g_pill_h) {
             g_pill_x = abs_px;
             g_pill_y = abs_py;
             g_pill_w = pill_w;
             g_pill_h = pill_h;
+            /* g_pill_surf is a 100% transparent backdrop-only surface; updating
+             * window bounds via SLSSetWindowShape already marks old+new rects dirty
+             * without reallocating IOSurface on every hover-magnification step. */
             dock_set_window_bounds(g_pill_wid, abs_px, abs_py, pill_w, pill_h);
+        }
+        if (need_surf) {
             (void)dock_ensure_surface_size(&g_pill_surf, &g_pill_surf_w, &g_pill_surf_h, g_pill_wid,
                                            pill_w, pill_h);
-            pill_dirty = 1;
         }
         if (g_pill_dark_applied != g_dark_mode || g_pill_family_applied != (int)g_harmony_family ||
             g_pill_blur_applied != (int)g_harmony_blur) {
@@ -3040,10 +3069,7 @@ static void dock_render_locked(void) {
             (void)SLSSetWindowShadowAndRimParameters(
                 g_cid, g_pill_wid, (is_classic ? 10.0 : 18.0) * sc, is_classic ? 0.24 : 0.34, 0,
                 (is_classic ? 3.0 : 6.0) * sc, 1);
-            pill_dirty = 1;
         }
-        if (pill_dirty)
-            dock_sls_flush(g_pill_wid, pill_w, pill_h);
     }
 
     /* 2. Draw transparent overlay (icons, Classic bevel rim, thin separators, running indicators, badges) */
@@ -4299,6 +4325,7 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
     }
 
     /* Fast-path pointer motion outside Dock band when not hovering */
+    uint64_t now_ms = dock_now_ms();
     pthread_mutex_lock(&g_lock);
     int in_band = dock_in_band_locked(g_cur_x, g_cur_y);
     if (!g_hover_active && !in_band) {
@@ -4309,16 +4336,27 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
         int new_lx = g_cur_x - g_dock_x;
         int old_hover = g_hover_idx;
         int old_lx = g_hover_local_x;
+        int was_active = g_hover_active;
         g_hover_active = 1;
         g_hover_local_x = new_lx;
         dock_compute_layout_locked();
         g_hover_idx = dock_hit_tile_locked(g_cur_x, g_cur_y);
-        if (g_hover_idx != old_hover || abs(new_lx - old_lx) >= 2)
-            dock_render_locked();
+        if (!was_active || g_hover_idx != old_hover || abs(new_lx - old_lx) >= 2) {
+            uint64_t min_interval = (!was_active || g_hover_idx != old_hover) ? 16 : 33;
+            if (now_ms - g_last_hover_render_ms >= min_interval) {
+                g_hover_render_pending = 0;
+                g_last_hover_render_ms = now_ms;
+                dock_render_locked();
+            } else {
+                g_hover_render_pending = 1;
+            }
+        }
     } else if (g_hover_active) {
         g_hover_active = 0;
         g_hover_local_x = -1;
         g_hover_idx = -1;
+        g_hover_render_pending = 0;
+        g_last_hover_render_ms = now_ms;
         dock_render_locked();
     }
     pthread_mutex_unlock(&g_lock);
@@ -4574,6 +4612,8 @@ static void dock_handle_display_change_locked(int new_w, int new_h, double new_s
         SLSOrderWindow(g_cid, g_tip_wid, kCGSOrderOut, 0);
     }
     g_tip_x = g_tip_y = g_tip_w = g_tip_h = -1;
+    g_tip_text_applied[0] = '\0';
+    g_tip_render_w = g_tip_render_h = -1;
     if (g_ctx_open) {
         g_ctx_open = 0;
         g_ctx_tile_idx = -1;
@@ -4773,12 +4813,23 @@ int main(int argc, char **argv) {
     uint64_t last_disp_poll_ms = last_poll_ms;
     uint64_t last_harmony_poll_ms = last_poll_ms;
     while (!g_stop) {
-        double slice = g_bounce_active ? 0.033 : 0.25;
+        double slice = (g_bounce_active || g_hover_render_pending) ? 0.033 : 0.25;
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, slice, false);
         if (g_stop)
             break;
 
         uint64_t now_ms = dock_now_ms();
+
+        /* Flush any coalesced hover-magnification render at <= 30Hz */
+        if (g_hover_render_pending && (now_ms - g_last_hover_render_ms >= 33)) {
+            pthread_mutex_lock(&g_lock);
+            if (g_hover_render_pending) {
+                g_hover_render_pending = 0;
+                g_last_hover_render_ms = now_ms;
+                dock_render_locked();
+            }
+            pthread_mutex_unlock(&g_lock);
+        }
 
         /* Poll live display geometry & backing scale at ~1 Hz (P0-LIVE-11) */
         if (now_ms - last_disp_poll_ms >= 1000) {

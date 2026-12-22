@@ -1072,7 +1072,7 @@ int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t w
 }
 
 void ca_render_server_evict_surface(uint32_t iosurface_id) {
-    if (iosurface_id == 0)
+    if (iosurface_id == 0 || !sl_vk_comp_is_active())
         return;
     pthread_mutex_lock(&g_ca_lock);
     sl_vk_comp_evict_surface(iosurface_id);
@@ -2845,11 +2845,16 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
                            ? 1
                            : desk->dark_mode;
 
+        uint64_t avg_frame_us =
+            (g_disp.perf_frames > 0) ? (g_disp.perf_total_us / g_disp.perf_frames) : 0ULL;
+        int interactive_op = (wins[i].dragging || wins[i].resizing);
+
         /* Adaptive fast shadow during active drag/resize at 2x HiDPI (or x86_64 TCG):
          * uses O(border) 9-slice LUT shadow while dragging to keep 2560x1600 frames
          * under 16.67ms (60Hz), then repaints full two-layer SDF shadow at rest. */
-        int tcg_fast = ((wins[i].dragging || wins[i].resizing) &&
-                        (g_disp.backing_scale >= 1.5f || g_disp.perf_last_us > 12000ULL));
+        int tcg_fast =
+            (interactive_op && (g_disp.backing_scale >= 1.5f || g_disp.perf_last_us > 12000ULL ||
+                                (g_disp.perf_frames >= 3ULL && avg_frame_us > 12000ULL)));
 
         /* A. Real separable backdrop blur + vibrancy + Light/Dark glass tint
          *    (applied BEFORE this window's own drop shadow so the padded blur
@@ -2885,10 +2890,12 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         }
 
         /* B. Genuine two-layer soft drop shadow (masked strictly outside contour).
-         * Under slow software emulation (e.g. amd64 TCG where full frames exceed 50ms),
-         * fall back to the O(border) 9-slice LUT shadow so window creation & compositing
+         * Under slow software emulation (e.g. amd64 TCG where frames exceed 40-50ms),
+         * fall back to the O(border) 9-slice LUT shadow so hover/tooltip updates
          * stay responsive without starving Mach IPC replies. */
-        int slow_sw_shadow = (tcg_fast || g_disp.perf_last_us > 50000ULL);
+        int slow_sw_shadow =
+            ca_should_use_fast_sw_shadow(interactive_op, g_disp.backing_scale, g_disp.perf_last_us,
+                                         avg_frame_us, g_disp.perf_frames);
         if (has_shadow) {
             if (slow_sw_shadow) {
                 draw_9slice_shadow_bgra(base, (uint32_t)bpr, dirty, fx, fy, fw, fh, wins[i].focused,
@@ -3034,8 +3041,17 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     pthread_mutex_unlock(&g_dmg_lock);
 
     if (!valid) {
+        pthread_mutex_lock(&g_stats_lock);
+        int probed = g_fast_probed;
+        pthread_mutex_unlock(&g_stats_lock);
+        if (probed) {
+            ca_render_server_get_fast_present_info(out_present_seq, out_crc, out_disp_w,
+                                                   out_disp_h);
+            return 0;
+        }
         pthread_mutex_lock(&g_ca_lock);
         ca_display_probe_locked();
+        ca_publish_stats_snapshot_locked();
         if (out_present_seq != NULL)
             *out_present_seq = g_disp.present_seq;
         if (out_crc != NULL)

@@ -2299,10 +2299,17 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h) {
         return;
     }
 
-    if (dirty || ca_damage_has_pending()) {
+    if (req->wid == 0) {
+        /* Explicit full-screen sync flush (diagnostics / mode sync). */
         ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, &rep.width, &rep.height);
     } else {
-        ca_render_server_get_display_size(&rep.width, &rep.height);
+        /* P1-LIVE-33: Never block Mach IPC serve_thread on g_ca_lock during per-window
+         * flushes; coalesce damage into the dedicated 60Hz kqueue compositor loop and
+         * return immediately with the latest non-blocking present snapshot. */
+        if (dirty || ca_damage_has_pending())
+            ca_damage_notify();
+        ca_render_server_get_fast_present_info(&rep.present_seq, &rep.frame_crc, &rep.width,
+                                               &rep.height);
     }
     rep.status = 0;
     send_win_reply(reply_port, CA_MSG_WIN_FLUSH, &rep);
