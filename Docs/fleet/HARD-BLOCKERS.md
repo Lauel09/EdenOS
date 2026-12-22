@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-22 (`main` + `QA-DESKTOP-17` triage: added `P0-LIVE-17`/`QA-68` & `P1-LIVE-35`/`QA-69`; confirmed 0 panics/crashes/Jetsam across `arm64` 1280/1920/2560 + 2m soak).
+Updated: 2026-12-22 (`main` + `QA-DESKTOP-18` triage: added `P0-LIVE-18`/`QA-70` System Settings sidebar-click `SIGABRT`; confirmed `P1-LIVE-10`/`P1-LIVE-21`/`P1-LIVE-30` & 123.6s `arm64` soak PASS).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -14,6 +14,8 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
   - *(Note: `eden` unlock and `P0-LIVE-6` opaque scrim verified PASS in `QA-DESKTOP-13`.)* On live `2560x1600@2x`, Lock Screen text labels (`Eden User`, `Enter Password`, `Enter your password to unlock`) remain 2x right-shifted & clipped (`x≈1070-1280`), and `"Incorrect password"` overlaps the prompt (`30_lock_unlocked.png`) (in flight in Slot #7).
 - **`P0-LIVE-17` (`QA-68`, `CoreServices/SystemUIServer` + `CoreServices/loginwindow`, `arm64` 1x+2x):**
   - `Eden -> Lock Screen` menu click (`(118,220)@1x`, `(236,440)@2x`) dismisses the menu without activating Lock Screen. Root cause: `SystemUIServer.m:3038` calls `notify_post("org.edenos.loginwindow.lockScreen")` while `loginwindow.c` only listens on `/var/run/eden-loginwindow.sock` (`LOCK`) / `SIGUSR1`. Distinct from `P1-LIVE-34`/`QA-67` (`Ctrl+Cmd+Q`); blocks live menu verification of `P0-LIVE-6`/`P0-LIVE-14`.
+- **`P0-LIVE-18` (`QA-70`, `CoreServices/SystemSettings`, `arm64` `2560x1600@2x`):**
+  - Deterministic `SIGABRT` (2/2) when clicking sidebar panes in `System Settings`: `Displays` (`960,714`, `pid=29` `System_Settings-2026-12-22-054051.ips`) and `Appearance` (`960,680`, `pid=30` `System_Settings-2026-12-22-054230.ips`) on `HEAD 4fadc0b00` (`ef1323e30`). Blocks live verification of `Displays`, `Appearance`, and `Privacy & Security` panes.
 
 ## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..5 Findings (2026-12-21)
 - **`P1-LIVE-3` (`QA-08`, `Applications/` + `CoreServices/SkyLightServer`):** `Beacon.app` and `Pulse.app` are not staged in desktop images; `Cmd+Space` (Beacon) and `Cmd+Tab` switcher HUD are non-functional (`Cmd+Tab` coincided with `alacritty` `SIGABRT` on `arm64`).
@@ -23,7 +25,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-19` (`QA-35`, `Alacritty` / `Frameworks/AppKit`, `arm64`):** At `2560x1600@2x`, Alacritty renders its black viewport in only the top-left 1/4 quadrant (`~400x300px`) of its `802x632` window while the remaining 3/4 stays bright white even in live Dark Mode (fills full window at `1280x800@1x` and `amd64`).
 - **`P1-LIVE-20` (`QA-38`, `IOHIDSystem` / `login` / `Alacritty`, `arm64`):** GUI typing in `Alacritty` leaks raw keystrokes into the serial console `login:` TTY (`Login incorrect`), and `Alacritty` prompt omits username (`@localhost root %`) with top line clipped by titlebar.
 - **`P1-LIVE-24` (`QA-44`, `CoreServices/Dock`, `amd64` TCG `1920x1080`):** *(SystemUIServer startup display-ready wait + 1Hz multi-res/HiDPI reflow FIXED.)* Remaining: `Dock` startup display-ready wait & live multi-res/HiDPI reflow (in flight in Slot #9).
-- **`P1-LIVE-29` (`QA-58`, `CoreServices/Filer` half, `arm64` 2x):** *(SystemSettings half FIXED — live `Light <-> Dark` immediate repaint + zero 1-step lag verified.)* Remaining: `Atlas` (`CoreServices/Filer`) stays Light when live Appearance toggles `Light -> Dark` from Top-Bar popover (`12_light_mode.png`).
+- **`P1-LIVE-29` (`QA-58`, `CoreServices/Filer` half, `arm64` 2x):** *(SystemSettings half FIXED — live `Light <-> Dark` immediate repaint + zero 1-step lag verified.)* Remaining: `Atlas` (`CoreServices/Filer`) exhibits 1-step theme lag on Top-Bar Appearance `Light -> Dark -> Light` (stays Light when Dark is selected, flips Dark only when Light is clicked next — `arm64_27_sys_topbar_dark.png`, `arm64_27b_sys_topbar_light.png`).
 - **`P1-LIVE-22` (REOPENED by `QA-DESKTOP-13`, `CoreServices/SystemUIServer`, `arm64` 2x):** Pressing `Esc` closes the Clock popover, but the gray active highlight pill stays stuck in the top bar (`09_clock_escaped.png`).
 - **`P2-LIVE-4` + `P2-LIVE-8` (REOPENED by `QA-DESKTOP-13`, `CoreServices/SystemUIServer`, `arm64` 2x + `amd64` 1x):** `Refresh Network Status` remains `127.0.0.1`, and Sound (`■`) / Wi-Fi (`.`) render as stub glyphs instead of crisp vectors on both arches.
 - **`P2-LIVE-12` (`QA-60`, `CoreServices/SystemSettings`, `arm64` 2x):** In `Privacy & Security`, toggling `AI & FoundationModels` ON turns the switch teal ON, but the bottom `Privacy Posture` row stays stale (`"All optional services off (zero phone-home)"`).
