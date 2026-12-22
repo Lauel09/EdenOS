@@ -33,6 +33,7 @@
 #import <AppKit/NSAttributedString.h>
 #import <CoreUI/HarmonyTheme.h>
 #import <Onyx2D/O2Context.h>
+#import <objc/runtime.h>
 #include <math.h>
 
 extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
@@ -161,18 +162,29 @@ static void _drawHarmonyWindowControl(O2Context *ctx,
    return ![[self window] _hasActiveBehindWindowVisualEffectView];
 }
 
+static const char kEdenThemeFrameControlHoverKey = 0;
+
+-(NSRect)_titleBarRect {
+    if ([[self window] styleMask] == NSBorderlessWindowMask)
+        return NSZeroRect;
+    CGFloat h = NSHeight(_frame);
+    CGFloat th = (h < NSWindowTitleHeight) ? h : NSWindowTitleHeight;
+    return NSMakeRect(0, h - th, NSWidth(_frame), th);
+}
+
 -(NSView *)hitTest:(NSPoint)point {
-    static BOOL inRect = NO;
+    NSNumber *prevObj = objc_getAssociatedObject(self, &kEdenThemeFrameControlHoverKey);
+    BOOL inRect = (prevObj != nil) ? [prevObj boolValue] : NO;
 
     pointer = point;
-    if(NSPointInRect(pointer, controls)) {
-        if(!inRect) {
-            [self setNeedsDisplay:YES]; // highlight controls if mouse has gone into them
-            inRect = YES;
-        }
-    } else if(inRect) { // we left the control zone
-            [self setNeedsDisplay:YES];
-            inRect = NO;
+    BOOL nowInRect = NSPointInRect(pointer, controls);
+    if (nowInRect != inRect) {
+        objc_setAssociatedObject(self, &kEdenThemeFrameControlHoverKey,
+                                 [NSNumber numberWithBool:nowInRect],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSRect titleRect = [self _titleBarRect];
+        if (!NSIsEmptyRect(titleRect))
+            [self setNeedsDisplayInRect:titleRect];
     }
 
     return [super hitTest:point];
@@ -237,13 +249,18 @@ static void _drawHarmonyWindowControl(O2Context *ctx,
     if (hasBackdrop) {
         /* Preserve alpha=0 so SkyLight's opt-in blurred backdrop shows cleanly
          * through NSVisualEffectView regions without opaque overdraw. */
-        O2ContextClearRect(_context, [self bounds]);
+        NSRect clearRect = NSIntersectionRect(rect, [self bounds]);
+        if (!NSIsEmptyRect(clearRect))
+            O2ContextClearRect(_context, clearRect);
     } else {
-        CGFloat r, g, b, a;
-        [[[self window] backgroundColor] getRed:&r green:&g blue:&b alpha:&a];
-        O2ContextSetRGBStrokeColor(_context, r, g, b, a);
-        O2ContextSetRGBFillColor(_context, r, g, b, a);
-        O2ContextFillRect(_context, bounds);
+        NSRect bodyRect = NSIntersectionRect(rect, bounds);
+        if (!NSIsEmptyRect(bodyRect)) {
+            CGFloat r, g, b, a;
+            [[[self window] backgroundColor] getRed:&r green:&g blue:&b alpha:&a];
+            O2ContextSetRGBStrokeColor(_context, r, g, b, a);
+            O2ContextSetRGBFillColor(_context, r, g, b, a);
+            O2ContextFillRect(_context, bodyRect);
+        }
     }
 
     if([[self window] styleMask] == NSBorderlessWindowMask)

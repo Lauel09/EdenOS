@@ -1710,6 +1710,10 @@ static const char kNSViewClipsToBoundsKey = 0;
    return _needsDisplay;
 }
 
+-(BOOL)_needsFullDisplay {
+   return _needsDisplay && _invalidRectCount == 0;
+}
+
 /*
    If _needsDisplay is YES and there are no _invalidRects, invalid rect is bounds
    If _needsDisplay is YES and there are _invalidRects, invalid rect is union

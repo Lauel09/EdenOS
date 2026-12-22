@@ -2742,7 +2742,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
         return;
     double nowSec = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
-    if ((nowSec - sLastPollSec) < 0.1)
+    if ((nowSec - sLastPollSec) < 0.05)
         return;
     sLastPollSec = nowSec;
     uint32_t focusedWid = 0;

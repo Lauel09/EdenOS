@@ -182,6 +182,22 @@ const float WSWindowEdgePad = 2;
 
 @end
 
+@interface O2Context (EdenStagingSurface)
+-(O2Surface *)surface;
+@end
+
+@interface NSView (EdenFullDisplay)
+-(BOOL)_needsFullDisplay;
+@end
+
+@interface NSThemeFrame (EdenTitlebarRect)
+-(NSRect)_titleBarRect;
+@end
+
+@interface NSApplication (EdenWakeUp)
+-(int)_wakeUp;
+@end
+
 static char kWindowContentViewControllerKey;
 
 @implementation NSWindow
@@ -590,6 +606,126 @@ static char kEdenWindowBackingScaleKey;
     return NSMakeSize(size.width / s, size.height / s);
 }
 
+static char kEdenWindowIOSurfaceAttachedKey;
+static char kEdenWindowHasGLContentKey;
+
+__attribute__((visibility("default")))
+BOOL _appkit_window_copy_staging_pixels(const void *srcBytes, size_t srcWidth, size_t srcHeight,
+                                        size_t srcBytesPerRow, void *dstBytes, size_t dstWidth,
+                                        size_t dstHeight, size_t dstBytesPerRow) {
+    if (srcBytes == NULL || dstBytes == NULL || srcWidth == 0 || srcHeight == 0 ||
+        dstWidth == 0 || dstHeight == 0)
+        return NO;
+    size_t copyW = srcWidth < dstWidth ? srcWidth : dstWidth;
+    size_t copyH = srcHeight < dstHeight ? srcHeight : dstHeight;
+    size_t rowBytes = copyW * 4;
+    if (srcBytesPerRow < rowBytes || dstBytesPerRow < rowBytes)
+        return NO;
+    const uint8_t *src = (const uint8_t *)srcBytes;
+    uint8_t *dst = (uint8_t *)dstBytes;
+    for (size_t y = 0; y < copyH; y++) {
+        memcpy(dst + y * dstBytesPerRow, src + y * srcBytesPerRow, rowBytes);
+    }
+    return YES;
+}
+
+-(BOOL)_isIOSurfaceAttached {
+    NSNumber *n = objc_getAssociatedObject(self, &kEdenWindowIOSurfaceAttachedKey);
+    return n != nil && [n boolValue];
+}
+
+-(void)_setIOSurfaceAttached:(BOOL)attached {
+    objc_setAssociatedObject(self, &kEdenWindowIOSurfaceAttachedKey,
+                             attached ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(BOOL)_hasGLContent {
+    NSNumber *n = objc_getAssociatedObject(self, &kEdenWindowHasGLContentKey);
+    return n != nil && [n boolValue];
+}
+
+-(void)_setHasGLContent:(BOOL)hasGL {
+    objc_setAssociatedObject(self, &kEdenWindowHasGLContentKey,
+                             hasGL ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(void)_attachIOSurfaceIfNeeded {
+    if (_ioSurface == NULL || _slsConnection == 0 || _slsWindowID == 0)
+        return;
+    if (![self _isIOSurfaceAttached]) {
+        SLSSetWindowSurface(_slsConnection, _slsWindowID, (IOSurfaceRef)_ioSurface);
+        [self _setIOSurfaceAttached:YES];
+    }
+}
+
+extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, CGFloat *left,
+                                              CGFloat *bottom, CGFloat *right);
+
+-(void)_presentStagingSurfaceToIOSurface {
+    if (_context == nil || _ioSurface == NULL)
+        return;
+    O2Surface *staging = nil;
+    if ([_context respondsToSelector:@selector(surface)])
+        staging = [_context surface];
+    if (staging == nil) {
+        [self _attachIOSurfaceIfNeeded];
+        return;
+    }
+    IOSurfaceRef ioSurf = (IOSurfaceRef)_ioSurface;
+    CFRetain(ioSurf);
+    O2SurfaceLock(staging);
+    void *srcBytes = O2SurfaceGetPixelBytes(staging);
+    size_t srcW = O2SurfaceGetWidth(staging);
+    size_t srcH = O2SurfaceGetHeight(staging);
+    size_t srcBpr = O2SurfaceGetBytesPerRow(staging);
+    if (srcBytes != NULL && srcW > 0 && srcH > 0 &&
+        IOSurfaceLock(ioSurf, 0, NULL) == KERN_SUCCESS) {
+        void *dstBytes = IOSurfaceGetBaseAddress(ioSurf);
+        size_t dstW = IOSurfaceGetWidth(ioSurf);
+        size_t dstH = IOSurfaceGetHeight(ioSurf);
+        size_t dstBpr = IOSurfaceGetBytesPerRow(ioSurf);
+        size_t copyH = dstH;
+        if ([self _hasGLContent]) {
+            CGFloat top = 0, left = 0, bottom = 0, right = 0;
+            CGNativeBorderFrameWidthsForStyle(_styleMask, &top, &left, &bottom, &right);
+            double scale = (double)[self backingScaleFactor];
+            if (scale < 1.0) scale = 1.0;
+            if (scale > 4.0) scale = 4.0;
+            size_t titleRows = (size_t)llround((double)top * scale);
+            copyH = titleRows < dstH ? titleRows : dstH;
+        }
+        if (copyH > 0) {
+            _appkit_window_copy_staging_pixels(srcBytes, srcW, srcH, srcBpr,
+                                               dstBytes, dstW, copyH, dstBpr);
+        }
+        IOSurfaceUnlock(ioSurf, 0, NULL);
+    }
+    O2SurfaceUnlock(staging);
+    CFRelease(ioSurf);
+    [self _attachIOSurfaceIfNeeded];
+}
+
+-(void)_invalidateTitlebar {
+    if (_backgroundView == nil)
+        return;
+    if ([_backgroundView respondsToSelector:@selector(_titleBarRect)]) {
+        NSRect titleRect = [(id)_backgroundView _titleBarRect];
+        if (titleRect.size.width > 0 && titleRect.size.height > 0) {
+            [_backgroundView setNeedsDisplayInRect:titleRect];
+            return;
+        }
+    }
+    if ((_styleMask & NSTitledWindowMask) != 0) {
+        NSRect bounds = [_backgroundView bounds];
+        CGFloat tbH = 38.0;
+        if (tbH > bounds.size.height)
+            tbH = bounds.size.height;
+        NSRect titleRect = NSMakeRect(bounds.origin.x, NSMaxY(bounds) - tbH,
+                                      bounds.size.width, tbH);
+        [_backgroundView setNeedsDisplayInRect:titleRect];
+    }
+}
+
 -(O2Context *) createCGContextIfNeeded
 {
     if(_context == nil) {
@@ -604,26 +740,24 @@ static char kEdenWindowBackingScaleKey;
             CFRelease((IOSurfaceRef)_ioSurface);
             _ioSurface = NULL;
         }
+        [self _setIOSurfaceAttached:NO];
+        [self _setHasGLContent:NO];
         IOSurfaceRef ioSurf = [self _createBackingIOSurfaceForWidth:w height:h];
-        void *base = NULL;
-        size_t bpr = (size_t)w * 4;
         if(ioSurf != NULL) {
             _ioSurface = ioSurf;
             if(IOSurfaceLock(ioSurf, 0, NULL) == KERN_SUCCESS) {
-                base = IOSurfaceGetBaseAddress(ioSurf);
-                bpr = IOSurfaceGetBytesPerRow(ioSurf);
+                void *base = IOSurfaceGetBaseAddress(ioSurf);
+                size_t bpr = IOSurfaceGetBytesPerRow(ioSurf);
                 if(base != NULL)
                     memset(base, 0, bpr * (size_t)h);
                 IOSurfaceUnlock(ioSurf, 0, NULL);
             }
-            if(_slsConnection != 0 && _slsWindowID != 0)
-                SLSSetWindowSurface(_slsConnection, _slsWindowID, ioSurf);
         }
 
         O2ColorSpaceRef colorSpace = O2ColorSpaceCreateDeviceRGB();
-        O2Surface *surface = [[O2Surface alloc] initWithBytes:base
+        O2Surface *surface = [[O2Surface alloc] initWithBytes:NULL
                 width:w height:h
-                bitsPerComponent:8 bytesPerRow:bpr colorSpace:colorSpace
+                bitsPerComponent:8 bytesPerRow:(size_t)w * 4 colorSpace:colorSpace
                 bitmapInfo:kO2BitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst];
         _context = [[O2Context_builtin alloc] initWithSurface:surface flipped:NO];
         [surface release];
@@ -1315,7 +1449,7 @@ static char kEdenWindowBackingScaleKey;
 
 -(void)_updatePlatformWindowTitle {
     [self _updateWSState];
-    [_backgroundView setNeedsDisplay:YES];
+    [self _invalidateTitlebar];
     if ([self _isApplicationWindow])
         [NSApp changeWindowsItem:self title:(_title ? _title : @"") filename:NO];
 }
@@ -1966,10 +2100,13 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
    if(_firstResponder!=self && [_firstResponder respondsToSelector:_cmd])
     [_firstResponder performSelector:_cmd];
 
-   /* Apple: key-state changes immediately repaint titlebar controls and
-    * selection-bearing subviews (e.g. sidebar rows, outline/table views). */
+   /* Repaint only the titlebar strip on _backgroundView (never a full-frame
+    * wipe), while marking _contentView subviews for active/inactive tinting
+    * into the offscreen staging surface. */
    [self _updateVisualEffectBackdrop];
-   _invalidateSubtreeForKeyState(_backgroundView);
+   [self _invalidateTitlebar];
+   if (![self _hasGLContent])
+       _invalidateSubtreeForKeyState(_contentView);
    [self postNotificationName:NSWindowDidBecomeKeyNotification];
 }
 
@@ -1978,7 +2115,9 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
     [_firstResponder performSelector:_cmd];
 
    [self _updateVisualEffectBackdrop];
-   _invalidateSubtreeForKeyState(_backgroundView);
+   [self _invalidateTitlebar];
+   if (![self _hasGLContent])
+       _invalidateSubtreeForKeyState(_contentView);
    [self postNotificationName:NSWindowDidResignKeyNotification];
 }
 
@@ -1991,13 +2130,17 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
     [mainWindow resignMainWindow];
 
     [self _updateVisualEffectBackdrop];
-    _invalidateSubtreeForKeyState(_backgroundView);
+    [self _invalidateTitlebar];
+    if (![self _hasGLContent])
+        _invalidateSubtreeForKeyState(_contentView);
     [self postNotificationName:NSWindowDidBecomeMainNotification];
 }
 
 -(void)resignMainWindow {
     [self _updateVisualEffectBackdrop];
-    _invalidateSubtreeForKeyState(_backgroundView);
+    [self _invalidateTitlebar];
+    if (![self _hasGLContent])
+        _invalidateSubtreeForKeyState(_contentView);
     [self postNotificationName:NSWindowDidResignMainNotification];
 }
 
@@ -2126,6 +2269,8 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
     // an event such as performOnMainThread, so we do the callout here too. There is probably a better way to do this
        [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil]; // Be sure we don't accumulate unneeded perform operations
        [[NSRunLoop currentRunLoop] performSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil order:0 modes:[NSArray arrayWithObjects:NSDefaultRunLoopMode, NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode, nil]];
+       if (NSApp != nil)
+           [NSApp _wakeUp];
    }
     _viewsNeedDisplay=flag;
 }
@@ -2150,6 +2295,7 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
 
         if(!([self isOpaque] && [_contentView isKindOfClass:[NSOpenGLView class]] && [_contentView isOpaque])) {
             O2ContextFlush(_context);
+            [self _presentStagingSurfaceToIOSurface];
             if(_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
                 [self _syncFrameFromSkyLight];
                 SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
@@ -2229,10 +2375,35 @@ BOOL _appkit_gl_compute_blit_rect(int surfW, int surfH, int stridePx,
                     }
                 }
             }
+            if (rc == 0)
+                [self _setHasGLContent:YES];
+            if (rc == 0 && _context != nil && [_context respondsToSelector:@selector(surface)]) {
+                O2Surface *staging = [_context surface];
+                if (staging != nil) {
+                    O2SurfaceLock(staging);
+                    uint8_t *stgBase = (uint8_t *)O2SurfaceGetPixelBytes(staging);
+                    size_t stgW = O2SurfaceGetWidth(staging);
+                    size_t stgH = O2SurfaceGetHeight(staging);
+                    size_t stgBpr = O2SurfaceGetBytesPerRow(staging);
+                    size_t copyW = (size_t)sw < stgW ? (size_t)sw : stgW;
+                    size_t rowBytes = copyW * 4;
+                    if (stgBase != NULL && stgBpr >= rowBytes && bpr >= rowBytes) {
+                        int yEnd = dstY + dstH;
+                        if ((size_t)yEnd > stgH)
+                            yEnd = (int)stgH;
+                        for (int y = dstY; y < yEnd; y++) {
+                            memcpy(stgBase + (size_t)y * stgBpr,
+                                   (const uint8_t *)base + (size_t)y * bpr, rowBytes);
+                        }
+                    }
+                    O2SurfaceUnlock(staging);
+                }
+            }
         }
         IOSurfaceUnlock(surf, 0, NULL);
     }
     CFRelease(surf);
+    [self _attachIOSurfaceIfNeeded];
     if (_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
         SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
                        _appkit_window_logical_to_skylight_local_rect(
@@ -2271,7 +2442,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    [self layoutIfNeeded];
    if([self isVisible] && ![self isMiniaturized] && [self viewsNeedDisplay]){
     NSAutoreleasePool *pool=[NSAutoreleasePool new];
-    BOOL fullFrameRedraw = (_backgroundView != nil && [_backgroundView needsDisplay]);
+    BOOL fullFrameRedraw = (_backgroundView != nil && [_backgroundView _needsFullDisplay]);
 
     if ([NSGraphicsContext quartzDebuggingIsEnabled] == YES) {
 
@@ -2487,6 +2658,9 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
      [self _updateWSState];
      [self _updateVisualEffectBackdrop];
      [self displayIfNeeded];
+     if (![self _isIOSurfaceAttached])
+         [self display];
+     [self _attachIOSurfaceIfNeeded];
      if(_slsConnection != 0 && _slsWindowID != 0) {
          SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderAbove, (CGSWindowID)relativeTo);
          SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
@@ -2506,6 +2680,9 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
      [self _updateWSState];
      [self _updateVisualEffectBackdrop];
      [self displayIfNeeded];
+     if (![self _isIOSurfaceAttached])
+         [self display];
+     [self _attachIOSurfaceIfNeeded];
      if(_slsConnection != 0 && _slsWindowID != 0) {
          SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderBelow, (CGSWindowID)relativeTo);
          SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
@@ -2812,6 +2989,9 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
    if([self canBecomeMainWindow])
     [self makeMainWindow];
+
+    if ([self isVisible] && [self viewsNeedDisplay])
+        [self displayIfNeeded];
 }
 
 -(void)orderFront:sender {
