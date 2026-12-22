@@ -111,6 +111,24 @@ void vDSP_vsadd(const float *A, vDSP_Stride IA, const float *B,
         C[(vDSP_Stride)i * IC] = A[(vDSP_Stride)i * IA] + s;
 }
 
+void vDSP_vsma(const float *A, vDSP_Stride IA, const float *B,
+               const float *C, vDSP_Stride IC,
+               float *D, vDSP_Stride ID, vDSP_Length N) {
+    if (N == 0) return;
+    float s = *B;
+    for (vDSP_Length i = 0; i < N; i++)
+        D[(vDSP_Stride)i * ID] = A[(vDSP_Stride)i * IA] * s + C[(vDSP_Stride)i * IC];
+}
+
+void vDSP_vsmsa(const float *A, vDSP_Stride IA, const float *B, const float *C,
+                float *D, vDSP_Stride ID, vDSP_Length N) {
+    if (N == 0) return;
+    float b = *B;
+    float c = *C;
+    for (vDSP_Length i = 0; i < N; i++)
+        D[(vDSP_Stride)i * ID] = A[(vDSP_Stride)i * IA] * b + c;
+}
+
 void vDSP_vabs(const float *A, vDSP_Stride IA,
                float *C, vDSP_Stride IC, vDSP_Length N) {
     for (vDSP_Length i = 0; i < N; i++)
@@ -158,6 +176,16 @@ void vDSP_meanv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N) {
     *C = (float)(sum / (double)N);
 }
 
+void vDSP_measqv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N) {
+    if (N == 0) { *C = NAN; return; }
+    double sum = 0.0;
+    for (vDSP_Length i = 0; i < N; i++) {
+        double v = (double)A[(vDSP_Stride)i * IA];
+        sum += v * v;
+    }
+    *C = (float)(sum / (double)N);
+}
+
 void vDSP_maxv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N) {
     if (N == 0) { *C = 0.0f; return; }
     float m = A[0];
@@ -191,6 +219,15 @@ void vDSP_maxmgv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N) {
 void vDSP_sve(const float *A, vDSP_Stride IA, float *C, vDSP_Length N) {
     double sum = 0.0;
     for (vDSP_Length i = 0; i < N; i++) sum += (double)A[(vDSP_Stride)i * IA];
+    *C = (float)sum;
+}
+
+void vDSP_svesq(const float *A, vDSP_Stride IA, float *C, vDSP_Length N) {
+    double sum = 0.0;
+    for (vDSP_Length i = 0; i < N; i++) {
+        double v = (double)A[(vDSP_Stride)i * IA];
+        sum += v * v;
+    }
     *C = (float)sum;
 }
 
@@ -282,6 +319,24 @@ void vDSP_vsaddD(const double *A, vDSP_Stride IA, const double *B,
         C[(vDSP_Stride)i * IC] = A[(vDSP_Stride)i * IA] + s;
 }
 
+void vDSP_vsmaD(const double *A, vDSP_Stride IA, const double *B,
+                const double *C, vDSP_Stride IC,
+                double *D, vDSP_Stride ID, vDSP_Length N) {
+    if (N == 0) return;
+    double s = *B;
+    for (vDSP_Length i = 0; i < N; i++)
+        D[(vDSP_Stride)i * ID] = A[(vDSP_Stride)i * IA] * s + C[(vDSP_Stride)i * IC];
+}
+
+void vDSP_vsmsaD(const double *A, vDSP_Stride IA, const double *B, const double *C,
+                 double *D, vDSP_Stride ID, vDSP_Length N) {
+    if (N == 0) return;
+    double b = *B;
+    double c = *C;
+    for (vDSP_Length i = 0; i < N; i++)
+        D[(vDSP_Stride)i * ID] = A[(vDSP_Stride)i * IA] * b + c;
+}
+
 void vDSP_vabsD(const double *A, vDSP_Stride IA,
                 double *C, vDSP_Stride IC, vDSP_Length N) {
     for (vDSP_Length i = 0; i < N; i++)
@@ -329,6 +384,16 @@ void vDSP_meanvD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N) {
     *C = sum / (double)N;
 }
 
+void vDSP_measqvD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N) {
+    if (N == 0) { *C = (double)NAN; return; }
+    double sum = 0.0;
+    for (vDSP_Length i = 0; i < N; i++) {
+        double v = A[(vDSP_Stride)i * IA];
+        sum += v * v;
+    }
+    *C = sum / (double)N;
+}
+
 void vDSP_maxvD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N) {
     if (N == 0) { *C = 0.0; return; }
     double m = A[0];
@@ -362,6 +427,15 @@ void vDSP_maxmgvD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N) {
 void vDSP_sveD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N) {
     double sum = 0.0;
     for (vDSP_Length i = 0; i < N; i++) sum += A[(vDSP_Stride)i * IA];
+    *C = sum;
+}
+
+void vDSP_svesqD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N) {
+    double sum = 0.0;
+    for (vDSP_Length i = 0; i < N; i++) {
+        double v = A[(vDSP_Stride)i * IA];
+        sum += v * v;
+    }
     *C = sum;
 }
 
@@ -1202,6 +1276,46 @@ void vDSP_biquadmD(vDSP_biquadm_SetupD Setup,
             }
             yout[(vDSP_Stride)n * IY] = x;
         }
+    }
+}
+
+void vDSP_deq22(const float *A, vDSP_Stride IA, const float *B,
+                float *C, vDSP_Stride IC, vDSP_Length N) {
+    if (N == 0) return;
+    double b0 = (double)B[0];
+    double b1 = (double)B[1];
+    double b2 = (double)B[2];
+    double b3 = (double)B[3];
+    double b4 = (double)B[4];
+    for (vDSP_Length n = 2; n < N + 2; n++) {
+        vDSP_Stride a0 = (vDSP_Stride)n * IA;
+        vDSP_Stride a1 = (vDSP_Stride)(n - 1) * IA;
+        vDSP_Stride a2 = (vDSP_Stride)(n - 2) * IA;
+        vDSP_Stride c0 = (vDSP_Stride)n * IC;
+        vDSP_Stride c1 = (vDSP_Stride)(n - 1) * IC;
+        vDSP_Stride c2 = (vDSP_Stride)(n - 2) * IC;
+        double y = (double)A[a0] * b0 + (double)A[a1] * b1 + (double)A[a2] * b2 -
+                   (double)C[c1] * b3 - (double)C[c2] * b4;
+        C[c0] = (float)y;
+    }
+}
+
+void vDSP_deq22D(const double *A, vDSP_Stride IA, const double *B,
+                 double *C, vDSP_Stride IC, vDSP_Length N) {
+    if (N == 0) return;
+    double b0 = B[0];
+    double b1 = B[1];
+    double b2 = B[2];
+    double b3 = B[3];
+    double b4 = B[4];
+    for (vDSP_Length n = 2; n < N + 2; n++) {
+        vDSP_Stride a0 = (vDSP_Stride)n * IA;
+        vDSP_Stride a1 = (vDSP_Stride)(n - 1) * IA;
+        vDSP_Stride a2 = (vDSP_Stride)(n - 2) * IA;
+        vDSP_Stride c0 = (vDSP_Stride)n * IC;
+        vDSP_Stride c1 = (vDSP_Stride)(n - 1) * IC;
+        vDSP_Stride c2 = (vDSP_Stride)(n - 2) * IC;
+        C[c0] = A[a0] * b0 + A[a1] * b1 + A[a2] * b2 - C[c1] * b3 - C[c2] * b4;
     }
 }
 

@@ -61,13 +61,24 @@ void vDSP_vsmul(const float *A, vDSP_Stride IA, const float *B,
                 float *C, vDSP_Stride IC, vDSP_Length N);
 void vDSP_vsadd(const float *A, vDSP_Stride IA, const float *B,
                 float *C, vDSP_Stride IC, vDSP_Length N);
+void vDSP_vsma(const float *A, vDSP_Stride IA, const float *B,
+               const float *C, vDSP_Stride IC,
+               float *D, vDSP_Stride ID, vDSP_Length N);
+void vDSP_vsmsa(const float *A, vDSP_Stride IA, const float *B, const float *C,
+                float *D, vDSP_Stride ID, vDSP_Length N);
 void vDSP_dotpr(const float *A, vDSP_Stride IA, const float *B, vDSP_Stride IB,
                 float *C, vDSP_Length N);
 void vDSP_meanv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
+void vDSP_measqv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
+void vDSP_svesq(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
 void vDSP_maxv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
 void vDSP_minv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
 void vDSP_vclr(float *A, vDSP_Stride IA, vDSP_Length N);
 void vDSP_vfill(const float *A, float *C, vDSP_Stride IC, vDSP_Length N);
+void vDSP_deq22(const float *__A, vDSP_Stride __IA, const float *__B,
+                float *__C, vDSP_Stride __IC, vDSP_Length __N);
+void vDSP_deq22D(const double *__A, vDSP_Stride __IA, const double *__B,
+                 double *__C, vDSP_Stride __IC, vDSP_Length __N);
 
 /* Interleaved <-> Split-complex conversion */
 void vDSP_ctoz(const DSPComplex *__C, vDSP_Stride __IC,

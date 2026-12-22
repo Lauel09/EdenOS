@@ -90,6 +90,11 @@ void vDSP_vsdiv(const float *A, vDSP_Stride IA, const float *B,
                 float *C, vDSP_Stride IC, vDSP_Length N);
 void vDSP_vsadd(const float *A, vDSP_Stride IA, const float *B,
                 float *C, vDSP_Stride IC, vDSP_Length N);
+void vDSP_vsma(const float *A, vDSP_Stride IA, const float *B,
+               const float *C, vDSP_Stride IC,
+               float *D, vDSP_Stride ID, vDSP_Length N);
+void vDSP_vsmsa(const float *A, vDSP_Stride IA, const float *B, const float *C,
+                float *D, vDSP_Stride ID, vDSP_Length N);
 void vDSP_vabs(const float *A, vDSP_Stride IA,
                float *C, vDSP_Stride IC, vDSP_Length N);
 void vDSP_vsq(const float *A, vDSP_Stride IA,
@@ -100,10 +105,12 @@ void vDSP_vclip(const float *A, vDSP_Stride IA,
 void vDSP_dotpr(const float *A, vDSP_Stride IA, const float *B, vDSP_Stride IB,
                 float *C, vDSP_Length N);
 void vDSP_meanv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
+void vDSP_measqv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
 void vDSP_maxv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
 void vDSP_minv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
 void vDSP_maxmgv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
 void vDSP_sve(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
+void vDSP_svesq(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
 void vDSP_rmsqv(const float *A, vDSP_Stride IA, float *C, vDSP_Length N);
 void vDSP_vclr(float *A, vDSP_Stride IA, vDSP_Length N);
 void vDSP_vfill(const float *A, float *C, vDSP_Stride IC, vDSP_Length N);
@@ -127,6 +134,11 @@ void vDSP_vsdivD(const double *A, vDSP_Stride IA, const double *B,
                  double *C, vDSP_Stride IC, vDSP_Length N);
 void vDSP_vsaddD(const double *A, vDSP_Stride IA, const double *B,
                  double *C, vDSP_Stride IC, vDSP_Length N);
+void vDSP_vsmaD(const double *A, vDSP_Stride IA, const double *B,
+                const double *C, vDSP_Stride IC,
+                double *D, vDSP_Stride ID, vDSP_Length N);
+void vDSP_vsmsaD(const double *A, vDSP_Stride IA, const double *B, const double *C,
+                 double *D, vDSP_Stride ID, vDSP_Length N);
 void vDSP_vabsD(const double *A, vDSP_Stride IA,
                 double *C, vDSP_Stride IC, vDSP_Length N);
 void vDSP_vsqD(const double *A, vDSP_Stride IA,
@@ -137,10 +149,12 @@ void vDSP_vclipD(const double *A, vDSP_Stride IA,
 void vDSP_dotprD(const double *A, vDSP_Stride IA, const double *B, vDSP_Stride IB,
                  double *C, vDSP_Length N);
 void vDSP_meanvD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N);
+void vDSP_measqvD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N);
 void vDSP_maxvD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N);
 void vDSP_minvD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N);
 void vDSP_maxmgvD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N);
 void vDSP_sveD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N);
+void vDSP_svesqD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N);
 void vDSP_rmsqvD(const double *A, vDSP_Stride IA, double *C, vDSP_Length N);
 void vDSP_vclrD(double *A, vDSP_Stride IA, vDSP_Length N);
 void vDSP_vfillD(const double *A, double *C, vDSP_Stride IC, vDSP_Length N);
@@ -243,6 +257,11 @@ void                vDSP_biquadmD(vDSP_biquadm_SetupD __Setup,
                                   double * const *__Y, vDSP_Stride __IY, vDSP_Length __N);
 void                vDSP_biquadm_DestroySetupD(vDSP_biquadm_SetupD __setup);
 void                vDSP_biquadm_ResetStateD(vDSP_biquadm_SetupD __setup);
+
+void vDSP_deq22(const float *__A, vDSP_Stride __IA, const float *__B,
+                float *__C, vDSP_Stride __IC, vDSP_Length __N);
+void vDSP_deq22D(const double *__A, vDSP_Stride __IA, const double *__B,
+                 double *__C, vDSP_Stride __IC, vDSP_Length __N);
 
 /* Convolution, decimation, matrix multiply, and windowing */
 void vDSP_conv(const float *__A, vDSP_Stride __IA,
