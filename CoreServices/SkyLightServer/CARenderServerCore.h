@@ -210,6 +210,32 @@ uint32_t ca_render_server_capture_attach(void);
 uint32_t ca_render_server_capture_detach(void);
 uint32_t ca_render_server_capture_count(void);
 
+/* P2-LIVE-14 / P1-LIVE-33: Non-blocking present info snapshot & safe Mach reply helper. */
+typedef enum {
+    CA_REPLY_OK = 0,
+    CA_REPLY_DEAD_PORT = 1,
+    CA_REPLY_TIMED_OUT = 2,
+    CA_REPLY_ERROR = 3,
+} ca_reply_status_t;
+
+static inline ca_reply_status_t ca_classify_reply_kr(int kr) {
+    if (kr == 0)
+        return CA_REPLY_OK;
+    /* MACH_SEND_INVALID_DEST (0x10000003), MACH_SEND_INVALID_REPLY (0x10000009),
+     * MACH_SEND_INVALID_RIGHT (0x1000000a): client timed out or tore down reply port. */
+    if (kr == 0x10000003 || kr == 0x10000009 || kr == 0x1000000a)
+        return CA_REPLY_DEAD_PORT;
+    /* MACH_SEND_TIMED_OUT (0x10000004) */
+    if (kr == 0x10000004)
+        return CA_REPLY_TIMED_OUT;
+    return CA_REPLY_ERROR;
+}
+
+kern_return_t ca_send_mach_reply(mach_msg_header_t *rep, mach_msg_size_t size, const char *tag);
+void ca_render_server_get_fast_present_info(uint32_t *out_present_seq, uint32_t *out_crc,
+                                            uint32_t *out_disp_w, uint32_t *out_disp_h);
+uint64_t ca_render_server_get_dead_reply_count(void);
+
 /* Shared present-completion VBlank page for CoreVideo CVDisplayLink pacing. */
 #define EDEN_DISPLAY_VBLANK_PATH "/tmp/.eden_display_vblank"
 #define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL /* "EDVBVLNK" */

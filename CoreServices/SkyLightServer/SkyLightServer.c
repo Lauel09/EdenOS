@@ -1086,10 +1086,7 @@ static void send_simple(mach_port_t reply_port, unsigned int req_bits, int req_i
     h->msgh_id = req_id + 100;
     if (nwords > 0)
         memcpy(buf + sizeof(*h), words, (size_t)nwords * 4);
-    kern_return_t kr = mach_msg(h, MACH_SEND_MSG, (mach_msg_size_t)total, 0, MACH_PORT_NULL,
-                                MACH_PORT_NULL, MACH_PORT_NULL);
-    if (kr != KERN_SUCCESS)
-        fprintf(stderr, "W4SKY send id=%d kr=%d\n", h->msgh_id, (int)kr);
+    (void)ca_send_mach_reply(h, (mach_msg_size_t)total, "W4SKY");
 }
 
 static void reply_error(mach_port_t reply_port, unsigned int req_bits, int req_id) {
@@ -1212,16 +1209,9 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits, struct s
     fprintf(stderr, "W4SKY 40202 connect ticket=%08x ports=%u,%u\n", ticket, p0, p1);
     fflush(stderr);
     SKY_LOG_INFO("client connect ticket=%08x ports=%u,%u", ticket, p0, p1);
-    kern_return_t kr =
-        mach_msg(h, MACH_SEND_MSG, 120, 0, MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
-    if (kr != KERN_SUCCESS) {
-        fprintf(stderr, "W4SKY 40302 send kr=%d\n", (int)kr);
+    kern_return_t kr = ca_send_mach_reply(h, 120, "W4SKY");
+    if (kr != KERN_SUCCESS && ca_classify_reply_kr((int)kr) == CA_REPLY_ERROR) {
         SKY_LOG_ERROR("40302 connect reply send failed kr=%d", (int)kr);
-        /* MOVE_SEND did not transfer p0/p1 on failure; release send rights so NO_SENDERS fires. */
-        if (p0 != MACH_PORT_NULL)
-            mach_port_mod_refs(mach_task_self(), p0, MACH_PORT_RIGHT_SEND, -1);
-        if (p1 != MACH_PORT_NULL)
-            mach_port_mod_refs(mach_task_self(), p1, MACH_PORT_RIGHT_SEND, -1);
     }
     if (p0 != MACH_PORT_NULL)
         spawn_serve(p0, conn);
@@ -1259,10 +1249,7 @@ static void handle_40208(mach_port_t reply_port, unsigned int req_bits) {
     inl[3] = 0xa9;
     fprintf(stderr, "W4SKY 40208 counter=%u port=%u\n", c, p);
     fflush(stderr);
-    kern_return_t kr =
-        mach_msg(h, MACH_SEND_MSG, 56, 0, MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
-    if (kr != KERN_SUCCESS)
-        fprintf(stderr, "W4SKY 40308 send kr=%d\n", (int)kr);
+    (void)ca_send_mach_reply(h, 56, "W4SKY");
     if (p != MACH_PORT_NULL)
         spawn_serve(p, NULL);
 }
@@ -1365,13 +1352,7 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h, struct sc
     rw[14] = 0x00030007;
     rw[15] = 1;
     rw[16] = 0xdf7d28d9;
-    kern_return_t kr =
-        mach_msg(rh, MACH_SEND_MSG, 68, 0, MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
-    if (kr != KERN_SUCCESS) {
-        fprintf(stderr, "W6SKY 30363 send kr=%d\n", (int)kr);
-        if (wp != MACH_PORT_NULL)
-            mach_port_mod_refs(mach_task_self(), wp, MACH_PORT_RIGHT_SEND, -1);
-    }
+    (void)ca_send_mach_reply(rh, 68, "W6SKY");
 }
 
 size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count) {
@@ -1616,7 +1597,7 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h) {
     }
     pthread_mutex_unlock(&g_wlock);
     if (dirty)
-        ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
+        ca_damage_notify();
     reply_retcode(reply_port, 30242, 0);
 }
 
@@ -1722,7 +1703,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
     }
     pthread_mutex_unlock(&g_wlock);
     if (dirty)
-        ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
+        ca_damage_notify();
     reply_retcode(reply_port, 30010, ret);
 }
 
@@ -1791,10 +1772,7 @@ static void send_win_reply(mach_port_t reply_port, int32_t req_id, const ca_msg_
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_reserved = 0;
     rep.header.msgh_id = req_id + 100;
-    kern_return_t kr = mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
-                                MACH_PORT_NULL, MACH_PORT_NULL);
-    if (kr != KERN_SUCCESS)
-        fprintf(stderr, "W6SKY win reply id=%d kr=%d\n", rep.header.msgh_id, (int)kr);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -1873,8 +1851,9 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     if (old_surf != NULL)
         release_win_surface(old_surf);
     if (dirty) {
-        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
+        ca_damage_notify();
     }
+    ca_render_server_get_fast_present_info(&rep.present_seq, &rep.frame_crc, NULL, NULL);
     rep.status = 0;
     send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
 }
@@ -1938,8 +1917,9 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
     pthread_mutex_unlock(&g_wlock);
 
     if (dirty) {
-        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
+        ca_damage_notify();
     }
+    ca_render_server_get_fast_present_info(&rep.present_seq, &rep.frame_crc, NULL, NULL);
     send_win_reply(reply_port, CA_MSG_WIN_SET_ATTRS, &rep);
 }
 
@@ -2105,7 +2085,7 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     sls_persist_harmony_prefs(theme, accent, blur, reduce_motion, high_contrast);
 
     ca_damage_mark_full();
-    ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
+    ca_damage_notify();
 
     rep.status = 0;
     rep.theme_family = theme;
@@ -2122,8 +2102,7 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_id = CA_MSG_SET_HARMONY_PREFS + 100;
-    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_PORT_NULL,
-                   MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -2149,8 +2128,7 @@ static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_id = CA_MSG_GET_HARMONY_PREFS + 100;
-    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_PORT_NULL,
-                   MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void handle_win_set_backdrop(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -2180,8 +2158,9 @@ static void handle_win_set_backdrop(mach_port_t reply_port, mach_msg_header_t *h
     pthread_mutex_unlock(&g_wlock);
 
     if (dirty) {
-        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
+        ca_damage_notify();
     }
+    ca_render_server_get_fast_present_info(&rep.present_seq, &rep.frame_crc, NULL, NULL);
     send_win_reply(reply_port, CA_MSG_WIN_SET_BACKDROP, &rep);
 }
 
@@ -2209,8 +2188,7 @@ static void handle_win_get_backdrop(mach_port_t reply_port, mach_msg_header_t *h
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_id = CA_MSG_WIN_GET_BACKDROP + 100;
-    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_PORT_NULL,
-                   MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void handle_win_set_shadow_rim(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -2239,8 +2217,9 @@ static void handle_win_set_shadow_rim(mach_port_t reply_port, mach_msg_header_t 
     pthread_mutex_unlock(&g_wlock);
 
     if (dirty) {
-        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
+        ca_damage_notify();
     }
+    ca_render_server_get_fast_present_info(&rep.present_seq, &rep.frame_crc, NULL, NULL);
     send_win_reply(reply_port, CA_MSG_WIN_SET_SHADOW_RIM, &rep);
 }
 
@@ -2268,8 +2247,7 @@ static void handle_win_get_shadow_rim(mach_port_t reply_port, mach_msg_header_t 
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_id = CA_MSG_WIN_GET_SHADOW_RIM + 100;
-    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_PORT_NULL,
-                   MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -2387,7 +2365,8 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h) {
     pthread_mutex_unlock(&g_wlock);
 
     if (dirty)
-        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
+        ca_damage_notify();
+    ca_render_server_get_fast_present_info(&rep.present_seq, &rep.frame_crc, NULL, NULL);
     send_win_reply(reply_port, CA_MSG_WIN_SET_TITLE, &rep);
 }
 
@@ -2429,7 +2408,7 @@ static void handle_cursor_set(mach_msg_header_t *h) {
                                                         hy);
         ca_render_server_hw_cursor_update(cx, cy, hx, hy, vis);
     } else {
-        ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
+        ca_damage_notify();
     }
 }
 
@@ -2481,8 +2460,7 @@ static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
     }
     pthread_mutex_unlock(&g_wlock);
 
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
-             MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -2498,7 +2476,8 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
     if (req->action == CA_DESKTOP_ACT_LOGIN_SCREEN || req->action == CA_DESKTOP_ACT_SESSION_READY)
         ca_render_server_get_display_size(&init_dw, &init_dh);
 
-    int check_dirty = 0;
+    int sync_present = 0;
+    int async_notify = 0;
     pthread_mutex_lock(&g_wlock);
     if (!g_cursor_initialized && init_dw > 0 && init_dh > 0) {
         g_cursor_x = (int32_t)(init_dw / 2);
@@ -2509,7 +2488,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         g_login_mode = 1;
         g_session_ready = 0;
         ca_damage_mark_full();
-        check_dirty = 1;
+        sync_present = 1;
         SKY_LOG_INFO("login screen active cursor=%d,%d", g_cursor_x, g_cursor_y);
     } else if (req->action == CA_DESKTOP_ACT_SESSION_READY) {
         int was_ready = g_session_ready;
@@ -2527,7 +2506,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         }
         if (!was_ready) {
             ca_damage_mark_full();
-            check_dirty = 1;
+            sync_present = 1;
             SKY_LOG_INFO("desktop session ready label=%s cursor=%d,%d", g_active_title_override,
                          g_cursor_x, g_cursor_y);
         } else if (label_changed) {
@@ -2538,11 +2517,11 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
             if (dw > 0 && (int32_t)dw < band_w)
                 band_w = (int32_t)dw;
             ca_damage_mark_rect(0, 0, band_w, mb_h);
-            check_dirty = 1;
+            async_notify = 1;
         }
     } else if (req->action == CA_DESKTOP_ACT_TICK) {
-        /* Damage-driven: only present if HH:MM clock actually rolled over */
-        check_dirty = 1;
+        /* Damage-driven: wake compositor only if HH:MM clock rolled over */
+        async_notify = 1;
     }
     rep.session_ready = (uint32_t)g_session_ready;
     rep.cursor_x = g_cursor_x;
@@ -2550,18 +2529,22 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
     rep.focused_wid = g_focused_wid;
     pthread_mutex_unlock(&g_wlock);
 
-    if (req->action == CA_DESKTOP_ACT_TICK)
-        (void)ca_render_server_check_clock_dirty();
+    if (req->action == CA_DESKTOP_ACT_TICK) {
+        if (!ca_render_server_check_clock_dirty())
+            async_notify = 0;
+    }
 
-    if (check_dirty) {
+    if (sync_present) {
         ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, &rep.disp_width,
                                          &rep.disp_height);
     } else {
-        ca_render_server_get_display_size(&rep.disp_width, &rep.disp_height);
+        if (async_notify)
+            ca_damage_notify();
+        ca_render_server_get_fast_present_info(&rep.present_seq, &rep.frame_crc, &rep.disp_width,
+                                               &rep.disp_height);
     }
     rep.status = 0;
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
-             MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -2600,8 +2583,7 @@ static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
     rep.status = 0;
     pthread_mutex_unlock(&g_wlock);
 
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
-             MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 /* Raise all onscreen normal windows belonging to s->conn, placing s topmost. */
@@ -2708,12 +2690,11 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
     pthread_mutex_unlock(&g_wlock);
 
     if (dirty) {
-        ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
+        ca_damage_notify();
         if (target_conn != NULL)
             deliver_event_target(target_conn);
     }
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
-             MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -2996,7 +2977,8 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
     pthread_mutex_unlock(&g_wlock);
 
     if (dirty)
-        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
+        ca_damage_notify();
+    ca_render_server_get_fast_present_info(&rep.present_seq, &rep.frame_crc, NULL, NULL);
     if (wake_conn != NULL)
         deliver_event_target(wake_conn);
     send_win_reply(reply_port, CA_MSG_WIN_WM_ACTION, &rep);
@@ -3072,8 +3054,7 @@ static void handle_wm_query(mach_port_t reply_port, mach_msg_header_t *h) {
     }
     pthread_mutex_unlock(&g_wlock);
 
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
-             MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 /* Phase 8 P8-DSK-1: Cross-Process Drag-and-Drop IPC handlers */
@@ -3141,8 +3122,7 @@ static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h, stru
 
     if (conn == NULL) {
         rep.status = 1001;
-        mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
-                 MACH_PORT_NULL);
+        (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
         return;
     }
 
@@ -3189,8 +3169,7 @@ static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h, stru
     dnd_flush_events(evs, nevs);
     ca_damage_notify();
 
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
-             MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void handle_drag_move(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -3358,8 +3337,7 @@ static void handle_drag_query(mach_port_t reply_port, mach_msg_header_t *h) {
     rep.pboard_name[CA_DRAG_PBOARD_MAX - 1] = '\0';
     pthread_mutex_unlock(&g_wlock);
 
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
-             MACH_PORT_NULL);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void *cleanup_thread_main(void *arg) {
@@ -3473,7 +3451,7 @@ static void *cleanup_thread_main(void *arg) {
         release_win_surface(to_release[i]);
     uint32_t reaped_ctx = ca_render_server_reap_dead_contexts();
     if (dirty || reaped_ctx > 0)
-        ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
+        ca_damage_notify();
     uint64_t teardown_us = (uint64_t)((sky_mono_ns() - t0_ns) / 1000LL);
     ca_render_server_record_teardown_us(teardown_us);
     fprintf(stderr,

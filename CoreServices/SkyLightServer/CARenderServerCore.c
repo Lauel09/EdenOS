@@ -180,6 +180,68 @@ static struct ca_display_state g_disp = {.fbfd = -1,
                                          .last_clock_min = -1};
 static int g_unavail_logged = 0;
 
+/* Leaf lock for lock-free/non-blocking stats & display metric snapshots so
+ * CA_MSG_COMP_STATS and window lifecycle replies never stall behind g_ca_lock. */
+static pthread_mutex_t g_stats_lock = PTHREAD_MUTEX_INITIALIZER;
+static ca_msg_comp_stats_rep_t g_stats_snap;
+static int g_fast_probed = 0;
+static int g_fast_available = 0;
+static uint32_t g_fast_disp_w = CA_DEFAULT_DISP_WIDTH;
+static uint32_t g_fast_disp_h = CA_DEFAULT_DISP_HEIGHT;
+static uint32_t g_fast_present_seq = 0;
+static uint32_t g_fast_frame_crc = 0;
+static float g_fast_scale = 1.0f;
+static uint64_t g_dead_reply_count = 0;
+static uint64_t g_reply_err_count = 0;
+
+static uint64_t compute_p99_us_locked(void);
+
+static void ca_publish_stats_snapshot_locked(void) {
+    sl_vk_comp_stats_t vks;
+    memset(&vks, 0, sizeof(vks));
+    int vk_active = sl_vk_comp_is_active();
+    if (vk_active)
+        sl_vk_comp_get_stats(&vks);
+
+    ca_msg_comp_stats_rep_t snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.status = 0;
+    snap.frames_total = g_disp.perf_frames;
+    snap.p99_us = compute_p99_us_locked();
+    snap.last_frame_us = g_disp.perf_last_us;
+    snap.last_dirty_rects = g_disp.perf_last_dirty_rects;
+    snap.max_dirty_rects = g_disp.perf_max_dirty_rects;
+    snap.total_dirty_rects = g_disp.perf_total_dirty_rects;
+    snap.full_flushes = g_disp.perf_full_flushes;
+    snap.last_teardown_us = g_disp.perf_last_teardown_us;
+    snap.dead_cleanups = g_disp.perf_dead_cleanups;
+    snap.dark_mode = (uint32_t)g_disp.last_dark_mode;
+    snap.backing_scale = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
+    snap.scale_changes = g_disp.scale_changes;
+    snap.anim_frames = g_disp.perf_anim_frames;
+    snap.dirty_pixels_copied = g_disp.perf_dirty_pixels_copied;
+    snap.readback_rects_count = g_disp.perf_readback_rects;
+    snap.full_repaints = g_disp.perf_full_flushes;
+    snap.vk_wait_idle_count = vk_active ? vks.vk_wait_idle_count : 0;
+    snap.frames_presented = (uint64_t)g_disp.present_seq;
+    snap.blur_buffer_bytes =
+        (uint64_t)(vk_active ? sl_vk_comp_blur_buffer_bytes() : sl_backdrop_blur_buffer_bytes());
+    snap.capture_clients = g_disp.capture_clients;
+    snap.direct_fb_active =
+        (g_disp.available && g_disp.depth == 32 && g_disp.fb_map != NULL) ? 1u : 0u;
+
+    pthread_mutex_lock(&g_stats_lock);
+    g_stats_snap = snap;
+    g_fast_probed = g_disp.probed;
+    g_fast_available = g_disp.available;
+    g_fast_disp_w = g_disp.available ? g_disp.width : CA_DEFAULT_DISP_WIDTH;
+    g_fast_disp_h = g_disp.available ? g_disp.height : CA_DEFAULT_DISP_HEIGHT;
+    g_fast_present_seq = g_disp.present_seq;
+    g_fast_frame_crc = g_disp.last_frame_crc;
+    g_fast_scale = snap.backing_scale;
+    pthread_mutex_unlock(&g_stats_lock);
+}
+
 /* ---- Multi-rect damage tracker (<= 8 unioned rects/frame) & kqueue wakeup ---- */
 #define CA_MAX_DIRTY_RECTS 8
 #define CA_DIRTY_MERGE_PAD 16
@@ -693,6 +755,7 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
     CA_OSLOG_INFO("display ready fb=%ux%u@%ubpp stride=%u scale=%.1f comp_surf=%u", g_disp.width,
                   g_disp.height, g_disp.depth, g_disp.stride, g_disp.backing_scale,
                   g_disp.comp_surface_id);
+    ca_publish_stats_snapshot_locked();
 }
 
 int ca_render_server_hw_cursor_available(void) {
@@ -1057,8 +1120,22 @@ void ca_render_server_init(void) {
 }
 
 void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h) {
+    pthread_mutex_lock(&g_stats_lock);
+    int probed = g_fast_probed;
+    int avail = g_fast_available;
+    uint32_t w = g_fast_disp_w;
+    uint32_t h = g_fast_disp_h;
+    pthread_mutex_unlock(&g_stats_lock);
+    if (probed) {
+        if (out_w != NULL)
+            *out_w = avail ? w : 0;
+        if (out_h != NULL)
+            *out_h = avail ? h : 0;
+        return;
+    }
     pthread_mutex_lock(&g_ca_lock);
     ca_display_probe_locked();
+    ca_publish_stats_snapshot_locked();
     if (out_w != NULL)
         *out_w = g_disp.available ? g_disp.width : 0;
     if (out_h != NULL)
@@ -1068,8 +1145,27 @@ void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h) {
 
 void ca_render_server_get_display_metrics(uint32_t *out_present_seq, uint32_t *out_w,
                                           uint32_t *out_h, float *out_scale) {
+    pthread_mutex_lock(&g_stats_lock);
+    int probed = g_fast_probed;
+    uint32_t seq = g_fast_present_seq;
+    uint32_t w = g_fast_disp_w;
+    uint32_t h = g_fast_disp_h;
+    float s = g_fast_scale;
+    pthread_mutex_unlock(&g_stats_lock);
+    if (probed) {
+        if (out_present_seq != NULL)
+            *out_present_seq = seq;
+        if (out_w != NULL)
+            *out_w = w;
+        if (out_h != NULL)
+            *out_h = h;
+        if (out_scale != NULL)
+            *out_scale = s;
+        return;
+    }
     pthread_mutex_lock(&g_ca_lock);
     ca_display_probe_locked();
+    ca_publish_stats_snapshot_locked();
     if (out_present_seq != NULL)
         *out_present_seq = g_disp.present_seq;
     if (out_w != NULL)
@@ -1079,6 +1175,24 @@ void ca_render_server_get_display_metrics(uint32_t *out_present_seq, uint32_t *o
     if (out_scale != NULL)
         *out_scale = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
     pthread_mutex_unlock(&g_ca_lock);
+}
+
+void ca_render_server_get_fast_present_info(uint32_t *out_present_seq, uint32_t *out_crc,
+                                            uint32_t *out_disp_w, uint32_t *out_disp_h) {
+    pthread_mutex_lock(&g_stats_lock);
+    uint32_t seq = g_fast_present_seq;
+    uint32_t crc = g_fast_frame_crc;
+    uint32_t w = g_fast_available ? g_fast_disp_w : 0;
+    uint32_t h = g_fast_available ? g_fast_disp_h : 0;
+    pthread_mutex_unlock(&g_stats_lock);
+    if (out_present_seq != NULL)
+        *out_present_seq = seq;
+    if (out_crc != NULL)
+        *out_crc = crc;
+    if (out_disp_w != NULL)
+        *out_disp_w = w;
+    if (out_disp_h != NULL)
+        *out_disp_h = h;
 }
 
 int ca_render_server_set_display_mode(uint32_t width, uint32_t height) {
@@ -1416,6 +1530,7 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf, struct ca_clip
         CA_OSLOG_INFO("present seq=%u surface=%u fb=%ux%u crc=%08x", g_disp.present_seq,
                       (uint32_t)IOSurfaceGetID(surf), g_disp.width, g_disp.height, crc);
     }
+    ca_publish_stats_snapshot_locked();
     return 1;
 }
 
@@ -1432,6 +1547,42 @@ static struct ca_context *find_ctx_locked(uint32_t ctx_id) {
     return NULL;
 }
 
+kern_return_t ca_send_mach_reply(mach_msg_header_t *rep, mach_msg_size_t size, const char *tag) {
+    if (rep == NULL || rep->msgh_remote_port == MACH_PORT_NULL)
+        return KERN_SUCCESS;
+    kern_return_t kr = mach_msg(rep, MACH_SEND_MSG | MACH_SEND_TIMEOUT, size, 0, MACH_PORT_NULL, 50,
+                                MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS) {
+        /* Release unconsumed MOVE_SEND_ONCE reply port and any MOVE_SEND descriptors. */
+        mach_msg_destroy(rep);
+        ca_reply_status_t st = ca_classify_reply_kr((int)kr);
+        if (st == CA_REPLY_DEAD_PORT || st == CA_REPLY_TIMED_OUT) {
+            pthread_mutex_lock(&g_stats_lock);
+            g_dead_reply_count++;
+            pthread_mutex_unlock(&g_stats_lock);
+        } else {
+            uint64_t errs = 0;
+            pthread_mutex_lock(&g_stats_lock);
+            g_reply_err_count++;
+            errs = g_reply_err_count;
+            pthread_mutex_unlock(&g_stats_lock);
+            if (errs <= 5 || (errs % 64u) == 0) {
+                fprintf(stderr, "%s reply id=%d kr=%d (errs=%llu)\n",
+                        (tag != NULL) ? tag : "NEON-CA", rep->msgh_id, (int)kr,
+                        (unsigned long long)errs);
+            }
+        }
+    }
+    return kr;
+}
+
+uint64_t ca_render_server_get_dead_reply_count(void) {
+    pthread_mutex_lock(&g_stats_lock);
+    uint64_t n = g_dead_reply_count;
+    pthread_mutex_unlock(&g_stats_lock);
+    return n;
+}
+
 static void send_reply(mach_msg_header_t *rep, mach_port_t reply_port, int32_t req_id,
                        mach_msg_size_t size) {
     rep->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -1440,10 +1591,7 @@ static void send_reply(mach_msg_header_t *rep, mach_port_t reply_port, int32_t r
     rep->msgh_local_port = MACH_PORT_NULL;
     rep->msgh_reserved = 0;
     rep->msgh_id = req_id + 100;
-    kern_return_t kr =
-        mach_msg(rep, MACH_SEND_MSG, size, 0, MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
-    if (kr != KERN_SUCCESS)
-        fprintf(stderr, "NEON-CA reply id=%d kr=%d\n", rep->msgh_id, (int)kr);
+    (void)ca_send_mach_reply(rep, size, "NEON-CA");
 }
 
 static void handle_create_context(mach_msg_header_t *h) {
@@ -2628,43 +2776,18 @@ void ca_render_server_record_teardown_us(uint64_t us) {
     pthread_mutex_lock(&g_ca_lock);
     g_disp.perf_last_teardown_us = us;
     g_disp.perf_dead_cleanups++;
+    ca_publish_stats_snapshot_locked();
     pthread_mutex_unlock(&g_ca_lock);
 }
 
 void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out) {
     if (out == NULL)
         return;
-    pthread_mutex_lock(&g_ca_lock);
-    sl_vk_comp_stats_t vks;
-    memset(&vks, 0, sizeof(vks));
-    int vk_active = sl_vk_comp_is_active();
-    if (vk_active)
-        sl_vk_comp_get_stats(&vks);
-    out->status = 0;
-    out->frames_total = g_disp.perf_frames;
-    out->p99_us = compute_p99_us_locked();
-    out->last_frame_us = g_disp.perf_last_us;
-    out->last_dirty_rects = g_disp.perf_last_dirty_rects;
-    out->max_dirty_rects = g_disp.perf_max_dirty_rects;
-    out->total_dirty_rects = g_disp.perf_total_dirty_rects;
-    out->full_flushes = g_disp.perf_full_flushes;
-    out->last_teardown_us = g_disp.perf_last_teardown_us;
-    out->dead_cleanups = g_disp.perf_dead_cleanups;
-    out->dark_mode = (uint32_t)g_disp.last_dark_mode;
-    out->backing_scale = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
-    out->scale_changes = g_disp.scale_changes;
-    out->anim_frames = g_disp.perf_anim_frames;
-    out->dirty_pixels_copied = g_disp.perf_dirty_pixels_copied;
-    out->readback_rects_count = g_disp.perf_readback_rects;
-    out->full_repaints = g_disp.perf_full_flushes;
-    out->vk_wait_idle_count = vk_active ? vks.vk_wait_idle_count : 0;
-    out->frames_presented = (uint64_t)g_disp.present_seq;
-    out->blur_buffer_bytes =
-        (uint64_t)(vk_active ? sl_vk_comp_blur_buffer_bytes() : sl_backdrop_blur_buffer_bytes());
-    out->capture_clients = g_disp.capture_clients;
-    out->direct_fb_active =
-        (g_disp.available && g_disp.depth == 32 && g_disp.fb_map != NULL) ? 1u : 0u;
-    pthread_mutex_unlock(&g_ca_lock);
+    pthread_mutex_lock(&g_stats_lock);
+    *out = g_stats_snap;
+    if (out->backing_scale < 1.0f)
+        out->backing_scale = 1.0f;
+    pthread_mutex_unlock(&g_stats_lock);
 
     ca_choreography_stats_t cs;
     sls_get_choreography_stats(&cs);
@@ -2755,9 +2878,13 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
             }
         }
 
-        /* B. Genuine two-layer soft drop shadow (masked strictly outside contour) */
+        /* B. Genuine two-layer soft drop shadow (masked strictly outside contour).
+         * Under slow software emulation (e.g. amd64 TCG where full frames exceed 50ms),
+         * fall back to the O(border) 9-slice LUT shadow so window creation & compositing
+         * stay responsive without starving Mach IPC replies. */
+        int slow_sw_shadow = (tcg_fast || g_disp.perf_last_us > 50000ULL);
         if (has_shadow) {
-            if (tcg_fast) {
+            if (slow_sw_shadow) {
                 draw_9slice_shadow_bgra(base, (uint32_t)bpr, dirty, fx, fy, fw, fh, wins[i].focused,
                                         lut);
             } else {
@@ -3205,6 +3332,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
         *out_disp_w = g_disp.width;
     if (out_disp_h != NULL)
         *out_disp_h = g_disp.height;
+    ca_publish_stats_snapshot_locked();
     pthread_mutex_unlock(&g_ca_lock);
 
     for (size_t i = 0; i < nwins; i++) {
@@ -3296,6 +3424,7 @@ uint32_t ca_render_server_capture_attach(void) {
     if (prev == 0)
         sync_fb_to_comp_surface_locked();
     uint32_t count = g_disp.capture_clients;
+    ca_publish_stats_snapshot_locked();
     pthread_mutex_unlock(&g_ca_lock);
     return count;
 }
@@ -3305,6 +3434,7 @@ uint32_t ca_render_server_capture_detach(void) {
     if (g_disp.capture_clients > 0)
         g_disp.capture_clients--;
     uint32_t count = g_disp.capture_clients;
+    ca_publish_stats_snapshot_locked();
     pthread_mutex_unlock(&g_ca_lock);
     return count;
 }
@@ -3475,6 +3605,7 @@ static void handle_display_properties(mach_msg_header_t *h) {
     rep.present_seq = g_disp.present_seq;
     rep.last_frame_crc = g_disp.last_frame_crc;
     rep.active_contexts = active_ctx;
+    ca_publish_stats_snapshot_locked();
     pthread_mutex_unlock(&g_ca_lock);
 
     if (dims_changed && pw > 0 && ph > 0)
