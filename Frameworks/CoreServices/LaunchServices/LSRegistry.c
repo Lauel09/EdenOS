@@ -37,6 +37,21 @@ const CFStringRef kUTTypeData = CFSTR("public.data");
 const CFStringRef kUTTypePlainText = CFSTR("public.plain-text");
 const CFStringRef kUTTypeUTF8PlainText = CFSTR("public.utf8-plain-text");
 const CFStringRef kUTTypeApplicationBundle = CFSTR("com.apple.application-bundle");
+const CFStringRef kUTTypeHTML = CFSTR("public.html");
+const CFStringRef kUTTypeFileURL = CFSTR("public.file-url");
+const CFStringRef kUTTypeJPEG = CFSTR("public.jpeg");
+const CFStringRef kUTTypePNG = CFSTR("public.png");
+
+/* Quarantine dictionary keys and type values (macOS LSQuarantine.h ABI;
+ * per EdenOS FREEDOM policy, constants are exposed without Gatekeeper enforcement). */
+const CFStringRef kLSQuarantineAgentNameKey = CFSTR("LSQuarantineAgentName");
+const CFStringRef kLSQuarantineAgentBundleIdentifierKey = CFSTR("LSQuarantineAgentBundleIdentifier");
+const CFStringRef kLSQuarantineTimeStampKey = CFSTR("LSQuarantineTimeStamp");
+const CFStringRef kLSQuarantineTypeKey = CFSTR("LSQuarantineType");
+const CFStringRef kLSQuarantineTypeWebDownload = CFSTR("LSQuarantineTypeWebDownload");
+const CFStringRef kLSQuarantineTypeOtherDownload = CFSTR("LSQuarantineTypeOtherDownload");
+const CFStringRef kLSQuarantineOriginURLKey = CFSTR("LSQuarantineOriginURL");
+const CFStringRef kLSQuarantineDataURLKey = CFSTR("LSQuarantineDataURL");
 
 typedef struct ls_strlist {
     char **items;
@@ -1000,6 +1015,17 @@ Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI) {
          strcasecmp(u2, "com.apple.installer-package") == 0)) {
         return true;
     }
+    if (strcasecmp(u1, "public.html") == 0 &&
+        (strcasecmp(u2, "public.text") == 0 || strcasecmp(u2, "public.content") == 0)) {
+        return true;
+    }
+    if ((strcasecmp(u1, "public.jpeg") == 0 || strcasecmp(u1, "public.png") == 0) &&
+        (strcasecmp(u2, "public.image") == 0 || strcasecmp(u2, "public.content") == 0)) {
+        return true;
+    }
+    if (strcasecmp(u1, "public.file-url") == 0 && strcasecmp(u2, "public.url") == 0) {
+        return true;
+    }
     if (strcasecmp(u1, "com.apple.installer-meta-package") == 0 &&
         (strcasecmp(u2, "com.apple.package") == 0 ||
          strcasecmp(u2, "public.package") == 0 ||
@@ -1010,4 +1036,357 @@ Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI) {
         return true;
     }
     return false;
+}
+
+/* =========================================================================
+ * Default URL-scheme & content-type role handlers
+ * ========================================================================= */
+typedef struct ls_scheme_handler {
+    char scheme[128];
+    char bundle_id[256];
+} ls_scheme_handler_t;
+
+typedef struct ls_uti_handler {
+    char uti[256];
+    LSRolesMask role;
+    char bundle_id[256];
+} ls_uti_handler_t;
+
+static ls_scheme_handler_t *g_scheme_handlers = NULL;
+static size_t g_scheme_handler_count = 0;
+static size_t g_scheme_handler_cap = 0;
+
+static ls_uti_handler_t *g_uti_handlers = NULL;
+static size_t g_uti_handler_count = 0;
+static size_t g_uti_handler_cap = 0;
+
+static time_t g_handlers_mtime = 0;
+static ino_t g_handlers_ino = 0;
+
+static void str_to_lower(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0) return;
+    size_t i = 0;
+    if (src) {
+        for (; src[i] != '\0' && i + 1 < cap; i++) {
+            dst[i] = (char)tolower((unsigned char)src[i]);
+        }
+    }
+    dst[i] = '\0';
+}
+
+static void ls_handlers_persist_path(char *out, size_t cap) {
+    const char *home = getenv("HOME");
+    if (home && home[0]) {
+        char dir[PATH_MAX];
+        snprintf(dir, sizeof(dir), "%s/Library/Preferences", home);
+        if (access(dir, W_OK) == 0) {
+            snprintf(out, cap, "%s/org.edenos.LaunchServices.handlers.txt", dir);
+            return;
+        }
+    }
+    snprintf(out, cap, "/tmp/eden-ls-handlers-%u.txt", (unsigned)getuid());
+}
+
+static void ls_set_scheme_override_locked(const char *scheme_lower, const char *bundle_id) {
+    for (size_t i = 0; i < g_scheme_handler_count; i++) {
+        if (strcmp(g_scheme_handlers[i].scheme, scheme_lower) == 0) {
+            if (!bundle_id || !bundle_id[0]) {
+                memmove(&g_scheme_handlers[i], &g_scheme_handlers[i + 1],
+                        (g_scheme_handler_count - i - 1) * sizeof(*g_scheme_handlers));
+                g_scheme_handler_count--;
+            } else {
+                snprintf(g_scheme_handlers[i].bundle_id, sizeof(g_scheme_handlers[i].bundle_id),
+                         "%s", bundle_id);
+            }
+            return;
+        }
+    }
+    if (!bundle_id || !bundle_id[0]) return;
+    if (g_scheme_handler_count == g_scheme_handler_cap) {
+        size_t ncap = g_scheme_handler_cap ? g_scheme_handler_cap * 2 : 16;
+        ls_scheme_handler_t *grown = (ls_scheme_handler_t *)realloc(
+            g_scheme_handlers, ncap * sizeof(*grown));
+        if (!grown) return;
+        g_scheme_handlers = grown;
+        g_scheme_handler_cap = ncap;
+    }
+    snprintf(g_scheme_handlers[g_scheme_handler_count].scheme,
+             sizeof(g_scheme_handlers[g_scheme_handler_count].scheme), "%s", scheme_lower);
+    snprintf(g_scheme_handlers[g_scheme_handler_count].bundle_id,
+             sizeof(g_scheme_handlers[g_scheme_handler_count].bundle_id), "%s", bundle_id);
+    g_scheme_handler_count++;
+}
+
+static void ls_set_uti_override_locked(const char *uti_lower, LSRolesMask role,
+                                       const char *bundle_id) {
+    for (size_t i = 0; i < g_uti_handler_count; i++) {
+        if (strcmp(g_uti_handlers[i].uti, uti_lower) == 0 && g_uti_handlers[i].role == role) {
+            if (!bundle_id || !bundle_id[0]) {
+                memmove(&g_uti_handlers[i], &g_uti_handlers[i + 1],
+                        (g_uti_handler_count - i - 1) * sizeof(*g_uti_handlers));
+                g_uti_handler_count--;
+            } else {
+                snprintf(g_uti_handlers[i].bundle_id, sizeof(g_uti_handlers[i].bundle_id),
+                         "%s", bundle_id);
+            }
+            return;
+        }
+    }
+    if (!bundle_id || !bundle_id[0]) return;
+    if (g_uti_handler_count == g_uti_handler_cap) {
+        size_t ncap = g_uti_handler_cap ? g_uti_handler_cap * 2 : 16;
+        ls_uti_handler_t *grown = (ls_uti_handler_t *)realloc(
+            g_uti_handlers, ncap * sizeof(*grown));
+        if (!grown) return;
+        g_uti_handlers = grown;
+        g_uti_handler_cap = ncap;
+    }
+    snprintf(g_uti_handlers[g_uti_handler_count].uti,
+             sizeof(g_uti_handlers[g_uti_handler_count].uti), "%s", uti_lower);
+    g_uti_handlers[g_uti_handler_count].role = role;
+    snprintf(g_uti_handlers[g_uti_handler_count].bundle_id,
+             sizeof(g_uti_handlers[g_uti_handler_count].bundle_id), "%s", bundle_id);
+    g_uti_handler_count++;
+}
+
+static void ls_load_handlers_locked(void) {
+    char path[PATH_MAX];
+    ls_handlers_persist_path(path, sizeof(path));
+    struct stat st;
+    if (stat(path, &st) != 0) return;
+    if (st.st_mtime == g_handlers_mtime && st.st_ino == g_handlers_ino) return;
+    FILE *fp = fopen(path, "r");
+    if (!fp) return;
+    char line[1024];
+    while (fgets(line, sizeof(line), fp)) {
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = '\0';
+        if (strncmp(line, "S\t", 2) == 0) {
+            char *tab = strchr(line + 2, '\t');
+            if (tab) {
+                *tab = '\0';
+                char low[128];
+                str_to_lower(low, sizeof(low), line + 2);
+                if (low[0] && tab[1]) ls_set_scheme_override_locked(low, tab + 1);
+            }
+        } else if (strncmp(line, "U\t", 2) == 0) {
+            char *t1 = strchr(line + 2, '\t');
+            char *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+            if (t1 && t2) {
+                *t1 = '\0';
+                *t2 = '\0';
+                char low[256];
+                str_to_lower(low, sizeof(low), line + 2);
+                unsigned long role = strtoul(t1 + 1, NULL, 16);
+                if (low[0] && role != 0 && t2[1]) {
+                    ls_set_uti_override_locked(low, (LSRolesMask)role, t2 + 1);
+                }
+            }
+        }
+    }
+    fclose(fp);
+    g_handlers_mtime = st.st_mtime;
+    g_handlers_ino = st.st_ino;
+}
+
+static void ls_save_handlers_locked(void) {
+    char dst[PATH_MAX];
+    char tmp[PATH_MAX];
+    ls_handlers_persist_path(dst, sizeof(dst));
+    snprintf(tmp, sizeof(tmp), "%s.tmp.%d", dst, (int)getpid());
+    FILE *fp = fopen(tmp, "w");
+    if (!fp) return;
+    for (size_t i = 0; i < g_scheme_handler_count; i++) {
+        fprintf(fp, "S\t%s\t%s\n", g_scheme_handlers[i].scheme, g_scheme_handlers[i].bundle_id);
+    }
+    for (size_t i = 0; i < g_uti_handler_count; i++) {
+        fprintf(fp, "U\t%s\t%x\t%s\n", g_uti_handlers[i].uti,
+                (unsigned)g_uti_handlers[i].role, g_uti_handlers[i].bundle_id);
+    }
+    fclose(fp);
+    if (rename(tmp, dst) == 0) {
+        struct stat st;
+        if (stat(dst, &st) == 0) {
+            g_handlers_mtime = st.st_mtime;
+            g_handlers_ino = st.st_ino;
+        }
+    } else {
+        unlink(tmp);
+    }
+}
+
+OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef inURLScheme,
+                                         CFStringRef inHandlerBundleID) {
+    if (!inURLScheme || !inHandlerBundleID) return kLSParamErr;
+    char raw_scheme[128];
+    char bundle_id[256];
+    if (!cfstring_to_cstr(inURLScheme, raw_scheme, sizeof(raw_scheme)) || !raw_scheme[0]) {
+        return kLSParamErr;
+    }
+    if (!cfstring_to_cstr(inHandlerBundleID, bundle_id, sizeof(bundle_id))) {
+        return kLSParamErr;
+    }
+    char scheme[128];
+    str_to_lower(scheme, sizeof(scheme), raw_scheme);
+
+    pthread_mutex_lock(&g_ls_mu);
+    ls_load_handlers_locked();
+    ls_set_scheme_override_locked(scheme, bundle_id);
+    ls_save_handlers_locked();
+    pthread_mutex_unlock(&g_ls_mu);
+    return 0;
+}
+
+CFStringRef LSCopyDefaultHandlerForURLScheme(CFStringRef inURLScheme) {
+    if (!inURLScheme) return NULL;
+    char raw_scheme[128];
+    if (!cfstring_to_cstr(inURLScheme, raw_scheme, sizeof(raw_scheme)) || !raw_scheme[0]) {
+        return NULL;
+    }
+    char scheme[128];
+    str_to_lower(scheme, sizeof(scheme), raw_scheme);
+
+    char found[256] = {0};
+    pthread_mutex_lock(&g_ls_mu);
+    ls_load_handlers_locked();
+    for (size_t i = 0; i < g_scheme_handler_count; i++) {
+        if (strcmp(g_scheme_handlers[i].scheme, scheme) == 0) {
+            snprintf(found, sizeof(found), "%s", g_scheme_handlers[i].bundle_id);
+            break;
+        }
+    }
+    if (!found[0]) {
+        ls_ensure_initialized_locked();
+        for (size_t i = 0; i < g_entry_count; i++) {
+            if (g_entries[i].bundle_id[0] && strlist_contains_ci(&g_entries[i].schemes, scheme)) {
+                snprintf(found, sizeof(found), "%s", g_entries[i].bundle_id);
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_ls_mu);
+
+    if (!found[0]) return NULL;
+    return CFStringCreateWithCString(kCFAllocatorDefault, found, kCFStringEncodingUTF8);
+}
+
+static void cfarray_append_unique_ci(CFMutableArrayRef arr, const char *cstr) {
+    if (!arr || !cstr || !cstr[0]) return;
+    CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, cstr, kCFStringEncodingUTF8);
+    if (!s) return;
+    CFIndex n = CFArrayGetCount(arr);
+    for (CFIndex i = 0; i < n; i++) {
+        CFStringRef existing = (CFStringRef)CFArrayGetValueAtIndex(arr, i);
+        if (existing && CFStringCompare(existing, s, kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+            CFRelease(s);
+            return;
+        }
+    }
+    CFArrayAppendValue(arr, s);
+    CFRelease(s);
+}
+
+CFArrayRef LSCopyAllHandlersForURLScheme(CFStringRef inURLScheme) {
+    if (!inURLScheme) return NULL;
+    char raw_scheme[128];
+    if (!cfstring_to_cstr(inURLScheme, raw_scheme, sizeof(raw_scheme)) || !raw_scheme[0]) {
+        return NULL;
+    }
+    char scheme[128];
+    str_to_lower(scheme, sizeof(scheme), raw_scheme);
+
+    CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!arr) return NULL;
+
+    pthread_mutex_lock(&g_ls_mu);
+    ls_load_handlers_locked();
+    for (size_t i = 0; i < g_scheme_handler_count; i++) {
+        if (strcmp(g_scheme_handlers[i].scheme, scheme) == 0) {
+            cfarray_append_unique_ci(arr, g_scheme_handlers[i].bundle_id);
+        }
+    }
+    ls_ensure_initialized_locked();
+    for (size_t i = 0; i < g_entry_count; i++) {
+        if (g_entries[i].bundle_id[0] && strlist_contains_ci(&g_entries[i].schemes, scheme)) {
+            cfarray_append_unique_ci(arr, g_entries[i].bundle_id);
+        }
+    }
+    pthread_mutex_unlock(&g_ls_mu);
+
+    if (CFArrayGetCount(arr) == 0) {
+        CFRelease(arr);
+        return NULL;
+    }
+    return arr;
+}
+
+OSStatus LSSetDefaultRoleHandlerForContentType(CFStringRef inContentType,
+                                               LSRolesMask inRole,
+                                               CFStringRef inHandlerBundleID) {
+    if (!inContentType || !inHandlerBundleID || inRole == 0) return kLSParamErr;
+    char raw_uti[256];
+    char bundle_id[256];
+    if (!cfstring_to_cstr(inContentType, raw_uti, sizeof(raw_uti)) || !raw_uti[0]) {
+        return kLSParamErr;
+    }
+    if (!cfstring_to_cstr(inHandlerBundleID, bundle_id, sizeof(bundle_id))) {
+        return kLSParamErr;
+    }
+    char uti[256];
+    str_to_lower(uti, sizeof(uti), raw_uti);
+
+    pthread_mutex_lock(&g_ls_mu);
+    ls_load_handlers_locked();
+    ls_set_uti_override_locked(uti, inRole, bundle_id);
+    ls_save_handlers_locked();
+    pthread_mutex_unlock(&g_ls_mu);
+    return 0;
+}
+
+CFStringRef LSCopyDefaultRoleHandlerForContentType(CFStringRef inContentType,
+                                                   LSRolesMask inRole) {
+    if (!inContentType || inRole == 0) return NULL;
+    char raw_uti[256];
+    if (!cfstring_to_cstr(inContentType, raw_uti, sizeof(raw_uti)) || !raw_uti[0]) {
+        return NULL;
+    }
+    char uti[256];
+    str_to_lower(uti, sizeof(uti), raw_uti);
+
+    char found[256] = {0};
+    pthread_mutex_lock(&g_ls_mu);
+    ls_load_handlers_locked();
+    for (size_t i = g_uti_handler_count; i > 0; i--) {
+        ls_uti_handler_t *h = &g_uti_handlers[i - 1];
+        if (strcmp(h->uti, uti) == 0 && h->role == inRole) {
+            snprintf(found, sizeof(found), "%s", h->bundle_id);
+            break;
+        }
+    }
+    if (!found[0]) {
+        for (size_t i = g_uti_handler_count; i > 0; i--) {
+            ls_uti_handler_t *h = &g_uti_handlers[i - 1];
+            if (strcmp(h->uti, uti) == 0 && (h->role & inRole) != 0) {
+                snprintf(found, sizeof(found), "%s", h->bundle_id);
+                break;
+            }
+        }
+    }
+    if (!found[0]) {
+        ls_ensure_initialized_locked();
+        for (size_t m = 0; kUTIMap[m].uti && !found[0]; m++) {
+            if (strcasecmp(kUTIMap[m].uti, uti) != 0) continue;
+            for (size_t i = 0; i < g_entry_count; i++) {
+                if (g_entries[i].bundle_id[0] &&
+                    strlist_contains_ci(&g_entries[i].extensions, kUTIMap[m].ext)) {
+                    snprintf(found, sizeof(found), "%s", g_entries[i].bundle_id);
+                    break;
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_ls_mu);
+
+    if (!found[0]) return NULL;
+    return CFStringCreateWithCString(kCFAllocatorDefault, found, kCFStringEncodingUTF8);
 }

@@ -128,6 +128,12 @@ enum {
 
 typedef struct OpaqueLSSharedFileListRef *LSSharedFileListRef;
 typedef struct OpaqueLSSharedFileListItemRef *LSSharedFileListItemRef;
+typedef UInt32 LSSharedFileListResolutionFlags;
+
+enum {
+    kLSSharedFileListNoUserInteraction = 1u << 0,
+    kLSSharedFileListDoNotMountVolumes = 1u << 1
+};
 
 #ifdef __cplusplus
 extern "C" {
@@ -141,6 +147,52 @@ extern const CFStringRef kUTTypeData;
 extern const CFStringRef kUTTypePlainText;
 extern const CFStringRef kUTTypeUTF8PlainText;
 extern const CFStringRef kUTTypeApplicationBundle;
+extern const CFStringRef kUTTypeHTML;
+extern const CFStringRef kUTTypeFileURL;
+extern const CFStringRef kUTTypeJPEG;
+extern const CFStringRef kUTTypePNG;
+
+/* Quarantine dictionary keys and type values (LSQuarantine.h ABI constants) */
+extern const CFStringRef kLSQuarantineAgentNameKey;
+extern const CFStringRef kLSQuarantineAgentBundleIdentifierKey;
+extern const CFStringRef kLSQuarantineTimeStampKey;
+extern const CFStringRef kLSQuarantineTypeKey;
+extern const CFStringRef kLSQuarantineTypeWebDownload;
+extern const CFStringRef kLSQuarantineTypeOtherDownload;
+extern const CFStringRef kLSQuarantineOriginURLKey;
+extern const CFStringRef kLSQuarantineDataURLKey;
+
+/* LSSharedFileList constants & APIs (SharedFileList / CoreServices ABI) */
+extern CFStringRef kLSSharedFileListSessionLoginItems;
+extern CFStringRef kLSSharedFileListLoginItemHidden;
+extern LSSharedFileListItemRef kLSSharedFileListItemBeforeFirst;
+extern LSSharedFileListItemRef kLSSharedFileListItemLast;
+
+LSSharedFileListRef _Nullable LSSharedFileListCreate(
+    CFAllocatorRef _Nullable inAllocator,
+    CFStringRef inListType,
+    CFTypeRef _Nullable listOptions);
+CFArrayRef _Nullable LSSharedFileListCopySnapshot(
+    LSSharedFileListRef inList,
+    UInt32 *_Nullable outSnapshotSeed);
+LSSharedFileListItemRef _Nullable LSSharedFileListInsertItemURL(
+    LSSharedFileListRef inList,
+    LSSharedFileListItemRef insertAfterThisItem,
+    CFStringRef _Nullable inDisplayName,
+    void *_Nullable inIconRef,
+    CFURLRef inURL,
+    CFDictionaryRef _Nullable inPropertiesToSet,
+    CFArrayRef _Nullable inPropertiesToClear);
+CFURLRef _Nullable LSSharedFileListItemCopyResolvedURL(
+    LSSharedFileListItemRef inItem,
+    LSSharedFileListResolutionFlags inFlags,
+    CFErrorRef _Nullable *_Nullable outError);
+OSStatus LSSharedFileListItemRemove(
+    LSSharedFileListRef inList,
+    LSSharedFileListItemRef inItem);
+CFTypeRef _Nullable LSSharedFileListItemCopyProperty(
+    LSSharedFileListItemRef inItem,
+    CFStringRef inPropertyName);
 
 Boolean LSIsNSBundle(CFURLRef url);
 Boolean LSIsAppDir(CFURLRef url);
@@ -165,6 +217,16 @@ OSStatus LSFindApplicationForInfo(OSType inCreator,
                                   CFStringRef _Nullable inName,
                                   void *_Nullable outAppRef,
                                   CFURLRef _Nullable *outAppURL);
+
+OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef inURLScheme,
+                                         CFStringRef inHandlerBundleID);
+CFStringRef _Nullable LSCopyDefaultHandlerForURLScheme(CFStringRef inURLScheme);
+CFArrayRef _Nullable LSCopyAllHandlersForURLScheme(CFStringRef inURLScheme);
+OSStatus LSSetDefaultRoleHandlerForContentType(CFStringRef inContentType,
+                                               LSRolesMask inRole,
+                                               CFStringRef inHandlerBundleID);
+CFStringRef _Nullable LSCopyDefaultRoleHandlerForContentType(
+    CFStringRef inContentType, LSRolesMask inRole);
 
 CFStringRef _Nullable UTTypeCreatePreferredIdentifierForTag(
     CFStringRef inTagClass, CFStringRef inTag,

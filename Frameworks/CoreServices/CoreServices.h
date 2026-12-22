@@ -242,6 +242,68 @@ extern OSStatus UCConvertSecondsToCFAbsoluteTime(UInt32 seconds, CFAbsoluteTime 
 extern const CFStringRef kUTTypeApplication;
 extern const CFStringRef kUTTypeBundle;
 extern const CFStringRef kUTTypeText;
+extern const CFStringRef kUTTypeHTML;
+extern const CFStringRef kUTTypeFileURL;
+extern const CFStringRef kUTTypeJPEG;
+extern const CFStringRef kUTTypePNG;
+
+extern const CFStringRef kLSQuarantineAgentNameKey;
+extern const CFStringRef kLSQuarantineAgentBundleIdentifierKey;
+extern const CFStringRef kLSQuarantineTimeStampKey;
+extern const CFStringRef kLSQuarantineTypeKey;
+extern const CFStringRef kLSQuarantineTypeWebDownload;
+extern const CFStringRef kLSQuarantineTypeOtherDownload;
+extern const CFStringRef kLSQuarantineOriginURLKey;
+extern const CFStringRef kLSQuarantineDataURLKey;
+
+#ifndef _EDEN_LAUNCHSERVICES_H_
+typedef OptionBits LSRolesMask;
+typedef struct OpaqueLSSharedFileListRef *LSSharedFileListRef;
+typedef struct OpaqueLSSharedFileListItemRef *LSSharedFileListItemRef;
+typedef UInt32 LSSharedFileListResolutionFlags;
+
+enum {
+    kLSSharedFileListNoUserInteraction = 1u << 0,
+    kLSSharedFileListDoNotMountVolumes = 1u << 1
+};
+
+extern CFStringRef kLSSharedFileListSessionLoginItems;
+extern CFStringRef kLSSharedFileListLoginItemHidden;
+extern LSSharedFileListItemRef kLSSharedFileListItemBeforeFirst;
+extern LSSharedFileListItemRef kLSSharedFileListItemLast;
+
+extern OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef inURLScheme,
+                                                CFStringRef inHandlerBundleID);
+extern CFStringRef LSCopyDefaultHandlerForURLScheme(CFStringRef inURLScheme);
+extern CFArrayRef LSCopyAllHandlersForURLScheme(CFStringRef inURLScheme);
+extern OSStatus LSSetDefaultRoleHandlerForContentType(CFStringRef inContentType,
+                                                      LSRolesMask inRole,
+                                                      CFStringRef inHandlerBundleID);
+extern CFStringRef LSCopyDefaultRoleHandlerForContentType(CFStringRef inContentType,
+                                                          LSRolesMask inRole);
+
+extern LSSharedFileListRef LSSharedFileListCreate(CFAllocatorRef inAllocator,
+                                                  CFStringRef inListType,
+                                                  CFTypeRef listOptions);
+extern CFArrayRef LSSharedFileListCopySnapshot(LSSharedFileListRef inList,
+                                               UInt32 *outSnapshotSeed);
+extern LSSharedFileListItemRef LSSharedFileListInsertItemURL(
+    LSSharedFileListRef inList,
+    LSSharedFileListItemRef insertAfterThisItem,
+    CFStringRef inDisplayName,
+    void *inIconRef,
+    CFURLRef inURL,
+    CFDictionaryRef inPropertiesToSet,
+    CFArrayRef inPropertiesToClear);
+extern CFURLRef LSSharedFileListItemCopyResolvedURL(
+    LSSharedFileListItemRef inItem,
+    LSSharedFileListResolutionFlags inFlags,
+    CFErrorRef *outError);
+extern OSStatus LSSharedFileListItemRemove(LSSharedFileListRef inList,
+                                           LSSharedFileListItemRef inItem);
+extern CFTypeRef LSSharedFileListItemCopyProperty(LSSharedFileListItemRef inItem,
+                                                  CFStringRef inPropertyName);
+#endif
 
 /* Apple Events (AE.framework) */
 extern OSStatus AESendMessage(const AppleEvent *event, AppleEvent *reply, AESendMode sendMode, long timeOutInTicks);

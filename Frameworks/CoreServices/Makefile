@@ -75,9 +75,9 @@ fmwk-install-hook:
 
 CS_SUBFW_REL = System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks
 
-# LaunchServices is a real library (registry and icon cache), not a stub.
+# LaunchServices is a real library (registry, shared file lists, and icon cache), not a stub.
 LS_REL = ${CS_SUBFW_REL}/LaunchServices.framework
-LS_SRCS = ${.CURDIR}/LaunchServices/LSRegistry.c ${.CURDIR}/LaunchServices/LSIconCache.c
+LS_SRCS = ${.CURDIR}/LaunchServices/LSRegistry.c ${.CURDIR}/LaunchServices/LSSharedFileList.c ${.CURDIR}/LaunchServices/LSIconCache.c
 _stage_launchservices: .PHONY
 	@mkdir -p ${.OBJDIR}
 	${CC} -shared -dylib --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
