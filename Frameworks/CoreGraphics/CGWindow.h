@@ -20,6 +20,7 @@ typedef enum {
 } CGSBackingStoreType;
 
 typedef uint32_t CGWindowID;
+#define kCGNullWindowID ((CGWindowID)0)
 
 CGRect CGInsetRectForNativeWindowBorder(CGRect frame, unsigned styleMask);
 CGRect CGOutsetRectForNativeWindowBorder(CGRect frame, unsigned styleMask);

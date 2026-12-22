@@ -7,9 +7,11 @@
  * was disassembled.  Window data comes from SkyLight's SLS* entry points,
  * which in turn use the existing rpc.h wire format.
  */
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <sys/types.h>
 #include <unistd.h>
-#include <math.h>
 #include <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CGWindow.h>
 #import <CoreGraphics/CGGeometry.h>
@@ -85,20 +87,36 @@ static CFDictionaryRef bounds_dict(double x, double y, double w, double h)
 
 static CFArrayRef window_ids(CGWindowListOption option, CGWindowID relativeToWindow)
 {
+    CFMutableArrayRef out = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    bool only_relative =
+        (option & kCGWindowListOptionIncludingWindow) != 0 &&
+        (option & (kCGWindowListOptionOnScreenOnly |
+                   kCGWindowListOptionOnScreenAboveWindow |
+                   kCGWindowListOptionOnScreenBelowWindow)) == 0;
+    if (only_relative && relativeToWindow == kCGNullWindowID) {
+        return out;
+    }
+
     CGSWindowID ids[256];
     int count = 0;
     SLSGetOnScreenWindowList(SLSMainConnectionID(), 0, 256, ids, &count);
-    CFMutableArrayRef out = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     for (int i = 0; i < count; i++) {
         CGWindowID wid = ids[i];
-        if (option & kCGWindowListOptionOnScreenAboveWindow) {
-            if (wid == 0 || wid >= relativeToWindow) continue;
+        if (only_relative) {
+            if (wid != relativeToWindow)
+                continue;
+        } else {
+            if (option & kCGWindowListOptionOnScreenAboveWindow) {
+                if (wid == 0 || wid >= relativeToWindow)
+                    continue;
+            }
+            if (option & kCGWindowListOptionOnScreenBelowWindow) {
+                if (wid <= relativeToWindow)
+                    continue;
+            }
+            if (wid == relativeToWindow && !(option & kCGWindowListOptionIncludingWindow))
+                continue;
         }
-        if (option & kCGWindowListOptionOnScreenBelowWindow) {
-            if (wid <= relativeToWindow) continue;
-        }
-        if (wid == relativeToWindow && !(option & kCGWindowListOptionIncludingWindow))
-            continue;
         CFNumberRef n = num_i32((int32_t)wid);
         CFArrayAppendValue(out, n);
         CFRelease(n);
@@ -174,35 +192,28 @@ CFArrayRef CGWindowListCreateDescriptionFromArray(CFArrayRef windowArray)
     return out;
 }
 
+static bool cg_extract_window_id(CFTypeRef value, CGWindowID *out_wid)
+{
+    if (value == NULL || out_wid == NULL)
+        return false;
+    uintptr_t raw = (uintptr_t)value;
+    if (raw <= 0xFFFFFFFFu) {
+        if (raw == 0)
+            return false;
+        *out_wid = (CGWindowID)raw;
+        return true;
+    }
+    if (CFGetTypeID(value) != CFNumberGetTypeID())
+        return false;
+    int32_t w = 0;
+    if (!CFNumberGetValue((CFNumberRef)value, kCFNumberSInt32Type, &w) || w <= 0)
+        return false;
+    *out_wid = (CGWindowID)w;
+    return true;
+}
+
 static CGRect cg_resolve_capture_bounds(CGRect screenBounds, CFArrayRef windowArray)
 {
-    if (CGRectIsNull(screenBounds)) {
-        CGRect acc = CGRectNull;
-        if (windowArray != NULL) {
-            CFIndex count = CFArrayGetCount(windowArray);
-            CGSConnectionID cid = SLSMainConnectionID();
-            for (CFIndex i = 0; i < count; i++) {
-                CFTypeRef v = CFArrayGetValueAtIndex(windowArray, i);
-                if (v == NULL || CFGetTypeID(v) != CFNumberGetTypeID())
-                    continue;
-                int32_t w = 0;
-                if (!CFNumberGetValue((CFNumberRef)v, kCFNumberSInt32Type, &w) || w <= 0)
-                    continue;
-                double b[4] = {0.0, 0.0, 0.0, 0.0};
-                if (SLSGetWindowBounds(cid, (CGSWindowID)w, b) == 0 && b[2] > 0.0 && b[3] > 0.0) {
-                    CGRect wr = CGRectMake(b[0], b[1], b[2], b[3]);
-                    acc = CGRectIsNull(acc) ? wr : CGRectUnion(acc, wr);
-                }
-            }
-        }
-        if (CGRectIsNull(acc)) {
-            CGRect disp = CGDisplayBounds(CGMainDisplayID());
-            if (!CGRectIsEmpty(disp) && !CGRectIsNull(disp) && !CGRectIsInfinite(disp))
-                acc = disp;
-        }
-        return acc;
-    }
-
     if (CGRectIsInfinite(screenBounds)) {
         CGRect disp = CGDisplayBounds(CGMainDisplayID());
         if (!CGRectIsEmpty(disp) && !CGRectIsNull(disp) && !CGRectIsInfinite(disp))
@@ -210,15 +221,38 @@ static CGRect cg_resolve_capture_bounds(CGRect screenBounds, CFArrayRef windowAr
         return CGRectMake(0.0, 0.0, 1024.0, 768.0);
     }
 
-    if (isnan(screenBounds.origin.x) || isnan(screenBounds.origin.y) ||
-        isnan(screenBounds.size.width) || isnan(screenBounds.size.height) ||
-        isinf(screenBounds.size.width) || isinf(screenBounds.size.height))
-        return CGRectNull;
+    bool use_window_union = CGRectIsNull(screenBounds);
+    if (!use_window_union) {
+        if (isnan(screenBounds.origin.x) || isnan(screenBounds.origin.y) ||
+            isnan(screenBounds.size.width) || isnan(screenBounds.size.height) ||
+            isinf(screenBounds.origin.x) || isinf(screenBounds.origin.y) ||
+            isinf(screenBounds.size.width) || isinf(screenBounds.size.height))
+            return CGRectNull;
 
-    CGRect std = CGRectStandardize(screenBounds);
-    if (std.size.width <= 0.0 || std.size.height <= 0.0)
-        return CGRectNull;
-    return std;
+        CGRect std = CGRectStandardize(screenBounds);
+        if (std.size.width > 0.0 && std.size.height > 0.0)
+            return std;
+        /* macOS treats CGRectZero / empty screenBounds like CGRectNull (tight union
+         * of matched windows' bounds). */
+        use_window_union = true;
+    }
+
+    CGRect acc = CGRectNull;
+    if (windowArray != NULL) {
+        CFIndex count = CFArrayGetCount(windowArray);
+        CGSConnectionID cid = SLSMainConnectionID();
+        for (CFIndex i = 0; i < count; i++) {
+            CGWindowID wid = kCGNullWindowID;
+            if (!cg_extract_window_id(CFArrayGetValueAtIndex(windowArray, i), &wid))
+                continue;
+            double b[4] = {0.0, 0.0, 0.0, 0.0};
+            if (SLSGetWindowBounds(cid, (CGSWindowID)wid, b) == 0 && b[2] > 0.0 && b[3] > 0.0) {
+                CGRect wr = CGRectMake(b[0], b[1], b[2], b[3]);
+                acc = CGRectIsNull(acc) ? wr : CGRectUnion(acc, wr);
+            }
+        }
+    }
+    return acc;
 }
 
 static CGImageRef cg_create_window_capture_image(CGRect captureRect,
@@ -261,12 +295,6 @@ CGImageRef CGWindowListCreateImage(CGRect screenBounds,
                                    CGWindowID windowID,
                                    CGWindowImageOption imageOption)
 {
-    if (!CGRectIsNull(screenBounds) && !CGRectIsInfinite(screenBounds)) {
-        if (isnan(screenBounds.size.width) || isnan(screenBounds.size.height) ||
-            screenBounds.size.width <= 0.0 || screenBounds.size.height <= 0.0)
-            return NULL;
-    }
-
     CFArrayRef ids = window_ids(listOption, windowID);
     CGRect bounds = cg_resolve_capture_bounds(screenBounds, ids);
     if (ids != NULL)

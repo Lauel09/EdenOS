@@ -141,26 +141,58 @@ static void test_window_list_image_edges(void) {
     check_i64("wl_arr_sym", fn_arr != NULL ? 1 : 0, 1);
 
     if (fn_img != NULL) {
-        CGImageRef im_empty = fn_img(CGRectZero, kCGWindowListOptionOnScreenOnly, kCGNullWindowID,
-                                     kCGWindowImageDefault);
-        check_i64("wl_img_empty_rect_null", im_empty == NULL ? 1 : 0, 1);
-        if (im_empty != NULL)
-            CGImageRelease(im_empty);
+        /* kCGWindowListOptionIncludingWindow with kCGNullWindowID (or a nonexistent
+         * window ID) matches zero windows, so CGRectNull / CGRectZero / NaN bounds
+         * resolve to empty and return NULL on both GUI and headless macOS sessions. */
+        CGImageRef im_null_wid = fn_img(CGRectNull, kCGWindowListOptionIncludingWindow,
+                                        kCGNullWindowID, kCGWindowImageDefault);
+        check_i64("wl_img_null_rect_null_wid", im_null_wid == NULL ? 1 : 0, 1);
+        if (im_null_wid != NULL)
+            CGImageRelease(im_null_wid);
+
+        CGImageRef im_zero_null_wid = fn_img(CGRectZero, kCGWindowListOptionIncludingWindow,
+                                             kCGNullWindowID, kCGWindowImageDefault);
+        check_i64("wl_img_zero_rect_null_wid", im_zero_null_wid == NULL ? 1 : 0, 1);
+        if (im_zero_null_wid != NULL)
+            CGImageRelease(im_zero_null_wid);
+
+        CGImageRef im_bad_wid = fn_img(CGRectNull, kCGWindowListOptionIncludingWindow,
+                                       (CGWindowID)0xFFFFFFFFu, kCGWindowImageDefault);
+        check_i64("wl_img_null_rect_bad_wid", im_bad_wid == NULL ? 1 : 0, 1);
+        if (im_bad_wid != NULL)
+            CGImageRelease(im_bad_wid);
+
+        CGImageRef im_nan_rect =
+            fn_img(CGRectMake(NAN, 0.0, 10.0, 10.0), kCGWindowListOptionIncludingWindow,
+                   kCGNullWindowID, kCGWindowImageDefault);
+        check_i64("wl_img_nan_rect_null", im_nan_rect == NULL ? 1 : 0, 1);
+        if (im_nan_rect != NULL)
+            CGImageRelease(im_nan_rect);
     }
 
     if (fn_arr != NULL) {
-        CGImageRef im_null = fn_arr(CGRectMake(0, 0, 10, 10), NULL, kCGWindowImageDefault);
-        check_i64("wl_arr_null_array_null", im_null == NULL ? 1 : 0, 1);
-        if (im_null != NULL)
-            CGImageRelease(im_null);
-
+        /* windowArray is nonnull in Apple's CGWindow.h (passing NULL SIGSEGVs on
+         * host macOS in a GUI session). Probe valid empty and null-window-ID arrays
+         * with CGRectNull / CGRectZero. */
         CFArrayRef empty_arr = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
-        CGImageRef im_empty_arr =
-            fn_arr(CGRectMake(0, 0, 10, 10), empty_arr, kCGWindowImageDefault);
-        check_i64("wl_arr_empty_array_null", im_empty_arr == NULL ? 1 : 0, 1);
-        if (im_empty_arr != NULL)
-            CGImageRelease(im_empty_arr);
+        CGImageRef im_empty_null = fn_arr(CGRectNull, empty_arr, kCGWindowImageDefault);
+        check_i64("wl_arr_empty_null_rect", im_empty_null == NULL ? 1 : 0, 1);
+        if (im_empty_null != NULL)
+            CGImageRelease(im_empty_null);
+
+        CGImageRef im_empty_zero = fn_arr(CGRectZero, empty_arr, kCGWindowImageDefault);
+        check_i64("wl_arr_empty_zero_rect", im_empty_zero == NULL ? 1 : 0, 1);
+        if (im_empty_zero != NULL)
+            CGImageRelease(im_empty_zero);
         CFRelease(empty_arr);
+
+        const void *null_wid_vals[1] = {(const void *)(uintptr_t)kCGNullWindowID};
+        CFArrayRef null_wid_arr = CFArrayCreate(NULL, null_wid_vals, 1, NULL);
+        CGImageRef im_null_wid_arr = fn_arr(CGRectNull, null_wid_arr, kCGWindowImageDefault);
+        check_i64("wl_arr_null_wid_null_rect", im_null_wid_arr == NULL ? 1 : 0, 1);
+        if (im_null_wid_arr != NULL)
+            CGImageRelease(im_null_wid_arr);
+        CFRelease(null_wid_arr);
     }
 }
 
