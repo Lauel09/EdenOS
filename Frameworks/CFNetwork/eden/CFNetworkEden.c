@@ -16,9 +16,11 @@
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <fnmatch.h>
+#include <unistd.h>
 
 /* ---- Public CFNetwork constants ---- */
 
@@ -36,6 +38,11 @@ const CFStringRef kCFStreamPropertySSLSettings = CFSTR("kCFStreamPropertySSLSett
 const CFStringRef kCFStreamSSLLevel = CFSTR("kCFStreamSSLLevel");
 const CFStringRef kCFStreamSSLPeerName = CFSTR("kCFStreamSSLPeerName");
 const CFStringRef kCFStreamSSLValidatesCertificateChain = CFSTR("kCFStreamSSLValidatesCertificateChain");
+const CFStringRef kCFStreamSSLAllowsAnyRoot = CFSTR("kCFStreamSSLAllowsAnyRoot");
+const CFStringRef kCFStreamSSLAllowsExpiredCertificates = CFSTR("kCFStreamSSLAllowsExpiredCertificates");
+const CFStringRef kCFStreamSSLAllowsExpiredRoots = CFSTR("kCFStreamSSLAllowsExpiredRoots");
+const CFStringRef kCFStreamSSLCertificates = CFSTR("kCFStreamSSLCertificates");
+const CFStringRef kCFStreamSSLIsServer = CFSTR("kCFStreamSSLIsServer");
 const CFStringRef kCFStreamPropertySSLPeerTrust = CFSTR("kCFStreamPropertySSLPeerTrust");
 const CFStringRef kCFStreamSocketSecurityLevelNegotiatedSSL = CFSTR("kCFStreamSocketSecurityLevelNegotiatedSSL");
 const CFStringRef kCFStreamSocketSecurityLevelTLSv1 = CFSTR("kCFStreamSocketSecurityLevelTLSv1");
@@ -894,6 +901,399 @@ CFArrayRef CFNetworkCopyProxiesForURL(CFURLRef url, CFDictionaryRef proxySetting
     return res;
 }
 
+/* ---- CFNetworkExecuteProxyAutoConfigurationURL ---- */
+
+#define CFN_PAC_MAX_BYTES (1024u * 1024u)
+#define CFN_PAC_ERROR_CODE 308
+
+typedef struct {
+    uint8_t *data;
+    size_t len;
+    size_t cap;
+} cf_pac_buf_t;
+
+static size_t _pac_curl_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    cf_pac_buf_t *b = (cf_pac_buf_t *)userdata;
+    size_t n = size * nmemb;
+    if (n == 0) return 0;
+    if (b->len + n > CFN_PAC_MAX_BYTES) return 0;
+    if (b->len + n + 1 > b->cap) {
+        size_t ncap = b->cap ? b->cap * 2 : 4096;
+        while (ncap < b->len + n + 1) ncap *= 2;
+        if (ncap > CFN_PAC_MAX_BYTES + 1) ncap = CFN_PAC_MAX_BYTES + 1;
+        uint8_t *nb = realloc(b->data, ncap);
+        if (!nb) return 0;
+        b->data = nb;
+        b->cap = ncap;
+    }
+    memcpy(b->data + b->len, ptr, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+    return n;
+}
+
+static Boolean _pac_fetch_url(CFURLRef pacURL, char **out_buf, size_t *out_len, CFErrorRef *out_err) {
+    *out_buf = NULL;
+    *out_len = 0;
+    *out_err = NULL;
+
+    CFURLRef absURL = CFURLCopyAbsoluteURL(pacURL);
+    CFURLRef useURL = absURL ? absURL : pacURL;
+    CFStringRef schemeCF = CFURLCopyScheme(useURL);
+    char scheme[32] = {0};
+    if (schemeCF) {
+        CFStringGetCString(schemeCF, scheme, sizeof(scheme), kCFStringEncodingUTF8);
+        CFRelease(schemeCF);
+    }
+
+    if (strcasecmp(scheme, "file") == 0) {
+        CFStringRef pathCF = CFURLCopyFileSystemPath(useURL, kCFURLPOSIXPathStyle);
+        char path[4096] = {0};
+        Boolean gotPath = (pathCF && CFStringGetCString(pathCF, path, sizeof(path), kCFStringEncodingUTF8) && path[0]);
+        if (pathCF) CFRelease(pathCF);
+        if (absURL) CFRelease(absURL);
+        if (!gotPath) {
+            *out_err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+            return false;
+        }
+        struct stat st;
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || (size_t)st.st_size > CFN_PAC_MAX_BYTES) {
+            *out_err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+            return false;
+        }
+        FILE *fp = fopen(path, "rb");
+        if (!fp) {
+            *out_err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+            return false;
+        }
+        size_t sz = (size_t)st.st_size;
+        char *buf = malloc(sz + 1);
+        if (!buf) {
+            fclose(fp);
+            *out_err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+            return false;
+        }
+        size_t nread = (sz > 0) ? fread(buf, 1, sz, fp) : 0;
+        int ferr = ferror(fp);
+        fclose(fp);
+        if (ferr || nread != sz) {
+            free(buf);
+            *out_err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+            return false;
+        }
+        buf[nread] = '\0';
+        *out_buf = buf;
+        *out_len = nread;
+        return true;
+    }
+
+    if (strcasecmp(scheme, "http") == 0 || strcasecmp(scheme, "https") == 0) {
+        CFStringRef urlStr = CFURLGetString(useURL);
+        char ubuf[4096] = {0};
+        Boolean gotUrl = (urlStr && CFStringGetCString(urlStr, ubuf, sizeof(ubuf), kCFStringEncodingUTF8) && ubuf[0]);
+        if (absURL) CFRelease(absURL);
+        if (!gotUrl) {
+            *out_err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+            return false;
+        }
+        pthread_once(&g_curl_init_once, _cfn_curl_global_init);
+        CURL *curl = curl_easy_init();
+        if (!curl) {
+            *out_err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+            return false;
+        }
+        cf_pac_buf_t b = {0};
+        curl_easy_setopt(curl, CURLOPT_URL, ubuf);
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _pac_curl_write_cb);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &b);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+        curl_easy_setopt(curl, CURLOPT_CAINFO, "/etc/ssl/cert.pem");
+        CURLcode res = curl_easy_perform(curl);
+        long http_code = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+        curl_easy_cleanup(curl);
+        if (res != CURLE_OK || http_code < 200 || http_code >= 400) {
+            free(b.data);
+            *out_err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+            return false;
+        }
+        char *out = (char *)b.data;
+        b.data = NULL;
+        if (!out) {
+            out = calloc(1, 1);
+            if (!out) {
+                *out_err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+                return false;
+            }
+        }
+        *out_buf = out;
+        *out_len = b.len;
+        return true;
+    }
+
+    if (absURL) CFRelease(absURL);
+    *out_err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+    return false;
+}
+
+typedef struct {
+    pthread_mutex_t lock;
+    int refcount;
+    CFURLRef pacURL;
+    CFURLRef targetURL;
+    CFProxyAutoConfigurationResultCallback cb;
+    CFStreamClientContext clientContext;
+    Boolean hasClientContext;
+    CFRunLoopSourceRef source;
+    CFRunLoopSourceRef workerSource;
+    CFRunLoopRef runLoop;
+    Boolean started;
+    Boolean cancelled;
+    Boolean done;
+    Boolean delivered;
+    CFArrayRef resultProxies;
+    CFErrorRef resultError;
+} cf_pac_url_ctx_t;
+
+static const void *_pac_ctx_retain(const void *info) {
+    cf_pac_url_ctx_t *ctx = (cf_pac_url_ctx_t *)info;
+    if (!ctx) return NULL;
+    pthread_mutex_lock(&ctx->lock);
+    ctx->refcount++;
+    pthread_mutex_unlock(&ctx->lock);
+    return ctx;
+}
+
+static void _pac_ctx_release(const void *info) {
+    cf_pac_url_ctx_t *ctx = (cf_pac_url_ctx_t *)info;
+    if (!ctx) return;
+    pthread_mutex_lock(&ctx->lock);
+    int rc = --ctx->refcount;
+    pthread_mutex_unlock(&ctx->lock);
+    if (rc != 0) return;
+
+    if (ctx->pacURL) CFRelease(ctx->pacURL);
+    if (ctx->targetURL) CFRelease(ctx->targetURL);
+    if (ctx->runLoop) CFRelease(ctx->runLoop);
+    if (ctx->resultProxies) CFRelease(ctx->resultProxies);
+    if (ctx->resultError) CFRelease(ctx->resultError);
+    if (ctx->hasClientContext && ctx->clientContext.release) {
+        ctx->clientContext.release(ctx->clientContext.info);
+    }
+    pthread_mutex_destroy(&ctx->lock);
+    free(ctx);
+}
+
+static void *_pac_url_worker(void *arg) {
+    cf_pac_url_ctx_t *ctx = (cf_pac_url_ctx_t *)arg;
+    CFArrayRef proxies = NULL;
+    CFErrorRef err = NULL;
+
+    pthread_mutex_lock(&ctx->lock);
+    Boolean already_cancelled = ctx->cancelled;
+    pthread_mutex_unlock(&ctx->lock);
+
+    if (!already_cancelled) {
+        char *script_buf = NULL;
+        size_t script_len = 0;
+        if (_pac_fetch_url(ctx->pacURL, &script_buf, &script_len, &err)) {
+            CFStringRef scriptCF = CFStringCreateWithBytes(
+                kCFAllocatorDefault, (const UInt8 *)script_buf, (CFIndex)script_len,
+                kCFStringEncodingUTF8, false);
+            if (!scriptCF) {
+                scriptCF = CFStringCreateWithBytes(
+                    kCFAllocatorDefault, (const UInt8 *)script_buf, (CFIndex)script_len,
+                    kCFStringEncodingISOLatin1, false);
+            }
+            free(script_buf);
+            if (scriptCF) {
+                CFErrorRef evalErr = NULL;
+                proxies = CFNetworkCopyProxiesForAutoConfigurationScript(scriptCF, ctx->targetURL, &evalErr);
+                CFRelease(scriptCF);
+                if (evalErr) {
+                    if (proxies) { CFRelease(proxies); proxies = NULL; }
+                    err = evalErr;
+                }
+            } else {
+                err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainCFNetwork, CFN_PAC_ERROR_CODE, NULL);
+            }
+        }
+    }
+
+    pthread_mutex_lock(&ctx->lock);
+    CFRunLoopSourceRef src = ctx->workerSource;
+    ctx->workerSource = NULL;
+    CFRunLoopRef rl = (!ctx->cancelled && ctx->runLoop) ? (CFRunLoopRef)CFRetain(ctx->runLoop) : NULL;
+    Boolean should_signal = false;
+    if (!ctx->cancelled) {
+        ctx->resultProxies = proxies;
+        ctx->resultError = err;
+        ctx->done = true;
+        proxies = NULL;
+        err = NULL;
+        should_signal = (src != NULL && rl != NULL);
+    }
+    pthread_mutex_unlock(&ctx->lock);
+
+    if (proxies) CFRelease(proxies);
+    if (err) CFRelease(err);
+    if (should_signal) {
+        CFRunLoopSourceSignal(src);
+        CFRunLoopWakeUp(rl);
+    }
+    if (rl) CFRelease(rl);
+    if (src) CFRelease(src);
+    _pac_ctx_release(ctx);
+    return NULL;
+}
+
+static void _pac_rls_schedule(void *info, CFRunLoopRef rl, CFStringRef mode) {
+    (void)mode;
+    cf_pac_url_ctx_t *ctx = (cf_pac_url_ctx_t *)info;
+    if (!ctx) return;
+
+    Boolean spawn = false;
+    Boolean signal_now = false;
+    CFRunLoopSourceRef src_for_signal = NULL;
+    CFRunLoopRef rl_for_signal = NULL;
+
+    pthread_mutex_lock(&ctx->lock);
+    if (!ctx->cancelled) {
+        if (!ctx->runLoop && rl) {
+            ctx->runLoop = (CFRunLoopRef)CFRetain(rl);
+        }
+        if (!ctx->started) {
+            ctx->started = true;
+            ctx->refcount++;
+            ctx->workerSource = ctx->source ? (CFRunLoopSourceRef)CFRetain(ctx->source) : NULL;
+            spawn = true;
+        } else if (ctx->done && !ctx->delivered && ctx->source && ctx->runLoop) {
+            src_for_signal = (CFRunLoopSourceRef)CFRetain(ctx->source);
+            rl_for_signal = (CFRunLoopRef)CFRetain(ctx->runLoop);
+            signal_now = true;
+        }
+    }
+    pthread_mutex_unlock(&ctx->lock);
+
+    if (spawn) {
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        pthread_t th;
+        int rc = pthread_create(&th, &attr, _pac_url_worker, ctx);
+        pthread_attr_destroy(&attr);
+        if (rc != 0) {
+            pthread_mutex_lock(&ctx->lock);
+            CFRunLoopSourceRef wsrc = ctx->workerSource;
+            ctx->workerSource = NULL;
+            ctx->started = false;
+            pthread_mutex_unlock(&ctx->lock);
+            if (wsrc) CFRelease(wsrc);
+            _pac_ctx_release(ctx);
+        }
+    } else if (signal_now) {
+        CFRunLoopSourceSignal(src_for_signal);
+        CFRunLoopWakeUp(rl_for_signal);
+        CFRelease(src_for_signal);
+        CFRelease(rl_for_signal);
+    }
+}
+
+static void _pac_rls_cancel(void *info, CFRunLoopRef rl, CFStringRef mode) {
+    (void)mode;
+    cf_pac_url_ctx_t *ctx = (cf_pac_url_ctx_t *)info;
+    if (!ctx) return;
+    pthread_mutex_lock(&ctx->lock);
+    if (ctx->source && !CFRunLoopSourceIsValid(ctx->source)) {
+        ctx->cancelled = true;
+    }
+    if (ctx->runLoop == rl) {
+        CFRelease(ctx->runLoop);
+        ctx->runLoop = NULL;
+    }
+    pthread_mutex_unlock(&ctx->lock);
+}
+
+static void _pac_rls_perform(void *info) {
+    cf_pac_url_ctx_t *ctx = (cf_pac_url_ctx_t *)info;
+    if (!ctx) return;
+
+    pthread_mutex_lock(&ctx->lock);
+    if (ctx->cancelled || !ctx->done || ctx->delivered) {
+        pthread_mutex_unlock(&ctx->lock);
+        return;
+    }
+    ctx->delivered = true;
+    ctx->refcount++; /* keep ctx & clientContext.info alive across callback */
+    CFArrayRef proxies = ctx->resultProxies;
+    ctx->resultProxies = NULL;
+    CFErrorRef err = ctx->resultError;
+    ctx->resultError = NULL;
+    CFProxyAutoConfigurationResultCallback cb = ctx->cb;
+    void *clientInfo = ctx->hasClientContext ? ctx->clientContext.info : NULL;
+    pthread_mutex_unlock(&ctx->lock);
+
+    if (cb) {
+        cb(clientInfo, proxies, err);
+    }
+    if (proxies) CFRelease(proxies);
+    if (err) CFRelease(err);
+    _pac_ctx_release(ctx);
+}
+
+CFRunLoopSourceRef CFNetworkExecuteProxyAutoConfigurationURL(
+    CFURLRef proxyAutoConfigURL,
+    CFURLRef targetURL,
+    CFProxyAutoConfigurationResultCallback cb,
+    CFStreamClientContext *clientContext)
+{
+    if (!proxyAutoConfigURL || !targetURL || !cb) return NULL;
+    cf_pac_url_ctx_t *ctx = calloc(1, sizeof(*ctx));
+    if (!ctx) return NULL;
+    if (pthread_mutex_init(&ctx->lock, NULL) != 0) {
+        free(ctx);
+        return NULL;
+    }
+    ctx->refcount = 1;
+    ctx->pacURL = (CFURLRef)CFRetain(proxyAutoConfigURL);
+    ctx->targetURL = (CFURLRef)CFRetain(targetURL);
+    ctx->cb = cb;
+    if (clientContext) {
+        ctx->hasClientContext = true;
+        ctx->clientContext = *clientContext;
+        if (ctx->clientContext.retain) {
+            ctx->clientContext.info = ctx->clientContext.retain(ctx->clientContext.info);
+        }
+    }
+
+    CFRunLoopSourceContext srcCtx;
+    memset(&srcCtx, 0, sizeof(srcCtx));
+    srcCtx.version = 0;
+    srcCtx.info = ctx;
+    srcCtx.retain = _pac_ctx_retain;
+    srcCtx.release = _pac_ctx_release;
+    srcCtx.schedule = _pac_rls_schedule;
+    srcCtx.cancel = _pac_rls_cancel;
+    srcCtx.perform = _pac_rls_perform;
+
+    CFRunLoopSourceRef source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &srcCtx);
+    if (!source) {
+        _pac_ctx_release(ctx);
+        return NULL;
+    }
+    pthread_mutex_lock(&ctx->lock);
+    ctx->source = source;
+    pthread_mutex_unlock(&ctx->lock);
+    _pac_ctx_release(ctx);
+    return source;
+}
+
 /* ---- CFReadStreamCreateForHTTPRequest (libcurl backed) ---- */
 
 typedef struct {
@@ -1090,6 +1490,15 @@ static Boolean _http_stream_open(CFReadStreamRef stream, CFErrorRef *error, Bool
     if (ctx->sslSettings) {
         CFTypeRef val = CFDictionaryGetValue(ctx->sslSettings, kCFStreamSSLValidatesCertificateChain);
         if (val == kCFBooleanFalse) verify_ssl = false;
+        if (_cfdict_get_bool_val(ctx->sslSettings, kCFStreamSSLAllowsAnyRoot) ||
+            _cfdict_get_bool_val(ctx->sslSettings, kCFStreamSSLAllowsExpiredCertificates) ||
+            _cfdict_get_bool_val(ctx->sslSettings, kCFStreamSSLAllowsExpiredRoots)) {
+            verify_ssl = false;
+        }
+        /* kCFStreamSSLCertificates and kCFStreamSSLIsServer are stored in ctx->sslSettings
+         * and safely ignored for outbound HTTP client streams. */
+        (void)CFDictionaryGetValue(ctx->sslSettings, kCFStreamSSLCertificates);
+        (void)CFDictionaryGetValue(ctx->sslSettings, kCFStreamSSLIsServer);
     }
     if (verify_ssl) {
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);

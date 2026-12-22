@@ -46,6 +46,17 @@ extern CFArrayRef CFNetworkCopyProxiesForAutoConfigurationScript(
     CFURLRef targetURL,
     CFErrorRef *error);
 
+typedef void (*CFProxyAutoConfigurationResultCallback)(
+    void *client,
+    CFArrayRef proxyList,
+    CFErrorRef error);
+
+extern CFRunLoopSourceRef CFNetworkExecuteProxyAutoConfigurationURL(
+    CFURLRef proxyAutoConfigURL,
+    CFURLRef targetURL,
+    CFProxyAutoConfigurationResultCallback cb,
+    CFStreamClientContext *clientContext);
+
 #ifdef __cplusplus
 }
 #endif
