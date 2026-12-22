@@ -34,6 +34,7 @@
 #import <CoreUI/HarmonyTheme.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <sys/ioctl.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <mach/mach.h>
@@ -1520,44 +1521,134 @@ static void sui_refresh_system_status(int include_wifi_scan) {
     }
     [pool release];
 
-    SCNetworkReachabilityRef reach = SCNetworkReachabilityCreateWithName(NULL, "localhost");
-    if (reach != NULL) {
-        SCNetworkReachabilityFlags flags = 0;
-        if (SCNetworkReachabilityGetFlags(reach, &flags) &&
-            (flags & kSCNetworkReachabilityFlagsReachable))
-            net = 1;
-        CFRelease(reach);
-    }
-
+    /* Enumerate live non-loopback IPv4 interfaces via getifaddrs().
+     * Never report lo0 / 127.0.0.1 as an active Ethernet/Wi-Fi address. */
+    int best_prio = 0;
     struct ifaddrs *ifap = NULL;
     if (getifaddrs(&ifap) == 0 && ifap != NULL) {
-        int found_en_ip = 0;
         for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
             if (!ifa->ifa_name)
                 continue;
+            if ((ifa->ifa_flags & IFF_LOOPBACK) != 0 || strncmp(ifa->ifa_name, "lo", 2) == 0)
+                continue;
             int is_en = (strncmp(ifa->ifa_name, "en", 2) == 0);
-            if (is_en && (ifa->ifa_flags & IFF_UP) && (ifa->ifa_flags & IFF_RUNNING)) {
-                net = 1;
-                if (!found_en_ip)
-                    strncpy(ifname, ifa->ifa_name, sizeof(ifname) - 1);
+            int is_up = ((ifa->ifa_flags & IFF_UP) != 0);
+            int is_running = ((ifa->ifa_flags & IFF_RUNNING) != 0);
+            if (is_en && is_up && is_running && best_prio == 0) {
+                strncpy(ifname, ifa->ifa_name, sizeof(ifname) - 1);
+                ifname[sizeof(ifname) - 1] = '\0';
             }
             if (ifa->ifa_addr && ifa->ifa_addr->sa_family == AF_INET) {
                 struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
+                uint32_t addr_h = ntohl(sin->sin_addr.s_addr);
+                if (addr_h == 0u || (addr_h >> 24) == 127u)
+                    continue;
+                int is_ll = ((addr_h >> 16) == 0xA9FEu);
                 char abuf[INET_ADDRSTRLEN] = "";
                 if (inet_ntop(AF_INET, &sin->sin_addr, abuf, sizeof(abuf)) != NULL) {
-                    if (is_en && strcmp(abuf, "0.0.0.0") != 0) {
+                    int prio = 0;
+                    if (is_en && is_up && is_running && !is_ll)
+                        prio = 5;
+                    else if (is_en && is_up && !is_ll)
+                        prio = 4;
+                    else if (!is_en && is_up && is_running && !is_ll)
+                        prio = 3;
+                    else if (is_up && !is_ll)
+                        prio = 2;
+                    else if (is_en && is_up)
+                        prio = 1;
+                    if (prio > best_prio) {
+                        best_prio = prio;
                         strncpy(ipv4, abuf, sizeof(ipv4) - 1);
+                        ipv4[sizeof(ipv4) - 1] = '\0';
                         strncpy(ifname, ifa->ifa_name, sizeof(ifname) - 1);
-                        found_en_ip = 1;
+                        ifname[sizeof(ifname) - 1] = '\0';
                         net = 1;
-                    } else if (!found_en_ip && strcmp(ipv4, "Not Connected") == 0 &&
-                               strcmp(abuf, "0.0.0.0") != 0) {
-                        strncpy(ipv4, abuf, sizeof(ipv4) - 1);
                     }
                 }
             }
         }
         freeifaddrs(ifap);
+    }
+
+    /* Fallback probe via SIOCGIFADDR on en0/en1 if getifaddrs yielded no non-loopback IPv4 */
+    if (best_prio == 0) {
+        int sfd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (sfd >= 0) {
+            static const char *const k_ifnames[] = {"en0", "en1", NULL};
+            for (int i = 0; k_ifnames[i] != NULL; i++) {
+                struct ifreq ifr;
+                memset(&ifr, 0, sizeof(ifr));
+                strncpy(ifr.ifr_name, k_ifnames[i], sizeof(ifr.ifr_name) - 1);
+                if (ioctl(sfd, SIOCGIFFLAGS, &ifr) != 0)
+                    continue;
+                if ((ifr.ifr_flags & IFF_UP) == 0 || (ifr.ifr_flags & IFF_LOOPBACK) != 0)
+                    continue;
+                memset(&ifr, 0, sizeof(ifr));
+                strncpy(ifr.ifr_name, k_ifnames[i], sizeof(ifr.ifr_name) - 1);
+                if (ioctl(sfd, SIOCGIFADDR, &ifr) == 0 && ifr.ifr_addr.sa_family == AF_INET) {
+                    struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
+                    uint32_t addr_h = ntohl(sin->sin_addr.s_addr);
+                    if (addr_h != 0u && (addr_h >> 24) != 127u) {
+                        char abuf[INET_ADDRSTRLEN] = "";
+                        if (inet_ntop(AF_INET, &sin->sin_addr, abuf, sizeof(abuf)) != NULL) {
+                            strncpy(ipv4, abuf, sizeof(ipv4) - 1);
+                            ipv4[sizeof(ipv4) - 1] = '\0';
+                            strncpy(ifname, k_ifnames[i], sizeof(ifname) - 1);
+                            ifname[sizeof(ifname) - 1] = '\0';
+                            best_prio = 4;
+                            net = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            close(sfd);
+        }
+    }
+
+    /* Fallback probe via SCDynamicStore State:/Network/Interface/en{0,1}/IPv4 */
+    if (best_prio == 0 && include_wifi_scan) {
+        SCDynamicStoreRef store = SCDynamicStoreCreate(NULL, CFSTR("SystemUIServer"), NULL, NULL);
+        if (store != NULL) {
+            static const char *const k_sc_ifs[] = {"en0", "en1", NULL};
+            for (int i = 0; k_sc_ifs[i] != NULL && best_prio == 0; i++) {
+                char kbuf[64];
+                snprintf(kbuf, sizeof(kbuf), "State:/Network/Interface/%s/IPv4", k_sc_ifs[i]);
+                CFStringRef key = CFStringCreateWithCString(NULL, kbuf, kCFStringEncodingUTF8);
+                if (key) {
+                    CFPropertyListRef val = SCDynamicStoreCopyValue(store, key);
+                    if (val && CFGetTypeID(val) == CFDictionaryGetTypeID()) {
+                        CFArrayRef addrs = (CFArrayRef)CFDictionaryGetValue((CFDictionaryRef)val,
+                                                                            CFSTR("Addresses"));
+                        if (addrs && CFGetTypeID(addrs) == CFArrayGetTypeID() &&
+                            CFArrayGetCount(addrs) > 0) {
+                            CFStringRef s = (CFStringRef)CFArrayGetValueAtIndex(addrs, 0);
+                            char abuf[INET_ADDRSTRLEN] = "";
+                            if (s && CFGetTypeID(s) == CFStringGetTypeID() &&
+                                CFStringGetCString(s, abuf, sizeof(abuf), kCFStringEncodingUTF8)) {
+                                struct in_addr ia;
+                                if (inet_pton(AF_INET, abuf, &ia) == 1) {
+                                    uint32_t addr_h = ntohl(ia.s_addr);
+                                    if (addr_h != 0u && (addr_h >> 24) != 127u) {
+                                        strncpy(ipv4, abuf, sizeof(ipv4) - 1);
+                                        ipv4[sizeof(ipv4) - 1] = '\0';
+                                        strncpy(ifname, k_sc_ifs[i], sizeof(ifname) - 1);
+                                        ifname[sizeof(ifname) - 1] = '\0';
+                                        best_prio = 3;
+                                        net = 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (val)
+                        CFRelease(val);
+                    CFRelease(key);
+                }
+            }
+            CFRelease(store);
+        }
     }
     sui_read_dns_servers(dns, sizeof(dns));
 
@@ -1713,38 +1804,218 @@ static void sui_sls_flush(uint32_t wid, int w, int h) {
 
 /* ---- Icon Drawing Helpers (CoreUI Vector Symbols + Safe Fallback) ---- */
 
+static inline float sui_sdf_seg(float px, float py, float ax, float ay, float bx, float by) {
+    float pax = px - ax, pay = py - ay;
+    float bax = bx - ax, bay = by - ay;
+    float den = bax * bax + bay * bay;
+    float h = (den > 1e-6f) ? ((pax * bax + pay * bay) / den) : 0.0f;
+    if (h < 0.0f)
+        h = 0.0f;
+    else if (h > 1.0f)
+        h = 1.0f;
+    float dx = pax - bax * h;
+    float dy = pay - bay * h;
+    return sqrtf(dx * dx + dy * dy);
+}
+
+static inline float sui_sdf_arc_cs(float rx, float ry, float radius, float ch, float sh) {
+    if (ry * ch < rx * sh)
+        return fabsf(sqrtf(rx * rx + ry * ry) - radius);
+    float ex = rx - radius * ch;
+    float ey = ry - radius * sh;
+    return sqrtf(ex * ex + ey * ey);
+}
+
+static inline float sui_sdf_rbox(float px, float py, float cx, float cy, float hx, float hy,
+                                 float rad) {
+    float qx = fabsf(px - cx) - (hx - rad);
+    float qy = fabsf(py - cy) - (hy - rad);
+    float ox = qx > 0.0f ? qx : 0.0f;
+    float oy = qy > 0.0f ? qy : 0.0f;
+    float in_d = fminf(fmaxf(qx, qy), 0.0f);
+    return sqrtf(ox * ox + oy * oy) + in_d - rad;
+}
+
 static void sui_draw_wifi_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
                                   int cy_pt, double pt_size, int up, uint8_t r, uint8_t g,
                                   uint8_t b, uint8_t a) {
-    const char *sym = up ? "wifi" : "wifi.slash";
-    if (sui_draw_symbol_pt(base, bpr, W_px, H_px, cx_pt, cy_pt, sym, pt_size, r, g, b, a))
+    if (a == 0 || pt_size <= 0.0)
         return;
-    /* Minimal fallback only if CoreUI bundle is missing */
-    int sc = g_scale_i;
-    int cx = cx_pt * sc, cy = (cy_pt + 4) * sc;
-    for (int dy = -sc; dy <= sc; dy++)
-        for (int dx = -sc; dx <= sc; dx++)
-            if (dx * dx + dy * dy <= 2 * sc * sc)
-                sui_put_px(base, bpr, W_px, H_px, cx + dx, cy + dy, r, g, b, a);
+    /* Crisp analytical SDF vector Wi-Fi (3 concentric rounded-cap arcs + dot,
+     * plus diagonal knockout slash when disconnected) at both 1x and 2x HiDPI. */
+    float sc = (float)g_scale_i;
+    float sz = (float)pt_size * sc;
+    float cx = (float)cx_pt * sc;
+    float cy = (float)cy_pt * sc;
+    float ox = cx;
+    float oy = cy + 0.28f * sz;
+    float ht = fmaxf(0.58f, 0.055f * sz);
+    float r_dot = fmaxf(1.05f, 0.088f * sz);
+    float r1 = 0.24f * sz;
+    float r2 = 0.43f * sz;
+    float r3 = 0.62f * sz;
+    const float ch = 0.7518057f; /* cosf(0.72f) */
+    const float sh = 0.6593847f; /* sinf(0.72f) */
+
+    float sx0 = cx - 0.36f * sz, sy0 = cy - 0.32f * sz;
+    float sx1 = cx + 0.36f * sz, sy1 = cy + 0.34f * sz;
+
+    int x0 = (int)floorf(cx - 0.62f * sz);
+    int x1 = (int)ceilf(cx + 0.62f * sz);
+    int y0 = (int)floorf(cy - 0.56f * sz);
+    int y1 = (int)ceilf(cy + 0.56f * sz);
+    if (x0 < 0)
+        x0 = 0;
+    if (y0 < 0)
+        y0 = 0;
+    if (x1 >= W_px)
+        x1 = W_px - 1;
+    if (y1 >= H_px)
+        y1 = H_px - 1;
+
+    for (int py = y0; py <= y1; py++) {
+        float fy = (float)py + 0.5f;
+        for (int px = x0; px <= x1; px++) {
+            float fx = (float)px + 0.5f;
+            float d_dot = sqrtf((fx - ox) * (fx - ox) + (fy - oy) * (fy - oy)) - r_dot;
+            float arx = -(fy - oy);
+            float ary = fabsf(fx - ox);
+            float d1 = sui_sdf_arc_cs(arx, ary, r1, ch, sh) - ht;
+            float d2 = sui_sdf_arc_cs(arx, ary, r2, ch, sh) - ht;
+            float d3 = sui_sdf_arc_cs(arx, ary, r3, ch, sh) - ht;
+            float d = fminf(fminf(d_dot, d1), fminf(d2, d3));
+            if (!up) {
+                float d_sl = sui_sdf_seg(fx, fy, sx0, sy0, sx1, sy1);
+                /* Carve a clean gap around the slash before unioning it */
+                float gap = ht * 2.1f;
+                d = fmaxf(d, gap - d_sl);
+                d = fminf(d, d_sl - ht);
+            }
+            if (d < 0.5f) {
+                float cov = 0.5f - d;
+                if (cov > 1.0f)
+                    cov = 1.0f;
+                uint8_t pa = (uint8_t)lroundf(cov * (float)a);
+                if (pa > 0)
+                    sui_put_px(base, bpr, W_px, H_px, px, py, r, g, b, pa);
+            }
+        }
+    }
 }
 
 static void sui_draw_volume_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
                                     int cy_pt, double pt_size, int muted, float vol, uint8_t r,
                                     uint8_t g, uint8_t b, uint8_t a) {
-    const char *sym = "speaker.slash.fill";
+    if (a == 0 || pt_size <= 0.0)
+        return;
+    /* Crisp analytical SDF vector Sound icon (speaker cabinet + flared cone +
+     * 1-3 curved sound-wave arcs, or diagonal knockout slash when muted). */
+    float sc = (float)g_scale_i;
+    float sz = (float)pt_size * sc;
+    float cx = (float)cx_pt * sc;
+    float cy = (float)cy_pt * sc;
+    float ht = fmaxf(0.52f, 0.048f * sz);
+
+    /* Speaker rear cabinet */
+    float bx = cx - 0.32f * sz;
+    float bhx = 0.11f * sz;
+    float bhy = 0.14f * sz;
+    float brad = fmaxf(0.4f, 0.035f * sz);
+
+    /* Speaker flared acoustic cone (symmetric trapezoid from x0..x1) */
+    float cx0 = cx - 0.25f * sz;
+    float cx1 = cx - 0.01f * sz;
+    float cy0 = 0.14f * sz;
+    float cy1 = 0.33f * sz;
+    float cdx = cx1 - cx0;
+    float cdy = cy1 - cy0;
+    float clen = sqrtf(cdx * cdx + cdy * cdy);
+    float nx = -cdy / clen;
+    float ny = cdx / clen;
+
+    /* Sound-wave arc center */
+    float wx = cx - 0.02f * sz;
+    float wy = cy;
+    int waves = 0;
     if (!muted) {
         if (vol > 0.66f)
-            sym = "speaker.wave.3.fill";
+            waves = 3;
         else if (vol > 0.33f)
-            sym = "speaker.wave.2.fill";
+            waves = 2;
         else if (vol > 0.02f)
-            sym = "speaker.wave.1.fill";
+            waves = 1;
     }
-    if (sui_draw_symbol_pt(base, bpr, W_px, H_px, cx_pt, cy_pt, sym, pt_size, r, g, b, a))
-        return;
-    int sc = g_scale_i;
-    fill_rect_px(base, bpr, W_px, H_px, (cx_pt - 4) * sc, (cy_pt - 2) * sc, 4 * sc, 5 * sc, r, g, b,
-                 a);
+
+    float sx0 = cx - 0.38f * sz, sy0 = cy - 0.34f * sz;
+    float sx1 = cx + 0.38f * sz, sy1 = cy + 0.34f * sz;
+
+    int x0 = (int)floorf(cx - 0.56f * sz);
+    int x1 = (int)ceilf(cx + 0.58f * sz);
+    int y0 = (int)floorf(cy - 0.52f * sz);
+    int y1 = (int)ceilf(cy + 0.52f * sz);
+    if (x0 < 0)
+        x0 = 0;
+    if (y0 < 0)
+        y0 = 0;
+    if (x1 >= W_px)
+        x1 = W_px - 1;
+    if (y1 >= H_px)
+        y1 = H_px - 1;
+
+    for (int py = y0; py <= y1; py++) {
+        float fy = (float)py + 0.5f;
+        float ay = fabsf(fy - cy);
+        for (int px = x0; px <= x1; px++) {
+            float fx = (float)px + 0.5f;
+            float d_box = sui_sdf_rbox(fx, fy, bx, cy, bhx, bhy, brad);
+
+            /* Exact SDF of symmetric flared cone */
+            float d_l = cx0 - fx;
+            float d_r = fx - cx1;
+            float d_s = (fx - cx0) * nx + (ay - cy0) * ny;
+            float d_cone_in = fmaxf(fmaxf(d_l, d_r), d_s);
+            float d_cone;
+            if (d_cone_in <= 0.0f) {
+                d_cone = d_cone_in;
+            } else {
+                float e1 = sui_sdf_seg(fx, ay, cx0, cy0, cx1, cy1);
+                float e2 = sui_sdf_seg(fx, ay, cx1, 0.0f, cx1, cy1);
+                float e3 = sui_sdf_seg(fx, ay, cx0, 0.0f, cx0, cy0);
+                d_cone = fminf(fminf(e1, e2), e3);
+            }
+            d_cone -= fmaxf(0.25f, 0.025f * sz);
+
+            float d = fminf(d_box, d_cone);
+            float wrx = fx - wx;
+            float wry = fabsf(fy - wy);
+            if (waves >= 1) {
+                float d1 = sui_sdf_arc_cs(wrx, wry, 0.16f * sz, 0.8138785f, 0.5810352f) - ht;
+                d = fminf(d, d1);
+            }
+            if (waves >= 2) {
+                float d2 = sui_sdf_arc_cs(wrx, wry, 0.29f * sz, 0.7775727f, 0.6287930f) - ht;
+                d = fminf(d, d2);
+            }
+            if (waves >= 3) {
+                float d3 = sui_sdf_arc_cs(wrx, wry, 0.42f * sz, 0.7518057f, 0.6593847f) - ht;
+                d = fminf(d, d3);
+            }
+            if (muted) {
+                float d_sl = sui_sdf_seg(fx, fy, sx0, sy0, sx1, sy1);
+                float gap = ht * 2.1f;
+                d = fmaxf(d, gap - d_sl);
+                d = fminf(d, d_sl - ht);
+            }
+            if (d < 0.5f) {
+                float cov = 0.5f - d;
+                if (cov > 1.0f)
+                    cov = 1.0f;
+                uint8_t pa = (uint8_t)lroundf(cov * (float)a);
+                if (pa > 0)
+                    sui_put_px(base, bpr, W_px, H_px, px, py, r, g, b, pa);
+            }
+        }
+    }
 }
 
 static void sui_draw_appearance_icon_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
@@ -1825,10 +2096,12 @@ static void sui_write_ready_locked(void) {
         ((g_active_menu_idx >= 0) ? 1u : 0u) + ((g_active_popover != SUI_POPOVER_NONE) ? 1u : 0u);
     fprintf(f,
             "ready=1 pid=%d x=%d y=0 w=%d h=%d disp_w=%d disp_h=%d dark=%d scale=%.1f popover=%u "
-            "menu=%d submenu=%d open_surfaces=%u clock=\"%s\" net=%d wifi=%d vol=%.2f muted=%d\n",
+            "menu=%d submenu=%d open_surfaces=%u hover_builtin=%d hover_item=%d "
+            "clock=\"%s\" net=%d wifi=%d ipv4=\"%s\" vol=%.2f muted=%d\n",
             (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H, g_disp_w, g_disp_h, g_dark_mode,
             g_scale, g_active_popover, g_active_menu_idx, g_active_submenu_row, open_surf,
-            g_clock_str, g_net_up, g_wifi_up, g_audio_vol, g_audio_muted);
+            g_hover_builtin, g_hover_item_id, g_clock_str, g_net_up, g_wifi_up, g_ipv4_str,
+            g_audio_vol, g_audio_muted);
     for (int i = 0; i < g_mb_title_count; i++) {
         fprintf(f, "menubar[%d]=%s cx=%d cy=%d x=%d w=%d\n", i, g_mb_titles[i].title,
                 g_mb_titles[i].x + g_mb_titles[i].w / 2, SUI_STRIP_H / 2, g_mb_titles[i].x,
@@ -2171,8 +2444,8 @@ static void sui_render_popover_locked(void) {
                              sub_g, sub_b, 255);
             for (int i = 0; i < g_wifi_scan_count && i < 3; i++) {
                 int ry = 138 + i * 18;
-                sui_draw_symbol_pt(base, bpr, W_px, H_px, 24, ry + 8, "wifi", 11.0, fg_r, fg_g,
-                                   fg_b, 220);
+                sui_draw_wifi_icon_pt(base, bpr, W_px, H_px, 24, ry + 8, 11.0, 1, fg_r, fg_g, fg_b,
+                                      220);
                 snprintf(line, sizeof(line), "%.20s", g_wifi_scans[i].ssid);
                 sui_draw_text_pt(base, bpr, W_px, H_px, 36, ry, 16, line, 12.0f, 0, fg_r, fg_g,
                                  fg_b, 255);
@@ -2182,7 +2455,9 @@ static void sui_render_popover_locked(void) {
         } else {
             sui_draw_text_pt(base, bpr, W_px, H_px, 16, 120, 16, "Wi-Fi: No wireless adapter",
                              11.0f, 0, sub_r, sub_g, sub_b, 255);
-            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 136, 16, "Using wired Ethernet interface",
+            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 136, 16,
+                             g_net_up ? "Using wired Ethernet interface"
+                                      : "No active Ethernet or Wi-Fi link",
                              11.0f, 0, sub_r, sub_g, sub_b, 220);
             /* Interactive Refresh / Scan button: x=18..W-18, y=156..182 */
             fill_rounded_rect_pt(base, bpr, W_px, H_px, 18, 156, W - 36, 26, 7.0f, card_r, card_g,
@@ -2859,10 +3134,14 @@ static void sui_open_or_scrub_menu_locked(int idx, int is_scrub) {
 }
 
 static void sui_close_popover_locked(void) {
-    if (g_active_popover == SUI_POPOVER_NONE)
+    int had_pop = (g_active_popover != SUI_POPOVER_NONE);
+    int had_hover = (g_hover_builtin != 0 || g_hover_item_id != 0);
+    if (!had_pop && !had_hover)
         return;
     g_active_popover = SUI_POPOVER_NONE;
-    if (g_pop_wid != 0)
+    g_hover_builtin = 0;
+    g_hover_item_id = 0;
+    if (had_pop && g_pop_wid != 0)
         SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderOut, 0);
     sui_render_locked();
 }
@@ -2870,8 +3149,18 @@ static void sui_close_popover_locked(void) {
 static void sui_dismiss_all_locked(void) {
     int any = (g_active_menu_idx >= 0 || g_active_submenu_row >= 0 ||
                g_active_popover != SUI_POPOVER_NONE);
+    g_hover_builtin = 0;
+    g_hover_item_id = 0;
+    g_menu_hover_row = -1;
+    g_submenu_hover_row = -1;
     sui_close_menu_locked(0);
-    sui_close_popover_locked();
+    if (g_active_popover != SUI_POPOVER_NONE) {
+        g_active_popover = SUI_POPOVER_NONE;
+        if (g_pop_wid != 0)
+            SLSOrderWindow(g_cid, g_pop_wid, kCGSOrderOut, 0);
+    }
+    /* Always redraw and flush the top-bar strip so no gray highlight pill stays stuck on Esc. */
+    sui_render_locked();
     if (any) {
         g_dismiss_count++;
         sui_write_ready_locked();

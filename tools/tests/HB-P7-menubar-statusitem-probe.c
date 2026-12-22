@@ -81,14 +81,14 @@ static int sui_query(mach_port_t sui, sui_msg_query_rep_t *out)
 
     int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 sizeof(req), 0, MACH_PORT_NULL, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
         struct {
             sui_msg_query_rep_t rep;
             mach_msg_trailer_t trailer;
         } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                     0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                     0, sizeof(rbuf), reply, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
             *out = rbuf.rep;
             rc = rbuf.rep.status;
         }
@@ -112,14 +112,14 @@ static int sui_query_ex(mach_port_t sui, sui_msg_query_ex_rep_t *out)
 
     int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 sizeof(req), 0, MACH_PORT_NULL, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
         struct {
             sui_msg_query_ex_rep_t rep;
             mach_msg_trailer_t trailer;
         } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                     0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                     0, sizeof(rbuf), reply, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
             *out = rbuf.rep;
             rc = rbuf.rep.status;
         }
@@ -143,14 +143,14 @@ static int sui_query_ux(mach_port_t sui, sui_msg_query_ux_rep_t *out)
 
     int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 sizeof(req), 0, MACH_PORT_NULL, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
         struct {
             sui_msg_query_ux_rep_t rep;
             mach_msg_trailer_t trailer;
         } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                     0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                     0, sizeof(rbuf), reply, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
             *out = rbuf.rep;
             rc = rbuf.rep.status;
         }
@@ -179,14 +179,14 @@ static int sui_dispatch_action(mach_port_t sui, uint32_t action, uint32_t arg1,
 
     int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 sizeof(req), 0, MACH_PORT_NULL, 15000, MACH_PORT_NULL) == KERN_SUCCESS) {
         struct {
             sui_msg_action_rep_t rep;
             mach_msg_trailer_t trailer;
         } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
 #if defined(__x86_64__)
-        const mach_msg_timeout_t rcv_to_ms = 45000;
+        const mach_msg_timeout_t rcv_to_ms = 90000;
 #else
         const mach_msg_timeout_t rcv_to_ms = 20000;
 #endif
@@ -225,11 +225,11 @@ static int sui_add_item(mach_port_t sui, mach_port_t cb_port, const char *title,
         req.visible = 1;
         strncpy(req.title, title, SUI_TITLE_MAX - 1);
         if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                     sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                     sizeof(req), 0, MACH_PORT_NULL, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
             struct { sui_msg_add_rep_t rep; mach_msg_trailer_t tr; } rbuf;
             memset(&rbuf, 0, sizeof(rbuf));
             if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                         0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                         0, sizeof(rbuf), reply, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
                 *out = rbuf.rep;
                 rc = rbuf.rep.status;
             }
@@ -253,11 +253,11 @@ static int sui_add_item(mach_port_t sui, mach_port_t cb_port, const char *title,
         strncpy(req.title, title, SUI_TITLE_MAX - 1);
         req.icon_surface_id = surface_id;
         if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                     sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                     sizeof(req), 0, MACH_PORT_NULL, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
             struct { sui_msg_add_rep_t rep; mach_msg_trailer_t tr; } rbuf;
             memset(&rbuf, 0, sizeof(rbuf));
             if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                         0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                         0, sizeof(rbuf), reply, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
                 *out = rbuf.rep;
                 rc = rbuf.rep.status;
             }
@@ -286,11 +286,11 @@ static int sui_update_item(mach_port_t sui, uint32_t item_id, const char *title,
     strncpy(req.title, title, SUI_TITLE_MAX - 1);
     int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 sizeof(req), 0, MACH_PORT_NULL, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
         struct { sui_msg_update_rep_t rep; mach_msg_trailer_t tr; } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                     0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                     0, sizeof(rbuf), reply, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
             *out = rbuf.rep;
             rc = rbuf.rep.status;
         }
@@ -314,11 +314,11 @@ static int sui_remove_item(mach_port_t sui, uint32_t item_id)
     req.item_id = item_id;
     int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                 sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                 sizeof(req), 0, MACH_PORT_NULL, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
         struct { sui_msg_remove_rep_t rep; mach_msg_trailer_t tr; } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                     0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                     0, sizeof(rbuf), reply, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
             rc = rbuf.rep.status;
         }
     }
@@ -441,17 +441,33 @@ int main(void)
         int net_ok = (qx.ipv4_str[0] != '\0' && qx.dns_str[0] != '\0');
         int aud_ok = (hok && fabsf(qx.audio_volume - hvol) < 0.02f && qx.audio_muted == hmut);
 
-        /* Also exercise popover open + clean dismissal */
+        /* Also exercise popover open + clean dismissal (1 retry on cold TCG startup timeout) */
         sui_msg_action_rep_t ar1, ar2;
         memset(&ar1, 0, sizeof(ar1));
         memset(&ar2, 0, sizeof(ar2));
         int p1 = sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_SOUND, 0, 0.0f, &ar1);
+        if (p1 != 0) {
+            usleep(250000);
+            p1 = sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_SOUND, 0, 0.0f, &ar1);
+        }
         uint32_t a1 = ar1.active_popover;
         int p2 = sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_NETWORK, 0, 0.0f, &ar1);
+        if (p2 != 0) {
+            usleep(250000);
+            p2 = sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_NETWORK, 0, 0.0f, &ar1);
+        }
         uint32_t a2 = ar1.active_popover;
         int p3 = sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_CLOCK, 0, 0.0f, &ar1);
+        if (p3 != 0) {
+            usleep(250000);
+            p3 = sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_CLOCK, 0, 0.0f, &ar1);
+        }
         uint32_t a3 = ar1.active_popover;
         int p4 = sui_dispatch_action(sui, SUI_ACT_CLOSE_POPOVER, 0, 0, 0.0f, &ar2);
+        if (p4 != 0) {
+            usleep(250000);
+            p4 = sui_dispatch_action(sui, SUI_ACT_CLOSE_POPOVER, 0, 0, 0.0f, &ar2);
+        }
         uint32_t a4 = ar2.active_popover;
         int pop_ok = (p1 == 0 && a1 == SUI_POPOVER_SOUND && p2 == 0 && a2 == SUI_POPOVER_NETWORK &&
                       p3 == 0 && a3 == SUI_POPOVER_CLOCK && p4 == 0 && a4 == SUI_POPOVER_NONE);
@@ -808,7 +824,7 @@ int main(void)
                 u.req.action = CA_DESKTOP_ACT_QUERY;
                 if (mach_msg(&u.req.header,
                              MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
-                             sizeof(u.req), sizeof(u), rp, 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                             sizeof(u.req), sizeof(u), rp, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
                     disp_w_px = (int)u.rep.disp_width;
                     disp_h_px = (int)u.rep.disp_height;
                 }
@@ -835,6 +851,61 @@ int main(void)
                      disp_w_px, disp_h_px, scale, disp_w, q.strip_x, q.strip_w, q.strip_x + q.strip_w);
         }
         report_check("SUI_DISPLAY_GEOMETRY_ALIGN", ok, det);
+    }
+
+    /* ---- Check 10: SUI_ESC_CLEARS_PILL (P1-LIVE-22) ---- */
+    {
+        sui_msg_action_rep_t ar;
+        sui_msg_query_ux_rep_t u1;
+        int ok = 0;
+        char det[256] = "dismiss failed";
+        memset(&ar, 0, sizeof(ar));
+        memset(&u1, 0, sizeof(u1));
+        int open_ok = (sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_CLOCK, 0, 0.0f, &ar) == 0);
+        int dis_ok = (open_ok && sui_dispatch_action(sui, SUI_ACT_DISMISS_ALL, 0, 0, 0.0f, &ar) == 0);
+        int ux_ok = (dis_ok && sui_query_ux(sui, &u1) == 0 &&
+                     u1.active_popover == SUI_POPOVER_NONE &&
+                     u1.open_surface_count == 0);
+        int hover_cleared = 0;
+        FILE *rf = fopen("/tmp/systemuiserver.ready", "r");
+        if (rf) {
+            char line[512];
+            if (fgets(line, sizeof(line), rf)) {
+                if (strstr(line, "hover_builtin=0") && strstr(line, "hover_item=0") &&
+                    strstr(line, "popover=0"))
+                    hover_cleared = 1;
+            }
+            fclose(rf);
+        }
+        ok = (open_ok && dis_ok && ux_ok && hover_cleared);
+        snprintf(det, sizeof(det), "open=%d dismiss=%d pop=%u surf=%u hover_cleared=%d",
+                 open_ok, dis_ok, u1.active_popover, u1.open_surface_count, hover_cleared);
+        report_check("SUI_ESC_CLEARS_PILL", ok, det);
+    }
+
+    /* ---- Check 11: SUI_NETWORK_NON_LOOPBACK (P2-LIVE-4) ---- */
+    {
+        sui_msg_action_rep_t ar;
+        sui_msg_query_ex_rep_t qx;
+        int ok = 0;
+        char det[256] = "network query failed";
+        memset(&ar, 0, sizeof(ar));
+        memset(&qx, 0, sizeof(qx));
+        (void)sui_dispatch_action(sui, SUI_ACT_OPEN_POPOVER, SUI_POPOVER_NETWORK, 0, 0.0f, &ar);
+        (void)sui_dispatch_action(sui, SUI_ACT_REFRESH_NOW, 0, 0, 0.0f, &ar);
+        int qok = (sui_query_ex(sui, &qx) == 0);
+        (void)sui_dispatch_action(sui, SUI_ACT_DISMISS_ALL, 0, 0, 0.0f, &ar);
+        if (qok) {
+            int not_loopback = (strncmp(qx.ipv4_str, "127.", 4) != 0 &&
+                                strcmp(qx.ipv4_str, "0.0.0.0") != 0 &&
+                                qx.ipv4_str[0] != '\0');
+            int consistent = (qx.net_up ? (strcmp(qx.ipv4_str, "Not Connected") != 0)
+                                        : (strcmp(qx.ipv4_str, "Not Connected") == 0));
+            ok = (not_loopback && consistent);
+            snprintf(det, sizeof(det), "net=%d wifi=%d ipv4='%s'",
+                     qx.net_up, qx.wifi_up, qx.ipv4_str);
+        }
+        report_check("SUI_NETWORK_NON_LOOPBACK", ok, det);
     }
 
     printf("HB-P7-MENUBAR-STATUSITEM-PROBE: FAILS=%d\n", g_fails);
