@@ -3658,124 +3658,20 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part) {
     struct swin *shield = wm_active_shield_locked();
     struct swin *best = NULL;
     int best_part = WM_PART_CONTENT;
+    int32_t tb_h = ca_render_server_get_titlebar_height();
+    double disp_scale = (tb_h > CA_TITLEBAR_HEIGHT) ? 2.0 : 1.0;
     for (int i = 0; i < MAX_WIN; i++) {
         struct swin *w = &g_wins[i];
         if (!w->used || !w->onscreen || w->surface == NULL)
             continue;
         if (shield != NULL && w->level < CA_SHIELDING_WINDOW_LEVEL)
             continue;
-        int hit = 0;
+        uint32_t surf_w = (uint32_t)IOSurfaceGetWidth(w->surface);
+        uint32_t surf_h = (uint32_t)IOSurfaceGetHeight(w->surface);
         int part = WM_PART_CONTENT;
-        int tb_h = ca_render_server_get_titlebar_height();
-        int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
-        float scale = (float)smul;
-        int edge = hm_pt_to_px(WM_RESIZE_EDGE, scale);
-        int corner = hm_pt_to_px(WM_RESIZE_CORNER, scale);
-        if (w->titled) {
-            int tb_y = w->y - tb_h;
-            int x0 = w->x - edge;
-            int x1 = w->x + w->w + edge;
-            int y0 = tb_y - edge;
-            int y1 = w->y + w->h + edge;
-            if (px >= x0 && px < x1 && py >= y0 && py < y1) {
-                hit = 1;
-                int on_l = (px < w->x + edge);
-                int on_r = (px >= w->x + w->w - edge);
-                int on_t = (py < tb_y + edge);
-                int on_b = (py >= w->y + w->h - edge);
-                int corner_l = (px < w->x + corner);
-                int corner_r = (px >= w->x + w->w - corner);
-                int corner_t = (py < tb_y + corner);
-                int corner_b = (py >= w->y + w->h - corner);
-                if (px >= w->x + 6 * smul && px <= w->x + 22 * smul && py >= tb_y + 4 * smul &&
-                    py <= w->y - 4 * smul)
-                    part = WM_PART_CLOSE;
-                else if (px >= w->x + 26 * smul && px <= w->x + 42 * smul &&
-                         py >= tb_y + 4 * smul && py <= w->y - 4 * smul)
-                    part = WM_PART_MINIMIZE;
-                else if (px >= w->x + 46 * smul && px <= w->x + 62 * smul &&
-                         py >= tb_y + 4 * smul && py <= w->y - 4 * smul)
-                    part = WM_PART_ZOOM;
-                else if ((on_l && corner_t) || (on_t && corner_l))
-                    part = WM_PART_RESIZE_TL;
-                else if ((on_r && corner_t) || (on_t && corner_r))
-                    part = WM_PART_RESIZE_TR;
-                else if ((on_l && corner_b) || (on_b && corner_l))
-                    part = WM_PART_RESIZE_BL;
-                else if ((on_r && corner_b) || (on_b && corner_r))
-                    part = WM_PART_RESIZE_BR;
-                else if (on_l)
-                    part = WM_PART_RESIZE_L;
-                else if (on_r)
-                    part = WM_PART_RESIZE_R;
-                else if (on_t)
-                    part = WM_PART_RESIZE_T;
-                else if (on_b)
-                    part = WM_PART_RESIZE_B;
-                else if (py >= tb_y && py < w->y)
-                    part = WM_PART_TITLEBAR;
-                else
-                    part = WM_PART_CONTENT;
-            }
-        } else if (!w->menubar_extra && w->level == 0 && w->w >= WM_MIN_WIN_W &&
-                   w->h >= WM_MIN_WIN_H) {
-            /* Client-side decorated normal app window (NSThemeFrame 32pt titlebar) */
-            int csd_tb_h = hm_pt_to_px(32.0, scale);
-            int x0 = w->x - edge;
-            int x1 = w->x + w->w + edge;
-            int y0 = w->y - edge;
-            int y1 = w->y + w->h + edge;
-            if (px >= x0 && px < x1 && py >= y0 && py < y1) {
-                hit = 1;
-                int on_l = (px < w->x + edge);
-                int on_r = (px >= w->x + w->w - edge);
-                int on_t = (py < w->y + edge);
-                int on_b = (py >= w->y + w->h - edge);
-                int corner_l = (px < w->x + corner);
-                int corner_r = (px >= w->x + w->w - corner);
-                int corner_t = (py < w->y + corner);
-                int corner_b = (py >= w->y + w->h - corner);
-                if (px >= w->x + hm_pt_to_px(10.0, scale) &&
-                    px <= w->x + hm_pt_to_px(26.0, scale) && py >= w->y + hm_pt_to_px(6.0, scale) &&
-                    py <= w->y + hm_pt_to_px(26.0, scale))
-                    part = WM_PART_CLOSE;
-                else if (px >= w->x + hm_pt_to_px(34.0, scale) &&
-                         px <= w->x + hm_pt_to_px(50.0, scale) &&
-                         py >= w->y + hm_pt_to_px(6.0, scale) &&
-                         py <= w->y + hm_pt_to_px(26.0, scale))
-                    part = WM_PART_MINIMIZE;
-                else if (px >= w->x + hm_pt_to_px(58.0, scale) &&
-                         px <= w->x + hm_pt_to_px(74.0, scale) &&
-                         py >= w->y + hm_pt_to_px(6.0, scale) &&
-                         py <= w->y + hm_pt_to_px(26.0, scale))
-                    part = WM_PART_ZOOM;
-                else if ((on_l && corner_t) || (on_t && corner_l))
-                    part = WM_PART_RESIZE_TL;
-                else if ((on_r && corner_t) || (on_t && corner_r))
-                    part = WM_PART_RESIZE_TR;
-                else if ((on_l && corner_b) || (on_b && corner_l))
-                    part = WM_PART_RESIZE_BL;
-                else if ((on_r && corner_b) || (on_b && corner_r))
-                    part = WM_PART_RESIZE_BR;
-                else if (on_l)
-                    part = WM_PART_RESIZE_L;
-                else if (on_r)
-                    part = WM_PART_RESIZE_R;
-                else if (on_t)
-                    part = WM_PART_RESIZE_T;
-                else if (on_b)
-                    part = WM_PART_RESIZE_B;
-                else if (py >= w->y && py < w->y + csd_tb_h)
-                    part = WM_PART_TITLEBAR;
-                else
-                    part = WM_PART_CONTENT;
-            }
-        } else {
-            if (px >= w->x && px < w->x + w->w && py >= w->y && py < w->y + w->h) {
-                hit = 1;
-                part = WM_PART_CONTENT;
-            }
-        }
+        int hit =
+            sls_hit_test_window_rect(px, py, w->x, w->y, w->w, w->h, w->titled, w->menubar_extra,
+                                     w->level, surf_w, surf_h, tb_h, disp_scale, &part);
         if (hit) {
             if (best == NULL || w->level > best->level ||
                 (w->level == best->level && w->z_order > best->z_order)) {

@@ -219,8 +219,8 @@ cat > /tmp/com.apple.WindowServer.2x.plist << 'PLIST'
 PLIST
 launchctl load /tmp/com.apple.WindowServer.2x.plist >/dev/null 2>&1 || true
 WS_WAIT=0
-while [ "\$WS_WAIT" -lt 30 ]; do
-    if grep -q "NEON-CA display ready" /tmp/skylight-2x.log 2>/dev/null; then
+while [ "\$WS_WAIT" -lt 90 ]; do
+    if grep -q "W4SKY ready" /tmp/skylight-2x.log 2>/dev/null; then
         break
     fi
     sleep 1
@@ -493,17 +493,19 @@ try:
                         time.sleep(0.4)
                         qmp.screendump_png(os.path.join(out, "desktop-2x-light.png"))
                         # Press left button and drag +240, +140 in 12 smooth steps
+                        btn_sleep = 0.12 if arch == "arm64" else 0.25
+                        step_sleep = 0.06 if arch == "arm64" else 0.18
                         qmp.btn_left(True)
-                        time.sleep(0.12)
+                        time.sleep(btn_sleep)
                         steps = 12
                         for k in range(1, steps + 1):
                             tx = sx + int(round(240.0 * k / steps))
                             ty = sy + int(round(140.0 * k / steps))
                             qmp.move_abs(tx, ty)
-                            time.sleep(0.06)
-                        time.sleep(0.12)
+                            time.sleep(step_sleep)
+                        time.sleep(btn_sleep)
                         qmp.btn_left(False)
-                        time.sleep(0.2)
+                        time.sleep(0.25)
 
             if not did_dark_shot and "P0-DESK-DARK-READY" in txt:
                 did_dark_shot = True

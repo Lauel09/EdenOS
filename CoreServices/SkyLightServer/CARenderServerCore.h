@@ -214,4 +214,180 @@ uint32_t ca_render_server_capture_count(void);
 #define EDEN_DISPLAY_VBLANK_PATH "/tmp/.eden_display_vblank"
 #define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL /* "EDVBVLNK" */
 
+#if __has_include(<eden/HarmonyMetrics.h>)
+#include <eden/HarmonyMetrics.h>
+
+/* Window hit-test parts (shared by SkyLightServer and host/guest unit tests). */
+#ifndef WM_PART_CONTENT
+#define WM_PART_CONTENT 0
+#define WM_PART_TITLEBAR 1
+#define WM_PART_CLOSE 2
+#define WM_PART_MINIMIZE 3
+#define WM_PART_ZOOM 4
+#define WM_PART_RESIZE_L 10
+#define WM_PART_RESIZE_R 11
+#define WM_PART_RESIZE_T 12
+#define WM_PART_RESIZE_B 13
+#define WM_PART_RESIZE_TL 14
+#define WM_PART_RESIZE_TR 15
+#define WM_PART_RESIZE_BL 16
+#define WM_PART_RESIZE_BR 17
+#endif
+
+#ifndef WM_MIN_WIN_W
+#define WM_MIN_WIN_W 160
+#define WM_MIN_WIN_H 100
+#define WM_RESIZE_EDGE 6
+#define WM_RESIZE_CORNER 12
+#endif
+
+/* Derive effective CSD hitbox scale for a client-side decorated (!titled)
+ * window from its actual rendered surface-to-window scale.
+ * Compositor blits (surf_w x surf_h) onto (win_w x win_h):
+ *   - 1:1 surfaces (surf_w == win_w) or supersampled surfaces (surf_w > win_w)
+ *     render AppKit NSThemeFrame chrome (32pt titlebar, x=10/34/58, y=8..24)
+ *     at 1x window-pixel coordinates even on 2x HiDPI displays.
+ *   - True compositor-upscaled surfaces (win_w/surf_w >= 1.5 and
+ *     win_h/surf_h >= 1.5) scale CSD hitboxes proportionally up to disp_scale. */
+static inline double sls_csd_effective_scale(int32_t win_w, int32_t win_h, uint32_t surf_w,
+                                             uint32_t surf_h, double disp_scale) {
+    double dscale = hm_clamp_scale(disp_scale);
+    if (dscale <= 1.0 || win_w <= 0 || win_h <= 0 || surf_w == 0 || surf_h == 0)
+        return 1.0;
+    double sx = (double)win_w / (double)surf_w;
+    double sy = (double)win_h / (double)surf_h;
+    double ratio = (sx < sy) ? sx : sy;
+    if (ratio < 1.5)
+        return 1.0;
+    if (ratio > dscale)
+        ratio = dscale;
+    return hm_clamp_scale(ratio);
+}
+
+/* Pure window-rect hit-tester shared between SkyLightServer wm_hit_test_locked
+ * and host/guest regression tests. Returns 1 if (px, py) hits the window. */
+static inline int sls_hit_test_window_rect(int32_t px, int32_t py, int32_t wx, int32_t wy,
+                                           int32_t ww, int32_t wh, int titled, int menubar_extra,
+                                           int32_t level, uint32_t surf_w, uint32_t surf_h,
+                                           int32_t tb_h, double disp_scale, int *out_part) {
+    int hit = 0;
+    int part = WM_PART_CONTENT;
+    int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
+    double ssd_scale = hm_clamp_scale(disp_scale > 0.0 ? disp_scale : (double)smul);
+
+    if (titled) {
+        int edge = hm_pt_to_px(WM_RESIZE_EDGE, ssd_scale);
+        int corner = hm_pt_to_px(WM_RESIZE_CORNER, ssd_scale);
+        int tb_y = wy - tb_h;
+        int x0 = wx - edge;
+        int x1 = wx + ww + edge;
+        int y0 = tb_y - edge;
+        int y1 = wy + wh + edge;
+        if (px >= x0 && px < x1 && py >= y0 && py < y1) {
+            hit = 1;
+            int on_l = (px < wx + edge);
+            int on_r = (px >= wx + ww - edge);
+            int on_t = (py < tb_y + edge);
+            int on_b = (py >= wy + wh - edge);
+            int corner_l = (px < wx + corner);
+            int corner_r = (px >= wx + ww - corner);
+            int corner_t = (py < tb_y + corner);
+            int corner_b = (py >= wy + wh - corner);
+            if (px >= wx + 6 * smul && px <= wx + 22 * smul && py >= tb_y + 4 * smul &&
+                py <= wy - 4 * smul)
+                part = WM_PART_CLOSE;
+            else if (px >= wx + 26 * smul && px <= wx + 42 * smul && py >= tb_y + 4 * smul &&
+                     py <= wy - 4 * smul)
+                part = WM_PART_MINIMIZE;
+            else if (px >= wx + 46 * smul && px <= wx + 62 * smul && py >= tb_y + 4 * smul &&
+                     py <= wy - 4 * smul)
+                part = WM_PART_ZOOM;
+            else if ((on_l && corner_t) || (on_t && corner_l))
+                part = WM_PART_RESIZE_TL;
+            else if ((on_r && corner_t) || (on_t && corner_r))
+                part = WM_PART_RESIZE_TR;
+            else if ((on_l && corner_b) || (on_b && corner_l))
+                part = WM_PART_RESIZE_BL;
+            else if ((on_r && corner_b) || (on_b && corner_r))
+                part = WM_PART_RESIZE_BR;
+            else if (on_l)
+                part = WM_PART_RESIZE_L;
+            else if (on_r)
+                part = WM_PART_RESIZE_R;
+            else if (on_t)
+                part = WM_PART_RESIZE_T;
+            else if (on_b)
+                part = WM_PART_RESIZE_B;
+            else if (py >= tb_y && py < wy)
+                part = WM_PART_TITLEBAR;
+            else
+                part = WM_PART_CONTENT;
+        }
+    } else if (!menubar_extra && level == 0 && ww >= WM_MIN_WIN_W && wh >= WM_MIN_WIN_H) {
+        /* Client-side decorated normal app window (NSThemeFrame 32pt titlebar) */
+        double csd_scale = sls_csd_effective_scale(ww, wh, surf_w, surf_h, ssd_scale);
+        int edge = hm_pt_to_px(WM_RESIZE_EDGE, csd_scale);
+        int corner = hm_pt_to_px(WM_RESIZE_CORNER, csd_scale);
+        int csd_tb_h = hm_pt_to_px(32.0, csd_scale);
+        int x0 = wx - edge;
+        int x1 = wx + ww + edge;
+        int y0 = wy - edge;
+        int y1 = wy + wh + edge;
+        if (px >= x0 && px < x1 && py >= y0 && py < y1) {
+            hit = 1;
+            int on_l = (px < wx + edge);
+            int on_r = (px >= wx + ww - edge);
+            int on_t = (py < wy + edge);
+            int on_b = (py >= wy + wh - edge);
+            int corner_l = (px < wx + corner);
+            int corner_r = (px >= wx + ww - corner);
+            int corner_t = (py < wy + corner);
+            int corner_b = (py >= wy + wh - corner);
+            if (px >= wx + hm_pt_to_px(10.0, csd_scale) &&
+                px <= wx + hm_pt_to_px(26.0, csd_scale) && py >= wy + hm_pt_to_px(6.0, csd_scale) &&
+                py <= wy + hm_pt_to_px(26.0, csd_scale))
+                part = WM_PART_CLOSE;
+            else if (px >= wx + hm_pt_to_px(34.0, csd_scale) &&
+                     px <= wx + hm_pt_to_px(50.0, csd_scale) &&
+                     py >= wy + hm_pt_to_px(6.0, csd_scale) &&
+                     py <= wy + hm_pt_to_px(26.0, csd_scale))
+                part = WM_PART_MINIMIZE;
+            else if (px >= wx + hm_pt_to_px(58.0, csd_scale) &&
+                     px <= wx + hm_pt_to_px(74.0, csd_scale) &&
+                     py >= wy + hm_pt_to_px(6.0, csd_scale) &&
+                     py <= wy + hm_pt_to_px(26.0, csd_scale))
+                part = WM_PART_ZOOM;
+            else if ((on_l && corner_t) || (on_t && corner_l))
+                part = WM_PART_RESIZE_TL;
+            else if ((on_r && corner_t) || (on_t && corner_r))
+                part = WM_PART_RESIZE_TR;
+            else if ((on_l && corner_b) || (on_b && corner_l))
+                part = WM_PART_RESIZE_BL;
+            else if ((on_r && corner_b) || (on_b && corner_r))
+                part = WM_PART_RESIZE_BR;
+            else if (on_l)
+                part = WM_PART_RESIZE_L;
+            else if (on_r)
+                part = WM_PART_RESIZE_R;
+            else if (on_t)
+                part = WM_PART_RESIZE_T;
+            else if (on_b)
+                part = WM_PART_RESIZE_B;
+            else if (py >= wy && py < wy + csd_tb_h)
+                part = WM_PART_TITLEBAR;
+            else
+                part = WM_PART_CONTENT;
+        }
+    } else {
+        if (px >= wx && px < wx + ww && py >= wy && py < wy + wh) {
+            hit = 1;
+            part = WM_PART_CONTENT;
+        }
+    }
+    if (out_part != NULL)
+        *out_part = part;
+    return hit;
+}
+#endif
+
 #endif /* _CA_RENDER_SERVER_CORE_H_ */
