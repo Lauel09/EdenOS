@@ -657,6 +657,16 @@ run_arch() {
         fi
     done
 
+    local ready_lines ready_bad
+    ready_lines=$(grep -a "LOGINWINDOW: desktop session ready" "$ser" 2>/dev/null | tr -d '\r' || true)
+    ready_bad=$(printf '%s\n' "$ready_lines" | grep -E "st=-[0-9]+|st=[1-9]|disp=0x[0-9]+|disp=[0-9]+x0([^0-9]|$)" || true)
+    if [ -n "$ready_lines" ] && [ -z "$ready_bad" ] && printf '%s\n' "$ready_lines" | grep -qE "st=0 .*disp=[1-9][0-9]*x[1-9][0-9]*"; then
+        printf "  PASS  [%s] SESSION_READY_DISPLAY (%s)\n" "$arch_tag" "$(printf '%s\n' "$ready_lines" | tail -n 1 | sed -n 's/.*\(st=[^ ]*.*disp=[^ ]*\).*/\1/p')"
+    else
+        printf "  FAIL  [%s] SESSION_READY_DISPLAY (lines=%s bad=%s)\n" "$arch_tag" "${ready_lines:-MISSING}" "${ready_bad:-none}"
+        fails=$((fails + 1))
+    fi
+
     local corpses
     corpses=$(grep -a "P7T10-REPORTCRASH-CORPSES=" "$ser" 2>/dev/null | tail -n 1 | sed 's/.*=//' | tr -d '\r\n ')
     if [ "$boot_rc" -eq 0 ] && [ "$corpses" = "0" ] && \

@@ -417,8 +417,15 @@ static void lw_start_ctrl_server(void) {
 
 /* ---- CARenderServer IPC helpers ---- */
 
-static int send_desktop_control(mach_port_t srv, uint32_t action, const char *label,
-                                ca_msg_desktop_ctrl_rep_t *out_rep) {
+static int send_desktop_control_ex(mach_port_t srv, uint32_t action, const char *label,
+                                   ca_msg_desktop_ctrl_rep_t *out_rep, int *out_port_dead) {
+    if (out_port_dead != NULL)
+        *out_port_dead = 0;
+    if (srv == MACH_PORT_NULL) {
+        if (out_port_dead != NULL)
+            *out_port_dead = 1;
+        return -1;
+    }
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
         return -1;
@@ -440,6 +447,8 @@ static int send_desktop_control(mach_port_t srv, uint32_t action, const char *la
                                 MACH_PORT_NULL, 2000, MACH_PORT_NULL);
     if (kr != KERN_SUCCESS) {
         mach_port_destroy(mach_task_self(), reply);
+        if (out_port_dead != NULL && kr != MACH_SEND_TIMED_OUT)
+            *out_port_dead = 1;
         return -1;
     }
 
@@ -457,6 +466,78 @@ static int send_desktop_control(mach_port_t srv, uint32_t action, const char *la
     if (out_rep != NULL)
         *out_rep = rbuf.rep;
     return rbuf.rep.status;
+}
+
+static int send_desktop_control(mach_port_t srv, uint32_t action, const char *label,
+                                ca_msg_desktop_ctrl_rep_t *out_rep) {
+    return send_desktop_control_ex(srv, action, label, out_rep, NULL);
+}
+
+/* Wait for SkyLightServer to finish display initialization (st == 0 and
+ * non-zero disp_width x disp_height) before announcing session readiness or
+ * launching Dock/SystemUIServer/Alacritty (P0-LIVE-8). */
+static int lw_wait_desktop_session_ready(mach_port_t *carender_io,
+                                         ca_msg_desktop_ctrl_rep_t *out_rep) {
+    const int64_t start_ms = lw_now_ms();
+    const int64_t deadline_ms = start_ms + 30000;
+    int attempts = 0;
+    int st = -1;
+    ca_msg_desktop_ctrl_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    while (!g_stop) {
+        if (*carender_io == MACH_PORT_NULL) {
+            mach_port_t looked = MACH_PORT_NULL;
+            if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &looked) ==
+                    KERN_SUCCESS &&
+                looked != MACH_PORT_NULL) {
+                *carender_io = looked;
+            }
+        }
+
+        int port_dead = 0;
+        memset(&rep, 0, sizeof(rep));
+        if (*carender_io != MACH_PORT_NULL) {
+            st = send_desktop_control_ex(*carender_io, CA_DESKTOP_ACT_SESSION_READY, "Desktop",
+                                         &rep, &port_dead);
+        } else {
+            st = -1;
+        }
+        attempts++;
+
+        if (st == 0 && rep.disp_width > 0 && rep.disp_height > 0) {
+            if (attempts > 1) {
+                long long waited = (long long)(lw_now_ms() - start_ms);
+                fprintf(stderr, "LOGINWINDOW: waited %lldms for SkyLight display ready (%ux%u)\n",
+                        waited, rep.disp_width, rep.disp_height);
+                LW_LOG_INFO("waited %lldms for SkyLight display ready (%ux%u)", waited,
+                            rep.disp_width, rep.disp_height);
+            }
+            break;
+        }
+
+        if (port_dead && *carender_io != MACH_PORT_NULL) {
+            mach_port_deallocate(mach_task_self(), *carender_io);
+            *carender_io = MACH_PORT_NULL;
+        }
+
+        if (lw_now_ms() >= deadline_ms) {
+            long long waited = (long long)(lw_now_ms() - start_ms);
+            fprintf(stderr,
+                    "LOGINWINDOW: timed out after %lldms waiting for SkyLight display ready "
+                    "(st=%d disp=%ux%u)\n",
+                    waited, st, rep.disp_width, rep.disp_height);
+            LW_LOG_ERROR(
+                "timed out after %lldms waiting for SkyLight display ready (st=%d disp=%ux%u)",
+                waited, st, rep.disp_width, rep.disp_height);
+            break;
+        }
+        usleep(150000);
+    }
+
+    if (out_rep != NULL)
+        *out_rep = rep;
+    return st;
 }
 
 static int lw_win_set_surface(mach_port_t srv, uint32_t wid, IOSurfaceRef surf) {
@@ -1892,7 +1973,9 @@ int main(int argc, char **argv) {
 
         ca_msg_desktop_ctrl_rep_t rep;
         memset(&rep, 0, sizeof(rep));
-        int st = send_desktop_control(carender, CA_DESKTOP_ACT_SESSION_READY, "Desktop", &rep);
+        int st = lw_wait_desktop_session_ready(&carender, &rep);
+        if (g_stop)
+            break;
         fprintf(stderr,
                 "LOGINWINDOW: desktop session ready st=%d user=%s uid=%u cycle=%u "
                 "disp=%ux%u cursor=%d,%d seq=%u crc=0x%08x\n",
@@ -2069,6 +2152,7 @@ int main(int argc, char **argv) {
         close(g_ctrl_listen_fd);
         unlink(LW_CTRL_SOCK_PATH);
     }
-    mach_port_deallocate(mach_task_self(), carender);
+    if (carender != MACH_PORT_NULL)
+        mach_port_deallocate(mach_task_self(), carender);
     return 0;
 }
