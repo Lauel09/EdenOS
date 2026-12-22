@@ -8,15 +8,10 @@
 	<array>
 		<string>/usr/libexec/eden-ipconfigd</string>
 	</array>
-	<key>MachServices</key>
-	<dict>
-		<key>org.eden.ipconfigd</key>
-		<true/>
-	</dict>
 	<key>RunAtLoad</key>
-	<false/>
+	<true/>
 	<key>KeepAlive</key>
-	<false/>
+	<true/>
 	<key>EnableTransactions</key>
 	<true/>
 	<key>ExitTimeOut</key>

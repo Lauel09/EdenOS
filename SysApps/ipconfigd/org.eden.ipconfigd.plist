@@ -12,6 +12,21 @@
 	<true/>
 	<key>KeepAlive</key>
 	<true/>
+	<key>EnableTransactions</key>
+	<true/>
+	<key>ExitTimeOut</key>
+	<integer>15</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>POSIXSpawnType</key>
+	<string>Background</string>
+	<key>JetsamProperties</key>
+	<dict>
+		<key>JetsamPriority</key>
+		<integer>2</integer>
+		<key>JetsamMemoryLimit</key>
+		<integer>16</integer>
+	</dict>
 	<key>StandardErrorPath</key>
 	<string>/dev/console</string>
 	<key>StandardOutPath</key>

@@ -28,6 +28,7 @@
 #include <net/ethernet.h>
 #include <net/if.h>
 #include <net/if_dl.h>
+#include <net/if_media.h>
 #include <net/route.h>
 #include <netinet/in.h>
 #include <netinet/ip.h>
@@ -50,9 +51,7 @@
 #define IFACE_WAIT_S    120
 #define DHCP_TIMEOUT_S  9
 #define LEASE_MIN_S     600
-#define QEMU_BOOTSTRAP_IP   "10.0.2.15"
-#define QEMU_BOOTSTRAP_MASK "255.255.255.0"
-#define QEMU_BOOTSTRAP_GW   "10.0.2.2"
+#define DHCP_MIN_LEN    300
 
 struct dhcp_lease {
     struct in_addr ip, mask, gw, dns[3];
@@ -127,27 +126,6 @@ static int iface_has_inet(const char *ifname)
     return found;
 }
 
-static int find_iface(void)
-{
-    struct ifaddrs *list = NULL, *cur;
-    int found = 0;
-
-    if (getifaddrs(&list) != 0)
-        return 0;
-    for (cur = list; cur && !found; cur = cur->ifa_next) {
-        if (!cur->ifa_addr || cur->ifa_addr->sa_family != AF_LINK)
-            continue;
-        if (strncmp(cur->ifa_name, "en", 2) != 0)
-            continue;
-        if (get_mac(cur->ifa_name, g_mac, &g_ifindex) == 0) {
-            strlcpy(g_ifname, cur->ifa_name, sizeof(g_ifname));
-            found = 1;
-        }
-    }
-    freeifaddrs(list);
-    return found;
-}
-
 static int iface_ioctl(const char *name, unsigned long req, void *data)
 {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -174,6 +152,8 @@ static void iface_up(void)
 
     if (iface_ioctl(g_ifname, SIOCGIFFLAGS, &ifr.ifr_ifru) == 0)
         flags = ifr.ifr_flags;
+    if ((flags & IFF_UP) != 0)
+        return;
     memset(&ifr, 0, sizeof(ifr));
     ifr.ifr_flags = flags | IFF_UP;
     if (iface_ioctl(g_ifname, SIOCSIFFLAGS, &ifr.ifr_ifru) != 0)
@@ -184,9 +164,10 @@ static void iface_up(void)
 static size_t dhcp_build(unsigned char *pkt, unsigned char msgtype,
                          const struct dhcp_lease *req)
 {
-    unsigned char *opt = pkt + 240 + 4;
+    unsigned char *opt = pkt + 240;
+    size_t len;
 
-    memset(pkt, 0, 240 + 4 + 64);
+    memset(pkt, 0, DHCP_MIN_LEN + 64);
     pkt[0] = 1;
     pkt[1] = 1;
     pkt[2] = 6;
@@ -207,7 +188,10 @@ static size_t dhcp_build(unsigned char *pkt, unsigned char msgtype,
     *opt++ = 55; *opt++ = 4;
     *opt++ = 1; *opt++ = 3; *opt++ = 6; *opt++ = 51;
     *opt++ = 255;
-    return (size_t)(opt - pkt);
+    len = (size_t)(opt - pkt);
+    if (len < DHCP_MIN_LEN)
+        len = DHCP_MIN_LEN;
+    return len;
 }
 
 static int dhcp_parse(const unsigned char *pkt, size_t len,
@@ -370,14 +354,15 @@ static unsigned short csum16(const unsigned short *buf, size_t len)
     return (unsigned short)~sum;
 }
 
-static int bpf_open_if(const char *ifname)
+static int bpf_open_if(const char *ifname, unsigned int *out_blen)
 {
     char path[32];
     int i;
 
     for (i = 0; i < 16; i++) {
         struct ifreq ifr;
-        int fd, one = 1, blen = 65536;
+        int fd, one = 1;
+        unsigned int blen = 32768;
 
         snprintf(path, sizeof(path), "/dev/bpf%d", i);
         fd = open(path, O_RDWR);
@@ -388,19 +373,29 @@ static int bpf_open_if(const char *ifname)
         }
         (void)ioctl(fd, BIOCSBLEN, &blen);
         memset(&ifr, 0, sizeof(ifr));
-        strncpy(ifr.ifr_name, ifname, sizeof(ifr.ifr_name) - 1);
+        strlcpy(ifr.ifr_name, ifname, sizeof(ifr.ifr_name));
         if (ioctl(fd, BIOCSETIF, &ifr) != 0) {
             close(fd);
             continue;
         }
+        if (ioctl(fd, BIOCGBLEN, &blen) != 0 || blen == 0)
+            blen = 32768;
         (void)ioctl(fd, BIOCIMMEDIATE, &one);
         (void)ioctl(fd, BIOCSHDRCMPLT, &one);
+#ifdef BIOCSSEESENT
+        {
+            int zero = 0;
+            (void)ioctl(fd, BIOCSSEESENT, &zero);
+        }
+#endif
         {
             int fl = fcntl(fd, F_GETFL, 0);
 
             if (fl != -1)
                 (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
         }
+        if (out_blen)
+            *out_blen = blen;
         return fd;
     }
     return -1;
@@ -422,7 +417,7 @@ static size_t dhcp_bpf_frame(unsigned char *frame, unsigned char msgtype,
     ip->ip_v = 4;
     ip->ip_hl = 5;
     ip->ip_len = htons((unsigned short)(sizeof(*ip) + sizeof(*udp) + plen));
-    ip->ip_ttl = 16;
+    ip->ip_ttl = 64;
     ip->ip_p = IPPROTO_UDP;
     ip->ip_src.s_addr = 0;
     ip->ip_dst.s_addr = htonl(0xffffffffu);
@@ -455,45 +450,66 @@ static size_t dhcp_bpf_frame(unsigned char *frame, unsigned char msgtype,
     return ETHER_HDR_LEN + sizeof(*ip) + sizeof(*udp) + plen;
 }
 
-static int dhcp_bpf_exchange(int fd, unsigned char msgtype,
+static int dhcp_bpf_exchange(int fd, unsigned int blen, unsigned char msgtype,
                              const struct dhcp_lease *req,
-                             struct dhcp_lease *resp, unsigned deadline_s)
+                             struct dhcp_lease *resp, unsigned deadline_s,
+                             int verbose_log)
 {
     unsigned char frame[600];
-    unsigned char rbuf[8192];
+    unsigned char *rbuf;
     size_t flen = dhcp_bpf_frame(frame, msgtype, req);
     time_t end = time(NULL) + deadline_s;
     unsigned want = msgtype == 1 ? 2 : 5;
     int tries = 0;
+    int result = -1;
 
-    while (time(NULL) < end && tries++ < 15) {
-        struct pollfd pfd;
-        ssize_t n;
+    rbuf = malloc(blen);
+    if (!rbuf)
+        return -1;
 
-        if (write(fd, frame, flen) != (ssize_t)flen)
-            return -1;
-        pfd.fd = fd;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
-        if (poll(&pfd, 1, 1000) <= 0)
-            continue;
-        n = read(fd, rbuf, sizeof(rbuf));
-        if (n <= 0)
-            continue;
-        {
+    while (time(NULL) < end && tries++ < 6) {
+        time_t rx_end = time(NULL) + 1;
+
+        if (write(fd, frame, flen) != (ssize_t)flen) {
+            if (verbose_log)
+                logmsg("eden-ipconfigd: BPF write msg=%u on %s failed errno=%d %s",
+                       msgtype, g_ifname, errno, strerror(errno));
+            break;
+        }
+        while (time(NULL) <= rx_end && time(NULL) < end) {
+            struct pollfd pfd;
+            ssize_t n;
             size_t off = 0;
             int guard = 0;
 
+            pfd.fd = fd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            if (poll(&pfd, 1, 250) <= 0)
+                continue;
+            n = read(fd, rbuf, blen);
+            if (n < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+                    continue;
+                if (verbose_log)
+                    logmsg("eden-ipconfigd: BPF read on %s failed errno=%d %s",
+                           g_ifname, errno, strerror(errno));
+                goto out;
+            }
+            if (n == 0)
+                continue;
             while (off + sizeof(struct bpf_hdr) <= (size_t)n && guard++ < 64) {
                 struct bpf_hdr *bh = (struct bpf_hdr *)(rbuf + off);
                 const unsigned char *p = rbuf + off + bh->bh_hdrlen;
                 size_t len = bh->bh_datalen;
 
+                if (bh->bh_hdrlen == 0 || off + bh->bh_hdrlen + len > (size_t)n)
+                    break;
                 off += BPF_WORDALIGN(bh->bh_hdrlen + bh->bh_datalen);
                 if (len < ETHER_HDR_LEN + sizeof(struct ip) +
                           sizeof(struct udphdr))
                     continue;
-                if (((struct ether_header *)p)->ether_type !=
+                if (((const struct ether_header *)p)->ether_type !=
                     htons(ETHERTYPE_IP))
                     continue;
                 {
@@ -502,7 +518,7 @@ static int dhcp_bpf_exchange(int fd, unsigned char msgtype,
                     const struct udphdr *udp;
                     unsigned char mt = 0;
 
-                    if (ip->ip_p != IPPROTO_UDP ||
+                    if (ihl < sizeof(*ip) || ip->ip_p != IPPROTO_UDP ||
                         len < ETHER_HDR_LEN + ihl + sizeof(*udp))
                         continue;
                     udp = (const struct udphdr *)((const unsigned char *)ip + ihl);
@@ -511,31 +527,36 @@ static int dhcp_bpf_exchange(int fd, unsigned char msgtype,
                     memset(resp, 0, sizeof(*resp));
                     if (dhcp_parse((const unsigned char *)udp + sizeof(*udp),
                                    len - ETHER_HDR_LEN - ihl - sizeof(*udp),
-                                   resp, &mt) == 0 && mt == want)
-                        return want;
+                                   resp, &mt) == 0 && mt == want) {
+                        result = (int)want;
+                        goto out;
+                    }
                 }
             }
         }
     }
-    return -1;
+out:
+    free(rbuf);
+    return result;
 }
 
-static int dhcp_bpf(struct dhcp_lease *offer, struct dhcp_lease *lease)
+static int dhcp_bpf(struct dhcp_lease *offer, struct dhcp_lease *lease,
+                    int verbose_log)
 {
-    int fd = bpf_open_if(g_ifname), mt = -1;
+    unsigned int blen = 0;
+    int fd = bpf_open_if(g_ifname, &blen), mt = -1;
 
-    if (fd < 0)
+    if (fd < 0) {
+        if (verbose_log)
+            logmsg("eden-ipconfigd: BPF open on %s failed errno=%d %s",
+                   g_ifname, errno, strerror(errno));
         return -1;
-    mt = dhcp_bpf_exchange(fd, 1, NULL, offer, 6);
+    }
+    mt = dhcp_bpf_exchange(fd, blen, 1, NULL, offer, 6, verbose_log);
     if (mt == 2)
-        mt = dhcp_bpf_exchange(fd, 3, offer, lease, 6);
+        mt = dhcp_bpf_exchange(fd, blen, 3, offer, lease, 6, verbose_log);
     close(fd);
     return mt;
-}
-
-static int qemu_mac(void)
-{
-    return g_mac[0] == 0x52 && g_mac[1] == 0x54 && g_mac[2] == 0x00;
 }
 
 static struct in_addr g_route_gw;
@@ -773,6 +794,7 @@ static int iface_is_running(const char *name)
 {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     struct ifreq ifr;
+    struct ifmediareq ifmr;
     int running = 0;
 
     if (s < 0)
@@ -782,6 +804,15 @@ static int iface_is_running(const char *name)
     if (ioctl(s, SIOCGIFFLAGS, &ifr) == 0) {
         if ((ifr.ifr_flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING))
             running = 1;
+    }
+    if (running) {
+        memset(&ifmr, 0, sizeof(ifmr));
+        strlcpy(ifmr.ifm_name, name, sizeof(ifmr.ifm_name));
+        if (ioctl(s, SIOCGIFMEDIA, &ifmr) == 0 &&
+            (ifmr.ifm_status & IFM_AVALID) != 0 &&
+            (ifmr.ifm_status & IFM_ACTIVE) == 0) {
+            running = 0;
+        }
     }
     close(s);
     return running;
@@ -801,30 +832,15 @@ static int run_dhcp(struct dhcp_lease *lease, int verbose_log)
     g_xid = ((uint32_t)time(NULL) << 16) ^ ((uint32_t)getpid() & 0xffff) ^ 0xD8C9;
     has_v4 = iface_has_inet(g_ifname);
 
-    /* P0-DESK-4: Only attempt UDP broadcast DHCP when the interface already has
-     * an IPv4 address/route (avoiding ENETUNREACH errno=51 spam on unconfigured NICs).
-     * When unconfigured, go straight to BPF L2 DHCP first. */
+    /* P0-LIVE-21: Use UDP DHCP for renewal when IPv4 is already configured;
+     * otherwise acquire an initial lease directly over L2 BPF without any
+     * hardcoded IP bootstrap fallback or ENETUNREACH (errno=51) spam. */
     if (has_v4) {
         mt = dhcp_udp(&offer, lease);
     } else {
-        mt = dhcp_bpf(&offer, lease);
+        mt = dhcp_bpf(&offer, lease, verbose_log);
         if (mt != 5 && verbose_log)
             logmsg("eden-ipconfigd: BPF DHCP path gave no ACK on %s", g_ifname);
-    }
-    if (mt != 5 && !iface_has_inet(g_ifname) && qemu_mac()) {
-        struct dhcp_lease boot;
-
-        memset(&boot, 0, sizeof(boot));
-        inet_pton(AF_INET, QEMU_BOOTSTRAP_IP, &boot.ip);
-        inet_pton(AF_INET, QEMU_BOOTSTRAP_MASK, &boot.mask);
-        inet_pton(AF_INET, QEMU_BOOTSTRAP_GW, &boot.gw);
-        if (verbose_log) {
-            logmsg("eden-ipconfigd: QEMU MAC, temporary %s/24 bootstrap for the "
-                   "broadcast DHCP send (documented QEMU user-net fallback)",
-                   QEMU_BOOTSTRAP_IP);
-        }
-        configure_addr(&boot);
-        mt = dhcp_udp(&offer, lease);
     }
     if (mt != 5) {
         if (verbose_log)
@@ -970,7 +986,8 @@ static void publish_lease_to_configd(const struct nic_state *nic, int is_primary
     CFMutableDictionaryRef v4, gv4, dns;
     CFMutableArrayRef addrs, masks, servers, domains;
     CFStringRef ks, s;
-    int i;
+    Boolean ok = FALSE;
+    int i, attempt;
 
     if (!ds)
         return;
@@ -996,12 +1013,21 @@ static void publish_lease_to_configd(const struct nic_state *nic, int is_primary
     snprintf(key, sizeof(key), "State:/Network/Interface/%s/IPv4", nic->name);
     ks = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
     if (ks) {
-        (void)SCDynamicStoreSetValue(ds, ks, v4);
+        for (attempt = 0; attempt < 10; attempt++) {
+            ok = SCDynamicStoreSetValue(ds, ks, v4);
+            if (ok)
+                break;
+            usleep(200000);
+        }
         CFRelease(ks);
     }
     CFRelease(addrs);
     CFRelease(masks);
     CFRelease(v4);
+    if (!ok) {
+        logmsg("eden-ipconfigd: failed to publish %s to configd", nic->name);
+        return;
+    }
 
     publish_nic_ipv6(ds, nic->name);
 

@@ -75,3 +75,4 @@ tier1 | APP-SUBLIME-1-opendirectory | arm64 | sh tools/tests/HB-APP-sublime-open
 tier1 | FND-HISERVICES-proc-ax | arm64 | sh tools/tests/HB-FND-hiservices-proc-ax-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-2-quartzcore | arm64 | sh tools/tests/HB-APP-sublime-quartzcore-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-3-opengl | arm64 | sh tools/tests/HB-APP-sublime-opengl-gate.sh --arch {ARCH}
+tier1 | P0-LIVE-21-net-boot | arm64 | sh tools/tests/HB-P0-LIVE-21-network-boot-gate.sh --arch {ARCH}

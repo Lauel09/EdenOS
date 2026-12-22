@@ -39,10 +39,7 @@ static dns_config_t *c57_config_alloc(int n_resolver) {
 }
 
 static dns_resolver_t *c57_resolver_alloc(void) {
-    dns_resolver_t *r = calloc(1, sizeof(*r));
-    if (!r) return NULL;
-    r->options = strdup("");
-    return r;
+    return calloc(1, sizeof(dns_resolver_t));
 }
 
 static void c57_resolver_free(dns_resolver_t *r) {
@@ -140,10 +137,11 @@ dns_config_t *dns_configuration_copy(void) {
                 if (c57_add_search(r, tok) < 0) goto fail;
         } else if (!strcmp(key, "options")) {
             char *opts = NULL;
-            size_t n = strlen(r->options) + strlen(val) + 2;
+            size_t cur = r->options ? strlen(r->options) : 0;
+            size_t n = cur + strlen(val) + 2;
             opts = malloc(n);
             if (!opts) goto fail;
-            snprintf(opts, n, "%s%s%s", r->options, r->options[0] ? " " : "", val);
+            snprintf(opts, n, "%s%s%s", r->options ? r->options : "", cur ? " " : "", val);
             free(r->options);
             r->options = opts;
         } else if (!strcmp(key, "timeout")) {
@@ -161,6 +159,10 @@ dns_config_t *dns_configuration_copy(void) {
         c57_resolver_free(r);
         return c57_config_alloc(0);
     }
+    /* Mark configured /etc/resolv.conf resolvers reachable so clients such as
+     * c-ares (ares_sysconfig_mac.c) do not discard them as unreachable. */
+    r->flags |= DNS_RESOLVER_FLAGS_REQUEST_A_RECORDS;
+    r->reach_flags = 0x00020002u; /* kSCNetworkReachabilityFlagsReachable | IsDirect */
     c = c57_config_alloc(1);
     if (!c) { c57_resolver_free(r); return NULL; }
     c->resolver[0] = r;

@@ -18,7 +18,7 @@ Slices stay ~200-600 LOC, 2-6 files, one gate, disjoint directories.
 ## Priority order
 | Pri | Ticket | Scope | Exit |
 |---:|---|---|---|
-| **0** | **`P0-LIVE-21`** | Networking on desktop boot (`HARD-BLOCKERS.md`) | DHCP lease, DNS and HTTPS from unmodified `curl` on a cold boot |
+| **0** | **`P0-LIVE-*`** | *(None open — `P0-LIVE-21` networking closed 2026-12-22)* | Any new `P0-LIVE-*` takes immediate priority |
 | **1** | **`APP-<id>`** | Next failing step of each app, in scoreboard order: load gaps, launch, job, soak (`APP-0` live scorer landed; Alacritty, Hex Fiend, MacVim scored on `arm64`) | That step passes and is registered in `regress-manifest.txt` |
 | **2** | **`P1/P2-LIVE-*`** | Open desktop bugs | Live repro no longer reproduces |
 | **3** | Foundations | Only gaps shared by 2+ scoreboard apps, cited by app and symbol or behavior. Finish `P8-*` slices already in flight, then stop extending them | The cited apps advance a step |

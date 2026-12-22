@@ -14,10 +14,8 @@
 		<true/>
 	</dict>
 	<key>RunAtLoad</key>
-	<false/>
+	<true/>
 	<key>KeepAlive</key>
-	<false/>
-	<key>EnablePressuredExit</key>
 	<true/>
 	<key>EnableTransactions</key>
 	<true/>
