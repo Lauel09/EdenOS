@@ -7,7 +7,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 *(None open — all `P0-LIVE-1..20` cleared on `main`!)*
 
 ## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..5 Findings (2026-12-21)
-- **`P1-LIVE-3` (`QA-08`, `Applications/` + `CoreServices/SkyLightServer`):** `Beacon.app` and `Pulse.app` are not staged in desktop images; `Cmd+Space` (Beacon) and `Cmd+Tab` switcher HUD are non-functional (`Cmd+Tab` coincided with `alacritty` `SIGABRT` on `arm64`).
+- **`P1-LIVE-3` (`QA-08`, `Applications/`):** *(SkyLightServer `Cmd+Tab` / `Cmd+Shift+Tab` / `Esc` application switcher HUD & HiDPI `SLChromeRender.c` scaling FIXED on `main`, `UNIT-SKYLIGHT-SWITCHER` `6/6` ASan/UBSan PASS, live `arm64@2x` Light+Dark Z-order switch PASS `0` `Tab` leak / `0` `Alacritty` crash.)* Remaining: `Beacon.app` and `Pulse.app` are not staged in desktop images; `Cmd+Space` (Beacon) is non-functional.
 - **`P1-LIVE-9` (`QA-20`, `CoreServices/Filer` / `Atlas.app`, `arm64`):** Right-click context menu is dead on both file items and empty space despite HID events reaching the guest.
 - **`P2-LIVE-1` (`QA-13` + `QA-14` + `QA-15`):** *(System Settings Dark Mode OFF toggle switch contrast, SystemUIServer stale white menu-bar ghosting right of `Help`, and AppKit ~2x inter-word spacing FIXED.)* Remaining: Alacritty titlebar baseline misalignment.
 

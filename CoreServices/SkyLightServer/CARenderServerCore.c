@@ -3097,21 +3097,19 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
             for (int i = 0; i < nrects; i++) {
                 struct ca_clip c = clip_intersect(
                     full, (struct ca_clip){rects[i].x0, rects[i].y0, rects[i].x1, rects[i].y1});
-                /* Expand Cmd+Tab HUD dirty band vertically so two-layer drop shadow
-                 * never clips at the 120px switcher band on open or dismiss */
+                /* Expand Cmd+Tab HUD dirty band vertically using HiDPI-scaled layout
+                 * so two-layer drop shadow never clips on open or dismiss at 1x or 2x */
                 if ((desk.switcher_active || switcher_edge) && c.x0 == 0 &&
                     c.x1 == (int)g_disp.width) {
-                    int hy0 = ((int)g_disp.height - 118) / 2 - 40;
-                    int hy1 = ((int)g_disp.height + 118) / 2 + 68;
-                    int32_t mb_h_hud = ca_scaled_menubar_h(g_disp.backing_scale);
-                    if (hy0 < mb_h_hud)
-                        hy0 = mb_h_hud;
-                    if (hy1 > (int)g_disp.height)
-                        hy1 = (int)g_disp.height;
-                    if (c.y0 > hy0)
-                        c.y0 = hy0;
-                    if (c.y1 < hy1)
-                        c.y1 = hy1;
+                    sls_switcher_hud_layout_t hud;
+                    sls_switcher_compute_layout(g_disp.width, g_disp.height,
+                                                ca_scaled_menubar_h(g_disp.backing_scale),
+                                                desk.switcher_count > 0 ? desk.switcher_count : 1,
+                                                g_disp.backing_scale, &hud);
+                    if (c.y0 > hud.dirty_y0)
+                        c.y0 = hud.dirty_y0;
+                    if (c.y1 < hud.dirty_y1)
+                        c.y1 = hud.dirty_y1;
                 }
                 if (c.x0 < c.x1 && c.y0 < c.y1)
                     clips[nclips++] = c;

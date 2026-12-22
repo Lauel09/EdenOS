@@ -429,6 +429,192 @@ static inline int sls_hit_test_window_rect(int32_t px, int32_t py, int32_t wx, i
         *out_part = part;
     return hit;
 }
+
+/* Cmd+Tab Application Switcher state machine & HiDPI HUD layout (P1-LIVE-3).
+ * Shared between SkyLightServer.c, SLChromeRender.c, CARenderServerCore.c,
+ * and host ASan/UBSan unit tests. */
+typedef struct sls_switcher_state {
+    int cmd_left;
+    int cmd_right;
+    int shift_left;
+    int shift_right;
+    int active;
+    int count;
+    int selected;
+    int suppress_tab_up;
+    int suppress_esc_up;
+} sls_switcher_state_t;
+
+typedef enum {
+    SLS_SW_ACT_NONE = 0,
+    SLS_SW_ACT_OPEN_OR_STEP = 1,
+    SLS_SW_ACT_COMMIT = 2,
+    SLS_SW_ACT_CANCEL = 3,
+    SLS_SW_ACT_SWALLOW = 4,
+    SLS_SW_ACT_SHIELD_BLOCKED = 5,
+} sls_switcher_key_action_t;
+
+static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_state_t *st,
+                                                                uint32_t usage, int down,
+                                                                int shield_active, int app_count,
+                                                                int *out_consumed) {
+    if (out_consumed != NULL)
+        *out_consumed = 0;
+    if (st == NULL)
+        return SLS_SW_ACT_NONE;
+
+    if (usage == 0xE3u)
+        st->cmd_left = (down != 0);
+    else if (usage == 0xE7u)
+        st->cmd_right = (down != 0);
+    else if (usage == 0xE1u)
+        st->shift_left = (down != 0);
+    else if (usage == 0xE5u)
+        st->shift_right = (down != 0);
+
+    int cmd_held = st->cmd_left || st->cmd_right;
+    int shift_held = st->shift_left || st->shift_right;
+
+    if (shield_active) {
+        st->active = 0;
+        st->suppress_tab_up = 0;
+        st->suppress_esc_up = 0;
+        if (cmd_held && down != 0 &&
+            (usage == 0x2Bu || usage == 0x14u || usage == 0x1Au || usage == 0x10u ||
+             usage == 0x0Bu || usage == 0x35u)) {
+            if (out_consumed != NULL)
+                *out_consumed = 1;
+            return SLS_SW_ACT_SHIELD_BLOCKED;
+        }
+        return SLS_SW_ACT_NONE;
+    }
+
+    if (cmd_held && usage == 0x2Bu && down != 0) {
+        if (app_count <= 0)
+            return SLS_SW_ACT_NONE;
+        st->count = app_count;
+        st->suppress_tab_up = 1;
+        if (!st->active) {
+            st->active = 1;
+            st->selected = (app_count > 1) ? (shift_held ? (app_count - 1) : 1) : 0;
+        } else if (shift_held) {
+            st->selected = (st->selected - 1 + app_count) % app_count;
+        } else {
+            st->selected = (st->selected + 1) % app_count;
+        }
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_OPEN_OR_STEP;
+    }
+
+    if (usage == 0x2Bu && down == 0 && (st->active || st->suppress_tab_up)) {
+        st->suppress_tab_up = 0;
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_SWALLOW;
+    }
+
+    if (!cmd_held && (usage == 0xE3u || usage == 0xE7u) && st->active) {
+        st->active = 0;
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_COMMIT;
+    }
+
+    if (usage == 0x29u && down != 0 && st->active) {
+        st->active = 0;
+        st->suppress_esc_up = 1;
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_CANCEL;
+    }
+
+    if (usage == 0x29u && down == 0 && st->suppress_esc_up) {
+        st->suppress_esc_up = 0;
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_SWALLOW;
+    }
+
+    if (st->active && usage != 0xE3u && usage != 0xE7u && usage != 0xE1u && usage != 0xE5u) {
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_SWALLOW;
+    }
+
+    return SLS_SW_ACT_NONE;
+}
+
+typedef struct sls_switcher_hud_layout {
+    int32_t tile_w;
+    int32_t gap;
+    int32_t pad_x;
+    int32_t pad_y;
+    int32_t panel_w;
+    int32_t panel_h;
+    int32_t px;
+    int32_t py;
+    int32_t tile_h;
+    int32_t icon_sz;
+    int32_t icon_pad_y;
+    int32_t label_gap_y;
+    int32_t label_h;
+    int32_t margin_l;
+    int32_t margin_r;
+    int32_t margin_t;
+    int32_t margin_b;
+    int32_t dirty_y0;
+    int32_t dirty_y1;
+} sls_switcher_hud_layout_t;
+
+static inline void sls_switcher_compute_layout(uint32_t disp_w, uint32_t disp_h, int32_t mb_h,
+                                               int app_count, float backing_scale,
+                                               sls_switcher_hud_layout_t *out) {
+    if (out == NULL)
+        return;
+    double sc = hm_clamp_scale((double)(backing_scale >= 1.0f ? backing_scale : 1.0f));
+    int count = (app_count > 0) ? app_count : 1;
+    if (count > CA_SWITCHER_MAX_APPS)
+        count = CA_SWITCHER_MAX_APPS;
+
+    out->tile_w = hm_pt_to_px(118.0, sc);
+    out->gap = hm_pt_to_px(10.0, sc);
+    out->pad_x = hm_pt_to_px(18.0, sc);
+    out->pad_y = hm_pt_to_px(12.0, sc);
+    out->panel_h = hm_pt_to_px(118.0, sc);
+    out->tile_h = out->panel_h - 2 * out->pad_y;
+    out->icon_sz = hm_pt_to_px(56.0, sc);
+    out->icon_pad_y = hm_pt_to_px(8.0, sc);
+    out->label_gap_y = hm_pt_to_px(5.0, sc);
+    out->label_h = hm_pt_to_px(20.0, sc);
+
+    int32_t outer_margin_x = hm_pt_to_px(20.0, sc);
+    int32_t max_w = (int32_t)disp_w - 2 * outer_margin_x;
+    if (max_w < out->tile_w)
+        max_w = (int32_t)disp_w;
+    int32_t panel_w = 2 * out->pad_x + count * out->tile_w + (count - 1) * out->gap;
+    if (panel_w > max_w)
+        panel_w = max_w;
+    out->panel_w = panel_w;
+    out->px = ((int32_t)disp_w - out->panel_w) / 2;
+    out->py = ((int32_t)disp_h - out->panel_h) / 2;
+    if (out->py < mb_h)
+        out->py = mb_h;
+
+    out->margin_l = hm_pt_to_px(52.0, sc);
+    out->margin_r = hm_pt_to_px(52.0, sc);
+    out->margin_t = hm_pt_to_px(32.0, sc);
+    out->margin_b = hm_pt_to_px(64.0, sc);
+
+    int32_t y0 = out->py - out->margin_t - hm_pt_to_px(12.0, sc);
+    if (y0 < mb_h)
+        y0 = mb_h;
+    int32_t y1 = out->py + out->panel_h + out->margin_b + hm_pt_to_px(8.0, sc);
+    if (y1 > (int32_t)disp_h)
+        y1 = (int32_t)disp_h;
+    out->dirty_y0 = y0;
+    out->dirty_y1 = y1;
+}
 #endif
 
 #endif /* _CA_RENDER_SERVER_CORE_H_ */
