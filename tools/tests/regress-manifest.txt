@@ -78,3 +78,4 @@ tier1 | APP-SUBLIME-3-opengl | arm64 | sh tools/tests/HB-APP-sublime-opengl-gate
 tier1 | P0-LIVE-21-net-boot | arm64 | sh tools/tests/HB-P0-LIVE-21-network-boot-gate.sh --arch {ARCH}
 tier0 | APP-ALACRITTY-1-hid-nav-ref | host | sh -c 'clang -O2 -Wall -Wno-deprecated-declarations -framework AppKit -framework Carbon -o /tmp/hid_nav_funckeys_host tools/tests/apitests/appkit/hid_nav_funckeys_test.m && /tmp/hid_nav_funckeys_host'
 tier2 | APP-ALACRITTY-1-alacritty | arm64 | sh tools/tests/desktop-e2e/app-score.sh alacritty --arch {ARCH} --soak-s 600
+tier1 | APP-MACVIM-QL-quicklook | arm64 | sh tools/tests/HB-APP-MACVIM-QL-gate.sh --arch {ARCH}
