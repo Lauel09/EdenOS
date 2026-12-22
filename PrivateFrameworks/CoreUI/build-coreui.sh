@@ -19,8 +19,23 @@ esac
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64-H10.sdk"
-[ -d "$SDK" ] || SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+
+resolve_sdk() {
+    _arch="$1"
+    for _plat in EdenOS.platform ravynOS.platform; do
+        _sdks="$BUILD/Developer/Platforms/$_plat/Developer/SDKs"
+        if [ "$_arch" = "amd64" ]; then
+            for _cand in "$_sdks/EdenOS.sdk" "$_sdks/ravynOS-x86_64.sdk"; do
+                [ -d "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
+            done
+        else
+            for _cand in "$_sdks/ravynOS-arm64-H10.sdk" "$_sdks/ravynOS-arm64.sdk" "$_sdks/EdenOS-arm64.sdk"; do
+                [ -d "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
+            done
+        fi
+    done
+    printf '%s\n' "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+}
 
 C_SRCS="bom.c lzfse.c deepmap2.c car.c HarmonyTheme.c"
 M_SRCS="CoreUI.m CoreUISymbols.m"
@@ -29,15 +44,18 @@ HEADERS="CoreUI.h CoreUISymbols.h HarmonyTheme.h car.h bom.h deepmap2.h lzfse.h"
 for a in $ARCHES; do
     CLANG_ARCH="arm64"
     TARGET="arm64-apple-macos15.0"
+    ARCH_FLAGS=""
     if [ "$a" = "amd64" ]; then
         CLANG_ARCH="x86_64"
         TARGET="x86_64-apple-macos15.0"
+        ARCH_FLAGS="-march=penryn -mno-avx -mno-avx2 -mno-fma"
     fi
+    SDK=$(resolve_sdk "$a")
 
     SYSROOT="$BUILD/sysroot-$a"
     PLUTOLIB="$SYSROOT/usr/lib/libplutosvg.a"
     if [ ! -f "$PLUTOLIB" ]; then
-        sh "$ROOT/Libraries/PlutoSVG/build-plutosvg.sh" "$a"
+        sh "$ROOT/Libraries/PlutoSVG/build-plutosvg.sh" --arch "$a"
     fi
     LZFSELIB="$SYSROOT/usr/lib/liblzfse.a"
     if [ ! -f "$LZFSELIB" ]; then
@@ -48,7 +66,7 @@ for a in $ARCHES; do
     rm -rf "$OBJDIR"
     mkdir -p "$OBJDIR"
 
-    COMMON_FLAGS="-target $TARGET -arch $CLANG_ARCH -isysroot $SDK \
+    COMMON_FLAGS="-target $TARGET -arch $CLANG_ARCH $ARCH_FLAGS -isysroot $SDK \
         -Os -fPIC -Wall -Wextra -Wno-unused-parameter -Wno-incompatible-sysroot -Wno-missing-method-return-type \
         -I$HERE \
         -I$ROOT/Libraries/zlib \
@@ -110,19 +128,19 @@ for a in $ARCHES; do
         exit 1
     fi
 
-    # Stage into sysroot (and SDK for arm64 headers/tbd)
+    # Stage into sysroot (and SDK headers)
     DEST="$SYSROOT/System/Library/PrivateFrameworks/CoreUI.framework"
     mkdir -p "$SYSROOT/System/Library/PrivateFrameworks"
     rm -rf "$DEST"
     cp -Rf "$FW" "$DEST"
 
-    if [ "$a" = "arm64" ] && [ -d "$SDK/System/Library/PrivateFrameworks" ]; then
+    if [ -d "$SDK/System/Library/PrivateFrameworks" ]; then
         mkdir -p "$SDK/System/Library/PrivateFrameworks/CoreUI.framework/Versions/A/Headers"
         for h in $HEADERS; do
             cp "$HERE/$h" "$SDK/System/Library/PrivateFrameworks/CoreUI.framework/Versions/A/Headers/$h"
         done
     fi
 
-    SZ=$(stat -f%z "$DEST/Versions/A/CoreUI")
+    SZ=$(wc -c < "$DEST/Versions/A/CoreUI" | tr -d ' ')
     echo "CoreUI [$a]: built & staged ($GOT_ARCH, $SZ bytes) -> $DEST"
 done

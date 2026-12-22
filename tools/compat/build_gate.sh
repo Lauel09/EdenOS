@@ -57,7 +57,7 @@ note "compat-cocoa built"
 
 note "binaries in $OUT:"
 for f in compat-c compat-cxx compat-foundation compat-cocoa; do
-    printf '  %s %s %s\n' "$f" "$(stat -f %z "$OUT/$f")" \
+    printf '  %s %s %s\n' "$f" "$(wc -c < "$OUT/$f" | tr -d ' ')" \
         "$(shasum -a 256 "$OUT/$f" | cut -c1-16)"
 done
 file "$OUT"/compat-* | sed 's/^/  /'

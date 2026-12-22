@@ -10,10 +10,21 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64-H10.sdk"
-if [ ! -d "$SDK" ]; then
-    SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-fi
+
+resolve_sdk() {
+    _arch="$1"
+    _sdks="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs"
+    if [ "$_arch" = "amd64" ]; then
+        for _cand in "$_sdks/EdenOS.sdk" "$_sdks/ravynOS-x86_64.sdk" "$_sdks/ravynOS-arm64.sdk"; do
+            [ -d "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
+        done
+    else
+        for _cand in "$_sdks/ravynOS-arm64-H10.sdk" "$_sdks/ravynOS-arm64.sdk" "$_sdks/EdenOS-arm64.sdk"; do
+            [ -d "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
+        done
+    fi
+    printf '%s\n' "$_sdks/ravynOS-arm64.sdk"
+}
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -48,7 +59,12 @@ plutosvg/source/plutosvg.c
 
 for arch in $ARCHES; do
     carch="arm64"
-    [ "$arch" = "amd64" ] && carch="x86_64"
+    arch_flags=""
+    if [ "$arch" = "amd64" ]; then
+        carch="x86_64"
+        arch_flags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
+    fi
+    SDK=$(resolve_sdk "$arch")
     sysroot="$BUILD/sysroot-$arch"
     objdir="$BUILD/out/plutosvg-$arch"
     rm -rf "$objdir"
@@ -58,7 +74,8 @@ for arch in $ARCHES; do
     for src in $SRCS; do
         base=$(basename "$src" .c)
         obj="$objdir/$base.o"
-        /usr/bin/clang -arch "$carch" -std=c99 -Os -fPIC \
+        # shellcheck disable=SC2086
+        /usr/bin/clang -arch "$carch" $arch_flags -std=c99 -Os -fPIC \
             -isysroot "$SDK" -mmacosx-version-min=11.0 \
             -DPLUTOVG_BUILD -DPLUTOVG_BUILD_STATIC \
             -DPLUTOSVG_BUILD -DPLUTOSVG_BUILD_STATIC \
@@ -84,6 +101,6 @@ for arch in $ARCHES; do
         echo "FAIL: $out_a arch=$got_arch want=$carch" >&2
         exit 1
     }
-    sz=$(stat -f%z "$out_a")
+    sz=$(wc -c < "$out_a" | tr -d ' ')
     echo "PlutoSVG [$arch]: built & staged $out_a ($sz bytes, arch=$got_arch)"
 done

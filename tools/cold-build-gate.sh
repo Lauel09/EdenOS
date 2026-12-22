@@ -59,7 +59,7 @@ case "$ARCH" in
     amd64)
         CMAKE_PRESET="x86_64"
         SYSROOT_DIR="$BUILD/sysroot-amd64"
-        SDK_DIR="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk"
+        SDK_DIR="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
         NINJA_DIR="$BUILD/ninja-amd64"
         EXTRA_NINJA_DIR="$BUILD/ninja-x86_64"
         if [ "$SKIP_BOOT" = 0 ]; then

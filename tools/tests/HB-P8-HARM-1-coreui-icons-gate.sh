@@ -14,13 +14,51 @@
 #   sh tools/tests/HB-P8-HARM-1-coreui-icons-gate.sh [--arch arm64|amd64|both] [--screenshots-dir <dir>]
 set -eu
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+    elif [ -x /usr/local/bin/brew ]; then # probe
+        BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+    fi
+fi
+[ -n "$BREW_PREFIX" ] && export PATH="$BREW_PREFIX/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
-SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64-H10.sdk"
-[ -d "$SDK" ] || SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-X86_ALLOW="/Users/ariya/eden-os/fleet/x86-boot-allowed"
+X86_ALLOW="${EDEN_X86_ALLOW:-$ROOT/../fleet/x86-boot-allowed}"
+
+resolve_sdk() {
+    _arch="$1"
+    for _plat in EdenOS.platform ravynOS.platform; do
+        _sdks="$BUILD/Developer/Platforms/$_plat/Developer/SDKs"
+        if [ "$_arch" = "amd64" ]; then
+            for _cand in "$_sdks/EdenOS.sdk" "$_sdks/ravynOS-x86_64.sdk"; do
+                [ -d "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
+            done
+        else
+            for _cand in "$_sdks/ravynOS-arm64-H10.sdk" "$_sdks/ravynOS-arm64.sdk" "$_sdks/EdenOS-arm64.sdk"; do
+                [ -d "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
+            done
+        fi
+    done
+    printf '%s\n' "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+}
+
+find_edk2_fd() {
+    _name="$1"
+    for _cand in \
+        "${BREW_PREFIX:+$BREW_PREFIX/share/qemu/$_name}" \
+        "/usr/share/qemu/$_name" \
+        "/usr/share/OVMF/$_name" \
+        "/usr/share/AAVMF/$_name"; do
+        [ -n "$_cand" ] && [ -f "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
+    done
+    echo "HB-P8-HARM-1 FAIL: missing firmware $_name" >&2
+    exit 1
+}
 WORK="/tmp/hb-p8-harm-1-gate"
 mkdir -p "$WORK" "$COORD"
 
@@ -136,11 +174,11 @@ for _a in $ARCHES; do
         }
     done
 
-    _psz=$(stat -f%z "$_pack")
+    _psz=$(wc -c < "$_pack" | tr -d ' ')
     [ "$_psz" -gt 0 ] && [ "$_psz" -lt 1048576 ] || {
         echo "FAIL: [$_a] HarmonySymbols.pack size=$_psz (must be 0 < sz < 1048576)" >&2; exit 1;
     }
-    _tsz=$(stat -f%z "$_theme")
+    _tsz=$(wc -c < "$_theme" | tr -d ' ')
     echo "  [$_a] CoreUI/libplutosvg hygiene + HarmonySymbols.pack (${_psz} B) + HarmonyTheme.car (${_tsz} B): PASS"
 done
 
@@ -149,6 +187,7 @@ PROBE_SRC="$ROOT/tools/tests/HB-P8-HARM-1-probe.m"
 for _a in $ARCHES; do
     _carch="arm64"; [ "$_a" = "amd64" ] && _carch="x86_64"
     _sr="$BUILD/sysroot-$_a"
+    SDK=$(resolve_sdk "$_a")
     /usr/bin/clang -x objective-c -arch "$_carch" -O2 -Wall -Wextra -Wno-unused-parameter \
         -isysroot "$SDK" -iframework "$SDK/System/Library/Frameworks" \
         -mmacosx-version-min=11.0 \
@@ -212,9 +251,12 @@ run_guest_arch() {
 
     if [ "$_arch" = "arm64" ]; then
         TIMEOUT_S="${P8_TIMEOUT_ARM64:-200}"
-        set -- /opt/homebrew/bin/qemu-system-aarch64 \
+        QEMU_BIN=$(command -v qemu-system-aarch64 || true)
+        [ -x "$QEMU_BIN" ] || { echo "HB-P8-HARM-1 FAIL: qemu-system-aarch64 not found" >&2; exit 1; }
+        EDK2_FD=$(find_edk2_fd edk2-aarch64-code.fd)
+        set -- "$QEMU_BIN" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
-            -bios /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+            -bios "$EDK2_FD" \
             -device virtio-gpu-pci \
             -device virtio-keyboard-pci,id=vkbd \
             -device virtio-tablet-pci,id=vtab \
@@ -228,7 +270,10 @@ run_guest_arch() {
             -display none -monitor none -no-reboot -serial stdio
     else
         TIMEOUT_S="${P8_TIMEOUT_AMD64:-480}"
-        set -- /opt/homebrew/bin/qemu-system-x86_64 \
+        QEMU_BIN=$(command -v qemu-system-x86_64 || true)
+        [ -x "$QEMU_BIN" ] || { echo "HB-P8-HARM-1 FAIL: qemu-system-x86_64 not found" >&2; exit 1; }
+        EDK2_FD=$(find_edk2_fd edk2-x86_64-code.fd)
+        set -- "$QEMU_BIN" \
             -M q35 -cpu Penryn -m 2G -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \
             -device virtio-rng-pci \
@@ -238,7 +283,7 @@ run_guest_arch() {
             -chardev "pipe,id=qmp0,path=$QB" -mon chardev=qmp0,mode=control \
             -drive "file=$_out/gate.esp.img,format=raw,file.locking=off" \
             -drive "file=$_out/gate.hfs.img,format=raw,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd" \
+            -drive "if=pflash,format=raw,readonly=on,file=$EDK2_FD" \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     fi
 

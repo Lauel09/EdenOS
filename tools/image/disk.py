@@ -41,9 +41,59 @@ APPLE_HFS_TYPE = 0xAF
 # 2048 sectors = 1 MiB, the same alignment hfs.py and fat.py use by default.
 DEFAULT_ALIGN_LBA = 2048
 
+# macOS write(2)/read(2) reject single transfers > INT_MAX (2 GiB - 1) with
+# EIO/EINVAL (P2-LIVE-32). Stream partition payloads and padding in 16 MiB
+# chunks so >2 GiB HFS root images assemble and verify cleanly without large
+# single writes or multi-GiB RAM spikes.
+CHUNK_BYTES = 16 * 1024 * 1024
+
 
 class DiskError(Exception):
     """Raised for a malformed disk layout or an invalid argument."""
+
+
+def _copy_chunked(src_path: Path, dst_fh, chunk_size: int = CHUNK_BYTES) -> int:
+    """Stream ``src_path`` into ``dst_fh`` in bounded chunks; return bytes written."""
+    if chunk_size <= 0:
+        raise DiskError("chunk_size must be positive")
+    written = 0
+    with open(src_path, "rb") as src_fh:
+        while True:
+            buf = src_fh.read(chunk_size)
+            if not buf:
+                break
+            dst_fh.write(buf)
+            written += len(buf)
+    return written
+
+
+def _write_zeros(dst_fh, nbytes: int, chunk_size: int = CHUNK_BYTES) -> None:
+    """Write ``nbytes`` zero bytes to ``dst_fh`` in bounded chunks."""
+    if nbytes <= 0:
+        return
+    if chunk_size <= 0:
+        raise DiskError("chunk_size must be positive")
+    zero_chunk = b"\x00" * min(nbytes, chunk_size)
+    remaining = nbytes
+    while remaining > 0:
+        step = min(remaining, len(zero_chunk))
+        dst_fh.write(zero_chunk if step == len(zero_chunk) else zero_chunk[:step])
+        remaining -= step
+
+
+def _read_exact(src_fh, nbytes: int, chunk_size: int = CHUNK_BYTES) -> bytes:
+    """Read exactly ``nbytes`` from ``src_fh`` in bounded chunks."""
+    if nbytes == 0:
+        return b""
+    chunks = []
+    remaining = nbytes
+    while remaining > 0:
+        part = src_fh.read(min(remaining, chunk_size))
+        if not part:
+            raise DiskError(f"unexpected EOF (wanted {nbytes} bytes, got {nbytes - remaining})")
+        chunks.append(part)
+        remaining -= len(part)
+    return b"".join(chunks)
 
 
 def _chs_max() -> bytes:
@@ -100,20 +150,23 @@ def build_mbr(partitions: Sequence[dict]) -> bytes:
 
 
 def pack(esp_path: Path, hfs_path: Path, out_path: Path, *,
-         align_lba: int = DEFAULT_ALIGN_LBA) -> dict:
+         align_lba: int = DEFAULT_ALIGN_LBA,
+         chunk_size: int = CHUNK_BYTES) -> dict:
     """Concatenate a bare FAT ESP and a bare HFS volume into one MBR disk."""
-    esp = Path(esp_path).read_bytes()
-    hfs = Path(hfs_path).read_bytes()
-    for name, blob in (("esp", esp), ("hfs", hfs)):
-        if not blob:
+    esp_path = Path(esp_path)
+    hfs_path = Path(hfs_path)
+    esp_size = esp_path.stat().st_size
+    hfs_size = hfs_path.stat().st_size
+    for name, size in (("esp", esp_size), ("hfs", hfs_size)):
+        if size <= 0:
             raise DiskError(f"{name} image is empty")
-        if len(blob) % SECTOR:
+        if size % SECTOR:
             raise DiskError(f"{name} image is not a multiple of {SECTOR} bytes")
     if align_lba <= 0 or align_lba % 8:
         raise DiskError("align_lba must be a positive multiple of 8")
 
-    esp_sectors = len(esp) // SECTOR
-    hfs_sectors = len(hfs) // SECTOR
+    esp_sectors = esp_size // SECTOR
+    hfs_sectors = hfs_size // SECTOR
     # The Apple_HFS slice must be MBR entry 1: this kernel's disk partition
     # scheme only looks at the first entry when choosing the BSD root, and it
     # ignores a 0xAF slice in entry 2 (IOFindBSDRoot waits forever).  OVMF
@@ -134,10 +187,13 @@ def pack(esp_path: Path, hfs_path: Path, out_path: Path, *,
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "wb") as fh:
         fh.write(mbr)
-        fh.write(b"\x00" * ((hfs_start - 1) * SECTOR))
-        fh.write(hfs)
-        fh.write(b"\x00" * ((esp_start - hfs_start - hfs_sectors) * SECTOR))
-        fh.write(esp)
+        _write_zeros(fh, (hfs_start - 1) * SECTOR, chunk_size=chunk_size)
+        if _copy_chunked(hfs_path, fh, chunk_size=chunk_size) != hfs_size:
+            raise DiskError("hfs image size changed during pack")
+        _write_zeros(fh, (esp_start - hfs_start - hfs_sectors) * SECTOR,
+                     chunk_size=chunk_size)
+        if _copy_chunked(esp_path, fh, chunk_size=chunk_size) != esp_size:
+            raise DiskError("esp image size changed during pack")
     return {
         "image": str(out_path),
         "image_bytes": out_path.stat().st_size,
@@ -152,21 +208,28 @@ def pack(esp_path: Path, hfs_path: Path, out_path: Path, *,
 
 def verify_disk(path: Path) -> dict:
     """Independently validate both filesystem slices of a packed disk."""
-    image = Path(path).read_bytes()
-    parts = parse_mbr(image)
-    live = [p for p in parts if p["type"] != 0 and p["sectors"]]
-    for p in live:
-        if p["offset"] + p["size"] > len(image):
-            raise DiskError(f"partition {p['index']} extends past end of image")
-    esp = [p for p in live if p["type"] in FAT_TYPES]
-    hfs = [p for p in live if p["type"] == APPLE_HFS_TYPE]
-    if not esp:
-        raise DiskError("no FAT/ESP partition (expected type 0x0B)")
-    if not hfs:
-        raise DiskError("no Apple_HFS partition (expected type 0xAF)")
-    esp_part, hfs_part = esp[0], hfs[0]
-    if hfs_part["bootid"] & 0x7F:
-        raise DiskError("Apple_HFS slice bootid has bits 0..6 set")
+    path = Path(path)
+    image_size = path.stat().st_size
+    if image_size < SECTOR:
+        raise DiskError("image is smaller than one 512-byte sector")
+    with open(path, "rb") as fh:
+        mbr = _read_exact(fh, SECTOR)
+        parts = parse_mbr(mbr)
+        live = [p for p in parts if p["type"] != 0 and p["sectors"]]
+        for p in live:
+            if p["offset"] + p["size"] > image_size:
+                raise DiskError(f"partition {p['index']} extends past end of image")
+        esp = [p for p in live if p["type"] in FAT_TYPES]
+        hfs = [p for p in live if p["type"] == APPLE_HFS_TYPE]
+        if not esp:
+            raise DiskError("no FAT/ESP partition (expected type 0x0B)")
+        if not hfs:
+            raise DiskError("no Apple_HFS partition (expected type 0xAF)")
+        esp_part, hfs_part = esp[0], hfs[0]
+        if hfs_part["bootid"] & 0x7F:
+            raise DiskError("Apple_HFS slice bootid has bits 0..6 set")
+        fh.seek(esp_part["offset"])
+        esp_bytes = _read_exact(fh, esp_part["size"])
 
     here = str(Path(__file__).resolve().parent)
     if here not in sys.path:
@@ -174,8 +237,7 @@ def verify_disk(path: Path) -> dict:
     import hfs as hfsmod   # noqa: E402  (path set up above)
     import verify as verifymod  # noqa: E402
 
-    fat = verifymod.verify_fat16(
-        image[esp_part["offset"]:esp_part["offset"] + esp_part["size"]], "ESP")
+    fat = verifymod.verify_fat16(esp_bytes, "ESP")
     fat_files = [f["path"] for f in fat["files"]]
     # Firmware loads BOOTX64.EFI on x86_64 and BOOTAA64.EFI on AArch64; an ESP
     # carrying either name is bootable on its own architecture.
@@ -184,11 +246,11 @@ def verify_disk(path: Path) -> dict:
         raise DiskError("ESP has no EFI/BOOT/BOOTX64.EFI (x86_64) or "
                         "EFI/BOOT/BOOTAA64.EFI (arm64) (firmware cannot boot it)")
 
-    hfsinfo = hfsmod.verify_hfs_image(Path(path), slice_index=hfs_part["index"])
+    hfsinfo = hfsmod.verify_hfs_image(path, slice_index=hfs_part["index"])
     entries = hfsinfo.get("entries", {})
     return {
         "image": str(path),
-        "image_bytes": len(image),
+        "image_bytes": image_size,
         "partitions": [
             {"index": p["index"], "type": f"0x{p['type']:02x}",
              "start_lba": p["start_lba"], "sectors": p["sectors"]}
