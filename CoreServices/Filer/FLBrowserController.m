@@ -483,6 +483,36 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 
 /* ---- Crisp Non-Flipped Toolbar Icon Button ---- */
 
+@interface FLViewModeSegmentedControl : NSSegmentedControl
+@end
+
+@implementation FLViewModeSegmentedControl
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+@end
+
+@interface FLFirstMouseButton : NSButton
+@end
+
+@implementation FLFirstMouseButton
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+@end
+
+@interface FLFirstMouseSearchField : NSSearchField
+@end
+
+@implementation FLFirstMouseSearchField
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+@end
+
 @interface FLToolbarIconButton : NSView
 @property (nonatomic, copy) NSString *symbolName;
 @property (nonatomic, copy) NSString *tooltipText;
@@ -1344,8 +1374,8 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 
     /* Live search field */
     CGFloat searchW = 166.0;
-    self.searchField =
-        [[NSSearchField alloc] initWithFrame:NSMakeRect(rightEdge - searchW, 12, searchW, 26)];
+    self.searchField = [[FLFirstMouseSearchField alloc]
+        initWithFrame:NSMakeRect(rightEdge - searchW, 12, searchW, 26)];
     [[self.searchField cell] setPlaceholderString:@"Filter"];
     [self.searchField setAutoresizingMask:NSViewMinXMargin];
     [self.searchField setTarget:self];
@@ -1392,8 +1422,8 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 
     /* View-mode NSSegmentedControl (List | Grid) */
     CGFloat segW = 92.0;
-    self.viewModeControl =
-        [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(rightEdge - segW, 12, segW, 26)];
+    self.viewModeControl = [[FLViewModeSegmentedControl alloc]
+        initWithFrame:NSMakeRect(rightEdge - segW, 12, segW, 26)];
     [self.viewModeControl setSegmentCount:2];
     [self.viewModeControl setWidth:44.0 forSegment:0];
     [self.viewModeControl setWidth:44.0 forSegment:1];
@@ -1407,7 +1437,8 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     rightEdge -= (segW + 10.0);
 
     /* Empty Trash button (hidden unless viewing ~/.Trash) */
-    self.emptyTrashButton = [[NSButton alloc] initWithFrame:NSMakeRect(rightEdge - 86, 12, 86, 26)];
+    self.emptyTrashButton =
+        [[FLFirstMouseButton alloc] initWithFrame:NSMakeRect(rightEdge - 86, 12, 86, 26)];
     [self.emptyTrashButton setTitle:@"Empty Trash"];
     [self.emptyTrashButton setBezelStyle:NSBezelStyleRounded];
     [self.emptyTrashButton setTarget:self];
@@ -1710,7 +1741,8 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     }
     self.isFlushingDisplay = YES;
     NSView *content = [self.window contentView];
-    [self _markViewTreeNeedsDisplay:content];
+    NSView *rootView = [content superview] ?: content;
+    [self _markViewTreeNeedsDisplay:rootView];
     [[self.tableView headerView] setNeedsDisplay:YES];
     [[[self.tableView headerView] superview] setNeedsDisplay:YES];
     if ([self.window isVisible]) {
@@ -2274,6 +2306,21 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 
 - (NSRect)rightPaneFrame {
     return self.rightContainer ? self.rightContainer.frame : NSZeroRect;
+}
+
+- (BOOL)viewModeControlAcceptsFirstMouse {
+    return self.viewModeControl != nil && [self.viewModeControl acceptsFirstMouse:nil];
+}
+
+- (BOOL)toolbarControlsAcceptFirstMouse {
+    return self.viewModeControl != nil && [self.viewModeControl acceptsFirstMouse:nil] &&
+           self.infoButton != nil && [self.infoButton acceptsFirstMouse:nil] &&
+           self.backButton != nil && [self.backButton acceptsFirstMouse:nil] &&
+           self.forwardButton != nil && [self.forwardButton acceptsFirstMouse:nil] &&
+           self.createFolderButton != nil && [self.createFolderButton acceptsFirstMouse:nil] &&
+           self.trashButton != nil && [self.trashButton acceptsFirstMouse:nil] &&
+           self.emptyTrashButton != nil && [self.emptyTrashButton acceptsFirstMouse:nil] &&
+           self.searchField != nil && [self.searchField acceptsFirstMouse:nil];
 }
 
 - (void)_gridSelectionChanged:(FLIconGridView *)grid {
@@ -2891,8 +2938,9 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
         [self.gridView setNeedsDisplay:YES];
     }
     if (!getenv("FILER_SELFTEST_MODE") && [self.window isVisible]) {
-        [self.window displayIfNeeded];
+        [self.window display];
         [self.window flushWindow];
+        [self.window setViewsNeedDisplay:NO];
     }
 }
 

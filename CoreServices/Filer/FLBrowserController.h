@@ -66,5 +66,7 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
 - (CGFloat)sidebarWidth;
 - (NSRect)rightPaneFrame;
 - (NSUInteger)synchronousFlushCount;
+- (BOOL)viewModeControlAcceptsFirstMouse;
+- (BOOL)toolbarControlsAcceptFirstMouse;
 
 @end

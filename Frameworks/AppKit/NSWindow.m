@@ -2260,17 +2260,30 @@ BOOL _appkit_gl_compute_blit_rect(int surfW, int surfH, int stridePx,
     [_backgroundView layoutSubtreeIfNeeded];
 }
 
+static void _clearSubtreeNeedsDisplay(NSView *view) {
+    if (view == nil)
+        return;
+    [view setNeedsDisplay:NO];
+    for (NSView *sub in [view subviews]) {
+        _clearSubtreeNeedsDisplay(sub);
+    }
+}
+
 -(void)displayIfNeeded {
    [self layoutIfNeeded];
    if([self isVisible] && ![self isMiniaturized] && [self viewsNeedDisplay]){
     NSAutoreleasePool *pool=[NSAutoreleasePool new];
+    BOOL fullFrameRedraw = (_backgroundView != nil && [_backgroundView needsDisplay]);
 
     if ([NSGraphicsContext quartzDebuggingIsEnabled] == YES) {
 
         // Show all the views getting redrawn
        [NSGraphicsContext setQuartzDebugMode: YES];
        [self disableFlushWindow];
-       [_backgroundView displayIfNeeded];
+       if (fullFrameRedraw)
+        [_backgroundView display];
+       else
+        [_backgroundView displayIfNeeded];
        [self enableFlushWindow];
        [self flushWindowIfNeeded];
     }
@@ -2278,7 +2291,12 @@ BOOL _appkit_gl_compute_blit_rect(int surfW, int surfH, int stridePx,
     [NSGraphicsContext setQuartzDebugMode: NO];
 
     [self disableFlushWindow];
-    [_backgroundView displayIfNeeded];
+    if (fullFrameRedraw) {
+     [_backgroundView display];
+     _clearSubtreeNeedsDisplay(_backgroundView);
+    } else {
+     [_backgroundView displayIfNeeded];
+    }
     [self enableFlushWindow];
     [self flushWindowIfNeeded];
     [self setViewsNeedDisplay:NO];
@@ -2307,8 +2325,10 @@ BOOL _appkit_gl_compute_blit_rect(int surfW, int surfH, int stridePx,
 
     [self disableFlushWindow];
     [_backgroundView display];
+    _clearSubtreeNeedsDisplay(_backgroundView);
     [self enableFlushWindow];
     [self flushWindowIfNeeded];
+    [self setViewsNeedDisplay:NO];
     [pool release];
    }
    else {

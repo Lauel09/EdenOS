@@ -842,6 +842,50 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
            listClean ? 1 : 0, inspClean ? 1 : 0);
     if (!idleFlushOk)
         fails++;
+
+    /* 5l. P1-LIVE-37: viewModeControl & sibling toolbar controls accept first mouse */
+    BOOL vmFirstMouse = [darkInitCtrl viewModeControlAcceptsFirstMouse];
+    BOOL allFirstMouse = [darkInitCtrl toolbarControlsAcceptFirstMouse];
+    BOOL acceptFirstMouseOk = (vmFirstMouse && allFirstMouse);
+    printf("FILER_SELFTEST_ACCEPT_FIRST_MOUSE=%s viewMode=%d allToolbar=%d\n",
+           acceptFirstMouseOk ? "PASS" : "FAIL", vmFirstMouse ? 1 : 0, allFirstMouse ? 1 : 0);
+    if (!acceptFirstMouseOk)
+        fails++;
+
+    /* 5m. P1-LIVE-42: Unfocused live Light <-> Dark toggle repaints non-blank without focus */
+    [darkInitCtrl
+        windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification
+                                                         object:darkInitCtrl.window]];
+    [darkInitCtrl
+        windowDidResignMain:[NSNotification notificationWithName:NSWindowDidResignMainNotification
+                                                          object:darkInitCtrl.window]];
+    NSUInteger ufl0 = [darkInitCtrl synchronousFlushCount];
+    [darkInitCtrl applyThemeWithDarkMode:NO];
+    NSUInteger ufl1 = [darkInitCtrl synchronousFlushCount];
+    NSString *unfocusedLightApp = [[darkInitCtrl.window appearance] name] ?: @"";
+    NSInteger unfocusedLightRows = darkInitCtrl.tableRowCount;
+    BOOL unfocusedLightHdr = [darkInitCtrl hasVisibleTableHeader];
+    BOOL unfocusedLightClean = ![darkInitCtrl.window viewsNeedDisplay];
+    [darkInitCtrl applyThemeWithDarkMode:YES];
+    NSUInteger ufl2 = [darkInitCtrl synchronousFlushCount];
+    NSString *unfocusedDarkApp = [[darkInitCtrl.window appearance] name] ?: @"";
+    NSInteger unfocusedDarkRows = darkInitCtrl.tableRowCount;
+    BOOL unfocusedDarkHdr = [darkInitCtrl hasVisibleTableHeader];
+    BOOL unfocusedDarkClean = ![darkInitCtrl.window viewsNeedDisplay];
+    BOOL unfocusedThemeOk =
+        (ufl1 > ufl0 && ufl2 > ufl1 && [unfocusedLightApp isEqualToString:NSAppearanceNameAqua] &&
+         [unfocusedDarkApp isEqualToString:NSAppearanceNameDarkAqua] && unfocusedLightRows == 3 &&
+         unfocusedDarkRows == 3 && unfocusedLightHdr && unfocusedDarkHdr && unfocusedLightClean &&
+         unfocusedDarkClean);
+    printf("FILER_SELFTEST_UNFOCUSED_THEME_REPAINT=%s fl=%lu->%lu->%lu rows=%ld/%ld hdr=%d/%d "
+           "clean=%d/%d\n",
+           unfocusedThemeOk ? "PASS" : "FAIL", (unsigned long)ufl0, (unsigned long)ufl1,
+           (unsigned long)ufl2, (long)unfocusedLightRows, (long)unfocusedDarkRows,
+           unfocusedLightHdr ? 1 : 0, unfocusedDarkHdr ? 1 : 0, unfocusedLightClean ? 1 : 0,
+           unfocusedDarkClean ? 1 : 0);
+    if (!unfocusedThemeOk)
+        fails++;
+
     [darkInitCtrl.window close];
     CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), savedStyle, kCFPreferencesAnyApplication,
                           kCFPreferencesCurrentUser, kCFPreferencesAnyHost);

@@ -464,6 +464,8 @@ try:
         "FILER_SELFTEST_DARK_INIT_AND_FOCUS=PASS",
         "FILER_SELFTEST_SIDEBAR_RATIO_1X=PASS",
         "FILER_SELFTEST_IDLE_CLICK_FLUSH=PASS",
+        "FILER_SELFTEST_ACCEPT_FIRST_MOUSE=PASS",
+        "FILER_SELFTEST_UNFOCUSED_THEME_REPAINT=PASS",
     ):
         check(marker.split("=")[0], marker in st_out, f"{marker} in selftest output")
 
