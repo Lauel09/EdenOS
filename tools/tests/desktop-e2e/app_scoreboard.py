@@ -101,7 +101,8 @@ def audit(app, slice_arch, sysroot, index):
         for d in res["missing_dylibs"] + [m["dylib"] for m in res["arch_mismatch_dylibs"]]:
             libs[d].add(rel)
         for fw, names in res["missing_symbols_by_framework"].items():
-            syms[fw].update(names)
+            if "flat-namespace" not in fw:  # bound at run time by the host program (add-ons, Python modules)
+                syms[fw].update(names)
     missing = sum(map(len, syms.values()))
     if n == 0:
         return {"id": app["id"], "error": f"no {slice_arch} Mach-O found"}
