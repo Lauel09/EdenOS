@@ -7,7 +7,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 *(None open — all `P0-LIVE-1..20` cleared on `main`!)*
 
 ## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..5 Findings (2026-12-21)
-- **`P1-LIVE-3` (`QA-08`, `Applications/`):** *(SkyLightServer `Cmd+Tab` / `Cmd+Shift+Tab` / `Esc` application switcher HUD & HiDPI `SLChromeRender.c` scaling FIXED on `main`, `UNIT-SKYLIGHT-SWITCHER` `6/6` ASan/UBSan PASS, live `arm64@2x` Light+Dark Z-order switch PASS `0` `Tab` leak / `0` `Alacritty` crash.)* Remaining: `Beacon.app` and `Pulse.app` are not staged in desktop images; `Cmd+Space` (Beacon) is non-functional.
+- **`P1-LIVE-3` (`QA-08`, `Applications/`):** *(SkyLightServer `Cmd+Tab` / `Cmd+Shift+Tab` / `Esc` application switcher HUD & HiDPI `SLChromeRender.c` scaling FIXED on `main`; **`Pulse.app`** Harmony System Monitor built & staged dual-arch on `main` via `P1-LIVE-3a` with `HB-P1-LIVE-3a-pulse-gate.sh` + 3-pass `arm64@2x` Light/Dark GUI QA PASS.)* Remaining: `Beacon.app` (`Applications/Beacon/`, warm-chained on Slot #7 as `P1-LIVE-3b`) + `Cmd+Space` hotkey wiring in `SkyLightServer`.
 - **`P2-LIVE-1` (`QA-13` + `QA-14` + `QA-15`):** *(System Settings Dark Mode OFF toggle switch contrast, SystemUIServer stale white menu-bar ghosting right of `Help`, and AppKit ~2x inter-word spacing FIXED.)* Remaining: Alacritty titlebar baseline misalignment.
 
 - **`P2-LIVE-15` (`QA-64`, `Alacritty`, `arm64` 2x):** `Ctrl+L` fails to clear the terminal viewport and duplicates the prompt inline (`@localhost root % @localhost root %`, `04_arm64_a_ctrll.png`).

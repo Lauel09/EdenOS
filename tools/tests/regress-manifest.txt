@@ -56,3 +56,4 @@ tier1 | P1-LIVE-41-ahci-mountroot | both | sh tools/tests/unittests/kernel/p1_li
 tier1 | P8-APPKIT-4c-popover-drag-panel | both | sh tools/tests/HB-P8-APPKIT-4c-popover-drag-panel-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-38-drag-focus-sync | both | sh tools/tests/unittests/appkit/p1_live38_drag_focus_sync_gate.sh --arch {ARCH}
 tier1 | P8-FND-2a-serialization | arm64 | sh tools/tests/HB-P8-FND-2a-serialization-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-3a-pulse | both | sh tools/tests/HB-P1-LIVE-3a-pulse-gate.sh --arch {ARCH}
