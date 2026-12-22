@@ -1,14 +1,13 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-22 (`main` + `QA-DESKTOP-32` triage: **`0` open P0s!**).
+Updated: 2026-12-22 (`main` + `QA-DESKTOP-32` triage; `P0-LIVE-21` networking open).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
-*(None open — all `P0-LIVE-1..20` cleared on `main`!)*
+- **`P0-LIVE-21` (was `P2-LIVE-16`, `QA-71`; `SysApps/{ipconfigd,configd}`, `arm64` 1x+2x):** desktop boot has no network. `ifconfig -a` shows `lo0` UP, but `en0` (Wi-Fi) and `en1` (virtio-net SLIRP, `status: active`) stay `DOWN` with no DHCP IPv4 address. Find the root cause in the real DHCP/link-up path; remove the hardcoded `QEMU_BOOTSTRAP_*` fallback in `eden-ipconfigd.c` instead of relying on it. Exit: on a cold `eden-desktop.sh --arch arm64 --autologin` boot the NIC gets a DHCP lease, DNS resolves, and an unmodified `curl` fetches an HTTPS page, with a gate registered in `regress-manifest.txt`.
 
 ## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..5 Findings (2026-12-21)
 - **`P1-LIVE-37` (`QA-76` + `QA-95`, `CoreServices/Filer`, `arm64`):** *(SystemSettings half FIXED on `main`; Atlas synchronous `_flushAndWakeDisplayNow` + `acceptsFirstMouse:YES` on split/toolbar/tile/sidebar views landed.)* Remaining: `NSSegmentedControl viewModeControl` inherits `NSView acceptsFirstMouse:NO`, so idle first-click on List|Grid focuses Filter instead of switching view — needs `FLViewModeSegmentedControl` subclass returning `acceptsFirstMouse:YES` + live unfocused first-click QA.
-- **`P2-LIVE-16` (`QA-71`, `SysApps/ipconfigd` / `configd`, `arm64` 1x+2x):** `ifconfig -a` shows `lo0` (`127.0.0.1`) UP, but both `en0` (Wi-Fi) and `en1` (VirtIO-net SLIRP, `status: active`) remain `DOWN` with no DHCP IPv4 assigned on desktop boot (explains `127.0.0.1` in `P2-LIVE-4`).
 - **`P1-LIVE-42` (`QA-91`, `CoreServices/Filer` / `Frameworks/AppKit`, `arm64` 1x+2x):** *(Atlas `notify_register_dispatch("org.edenos.harmony.themeChanged")` + live `.GlobalPreferences.plist` read + subview `setAppearance:` landed; focused `--theme dark` works cleanly.)* Remaining: Menu-bar Appearance `Light <-> Dark` toggle via `SystemUIServer` popover while Atlas is unfocused updates background immediately (`FILER_THEME_READY=1/0`), but `NSThemeFrame` draws solid bg + 3 traffic lights without title text or `contentView` subviews until focus returns.
 
 ## P0 — Urgent Infrastructure
