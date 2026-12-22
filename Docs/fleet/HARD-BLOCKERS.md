@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-22 (`main` + `P1-LIVE-10`/`P1-LIVE-21`/`P1-LIVE-30` closed in `CoreServices/Filer`).
+Updated: 2026-12-22 (`main` + `QA-DESKTOP-17` triage: added `P0-LIVE-17`/`QA-68` & `P1-LIVE-35`/`QA-69`; confirmed 0 panics/crashes/Jetsam across `arm64` 1280/1920/2560 + 2m soak).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
@@ -12,6 +12,8 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
   - The entire desktop stack (`SkyLightServer`, `AppKit`, `Onyx2D`/`CoreText`, `SystemUIServer`, `Dock`, `loginwindow`, `Atlas`, `System Settings`, `Alacritty`) MUST be cleanly resolution- and backing-scale-independent — zero hardcoded `1280`/`1920` pixel coordinates, zero fixed-width Dock overflow, consistent logical-point vs physical-pixel geometry, font scaling, and pointer hit-testing across **any sensible resolution & scale** (`1280x800@1x`, `1920x1080@1x`, `2560x1600@2x`, and arbitrary `--res WxH` at `1x`/`2x`). Verify live via `earzu-qemu-mcp` on at least `1280x800@1x`, `1920x1080@1x`, and `2560x1600@2x` (both `arm64` HVF and `amd64` TCG).
 - **`P0-LIVE-14` (`QA-33` + `P1-LIVE-1`/`QA-06`, REOPENED by `QA-DESKTOP-13`, `CoreServices/loginwindow`, `arm64` 2x):**
   - *(Note: `eden` unlock and `P0-LIVE-6` opaque scrim verified PASS in `QA-DESKTOP-13`.)* On live `2560x1600@2x`, Lock Screen text labels (`Eden User`, `Enter Password`, `Enter your password to unlock`) remain 2x right-shifted & clipped (`x≈1070-1280`), and `"Incorrect password"` overlaps the prompt (`30_lock_unlocked.png`) (in flight in Slot #7).
+- **`P0-LIVE-17` (`QA-68`, `CoreServices/SystemUIServer` + `CoreServices/loginwindow`, `arm64` 1x+2x):**
+  - `Eden -> Lock Screen` menu click (`(118,220)@1x`, `(236,440)@2x`) dismisses the menu without activating Lock Screen. Root cause: `SystemUIServer.m:3038` calls `notify_post("org.edenos.loginwindow.lockScreen")` while `loginwindow.c` only listens on `/var/run/eden-loginwindow.sock` (`LOCK`) / `SIGUSR1`. Distinct from `P1-LIVE-34`/`QA-67` (`Ctrl+Cmd+Q`); blocks live menu verification of `P0-LIVE-6`/`P0-LIVE-14`.
 
 ## P1 / P2 — Live QEMU Desktop QA-DESKTOP-2..5 Findings (2026-12-21)
 - **`P1-LIVE-3` (`QA-08`, `Applications/` + `CoreServices/SkyLightServer`):** `Beacon.app` and `Pulse.app` are not staged in desktop images; `Cmd+Space` (Beacon) and `Cmd+Tab` switcher HUD are non-functional (`Cmd+Tab` coincided with `alacritty` `SIGABRT` on `arm64`).
@@ -33,6 +35,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P1-LIVE-32` (`QA-65`, `Alacritty` / `Frameworks/AppKit` / `OpenGL`, `amd64` TCG `1280x800@1x`):** Autologin `Alacritty` window stays hidden until Dock click (`515,755`) and renders a blank solid cream viewport with no terminal text (`57..60_amd64_*.png`).
 - **`P1-LIVE-33` (`QA-66`, `CoreServices/SystemUIServer` + `CoreServices/Dock`, `amd64` TCG `1280x800@1x`):** `Eden -> About`, Dock `Atlas`, and Dock `/Applications` stack clicks fail to open windows/popups under TCG (`62..67_amd64_*.png`; likely coupled to `QA-63` `disp=0x0` / `NEON-CA` TCG timing).
 - **`P1-LIVE-34` (`QA-67`, `CoreServices/loginwindow` + `CoreServices/SkyLightServer`, `arm64` + `amd64`):** `Ctrl+Cmd+Q` (`ctrl+meta_l+q`) fails to activate Lock Screen when an app window is focused (`39_arm64_c_lock.png`, `68_amd64_c_lock.png`).
+- **`P1-LIVE-35` (`QA-69`, `CoreServices/SystemUIServer`, `amd64` TCG `1920x1080@1x`):** Right-side menu bar status strip (Sound/Wi-Fi/Appearance/Clock) never appears after 30.3s `disp=0x0` boot timeout (`32..33_amd64_1920_*.png`; likely 5s `sui_query_display_geometry()` timeout expires before TCG SkyLight finishes init).
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
