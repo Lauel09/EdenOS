@@ -35,6 +35,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <sys/ioctl.h>
+#include <sys/sysctl.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <mach/mach.h>
@@ -2997,6 +2998,135 @@ static void sui_close_menu_locked(int count_dismiss) {
         sui_write_ready_locked();
 }
 
+/* Refresh g_carender send right if NULL or invalidated by a SkyLight restart. */
+static int sui_refresh_carender_port(void) {
+    mach_port_t fresh = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &fresh) != KERN_SUCCESS ||
+        fresh == MACH_PORT_NULL)
+        return -1;
+    if (g_carender != MACH_PORT_NULL && g_carender != fresh)
+        mach_port_deallocate(mach_task_self(), g_carender);
+    g_carender = fresh;
+    return 0;
+}
+
+/* Find an existing running process PID matching app_name or exec_name via sysctl. */
+static pid_t sui_find_running_pid(const char *app_name, const char *exec_name) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 3, NULL, &sz, NULL, 0) != 0 || sz == 0)
+        return 0;
+    sz += sz / 8 + sizeof(struct kinfo_proc) * 4;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz);
+    if (!procs)
+        return 0;
+    if (sysctl(mib, 3, procs, &sz, NULL, 0) != 0) {
+        free(procs);
+        return 0;
+    }
+    int count = (int)(sz / sizeof(struct kinfo_proc));
+    pid_t my_pid = getpid();
+    pid_t found = 0;
+    for (int i = 0; i < count; i++) {
+        pid_t p = procs[i].kp_proc.p_pid;
+        if (p <= 1 || p == my_pid)
+            continue;
+        const char *comm = procs[i].kp_proc.p_comm;
+        if (!comm[0])
+            continue;
+        if ((app_name && app_name[0] && strcasecmp(comm, app_name) == 0) ||
+            (exec_name && exec_name[0] && strcasecmp(comm, exec_name) == 0)) {
+            found = p;
+            break;
+        }
+    }
+    free(procs);
+    return found;
+}
+
+/* Focus/raise an existing app window via SkyLight CA_MSG_WIN_LIST + CA_MSG_WIN_ACTIVATE
+ * (matching Dock's running-app activation path). Returns 0 if activated, -1 otherwise. */
+static int sui_focus_app_window(const char *title_primary, const char *title_alt,
+                                uint32_t *out_wid) {
+    if (out_wid)
+        *out_wid = 0;
+    if (g_carender == MACH_PORT_NULL && sui_refresh_carender_port() != 0)
+        return -1;
+
+    uint32_t target_wid = 0;
+    mach_port_t lrep = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &lrep) == KERN_SUCCESS) {
+        ca_msg_win_list_req_t lreq;
+        memset(&lreq, 0, sizeof(lreq));
+        lreq.header.msgh_bits =
+            MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        lreq.header.msgh_size = sizeof(lreq);
+        lreq.header.msgh_remote_port = g_carender;
+        lreq.header.msgh_local_port = lrep;
+        lreq.header.msgh_id = CA_MSG_WIN_LIST;
+        if (mach_msg(&lreq.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(lreq), 0,
+                     MACH_PORT_NULL, 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+            union {
+                ca_msg_win_list_rep_t rep;
+                unsigned char raw[4096];
+            } rbuf;
+            memset(&rbuf, 0, sizeof(rbuf));
+            if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), lrep,
+                         1000, MACH_PORT_NULL) == KERN_SUCCESS &&
+                rbuf.rep.header.msgh_id == CA_MSG_WIN_LIST + 100 && rbuf.rep.status == 0) {
+                uint32_t n = rbuf.rep.count;
+                if (n > CA_WIN_LIST_MAX)
+                    n = CA_WIN_LIST_MAX;
+                for (uint32_t i = 0; i < n; i++) {
+                    const ca_win_info_t *wi = &rbuf.rep.wins[i];
+                    if (wi->wid == 0 || wi->level >= 20 || !wi->title[0])
+                        continue;
+                    if ((title_primary &&
+                         strncasecmp(wi->title, title_primary, strlen(title_primary)) == 0) ||
+                        (title_alt && strncasecmp(wi->title, title_alt, strlen(title_alt)) == 0)) {
+                        target_wid = wi->wid;
+                        break;
+                    }
+                }
+            }
+        }
+        mach_port_destroy(mach_task_self(), lrep);
+    }
+
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return -1;
+    ca_msg_win_activate_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = g_carender;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_WIN_ACTIVATE;
+    req.wid = target_wid;
+    req.unminimize = 1;
+    if (title_primary && title_primary[0])
+        strncpy(req.title, title_primary, CA_TITLE_MAX - 1);
+
+    int rc = -1;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
+                 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union {
+            ca_msg_win_activate_rep_t rep;
+            unsigned char raw[128];
+        } rbuf;
+        memset(&rbuf, 0, sizeof(rbuf));
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
+                     1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+            rc = rbuf.rep.status;
+            if (out_wid)
+                *out_wid = rbuf.rep.wid ? rbuf.rep.wid : target_wid;
+        }
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    return rc;
+}
+
 /* Launch a guest application asynchronously without blocking the HID/IPC loops.
  * SIGCHLD is ignored in main() so spawned apps auto-reap with zero zombies. */
 static int sui_spawn_app_async(const char *const *candidates) {
@@ -3018,6 +3148,20 @@ static int sui_spawn_app_async(const char *const *candidates) {
     return -1;
 }
 
+/* Single-instance activation for System Settings (P2-LIVE-17 / QA-72): if already running,
+ * focus/raise its existing SkyLight window instead of spawning a duplicate PID. */
+static int sui_launch_or_focus_settings(const char *const *candidates) {
+    pid_t existing = sui_find_running_pid("System Settings", "SystemSettings");
+    if (existing > 0) {
+        uint32_t wid = 0;
+        int rc = sui_focus_app_window("System Settings", "SystemSettings", &wid);
+        fprintf(stderr, "SYSTEMUISERVER: focused existing 'System Settings' pid=%d wid=%u rc=%d\n",
+                (int)existing, wid, rc);
+        return 0;
+    }
+    return sui_spawn_app_async(candidates);
+}
+
 static int sui_execute_menu_action(int menu_idx, const char *label, int is_submenu) {
     if (!label || !label[0])
         return -1;
@@ -3032,7 +3176,7 @@ static int sui_execute_menu_action(int menu_idx, const char *label, int is_subme
 
     if (!is_submenu && menu_idx == 0) {
         if (strcmp(label, "System Settings...") == 0 || strcmp(label, "About This Eden") == 0) {
-            return sui_spawn_app_async(kSystemSettingsPaths);
+            return sui_launch_or_focus_settings(kSystemSettingsPaths);
         }
         if (strcmp(label, "Lock Screen") == 0) {
             (void)notify_post("org.edenos.loginwindow.lockScreen");
@@ -3042,7 +3186,7 @@ static int sui_execute_menu_action(int menu_idx, const char *label, int is_subme
         }
     } else if (is_submenu) {
         if (strcmp(label, "SystemSettings.app") == 0 || strcmp(label, "System Settings.app") == 0) {
-            return sui_spawn_app_async(kSystemSettingsPaths);
+            return sui_launch_or_focus_settings(kSystemSettingsPaths);
         }
         if (strcmp(label, "Alacritty.app") == 0) {
             return sui_spawn_app_async(kAlacrittyPaths);
@@ -4236,7 +4380,11 @@ static void sui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef e
 }
 
 static int sui_query_display_geometry(int *out_w_px, int *out_h_px, double *out_scale) {
-    if (g_carender == MACH_PORT_NULL)
+    if (g_carender == MACH_PORT_NULL && sui_refresh_carender_port() != 0)
+        return -1;
+
+    mach_port_t rp = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp) != KERN_SUCCESS)
         return -1;
 
     union {
@@ -4245,16 +4393,22 @@ static int sui_query_display_geometry(int *out_w_px, int *out_h_px, double *out_
         uint8_t pad[sizeof(ca_msg_desktop_ctrl_rep_t) + 64];
     } u;
     memset(&u, 0, sizeof(u));
-    mach_port_t rp = mig_get_reply_port();
     u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
     u.req.header.msgh_size = sizeof(u.req);
     u.req.header.msgh_remote_port = g_carender;
     u.req.header.msgh_local_port = rp;
     u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
     u.req.action = CA_DESKTOP_ACT_QUERY;
-    if (mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
-                 sizeof(u.req), sizeof(u), rp, 2000, MACH_PORT_NULL) != KERN_SUCCESS ||
-        u.rep.disp_width == 0 || u.rep.disp_height == 0)
+    kern_return_t kr =
+        mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
+                 sizeof(u.req), sizeof(u), rp, 2000, MACH_PORT_NULL);
+    mach_port_destroy(mach_task_self(), rp);
+    if (kr != KERN_SUCCESS) {
+        if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT)
+            (void)sui_refresh_carender_port();
+        return -1;
+    }
+    if (u.rep.disp_width == 0 || u.rep.disp_height == 0)
         return -1;
 
     if (out_w_px)
@@ -4393,20 +4547,23 @@ int main(int argc, char **argv) {
 
     (void)mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_dead_port);
 
-    /* Wait (bounded up to 5s, 100ms backoff) for SkyLightServer to publish live
-     * display dimensions so we never lock onto hardcoded 1280x800 on slower boots. */
+    /* Wait (bounded up to 90s, 200ms backoff, returning immediately on first valid display)
+     * for SkyLightServer to publish live display dimensions on slow amd64 TCG cold boots
+     * (P1-LIVE-35 / QA-69), adding 0ms latency on fast arm64 HVF boots. */
     int disp_ready = 0;
-    for (int attempt = 0; attempt < 50 && !g_stop; attempt++) {
+    for (int attempt = 0; attempt < 450 && !g_stop; attempt++) {
         int q_w = 0, q_h = 0;
         double q_scale = 1.0;
-        if (sui_query_display_geometry(&q_w, &q_h, &q_scale) == 0) {
+        if (sui_query_display_geometry(&q_w, &q_h, &q_scale) == 0 && q_w > 0 && q_h > 0) {
             g_disp_w_px = q_w;
             g_disp_h_px = q_h;
             g_scale = q_scale;
             disp_ready = 1;
             break;
         }
-        usleep(100000);
+        if (attempt > 0 && (attempt % 25) == 0)
+            (void)sui_refresh_carender_port();
+        usleep(200000);
     }
     if (!disp_ready) {
         double backing_scale = 1.0;
@@ -4428,10 +4585,11 @@ int main(int argc, char **argv) {
     if (g_strip_x < 0)
         g_strip_x = 0;
 
-    /* Create menu bar strip window (retry briefly if SkyLightServer is busy on first frame) */
+    /* Create menu bar strip window (bounded up to 30s = 150 * 200ms for slow TCG boots;
+     * re-fetches SLSMainConnectionID() on each attempt). */
     CGRect localR = CGRectMake(0, 0, (CGFloat)hm_pt_to_px((double)SUI_STRIP_W, g_scale),
                                (CGFloat)hm_pt_to_px((double)SUI_STRIP_H, g_scale));
-    for (int attempt = 0; attempt < 25 && !g_stop; attempt++) {
+    for (int attempt = 0; attempt < 150 && !g_stop; attempt++) {
         g_cid = SLSMainConnectionID();
         CGSRegionRef rgn = NULL;
         if (g_cid != 0 && SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn) {

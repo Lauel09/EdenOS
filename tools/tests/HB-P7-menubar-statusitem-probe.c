@@ -20,6 +20,7 @@
 #include <math.h>
 #include <signal.h>
 #include <time.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
@@ -906,6 +907,82 @@ int main(void)
                      qx.net_up, qx.wifi_up, qx.ipv4_str);
         }
         report_check("SUI_NETWORK_NON_LOOPBACK", ok, det);
+    }
+
+    /* ---- Check 12: SUI_SINGLE_INSTANCE_SETTINGS (P2-LIVE-17 / QA-72) ---- */
+    {
+        int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+        int before_cnt = 0, after_cnt = 0;
+        pid_t before_pid = 0, after_pid = 0;
+        /* Wait briefly for Check 8's System Settings spawn to be visible in process table */
+        for (int tries = 0; tries < 20; tries++) {
+            size_t sz = 0;
+            before_cnt = 0;
+            before_pid = 0;
+            if (sysctl(mib, 3, NULL, &sz, NULL, 0) == 0 && sz > 0) {
+                sz += sz / 8 + sizeof(struct kinfo_proc) * 4;
+                struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz);
+                if (procs) {
+                    if (sysctl(mib, 3, procs, &sz, NULL, 0) == 0) {
+                        int n = (int)(sz / sizeof(struct kinfo_proc));
+                        for (int i = 0; i < n; i++) {
+                            const char *c = procs[i].kp_proc.p_comm;
+                            if (procs[i].kp_proc.p_pid > 1 &&
+                                (strcasecmp(c, "System Settings") == 0 ||
+                                 strcasecmp(c, "SystemSettings") == 0)) {
+                                if (before_pid == 0)
+                                    before_pid = procs[i].kp_proc.p_pid;
+                                before_cnt++;
+                            }
+                        }
+                    }
+                    free(procs);
+                }
+            }
+            if (before_cnt >= 1)
+                break;
+            usleep(100000);
+        }
+
+        /* Trigger both About This Eden (row 0) and System Settings... (row 2) while running */
+        sui_msg_action_rep_t ar1, ar2;
+        memset(&ar1, 0, sizeof(ar1));
+        memset(&ar2, 0, sizeof(ar2));
+        int about_ok = (sui_dispatch_action(sui, SUI_ACT_OPEN_MENU, 0, 0, 0.0f, &ar1) == 0 &&
+                        sui_dispatch_action(sui, SUI_ACT_ACTIVATE_MENU_ROW, 0, 0, 0.0f, &ar1) == 0 &&
+                        ar1.status == 0);
+        int set_ok = (sui_dispatch_action(sui, SUI_ACT_OPEN_MENU, 0, 0, 0.0f, &ar2) == 0 &&
+                      sui_dispatch_action(sui, SUI_ACT_ACTIVATE_MENU_ROW, 2, 0, 0.0f, &ar2) == 0 &&
+                      ar2.status == 0);
+        usleep(400000);
+
+        size_t sz2 = 0;
+        if (sysctl(mib, 3, NULL, &sz2, NULL, 0) == 0 && sz2 > 0) {
+            sz2 += sz2 / 8 + sizeof(struct kinfo_proc) * 4;
+            struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz2);
+            if (procs) {
+                if (sysctl(mib, 3, procs, &sz2, NULL, 0) == 0) {
+                    int n = (int)(sz2 / sizeof(struct kinfo_proc));
+                    for (int i = 0; i < n; i++) {
+                        const char *c = procs[i].kp_proc.p_comm;
+                        if (procs[i].kp_proc.p_pid > 1 &&
+                            (strcasecmp(c, "System Settings") == 0 ||
+                             strcasecmp(c, "SystemSettings") == 0)) {
+                            if (after_pid == 0)
+                                after_pid = procs[i].kp_proc.p_pid;
+                            after_cnt++;
+                        }
+                    }
+                }
+                free(procs);
+            }
+        }
+
+        int ok = (before_cnt == 1 && after_cnt == 1 && before_pid == after_pid && about_ok && set_ok);
+        char det[256];
+        snprintf(det, sizeof(det), "before=%d(pid=%d) after=%d(pid=%d) about=%d settings=%d",
+                 before_cnt, (int)before_pid, after_cnt, (int)after_pid, about_ok, set_ok);
+        report_check("SUI_SINGLE_INSTANCE_SETTINGS", ok, det);
     }
 
     printf("HB-P7-MENUBAR-STATUSITEM-PROBE: FAILS=%d\n", g_fails);
