@@ -769,6 +769,7 @@ typedef struct {
     double curY;
     uint32_t prevBtnMask;
     AppKitHIDSenderBtn senderBtns[16];
+    uint8_t modKeysDown;
     NSUInteger modFlags;
     NSTimeInterval lastClickTime;
     NSTimeInterval lastRightClickTime;
@@ -1144,6 +1145,107 @@ static void appkit_hid_map_usage(uint32_t usage, BOOL shift, unsigned short *out
     }
 }
 
+__attribute__((visibility("default")))
+BOOL _appkit_hid_update_modifiers(uint8_t *modKeysDown, uint32_t usage, BOOL down,
+                                  NSUInteger *outModFlags, unsigned short *outKeyCode) {
+    if (usage < 0xE0 || usage > 0xE7)
+        return NO;
+    static const unsigned short modKC[8] = {
+        0x3B, /* 0xE0 Left Control */
+        0x38, /* 0xE1 Left Shift */
+        0x3A, /* 0xE2 Left Option */
+        0x37, /* 0xE3 Left Command */
+        0x3E, /* 0xE4 Right Control */
+        0x3C, /* 0xE5 Right Shift */
+        0x3D, /* 0xE6 Right Option */
+        0x36  /* 0xE7 Right Command */
+    };
+    uint8_t bit = (uint8_t)(1u << (usage - 0xE0));
+    if (modKeysDown != NULL) {
+        if (down)
+            *modKeysDown |= bit;
+        else
+            *modKeysDown &= (uint8_t)~bit;
+        if (outModFlags != NULL) {
+            NSUInteger flags = *outModFlags & ~(NSControlKeyMask | NSShiftKeyMask |
+                                                NSAlternateKeyMask | NSCommandKeyMask);
+            if (*modKeysDown & 0x11u)
+                flags |= NSControlKeyMask;
+            if (*modKeysDown & 0x22u)
+                flags |= NSShiftKeyMask;
+            if (*modKeysDown & 0x44u)
+                flags |= NSAlternateKeyMask;
+            if (*modKeysDown & 0x88u)
+                flags |= NSCommandKeyMask;
+            *outModFlags = flags;
+        }
+    }
+    if (outKeyCode != NULL)
+        *outKeyCode = modKC[usage - 0xE0];
+    return YES;
+}
+
+__attribute__((visibility("default")))
+void _appkit_hid_translate_key(uint32_t usage, NSUInteger modFlags,
+                               unsigned short *outKeyCode,
+                               uint8_t *outChar, uint8_t *outCharIg,
+                               BOOL *outHasChar, BOOL *outHasCharIg) {
+    unsigned short kc = 0;
+    char ch = 0, chIg = 0;
+    BOOL shift = (modFlags & NSShiftKeyMask) != 0;
+    appkit_hid_map_usage(usage, shift, &kc, &ch, &chIg);
+    BOOL hasChar = (ch != 0);
+    BOOL hasCharIg = (chIg != 0);
+
+    if ((modFlags & NSControlKeyMask) && !(modFlags & NSCommandKeyMask) && hasChar) {
+        if (ch >= 'a' && ch <= 'z') {
+            ch = (char)(ch - 'a' + 1);
+        } else if (ch >= 'A' && ch <= 'Z') {
+            ch = (char)(ch - 'A' + 1);
+        } else if (ch == '@' || ch == ' ') {
+            ch = 0x00;
+        } else if (ch == '[') {
+            ch = 0x1B;
+        } else if (ch == '\\') {
+            ch = 0x1C;
+        } else if (ch == ']') {
+            ch = 0x1D;
+        } else if (ch == '^') {
+            ch = 0x1E;
+        } else if (ch == '_') {
+            ch = 0x1F;
+        } else if (ch == '?') {
+            ch = 0x7F;
+        }
+    }
+
+    if (outKeyCode != NULL)
+        *outKeyCode = kc;
+    if (outChar != NULL)
+        *outChar = (uint8_t)ch;
+    if (outCharIg != NULL)
+        *outCharIg = (uint8_t)chIg;
+    if (outHasChar != NULL)
+        *outHasChar = hasChar;
+    if (outHasCharIg != NULL)
+        *outHasCharIg = hasCharIg;
+}
+
+__attribute__((visibility("default")))
+BOOL _appkit_should_create_menubar_window(BOOL skyLightAvailable, BOOL hasMainMenu) {
+    return (!skyLightAvailable && hasMainMenu);
+}
+
+static BOOL appkit_system_owns_menubar(void) {
+    mach_port_t port = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &port) == KERN_SUCCESS &&
+        port != MACH_PORT_NULL) {
+        mach_port_deallocate(mach_task_self(), port);
+        return YES;
+    }
+    return NO;
+}
+
 static int g_trace_pointer = 0;
 
 -(BOOL)_ownsShieldingWindow {
@@ -1418,19 +1520,10 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         CFIndex usage = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsage);
         CFIndex down = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardDown);
         if(page == 0x07) {
-            NSUInteger modBit = 0;
-            switch((uint32_t)usage) {
-                case 0xE0: case 0xE4: modBit = NSControlKeyMask; break;
-                case 0xE1: case 0xE5: modBit = NSShiftKeyMask; break;
-                case 0xE2: case 0xE6: modBit = NSAlternateKeyMask; break;
-                case 0xE3: case 0xE7: modBit = NSCommandKeyMask; break;
-                default: break;
-            }
-            if(modBit != 0) {
-                if(down)
-                    st->modFlags |= modBit;
-                else
-                    st->modFlags &= ~modBit;
+            unsigned short modKeyCode = 0;
+            BOOL isModKey = _appkit_hid_update_modifiers(&st->modKeysDown, (uint32_t)usage,
+                                                         (down != 0), &st->modFlags, &modKeyCode);
+            if (isModKey) {
                 [disp _setModifierFlags:st->modFlags];
             }
 
@@ -1477,7 +1570,7 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
             }
 
             if (deliverKey && win != nil) {
-                if(modBit != 0) {
+                if (isModKey) {
                     NSEvent *e = [NSEvent keyEventWithType:NSFlagsChanged
                                                   location:NSZeroPoint
                                              modifierFlags:st->modFlags
@@ -1485,18 +1578,21 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                                                 characters:@""
                                charactersIgnoringModifiers:@""
                                                  isARepeat:NO
-                                                   keyCode:0];
+                                                   keyCode:modKeyCode];
                     [disp postEvent:e atStart:NO];
                     posted = YES;
                 } else {
                     unsigned short kc = 0;
-                    char ch = 0, chIg = 0;
-                    BOOL shift = (st->modFlags & NSShiftKeyMask) != 0;
-                    appkit_hid_map_usage((uint32_t)usage, shift, &kc, &ch, &chIg);
-                    char s1[2] = { ch, 0 };
-                    char s2[2] = { chIg, 0 };
-                    NSString *chars = ch ? [NSString stringWithUTF8String:s1] : @"";
-                    NSString *charsIg = chIg ? [NSString stringWithUTF8String:s2] : @"";
+                    uint8_t ch = 0, chIg = 0;
+                    BOOL hasChar = NO, hasCharIg = NO;
+                    _appkit_hid_translate_key((uint32_t)usage, st->modFlags,
+                                              &kc, &ch, &chIg, &hasChar, &hasCharIg);
+                    NSString *chars = hasChar
+                        ? [[[NSString alloc] initWithBytes:&ch length:1 encoding:NSUTF8StringEncoding] autorelease]
+                        : @"";
+                    NSString *charsIg = hasCharIg
+                        ? [[[NSString alloc] initWithBytes:&chIg length:1 encoding:NSUTF8StringEncoding] autorelease]
+                        : @"";
                     NSEvent *e = [NSEvent keyEventWithType:(down ? NSKeyDown : NSKeyUp)
                                                   location:NSZeroPoint
                                              modifierFlags:st->modFlags
@@ -1911,8 +2007,15 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 -(void)_updateMenuBarWindow {
-    if(_mainMenu == nil)
+    if(!_appkit_should_create_menubar_window(appkit_system_owns_menubar(), (_mainMenu != nil))) {
+        if(_menuBarWindow != nil) {
+            [_menuBarWindow orderOut:nil];
+            [_menuBarWindow close];
+            [_menuBarWindow release];
+            _menuBarWindow = nil;
+        }
         return;
+    }
     CGDirectDisplayID did = SLMainDisplayID();
     CGFloat dispW = (did != 0) ? (CGFloat)SLDisplayPixelsWide(did) : 1280.0;
     CGFloat dispH = (did != 0) ? (CGFloat)SLDisplayPixelsHigh(did) : 800.0;
@@ -2275,6 +2378,8 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 -(BOOL)_handleMenuBarMouseDown:(NSEvent *)event {
+   if(appkit_system_owns_menubar())
+    return NO;
    if(_mainMenu==nil)
     return NO;
    if(![NSMenu menuBarVisible])

@@ -7,6 +7,7 @@
  * - NSPasteboard copy/write/read hardening & nil-argument safety
  */
 
+#import <AppKit/NSEvent.h>
 #import <AppKit/NSPasteboard.h>
 #import <Foundation/Foundation.h>
 #include <stdint.h>
@@ -36,6 +37,12 @@ extern BOOL _appkit_should_deliver_pointer(double x, double y, double backingSca
 extern BOOL _appkit_should_deliver_keyboard(BOOL shieldActive, BOOL processOwnsShield,
                                             BOOL switcherActive, uint32_t focusedWid,
                                             BOOL (^ownsWid)(uint32_t wid));
+extern BOOL _appkit_hid_update_modifiers(uint8_t *modKeysDown, uint32_t usage, BOOL down,
+                                         NSUInteger *outModFlags, unsigned short *outKeyCode);
+extern void _appkit_hid_translate_key(uint32_t usage, NSUInteger modFlags,
+                                      unsigned short *outKeyCode, uint8_t *outChar,
+                                      uint8_t *outCharIg, BOOL *outHasChar, BOOL *outHasCharIg);
+extern BOOL _appkit_should_create_menubar_window(BOOL skyLightAvailable, BOOL hasMainMenu);
 
 static int g_fails = 0;
 
@@ -196,6 +203,89 @@ int main(int argc, const char *argv[]) {
     NSArray *types = [pb types];
     check_cond(types != nil && [types count] > 0, "pasteboard_types_non_empty");
     [pb releaseGlobally];
+
+    /* 7. P1-LIVE-25 (QA-48): Ctrl modifier tracking & control-char translation */
+    uint8_t modDown = 0;
+    NSUInteger mods = 0;
+    unsigned short modKC = 0;
+    check_cond(_appkit_hid_update_modifiers(&modDown, 0xE0, YES, &mods, &modKC) &&
+                   (mods & NSControlKeyMask) != 0 && modKC == 0x3B,
+               "left_ctrl_sets_control_mask_and_kc_0x3b");
+    check_cond(_appkit_hid_update_modifiers(&modDown, 0xE4, YES, &mods, &modKC) &&
+                   (mods & NSControlKeyMask) != 0 && modKC == 0x3E,
+               "right_ctrl_sets_control_mask_and_kc_0x3e");
+    check_cond(_appkit_hid_update_modifiers(&modDown, 0xE0, NO, &mods, &modKC) &&
+                   (mods & NSControlKeyMask) != 0,
+               "releasing_left_ctrl_keeps_mask_while_right_ctrl_held");
+    check_cond(_appkit_hid_update_modifiers(&modDown, 0xE4, NO, &mods, &modKC) &&
+                   (mods & NSControlKeyMask) == 0,
+               "releasing_both_ctrls_clears_control_mask");
+
+    unsigned short kc = 0;
+    uint8_t ch = 0, chIg = 0;
+    BOOL hasCh = NO, hasChIg = NO;
+
+    /* Ctrl+C (HID 0x06) -> 0x03, charactersIgnoringModifiers='c' */
+    _appkit_hid_translate_key(0x06, NSControlKeyMask, &kc, &ch, &chIg, &hasCh, &hasChIg);
+    check_cond(hasCh && ch == 0x03 && hasChIg && chIg == 'c' && kc == 0x08,
+               "ctrl_c_translates_to_0x03_preserving_c");
+
+    /* Ctrl+L (HID 0x0F) -> 0x0C, charactersIgnoringModifiers='l' */
+    _appkit_hid_translate_key(0x0F, NSControlKeyMask, &kc, &ch, &chIg, &hasCh, &hasChIg);
+    check_cond(hasCh && ch == 0x0C && hasChIg && chIg == 'l' && kc == 0x25,
+               "ctrl_l_translates_to_0x0c_preserving_l");
+
+    /* Ctrl+D (HID 0x07) -> 0x04, charactersIgnoringModifiers='d' */
+    _appkit_hid_translate_key(0x07, NSControlKeyMask, &kc, &ch, &chIg, &hasCh, &hasChIg);
+    check_cond(hasCh && ch == 0x04 && hasChIg && chIg == 'd' && kc == 0x02,
+               "ctrl_d_translates_to_0x04_preserving_d");
+
+    /* Ctrl+Z (HID 0x1D) -> 0x1A, charactersIgnoringModifiers='z' */
+    _appkit_hid_translate_key(0x1D, NSControlKeyMask, &kc, &ch, &chIg, &hasCh, &hasChIg);
+    check_cond(hasCh && ch == 0x1A && hasChIg && chIg == 'z' && kc == 0x06,
+               "ctrl_z_translates_to_0x1a_preserving_z");
+
+    /* Ctrl+[ (HID 0x2F) -> 0x1B, charactersIgnoringModifiers='[' */
+    _appkit_hid_translate_key(0x2F, NSControlKeyMask, &kc, &ch, &chIg, &hasCh, &hasChIg);
+    check_cond(hasCh && ch == 0x1B && hasChIg && chIg == '[', "ctrl_lbracket_translates_to_0x1b");
+
+    /* Ctrl+Shift+2 (@, HID 0x1F) -> 0x00, hasCh=YES */
+    _appkit_hid_translate_key(0x1F, NSControlKeyMask | NSShiftKeyMask, &kc, &ch, &chIg, &hasCh,
+                              &hasChIg);
+    check_cond(hasCh && ch == 0x00 && hasChIg && chIg == '2', "ctrl_at_translates_to_nul_0x00");
+
+    /* Cmd+C (NSCommandKeyMask) must NOT be control-translated */
+    _appkit_hid_translate_key(0x06, NSCommandKeyMask | NSControlKeyMask, &kc, &ch, &chIg, &hasCh,
+                              &hasChIg);
+    check_cond(hasCh && ch == 'c' && hasChIg && chIg == 'c',
+               "cmd_ctrl_c_does_not_control_translate");
+
+    /* NSEvent roundtrip with Ctrl+C (0x03) and NSControlKeyMask */
+    uint8_t ctrlC = 0x03;
+    NSString *ctrlCStr = [[[NSString alloc] initWithBytes:&ctrlC
+                                                   length:1
+                                                 encoding:NSUTF8StringEncoding] autorelease];
+    NSEvent *ctrlCEv = [NSEvent keyEventWithType:NSKeyDown
+                                        location:NSZeroPoint
+                                   modifierFlags:NSControlKeyMask
+                                          window:nil
+                                      characters:ctrlCStr
+                     charactersIgnoringModifiers:@"c"
+                                       isARepeat:NO
+                                         keyCode:0x08];
+    check_cond(ctrlCEv != nil && ([ctrlCEv modifierFlags] & NSControlKeyMask) != 0 &&
+                   [[ctrlCEv characters] length] == 1 &&
+                   [[ctrlCEv characters] characterAtIndex:0] == 0x03 &&
+                   [[ctrlCEv charactersIgnoringModifiers] isEqualToString:@"c"],
+               "nsevent_ctrl_c_roundtrip_preserves_flag_and_chars");
+
+    /* 8. P1-LIVE-7 (QA-17 AppKit half): suppress duplicate AppKit menu bar under SkyLight */
+    check_cond(!_appkit_should_create_menubar_window(YES, YES),
+               "menubar_window_suppressed_when_skylight_active");
+    check_cond(_appkit_should_create_menubar_window(NO, YES),
+               "menubar_window_allowed_without_skylight");
+    check_cond(!_appkit_should_create_menubar_window(NO, NO),
+               "menubar_window_skipped_without_main_menu");
 
     [pool release];
     printf("SUMMARY: FAILS=%d\n", g_fails);

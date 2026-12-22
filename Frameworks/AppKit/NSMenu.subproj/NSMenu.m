@@ -477,6 +477,7 @@ static BOOL _menuBarVisible=YES;
     [view setHighlightedIndex:-1];
     {
         [window orderOut:nil];
+        [window close];
         [window release];
     }
    }
@@ -497,9 +498,18 @@ static BOOL _menuBarVisible=YES;
    BOOL sawUpOutside = NO;
    while(_isTracking){
     NSEvent *event=[NSApp nextEventMatchingMask:
-        (NSLeftMouseDownMask|NSLeftMouseUpMask|NSLeftMouseDraggedMask|NSMouseMovedMask)
+        (NSLeftMouseDownMask|NSLeftMouseUpMask|NSLeftMouseDraggedMask|NSMouseMovedMask|
+         NSRightMouseDownMask|NSKeyDownMask|NSAppKitDefinedMask)
         untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
         inMode:NSEventTrackingRunLoopMode dequeue:YES];
+
+    if(event!=nil){
+     NSEventType etype=[event type];
+     if(etype==NSAppKitDefined && [event subtype]==NSApplicationDeactivated)
+      break;
+     if(etype==NSKeyDown && [event keyCode]==0x35)
+      break;
+    }
 
     location=[window convertScreenToBase:[NSEvent mouseLocation]];
     location=[view convertPoint:location fromView:nil];
@@ -531,7 +541,7 @@ static BOOL _menuBarVisible=YES;
      }
      break;
     }
-    if(event!=nil && [event type]==NSLeftMouseDown && sawUpOutside){
+    if(event!=nil && ([event type]==NSLeftMouseDown || [event type]==NSRightMouseDown) && sawUpOutside){
      if(item==nil)
       break;
     }
