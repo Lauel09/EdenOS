@@ -11,29 +11,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSPortNameServer
 
-+(NSPortNameServer *)systemDefaultPortNameServer {
-   NSUnimplementedMethod();
-   return 0;
++ (NSPortNameServer *)systemDefaultPortNameServer {
+    return [NSMachBootstrapServer sharedInstance];
 }
 
--(NSPort *)portForName:(NSString *)name host:(NSString *)host {
-   NSUnimplementedMethod();
-   return 0;
+- (NSPort *)portForName:(NSString *)name host:(NSString *)host {
+    NSInvalidAbstractInvocation();
+    return nil;
 }
 
--(NSPort *)portForName:(NSString *)name {
-   NSUnimplementedMethod();
-   return 0;
+- (NSPort *)portForName:(NSString *)name {
+    return [self portForName:name host:nil];
 }
 
--(BOOL)registerPort:(NSPort *)port name:(NSString *)name {
-   NSUnimplementedMethod();
-   return 0;
+- (BOOL)registerPort:(NSPort *)port name:(NSString *)name {
+    NSInvalidAbstractInvocation();
+    return NO;
 }
 
--(BOOL)removePortForName:(NSString *)name {
-   NSUnimplementedMethod();
-   return 0;
+- (BOOL)removePortForName:(NSString *)name {
+    NSInvalidAbstractInvocation();
+    return NO;
 }
 
 @end

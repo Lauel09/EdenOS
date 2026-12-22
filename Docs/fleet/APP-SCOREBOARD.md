@@ -6,7 +6,7 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 |---:|---|---|---|---|---|---|
 | 1 | `alacritty` 0.17.0 | run a shell command and scroll its output | 0 / 0 | PASS (`81581f724`) | PASS (`81581f724`) | PASS (`81581f724`) |
 | 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 11 | PASS (`289c2737d`) | FAIL (`APP-HEXFIEND-1`: bytes unchanged after edit+Cmd+S) | PASS (`289c2737d`) |
-| 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | PASS (`289c2737d`) | FAIL (`APP-MACVIM-1`: edit+:wq did not write token) | PASS (`289c2737d`) |
+| 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | FAIL (`APP-MACVIM-1`: NSConnection fixed; SIGABRT in AppKit startup) | FAIL (`APP-MACVIM-1`) | FAIL (`APP-MACVIM-1`) |
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 5 | ? | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 0 / 16 | ? | ? | ? |
 | 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 4 / 69 | ? | ? | ? |

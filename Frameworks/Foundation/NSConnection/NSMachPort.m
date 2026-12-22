@@ -269,17 +269,16 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
                     break;
                 if (parsed == nil)
                     parsed = [NSMutableArray array];
-                dispatch_data_t data = NULL;
-                if (desc->out_of_line.size > 0) {
-                    void *copy = malloc(desc->out_of_line.size);
-                    if (copy != NULL) {
-                        memcpy(copy, desc->out_of_line.address, desc->out_of_line.size);
-                        data = dispatch_data_create(copy, desc->out_of_line.size, NULL, DISPATCH_DATA_DESTRUCTOR_FREE);
-                    }
+                NSData *data = nil;
+                if (desc->out_of_line.size > 0 && desc->out_of_line.address != NULL) {
+                    data = [NSData dataWithBytes:desc->out_of_line.address length:desc->out_of_line.size];
+                    vm_deallocate(mach_task_self(),
+                                  (vm_address_t)desc->out_of_line.address,
+                                  (vm_size_t)desc->out_of_line.size);
                 } else {
-                    data = dispatch_data_create("", 0, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+                    data = [NSData data];
                 }
-                if (data != NULL)
+                if (data != nil)
                     [parsed addObject:data];
                 descPtr += sizeof(mach_msg_ool_descriptor_t);
             } else if (type == MACH_MSG_PORT_DESCRIPTOR) {
@@ -440,6 +439,11 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
     [self scheduleInRunLoop:runLoop forMode:mode];
 }
 
+- (void)removeConnection:(NSConnection *)connection fromRunLoop:(NSRunLoop *)runLoop forMode:(NSString *)mode
+{
+    [self removeFromRunLoop:runLoop forMode:mode];
+}
+
 - (void)removeConnection:(NSConnection *)connection toRunLoop:(NSRunLoop *)runLoop forMode:(NSString *)mode
 {
     [self removeFromRunLoop:runLoop forMode:mode];
@@ -590,26 +594,40 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
 {
     if (!_valid)
         return;
-    mach_msg_size_t capacity = 1048576;
-    void *buffer = malloc(capacity);
-    if (buffer == NULL)
-        return;
+    unsigned char stackBuf[4096];
+    void *heapBuf = NULL;
+    mach_msg_size_t heapCap = 0;
     for (;;) {
-        mach_msg_header_t *header = (mach_msg_header_t *)buffer;
-        header->msgh_size = capacity;
-        kern_return_t kr = mach_msg(header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, capacity, _machPort, 0, MACH_PORT_NULL);
+        void *buf = heapBuf != NULL ? heapBuf : (void *)stackBuf;
+        mach_msg_size_t cap = heapBuf != NULL ? heapCap : (mach_msg_size_t)sizeof(stackBuf);
+        mach_msg_header_t *header = (mach_msg_header_t *)buf;
+        header->msgh_size = cap;
+        kern_return_t kr = mach_msg(header,
+                                    MACH_RCV_MSG | MACH_RCV_TIMEOUT | MACH_RCV_LARGE,
+                                    0, cap, _machPort, 0, MACH_PORT_NULL);
+        if (kr == MACH_RCV_TOO_LARGE) {
+            mach_msg_size_t needed = header->msgh_size + (mach_msg_size_t)sizeof(mach_msg_trailer_t) + 64;
+            void *grown = realloc(heapBuf, needed);
+            if (grown == NULL)
+                break;
+            heapBuf = grown;
+            heapCap = needed;
+            continue;
+        }
         if (kr != KERN_SUCCESS)
             break;
-        void *copy = malloc(header->msgh_size != 0 ? header->msgh_size : sizeof(mach_msg_header_t));
+        mach_msg_size_t msgLen = header->msgh_size != 0 ? header->msgh_size : (mach_msg_size_t)sizeof(mach_msg_header_t);
+        void *copy = malloc(msgLen);
         if (copy != NULL) {
-            memcpy(copy, buffer, header->msgh_size);
-            [self _deliverMachMessage:copy size:(CFIndex)header->msgh_size];
+            memcpy(copy, buf, msgLen);
+            [self _deliverMachMessage:copy size:(CFIndex)msgLen];
             free(copy);
         }
         if (!_valid)
             break;
     }
-    free(buffer);
+    if (heapBuf != NULL)
+        free(heapBuf);
 }
 
 @end

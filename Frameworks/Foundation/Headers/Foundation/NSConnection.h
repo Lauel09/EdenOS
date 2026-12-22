@@ -9,10 +9,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSDate.h>
 #import <Foundation/NSMapTable.h>
 
-@class NSPortNameServer, NSPort, NSRunLoop, NSDistantObject, NSMutableArray, NSMutableDictionary;
+@class NSPortNameServer, NSPort, NSPortMessage, NSRunLoop, NSDistantObject, NSMutableArray, NSMutableDictionary;
 
 FOUNDATION_EXPORT NSString *const NSConnectionReplyMode;
 FOUNDATION_EXPORT NSString *const NSConnectionDidDieNotification;
+FOUNDATION_EXPORT NSString *const NSPortTimeoutException;
+FOUNDATION_EXPORT NSString *const NSObjectInaccessibleException;
+FOUNDATION_EXPORT NSString *const NSObjectNotAvailableException;
 
 @interface NSConnection : NSObject {
     NSPort *_receivePort;
@@ -25,6 +28,15 @@ FOUNDATION_EXPORT NSString *const NSConnectionDidDieNotification;
     NSTimeInterval _requestTimeout;
     NSMutableArray *_requestModes;
     NSMutableDictionary *_statistics;
+    id _rootObject;
+    NSString *_registeredName;
+    NSPortNameServer *_registeredNameServer;
+    NSMutableArray *_runLoops;
+    NSMutableDictionary *_localObjects;
+    NSMutableDictionary *_peerConnections;
+    NSMutableDictionary *_pendingReplies;
+    uint64_t _nextWireID;
+    BOOL _isPeerChild;
 }
 
 + (NSArray *)allConnections;
@@ -37,6 +49,9 @@ FOUNDATION_EXPORT NSString *const NSConnectionDidDieNotification;
 
 + (NSConnection *)connectionWithRegisteredName:(NSString *)name host:(NSString *)hostName usingNameServer:(NSPortNameServer *)nameServer;
 + (NSConnection *)connectionWithRegisteredName:(NSString *)name host:(NSString *)hostName;
+
++ (NSConnection *)serviceConnectionWithName:(NSString *)name rootObject:(id)root usingNameServer:(NSPortNameServer *)server;
++ (NSConnection *)serviceConnectionWithName:(NSString *)name rootObject:(id)root;
 
 + (NSDistantObject *)rootProxyForConnectionWithRegisteredName:(NSString *)name host:(NSString *)hostName usingNameServer:(NSPortNameServer *)nameServer;
 + (NSDistantObject *)rootProxyForConnectionWithRegisteredName:(NSString *)name host:(NSString *)hostName;
@@ -86,5 +101,7 @@ FOUNDATION_EXPORT NSString *const NSConnectionDidDieNotification;
 - (BOOL)registerName:(NSString *)name;
 
 - (NSDictionary *)statistics;
+
+- (void)handlePortMessage:(NSPortMessage *)portMessage;
 
 @end

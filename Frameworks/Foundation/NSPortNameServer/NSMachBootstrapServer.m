@@ -53,10 +53,12 @@ static NSMutableDictionary *s_localBootstrapRegistry = nil;
         return nil;
     }
 
-    mach_port_t servicePort = MACH_PORT_NULL;
-    kern_return_t kr = bootstrap_look_up(bootstrap_port, cname, &servicePort);
-    if (kr == KERN_SUCCESS && servicePort != MACH_PORT_NULL) {
-        return [NSMachPort portWithMachPort:servicePort options:NSMachPortDeallocateSendRight];
+    if (bootstrap_port != MACH_PORT_NULL) {
+        mach_port_t servicePort = MACH_PORT_NULL;
+        kern_return_t kr = bootstrap_look_up(bootstrap_port, cname, &servicePort);
+        if (kr == KERN_SUCCESS && servicePort != MACH_PORT_NULL) {
+            return [NSMachPort portWithMachPort:servicePort options:NSMachPortDeallocateSendRight];
+        }
     }
 
     NSPort *local = nil;
@@ -74,6 +76,9 @@ static NSMutableDictionary *s_localBootstrapRegistry = nil;
     if (![port isKindOfClass:[NSMachPort class]]) {
         return NO;
     }
+    if (![port isValid]) {
+        return NO;
+    }
     const char *cname = [name UTF8String];
     if (cname == NULL) {
         return NO;
@@ -84,11 +89,26 @@ static NSMutableDictionary *s_localBootstrapRegistry = nil;
         return NO;
     }
 
-    kern_return_t kr = bootstrap_register(bootstrap_port, (char *)cname, mp);
-    @synchronized([NSMachBootstrapServer class]) {
-        [[NSMachBootstrapServer _localRegistry] setObject:port forKey:name];
+    if (bootstrap_port != MACH_PORT_NULL) {
+        kern_return_t kr = bootstrap_register(bootstrap_port, (char *)cname, mp);
+        if (kr != KERN_SUCCESS) {
+            return NO;
+        }
+        @synchronized([NSMachBootstrapServer class]) {
+            [[NSMachBootstrapServer _localRegistry] setObject:port forKey:name];
+        }
+        return YES;
     }
-    return (kr == KERN_SUCCESS) || YES;
+
+    @synchronized([NSMachBootstrapServer class]) {
+        NSMutableDictionary *reg = [NSMachBootstrapServer _localRegistry];
+        NSPort *existing = [reg objectForKey:name];
+        if (existing != nil && [existing isValid] && existing != port) {
+            return NO;
+        }
+        [reg setObject:port forKey:name];
+    }
+    return YES;
 }
 
 - (NSPort *)servicePortWithName:(NSString *)name
@@ -101,20 +121,25 @@ static NSMutableDictionary *s_localBootstrapRegistry = nil;
         return nil;
     }
 
-    mach_port_t servicePort = MACH_PORT_NULL;
-    kern_return_t kr = bootstrap_check_in(bootstrap_port, cname, &servicePort);
-    if (kr == KERN_SUCCESS && servicePort != MACH_PORT_NULL) {
-        return [NSMachPort portWithMachPort:servicePort options:NSMachPortDeallocateReceiveRight];
+    if (bootstrap_port != MACH_PORT_NULL) {
+        mach_port_t servicePort = MACH_PORT_NULL;
+        kern_return_t kr = bootstrap_check_in(bootstrap_port, cname, &servicePort);
+        if (kr == KERN_SUCCESS && servicePort != MACH_PORT_NULL) {
+            return [NSMachPort portWithMachPort:servicePort options:NSMachPortDeallocateReceiveRight];
+        }
     }
-    return [self portForName:name];
+    return nil;
 }
 
 - (BOOL)removePortForName:(NSString *)name
 {
-    if (name == nil) return NO;
+    if (name == nil || [name length] == 0) {
+        return NO;
+    }
     @synchronized([NSMachBootstrapServer class]) {
-        BOOL existed = ([[NSMachBootstrapServer _localRegistry] objectForKey:name] != nil);
-        [[NSMachBootstrapServer _localRegistry] removeObjectForKey:name];
+        NSMutableDictionary *reg = [NSMachBootstrapServer _localRegistry];
+        BOOL existed = ([reg objectForKey:name] != nil);
+        [reg removeObjectForKey:name];
         return existed;
     }
 }
