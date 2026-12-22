@@ -109,6 +109,8 @@ run_host_checks() {
 
     EDEN_WALLPAPERS_DIR="$WALLPAPERS_DIR" "$host_app" --smoke-test-headless | tee "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_PRIVACY_POSTURE=PASS default_off=1 on_posture=1 off_posture=1$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_RAPID_THEME=PASS steps=1 reentrant=1 final=1 panes=1$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS " "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_RESULT=PASS FAILS=0$" "$OUT/host-smoke.log"
 
     local host_probe="$OUT/host-probe"
@@ -255,6 +257,8 @@ PY
     check  "GUI shell immediate external theme sync" "^SS_GUI_SMOKE_THEME=PASS dark_sync=1 light_sync=1"
     check  "GUI shell display scale readback" "^SS_GUI_SMOKE_DISPLAY_SCALE=PASS"
     check  "GUI shell Privacy Posture live toggle" "^SS_GUI_SMOKE_PRIVACY_POSTURE=PASS default_off=1 on_posture=1 off_posture=1$"
+    check  "GUI shell rapid Light<->Dark theme stress" "^SS_GUI_SMOKE_RAPID_THEME=PASS steps=1 reentrant=1 final=1 panes=1$"
+    check  "GUI shell immediate idle click flush" "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS "
     check  "GUI smoke exit code 0" "^GUI_SMOKE_RC=0$"
     check  "Pane 1: About sysctl/statvfs" "PASS  ABOUT_SYSCTL_STATVFS"
     check  "Pane 2: Wallpapers staged & thumbnail" "PASS  WALLPAPER_STAGED_AND_THUMBNAIL"

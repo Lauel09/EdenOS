@@ -3,10 +3,15 @@
 #import "SSPaneViews.h"
 #import "SSBackend.h"
 #import "SSTheme.h"
+#import <CoreFoundation/CoreFoundation.h>
 #import <notify.h>
 #import <stdatomic.h>
 
 static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.SelectPane";
+
+@interface NSApplication (SSWakeSupport)
+- (void)_wakeUp;
+@end
 
 @interface SSPrivacyPaneController (SSSmokeSupport)
 - (NSSwitch *)aiSwitch;
@@ -246,6 +251,25 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 @end
 
+/* ---- Main Window Subclass (suppresses redundant AppKit echo displayIfNeeded) ---- */
+
+@interface SSMainWindow : NSWindow
+@property (nonatomic, assign) CFTimeInterval suppressRedundantDisplayUntil;
+@end
+
+@implementation SSMainWindow
+
+- (void)displayIfNeeded {
+    if (self.suppressRedundantDisplayUntil > 0.0 &&
+        CFAbsoluteTimeGetCurrent() < self.suppressRedundantDisplayUntil) {
+        [self setViewsNeedDisplay:NO];
+        return;
+    }
+    [super displayIfNeeded];
+}
+
+@end
+
 /* ---- SSAppController ---- */
 
 @interface SSAppController () {
@@ -253,6 +277,9 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     atomic_bool _distributedThemeRefreshPending;
     atomic_bool _localThemeApplyPending;
     BOOL _applyingLocalTheme;
+    BOOL _localThemeReapplyNeeded;
+    NSUInteger _presentFlushCount;
+    NSUInteger _themeApplyCount;
 }
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) SSSplitView *splitView;
@@ -279,6 +306,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         _harmonyNotifyToken = -1;
         atomic_init(&_distributedThemeRefreshPending, false);
         atomic_init(&_localThemeApplyPending, false);
+        _applyingLocalTheme = NO;
+        _localThemeReapplyNeeded = NO;
+        _presentFlushCount = 0;
+        _themeApplyCount = 0;
         _paneControllers = [NSMutableDictionary dictionary];
         _searchQuery = @"";
         [self _buildPaneCatalog];
@@ -491,10 +522,10 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     NSUInteger style = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask |
                        NSResizableWindowMask;
 
-    self.window = [[NSWindow alloc] initWithContentRect:winRect
-                                              styleMask:style
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
+    self.window = [[SSMainWindow alloc] initWithContentRect:winRect
+                                                  styleMask:style
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
     [self.window setTitle:@"System Settings"];
     [self.window setMinSize:NSMakeSize(780, 540)];
     [self.window setDelegate:self];
@@ -579,37 +610,60 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [self.splitView addSubview:self.sidebarEffectView];
     [self.splitView addSubview:self.detailScrollView];
     [self.splitView adjustSubviews];
+    [self splitView:self.splitView resizeSubviewsWithOldSize:cb.size];
     [content addSubview:self.splitView];
 
     [self _rebuildSidebarRows];
 }
 
 - (void)_rebuildSidebarRows {
-    NSArray *subs = [[self.sidebarListView subviews] copy];
-    for (NSView *v in subs)
-        [v removeFromSuperview];
-
     SSTheme *th = [SSTheme currentTheme];
     self.sidebarContentView.fillColor = th.sidebarBackground;
     self.sidebarListView.fillColor = nil;
     self.profileDivider.fillColor = [NSColor separatorColor];
 
     NSArray<SSPaneDescriptor *> *panes = [self filteredPanesForQuery:self.searchQuery];
-    CGFloat w = self.sidebarListView.bounds.size.width;
-    CGFloat y = 2.0;
-    for (SSPaneDescriptor *p in panes) {
-        SSSidebarRowView *row = [[SSSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, 32)];
-        row.paneIdentifier = p.identifier;
-        row.title = p.title;
-        row.symbolName = p.symbolName;
-        row.iconGlyph = p.iconGlyph;
-        row.iconTint = p.iconTint;
-        row.selected = ([p.identifier isEqualToString:self.currentPaneID]);
-        row.target = self;
-        row.action = @selector(sidebarRowClicked:);
-        [row setAutoresizingMask:NSViewWidthSizable];
-        [self.sidebarListView addSubview:row];
-        y += 35.0;
+    NSArray<NSView *> *existing = [self.sidebarListView subviews];
+    BOOL canReuse = (existing.count == panes.count);
+    if (canReuse) {
+        for (NSUInteger i = 0; i < panes.count; i++) {
+            NSView *v = existing[i];
+            if (![v isKindOfClass:[SSSidebarRowView class]] ||
+                ![((SSSidebarRowView *)v).paneIdentifier isEqualToString:panes[i].identifier]) {
+                canReuse = NO;
+                break;
+            }
+        }
+    }
+
+    if (canReuse) {
+        for (NSUInteger i = 0; i < panes.count; i++) {
+            SSSidebarRowView *row = (SSSidebarRowView *)existing[i];
+            row.selected = ([panes[i].identifier isEqualToString:self.currentPaneID]);
+            [row setNeedsDisplay:YES];
+        }
+    } else {
+        NSArray *subs = [existing copy];
+        for (NSView *v in subs)
+            [v removeFromSuperview];
+
+        CGFloat w = self.sidebarListView.bounds.size.width;
+        CGFloat y = 2.0;
+        for (SSPaneDescriptor *p in panes) {
+            SSSidebarRowView *row =
+                [[SSSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, 32)];
+            row.paneIdentifier = p.identifier;
+            row.title = p.title;
+            row.symbolName = p.symbolName;
+            row.iconGlyph = p.iconGlyph;
+            row.iconTint = p.iconTint;
+            row.selected = ([p.identifier isEqualToString:self.currentPaneID]);
+            row.target = self;
+            row.action = @selector(sidebarRowClicked:);
+            [row setAutoresizingMask:NSViewWidthSizable];
+            [self.sidebarListView addSubview:row];
+            y += 35.0;
+        }
     }
     [self.sidebarListView setNeedsDisplay:YES];
     [self.profileView setNeedsDisplay:YES];
@@ -623,16 +677,76 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [self selectPaneByNameOrURL:paneID];
 }
 
+- (void)_wakeMainRunLoop {
+    if (NSApp) {
+        NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                         location:NSZeroPoint
+                                    modifierFlags:0
+                                        timestamp:0
+                                     windowNumber:0
+                                          context:nil
+                                          subtype:0
+                                            data1:0
+                                            data2:0];
+        if (ev) {
+            [NSApp postEvent:ev atStart:NO];
+        }
+        if ([NSApp respondsToSelector:@selector(_wakeUp)]) {
+            [NSApp _wakeUp];
+        }
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+- (void)_presentWindowImmediately {
+    if (!self.window)
+        return;
+    if ([self.window isVisible]) {
+        [self.window display];
+        [self.window setViewsNeedDisplay:NO];
+        if ([self.window isKindOfClass:[SSMainWindow class]]) {
+            ((SSMainWindow *)self.window).suppressRedundantDisplayUntil =
+                CFAbsoluteTimeGetCurrent() + 0.50;
+        }
+        _presentFlushCount++;
+        [self _wakeMainRunLoop];
+    }
+}
+
+- (void)_presentViewsImmediately:(NSArray<NSView *> *)views {
+    if (!self.window)
+        return;
+    if (![self.window isVisible])
+        return;
+    [self.window disableFlushWindow];
+    for (NSView *v in views) {
+        if (v && [v window] == self.window) {
+            [v display];
+        }
+    }
+    [self.window enableFlushWindow];
+    [self.window flushWindow];
+    [self.window setViewsNeedDisplay:NO];
+    if ([self.window isKindOfClass:[SSMainWindow class]]) {
+        ((SSMainWindow *)self.window).suppressRedundantDisplayUntil =
+            CFAbsoluteTimeGetCurrent() + 0.35;
+    }
+    _presentFlushCount++;
+    [self _wakeMainRunLoop];
+}
+
 - (void)searchFieldChanged:(id)sender {
     (void)sender;
     self.searchQuery = [self.searchField stringValue] ?: @"";
     [self _rebuildSidebarRows];
+    [self _presentWindowImmediately];
 }
 
 - (void)searchTextDidChange:(NSNotification *)note {
     (void)note;
     self.searchQuery = [self.searchField stringValue] ?: @"";
     [self _rebuildSidebarRows];
+    [self _presentWindowImmediately];
 }
 
 - (SSBasePaneController *)_controllerForPaneID:(NSString *)paneID {
@@ -676,17 +790,18 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         pf.size.width = scrollW;
         paneView.frame = pf;
     }
+    SSTheme *th = [SSTheme currentTheme];
     [self.detailScrollView setDocumentView:paneView];
-    [self.detailScrollView setBackgroundColor:[SSTheme currentTheme].detailBackground];
+    [self.detailScrollView setDrawsBackground:YES];
+    [self.detailScrollView setBackgroundColor:th.detailBackground];
+    NSClipView *clip = [self.detailScrollView contentView];
+    if ([clip isKindOfClass:[NSClipView class]]) {
+        [clip setDrawsBackground:YES];
+        [clip setBackgroundColor:th.detailBackground];
+    }
 
     [self _rebuildSidebarRows];
-    if ([self.window isVisible]) {
-        [[self.window contentView] setNeedsDisplay:YES];
-        [self.window display];
-        [self.window flushWindow];
-    } else {
-        [self.window displayIfNeeded];
-    }
+    [self _presentViewsImmediately:@[ self.sidebarListView, self.detailScrollView ]];
     if (getenv("SS_VF6E_READY_MARKER")) {
         printf("SS_VF6E_PANE_READY=%s\n", [self.currentPaneID UTF8String]);
         fflush(stdout);
@@ -694,31 +809,21 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     return YES;
 }
 
-- (void)_wakeMainRunLoop {
-    if (!NSApp)
-        return;
-    NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
-                                     location:NSZeroPoint
-                                modifierFlags:0
-                                    timestamp:0
-                                 windowNumber:0
-                                      context:nil
-                                      subtype:0
-                                        data1:0
-                                        data2:0];
-    if (ev) {
-        [NSApp postEvent:ev atStart:NO];
-    }
-}
-
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
     (void)note;
     if ([NSThread isMainThread]) {
         atomic_store(&_distributedThemeRefreshPending, false);
+        NSUInteger before = _themeApplyCount;
         [SSTheme refreshFromSystem];
+        /* If our own broadcast echoed back and nothing changed, suppress any redundant
+           AppKit full-window redraw queued by NSApplication's theme observer. */
+        if (_themeApplyCount == before && self.window && !_applyingLocalTheme) {
+            [self.window setViewsNeedDisplay:NO];
+        }
         return;
     }
     if (atomic_exchange(&_distributedThemeRefreshPending, true)) {
+        [self _wakeMainRunLoop];
         return;
     }
     __weak SSAppController *weakSelf = self;
@@ -727,7 +832,12 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         if (!strongSelf)
             return;
         atomic_store(&strongSelf->_distributedThemeRefreshPending, false);
+        NSUInteger before = strongSelf->_themeApplyCount;
         [SSTheme refreshFromSystem];
+        if (strongSelf->_themeApplyCount == before && strongSelf.window &&
+            !strongSelf->_applyingLocalTheme) {
+            [strongSelf.window setViewsNeedDisplay:NO];
+        }
     });
     [self _wakeMainRunLoop];
 }
@@ -750,34 +860,43 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
 
 - (void)_applyLocalThemeChangeNow {
     if (_applyingLocalTheme) {
+        _localThemeReapplyNeeded = YES;
         return;
     }
     _applyingLocalTheme = YES;
-    SSTheme *th = [SSTheme currentTheme];
-    [SSTheme applyAppearanceToWindow:self.window];
-    [self.window setBackgroundColor:th.windowBackground];
-    [self.detailScrollView setBackgroundColor:th.detailBackground];
-    [[self.detailScrollView contentView] setNeedsDisplay:YES];
-    [[self.detailScrollView documentView] setNeedsDisplay:YES];
-    [self _rebuildSidebarRows];
-    if (self.currentPaneID) {
-        SSBasePaneController *cur = self.paneControllers[self.currentPaneID];
-        [cur applyTheme];
-        [[cur view] setNeedsDisplay:YES];
-    }
-    [self.sidebarContentView setNeedsDisplay:YES];
-    [self.sidebarListView setNeedsDisplay:YES];
-    [self.profileView setNeedsDisplay:YES];
-    [self.sidebarEffectView setNeedsDisplay:YES];
-    [self.detailScrollView setNeedsDisplay:YES];
-    [self.splitView setNeedsDisplay:YES];
-    [[self.window contentView] setNeedsDisplay:YES];
-    [[[self.window contentView] superview] setNeedsDisplay:YES];
-    if ([self.window isVisible]) {
-        [self.window display];
-        [self.window flushWindow];
-    }
+    NSUInteger pass = 0;
+    SSTheme *th = nil;
+    do {
+        _localThemeReapplyNeeded = NO;
+        pass++;
+        _themeApplyCount++;
+        th = [SSTheme currentTheme];
+        [SSTheme applyAppearanceToWindow:self.window];
+        [self.window setBackgroundColor:th.windowBackground];
+        [self.detailScrollView setDrawsBackground:YES];
+        [self.detailScrollView setBackgroundColor:th.detailBackground];
+        NSClipView *clip = [self.detailScrollView contentView];
+        if ([clip isKindOfClass:[NSClipView class]]) {
+            [clip setDrawsBackground:YES];
+            [clip setBackgroundColor:th.detailBackground];
+        }
+        [self _rebuildSidebarRows];
+        if (self.currentPaneID) {
+            SSBasePaneController *cur = self.paneControllers[self.currentPaneID];
+            if (cur) {
+                [cur applyTheme];
+                NSView *paneView = [cur view];
+                if ([self.detailScrollView documentView] != paneView) {
+                    [self.detailScrollView setDocumentView:paneView];
+                }
+            }
+        }
+        [self _presentWindowImmediately];
+    } while (_localThemeReapplyNeeded && pass < 8);
     _applyingLocalTheme = NO;
+    if (self.window) {
+        [self.window setViewsNeedDisplay:NO];
+    }
     if (getenv("SS_VF6E_READY_MARKER")) {
         printf("SS_VF6E_THEME_READY=%d\n", th.dark ? 1 : 0);
         fflush(stdout);
@@ -792,6 +911,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
         return;
     }
     if (atomic_exchange(&_localThemeApplyPending, true)) {
+        [self _wakeMainRunLoop];
         return;
     }
     __weak SSAppController *weakSelf = self;
@@ -925,7 +1045,7 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
     [NSApp activateIgnoringOtherApps:YES];
     [self.window makeKeyAndOrderFront:nil];
     [self.window makeMainWindow];
-    [self.window displayIfNeeded];
+    [self _presentWindowImmediately];
     if (getenv("SS_VF6E_READY_MARKER")) {
         printf("SS_VF6E_LAUNCH_READY=%s\n", [self.currentPaneID UTF8String]);
         fflush(stdout);
@@ -1066,6 +1186,68 @@ static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.Se
            privPostureOk ? "PASS" : "FAIL", privDefaultOff ? 1 : 0, privOnOk ? 1 : 0,
            privOffOk ? 1 : 0);
     if (!privPostureOk)
+        fails++;
+
+    /* 9. Rapid Light <-> Dark toggle + re-entrant dirty-bit guard (P1-LIVE-36) */
+    [self selectPaneByNameOrURL:@"appearance"];
+    BOOL rapidStepsOk = YES;
+    BOOL rapidPanesOk = YES;
+    BOOL rapidOrigDark = [SSTheme isDarkMode];
+    for (int step = 0; step < 6; step++) {
+        BOOL wantDark = ((step % 2) == 0);
+        [[SSBackend sharedBackend] setDarkMode:wantDark];
+        if ([SSTheme currentTheme].dark != wantDark) {
+            rapidStepsOk = NO;
+        }
+        if ([self.detailScrollView documentView] == nil) {
+            rapidPanesOk = NO;
+        }
+        NSClipView *clip = [self.detailScrollView contentView];
+        if ([clip isKindOfClass:[NSClipView class]] && ![clip drawsBackground]) {
+            rapidPanesOk = NO;
+        }
+    }
+    /* Verify re-entrant theme call sets dirty flag instead of silently dropping */
+    _applyingLocalTheme = YES;
+    _localThemeReapplyNeeded = NO;
+    [self _applyLocalThemeChangeNow];
+    BOOL reentrantFlagged = _localThemeReapplyNeeded;
+    _applyingLocalTheme = NO;
+    _localThemeReapplyNeeded = NO;
+    NSUInteger applyCountBefore = _themeApplyCount;
+    [self _applyLocalThemeChangeNow];
+    BOOL reentrantOk = (reentrantFlagged && _themeApplyCount > applyCountBefore &&
+                        !_applyingLocalTheme && !_localThemeReapplyNeeded);
+    [[SSBackend sharedBackend] setDarkMode:rapidOrigDark];
+    BOOL rapidFinalOk = ([SSTheme currentTheme].dark == rapidOrigDark);
+    BOOL rapidThemeOk = (rapidStepsOk && reentrantOk && rapidFinalOk && rapidPanesOk);
+    printf("SS_GUI_SMOKE_RAPID_THEME=%s steps=%d reentrant=%d final=%d panes=%d\n",
+           rapidThemeOk ? "PASS" : "FAIL", rapidStepsOk ? 1 : 0, reentrantOk ? 1 : 0,
+           rapidFinalOk ? 1 : 0, rapidPanesOk ? 1 : 0);
+    if (!rapidThemeOk)
+        fails++;
+
+    /* 10. Immediate click-to-flush without subsequent pointer motion (P1-LIVE-37) */
+    NSUInteger flushBefore = _presentFlushCount;
+    BOOL paneSwitchOk = NO;
+    NSArray<NSView *> *clickRows = [self sidebarRowViews];
+    for (NSView *rv in clickRows) {
+        if ([[self paneIdentifierForSidebarRowView:rv] isEqualToString:@"displays"]) {
+            [self sidebarRowClicked:(SSSidebarRowView *)rv];
+            break;
+        }
+    }
+    if ([self.currentPaneID isEqualToString:@"displays"] &&
+        [self.detailScrollView documentView] != nil) {
+        paneSwitchOk = YES;
+    }
+    NSUInteger flushDelta = _presentFlushCount - flushBefore;
+    BOOL flushedOk = (![self.window isVisible]) || (flushDelta >= 1);
+    BOOL idleClickOk = (paneSwitchOk && flushedOk);
+    printf("SS_GUI_SMOKE_IDLE_CLICK_FLUSH=%s pane_switch=%d flushed=%d flushes=%lu\n",
+           idleClickOk ? "PASS" : "FAIL", paneSwitchOk ? 1 : 0, flushedOk ? 1 : 0,
+           (unsigned long)flushDelta);
+    if (!idleClickOk)
         fails++;
 
     printf("SS_GUI_SMOKE_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);

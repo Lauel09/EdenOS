@@ -9,6 +9,8 @@ NSString *const SSDesktopPictureChangedNotification = @"com.apple.desktop.pictur
 
 static SSTheme *gCurrentTheme = nil;
 
+static NSMutableDictionary<NSString *, NSImage *> *gSymbolCache = nil;
+
 NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *tintColor) {
     if (!symbolName || symbolName.length == 0)
         return nil;
@@ -16,11 +18,32 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
             respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
         return nil;
     }
+
+    NSString *tintKey = @"default";
+    if (tintColor) {
+        NSColor *rgb = [tintColor colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+        if (!rgb)
+            rgb = tintColor;
+        CGFloat r = 0, g = 0, b = 0, a = 1;
+        [rgb getRed:&r green:&g blue:&b alpha:&a];
+        tintKey = [NSString stringWithFormat:@"%.3f,%.3f,%.3f,%.3f", r, g, b, a];
+    }
+    NSString *cacheKey =
+        [NSString stringWithFormat:@"%@|%.1f|%@", symbolName, (double)pointSize, tintKey];
+    if (!gSymbolCache) {
+        gSymbolCache = [NSMutableDictionary dictionary];
+    }
+    NSImage *cached = gSymbolCache[cacheKey];
+    if (cached) {
+        return cached;
+    }
+
     NSImage *base = [NSImage imageWithSystemSymbolName:symbolName
                               accessibilityDescription:symbolName];
     if (!base)
         return nil;
 
+    NSImage *resolved = base;
     if ([base respondsToSelector:@selector(imageWithSymbolConfiguration:)]) {
         NSImageSymbolConfiguration *cfg =
             [NSImageSymbolConfiguration configurationWithPointSize:pointSize
@@ -49,9 +72,21 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
         }
         NSImage *configured = [base imageWithSymbolConfiguration:cfg];
         if (configured)
-            return configured;
+            resolved = configured;
     }
-    return base;
+
+    /* Wrap pre-rasterized bitmap reps in a plain NSImage (_symbolName == nil) so
+       NSImage drawInRect: never re-invokes CoreUI CUICopySystemSymbolImageEx on every frame. */
+    NSSize targetSize = NSMakeSize(pointSize, pointSize);
+    NSImage *plain = [[NSImage alloc] initWithSize:targetSize];
+    for (NSImageRep *rep in [resolved representations]) {
+        if ([rep isKindOfClass:[NSBitmapImageRep class]]) {
+            [plain addRepresentation:rep];
+        }
+    }
+    NSImage *result = ([plain representations].count > 0) ? plain : resolved;
+    gSymbolCache[cacheKey] = result;
+    return result;
 }
 
 @interface SSTheme ()
@@ -199,7 +234,7 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 
     if (app) {
         [NSAppearance setCurrentAppearance:app];
-        if (NSApp) {
+        if (NSApp && ![[NSApp appearance] isEqual:app]) {
             [NSApp setAppearance:app];
         }
     }
@@ -238,10 +273,10 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     if (!app)
         return;
     [NSAppearance setCurrentAppearance:app];
-    if (NSApp) {
+    if (NSApp && ![[NSApp appearance] isEqual:app]) {
         [NSApp setAppearance:app];
     }
-    if (window) {
+    if (window && ![[window appearance] isEqual:app]) {
         [window setAppearance:app];
     }
 }
@@ -258,8 +293,11 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
     NSInteger newFam = [self harmonyThemeFamily];
     NSInteger newAcc = [self harmonyAccentColor];
     BOOL newBlur = [self isBackdropBlurEnabled];
+    NSAppearance *expectedApp =
+        [NSAppearance appearanceNamed:(newDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    BOOL appOutOfSync = (NSApp && expectedApp && ![[NSApp appearance] isEqual:expectedApp]);
     if (newDark == theme.dark && newFam == theme.themeFamily && newAcc == theme.accentIndex &&
-        newBlur == theme.backdropBlurEnabled) {
+        newBlur == theme.backdropBlurEnabled && !appOutOfSync) {
         return;
     }
     [theme applyDark:newDark];
@@ -289,7 +327,8 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 }
 
 - (BOOL)isOpaque {
-    return NO;
+    return (self.fillColor != nil && self.cornerRadius <= 0.0 &&
+            [self.fillColor alphaComponent] >= 0.999);
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
@@ -320,17 +359,47 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
         [self.fillColor setFill];
         if (self.cornerRadius > 0.0) {
             NSRect inset = NSInsetRect(bounds, 0.5, 0.5);
-            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:inset
-                                                                 xRadius:self.cornerRadius
-                                                                 yRadius:self.cornerRadius];
-            [path fill];
+            CGFloat r = MIN(self.cornerRadius, MIN(inset.size.width, inset.size.height) * 0.5);
+            if ([self.fillColor alphaComponent] >= 0.999 && inset.size.width > r * 2.0 &&
+                inset.size.height > r * 2.0) {
+                /* Fast opaque rounded-rect fill: 3 NSRectFill strips + 4 small corner ovals
+                   avoids software Bezier scanlining across hundreds of thousands of interior
+                   pixels on Retina displays. */
+                NSRectFill(NSMakeRect(inset.origin.x, inset.origin.y + r, inset.size.width,
+                                      inset.size.height - r * 2.0));
+                NSRectFill(
+                    NSMakeRect(inset.origin.x + r, inset.origin.y, inset.size.width - r * 2.0, r));
+                NSRectFill(NSMakeRect(inset.origin.x + r, NSMaxY(inset) - r,
+                                      inset.size.width - r * 2.0, r));
+                CGFloat d = r * 2.0;
+                [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(inset.origin.x, inset.origin.y,
+                                                                   d, d)] fill];
+                [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMaxX(inset) - d,
+                                                                   inset.origin.y, d, d)] fill];
+                [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(inset.origin.x,
+                                                                   NSMaxY(inset) - d, d, d)] fill];
+                [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMaxX(inset) - d,
+                                                                   NSMaxY(inset) - d, d, d)] fill];
+            } else {
+                NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:inset
+                                                                     xRadius:r
+                                                                     yRadius:r];
+                [path fill];
+            }
             if (self.borderColor) {
+                NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:inset
+                                                                     xRadius:r
+                                                                     yRadius:r];
                 [self.borderColor setStroke];
                 [path setLineWidth:(self.borderWidth > 0.0 ? self.borderWidth : 1.0)];
                 [path stroke];
             }
         } else {
-            NSRectFillUsingOperation(bounds, NSCompositingOperationSourceOver);
+            if ([self.fillColor alphaComponent] >= 0.999) {
+                NSRectFill(bounds);
+            } else {
+                NSRectFillUsingOperation(bounds, NSCompositingOperationSourceOver);
+            }
             if (self.borderColor) {
                 [self.borderColor setStroke];
                 NSFrameRect(bounds);

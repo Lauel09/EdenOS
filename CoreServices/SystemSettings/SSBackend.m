@@ -430,13 +430,16 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
             (void)slsSetHarm(cid, &prefs);
         }
     }
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPreferencesAppSynchronize(CFSTR("org.edenos.Harmony"));
+    [SSTheme refreshWithExplicitDarkMode:[SSTheme isDarkMode]];
     notify_post("org.edenos.harmony.themeChanged");
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName:SSAppleInterfaceThemeChangedNotification
                       object:nil
                     userInfo:nil
           deliverImmediately:YES];
-    [SSTheme refreshFromSystem];
 }
 
 - (BOOL)isDarkMode {
@@ -449,6 +452,11 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
                           kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     Boolean synced = CFPreferencesSynchronize(kCFPreferencesAnyApplication,
                                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    /* Apply the explicit target mode synchronously first so System Settings finishes
+       painting and flushing its own window surface BEFORE other apps (Alacritty, Dock,
+       SystemUIServer) receive the broadcast and trigger compositor damage over our rect. */
+    [SSTheme refreshWithExplicitDarkMode:dark];
     SS_SLSMainConnectionIDFn slsMain =
         (SS_SLSMainConnectionIDFn)SSResolveSkyLightSymbol("SLSMainConnectionID");
     SS_SLSSetAppearanceModeFn slsSetApp =
@@ -464,8 +472,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
         postNotificationName:SSAppleInterfaceThemeChangedNotification
                       object:nil
                     userInfo:nil
-          deliverImmediately:YES];
-    [SSTheme refreshFromSystem];
+          deliverImmediately:NO];
     return synced ? YES : YES;
 }
 

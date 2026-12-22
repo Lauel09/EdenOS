@@ -2,15 +2,30 @@
 #import "SSPaneViews.h"
 #import "SSBackend.h"
 #import "SSTheme.h"
+#import <CoreFoundation/CoreFoundation.h>
 
 /* ---- Shared UI Helper Functions ---- */
 
 static NSFont *SSFont(CGFloat size, NSFontWeight weight) {
-    if ([NSFont respondsToSelector:@selector(systemFontOfSize:weight:)]) {
-        return [NSFont systemFontOfSize:size weight:weight];
+    static NSMutableDictionary<NSString *, NSFont *> *sFontCache = nil;
+    if (!sFontCache) {
+        sFontCache = [NSMutableDictionary dictionary];
     }
-    return (weight >= NSFontWeightSemibold) ? [NSFont boldSystemFontOfSize:size]
-                                            : [NSFont systemFontOfSize:size];
+    NSString *key = [NSString stringWithFormat:@"%.2f|%.3f", (double)size, (double)weight];
+    NSFont *cached = sFontCache[key];
+    if (cached)
+        return cached;
+    NSFont *f = nil;
+    if ([NSFont respondsToSelector:@selector(systemFontOfSize:weight:)]) {
+        f = [NSFont systemFontOfSize:size weight:weight];
+    } else {
+        f = (weight >= NSFontWeightSemibold) ? [NSFont boldSystemFontOfSize:size]
+                                             : [NSFont systemFontOfSize:size];
+    }
+    if (f) {
+        sFontCache[key] = f;
+    }
+    return f;
 }
 
 static NSTextField *SSMakeLabel(NSRect frame, NSString *text, CGFloat fontSize, NSFontWeight weight,
@@ -116,6 +131,47 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
     }
 }
 
+static void SSWakeMainRunLoopForPresent(void) {
+    if (NSApp) {
+        NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                         location:NSZeroPoint
+                                    modifierFlags:0
+                                        timestamp:0
+                                     windowNumber:0
+                                          context:nil
+                                          subtype:0
+                                            data1:0
+                                            data2:0];
+        if (ev) {
+            [NSApp postEvent:ev atStart:NO];
+        }
+        SEL wakeSel = NSSelectorFromString(@"_wakeUp");
+        if ([NSApp respondsToSelector:wakeSel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            [NSApp performSelector:wakeSel];
+#pragma clang diagnostic pop
+        }
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+static void SSPresentWindowForViewNow(NSView *view) {
+    if (!view)
+        return;
+    NSWindow *win = [view window];
+    if (!win || ![win isVisible]) {
+        [view setNeedsDisplay:YES];
+        return;
+    }
+    [win disableFlushWindow];
+    [view display];
+    [win enableFlushWindow];
+    [win flushWindow];
+    [win setViewsNeedDisplay:NO];
+    SSWakeMainRunLoopForPresent();
+}
+
 @interface SSToggleSwitch : NSSwitch {
     __weak id _ssTarget;
     SEL _ssAction;
@@ -157,6 +213,9 @@ static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSSt
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
         [target performSelector:action withObject:self];
 #pragma clang diagnostic pop
+    }
+    if ([self window]) {
+        SSPresentWindowForViewNow(self);
     }
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
@@ -634,6 +693,9 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         [target performSelector:action withObject:self];
 #pragma clang diagnostic pop
     }
+    if ([self window]) {
+        SSPresentWindowForViewNow(self);
+    }
 }
 
 - (void)mouseUp:(NSEvent *)event {
@@ -688,14 +750,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         self.rebuildScheduled = YES;
         [self rebuildUI];
         self.rebuildScheduled = NO;
-        [self.rootView setNeedsDisplay:YES];
-        [[self.rootView superview] setNeedsDisplay:YES];
-        NSWindow *win = [self.rootView window];
-        if (win && [win isVisible]) {
-            [[win contentView] setNeedsDisplay:YES];
-            [win display];
-            [win flushWindow];
-        }
+        SSPresentWindowForViewNow(self.rootView);
         return;
     }
     self.rebuildScheduled = YES;
@@ -706,29 +761,9 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
             return;
         strongSelf.rebuildScheduled = NO;
         [strongSelf rebuildUI];
-        [strongSelf.rootView setNeedsDisplay:YES];
-        [[strongSelf.rootView superview] setNeedsDisplay:YES];
-        NSWindow *win = [strongSelf.rootView window];
-        if (win && [win isVisible]) {
-            [[win contentView] setNeedsDisplay:YES];
-            [win display];
-            [win flushWindow];
-        }
+        SSPresentWindowForViewNow(strongSelf.rootView);
     });
-    if (NSApp) {
-        NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
-                                         location:NSZeroPoint
-                                    modifierFlags:0
-                                        timestamp:0
-                                     windowNumber:0
-                                          context:nil
-                                          subtype:0
-                                            data1:0
-                                            data2:0];
-        if (ev) {
-            [NSApp postEvent:ev atStart:NO];
-        }
-    }
+    SSWakeMainRunLoopForPresent();
 }
 
 - (void)reloadData {
@@ -936,6 +971,9 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 @interface SSAppearancePaneController ()
 @property (nonatomic, strong) NSArray<NSString *> *wallpaperPaths;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSImage *> *thumbnailCache;
+@property (nonatomic, strong) NSMutableSet<NSString *> *loadingThumbnails;
+@property (nonatomic, strong)
+    NSMutableDictionary<NSString *, SSWallpaperTileView *> *tileViewsByPath;
 @property (nonatomic, strong) SSAlignedLabelView *statusLabel;
 @property (nonatomic, strong) NSSwitch *blurSwitch;
 @end
@@ -988,10 +1026,11 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
                              subtitle:@"Customize EdenOS Harmony theme, accent color, "
                                       @"translucency, and desktop picture"];
 
-    BOOL dark = [[SSBackend sharedBackend] isDarkMode];
-    NSInteger themeFamily = [[SSBackend sharedBackend] harmonyThemeFamily];
-    NSInteger accentIdx = [[SSBackend sharedBackend] harmonyAccentColor];
-    BOOL blurEnabled = [[SSBackend sharedBackend] isBackdropBlurEnabled];
+    SSTheme *curTheme = [SSTheme currentTheme];
+    BOOL dark = curTheme.dark;
+    NSInteger themeFamily = curTheme.themeFamily;
+    NSInteger accentIdx = curTheme.accentIndex;
+    BOOL blurEnabled = curTheme.backdropBlurEnabled;
 
     /* 1. Light / Dark Appearance Card */
     SSFlippedView *appCard = SSMakeCard(NSMakeRect(24, y, cardW, 108));
@@ -1103,7 +1142,9 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     y += 78.0;
 
     /* Desktop Pictures section header + rounded aspect-fill wallpaper grid */
-    self.wallpaperPaths = [[SSBackend sharedBackend] availableWallpaperPaths];
+    if (!self.wallpaperPaths) {
+        self.wallpaperPaths = [[SSBackend sharedBackend] availableWallpaperPaths];
+    }
     NSString *selected = [[SSBackend sharedBackend] selectedWallpaperPath];
     NSString *selName =
         selected ? [[selected lastPathComponent] stringByDeletingPathExtension] : @"None";
@@ -1132,6 +1173,13 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
                                        @"No wallpapers found in /System/Library/Desktop Pictures",
                                        12.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
     } else {
+        if (!self.thumbnailCache) {
+            self.thumbnailCache = [NSMutableDictionary dictionary];
+        }
+        if (!self.loadingThumbnails) {
+            self.loadingThumbnails = [NSMutableSet set];
+        }
+        self.tileViewsByPath = [NSMutableDictionary dictionary];
         for (NSUInteger i = 0; i < self.wallpaperPaths.count; i++) {
             NSString *path = self.wallpaperPaths[i];
             NSString *title = [[path lastPathComponent] stringByDeletingPathExtension];
@@ -1144,22 +1192,49 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 
             SSWallpaperTileView *tile =
                 [[SSWallpaperTileView alloc] initWithFrame:NSMakeRect(tx, ty, tileW, tileH)];
-            if (!self.thumbnailCache) {
-                self.thumbnailCache = [NSMutableDictionary dictionary];
-            }
             NSImage *thumb = self.thumbnailCache[path];
-            if (!thumb) {
-                thumb = [[SSBackend sharedBackend] thumbnailForWallpaperPath:path maxPixelSize:360];
-                if (thumb)
-                    self.thumbnailCache[path] = thumb;
-            }
             tile.thumbnail = thumb;
             tile.title = title;
             tile.selected = isSel;
             tile.tileTag = (NSInteger)i;
             tile.target = self;
             tile.action = @selector(selectWallpaperTile:);
+            self.tileViewsByPath[path] = tile;
             [wpCard addSubview:tile];
+
+            if (!thumb && ![self.loadingThumbnails containsObject:path]) {
+                [self.loadingThumbnails addObject:path];
+                NSString *pathCopy = [path copy];
+                __weak SSAppearancePaneController *weakSelf = self;
+                static dispatch_queue_t sThumbQueue = nil;
+                static dispatch_once_t sThumbOnce;
+                dispatch_once(&sThumbOnce, ^{
+                    dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
+                        DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
+                    sThumbQueue = dispatch_queue_create("org.edenos.systemsettings.thumb", attr);
+                });
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)),
+                               sThumbQueue, ^{
+                                   NSImage *decoded =
+                                       [[SSBackend sharedBackend] thumbnailForWallpaperPath:pathCopy
+                                                                               maxPixelSize:360];
+                                   dispatch_async(dispatch_get_main_queue(), ^{
+                                       SSAppearancePaneController *strongSelf = weakSelf;
+                                       if (!strongSelf)
+                                           return;
+                                       [strongSelf.loadingThumbnails removeObject:pathCopy];
+                                       if (decoded) {
+                                           strongSelf.thumbnailCache[pathCopy] = decoded;
+                                           SSWallpaperTileView *liveTile =
+                                               strongSelf.tileViewsByPath[pathCopy];
+                                           if (liveTile && [liveTile superview] != nil) {
+                                               liveTile.thumbnail = decoded;
+                                               SSPresentWindowForViewNow(liveTile);
+                                           }
+                                       }
+                                   });
+                               });
+            }
         }
     }
 
@@ -1497,12 +1572,14 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     float scalar = [sender floatValue] / 100.0f;
     [[SSBackend sharedBackend] setMasterVolumeScalar:scalar];
     [self _updateVolumeReadout];
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)muteToggled:(NSSwitch *)sender {
     BOOL muted = ([sender state] == NSControlStateValueOn);
     [[SSBackend sharedBackend] setMuted:muted];
     [self _updateVolumeReadout];
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)playTestSound:(id)sender {
@@ -1512,6 +1589,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         [self.soundStatusLabel setStringValue:ok ? @"Played PCM alert chime via CoreAudio HAL."
                                                  : @"Audio output device unavailable."];
     }
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)rebuildUI {
@@ -1652,6 +1730,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     self.pendingDNSStatus =
         ok ? @"Applied via SCDynamicStore → /etc/resolv.conf." : (err ?: @"Failed to update DNS.");
     [self.dnsStatusLabel setStringValue:self.pendingDNSStatus];
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)resetDNS:(id)sender {
@@ -1664,6 +1743,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     } else {
         self.pendingDNSStatus = (err ?: @"Failed to reset DNS.");
         [self.dnsStatusLabel setStringValue:self.pendingDNSStatus];
+        SSPresentWindowForViewNow(self.rootView);
     }
 }
 
@@ -1679,6 +1759,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     } else {
         [self.wifiStatusLabel setStringValue:(err ?: @"No Wi-Fi networks found.")];
     }
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)joinWiFi:(id)sender {
@@ -1689,6 +1770,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
                                                 error:&err];
     [self.wifiStatusLabel
         setStringValue:ok ? @"Connected to Wi-Fi network." : (err ?: @"Unable to join Wi-Fi.")];
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)rebuildUI {
@@ -1847,24 +1929,28 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 - (void)naturalScrollToggled:(NSSwitch *)sender {
     [[SSBackend sharedBackend]
         setNaturalScrollingEnabled:([sender state] == NSControlStateValueOn)];
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)pointerSpeedChanged:(NSSlider *)sender {
     double val = [sender doubleValue];
     [[SSBackend sharedBackend] setPointerTrackingSpeed:val];
     [self.pointerSpeedLabel setStringValue:[NSString stringWithFormat:@"%.2f×", val]];
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)keyRepeatChanged:(NSSlider *)sender {
     int64_t ms = (int64_t)llround([sender doubleValue]);
     [[SSBackend sharedBackend] setKeyRepeatNanoseconds:ms * 1000000LL];
     [self.keyRepeatLabel setStringValue:[NSString stringWithFormat:@"%lld ms", ms]];
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)delayRepeatChanged:(NSSlider *)sender {
     int64_t ms = (int64_t)llround([sender doubleValue]);
     [[SSBackend sharedBackend] setInitialKeyRepeatNanoseconds:ms * 1000000LL];
     [self.delayRepeatLabel setStringValue:[NSString stringWithFormat:@"%lld ms", ms]];
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)rebuildUI {
@@ -2006,6 +2092,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
         [self.userStatusLabel
             setStringValue:(err ?: @"Unable to update automatic login settings.")];
     }
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)openChangePasswordSheet:(id)sender {
@@ -2255,16 +2342,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     NSInteger enabledCount = (aiOn ? 1 : 0) + (locOn ? 1 : 0) + (telOn ? 1 : 0) + (cloudOn ? 1 : 0);
     [self.postureValueLabel setStringValue:[self _postureStringForCount:enabledCount]];
 
-    [self.postureValueLabel setNeedsDisplay:YES];
-    [[self.postureValueLabel superview] setNeedsDisplay:YES];
-    [self.rootView setNeedsDisplay:YES];
-    [[self.rootView superview] setNeedsDisplay:YES];
-    NSWindow *win = [self.rootView window];
-    if (win && [win isVisible]) {
-        [[win contentView] setNeedsDisplay:YES];
-        [win display];
-        [win flushWindow];
-    }
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)toggleLocalAI:(NSSwitch *)sender {
