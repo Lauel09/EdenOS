@@ -101,6 +101,7 @@ build_arch() {
         -DLLVM_INCLUDE_TESTS=OFF \
         -DLLVM_INCLUDE_BENCHMARKS=OFF \
         -DLLVM_INCLUDE_EXAMPLES=OFF \
+        -DLLVM_ENABLE_ZSTD=OFF \
         "${launcher_args[@]}"
 
     echo "=== [$arch] Building LLVM libraries and tools ==="
