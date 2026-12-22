@@ -19,10 +19,9 @@ Slices stay ~200-600 LOC, 2-6 files, one gate, disjoint directories.
 | Pri | Ticket | Scope | Exit |
 |---:|---|---|---|
 | **0** | **`P0-LIVE-21`** | Networking on desktop boot (`HARD-BLOCKERS.md`) | DHCP lease, DNS and HTTPS from unmodified `curl` on a cold boot |
-| **1** | **`APP-0`** | Live scorer `tools/tests/desktop-e2e/app-score.sh <id> --arch arm64`: stage one corpus app, boot, launch it, do its job, soak 10 min, print `SCORE <id> launch= job= soak=`. Reuse `app_scoreboard.py`, `qmp_driver.py`, `png_verify.py`. Also fix `HB-P7-real-apps-compat-gate.sh`: its zero-gap check reads `missing_symbols_by_dylib`/`arch_mismatches`, but the auditor writes `missing_symbols_by_framework`/`arch_mismatch_dylibs`, so it cannot fail | Scores for Alacritty, Hex Fiend and MacVim |
-| **2** | **`APP-<id>`** | Next failing step of each app, in scoreboard order: load gaps, launch, job, soak | That step passes and is registered in `regress-manifest.txt` |
-| **3** | **`P1/P2-LIVE-*`** | Open desktop bugs | Live repro no longer reproduces |
-| **4** | Foundations | Only gaps shared by 2+ scoreboard apps, cited by app and symbol or behavior. Finish `P8-*` slices already in flight, then stop extending them | The cited apps advance a step |
+| **1** | **`APP-<id>`** | Next failing step of each app, in scoreboard order: load gaps, launch, job, soak (`APP-0` live scorer landed; Alacritty, Hex Fiend, MacVim scored on `arm64`) | That step passes and is registered in `regress-manifest.txt` |
+| **2** | **`P1/P2-LIVE-*`** | Open desktop bugs | Live repro no longer reproduces |
+| **3** | Foundations | Only gaps shared by 2+ scoreboard apps, cited by app and symbol or behavior. Finish `P8-*` slices already in flight, then stop extending them | The cited apps advance a step |
 
 ## Paused (do not dispatch)
 - New first-party apps, including `P8-WEB-4` `Applications/Browser`; Pulse and Beacon get bug fixes only.

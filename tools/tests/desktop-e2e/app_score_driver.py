@@ -1,0 +1,725 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+"""Live unmodified-app scorer driver for EdenOS (APP-0).
+
+Drives an isolated arm64 HVF desktop VM via eden-desktop.sh + QMP to score
+one unmodified upstream macOS app from apps.json across:
+  - Launch: visible window (non-blank PNG diff) + responds to click + 0 crashes
+  - Job:    real input via QMP + artifact/result verification on disk/screen
+  - Soak:   sustained liveness, responsiveness, bounded RSS, 0 panics/crashes
+
+Also provides --host-ref to validate all fixture, job-assertion, PNG-verify,
+and HB-P7-real-apps-compat-gate.sh zero-gap detector logic on the macOS host.
+"""
+
+from __future__ import annotations
+
+import argparse
+import atexit
+import json
+import os
+import plistlib
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from png_verify import FrameImage, run_self_test as png_self_test, write_checkpoint  # noqa: E402
+from qmp_driver import QMPDriver, QMPError, SerialWatcher, terminate_qemu  # noqa: E402
+
+ALACRITTY_MARKER_PATH = "/tmp/app-score-alacritty-marker.txt"
+ALACRITTY_MARKER_TEXT = "EDEN_ALACRITTY_JOB_OK"
+
+HEXFIEND_FIXTURE_PATH = "/tmp/app-score-hexfiend.bin"
+HEXFIEND_ORIG_BYTES = b"EDEN_HEX_000000\n"
+
+MACVIM_FIXTURE_PATH = "/tmp/app-score-macvim.txt"
+MACVIM_ORIG_TEXT = "EDEN_MACVIM_ORIG\n"
+MACVIM_EDIT_TOKEN = "EDEN_MACVIM_EDITED"
+
+
+# ---------------------------------------------------------------------------
+# Pure job verification helpers (shared between --host-ref and live VM runs)
+# ---------------------------------------------------------------------------
+
+def verify_alacritty_job_result(
+    marker_content: Optional[str],
+    before_scroll: FrameImage,
+    after_scroll: FrameImage,
+    min_scroll_diff: float = 0.001,
+) -> Tuple[bool, str]:
+    if marker_content is None:
+        return False, f"marker file {ALACRITTY_MARKER_PATH} not created"
+    if ALACRITTY_MARKER_TEXT not in marker_content:
+        return False, f"marker mismatch: got {marker_content!r}, expected {ALACRITTY_MARKER_TEXT!r}"
+    diff = before_scroll.diff_ratio(after_scroll, step=2)["diff_ratio"]
+    if diff < min_scroll_diff:
+        return False, f"scrolled screen diff too small ({diff:.6f} < {min_scroll_diff})"
+    return True, f"marker verified + scroll diff={diff:.4f}"
+
+
+def verify_hexfiend_job_result(
+    orig_bytes: bytes,
+    saved_bytes: Optional[bytes],
+    reopened_ok: bool,
+) -> Tuple[bool, str]:
+    if saved_bytes is None:
+        return False, f"binary fixture {HEXFIEND_FIXTURE_PATH} missing after save"
+    if saved_bytes == orig_bytes:
+        return False, "binary fixture bytes unchanged after edit+save"
+    if not reopened_ok:
+        return False, "reopen after save failed to render visible window"
+    return True, f"bytes modified ({len(orig_bytes)}B -> {len(saved_bytes)}B) + reopened"
+
+
+def verify_macvim_job_result(
+    orig_text: str,
+    saved_text: Optional[str],
+    reopened_ok: bool,
+) -> Tuple[bool, str]:
+    if saved_text is None:
+        return False, f"text fixture {MACVIM_FIXTURE_PATH} missing after save"
+    if MACVIM_EDIT_TOKEN not in saved_text:
+        return False, f"edited token {MACVIM_EDIT_TOKEN!r} missing from saved text ({saved_text!r})"
+    if saved_text == orig_text:
+        return False, "text fixture unchanged after edit+save"
+    if not reopened_ok:
+        return False, "reopen after save failed to render visible window"
+    return True, f"text modified with {MACVIM_EDIT_TOKEN!r} + reopened"
+
+
+# ---------------------------------------------------------------------------
+# Host-first reference check (--host-ref)
+# ---------------------------------------------------------------------------
+
+def _extract_hb_p7_gap_checker(gate_script: Path) -> str:
+    """Extract the inline AUDIT_ZERO_GAPS Python snippet from HB-P7-real-apps-compat-gate.sh."""
+    text = gate_script.read_text(encoding="utf-8")
+    m = re.search(
+        r'"\$PY"\s+-\s+"\$CACHE_DIR"\s+\$ARCHES\s+<<\'PY\'.*?\n(.*?)\nPY\n',
+        text,
+        re.DOTALL,
+    )
+    if not m:
+        raise RuntimeError(f"Could not locate AUDIT_ZERO_GAPS python block in {gate_script}")
+    return m.group(1)
+
+
+def run_host_ref(repo_root: Path) -> int:
+    print("=== [APP-0 HOST-REF] Verifying gap detector, png_verify, and job assertions ===")
+    fails = 0
+
+    # 1. png_verify self-test
+    if png_self_test() != 0:
+        print("  FAIL  PNG_VERIFY_SELF_TEST")
+        fails += 1
+    else:
+        print("  PASS  PNG_VERIFY_SELF_TEST")
+
+    # 2. HB-P7-real-apps-compat-gate.sh zero-gap check unit tests
+    gate_script = repo_root / "tools" / "tests" / "HB-P7-real-apps-compat-gate.sh"
+    py_snippet = _extract_hb_p7_gap_checker(gate_script)
+
+    def _run_gap_case(label: str, apps_payload: List[dict], expect_rc: int) -> None:
+        nonlocal fails
+        with tempfile.TemporaryDirectory(prefix="app0_gap_test_") as td:
+            p = Path(td) / "symbol-audit-arm64.json"
+            p.write_text(json.dumps({"apps": apps_payload}), encoding="utf-8")
+            res = subprocess.run(
+                [sys.executable, "-c", py_snippet, td, "arm64"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            if res.returncode == expect_rc:
+                print(f"  PASS  HB_P7_GAP_CHECK[{label}] (rc={res.returncode})")
+            else:
+                print(
+                    f"  FAIL  HB_P7_GAP_CHECK[{label}] (got rc={res.returncode}, expected {expect_rc})\n"
+                    f"        stdout={res.stdout.strip()} stderr={res.stderr.strip()}"
+                )
+                fails += 1
+
+    def _clean_app(name: str) -> dict:
+        return {
+            "name": name,
+            "total_imports": 100,
+            "missing_dylibs": [],
+            "missing_symbols_by_framework": {},
+            "arch_mismatch_dylibs": [],
+        }
+
+    # Clean case -> rc=0
+    _run_gap_case(
+        "zero-gaps",
+        [_clean_app("Alacritty"), _clean_app("Hex Fiend"), _clean_app("MacVim")],
+        expect_rc=0,
+    )
+    # Synthetic missing_symbols_by_framework -> MUST fail (rc=1)
+    bad_sym = _clean_app("Hex Fiend")
+    bad_sym["missing_symbols_by_framework"] = {"AppKit": ["_OBJC_CLASS_$_NSMissing"]}
+    _run_gap_case(
+        "missing-symbols-by-framework",
+        [_clean_app("Alacritty"), bad_sym, _clean_app("MacVim")],
+        expect_rc=1,
+    )
+    # Synthetic arch_mismatch_dylibs -> MUST fail (rc=1)
+    bad_arch = _clean_app("MacVim")
+    bad_arch["arch_mismatch_dylibs"] = [{"dylib": "/usr/lib/libfoo.dylib", "archs": ["x86_64"]}]
+    _run_gap_case(
+        "arch-mismatch-dylibs",
+        [_clean_app("Alacritty"), _clean_app("Hex Fiend"), bad_arch],
+        expect_rc=1,
+    )
+    # Synthetic missing_dylibs -> MUST fail (rc=1)
+    bad_lib = _clean_app("Alacritty")
+    bad_lib["missing_dylibs"] = ["/System/Library/Frameworks/Missing.framework/Missing"]
+    _run_gap_case(
+        "missing-dylibs",
+        [bad_lib, _clean_app("Hex Fiend"), _clean_app("MacVim")],
+        expect_rc=1,
+    )
+    # Missing required JSON key -> MUST fail loudly (rc=1)
+    bad_schema = {"name": "Alacritty", "missing_dylibs": []}
+    _run_gap_case(
+        "missing-schema-keys",
+        [bad_schema, _clean_app("Hex Fiend"), _clean_app("MacVim")],
+        expect_rc=1,
+    )
+
+    # 3. Job verification logic checks (positive + negative) for all 3 apps
+    w, h = 64, 48
+    frame_a = FrameImage(w, h, bytes([20, 20, 20] * (w * h)))
+    buf_b = bytearray(frame_a.rgb)
+    for i in range(0, 64 * 10 * 3, 3):
+        buf_b[i : i + 3] = bytes((220, 220, 220))
+    frame_b = FrameImage(w, h, bytes(buf_b))
+
+    with tempfile.TemporaryDirectory(prefix="app0_job_ref_") as td:
+        tdir = Path(td)
+        # Alacritty
+        ok1, msg1 = verify_alacritty_job_result(ALACRITTY_MARKER_TEXT + "\n", frame_a, frame_b)
+        bad1, _ = verify_alacritty_job_result(ALACRITTY_MARKER_TEXT + "\n", frame_a, frame_a)
+        bad1b, _ = verify_alacritty_job_result(None, frame_a, frame_b)
+        if ok1 and not bad1 and not bad1b:
+            print(f"  PASS  HOST_REF_JOB[alacritty] ({msg1})")
+        else:
+            print(f"  FAIL  HOST_REF_JOB[alacritty] ok={ok1} bad_scroll={bad1} bad_marker={bad1b}")
+            fails += 1
+
+        # Hex Fiend
+        hf = tdir / "hexfiend.bin"
+        hf.write_bytes(HEXFIEND_ORIG_BYTES)
+        orig_hf = hf.read_bytes()
+        hf.write_bytes(b"AB" + orig_hf[2:])
+        ok2, msg2 = verify_hexfiend_job_result(orig_hf, hf.read_bytes(), reopened_ok=True)
+        bad2, _ = verify_hexfiend_job_result(orig_hf, orig_hf, reopened_ok=True)
+        bad2b, _ = verify_hexfiend_job_result(orig_hf, hf.read_bytes(), reopened_ok=False)
+        if ok2 and not bad2 and not bad2b:
+            print(f"  PASS  HOST_REF_JOB[hex-fiend] ({msg2})")
+        else:
+            print(f"  FAIL  HOST_REF_JOB[hex-fiend] ok={ok2} bad_unchanged={bad2} bad_reopen={bad2b}")
+            fails += 1
+
+        # MacVim
+        mv = tdir / "macvim.txt"
+        mv.write_text(MACVIM_ORIG_TEXT, encoding="utf-8")
+        orig_mv = mv.read_text(encoding="utf-8")
+        mv.write_text(orig_mv + MACVIM_EDIT_TOKEN + "\n", encoding="utf-8")
+        ok3, msg3 = verify_macvim_job_result(orig_mv, mv.read_text(encoding="utf-8"), reopened_ok=True)
+        bad3, _ = verify_macvim_job_result(orig_mv, orig_mv, reopened_ok=True)
+        bad3b, _ = verify_macvim_job_result(orig_mv, mv.read_text(encoding="utf-8"), reopened_ok=False)
+        if ok3 and not bad3 and not bad3b:
+            print(f"  PASS  HOST_REF_JOB[macvim] ({msg3})")
+        else:
+            print(f"  FAIL  HOST_REF_JOB[macvim] ok={ok3} bad_unchanged={bad3} bad_reopen={bad3b}")
+            fails += 1
+
+    # 4. apps.json presence for target 3 apps
+    apps_json = json.loads((HERE / "apps.json").read_text(encoding="utf-8"))["apps"]
+    ids = {a["id"] for a in apps_json}
+    missing_ids = [x for x in ("alacritty", "hex-fiend", "macvim") if x not in ids]
+    if not missing_ids:
+        print("  PASS  APPS_JSON_TARGETS (alacritty, hex-fiend, macvim)")
+    else:
+        print(f"  FAIL  APPS_JSON_TARGETS missing={missing_ids}")
+        fails += 1
+
+    print(f"=== [APP-0 HOST-REF] {'PASS' if fails == 0 else f'FAIL ({fails})'} ===")
+    return 0 if fails == 0 else 1
+
+
+# ---------------------------------------------------------------------------
+# Live VM scorer
+# ---------------------------------------------------------------------------
+
+def resolve_bundle_executable(bundle_path: Path) -> str:
+    plist_path = bundle_path / "Contents" / "Info.plist"
+    with open(plist_path, "rb") as f:
+        info = plistlib.load(f)
+    exe = info.get("CFBundleExecutable", "")
+    if not exe:
+        raise RuntimeError(f"CFBundleExecutable missing in {plist_path}")
+    return str(exe)
+
+
+def run_live_score(args: argparse.Namespace) -> int:
+    app_id = args.app_id
+    app_name = args.app_name
+    gaps_str = args.gaps
+    soak_s = args.soak_s
+    out_dir = Path(args.out_dir)
+    png_dir = Path(args.png_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    png_dir.mkdir(parents=True, exist_ok=True)
+    qb = Path(args.qmp_pipe)
+
+    exe_name = resolve_bundle_executable(Path(args.bundle_path))
+    guest_exe = f"/Applications/{app_name}/Contents/MacOS/{exe_name}"
+
+    launch_ok = False
+    job_ok = False
+    soak_ok = False
+    fail_reasons: List[str] = []
+
+    qemu_cmd = [
+        "/bin/sh",
+        str(Path(args.repo_root) / "tools" / "qemu" / "eden-desktop.sh"),
+        "--arch",
+        args.arch,
+        "--autologin",
+        "--headless",
+        "--preset",
+        "1280x800",
+        "--hidpi",
+        "1",
+        "--no-audio",
+        "--reuse-img",
+        "--img-dir",
+        str(args.img_dir),
+        "--qmp",
+        f"pipe:{qb}",
+    ]
+
+    qemu_err = open(out_dir / "qemu.stderr", "wb")
+    for _s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(_s, lambda *_: sys.exit(143))
+
+    proc = subprocess.Popen(
+        qemu_cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=qemu_err,
+        bufsize=0,
+        start_new_session=True,
+    )
+    atexit.register(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
+    watcher = SerialWatcher(proc, out_dir / "serial.log")
+    qmp: Optional[QMPDriver] = None
+    seq = 0
+
+    def run_guest(cmd: str, wait_s: float = 30.0, flush_tty: bool = False) -> str:
+        nonlocal seq
+        seq += 1
+        bmark = f"__APP0_B_{seq}__"
+        emark = f"__APP0_E_{seq}__"
+        start_pos = len(watcher.buf)
+        payload = f"printf '\\n__APP0_''B_{seq}__\\n'; {cmd}; printf '\\n__APP0_''E_{seq}__\\n'"
+        prefix = b"\x03\n" if flush_tty else b"\n"
+        raw = prefix + (payload + "\n").encode("utf-8")
+        for i in range(0, len(raw), 40):
+            proc.stdin.write(raw[i : i + 40])
+            proc.stdin.flush()
+            watcher.pump(0.015)
+        m = watcher.wait_for(re.escape(emark), wait_s, lookback=max(0, len(watcher.buf) - start_pos))
+        if not m:
+            return ""
+        txt = watcher.text(start_pos)
+        ei = txt.rfind(emark)
+        bi = txt.rfind(bmark, 0, ei)
+        if bi < 0 or ei <= bi:
+            return ""
+        return txt[bi + len(bmark) : ei].strip()
+
+    def check_guest_crashes() -> Tuple[int, str]:
+        out = run_guest(
+            "c=0; for f in /Library/Logs/DiagnosticReports/*.crash /Library/Logs/DiagnosticReports/*.ips; do "
+            '[ -f "$f" ] && { c=$((c+1)); echo "CRASH_FILE=$f"; head -n 40 "$f"; }; done; '
+            'echo "GUEST_CRASH_COUNT=$c"',
+            wait_s=20.0,
+        )
+        m = re.search(r"GUEST_CRASH_COUNT=(\d+)", out)
+        return (int(m.group(1)) if m else -1), out
+
+    def launch_and_settle(
+        launch_args: str,
+        img_ref: FrameImage,
+        png_name: str,
+        log_path: str,
+        settle_s: float = 18.0,
+    ) -> Tuple[int, bool, Optional[FrameImage], float, str]:
+        out_pid = run_guest(
+            f'HOME=/var/root "{guest_exe}" {launch_args} >{log_path} 2>&1 </dev/null & echo LAUNCH_PID=$!',
+            wait_s=20.0,
+        )
+        m_pid = re.search(r"LAUNCH_PID=(\d+)", out_pid)
+        pid = int(m_pid.group(1)) if m_pid else 0
+        dl = time.monotonic() + settle_s
+        alive = False
+        app_img: Optional[FrameImage] = None
+        diff_val = 0.0
+        while time.monotonic() < dl:
+            watcher.pump(2.0)
+            if pid > 0:
+                st = run_guest(f"kill -0 {pid} 2>/dev/null && echo ALIVE=1 || echo ALIVE=0", wait_s=15.0)
+                alive = "ALIVE=1" in st
+            else:
+                alive = False
+            _, app_img = qmp.screendump(png_dir / png_name, as_png=True)
+            diff_val = img_ref.diff_ratio(app_img, step=2)["diff_ratio"]
+            if not alive or diff_val > 0.005:
+                break
+        log_out = run_guest(f"tail -n 60 {log_path} 2>/dev/null || true", wait_s=15.0)
+        if pid > 0:
+            st2 = run_guest(f"kill -0 {pid} 2>/dev/null && echo ALIVE=1 || echo ALIVE=0", wait_s=15.0)
+            alive = "ALIVE=1" in st2
+        if app_img is not None:
+            write_checkpoint(
+                app_img,
+                png_dir / png_name,
+                meta={"app": app_id, "step": png_name, "alive": alive, "diff": diff_val},
+            )
+        return pid, alive, app_img, diff_val, log_out
+
+    try:
+        qmp = QMPDriver.connect_pipe(qb, slow_mode=False)
+        hmp_status = qmp.human_monitor_command("info status").strip()
+        print(f"  [{app_id}] QMP connected ({hmp_status})", flush=True)
+
+        # 1. Serial login -> /bin/sh
+        if not watcher.wait_for(r"login:", 120, lookback=8192):
+            raise RuntimeError("timed out waiting for serial login:")
+        watcher.send_command("root")
+        if not watcher.wait_for(r"(root@localhost[^\n]*# |(#|\$) \s*$)", 30, lookback=8192):
+            raise RuntimeError("timed out waiting for root shell prompt")
+        watcher.send_command("exec /bin/sh")
+        watcher.send_command("echo APP0_SH_OK")
+        if not watcher.wait_for(r"(?:^|\n)APP0_SH_OK(?:\r?\n|$)", 20):
+            raise RuntimeError("timed out switching to /bin/sh")
+
+        # 2. Ensure desktop session is up and clean
+        run_guest(
+            "rm -f /Library/Logs/DiagnosticReports/*.crash /Library/Logs/DiagnosticReports/*.ips "
+            "/tmp/app-score-*.log /tmp/app-score-*",
+            wait_s=20.0,
+        )
+        dl = time.monotonic() + 45.0
+        desk_ready = False
+        while time.monotonic() < dl:
+            st = run_guest(
+                "test -f /tmp/systemuiserver.ready && test -f /tmp/dock.ready && echo DESK_READY || echo WAIT",
+                wait_s=15.0,
+            )
+            if "DESK_READY" in st:
+                desk_ready = True
+                break
+            watcher.pump(1.5)
+        if not desk_ready:
+            # Fallback: start desktop daemons if autologin hasn't brought them up yet
+            run_guest(
+                "ps -axo comm | grep -q '[h]idd' || (/usr/libexec/hidd >/tmp/hidd.log 2>&1 </dev/null &); "
+                "ps -axo comm | grep -q '[S]kyLightServer' || (/usr/local/bin/SkyLightServer >/tmp/skylight.log 2>&1 </dev/null &)",
+                wait_s=20.0,
+            )
+            watcher.pump(2.0)
+            run_guest(
+                "ps -axo comm | grep -q '[S]ystemUIServer' || (/System/Library/CoreServices/SystemUIServer >/tmp/sui.log 2>&1 </dev/null &); "
+                "ps -axo comm | grep -q '[D]ock' || (/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock >/tmp/dock.log 2>&1 </dev/null &)",
+                wait_s=20.0,
+            )
+            watcher.pump(3.0)
+
+        _, img_desk = qmp.screendump(png_dir / "01-desktop.png", as_png=True)
+        vb_desk = img_desk.variance_and_non_blank(step=2)
+        write_checkpoint(img_desk, png_dir / "01-desktop.png", meta={"app": app_id, "step": "desktop"})
+        print(
+            f"  [{app_id}] desktop {img_desk.width}x{img_desk.height} "
+            f"non_blank={vb_desk['is_non_blank']} var={vb_desk['variance']:.1f}",
+            flush=True,
+        )
+        if not vb_desk["is_non_blank"]:
+            raise RuntimeError("desktop framebuffer is blank before app launch")
+
+        # 3. Prepare per-app fixtures inside guest
+        launch_args = ""
+        if app_id == "alacritty":
+            run_guest(
+                f"rm -f {ALACRITTY_MARKER_PATH}; mkdir -p /var/root/.config/alacritty; "
+                'printf \'[window]\\ntitle = "Alacritty Score"\\n\' > /var/root/.config/alacritty/alacritty.toml',
+                wait_s=15.0,
+            )
+        elif app_id == "hex-fiend":
+            run_guest(
+                f"printf 'EDEN_HEX_000000\\n' > {HEXFIEND_FIXTURE_PATH}",
+                wait_s=15.0,
+            )
+            launch_args = HEXFIEND_FIXTURE_PATH
+        elif app_id == "macvim":
+            run_guest(
+                f"printf 'EDEN_MACVIM_ORIG\\n' > {MACVIM_FIXTURE_PATH}",
+                wait_s=15.0,
+            )
+            launch_args = f"-g {MACVIM_FIXTURE_PATH}"
+
+        # 4. LAUNCH phase
+        app_log = f"/tmp/app-score-{app_id}.log"
+        pid, alive, img_launch, diff_launch, log_out = launch_and_settle(
+            launch_args, img_desk, "02-launch.png", app_log, settle_s=18.0
+        )
+        if log_out:
+            for ln in log_out.splitlines()[:15]:
+                print(f"    [{app_id}:log] {ln}", flush=True)
+
+        dyld_m = re.search(r"(dyld:.*|Library not loaded:.*|Symbol not found:.*)", log_out)
+        vb_launch = img_launch.variance_and_non_blank(step=2) if img_launch else {"is_non_blank": False}
+        sw = float(img_launch.width) if img_launch else 1280.0
+        sh = float(img_launch.height) if img_launch else 800.0
+
+        click_alive = False
+        if alive and pid > 0 and img_launch is not None and diff_launch > 0.005:
+            qmp.click(sw * 0.5, sh * 0.5, sw=sw, sh=sh)
+            watcher.pump(1.5)
+            st_c = run_guest(f"kill -0 {pid} 2>/dev/null && echo ALIVE=1 || echo ALIVE=0", wait_s=15.0)
+            click_alive = "ALIVE=1" in st_c
+
+        guest_crashes, crash_detail = check_guest_crashes()
+        panics, serial_crashes = watcher.check_panics_and_crashes()
+
+        if dyld_m:
+            fail_reasons.append(f"launch: dyld error: {dyld_m.group(1).strip()}")
+        elif pid <= 0 or not alive:
+            first_err = next((ln.strip() for ln in log_out.splitlines() if ln.strip()), "process exited immediately")
+            fail_reasons.append(f"launch: process exited (pid={pid}): {first_err}")
+        elif not vb_launch["is_non_blank"] or diff_launch <= 0.005:
+            fail_reasons.append(f"launch: window not visible (diff_vs_desktop={diff_launch:.4f})")
+        elif not click_alive:
+            fail_reasons.append("launch: process died after click")
+        elif guest_crashes != 0 or serial_crashes or panics:
+            fail_reasons.append(
+                f"launch: crash/panic detected (guest_crashes={guest_crashes}, serial={serial_crashes}, panics={panics})"
+            )
+        else:
+            launch_ok = True
+
+        print(
+            f"  [{app_id}] LAUNCH={'PASS' if launch_ok else 'FAIL'} "
+            f"(pid={pid} alive={alive} diff={diff_launch:.4f} click_alive={click_alive} crashes={guest_crashes})",
+            flush=True,
+        )
+
+        # 5. JOB phase (only if launch succeeded)
+        if launch_ok:
+            if app_id == "alacritty":
+                qmp.click(sw * 0.5, sh * 0.5, sw=sw, sh=sh)
+                watcher.pump(0.5)
+                qmp.type_text(f"echo {ALACRITTY_MARKER_TEXT} > {ALACRITTY_MARKER_PATH}; seq 1 80")
+                qmp.press_return()
+                # Poll up to 12s for marker file
+                marker_content: Optional[str] = None
+                m_dl = time.monotonic() + 12.0
+                while time.monotonic() < m_dl:
+                    watcher.pump(1.0)
+                    out_m = run_guest(
+                        f"test -f {ALACRITTY_MARKER_PATH} && cat {ALACRITTY_MARKER_PATH} || echo __MISSING__",
+                        wait_s=15.0,
+                    )
+                    if "__MISSING__" not in out_m and out_m:
+                        marker_content = out_m
+                        break
+                _, img_before = qmp.screendump(png_dir / "03-job-before-scroll.png", as_png=True)
+                write_checkpoint(img_before, png_dir / "03-job-before-scroll.png", meta={"step": "before_scroll"})
+                # Scroll up via Shift+PageUp
+                for _ in range(3):
+                    qmp.chord(["shift"], "pgup")
+                    watcher.pump(0.4)
+                watcher.pump(0.8)
+                _, img_after = qmp.screendump(png_dir / "04-job-after-scroll.png", as_png=True)
+                write_checkpoint(img_after, png_dir / "04-job-after-scroll.png", meta={"step": "after_scroll"})
+                job_ok, job_msg = verify_alacritty_job_result(marker_content, img_before, img_after)
+                if not job_ok:
+                    fail_reasons.append(f"job(alacritty): {job_msg}")
+                print(f"  [{app_id}] JOB={'PASS' if job_ok else 'FAIL'} ({job_msg})", flush=True)
+
+            elif app_id == "hex-fiend":
+                qmp.click(sw * 0.45, sh * 0.45, sw=sw, sh=sh)
+                watcher.pump(0.5)
+                qmp.type_text("4142")
+                watcher.pump(0.5)
+                qmp.chord(["cmd"], "s")
+                watcher.pump(1.5)
+                qmp.cmd_q()
+                watcher.pump(2.0)
+                run_guest(f"kill -0 {pid} 2>/dev/null && kill {pid} 2>/dev/null || true", wait_s=15.0)
+                hex_out = run_guest(
+                    f"test -f {HEXFIEND_FIXTURE_PATH} && od -An -tx1 {HEXFIEND_FIXTURE_PATH} | tr -d ' \\n' || echo __MISSING__",
+                    wait_s=15.0,
+                )
+                saved_bytes = None if "__MISSING__" in hex_out or not hex_out else bytes.fromhex(hex_out)
+                # Reopen to verify persistence and reload
+                pid, alive2, img_reopen, diff_reopen, _ = launch_and_settle(
+                    launch_args, img_desk, "04-job-reopen.png", app_log, settle_s=15.0
+                )
+                reopened_ok = bool(alive2 and img_reopen is not None and diff_reopen > 0.005)
+                job_ok, job_msg = verify_hexfiend_job_result(HEXFIEND_ORIG_BYTES, saved_bytes, reopened_ok)
+                if not job_ok:
+                    fail_reasons.append(f"job(hex-fiend): {job_msg}")
+                print(f"  [{app_id}] JOB={'PASS' if job_ok else 'FAIL'} ({job_msg})", flush=True)
+
+            elif app_id == "macvim":
+                qmp.click(sw * 0.5, sh * 0.5, sw=sw, sh=sh)
+                watcher.pump(0.5)
+                qmp.press_esc()
+                watcher.pump(0.3)
+                qmp.type_text(f"o{MACVIM_EDIT_TOKEN}")
+                watcher.pump(0.3)
+                qmp.press_esc()
+                watcher.pump(0.3)
+                qmp.type_text(":wq\n")
+                watcher.pump(2.5)
+                run_guest(f"kill -0 {pid} 2>/dev/null && kill {pid} 2>/dev/null || true", wait_s=15.0)
+                txt_out = run_guest(
+                    f"test -f {MACVIM_FIXTURE_PATH} && cat {MACVIM_FIXTURE_PATH} || echo __MISSING__",
+                    wait_s=15.0,
+                )
+                saved_text = None if "__MISSING__" in txt_out else txt_out
+                # Reopen to verify saved text loads cleanly
+                pid, alive2, img_reopen, diff_reopen, _ = launch_and_settle(
+                    launch_args, img_desk, "04-job-reopen.png", app_log, settle_s=15.0
+                )
+                reopened_ok = bool(alive2 and img_reopen is not None and diff_reopen > 0.005)
+                job_ok, job_msg = verify_macvim_job_result(MACVIM_ORIG_TEXT, saved_text, reopened_ok)
+                if not job_ok:
+                    fail_reasons.append(f"job(macvim): {job_msg}")
+                print(f"  [{app_id}] JOB={'PASS' if job_ok else 'FAIL'} ({job_msg})", flush=True)
+
+            else:
+                fail_reasons.append(f"job: no job driver defined for app_id={app_id}")
+
+        # 6. SOAK phase (only if launch succeeded and app PID is alive)
+        if launch_ok and pid > 0:
+            rss_init_s = run_guest(f"ps -o rss= -p {pid} 2>/dev/null | tr -d ' '", wait_s=15.0)
+            rss_init = int(rss_init_s) if rss_init_s.isdigit() else 0
+            soak_start = time.monotonic()
+            soak_end = soak_start + max(0, soak_s)
+            soak_failed_msg: Optional[str] = None
+            last_ping = soak_start
+
+            print(
+                f"  [{app_id}] SOAK starting ({soak_s}s, pid={pid}, init_rss_kb={rss_init})",
+                flush=True,
+            )
+            while time.monotonic() < soak_end:
+                step_sleep = min(15.0, max(0.5, soak_end - time.monotonic()))
+                watcher.pump(step_sleep)
+                st = run_guest(
+                    f"kill -0 {pid} 2>/dev/null && echo ALIVE=1 || echo ALIVE=0; "
+                    f"echo RSS=$(ps -o rss= -p {pid} 2>/dev/null | tr -d ' ')",
+                    wait_s=15.0,
+                )
+                if "ALIVE=1" not in st:
+                    soak_failed_msg = f"process died at +{int(time.monotonic() - soak_start)}s"
+                    break
+                m_rss = re.search(r"RSS=(\d+)", st)
+                rss_now = int(m_rss.group(1)) if m_rss else 0
+                # Runaway memory guard: >512 MiB growth or >1.5 GiB total RSS
+                if rss_now > 1536 * 1024 or (rss_init > 0 and (rss_now - rss_init) > 512 * 1024):
+                    soak_failed_msg = f"runaway RSS ({rss_init} KB -> {rss_now} KB)"
+                    break
+                panics, serial_crashes = watcher.check_panics_and_crashes()
+                if panics or serial_crashes:
+                    soak_failed_msg = f"panic/crash during soak (panics={panics}, crashes={serial_crashes})"
+                    break
+                if time.monotonic() - last_ping >= 60.0:
+                    qmp.click(sw * 0.5, sh * 0.5, sw=sw, sh=sh)
+                    last_ping = time.monotonic()
+
+            if soak_failed_msg is None:
+                guest_crashes_end, _ = check_guest_crashes()
+                _, img_soak = qmp.screendump(png_dir / "05-soak-end.png", as_png=True)
+                vb_soak = img_soak.variance_and_non_blank(step=2)
+                write_checkpoint(img_soak, png_dir / "05-soak-end.png", meta={"app": app_id, "step": "soak_end"})
+                if guest_crashes_end != 0:
+                    soak_failed_msg = f"diagnostic crash reports={guest_crashes_end}"
+                elif not vb_soak["is_non_blank"]:
+                    soak_failed_msg = "framebuffer blank at soak end"
+                else:
+                    soak_ok = True
+
+            if soak_failed_msg:
+                fail_reasons.append(f"soak: {soak_failed_msg}")
+            print(
+                f"  [{app_id}] SOAK={'PASS' if soak_ok else 'FAIL'}"
+                + (f" ({soak_failed_msg})" if soak_failed_msg else f" ({soak_s}s clean)"),
+                flush=True,
+            )
+
+        watcher.send_command("sync; halt -q")
+        watcher.pump(1.5)
+
+    except (QMPError, RuntimeError, OSError) as exc:
+        fail_reasons.append(f"harness: {exc}")
+        print(f"  [{app_id}] HARNESS_ERROR: {exc}", flush=True)
+    finally:
+        terminate_qemu(proc, qmp)
+        watcher.close()
+        qemu_err.close()
+
+    if fail_reasons:
+        for r in fail_reasons:
+            print(f"  [{app_id}] DETAIL: {r}", flush=True)
+
+    print(
+        f"SCORE {app_id} gaps={gaps_str} "
+        f"launch={'PASS' if launch_ok else 'FAIL'} "
+        f"job={'PASS' if job_ok else 'FAIL'} "
+        f"soak={'PASS' if soak_ok else 'FAIL'}",
+        flush=True,
+    )
+    return 0 if (launch_ok and job_ok and soak_ok) else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="EdenOS APP-0 unmodified app scorer driver")
+    ap.add_argument("--host-ref", action="store_true", help="Run macOS host reference verification suite")
+    ap.add_argument("--repo-root", default=str(HERE.parents[2]))
+    ap.add_argument("--app-id")
+    ap.add_argument("--app-name")
+    ap.add_argument("--bundle-path")
+    ap.add_argument("--gaps", default="?/?")
+    ap.add_argument("--arch", default="arm64")
+    ap.add_argument("--soak-s", type=int, default=600)
+    ap.add_argument("--img-dir")
+    ap.add_argument("--out-dir")
+    ap.add_argument("--png-dir")
+    ap.add_argument("--qmp-pipe")
+    args = ap.parse_args()
+
+    if args.host_ref:
+        return run_host_ref(Path(args.repo_root).resolve())
+
+    required = ("app_id", "app_name", "bundle_path", "img_dir", "out_dir", "png_dir", "qmp_pipe")
+    missing = [k for k in required if not getattr(args, k)]
+    if missing:
+        ap.error(f"missing required live-mode arguments: {', '.join(missing)}")
+    return run_live_score(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
