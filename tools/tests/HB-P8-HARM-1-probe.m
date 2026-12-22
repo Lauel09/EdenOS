@@ -14,6 +14,9 @@
 #import <CoreUI/CoreUI.h>
 #import <CoreUI/CoreUISymbols.h>
 #import <CoreUI/HarmonyTheme.h>
+#import <CoreUI/lzfse.h>
+
+#include "HB-P8-HARM-1-lzfse-fixture.h"
 
 #ifndef HOST_MODE
 #import <IOSurface/IOSurfaceRef.h>
@@ -124,6 +127,28 @@ static void *stress_worker(void *arg) {
         }
     }
     return NULL;
+}
+
+/* Decode one reference stream; returns a bit per failed expectation. */
+static int lzfse_stream_fails(const uint8_t *src, size_t src_len, size_t plain_len) {
+    int bad = 0;
+    size_t got = 0;
+    uint8_t *want = malloc(plain_len);
+    uint8_t *out = calloc(1, plain_len + 64);
+    if (!want || !out) {
+        free(want);
+        free(out);
+        return 0x100;
+    }
+    harm1_lzfse_plain(want, plain_len);
+    if (cui_lzfse_decode(src, src_len, out, plain_len + 64, &got) != CUI_COMP_OK) bad |= 1;
+    if (got != plain_len || memcmp(out, want, plain_len) != 0) bad |= 2;
+    if (cui_lzfse_decode(src, src_len, out, plain_len, &got) != CUI_COMP_OK || got != plain_len) bad |= 4;
+    if (cui_lzfse_decode(src, src_len, out, plain_len - 1, &got) == CUI_COMP_OK) bad |= 8;
+    if (cui_lzfse_decode(src, src_len / 2, out, plain_len + 64, &got) == CUI_COMP_OK) bad |= 16;
+    free(want);
+    free(out);
+    return bad;
 }
 
 static int run_functional_checks(void) {
@@ -376,6 +401,17 @@ static int run_functional_checks(void) {
     } else {
         printf("CHECK LRU_CACHE_4MB_CAP_AND_THREADS: FAIL (threadFails=%d entries=%zu bytes=%zu budget=%zu)\n",
                threadFails, cEntries, cBytes, cBudget);
+        fails++;
+    }
+
+    /* 8. LZFSE + LZVN Decoder (compressed Assets.car payloads) */
+    int bvx2Bad = lzfse_stream_fails(harm1_lzfse_bvx2, sizeof(harm1_lzfse_bvx2), HARM1_LZFSE_PLAIN_BVX2);
+    int bvxnBad = lzfse_stream_fails(harm1_lzfse_bvxn, sizeof(harm1_lzfse_bvxn), HARM1_LZFSE_PLAIN_BVXN);
+    if (bvx2Bad == 0 && bvxnBad == 0) {
+        printf("CHECK LZFSE_DECODE_REFERENCE: PASS (bvx2=%u bvxn=%u bytes exact, truncated+short dst rejected)\n",
+               HARM1_LZFSE_PLAIN_BVX2, HARM1_LZFSE_PLAIN_BVXN);
+    } else {
+        printf("CHECK LZFSE_DECODE_REFERENCE: FAIL (bvx2Bad=0x%x bvxnBad=0x%x)\n", bvx2Bad, bvxnBad);
         fails++;
     }
 

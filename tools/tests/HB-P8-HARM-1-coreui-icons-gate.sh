@@ -7,6 +7,7 @@
 #     weights, Lucide fallbacks, 8 original EdenOS icons x Modern/Classic)
 #   - HarmonyTheme.car dual-theme token engine (Modern + Classic, 4 appearances,
 #     6 Eden accents, WCAG AA >= 4.5:1, defaultBackdropBlur == false)
+#   - CoreUI's LZFSE/LZVN decoder against known streams (bvx2 + bvxn)
 #   - 2x Retina Light & Dark Visual Contact Sheets captured via QMP screendump
 #
 # Usage:
@@ -382,6 +383,7 @@ try:
         "EDEN_APP_ICONS_MODERN_CLASSIC",
         "HARMONY_THEME_WCAG_AND_METRICS",
         "LRU_CACHE_4MB_CAP_AND_THREADS",
+        "LZFSE_DECODE_REFERENCE",
     ]:
         results[ck] = (rc_val == 0 and f"CHECK {ck}: PASS" in check_txt)
 
