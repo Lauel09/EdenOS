@@ -10,6 +10,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <os/lock.h>
 
 static long long gregDaysFromCivil(long long y, unsigned m, unsigned d) {
     y -= m <= 2;
@@ -91,11 +92,14 @@ static void isoWeekDate(long long z, long long *isoYear, unsigned *week) {
 - (NSDate *)_dateFromString:(NSString *)string consumed:(NSUInteger *)consumed;
 @end
 
-@implementation NSISO8601DateFormatter
+@implementation NSISO8601DateFormatter {
+    os_unfair_lock _isoLock;
+}
 
 - (instancetype)init {
     self = [super init];
     if (self) {
+        _isoLock = OS_UNFAIR_LOCK_INIT;
         _formatOptions = NSISO8601DateFormatWithInternetDateTime;
         _timeZone = [[NSTimeZone timeZoneForSecondsFromGMT:0] retain];
     }
@@ -106,18 +110,39 @@ static void isoWeekDate(long long z, long long *isoYear, unsigned *week) {
     [super dealloc];
 }
 
-- (NSTimeZone *)timeZone { return _timeZone; }
-- (void)setTimeZone:(NSTimeZone *)timeZone {
-    [_timeZone release];
-    _timeZone = [timeZone ? timeZone : [NSTimeZone timeZoneForSecondsFromGMT:0] retain];
+- (NSTimeZone *)timeZone {
+    os_unfair_lock_lock(&_isoLock);
+    NSTimeZone *tz = [_timeZone retain];
+    os_unfair_lock_unlock(&_isoLock);
+    return [tz autorelease];
 }
-- (NSISO8601DateFormatOptions)formatOptions { return _formatOptions; }
-- (void)setFormatOptions:(NSISO8601DateFormatOptions)options { _formatOptions = options; }
+- (void)setTimeZone:(NSTimeZone *)timeZone {
+    os_unfair_lock_lock(&_isoLock);
+    NSTimeZone *old = _timeZone;
+    _timeZone = [timeZone ? timeZone : [NSTimeZone timeZoneForSecondsFromGMT:0] retain];
+    os_unfair_lock_unlock(&_isoLock);
+    [old release];
+}
+- (NSISO8601DateFormatOptions)formatOptions {
+    os_unfair_lock_lock(&_isoLock);
+    NSISO8601DateFormatOptions o = _formatOptions;
+    os_unfair_lock_unlock(&_isoLock);
+    return o;
+}
+- (void)setFormatOptions:(NSISO8601DateFormatOptions)options {
+    os_unfair_lock_lock(&_isoLock);
+    _formatOptions = options;
+    os_unfair_lock_unlock(&_isoLock);
+}
 
 - (NSString *)stringFromDate:(NSDate *)date {
     if (date == nil) return nil;
+    os_unfair_lock_lock(&_isoLock);
     NSISO8601DateFormatOptions o = _formatOptions;
-    long long offset = (long long)[_timeZone secondsFromGMTForDate:date];
+    NSTimeZone *tz = [_timeZone retain];
+    os_unfair_lock_unlock(&_isoLock);
+    long long offset = (long long)[tz secondsFromGMTForDate:date];
+    [tz release];
     long long tms = (long long)llround([date timeIntervalSince1970] * 1000.0);
     long long localMs = tms + offset * 1000;
     long long days = floorDiv(localMs, 86400000LL);
@@ -253,7 +278,11 @@ static BOOL requireChar(Cursor *c, char ch) {
     if (string == nil) return nil;
     const char *s = [string UTF8String];
     if (s == NULL) return nil;
+    os_unfair_lock_lock(&_isoLock);
     NSISO8601DateFormatOptions o = _formatOptions;
+    NSTimeZone *tz = [_timeZone retain];
+    os_unfair_lock_unlock(&_isoLock);
+    [tz autorelease];
     BOOL dash = (o & NSISO8601DateFormatWithDashSeparatorInDate) != 0;
     BOOL colon = (o & NSISO8601DateFormatWithColonSeparatorInTime) != 0;
     Cursor cur = {s};
@@ -450,7 +479,7 @@ static BOOL requireChar(Cursor *c, char ch) {
         interval -= (NSTimeInterval)offset;
     } else {
         NSDate *probe = [NSDate dateWithTimeIntervalSince1970:interval];
-        interval -= (NSTimeInterval)[_timeZone secondsFromGMTForDate:probe];
+        interval -= (NSTimeInterval)[tz secondsFromGMTForDate:probe];
     }
     if (consumed != NULL) *consumed = (NSUInteger)(cur.p - s);
     return [NSDate dateWithTimeIntervalSince1970:interval];
@@ -519,6 +548,7 @@ static BOOL requireChar(Cursor *c, char ch) {
 - (instancetype)initWithCoder:(NSCoder *)coder {
     self = [super init];
     if (self) {
+        _isoLock = OS_UNFAIR_LOCK_INIT;
         _formatOptions = (NSISO8601DateFormatOptions)[coder decodeIntegerForKey:@"NS.formatOptions"];
         NSTimeZone *tz = nil;
         NSString *tzName = [coder decodeObjectOfClass:[NSString class] forKey:@"NS.timeZoneName"];

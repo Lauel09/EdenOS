@@ -142,7 +142,7 @@ static NSString *EdenDateFormatterLocaleIdent(NSString *ident, NSCalendar *calen
         NSString *joiner = nil;
         if ([ident hasPrefix:@"en_US"] && _dateStyle != NSDateFormatterShortStyle) {
             joiner = @" 'at' ";
-        } else if ([ident hasPrefix:@"fr"] && _dateStyle == NSDateFormatterMediumStyle && _timeStyle == NSDateFormatterMediumStyle) {
+        } else if ([ident hasPrefix:@"fr"] && _dateStyle == NSDateFormatterMediumStyle) {
             joiner = @" '\u00e0' ";
         }
         if (joiner != nil) {
@@ -163,8 +163,8 @@ static NSString *EdenDateFormatterLocaleIdent(NSString *ident, NSCalendar *calen
     if ([ident hasPrefix:@"ja"] && [result length] > 0) {
         result = [result stringByReplacingOccurrencesOfString:@"\u65e5EEEE" withString:@"\u65e5 EEEE"];
     }
-    if (_calendar == nil && ([ident isEqualToString:@"ar_SA"] || [ident isEqualToString:@"ar-SA"]) && [result length] > 0) {
-        if (_dateStyle == NSDateFormatterShortStyle) {
+    if (([ident isEqualToString:@"ar_SA"] || [ident isEqualToString:@"ar-SA"]) && [result length] > 0) {
+        if (_calendar == nil && _dateStyle == NSDateFormatterShortStyle) {
             CFDateFormatterRef sfmt = CFDateFormatterCreate(NULL, loc, kCFDateFormatterShortStyle, kCFDateFormatterNoStyle);
             CFStringRef spat = sfmt ? CFDateFormatterGetFormat(sfmt) : NULL;
             if (spat != NULL) {
@@ -174,6 +174,7 @@ static NSString *EdenDateFormatterLocaleIdent(NSString *ident, NSCalendar *calen
         }
         result = [result stringByReplacingOccurrencesOfString:@"\u200f\u00a0" withString:@" "];
         result = [result stringByReplacingOccurrencesOfString:@"d\u00a0MMM" withString:@"d MMM"];
+        result = [result stringByReplacingOccurrencesOfString:@"MMMM y" withString:@"MMMM\u060c y"];
         result = [result stringByReplacingOccurrencesOfString:@"MMM y" withString:@"MMM\u060c y"];
         result = [result stringByReplacingOccurrencesOfString:@" '\u0641\u064a' " withString:@"\u060c "];
         result = [result stringByReplacingOccurrencesOfString:@" \u0641\u064a " withString:@"\u060c "];
@@ -273,12 +274,35 @@ static NSString *EdenDateFormatterLocaleIdent(NSString *ident, NSCalendar *calen
    return _behavior;
 }
 
+-(id)copyWithZone:(NSZone *)zone {
+    os_unfair_lock_lock(&_fmtLock);
+    NSDateFormatter *copy = NSCopyObject(self, 0, zone);
+    copy->_dateFormat10_0 = [_dateFormat10_0 copy];
+    copy->_dateFormat = [_dateFormat copy];
+    copy->_locale = [_locale retain];
+    copy->_tz = [_tz retain];
+    copy->_defaultDate = [_defaultDate retain];
+    copy->_twoDigitStartDate = [_twoDigitStartDate retain];
+    copy->_calendar = [_calendar copy];
+    copy->_fmtLock = OS_UNFAIR_LOCK_INIT;
+    copy->_cachedFmt = NULL;
+    copy->_fmtDirty = YES;
+    os_unfair_lock_unlock(&_fmtLock);
+    return copy;
+}
+
 -(NSDictionary *)locale {
-    return _locale;
+    os_unfair_lock_lock(&_fmtLock);
+    NSDictionary *loc = [_locale retain];
+    os_unfair_lock_unlock(&_fmtLock);
+    return [loc autorelease];
 }
 
 -(NSCalendar *)calendar {
-    return _calendar;
+    os_unfair_lock_lock(&_fmtLock);
+    NSCalendar *cal = [_calendar retain];
+    os_unfair_lock_unlock(&_fmtLock);
+    return [cal autorelease];
 }
 
 -(void)setCalendar:(NSCalendar *)calendar {
@@ -314,7 +338,10 @@ static NSString *EdenDateFormatterLocaleIdent(NSString *ident, NSCalendar *calen
 }
 
 -(NSTimeZone*)timeZone {
-    return _tz;
+    os_unfair_lock_lock(&_fmtLock);
+    NSTimeZone *tz = [_tz retain];
+    os_unfair_lock_unlock(&_fmtLock);
+    return [tz autorelease];
 }
 
 -(NSDateFormatterStyle)dateStyle { return _dateStyle; }
@@ -352,11 +379,14 @@ static NSString *EdenDateFormatterLocaleIdent(NSString *ident, NSCalendar *calen
    NSString *result = nil;
    NSString *ident = nil;
    BOOL customFmt = NO;
+   BOOL hasAMPM = NO;
    BOOL isZeroTZ = NO;
    os_unfair_lock_lock(&_fmtLock);
    if ([_locale respondsToSelector:@selector(localeIdentifier)])
       ident = [[(NSLocale *)_locale localeIdentifier] retain];
    customFmt = ([_dateFormat length] > 0);
+   hasAMPM = customFmt ? ([_dateFormat rangeOfString:@"a"].location != NSNotFound)
+                       : (_timeStyle != NSDateFormatterNoStyle);
    isZeroTZ = (_tz != nil && [_tz secondsFromGMTForDate:date] == 0);
    CFDateFormatterRef fmt = [self _lockedFormatter];
    if (fmt != NULL) {
@@ -370,7 +400,7 @@ static NSString *EdenDateFormatterLocaleIdent(NSString *ident, NSCalendar *calen
    os_unfair_lock_unlock(&_fmtLock);
    if (result != nil) {
       NSString *s = [result autorelease];
-      if ([ident hasPrefix:@"ar"]) {
+      if (hasAMPM && [ident hasPrefix:@"ar"]) {
          s = [s stringByReplacingOccurrencesOfString:@" \u0645 " withString:@"\u00a0\u0645 "];
          s = [s stringByReplacingOccurrencesOfString:@" \u0635 " withString:@"\u00a0\u0635 "];
          if ([s hasSuffix:@" \u0645"]) {
@@ -491,6 +521,22 @@ NSWeekDayNameArray];
       result = [result stringByReplacingOccurrencesOfString:@" \u0641\u064a " withString:@"\u060c "];
    }
    return result;
+}
+
+-(void)setLocalizedDateFormatFromTemplate:(NSString *)dateFormatTemplate {
+   if (dateFormatTemplate == nil)
+      return;
+   NSLocale *loc = nil;
+   os_unfair_lock_lock(&_fmtLock);
+   if ([_locale isKindOfClass:[NSLocale class]])
+      loc = [(NSLocale *)_locale retain];
+   os_unfair_lock_unlock(&_fmtLock);
+   if (loc == nil)
+      loc = [[NSLocale currentLocale] retain];
+   NSString *result = [[self class] dateFormatFromTemplate:dateFormatTemplate options:0 locale:loc];
+   [loc release];
+   if (result != nil)
+      [self setDateFormat:result];
 }
 
 -(void)setFormatterBehavior:(NSDateFormatterBehavior)value {

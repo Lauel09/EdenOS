@@ -154,7 +154,32 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
    return _cachedUCal;
 }
 
+- (UCalendar *)_clonedUCalendar {
+   os_unfair_lock_lock(&_ucalLock);
+   UCalendar *base = [self _lockedUCalendar];
+   UCalendar *clone = NULL;
+   if (base != NULL) {
+      UErrorCode status = U_ZERO_ERROR;
+      clone = ucal_clone(base, &status);
+      if (U_FAILURE(status)) {
+         if (clone != NULL) ucal_close(clone);
+         clone = NULL;
+      }
+   }
+   os_unfair_lock_unlock(&_ucalLock);
+   return clone;
+}
+
+- (NSTimeZone *)_snapshotTimeZone {
+   os_unfair_lock_lock(&_ucalLock);
+   NSTimeZone *tz = [_timeZone retain];
+   os_unfair_lock_unlock(&_ucalLock);
+   if (tz != nil) return [tz autorelease];
+   return [NSTimeZone localTimeZone];
+}
+
 -copyWithZone:(NSZone *)zone {
+   os_unfair_lock_lock(&_ucalLock);
    NSCalendar *result=NSCopyObject(self,0,zone);
 
    result->_identifier=[_identifier copy];
@@ -163,6 +188,7 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
    result->_ucalLock=OS_UNFAIR_LOCK_INIT;
    result->_cachedUCal=NULL;
    result->_ucalDirty=YES;
+   os_unfair_lock_unlock(&_ucalLock);
 
    return result;
 }
@@ -221,11 +247,17 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
 }
 
 -(NSTimeZone *)timeZone {
-   return _timeZone;
+   os_unfair_lock_lock(&_ucalLock);
+   NSTimeZone *tz = [_timeZone retain];
+   os_unfair_lock_unlock(&_ucalLock);
+   return [tz autorelease];
 }
 
 -(NSLocale *)locale {
-   return _locale;
+   os_unfair_lock_lock(&_ucalLock);
+   NSLocale *loc = [_locale retain];
+   os_unfair_lock_unlock(&_ucalLock);
+   return [loc autorelease];
 }
 
 -(void)setFirstWeekday:(NSUInteger)weekday {
@@ -358,12 +390,11 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
     return NSMakeRange(NSIntegerMax,NSIntegerMax);
    }
 
-   /* Fallback via cached ICU UCalendar */
+   /* Fallback via cloned ICU UCalendar (lock-free during ICU ops) */
    UCalendarDateFields field = EdenUnitToUCalField(unit);
    if (field != UCAL_FIELD_COUNT && date != nil) {
       NSRange out = NSMakeRange(NSNotFound, NSNotFound);
-      os_unfair_lock_lock(&_ucalLock);
-      UCalendar *cal = [self _lockedUCalendar];
+      UCalendar *cal = [self _clonedUCalendar];
       if (cal != NULL) {
          UErrorCode status = U_ZERO_ERROR;
          ucal_setMillis(cal, (UDate)(([date timeIntervalSinceReferenceDate] + 978307200.0) * 1000.0), &status);
@@ -375,8 +406,8 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
                out = NSMakeRange((NSUInteger)minV, (NSUInteger)(maxV - minV + 1));
             }
          }
+         ucal_close(cal);
       }
-      os_unfair_lock_unlock(&_ucalLock);
       return out;
    }
    return NSMakeRange(NSNotFound, NSNotFound);
@@ -426,7 +457,7 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
    NSDateComponents *result=[[[NSDateComponents alloc] init] autorelease];
    if (date == nil) return result;
    NSTimeInterval interval=[date timeIntervalSinceReferenceDate];
-   NSTimeInterval tzInterval=NSMoveIntervalFromGMTToTimeZone(interval,_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
+   NSTimeInterval tzInterval=NSMoveIntervalFromGMTToTimeZone(interval,[self _snapshotTimeZone]);
 
    if(flags&NSEraCalendarUnit)
     [result setEra:NSYearFromTimeInterval(tzInterval) >= 1 ? 1 : 0];
@@ -459,8 +490,7 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
                            [_identifier isEqualToString:@"islamic-umalqura"]);
 
    if (needsICUWeek || needsICUNonGreg) {
-      os_unfair_lock_lock(&_ucalLock);
-      UCalendar *cal = [self _lockedUCalendar];
+      UCalendar *cal = [self _clonedUCalendar];
       if (cal != NULL) {
          UErrorCode status = U_ZERO_ERROR;
          ucal_setMillis(cal, (UDate)((interval + 978307200.0) * 1000.0), &status);
@@ -491,8 +521,8 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
                   [result setDay:ucal_get(cal, UCAL_DATE, &status)];
             }
          }
+         ucal_close(cal);
       }
-      os_unfair_lock_unlock(&_ucalLock);
    }
 
    if(flags&NSWeekdayCalendarUnit)
@@ -606,6 +636,44 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
 
 -(NSDate *)dateByAddingComponents:(NSDateComponents *)components toDate:(NSDate *)date options:(NSUInteger)options {
    if (date == nil) return nil;
+   if (components == nil) return date;
+
+   UCalendar *cal = [self _clonedUCalendar];
+   if (cal != NULL) {
+      UErrorCode status = U_ZERO_ERROR;
+      NSTimeInterval baseSec = [date timeIntervalSinceReferenceDate];
+      NSTimeInterval wholeSec = floor(baseSec);
+      NSTimeInterval fracSec = baseSec - wholeSec;
+      ucal_setMillis(cal, (UDate)((wholeSec + 978307200.0) * 1000.0), &status);
+      BOOL wrap = (options & NSCalendarWrapComponents) != 0;
+      NSInteger v;
+#define EDEN_UCAL_APPLY(field, val) do { \
+   if (U_SUCCESS(status) && (val) != 0) { \
+      if (wrap) ucal_roll(cal, (field), (int32_t)(val), &status); \
+      else ucal_add(cal, (field), (int32_t)(val), &status); \
+   } \
+} while (0)
+      if ((v = [components era]) != NSUndefinedDateComponent) EDEN_UCAL_APPLY(UCAL_ERA, v);
+      if ((v = [components year]) != NSUndefinedDateComponent) EDEN_UCAL_APPLY(UCAL_YEAR, v);
+      if ((v = [components quarter]) != NSUndefinedDateComponent) EDEN_UCAL_APPLY(UCAL_MONTH, v * 3);
+      if ((v = [components month]) != NSUndefinedDateComponent) EDEN_UCAL_APPLY(UCAL_MONTH, v);
+      if ((v = [components weekOfYear]) != NSUndefinedDateComponent) EDEN_UCAL_APPLY(UCAL_DATE, v * 7);
+      if ((v = [components weekOfMonth]) != NSUndefinedDateComponent) EDEN_UCAL_APPLY(UCAL_DATE, v * 7);
+      if ((v = [components day]) != NSUndefinedDateComponent) EDEN_UCAL_APPLY(UCAL_DATE, v);
+      if ((v = [components hour]) != NSUndefinedDateComponent) EDEN_UCAL_APPLY(UCAL_HOUR_OF_DAY, v);
+      if ((v = [components minute]) != NSUndefinedDateComponent) EDEN_UCAL_APPLY(UCAL_MINUTE, v);
+      if ((v = [components second]) != NSUndefinedDateComponent) EDEN_UCAL_APPLY(UCAL_SECOND, v);
+#undef EDEN_UCAL_APPLY
+      UDate outMs = U_SUCCESS(status) ? ucal_getMillis(cal, &status) : 0.0;
+      ucal_close(cal);
+      if (U_SUCCESS(status)) {
+         NSTimeInterval extraNs = 0.0;
+         if ((v = [components nanosecond]) != NSUndefinedDateComponent)
+            extraNs = (double)v / 1000000000.0;
+         return [NSDate dateWithTimeIntervalSinceReferenceDate:(outMs / 1000.0 - 978307200.0) + fracSec + extraNs];
+      }
+   }
+
    NSUInteger units=NSYearCalendarUnit|NSMonthCalendarUnit|NSDayCalendarUnit|
        NSHourCalendarUnit|NSMinuteCalendarUnit|NSSecondCalendarUnit|NSCalendarUnitNanosecond;
    NSDateComponents *base=[self components:units fromDate:date];
@@ -624,38 +692,7 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
    A8ADD(second, setSecond:);
    A8ADD(nanosecond, setNanosecond:);
 #undef A8ADD
-   {
-    NSInteger extraDays = 0;
-    NSInteger extraMonths = 0;
-    if ([components weekOfYear] != NSUndefinedDateComponent) extraDays += [components weekOfYear] * 7;
-    if ([components quarter] != NSUndefinedDateComponent) extraMonths += [components quarter] * 3;
-    dayDelta += extraDays;
-    if (extraMonths != 0) [sum setMonth:[sum month] + extraMonths];
-    if (options & NSCalendarWrapComponents) {
-       NSInteger v, d;
-       d=[components month]; if (d==NSUndefinedDateComponent) d=0; d+=extraMonths;
-       if (d) { v=([base month]-1+d)%12; if(v<0)v+=12; [sum setMonth:v+1]; [sum setYear:[base year]]; }
-       d=[components hour];
-       if (d!=NSUndefinedDateComponent) { v=([base hour]+d)%24; if(v<0)v+=24; [sum setHour:v]; }
-       d=[components minute];
-       if (d!=NSUndefinedDateComponent) { v=([base minute]+d)%60; if(v<0)v+=60; [sum setMinute:v]; }
-       d=[components second];
-       if (d!=NSUndefinedDateComponent) { v=([base second]+d)%60; if(v<0)v+=60; [sum setSecond:v]; }
-    }
-    NSInteger dy = [components year], dm = [components month];
-    BOOL monthDelta = (dy != NSUndefinedDateComponent && dy != 0) ||
-                      (dm != NSUndefinedDateComponent && dm != 0) || extraMonths != 0;
-    if (monthDelta) {
-       NSInteger ny = [sum year], nm = [sum month];
-       while (nm > 12) { nm -= 12; ny++; }
-       while (nm < 1) { nm += 12; ny--; }
-       NSInteger dim = EdenCalDaysInMonth(ny, nm);
-       if ([sum day] > dim && [sum day] != NSUndefinedDateComponent) [sum setDay:dim];
-       [sum setYear:ny];
-       [sum setMonth:nm];
-    }
-    if (dayDelta != 0) [sum setDay:[sum day] + dayDelta];
-   }
+   if (dayDelta != 0) [sum setDay:[sum day] + dayDelta];
    return [self dateFromComponents:sum];
 }
 
@@ -679,6 +716,7 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
 }
 
 -(NSDate *)dateFromComponents:(NSDateComponents *)components {
+   if (components == nil) return nil;
    BOOL icuCal = NO;
    if ([_identifier isEqualToString:@"hebrew"] || [_identifier isEqualToString:@"chinese"] ||
        [_identifier isEqualToString:@"islamic"] || [_identifier isEqualToString:@"islamic-civil"] ||
@@ -689,8 +727,7 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
                 [components year] != NSUndefinedDateComponent);
    if (icuCal) {
       NSDate *icuDate = nil;
-      os_unfair_lock_lock(&_ucalLock);
-      UCalendar *cal = [self _lockedUCalendar];
+      UCalendar *cal = [self _clonedUCalendar];
       if (cal != NULL) {
          UErrorCode status = U_ZERO_ERROR;
          ucal_clear(cal);
@@ -713,6 +750,7 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
          if ([components second] != NSUndefinedDateComponent)
             ucal_set(cal, UCAL_SECOND, (int32_t)[components second]);
          UDate ms = ucal_getMillis(cal, &status);
+         ucal_close(cal);
          if (U_SUCCESS(status)) {
             NSTimeInterval extraNs = 0.0;
             if ([components nanosecond] != NSUndefinedDateComponent)
@@ -720,12 +758,11 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
             icuDate = [NSDate dateWithTimeIntervalSinceReferenceDate:(ms / 1000.0 - 978307200.0) + extraNs];
          }
       }
-      os_unfair_lock_unlock(&_ucalLock);
       if (icuDate != nil) return icuDate;
    }
-   NSInteger year=0;
-   NSInteger month=0;
-   NSInteger day=0;
+   NSInteger year=1;
+   NSInteger month=1;
+   NSInteger day=1;
    NSInteger hour=0;
    NSInteger minute=0;
    NSInteger second=0;
@@ -787,13 +824,47 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
    if((check=[components nanosecond])!=NSUndefinedDateComponent)
     nanoseconds=check;
 
+   id compTZ = [components timeZone];
+   UCalendar *cal = [self _clonedUCalendar];
+   if (cal != NULL) {
+      UErrorCode status = U_ZERO_ERROR;
+      if (compTZ != nil) {
+         NSString *tzName = [(NSTimeZone *)compTZ name];
+         if ([tzName length] > 0) {
+            UChar tzid[128];
+            int32_t tzlen = 0;
+            u_strFromUTF8(tzid, 128, &tzlen, [tzName UTF8String], -1, &status);
+            if (U_SUCCESS(status))
+               ucal_setTimeZone(cal, tzid, tzlen, &status);
+         }
+      }
+      if (U_SUCCESS(status)) {
+         ucal_clear(cal);
+         ucal_set(cal, UCAL_EXTENDED_YEAR, (int32_t)year);
+         ucal_set(cal, UCAL_MONTH, (int32_t)(month - 1));
+         ucal_set(cal, UCAL_DATE, (int32_t)day);
+         ucal_set(cal, UCAL_HOUR_OF_DAY, (int32_t)hour);
+         ucal_set(cal, UCAL_MINUTE, (int32_t)minute);
+         ucal_set(cal, UCAL_SECOND, (int32_t)second);
+         ucal_set(cal, UCAL_MILLISECOND, 0);
+         UDate ms = ucal_getMillis(cal, &status);
+         ucal_close(cal);
+         if (U_SUCCESS(status)) {
+            NSTimeInterval outSec = (ms / 1000.0 - 978307200.0);
+            if (nanoseconds != 0) outSec += (double)nanoseconds / 1000000000.0;
+            return [NSDate dateWithTimeIntervalSinceReferenceDate:outSec];
+         }
+      } else {
+         ucal_close(cal);
+      }
+   }
+
    NSTimeInterval interval=NSTimeIntervalWithComponents(year,month,day,hour,minute,second,0);
    if (nanoseconds != 0) {
       interval += (double)nanoseconds / 1000000000.0;
    }
 
-   id compTZ = [components timeZone];
-   NSTimeZone *tz = compTZ ? (NSTimeZone *)compTZ : (_timeZone ? _timeZone : [NSTimeZone localTimeZone]);
+   NSTimeZone *tz = compTZ ? (NSTimeZone *)compTZ : [self _snapshotTimeZone];
    interval=NSMoveIntervalFromTimeZoneToGMT(interval,tz);
 
    return [NSDate dateWithTimeIntervalSinceReferenceDate:interval];
@@ -965,8 +1036,7 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
    if (date == nil) return NO;
    BOOL result = NO;
    BOOL usedICU = NO;
-   os_unfair_lock_lock(&_ucalLock);
-   UCalendar *cal = [self _lockedUCalendar];
+   UCalendar *cal = [self _clonedUCalendar];
    if (cal != NULL) {
       UErrorCode status = U_ZERO_ERROR;
       ucal_setMillis(cal, (UDate)(([date timeIntervalSinceReferenceDate] + 978307200.0) * 1000.0), &status);
@@ -988,8 +1058,8 @@ static UCalendarDateFields EdenUnitToUCalField(NSCalendarUnit unit) {
             }
          }
       }
+      ucal_close(cal);
    }
-   os_unfair_lock_unlock(&_ucalLock);
    if (usedICU) return result;
 
    NSDateComponents *c = [self components:NSCalendarUnitWeekday fromDate:date];

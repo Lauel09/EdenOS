@@ -645,7 +645,14 @@ static void extractFormat(NSString *format,
 -(NSString *)decimalSeparator {
    if(_numberStyle==NSNumberFormatterSpellOutStyle)
     return nil;
-   return _decimalSeparator;
+   if(_customDecimalSeparator && _decimalSeparator!=nil)
+    return _decimalSeparator;
+   if([_locale respondsToSelector:@selector(objectForKey:)]){
+    NSString *check=[_locale objectForKey:NSLocaleDecimalSeparator];
+    if(check!=nil)
+     return check;
+   }
+   return _decimalSeparator ? _decimalSeparator : @".";
 }
 
 -(NSString *)exponentSymbol {
@@ -839,11 +846,13 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setDecimalSeparator:(NSString *)value {
+   os_unfair_lock_lock(&_nfLock);
    _customDecimalSeparator=YES;
-   value=[value copy];
-   [_decimalSeparator release];
-   _decimalSeparator=value;
-   NF_MARK_DIRTY();
+   NSString *old=_decimalSeparator;
+   _decimalSeparator=[value copy];
+   _nfDirty=YES;
+   os_unfair_lock_unlock(&_nfLock);
+   [old release];
 }
 
 -(void)setExponentSymbol:(NSString *)value {
@@ -894,20 +903,24 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setLocale:(NSLocale *)value {
-   value=[value copy];
-   [_locale release];
-   _locale=value;
-   NF_MARK_DIRTY();
+   os_unfair_lock_lock(&_nfLock);
+   NSLocale *old=_locale;
+   _locale=[value copy];
+   _nfDirty=YES;
+   os_unfair_lock_unlock(&_nfLock);
+   [old release];
 }
 
 -(void)setMaximumFractionDigits:(NSUInteger)value {
+   os_unfair_lock_lock(&_nfLock);
    _customMaximumFractionDigits=YES;
    _maximumFractionDigits=value;
    if(_minimumFractionDigits>value){
     _minimumFractionDigits=value;
     _customMinimumFractionDigits=YES;
    }
-   NF_MARK_DIRTY();
+   _nfDirty=YES;
+   os_unfair_lock_unlock(&_nfLock);
 }
 
 -(void)setMaximumIntegerDigits:(NSUInteger)value {
@@ -1002,8 +1015,10 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setNumberStyle:(NSNumberFormatterStyle)value {
+   os_unfair_lock_lock(&_nfLock);
    _numberStyle=value;
-   NF_MARK_DIRTY();
+   _nfDirty=YES;
+   os_unfair_lock_unlock(&_nfLock);
 }
 
 -(void)setPaddingCharacter:(NSString *)value {
@@ -1079,9 +1094,11 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setRoundingMode:(NSNumberFormatterRoundingMode)value {
+   os_unfair_lock_lock(&_nfLock);
    _customRoundingMode=YES;
    _roundingMode=value;
-   NF_MARK_DIRTY();
+   _nfDirty=YES;
+   os_unfair_lock_unlock(&_nfLock);
 }
 
 -(void)setSecondaryGroupingSize:(NSUInteger)value {
@@ -1683,6 +1700,8 @@ static UNumberFormatRoundingMode _NFUNumRoundingMode(NSNumberFormatterRoundingMo
    } else {
       if ([number isEqual:[NSDecimalNumber notANumber]])
          return [self notANumberSymbol];
+      if (_zeroSymbol != nil && [number isEqual:[NSDecimalNumber zero]])
+         return _zeroSymbol;
    }
 
    os_unfair_lock_lock(&_nfLock);
@@ -1690,8 +1709,11 @@ static UNumberFormatRoundingMode _NFUNumRoundingMode(NSNumberFormatterRoundingMo
    if (_cachedUNum == NULL)
       _cachedUNum = [self _createUNumberFormatLocked];
    UNumberFormat *u = _cachedUNum;
+   BOOL noCustomCurrencySym = ([_currencySymbol length] == 0);
+   NSString *locIdent = [[self _localeIdentifierString] retain];
    if (u == NULL) {
       os_unfair_lock_unlock(&_nfLock);
+      [locIdent release];
       return [number description];
    }
 
@@ -1763,14 +1785,14 @@ static UNumberFormatRoundingMode _NFUNumRoundingMode(NSNumberFormatterRoundingMo
       free(buf);
 
    /* Match macOS halfwidth Yen sign (U+00A5) for ja/zh locales unless user overrode currencySymbol. */
-   if ([_currencySymbol length] == 0 && result != nil) {
-      NSString *locIdent = [self _localeIdentifierString];
+   if (noCustomCurrencySym && result != nil) {
       if ([locIdent hasPrefix:@"ja"] || [locIdent hasPrefix:@"zh"]) {
          if ([result rangeOfString:@"\uFFE5"].location != NSNotFound) {
             result = [result stringByReplacingOccurrencesOfString:@"\uFFE5" withString:@"\u00A5"];
          }
       }
    }
+   [locIdent release];
    return result;
 }
 
