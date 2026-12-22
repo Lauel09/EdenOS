@@ -30,6 +30,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
 #include <IOKit/hidsystem/IOHIDServiceClient.h>
 #include <IOSurface/IOSurfaceRef.h>
+#include <eden/HarmonyMetrics.h>
 #include "CARenderProto.h"
 #include "CARenderServerCore.h"
 #include "SLBackdropBlur.h"
@@ -40,14 +41,13 @@ extern eden_os_log_t os_log_create(const char *subsystem, const char *category);
 extern void _os_log_internal(void *dso, eden_os_log_t log, uint8_t type, const char *fmt, ...);
 extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
 extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
-#define SKY_LOG(fmt, ...)       _os_log_internal(NULL, g_sky_oslog, 0x00, (fmt), ##__VA_ARGS__)
-#define SKY_LOG_INFO(fmt, ...)  _os_log_info(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__)
+#define SKY_LOG(fmt, ...) _os_log_internal(NULL, g_sky_oslog, 0x00, (fmt), ##__VA_ARGS__)
+#define SKY_LOG_INFO(fmt, ...) _os_log_info(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__)
 #define SKY_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__)
 
 eden_os_log_t g_sky_oslog = NULL;
 
-static void *sky_ready_oslog_thread(void *arg)
-{
+static void *sky_ready_oslog_thread(void *arg) {
     char *msg = (char *)arg;
     if (access("/var/run/logd.sock", F_OK) != 0) {
         int kq = kqueue();
@@ -74,8 +74,7 @@ static void *sky_ready_oslog_thread(void *arg)
     return NULL;
 }
 
-static void sky_emit_ready_oslog(const char *msg)
-{
+static void sky_emit_ready_oslog(const char *msg) {
     if (access("/var/run/logd.sock", F_OK) == 0) {
         SKY_LOG("%s", msg);
         return;
@@ -100,13 +99,13 @@ extern IOHIDEventType IOHIDEventGetType(IOHIDEventRef event);
 extern uint64_t IOHIDEventGetSenderID(IOHIDEventRef event);
 extern CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField key);
 extern double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField key);
-extern void IOHIDEventSystemClientRegisterEventCallback(
-    IOHIDEventSystemClientRef client,
-    void (*callback)(void *, void *, void *, void *),
-    void *target, void *refcon);
-extern void IOHIDEventSystemClientScheduleWithRunLoop(
-    IOHIDEventSystemClientRef client,
-    CFRunLoopRef runLoop, CFStringRef runLoopMode);
+extern void IOHIDEventSystemClientRegisterEventCallback(IOHIDEventSystemClientRef client,
+                                                        void (*callback)(void *, void *, void *,
+                                                                         void *),
+                                                        void *target, void *refcon);
+extern void IOHIDEventSystemClientScheduleWithRunLoop(IOHIDEventSystemClientRef client,
+                                                      CFRunLoopRef runLoop,
+                                                      CFStringRef runLoopMode);
 
 #define RECV_BUFSZ 8192
 
@@ -136,29 +135,29 @@ static uint32_t g_seq;
 struct sconn;
 
 /* Window hit-test parts */
-#define WM_PART_CONTENT   0
-#define WM_PART_TITLEBAR  1
-#define WM_PART_CLOSE     2
-#define WM_PART_MINIMIZE  3
-#define WM_PART_ZOOM      4
-#define WM_PART_RESIZE_L  10
-#define WM_PART_RESIZE_R  11
-#define WM_PART_RESIZE_T  12
-#define WM_PART_RESIZE_B  13
+#define WM_PART_CONTENT 0
+#define WM_PART_TITLEBAR 1
+#define WM_PART_CLOSE 2
+#define WM_PART_MINIMIZE 3
+#define WM_PART_ZOOM 4
+#define WM_PART_RESIZE_L 10
+#define WM_PART_RESIZE_R 11
+#define WM_PART_RESIZE_T 12
+#define WM_PART_RESIZE_B 13
 #define WM_PART_RESIZE_TL 14
 #define WM_PART_RESIZE_TR 15
 #define WM_PART_RESIZE_BL 16
 #define WM_PART_RESIZE_BR 17
 
-#define WM_MIN_WIN_W      160
-#define WM_MIN_WIN_H      100
-#define WM_RESIZE_EDGE    6
-#define WM_RESIZE_CORNER  12
+#define WM_MIN_WIN_W 160
+#define WM_MIN_WIN_H 100
+#define WM_RESIZE_EDGE 6
+#define WM_RESIZE_CORNER 12
 
 struct swin {
     int used;
     uint32_t wid;
-    mach_port_t port;          /* server receive right, send right moved out */
+    mach_port_t port; /* server receive right, send right moved out */
     struct sconn *conn;
     int x, y, w, h;
     int saved_x, saved_y, saved_w, saved_h;
@@ -188,19 +187,19 @@ struct swin {
     int32_t shadow_flags;
     int accepts_drag;
     char title[CA_TITLE_MAX];
-    IOSurfaceRef surface;      /* client IOSurface backing store (retained) */
+    IOSurfaceRef surface; /* client IOSurface backing store (retained) */
 };
 
 struct sconn {
     mach_port_t port[2];
-    mach_port_t client[2];     /* send rights to the client's 40202 ports */
-    mach_port_t drag_port;     /* send right to client's async drag event port (P8-DSK-1) */
-    struct sconn *next;        /* live connection list (event delivery) */
+    mach_port_t client[2]; /* send rights to the client's 40202 ports */
+    mach_port_t drag_port; /* send right to client's async drag event port (P8-DSK-1) */
+    struct sconn *next;    /* live connection list (event delivery) */
     pid_t pid;
     char app_name[CA_TITLE_MAX];
     char menu_items[CA_MENU_ITEMS_MAX];
     int dead;
-    int refcnt;                /* protected by g_wlock */
+    int refcnt; /* protected by g_wlock */
 };
 
 static struct sconn *g_conns;
@@ -297,10 +296,9 @@ typedef struct dnd_pending_ev {
 } dnd_pending_ev_t;
 
 static void dnd_queue_event_locked(dnd_pending_ev_t *list, int *count, int max_count,
-                                   struct sconn *conn, mach_msg_id_t msg_id,
-                                   uint32_t wid, int32_t x, int32_t y,
-                                   uint32_t allowed_ops, uint32_t op, uint32_t accepted)
-{
+                                   struct sconn *conn, mach_msg_id_t msg_id, uint32_t wid,
+                                   int32_t x, int32_t y, uint32_t allowed_ops, uint32_t op,
+                                   uint32_t accepted) {
     if (conn == NULL || conn->dead || conn->drag_port == MACH_PORT_NULL || *count >= max_count)
         return;
     mach_port_t port = conn->drag_port;
@@ -327,19 +325,15 @@ static void dnd_queue_event_locked(dnd_pending_ev_t *list, int *count, int max_c
 }
 
 /* Strictly asynchronous (0ms timeout): never blocks the compositor loop. */
-static void dnd_flush_events(dnd_pending_ev_t *list, int count)
-{
+static void dnd_flush_events(dnd_pending_ev_t *list, int count) {
     for (int i = 0; i < count; i++) {
-        (void)mach_msg(&list[i].msg.header,
-                       MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                       sizeof(list[i].msg), 0, MACH_PORT_NULL,
-                       0, MACH_PORT_NULL);
+        (void)mach_msg(&list[i].msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(list[i].msg),
+                       0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
         mach_port_deallocate(mach_task_self(), list[i].port);
     }
 }
 
-static void dnd_mark_overlay_dirty_locked(void)
-{
+static void dnd_mark_overlay_dirty_locked(void) {
     if (!g_dnd.active)
         return;
     int32_t w = g_dnd.img_w > 0 ? g_dnd.img_w : 48;
@@ -349,8 +343,7 @@ static void dnd_mark_overlay_dirty_locked(void)
     ca_damage_mark_rect(ox - 4, oy - 4, ox + w + 4, oy + h + 4);
 }
 
-static struct swin *dnd_hit_test_locked(int32_t x, int32_t y)
-{
+static struct swin *dnd_hit_test_locked(int32_t x, int32_t y) {
     struct swin *best = NULL;
     for (int i = 0; i < MAX_WIN; i++) {
         struct swin *s = &g_wins[i];
@@ -370,9 +363,8 @@ static struct swin *dnd_hit_test_locked(int32_t x, int32_t y)
     return best;
 }
 
-static int dnd_update_position_locked(int32_t x, int32_t y,
-                                      dnd_pending_ev_t *evs, int *nevs, int max_evs)
-{
+static int dnd_update_position_locked(int32_t x, int32_t y, dnd_pending_ev_t *evs, int *nevs,
+                                      int max_evs) {
     dnd_mark_overlay_dirty_locked();
     g_dnd.x = x;
     g_dnd.y = y;
@@ -384,43 +376,37 @@ static int dnd_update_position_locked(int32_t x, int32_t y,
 
     if (hit_wid != g_dnd.target_wid) {
         if (g_dnd.target_wid != 0 && g_dnd.target_conn != NULL) {
-            dnd_queue_event_locked(evs, nevs, max_evs, g_dnd.target_conn,
-                                   SLS_EVT_DRAG_LEAVE, g_dnd.target_wid,
-                                   x, y, g_dnd.allowed_ops, 0, 0);
+            dnd_queue_event_locked(evs, nevs, max_evs, g_dnd.target_conn, SLS_EVT_DRAG_LEAVE,
+                                   g_dnd.target_wid, x, y, g_dnd.allowed_ops, 0, 0);
         }
         g_dnd.target_wid = hit_wid;
         g_dnd.target_conn = hit_conn;
         g_dnd.accepted_op = 0;
         if (hit_wid != 0 && hit_conn != NULL) {
-            dnd_queue_event_locked(evs, nevs, max_evs, hit_conn,
-                                   SLS_EVT_DRAG_ENTER, hit_wid,
-                                   x, y, g_dnd.allowed_ops, 0, 0);
+            dnd_queue_event_locked(evs, nevs, max_evs, hit_conn, SLS_EVT_DRAG_ENTER, hit_wid, x, y,
+                                   g_dnd.allowed_ops, 0, 0);
         }
     } else if (hit_wid != 0 && hit_conn != NULL) {
-        dnd_queue_event_locked(evs, nevs, max_evs, hit_conn,
-                               SLS_EVT_DRAG_MOVE, hit_wid,
-                               x, y, g_dnd.allowed_ops, g_dnd.accepted_op, 0);
+        dnd_queue_event_locked(evs, nevs, max_evs, hit_conn, SLS_EVT_DRAG_MOVE, hit_wid, x, y,
+                               g_dnd.allowed_ops, g_dnd.accepted_op, 0);
     }
     return 1;
 }
 
 static IOSurfaceRef dnd_finish_locked(uint32_t accepted, uint32_t performed_op,
-                                      int send_leave_to_target,
-                                      dnd_pending_ev_t *evs, int *nevs, int max_evs)
-{
+                                      int send_leave_to_target, dnd_pending_ev_t *evs, int *nevs,
+                                      int max_evs) {
     if (!g_dnd.active)
         return NULL;
     dnd_mark_overlay_dirty_locked();
     if (send_leave_to_target && g_dnd.target_wid != 0 && g_dnd.target_conn != NULL) {
-        dnd_queue_event_locked(evs, nevs, max_evs, g_dnd.target_conn,
-                               SLS_EVT_DRAG_LEAVE, g_dnd.target_wid,
-                               g_dnd.x, g_dnd.y, g_dnd.allowed_ops, 0, 0);
+        dnd_queue_event_locked(evs, nevs, max_evs, g_dnd.target_conn, SLS_EVT_DRAG_LEAVE,
+                               g_dnd.target_wid, g_dnd.x, g_dnd.y, g_dnd.allowed_ops, 0, 0);
     }
     if (g_dnd.source_conn != NULL) {
-        dnd_queue_event_locked(evs, nevs, max_evs, g_dnd.source_conn,
-                               SLS_EVT_DRAG_END, g_dnd.source_wid,
-                               g_dnd.x, g_dnd.y, g_dnd.allowed_ops,
-                               performed_op, accepted);
+        dnd_queue_event_locked(evs, nevs, max_evs, g_dnd.source_conn, SLS_EVT_DRAG_END,
+                               g_dnd.source_wid, g_dnd.x, g_dnd.y, g_dnd.allowed_ops, performed_op,
+                               accepted);
     }
     IOSurfaceRef rel = g_dnd.overlay_surface;
     g_dnd.overlay_surface = NULL;
@@ -439,30 +425,35 @@ static void wm_recompute_focus_locked(void);
 static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid);
 static struct swin *wm_active_shield_locked(void);
 
-static int64_t sky_mono_ns(void)
-{
+static int64_t sky_mono_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
 }
 
-static void min_anim_rect_at(float t, int *ox, int *oy, int *ow, int *oh)
-{
-    if (t < 0.0f) t = 0.0f;
-    if (t > 1.0f) t = 1.0f;
+static void min_anim_rect_at(float t, int *ox, int *oy, int *ow, int *oh) {
+    if (t < 0.0f)
+        t = 0.0f;
+    if (t > 1.0f)
+        t = 1.0f;
     float ease = t * t * (3.0f - 2.0f * t);
     int x = g_min_src_x + (int)((float)(g_min_dst_x - g_min_src_x) * ease);
     int y = g_min_src_y + (int)((float)(g_min_dst_y - g_min_src_y) * ease);
     int w = g_min_src_w + (int)((float)(g_min_dst_w - g_min_src_w) * ease);
     int h = g_min_src_h + (int)((float)(g_min_dst_h - g_min_src_h) * ease);
-    if (w < 8) w = 8;
-    if (h < 8) h = 8;
-    *ox = x; *oy = y; *ow = w; *oh = h;
+    if (w < 8)
+        w = 8;
+    if (h < 8)
+        h = 8;
+    *ox = x;
+    *oy = y;
+    *ow = w;
+    *oh = h;
 }
 
-static void release_win_surface(IOSurfaceRef surf)
-{
-    if (surf == NULL) return;
+static void release_win_surface(IOSurfaceRef surf) {
+    if (surf == NULL)
+        return;
     uint32_t sid = (uint32_t)IOSurfaceGetID(surf);
     if (sid != 0)
         ca_render_server_evict_surface(sid);
@@ -535,11 +526,14 @@ int sls_step_animations_vblank(void) {
     return still_active;
 }
 
-static void start_window_anim_locked(const struct swin *w, uint32_t disp_w, uint32_t disp_h, int reverse)
-{
-    if (w == NULL) return;
-    if (disp_w == 0) disp_w = CA_DEFAULT_DISP_WIDTH;
-    if (disp_h == 0) disp_h = CA_DEFAULT_DISP_HEIGHT;
+static void start_window_anim_locked(const struct swin *w, uint32_t disp_w, uint32_t disp_h,
+                                     int reverse) {
+    if (w == NULL)
+        return;
+    if (disp_w == 0)
+        disp_w = CA_DEFAULT_DISP_WIDTH;
+    if (disp_h == 0)
+        disp_h = CA_DEFAULT_DISP_HEIGHT;
     if (g_min_anim_active) {
         int ox, oy, ow, oh;
         min_anim_rect_at(g_min_progress, &ox, &oy, &ow, &oh);
@@ -575,11 +569,23 @@ static void start_window_anim_locked(const struct swin *w, uint32_t disp_w, uint
         dh = 32;
     }
     if (!reverse) {
-        g_min_src_x = wx; g_min_src_y = wy; g_min_src_w = ww; g_min_src_h = wh;
-        g_min_dst_x = dx; g_min_dst_y = dy; g_min_dst_w = dw; g_min_dst_h = dh;
+        g_min_src_x = wx;
+        g_min_src_y = wy;
+        g_min_src_w = ww;
+        g_min_src_h = wh;
+        g_min_dst_x = dx;
+        g_min_dst_y = dy;
+        g_min_dst_w = dw;
+        g_min_dst_h = dh;
     } else {
-        g_min_src_x = dx; g_min_src_y = dy; g_min_src_w = dw; g_min_src_h = dh;
-        g_min_dst_x = wx; g_min_dst_y = wy; g_min_dst_w = ww; g_min_dst_h = wh;
+        g_min_src_x = dx;
+        g_min_src_y = dy;
+        g_min_src_w = dw;
+        g_min_src_h = dh;
+        g_min_dst_x = wx;
+        g_min_dst_y = wy;
+        g_min_dst_w = ww;
+        g_min_dst_h = wh;
     }
     g_min_anim_wid = w->wid;
     g_min_anim_reverse = reverse ? 1 : 0;
@@ -595,8 +601,7 @@ static void start_window_anim_locked(const struct swin *w, uint32_t disp_w, uint
     ca_damage_notify();
 }
 
-static void start_minimize_anim_locked(const struct swin *w, uint32_t disp_w, uint32_t disp_h)
-{
+static void start_minimize_anim_locked(const struct swin *w, uint32_t disp_w, uint32_t disp_h) {
     start_window_anim_locked(w, disp_w, disp_h, 0);
 }
 
@@ -614,8 +619,7 @@ static char g_switcher_apps[CA_SWITCHER_MAX_APPS][CA_TITLE_MAX];
 static void mark_win_dirty_locked(const struct swin *s);
 static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid);
 
-static pid_t extract_sender_pid(const mach_msg_header_t *h)
-{
+static pid_t extract_sender_pid(const mach_msg_header_t *h) {
     size_t off = (h->msgh_size + 3u) & ~3u;
     if (off + sizeof(mach_msg_audit_trailer_t) > RECV_BUFSZ)
         return 0;
@@ -628,8 +632,7 @@ static pid_t extract_sender_pid(const mach_msg_header_t *h)
     return 0;
 }
 
-static void resolve_conn_identity_locked(struct sconn *c, pid_t pid)
-{
+static void resolve_conn_identity_locked(struct sconn *c, pid_t pid) {
     if (c == NULL || pid <= 0)
         return;
     c->pid = pid;
@@ -643,25 +646,28 @@ static void resolve_conn_identity_locked(struct sconn *c, pid_t pid)
     }
 }
 
-static void wm_mark_switcher_dirty_locked(void)
-{
+static void wm_mark_switcher_dirty_locked(void) {
     uint32_t dw = 0, dh = 0;
     ca_render_server_get_display_size(&dw, &dh);
-    if (dw == 0) dw = CA_DEFAULT_DISP_WIDTH;
-    if (dh == 0) dh = CA_DEFAULT_DISP_HEIGHT;
+    if (dw == 0)
+        dw = CA_DEFAULT_DISP_WIDTH;
+    if (dh == 0)
+        dh = CA_DEFAULT_DISP_HEIGHT;
     int mb_h = ca_render_server_get_menubar_height();
     int py = ((int)dh - 120) / 2;
-    if (py < mb_h) py = mb_h;
+    if (py < mb_h)
+        py = mb_h;
     /* Include full two-layer drop shadow padding so dismiss never leaves trails */
     int y0 = py - 44;
-    if (y0 < mb_h) y0 = mb_h;
+    if (y0 < mb_h)
+        y0 = mb_h;
     int y1 = py + 120 + 72;
-    if (y1 > (int)dh) y1 = (int)dh;
+    if (y1 > (int)dh)
+        y1 = (int)dh;
     ca_damage_mark_rect(0, y0, (int)dw, y1);
 }
 
-static void wm_collect_switcher_apps_locked(void)
-{
+static void wm_collect_switcher_apps_locked(void) {
     struct sconn *conns[CA_SWITCHER_MAX_APPS];
     uint64_t best_z[CA_SWITCHER_MAX_APPS];
     char names[CA_SWITCHER_MAX_APPS][CA_TITLE_MAX];
@@ -677,7 +683,10 @@ static void wm_collect_switcher_apps_locked(void)
             continue;
         int idx = -1;
         for (int j = 0; j < count; j++) {
-            if (conns[j] == w->conn) { idx = j; break; }
+            if (conns[j] == w->conn) {
+                idx = j;
+                break;
+            }
         }
         if (idx >= 0) {
             if (w->z_order > best_z[idx]) {
@@ -721,22 +730,22 @@ static void wm_collect_switcher_apps_locked(void)
     }
 }
 
-static struct sconn *wm_commit_switcher_locked(void)
-{
+static struct sconn *wm_commit_switcher_locked(void) {
     if (!g_switcher_active)
         return NULL;
     g_switcher_active = 0;
     wm_mark_switcher_dirty_locked();
-    if (g_switcher_count <= 0 || g_switcher_selected < 0 ||
-        g_switcher_selected >= g_switcher_count)
+    if (g_switcher_count <= 0 || g_switcher_selected < 0 || g_switcher_selected >= g_switcher_count)
         return NULL;
     struct sconn *target_conn = g_switcher_conns[g_switcher_selected];
     struct swin *best = NULL;
     for (int i = 0; i < MAX_WIN; i++) {
         struct swin *w = &g_wins[i];
-        if (!w->used || w->closed_by_wm || w->menubar_extra || w->level >= 20 || w->conn != target_conn)
+        if (!w->used || w->closed_by_wm || w->menubar_extra || w->level >= 20 ||
+            w->conn != target_conn)
             continue;
-        if (!w->titled && w->y <= 0 && w->h > 0 && w->h <= ca_render_server_get_menubar_height() + 4)
+        if (!w->titled && w->y <= 0 && w->h > 0 &&
+            w->h <= ca_render_server_get_menubar_height() + 4)
             continue;
         if (best == NULL || (w->titled && !best->titled) ||
             (w->titled == best->titled && w->z_order > best->z_order))
@@ -751,17 +760,18 @@ static struct sconn *wm_commit_switcher_locked(void)
     g_focused_wid = best->wid;
     mark_win_dirty_locked(best);
     mark_focus_transition_locked(old_fwid, g_focused_wid);
-    fprintf(stderr, "W7SKY wm cmd-tab commit wid=%u app=%s\n",
-            best->wid, g_switcher_apps[g_switcher_selected]);
+    fprintf(stderr, "W7SKY wm cmd-tab commit wid=%u app=%s\n", best->wid,
+            g_switcher_apps[g_switcher_selected]);
     return best->conn;
 }
 
-static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp_h)
-{
+static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp_h) {
     if (w == NULL)
         return;
-    if (disp_w == 0) disp_w = CA_DEFAULT_DISP_WIDTH;
-    if (disp_h == 0) disp_h = CA_DEFAULT_DISP_HEIGHT;
+    if (disp_w == 0)
+        disp_w = CA_DEFAULT_DISP_WIDTH;
+    if (disp_h == 0)
+        disp_h = CA_DEFAULT_DISP_HEIGHT;
     mark_win_dirty_locked(w);
     if (!w->zoomed) {
         w->saved_x = w->x;
@@ -774,11 +784,14 @@ static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp
         int vis_b = (int)disp_h;
         if (g_dock_w > 0 && g_dock_h > 0) {
             if (g_dock_y > (int)disp_h / 2) {
-                if (g_dock_y < vis_b) vis_b = g_dock_y;
+                if (g_dock_y < vis_b)
+                    vis_b = g_dock_y;
             } else if (g_dock_x <= 4 && g_dock_w < (int)disp_w / 2) {
-                if (g_dock_x + g_dock_w > vis_x) vis_x = g_dock_x + g_dock_w;
+                if (g_dock_x + g_dock_w > vis_x)
+                    vis_x = g_dock_x + g_dock_w;
             } else if (g_dock_x > (int)disp_w / 2) {
-                if (g_dock_x < vis_r) vis_r = g_dock_x;
+                if (g_dock_x < vis_r)
+                    vis_r = g_dock_x;
             }
         }
         int top_y = vis_y + (w->titled ? ca_render_server_get_titlebar_height() : 0);
@@ -798,24 +811,24 @@ static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp
     w->z_order = ++g_next_z;
     g_focused_wid = w->wid;
     mark_win_dirty_locked(w);
-    fprintf(stderr, "W7SKY wm zoom wid=%u zoomed=%d rect=(%d,%d,%d,%d)\n",
-            w->wid, w->zoomed, w->x, w->y, w->w, w->h);
+    fprintf(stderr, "W7SKY wm zoom wid=%u zoomed=%d rect=(%d,%d,%d,%d)\n", w->wid, w->zoomed, w->x,
+            w->y, w->w, w->h);
 }
 
 static struct swin *swin_find(uint32_t wid);
 static void deliver_event_target(struct sconn *target);
 
-static void sconn_retain(struct sconn *c)
-{
-    if (c == NULL) return;
+static void sconn_retain(struct sconn *c) {
+    if (c == NULL)
+        return;
     pthread_mutex_lock(&g_wlock);
     c->refcnt++;
     pthread_mutex_unlock(&g_wlock);
 }
 
-static void sconn_release(struct sconn *c)
-{
-    if (c == NULL) return;
+static void sconn_release(struct sconn *c) {
+    if (c == NULL)
+        return;
     int do_free = 0;
     pthread_mutex_lock(&g_wlock);
     if (c->refcnt > 0 && --c->refcnt == 0)
@@ -825,8 +838,7 @@ static void sconn_release(struct sconn *c)
         free(c);
 }
 
-static void mark_win_dirty_locked(const struct swin *s)
-{
+static void mark_win_dirty_locked(const struct swin *s) {
     if (s == NULL)
         return;
     int has_shadow = (s->titled || s->backdrop_material > SL_BACKDROP_MATERIAL_NONE ||
@@ -836,18 +848,39 @@ static void mark_win_dirty_locked(const struct swin *s)
     ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);
 }
 
-static void mark_cursor_dirty(int32_t cx, int32_t cy)
-{
+static void mark_cursor_dirty(int32_t cx, int32_t cy) {
     int smul = (ca_render_server_get_titlebar_height() > CA_TITLEBAR_HEIGHT) ? 2 : 1;
     int w = g_cursor_bw > 0 ? g_cursor_bw : (32 * smul);
     int h = g_cursor_bh > 0 ? g_cursor_bh : (32 * smul);
     int pad = 16 * smul;
-    ca_damage_mark_rect(cx - g_cursor_hx - pad, cy - g_cursor_hy - pad,
-                        cx - g_cursor_hx + w + pad, cy - g_cursor_hy + h + pad);
+    ca_damage_mark_rect(cx - g_cursor_hx - pad, cy - g_cursor_hy - pad, cx - g_cursor_hx + w + pad,
+                        cy - g_cursor_hy + h + pad);
 }
 
-static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid)
-{
+void sls_on_display_modeset(uint32_t disp_w, uint32_t disp_h) {
+    if (disp_w == 0 || disp_h == 0)
+        return;
+    int32_t cx = (int32_t)(disp_w / 2);
+    int32_t cy = (int32_t)(disp_h / 2);
+    int32_t hx = 0, hy = 0;
+    int vis = 1;
+    pthread_mutex_lock(&g_wlock);
+    g_cursor_x = cx;
+    g_cursor_y = cy;
+    g_cursor_initialized = 1;
+    hx = g_cursor_hx;
+    hy = g_cursor_hy;
+    vis = g_cursor_visible;
+    if (!ca_render_server_hw_cursor_available())
+        mark_cursor_dirty(cx, cy);
+    pthread_mutex_unlock(&g_wlock);
+    if (ca_render_server_hw_cursor_available())
+        ca_render_server_hw_cursor_update(cx, cy, hx, hy, vis);
+    else
+        ca_damage_mark_full();
+}
+
+static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid) {
     if (old_fwid == new_fwid)
         return;
     struct swin *ow = old_fwid ? swin_find(old_fwid) : NULL;
@@ -866,8 +899,7 @@ static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid)
     ca_damage_mark_rect(0, 0, band_w, mb_h);
 }
 
-static struct swin *wm_active_shield_locked(void)
-{
+static struct swin *wm_active_shield_locked(void) {
     struct swin *best = NULL;
     for (int i = 0; i < MAX_WIN; i++) {
         if (!g_wins[i].used || !g_wins[i].onscreen || g_wins[i].surface == NULL)
@@ -902,8 +934,7 @@ static void wm_clear_window_pointer_state_locked(uint32_t wid) {
         wm_clear_grab_locked();
 }
 
-static void wm_on_shield_activated_locked(void)
-{
+static void wm_on_shield_activated_locked(void) {
     if (wm_active_shield_locked() == NULL)
         return;
     if (g_switcher_active) {
@@ -917,8 +948,7 @@ static void wm_on_shield_activated_locked(void)
     wm_clear_grab_locked();
 }
 
-static void wm_recompute_focus_locked(void)
-{
+static void wm_recompute_focus_locked(void) {
     struct swin *shield = wm_active_shield_locked();
     if (shield != NULL) {
         g_focused_wid = shield->wid;
@@ -930,7 +960,8 @@ static void wm_recompute_focus_locked(void)
             continue;
         if (g_wins[i].menubar_extra || g_wins[i].level >= 20)
             continue;
-        if (!g_wins[i].titled && g_wins[i].y <= 0 && g_wins[i].h > 0 && g_wins[i].h <= ca_render_server_get_menubar_height() + 4)
+        if (!g_wins[i].titled && g_wins[i].y <= 0 && g_wins[i].h > 0 &&
+            g_wins[i].h <= ca_render_server_get_menubar_height() + 4)
             continue;
         if (best == NULL || g_wins[i].level > best->level ||
             (g_wins[i].level == best->level && g_wins[i].z_order > best->z_order)) {
@@ -940,15 +971,13 @@ static void wm_recompute_focus_locked(void)
     g_focused_wid = (best != NULL) ? best->wid : 0;
 }
 
-static uint32_t rand32(void)
-{
+static uint32_t rand32(void) {
     uint32_t v = 0;
     arc4random_buf(&v, sizeof(v));
     return v;
 }
 
-static void make_uuid(void)
-{
+static void make_uuid(void) {
     static const char hexd[] = "0123456789ABCDEF";
     unsigned char b[16];
     int o = 0;
@@ -962,25 +991,24 @@ static void make_uuid(void)
     g_uuid[o] = '\0';
 }
 
-static mach_port_t new_conn_port(void)
-{
+static mach_port_t new_conn_port(void) {
     mach_port_t p = MACH_PORT_NULL;
-    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &p)
-        != KERN_SUCCESS)
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &p) != KERN_SUCCESS)
         return MACH_PORT_NULL;
-    if (mach_port_insert_right(mach_task_self(), p, p, MACH_MSG_TYPE_MAKE_SEND)
-        != KERN_SUCCESS) {
+    if (mach_port_insert_right(mach_task_self(), p, p, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS) {
         mach_port_destruct(mach_task_self(), p, 0, 0);
         return MACH_PORT_NULL;
     }
     return p;
 }
 
-typedef struct { mach_port_t port; struct sconn *conn; } serve_arg_t;
+typedef struct {
+    mach_port_t port;
+    struct sconn *conn;
+} serve_arg_t;
 static void *serve_thread(void *arg);
 
-static int spawn_serve(mach_port_t port, struct sconn *conn)
-{
+static int spawn_serve(mach_port_t port, struct sconn *conn) {
     serve_arg_t *a = malloc(sizeof(*a));
     pthread_t th;
     if (a == NULL)
@@ -997,8 +1025,7 @@ static int spawn_serve(mach_port_t port, struct sconn *conn)
     return 0;
 }
 
-static void cleanup_descriptors(mach_msg_header_t *h)
-{
+static void cleanup_descriptors(mach_msg_header_t *h) {
     if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX))
         return;
     mach_msg_body_t *body = (mach_msg_body_t *)((char *)h + sizeof(*h));
@@ -1008,8 +1035,7 @@ static void cleanup_descriptors(mach_msg_header_t *h)
     /* smallest descriptor is 12 bytes: never walk past the message */
     int maxcount = (int)((h->msgh_size - sizeof(*h) - sizeof(*body)) / 12);
     if (count > maxcount) {
-        fprintf(stderr, "W4SKY descriptor count=%d exceeds message id=%d\n",
-                count, h->msgh_id);
+        fprintf(stderr, "W4SKY descriptor count=%d exceeds message id=%d\n", count, h->msgh_id);
         count = maxcount;
     }
     for (int i = 0; i < count; i++) {
@@ -1023,42 +1049,35 @@ static void cleanup_descriptors(mach_msg_header_t *h)
         } else if (type == MACH_MSG_OOL_DESCRIPTOR) {
             mach_msg_ool_descriptor_t *od = (mach_msg_ool_descriptor_t *)up;
             if (od->size > 0 && od->address != NULL)
-                vm_deallocate(mach_task_self(), (vm_address_t)od->address,
-                              (vm_size_t)od->size);
+                vm_deallocate(mach_task_self(), (vm_address_t)od->address, (vm_size_t)od->size);
             up += 4;
         } else if (type == MACH_MSG_OOL_PORTS_DESCRIPTOR) {
-            mach_msg_ool_ports_descriptor_t *op =
-                (mach_msg_ool_ports_descriptor_t *)up;
+            mach_msg_ool_ports_descriptor_t *op = (mach_msg_ool_ports_descriptor_t *)up;
             mach_port_t *ports = (mach_port_t *)op->address;
             for (unsigned int j = 0; j < op->count; j++)
                 if (ports[j] != MACH_PORT_NULL)
                     mach_port_deallocate(mach_task_self(), ports[j]);
             if (op->count > 0 && op->address != NULL)
                 vm_deallocate(mach_task_self(), (vm_address_t)op->address,
-                              (vm_size_t)round_page(op->count *
-                                                    sizeof(mach_port_t)));
+                              (vm_size_t)round_page(op->count * sizeof(mach_port_t)));
             up += 4;
         } else {
-            fprintf(stderr, "W4SKY descriptor type=%u id=%d (not cleaned)\n",
-                    type, h->msgh_id);
+            fprintf(stderr, "W4SKY descriptor type=%u id=%d (not cleaned)\n", type, h->msgh_id);
             break;
         }
     }
 }
 
-static void send_simple(mach_port_t reply_port, unsigned int req_bits,
-                        int req_id, int complex, uint32_t *words, int nwords,
-                        uint32_t size)
-{
+static void send_simple(mach_port_t reply_port, unsigned int req_bits, int req_id, int complex,
+                        uint32_t *words, int nwords, uint32_t size) {
     unsigned char buf[256];
     mach_msg_header_t *h = (mach_msg_header_t *)buf;
     memset(buf, 0, sizeof(buf));
     size_t total = sizeof(mach_msg_header_t) + (size_t)nwords * 4;
     if (size != 0)
         total = size;
-    h->msgh_bits = MACH_MSGH_BITS_SET(
-        MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0,
-        complex ? MACH_MSGH_BITS_COMPLEX : 0);
+    h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0,
+                                      complex ? MACH_MSGH_BITS_COMPLEX : 0);
     (void)req_bits;
     h->msgh_size = (mach_msg_size_t)total;
     h->msgh_remote_port = reply_port;
@@ -1067,26 +1086,23 @@ static void send_simple(mach_port_t reply_port, unsigned int req_bits,
     h->msgh_id = req_id + 100;
     if (nwords > 0)
         memcpy(buf + sizeof(*h), words, (size_t)nwords * 4);
-    kern_return_t kr = mach_msg(h, MACH_SEND_MSG, (mach_msg_size_t)total, 0,
-                                MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+    kern_return_t kr = mach_msg(h, MACH_SEND_MSG, (mach_msg_size_t)total, 0, MACH_PORT_NULL,
+                                MACH_PORT_NULL, MACH_PORT_NULL);
     if (kr != KERN_SUCCESS)
         fprintf(stderr, "W4SKY send id=%d kr=%d\n", h->msgh_id, (int)kr);
 }
 
-static void reply_error(mach_port_t reply_port, unsigned int req_bits,
-                        int req_id)
-{
+static void reply_error(mach_port_t reply_port, unsigned int req_bits, int req_id) {
     if (reply_port == MACH_PORT_NULL)
         return;
     uint32_t w[2];
-    w[0] = 0x01000000u;       /* NDR_record, MIG standard */
+    w[0] = 0x01000000u; /* NDR_record, MIG standard */
     w[1] = (uint32_t)MIG_BAD_ID;
     send_simple(reply_port, req_bits, req_id, 0, w, 2, 32);
 }
 
-static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
-                         struct sconn *conn, mach_msg_header_t *req)
-{
+static void handle_40202(mach_port_t reply_port, unsigned int req_bits, struct sconn *conn,
+                         mach_msg_header_t *req) {
     if (conn == NULL) {
         conn = calloc(1, sizeof(*conn));
         if (conn != NULL)
@@ -1104,12 +1120,10 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
         pthread_mutex_lock(&g_wlock);
         resolve_conn_identity_locked(conn, sender_pid);
         if (c0 != MACH_PORT_NULL &&
-            mach_port_mod_refs(mach_task_self(), c0, MACH_PORT_RIGHT_SEND, 1)
-                == KERN_SUCCESS)
+            mach_port_mod_refs(mach_task_self(), c0, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS)
             conn->client[0] = c0;
         if (c1 != MACH_PORT_NULL &&
-            mach_port_mod_refs(mach_task_self(), c1, MACH_PORT_RIGHT_SEND, 1)
-                == KERN_SUCCESS)
+            mach_port_mod_refs(mach_task_self(), c1, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS)
             conn->client[1] = c1;
         conn->next = g_conns;
         g_conns = conn;
@@ -1131,19 +1145,17 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
     int cleanup_armed = 0;
     if (conn != NULL && p0 != MACH_PORT_NULL) {
         mach_port_t prev = MACH_PORT_NULL;
-        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
-                               &notify) == KERN_SUCCESS
-            && mach_port_insert_right(mach_task_self(), notify, notify,
-                                      MACH_MSG_TYPE_MAKE_SEND)
-               == KERN_SUCCESS
-            && mach_port_request_notification(mach_task_self(), p0,
-                    MACH_NOTIFY_NO_SENDERS, 1, notify,
-                    MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev) == KERN_SUCCESS) {
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &notify) ==
+                KERN_SUCCESS &&
+            mach_port_insert_right(mach_task_self(), notify, notify, MACH_MSG_TYPE_MAKE_SEND) ==
+                KERN_SUCCESS &&
+            mach_port_request_notification(mach_task_self(), p0, MACH_NOTIFY_NO_SENDERS, 1, notify,
+                                           MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev) == KERN_SUCCESS) {
             if (conn->client[0] != MACH_PORT_NULL) {
                 mach_port_t prev_dn = MACH_PORT_NULL;
                 (void)mach_port_request_notification(mach_task_self(), conn->client[0],
-                        MACH_NOTIFY_DEAD_NAME, 0, notify,
-                        MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev_dn);
+                                                     MACH_NOTIFY_DEAD_NAME, 0, notify,
+                                                     MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev_dn);
                 if (prev_dn != MACH_PORT_NULL)
                     mach_port_deallocate(mach_task_self(), prev_dn);
             }
@@ -1172,8 +1184,7 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
     mach_msg_header_t *h = (mach_msg_header_t *)buf;
     uint32_t *w = (uint32_t *)buf;
     memset(buf, 0, sizeof(buf));
-    h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0,
-                                      MACH_MSGH_BITS_COMPLEX);
+    h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, MACH_MSGH_BITS_COMPLEX);
     (void)req_bits;
     h->msgh_size = 120;
     h->msgh_remote_port = reply_port;
@@ -1181,10 +1192,8 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
     h->msgh_reserved = 0;
     h->msgh_id = 40302;
     w[6] = 2;
-    mach_msg_port_descriptor_t *d0 =
-        (mach_msg_port_descriptor_t *)(buf + 28);
-    mach_msg_port_descriptor_t *d1 =
-        (mach_msg_port_descriptor_t *)(buf + 40);
+    mach_msg_port_descriptor_t *d0 = (mach_msg_port_descriptor_t *)(buf + 28);
+    mach_msg_port_descriptor_t *d1 = (mach_msg_port_descriptor_t *)(buf + 40);
     d0->name = p0;
     d0->disposition = MACH_MSG_TYPE_MOVE_SEND;
     d0->type = MACH_MSG_PORT_DESCRIPTOR;
@@ -1200,12 +1209,11 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
     inl[5] = 0x25;
     memcpy(buf + 76, g_uuid, 36);
     buf[76 + 36] = 0;
-    fprintf(stderr, "W4SKY 40202 connect ticket=%08x ports=%u,%u\n",
-            ticket, p0, p1);
+    fprintf(stderr, "W4SKY 40202 connect ticket=%08x ports=%u,%u\n", ticket, p0, p1);
     fflush(stderr);
     SKY_LOG_INFO("client connect ticket=%08x ports=%u,%u", ticket, p0, p1);
-    kern_return_t kr = mach_msg(h, MACH_SEND_MSG, 120, 0, MACH_PORT_NULL,
-                                MACH_PORT_NULL, MACH_PORT_NULL);
+    kern_return_t kr =
+        mach_msg(h, MACH_SEND_MSG, 120, 0, MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
     if (kr != KERN_SUCCESS) {
         fprintf(stderr, "W4SKY 40302 send kr=%d\n", (int)kr);
         SKY_LOG_ERROR("40302 connect reply send failed kr=%d", (int)kr);
@@ -1222,8 +1230,7 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
     sconn_release(conn);
 }
 
-static void handle_40208(mach_port_t reply_port, unsigned int req_bits)
-{
+static void handle_40208(mach_port_t reply_port, unsigned int req_bits) {
     mach_port_t p = new_conn_port();
     uint32_t c;
     pthread_mutex_lock(&g_lock);
@@ -1233,8 +1240,7 @@ static void handle_40208(mach_port_t reply_port, unsigned int req_bits)
     mach_msg_header_t *h = (mach_msg_header_t *)buf;
     uint32_t *w = (uint32_t *)buf;
     memset(buf, 0, sizeof(buf));
-    h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0,
-                                      MACH_MSGH_BITS_COMPLEX);
+    h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, MACH_MSGH_BITS_COMPLEX);
     (void)req_bits;
     h->msgh_size = 56;
     h->msgh_remote_port = reply_port;
@@ -1242,8 +1248,7 @@ static void handle_40208(mach_port_t reply_port, unsigned int req_bits)
     h->msgh_reserved = 0;
     h->msgh_id = 40308;
     w[6] = 1;
-    mach_msg_port_descriptor_t *d =
-        (mach_msg_port_descriptor_t *)(buf + 28);
+    mach_msg_port_descriptor_t *d = (mach_msg_port_descriptor_t *)(buf + 28);
     d->name = p;
     d->disposition = MACH_MSG_TYPE_MOVE_SEND;
     d->type = MACH_MSG_PORT_DESCRIPTOR;
@@ -1254,8 +1259,8 @@ static void handle_40208(mach_port_t reply_port, unsigned int req_bits)
     inl[3] = 0xa9;
     fprintf(stderr, "W4SKY 40208 counter=%u port=%u\n", c, p);
     fflush(stderr);
-    kern_return_t kr = mach_msg(h, MACH_SEND_MSG, 56, 0, MACH_PORT_NULL,
-                                MACH_PORT_NULL, MACH_PORT_NULL);
+    kern_return_t kr =
+        mach_msg(h, MACH_SEND_MSG, 56, 0, MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
     if (kr != KERN_SUCCESS)
         fprintf(stderr, "W4SKY 40308 send kr=%d\n", (int)kr);
     if (p != MACH_PORT_NULL)
@@ -1264,8 +1269,7 @@ static void handle_40208(mach_port_t reply_port, unsigned int req_bits)
 
 /* ---- W6 window lifecycle (ids/layouts: Docs/arm64/W6.md) ---- */
 
-static struct swin *swin_find(uint32_t wid)
-{
+static struct swin *swin_find(uint32_t wid) {
     for (int i = 0; i < MAX_WIN; i++)
         if (g_wins[i].used && g_wins[i].wid == wid)
             return &g_wins[i];
@@ -1274,9 +1278,7 @@ static struct swin *swin_find(uint32_t wid)
 
 /* First OOL payload of a complex request is the serialized bounded region:
  * 80000000, 2, y0, 4, x0, x1, y1, 2, 7fffffff (host fact, single rect). */
-static void region_from_msg(mach_msg_header_t *h, int *x, int *y, int *w,
-                            int *ht)
-{
+static void region_from_msg(mach_msg_header_t *h, int *x, int *y, int *w, int *ht) {
     *x = *y = *w = *ht = 0;
     if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX))
         return;
@@ -1298,15 +1300,12 @@ static void region_from_msg(mach_msg_header_t *h, int *x, int *y, int *w,
     *ht = y1 - y0;
 }
 
-static void reply_retcode(mach_port_t reply_port, int req_id, int ret)
-{
-    uint32_t w[3] = { 0, 1, (uint32_t)ret };
+static void reply_retcode(mach_port_t reply_port, int req_id, int ret) {
+    uint32_t w[3] = {0, 1, (uint32_t)ret};
     send_simple(reply_port, 0, req_id, 0, w, 3, 36);
 }
 
-static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
-                         struct sconn *conn)
-{
+static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
     int x, y, w, ht;
     region_from_msg(h, &x, &y, &w, &ht);
     mach_port_t wp = MACH_PORT_NULL;
@@ -1331,10 +1330,10 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
             g_wins[i].backdrop_tint_opacity = -1.0f;
             /* P0-DESK-2: Ensure Alacritty standard app windows receive a crisp,
              * draggable Harmony titlebar even when winit/AppKit skips set_title. */
-            if (conn != NULL && strcasestr(conn->app_name, "alacritty") != NULL &&
-                w >= 160 && ht >= 100) {
-                int min_y = ca_render_server_get_menubar_height() +
-                            ca_render_server_get_titlebar_height();
+            if (conn != NULL && strcasestr(conn->app_name, "alacritty") != NULL && w >= 160 &&
+                ht >= 100) {
+                int min_y =
+                    ca_render_server_get_menubar_height() + ca_render_server_get_titlebar_height();
                 g_wins[i].titled = 1;
                 snprintf(g_wins[i].title, CA_TITLE_MAX, "Alacritty");
                 if (g_wins[i].y < min_y)
@@ -1344,21 +1343,18 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
         }
     }
     pthread_mutex_unlock(&g_wlock);
-    fprintf(stderr, "W6SKY 30263 create wid=%u bounds=%d,%d,%d,%d port=%u\n",
-            wid, x, y, w, ht, wp);
+    fprintf(stderr, "W6SKY 30263 create wid=%u bounds=%d,%d,%d,%d port=%u\n", wid, x, y, w, ht, wp);
     fflush(stderr);
     unsigned char buf[68];
     mach_msg_header_t *rh = (mach_msg_header_t *)buf;
     uint32_t *rw = (uint32_t *)buf;
     memset(buf, 0, sizeof(buf));
-    rh->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0,
-                                       MACH_MSGH_BITS_COMPLEX);
+    rh->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, MACH_MSGH_BITS_COMPLEX);
     rh->msgh_size = 68;
     rh->msgh_remote_port = reply_port;
     rh->msgh_id = 30363;
     rw[6] = 1;
-    mach_msg_port_descriptor_t *d =
-        (mach_msg_port_descriptor_t *)(buf + 28);
+    mach_msg_port_descriptor_t *d = (mach_msg_port_descriptor_t *)(buf + 28);
     d->name = wp;
     d->disposition = (wp != MACH_PORT_NULL) ? MACH_MSG_TYPE_MOVE_SEND : 0;
     d->type = MACH_MSG_PORT_DESCRIPTOR;
@@ -1369,8 +1365,8 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
     rw[14] = 0x00030007;
     rw[15] = 1;
     rw[16] = 0xdf7d28d9;
-    kern_return_t kr = mach_msg(rh, MACH_SEND_MSG, 68, 0, MACH_PORT_NULL,
-                                MACH_PORT_NULL, MACH_PORT_NULL);
+    kern_return_t kr =
+        mach_msg(rh, MACH_SEND_MSG, 68, 0, MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
     if (kr != KERN_SUCCESS) {
         fprintf(stderr, "W6SKY 30363 send kr=%d\n", (int)kr);
         if (wp != MACH_PORT_NULL)
@@ -1378,8 +1374,7 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
     }
 }
 
-size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
-{
+size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count) {
     size_t n = 0;
     pthread_mutex_lock(&g_wlock);
     for (int i = 0; i < MAX_WIN && n < max_count; i++) {
@@ -1425,8 +1420,7 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
         ca_window_snapshot_t key = out[i];
         size_t j = i;
         while (j > 0 && (out[j - 1].level > key.level ||
-                         (out[j - 1].level == key.level &&
-                          out[j - 1].z_order > key.z_order))) {
+                         (out[j - 1].level == key.level && out[j - 1].z_order > key.z_order))) {
             out[j] = out[j - 1];
             j--;
         }
@@ -1435,8 +1429,7 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count)
     return n;
 }
 
-void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
-{
+void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out) {
     if (out == NULL)
         return;
     memset(out, 0, sizeof(*out));
@@ -1444,7 +1437,8 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
     out->session_ready = g_session_ready;
     out->login_mode = g_login_mode;
     for (int i = 0; i < MAX_WIN; i++) {
-        if (g_wins[i].used && g_wins[i].onscreen && g_wins[i].menubar_extra && g_wins[i].surface != NULL) {
+        if (g_wins[i].used && g_wins[i].onscreen && g_wins[i].menubar_extra &&
+            g_wins[i].surface != NULL) {
             out->has_status_bar = 1;
             break;
         }
@@ -1471,7 +1465,8 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
     out->min_dst_h = g_min_dst_h;
     out->min_progress = g_min_progress;
     out->min_anim_surface = (g_min_anim_active && g_min_anim_surface != NULL)
-        ? (IOSurfaceRef)CFRetain(g_min_anim_surface) : NULL;
+                                ? (IOSurfaceRef)CFRetain(g_min_anim_surface)
+                                : NULL;
     out->shield_active = (wm_active_shield_locked() != NULL) ? 1 : 0;
     out->theme_family = g_harmony_theme_family;
     out->accent_color = g_harmony_accent_color;
@@ -1484,8 +1479,8 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
         out->drag_overlay_w = g_dnd.img_w > 0 ? g_dnd.img_w : 48;
         out->drag_overlay_h = g_dnd.img_h > 0 ? g_dnd.img_h : 48;
         out->drag_overlay_op = g_dnd.accepted_op;
-        out->drag_overlay_surface = g_dnd.overlay_surface != NULL
-            ? (IOSurfaceRef)CFRetain(g_dnd.overlay_surface) : NULL;
+        out->drag_overlay_surface =
+            g_dnd.overlay_surface != NULL ? (IOSurfaceRef)CFRetain(g_dnd.overlay_surface) : NULL;
     }
     out->focused_wid = g_focused_wid;
     struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
@@ -1518,8 +1513,7 @@ void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out)
     pthread_mutex_unlock(&g_wlock);
 }
 
-void sls_get_choreography_stats(ca_choreography_stats_t *out)
-{
+void sls_get_choreography_stats(ca_choreography_stats_t *out) {
     if (out == NULL)
         return;
     memset(out, 0, sizeof(*out));
@@ -1531,8 +1525,7 @@ void sls_get_choreography_stats(ca_choreography_stats_t *out)
     pthread_mutex_unlock(&g_wlock);
 }
 
-void sls_broadcast_scale_change(float scale, uint32_t scale_changes)
-{
+void sls_broadcast_scale_change(float scale, uint32_t scale_changes) {
     pthread_mutex_lock(&g_wlock);
     for (struct sconn *c = g_conns; c != NULL; c = c->next) {
         if (c->dead || c->client[0] == MACH_PORT_NULL)
@@ -1545,20 +1538,17 @@ void sls_broadcast_scale_change(float scale, uint32_t scale_changes)
         msg.header.msgh_id = CA_NOTIFY_SCALE_CHANGED;
         msg.backing_scale = scale;
         msg.scale_changes = scale_changes;
-        kern_return_t kr = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                    sizeof(msg), 0, MACH_PORT_NULL, 0,
-                                    MACH_PORT_NULL);
+        kern_return_t kr = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0,
+                                    MACH_PORT_NULL, 0, MACH_PORT_NULL);
         if (kr == MACH_SEND_INVALID_DEST) {
-            mach_port_mod_refs(mach_task_self(), c->client[0],
-                               MACH_PORT_RIGHT_SEND, -1);
+            mach_port_mod_refs(mach_task_self(), c->client[0], MACH_PORT_RIGHT_SEND, -1);
             c->client[0] = MACH_PORT_NULL;
         }
     }
     pthread_mutex_unlock(&g_wlock);
 }
 
-void sls_get_server_stats(ca_server_stats_t *out)
-{
+void sls_get_server_stats(ca_server_stats_t *out) {
     if (out == NULL)
         return;
     memset(out, 0, sizeof(*out));
@@ -1577,8 +1567,7 @@ void sls_get_server_stats(ca_server_stats_t *out)
     pthread_mutex_unlock(&g_wlock);
 }
 
-static void handle_30006(mach_msg_header_t *h)
-{
+static void handle_30006(mach_msg_header_t *h) {
     uint32_t *w = (uint32_t *)h;
     int dirty = 0;
     pthread_mutex_lock(&g_wlock);
@@ -1602,8 +1591,7 @@ static void handle_30006(mach_msg_header_t *h)
         ca_damage_notify();
 }
 
-static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h) {
     int x, y, w, ht;
     region_from_msg(h, &x, &y, &w, &ht);
     uint32_t wid;
@@ -1632,8 +1620,7 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h)
     reply_retcode(reply_port, 30242, 0);
 }
 
-static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
     uint32_t wid = 0, other_wid = 0;
     int32_t place = 0;
     memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
@@ -1657,7 +1644,8 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
             wm_clear_window_pointer_state_locked(s->wid);
             wm_recompute_focus_locked();
             mark_focus_transition_locked(old_fwid, g_focused_wid);
-            if (old_fwid != g_focused_wid) dirty = 1;
+            if (old_fwid != g_focused_wid)
+                dirty = 1;
         } else if (place == 1) {
             /* kCGSOrderAbove / orderFront */
             int was_min = s->minimized;
@@ -1667,8 +1655,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
             if (other != NULL && other != s) {
                 uint64_t target_z = other->z_order + 1;
                 for (int i = 0; i < MAX_WIN; i++) {
-                    if (g_wins[i].used && &g_wins[i] != s &&
-                        g_wins[i].z_order >= target_z) {
+                    if (g_wins[i].used && &g_wins[i] != s && g_wins[i].z_order >= target_z) {
                         g_wins[i].z_order++;
                         if (g_wins[i].z_order >= g_next_z)
                             g_next_z = g_wins[i].z_order + 1;
@@ -1696,7 +1683,8 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
                     dirty = 1;
                 }
                 mark_focus_transition_locked(old_fwid, g_focused_wid);
-                if (old_fwid != g_focused_wid) dirty = 1;
+                if (old_fwid != g_focused_wid)
+                    dirty = 1;
             }
         } else if (place == -1) {
             /* kCGSOrderBelow / orderBack */
@@ -1705,8 +1693,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
             if (other != NULL && other != s) {
                 uint64_t target_z = other->z_order;
                 for (int i = 0; i < MAX_WIN; i++) {
-                    if (g_wins[i].used && &g_wins[i] != s &&
-                        g_wins[i].z_order >= target_z) {
+                    if (g_wins[i].used && &g_wins[i] != s && g_wins[i].z_order >= target_z) {
                         g_wins[i].z_order++;
                         if (g_wins[i].z_order >= g_next_z)
                             g_next_z = g_wins[i].z_order + 1;
@@ -1729,7 +1716,8 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
                 dirty = 1;
             }
             mark_focus_transition_locked(old_fwid, g_focused_wid);
-            if (old_fwid != g_focused_wid) dirty = 1;
+            if (old_fwid != g_focused_wid)
+                dirty = 1;
         }
     }
     pthread_mutex_unlock(&g_wlock);
@@ -1738,8 +1726,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
     reply_retcode(reply_port, 30010, ret);
 }
 
-static void handle_30059(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_30059(mach_port_t reply_port, mach_msg_header_t *h) {
     uint32_t wid;
     memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
     pthread_mutex_lock(&g_wlock);
@@ -1748,8 +1735,7 @@ static void handle_30059(mach_port_t reply_port, mach_msg_header_t *h)
     reply_retcode(reply_port, 30059, ret);
 }
 
-static void handle_30005(mach_msg_header_t *h)
-{
+static void handle_30005(mach_msg_header_t *h) {
     uint32_t wid;
     memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
     IOSurfaceRef old_surf = NULL;
@@ -1766,8 +1752,7 @@ static void handle_30005(mach_msg_header_t *h)
         old_surf = s->surface;
         s->surface = NULL;
         if (s->port != MACH_PORT_NULL)
-            mach_port_mod_refs(mach_task_self(), s->port,
-                               MACH_PORT_RIGHT_RECEIVE, -1);
+            mach_port_mod_refs(mach_task_self(), s->port, MACH_PORT_RIGHT_RECEIVE, -1);
         s->port = MACH_PORT_NULL;
         s->used = 0;
         wm_clear_window_pointer_state_locked(wid);
@@ -1785,7 +1770,8 @@ static void handle_30005(mach_msg_header_t *h)
         if (g_focused_wid == wid) {
             wm_recompute_focus_locked();
             mark_focus_transition_locked(old_fwid, g_focused_wid);
-            if (old_fwid != g_focused_wid) dirty = 1;
+            if (old_fwid != g_focused_wid)
+                dirty = 1;
         }
     }
     pthread_mutex_unlock(&g_wlock);
@@ -1797,9 +1783,7 @@ static void handle_30005(mach_msg_header_t *h)
         ca_damage_notify();
 }
 
-static void send_win_reply(mach_port_t reply_port, int32_t req_id,
-                           const ca_msg_win_rep_t *rep_in)
-{
+static void send_win_reply(mach_port_t reply_port, int32_t req_id, const ca_msg_win_rep_t *rep_in) {
     ca_msg_win_rep_t rep = *rep_in;
     rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
     rep.header.msgh_size = sizeof(rep);
@@ -1807,21 +1791,18 @@ static void send_win_reply(mach_port_t reply_port, int32_t req_id,
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_reserved = 0;
     rep.header.msgh_id = req_id + 100;
-    kern_return_t kr = mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-                                MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+    kern_return_t kr = mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                                MACH_PORT_NULL, MACH_PORT_NULL);
     if (kr != KERN_SUCCESS)
-        fprintf(stderr, "W6SKY win reply id=%d kr=%d\n", rep.header.msgh_id,
-                (int)kr);
+        fprintf(stderr, "W6SKY win reply id=%d kr=%d\n", rep.header.msgh_id, (int)kr);
 }
 
-static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_set_surface_req_t *req = (ca_msg_win_set_surface_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
 
-    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
-        req->body.msgh_descriptor_count < 1) {
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || req->body.msgh_descriptor_count < 1) {
         rep.status = 1001;
         send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
         return;
@@ -1831,8 +1812,8 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     if (req->surface_port.name != MACH_PORT_NULL) {
         surf = IOSurfaceLookupFromMachPort(req->surface_port.name);
         if (surf == NULL) {
-            fprintf(stderr, "W6SKY set_surface wid=%u lookup port=%u failed\n",
-                    req->wid, req->surface_port.name);
+            fprintf(stderr, "W6SKY set_surface wid=%u lookup port=%u failed\n", req->wid,
+                    req->surface_port.name);
             rep.status = 1000;
             send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
             return;
@@ -1852,7 +1833,8 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         return;
     }
     int64_t now_ns = sky_mono_ns();
-    if (surf == NULL && (s->live_resizing || now_ns < s->resize_pin_until_ns) && s->surface != NULL) {
+    if (surf == NULL && (s->live_resizing || now_ns < s->resize_pin_until_ns) &&
+        s->surface != NULL) {
         rep.surface_id = (uint32_t)IOSurfaceGetID(s->surface);
         rep.width = (uint32_t)IOSurfaceGetWidth(s->surface);
         rep.height = (uint32_t)IOSurfaceGetHeight(s->surface);
@@ -1869,11 +1851,10 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         rep.surface_id = (uint32_t)IOSurfaceGetID(surf);
         rep.width = (uint32_t)IOSurfaceGetWidth(surf);
         rep.height = (uint32_t)IOSurfaceGetHeight(surf);
-        if (!s->titled && s->level == 0 && !s->menubar_extra &&
-            s->w >= 160 && s->h >= 100 && s->conn != NULL &&
-            strcasestr(s->conn->app_name, "alacritty") != NULL) {
-            int min_y = ca_render_server_get_menubar_height() +
-                        ca_render_server_get_titlebar_height();
+        if (!s->titled && s->level == 0 && !s->menubar_extra && s->w >= 160 && s->h >= 100 &&
+            s->conn != NULL && strcasestr(s->conn->app_name, "alacritty") != NULL) {
+            int min_y =
+                ca_render_server_get_menubar_height() + ca_render_server_get_titlebar_height();
             s->titled = 1;
             if (s->title[0] == '\0')
                 snprintf(s->title, CA_TITLE_MAX, "Alacritty");
@@ -1892,15 +1873,13 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     if (old_surf != NULL)
         release_win_surface(old_surf);
     if (dirty) {
-        ca_render_server_composite_dirty(&rep.present_seq,
-                                         &rep.frame_crc, NULL, NULL);
+        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
     }
     rep.status = 0;
     send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
 }
 
-static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_set_attrs_req_t *req = (ca_msg_win_set_attrs_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -1915,12 +1894,17 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h)
             s->alpha = req->alpha;
             changed = 1;
         }
-        if ((req->mask & CA_WIN_ATTR_LEVEL) && s->level != req->level) {
-            s->level = req->level;
-            if (s->level >= 25 && s->y < ca_render_server_get_menubar_height())
-                s->menubar_extra = 1;
-            changed = 1;
-            level_changed = 1;
+        if (req->mask & CA_WIN_ATTR_LEVEL) {
+            /* Normalize AppKit NSNormalWindowLevel (kCGNormalWindowLevelKey == 4)
+             * to kCGNormalWindowLevel (0) so AppKit and native windows share Z-order level 0. */
+            int norm_level = (req->level == 4) ? 0 : req->level;
+            if (s->level != norm_level) {
+                s->level = norm_level;
+                if (s->level >= 25 && s->y < ca_render_server_get_menubar_height())
+                    s->menubar_extra = 1;
+                changed = 1;
+                level_changed = 1;
+            }
         }
         if (req->mask & CA_WIN_ATTR_MENUBAR_EXTRA) {
             int me = req->opaque ? 1 : 0;
@@ -1954,14 +1938,12 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h)
     pthread_mutex_unlock(&g_wlock);
 
     if (dirty) {
-        ca_render_server_composite_dirty(&rep.present_seq,
-                                         &rep.frame_crc, NULL, NULL);
+        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
     }
     send_win_reply(reply_port, CA_MSG_WIN_SET_ATTRS, &rep);
 }
 
-static void sls_load_harmony_prefs_startup(void)
-{
+static void sls_load_harmony_prefs_startup(void) {
     CFStringRef domain = CFSTR("org.edenos.Harmony");
     uint32_t theme = SL_HARMONY_THEME_MODERN;
     uint32_t accent = SL_HARMONY_ACCENT_TEAL;
@@ -1972,7 +1954,8 @@ static void sls_load_harmony_prefs_startup(void)
     CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), domain);
     if (v != NULL) {
         if (CFGetTypeID(v) == CFStringGetTypeID()) {
-            if (CFStringCompare((CFStringRef)v, CFSTR("Classic"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+            if (CFStringCompare((CFStringRef)v, CFSTR("Classic"), kCFCompareCaseInsensitive) ==
+                kCFCompareEqualTo)
                 theme = SL_HARMONY_THEME_CLASSIC;
         }
         CFRelease(v);
@@ -1984,13 +1967,17 @@ static void sls_load_harmony_prefs_startup(void)
             CFStringRef s = (CFStringRef)v;
             if (CFStringCompare(s, CFSTR("Sage"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
                 accent = SL_HARMONY_ACCENT_SAGE;
-            else if (CFStringCompare(s, CFSTR("Amber"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+            else if (CFStringCompare(s, CFSTR("Amber"), kCFCompareCaseInsensitive) ==
+                     kCFCompareEqualTo)
                 accent = SL_HARMONY_ACCENT_AMBER;
-            else if (CFStringCompare(s, CFSTR("Terracotta"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+            else if (CFStringCompare(s, CFSTR("Terracotta"), kCFCompareCaseInsensitive) ==
+                     kCFCompareEqualTo)
                 accent = SL_HARMONY_ACCENT_TERRACOTTA;
-            else if (CFStringCompare(s, CFSTR("Indigo"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+            else if (CFStringCompare(s, CFSTR("Indigo"), kCFCompareCaseInsensitive) ==
+                     kCFCompareEqualTo)
                 accent = SL_HARMONY_ACCENT_INDIGO;
-            else if (CFStringCompare(s, CFSTR("Graphite"), kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+            else if (CFStringCompare(s, CFSTR("Graphite"), kCFCompareCaseInsensitive) ==
+                     kCFCompareEqualTo)
                 accent = SL_HARMONY_ACCENT_GRAPHITE;
             else
                 accent = SL_HARMONY_ACCENT_TEAL;
@@ -2038,26 +2025,37 @@ static void sls_load_harmony_prefs_startup(void)
     ca_render_server_sync_blur_policy((int)blur, theme, high_contrast);
 }
 
-static void sls_persist_harmony_prefs(uint32_t theme, uint32_t accent,
-                                      uint32_t blur, uint32_t reduce_motion,
-                                      uint32_t high_contrast)
-{
+static void sls_persist_harmony_prefs(uint32_t theme, uint32_t accent, uint32_t blur,
+                                      uint32_t reduce_motion, uint32_t high_contrast) {
     CFStringRef domain = CFSTR("org.edenos.Harmony");
-    CFStringRef theme_str = (theme == SL_HARMONY_THEME_CLASSIC) ? CFSTR("Classic") : CFSTR("Modern");
+    CFStringRef theme_str =
+        (theme == SL_HARMONY_THEME_CLASSIC) ? CFSTR("Classic") : CFSTR("Modern");
     CFStringRef accent_str = CFSTR("Teal");
     switch (accent) {
-    case SL_HARMONY_ACCENT_SAGE:       accent_str = CFSTR("Sage"); break;
-    case SL_HARMONY_ACCENT_AMBER:      accent_str = CFSTR("Amber"); break;
-    case SL_HARMONY_ACCENT_TERRACOTTA: accent_str = CFSTR("Terracotta"); break;
-    case SL_HARMONY_ACCENT_INDIGO:     accent_str = CFSTR("Indigo"); break;
-    case SL_HARMONY_ACCENT_GRAPHITE:   accent_str = CFSTR("Graphite"); break;
+    case SL_HARMONY_ACCENT_SAGE:
+        accent_str = CFSTR("Sage");
+        break;
+    case SL_HARMONY_ACCENT_AMBER:
+        accent_str = CFSTR("Amber");
+        break;
+    case SL_HARMONY_ACCENT_TERRACOTTA:
+        accent_str = CFSTR("Terracotta");
+        break;
+    case SL_HARMONY_ACCENT_INDIGO:
+        accent_str = CFSTR("Indigo");
+        break;
+    case SL_HARMONY_ACCENT_GRAPHITE:
+        accent_str = CFSTR("Graphite");
+        break;
     case SL_HARMONY_ACCENT_TEAL:
-    default:                           accent_str = CFSTR("Teal"); break;
+    default:
+        accent_str = CFSTR("Teal");
+        break;
     }
     CFPreferencesSetAppValue(CFSTR("ThemeFamily"), theme_str, domain);
     CFPreferencesSetAppValue(CFSTR("AccentColor"), accent_str, domain);
-    CFPreferencesSetAppValue(CFSTR("EnableBackdropBlur"),
-                             blur ? kCFBooleanTrue : kCFBooleanFalse, domain);
+    CFPreferencesSetAppValue(CFSTR("EnableBackdropBlur"), blur ? kCFBooleanTrue : kCFBooleanFalse,
+                             domain);
     CFPreferencesSetAppValue(CFSTR("ReduceMotion"),
                              reduce_motion ? kCFBooleanTrue : kCFBooleanFalse, domain);
     CFPreferencesSetAppValue(CFSTR("IncreaseContrast"),
@@ -2065,8 +2063,7 @@ static void sls_persist_harmony_prefs(uint32_t theme, uint32_t accent,
     (void)CFPreferencesAppSynchronize(domain);
 }
 
-static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_harmony_prefs_req_t *req = (ca_msg_harmony_prefs_req_t *)h;
     ca_msg_harmony_prefs_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2077,11 +2074,13 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     pthread_mutex_lock(&g_wlock);
     if (mask & SL_HARMONY_PREF_THEME_FAMILY) {
         g_harmony_theme_family = (req->theme_family == SL_HARMONY_THEME_CLASSIC)
-            ? SL_HARMONY_THEME_CLASSIC : SL_HARMONY_THEME_MODERN;
+                                     ? SL_HARMONY_THEME_CLASSIC
+                                     : SL_HARMONY_THEME_MODERN;
     }
     if (mask & SL_HARMONY_PREF_ACCENT_COLOR) {
         g_harmony_accent_color = (req->accent_color <= SL_HARMONY_ACCENT_GRAPHITE)
-            ? req->accent_color : SL_HARMONY_ACCENT_TEAL;
+                                     ? req->accent_color
+                                     : SL_HARMONY_ACCENT_TEAL;
     }
     if (mask & SL_HARMONY_PREF_BACKDROP_BLUR) {
         g_harmony_backdrop_blur = req->backdrop_blur ? 1u : 0u;
@@ -2123,12 +2122,11 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_id = CA_MSG_SET_HARMONY_PREFS + 100;
-    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-                   MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_PORT_NULL,
+                   MACH_PORT_NULL);
 }
 
-static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h) {
     (void)h;
     ca_msg_harmony_prefs_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2151,12 +2149,11 @@ static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_id = CA_MSG_GET_HARMONY_PREFS + 100;
-    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-                   MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_PORT_NULL,
+                   MACH_PORT_NULL);
 }
 
-static void handle_win_set_backdrop(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_set_backdrop(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_set_backdrop_req_t *req = (ca_msg_win_set_backdrop_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2183,14 +2180,12 @@ static void handle_win_set_backdrop(mach_port_t reply_port, mach_msg_header_t *h
     pthread_mutex_unlock(&g_wlock);
 
     if (dirty) {
-        ca_render_server_composite_dirty(&rep.present_seq,
-                                         &rep.frame_crc, NULL, NULL);
+        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
     }
     send_win_reply(reply_port, CA_MSG_WIN_SET_BACKDROP, &rep);
 }
 
-static void handle_win_get_backdrop(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_get_backdrop(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_get_backdrop_req_t *req = (ca_msg_win_get_backdrop_req_t *)h;
     ca_msg_win_get_backdrop_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2214,12 +2209,11 @@ static void handle_win_get_backdrop(mach_port_t reply_port, mach_msg_header_t *h
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_id = CA_MSG_WIN_GET_BACKDROP + 100;
-    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-                   MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_PORT_NULL,
+                   MACH_PORT_NULL);
 }
 
-static void handle_win_set_shadow_rim(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_set_shadow_rim(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_set_shadow_rim_req_t *req = (ca_msg_win_set_shadow_rim_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2245,14 +2239,12 @@ static void handle_win_set_shadow_rim(mach_port_t reply_port, mach_msg_header_t 
     pthread_mutex_unlock(&g_wlock);
 
     if (dirty) {
-        ca_render_server_composite_dirty(&rep.present_seq,
-                                         &rep.frame_crc, NULL, NULL);
+        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
     }
     send_win_reply(reply_port, CA_MSG_WIN_SET_SHADOW_RIM, &rep);
 }
 
-static void handle_win_get_shadow_rim(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_get_shadow_rim(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_get_shadow_rim_req_t *req = (ca_msg_win_get_shadow_rim_req_t *)h;
     ca_msg_win_get_shadow_rim_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2276,12 +2268,11 @@ static void handle_win_get_shadow_rim(mach_port_t reply_port, mach_msg_header_t 
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_id = CA_MSG_WIN_GET_SHADOW_RIM + 100;
-    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-                   MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+    (void)mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_PORT_NULL,
+                   MACH_PORT_NULL);
 }
 
-static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_flush_req_t *req = (ca_msg_win_flush_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2303,10 +2294,14 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h)
                     int32_t dy0 = s->y + req->dirty_y;
                     int32_t dx1 = dx0 + req->dirty_w;
                     int32_t dy1 = dy0 + req->dirty_h;
-                    if (dx0 < s->x) dx0 = s->x;
-                    if (dy0 < s->y) dy0 = s->y;
-                    if (dx1 > s->x + s->w) dx1 = s->x + s->w;
-                    if (dy1 > s->y + s->h) dy1 = s->y + s->h;
+                    if (dx0 < s->x)
+                        dx0 = s->x;
+                    if (dy0 < s->y)
+                        dy0 = s->y;
+                    if (dx1 > s->x + s->w)
+                        dx1 = s->x + s->w;
+                    if (dy1 > s->y + s->h)
+                        dy1 = s->y + s->h;
                     if (dx1 > dx0 && dy1 > dy0) {
                         ca_damage_mark_rect(dx0, dy0, dx1, dy1);
                         dirty = 1;
@@ -2327,8 +2322,7 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h)
     }
 
     if (dirty || ca_damage_has_pending()) {
-        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc,
-                                         &rep.width, &rep.height);
+        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, &rep.width, &rep.height);
     } else {
         ca_render_server_get_display_size(&rep.width, &rep.height);
     }
@@ -2336,8 +2330,7 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h)
     send_win_reply(reply_port, CA_MSG_WIN_FLUSH, &rep);
 }
 
-static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_set_title_req_t *req = (ca_msg_win_set_title_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2352,9 +2345,8 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h)
         char new_title[CA_TITLE_MAX];
         memcpy(new_title, req->title, CA_TITLE_MAX);
         new_title[CA_TITLE_MAX - 1] = '\0';
-        if (!new_titled && s->level == 0 && !s->menubar_extra &&
-            s->w >= 160 && s->h >= 100 && s->conn != NULL &&
-            strcasestr(s->conn->app_name, "alacritty") != NULL) {
+        if (!new_titled && s->level == 0 && !s->menubar_extra && s->w >= 160 && s->h >= 100 &&
+            s->conn != NULL && strcasestr(s->conn->app_name, "alacritty") != NULL) {
             new_titled = 1;
             if (new_title[0] == '\0')
                 snprintf(new_title, CA_TITLE_MAX, "Alacritty");
@@ -2367,14 +2359,14 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h)
         s->titled = new_titled;
         memcpy(s->title, new_title, CA_TITLE_MAX);
         if (s->titled && s->level == 0 && !s->menubar_extra) {
-            int min_y = ca_render_server_get_menubar_height() +
-                        ca_render_server_get_titlebar_height();
+            int min_y =
+                ca_render_server_get_menubar_height() + ca_render_server_get_titlebar_height();
             if (s->y < min_y)
                 s->y = min_y;
         }
         if (changed) {
-            fprintf(stderr, "W7SKY set_title wid=%u titled=%d title=%s\n",
-                    s->wid, s->titled, s->title);
+            fprintf(stderr, "W7SKY set_title wid=%u titled=%d title=%s\n", s->wid, s->titled,
+                    s->title);
         }
         rep.status = 0;
         rep.width = (uint32_t)s->w;
@@ -2401,8 +2393,7 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h)
 
 static int g_event_seq;
 
-static void handle_cursor_set(mach_msg_header_t *h)
-{
+static void handle_cursor_set(mach_msg_header_t *h) {
     ca_msg_cursor_set_req_t *req = (ca_msg_cursor_set_req_t *)h;
     if (h->msgh_size < sizeof(*req))
         return;
@@ -2412,14 +2403,13 @@ static void handle_cursor_set(mach_msg_header_t *h)
     pthread_mutex_lock(&g_wlock);
     if (!hw_cur)
         mark_cursor_dirty(g_cursor_x, g_cursor_y);
-    if (req->width > 0 && req->height > 0 &&
-        req->width <= CA_CURSOR_MAX && req->height <= CA_CURSOR_MAX) {
+    if (req->width > 0 && req->height > 0 && req->width <= CA_CURSOR_MAX &&
+        req->height <= CA_CURSOR_MAX) {
         g_cursor_bw = (int)req->width;
         g_cursor_bh = (int)req->height;
         g_cursor_hx = req->hot_x;
         g_cursor_hy = req->hot_y;
-        memcpy(g_cursor_bitmap, req->pixels,
-               (size_t)g_cursor_bw * (size_t)g_cursor_bh * 4);
+        memcpy(g_cursor_bitmap, req->pixels, (size_t)g_cursor_bw * (size_t)g_cursor_bh * 4);
     }
     if (req->visible != 0xffffffffu)
         g_cursor_visible = req->visible ? 1 : 0;
@@ -2428,22 +2418,22 @@ static void handle_cursor_set(mach_msg_header_t *h)
     hx = g_cursor_hx;
     hy = g_cursor_hy;
     vis = g_cursor_visible;
-    int has_custom = (req->width > 0 && req->height > 0 &&
-                      req->width <= CA_CURSOR_MAX && req->height <= CA_CURSOR_MAX);
+    int has_custom = (req->width > 0 && req->height > 0 && req->width <= CA_CURSOR_MAX &&
+                      req->height <= CA_CURSOR_MAX);
     if (!hw_cur)
         mark_cursor_dirty(g_cursor_x, g_cursor_y);
     pthread_mutex_unlock(&g_wlock);
     if (hw_cur) {
         if (has_custom)
-            (void)ca_render_server_hw_cursor_set_bitmap(req->pixels, req->width, req->height, hx, hy);
+            (void)ca_render_server_hw_cursor_set_bitmap(req->pixels, req->width, req->height, hx,
+                                                        hy);
         ca_render_server_hw_cursor_update(cx, cy, hx, hy, vis);
     } else {
         ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
     }
 }
 
-static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_get_state_req_t *req = (ca_msg_win_get_state_req_t *)h;
     ca_msg_win_state_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2491,12 +2481,11 @@ static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h)
     }
     pthread_mutex_unlock(&g_wlock);
 
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+             MACH_PORT_NULL);
 }
 
-static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_desktop_ctrl_req_t *req = (ca_msg_desktop_ctrl_req_t *)h;
     ca_msg_desktop_ctrl_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2505,8 +2494,17 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_id = CA_MSG_DESKTOP_CONTROL + 100;
 
+    uint32_t init_dw = 0, init_dh = 0;
+    if (req->action == CA_DESKTOP_ACT_LOGIN_SCREEN || req->action == CA_DESKTOP_ACT_SESSION_READY)
+        ca_render_server_get_display_size(&init_dw, &init_dh);
+
     int check_dirty = 0;
     pthread_mutex_lock(&g_wlock);
+    if (!g_cursor_initialized && init_dw > 0 && init_dh > 0) {
+        g_cursor_x = (int32_t)(init_dw / 2);
+        g_cursor_y = (int32_t)(init_dh / 2);
+        g_cursor_initialized = 1;
+    }
     if (req->action == CA_DESKTOP_ACT_LOGIN_SCREEN) {
         g_login_mode = 1;
         g_session_ready = 0;
@@ -2530,8 +2528,8 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         if (!was_ready) {
             ca_damage_mark_full();
             check_dirty = 1;
-            SKY_LOG_INFO("desktop session ready label=%s cursor=%d,%d",
-                         g_active_title_override, g_cursor_x, g_cursor_y);
+            SKY_LOG_INFO("desktop session ready label=%s cursor=%d,%d", g_active_title_override,
+                         g_cursor_x, g_cursor_y);
         } else if (label_changed) {
             uint32_t dw = 0, dh = 0;
             ca_render_server_get_display_size(&dw, &dh);
@@ -2556,18 +2554,17 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         (void)ca_render_server_check_clock_dirty();
 
     if (check_dirty) {
-        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc,
-                                         &rep.disp_width, &rep.disp_height);
+        ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, &rep.disp_width,
+                                         &rep.disp_height);
     } else {
         ca_render_server_get_display_size(&rep.disp_width, &rep.disp_height);
     }
     rep.status = 0;
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+             MACH_PORT_NULL);
 }
 
-static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
     (void)h;
     ca_msg_win_list_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2603,12 +2600,36 @@ static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h)
     rep.status = 0;
     pthread_mutex_unlock(&g_wlock);
 
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+             MACH_PORT_NULL);
 }
 
-static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h)
-{
+/* Raise all onscreen normal windows belonging to s->conn, placing s topmost. */
+static void wm_raise_app_windows_locked(struct swin *s) {
+    if (s == NULL)
+        return;
+    if (!s->menubar_extra && s->level < 0)
+        s->level = 0;
+    if (s->conn != NULL && !s->menubar_extra && s->level < 20) {
+        for (int i = 0; i < MAX_WIN; i++) {
+            struct swin *w = &g_wins[i];
+            if (!w->used || w == s || w->conn != s->conn)
+                continue;
+            if (!w->onscreen || w->minimized || w->closed_by_wm)
+                continue;
+            if (w->menubar_extra || w->level >= 20)
+                continue;
+            if (w->level < 0)
+                w->level = 0;
+            w->z_order = ++g_next_z;
+            mark_win_dirty_locked(w);
+        }
+    }
+    s->z_order = ++g_next_z;
+    mark_win_dirty_locked(s);
+}
+
+static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_activate_req_t *req = (ca_msg_win_activate_req_t *)h;
     ca_msg_win_activate_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2622,14 +2643,29 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h)
     pthread_mutex_lock(&g_wlock);
     struct swin *s = (req->wid != 0) ? swin_find(req->wid) : NULL;
     if (s == NULL && req->title[0] != '\0') {
+        size_t tlen = strlen(req->title);
         for (int i = 0; i < MAX_WIN; i++) {
             if (!g_wins[i].used || g_wins[i].surface == NULL || g_wins[i].closed_by_wm)
                 continue;
             if (g_wins[i].menubar_extra || g_wins[i].level >= 20)
                 continue;
-            if (strncasecmp(g_wins[i].title, req->title, strlen(req->title)) == 0) {
+            if (strncasecmp(g_wins[i].title, req->title, tlen) == 0) {
                 s = &g_wins[i];
                 break;
+            }
+        }
+        if (s == NULL) {
+            for (int i = 0; i < MAX_WIN; i++) {
+                if (!g_wins[i].used || g_wins[i].surface == NULL || g_wins[i].closed_by_wm)
+                    continue;
+                if (g_wins[i].menubar_extra || g_wins[i].level >= 20)
+                    continue;
+                if (g_wins[i].conn != NULL && g_wins[i].conn->app_name[0] != '\0' &&
+                    (strncasecmp(g_wins[i].conn->app_name, req->title, tlen) == 0 ||
+                     strcasestr(g_wins[i].conn->app_name, req->title) != NULL)) {
+                    s = &g_wins[i];
+                    break;
+                }
             }
         }
     }
@@ -2647,7 +2683,7 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h)
             s->minimized = 0;
             s->closed_by_wm = 0;
             s->onscreen = 0;
-            s->z_order = ++g_next_z;
+            wm_raise_app_windows_locked(s);
             start_window_anim_locked(s, dw, dh, 1);
             dirty = 1;
             target_conn = s->conn;
@@ -2656,9 +2692,8 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h)
             rep.focused_wid = s->wid;
         } else {
             s->onscreen = 1;
-            s->z_order = ++g_next_z;
+            wm_raise_app_windows_locked(s);
             g_focused_wid = s->wid;
-            mark_win_dirty_locked(s);
             mark_focus_transition_locked(old_fwid, g_focused_wid);
             dirty = 1;
             target_conn = s->conn;
@@ -2673,16 +2708,15 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h)
     pthread_mutex_unlock(&g_wlock);
 
     if (dirty) {
-        ca_damage_notify();
+        ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
         if (target_conn != NULL)
             deliver_event_target(target_conn);
     }
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+             MACH_PORT_NULL);
 }
 
-static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_wm_action_req_t *req = (ca_msg_wm_action_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2691,8 +2725,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
 
     uint32_t disp_w = 0, disp_h = 0;
     ca_render_server_get_display_size(&disp_w, &disp_h);
-    if (disp_w == 0) disp_w = CA_DEFAULT_DISP_WIDTH;
-    if (disp_h == 0) disp_h = CA_DEFAULT_DISP_HEIGHT;
+    if (disp_w == 0)
+        disp_w = CA_DEFAULT_DISP_WIDTH;
+    if (disp_h == 0)
+        disp_h = CA_DEFAULT_DISP_HEIGHT;
 
     pthread_mutex_lock(&g_wlock);
     struct swin *s = req->wid ? swin_find(req->wid) : NULL;
@@ -2701,7 +2737,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
 
     switch (req->action) {
     case CA_WM_ACT_MINIMIZE:
-        if (s == NULL) { rep.status = 1000; break; }
+        if (s == NULL) {
+            rep.status = 1000;
+            break;
+        }
         if (s->onscreen) {
             start_minimize_anim_locked(s, disp_w, disp_h);
             mark_win_dirty_locked(s);
@@ -2715,7 +2754,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
         dirty = 1;
         break;
     case CA_WM_ACT_DEMINIATURIZE:
-        if (s == NULL) { rep.status = 1000; break; }
+        if (s == NULL) {
+            rep.status = 1000;
+            break;
+        }
         if (s->minimized || !s->onscreen) {
             s->minimized = 0;
             s->closed_by_wm = 0;
@@ -2733,18 +2775,23 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
         }
         break;
     case CA_WM_ACT_ZOOM:
-        if (s == NULL) { rep.status = 1000; break; }
+        if (s == NULL) {
+            rep.status = 1000;
+            break;
+        }
         wm_toggle_zoom_locked(s, disp_w, disp_h);
         dirty = 1;
         wake_conn = s->conn;
         break;
     case CA_WM_ACT_FOCUS:
-        if (s == NULL) { rep.status = 1000; break; }
+        if (s == NULL) {
+            rep.status = 1000;
+            break;
+        }
         s->minimized = 0;
         s->onscreen = 1;
-        s->z_order = ++g_next_z;
+        wm_raise_app_windows_locked(s);
         g_focused_wid = s->wid;
-        mark_win_dirty_locked(s);
         dirty = 1;
         wake_conn = s->conn;
         break;
@@ -2753,7 +2800,8 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
             const char *sep = strchr(req->text, '|');
             if (sep != NULL) {
                 size_t alen = (size_t)(sep - req->text);
-                if (alen >= CA_TITLE_MAX) alen = CA_TITLE_MAX - 1;
+                if (alen >= CA_TITLE_MAX)
+                    alen = CA_TITLE_MAX - 1;
                 memcpy(s->conn->app_name, req->text, alen);
                 s->conn->app_name[alen] = '\0';
                 strncpy(s->conn->menu_items, sep + 1, CA_MENU_ITEMS_MAX - 1);
@@ -2777,7 +2825,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
         }
         break;
     case CA_WM_ACT_RESIZE:
-        if (s == NULL) { rep.status = 1000; break; }
+        if (s == NULL) {
+            rep.status = 1000;
+            break;
+        }
         if (req->w >= WM_MIN_WIN_W && req->h >= WM_MIN_WIN_H) {
             mark_win_dirty_locked(s);
             s->x = req->x;
@@ -2904,8 +2955,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
                 g_wins[i].surface = NULL;
             }
             if (g_wins[i].port != MACH_PORT_NULL) {
-                mach_port_mod_refs(mach_task_self(), g_wins[i].port,
-                                   MACH_PORT_RIGHT_RECEIVE, -1);
+                mach_port_mod_refs(mach_task_self(), g_wins[i].port, MACH_PORT_RIGHT_RECEIVE, -1);
                 g_wins[i].port = MACH_PORT_NULL;
             }
             g_wins[i].used = 0;
@@ -2925,7 +2975,8 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
             release_win_surface(to_rel[i]);
         uint32_t reaped_ctx = ca_render_server_reap_dead_contexts();
         ca_render_server_composite_dirty(&rep.present_seq, &rep.frame_crc, NULL, NULL);
-        fprintf(stderr, "W7SKY session-reset swept_wins=%u released_surfs=%d reaped_ctx=%u resets=%u\n",
+        fprintf(stderr,
+                "W7SKY session-reset swept_wins=%u released_surfs=%d reaped_ctx=%u resets=%u\n",
                 swept, nrel, reaped_ctx, g_session_resets);
         send_win_reply(reply_port, CA_MSG_WIN_WM_ACTION, &rep);
         return;
@@ -2951,8 +3002,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h)
     send_win_reply(reply_port, CA_MSG_WIN_WM_ACTION, &rep);
 }
 
-static void handle_wm_query(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_wm_query(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_wm_query_req_t *req = (ca_msg_wm_query_req_t *)h;
     ca_msg_wm_query_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -2961,8 +3011,8 @@ static void handle_wm_query(mach_port_t reply_port, mach_msg_header_t *h)
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_id = CA_MSG_WM_QUERY + 100;
 
-    ca_render_server_get_display_metrics(&rep.present_seq, &rep.disp_width,
-                                         &rep.disp_height, &rep.backing_scale);
+    ca_render_server_get_display_metrics(&rep.present_seq, &rep.disp_width, &rep.disp_height,
+                                         &rep.backing_scale);
 
     pthread_mutex_lock(&g_wlock);
     struct swin *s = req->wid ? swin_find(req->wid) : NULL;
@@ -3015,27 +3065,26 @@ static void handle_wm_query(mach_port_t reply_port, mach_msg_header_t *h)
         for (int i = 0; i < MAX_WIN; i++) {
             if (g_wins[i].used) {
                 rep.active_windows++;
-                if (g_wins[i].surface != NULL) rep.active_surfaces++;
+                if (g_wins[i].surface != NULL)
+                    rep.active_surfaces++;
             }
         }
     }
     pthread_mutex_unlock(&g_wlock);
 
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+             MACH_PORT_NULL);
 }
 
 /* Phase 8 P8-DSK-1: Cross-Process Drag-and-Drop IPC handlers */
 static void handle_drag_register_port(mach_port_t reply_port, mach_msg_header_t *h,
-                                      struct sconn *conn)
-{
+                                      struct sconn *conn) {
     ca_msg_drag_register_port_req_t *req = (ca_msg_drag_register_port_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
 
     if (conn == NULL || !(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
-        req->body.msgh_descriptor_count < 1 ||
-        req->drag_port.type != MACH_MSG_PORT_DESCRIPTOR ||
+        req->body.msgh_descriptor_count < 1 || req->drag_port.type != MACH_MSG_PORT_DESCRIPTOR ||
         req->drag_port.name == MACH_PORT_NULL) {
         rep.status = 1001;
         send_win_reply(reply_port, CA_MSG_DRAG_REGISTER_PORT, &rep);
@@ -3045,8 +3094,7 @@ static void handle_drag_register_port(mach_port_t reply_port, mach_msg_header_t 
     mach_port_t new_port = req->drag_port.name;
     /* Take our own send ref because serve_thread calls cleanup_descriptors(h)
      * right after dispatch() returns. */
-    if (mach_port_mod_refs(mach_task_self(), new_port,
-                           MACH_PORT_RIGHT_SEND, +1) != KERN_SUCCESS) {
+    if (mach_port_mod_refs(mach_task_self(), new_port, MACH_PORT_RIGHT_SEND, +1) != KERN_SUCCESS) {
         rep.status = 1001;
         send_win_reply(reply_port, CA_MSG_DRAG_REGISTER_PORT, &rep);
         return;
@@ -3065,8 +3113,7 @@ static void handle_drag_register_port(mach_port_t reply_port, mach_msg_header_t 
     send_win_reply(reply_port, CA_MSG_DRAG_REGISTER_PORT, &rep);
 }
 
-static void handle_win_set_accepts_drag(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_win_set_accepts_drag(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_set_accepts_drag_req_t *req = (ca_msg_win_set_accepts_drag_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -3083,9 +3130,7 @@ static void handle_win_set_accepts_drag(mach_port_t reply_port, mach_msg_header_
     send_win_reply(reply_port, CA_MSG_WIN_SET_ACCEPTS_DRAG, &rep);
 }
 
-static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h,
-                              struct sconn *conn)
-{
+static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
     ca_msg_drag_begin_req_t *req = (ca_msg_drag_begin_req_t *)h;
     ca_msg_drag_begin_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -3096,14 +3141,13 @@ static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h,
 
     if (conn == NULL) {
         rep.status = 1001;
-        mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-                 MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+                 MACH_PORT_NULL);
         return;
     }
 
     IOSurfaceRef surf = NULL;
-    if ((h->msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
-        req->body.msgh_descriptor_count >= 1 &&
+    if ((h->msgh_bits & MACH_MSGH_BITS_COMPLEX) && req->body.msgh_descriptor_count >= 1 &&
         req->surface_port.type == MACH_MSG_PORT_DESCRIPTOR &&
         req->surface_port.name != MACH_PORT_NULL) {
         surf = IOSurfaceLookupFromMachPort(req->surface_port.name);
@@ -3145,12 +3189,11 @@ static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h,
     dnd_flush_events(evs, nevs);
     ca_damage_notify();
 
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+             MACH_PORT_NULL);
 }
 
-static void handle_drag_move(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_drag_move(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_drag_move_req_t *req = (ca_msg_drag_move_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -3173,8 +3216,7 @@ static void handle_drag_move(mach_port_t reply_port, mach_msg_header_t *h)
     send_win_reply(reply_port, CA_MSG_DRAG_MOVE, &rep);
 }
 
-static void handle_drag_drop(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_drag_drop(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_drag_move_req_t *req = (ca_msg_drag_move_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -3187,9 +3229,8 @@ static void handle_drag_drop(mach_port_t reply_port, mach_msg_header_t *h)
     if (g_dnd.active && (req->session_id == 0 || req->session_id == g_dnd.session_id)) {
         dirty = dnd_update_position_locked(req->x, req->y, evs, &nevs, 4);
         if (g_dnd.target_wid != 0 && g_dnd.target_conn != NULL) {
-            dnd_queue_event_locked(evs, &nevs, 4, g_dnd.target_conn,
-                                   SLS_EVT_DRAG_DROP, g_dnd.target_wid,
-                                   g_dnd.x, g_dnd.y, g_dnd.allowed_ops,
+            dnd_queue_event_locked(evs, &nevs, 4, g_dnd.target_conn, SLS_EVT_DRAG_DROP,
+                                   g_dnd.target_wid, g_dnd.x, g_dnd.y, g_dnd.allowed_ops,
                                    g_dnd.accepted_op, 1);
         } else {
             rel = dnd_finish_locked(0, 0, 0, evs, &nevs, 4);
@@ -3209,8 +3250,7 @@ static void handle_drag_drop(mach_port_t reply_port, mach_msg_header_t *h)
     send_win_reply(reply_port, CA_MSG_DRAG_DROP, &rep);
 }
 
-static void handle_drag_reply(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_drag_reply(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_drag_reply_req_t *req = (ca_msg_drag_reply_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -3225,9 +3265,8 @@ static void handle_drag_reply(mach_port_t reply_port, mach_msg_header_t *h)
             dnd_mark_overlay_dirty_locked();
             dirty = 1;
             if (g_dnd.source_conn != NULL) {
-                dnd_queue_event_locked(evs, &nevs, 2, g_dnd.source_conn,
-                                       SLS_EVT_DRAG_FEEDBACK, g_dnd.source_wid,
-                                       g_dnd.x, g_dnd.y, g_dnd.allowed_ops,
+                dnd_queue_event_locked(evs, &nevs, 2, g_dnd.source_conn, SLS_EVT_DRAG_FEEDBACK,
+                                       g_dnd.source_wid, g_dnd.x, g_dnd.y, g_dnd.allowed_ops,
                                        g_dnd.accepted_op, g_dnd.accepted_op ? 1u : 0u);
             }
         }
@@ -3243,8 +3282,7 @@ static void handle_drag_reply(mach_port_t reply_port, mach_msg_header_t *h)
     send_win_reply(reply_port, CA_MSG_DRAG_REPLY, &rep);
 }
 
-static void handle_drag_drop_result(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_drag_drop_result(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_drag_drop_result_req_t *req = (ca_msg_drag_drop_result_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -3254,7 +3292,8 @@ static void handle_drag_drop_result(mach_port_t reply_port, mach_msg_header_t *h
 
     pthread_mutex_lock(&g_wlock);
     if (g_dnd.active && (req->session_id == 0 || req->session_id == g_dnd.session_id)) {
-        uint32_t op = req->accepted ? (req->performed_op ? req->performed_op : g_dnd.accepted_op) : 0u;
+        uint32_t op =
+            req->accepted ? (req->performed_op ? req->performed_op : g_dnd.accepted_op) : 0u;
         rel = dnd_finish_locked(req->accepted ? 1u : 0u, op, 0, evs, &nevs, 2);
         rep.status = 0;
     } else {
@@ -3269,8 +3308,7 @@ static void handle_drag_drop_result(mach_port_t reply_port, mach_msg_header_t *h
     send_win_reply(reply_port, CA_MSG_DRAG_DROP_RESULT, &rep);
 }
 
-static void handle_drag_cancel(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_drag_cancel(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_drag_cancel_req_t *req = (ca_msg_drag_cancel_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -3294,8 +3332,7 @@ static void handle_drag_cancel(mach_port_t reply_port, mach_msg_header_t *h)
     send_win_reply(reply_port, CA_MSG_DRAG_CANCEL, &rep);
 }
 
-static void handle_drag_query(mach_port_t reply_port, mach_msg_header_t *h)
-{
+static void handle_drag_query(mach_port_t reply_port, mach_msg_header_t *h) {
     (void)h;
     ca_msg_drag_query_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -3321,19 +3358,17 @@ static void handle_drag_query(mach_port_t reply_port, mach_msg_header_t *h)
     rep.pboard_name[CA_DRAG_PBOARD_MAX - 1] = '\0';
     pthread_mutex_unlock(&g_wlock);
 
-    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0,
-             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+             MACH_PORT_NULL);
 }
 
-static void *cleanup_thread_main(void *arg)
-{
+static void *cleanup_thread_main(void *arg) {
     struct cleanup_arg *a = arg;
     unsigned char *buf = malloc(RECV_BUFSZ);
     if (buf != NULL) {
         mach_msg_header_t *h = (mach_msg_header_t *)buf;
         memset(buf, 0, RECV_BUFSZ);
-        mach_msg(h, MACH_RCV_MSG, 0, RECV_BUFSZ, a->notify, MACH_PORT_NULL,
-                 MACH_PORT_NULL);
+        mach_msg(h, MACH_RCV_MSG, 0, RECV_BUFSZ, a->notify, MACH_PORT_NULL, MACH_PORT_NULL);
         free(buf);
     }
     int64_t t0_ns = sky_mono_ns();
@@ -3368,8 +3403,7 @@ static void *cleanup_thread_main(void *arg)
                 dirty = 1;
             }
             if (g_wins[i].port != MACH_PORT_NULL)
-                mach_port_mod_refs(mach_task_self(), g_wins[i].port,
-                                   MACH_PORT_RIGHT_RECEIVE, -1);
+                mach_port_mod_refs(mach_task_self(), g_wins[i].port, MACH_PORT_RIGHT_RECEIVE, -1);
             wm_clear_window_pointer_state_locked(g_wins[i].wid);
             if (g_focused_wid == g_wins[i].wid)
                 g_focused_wid = 0;
@@ -3393,7 +3427,8 @@ static void *cleanup_thread_main(void *arg)
     for (int i = 0; i < MAX_WIN; i++) {
         if (g_wins[i].used) {
             rem_wins++;
-            if (g_wins[i].surface != NULL) rem_surfs++;
+            if (g_wins[i].surface != NULL)
+                rem_surfs++;
         }
     }
     a->conn->dead = 1;
@@ -3430,8 +3465,7 @@ static void *cleanup_thread_main(void *arg)
     dnd_flush_events(dnd_evs, dnd_nevs);
     for (int i = 0; i < 2; i++) {
         if (a->conn->port[i] != MACH_PORT_NULL) {
-            mach_port_mod_refs(mach_task_self(), a->conn->port[i],
-                               MACH_PORT_RIGHT_RECEIVE, -1);
+            mach_port_mod_refs(mach_task_self(), a->conn->port[i], MACH_PORT_RIGHT_RECEIVE, -1);
             a->conn->port[i] = MACH_PORT_NULL;
         }
     }
@@ -3442,12 +3476,13 @@ static void *cleanup_thread_main(void *arg)
         ca_render_server_composite_dirty(NULL, NULL, NULL, NULL);
     uint64_t teardown_us = (uint64_t)((sky_mono_ns() - t0_ns) / 1000LL);
     ca_render_server_record_teardown_us(teardown_us);
-    fprintf(stderr, "W6SKY connection cleanup windows=%d surfaces=%d contexts=%u remaining_wins=%u remaining_surfs=%u teardown_us=%llu\n",
+    fprintf(stderr,
+            "W6SKY connection cleanup windows=%d surfaces=%d contexts=%u remaining_wins=%u "
+            "remaining_surfs=%u teardown_us=%llu\n",
             freed, nrel, reaped_ctx, rem_wins, rem_surfs, (unsigned long long)teardown_us);
     fflush(stderr);
     mach_port_mod_refs(mach_task_self(), a->notify, MACH_PORT_RIGHT_SEND, -1);
-    mach_port_mod_refs(mach_task_self(), a->notify, MACH_PORT_RIGHT_RECEIVE,
-                       -1);
+    mach_port_mod_refs(mach_task_self(), a->notify, MACH_PORT_RIGHT_RECEIVE, -1);
     sconn_release(a->conn);
     free(a);
     return NULL;
@@ -3465,8 +3500,7 @@ static int g_tablet_sender_count = 0;
 static uint64_t g_mouse_senders[16];
 static int g_mouse_sender_count = 0;
 
-static int sender_in_list(const uint64_t *list, int count, uint64_t sid)
-{
+static int sender_in_list(const uint64_t *list, int count, uint64_t sid) {
     for (int i = 0; i < count; i++) {
         if (list[i] == sid)
             return 1;
@@ -3480,8 +3514,7 @@ static struct {
     int used;
 } g_sender_btns[16];
 
-static uint32_t update_combined_buttons_locked(uint64_t sid, uint32_t btn)
-{
+static uint32_t update_combined_buttons_locked(uint64_t sid, uint32_t btn) {
     int slot = -1;
     for (int i = 0; i < 16; i++) {
         if (g_sender_btns[i].used && g_sender_btns[i].sid == sid) {
@@ -3504,8 +3537,7 @@ static uint32_t update_combined_buttons_locked(uint64_t sid, uint32_t btn)
     return combined;
 }
 
-static void refresh_hid_senders(IOHIDEventSystemClientRef client)
-{
+static void refresh_hid_senders(IOHIDEventSystemClientRef client) {
     if (client == NULL)
         return;
     g_tablet_sender_count = 0;
@@ -3540,8 +3572,7 @@ static void refresh_hid_senders(IOHIDEventSystemClientRef client)
     CFRelease(services);
 }
 
-static void send_wakeup_locked(struct sconn *c, int *delivered)
-{
+static void send_wakeup_locked(struct sconn *c, int *delivered) {
     if (c == NULL || c->dead || c->client[0] == MACH_PORT_NULL)
         return;
     mach_msg_header_t h;
@@ -3554,22 +3585,19 @@ static void send_wakeup_locked(struct sconn *c, int *delivered)
      * already full, unread wakeups are already queued. Never stall hid_thread
      * or hold g_wlock waiting on a full client port (e.g. Dock/SystemUIServer/
      * loginwindow), which otherwise adds N*10ms of lag to every mouse move. */
-    kern_return_t kr = mach_msg(&h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                sizeof(h), 0, MACH_PORT_NULL, 0,
-                                MACH_PORT_NULL);
+    kern_return_t kr = mach_msg(&h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(h), 0, MACH_PORT_NULL,
+                                0, MACH_PORT_NULL);
     if (kr == KERN_SUCCESS) {
         (*delivered)++;
     } else if (kr == MACH_SEND_INVALID_DEST) {
-        mach_port_mod_refs(mach_task_self(), c->client[0],
-                           MACH_PORT_RIGHT_SEND, -1);
+        mach_port_mod_refs(mach_task_self(), c->client[0], MACH_PORT_RIGHT_SEND, -1);
         c->client[0] = MACH_PORT_NULL;
     }
 }
 
 static int g_log_input_events = -1;
 
-static int sky_log_input_events_enabled(void)
-{
+static int sky_log_input_events_enabled(void) {
     if (g_log_input_events < 0) {
         const char *v = getenv("EDEN_SKY_LOG_EVENTS");
         g_log_input_events = (v != NULL && v[0] != '\0' && v[0] != '0') ? 1 : 0;
@@ -3586,7 +3614,8 @@ static int deliver_event_locked(struct sconn *target, int allow_broadcast, int *
          * to any connection below kCGShieldingWindowLevel. */
         if (target != NULL && target != shield->conn) {
             g_shield_blocked_events++;
-            if (out_seq != NULL) *out_seq = g_event_seq;
+            if (out_seq != NULL)
+                *out_seq = g_event_seq;
             return 0;
         }
         if (shield->conn != NULL && !shield->conn->dead &&
@@ -3613,8 +3642,7 @@ static int deliver_event_target_locked(struct sconn *target, int *out_seq) {
     return deliver_event_locked(target, target == NULL, out_seq);
 }
 
-static void deliver_event_target(struct sconn *target)
-{
+static void deliver_event_target(struct sconn *target) {
     int seq = 0;
     pthread_mutex_lock(&g_wlock);
     int n = deliver_event_target_locked(target, &seq);
@@ -3626,8 +3654,7 @@ static void deliver_event_target(struct sconn *target)
 }
 
 /* Hit-test (px, py) against visible windows front-to-back. Returns topmost match. */
-static struct swin *wm_hit_test_locked(int px, int py, int *out_part)
-{
+static struct swin *wm_hit_test_locked(int px, int py, int *out_part) {
     struct swin *shield = wm_active_shield_locked();
     struct swin *best = NULL;
     int best_part = WM_PART_CONTENT;
@@ -3639,11 +3666,12 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part)
             continue;
         int hit = 0;
         int part = WM_PART_CONTENT;
+        int tb_h = ca_render_server_get_titlebar_height();
+        int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
+        float scale = (float)smul;
+        int edge = hm_pt_to_px(WM_RESIZE_EDGE, scale);
+        int corner = hm_pt_to_px(WM_RESIZE_CORNER, scale);
         if (w->titled) {
-            int tb_h = ca_render_server_get_titlebar_height();
-            int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
-            int edge = WM_RESIZE_EDGE * smul;
-            int corner = WM_RESIZE_CORNER * smul;
             int tb_y = w->y - tb_h;
             int x0 = w->x - edge;
             int x1 = w->x + w->w + edge;
@@ -3659,11 +3687,14 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part)
                 int corner_r = (px >= w->x + w->w - corner);
                 int corner_t = (py < tb_y + corner);
                 int corner_b = (py >= w->y + w->h - corner);
-                if (px >= w->x + 6 * smul && px <= w->x + 22 * smul && py >= tb_y + 4 * smul && py <= w->y - 4 * smul)
+                if (px >= w->x + 6 * smul && px <= w->x + 22 * smul && py >= tb_y + 4 * smul &&
+                    py <= w->y - 4 * smul)
                     part = WM_PART_CLOSE;
-                else if (px >= w->x + 26 * smul && px <= w->x + 42 * smul && py >= tb_y + 4 * smul && py <= w->y - 4 * smul)
+                else if (px >= w->x + 26 * smul && px <= w->x + 42 * smul &&
+                         py >= tb_y + 4 * smul && py <= w->y - 4 * smul)
                     part = WM_PART_MINIMIZE;
-                else if (px >= w->x + 46 * smul && px <= w->x + 62 * smul && py >= tb_y + 4 * smul && py <= w->y - 4 * smul)
+                else if (px >= w->x + 46 * smul && px <= w->x + 62 * smul &&
+                         py >= tb_y + 4 * smul && py <= w->y - 4 * smul)
                     part = WM_PART_ZOOM;
                 else if ((on_l && corner_t) || (on_t && corner_l))
                     part = WM_PART_RESIZE_TL;
@@ -3682,6 +3713,59 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part)
                 else if (on_b)
                     part = WM_PART_RESIZE_B;
                 else if (py >= tb_y && py < w->y)
+                    part = WM_PART_TITLEBAR;
+                else
+                    part = WM_PART_CONTENT;
+            }
+        } else if (!w->menubar_extra && w->level == 0 && w->w >= WM_MIN_WIN_W &&
+                   w->h >= WM_MIN_WIN_H) {
+            /* Client-side decorated normal app window (NSThemeFrame 32pt titlebar) */
+            int csd_tb_h = hm_pt_to_px(32.0, scale);
+            int x0 = w->x - edge;
+            int x1 = w->x + w->w + edge;
+            int y0 = w->y - edge;
+            int y1 = w->y + w->h + edge;
+            if (px >= x0 && px < x1 && py >= y0 && py < y1) {
+                hit = 1;
+                int on_l = (px < w->x + edge);
+                int on_r = (px >= w->x + w->w - edge);
+                int on_t = (py < w->y + edge);
+                int on_b = (py >= w->y + w->h - edge);
+                int corner_l = (px < w->x + corner);
+                int corner_r = (px >= w->x + w->w - corner);
+                int corner_t = (py < w->y + corner);
+                int corner_b = (py >= w->y + w->h - corner);
+                if (px >= w->x + hm_pt_to_px(10.0, scale) &&
+                    px <= w->x + hm_pt_to_px(26.0, scale) && py >= w->y + hm_pt_to_px(6.0, scale) &&
+                    py <= w->y + hm_pt_to_px(26.0, scale))
+                    part = WM_PART_CLOSE;
+                else if (px >= w->x + hm_pt_to_px(34.0, scale) &&
+                         px <= w->x + hm_pt_to_px(50.0, scale) &&
+                         py >= w->y + hm_pt_to_px(6.0, scale) &&
+                         py <= w->y + hm_pt_to_px(26.0, scale))
+                    part = WM_PART_MINIMIZE;
+                else if (px >= w->x + hm_pt_to_px(58.0, scale) &&
+                         px <= w->x + hm_pt_to_px(74.0, scale) &&
+                         py >= w->y + hm_pt_to_px(6.0, scale) &&
+                         py <= w->y + hm_pt_to_px(26.0, scale))
+                    part = WM_PART_ZOOM;
+                else if ((on_l && corner_t) || (on_t && corner_l))
+                    part = WM_PART_RESIZE_TL;
+                else if ((on_r && corner_t) || (on_t && corner_r))
+                    part = WM_PART_RESIZE_TR;
+                else if ((on_l && corner_b) || (on_b && corner_l))
+                    part = WM_PART_RESIZE_BL;
+                else if ((on_r && corner_b) || (on_b && corner_r))
+                    part = WM_PART_RESIZE_BR;
+                else if (on_l)
+                    part = WM_PART_RESIZE_L;
+                else if (on_r)
+                    part = WM_PART_RESIZE_R;
+                else if (on_t)
+                    part = WM_PART_RESIZE_T;
+                else if (on_b)
+                    part = WM_PART_RESIZE_B;
+                else if (py >= w->y && py < w->y + csd_tb_h)
                     part = WM_PART_TITLEBAR;
                 else
                     part = WM_PART_CONTENT;
@@ -3705,8 +3789,7 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part)
     return best;
 }
 
-static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
-{
+static void hid_event_cb(void *target, void *refcon, void *sender, void *event) {
     (void)target;
     (void)refcon;
     (void)sender;
@@ -3720,8 +3803,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
     if (type == kIOHIDEventTypePointer) {
         uint32_t disp_w = 0, disp_h = 0;
         ca_render_server_get_display_size(&disp_w, &disp_h);
-        if (disp_w == 0) disp_w = CA_DEFAULT_DISP_WIDTH;
-        if (disp_h == 0) disp_h = CA_DEFAULT_DISP_HEIGHT;
+        if (disp_w == 0)
+            disp_w = CA_DEFAULT_DISP_WIDTH;
+        if (disp_h == 0)
+            disp_h = CA_DEFAULT_DISP_HEIGHT;
 
         double rx = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerX);
         double ry = IOHIDEventGetDoubleValue(ev, kIOHIDEventFieldPointerY);
@@ -3735,7 +3820,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
             is_abs = sender_in_list(g_tablet_senders, g_tablet_sender_count, sid);
             is_rel = sender_in_list(g_mouse_senders, g_mouse_sender_count, sid);
         }
-        if (!is_abs && !is_rel && rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0))
+        if (!is_abs && !is_rel && rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 &&
+            (rx != 0.0 || ry != 0.0))
             is_abs = 1;
 
         struct sconn *focus_conn = NULL;
@@ -3766,10 +3852,14 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
             nx = g_cursor_x + (int32_t)llround(rx);
             ny = g_cursor_y + (int32_t)llround(ry);
         }
-        if (nx < 0) nx = 0;
-        if (ny < 0) ny = 0;
-        if (nx >= (int32_t)disp_w) nx = (int32_t)disp_w - 1;
-        if (ny >= (int32_t)disp_h) ny = (int32_t)disp_h - 1;
+        if (nx < 0)
+            nx = 0;
+        if (ny < 0)
+            ny = 0;
+        if (nx >= (int32_t)disp_w)
+            nx = (int32_t)disp_w - 1;
+        if (ny >= (int32_t)disp_h)
+            ny = (int32_t)disp_h - 1;
         g_cursor_x = nx;
         g_cursor_y = ny;
         int hw_cur = ca_render_server_hw_cursor_available();
@@ -3834,8 +3924,9 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                         wm_clear_grab_locked();
                         wm_recompute_focus_locked();
                         dirty = 1;
-                        fprintf(stderr, "W7SKY wm close wid=%u at (%d,%d) focus=%u\n",
-                                hit->wid, nx, ny, g_focused_wid);
+                        suppress_delivery = 1;
+                        fprintf(stderr, "W7SKY wm close wid=%u at (%d,%d) focus=%u\n", hit->wid, nx,
+                                ny, g_focused_wid);
                     } else if (part == WM_PART_MINIMIZE) {
                         start_minimize_anim_locked(hit, disp_w, disp_h);
                         mark_win_dirty_locked(hit);
@@ -3845,14 +3936,16 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                         wm_clear_grab_locked();
                         wm_recompute_focus_locked();
                         dirty = 1;
-                        fprintf(stderr, "W7SKY wm minimize wid=%u at (%d,%d) focus=%u\n",
-                                hit->wid, nx, ny, g_focused_wid);
+                        suppress_delivery = 1;
+                        fprintf(stderr, "W7SKY wm minimize wid=%u at (%d,%d) focus=%u\n", hit->wid,
+                                nx, ny, g_focused_wid);
                     } else if (part == WM_PART_ZOOM) {
                         g_drag_wid = 0;
                         g_resize_wid = 0;
                         wm_clear_grab_locked();
                         wm_toggle_zoom_locked(hit, disp_w, disp_h);
                         dirty = 1;
+                        suppress_delivery = 1;
                     } else if (part >= WM_PART_RESIZE_L) {
                         if (hit->wid != g_focused_wid) {
                             hit->z_order = ++g_next_z;
@@ -3904,8 +3997,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                             g_focused_wid = hit->wid;
                             mark_win_dirty_locked(hit);
                             dirty = 1;
-                            fprintf(stderr, "W7SKY wm focus-raise wid=%u at (%d,%d)\n",
-                                    hit->wid, nx, ny);
+                            fprintf(stderr, "W7SKY wm focus-raise wid=%u at (%d,%d)\n", hit->wid,
+                                    nx, ny);
                         }
                     }
                 } else {
@@ -3920,9 +4013,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 wm_clear_grab_locked();
                 for (int i = 0; i < MAX_WIN; i++) {
                     struct swin *mw = &g_wins[i];
-                    if (mw->used && mw->onscreen && mw->menubar_extra &&
-                        nx >= mw->x && nx < mw->x + mw->w &&
-                        ny >= mw->y && ny < mw->y + mw->h) {
+                    if (mw->used && mw->onscreen && mw->menubar_extra && nx >= mw->x &&
+                        nx < mw->x + mw->w && ny >= mw->y && ny < mw->y + mw->h) {
                         focus_conn = mw->conn;
                         g_grab_wid = mw->wid;
                         g_grab_conn = mw->conn;
@@ -3943,26 +4035,39 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 int mb_h = ca_render_server_get_menubar_height();
                 int tb_h = ca_render_server_get_titlebar_height();
                 int min_y = rw->titled ? (mb_h + tb_h) : mb_h;
-                if (g_resize_part == WM_PART_RESIZE_R || g_resize_part == WM_PART_RESIZE_TR || g_resize_part == WM_PART_RESIZE_BR) {
+                if (g_resize_part == WM_PART_RESIZE_R || g_resize_part == WM_PART_RESIZE_TR ||
+                    g_resize_part == WM_PART_RESIZE_BR) {
                     r_w = g_resize_orig_w + dx;
-                    if (r_w < WM_MIN_WIN_W) r_w = WM_MIN_WIN_W;
+                    if (r_w < WM_MIN_WIN_W)
+                        r_w = WM_MIN_WIN_W;
                 }
-                if (g_resize_part == WM_PART_RESIZE_B || g_resize_part == WM_PART_RESIZE_BL || g_resize_part == WM_PART_RESIZE_BR) {
+                if (g_resize_part == WM_PART_RESIZE_B || g_resize_part == WM_PART_RESIZE_BL ||
+                    g_resize_part == WM_PART_RESIZE_BR) {
                     r_h = g_resize_orig_h + dy;
-                    if (r_h < WM_MIN_WIN_H) r_h = WM_MIN_WIN_H;
+                    if (r_h < WM_MIN_WIN_H)
+                        r_h = WM_MIN_WIN_H;
                 }
-                if (g_resize_part == WM_PART_RESIZE_L || g_resize_part == WM_PART_RESIZE_TL || g_resize_part == WM_PART_RESIZE_BL) {
+                if (g_resize_part == WM_PART_RESIZE_L || g_resize_part == WM_PART_RESIZE_TL ||
+                    g_resize_part == WM_PART_RESIZE_BL) {
                     int right_edge = g_resize_orig_x + g_resize_orig_w;
                     rx = g_resize_orig_x + dx;
                     r_w = right_edge - rx;
-                    if (r_w < WM_MIN_WIN_W) { r_w = WM_MIN_WIN_W; rx = right_edge - WM_MIN_WIN_W; }
+                    if (r_w < WM_MIN_WIN_W) {
+                        r_w = WM_MIN_WIN_W;
+                        rx = right_edge - WM_MIN_WIN_W;
+                    }
                 }
-                if (g_resize_part == WM_PART_RESIZE_T || g_resize_part == WM_PART_RESIZE_TL || g_resize_part == WM_PART_RESIZE_TR) {
+                if (g_resize_part == WM_PART_RESIZE_T || g_resize_part == WM_PART_RESIZE_TL ||
+                    g_resize_part == WM_PART_RESIZE_TR) {
                     int bot_edge = g_resize_orig_y + g_resize_orig_h;
                     ry = g_resize_orig_y + dy;
-                    if (ry < min_y) ry = min_y;
+                    if (ry < min_y)
+                        ry = min_y;
                     r_h = bot_edge - ry;
-                    if (r_h < WM_MIN_WIN_H) { r_h = WM_MIN_WIN_H; ry = bot_edge - WM_MIN_WIN_H; }
+                    if (r_h < WM_MIN_WIN_H) {
+                        r_h = WM_MIN_WIN_H;
+                        ry = bot_edge - WM_MIN_WIN_H;
+                    }
                 }
                 if (rx != rw->x || ry != rw->y || r_w != rw->w || r_h != rw->h) {
                     mark_win_dirty_locked(rw);
@@ -3992,10 +4097,14 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 int mb_h = ca_render_server_get_menubar_height();
                 int tb_h = ca_render_server_get_titlebar_height();
                 int min_y = dw->titled ? (mb_h + tb_h) : mb_h;
-                if (wy < min_y) wy = min_y;
-                if (wy > (int)disp_h - 20) wy = (int)disp_h - 20;
-                if (wx < -(dw->w - 32)) wx = -(dw->w - 32);
-                if (wx > (int)disp_w - 32) wx = (int)disp_w - 32;
+                if (wy < min_y)
+                    wy = min_y;
+                if (wy > (int)disp_h - 20)
+                    wy = (int)disp_h - 20;
+                if (wx < -(dw->w - 32))
+                    wx = -(dw->w - 32);
+                if (wx > (int)disp_w - 32)
+                    wx = (int)disp_w - 32;
                 if (wx != dw->x || wy != dw->y) {
                     mark_win_dirty_locked(dw);
                     dw->x = wx;
@@ -4043,8 +4152,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
             if (g_drag_wid != 0) {
                 struct swin *dw = swin_find(g_drag_wid);
                 if (dw != NULL) {
-                    fprintf(stderr, "W7SKY wm drag-end wid=%u origin=(%d,%d)\n",
-                            dw->wid, dw->x, dw->y);
+                    fprintf(stderr, "W7SKY wm drag-end wid=%u origin=(%d,%d)\n", dw->wid, dw->x,
+                            dw->y);
                     mark_win_dirty_locked(dw);
                     dirty = 1;
                 }
@@ -4064,14 +4173,19 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
             int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
             int hpart = 0;
             struct swin *hhit = (ny >= mb_h) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
-            uint32_t new_hover = (hhit != NULL && (hpart == WM_PART_CLOSE ||
-                                  hpart == WM_PART_MINIMIZE || hpart == WM_PART_ZOOM))
-                                  ? hhit->wid : 0;
+            uint32_t new_hover =
+                (hhit != NULL &&
+                 (hpart == WM_PART_CLOSE || hpart == WM_PART_MINIMIZE || hpart == WM_PART_ZOOM))
+                    ? hhit->wid
+                    : 0;
             int new_part = 0;
             if (new_hover != 0) {
-                if (hpart == WM_PART_CLOSE) new_part = 1;
-                else if (hpart == WM_PART_MINIMIZE) new_part = 2;
-                else if (hpart == WM_PART_ZOOM) new_part = 3;
+                if (hpart == WM_PART_CLOSE)
+                    new_part = 1;
+                else if (hpart == WM_PART_MINIMIZE)
+                    new_part = 2;
+                else if (hpart == WM_PART_ZOOM)
+                    new_part = 3;
             }
             if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
                 struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
@@ -4137,9 +4251,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 dirty |= dnd_update_position_locked(nx, ny, dnd_evs, &dnd_nevs, 4);
                 if (g_dnd.target_wid != 0 && g_dnd.target_conn != NULL) {
                     dnd_queue_event_locked(dnd_evs, &dnd_nevs, 4, g_dnd.target_conn,
-                                           SLS_EVT_DRAG_DROP, g_dnd.target_wid,
-                                           nx, ny, g_dnd.allowed_ops,
-                                           g_dnd.accepted_op, 1);
+                                           SLS_EVT_DRAG_DROP, g_dnd.target_wid, nx, ny,
+                                           g_dnd.allowed_ops, g_dnd.accepted_op, 1);
                 } else {
                     dnd_rel = dnd_finish_locked(0, 0, 0, dnd_evs, &dnd_nevs, 4);
                     dirty = 1;
@@ -4177,10 +4290,14 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
         int dirty = 0;
         int consumed = 0;
         pthread_mutex_lock(&g_wlock);
-        if (usage == 0xE3) g_kbd_cmd_left = (down != 0);
-        else if (usage == 0xE7) g_kbd_cmd_right = (down != 0);
-        else if (usage == 0xE1) g_kbd_shift_left = (down != 0);
-        else if (usage == 0xE5) g_kbd_shift_right = (down != 0);
+        if (usage == 0xE3)
+            g_kbd_cmd_left = (down != 0);
+        else if (usage == 0xE7)
+            g_kbd_cmd_right = (down != 0);
+        else if (usage == 0xE1)
+            g_kbd_shift_left = (down != 0);
+        else if (usage == 0xE5)
+            g_kbd_shift_right = (down != 0);
 
         int cmd_held = g_kbd_cmd_left || g_kbd_cmd_right;
         int shift_held = g_kbd_shift_left || g_kbd_shift_right;
@@ -4191,8 +4308,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
              * route keyboard events exclusively to the shielding window. */
             g_switcher_active = 0;
             if (cmd_held && down != 0 &&
-                (usage == 0x2B || usage == 0x14 || usage == 0x1A ||
-                 usage == 0x10 || usage == 0x0B || usage == 0x35)) {
+                (usage == 0x2B || usage == 0x14 || usage == 0x1A || usage == 0x10 ||
+                 usage == 0x0B || usage == 0x35)) {
                 g_shield_blocked_events++;
                 consumed = 1;
             }
@@ -4206,16 +4323,16 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                     g_switcher_active = 1;
                     g_switcher_selected = (g_switcher_count > 1) ? 1 : 0;
                 } else if (shift_held) {
-                    g_switcher_selected = (g_switcher_selected - 1 + g_switcher_count) % g_switcher_count;
+                    g_switcher_selected =
+                        (g_switcher_selected - 1 + g_switcher_count) % g_switcher_count;
                 } else {
                     g_switcher_selected = (g_switcher_selected + 1) % g_switcher_count;
                 }
                 wm_mark_switcher_dirty_locked();
                 dirty = 1;
                 consumed = 1;
-                fprintf(stderr, "W7SKY wm cmd-tab open idx=%d/%d app=%s\n",
-                        g_switcher_selected, g_switcher_count,
-                        g_switcher_apps[g_switcher_selected]);
+                fprintf(stderr, "W7SKY wm cmd-tab open idx=%d/%d app=%s\n", g_switcher_selected,
+                        g_switcher_count, g_switcher_apps[g_switcher_selected]);
             }
         } else if (!cmd_held && (usage == 0xE3 || usage == 0xE7) && g_switcher_active) {
             /* Cmd released: commit application switch */
@@ -4249,8 +4366,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
                 for (int i = 0; i < MAX_WIN; i++) {
                     struct swin *cand = &g_wins[i];
                     if (!cand->used || !cand->onscreen || cand->closed_by_wm ||
-                        cand->menubar_extra || cand->level >= 20 ||
-                        cand->conn != cur->conn || cand == cur)
+                        cand->menubar_extra || cand->level >= 20 || cand->conn != cur->conn ||
+                        cand == cur)
                         continue;
                     if (next_w == NULL || cand->z_order < next_w->z_order)
                         next_w = cand;
@@ -4336,8 +4453,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
         if (dirty)
             ca_damage_notify();
         if ((down || consumed) && sky_log_input_events_enabled()) {
-            fprintf(stderr, "W7SKY key focus_wid=%u usage=0x%lx down=%ld consumed=%d\n",
-                    fwid, (unsigned long)usage, (long)down, consumed);
+            fprintf(stderr, "W7SKY key focus_wid=%u usage=0x%lx down=%ld consumed=%d\n", fwid,
+                    (unsigned long)usage, (long)down, consumed);
         }
         if (!consumed || focus_conn != NULL)
             deliver_event_target(focus_conn);
@@ -4347,8 +4464,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
     deliver_event_target(NULL);
 }
 
-static void *hid_thread_main(void *arg)
-{
+static void *hid_thread_main(void *arg) {
     (void)arg;
     IOHIDEventSystemClientRef client = NULL;
     for (int attempt = 0; attempt < 40 && client == NULL; attempt++) {
@@ -4358,31 +4474,28 @@ static void *hid_thread_main(void *arg)
     }
     if (client == NULL) {
         fprintf(stderr, "W7SKY [EDEN-UNIMPL] no IOHIDEventSystemClient; "
-                "input events are not delivered\n");
+                        "input events are not delivered\n");
         fflush(stderr);
         return NULL;
     }
     g_hid_client = client;
     refresh_hid_senders(client);
     IOHIDEventSystemClientRegisterEventCallback(client, hid_event_cb, NULL, NULL);
-    IOHIDEventSystemClientScheduleWithRunLoop(client, CFRunLoopGetCurrent(),
-                                             kCFRunLoopDefaultMode);
-    fprintf(stderr, "W7SKY input client ready tablets=%d mice=%d\n",
-            g_tablet_sender_count, g_mouse_sender_count);
+    IOHIDEventSystemClientScheduleWithRunLoop(client, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
+    fprintf(stderr, "W7SKY input client ready tablets=%d mice=%d\n", g_tablet_sender_count,
+            g_mouse_sender_count);
     fflush(stderr);
     CFRunLoopRun();
     return NULL;
 }
 
-static void spawn_hid_thread(void)
-{
+static void spawn_hid_thread(void) {
     pthread_t th;
     if (pthread_create(&th, NULL, hid_thread_main, NULL) == 0)
         pthread_detach(th);
 }
 
-static void dispatch(mach_msg_header_t *h, struct sconn *conn)
-{
+static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     mach_port_t reply_port = h->msgh_remote_port;
     unsigned int req_bits = h->msgh_bits;
     int32_t id = h->msgh_id;
@@ -4404,17 +4517,14 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
             handle_cursor_set(h);
             break;
         default:
-            fprintf(stderr,
-                    "W6SKY [EDEN-UNIMPL] one-way id=%d size=%u\n", id,
-                    h->msgh_size);
+            fprintf(stderr, "W6SKY [EDEN-UNIMPL] one-way id=%d size=%u\n", id, h->msgh_size);
             fflush(stderr);
             break;
         }
         return;
     }
     if (reply_port == MACH_PORT_NULL) {
-        fprintf(stderr, "W4SKY no reply port: dropped id=%d size=%u\n", id,
-                h->msgh_size);
+        fprintf(stderr, "W4SKY no reply port: dropped id=%d size=%u\n", id, h->msgh_size);
         return;
     }
     static const uint32_t r40254[4] = {0, 1, 0, 0x10};
@@ -4536,8 +4646,7 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
     }
 }
 
-static void *serve_thread(void *arg)
-{
+static void *serve_thread(void *arg) {
     serve_arg_t *a = arg;
     mach_port_t port = a->port;
     struct sconn *conn = a->conn;
@@ -4551,18 +4660,17 @@ static void *serve_thread(void *arg)
         mach_msg_header_t *h = (mach_msg_header_t *)buf;
         memset(buf, 0, RECV_BUFSZ);
         mach_msg_option_t rcv_opts = MACH_RCV_MSG |
-            MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
-            MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
-        kern_return_t kr = mach_msg(h, rcv_opts, 0, RECV_BUFSZ, port,
-                                    MACH_PORT_NULL, MACH_PORT_NULL);
+                                     MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+                                     MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
+        kern_return_t kr =
+            mach_msg(h, rcv_opts, 0, RECV_BUFSZ, port, MACH_PORT_NULL, MACH_PORT_NULL);
         if (kr != KERN_SUCCESS) {
             fprintf(stderr, "W4SKY recv port=%u kr=%d stop\n", port, (int)kr);
             fflush(stderr);
             break;
         }
         if (h->msgh_size < sizeof(*h) || h->msgh_size > RECV_BUFSZ) {
-            fprintf(stderr, "W4SKY bad size=%u id=%d drop\n", h->msgh_size,
-                    h->msgh_id);
+            fprintf(stderr, "W4SKY bad size=%u id=%d drop\n", h->msgh_size, h->msgh_id);
             continue;
         }
         dispatch(h, conn);
@@ -4573,8 +4681,7 @@ static void *serve_thread(void *arg)
     return NULL;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
     g_sky_oslog = os_log_create("com.apple.SkyLight", "compositor");
@@ -4593,10 +4700,8 @@ int main(int argc, char **argv)
     mach_port_t carender = MACH_PORT_NULL;
     for (unsigned int i = 0; i < N_NAMES; i++) {
         mach_port_t p = MACH_PORT_NULL;
-        kern_return_t kr =
-            bootstrap_check_in(bootstrap_port, kNames[i], &p);
-        fprintf(stderr, "W4SKY checkin %s kr=%d port=%u\n", kNames[i],
-                (int)kr, p);
+        kern_return_t kr = bootstrap_check_in(bootstrap_port, kNames[i], &p);
+        fprintf(stderr, "W4SKY checkin %s kr=%d port=%u\n", kNames[i], (int)kr, p);
         if (strcmp(kNames[i], "com.apple.CARenderServer") == 0)
             carender = p;
         if (kr == KERN_SUCCESS && p != MACH_PORT_NULL) {
@@ -4623,14 +4728,12 @@ int main(int argc, char **argv)
             ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
         }
     }
-    fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok,
-            carender, g_uuid);
+    fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok, carender, g_uuid);
     fflush(stderr);
     {
         char ready_msg[256];
         snprintf(ready_msg, sizeof(ready_msg),
-                 "SkyLightServer ready ports=%d CARenderServer=%u uuid=%s",
-                 ok, carender, g_uuid);
+                 "SkyLightServer ready ports=%d CARenderServer=%u uuid=%s", ok, carender, g_uuid);
         sky_emit_ready_oslog(ready_msg);
     }
     spawn_hid_thread();

@@ -121,19 +121,15 @@ int sls_step_animations_vblank(void);
 void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h);
 
 /* Query runtime display telemetry (present_seq, width, height, backing_scale). */
-void ca_render_server_get_display_metrics(uint32_t *out_present_seq,
-                                          uint32_t *out_w,
-                                          uint32_t *out_h,
-                                          float *out_scale);
+void ca_render_server_get_display_metrics(uint32_t *out_present_seq, uint32_t *out_w,
+                                          uint32_t *out_h, float *out_scale);
 
 /* HiDPI-scaled physical chrome metrics (26px @ 1x, 52px @ 2x). */
-static inline int32_t ca_scaled_titlebar_h(float scale)
-{
+static inline int32_t ca_scaled_titlebar_h(float scale) {
     return (scale >= 1.5f) ? (CA_TITLEBAR_HEIGHT * 2) : CA_TITLEBAR_HEIGHT;
 }
 
-static inline int32_t ca_scaled_menubar_h(float scale)
-{
+static inline int32_t ca_scaled_menubar_h(float scale) {
     return (scale >= 1.5f) ? (CA_MENUBAR_HEIGHT * 2) : CA_MENUBAR_HEIGHT;
 }
 
@@ -143,33 +139,32 @@ int32_t ca_render_server_get_menubar_height(void);
 /* Attempt dynamic modeset via IOVirtIOGPU / framebuffer and reprobe /dev/fb. */
 int ca_render_server_set_display_mode(uint32_t width, uint32_t height);
 
+/* SkyLightServer hook invoked after display modeset / reprobe (outside g_ca_lock). */
+void sls_on_display_modeset(uint32_t disp_w, uint32_t disp_h);
+
 /* Damage tracking & event-paced kqueue compositor wakeup */
 void ca_damage_init(void);
 void ca_damage_mark_rect(int32_t x0, int32_t y0, int32_t x1, int32_t y1);
 void ca_damage_mark_full(void);
 void ca_damage_notify(void);
-int  ca_damage_has_pending(void);
+int ca_damage_has_pending(void);
 
 /* Compute full visual bounding box of a window (including titlebar, border, shadow). */
-void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h,
-                             int titled, ca_dirty_rect_t *out);
+void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
+                             ca_dirty_rect_t *out);
 
 /* Extended visual bounds including shadows for untitled/backdrop windows. */
-void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h,
-                                int titled, int has_shadow, ca_dirty_rect_t *out);
+void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
+                                int has_shadow, ca_dirty_rect_t *out);
 
 /* Composite ONLY pending dirty bounding rect into /dev/fb.
  * Returns 1 if presented, 0 if no damage was pending (0 redundant presents). */
-int ca_render_server_composite_dirty(uint32_t *out_present_seq,
-                                     uint32_t *out_crc,
-                                     uint32_t *out_disp_w,
-                                     uint32_t *out_disp_h);
+int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_crc,
+                                     uint32_t *out_disp_w, uint32_t *out_disp_h);
 
 /* Mark full screen dirty and composite/present immediately. */
-int ca_render_server_composite_and_present(uint32_t *out_present_seq,
-                                           uint32_t *out_crc,
-                                           uint32_t *out_disp_w,
-                                           uint32_t *out_disp_h);
+int ca_render_server_composite_and_present(uint32_t *out_present_seq, uint32_t *out_crc,
+                                           uint32_t *out_disp_w, uint32_t *out_disp_h);
 
 /* Check if top menu bar HH:MM clock changed; marks clock rect dirty if so. */
 int ca_render_server_check_clock_dirty(void);
@@ -193,24 +188,19 @@ int ca_render_server_dispatch(mach_msg_header_t *h);
 void ca_render_server_init(void);
 
 /* Decoupled VirtIO-GPU hardware cursor plane (0 compositor frames on move). */
-int  ca_render_server_hw_cursor_available(void);
+int ca_render_server_hw_cursor_available(void);
 void ca_render_server_hw_cursor_move(int32_t x, int32_t y);
-void ca_render_server_hw_cursor_update(int32_t x, int32_t y,
-                                       int32_t hot_x, int32_t hot_y,
+void ca_render_server_hw_cursor_update(int32_t x, int32_t y, int32_t hot_x, int32_t hot_y,
                                        int visible);
-int  ca_render_server_hw_cursor_set_shape(uint32_t shape,
-                                          int32_t *out_hx,
-                                          int32_t *out_hy);
-int  ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels,
-                                           uint32_t width, uint32_t height,
-                                           int32_t hot_x, int32_t hot_y);
+int ca_render_server_hw_cursor_set_shape(uint32_t shape, int32_t *out_hx, int32_t *out_hy);
+int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t width,
+                                          uint32_t height, int32_t hot_x, int32_t hot_y);
 
 /* Evict a destroyed/closed IOSurfaceID from the Vulkan compositor LRU cache. */
 void ca_render_server_evict_surface(uint32_t iosurface_id);
 
 /* Synchronize Harmony opt-in backdrop blur and theme style under g_ca_lock. */
-void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family,
-                                       uint32_t high_contrast);
+void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family, uint32_t high_contrast);
 
 /* Query total bytes currently allocated in the active backend's blur cache. */
 size_t ca_render_server_get_blur_cache_bytes(void);
@@ -221,7 +211,7 @@ uint32_t ca_render_server_capture_detach(void);
 uint32_t ca_render_server_capture_count(void);
 
 /* Shared present-completion VBlank page for CoreVideo CVDisplayLink pacing. */
-#define EDEN_DISPLAY_VBLANK_PATH  "/tmp/.eden_display_vblank"
+#define EDEN_DISPLAY_VBLANK_PATH "/tmp/.eden_display_vblank"
 #define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL /* "EDVBVLNK" */
 
 #endif /* _CA_RENDER_SERVER_CORE_H_ */

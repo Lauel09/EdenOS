@@ -36,14 +36,14 @@
 #include <IOSurface/IOSurfaceRef.h>
 #include <IOKit/IOKitLib.h>
 
-#define kVirtIOGPUSelectorSetMode        1u
-#define kVirtIOGPUSelectorFlush          2u
-#define kVirtIOGPUSelectorUpdateCursor   3u
-#define kVirtIOGPUSelectorMoveCursor     4u
+#define kVirtIOGPUSelectorSetMode 1u
+#define kVirtIOGPUSelectorFlush 2u
+#define kVirtIOGPUSelectorUpdateCursor 3u
+#define kVirtIOGPUSelectorMoveCursor 4u
 #define kVirtIOGPUSelectorSetCursorImage 22u
 
 typedef struct eden_vblank_page {
-    uint64_t         magic;
+    uint64_t magic;
     _Atomic uint64_t seq;
     _Atomic uint64_t host_time;
     _Atomic uint64_t refresh_ns;
@@ -51,8 +51,7 @@ typedef struct eden_vblank_page {
 
 static eden_vblank_page_t *g_vblank_page = NULL;
 
-static void vblank_page_init_locked(void)
-{
+static void vblank_page_init_locked(void) {
     if (g_vblank_page != NULL)
         return;
     int fd = open(EDEN_DISPLAY_VBLANK_PATH, O_CREAT | O_RDWR, 0644);
@@ -70,8 +69,7 @@ static void vblank_page_init_locked(void)
     close(fd);
 }
 
-static void vblank_publish_present_locked(void)
-{
+static void vblank_publish_present_locked(void) {
     if (g_vblank_page == NULL)
         vblank_page_init_locked();
     if (g_vblank_page == NULL)
@@ -87,8 +85,16 @@ typedef struct os_log_s *eden_os_log_t;
 extern eden_os_log_t g_sky_oslog;
 extern void _os_log_info(void *dso, eden_os_log_t log, const char *fmt, ...);
 extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
-#define CA_OSLOG_INFO(fmt, ...)  do { if (g_sky_oslog) _os_log_info(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__); } while (0)
-#define CA_OSLOG_ERROR(fmt, ...) do { if (g_sky_oslog) _os_log_error(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__); } while (0)
+#define CA_OSLOG_INFO(fmt, ...)                                                                    \
+    do {                                                                                           \
+        if (g_sky_oslog)                                                                           \
+            _os_log_info(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__);                                 \
+    } while (0)
+#define CA_OSLOG_ERROR(fmt, ...)                                                                   \
+    do {                                                                                           \
+        if (g_sky_oslog)                                                                           \
+            _os_log_error(NULL, g_sky_oslog, (fmt), ##__VA_ARGS__);                                \
+    } while (0)
 
 #define CA_MAX_CONTEXTS 64
 
@@ -111,8 +117,8 @@ struct ca_display_state {
     int gpu_probed;
     uint32_t width;
     uint32_t height;
-    uint32_t depth;      /* bits per pixel */
-    uint32_t stride;     /* bytes per row */
+    uint32_t depth;  /* bits per pixel */
+    uint32_t stride; /* bytes per row */
     size_t fb_bytes;
     size_t map_bytes;
     uint8_t *fb_map;
@@ -146,17 +152,17 @@ struct ca_display_state {
     uint32_t perf_dead_cleanups;
     uint64_t perf_anim_frames;
     uint32_t scale_changes;
-    int      last_dark_mode;
-    int      hw_cursor_ready;
-    int      hw_cursor_bitmap_ok;
+    int last_dark_mode;
+    int hw_cursor_ready;
+    int hw_cursor_bitmap_ok;
     uint32_t hw_cursor_shape;
-    int      hw_cursor_scale;
-    int      hw_cursor_custom;
+    int hw_cursor_scale;
+    int hw_cursor_custom;
     uint64_t hw_cursor_moves;
-    int      cursor_mirror_fb;
-    int32_t  cursor_mirror_prev_x;
-    int32_t  cursor_mirror_prev_y;
-    int      vk_comp_inited;
+    int cursor_mirror_fb;
+    int32_t cursor_mirror_prev_x;
+    int32_t cursor_mirror_prev_y;
+    int vk_comp_inited;
     uint32_t capture_clients;
     uint64_t perf_dirty_pixels_copied;
     uint64_t perf_readback_rects;
@@ -165,15 +171,13 @@ struct ca_display_state {
 static pthread_mutex_t g_ca_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct ca_context g_contexts[CA_MAX_CONTEXTS];
 static uint32_t g_next_ctx_id = 1;
-static struct ca_display_state g_disp = {
-    .fbfd = -1,
-    .gpu_conn = MACH_PORT_NULL,
-    .gpu_probed = 0,
-    .backing_scale = 1.0f,
-    .default_scale = 1.0f,
-    .last_clock_hour = -1,
-    .last_clock_min = -1
-};
+static struct ca_display_state g_disp = {.fbfd = -1,
+                                         .gpu_conn = MACH_PORT_NULL,
+                                         .gpu_probed = 0,
+                                         .backing_scale = 1.0f,
+                                         .default_scale = 1.0f,
+                                         .last_clock_hour = -1,
+                                         .last_clock_min = -1};
 static int g_unavail_logged = 0;
 
 /* ---- Multi-rect damage tracker (<= 8 unioned rects/frame) & kqueue wakeup ---- */
@@ -187,15 +191,13 @@ static ca_dirty_rect_t g_dmg_rects[CA_MAX_DIRTY_RECTS];
 static int g_kq_fd = -1;
 #define CA_KQ_WAKE_IDENT 1u
 
-static inline int64_t rect_area(ca_dirty_rect_t r)
-{
+static inline int64_t rect_area(ca_dirty_rect_t r) {
     int64_t w = (int64_t)r.x1 - (int64_t)r.x0;
     int64_t h = (int64_t)r.y1 - (int64_t)r.y0;
     return (w > 0 && h > 0) ? (w * h) : 0;
 }
 
-static inline ca_dirty_rect_t rect_union(ca_dirty_rect_t a, ca_dirty_rect_t b)
-{
+static inline ca_dirty_rect_t rect_union(ca_dirty_rect_t a, ca_dirty_rect_t b) {
     ca_dirty_rect_t u;
     u.x0 = a.x0 < b.x0 ? a.x0 : b.x0;
     u.y0 = a.y0 < b.y0 ? a.y0 : b.y0;
@@ -204,14 +206,12 @@ static inline ca_dirty_rect_t rect_union(ca_dirty_rect_t a, ca_dirty_rect_t b)
     return u;
 }
 
-static inline int rects_near_or_overlap(ca_dirty_rect_t a, ca_dirty_rect_t b)
-{
+static inline int rects_near_or_overlap(ca_dirty_rect_t a, ca_dirty_rect_t b) {
     return (a.x0 - CA_DIRTY_MERGE_PAD <= b.x1 && b.x0 - CA_DIRTY_MERGE_PAD <= a.x1 &&
             a.y0 - CA_DIRTY_MERGE_PAD <= b.y1 && b.y0 - CA_DIRTY_MERGE_PAD <= a.y1);
 }
 
-void ca_damage_init(void)
-{
+void ca_damage_init(void) {
     pthread_mutex_lock(&g_dmg_lock);
     if (g_kq_fd < 0) {
         int kq = kqueue();
@@ -228,8 +228,7 @@ void ca_damage_init(void)
     pthread_mutex_unlock(&g_dmg_lock);
 }
 
-void ca_damage_mark_rect(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
-{
+void ca_damage_mark_rect(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
     if (x1 <= x0 || y1 <= y0)
         return;
     pthread_mutex_lock(&g_dmg_lock);
@@ -238,7 +237,7 @@ void ca_damage_mark_rect(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         pthread_mutex_unlock(&g_dmg_lock);
         return;
     }
-    ca_dirty_rect_t nr = { x0, y0, x1, y1 };
+    ca_dirty_rect_t nr = {x0, y0, x1, y1};
     /* Coalesce with any overlapping or nearby rect (cascading) */
     int merged = 1;
     while (merged) {
@@ -272,8 +271,7 @@ void ca_damage_mark_rect(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
     pthread_mutex_unlock(&g_dmg_lock);
 }
 
-void ca_damage_mark_full(void)
-{
+void ca_damage_mark_full(void) {
     pthread_mutex_lock(&g_dmg_lock);
     g_dmg_full = 1;
     g_dmg_valid = 1;
@@ -281,8 +279,7 @@ void ca_damage_mark_full(void)
     pthread_mutex_unlock(&g_dmg_lock);
 }
 
-void ca_damage_notify(void)
-{
+void ca_damage_notify(void) {
     int kq = g_kq_fd;
     if (kq >= 0) {
         struct kevent ev;
@@ -291,8 +288,7 @@ void ca_damage_notify(void)
     }
 }
 
-int ca_damage_has_pending(void)
-{
+int ca_damage_has_pending(void) {
     pthread_mutex_lock(&g_dmg_lock);
     int v = g_dmg_valid;
     pthread_mutex_unlock(&g_dmg_lock);
@@ -305,9 +301,8 @@ int ca_damage_has_pending(void)
 #define CA_SHADOW_MARGIN_T 32
 #define CA_SHADOW_MARGIN_B 60
 
-void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h,
-                                int titled, int has_shadow, ca_dirty_rect_t *out)
-{
+void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
+                                int has_shadow, ca_dirty_rect_t *out) {
     if (out == NULL)
         return;
     int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
@@ -326,16 +321,14 @@ void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h,
     }
 }
 
-void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h,
-                             int titled, ca_dirty_rect_t *out)
-{
+void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
+                             ca_dirty_rect_t *out) {
     ca_window_visual_bounds_ex(x, y, w, h, titled, titled, out);
 }
 
 /* FNV-1a 32-bit hash over sampled/full presented framebuffer for verification */
-static uint32_t fb_checksum(const uint8_t *buf, uint32_t w, uint32_t h,
-                            uint32_t bpp, uint32_t stride)
-{
+static uint32_t fb_checksum(const uint8_t *buf, uint32_t w, uint32_t h, uint32_t bpp,
+                            uint32_t stride) {
     uint32_t hash = 2166136261u;
     uint32_t row_bytes = w * (bpp / 8);
     /* Hash first 64x64 region (or full frame if smaller) for fast deterministic
@@ -352,9 +345,8 @@ static uint32_t fb_checksum(const uint8_t *buf, uint32_t w, uint32_t h,
     return hash;
 }
 
-static IOSurfaceRef create_compositor_surface(uint32_t w, uint32_t h,
-                                              uint32_t depth, uint32_t stride)
-{
+static IOSurfaceRef create_compositor_surface(uint32_t w, uint32_t h, uint32_t depth,
+                                              uint32_t stride) {
     uint32_t bpe = depth / 8;
     if (bpe == 0)
         bpe = 4;
@@ -366,8 +358,7 @@ static IOSurfaceRef create_compositor_surface(uint32_t w, uint32_t h,
     int32_t ibpr = (int32_t)stride;
 
     CFMutableDictionaryRef dict = CFDictionaryCreateMutable(
-        kCFAllocatorDefault, 6,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        kCFAllocatorDefault, 6, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (dict == NULL)
         return NULL;
 
@@ -397,8 +388,7 @@ static IOSurfaceRef create_compositor_surface(uint32_t w, uint32_t h,
 
 /* Parse optional /etc/eden-display-mode config: "WIDTHxHEIGHT" or "WIDTHxHEIGHT@SCALE[x]".
  * Returns 1 if a valid mode was parsed, 0 otherwise (graceful fallback). */
-static int parse_display_mode_config(uint32_t *out_w, uint32_t *out_h, float *out_scale)
-{
+static int parse_display_mode_config(uint32_t *out_w, uint32_t *out_h, float *out_scale) {
     FILE *fp = fopen("/etc/eden-display-mode", "r");
     if (!fp)
         return 0;
@@ -406,7 +396,8 @@ static int parse_display_mode_config(uint32_t *out_w, uint32_t *out_h, float *ou
     int found = 0;
     while (fgets(line, sizeof(line), fp) != NULL) {
         char *p = line;
-        while (*p == ' ' || *p == '\t') p++;
+        while (*p == ' ' || *p == '\t')
+            p++;
         if (*p == '\0' || *p == '\n' || *p == '\r' || *p == '#')
             continue;
         unsigned int w = 0, h = 0;
@@ -429,8 +420,7 @@ static int parse_display_mode_config(uint32_t *out_w, uint32_t *out_h, float *ou
     return found;
 }
 
-static float compute_default_scale(uint32_t w, uint32_t h)
-{
+static float compute_default_scale(uint32_t w, uint32_t h) {
     /* Derive backing_scale strictly from the actual live framebuffer dimensions
      * so scale and framebuffer never desync (2x Retina only when >= 2560x1440). */
     if (w >= 2560u && h >= 1440u)
@@ -438,18 +428,15 @@ static float compute_default_scale(uint32_t w, uint32_t h)
     return 1.0f;
 }
 
-int32_t ca_render_server_get_titlebar_height(void)
-{
+int32_t ca_render_server_get_titlebar_height(void) {
     return ca_scaled_titlebar_h(g_disp.backing_scale);
 }
 
-int32_t ca_render_server_get_menubar_height(void)
-{
+int32_t ca_render_server_get_menubar_height(void) {
     return ca_scaled_menubar_h(g_disp.backing_scale);
 }
 
-static io_connect_t virtiogpu_ensure_conn_locked(void)
-{
+static io_connect_t virtiogpu_ensure_conn_locked(void) {
     if (g_disp.gpu_conn != MACH_PORT_NULL)
         return g_disp.gpu_conn;
     if (g_disp.gpu_probed)
@@ -470,45 +457,34 @@ static io_connect_t virtiogpu_ensure_conn_locked(void)
     return g_disp.gpu_conn;
 }
 
-static int virtiogpu_set_mode_locked(uint32_t w, uint32_t h)
-{
+static int virtiogpu_set_mode_locked(uint32_t w, uint32_t h) {
     io_connect_t conn = virtiogpu_ensure_conn_locked();
     if (conn == MACH_PORT_NULL)
         return -1;
-    uint64_t in[2] = { (uint64_t)w, (uint64_t)h };
-    uint64_t out[3] = { 0, 0, 0 };
+    uint64_t in[2] = {(uint64_t)w, (uint64_t)h};
+    uint64_t out[3] = {0, 0, 0};
     uint32_t out_cnt = 3;
-    kern_return_t kr = IOConnectCallScalarMethod(
-        conn, kVirtIOGPUSelectorSetMode, in, 2, out, &out_cnt);
+    kern_return_t kr =
+        IOConnectCallScalarMethod(conn, kVirtIOGPUSelectorSetMode, in, 2, out, &out_cnt);
     return (kr == KERN_SUCCESS) ? 0 : -1;
 }
 
-static void virtiogpu_flush_rect_locked(int x, int y, int w, int h)
-{
+static void virtiogpu_flush_rect_locked(int x, int y, int w, int h) {
     if (g_disp.gpu_conn == MACH_PORT_NULL || w <= 0 || h <= 0)
         return;
-    uint64_t in[4] = {
-        (uint64_t)(x < 0 ? 0 : x),
-        (uint64_t)(y < 0 ? 0 : y),
-        (uint64_t)w,
-        (uint64_t)h
-    };
-    (void)IOConnectCallScalarMethod(
-        g_disp.gpu_conn, kVirtIOGPUSelectorFlush, in, 4, NULL, NULL);
+    uint64_t in[4] = {(uint64_t)(x < 0 ? 0 : x), (uint64_t)(y < 0 ? 0 : y), (uint64_t)w,
+                      (uint64_t)h};
+    (void)IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorFlush, in, 4, NULL, NULL);
 }
 
 static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h);
 struct ca_chrome_lut;
 static const struct ca_chrome_lut *get_chrome_lut(float scale);
-static void vk_render_window_titlebar_cb(uint8_t *dst_bgra,
-                                         uint32_t dst_stride,
-                                         const ca_window_snapshot_t *win,
-                                         int dark_mode,
-                                         const ca_desktop_snapshot_t *desk,
-                                         float backing_scale);
+static void vk_render_window_titlebar_cb(uint8_t *dst_bgra, uint32_t dst_stride,
+                                         const ca_window_snapshot_t *win, int dark_mode,
+                                         const ca_desktop_snapshot_t *desk, float backing_scale);
 
-static void ca_display_probe_internal_locked(int force_reprobe)
-{
+static void ca_display_probe_internal_locked(int force_reprobe) {
     if (g_disp.probed && !force_reprobe)
         return;
     int first_probe = !g_disp.probed;
@@ -520,11 +496,13 @@ static void ca_display_probe_internal_locked(int force_reprobe)
         fd = open("/dev/fb", O_RDWR);
         if (fd < 0) {
             g_disp.available = 0;
-            g_disp.default_scale = compute_default_scale(CA_DEFAULT_DISP_WIDTH, CA_DEFAULT_DISP_HEIGHT);
+            g_disp.default_scale =
+                compute_default_scale(CA_DEFAULT_DISP_WIDTH, CA_DEFAULT_DISP_HEIGHT);
             if (!g_disp.scale_user_set)
                 g_disp.backing_scale = g_disp.default_scale;
             if (!g_unavail_logged) {
-                fprintf(stderr, "NEON-CA /dev/fb unavailable (errno=%d); "
+                fprintf(stderr,
+                        "NEON-CA /dev/fb unavailable (errno=%d); "
                         "compositor running offscreen only (default=%ux%u)\n",
                         errno, CA_DEFAULT_DISP_WIDTH, CA_DEFAULT_DISP_HEIGHT);
                 fflush(stderr);
@@ -538,8 +516,7 @@ static void ca_display_probe_internal_locked(int force_reprobe)
     struct fbtype fb;
     int stride = 0;
     memset(&fb, 0, sizeof(fb));
-    if (ioctl(fd, FBIOGTYPE, &fb) < 0 ||
-        ioctl(fd, FBIO_GETLINEWIDTH, &stride) < 0) {
+    if (ioctl(fd, FBIOGTYPE, &fb) < 0 || ioctl(fd, FBIO_GETLINEWIDTH, &stride) < 0) {
         fprintf(stderr, "NEON-CA /dev/fb ioctl failed (errno=%d)\n", errno);
         fflush(stderr);
         if (opened_new)
@@ -573,8 +550,7 @@ static void ca_display_probe_internal_locked(int force_reprobe)
             if (virtiogpu_set_mode_locked(target_w, target_h) == 0) {
                 memset(&fb, 0, sizeof(fb));
                 stride = 0;
-                if (ioctl(fd, FBIOGTYPE, &fb) < 0 ||
-                    ioctl(fd, FBIO_GETLINEWIDTH, &stride) < 0) {
+                if (ioctl(fd, FBIOGTYPE, &fb) < 0 || ioctl(fd, FBIO_GETLINEWIDTH, &stride) < 0) {
                     if (opened_new)
                         close(fd);
                     return;
@@ -585,11 +561,10 @@ static void ca_display_probe_internal_locked(int force_reprobe)
         }
     }
 
-    if (fb.fb_width <= 0 || fb.fb_height <= 0 ||
-        (fb.fb_depth != 32 && fb.fb_depth != 16) ||
+    if (fb.fb_width <= 0 || fb.fb_height <= 0 || (fb.fb_depth != 32 && fb.fb_depth != 16) ||
         stride < fb.fb_width * (fb.fb_depth / 8)) {
-        fprintf(stderr, "NEON-CA /dev/fb unsupported geometry %dx%d@%d stride=%d\n",
-                fb.fb_width, fb.fb_height, fb.fb_depth, stride);
+        fprintf(stderr, "NEON-CA /dev/fb unsupported geometry %dx%d@%d stride=%d\n", fb.fb_width,
+                fb.fb_height, fb.fb_depth, stride);
         fflush(stderr);
         if (opened_new)
             close(fd);
@@ -597,10 +572,8 @@ static void ca_display_probe_internal_locked(int force_reprobe)
     }
 
     /* If already mapped with identical live geometry, nothing to recreate */
-    if (g_disp.available && !opened_new &&
-        g_disp.width == (uint32_t)fb.fb_width &&
-        g_disp.height == (uint32_t)fb.fb_height &&
-        g_disp.depth == (uint32_t)fb.fb_depth &&
+    if (g_disp.available && !opened_new && g_disp.width == (uint32_t)fb.fb_width &&
+        g_disp.height == (uint32_t)fb.fb_height && g_disp.depth == (uint32_t)fb.fb_depth &&
         g_disp.stride == (uint32_t)stride) {
         return;
     }
@@ -620,11 +593,9 @@ static void ca_display_probe_internal_locked(int force_reprobe)
     size_t fb_bytes = (size_t)stride * (size_t)fb.fb_height;
     size_t pagesz = (size_t)getpagesize();
     size_t map_bytes = (fb_bytes + pagesz - 1) & ~(pagesz - 1);
-    void *map = mmap(NULL, map_bytes, PROT_READ | PROT_WRITE,
-                     MAP_SHARED, fd, 0);
+    void *map = mmap(NULL, map_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (map == MAP_FAILED) {
-        fprintf(stderr, "NEON-CA /dev/fb mmap failed (errno=%d, size=%zu)\n",
-                errno, map_bytes);
+        fprintf(stderr, "NEON-CA /dev/fb mmap failed (errno=%d, size=%zu)\n", errno, map_bytes);
         fflush(stderr);
         if (opened_new)
             close(fd);
@@ -642,23 +613,22 @@ static void ca_display_probe_internal_locked(int force_reprobe)
     g_disp.fb_map = (uint8_t *)map;
     g_disp.available = 1;
     g_disp.default_scale = (cfg_explicit_scale > 0.0f)
-        ? cfg_explicit_scale
-        : compute_default_scale(g_disp.width, g_disp.height);
+                               ? cfg_explicit_scale
+                               : compute_default_scale(g_disp.width, g_disp.height);
     if (!g_disp.scale_user_set)
         g_disp.backing_scale = g_disp.default_scale;
 
-    g_disp.comp_surface = create_compositor_surface(
-        g_disp.width, g_disp.height, g_disp.depth, g_disp.stride);
+    g_disp.comp_surface =
+        create_compositor_surface(g_disp.width, g_disp.height, g_disp.depth, g_disp.stride);
     if (g_disp.comp_surface != NULL) {
         g_disp.comp_surface_id = IOSurfaceGetID(g_disp.comp_surface);
     } else {
-        fprintf(stderr, "NEON-CA compositor IOSurfaceCreate failed (%ux%u)\n",
-                g_disp.width, g_disp.height);
-        CA_OSLOG_ERROR("compositor IOSurfaceCreate failed %ux%u",
-                       g_disp.width, g_disp.height);
+        fprintf(stderr, "NEON-CA compositor IOSurfaceCreate failed (%ux%u)\n", g_disp.width,
+                g_disp.height);
+        CA_OSLOG_ERROR("compositor IOSurfaceCreate failed %ux%u", g_disp.width, g_disp.height);
     }
 
-    /* Pre-bake wallpaper cache, 1x/2x AA corner LUTs, and CoreText/CoreUI caches once at init */
+    /* Pre-bake wallpaper cache, 1x/2x AA corner LUTs, and CoreText/CoreUI caches */
     ensure_wallpaper_cache_locked(g_disp.width, g_disp.height);
     (void)get_chrome_lut(1.0f);
     (void)get_chrome_lut(2.0f);
@@ -681,13 +651,9 @@ static void ca_display_probe_internal_locked(int force_reprobe)
         if (ca_render_server_hw_cursor_set_shape(CA_CURSOR_ARROW, &init_hx, &init_hy) == 0) {
             g_disp.hw_cursor_bitmap_ok = 1;
         }
-        uint64_t cin[5] = {
-            (uint64_t)(g_disp.width / 2u),
-            (uint64_t)(g_disp.height / 2u),
-            (uint64_t)(init_hx > 0 ? init_hx : 0),
-            (uint64_t)(init_hy > 0 ? init_hy : 0),
-            1ULL
-        };
+        uint64_t cin[5] = {(uint64_t)(g_disp.width / 2u), (uint64_t)(g_disp.height / 2u),
+                           (uint64_t)(init_hx > 0 ? init_hx : 0),
+                           (uint64_t)(init_hy > 0 ? init_hy : 0), 1ULL};
         kern_return_t ckr = IOConnectCallScalarMethod(
             g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor, cin, 5, NULL, NULL);
         g_disp.hw_cursor_ready = (ckr == KERN_SUCCESS) ? 1 : 0;
@@ -705,50 +671,50 @@ static void ca_display_probe_internal_locked(int force_reprobe)
     if (sl_vk_comp_is_active()) {
         sl_vk_comp_set_titlebar_renderer(vk_render_window_titlebar_cb);
         if (g_disp.wallpaper_cache != NULL) {
-            (void)sl_vk_comp_upload_wallpaper(g_disp.wallpaper_cache,
-                                              g_disp.width, g_disp.height);
+            (void)sl_vk_comp_upload_wallpaper(g_disp.wallpaper_cache, g_disp.width, g_disp.height);
         }
     }
 
     vblank_page_init_locked();
 
     ca_damage_mark_full();
-    fprintf(stderr, "SLCompositor: backend=%s scanout=%s hw_cursor=%s cursor_bitmap=%s backdrop_blur=%s\n",
-            sl_vk_comp_backend_name(),
-            sl_vk_comp_scanout_mode_name(),
+    fprintf(stderr,
+            "SLCompositor: backend=%s scanout=%s hw_cursor=%s cursor_bitmap=%s backdrop_blur=%s\n",
+            sl_vk_comp_backend_name(), sl_vk_comp_scanout_mode_name(),
             g_disp.hw_cursor_ready ? "on" : "off",
-            g_disp.hw_cursor_bitmap_ok ? ((g_disp.backing_scale >= 1.5f) ? "harmony-64x64" : "harmony-32x32") : "fallback",
+            g_disp.hw_cursor_bitmap_ok
+                ? ((g_disp.backing_scale >= 1.5f) ? "harmony-64x64" : "harmony-32x32")
+                : "fallback",
             sl_backdrop_blur_is_enabled() ? "on" : "off");
     fprintf(stderr, "NEON-CA display ready fb=%ux%u@%ubpp stride=%u scale=%.1f comp_surf=%u\n",
-            g_disp.width, g_disp.height, g_disp.depth, g_disp.stride,
-            g_disp.backing_scale, g_disp.comp_surface_id);
+            g_disp.width, g_disp.height, g_disp.depth, g_disp.stride, g_disp.backing_scale,
+            g_disp.comp_surface_id);
     fflush(stderr);
-    CA_OSLOG_INFO("display ready fb=%ux%u@%ubpp stride=%u scale=%.1f comp_surf=%u",
-                  g_disp.width, g_disp.height, g_disp.depth, g_disp.stride,
-                  g_disp.backing_scale, g_disp.comp_surface_id);
+    CA_OSLOG_INFO("display ready fb=%ux%u@%ubpp stride=%u scale=%.1f comp_surf=%u", g_disp.width,
+                  g_disp.height, g_disp.depth, g_disp.stride, g_disp.backing_scale,
+                  g_disp.comp_surface_id);
 }
 
-int ca_render_server_hw_cursor_available(void)
-{
+int ca_render_server_hw_cursor_available(void) {
     return g_disp.hw_cursor_ready;
 }
 
-void ca_render_server_hw_cursor_move(int32_t x, int32_t y)
-{
+void ca_render_server_hw_cursor_move(int32_t x, int32_t y) {
     if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
         return;
-    if (x < 0) x = 0;
-    if (y < 0) y = 0;
-    uint64_t in[2] = { (uint64_t)x, (uint64_t)y };
-    if (IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorMoveCursor,
-                                  in, 2, NULL, NULL) == KERN_SUCCESS) {
+    if (x < 0)
+        x = 0;
+    if (y < 0)
+        y = 0;
+    uint64_t in[2] = {(uint64_t)x, (uint64_t)y};
+    if (IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorMoveCursor, in, 2, NULL,
+                                  NULL) == KERN_SUCCESS) {
         __sync_fetch_and_add(&g_disp.hw_cursor_moves, 1ULL);
     }
     if (g_disp.cursor_mirror_fb) {
         int32_t pad = (g_disp.backing_scale >= 1.5f) ? 72 : 40;
         if (g_disp.cursor_mirror_prev_x >= 0) {
-            ca_damage_mark_rect(g_disp.cursor_mirror_prev_x - 16,
-                                g_disp.cursor_mirror_prev_y - 16,
+            ca_damage_mark_rect(g_disp.cursor_mirror_prev_x - 16, g_disp.cursor_mirror_prev_y - 16,
                                 g_disp.cursor_mirror_prev_x + pad,
                                 g_disp.cursor_mirror_prev_y + pad);
         }
@@ -759,28 +725,26 @@ void ca_render_server_hw_cursor_move(int32_t x, int32_t y)
     }
 }
 
-void ca_render_server_hw_cursor_update(int32_t x, int32_t y,
-                                       int32_t hot_x, int32_t hot_y,
-                                       int visible)
-{
+void ca_render_server_hw_cursor_update(int32_t x, int32_t y, int32_t hot_x, int32_t hot_y,
+                                       int visible) {
     if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
         return;
-    if (x < 0) x = 0;
-    if (y < 0) y = 0;
-    if (hot_x < 0) hot_x = 0;
-    if (hot_y < 0) hot_y = 0;
-    uint64_t in[5] = {
-        (uint64_t)x, (uint64_t)y,
-        (uint64_t)hot_x, (uint64_t)hot_y,
-        visible ? 1ULL : 0ULL
-    };
-    (void)IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor,
-                                    in, 5, NULL, NULL);
+    if (x < 0)
+        x = 0;
+    if (y < 0)
+        y = 0;
+    if (hot_x < 0)
+        hot_x = 0;
+    if (hot_y < 0)
+        hot_y = 0;
+    uint64_t in[5] = {(uint64_t)x, (uint64_t)y, (uint64_t)hot_x, (uint64_t)hot_y,
+                      visible ? 1ULL : 0ULL};
+    (void)IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor, in, 5, NULL,
+                                    NULL);
 }
 
 /* ---- Crisp 4x4 supersampled 1x/2x Harmony Cursor Rasterizer (P0-DESK-2) ---- */
-static int harmony_point_in_poly(float px, float py, const float *vx, const float *vy, int n)
-{
+static int harmony_point_in_poly(float px, float py, const float *vx, const float *vy, int n) {
     int inside = 0;
     for (int i = 0, j = n - 1; i < n; j = i++) {
         if (((vy[i] > py) != (vy[j] > py)) &&
@@ -791,52 +755,56 @@ static int harmony_point_in_poly(float px, float py, const float *vx, const floa
     return inside;
 }
 
-static float harmony_dist_seg(float px, float py, float ax, float ay, float bx, float by)
-{
+static float harmony_dist_seg(float px, float py, float ax, float ay, float bx, float by) {
     float dx = bx - ax, dy = by - ay;
     float l2 = dx * dx + dy * dy;
     float t = (l2 > 1e-6f) ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0.0f;
-    if (t < 0.0f) t = 0.0f;
-    if (t > 1.0f) t = 1.0f;
+    if (t < 0.0f)
+        t = 0.0f;
+    if (t > 1.0f)
+        t = 1.0f;
     float cx = ax + t * dx - px, cy = ay + t * dy - py;
     return sqrtf(cx * cx + cy * cy);
 }
 
-static float harmony_dist_poly_edges(float px, float py, const float *vx, const float *vy, int n)
-{
+static float harmony_dist_poly_edges(float px, float py, const float *vx, const float *vy, int n) {
     float best = 1e9f;
     for (int i = 0; i < n; i++) {
         int j = (i + 1) % n;
         float d = harmony_dist_seg(px, py, vx[i], vy[i], vx[j], vy[j]);
-        if (d < best) best = d;
+        if (d < best)
+            best = d;
     }
     return best;
 }
 
-static uint32_t harmony_blend_bgra(uint32_t dst, uint8_t sr, uint8_t sg, uint8_t sb, uint8_t sa)
-{
-    if (sa == 0) return dst;
-    if (sa == 255) return ((uint32_t)255u << 24) | ((uint32_t)sr << 16) | ((uint32_t)sg << 8) | (uint32_t)sb;
+static uint32_t harmony_blend_bgra(uint32_t dst, uint8_t sr, uint8_t sg, uint8_t sb, uint8_t sa) {
+    if (sa == 0)
+        return dst;
+    if (sa == 255)
+        return ((uint32_t)255u << 24) | ((uint32_t)sr << 16) | ((uint32_t)sg << 8) | (uint32_t)sb;
     uint32_t da = (dst >> 24) & 0xffu;
     uint32_t dr = (dst >> 16) & 0xffu;
-    uint32_t dg = (dst >> 8)  & 0xffu;
-    uint32_t db =  dst        & 0xffu;
+    uint32_t dg = (dst >> 8) & 0xffu;
+    uint32_t db = dst & 0xffu;
     uint32_t inv = 255u - (uint32_t)sa;
     uint32_t out_a = (uint32_t)sa + (da * inv + 127u) / 255u;
-    if (out_a == 0) return 0;
+    if (out_a == 0)
+        return 0;
     uint32_t out_r = ((uint32_t)sr * sa + (dr * da * inv + 127u) / 255u + out_a / 2u) / out_a;
     uint32_t out_g = ((uint32_t)sg * sa + (dg * da * inv + 127u) / 255u + out_a / 2u) / out_a;
     uint32_t out_b = ((uint32_t)sb * sa + (db * da * inv + 127u) / 255u + out_a / 2u) / out_a;
-    if (out_r > 255u) out_r = 255u;
-    if (out_g > 255u) out_g = 255u;
-    if (out_b > 255u) out_b = 255u;
+    if (out_r > 255u)
+        out_r = 255u;
+    if (out_g > 255u)
+        out_g = 255u;
+    if (out_b > 255u)
+        out_b = 255u;
     return (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b;
 }
 
-static void harmony_render_cursor_shape_bgra(uint32_t shape, int scale,
-                                             uint32_t *out64,
-                                             int32_t *out_hx, int32_t *out_hy)
-{
+static void harmony_render_cursor_shape_bgra(uint32_t shape, int scale, uint32_t *out64,
+                                             int32_t *out_hx, int32_t *out_hy) {
     memset(out64, 0, 64u * 64u * sizeof(uint32_t));
     int s = (scale >= 2) ? 2 : 1;
     float sf = (float)s;
@@ -844,31 +812,39 @@ static void harmony_render_cursor_shape_bgra(uint32_t shape, int scale,
     int32_t hx = 0, hy = 0;
 
     /* Standard macOS/Harmony arrow polygon in 1x logical points (tip at (2, 2)) */
-    static const float kArrowX[7] = { 2.0f, 2.0f,  6.2f,  9.2f, 11.4f,  8.5f, 14.0f };
-    static const float kArrowY[7] = { 2.0f, 18.2f, 14.2f, 20.5f, 19.4f, 13.2f, 13.2f };
+    static const float kArrowX[7] = {2.0f, 2.0f, 6.2f, 9.2f, 11.4f, 8.5f, 14.0f};
+    static const float kArrowY[7] = {2.0f, 18.2f, 14.2f, 20.5f, 19.4f, 13.2f, 13.2f};
     /* Pointing hand silhouette in 1x logical points (tip at (6.5, 2.0)) */
-    static const float kHandX[12] = { 5.5f, 7.8f, 7.8f, 10.5f, 13.0f, 15.2f, 15.2f, 13.5f, 6.2f, 2.8f, 4.2f, 5.5f };
-    static const float kHandY[12] = { 2.0f, 2.0f, 8.2f,  8.2f,  8.8f,  9.8f, 15.2f, 18.5f, 18.5f, 13.2f, 11.8f, 13.0f };
+    static const float kHandX[12] = {5.5f,  7.8f,  7.8f, 10.5f, 13.0f, 15.2f,
+                                     15.2f, 13.5f, 6.2f, 2.8f,  4.2f,  5.5f};
+    static const float kHandY[12] = {2.0f,  2.0f,  8.2f,  8.2f,  8.8f,  9.8f,
+                                     15.2f, 18.5f, 18.5f, 13.2f, 11.8f, 13.0f};
 
     switch (shape) {
     case CA_CURSOR_IBEAM:
-        hx = 10 * s; hy = 11 * s;
+        hx = 10 * s;
+        hy = 11 * s;
         break;
     case CA_CURSOR_POINTING_HAND:
-        hx = 6 * s; hy = 2 * s;
+        hx = 6 * s;
+        hy = 2 * s;
         break;
     case CA_CURSOR_RESIZE_EW:
     case CA_CURSOR_RESIZE_NS:
     case CA_CURSOR_RESIZE_NWSE:
     case CA_CURSOR_RESIZE_NESW:
-        hx = 11 * s; hy = 11 * s;
+        hx = 11 * s;
+        hy = 11 * s;
         break;
     default:
-        hx = 2 * s; hy = 2 * s;
+        hx = 2 * s;
+        hy = 2 * s;
         break;
     }
-    if (out_hx) *out_hx = hx;
-    if (out_hy) *out_hy = hy;
+    if (out_hx)
+        *out_hx = hx;
+    if (out_hy)
+        *out_hy = hy;
 
     for (int py = 0; py < dim; py++) {
         for (int px = 0; px < dim; px++) {
@@ -882,45 +858,78 @@ static void harmony_render_cursor_shape_bgra(uint32_t shape, int scale,
                     int in_f = 0, in_o = 0, in_s = 0;
                     if (shape == CA_CURSOR_IBEAM) {
                         float d_stem = harmony_dist_seg(lx, ly, 10.0f, 4.0f, 10.0f, 18.0f);
-                        float d_top  = harmony_dist_seg(lx, ly, 7.0f, 3.5f, 13.0f, 3.5f);
-                        float d_bot  = harmony_dist_seg(lx, ly, 7.0f, 18.5f, 13.0f, 18.5f);
+                        float d_top = harmony_dist_seg(lx, ly, 7.0f, 3.5f, 13.0f, 3.5f);
+                        float d_bot = harmony_dist_seg(lx, ly, 7.0f, 18.5f, 13.0f, 18.5f);
                         float d = d_stem;
-                        if (d_top < d) d = d_top;
-                        if (d_bot < d) d = d_bot;
-                        if (d <= 0.75f) in_f = 1;
-                        else if (d <= 1.75f) in_o = 1;
+                        if (d_top < d)
+                            d = d_top;
+                        if (d_bot < d)
+                            d = d_bot;
+                        if (d <= 0.75f)
+                            in_f = 1;
+                        else if (d <= 1.75f)
+                            in_o = 1;
                         float ds_stem = harmony_dist_seg(slx, sly, 10.0f, 4.0f, 10.0f, 18.0f);
-                        if (ds_stem <= 2.1f) in_s = 1;
+                        if (ds_stem <= 2.1f)
+                            in_s = 1;
                     } else if (shape == CA_CURSOR_POINTING_HAND) {
-                        if (harmony_point_in_poly(lx, ly, kHandX, kHandY, 12)) in_f = 1;
-                        else if (harmony_dist_poly_edges(lx, ly, kHandX, kHandY, 12) <= 1.15f) in_o = 1;
+                        if (harmony_point_in_poly(lx, ly, kHandX, kHandY, 12))
+                            in_f = 1;
+                        else if (harmony_dist_poly_edges(lx, ly, kHandX, kHandY, 12) <= 1.15f)
+                            in_o = 1;
                         if (harmony_point_in_poly(slx, sly, kHandX, kHandY, 12) ||
-                            harmony_dist_poly_edges(slx, sly, kHandX, kHandY, 12) <= 1.5f) in_s = 1;
+                            harmony_dist_poly_edges(slx, sly, kHandX, kHandY, 12) <= 1.5f)
+                            in_s = 1;
                     } else if (shape == CA_CURSOR_RESIZE_EW || shape == CA_CURSOR_RESIZE_NS ||
                                shape == CA_CURSOR_RESIZE_NWSE || shape == CA_CURSOR_RESIZE_NESW) {
                         float cx = lx - 11.0f, cy = ly - 11.0f;
                         float scx = slx - 11.0f, scy = sly - 11.0f;
                         float rx = cx, ry = cy, srx = scx, sry = scy;
-                        if (shape == CA_CURSOR_RESIZE_NS) { rx = cy; ry = -cx; srx = scy; sry = -scx; }
-                        else if (shape == CA_CURSOR_RESIZE_NWSE) { rx = (cx + cy) * 0.7071f; ry = (-cx + cy) * 0.7071f; srx = (scx + scy) * 0.7071f; sry = (-scx + scy) * 0.7071f; }
-                        else if (shape == CA_CURSOR_RESIZE_NESW) { rx = (cx - cy) * 0.7071f; ry = (cx + cy) * 0.7071f; srx = (scx - scy) * 0.7071f; sry = (scx + scy) * 0.7071f; }
+                        if (shape == CA_CURSOR_RESIZE_NS) {
+                            rx = cy;
+                            ry = -cx;
+                            srx = scy;
+                            sry = -scx;
+                        } else if (shape == CA_CURSOR_RESIZE_NWSE) {
+                            rx = (cx + cy) * 0.7071f;
+                            ry = (-cx + cy) * 0.7071f;
+                            srx = (scx + scy) * 0.7071f;
+                            sry = (-scx + scy) * 0.7071f;
+                        } else if (shape == CA_CURSOR_RESIZE_NESW) {
+                            rx = (cx - cy) * 0.7071f;
+                            ry = (cx + cy) * 0.7071f;
+                            srx = (scx - scy) * 0.7071f;
+                            sry = (scx + scy) * 0.7071f;
+                        }
                         float arx = fabsf(rx), ary = fabsf(ry);
-                        int body = ((arx <= 4.2f && ary <= 1.1f) || (arx >= 3.8f && arx <= 8.2f && ary <= (8.2f - arx) * 0.92f));
-                        int ring = ((arx <= 5.2f && ary <= 2.1f) || (arx >= 2.8f && arx <= 9.4f && ary <= (9.4f - arx) * 0.95f));
-                        if (body) in_f = 1;
-                        else if (ring) in_o = 1;
+                        int body = ((arx <= 4.2f && ary <= 1.1f) ||
+                                    (arx >= 3.8f && arx <= 8.2f && ary <= (8.2f - arx) * 0.92f));
+                        int ring = ((arx <= 5.2f && ary <= 2.1f) ||
+                                    (arx >= 2.8f && arx <= 9.4f && ary <= (9.4f - arx) * 0.95f));
+                        if (body)
+                            in_f = 1;
+                        else if (ring)
+                            in_o = 1;
                         float sarx = fabsf(srx), sary = fabsf(sry);
-                        if ((sarx <= 5.4f && sary <= 2.3f) || (sarx >= 2.6f && sarx <= 9.6f && sary <= (9.6f - sarx) * 0.96f)) in_s = 1;
+                        if ((sarx <= 5.4f && sary <= 2.3f) ||
+                            (sarx >= 2.6f && sarx <= 9.6f && sary <= (9.6f - sarx) * 0.96f))
+                            in_s = 1;
                     } else {
                         /* Crisp Harmony Pointer Arrow */
-                        if (harmony_point_in_poly(lx, ly, kArrowX, kArrowY, 7)) in_f = 1;
-                        else if (harmony_dist_poly_edges(lx, ly, kArrowX, kArrowY, 7) <= 1.25f) in_o = 1;
+                        if (harmony_point_in_poly(lx, ly, kArrowX, kArrowY, 7))
+                            in_f = 1;
+                        else if (harmony_dist_poly_edges(lx, ly, kArrowX, kArrowY, 7) <= 1.25f)
+                            in_o = 1;
                         if (harmony_point_in_poly(slx, sly, kArrowX, kArrowY, 7) ||
-                            harmony_dist_poly_edges(slx, sly, kArrowX, kArrowY, 7) <= 1.65f) in_s = 1;
+                            harmony_dist_poly_edges(slx, sly, kArrowX, kArrowY, 7) <= 1.65f)
+                            in_s = 1;
                     }
-                    if (in_f) fill_hits++;
-                    else if (in_o) out_hits++;
-                    if (in_s) shd_hits++;
+                    if (in_f)
+                        fill_hits++;
+                    else if (in_o)
+                        out_hits++;
+                    if (in_s)
+                        shd_hits++;
                 }
             }
             uint32_t px_out = 0;
@@ -941,26 +950,23 @@ static void harmony_render_cursor_shape_bgra(uint32_t shape, int scale,
     }
 }
 
-int ca_render_server_hw_cursor_set_shape(uint32_t shape,
-                                         int32_t *out_hx,
-                                         int32_t *out_hy)
-{
+int ca_render_server_hw_cursor_set_shape(uint32_t shape, int32_t *out_hx, int32_t *out_hy) {
     int scale = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
     int32_t hx = 0, hy = 0;
     uint32_t buf[64 * 64];
     harmony_render_cursor_shape_bgra(shape, scale, buf, &hx, &hy);
-    if (out_hx) *out_hx = hx;
-    if (out_hy) *out_hy = hy;
+    if (out_hx)
+        *out_hx = hx;
+    if (out_hy)
+        *out_hy = hy;
     if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
         return -1;
-    if (g_disp.hw_cursor_bitmap_ok && !g_disp.hw_cursor_custom &&
-        g_disp.hw_cursor_shape == shape && g_disp.hw_cursor_scale == scale)
+    if (g_disp.hw_cursor_bitmap_ok && !g_disp.hw_cursor_custom && g_disp.hw_cursor_shape == shape &&
+        g_disp.hw_cursor_scale == scale)
         return 0;
-    uint64_t in[4] = { 64ULL, 64ULL, (uint64_t)hx, (uint64_t)hy };
-    kern_return_t kr = IOConnectCallMethod(
-        g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage,
-        in, 4, buf, sizeof(buf),
-        NULL, NULL, NULL, NULL);
+    uint64_t in[4] = {64ULL, 64ULL, (uint64_t)hx, (uint64_t)hy};
+    kern_return_t kr = IOConnectCallMethod(g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage, in, 4,
+                                           buf, sizeof(buf), NULL, NULL, NULL, NULL);
     if (kr == KERN_SUCCESS) {
         g_disp.hw_cursor_bitmap_ok = 1;
         g_disp.hw_cursor_shape = shape;
@@ -971,10 +977,8 @@ int ca_render_server_hw_cursor_set_shape(uint32_t shape,
     return -1;
 }
 
-int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels,
-                                          uint32_t width, uint32_t height,
-                                          int32_t hot_x, int32_t hot_y)
-{
+int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t width,
+                                          uint32_t height, int32_t hot_x, int32_t hot_y) {
     if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
         return -1;
     if (rgba_pixels == NULL || width == 0 || height == 0 || width > 64u || height > 64u)
@@ -985,19 +989,17 @@ int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels,
         for (uint32_t x = 0; x < width; x++) {
             const uint8_t *p = rgba_pixels + ((size_t)y * width + x) * 4u;
             /* Convert RGBA8888 to BGRA8888 */
-            buf[(size_t)y * 64u + x] = ((uint32_t)p[3] << 24) |
-                                       ((uint32_t)p[0] << 16) |
-                                       ((uint32_t)p[1] << 8)  |
-                                       (uint32_t)p[2];
+            buf[(size_t)y * 64u + x] = ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) |
+                                       ((uint32_t)p[1] << 8) | (uint32_t)p[2];
         }
     }
-    if (hot_x < 0) hot_x = 0;
-    if (hot_y < 0) hot_y = 0;
-    uint64_t in[4] = { 64ULL, 64ULL, (uint64_t)hot_x, (uint64_t)hot_y };
-    kern_return_t kr = IOConnectCallMethod(
-        g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage,
-        in, 4, buf, sizeof(buf),
-        NULL, NULL, NULL, NULL);
+    if (hot_x < 0)
+        hot_x = 0;
+    if (hot_y < 0)
+        hot_y = 0;
+    uint64_t in[4] = {64ULL, 64ULL, (uint64_t)hot_x, (uint64_t)hot_y};
+    kern_return_t kr = IOConnectCallMethod(g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage, in, 4,
+                                           buf, sizeof(buf), NULL, NULL, NULL, NULL);
     if (kr == KERN_SUCCESS) {
         g_disp.hw_cursor_bitmap_ok = 1;
         g_disp.hw_cursor_custom = 1;
@@ -1006,8 +1008,7 @@ int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels,
     return -1;
 }
 
-void ca_render_server_evict_surface(uint32_t iosurface_id)
-{
+void ca_render_server_evict_surface(uint32_t iosurface_id) {
     if (iosurface_id == 0)
         return;
     pthread_mutex_lock(&g_ca_lock);
@@ -1015,9 +1016,7 @@ void ca_render_server_evict_surface(uint32_t iosurface_id)
     pthread_mutex_unlock(&g_ca_lock);
 }
 
-void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family,
-                                       uint32_t high_contrast)
-{
+void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family, uint32_t high_contrast) {
     pthread_mutex_lock(&g_ca_lock);
     sl_backdrop_set_blur_enabled(enabled ? 1 : 0);
     sl_backdrop_set_harmony_style((int)theme_family, high_contrast ? 1 : 0);
@@ -1027,8 +1026,7 @@ void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family,
     pthread_mutex_unlock(&g_ca_lock);
 }
 
-size_t ca_render_server_get_blur_cache_bytes(void)
-{
+size_t ca_render_server_get_blur_cache_bytes(void) {
     size_t bytes = 0;
     pthread_mutex_lock(&g_ca_lock);
     if (sl_vk_comp_is_active()) {
@@ -1040,21 +1038,25 @@ size_t ca_render_server_get_blur_cache_bytes(void)
     return bytes;
 }
 
-static void ca_display_probe_locked(void)
-{
+static void ca_display_probe_locked(void) {
     ca_display_probe_internal_locked(0);
 }
 
-void ca_render_server_init(void)
-{
+void ca_render_server_init(void) {
     ca_damage_init();
+    uint32_t init_w = 0, init_h = 0;
     pthread_mutex_lock(&g_ca_lock);
     ca_display_probe_internal_locked(0);
+    if (g_disp.available && g_disp.width > 0 && g_disp.height > 0) {
+        init_w = g_disp.width;
+        init_h = g_disp.height;
+    }
     pthread_mutex_unlock(&g_ca_lock);
+    if (init_w > 0 && init_h > 0)
+        sls_on_display_modeset(init_w, init_h);
 }
 
-void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h)
-{
+void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h) {
     pthread_mutex_lock(&g_ca_lock);
     ca_display_probe_locked();
     if (out_w != NULL)
@@ -1064,11 +1066,8 @@ void ca_render_server_get_display_size(uint32_t *out_w, uint32_t *out_h)
     pthread_mutex_unlock(&g_ca_lock);
 }
 
-void ca_render_server_get_display_metrics(uint32_t *out_present_seq,
-                                          uint32_t *out_w,
-                                          uint32_t *out_h,
-                                          float *out_scale)
-{
+void ca_render_server_get_display_metrics(uint32_t *out_present_seq, uint32_t *out_w,
+                                          uint32_t *out_h, float *out_scale) {
     pthread_mutex_lock(&g_ca_lock);
     ca_display_probe_locked();
     if (out_present_seq != NULL)
@@ -1082,19 +1081,27 @@ void ca_render_server_get_display_metrics(uint32_t *out_present_seq,
     pthread_mutex_unlock(&g_ca_lock);
 }
 
-int ca_render_server_set_display_mode(uint32_t width, uint32_t height)
-{
+int ca_render_server_set_display_mode(uint32_t width, uint32_t height) {
     if (width < 640u || height < 480u || width > 7680u || height > 4320u)
         return -1;
     int rc = -1;
+    int recenter = 0;
+    uint32_t new_w = 0, new_h = 0;
     pthread_mutex_lock(&g_ca_lock);
     if (virtiogpu_set_mode_locked(width, height) == 0) {
         ca_display_probe_internal_locked(1);
+        if (g_disp.available && g_disp.width > 0 && g_disp.height > 0) {
+            new_w = g_disp.width;
+            new_h = g_disp.height;
+            recenter = 1;
+        }
         rc = 0;
     } else if (g_disp.available && g_disp.width == width && g_disp.height == height) {
         rc = 0;
     }
     pthread_mutex_unlock(&g_ca_lock);
+    if (recenter)
+        sls_on_display_modeset(new_w, new_h);
     if (rc == 0 && ca_damage_has_pending())
         ca_damage_notify();
     return rc;
@@ -1106,17 +1113,16 @@ struct ca_clip {
     int x0, y0, x1, y1;
 };
 
-static inline uint8_t clamp_u8(float v)
-{
-    if (v <= 0.0f) return 0;
-    if (v >= 1.0f) return 255;
+static inline uint8_t clamp_u8(float v) {
+    if (v <= 0.0f)
+        return 0;
+    if (v >= 1.0f)
+        return 255;
     return (uint8_t)(v * 255.0f + 0.5f);
 }
 
-static inline uint32_t blend_src_over_bgra(uint32_t dst,
-                                           uint8_t sr, uint8_t sg,
-                                           uint8_t sb, uint8_t sa)
-{
+static inline uint32_t blend_src_over_bgra(uint32_t dst, uint8_t sr, uint8_t sg, uint8_t sb,
+                                           uint8_t sa) {
     if (sa == 255) {
         return (255u << 24) | ((uint32_t)sr << 16) | ((uint32_t)sg << 8) | (uint32_t)sb;
     }
@@ -1132,17 +1138,19 @@ static inline uint32_t blend_src_over_bgra(uint32_t dst,
     uint32_t og = (uint32_t)sg + (dg * inv + 127u) / 255u;
     uint32_t or_ = (uint32_t)sr + (dr * inv + 127u) / 255u;
     uint32_t oa = (uint32_t)sa + (da * inv + 127u) / 255u;
-    if (ob > 255u) ob = 255u;
-    if (og > 255u) og = 255u;
-    if (or_ > 255u) or_ = 255u;
-    if (oa > 255u) oa = 255u;
+    if (ob > 255u)
+        ob = 255u;
+    if (og > 255u)
+        og = 255u;
+    if (or_ > 255u)
+        or_ = 255u;
+    if (oa > 255u)
+        oa = 255u;
     return (oa << 24) | (or_ << 16) | (og << 8) | ob;
 }
 
-static void fill_rect_bgra(uint8_t *dst_base, uint32_t dst_stride,
-                           struct ca_clip clip,
-                           float r, float g, float b, float a)
-{
+static void fill_rect_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip, float r,
+                           float g, float b, float a) {
     if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || a <= 0.0f)
         return;
     /* Premultiply straight RGBA color */
@@ -1152,8 +1160,7 @@ static void fill_rect_bgra(uint8_t *dst_base, uint32_t dst_stride,
     uint8_t sb = clamp_u8(b * a);
 
     if (sa == 255) {
-        uint32_t solid = (255u << 24) | ((uint32_t)sr << 16) |
-                         ((uint32_t)sg << 8) | (uint32_t)sb;
+        uint32_t solid = (255u << 24) | ((uint32_t)sr << 16) | ((uint32_t)sg << 8) | (uint32_t)sb;
         for (int y = clip.y0; y < clip.y1; y++) {
             uint32_t *row = (uint32_t *)(dst_base + (size_t)y * dst_stride);
             for (int x = clip.x0; x < clip.x1; x++)
@@ -1168,13 +1175,11 @@ static void fill_rect_bgra(uint8_t *dst_base, uint32_t dst_stride,
     }
 }
 
-static void blit_iosurface_ref_bgra(uint8_t *dst_base, uint32_t dst_stride,
-                                    struct ca_clip clip,
-                                    int rx0, int ry0, int rw, int rh,
-                                    IOSurfaceRef src, float opacity)
-{
-    if (src == NULL || clip.x0 >= clip.x1 || clip.y0 >= clip.y1 ||
-        rw <= 0 || rh <= 0 || opacity <= 0.0f)
+static void blit_iosurface_ref_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip,
+                                    int rx0, int ry0, int rw, int rh, IOSurfaceRef src,
+                                    float opacity) {
+    if (src == NULL || clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || rw <= 0 || rh <= 0 ||
+        opacity <= 0.0f)
         return;
     if (IOSurfaceLock(src, kIOSurfaceLockReadOnly, NULL) != KERN_SUCCESS)
         return;
@@ -1187,12 +1192,14 @@ static void blit_iosurface_ref_bgra(uint8_t *dst_base, uint32_t dst_stride,
     if (src_base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4) {
         for (int y = clip.y0; y < clip.y1; y++) {
             size_t sy = (size_t)(((int64_t)(y - ry0) * (int64_t)sh) / rh);
-            if (sy >= sh) sy = sh - 1;
+            if (sy >= sh)
+                sy = sh - 1;
             const uint32_t *srow = (const uint32_t *)(src_base + sy * sbpr);
             uint32_t *drow = (uint32_t *)(dst_base + (size_t)y * dst_stride);
             for (int x = clip.x0; x < clip.x1; x++) {
                 size_t sx = (size_t)(((int64_t)(x - rx0) * (int64_t)sw) / rw);
-                if (sx >= sw) sx = sw - 1;
+                if (sx >= sw)
+                    sx = sw - 1;
                 uint32_t sp = srow[sx];
                 uint8_t sb = (uint8_t)(sp & 0xffu);
                 uint8_t sg = (uint8_t)((sp >> 8) & 0xffu);
@@ -1211,26 +1218,21 @@ static void blit_iosurface_ref_bgra(uint8_t *dst_base, uint32_t dst_stride,
     IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
 }
 
-static void blit_iosurface_bgra(uint8_t *dst_base, uint32_t dst_stride,
-                                struct ca_clip clip,
-                                int rx0, int ry0, int rw, int rh,
-                                uint32_t iosurface_id, float opacity)
-{
+static void blit_iosurface_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip,
+                                int rx0, int ry0, int rw, int rh, uint32_t iosurface_id,
+                                float opacity) {
     if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || rw <= 0 || rh <= 0)
         return;
     IOSurfaceRef src = IOSurfaceLookup((IOSurfaceID)iosurface_id);
     if (src == NULL) {
-        fprintf(stderr, "NEON-CA IOSurfaceLookup(%u) returned NULL\n",
-                iosurface_id);
+        fprintf(stderr, "NEON-CA IOSurfaceLookup(%u) returned NULL\n", iosurface_id);
         return;
     }
-    blit_iosurface_ref_bgra(dst_base, dst_stride, clip,
-                            rx0, ry0, rw, rh, src, opacity);
+    blit_iosurface_ref_bgra(dst_base, dst_stride, clip, rx0, ry0, rw, rh, src, opacity);
     CFRelease(src);
 }
 
-static struct ca_clip clip_intersect(struct ca_clip a, struct ca_clip b)
-{
+static struct ca_clip clip_intersect(struct ca_clip a, struct ca_clip b) {
     struct ca_clip r;
     r.x0 = a.x0 > b.x0 ? a.x0 : b.x0;
     r.y0 = a.y0 > b.y0 ? a.y0 : b.y0;
@@ -1239,11 +1241,9 @@ static struct ca_clip clip_intersect(struct ca_clip a, struct ca_clip b)
     return r;
 }
 
-static uint32_t composite_node_rec(const ca_layer_node_t *nodes, uint32_t count,
-                                   uint32_t idx, float origin_x, float origin_y,
-                                   float parent_opacity, struct ca_clip clip,
-                                   uint8_t *dst_base, uint32_t dst_stride)
-{
+static uint32_t composite_node_rec(const ca_layer_node_t *nodes, uint32_t count, uint32_t idx,
+                                   float origin_x, float origin_y, float parent_opacity,
+                                   struct ca_clip clip, uint8_t *dst_base, uint32_t dst_stride) {
     if (idx >= count)
         return 0;
     const ca_layer_node_t *n = &nodes[idx];
@@ -1260,21 +1260,19 @@ static uint32_t composite_node_rec(const ca_layer_node_t *nodes, uint32_t count,
     int rx1 = (int)floorf(abs_x + n->w + 0.5f);
     int ry1 = (int)floorf(abs_y + n->h + 0.5f);
 
-    struct ca_clip layer_rect = { rx0, ry0, rx1, ry1 };
+    struct ca_clip layer_rect = {rx0, ry0, rx1, ry1};
     struct ca_clip draw_clip = clip_intersect(clip, layer_rect);
 
     if (n->flags & CA_NODE_HAS_BGCOLOR) {
-        fill_rect_bgra(dst_base, dst_stride, draw_clip,
-                       n->bg_r, n->bg_g, n->bg_b, n->bg_a * eff_op);
+        fill_rect_bgra(dst_base, dst_stride, draw_clip, n->bg_r, n->bg_g, n->bg_b,
+                       n->bg_a * eff_op);
     }
     if ((n->flags & CA_NODE_HAS_IOSURFACE) && n->iosurface_id != 0) {
-        blit_iosurface_bgra(dst_base, dst_stride, draw_clip,
-                            rx0, ry0, rx1 - rx0, ry1 - ry0,
+        blit_iosurface_bgra(dst_base, dst_stride, draw_clip, rx0, ry0, rx1 - rx0, ry1 - ry0,
                             n->iosurface_id, eff_op);
     }
 
-    struct ca_clip child_clip = (n->flags & CA_NODE_MASKS_TO_BOUNDS)
-                                ? draw_clip : clip;
+    struct ca_clip child_clip = (n->flags & CA_NODE_MASKS_TO_BOUNDS) ? draw_clip : clip;
 
     /* Collect direct children and stable-sort by z_position */
     uint32_t children[CA_MAX_TREE_NODES];
@@ -1296,19 +1294,16 @@ static uint32_t composite_node_rec(const ca_layer_node_t *nodes, uint32_t count,
 
     uint32_t rendered = 1;
     for (uint32_t i = 0; i < nchild; i++) {
-        rendered += composite_node_rec(nodes, count, children[i],
-                                       abs_x, abs_y, eff_op, child_clip,
+        rendered += composite_node_rec(nodes, count, children[i], abs_x, abs_y, eff_op, child_clip,
                                        dst_base, dst_stride);
     }
     return rendered;
 }
 
 static uint32_t composite_context_into_buffer_clipped(const struct ca_context *ctx,
-                                                      uint8_t *dst_base,
-                                                      uint32_t dst_stride,
+                                                      uint8_t *dst_base, uint32_t dst_stride,
                                                       int32_t off_x, int32_t off_y,
-                                                      struct ca_clip clip)
-{
+                                                      struct ca_clip clip) {
     if (ctx == NULL || ctx->nodes == NULL || ctx->node_count == 0)
         return 0;
     if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1)
@@ -1316,28 +1311,22 @@ static uint32_t composite_context_into_buffer_clipped(const struct ca_context *c
     uint32_t total = 0;
     for (uint32_t i = 0; i < ctx->node_count; i++) {
         if (ctx->nodes[i].parent_index < 0) {
-            total += composite_node_rec(ctx->nodes, ctx->node_count, i,
-                                        (float)off_x, (float)off_y, 1.0f,
-                                        clip, dst_base, dst_stride);
+            total += composite_node_rec(ctx->nodes, ctx->node_count, i, (float)off_x, (float)off_y,
+                                        1.0f, clip, dst_base, dst_stride);
         }
     }
     return total;
 }
 
-static uint32_t composite_context_into_buffer(const struct ca_context *ctx,
-                                              uint8_t *dst_base, uint32_t dst_w,
-                                              uint32_t dst_h, uint32_t dst_stride,
-                                              int32_t off_x, int32_t off_y)
-{
-    struct ca_clip full = { 0, 0, (int)dst_w, (int)dst_h };
-    return composite_context_into_buffer_clipped(ctx, dst_base, dst_stride,
-                                                 off_x, off_y, full);
+static uint32_t composite_context_into_buffer(const struct ca_context *ctx, uint8_t *dst_base,
+                                              uint32_t dst_w, uint32_t dst_h, uint32_t dst_stride,
+                                              int32_t off_x, int32_t off_y) {
+    struct ca_clip full = {0, 0, (int)dst_w, (int)dst_h};
+    return composite_context_into_buffer_clipped(ctx, dst_base, dst_stride, off_x, off_y, full);
 }
 
-static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf,
-                                               struct ca_clip dirty,
-                                               uint32_t *out_crc)
-{
+static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf, struct ca_clip dirty,
+                                               uint32_t *out_crc) {
     if (!g_disp.available || g_disp.fb_map == NULL)
         ca_display_probe_locked();
     if (!g_disp.available || g_disp.fb_map == NULL || surf == NULL)
@@ -1359,7 +1348,7 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf,
 
     uint32_t copy_w = (uint32_t)(sw < g_disp.width ? sw : g_disp.width);
     uint32_t copy_h = (uint32_t)(sh < g_disp.height ? sh : g_disp.height);
-    struct ca_clip bounds = { 0, 0, (int)copy_w, (int)copy_h };
+    struct ca_clip bounds = {0, 0, (int)copy_w, (int)copy_h};
     struct ca_clip r = clip_intersect(dirty, bounds);
     if (r.x0 >= r.x1 || r.y0 >= r.y1) {
         IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
@@ -1393,8 +1382,8 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf,
             }
         }
     } else {
-        fprintf(stderr, "NEON-CA [EDEN-UNIMPL] present format bpp=%u sbpe=%zu\n",
-                g_disp.depth, sbpe);
+        fprintf(stderr, "NEON-CA [EDEN-UNIMPL] present format bpp=%u sbpe=%zu\n", g_disp.depth,
+                sbpe);
         IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
         return 0;
     }
@@ -1415,53 +1404,49 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf,
 
     IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
     if (g_disp.present_seq <= 12 || (out_crc != NULL && (g_disp.present_seq % 20) == 0)) {
-        fprintf(stderr, "NEON-CA present seq=%u surface=%u fb=%ux%u@%ubpp stride=%u dirty=%d,%d,%dx%d crc=%08x\n",
-                g_disp.present_seq, (uint32_t)IOSurfaceGetID(surf),
-                g_disp.width, g_disp.height, g_disp.depth, g_disp.stride,
-                r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, crc);
+        fprintf(stderr,
+                "NEON-CA present seq=%u surface=%u fb=%ux%u@%ubpp stride=%u dirty=%d,%d,%dx%d "
+                "crc=%08x\n",
+                g_disp.present_seq, (uint32_t)IOSurfaceGetID(surf), g_disp.width, g_disp.height,
+                g_disp.depth, g_disp.stride, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, crc);
         if (g_disp.present_seq <= 12)
             fflush(stderr);
     }
     if (g_disp.present_seq <= 5) {
-        CA_OSLOG_INFO("present seq=%u surface=%u fb=%ux%u crc=%08x",
-                      g_disp.present_seq, (uint32_t)IOSurfaceGetID(surf),
-                      g_disp.width, g_disp.height, crc);
+        CA_OSLOG_INFO("present seq=%u surface=%u fb=%ux%u crc=%08x", g_disp.present_seq,
+                      (uint32_t)IOSurfaceGetID(surf), g_disp.width, g_disp.height, crc);
     }
     return 1;
 }
 
-static int present_iosurface_to_fb_locked(IOSurfaceRef surf, uint32_t *out_crc)
-{
+static int present_iosurface_to_fb_locked(IOSurfaceRef surf, uint32_t *out_crc) {
     ca_display_probe_locked();
-    struct ca_clip full = { 0, 0, (int)g_disp.width, (int)g_disp.height };
+    struct ca_clip full = {0, 0, (int)g_disp.width, (int)g_disp.height};
     return present_iosurface_rect_to_fb_locked(surf, full, out_crc);
 }
 
-static struct ca_context *find_ctx_locked(uint32_t ctx_id)
-{
+static struct ca_context *find_ctx_locked(uint32_t ctx_id) {
     for (int i = 0; i < CA_MAX_CONTEXTS; i++)
         if (g_contexts[i].used && g_contexts[i].context_id == ctx_id)
             return &g_contexts[i];
     return NULL;
 }
 
-static void send_reply(mach_msg_header_t *rep, mach_port_t reply_port,
-                       int32_t req_id, mach_msg_size_t size)
-{
+static void send_reply(mach_msg_header_t *rep, mach_port_t reply_port, int32_t req_id,
+                       mach_msg_size_t size) {
     rep->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
     rep->msgh_size = size;
     rep->msgh_remote_port = reply_port;
     rep->msgh_local_port = MACH_PORT_NULL;
     rep->msgh_reserved = 0;
     rep->msgh_id = req_id + 100;
-    kern_return_t kr = mach_msg(rep, MACH_SEND_MSG, size, 0,
-                                MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
+    kern_return_t kr =
+        mach_msg(rep, MACH_SEND_MSG, size, 0, MACH_PORT_NULL, MACH_PORT_NULL, MACH_PORT_NULL);
     if (kr != KERN_SUCCESS)
         fprintf(stderr, "NEON-CA reply id=%d kr=%d\n", rep->msgh_id, (int)kr);
 }
 
-static void handle_create_context(mach_msg_header_t *h)
-{
+static void handle_create_context(mach_msg_header_t *h) {
     ca_msg_create_req_t *req = (ca_msg_create_req_t *)h;
     ca_msg_create_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -1489,12 +1474,10 @@ static void handle_create_context(mach_msg_header_t *h)
     }
     pthread_mutex_unlock(&g_ca_lock);
 
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_CREATE_CONTEXT,
-               sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_CREATE_CONTEXT, sizeof(rep));
 }
 
-static void handle_destroy_context(mach_msg_header_t *h)
-{
+static void handle_destroy_context(mach_msg_header_t *h) {
     ca_msg_destroy_req_t *req = (ca_msg_destroy_req_t *)h;
     ca_msg_destroy_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -1518,22 +1501,18 @@ static void handle_destroy_context(mach_msg_header_t *h)
         ca_damage_notify();
     }
 
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DESTROY_CONTEXT,
-               sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DESTROY_CONTEXT, sizeof(rep));
 }
 
-static void handle_commit_tree(mach_msg_header_t *h)
-{
+static void handle_commit_tree(mach_msg_header_t *h) {
     ca_msg_commit_req_t *req = (ca_msg_commit_req_t *)h;
     ca_msg_commit_rep_t rep;
     memset(&rep, 0, sizeof(rep));
 
-    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
-        req->body.msgh_descriptor_count < 1 ||
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || req->body.msgh_descriptor_count < 1 ||
         req->node_count > CA_MAX_TREE_NODES) {
         rep.status = -2;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE,
-                   sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE, sizeof(rep));
         return;
     }
 
@@ -1541,8 +1520,7 @@ static void handle_commit_tree(mach_msg_header_t *h)
     if (req->node_count > 0 &&
         (req->nodes_ool.address == NULL || req->nodes_ool.size < expected_bytes)) {
         rep.status = -3;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE,
-                   sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE, sizeof(rep));
         return;
     }
 
@@ -1552,8 +1530,7 @@ static void handle_commit_tree(mach_msg_header_t *h)
     if (ctx == NULL) {
         pthread_mutex_unlock(&g_ca_lock);
         rep.status = -1;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE,
-                   sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE, sizeof(rep));
         return;
     }
 
@@ -1575,8 +1552,8 @@ static void handle_commit_tree(mach_msg_header_t *h)
     uint32_t presented = 0;
     uint32_t seq_out = 0, crc_out = 0, dw_out = 0, dh_out = 0;
     if (req->present_now) {
-        presented = (uint32_t)ca_render_server_composite_dirty(
-            &seq_out, &crc_out, &dw_out, &dh_out);
+        presented =
+            (uint32_t)ca_render_server_composite_dirty(&seq_out, &crc_out, &dw_out, &dh_out);
     } else {
         ca_damage_notify();
     }
@@ -1592,12 +1569,10 @@ static void handle_commit_tree(mach_msg_header_t *h)
     rep.disp_stride = g_disp.stride;
     pthread_mutex_unlock(&g_ca_lock);
 
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE,
-               sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE, sizeof(rep));
 }
 
-static void handle_render_to_surf(mach_msg_header_t *h)
-{
+static void handle_render_to_surf(mach_msg_header_t *h) {
     ca_msg_render_req_t *req = (ca_msg_render_req_t *)h;
     ca_msg_render_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -1605,8 +1580,7 @@ static void handle_render_to_surf(mach_msg_header_t *h)
     IOSurfaceRef target = IOSurfaceLookup((IOSurfaceID)req->target_surface_id);
     if (target == NULL) {
         rep.status = -1;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF,
-                   sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
         return;
     }
 
@@ -1614,8 +1588,7 @@ static void handle_render_to_surf(mach_msg_header_t *h)
     if (IOSurfaceLock(target, 0, &seed) != KERN_SUCCESS) {
         CFRelease(target);
         rep.status = -2;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF,
-                   sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
         return;
     }
 
@@ -1631,8 +1604,8 @@ static void handle_render_to_surf(mach_msg_header_t *h)
         if (req->context_id != 0) {
             struct ca_context *ctx = find_ctx_locked(req->context_id);
             if (ctx != NULL) {
-                rendered = composite_context_into_buffer(
-                    ctx, base, w, h_px, bpr, req->offset_x, req->offset_y);
+                rendered = composite_context_into_buffer(ctx, base, w, h_px, bpr, req->offset_x,
+                                                         req->offset_y);
                 rep.status = 0;
             } else {
                 rep.status = -3;
@@ -1640,9 +1613,8 @@ static void handle_render_to_surf(mach_msg_header_t *h)
         } else {
             for (int i = 0; i < CA_MAX_CONTEXTS; i++) {
                 if (g_contexts[i].used && g_contexts[i].node_count > 0) {
-                    rendered += composite_context_into_buffer(
-                        &g_contexts[i], base, w, h_px, bpr,
-                        req->offset_x, req->offset_y);
+                    rendered += composite_context_into_buffer(&g_contexts[i], base, w, h_px, bpr,
+                                                              req->offset_x, req->offset_y);
                 }
             }
             rep.status = 0;
@@ -1657,12 +1629,10 @@ static void handle_render_to_surf(mach_msg_header_t *h)
     rep.surface_seed = seed;
     CFRelease(target);
 
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF,
-               sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
 }
 
-static void handle_present_surf(mach_msg_header_t *h)
-{
+static void handle_present_surf(mach_msg_header_t *h) {
     ca_msg_present_req_t *req = (ca_msg_present_req_t *)h;
     ca_msg_present_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -1670,8 +1640,7 @@ static void handle_present_surf(mach_msg_header_t *h)
     IOSurfaceRef surf = IOSurfaceLookup((IOSurfaceID)req->surface_id);
     if (surf == NULL) {
         rep.status = -1;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF,
-                   sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF, sizeof(rep));
         return;
     }
 
@@ -1688,16 +1657,13 @@ static void handle_present_surf(mach_msg_header_t *h)
     pthread_mutex_unlock(&g_ca_lock);
 
     CFRelease(surf);
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF,
-               sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF, sizeof(rep));
 }
 
 /* ---- Desktop GUI chrome: wallpaper, titlebars, menu bar, cursor ---- */
 
-static inline void put_pixel_bgra(uint8_t *base, uint32_t stride,
-                                  struct ca_clip clip, int x, int y,
-                                  uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
+static inline void put_pixel_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip, int x, int y,
+                                  uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (x < clip.x0 || x >= clip.x1 || y < clip.y0 || y >= clip.y1 || a == 0)
         return;
     uint32_t *row = (uint32_t *)(base + (size_t)y * stride);
@@ -1711,11 +1677,9 @@ static inline void put_pixel_bgra(uint8_t *base, uint32_t stride,
     }
 }
 
-static void fill_solid_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
-                            int x, int y, int w, int h,
-                            uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    struct ca_clip rclip = clip_intersect(clip, (struct ca_clip){ x, y, x + w, y + h });
+static void fill_solid_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip, int x, int y,
+                            int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    struct ca_clip rclip = clip_intersect(clip, (struct ca_clip){x, y, x + w, y + h});
     if (rclip.x0 >= rclip.x1 || rclip.y0 >= rclip.y1 || a == 0)
         return;
     if (a == 255) {
@@ -1737,11 +1701,9 @@ static void fill_solid_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
     }
 }
 
-
 /* Atmospheric twilight mountain horizon wallpaper (P7-VF6c), cached once per
  * display resolution so dirty-rect wallpaper redraws are a pure memcpy. */
-static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h)
-{
+static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
     if (w == 0 || h == 0)
         return;
     if (g_disp.wallpaper_cache != NULL && g_disp.wallpaper_w == w && g_disp.wallpaper_h == h)
@@ -1758,12 +1720,11 @@ static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h)
     sl_chrome_bake_twilight_wallpaper(g_disp.wallpaper_cache, w, h);
 }
 
-static void draw_desktop_wallpaper_bgra(uint8_t *base, uint32_t w, uint32_t h,
-                                        uint32_t stride, struct ca_clip clip)
-{
+static void draw_desktop_wallpaper_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
+                                        struct ca_clip clip) {
     if (w == 0 || h == 0)
         return;
-    struct ca_clip r = clip_intersect(clip, (struct ca_clip){ 0, 0, (int)w, (int)h });
+    struct ca_clip r = clip_intersect(clip, (struct ca_clip){0, 0, (int)w, (int)h});
     if (r.x0 >= r.x1 || r.y0 >= r.y1)
         return;
     ensure_wallpaper_cache_locked(w, h);
@@ -1771,8 +1732,7 @@ static void draw_desktop_wallpaper_bgra(uint8_t *base, uint32_t w, uint32_t h,
         size_t copy_bytes = (size_t)(r.x1 - r.x0) * 4;
         for (int y = r.y0; y < r.y1; y++) {
             memcpy(base + (size_t)y * stride + (size_t)r.x0 * 4,
-                   g_disp.wallpaper_cache + (size_t)y * w + (size_t)r.x0,
-                   copy_bytes);
+                   g_disp.wallpaper_cache + (size_t)y * w + (size_t)r.x0, copy_bytes);
         }
         return;
     }
@@ -1805,8 +1765,7 @@ struct ca_chrome_lut {
 
 static struct ca_chrome_lut g_chrome_lut[2]; /* [0] = 1x, [1] = 2x */
 
-static const struct ca_chrome_lut *get_chrome_lut(float scale)
-{
+static const struct ca_chrome_lut *get_chrome_lut(float scale) {
     int idx = (scale >= 1.5f) ? 1 : 0;
     struct ca_chrome_lut *lut = &g_chrome_lut[idx];
     if (lut->baked)
@@ -1820,14 +1779,19 @@ static const struct ca_chrome_lut *get_chrome_lut(float scale)
             float dy = (float)(r - 1 - y) + 0.5f;
             float d = sqrtf(dx * dx + dy * dy);
             float cov = (float)r - d + 0.5f;
-            if (cov < 0.0f) cov = 0.0f;
-            if (cov > 1.0f) cov = 1.0f;
+            if (cov < 0.0f)
+                cov = 0.0f;
+            if (cov > 1.0f)
+                cov = 1.0f;
             lut->corner_alpha[y][x] = (uint8_t)(cov * 255.0f + 0.5f);
             float inner = ((float)r - 1.0f) - d + 0.5f;
-            if (inner < 0.0f) inner = 0.0f;
-            if (inner > 1.0f) inner = 1.0f;
+            if (inner < 0.0f)
+                inner = 0.0f;
+            if (inner > 1.0f)
+                inner = 1.0f;
             float bcov = cov - inner;
-            if (bcov < 0.0f) bcov = 0.0f;
+            if (bcov < 0.0f)
+                bcov = 0.0f;
             lut->corner_border[y][x] = (uint8_t)(bcov * 255.0f + 0.5f);
         }
     }
@@ -1836,14 +1800,14 @@ static const struct ca_chrome_lut *get_chrome_lut(float scale)
         float tf = (float)i / 14.0f;
         float tu = (float)i / 9.0f;
         float af = (tf < 1.0f) ? (108.0f * expf(-tf * tf * 3.4f) * (1.0f - tf)) : 0.0f;
-        float au = (tu < 1.0f) ? (54.0f  * expf(-tu * tu * 3.4f) * (1.0f - tu)) : 0.0f;
+        float au = (tu < 1.0f) ? (54.0f * expf(-tu * tu * 3.4f) * (1.0f - tu)) : 0.0f;
         lut->sh_foc_1d[i] = (uint8_t)(af + 0.5f);
         lut->sh_unfoc_1d[i] = (uint8_t)(au + 0.5f);
         for (int j = 0; j < CA_SHADOW_LUT_MAX; j++) {
             float df = sqrtf((float)(i * i + j * j)) / 14.0f;
             float du = sqrtf((float)(i * i + j * j)) / 9.0f;
             float af2 = (df < 1.0f) ? (108.0f * expf(-df * df * 3.4f) * (1.0f - df)) : 0.0f;
-            float au2 = (du < 1.0f) ? (54.0f  * expf(-du * du * 3.4f) * (1.0f - du)) : 0.0f;
+            float au2 = (du < 1.0f) ? (54.0f * expf(-du * du * 3.4f) * (1.0f - du)) : 0.0f;
             lut->sh_foc_2d[i][j] = (uint8_t)(af2 + 0.5f);
             lut->sh_unfoc_2d[i][j] = (uint8_t)(au2 + 0.5f);
         }
@@ -1853,14 +1817,19 @@ static const struct ca_chrome_lut *get_chrome_lut(float scale)
         for (int dx = -6; dx <= 6; dx++) {
             float d = sqrtf((float)(dx * dx + dy * dy));
             float outer = 6.0f - d + 0.5f;
-            if (outer < 0.0f) outer = 0.0f;
-            if (outer > 1.0f) outer = 1.0f;
+            if (outer < 0.0f)
+                outer = 0.0f;
+            if (outer > 1.0f)
+                outer = 1.0f;
             float inner = 5.0f - d + 0.5f;
-            if (inner < 0.0f) inner = 0.0f;
-            if (inner > 1.0f) inner = 1.0f;
+            if (inner < 0.0f)
+                inner = 0.0f;
+            if (inner > 1.0f)
+                inner = 1.0f;
             lut->tl_fill[dy + 6][dx + 6] = (uint8_t)(inner * 255.0f + 0.5f);
             float b = outer - inner;
-            if (b < 0.0f) b = 0.0f;
+            if (b < 0.0f)
+                b = 0.0f;
             lut->tl_border[dy + 6][dx + 6] = (uint8_t)(b * 255.0f + 0.5f);
         }
     }
@@ -1868,10 +1837,9 @@ static const struct ca_chrome_lut *get_chrome_lut(float scale)
     return lut;
 }
 
-static void draw_9slice_shadow_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
-                                    int x, int y, int w, int h,
-                                    int focused, const struct ca_chrome_lut *lut)
-{
+static void draw_9slice_shadow_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip, int x,
+                                    int y, int w, int h, int focused,
+                                    const struct ca_chrome_lut *lut) {
     int spread = focused ? 13 : 8;
     int dy_off = focused ? 5 : 3;
     int sx0 = x;
@@ -1881,94 +1849,103 @@ static void draw_9slice_shadow_bgra(uint8_t *base, uint32_t stride, struct ca_cl
     const uint8_t *l1d = focused ? lut->sh_foc_1d : lut->sh_unfoc_1d;
 
     /* Left strip */
-    struct ca_clip ls = clip_intersect(clip, (struct ca_clip){ sx0 - spread, sy0, sx0, sy1 });
+    struct ca_clip ls = clip_intersect(clip, (struct ca_clip){sx0 - spread, sy0, sx0, sy1});
     for (int py = ls.y0; py < ls.y1; py++) {
         uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
         for (int px = ls.x0; px < ls.x1; px++) {
             int d = sx0 - 1 - px;
             uint8_t a = (d >= 0 && d < CA_SHADOW_LUT_MAX) ? l1d[d] : 0;
-            if (a) row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
+            if (a)
+                row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
         }
     }
     /* Right strip */
-    struct ca_clip rs = clip_intersect(clip, (struct ca_clip){ sx1, sy0, sx1 + spread, sy1 });
+    struct ca_clip rs = clip_intersect(clip, (struct ca_clip){sx1, sy0, sx1 + spread, sy1});
     for (int py = rs.y0; py < rs.y1; py++) {
         uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
         for (int px = rs.x0; px < rs.x1; px++) {
             int d = px - sx1;
             uint8_t a = (d >= 0 && d < CA_SHADOW_LUT_MAX) ? l1d[d] : 0;
-            if (a) row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
+            if (a)
+                row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
         }
     }
     /* Top strip (above titlebar) */
     int top_spread = focused ? 6 : 4;
-    struct ca_clip ts = clip_intersect(clip, (struct ca_clip){ sx0, y - top_spread, sx1, y });
+    struct ca_clip ts = clip_intersect(clip, (struct ca_clip){sx0, y - top_spread, sx1, y});
     for (int py = ts.y0; py < ts.y1; py++) {
         int d = (y - 1 - py) + 2;
         uint8_t a = (d >= 0 && d < CA_SHADOW_LUT_MAX) ? (uint8_t)(l1d[d] / 2) : 0;
-        if (!a) continue;
+        if (!a)
+            continue;
         uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
         for (int px = ts.x0; px < ts.x1; px++)
             row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
     }
     /* Bottom strip: solid cast under bottom edge [y+h..sy1) + soft falloff [sy1..sy1+spread) */
-    struct ca_clip bs = clip_intersect(clip, (struct ca_clip){ sx0, y + h, sx1, sy1 + spread });
+    struct ca_clip bs = clip_intersect(clip, (struct ca_clip){sx0, y + h, sx1, sy1 + spread});
     for (int py = bs.y0; py < bs.y1; py++) {
         int d = (py < sy1) ? 0 : (py - sy1);
         uint8_t a = (d >= 0 && d < CA_SHADOW_LUT_MAX) ? l1d[d] : 0;
-        if (!a) continue;
+        if (!a)
+            continue;
         uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
         for (int px = bs.x0; px < bs.x1; px++)
             row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
     }
     /* Bottom-left & bottom-right shadow corners (using pre-baked 2D LUT) */
-    struct ca_clip bl = clip_intersect(clip, (struct ca_clip){ sx0 - spread, sy1, sx0, sy1 + spread });
+    struct ca_clip bl =
+        clip_intersect(clip, (struct ca_clip){sx0 - spread, sy1, sx0, sy1 + spread});
     for (int py = bl.y0; py < bl.y1; py++) {
         int dy = py - sy1;
         uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
         for (int px = bl.x0; px < bl.x1; px++) {
             int dx = sx0 - 1 - px;
             uint8_t a = (dx >= 0 && dy >= 0 && dx < CA_SHADOW_LUT_MAX && dy < CA_SHADOW_LUT_MAX)
-                ? (focused ? lut->sh_foc_2d[dy][dx] : lut->sh_unfoc_2d[dy][dx]) : 0;
-            if (a) row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
+                            ? (focused ? lut->sh_foc_2d[dy][dx] : lut->sh_unfoc_2d[dy][dx])
+                            : 0;
+            if (a)
+                row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
         }
     }
-    struct ca_clip br = clip_intersect(clip, (struct ca_clip){ sx1, sy1, sx1 + spread, sy1 + spread });
+    struct ca_clip br =
+        clip_intersect(clip, (struct ca_clip){sx1, sy1, sx1 + spread, sy1 + spread});
     for (int py = br.y0; py < br.y1; py++) {
         int dy = py - sy1;
         uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
         for (int px = br.x0; px < br.x1; px++) {
             int dx = px - sx1;
             uint8_t a = (dx >= 0 && dy >= 0 && dx < CA_SHADOW_LUT_MAX && dy < CA_SHADOW_LUT_MAX)
-                ? (focused ? lut->sh_foc_2d[dy][dx] : lut->sh_unfoc_2d[dy][dx]) : 0;
-            if (a) row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
+                            ? (focused ? lut->sh_foc_2d[dy][dx] : lut->sh_unfoc_2d[dy][dx])
+                            : 0;
+            if (a)
+                row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
         }
     }
 }
 
-
-
 static void blit_iosurface_ref_bgra_rounded(uint8_t *dst_base, uint32_t dst_stride,
-                                            struct ca_clip clip,
-                                            int rx0, int ry0, int rw, int rh,
+                                            struct ca_clip clip, int rx0, int ry0, int rw, int rh,
                                             IOSurfaceRef src, float opacity,
-                                            const struct ca_chrome_lut *lut)
-{
-    if (src == NULL || clip.x0 >= clip.x1 || clip.y0 >= clip.y1 ||
-        rw <= 0 || rh <= 0 || opacity <= 0.0f)
+                                            const struct ca_chrome_lut *lut) {
+    if (src == NULL || clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || rw <= 0 || rh <= 0 ||
+        opacity <= 0.0f)
         return;
     if (lut == NULL) {
         blit_iosurface_ref_bgra(dst_base, dst_stride, clip, rx0, ry0, rw, rh, src, opacity);
         return;
     }
     int r = lut->corner_r;
-    if (r > rw / 2) r = rw / 2;
-    if (r > rh / 2) r = rh / 2;
+    if (r > rw / 2)
+        r = rw / 2;
+    if (r > rh / 2)
+        r = rh / 2;
     /* Fast path for upper non-rounded rows */
     int split_y = ry0 + rh - r;
     if (clip.y0 < split_y) {
         struct ca_clip top_c = clip;
-        if (top_c.y1 > split_y) top_c.y1 = split_y;
+        if (top_c.y1 > split_y)
+            top_c.y1 = split_y;
         blit_iosurface_ref_bgra(dst_base, dst_stride, top_c, rx0, ry0, rw, rh, src, opacity);
     }
     if (clip.y1 <= split_y)
@@ -1986,7 +1963,8 @@ static void blit_iosurface_ref_bgra_rounded(uint8_t *dst_base, uint32_t dst_stri
         for (int y = y_start; y < clip.y1; y++) {
             int by = (ry0 + rh - 1) - y; /* 0 at bottom edge .. r-1 */
             size_t sy = (size_t)(((int64_t)(y - ry0) * (int64_t)sh) / rh);
-            if (sy >= sh) sy = sh - 1;
+            if (sy >= sh)
+                sy = sh - 1;
             const uint32_t *srow = (const uint32_t *)(src_base + sy * sbpr);
             uint32_t *drow = (uint32_t *)(dst_base + (size_t)y * dst_stride);
             for (int x = clip.x0; x < clip.x1; x++) {
@@ -2002,7 +1980,8 @@ static void blit_iosurface_ref_bgra_rounded(uint8_t *dst_base, uint32_t dst_stri
                 if (mask_a == 0)
                     continue;
                 size_t sx = (size_t)(((int64_t)(x - rx0) * (int64_t)sw) / rw);
-                if (sx >= sw) sx = sw - 1;
+                if (sx >= sw)
+                    sx = sw - 1;
                 uint32_t sp = srow[sx];
                 uint8_t sb = (uint8_t)(sp & 0xffu);
                 uint8_t sg = (uint8_t)((sp >> 8) & 0xffu);
@@ -2022,13 +2001,10 @@ static void blit_iosurface_ref_bgra_rounded(uint8_t *dst_base, uint32_t dst_stri
     IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
 }
 
-static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
-                                    struct ca_clip full,
-                                    const ca_window_snapshot_t *win,
-                                    int dark_mode,
+static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_clip full,
+                                    const ca_window_snapshot_t *win, int dark_mode,
                                     const ca_desktop_snapshot_t *desk,
-                                    const struct ca_chrome_lut *lut)
-{
+                                    const struct ca_chrome_lut *lut) {
     int x = win->x;
     int y = win->y;
     int w = win->w;
@@ -2042,16 +2018,19 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
     int high_contrast = (desk && desk->increase_contrast) ? 1 : 0;
     int classic = (theme_family == SL_HARMONY_THEME_CLASSIC) ? 1 : 0;
     int r = classic ? (6 * smul) : lut->corner_r;
-    if (r > lut->corner_r) r = lut->corner_r;
-    if (r > w / 2) r = w / 2;
-    if (r > tb_h) r = tb_h;
+    if (r > lut->corner_r)
+        r = lut->corner_r;
+    if (r > w / 2)
+        r = w / 2;
+    if (r > tb_h)
+        r = tb_h;
 
     (void)total_h;
     /* Note: two-layer drop shadow & 1px hairline rim are rendered around the
      * full window frame in composite_single_rect_locked. */
 
     /* 2. Harmony titlebar (26pt -> 26px @ 1x, 52px @ 2x) */
-    struct ca_clip tb_clip = clip_intersect(full, (struct ca_clip){ x, tb_y, x + w, y });
+    struct ca_clip tb_clip = clip_intersect(full, (struct ca_clip){x, tb_y, x + w, y});
     int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                         win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
     if (!has_backdrop) {
@@ -2108,7 +2087,8 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
                     }
                 }
             }
-            uint32_t solid_px = (255u << 24) | ((uint32_t)tr << 16) | ((uint32_t)tg << 8) | (uint32_t)tb;
+            uint32_t solid_px =
+                (255u << 24) | ((uint32_t)tr << 16) | ((uint32_t)tg << 8) | (uint32_t)tb;
             uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
             if (ty_rel >= r) {
                 for (int px_x = tb_clip.x0; px_x < tb_clip.x1; px_x++)
@@ -2148,10 +2128,13 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
                 if (ty_rel < r) {
                     int lx = px_x - x;
                     int rx = (x + w - 1) - px_x;
-                    if (lx < r) ca = lut->corner_alpha[ty_rel][lx];
-                    else if (rx < r) ca = lut->corner_alpha[ty_rel][rx];
+                    if (lx < r)
+                        ca = lut->corner_alpha[ty_rel][lx];
+                    else if (rx < r)
+                        ca = lut->corner_alpha[ty_rel][rx];
                 }
-                if (ca == 0) continue;
+                if (ca == 0)
+                    continue;
                 uint8_t ea = (uint8_t)(((uint32_t)wa * ca + 127u) / 255u);
                 uint8_t sr = (uint8_t)(((uint32_t)wr * ea + 127u) / 255u);
                 uint8_t sg = (uint8_t)(((uint32_t)wg * ea + 127u) / 255u);
@@ -2180,22 +2163,16 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
     /* 3. EdenOS Harmony 16x16pt geometric window controls (x, -, zoom)
      *    with always-visible idle glyphs and semantic per-button hover tinting. */
     int btn_cy = tb_y + tb_h / 2;
-    sl_clip_rect_t sl_tb_clip = { tb_clip.x0, tb_clip.y0, tb_clip.x1, tb_clip.y1 };
-    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip,
-                                        x + 14 * smul, btn_cy, 1, win->focused,
-                                        (win->hover_button == 1), dark_mode,
-                                        theme_family, accent_color, high_contrast,
-                                        g_disp.backing_scale);
-    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip,
-                                        x + 34 * smul, btn_cy, 2, win->focused,
-                                        (win->hover_button == 2), dark_mode,
-                                        theme_family, accent_color, high_contrast,
-                                        g_disp.backing_scale);
-    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip,
-                                        x + 54 * smul, btn_cy, 3, win->focused,
-                                        (win->hover_button == 3), dark_mode,
-                                        theme_family, accent_color, high_contrast,
-                                        g_disp.backing_scale);
+    sl_clip_rect_t sl_tb_clip = {tb_clip.x0, tb_clip.y0, tb_clip.x1, tb_clip.y1};
+    sl_chrome_draw_harmony_control_bgra(
+        base, stride, sl_tb_clip, x + 14 * smul, btn_cy, 1, win->focused, (win->hover_button == 1),
+        dark_mode, theme_family, accent_color, high_contrast, g_disp.backing_scale);
+    sl_chrome_draw_harmony_control_bgra(
+        base, stride, sl_tb_clip, x + 34 * smul, btn_cy, 2, win->focused, (win->hover_button == 2),
+        dark_mode, theme_family, accent_color, high_contrast, g_disp.backing_scale);
+    sl_chrome_draw_harmony_control_bgra(
+        base, stride, sl_tb_clip, x + 54 * smul, btn_cy, 3, win->focused, (win->hover_button == 3),
+        dark_mode, theme_family, accent_color, high_contrast, g_disp.backing_scale);
 
     /* 4. Crisp cached Retina CoreText centered title with ellipsis truncation */
     const char *title = (win->title[0] != '\0') ? win->title : "Window";
@@ -2204,70 +2181,80 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride,
     if (title_right - title_left < 84 * smul)
         title_right = x + w - 12 * smul;
     if (title_right > title_left + 8 * smul) {
-        struct ca_clip tclip = clip_intersect(tb_clip, (struct ca_clip){ x + 68 * smul, tb_y, x + w - 8 * smul, y });
-        sl_clip_rect_t sl_tclip = { tclip.x0, tclip.y0, tclip.x1, tclip.y1 };
+        struct ca_clip tclip =
+            clip_intersect(tb_clip, (struct ca_clip){x + 68 * smul, tb_y, x + w - 8 * smul, y});
+        sl_clip_rect_t sl_tclip = {tclip.x0, tclip.y0, tclip.x1, tclip.y1};
         uint8_t tr, tg, tb_c, ta;
         if (dark_mode) {
-            if (win->focused) { tr = 0xF5; tg = 0xF2; tb_c = 0xEC; ta = 248; }
-            else              { tr = 0xB8; tg = 0xB2; tb_c = 0xA6; ta = 196; }
+            if (win->focused) {
+                tr = 0xF5;
+                tg = 0xF2;
+                tb_c = 0xEC;
+                ta = 248;
+            } else {
+                tr = 0xB8;
+                tg = 0xB2;
+                tb_c = 0xA6;
+                ta = 196;
+            }
         } else {
-            if (win->focused) { tr = 0x1C; tg = 0x19; tb_c = 0x17; ta = 245; }
-            else              { tr = 0x57; tg = 0x53; tb_c = 0x4E; ta = 196; }
+            if (win->focused) {
+                tr = 0x1C;
+                tg = 0x19;
+                tb_c = 0x17;
+                ta = 245;
+            } else {
+                tr = 0x57;
+                tg = 0x53;
+                tb_c = 0x4E;
+                ta = 196;
+            }
         }
-        sl_chrome_draw_text_bgra(base, stride, sl_tclip,
-                                 title,
+        sl_chrome_draw_text_bgra(base, stride, sl_tclip, title,
                                  win->focused ? SL_TEXT_STYLE_TITLEBAR_FOCUSED
                                               : SL_TEXT_STYLE_TITLEBAR_UNFOCUSED,
                                  title_left, tb_y, title_right - title_left, tb_h,
-                                 SL_TEXT_ALIGN_CENTER,
-                                 tr, tg, tb_c, ta, g_disp.backing_scale);
+                                 SL_TEXT_ALIGN_CENTER, tr, tg, tb_c, ta, g_disp.backing_scale);
     }
 
     /* Subtle live-resize highlight border when actively resizing (Eden Teal) */
     if (win->resizing) {
         fill_solid_bgra(base, stride, full, x + r, tb_y, w - 2 * r, 2 * smul, 15, 118, 110, 255);
-        fill_solid_bgra(base, stride, full, x + r, y + h - smul, w - 2 * r, 2 * smul, 15, 118, 110, 255);
+        fill_solid_bgra(base, stride, full, x + r, y + h - smul, w - 2 * r, 2 * smul, 15, 118, 110,
+                        255);
     }
 }
 
-static void vk_render_window_titlebar_cb(uint8_t *dst_bgra,
-                                         uint32_t dst_stride,
-                                         const ca_window_snapshot_t *win,
-                                         int dark_mode,
-                                         const ca_desktop_snapshot_t *desk,
-                                         float backing_scale)
-{
+static void vk_render_window_titlebar_cb(uint8_t *dst_bgra, uint32_t dst_stride,
+                                         const ca_window_snapshot_t *win, int dark_mode,
+                                         const ca_desktop_snapshot_t *desk, float backing_scale) {
     if (dst_bgra == NULL || win == NULL || win->w <= 0)
         return;
     int tb_h = ca_scaled_titlebar_h(backing_scale);
     ca_window_snapshot_t local_win = *win;
     local_win.x = 0;
     local_win.y = tb_h;
-    struct ca_clip tb_full = { 0, 0, local_win.w, tb_h };
+    struct ca_clip tb_full = {0, 0, local_win.w, tb_h};
     const struct ca_chrome_lut *lut = get_chrome_lut(backing_scale);
     draw_window_chrome_bgra(dst_bgra, dst_stride, tb_full, &local_win, dark_mode, desk, lut);
 }
 
-static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
-                              uint32_t stride, struct ca_clip clip,
-                              const ca_desktop_snapshot_t *desk)
-{
+static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
+                              struct ca_clip clip, const ca_desktop_snapshot_t *desk) {
     int smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
     int mb_h = ca_scaled_menubar_h(g_disp.backing_scale);
     if ((int)h < mb_h)
         mb_h = (int)h;
-    struct ca_clip bar = clip_intersect(clip, (struct ca_clip){ 0, 0, (int)w, mb_h });
+    struct ca_clip bar = clip_intersect(clip, (struct ca_clip){0, 0, (int)w, mb_h});
     if (bar.x0 >= bar.x1 || bar.y0 >= bar.y1)
         return;
 
     int dark = (desk != NULL && desk->dark_mode);
     /* Real separable frosted-glass Menu Bar backdrop blur + vibrancy (P7-VF1) */
-    sl_clip_rect_t mb_dirty = { bar.x0, bar.y0, bar.x1, bar.y1 };
-    sl_backdrop_apply_bgra(base, w, h, stride, mb_dirty,
-                           0xFFFF0001u,
-                           0, 0, (int32_t)w, mb_h,
-                           SL_BACKDROP_MATERIAL_MENU, dark,
-                           0.0f, 0.0f, -1.0f, 1.0f, g_disp.backing_scale);
+    sl_clip_rect_t mb_dirty = {bar.x0, bar.y0, bar.x1, bar.y1};
+    sl_backdrop_apply_bgra(base, w, h, stride, mb_dirty, 0xFFFF0001u, 0, 0, (int32_t)w, mb_h,
+                           SL_BACKDROP_MATERIAL_MENU, dark, 0.0f, 0.0f, -1.0f, 1.0f,
+                           g_disp.backing_scale);
     if (mb_h >= 1) {
         if (dark)
             fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 255, 255, 255, 30);
@@ -2289,9 +2276,11 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
     }
 
     int right_limit = (int)w - 64 * smul;
-    if (right_limit < 120 * smul) right_limit = (int)w;
-    struct ca_clip menu_clip = clip_intersect(bar, (struct ca_clip){ 26 * smul, 0, right_limit, mb_h });
-    sl_clip_rect_t sl_menu_clip = { menu_clip.x0, menu_clip.y0, menu_clip.x1, menu_clip.y1 };
+    if (right_limit < 120 * smul)
+        right_limit = (int)w;
+    struct ca_clip menu_clip =
+        clip_intersect(bar, (struct ca_clip){26 * smul, 0, right_limit, mb_h});
+    sl_clip_rect_t sl_menu_clip = {menu_clip.x0, menu_clip.y0, menu_clip.x1, menu_clip.y1};
 
     /* Active-application left-side menu bar: SemiBold App Name + Medium App Menus */
     const char *app_name = "EdenOS";
@@ -2302,21 +2291,18 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
     int cur_x = 28 * smul;
     uint8_t tr = dark ? 244 : 18, tg = dark ? 246 : 24, tb = dark ? 252 : 34;
     uint8_t mr = dark ? 214 : 38, mg = dark ? 220 : 46, mb_ = dark ? 232 : 58;
-    int app_w = sl_chrome_draw_text_bgra(base, stride, sl_menu_clip,
-                                         app_name, SL_TEXT_STYLE_MENUBAR_BOLD,
-                                         cur_x, 0, right_limit - cur_x, mb_h,
-                                         SL_TEXT_ALIGN_LEFT,
-                                         tr, tg, tb, 244, g_disp.backing_scale);
+    int app_w = sl_chrome_draw_text_bgra(
+        base, stride, sl_menu_clip, app_name, SL_TEXT_STYLE_MENUBAR_BOLD, cur_x, 0,
+        right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, tr, tg, tb, 244, g_disp.backing_scale);
     cur_x += (app_w > 0 ? app_w : (int)strlen(app_name) * 7 * smul) + 16 * smul;
 
     const char *menus = (desk != NULL && desk->active_menu[0] != '\0')
-        ? desk->active_menu : "File   Edit   View   Window   Help";
+                            ? desk->active_menu
+                            : "File   Edit   View   Window   Help";
     if (cur_x < right_limit - 20 * smul) {
-        (void)sl_chrome_draw_text_bgra(base, stride, sl_menu_clip,
-                                       menus, SL_TEXT_STYLE_MENUBAR_REGULAR,
-                                       cur_x, 0, right_limit - cur_x, mb_h,
-                                       SL_TEXT_ALIGN_LEFT,
-                                       mr, mg, mb_, 232, g_disp.backing_scale);
+        (void)sl_chrome_draw_text_bgra(
+            base, stride, sl_menu_clip, menus, SL_TEXT_STYLE_MENUBAR_REGULAR, cur_x, 0,
+            right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, mr, mg, mb_, 232, g_disp.backing_scale);
     }
 
     /* Right-aligned live HH:MM fallback clock (skipped when SystemUIServer owns right strip) */
@@ -2325,8 +2311,7 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
         time_t now = time(NULL);
         struct tm tm_now;
         if (localtime_r(&now, &tm_now) != NULL) {
-            snprintf(clock_buf, sizeof(clock_buf), "%02d:%02d",
-                     tm_now.tm_hour, tm_now.tm_min);
+            snprintf(clock_buf, sizeof(clock_buf), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
             g_disp.last_clock_hour = tm_now.tm_hour;
             g_disp.last_clock_min = tm_now.tm_min;
             g_disp.clock_drawn = 1;
@@ -2334,43 +2319,38 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h,
             snprintf(clock_buf, sizeof(clock_buf), "00:00");
         }
         if ((int)w > 160 * smul) {
-            sl_clip_rect_t sl_bar = { bar.x0, bar.y0, bar.x1, bar.y1 };
-            (void)sl_chrome_draw_text_bgra(base, stride, sl_bar,
-                                           clock_buf, SL_TEXT_STYLE_MENUBAR_BOLD,
-                                           120 * smul, 0, (int)w - 134 * smul, mb_h,
-                                           SL_TEXT_ALIGN_RIGHT,
-                                           tr, tg, tb, 242, g_disp.backing_scale);
+            sl_clip_rect_t sl_bar = {bar.x0, bar.y0, bar.x1, bar.y1};
+            (void)sl_chrome_draw_text_bgra(base, stride, sl_bar, clock_buf,
+                                           SL_TEXT_STYLE_MENUBAR_BOLD, 120 * smul, 0,
+                                           (int)w - 134 * smul, mb_h, SL_TEXT_ALIGN_RIGHT, tr, tg,
+                                           tb, 242, g_disp.backing_scale);
         }
     }
 }
 
-static void draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h,
-                                   uint32_t stride, struct ca_clip clip,
-                                   const ca_desktop_snapshot_t *desk,
-                                   const struct ca_chrome_lut *lut)
-{
+static void draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
+                                   struct ca_clip clip, const ca_desktop_snapshot_t *desk,
+                                   const struct ca_chrome_lut *lut) {
     (void)lut;
-    sl_clip_rect_t hud_clip = { clip.x0, clip.y0, clip.x1, clip.y1 };
+    sl_clip_rect_t hud_clip = {clip.x0, clip.y0, clip.x1, clip.y1};
     sl_chrome_draw_app_switcher_bgra(base, w, h, stride, hud_clip, desk, g_disp.backing_scale);
 }
 
 static void draw_drag_overlay_bgra(uint8_t *base, uint32_t stride, struct ca_clip dirty,
-                                   const ca_desktop_snapshot_t *desk)
-{
+                                   const ca_desktop_snapshot_t *desk) {
     if (desk == NULL || !desk->drag_overlay_active)
         return;
     int x = desk->drag_overlay_x;
     int y = desk->drag_overlay_y;
     int w = desk->drag_overlay_w > 0 ? desk->drag_overlay_w : 48;
     int h = desk->drag_overlay_h > 0 ? desk->drag_overlay_h : 48;
-    struct ca_clip ob = { x, y, x + w, y + h };
+    struct ca_clip ob = {x, y, x + w, y + h};
     struct ca_clip clip = clip_intersect(dirty, ob);
     if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1)
         return;
 
     if (desk->drag_overlay_surface != NULL) {
-        blit_iosurface_ref_bgra(base, stride, clip, x, y, w, h,
-                                desk->drag_overlay_surface, 0.78f);
+        blit_iosurface_ref_bgra(base, stride, clip, x, y, w, h, desk->drag_overlay_surface, 0.78f);
     } else {
         /* Translucent Harmony drag badge fallback when no IOSurface is attached */
         fill_solid_bgra(base, stride, clip, x, y, w, h, 240, 244, 248, 196);
@@ -2391,21 +2371,24 @@ static void draw_drag_overlay_bgra(uint8_t *base, uint32_t stride, struct ca_cli
 }
 
 static void draw_minimize_anim_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
-                                    const ca_desktop_snapshot_t *desk)
-{
+                                    const ca_desktop_snapshot_t *desk) {
     if (desk == NULL || !desk->min_anim_active)
         return;
     float t = desk->min_progress;
-    if (t < 0.0f) t = 0.0f;
-    if (t > 1.0f) t = 1.0f;
+    if (t < 0.0f)
+        t = 0.0f;
+    if (t > 1.0f)
+        t = 1.0f;
     /* Cubic smoothstep ease-in-out */
     float ease = t * t * (3.0f - 2.0f * t);
     int x = (int)((float)desk->min_src_x + ease * (float)(desk->min_dst_x - desk->min_src_x));
     int y = (int)((float)desk->min_src_y + ease * (float)(desk->min_dst_y - desk->min_src_y));
     int w = (int)((float)desk->min_src_w + ease * (float)(desk->min_dst_w - desk->min_src_w));
     int h = (int)((float)desk->min_src_h + ease * (float)(desk->min_dst_h - desk->min_src_h));
-    if (w < 8) w = 8;
-    if (h < 8) h = 8;
+    if (w < 8)
+        w = 8;
+    if (h < 8)
+        h = 8;
     float alpha_f = desk->min_anim_reverse ? (0.35f + 0.60f * ease) : (0.95f - 0.60f * ease);
     uint8_t a = (uint8_t)(255.0f * alpha_f);
 
@@ -2424,12 +2407,14 @@ static void draw_minimize_anim_bgra(uint8_t *base, uint32_t stride, struct ca_cl
             uint32_t inv_a = 255u - (uint32_t)a;
             for (int py = y0; py < y1; py++) {
                 size_t sy = (size_t)((int64_t)(py - y) * (int64_t)sh / (int64_t)h);
-                if (sy >= sh) sy = sh - 1;
+                if (sy >= sh)
+                    sy = sh - 1;
                 const uint8_t *srow = sbase + sy * sbpr;
                 uint8_t *drow = base + (size_t)py * (size_t)stride;
                 for (int px = x0; px < x1; px++) {
                     size_t sx = (size_t)((int64_t)(px - x) * (int64_t)sw / (int64_t)w);
-                    if (sx >= sw) sx = sw - 1;
+                    if (sx >= sw)
+                        sx = sw - 1;
                     const uint8_t *sp = srow + sx * 4;
                     uint8_t *dp = drow + (size_t)px * 4;
                     dp[0] = (uint8_t)(((uint32_t)sp[0] * a + (uint32_t)dp[0] * inv_a) / 255u);
@@ -2453,137 +2438,51 @@ static void draw_minimize_anim_bgra(uint8_t *base, uint32_t stride, struct ca_cl
 
 /* ---- 7 Built-in macOS cursor shapes ---- */
 static const char *kCursorArrow[20] = {
-    "#.............",
-    "##............",
-    "#@#...........",
-    "#@@#..........",
-    "#@@@#.........",
-    "#@@@@#........",
-    "#@@@@@#.......",
-    "#@@@@@@#......",
-    "#@@@@@@@#.....",
-    "#@@@@@@@@#....",
-    "#@@@@@@@@@#...",
-    "#@@@@@#####...",
-    "#@@#@@#.......",
-    "#@##@@#.......",
-    "##..#@@#......",
-    "....#@@#......",
-    ".....#@@#.....",
-    ".....#@@#.....",
-    "......##......",
-    "..............",
+    "#.............", "##............", "#@#...........", "#@@#..........", "#@@@#.........",
+    "#@@@@#........", "#@@@@@#.......", "#@@@@@@#......", "#@@@@@@@#.....", "#@@@@@@@@#....",
+    "#@@@@@@@@@#...", "#@@@@@#####...", "#@@#@@#.......", "#@##@@#.......", "##..#@@#......",
+    "....#@@#......", ".....#@@#.....", ".....#@@#.....", "......##......", "..............",
 };
 
 static const char *kCursorIBeam[18] = {
-    "###.###",
-    "#@###@#",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "..#@#..",
-    "#@###@#",
-    "###.###",
+    "###.###", "#@###@#", "..#@#..", "..#@#..", "..#@#..", "..#@#..",
+    "..#@#..", "..#@#..", "..#@#..", "..#@#..", "..#@#..", "..#@#..",
+    "..#@#..", "..#@#..", "..#@#..", "..#@#..", "#@###@#", "###.###",
 };
 
 static const char *kCursorHand[18] = {
-    "....##........",
-    "...#@@#.......",
-    "...#@@#.......",
-    "...#@@#.......",
-    "...#@@###.....",
-    "...#@@#@@##...",
-    ".###@@#@@#@##.",
-    "#@@#@@@@@@@#@#",
-    "#@@@@@@@@@@@@#",
-    ".#@@@@@@@@@@@#",
-    ".#@@@@@@@@@@@#",
-    "..#@@@@@@@@@@#",
-    "..#@@@@@@@@@#.",
-    "...#@@@@@@@@#.",
-    "...#@@@@@@@#..",
-    "....#@@@@@@#..",
-    "....########..",
-    "..............",
+    "....##........", "...#@@#.......", "...#@@#.......", "...#@@#.......", "...#@@###.....",
+    "...#@@#@@##...", ".###@@#@@#@##.", "#@@#@@@@@@@#@#", "#@@@@@@@@@@@@#", ".#@@@@@@@@@@@#",
+    ".#@@@@@@@@@@@#", "..#@@@@@@@@@@#", "..#@@@@@@@@@#.", "...#@@@@@@@@#.", "...#@@@@@@@#..",
+    "....#@@@@@@#..", "....########..", "..............",
 };
 
 static const char *kCursorResizeEW[11] = {
-    "....#.....#....",
-    "...##.....##...",
-    "..#@#.....#@#..",
-    ".#@@#######@@#.",
-    "#@@@@@@@@@@@@@#",
-    "#@@@@@@@@@@@@@#",
-    ".#@@#######@@#.",
-    "..#@#.....#@#..",
-    "...##.....##...",
-    "....#.....#....",
-    "...............",
+    "....#.....#....", "...##.....##...", "..#@#.....#@#..", ".#@@#######@@#.",
+    "#@@@@@@@@@@@@@#", "#@@@@@@@@@@@@@#", ".#@@#######@@#.", "..#@#.....#@#..",
+    "...##.....##...", "....#.....#....", "...............",
 };
 
 static const char *kCursorResizeNS[15] = {
-    "....#....",
-    "...#@#...",
-    "..#@@@#..",
-    ".#@@@@@#.",
-    "###@@@###",
-    "..#@@@#..",
-    "..#@@@#..",
-    "..#@@@#..",
-    "..#@@@#..",
-    "..#@@@#..",
-    "###@@@###",
-    ".#@@@@@#.",
-    "..#@@@#..",
-    "...#@#...",
-    "....#....",
+    "....#....", "...#@#...", "..#@@@#..", ".#@@@@@#.", "###@@@###",
+    "..#@@@#..", "..#@@@#..", "..#@@@#..", "..#@@@#..", "..#@@@#..",
+    "###@@@###", ".#@@@@@#.", "..#@@@#..", "...#@#...", "....#....",
 };
 
 static const char *kCursorResizeNWSE[13] = {
-    "######.......",
-    "#@@@@#.......",
-    "#@@@#........",
-    "#@@#@#.......",
-    "#@##@@#......",
-    "##..#@@#.....",
-    ".....#@@#..##",
-    "......#@@##@#",
-    ".......#@#@@#",
-    "........#@@@#",
-    ".......#@@@@#",
-    ".......######",
-    ".............",
+    "######.......", "#@@@@#.......", "#@@@#........", "#@@#@#.......", "#@##@@#......",
+    "##..#@@#.....", ".....#@@#..##", "......#@@##@#", ".......#@#@@#", "........#@@@#",
+    ".......#@@@@#", ".......######", ".............",
 };
 
 static const char *kCursorResizeNESW[13] = {
-    ".......######",
-    ".......#@@@@#",
-    "........#@@@#",
-    ".......#@#@@#",
-    "......#@@##@#",
-    ".....#@@#..##",
-    "##..#@@#.....",
-    "#@##@@#......",
-    "#@@#@#.......",
-    "#@@@#........",
-    "#@@@@#.......",
-    "######.......",
-    ".............",
+    ".......######", ".......#@@@@#", "........#@@@#", ".......#@#@@#", "......#@@##@#",
+    ".....#@@#..##", "##..#@@#.....", "#@##@@#......", "#@@#@#.......", "#@@@#........",
+    "#@@@@#.......", "######.......", ".............",
 };
 
-static void draw_cursor_ascii_bgra(uint8_t *base, uint32_t stride, struct ca_clip full,
-                                   int ox, int oy, const char *const *rows, int w, int h)
-{
+static void draw_cursor_ascii_bgra(uint8_t *base, uint32_t stride, struct ca_clip full, int ox,
+                                   int oy, const char *const *rows, int w, int h) {
     for (int y = 0; y < h; y++) {
         const char *row = rows[y];
         for (int x = 0; x < w && row[x] != '\0'; x++) {
@@ -2602,9 +2501,8 @@ static void draw_cursor_ascii_bgra(uint8_t *base, uint32_t stride, struct ca_cli
     }
 }
 
-static void draw_cursor_bgra(uint8_t *base, uint32_t stride, struct ca_clip full,
-                             int cx, int cy, const ca_desktop_snapshot_t *desk)
-{
+static void draw_cursor_bgra(uint8_t *base, uint32_t stride, struct ca_clip full, int cx, int cy,
+                             const ca_desktop_snapshot_t *desk) {
     int w = desk->cursor_w, h = desk->cursor_h;
     int ox = cx - desk->cursor_hx, oy = cy - desk->cursor_hy;
     int x, y;
@@ -2613,15 +2511,14 @@ static void draw_cursor_bgra(uint8_t *base, uint32_t stride, struct ca_clip full
             for (x = 0; x < w; x++) {
                 const uint8_t *p = desk->cursor_bitmap + ((size_t)y * w + x) * 4;
                 if (p[3] != 0)
-                    put_pixel_bgra(base, stride, full, ox + x + 1, oy + y + 2,
-                                   0, 0, 0, (uint32_t)p[3] / 2);
+                    put_pixel_bgra(base, stride, full, ox + x + 1, oy + y + 2, 0, 0, 0,
+                                   (uint32_t)p[3] / 2);
             }
         for (y = 0; y < h; y++)
             for (x = 0; x < w; x++) {
                 const uint8_t *p = desk->cursor_bitmap + ((size_t)y * w + x) * 4;
                 if (p[3] != 0)
-                    put_pixel_bgra(base, stride, full, ox + x, oy + y,
-                                   p[0], p[1], p[2], p[3]);
+                    put_pixel_bgra(base, stride, full, ox + x, oy + y, p[0], p[1], p[2], p[3]);
             }
         return;
     }
@@ -2644,17 +2541,14 @@ static void draw_cursor_bgra(uint8_t *base, uint32_t stride, struct ca_clip full
             uint32_t p = sw_buf[(size_t)y * 64u + (size_t)x];
             uint8_t pa = (uint8_t)((p >> 24) & 0xffu);
             if (pa != 0) {
-                put_pixel_bgra(base, stride, full, dx0 + x, dy0 + y,
-                               (uint8_t)((p >> 16) & 0xffu),
-                               (uint8_t)((p >> 8)  & 0xffu),
-                               (uint8_t)(p & 0xffu), pa);
+                put_pixel_bgra(base, stride, full, dx0 + x, dy0 + y, (uint8_t)((p >> 16) & 0xffu),
+                               (uint8_t)((p >> 8) & 0xffu), (uint8_t)(p & 0xffu), pa);
             }
         }
     }
 }
 
-int ca_render_server_check_clock_dirty(void)
-{
+int ca_render_server_check_clock_dirty(void) {
     time_t now = time(NULL);
     struct tm tm_now;
     if (localtime_r(&now, &tm_now) == NULL)
@@ -2669,8 +2563,7 @@ int ca_render_server_check_clock_dirty(void)
         dw = g_disp.width;
         mb_h = ca_scaled_menubar_h(g_disp.backing_scale);
         smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
-        if (!g_disp.clock_drawn ||
-            g_disp.last_clock_hour != tm_now.tm_hour ||
+        if (!g_disp.clock_drawn || g_disp.last_clock_hour != tm_now.tm_hour ||
             g_disp.last_clock_min != tm_now.tm_min) {
             changed = 1;
         }
@@ -2685,8 +2578,7 @@ int ca_render_server_check_clock_dirty(void)
     return changed;
 }
 
-uint32_t ca_render_server_reap_dead_contexts(void)
-{
+uint32_t ca_render_server_reap_dead_contexts(void) {
     uint32_t reaped = 0;
     int had_nodes = 0;
     pthread_mutex_lock(&g_ca_lock);
@@ -2709,8 +2601,7 @@ uint32_t ca_render_server_reap_dead_contexts(void)
     return reaped;
 }
 
-static uint64_t compute_p99_us_locked(void)
-{
+static uint64_t compute_p99_us_locked(void) {
     uint32_t n = g_disp.perf_ring_count;
     if (n == 0)
         return 0;
@@ -2728,20 +2619,19 @@ static uint64_t compute_p99_us_locked(void)
         tmp[j + 1] = k;
     }
     uint32_t idx = (n * 99u) / 100u;
-    if (idx >= n) idx = n - 1;
+    if (idx >= n)
+        idx = n - 1;
     return tmp[idx];
 }
 
-void ca_render_server_record_teardown_us(uint64_t us)
-{
+void ca_render_server_record_teardown_us(uint64_t us) {
     pthread_mutex_lock(&g_ca_lock);
     g_disp.perf_last_teardown_us = us;
     g_disp.perf_dead_cleanups++;
     pthread_mutex_unlock(&g_ca_lock);
 }
 
-void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out)
-{
+void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out) {
     if (out == NULL)
         return;
     pthread_mutex_lock(&g_ca_lock);
@@ -2792,13 +2682,12 @@ void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out)
 static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_clip dirty,
                                          const ca_window_snapshot_t *wins, size_t nwins,
                                          const ca_desktop_snapshot_t *desk,
-                                         const struct ca_chrome_lut *lut)
-{
+                                         const struct ca_chrome_lut *lut) {
     /* 1. Wallpaper strictly inside dirty rect */
     draw_desktop_wallpaper_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty);
 
     /* 2. Z-ordered windows intersecting dirty rect (excluding menubar extras) */
-    sl_clip_rect_t sl_dirty = { dirty.x0, dirty.y0, dirty.x1, dirty.y1 };
+    sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
     for (size_t i = 0; i < nwins; i++) {
         if (wins[i].menubar_extra)
             continue;
@@ -2808,11 +2697,9 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
                           (wins[i].shadow_custom && wins[i].shadow_std_dev > 0.0f &&
                            wins[i].shadow_density > 0.0f));
         ca_dirty_rect_t wb;
-        ca_window_visual_bounds_ex(wins[i].x, wins[i].y,
-                                   wins[i].w, wins[i].h,
-                                   wins[i].titled, has_shadow, &wb);
-        struct ca_clip wclip = clip_intersect(
-            dirty, (struct ca_clip){ wb.x0, wb.y0, wb.x1, wb.y1 });
+        ca_window_visual_bounds_ex(wins[i].x, wins[i].y, wins[i].w, wins[i].h, wins[i].titled,
+                                   has_shadow, &wb);
+        struct ca_clip wclip = clip_intersect(dirty, (struct ca_clip){wb.x0, wb.y0, wb.x1, wb.y1});
         if (wclip.x0 >= wclip.x1 || wclip.y0 >= wclip.y1)
             continue;
 
@@ -2822,12 +2709,12 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         int32_t fw = wins[i].w;
         int32_t fh = wins[i].titled ? (wins[i].h + tb_h) : wins[i].h;
         float cr = sl_backdrop_resolve_corner_radius(wins[i].backdrop_material,
-                                                     wins[i].backdrop_corner_radius,
-                                                     wins[i].titled,
+                                                     wins[i].backdrop_corner_radius, wins[i].titled,
                                                      g_disp.backing_scale);
-        int eff_dark = (wins[i].backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT) ? 0 :
-                       (wins[i].backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK)  ? 1 :
-                       desk->dark_mode;
+        int eff_dark = (wins[i].backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT) ? 0
+                       : (wins[i].backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK)
+                           ? 1
+                           : desk->dark_mode;
 
         /* Adaptive fast shadow during active drag/resize at 2x HiDPI (or x86_64 TCG):
          * uses O(border) 9-slice LUT shadow while dragging to keep 2560x1600 frames
@@ -2840,14 +2727,15 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
          *    ROI samples clean unshadowed background with zero self-shadow bleed). */
         if (has_backdrop) {
             if (tcg_fast) {
-                struct ca_clip bclip = clip_intersect(
-                    dirty, (struct ca_clip){ fx, fy, fx + fw, fy + fh });
+                struct ca_clip bclip =
+                    clip_intersect(dirty, (struct ca_clip){fx, fy, fx + fw, fy + fh});
                 if (bclip.x0 < bclip.x1 && bclip.y0 < bclip.y1) {
                     uint8_t tr = eff_dark ? 0x1F : 0xF3;
                     uint8_t tg = eff_dark ? 0x1D : 0xEF;
                     uint8_t tb = eff_dark ? 0x1A : 0xE6;
                     uint32_t ta = (uint32_t)(0.92f * wins[i].alpha * 255.0f);
-                    if (ta > 255u) ta = 255u;
+                    if (ta > 255u)
+                        ta = 255u;
                     uint32_t ia = 255u - ta;
                     for (int y = bclip.y0; y < bclip.y1; y++) {
                         uint8_t *row = base + (size_t)y * bpr + (size_t)bclip.x0 * 4u;
@@ -2860,33 +2748,29 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
                     }
                 }
             } else {
-                sl_backdrop_apply_bgra(base, g_disp.width, g_disp.height,
-                                       (uint32_t)bpr, sl_dirty, wins[i].wid,
-                                       fx, fy, fw, fh,
-                                       wins[i].backdrop_material, eff_dark,
-                                       wins[i].backdrop_blur_radius, cr,
-                                       wins[i].backdrop_tint_opacity,
-                                       wins[i].alpha, g_disp.backing_scale);
+                sl_backdrop_apply_bgra(
+                    base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty, wins[i].wid, fx, fy,
+                    fw, fh, wins[i].backdrop_material, eff_dark, wins[i].backdrop_blur_radius, cr,
+                    wins[i].backdrop_tint_opacity, wins[i].alpha, g_disp.backing_scale);
             }
         }
 
         /* B. Genuine two-layer soft drop shadow (masked strictly outside contour) */
         if (has_shadow) {
             if (tcg_fast) {
-                draw_9slice_shadow_bgra(base, (uint32_t)bpr, dirty,
-                                        fx, fy, fw, fh, wins[i].focused, lut);
+                draw_9slice_shadow_bgra(base, (uint32_t)bpr, dirty, fx, fy, fw, fh, wins[i].focused,
+                                        lut);
             } else {
                 sl_shadow_params_t sp;
-                sp.focused  = wins[i].focused;
-                sp.custom   = wins[i].shadow_custom;
-                sp.std_dev  = wins[i].shadow_std_dev;
-                sp.density  = wins[i].shadow_density;
+                sp.focused = wins[i].focused;
+                sp.custom = wins[i].shadow_custom;
+                sp.std_dev = wins[i].shadow_std_dev;
+                sp.density = wins[i].shadow_density;
                 sp.offset_x = wins[i].shadow_offset_x;
                 sp.offset_y = wins[i].shadow_offset_y;
-                sp.flags    = wins[i].shadow_flags;
-                sl_draw_two_layer_shadow_bgra(base, g_disp.width, g_disp.height,
-                                              (uint32_t)bpr, sl_dirty,
-                                              fx, fy, fw, fh, cr, &sp, wins[i].alpha,
+                sp.flags = wins[i].shadow_flags;
+                sl_draw_two_layer_shadow_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr,
+                                              sl_dirty, fx, fy, fw, fh, cr, &sp, wins[i].alpha,
                                               g_disp.backing_scale);
             }
         }
@@ -2899,10 +2783,7 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
          * For Alacritty (whose AppKit NSThemeFrame draws a 32pt client titlebar
          * inside its IOSurface), crop the top 32pt so only the single crisp
          * server-side Harmony titlebar is shown without stretching or double chrome. */
-        struct ca_clip wr = {
-            wins[i].x, wins[i].y,
-            wins[i].x + wins[i].w, wins[i].y + wins[i].h
-        };
+        struct ca_clip wr = {wins[i].x, wins[i].y, wins[i].x + wins[i].w, wins[i].y + wins[i].h};
         struct ca_clip clip = clip_intersect(dirty, wr);
         if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
             int32_t crop_top = 0;
@@ -2914,32 +2795,25 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
             }
             if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
                 extern void sl_blit_iosurface_rounded_cropped_bgra(
-                    uint8_t *dst_base, uint32_t dst_stride, sl_clip_rect_t clip,
-                    int32_t rx0, int32_t ry0, int32_t rw, int32_t rh,
-                    IOSurfaceRef src, float opacity, float corner_radius,
-                    int clip_top_corners, int clip_bottom_corners,
+                    uint8_t *dst_base, uint32_t dst_stride, sl_clip_rect_t clip, int32_t rx0,
+                    int32_t ry0, int32_t rw, int32_t rh, IOSurfaceRef src, float opacity,
+                    float corner_radius, int clip_top_corners, int clip_bottom_corners,
                     int32_t crop_top_px, int32_t crop_bottom_px);
-                sl_clip_rect_t sc = { clip.x0, clip.y0, clip.x1, clip.y1 };
+                sl_clip_rect_t sc = {clip.x0, clip.y0, clip.x1, clip.y1};
                 sl_blit_iosurface_rounded_cropped_bgra(
-                    base, (uint32_t)bpr, sc,
-                    wins[i].x, wins[i].y,
-                    wins[i].w, wins[i].h,
-                    wins[i].surface, wins[i].alpha,
-                    cr, wins[i].titled ? 0 : 1, 1, crop_top, crop_bot);
+                    base, (uint32_t)bpr, sc, wins[i].x, wins[i].y, wins[i].w, wins[i].h,
+                    wins[i].surface, wins[i].alpha, cr, wins[i].titled ? 0 : 1, 1, crop_top,
+                    crop_bot);
             } else {
-                blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip,
-                                        wins[i].x, wins[i].y,
-                                        wins[i].w, wins[i].h,
-                                        wins[i].surface, wins[i].alpha);
+                blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip, wins[i].x, wins[i].y, wins[i].w,
+                                        wins[i].h, wins[i].surface, wins[i].alpha);
             }
         }
 
         /* E. Crisp 1px specular inner rim + subtle outer hairline */
         if (has_backdrop || wins[i].titled) {
-            sl_draw_specular_rim_bgra(base, g_disp.width, g_disp.height,
-                                      (uint32_t)bpr, sl_dirty,
-                                      fx, fy, fw, fh, cr,
-                                      eff_dark, wins[i].focused, wins[i].alpha,
+            sl_draw_specular_rim_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty,
+                                      fx, fy, fw, fh, cr, eff_dark, wins[i].focused, wins[i].alpha,
                                       g_disp.backing_scale);
         }
     }
@@ -2947,13 +2821,13 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     /* 3. CARenderServer layer-tree contexts clipped to dirty rect */
     for (int i = 0; i < CA_MAX_CONTEXTS; i++) {
         if (g_contexts[i].used && g_contexts[i].node_count > 0) {
-            composite_context_into_buffer_clipped(
-                &g_contexts[i], base, (uint32_t)bpr, 0, 0, dirty);
+            composite_context_into_buffer_clipped(&g_contexts[i], base, (uint32_t)bpr, 0, 0, dirty);
         }
     }
 
     /* 4. Top menu bar (26pt -> 26px @ 1x, 52px @ 2x) */
-    if (!(desk->login_mode && !desk->session_ready) && dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
+    if (!(desk->login_mode && !desk->session_ready) &&
+        dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
         draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, desk);
     }
 
@@ -2962,17 +2836,13 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         for (size_t i = 0; i < nwins; i++) {
             if (!wins[i].menubar_extra)
                 continue;
-            struct ca_clip wr = {
-                wins[i].x, wins[i].y,
-                wins[i].x + wins[i].w, wins[i].y + wins[i].h
-            };
+            struct ca_clip wr = {wins[i].x, wins[i].y, wins[i].x + wins[i].w,
+                                 wins[i].y + wins[i].h};
             struct ca_clip clip = clip_intersect(dirty, wr);
             if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1)
                 continue;
-            blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip,
-                                    wins[i].x, wins[i].y,
-                                    wins[i].w, wins[i].h,
-                                    wins[i].surface, wins[i].alpha);
+            blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip, wins[i].x, wins[i].y, wins[i].w,
+                                    wins[i].h, wins[i].surface, wins[i].alpha);
         }
     }
 
@@ -2983,8 +2853,7 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
 
     /* 4d. Cmd+Tab frosted MRU switcher HUD overlay if active */
     if (desk->switcher_active && desk->switcher_count > 0) {
-        draw_app_switcher_bgra(base, g_disp.width, g_disp.height,
-                               (uint32_t)bpr, dirty, desk, lut);
+        draw_app_switcher_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, desk, lut);
     }
 
     /* 4e. Cross-process drag-and-drop overlay surface (0.78 alpha) */
@@ -2997,7 +2866,7 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         int cx = desk->cursor_x;
         int cy = desk->cursor_y;
         int pad = (g_disp.backing_scale >= 1.5f) ? 68 : 36;
-        struct ca_clip cb = { cx - 16, cy - 16, cx + pad, cy + pad };
+        struct ca_clip cb = {cx - 16, cy - 16, cx + pad, cy + pad};
         struct ca_clip ci = clip_intersect(dirty, cb);
         if (ci.x0 < ci.x1 && ci.y0 < ci.y1) {
             draw_cursor_bgra(base, (uint32_t)bpr, dirty, cx, cy, desk);
@@ -3009,11 +2878,8 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     }
 }
 
-int ca_render_server_composite_dirty(uint32_t *out_present_seq,
-                                     uint32_t *out_crc,
-                                     uint32_t *out_disp_w,
-                                     uint32_t *out_disp_h)
-{
+int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_crc,
+                                     uint32_t *out_disp_w, uint32_t *out_disp_h) {
     int valid = 0;
     int full_dmg = 0;
     int nrects = 0;
@@ -3024,7 +2890,8 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
         valid = 1;
         full_dmg = g_dmg_full;
         nrects = g_dmg_count;
-        if (nrects > CA_MAX_DIRTY_RECTS) nrects = CA_MAX_DIRTY_RECTS;
+        if (nrects > CA_MAX_DIRTY_RECTS)
+            nrects = CA_MAX_DIRTY_RECTS;
         for (int i = 0; i < nrects; i++)
             rects[i] = g_dmg_rects[i];
         g_dmg_valid = 0;
@@ -3036,10 +2903,14 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
     if (!valid) {
         pthread_mutex_lock(&g_ca_lock);
         ca_display_probe_locked();
-        if (out_present_seq != NULL) *out_present_seq = g_disp.present_seq;
-        if (out_crc != NULL) *out_crc = g_disp.last_frame_crc;
-        if (out_disp_w != NULL) *out_disp_w = g_disp.width;
-        if (out_disp_h != NULL) *out_disp_h = g_disp.height;
+        if (out_present_seq != NULL)
+            *out_present_seq = g_disp.present_seq;
+        if (out_crc != NULL)
+            *out_crc = g_disp.last_frame_crc;
+        if (out_disp_w != NULL)
+            *out_disp_w = g_disp.width;
+        if (out_disp_h != NULL)
+            *out_disp_h = g_disp.height;
         pthread_mutex_unlock(&g_ca_lock);
         return 0;
     }
@@ -3062,7 +2933,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
     clock_gettime(CLOCK_MONOTONIC, &t_start);
     if (g_disp.available && g_disp.comp_surface != NULL) {
         const struct ca_chrome_lut *lut = get_chrome_lut(g_disp.backing_scale);
-        struct ca_clip full = { 0, 0, (int)g_disp.width, (int)g_disp.height };
+        struct ca_clip full = {0, 0, (int)g_disp.width, (int)g_disp.height};
         static int s_prev_switcher_active = 0;
         int switcher_edge = (desk.switcher_active != s_prev_switcher_active);
         s_prev_switcher_active = desk.switcher_active;
@@ -3075,19 +2946,23 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
             g_disp.perf_full_flushes++;
         } else {
             for (int i = 0; i < nrects; i++) {
-                struct ca_clip c = clip_intersect(full, (struct ca_clip){
-                    rects[i].x0, rects[i].y0, rects[i].x1, rects[i].y1
-                });
+                struct ca_clip c = clip_intersect(
+                    full, (struct ca_clip){rects[i].x0, rects[i].y0, rects[i].x1, rects[i].y1});
                 /* Expand Cmd+Tab HUD dirty band vertically so two-layer drop shadow
                  * never clips at the 120px switcher band on open or dismiss */
-                if ((desk.switcher_active || switcher_edge) && c.x0 == 0 && c.x1 == (int)g_disp.width) {
+                if ((desk.switcher_active || switcher_edge) && c.x0 == 0 &&
+                    c.x1 == (int)g_disp.width) {
                     int hy0 = ((int)g_disp.height - 118) / 2 - 40;
                     int hy1 = ((int)g_disp.height + 118) / 2 + 68;
                     int32_t mb_h_hud = ca_scaled_menubar_h(g_disp.backing_scale);
-                    if (hy0 < mb_h_hud) hy0 = mb_h_hud;
-                    if (hy1 > (int)g_disp.height) hy1 = (int)g_disp.height;
-                    if (c.y0 > hy0) c.y0 = hy0;
-                    if (c.y1 < hy1) c.y1 = hy1;
+                    if (hy0 < mb_h_hud)
+                        hy0 = mb_h_hud;
+                    if (hy1 > (int)g_disp.height)
+                        hy1 = (int)g_disp.height;
+                    if (c.y0 > hy0)
+                        c.y0 = hy0;
+                    if (c.y1 < hy1)
+                        c.y1 = hy1;
                 }
                 if (c.x0 < c.x1 && c.y0 < c.y1)
                     clips[nclips++] = c;
@@ -3124,10 +2999,9 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                         vk_clips[i].x1 = clips[i].x1;
                         vk_clips[i].y1 = clips[i].y1;
                     }
-                    vk_used = sl_vk_comp_composite_frame(
-                        base, (uint32_t)bpr, vk_clips, nclips,
-                        wins, nwins, &desk, g_disp.backing_scale,
-                        &presented_via_blob);
+                    vk_used = sl_vk_comp_composite_frame(base, (uint32_t)bpr, vk_clips, nclips,
+                                                         wins, nwins, &desk, g_disp.backing_scale,
+                                                         &presented_via_blob);
                     if (vk_used) {
                         sl_vk_comp_get_stats(&vk_after);
                         if (vk_after.dirty_pixels_copied >= vk_before.dirty_pixels_copied)
@@ -3147,20 +3021,24 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                                         &g_contexts[ci], base, (uint32_t)bpr, 0, 0, dirty);
                                 }
                             }
-                            if (!(desk.login_mode && !desk.session_ready) && dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
-                                draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, &desk);
+                            if (!(desk.login_mode && !desk.session_ready) &&
+                                dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
+                                draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr,
+                                                  dirty, &desk);
                             }
                             if (!(desk.login_mode && !desk.session_ready)) {
                                 for (size_t wi = 0; wi < nwins; wi++) {
-                                    if (!wins[wi].menubar_extra) continue;
-                                    struct ca_clip wr = { wins[wi].x, wins[wi].y,
-                                                          wins[wi].x + wins[wi].w, wins[wi].y + wins[wi].h };
+                                    if (!wins[wi].menubar_extra)
+                                        continue;
+                                    struct ca_clip wr = {wins[wi].x, wins[wi].y,
+                                                         wins[wi].x + wins[wi].w,
+                                                         wins[wi].y + wins[wi].h};
                                     struct ca_clip clip = clip_intersect(dirty, wr);
                                     if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
                                         blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip,
-                                                                wins[wi].x, wins[wi].y,
-                                                                wins[wi].w, wins[wi].h,
-                                                                wins[wi].surface, wins[wi].alpha);
+                                                                wins[wi].x, wins[wi].y, wins[wi].w,
+                                                                wins[wi].h, wins[wi].surface,
+                                                                wins[wi].alpha);
                                     }
                                 }
                             }
@@ -3176,7 +3054,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
                             }
                             if (desk.cursor_visible && !g_disp.hw_cursor_ready) {
                                 int cx = desk.cursor_x, cy = desk.cursor_y;
-                                struct ca_clip cb = { cx - 10, cy - 10, cx + 24, cy + 24 };
+                                struct ca_clip cb = {cx - 10, cy - 10, cx + 24, cy + 24};
                                 struct ca_clip ci = clip_intersect(dirty, cb);
                                 if (ci.x0 < ci.x1 && ci.y0 < ci.y1)
                                     draw_cursor_bgra(base, (uint32_t)bpr, dirty, cx, cy, &desk);
@@ -3282,12 +3160,17 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
             g_disp.perf_anim_frames++;
         g_disp.perf_last_us = dt_us;
         g_disp.perf_total_us += dt_us;
-        if (dt_us > g_disp.perf_max_us) g_disp.perf_max_us = dt_us;
-        g_disp.perf_ring_us[g_disp.perf_ring_idx] = dt_us;
-        g_disp.perf_ring_idx = (g_disp.perf_ring_idx + 1u) & 511u;
-        if (g_disp.perf_ring_count < 512u) g_disp.perf_ring_count++;
+        if (dt_us > g_disp.perf_max_us)
+            g_disp.perf_max_us = dt_us;
+        if (g_disp.perf_frames > 1) {
+            g_disp.perf_ring_us[g_disp.perf_ring_idx] = dt_us;
+            g_disp.perf_ring_idx = (g_disp.perf_ring_idx + 1u) & 511u;
+            if (g_disp.perf_ring_count < 512u)
+                g_disp.perf_ring_count++;
+        }
         g_disp.perf_last_dirty_rects = flushed_rects;
-        if (flushed_rects > g_disp.perf_max_dirty_rects) g_disp.perf_max_dirty_rects = flushed_rects;
+        if (flushed_rects > g_disp.perf_max_dirty_rects)
+            g_disp.perf_max_dirty_rects = flushed_rects;
         g_disp.perf_total_dirty_rects += flushed_rects;
         int is_small_dirty = (total_dirty_w <= 128 && total_dirty_h <= 128);
         if (is_small_dirty) {
@@ -3298,18 +3181,17 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
             uint64_t avg_us = g_disp.perf_total_us / g_disp.perf_frames;
             uint64_t p99_us = compute_p99_us_locked();
             uint64_t cavg_us = g_disp.perf_cursor_frames
-                ? (g_disp.perf_cursor_total_us / g_disp.perf_cursor_frames) : 0;
-            fprintf(stderr, "NEON-CA perf frames=%llu avg_us=%llu p99_us=%llu max_us=%llu rects=%u max_rects=%u full=%llu cursor_avg_us=%llu last_dirty=%dx%d backend=%s hw_cursor_moves=%llu blur_buf_bytes=%zu\n",
-                    (unsigned long long)g_disp.perf_frames,
-                    (unsigned long long)avg_us,
-                    (unsigned long long)p99_us,
-                    (unsigned long long)g_disp.perf_max_us,
-                    flushed_rects,
-                    g_disp.perf_max_dirty_rects,
-                    (unsigned long long)g_disp.perf_full_flushes,
-                    (unsigned long long)cavg_us,
-                    total_dirty_w, total_dirty_h,
-                    sl_vk_comp_backend_name(),
+                                   ? (g_disp.perf_cursor_total_us / g_disp.perf_cursor_frames)
+                                   : 0;
+            fprintf(stderr,
+                    "NEON-CA perf frames=%llu avg_us=%llu p99_us=%llu max_us=%llu rects=%u "
+                    "max_rects=%u full=%llu cursor_avg_us=%llu last_dirty=%dx%d backend=%s "
+                    "hw_cursor_moves=%llu blur_buf_bytes=%zu\n",
+                    (unsigned long long)g_disp.perf_frames, (unsigned long long)avg_us,
+                    (unsigned long long)p99_us, (unsigned long long)g_disp.perf_max_us,
+                    flushed_rects, g_disp.perf_max_dirty_rects,
+                    (unsigned long long)g_disp.perf_full_flushes, (unsigned long long)cavg_us,
+                    total_dirty_w, total_dirty_h, sl_vk_comp_backend_name(),
                     (unsigned long long)g_disp.hw_cursor_moves,
                     sl_vk_comp_is_active() ? sl_vk_comp_blur_buffer_bytes()
                                            : sl_backdrop_blur_buffer_bytes());
@@ -3336,26 +3218,23 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq,
     return presented;
 }
 
-int ca_render_server_composite_and_present(uint32_t *out_present_seq,
-                                           uint32_t *out_crc,
-                                           uint32_t *out_disp_w,
-                                           uint32_t *out_disp_h)
-{
+int ca_render_server_composite_and_present(uint32_t *out_present_seq, uint32_t *out_crc,
+                                           uint32_t *out_disp_w, uint32_t *out_disp_h) {
     ca_damage_mark_full();
-    return ca_render_server_composite_dirty(out_present_seq, out_crc,
-                                            out_disp_w, out_disp_h);
+    return ca_render_server_composite_dirty(out_present_seq, out_crc, out_disp_w, out_disp_h);
 }
 
 /* Monotonic 60Hz (16.67ms) frame-paced compositor loop using mach_wait_until:
  * coalesces consecutive pointer moves and dirty rects between ticks and sleeps
  * in kqueue at ~0% CPU when idle. */
-void ca_render_server_run_compositor_loop(void)
-{
+void ca_render_server_run_compositor_loop(void) {
     ca_damage_init();
-    mach_timebase_info_data_t tb = { 1, 1 };
+    mach_timebase_info_data_t tb = {1, 1};
     (void)mach_timebase_info(&tb);
-    if (tb.numer == 0) tb.numer = 1;
-    if (tb.denom == 0) tb.denom = 1;
+    if (tb.numer == 0)
+        tb.numer = 1;
+    if (tb.denom == 0)
+        tb.denom = 1;
     const uint64_t kFrameTicks = (16666667ULL * (uint64_t)tb.denom) / (uint64_t)tb.numer;
     uint64_t next_deadline = 0;
 
@@ -3437,8 +3316,7 @@ uint32_t ca_render_server_capture_count(void) {
     return count;
 }
 
-static void handle_comp_stats(mach_msg_header_t *h)
-{
+static void handle_comp_stats(mach_msg_header_t *h) {
     ca_msg_comp_stats_rep_t rep;
     memset(&rep, 0, sizeof(rep));
     ca_render_server_get_comp_stats(&rep);
@@ -3465,26 +3343,22 @@ static void handle_capture_client(mach_msg_header_t *h) {
     send_reply(&rep.header, h->msgh_remote_port, CA_MSG_CAPTURE_CLIENT, sizeof(rep));
 }
 
-static void handle_present_surf_port(mach_msg_header_t *h)
-{
+static void handle_present_surf_port(mach_msg_header_t *h) {
     ca_msg_present_port_req_t *req = (ca_msg_present_port_req_t *)h;
     ca_msg_present_rep_t rep;
     memset(&rep, 0, sizeof(rep));
 
-    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
-        req->body.msgh_descriptor_count < 1 ||
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || req->body.msgh_descriptor_count < 1 ||
         req->surface_port.name == MACH_PORT_NULL) {
         rep.status = -1;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT,
-                   sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT, sizeof(rep));
         return;
     }
 
     IOSurfaceRef surf = IOSurfaceLookupFromMachPort(req->surface_port.name);
     if (surf == NULL) {
         rep.status = -1;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT,
-                   sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT, sizeof(rep));
         return;
     }
 
@@ -3501,12 +3375,10 @@ static void handle_present_surf_port(mach_msg_header_t *h)
     pthread_mutex_unlock(&g_ca_lock);
 
     CFRelease(surf);
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT,
-               sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT, sizeof(rep));
 }
 
-static void handle_get_display_info(mach_msg_header_t *h)
-{
+static void handle_get_display_info(mach_msg_header_t *h) {
     ca_msg_dispinfo_rep_t rep;
     memset(&rep, 0, sizeof(rep));
 
@@ -3523,12 +3395,10 @@ static void handle_get_display_info(mach_msg_header_t *h)
     rep.last_frame_crc = g_disp.last_frame_crc;
     pthread_mutex_unlock(&g_ca_lock);
 
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_GET_DISPLAY_INFO,
-               sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_GET_DISPLAY_INFO, sizeof(rep));
 }
 
-static void handle_display_properties(mach_msg_header_t *h)
-{
+static void handle_display_properties(mach_msg_header_t *h) {
     ca_msg_disp_props_req_t *req = (ca_msg_disp_props_req_t *)h;
     ca_msg_disp_props_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -3536,12 +3406,17 @@ static void handle_display_properties(mach_msg_header_t *h)
     int status = 0;
     int need_notify = 0;
     int scale_changed = 0;
+    int dims_changed = 0;
     uint32_t scale_changes_now = 0;
     uint32_t active_ctx = 0;
 
     pthread_mutex_lock(&g_ca_lock);
+    uint32_t prev_w = g_disp.available ? g_disp.width : 0;
+    uint32_t prev_h = g_disp.available ? g_disp.height : 0;
     if (req->action == CA_DISP_PROP_REPROBE) {
         ca_display_probe_internal_locked(1);
+        if (g_disp.available && (g_disp.width != prev_w || g_disp.height != prev_h))
+            dims_changed = 1;
         if (ca_damage_has_pending())
             need_notify = 1;
     } else {
@@ -3580,7 +3455,8 @@ static void handle_display_properties(mach_msg_header_t *h)
     }
 
     for (int i = 0; i < CA_MAX_CONTEXTS; i++)
-        if (g_contexts[i].used) active_ctx++;
+        if (g_contexts[i].used)
+            active_ctx++;
 
     uint32_t pw = g_disp.available ? g_disp.width : CA_DEFAULT_DISP_WIDTH;
     uint32_t ph = g_disp.available ? g_disp.height : CA_DEFAULT_DISP_HEIGHT;
@@ -3601,13 +3477,15 @@ static void handle_display_properties(mach_msg_header_t *h)
     rep.active_contexts = active_ctx;
     pthread_mutex_unlock(&g_ca_lock);
 
+    if (dims_changed && pw > 0 && ph > 0)
+        sls_on_display_modeset(pw, ph);
+
     if (scale_changed) {
         /* Atomic frame relayout before replying: 0 black/torn intermediate frames */
-        ca_render_server_composite_dirty(&rep.present_seq, &rep.last_frame_crc,
-                                         NULL, NULL);
+        ca_render_server_composite_dirty(&rep.present_seq, &rep.last_frame_crc, NULL, NULL);
         sls_broadcast_scale_change(bs, scale_changes_now);
-        fprintf(stderr, "NEON-CA scale-relayout scale=%.1f changes=%u seq=%u crc=0x%08x\n",
-                bs, scale_changes_now, rep.present_seq, rep.last_frame_crc);
+        fprintf(stderr, "NEON-CA scale-relayout scale=%.1f changes=%u seq=%u crc=0x%08x\n", bs,
+                scale_changes_now, rep.present_seq, rep.last_frame_crc);
     } else if (need_notify) {
         ca_damage_notify();
     }
@@ -3618,12 +3496,10 @@ static void handle_display_properties(mach_msg_header_t *h)
     rep.active_surfaces = st.active_surfaces;
     rep.active_connections = st.active_connections;
 
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DISPLAY_PROPERTIES,
-               sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DISPLAY_PROPERTIES, sizeof(rep));
 }
 
-static void handle_display_modeset(mach_msg_header_t *h)
-{
+static void handle_display_modeset(mach_msg_header_t *h) {
     ca_msg_disp_modeset_req_t *req = (ca_msg_disp_modeset_req_t *)h;
     ca_msg_disp_props_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -3633,7 +3509,8 @@ static void handle_display_modeset(mach_msg_header_t *h)
     uint32_t active_ctx = 0;
     pthread_mutex_lock(&g_ca_lock);
     for (int i = 0; i < CA_MAX_CONTEXTS; i++)
-        if (g_contexts[i].used) active_ctx++;
+        if (g_contexts[i].used)
+            active_ctx++;
     uint32_t pw = g_disp.available ? g_disp.width : CA_DEFAULT_DISP_WIDTH;
     uint32_t ph = g_disp.available ? g_disp.height : CA_DEFAULT_DISP_HEIGHT;
     float bs = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
@@ -3658,12 +3535,10 @@ static void handle_display_modeset(mach_msg_header_t *h)
     rep.active_surfaces = st.active_surfaces;
     rep.active_connections = st.active_connections;
 
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DISPLAY_MODESET,
-               sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DISPLAY_MODESET, sizeof(rep));
 }
 
-int ca_render_server_dispatch(mach_msg_header_t *h)
-{
+int ca_render_server_dispatch(mach_msg_header_t *h) {
     switch (h->msgh_id) {
     case CA_MSG_CREATE_CONTEXT:
         handle_create_context(h);

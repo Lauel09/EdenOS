@@ -4,7 +4,8 @@ MK_WERROR = no
 MK_PIE = no
 SRCS = SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c SLVulkanCompositor.c
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-I${.CURDIR} -I${ROOT_SOURCE_DIR}/Frameworks -I${ROOT_SOURCE_DIR}/PrivateFrameworks \
+	-I${.CURDIR} -I${ROOT_SOURCE_DIR}/include -I${ROOT_SOURCE_DIR}/Frameworks \
+	-I${ROOT_SOURCE_DIR}/PrivateFrameworks \
 	-I${ROOT_SOURCE_DIR}/Libraries -I${SYSROOT_DIR}/usr/include \
 	-Wno-nullability-completeness
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
