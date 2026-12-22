@@ -31,7 +31,7 @@ WEBKIT_SRC="$THIRD_PARTY/webkit/webkit-2.54.5"
 EDEN_PLAT_SRC="$ROOT/Libraries/WebKitEngine/WPEPlatformEden"
 HOST_SDK=$(xcrun --show-sdk-path)
 JOBS=${WPE_JOBS:-4}
-PREBUILT_DIR="$BUILD_ROOT/prebuilt-cache"
+. "$ROOT/tools/lib/prebuilt-cache.sh"
 CCACHE=$(command -v ccache || true)
 
 export CCACHE_DIR="$BUILD_ROOT/ccache"
@@ -40,7 +40,6 @@ mkdir -p "$CCACHE_DIR" "$DEPS_ROOT/tarballs" "$DEPS_ROOT/src"
 
 ARCH_MODE="both"
 DO_CLEAN=0
-FROM_SOURCE=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -54,9 +53,10 @@ while [ $# -gt 0 ]; do
             ;;
         --clean)
             DO_CLEAN=1
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         --from-source)
-            FROM_SOURCE=1
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         -h|--help)
             echo "Usage: sh tools/build-wpewebkit.sh [--arch arm64|amd64|both] [--clean] [--from-source]"
@@ -92,7 +92,7 @@ fetch_tarball() {
 }
 
 # wpe-recipe-begin
-ensure_sources() {
+ensure_dep_sources() {
     fetch_tarball "libpng-1.6.47.tar.xz" "https://downloads.sourceforge.net/project/libpng/libpng16/1.6.47/libpng-1.6.47.tar.xz"
     fetch_tarball "fontconfig-2.15.0.tar.xz" "https://www.freedesktop.org/software/fontconfig/release/fontconfig-2.15.0.tar.xz"
     fetch_tarball "libepoxy-1.5.10.tar.xz" "https://download.gnome.org/sources/libepoxy/1.5/libepoxy-1.5.10.tar.xz"
@@ -128,6 +128,9 @@ if needle in s and '#define EGL_LIB "libEGL.dylib"' not in s:
     open(c, "w").write(s)
 PYEOF
 
+}
+
+ensure_webkit_source() {
     # Ensure WebKit 2.54.5 sparse checkout includes WPE/WebCore/WebKit/Skia
     if [ ! -d "$WEBKIT_SRC/.git" ]; then
         mkdir -p "$(dirname -- "$WEBKIT_SRC")"
@@ -339,7 +342,6 @@ bool shouldAllowMiniMode() { return true; }
 bool gigacageEnabledForProcess() { return true; }
 #endif
 }
-# wpe-recipe-end
 #endif
 """
     open(p, "w").write(s + stub)
@@ -532,6 +534,7 @@ if old_cr in s:
     open(p, "w").write(s.replace(old_cr, new_cr, 1))
 PYEOF
 }
+# wpe-recipe-end
 
 fixup_macho() {
     _bin="$1"
@@ -897,27 +900,20 @@ prebuilt_name() {
     _key=$({
         sed -n '/^# wpe-recipe-begin/,/^# wpe-recipe-end/p' "$ROOT/tools/build-wpewebkit.sh"
         echo "$_clang_arch|$_min_ver|$_extra_cflags|$_wk_arch_cmake|$_wk_arch_defines"
-    } | shasum -a 256 | cut -c1-12)
-    echo "$WEBKIT_TAG-$1-$_key.tar.zst"
+    })
+    prebuilt_pkg_name wpewebkit "${WEBKIT_TAG#wpewebkit-}" "$1" "$(prebuilt_recipe_hash "$_key")"
 }
 
 # Restore a cached engine build into the stage and sysroot; fails if none is usable.
 restore_prebuilt() {
-    [ "$FROM_SOURCE" -eq 0 ] && [ "$DO_CLEAN" -eq 0 ] || return 1
-    [ -f "$PREBUILT_DIR/$_pkg" ] && [ -f "$PREBUILT_DIR/$_pkg.sha256" ] || return 1
-    (cd "$PREBUILT_DIR" && shasum -a 256 -c "$_pkg.sha256" >/dev/null) || {
-        echo "warning: checksum mismatch for $_pkg; building from source" >&2
-        return 1
-    }
-    _tmp="$PREBUILT_DIR/.restore-$_arch.$$"
+    _tmp="$BUILD_ROOT/.wpe-restore-$_arch.$$"
     rm -rf "$_tmp"
     mkdir -p "$_tmp" "$_sysroot/usr/lib" "$_sysroot/usr/libexec" || return 1
-    if zstd -dc "$PREBUILT_DIR/$_pkg" | tar -xf - -C "$_tmp" &&
+    if prebuilt_try_restore "$_pkg" "$_tmp" &&
         cp -R "$_tmp/stage/" "$_stage/" &&
         cp -R "$_tmp/libexec/" "$_sysroot/usr/libexec/" &&
         cp -f "$_stage/lib/libWPEWebKit-2.0.dylib" "$_sysroot/usr/lib/libWPEWebKit-2.0.dylib"; then
         rm -rf "$_tmp"
-        echo "=== [$_arch] Reused prebuilt $_pkg ==="
         return 0
     fi
     rm -rf "$_tmp"
@@ -925,18 +921,14 @@ restore_prebuilt() {
 }
 
 pack_prebuilt() {
-    command -v zstd >/dev/null 2>&1 || { echo "warning: zstd not found; prebuilt not cached" >&2; return 0; }
-    _tmp="$PREBUILT_DIR/.pack-$_arch.$$"
+    _tmp="$BUILD_ROOT/.wpe-pack-$_arch.$$"
     rm -rf "$_tmp"
     mkdir -p "$_tmp/stage/lib" "$_tmp/stage/include" "$_tmp/libexec"
     cp -f "$_stage/lib/libWPEWebKit-2.0.dylib" "$_tmp/stage/lib/"
     cp -R "$_stage/include/wpe-webkit-2.0" "$_stage/include/wpe-platform-2.0" "$_tmp/stage/include/"
     cp -R "$_sysroot/usr/libexec/wpe-webkit-2.0" "$_tmp/libexec/"
-    tar -cf "$_tmp.tar" -C "$_tmp" stage libexec
-    zstd -q -f -T4 "$_tmp.tar" -o "$PREBUILT_DIR/$_pkg"
-    (cd "$PREBUILT_DIR" && shasum -a 256 "$_pkg" > "$_pkg.sha256")
-    rm -rf "$_tmp" "$_tmp.tar"
-    echo "=== [$_arch] Cached prebuilt $_pkg ==="
+    prebuilt_pack "$_pkg" "$_tmp"
+    rm -rf "$_tmp"
 }
 
 build_arch() {
@@ -972,6 +964,7 @@ build_arch() {
     _built=0
     if ! restore_prebuilt; then
     _built=1
+    ensure_webkit_source
     _work="$BUILD_ROOT/wpewebkit-$_arch/build"
     if [ "$DO_CLEAN" -eq 1 ]; then
         rm -rf "$_work"
@@ -1171,14 +1164,13 @@ EOF
         "$_sysroot/usr/libexec/wpe-webkit-2.0/WPENetworkProcess"
 
     if [ "$_built" -eq 1 ]; then
-        mkdir -p "$PREBUILT_DIR"
         pack_prebuilt
     fi
 
     echo "=== [$_arch] WPE WebKit 2.54.5 + WPEPlatform-Eden build & verification PASS ==="
 }
 
-ensure_sources
+ensure_dep_sources
 for _a in $ARCHES; do
     build_arch "$_a"
 done

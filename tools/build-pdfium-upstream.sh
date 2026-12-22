@@ -7,7 +7,7 @@
 # Zero duplicate vendoring: links EdenOS's existing in-tree FreeType 2.14.3,
 # libpng, libjpeg-turbo, zlib, ICU, LittleCMS 2, and newly staged OpenJPEG 2.5.4.
 #
-# Usage: tools/build-pdfium-upstream.sh [--arch arm64|amd64|both] [--clean]
+# Usage: tools/build-pdfium-upstream.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -16,6 +16,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALLS="$THIRD_PARTY/tarballs"
+. "$ROOT/tools/lib/prebuilt-cache.sh"
 
 TC="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 [ -x "$TC/usr/bin/clang" ] || TC="$BUILD_ROOT/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
@@ -40,8 +41,9 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --arch) shift; ARCH_MODE="$1" ;;
         --arch=*) ARCH_MODE="${1#--arch=}" ;;
-        --clean) CLEAN_BUILD=1 ;;
-        *) echo "Usage: $0 [--arch arm64|amd64|both] [--clean]" >&2; exit 2 ;;
+        --clean) CLEAN_BUILD=1; EDEN_PREBUILT_FROM_SOURCE=1 ;;
+        --from-source) EDEN_PREBUILT_FROM_SOURCE=1 ;;
+        *) echo "Usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -55,7 +57,7 @@ esac
 
 fetch_pinned() {
     local dst="$1" url="$2" rev="$3"
-    if [ -d "$dst/.git" ]; then
+    if [ -d "$dst/.git" ] && [ "$(git -C "$dst" rev-parse HEAD)" = "$rev" ]; then
         return 0
     fi
     rm -rf "$dst"
@@ -75,7 +77,8 @@ fetch_sources() {
     if [ ! -d "$OPENJPEG_SRC" ]; then
         tar -xzf "$TARBALLS/openjpeg-${OPENJPEG_VER}.tar.gz" -C "$THIRD_PARTY/"
     fi
-    if [ ! -d "$PDFIUM_SRC/.git" ]; then
+    if [ ! -d "$PDFIUM_SRC/.git" ] || \
+       [ "$(git -C "$PDFIUM_SRC" rev-parse --abbrev-ref HEAD)" != "$PDFIUM_BRANCH" ]; then
         echo "[fetch] Cloning PDFium ${PDFIUM_BRANCH} (BSD-3-Clause / Apache-2.0)..."
         rm -rf "$PDFIUM_SRC"
         git clone --depth 1 --branch "$PDFIUM_BRANCH" https://pdfium.googlesource.com/pdfium "$PDFIUM_SRC"
@@ -260,9 +263,18 @@ build_arch() {
     verify_binary_hygiene "$arch" "$clang_arch" "$sysroot/usr/lib/libpdfium.a" ""
 }
 
-fetch_sources
-for a in $ARCHES; do
+TC_SRC="$ROOT/Developer/Default.xctoolchain"
+RECIPE=$(prebuilt_recipe_hash "@$ROOT/tools/build-pdfium-upstream.sh" "@$ROOT/contrib/openjpeg" "@$ROOT/contrib/pdfium" \
+    "@$ROOT/Frameworks/Onyx2D/freetype" "@$ROOT/BSD/lib/libpng" "@$ROOT/BSD/lib/libjpeg" "@$TC_SRC/llvm" "@$TC_SRC/cctools")
+pkg_name() { prebuilt_pkg_name pdfium "${PDFIUM_BRANCH#chromium/}" "$1" "$RECIPE"; }
+
+prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
+[ -z "$PREBUILT_TODO" ] || fetch_sources
+for a in $PREBUILT_TODO; do
     build_arch "$a"
+    prebuilt_pack_paths "$(pkg_name "$a")" "$BUILD_ROOT" "third_party/openjpeg-$a" "third_party/pdfium-$a" \
+        "sysroot-$a/usr/lib/libopenjp2*" "sysroot-$a/usr/lib/libpdfium*" \
+        "sysroot-$a/usr/include/openjpeg-2.5" "sysroot-$a/usr/include/pdfium"
 done
 
 echo "PASS: build-pdfium-upstream.sh (${ARCH_MODE}) completed."

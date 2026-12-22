@@ -42,7 +42,7 @@ JSC_UPSTREAM_DYLIB = ${JSC_UPSTREAM_DIR}/lib/libJavaScriptCore.dylib
 # Fetch and build WebKit's JavaScriptCore the first time.
 .BEGIN:
 	[ -f ${JSC_UPSTREAM_DYLIB} ] || env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
-	    bash ${ROOT_SOURCE_DIR}/tools/build-jsc-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+	    $$(env | grep '^EDEN_PREBUILT_') bash ${ROOT_SOURCE_DIR}/tools/build-jsc-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fblocks \
 	-I${.CURDIR} -I${.CURDIR}/.. \

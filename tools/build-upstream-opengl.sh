@@ -13,7 +13,7 @@
 #        OpenGL.framework/Versions/A/Libraries/.
 #   3. Thin Apple OpenGL.framework ABI wrapper + libGL.dylib re-export.
 #
-# Usage: tools/build-upstream-opengl.sh [--arch arm64|amd64|both] [--clean]
+# Usage: tools/build-upstream-opengl.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
 
 export PATH="/opt/homebrew/opt/bison/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -22,6 +22,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
+. "$ROOT/tools/lib/prebuilt-cache.sh"
 PYLIB="$THIRD_PARTY/.mesa-pylib"
 PYBIN_DIR="$THIRD_PARTY/.mesa-bin"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
@@ -41,7 +42,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
             shift
-            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2; exit 2; }
+            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]" >&2; exit 2; }
             ARCH_MODE="$1"
             ;;
         --arch=*)
@@ -49,9 +50,13 @@ while [ $# -gt 0 ]; do
             ;;
         --clean)
             CLEAN_BUILD=1
+            EDEN_PREBUILT_FROM_SOURCE=1
+            ;;
+        --from-source)
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         *)
-            echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2
+            echo "usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]" >&2
             exit 2
             ;;
     esac
@@ -59,7 +64,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$ARCH_MODE" in
-    arm64|amd64|both) ;;
+    arm64|amd64) ARCHES="$ARCH_MODE" ;;
+    both) ARCHES="arm64 amd64" ;;
     *) echo "FAIL: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
 esac
 
@@ -378,7 +384,10 @@ stage_vulkan_headers_arch() {
     local arch="$1"
     local sysroot="$BUILD_ROOT/sysroot-$arch"
     mkdir -p "$sysroot/usr/include/vulkan" "$sysroot/usr/include/eden"
-    cp -f "$MESA_SRC/include/vulkan/"*.h "$sysroot/usr/include/vulkan/"
+    # Without a Mesa checkout these came with the prebuilt archive.
+    if [ -d "$MESA_SRC/include/vulkan" ]; then
+        cp -f "$MESA_SRC/include/vulkan/"*.h "$sysroot/usr/include/vulkan/"
+    fi
     if [ -d "$MESA_SRC/include/vk_video" ]; then
         mkdir -p "$sysroot/usr/include/vk_video"
         cp -f "$MESA_SRC/include/vk_video/"*.h "$sysroot/usr/include/vk_video/"
@@ -453,28 +462,10 @@ EOF
 EOF
 }
 
-build_mesa_arch() {
-    local arch="$1"
-    local clang_arch="$arch"
-    local meson_cpu_family="aarch64"
-    local meson_cpu="aarch64"
-    local min_ver="11.0"
-    if [ "$arch" = "amd64" ]; then
-        clang_arch="x86_64"
-        meson_cpu_family="x86_64"
-        meson_cpu="x86_64"
-        min_ver="10.15"
-    fi
-
+compile_mesa_arch() {
+    local arch="$1" clang_arch="$2" meson_cpu_family="$3" meson_cpu="$4" min_ver="$5"
     local sysroot="$BUILD_ROOT/sysroot-$arch"
     local mesa_build="$THIRD_PARTY/mesa-build-$arch"
-    [ -d "$sysroot/usr/lib" ] || { echo "FAIL: missing sysroot $sysroot" >&2; exit 1; }
-    # SwiftShader is an optional last-resort fallback and is not built from this tree.
-    [ -f "$sysroot/usr/lib/libvk_swiftshader.dylib" ] || \
-        echo "note: no libvk_swiftshader.dylib in sysroot; Vulkan will not have the SwiftShader fallback"
-
-    # Build Vulkan loader first so headers and /usr/lib/libvulkan.1.dylib are staged
-    build_vulkan_loader_arch "$arch"
 
     if [ "$CLEAN_BUILD" -eq 1 ]; then
         rm -rf "$mesa_build"
@@ -602,7 +593,46 @@ EOF
     for lib in libglapi.0.dylib "libgallium-${MESA_VER}.dylib" libEGL.1.dylib; do
         codesign --force --sign - "$stage_dir/$lib" 2>/dev/null || true
     done
+}
 
+build_mesa_arch() {
+    local arch="$1"
+    local clang_arch="$arch"
+    local meson_cpu_family="aarch64"
+    local meson_cpu="aarch64"
+    local min_ver="11.0"
+    if [ "$arch" = "amd64" ]; then
+        clang_arch="x86_64"
+        meson_cpu_family="x86_64"
+        meson_cpu="x86_64"
+        min_ver="10.15"
+    fi
+
+    local sysroot="$BUILD_ROOT/sysroot-$arch"
+    local mesa_build="$THIRD_PARTY/mesa-build-$arch"
+    [ -d "$sysroot/usr/lib" ] || { echo "FAIL: missing sysroot $sysroot" >&2; exit 1; }
+    # SwiftShader is an optional last-resort fallback and is not built from this tree.
+    [ -f "$sysroot/usr/lib/libvk_swiftshader.dylib" ] || \
+        echo "note: no libvk_swiftshader.dylib in sysroot; Vulkan will not have the SwiftShader fallback"
+
+    local pkg have_prebuilt=0
+    pkg=$(prebuilt_pkg_name mesa "$MESA_VER" "$arch" "$RECIPE")
+    if prebuilt_try_restore "$pkg" "$BUILD_ROOT"; then
+        have_prebuilt=1
+    else
+        CLEAN_BUILD=1 # never cache leftovers of an older recipe under this one's hash
+        setup_meson_tools
+        fetch_and_patch_mesa
+    fi
+
+    # Build Vulkan loader first so headers and /usr/lib/libvulkan.1.dylib are staged
+    build_vulkan_loader_arch "$arch"
+
+    if [ "$have_prebuilt" -eq 0 ]; then
+        compile_mesa_arch "$arch" "$clang_arch" "$meson_cpu_family" "$meson_cpu" "$min_ver"
+    fi
+
+    local stage_dir="$sysroot/$FW_LIBS_REL"
     echo "[mesa-$arch] Building thin Apple OpenGL.framework wrapper..."
     build_opengl_framework_arch "$arch"
 
@@ -639,6 +669,13 @@ EOF
         done
         printf "  OK  %-72s arch=%-6s id=%s\n" "${b#$sysroot}" "$la" "$id"
     done
+
+    if [ "$have_prebuilt" -eq 0 ]; then
+        prebuilt_pack_paths "$pkg" "$BUILD_ROOT" "sysroot-$arch/usr/lib/libvulkan_virtio.dylib" \
+            "sysroot-$arch/usr/include/vulkan" "sysroot-$arch/usr/include/vk_video" \
+            "sysroot-$arch/$FW_LIBS_REL/libEGL*" "sysroot-$arch/$FW_LIBS_REL/libgallium-*" \
+            "sysroot-$arch/$FW_LIBS_REL/libglapi*"
+    fi
 }
 
 build_opengl_framework_arch() {
@@ -727,14 +764,9 @@ EOF
     ln -sfn "Versions/Current/Resources" "$fw_dir/Resources"
 }
 
-setup_meson_tools
-fetch_and_patch_mesa
-
-if [ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_mesa_arch arm64
-fi
-if [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_mesa_arch amd64
-fi
+RECIPE=$(prebuilt_recipe_hash "@$ROOT/tools/build-upstream-opengl.sh" "@$MESA_PATCH_DIR")
+for arch in $ARCHES; do
+    build_mesa_arch "$arch"
+done
 
 echo "=== build-upstream-opengl.sh DONE (arch=$ARCH_MODE, Mesa=${MESA_VER}) ==="

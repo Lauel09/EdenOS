@@ -9,7 +9,7 @@
 #   /Users/ariya/eden-os/build/jsc-arm64/{lib,bin,include,build} (arm64)
 #   /Users/ariya/eden-os/build/jsc-amd64/{lib,bin,include,build} (x86_64)
 #
-# Usage: tools/build-jsc-upstream.sh [--arch arm64|amd64|both] [--clean]
+# Usage: tools/build-jsc-upstream.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
 
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
@@ -17,6 +17,7 @@ CCACHE=$(command -v ccache || true)
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+. "$ROOT/tools/lib/prebuilt-cache.sh"
 WEBKIT_TAG="wpewebkit-2.54.5"
 WEBKIT_REPO="https://github.com/WebKit/WebKit.git"
 WEBKIT_SRC="$BUILD_ROOT/third_party/webkit/webkit-2.54.5"
@@ -33,7 +34,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
             shift
-            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2; exit 2; }
+            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]" >&2; exit 2; }
             ARCH_MODE="$1"
             ;;
         --arch=*)
@@ -41,9 +42,13 @@ while [ $# -gt 0 ]; do
             ;;
         --clean)
             CLEAN_BUILD=1
+            EDEN_PREBUILT_FROM_SOURCE=1
+            ;;
+        --from-source)
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         *)
-            echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2
+            echo "usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]" >&2
             exit 2
             ;;
     esac
@@ -51,7 +56,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$ARCH_MODE" in
-    arm64|amd64|both) ;;
+    arm64|amd64) ARCHES="$ARCH_MODE" ;;
+    both) ARCHES="arm64 amd64" ;;
     *) echo "FAIL: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
 esac
 
@@ -192,41 +198,40 @@ build_arch() {
     local c_flags="$extra_flags"
     local cxx_flags="$extra_flags"
 
-    if [ ! -f "$work/build.ninja" ] || [ "$CLEAN_BUILD" -eq 1 ]; then
-        cmake -S "$WEBKIT_SRC" -B "$work" \
-            -G Ninja \
-            -DPORT=JSCOnly \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_SYSTEM_NAME=Darwin \
-            -DCMAKE_SYSTEM_PROCESSOR="$clang_arch" \
-            -DCMAKE_OSX_ARCHITECTURES="$clang_arch" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET="$min_ver" \
-            -DCMAKE_OSX_SYSROOT="$HOST_SDK" \
-            -DCMAKE_C_COMPILER=/usr/bin/clang \
-            -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
-            -DCMAKE_C_COMPILER_LAUNCHER="$CCACHE" \
-            -DCMAKE_CXX_COMPILER_LAUNCHER="$CCACHE" \
-            -DCMAKE_C_FLAGS="$c_flags" \
-            -DCMAKE_CXX_FLAGS="$cxx_flags" \
-            -DICU_INCLUDE_DIRS="$sysroot/usr/include" \
-            -DICU_I18N_LIBRARY="$sysroot/usr/lib/libicucore.A.dylib" \
-            -DICU_UC_LIBRARY="$sysroot/usr/lib/libicucore.A.dylib" \
-            -DICU_DATA_LIBRARY="$sysroot/usr/lib/libicucore.A.dylib" \
-            -DENABLE_JIT=ON \
-            -DENABLE_DFG_JIT=ON \
-            -DENABLE_FTL_JIT=ON \
-            -DENABLE_WEBASSEMBLY=ON \
-            -DENABLE_WEBASSEMBLY_BBQJIT=ON \
-            -DENABLE_WEBASSEMBLY_OMGJIT=ON \
-            -DUSE_SYSTEM_MALLOC=OFF \
-            -DENABLE_API_TESTS=OFF \
-            -DENABLE_MINIBROWSER=OFF \
-            -DENABLE_REMOTE_INSPECTOR=OFF \
-            -DCMAKE_SHARED_LINKER_FLAGS="$link_flags" \
-            -DCMAKE_EXE_LINKER_FLAGS="$link_flags" \
-            -DCMAKE_INSTALL_NAME_DIR="/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Libraries" \
-            -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON
-    fi
+    # Always reconfigure: the result is cached under the current recipe's hash.
+    cmake -S "$WEBKIT_SRC" -B "$work" \
+        -G Ninja \
+        -DPORT=JSCOnly \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_SYSTEM_NAME=Darwin \
+        -DCMAKE_SYSTEM_PROCESSOR="$clang_arch" \
+        -DCMAKE_OSX_ARCHITECTURES="$clang_arch" \
+        -DCMAKE_OSX_DEPLOYMENT_TARGET="$min_ver" \
+        -DCMAKE_OSX_SYSROOT="$HOST_SDK" \
+        -DCMAKE_C_COMPILER=/usr/bin/clang \
+        -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+        -DCMAKE_C_COMPILER_LAUNCHER="$CCACHE" \
+        -DCMAKE_CXX_COMPILER_LAUNCHER="$CCACHE" \
+        -DCMAKE_C_FLAGS="$c_flags" \
+        -DCMAKE_CXX_FLAGS="$cxx_flags" \
+        -DICU_INCLUDE_DIRS="$sysroot/usr/include" \
+        -DICU_I18N_LIBRARY="$sysroot/usr/lib/libicucore.A.dylib" \
+        -DICU_UC_LIBRARY="$sysroot/usr/lib/libicucore.A.dylib" \
+        -DICU_DATA_LIBRARY="$sysroot/usr/lib/libicucore.A.dylib" \
+        -DENABLE_JIT=ON \
+        -DENABLE_DFG_JIT=ON \
+        -DENABLE_FTL_JIT=ON \
+        -DENABLE_WEBASSEMBLY=ON \
+        -DENABLE_WEBASSEMBLY_BBQJIT=ON \
+        -DENABLE_WEBASSEMBLY_OMGJIT=ON \
+        -DUSE_SYSTEM_MALLOC=OFF \
+        -DENABLE_API_TESTS=OFF \
+        -DENABLE_MINIBROWSER=OFF \
+        -DENABLE_REMOTE_INSPECTOR=OFF \
+        -DCMAKE_SHARED_LINKER_FLAGS="$link_flags" \
+        -DCMAKE_EXE_LINKER_FLAGS="$link_flags" \
+        -DCMAKE_INSTALL_NAME_DIR="/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Libraries" \
+        -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON
 
     ninja -C "$work" -j"$JOBS" JavaScriptCore jsc
 
@@ -267,13 +272,14 @@ build_arch() {
     verify_macho_hygiene "$prefix/bin/jsc" "$clang_arch"
 }
 
-fetch_source
+RECIPE=$(prebuilt_recipe_hash "@$ROOT/tools/build-jsc-upstream.sh")
+pkg_name() { prebuilt_pkg_name jsc "${WEBKIT_TAG#wpewebkit-}" "$1" "$RECIPE"; }
 
-if [ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_arch arm64
-fi
-if [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_arch amd64
-fi
+prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
+[ -z "$PREBUILT_TODO" ] || fetch_source
+for arch in $PREBUILT_TODO; do
+    build_arch "$arch"
+    prebuilt_pack_paths "$(pkg_name "$arch")" "$BUILD_ROOT" "jsc-$arch/lib" "jsc-$arch/bin" "jsc-$arch/include"
+done
 
 echo "=== build-jsc-upstream.sh DONE (arch=$ARCH_MODE) ==="

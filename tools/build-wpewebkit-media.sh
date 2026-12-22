@@ -45,7 +45,7 @@ ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 THIRD_PARTY="$BUILD_ROOT/third_party"
 DEPS_ROOT="$THIRD_PARTY/wpe-deps"
-PREBUILT_DIR="$BUILD_ROOT/prebuilt-cache"
+. "$ROOT/tools/lib/prebuilt-cache.sh"
 PLUGINS_SRC="$ROOT/Libraries/WebKitEngine/media-plugins"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
@@ -56,7 +56,6 @@ GST_BASE_URL="https://gstreamer.freedesktop.org/src"
 
 ARCH_MODE="both"
 DO_CLEAN=0
-FROM_SOURCE=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -70,9 +69,10 @@ while [ $# -gt 0 ]; do
             ;;
         --clean)
             DO_CLEAN=1
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         --from-source)
-            FROM_SOURCE=1
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         -h|--help)
             echo "usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]"
@@ -497,26 +497,19 @@ prebuilt_name() {
         shasum -a 256 "$PLUGINS_SRC/gst_edenaudio.c" "$PLUGINS_SRC/gst_edenvideo.c"
         echo "$GST_VER|$_clang_arch|$_min_ver|$_extra_cflags"
     } | shasum -a 256 | cut -c1-12)
-    echo "wpe-media-${GST_VER}-$1-${_key}.tar.zst"
+    prebuilt_pkg_name wpe-media "$GST_VER" "$1" "$_key"
 }
 
 restore_prebuilt() {
-    [ "$FROM_SOURCE" -eq 0 ] && [ "$DO_CLEAN" -eq 0 ] || return 1
-    [ -f "$PREBUILT_DIR/$_pkg" ] && [ -f "$PREBUILT_DIR/$_pkg.sha256" ] || return 1
-    (cd "$PREBUILT_DIR" && shasum -a 256 -c "$_pkg.sha256" >/dev/null) || {
-        echo "warning: checksum mismatch for $_pkg; building from source" >&2
-        return 1
-    }
-    _tmp="$PREBUILT_DIR/.restore-media-$_arch.$$"
+    _tmp="$BUILD_ROOT/.wpe-restore-media-$_arch.$$"
     rm -rf "$_tmp"
     mkdir -p "$_tmp" "$_stage/lib/pkgconfig" "$_stage/lib/gstreamer-1.0" "$_stage/include" \
              "$_sysroot/usr/lib/gstreamer-1.0" "$_sysroot/usr/libexec/gstreamer-1.0" || return 1
-    if zstd -dc "$PREBUILT_DIR/$_pkg" | tar -xf - -C "$_tmp" &&
+    if prebuilt_try_restore "$_pkg" "$_tmp" &&
         cp -R "$_tmp/stage/." "$_stage/" &&
         cp -R "$_tmp/sysroot-lib/." "$_sysroot/usr/lib/" &&
         if [ -d "$_tmp/sysroot-libexec" ]; then cp -R "$_tmp/sysroot-libexec/." "$_sysroot/usr/libexec/"; fi; then
         rm -rf "$_tmp"
-        echo "=== [$_arch] Reused prebuilt $_pkg ==="
         return 0
     fi
     rm -rf "$_tmp"
@@ -524,9 +517,7 @@ restore_prebuilt() {
 }
 
 pack_prebuilt() {
-    command -v zstd >/dev/null 2>&1 || { echo "warning: zstd not found; prebuilt not cached" >&2; return 0; }
-    mkdir -p "$PREBUILT_DIR"
-    _tmp="$PREBUILT_DIR/.pack-media-$_arch.$$"
+    _tmp="$BUILD_ROOT/.wpe-pack-media-$_arch.$$"
     rm -rf "$_tmp"
     mkdir -p "$_tmp/stage/lib/pkgconfig" "$_tmp/stage/lib/gstreamer-1.0" "$_tmp/stage/include" \
              "$_tmp/sysroot-lib/gstreamer-1.0" "$_tmp/sysroot-libexec"
@@ -545,11 +536,8 @@ pack_prebuilt() {
         cp -R "$_sysroot/usr/libexec/gstreamer-1.0" "$_tmp/sysroot-libexec/"
     fi
 
-    tar -cf "$_tmp.tar" -C "$_tmp" stage sysroot-lib sysroot-libexec
-    zstd -q -f -T4 "$_tmp.tar" -o "$PREBUILT_DIR/$_pkg"
-    (cd "$PREBUILT_DIR" && shasum -a 256 "$_pkg" > "$_pkg.sha256")
-    rm -rf "$_tmp" "$_tmp.tar"
-    echo "=== [$_arch] Cached prebuilt $_pkg ==="
+    prebuilt_pack "$_pkg" "$_tmp"
+    rm -rf "$_tmp"
 }
 
 build_eden_plugins() {
@@ -693,6 +681,7 @@ build_arch() {
     _built=0
     if ! restore_prebuilt; then
         _built=1
+        DO_CLEAN=1 # never cache leftovers of an older recipe under this one's hash
         fetch_and_patch_sources
 
         if [ "$DO_CLEAN" -eq 1 ]; then

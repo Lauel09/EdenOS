@@ -12,7 +12,7 @@
 #   - OpenH264 2.5.0        (BSD-2-Clause, shared .dylib)
 #   - FFmpeg n7.1.2         (LGPL-2.1+, strictly --disable-gpl --disable-nonfree, shared .dylibs)
 #
-# Usage: tools/build-math-media-upstream.sh [--arch arm64|amd64|both] [--clean]
+# Usage: tools/build-math-media-upstream.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
 
 BREW_PREFIX="${HOMEBREW_PREFIX:-}"
@@ -31,6 +31,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 . "$ROOT/tools/build/host-tools.sh"
 THIRD_PARTY="$BUILD_ROOT/third_party"
+. "$ROOT/tools/lib/prebuilt-cache.sh"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
 TOOLCHAIN="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
@@ -78,7 +79,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
             shift
-            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2; exit 2; }
+            [ $# -gt 0 ] || { echo "usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]" >&2; exit 2; }
             ARCH_MODE="$1"
             ;;
         --arch=*)
@@ -86,9 +87,13 @@ while [ $# -gt 0 ]; do
             ;;
         --clean)
             CLEAN_BUILD=1
+            EDEN_PREBUILT_FROM_SOURCE=1
+            ;;
+        --from-source)
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         *)
-            echo "usage: $0 [--arch arm64|amd64|both] [--clean]" >&2
+            echo "usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]" >&2
             exit 2
             ;;
     esac
@@ -96,7 +101,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$ARCH_MODE" in
-    arm64|amd64|both) ;;
+    arm64|amd64) ARCHES="$ARCH_MODE" ;;
+    both) ARCHES="arm64 amd64" ;;
     *) echo "FAIL: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
 esac
 
@@ -872,8 +878,7 @@ build_ffmpeg_arch() {
 
     if [ "$CLEAN_BUILD" -eq 1 ]; then
         rm -rf "$work" \
-            "$prefix/lib"/libav*.dylib "$prefix/lib"/libsw*.dylib \
-            "$sr/usr/lib"/libav*.dylib "$sr/usr/lib"/libsw*.dylib
+            {"$prefix/lib","$sr/usr/lib"}/lib{avcodec,avformat,avutil,swresample,swscale}.*dylib
     fi
 
     if [ -f "$sr/usr/lib/libavcodec.61.dylib" ] && [ -f "$sr/usr/lib/libavformat.61.dylib" ] && \
@@ -1027,13 +1032,54 @@ build_all_for_arch() {
     build_ffmpeg_arch "$arch"
 }
 
-fetch_sources
+# Put the shared libraries and headers of a restored prefix into the sysroot and SDK.
+stage_prebuilt_arch() {
+    local arch="$1"
+    local prefix="$THIRD_PARTY/math-media-$arch"
+    local soname link dest
+    for soname in libsamplerate.0 libopus.0 libdav1d.7 libopenh264.7 \
+        libavutil.59 libswresample.5 libswscale.8 libavcodec.61 libavformat.61; do
+        link="$prefix/lib/$soname.dylib"
+        stage_dylib_family "$arch" "$prefix" "$(basename "$(readlink "$link" || echo "$link")")" \
+            "$soname.dylib" "${soname%.*}.dylib"
+    done
+    for dest in "$(sysroot_for_arch "$arch")" "$(eden_sdk_for_arch "$arch")"; do
+        mkdir -p "$dest/usr/include"
+        cp -R "$prefix/include"/{samplerate.h,opus,dav1d,wels,libavutil,libswresample,libswscale,libavcodec,libavformat} \
+            "$dest/usr/include/"
+    done
+    ensure_speexdsp_arch "$arch"
+}
 
-if [ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_all_for_arch arm64
+pack_arch() {
+    local prefix="$THIRD_PARTY/math-media-$1" pc
+    # The archive is unpacked under other build roots.
+    for pc in "$prefix"/lib/pkgconfig/*.pc; do
+        sed "s|$prefix|\${pcfiledir}/../..|g" "$pc" > "$pc.tmp"
+        mv "$pc.tmp" "$pc"
+    done
+    # The media gates check FFmpeg's licence flags in config.h.
+    prebuilt_pack_paths "$(pkg_name "$1")" "$BUILD_ROOT" "third_party/math-media-$1/lib" \
+        "third_party/math-media-$1/include" "third_party/ffmpeg-build-$1/config.h"
+}
+
+TC_SRC="$ROOT/Developer/Default.xctoolchain"
+RECIPE=$(prebuilt_recipe_hash "@$ROOT/tools/build-math-media-upstream.sh" "@$TC_SRC/llvm" "@$TC_SRC/cctools")
+pkg_name() { prebuilt_pkg_name math-media "ffmpeg-$FFMPEG_TAG" "$1" "$RECIPE"; }
+
+prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
+if [ -n "$PREBUILT_TODO" ]; then
+    CLEAN_BUILD=1 # never cache leftovers of an older recipe under this one's hash
+    fetch_sources
 fi
-if [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_all_for_arch amd64
-fi
+for arch in $ARCHES; do
+    case " $PREBUILT_TODO " in
+        *" $arch "*)
+            build_all_for_arch "$arch"
+            pack_arch "$arch"
+            ;;
+        *) stage_prebuilt_arch "$arch" ;;
+    esac
+done
 
 echo "=== build-math-media-upstream.sh DONE (arch=$ARCH_MODE) ==="

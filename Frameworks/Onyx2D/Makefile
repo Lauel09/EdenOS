@@ -344,7 +344,7 @@ pdfium-deps: libjpeg.a libpng.a freetype
 .endif
 	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
 	    ONYX2D_OBJDIR=${.OBJDIR} \
-	    bash ${ROOT_SOURCE_DIR}/tools/build-pdfium-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+	    $$(env | grep '^EDEN_PREBUILT_') bash ${ROOT_SOURCE_DIR}/tools/build-pdfium-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
 O2PDFDocument.o O2PDFPage.o: pdfium-deps
 .endif
 

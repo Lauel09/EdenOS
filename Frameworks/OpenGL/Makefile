@@ -34,7 +34,7 @@ gl_dispatch.o: ${FRAMEWORK_DIR} _copy_headers
 .if !exists(${SYSROOT_DIR}/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libEGL.1.dylib)
 .BEGIN:
 	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
-	    bash ${ROOT_SOURCE_DIR}/tools/build-upstream-opengl.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+	    $$(env | grep '^EDEN_PREBUILT_') bash ${ROOT_SOURCE_DIR}/tools/build-upstream-opengl.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
 .endif
 
 fmwk-install-hook:

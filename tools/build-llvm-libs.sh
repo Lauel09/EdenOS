@@ -11,13 +11,14 @@
 # Consumed by Libraries/VulkanMetal/Makefile (Indium/Iridium LLVM bitcode
 # lowering) and tools/clt/gen-guest-sdk.py (in-tree tapi).
 #
-# Usage: tools/build-llvm-libs.sh [--arch arm64|amd64|both] [--clean]
+# Usage: tools/build-llvm-libs.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 EDEN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_ROOT="${BUILD_ROOT:-$(cd "$EDEN_ROOT/.." && pwd)/build}"
 LLVM_SRC="$EDEN_ROOT/Developer/Default.xctoolchain/llvm/llvm"
+. "$EDEN_ROOT/tools/lib/prebuilt-cache.sh"
 
 CMAKE_BIN="${CMAKE_BIN:-$(command -v cmake || true)}"
 NINJA_BIN="${NINJA_BIN:-$(command -v ninja || true)}"
@@ -41,9 +42,13 @@ while [ $# -gt 0 ]; do
             ;;
         --clean)
             DO_CLEAN=1
+            EDEN_PREBUILT_FROM_SOURCE=1
+            ;;
+        --from-source)
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both] [--clean]"
+            echo "Usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]"
             exit 0
             ;;
         *)
@@ -55,7 +60,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$ARCH_MODE" in
-    arm64|amd64|both) ;;
+    arm64|amd64) ARCHES="$ARCH_MODE" ;;
+    both) ARCHES="arm64 amd64" ;;
     *) echo "ERROR: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
 esac
 
@@ -101,9 +107,15 @@ build_arch() {
     "$CMAKE_BIN" --build "$bdir" -j "$HOST_JOBS"
 }
 
-if [ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_arch arm64
-fi
-if [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_arch amd64
-fi
+LLVM_VER=$(sed -n 's/^ *set(LLVM_VERSION_[MP][A-Z]* \([0-9]*\)).*/\1/p' "$LLVM_SRC/CMakeLists.txt" | paste -sd. -)
+RECIPE=$(prebuilt_recipe_hash "@$EDEN_ROOT/tools/build-llvm-libs.sh" "@$EDEN_ROOT/Developer/Default.xctoolchain/llvm")
+pkg_name() { prebuilt_pkg_name llvm-libs "$LLVM_VER" "$1" "$RECIPE"; }
+
+prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
+for arch in $PREBUILT_TODO; do
+    build_arch "$arch"
+    out="llvm-${arch/amd64/x86_64}"
+    prebuilt_pack_paths "$(pkg_name "$arch")" "$BUILD_ROOT" \
+        "$out/bin/clang*" "$out/bin/ll*tblgen" "$out/bin/lld*" "$out/bin/ld*" "$out/bin/wasm-ld" \
+        "$out/bin/tapi" "$out/bin/dsymutil" "$out/lib/*.a" "$out/lib/libtapi.dylib" "$out/lib/clang" "$out/include"
+done

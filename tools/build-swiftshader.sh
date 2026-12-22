@@ -11,13 +11,14 @@
 #   ../build/vk-{arm64,x86_64}/install/lib/libvk_swiftshader.dylib
 #   ../build/sysroot-{arm64,amd64}/usr/lib/libvk_swiftshader.dylib
 #
-# Usage: tools/build-swiftshader.sh [--arch arm64|amd64|both] [--clean]
+# Usage: tools/build-swiftshader.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 EDEN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_ROOT="${BUILD_ROOT:-$(cd "$EDEN_ROOT/.." && pwd)/build}"
 THIRD_PARTY="$BUILD_ROOT/third_party"
+. "$EDEN_ROOT/tools/lib/prebuilt-cache.sh"
 
 GLSLANG_REPO="${GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_REV="${GLSLANG_REV:-3bd74a3}"
@@ -48,9 +49,13 @@ while [ $# -gt 0 ]; do
             ;;
         --clean)
             DO_CLEAN=1
+            EDEN_PREBUILT_FROM_SOURCE=1
+            ;;
+        --from-source)
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both] [--clean]"
+            echo "Usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]"
             exit 0
             ;;
         *)
@@ -62,7 +67,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$ARCH_MODE" in
-    arm64|amd64|both) ;;
+    arm64|amd64) ARCHES="$ARCH_MODE" ;;
+    both) ARCHES="arm64 amd64" ;;
     *) echo "ERROR: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
 esac
 
@@ -73,19 +79,22 @@ HOST_JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8)"
 
 fetch_repo() {
     local name="$1" url="$2" rev="$3" dest="$4"
-    if [ -d "$dest/.git" ]; then
-        echo "[fetch] Using existing $name checkout at $dest"
-        return 0
+    # A restored prebuilt leaves headers here without a checkout.
+    if [ ! -d "$dest/.git" ]; then
+        echo "[fetch] Cloning $name ($rev) from $url..."
+        rm -rf "$dest"
+        git clone --depth 1 "$url" "$dest"
     fi
-    echo "[fetch] Cloning $name ($rev) from $url..."
-    git clone --depth 1 "$url" "$dest"
+    case $(git -C "$dest" rev-parse HEAD) in
+        "$rev"*)
+            echo "[fetch] Using $name checkout at $dest"
+            return 0
+            ;;
+    esac
     if ! git -C "$dest" checkout "$rev" 2>/dev/null; then
         git -C "$dest" fetch --depth 1 origin "$rev" && git -C "$dest" checkout FETCH_HEAD
     fi
 }
-
-fetch_repo "glslang" "$GLSLANG_REPO" "$GLSLANG_REV" "$GLSLANG_SRC"
-fetch_repo "SwiftShader" "$SWIFTSHADER_REPO" "$SWIFTSHADER_REV" "$SWIFTSHADER_SRC"
 
 build_arch() {
     local arch="$1"
@@ -168,16 +177,30 @@ build_arch() {
 
     cp -f "$dylib" "$install_dir/lib/libvk_swiftshader.dylib"
     install_name_tool -id /usr/lib/libvk_swiftshader.dylib "$install_dir/lib/libvk_swiftshader.dylib"
+}
 
+stage_sysroot() {
+    local install_dir="$BUILD_ROOT/vk-${1/amd64/x86_64}/install" sysroot="$BUILD_ROOT/sysroot-$1"
     if [ -d "$sysroot/usr/lib" ]; then
         cp -f "$install_dir/lib/libvk_swiftshader.dylib" "$sysroot/usr/lib/libvk_swiftshader.dylib"
         echo "  staged $sysroot/usr/lib/libvk_swiftshader.dylib"
     fi
 }
 
-if [ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_arch arm64
+RECIPE=$(prebuilt_recipe_hash "@$EDEN_ROOT/tools/build-swiftshader.sh" "$GLSLANG_REV" "$SWIFTSHADER_REV")
+pkg_name() { prebuilt_pkg_name swiftshader "$SWIFTSHADER_REV" "$1" "$RECIPE"; }
+
+prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
+if [ -n "$PREBUILT_TODO" ]; then
+    fetch_repo "glslang" "$GLSLANG_REPO" "$GLSLANG_REV" "$GLSLANG_SRC"
+    fetch_repo "SwiftShader" "$SWIFTSHADER_REPO" "$SWIFTSHADER_REV" "$SWIFTSHADER_SRC"
 fi
-if [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_arch amd64
-fi
+for arch in $PREBUILT_TODO; do
+    build_arch "$arch"
+    # build-ggml.sh takes its Vulkan headers from the SwiftShader tree.
+    prebuilt_pack_paths "$(pkg_name "$arch")" "$BUILD_ROOT" \
+        "vk-${arch/amd64/x86_64}/install" "${SWIFTSHADER_SRC#"$BUILD_ROOT"/}/include"
+done
+for arch in $ARCHES; do
+    stage_sysroot "$arch"
+done

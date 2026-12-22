@@ -24,7 +24,7 @@ ALAC_INCDIR?=   ${.CURDIR}/../../contrib/alac/codec
 .if !exists(${MEDIA_PREFIX}/lib/libavformat.dylib)
 .BEGIN:
 	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
-	    bash ${ROOT_SOURCE_DIR}/tools/build-math-media-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+	    $$(env | grep '^EDEN_PREBUILT_') bash ${ROOT_SOURCE_DIR}/tools/build-math-media-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
 .endif
 
 CFLAGS+= -I${.CURDIR} -I${ALAC_INCDIR} -I${MEDIA_PREFIX}/include -I${SYSROOT_DIR}/usr/include \

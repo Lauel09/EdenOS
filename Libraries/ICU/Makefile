@@ -53,7 +53,28 @@ ICU_MAKE_TARGET = ok=1; for i in 1 2 3; do \
 ICU_MAKE_TARGET = ${GMAKE} -C ${.OBJDIR}/target
 .endif
 
-all: libicucore.A.dylib
+# Prebuilt cache: EDEN_PREBUILT_FROM_SOURCE=1 builds from source.
+ICU_VERSION = 78.3
+ICU_PREBUILT = BUILD_ROOT=${ROOT_BINARY_DIR}; \
+	. ${ROOT_SOURCE_DIR}/tools/lib/prebuilt-cache.sh; \
+	recipe=$$(prebuilt_recipe_hash @${.CURDIR} @${DEVEL}/Default.xctoolchain/llvm \
+	  @${DEVEL}/Default.xctoolchain/cctools) && \
+	pkg=$$(prebuilt_pkg_name icu ${ICU_VERSION} \
+	  ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/} $$recipe) || exit 1
+
+all:
+	${ICU_PREBUILT}; \
+	prebuilt_try_restore $$pkg ${.OBJDIR} || { \
+	  ${MAKE} -C ${.CURDIR} libicucore.A.dylib && \
+	  prebuilt_pack_paths $$pkg ${.OBJDIR} libicucore.A.dylib 'target/lib/libicudata*'; }
+.for dir in ${EDEN_SDKROOT} ${SYSROOT_DIR}
+	mkdir -p ${dir}/usr/lib ${dir}/usr/include/unicode
+	cp -f ${.OBJDIR}/libicucore.A.dylib ${dir}/usr/lib/
+	ln -sf libicucore.A.dylib ${dir}/usr/lib/libicucore.dylib
+	cp -RPf ${.OBJDIR}/target/lib/libicudata* ${dir}/usr/lib/
+	cp -Rf ${.CURDIR}/source/common/unicode/. ${dir}/usr/include/unicode/
+	cp -Rf ${.CURDIR}/source/i18n/unicode/. ${dir}/usr/include/unicode/
+.endfor
 
 lib${LIB}.a: ${.CURDIR}/Makefile
 .if defined(NEED_NATIVE_BUILD)
@@ -86,14 +107,6 @@ libicucore.A.dylib: lib${LIB}.a
 	done
 	${CC} -v -o ${.TARGET} -shared -dylib -Wl,-all_load \
 	  -Wl,-install_name,/usr/lib/${.TARGET} \
-	  -Wl,-current_version,78.3 -Wl,-compatibility_version,1 \
+	  -Wl,-current_version,${ICU_VERSION} -Wl,-compatibility_version,1 \
 	  $$(find ${.OBJDIR}/target/common ${.OBJDIR}/target/i18n \
 	  ${.OBJDIR}/target/io -name '*.o') ${LDFLAGS} ${ICU_LINK_LIBS}
-.for dir in ${EDEN_SDKROOT} ${SYSROOT_DIR}
-	mkdir -p ${dir}/usr/lib ${dir}/usr/include/unicode
-	cp -f ${.OBJDIR}/${.TARGET} ${dir}/usr/lib/
-	ln -sf ${.TARGET} ${dir}/usr/lib/libicucore.dylib
-	cp -RPf ${.OBJDIR}/target/lib/libicudata* ${dir}/usr/lib/
-	cp -Rf ${.CURDIR}/source/common/unicode/. ${dir}/usr/include/unicode/
-	cp -Rf ${.CURDIR}/source/i18n/unicode/. ${dir}/usr/include/unicode/
-.endfor

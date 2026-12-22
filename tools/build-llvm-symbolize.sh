@@ -11,7 +11,7 @@
 #   /Users/ariya/eden-os/build/llvm-symbolize-amd64
 #
 # Usage:
-#   sh tools/build-llvm-symbolize.sh [--arch arm64|amd64|both]
+#   sh tools/build-llvm-symbolize.sh [--arch arm64|amd64|both] [--from-source]
 
 set -eu
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -27,8 +27,11 @@ while [ $# -gt 0 ]; do
         --arch=*)
             ARCH_MODE="${1#--arch=}"
             ;;
+        --from-source)
+            EDEN_PREBUILT_FROM_SOURCE=1
+            ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both]"
+            echo "Usage: $0 [--arch arm64|amd64|both] [--from-source]"
             exit 0
             ;;
         *)
@@ -50,6 +53,18 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
 LLVM_SRC="$ROOT/Developer/Default.xctoolchain/llvm/llvm"
+
+BUILD_ROOT="$BUILD"
+. "$ROOT/tools/lib/prebuilt-cache.sh"
+LLVM_VER=$(sed -n 's/^ *set(LLVM_VERSION_[MP][A-Z]* \([0-9]*\)).*/\1/p' "$LLVM_SRC/CMakeLists.txt" | paste -sd. -)
+RECIPE=$(prebuilt_recipe_hash "@$ROOT/tools/build-llvm-symbolize.sh" "@$ROOT/Developer/Default.xctoolchain/llvm")
+pkg_name() { prebuilt_pkg_name llvm-symbolize "$LLVM_VER" "$1" "$RECIPE"; }
+
+prebuilt_restore_arches "$BUILD" pkg_name $ARCHES
+if [ -z "$PREBUILT_TODO" ]; then
+    echo "BUILD-LLVM-SYMBOLIZE-ALL-PASS arches=$ARCHES"
+    exit 0
+fi
 
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 [ -x "$TC/usr/bin/clang" ] || TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
@@ -223,8 +238,9 @@ build_arch() {
     echo "BUILD-LLVM-SYMBOLIZE-PASS [$_arch] out=$_out"
 }
 
-for a in $ARCHES; do
+for a in $PREBUILT_TODO; do
     build_arch "$a"
+    prebuilt_pack_paths "$(pkg_name "$a")" "$BUILD" "llvm-symbolize-$a/lib/*.a" "llvm-symbolize-$a/include"
 done
 
 echo "BUILD-LLVM-SYMBOLIZE-ALL-PASS arches=$ARCHES"
