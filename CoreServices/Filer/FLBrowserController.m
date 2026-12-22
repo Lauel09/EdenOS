@@ -107,6 +107,21 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [[NSColor separatorColor] setFill];
     NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
 }
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSEventModifierFlags flags =
+        [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+    if ((flags & NSEventModifierFlagCommand) != 0 && (flags & NSEventModifierFlagShift) == 0 &&
+        (flags & NSEventModifierFlagOption) == 0 && (flags & NSEventModifierFlagControl) == 0) {
+        NSString *chars = [[event charactersIgnoringModifiers] lowercaseString];
+        if ([chars isEqualToString:@"n"]) {
+            return [NSApp sendAction:@selector(menuNewWindow:) to:nil from:self];
+        }
+        if ([chars isEqualToString:@"i"]) {
+            return [NSApp sendAction:@selector(menuGetInfo:) to:nil from:self];
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
 @end
 
 /* ---- Custom Name Cell (CoreGlyphs icon + truncated filename in NSTableView) ---- */
@@ -239,6 +254,22 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self scrollByDeltaY:dy];
 }
 
+- (nullable NSMenu *)menuForEvent:(NSEvent *)event {
+    NSView *doc = [self documentView];
+    if (doc && [doc respondsToSelector:@selector(menuForEvent:)]) {
+        return [doc menuForEvent:event];
+    }
+    return [super menuForEvent:event];
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    NSMenu *menu = [self menuForEvent:event];
+    if (menu) {
+        NSView *hostView = [[self window] contentView] ?: self;
+        [NSMenu popUpContextMenu:menu withEvent:event forView:hostView];
+    }
+}
+
 @end
 
 /* ---- Keyboard & scroll-wheel-aware NSTableView subclass ---- */
@@ -246,6 +277,10 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 @protocol FLFileTableKeyDelegate <NSObject>
 - (void)fileTableDidPressReturn;
 - (void)fileTableDidPressDelete;
+@optional
+- (BOOL)fileTableDidPressEscape;
+- (BOOL)fileTableDidPressCloseWindow;
+- (nullable NSMenu *)contextMenuForItemAtIndex:(NSInteger)index;
 @end
 
 @interface FLFileTableView : NSTableView
@@ -300,14 +335,54 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
 }
 
+- (nullable NSMenu *)menuForEvent:(NSEvent *)event {
+    NSPoint pt = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSInteger row = [self rowAtPoint:pt];
+    if (row >= 0 && row < [self numberOfRows]) {
+        [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row]
+            byExtendingSelection:NO];
+        [self setNeedsDisplay:YES];
+        if ([self.keyDelegate respondsToSelector:@selector(contextMenuForItemAtIndex:)]) {
+            return [self.keyDelegate contextMenuForItemAtIndex:row];
+        }
+    } else if ([self.keyDelegate respondsToSelector:@selector(contextMenuForItemAtIndex:)]) {
+        return [self.keyDelegate contextMenuForItemAtIndex:-1];
+    }
+    return nil;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    NSMenu *menu = [self menuForEvent:event];
+    if (menu) {
+        NSView *hostView = [[self window] contentView] ?: self;
+        [NSMenu popUpContextMenu:menu withEvent:event forView:hostView];
+    }
+}
+
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
+    unsigned short kc = [event keyCode];
+    NSString *rawChars = [event charactersIgnoringModifiers] ?: @"";
+    if (kc == 53 || [rawChars isEqualToString:@"\x1b"]) {
+        if ([self.keyDelegate respondsToSelector:@selector(fileTableDidPressEscape)] &&
+            [self.keyDelegate fileTableDidPressEscape]) {
+            return YES;
+        }
+    }
     NSEventModifierFlags flags =
         [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
     if ((flags & NSEventModifierFlagCommand) != 0 && (flags & NSEventModifierFlagShift) == 0 &&
         (flags & NSEventModifierFlagOption) == 0 && (flags & NSEventModifierFlagControl) == 0) {
-        NSString *chars = [[event charactersIgnoringModifiers] lowercaseString];
+        NSString *chars = [rawChars lowercaseString];
         if ([chars isEqualToString:@"n"]) {
             return [NSApp sendAction:@selector(menuNewWindow:) to:nil from:self];
+        }
+        if ([chars isEqualToString:@"i"]) {
+            return [NSApp sendAction:@selector(menuGetInfo:) to:nil from:self];
+        }
+        if ([chars isEqualToString:@"w"] &&
+            [self.keyDelegate respondsToSelector:@selector(fileTableDidPressCloseWindow)] &&
+            [self.keyDelegate fileTableDidPressCloseWindow]) {
+            return YES;
         }
     }
     return [super performKeyEquivalent:event];
@@ -316,6 +391,12 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)keyDown:(NSEvent *)event {
     NSString *chars = [event charactersIgnoringModifiers];
     unichar ch = (chars.length > 0) ? [chars characterAtIndex:0] : 0;
+    if ([event keyCode] == 53 || ch == 0x1B) {
+        if ([self.keyDelegate respondsToSelector:@selector(fileTableDidPressEscape)] &&
+            [self.keyDelegate fileTableDidPressEscape]) {
+            return;
+        }
+    }
     if (ch == NSDownArrowFunctionKey) {
         [self moveSelectionByDelta:1];
         return;
@@ -619,6 +700,29 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [[self superview] scrollWheel:event];
 }
 
+- (nullable NSMenu *)menuForEvent:(NSEvent *)event {
+    if (self.target && self.clickAction) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.target performSelector:self.clickAction withObject:self];
+#pragma clang diagnostic pop
+    }
+    NSView *sv = [self superview];
+    if (sv && [sv respondsToSelector:@selector(contextMenuForTileIndex:)]) {
+        return ((NSMenu * (*)(id, SEL, NSInteger))
+                    objc_msgSend)(sv, @selector(contextMenuForTileIndex:), self.index);
+    }
+    return [sv menuForEvent:event];
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    NSMenu *menu = [self menuForEvent:event];
+    if (menu) {
+        NSView *hostView = [[self window] contentView] ?: self;
+        [NSMenu popUpContextMenu:menu withEvent:event forView:hostView];
+    }
+}
+
 @end
 
 /* ---- Icon Grid Document View (flipped top-down flow of non-flipped FLIconTileView) ---- */
@@ -630,9 +734,14 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 @property (nonatomic, assign) SEL selectionAction;
 @property (nonatomic, assign) SEL openAction;
 - (void)reloadGridForWidth:(CGFloat)containerWidth;
+- (nullable NSMenu *)contextMenuForTileIndex:(NSInteger)index;
 @end
 
 @implementation FLIconGridView
+
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
 
 - (BOOL)isFlipped {
     return YES;
@@ -641,6 +750,74 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)drawRect:(NSRect)dirtyRect {
     [[NSColor controlBackgroundColor] setFill];
     NSRectFill(dirtyRect);
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    unsigned short kc = [event keyCode];
+    NSString *rawChars = [event charactersIgnoringModifiers] ?: @"";
+    if (kc == 53 || [rawChars isEqualToString:@"\x1b"]) {
+        if (self.target && [self.target respondsToSelector:@selector(fileTableDidPressEscape)] &&
+            [(id<FLFileTableKeyDelegate>)self.target fileTableDidPressEscape]) {
+            return YES;
+        }
+    }
+    NSEventModifierFlags flags =
+        [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+    if ((flags & NSEventModifierFlagCommand) != 0 && (flags & NSEventModifierFlagShift) == 0 &&
+        (flags & NSEventModifierFlagOption) == 0 && (flags & NSEventModifierFlagControl) == 0) {
+        NSString *chars = [rawChars lowercaseString];
+        if ([chars isEqualToString:@"n"]) {
+            return [NSApp sendAction:@selector(menuNewWindow:) to:nil from:self];
+        }
+        if ([chars isEqualToString:@"i"]) {
+            return [NSApp sendAction:@selector(menuGetInfo:) to:nil from:self];
+        }
+        if ([chars isEqualToString:@"w"] && self.target &&
+            [self.target respondsToSelector:@selector(fileTableDidPressCloseWindow)] &&
+            [(id<FLFileTableKeyDelegate>)self.target fileTableDidPressCloseWindow]) {
+            return YES;
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+
+- (void)keyDown:(NSEvent *)event {
+    unsigned short kc = [event keyCode];
+    NSString *chars = [event charactersIgnoringModifiers] ?: @"";
+    if (kc == 53 || [chars isEqualToString:@"\x1b"]) {
+        if (self.target && [self.target respondsToSelector:@selector(fileTableDidPressEscape)] &&
+            [(id<FLFileTableKeyDelegate>)self.target fileTableDidPressEscape]) {
+            return;
+        }
+    }
+    [super keyDown:event];
+}
+
+- (nullable NSMenu *)contextMenuForTileIndex:(NSInteger)index {
+    if (self.target && [self.target respondsToSelector:@selector(contextMenuForItemAtIndex:)]) {
+        return [(id<FLFileTableKeyDelegate>)self.target contextMenuForItemAtIndex:index];
+    }
+    return nil;
+}
+
+- (nullable NSMenu *)menuForEvent:(NSEvent *)event {
+    NSPoint pt = [self convertPoint:[event locationInWindow] fromView:nil];
+    for (NSView *v in self.subviews) {
+        if ([v isKindOfClass:[FLIconTileView class]] && NSPointInRect(pt, [v frame])) {
+            FLIconTileView *tile = (FLIconTileView *)v;
+            [self _tileClicked:tile];
+            return [self contextMenuForTileIndex:tile.index];
+        }
+    }
+    return [self contextMenuForTileIndex:-1];
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    NSMenu *menu = [self menuForEvent:event];
+    if (menu) {
+        NSView *hostView = [[self window] contentView] ?: self;
+        [NSMenu popUpContextMenu:menu withEvent:event forView:hostView];
+    }
 }
 
 - (void)scrollWheel:(NSEvent *)event {
@@ -922,7 +1099,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 /* ========================================================================= */
 
 @interface FLBrowserController () <FLSidebarViewDelegate, FLFileTableKeyDelegate,
-                                   FLDropTargetDelegate>
+                                   FLDropTargetDelegate, NSMenuDelegate>
 
 @property (nonatomic, readwrite, strong) NSWindow *window;
 @property (nonatomic, readwrite, copy) NSString *currentPath;
@@ -1063,7 +1240,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
     [self.splitView addSubview:self.sidebarView];
     [self.splitView addSubview:self.rightContainer];
-    [self.splitView adjustSubviews];
+    [self.splitView setPosition:sidebarW ofDividerAtIndex:0];
+    [self _updateToolbarTitleBounds];
     [content addSubview:self.splitView];
 }
 
@@ -1337,22 +1515,13 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     if (sf.size.width <= 0.0 || sf.size.height <= 0.0) {
         sf = NSMakeRect(0.0, 0.0, 1280.0, 800.0);
     }
-    CGFloat scale = (scr && [scr respondsToSelector:@selector(backingScaleFactor)])
-                        ? [scr backingScaleFactor]
-                        : 1.0;
-    if (scale < 1.0)
-        scale = 1.0;
-    /* SystemUIServer menu bar and Dock scale with display backingScaleFactor.
-     * At 2x on 1280x800 logical / 2560x1600 physical, menu bar is ~52-56px tall
-     * and the Dock extends ~152px from the bottom edge. */
-    CGFloat topReserve = (CGFloat)HM_MENUBAR_HEIGHT_PT * scale;
-    CGFloat dockReserve =
-        (scale > 1.0) ? ((sf.size.height <= 900.0) ? (80.0 * scale) : (kFLDockReservePt * scale))
-                      : kFLDockReservePt;
+    /* sf, HM_MENUBAR_HEIGHT_PT (28pt), and kFLDockReservePt (88pt) are all in logical points.
+     * At 2x on 2560x1600 physical (1280x800 logical), 28pt = 56px MenuBar and 88pt = 176px Dock
+     * clearance, leaving 684pt of usable height so 616pt windows cascade cleanly without clamping. */
+    CGFloat dockReserve = kFLDockReservePt;
     HarmonyRectPt wa = hm_work_area_pt(sf.size.width, sf.size.height, dockReserve);
-    CGFloat extraTop = MAX(0.0, topReserve - (CGFloat)HM_MENUBAR_HEIGHT_PT);
-    NSRect harmonyArea = NSMakeRect(sf.origin.x + wa.x, sf.origin.y + dockReserve, wa.width,
-                                    MAX(240.0, wa.height - extraTop));
+    NSRect harmonyArea =
+        NSMakeRect(sf.origin.x + wa.x, sf.origin.y + dockReserve, wa.width, MAX(240.0, wa.height));
     if (scr) {
         NSRect vf = [scr visibleFrame];
         if (vf.size.width > 100.0 && vf.size.height > 100.0) {
@@ -1488,31 +1657,48 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         [self reloadDirectory];
     }
 
-    NSRect wa = [self _workAreaForScreen:(prevWindow ? [prevWindow screen] : [self.window screen])];
+    NSScreen *targetScreen = prevWindow ? [prevWindow screen] : [self.window screen];
+    NSRect wa = [self _workAreaForScreen:targetScreen];
     NSRect f;
     if (prevWindow) {
+        const CGFloat kCascadeStep = 28.0;
         NSRect pf = [prevWindow frame];
         f = [self.window frame];
-        f.origin.x = pf.origin.x + 28.0;
-        f.origin.y = pf.origin.y - 28.0;
-        f = [self _clampFrameToWorkArea:f forScreen:[prevWindow screen]];
-        if (fabs(f.origin.x - pf.origin.x) < 12.0 && fabs(f.origin.y - pf.origin.y) < 12.0) {
-            f.origin.x =
-                (pf.origin.x - 28.0 >= NSMinX(wa)) ? (pf.origin.x - 28.0) : (NSMinX(wa) + 28.0);
-            f.origin.y = (pf.origin.y + 28.0 + f.size.height <= NSMaxY(wa))
-                             ? (pf.origin.y + 28.0)
-                             : (NSMaxY(wa) - f.size.height - 16.0);
-            f = [self _clampFrameToWorkArea:f forScreen:[prevWindow screen]];
+        if (f.size.width > wa.size.width)
+            f.size.width = wa.size.width;
+        if (f.size.height > wa.size.height)
+            f.size.height = wa.size.height;
+
+        CGFloat candX = pf.origin.x + kCascadeStep;
+        if (candX + f.size.width > NSMaxX(wa)) {
+            candX = NSMinX(wa) + kCascadeStep;
+        }
+        CGFloat candY = pf.origin.y - kCascadeStep;
+        if (candY < NSMinY(wa)) {
+            candY = NSMaxY(wa) - f.size.height - 8.0;
+        }
+        f.origin = NSMakePoint(candX, candY);
+        f = [self _clampFrameToWorkArea:f forScreen:targetScreen];
+        if (fabs(f.origin.x - pf.origin.x) < 16.0 && fabs(f.origin.y - pf.origin.y) < 16.0) {
+            CGFloat altX = (pf.origin.x + kCascadeStep + f.size.width <= NSMaxX(wa))
+                               ? (pf.origin.x + kCascadeStep)
+                               : MAX(NSMinX(wa), pf.origin.x - kCascadeStep);
+            CGFloat altY = (pf.origin.y - kCascadeStep >= NSMinY(wa))
+                               ? (pf.origin.y - kCascadeStep)
+                               : MIN(NSMaxY(wa) - f.size.height, pf.origin.y + kCascadeStep);
+            f.origin = NSMakePoint(altX, altY);
+            f = [self _clampFrameToWorkArea:f forScreen:targetScreen];
         }
     } else {
         [self.window center];
-        f = [self _clampFrameToWorkArea:[self.window frame] forScreen:[self.window screen]];
-        if (f.origin.y < NSMinY(wa)) {
-            f.origin.y = NSMinY(wa);
+        f = [self.window frame];
+        if (wa.size.height > f.size.height) {
+            f.origin.y = NSMinY(wa) + floor((wa.size.height - f.size.height) * 0.65);
         }
+        f = [self _clampFrameToWorkArea:f forScreen:targetScreen];
     }
     [self.window setFrame:f display:NO];
-    [self.splitView adjustSubviews];
+    [self splitView:self.splitView resizeSubviewsWithOldSize:self.splitView.bounds.size];
     [self _updateToolbarTitleBounds];
     if (self.viewMode == FLViewModeGrid) {
         self.gridView.items = self.displayedItems;
@@ -1553,11 +1739,26 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.window makeMainWindow];
     [self.window makeFirstResponder:(self.viewMode == FLViewModeGrid ? (NSView *)self.gridView
                                                                      : (NSView *)self.tableView)];
-    if (!getenv("FILER_SELFTEST_MODE") && [self.window isVisible]) {
-        [self.window displayIfNeeded];
-        [self.window flushWindow];
-    }
     self.isPresentingWindow = NO;
+    if (!getenv("FILER_SELFTEST_MODE") && [self.window isVisible]) {
+        [self _flushWindowDisplayNow];
+        [self _invalidateTitlebarAndChrome];
+        [self performSelector:@selector(_flushWindowDisplayNow) withObject:nil afterDelay:0.25];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(350 * NSEC_PER_MSEC)),
+                       dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                           NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                                              location:NSZeroPoint
+                                                         modifierFlags:0
+                                                             timestamp:0
+                                                          windowNumber:0
+                                                               context:nil
+                                                               subtype:0
+                                                                 data1:0
+                                                                 data2:0];
+                           if (wake)
+                               [NSApp postEvent:wake atStart:NO];
+                       });
+    }
     [self _emitGateMarker:@"LAUNCH_READY" detail:self.currentPath];
 }
 
@@ -2064,10 +2265,149 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
 }
 
+- (void)toggleGetInfo:(nullable id)sender {
+    FLFileItem *item = [self _selectedItem];
+    if (!item) {
+        item = [FLFileItem itemWithPath:self.currentPath];
+    }
+    if ([self.inspectorPanel isVisible] &&
+        (!item || [self.inspectorPanel.currentItem.path isEqualToString:item.path])) {
+        [self closeGetInfo:sender];
+        return;
+    }
+    [self showGetInfo:sender];
+}
+
 - (void)closeGetInfo:(nullable id)sender {
     (void)sender;
     [self.inspectorPanel closePanel];
     [self _emitGateMarker:@"INFO_CLOSED" detail:@"1"];
+}
+
+- (BOOL)isInspectorVisible {
+    return [self.inspectorPanel isVisible];
+}
+
+- (FLInspectorPanel *)activeInspectorPanel {
+    return self.inspectorPanel;
+}
+
+- (void)copySelectedPath:(nullable id)sender {
+    (void)sender;
+    FLFileItem *item = [self _selectedItem];
+    NSString *path = item ? item.path : self.currentPath;
+    if (path.length == 0)
+        return;
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb declareTypes:@[ NSPasteboardTypeString ] owner:nil];
+    [pb setString:path forType:NSPasteboardTypeString];
+}
+
+- (void)toggleViewMode:(nullable id)sender {
+    (void)sender;
+    [self setViewMode:(self.viewMode == FLViewModeList ? FLViewModeGrid : FLViewModeList)];
+}
+
+- (void)refreshDirectory:(nullable id)sender {
+    (void)sender;
+    [self reloadDirectory];
+}
+
+- (void)_unregisterPopupMenusFromDraggingManager {
+    Class menuWinCls = NSClassFromString(@"NSMenuWindow");
+    if (!menuWinCls)
+        return;
+    Class dragMgrCls = NSClassFromString(@"NSDraggingManager");
+    id dragMgr = (dragMgrCls && [dragMgrCls respondsToSelector:@selector(draggingManager)])
+                     ? ((id (*)(id, SEL))objc_msgSend)(dragMgrCls, @selector(draggingManager))
+                     : nil;
+    SEL unregSel = @selector(unregisterWindow:);
+    for (NSWindow *win in [[NSApp windows] copy]) {
+        if ([win isKindOfClass:menuWinCls]) {
+            /* AppKit's NSMenu -_closeTrackingWindow calls both -close and -release on
+             * NSMenuWindow while NSDraggingManager still holds it in _registeredWindows.
+             * Clear releasedWhenClosed and unregister so popup teardown is balanced with
+             * zero dangling NSWindow pointers or leaks. */
+            [win setReleasedWhenClosed:NO];
+            if (dragMgr && [dragMgr respondsToSelector:unregSel]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(dragMgr, unregSel, win);
+            }
+        }
+    }
+}
+
+- (void)menuWillOpen:(NSMenu *)menu {
+    (void)menu;
+    [self _unregisterPopupMenusFromDraggingManager];
+}
+
+- (nullable NSMenu *)contextMenuForItemAtIndex:(NSInteger)index {
+    if (self.isClosing)
+        return nil;
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    [menu setAutoenablesItems:NO];
+    [menu setDelegate:self];
+
+    if (index >= 0 && index < (NSInteger)self.displayedItems.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)index]
+                    byExtendingSelection:NO];
+        self.gridView.selectedIndex = index;
+        [self _updateStatusAndCounts];
+
+        NSMenuItem *openItem = [menu addItemWithTitle:@"Open"
+                                               action:@selector(openSelectedItem:)
+                                        keyEquivalent:@""];
+        [openItem setTarget:self];
+        NSMenuItem *infoItem = [menu addItemWithTitle:@"Get Info"
+                                               action:@selector(showGetInfo:)
+                                        keyEquivalent:@""];
+        [infoItem setTarget:self];
+        [menu addItem:[NSMenuItem separatorItem]];
+
+        NSMenuItem *renItem = [menu addItemWithTitle:@"Rename..."
+                                              action:@selector(renameSelectedItem:)
+                                       keyEquivalent:@""];
+        [renItem setTarget:self];
+        NSMenuItem *dupItem = [menu addItemWithTitle:@"Duplicate"
+                                              action:@selector(duplicateSelectedItem:)
+                                       keyEquivalent:@""];
+        [dupItem setTarget:self];
+        NSMenuItem *copyPathItem = [menu addItemWithTitle:@"Copy Path"
+                                                   action:@selector(copySelectedPath:)
+                                            keyEquivalent:@""];
+        [copyPathItem setTarget:self];
+        [menu addItem:[NSMenuItem separatorItem]];
+
+        NSMenuItem *trashItem = [menu addItemWithTitle:@"Move to Trash"
+                                                action:@selector(moveSelectedToTrash:)
+                                         keyEquivalent:@""];
+        [trashItem setTarget:self];
+    } else {
+        NSMenuItem *newFolderItem = [menu addItemWithTitle:@"New Folder"
+                                                    action:@selector(newFolder:)
+                                             keyEquivalent:@""];
+        [newFolderItem setTarget:self];
+        NSMenuItem *newWinItem = [menu addItemWithTitle:@"New Atlas Window"
+                                                 action:@selector(menuNewWindow:)
+                                          keyEquivalent:@""];
+        [newWinItem setTarget:nil];
+        [menu addItem:[NSMenuItem separatorItem]];
+
+        NSMenuItem *toggleItem = [menu addItemWithTitle:@"Toggle List / Grid"
+                                                 action:@selector(toggleViewMode:)
+                                          keyEquivalent:@""];
+        [toggleItem setTarget:self];
+        NSMenuItem *refreshItem = [menu addItemWithTitle:@"Refresh"
+                                                  action:@selector(refreshDirectory:)
+                                           keyEquivalent:@""];
+        [refreshItem setTarget:self];
+    }
+    return menu;
+}
+
+- (nullable NSMenu *)gridContextMenuForIndex:(NSInteger)index {
+    return self.gridView ? [self.gridView contextMenuForTileIndex:index] : nil;
 }
 
 - (void)renameSelectedItem:(nullable id)sender {
@@ -2218,6 +2558,22 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 
 - (void)fileTableDidPressDelete {
     [self moveSelectedToTrash:nil];
+}
+
+- (BOOL)fileTableDidPressEscape {
+    if ([self isInspectorVisible]) {
+        [self closeGetInfo:nil];
+        return YES;
+    }
+    return NO;
+}
+
+- (BOOL)fileTableDidPressCloseWindow {
+    if ([self isInspectorVisible]) {
+        [self closeGetInfo:nil];
+        return YES;
+    }
+    return NO;
 }
 
 - (BOOL)handleDroppedFileURLs:(NSArray<NSURL *> *)urls {
@@ -2485,6 +2841,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         return;
     self.isClosing = YES;
 
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [self.inspectorPanel closePanel];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 

@@ -11,7 +11,9 @@
 
 @implementation FLInspectorHeaderView
 
-- (BOOL)isOpaque { return NO; }
+- (BOOL)isOpaque {
+    return NO;
+}
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
@@ -34,23 +36,24 @@
         [ps setLineBreakMode:NSLineBreakByTruncatingTail];
 
         NSDictionary *nameAttrs = @{
-            NSFontAttributeName: [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold],
-            NSForegroundColorAttributeName: [NSColor labelColor],
-            NSParagraphStyleAttributeName: ps,
+            NSFontAttributeName : [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName : [NSColor labelColor],
+            NSParagraphStyleAttributeName : ps,
         };
         NSDictionary *subAttrs = @{
-            NSFontAttributeName: [NSFont systemFontOfSize:11.5],
-            NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
-            NSParagraphStyleAttributeName: ps,
+            NSFontAttributeName : [NSFont systemFontOfSize:11.5],
+            NSForegroundColorAttributeName : [NSColor secondaryLabelColor],
+            NSParagraphStyleAttributeName : ps,
         };
 
         NSString *name = self.item.name ?: @"";
-        NSString *sub = [NSString stringWithFormat:@"%@  •  %@",
-                         self.item.kind ?: @"Item",
-                         [self.item formattedSize]];
+        NSString *sub = [NSString
+            stringWithFormat:@"%@  •  %@", self.item.kind ?: @"Item", [self.item formattedSize]];
 
-        [name drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) + 2.0, tw, 20.0) withAttributes:nameAttrs];
-        [sub  drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 17.0, tw, 18.0) withAttributes:subAttrs];
+        [name drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) + 2.0, tw, 20.0)
+            withAttributes:nameAttrs];
+        [sub drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 17.0, tw, 18.0)
+            withAttributes:subAttrs];
     }
 
     /* Bottom hairline */
@@ -67,7 +70,9 @@
 
 @implementation FLInspectorCardView
 
-- (BOOL)isOpaque { return NO; }
+- (BOOL)isOpaque {
+    return NO;
+}
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
@@ -83,20 +88,21 @@
     [card stroke];
 
     NSUInteger count = self.rows.count;
-    if (count == 0) return;
+    if (count == 0)
+        return;
 
     CGFloat rowH = floor(b.size.height / (CGFloat)count);
     NSMutableParagraphStyle *valPS = [[NSMutableParagraphStyle alloc] init];
     [valPS setLineBreakMode:NSLineBreakByTruncatingMiddle];
 
     NSDictionary *keyAttrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+        NSFontAttributeName : [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName : [NSColor secondaryLabelColor],
     };
     NSDictionary *valAttrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:12.0],
-        NSForegroundColorAttributeName: [NSColor labelColor],
-        NSParagraphStyleAttributeName: valPS,
+        NSFontAttributeName : [NSFont systemFontOfSize:12.0],
+        NSForegroundColorAttributeName : [NSColor labelColor],
+        NSParagraphStyleAttributeName : valPS,
     };
 
     CGFloat keyRightX = 96.0;
@@ -128,6 +134,65 @@
 
 @end
 
+@interface FLInspectorWindow : NSPanel
+@property (nonatomic, weak, nullable) NSWindow *ownerBrowserWindow;
+@end
+
+@implementation FLInspectorWindow
+
+- (BOOL)canBecomeKeyWindow {
+    return YES;
+}
+
+- (void)_dismissInspectorPanel {
+    [self orderOut:nil];
+    NSWindow *owner = self.ownerBrowserWindow;
+    if (owner && [owner isVisible]) {
+        [owner makeKeyAndOrderFront:nil];
+    }
+}
+
+- (void)cancelOperation:(nullable id)sender {
+    (void)sender;
+    [self _dismissInspectorPanel];
+}
+
+- (void)performClose:(nullable id)sender {
+    (void)sender;
+    [self _dismissInspectorPanel];
+}
+
+- (void)keyDown:(NSEvent *)event {
+    unsigned short kc = [event keyCode];
+    NSString *chars = [event charactersIgnoringModifiers] ?: @"";
+    if (kc == 53 || [chars isEqualToString:@"\x1b"]) {
+        [self cancelOperation:self];
+        return;
+    }
+    [super keyDown:event];
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    unsigned short kc = [event keyCode];
+    NSString *chars = [[event charactersIgnoringModifiers] lowercaseString] ?: @"";
+    if (kc == 53 || [chars isEqualToString:@"\x1b"]) {
+        [self cancelOperation:self];
+        return YES;
+    }
+    NSEventModifierFlags flags =
+        [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+    BOOL cmdOnly =
+        ((flags & NSEventModifierFlagCommand) != 0 && (flags & NSEventModifierFlagShift) == 0 &&
+         (flags & NSEventModifierFlagOption) == 0 && (flags & NSEventModifierFlagControl) == 0);
+    if (cmdOnly && ([chars isEqualToString:@"w"] || [chars isEqualToString:@"i"])) {
+        [self performClose:self];
+        return YES;
+    }
+    return [super performKeyEquivalent:event];
+}
+
+@end
+
 @interface FLInspectorPanel ()
 @property (nonatomic, readwrite, strong) NSPanel *panel;
 @property (nonatomic, readwrite, strong, nullable) FLFileItem *currentItem;
@@ -139,14 +204,16 @@
 @implementation FLInspectorPanel
 
 - (void)_ensurePanel {
-    if (self.panel) return;
+    if (self.panel)
+        return;
 
     NSRect frame = NSMakeRect(180, 180, 344, 346);
-    NSUInteger mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskUtilityWindow;
-    self.panel = [[NSPanel alloc] initWithContentRect:frame
-                                            styleMask:mask
-                                              backing:NSBackingStoreBuffered
-                                                defer:NO];
+    NSUInteger mask =
+        NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskUtilityWindow;
+    self.panel = [[FLInspectorWindow alloc] initWithContentRect:frame
+                                                      styleMask:mask
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:NO];
     [self.panel setTitle:@"Info"];
     [self.panel setReleasedWhenClosed:NO];
     [self.panel setBackgroundColor:[NSColor windowBackgroundColor]];
@@ -157,7 +224,8 @@
 
     /* Top frosted header bar (76pt) */
     CGFloat hdrH = 76.0;
-    self.headerEffect = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, cb.size.height - hdrH, cb.size.width, hdrH)];
+    self.headerEffect = [[NSVisualEffectView alloc]
+        initWithFrame:NSMakeRect(0, cb.size.height - hdrH, cb.size.width, hdrH)];
     [self.headerEffect setMaterial:NSVisualEffectMaterialHeaderView];
     [self.headerEffect setBlendingMode:NSVisualEffectBlendingModeWithinWindow];
     [self.headerEffect setState:NSVisualEffectStateFollowsWindowActiveState];
@@ -169,13 +237,15 @@
     [content addSubview:self.headerEffect];
 
     /* Metadata card */
-    self.cardView = [[FLInspectorCardView alloc] initWithFrame:NSMakeRect(14, 14, cb.size.width - 28, cb.size.height - hdrH - 28)];
+    self.cardView = [[FLInspectorCardView alloc]
+        initWithFrame:NSMakeRect(14, 14, cb.size.width - 28, cb.size.height - hdrH - 28)];
     [self.cardView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
     [content addSubview:self.cardView];
 }
 
 - (void)inspectItem:(FLFileItem *)item relativeToWindow:(nullable NSWindow *)parentWindow {
-    if (!item) return;
+    if (!item)
+        return;
     [self _ensurePanel];
     self.currentItem = item;
 
@@ -183,18 +253,19 @@
     self.headerView.item = item;
 
     NSString *whereDir = [item.path stringByDeletingLastPathComponent];
-    if (whereDir.length == 0) whereDir = @"/";
-    NSString *ownerPerm = [NSString stringWithFormat:@"%@  (%@:%@)",
-                           [item formattedPermissions],
-                           item.ownerName ?: @"root",
-                           item.groupName ?: @"wheel"];
+    if (whereDir.length == 0)
+        whereDir = @"/";
+    NSString *ownerPerm =
+        [NSString stringWithFormat:@"%@  (%@:%@)", [item formattedPermissions],
+                                   item.ownerName ?: @"root", item.groupName ?: @"wheel"];
     NSString *sizeDetail;
     if (item.isDirectory && !item.isPackage) {
         sizeDetail = @"Folder";
     } else if (item.sizeBytes < 1024) {
         sizeDetail = [item formattedSize];
     } else {
-        sizeDetail = [NSString stringWithFormat:@"%@ (%llu bytes)", [item formattedSize], item.sizeBytes];
+        sizeDetail =
+            [NSString stringWithFormat:@"%@ (%llu bytes)", [item formattedSize], item.sizeBytes];
     }
 
     self.cardView.rows = @[
@@ -206,6 +277,9 @@
         @[ @"Permissions:", ownerPerm ],
     ];
 
+    if ([self.panel isKindOfClass:[FLInspectorWindow class]]) {
+        ((FLInspectorWindow *)self.panel).ownerBrowserWindow = parentWindow;
+    }
     if (parentWindow) {
         NSRect pf = [parentWindow frame];
         NSRect sf = [self.panel frame];
@@ -216,6 +290,7 @@
 
     [self applyTheme];
     [self.panel makeKeyAndOrderFront:nil];
+    [self.panel makeFirstResponder:self.panel];
     [self.panel displayIfNeeded];
 }
 
@@ -227,7 +302,9 @@
 }
 
 - (void)closePanel {
-    if (self.panel) {
+    if ([self.panel isKindOfClass:[FLInspectorWindow class]]) {
+        [(FLInspectorWindow *)self.panel performClose:nil];
+    } else if (self.panel) {
         [self.panel orderOut:nil];
     }
 }
@@ -237,7 +314,8 @@
 }
 
 - (void)applyTheme {
-    if (!self.panel) return;
+    if (!self.panel)
+        return;
     FLApplyAppearance(FLIsDarkMode(), self.panel);
     [self.panel setBackgroundColor:[NSColor windowBackgroundColor]];
     NSView *themeFrame = [[self.panel contentView] superview];
@@ -245,8 +323,8 @@
         if ([self.panel isVisible] && [themeFrame lockFocusIfCanDraw]) {
             NSRect tb = [themeFrame bounds];
             CGFloat titleH = 34.0;
-            NSRect titleBarRect = NSMakeRect(0.0, MAX(0.0, tb.size.height - titleH),
-                                             tb.size.width, MIN(titleH, tb.size.height));
+            NSRect titleBarRect = NSMakeRect(0.0, MAX(0.0, tb.size.height - titleH), tb.size.width,
+                                             MIN(titleH, tb.size.height));
             CGContextRef ctx = (CGContextRef)[[NSGraphicsContext currentContext] graphicsPort];
             if (ctx) {
                 CGContextClearRect(ctx, NSRectToCGRect(titleBarRect));

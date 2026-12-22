@@ -6,7 +6,17 @@
 #import "FLBrowserController.h"
 #import "FLFileModel.h"
 #import "FLFileOps.h"
+#import "FLInspectorPanel.h"
 #import "FLSidebarView.h"
+
+@interface FLBrowserController (FLSlot2Helpers)
+- (void)toggleGetInfo:(nullable id)sender;
+- (void)copySelectedPath:(nullable id)sender;
+- (BOOL)isInspectorVisible;
+- (FLInspectorPanel *)activeInspectorPanel;
+- (nullable NSMenu *)contextMenuForItemAtIndex:(NSInteger)index;
+- (nullable NSMenu *)gridContextMenuForIndex:(NSInteger)index;
+@end
 #include <eden/HarmonyMetrics.h>
 #include <stdio.h>
 #include <string.h>
@@ -68,7 +78,10 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
         setKeyEquivalentModifierMask:(NSEventModifierFlagCommand | NSEventModifierFlagShift)];
     [fileMenu addItem:[NSMenuItem separatorItem]];
     [fileMenu addItemWithTitle:@"Open" action:@selector(menuOpen:) keyEquivalent:@"o"];
-    [fileMenu addItemWithTitle:@"Get Info" action:@selector(menuGetInfo:) keyEquivalent:@"i"];
+    NSMenuItem *infoMenuItem = [fileMenu addItemWithTitle:@"Get Info"
+                                                   action:@selector(menuGetInfo:)
+                                            keyEquivalent:@"i"];
+    [infoMenuItem setTarget:self];
     [fileMenu addItemWithTitle:@"Rename..." action:@selector(menuRename:) keyEquivalent:@""];
     [fileMenu addItemWithTitle:@"Duplicate" action:@selector(menuDuplicate:) keyEquivalent:@"d"];
     [fileMenu addItem:[NSMenuItem separatorItem]];
@@ -182,7 +195,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     [[self activeController] openSelectedItem:sender];
 }
 - (void)menuGetInfo:(id)sender {
-    [[self activeController] showGetInfo:sender];
+    [[self activeController] toggleGetInfo:sender];
 }
 - (void)menuRename:(id)sender {
     [[self activeController] renameSelectedItem:sender];
@@ -551,7 +564,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     if (!contrastOk)
         fails++;
 
-    /* 5e. P1-LIVE-30: newWindow spawns a 2nd cascaded visible window inside work area */
+    /* 5e. P1-LIVE-30 + P2-LIVE-23: newWindow spawns a visibly cascaded 2nd window inside work area */
     [self.controllers addObject:ctrl1];
     [ctrl1 showWindowCascadedFromWindow:nil];
     NSRect win1F = ctrl1.window.frame;
@@ -559,16 +572,93 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     FLBrowserController *ctrl3 = [self.controllers lastObject];
     NSRect win3F = ctrl3 ? ctrl3.window.frame : NSZeroRect;
     NSRect wa3 = ctrl3 ? [ctrl3 currentWorkArea] : NSZeroRect;
-    BOOL cascadeOk = (ctrl3 != nil && ctrl3 != ctrl1 && [ctrl3.window isVisible] &&
-                      win3F.size.width >= 760.0 && win3F.size.height >= 480.0 &&
-                      (fabs(win3F.origin.x - win1F.origin.x) >= 12.0 ||
-                       fabs(win3F.origin.y - win1F.origin.y) >= 12.0) &&
-                      win3F.origin.y >= NSMinY(wa3) - 0.5 && NSMaxY(win3F) <= NSMaxY(wa3) + 0.5);
+    CGFloat dxCascade = win3F.origin.x - win1F.origin.x;
+    CGFloat dyCascade = win3F.origin.y - win1F.origin.y;
+    BOOL cascadeOk =
+        (ctrl3 != nil && ctrl3 != ctrl1 && [ctrl3.window isVisible] && win3F.size.width >= 760.0 &&
+         win3F.size.height >= 480.0 && (fabs(dxCascade) >= 20.0 || fabs(dyCascade) >= 20.0) &&
+         win3F.origin.x >= NSMinX(wa3) - 0.5 && NSMaxX(win3F) <= NSMaxX(wa3) + 0.5 &&
+         win3F.origin.y >= NSMinY(wa3) - 0.5 && NSMaxY(win3F) <= NSMaxY(wa3) + 0.5);
     printf("FILER_SELFTEST_NEW_WINDOW_CASCADE=%s w1=(%.0f,%.0f) w2=(%.0f,%.0f,%.0f,%.0f) vis=%d\n",
            cascadeOk ? "PASS" : "FAIL", win1F.origin.x, win1F.origin.y, win3F.origin.x,
            win3F.origin.y, win3F.size.width, win3F.size.height,
            (ctrl3 && [ctrl3.window isVisible]) ? 1 : 0);
     if (!cascadeOk)
+        fails++;
+    BOOL cascadeOffsetOk = (cascadeOk && fabs(dxCascade) >= 20.0 && fabs(dyCascade) >= 20.0);
+    printf("FILER_SELFTEST_CASCADE_OFFSET=%s dx=%.0f dy=%.0f wa=(%.0f,%.0f,%.0f,%.0f)\n",
+           cascadeOffsetOk ? "PASS" : "FAIL", dxCascade, dyCascade, wa3.origin.x, wa3.origin.y,
+           wa3.size.width, wa3.size.height);
+    if (!cascadeOffsetOk)
+        fails++;
+
+    /* 5e2. P1-LIVE-9: Right-click context menus (List + Grid, item + empty space) */
+    NSMenu *itemMenu = [ctrl1 contextMenuForItemAtIndex:0];
+    NSMenu *bgMenu = [ctrl1 contextMenuForItemAtIndex:-1];
+    NSMenu *gridItemMenu = [ctrl1 gridContextMenuForIndex:0];
+    NSMenu *gridBgMenu = [ctrl1 gridContextMenuForIndex:-1];
+    BOOL itemMenuOk = (itemMenu != nil && [itemMenu itemWithTitle:@"Open"] != nil &&
+                       [itemMenu itemWithTitle:@"Get Info"] != nil &&
+                       [itemMenu itemWithTitle:@"Rename..."] != nil &&
+                       [itemMenu itemWithTitle:@"Duplicate"] != nil &&
+                       [itemMenu itemWithTitle:@"Copy Path"] != nil &&
+                       [itemMenu itemWithTitle:@"Move to Trash"] != nil);
+    BOOL bgMenuOk = (bgMenu != nil && [bgMenu itemWithTitle:@"New Folder"] != nil &&
+                     [bgMenu itemWithTitle:@"New Atlas Window"] != nil &&
+                     [bgMenu itemWithTitle:@"Toggle List / Grid"] != nil &&
+                     [bgMenu itemWithTitle:@"Refresh"] != nil);
+    BOOL gridMenuOk = (gridItemMenu != nil && [gridItemMenu itemWithTitle:@"Open"] != nil &&
+                       gridBgMenu != nil && [gridBgMenu itemWithTitle:@"New Folder"] != nil);
+    NSString *expectedCopyPath =
+        (ctrl1.displayedItems.count > 0) ? ctrl1.displayedItems[0].path : ctrl1.currentPath;
+    [ctrl1 copySelectedPath:nil];
+    NSString *copiedPath = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+    BOOL copyPathOk = (copiedPath.length > 0 && [copiedPath isEqualToString:expectedCopyPath]);
+    BOOL ctxMenuOk = (itemMenuOk && bgMenuOk && gridMenuOk && copyPathOk);
+    printf("FILER_SELFTEST_CONTEXT_MENU=%s item=%d bg=%d grid=%d copyPath=%d\n",
+           ctxMenuOk ? "PASS" : "FAIL", itemMenuOk ? 1 : 0, bgMenuOk ? 1 : 0, gridMenuOk ? 1 : 0,
+           copyPathOk ? 1 : 0);
+    if (!ctxMenuOk)
+        fails++;
+
+    /* 5e3. P2-LIVE-19: Inspector Cmd+I open/toggle + Esc & Cmd+W keyboard close */
+    [ctrl1 toggleGetInfo:nil];
+    BOOL openedByCmdI = [ctrl1 isInspectorVisible];
+    FLInspectorPanel *insp = [ctrl1 activeInspectorPanel];
+    BOOL notReleasedOnClose = (insp.panel != nil && ![insp.panel isReleasedWhenClosed]);
+    NSEvent *escEv = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                      location:NSZeroPoint
+                                 modifierFlags:0
+                                     timestamp:0
+                                  windowNumber:[insp.panel windowNumber]
+                                       context:nil
+                                    characters:@"\x1b"
+                   charactersIgnoringModifiers:@"\x1b"
+                                     isARepeat:NO
+                                       keyCode:53];
+    [insp.panel keyDown:escEv];
+    BOOL closedByEsc = ![ctrl1 isInspectorVisible];
+    [ctrl1 toggleGetInfo:nil];
+    BOOL reopenedByCmdI = [ctrl1 isInspectorVisible];
+    NSEvent *cmdWEv = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                       location:NSZeroPoint
+                                  modifierFlags:NSEventModifierFlagCommand
+                                      timestamp:0
+                                   windowNumber:[insp.panel windowNumber]
+                                        context:nil
+                                     characters:@"w"
+                    charactersIgnoringModifiers:@"w"
+                                      isARepeat:NO
+                                        keyCode:13];
+    BOOL cmdWHandled = [insp.panel performKeyEquivalent:cmdWEv];
+    BOOL closedByCmdW = ![ctrl1 isInspectorVisible];
+    BOOL inspKeysOk = (openedByCmdI && notReleasedOnClose && closedByEsc && reopenedByCmdI &&
+                       cmdWHandled && closedByCmdW);
+    printf("FILER_SELFTEST_INSPECTOR_KEYS=%s open=%d esc=%d reopen=%d cmdW=%d/%d rwc=%d\n",
+           inspKeysOk ? "PASS" : "FAIL", openedByCmdI ? 1 : 0, closedByEsc ? 1 : 0,
+           reopenedByCmdI ? 1 : 0, cmdWHandled ? 1 : 0, closedByCmdW ? 1 : 0,
+           notReleasedOnClose ? 0 : 1);
+    if (!inspKeysOk)
         fails++;
 
     /* 5f. P1-LIVE-21 (reopened): performZoom clamps strictly inside work area & repaints */
