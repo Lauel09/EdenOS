@@ -223,7 +223,7 @@ build_arch() {
         -I "$OC_SRC/COpenCombineHelpers/include" \
         -emit-module -emit-module-path "$objdir/Combine.swiftmodule" \
         -emit-module-interface-path "$objdir/Combine.swiftinterface" \
-        -c $oc_core_files "$SHIM_SRC/Publishers.CombineLatest.swift" \
+        -c $oc_core_files "$SHIM_SRC/Publishers.CombineLatest.swift" "$SHIM_SRC/Publishers.Merge.swift" \
         -o "$objdir/CombineCore.o"
 
     xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
