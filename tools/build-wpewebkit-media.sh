@@ -494,7 +494,7 @@ PYEOF
 prebuilt_name() {
     _key=$({
         sed -n '/^# wpe-media-recipe-begin/,/^# wpe-media-recipe-end/p' "$ROOT/tools/build-wpewebkit-media.sh"
-        shasum -a 256 "$PLUGINS_SRC/gst_edenaudio.c" "$PLUGINS_SRC/gst_edenvideo.c"
+        cat "$PLUGINS_SRC/gst_edenaudio.c" "$PLUGINS_SRC/gst_edenvideo.c"
         echo "$GST_VER|$_clang_arch|$_min_ver|$_extra_cflags"
     } | shasum -a 256 | cut -c1-12)
     prebuilt_pkg_name wpe-media "$GST_VER" "$1" "$_key"
