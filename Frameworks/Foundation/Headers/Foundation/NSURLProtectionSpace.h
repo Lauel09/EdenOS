@@ -8,6 +8,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <Security/Security.h>
 
+FOUNDATION_EXPORT NSString * const NSURLAuthenticationMethodDefault;
+FOUNDATION_EXPORT NSString * const NSURLAuthenticationMethodHTTPBasic;
+FOUNDATION_EXPORT NSString * const NSURLAuthenticationMethodHTTPDigest;
+FOUNDATION_EXPORT NSString * const NSURLAuthenticationMethodNTLM;
+FOUNDATION_EXPORT NSString * const NSURLAuthenticationMethodNegotiate;
+FOUNDATION_EXPORT NSString * const NSURLAuthenticationMethodClientCertificate;
 FOUNDATION_EXPORT NSString * const NSURLAuthenticationMethodServerTrust;
 
 @interface NSURLProtectionSpace : NSObject <NSCopying> {

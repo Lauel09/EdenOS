@@ -69,6 +69,8 @@ SRCS = 	NSFormatter.m \
 	NSXPCConnection.m \
 	NSXPCListener.m \
 	NSAppleScript.m \
+	NSScriptCommand.m \
+	NSExtensionMain.m \
 	NSScript/NSScriptWhoseTests.m \
 	NSEnumerator.m \
 	NSException/debugHelpers.m \
@@ -140,6 +142,7 @@ SRCS = 	NSFormatter.m \
 	NSURL/NSURLRequest.m \
 	NSURL/NSURLHandle.m \
 	NSURL/NSURLProtectionSpace.m \
+	NSURL/NSURLFileTypeMappings.m \
 	NSURL/NSURLConnectionState.m \
 	NSURL/NSURLConnection.m \
 	NSURL/NSURLResponse.m \

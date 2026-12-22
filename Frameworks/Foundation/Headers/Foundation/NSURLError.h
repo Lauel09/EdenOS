@@ -44,3 +44,6 @@ enum {
 };
 
 FOUNDATION_EXPORT NSString *const NSURLErrorDomain;
+FOUNDATION_EXPORT NSString *const NSURLErrorFailingURLErrorKey;
+FOUNDATION_EXPORT NSString *const NSURLErrorFailingURLStringErrorKey;
+FOUNDATION_EXPORT NSString *const NSURLErrorFailingURLPeerTrustErrorKey;

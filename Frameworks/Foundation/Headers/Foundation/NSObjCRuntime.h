@@ -77,5 +77,6 @@ SEL NSSelectorFromString(NSString *selectorName);
 Class NSClassFromString(NSString *className);
 NSString *NSStringFromSelector(SEL selector);
 NSString *NSStringFromClass(Class _class);
+FOUNDATION_EXPORT NSString *NSStringFromProtocol(Protocol *proto);
 #endif /* __OBJC__ */
 #endif /* _FOUNDATION_OBJCRUNTIME_H */

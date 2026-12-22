@@ -91,4 +91,5 @@ tier1 | APP-VLC-AVFOUNDATION | arm64 | sh tools/tests/HB-APP-VLC-avfoundation-ga
 tier1 | FND-COREIMAGE-1 | arm64 | sh tools/tests/HB-FND-coreimage-gate.sh --arch {ARCH}
 tier1 | APP-VLC-COREMEDIA | arm64 | sh tools/tests/HB-APP-VLC-coremedia-gate.sh --arch {ARCH}
 tier1 | APP-VLC-CORESERVICES | arm64 | sh tools/tests/HB-APP-VLC-coreservices-gate.sh --arch {ARCH}
+tier1 | FND-FOUNDATION-1 | arm64 | sh tools/tests/HB-FND-foundation-compat-gate.sh --arch {ARCH}
 tier1 | APP-FF-CORESERVICES | arm64 | sh tools/tests/HB-APP-FF-coreservices-gate.sh --arch {ARCH}

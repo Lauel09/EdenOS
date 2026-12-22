@@ -40,6 +40,7 @@ NSString *const NSUbiquitousKeyValueStoreChangeReasonKey = @"NSUbiquitousKeyValu
 NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnavailableReasonKey";
 NSString *const NSURLErrorFailingURLPeerTrustErrorKey = @"NSURLErrorFailingURLPeerTrustErrorKey";
 NSString *const NSURLErrorFailingURLErrorKey = @"NSErrorFailingURLKey";
+NSString *const NSURLErrorFailingURLStringErrorKey = @"NSErrorFailingURLStringKey";
 NSString *const NSURLErrorBackgroundTaskCancelledReasonKey = @"NSURLErrorBackgroundTaskCancelledReasonKey";
 NSString *const NSTextCheckingZIPKey = @"ZIP";
 NSString *const NSTextCheckingStreetKey = @"Street";

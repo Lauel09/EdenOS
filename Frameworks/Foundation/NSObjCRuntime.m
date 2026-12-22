@@ -151,3 +151,13 @@ NSString *NSStringFromClass(Class class) {
     return NSAutorelease(NSString_anyCStringNewWithBytes(NSASCIIStringEncoding, NULL,name, strlen(name)));
 }
 
+NSString *NSStringFromProtocol(Protocol *proto) {
+   if(proto==NULL)
+    return @"nil";
+
+    const char *name = protocol_getName(proto);
+    if(name==NULL)
+     return @"nil";
+    return NSAutorelease(NSString_anyCStringNewWithBytes(NSASCIIStringEncoding, NULL,name, strlen(name)));
+}
+
