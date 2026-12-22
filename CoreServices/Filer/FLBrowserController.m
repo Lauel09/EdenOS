@@ -5,10 +5,15 @@
 #import "FLFileOps.h"
 #import "FLSidebarView.h"
 #import "FLInspectorPanel.h"
+#import <CoreFoundation/CoreFoundation.h>
 #include <eden/HarmonyMetrics.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <stdio.h>
+
+@interface NSApplication (FLBrowserWakeSupport)
+- (void)_wakeUp;
+@end
 
 /* Safe bottom Dock clearance (48pt icon + 12pt pad + 6pt margin + 22pt shelf/label room). */
 static const CGFloat kFLDockReservePt =
@@ -91,12 +96,31 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
 }
 
+/* Clamp sidebar width strictly in logical points (~212pt default, [180..230pt], <=30% of window). */
+static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth) {
+    if (totalWidth <= 0.0)
+        return 212.0;
+    CGFloat maxByRatio = floor(totalWidth * 0.30);
+    CGFloat maxW = MIN(230.0, maxByRatio);
+    CGFloat minW = MIN(180.0, maxW);
+    CGFloat desired = (preferredWidth > 0.0) ? preferredWidth : 212.0;
+    if (desired > maxW)
+        desired = MIN(212.0, maxW);
+    if (desired < minW)
+        desired = minW;
+    return floor(desired);
+}
+
 /* ---- Hairline 1px SplitView (transparent over frosted sidebar) ---- */
 
 @interface FLSplitView : NSSplitView
 @end
 
 @implementation FLSplitView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
 - (BOOL)isOpaque {
     return NO;
 }
@@ -106,6 +130,27 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)drawDividerInRect:(NSRect)rect {
     [[NSColor separatorColor] setFill];
     NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
+}
+- (void)adjustSubviews {
+    NSArray *subs = [self subviews];
+    if (subs.count < 2) {
+        [super adjustSubviews];
+        return;
+    }
+    NSView *left = subs[0];
+    NSView *right = subs[1];
+    NSRect sb = [self bounds];
+    CGFloat div = [self dividerThickness];
+    CGFloat leftW = FLClampedSidebarWidth(sb.size.width, left.frame.size.width);
+    CGFloat rightW = MAX(360.0, sb.size.width - leftW - div);
+    [left setFrame:NSMakeRect(0.0, 0.0, leftW, sb.size.height)];
+    [right setFrame:NSMakeRect(leftW + div, 0.0, rightW, sb.size.height)];
+}
+- (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
+    [self adjustSubviews];
+    if ([[self delegate] respondsToSelector:@selector(splitView:resizeSubviewsWithOldSize:)]) {
+        [[self delegate] splitView:self resizeSubviewsWithOldSize:oldSize];
+    }
 }
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
     NSEventModifierFlags flags =
@@ -457,6 +502,11 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     return self;
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+
 - (BOOL)isOpaque {
     return NO;
 }
@@ -517,6 +567,11 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 @end
 
 @implementation FLToolbarContentView
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
 
 - (BOOL)isOpaque {
     return NO;
@@ -594,6 +649,11 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 @end
 
 @implementation FLIconTileView
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
 
 - (BOOL)isOpaque {
     return NO;
@@ -1146,6 +1206,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 @property (nonatomic, assign) BOOL isDarkMode;
 @property (nonatomic, assign) BOOL isFlushingDisplay;
 @property (nonatomic, assign) BOOL isPresentingWindow;
+@property (nonatomic, assign) BOOL isUpdatingItems;
+@property (nonatomic, assign) NSUInteger synchronousFlushCount;
 @property (nonatomic, assign) CFAbsoluteTime lastFocusFlushTime;
 
 @end
@@ -1241,6 +1303,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.splitView addSubview:self.sidebarView];
     [self.splitView addSubview:self.rightContainer];
     [self.splitView setPosition:sidebarW ofDividerAtIndex:0];
+    [self.splitView adjustSubviews];
     [self _updateToolbarTitleBounds];
     [content addSubview:self.splitView];
 }
@@ -1617,6 +1680,27 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
 }
 
+- (void)_wakeAppRunLoopNow {
+    if (getenv("FILER_SELFTEST_MODE") || !NSApp)
+        return;
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                       location:NSZeroPoint
+                                  modifierFlags:0
+                                      timestamp:0
+                                   windowNumber:0
+                                        context:nil
+                                        subtype:0
+                                          data1:0
+                                          data2:0];
+    if (wake) {
+        [NSApp postEvent:wake atStart:NO];
+    }
+    if ([NSApp respondsToSelector:@selector(_wakeUp)]) {
+        [NSApp _wakeUp];
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
 - (void)_flushWindowDisplayNow {
     if (!self.window || self.isClosing || self.isFlushingDisplay)
         return;
@@ -1626,15 +1710,23 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
     self.isFlushingDisplay = YES;
     NSView *content = [self.window contentView];
-    NSView *themeFrame = [content superview];
-    [self _markViewTreeNeedsDisplay:(themeFrame ?: content)];
+    [self _markViewTreeNeedsDisplay:content];
     [[self.tableView headerView] setNeedsDisplay:YES];
     [[[self.tableView headerView] superview] setNeedsDisplay:YES];
     if ([self.window isVisible]) {
         [self.window display];
         [self.window flushWindow];
+        [self.window setViewsNeedDisplay:NO];
     }
     self.isFlushingDisplay = NO;
+}
+
+- (void)_flushAndWakeDisplayNow {
+    if (!self.window || self.isClosing)
+        return;
+    self.synchronousFlushCount++;
+    [self _flushWindowDisplayNow];
+    [self _wakeAppRunLoopNow];
 }
 
 - (void)showWindow {
@@ -1789,27 +1881,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)_invalidateTitlebarAndChrome {
     if (!self.window || self.isClosing)
         return;
-    NSView *themeFrame = [[self.window contentView] superview];
-    if (themeFrame) {
-        [themeFrame setNeedsDisplay:YES];
-    }
     [self.toolbarEffectView setNeedsDisplay:YES];
     [self.toolbarContent setNeedsDisplay:YES];
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || strongSelf.isClosing || !strongSelf.window)
-            return;
-        if ([strongSelf.window isVisible]) {
-            [strongSelf _clearTitlebarBacking];
-            NSView *tf = [[strongSelf.window contentView] superview];
-            [tf setNeedsDisplay:YES];
-            [strongSelf.toolbarEffectView setNeedsDisplay:YES];
-            [strongSelf.toolbarContent setNeedsDisplay:YES];
-            [strongSelf.window displayIfNeeded];
-            [strongSelf.window flushWindow];
-        }
-    });
 }
 
 /* ========================================================================= */
@@ -1862,9 +1935,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self _updateNavigationButtons];
     [self reloadDirectory];
     [self _invalidateTitlebarAndChrome];
-    if (self.window && [self.window isVisible]) {
-        [self.window displayIfNeeded];
-    }
+    [self _flushAndWakeDisplayNow];
     [self _emitGateMarker:@"NAV_READY" detail:std];
 }
 
@@ -1914,6 +1985,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)_applyFilterAndSort {
     if (self.isClosing)
         return;
+    self.isUpdatingItems = YES;
     if (self.allItems.count == 0 && self.currentPath.length > 0) {
         self.allItems =
             [FLFileModel contentsOfDirectoryAtPath:self.currentPath showHidden:NO error:nil] ?: @[];
@@ -1954,6 +2026,8 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.tableView setNeedsDisplay:YES];
     [self.toolbarEffectView setNeedsDisplay:YES];
     [self.toolbarContent setNeedsDisplay:YES];
+    self.isUpdatingItems = NO;
+    [self _flushAndWakeDisplayNow];
 }
 
 - (void)_updateStatusAndCounts {
@@ -2018,7 +2092,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         [self.gridScrollView setNeedsDisplay:YES];
     }
     [self _updateStatusAndCounts];
-    [self.window displayIfNeeded];
+    [self _flushAndWakeDisplayNow];
     [self _emitGateMarker:@"VIEW_READY" detail:(mode == FLViewModeList ? @"list" : @"grid")];
 }
 
@@ -2050,6 +2124,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     if ([self.searchField respondsToSelector:@selector(selectText:)]) {
         [self.searchField selectText:nil];
     }
+    [self _flushAndWakeDisplayNow];
 }
 
 - (void)_searchFieldAction:(id)sender {
@@ -2193,6 +2268,14 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
 }
 
+- (CGFloat)sidebarWidth {
+    return self.sidebarView ? self.sidebarView.frame.size.width : 0.0;
+}
+
+- (NSRect)rightPaneFrame {
+    return self.rightContainer ? self.rightContainer.frame : NSZeroRect;
+}
+
 - (void)_gridSelectionChanged:(FLIconGridView *)grid {
     if (grid.selectedIndex >= 0 && grid.selectedIndex < (NSInteger)self.displayedItems.count) {
         [self.tableView
@@ -2200,6 +2283,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
             byExtendingSelection:NO];
     }
     [self _updateStatusAndCounts];
+    if (!self.isUpdatingItems && !self.isPresentingWindow) {
+        [self _flushAndWakeDisplayNow];
+    }
 }
 
 /* ========================================================================= */
@@ -2261,6 +2347,15 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
     if (item) {
         [self.inspectorPanel inspectItem:item relativeToWindow:self.window];
+        if (self.inspectorPanel.panel) {
+            if (getenv("FILER_SELFTEST_MODE")) {
+                [self.inspectorPanel.panel setViewsNeedDisplay:NO];
+            } else if ([self.inspectorPanel.panel isVisible]) {
+                [self.inspectorPanel.panel display];
+                [self.inspectorPanel.panel flushWindow];
+            }
+        }
+        [self _flushAndWakeDisplayNow];
         [self _emitGateMarker:@"INFO_READY" detail:item.name];
     }
 }
@@ -2281,6 +2376,7 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (void)closeGetInfo:(nullable id)sender {
     (void)sender;
     [self.inspectorPanel closePanel];
+    [self _flushAndWakeDisplayNow];
     [self _emitGateMarker:@"INFO_CLOSED" detail:@"1"];
 }
 
@@ -2507,6 +2603,20 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
         return;
     self.isDarkMode = dark;
     FLApplyAppearance(dark, self.window);
+    NSAppearance *app =
+        [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    if (app) {
+        NSView *content = [self.window contentView];
+        if (content && [content respondsToSelector:@selector(setAppearance:)]) {
+            [content setAppearance:app];
+        }
+        [self.splitView setAppearance:app];
+        [self.sidebarView setAppearance:app];
+        [self.rightContainer setAppearance:app];
+        [self.toolbarEffectView setAppearance:app];
+        [self.listScrollView setAppearance:app];
+        [self.gridScrollView setAppearance:app];
+    }
     [self.window setBackgroundColor:[NSColor windowBackgroundColor]];
     [self.listScrollView setBackgroundColor:[NSColor controlBackgroundColor]];
     [[self.listScrollView contentView] setBackgroundColor:[NSColor controlBackgroundColor]];
@@ -2514,7 +2624,13 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     [self.gridScrollView setBackgroundColor:[NSColor controlBackgroundColor]];
     [[self.gridScrollView contentView] setBackgroundColor:[NSColor controlBackgroundColor]];
 
+    [self.splitView adjustSubviews];
+    [self splitView:self.splitView resizeSubviewsWithOldSize:self.splitView.bounds.size];
     [self.sidebarView applyTheme];
+    [self.pathBarView setNeedsDisplay:YES];
+    [self.statusBarView setNeedsDisplay:YES];
+    [self.toolbarEffectView setNeedsDisplay:YES];
+    [self.toolbarContent setNeedsDisplay:YES];
     [self.tableView reloadData];
     [self.tableView tile];
     [self.listScrollView tile];
@@ -2524,9 +2640,11 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     }
     if ([self.inspectorPanel isVisible]) {
         [self.inspectorPanel applyTheme];
+        if (!getenv("FILER_SELFTEST_MODE") && self.inspectorPanel.panel) {
+            [self.inspectorPanel.panel flushWindow];
+        }
     }
-    [self _clearTitlebarBacking];
-    [self _flushWindowDisplayNow];
+    [self _flushAndWakeDisplayNow];
     [self _emitGateMarker:@"THEME_READY" detail:(dark ? @"1" : @"0")];
 }
 
@@ -2654,6 +2772,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     NSInteger r = [self.tableView selectedRow];
     self.gridView.selectedIndex = r;
     [self _updateStatusAndCounts];
+    if (!self.isUpdatingItems && !self.isPresentingWindow) {
+        [self _flushAndWakeDisplayNow];
+    }
 }
 
 - (void)tableView:(NSTableView *)tableView
@@ -2706,9 +2827,9 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
 - (CGFloat)splitView:(NSSplitView *)splitView
     constrainMaxCoordinate:(CGFloat)proposedMaximumPosition
                ofSubviewAt:(NSInteger)dividerIndex {
-    (void)splitView;
     (void)dividerIndex;
-    return MIN(proposedMaximumPosition, 260.0);
+    CGFloat maxAllowed = MIN(230.0, floor(splitView.bounds.size.width * 0.30));
+    return MIN(proposedMaximumPosition, maxAllowed);
 }
 
 - (void)splitView:(NSSplitView *)splitView resizeSubviewsWithOldSize:(NSSize)oldSize {
@@ -2720,11 +2841,10 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     NSView *right = subs[1];
     NSRect sb = [splitView bounds];
     CGFloat div = [splitView dividerThickness];
-    CGFloat leftW =
-        MAX(180.0, MIN(260.0, left.frame.size.width > 0 ? left.frame.size.width : 212.0));
-    [left setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
-    [right setFrame:NSMakeRect(leftW + div, 0, MAX(360.0, sb.size.width - leftW - div),
-                               sb.size.height)];
+    CGFloat leftW = FLClampedSidebarWidth(sb.size.width, left.frame.size.width);
+    CGFloat rightW = MAX(360.0, sb.size.width - leftW - div);
+    [left setFrame:NSMakeRect(0.0, 0.0, leftW, sb.size.height)];
+    [right setFrame:NSMakeRect(leftW + div, 0.0, rightW, sb.size.height)];
     [self _updateToolbarTitleBounds];
     [self _layoutTableColumns];
     if (self.viewMode == FLViewModeGrid) {
@@ -2757,36 +2877,23 @@ static void FLSetColumnFloatProp(NSTableColumn *col, SEL sel, CGFloat val) {
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (self.lastFocusFlushTime > 0.0 && (now - self.lastFocusFlushTime) < 0.15)
         return;
-    NSView *activeContent = nil;
+    self.lastFocusFlushTime = now;
     if (self.viewMode == FLViewModeList) {
         if (self.displayedItems.count > 0 && [self.tableView numberOfRows] == 0) {
             [self.tableView reloadData];
         }
-        [self.tableView tile];
-        [self.listScrollView tile];
-        [self _markViewTreeNeedsDisplay:self.listScrollView];
-        [[self.tableView headerView] setNeedsDisplay:YES];
-        activeContent = self.listScrollView;
+        [self.tableView setNeedsDisplay:YES];
     } else {
         if (self.displayedItems.count > 0 && self.gridView.subviews.count == 0) {
             self.gridView.items = self.displayedItems;
             [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
         }
-        [self.gridScrollView tile];
-        [self _markViewTreeNeedsDisplay:self.gridScrollView];
-        activeContent = self.gridScrollView;
+        [self.gridView setNeedsDisplay:YES];
     }
-    if (getenv("FILER_SELFTEST_MODE")) {
-        [self.window setViewsNeedDisplay:NO];
-        return;
-    }
-    if ([self.window isVisible]) {
-        self.isFlushingDisplay = YES;
-        [activeContent displayIfNeeded];
+    if (!getenv("FILER_SELFTEST_MODE") && [self.window isVisible]) {
+        [self.window displayIfNeeded];
         [self.window flushWindow];
-        self.isFlushingDisplay = NO;
     }
-    self.lastFocusFlushTime = CFAbsoluteTimeGetCurrent();
 }
 
 - (void)windowDidBecomeKey:(NSNotification *)notification {

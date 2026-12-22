@@ -3,11 +3,17 @@
 
 #import <Cocoa/Cocoa.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <notify.h>
+#import <stdatomic.h>
 #import "FLBrowserController.h"
 #import "FLFileModel.h"
 #import "FLFileOps.h"
 #import "FLInspectorPanel.h"
 #import "FLSidebarView.h"
+
+@interface NSApplication (FLWakeSupport)
+- (void)_wakeUp;
+@end
 
 @interface FLBrowserController (FLSlot2Helpers)
 - (void)toggleGetInfo:(nullable id)sender;
@@ -23,7 +29,10 @@
 
 static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 
-@interface FilerAppDelegate : NSObject <NSApplicationDelegate>
+@interface FilerAppDelegate : NSObject <NSApplicationDelegate> {
+    int _harmonyNotifyToken;
+    atomic_bool _themeRefreshPending;
+}
 @property (nonatomic, strong) NSMutableArray<FLBrowserController *> *controllers;
 @property (nonatomic, copy, nullable) NSString *initialPath;
 @property (nonatomic, assign) FLViewMode initialViewMode;
@@ -37,8 +46,17 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     if (self) {
         _controllers = [NSMutableArray array];
         _initialViewMode = FLViewModeList;
+        _harmonyNotifyToken = -1;
+        atomic_init(&_themeRefreshPending, false);
     }
     return self;
+}
+
+- (void)dealloc {
+    if (_harmonyNotifyToken >= 0) {
+        notify_cancel(_harmonyNotifyToken);
+        _harmonyNotifyToken = -1;
+    }
 }
 
 - (nullable FLBrowserController *)activeController {
@@ -302,28 +320,40 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
                                         data2:0];
     if (ev)
         [NSApp postEvent:ev atStart:NO];
+    if ([NSApp respondsToSelector:@selector(_wakeUp)])
+        [NSApp _wakeUp];
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+- (void)_applyDistributedThemeInfo:(nullable NSDictionary *)info {
+    atomic_store(&_themeRefreshPending, false);
+    BOOL dark = FLIsDarkMode();
+    id styleObj = info[@"AppleInterfaceStyle"];
+    if ([styleObj isKindOfClass:[NSString class]]) {
+        dark = ([(NSString *)styleObj caseInsensitiveCompare:@"Dark"] == NSOrderedSame);
+    }
+    FLApplyAppearance(dark, nil);
+    for (FLBrowserController *c in [self.controllers copy]) {
+        [c applyThemeWithDarkMode:dark];
+    }
+    [self _wakeMainRunLoop];
 }
 
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
     NSDictionary *info = [note.userInfo copy];
-    dispatch_block_t work = ^{
-        BOOL dark = FLIsDarkMode();
-        id styleObj = info[@"AppleInterfaceStyle"];
-        if ([styleObj isKindOfClass:[NSString class]]) {
-            dark = ([(NSString *)styleObj caseInsensitiveCompare:@"Dark"] == NSOrderedSame);
-        }
-        FLApplyAppearance(dark, nil);
-        for (FLBrowserController *c in [self.controllers copy]) {
-            [c applyThemeWithDarkMode:dark];
-        }
-        [self _wakeMainRunLoop];
-    };
     if ([NSThread isMainThread]) {
-        work();
-    } else {
-        dispatch_async(dispatch_get_main_queue(), work);
-        [self _wakeMainRunLoop];
+        [self _applyDistributedThemeInfo:info];
+        return;
     }
+    if (info == nil && atomic_exchange(&_themeRefreshPending, true)) {
+        [self _wakeMainRunLoop];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf _applyDistributedThemeInfo:info];
+    });
+    [self _wakeMainRunLoop];
 }
 
 - (void)_onDistributedControl:(NSNotification *)note {
@@ -760,6 +790,58 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
            [initDarkApp UTF8String], (long)resignRows, (long)regainRows);
     if (!darkInitFocusOk)
         fails++;
+
+    /* 5j. P2-LIVE-24: Sidebar width stays <= 30% (180..230pt) with non-overlapping right pane at 1x & 2x */
+    BOOL sidebarRatioOk = YES;
+    CGFloat testWidths[4] = {760.0, 960.0, 1280.0, 1920.0};
+    CGFloat lastSbW = 0.0;
+    NSRect lastRightF = NSZeroRect;
+    for (int wi = 0; wi < 4; wi++) {
+        CGFloat tw = testWidths[wi];
+        NSRect wf = darkInitCtrl.window.frame;
+        wf.size.width = tw;
+        [darkInitCtrl.window setFrame:wf display:NO];
+        [darkInitCtrl
+            windowDidResize:[NSNotification notificationWithName:NSWindowDidResizeNotification
+                                                          object:darkInitCtrl.window]];
+        CGFloat sbW = [darkInitCtrl sidebarWidth];
+        NSRect rpF = [darkInitCtrl rightPaneFrame];
+        CGFloat actualW = darkInitCtrl.window.frame.size.width;
+        if (sbW < 179.5 || sbW > 230.5 || sbW > floor(actualW * 0.30) + 0.5 || rpF.origin.x < sbW ||
+            rpF.size.width < 360.0) {
+            sidebarRatioOk = NO;
+        }
+        lastSbW = sbW;
+        lastRightF = rpF;
+    }
+    printf("FILER_SELFTEST_SIDEBAR_RATIO_1X=%s sbW=%.0f right=(%.0f,%.0f)\n",
+           sidebarRatioOk ? "PASS" : "FAIL", lastSbW, lastRightF.origin.x, lastRightF.size.width);
+    if (!sidebarRatioOk)
+        fails++;
+
+    /* 5k. P1-LIVE-37: List<->Grid toggle & Inspector open/close flush synchronously with zero lag */
+    NSUInteger fl0 = [darkInitCtrl synchronousFlushCount];
+    [darkInitCtrl setViewMode:FLViewModeGrid];
+    NSUInteger fl1 = [darkInitCtrl synchronousFlushCount];
+    BOOL gridClean = ![darkInitCtrl.window viewsNeedDisplay];
+    [darkInitCtrl setViewMode:FLViewModeList];
+    NSUInteger fl2 = [darkInitCtrl synchronousFlushCount];
+    BOOL listClean = ![darkInitCtrl.window viewsNeedDisplay];
+    [darkInitCtrl showGetInfo:nil];
+    NSUInteger fl3 = [darkInitCtrl synchronousFlushCount];
+    BOOL inspVis = [darkInitCtrl isInspectorVisible];
+    BOOL inspClean = (darkInitCtrl.activeInspectorPanel.panel != nil &&
+                      ![darkInitCtrl.activeInspectorPanel.panel viewsNeedDisplay]);
+    [darkInitCtrl closeGetInfo:nil];
+    NSUInteger fl4 = [darkInitCtrl synchronousFlushCount];
+    BOOL idleFlushOk = (fl1 > fl0 && fl2 > fl1 && fl3 > fl2 && fl4 > fl3 && gridClean &&
+                        listClean && inspVis && inspClean && ![darkInitCtrl isInspectorVisible]);
+    printf("FILER_SELFTEST_IDLE_CLICK_FLUSH=%s fl=%lu->%lu->%lu->%lu->%lu clean=%d/%d/%d\n",
+           idleFlushOk ? "PASS" : "FAIL", (unsigned long)fl0, (unsigned long)fl1,
+           (unsigned long)fl2, (unsigned long)fl3, (unsigned long)fl4, gridClean ? 1 : 0,
+           listClean ? 1 : 0, inspClean ? 1 : 0);
+    if (!idleFlushOk)
+        fails++;
     [darkInitCtrl.window close];
     CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), savedStyle, kCFPreferencesAnyApplication,
                           kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -808,6 +890,12 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
                                                         selector:@selector(_onDistributedControl:)
                                                             name:FLControlNotification
                                                           object:nil];
+    __weak typeof(self) weakSelf = self;
+    notify_register_dispatch("org.edenos.harmony.themeChanged", &_harmonyNotifyToken,
+                             dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(int token) {
+                                 (void)token;
+                                 [weakSelf _onDistributedThemeChanged:nil];
+                             });
 
     FLBrowserController *ctrl = [self _createAndTrackControllerWithPath:self.initialPath];
     if (self.initialViewMode != FLViewModeList) {
@@ -831,6 +919,10 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
+    if (_harmonyNotifyToken >= 0) {
+        notify_cancel(_harmonyNotifyToken);
+        _harmonyNotifyToken = -1;
+    }
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
 }
 

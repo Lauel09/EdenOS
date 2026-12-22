@@ -21,6 +21,23 @@ BOOL FLIsDarkMode(void) {
             [NSAppearance class], refSel);
     }
 
+    /* Read live on-disk .GlobalPreferences.plist first to bypass stale in-process
+     * CFPreferences caches when SystemUIServer toggles Appearance while Atlas is open. */
+    NSString *homeDir = NSHomeDirectory();
+    if (homeDir.length > 0) {
+        NSString *globalPrefsPath = [homeDir
+            stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"];
+        NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:globalPrefsPath];
+        if ([prefs isKindOfClass:[NSDictionary class]]) {
+            id styleObj = prefs[@"AppleInterfaceStyle"];
+            if ([styleObj isKindOfClass:[NSString class]]) {
+                return ([(NSString *)styleObj caseInsensitiveCompare:@"Dark"] == NSOrderedSame);
+            }
+            /* Key absent in .GlobalPreferences.plist means Light Mode. */
+            return NO;
+        }
+    }
+
     CFPropertyListRef styleVal =
         CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
                                kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -162,6 +179,11 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 @end
 
 @implementation FLSidebarRowView
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
 
 - (BOOL)isOpaque {
     return NO;
@@ -364,8 +386,31 @@ NSColor *FLIconTintColor(FLIconCategory category) {
     [self applyTheme];
 }
 
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    if (self.stackView) {
+        CGFloat w = MAX(120.0, newSize.width);
+        [self.stackView setFrame:NSMakeRect(0.0, 0.0, w, newSize.height)];
+        for (NSView *v in self.stackView.subviews) {
+            NSRect f = [v frame];
+            if (fabs(f.size.width - w) > 0.5) {
+                f.size.width = w;
+                [v setFrame:f];
+            }
+            [v setNeedsDisplay:YES];
+        }
+        [self.stackView setNeedsDisplay:YES];
+    }
+}
+
 - (void)applyTheme {
+    NSAppearance *app = [NSAppearance currentAppearance];
+    if (app) {
+        [self setAppearance:app];
+    }
+    [self setMaterial:NSVisualEffectMaterialSidebar];
     [self setNeedsDisplay:YES];
+    [self.stackView setNeedsDisplay:YES];
     for (NSView *v in self.stackView.subviews) {
         [v setNeedsDisplay:YES];
     }

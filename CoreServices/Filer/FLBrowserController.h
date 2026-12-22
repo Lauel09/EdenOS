@@ -63,5 +63,8 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
 - (void)scrollListByDeltaY:(CGFloat)deltaY;
 - (NSRect)gridLabelRectForName:(NSString *)name tileBounds:(NSRect)tileBounds;
 - (NSColor *)selectedRowTextColorForFocused:(BOOL)focused darkMode:(BOOL)dark primary:(BOOL)primary;
+- (CGFloat)sidebarWidth;
+- (NSRect)rightPaneFrame;
+- (NSUInteger)synchronousFlushCount;
 
 @end
