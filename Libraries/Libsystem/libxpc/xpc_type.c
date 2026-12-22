@@ -178,8 +178,6 @@ _xpc_prim_create(int type, xpc_u value, size_t size)
 	return (_xpc_prim_create_flags(type, value, size, 0));
 }
 
-extern void *OBJC_CLASS_$_OS_xpc_object __asm__("_OBJC_CLASS_$_OS_xpc_object");
-
 __private_extern__ struct xpc_object *
 _xpc_prim_create_flags(int type, xpc_u value, size_t size, uint16_t flags)
 {
@@ -188,7 +186,7 @@ _xpc_prim_create_flags(int type, xpc_u value, size_t size, uint16_t flags)
 	if ((xo = malloc(sizeof(*xo))) == NULL)
 		return (NULL);
 
-	xo->isa = &OBJC_CLASS_$_OS_xpc_object;
+	xo->isa = _xpc_class_for_type(type);
 	xo->xo_size = size;
 	xo->xo_xpc_type = type;
 	xo->xo_flags = flags;
@@ -196,6 +194,8 @@ _xpc_prim_create_flags(int type, xpc_u value, size_t size, uint16_t flags)
 	xo->xo_refcnt = 1;
 	xo->xo_wire_id = 0;
 	xo->xo_remote_conn = NULL;
+	xo->xo_reply_port = NULL;
+	xo->xo_reply_local = NULL;
 #if MACH
 	xo->xo_audit_token = NULL;
 #endif

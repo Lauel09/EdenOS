@@ -181,8 +181,6 @@ xpc_connection_set_self_credentials(struct xpc_connection *conn)
 #endif
 }
 
-extern void *OBJC_CLASS_$_OS_xpc_object __asm__("_OBJC_CLASS_$_OS_xpc_object");
-
 xpc_connection_t
 xpc_connection_create(const char *name, dispatch_queue_t targetq)
 {
@@ -196,7 +194,7 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	}
 
 	memset(conn, 0, sizeof(struct xpc_connection));
-	conn->xc_obj.isa = &OBJC_CLASS_$_OS_xpc_object;
+	conn->xc_obj.isa = _xpc_class_for_type(_XPC_TYPE_CONNECTION);
 	conn->xc_obj.xo_xpc_type = _XPC_TYPE_CONNECTION;
 	conn->xc_obj.xo_refcnt = 1;
 	conn->xc_last_id = 1;

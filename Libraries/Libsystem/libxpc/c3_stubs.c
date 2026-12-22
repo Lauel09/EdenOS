@@ -357,9 +357,6 @@ long xpc_make_serialization(void) { EDEN_UNIMPL_LOG("libxpc", xpc_make_serializa
 long xpc_make_serialization_with_ool(void) { EDEN_UNIMPL_LOG("libxpc", xpc_make_serialization_with_ool); return 0; }
 long xpc_pipe_create_reply_from_port(void) { EDEN_UNIMPL_LOG("libxpc", xpc_pipe_create_reply_from_port); return 0; }
 long xpc_pipe_create_with_user_session_uid(void) { EDEN_UNIMPL_LOG("libxpc", xpc_pipe_create_with_user_session_uid); return 0; }
-long xpc_pipe_routine_async(void) { EDEN_UNIMPL_LOG("libxpc", xpc_pipe_routine_async); return 0; }
-long xpc_pipe_routine_forward(void) { EDEN_UNIMPL_LOG("libxpc", xpc_pipe_routine_forward); return 0; }
-long xpc_pipe_routine_with_flags(void) { EDEN_UNIMPL_LOG("libxpc", xpc_pipe_routine_with_flags); return 0; }
 long xpc_pipe_simpleroutine(void) { EDEN_UNIMPL_LOG("libxpc", xpc_pipe_simpleroutine); return 0; }
 long xpc_receive_mach_msg(void) { EDEN_UNIMPL_LOG("libxpc", xpc_receive_mach_msg); return 0; }
 long xpc_receive_mach_msg_validate_hdr(void) { EDEN_UNIMPL_LOG("libxpc", xpc_receive_mach_msg_validate_hdr); return 0; }

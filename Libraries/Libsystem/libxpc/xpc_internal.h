@@ -385,6 +385,8 @@ __private_extern__ void xpc_connection_set_invalidation_reason(
     struct xpc_connection *conn, const char *reason);
 __private_extern__ struct xpc_object *_xpc_prim_create_flags(int type,
     xpc_u value, size_t size, uint16_t flags);
+__private_extern__ void *_xpc_class_for_type(int type);
+__private_extern__ void _xpc_init_immortal_isa(void);
 __private_extern__ const char *_xpc_get_type_name(xpc_object_t obj);
 __private_extern__ struct xpc_object *mpack2xpc(mpack_node_t node);
 __private_extern__ void xpc2mpack(mpack_writer_t *writer, xpc_object_t xo);
