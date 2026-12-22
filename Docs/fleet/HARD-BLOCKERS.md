@@ -1,17 +1,20 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-22 (`main` + `QA-DESKTOP-34` triage; **zero P0s open** — `P0-LIVE-21` networking closed!).
+Updated: 2026-12-22 (`main` + `QA-DESKTOP-35` triage; **zero P0s open** — `P0-LIVE-21` networking verified PASS!).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-21, observed live on ARM64 HVF + AMD64 TCG)
-*(None open — `P0-LIVE-21` desktop boot networking closed 2026-12-22!)*
+*(None open — `P0-LIVE-21` desktop boot networking closed & verified PASS in `QA-DESKTOP-35`!)*
 
-## P1 / P2 — Live QEMU Desktop QA Findings (`QA-DESKTOP-34`, 2026-12-22, `arm64` HVF @ `53b4ea25d`)
-- **`P1-LIVE-45` (`QA-97`, `Applications/Beacon` / `Frameworks/AppKit`, `arm64` 2x):** `Beacon.app` cold-launch (`Cmd+Space`) paints blank white for >1.5s until keystrokes, and text input inserts in reverse with caret stuck at index 0 (`"Pulse"` -> `"|esluP"`, `"2+2"` -> `"+2esluP"`).
-- **`P1-LIVE-47` (`QA-99`, `CoreServices/SystemSettings`, `arm64` 2x):** `System Settings` 1st sidebar click (`Appearance`) stays on `General` while 2nd click (`Displays`) switches (1-click lag). *(Unfocused Dark repaint did NOT repro on `53b4ea25d`.)*
-- **`P1-LIVE-48` (`QA-100`, `CoreServices/Filer`, `arm64` 2x):** After dragging `Atlas` `+250,+80`, clicking `Downloads` highlights `Downloads` while header/breadcrumb/list remain on `Applications`. *(Unfocused Dark repaint & sidebar clip did NOT repro on `53b4ea25d`.)*
-- **`P2-LIVE-25` (`QA-101`, `CoreServices/SkyLightServer`, `arm64` 2x):** After bottom-right resize drag of `Alacritty` `@2x`, top prompt row clips ~40% under titlebar + bottom-right gray artifact bar.
-- **`P2-LIVE-27` (`QA-103`, `Frameworks/AppKit` / `CoreServices/SkyLightServer`, `arm64` 2x):** `Alacritty` 0.17.0 mouse wheel-up scroll is a no-op (`diff=0.000000`) while `Shift+PageUp` scrollback passes (`diff=0.008354`).
+## P1 / P2 — Live QEMU Desktop QA Findings (`QA-DESKTOP-34` / `QA-DESKTOP-35`, 2026-12-22, `arm64` HVF)
+- **`P1-LIVE-45` (`QA-97`, `Applications/Beacon` / `Frameworks/AppKit`, `arm64` 2x):** `Beacon.app` cold-launch (`Cmd+Space`) paints blank white for >1.5s until keystrokes, and text input inserts in reverse with caret stuck at index 0 (`"Pulse"` -> `"|esluP"`, `"2+2"` -> `"+2esluP"`). *(`QA-DESKTOP-35` saw `2+2=4` & `Esc` pass, but `2+2` is palindromic — keep open until non-palindromic typing & cold-launch paint are verified.)*
+- **`P1-LIVE-47` (`QA-99`, `CoreServices/SystemSettings`, `arm64` 2x):** `System Settings` 1st sidebar click (`Appearance`) stays on `General` while 2nd click (`Displays`) switches (1-click lag). *(Confirmed flaky in `QA-DESKTOP-35`; fix in-flight in Slot #7.)*
+- **`P1-LIVE-48` (`QA-100`, `CoreServices/Filer`, `arm64` 2x):** After dragging `Atlas` `+250,+80`, clicking `Downloads` highlights `Downloads` while header/breadcrumb/list remain on `Applications`. *(Repro confirmed in `QA-DESKTOP-35`.)*
+- **`P1-LIVE-49` (`QA-104`, `Applications/Pulse` / `Frameworks/AppKit`, `arm64` `1920x1080`):** In `Pulse.app` Processes tab, resizing the window wider/taller leaves a solid blank-cream rectangle of the pre-resize bounds permanently occluding the `PID`/`PROCESS`/`STATE` columns & rows 1–14, persisting across `Refresh` and refocus (`QA-DESKTOP-35`, shots 20/25/26).
+- **`P1-LIVE-50` (`QA-105`, `Frameworks/AppKit` / `CoreServices/SkyLightServer`, `arm64` `1920x1080`):** AppKit/WindowServer blank-cream overpaint on focus loss — opening `Atlas` -> `Cmd+I` Inspector or `System Settings` -> `Beacon` (`Cmd+Space`) -> `Esc` wipes the parent window's content area to solid blank cream until clicked again (`QA-DESKTOP-35`, shots 29/34/36/41/42/45).
+- **`P2-LIVE-25` (`QA-101`, `CoreServices/SkyLightServer`, `arm64` 2x):** After bottom-right resize drag of `Alacritty` `@2x`, top prompt row clips ~40% under titlebar + bottom-right gray artifact bar. *(`QA-DESKTOP-35` also noted Dock click did not raise `Alacritty` over `System Settings`.)*
+- **`P2-LIVE-27` (`QA-103`, `Frameworks/AppKit` / `CoreServices/SkyLightServer`, `arm64` 2x):** `Alacritty` 0.17.0 mouse wheel-up scroll is a no-op (`diff=0.000000`) while `Shift+PageUp` scrollback passes (`diff=0.008354`). *(Repro confirmed in `QA-DESKTOP-35`.)*
+- **`P2-LIVE-28` (`QA-106`, `Frameworks/Foundation` / `Frameworks/*`, `arm64`):** Launching `Pulse.app` emits repeated stderr `NSCocoaErrorDomain` 3840 (`Resources/Info.plist` NULL/zero-length) parse errors for `ImageIO`, `CoreGraphics`, `CoreText`, `QuartzCore`, `AppKit`, and `Cocoa` (`QA-DESKTOP-35`, shot 50).
 - *(App diagnostics from `QA-DESKTOP-34`, tracked in `APP-SCOREBOARD.md`: `APP-HEXFIEND-1` CLI file arg opens 0-byte doc at `(0,0)` & `Cmd+S` crashes `SIGSEGV(11) addr=0x10` in `libobjc.A.dylib+0x5f90 -> AppKit+0x1a9ec -> AppKit+0xc735c`; `APP-MACVIM-1` shows modal `"MacVim could not set up its connection"` in `Foundation` `NSConnection`/`NSMachBootstrapServer`.)*
 
 ## P0 — Urgent Infrastructure
