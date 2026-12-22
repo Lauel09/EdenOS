@@ -16,7 +16,15 @@
 # Usage: tools/build-upstream-opengl.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
 
-export PATH="/opt/homebrew/opt/bison/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+    BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+elif [ -x /opt/homebrew/bin/brew ]; then # probe
+    BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+elif [ -x /usr/local/bin/brew ]; then # probe
+    BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+fi
+export PATH="${BREW_PREFIX:+$BREW_PREFIX/opt/bison/bin:$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
@@ -71,7 +79,7 @@ esac
 
 pick_python() {
     local py
-    for py in /usr/bin/python3 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3; do
+    for py in /usr/bin/python3 ${BREW_PREFIX:+"$BREW_PREFIX/bin/python3.12" "$BREW_PREFIX/bin/python3"} "$(command -v python3 2>/dev/null || true)"; do
         if [ -x "$py" ] && "$py" -c "import xml.etree.ElementTree as ET; ET.fromstring('<a/>')" >/dev/null 2>&1; then
             echo "$py"
             return 0
@@ -105,16 +113,19 @@ sys.exit(1)
             echo "[fetch] $pkg $ver -> $(basename "$fname")"
             curl -fL --retry 3 -o "$fname" "$url"
         fi
-        if [[ "$fname" == *.whl ]]; then
-            "$PY_BIN" -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$fname" "$PYLIB"
-        else
-            local tmpd="$THIRD_PARTY/.tmp-$pkg"
-            rm -rf "$tmpd" && mkdir -p "$tmpd"
-            tar -xzf "$fname" -C "$tmpd" --strip-components=1
-            [ -d "$tmpd/lib/yaml" ] && cp -R "$tmpd/lib/yaml" "$PYLIB/"
-            [ -d "$tmpd/src/markupsafe" ] && cp -R "$tmpd/src/markupsafe" "$PYLIB/"
-            rm -rf "$tmpd"
-        fi
+        case "$fname" in
+            *.whl)
+                "$PY_BIN" -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$fname" "$PYLIB"
+                ;;
+            *)
+                local tmpd="$THIRD_PARTY/.tmp-$pkg"
+                rm -rf "$tmpd" && mkdir -p "$tmpd"
+                tar -xzf "$fname" -C "$tmpd" --strip-components=1
+                [ -d "$tmpd/lib/yaml" ] && cp -R "$tmpd/lib/yaml" "$PYLIB/"
+                [ -d "$tmpd/src/markupsafe" ] && cp -R "$tmpd/src/markupsafe" "$PYLIB/"
+                rm -rf "$tmpd"
+                ;;
+        esac
     }
 
     if [ ! -d "$PYLIB/mesonbuild" ]; then
@@ -132,13 +143,15 @@ sys.exit(mesonmain.main())
 PY
 
     ln -sf "$PY_BIN" "$PYBIN_DIR/python3"
-    if [ -x /opt/homebrew/opt/bison/bin/bison ]; then
-        ln -sf /opt/homebrew/opt/bison/bin/bison "$PYBIN_DIR/bison"
+    if [ -n "$BREW_PREFIX" ] && [ -x "$BREW_PREFIX/opt/bison/bin/bison" ]; then
+        ln -sf "$BREW_PREFIX/opt/bison/bin/bison" "$PYBIN_DIR/bison"
+    elif command -v bison >/dev/null 2>&1; then
+        ln -sf "$(command -v bison)" "$PYBIN_DIR/bison"
     fi
     if command -v ninja >/dev/null 2>&1; then
         ln -sf "$(command -v ninja)" "$PYBIN_DIR/ninja"
     fi
-    export PATH="$PYBIN_DIR:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
+    export PATH="$PYBIN_DIR:/usr/bin:/bin:/usr/sbin:/sbin${BREW_PREFIX:+:$BREW_PREFIX/bin}"
 }
 
 fetch_and_patch_mesa() {

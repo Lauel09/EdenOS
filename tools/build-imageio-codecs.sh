@@ -120,7 +120,7 @@ fixup_dylib_ids() {
         else
             install_name_tool -id "/usr/lib/$base" "$f"
         fi
-        while IFS= read -r dep; do
+        otool -L "$f" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
             local depbase dep_major
             depbase="$(basename "$dep")"
             dep_major="$(printf '%s' "$depbase" | sed -E 's/^([^.]+\.[0-9]+)\.[0-9.]+\.dylib$/\1.dylib/')"
@@ -133,7 +133,7 @@ fixup_dylib_ids() {
                     fi
                     ;;
             esac
-        done < <(otool -L "$f" | tail -n +2 | awk '{print $1}')
+        done
     done
 }
 

@@ -7,14 +7,22 @@
 #   (plus their minimal transitive LLVM component dependencies).
 #
 # Output directories:
-#   /Users/ariya/eden-os/build/llvm-symbolize-arm64
-#   /Users/ariya/eden-os/build/llvm-symbolize-amd64
+#   ../build/llvm-symbolize-arm64
+#   ../build/llvm-symbolize-amd64
 #
 # Usage:
 #   sh tools/build-llvm-symbolize.sh [--arch arm64|amd64|both] [--from-source]
 
 set -eu
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+    BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+elif [ -x /opt/homebrew/bin/brew ]; then # probe
+    BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+elif [ -x /usr/local/bin/brew ]; then # probe
+    BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+fi
+export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do

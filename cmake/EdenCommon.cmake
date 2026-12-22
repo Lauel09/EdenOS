@@ -2,7 +2,7 @@
 # Common EdenOS build paths, compiler/linker defaults, and staging helpers.
 
 if(NOT DEFINED EDEN_BUILD_DIR)
-    # Resolve the shared parent (e.g. /Users/ariya/Documents/eden-os) whether
+    # Resolve the shared parent (e.g. <workspace>/eden-os) whether
     # CMAKE_SOURCE_DIR is EdenOS/ or wt/<LANE>/.
     get_filename_component(_eden_parent_1 "${CMAKE_SOURCE_DIR}/.." ABSOLUTE)
     get_filename_component(_eden_parent_name "${_eden_parent_1}" NAME)
@@ -22,7 +22,7 @@ set(EDEN_TOOLS_DIR "${CMAKE_SOURCE_DIR}/tools")
 
 # Shared ccache directory across all fleet worktrees.
 # CCACHE_BASEDIR MUST be the common ancestor of EdenOS/, wt/*, and build/
-# (e.g. /Users/ariya/Documents/eden-os), and CCACHE_NOHASHDIR=1 must be set
+# (e.g. <workspace>/eden-os), and CCACHE_NOHASHDIR=1 must be set
 # so out-of-tree worktree builds (wt/B34 vs wt/F40) share .o cache hits.
 set(EDEN_CCACHE_DIR "${EDEN_BUILD_DIR}/ccache" CACHE PATH "Shared ccache directory")
 get_filename_component(EDEN_CCACHE_BASEDIR "${EDEN_BUILD_DIR}/.." ABSOLUTE)

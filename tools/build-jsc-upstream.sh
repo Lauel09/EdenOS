@@ -5,14 +5,22 @@
 # DFG + FTL/B3 JIT + BBQ/OMG WebAssembly + bmalloc/libpas).
 #
 # Output layout (out-of-tree, never inside EdenOS git):
-#   /Users/ariya/eden-os/build/third_party/webkit/webkit-2.54.5  (sparse checkout)
-#   /Users/ariya/eden-os/build/jsc-arm64/{lib,bin,include,build} (arm64)
-#   /Users/ariya/eden-os/build/jsc-amd64/{lib,bin,include,build} (x86_64)
+#   ../build/third_party/webkit/webkit-2.54.5  (sparse checkout)
+#   ../build/jsc-arm64/{lib,bin,include,build} (arm64)
+#   ../build/jsc-amd64/{lib,bin,include,build} (x86_64)
 #
 # Usage: tools/build-jsc-upstream.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
 
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+    BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+elif [ -x /opt/homebrew/bin/brew ]; then # probe
+    BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+elif [ -x /usr/local/bin/brew ]; then # probe
+    BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+fi
+export PATH="$PATH${BREW_PREFIX:+:$BREW_PREFIX/bin}:/usr/local/bin"
 CCACHE=$(command -v ccache || true)
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)

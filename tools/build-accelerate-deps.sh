@@ -4,9 +4,9 @@
 # builder for upstream SLEEF (BSL-1.0) and header-only Eigen 3.4.0 (MPL-2.0).
 #
 # Output layout:
-#   /Users/ariya/eden-os/build/upstream-src/sleef
-#   /Users/ariya/eden-os/build/upstream-src/eigen
-#   /Users/ariya/eden-os/build/third_party/accelerate-deps-{arm64,amd64}/
+#   ../build/upstream-src/sleef
+#   ../build/upstream-src/eigen
+#   ../build/third_party/accelerate-deps-{arm64,amd64}/
 #     lib/libsleef.a
 #     include/sleef.h
 #     include/eigen3/Eigen/...
@@ -14,7 +14,16 @@
 # Usage: tools/build-accelerate-deps.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+    BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+elif [ -x /opt/homebrew/bin/brew ]; then # probe
+    BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+elif [ -x /usr/local/bin/brew ]; then # probe
+    BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+fi
+export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+_HOST_ARCH="$(uname -m)"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
@@ -161,7 +170,7 @@ build_arch() {
     echo "[build] SLEEF ${SLEEF_TAG} (${arch} / ${clang_arch})..."
     local native_build="$BUILD_ROOT/third_party/sleef-native-tools"
     local -a cross_args=()
-    if [ "$(uname -m)" != "$cmake_proc" ]; then
+    if [ "$_HOST_ARCH" != "$cmake_proc" ]; then
         cross_args+=(
             -DCMAKE_SYSTEM_NAME=Darwin
             -DCMAKE_SYSTEM_PROCESSOR="$cmake_proc"
@@ -214,7 +223,7 @@ build_arch() {
 
 fetch_sources
 if [ "$ARCH_MODE" = "both" ] || [ "$ARCH_MODE" = "amd64" ]; then
-    if [ "$(uname -m)" != "x86_64" ]; then
+    if [ "$_HOST_ARCH" != "x86_64" ]; then
         ensure_sleef_native_tools
     fi
 fi

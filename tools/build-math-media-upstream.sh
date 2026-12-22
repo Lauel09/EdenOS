@@ -994,7 +994,7 @@ build_ffmpeg_arch() {
         install_name_tool -id "/usr/lib/$soname" "$prefix/lib/$real_lib"
         # Rewrite any $prefix/lib or build-path refs to /usr/lib/<soname>
         local dep
-        while IFS= read -r dep; do
+        otool -L "$prefix/lib/$real_lib" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
             case "$dep" in
                 "$prefix/lib/"*|"$work/"*)
                     local bname
@@ -1002,7 +1002,7 @@ build_ffmpeg_arch() {
                     install_name_tool -change "$dep" "/usr/lib/$bname" "$prefix/lib/$real_lib"
                     ;;
             esac
-        done < <(otool -L "$prefix/lib/$real_lib" | tail -n +2 | awk '{print $1}')
+        done
 
         ln -sfn "$real_lib" "$prefix/lib/$soname"
         ln -sfn "$soname" "$prefix/lib/${base}.dylib"

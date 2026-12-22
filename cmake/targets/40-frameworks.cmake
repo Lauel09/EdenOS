@@ -68,18 +68,22 @@ eden_add_framework_node(AudioToolbox        A CoreAudio CoreFoundation)
 eden_add_framework_node(AudioUnit           A AudioToolbox)
 # Onyx2D links libdav1d (staged by AudioToolbox) and lcms2 (by ColorSync).
 eden_add_framework_node(Onyx2D              A CoreFoundation Foundation AudioToolbox ColorSync)
-eden_add_framework_node(CoreGraphics        A CoreFoundation Onyx2D SkyLight IOSurface)
+eden_add_framework_node(CoreGraphics        A CoreFoundation Foundation Onyx2D ColorSync SkyLight IOSurface)
 eden_add_framework_node(ImageIO             A CoreFoundation Foundation CoreGraphics)
 eden_add_framework_node(CoreText            A CoreFoundation Foundation Onyx2D CoreGraphics)
 eden_add_framework_node(CoreData            A CoreFoundation Foundation)
 eden_add_framework_node(DiskArbitration     A CoreFoundation)
 eden_add_framework_node(CoreWLAN            A CoreFoundation Foundation)
 eden_add_framework_node(OpenDirectory       A CoreFoundation Foundation)
+eden_add_framework_node(OSLog               A CoreFoundation Foundation)
 eden_add_framework_node(CoreVideo           A CoreFoundation Foundation CoreGraphics IOSurface OpenGL)
-eden_add_framework_node(QuartzCore          A CoreFoundation Foundation CoreGraphics Onyx2D OpenGL CoreVideo)
+eden_add_framework_node(CoreMedia           A CoreFoundation CoreAudio CoreVideo)
+eden_add_framework_node(QuartzCore          A CoreFoundation Foundation CoreGraphics Onyx2D OpenGL CoreText CoreVideo IOSurface SkyLight)
+eden_add_framework_node(VideoToolbox        A CoreFoundation CoreMedia CoreVideo IOSurface AudioToolbox)
+eden_add_framework_node(AVFoundation        A Foundation CoreFoundation CoreMedia CoreAudio AudioToolbox CoreVideo VideoToolbox QuartzCore IOSurface CoreGraphics)
 eden_add_framework_node(CoreImage           A QuartzCore CoreFoundation Foundation CoreGraphics)
-eden_add_framework_node(LocalAuthentication A CoreFoundation Foundation Security)
 eden_add_framework_node(CoreLocation        A CoreFoundation Foundation)
+eden_add_framework_node(LocalAuthentication A CoreFoundation Foundation Security)
 eden_add_framework_node(CoreAutoLayout      A CoreFoundation Foundation)
 eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
@@ -87,13 +91,15 @@ eden_add_framework_node(AppKit              C CoreFoundation CoreServices Founda
 eden_add_framework_node(ApplicationServices A CoreGraphics CoreText ImageIO CoreServices ColorSync)
 eden_add_framework_node(Carbon              A CoreFoundation)
 eden_add_framework_node(QuickLook           A CoreFoundation)
+eden_add_framework_node(QuickLookUI         A CoreFoundation Foundation AppKit CoreGraphics QuickLook)
+eden_add_framework_node(Quartz              A QuickLookUI QuartzCore)
 eden_add_framework_node(WebKit              A CoreFoundation Foundation CFNetwork ImageIO CoreText CoreGraphics AppKit JavaScriptCore IOSurface)
 eden_add_framework_node(Cocoa               A AppKit CoreData Foundation ApplicationServices)
 
 add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
-    CoreData QuartzCore CoreImage CoreLocation LocalAuthentication AppKit ApplicationServices Carbon QuickLook WebKit Cocoa
-    CoreAudio AudioToolbox AudioUnit Network CFNetwork SystemConfiguration CoreVideo
-    CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory JavaScriptCore
+    CoreData QuartzCore CoreImage CoreLocation LocalAuthentication AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz WebKit Cocoa
+    CoreAudio AudioToolbox AudioUnit Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFoundation
+    CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
 )

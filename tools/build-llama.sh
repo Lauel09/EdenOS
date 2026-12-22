@@ -64,7 +64,7 @@ fix_install_names_and_rpath() {
     install_name_tool -id "$id_path" "$dylib"
 
     local dep
-    while IFS= read -r dep; do
+    otool -L "$dylib" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
         [ -z "$dep" ] && continue
         case "$dep" in
             *libggml-base*.dylib)
@@ -77,13 +77,13 @@ fix_install_names_and_rpath() {
                 install_name_tool -change "$dep" "/usr/lib/libllama.dylib" "$dylib"
                 ;;
         esac
-    done < <(otool -L "$dylib" | tail -n +2 | awk '{print $1}')
+    done
 
     local rpath
-    while IFS= read -r rpath; do
+    otool -l "$dylib" | awk '/cmd LC_RPATH/{flag=1;next} flag && /path /{print $2; flag=0}' | while IFS= read -r rpath; do
         [ -z "$rpath" ] && continue
         install_name_tool -delete_rpath "$rpath" "$dylib" 2>/dev/null || true
-    done < <(otool -l "$dylib" | awk '/cmd LC_RPATH/{flag=1;next} flag && /path /{print $2; flag=0}')
+    done
 }
 
 audit_sysroot_arch() {
