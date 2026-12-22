@@ -16,6 +16,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <stdint.h>
 #include <stdlib.h>
 
+extern void _EdenCTFontDescriptorSetSystemUIFont(CTFontDescriptorRef descriptor, BOOL isSystemUIFont);
+
 const CFStringRef kCTFontCopyrightNameKey = (CFStringRef)@"CTFontCopyrightNameKey";
 const CFStringRef kCTFontFamilyNameKey = (CFStringRef)@"CTFontFamilyName";
 const CFStringRef kCTFontSubFamilyNameKey = (CFStringRef)@"CTFontSubFamilyName";
@@ -397,6 +399,8 @@ CTFontRef CTFontCreateWithNameAndOptions(CFStringRef name, CGFloat size, CGAffin
     if (cgFont == NULL) return NULL;
     KTFont *font = [[KTFont alloc] initWithFont:cgFont size:size];
     CGFontRelease(cgFont);
+    if (CFStringCompare(name, CFSTR(".AppleSystemUIFont"), 0) == kCFCompareEqualTo)
+        [font setIsUIFont:YES];
     if (matrix != NULL) {
         CGAffineTransform m = *matrix;
         m.tx = 0; m.ty = 0;
@@ -536,7 +540,13 @@ CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descripto
     if (font != NULL && varDict != nil)
         [(KTFont *)font setVariation:varDict];
     id usage = [desc attributeForKey:kCTFontDescriptorTextStyleAttribute];
-    if (font != NULL && [usage isKindOfClass:[NSString class]]) [(KTFont *)font setUIUsage:usage];
+    if (font != NULL && [usage isKindOfClass:[NSString class]]) {
+        [(KTFont *)font setUIUsage:usage];
+        if ([(NSString *)usage length] > 0)
+            [(KTFont *)font setIsUIFont:YES];
+    }
+    if (font != NULL && CTFontDescriptorIsSystemUIFont(descriptor))
+        [(KTFont *)font setIsUIFont:YES];
     return font;
 }
 
@@ -695,6 +705,7 @@ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font) {
     if (usage) [attrs setObject:usage forKey:(id)kCTFontDescriptorTextStyleAttribute];
     _EdenCTFontDescriptor *result = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
     [result setSourceCGFont:[kt cgFont]];
+    _EdenCTFontDescriptorSetSystemUIFont((CTFontDescriptorRef)result, [kt isUIFont]);
     return (CTFontDescriptorRef)result;
 }
 
@@ -1015,7 +1026,7 @@ static BOOL _EdenFontCoversChars(CTFontRef font, const unichar *chars, CFIndex c
     if (o2 == nil) return NO;
     for (CFIndex i = 0; i < count; i++) {
         uint32_t cp = chars[i];
-        if ((cp >= 0xFE00u && cp <= 0xFE0Fu) || cp == 0x200Du || cp == 0x20E3u)
+        if (cp == 0x0000u || (cp >= 0xFE00u && cp <= 0xFE0Fu) || cp == 0x200Du || cp == 0x20E3u)
             continue;
         if (cp >= 0xD800u && cp <= 0xDBFFu && i + 1 < count) {
             uint32_t lo = chars[i + 1];
@@ -1032,7 +1043,10 @@ static BOOL _EdenFontCoversChars(CTFontRef font, const unichar *chars, CFIndex c
 /* Host probe: a range the current font covers (including empty) returns
    the current font itself; an out-of-bounds range returns NULL; otherwise
    walk the deterministic global cascade list first, then installed/registered
-   fonts, returning the first font covering the whole range (or first cluster). */
+   fonts, returning the first font covering the whole range (or first cluster).
+   When no installed font covers the range (control chars, unmapped PUA,
+   noncharacters, unassigned codepoints), macOS never returns NULL — retain
+   and return currentFont as the safe fallback without stderr spam. */
 static CTFontRef _EdenCreateForString(CTFontRef currentFont, CFStringRef string, CFRange range) {
     if (currentFont == NULL || string == NULL) return NULL;
     CFIndex total = CFStringGetLength(string);
@@ -1051,6 +1065,7 @@ static CTFontRef _EdenCreateForString(CTFontRef currentFont, CFStringRef string,
         result = (CTFontRef)[(id)currentFont retain];
     } else {
         CGFloat size = CTFontGetSize(currentFont);
+        BOOL currentCoversFirst = _EdenFontCoversChars(currentFont, chars, firstClusterLen);
         CTFontRef firstCharFont = NULL;
         /* 1. Walk deterministic default cascade list first. */
         CFArrayRef cascade = CTFontCopyDefaultCascadeListForLanguages(currentFont, NULL);
@@ -1060,7 +1075,8 @@ static CTFontRef _EdenCreateForString(CTFontRef currentFont, CFStringRef string,
                 CTFontRef cand = CTFontCreateWithFontDescriptor(desc, size, NULL);
                 if (cand == NULL) continue;
                 if (_EdenFontCoversChars(cand, chars, range.length)) result = cand;
-                else if (firstCharFont == NULL && _EdenFontCoversChars(cand, chars, firstClusterLen)) firstCharFont = cand;
+                else if (!currentCoversFirst && firstCharFont == NULL &&
+                         _EdenFontCoversChars(cand, chars, firstClusterLen)) firstCharFont = cand;
                 else CFRelease(cand);
             }
             CFRelease(cascade);
@@ -1078,22 +1094,26 @@ static CTFontRef _EdenCreateForString(CTFontRef currentFont, CFStringRef string,
                         CTFontRef cand = CTFontCreateWithFontDescriptor(desc, size, NULL);
                         if (cand == NULL) continue;
                         if (_EdenFontCoversChars(cand, chars, range.length)) result = cand;
-                        else {
-                            if (firstCharFont == NULL && _EdenFontCoversChars(cand, chars, firstClusterLen)) firstCharFont = cand;
-                            else CFRelease(cand);
-                        }
+                        else if (!currentCoversFirst && firstCharFont == NULL &&
+                                 _EdenFontCoversChars(cand, chars, firstClusterLen)) firstCharFont = cand;
+                        else CFRelease(cand);
                     }
                     CFRelease(descs);
                 }
                 CFRelease(urls);
             }
         }
-        if (result == NULL) result = firstCharFont;
-        else if (firstCharFont != NULL) CFRelease(firstCharFont);
         if (result == NULL) {
-            static int warned = 0;
-            if (!warned) { warned = 1; fprintf(stderr, "[EDEN-UNIMPL] CTFontCreateForString no installed font covers range\n"); }
+            if (currentCoversFirst) {
+                result = (CTFontRef)[(id)currentFont retain];
+            } else if (firstCharFont != NULL) {
+                result = firstCharFont;
+                firstCharFont = NULL;
+            } else {
+                result = (CTFontRef)[(id)currentFont retain];
+            }
         }
+        if (firstCharFont != NULL) CFRelease(firstCharFont);
     }
     free(chars);
     return result;

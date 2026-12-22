@@ -109,3 +109,4 @@ tier1 | APP-VLC-SCRIPTINGBRIDGE-1 | arm64 | sh tools/tests/HB-APP-VLC-scriptingb
 tier1 | FND-CARBON-1 | arm64 | sh tools/tests/HB-FND-carbon-compat-gate.sh --arch {ARCH}
 tier1 | APP-FF-ACCELERATE-1 | arm64 | sh tools/tests/HB-APP-FF-accelerate-gate.sh --arch {ARCH}
 tier1 | APP-FF-MEDIAPLAYER-1 | arm64 | sh tools/tests/HB-APP-FF-mediaplayer-gate.sh --arch {ARCH}
+tier1 | APP-HF-CORETEXT-1 | arm64 | sh tools/tests/HB-APP-HF-coretext-gate.sh --arch {ARCH}

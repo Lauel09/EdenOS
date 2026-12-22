@@ -41,11 +41,14 @@ const CFStringRef kCTFontDescriptorMatchingTotalDownloadedSize = (CFStringRef)@"
 const CFStringRef kCTFontDescriptorMatchingTotalAssetSize = (CFStringRef)@"CTFontDescriptorMatchingTotalAssetSize";
 const CFStringRef kCTFontDescriptorMatchingError = (CFStringRef)@"CTFontDescriptorMatchingError";
 
-@implementation _EdenCTFontDescriptor
+@implementation _EdenCTFontDescriptor {
+    BOOL _isSystemUIFont;
+}
 - initWithAttributes:(CFDictionaryRef)attributes {
     self = [super init];
     _attributes = attributes ? [(NSDictionary *)attributes mutableCopy] : [[NSMutableDictionary alloc] init];
     _format = -1;
+    _isSystemUIFont = NO;
     return self;
 }
 - (void)dealloc {
@@ -68,6 +71,8 @@ const CFStringRef kCTFontDescriptorMatchingError = (CFStringRef)@"CTFontDescript
 - (CFURLRef)url { return _url; }
 - (void)setFormat:(int)format { _format = format; }
 - (int)format { return _format; }
+- (void)setIsSystemUIFont:(BOOL)isSystemUIFont { _isSystemUIFont = isSystemUIFont; }
+- (BOOL)isSystemUIFont { return _isSystemUIFont; }
 - (NSDictionary *)attributes { return _attributes; }
 - (id)attributeForKey:(CFStringRef)key { return key ? [_attributes objectForKey:(id)key] : nil; }
 - (void)setAttribute:(id)value forKey:(CFStringRef)key { if (key && value) [_attributes setObject:value forKey:(id)key]; }
@@ -95,6 +100,7 @@ CTFontDescriptorRef CTFontDescriptorCreateCopyWithAttributes(CTFontDescriptorRef
     _EdenCTFontDescriptor *copy = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)[desc attributes]];
     [copy setURL:[desc url]];
     [copy setFormat:[desc format]];
+    [copy setIsSystemUIFont:[desc isSystemUIFont]];
     if (attributes) {
         NSDictionary *add = (NSDictionary *)attributes;
         for (id key in add) [[copy attributes] setValue:[add objectForKey:key] forKey:key];
@@ -196,6 +202,7 @@ CTFontDescriptorRef _EdenCTFontDescriptorCreateMatching(CTFontDescriptorRef desc
     if (value) { [attrs setObject:(id)value forKey:(id)kCTFontFamilyNameAttribute]; CFRelease(value); }
     value = CTFontCopyFullName(font);
     if (value) { [attrs setObject:(id)value forKey:(id)kCTFontDisplayNameAttribute]; CFRelease(value); }
+    BOOL isSystemUI = [(KTFont *)font isUIFont];
     CGFontRef cg = CTFontCopyGraphicsFont(font, NULL);
     int format = -1;
     if (cg) {
@@ -205,6 +212,7 @@ CTFontDescriptorRef _EdenCTFontDescriptorCreateMatching(CTFontDescriptorRef desc
     CFRelease(font);
     _EdenCTFontDescriptor *result = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
     [result setFormat:format];
+    [result setIsSystemUIFont:isSystemUI];
     if (cg) { [result setSourceCGFont:cg]; CGFontRelease(cg); }
     [result setURL:[desc url]];
     return (CTFontDescriptorRef)result;
@@ -330,4 +338,15 @@ CTFontSymbolicTraits CTFontDescriptorGetSymbolicTraits(CTFontDescriptorRef descr
     CTFontSymbolicTraits result = CTFontGetSymbolicTraits(font);
     CFRelease(font);
     return result;
+}
+
+void _EdenCTFontDescriptorSetSystemUIFont(CTFontDescriptorRef descriptor, BOOL isSystemUIFont) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
+    if (desc != NULL) [desc setIsSystemUIFont:isSystemUIFont];
+}
+
+bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descriptor) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
+    if (desc == NULL) return false;
+    return [desc isSystemUIFont] ? true : false;
 }
