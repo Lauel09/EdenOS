@@ -250,3 +250,4 @@ tier0 | UNIT-SKYLIGHT-FOCUS-NOTIFY-P2-LIVE-63 | host | sh tools/fleet/verify-cod
 tier1 | P2-LIVE-63-focus-notify | arm64 | sh tools/tests/HB-P2-LIVE-63-focus-notify-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SWIFT-FOUNDATION-6 | arm64 | sh tools/tests/HB-APP-coteditor-swift-foundation-6-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-65-hexfiend-render | arm64 | sh tools/tests/HB-P2-LIVE-65-hexfiend-render-gate.sh --arch {ARCH}
+tier1 | APP-SUBLIME-TEXT-10 | arm64 | sh tools/tests/HB-APP-sublime-text-10-gate.sh --arch {ARCH}

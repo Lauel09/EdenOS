@@ -611,7 +611,24 @@ APPKIT_EXPORT NSString *const NSWindowWillExitFullScreenNotification;
 - (void)windowDidUpdate:(NSNotification *)note;
 - (BOOL)windowShouldClose:sender;
 - (void)windowWillClose:(NSNotification *)note;
+- (void)window:(NSWindow *)window willEncodeRestorableState:(NSCoder *)state;
+- (void)window:(NSWindow *)window didDecodeRestorableState:(NSCoder *)state;
 
+@end
+
+@protocol NSWindowRestoration <NSObject>
++ (void)restoreWindowWithIdentifier:(NSString *)identifier
+                              state:(NSCoder *)state
+                  completionHandler:(void (^)(NSWindow *window, NSError *error))completionHandler;
+@end
+
+@interface NSWindow (NSUserInterfaceRestoration)
+- (BOOL)isRestorable;
+- (void)setRestorable:(BOOL)flag;
+- (Class)restorationClass;
+- (void)setRestorationClass:(Class)restorationClass;
+- (void)disableSnapshotRestoration;
+- (void)enableSnapshotRestoration;
 @end
 
 //private

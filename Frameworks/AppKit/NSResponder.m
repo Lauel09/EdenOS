@@ -323,3 +323,32 @@ static SEL _appkit_default_command_for_event(NSEvent *event) {
 }
 
 @end
+
+@implementation NSResponder (NSRestorableState)
+
++(NSArray *)restorableStateKeyPaths {
+   return [NSArray array];
+}
+
++(NSArray *)allowedClassesForRestorableStateKeyPath:(NSString *)keyPath {
+   (void)keyPath;
+   return [NSArray array];
+}
+
+-(void)encodeRestorableStateWithCoder:(NSCoder *)coder {
+   (void)coder;
+}
+
+-(void)encodeRestorableStateWithCoder:(NSCoder *)coder backgroundQueue:(NSOperationQueue *)queue {
+   (void)coder;
+   (void)queue;
+}
+
+-(void)restoreStateWithCoder:(NSCoder *)coder {
+   (void)coder;
+}
+
+-(void)invalidateRestorableState {
+}
+
+@end

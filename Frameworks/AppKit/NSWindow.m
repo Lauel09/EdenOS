@@ -3980,6 +3980,77 @@ static void _invalidateVEVSubtree(NSView *view) {
 
 @end
 
+static char kEdenWindowRestorableKey;
+static char kEdenWindowRestorationClassKey;
+static char kEdenWindowSnapshotDisableCountKey;
+
+@implementation NSWindow (NSUserInterfaceRestoration)
+
+-(BOOL)isRestorable {
+    NSNumber *override = objc_getAssociatedObject(self, &kEdenWindowRestorableKey);
+    if (override != nil)
+        return [override boolValue];
+    return (_styleMask & NSTitledWindowMask) != 0;
+}
+
+-(void)setRestorable:(BOOL)flag {
+    objc_setAssociatedObject(self, &kEdenWindowRestorableKey,
+                             [NSNumber numberWithBool:flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(Class)restorationClass {
+    return (Class)objc_getAssociatedObject(self, &kEdenWindowRestorationClassKey);
+}
+
+-(void)setRestorationClass:(Class)restorationClass {
+    objc_setAssociatedObject(self, &kEdenWindowRestorationClassKey,
+                             (id)restorationClass, OBJC_ASSOCIATION_ASSIGN);
+}
+
+-(void)disableSnapshotRestoration {
+    NSNumber *n = objc_getAssociatedObject(self, &kEdenWindowSnapshotDisableCountKey);
+    NSInteger count = (n != nil) ? [n integerValue] : 0;
+    objc_setAssociatedObject(self, &kEdenWindowSnapshotDisableCountKey,
+                             [NSNumber numberWithInteger:count + 1],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(void)enableSnapshotRestoration {
+    NSNumber *n = objc_getAssociatedObject(self, &kEdenWindowSnapshotDisableCountKey);
+    NSInteger count = (n != nil) ? [n integerValue] : 0;
+    if (count > 0)
+        count--;
+    objc_setAssociatedObject(self, &kEdenWindowSnapshotDisableCountKey,
+                             count > 0 ? [NSNumber numberWithInteger:count] : nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(void)encodeRestorableStateWithCoder:(NSCoder *)coder {
+    [super encodeRestorableStateWithCoder:coder];
+    if (coder == nil || ![coder allowsKeyedCoding])
+        return;
+    [coder encodeObject:NSStringFromClass([self class]) forKey:@"NSClassName"];
+    [coder encodeObject:[self stringWithSavedFrame] forKey:@"NSWindowFrame"];
+    [coder encodeInteger:(NSInteger)_styleMask forKey:@"NSStyleMask"];
+    [coder encodeObject:(_title != nil ? _title : @"") forKey:@"NSTitle"];
+    [coder encodeInteger:(NSInteger)_number forKey:@"NSWindowNumber"];
+    if ([_delegate respondsToSelector:@selector(window:willEncodeRestorableState:)]) {
+        [_delegate window:self willEncodeRestorableState:coder];
+    }
+}
+
+-(void)restoreStateWithCoder:(NSCoder *)coder {
+    [super restoreStateWithCoder:coder];
+    if (coder == nil || ![coder allowsKeyedCoding])
+        return;
+    if ([_delegate respondsToSelector:@selector(window:didDecodeRestorableState:)]) {
+        [_delegate window:self didDecodeRestorableState:coder];
+    }
+}
+
+@end
+
 void CGNativeBorderFrameWidthsForStyle(unsigned styleMask,CGFloat *top,CGFloat *left,
                                        CGFloat *bottom,CGFloat *right);
 

@@ -155,3 +155,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)moveToBeginningOfDocumentAndModifySelection:sender; // these aren't in OSX (can't hurt)
 
 @end
+
+@interface NSResponder (NSRestorableState)
+
++ (NSArray *)restorableStateKeyPaths;
++ (NSArray *)allowedClassesForRestorableStateKeyPath:(NSString *)keyPath;
+- (void)encodeRestorableStateWithCoder:(NSCoder *)coder;
+- (void)encodeRestorableStateWithCoder:(NSCoder *)coder backgroundQueue:(NSOperationQueue *)queue;
+- (void)restoreStateWithCoder:(NSCoder *)coder;
+- (void)invalidateRestorableState;
+
+@end
