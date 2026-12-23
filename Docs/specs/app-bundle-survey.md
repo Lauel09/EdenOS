@@ -5,8 +5,7 @@ Clean-room spec: interoperability facts only (Indian Copyright Act s52(1)(ab)). 
 ## Method and scope
 
 This spec records **counts and observed facts only**; no resource file contents
-are reproduced here. All raw survey data, scripts and notes live outside the
-repository under `/Users/ariya/Documents/ravyn-os-test/re/R4/survey/`.
+are reproduced here.
 
 - Host: macOS 26.0 (25A354), arm64. Survey run on 2026-11-27.
 - [H1] 224 `.app` paths were found at any depth under `/Applications` (156:

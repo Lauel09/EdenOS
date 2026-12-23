@@ -20,7 +20,7 @@ cp -f "$SDK/usr/lib/system/libquarantine.dylib" \
       "$BUILD/sysroot/usr/lib/system/libquarantine.dylib"
 cp -f "$ROOT/Libraries/Libsystem/libquarantine/quarantine.h" \
       "$SDK/usr/include/quarantine.h"
-# Spec Docs/specs/libquarantine.md 1: all 49 SDK tbd names are exported.
+# Verify all 49 SDK tbd names are exported.
 TBD=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/lib/system/libquarantine.tbd
 EXP=$(nm -gU "$SDK/usr/lib/system/libquarantine.dylib" | awk '{print $NF}')
 n=0

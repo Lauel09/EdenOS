@@ -2,7 +2,7 @@
 
 Clean-room spec: interoperability facts only (Indian Copyright Act s52(1)(ab)). Sources: host compiled `.nib` files on macOS 26.0 (25A354), Apple Silicon arm64, under `/System/Library/CoreServices/Finder.app`, `/System/Applications`, `/System/Library/Frameworks`, `/System/Library/PrivateFrameworks` and `/Applications`, read with a byte-walking parser kept outside the repo (`re/R1/dump_nib.py`, `re/R3/analyze_keys.py`); the Mothers Ruin Software write-up *Archaeology — UIKit NIB Archives* (<https://www.mothersruin.com/software/Archaeology/reverse/uinib.html>), read, not copied; host probes through the public `NSKeyedArchiver` and AppKit configuration APIs (`re/R3/flagsprobe.m`, `flagsprobe2.m`, `flagsprobe3.m`, `enumcheck.m`, kept outside the repo); the macOS SDK headers `NSText.h`, `NSView.h`, `NSWindow.h`, `NSEvent.h`, `NSButtonCell.h`, `NSColorSpace.h`; and this repository's `Docs/specs/nib-archive.md` (R1) for the container layout and type-code table. Contains no Apple code.
 
-Method: black-box observation of host files, public-API host probes and SDK header comparison. No disassembly, no Ghidra and no reverse-engineering tool was used for this item. Evidence key: **H** = byte observation of a host `.nib` file; **P** = controlled host probe that configured an object through public AppKit API, archived it with `NSKeyedArchiver` and compared the resulting keyed archive; **SDK** = macOS SDK header; **W** = public third-party format write-up; **D** = host decode/`NSNib` observation recorded in `nib-archive.md`. Type codes (0 int8, 1 int16, 2 int32, 3 int64, 4 false, 5 true, 6 float, 7 double, 8 bytes, 9 nil, 10 reference) and the VInt32 encoding are defined in `nib-archive.md` §1.2 and §1.5; they are not repeated here. Integer values below are reported as the signed values carried by their type code; where bit positions are discussed they are computed on the unsigned 32-bit representation.
+Method: black-box observation of host files, public-API host probes and SDK header comparison. No disassembly or reverse-engineering tool was used for this item. Evidence key: **H** = byte observation of a host `.nib` file; **P** = controlled host probe that configured an object through public AppKit API, archived it with `NSKeyedArchiver` and compared the resulting keyed archive; **SDK** = macOS SDK header; **W** = public third-party format write-up; **D** = host decode/`NSNib` observation recorded in `nib-archive.md`. Type codes (0 int8, 1 int16, 2 int32, 3 int64, 4 false, 5 true, 6 float, 7 double, 8 bytes, 9 nil, 10 reference) and the VInt32 encoding are defined in `nib-archive.md` §1.2 and §1.5; they are not repeated here. Integer values below are reported as the signed values carried by their type code; where bit positions are discussed they are computed on the unsigned 32-bit representation.
 
 ## 1. Scope and corpus
 
@@ -428,7 +428,7 @@ this word: it writes the separate key `NSViewIsLayerTreeHost` as true (P).
 On this host the SDK's `TARGET_ABI_USES_IOS_VALUES` branch is in effect: a compiled probe printed `NSTextAlignmentLeft=0`, `Center=1`, `Right=2`, `Justified=3`, `Natural=4` (P, SDK: `NSText.h`). Default `NSCellFlags2` differs by class: 0x08000000 for NSButtonCell (alignment centre) and 0 for NSTextFieldCell (alignment left) (P). INFO_NEEDED: meaning of baseline `NSCellFlags` bit 26 and of the further high bits seen in host values (sources tried: public cell setters and host nib byte observation).
 
 s12 (E0) re-probe over 15 additional public `NSTextFieldCell` setters
-(`re/probes/E0-cell.m`, output `re/E0-cell.host.txt` / `re/E0-cell-flags.txt`)
+(host probe, output host probe output / host probe output)
 confirmed the bit-29 direction above and added: `setEditable:YES` → bits
 21, 26, 28 (0x14200000); `setWraps:NO` → bit 6 (0x04000040);
 `setUsesSingleLineMode:YES` → `NSCellFlags2` bit 6 (64);
@@ -452,8 +452,8 @@ Baseline `NSButtonFlags` 0x86804000 and `NSButtonFlags2` 1 for a default cell (P
 
 Host nib `NSButtonFlags2` values include 0, 2, 35, 129 and 167 (H). The 0x80 bit in 129 and 167 was not produced by any public setter used here.
 
-s12 (E0) settled bit 7: a controlled probe (`re/probes/E0-button.m`,
-`re/E0-button.host.txt` / `re/E0-button-flags.txt`) set `imageScaling:` to
+s12 (E0) settled bit 7: a controlled probe (host probe,
+host probe output / host probe output) set `imageScaling:` to
 each of the four SDK values and read `NSButtonFlags2` back from an
 `NSKeyedArchiver` archive. With the default bit 0 (1) present:
 `NSImageScaleProportionallyDown` (0) → 129 (bits 7+0),
@@ -463,7 +463,7 @@ each of the four SDK values and read `NSButtonFlags2` back from an
 therefore a two-bit `imageScaling` field with the observed encoding
 `value = (bit7 ? 0 : 2) + (bit6 ? 1 : 0)`. A second, independent check patching
 the 0x80 bit in a host nib's `NSButtonFlags2` value 129 to 0 changed the
-instantiated button's public `imageScaling` from 0 to 2 (`re/probes/E0-nibbutton.m`).
+instantiated button's public `imageScaling` from 0 to 2 (host probe).
 This is the meaning of the previously unexplained 0x80 bit; the remaining
 unassigned bits in both words stay `INFO_NEEDED` (sources tried as above plus
 the four scaling values and a nib byte patch; SDK declares no flag layout).
@@ -527,8 +527,8 @@ Clean-room note: this section settles the `NSColorSpace` value-4 item in the
 §6 index. A host Objective-C program constructs `NSColor` objects with public
 AppKit APIs, archives each with `NSKeyedArchiver`, and reads the resulting
 `NSColorSpace` integer from the `$objects` array. No disassembly or private
-API was used. Probe `re/probes/E0-color.m`, raw output
-`re/E0-color.host.txt` and `re/E0-color-values.txt` are outside the
+API was used. Probe host probe, raw output
+host probe output and host probe output are outside the
 repository. Evidence: **P7** = host public-API probe.
 
 [P7] Controlled constructor → archived `NSColorSpace` value:
@@ -553,8 +553,8 @@ does not). Remaining bits and enumerations in the §6 index are unchanged.
 ### 7.2 `NSfFlags` bits from a broader constructor sweep
 
 Clean-room note: same method and evidence tag as §7; probe
-`re/probes/E0-font.m`, output `re/E0-font.host.txt` and
-`re/E0-font-flags.txt` (raw). Every font was archived separately and its
+host probe, output host probe output and
+host probe output (raw). Every font was archived separately and its
 `NSfFlags` integer read from the `$objects` array.
 
 | Constructor | `NSfFlags` | Bits set |
@@ -580,7 +580,7 @@ trait/weight descriptors).
 ### 7.3 `NSWTFlags` cannot be generated with either public encoder
 
 [P7] An `NSWindow` passed as the root object of the private
-`UINibEncoder` (`re/probes/E0-nswindow.m`) raises
+`UINibEncoder` (host probe) raises
 `NSInvalidArgumentException` "does not support archiving" from
 `-[NSWindow encodeWithCoder:]`. This confirms from the encoder side the
 §3.7 observation that `NSKeyedArchiver` rejects the same object (code 4866):
@@ -591,8 +591,8 @@ window setters and SDK `NSWindow.h`). No bit meaning was inferred.
 ### 7.4 `NSImageFlags` values 549453824 and 549650432
 
 [P7] A host probe archives `NSImage` objects made with public setters and
-reads `NSImageFlags` from the `$objects` array (`re/probes/E0-image.m`,
-`re/E0-image.host.txt` / `re/E0-image-flags.txt`). Baseline is 0x20c00000
+reads `NSImageFlags` from the `$objects` array (host probe,
+host probe output / host probe output). Baseline is 0x20c00000
 (549453824, bits 22, 23, 29). `setCacheMode:` writes the SDK enum value into
 bits 16–17: default 0 → 0x20c00000, always 1 → 0x20c10000, bySize 2 →
 0x20c20000, never 3 → **0x20c30000 (549650432)**. `setDataRetained:YES`
@@ -607,9 +607,9 @@ host nib bytes and SDK `NSImage.h`).
 Clean-room note: this section settles the `INFO_NEEDED` enumeration item in the
 §6 index. Evidence: **SDK** = a value read from the installed SDK header (all
 five SDKs were checked where a symbol might be versioned; the values agree);
-**P8** = host probes `re/probes/E0-enums.m`, `E0-enums2.m` and `E0-enums3.m`
-(raw output `re/E0-enums.host.txt`, `re/E0-enums-archive.txt`,
-`re/E0-enums2.host.txt`, `re/E0-enums2-detail.txt`, `re/E0-enums3.host.txt`,
+**P8** = host probes host probe, `E0-enums2.m` and `E0-enums3.m`
+(raw output host probe output, host probe output,
+host probe output, host probe output, host probe output,
 outside the repository) that print SDK enum constants, read public getters,
 and archive objects made with public setters, then read coder keys from the
 `$objects` array; **H** = the §3.7 host-nib byte corpus. No disassembly or
@@ -654,9 +654,9 @@ controlled archive (P8); §12 shows where the value is emitted on this host.
 ## 9. s12 (E0) leg 2 — `NSvFlags` bit 8 and the high bit
 
 Clean-room note: this section settles the two `NSvFlags` items in §3.1/§6.
-Evidence: **P9** = host probes `re/probes/E0-viewflags.m` and
-`E0-viewround.m` (raw output `re/E0-viewflags.host.txt`,
-`re/E0-viewflags-*.plist`, `re/E0-viewround.host.txt`, outside the
+Evidence: **P9** = host probes host probe and
+`E0-viewround.m` (raw output host probe output,
+host probe output, host probe output, outside the
 repository) that apply one public `NSView` setter per fresh view, archive it
 with `NSKeyedArchiver`, read the `NSvFlags` integer from `$objects`, and
 round-trip the archive with `NSKeyedUnarchiver` back through public getters.
@@ -683,8 +683,8 @@ Other public setters swept (`alphaValue`, `identifier`, `frameOrigin`,
 
 Clean-room note: this section records additional sources tried for the two
 baseline-bit items that remain `INFO_NEEDED` in §6. Evidence: **P10** = host
-probes `re/probes/E0-flags3.m`, `E0-cellimg.m`, `E0-cellimg3.m` (raw output
-`re/E0-flags3.host.txt`, `re/E0-cellimg.host.txt`, `re/E0-cellimg3.host.txt`
+probes host probe, `E0-cellimg.m`, `E0-cellimg3.m` (raw output
+host probe output, host probe output, host probe output
 and controlled archives, outside the repository) applying one public setter
 per fresh `NSTextFieldCell` / `NSButtonCell` / `NSImage` and reading the
 flag word from `$objects`. No disassembly or private API.
@@ -714,9 +714,9 @@ construction paths and five more public setters). No meaning was guessed.
 ## 11. s12 (E0) leg 2 — AppKit `.storyboardc` load-time keys
 
 Clean-room note: this section settles the §5/§6 `INFO_NEEDED` item for the
-AppKit style. Evidence: **P11** = host probe `re/probes/E0-sb-load.m` and
-`E0-sb-view.m` with the reproducible transcript `re/E0-sb-run.sh` / output
-`re/E0-sb.host.txt` (outside the repository). A copy of
+AppKit style. Evidence: **P11** = host probe host probe and
+`E0-sb-view.m` with the reproducible transcript host probe output / output
+host probe output (outside the repository). A copy of
 `Notes.app/.../Base.lproj/Settings.storyboardc` was placed in a minimal
 bundle; one plist key or one nib file was removed per variant, then
 `+[NSStoryboard storyboardWithName:bundle:]`,
@@ -761,7 +761,7 @@ determinable on this host, not guessed.
 
 ## 12. s12 (E0) leg 2 — where `NSMnemonicLoc` is emitted
 
-Clean-room note: **P12** = host probes `re/probes/E0-mnemonic.m` and
+Clean-room note: **P12** = host probes host probe and
 `E0-mnemonic2.m` (output outside the repository) archive `NSMenuItem` and
 `NSButton` objects through public APIs and read `NSMnemonicLoc` from the
 `$objects` array. No disassembly or private API.

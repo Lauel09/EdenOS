@@ -355,7 +355,7 @@ Clean-room note: this section is the sprint-11 RE lane's addition, made because
 D1's nib file-selection step needs the exact accepted version-tag set. It uses
 only host files and the public `NSNib` API with an `open` breakpoint; no
 disassembly was used. Scripts and outputs are outside the repository under
-`/Users/ariya/Documents/ravyn-os-test/re/R3/s11-nib*.py` and `re/probes/D0-nib-*`.
+external host probe scripts and host probe.
 Evidence: **H5** = byte scan of every host `.nib` file; **P5** = controlled
 `NSNib` probe with copied host archives and an `open` breakpoint.
 
@@ -415,8 +415,8 @@ above. No value was guessed.
 Clean-room note: this section is the sprint-12 RE lane's addition to the three
 `INFO_NEEDED` items above. It uses only host `.nib` files and their bundles'
 `Info.plist` metadata; the byte walker is
-`/Users/ariya/Documents/ravyn-os-test/re/E0-nibscan.py` and its full output is
-`re/E0-nibscan.json` (raw material outside the repository). No disassembly or
+external host probe scripts and its full output is
+host probe output (raw material outside the repository). No disassembly or
 closed-binary RE was used for these results. Evidence: **H6** = byte scan of
 host archives, **M6** = `Info.plist` metadata of the bundle containing each
 archive.
@@ -490,11 +490,11 @@ used gives the expansion.
 
 ### 6.5 Decoder probes that mutate the trailer and coderVersion bytes
 
-Clean-room note: the host probe `re/probes/E0-nibbytes.m` copies a host nib,
+Clean-room note: the host probe host probe copies a host nib,
 changes one byte field, and asks Apple's `UINibDecoder` only for
 `containsValueForKey:` and `decodeIntForKey:` (no object materialization, which
 needs UIKit classes absent on this host). Full output is in
-`re/E0-nibbytes.host.txt`; raw material stays outside the repository. Evidence:
+host probe output; raw material stays outside the repository. Evidence:
 **P6** = host decoder observation.
 
 - [P6] LNE archive `WACheckmarkTableViewCell.nib` (4,475 bytes, suffix
@@ -517,7 +517,7 @@ needs UIKit classes absent on this host). Full output is in
   directions and host decode).
 - [P12] A distinct host path, full `NSNib` load through
   `-[NSNib initWithNibData:bundle:]` and `instantiateWithOwner:topLevelObjects:`
-  (`re/probes/E0-nibver.m`, output `re/E0-nibver.host.txt`, outside the
+  (host probe, output host probe output, outside the
   repository), gives the same negative result. A coderVersion 9 archive
   (`SUUpdateAlert.nib/keyedobjects-101300.nib`) loaded with 3 top-level
   objects (NSApplication, NSWindow, NSUserDefaultsController) both as-is and
@@ -533,7 +533,7 @@ needs UIKit classes absent on this host). Full output is in
 - [P13] The same full-`NSNib` route was tried on an LNE-trailer nib
   (`WACheckmarkTableViewCell.nib`, 4,475 bytes, tail `4c 4e 45 00`) with the
   trailer intact, removed, zeroed and with its first byte flipped
-  (`re/probes/E0-niblne.m`, output `re/E0-niblne.host.txt`, outside the
+  (host probe, output host probe output, outside the
   repository). All four variants returned `instantiate=NO`, zero top-level
   objects: AppKit's `NSNib` cannot instantiate this `UINib*` root-schema nib
   on this host, so the trailer's writer meaning stays `INFO_NEEDED` (sources

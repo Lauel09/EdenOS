@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # Phase 4 Host Black-Box Interoperability & Binary-Layout Specification (`arm64` macOS 26.0)
 
-**Clean-Room Provenance**: Interoperability facts only (Indian Copyright Act 1957 s52(1)(ab) and `AGENTS.md`). All layouts, offsets, endianness rules, Mach port reference counts, and runtime call sequences in this specification were obtained exclusively via black-box C/Objective-C API behavioral probes executed in `/tmp/re-probe` on this `arm64` macOS host (`dlsym`, `CGEvent*`, `IOSurface*`, `QuartzCore` `CAContext`, Objective-C runtime introspection, `mach_port_*`, and DYLD/Mach IPC harnesses), cross-checked against public macOS SDK headers/ `.tbd` stubs and existing un-sandboxed host probe traces in `tools/tests/`. **Zero Apple binaries were disassembled or decompiled; zero Apple code is reproduced.**
+**Clean-Room Provenance**: Interoperability facts only (per `AGENTS.md`). All layouts, offsets, endianness rules, Mach port reference counts, and runtime call sequences in this specification were obtained exclusively via black-box C/Objective-C API behavioral probes executed on this `arm64` macOS host (`dlsym`, `CGEvent*`, `IOSurface*`, `QuartzCore` `CAContext`, Objective-C runtime introspection, `mach_port_*`, and DYLD/Mach IPC harnesses), cross-checked against public macOS SDK headers/`.tbd` stubs and existing un-sandboxed host probe traces in `tools/tests/`. **Zero Apple binaries were disassembled or decompiled; zero Apple code is reproduced.**
 
 - **Host Baseline**: `macOS 26.0` (Build `25A354`), `arm64`, `mach_timebase_info` `numer = 125, denom = 3` (`24 MHz` ticks -> nanoseconds), CommandLineTools SDK `/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk`.
 - **Primary Sources**:
@@ -9,7 +9,7 @@
   - `host probe: tools/tests/skylight-probe2/host-trace.txt` & `host-hello.log` (un-sandboxed `NSWindow` -> `SkyLight` / `CARenderServer` MIG trace on `25A354`)
   - `host probe: tools/tests/W8-iosurface.c` & `spec: Docs/compat/W8.md` (un-sandboxed cross-process `IOSurfaceRoot` baseline on `25A354`)
   - `SDK: CoreGraphics/CGEventTypes.h`, `SDK: CoreGraphics/CGEvent.h`, `SDK: IOSurface/IOSurfaceRef.h`, `SDK: SkyLight.tbd`, `SDK: QuartzCore.tbd`
-  - `spec: Docs/specs/macos-compat-audit.md` (Wave 3), `spec: Docs/specs/skylight-mig.md`, `spec: Docs/specs/skylight-abi-audit.md`, `spec: Docs/specs/phase4-display-cutover.md`
+  - `spec: Docs/specs/macos-compat-audit.md` (Wave 3), `spec: Docs/specs/skylight-mig.md`, `spec: Docs/research/phase4-display-cutover.md`
 - **Execution Environment Note**: Under the Seatbelt command-runner profile, direct `bootstrap_look_up("com.apple.CARenderServer")` returns `kr = 1100` (`BOOTSTRAP_NOT_PRIVILEGED`) and `IOServiceOpen("IOSurfaceRoot")` returns `0xe00002e2` (`kIOReturnNotPermitted`). In-process `CGEvent`/`SkyLight` event synthesis, XNU Mach IPC `MACH_NOTIFY_NO_SENDERS` reference counting across `fork()`ed tasks, and real `QuartzCore` `+[CAContext remoteContextWithOptions:@{ kCAContextPortNumber: ... }]` client-to-server Mach MIG conversations ran live in `/tmp/re-probe`; live `IOSurfaceRoot` kernel behavior and `NSWindow` -> `WindowServer` traffic were cross-verified against the un-sandboxed `25A354` host captures in `Docs/compat/W8.md` and `tools/tests/skylight-probe2/host-trace.txt`. Any fact not directly observed is explicitly tagged `INFO_NEEDED`.
 
 ---

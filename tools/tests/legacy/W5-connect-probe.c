@@ -2,8 +2,7 @@
  * Built once on the host against the real SkyLight/CoreGraphics and run
  * unmodified in the guest against SkyLightServer; every W5CHK line must match
  * W5-connect-probe.host.txt.  Checks only deterministic properties (booleans
- * and error codes): connection ids and port names are process-specific.
- * Shapes: Docs/specs/skylight-abi-audit.md, skylight-missing-8.md. */
+ * and error codes): connection ids and port names are process-specific. */
 #include <stdio.h>
 #include <mach/mach.h>
 #include <mach/port.h>

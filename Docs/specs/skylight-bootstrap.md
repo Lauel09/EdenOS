@@ -1,6 +1,6 @@
 # SkyLight bootstrap endpoints and client lifecycle (W1)
 
-Clean-room spec: interoperability facts only. Sources: host macOS 26.3.1 (25D2128, arm64) launchd plist and SDK `SkyLight.tbd`/`CoreGraphics.tbd` (current 600, compat 64); `Docs/arm64/A14.md` §11.1 host observations; `Docs/specs/skylight-abi-audit.md`; host probe `tools/tests/skylight-probe/` (DYLD interposer trace `host-trace.txt`, run log `host-hello.log`). No Apple code copied.
+Clean-room spec: interoperability facts only. Sources: host macOS 26.3.1 (25D2128, arm64) launchd plist and SDK `SkyLight.tbd`/`CoreGraphics.tbd` (current 600, compat 64); `Docs/arm64/A14.md` §11.1 host observations; host probe `tools/tests/skylight-probe/` (DYLD interposer trace `host-trace.txt`, run log `host-hello.log`). No Apple code copied.
 
 ## Server process and Mach services
 
@@ -16,7 +16,7 @@ Clean-room spec: interoperability facts only. Sources: host macOS 26.3.1 (25D212
 
 ## Connection handshake
 
-- `SLSMainConnectionID()` returns the process main connection id (probe hello log prints it; `Docs/specs/skylight-abi-audit.md` §2: `_SLSDefaultConnection()` returns the same value; `SLSDefaultConnection` symbol absent in SkyLight.tbd).
+- `SLSMainConnectionID()` returns the process main connection id (probe hello log prints it; `_SLSDefaultConnection()` returns the same value; `SLSDefaultConnection` symbol absent in SkyLight.tbd).
 - AppKit/CoreGraphics call `SLSMainConnectionID()` repeatedly (190 calls in trace, same cid every time): implementations should cache after first connection.
 - `CGSNewConnection(0, &cid)` / `SLSNewConnection(0, &cid)`: signature `CGError (int zero, CGSConnectionID *out)` (abi-audit §2, evidence H/P). Trace: `CALL CGSNewConnection x0=0 ...` then MIG id 40202 (send 108, recv 152) then `RET ... x0=0`; direct `SLSNewConnection` control call in hello log returns kr=0 with a fresh cid.
 - Sequence on main-connection creation (trace lines 4-15): bootstrap lookup CARenderServer → MIG 40202 → MIG 40254 (send 24, recv 48) → MIG 40273 (send 24, recv 56) → later explicit `CGSNewConnection` repeats MIG 40202. Operation names for 40254/40273: `INFO_NEEDED: msgh_id 40254/40273 operation mapping (sources tried: register-preserving interpose trace correlation)`.
@@ -40,7 +40,7 @@ Clean-room spec: interoperability facts only. Sources: host macOS 26.3.1 (25D212
 
 ## Event port delivery
 
-- `CGSGetEventPort(cid, &port)`: trace shows the call returning 0 right after connection setup (line 32-33); `SLSGetEventPort` shape per `Docs/specs/skylight-missing-8.md` (2 args incl. out-pointer, 8-byte return).
+- `CGSGetEventPort(cid, &port)`: trace shows the call returning 0 right after connection setup (line 32-33); `SLSGetEventPort` takes 2 args incl. out-pointer and returns an error code.
 - Event records are 248 bytes (`0xf8`) per abi-audit §3 (`SLSClearEvent`); delivery is to the per-connection event port obtained above. Exact record layout: see existing specs; full field map `INFO_NEEDED` beyond size.
 - Input producer on Apple: `com.apple.iohideventsystem` → WindowServer → app event port (A14 §11.4); ravyn libinput path is not binary-compatible.
 

@@ -2206,9 +2206,8 @@ case_publisher_symbol(void)
 {
 	void *create = dlsym(RTLD_DEFAULT, "xpc_event_publisher_create");
 	void *fire = dlsym(RTLD_DEFAULT, "xpc_event_publisher_fire");
-	/* SPI not called: host behaviour traps/blocks for every shape
-	 * (Docs/specs/libxpc-event-publisher.md), so only the exported
-	 * symbol presence is pinned here. */
+	/* SPI not called: host behaviour traps/blocks for every shape,
+	 * so only the exported symbol presence is pinned here. */
 	chk("publisher_symbol", "create_sym=%d fire_sym=%d",
 	    create != NULL, fire != NULL);
 }

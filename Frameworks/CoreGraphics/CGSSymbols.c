@@ -8,9 +8,7 @@
  * CoreGraphics.  The build links SkyLight with -upward_library (see the
  * CoreGraphics Makefile), so the SLS names resolve from the re-export.
  *
- * Signatures follow Docs/specs/skylight-abi-audit.md: Clean-room
- * implementation from Docs/specs/skylight-abi-audit.md (interoperability,
- * Indian Copyright Act s52(1)(ab)); no Apple code.
+ * Clean-room implementation for ABI interoperability; no Apple code.
  *
  * Clean room: written from observed export names / public docs only.
  *   Apple: dyld_info -exports CoreGraphics ([re-export] CGS <- SLS from SkyLight)

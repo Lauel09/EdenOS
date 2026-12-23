@@ -25,8 +25,7 @@ grep 'SkyLight ABI:' "$OUT/abidiff.log"
 ours=$(sed -n 's/^SkyLight ABI: .*ours=\([0-9]*\).*/\1/p' "$OUT/abidiff.log")
 extra=$(sed -n 's/^SkyLight ABI: .*extra=\([0-9]*\).*/\1/p' "$OUT/abidiff.log")
 # Count only exports Apple's SkyLight.tbd also has: IMPL1 dropped two non-Apple
-# extras (_SLSSpaceCopySpaces, a SkyLight __CGSDefaultConnection) per
-# Docs/specs/skylight-abi-audit.md section 2, so total exports fell 154 -> 152
+# extras (_SLSSpaceCopySpaces, a SkyLight __CGSDefaultConnection), so total exports fell 154 -> 152
 # while the Apple-matching count stayed at 132.
 apple=$(( ${ours:-0} - ${extra:-0} ))
 [ "$apple" -ge 132 ] || { echo "A3 cgs FAIL: SkyLight Apple-matching exports $apple < 132"; exit 1; }

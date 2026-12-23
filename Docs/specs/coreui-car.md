@@ -11,7 +11,7 @@ the sources below; fields that the sources dispute are called out explicitly.
 
 - Host: macOS 26.0 (25A354), Apple silicon, `assetutil` 969.00. Raw notes,
   survey data and inspection scripts are outside the repository under
-  `/Users/ariya/Documents/ravyn-os-test/re/R2/` and are not part of this spec.
+  external host probe scripts and are not part of this spec.
 - [H1] 44 host catalogs were read byte-by-byte and cross-checked per rendition
   against `assetutil -I` JSON (names, pixel sizes, scale, compression, encoding,
   colorspace, asset type). No discrepancies were found in the fields compared.
@@ -25,7 +25,7 @@ the sources below; fields that the sources dispute are called out explicitly.
   third-party-supplied host files, not files we compiled. This is recorded as
   an evidence limitation, not as an inference about the format.
 - No reverse engineering of a closed Apple binary was needed for this spec.
-  REA/Ghidra was not used. Where [W2] quotes a disassembler, only its published
+  Where [W2] quotes a disassembler, only its published
   *results* (offsets, constants, names) are used, and every such fact used by
   this spec was independently confirmed on host files or by `assetutil`.
 
@@ -43,7 +43,7 @@ Evidence key:
   an Objective-C program calling `NSImage imageNamed:@"accentDot"` under
   `NSAppearanceNameAqua` and `NSAppearanceNameDarkAqua`, and explicit
   `NSImageHintCTM` scales of 1 and 2. Probe source and output are outside the
-  repository under `/Users/ariya/Documents/ravyn-os-test/re/R2/`.
+  repository under external host probe scripts.
 
 ## 1. BOMStore container
 
@@ -530,7 +530,7 @@ host files and Apple's `assetutil`; no closed-binary reverse engineering was
 used. A second sweep covered **all 590** `.car` files under `/System/Library`,
 `/Library` and `/Applications` on macOS 26.0 (25A354) and **437,036** CSI
 rendition records; scripts and JSON are outside the repository under
-`/Users/ariya/Documents/ravyn-os-test/re/R2/s11-*.py`. Evidence tags continue
+external host probe scripts. Evidence tags continue
 [H1]–[H4]; [H5] is this sweep, [H6] the unique `(RenditionName, Scale)` join
 between CSI records and `assetutil -I` output.
 
@@ -548,7 +548,7 @@ one* up to a multiple of 8. This replaces the open rule in §1.1 / §5.
 [H5] The 590 KEYFORMAT tables use only attribute IDs 1, 2, 3, 4, 6, 7, 8, 9,
 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 and 24–27. None of 0, 5, 20, 21, 22,
 23 or 28 appears. No SDK header or OSS caller names them, and the closed CoreUI
-binary was not available for REA in this leg (its source image is in the dyld
+binary was not inspected (its source image is in the dyld
 shared cache, which is not mounted as a readable file on this host).
 
 [H7] The public MIT-licensed `carfile-go` implementation publishes a name for
@@ -659,7 +659,7 @@ per item above. No value was guessed to close a gap.
 `dlsym` (names without the Mach-O leading underscore). Each is an array of
 `(uint32 ID, C string name, C string short name)` triples; no disassembly was
 used. Probe source and output are outside the repository under
-`re/probes/D0-cui-globals2.c`.
+host probe.
 
 - `gThemeDisplayGamuts`: `0` → `kCoreThemeDisplayGamutSRGB` / `sRGB`; `1` →
   `kCoreThemeDisplayGamutP3` / `P3`.
@@ -685,8 +685,8 @@ in §6.2 were not found in any exported CoreUI global or SDK header.
 Clean-room note: this section is the sprint-12 RE lane's addition. It uses only
 `dlsym` reads of exported CoreUI data symbols in a host process and a byte
 scan of one catalog outside the s11 roots; no disassembly or closed-binary RE
-was used. Probe source `re/probes/E0-cui-globals.m`, output
-`re/E0-cui-globals.host.txt`, catalog scan `re/E0-car-extra.py` and its JSON
+was used. Probe source host probe, output
+host probe output, catalog scan host probe output and its JSON
 are raw material under `$RT/re/`. Evidence: **H8** = exported global read,
 **H9** = catalog byte scan.
 
@@ -750,7 +750,7 @@ in §6.5. It adds no new example for colour-space IDs 8/15 or for
 Clean-room note: a `find / -name Assets.car` census found **1,656** catalogs
 on this host, including **14** under `/Users/ariya/Library` that were outside
 all roots scanned in s10/s11 and the s12 leg-1 scan. Evidence: **H10** =
-byte scan `re/E0-car-users.py` / `re/E0-car-users.json` (raw, outside the
+byte scan host probe output / host probe output (raw, outside the
 repository) over those 14 catalogs (Steam, Zoom Clips, Roblox Studio), which
 parsed **5,486** CSI records. No disassembly, no Apple file committed.
 

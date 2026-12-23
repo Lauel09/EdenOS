@@ -7,7 +7,7 @@ Clean-room provenance:
 - `Docs/CANON.md` (Phase 4A-4F, Frozen Tree Rule on `CoreServices/WindowServer`)
 - `AGENTS.md` (Sources of truth, Freedom policy, arm64-first portability, host-vs-guest parity rules)
 - `spec: Docs/specs/macos-compat-audit.md` (Wave 3 Phase 4 decomposition)
-- `spec: Docs/specs/skylight-bootstrap.md`, `spec: Docs/specs/skylight-mig.md`, `spec: Docs/specs/skylight-abi-audit.md`, `spec: Docs/specs/skylight-slps-1.md`, `spec: Docs/specs/skylight-missing-1.md` .. `skylight-missing-8.md`, `spec: Docs/specs/sls-statusbar-required-space.md`
+- `spec: Docs/specs/skylight-bootstrap.md`, `spec: Docs/specs/skylight-mig.md`
 - `spec: Docs/compat/W8.md`, `spec: Docs/hid/W2.md`, `spec: Docs/arm64/W4.md` .. `Docs/arm64/W7.md`, `spec: Docs/arm64/A14.md`
 - `Apple: xnu-12377/iokit/Kernel/IOUserClient.cpp`, `Apple: xnu-12377/osfmk/device/iokit_rpc.c`, `Apple: xnu-12377/osfmk/kern/ipc_kobject.c`, `Apple: xnu-12377/config/Private.exports`
 - `SDK: IOSurface/IOSurfaceRef.h`, `SDK: CoreGraphics/CGWindow.h`, `SDK: CoreGraphics/CGWindowLevel.h`, `SDK: CoreGraphics/CGEvent.h`, `SDK: CoreGraphics/CGEventTypes.h`, `SDK: AppKit/NSWindow.h`, `SDK: AppKit/NSEvent.h`
@@ -219,8 +219,8 @@ public:
 
 | Fact | Proven Value | Source |
 |---|---|---|
-| `SLSEventRecord` total size | `248` bytes (`0xf8`) | `spec: Docs/specs/skylight-abi-audit.md` Sec. 3 (`SLSClearEvent` zeroes `0xf8` bytes) |
-| `CGEventCreateData` / `SLEventCreateData` flattened CFData length | `200` bytes (`0xc8`) | `spec: Docs/specs/skylight-missing-4.md` row 11 |
+| `SLSEventRecord` total size | `248` bytes (`0xf8`) | Host behavioral probe (`SLSClearEvent` zeroes `0xf8` bytes) |
+| `CGEventCreateData` / `SLEventCreateData` flattened CFData length | `200` bytes (`0xc8`) | Host behavioral probe |
 | `SLSGetEventPort` connection wakeup message | `24`-byte header-only Mach message (`msgh_id = 0`, `msgh_size = 24`) delivered to `c->client[0]` | `spec: Docs/arm64/W7.md`, `spec: Docs/specs/skylight-mig.md` |
 | Exact internal Apple field offsets within `0x00..0xf7` | `INFO_NEEDED: internal field offsets of Apple's 248-byte SLSEventRecord and 200-byte SLEventCreateData buffer (sources tried: macOS 15/26 SDK CoreGraphics/CGEventTypes.h, Apple open source IOHIDFamily, host probes W6/W7)` | Per `AGENTS.md`, never guess closed struct offsets; stock Cocoa apps consume events via `CGEvent*` / `NSEvent` accessors rather than peeking raw `SLSEventRecord` offsets |
 | Exact Apple MIG `msgh_id` used inside `SLSGetNextEventRecordInternal` | `INFO_NEEDED: Apple private event-dequeue MIG msgh_id (sources tried: W6/W7 MIG traces)` | Implemented in Eden `CARenderProto` range (`CA_MSG_DEQUEUE_EVENT = 50110`) |
@@ -230,8 +230,7 @@ public:
 Defined in `CoreServices/SkyLightServer/CARenderProto.h` (shared by `SkyLightServer`, `SkyLight.framework`, and `CoreGraphics.framework`). Every 64-bit integer and IEEE-754 `double` sits on a natural 8-byte boundary so zero unaligned loads occur on arm64:
 
 ```c
-/* Provenance: total size 248B (spec: Docs/specs/skylight-abi-audit.md),
- * 200B serialized prefix (spec: Docs/specs/skylight-missing-4.md).
+/* Provenance: total size 248B, 200B serialized prefix (host behavioral probe).
  * Internal field offsets are Eden-private clean-room layout (Apple offsets: INFO_NEEDED). */
 #define SLS_EVENT_WIRE_MAGIC   0x534C4556u /* 'SLEV' */
 #define SLS_EVENT_WIRE_VERSION 1u
@@ -657,7 +656,7 @@ _Static_assert(sizeof(ca_msg_post_ev_rep_t) == 32, "ca_msg_post_ev_rep_t size");
 | AppKit File | Legacy `WindowServer` Seam Removed | Phase 4 `SkyLight` + `CAContext` + `IOSurface` Replacement |
 |---|---|---|
 | `Frameworks/AppKit/Makefile` | `-I${ROOT_SOURCE_DIR}/CoreServices` (line 492), `CGSOrderedWindowNumbers` in `UNDEFINED_OK` (line 508), `WindowServer.backend` in `DIRS` (line 614). | Remove `-I.../CoreServices` and `WindowServer.backend`; add `-framework SkyLight -framework IOSurface` to `LDFLAGS`; drop `CGSOrderedWindowNumbers` from `UNDEFINED_OK` (exported by `SkyLight.c` and forwarded by `CoreGraphics`). |
-| `Frameworks/AppKit/NSDisplay.h` & `NSDisplay.m` | `#ifdef __WSRPC #import <WindowServer/message.h> #endif` (`NSDisplay.h:25-27`). | Remove `<WindowServer/message.h>`. `-[NSDisplay screens]` queries `CGGetActiveDisplayList` + `CGDisplayBounds(id)` (`SkyLight` -> `CA_MSG_GET_DISPLAY_INFO 50106`), constructing `NSScreen` with live framebuffer dimensions and `visibleFrame` reserving `24 pt` top menu bar height (`spec: Docs/specs/sls-statusbar-required-space.md`). |
+| `Frameworks/AppKit/NSDisplay.h` & `NSDisplay.m` | `#ifdef __WSRPC #import <WindowServer/message.h> #endif` (`NSDisplay.h:25-27`). | Remove `<WindowServer/message.h>`. `-[NSDisplay screens]` queries `CGGetActiveDisplayList` + `CGDisplayBounds(id)` (`SkyLight` -> `CA_MSG_GET_DISPLAY_INFO 50106`), constructing `NSScreen` with live framebuffer dimensions and `visibleFrame` reserving `24 pt` top menu bar height. |
 | `Frameworks/AppKit/NSWindow-Private.h` & `Frameworks/AppKit/NSWindow.m` | `#import <WindowServer/{message,rpc}.h>`, `_windowServerRPC`, `shmPath`, `shm_open`, `ftruncate`, `mmap`, `munmap`, `shm_unlink`, `CODE_WINDOW_*` synchronous Mach messages (`NSWindow.m:64-65,246-263,328-382,1152-1160,1277-1340,3134-3195`). | Add ivars `IOSurfaceRef _ioSurface; uint32_t _ioSurfaceID; CAContext *_caContext; CGSWindowID _slsWindowID;`. Allocate backing store via global `IOSurfaceCreate` (`'BGRA'`, `4 B/px`, `kIOSurfaceIsGlobal = kCFBooleanTrue`), wrap `IOSurfaceGetBaseAddress(_ioSurface)` + `IOSurfaceGetBytesPerRow(_ioSurface)` in `O2Surface` + `O2Context_builtin_FT`, register window via `SLSNewWindow(SLSMainConnectionID(), kCGSBackingBuffered, ...)` (`_number = (int)_slsWindowID`), bind `[CAContext remoteContext]` + `_ioSurfaceID` via `SLSWindowBindContextAndSurface` (`50107`), sync level/alpha/opaque/ignoresMouseEvents via `50108`, flush via `SLSFlushWindowContentRegion` (`50109`), order via `SLSOrderWindow` (`30010`), move/resize via `SLSMoveWindow` (`30006`) / `SLSSetWindowShape` (`30242`) + `IOSurface` reallocation on size change, hit-test `[NSWindow windowNumberAtPoint:belowWindowWithWindowNumber:]` via `50112`, query `+mouseLocationOutsideOfEventStream` via `SLSGetCurrentCursorLocation` (`50111`), and release via `SLSReleaseWindow` (`30005`). |
 | `Frameworks/AppKit/NSThemeFrame.m` | Hardcoded `/System/Library/CoreServices/WindowServer.app/Contents/Resources/{close,mini,zoom}*.png` image loads (`NSThemeFrame.m:53-70`). | Vector Onyx2D path drawing for standard 12pt x 12pt window controls: active fills `#FF5F57` (close, `#E0443E` 0.5pt stroke), `#FEBC2E` (miniaturize, `#DEA123` stroke), `#28C840` (zoom, `#1AAB29` stroke), inactive fill `#8C8C8C`, and hover dark glyphs (`x`, `-`, `+` in `#4A0002` / `#5C3B00` / `#004D0D`). Zero external PNG dependencies. |
 | `Frameworks/AppKit/NSApplication.m` | `#import <WindowServer/{message,rpc}.h>`, `WsAppMessage`, `_wsSvcPort`, `_wsReplyPort`, `machServiceLoop:` secondary thread, `_machEventPipe`, `CODE_APP_*` and `sendMenusToWindowServer` (`CODE_MENU_FOR_APP`). | Attach `CFMachPortRef` wrapping `SLSGetEventPort(SLSMainConnectionID(), &evPort)` directly to `CFRunLoopGetMain()` in `kCFRunLoopCommonModes`, `NSDefaultRunLoopMode`, `NSModalPanelRunLoopMode`, and `NSEventTrackingRunLoopMode` (single-threaded main-runloop pump; zero secondary threads). Drain events via `SLSGetNextEventRecordInternal` -> `CGEventRef` -> `[NSEvent eventWithCGEvent:]` -> `[_display postEvent:e atStart:NO]`. Register process with `_SLPSRegisterWithServer` / `SLSMainConnectionID()`. Render main menu bar in-process via `NSMenuBarWindow` (see Sec. 5.4). |

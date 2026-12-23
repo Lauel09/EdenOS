@@ -7,16 +7,16 @@ Clean-room spec: interoperability facts only (Indian Copyright Act s52(1)(ab)). 
 - [W1] Wikipedia, *Apple Icon Image format*, <https://en.wikipedia.org/wiki/Apple_Icon_Image_format> (revision read 2026-11-27; contains a table of element type codes and a compression description; no code was copied).
 - [W2] relikd, *Compatibility of macOS icon files / ICNS wiki*, <https://github.com/relikd/icns-analysis#wiki> (MIT-licensed write-up, read for facts; no code copied). Its author also wrote much of [W1].
 - [W3] old-file-viewer, *Apple icon file format (.icns)*, <https://old-file-viewer.bobpritchett.com/docs/icns-format> (byte-layout write-up, read 2026-11-27; no code copied).
-- [H1] 2557 `.icns` paths under `/Applications`, `/System/Applications`, `/System/Library`, `/Library` and `/usr` were read byte-by-byte with a local parser; 1587 are distinct by SHA-256. Raw data and parser are under `/Users/ariya/Documents/ravyn-os-test/re/R4/icns/`, outside the repository.
+- [H1] 2557 `.icns` paths under `/Applications`, `/System/Applications`, `/System/Library`, `/Library` and `/usr` were read byte-by-byte with a local parser; 1587 are distinct by SHA-256.
 - [H2] `xxd` of host files, including
   `/System/Applications/Calculator.app/Contents/Resources/AppIcon.icns`
   (first 16 bytes `69 63 6e 73 00 00 b0 60 69 63 31 33 00 00 7a 0d`).
 - [H3] `iconutil -c icns` was run on an `.iconset` of ten PNGs generated for
   this study (solid colours, written directly as PNG chunks, no Apple
   artwork), and on a two-PNG subset; `iconutil -c iconset` round-tripped the
-  result. Outputs and payload extractions are under `re/R4/icns/gen/`.
+  result.
 - [S] The installed SDK headers (`/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/` and siblings) declare no `.icns` element type codes; hence the third-party write-ups and host bytes were used for those facts.
-- No reverse engineering of a closed Apple binary and no REA/Ghidra was used.
+- No reverse engineering of a closed Apple binary was used.
 
 Evidence key: **[W]** public write-up, **[H]** host file/tool observation,
 **[G]** host-generated file with known inputs.

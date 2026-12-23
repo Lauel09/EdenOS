@@ -3,7 +3,7 @@
  * (CANON Phase 4C). Built once on the host against the real SkyLight and run
  * unmodified in the guest against SkyLightServer. Every W9CHK expectation is
  * a host-pinned value already recorded in tools/tests/W5-connect-probe.host.txt
- * (connection lifecycle), Docs/specs/skylight-abi-audit.md 6.2
+ * (connection lifecycle), host probes
  * (SLSConnectionHasValidPort) or Docs/specs/skylight-bootstrap.md
  * (com.apple.CARenderServer lookup). This agent session has no GUI launchd
  * bootstrap, so the host side could not be re-run here; the W9BOOT lines are

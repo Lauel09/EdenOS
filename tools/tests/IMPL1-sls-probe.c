@@ -1,8 +1,7 @@
 /*
  * IMPL1-sls-probe.c: host/guest parity probe for the SkyLight signatures
  * corrected from the clean-room spec.
- * Clean-room implementation from Docs/specs/skylight-abi-audit.md
- * (interoperability, Indian Copyright Act s52(1)(ab)); no Apple code.
+ * Clean-room implementation for ABI interoperability; no Apple code.
  *
  * Every SLS function is resolved with dlsym and called with the corrected
  * signature; out-parameters are pre-filled with 0xab so the probe can print
@@ -294,7 +293,7 @@ main(void)
 	printf("ConnectionHasValidPort=%d\n",
 	    ((bool (*)(unsigned int))S("SLSConnectionHasValidPort"))(cid));
 
-	/* ---------- skylight-missing-1.md rows 1-25 ---------- */
+	/* ---------- additional SLS entry points ---------- */
 	printf("AppearanceThemeLegacy=%d\n",
 	    ((int (*)(void))S("SLSGetAppearanceThemeLegacy"))());
 	/* Row 2 cannot be called on the host -- every plausible shape crashed;

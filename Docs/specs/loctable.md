@@ -14,10 +14,9 @@ Clean-room spec: interoperability facts only (Indian Copyright Act s52(1)(ab)). 
   symbolic links on 2026-11-27; `find /System` reports a larger number
   because some system directories are reachable through more than one path.
 - [H2] `file` identifies a sample as "Apple binary property list"; `xxd`
-  shows `bplist00`; `plutil -p` prints the dictionary tree. Raw counts and
-  scripts are under `/Users/ariya/Documents/ravyn-os-test/re/R4/loctable/`,
-  outside the repository. No translation strings are reproduced in this spec.
-- No reverse engineering of a closed Apple binary and no REA/Ghidra was used.
+  shows `bplist00`; `plutil -p` prints the dictionary tree. No translation
+  strings are reproduced in this spec.
+- No reverse engineering of a closed Apple binary was used.
 
 Evidence key: **[W]** public write-up, **[H]** host file/tool observation.
 

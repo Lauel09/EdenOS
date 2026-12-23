@@ -1,6 +1,5 @@
 /*
- * Clean-room implementation from Docs/specs/libquarantine.md (interoperability,
- * Indian Copyright Act s52(1)(ab)); no Apple code.
+ * Clean-room implementation for ABI interoperability; no Apple code.
  *
  * quarantine.h: the libquarantine interface (/usr/lib/system/libquarantine.dylib,
  * reexported by libSystem).  Spec sections cited inline.

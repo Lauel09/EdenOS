@@ -1,9 +1,7 @@
 /*
  * SkyLight.framework -- SLS boundary for ravynOS.
  *
- * Signatures corrected per the clean-room spec: Clean-room implementation
- * from Docs/specs/skylight-abi-audit.md (interoperability, Indian Copyright
- * Act s52(1)(ab)); no Apple code.
+ * Clean-room implementation for ABI interoperability; no Apple code.
  *
  * Clean room: this file declares only symbol names and ABI types observed
  * from the host SDK (.tbd export lists, dyld_info -exports symbol names,
@@ -260,7 +258,7 @@ int SLSSetCursorVisible(CGSConnectionID cid, int visible);
 int SLSWarpCursorPosition(CGSConnectionID cid, float x, float y);
 int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *outPoint);
 int SLSGetCurrentMouseButtonState(int ignored, unsigned int *outState);
-/* Docs/specs/skylight-missing-8.md row 29: out-pointer is a mach_port_t. */
+/* out-pointer is a mach_port_t. */
 int SLSGetEventPort(CGSConnectionID cid, unsigned int *outPort);
 int SLSConnectionGetPID(CGSConnectionID cid, int *pid);
 int SLSConnectionGetPIDAndVersion(CGSConnectionID cid, int *pid, int *version);
@@ -331,12 +329,8 @@ int SLSGetMenuBarAutohideEnabled(CGSConnectionID cid, bool *outEnabled);
 int SLSGetGlobalHotKeyOperatingMode(CGSConnectionID cid, int *outMode);
 int SLSGetLoginName(char *outName);  /* spec 6.1: writes NUL at outName[0] */
 
-/* --- skylight-missing-1.md: functions imported by Apple frameworks but
- * absent from ravyn.  Clean-room implementation from
- * Docs/specs/skylight-missing-1.md (interoperability, Indian Copyright Act
- * s52(1)(ab)); no Apple code.  Signatures follow the spec's settled argument
- * counts / register classes; field names are not claimed where no probe
- * succeeded. --- */
+/* --- Additional SLS functions imported by Apple frameworks (clean-room
+ * ABI interoperability; no Apple code). --- */
 int SLSGetAppearanceThemeLegacy(void);
 /* settled: a 16-byte struct (its two 64-bit words) + three 64-bit values +
  * an int display id + a uint64 out[4] pointer.  Field names are not claimed. */

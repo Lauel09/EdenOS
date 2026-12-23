@@ -10,7 +10,7 @@
 int main(void) {
     P("B2SLS-BEGIN\n");
 #ifdef __ravynos__
-    /* Signatures: Docs/specs/skylight-abi-audit.md sections 1-2 (cid first,
+    /* Clean-room SkyLight ABI signatures (cid first,
      * CGError return, float warp coordinates). */
     extern int SLSMainConnectionID(void);
     extern int SLSHideCursor(int), SLSShowCursor(int);

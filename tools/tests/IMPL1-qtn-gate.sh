@@ -1,7 +1,5 @@
 #!/bin/bash
-# IMPL1 libquarantine gate (Docs/specs/libquarantine.md 2-4).
-# Clean-room implementation from Docs/specs/libquarantine.md (interoperability,
-# Indian Copyright Act s52(1)(ab)); no Apple code.
+# IMPL1 libquarantine host/guest parity gate (clean-room; no Apple code).
 # Builds libquarantine and the parity probes (IMPL1-qtn-probe.c, C4-qtn-probe.c),
 # runs them on the Apple host, boots the guest and requires byte-identical
 # output.  Usage: bash tools/tests/IMPL1-qtn-gate.sh [out/IMPL1-qtn]

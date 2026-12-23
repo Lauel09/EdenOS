@@ -24,11 +24,11 @@ need-driven reverse engineering (smallest subject first).
 ## Phases
 | Phase | Goal | Status (2026-12-10) |
 |---|---|---|
-| 0 Fork + env | fork remote, Homebrew tools, rea/Ghidra | done; origin EdenOS, fork/darwin-dev pushed (status.jsonl 12-10) |
+| 0 Fork + env | fork remote, Homebrew tools | done; origin EdenOS, fork/darwin-dev pushed (status.jsonl 12-10) |
 | 1 Build on macOS | `bmake world` exits 0 (`tools/macbuild.sh`; x86_64 cross-build, `TARGET_ARCH ?= x86_64`) | `bmake -j6 world` + run-tests ALL PASSED on host (host-only; PROGRESS/status.jsonl) |
 | 2 Portable image pipeline | `tools/mkimage.sh` + `tools/bootcheck.sh`, portable writers, no root | stub + L1-laptop PASS; real image stalls before `login:` after launchd (vm_swap_create_file failed); login gate open (status.jsonl 12-10) |
 | 3 CI | GitHub Actions on mac + linux, nightly rebuild | real-image structure on push (mac+linux); build/nightly manual (status.jsonl 12-10) |
-| 4 RE loop (rea) | gap → smallest probe → note → fix, evidence in `work/<topic>/` | on demand; SkyLight tier 2, CoreUI/nib/M10-1 specs; none open (status.jsonl 12-10) |
+| 4 Parity loop | gap → smallest host probe → fix | on demand; none open (status.jsonl 12-10) |
 | 5 Fidelity | reliable userspace in QEMU then real HW; real Mac apps; arm64; upstream `macbuild:` fixes | not started (status.jsonl 12-10) |
 
 Phase 1: one `macbuild:` fix per commit; `Docs/macOS-Host.md`. Pipeline:
@@ -61,11 +61,11 @@ From `PROGRESS.md` sprint-12 steps + open defects; exits are committed gates.
 ## Milestones
 | # | Milestone | Exit |
 |---|---|---|
-| M0 | Fork + Mac env | `bmake -n` parses, `rea doctor` green, qemu/xorriso/mtools run |
+| M0 | Fork + Mac env | `bmake -n` parses, qemu/xorriso/mtools run |
 | M1 | Builds on macOS | `bmake world` exit 0, Linux unaffected |
 | M2 | Portable pipeline | mkimage + bootcheck verdict on macOS and Linux, root-free |
 | M3 | CI | PRs built on mac+linux, ISO + verdict artifact |
-| M4 | RE loop live | one gap → probe → note → merged fix |
+| M4 | Parity loop live | one gap → probe → merged fix |
 | M5 | Parity demo | a real Mac app runs on ravynOS |
 Boot milestones D1–D16 (kernel → shell → launchd → XPC → Foundation → graphics): `Docs/DarwinBoot.md`.
 

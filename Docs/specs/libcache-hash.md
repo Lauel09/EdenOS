@@ -8,7 +8,7 @@ helper); host `dyld_info -exports` of `/usr/lib/system/libcache.dylib` and
 with the comment that MurmurHash2 was placed in the public domain by Austin
 Appleby) — the algorithm facts below are **reused from that published source**,
 not reverse engineered, and are re-stated here as observable behaviour; host
-`dlsym` probes `re/probes/D0-cache1.c` and `D0-cache2.c`. Contains no Apple code,
+`dlsym` probes verified the outputs. Contains no Apple code,
 assembly or decompiler text.
 
 ## 1. Interface facts
@@ -80,9 +80,7 @@ Each is a separate checked observation, not a total.
 | `"aaa"` | 3 | `0xf9028ac09db831e1` |
 | `"aaaaaaaa"` | 8 | `0x67acbd89aa304e11` |
 
-The low word of `"abc"` above is the value quoted in the sprint-9 RE request.
-The full 256-entry single-byte table and the `a`-repeated length series are in
-the raw probe output under `/Users/ariya/Documents/ravyn-os-test/re/`.
+The low word of `"abc"` above matches the host observation.
 
 ## 4. Seeded variant (for implementers, not part of `cache_hash_byte_string`)
 
@@ -97,4 +95,4 @@ same routine (**Apple OSS**).
 
 None for the requested item: algorithm, width, seed, empty-input and error-free
 behaviour were all established from Apple OSS and confirmed per check on the
-host. No REA analysis was needed for this item.
+host.

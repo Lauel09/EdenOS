@@ -1,7 +1,6 @@
 /*
  * IMPL1-qtn-probe.c: host/guest parity probe for libquarantine.
- * Clean-room implementation from Docs/specs/libquarantine.md (interoperability,
- * Indian Copyright Act s52(1)(ab)); no Apple code.
+ * Clean-room implementation for ABI interoperability; no Apple code.
  *
  * Every symbol is resolved with dlsym, so the same source builds against the
  * Apple host SDK and the ravynOS SDK.  Paths contain the pid but are never

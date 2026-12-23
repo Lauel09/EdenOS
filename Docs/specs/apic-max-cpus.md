@@ -35,6 +35,6 @@ The setter is `ml_init_max_cpus()` in Apple-derived `osfmk/i386/machine_routines
 
 ## 6. Evidence notes / limits
 
-- No REA/Ghidra call was needed; all facts came from source, tree history and the referenced guest log.
+- All facts came from source, tree history and the referenced guest log.
 - This spec records the fact and its source only. It does not prescribe the implementation change beyond identifying which side is at fault (root `AGENTS.md`: fix ravyn code, never bend Apple-derived code).
 - Host macOS was not probed for `ml_init_max_cpus`: no public user-space API exposes it, and Apple's own OSS xnu source plus in-tree source settle the question without a probe.

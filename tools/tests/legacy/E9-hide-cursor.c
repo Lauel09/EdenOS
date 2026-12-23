@@ -1,5 +1,5 @@
 /* E9: hide the WindowServer arrow before capturing the window content.
- * Uses the clean-room SkyLight ABI (Docs/specs/skylight-abi-audit.md): the
+ * Uses the clean-room SkyLight ABI: the
  * cursor functions are the only SLS calls that reach the WS wire protocol.
  * No Apple binary is read or disassembled. */
 #include <stdio.h>

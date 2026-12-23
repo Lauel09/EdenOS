@@ -24,8 +24,7 @@ typedef int CGSConnectionID;
 typedef unsigned int CGSWindowID;
 
 extern CGSConnectionID SLSMainConnectionID(void);
-/* Docs/specs/skylight-abi-audit.md §1: the 2nd argument is a target
- * connection id; 0 = windows of all connections. */
+/* The 2nd argument is a target connection id; 0 = windows of all connections. */
 extern int SLSGetOnScreenWindowList(CGSConnectionID, CGSConnectionID, int, CGSWindowID *, int *);
 extern int SLSGetWindowLevel(CGSConnectionID, CGSWindowID, int *);
 extern int SLSGetWindowBounds(CGSConnectionID, CGSWindowID, void *);

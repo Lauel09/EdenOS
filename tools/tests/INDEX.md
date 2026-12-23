@@ -5407,7 +5407,7 @@ read whole. `binary` = build products kept as evidence.
 | `IMPL1-qtn-gate.sh` | probe | bin/bash |
 | `IMPL1-qtn-probe.c` | probe | * IMPL1-qtn-probe.c: host/guest parity probe for libquarantine. |
 | `IMPL1-qtn-serial.txt` | capture | IMPL1 libquarantine host/guest parity probes, typed into the root shell. |
-| `IMPL1-sls-gate.sh` | probe | IMPL1 SkyLight ABI gate (Docs/specs/skylight-abi-audit.md sections 1-2). |
+| `IMPL1-sls-gate.sh` | probe | IMPL1 SkyLight ABI gate (SkyLight ABI parity). |
 | `IMPL1-sls-probe.c` | probe | * IMPL1-sls-probe.c: host/guest parity probe for the SkyLight signatures |
 | `IMPL1-sls-serial.txt` | capture | echo IMPL1SLS-BEGIN-SERIAL |
 

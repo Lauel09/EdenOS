@@ -1,15 +1,12 @@
 #!/bin/sh
-# IMPL1 SkyLight ABI gate (Docs/specs/skylight-abi-audit.md sections 1-2).
-# Clean-room implementation from Docs/specs/skylight-abi-audit.md
-# (interoperability, Indian Copyright Act s52(1)(ab)); no Apple code.
+# IMPL1 SkyLight ABI host/guest parity gate (clean-room; no Apple code).
 # Builds SkyLight + CoreGraphics and IMPL1-sls-probe.c for host and guest,
 # boots the guest with WindowServer running and requires the probe output to
 # be byte-identical to the Apple host.  Takes/releases a shared bootslot.
 # Usage: sh tools/tests/IMPL1-sls-gate.sh [out/IMPL1-slsprobe]
 # Determinism (defect 4): SLSStatusBarGetRequiredSpace's width is a uint32
 # maintained in the WindowServer main-connection session object, not derived
-# from status items/display/locale (Docs/specs/sls-statusbar-required-space.md
-# R3/R5). Host-measured 2026-12-10 (macOS 26.3.1): 204, stable over 20 runs,
+# from status items/display/locale. Host-measured 2026-12-10 (macOS 26.3.1): 204, stable over 20 runs,
 # 4 locales and AppKit status-item create/remove; 182 on 2026-11-27, 190 in
 # an earlier session (P4). Its second field is unwritten on the host (R2;
 # measured leftover-register garbage at an AppKit callsite). The probe

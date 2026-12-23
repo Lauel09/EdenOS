@@ -1,6 +1,5 @@
 /*
- * Clean-room implementation from Docs/specs/libquarantine.md (interoperability,
- * Indian Copyright Act s52(1)(ab)); no Apple code.
+ * Clean-room implementation for ABI interoperability; no Apple code.
  *
  * libquarantine for ravynOS.  The host library talks to the Quarantine MAC
  * policy through __mac_syscall (spec 5); ravynOS has no such policy, so this

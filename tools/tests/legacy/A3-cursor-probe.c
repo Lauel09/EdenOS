@@ -14,7 +14,7 @@ int main(void) {
     e = CGDisplayShowCursor(CGMainDisplayID());
     printf("SHOW_RC=%d\n", (int)e);
 #ifdef __ravynos__
-    /* Signatures: Docs/specs/skylight-abi-audit.md section 2. */
+    /* Clean-room SkyLight cursor ABI signatures. */
     extern int SLSMainConnectionID(void);
     extern int SLSHideCursor(int), SLSShowCursor(int), SLSWarpCursorPosition(int, float, float);
     extern int SLSGetCurrentCursorLocation(int, CGPoint *);

@@ -1,6 +1,5 @@
-# libquarantine (see quarantine.h).  Clean-room implementation from
-# Docs/specs/libquarantine.md (interoperability, Indian Copyright Act
-# s52(1)(ab)); no Apple code.  current-version from the SDK tbd.
+# libquarantine (see quarantine.h).  Clean-room implementation; no Apple code.
+# current-version from the SDK tbd.
 SUBDIR =
 MK_WERROR = no
 LIB = quarantine

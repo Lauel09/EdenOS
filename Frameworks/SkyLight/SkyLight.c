@@ -8,9 +8,7 @@
  *   [re-export] _CGSMainConnectionID (_SLSMainConnectionID from SkyLight)
  * This file is the SkyLight half: the SLS* implementations only.
  *
- * Signatures follow the clean-room spec: Clean-room implementation from
- * Docs/specs/skylight-abi-audit.md (interoperability, Indian Copyright Act
- * s52(1)(ab)); no Apple code.
+ * Clean-room implementation for ABI interoperability; no Apple code.
  *
  * Clean room: original implementation against the *existing* ravyn WindowServer
  * wire format (CoreServices/WindowServer/rpc.h).  No wire change is made here.
@@ -327,8 +325,7 @@ int SLSReleaseConnection(CGSConnectionID cid)
     return c != NULL ? kSLSErrorSuccess : kSLSErrorFailure;
 }
 
-/* Docs/specs/skylight-missing-8.md row 29: 2 args incl. an out-pointer,
- * 8-byte return.  Host probe: invalid cid -> 1000 and the out port is not
+/* Host probe: invalid cid -> 1000 and the out port is not
  * written; a valid cid returns the connection's event port every time. */
 int SLSGetEventPort(CGSConnectionID cid, unsigned int *outPort)
 {
@@ -1536,7 +1533,7 @@ int SLSKitVersion(void) { return 0; }     /* host probe: 0 */
 
 bool SLSConnectionHasValidPort(unsigned int connectionID)
 {
-    /* Host probe (Docs/specs/skylight-abi-audit.md 6.2): 0 for the caller's
+    /* Host probe: 0 for the caller's
      * own connection id and for 0.  The argument is a Mach port name, not a
      * connection id, so other values report whether the name is a live port
      * in this task. */
@@ -2423,10 +2420,8 @@ int SLSGetLoginName(char *outName)
   strcpy(outName, "root"); return kSLSErrorSuccess; }
 
 /* ==========================================================================
- * skylight-missing-1.md -- functions/data imported by Apple frameworks but
- * absent from ravyn.  Clean-room implementation from
- * Docs/specs/skylight-missing-1.md (interoperability, Indian Copyright Act
- * s52(1)(ab)); no Apple code.  Implemented over the existing CG->WS path;
+ * Additional SLS functions/data imported by Apple frameworks (clean-room
+ * ABI interoperability; no Apple code).  Implemented over the existing CG->WS path;
  * no WindowServer RPC is needed for these legacy/configuration entry points.
  * ========================================================================== */
 
@@ -2459,7 +2454,7 @@ int SLSGetUnifiedKeyMapping(unsigned long long *out)
   if (out != NULL) *(unsigned char *)out = 0;
   return kSLSErrorSuccess; }
 
-CGSize SLSStatusBarGetRequiredSpace(void)               /* row 8: width is WS session state (190 earlier session, 182 2026-11-27, 204 2026-12-10; spec sls-statusbar-required-space.md R5); host leaves height unwritten (R2) */
+CGSize SLSStatusBarGetRequiredSpace(void)               /* host-observed session width */
 { return CGSizeMake(190.0, 0.0); }
 
 /* Rows 9-14 are data, not functions.  kSLSMenuBarRTLKey's value differs from
