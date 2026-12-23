@@ -45,6 +45,106 @@
 
 #include <servers/bootstrap.h>
 #include <dlfcn.h>
+#include <pthread.h>
+
+typedef struct _eden_pm_assertion {
+    IOPMAssertionID id;
+    uint32_t retain_count;
+    CFMutableDictionaryRef properties;
+    struct _eden_pm_assertion *next;
+} _eden_pm_assertion_t;
+
+static pthread_mutex_t _eden_pm_lock = PTHREAD_MUTEX_INITIALIZER;
+static _eden_pm_assertion_t *_eden_pm_head = NULL;
+static IOPMAssertionID _eden_pm_next_id = 1;
+
+static IOReturn _eden_pm_create_local(CFDictionaryRef props, IOPMAssertionID *out_id)
+{
+    _eden_pm_assertion_t *node = calloc(1, sizeof(*node));
+    if (!node) {
+        return kIOReturnNoMemory;
+    }
+    node->properties = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, props);
+    if (!node->properties) {
+        free(node);
+        return kIOReturnNoMemory;
+    }
+    pthread_mutex_lock(&_eden_pm_lock);
+    IOPMAssertionID new_id = _eden_pm_next_id++;
+    if (new_id == kIOPMNullAssertionID) {
+        new_id = _eden_pm_next_id++;
+    }
+    node->id = new_id;
+    node->retain_count = 1;
+    node->next = _eden_pm_head;
+    _eden_pm_head = node;
+    pthread_mutex_unlock(&_eden_pm_lock);
+    *out_id = new_id;
+    return kIOReturnSuccess;
+}
+
+static void _eden_pm_retain_local(IOPMAssertionID assertion_id)
+{
+    pthread_mutex_lock(&_eden_pm_lock);
+    for (_eden_pm_assertion_t *cur = _eden_pm_head; cur != NULL; cur = cur->next) {
+        if (cur->id == assertion_id) {
+            cur->retain_count++;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&_eden_pm_lock);
+}
+
+static IOReturn _eden_pm_release_local(IOPMAssertionID assertion_id)
+{
+    _eden_pm_assertion_t *victim = NULL;
+    pthread_mutex_lock(&_eden_pm_lock);
+    for (_eden_pm_assertion_t **pp = &_eden_pm_head; *pp != NULL; pp = &(*pp)->next) {
+        if ((*pp)->id == assertion_id) {
+            if ((*pp)->retain_count > 1) {
+                (*pp)->retain_count--;
+                pthread_mutex_unlock(&_eden_pm_lock);
+                return kIOReturnSuccess;
+            }
+            victim = *pp;
+            *pp = victim->next;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&_eden_pm_lock);
+    if (!victim) {
+        return kIOReturnNotFound;
+    }
+    if (victim->properties) {
+        CFRelease(victim->properties);
+    }
+    free(victim);
+    return kIOReturnSuccess;
+}
+
+static IOReturn _eden_pm_set_property_local(IOPMAssertionID assertion_id, CFStringRef prop, CFTypeRef val)
+{
+    if (!prop) {
+        return kIOReturnBadArgument;
+    }
+    IOReturn rc = kIOReturnNotFound;
+    pthread_mutex_lock(&_eden_pm_lock);
+    for (_eden_pm_assertion_t *cur = _eden_pm_head; cur != NULL; cur = cur->next) {
+        if (cur->id == assertion_id) {
+            if (cur->properties) {
+                if (val) {
+                    CFDictionarySetValue(cur->properties, prop, val);
+                } else {
+                    CFDictionaryRemoveValue(cur->properties, prop);
+                }
+            }
+            rc = kIOReturnSuccess;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&_eden_pm_lock);
+    return rc;
+}
 
 static void _eden_CFRunLoopSetOptionsReason(CFOptionFlags options, CFStringRef reason)
 {
@@ -965,7 +1065,7 @@ IOReturn IOPMAssertionCreateWithProperties(
     }
     err = pm_connect_init(&pm_server);
     if(kIOReturnSuccess != err) {
-        return_code = kIOReturnInternalError;
+        return_code = _eden_pm_create_local(AssertionProperties, AssertionID);
         goto exit;
     }
 
@@ -1129,7 +1229,7 @@ void IOPMAssertionRetain(IOPMAssertionID theAssertion)
 
     err = pm_connect_init(&pm_server);
     if(kIOReturnSuccess != err) {
-        return_code = kIOReturnInternalError;
+        _eden_pm_retain_local(theAssertion);
         goto exit;
     }
 
@@ -1198,7 +1298,7 @@ IOReturn IOPMAssertionRelease(IOPMAssertionID AssertionID)
 
     err = pm_connect_init(&pm_server);
     if(kIOReturnSuccess != err) {
-        return_code = kIOReturnInternalError;
+        return_code = _eden_pm_release_local(AssertionID);
         goto exit;
     }
 
@@ -1276,6 +1376,7 @@ IOReturn IOPMAssertionSetProperty(IOPMAssertionID theAssertion, CFStringRef theP
     return_code = pm_connect_init(&pm_server);
 
     if(kIOReturnSuccess != return_code) {
+        return_code = _eden_pm_set_property_local(theAssertion, theProperty, theValue);
         goto exit;
     }
 

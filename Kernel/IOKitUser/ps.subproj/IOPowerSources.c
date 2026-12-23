@@ -434,6 +434,19 @@ static void IOPSRLSMachPortRelease(const void *info)
 }
 
 
+static void _eden_ps_rls_perform(void *info __unused)
+{
+}
+
+static CFRunLoopSourceRef _eden_create_fallback_ps_rls(void)
+{
+    CFRunLoopSourceContext rlsCtx;
+    bzero(&rlsCtx, sizeof(rlsCtx));
+    rlsCtx.version = 0;
+    rlsCtx.perform = _eden_ps_rls_perform;
+    return CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &rlsCtx);
+}
+
 static CFRunLoopSourceRef doCreatePSRLS(const char *notify_type, IOPowerSourceCallbackType callback, void *context)
 {
     int                             status = 0;
@@ -448,7 +461,7 @@ static CFRunLoopSourceRef doCreatePSRLS(const char *notify_type, IOPowerSourceCa
 
     status = notify_register_mach_port(notify_type, &mp, 0, &token);
     if (NOTIFY_STATUS_OK != status) {
-        return NULL;
+        return _eden_create_fallback_ps_rls();
     }
     
     ioContext = calloc(1, sizeof(IOPSNotifyCallbackContext));
@@ -478,6 +491,13 @@ static CFRunLoopSourceRef doCreatePSRLS(const char *notify_type, IOPowerSourceCa
             mpRLS = CFMachPortCreateRunLoopSource(0, mpRef, 0);
         }
         CFRelease(mpRef);
+    } else {
+        notify_cancel(token);
+        free(ioContext);
+    }
+
+    if (!mpRLS) {
+        return _eden_create_fallback_ps_rls();
     }
     
     return mpRLS;
