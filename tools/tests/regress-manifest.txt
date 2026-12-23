@@ -198,3 +198,4 @@ tier1 | APP-VLC-4-coreaudio-hal | arm64 | sh tools/tests/HB-APP-vlc-coreaudio-ha
 tier1 | APP-SHARED-QUARTZCORE-1 | arm64 | sh tools/tests/HB-APP-shared-caopengllayer-render-gate.sh --arch {ARCH}
 tier1 | APP-VLC-5-au-channel-layout | arm64 | sh tools/tests/HB-APP-vlc-5-au-channel-layout-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-5 | arm64 | sh tools/tests/HB-APP-sublime-text-5-fsevents-activation-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-58-hda-spinlock | arm64 | sh tools/tests/unittests/kernel/p1_live58_hda_spinlock_gate.sh --arch {ARCH}

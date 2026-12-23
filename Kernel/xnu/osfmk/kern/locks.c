@@ -111,7 +111,11 @@ lck_attr_t              LockDefaultLckAttr;
 #if defined (__x86_64__)
 uint64_t dtrace_spin_threshold = 500; // 500ns
 #elif defined(__arm__) || defined(__arm64__)
+#ifdef LOCK_PANIC_TIMEOUT_DEFAULT
+uint64_t dtrace_spin_threshold = LOCK_PANIC_TIMEOUT_DEFAULT / 1000000; // 500ns
+#else
 uint64_t dtrace_spin_threshold = LOCK_PANIC_TIMEOUT / 1000000; // 500ns
+#endif
 #endif
 #endif
 

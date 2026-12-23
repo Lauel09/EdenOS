@@ -255,7 +255,9 @@ typedef struct {
 
 #if LOCK_PRIVATE
 
-#define LOCK_PANIC_TIMEOUT      0xc00000        // 12.5 m ticks ~= 524ms with 24MHz OSC
+#define LOCK_PANIC_TIMEOUT_DEFAULT      0xc00000        // 12.5 m ticks ~= 524ms with 24MHz OSC
+extern uint32_t lock_panic_timeout;
+#define LOCK_PANIC_TIMEOUT              lock_panic_timeout
 
 #define PLATFORM_LCK_ILOCK LCK_ILOCK
 

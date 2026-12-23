@@ -108,6 +108,8 @@ private:
     IOTimerEventSource       *fPollTimer;
     bool                      fPollingMode;
     IOSimpleLock             *fHwLock;
+    IOLock                   *fMmioLock;
+    IOLock                   *fRingLock;
     IOLock                   *fStreamLock;
     EdenIntelHDAEngine       *fEngine;
 
@@ -204,7 +206,9 @@ private:
     bool                      allocStreams(void);
     void                      programStreamPrepare(uint8_t sdIdx, uint8_t tag,
                                                    IOBufferMemoryDescriptor *bdlMem, uint16_t fmt);
-    void                      updateLpibLocked(void);
+    void                      applyLpibLocked(bool hasPlay, uint32_t playLpib,
+                                              bool hasCap, uint32_t capLpib);
+    void                      refreshLpib(bool blocking);
 
     static void interruptOccurred(OSObject *owner, IOInterruptEventSource *sender, int count);
     static void pollTimerFired(OSObject *owner, IOTimerEventSource *sender);
@@ -357,6 +361,8 @@ bool EdenIntelHDADevice::init(OSDictionary *properties)
     fPollTimer         = NULL;
     fPollingMode       = false;
     fHwLock            = IOSimpleLockAlloc();
+    fMmioLock          = IOLockAlloc();
+    fRingLock          = IOLockAlloc();
     fStreamLock        = IOLockAlloc();
     fEngine            = NULL;
     fVendorId          = 0;
@@ -416,7 +422,7 @@ bool EdenIntelHDADevice::init(OSDictionary *properties)
     fCapXrunCount      = 0;
     fCapRunning        = false;
 
-    return (fHwLock != NULL && fStreamLock != NULL);
+    return (fHwLock != NULL && fMmioLock != NULL && fRingLock != NULL && fStreamLock != NULL);
 }
 
 void EdenIntelHDADevice::free(void)
@@ -442,6 +448,8 @@ void EdenIntelHDADevice::free(void)
     if (fRirbMem)     { fRirbMem->release();     fRirbMem     = NULL; }
     if (fBar0Map)     { fBar0Map->release();     fBar0Map     = NULL; }
     if (fStreamLock)  { IOLockFree(fStreamLock); fStreamLock  = NULL; }
+    if (fRingLock)    { IOLockFree(fRingLock);   fRingLock    = NULL; }
+    if (fMmioLock)    { IOLockFree(fMmioLock);   fMmioLock    = NULL; }
     if (fHwLock)      { IOSimpleLockFree(fHwLock); fHwLock    = NULL; }
     fEngine = NULL;
     IOAudioDevice::free();
@@ -1057,47 +1065,79 @@ void EdenIntelHDADevice::programStreamPrepare(uint8_t sdIdx, uint8_t tag,
     wr32(base + HDA_SD_BDPU, (uint32_t)(bdlPhys >> 32));
 }
 
-void EdenIntelHDADevice::updateLpibLocked(void)
+/*
+ * Pure memory-only LPIB state fold; MUST be called with fHwLock held.
+ * Never performs MMIO so fHwLock hold time stays O(1) nanoseconds.
+ */
+void EdenIntelHDADevice::applyLpibLocked(bool hasPlay, uint32_t playLpib,
+                                         bool hasCap, uint32_t capLpib)
+{
+    if (fRingBytes == 0)
+        return;
+
+    if (hasPlay && fPlayRunning && playLpib < fRingBytes) {
+        uint32_t delta = (playLpib >= fPlayLastLpib)
+            ? (playLpib - fPlayLastLpib)
+            : ((fRingBytes - fPlayLastLpib) + playLpib);
+        fPlayTotalBytes += delta;
+        fPlayLastLpib = playLpib;
+        if (delta > 0) {
+            if (delta > fPlayBufferedBytes) {
+                fPlayXrunCount++;
+                fPlayBufferedBytes = 0;
+            } else {
+                fPlayBufferedBytes -= delta;
+            }
+        }
+    }
+    if (hasCap && fCapRunning && fNumIss > 0 && capLpib < fRingBytes) {
+        uint32_t delta = (capLpib >= fCapLastLpib)
+            ? (capLpib - fCapLastLpib)
+            : ((fRingBytes - fCapLastLpib) + capLpib);
+        fCapTotalBytes += delta;
+        fCapLastLpib = capLpib;
+        if (delta > 0) {
+            fCapBufferedBytes += delta;
+            if (fCapBufferedBytes > fRingBytes) {
+                fCapXrunCount++;
+                fCapBufferedBytes = fRingBytes;
+                fCapReadPos = capLpib;
+            }
+        }
+    }
+}
+
+/*
+ * Samples SD_LPIB via MMIO under sleepable fMmioLock (interrupts ENABLED),
+ * then folds results into RAM state under leaf fHwLock. Non-blocking callers
+ * (status ioctls / ring I/O) use IOLockTryLock so concurrent threads never
+ * stall behind a QEMU BQL MMIO exit.
+ */
+void EdenIntelHDADevice::refreshLpib(bool blocking)
 {
     if (!fMmio || fRingBytes == 0)
         return;
 
-    if (fPlayRunning) {
-        uint32_t lpib = rd32(HDA_SD_BASE(fPlaySdIdx) + HDA_SD_LPIB);
-        if (lpib < fRingBytes) {
-            uint32_t delta = (lpib >= fPlayLastLpib)
-                ? (lpib - fPlayLastLpib)
-                : ((fRingBytes - fPlayLastLpib) + lpib);
-            fPlayTotalBytes += delta;
-            fPlayLastLpib = lpib;
-            if (delta > 0) {
-                if (delta > fPlayBufferedBytes) {
-                    fPlayXrunCount++;
-                    fPlayBufferedBytes = 0;
-                } else {
-                    fPlayBufferedBytes -= delta;
-                }
-            }
-        }
+    if (!__atomic_load_n(&fPlayRunning, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&fCapRunning, __ATOMIC_ACQUIRE))
+        return;
+
+    if (blocking) {
+        IOLockLock(fMmioLock);
+    } else if (!IOLockTryLock(fMmioLock)) {
+        return;
     }
-    if (fCapRunning && fNumIss > 0) {
-        uint32_t lpib = rd32(HDA_SD_BASE(fCapSdIdx) + HDA_SD_LPIB);
-        if (lpib < fRingBytes) {
-            uint32_t delta = (lpib >= fCapLastLpib)
-                ? (lpib - fCapLastLpib)
-                : ((fRingBytes - fCapLastLpib) + lpib);
-            fCapTotalBytes += delta;
-            fCapLastLpib = lpib;
-            if (delta > 0) {
-                fCapBufferedBytes += delta;
-                if (fCapBufferedBytes > fRingBytes) {
-                    fCapXrunCount++;
-                    fCapBufferedBytes = fRingBytes;
-                    fCapReadPos = lpib;
-                }
-            }
-        }
-    }
+
+    bool hasPlay = __atomic_load_n(&fPlayRunning, __ATOMIC_ACQUIRE);
+    bool hasCap  = (__atomic_load_n(&fCapRunning, __ATOMIC_ACQUIRE) && fNumIss > 0);
+    uint32_t playLpib = hasPlay ? rd32(HDA_SD_BASE(fPlaySdIdx) + HDA_SD_LPIB) : 0;
+    uint32_t capLpib  = hasCap  ? rd32(HDA_SD_BASE(fCapSdIdx) + HDA_SD_LPIB)  : 0;
+
+    IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+    applyLpibLocked(hasPlay, playLpib, hasCap, capLpib);
+    IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
+
+    IOLockUnlock(fMmioLock);
 }
 
 void EdenIntelHDADevice::interruptOccurred(OSObject *owner, IOInterruptEventSource *sender, int count)
@@ -1114,7 +1154,8 @@ void EdenIntelHDADevice::pollTimerFired(OSObject *owner, IOTimerEventSource *sen
     if (!self)
         return;
     self->handleInterrupt();
-    if (self->fPlayRunning || self->fCapRunning) {
+    if (__atomic_load_n(&self->fPlayRunning, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&self->fCapRunning, __ATOMIC_ACQUIRE)) {
         sender->setTimeoutMS(5);
     }
 }
@@ -1126,38 +1167,42 @@ void EdenIntelHDADevice::handleInterrupt(void)
 
     uint64_t now = mach_absolute_time();
     uint32_t wokenDirs = 0;
+    bool playBcis = false, playErr = false;
+    bool capBcis  = false, capErr  = false;
+    bool hasPlay  = false, hasCap  = false;
+    uint32_t playLpib = 0, capLpib = 0;
 
-    IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+    /*
+     * Both IOInterruptEventSource (no-filter) and IOTimerEventSource run on
+     * fWorkLoop with interrupts ENABLED. Perform all BAR0 MMIO under sleepable
+     * fMmioLock so QEMU BQL exits never stall a spinlock.
+     */
+    IOLockLock(fMmioLock);
+
+    bool playRun = __atomic_load_n(&fPlayRunning, __ATOMIC_ACQUIRE);
+    bool capRun  = (__atomic_load_n(&fCapRunning, __ATOMIC_ACQUIRE) && fNumIss > 0);
     uint32_t intsts = rd32(HDA_REG_INTSTS);
 
-    if ((intsts & (1U << fPlaySdIdx)) || (fPollingMode && fPlayRunning)) {
+    if ((intsts & (1U << fPlaySdIdx)) || (fPollingMode && playRun)) {
         uint32_t base = HDA_SD_BASE(fPlaySdIdx);
         uint8_t sts = rd8(base + HDA_SD_STS);
         if (sts & HDA_SD_STS_CLEAR) {
             wr8(base + HDA_SD_STS, sts & HDA_SD_STS_CLEAR);
-            if (sts & HDA_SD_STS_BCIS) {
-                fPlayIrqCount++;
-                fPlayTimestampMach = now;
-                wokenDirs |= EDEN_AUDIO_DIR_PLAYBACK;
-            }
-            if (sts & (HDA_SD_STS_FIFOE | HDA_SD_STS_DESE)) {
-                fPlayXrunCount++;
-            }
+            if (sts & HDA_SD_STS_BCIS)
+                playBcis = true;
+            if (sts & (HDA_SD_STS_FIFOE | HDA_SD_STS_DESE))
+                playErr = true;
         }
     }
-    if (fNumIss > 0 && ((intsts & (1U << fCapSdIdx)) || (fPollingMode && fCapRunning))) {
+    if (fNumIss > 0 && ((intsts & (1U << fCapSdIdx)) || (fPollingMode && capRun))) {
         uint32_t base = HDA_SD_BASE(fCapSdIdx);
         uint8_t sts = rd8(base + HDA_SD_STS);
         if (sts & HDA_SD_STS_CLEAR) {
             wr8(base + HDA_SD_STS, sts & HDA_SD_STS_CLEAR);
-            if (sts & HDA_SD_STS_BCIS) {
-                fCapIrqCount++;
-                fCapTimestampMach = now;
-                wokenDirs |= EDEN_AUDIO_DIR_CAPTURE;
-            }
-            if (sts & (HDA_SD_STS_FIFOE | HDA_SD_STS_DESE)) {
-                fCapXrunCount++;
-            }
+            if (sts & HDA_SD_STS_BCIS)
+                capBcis = true;
+            if (sts & (HDA_SD_STS_FIFOE | HDA_SD_STS_DESE))
+                capErr = true;
         }
     }
     if (intsts & (1U << 30)) {
@@ -1166,7 +1211,32 @@ void EdenIntelHDADevice::handleInterrupt(void)
             wr8(HDA_REG_RIRBSTS, HDA_RIRBSTS_RINTFL);
     }
 
-    updateLpibLocked();
+    if (playRun) {
+        playLpib = rd32(HDA_SD_BASE(fPlaySdIdx) + HDA_SD_LPIB);
+        hasPlay = true;
+    }
+    if (capRun) {
+        capLpib = rd32(HDA_SD_BASE(fCapSdIdx) + HDA_SD_LPIB);
+        hasCap = true;
+    }
+
+    IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+    if (playBcis) {
+        fPlayIrqCount++;
+        fPlayTimestampMach = now;
+        wokenDirs |= EDEN_AUDIO_DIR_PLAYBACK;
+    }
+    if (playErr)
+        fPlayXrunCount++;
+    if (capBcis) {
+        fCapIrqCount++;
+        fCapTimestampMach = now;
+        wokenDirs |= EDEN_AUDIO_DIR_CAPTURE;
+    }
+    if (capErr)
+        fCapXrunCount++;
+
+    applyLpibLocked(hasPlay, playLpib, hasCap, capLpib);
 
     if (fPollingMode && fPeriodBytes > 0) {
         if (fPlayRunning) {
@@ -1192,8 +1262,9 @@ void EdenIntelHDADevice::handleInterrupt(void)
             }
         }
     }
-
     IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
+
+    IOLockUnlock(fMmioLock);
 
     if (wokenDirs != 0 && fEngine != NULL) {
         fEngine->notifyPeriodWakeup(wokenDirs, now);
@@ -1299,9 +1370,11 @@ void EdenIntelHDADevice::stop(IOService *provider)
     fEngine = NULL;
     stopStreams(EDEN_AUDIO_DIR_PLAYBACK | EDEN_AUDIO_DIR_CAPTURE);
     if (fMmio) {
+        IOLockLock(fMmioLock);
         wr32(HDA_REG_INTCTL, 0);
         wr8(HDA_REG_CORBCTL, 0);
         wr8(HDA_REG_RIRBCTL, 0);
+        IOLockUnlock(fMmioLock);
     }
     if (fPollTimer)
         fPollTimer->cancelTimeout();
@@ -1313,6 +1386,7 @@ void EdenIntelHDADevice::stop(IOService *provider)
 IOReturn EdenIntelHDADevice::startStreams(uint32_t dirs)
 {
     IOLockLock(fStreamLock);
+    IOLockLock(fMmioLock);
 
     uint16_t fmt = hda_encode_format(fSampleRate, fChannels, fBitsPerSample);
 
@@ -1320,7 +1394,7 @@ IOReturn EdenIntelHDADevice::startStreams(uint32_t dirs)
         if (fDacNid != 0)
             sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
 
-        /* Prepare stream with IRQs ENABLED (no 30ms IRQ-off spin) */
+        /* Prepare stream & write SD_CTL with IRQs ENABLED (never under fHwLock) */
         populateBdl();
         programStreamPrepare(fPlaySdIdx, HDA_PLAY_STREAM_TAG, fPlayBdlMem, fmt);
 
@@ -1328,11 +1402,12 @@ IOReturn EdenIntelHDADevice::startStreams(uint32_t dirs)
         uint32_t ctl  = ((uint32_t)HDA_PLAY_STREAM_TAG << HDA_SD_CTL_STRM_SHIFT) |
                         HDA_SD_CTL_IOCE | HDA_SD_CTL_FEIE | HDA_SD_CTL_DEIE | HDA_SD_CTL_RUN;
 
+        wr32(base + HDA_SD_CTL, ctl);
+
         IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
         fPlayLastLpib = 0;
         fPlayLastPeriodIdx = (fPeriodBytes > 0) ? (fPlayTotalBytes / fPeriodBytes) : 0;
-        wr32(base + HDA_SD_CTL, ctl);
-        fPlayRunning = true;
+        __atomic_store_n(&fPlayRunning, true, __ATOMIC_RELEASE);
         IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
 
         os_log(hdaLog(), "EdenIntelHDA: playback DMA started (SD%u fmt=0x%04x period=%uB)",
@@ -1350,19 +1425,24 @@ IOReturn EdenIntelHDADevice::startStreams(uint32_t dirs)
         uint32_t ctl  = ((uint32_t)HDA_CAP_STREAM_TAG << HDA_SD_CTL_STRM_SHIFT) |
                         HDA_SD_CTL_IOCE | HDA_SD_CTL_FEIE | HDA_SD_CTL_DEIE | HDA_SD_CTL_RUN;
 
+        wr32(base + HDA_SD_CTL, ctl);
+
         IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
         fCapLastLpib = 0;
         fCapLastPeriodIdx = (fPeriodBytes > 0) ? (fCapTotalBytes / fPeriodBytes) : 0;
         fCapBufferedBytes = 0;
-        wr32(base + HDA_SD_CTL, ctl);
-        fCapRunning = true;
+        __atomic_store_n(&fCapRunning, true, __ATOMIC_RELEASE);
         IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
 
         os_log(hdaLog(), "EdenIntelHDA: capture DMA started (SD%u fmt=0x%04x period=%uB)",
                fCapSdIdx, fmt, fPeriodBytes);
     }
 
-    if (fPollingMode && fPollTimer && (fPlayRunning || fCapRunning)) {
+    bool anyRunning = (__atomic_load_n(&fPlayRunning, __ATOMIC_ACQUIRE) ||
+                       __atomic_load_n(&fCapRunning, __ATOMIC_ACQUIRE));
+    IOLockUnlock(fMmioLock);
+
+    if (fPollingMode && fPollTimer && anyRunning) {
         fPollTimer->setTimeoutMS(5);
     }
 
@@ -1373,31 +1453,47 @@ IOReturn EdenIntelHDADevice::startStreams(uint32_t dirs)
 IOReturn EdenIntelHDADevice::stopStreams(uint32_t dirs)
 {
     IOLockLock(fStreamLock);
+    IOLockLock(fMmioLock);
 
-    IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
-    updateLpibLocked();
+    bool playRun = __atomic_load_n(&fPlayRunning, __ATOMIC_ACQUIRE);
+    bool capRun  = (__atomic_load_n(&fCapRunning, __ATOMIC_ACQUIRE) && fNumIss > 0);
+    uint32_t playLpib = (playRun && fMmio) ? rd32(HDA_SD_BASE(fPlaySdIdx) + HDA_SD_LPIB) : 0;
+    uint32_t capLpib  = (capRun  && fMmio) ? rd32(HDA_SD_BASE(fCapSdIdx) + HDA_SD_LPIB)  : 0;
 
-    if ((dirs & EDEN_AUDIO_DIR_PLAYBACK) && fPlayRunning) {
+    bool stopPlay = ((dirs & EDEN_AUDIO_DIR_PLAYBACK) && playRun);
+    bool stopCap  = ((dirs & EDEN_AUDIO_DIR_CAPTURE) && capRun);
+
+    if (stopPlay && fMmio) {
         uint32_t base = HDA_SD_BASE(fPlaySdIdx);
         wr32(base + HDA_SD_CTL, rd32(base + HDA_SD_CTL) & ~HDA_SD_CTL_RUN);
         wr8(base + HDA_SD_STS, HDA_SD_STS_CLEAR);
-        fPlayRunning = false;
     }
-    if ((dirs & EDEN_AUDIO_DIR_CAPTURE) && fCapRunning) {
+    if (stopCap && fMmio) {
         uint32_t base = HDA_SD_BASE(fCapSdIdx);
         wr32(base + HDA_SD_CTL, rd32(base + HDA_SD_CTL) & ~HDA_SD_CTL_RUN);
         wr8(base + HDA_SD_STS, HDA_SD_STS_CLEAR);
-        fCapRunning = false;
     }
 
+    IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+    applyLpibLocked(playRun && fMmio != NULL, playLpib, capRun && fMmio != NULL, capLpib);
+    if (stopPlay)
+        __atomic_store_n(&fPlayRunning, false, __ATOMIC_RELEASE);
+    if (stopCap)
+        __atomic_store_n(&fCapRunning, false, __ATOMIC_RELEASE);
+    uint64_t playTotal = fPlayTotalBytes;
+    uint64_t playIrqs  = fPlayIrqCount;
+    uint32_t playXruns = fPlayXrunCount;
+    bool anyRunning = (fPlayRunning || fCapRunning);
     IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
 
-    if (fPollingMode && fPollTimer && !fPlayRunning && !fCapRunning) {
+    IOLockUnlock(fMmioLock);
+
+    if (fPollingMode && fPollTimer && !anyRunning) {
         fPollTimer->cancelTimeout();
     }
 
     os_log(hdaLog(), "EdenIntelHDA: streams stopped (dirs=0x%x playTotal=%llu irqs=%llu xruns=%u)",
-           dirs, (unsigned long long)fPlayTotalBytes, (unsigned long long)fPlayIrqCount, fPlayXrunCount);
+           dirs, (unsigned long long)playTotal, (unsigned long long)playIrqs, playXruns);
 
     IOLockUnlock(fStreamLock);
     return kIOReturnSuccess;
@@ -1411,6 +1507,7 @@ IOReturn EdenIntelHDADevice::setFormat(uint32_t rate, uint32_t channels, uint32_
         return kIOReturnBadArgument;
 
     IOLockLock(fStreamLock);
+    IOLockLock(fMmioLock);
     fSampleRate    = rate;
     fChannels      = channels;
     fBitsPerSample = bits;
@@ -1423,6 +1520,7 @@ IOReturn EdenIntelHDADevice::setFormat(uint32_t rate, uint32_t channels, uint32_
     if (fAdcNid != 0)
         sendVerb(hda_make_verb(fCodecAddr, fAdcNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
 
+    IOLockUnlock(fMmioLock);
     IOLockUnlock(fStreamLock);
     return kIOReturnSuccess;
 }
@@ -1436,8 +1534,8 @@ IOReturn EdenIntelHDADevice::fillInfo(eden_audio_info_t *out)
     out->codec_vendor_id = fCodecVendorId;
     out->buffer_bytes    = fRingBytes;
     out->period_bytes    = fPeriodBytes;
-    out->active_dirs     = (fPlayRunning ? EDEN_AUDIO_DIR_PLAYBACK : 0U) |
-                           (fCapRunning  ? EDEN_AUDIO_DIR_CAPTURE  : 0U);
+    out->active_dirs     = (__atomic_load_n(&fPlayRunning, __ATOMIC_ACQUIRE) ? EDEN_AUDIO_DIR_PLAYBACK : 0U) |
+                           (__atomic_load_n(&fCapRunning, __ATOMIC_ACQUIRE)  ? EDEN_AUDIO_DIR_CAPTURE  : 0U);
     return kIOReturnSuccess;
 }
 
@@ -1449,8 +1547,10 @@ IOReturn EdenIntelHDADevice::fillStatus(eden_audio_status_t *out)
     uint32_t fb = frameBytes();
     if (fb == 0) fb = 4U;
 
+    /* Sample hardware LPIB outside fHwLock (non-blocking try-lock on fMmioLock) */
+    refreshLpib(false);
+
     IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
-    updateLpibLocked();
     out->play_lpib           = fPlayLastLpib;
     out->play_write_pos      = fPlayWritePos;
     out->play_total_bytes    = fPlayTotalBytes;
@@ -1485,17 +1585,21 @@ IOReturn EdenIntelHDADevice::writePlayback(const void *data, size_t bytes, size_
     int spinBudgetMs = 50;
 
     while (rem > 0) {
-        IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
-        updateLpibLocked();
+        refreshLpib(false);
 
+        IOLockLock(fRingLock);
+        IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+        uint32_t ringBytes = fRingBytes;
         /* LPIB backpressure: never overwrite unplayed DMA frames while running */
-        uint32_t freeBytes = fRingBytes;
+        uint32_t freeBytes = ringBytes;
         if (fPlayRunning) {
-            freeBytes = (fPlayBufferedBytes < fRingBytes) ? (fRingBytes - fPlayBufferedBytes) : 0U;
+            freeBytes = (fPlayBufferedBytes < ringBytes) ? (ringBytes - fPlayBufferedBytes) : 0U;
         }
+        uint32_t writePos = fPlayWritePos;
+        IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
 
         if (freeBytes == 0) {
-            IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
+            IOLockUnlock(fRingLock);
             if (spinBudgetMs <= 0)
                 break;
             IOSleep(1);
@@ -1504,23 +1608,29 @@ IOReturn EdenIntelHDADevice::writePlayback(const void *data, size_t bytes, size_
         }
 
         size_t toCopy = (rem < (size_t)freeBytes) ? rem : (size_t)freeBytes;
-        while (toCopy > 0) {
-            uint32_t contig = fRingBytes - fPlayWritePos;
-            size_t chunk = (toCopy < (size_t)contig) ? toCopy : (size_t)contig;
-            bcopy(src, fPlayRing + fPlayWritePos, chunk);
-            fPlayWritePos = (fPlayWritePos + (uint32_t)chunk) % fRingBytes;
-            fPlayWrittenBytes += chunk;
-            if (fPlayBufferedBytes + (uint32_t)chunk <= fRingBytes)
-                fPlayBufferedBytes += (uint32_t)chunk;
-            else
-                fPlayBufferedBytes = fRingBytes;
+        size_t copied = 0;
+        while (copied < toCopy) {
+            uint32_t contig = ringBytes - writePos;
+            size_t chunk = ((toCopy - copied) < (size_t)contig) ? (toCopy - copied) : (size_t)contig;
+            bcopy(src, fPlayRing + writePos, chunk);
+            writePos = (writePos + (uint32_t)chunk) % ringBytes;
             src += chunk;
-            rem -= chunk;
-            toCopy -= chunk;
-            totalWritten += chunk;
+            copied += chunk;
         }
         OSSynchronizeIO();
+
+        istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+        fPlayWritePos = writePos;
+        fPlayWrittenBytes += copied;
+        if (fPlayBufferedBytes + (uint32_t)copied <= ringBytes)
+            fPlayBufferedBytes += (uint32_t)copied;
+        else
+            fPlayBufferedBytes = ringBytes;
         IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
+        IOLockUnlock(fRingLock);
+
+        rem -= copied;
+        totalWritten += copied;
     }
 
     if (written)
@@ -1535,21 +1645,31 @@ IOReturn EdenIntelHDADevice::readCapture(void *data, size_t bytes, size_t *got)
 
     uint8_t *dst = (uint8_t *)data;
     size_t rem = bytes;
+    refreshLpib(false);
+
+    IOLockLock(fRingLock);
     IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
-    updateLpibLocked();
+    uint32_t ringBytes = fRingBytes;
+    uint32_t readPos = fCapReadPos;
+    IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
+
     while (rem > 0) {
-        uint32_t avail = fRingBytes - fCapReadPos;
+        uint32_t avail = ringBytes - readPos;
         size_t chunk = (rem < (size_t)avail) ? rem : (size_t)avail;
-        bcopy(fCapRing + fCapReadPos, dst, chunk);
-        fCapReadPos = (fCapReadPos + (uint32_t)chunk) % fRingBytes;
-        if (fCapBufferedBytes >= (uint32_t)chunk)
-            fCapBufferedBytes -= (uint32_t)chunk;
-        else
-            fCapBufferedBytes = 0;
+        bcopy(fCapRing + readPos, dst, chunk);
+        readPos = (readPos + (uint32_t)chunk) % ringBytes;
         dst += chunk;
         rem -= chunk;
     }
+
+    istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+    fCapReadPos = readPos;
+    if (fCapBufferedBytes >= (uint32_t)bytes)
+        fCapBufferedBytes -= (uint32_t)bytes;
+    else
+        fCapBufferedBytes = 0;
     IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
+    IOLockUnlock(fRingLock);
 
     if (got)
         *got = bytes;
@@ -1574,8 +1694,9 @@ IOReturn EdenIntelHDADevice::commitRing(uint32_t dir, uint32_t bytes, eden_audio
     if (fRingBytes == 0)
         return kIOReturnNotReady;
 
+    refreshLpib(false);
+
     IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
-    updateLpibLocked();
     if (dir == EDEN_AUDIO_DIR_PLAYBACK) {
         fPlayWritePos = (fPlayWritePos + bytes) % fRingBytes;
         fPlayWrittenBytes += bytes;
@@ -1610,9 +1731,10 @@ IOReturn EdenIntelHDADevice::commitRing(uint32_t dir, uint32_t bytes, eden_audio
 IOReturn EdenIntelHDADevice::resetStreams(void)
 {
     stopStreams(EDEN_AUDIO_DIR_PLAYBACK | EDEN_AUDIO_DIR_CAPTURE);
-    IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
+    IOLockLock(fRingLock);
     if (fPlayRing) bzero(fPlayRing, HDA_RING_ALLOC_BYTES);
     if (fCapRing)  bzero(fCapRing, HDA_RING_ALLOC_BYTES);
+    IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fHwLock);
     fPlayWritePos      = 0;
     fPlayLastLpib      = 0;
     fPlayBufferedBytes = 0;
@@ -1624,5 +1746,6 @@ IOReturn EdenIntelHDADevice::resetStreams(void)
     fCapXrunCount      = 0;
     fCapTimestampMach  = 0;
     IOSimpleLockUnlockEnableInterrupt(fHwLock, istate);
+    IOLockUnlock(fRingLock);
     return kIOReturnSuccess;
 }

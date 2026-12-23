@@ -872,6 +872,34 @@ ml_init_lock_timeout(void)
 	 * by setting high_MutexSpin through the sysctl.
 	 */
 	high_MutexSpin = low_MutexSpin;
+
+#if defined(QEMU_VIRT)
+	/*
+	 * Under virtualized arm64 (QEMU HVF/TCG), vCPU preemption or host MMIO
+	 * serialization can legitimately stall a vCPU longer than bare-metal
+	 * 524ms spinlock timeouts. Mirror i386's `vti` boot-arg scaling
+	 * (default 2^6 = 64x, ~33.5s at 24MHz) while still panicking on true
+	 * deadlocks.
+	 */
+	extern uint32_t lock_panic_timeout;
+	uint32_t vti = 6;
+	if (PE_parse_boot_argn("vti", &vti, sizeof(vti))) {
+		if (vti > 8) {
+			vti = 8;
+		}
+	}
+	if (vti > 0) {
+		if (lock_panic_timeout <= (UINT32_MAX >> vti)) {
+			lock_panic_timeout <<= vti;
+		}
+		LockTimeOutUsec <<= vti;
+		LockTimeOut <<= vti;
+		TLockTimeOut <<= vti;
+		MutexSpin <<= vti;
+		low_MutexSpin <<= vti;
+		high_MutexSpin <<= vti;
+	}
+#endif /* defined(QEMU_VIRT) */
 }
 
 /*

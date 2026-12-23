@@ -193,7 +193,7 @@ typedef void   *pc_t;
 // Prevent the compiler from reordering memory operations around this
 #define compiler_memory_fence() __asm__ volatile ("" ::: "memory")
 
-#define LOCK_PANIC_TIMEOUT      0xc00000
+uint32_t lock_panic_timeout = LOCK_PANIC_TIMEOUT_DEFAULT;
 #define NOINLINE                __attribute__((noinline))
 
 
