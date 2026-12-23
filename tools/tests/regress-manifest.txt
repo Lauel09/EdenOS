@@ -168,3 +168,4 @@ tier1 | P0-LIVE-23-hexfiend-launch | arm64 | sh tools/tests/HB-P0-LIVE-23-hexfie
 tier1 | APP-VSCODIUM-COREMEDIAIO-1 | arm64 | sh tools/tests/HB-APP-vscodium-coremediaio-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SYMBOLS-1 | arm64 | sh tools/tests/HB-APP-coteditor-symbols-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-DEVELOPERTOOLSSUPPORT-1 | arm64 | sh tools/tests/HB-APP-coteditor-developertoolssupport-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-MEDIAACCESSIBILITY-1 | arm64 | sh tools/tests/HB-APP-vscodium-mediaaccessibility-gate.sh --arch {ARCH}
