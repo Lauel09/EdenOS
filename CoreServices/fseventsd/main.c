@@ -14,6 +14,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <launch.h>
 #include <limits.h>
 #include <poll.h>
 #include <pthread.h>
@@ -1168,9 +1169,27 @@ handle_client_message(subscriber_t *s)
  * Main Daemon Entry Point
  * ========================================================================= */
 
-static int
-setup_listen_socket(const char *path)
-{
+static int adopt_launchd_listen_socket(void) {
+    int *fds = NULL;
+    size_t cnt = 0;
+    int err = launch_activate_socket("Listeners", &fds, &cnt);
+    if (err != 0 || fds == NULL || cnt == 0) {
+        free(fds);
+        return -1;
+    }
+    int fd = fds[0];
+    for (size_t i = 1; i < cnt; i++) {
+        if (fds[i] >= 0)
+            close(fds[i]);
+    }
+    free(fds);
+    if (fd < 0)
+        return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+}
+
+static int setup_listen_socket(const char *path) {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
         return -1;
@@ -1197,14 +1216,15 @@ setup_listen_socket(const char *path)
     return fd;
 }
 
-int
-main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
+    int custom_sock = 0;
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--sock") == 0 && i + 1 < argc)
+        if (strcmp(argv[i], "--sock") == 0 && i + 1 < argc) {
             snprintf(g_sock_path, sizeof(g_sock_path), "%s", argv[++i]);
-        else if (strcmp(argv[i], "--db-dir") == 0 && i + 1 < argc)
+            custom_sock = 1;
+        } else if (strcmp(argv[i], "--db-dir") == 0 && i + 1 < argc) {
             snprintf(g_db_dir, sizeof(g_db_dir), "%s", argv[++i]);
+        }
     }
 
     signal(SIGPIPE, SIG_IGN);
@@ -1234,7 +1254,15 @@ main(int argc, char **argv)
         return 1;
     }
 
-    int listen_fd = setup_listen_socket(g_sock_path);
+    int listen_fd = -1;
+    int adopted_socket = 0;
+    if (!custom_sock) {
+        listen_fd = adopt_launchd_listen_socket();
+        if (listen_fd >= 0)
+            adopted_socket = 1;
+    }
+    if (listen_fd < 0)
+        listen_fd = setup_listen_socket(g_sock_path);
     if (listen_fd < 0) {
         close(clone_fd);
         fsed_journal_close(g_journal);
@@ -1250,8 +1278,8 @@ main(int argc, char **argv)
         return 1;
     }
 
-    fprintf(stderr, "fseventsd: started (sock=%s db=%s start_id=%llu)\n",
-            g_sock_path, g_db_dir, (unsigned long long)g_event_id);
+    fprintf(stderr, "fseventsd: started (sock=%s db=%s start_id=%llu adopted=%d)\n", g_sock_path,
+            g_db_dir, (unsigned long long)g_event_id, adopted_socket);
 
     while (g_running) {
         /* Compute poll set & nearest coalescing flush deadline */
@@ -1373,7 +1401,8 @@ main(int argc, char **argv)
     }
 
     close(listen_fd);
-    unlink(g_sock_path);
+    if (!adopted_socket)
+        unlink(g_sock_path);
     close(clone_fd);
     pthread_cancel(reader_tid);
     pthread_join(reader_tid, NULL);

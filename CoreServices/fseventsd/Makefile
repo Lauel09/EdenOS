@@ -17,6 +17,7 @@ else ifeq ($(ARCH),amd64)
   SYSROOT_DIR := $(BUILD_DIR)/sysroot-amd64
   OBJ_DIR := $(BUILD_DIR)/obj/fseventsd-amd64
   TARGET_FLAGS := --target=x86_64-apple-darwin19 -mmacos-version-min=10.15 \
+                  -march=penryn -mno-avx -mno-avx2 -mno-fma \
                   --sysroot=$(SYSROOT_DIR) -isysroot $(SYSROOT_DIR) \
                   -isystem $(SDK_ARM64)/usr/include
   LINK_DIRS := -L$(SYSROOT_DIR)/usr/lib -L$(SYSROOT_DIR)/usr/lib/system
@@ -24,6 +25,7 @@ else ifeq ($(ARCH),x86_64)
   SYSROOT_DIR := $(BUILD_DIR)/sysroot-amd64
   OBJ_DIR := $(BUILD_DIR)/obj/fseventsd-amd64
   TARGET_FLAGS := --target=x86_64-apple-darwin19 -mmacos-version-min=10.15 \
+                  -march=penryn -mno-avx -mno-avx2 -mno-fma \
                   --sysroot=$(SYSROOT_DIR) -isysroot $(SYSROOT_DIR) \
                   -isystem $(SDK_ARM64)/usr/include
   LINK_DIRS := -L$(SYSROOT_DIR)/usr/lib -L$(SYSROOT_DIR)/usr/lib/system
