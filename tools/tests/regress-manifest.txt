@@ -136,3 +136,4 @@ tier1 | APP-COTEDITOR-ACCESSIBILITY-1 | arm64 | sh tools/tests/HB-APP-coteditor-
 tier1 | APP-ITERM2-COREMEDIA-1 | arm64 | sh tools/tests/HB-APP-iterm2-coremedia-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-LIBPM-1 | arm64 | sh tools/tests/HB-APP-vscodium-libpm-gate.sh --arch {ARCH}
 tier1 | APP-ITERM2-AVFOUNDATION-OVERLAY-1 | arm64 | sh tools/tests/HB-APP-iterm2-avfoundation-overlay-gate.sh --arch {ARCH}
+tier1 | APP-COTEDITOR-CG-SWIFT-1 | arm64 | sh tools/tests/HB-APP-coteditor-cg-swift-gate.sh --arch {ARCH}

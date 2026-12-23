@@ -85,6 +85,18 @@ HEADERS= \
 
 RESOURCES=Info.plist
 _CG_ARCH = ${TARGET_ARCH:Uarm64}
+
+.if ${_CG_ARCH} == "x86_64" || ${_CG_ARCH} == "amd64"
+_CG_SWIFT_TARGET = x86_64-apple-macos15.0
+_CG_SWIFT_EXTRA = -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma
+.else
+_CG_SWIFT_TARGET = arm64-apple-macos15.0
+_CG_SWIFT_EXTRA =
+.endif
+
+_CG_SWIFT_OBJ = ${.OBJDIR}/CoreGraphicsSwift.o
+_CG_SWIFT_LIBDIR = ${SYSROOT_DIR}/usr/lib/swift
+
 CFLAGS+= -arch ${_CG_ARCH} -I${.CURDIR:H}/OpenGL -I${.CURDIR:H} -I${.OBJDIR:H} -fblocks \
 	-I${.CURDIR}/Foundation/Headers -I${.OBJDIR} \
 	-I${ROOT_SOURCE_DIR}/CoreServices -Wno-implicit-function-declaration
@@ -95,7 +107,13 @@ CFLAGS+= -arch ${_CG_ARCH} -I${.CURDIR:H}/OpenGL -I${.CURDIR:H} -I${.OBJDIR:H} -
 # LC versions per SDK CoreGraphics.tbd (MacOSX26.2.sdk): cur 1965.2.3 compat 64.
 # No undefined GL symbols: CGLPixelSurface no longer calls CGLBindBuffer et al.
 # (absent from Apple's OpenGL; host CG imports none), so RTLD_NOW binds clean.
-LDFLAGS+= -arch ${_CG_ARCH} -Wl,-upward_library,${SYSROOT_DIR}/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
+LDFLAGS+= -arch ${_CG_ARCH} -Wl,-syslibroot,${SYSROOT_DIR} \
+	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
+	-Wl,-upward_library,${SYSROOT_DIR}/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
+LDFLAGS+= ${_CG_SWIFT_OBJ} \
+	${_CG_SWIFT_LIBDIR}/libswiftCore.dylib \
+	${_CG_SWIFT_LIBDIR}/libswiftCoreFoundation.dylib \
+	${_CG_SWIFT_LIBDIR}/libswiftObjectiveC.dylib
 LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework Onyx2D -framework ColorSync -framework Foundation -framework CoreFoundation \
 	-lobjc -lSystem \
@@ -108,7 +126,31 @@ all: copy-headers libCoreGraphics.a
 copy-headers:
 	ln -sf ${.CURDIR:H}/OpenGL/include ${.OBJDIR}/OpenGL
 
+${_CG_SWIFT_OBJ}: ${.CURDIR}/CoreGraphicsSwift.swift
+	_sdk=$$(xcrun --show-sdk-path); \
+	xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+		-module-name CoreGraphics -import-underlying-module \
+		-target ${_CG_SWIFT_TARGET} -sdk "$$_sdk" ${_CG_SWIFT_EXTRA} \
+		-c ${.CURDIR}/CoreGraphicsSwift.swift -o ${.TARGET}
+
+${FRAMEWORK}: ${_CG_SWIFT_OBJ}
+
 fmwk-install-hook:
+	_cg_bin="${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK}"; \
+	for _dep in \
+		libswiftCore.dylib \
+		libswiftCoreFoundation.dylib \
+		libswift_Concurrency.dylib \
+		libswiftDarwin.dylib \
+		libswiftDispatch.dylib \
+		libswiftObjectiveC.dylib \
+		libswiftFoundation.dylib \
+		libswift_StringProcessing.dylib \
+		libswift_errno.dylib \
+		libswiftos.dylib; do \
+		install_name_tool -change "@rpath/$$_dep" "/usr/lib/swift/$$_dep" "$$_cg_bin" 2>/dev/null || true; \
+	done; \
+	codesign -f -s - "$$_cg_bin" 2>/dev/null || true
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework
@@ -116,3 +158,7 @@ fmwk-install-hook:
 .endfor
 
 .include <rvn.framework.mk>
+LDFLAGS := ${LDFLAGS:N--sysroot=*}
+LDFLAGS+= '-Wl,-U,__swift_FORCE_LOAD_$$_swiftDispatch' \
+	'-Wl,-U,__swift_FORCE_LOAD_$$_swiftIOKit' \
+	'-Wl,-U,__swift_FORCE_LOAD_$$_swift_Builtin_float'
