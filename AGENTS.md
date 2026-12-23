@@ -63,7 +63,8 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 - **Prove the test:** a bug-fix test counts only if it was run on the code before the fix and failed there. Put both results in the ticket.
 - **Hot paths:** code that runs on every draw or mouse event must not scan a whole table or wait on another process without a cache and a measured cost in the ticket.
 - **Known bugs:** only the Coordinator may add to `KNOWN` in `gui_interact_driver.py`, always with an open `HARD-BLOCKERS.md` ID; whoever closes the ID removes the entry.
-- **App scores:** a PASS in `APP-SCOREBOARD.md` needs the `SCORE` line and screenshots of one `app-score.sh` run, kept in `../build/evidence` and named in the cell. An app with an open crash ticket is not a PASS.
+- **App scores:** a PASS in `APP-SCOREBOARD.md` needs one `app-score.sh` run on `main` with `--soak-s 600 --out ../build/evidence/app-score-<id>` whose `SCORE` line says launch, job, soak and render PASS; name it in the cell. `pre-commit` checks the page against `result.json`. An app with an open crash or rendering ticket is not a PASS.
+- **Judge pictures separately:** the slot that wrote a fix never decides that its screenshot looks right. Before a QA report or ticket marks an app or window PASS, run `/usr/bin/python3 tools/tests/desktop-e2e/render_review.py <screenshot.png>...`, with the app window open and in front, and quote its `RENDER` lines. FAIL: file each defect. ERROR: the picture was not reviewed, which is never a PASS. Do not edit the prompt, controls or rules to get a PASS.
 
 ## Git Hygiene
 - Install strict hooks via `sh tools/fleet/install-hooks.sh` (mechanically blocks forbidden languages, missing SPDX, scratch logs/build artifacts, `STATE.md`, static-analysis errors, and `Co-Authored-By` trailers).

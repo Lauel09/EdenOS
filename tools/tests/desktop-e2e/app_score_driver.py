@@ -43,6 +43,7 @@ from app_score_fixtures import (  # noqa: E402
     generate_vlc_mp4_fixture,
 )
 from png_verify import FrameImage, run_self_test as png_self_test, write_checkpoint  # noqa: E402
+import render_review  # noqa: E402
 from qmp_driver import QMPDriver, QMPError, SerialWatcher, terminate_qemu  # noqa: E402
 
 ALACRITTY_MARKER_PATH = "/tmp/app-score-alacritty-marker.txt"
@@ -123,6 +124,23 @@ def verify_hexfiend_job_result(
     if not reopened_ok:
         return False, "reopen after save failed to render visible window"
     return True, f"bytes modified ({len(orig_bytes)}B -> {len(saved_bytes)}B) + reopened"
+
+
+# Text that must be readable in a job screenshot, for apps that show it when the shot is taken.
+RENDER_EXPECT = {
+    "macvim": {"04-job-reopen.png": MACVIM_EDIT_TOKEN},
+    "sublime-text": {"03-job-saved.png": SUBLIME_EDIT_TOKEN},
+}
+
+
+def review_render(app_id: str, png_dir: Path, out_dir: Path, started: float) -> str:
+    """Have the screenshots of this run judged by eye (render_review.py)."""
+    shots = [p for p in sorted(png_dir.glob("0[2-5]-*.png")) if p.stat().st_mtime >= started]
+    print(f"  [{app_id}] RENDER reviewing {len(shots)} screenshots", flush=True)
+    outcome = render_review.review(shots, RENDER_EXPECT.get(app_id))
+    (out_dir / "render.json").write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")
+    render_review.report(outcome, prefix=f"  [{app_id}] ")
+    return outcome["render"]
 
 
 def verify_macvim_job_result(
@@ -342,6 +360,10 @@ def run_host_ref(repo_root: Path) -> int:
         fails += 1
     else:
         print("  PASS  PNG_VERIFY_SELF_TEST")
+
+    # 1b. render_review rules (offline, no model)
+    if render_review.self_test() != 0:
+        fails += 1
 
     # 2. HB-P7-real-apps-compat-gate.sh zero-gap check unit tests
     gate_script = repo_root / "tools" / "tests" / "HB-P7-real-apps-compat-gate.sh"
@@ -728,6 +750,7 @@ def run_live_score(args: argparse.Namespace) -> int:
         # CLI file args; upstream Contents/bin/mvim launches Contents/MacOS/Vim -g.
         guest_exe = f"/Applications/{app_name}/Contents/MacOS/Vim"
 
+    run_started = time.time()  # screenshots older than this belong to an earlier run
     launch_ok = False
     job_ok = False
     soak_ok = False
@@ -1173,7 +1196,8 @@ def run_live_score(args: argparse.Namespace) -> int:
                 print(f"  [{app_id}] JOB={'PASS' if job_ok else 'FAIL'} ({job_msg})", flush=True)
 
             elif app_id == "hex-fiend":
-                qmp.click(sw * 0.16, sh * 0.28, sw=sw, sh=sh)
+                # Inside the hex column both where the window opens now (y=265) and where it used to (y=26).
+                qmp.click(sw * 0.16, sh * 0.39, sw=sw, sh=sh)
                 watcher.pump(2.0)
                 qmp.type_text("4142")
                 watcher.pump(3.0)
@@ -1645,6 +1669,11 @@ def run_live_score(args: argparse.Namespace) -> int:
         watcher.close()
         qemu_err.close()
 
+    # 7. RENDER phase: runs after the VM has stopped, so it holds no guest resources.
+    render = review_render(app_id, png_dir, out_dir, run_started) if launch_ok else "SKIP"
+    if render != "PASS":
+        fail_reasons.append(f"render: {render} (see render.json)")
+
     result_payload = {
         "app_id": app_id,
         "app_name": app_name,
@@ -1652,6 +1681,8 @@ def run_live_score(args: argparse.Namespace) -> int:
         "launch": "PASS" if launch_ok else "FAIL",
         "job": "PASS" if job_ok else "FAIL",
         "soak": "PASS" if soak_ok else "FAIL",
+        "soak_s": soak_s,
+        "render": render,
         "ips_files": captured_ips,
         "stderr_tail": last_stderr_tail,
         "failures": structured_failures,
@@ -1671,10 +1702,11 @@ def run_live_score(args: argparse.Namespace) -> int:
         f"launch={'PASS' if launch_ok else 'FAIL'} "
         f"job={'PASS' if job_ok else 'FAIL'} "
         f"soak={'PASS' if soak_ok else 'FAIL'} "
+        f"render={render} "
         f"ips={ips_tag}",
         flush=True,
     )
-    return 0 if (launch_ok and job_ok and soak_ok) else 1
+    return 0 if (launch_ok and job_ok and soak_ok and render == "PASS") else 1
 
 
 def main() -> int:

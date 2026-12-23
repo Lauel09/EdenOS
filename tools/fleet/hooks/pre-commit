@@ -11,6 +11,7 @@
 #   7. Runs compdb-aware cppcheck (tools/fleet/verify-code.sh) on staged Eden C/C++/ObjC files
 #   8. Blocks hardcoded user/host paths (/Users/..., /home/..., unguarded /opt/homebrew) in staged build files
 #   9. Blocks UI code and shared headers whose exact contents have not passed the desktop gate
+#  10. Blocks an app scoreboard whose PASS cells or score lack a matching app-score.sh result
 #
 # Emergency bypass only when explicitly intended: git commit --no-verify
 set -eu
@@ -140,6 +141,18 @@ done
 # 9. UI code and shared headers need a desktop-gate pass for exactly these contents
 if ! sh "$REPO_ROOT/tools/fleet/gui-evidence.sh" check-staged; then
     fail "UI change without a matching desktop-gate pass (see above)."
+fi
+
+# 10. A PASS on the scoreboard needs launch, job, soak and render PASS from one scorer run
+if printf '%s\n' "$STAGED" | grep -qx 'Docs/fleet/APP-SCOREBOARD\.md'; then
+    BOARD=$(mktemp "${TMPDIR:-/tmp}/eden-board.XXXXXX")
+    git show ":Docs/fleet/APP-SCOREBOARD.md" > "$BOARD"
+    PY=/usr/bin/python3
+    [ -x "$PY" ] || PY=python3
+    if ! "$PY" "$REPO_ROOT/tools/tests/desktop-e2e/app_scoreboard.py" check-board --board "$BOARD" >&2; then
+        fail "APP-SCOREBOARD.md does not match the evidence in ../build/evidence/app-score-<id>/result.json (see above)."
+    fi
+    rm -f "$BOARD"
 fi
 
 if [ "$FAIL" -ne 0 ]; then

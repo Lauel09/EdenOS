@@ -4,6 +4,7 @@
 
   app_scoreboard.py fetch [--app ID]
   app_scoreboard.py audit [--app ID] [--arch arm64|amd64] [--sysroot DIR]
+  app_scoreboard.py check-board [--board FILE]   # does every counted app have the evidence?
 
 The audit is static: 0 gaps means dyld should bind every library and symbol, NOT that the
 app works. Launch, job and soak results need a live run (Docs/fleet/APP-SCOREBOARD.md).
@@ -14,6 +15,7 @@ import collections
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -113,13 +115,63 @@ def audit(app, slice_arch, sysroot, index):
             "missing_by_library": {k: sorted(v) for k, v in sorted(syms.items())}}
 
 
+STEPS = ("Launch", "Job", "Soak", "Render")
+MIN_SOAK_S = 600
+
+
+def check_board(text, evidence):
+    """Problems on the scoreboard page. An app counts only when all four steps say PASS and
+    app-score-<id>/result.json from one run says the same."""
+    problems, counted, seen = [], 0, set()
+    score = re.search(r"\*\*Score: (\d+) / (\d+)\*\*", text)
+    rows = [[c.strip() for c in ln.strip().strip("|").split(" | ")] for ln in text.splitlines()
+            if re.match(r"\| *(#|\d+) *\|", ln)]
+    if not score:
+        return ["no '**Score: N / M**' line"]
+    if not rows or rows[0][0] != "#" or any(s not in rows[0] for s in STEPS):
+        return [f"the table needs the columns {', '.join(STEPS)}"]
+    header = rows[0]
+    for row in rows[1:]:
+        name = re.search(r"`([a-z0-9-]+)`", row[1])
+        if len(row) != len(header) or not name:
+            problems.append(f"cannot read row {row[0]}: {len(row)} cells, expected {len(header)}")
+            continue
+        app = name.group(1)
+        seen.add(app)
+        if not all(row[header.index(s)].startswith("PASS") for s in STEPS):
+            continue
+        counted += 1
+        path = Path(evidence) / f"app-score-{app}" / "result.json"
+        try:
+            result = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            problems.append(f"{app}: no usable evidence ({e})")
+            continue
+        wrong = [f"{s.lower()}={result.get(s.lower())}" for s in STEPS if result.get(s.lower()) != "PASS"]
+        if result.get("app_id") != app:
+            wrong.append(f"app_id={result.get('app_id')}")
+        if int(result.get("soak_s") or 0) < MIN_SOAK_S:
+            wrong.append(f"soak_s={result.get('soak_s')} (needs {MIN_SOAK_S})")
+        if wrong:
+            problems.append(f"{app}: the page says PASS but {path} says {', '.join(wrong)}")
+    if (int(score.group(1)), int(score.group(2))) != (counted, len(seen)):
+        problems.append(f"the page says {score.group(1)} / {score.group(2)}, but {counted} of {len(seen)} rows pass every step")
+    return problems
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["fetch", "audit"])
+    ap.add_argument("cmd", choices=["fetch", "audit", "check-board"])
+    ap.add_argument("--board", type=Path, default=HERE.parents[2] / "Docs/fleet/APP-SCOREBOARD.md")
     ap.add_argument("--app")
     ap.add_argument("--arch", choices=["arm64", "amd64"], default="arm64")
     ap.add_argument("--sysroot", type=Path)
     a = ap.parse_args()
+    if a.cmd == "check-board":
+        problems = check_board(a.board.read_text(encoding="utf-8"), BUILD / "evidence")
+        for p in problems:
+            print(f"SCOREBOARD: {p}")
+        return 1 if problems else 0
     apps = [x for x in json.loads((HERE / "apps.json").read_text())["apps"] if a.app in (None, x["id"])]
     if not apps:
         ap.error(f"unknown app {a.app}")
