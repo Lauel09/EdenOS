@@ -37,13 +37,19 @@
 #include <pthread.h>
 #include <stdio.h>
 
+#include <errno.h>
+
 #include "barrier.h"
 
 void
 barrier_init(barrier_t *bar, int nthreads)
 {
 	pthread_mutex_init(&bar->bar_lock, NULL);
+#ifdef __APPLE__
 	bar->bar_sem = dispatch_semaphore_create(0);
+#else
+	sem_init(&bar->bar_sem, 0, 0);
+#endif
 
 	bar->bar_numin = 0;
 	bar->bar_nthr = nthreads;
@@ -56,7 +62,12 @@ barrier_wait(barrier_t *bar)
 
 	if (++bar->bar_numin < bar->bar_nthr) {
 		pthread_mutex_unlock(&bar->bar_lock);
+#ifdef __APPLE__
 		dispatch_semaphore_wait(bar->bar_sem, DISPATCH_TIME_FOREVER);
+#else
+		while (sem_wait(&bar->bar_sem) != 0 && errno == EINTR)
+			;
+#endif
 
 		return (0);
 
@@ -66,7 +77,11 @@ barrier_wait(barrier_t *bar)
 		/* reset for next use */
 		bar->bar_numin = 0;
 		for (i = 1; i < bar->bar_nthr; i++)
+#ifdef __APPLE__
 			dispatch_semaphore_signal(bar->bar_sem);
+#else
+			sem_post(&bar->bar_sem);
+#endif
 		pthread_mutex_unlock(&bar->bar_lock);
 
 		return (1);

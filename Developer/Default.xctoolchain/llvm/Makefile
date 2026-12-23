@@ -79,7 +79,16 @@ ${TOOLS}/clang ${TOOLS}/clang++: ${TOOLCHAIN}/usr/libexec/migcom ${.CURDIR}/Make
 	ln -sf llvm-${tool} ${TOOLCHAIN}/usr/bin/${tool}
 .endfor
 	ln -sf lld ${TOOLCHAIN}/usr/bin/ld64.lld
+.if "${.MAKE.OS}" == "Linux"
+	# lld picks its Mach-O driver from the name it is run as: "ld64" does,
+	# "ld" would select ELF, so ld has to be a wrapper rather than a link.
+	ln -sf lld ${TOOLCHAIN}/usr/bin/ld64
+	rm -f ${TOOLCHAIN}/usr/bin/ld
+	printf '#!/bin/sh\nexec "$$(dirname "$$0")/ld64.lld" "$$@"\n' > ${TOOLCHAIN}/usr/bin/ld
+	chmod 755 ${TOOLCHAIN}/usr/bin/ld
+.else
 	ln -sf ld64 ${TOOLCHAIN}/usr/bin/ld
+.endif
 	ln -sf clang ${TOOLCHAIN}/usr/bin/cc
 	ln -sf clang ${TOOLCHAIN}/usr/bin/c89
 	ln -sf clang ${TOOLCHAIN}/usr/bin/c99

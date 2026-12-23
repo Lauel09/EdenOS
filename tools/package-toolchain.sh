@@ -92,9 +92,13 @@ Build the Developer stage first: tools/macbuild.sh --stage Developer"
 
 # Refuse to package a half-built tree: every entry below is a file the
 # rest of the build either executes or links against.
+case $_os in
+    macos) _tapi=usr/lib/libtapi.dylib ;;
+    *)     _tapi=usr/lib/libtapi.so ;;
+esac
 missing=
 for f in usr/bin/clang usr/bin/clang++ usr/bin/ld64 usr/bin/xcrun \
-         usr/libexec/migcom usr/lib/libtapi.dylib; do
+         usr/libexec/migcom "$_tapi"; do
     [ -e "$TOOLCHAIN/$f" ] || missing="$missing $f"
 done
 [ -z "$missing" ] || die "toolchain tree is incomplete, missing:$missing

@@ -36,6 +36,7 @@
 #ifndef _RPC_TYPES_H
 #define _RPC_TYPES_H
 
+#include <stdint.h>
 #include <sys/types.h>
 
 typedef int32_t bool_t;

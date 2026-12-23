@@ -198,7 +198,8 @@ mv "$STAGED" "$DEST"
 # installed file is newer than every source file in a fresh checkout.
 find "$DEST" -type f -exec touch {} +
 [ -e "$DEST/usr/libexec/migcom" ] && touch "$DEST/usr/libexec/migcom"
-for f in usr/bin/clang usr/bin/clang++ usr/lib/libtapi.dylib usr/lib/libLLVM.a; do
+for f in usr/bin/clang usr/bin/clang++ usr/lib/libtapi.dylib \
+         usr/lib/libtapi.so usr/lib/libLLVM.a; do
     [ -e "$DEST/$f" ] && touch "$DEST/$f"
 done
 

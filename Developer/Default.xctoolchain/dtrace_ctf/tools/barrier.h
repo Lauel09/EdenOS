@@ -30,14 +30,22 @@
 #ifdef __linux__
 #include <Availability.h>
 #endif
+#ifdef __APPLE__
 #include <dispatch/dispatch.h>
+#else
+#include <semaphore.h>
+#endif
 #include <pthread.h>
 
 typedef struct barrier {
 	pthread_mutex_t bar_lock;	/* protects bar_numin */
 	int bar_numin;			/* current number of waiters */
 
+#ifdef __APPLE__
 	dispatch_semaphore_t *bar_sem;	/* where everyone waits */
+#else
+	sem_t bar_sem;			/* where everyone waits */
+#endif
 	int bar_nthr;			/* # of waiters to trigger release */
 } barrier_t;
 

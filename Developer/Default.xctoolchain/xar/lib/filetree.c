@@ -924,6 +924,21 @@ xar_file_t xar_file_find(xar_file_t f, const char *path) {
 }
 
 
+/* Whether a UTF-8 string only holds code points ISO-8859-1 can represent. */
+static int xar_fits_latin1(const char *str) {
+	const unsigned char *s = (const unsigned char *)str;
+
+	while( *s ) {
+		if( *s < 0x80 )
+			s++;
+		else if( (*s == 0xC2 || *s == 0xC3) && (s[1] & 0xC0) == 0x80 )
+			s += 2;
+		else
+			return 0;
+	}
+	return 1;
+}
+
 /* xar_prop_serialize
  * p: property to serialize
  * writer: the xmlTextWriterPtr allocated by xmlNewTextWriter*()
@@ -947,22 +962,11 @@ void xar_prop_serialize(xar_prop_t p, xmlTextWriterPtr writer) {
 		}
 		if( XAR_PROP(i)->value ) {
 			if( strcmp(XAR_PROP(i)->key, "name") == 0 ) {
-				unsigned char *tmp;
-				int outlen = (int)strlen(XAR_PROP(i)->value);
-				int inlen, len;
-
-				inlen = len = outlen;
-
-				tmp = malloc(len);
-				assert(tmp);
-				xmlCharEncodingHandlerPtr codec = 
-					xmlFindCharEncodingHandler("ISO-8859-1");
-				if( codec && xmlCharEncOutFunc(codec, &len, BAD_CAST(XAR_PROP(i)->value)) < 0 ) {
+				if( !xar_fits_latin1(XAR_PROP(i)->value) ) {
 					xmlTextWriterWriteAttribute(writer, BAD_CAST("enctype"), BAD_CAST("base64"));
 					xmlTextWriterWriteBase64(writer, XAR_PROP(i)->value, 0, (int)strlen(XAR_PROP(i)->value));
 				} else
 					xmlTextWriterWriteString(writer, BAD_CAST(XAR_PROP(i)->value));
-				free(tmp);
 			} else
 				xmlTextWriterWriteString(writer, BAD_CAST(XAR_PROP(i)->value));
 		}

@@ -98,14 +98,16 @@ install_linux() {
         sudo apt-get install -y -qq \
             bmake cmake ninja-build ccache make bison flex clang lld \
             libssl-dev libxml2-dev zlib1g-dev uuid-dev libarchive-dev \
-            libbz2-dev liblzma-dev pkg-config python3 zstd xz-utils curl \
+            libbz2-dev liblzma-dev libacl1-dev libbsd-dev libmd-dev \
+            libblocksruntime-dev libpng-dev pkg-config python3 zstd xz-utils curl \
             qemu-system-arm qemu-system-x86
     elif have dnf; then
         echo "==> setup-host [Linux/dnf]: installing build prerequisites"
         sudo dnf install -y \
             bmake cmake ninja-build ccache make bison flex clang lld \
             openssl-devel libxml2-devel zlib-devel libuuid-devel libarchive-devel \
-            bzip2-devel xz-devel pkgconf-pkg-config python3 zstd xz curl \
+            bzip2-devel xz-devel libacl-devel libbsd-devel libmd-devel \
+            libpng-devel pkgconf-pkg-config python3 zstd xz curl \
             qemu-system-aarch64 qemu-system-x86
     else
         echo "error: unsupported Linux package manager (need apt-get or dnf)" >&2

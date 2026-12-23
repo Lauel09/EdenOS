@@ -215,6 +215,12 @@ LEX = ${FLEX_PATH}
 .endif
 .export YACC LEX
 .else
+# Linux: prefer clang, as every macOS path does.  ld64 builds with -fblocks,
+# which GCC lacks, and GCC 15's C23 default rejects the older cctools sources.
+.if exists(/usr/bin/clang)
+HOST_CC ?= /usr/bin/clang
+HOST_CXX ?= /usr/bin/clang++
+.endif
 HOST_CC ?= /usr/bin/cc
 HOST_CXX ?= /usr/bin/c++
 HOST_AR ?= /usr/bin/ar

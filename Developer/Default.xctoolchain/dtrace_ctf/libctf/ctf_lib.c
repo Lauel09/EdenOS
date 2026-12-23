@@ -38,7 +38,11 @@
 #include <dlfcn.h>
 #include <gelf.h>
 
+#ifdef __APPLE__
 static const char *_libctf_zlib = "/usr/lib/libz.dylib";
+#else
+static const char *_libctf_zlib = "libz.so.1";
+#endif
 
 static struct {
 	int (*z_uncompress)(uint8_t *, unsigned long *, const uint8_t *, unsigned long);
@@ -71,8 +75,9 @@ ctf_zopen(int *errp)
 	if ((zlib.z_dlp = dlopen(_libctf_zlib, RTLD_LAZY | RTLD_LOCAL)) == NULL)
 		return (ctf_set_open_errno(errp, ECTF_ZINIT));
 
-	zlib.z_uncompress = (int (*)()) dlsym(zlib.z_dlp, "uncompress");
-	zlib.z_error = (const char *(*)()) dlsym(zlib.z_dlp, "zError");
+	zlib.z_uncompress = (int (*)(uint8_t *, unsigned long *,
+	    const uint8_t *, unsigned long)) dlsym(zlib.z_dlp, "uncompress");
+	zlib.z_error = (const char *(*)(int)) dlsym(zlib.z_dlp, "zError");
 
 	if (zlib.z_uncompress == NULL || zlib.z_error == NULL) {
 		(void) dlclose(zlib.z_dlp);

@@ -34,6 +34,14 @@
                      http://developer.apple.com/bugreporter/
  
 */
+/*
+ * This is Carbon's <Endian.h>. On a case-sensitive Linux host it also answers
+ * glibc's own <endian.h>, so hand that include to the system header.
+ */
+#if defined(__linux__)
+#include_next <endian.h>
+#else
+
 #ifndef __ENDIAN__
 #define __ENDIAN__
 
@@ -515,3 +523,4 @@ CoreEndianFlipData(
 
 #endif /* __ENDIAN__ */
 
+#endif /* !__linux__ */

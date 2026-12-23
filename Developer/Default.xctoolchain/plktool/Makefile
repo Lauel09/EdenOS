@@ -37,7 +37,11 @@ LDFLAGS = -L${TOOLCHAIN}/usr/lib \
 # macOS host.  So it stays unbuilt here, and Kernel/Extensions/Makefile skips the
 # prelinked cache on Darwin and says so, rather than failing after every kext has
 # already been built.
-.if "${.MAKE.OS}" == "Linux"
+# No mainstream distro packages a host CoreFoundation, so build only where one
+# (e.g. opencflite) is installed.
+.if "${.MAKE.OS}" == "Linux" && \
+    (exists(/usr/include/CoreFoundation/CoreFoundation.h) || \
+     exists(/usr/local/include/CoreFoundation/CoreFoundation.h))
 all: ${TOOLS}/plktool
 
 ${TOOLCHAIN}/usr/lib/libkxld.a: .PHONY
