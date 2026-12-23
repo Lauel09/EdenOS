@@ -192,3 +192,4 @@ tier1 | APP-COTEDITOR-STRINGPROCESSING-1 | arm64 | sh tools/tests/HB-APP-cotedit
 tier1 | GUI-INTERACT | arm64 | sh tools/tests/HB-GUI-interact-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SWIFT-APPKIT-1 | arm64 | sh tools/tests/HB-APP-coteditor-swift-appkit-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-3 | arm64 | sh tools/tests/HB-APP-transmission-3-gate.sh --arch {ARCH}
+tier1 | APP-SUBLIME-TEXT-4 | arm64 | sh tools/tests/HB-APP-sublime-text-4-gate.sh --arch {ARCH}

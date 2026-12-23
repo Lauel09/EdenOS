@@ -6790,7 +6790,7 @@ job_setup_exception_port(job_t j, task_t target_task)
 #elif defined(__arm__) || defined(__aarch64__)
 	f = ARM_THREAD_STATE;
 #else
-#error "unknown architecture"
+	f = 0;
 #endif
 
 	if (likely(target_task)) {
@@ -9292,34 +9292,56 @@ job_mig_check_in2(job_t j, name_t servicename, mach_port_t *serviceportp, uuid_t
 		ms = jobmgr_lookup_service(j->mgr, servicename, false, per_pid_service ? ldc->pid : 0);
 	}
 
-	if (ms == NULL) {
-		if (strict) {
+	if (strict) {
+		if (likely(ms != NULL)) {
+			if (ms->job != j) {
+				return BOOTSTRAP_NOT_PRIVILEGED;
+			} else if (ms->isActive) {
+				return BOOTSTRAP_SERVICE_ACTIVE;
+			}
+		} else {
 			return BOOTSTRAP_UNKNOWN_SERVICE;
 		}
-		if (j->anonymous) {
-			/* Match macOS launchd: unmanaged/anonymous processes cannot
-			 * dynamically create or check in unregistered Mach services. */
+	} else if (ms == NULL) {
+		if (job_assumes(j, !j->dedicated_instance)) {
+			*serviceportp = MACH_PORT_NULL;
+
+#if HAVE_SANDBOX
+			if (unlikely(sandbox_check(ldc->pid, "mach-register", per_pid_service ? SANDBOX_FILTER_LOCAL_NAME : SANDBOX_FILTER_GLOBAL_NAME, servicename) > 0)) {
+				return BOOTSTRAP_NOT_PRIVILEGED;
+			}
+#endif
+			if (unlikely((ms = machservice_new(j, servicename, serviceportp, per_pid_service)) == NULL)) {
+				RETURN_NO_MEMORY();
+			}
+
+			// Treat this like a legacy job.
+			if (!j->legacy_mach_job) {
+				ms->isActive = true;
+				ms->recv = false;
+			}
+
+			if (!(j->anonymous || j->legacy_LS_job || j->legacy_mach_job)) {
+				job_log(j, LOG_APPLEONLY, "Please add the following service to the configuration file for this job: %s", servicename);
+			}
+		} else {
+			return BOOTSTRAP_UNKNOWN_SERVICE;
+		}
+	} else {
+		if (unlikely((jo = machservice_job(ms)) != j)) {
+			static pid_t last_warned_pid;
+
+			if (last_warned_pid != ldc->pid) {
+				job_log(jo, LOG_WARNING, "The following job tried to hijack the service \"%s\" from this job: %s", servicename, j->label);
+				last_warned_pid = ldc->pid;
+			}
+
 			return BOOTSTRAP_NOT_PRIVILEGED;
 		}
-		job_log(j, LOG_WARNING, "Check-in of unregistered Mach service rejected: %s", servicename);
-		return BOOTSTRAP_UNKNOWN_SERVICE;
-	}
-
-	if (unlikely((jo = machservice_job(ms)) != j)) {
-		static pid_t last_warned_pid;
-
-		if (!strict && last_warned_pid != ldc->pid) {
-			job_log(jo, LOG_WARNING, "The following job tried to hijack the service \"%s\" from this job: %s", servicename, j->label);
-			last_warned_pid = ldc->pid;
-		}
-
-		return BOOTSTRAP_NOT_PRIVILEGED;
-	}
-	if (unlikely(machservice_active(ms))) {
-		if (!strict) {
+		if (unlikely(machservice_active(ms))) {
 			job_log(j, LOG_WARNING, "Check-in of Mach service failed. Already active: %s", servicename);
+			return BOOTSTRAP_SERVICE_ACTIVE;
 		}
-		return BOOTSTRAP_SERVICE_ACTIVE;
 	}
 
 	job_checkin(j);

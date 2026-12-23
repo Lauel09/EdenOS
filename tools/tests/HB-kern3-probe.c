@@ -3,7 +3,7 @@
  *
  * Covers:
  *  1. launchd bootstrap_check_in / bootstrap_look_up parity:
- *     - unregistered service check-in rejected (not KERN_SUCCESS; 1100 on host/anonymous)
+ *     - unregistered service check-in succeeds dynamically (matches macOS; duplicate -> 1103)
  *     - hijack check-in on existing daemon service (com.apple.system.logger) -> BOOTSTRAP_NOT_PRIVILEGED (1100)
  *     - bootstrap_look_up on registered LaunchDaemons (com.apple.system.logger,
  *       com.apple.system.notification_center) -> KERN_SUCCESS + valid send right
@@ -72,14 +72,30 @@ test_launchd_bootstrap(void)
 	mach_port_t sp = MACH_PORT_NULL;
 	kern_return_t kr;
 
-	/* 1a. Unregistered service check-in must be rejected. */
-	kr = bootstrap_check_in(bootstrap_port,
-	    "com.eden.hb_kern3.unregistered.svc", &sp);
-	check(kr == BOOTSTRAP_NOT_PRIVILEGED || kr == BOOTSTRAP_UNKNOWN_SERVICE,
+	/* 1a. Unregistered service check-in succeeds dynamically (matches macOS),
+	 *     and a duplicate check-in returns BOOTSTRAP_SERVICE_ACTIVE (1103). */
+	char dyn_svc[128];
+	snprintf(dyn_svc, sizeof(dyn_svc),
+	    "com.eden.hb_kern3.unregistered.%d.svc", (int)getpid());
+	kr = bootstrap_check_in(bootstrap_port, dyn_svc, &sp);
+	check(kr == BOOTSTRAP_SUCCESS && sp != MACH_PORT_NULL,
 	    "bootstrap_check_in_unregistered",
-	    "kr=%d (expect 1100 or 1102) port=%u", kr, sp);
-	if (sp != MACH_PORT_NULL)
+	    "kr=%d (expect %d) port=%u", kr, BOOTSTRAP_SUCCESS, sp);
+	if (kr == BOOTSTRAP_SUCCESS && sp != MACH_PORT_NULL) {
+		mach_port_t dup = MACH_PORT_NULL;
+		kern_return_t kr_dup = bootstrap_check_in(bootstrap_port,
+		    dyn_svc, &dup);
+		check(kr_dup == BOOTSTRAP_SERVICE_ACTIVE,
+		    "bootstrap_check_in_duplicate",
+		    "kr=%d (expect %d) port=%u",
+		    kr_dup, BOOTSTRAP_SERVICE_ACTIVE, dup);
+		if (dup != MACH_PORT_NULL)
+			mach_port_deallocate(mach_task_self(), dup);
+		mach_port_mod_refs(mach_task_self(), sp,
+		    MACH_PORT_RIGHT_RECEIVE, -1);
+	} else if (sp != MACH_PORT_NULL) {
 		mach_port_deallocate(mach_task_self(), sp);
+	}
 
 	/* 1b. Hijack check-in on existing daemon service -> NOT_PRIVILEGED (1100). */
 	sp = MACH_PORT_NULL;
