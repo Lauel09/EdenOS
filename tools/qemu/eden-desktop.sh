@@ -80,6 +80,13 @@ DRY_RUN=0
 PRINT_MCP_ARGS=0
 PREPARE_IMG=0
 
+# True if an unscaled RES_W x RES_H window fits the main host screen.
+host_fits_unscaled() {
+    [ "$(osascript -l JavaScript -e "ObjC.import('AppKit'); var s = \$.NSScreen.mainScreen,
+        v = s.visibleFrame.size, k = s.backingScaleFactor;
+        $RES_W / k <= v.width && $RES_H / k + 32 <= v.height" 2>/dev/null)" = true ]
+}
+
 usage() {
     cat <<'EOF'
 Usage: tools/qemu/eden-desktop.sh [OPTIONS]
@@ -413,11 +420,13 @@ else
         -device "virtio-gpu-pci,xres=${RES_W},yres=${RES_H}"
 fi
 
-# Smooth HID: keyboard + absolute tablet pointer (no mouse-grab traps) + mouse
+# Keyboard + absolute tablet pointer. A mouse device as well would put the QEMU window into
+# relative mode: it then grabs the host pointer, and the guest pointer drifts away from it.
 set -- "$@" \
     -device virtio-keyboard-pci,id=vkbd \
-    -device virtio-tablet-pci,id=vtab \
-    -device virtio-mouse-pci,id=vmouse
+    -device virtio-tablet-pci,id=vtab
+# HB-GUI-interact-gate.sh also tests a relative mouse, through QMP.
+[ "${EDEN_QEMU_REL_MOUSE:-0}" = 0 ] || set -- "$@" -device virtio-mouse-pci,id=vmouse
 
 # Audio: Intel HDA (ich9) + hda-duplex backed by host CoreAudio (or none in headless CI)
 if [ "$NO_AUDIO" -eq 0 ]; then
@@ -459,9 +468,18 @@ fi
 # Display
 if [ "$HEADLESS" -eq 1 ]; then
     set -- "$@" -display none -monitor none -no-reboot
-    [ "$ARCH" = "amd64" ] && set -- "$@" -no-shutdown
+    # A panicked guest that resets then stays paused, for a test to look at it.
+    if [ "$ARCH" = "amd64" ] || [ "${EDEN_QEMU_HOLD_ON_RESET:-0}" != 0 ]; then
+        set -- "$@" -no-shutdown
+    fi
 else
-    set -- "$@" -display cocoa,zoom-to-fit=on
+    # Unscaled, the window shows the guest pixel for pixel. A scaled window starts tiny, and QEMU
+    # squashes the pointer a little more each time it is resized, so scale only if we must.
+    if host_fits_unscaled; then
+        set -- "$@" -display cocoa
+    else
+        set -- "$@" -display cocoa,zoom-to-fit=on,zoom-interpolation=on
+    fi
 fi
 
 # QMP control socket (unix:/path or pipe:/prefix for sandboxed CI)

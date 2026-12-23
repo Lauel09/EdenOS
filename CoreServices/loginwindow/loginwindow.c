@@ -966,6 +966,7 @@ typedef struct lw_ui_state {
     int64_t lock_guard_until_ms;
     int lock_q_seen_up;
     int cur_x, cur_y;
+    double rel_carry_x, rel_carry_y;
     uint32_t prev_btn;
     uint64_t btn_senders[4];
     uint32_t btn_masks[4];
@@ -1304,20 +1305,50 @@ static void lw_ui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef
         uint32_t btn =
             (uint32_t)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldPointerButtonMask);
         uint64_t sid = IOHIDEventGetSenderID(event);
-        if (rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0)) {
-            ui->cur_x = (int)llround(rx * (double)ui->disp_w);
-            ui->cur_y = (int)llround(ry * (double)ui->disp_h);
-        } else if (rx != 0.0 || ry != 0.0) {
-            ui->cur_x += (int)llround(hm_px_to_pt(rx, (double)ui->scale));
-            ui->cur_y += (int)llround(hm_px_to_pt(ry, (double)ui->scale));
+        /* A mouse delta such as (1,0) also lies within 0..1, so only the flag can tell. */
+        int absolute = (IOHIDEventGetEventFlags(event) & kIOHIDEventOptionIsAbsolute) != 0;
+        if (absolute && (rx != 0.0 || ry != 0.0)) {
+            int max_x = (ui->disp_w > 1) ? (ui->disp_w - 1) : 0;
+            int max_y = (ui->disp_h > 1) ? (ui->disp_h - 1) : 0;
+            ui->cur_x = (int)llround(rx * (double)max_x);
+            ui->cur_y = (int)llround(ry * (double)max_y);
+            ui->rel_carry_x = 0.0;
+            ui->rel_carry_y = 0.0;
             if (ui->cur_x < 0)
                 ui->cur_x = 0;
             if (ui->cur_y < 0)
                 ui->cur_y = 0;
-            if (ui->cur_x >= ui->disp_w)
+            if (ui->cur_x > max_x)
+                ui->cur_x = max_x;
+            if (ui->cur_y > max_y)
+                ui->cur_y = max_y;
+        } else if (rx != 0.0 || ry != 0.0) {
+            /* Carry the fraction: at 2x a slow mouse moves half a point per event. */
+            double sc = hm_clamp_scale((double)ui->scale);
+            ui->rel_carry_x += hm_px_to_pt(rx, sc);
+            ui->rel_carry_y += hm_px_to_pt(ry, sc);
+            int dx = (int)trunc(ui->rel_carry_x);
+            int dy = (int)trunc(ui->rel_carry_y);
+            ui->cur_x += dx;
+            ui->cur_y += dy;
+            ui->rel_carry_x -= (double)dx;
+            ui->rel_carry_y -= (double)dy;
+            if (ui->cur_x < 0) {
+                ui->cur_x = 0;
+                ui->rel_carry_x = 0.0;
+            }
+            if (ui->cur_y < 0) {
+                ui->cur_y = 0;
+                ui->rel_carry_y = 0.0;
+            }
+            if (ui->cur_x >= ui->disp_w) {
                 ui->cur_x = ui->disp_w - 1;
-            if (ui->cur_y >= ui->disp_h)
+                ui->rel_carry_x = 0.0;
+            }
+            if (ui->cur_y >= ui->disp_h) {
                 ui->cur_y = ui->disp_h - 1;
+                ui->rel_carry_y = 0.0;
+            }
         }
         uint32_t combined = lw_combine_buttons(ui, sid, btn);
         int left_down = (combined & 1u) && !(ui->prev_btn & 1u);
@@ -1327,8 +1358,19 @@ static void lw_ui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef
             ca_msg_desktop_ctrl_rep_t qrep;
             memset(&qrep, 0, sizeof(qrep));
             if (send_desktop_control(ui->carender, CA_DESKTOP_ACT_QUERY, "", &qrep) == 0) {
-                ui->cur_x = (int)llround(hm_px_to_pt((double)qrep.cursor_x, (double)ui->scale));
-                ui->cur_y = (int)llround(hm_px_to_pt((double)qrep.cursor_y, (double)ui->scale));
+                double sc = hm_clamp_scale((double)ui->scale);
+                ui->cur_x = (int)llround(hm_px_to_pt((double)qrep.cursor_x, sc));
+                ui->cur_y = (int)llround(hm_px_to_pt((double)qrep.cursor_y, sc));
+                if (ui->cur_x < 0)
+                    ui->cur_x = 0;
+                if (ui->cur_y < 0)
+                    ui->cur_y = 0;
+                if (ui->cur_x >= ui->disp_w)
+                    ui->cur_x = ui->disp_w - 1;
+                if (ui->cur_y >= ui->disp_h)
+                    ui->cur_y = ui->disp_h - 1;
+                ui->rel_carry_x = 0.0;
+                ui->rel_carry_y = 0.0;
             }
         }
 
@@ -1453,8 +1495,21 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
     ui.phys_h = phys_h;
     ui.scale = scale_i;
     ui.is_lock = is_lock;
-    ui.cur_x = dw / 2;
-    ui.cur_y = dh / 2;
+    if (rep.disp_width > 0 && rep.disp_height > 0) {
+        ui.cur_x = (int)llround(hm_px_to_pt((double)rep.cursor_x, (double)scale_i));
+        ui.cur_y = (int)llround(hm_px_to_pt((double)rep.cursor_y, (double)scale_i));
+        if (ui.cur_x < 0)
+            ui.cur_x = 0;
+        if (ui.cur_y < 0)
+            ui.cur_y = 0;
+        if (ui.cur_x >= dw)
+            ui.cur_x = dw - 1;
+        if (ui.cur_y >= dh)
+            ui.cur_y = dh - 1;
+    } else {
+        ui.cur_x = dw / 2;
+        ui.cur_y = dh / 2;
+    }
     ui.pass_focused = 1;
     ui.caret_visible = 1;
     if (is_lock) {
