@@ -5,15 +5,15 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 | # | App | Its main job | Load gaps | Launch | Job | Soak |
 |---:|---|---|---|---|---|---|
 | 1 | `alacritty` 0.17.0 | run a shell command and scroll its output | 0 / 0 | PASS (`P0-LIVE-22`: live `arm64@2x` Light+Dark auto-launch & Dock reopen, `HB-L6-alacritty-gate.sh` PASS, 0 crashes) | PASS (`P0-LIVE-22`: `ls -l /usr/bin` + `Shift+PageUp` scrollback verified live on `arm64@2x` Light+Dark, 0 crashes) | PASS (`QA-DESKTOP-43`: 14m40s + 2m40s 4-app soak, 0 crashes) |
-| 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 3 | PASS (`P0-LIVE-23`: `-[NSColor colorUsingType:]` `171/171` parity PASS; live `arm64@2x` Light+Dark launch, 0 `SIGABRT`/panics) | PASS (`P0-LIVE-23`: live `arm64@2x` Light+Dark edit `DEADBEEF`->`DEADCAFE`, `Cmd+S` verified on disk, reopen in Dark Mode, 0 crashes) | ? |
+| 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 0 | PASS (`P0-LIVE-23`: `-[NSColor colorUsingType:]` `171/171` parity PASS; live `arm64@2x` Light+Dark launch, 0 `SIGABRT`/panics) | PASS (`P0-LIVE-23`: live `arm64@2x` Light+Dark edit `DEADBEEF`->`DEADCAFE`, `Cmd+S` verified on disk, reopen in Dark Mode, 0 crashes) | ? |
 | 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | PASS (`APP-MACVIM-4`: GUI window visible & active on `arm64` HVF, menu bar + buffer + status line rendered, 0 exceptions/crashes) | PASS (`APP-MACVIM-7`: `backingAlignedRect:options:` on `NSView`/`NSWindow`/`NSScreen`, `28/28` parity PASS; live `arm64@2x` Light+Dark `:e`/edit/`:wq`/reopen verified persisted bytes, 0 exceptions/crashes) | PASS (`QA-DESKTOP-44`: 12m33s / 752.8s soak across Light<->Dark+Lock, RSS 154.1->231.2 MB, Vim 24.5->25.2 MB, 0 soak crashes/hangs) |
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 0 | FAIL (`APP-SUBLIME-TEXT-3`: dyld/`CFNetwork` `SIGSEGV` fixed in `APP-SUBLIME-TEXT-2`; enters `main()` -> `px_init()`, hits `NSInvalidArgumentException: -[PXApplication setAppleMenu:]: unrecognized selector` -> `SIGABRT` before window creation; missing `-[NSApplication setAppleMenu:]` in `Frameworks/AppKit/NSApplication.{h,m}`, reproducer ready at `tools/tests/apitests/appkit/app_sublime_text_3_test.m`, waiting on `Frameworks/AppKit/` mutex) | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 0 / 0 | FAIL (`APP-TRANSMISSION-3`: AppKit launch crashes fixed in `APP-TRANSMISSION-2`, 0 crashes/exceptions, main `wid` created; blocks in `tr_sessionInit` `std::condition_variable::wait` / `_pthread_cond_wait` waiting on libevent/kqueue session thread) | ? | ? |
 | 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 1 / 27 | ? | ? | ? |
 | 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 0 / 28 | ? | ? | ? |
 | 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 0 / 57 | ? | ? | ? |
-| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 0 / 210 | ? | ? | ? |
-| 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 0 / 515 | ? | ? | ? |
+| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 0 / 193 | ? | ? | ? |
+| 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 0 / 509 | ? | ? | ? |
 
 `?` = not measured on current `main`; `FAIL (ticket)`; `PASS (commit)`. Earlier app gates do not count here.
 
