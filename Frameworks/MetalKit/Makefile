@@ -19,7 +19,7 @@ LDFLAGS += -Wl,-syslibroot,${SYSROOT_DIR} \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
-	-framework Metal -framework Foundation -framework CoreFoundation -lobjc -lSystem
+	-framework Metal -framework CoreGraphics -framework ImageIO -framework Foundation -framework CoreFoundation -lobjc -lSystem
 
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS += --target=aarch64-apple-darwin19

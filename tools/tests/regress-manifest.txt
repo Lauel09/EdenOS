@@ -170,3 +170,4 @@ tier1 | APP-COTEDITOR-SYMBOLS-1 | arm64 | sh tools/tests/HB-APP-coteditor-symbol
 tier1 | APP-COTEDITOR-DEVELOPERTOOLSSUPPORT-1 | arm64 | sh tools/tests/HB-APP-coteditor-developertoolssupport-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-MEDIAACCESSIBILITY-1 | arm64 | sh tools/tests/HB-APP-vscodium-mediaaccessibility-gate.sh --arch {ARCH}
 tier1 | APP-MACVIM-7 | arm64 | sh tools/tests/HB-APP-macvim-dirty-save-gate.sh --arch {ARCH}
+tier1 | APP-ITERM2-METALKIT-1 | arm64 | sh tools/tests/HB-APP-iterm2-metalkit-gate.sh --arch {ARCH}
