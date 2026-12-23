@@ -1,11 +1,11 @@
 # App Scoreboard
 
-Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 0 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
+Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 1 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
 
 | # | App | Its main job | Load gaps | Launch | Job | Soak |
 |---:|---|---|---|---|---|---|
 | 1 | `alacritty` 0.17.0 | run a shell command and scroll its output | 0 / 0 | FAIL (`P0-LIVE-22`: `QA-DESKTOP-42` on `dbaaf423e` — 100% `SIGABRT` `rc=134` in `winit` `app_did_finish_launching`) | FAIL (`P0-LIVE-22`) | FAIL (`P0-LIVE-22`) |
-| 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 3 | PASS (`47731108e`: window visible & responds to click, 0 crashes) | FAIL (`P1-LIVE-54`: `QA-DESKTOP-41` on `47731108e` — blank hex/ASCII/line-number body pane on initial open & reopen in Light/Dark until typed edit; `deadbeef` + `Cmd+S` + `Cmd+Q` + `xxd` disk verify still PASS) | PASS (`47731108e`: `QA-DESKTOP-41` 196.6s 4-app soak, 0 crashes) |
+| 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 3 | PASS (`47731108e`: window visible & responds to click, 0 crashes) | PASS (`P1-LIVE-54`: initial open & reopen render line numbers, hex bytes, and ASCII immediately in Light/Dark; `deadbeef` + `Cmd+S` + `Cmd+Q` + `xxd` verify PASS; `15/15` host + `arm64` HVF parity) | PASS (`47731108e`: `QA-DESKTOP-41` 196.6s 4-app soak, 0 crashes) |
 | 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | PASS (`APP-MACVIM-4`: GUI window visible & active on `arm64` HVF, menu bar + buffer + status line rendered, 0 exceptions/crashes) | FAIL (`APP-MACVIM-7`: `Foundation` DO `NSMachPort` `CFMachPort` source landed in `APP-MACVIM-6` `11/11` parity PASS & live `MacVim` opens files via `:e`, but dirtying the buffer for `:wq` hits an uncaught `AppKit` `NSException`/`SIGABRT` in `-[NSAppearance performAsCurrentDrawingAppearance:]` <- `-[NSView displayRectIgnoringOpacity:]`) | FAIL (`APP-MACVIM-7`) |
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 5 | ? | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 0 / 15 | ? | ? | ? |

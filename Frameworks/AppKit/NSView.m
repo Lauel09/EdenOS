@@ -792,26 +792,62 @@ static const char kNSViewEnclosingMenuItemKey = 0;
    return NSMakeRect(minx,miny,maxx-minx,maxy-miny);
 }
 
+typedef struct _NSViewFrameNotifSuppress {
+   NSView *view;
+   struct _NSViewFrameNotifSuppress *prev;
+} _NSViewFrameNotifSuppress;
+
+static __thread _NSViewFrameNotifSuppress *s_frameNotifSuppress = NULL;
+
+static BOOL _nsviewIsSuppressingFrameNotif(NSView *view) {
+   for (_NSViewFrameNotifSuppress *node = s_frameNotifSuppress; node != NULL; node = node->prev) {
+      if (node->view == view)
+         return YES;
+   }
+   return NO;
+}
+
 -(void)setFrame:(NSRect)frame {
-  // Cocoa does not post the notification if the frames are equal
-   // Possible that resizeSubviewsWithOldSize is not called if the sizes are equal
-   if(NSEqualRects(_frame,frame))
+   BOOL originWillChange = !NSEqualPoints(_frame.origin, frame.origin);
+   BOOL sizeWillChange = !NSEqualSizes(_frame.size, frame.size);
+
+   if (originWillChange && sizeWillChange) {
+      NSPoint oldOrigin = _frame.origin;
+      NSSize oldSize = _frame.size;
+      _NSViewFrameNotifSuppress suppress = { self, s_frameNotifSuppress };
+      s_frameNotifSuppress = &suppress;
+      [self setFrameOrigin:frame.origin];
+      s_frameNotifSuppress = suppress.prev;
+
+      [self setFrameSize:frame.size];
+
+      if (NSEqualSizes(_frame.size, oldSize) && !NSEqualPoints(_frame.origin, oldOrigin) &&
+          _postsNotificationOnFrameChange && !_nsviewIsSuppressingFrameNotif(self))
+         [[NSNotificationCenter defaultCenter] postNotificationName:NSViewFrameDidChangeNotification object:self];
+   } else {
+      [self setFrameOrigin:frame.origin];
+      [self setFrameSize:frame.size];
+   }
+}
+
+-(void)setFrameSize:(NSSize)size {
+   if(NSEqualSizes(_frame.size, size))
     return;
 
    NSSize oldSize=_bounds.size;
 
     if (_bounds.size.width == 0 || _bounds.size.height == 0 || _frame.size.width == 0 || _frame.size.height == 0) {
         // No valid current bounds or frame size - just update bounds size to match frame size
-        _bounds.size=frame.size;
+        _bounds.size=size;
     } else {
         // Get the bounds->frame transform
         CGAffineTransform transform=concatViewTransform(CGAffineTransformIdentity,self,nil,YES,NO);
         // ... and invert it so we can get the new bounds size from the new frame size
         transform = CGAffineTransformInvert(transform);
 
-        _bounds.size=CGSizeApplyAffineTransform(frame.size, transform);
+        _bounds.size=CGSizeApplyAffineTransform(size, transform);
     }
-    _frame=frame;
+    _frame.size=size;
 
     [_window invalidateCursorRectsForView:self]; // this also invalidates tracking areas
 
@@ -828,22 +864,29 @@ static const char kNSViewEnclosingMenuItemKey = 0;
 
    invalidateTransform(self);
 
-   if(_postsNotificationOnFrameChange)
+   if(_postsNotificationOnFrameChange && !_nsviewIsSuppressingFrameNotif(self))
     [[NSNotificationCenter defaultCenter] postNotificationName:NSViewFrameDidChangeNotification object:self];
 }
 
--(void)setFrameSize:(NSSize)size {
-   NSRect frame=_frame;
-
-   frame.size=size;
-   [self setFrame:frame];
-}
-
 -(void)setFrameOrigin:(NSPoint)origin {
-   NSRect frame=[self frame];
+   if(NSEqualPoints(_frame.origin, origin))
+    return;
 
-   frame.origin=origin;
-   [self setFrame:frame];
+   _frame.origin=origin;
+
+   [_window invalidateCursorRectsForView:self]; // this also invalidates tracking areas
+
+   NSRect layerFrame=_frame;
+
+   if(_superview!=nil)
+       layerFrame=[_superview convertRect:layerFrame toView:nil];
+
+   [_layerContext setFrame:layerFrame];
+
+   invalidateTransform(self);
+
+   if(_postsNotificationOnFrameChange && !_nsviewIsSuppressingFrameNotif(self))
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSViewFrameDidChangeNotification object:self];
 }
 
 -(void)setFrameRotation:(CGFloat)angle {
