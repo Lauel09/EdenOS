@@ -534,20 +534,22 @@ CF_PRIVATE CFDictionaryRef _CFBundleCopyInfoDictionaryInDirectoryWithVersion(CFA
         }
         
         if (infoData) {
-            CFErrorRef error = NULL;
-            result = (CFDictionaryRef)CFPropertyListCreateWithData(alloc, infoData, kCFPropertyListMutableContainers, NULL, &error);
-            if (result) {
-                if (CFDictionaryGetTypeID() == CFGetTypeID(result)) {
-                    CFDictionarySetValue((CFMutableDictionaryRef)result, _kCFBundleInfoPlistURLKey, finalInfoPlistURL);
-                } else {
-                    CFRelease(result);
-                    result = NULL;
+            if (CFDataGetLength(infoData) > 0) {
+                CFErrorRef error = NULL;
+                result = (CFDictionaryRef)CFPropertyListCreateWithData(alloc, infoData, kCFPropertyListMutableContainers, NULL, &error);
+                if (result) {
+                    if (CFDictionaryGetTypeID() == CFGetTypeID(result)) {
+                        CFDictionarySetValue((CFMutableDictionaryRef)result, _kCFBundleInfoPlistURLKey, finalInfoPlistURL);
+                    } else {
+                        CFRelease(result);
+                        result = NULL;
+                    }
+                } else if (error) {
+                    CFDictionaryRef userInfo = CFErrorCopyUserInfo(error);
+                    CFLog(kCFLogLevelError, CFSTR("There was an error parsing the Info.plist for the bundle at URL %@\n %@\n %@"), infoPlistURL, error, userInfo);
+                    if (userInfo) CFRelease(userInfo);
+                    CFRelease(error);
                 }
-            } else if (error) {
-                CFDictionaryRef userInfo = CFErrorCopyUserInfo(error);
-                CFLog(kCFLogLevelError, CFSTR("There was an error parsing the Info.plist for the bundle at URL %@\n %@\n %@"), infoPlistURL, error, userInfo);
-                if (userInfo) CFRelease(userInfo);
-                CFRelease(error);
             }
             
             if (!result) {

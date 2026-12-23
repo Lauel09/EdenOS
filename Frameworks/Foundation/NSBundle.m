@@ -25,6 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSUserDefaults.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSNumber.h>
+#import <Foundation/NSPropertyList.h>
 #import <objc/runtime.h>
 #import <Foundation/NSRaiseException.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -328,7 +329,11 @@ static NSString *NSBundleNSStringFromCFString(CFStringRef cfStr) {
 static NSString *NSBundleNSStringFromCFURL(CFURLRef cfURL) {
     if (cfURL == NULL)
         return nil;
-    CFStringRef cfPath = CFURLCopyFileSystemPath(cfURL, kCFURLPOSIXPathStyle);
+    CFURLRef absURL = CFURLCopyAbsoluteURL(cfURL);
+    CFURLRef targetURL = (absURL != NULL) ? absURL : cfURL;
+    CFStringRef cfPath = CFURLCopyFileSystemPath(targetURL, kCFURLPOSIXPathStyle);
+    if (absURL != NULL)
+        CFRelease(absURL);
     if (cfPath == NULL)
         return nil;
     NSString *result = NSBundleNSStringFromCFString(cfPath);
@@ -893,7 +898,14 @@ static NSMapTable *pathToObject=NULL;
      if(path==nil || ![[NSFileManager defaultManager] fileExistsAtPath:path])
       path=[[_path stringByAppendingPathComponent:@"Info"] stringByAppendingPathExtension:@"plist"];
 
-     _infoDictionary=[[NSDictionary allocWithZone:NULL] initWithContentsOfFile:path];
+     if(path!=nil && [[NSFileManager defaultManager] fileExistsAtPath:path]) {
+      NSData *plistData = [NSData dataWithContentsOfFile:path];
+      if(plistData!=nil && [plistData length]>0) {
+       id parsed = [NSPropertyListSerialization propertyListWithData:plistData options:0 format:NULL error:NULL];
+       if([parsed isKindOfClass:[NSDictionary class]])
+        _infoDictionary = [parsed retain];
+      }
+     }
 
      if(_infoDictionary==nil)
       _infoDictionary=[NSDictionary new];

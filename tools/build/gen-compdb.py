@@ -113,6 +113,7 @@ def main() -> int:
         "-D__APPLE__=1",
         "-D__MACH__=1",
         "-D__clang__=1",
+        "-D__GNUC__=4",
         *tc["arch_defs"],
         f"-I{repo / 'include'}",
     ]
@@ -141,6 +142,9 @@ def main() -> int:
                 inc_sub = os.path.join(dirpath, "include")
                 if os.path.isdir(inc_sub):
                     local_inc.append(f"-I{inc_sub}")
+                cf_dir = str(repo / "Frameworks" / "CoreFoundation")
+                if dirpath == cf_dir or dirpath.startswith(cf_dir + os.sep):
+                    local_inc.extend(["-DCF_BUILDING_CF=1", "-DDEPLOYMENT_TARGET_MACOSX=1"])
                 cmd = [compiler, std_flag, *common_flags, *local_inc, "-c", abs_f]
                 entries.append({
                     "directory": str(repo),

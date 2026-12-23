@@ -153,3 +153,4 @@ tier1 | APP-VSCODIUM-COREHAPTICS-1 | arm64 | sh tools/tests/HB-APP-vscodium-core
 tier1 | APP-VSCODIUM-FORCEFEEDBACK-1 | arm64 | sh tools/tests/HB-APP-vscodium-forcefeedback-gate.sh --arch {ARCH}
 tier1 | APP-MACVIM-6 | arm64 | sh tools/tests/HB-APP-macvim-do-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-54-hexfiend-initial-paint | arm64 | sh tools/tests/HB-P1-LIVE-54-hexfiend-initial-paint-gate.sh --arch {ARCH}
+tier1 | P2-LIVE-28-nsbundle | arm64 | sh tools/tests/HB-P2-LIVE-28-nsbundle-gate.sh --arch {ARCH}
