@@ -91,8 +91,9 @@ cmake --preset "$CMAKE_PRESET"
 echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
 cmake --build --preset "$CMAKE_PRESET" --target sysroot
 
-echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + staged Swift frameworks)"
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (launchd, libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, Security, LaunchServices, HIServices, Network, Foundation, QuartzCore, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + optional Metal/ReportCrash/Swift)"
 set -- \
+    "$SYSROOT_DIR/sbin/launchd" \
     "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
     "$SYSROOT_DIR/usr/lib/libpmenergy.dylib" \
     "$SYSROOT_DIR/usr/lib/libpmsample.dylib" \
@@ -102,7 +103,11 @@ set -- \
     "$SYSROOT_DIR/usr/bin/login" \
     "$SYSROOT_DIR/usr/sbin/mDNSResponder" \
     "$SYSROOT_DIR/System/Library/Frameworks/Security.framework/Versions/A/Security" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices" \
+    "$SYSROOT_DIR/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/HIServices" \
     "$SYSROOT_DIR/System/Library/Frameworks/Network.framework/Versions/A/Network" \
+    "$SYSROOT_DIR/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" \
+    "$SYSROOT_DIR/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore" \
     "$SYSROOT_DIR/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics" \
     "$SYSROOT_DIR/System/Library/Frameworks/Accessibility.framework/Versions/A/Accessibility" \
@@ -121,12 +126,15 @@ set -- \
     "$SYSROOT_DIR/System/Library/Frameworks/AVKit.framework/Versions/A/AVKit" \
     "$SYSROOT_DIR/System/Library/Frameworks/DeviceCheck.framework/Versions/A/DeviceCheck" \
     "$SYSROOT_DIR/System/Library/Frameworks/OSAKit.framework/Versions/A/OSAKit"
-for _opt_fw in _StoreKit_SwiftUI CoreTransferable AppIntents; do
+for _opt_fw in Metal _StoreKit_SwiftUI CoreTransferable AppIntents; do
     _opt_bin="$SYSROOT_DIR/System/Library/Frameworks/${_opt_fw}.framework/Versions/A/${_opt_fw}"
     if [ -f "$_opt_bin" ]; then
         set -- "$@" "$_opt_bin"
     fi
 done
+if [ -f "$SYSROOT_DIR/System/Library/CoreServices/ReportCrash" ]; then
+    set -- "$@" "$SYSROOT_DIR/System/Library/CoreServices/ReportCrash"
+fi
 if [ -f "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib" ]; then
     set -- "$@" "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib"
 fi

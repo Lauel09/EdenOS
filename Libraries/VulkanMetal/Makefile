@@ -2,28 +2,37 @@
 # Builds libeden_vkmetal.dylib (Upstream Darling Indium + Iridium 0BSD over
 # Vulkan 1.3 + Khronos glslang runtime MSL lowering for Metal.framework)
 
-TC       ?= /Users/ariya/eden-os/build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+ROOT     := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
+BUILD    ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(if $(BUILD_ROOT),$(BUILD_ROOT),$(abspath $(ROOT)/../build)))
+_TC_BASE := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
+ifeq ($(wildcard $(_TC_BASE)/usr/bin/clang++),)
+_TC_BASE := $(BUILD)/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+endif
+TC       ?= $(_TC_BASE)/usr/bin
 ARCH     ?= arm64
 
 VK_ARCH  := $(if $(filter amd64 x86_64,$(ARCH)),x86_64,arm64)
-VK_ROOT  ?= /Users/ariya/eden-os/build/vk-$(VK_ARCH)/install
-LLVM_SRC ?= /Users/ariya/eden-os/EdenOS/Developer/Default.xctoolchain/llvm/llvm/include
-LLVM_DIR ?= /Users/ariya/eden-os/build/llvm-$(VK_ARCH)
-INDIUM   ?= $(CURDIR)/../../contrib/indium
+_SYS_ARCH := $(if $(filter amd64 x86_64,$(ARCH)),amd64,arm64)
+VK_ROOT  ?= $(BUILD)/vk-$(VK_ARCH)/install
+LLVM_SRC ?= $(ROOT)/Developer/Default.xctoolchain/llvm/llvm/include
+LLVM_DIR ?= $(BUILD)/llvm-$(VK_ARCH)
+INDIUM   ?= $(ROOT)/contrib/indium
 
-ifeq ($(ARCH),arm64)
+ifeq ($(_SYS_ARCH),arm64)
   TRIPLE    ?= aarch64-apple-darwin19
-  SDK       ?= /Users/ariya/eden-os/build/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-  SYSROOT   ?= /Users/ariya/eden-os/build/sysroot-arm64
+  _DEF_SDK  := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+  SDK       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEF_SDK))
+  SYSROOT   ?= $(if $(SYSROOT_DIR),$(SYSROOT_DIR),$(BUILD)/sysroot-arm64)
   ARCH_CAPS :=
 else
   TRIPLE    ?= x86_64-apple-darwin19
-  SDK       ?= /Users/ariya/eden-os/EdenOS/out/amd64-sdk
-  SYSROOT   ?= /Users/ariya/eden-os/build/sysroot-amd64
-  ARCH_CAPS := -mno-avx -mno-avx2
+  _DEF_SDK  := $(if $(wildcard $(ROOT)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT)/out/amd64-sdk,$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
+  SDK       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEF_SDK))
+  SYSROOT   ?= $(if $(SYSROOT_DIR),$(SYSROOT_DIR),$(BUILD)/sysroot-amd64)
+  ARCH_CAPS := -mno-avx -mno-avx2 -mno-fma
 endif
 
-BUILD_DIR ?= /Users/ariya/eden-os/build/vk-$(VK_ARCH)/vkmetal-build
+BUILD_DIR ?= $(BUILD)/vk-$(VK_ARCH)/vkmetal-build
 GEN_DIR   := $(BUILD_DIR)/generated
 OBJ_DIR   := $(BUILD_DIR)/obj
 TARGET    := $(BUILD_DIR)/libeden_vkmetal.dylib

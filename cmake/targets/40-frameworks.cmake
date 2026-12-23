@@ -176,19 +176,25 @@ foreach(_gfw IN ITEMS ServiceManagement UserNotifications)
     add_custom_target(${_gfw} DEPENDS "${_gfw_stamp}" "${_gfw_bin}")
 endforeach()
 
-# Include Swift-runtime-dependent frameworks in eden-frameworks only when their
-# staged Swift runtime / SwiftUI prerequisites exist so clean-clone cold builds
-# (`--target sysroot`) never fail on unbuilt layers.
-set(_eden_swift_frameworks "")
+eden_add_framework_node(Metal               A CoreFoundation Foundation IOSurface QuartzCore)
+
+# Include optional frameworks whose out-of-tree prerequisites are staged in
+# later layers (Swift runtime / SwiftUI / VulkanMetal) only when those
+# prerequisites exist so clean-clone cold builds (`--target sysroot`) never
+# fail on unbuilt layers.
+set(_eden_optional_frameworks "")
+if(EXISTS "${EDEN_SYSROOT}/usr/lib/libeden_vkmetal.dylib")
+    list(APPEND _eden_optional_frameworks Metal)
+endif()
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCoreFoundation.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftObjectiveC.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswift_Concurrency.dylib")
-    list(APPEND _eden_swift_frameworks AppIntents)
+    list(APPEND _eden_optional_frameworks AppIntents)
     if(EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI"
        AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore")
-        list(APPEND _eden_swift_frameworks _StoreKit_SwiftUI)
+        list(APPEND _eden_optional_frameworks _StoreKit_SwiftUI)
     endif()
 endif()
 
@@ -196,6 +202,6 @@ add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz WebKit Cocoa
-    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit ${_eden_swift_frameworks} GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation
+    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit ${_eden_optional_frameworks} GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation
     CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
 )
