@@ -578,6 +578,22 @@ add_custom_command(
 )
 add_custom_target(eden-visionkit DEPENDS "${_visionkit_fw}")
 
+set(_symbols_fw "${EDEN_SYSROOT}/System/Library/Frameworks/Symbols.framework/Versions/A/Symbols")
+set(_symbols_deps
+    "${CMAKE_SOURCE_DIR}/tools/build-symbols.sh"
+    "${CMAKE_SOURCE_DIR}/Frameworks/Symbols/Symbols.swift"
+    "${CMAKE_SOURCE_DIR}/Frameworks/Symbols/Info.plist"
+)
+add_custom_command(
+    OUTPUT "${_symbols_fw}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        sh "${CMAKE_SOURCE_DIR}/tools/build-symbols.sh" --arch "${_eden_app_arch}"
+    DEPENDS ${_symbols_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Symbols.framework"
+)
+add_custom_target(eden-symbols DEPENDS "${_symbols_fw}")
+
 # Include out-of-tree Swift frameworks in eden-world-extras only when their
 # staged Swift runtime / OpenSSL / SwiftUI prerequisites exist in the sysroot
 # so clean-clone cold builds (`--target sysroot`) never fail on unbuilt layers.
@@ -601,6 +617,9 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
    AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
     list(APPEND _eden_swift_extras eden-visionkit)
+endif()
+if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib")
+    list(APPEND _eden_swift_extras eden-symbols)
 endif()
 
 # Umbrella targets replacing ad-hoc side build scripts

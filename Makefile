@@ -76,6 +76,9 @@ _WORLD_SWIFT_EXTRAS += charts
     exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation)
 _WORLD_SWIFT_EXTRAS += visionkit
 .endif
+.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib)
+_WORLD_SWIFT_EXTRAS += symbols
+.endif
 
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
 	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy libaprutil .WAIT libpmsample \
@@ -117,6 +120,10 @@ charts:
 visionkit:
 	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
 		sh ${.CURDIR}/tools/build-visionkit.sh --arch ${_CUPS_ARCH}
+
+symbols:
+	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+		sh ${.CURDIR}/tools/build-symbols.sh --arch ${_CUPS_ARCH}
 
 # ------------------------------------------------------------------------
 
