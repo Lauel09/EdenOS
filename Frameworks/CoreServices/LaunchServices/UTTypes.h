@@ -41,8 +41,12 @@ CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef inTagClass,
 	CFStringRef inTag, CFStringRef inConformingToUTI);
 CFArrayRef UTTypeCreateAllIdentifiersForTag(CFStringRef inTagClass,
 	CFStringRef inUTI, CFStringRef inConformingToUTI);
+CFArrayRef UTTypeCopyAllTagsWithClass(CFStringRef inUTI,
+	CFStringRef inTagClass);
 CFStringRef UTTypeCopyPreferredTagWithClass(CFStringRef inUTI,
 	CFStringRef inTagClass);
+Boolean UTTypeIsDynamic(CFStringRef inUTI);
+Boolean UTTypeIsDeclared(CFStringRef inUTI);
 
 // Not implemented yet
 CFStringRef UTCreateStringForOSType(OSType inOSType);
