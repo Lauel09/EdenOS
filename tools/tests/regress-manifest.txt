@@ -187,3 +187,4 @@ tier1 | P1-LIVE-55-coreautolayout | arm64 | sh tools/tests/HB-P1-LIVE-55-coreaut
 tier1 | APP-TRANSMISSION-2 | arm64 | sh tools/tests/HB-APP-transmission-2-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-SWIFTCORE-1 | arm64 | sh tools/tests/HB-APP-shared-swiftcore-gate.sh --arch {ARCH}
 tier1 | APP-VLC-1 | arm64 | sh tools/tests/HB-APP-vlc-1-gate.sh --arch {ARCH}
+tier1 | APP-COTEDITOR-STRINGPROCESSING-1 | arm64 | sh tools/tests/HB-APP-coteditor-stringprocessing-gate.sh --arch {ARCH}

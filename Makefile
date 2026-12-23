@@ -102,6 +102,11 @@ _WORLD_SWIFT_EXTRAS += developertoolssupport
     exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers)
 _WORLD_SWIFT_EXTRAS += coretransferable
 .endif
+.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/libicucore.A.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/include/unicode/uregex.h)
+_WORLD_SWIFT_EXTRAS += swift-stringprocessing
+.endif
 
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
 	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy libaprutil .WAIT libpmsample \
@@ -155,6 +160,10 @@ developertoolssupport:
 coretransferable:
 	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
 		sh ${.CURDIR}/tools/build-coretransferable.sh --arch ${_CUPS_ARCH}
+
+swift-stringprocessing:
+	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+		sh ${.CURDIR}/tools/build-swift-string-processing.sh --arch ${_CUPS_ARCH}
 
 # ------------------------------------------------------------------------
 

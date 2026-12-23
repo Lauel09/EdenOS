@@ -632,6 +632,22 @@ add_custom_command(
 )
 add_custom_target(eden-coretransferable DEPENDS "${_ct_fw}")
 
+set(_swift_sp_dylib "${EDEN_SYSROOT}/usr/lib/swift/libswift_StringProcessing.dylib")
+set(_swift_sp_deps
+    "${CMAKE_SOURCE_DIR}/tools/build-swift-string-processing.sh"
+    "${CMAKE_SOURCE_DIR}/Libraries/SwiftOverlays/_StringProcessing/StringProcessingOverlay.swift"
+    "${CMAKE_SOURCE_DIR}/Libraries/SwiftOverlays/_StringProcessing/StringProcessingC.c"
+)
+add_custom_command(
+    OUTPUT "${_swift_sp_dylib}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        sh "${CMAKE_SOURCE_DIR}/tools/build-swift-string-processing.sh" --arch "${_eden_app_arch}"
+    DEPENDS ${_swift_sp_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging libswift_StringProcessing.dylib"
+)
+add_custom_target(eden-swift-stringprocessing DEPENDS "${_swift_sp_dylib}")
+
 # Include out-of-tree Swift frameworks in eden-world-extras only when their
 # staged Swift runtime / OpenSSL / SwiftUI prerequisites exist in the sysroot
 # so clean-clone cold builds (`--target sysroot`) never fail on unbuilt layers.
@@ -678,6 +694,11 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
    AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers")
     list(APPEND _eden_swift_extras eden-coretransferable)
+endif()
+if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/libicucore.A.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/include/unicode/uregex.h")
+    list(APPEND _eden_swift_extras eden-swift-stringprocessing)
 endif()
 
 # Umbrella targets replacing ad-hoc side build scripts
