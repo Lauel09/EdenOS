@@ -33,7 +33,6 @@ typedef struct sui_lock_state {
     int strip_ordered_in;
     uint32_t lock_count;
     uint32_t unlock_count;
-    uint32_t theme_dirty_while_locked;
 } sui_lock_state_t;
 
 typedef struct sui_lock_ops {
@@ -41,7 +40,6 @@ typedef struct sui_lock_ops {
     void (*refresh_materials)(void *ctx);
     void (*render_strip)(void *ctx);
     void (*order_strip_above)(void *ctx);
-    void (*order_strip_out)(void *ctx);
     void (*write_ready)(void *ctx);
 } sui_lock_ops_t;
 
@@ -52,16 +50,10 @@ static inline void sui_lock_state_init(sui_lock_state_t *st, int initially_order
     st->strip_ordered_in = initially_ordered_in ? 1 : 0;
     st->lock_count = 0;
     st->unlock_count = 0;
-    st->theme_dirty_while_locked = 0;
 }
 
 static inline int sui_lock_input_allowed(const sui_lock_state_t *st) {
     return (st != NULL && st->locked == 0) ? 1 : 0;
-}
-
-static inline void sui_lock_note_theme_change(sui_lock_state_t *st) {
-    if (st && st->locked)
-        st->theme_dirty_while_locked = 1;
 }
 
 /* Returns 1 if a state transition occurred, 0 if no-op or invalid. */
@@ -80,14 +72,13 @@ static inline int sui_lock_transition(sui_lock_state_t *st, int want_locked,
             ops->dismiss_overlays(ctx);
         st->locked = 1;
         st->lock_count++;
-        /* Intentionally do NOT call ops->order_strip_out: keep g_wid alive
-         * under SkyLightServer's lock shield so unlock never flashes bare clock. */
+        /* Intentionally keep g_wid ordered in under SkyLightServer's lock shield
+         * so unlock never flashes a bare clock before icons repaint. */
         if (ops && ops->write_ready)
             ops->write_ready(ctx);
     } else {
         st->locked = 0;
         st->unlock_count++;
-        st->theme_dirty_while_locked = 0;
         /* Refresh materials and render the full status strip BEFORE ordering
          * g_wid above so the very first post-unlock frame is fresh and complete. */
         if (ops && ops->refresh_materials)

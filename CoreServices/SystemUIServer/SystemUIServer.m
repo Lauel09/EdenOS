@@ -191,7 +191,7 @@ static uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
 static uint32_t g_harmony_blur = 0;
 static int g_harmony_notify_tok = -1;
 static int g_lock_notify_tok = -1;
-static sui_lock_state_t g_lock_state = {0, 1, 0, 0, 0};
+static sui_lock_state_t g_lock_state = {0, 1, 0, 0};
 static char g_clock_str[24] = "Sat 12:00 AM";
 static char g_date_str[48] = "Saturday, January 1, 2026";
 static char g_tz_str[32] = "UTC";
@@ -1255,7 +1255,6 @@ static void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer,
     g_harmony_accent = acc;
     g_harmony_blur = blur;
     g_theme_change_count++;
-    sui_lock_note_theme_change(&g_lock_state);
     sui_invalidate_sym_cache_locked();
     sui_apply_window_materials_locked();
     sui_render_locked();
@@ -3431,7 +3430,6 @@ static void sui_set_locked_locked(int locked) {
         .refresh_materials = sui_lock_cb_refresh_materials,
         .render_strip = sui_lock_cb_render_strip,
         .order_strip_above = sui_lock_cb_order_above,
-        .order_strip_out = NULL,
         .write_ready = sui_lock_cb_write_ready,
     };
     if (!sui_lock_transition(&g_lock_state, locked, &kLockOps, NULL))
@@ -5033,7 +5031,6 @@ int main(int argc, char **argv) {
             g_harmony_accent = cur_acc;
             g_harmony_blur = cur_blur;
             g_theme_change_count++;
-            sui_lock_note_theme_change(&g_lock_state);
             sui_invalidate_sym_cache_locked();
             sui_apply_window_materials_locked();
             if (g_active_popover != SUI_POPOVER_NONE)
