@@ -53,6 +53,26 @@ NSString * const NSViewFocusDidChangeNotification=@"NSViewFocusDidChangeNotifica
 -(void)_trackingAreasChanged;
 @end
 
+@protocol NSTextInputClient
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange;
+- (void)doCommandBySelector:(SEL)selector;
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange;
+- (void)unmarkText;
+- (NSRange)selectedRange;
+- (NSRange)markedRange;
+- (BOOL)hasMarkedText;
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actualRange;
+- (NSArray *)validAttributesForMarkedText;
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange;
+- (NSUInteger)characterIndexForPoint:(NSPoint)point;
+@optional
+- (NSAttributedString *)attributedString;
+- (CGFloat)fractionOfDistanceThroughGlyphForPoint:(NSPoint)point;
+- (CGFloat)baselineDeltaForCharacterAtIndex:(NSUInteger)anIndex;
+- (NSInteger)windowLevel;
+- (BOOL)drawsVerticallyForCharacterAtIndex:(NSUInteger)charIndex;
+@end
+
 @implementation NSView
 
 static BOOL NSViewLayersEnabled=YES;
@@ -1265,7 +1285,7 @@ static BOOL _nsviewIsSuppressingFrameNotif(NSView *view) {
 static const char kNSViewInputContextKey = 0;
 
 -(NSTextInputContext *)inputContext {
-   Protocol *proto = objc_getProtocol("NSTextInputClient");
+   Protocol *proto = @protocol(NSTextInputClient);
    if (proto == NULL || ![self conformsToProtocol:proto])
       return nil;
 
