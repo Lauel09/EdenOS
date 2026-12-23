@@ -35,6 +35,7 @@
 #define WD_SHELL_COUNT 5
 #define WD_DEFAULT_CRASH_DIR "/Library/Logs/DiagnosticReports"
 #define WD_HDA_BURST_ITERS 16
+#define WD_STARTUP_GRACE_MS 30000ULL
 
 static const char *const kRequiredShellProcs[WD_SHELL_COUNT] = {
     "SkyLightServer", "Dock", "SystemUIServer", "loginwindow", "hidd",
@@ -113,10 +114,25 @@ static size_t wd_diff_procs(wd_shell_slot_t *slots, size_t n_slots, const wd_pro
     return lost;
 }
 
+static size_t wd_find_never_started(const wd_shell_slot_t *slots, size_t n_slots,
+                                    char missing_names[][WD_NAME_LEN], size_t max_missing) {
+    size_t missing = 0;
+    for (size_t i = 0; i < n_slots; i++) {
+        if (!slots[i].seen_ever) {
+            if (missing < max_missing) {
+                snprintf(missing_names[missing], WD_NAME_LEN, "%s", slots[i].name);
+            }
+            missing++;
+        }
+    }
+    return missing;
+}
+
 static int wd_poll_sysctl_procs(wd_proc_entry_t **out_procs, size_t *out_count) {
     int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
     size_t buf_len = 0;
     struct kinfo_proc *kbuf = NULL;
+    int ok = 0;
 
     for (int attempt = 0; attempt < 4; attempt++) {
         if (sysctl(mib, 3, NULL, &buf_len, NULL, 0) != 0) {
@@ -131,12 +147,17 @@ static int wd_poll_sysctl_procs(wd_proc_entry_t **out_procs, size_t *out_count) 
         }
         kbuf = nbuf;
         if (sysctl(mib, 3, kbuf, &buf_len, NULL, 0) == 0) {
+            ok = 1;
             break;
         }
         if (errno != ENOMEM) {
             free(kbuf);
             return -1;
         }
+    }
+    if (!ok) {
+        free(kbuf);
+        return -1;
     }
 
     size_t count = buf_len / sizeof(struct kinfo_proc);
@@ -359,6 +380,23 @@ static int run_selftest(void) {
         fails++;
     }
 
+    /* 7. Never-started shell processes (alive=0/5) must be detected as missing */
+    wd_shell_state_init(slots, WD_SHELL_COUNT, kRequiredShellProcs);
+    size_t l_empty = wd_diff_procs(slots, WD_SHELL_COUNT, NULL, 0, lost_names, WD_SHELL_COUNT);
+    size_t never_started = wd_find_never_started(slots, WD_SHELL_COUNT, lost_names, WD_SHELL_COUNT);
+    (void)wd_diff_procs(slots, WD_SHELL_COUNT, full_snap, WD_SHELL_COUNT, lost_names,
+                        WD_SHELL_COUNT);
+    size_t after_start = wd_find_never_started(slots, WD_SHELL_COUNT, lost_names, WD_SHELL_COUNT);
+    if (l_empty == 0 && never_started == WD_SHELL_COUNT && after_start == 0) {
+        printf("CHECK watchdog-never-started-detect: PASS missing=%zu after_start=%zu\n",
+               never_started, after_start);
+    } else {
+        printf("CHECK watchdog-never-started-detect: FAIL l_empty=%zu missing=%zu "
+               "after_start=%zu\n",
+               l_empty, never_started, after_start);
+        fails++;
+    }
+
     printf("WATCHDOG_SELFTEST=%s FAILS=%d\n", fails == 0 ? "PASS" : "FAIL", fails);
     return fails == 0 ? 0 : 1;
 }
@@ -385,6 +423,7 @@ static int run_watchdog(int duration_s, int interval_ms, bool use_hda, const cha
     uint64_t total_new_crashes = 0;
     uint64_t hda_ops = 0;
     uint64_t hda_errs = 0;
+    bool startup_checked = false;
 
     printf("STRESS_WATCHDOG_START duration=%d interval_ms=%d hda=%s baseline_ips=%d\n", duration_s,
            interval_ms, hda_fd >= 0 ? "active" : "skip", baseline_ips);
@@ -403,6 +442,16 @@ static int run_watchdog(int duration_s, int interval_ms, bool use_hda, const cha
                 total_lost++;
             }
             free(procs);
+        }
+
+        if (!startup_checked && (wd_now_ms() - start_ms) >= WD_STARTUP_GRACE_MS) {
+            size_t missing =
+                wd_find_never_started(slots, WD_SHELL_COUNT, lost_names, WD_SHELL_COUNT);
+            for (size_t i = 0; i < missing && i < WD_SHELL_COUNT; i++) {
+                printf("STRESS_LOST_PROC %s\n", lost_names[i]);
+                total_lost++;
+            }
+            startup_checked = true;
         }
 
         int cur_ips = wd_count_ips_dir(crash_dir);
@@ -429,6 +478,16 @@ static int run_watchdog(int duration_s, int interval_ms, bool use_hda, const cha
         fflush(stdout);
 
         usleep((useconds_t)interval_ms * 1000U);
+    }
+
+    if (!startup_checked) {
+        char missing_names[WD_SHELL_COUNT][WD_NAME_LEN];
+        size_t missing =
+            wd_find_never_started(slots, WD_SHELL_COUNT, missing_names, WD_SHELL_COUNT);
+        for (size_t i = 0; i < missing && i < WD_SHELL_COUNT; i++) {
+            printf("STRESS_LOST_PROC %s\n", missing_names[i]);
+            total_lost++;
+        }
     }
 
     if (hda_fd >= 0) {

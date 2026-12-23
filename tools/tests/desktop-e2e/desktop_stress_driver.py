@@ -45,6 +45,7 @@ SLIDER_Y = 104
 PARK_POS = (900, 655)
 
 EXTRA_CRASH_MARKERS = ("SIGSEGV", "SIGABRT", "EXC_BAD_ACCESS", "EXC_CRASH")
+WATCHDOG_START_RE = re.compile(r"STRESS_WATCHDOG_START\b")
 LOST_PROC_RE = re.compile(r"STRESS_LOST_PROC\s+(\S+)")
 NEW_CRASH_RE = re.compile(r"STRESS_NEW_CRASH\s+(\d+)")
 TICK_RE = re.compile(r"STRESS_TICK\s+")
@@ -88,12 +89,13 @@ class HostLoadWorkers:
 
 
 class SerialStressMonitor:
-    """Incremental serial-log scanner for panics, crashes, lost shell procs, and hangs."""
+    """Line-buffered incremental serial-log scanner for panics, crashes, lost procs, and hangs."""
 
     def __init__(self, serial_path: Path, hang_timeout: float = 45.0) -> None:
         self.serial_path = serial_path
         self.hang_timeout = max(0.05, float(hang_timeout))
         self.offset = 0
+        self.watchdog_started = False
         self.ticks_seen = 0
         self.last_tick_time = time.monotonic()
 
@@ -103,8 +105,11 @@ class SerialStressMonitor:
         data = self.serial_path.read_bytes()
         if len(data) <= self.offset:
             return ""
-        chunk = data[self.offset :]
-        self.offset = len(data)
+        nl = data.rfind(b"\n", self.offset)
+        if nl < 0:
+            return ""
+        chunk = data[self.offset : nl + 1]
+        self.offset = nl + 1
         return chunk.decode("utf-8", errors="replace")
 
     def poll(self, now: Optional[float] = None) -> Optional[Tuple[str, str]]:
@@ -112,6 +117,9 @@ class SerialStressMonitor:
         ts = time.monotonic() if now is None else now
         chunk = self._read_new_text()
         if chunk:
+            if WATCHDOG_START_RE.search(chunk):
+                self.watchdog_started = True
+                self.last_tick_time = ts
             if TICK_RE.search(chunk):
                 self.ticks_seen += len(TICK_RE.findall(chunk))
                 self.last_tick_time = ts
@@ -131,6 +139,10 @@ class SerialStressMonitor:
             for pat in CRASH_PATTERNS + EXTRA_CRASH_MARKERS:
                 if pat in chunk:
                     return ("crash", f"serial matched crash marker: {pat}")
+        elif self.serial_path.exists():
+            pline = panic_line(self.serial_path)
+            if pline is not None:
+                return ("panic", pline)
 
         if ts - self.last_tick_time > self.hang_timeout:
             elapsed = ts - self.last_tick_time
@@ -151,26 +163,24 @@ def preserve_evidence(
     """Preserve serial.log, driver.log, and panic_capture.py artifacts on failure."""
     evidence_dir.mkdir(parents=True, exist_ok=True)
     if reason == "panic" and qmp_sock and qmp_sock.exists() and kernel and kexts:
-        subprocess.run(
-            [
-                sys.executable,
-                str(PANIC_CAPTURE_PY),
-                "--serial",
-                str(serial_path),
-                "--qmp",
-                str(qmp_sock),
-                "--kernel",
-                str(kernel),
-                "--kexts",
-                str(kexts),
-                "--out",
-                str(evidence_dir),
-                "--log",
-                str(driver_log),
-            ],
-            check=False,
-            timeout=240,
-        )
+        cmd = [
+            sys.executable,
+            str(PANIC_CAPTURE_PY),
+            "--serial",
+            str(serial_path),
+            "--qmp",
+            str(qmp_sock),
+            "--kernel",
+            str(kernel),
+            "--kexts",
+            str(kexts),
+            "--out",
+            str(evidence_dir),
+        ]
+        # Avoid shutil.SameFileError in panic_capture.py if driver_log is already inside evidence_dir
+        if driver_log.exists() and driver_log.resolve().parent != evidence_dir.resolve():
+            cmd.extend(["--log", str(driver_log)])
+        subprocess.run(cmd, check=False, timeout=240)
 
     if serial_path.exists():
         dst_serial = evidence_dir / "serial.log"
@@ -343,6 +353,51 @@ def run_self_test(evidence_root: Optional[Path]) -> int:
             )
             if not ok:
                 fails += 1
+
+        # 3. Split-chunk line-buffering check (markers split across serial flushes must not be dropped)
+        split_serial = work_dir / "split_serial.log"
+        split_mon = SerialStressMonitor(split_serial, hang_timeout=10.0)
+        t0 = time.monotonic()
+        split_serial.write_bytes(b"STRESS_WATCHDOG_")
+        r_s0 = split_mon.poll(now=t0)
+        with split_serial.open("ab") as f:
+            f.write(b"START duration=10\nSTRESS_TI")
+        r_s1 = split_mon.poll(now=t0 + 0.01)
+        with split_serial.open("ab") as f:
+            f.write(b"CK t=0 alive=5/5\nSTRESS_LOST_")
+        r_s2 = split_mon.poll(now=t0 + 0.02)
+        with split_serial.open("ab") as f:
+            f.write(b"PROC Dock\n")
+        r_s3 = split_mon.poll(now=t0 + 0.03)
+        split_ok = (
+            r_s0 is None
+            and not (split_mon.watchdog_started and split_mon.ticks_seen == 0 and r_s1 is not None)
+            and split_mon.watchdog_started
+            and split_mon.ticks_seen == 1
+            and r_s2 is None
+            and r_s3 is not None
+            and r_s3[0] == "lost_shell"
+            and "Dock" in r_s3[1]
+        )
+        print(
+            f"CHECK stress-selftest-split-chunk: {'PASS' if split_ok else 'FAIL'} "
+            f"started={split_mon.watchdog_started} ticks={split_mon.ticks_seen} r3={r_s3}"
+        )
+        if not split_ok:
+            fails += 1
+
+        # 4. Same-dir driver_log preservation check (must never raise SameFileError)
+        same_ev = work_dir / "same_dir_ev"
+        same_ev.mkdir(parents=True, exist_ok=True)
+        same_drv = same_ev / "driver.log"
+        same_drv.write_text("driver log inside evidence dir\n", encoding="utf-8")
+        same_ser = work_dir / "same_serial.log"
+        same_ser.write_text("panic(cpu 0): synthetic test\n", encoding="utf-8")
+        preserve_evidence("panic", "synthetic", same_ser, same_drv, same_ev)
+        same_ok = (same_ev / "driver.log").is_file() and (same_ev / "panic.txt").is_file()
+        print(f"CHECK stress-selftest-same-dir-log: {'PASS' if same_ok else 'FAIL'}")
+        if not same_ok:
+            fails += 1
     finally:
         if owns_tmp:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -363,7 +418,9 @@ def run_live(args: argparse.Namespace) -> int:
     breaks = set(filter(None, os.environ.get("EDEN_STRESS_BREAK", "").split(",")))
     evidence_dir = Path(args.evidence_dir)
     evidence_dir.mkdir(parents=True, exist_ok=True)
-    driver_log = evidence_dir / "driver.log"
+    # Keep live driver_log outside evidence_dir so panic_capture.py --log never hits SameFileError
+    drv_tmp = Path(tempfile.mkdtemp(prefix="eden-p2-live52-drv-"))
+    driver_log = drv_tmp / "driver.log"
     serial_path = Path(args.serial)
 
     def log_fn(msg: str) -> None:
@@ -372,10 +429,29 @@ def run_live(args: argparse.Namespace) -> int:
             f.write(line)
 
     qmp, qmp_sock = connect_qmp(args.qmp)
+    qmp_closed = False
     monitor = SerialStressMonitor(serial_path, hang_timeout=args.hang_timeout)
     rng = random.Random(args.seed)
-    deadline = time.monotonic() + args.duration
     round_idx = 0
+
+    def handle_failure(reason: str, detail: str) -> int:
+        nonlocal qmp_closed
+        log_fn(f"FAILURE reason={reason} detail={detail}")
+        if not qmp_closed:
+            qmp.close()
+            qmp_closed = True
+        preserve_evidence(
+            reason,
+            detail,
+            serial_path,
+            driver_log,
+            evidence_dir,
+            qmp_sock=qmp_sock,
+            kernel=Path(args.kernel) if args.kernel else None,
+            kexts=Path(args.kexts) if args.kexts else None,
+        )
+        print(f"CHECK desktop-stress-run: FAIL reason={reason} detail={detail}")
+        return 1
 
     try:
         with HostLoadWorkers(args.host_load_workers):
@@ -383,39 +459,60 @@ def run_live(args: argparse.Namespace) -> int:
                 f"start duration={args.duration}s seed={args.seed} "
                 f"workers={args.host_load_workers} breaks={sorted(breaks)}"
             )
-            while time.monotonic() < deadline:
-                if "panic" in breaks:
-                    failure = ("panic", "EDEN_STRESS_BREAK=panic injected")
-                elif "crash" in breaks:
-                    failure = ("crash", "EDEN_STRESS_BREAK=crash injected")
-                elif "lost_shell" in breaks:
-                    failure = ("lost_shell", "EDEN_STRESS_BREAK=lost_shell injected")
-                elif "hang" in breaks:
-                    failure = ("hang", "EDEN_STRESS_BREAK=hang injected")
-                else:
-                    failure = monitor.poll()
 
+            # Wait for STRESS_WATCHDOG_START (up to hang_timeout) before driving stress rounds
+            start_deadline = time.monotonic() + args.hang_timeout
+            while not monitor.watchdog_started and time.monotonic() < start_deadline:
+                failure = monitor.poll()
                 if failure is not None:
-                    reason, detail = failure
-                    log_fn(f"FAILURE reason={reason} detail={detail}")
-                    preserve_evidence(
-                        reason,
-                        detail,
-                        serial_path,
-                        driver_log,
-                        evidence_dir,
-                        qmp_sock=qmp_sock,
-                        kernel=Path(args.kernel) if args.kernel else None,
-                        kexts=Path(args.kexts) if args.kexts else None,
-                    )
-                    print(f"CHECK desktop-stress-run: FAIL reason={reason} detail={detail}")
-                    return 1
+                    return handle_failure(failure[0], failure[1])
+                time.sleep(0.25)
+            if not monitor.watchdog_started:
+                return handle_failure(
+                    "hang",
+                    f"STRESS_WATCHDOG_START not observed within {args.hang_timeout:.1f}s",
+                )
+
+            deadline = time.monotonic() + args.duration
+            break_injected = False
+            while time.monotonic() < deadline:
+                if breaks and not break_injected:
+                    # Fault injection flows through the real serial stream + monitor.poll()
+                    break_injected = True
+                    if "panic" in breaks:
+                        with serial_path.open("a", encoding="utf-8") as f:
+                            f.write("panic(cpu 0 caller 0x0): EDEN_STRESS_BREAK=panic injected\n")
+                    elif "crash" in breaks:
+                        with serial_path.open("a", encoding="utf-8") as f:
+                            f.write("STRESS_NEW_CRASH 1\n")
+                    elif "lost_shell" in breaks:
+                        with serial_path.open("a", encoding="utf-8") as f:
+                            f.write("STRESS_LOST_PROC SkyLightServer\n")
+                    elif "hang" in breaks:
+                        monitor.last_tick_time = time.monotonic() - args.hang_timeout - 1.0
+
+                failure = monitor.poll()
+                if failure is not None:
+                    return handle_failure(failure[0], failure[1])
 
                 drive_stress_round(qmp, rng, round_idx, args.scale, log_fn)
                 round_idx += 1
                 time.sleep(0.25)
+
+            # Final poll & mandatory watchdog-tick check (even when duration <= hang_timeout)
+            failure = monitor.poll()
+            if failure is not None:
+                return handle_failure(failure[0], failure[1])
+            if monitor.ticks_seen <= 0:
+                return handle_failure(
+                    "hang",
+                    f"watchdog produced 0 STRESS_TICK lines over {args.duration}s",
+                )
     finally:
-        qmp.close()
+        if not qmp_closed:
+            qmp.close()
+            qmp_closed = True
+        shutil.rmtree(drv_tmp, ignore_errors=True)
 
     if breaks:
         print(f"CHECK desktop-stress-run: FAIL EDEN_STRESS_BREAK set ({sorted(breaks)})")
