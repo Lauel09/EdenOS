@@ -195,3 +195,4 @@ tier1 | APP-TRANSMISSION-3 | arm64 | sh tools/tests/HB-APP-transmission-3-gate.s
 tier1 | APP-SUBLIME-TEXT-4 | arm64 | sh tools/tests/HB-APP-sublime-text-4-gate.sh --arch {ARCH}
 tier1 | APP-VLC-ITERM2-CG-1 | arm64 | sh tools/tests/HB-APP-cg-session-fade-gate.sh --arch {ARCH}
 tier1 | APP-VLC-4-coreaudio-hal | arm64 | sh tools/tests/HB-APP-vlc-coreaudio-hal-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-QUARTZCORE-1 | arm64 | sh tools/tests/HB-APP-shared-caopengllayer-render-gate.sh --arch {ARCH}
