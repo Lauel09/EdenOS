@@ -12,8 +12,8 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 | 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 1 / 27 | ? | ? | ? |
 | 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 0 / 28 | ? | ? | ? |
 | 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 11 / 207 | ? | ? | ? |
-| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 9 / 945 | ? | ? | ? |
-| 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 11 / 2539 | ? | ? | ? |
+| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 8 / 939 | ? | ? | ? |
+| 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 10 / 2518 | ? | ? | ? |
 
 `?` = not measured on current `main`; `FAIL (ticket)`; `PASS (commit)`. Earlier app gates do not count here.
 

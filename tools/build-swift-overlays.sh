@@ -16,6 +16,7 @@
 #   - /usr/lib/swift/libswiftMetal.dylib
 #   - /usr/lib/swift/libswiftAppKit.dylib
 #   - /usr/lib/swift/libswiftCoreMedia.dylib
+#   - /usr/lib/swift/libswiftAVFoundation.dylib
 #
 # Usage:
 #   tools/build-swift-overlays.sh [--arch arm64|amd64|both]
@@ -91,6 +92,7 @@ rewrite_swift_deps() {
         libswiftMetal.dylib \
         libswiftAppKit.dylib \
         libswiftCoreMedia.dylib \
+        libswiftAVFoundation.dylib \
         libswift_Concurrency.dylib \
         libswift_StringProcessing.dylib \
         libswift_errno.dylib \
@@ -512,8 +514,45 @@ build_arch() {
     rewrite_swift_deps "$objdir/libswiftCoreMedia.dylib"
     verify_dylib "$objdir/libswiftCoreMedia.dylib" "$slice_arch" "/usr/lib/swift/libswiftCoreMedia.dylib"
 
-    # Stage all 12 overlays into target sysroot (arm64 under buildlock)
-    echo "==> [build-swift-overlays][$arch] Staging 12 overlay dylibs into $swift_sys"
+    # ------------------------------------------------------------------
+    # 13. libswiftAVFoundation.dylib (AVAsyncProperty overlay + AVFoundation.framework re-export)
+    # ------------------------------------------------------------------
+    local avf_fw="$sysroot/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation"
+    [ -f "$avf_fw" ] || { echo "FAIL: missing $avf_fw" >&2; exit 1; }
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/AVFoundation/avfoundation_force_load.c" -o "$objdir/avfoundation_force_load.o"
+
+    mkdir -p "$objdir/AVFoundation.swiftmodule"
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name AVFoundation -import-underlying-module \
+        -emit-module \
+        -emit-module-path "$objdir/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
+        -emit-module-interface-path "$objdir/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/AVFoundation/AVFoundation.swift" -o "$objdir/AVFoundation.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftAVFoundation.dylib \
+        -current_version 2360.79.5 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$avf_fw" \
+        "$objdir/AVFoundation.o" "$objdir/avfoundation_force_load.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$swift_sys/libswift_Concurrency.dylib" \
+        "$objdir/libswiftObjectiveC.dylib" \
+        "$objdir/libswiftCoreFoundation.dylib" \
+        "$objdir/libswiftCoreGraphics.dylib" \
+        "$objdir/libswiftCoreMedia.dylib" \
+        "$objdir/libswiftFoundation.dylib" \
+        "$eden_fdn_fw" \
+        -lobjc -lSystem \
+        -o "$objdir/libswiftAVFoundation.dylib"
+    rewrite_swift_deps "$objdir/libswiftAVFoundation.dylib"
+    verify_dylib "$objdir/libswiftAVFoundation.dylib" "$slice_arch" "/usr/lib/swift/libswiftAVFoundation.dylib"
+
+    # Stage all 13 overlays into target sysroot (arm64 under buildlock)
+    echo "==> [build-swift-overlays][$arch] Staging 13 overlay dylibs into $swift_sys"
     if [ "$arch" = "arm64" ]; then
         acquire_lock
         trap release_lock EXIT
@@ -530,15 +569,20 @@ build_arch() {
         libswiftUniformTypeIdentifiers.dylib \
         libswiftMetal.dylib \
         libswiftAppKit.dylib \
-        libswiftCoreMedia.dylib
+        libswiftCoreMedia.dylib \
+        libswiftAVFoundation.dylib
     do
         cp -f "$objdir/$dylib_name" "$swift_sys/$dylib_name"
     done
-    mkdir -p "$swift_sys/CoreMedia.swiftmodule"
+    mkdir -p "$swift_sys/CoreMedia.swiftmodule" "$swift_sys/AVFoundation.swiftmodule"
     cp -f "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
         "$swift_sys/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
     cp -f "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
         "$swift_sys/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
+    cp -f "$objdir/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
+        "$swift_sys/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
+    cp -f "$objdir/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
+        "$swift_sys/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
     if [ "$arch" = "arm64" ]; then
         release_lock
         trap - EXIT
@@ -689,6 +733,27 @@ build_arch() {
     do
         if ! nm -gU "$swift_sys/libswiftCoreMedia.dylib" | grep -qF " $sym"; then
             echo "FAIL: [$arch] libswiftCoreMedia.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$s12AVFoundation15AVAsyncPropertyC6StatusO11descriptionSSvg' \
+        '_$s12AVFoundation15AVAsyncPropertyC6StatusOMn' \
+        '_$s12AVFoundation15AVAsyncPropertyCMn' \
+        '_$s12AVFoundation18AVAnyAsyncPropertyC11descriptionSSvgTj' \
+        '_$s12AVFoundation22AVPartialAsyncPropertyCAASo7AVAssetCRbzlE8durationAA07AVAsyncD0CyxSo6CMTimeaGvgZ' \
+        '_$sSo29AVAsynchronousKeyValueLoadingP12AVFoundationE6status2ofAC15AVAsyncPropertyC6StatusOyxqd___GAGyxqd__G_tlF' \
+        '_$s12AVFoundation22AVPartialAsyncPropertyCAASo12AVAssetTrackCRbzlE11naturalSizeAA07AVAsyncD0CyxSo6CGSizeVGvgZ' \
+        '_$s12AVFoundation22AVPartialAsyncPropertyCAASo12AVAssetTrackCRbzlE18preferredTransformAA07AVAsyncD0CyxSo08CGAffineH0VGvgZ' \
+        '_$sSo29AVAsynchronousKeyValueLoadingP12AVFoundationE4load_9isolationqd__AC15AVAsyncPropertyCyxqd__G_ScA_pSgYitYaKlF' \
+        '_$sSo29AVAsynchronousKeyValueLoadingP12AVFoundationE4load_9isolationqd__AC15AVAsyncPropertyCyxqd__G_ScA_pSgYitYaKlFTu' \
+        '_$sSo29AVAsynchronousKeyValueLoadingP12AVFoundationE4load___9isolationqd___qd_0_qd_1_qd_1_QptAC15AVAsyncPropertyCyxqd__G_AGyxqd_0_GAGyxqd_1_Gqd_1_QpScA_pSgYitYaKRvd_1_r1_lF' \
+        '_$sSo29AVAsynchronousKeyValueLoadingP12AVFoundationE4load___9isolationqd___qd_0_qd_1_qd_1_QptAC15AVAsyncPropertyCyxqd__G_AGyxqd_0_GAGyxqd_1_Gqd_1_QpScA_pSgYitYaKRvd_1_r1_lFTu' \
+        '__swift_FORCE_LOAD_$_swiftAVFoundation'
+    do
+        if ! nm -gU "$swift_sys/libswiftAVFoundation.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftAVFoundation.dylib missing $sym" >&2
             missing=1
         fi
     done

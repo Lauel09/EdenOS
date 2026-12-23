@@ -104,7 +104,8 @@ static void avp_register_cm_cf_bridge(void) {
                     timeRange:(CMTimeRange)timeRange
              naturalTimeScale:(CMTimeScale)naturalTimeScale
            formatDescriptions:(NSArray *)formatDescriptions
-            estimatedDataRate:(float)estimatedDataRate;
+            estimatedDataRate:(float)estimatedDataRate
+                  naturalSize:(CGSize)naturalSize;
 @end
 
 @implementation AVAssetTrack {
@@ -115,6 +116,8 @@ static void avp_register_cm_cf_bridge(void) {
     CMTimeScale _naturalTimeScale;
     NSArray *_formatDescriptions;
     float _estimatedDataRate;
+    CGSize _naturalSize;
+    CGAffineTransform _preferredTransform;
 }
 
 - (instancetype)initWithAsset:(AVAsset *)asset
@@ -123,7 +126,8 @@ static void avp_register_cm_cf_bridge(void) {
                     timeRange:(CMTimeRange)timeRange
              naturalTimeScale:(CMTimeScale)naturalTimeScale
            formatDescriptions:(NSArray *)formatDescriptions
-            estimatedDataRate:(float)estimatedDataRate {
+            estimatedDataRate:(float)estimatedDataRate
+                  naturalSize:(CGSize)naturalSize {
     self = [super init];
     if (self) {
         _asset = asset;
@@ -133,6 +137,8 @@ static void avp_register_cm_cf_bridge(void) {
         _naturalTimeScale = naturalTimeScale;
         _formatDescriptions = formatDescriptions ?: @[];
         _estimatedDataRate = estimatedDataRate;
+        _naturalSize = naturalSize;
+        _preferredTransform = CGAffineTransformIdentity;
     }
     return self;
 }
@@ -146,6 +152,19 @@ static void avp_register_cm_cf_bridge(void) {
 - (BOOL)isPlayable { return YES; }
 - (BOOL)isEnabled { return YES; }
 - (float)estimatedDataRate { return _estimatedDataRate; }
+- (CGSize)naturalSize { return _naturalSize; }
+- (CGAffineTransform)preferredTransform { return _preferredTransform; }
+
+- (AVKeyValueStatus)statusOfValueForKey:(NSString *)key error:(NSError **)outError {
+    (void)key;
+    if (outError) *outError = nil;
+    return AVKeyValueStatusLoaded;
+}
+
+- (void)loadValuesAsynchronouslyForKeys:(NSArray *)keys completionHandler:(void (^)(void))handler {
+    (void)keys;
+    if (handler) handler();
+}
 
 @end
 
@@ -181,6 +200,17 @@ static void avp_register_cm_cf_bridge(void) {
         if (t.trackID == trackID) return t;
     }
     return nil;
+}
+
+- (AVKeyValueStatus)statusOfValueForKey:(NSString *)key error:(NSError **)outError {
+    (void)key;
+    if (outError) *outError = nil;
+    return AVKeyValueStatusLoaded;
+}
+
+- (void)loadValuesAsynchronouslyForKeys:(NSArray *)keys completionHandler:(void (^)(void))handler {
+    (void)keys;
+    if (handler) handler();
 }
 
 @end
@@ -272,7 +302,8 @@ static void avp_register_cm_cf_bridge(void) {
                                                                 timeRange:range
                                                          naturalTimeScale:scale
                                                        formatDescriptions:fds
-                                                        estimatedDataRate:bitRate];
+                                                        estimatedDataRate:bitRate
+                                                              naturalSize:CGSizeMake((CGFloat)par->width, (CGFloat)par->height)];
                     [tracks addObject:t];
                 } else if (par->codec_type == AVMEDIA_TYPE_AUDIO) {
                     AudioStreamBasicDescription asbd;
@@ -296,7 +327,8 @@ static void avp_register_cm_cf_bridge(void) {
                                                                 timeRange:range
                                                          naturalTimeScale:scale
                                                        formatDescriptions:fds
-                                                        estimatedDataRate:bitRate];
+                                                        estimatedDataRate:bitRate
+                                                              naturalSize:CGSizeZero];
                     [tracks addObject:t];
                 }
             }
@@ -334,7 +366,8 @@ static void avp_register_cm_cf_bridge(void) {
                                                             timeRange:range
                                                      naturalTimeScale:scale
                                                    formatDescriptions:fmtDescs
-                                                    estimatedDataRate:bitRate];
+                                                    estimatedDataRate:bitRate
+                                                          naturalSize:CGSizeZero];
             _tracks = @[track];
             _playable = YES;
             _readable = YES;
@@ -348,6 +381,20 @@ static void avp_register_cm_cf_bridge(void) {
 - (NSArray *)tracks { return _tracks; }
 - (BOOL)isPlayable { return _playable; }
 - (BOOL)isReadable { return _readable; }
+
+- (AVKeyValueStatus)statusOfValueForKey:(NSString *)key error:(NSError **)outError {
+    (void)key;
+    if (_playable) {
+        if (outError) *outError = nil;
+        return AVKeyValueStatusLoaded;
+    }
+    if (outError) {
+        *outError = [NSError errorWithDomain:AVFoundationErrorDomain
+                                        code:-11800
+                                    userInfo:@{ NSLocalizedDescriptionKey: @"Media asset not playable" }];
+    }
+    return AVKeyValueStatusFailed;
+}
 
 @end
 
