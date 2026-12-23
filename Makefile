@@ -92,6 +92,16 @@ _WORLD_SWIFT_EXTRAS += symbols
     exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation)
 _WORLD_SWIFT_EXTRAS += developertoolssupport
 .endif
+.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftFoundation.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCoreFoundation.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswift_Concurrency.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Combine.framework/Versions/A/Combine) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers)
+_WORLD_SWIFT_EXTRAS += coretransferable
+.endif
 
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
 	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy libaprutil .WAIT libpmsample \
@@ -141,6 +151,10 @@ symbols:
 developertoolssupport:
 	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
 		sh ${.CURDIR}/tools/build-developertoolssupport.sh --arch ${_CUPS_ARCH}
+
+coretransferable:
+	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+		sh ${.CURDIR}/tools/build-coretransferable.sh --arch ${_CUPS_ARCH}
 
 # ------------------------------------------------------------------------
 

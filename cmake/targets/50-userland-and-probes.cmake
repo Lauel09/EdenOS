@@ -613,6 +613,25 @@ add_custom_command(
 )
 add_custom_target(eden-developertoolssupport DEPENDS "${_dts_fw}")
 
+set(_ct_fw "${EDEN_SYSROOT}/System/Library/Frameworks/CoreTransferable.framework/Versions/A/CoreTransferable")
+set(_ct_deps
+    "${CMAKE_SOURCE_DIR}/tools/build-coretransferable.sh"
+    "${CMAKE_SOURCE_DIR}/Frameworks/CoreTransferable/CoreTransferable.swift"
+    "${CMAKE_SOURCE_DIR}/Frameworks/CoreTransferable/Info.plist"
+)
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+    list(APPEND _ct_deps Foundation)
+endif()
+add_custom_command(
+    OUTPUT "${_ct_fw}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        sh "${CMAKE_SOURCE_DIR}/tools/build-coretransferable.sh" --arch "${_eden_app_arch}"
+    DEPENDS ${_ct_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging CoreTransferable.framework"
+)
+add_custom_target(eden-coretransferable DEPENDS "${_ct_fw}")
+
 # Include out-of-tree Swift frameworks in eden-world-extras only when their
 # staged Swift runtime / OpenSSL / SwiftUI prerequisites exist in the sysroot
 # so clean-clone cold builds (`--target sysroot`) never fail on unbuilt layers.
@@ -649,6 +668,16 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCoreFoundation.dylib"
    AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
     list(APPEND _eden_swift_extras eden-developertoolssupport)
+endif()
+if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCoreFoundation.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswift_Concurrency.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
+   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers")
+    list(APPEND _eden_swift_extras eden-coretransferable)
 endif()
 
 # Umbrella targets replacing ad-hoc side build scripts
