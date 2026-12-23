@@ -33,7 +33,8 @@ done
 
 case "$ARCH_MODE" in
     arm64|amd64|both) ;;
-    *) echo "FAIL: invalid --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
+    x86_64) ARCH_MODE="amd64" ;;
+    *) echo "FAIL: invalid --arch '$ARCH_MODE' (expected arm64|amd64|x86_64|both)" >&2; exit 2 ;;
 esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -47,6 +48,7 @@ CK_ROOT="$ROOT/Frameworks/CryptoKit"
 [ -f "$CK_ROOT/CryptoKit.swift" ] || { echo "FAIL: missing $CK_ROOT/CryptoKit.swift" >&2; exit 1; }
 
 acquire_lock() {
+    mkdir -p "$(dirname "$LOCK")"
     _i=0
     while ! mkdir "$LOCK" 2>/dev/null; do
         _i=$((_i + 1))
@@ -86,12 +88,16 @@ verify_dylib() {
     _dylib="$1"
     _expected_arch="$2"
     _expected_id="$3"
+    _verify_arch="$_expected_arch"
+    if [ "$_verify_arch" = "x86_64" ]; then
+        _verify_arch="amd64"
+    fi
 
     _got_arch=$(lipo -archs "$_dylib")
     [ "$_got_arch" = "$_expected_arch" ] || { echo "FAIL: $_dylib arch=$_got_arch != $_expected_arch" >&2; exit 1; }
     _got_id=$(otool -D "$_dylib" | tail -n +2 | head -n 1)
     [ "$_got_id" = "$_expected_id" ] || { echo "FAIL: $_dylib id=$_got_id != $_expected_id" >&2; exit 1; }
-    if otool -L "$_dylib" | tail -n +2 | grep -qE "homebrew|/usr/local|@rpath|/Library/Developer|/Applications/Xcode"; then
+    if otool -L "$_dylib" | tail -n +2 | grep -qE "homebrew|/usr/local|/Users/|@rpath|/Library/Developer|/Applications/Xcode"; then
         echo "FAIL: $_dylib has forbidden linkage:" >&2
         otool -L "$_dylib" >&2
         exit 1
@@ -101,6 +107,7 @@ verify_dylib() {
         otool -L "$_dylib" >&2
         exit 1
     fi
+    sh "$ROOT/tools/fleet/verify-bin.sh" "$_verify_arch" "$_dylib"
 }
 
 build_arch() {
@@ -118,7 +125,7 @@ build_arch() {
         _slice_arch="x86_64"
         _target="x86_64-apple-macos14.0"
         _cc_extra="-march=penryn -mno-avx -mno-avx2 -mno-fma"
-        _swift_extra="-Xcc -march=penryn -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma"
+        _swift_extra="-Xcc -march=penryn -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
     fi
 
     _swift_sys="$_sysroot/usr/lib/swift"
@@ -185,10 +192,8 @@ build_arch() {
     _mod_sdk="$_sdk_fw_dir/Versions/A/Modules/CryptoKit.swiftmodule"
 
     echo "==> [build-cryptokit][$_arch] Staging into $_sysroot and $_sdk_stage"
-    if [ "$_arch" = "arm64" ]; then
-        acquire_lock
-        trap release_lock EXIT
-    fi
+    acquire_lock
+    trap release_lock EXIT
 
     if [ -L "$_sdk_fw_dir" ]; then
         rm -f "$_sdk_fw_dir"
@@ -213,10 +218,8 @@ build_arch() {
     ln -sfn A "$_sdk_fw_dir/Versions/Current"
     ln -sfn Versions/Current/Modules "$_sdk_fw_dir/Modules"
 
-    if [ "$_arch" = "arm64" ]; then
-        release_lock
-        trap - EXIT
-    fi
+    release_lock
+    trap - EXIT
 
     # 5. Audit all 40 iterm2 CryptoKit ABI symbols
     echo "==> [build-cryptokit][$_arch] Auditing 40 exported ABI symbols"

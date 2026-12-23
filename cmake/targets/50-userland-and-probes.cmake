@@ -510,35 +510,66 @@ add_custom_command(
 add_custom_target(eden-login DEPENDS "${_login_bin}")
 
 set(_cryptokit_fw "${EDEN_SYSROOT}/System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit")
+set(_cryptokit_deps
+    "${CMAKE_SOURCE_DIR}/tools/build-cryptokit.sh"
+    "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/CKOpenSSLBridge.h"
+    "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/CKOpenSSLBridge.c"
+    "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/CryptoKit.swift"
+    "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/module.modulemap"
+    "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/Info.plist"
+)
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+    list(APPEND _cryptokit_deps Foundation)
+endif()
 add_custom_command(
     OUTPUT "${_cryptokit_fw}"
     COMMAND ${CMAKE_COMMAND} -E env
         "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
         sh "${CMAKE_SOURCE_DIR}/tools/build-cryptokit.sh" --arch "${_eden_app_arch}"
-    DEPENDS
-        "${CMAKE_SOURCE_DIR}/tools/build-cryptokit.sh"
-        "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/CKOpenSSLBridge.h"
-        "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/CKOpenSSLBridge.c"
-        "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/CryptoKit.swift"
-        "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/module.modulemap"
-        "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/Info.plist"
+    DEPENDS ${_cryptokit_deps}
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging CryptoKit.framework"
 )
 add_custom_target(eden-cryptokit DEPENDS "${_cryptokit_fw}")
 
 set(_charts_fw "${EDEN_SYSROOT}/System/Library/Frameworks/Charts.framework/Versions/A/Charts")
+set(_charts_deps
+    "${CMAKE_SOURCE_DIR}/tools/build-charts.sh"
+    "${CMAKE_SOURCE_DIR}/Frameworks/Charts/Charts.swift"
+    "${CMAKE_SOURCE_DIR}/Frameworks/Charts/Info.plist"
+)
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+    list(APPEND _charts_deps Foundation)
+endif()
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics")
+    list(APPEND _charts_deps CoreGraphics)
+endif()
 add_custom_command(
     OUTPUT "${_charts_fw}"
     COMMAND ${CMAKE_COMMAND} -E env
         "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
         sh "${CMAKE_SOURCE_DIR}/tools/build-charts.sh" --arch "${_eden_app_arch}"
-    DEPENDS
-        "${CMAKE_SOURCE_DIR}/tools/build-charts.sh"
-        "${CMAKE_SOURCE_DIR}/Frameworks/Charts/Charts.swift"
-        "${CMAKE_SOURCE_DIR}/Frameworks/Charts/Info.plist"
+    DEPENDS ${_charts_deps}
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Charts.framework"
 )
 add_custom_target(eden-charts DEPENDS "${_charts_fw}")
+
+# Include out-of-tree Swift frameworks in eden-world-extras only when their
+# staged Swift runtime / OpenSSL / SwiftUI prerequisites exist in the sysroot
+# so clean-clone cold builds (`--target sysroot`) never fail on unbuilt layers.
+set(_eden_swift_extras "")
+if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/libcrypto.3.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/include/openssl/evp.h")
+    list(APPEND _eden_swift_extras eden-cryptokit)
+endif()
+if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI"
+   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore"
+   AND EXISTS "${EDEN_BUILD_DIR}/sdk-edenos-${_eden_app_arch}/System/Library/Frameworks/SwiftUI.framework/Versions/A/Modules"
+   AND EXISTS "${EDEN_BUILD_DIR}/obj-swiftui-${_eden_app_arch}/spi_inc")
+    list(APPEND _eden_swift_extras eden-charts)
+endif()
 
 # Umbrella targets replacing ad-hoc side build scripts
 add_custom_target(B2-targets DEPENDS Security CoreServices ${_eden_b2_probes})
@@ -553,7 +584,8 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
-    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-cryptokit eden-charts eden-login
+    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-login
+    ${_eden_swift_extras}
     eden-ipconfigd
     eden-app-pulse eden-app-beacon eden-app-system-settings
     cftest rngtest xpctest mathtest fdntest

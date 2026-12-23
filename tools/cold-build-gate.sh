@@ -91,11 +91,12 @@ cmake --preset "$CMAKE_PRESET"
 echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
 cmake --build --preset "$CMAKE_PRESET" --target sysroot
 
-echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libcups, login, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback)"
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libaprutil, libcups, login, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit)"
 sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" \
     "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
     "$SYSROOT_DIR/usr/lib/libpmenergy.dylib" \
     "$SYSROOT_DIR/usr/lib/libpmsample.dylib" \
+    "$SYSROOT_DIR/usr/lib/libaprutil-1.0.dylib" \
     "$SYSROOT_DIR/usr/lib/libcups.2.dylib" \
     "$SYSROOT_DIR/usr/bin/login" \
     "$SYSROOT_DIR/System/Library/Frameworks/Security.framework/Versions/A/Security" \
@@ -105,7 +106,11 @@ sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" \
     "$SYSROOT_DIR/System/Library/Frameworks/Accessibility.framework/Versions/A/Accessibility" \
     "$SYSROOT_DIR/System/Library/Frameworks/GameController.framework/Versions/A/GameController" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreHaptics.framework/Versions/A/CoreHaptics" \
-    "$SYSROOT_DIR/System/Library/Frameworks/ForceFeedback.framework/Versions/A/ForceFeedback"
+    "$SYSROOT_DIR/System/Library/Frameworks/ForceFeedback.framework/Versions/A/ForceFeedback" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreBluetooth.framework/Versions/A/CoreBluetooth" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreML.framework/Versions/A/CoreML" \
+    "$SYSROOT_DIR/System/Library/Frameworks/SecurityInterface.framework/Versions/A/SecurityInterface" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CryptoTokenKit.framework/Versions/A/CryptoTokenKit"
 
 elapsed=$(( $(date +%s) - start ))
 echo "==> cold-build-gate [$ARCH]: cold build succeeded in ${elapsed}s"

@@ -53,9 +53,26 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # the test programs) alongside Developer, so they compiled against an SDK
 # whose headers were still being installed and unifdef'd.  Each stage still
 # parallelises internally; the leaf programs after BSD build concurrently.
+.if "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"
+_CUPS_ARCH = amd64
+.else
+_CUPS_ARCH = arm64
+.endif
+_WORLD_SWIFT_EXTRAS =
+.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftFoundation.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/libcrypto.3.dylib)
+_WORLD_SWIFT_EXTRAS += cryptokit
+.endif
+.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore)
+_WORLD_SWIFT_EXTRAS += charts
+.endif
+
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
 	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy libaprutil .WAIT libpmsample \
-	.WAIT Frameworks .WAIT libcups cryptokit charts .WAIT BSD .WAIT login \
+	.WAIT Frameworks .WAIT libcups ${_WORLD_SWIFT_EXTRAS} .WAIT BSD .WAIT login \
 	zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
 
 # zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-
@@ -78,11 +95,6 @@ libaprutil:
 login:
 	${MAKE} -C ${.CURDIR}/BSD/usr.bin/login all
 
-.if "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"
-_CUPS_ARCH = amd64
-.else
-_CUPS_ARCH = arm64
-.endif
 libcups:
 	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_SDKROOT=${EDEN_SDKROOT} \
 		sh ${.CURDIR}/tools/build-cups.sh --arch ${_CUPS_ARCH}
