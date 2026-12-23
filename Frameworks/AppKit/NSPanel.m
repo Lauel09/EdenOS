@@ -108,6 +108,32 @@ int NSRunCriticalAlertPanel(NSString *title, NSString *msgFormat, NSString *defa
     return NSRunAlertPanel(title, msgFormat, defaultButton, alternateButton, otherButton);
 }
 
+id NSGetAlertPanel(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
+    NSString *message = nil;
+    if (msgFormat != nil) {
+        va_list arguments;
+        va_start(arguments, otherButton);
+        message = [[[NSString alloc] initWithFormat:msgFormat arguments:arguments] autorelease];
+        va_end(arguments);
+    }
+    return [[NSAlertPanel alloc] initWithTitle:title
+                                       message:message
+                                 defaultButton:defaultButton
+                               alternateButton:alternateButton
+                                   otherButton:otherButton
+                                         sheet:NO];
+}
+
+void NSReleaseAlertPanel(id alertPanel) {
+    if (alertPanel == nil) {
+        return;
+    }
+    if ([alertPanel respondsToSelector:@selector(orderOut:)]) {
+        [alertPanel orderOut:nil];
+    }
+    [alertPanel release];
+}
+
 void NSBeginAlertSheet(NSString *title,NSString *defaultButton,NSString *alternateButton,NSString *otherButton,NSWindow *window, id modalDelegate,SEL didEndSelector,SEL didDismissSelector,void *contextInfo,NSString *format,...) {
    va_list          arguments;
    NSString        *message;

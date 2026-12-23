@@ -16,6 +16,7 @@ NSString * const NSAccessibilityContentsAttribute = @"AXContents";
 NSString * const NSAccessibilityDescriptionAttribute = @"AXDescription";
 NSString * const NSAccessibilityEnabledAttribute = @"AXEnabled";
 NSString * const NSAccessibilityFocusedAttribute = @"AXFocused";
+NSString * const NSAccessibilityFullScreenButtonAttribute = @"AXFullScreenButton";
 NSString * const NSAccessibilityHelpAttribute = @"AXHelp";
 NSString * const NSAccessibilityMaxValueAttribute = @"AXMaxValue";
 NSString * const NSAccessibilityMinValueAttribute = @"AXMinValue";

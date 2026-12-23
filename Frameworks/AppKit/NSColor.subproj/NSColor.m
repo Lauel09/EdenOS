@@ -23,6 +23,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreUI/CoreUI.h>
 #import <math.h>
 
+NSString * const NSControlTintDidChangeNotification = @"NSControlTintDidChangeNotification";
+
 /* Apple's ICC transform sRGB -> Generic Gamma 2.2 Gray (host probe:
  * D2-host-values.txt).  Matrix row Y from Apple's sRGB Profile.icc
  * rXYZ/gXYZ/bXYZ; both profiles use the sRGB tone-response curve, so the

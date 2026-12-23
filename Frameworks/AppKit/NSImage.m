@@ -57,8 +57,10 @@ NSImageName const NSImageNameTouchBarBookmarksTemplate = @"NSTouchBarBookmarksTe
 NSImageName const NSImageNameTouchBarGoDownTemplate = @"NSTouchBarGoDownTemplate";
 NSImageName const NSImageNameTouchBarGoUpTemplate = @"NSTouchBarGoUpTemplate";
 NSImageName const NSImageNameCaution = @"NSCaution";
+NSImageName const NSImageNameComputer = @"NSComputer";
 NSImageName const NSImageNameFolder = @"NSFolder";
 NSImageName const NSImageNameMultipleDocuments = @"NSMultipleDocuments";
+NSImageName const NSImageNameNetwork = @"NSNetwork";
 NSImageName const NSImageNameQuickLookTemplate = @"NSQuickLookTemplate";
 NSImageName const NSImageNameShareTemplate = @"NSShareTemplate";
 NSImageName const NSImageNameStatusAvailable = @"NSStatusAvailable";
@@ -269,6 +271,10 @@ static NSString *_edenFallbackSymbolForImageName(NSString *name, BOOL *outIsTemp
         if (outIsTemplate) *outIsTemplate = NO;
         return @"exclamationmark.triangle.fill";
     }
+    if ([name isEqualToString:NSImageNameComputer]) {
+        if (outIsTemplate) *outIsTemplate = NO;
+        return @"desktopcomputer";
+    }
     if ([name isEqualToString:NSImageNameFolder]) {
         if (outIsTemplate) *outIsTemplate = NO;
         return @"folder.fill";
@@ -276,6 +282,10 @@ static NSString *_edenFallbackSymbolForImageName(NSString *name, BOOL *outIsTemp
     if ([name isEqualToString:NSImageNameMultipleDocuments]) {
         if (outIsTemplate) *outIsTemplate = NO;
         return @"doc.on.doc";
+    }
+    if ([name isEqualToString:NSImageNameNetwork]) {
+        if (outIsTemplate) *outIsTemplate = NO;
+        return @"network";
     }
     if ([name isEqualToString:NSImageNameQuickLookTemplate]) {
         if (outIsTemplate) *outIsTemplate = YES;

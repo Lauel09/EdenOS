@@ -12,6 +12,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 NSString * const NSWorkspaceWillPowerOffNotification=@"NSWorkspaceWillPowerOffNotification";
 NSString * const NSWorkspaceDidWakeNotification=@"NSWorkspaceDidWakeNotification";
 NSString * const NSWorkspaceWillSleepNotification=@"NSWorkspaceWillSleepNotification";
+NSString * const NSWorkspaceDidActivateApplicationNotification=@"NSWorkspaceDidActivateApplicationNotification";
+NSString * const NSWorkspaceDidTerminateApplicationNotification=@"NSWorkspaceDidTerminateApplicationNotification";
+NSString * const NSWorkspaceDidMountNotification=@"NSWorkspaceDidMountNotification";
+NSString * const NSWorkspaceDidUnmountNotification=@"NSWorkspaceDidUnmountNotification";
+NSString * const NSWorkspaceApplicationKey=@"NSWorkspaceApplicationKey";
 
 NSString * const NSWorkspaceRecycleOperation=@"NSWorkspaceRecycleOperation";
 

@@ -21,6 +21,8 @@ typedef NS_ENUM(NSInteger, NSColorType) {
     NSColorTypeCatalog
 };
 
+APPKIT_EXPORT NSString *const NSControlTintDidChangeNotification;
+
 @interface NSColor : NSObject <NSCopying, NSSecureCoding>
 
 + (NSColor *)highlightColor;

@@ -17,6 +17,11 @@ typedef NSUInteger NSWorkspaceLaunchOptions;
 APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidWakeNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceWillSleepNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceDidActivateApplicationNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceDidTerminateApplicationNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceDidMountNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceDidUnmountNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceApplicationKey;
 
 APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;
 

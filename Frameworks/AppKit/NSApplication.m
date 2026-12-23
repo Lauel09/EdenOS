@@ -3612,6 +3612,13 @@ static void _NSApplicationUncaughtExceptionHandler(NSException *exception) {
           [exception name], [exception reason]);
 }
 
+BOOL NSApplicationLoad(void) {
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    [NSApplication sharedApplication];
+    [pool drain];
+    return YES;
+}
+
 int NSApplicationMain(int argc, const char *argv[]) {
     __NSInitializeProcess(argc, argv);
 
