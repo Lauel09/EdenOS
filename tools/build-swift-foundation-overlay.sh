@@ -209,7 +209,30 @@ if [ "\$is_fdn_link" -eq 1 ]; then
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSKAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSKADMc' \
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSkAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSkADMc' \
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSTAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSTADMc' \
-        '-Wl,-alias,_\$s10Foundation14SortComparatorP7compareyAA16ComparisonResultO8ComparedQz_AHtFTq,_\$s10Foundation14SortComparatorP7compareySo18NSComparisonResultV8ComparedQz_AHtFTq'
+        '-Wl,-alias,_\$s10Foundation14SortComparatorP7compareyAA16ComparisonResultO8ComparedQz_AHtFTq,_\$s10Foundation14SortComparatorP7compareySo18NSComparisonResultV8ComparedQz_AHtFTq' \
+        '-Wl,-alias,_\$s10Foundation11FormatStylePA2A3URLVAAEABVRszrlE3urlAFvgZ,_\$s10Foundation11FormatStylePA2A3URLVABVRszrlE3urlAFvgZ' \
+        '-Wl,-alias,_\$s10Foundation11FormatStylePA2A4DateVAAEABVRszrlE8dateTimeAFvgZ,_\$s10Foundation11FormatStylePA2A4DateVABVRszrlE8dateTimeAFvgZ' \
+        '-Wl,-alias,_\$s10Foundation11FormatStylePA2A4DateVAAEABVRszrlE8dateTimeAFvgZ,_\$s10Foundation20ParseableFormatStylePA2A4DateV0cD0VRszrlE8dateTimeAGvgZ' \
+        '-Wl,-alias,_\$s10Foundation3URLVAAE11FormatStyleV22ComponentDisplayOptionV5neverAGvgZ,_\$s10Foundation3URLV11FormatStyleV22ComponentDisplayOptionV5neverAGvgZ' \
+        '-Wl,-alias,_\$s10Foundation3URLVAAE11FormatStyleV22ComponentDisplayOptionVMa,_\$s10Foundation3URLV11FormatStyleV22ComponentDisplayOptionVMa' \
+        '-Wl,-alias,_\$s10Foundation3URLVAAE11FormatStyleV6schemeyA2E22ComponentDisplayOptionVF,_\$s10Foundation3URLV11FormatStyleV6schemeyA2E22ComponentDisplayOptionVF' \
+        '-Wl,-alias,_\$s10Foundation3URLVAAE11FormatStyleVAadAMc,_\$s10Foundation3URLV11FormatStyleVAadAMc' \
+        '-Wl,-alias,_\$s10Foundation3URLVAAE11FormatStyleVMa,_\$s10Foundation3URLV11FormatStyleVMa' \
+        '-Wl,-alias,_\$s10Foundation3URLVAAE9formattedy12FormatOutputQzxAA0D5StyleRzAC0D5InputRtzlF,_\$s10Foundation3URLV9formattedy12FormatOutputQzxAA0D5StyleRzAC0D5InputRtzlF' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV04TimeD0V7omittedAGvgZ,_\$s10Foundation4DateV11FormatStyleV04TimeD0V7omittedAGvgZ' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV04TimeD0V9shortenedAGvgZ,_\$s10Foundation4DateV11FormatStyleV04TimeD0V9shortenedAGvgZ' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV04TimeD0VMa,_\$s10Foundation4DateV11FormatStyleV04TimeD0VMa' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV04TimeD0VMn,_\$s10Foundation4DateV11FormatStyleV04TimeD0VMn' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV0bD0V11abbreviatedAGvgZ,_\$s10Foundation4DateV11FormatStyleV0bD0V11abbreviatedAGvgZ' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV0bD0V4longAGvgZ,_\$s10Foundation4DateV11FormatStyleV0bD0V4longAGvgZ' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV0bD0V7omittedAGvgZ,_\$s10Foundation4DateV11FormatStyleV0bD0V7omittedAGvgZ' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV0bD0VMa,_\$s10Foundation4DateV11FormatStyleV0bD0VMa' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV0bD0VMn,_\$s10Foundation4DateV11FormatStyleV0bD0VMn' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV4date4time6locale8calendar0F4Zone21capitalizationContextA2E0bD0VSg_AE04TimeD0VSgAA6LocaleVAA8CalendarVAA0lI0VAA0cd14CapitalizationK0VtcfC,_\$s10Foundation4DateV11FormatStyleV4date4time6locale8calendar0F4Zone21capitalizationContextA2E0bD0VSg_AE04TimeD0VSgAA6LocaleVAA8CalendarVAA0lI0VAA0cd14CapitalizationK0VtcfC' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV6formatySSACF,_\$s10Foundation4DateV11FormatStyleV6formatySSACF' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleVAadAMc,_\$s10Foundation4DateV11FormatStyleVAadAMc' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleVMa,_\$s10Foundation4DateV11FormatStyleVMa' \
+        '-Wl,-alias,_\$s10Foundation4DateVAAE9formatted4date4timeSSAcAE11FormatStyleV0bG0V_AH04TimeG0VtF,_\$s10Foundation4DateV9formatted4date4timeSSAC11FormatStyleV0bG0V_AH04TimeG0VtF'
 fi
 exec "$cc_wrap" "\$@"
 EOF
@@ -553,6 +576,20 @@ BRIDGE_EOF
         "$SRC_DIR/EdenFoundationOverlayP7.swift" \
         -o "$objdir/EdenFoundationCotEditor4P8.o"
 
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
+        -module-name Foundation -import-underlying-module \
+        -I "$swift_sys" \
+        -I "$combine_mod" \
+        -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c -primary-file "$SRC_DIR/EdenFoundationCotEditor5P8.swift" \
+        "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
+        "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \
+        "$SRC_DIR/EdenFoundationCotEditor3P8.swift" \
+        "$SRC_DIR/EdenFoundationCotEditor4P8.swift" \
+        "$SRC_DIR/EdenFoundationOverlayP7.swift" \
+        -o "$objdir/EdenFoundationCotEditor5P8.o"
+
     local fdn_extra_objs=""
     if [ -f "$SWIFT_SRC/overlay-src/EdenFoundationBridgeExtra.swift" ]; then
         "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
@@ -586,7 +623,8 @@ BRIDGE_EOF
         "$objdir/EdenFoundationCotEditor1P8.o" \
         "$objdir/EdenFoundationCotEditor2P8.o" \
         "$objdir/EdenFoundationCotEditor3P8.o" \
-        "$objdir/EdenFoundationCotEditor4P8.o"
+        "$objdir/EdenFoundationCotEditor4P8.o" \
+        "$objdir/EdenFoundationCotEditor5P8.o"
 
     relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
 
@@ -732,7 +770,12 @@ BRIDGE_EOF
         '_$sSo8NSObjectC10FoundationE26KeyValueObservingPublisherVy_xq_G7Combine0F0ACMc' \
         '_$sSo20NSNotificationCenterC10FoundationE16MainActorMessageMp' \
         '_$sSo20NSNotificationCenterC10FoundationE16ObservationTokenVMa' \
-        '_$sSo13NSFileManagerC10FoundationE32UbiquityIdentityDidChangeMessageVMa'
+        '_$sSo13NSFileManagerC10FoundationE32UbiquityIdentityDidChangeMessageVMa' \
+        '_$s10Foundation20ByteCountFormatStyleVMa' \
+        '_$s10Foundation15ListFormatStyleVMn' \
+        '_$s10Foundation3URLV11FormatStyleVMa' \
+        '_$s10Foundation4DateV11FormatStyleVMa' \
+        '_$sSz10FoundationE9formattedSSyF'
     do
         if ! nm -gU "$eden_fdn_fw" | grep -qF " $sym"; then
             echo "FAIL: [$arch] Foundation.framework missing $sym" >&2
