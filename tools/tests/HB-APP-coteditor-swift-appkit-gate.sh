@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 # HB-APP-coteditor-swift-appkit-gate.sh
-# Host-first + live arm64 HVF differential parity gate for APP-COTEDITOR-SWIFT-APPKIT-1
-# (libswiftAppKit.dylib Swift AppKit overlay symbols for CotEditor 6.2.4).
+# Host-first + live arm64 HVF differential parity gate for APP-COTEDITOR-SWIFT-APPKIT-2
+# (libswiftAppKit.dylib Swift AppKit overlay symbols for CotEditor 7.2.1).
 #
 # Usage:
 #   sh tools/tests/HB-APP-coteditor-swift-appkit-gate.sh [--arch arm64] [--host-only] [--guest]
@@ -60,7 +60,7 @@ GATE_OUT_DEFAULT="/tmp/eden-gate-APP-COTEDITOR-SWIFT-APPKIT"
 GATE_OUT="${GATE_OUT:-$GATE_OUT_DEFAULT}"
 gate_init "APP-COTEDITOR-SWIFT-APPKIT" "$@"
 
-PROBE_SRC="$GATE_ROOT/tools/tests/apitests/appkit/app_coteditor_swift_appkit_test.swift"
+PROBE_SRC="$GATE_ROOT/tools/tests/apitests/swift/app_coteditor_swift_appkit_test.swift"
 HOST_BIN="$GATE_OUT/host-probe"
 HOST_OUT="$GATE_OUT/host.out"
 HOST_SDK=$(xcrun --show-sdk-path)
@@ -262,13 +262,7 @@ for line in out.splitlines():
 
 with open(audit_json) as f:
     d = json.load(f)
-syms = [s for s in d.get("missing_by_library", {}).get("AppKit", []) if s.startswith("_$s")]
-target = [
-    s for s in syms
-    if "AttributeScopes" not in s
-    and "AttributeDynamicLookup" not in s
-    and "DeveloperToolsSupport" not in s
-]
+target = [s for s in d.get("missing_by_library", {}).get("AppKit", []) if s.startswith("_$s")]
 missing = [s for s in target if s not in defined]
 if missing:
     print(f"OVERLAY-EXPORT-FAIL missing={len(missing)}/{len(target)}: {missing[:10]}", file=sys.stderr)
@@ -314,6 +308,7 @@ run_arch() {
         "$EDEN_SYSROOT/usr/lib/swift/libswiftFoundation.dylib" \
         "$EDEN_SYSROOT/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" \
         "$EDEN_SYSROOT/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics" \
+        "$EDEN_SYSROOT/System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/DeveloperToolsSupport" \
         "$EDEN_SYSROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" \
         -Wl,-U,__swift_FORCE_LOAD_\$_swiftDispatch \
         -Wl,-U,__swift_FORCE_LOAD_\$_swiftDarwin \
