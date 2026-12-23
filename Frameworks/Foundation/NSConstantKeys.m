@@ -1,5 +1,6 @@
 /* ravynOS Foundation constant strings and helpers that macOS binaries
    import from Foundation; values from host probes (tools/tests/diff-cf). */
+#import <Foundation/NSData.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSString.h>
@@ -11,6 +12,8 @@ NSString *const NSURLErrorKey = @"NSURL";
 NSString *const NSFileExtensionHidden = @"NSFileExtensionHidden";
 NSString *const NSKeyedArchiveRootObjectKey = @"root";
 NSString *const NSUserActivityTypeBrowsingWeb = @"NSUserActivityTypeBrowsingWeb";
+NSString *const NSPresentationIntentAttributeName = @"NSPresentationIntent";
+NSString *const NSURLSessionDownloadTaskResumeData = @"NSURLSessionDownloadTaskResumeData";
 
 const NSEdgeInsets NSEdgeInsetsZero = {0, 0, 0, 0};
 
@@ -24,6 +27,24 @@ NSString *NSFileTypeForHFSTypeCode(unsigned int hfsFileTypeCode) {
     NSString *content = [[[NSString alloc] initWithBytes:bytes length:strlen(bytes)
         encoding:NSMacOSRomanStringEncoding] autorelease];
     return [NSString stringWithFormat:@"'%@'", content];
+}
+
+unsigned int NSHFSTypeCodeFromFileType(NSString *fileTypeString) {
+    if (fileTypeString == nil || [fileTypeString length] != 6) {
+        return 0;
+    }
+    if ([fileTypeString characterAtIndex:0] != '\'' ||
+        [fileTypeString characterAtIndex:5] != '\'') {
+        return 0;
+    }
+    NSString *inner = [fileTypeString substringWithRange:NSMakeRange(1, 4)];
+    NSData *data = [inner dataUsingEncoding:NSMacOSRomanStringEncoding allowLossyConversion:NO];
+    if (data == nil || [data length] != 4) {
+        return 0;
+    }
+    const unsigned char *b = (const unsigned char *)[data bytes];
+    return ((unsigned int)b[0] << 24) | ((unsigned int)b[1] << 16) | ((unsigned int)b[2] << 8) |
+           (unsigned int)b[3];
 }
 
 NSString *const NSXMLParserErrorDomain = @"NSXMLParserErrorDomain";

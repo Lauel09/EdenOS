@@ -101,6 +101,7 @@ SRCS = 	NSFormatter.m \
 	NSOrderedSet.m \
 	NSCache.m \
 	NSConstantKeys.m \
+	NSAppCompatFoundation.m \
 	NSByteCountFormatter.m \
 	NSQuantityFormatters.m \
 	NSListFormatter.m \
