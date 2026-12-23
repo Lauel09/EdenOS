@@ -179,3 +179,4 @@ tier1 | APP-ITERM2-SCREENCAPTUREKIT-1 | arm64 | sh tools/tests/HB-APP-iterm2-scr
 tier1 | APP-ITERM2-AVKIT-DEVICECHECK-1 | arm64 | sh tools/tests/HB-APP-iterm2-avkit-devicecheck-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-2 | arm64 | sh tools/tests/HB-APP-sublime-text-2-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-1 | arm64 | sh tools/tests/HB-APP-transmission-1-gate.sh --arch {ARCH}
+tier1 | APP-COTEDITOR-OSAKIT-1 | arm64 | sh tools/tests/HB-APP-coteditor-osakit-gate.sh --arch {ARCH}
