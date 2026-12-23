@@ -16,36 +16,36 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSRichTextWriter.h>
 #import <AppKit/NSRaise.h>
 
-NSString * const NSFontAttributeName=@"NSFontAttributeName"; 
-NSString * const NSParagraphStyleAttributeName=@"NSParagraphStyleAttributeName";
-NSString * const NSForegroundColorAttributeName=@"NSForegroundColorAttributeName";
-NSString * const NSBackgroundColorAttributeName=@"NSBackgroundColorAttributeName";
-NSString * const NSUnderlineStyleAttributeName=@"NSUnderlineStyleAttributeName";
-NSString * const NSUnderlineColorAttributeName=@"NSUnderlineColorAttributeName";
-NSString * const NSAttachmentAttributeName=@"NSAttachmentAttributeName";
-NSString * const NSKernAttributeName=@"NSKernAttributeName";
-NSString * const NSLigatureAttributeName=@"NSLigatureAttributeName";
-NSString * const NSStrikethroughStyleAttributeName=@"NSStrikethroughStyleAttributeName";
-NSString * const NSStrikethroughColorAttributeName=@"NSStrikethroughColorAttributeName";
-NSString * const NSObliquenessAttributeName=@"NSObliquenessAttributeName";
-NSString * const NSStrokeWidthAttributeName=@"NSStrokeWidthAttributeName";
-NSString * const NSStrokeColorAttributeName=@"NSStrokeColorAttributeName";
-NSString * const NSBaselineOffsetAttributeName=@"NSBaselineOffsetAttributeName";
-NSString * const NSSuperscriptAttributeName=@"NSSuperscriptAttributeName";
-NSString * const NSLinkAttributeName=@"NSLinkAttributeName";
-NSString * const NSShadowAttributeName=@"NSShadowAttributeName";
-NSString * const NSExpansionAttributeName=@"NSExpansionAttributeName";
-NSString * const NSCursorAttributeName=@"NSCursorAttributeName";
-NSString * const NSToolTipAttributeName=@"NSToolTipAttributeName";
-NSString * const NSBackgroundColorDocumentAttribute=@"NSBackgroundColorDocumentAttribute";
-NSString * const NSCharacterEncodingDocumentOption=@"CharacterEncoding";
-NSString * const NSDocumentTypeDocumentAttribute=@"DocumentType";
-NSString * const NSRTFTextDocumentType=@"NSRTF";
-NSString * const NSHTMLTextDocumentType = @"NSHTML";
-NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; // temporary attribute
-NSString * const NSMarkedClauseSegmentAttributeName = @"NSMarkedClauseSegment";
-NSString * const NSTextInputReplacementRangeAttributeName = @"NSTextInputReplacementRangeAttributeName";
-NSString * const NSWritingDirectionAttributeName = @"NSWritingDirection";
+NSString *const NSFontAttributeName = @"NSFont";
+NSString *const NSParagraphStyleAttributeName = @"NSParagraphStyle";
+NSString *const NSForegroundColorAttributeName = @"NSColor";
+NSString *const NSBackgroundColorAttributeName = @"NSBackgroundColor";
+NSString *const NSUnderlineStyleAttributeName = @"NSUnderline";
+NSString *const NSUnderlineColorAttributeName = @"NSUnderlineColor";
+NSString *const NSAttachmentAttributeName = @"NSAttachment";
+NSString *const NSKernAttributeName = @"NSKern";
+NSString *const NSLigatureAttributeName = @"NSLigature";
+NSString *const NSStrikethroughStyleAttributeName = @"NSStrikethrough";
+NSString *const NSStrikethroughColorAttributeName = @"NSStrikethroughColor";
+NSString *const NSObliquenessAttributeName = @"NSObliqueness";
+NSString *const NSStrokeWidthAttributeName = @"NSStrokeWidth";
+NSString *const NSStrokeColorAttributeName = @"NSStrokeColor";
+NSString *const NSBaselineOffsetAttributeName = @"NSBaselineOffset";
+NSString *const NSSuperscriptAttributeName = @"NSSuperScript";
+NSString *const NSLinkAttributeName = @"NSLink";
+NSString *const NSShadowAttributeName = @"NSShadow";
+NSString *const NSExpansionAttributeName = @"NSExpansion";
+NSString *const NSCursorAttributeName = @"NSCursor";
+NSString *const NSToolTipAttributeName = @"NSToolTip";
+NSString *const NSBackgroundColorDocumentAttribute = @"BackgroundColor";
+NSString *const NSCharacterEncodingDocumentOption = @"CharacterEncoding";
+NSString *const NSDocumentTypeDocumentAttribute = @"DocumentType";
+NSString *const NSRTFTextDocumentType = @"NSRTF";
+NSString *const NSHTMLTextDocumentType = @"NSHTML";
+NSString *const NSSpellingStateAttributeName = @"NSSpellingState"; // temporary attribute
+NSString *const NSMarkedClauseSegmentAttributeName = @"NSMarkedClauseSegment";
+NSString *const NSTextInputReplacementRangeAttributeName = @"NSTextInputReplacementRangeAttributeName";
+NSString *const NSWritingDirectionAttributeName = @"NSWritingDirection";
 
 @implementation NSAttributedString(NSAttributedString_AppKit)
 

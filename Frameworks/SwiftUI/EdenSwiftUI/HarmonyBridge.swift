@@ -130,8 +130,8 @@ public final class HarmonyBridge: ColorResolverDelegate, TextMeasurerDelegate {
         return created
     }
 
-    public static let edenFontKey = NSAttributedString.Key(rawValue: "NSFontAttributeName")
-    public static let edenForegroundColorKey = NSAttributedString.Key(rawValue: "NSForegroundColorAttributeName")
+    public static let edenFontKey = NSAttributedString.Key(rawValue: "NSFont")
+    public static let edenForegroundColorKey = NSAttributedString.Key(rawValue: "NSColor")
 
     public struct ShapedRun {
         public let cgFontPtr: UnsafeRawPointer?
