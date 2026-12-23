@@ -40,6 +40,7 @@
 #define kVirtIOGPUSelectorFlush 2u
 #define kVirtIOGPUSelectorUpdateCursor 3u
 #define kVirtIOGPUSelectorMoveCursor 4u
+#define kVirtIOGPUSelectorSetRefreshSuppression 21u
 #define kVirtIOGPUSelectorSetCursorImage 22u
 
 typedef struct eden_vblank_page {
@@ -515,6 +516,14 @@ static io_connect_t virtiogpu_ensure_conn_locked(void) {
     IOObjectRelease(svc);
     if (kr == KERN_SUCCESS && conn != MACH_PORT_NULL) {
         g_disp.gpu_conn = conn;
+        /* Every composite is flushed explicitly. The driver's own refresh timer would also show
+         * frames that are still being drawn, because they are drawn straight into /dev/fb. */
+        uint64_t suppress = 1, prev = 0;
+        uint32_t prev_cnt = 1;
+        kr = IOConnectCallScalarMethod(conn, kVirtIOGPUSelectorSetRefreshSuppression, &suppress, 1,
+                                       &prev, &prev_cnt);
+        if (kr != KERN_SUCCESS)
+            CA_OSLOG_ERROR("cannot suppress virtio-gpu refresh timer kr=0x%x", kr);
     }
     return g_disp.gpu_conn;
 }

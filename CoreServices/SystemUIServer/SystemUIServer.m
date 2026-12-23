@@ -54,6 +54,7 @@
 #include "SkyLight/SkyLight.h"
 #include "../SkyLightServer/CARenderProto.h"
 #include "../../include/eden/HarmonyMetrics.h"
+#include "../../include/eden/SurfaceBackBuffer.h"
 #include "StatusBarIPC.h"
 
 #ifndef SUI_ACT_ACTIVATE_MENU_ROW
@@ -122,6 +123,7 @@ static int g_surf_attached = 0;
 
 static CGSWindowID g_pop_wid = 0;
 static IOSurfaceRef g_pop_surf = NULL;
+static eden_back_buffer_t g_back; /* guarded by g_lock */
 static int g_pop_surf_attached = 0;
 static uint32_t g_active_popover = SUI_POPOVER_NONE;
 static int g_pop_x = 0, g_pop_y = SUI_STRIP_H + 4;
@@ -163,6 +165,7 @@ static double g_scale = 1.0;
 static int g_scale_i = 1;
 
 static int g_cur_x = 0, g_cur_y = 0;
+static double g_rel_carry_x = 0.0, g_rel_carry_y = 0.0;
 static uint32_t g_prev_btn = 0;
 static uint64_t g_btn_senders[4];
 static uint32_t g_btn_masks[4];
@@ -1371,12 +1374,18 @@ static OSStatus sui_audio_prop_listener(AudioObjectID inObjectID, UInt32 inNumbe
     int muted = 0;
     sui_read_audio_state(inObjectID, &vol, &muted);
     pthread_mutex_lock(&g_lock);
+    /* Our own changes come back here too; they are already on screen. */
+    int changed = (vol != g_audio_vol || muted != g_audio_muted);
     g_audio_vol = vol;
     g_audio_muted = muted;
     g_audio_callback_count++;
-    sui_render_locked();
-    if (g_active_popover == SUI_POPOVER_SOUND)
-        sui_render_popover_locked();
+    if (changed) {
+        sui_render_locked();
+        if (g_active_popover == SUI_POPOVER_SOUND)
+            sui_render_popover_locked();
+    } else {
+        sui_write_ready_locked();
+    }
     pthread_mutex_unlock(&g_lock);
     return noErr;
 }
@@ -2160,7 +2169,11 @@ static void sui_render_locked(void) {
         }
         /* Transparent surface so SkyLightServer's real frosted translucent menu bar
          * shows seamlessly beneath all CoreUI status icons and CoreText clock. */
-        memset(base, 0, bpr * (size_t)H_px);
+        base = eden_back_buffer_begin(&g_back, bpr * (size_t)H_px);
+        if (!base) {
+            IOSurfaceUnlock(g_surf, 0, NULL);
+            return;
+        }
     }
 
     /* High-contrast macOS Light / Dark ink & hover pill tokens
@@ -2307,6 +2320,7 @@ static void sui_render_locked(void) {
     }
 
     if (do_draw) {
+        eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(g_surf), bpr * (size_t)H_px);
         IOSurfaceUnlock(g_surf, 0, NULL);
         sui_sls_flush(g_wid, W, H);
     }
@@ -2331,7 +2345,11 @@ static void sui_render_popover_locked(void) {
 
     /* Transparent surface: SkyLight compositor renders real frosted popover backdrop,
      * AA 11pt rounded corners, two-layer drop shadow, and 1px specular rim! */
-    memset(base, 0, bpr * (size_t)H_px);
+    base = eden_back_buffer_begin(&g_back, bpr * (size_t)H_px);
+    if (!base) {
+        IOSurfaceUnlock(g_pop_surf, 0, NULL);
+        return;
+    }
 
     /* Semantic macOS Light / Dark tokens over frosted popover glass */
     uint8_t fg_r = g_dark_mode ? 255 : 18;
@@ -2538,6 +2556,7 @@ static void sui_render_popover_locked(void) {
                          11.0f, 0, sub_r, sub_g, sub_b, 210);
     }
 
+    eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(g_pop_surf), bpr * (size_t)H_px);
     IOSurfaceUnlock(g_pop_surf, 0, NULL);
     if (g_pop_surf_attached)
         sui_sls_flush(g_pop_wid, W, H);
@@ -2908,7 +2927,11 @@ static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid, int
     }
 
     /* Transparent surface over SkyLight SLBackdropMaterialMenu frosted glass */
-    memset(base, 0, bpr * (size_t)H_px);
+    base = eden_back_buffer_begin(&g_back, bpr * (size_t)H_px);
+    if (!base) {
+        IOSurfaceUnlock(surf, 0, NULL);
+        return;
+    }
 
     uint8_t fg_r = g_dark_mode ? 255 : 18;
     uint8_t fg_g = g_dark_mode ? 255 : 22;
@@ -2962,6 +2985,7 @@ static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid, int
         y += SUI_MENU_ROW_H;
     }
 
+    eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(surf), bpr * (size_t)H_px);
     IOSurfaceUnlock(surf, 0, NULL);
     sui_sls_flush(wid, W, H);
     sui_write_ready_locked();
@@ -3966,6 +3990,8 @@ static int sui_query_cursor(int *out_x, int *out_y) {
         int s = (g_scale_i > 1) ? g_scale_i : 1;
         *out_x = u.rep.cursor_x / s;
         *out_y = u.rep.cursor_y / s;
+        g_rel_carry_x = 0.0;
+        g_rel_carry_y = 0.0;
         rc = 0;
     }
     mach_port_destroy(mach_task_self(), reply);
@@ -4065,20 +4091,50 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
     double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
     uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldPointerButtonMask);
     uint64_t sid = IOHIDEventGetSenderID(event);
-    if (rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0)) {
-        g_cur_x = (int)llround(rx * (double)g_disp_w);
-        g_cur_y = (int)llround(ry * (double)g_disp_h);
-    } else if (rx != 0.0 || ry != 0.0) {
-        g_cur_x += (int)llround(rx / g_scale);
-        g_cur_y += (int)llround(ry / g_scale);
+    /* A mouse delta such as (1,0) also lies within 0..1, so only the flag can tell. */
+    int absolute = (IOHIDEventGetEventFlags(event) & kIOHIDEventOptionIsAbsolute) != 0;
+    if (absolute && (rx != 0.0 || ry != 0.0)) {
+        int max_x = (g_disp_w > 1) ? (g_disp_w - 1) : 0;
+        int max_y = (g_disp_h > 1) ? (g_disp_h - 1) : 0;
+        g_cur_x = (int)llround(rx * (double)max_x);
+        g_cur_y = (int)llround(ry * (double)max_y);
+        g_rel_carry_x = 0.0;
+        g_rel_carry_y = 0.0;
         if (g_cur_x < 0)
             g_cur_x = 0;
         if (g_cur_y < 0)
             g_cur_y = 0;
-        if (g_cur_x >= g_disp_w)
+        if (g_cur_x > max_x)
+            g_cur_x = max_x;
+        if (g_cur_y > max_y)
+            g_cur_y = max_y;
+    } else if (rx != 0.0 || ry != 0.0) {
+        /* Carry the fraction: at 2x a slow mouse moves half a point per event. */
+        double sc = hm_clamp_scale(g_scale);
+        g_rel_carry_x += hm_px_to_pt(rx, sc);
+        g_rel_carry_y += hm_px_to_pt(ry, sc);
+        int dx = (int)trunc(g_rel_carry_x);
+        int dy = (int)trunc(g_rel_carry_y);
+        g_cur_x += dx;
+        g_cur_y += dy;
+        g_rel_carry_x -= (double)dx;
+        g_rel_carry_y -= (double)dy;
+        if (g_cur_x < 0) {
+            g_cur_x = 0;
+            g_rel_carry_x = 0.0;
+        }
+        if (g_cur_y < 0) {
+            g_cur_y = 0;
+            g_rel_carry_y = 0.0;
+        }
+        if (g_cur_x >= g_disp_w) {
             g_cur_x = g_disp_w - 1;
-        if (g_cur_y >= g_disp_h)
+            g_rel_carry_x = 0.0;
+        }
+        if (g_cur_y >= g_disp_h) {
             g_cur_y = g_disp_h - 1;
+            g_rel_carry_y = 0.0;
+        }
     }
     uint32_t combined = sui_combine_buttons(sid, btn);
     int left_down = (combined & 1u) && !(g_prev_btn & 1u);
@@ -4096,14 +4152,27 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         return;
     }
 
-    if (left_drag) {
+    if (left_drag || left_up) {
         pthread_mutex_lock(&g_lock);
         int is_sound_pop = (g_active_popover == SUI_POPOVER_SOUND);
         int pop_x = g_pop_x;
         int pop_y = g_pop_y;
         int muted = g_audio_muted;
         pthread_mutex_unlock(&g_lock);
-        if (is_sound_pop) {
+        /* hidd waits for slow clients, so setting the volume for every event would delay the
+         * pointer everywhere. Follow it at about 30 Hz; the release sets the final value. */
+        static uint64_t last_set_ns;
+        static int dragging;
+        uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+        if (left_drag && is_sound_pop) {
+            dragging = 1;
+            if (now_ns - last_set_ns < 33000000ull)
+                return;
+        }
+        int finish = left_up && dragging;
+        if (left_up)
+            dragging = 0;
+        if (is_sound_pop && (left_drag || finish)) {
             int qx = g_cur_x, qy = g_cur_y;
             if (sui_query_cursor(&qx, &qy) == 0) {
                 g_cur_x = qx;
@@ -4120,8 +4189,10 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                 if (muted && frac > 0.01f)
                     sui_set_hal_mute(0);
                 sui_set_hal_volume(frac);
+                last_set_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
             }
-            return;
+            if (left_drag)
+                return;
         }
     }
 

@@ -56,6 +56,7 @@
 #include "CoreServices/LaunchServices/LaunchServices.h"
 #include "../SkyLightServer/CARenderProto.h"
 #include "eden/HarmonyMetrics.h"
+#include "eden/SurfaceBackBuffer.h"
 #include "eden/EdenDiag.h"
 #include "DockIPC.h"
 
@@ -393,6 +394,7 @@ static int g_dock_x = 0, g_dock_y = 0, g_dock_w = 0, g_dock_h = DOCK_HEIGHT;
 static int g_cur_x = 0, g_cur_y = 0;
 static uint64_t g_last_hid_move_ms = 0;
 static uint64_t g_last_abs_hid_ms = 0;
+static eden_back_buffer_t g_back; /* guarded by g_lock */
 static uint32_t g_prev_btn = 0;
 static uint64_t g_btn_senders[4];
 static uint32_t g_btn_masks[4];
@@ -2980,14 +2982,18 @@ static void dock_update_tooltip_locked(int show, const char *text, int anchor_lo
             0)
             return;
         if (IOSurfaceLock(g_tip_surf, 0, NULL) == KERN_SUCCESS) {
-            uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_tip_surf);
             size_t bpr = IOSurfaceGetBytesPerRow(g_tip_surf);
-            memset(base, 0, bpr * (size_t)h);
+            uint8_t *base = eden_back_buffer_begin(&g_back, bpr * (size_t)h);
+            if (!base) {
+                IOSurfaceUnlock(g_tip_surf, 0, NULL);
+                return;
+            }
             uint8_t tr = g_dark_mode ? 244 : 22;
             uint8_t tg = g_dark_mode ? 247 : 26;
             uint8_t tb = g_dark_mode ? 252 : 36;
             dock_draw_ct_text(base, bpr, w, h, text, g_font_tip, 0, 0, w, h, 1,
                               (double)(w - hm_pt_to_px(16.0, sc)), tr, tg, tb, 255);
+            eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(g_tip_surf), bpr * (size_t)h);
             IOSurfaceUnlock(g_tip_surf, 0, NULL);
         }
         snprintf(g_tip_text_applied, sizeof(g_tip_text_applied), "%s", text);
@@ -3075,9 +3081,12 @@ static void dock_render_locked(void) {
     /* 2. Draw transparent overlay (icons, Classic bevel rim, thin separators, running indicators, badges) */
     if (IOSurfaceLock(g_surf, 0, NULL) != KERN_SUCCESS)
         return;
-    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_surf);
     size_t bpr = IOSurfaceGetBytesPerRow(g_surf);
-    memset(base, 0, bpr * (size_t)H);
+    uint8_t *base = eden_back_buffer_begin(&g_back, bpr * (size_t)H);
+    if (!base) {
+        IOSurfaceUnlock(g_surf, 0, NULL);
+        return;
+    }
 
     /* Harmony Classic: crisp 1pt top specular bevel rim along the anchored shelf */
     if (is_classic && pill_w > hm_pt_to_px(16.0, sc)) {
@@ -3177,6 +3186,7 @@ static void dock_render_locked(void) {
         }
     }
 
+    eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(g_surf), bpr * (size_t)H);
     IOSurfaceUnlock(g_surf, 0, NULL);
     dock_sls_flush(g_wid, W, H);
     dock_update_tooltip_locked(tip_show, tip_text, tip_anchor_x, tip_tile_top);
@@ -3205,10 +3215,13 @@ static void dock_render_ctx_locked(void) {
         return;
     if (IOSurfaceLock(g_ctx_surf, 0, NULL) != KERN_SUCCESS)
         return;
-    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_ctx_surf);
     size_t bpr = IOSurfaceGetBytesPerRow(g_ctx_surf);
     /* Clear to fully transparent — SkyLight compositor provides the frosted glass */
-    memset(base, 0, bpr * (size_t)H);
+    uint8_t *base = eden_back_buffer_begin(&g_back, bpr * (size_t)H);
+    if (!base) {
+        IOSurfaceUnlock(g_ctx_surf, 0, NULL);
+        return;
+    }
 
     uint8_t fg_r = g_dark_mode ? 242 : 24;
     uint8_t fg_g = g_dark_mode ? 245 : 28;
@@ -3250,6 +3263,7 @@ static void dock_render_ctx_locked(void) {
                           it->y1 - it->y0, 0, (double)(W - txt_x * 2), tr, tg, tb, 255);
     }
 
+    eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(g_ctx_surf), bpr * (size_t)H);
     IOSurfaceUnlock(g_ctx_surf, 0, NULL);
     dock_sls_flush(g_ctx_wid, W, H);
     dock_write_ready_file_locked();
@@ -3536,10 +3550,13 @@ static void dock_render_stack_locked(void) {
         return;
     if (IOSurfaceLock(g_stack_surf, 0, NULL) != KERN_SUCCESS)
         return;
-    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_stack_surf);
     size_t bpr = IOSurfaceGetBytesPerRow(g_stack_surf);
     /* Clear to transparent — SkyLight compositor renders the frosted glass */
-    memset(base, 0, bpr * (size_t)H);
+    uint8_t *base = eden_back_buffer_begin(&g_back, bpr * (size_t)H);
+    if (!base) {
+        IOSurfaceUnlock(g_stack_surf, 0, NULL);
+        return;
+    }
 
     uint8_t fg_r = g_dark_mode ? 244 : 22;
     uint8_t fg_g = g_dark_mode ? 247 : 26;
@@ -3614,6 +3631,7 @@ static void dock_render_stack_locked(void) {
                           hov ? 255 : (g_dark_mode ? 236 : 230));
     }
 
+    eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(g_stack_surf), bpr * (size_t)H);
     IOSurfaceUnlock(g_stack_surf, 0, NULL);
     dock_sls_flush(g_stack_wid, W, H);
     dock_write_ready_file_locked();
@@ -4213,11 +4231,21 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
     double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
     uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldPointerButtonMask);
     uint64_t sid = IOHIDEventGetSenderID(event);
-    if (rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0)) {
-        int max_x = (g_disp_w > 1) ? (g_disp_w - 1) : g_disp_w;
-        int max_y = (g_disp_h > 1) ? (g_disp_h - 1) : g_disp_h;
+    /* A mouse delta such as (1,0) also lies within 0..1, so only the flag can tell. */
+    int absolute = (IOHIDEventGetEventFlags(event) & kIOHIDEventOptionIsAbsolute) != 0;
+    if (absolute && (rx != 0.0 || ry != 0.0)) {
+        int max_x = (g_disp_w > 1) ? (g_disp_w - 1) : 0;
+        int max_y = (g_disp_h > 1) ? (g_disp_h - 1) : 0;
         g_cur_x = (int)llround(rx * (double)max_x);
         g_cur_y = (int)llround(ry * (double)max_y);
+        if (g_cur_x < 0)
+            g_cur_x = 0;
+        if (g_cur_y < 0)
+            g_cur_y = 0;
+        if (g_cur_x > max_x)
+            g_cur_x = max_x;
+        if (g_cur_y > max_y)
+            g_cur_y = max_y;
         g_last_hid_move_ms = g_last_abs_hid_ms = dock_now_ms();
     } else if (rx != 0.0 || ry != 0.0) {
         g_cur_x += (int)llround(rx);
