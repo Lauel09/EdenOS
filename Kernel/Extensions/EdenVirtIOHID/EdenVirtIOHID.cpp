@@ -38,6 +38,7 @@
 #include <kern/clock.h>
 
 #include "ApplePS2KeyboardMap.h"
+#include "EdenVirtIOHIDScroll.h"
 
 #if RAVYN_W2_MODERN_HID
 /* CANON Phase 4A: modern IOHIDEventService nubs alongside the legacy
@@ -92,12 +93,26 @@ struct vring_used_elem {
 } __attribute__((packed));
 
 /* Linux evdev event types (virtio input uses these; spec 5.8.6). */
+#ifndef EV_SYN
 #define EV_SYN  0
+#endif
 #define EV_KEY  1
 #define EV_ABS  3
+#ifndef EV_REL
 #define EV_REL  2
+#endif
+#ifndef REL_X
 #define REL_X   0
+#endif
+#ifndef REL_Y
 #define REL_Y   1
+#endif
+#ifndef REL_HWHEEL
+#define REL_HWHEEL 6
+#endif
+#ifndef REL_WHEEL
+#define REL_WHEEL  8
+#endif
 #define ABS_X   0
 #define ABS_Y   1
 #define BTN_LEFT   0x110
@@ -249,6 +264,7 @@ public:
     void setAbsAxis(UInt32 axis, SInt32 value);
     void flushAbs(void);
     void postRel(SInt32 dx, SInt32 dy);
+    void postScroll(SInt32 dy, SInt32 dx);
     void postButton(UInt32 evdev, bool down);
 private:
     void postPointerEvent(void);
@@ -315,6 +331,18 @@ RavynVirtIOPointingService::postRel(SInt32 dx, SInt32 dy)
     AbsoluteTime now;
     clock_get_uptime((uint64_t *)&now);
     dispatchRelativePointerEvent(now, dx, dy, _buttons);
+}
+
+void
+RavynVirtIOPointingService::postScroll(SInt32 dy, SInt32 dx)
+{
+    AbsoluteTime now;
+
+    if (dy == 0 && dx == 0)
+        return;
+    clock_get_uptime((uint64_t *)&now);
+    dispatchScrollWheelEvent(now, (SInt32)eden_virtio_scroll_clamp_s16(dy),
+        (SInt32)eden_virtio_scroll_clamp_s16(dx), 0);
 }
 
 void
@@ -415,6 +443,7 @@ public:
     void setAbsAxis(UInt32 axis, SInt32 value);
     void flushAbs(void);
     void postRel(SInt32 dx, SInt32 dy);
+    void postScroll(SInt32 dy, SInt32 dx);
     void postButton(UInt32 evdev, bool down);
 };
 
@@ -487,6 +516,18 @@ RavynVirtIOPointing::postRel(SInt32 dx, SInt32 dy)
 }
 
 void
+RavynVirtIOPointing::postScroll(SInt32 dy, SInt32 dx)
+{
+    AbsoluteTime now;
+
+    if (dy == 0 && dx == 0)
+        return;
+    clock_get_uptime((uint64_t *)&now);
+    dispatchScrollWheelEvent(eden_virtio_scroll_clamp_s16(dy),
+        eden_virtio_scroll_clamp_s16(dx), 0, *(AbsoluteTime *)&now);
+}
+
+void
 RavynVirtIOPointing::postButton(UInt32 evdev, bool down)
 {
     UInt32 bit;
@@ -546,6 +587,7 @@ private:
     bool                    fIsPointer;
     SInt32                  fPendingRelX;
     SInt32                  fPendingRelY;
+    eden_virtio_scroll_state_t fScroll;
     bool                    fAbsDirty;
     bool                    fRelDirty;
     bool                    fStarted;
@@ -593,6 +635,7 @@ bool EdenVirtIOHID::init(OSDictionary *dict)
     fIsPointer = false;
     fPendingRelX = 0;
     fPendingRelY = 0;
+    eden_virtio_scroll_init(&fScroll);
     fAbsDirty = false;
     fRelDirty = false;
     fStarted = false;
@@ -889,11 +932,13 @@ EdenVirtIOHID::poll(void)
                 fPointingService->setAbsAxis(code, value);
 #endif
             fAbsDirty = true;
-        } else if (fIsMouse && type == EV_REL) {
-            if (code == REL_X) {
+        } else if (fIsPointer && type == EV_REL) {
+            if (eden_virtio_scroll_accum(&fScroll, fIsPointer, type, code, value)) {
+                /* scroll delta accumulated; dispatched on EV_SYN */
+            } else if (fIsMouse && code == REL_X) {
                 fPendingRelX += value;
                 fRelDirty = true;
-            } else if (code == REL_Y) {
+            } else if (fIsMouse && code == REL_Y) {
                 fPendingRelY += value;
                 fRelDirty = true;
             }
@@ -917,6 +962,19 @@ EdenVirtIOHID::poll(void)
                 fPendingRelX = 0;
                 fPendingRelY = 0;
                 fRelDirty = false;
+            }
+            {
+                int32_t scrollDy = 0;
+                int32_t scrollDx = 0;
+
+                if (eden_virtio_scroll_take(&fScroll, &scrollDy, &scrollDx)) {
+                    if (fPointing)
+                        fPointing->postScroll(scrollDy, scrollDx);
+#if RAVYN_W2_MODERN_HID
+                    if (fPointingService)
+                        fPointingService->postScroll(scrollDy, scrollDx);
+#endif
+                }
             }
         }
 
