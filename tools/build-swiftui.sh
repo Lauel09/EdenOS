@@ -42,7 +42,7 @@ esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
-BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
+BUILD="${BUILD_ROOT:-${EDEN_BUILD_DIR:-$PARENT/build}}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
 SDK=$(xcrun --show-sdk-path)
 
@@ -103,6 +103,8 @@ verify_dylib() {
     local dylib="$1"
     local expected_arch="$2"
     local expected_id="$3"
+    local verify_arch="$expected_arch"
+    [ "$verify_arch" = "x86_64" ] && verify_arch="amd64"
 
     local got_arch got_id
     got_arch=$(lipo -archs "$dylib")
@@ -114,6 +116,7 @@ verify_dylib() {
         otool -L "$dylib" >&2
         exit 1
     fi
+    sh "$ROOT/tools/fleet/verify-bin.sh" "$verify_arch" "$dylib"
 }
 
 build_arch() {

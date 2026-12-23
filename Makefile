@@ -54,7 +54,8 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # whose headers were still being installed and unifdef'd.  Each stage still
 # parallelises internally; the leaf programs after BSD build concurrently.
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
-	.WAIT Libraries .WAIT liblzma .WAIT Frameworks .WAIT libcups .WAIT BSD .WAIT \
+	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy .WAIT libpmsample \
+	.WAIT Frameworks .WAIT libcups .WAIT BSD .WAIT login \
 	zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
 
 # zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-

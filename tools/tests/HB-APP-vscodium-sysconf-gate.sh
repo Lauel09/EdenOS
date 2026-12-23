@@ -338,13 +338,16 @@ run_arch() {
     _probe_bin="$_outdir/HB-APP-VSCODIUM-SYSCONF-probe"
     _sc_bin="$EDEN_SYSROOT/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration"
 
+    _slice_arch="$_arch"
+    [ "$_arch" = "amd64" ] && _slice_arch="x86_64"
+
     gate_info "[$_arch] Verifying SystemConfiguration.framework binary hygiene & export"
     gate_verify_bin "$_arch" "$_sc_bin"
     nm -gU "$_sc_bin" | grep -q "_kSCDynamicStoreUseSessionKeys" || gate_die "Missing _kSCDynamicStoreUseSessionKeys in nm -gU"
-    dyld_info -arch arm64 -exports "$_sc_bin" | grep -q "_kSCDynamicStoreUseSessionKeys" || gate_die "Missing _kSCDynamicStoreUseSessionKeys in dyld_info"
+    dyld_info -arch "$_slice_arch" -exports "$_sc_bin" | grep -q "_kSCDynamicStoreUseSessionKeys" || gate_die "Missing _kSCDynamicStoreUseSessionKeys in dyld_info"
 
     gate_info "[$_arch] Cross-compiling stock-SDK parity probe"
-    xcrun clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
+    xcrun clang -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
         -O2 -Wall -Wextra -Wno-deprecated-declarations \
         -framework SystemConfiguration -framework CoreFoundation \
         "$PROBE_SRC" -o "$_probe_bin"
@@ -360,7 +363,7 @@ run_arch() {
         "$EDEN_SYSROOT/usr/local/bin/HB-APP-vscodium-sysconf-gate.sh"
 
     gate_info "[$_arch] Building cold boot image"
-    sh "$GATE_ROOT/tools/mkimage.sh" --arch arm64 --format real \
+    sh "$GATE_ROOT/tools/mkimage.sh" --arch "$_slice_arch" --format real \
         --root "$EDEN_SYSROOT" --boot-args "serial=3" \
         -o "$_outdir/gate.img" --verify > "$_outdir/mkimage.log" 2>&1
     gate_release_lock
