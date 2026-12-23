@@ -8,7 +8,10 @@
 
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+for _p in /usr/local/bin /opt/homebrew/bin; do
+    [ -d "$_p" ] && PATH="$_p:$PATH"
+done
+export PATH
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)"
 cd "$ROOT"
 
@@ -32,10 +35,35 @@ BUILD="$(CDPATH= cd -- "$ROOT/../build" && pwd -P)"
 COORD="$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)"
 FLEET_X86_ALLOW="$ROOT/../fleet/x86-boot-allowed"
 APPLE_SDK="$(xcrun --sdk macosx --show-sdk-path)"
+find_edk2() {
+    local qbin="$1" fname="$2" override="${3:-}"
+    if [ -n "$override" ] && [ -r "$override" ]; then
+        echo "$override"
+        return 0
+    fi
+    local qdir=""
+    [ -n "$qbin" ] && qdir="$(dirname -- "$qbin")"
+    local cand
+    for cand in \
+        "${qdir:+$qdir/../share/qemu/$fname}" \
+        "/usr/local/share/qemu/$fname" \
+        "/usr/share/qemu/$fname" \
+        "/usr/share/edk2/aarch64/$fname" \
+        "/usr/share/edk2/ovmf/$fname"; do
+        if [ -n "$cand" ] && [ -r "$cand" ]; then
+            echo "$cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
+QEMU_ARM64="$(command -v qemu-system-aarch64 2>/dev/null || true)"
+QEMU_AMD64="$(command -v qemu-system-x86_64 2>/dev/null || true)"
+FW_ARM64="$(find_edk2 "$QEMU_ARM64" edk2-aarch64-code.fd "${LADDER_FW:-}" || true)"
+FW_AMD64="$(find_edk2 "$QEMU_AMD64" edk2-x86_64-code.fd "${OVMF_CODE:-}" || true)"
 ARM64_TIMEOUT="${FILER_ARM64_TIMEOUT:-240}"
 AMD64_TIMEOUT="${FILER_AMD64_TIMEOUT:-600}"
 FILER_DIR="$ROOT/CoreServices/Filer"
@@ -89,19 +117,8 @@ release_bootslot() {
 }
 
 verify_arch_and_otool() {
-    local bin="$1" want_arch="$2"
-    local got_arch
-    got_arch="$(lipo -archs "$bin" 2>/dev/null || true)"
-    if [ "$got_arch" != "$want_arch" ]; then
-        echo "  FAIL  lipo -archs $bin = '$got_arch' (expected '$want_arch')" >&2
-        return 1
-    fi
-    if otool -L "$bin" | tail -n +2 | grep -qE "/opt/homebrew|/usr/local|/Users/"; then
-        echo "  FAIL  otool -L $bin references host-local library" >&2
-        otool -L "$bin" >&2
-        return 1
-    fi
-    printf "  PASS  lipo/otool %s (%s)\n" "$(basename "$bin")" "$got_arch"
+    local bin="$1" arch_tag="$2"
+    sh "$ROOT/tools/fleet/verify-bin.sh" "$arch_tag" "$bin"
 }
 
 write_driver_source() {
@@ -182,21 +199,25 @@ OBJC
 
 stage_for_arch() {
     local arch_tag="$1" clang_arch="$2" sysroot="$3" dir="$4"
-    make -C "$FILER_DIR" "stage-$arch_tag" > "$dir/stage.log" 2>&1
+    make -C "$FILER_DIR" "BUILD_ROOT=$BUILD" "ARCH=$arch_tag" "SYSROOT_DIR=$sysroot" stage-arch > "$dir/stage.log" 2>&1
 
     local driver_src="$dir/HB-P8-filer-driver.m"
     write_driver_source "$driver_src"
     mkdir -p "$sysroot/usr/local/bin"
     local driver_bin="$sysroot/usr/local/bin/HB-P8-filer-driver"
-    /usr/bin/clang -arch "$clang_arch" -O2 -fobjc-arc -Wall -Wextra \
+    local extra_flags=()
+    if [ "$arch_tag" = "amd64" ]; then
+        extra_flags=(-march=penryn -mno-avx -mno-avx2 -mno-fma)
+    fi
+    /usr/bin/clang -arch "$clang_arch" "${extra_flags[@]}" -O2 -fobjc-arc -Wall -Wextra \
         -mmacosx-version-min=11.0 -isysroot "$APPLE_SDK" \
         "$driver_src" -framework Foundation -framework CoreFoundation \
         -o "$driver_bin" > "$dir/build-driver.log" 2>&1
     chmod 755 "$driver_bin"
 
     local staged_app="$sysroot/System/Library/CoreServices/Filer.app/Contents/MacOS/Filer"
-    verify_arch_and_otool "$staged_app" "$clang_arch"
-    verify_arch_and_otool "$driver_bin" "$clang_arch"
+    verify_arch_and_otool "$staged_app" "$arch_tag"
+    verify_arch_and_otool "$driver_bin" "$arch_tag"
 }
 
 run_qemu_gate() {

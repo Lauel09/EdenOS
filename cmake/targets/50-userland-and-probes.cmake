@@ -315,6 +315,37 @@ add_custom_command(
 )
 add_custom_target(eden-app-system-settings DEPENDS "${_sys_settings_bin}")
 
+set(_atlas_bin "${EDEN_SYSROOT}/System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas")
+set(_atlas_deps
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/Makefile"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLFileModel.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLFileModel.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLFileOps.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLFileOps.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLSidebarView.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLSidebarView.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLInspectorPanel.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLInspectorPanel.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLBrowserController.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLBrowserController.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FilerMain.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/Info.plist"
+)
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa")
+    list(APPEND _atlas_deps Cocoa QuartzCore)
+endif()
+add_custom_command(
+    OUTPUT "${_atlas_bin}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/Filer"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        stage-arch
+    DEPENDS ${_atlas_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Atlas.app (Filer.app)"
+)
+add_custom_target(eden-app-atlas DEPENDS "${_atlas_bin}")
+
 set(_ipconfigd_bin "${EDEN_SYSROOT}/usr/libexec/eden-ipconfigd")
 set(_ipconfigd_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.eden.ipconfigd.plist")
 add_custom_command(
@@ -446,6 +477,82 @@ add_custom_command(
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging loginwindow"
 )
 add_custom_target(eden-loginwindow DEPENDS "${_loginwindow_bin}" "${_loginwindow_local}" "${_loginwindow_plist}")
+
+set(_dock_bin "${EDEN_SYSROOT}/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")
+set(_dock_plist "${EDEN_SYSROOT}/System/Library/LaunchAgents/com.apple.Dock.agent.plist")
+set(_dock_deps
+    "${CMAKE_SOURCE_DIR}/CoreServices/Dock/Makefile"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Dock/main.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Dock/Info.plist"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Dock/com.apple.Dock.agent.plist"
+)
+if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
+    list(APPEND _dock_deps eden-libraries)
+endif()
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SkyLight.framework/Versions/A/SkyLight")
+    list(APPEND _dock_deps CoreFoundation Foundation IOSurface SkyLight CoreGraphics CoreText CoreUI CoreServices LaunchServices)
+endif()
+add_custom_command(
+    OUTPUT "${_dock_bin}" "${_dock_plist}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "LD=${CMAKE_LINKER}"
+        ${EDEN_BMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/Dock"
+        "ROOT_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "MACOS_VERSION_MIN=${EDEN_MACOS_VERSION_MIN}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        all
+    DEPENDS ${_dock_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Dock.app"
+)
+add_custom_target(eden-dock DEPENDS "${_dock_bin}" "${_dock_plist}")
+
+set(_sysuiserver_bin "${EDEN_SYSROOT}/System/Library/CoreServices/SystemUIServer")
+set(_sysuiserver_plist "${EDEN_SYSROOT}/System/Library/LaunchAgents/com.apple.SystemUIServer.plist")
+set(_sysuiserver_deps
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Makefile"
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SystemUIServer.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/StatusBarIPC.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/com.apple.SystemUIServer.plist"
+)
+if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
+    list(APPEND _sysuiserver_deps eden-libraries)
+endif()
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SkyLight.framework/Versions/A/SkyLight")
+    list(APPEND _sysuiserver_deps CoreFoundation Foundation IOSurface SkyLight CoreGraphics CoreText CoreUI SystemConfiguration CoreWLAN CoreAudio)
+endif()
+add_custom_command(
+    OUTPUT "${_sysuiserver_bin}" "${_sysuiserver_plist}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "LD=${CMAKE_LINKER}"
+        ${EDEN_BMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer"
+        "ROOT_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "MACOS_VERSION_MIN=${EDEN_MACOS_VERSION_MIN}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        all
+    DEPENDS ${_sysuiserver_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging SystemUIServer"
+)
+add_custom_target(eden-systemuiserver DEPENDS "${_sysuiserver_bin}" "${_sysuiserver_plist}")
 
 set(_libsandbox_dylib "${EDEN_SYSROOT}/usr/lib/libsandbox.1.dylib")
 set(_libsandbox_hdr "${EDEN_SYSROOT}/usr/include/libsandbox.h")
@@ -836,7 +943,8 @@ add_custom_target(eden-world-extras DEPENDS
     eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-swift-core eden-login
     ${_eden_swift_extras}
     eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-loginwindow
-    eden-app-pulse eden-app-beacon eden-app-system-settings
+    eden-dock eden-systemuiserver
+    eden-app-pulse eden-app-beacon eden-app-system-settings eden-app-atlas
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit
     ${_eden_b2_probes}

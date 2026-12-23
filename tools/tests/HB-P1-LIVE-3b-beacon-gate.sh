@@ -89,8 +89,14 @@ for _a in arm64 amd64; do
 done
 
 gate_info "[host] Running Beacon --self-test on host macOS"
-_host_bin="$GATE_BUILD/sysroot-arm64/System/Applications/Beacon.app/Contents/MacOS/Beacon"
-if ! "$_host_bin" --self-test --sysroot "$GATE_BUILD/sysroot-arm64" > "$GATE_OUT/host-selftest.log" 2>&1; then
+_HOST_ARCH=$(uname -m)
+case "$_HOST_ARCH" in
+    arm64|aarch64) _host_sysroot_arch="arm64" ;;
+    x86_64|amd64)  _host_sysroot_arch="amd64" ;;
+    *) gate_die "[host] unsupported host arch '$_HOST_ARCH'" ;;
+esac
+_host_bin="$GATE_BUILD/sysroot-${_host_sysroot_arch}/System/Applications/Beacon.app/Contents/MacOS/Beacon"
+if ! "$_host_bin" --self-test --sysroot "$GATE_BUILD/sysroot-${_host_sysroot_arch}" > "$GATE_OUT/host-selftest.log" 2>&1; then
     cat "$GATE_OUT/host-selftest.log" >&2
     gate_die "[host] Beacon --self-test exited non-zero"
 fi
