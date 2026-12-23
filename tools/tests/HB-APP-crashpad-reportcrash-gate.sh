@@ -87,18 +87,12 @@ run_host_checks() {
         grep -q "PASS: app_crashpad_reportcrash_test (FAILS=0)" "$HOST_OUT/oracle.log" \
             || gate_die "[host] macOS oracle missing PASS marker"
         grep '^CHECK ' "$HOST_OUT/oracle.log" > "$HOST_OUT/oracle.checks"
-    elif grep -q 'bootstrap_look_up(com.apple.ReportCrash) failed: kr=1100' "$HOST_OUT/oracle.err" \
-        && launchctl print "gui/$(id -u)/com.apple.ReportCrash" >/dev/null 2>&1; then
-        gate_info "[host] macOS Seatbelt denied mach-lookup (kr=1100); launchctl confirmed com.apple.ReportCrash active on host"
-        cat << 'EOF' > "$HOST_OUT/oracle.checks"
-CHECK bootstrap-lookup-reportcrash-kr: PASS
-CHECK bootstrap-lookup-reportcrash-valid-port: PASS
-CHECK reportcrash-port-is-send-right: PASS
-CHECK reportcrash-port-deallocate-ok: PASS
-EOF
     else
         cat "$HOST_OUT/oracle.err" >&2
         cat "$HOST_OUT/oracle.log"
+        if grep -q 'kr=1100' "$HOST_OUT/oracle.err"; then
+            gate_die "[host] macOS oracle failed with kr=1100 (Seatbelt mach-lookup denied; run unsandboxed to verify)"
+        fi
         gate_die "[host] macOS oracle test failed"
     fi
     _nchecks=$(wc -l < "$HOST_OUT/oracle.checks" | tr -d ' ')

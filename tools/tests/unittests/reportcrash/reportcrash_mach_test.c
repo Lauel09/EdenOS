@@ -8,6 +8,7 @@
 #include "../../../../CoreServices/ReportCrash/ReportCrashMach.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int g_fails = 0;
@@ -367,12 +368,263 @@ static void test_descriptor_counts_and_oversized(void) {
                                       p.exception == EXC_BAD_ACCESS);
 }
 
+static kern_return_t send_oversized_msg(mach_port_t dst, size_t msg_size) {
+    uint8_t *buf = calloc(1, msg_size);
+    if (!buf) {
+        return KERN_RESOURCE_SHORTAGE;
+    }
+    mach_msg_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+    hdr.msgh_size = (mach_msg_size_t)msg_size;
+    hdr.msgh_remote_port = dst;
+    hdr.msgh_local_port = MACH_PORT_NULL;
+    hdr.msgh_id = 9001;
+    memcpy(buf, &hdr, sizeof(hdr));
+
+    kern_return_t kr = mach_msg((mach_msg_header_t *)buf, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                (mach_msg_size_t)msg_size, 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
+    free(buf);
+    return kr;
+}
+
+static kern_return_t send_live_2405_msg(mach_port_t dst, mach_port_t reply_port,
+                                        mach_port_t th_send, mach_port_t task_send,
+                                        const int64_t codes[2]) {
+    uint8_t buf[RC_MACH_EXC_RCV_BUF_SIZE];
+    memset(buf, 0, sizeof(buf));
+
+    size_t off = sizeof(mach_msg_header_t);
+    mach_msg_body_t body;
+    body.msgh_descriptor_count = 2u;
+    memcpy(buf + off, &body, sizeof(body));
+    off += sizeof(body);
+
+    mach_msg_port_descriptor_t d_th;
+    memset(&d_th, 0, sizeof(d_th));
+    d_th.name = th_send;
+    d_th.disposition = MACH_MSG_TYPE_COPY_SEND;
+    d_th.type = MACH_MSG_PORT_DESCRIPTOR;
+    memcpy(buf + off, &d_th, sizeof(d_th));
+    off += sizeof(d_th);
+
+    mach_msg_port_descriptor_t d_task;
+    memset(&d_task, 0, sizeof(d_task));
+    d_task.name = task_send;
+    d_task.disposition = MACH_MSG_TYPE_COPY_SEND;
+    d_task.type = MACH_MSG_PORT_DESCRIPTOR;
+    memcpy(buf + off, &d_task, sizeof(d_task));
+    off += sizeof(d_task);
+
+    NDR_record_t ndr = NDR_record;
+    memcpy(buf + off, &ndr, sizeof(ndr));
+    off += sizeof(ndr);
+
+    exception_type_t exc = EXC_BAD_ACCESS;
+    memcpy(buf + off, &exc, sizeof(exc));
+    off += sizeof(exc);
+
+    mach_msg_type_number_t cc = 2u;
+    memcpy(buf + off, &cc, sizeof(cc));
+    off += sizeof(cc);
+
+    memcpy(buf + off, codes, 2u * sizeof(int64_t));
+    off += 2u * sizeof(int64_t);
+
+    mach_msg_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.msgh_bits = MACH_MSGH_BITS_COMPLEX |
+                    MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    hdr.msgh_size = (mach_msg_size_t)off;
+    hdr.msgh_remote_port = dst;
+    hdr.msgh_local_port = reply_port;
+    hdr.msgh_id = RC_MACH_EXC_RAISE_ID;
+    memcpy(buf, &hdr, sizeof(hdr));
+
+    return mach_msg((mach_msg_header_t *)buf, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                    (mach_msg_size_t)off, 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
+}
+
+static void test_port_set_oversized_drain_regression(void) {
+    mach_port_t self = mach_task_self();
+    mach_port_t th_self = mach_thread_self();
+    mach_port_t port_a = MACH_PORT_NULL;
+    mach_port_t port_b = MACH_PORT_NULL;
+    mach_port_t reply_port = MACH_PORT_NULL;
+    mach_port_t port_set = MACH_PORT_NULL;
+
+    kern_return_t kr = mach_port_allocate(self, MACH_PORT_RIGHT_RECEIVE, &port_a);
+    kr |= mach_port_insert_right(self, port_a, port_a, MACH_MSG_TYPE_MAKE_SEND);
+    kr |= mach_port_allocate(self, MACH_PORT_RIGHT_RECEIVE, &port_b);
+    kr |= mach_port_insert_right(self, port_b, port_b, MACH_MSG_TYPE_MAKE_SEND);
+    kr |= mach_port_allocate(self, MACH_PORT_RIGHT_RECEIVE, &reply_port);
+    kr |= mach_port_allocate(self, MACH_PORT_RIGHT_PORT_SET, &port_set);
+    kr |= mach_port_move_member(self, port_a, port_set);
+    kr |= mach_port_move_member(self, port_b, port_set);
+    check("portset-setup-ok", kr == KERN_SUCCESS);
+    if (kr != KERN_SUCCESS) {
+        goto cleanup;
+    }
+
+    const size_t oversized_sz = RC_MACH_EXC_MAX_RCV_BUF_SIZE + 4096u;
+    const int64_t codes[2] = {0x0b000001LL, 0x00000000cafebabeLL};
+
+    /* Subtest 1 (Fixed behavior):
+     * Enqueue oversized (>64 KiB) message on port A and valid 2405 message on port B.
+     * MACH_RCV_LARGE | MACH_RCV_LARGE_IDENTITY must identify port A specifically,
+     * draining target_port (port A) must leave port B intact, and the next receive on
+     * port_set must deliver port B's valid 2405 message. */
+    check("portset-send-oversized-a", send_oversized_msg(port_a, oversized_sz) == KERN_SUCCESS);
+    check("portset-send-valid-2405-b",
+          send_live_2405_msg(port_b, reply_port, th_self, self, codes) == KERN_SUCCESS);
+
+    union {
+        mach_msg_header_t hdr;
+        uint8_t raw[RC_MACH_EXC_RCV_BUF_SIZE];
+    } rcv_buf;
+    memset(&rcv_buf, 0, sizeof(rcv_buf));
+    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
+    rcv_buf.hdr.msgh_local_port = port_set;
+    kr = mach_msg(&rcv_buf.hdr,
+                  MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_LARGE_IDENTITY | MACH_RCV_TIMEOUT, 0,
+                  sizeof(rcv_buf), port_set, 100, MACH_PORT_NULL);
+    check("portset-fixed-large-identity-identifies-port-a",
+          kr == MACH_RCV_TOO_LARGE && rcv_buf.hdr.msgh_local_port == port_a);
+    check("portset-oversized-exceeds-64k-cap",
+          rc_mach_compute_large_rcv_size(rcv_buf.hdr.msgh_size, MAX_TRAILER_SIZE) == 0u);
+
+    mach_port_t target_port =
+        MACH_PORT_VALID(rcv_buf.hdr.msgh_local_port) ? rcv_buf.hdr.msgh_local_port : port_set;
+    memset(&rcv_buf, 0, sizeof(rcv_buf));
+    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
+    rcv_buf.hdr.msgh_local_port = target_port;
+    kern_return_t dkr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rcv_buf),
+                                 target_port, 0, MACH_PORT_NULL);
+    check("portset-drain-target-port-a-only", target_port == port_a && dkr == MACH_RCV_TOO_LARGE);
+
+    memset(&rcv_buf, 0, sizeof(rcv_buf));
+    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
+    rcv_buf.hdr.msgh_local_port = port_set;
+    kr = mach_msg(&rcv_buf.hdr,
+                  MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_LARGE_IDENTITY | MACH_RCV_TIMEOUT, 0,
+                  sizeof(rcv_buf), port_set, 100, MACH_PORT_NULL);
+    check("portset-port-b-2405-received",
+          kr == KERN_SUCCESS && rcv_buf.hdr.msgh_local_port == port_b);
+
+    rc_mach_exc_parsed_t p;
+    bool ok = (kr == KERN_SUCCESS) && rc_mach_parse_exc_msg(rcv_buf.raw, sizeof(rcv_buf), &p);
+    check("portset-port-b-2405-parsed-intact",
+          ok && p.msgh_id == RC_MACH_EXC_RAISE_ID && p.has_ports && p.exception == EXC_BAD_ACCESS &&
+              p.code_count == 2u && p.code[0] == codes[0] && p.code[1] == codes[1]);
+
+    if (ok) {
+        uint8_t rep[RC_MACH_EXC_RCV_BUF_SIZE];
+        mach_msg_size_t rep_sz = 0;
+        bool rok = rc_mach_build_exc_reply(&p, KERN_SUCCESS, rep, sizeof(rep), &rep_sz);
+        kern_return_t skr =
+            rok ? mach_msg((mach_msg_header_t *)rep, MACH_SEND_MSG | MACH_SEND_TIMEOUT, rep_sz, 0,
+                           MACH_PORT_NULL, 100, MACH_PORT_NULL)
+                : KERN_FAILURE;
+        check("portset-port-b-2505-reply-sent", skr == KERN_SUCCESS);
+
+        union {
+            mach_msg_header_t hdr;
+            uint8_t raw[128];
+        } rbuf;
+        memset(&rbuf, 0, sizeof(rbuf));
+        kern_return_t rkr = mach_msg(&rbuf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
+                                     reply_port, 100, MACH_PORT_NULL);
+        kern_return_t rep_rc = KERN_FAILURE;
+        if (rkr == KERN_SUCCESS) {
+            memcpy(&rep_rc, rbuf.raw + sizeof(mach_msg_header_t) + sizeof(NDR_record_t),
+                   sizeof(rep_rc));
+        }
+        check("portset-port-b-2505-reply-received",
+              rkr == KERN_SUCCESS && rbuf.hdr.msgh_id == 2505 && rep_rc == KERN_SUCCESS);
+
+        if (MACH_PORT_VALID(p.thread_port)) {
+            (void)mach_port_deallocate(self, p.thread_port);
+        }
+        if (MACH_PORT_VALID(p.task_port)) {
+            (void)mach_port_deallocate(self, p.task_port);
+        }
+    }
+
+    /* Subtest 2 (Pre-fix regression proof + dkr == KERN_SUCCESS preservation):
+     * Without MACH_RCV_LARGE_IDENTITY, XNU does not identify port A and rotates port A
+     * behind port B, so a pre-fix drain on port_set dequeues port B's valid 2405 message
+     * (dkr == KERN_SUCCESS) while leaving port A's oversized message still queued.
+     * The old code destroyed and dropped that valid message; the fixed code both targets
+     * port A and never drops a dkr == KERN_SUCCESS message. */
+    check("portset-old-send-oversized-a", send_oversized_msg(port_a, oversized_sz) == KERN_SUCCESS);
+    check("portset-old-send-valid-2405-b",
+          send_live_2405_msg(port_b, reply_port, th_self, self, codes) == KERN_SUCCESS);
+
+    memset(&rcv_buf, 0, sizeof(rcv_buf));
+    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
+    rcv_buf.hdr.msgh_local_port = port_set;
+    kr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_TIMEOUT, 0,
+                  sizeof(rcv_buf), port_set, 100, MACH_PORT_NULL);
+    check("portset-old-large-no-identity-misses-port-a",
+          kr == MACH_RCV_TOO_LARGE && rcv_buf.hdr.msgh_local_port != port_a);
+
+    memset(&rcv_buf, 0, sizeof(rcv_buf));
+    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
+    rcv_buf.hdr.msgh_local_port = port_set;
+    dkr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rcv_buf), port_set, 0,
+                   MACH_PORT_NULL);
+    rc_mach_exc_parsed_t p2;
+    bool ok2 = (dkr == KERN_SUCCESS) && rc_mach_parse_exc_msg(rcv_buf.raw, sizeof(rcv_buf), &p2);
+    check("portset-old-drain-hits-port-b-dkr-success-and-parses",
+          dkr == KERN_SUCCESS && rcv_buf.hdr.msgh_local_port == port_b && ok2 &&
+              p2.msgh_id == RC_MACH_EXC_RAISE_ID && p2.code[1] == codes[1]);
+    if (ok2) {
+        if (MACH_PORT_VALID(p2.thread_port)) {
+            (void)mach_port_deallocate(self, p2.thread_port);
+        }
+        if (MACH_PORT_VALID(p2.task_port)) {
+            (void)mach_port_deallocate(self, p2.task_port);
+        }
+        if (MACH_PORT_VALID(p2.remote_port)) {
+            (void)mach_port_deallocate(self, p2.remote_port);
+        }
+    }
+
+    /* Clean up the still-queued oversized message on port A. */
+    memset(&rcv_buf, 0, sizeof(rcv_buf));
+    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
+    rcv_buf.hdr.msgh_local_port = port_a;
+    dkr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rcv_buf), port_a, 0,
+                   MACH_PORT_NULL);
+    check("portset-old-leftover-port-a-oversized-confirmed", dkr == MACH_RCV_TOO_LARGE);
+
+cleanup:
+    if (MACH_PORT_VALID(port_set)) {
+        (void)mach_port_mod_refs(self, port_set, MACH_PORT_RIGHT_PORT_SET, -1);
+    }
+    if (MACH_PORT_VALID(port_a)) {
+        (void)mach_port_deallocate(self, port_a);
+        (void)mach_port_mod_refs(self, port_a, MACH_PORT_RIGHT_RECEIVE, -1);
+    }
+    if (MACH_PORT_VALID(port_b)) {
+        (void)mach_port_deallocate(self, port_b);
+        (void)mach_port_mod_refs(self, port_b, MACH_PORT_RIGHT_RECEIVE, -1);
+    }
+    if (MACH_PORT_VALID(reply_port)) {
+        (void)mach_port_mod_refs(self, reply_port, MACH_PORT_RIGHT_RECEIVE, -1);
+    }
+    if (MACH_PORT_VALID(th_self)) {
+        (void)mach_port_deallocate(self, th_self);
+    }
+}
+
 int main(void) {
     test_valid_2405();
     test_valid_2406();
     test_valid_2407();
     test_invalid_and_port_extraction();
     test_descriptor_counts_and_oversized();
+    test_port_set_oversized_drain_regression();
 
     if (g_fails == 0) {
         printf("PASS: reportcrash_mach_test (FAILS=0)\n");

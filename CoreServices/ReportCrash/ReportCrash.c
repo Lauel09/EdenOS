@@ -1720,10 +1720,13 @@ int main(void) {
         size_t msg_buf_cap = sizeof(rcv_buf);
         uint8_t *dyn_buf = NULL;
 
-        kr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_LARGE, 0, sizeof(rcv_buf), port_set,
-                      MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        kr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_LARGE_IDENTITY, 0,
+                      sizeof(rcv_buf), port_set, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         if (kr == MACH_RCV_TOO_LARGE) {
             mach_msg_size_t reported_size = rcv_buf.hdr.msgh_size;
+            mach_port_t target_port = MACH_PORT_VALID(rcv_buf.hdr.msgh_local_port)
+                                          ? rcv_buf.hdr.msgh_local_port
+                                          : port_set;
             size_t need = rc_mach_compute_large_rcv_size(reported_size, MAX_TRAILER_SIZE);
             if (need > 0u) {
                 dyn_buf = malloc(need);
@@ -1732,9 +1735,9 @@ int main(void) {
                 memset(dyn_buf, 0, need);
                 mach_msg_header_t *dhdr = (mach_msg_header_t *)dyn_buf;
                 dhdr->msgh_size = (mach_msg_size_t)need;
-                dhdr->msgh_local_port = port_set;
+                dhdr->msgh_local_port = target_port;
                 kr = mach_msg(dhdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, (mach_msg_size_t)need,
-                              port_set, 0, MACH_PORT_NULL);
+                              target_port, 0, MACH_PORT_NULL);
                 if (kr == KERN_SUCCESS) {
                     msg_buf = dyn_buf;
                     msg_buf_cap = need;
@@ -1746,23 +1749,24 @@ int main(void) {
                     continue;
                 }
             } else {
-                /* Exceeds cap or allocation failed: drain without MACH_RCV_LARGE so
-                 * the kernel dequeues and destroys the oversized message instead of
-                 * spinning forever. */
+                /* Exceeds cap or allocation failed: drain only target_port without
+                 * MACH_RCV_LARGE so the kernel dequeues and destroys the oversized
+                 * message instead of spinning forever or dropping another port's
+                 * valid message. If a normal-sized message was dequeued instead
+                 * (dkr == KERN_SUCCESS), fall through and process it normally. */
                 memset(&rcv_buf, 0, sizeof(rcv_buf));
                 rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
-                rcv_buf.hdr.msgh_local_port = port_set;
+                rcv_buf.hdr.msgh_local_port = target_port;
                 kern_return_t dkr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
-                                             sizeof(rcv_buf), port_set, 0, MACH_PORT_NULL);
-                if (dkr == KERN_SUCCESS) {
-                    mach_msg_destroy(&rcv_buf.hdr);
+                                             sizeof(rcv_buf), target_port, 0, MACH_PORT_NULL);
+                if (dkr != KERN_SUCCESS) {
+                    fprintf(stderr,
+                            "ReportCrash: drained oversized mach_msg (reported=%u drain_kr=%d)\n",
+                            (unsigned)reported_size, (int)dkr);
+                    RC_LOG_ERROR("drained oversized mach_msg reported=%u drain_kr=%d",
+                                 (unsigned)reported_size, (int)dkr);
+                    continue;
                 }
-                fprintf(stderr,
-                        "ReportCrash: drained oversized mach_msg (reported=%u drain_kr=%d)\n",
-                        (unsigned)reported_size, (int)dkr);
-                RC_LOG_ERROR("drained oversized mach_msg reported=%u drain_kr=%d",
-                             (unsigned)reported_size, (int)dkr);
-                continue;
             }
         } else if (kr != KERN_SUCCESS) {
             fprintf(stderr, "ReportCrash: mach_msg receive error: %d\n", kr);
