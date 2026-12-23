@@ -100,6 +100,14 @@ extension CGRect {
     __NSRectFillUsingOperation(self, operation)
   }
 
+  public func frame(
+    withWidth width: CGFloat = 1.0,
+    using operation: NSCompositingOperation = NSGraphicsContext.current?.compositingOperation
+      ?? .sourceOver
+  ) {
+    __NSFrameRectWithWidthUsingOperation(self, width, operation)
+  }
+
   public func clip() {
     __NSRectClip(self)
   }
@@ -259,4 +267,221 @@ extension NSEvent.SpecialKey {
   public static let delete = NSEvent.SpecialKey(rawValue: 0x007F)
   public static let lineSeparator = NSEvent.SpecialKey(rawValue: 0x2028)
   public static let paragraphSeparator = NSEvent.SpecialKey(rawValue: 0x2029)
+}
+
+public protocol _AppKitKitNumericRawRepresentable: Comparable, RawRepresentable
+where RawValue: Comparable, RawValue: Numeric {}
+
+extension _AppKitKitNumericRawRepresentable {
+  public static func < (lhs: Self, rhs: Self) -> Bool {
+    return lhs.rawValue < rhs.rawValue
+  }
+
+  public static func + (lhs: Self, rhs: Self.RawValue) -> Self {
+    return Self(rawValue: lhs.rawValue + rhs)!
+  }
+
+  public static func + (lhs: Self.RawValue, rhs: Self) -> Self {
+    return Self(rawValue: lhs + rhs.rawValue)!
+  }
+
+  public static func - (lhs: Self, rhs: Self.RawValue) -> Self {
+    return Self(rawValue: lhs.rawValue - rhs)!
+  }
+
+  public static func - (lhs: Self, rhs: Self) -> Self.RawValue {
+    return lhs.rawValue - rhs.rawValue
+  }
+
+  public static func += (lhs: inout Self, rhs: Self.RawValue) {
+    lhs = lhs + rhs
+  }
+
+  public static func -= (lhs: inout Self, rhs: Self.RawValue) {
+    lhs = lhs - rhs
+  }
+}
+
+extension NSLayoutConstraint.Priority: _AppKitKitNumericRawRepresentable {}
+
+public protocol NSViewInvalidating {
+  func invalidate(view: NSView)
+}
+
+extension NSView {
+  @propertyWrapper
+  public struct Invalidating<Value: Equatable, InvalidationType: NSViewInvalidating> {
+    private var storage: Value
+    private let invalidation: InvalidationType
+
+    @available(*, unavailable, message: "@NSView.Invalidating can only be used on subclasses of NSView")
+    public var wrappedValue: Value {
+      get { fatalError("@NSView.Invalidating can only be used on subclasses of NSView") }
+      set { fatalError("@NSView.Invalidating can only be used on subclasses of NSView") }
+    }
+
+    public init(wrappedValue: Value, _ invalidation: InvalidationType) {
+      self.storage = wrappedValue
+      self.invalidation = invalidation
+    }
+
+    public static subscript<EnclosingSelf: NSView>(
+      _enclosingInstance observed: EnclosingSelf,
+      wrapped wrappedKeyPath: ReferenceWritableKeyPath<EnclosingSelf, Value>,
+      storage storageKeyPath: ReferenceWritableKeyPath<
+        EnclosingSelf, NSView.Invalidating<Value, InvalidationType>
+      >
+    ) -> Value {
+      get {
+        return observed[keyPath: storageKeyPath].storage
+      }
+      set {
+        let current = observed[keyPath: storageKeyPath].storage
+        observed[keyPath: storageKeyPath].storage = newValue
+        if current != newValue {
+          observed[keyPath: storageKeyPath].invalidation.invalidate(view: observed)
+        }
+      }
+    }
+  }
+
+  public enum Invalidations {
+    public struct Display: NSViewInvalidating {
+      public init() {}
+
+      public func invalidate(view: NSView) {
+        view.needsDisplay = true
+      }
+    }
+
+    public struct Layout: NSViewInvalidating {
+      public init() {}
+
+      public func invalidate(view: NSView) {
+        view.needsLayout = true
+      }
+    }
+
+    public struct Constraints: NSViewInvalidating {
+      public init() {}
+
+      public func invalidate(view: NSView) {
+        view.needsUpdateConstraints = true
+      }
+    }
+
+    public struct IntrinsicContentSize: NSViewInvalidating {
+      public init() {}
+
+      public func invalidate(view: NSView) {
+        view.invalidateIntrinsicContentSize()
+      }
+    }
+  }
+
+  public struct LayoutRegion: Hashable, Equatable {
+    public enum AdaptivityAxis: Equatable, Hashable {
+      case horizontal
+      case vertical
+    }
+
+    private enum Kind: Hashable {
+      case safeArea
+      case margins
+    }
+
+    private let kind: Kind
+    private let cornerAdaptation: AdaptivityAxis?
+
+    private init(kind: Kind, cornerAdaptation: AdaptivityAxis?) {
+      self.kind = kind
+      self.cornerAdaptation = cornerAdaptation
+    }
+
+    public static func safeArea(cornerAdaptation: AdaptivityAxis? = nil) -> LayoutRegion {
+      return LayoutRegion(kind: .safeArea, cornerAdaptation: cornerAdaptation)
+    }
+
+    public static func margins(cornerAdaptation: AdaptivityAxis? = nil) -> LayoutRegion {
+      return LayoutRegion(kind: .margins, cornerAdaptation: cornerAdaptation)
+    }
+
+    fileprivate var isSafeArea: Bool {
+      return kind == .safeArea
+    }
+  }
+
+  public func edgeInsets(for region: NSView.LayoutRegion) -> NSEdgeInsets {
+    if region.isSafeArea {
+      return self.safeAreaInsets
+    }
+    let sa = self.safeAreaInsets
+    return NSEdgeInsets(
+      top: max(sa.top, 20.0),
+      left: max(sa.left, 20.0),
+      bottom: max(sa.bottom, 20.0),
+      right: max(sa.right, 20.0)
+    )
+  }
+}
+
+extension NSViewController {
+  @propertyWrapper
+  public struct ViewLoading<Value> {
+    private var storage: Value?
+
+    @available(*, unavailable, message: "@NSViewController.ViewLoading can only be used on subclasses of NSViewController")
+    public var wrappedValue: Value {
+      get { fatalError("@NSViewController.ViewLoading can only be used on subclasses of NSViewController") }
+      set { fatalError("@NSViewController.ViewLoading can only be used on subclasses of NSViewController") }
+    }
+
+    public init() {
+      self.storage = nil
+    }
+
+    public init(wrappedValue: Value) {
+      self.storage = wrappedValue
+    }
+
+    public static subscript<EnclosingSelf: NSViewController>(
+      _enclosingInstance observed: EnclosingSelf,
+      wrapped wrappedKeyPath: ReferenceWritableKeyPath<EnclosingSelf, Value>,
+      storage storageKeyPath: ReferenceWritableKeyPath<
+        EnclosingSelf, NSViewController.ViewLoading<Value>
+      >
+    ) -> Value {
+      get {
+        if !observed.isViewLoaded {
+          _ = observed.view
+        }
+        guard let value = observed[keyPath: storageKeyPath].storage else {
+          fatalError("NSViewController.ViewLoading property accessed before being set")
+        }
+        return value
+      }
+      set {
+        observed[keyPath: storageKeyPath].storage = newValue
+      }
+    }
+  }
+}
+
+extension NSMenuItem {
+  public static func sectionHeader(title: String) -> NSMenuItem {
+    return NSMenuItem(title: title, action: nil, keyEquivalent: "")
+  }
+}
+
+extension NSStoryboard {
+  public func instantiateInitialController<Controller: NSViewController>(
+    creator: ((NSCoder) -> Controller?)? = nil
+  ) -> Controller? {
+    if let creator = creator {
+      return self.__instantiateInitialController(creator: { coder in
+        return creator(coder)
+      }) as? Controller
+    }
+    return self.instantiateInitialController() as? Controller
+  }
 }
