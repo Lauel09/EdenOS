@@ -172,16 +172,28 @@ static void test_window_list_image_edges(void) {
 
     if (fn_arr != NULL) {
         /* windowArray is nonnull in Apple's CGWindow.h (passing NULL SIGSEGVs on
-         * host macOS in a GUI session). Probe valid empty and null-window-ID arrays
-         * with CGRectNull / CGRectZero. */
+         * host macOS in a GUI session). In a live WindowServer session (and EdenOS),
+         * an empty array with CGRectNull / CGRectZero returns a valid 8-bpc CGImage
+         * (or NULL when headless/sandboxed), while an array containing only
+         * kCGNullWindowID returns NULL everywhere. */
         CFArrayRef empty_arr = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
         CGImageRef im_empty_null = fn_arr(CGRectNull, empty_arr, kCGWindowImageDefault);
-        check_i64("wl_arr_empty_null_rect", im_empty_null == NULL ? 1 : 0, 1);
-        if (im_empty_null != NULL)
-            CGImageRelease(im_empty_null);
+        int empty_null_ok =
+            (im_empty_null == NULL) ||
+            (CGImageGetWidth(im_empty_null) >= 1 && CGImageGetHeight(im_empty_null) >= 1 &&
+             CGImageGetBitsPerComponent(im_empty_null) == 8);
+        check_i64("wl_arr_empty_null_rect", empty_null_ok ? 1 : 0, 1);
 
         CGImageRef im_empty_zero = fn_arr(CGRectZero, empty_arr, kCGWindowImageDefault);
-        check_i64("wl_arr_empty_zero_rect", im_empty_zero == NULL ? 1 : 0, 1);
+        int empty_zero_ok =
+            (im_empty_zero == NULL) ||
+            (CGImageGetWidth(im_empty_zero) >= 1 && CGImageGetHeight(im_empty_zero) >= 1 &&
+             CGImageGetBitsPerComponent(im_empty_zero) == 8);
+        check_i64("wl_arr_empty_zero_rect", empty_zero_ok ? 1 : 0, 1);
+        check_i64("wl_arr_empty_null_zero_consistent",
+                  (im_empty_null != NULL) == (im_empty_zero != NULL) ? 1 : 0, 1);
+        if (im_empty_null != NULL)
+            CGImageRelease(im_empty_null);
         if (im_empty_zero != NULL)
             CGImageRelease(im_empty_zero);
         CFRelease(empty_arr);
@@ -192,6 +204,11 @@ static void test_window_list_image_edges(void) {
         check_i64("wl_arr_null_wid_null_rect", im_null_wid_arr == NULL ? 1 : 0, 1);
         if (im_null_wid_arr != NULL)
             CGImageRelease(im_null_wid_arr);
+
+        CGImageRef im_null_wid_zero = fn_arr(CGRectZero, null_wid_arr, kCGWindowImageDefault);
+        check_i64("wl_arr_null_wid_zero_rect", im_null_wid_zero == NULL ? 1 : 0, 1);
+        if (im_null_wid_zero != NULL)
+            CGImageRelease(im_null_wid_zero);
         CFRelease(null_wid_arr);
     }
 }
@@ -316,7 +333,12 @@ static void test_display_font_region_cgs(void) {
     cg_metal_fn fn_metal =
         (cg_metal_fn)dlsym(RTLD_DEFAULT, "CGDirectDisplayCopyCurrentMetalDevice");
     if (fn_metal != NULL) {
-        check_i64("metal_null_disp_is_null", fn_metal(kCGNullDirectDisplay) == NULL ? 1 : 0, 1);
+        /* On macOS, kCGNullDirectDisplay (0) resolves to the main/default display's
+         * Metal device, whereas an invalid non-zero display ID returns NULL. */
+        void *dev_main = fn_metal(CGMainDisplayID());
+        void *dev_null = fn_metal(kCGNullDirectDisplay);
+        check_i64("metal_null_disp_matches_main", (dev_null != NULL) == (dev_main != NULL) ? 1 : 0,
+                  1);
         check_i64("metal_bad_disp_is_null", fn_metal(0xFFFFFFFFu) == NULL ? 1 : 0, 1);
     }
 

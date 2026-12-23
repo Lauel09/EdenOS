@@ -307,8 +307,21 @@ CGImageRef CGWindowListCreateImageFromArray(CGRect screenBounds,
                                             CFArrayRef windowArray,
                                             CGWindowImageOption imageOption)
 {
-    if (windowArray == NULL || CFArrayGetCount(windowArray) == 0)
+    if (windowArray == NULL)
         return NULL;
+
+    /* On macOS with a live WindowServer, an empty windowArray with CGRectNull
+     * or CGRectZero produces a valid composite CGImage rather than NULL. */
+    if (CFArrayGetCount(windowArray) == 0) {
+        CGRect bounds = cg_resolve_capture_bounds(screenBounds, NULL);
+        if (CGRectIsNull(bounds) &&
+            (CGRectIsNull(screenBounds) ||
+             (screenBounds.size.width == 0.0 && screenBounds.size.height == 0.0 &&
+              !isnan(screenBounds.origin.x) && !isnan(screenBounds.origin.y)))) {
+            bounds = CGRectMake(0.0, 0.0, 1.0, 1.0);
+        }
+        return cg_create_window_capture_image(bounds, imageOption);
+    }
 
     CGRect bounds = cg_resolve_capture_bounds(screenBounds, windowArray);
     return cg_create_window_capture_image(bounds, imageOption);

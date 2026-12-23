@@ -667,6 +667,10 @@ static void cgResolveMetalCreateDefaultDevice(void) {
 }
 
 id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID display) {
+    /* On macOS, kCGNullDirectDisplay (0) resolves to the main/default display's
+     * Metal device, whereas invalid non-zero display IDs return nil. */
+    if (display == kCGNullDirectDisplay)
+        display = CGMainDisplayID();
     if (display == kCGNullDirectDisplay || !CGDisplayIsActive(display))
         return nil;
     pthread_once(&sMetalResolveOnce, cgResolveMetalCreateDefaultDevice);
