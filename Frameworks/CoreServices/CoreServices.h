@@ -596,4 +596,10 @@ extern OSStatus TECDisposeConverter(TECObjectRef newEncodingConverter);
 }
 #endif
 
+#if defined(__has_include)
+#if __has_include(<FSEvents/FSEvents.h>)
+#include <FSEvents/FSEvents.h>
+#endif
+#endif
+
 #endif /* __EDEN_CORESERVICES_FS__ */

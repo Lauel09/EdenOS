@@ -226,7 +226,8 @@ invoke_callback(FSEventStreamRef s, fse_batch_t *b)
     int extdata  = usetypes && ((s->flags & kFSEventStreamCreateFlagUseExtendedData) != 0);
 
     for (size_t i = 0; i < b->count; i++) {
-        if (b->ids[i] != 0 && b->ids[i] > s->lastEventId)
+        if (b->ids[i] != 0 &&
+            (s->lastEventId == kFSEventStreamEventIdSinceNow || b->ids[i] > s->lastEventId))
             s->lastEventId = b->ids[i];
     }
 
@@ -385,7 +386,8 @@ drain_daemon_socket(FSEventStreamRef s, int wait_for_flush, uint32_t flush_seq, 
             if (payload && hdr.length >= sizeof(fsed_event_id_resp_t)) {
                 fsed_event_id_resp_t resp;
                 memcpy(&resp, payload, sizeof(resp));
-                if (resp.event_id > s->lastEventId)
+                if (s->lastEventId == kFSEventStreamEventIdSinceNow ||
+                    resp.event_id > s->lastEventId)
                     s->lastEventId = resp.event_id;
             }
             free(payload);
@@ -628,6 +630,7 @@ stream_create(CFAllocatorRef allocator, FSEventStreamCallback callback,
     }
     s->paths        = CFArrayCreateCopy(NULL, pathsToWatch);
     s->sinceWhen    = sinceWhen;
+    s->lastEventId  = sinceWhen;
     s->latency      = latency > 0.0 ? latency : 0.0;
     s->flags        = flags;
     s->device       = device;
@@ -1042,27 +1045,29 @@ FSEventStreamInvalidate(FSEventStreamRef s)
     s->invalidated = 1;
 }
 
-void
+FSEventStreamEventId
 FSEventStreamFlushAsync(FSEventStreamRef s)
 {
     if (!s || !s->started)
-        return;
-    FSEventStreamRetain(s);
-    dispatch_async(s->privateQueue, ^{
+        return 0;
+    __block FSEventStreamEventId flush_id = 0;
+    dispatch_sync(s->privateQueue, ^{
 #ifdef HOST_FSEVENTS_TEST
         if (s->host_fallback) {
             host_drain_kqueue(s, 0);
-            FSEventStreamRelease(s);
+            flush_id = (s->lastEventId == kFSEventStreamEventIdSinceNow) ? 0 : s->lastEventId;
             return;
         }
 #endif
         if (s->sock_fd >= 0) {
             uint32_t seq = ++s->nextSeq;
-            if (send_frame(s->sock_fd, FSED_REQ_FLUSH, seq, NULL, 0) == 0)
+            if (send_frame(s->sock_fd, FSED_REQ_FLUSH, seq, NULL, 0) == 0) {
                 drain_daemon_socket(s, 1, seq, 0);
+                flush_id = (s->lastEventId == kFSEventStreamEventIdSinceNow) ? 0 : s->lastEventId;
+            }
         }
-        FSEventStreamRelease(s);
     });
+    return flush_id;
 }
 
 void
@@ -1070,6 +1075,9 @@ FSEventStreamFlushSync(FSEventStreamRef s)
 {
     if (!s || !s->started)
         return;
+    dispatch_queue_t q = s->queue;
+    if (q)
+        dispatch_retain(q);
     dispatch_sync(s->privateQueue, ^{
 #ifdef HOST_FSEVENTS_TEST
         if (s->host_fallback) {
@@ -1083,6 +1091,11 @@ FSEventStreamFlushSync(FSEventStreamRef s)
                 drain_daemon_socket(s, 1, seq, 1);
         }
     });
+    if (q) {
+        /* Drain any callbacks already enqueued asynchronously on s->queue. */
+        dispatch_sync(q, ^{});
+        dispatch_release(q);
+    }
 }
 
 FSEventStreamEventId
@@ -1122,9 +1135,37 @@ FSEventStreamCopyDescription(ConstFSEventStreamRef s)
 {
     if (!s)
         return NULL;
-    return CFStringCreateWithFormat(NULL, NULL,
-        CFSTR("<FSEventStream %p>{paths = %@, latency = %g, flags = 0x%x}"),
-        s, s->paths, s->latency, s->flags);
+    CFIndex n = s->paths ? CFArrayGetCount(s->paths) : 0;
+    CFMutableStringRef out = CFStringCreateMutable(s->allocator, 0);
+    if (!out)
+        return NULL;
+    CFStringAppendFormat(out, NULL,
+        CFSTR("FSEventStreamRef @ %p:\n"
+              "   allocator = %p\n"
+              "   callback = %p\n"
+              "   context = {%ld, %p, %p, %p, %p}\n"
+              "   numPathsToWatch = %ld\n"
+              "   pathsToWatch = %p\n"),
+        (const void *)s, (const void *)s->allocator, (const void *)s->callback,
+        (long)s->context.version, s->context.info, (const void *)s->context.retain,
+        (const void *)s->context.release, (const void *)s->context.copyDescription,
+        (long)n, (const void *)s->paths);
+    for (CFIndex i = 0; i < n; i++) {
+        CFStringRef p = (CFStringRef)CFArrayGetValueAtIndex(s->paths, i);
+        CFStringAppendFormat(out, NULL,
+            CFSTR("        pathsToWatch[%ld] = '%@'\n"), (long)i, p);
+    }
+    long long lat_us = (long long)(s->latency * 1000000.0);
+    CFStringAppendFormat(out, NULL,
+        CFSTR("   latestEventId = %lld\n"
+              "   latency = %lld (microseconds)\n"
+              "   flags = 0x%08x\n"
+              "\trunLoop = %p\n"
+              "\trunLoopMode = %@\n"),
+        (long long)s->lastEventId, lat_us, (unsigned int)s->flags,
+        (const void *)s->runloop,
+        s->runloopMode ? (const void *)s->runloopMode : (const void *)CFSTR("0x0"));
+    return out;
 }
 
 void

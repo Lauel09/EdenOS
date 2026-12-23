@@ -63,6 +63,8 @@ fmwk-install-hook:
 .endfor
 	ln -sfh Versions/A/Frameworks \
 	  ${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Frameworks
+	ln -sfh Versions/A/Frameworks \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Frameworks
 	@stash=${.OBJDIR}/cs-stash; \
 	for d in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
 	  fw="$$d/System/Library/Frameworks/CoreServices.framework"; \
@@ -105,6 +107,28 @@ _stage_subframework_stubs: .PHONY
 	@stage_stub() { \
 	  _name="$$1"; _destfw="$$2"; _install="$$3"; _cur="$$4"; _comp="$$5"; \
 	  _stamp="${.OBJDIR}/stubs/$$_name.version"; \
+	  if [ "$$_name" = "FSEvents" ]; then \
+	    _real=""; \
+	    for _cand in "${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name" \
+	                 "${EDEN_SDKROOT}/$$_destfw/Versions/A/$$_name"; do \
+	      if [ -f "$$_cand" ] && nm -gU "$$_cand" 2>/dev/null | grep -q _FSEventStreamCreate; then \
+	        _real="$$_cand"; break; \
+	      fi; \
+	    done; \
+	    if [ -n "$$_real" ]; then \
+	      for _base in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
+	        _dst="$$_base/$$_destfw/Versions/A/$$_name"; \
+	        if [ "$$_dst" != "$$_real" ]; then \
+	          mkdir -p "$$_base/$$_destfw/Versions/A"; \
+	          cp -f "$$_real" "$$_dst"; \
+	          ln -sfn A "$$_base/$$_destfw/Versions/Current"; \
+	          ln -sfn "Versions/A/$$_name" "$$_base/$$_destfw/$$_name"; \
+	        fi; \
+	      done; \
+	      rm -f "$$_stamp"; \
+	      return 0; \
+	    fi; \
+	  fi; \
 	  if [ -f "${EDEN_SDKROOT}/$$_destfw/Versions/A/$$_name" ] && \
 	     [ -f "${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name" ]; then \
 	    if [ ! -f "$$_stamp" ] || \

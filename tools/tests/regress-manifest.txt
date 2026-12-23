@@ -265,3 +265,4 @@ tier1 | APP-SHARED-PASTEBOARD-1 | arm64 | sh tools/tests/HB-APP-shared-pasteboar
 tier1 | APP-SUBLIME-TEXT-11-urlconn | arm64 | sh tools/tests/HB-APP-sublime-urlconnection-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-5-nib-connector | arm64 | sh tools/tests/HB-APP-transmission-5-nib-connector-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-5-rlimit-nofile | arm64 | sh tools/tests/HB-APP-firefox-5-rlimit-nofile-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-ITERM2-FSEVENTS-2 | arm64 | sh tools/tests/HB-APP-vscodium-iterm2-fsevents-2-gate.sh --arch {ARCH}

@@ -22,5 +22,6 @@ fmwk-install-hook:
 	rm -rf ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework
 	ln -sfn CoreServices.framework/Versions/${FMWK_VERSION}/Frameworks/${FRAMEWORK}.framework ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework
 .endfor
+	rm -f ${.OBJDIR:H}/CoreServices/stubs/${FRAMEWORK}.version
 
 .include <rvn.framework.mk>

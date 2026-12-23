@@ -125,7 +125,8 @@ extern void FSEventStreamSetDispatchQueue(FSEventStreamRef streamRef,
     dispatch_queue_t q);
 extern void FSEventStreamInvalidate(FSEventStreamRef streamRef);
 extern Boolean FSEventStreamStart(FSEventStreamRef streamRef);
-extern void FSEventStreamFlushAsync(FSEventStreamRef streamRef);
+extern FSEventStreamEventId FSEventStreamFlushAsync(
+    FSEventStreamRef streamRef);
 extern void FSEventStreamFlushSync(FSEventStreamRef streamRef);
 extern void FSEventStreamStop(FSEventStreamRef streamRef);
 extern void FSEventStreamShow(ConstFSEventStreamRef streamRef);
