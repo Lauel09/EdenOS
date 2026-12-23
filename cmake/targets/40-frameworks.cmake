@@ -95,6 +95,7 @@ eden_add_framework_node(UniformTypeIdentifiers A Foundation CoreFoundation)
 eden_add_framework_node(AuthenticationServices A Foundation CoreFoundation)
 eden_add_framework_node(Vision              A Foundation CoreFoundation CoreGraphics)
 eden_add_framework_node(StoreKit            A Foundation CoreFoundation)
+eden_add_framework_node(_StoreKit_SwiftUI   A Foundation CoreFoundation StoreKit)
 eden_add_framework_node(GameController      A CoreFoundation Foundation)
 eden_add_framework_node(CoreHaptics         A CoreFoundation Foundation)
 eden_add_framework_node(ForceFeedback       A CoreFoundation)
@@ -150,6 +151,6 @@ add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz WebKit Cocoa
-    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation
+    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit _StoreKit_SwiftUI GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation
     CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
 )
