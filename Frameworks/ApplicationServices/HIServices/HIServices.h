@@ -98,6 +98,10 @@ extern OSStatus UAZoomChangeFocus(const CGRect *inRect,
 typedef struct OpaquePasteboardRef *PasteboardRef;
 typedef void *PasteboardItemID;
 typedef UInt32 PasteboardSyncFlags;
+typedef UInt32 PasteboardFlavorFlags;
+#ifndef __MACTYPES__
+typedef unsigned long ItemCount;
+#endif
 
 enum {
     badPasteboardSyncErr = -25130,
@@ -114,13 +118,41 @@ enum {
     kPasteboardClientIsOwner = (1 << 1)
 };
 
+enum {
+    kPasteboardFlavorNoFlags = 0,
+    kPasteboardFlavorSenderOnly = (1 << 0),
+    kPasteboardFlavorSenderTranslated = (1 << 1),
+    kPasteboardFlavorNotSaved = (1 << 2),
+    kPasteboardFlavorRequestOnly = (1 << 3),
+    kPasteboardFlavorSystemTranslated = (1 << 8),
+    kPasteboardFlavorPromised = (1 << 9)
+};
+
 #define kPasteboardClipboard CFSTR("com.apple.pasteboard.clipboard")
 #define kPasteboardFind CFSTR("com.apple.pasteboard.find")
 #define kPasteboardUniqueName ((CFStringRef)NULL)
+#define kPasteboardPromisedData ((CFDataRef)NULL)
+#define kPasteboardTypeFileURLPromise CFSTR("com.apple.pasteboard.promised-file-url")
+#define kPasteboardTypeFilePromiseContent CFSTR("com.apple.pasteboard.promised-file-content-type")
 
 extern CFTypeID PasteboardGetTypeID(void);
 extern OSStatus PasteboardCreate(CFStringRef inName, PasteboardRef *outPasteboard);
 extern PasteboardSyncFlags PasteboardSynchronize(PasteboardRef inPasteboard);
+extern OSStatus PasteboardClear(PasteboardRef inPasteboard);
+extern OSStatus PasteboardCopyName(PasteboardRef inPasteboard, CFStringRef *outName);
+extern OSStatus PasteboardGetItemCount(PasteboardRef inPasteboard, ItemCount *outItemCount);
+extern OSStatus PasteboardGetItemIdentifier(PasteboardRef inPasteboard, CFIndex inIndex,
+                                            PasteboardItemID *outItem);
+extern OSStatus PasteboardCopyItemFlavors(PasteboardRef inPasteboard, PasteboardItemID inItem,
+                                          CFArrayRef *outFlavorTypes);
+extern OSStatus PasteboardGetItemFlavorFlags(PasteboardRef inPasteboard, PasteboardItemID inItem,
+                                             CFStringRef inFlavorType,
+                                             PasteboardFlavorFlags *outFlags);
+extern OSStatus PasteboardCopyItemFlavorData(PasteboardRef inPasteboard, PasteboardItemID inItem,
+                                             CFStringRef inFlavorType, CFDataRef *outData);
+extern OSStatus PasteboardPutItemFlavor(PasteboardRef inPasteboard, PasteboardItemID inItem,
+                                        CFStringRef inFlavorType, CFDataRef inData,
+                                        PasteboardFlavorFlags inFlags);
 extern OSStatus PasteboardSetPasteLocation(PasteboardRef inPasteboard, CFURLRef inPasteLocation);
 extern OSStatus PasteboardCopyPasteLocation(PasteboardRef inPasteboard, CFURLRef *outPasteLocation);
 
