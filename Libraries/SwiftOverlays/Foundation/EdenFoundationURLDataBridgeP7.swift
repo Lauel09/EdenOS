@@ -573,3 +573,161 @@ extension Error {
     }
   }
 }
+
+// MARK: - String(contentsOf:) / String(contentsOfFile:) / StringProtocol.cString(using:)
+
+private func _eden_udb_decode_file_data(_ data: Data) throws -> String {
+  if data.isEmpty {
+    return ""
+  }
+  if data.count >= 2 {
+    let b0 = data[data.startIndex]
+    let b1 = data[data.index(after: data.startIndex)]
+    if (b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF) {
+      if let s = String(data: data, encoding: .utf16) {
+        return s
+      }
+    }
+  }
+  if let s = String(data: data, encoding: .utf8) {
+    return s
+  }
+  if let s = String(data: data, encoding: .isoLatin1) {
+    return s
+  }
+  throw CocoaError(.fileReadInapplicableStringEncoding)
+}
+
+extension String {
+  @_silgen_name("$sSS10FoundationE10contentsOfSSAA3URLVh_tKcfC")
+  public init(_eden_contentsOf url: __shared URL) throws {
+    let data = try Data(contentsOf: url)
+    self = try _eden_udb_decode_file_data(data)
+  }
+
+  @_silgen_name("$sSS10FoundationE14contentsOfFileS2Sh_tKcfC")
+  public init(_eden_contentsOfFile path: __shared String) throws {
+    let url = URL(fileURLWithPath: path)
+    let data = try Data(contentsOf: url)
+    self = try _eden_udb_decode_file_data(data)
+  }
+}
+
+extension StringProtocol {
+  @_silgen_name("$sSy10FoundationE7cString5usingSays4Int8VGSgSSAAE8EncodingV_tF")
+  public func _eden_cString(using encoding: String.Encoding) -> [CChar]? {
+    let s = String(self)
+    guard let data = s.data(using: encoding, allowLossyConversion: false) else {
+      return nil
+    }
+    var out: [CChar] = []
+    let nulCount: Int
+    if encoding == .utf16 || encoding == .utf16BigEndian || encoding == .utf16LittleEndian {
+      nulCount = 2
+    } else if encoding == .utf32 || encoding == .utf32BigEndian || encoding == .utf32LittleEndian {
+      nulCount = 4
+    } else {
+      nulCount = 1
+    }
+    out.reserveCapacity(data.count + nulCount)
+    for b in data {
+      out.append(CChar(bitPattern: b))
+    }
+    for _ in 0..<nulCount {
+      out.append(0)
+    }
+    return out
+  }
+
+  @_silgen_name("$sSy10FoundationE10components11separatedBySaySSGAA12CharacterSetV_tF")
+  public func _eden_components(separatedBy separator: CharacterSet) -> [String] {
+    let nsSet = separator as NSCharacterSet
+    let s = String(self)
+    var out: [String] = []
+    var current = ""
+    for scalar in s.unicodeScalars {
+      if nsSet.longCharacterIsMember(scalar.value) {
+        out.append(current)
+        current = ""
+      } else {
+        current.unicodeScalars.append(scalar)
+      }
+    }
+    out.append(current)
+    return out
+  }
+
+  @_silgen_name("$sSy10FoundationE10uppercased4withSSAA6LocaleVSg_tF")
+  public func _eden_uppercased(with locale: Locale?) -> String {
+    let s = String(self)
+    if let loc = locale {
+      let id = loc.identifier.lowercased()
+      if id.hasPrefix("tr") || id.hasPrefix("az") {
+        var out = ""
+        for scalar in s.unicodeScalars {
+          if scalar == "i" {
+            out.append("\u{0130}")
+          } else {
+            out.append(String(scalar).uppercased())
+          }
+        }
+        return out
+      }
+    }
+    return s.uppercased()
+  }
+
+  @_silgen_name("$sSy10FoundationE16localizedCompareySo18NSComparisonResultVqd__SyRd__lF")
+  public func _eden_localizedCompare<T: StringProtocol>(_ string: T) -> Int {
+    let a = String(self)
+    let b = String(string)
+    if a == b { return 0 }
+    let al = a.lowercased()
+    let bl = b.lowercased()
+    if al < bl { return -1 }
+    if al > bl { return 1 }
+    if a < b { return -1 }
+    return 1
+  }
+
+  @_silgen_name("$sSy10FoundationE4hashSivg")
+  public func _eden_hash_getter() -> Int {
+    let s = String(self)
+    // CFStringHash / NSString -hash compatible UTF-16 hash
+    let units = Array(s.utf16)
+    let len = units.count
+    var h: UInt = UInt(len)
+    if len <= 96 {
+      var i = 0
+      while i + 4 <= len {
+        h = h &* 67503105 &+ UInt(units[i]) &* 16974593 &+ UInt(units[i + 1]) &* 66049 &+ UInt(units[i + 2]) &* 257 &+ UInt(units[i + 3])
+        i += 4
+      }
+      while i < len {
+        h = h &* 257 &+ UInt(units[i])
+        i += 1
+      }
+    } else {
+      for idx in 0..<32 {
+        h = h &* 257 &+ UInt(units[idx])
+      }
+      let mid = (len - 32) / 2
+      for idx in mid..<(mid + 32) {
+        h = h &* 257 &+ UInt(units[idx])
+      }
+      for idx in (len - 32)..<len {
+        h = h &* 257 &+ UInt(units[idx])
+      }
+    }
+    return Int(bitPattern: h &+ (h << (UInt(len) & 31)))
+  }
+}
+
+extension CGRect {
+  @_silgen_name("$sSo6CGRectV10FoundationE19_bridgeToObjectiveCSo7NSValueCyF")
+  public func _eden_cgrect_bridgeToObjectiveC() -> NSValue {
+    return NSValue(rect: self)
+  }
+}
+
+

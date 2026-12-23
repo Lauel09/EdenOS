@@ -5,6 +5,7 @@
 // Strictly macOS-clean: runs identically on host macOS and EdenOS arm64 HVF.
 
 import Foundation
+import CoreGraphics
 
 private enum ProbeCustomError: Error {
   case sampleFailure
@@ -591,6 +592,143 @@ struct AppSharedSwiftFoundationProbe {
     kvoTarget.didChangeValue(for: \.manualValue)
     manualObs.invalidate()
     check("kvo_manual_will_did", manualEvents == ["1->7"], manualEvents.joined(separator: ","))
+
+    // 8. APP-ITERM2-SWIFT-FOUNDATION-1: CharacterSet, URLResourceValues, Core ObjC Bridging, String/NSLog
+    // 8a. CharacterSet (10 symbols)
+    let csEmpty = CharacterSet()
+    let csRange = CharacterSet(charactersIn: Unicode.Scalar(0x61)!...Unicode.Scalar(0x66)!)
+    let csSub = csRange.subtracting(CharacterSet(charactersIn: "cd"))
+    var csMut = csSub
+    let ins1 = csMut.insert(Unicode.Scalar(0x7A)!)
+    let ins2 = csMut.insert(Unicode.Scalar(0x7A)!)
+    csMut.insert(charactersIn: "01")
+    csMut.insert(charactersIn: Unicode.Scalar(0x37)!...Unicode.Scalar(0x39)!)
+    let csMutOk = csEmpty.isSuperset(of: csEmpty)
+      && csSub.isSuperset(of: CharacterSet(charactersIn: "abef"))
+      && !csSub.isSuperset(of: CharacterSet(charactersIn: "c"))
+      && ins1.inserted == true && ins1.memberAfterInsert == "z"
+      && ins2.memberAfterInsert == "z"
+      && csMut.isSuperset(of: CharacterSet(charactersIn: "z01789"))
+    check("cs_ops", csMutOk, "ok=\(csMutOk)")
+
+    let csQuery = CharacterSet.urlQueryAllowed
+    let csCtrl = CharacterSet.controlCharacters
+    let csIllegal = CharacterSet.illegalCharacters
+    let csFromNS = NSCharacterSet(charactersIn: "xyz") as CharacterSet
+    let csStaticOk = csQuery.isSuperset(of: CharacterSet(charactersIn: "a="))
+      && !csQuery.isSuperset(of: CharacterSet(charactersIn: " "))
+      && csCtrl.isSuperset(of: CharacterSet(charactersIn: "\n"))
+      && !csCtrl.isSuperset(of: CharacterSet(charactersIn: "A"))
+      && !csIllegal.isSuperset(of: CharacterSet(charactersIn: "A"))
+      && csFromNS.isSuperset(of: CharacterSet(charactersIn: "xy"))
+      && !csFromNS.isSuperset(of: CharacterSet(charactersIn: "a"))
+    check("cs_static_bridge", csStaticOk, "ok=\(csStaticOk)")
+
+    // 8b. URLResourceValues & URL _ObjectiveCBridgeable (7 symbols)
+    do {
+      let rv = try fileURL.resourceValues(forKeys: [
+        .isRegularFileKey, .fileResourceTypeKey, .volumeSupportsCaseSensitiveNamesKey
+      ])
+      let rvType = try? fileURL.resourceValues(forKeys: [.typeIdentifierKey])
+      let utiOk = (rvType?.typeIdentifier == nil) || !(rvType?.typeIdentifier?.isEmpty ?? true)
+      let rvOk = (rv.isRegularFile == true)
+        && (rv.fileResourceType == .regular)
+        && (rv.volumeSupportsCaseSensitiveNames != nil)
+        && utiOk
+      check("url_rv_ext", rvOk, "reg=\(String(describing: rv.isRegularFile)),type=\(rv.fileResourceType == .regular),hasCS=\(rv.volumeSupportsCaseSensitiveNames != nil),utiOk=\(utiOk)")
+    } catch {
+      check("url_rv_ext", false, "threw:\(error)")
+    }
+
+    do {
+      var mutFileURL = fileURL
+      var setRV = URLResourceValues()
+      setRV.isExcludedFromBackup = true
+      try mutFileURL.setResourceValues(setRV)
+      check("url_set_rv", true, "ok")
+    } catch {
+      check("url_set_rv", false, "threw:\(error)")
+    }
+
+    let urlArr: NSArray = [fileURL as NSURL]
+    let bridgedURLs = urlArr as? [URL]
+    let urlBridgeConfOk = (bridgedURLs?.count == 1) && (bridgedURLs?[0].lastPathComponent == "sample.txt")
+    check("url_objc_bridgeable", urlBridgeConfOk, "count=\(bridgedURLs?.count ?? -1)")
+
+    // 8c. Core ObjC Bridging (14 symbols)
+    let backUUID = NSUUID(uuidString: uuidStr)! as UUID
+    let backLoc = NSLocale(localeIdentifier: "en_001") as Locale
+    let ip = IndexPath(indexes: [2, 5, 9])
+    let nsIP = ip as NSIndexPath
+    let backIP = nsIP as IndexPath
+    let coreIdOk = (backUUID.uuidString == uuidStr)
+      && (backLoc.identifier == "en_001")
+      && (nsIP.length == 3)
+      && (Array(backIP) == [2, 5, 9])
+    check("objc_uuid_loc_ip", coreIdOk, "ok=\(coreIdOk)")
+
+    let cgf: CGFloat = 12.5
+    let nsCGF = cgf as NSNumber
+    let rect = CGRect(x: 1, y: 2, width: 30, height: 40)
+    let nsRectVal = rect as NSValue
+    let ahBack = AnyHashable._unconditionallyBridgeFromObjectiveC(NSString(string: "hello_ah"))
+    let intExactOk = Int(exactly: NSNumber(value: 42)) == 42 && Int(exactly: NSNumber(value: 3.5)) == nil
+    let u8Trunc = UInt8(truncating: NSNumber(value: 300))
+    let geomNumOk = (nsCGF.doubleValue == 12.5)
+      && (nsRectVal.rectValue == rect)
+      && (ahBack == AnyHashable("hello_ah"))
+      && intExactOk
+      && (u8Trunc == 44)
+    check("objc_geom_num_ah", geomNumOk, "u8=\(u8Trunc),ok=\(geomNumOk)")
+
+    let nsArrStr: NSArray = [NSString(string: "x"), NSString(string: "y")]
+    let arrForce = nsArrStr as! [String]
+    let arrCondOk = (nsArrStr as? [String]) == ["x", "y"]
+    let nsArrMix: NSArray = [NSString(string: "x"), NSNumber(value: 1)]
+    let arrCondFail = (nsArrMix as? [String]) == nil
+    let dictForce = ([NSString(string: "k"): NSNumber(value: 7)] as NSDictionary) as! [String: Int]
+    let nsSetSrc = NSSet(array: [NSString(string: "p"), NSString(string: "q")])
+    let setForce = nsSetSrc as! Set<String>
+    let setUncond = Set<AnyHashable>._unconditionallyBridgeFromObjectiveC(nsSetSrc)
+    let collOk = (arrForce == ["x", "y"]) && arrCondOk && arrCondFail
+      && (dictForce["k"] == 7)
+      && (setForce == Set(["p", "q"]))
+      && (setUncond.count == 2)
+    check("objc_collections_bridge", collOk, "ok=\(collOk)")
+
+    // 8d. String / StringProtocol / NSLocalizedString / NSLog (11 symbols)
+    let locStr = NSLocalizedString("missing_key_123", tableName: nil, bundle: .main, value: "fallback_val", comment: "test")
+    NSLog("eden-probe-nslog:%d", 7)
+    do {
+      let fromURL = try String(contentsOf: fileURL)
+      let fromPath = try String(contentsOfFile: fileURL.path)
+      let locFmt = String.localizedStringWithFormat("%@:%d", "loc", 9)
+      let argFmt = String(format: "%@-%d", arguments: ["arg", 5])
+      let strIoFmtOk = (locStr == "fallback_val")
+        && (fromURL == "hello eden!")
+        && (fromPath == "hello eden!")
+        && (locFmt == "loc:9")
+        && (argFmt == "arg-5")
+      check("string_io_fmt_loc", strIoFmtOk, "\(locStr)|\(locFmt)|\(argFmt)")
+    } catch {
+      check("string_io_fmt_loc", false, "threw:\(error)")
+    }
+
+    let parts = "a,b;c".components(separatedBy: CharacterSet(charactersIn: ",;"))
+    let upEN = "abc".uppercased(with: Locale(identifier: "en_US"))
+    let cmpAsc = "apple".localizedCompare("banana")
+    let cmpEq = "same".localizedCompare("same")
+    let h1 = "hello".hash
+    let h2 = "hello".hash
+    let h3 = "world".hash
+    let cstr = "hi".cString(using: .utf8)
+    let spExtOk = (parts == ["a", "b", "c"])
+      && (upEN == "ABC")
+      && (cmpAsc == .orderedAscending)
+      && (cmpEq == .orderedSame)
+      && (h1 == h2 && h1 != h3)
+      && (cstr == [104, 105, 0])
+    check("sp_iterm2_ext", spExtOk, "parts=\(parts.joined(separator: "-")),up=\(upEN),cstr=\(cstr?.count ?? -1)")
 
     print("CHECKS=\(checks)")
     print("FAILS=\(fails)")

@@ -12,8 +12,8 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 | 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 1 / 13 (0 system; Breakpad Inspector only) | FAIL (`APP-VLC-2` WIP in `Frameworks/AppKit/` passed `17/17` host+`arm64` parity + `--build-only` GUI-interact, awaiting non-sandbox `HB-GUI-interact-gate.sh --arch arm64` to commit; live VLC loads 461 plugins + `auhal` and clears `VLCStatusBarIcon`/`currentSystemPresentationOptions`, then hits `APP-VLC-3`: `macosx interface error: Loading the macosx interface failed` + `-[NSMutableArray_concrete defaultType]` in `NSApplication -finishLaunching`) | ? | ? |
 | 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 0 / 28 | ? | ? | ? |
 | 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 0 / 57 | ? | ? | ? |
-| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 0 / 152 | ? | ? | ? |
-| 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 0 / 494 | ? | ? | ? |
+| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 0 / 100 | ? | ? | ? |
+| 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 0 / 493 | ? | ? | ? |
 
 `?` = not measured on current `main`; `FAIL (ticket)`; `PASS (commit)`. Earlier app gates do not count here.
 

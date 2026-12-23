@@ -1188,6 +1188,13 @@ public struct URLResourceValues {
     return nil
   }
 
+  @_silgen_name("$s10Foundation17URLResourceValuesV13isRegularFileSbSgvg")
+  public func _eden_get_isRegularFile() -> Bool? {
+    if let b = allValues[.isRegularFileKey] as? Bool { return b }
+    if let n = allValues[.isRegularFileKey] as? NSNumber { return n.boolValue }
+    return nil
+  }
+
   public var isSymbolicLink: Bool? {
     if let b = allValues[.isSymbolicLinkKey] as? Bool { return b }
     if let n = allValues[.isSymbolicLinkKey] as? NSNumber { return n.boolValue }
@@ -1197,6 +1204,48 @@ public struct URLResourceValues {
   public var fileSize: Int? {
     if let i = allValues[.fileSizeKey] as? Int { return i }
     if let n = allValues[.fileSizeKey] as? NSNumber { return n.intValue }
+    return nil
+  }
+
+  @_silgen_name("$s10Foundation17URLResourceValuesV14typeIdentifierSSSgvg")
+  public func _eden_get_typeIdentifier() -> String? {
+    let k = URLResourceKey(rawValue: "NSURLTypeIdentifierKey")
+    if let s = allValues[k] as? String { return s }
+    if let ns = allValues[k] as? NSString { return _eden_read_nsstring(ns) }
+    return nil
+  }
+
+  @_silgen_name("$s10Foundation17URLResourceValuesV16fileResourceTypeSo09NSURLFileeF0aSgvg")
+  public func _eden_get_fileResourceType() -> NSString? {
+    let k = URLResourceKey(rawValue: "NSURLFileResourceTypeKey")
+    if let ns = allValues[k] as? NSString { return ns }
+    if let s = allValues[k] as? String { return _eden_make_nsstring(s) as? NSString }
+    return nil
+  }
+
+  @_silgen_name("$s10Foundation17URLResourceValuesV20isExcludedFromBackupSbSgvg")
+  public func _eden_get_isExcludedFromBackup() -> Bool? {
+    let k = URLResourceKey(rawValue: "NSURLIsExcludedFromBackupKey")
+    if let b = allValues[k] as? Bool { return b }
+    if let n = allValues[k] as? NSNumber { return n.boolValue }
+    return nil
+  }
+
+  @_silgen_name("$s10Foundation17URLResourceValuesV20isExcludedFromBackupSbSgvs")
+  public mutating func _eden_set_isExcludedFromBackup(_ newValue: Bool?) {
+    let k = URLResourceKey(rawValue: "NSURLIsExcludedFromBackupKey")
+    if let v = newValue {
+      allValues[k] = v
+    } else {
+      allValues.removeValue(forKey: k)
+    }
+  }
+
+  @_silgen_name("$s10Foundation17URLResourceValuesV32volumeSupportsCaseSensitiveNamesSbSgvg")
+  public func _eden_get_volumeSupportsCaseSensitiveNames() -> Bool? {
+    let k = URLResourceKey(rawValue: "NSURLVolumeSupportsCaseSensitiveNamesKey")
+    if let b = allValues[k] as? Bool { return b }
+    if let n = allValues[k] as? NSNumber { return n.boolValue }
     return nil
   }
 }
@@ -1271,6 +1320,46 @@ extension _EdenResilientProxy {
         if fmt == S_IFREG || fmt == S_IFLNK {
           result[key] = Int(st.st_size)
         }
+      } else if key.rawValue == "NSURLFileResourceTypeKey" {
+        switch fmt {
+        case S_IFREG: result[key] = "NSURLFileResourceTypeRegular"
+        case S_IFDIR: result[key] = "NSURLFileResourceTypeDirectory"
+        case S_IFLNK: result[key] = "NSURLFileResourceTypeSymbolicLink"
+        case S_IFIFO: result[key] = "NSURLFileResourceTypeNamedPipe"
+        case S_IFCHR: result[key] = "NSURLFileResourceTypeCharacterSpecial"
+        case S_IFBLK: result[key] = "NSURLFileResourceTypeBlockSpecial"
+        case S_IFSOCK: result[key] = "NSURLFileResourceTypeSocket"
+        default: result[key] = "NSURLFileResourceTypeUnknown"
+        }
+      } else if key.rawValue == "NSURLTypeIdentifierKey" {
+        let u = cachedNSURL ?? NSURL(fileURLWithPath: p)
+        cachedNSURL = u
+        var val: AnyObject? = nil
+        if (try? u.getResourceValue(&val, forKey: key)) != nil, let v = val {
+          result[key] = v
+        } else if fmt == S_IFDIR {
+          result[key] = "public.folder"
+        } else if fmt == S_IFLNK {
+          result[key] = "public.symlink"
+        } else if p.lowercased().hasSuffix(".txt") {
+          result[key] = "public.plain-text"
+        } else {
+          result[key] = "public.data"
+        }
+      } else if key.rawValue == "NSURLVolumeSupportsCaseSensitiveNamesKey" {
+        let u = cachedNSURL ?? NSURL(fileURLWithPath: p)
+        cachedNSURL = u
+        var val: AnyObject? = nil
+        if (try? u.getResourceValue(&val, forKey: key)) != nil, let v = val {
+          result[key] = v
+        } else {
+          let pc = pathconf(p, _PC_CASE_SENSITIVE)
+          if pc >= 0 {
+            result[key] = (pc != 0)
+          } else {
+            result[key] = true
+          }
+        }
       } else {
         let u = cachedNSURL ?? NSURL(fileURLWithPath: p)
         cachedNSURL = u
@@ -1281,6 +1370,33 @@ extension _EdenResilientProxy {
       }
     }
     return URLResourceValues(result)
+  }
+
+  @_silgen_name("$s10Foundation3URLV17setResourceValuesyyAA011URLResourceE0VKF")
+  public mutating func _eden_setResourceValues(_ values: URLResourceValues) throws {
+    let abs = self._fe_absoluteString()
+    if !abs.hasPrefix("file:") {
+      throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), NSFileWriteUnsupportedSchemeError, nil)
+    }
+    let p = self._fe_path()
+    var st = stat()
+    if lstat(p, &st) != 0 {
+      let e = errno
+      let code = (e == ENOENT || e == ENOTDIR) ? NSFileNoSuchFileError : NSFileWriteUnknownError
+      throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), code, nil)
+    }
+    let nsurl = NSURL(fileURLWithPath: p)
+    for (key, value) in values.allValues {
+      let obj = _eden_bridge_any_to_objc(value)
+      do {
+        try nsurl.setResourceValue(obj, forKey: key)
+      } catch {
+        if key.rawValue == "NSURLIsExcludedFromBackupKey" {
+          continue
+        }
+        throw error
+      }
+    }
   }
 
   @_silgen_name("$s10Foundation3URLV21resolvingBookmarkData7options10relativeTo08bookmarkE7IsStaleAcA0E0Vh_So30NSURLBookmarkResolutionOptionsVACSghSbztKcfC")
@@ -2310,3 +2426,21 @@ extension _KeyValueCodingAndObserving {
     obj.didChangeValue(forKey: path)
   }
 }
+
+extension String {
+  public static func localizedStringWithFormat(_ format: String, _ arguments: CVarArg...) -> String {
+    let ns = withVaList(arguments) { va in
+      NSString(format: format, locale: NSLocale.current, arguments: va)
+    }
+    return _eden_read_nsstring(ns)
+  }
+
+  public init(format: __shared String, arguments: __shared [CVarArg]) {
+    let ns = withVaList(arguments) { va in
+      NSString(format: format, arguments: va)
+    }
+    self = _eden_read_nsstring(ns)
+  }
+}
+
+

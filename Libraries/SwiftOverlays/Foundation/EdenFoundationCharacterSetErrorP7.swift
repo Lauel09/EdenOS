@@ -198,6 +198,52 @@ public var NSNotFound: Int {
 
 // MARK: - CharacterSet
 
+private var _eden_cs_neg_lock: pthread_mutex_t = {
+  var m = pthread_mutex_t()
+  pthread_mutex_init(&m, nil)
+  return m
+}()
+private var _eden_cs_neg_next_id: Int = -1
+private var _eden_cs_neg_table: [Int: NSCharacterSet] = [:]
+
+private func _eden_cs_register_nscharset(_ ns: NSCharacterSet) -> Int {
+  let immutable = (ns.copy() as? NSCharacterSet) ?? ns
+  pthread_mutex_lock(&_eden_cs_neg_lock)
+  let h = _eden_cs_neg_next_id
+  _eden_cs_neg_next_id -= 1
+  _eden_cs_neg_table[h] = immutable
+  pthread_mutex_unlock(&_eden_cs_neg_lock)
+  return h
+}
+
+private func _eden_cs_resolve_nscharset(_ handle: Int) -> NSCharacterSet {
+  if handle < 0 {
+    pthread_mutex_lock(&_eden_cs_neg_lock)
+    let found = _eden_cs_neg_table[handle]
+    pthread_mutex_unlock(&_eden_cs_neg_lock)
+    return found ?? NSCharacterSet()
+  }
+  return _eden_charset_to_nsobject(handle)
+}
+
+private func _eden_cs_mutable_copy(_ ns: NSCharacterSet) -> NSMutableCharacterSet {
+  if let m = ns.mutableCopy() as? NSMutableCharacterSet {
+    return m
+  }
+  return NSMutableCharacterSet()
+}
+
+private func _eden_cs_objc_get_class_charset(_ selectorName: String) -> NSCharacterSet {
+  typealias _ClassGetFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSCharacterSet>?
+  if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+    let fn = unsafeBitCast(sym, to: _ClassGetFn.self)
+    if let res = fn(NSCharacterSet.self, sel_registerName(selectorName))?.takeUnretainedValue() {
+      return res
+    }
+  }
+  return NSCharacterSet()
+}
+
 private func _eden_make_charset(_ handle: Int) -> FoundationEssentials.CharacterSet {
   return withUnsafeTemporaryAllocation(of: FoundationEssentials.CharacterSet.self, capacity: 1) { buf in
     UnsafeMutableRawPointer(buf.baseAddress!).storeBytes(of: handle, as: Int.self)
@@ -212,6 +258,11 @@ private func _eden_read_charset_handle(_ cs: FoundationEssentials.CharacterSet) 
 }
 
 extension FoundationEssentials.CharacterSet {
+  @_silgen_name("$s10Foundation12CharacterSetVACycfC")
+  public init() {
+    self = _eden_make_charset(_eden_charset_create_from_utf8(nil, 0))
+  }
+
   @_silgen_name("$s10Foundation12CharacterSetV12charactersInACSSh_tcfC")
   public init(charactersIn aString: __shared String) {
     let bytes = Array(aString.utf8)
@@ -224,6 +275,16 @@ extension FoundationEssentials.CharacterSet {
       }
     }
     self = _eden_make_charset(handle)
+  }
+
+  @_silgen_name("$s10Foundation12CharacterSetV12charactersInACSNys7UnicodeO6ScalarVG_tcfC")
+  public init(charactersIn range: ClosedRange<Unicode.Scalar>) {
+    let lo = Int(range.lowerBound.value)
+    let len = Int(range.upperBound.value - range.lowerBound.value) + 1
+    let nsRange = NSRange(location: lo, length: len)
+    let m = NSMutableCharacterSet()
+    m.addCharacters(in: nsRange)
+    self = _eden_make_charset(_eden_cs_register_nscharset(m))
   }
 
   public static var alphanumerics: FoundationEssentials.CharacterSet {
@@ -246,32 +307,144 @@ extension FoundationEssentials.CharacterSet {
     get { return _eden_make_charset(7) }
   }
 
+  public static var urlQueryAllowed: FoundationEssentials.CharacterSet {
+    @_silgen_name("$s10Foundation12CharacterSetV15urlQueryAllowedACvgZ")
+    get { return _eden_make_charset(_eden_cs_register_nscharset(_eden_cs_objc_get_class_charset("URLQueryAllowedCharacterSet"))) }
+  }
+
+  public static var controlCharacters: FoundationEssentials.CharacterSet {
+    @_silgen_name("$s10Foundation12CharacterSetV17controlCharactersACvgZ")
+    get { return _eden_make_charset(_eden_cs_register_nscharset(_eden_cs_objc_get_class_charset("controlCharacterSet"))) }
+  }
+
+  public static var illegalCharacters: FoundationEssentials.CharacterSet {
+    @_silgen_name("$s10Foundation12CharacterSetV17illegalCharactersACvgZ")
+    get { return _eden_make_charset(_eden_cs_register_nscharset(_eden_cs_objc_get_class_charset("illegalCharacterSet"))) }
+  }
+
   @_silgen_name("$s10Foundation12CharacterSetV10isSuperset2ofSbAC_tF")
   public func isSuperset(of other: FoundationEssentials.CharacterSet) -> Bool {
     let h1 = _eden_read_charset_handle(self)
     let h2 = _eden_read_charset_handle(other)
-    return _eden_charset_is_superset(h1, h2) != 0
+    if h1 >= 0 && h2 >= 0 {
+      return _eden_charset_is_superset(h1, h2) != 0
+    }
+    let ns1 = _eden_cs_resolve_nscharset(h1)
+    let ns2 = _eden_cs_resolve_nscharset(h2)
+    typealias _IsSupersetFn = @convention(c) (AnyObject, Selector, AnyObject) -> ObjCBool
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _IsSupersetFn.self)
+      return fn(ns1, sel_registerName("isSupersetOfSet:"), ns2).boolValue
+    }
+    return false
   }
 
   @_silgen_name("$s10Foundation12CharacterSetV5unionyA2CF")
   public func union(_ other: FoundationEssentials.CharacterSet) -> FoundationEssentials.CharacterSet {
     let h1 = _eden_read_charset_handle(self)
     let h2 = _eden_read_charset_handle(other)
-    return _eden_make_charset(_eden_charset_union(h1, h2))
+    if h1 >= 0 && h2 >= 0 {
+      return _eden_make_charset(_eden_charset_union(h1, h2))
+    }
+    let m = _eden_cs_mutable_copy(_eden_cs_resolve_nscharset(h1))
+    let ns2 = _eden_cs_resolve_nscharset(h2)
+    typealias _FormUnionFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _FormUnionFn.self)
+      fn(m, sel_registerName("formUnionWithCharacterSet:"), ns2)
+    }
+    return _eden_make_charset(_eden_cs_register_nscharset(m))
+  }
+
+  @_silgen_name("$s10Foundation12CharacterSetV11subtractingyA2CF")
+  public func subtracting(_ other: FoundationEssentials.CharacterSet) -> FoundationEssentials.CharacterSet {
+    let h1 = _eden_read_charset_handle(self)
+    let h2 = _eden_read_charset_handle(other)
+    let m = _eden_cs_mutable_copy(_eden_cs_resolve_nscharset(h1))
+    let ns2 = _eden_cs_resolve_nscharset(h2)
+    typealias _InvertedFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSCharacterSet>?
+    typealias _FormInterFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let invFn = unsafeBitCast(sym, to: _InvertedFn.self)
+      let interFn = unsafeBitCast(sym, to: _FormInterFn.self)
+      if let inv2 = invFn(ns2, sel_registerName("invertedSet"))?.takeUnretainedValue() {
+        interFn(m, sel_registerName("formIntersectionWithCharacterSet:"), inv2)
+      }
+    }
+    return _eden_make_charset(_eden_cs_register_nscharset(m))
+  }
+
+  @_silgen_name("$s10Foundation12CharacterSetV6insertySb8inserted_s7UnicodeO6ScalarV17memberAfterInserttAIF")
+  public mutating func insert(_ character: Unicode.Scalar) -> (inserted: Bool, memberAfterInsert: Unicode.Scalar) {
+    let ns = _eden_cs_resolve_nscharset(_eden_read_charset_handle(self))
+    typealias _LongMemberFn = @convention(c) (AnyObject, Selector, UInt32) -> ObjCBool
+    var already = false
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _LongMemberFn.self)
+      already = fn(ns, sel_registerName("longCharacterIsMember:"), character.value).boolValue
+    }
+    if !already {
+      let m = _eden_cs_mutable_copy(ns)
+      m.addCharacters(in: NSRange(location: Int(character.value), length: 1))
+      self = _eden_make_charset(_eden_cs_register_nscharset(m))
+    }
+    return (inserted: !already, memberAfterInsert: character)
+  }
+
+  @_silgen_name("$s10Foundation12CharacterSetV6insert12charactersInySS_tF")
+  public mutating func insert(charactersIn aString: String) {
+    let ns = _eden_cs_resolve_nscharset(_eden_read_charset_handle(self))
+    let m = _eden_cs_mutable_copy(ns)
+    let nsStr = _eden_cs_make_nsstring(aString)
+    typealias _AddStrFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _AddStrFn.self)
+      fn(m, sel_registerName("addCharactersInString:"), nsStr)
+    }
+    self = _eden_make_charset(_eden_cs_register_nscharset(m))
+  }
+
+  @_silgen_name("$s10Foundation12CharacterSetV6insert12charactersInySNys7UnicodeO6ScalarVG_tF")
+  public mutating func insert(charactersIn range: ClosedRange<Unicode.Scalar>) {
+    let ns = _eden_cs_resolve_nscharset(_eden_read_charset_handle(self))
+    let m = _eden_cs_mutable_copy(ns)
+    let lo = Int(range.lowerBound.value)
+    let len = Int(range.upperBound.value - range.lowerBound.value) + 1
+    m.addCharacters(in: NSRange(location: lo, length: len))
+    self = _eden_make_charset(_eden_cs_register_nscharset(m))
   }
 
   public var inverted: FoundationEssentials.CharacterSet {
     @_silgen_name("$s10Foundation12CharacterSetV8invertedACvg")
     get {
       let h = _eden_read_charset_handle(self)
-      return _eden_make_charset(_eden_charset_inverted(h))
+      if h >= 0 {
+        return _eden_make_charset(_eden_charset_inverted(h))
+      }
+      let ns = _eden_cs_resolve_nscharset(h)
+      typealias _InvertedFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSCharacterSet>?
+      if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+        let fn = unsafeBitCast(sym, to: _InvertedFn.self)
+        if let inv = fn(ns, sel_registerName("invertedSet"))?.takeUnretainedValue() {
+          return _eden_make_charset(_eden_cs_register_nscharset(inv))
+        }
+      }
+      return _eden_make_charset(_eden_charset_create_from_utf8(nil, 0))
     }
   }
 
   @_silgen_name("$s10Foundation12CharacterSetV19_bridgeToObjectiveCSo011NSCharacterC0CyF")
   public func _bridgeToObjectiveC() -> NSCharacterSet {
     let h = _eden_read_charset_handle(self)
-    return _eden_charset_to_nsobject(h)
+    return _eden_cs_resolve_nscharset(h)
+  }
+
+  @_silgen_name("$s10Foundation12CharacterSetV36_unconditionallyBridgeFromObjectiveCyACSo011NSCharacterC0CSgFZ")
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSCharacterSet?) -> FoundationEssentials.CharacterSet {
+    guard let s = source else {
+      return _eden_make_charset(_eden_charset_create_from_utf8(nil, 0))
+    }
+    return _eden_make_charset(_eden_cs_register_nscharset(s))
   }
 }
 
@@ -560,3 +733,399 @@ extension URLError {
   public static var clientCertificateRejected: URLError.Code { return .clientCertificateRejected }
   public static var clientCertificateRequired: URLError.Code { return .clientCertificateRequired }
 }
+
+// MARK: - APP-ITERM2-SWIFT-FOUNDATION-1: URL/UUID/Locale/IndexPath Bridging & String File/CString
+
+private func _eden_cs_make_nsurl(_ u: FoundationEssentials.URL) -> NSURL {
+  typealias _URLWithStringFn = @convention(c) (AnyObject, Selector, AnyObject) -> Unmanaged<NSURL>?
+  typealias _AllocFn = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+  typealias _InitFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSURL>?
+  if let cls = objc_getClass("NSURL") as AnyObject?,
+     let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+    let fn = unsafeBitCast(sym, to: _URLWithStringFn.self)
+    let absStr = u.absoluteString
+    if absStr.hasPrefix("file:") {
+      let p = _eden_cs_make_nsstring(u.path)
+      if let res = fn(cls, sel_registerName("fileURLWithPath:"), p)?.takeUnretainedValue() {
+        return res
+      }
+    }
+    let abs = _eden_cs_make_nsstring(absStr)
+    if let res = fn(cls, sel_registerName("URLWithString:"), abs)?.takeUnretainedValue() {
+      return res
+    }
+    let p = _eden_cs_make_nsstring(u.path)
+    if let res = fn(cls, sel_registerName("fileURLWithPath:"), p)?.takeUnretainedValue() {
+      return res
+    }
+    let allocFn = unsafeBitCast(sym, to: _AllocFn.self)
+    let initFn = unsafeBitCast(sym, to: _InitFn.self)
+    if let raw = allocFn(cls, sel_registerName("alloc"))?.takeRetainedValue(),
+       let empty = initFn(raw, sel_registerName("init"))?.takeRetainedValue() {
+      return empty
+    }
+  }
+  fatalError("Failed to create NSURL")
+}
+
+extension FoundationEssentials.URL : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return (objc_getClass("NSURL") as! AnyClass)
+  }
+
+  @_silgen_name("eden_url_bridge_to_objc_witness")
+  public func _bridgeToObjectiveC() -> NSURL {
+    return _eden_cs_make_nsurl(self)
+  }
+
+  @_silgen_name("eden_url_force_bridge_from_objc_witness")
+  public static func _forceBridgeFromObjectiveC(_ x: NSURL, result: inout FoundationEssentials.URL?) {
+    result = _eden_cs_url_from_nsurl(x)
+  }
+
+  @_silgen_name("eden_url_cond_bridge_from_objc_witness")
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSURL, result: inout FoundationEssentials.URL?) -> Bool {
+    result = _eden_cs_url_from_nsurl(x)
+    return true
+  }
+
+  @_silgen_name("eden_url_uncond_bridge_from_objc_witness")
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSURL?) -> FoundationEssentials.URL {
+    return _eden_cs_url_from_nsurl(source)
+  }
+}
+
+extension FoundationEssentials.UUID {
+  @_silgen_name("$s10Foundation4UUIDV36_unconditionallyBridgeFromObjectiveCyACSo6NSUUIDCSgFZ")
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSUUID?) -> FoundationEssentials.UUID {
+    guard let ns = source else {
+      return FoundationEssentials.UUID()
+    }
+    typealias _UUIDStrFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSString>?
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _UUIDStrFn.self)
+      if let nsStr = fn(ns, sel_registerName("UUIDString"))?.takeUnretainedValue() {
+        let s = _eden_cs_read_nsstring(nsStr)
+        if let u = FoundationEssentials.UUID(uuidString: s) {
+          return u
+        }
+      }
+    }
+    return FoundationEssentials.UUID()
+  }
+}
+
+extension FoundationEssentials.Locale {
+  @_silgen_name("$s10Foundation6LocaleV36_unconditionallyBridgeFromObjectiveCyACSo8NSLocaleCSgFZ")
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSLocale?) -> FoundationEssentials.Locale {
+    guard let ns = source else {
+      return FoundationEssentials.Locale(identifier: "")
+    }
+    typealias _LocIdFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSString>?
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _LocIdFn.self)
+      if let nsStr = fn(ns, sel_registerName("localeIdentifier"))?.takeUnretainedValue() {
+        return FoundationEssentials.Locale(identifier: _eden_cs_read_nsstring(nsStr))
+      }
+    }
+    return FoundationEssentials.Locale(identifier: "")
+  }
+}
+
+extension FoundationEssentials.IndexPath {
+  @_silgen_name("$s10Foundation9IndexPathV19_bridgeToObjectiveCSo07NSIndexC0CyF")
+  public func _bridgeToObjectiveC() -> NSIndexPath {
+    let indices = Array(self).map { UInt(bitPattern: $0) }
+    typealias _CreateFn = @convention(c) (AnyObject, Selector, UnsafePointer<UInt>?, UInt) -> Unmanaged<NSIndexPath>?
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _CreateFn.self)
+      let res: Unmanaged<NSIndexPath>? = indices.withUnsafeBufferPointer { buf in
+        fn(NSIndexPath.self, sel_registerName("indexPathWithIndexes:length:"), buf.baseAddress, UInt(buf.count))
+      }
+      if let obj = res?.takeUnretainedValue() {
+        return obj
+      }
+    }
+    return NSIndexPath()
+  }
+
+  @_silgen_name("$s10Foundation9IndexPathV36_unconditionallyBridgeFromObjectiveCyACSo07NSIndexC0CSgFZ")
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSIndexPath?) -> FoundationEssentials.IndexPath {
+    guard let ns = source else {
+      return FoundationEssentials.IndexPath()
+    }
+    typealias _LenFn = @convention(c) (AnyObject, Selector) -> UInt
+    typealias _IdxAtPosFn = @convention(c) (AnyObject, Selector, UInt) -> UInt
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else {
+      return FoundationEssentials.IndexPath()
+    }
+    let lenFn = unsafeBitCast(sym, to: _LenFn.self)
+    let idxFn = unsafeBitCast(sym, to: _IdxAtPosFn.self)
+    let count = Int(lenFn(ns, sel_registerName("length")))
+    if count <= 0 {
+      return FoundationEssentials.IndexPath()
+    }
+    var arr: [Int] = []
+    arr.reserveCapacity(count)
+    let idxSel = sel_registerName("indexAtPosition:")
+    for i in 0..<count {
+      arr.append(Int(bitPattern: idxFn(ns, idxSel, UInt(i))))
+    }
+    return FoundationEssentials.IndexPath(indexes: arr)
+  }
+}
+
+// MARK: - APP-ITERM2-SWIFT-FOUNDATION-1 (Part 2): Core ObjC Bridging & String/Localization/NSLog
+
+extension Double {
+  @_silgen_name("$s12CoreGraphics7CGFloatV10FoundationE19_bridgeToObjectiveCSo8NSNumberCyF")
+  public func _eden_cgfloat_bridgeToObjectiveC() -> NSNumber {
+    return _eden_cs_nsnumber_from_double(self)
+  }
+}
+
+extension AnyHashable {
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSObject?) -> AnyHashable {
+    guard let obj = source else {
+      return AnyHashable(NSNull())
+    }
+    if let nsStr = obj as? NSString {
+      return AnyHashable(_eden_cs_read_nsstring(nsStr))
+    }
+    return AnyHashable(obj)
+  }
+}
+
+private func _eden_cs_nsnumber_exact_signed<T: FixedWidthInteger & SignedInteger>(_ x: NSNumber) -> T? {
+  let t = x.objCType.pointee
+  if t == 100 /* 'd' */ { return T(exactly: x.doubleValue) }
+  if t == 102 /* 'f' */ { return T(exactly: x.floatValue) }
+  if t == 81 /* 'Q' */ || t == 76 /* 'L' */ { return T(exactly: x.uint64Value) }
+  return T(exactly: x.int64Value)
+}
+
+private func _eden_cs_nsnumber_exact_unsigned<T: FixedWidthInteger & UnsignedInteger>(_ x: NSNumber) -> T? {
+  let t = x.objCType.pointee
+  if t == 100 /* 'd' */ { return T(exactly: x.doubleValue) }
+  if t == 102 /* 'f' */ { return T(exactly: x.floatValue) }
+  if t == 81 /* 'Q' */ || t == 76 /* 'L' */ { return T(exactly: x.uint64Value) }
+  return T(exactly: x.int64Value)
+}
+
+private func _eden_cs_nsnumber_exact_double(_ x: NSNumber) -> Double? {
+  let t = x.objCType.pointee
+  if t == 100 /* 'd' */ { return x.doubleValue }
+  if t == 102 /* 'f' */ { return Double(x.floatValue) }
+  if t == 81 /* 'Q' */ || t == 76 /* 'L' */ { return Double(exactly: x.uint64Value) }
+  return Double(exactly: x.int64Value)
+}
+
+private func _eden_cs_nsnumber_exact_float(_ x: NSNumber) -> Float? {
+  let t = x.objCType.pointee
+  if t == 102 /* 'f' */ { return x.floatValue }
+  if t == 100 /* 'd' */ {
+    let d = x.doubleValue
+    if d.isNaN { return Float.nan }
+    if d.isInfinite { return d.sign == .minus ? -Float.infinity : Float.infinity }
+    return Float(exactly: d)
+  }
+  if t == 81 /* 'Q' */ || t == 76 /* 'L' */ { return Float(exactly: x.uint64Value) }
+  return Float(exactly: x.int64Value)
+}
+
+private func _eden_cs_nsnumber_exact_bool(_ x: NSNumber) -> Bool? {
+  let t = x.objCType.pointee
+  if t == 100 /* 'd' */ {
+    let d = x.doubleValue
+    if d == 0.0 { return false }
+    if d == 1.0 { return true }
+    return nil
+  }
+  if t == 102 /* 'f' */ {
+    let f = x.floatValue
+    if f == 0.0 { return false }
+    if f == 1.0 { return true }
+    return nil
+  }
+  if t == 81 /* 'Q' */ || t == 76 /* 'L' */ {
+    let u = x.uint64Value
+    if u == 0 { return false }
+    if u == 1 { return true }
+    return nil
+  }
+  let v = x.int64Value
+  if v == 0 { return false }
+  if v == 1 { return true }
+  return nil
+}
+
+extension Int {
+  public init?(exactly number: __shared NSNumber) {
+    guard let v: Int = _eden_cs_nsnumber_exact_signed(number) else {
+      return nil
+    }
+    self = v
+  }
+}
+
+extension UInt8 {
+  public init(truncating number: __shared NSNumber) {
+    self = number.uint8Value
+  }
+}
+
+private func _eden_cs_bridge_objc_element<T>(_ obj: AnyObject) -> T? {
+  if let direct = obj as? T {
+    return direct
+  }
+  if let nsStr = obj as? NSString, let s = _eden_cs_read_nsstring(nsStr) as? T {
+    return s
+  }
+  if let nsNum = obj as? NSNumber {
+    if T.self == Int.self, let v: Int = _eden_cs_nsnumber_exact_signed(nsNum), let r = v as? T { return r }
+    if T.self == UInt.self, let v: UInt = _eden_cs_nsnumber_exact_unsigned(nsNum), let r = v as? T { return r }
+    if T.self == Bool.self, let v = _eden_cs_nsnumber_exact_bool(nsNum), let r = v as? T { return r }
+    if T.self == Double.self, let v = _eden_cs_nsnumber_exact_double(nsNum), let r = v as? T { return r }
+    if T.self == Float.self, let v = _eden_cs_nsnumber_exact_float(nsNum), let r = v as? T { return r }
+    if T.self == Int64.self, let v: Int64 = _eden_cs_nsnumber_exact_signed(nsNum), let r = v as? T { return r }
+    if T.self == UInt64.self, let v: UInt64 = _eden_cs_nsnumber_exact_unsigned(nsNum), let r = v as? T { return r }
+    if T.self == Int32.self, let v: Int32 = _eden_cs_nsnumber_exact_signed(nsNum), let r = v as? T { return r }
+    if T.self == UInt32.self, let v: UInt32 = _eden_cs_nsnumber_exact_unsigned(nsNum), let r = v as? T { return r }
+    if T.self == Int16.self, let v: Int16 = _eden_cs_nsnumber_exact_signed(nsNum), let r = v as? T { return r }
+    if T.self == UInt16.self, let v: UInt16 = _eden_cs_nsnumber_exact_unsigned(nsNum), let r = v as? T { return r }
+    if T.self == Int8.self, let v: Int8 = _eden_cs_nsnumber_exact_signed(nsNum), let r = v as? T { return r }
+    if T.self == UInt8.self, let v: UInt8 = _eden_cs_nsnumber_exact_unsigned(nsNum), let r = v as? T { return r }
+  }
+  if T.self == AnyHashable.self, let nsObj = obj as? NSObject {
+    return AnyHashable._unconditionallyBridgeFromObjectiveC(nsObj) as? T
+  }
+  return nil
+}
+
+extension Array {
+  public static func _forceBridgeFromObjectiveC(_ x: NSArray, result: inout [Element]?) {
+    let count = _eden_cs_nsarray_count(x)
+    var out: [Element] = []
+    out.reserveCapacity(count)
+    for i in 0..<count {
+      guard let obj = _eden_cs_nsarray_object_at(x, i) else {
+        continue
+      }
+      if let elem: Element = _eden_cs_bridge_objc_element(obj) {
+        out.append(elem)
+      } else {
+        out.append(obj as! Element)
+      }
+    }
+    result = out
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSArray, result: inout [Element]?) -> Bool {
+    let count = _eden_cs_nsarray_count(x)
+    var out: [Element] = []
+    out.reserveCapacity(count)
+    for i in 0..<count {
+      guard let obj = _eden_cs_nsarray_object_at(x, i) else {
+        result = nil
+        return false
+      }
+      guard let elem: Element = _eden_cs_bridge_objc_element(obj) else {
+        result = nil
+        return false
+      }
+      out.append(elem)
+    }
+    result = out
+    return true
+  }
+}
+
+extension Dictionary {
+  public static func _forceBridgeFromObjectiveC(_ x: NSDictionary, result: inout [Key : Value]?) {
+    guard let keysArr = _eden_cs_nsdict_all_keys(x) else {
+      result = [:]
+      return
+    }
+    let count = _eden_cs_nsarray_count(keysArr)
+    var dict: [Key : Value] = [:]
+    dict.reserveCapacity(count)
+    for i in 0..<count {
+      guard let kObj = _eden_cs_nsarray_object_at(keysArr, i),
+            let vObj = _eden_cs_nsdict_object_for_key(x, kObj) else {
+        continue
+      }
+      let k: Key = _eden_cs_bridge_objc_element(kObj) ?? (kObj as! Key)
+      let v: Value = _eden_cs_bridge_objc_element(vObj) ?? (vObj as! Value)
+      dict[k] = v
+    }
+    result = dict
+  }
+}
+
+extension Set {
+  public static func _forceBridgeFromObjectiveC(_ x: NSSet, result: inout Set<Element>?) {
+    typealias _AllObjsFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSArray>?
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else {
+      result = Set<Element>()
+      return
+    }
+    let fn = unsafeBitCast(sym, to: _AllObjsFn.self)
+    guard let arr = fn(x, sel_registerName("allObjects"))?.takeUnretainedValue() else {
+      result = Set<Element>()
+      return
+    }
+    let count = _eden_cs_nsarray_count(arr)
+    var out = Set<Element>()
+    out.reserveCapacity(count)
+    for i in 0..<count {
+      guard let obj = _eden_cs_nsarray_object_at(arr, i) else { continue }
+      let elem: Element = _eden_cs_bridge_objc_element(obj) ?? (obj as! Element)
+      out.insert(elem)
+    }
+    result = out
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSSet?) -> Set<Element> {
+    guard let x = source else {
+      return Set<Element>()
+    }
+    var result: Set<Element>? = nil
+    _forceBridgeFromObjectiveC(x, result: &result)
+    return result ?? Set<Element>()
+  }
+}
+
+public func NSLocalizedString(
+  _ key: String,
+  tableName: String? = nil,
+  bundle: Bundle = Bundle.main,
+  value: String = "",
+  comment: String
+) -> String {
+  _ = comment
+  let nsKey = _eden_cs_make_nsstring(key)
+  let nsVal = _eden_cs_make_nsstring(value)
+  let nsTable: AnyObject? = tableName.map { _eden_cs_make_nsstring($0) }
+  typealias _LocFn = @convention(c) (AnyObject, Selector, AnyObject, AnyObject?, AnyObject?) -> Unmanaged<NSString>?
+  if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+    let fn = unsafeBitCast(sym, to: _LocFn.self)
+    if let res = fn(bundle, sel_registerName("localizedStringForKey:value:table:"), nsKey, nsVal, nsTable)?.takeUnretainedValue() {
+      return _eden_cs_read_nsstring(res)
+    }
+  }
+  return value.isEmpty ? key : value
+}
+
+@_silgen_name("NSLogv")
+private func _eden_cs_nslogv(_ format: AnyObject, _ args: CVaListPointer)
+
+public func NSLog(_ format: String, _ args: CVarArg...) {
+  let nsFmt = _eden_cs_make_nsstring(format)
+  withVaList(args) { va in
+    _eden_cs_nslogv(nsFmt, va)
+  }
+}
+
+
+
+

@@ -197,7 +197,49 @@ verify_25_symbols() {
         '_$s10Foundation8URLErrorVAA21_BridgedStoredNSErrorAAMc' \
         '_$s10Foundation8URLErrorVMa' \
         '_$s10Foundation8URLErrorVMn' \
-        '_$s10Foundation8URLErrorVs5ErrorAAMc'
+        '_$s10Foundation8URLErrorVs5ErrorAAMc' \
+        '_$s10Foundation12CharacterSetVACycfC' \
+        '_$s10Foundation12CharacterSetV12charactersInACSNys7UnicodeO6ScalarVG_tcfC' \
+        '_$s10Foundation12CharacterSetV11subtractingyA2CF' \
+        '_$s10Foundation12CharacterSetV6insertySb8inserted_s7UnicodeO6ScalarV17memberAfterInserttAIF' \
+        '_$s10Foundation12CharacterSetV6insert12charactersInySS_tF' \
+        '_$s10Foundation12CharacterSetV6insert12charactersInySNys7UnicodeO6ScalarVG_tF' \
+        '_$s10Foundation12CharacterSetV15urlQueryAllowedACvgZ' \
+        '_$s10Foundation12CharacterSetV17controlCharactersACvgZ' \
+        '_$s10Foundation12CharacterSetV17illegalCharactersACvgZ' \
+        '_$s10Foundation12CharacterSetV36_unconditionallyBridgeFromObjectiveCyACSo011NSCharacterC0CSgFZ' \
+        '_$s10Foundation17URLResourceValuesV13isRegularFileSbSgvg' \
+        '_$s10Foundation17URLResourceValuesV14typeIdentifierSSSgvg' \
+        '_$s10Foundation17URLResourceValuesV16fileResourceTypeSo09NSURLFileeF0aSgvg' \
+        '_$s10Foundation17URLResourceValuesV20isExcludedFromBackupSbSgvs' \
+        '_$s10Foundation17URLResourceValuesV32volumeSupportsCaseSensitiveNamesSbSgvg' \
+        '_$s10Foundation3URLV17setResourceValuesyyAA011URLResourceE0VKF' \
+        '_$s10Foundation3URLVs21_ObjectiveCBridgeableAAMc' \
+        '_$s10Foundation4UUIDV36_unconditionallyBridgeFromObjectiveCyACSo6NSUUIDCSgFZ' \
+        '_$s10Foundation6LocaleV36_unconditionallyBridgeFromObjectiveCyACSo8NSLocaleCSgFZ' \
+        '_$s10Foundation9IndexPathV19_bridgeToObjectiveCSo07NSIndexC0CyF' \
+        '_$s10Foundation9IndexPathV36_unconditionallyBridgeFromObjectiveCyACSo07NSIndexC0CSgFZ' \
+        '_$s12CoreGraphics7CGFloatV10FoundationE19_bridgeToObjectiveCSo8NSNumberCyF' \
+        '_$sSo6CGRectV10FoundationE19_bridgeToObjectiveCSo7NSValueCyF' \
+        '_$ss11AnyHashableV10FoundationE36_unconditionallyBridgeFromObjectiveCyABSo8NSObjectCSgFZ' \
+        '_$sSi10FoundationE7exactlySiSgSo8NSNumberCh_tcfC' \
+        '_$ss5UInt8V10FoundationE10truncatingABSo8NSNumberCh_tcfC' \
+        '_$sSa10FoundationE26_forceBridgeFromObjectiveC_6resultySo7NSArrayC_SayxGSgztFZ' \
+        '_$sSa10FoundationE34_conditionallyBridgeFromObjectiveC_6resultSbSo7NSArrayC_SayxGSgztFZ' \
+        '_$sSD10FoundationE26_forceBridgeFromObjectiveC_6resultySo12NSDictionaryC_SDyxq_GSgztFZ' \
+        '_$sSh10FoundationE26_forceBridgeFromObjectiveC_6resultySo5NSSetC_ShyxGSgztFZ' \
+        '_$sSh10FoundationE36_unconditionallyBridgeFromObjectiveCyShyxGSo5NSSetCSgFZ' \
+        '_$s10Foundation17NSLocalizedString_9tableName6bundle5value7commentS2S_SSSgSo8NSBundleCS2StF' \
+        '_$s10Foundation5NSLogyySS_s7CVarArg_pdtF' \
+        '_$sSS10FoundationE10contentsOfSSAA3URLVh_tKcfC' \
+        '_$sSS10FoundationE14contentsOfFileS2Sh_tKcfC' \
+        '_$sSS10FoundationE25localizedStringWithFormatyS2S_s7CVarArg_pdtFZ' \
+        '_$sSS10FoundationE6format9argumentsS2Sh_Says7CVarArg_pGhtcfC' \
+        '_$sSy10FoundationE10components11separatedBySaySSGAA12CharacterSetV_tF' \
+        '_$sSy10FoundationE10uppercased4withSSAA6LocaleVSg_tF' \
+        '_$sSy10FoundationE16localizedCompareySo18NSComparisonResultVqd__SyRd__lF' \
+        '_$sSy10FoundationE4hashSivg' \
+        '_$sSy10FoundationE7cString5usingSays4Int8VGSgSSAAE8EncodingV_tF'
     do
         if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
             gate_info "[$_check_arch] MISSING symbol: $_sym"
@@ -205,7 +247,7 @@ verify_25_symbols() {
         fi
     done
     [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
-    gate_info "[$_check_arch] All 106 target symbols exported in $_fw"
+    gate_info "[$_check_arch] All 148 target symbols exported in $_fw"
 }
 
 find_qemu() {
