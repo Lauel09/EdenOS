@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-23 (`main` — **0 P0 open (`P0-LIVE-24` `Hex Fiend 2.18.1` `SIGABRT` CLOSED)**, **4 P1s open (`P1-LIVE-55` MacVim verified in tree awaiting GUI gate; `P1-LIVE-56`–`57` desktop pointer & popover flicker; `P1-LIVE-59` Atlas `SIGABRT` during Light<->Dark soak)**; `alacritty` PASS, `hex-fiend` Job PASS / awaiting soak -> **Score 1/10**; P2 polish items tracked below).
+Updated: 2026-12-23 (`main` — **0 P0 open (`P0-LIVE-24` `Hex Fiend 2.18.1` `SIGABRT` CLOSED)**, **4 P1s open (`P1-LIVE-55` MacVim verified in tree awaiting GUI gate; `P1-LIVE-56`–`57` desktop pointer & popover flicker; `P1-LIVE-59` Atlas `SIGABRT` during Light<->Dark soak)**; `alacritty` & `hex-fiend` PASS -> **Score 2/10**; P2 polish items tracked below).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-23, observed live on ARM64 HVF)
