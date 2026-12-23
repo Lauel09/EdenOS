@@ -8,6 +8,12 @@ budget counts against the code only if the host had CPU to spare; QUIET_FAILS of
 no good round within PATIENCE_S, fail the check.
 Clicks: the centre and all four corners of Close, Minimize and Zoom must do their job, seen
 both on screen and in the guest's process list. Button geometry comes from HarmonyMetrics.h.
+Sound popover: its labels must stay on screen in every frame while the slider is dragged.
+Each such detector is first shown a real disappearance, which it must report.
+gui_probes.py adds: compositor work per pointer move, settling time after a drag, and the
+pointer input test that the guest agent runs.
+Relative mouse: slow movement must neither leave the Dock tile under the pointer nor touch the
+top right corner.
 """
 import argparse
 import ctypes
@@ -19,18 +25,19 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gui_probes import BROKEN, H, PARK, SLIDER_Y, SOUND, W, Probes  # noqa: E402
 from qmp_driver import CRASH_PATTERNS, PANIC_PATTERNS, QMPDriver  # noqa: E402
 
 MEDIAN_MS, P90_MS = 150, 400
 QUIET_IDLE, QUIET_FAILS, PATIENCE_S = 0.35, 3, 75
-W, H = 1280, 800  # logical points
 SETTINGS = "MacOS/System Settings"
 SHELL = ("SkyLightServer", "Dock", "SystemUIServer", "hidd", "alacritty")
-PARK = (900, 655)
 DOCK_Y = 756
 DOCK_TILES = (604, 546, 662, 488)  # Settings first
 DOCK_SHIFT = 29  # a minimized window adds a tile, which moves the others left by half a tile
 EMBLEM = (14, 13)
+SOUND_LABELS = ((987, 42, 1030, 57), (965, 76, 1047, 90), (1040, 140, 1130, 159), (965, 181, 1140, 215))
+STATUS = (1066, 2, 1278, 24)
 # Open bugs: check-name prefix -> ticket in Docs/fleet/HARD-BLOCKERS.md. They are reported but
 # do not fail the gate. Only the Coordinator adds a line; whoever closes the ticket removes it.
 KNOWN = {"unzoom-position": "P2-LIVE-41"}
@@ -48,28 +55,45 @@ def cpu_ticks():
     return out[2], sum(out)
 
 
-class Desktop:
+class Desktop(Probes):
     def __init__(self, sock, serial, scale, shots):
-        self.q = QMPDriver.connect_unix(sock)
+        self.q = (QMPDriver.connect_pipe(sock[5:]) if str(sock).startswith("pipe:")
+                  else QMPDriver.connect_unix(sock))
         self.serial, self.scale, self.shots = Path(serial), scale, Path(shots)
         self.pos, self.fails = PARK, []
         self.m, self.wid, self.org = metrics(), None, None
         self.released = 0.0
+        self.scanned = 0
 
     # --- observation ---------------------------------------------------------
     def log(self):
         return self.serial.read_text(errors="replace") if self.serial.exists() else ""
 
+    def stop_on_panic(self):
+        """A panicked guest answers nothing: stop now, so that the gate can capture it."""
+        if not self.serial.exists():
+            return
+        with open(self.serial, "rb") as f:
+            f.seek(max(0, self.scanned - 32))
+            new = f.read()
+            self.scanned = f.tell()
+        if any(p.encode() in new for p in PANIC_PATTERNS):
+            self.scanned = 0  # keep reporting it
+            raise RuntimeError("guest panicked")
+
     def wait_log(self, pattern, start, timeout):
+        self.stop_on_panic()
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             m = re.search(pattern, self.log()[start:])
             if m:
                 return m
             time.sleep(0.05)
+            self.stop_on_panic()
         return None
 
     def frame(self):
+        self.stop_on_panic()
         path = self.shots / f"frame{self.scale}.ppm"
         self.q.execute("screendump", {"filename": str(path)})
         data, n = path.read_bytes(), W * H * self.scale**2 * 3
@@ -280,6 +304,103 @@ class Desktop:
         self.budget("menu-open", menus)
         self.budget("dock-hover", dock)
 
+    # --- sound popover and relative mouse ------------------------------------
+    def popover(self, seconds=8):
+        def labels():
+            frame = self.frame()
+            return [self.crop(frame, box, 2) for box in SOUND_LABELS]
+
+        def differs(a, b):
+            return any(abs(p - q) > 40 for p, q in zip(a, b))
+
+        # The detector must see the labels really disappear, in one look and in the loop.
+        self.glide(*PARK)
+        self.press(*SOUND)
+        time.sleep(1)
+        ref = labels()
+        frames = broken = 0
+        while frames < 10:
+            if frames == 3 and "popover" not in BROKEN:
+                self.q.press_esc()
+                time.sleep(0.5)
+            now = labels()
+            frames += 1
+            broken += any(differs(a, b) for a, b in zip(ref, now))
+        first_bad = set()
+        blind = [i for i, (a, b) in enumerate(zip(ref, now)) if not differs(a, b)]
+        self.check("sound-popover-detector", broken > 0 and not blind,
+                   f"after closing: broken={broken}/10 boxes_that_missed_it={blind}")
+        if "popover" in BROKEN:
+            self.q.press_esc()
+        time.sleep(0.5)
+
+        self.glide(*PARK)
+        closed = labels()
+        self.press(*SOUND)
+        self.glide(1100, SLIDER_Y)
+        time.sleep(1)
+        self.q.button("left", True)
+        time.sleep(0.6)
+        ref = labels()
+        ref_shot = (self.shots / f"frame{self.scale}.ppm").read_bytes()
+        opened = all(a != b for a, b in zip(closed, ref))
+        frames = broken = 0
+        end = time.monotonic() + seconds
+        while opened and time.monotonic() < end:
+            self.q.move_abs(1005 + (frames * 37) % 150, SLIDER_Y)
+            now = labels()
+            frames += 1
+            bad = [i for i, (a, b) in enumerate(zip(ref, now)) if differs(a, b)]
+            if bad:
+                broken += 1
+                if broken == 1:  # the failure screenshot comes too late to show it
+                    first_bad = {(i, max(abs(p - q) for p, q in zip(ref[i], now[i]))) for i in bad}
+                    shot = self.shots / f"frame{self.scale}.ppm"
+                    shot.replace(self.shots / f"broken-popover-{self.scale}x.ppm")
+                    (self.shots / f"ref-popover-{self.scale}x.ppm").write_bytes(ref_shot)
+        self.release()
+        self.q.press_esc()
+        self.glide(*PARK)
+        time.sleep(0.5)
+        self.check("sound-popover-steady", opened and frames > 20 and not broken,
+                   f"opened={opened} frames={frames} broken={broken}"
+                   + (f" first_broken(box,max_diff)={sorted(first_bad)}" if first_bad else ""))
+
+    def move_rel(self, dx, dy):
+        self.q.execute("input-send-event", {"events": [
+            {"type": "rel", "data": {"axis": "x", "value": dx}},
+            {"type": "rel", "data": {"axis": "y", "value": dy}}]})
+        time.sleep(0.012)
+
+    def relative(self):
+        dock = (440, 660, 840, 790)
+        self.glide(*PARK)
+        time.sleep(1)
+        idle = self.crop(self.frame(), dock)
+        status = self.crop(self.frame(), STATUS)
+        # The phantom-hover detector must see a real hover.
+        self.glide(*SOUND)
+        time.sleep(0.5)
+        seen = self.crop(self.frame(), STATUS) != status
+        self.glide(*PARK)
+        time.sleep(0.5)
+        self.check("status-hover-detector", seen and self.crop(self.frame(), STATUS) == status,
+                   f"real_hover_seen={seen}")
+        dx, dy = ((DOCK_TILES[1] - PARK[0]) * self.scale, (DOCK_Y - PARK[1]) * self.scale)
+        for i in range(40):
+            self.move_rel(dx * (i + 1) // 40 - dx * i // 40, dy * (i + 1) // 40 - dy * i // 40)
+        phantom = 0
+        for i in range(12):
+            self.move_rel(1, i % 2)
+            time.sleep(0.05)
+            phantom += self.crop(self.frame(), STATUS) != status
+        time.sleep(0.4)
+        hover = self.crop(self.frame(), dock) != idle
+        self.pos = (DOCK_TILES[1], DOCK_Y)
+        self.glide(*PARK)
+        time.sleep(0.5)
+        self.check("relative-mouse", hover and not phantom, f"dock_hover={hover} phantom_hover={phantom}/12")
+
     # --- clicks --------------------------------------------------------------
     def clicks(self):
         spots = ("centre", "top-left", "top-right", "bottom-left", "bottom-right")
@@ -356,6 +477,7 @@ def main():
     ap.add_argument("--shots", required=True)
     ap.add_argument("--wait-for", type=Path, help="start once this file exists, so that speed runs alone")
     ap.add_argument("--speed-done", type=Path, help="check speed, then create this file")
+    ap.add_argument("--nsevent", type=Path, help="save the guest's NSEvent reference lines here")
     a = ap.parse_args()
     d = Desktop(a.qmp, a.serial, a.scale, a.shots)
     try:
@@ -367,8 +489,16 @@ def main():
         if a.speed_done:
             d.speed()
             a.speed_done.touch()
+        d.popover()
+        d.relative()
+        d.cost()
+        d.settle_slider()
+        d.settle_window()
+        d.hid()
         d.clicks()
         d.finish()
+        if a.nsevent:
+            d.nsevent(a.nsevent)
     except RuntimeError as exc:
         d.check("run-to-end", False, str(exc))
     if a.speed_done:

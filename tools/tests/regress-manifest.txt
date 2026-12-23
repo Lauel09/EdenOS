@@ -18,6 +18,7 @@ tier0 | UNIT-SKYLIGHT-SWITCHER | host | sh tools/fleet/verify-code.sh --asan too
 tier0 | UNIT-SKYLIGHT-ZORDER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live44_zorder_bleed_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-ALACRITTY | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/alacritty_chrome_crop_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
 tier0 | UNIT-SKYLIGHT-BEACON | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/beacon_hotkey_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | GUI-PROBES-HOST     | host | sh tools/tests/HB-GUI-probes-host-gate.sh --arch both
 tier0 | UNIT-FREEDOM-PRIV   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/freedom/privacy_defaults_test.c -- -Iinclude -std=c11
 tier0 | APP-0-HOST-REF      | host | sh tools/tests/desktop-e2e/app-score.sh --host-ref
 
@@ -190,6 +191,9 @@ tier1 | APP-SHARED-SWIFTCORE-1 | arm64 | sh tools/tests/HB-APP-shared-swiftcore-
 tier1 | APP-VLC-1 | arm64 | sh tools/tests/HB-APP-vlc-1-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-STRINGPROCESSING-1 | arm64 | sh tools/tests/HB-APP-coteditor-stringprocessing-gate.sh --arch {ARCH}
 tier1 | GUI-INTERACT | arm64 | sh tools/tests/HB-GUI-interact-gate.sh --arch {ARCH}
+# NSWindow mouse events against macOS. Red until +mouseEventWithType:...windowNumber: stops taking
+# the number for a window pointer.
+tier2 | GUI-MACREF          | arm64 | EDEN_GUI_MACREF=1 sh tools/tests/HB-GUI-interact-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SWIFT-APPKIT-1 | arm64 | sh tools/tests/HB-APP-coteditor-swift-appkit-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-3 | arm64 | sh tools/tests/HB-APP-transmission-3-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-4 | arm64 | sh tools/tests/HB-APP-sublime-text-4-gate.sh --arch {ARCH}

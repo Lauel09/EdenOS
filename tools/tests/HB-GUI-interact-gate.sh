@@ -12,6 +12,13 @@
 #   --force        run even if these exact contents already passed
 #   --fresh        rebuild the sysroot copy and disk image from scratch (automatic once a week)
 #   --sysroot DIR  test DIR's binaries as they are; never records a pass
+#
+# A guest that panics is stopped, and its serial log and all-CPU backtrace are saved under
+# ../build/evidence/gui-panic-*. Environment:
+#   EDEN_KEEP_PANIC_VM=1  hold that VM (and its boot slot) for up to 30 min for a debugger
+#   EDEN_GUI_MACREF=1     also compare NSWindow mouse events with macOS, check by check
+#   EDEN_GUI_BREAK=LIST   break an input on purpose to show that a check fails (popover,
+#                         cost, settle, hid, panic); never records a pass
 set -eu
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
@@ -33,6 +40,8 @@ while [ $# -gt 0 ]; do
         *) die "unknown option $1" ;;
     esac
 done
+[ -z "${EDEN_GUI_BREAK:-}" ] || FORCE=1
+[ "${EDEN_GUI_MACREF:-0}" = 0 ] || FORCE=1
 cd "$ROOT"
 mkdir -p "$W" "$COORD"
 
@@ -199,10 +208,38 @@ else
     fi
 fi
 
-# The guest reports its own process list; that is how the test knows whether an app quit.
+# A deliberate panic is asked for in the guest's start script. It must not stay in the cached
+# sysroot or image, where it would panic a later run or anyone who boots them.
+case ",${EDEN_GUI_BREAK:-}," in
+    *,panic,*)
+        if [ -z "$GIVEN" ]; then
+            cp -cR "$SYS" "$T/sysroot"
+            SYS="$T/sysroot" IMG="$T/img2" IREF="$T/img.ref"
+        fi ;;
+esac
+
+# The guest agent runs the input test and reads the compositor's counters (gui_probes.py).
+step "Build guest test programs"
 mkdir -p "$SYS/usr/local/bin"
+PSDK=$SDK
+[ -d "$PSDK" ] || PSDK=$CSDK
+PROBES=agent
+[ "${EDEN_GUI_MACREF:-0}" = 0 ] || PROBES="agent nsevent"
+# shellcheck disable=SC2086
+sh "$ROOT/tools/tests/desktop-e2e/build-gui-probes.sh" arm64 "$PSDK" "$SYS" "$T/probes" $PROBES \
+    > "$T/probes.log" 2>&1 || {
+    grep -aE 'error:|Undefined|FAIL' "$T/probes.log" | head -8 || true
+    die "a guest test program does not build"
+}
+# Unchanged programs keep their date, so that the disk image is not rewritten for nothing.
+for f in "$T"/probes/*; do
+    cmp -s "$f" "$SYS/usr/local/bin/$(basename "$f")" || cp -f "$f" "$SYS/usr/local/bin/"
+done
+
+# The guest reports its own process list; that is how the test knows whether an app quit.
 cat > "$T/ps.sh" <<'PS'
 #!/bin/sh
+/usr/local/bin/guigate-agent &
 while :; do echo "GUIGATE-PS BEGIN"; ps -axo command; echo "GUIGATE-PS END"; sleep 1; done
 PS
 cat > "$T/ps.plist" <<'PL'
@@ -215,6 +252,11 @@ cat > "$T/ps.plist" <<'PL'
 <key>StandardOutPath</key><string>/dev/console</string>
 </dict></plist>
 PL
+case ",${EDEN_GUI_BREAK:-}," in
+    *,panic,*) # a real kernel panic once the test is under way
+        sed 's|guigate-agent &|guigate-agent --panic-after 45 \&|' "$T/ps.sh" > "$T/ps.panic"
+        mv -f "$T/ps.panic" "$T/ps.sh" ;;
+esac
 cp "$T/ps.sh" "$SYS/usr/local/bin/guigate-ps"
 chmod 755 "$SYS/usr/local/bin/guigate-ps"
 cp "$T/ps.plist" "$SYS/System/Library/LaunchDaemons/org.edenos.guigate-ps.plist"
@@ -226,25 +268,28 @@ desktop() { # SCALE [args...]
     shift
     r=2560x1600
     [ "$s" = 2 ] || r=1280x800
-    export EDEN_SYSROOT_ARM64="$SYS"
+    export EDEN_SYSROOT_ARM64="$SYS" EDEN_QEMU_REL_MOUSE=1 EDEN_QEMU_HOLD_ON_RESET=1
     exec sh "$ROOT/tools/qemu/eden-desktop.sh" --arch arm64 --autologin --headless \
         --reuse-img --preset "$r" --hidpi "$s" "$@"
 }
 mount_img() {
     MNT="$T/mnt"
     mkdir -p "$MNT"
-    hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -mountpoint "$MNT" "$1" >/dev/null ||
-        die "cannot mount $1"
+    hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -mountpoint "$MNT" "$1" >/dev/null 2>&1 || {
+        MNT=""
+        return 1
+    }
 }
 unmount_img() {
-    hdiutil detach "$MNT" >/dev/null 2>&1 || hdiutil detach -force "$MNT" >/dev/null
+    [ -n "$MNT" ] || return 0
+    hdiutil detach "$MNT" >/dev/null 2>&1 || hdiutil detach -force "$MNT" >/dev/null 2>&1 || true
     MNT=""
 }
 
 # launchd only accepts files owned by root. Writing into an existing file keeps its owner,
 # but a new launchd file can only come from a full image build.
 update_img() {
-    mount_img "$IMG/desktop.hfs.img"
+    mount_img "$IMG/desktop.hfs.img" || return 1
     ok=0
     while IFS= read -r f; do
         if [ -f "$MNT/$f" ] && [ ! -L "$MNT/$f" ] && [ -f "$SYS/$f" ] && [ ! -L "$SYS/$f" ]; then
@@ -281,11 +326,20 @@ fi
 mv -f "$T/img.new" "$IREF"
 mkdir -p "$T/img1"
 cp -c "$IMG/desktop.hfs.img" "$IMG/desktop.esp.img" "$T/img1/"
-mount_img "$T/img1/desktop.hfs.img"
-plutil -replace EnvironmentVariables.EDEN_HIDPI -string 1 "$MNT/System/Library/LaunchDaemons/com.apple.WindowServer.plist"
-echo 1280x800@1x > "$MNT/private/etc/eden-display-mode"
-echo 1280x800@1x > "$T/img1/.display-mode"
-unmount_img
+if mount_img "$T/img1/desktop.hfs.img"; then
+    plutil -replace EnvironmentVariables.EDEN_HIDPI -string 1 "$MNT/System/Library/LaunchDaemons/com.apple.WindowServer.plist"
+    echo 1280x800@1x > "$MNT/private/etc/eden-display-mode"
+    echo 1280x800@1x > "$T/img1/.display-mode"
+    unmount_img
+else
+    step "Build 1x disk image (no hdiutil)"
+    rm -rf "${T:?}/img1"
+    (desktop 1 --img-dir "$T/img1" --prepare-img) > "$T/image1.log" 2>&1 || {
+        tail -5 "$T/image1.log"
+        die "1x disk image"
+    }
+    rm -f "$T/img1/desktop.img"
+fi
 
 n=0
 while [ -z "$SLOT" ]; do
@@ -303,9 +357,11 @@ done
 echo "gui-interact $$ boot" > "$COORD/bootslot.$SLOT/owner"
 step "Boot 1x and 2x, then test"
 desktop 2 --img-dir "$IMG" --qmp "$T/q2" --serial-log "$T/serial2.log" > "$T/qemu2.log" 2>&1 </dev/null &
-QPIDS="$!"
+VM2=$!
+QPIDS="$VM2"
 desktop 1 --img-dir "$T/img1" --qmp "$T/q1" --serial-log "$T/serial1.log" > "$T/qemu1.log" 2>&1 </dev/null &
-QPIDS="$QPIDS $!"
+VM1=$!
+QPIDS="$QPIDS $VM1"
 drive() { # SCALE [args...]
     s=$1
     shift
@@ -314,10 +370,54 @@ drive() { # SCALE [args...]
 }
 rc=0
 drive 2 --speed-done "$T/speed" & P2=$!
-drive 1 --wait-for "$T/speed" & P1=$!
+MACREF=""
+[ "${EDEN_GUI_MACREF:-0}" = 0 ] || MACREF="--nsevent $T/nsevent-eden.log"
+# shellcheck disable=SC2086
+drive 1 --wait-for "$T/speed" $MACREF & P1=$!
 wait $P2 || rc=1
 wait $P1 || rc=1
 cat "$T/result2" "$T/result1"
+
+# A panicked guest is still there: save what it knows before it is stopped.
+PANICKED=""
+for s in 2 1; do
+    crc=0
+    timeout 300 python3 "$ROOT/tools/tests/desktop-e2e/panic_capture.py" --serial "$T/serial$s.log" \
+        --qmp "$T/q$s" --kernel "$SYS/System/Library/Kernels/kernel" \
+        --kexts "$SYS/System/Library/Extensions" --log "$T/qemu$s.log" --log "$T/result$s" \
+        --out "$BUILD/evidence/gui-panic-$(date +%Y%m%d-%H%M%S)-$$-${s}x" || crc=$?
+    [ $crc = 1 ] || { rc=1 PANICKED="$PANICKED $s"; echo "CHECK no-panic@${s}x: FAIL"; }
+done
+if [ -n "$PANICKED" ] && [ "${EDEN_KEEP_PANIC_VM:-0}" != 0 ]; then
+    held=""
+    for s in 2 1; do
+        p=$VM1
+        [ $s = 1 ] || p=$VM2
+        case " $PANICKED " in
+            *" $s "*)
+                held="$held $p"
+                echo "Held ${s}x VM, launcher pid $p (kill it when done). Attach with:"
+                echo "  sh tools/qemu/eden-debug.sh attach --socket $T/q$s.gdb --kernel $SYS/System/Library/Kernels/kernel" ;;
+            *) kill "$p" 2>/dev/null || true ;;
+        esac
+    done
+    end=$(($(date +%s) + 1800))
+    for p in $held; do
+        while kill -0 "$p" 2>/dev/null && [ "$(date +%s)" -lt $end ]; do sleep 2; done
+    done
+fi
+
+if [ "${EDEN_GUI_MACREF:-0}" != 0 ]; then
+    step "Compare NSWindow mouse events with macOS"
+    sh "$ROOT/tools/tests/diff-oracle.sh" run-host \
+        "$ROOT/tools/tests/apitests/appkit/mouse_event_order_test.m" "$T/nsevent-host.log" \
+        -- -fobjc-arc -Wno-unused-parameter -framework AppKit || die "the macOS reference does not run"
+    sh "$ROOT/tools/tests/diff-oracle.sh" compare "$T/nsevent-host.log" "$T/nsevent-eden.log" eden || rc=1
+    echo "Not covered by this comparison: hardware to application event queue (HID, window server,"
+    echo "coalescing), choosing among windows, activation and first-mouse clicks, +mouseLocation,"
+    echo "+pressedMouseButtons, and visible windows."
+fi
+
 if [ $rc != 0 ]; then
     stop_vms
     KEEP=1
@@ -325,7 +425,7 @@ if [ $rc != 0 ]; then
     rm -f "${T:?}/frame1.ppm" "${T:?}/frame2.ppm"
     die "see the FAIL lines above; screenshots and serial logs: $T"
 fi
-if [ -z "$GIVEN" ]; then
+if [ -z "$GIVEN" ] && [ -z "${EDEN_GUI_BREAK:-}" ]; then
     sh "$EV" record gui "$T/tested"
     { sh "$PROGRAMS" save "$T/tested" "$SYS" && sh "$PROGRAMS" promote; } ||
         echo "warning: shared sysroot not updated" >&2

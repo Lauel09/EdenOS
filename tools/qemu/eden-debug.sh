@@ -20,13 +20,16 @@ BUILD=$(CDPATH= cd -- "$REPO/../build" 2>/dev/null && pwd -P || printf '%s' "$RE
 usage() {
     cat <<'EOF'
 Usage:
-  sh tools/qemu/eden-debug.sh attach [--arch arm64|amd64] [--port 1234] [--kernel PATH] [--batch]
+  sh tools/qemu/eden-debug.sh attach [--arch arm64|amd64] [--port 1234 | --socket PATH]
+                                   [--kernel PATH] [--kexts DIR] [--batch [--all-cpus]]
   sh tools/qemu/eden-debug.sh ips <crash.ips>
   sh tools/qemu/eden-debug.sh print-gdb-flags [--port 1234] [--wait]
 
 Subcommands:
   attach           Attach host lldb to a running QEMU gdbstub (-gdb tcp::PORT)
                    and optionally dump registers + backtrace in --batch mode.
+                   --socket takes a gdbstub on a unix socket (no port to collide on),
+                   --kexts symbolicates kernel extensions, --all-cpus backtraces each CPU.
   ips              Parse and print a concise crash summary (exception, faulting
                    address, crashing thread frames) from an EdenOS .ips JSON v2 file.
   print-gdb-flags  Print the exact QEMU extra flags for enabling live debugging.
@@ -63,12 +66,18 @@ case "$CMD" in
         PORT=1234
         KERNEL=""
         BATCH=0
+        SOCKET=""
+        KEXTS=""
+        ALL=0
         while [ $# -gt 0 ]; do
             case "$1" in
                 --arch)   ARCH="$2"; shift 2 ;;
                 --port)   PORT="$2"; shift 2 ;;
                 --kernel) KERNEL="$2"; shift 2 ;;
                 --batch)  BATCH=1; shift ;;
+                --socket) SOCKET="$2"; shift 2 ;;
+                --kexts)  KEXTS="$2"; shift 2 ;;
+                --all-cpus) ALL=1; shift ;;
                 *) echo "eden-debug: unknown option '$1'" >&2; exit 2 ;;
             esac
         done
@@ -82,17 +91,18 @@ case "$CMD" in
         command -v lldb >/dev/null 2>&1 || { echo "eden-debug: lldb not found" >&2; exit 2; }
         SYM_ARG=""
         [ -f "$KERNEL" ] && SYM_ARG="$KERNEL"
+        CONNECT="gdb-remote 127.0.0.1:${PORT}"
+        [ -z "$SOCKET" ] || CONNECT="process connect --plugin gdb-remote unix-connect://${SOCKET}"
+        BT="bt 25"
+        [ "$ALL" -eq 0 ] || BT="thread backtrace all"
+        set --
+        [ -z "$KEXTS" ] ||
+            set -- -O "settings set platform.plugin.darwin-kernel.kext-directories \"$KEXTS\""
+        [ -z "$SYM_ARG" ] || set -- "$@" --file "$SYM_ARG"
         if [ "$BATCH" -eq 1 ]; then
-            lldb --batch \
-                ${SYM_ARG:+--file "$SYM_ARG"} \
-                -o "gdb-remote 127.0.0.1:${PORT}" \
-                -o "register read" \
-                -o "bt 25" \
-                -o "detach"
+            lldb --batch "$@" -o "$CONNECT" -o "register read" -o "$BT" -o "detach"
         else
-            exec lldb \
-                ${SYM_ARG:+--file "$SYM_ARG"} \
-                -o "gdb-remote 127.0.0.1:${PORT}"
+            exec lldb "$@" -o "$CONNECT"
         fi
         ;;
     ips)
