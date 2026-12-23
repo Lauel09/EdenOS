@@ -94,6 +94,9 @@ typedef NSInteger NSImageSymbolScale;
 + (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
 
 + imageNamed:(NSString *)name;
++ (instancetype)imageWithSize:(NSSize)size
+                      flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
+               drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler;
 + (instancetype)imageWithSystemSymbolName:(NSString *)symbolName accessibilityDescription:(NSString *)description;
 
 - (NSImage *)imageWithSymbolConfiguration:(NSImageSymbolConfiguration *)configuration;

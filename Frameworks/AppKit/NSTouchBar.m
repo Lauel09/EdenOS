@@ -4,6 +4,9 @@
 #import <AppKit/NSImage.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSResponder.h>
+#import <AppKit/NSApplication.h>
+#import <objc/runtime.h>
 
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPicker = @"NSTouchBarItemIdentifierCharacterPicker";
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierFixedSpaceLarge = @"NSTouchBarItemIdentifierFixedSpaceLarge";
@@ -275,6 +278,58 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsProxy = @"NSTou
 
 - (NSGestureRecognizer *)makeStandardActivatePopoverGestureRecognizer {
     return [[[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(showPopover:)] autorelease];
+}
+
+@end
+
+static const void *kNSResponderTouchBarKey = &kNSResponderTouchBarKey;
+static const void *kNSResponderTouchBarSetKey = &kNSResponderTouchBarSetKey;
+
+@implementation NSResponder (NSTouchBarProvider)
+
+- (NSTouchBar *)touchBar {
+    NSTouchBar *bar = objc_getAssociatedObject(self, kNSResponderTouchBarKey);
+    if (bar == nil && objc_getAssociatedObject(self, kNSResponderTouchBarSetKey) == nil) {
+        bar = [self makeTouchBar];
+        objc_setAssociatedObject(self, kNSResponderTouchBarSetKey, [NSNumber numberWithBool:YES],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (bar != nil) {
+            objc_setAssociatedObject(self, kNSResponderTouchBarKey, bar,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+    return bar;
+}
+
+- (void)setTouchBar:(NSTouchBar *)touchBar {
+    objc_setAssociatedObject(self, kNSResponderTouchBarSetKey, [NSNumber numberWithBool:YES],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, kNSResponderTouchBarKey, touchBar,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (NSTouchBar *)makeTouchBar {
+    return nil;
+}
+
+@end
+
+static const void *kNSApplicationAutoCustomizeTouchBarKey = &kNSApplicationAutoCustomizeTouchBarKey;
+
+@implementation NSApplication (NSTouchBarCustomization)
+
+- (BOOL)isAutomaticCustomizeTouchBarMenuItemEnabled {
+    NSNumber *val = objc_getAssociatedObject(self, kNSApplicationAutoCustomizeTouchBarKey);
+    return val ? [val boolValue] : NO;
+}
+
+- (void)setAutomaticCustomizeTouchBarMenuItemEnabled:(BOOL)flag {
+    objc_setAssociatedObject(self, kNSApplicationAutoCustomizeTouchBarKey,
+                             [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (void)toggleTouchBarCustomizationPalette:(id)sender {
+    (void)sender;
 }
 
 @end

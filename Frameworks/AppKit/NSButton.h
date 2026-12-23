@@ -15,6 +15,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSTrackingArea *_rolloverTrackingArea;
 }
 
++ (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(id)target action:(SEL)action;
++ (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action;
++ (instancetype)buttonWithImage:(NSImage *)image target:(id)target action:(SEL)action;
+
 - (BOOL)isTransparent;
 - (NSString *)keyEquivalent;
 - (NSUInteger)keyEquivalentModifierMask;

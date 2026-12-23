@@ -129,3 +129,23 @@ APPKIT_EXPORT NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsP
 - (NSGestureRecognizer *)makeStandardActivatePopoverGestureRecognizer;
 
 @end
+
+#import <AppKit/NSResponder.h>
+#import <AppKit/NSApplication.h>
+
+@protocol NSTouchBarProvider <NSObject>
+@required
+- (NSTouchBar *)touchBar;
+@end
+
+@interface NSResponder (NSTouchBarProvider) <NSTouchBarProvider>
+- (NSTouchBar *)touchBar;
+- (void)setTouchBar:(NSTouchBar *)touchBar;
+- (NSTouchBar *)makeTouchBar;
+@end
+
+@interface NSApplication (NSTouchBarCustomization)
+- (BOOL)isAutomaticCustomizeTouchBarMenuItemEnabled;
+- (void)setAutomaticCustomizeTouchBarMenuItemEnabled:(BOOL)flag;
+- (void)toggleTouchBarCustomizationPalette:(id)sender;
+@end

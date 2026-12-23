@@ -11,7 +11,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSCustomImageRep : NSImageRep {
     SEL _drawSelector;
     id _delegate;
+    BOOL (^_drawingHandler)(NSRect);
+    BOOL _flipped;
 }
+
+- (instancetype)initWithSize:(NSSize)size
+                     flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
+              drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler;
+- (BOOL (^)(NSRect))drawingHandler;
 
 - initWithDrawSelector:(SEL)selector delegate:delegate;
 

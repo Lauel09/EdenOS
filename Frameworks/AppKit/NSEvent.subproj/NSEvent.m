@@ -17,6 +17,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSDisplay.h>
 #import <Foundation/NSDate.h>
 #import <Foundation/NSException.h>
+#import <os/lock.h>
+
+@interface _EdenEventMonitor : NSObject {
+@public
+    NSEventMask _mask;
+    BOOL _isGlobal;
+    NSEvent *(^_localHandler)(NSEvent *event);
+    void (^_globalHandler)(NSEvent *event);
+}
+@end
+
+@implementation _EdenEventMonitor
+- (void)dealloc {
+    [_localHandler release];
+    [_globalHandler release];
+    [super dealloc];
+}
+@end
+
+static os_unfair_lock sEventMonitorLock = OS_UNFAIR_LOCK_INIT;
+static NSMutableArray *sLocalEventMonitors = nil;
+static NSMutableArray *sGlobalEventMonitors = nil;
 
 @implementation NSEvent
 
@@ -227,6 +249,76 @@ static NSTimer *_periodicTimer=nil;
    [_periodicTimer invalidate];
    [_periodicTimer release];
    _periodicTimer=nil;
+}
+
++ (id)addGlobalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(void (^)(NSEvent *event))block {
+    if (block == NULL)
+        return nil;
+    _EdenEventMonitor *mon = [[_EdenEventMonitor alloc] init];
+    if (mon == nil)
+        return nil;
+    mon->_mask = mask;
+    mon->_isGlobal = YES;
+    mon->_globalHandler = [block copy];
+    os_unfair_lock_lock(&sEventMonitorLock);
+    if (sGlobalEventMonitors == nil)
+        sGlobalEventMonitors = [[NSMutableArray alloc] init];
+    [sGlobalEventMonitors addObject:mon];
+    os_unfair_lock_unlock(&sEventMonitorLock);
+    return [mon autorelease];
+}
+
++ (id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block {
+    if (block == NULL)
+        return nil;
+    _EdenEventMonitor *mon = [[_EdenEventMonitor alloc] init];
+    if (mon == nil)
+        return nil;
+    mon->_mask = mask;
+    mon->_isGlobal = NO;
+    mon->_localHandler = [block copy];
+    os_unfair_lock_lock(&sEventMonitorLock);
+    if (sLocalEventMonitors == nil)
+        sLocalEventMonitors = [[NSMutableArray alloc] init];
+    [sLocalEventMonitors addObject:mon];
+    os_unfair_lock_unlock(&sEventMonitorLock);
+    return [mon autorelease];
+}
+
++ (void)removeMonitor:(id)eventMonitor {
+    if (eventMonitor == nil)
+        return;
+    os_unfair_lock_lock(&sEventMonitorLock);
+    if (sLocalEventMonitors != nil)
+        [sLocalEventMonitors removeObjectIdenticalTo:eventMonitor];
+    if (sGlobalEventMonitors != nil)
+        [sGlobalEventMonitors removeObjectIdenticalTo:eventMonitor];
+    os_unfair_lock_unlock(&sEventMonitorLock);
+}
+
++ (NSEvent *)_dispatchLocalMonitorsForEvent:(NSEvent *)event {
+    if (event == nil)
+        return nil;
+    os_unfair_lock_lock(&sEventMonitorLock);
+    NSArray *monitors = (sLocalEventMonitors != nil && [sLocalEventMonitors count] > 0)
+        ? [sLocalEventMonitors copy]
+        : nil;
+    os_unfair_lock_unlock(&sEventMonitorLock);
+    if (monitors == nil)
+        return event;
+
+    NSEvent *current = event;
+    for (_EdenEventMonitor *mon in monitors) {
+        if (current == nil)
+            break;
+        NSEventType t = [current type];
+        NSEventMask bit = (t >= 0 && t < 64) ? (1ULL << (unsigned)t) : 0ULL;
+        if ((mon->_mask & bit) != 0 && mon->_localHandler != NULL) {
+            current = mon->_localHandler(current);
+        }
+    }
+    [monitors release];
+    return current;
 }
 
 -(short)subtype {

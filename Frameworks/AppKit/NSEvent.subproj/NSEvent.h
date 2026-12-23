@@ -39,6 +39,8 @@ typedef enum {
     NSAppKitDefined = 20
 } NSEventType;
 
+typedef unsigned long long NSEventMask;
+
 enum {
     NSLeftMouseDownMask = 1 << NSLeftMouseDown,
     NSLeftMouseUpMask = 1 << NSLeftMouseUp,
@@ -225,6 +227,10 @@ enum {
 
 + (void)startPeriodicEventsAfterDelay:(NSTimeInterval)delay withPeriod:(NSTimeInterval)period;
 + (void)stopPeriodicEvents;
+
++ (id)addGlobalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(void (^)(NSEvent *event))block;
++ (id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block;
++ (void)removeMonitor:(id)eventMonitor;
 
 - (short)subtype;
 - (NSInteger)data1;

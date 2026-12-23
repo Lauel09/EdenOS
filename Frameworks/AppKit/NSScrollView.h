@@ -7,8 +7,15 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSView.h>
+#import <AppKit/NSScroller.h>
 
 @class NSClipView, NSScroller, NSColor, NSRulerView;
+
+typedef NS_ENUM(NSInteger, NSScrollElasticity) {
+    NSScrollElasticityAutomatic = 0,
+    NSScrollElasticityNone = 1,
+    NSScrollElasticityAllowed = 2,
+};
 
 @interface NSScrollView : NSView {
     NSClipView *_clipView;
@@ -33,6 +40,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     BOOL _scrollsDynamically;
     BOOL _autohidesScrollers;
     NSCursor *_documentCursor;
+    NSScrollElasticity _verticalScrollElasticity;
+    NSScrollElasticity _horizontalScrollElasticity;
+    NSScrollerStyle _scrollerStyle;
+    NSScrollerKnobStyle _scrollerKnobStyle;
+    BOOL _usesPredominantAxisScrolling;
+    BOOL _allowsMagnification;
+    CGFloat _magnification;
+    CGFloat _minMagnification;
+    CGFloat _maxMagnification;
+    BOOL _automaticallyAdjustsContentInsets;
+    NSEdgeInsets _contentInsets;
+    NSEdgeInsets _scrollerInsets;
 }
 
 + (NSSize)frameSizeForContentSize:(NSSize)contentSize hasHorizontalScroller:(BOOL)hasHorizontalScroller hasVerticalScroller:(BOOL)hasVerticalScroller borderType:(NSBorderType)borderType;
@@ -93,6 +112,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setScrollsDynamically:(BOOL)flag;
 - (void)setDocumentCursor:(NSCursor *)cursor;
 - (void)setAutohidesScrollers:(BOOL)value;
+
+- (NSScrollerStyle)scrollerStyle;
+- (void)setScrollerStyle:(NSScrollerStyle)style;
+- (NSScrollerKnobStyle)scrollerKnobStyle;
+- (void)setScrollerKnobStyle:(NSScrollerKnobStyle)style;
+- (void)flashScrollers;
+
+- (NSScrollElasticity)verticalScrollElasticity;
+- (void)setVerticalScrollElasticity:(NSScrollElasticity)value;
+- (NSScrollElasticity)horizontalScrollElasticity;
+- (void)setHorizontalScrollElasticity:(NSScrollElasticity)value;
+- (BOOL)usesPredominantAxisScrolling;
+- (void)setUsesPredominantAxisScrolling:(BOOL)flag;
+
+- (BOOL)allowsMagnification;
+- (void)setAllowsMagnification:(BOOL)flag;
+- (CGFloat)magnification;
+- (void)setMagnification:(CGFloat)value;
+- (CGFloat)minMagnification;
+- (void)setMinMagnification:(CGFloat)value;
+- (CGFloat)maxMagnification;
+- (void)setMaxMagnification:(CGFloat)value;
+- (void)setMagnification:(CGFloat)magnification centeredAtPoint:(NSPoint)point;
+- (void)magnifyToFitRect:(NSRect)rect;
+
+- (BOOL)automaticallyAdjustsContentInsets;
+- (void)setAutomaticallyAdjustsContentInsets:(BOOL)flag;
+- (NSEdgeInsets)contentInsets;
+- (void)setContentInsets:(NSEdgeInsets)insets;
+- (NSEdgeInsets)scrollerInsets;
+- (void)setScrollerInsets:(NSEdgeInsets)insets;
 
 - (void)tile;
 - (void)reflectScrolledClipView:(NSClipView *)clipView;

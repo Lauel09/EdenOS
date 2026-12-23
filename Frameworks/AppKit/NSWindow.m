@@ -1623,7 +1623,11 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)setCollectionBehavior:(NSWindowCollectionBehavior)behavior {
-   NSUnimplementedMethod();
+   _collectionBehavior = behavior;
+}
+
+-(void)setAnimationBehavior:(NSWindowAnimationBehavior)newAnimationBehavior {
+   _animationBehavior = newAnimationBehavior;
 }
 
 -(void)setOpaque:(BOOL)value {
@@ -1919,8 +1923,11 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSWindowCollectionBehavior)collectionBehavior {
-   NSUnimplementedMethod();
-   return 0;
+   return _collectionBehavior;
+}
+
+-(NSWindowAnimationBehavior)animationBehavior {
+   return _animationBehavior;
 }
 
 -(NSPoint)convertBaseToScreen:(NSPoint)point {

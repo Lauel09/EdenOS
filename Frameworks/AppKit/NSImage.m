@@ -488,6 +488,22 @@ static void _edenPopulateSymbolReps(NSImage *image,
    return image;
 }
 
++ (instancetype)imageWithSize:(NSSize)size
+                      flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
+               drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler {
+   NSImage *image = [[[self alloc] initWithSize:size] autorelease];
+   if (image == nil)
+      return nil;
+
+   NSCustomImageRep *rep = [[[NSCustomImageRep alloc]
+       initWithSize:size
+            flipped:drawingHandlerShouldBeCalledWithFlippedContext
+     drawingHandler:drawingHandler] autorelease];
+   if (rep != nil)
+      [image addRepresentation:rep];
+   return image;
+}
+
 + (instancetype)imageWithSystemSymbolName:(NSString *)symbolName accessibilityDescription:(NSString *)description {
    NSString *resolved = _edenResolveCoreUISymbolName(symbolName);
    if (resolved == nil)

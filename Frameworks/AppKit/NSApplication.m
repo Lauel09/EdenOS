@@ -2755,6 +2755,10 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     if(event == nil)
         return;
 
+    event = [(id)[NSEvent class] performSelector:@selector(_dispatchLocalMonitorsForEvent:) withObject:event];
+    if(event == nil)
+        return;
+
    if([event type]==NSLeftMouseDown && [self _handleMenuBarMouseDown:event])
     return;
 

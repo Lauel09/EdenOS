@@ -18,6 +18,32 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSButton
 
++ (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(id)target action:(SEL)action {
+    NSButton *btn = [[[self alloc] initWithFrame:NSMakeRect(0, 0, 80, 24)] autorelease];
+    if (btn == nil)
+        return nil;
+    [btn setButtonType:NSMomentaryPushInButton];
+    [btn setBezelStyle:NSRoundedBezelStyle];
+    if (title != nil)
+        [btn setTitle:title];
+    if (image != nil) {
+        [btn setImage:image];
+        [btn setImagePosition:(title != nil && [title length] > 0) ? NSImageLeft : NSImageOnly];
+    }
+    [btn setTarget:target];
+    [btn setAction:action];
+    [btn sizeToFit];
+    return btn;
+}
+
++ (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action {
+    return [self buttonWithTitle:title image:nil target:target action:action];
+}
+
++ (instancetype)buttonWithImage:(NSImage *)image target:(id)target action:(SEL)action {
+    return [self buttonWithTitle:@"" image:image target:target action:action];
+}
+
 -(void)updateTrackingAreas {
    if(_rolloverTrackingArea!=nil){
     [self removeTrackingArea:_rolloverTrackingArea];

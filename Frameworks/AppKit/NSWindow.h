@@ -113,6 +113,14 @@ enum {
 };
 typedef NSUInteger NSWindowCollectionBehavior;
 
+typedef NS_ENUM(NSInteger, NSWindowAnimationBehavior) {
+    NSWindowAnimationBehaviorDefault = 0,
+    NSWindowAnimationBehaviorNone = 2,
+    NSWindowAnimationBehaviorDocumentWindow = 3,
+    NSWindowAnimationBehaviorUtilityWindow = 4,
+    NSWindowAnimationBehaviorAlertPanel = 5
+};
+
 enum {
     NSWindowSharingNone = 0x00,
     NSWindowSharingReadOnly = 0x01,
@@ -250,6 +258,8 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
     NSPoint _mouseDownLocationInWindow;
 
     NSScreen *_preferredScreen;
+    NSWindowCollectionBehavior _collectionBehavior;
+    NSWindowAnimationBehavior _animationBehavior;
 }
 
 + (NSWindowDepth)defaultDepthLimit;
@@ -384,6 +394,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (void)setCanHide:(BOOL)value;
 - (void)setCanBecomeVisibleWithoutLogin:(BOOL)flag;
 - (void)setCollectionBehavior:(NSWindowCollectionBehavior)behavior;
+- (void)setAnimationBehavior:(NSWindowAnimationBehavior)newAnimationBehavior;
 - (void)setLevel:(NSInteger)value;
 - (void)setOpaque:(BOOL)value;
 - (void)setParentWindow:(NSWindow *)value;
@@ -446,6 +457,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (BOOL)canBecomeMainWindow;
 - (BOOL)canBecomeVisibleWithoutLogin;
 - (NSWindowCollectionBehavior)collectionBehavior;
+- (NSWindowAnimationBehavior)animationBehavior;
 
 - (NSPoint)convertBaseToScreen:(NSPoint)point;
 - (NSPoint)convertScreenToBase:(NSPoint)point;

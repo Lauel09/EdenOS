@@ -136,10 +136,10 @@ static Class _rulerViewClass = nil;
         _drawsBackground = [_clipView drawsBackground];
     }
 
-    _verticalLineScroll=10.0;  // the default value in IB is 10
-    _verticalPageScroll=10.0;
-    _horizontalLineScroll=10.0;
-    _verticalLineScroll=10.0;
+    _verticalLineScroll = 10.0;  // the default value in IB is 10
+    _verticalPageScroll = 10.0;
+    _horizontalLineScroll = 10.0;
+    _horizontalPageScroll = 10.0;
     id scrollAmts = [keyed decodeObjectForKey:@"NSScrollAmts"];
     if ([scrollAmts isKindOfClass:[NSData class]] && [scrollAmts length] == 4*sizeof(NSSwappedFloat)) {
         NSSwappedFloat *amts = (NSSwappedFloat *)[scrollAmts bytes];
@@ -148,6 +148,19 @@ static Class _rulerViewClass = nil;
         _horizontalLineScroll = NSSwapBigFloatToHost(amts[2]);
         _verticalLineScroll = NSSwapBigFloatToHost(amts[3]);
     }
+
+    _verticalScrollElasticity = (NSScrollElasticity)((flags >> 12) & 0x3);
+    _horizontalScrollElasticity = (NSScrollElasticity)((flags >> 14) & 0x3);
+    _usesPredominantAxisScrolling = (flags & 0x10000) ? YES : NO;
+    _allowsMagnification = (flags & 0x80000) ? YES : NO;
+    _automaticallyAdjustsContentInsets = (flags & 0x100000) ? NO : YES;
+    _scrollerStyle = [NSScroller preferredScrollerStyle];
+    _scrollerKnobStyle = NSScrollerKnobStyleDefault;
+    _magnification = [keyed containsValueForKey:@"NSMagnification"] ? (CGFloat)[keyed decodeDoubleForKey:@"NSMagnification"] : 1.0;
+    _minMagnification = [keyed containsValueForKey:@"NSMinMagnification"] ? (CGFloat)[keyed decodeDoubleForKey:@"NSMinMagnification"] : 0.25;
+    _maxMagnification = [keyed containsValueForKey:@"NSMaxMagnification"] ? (CGFloat)[keyed decodeDoubleForKey:@"NSMaxMagnification"] : 4.0;
+    _contentInsets = NSEdgeInsetsZero;
+    _scrollerInsets = NSEdgeInsetsZero;
    }
    else {
     [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] is not implemented for coder %@",[self class], sel_getName(_cmd),coder];
@@ -337,6 +350,8 @@ static Class _rulerViewClass = nil;
     [_verticalScroller setAutoresizingMask: NSViewMinXMargin |NSViewHeightSizable];
     [_verticalScroller setTarget:self];
     [_verticalScroller setAction:@selector(_verticalScroll:)];
+    [_verticalScroller setScrollerStyle:_scrollerStyle];
+    [_verticalScroller setKnobStyle:_scrollerKnobStyle];
    }
 }
 
@@ -346,6 +361,8 @@ static Class _rulerViewClass = nil;
     [_horizontalScroller setAutoresizingMask: NSViewMaxYMargin|NSViewWidthSizable];
     [_horizontalScroller setTarget:self];
     [_horizontalScroller setAction:@selector(_horizontalScroll:)];
+    [_horizontalScroller setScrollerStyle:_scrollerStyle];
+    [_horizontalScroller setKnobStyle:_scrollerKnobStyle];
    }
 }
 
@@ -360,6 +377,18 @@ static Class _rulerViewClass = nil;
    _drawsBackground=YES;
    _borderType=NSNoBorder;
    _backgroundColor=[[NSColor controlBackgroundColor] copy];
+   _verticalScrollElasticity=NSScrollElasticityAutomatic;
+   _horizontalScrollElasticity=NSScrollElasticityAutomatic;
+   _scrollerStyle=[NSScroller preferredScrollerStyle];
+   _scrollerKnobStyle=NSScrollerKnobStyleDefault;
+   _usesPredominantAxisScrolling=YES;
+   _allowsMagnification=NO;
+   _magnification=1.0;
+   _minMagnification=0.25;
+   _maxMagnification=4.0;
+   _automaticallyAdjustsContentInsets=YES;
+   _contentInsets=NSEdgeInsetsZero;
+   _scrollerInsets=NSEdgeInsetsZero;
 
    [self setLineScroll:1.0];
    [self setPageScroll:10.0];		//entirely arbitrary
@@ -619,6 +648,8 @@ static Class _rulerViewClass = nil;
    _verticalScroller=scroller;
    [_verticalScroller setTarget:self];
    [_verticalScroller setAction:@selector(_verticalScroll:)];
+   [_verticalScroller setScrollerStyle:_scrollerStyle];
+   [_verticalScroller setKnobStyle:_scrollerKnobStyle];
 
    if(_hasVerticalScroller)
     [self addSubview:_verticalScroller];
@@ -633,6 +664,8 @@ static Class _rulerViewClass = nil;
    _horizontalScroller=scroller;
    [_horizontalScroller setTarget:self];
    [_horizontalScroller setAction:@selector(_horizontalScroll:)];
+   [_horizontalScroller setScrollerStyle:_scrollerStyle];
+   [_horizontalScroller setKnobStyle:_scrollerKnobStyle];
 
    if(_hasHorizontalScroller)
     [self addSubview:_horizontalScroller];
@@ -747,6 +780,136 @@ static Class _rulerViewClass = nil;
 -(void)setAutohidesScrollers:(BOOL)value {
    _autohidesScrollers=value;
 // FIXME: tile or hide/show scrollers?
+}
+
+-(NSScrollerStyle)scrollerStyle {
+   return _scrollerStyle;
+}
+
+-(void)setScrollerStyle:(NSScrollerStyle)style {
+   _scrollerStyle = style;
+   [_verticalScroller setScrollerStyle:style];
+   [_horizontalScroller setScrollerStyle:style];
+   [self tile];
+}
+
+-(NSScrollerKnobStyle)scrollerKnobStyle {
+   return _scrollerKnobStyle;
+}
+
+-(void)setScrollerKnobStyle:(NSScrollerKnobStyle)style {
+   _scrollerKnobStyle = style;
+   [_verticalScroller setKnobStyle:style];
+   [_horizontalScroller setKnobStyle:style];
+}
+
+-(NSScrollElasticity)verticalScrollElasticity {
+   return _verticalScrollElasticity;
+}
+
+-(void)setVerticalScrollElasticity:(NSScrollElasticity)value {
+   _verticalScrollElasticity = value;
+}
+
+-(NSScrollElasticity)horizontalScrollElasticity {
+   return _horizontalScrollElasticity;
+}
+
+-(void)setHorizontalScrollElasticity:(NSScrollElasticity)value {
+   _horizontalScrollElasticity = value;
+}
+
+-(BOOL)usesPredominantAxisScrolling {
+   return _usesPredominantAxisScrolling;
+}
+
+-(void)setUsesPredominantAxisScrolling:(BOOL)flag {
+   _usesPredominantAxisScrolling = flag;
+}
+
+-(BOOL)allowsMagnification {
+   return _allowsMagnification;
+}
+
+-(void)setAllowsMagnification:(BOOL)flag {
+   _allowsMagnification = flag;
+}
+
+-(CGFloat)magnification {
+   return _magnification;
+}
+
+-(void)setMagnification:(CGFloat)value {
+   if (value > 0.0) {
+       _magnification = value;
+   }
+}
+
+-(CGFloat)minMagnification {
+   return _minMagnification;
+}
+
+-(void)setMinMagnification:(CGFloat)value {
+   if (value > 0.0) {
+       _minMagnification = value;
+   }
+}
+
+-(CGFloat)maxMagnification {
+   return _maxMagnification;
+}
+
+-(void)setMaxMagnification:(CGFloat)value {
+   if (value > 0.0) {
+       _maxMagnification = value;
+   }
+}
+
+-(void)setMagnification:(CGFloat)magnification centeredAtPoint:(NSPoint)point {
+   (void)point;
+   CGFloat clamped = magnification;
+   if (clamped < _minMagnification) {
+       clamped = _minMagnification;
+   }
+   if (clamped > _maxMagnification) {
+       clamped = _maxMagnification;
+   }
+   _magnification = clamped;
+}
+
+-(void)magnifyToFitRect:(NSRect)rect {
+   NSRect clipBounds = [_clipView bounds];
+   if (rect.size.width <= 0.0 || rect.size.height <= 0.0) {
+       return;
+   }
+   CGFloat scaleX = clipBounds.size.width / rect.size.width;
+   CGFloat scaleY = clipBounds.size.height / rect.size.height;
+   CGFloat target = scaleX < scaleY ? scaleX : scaleY;
+   [self setMagnification:target centeredAtPoint:NSMakePoint(NSMidX(rect), NSMidY(rect))];
+}
+
+-(BOOL)automaticallyAdjustsContentInsets {
+   return _automaticallyAdjustsContentInsets;
+}
+
+-(void)setAutomaticallyAdjustsContentInsets:(BOOL)flag {
+   _automaticallyAdjustsContentInsets = flag;
+}
+
+-(NSEdgeInsets)contentInsets {
+   return _contentInsets;
+}
+
+-(void)setContentInsets:(NSEdgeInsets)insets {
+   _contentInsets = insets;
+}
+
+-(NSEdgeInsets)scrollerInsets {
+   return _scrollerInsets;
+}
+
+-(void)setScrollerInsets:(NSEdgeInsets)insets {
+   _scrollerInsets = insets;
 }
 
 -(void)tile {
