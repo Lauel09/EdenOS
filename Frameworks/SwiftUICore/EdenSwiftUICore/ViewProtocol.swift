@@ -21,6 +21,54 @@ public struct _GraphValue<Value> {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _GraphInputs {
+    public init() {}
+}
+
+// MARK: - Animatable
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol Animatable {
+    associatedtype AnimatableData: VectorArithmetic = EmptyAnimatableData
+    var animatableData: Self.AnimatableData { get set }
+    static func _makeAnimatable(value: inout _GraphValue<Self>, inputs: _GraphInputs)
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Animatable where Self: VectorArithmetic {
+    public var animatableData: Self {
+        get { self }
+        set { self = newValue }
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Animatable where Self.AnimatableData == EmptyAnimatableData {
+    public var animatableData: EmptyAnimatableData {
+        get { EmptyAnimatableData() }
+        set {}
+    }
+
+    public static func _makeAnimatable(value: inout _GraphValue<Self>, inputs: _GraphInputs) {
+        _ = value
+        _ = inputs
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Animatable {
+    public static func _makeAnimatable(value: inout _GraphValue<Self>, inputs: _GraphInputs) {
+        _ = value
+        _ = inputs
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct _ViewInputs {
     public init() {}
 }
@@ -631,18 +679,75 @@ public enum ClipShapeKind: Equatable, Hashable, Sendable {
     case capsule
 }
 
-@available(macOS 10.15, *)
-@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public protocol Shape: View {
+public protocol _ClipShapeProvider {
     var _clipShapeKind: ClipShapeKind { get }
 }
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct Rectangle: Shape, _LayoutNodeConvertible {
+public protocol Shape: Animatable, View {
+    func path(in rect: CGRect) -> Path
+
+    @available(macOS 12.0, *)
+    static var role: ShapeRole { get }
+
+    @available(macOS 14.0, *)
+    var layoutDirectionBehavior: LayoutDirectionBehavior { get }
+
+    @available(macOS 13.0, *)
+    func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Shape {
+    @available(macOS 13.0, *)
+    public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    @available(macOS 12.0, *)
+    public static var role: ShapeRole {
+        .fill
+    }
+
+    @available(macOS 14.0, *)
+    public var layoutDirectionBehavior: LayoutDirectionBehavior {
+        .mirrors
+    }
+
+    public var body: _ShapeView<Self, ForegroundStyle> {
+        _ShapeView(shape: self, style: ForegroundStyle())
+    }
+
+    @available(macOS 12.0, *)
+    public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
+        _ = view
+        _ = inputs
+        return _ViewOutputs()
+    }
+
+    @available(macOS 12.0, *)
+    public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        _ = view
+        _ = inputs
+        return _ViewListOutputs()
+    }
+}
+
+extension Shape {
+    internal var _clipShapeKind: ClipShapeKind {
+        (self as? _ClipShapeProvider)?._clipShapeKind ?? .rectangle
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct Rectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
     public typealias Body = Never
     public init() {}
     public var body: Never { fatalError() }
+    public func path(in rect: CGRect) -> Path { Path(rect) }
     public var _clipShapeKind: ClipShapeKind { .rectangle }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         .shape(.rectangle, fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
@@ -653,7 +758,7 @@ public struct Rectangle: Shape, _LayoutNodeConvertible {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct RoundedRectangle: Shape, _LayoutNodeConvertible {
+public struct RoundedRectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
     public typealias Body = Never
     public let cornerRadius: CGFloat
     public let style: RoundedCornerStyle
@@ -662,6 +767,7 @@ public struct RoundedRectangle: Shape, _LayoutNodeConvertible {
         self.style = style
     }
     public var body: Never { fatalError() }
+    public func path(in rect: CGRect) -> Path { Path(roundedRect: rect, cornerRadius: cornerRadius, style: style) }
     public var _clipShapeKind: ClipShapeKind { .roundedRectangle(cornerRadius: cornerRadius) }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         .shape(.roundedRectangle(cornerRadius: cornerRadius), fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
@@ -672,10 +778,11 @@ public struct RoundedRectangle: Shape, _LayoutNodeConvertible {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct Circle: Shape, _LayoutNodeConvertible {
+public struct Circle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
     public typealias Body = Never
     public init() {}
     public var body: Never { fatalError() }
+    public func path(in rect: CGRect) -> Path { Path(ellipseIn: rect) }
     public var _clipShapeKind: ClipShapeKind { .circle }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         .shape(.circle, fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
@@ -686,10 +793,11 @@ public struct Circle: Shape, _LayoutNodeConvertible {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct Capsule: Shape, _LayoutNodeConvertible {
+public struct Capsule: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
     public typealias Body = Never
     public init() {}
     public var body: Never { fatalError() }
+    public func path(in rect: CGRect) -> Path { Path(roundedRect: rect, cornerRadius: min(rect.width, rect.height) * 0.5) }
     public var _clipShapeKind: ClipShapeKind { .capsule }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         .shape(.capsule, fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
@@ -743,7 +851,7 @@ public struct _ShapeView<Content: Shape, Style: ShapeStyle>: View, _LayoutNodeCo
 @frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct _StrokedShape<S: Shape>: Shape, _LayoutNodeConvertible {
+public struct _StrokedShape<S: Shape>: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
     public typealias Body = Never
     public var shape: S
     public var style: StrokeStyle
@@ -754,6 +862,7 @@ public struct _StrokedShape<S: Shape>: Shape, _LayoutNodeConvertible {
     }
 
     public var body: Never { fatalError() }
+    public func path(in rect: CGRect) -> Path { shape.path(in: rect) }
     public var _clipShapeKind: ClipShapeKind { shape._clipShapeKind }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {

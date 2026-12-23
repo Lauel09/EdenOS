@@ -184,7 +184,36 @@ check_abi_exports() {
         '_$s7SwiftUI5ColorV13RGBColorSpaceOMa' \
         '_$s7SwiftUI5ColorV3hue10saturation10brightness7opacityACSd_S3dtcfC' \
         '_$s7SwiftUI5ColorV_3red5green4blue7opacityA2C13RGBColorSpaceO_S4dtcfC' \
-        '_$s7SwiftUI5ColorV_5white7opacityA2C13RGBColorSpaceO_S2dtcfC'
+        '_$s7SwiftUI5ColorV_5white7opacityA2C13RGBColorSpaceO_S2dtcfC' \
+        '_$s14AnimatableData7SwiftUI0A0PTl' \
+        '_$s7SwiftUI10AnimatableMp' \
+        '_$s7SwiftUI10AnimatableP05_makeC05value6inputsyAA11_GraphValueVyxGz_AA01_G6InputsVtFZTq' \
+        '_$s7SwiftUI10AnimatableP0C4DataAC_AA16VectorArithmeticTn' \
+        '_$s7SwiftUI10AnimatableP14animatableData0cE0QzvMTq' \
+        '_$s7SwiftUI10AnimatableP14animatableData0cE0QzvgTq' \
+        '_$s7SwiftUI10AnimatableP14animatableData0cE0QzvsTq' \
+        '_$s7SwiftUI10AnimatablePA2A05EmptyC4DataV0cE0RtzrlE010animatableE0AEvM' \
+        '_$s7SwiftUI10AnimatablePA2A05EmptyC4DataV0cE0RtzrlE05_makeC05value6inputsyAA11_GraphValueVyxGz_AA01_I6InputsVtFZ' \
+        '_$s7SwiftUI19EmptyAnimatableDataVAA16VectorArithmeticAAMc' \
+        '_$s7SwiftUI19EmptyAnimatableDataVMn' \
+        '_$s7SwiftUI19EmptyAnimatableDataVN' \
+        '_$s7SwiftUI5ShapeP12sizeThatFitsySo6CGSizeVAA16ProposedViewSizeVFTq' \
+        '_$s7SwiftUI5ShapeP23layoutDirectionBehaviorAA06LayouteF0OvgTq' \
+        '_$s7SwiftUI5ShapeP4path2inAA4PathVSo6CGRectV_tFTq' \
+        '_$s7SwiftUI5ShapeP4roleAA0C4RoleOvgZTq' \
+        '_$s7SwiftUI5ShapePAA10AnimatableTb' \
+        '_$s7SwiftUI5ShapePAAE12sizeThatFitsySo6CGSizeVAA16ProposedViewSizeVF' \
+        '_$s7SwiftUI5ShapePAAE13_makeViewList4view6inputsAA01_eF7OutputsVAA11_GraphValueVyxG_AA01_eF6InputsVtFZ' \
+        '_$s7SwiftUI5ShapePAAE23layoutDirectionBehaviorAA06LayouteF0Ovg' \
+        '_$s7SwiftUI5ShapePAAE4bodyAA01_C4ViewVyxAA15ForegroundStyleVGvg' \
+        '_$s7SwiftUI5ShapePAAE4roleAA0C4RoleOvgZ' \
+        '_$s7SwiftUI5ShapePAAE9_makeView4view6inputsAA01_E7OutputsVAA11_GraphValueVyxG_AA01_E6InputsVtFZ' \
+        '_$s7SwiftUI22HierarchicalShapeStyleV7primaryACvgZ' \
+        '_$s7SwiftUI22HierarchicalShapeStyleV8tertiaryACvgZ' \
+        '_$s7SwiftUI22HierarchicalShapeStyleV9secondaryACvgZ' \
+        '_$s7SwiftUI22HierarchicalShapeStyleVAA0dE0AAMc' \
+        '_$s7SwiftUI22HierarchicalShapeStyleVMn' \
+        '_$s7SwiftUI22HierarchicalShapeStyleVN'
     do
         if ! nm -gU "$_core_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUICore missing exported symbol $_sym" >&2
@@ -447,10 +476,10 @@ ce_n = len(ce_syms)
 if it_n != 0:
     print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n >= 875:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected < 875)", file=sys.stderr)
+if ce_n > 835:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 835)", file=sys.stderr)
     sys.exit(1)
-for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color"):
+for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color", "_$s7SwiftUI10Animatable", "_$s7SwiftUI19EmptyAnimatableData", "_$s14AnimatableData7SwiftUI", "_$s7SwiftUI5ShapeP", "_$s7SwiftUI22HierarchicalShapeStyleV"):
     rem = [s for s in ce_syms if s.startswith(prefix)]
     if rem:
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {prefix}: {rem}", file=sys.stderr)
@@ -461,7 +490,7 @@ for token in ("NSViewRepresentable", "NSViewControllerRepresentable", "ViewModif
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {token}: {rem}", file=sys.stderr)
         sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 AppStorage/Binding/FocusState/Color/Representable/ViewModifier/Environment)")
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 AppStorage/Binding/FocusState/Color/Representable/ViewModifier/Environment/Animatable/Shape/HierarchicalShapeStyle)")
 PY
 }
 

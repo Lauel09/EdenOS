@@ -1106,3 +1106,243 @@ public struct SymbolColorRenderingMode: Equatable, Hashable, Sendable {
     public static let flat = SymbolColorRenderingMode(rawValue: 0)
     public static let gradient = SymbolColorRenderingMode(rawValue: 1)
 }
+
+// MARK: - ForegroundStyle & HierarchicalShapeStyle
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct ForegroundStyle: ShapeStyle, Sendable {
+    public init() {}
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension ShapeStyle where Self == ForegroundStyle {
+    public static var foreground: ForegroundStyle { ForegroundStyle() }
+}
+
+@frozen
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct HierarchicalShapeStyle: ShapeStyle, Sendable {
+    public let id: UInt32
+
+    public init(id: UInt32) {
+        self.id = id
+    }
+
+    public static let primary = HierarchicalShapeStyle(id: 0)
+    public static let secondary = HierarchicalShapeStyle(id: 1)
+    public static let tertiary = HierarchicalShapeStyle(id: 2)
+    public static let quaternary = HierarchicalShapeStyle(id: 3)
+    public static let quinary = HierarchicalShapeStyle(id: 4)
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension ShapeStyle where Self == HierarchicalShapeStyle {
+    public static var primary: HierarchicalShapeStyle { .primary }
+    public static var secondary: HierarchicalShapeStyle { .secondary }
+    public static var tertiary: HierarchicalShapeStyle { .tertiary }
+    public static var quaternary: HierarchicalShapeStyle { .quaternary }
+    public static var quinary: HierarchicalShapeStyle { .quinary }
+}
+
+// MARK: - VectorArithmetic & EmptyAnimatableData
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol VectorArithmetic: AdditiveArithmetic {
+    mutating func scale(by rhs: Double)
+    var magnitudeSquared: Double { get }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Float: VectorArithmetic {
+    public mutating func scale(by rhs: Double) { self *= Float(rhs) }
+    public var magnitudeSquared: Double { Double(self * self) }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Double: VectorArithmetic {
+    public mutating func scale(by rhs: Double) { self *= rhs }
+    public var magnitudeSquared: Double { self * self }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension CGFloat: VectorArithmetic {
+    public mutating func scale(by rhs: Double) { self *= CGFloat(rhs) }
+    public var magnitudeSquared: Double { Double(self * self) }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct EmptyAnimatableData: VectorArithmetic, Sendable {
+    public init() {}
+    public static var zero: EmptyAnimatableData { EmptyAnimatableData() }
+    public static func += (lhs: inout EmptyAnimatableData, rhs: EmptyAnimatableData) {}
+    public static func -= (lhs: inout EmptyAnimatableData, rhs: EmptyAnimatableData) {}
+    public static func + (lhs: EmptyAnimatableData, rhs: EmptyAnimatableData) -> EmptyAnimatableData { .zero }
+    public static func - (lhs: EmptyAnimatableData, rhs: EmptyAnimatableData) -> EmptyAnimatableData { .zero }
+    public mutating func scale(by rhs: Double) {}
+    public var magnitudeSquared: Double { 0 }
+    public static func == (lhs: EmptyAnimatableData, rhs: EmptyAnimatableData) -> Bool { true }
+}
+
+// MARK: - ShapeRole, LayoutDirectionBehavior & Path
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public enum ShapeRole: Hashable, Sendable {
+    case fill
+    case stroke
+    case separator
+}
+
+@available(macOS 14.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public enum LayoutDirectionBehavior: Hashable, Sendable {
+    case fixed
+    case mirrors(in: LayoutDirection)
+
+    public static var mirrors: LayoutDirectionBehavior {
+        .mirrors(in: .rightToLeft)
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct Path: Equatable, Sendable {
+    @frozen
+    public enum Element: Equatable, Sendable {
+        case move(to: CGPoint)
+        case line(to: CGPoint)
+        case quadCurve(to: CGPoint, control: CGPoint)
+        case curve(to: CGPoint, control1: CGPoint, control2: CGPoint)
+        case closeSubpath
+    }
+
+    private var elements: [Element] = []
+
+    public init() {}
+
+    public init(_ rect: CGRect) {
+        self.init()
+        addRect(rect)
+    }
+
+    public init(ellipseIn rect: CGRect) {
+        self.init()
+        addEllipse(in: rect)
+    }
+
+    public init(roundedRect rect: CGRect, cornerSize: CGSize, style: RoundedCornerStyle = .continuous) {
+        _ = cornerSize
+        _ = style
+        self.init(rect)
+    }
+
+    public init(roundedRect rect: CGRect, cornerRadius: CGFloat, style: RoundedCornerStyle = .continuous) {
+        self.init(roundedRect: rect, cornerSize: CGSize(width: cornerRadius, height: cornerRadius), style: style)
+    }
+
+    public init(_ callback: (inout Path) -> Void) {
+        var path = Path()
+        callback(&path)
+        self = path
+    }
+
+    public var isEmpty: Bool {
+        elements.isEmpty
+    }
+
+    public var boundingRect: CGRect {
+        var minX = CGFloat.greatestFiniteMagnitude
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxX = -CGFloat.greatestFiniteMagnitude
+        var maxY = -CGFloat.greatestFiniteMagnitude
+        var hasPoint = false
+
+        func include(_ p: CGPoint) {
+            hasPoint = true
+            if p.x < minX { minX = p.x }
+            if p.y < minY { minY = p.y }
+            if p.x > maxX { maxX = p.x }
+            if p.y > maxY { maxY = p.y }
+        }
+
+        for el in elements {
+            switch el {
+            case .move(let p), .line(let p):
+                include(p)
+            case .quadCurve(let p, let c):
+                include(p); include(c)
+            case .curve(let p, let c1, let c2):
+                include(p); include(c1); include(c2)
+            case .closeSubpath:
+                break
+            }
+        }
+        guard hasPoint else { return .null }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    public mutating func move(to p: CGPoint) {
+        elements.append(.move(to: p))
+    }
+
+    public mutating func addLine(to p: CGPoint) {
+        elements.append(.line(to: p))
+    }
+
+    public mutating func addQuadCurve(to p: CGPoint, control cp: CGPoint) {
+        elements.append(.quadCurve(to: p, control: cp))
+    }
+
+    public mutating func addCurve(to p: CGPoint, control1 cp1: CGPoint, control2 cp2: CGPoint) {
+        elements.append(.curve(to: p, control1: cp1, control2: cp2))
+    }
+
+    public mutating func closeSubpath() {
+        elements.append(.closeSubpath)
+    }
+
+    public mutating func addRect(_ rect: CGRect, transform: CGAffineTransform = .identity) {
+        let p0 = CGPoint(x: rect.minX, y: rect.minY).applying(transform)
+        let p1 = CGPoint(x: rect.maxX, y: rect.minY).applying(transform)
+        let p2 = CGPoint(x: rect.maxX, y: rect.maxY).applying(transform)
+        let p3 = CGPoint(x: rect.minX, y: rect.maxY).applying(transform)
+        move(to: p0)
+        addLine(to: p1)
+        addLine(to: p2)
+        addLine(to: p3)
+        closeSubpath()
+    }
+
+    public mutating func addEllipse(in rect: CGRect, transform: CGAffineTransform = .identity) {
+        addRect(rect, transform: transform)
+    }
+
+    public mutating func addRoundedRect(
+        in rect: CGRect,
+        cornerSize: CGSize,
+        style: RoundedCornerStyle = .continuous,
+        transform: CGAffineTransform = .identity
+    ) {
+        _ = cornerSize
+        _ = style
+        addRect(rect, transform: transform)
+    }
+
+    public func forEach(_ body: (Path.Element) -> Void) {
+        for el in elements {
+            body(el)
+        }
+    }
+}

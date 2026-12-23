@@ -155,6 +155,45 @@ private struct CustomNSVCRep: NSViewControllerRepresentable {
     }
 }
 
+private func isAnimatableType<A: Animatable>(_ _: A.Type) -> Bool { true }
+private func isShapeType<S: Shape>(_ _: S.Type) -> Bool { true }
+private func acceptShapeStyle<S: ShapeStyle>(_ _: S) -> Bool { true }
+
+private struct DefaultAnimatableItem: Animatable {}
+
+private struct DoubleAnimatableItem: Animatable {
+    var progress: Double
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+}
+
+private struct CGFloatAnimatableItem: Animatable {
+    var offset: CGFloat
+    var animatableData: CGFloat {
+        get { offset }
+        set { offset = newValue }
+    }
+}
+
+private struct CustomTriangleShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            p.closeSubpath()
+        }
+    }
+}
+
+private struct CustomStrokeShape: Shape {
+    static var role: ShapeRole { .stroke }
+    var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed }
+    func path(in rect: CGRect) -> Path { Path(rect) }
+}
+
 @main
 struct AppSwiftUIABITest {
     static func main() {
@@ -577,6 +616,46 @@ struct AppSwiftUIABITest {
               dlsym(rtldDefault, "$s7SwiftUI17EnvironmentValuesVAAE24symbolColorRenderingModeAA06SymbolfgH0VSgvg") != nil &&
               dlsym(rtldDefault, "$s7SwiftUI17EnvironmentValuesVAAE24symbolColorRenderingModeAA06SymbolfgH0VSgvs") != nil &&
               dlsym(rtldDefault, "$s7SwiftUI17EnvironmentValuesVAAE24symbolColorRenderingModeAA06SymbolfgH0VSgvpMV") != nil)
+
+        // 23. Animatable, Shape & HierarchicalShapeStyle (APP-COTEDITOR-SWIFTUI-ABI-7)
+        var defAnim = DefaultAnimatableItem()
+        var emptyData = defAnim.animatableData
+        emptyData.scale(by: 2.5)
+        defAnim.animatableData = emptyData + .zero
+        check("animatable_default_empty", isAnimatableType(DefaultAnimatableItem.self) && emptyData == .zero && emptyData.magnitudeSquared == 0)
+
+        var dblAnim = DoubleAnimatableItem(progress: 3.0)
+        dblAnim.animatableData.scale(by: 2.0)
+        check("animatable_double_data", isAnimatableType(DoubleAnimatableItem.self) && Swift.abs(dblAnim.progress - 6.0) < 1e-9 && Swift.abs(dblAnim.animatableData.magnitudeSquared - 36.0) < 1e-9)
+
+        var cgfAnim = CGFloatAnimatableItem(offset: 4.0)
+        cgfAnim.animatableData.scale(by: 0.5)
+        check("animatable_cgfloat_data", isAnimatableType(CGFloatAnimatableItem.self) && Swift.abs(cgfAnim.offset - 2.0) < 1e-9 && Swift.abs(cgfAnim.animatableData.magnitudeSquared - 4.0) < 1e-9)
+
+        let tri = CustomTriangleShape()
+        check("shape_conformances", isShapeType(CustomTriangleShape.self) && isAnimatableType(CustomTriangleShape.self) && isViewType(CustomTriangleShape.self))
+        let szZero = tri.sizeThatFits(.zero)
+        let szUnspec = tri.sizeThatFits(.unspecified)
+        let szConcrete = tri.sizeThatFits(ProposedViewSize(width: 100, height: 50))
+        let szPartial = tri.sizeThatFits(ProposedViewSize(width: 80, height: nil))
+        check("shape_size_that_fits", szZero == CGSize(width: 0, height: 0) && szUnspec == CGSize(width: 10, height: 10) && szConcrete == CGSize(width: 100, height: 50) && szPartial == CGSize(width: 80, height: 10))
+        check("shape_default_role_and_direction", CustomTriangleShape.role == .fill && tri.layoutDirectionBehavior == .mirrors && LayoutDirectionBehavior.mirrors == .mirrors(in: .rightToLeft))
+        let strokeShape = CustomStrokeShape()
+        check("shape_custom_role_and_direction", CustomStrokeShape.role == .stroke && strokeShape.layoutDirectionBehavior == .fixed && ShapeRole.fill != .separator)
+        let triPath = tri.path(in: CGRect(x: 0, y: 0, width: 20, height: 10))
+        check("shape_path_bounds", !triPath.isEmpty && triPath.boundingRect == CGRect(x: 0, y: 0, width: 20, height: 10))
+        let triBody: _ShapeView<CustomTriangleShape, ForegroundStyle> = tri.body
+        _ = triBody
+        check("shape_default_body_type", isViewType(_ShapeView<CustomTriangleShape, ForegroundStyle>.self) && isShapeStyleType(ForegroundStyle.self))
+
+        check("hierarchical_shape_style_conformance",
+              isShapeStyleType(HierarchicalShapeStyle.self) &&
+              acceptShapeStyle(HierarchicalShapeStyle.primary) &&
+              acceptShapeStyle(HierarchicalShapeStyle.secondary) &&
+              acceptShapeStyle(HierarchicalShapeStyle.tertiary))
+        let hierStyledText = Text("Hierarchy").foregroundStyle(HierarchicalShapeStyle.secondary)
+        _ = hierStyledText
+        check("hierarchical_shape_style_text_modifier", isViewType(Text.self))
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")
