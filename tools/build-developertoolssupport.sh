@@ -127,6 +127,7 @@ build_arch() {
     [ -d "$_swift_sys" ] || { echo "FAIL: missing $_swift_sys" >&2; exit 1; }
     [ -f "$_swift_sys/libswiftCore.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftCore.dylib" >&2; exit 1; }
     [ -f "$_swift_sys/libswiftFoundation.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftFoundation.dylib" >&2; exit 1; }
+    [ -f "$_swift_sys/libswiftCoreFoundation.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftCoreFoundation.dylib" >&2; exit 1; }
     [ -f "$_eden_fdn_fw" ] || { echo "FAIL: missing $_eden_fdn_fw" >&2; exit 1; }
 
     rm -rf "$_objdir"

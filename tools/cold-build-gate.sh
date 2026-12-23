@@ -14,7 +14,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+BUILD="${EDEN_BUILD_DIR:-$(CDPATH= cd -- "$ROOT/../build" && pwd -P)}"
 ARCH="arm64"
 SKIP_BOOT=0
 
@@ -91,7 +91,7 @@ cmake --preset "$CMAKE_PRESET"
 echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
 cmake --build --preset "$CMAKE_PRESET" --target sysroot
 
-echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libaprutil, libcups, login, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit)"
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libaprutil, libcups, login, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio)"
 sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" \
     "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
     "$SYSROOT_DIR/usr/lib/libpmenergy.dylib" \
@@ -110,7 +110,11 @@ sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreBluetooth.framework/Versions/A/CoreBluetooth" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreML.framework/Versions/A/CoreML" \
     "$SYSROOT_DIR/System/Library/Frameworks/SecurityInterface.framework/Versions/A/SecurityInterface" \
-    "$SYSROOT_DIR/System/Library/Frameworks/CryptoTokenKit.framework/Versions/A/CryptoTokenKit"
+    "$SYSROOT_DIR/System/Library/Frameworks/CryptoTokenKit.framework/Versions/A/CryptoTokenKit" \
+    "$SYSROOT_DIR/System/Library/Frameworks/Contacts.framework/Versions/A/Contacts" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreMediaIO.framework/Versions/A/CoreMediaIO" \
+    "$SYSROOT_DIR/System/Library/Frameworks/MediaAccessibility.framework/Versions/A/MediaAccessibility" \
+    "$SYSROOT_DIR/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio"
 
 elapsed=$(( $(date +%s) - start ))
 echo "==> cold-build-gate [$ARCH]: cold build succeeded in ${elapsed}s"

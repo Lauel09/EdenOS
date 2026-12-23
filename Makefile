@@ -61,19 +61,26 @@ _CUPS_ARCH = arm64
 _WORLD_SWIFT_EXTRAS =
 .if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
     exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftFoundation.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/libcrypto.3.dylib)
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/libcrypto.3.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/include/openssl/evp.h)
 _WORLD_SWIFT_EXTRAS += cryptokit
 .endif
 .if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
     exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore)
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore) && \
+    exists(${ROOT_BINARY_DIR}/sdk-edenos-${_CUPS_ARCH}/System/Library/Frameworks/SwiftUI.framework/Versions/A/Modules) && \
+    exists(${ROOT_BINARY_DIR}/obj-swiftui-${_CUPS_ARCH}/spi_inc)
 _WORLD_SWIFT_EXTRAS += charts
 .endif
 .if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
     exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswift_Concurrency.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftFoundation.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCoreFoundation.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCoreGraphics.dylib) && \
     exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftAppKit.dylib) && \
     exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation)
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics)
 _WORLD_SWIFT_EXTRAS += visionkit
 .endif
 .if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib)
@@ -81,6 +88,7 @@ _WORLD_SWIFT_EXTRAS += symbols
 .endif
 .if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
     exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftFoundation.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCoreFoundation.dylib) && \
     exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation)
 _WORLD_SWIFT_EXTRAS += developertoolssupport
 .endif
@@ -115,23 +123,23 @@ libcups:
 		sh ${.CURDIR}/tools/build-cups.sh --arch ${_CUPS_ARCH}
 
 cryptokit:
-	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
 		sh ${.CURDIR}/tools/build-cryptokit.sh --arch ${_CUPS_ARCH}
 
 charts:
-	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
 		sh ${.CURDIR}/tools/build-charts.sh --arch ${_CUPS_ARCH}
 
 visionkit:
-	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
 		sh ${.CURDIR}/tools/build-visionkit.sh --arch ${_CUPS_ARCH}
 
 symbols:
-	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
 		sh ${.CURDIR}/tools/build-symbols.sh --arch ${_CUPS_ARCH}
 
 developertoolssupport:
-	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
 		sh ${.CURDIR}/tools/build-developertoolssupport.sh --arch ${_CUPS_ARCH}
 
 # ------------------------------------------------------------------------

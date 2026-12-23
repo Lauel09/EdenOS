@@ -132,6 +132,8 @@ build_arch() {
     [ -f "$_swift_sys/libswiftCore.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftCore.dylib" >&2; exit 1; }
     [ -f "$_swift_sys/libswift_Concurrency.dylib" ] || { echo "FAIL: missing $_swift_sys/libswift_Concurrency.dylib" >&2; exit 1; }
     [ -f "$_swift_sys/libswiftFoundation.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftFoundation.dylib" >&2; exit 1; }
+    [ -f "$_swift_sys/libswiftCoreFoundation.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftCoreFoundation.dylib" >&2; exit 1; }
+    [ -f "$_swift_sys/libswiftCoreGraphics.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftCoreGraphics.dylib" >&2; exit 1; }
     [ -f "$_swift_sys/libswiftAppKit.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftAppKit.dylib" >&2; exit 1; }
     [ -f "$_eden_appkit_fw" ] || { echo "FAIL: missing $_eden_appkit_fw" >&2; exit 1; }
     [ -f "$_eden_fdn_fw" ] || { echo "FAIL: missing $_eden_fdn_fw" >&2; exit 1; }

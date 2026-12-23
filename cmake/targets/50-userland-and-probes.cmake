@@ -632,9 +632,13 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
 endif()
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswift_Concurrency.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCoreFoundation.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCoreGraphics.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftAppKit.dylib"
    AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
-   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics")
     list(APPEND _eden_swift_extras eden-visionkit)
 endif()
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib")
@@ -642,6 +646,7 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib")
 endif()
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCoreFoundation.dylib"
    AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
     list(APPEND _eden_swift_extras eden-developertoolssupport)
 endif()

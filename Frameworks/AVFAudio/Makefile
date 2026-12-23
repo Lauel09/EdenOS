@@ -12,7 +12,7 @@ MK_INSTALLLIB = no
 
 SRCS = AVSpeechSynthesis.m
 HEADERS = AVFAudio.h AVSpeechSynthesis.h
-RESOURCES = Info.plist
+RESOURCES_FILES = Info.plist
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \
 	-I${.CURDIR} -I${.CURDIR}/.. \
@@ -32,6 +32,9 @@ LDFLAGS += -Wl,-syslibroot,${SYSROOT_DIR} \
 
 fmwk-install-hook:
 .for dir in ${SYSROOT_DIR} ${EDEN_SDKROOT}
+	if [ -L "${dir}${SLF}/${FRAMEWORK}.framework" ]; then \
+	  rm -f "${dir}${SLF}/${FRAMEWORK}.framework"; \
+	fi
 	mkdir -p ${dir}${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers \
 	  ${dir}${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Modules \
 	  ${dir}${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources
