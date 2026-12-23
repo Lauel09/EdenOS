@@ -80,7 +80,8 @@ eden_add_framework_node(CoreVideo           A CoreFoundation Foundation CoreGrap
 eden_add_framework_node(CoreMedia           A CoreFoundation CoreAudio CoreVideo)
 eden_add_framework_node(QuartzCore          A CoreFoundation Foundation CoreGraphics Onyx2D OpenGL CoreText CoreVideo IOSurface SkyLight)
 eden_add_framework_node(VideoToolbox        A CoreFoundation CoreMedia CoreVideo IOSurface AudioToolbox)
-eden_add_framework_node(AVFoundation        A Foundation CoreFoundation CoreMedia CoreAudio AudioToolbox CoreVideo VideoToolbox QuartzCore IOSurface CoreGraphics)
+eden_add_framework_node(AVFAudio            A Foundation CoreFoundation)
+eden_add_framework_node(AVFoundation        A Foundation CoreFoundation CoreMedia CoreAudio AudioToolbox CoreVideo VideoToolbox QuartzCore IOSurface CoreGraphics AVFAudio)
 eden_add_framework_node(CoreImage           A QuartzCore CoreFoundation Foundation CoreGraphics)
 eden_add_framework_node(CoreLocation        A CoreFoundation Foundation)
 eden_add_framework_node(LocalAuthentication A CoreFoundation Foundation Security)
@@ -145,6 +146,6 @@ add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz WebKit Cocoa
-    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFoundation
+    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation
     CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
 )

@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* AVSpeechSynthesisVoice, AVSpeechUtterance, and AVSpeechSynthesizer
- * matching macOS AVFoundation speech synthesis semantics. */
+ * matching macOS AVFAudio speech synthesis semantics. */
 
-#import <AVFoundation/AVSpeechSynthesis.h>
+#import <AVFAudio/AVSpeechSynthesis.h>
 #include <pthread.h>
 
 const float AVSpeechUtteranceMinimumSpeechRate = 0.0f;
 const float AVSpeechUtteranceMaximumSpeechRate = 1.0f;
 const float AVSpeechUtteranceDefaultSpeechRate = 0.5f;
-NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.Alex";
+NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.synthesis.voice.Alex";
 
 /* ========================================================================
  * AVSpeechSynthesisVoice
@@ -117,8 +117,11 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
 
 + (instancetype)voiceWithLanguage:(NSString *)languageCode {
     NSArray *voices = [self speechVoices];
-    if (!languageCode || languageCode.length == 0) {
+    if (!languageCode) {
         return voices.count > 0 ? voices[0] : nil;
+    }
+    if (languageCode.length == 0) {
+        return nil;
     }
     NSString *norm = [[languageCode stringByReplacingOccurrencesOfString:@"_" withString:@"-"] lowercaseString];
     for (AVSpeechSynthesisVoice *v in voices) {
@@ -139,7 +142,9 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
 }
 
 + (instancetype)voiceWithIdentifier:(NSString *)identifier {
-    if (!identifier) return nil;
+    if (!identifier) {
+        return nil;
+    }
     for (AVSpeechSynthesisVoice *v in [self speechVoices]) {
         if ([v.identifier isEqualToString:identifier]) {
             return v;
@@ -148,11 +153,25 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
     return nil;
 }
 
-- (NSString *)language { return _language; }
-- (NSString *)identifier { return _identifier; }
-- (NSString *)name { return _name; }
-- (AVSpeechSynthesisVoiceQuality)quality { return _quality; }
-- (AVSpeechSynthesisVoiceGender)gender { return _gender; }
+- (NSString *)language {
+    return _language;
+}
+
+- (NSString *)identifier {
+    return _identifier;
+}
+
+- (NSString *)name {
+    return _name;
+}
+
+- (AVSpeechSynthesisVoiceQuality)quality {
+    return _quality;
+}
+
+- (AVSpeechSynthesisVoiceGender)gender {
+    return _gender;
+}
 
 @end
 
@@ -187,7 +206,7 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
     self = [super init];
     if (self) {
         _speechString = string ? [string copy] : @"";
-        _attributedSpeechString = [[NSAttributedString alloc] initWithString:_speechString];
+        _attributedSpeechString = nil;
         _voice = nil;
         _rate = AVSpeechUtteranceDefaultSpeechRate;
         _pitchMultiplier = 1.0f;
@@ -214,7 +233,12 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    AVSpeechUtterance *copy = [[[self class] allocWithZone:zone] initWithAttributedString:_attributedSpeechString];
+    AVSpeechUtterance *copy;
+    if (_attributedSpeechString) {
+        copy = [[[self class] allocWithZone:zone] initWithAttributedString:_attributedSpeechString];
+    } else {
+        copy = [[[self class] allocWithZone:zone] initWithString:_speechString];
+    }
     copy.voice = _voice;
     copy.rate = _rate;
     copy.pitchMultiplier = _pitchMultiplier;
@@ -226,6 +250,7 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
 
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeObject:_speechString forKey:@"speechString"];
+    [coder encodeObject:_attributedSpeechString forKey:@"attributedSpeechString"];
     [coder encodeObject:_voice forKey:@"voice"];
     [coder encodeFloat:_rate forKey:@"rate"];
     [coder encodeFloat:_pitchMultiplier forKey:@"pitchMultiplier"];
@@ -236,7 +261,12 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
     NSString *s = [coder decodeObjectOfClass:[NSString class] forKey:@"speechString"];
-    self = [self initWithString:s ?: @""];
+    NSAttributedString *as = [coder decodeObjectOfClass:[NSAttributedString class] forKey:@"attributedSpeechString"];
+    if (as) {
+        self = [self initWithAttributedString:as];
+    } else {
+        self = [self initWithString:s ?: @""];
+    }
     if (self) {
         _voice = [coder decodeObjectOfClass:[AVSpeechSynthesisVoice class] forKey:@"voice"];
         _rate = [coder decodeFloatForKey:@"rate"];
@@ -248,32 +278,70 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
     return self;
 }
 
-- (AVSpeechSynthesisVoice *)voice { return _voice; }
-- (void)setVoice:(AVSpeechSynthesisVoice *)voice { _voice = voice; }
-- (NSString *)speechString { return _speechString; }
-- (NSAttributedString *)attributedSpeechString { return _attributedSpeechString; }
-- (float)rate { return _rate; }
+- (AVSpeechSynthesisVoice *)voice {
+    return _voice;
+}
+
+- (void)setVoice:(AVSpeechSynthesisVoice *)voice {
+    _voice = voice;
+}
+
+- (NSString *)speechString {
+    return _speechString;
+}
+
+- (NSAttributedString *)attributedSpeechString {
+    return _attributedSpeechString;
+}
+
+- (float)rate {
+    return _rate;
+}
+
 - (void)setRate:(float)rate {
-    if (rate < AVSpeechUtteranceMinimumSpeechRate) rate = AVSpeechUtteranceMinimumSpeechRate;
-    if (rate > AVSpeechUtteranceMaximumSpeechRate) rate = AVSpeechUtteranceMaximumSpeechRate;
+    if (rate < AVSpeechUtteranceMinimumSpeechRate) {
+        rate = AVSpeechUtteranceMinimumSpeechRate;
+    }
     _rate = rate;
 }
-- (float)pitchMultiplier { return _pitchMultiplier; }
+
+- (float)pitchMultiplier {
+    return _pitchMultiplier;
+}
+
 - (void)setPitchMultiplier:(float)p {
-    if (p < 0.5f) p = 0.5f;
-    if (p > 2.0f) p = 2.0f;
+    if (p < 0.5f) {
+        p = 0.5f;
+    }
     _pitchMultiplier = p;
 }
-- (float)volume { return _volume; }
+
+- (float)volume {
+    return _volume;
+}
+
 - (void)setVolume:(float)v {
-    if (v < 0.0f) v = 0.0f;
-    if (v > 1.0f) v = 1.0f;
+    if (v < 0.0f) {
+        v = 0.0f;
+    }
     _volume = v;
 }
-- (NSTimeInterval)preUtteranceDelay { return _preUtteranceDelay; }
-- (void)setPreUtteranceDelay:(NSTimeInterval)d { _preUtteranceDelay = d < 0.0 ? 0.0 : d; }
-- (NSTimeInterval)postUtteranceDelay { return _postUtteranceDelay; }
-- (void)setPostUtteranceDelay:(NSTimeInterval)d { _postUtteranceDelay = d < 0.0 ? 0.0 : d; }
+
+- (NSTimeInterval)preUtteranceDelay {
+    return _preUtteranceDelay;
+}
+
+- (void)setPreUtteranceDelay:(NSTimeInterval)d {
+    _preUtteranceDelay = d;
+}
+
+- (NSTimeInterval)postUtteranceDelay {
+    return _postUtteranceDelay;
+}
+
+- (void)setPostUtteranceDelay:(NSTimeInterval)d {
+    _postUtteranceDelay = d;
+}
 
 @end
 
@@ -300,7 +368,7 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
         pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
         pthread_mutex_init(&_lock, &attr);
         pthread_mutexattr_destroy(&attr);
-        _workQueue = dispatch_queue_create("org.edenos.avfoundation.speech", DISPATCH_QUEUE_SERIAL);
+        _workQueue = dispatch_queue_create("org.edenos.avfaudio.speech", DISPATCH_QUEUE_SERIAL);
         _queue = [[NSMutableArray alloc] init];
         _currentUtterance = nil;
         _speaking = NO;
@@ -377,7 +445,9 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
     del = _delegate;
     pthread_mutex_unlock(&_lock);
 
-    if (cancelled || paused) return;
+    if (cancelled || paused) {
+        return;
+    }
 
     NSUInteger len = utt.speechString.length;
     if (len > 0 && del && [del respondsToSelector:@selector(speechSynthesizer:willSpeakRangeOfSpeechString:utterance:)]) {
@@ -409,7 +479,9 @@ NSString *const AVSpeechSynthesisVoiceIdentifierAlex = @"com.apple.speech.voice.
 }
 
 - (void)speakUtterance:(AVSpeechUtterance *)utterance {
-    if (!utterance) return;
+    if (!utterance) {
+        return;
+    }
     pthread_mutex_lock(&_lock);
     [_queue addObject:utterance];
     BOOL shouldKick = (!_speaking && !_paused);
