@@ -1,0 +1,100 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# gui-evidence.sh -- Content-addressed proof that UI code passed HB-GUI-interact-gate.sh.
+#
+# A pass records the git blob of every watched file it was built from. The hooks accept a
+# commit only if one pass covers all of its watched blobs, so evidence can be neither stale
+# nor claimed by hand, and checking it is instant.
+#
+#   gui   UI code            needs a full gate pass (build + live desktop at 1x and 2x)
+#   build existing headers   need at least a --build-only pass (every UI consumer compiles)
+#
+# Usage:
+#   gui-evidence.sh snapshot                      print "<blob> <path>" for the working tree
+#   gui-evidence.sh record <gui|build> <snapshot> store a pass (called by the gate only)
+#   gui-evidence.sh has <gui|build> <snapshot>    exit 0 if this exact tree already passed
+#   gui-evidence.sh check-staged                  pre-commit
+#   gui-evidence.sh check-range <old> <new>       pre-push
+set -eu
+
+ROOT=$(git rev-parse --show-toplevel)
+cd "$ROOT"
+STORE="${EDEN_GUI_EVIDENCE_DIR:-$ROOT/../build/gui-gate/passed}"
+GATE="sh tools/tests/HB-GUI-interact-gate.sh --arch arm64"
+
+GUI_DIRS="CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer
+CoreServices/SystemSettings Frameworks/AppKit Frameworks/CoreText Kernel/IOKitUser/hid.subproj
+Kernel/Extensions/IOHIDFamily Kernel/Extensions/EdenVirtIOHID include/eden/HarmonyMetrics.h
+tools/tests/HB-GUI-interact-gate.sh tools/tests/desktop-e2e/gui_interact_driver.py"
+GUI_RE="^($(printf '%s' "$GUI_DIRS" | tr '\n ' '||' | sed 's/\./\\./g'))(/|\$)"
+HDR_RE='^(Frameworks|PrivateFrameworks|include/eden)/.*\.(h|hpp)$'
+SKIP_RE='\.(md|txt)$|(^|/)buildstamp\.h$'
+
+gui_only() { grep -E "$GUI_RE" | grep -vE "$SKIP_RE" || true; }
+hdr_only() { grep -E "$HDR_RE" | grep -vE "$GUI_RE|$SKIP_RE" || true; }
+
+snapshot() {
+    git ls-files -co --exclude-standard -- $GUI_DIRS Frameworks PrivateFrameworks include/eden |
+        sort -u | grep -E "$GUI_RE|$HDR_RE" | grep -vE "$SKIP_RE" |
+        while IFS= read -r f; do [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\n' "$f"; done > "$1.p" || true
+    git hash-object --stdin-paths < "$1.p" | paste -d' ' - "$1.p" > "$1"
+    rm -f "$1.p"
+}
+
+# Prints the wanted lines ("<blob> <path>", or "- <path>" for a deletion) that the best
+# matching pass does not cover; prints nothing when one pass covers them all.
+uncovered() {
+    python3 - "$1" "$STORE" $2 <<'PY'
+import glob, os, sys
+want = [l.rstrip("\n").split(" ", 1) for l in open(sys.argv[1]) if l.strip()]
+best = None
+passes = [p for lvl in sys.argv[3:] for p in glob.glob(os.path.join(sys.argv[2], lvl, "*"))]
+for p in sorted(passes, key=os.path.getmtime, reverse=True):
+    have = dict(reversed(l.rstrip("\n").split(" ", 1)) for l in open(p))
+    miss = [f for b, f in want if (f in have if b == "-" else have.get(f) != b)]
+    if best is None or len(miss) < len(best):
+        best = miss
+    if not miss:
+        break
+print("\n".join([f for _, f in want] if best is None else best))
+PY
+}
+
+# stdin: "<status> <blob> <path>"
+check() {
+    T=$(mktemp -d "${TMPDIR:-/tmp}/gui-evidence.XXXXXX")
+    trap 'rm -rf "$T"' EXIT
+    cat > "$T/all"
+    # A deleted file needs proof too: it must have been absent from the tested tree.
+    awk '{b=$2; if ($1=="D") b="-"; $1="";$2=""; sub(/^ +/,""); print b" "$0}' "$T/all" > "$T/want"
+    awk '$1!="A"{$1="";$2=""; sub(/^ +/,""); print}' "$T/all" | hdr_only > "$T/hdr"
+    cut -d' ' -f2- "$T/want" | gui_only > "$T/gui"
+    awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/gui" "$T/want" > "$T/wgui"
+    awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/hdr" "$T/want" > "$T/whdr"
+    rc=0
+    if [ -s "$T/wgui" ]; then
+        M=$(uncovered "$T/wgui" "gui")
+        [ -z "$M" ] || { rc=1; printf 'No desktop-gate pass covers this UI code:\n%s\nRun (about 2 min): %s\n' "$M" "$GATE" >&2; }
+    fi
+    if [ -s "$T/whdr" ]; then
+        M=$(uncovered "$T/whdr" "gui build")
+        [ -z "$M" ] || { rc=1; printf 'No build of the UI programs covers these headers:\n%s\nRun (under 1 min): %s --build-only\n' "$M" "$GATE" >&2; }
+    fi
+    return $rc
+}
+
+raw() { awk -F'\t' '{split($1,a," "); print a[5], a[4], $2}'; }
+
+case "${1:-}" in
+    snapshot) T=$(mktemp "${TMPDIR:-/tmp}/gui-snap.XXXXXX"); snapshot "$T"; cat "$T"; rm -f "$T" ;;
+    record)
+        mkdir -p "$STORE/$2"
+        N=$(git hash-object "$3")
+        cp "$3" "$STORE/$2/.$N.tmp" && mv -f "$STORE/$2/.$N.tmp" "$STORE/$2/$N"
+        ls -t "$STORE/$2" | tail -n +201 | while IFS= read -r o; do rm -f "$STORE/$2/$o"; done
+        ;;
+    has) [ -f "$STORE/$2/$(git hash-object "$3")" ] ;;
+    check-staged) git diff --cached --raw --no-renames --no-abbrev | raw | check ;;
+    check-range) git diff --raw --no-renames --no-abbrev "$2" "$3" | raw | check ;;
+    *) sed -n '2,21p' "$0" >&2; exit 2 ;;
+esac

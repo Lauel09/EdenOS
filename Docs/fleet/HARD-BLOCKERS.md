@@ -1,6 +1,6 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-23 (`main` — **0 P0s open**, **1 P1 open (`P1-LIVE-55` MacVim 2nd-launch Sparkle AutoLayout `NSException`/`SIGABRT`)**; `alacritty`, `hex-fiend`, & `macvim` Launch/Job/Soak PASS -> **Score 3/10**; P2 polish items tracked below).
+Updated: 2026-12-23 (`main` — **0 P0s open**, **1 P1 open (`P1-LIVE-55` MacVim 2nd-launch Sparkle AutoLayout `NSException`/`SIGABRT`)**; `alacritty` & `hex-fiend` Launch/Job/Soak PASS, `macvim` reopened -> **Score 2/10**; P2 polish items tracked below).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-23, observed live on ARM64 HVF)
@@ -18,6 +18,9 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P2-LIVE-37` (`QA-120`, `Frameworks/AppKit`, `arm64` 2x):** `Hex Fiend` 2.18.1 `Cmd+S` on an `Untitled` document throws uncaught `NSInvalidArgumentException -[NSSavePanel setShowsHiddenFiles:]` (app stays alive; `QA-DESKTOP-42`).
 - **`P2-LIVE-39` (`QA-124`, `CoreServices/SkyLightServer`, `arm64` 2x):** `MacVim` launched behind `Alacritty` drags via titlebar, but clicking its window body or Dock icon fails to raise Z-order or focus (`QA-DESKTOP-44`, `QA-DESKTOP-45` shot `06b`).
 - **`P2-LIVE-40` (`QA-125`, `Applications/Pulse`, `arm64` 2x):** `Pulse.app` lags live `Light -> Dark` appearance switch until window focus or lock/unlock (`QA-DESKTOP-45`, shots `15b` -> `19b`).
+- **`P2-LIVE-41` (`Frameworks/AppKit`, `arm64` 1x):** Un-zoom restores the size of `System Settings` but not its position: the window stays at `(0,26)` instead of returning to `(209,84)` (`HB-GUI-interact-gate.sh`, check `unzoom-position`).
+- **`P2-LIVE-42` (`CoreServices/SkyLightServer`):** Close on a server-drawn title bar (`Alacritty`) hides the window without telling the app, so the app keeps running unseen (found by reading the code).
+- **`P2-LIVE-43` (pointer input path, layer not yet identified, `arm64` 2x):** A button release followed at once by a pointer move reaches apps as one event at the new position (traced: released at `(550,200)`, delivered at `(758,385)`), so a very fast flick off a control can cancel the click.
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*

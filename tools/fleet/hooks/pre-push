@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# Strict EdenOS pre-push hook: the UI evidence check again, so that a commit made with
+# --no-verify still cannot leave this machine without a desktop-gate pass.
+set -eu
+REPO_ROOT=$(git rev-parse --show-toplevel)
+while read -r _ref new _rref old; do
+    case "$new" in *[!0]*) ;; *) continue ;; esac
+    case "$old" in *[!0]*) ;; *) old=$(git merge-base "$new" origin/main 2>/dev/null || true) ;; esac
+    [ -n "$old" ] || continue
+    sh "$REPO_ROOT/tools/fleet/gui-evidence.sh" check-range "$old" "$new" || {
+        echo "PRE-PUSH: rejected. The tip of the push needs the gate pass above." >&2
+        exit 1
+    }
+done

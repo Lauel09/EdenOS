@@ -52,6 +52,14 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
   2. Drive live VM: `qemu_boot` (`auto_tablet: false`, `max_runtime_s: 300`) → `qemu_wait_serial` → `qemu_screenshot(wait_stable: true)` (2x Retina Light + Dark + multi-res `1280x800`/`1920x1080`/`2560x1600`) → real `qemu_click`/`qemu_drag`/`qemu_scroll`/`qemu_type` → `qemu_serial` (`0` panics/`SIGSEGV`) → `>= 2` visual critique-and-fix passes → `qemu_stop(force: true)` on exit.
 - **Fast commands:** Search with `rg` or `git grep` on exact target directories (never `grep -r` over `out/` or `/`). Wrap boots/gates in hard timeouts (`timeout 900 ...`), poll for terminal markers instead of blind `sleep N`, and cap log reads (`grep`/`tail`).
 
+## Desktop UI Rules
+- **Real-desktop gate before any UI commit:** changes to SkyLightServer, Dock, SystemUIServer, SystemSettings, AppKit, CoreText or HID need a pass of `sh tools/tests/HB-GUI-interact-gate.sh --arch arm64` on exactly the files being committed. It boots 1x and 2x, clicks every window button at its centre and corners, and fails above 150 ms typical or 400 ms for the slowest 10%. `pre-commit` and `pre-push` block without it; never use `--no-verify`. If only existing shared headers changed, `--build-only` is enough.
+- **No copied numbers:** drawing and click code take sizes from one shared header (`include/eden/HarmonyMetrics.h`), never a second literal.
+- **Prove the test:** a bug-fix test counts only if it was run on the code before the fix and failed there. Put both results in the ticket.
+- **Hot paths:** code that runs on every draw or mouse event must not scan a whole table or wait on another process without a cache and a measured cost in the ticket.
+- **Known bugs:** only the Coordinator may add to `KNOWN` in `gui_interact_driver.py`, always with an open `HARD-BLOCKERS.md` ID; whoever closes the ID removes the entry.
+- **App scores:** a PASS in `APP-SCOREBOARD.md` needs the `SCORE` line and screenshots of one `app-score.sh` run, kept in `../build/evidence` and named in the cell. An app with an open crash ticket is not a PASS.
+
 ## Git Hygiene
 - Install strict hooks via `sh tools/fleet/install-hooks.sh` (mechanically blocks forbidden languages, missing SPDX, scratch logs/build artifacts, `STATE.md`, static-analysis errors, and `Co-Authored-By` trailers).
 - Fleet build/QA/research workers **MUST NOT** run `git commit` or `git push`, and **MUST NOT** touch `/Users/ariya/eden-os/fleet/gemini-desk`.

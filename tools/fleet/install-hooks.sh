@@ -8,7 +8,7 @@ HOOKS_SRC="$REPO_ROOT/tools/fleet/hooks"
 HOOKS_DST="$REPO_ROOT/.git/hooks"
 
 mkdir -p "$HOOKS_DST"
-for h in pre-commit commit-msg; do
+for h in pre-commit commit-msg pre-push; do
     cp -f "$HOOKS_SRC/$h" "$HOOKS_DST/$h"
     chmod +x "$HOOKS_DST/$h"
     echo "Installed $HOOKS_DST/$h"
