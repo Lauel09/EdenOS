@@ -99,6 +99,7 @@ eden_add_framework_node(CoreHaptics         A CoreFoundation Foundation)
 eden_add_framework_node(ForceFeedback       A CoreFoundation)
 eden_add_framework_node(CoreBluetooth       A Foundation)
 eden_add_framework_node(CoreML              A Foundation)
+eden_add_framework_node(SecurityInterface   A Foundation AppKit Security)
 eden_add_framework_node(CoreAutoLayout      A CoreFoundation Foundation)
 eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
@@ -140,6 +141,6 @@ add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz WebKit Cocoa
-    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit GameController CoreHaptics ForceFeedback CoreBluetooth CoreML ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFoundation
+    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFoundation
     CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
 )
