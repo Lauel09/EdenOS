@@ -39,10 +39,26 @@ int main(void) {
     char *err = NULL;
     int rc;
 
-    /* 1. NULL profile rejected cleanly */
-    errno = 0;
-    rc = sandbox_apply(NULL);
-    record_check("apply_null_einval", rc == -1 && errno == EINVAL);
+    /* 1. NULL and empty profiles rejected cleanly */
+    {
+        sandbox_profile_t empty_prof = {NULL, NULL, 0};
+
+        errno = 0;
+        rc = sandbox_apply(NULL);
+        record_check("apply_null_einval", rc == -1 && errno == EINVAL);
+
+        errno = 0;
+        rc = sandbox_apply_container(NULL, NULL);
+        record_check("apply_container_null_einval", rc == -1 && errno == EINVAL);
+
+        errno = 0;
+        rc = sandbox_apply_container(NULL, "/tmp/eden-sandbox-container");
+        record_check("apply_container_null_path_einval", rc == -1 && errno == EINVAL);
+
+        errno = 0;
+        rc = sandbox_apply_container(&empty_prof, NULL);
+        record_check("apply_container_empty_einval", rc == -1 && errno == EINVAL);
+    }
 
     /* 2. NULL params rejected cleanly */
     errno = 0;
@@ -72,8 +88,14 @@ int main(void) {
     if (prof != NULL) {
         rc = sandbox_apply(prof);
         record_check("apply_deny_default_succeeds", rc == 0);
+        rc = sandbox_apply_container(prof, NULL);
+        record_check("apply_container_null_deny_default_succeeds", rc == 0);
+        rc = sandbox_apply_container(prof, "/tmp/eden-sandbox-container");
+        record_check("apply_container_path_deny_default_succeeds", rc == 0);
     } else {
         record_check("apply_deny_default_succeeds", 0);
+        record_check("apply_container_null_deny_default_succeeds", 0);
+        record_check("apply_container_path_deny_default_succeeds", 0);
     }
 
     /* 5. FREEDOM check: owner file create/write/read/unlink still works */

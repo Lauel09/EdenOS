@@ -30,6 +30,7 @@ extern void sandbox_free_params(sandbox_params_t *params);
 extern sandbox_profile_t *sandbox_compile_string(const char *data, sandbox_params_t *params,
                                                  char **errorbuf);
 extern int sandbox_apply(sandbox_profile_t *profile);
+extern int sandbox_apply_container(sandbox_profile_t *profile, const char *container);
 extern void sandbox_free_profile(sandbox_profile_t *profile);
 
 static int g_checks = 0;
@@ -174,10 +175,26 @@ int main(void) {
         free(err);
     }
 
-    /* 15. Verify sandbox_apply symbol is linked and callable (fn ptr) */
+    /* 15. Verify sandbox_apply and sandbox_apply_container symbols & empty-profile EINVAL */
     {
         int (*apply_fn)(sandbox_profile_t *) = &sandbox_apply;
+        int (*apply_container_fn)(sandbox_profile_t *, const char *) = &sandbox_apply_container;
+        sandbox_profile_t empty_prof = {NULL, NULL, 0};
+
         record_check("apply_symbol_nonnull", apply_fn != NULL);
+        record_check("apply_container_symbol_nonnull", apply_container_fn != NULL);
+
+        errno = 0;
+        rc = sandbox_apply(&empty_prof);
+        record_check("apply_empty_profile_einval", rc == -1 && errno == EINVAL);
+
+        errno = 0;
+        rc = sandbox_apply_container(&empty_prof, NULL);
+        record_check("apply_container_empty_null_einval", rc == -1 && errno == EINVAL);
+
+        errno = 0;
+        rc = sandbox_apply_container(&empty_prof, "/tmp/container");
+        record_check("apply_container_empty_path_einval", rc == -1 && errno == EINVAL);
     }
 
     sandbox_free_params(params);

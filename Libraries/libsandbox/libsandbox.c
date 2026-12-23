@@ -10,8 +10,10 @@
  *   (version N) form, returning an allocated sandbox_profile_t with
  *   builtin=NULL and a non-empty metadata buffer (leaving *errorbuf untouched
  *   on success, or populating a heap-allocated diagnostic string on failure).
- * - sandbox_apply validates profile != NULL and returns 0 under EdenOS
- *   FREEDOM policy without restricting owner file or process access.
+ * - sandbox_apply and sandbox_apply_container validate that profile is
+ *   non-NULL and non-empty (returning -1 / EINVAL otherwise) and return 0
+ *   under EdenOS FREEDOM policy without restricting owner file or process
+ *   access.
  * - sandbox_free_params(NULL) and sandbox_free_profile(NULL) are safe no-ops.
  */
 
@@ -316,14 +318,23 @@ sandbox_compile_string(const char *data, sandbox_params_t *params,
 }
 
 int
-sandbox_apply(sandbox_profile_t *profile)
+sandbox_apply_container(sandbox_profile_t *profile, const char *container)
 {
-	if (profile == NULL) {
+	(void)container;
+	if (profile == NULL ||
+	    (profile->builtin == NULL &&
+		(profile->data == NULL || profile->size == 0))) {
 		errno = EINVAL;
 		return -1;
 	}
 	/* EdenOS FREEDOM policy: never lock down owner file/process access. */
 	return 0;
+}
+
+int
+sandbox_apply(sandbox_profile_t *profile)
+{
+	return sandbox_apply_container(profile, NULL);
 }
 
 void

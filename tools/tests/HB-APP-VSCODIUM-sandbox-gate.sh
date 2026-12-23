@@ -135,7 +135,7 @@ check_required_symbols() {
     _lib="$1"
     _link="$2"
     [ -L "$_link" ] || gate_die "Missing libsandbox.dylib symlink: $_link"
-    gate_info "Checking all 6 required vscodium libsandbox symbols in $_lib"
+    gate_info "Checking all 7 required vscodium + iterm2 libsandbox symbols in $_lib"
     /usr/bin/python3 - "$_lib" <<'PY'
 import subprocess, sys
 
@@ -145,6 +145,7 @@ required = {
     "_sandbox_set_param",
     "_sandbox_compile_string",
     "_sandbox_apply",
+    "_sandbox_apply_container",
     "_sandbox_free_profile",
     "_sandbox_free_params",
 }
@@ -160,7 +161,7 @@ missing = sorted(required - exported)
 if missing:
     print(f"SYMBOL-FAIL: {len(missing)} required libsandbox symbols missing: {missing}", file=sys.stderr)
     sys.exit(1)
-print(f"SYMBOL-PASS: all {len(required)} required vscodium symbols exported by {lib}")
+print(f"SYMBOL-PASS: all {len(required)} required vscodium + iterm2 symbols exported by {lib}")
 PY
 }
 
@@ -315,24 +316,20 @@ check_app_audit() {
     _sysroot="$2"
     _audit_dir="$GATE_ROOT/../build/app-corpus/audit-$_arch"
     _scoreboard="$GATE_ROOT/tools/tests/desktop-e2e/app_scoreboard.py"
-    _bundle="$GATE_ROOT/../build/app-corpus/apps/vscodium/VSCodium.app"
+    _vsc_bundle="$GATE_ROOT/../build/app-corpus/apps/vscodium/VSCodium.app"
+    _iterm_bundle="$GATE_ROOT/../build/app-corpus/apps/iterm2/iTerm.app"
     if [ ! -f "$_scoreboard" ] || [ ! -d "$_audit_dir" ]; then
         gate_info "[$_arch] Skipping static app audit (scoreboard or audit dir unavailable)"
         return 0
     fi
-    gate_info "[$_arch] Running vscodium static audit"
-    /usr/bin/python3 "$_scoreboard" audit --app vscodium || true
-    /usr/bin/python3 - "$_audit_dir" "$_sysroot/usr/lib/libsandbox.1.dylib" "$_bundle" <<'PY'
+    gate_info "[$_arch] Running vscodium + iterm2 static audit"
+    /usr/bin/python3 "$_scoreboard" audit --arch "$_arch" --sysroot "$_sysroot" --app vscodium || true
+    /usr/bin/python3 "$_scoreboard" audit --arch "$_arch" --sysroot "$_sysroot" --app iterm2 || true
+    /usr/bin/python3 - "$_audit_dir" "$_sysroot/usr/lib/libsandbox.1.dylib" "$_vsc_bundle" "$_iterm_bundle" <<'PY'
 import json, os, re, subprocess, sys
 from pathlib import Path
 
-audit_dir, lib_path, bundle_path = sys.argv[1:4]
-with open(os.path.join(audit_dir, "vscodium.json")) as f:
-    d = json.load(f)
-bad_libs = [k for k in d.get("missing_libs", {}) if "libsandbox" in k]
-if bad_libs:
-    print(f"AUDIT-FAIL vscodium: missing libsandbox libs={bad_libs}", file=sys.stderr)
-    sys.exit(1)
+audit_dir, lib_path, vsc_bundle, iterm_bundle = sys.argv[1:5]
 
 exported = set()
 for line in subprocess.check_output(["nm", "-gU", lib_path], text=True).splitlines():
@@ -340,32 +337,51 @@ for line in subprocess.check_output(["nm", "-gU", lib_path], text=True).splitlin
     if len(parts) >= 3:
         exported.add(parts[-1])
 
-# Verify every (from libsandbox) import across ALL VSCodium Mach-O binaries
-# using dyld_info (handles helper names containing parentheses cleanly).
 imp_re = re.compile(r"^\s*0x[0-9a-fA-F]+\s+(\S+)\s+\(from libsandbox\)")
-imported = set()
-bundle = Path(bundle_path)
-if bundle.is_dir():
-    for p in sorted(bundle.rglob("*")):
-        if not p.is_file() or p.is_symlink():
-            continue
-        with open(p, "rb") as f:
-            magic = f.read(4)
-        if magic not in {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}:
-            continue
-        out = subprocess.run(["dyld_info", "-imports", str(p)],
-                             capture_output=True, text=True).stdout
-        for line in out.splitlines():
-            m = imp_re.match(line)
-            if m:
-                imported.add(m.group(1))
 
-missing = sorted(imported - exported)
-if missing:
-    print(f"AUDIT-FAIL vscodium: unresolved libsandbox imports={missing}", file=sys.stderr)
-    sys.exit(1)
+for app_id, bundle_path, check_json_syms in [
+    ("vscodium", vsc_bundle, False),
+    ("iterm2", iterm_bundle, True),
+]:
+    json_path = os.path.join(audit_dir, f"{app_id}.json")
+    if os.path.isfile(json_path):
+        with open(json_path) as f:
+            d = json.load(f)
+        bad_libs = [k for k in d.get("missing_libs", {}) if "libsandbox" in k]
+        if bad_libs:
+            print(f"AUDIT-FAIL {app_id}: missing libsandbox libs={bad_libs}", file=sys.stderr)
+            sys.exit(1)
+        if check_json_syms:
+            bad_syms = d.get("missing_by_library", {}).get("libsandbox", [])
+            if bad_syms:
+                print(f"AUDIT-FAIL {app_id}: scoreboard missing libsandbox syms={bad_syms}", file=sys.stderr)
+                sys.exit(1)
 
-print(f"AUDIT-PASS vscodium=(0 libsandbox library gaps, 0/{len(imported)} libsandbox symbol gaps)")
+    # Verify every (from libsandbox) import across ALL Mach-O binaries
+    # using dyld_info (handles helper names containing parentheses cleanly).
+    imported = set()
+    bundle = Path(bundle_path)
+    if bundle.is_dir():
+        for p in sorted(bundle.rglob("*")):
+            if not p.is_file() or p.is_symlink():
+                continue
+            with open(p, "rb") as f:
+                magic = f.read(4)
+            if magic not in {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}:
+                continue
+            out = subprocess.run(["dyld_info", "-imports", str(p)],
+                                 capture_output=True, text=True).stdout
+            for line in out.splitlines():
+                m = imp_re.match(line)
+                if m:
+                    imported.add(m.group(1))
+
+    missing = sorted(imported - exported)
+    if missing:
+        print(f"AUDIT-FAIL {app_id}: unresolved libsandbox imports={missing}", file=sys.stderr)
+        sys.exit(1)
+
+    print(f"AUDIT-PASS {app_id}=(0 libsandbox library gaps, 0/{len(imported)} libsandbox symbol gaps)")
 PY
 }
 

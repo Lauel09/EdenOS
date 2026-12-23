@@ -3,9 +3,10 @@
  * libsandbox.h -- Clean-room /usr/lib/libsandbox.1.dylib interface for EdenOS.
  *
  * Implements the SBPL parameter, profile compilation, and apply surface
- * consumed by Electron/Chromium apps (e.g., VSCodium). Under EdenOS FREEDOM
- * policy, sandbox_apply() validates its argument and succeeds without locking
- * down owner file or process access.
+ * consumed by Electron/Chromium apps (e.g., VSCodium) and sandboxed helpers
+ * (e.g., iTerm2). Under EdenOS FREEDOM policy, sandbox_apply() and
+ * sandbox_apply_container() validate their arguments and succeed without
+ * locking down owner file or process access.
  */
 
 #ifndef EDEN_LIBSANDBOX_H
@@ -34,6 +35,7 @@ void sandbox_free_params(sandbox_params_t *params);
 sandbox_profile_t *sandbox_compile_string(const char *data,
     sandbox_params_t *params, char **errorbuf);
 int sandbox_apply(sandbox_profile_t *profile);
+int sandbox_apply_container(sandbox_profile_t *profile, const char *container);
 void sandbox_free_profile(sandbox_profile_t *profile);
 
 #ifdef __cplusplus
