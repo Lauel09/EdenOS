@@ -4,6 +4,9 @@
 #include <objc/message.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -12,11 +15,25 @@
 /* Runtime-registered NSURLProtocol subclass for HTTPS (TLS 1.2/1.3 + SecTrust).
  * Uses ObjC runtime only so Network.framework has zero link dependency on Foundation. */
 
+typedef struct eden_https_runloop_entry {
+    CFRunLoopRef cf_rl;
+    CFStringRef cf_mode;
+    CFRunLoopSourceRef source;
+    struct eden_https_runloop_entry *next;
+} eden_https_runloop_entry_t;
+
+typedef struct eden_https_state {
+    _Atomic int refcount;
+    pthread_mutex_t lock;
+    bool cancelled;
+    eden_https_runloop_entry_t *entries;
+} eden_https_state_t;
+
+static Ivar s_eden_state_ivar = NULL;
+static pthread_mutex_t s_state_init_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static id _msg0(id o, const char *s) {
     return ((id(*)(id, SEL))objc_msgSend)(o, sel_registerName(s));
-}
-static id _msg1(id o, const char *s, id a1) {
-    return ((id(*)(id, SEL, id))objc_msgSend)(o, sel_registerName(s), a1);
 }
 static id _msg2(id o, const char *s, id a1, id a2) {
     return ((id(*)(id, SEL, id, id))objc_msgSend)(o, sel_registerName(s), a1, a2);
@@ -30,6 +47,120 @@ static id _nsstr(const char *cstr) {
     Class cls = objc_getClass("NSString");
     if (!cls) return nil;
     return ((id(*)(Class, SEL, const char *))objc_msgSend)(cls, sel_registerName("stringWithUTF8String:"), cstr);
+}
+
+static void _eden_entry_destroy(eden_https_runloop_entry_t *e) {
+    if (!e) return;
+    if (e->cf_rl && e->source && e->cf_mode) {
+        CFRunLoopRemoveSource(e->cf_rl, e->source, e->cf_mode);
+        CFRunLoopWakeUp(e->cf_rl);
+    }
+    if (e->source) {
+        CFRunLoopSourceInvalidate(e->source);
+        CFRelease(e->source);
+    }
+    if (e->cf_mode) CFRelease(e->cf_mode);
+    if (e->cf_rl) CFRelease(e->cf_rl);
+    free(e);
+}
+
+static void _eden_state_clear_entries_locked(eden_https_state_t *st) {
+    eden_https_runloop_entry_t *cur = st->entries;
+    st->entries = NULL;
+    while (cur) {
+        eden_https_runloop_entry_t *next = cur->next;
+        _eden_entry_destroy(cur);
+        cur = next;
+    }
+}
+
+static eden_https_state_t *_eden_state_retain(eden_https_state_t *st) {
+    if (st) {
+        atomic_fetch_add_explicit(&st->refcount, 1, memory_order_relaxed);
+    }
+    return st;
+}
+
+static void _eden_state_release(eden_https_state_t *st) {
+    if (!st) return;
+    if (atomic_fetch_sub_explicit(&st->refcount, 1, memory_order_acq_rel) == 1) {
+        pthread_mutex_lock(&st->lock);
+        _eden_state_clear_entries_locked(st);
+        pthread_mutex_unlock(&st->lock);
+        pthread_mutex_destroy(&st->lock);
+        free(st);
+    }
+}
+
+static eden_https_state_t **_eden_state_slot(id self) {
+    if (!self || !s_eden_state_ivar) return NULL;
+    ptrdiff_t off = ivar_getOffset(s_eden_state_ivar);
+    return (eden_https_state_t **)((char *)self + off);
+}
+
+static eden_https_state_t *_eden_state_get(id self, bool create) {
+    eden_https_state_t **slot = _eden_state_slot(self);
+    if (!slot) return NULL;
+    pthread_mutex_lock(&s_state_init_lock);
+    eden_https_state_t *st = *slot;
+    if (!st && create) {
+        st = (eden_https_state_t *)calloc(1, sizeof(*st));
+        if (st) {
+            atomic_init(&st->refcount, 1);
+            pthread_mutex_init(&st->lock, NULL);
+            *slot = st;
+        }
+    }
+    if (st) {
+        _eden_state_retain(st);
+    }
+    pthread_mutex_unlock(&s_state_init_lock);
+    return st;
+}
+
+static bool _eden_state_is_cancelled(eden_https_state_t *st) {
+    if (!st) return true;
+    pthread_mutex_lock(&st->lock);
+    bool c = st->cancelled;
+    pthread_mutex_unlock(&st->lock);
+    return c;
+}
+
+static CFStringRef _eden_cf_mode_from_nsstring(id mode) {
+    const char *mstr = _utf8(mode);
+    if (!mstr || mstr[0] == '\0' ||
+        strcmp(mstr, "kCFRunLoopDefaultMode") == 0 ||
+        strcmp(mstr, "NSDefaultRunLoopMode") == 0) {
+        return (CFStringRef)CFRetain(kCFRunLoopDefaultMode);
+    }
+    if (strcmp(mstr, "kCFRunLoopCommonModes") == 0 ||
+        strcmp(mstr, "NSRunLoopCommonModes") == 0) {
+        return (CFStringRef)CFRetain(kCFRunLoopCommonModes);
+    }
+    CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, mstr, kCFStringEncodingUTF8);
+    return s ? s : (CFStringRef)CFRetain(kCFRunLoopDefaultMode);
+}
+
+static void _eden_state_add_runloop_locked(eden_https_state_t *st, CFRunLoopRef cf_rl, CFStringRef cf_mode) {
+    if (!st || !cf_rl || !cf_mode || st->cancelled) return;
+    for (eden_https_runloop_entry_t *e = st->entries; e; e = e->next) {
+        if (e->cf_rl == cf_rl && CFEqual(e->cf_mode, cf_mode)) {
+            return;
+        }
+    }
+    eden_https_runloop_entry_t *entry = (eden_https_runloop_entry_t *)calloc(1, sizeof(*entry));
+    if (!entry) return;
+    CFRunLoopSourceContext ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    CFRunLoopSourceRef src = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ctx);
+    entry->cf_rl = (CFRunLoopRef)CFRetain(cf_rl);
+    entry->cf_mode = (CFStringRef)CFRetain(cf_mode);
+    entry->source = src;
+    if (src) {
+        CFRunLoopAddSource(cf_rl, src, cf_mode);
+    }
+    entry->next = st->entries;
+    st->entries = entry;
 }
 
 static BOOL _eden_https_canInit(id self, SEL _cmd, id request) {
@@ -84,6 +215,23 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
     id client = _msg0(self, "client");
     if (!request || !client) return;
 
+    eden_https_state_t *st = _eden_state_get(self, true);
+    if (!st) return;
+
+    pthread_mutex_lock(&st->lock);
+    if (st->cancelled) {
+        pthread_mutex_unlock(&st->lock);
+        _eden_state_release(st);
+        return;
+    }
+    if (!st->entries) {
+        CFRunLoopRef cur_rl = CFRunLoopGetCurrent();
+        if (cur_rl) {
+            _eden_state_add_runloop_locked(st, cur_rl, kCFRunLoopDefaultMode);
+        }
+    }
+    pthread_mutex_unlock(&st->lock);
+
     id url = _msg0(request, "URL");
     const char *host_c = _utf8(url ? _msg0(url, "host") : nil);
     id port_num = url ? _msg0(url, "port") : nil;
@@ -122,96 +270,239 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
         }
     }
 
-    /* Retain self & client across background fetch */
+    /* Retain self, client & url across background fetch and runloop delivery. */
     _msg0(self, "retain");
-    _msg0(url, "retain");
+    _msg0(client, "retain");
+    if (url) _msg0(url, "retain");
 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        eden_https_result_t res;
-        int rc = _eden_https_perform(method_copy, host_copy, port, full_path, NULL,
-                                     body_copy, body_len, true, timeout, &res);
-        free(host_copy);
-        free(method_copy);
-        free(full_path);
-        free(body_copy);
+        @autoreleasepool {
+            if (_eden_state_is_cancelled(st)) {
+                free(host_copy);
+                free(method_copy);
+                free(full_path);
+                free(body_copy);
+                if (url) _msg0(url, "release");
+                _msg0(client, "release");
+                _msg0(self, "release");
+                _eden_state_release(st);
+                return;
+            }
 
-        id cli = _msg0(self, "client");
-        if (rc != 0) {
-            long err_code = -1200; /* NSURLErrorSecureConnectionFailed */
-            if (res.tls_osstatus != 0) {
-                err_code = (long)_eden_sec_status_to_nsurl_error(res.tls_osstatus);
-            } else if (res.dns_err != 0) {
-                err_code = -1003; /* NSURLErrorCannotFindHost */
-            } else if (res.posix_errno == ETIMEDOUT) {
-                err_code = -1001; /* NSURLErrorTimedOut */
-            } else if (res.posix_errno != 0) {
-                err_code = -1004; /* NSURLErrorCannotConnectToHost */
+            eden_https_result_t *res = (eden_https_result_t *)calloc(1, sizeof(*res));
+            int rc = -1;
+            if (res) {
+                rc = _eden_https_perform(method_copy, host_copy, port, full_path, NULL,
+                                         body_copy, body_len, true, timeout, res);
             }
-            Class errCls = objc_getClass("NSError");
-            id dom = _nsstr("NSURLErrorDomain");
-            id nserr = ((id(*)(Class, SEL, id, long, id))objc_msgSend)(
-                errCls, sel_registerName("errorWithDomain:code:userInfo:"), dom, err_code, nil);
-            if (cli) {
-                ((void(*)(id, SEL, id, id))objc_msgSend)(
-                    cli, sel_registerName("URLProtocol:didFailWithError:"), self, nserr);
-            }
-            _eden_https_result_free(&res);
-            _msg0(url, "release");
-            _msg0(self, "release");
-            return;
-        }
+            free(host_copy);
+            free(method_copy);
+            free(full_path);
+            free(body_copy);
 
-        id headers = _build_headers_dict(res.raw_headers);
-        Class respCls = objc_getClass("NSHTTPURLResponse");
-        id resp = nil;
-        if (respCls) {
-            id allocd = _msg0((id)respCls, "alloc");
-            id verStr = _nsstr("HTTP/1.1");
-            if (class_respondsToSelector(respCls, sel_registerName("initWithURL:statusCode:HTTPVersion:headerFields:"))) {
-                resp = ((id(*)(id, SEL, id, long, id, id))objc_msgSend)(
-                    allocd, sel_registerName("initWithURL:statusCode:HTTPVersion:headerFields:"),
-                    url, (long)res.status_code, verStr, headers);
-            } else {
-                resp = ((id(*)(id, SEL, id, long, id))objc_msgSend)(
-                    allocd, sel_registerName("initWithURL:statusCode:headers:"),
-                    url, (long)res.status_code, headers);
+            CFRunLoopRef target_rl = NULL;
+            CFMutableArrayRef cf_modes = NULL;
+            pthread_mutex_lock(&st->lock);
+            if (st->cancelled) {
+                pthread_mutex_unlock(&st->lock);
+                if (res) {
+                    _eden_https_result_free(res);
+                    free(res);
+                }
+                if (url) _msg0(url, "release");
+                _msg0(client, "release");
+                _msg0(self, "release");
+                _eden_state_release(st);
+                return;
             }
-        }
-        if (cli && resp) {
-            ((void(*)(id, SEL, id, id, long))objc_msgSend)(
-                cli, sel_registerName("URLProtocol:didReceiveResponse:cacheStoragePolicy:"),
-                self, resp, 2L /* NSURLCacheStorageNotAllowed */);
-        }
-        if (cli && res.body && res.body_len > 0) {
-            Class dataCls = objc_getClass("NSData");
-            id nsdata = ((id(*)(Class, SEL, const void *, size_t))objc_msgSend)(
-                dataCls, sel_registerName("dataWithBytes:length:"), res.body, res.body_len);
-            if (nsdata) {
-                ((void(*)(id, SEL, id, id))objc_msgSend)(
-                    cli, sel_registerName("URLProtocol:didLoadData:"), self, nsdata);
+            if (st->entries && st->entries->cf_rl) {
+                target_rl = (CFRunLoopRef)CFRetain(st->entries->cf_rl);
+                cf_modes = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+                for (eden_https_runloop_entry_t *e = st->entries; e; e = e->next) {
+                    if (e->cf_rl == target_rl && e->cf_mode && cf_modes) {
+                        CFArrayAppendValue(cf_modes, e->cf_mode);
+                    }
+                }
             }
+            pthread_mutex_unlock(&st->lock);
+
+            if (!target_rl) {
+                CFRunLoopRef main_rl = CFRunLoopGetMain();
+                if (main_rl) {
+                    target_rl = (CFRunLoopRef)CFRetain(main_rl);
+                }
+            }
+
+            if (!target_rl) {
+                if (cf_modes) CFRelease(cf_modes);
+                if (res) {
+                    _eden_https_result_free(res);
+                    free(res);
+                }
+                if (url) _msg0(url, "release");
+                _msg0(client, "release");
+                _msg0(self, "release");
+                _eden_state_release(st);
+                return;
+            }
+
+            CFTypeRef mode_arg = kCFRunLoopCommonModes;
+            if (cf_modes && CFArrayGetCount(cf_modes) == 1) {
+                mode_arg = CFArrayGetValueAtIndex(cf_modes, 0);
+            } else if (cf_modes && CFArrayGetCount(cf_modes) > 1) {
+                mode_arg = cf_modes;
+            }
+
+            CFRunLoopPerformBlock(target_rl, mode_arg, ^{
+                @autoreleasepool {
+                    if (!_eden_state_is_cancelled(st)) {
+                        if (rc != 0 || !res) {
+                            long err_code = -1200; /* NSURLErrorSecureConnectionFailed */
+                            if (res && res->tls_osstatus != 0) {
+                                err_code = (long)_eden_sec_status_to_nsurl_error(res->tls_osstatus);
+                            } else if (res && res->dns_err != 0) {
+                                err_code = -1003; /* NSURLErrorCannotFindHost */
+                            } else if (res && res->posix_errno == ETIMEDOUT) {
+                                err_code = -1001; /* NSURLErrorTimedOut */
+                            } else if (res && res->posix_errno != 0) {
+                                err_code = -1004; /* NSURLErrorCannotConnectToHost */
+                            }
+                            Class errCls = objc_getClass("NSError");
+                            id dom = _nsstr("NSURLErrorDomain");
+                            id nserr = errCls ? ((id(*)(Class, SEL, id, long, id))objc_msgSend)(
+                                errCls, sel_registerName("errorWithDomain:code:userInfo:"), dom, err_code, nil) : nil;
+                            if (!_eden_state_is_cancelled(st)) {
+                                ((void(*)(id, SEL, id, id))objc_msgSend)(
+                                    client, sel_registerName("URLProtocol:didFailWithError:"), self, nserr);
+                            }
+                        } else {
+                            id headers = _build_headers_dict(res->raw_headers);
+                            Class respCls = objc_getClass("NSHTTPURLResponse");
+                            id resp = nil;
+                            if (respCls) {
+                                id allocd = _msg0((id)respCls, "alloc");
+                                id verStr = _nsstr("HTTP/1.1");
+                                if (class_respondsToSelector(respCls, sel_registerName("initWithURL:statusCode:HTTPVersion:headerFields:"))) {
+                                    resp = ((id(*)(id, SEL, id, long, id, id))objc_msgSend)(
+                                        allocd, sel_registerName("initWithURL:statusCode:HTTPVersion:headerFields:"),
+                                        url, (long)res->status_code, verStr, headers);
+                                } else {
+                                    resp = ((id(*)(id, SEL, id, long, id))objc_msgSend)(
+                                        allocd, sel_registerName("initWithURL:statusCode:headers:"),
+                                        url, (long)res->status_code, headers);
+                                }
+                            }
+                            if (resp && !_eden_state_is_cancelled(st)) {
+                                ((void(*)(id, SEL, id, id, long))objc_msgSend)(
+                                    client, sel_registerName("URLProtocol:didReceiveResponse:cacheStoragePolicy:"),
+                                    self, resp, 2L /* NSURLCacheStorageNotAllowed */);
+                            }
+                            if (res->body && res->body_len > 0 && !_eden_state_is_cancelled(st)) {
+                                Class dataCls = objc_getClass("NSData");
+                                id nsdata = dataCls ? ((id(*)(Class, SEL, const void *, size_t))objc_msgSend)(
+                                    dataCls, sel_registerName("dataWithBytes:length:"), res->body, res->body_len) : nil;
+                                if (nsdata && !_eden_state_is_cancelled(st)) {
+                                    ((void(*)(id, SEL, id, id))objc_msgSend)(
+                                        client, sel_registerName("URLProtocol:didLoadData:"), self, nsdata);
+                                }
+                            }
+                            if (!_eden_state_is_cancelled(st)) {
+                                ((void(*)(id, SEL, id))objc_msgSend)(
+                                    client, sel_registerName("URLProtocolDidFinishLoading:"), self);
+                            }
+                            if (resp) _msg0(resp, "release");
+                        }
+                    }
+
+                    pthread_mutex_lock(&st->lock);
+                    _eden_state_clear_entries_locked(st);
+                    pthread_mutex_unlock(&st->lock);
+
+                    if (res) {
+                        _eden_https_result_free(res);
+                        free(res);
+                    }
+                    if (url) _msg0(url, "release");
+                    _msg0(client, "release");
+                    _msg0(self, "release");
+                    _eden_state_release(st);
+                }
+            });
+            CFRunLoopWakeUp(target_rl);
+
+            if (cf_modes) CFRelease(cf_modes);
+            CFRelease(target_rl);
         }
-        if (cli) {
-            ((void(*)(id, SEL, id))objc_msgSend)(
-                cli, sel_registerName("URLProtocolDidFinishLoading:"), self);
-        }
-        if (resp) _msg0(resp, "release");
-        _eden_https_result_free(&res);
-        _msg0(url, "release");
-        _msg0(self, "release");
     });
 }
 
 static void _eden_https_stopLoading(id self, SEL _cmd) {
-    (void)self; (void)_cmd;
+    (void)_cmd;
+    eden_https_state_t *st = _eden_state_get(self, true);
+    if (!st) return;
+    pthread_mutex_lock(&st->lock);
+    st->cancelled = true;
+    _eden_state_clear_entries_locked(st);
+    pthread_mutex_unlock(&st->lock);
+    _eden_state_release(st);
 }
 
 static void _eden_https_scheduleInRunLoop(id self, SEL _cmd, id runLoop, id mode) {
-    (void)self; (void)_cmd; (void)runLoop; (void)mode;
+    (void)_cmd;
+    if (!runLoop) return;
+    eden_https_state_t *st = _eden_state_get(self, true);
+    if (!st) return;
+    CFRunLoopRef cf_rl = ((CFRunLoopRef(*)(id, SEL))objc_msgSend)(runLoop, sel_registerName("getCFRunLoop"));
+    if (!cf_rl) cf_rl = CFRunLoopGetCurrent();
+    CFStringRef cf_mode = _eden_cf_mode_from_nsstring(mode);
+    if (cf_rl && cf_mode) {
+        pthread_mutex_lock(&st->lock);
+        _eden_state_add_runloop_locked(st, cf_rl, cf_mode);
+        pthread_mutex_unlock(&st->lock);
+    }
+    if (cf_mode) CFRelease(cf_mode);
+    _eden_state_release(st);
 }
 
 static void _eden_https_unscheduleFromRunLoop(id self, SEL _cmd, id runLoop, id mode) {
-    (void)self; (void)_cmd; (void)runLoop; (void)mode;
+    (void)_cmd;
+    if (!runLoop) return;
+    eden_https_state_t *st = _eden_state_get(self, false);
+    if (!st) return;
+    CFRunLoopRef cf_rl = ((CFRunLoopRef(*)(id, SEL))objc_msgSend)(runLoop, sel_registerName("getCFRunLoop"));
+    CFStringRef cf_mode = _eden_cf_mode_from_nsstring(mode);
+    if (cf_rl && cf_mode) {
+        pthread_mutex_lock(&st->lock);
+        eden_https_runloop_entry_t **pp = &st->entries;
+        while (*pp) {
+            eden_https_runloop_entry_t *e = *pp;
+            if (e->cf_rl == cf_rl && CFEqual(e->cf_mode, cf_mode)) {
+                *pp = e->next;
+                _eden_entry_destroy(e);
+                break;
+            }
+            pp = &e->next;
+        }
+        pthread_mutex_unlock(&st->lock);
+    }
+    if (cf_mode) CFRelease(cf_mode);
+    _eden_state_release(st);
+}
+
+static void _eden_https_dealloc(id self, SEL _cmd) {
+    eden_https_state_t **slot = _eden_state_slot(self);
+    eden_https_state_t *st = NULL;
+    if (slot) {
+        pthread_mutex_lock(&s_state_init_lock);
+        st = *slot;
+        *slot = NULL;
+        pthread_mutex_unlock(&s_state_init_lock);
+    }
+    if (st) {
+        _eden_state_release(st);
+    }
+    struct objc_super sup = { self, class_getSuperclass(object_getClass(self)) };
+    ((void(*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, _cmd);
 }
 
 __attribute__((constructor))
@@ -221,6 +512,8 @@ static void _eden_register_https_url_protocol(void) {
     if (base == Nil) return;
     Class cls = objc_allocateClassPair(base, "EdenHTTPSURLProtocol", 0);
     if (cls == Nil) return;
+    uint8_t ptr_align = (sizeof(void *) >= 8) ? 3 : 2;
+    class_addIvar(cls, "_edenState", sizeof(void *), ptr_align, "^v");
     Class meta = object_getClass((id)cls);
     class_addMethod(meta, sel_registerName("canInitWithRequest:"), (IMP)_eden_https_canInit, "c@:@");
     class_addMethod(meta, sel_registerName("canonicalRequestForRequest:"), (IMP)_eden_https_canonical, "@@:@");
@@ -228,6 +521,8 @@ static void _eden_register_https_url_protocol(void) {
     class_addMethod(cls, sel_registerName("stopLoading"), (IMP)_eden_https_stopLoading, "v@:");
     class_addMethod(cls, sel_registerName("scheduleInRunLoop:forMode:"), (IMP)_eden_https_scheduleInRunLoop, "v@:@@");
     class_addMethod(cls, sel_registerName("unscheduleFromRunLoop:forMode:"), (IMP)_eden_https_unscheduleFromRunLoop, "v@:@@");
+    class_addMethod(cls, sel_registerName("dealloc"), (IMP)_eden_https_dealloc, "v@:");
     objc_registerClassPair(cls);
+    s_eden_state_ivar = class_getInstanceVariable(cls, "_edenState");
     ((BOOL(*)(Class, SEL, Class))objc_msgSend)(base, sel_registerName("registerClass:"), cls);
 }
