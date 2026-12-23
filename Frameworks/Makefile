@@ -58,6 +58,7 @@ SUBDIR += ForceFeedback
 SUBDIR += CoreBluetooth
 SUBDIR += CoreML
 SUBDIR += SecurityInterface
+SUBDIR += CryptoTokenKit
 .endif
 
 all: ${SUBDIR}
@@ -122,6 +123,7 @@ SUBDIR_DEPEND_ForceFeedback = CoreFoundation
 SUBDIR_DEPEND_CoreBluetooth = Foundation
 SUBDIR_DEPEND_CoreML = Foundation
 SUBDIR_DEPEND_SecurityInterface = Foundation AppKit Security
+SUBDIR_DEPEND_CryptoTokenKit = Foundation
 .endif
 
 .include <bsd.subdir.mk>

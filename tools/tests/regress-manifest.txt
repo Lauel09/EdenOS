@@ -160,3 +160,4 @@ tier1 | APP-VSCODIUM-COREML | arm64 | sh tools/tests/HB-APP-vscodium-coreml-gate
 tier1 | APP-ITERM2-CRYPTOKIT-1 | arm64 | sh tools/tests/HB-APP-iterm2-cryptokit-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-SECURITYINTERFACE | arm64 | sh tools/tests/HB-APP-vscodium-securityinterface-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-22-alacritty-launch | arm64 | sh tools/tests/HB-P0-LIVE-22-alacritty-launch-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-CRYPTOTOKENKIT | arm64 | sh tools/tests/HB-APP-vscodium-cryptotokenkit-gate.sh --arch {ARCH}
