@@ -153,6 +153,51 @@ build_arch() {
     echo "==> [build-swift-overlays][$arch] Building Swift Darwin overlays ($target)"
 
     # ------------------------------------------------------------------
+    # 0a. libswiftDarwin.dylib
+    # ------------------------------------------------------------------
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/Darwin/darwin_shims.c" -o "$objdir/darwin_shims.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name Darwin -import-underlying-module \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/Darwin/Darwin.swift" -o "$objdir/Darwin.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftDarwin.dylib \
+        -current_version 1.0.0 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        "$objdir/Darwin.o" "$objdir/darwin_shims.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        -lSystem \
+        -o "$objdir/libswiftDarwin.dylib"
+    rewrite_swift_deps "$objdir/libswiftDarwin.dylib"
+    verify_dylib "$objdir/libswiftDarwin.dylib" "$slice_arch" "/usr/lib/swift/libswiftDarwin.dylib"
+
+    # ------------------------------------------------------------------
+    # 0b. libswiftos.dylib
+    # ------------------------------------------------------------------
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/os/os_shims.c" -o "$objdir/os_shims.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name os -import-underlying-module \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/os/os.swift" -o "$objdir/os.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftos.dylib \
+        -current_version 1.0.0 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        "$objdir/os.o" "$objdir/os_shims.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$objdir/libswiftDarwin.dylib" \
+        -lobjc -lSystem \
+        -o "$objdir/libswiftos.dylib"
+    rewrite_swift_deps "$objdir/libswiftos.dylib"
+    verify_dylib "$objdir/libswiftos.dylib" "$slice_arch" "/usr/lib/swift/libswiftos.dylib"
+
+    # ------------------------------------------------------------------
     # 1. libswiftObjectiveC.dylib
     # ------------------------------------------------------------------
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
@@ -218,7 +263,7 @@ build_arch() {
         -Wl,-adhoc_codesign \
         "$objdir/Dispatch.o" "$objdir/dispatch_shims.o" \
         "$swift_sys/libswiftCore.dylib" \
-        "$swift_sys/libswiftDarwin.dylib" \
+        "$objdir/libswiftDarwin.dylib" \
         "$objdir/libswiftObjectiveC.dylib" \
         -lobjc -lSystem \
         -o "$objdir/libswiftDispatch.dylib"
@@ -264,9 +309,9 @@ build_arch() {
         "$objdir/EdenFoundationOverlayP7.o" \
         "$objdir/EdenFoundationURLDataBridgeP7.o" \
         "$swift_sys/libswiftCore.dylib" \
-        "$swift_sys/libswiftDarwin.dylib" \
+        "$objdir/libswiftDarwin.dylib" \
         "$swift_sys/libswift_errno.dylib" \
-        "$swift_sys/libswiftos.dylib" \
+        "$objdir/libswiftos.dylib" \
         "$swift_sys/libswift_StringProcessing.dylib" \
         "$objdir/libswiftObjectiveC.dylib" \
         "$objdir/libswiftDispatch.dylib" \
@@ -587,13 +632,15 @@ build_arch() {
     rewrite_swift_deps "$objdir/libswiftWebKit.dylib"
     verify_dylib "$objdir/libswiftWebKit.dylib" "$slice_arch" "/usr/lib/swift/libswiftWebKit.dylib"
 
-    # Stage all 14 overlays into target sysroot (arm64 under buildlock)
-    echo "==> [build-swift-overlays][$arch] Staging 14 overlay dylibs into $swift_sys"
+    # Stage all 16 overlays into target sysroot (arm64 under buildlock)
+    echo "==> [build-swift-overlays][$arch] Staging 16 overlay dylibs into $swift_sys"
     if [ "$arch" = "arm64" ]; then
         acquire_lock
         trap release_lock EXIT
     fi
     for dylib_name in \
+        libswiftDarwin.dylib \
+        libswiftos.dylib \
         libswiftObjectiveC.dylib \
         libswiftCoreGraphics.dylib \
         libswiftDispatch.dylib \
@@ -632,6 +679,47 @@ build_arch() {
     # Verify required symbols are exported
     echo "==> [build-swift-overlays][$arch] Verifying exported symbols"
     local missing=0
+    for sym in \
+        '_$s6Darwin10MAP_FAILEDSvSgvg' \
+        '_$s6Darwin14POSIXErrorCodeOMn' \
+        '_$s6Darwin5errnos5Int32Vvg' \
+        '_$s6Darwin10TIOCGWINSZSuvg' \
+        '_$s6Darwin6stderrSpySo7__sFILEVGvg' \
+        '_$s6Darwin6stdoutSpySo7__sFILEVGvg' \
+        '_$s6Darwin7SIG_IGNyys5Int32VXCvg' \
+        '_$s6Darwin7environSpySpys4Int8VGSgGvg' \
+        '_$s6Darwin7S_IRGRPs6UInt16Vvg' \
+        '_$s6Darwin7S_IROTHs6UInt16Vvg' \
+        '_$s6Darwin7S_IRUSRs6UInt16Vvg' \
+        '_$s6Darwin7S_IRWXUs6UInt16Vvg' \
+        '_$s6Darwin7S_IXGRPs6UInt16Vvg' \
+        '_$s6Darwin7S_IXOTHs6UInt16Vvg' \
+        '_$s6Darwin7S_IXUSRs6UInt16Vvg' \
+        '_$s6Darwin5ioctlys5Int32VAD_SuSvtF' \
+        '_$s6Darwin5fcntlys5Int32VAD_ADtF' \
+        '_$s6Darwin5fcntlys5Int32VAD_ADSvtF' \
+        '_$s6Darwin6openatys5Int32VAD_SPys4Int8VGADs6UInt16VtF' \
+        '__swift_FORCE_LOAD_$_swiftDarwin'
+    do
+        if ! nm -gU "$swift_sys/libswiftDarwin.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftDarwin.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$s2os6LoggerVMn' \
+        '_$s2os21OSAllocatedUnfairLockVMn' \
+        '_$s2os0A4_log_3dso0B04type_ys12StaticStringV_SVSgSo03OS_a1_B0CSo0a1_b1_D2_tas7CVarArg_pdtF' \
+        '_$s2os0A4_log_3dso0B0__ySo0a1_B7_type_ta_SVSo03OS_a1_B0Cs12StaticStringVs7CVarArg_pdtF' \
+        '__swift_FORCE_LOAD_$_swiftos'
+    do
+        if ! nm -gU "$swift_sys/libswiftos.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftos.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
     for sym in \
         '_$s10ObjectiveC8ObjCBoolVMn' \
         '_$sSo8NSObjectC10ObjectiveCE2eeoiySbAB_ABtFZ'
