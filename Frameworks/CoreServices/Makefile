@@ -19,8 +19,11 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 # binaries are placeholder dylibs with Apple's install names staged by
 # tools/tests/B2-build.sh (no implementations yet; see Docs/compat/B2.md).
 LDFLAGS = -Wl,-current_version,1226.0.0 -Wl,-compatibility_version,1.0.0 \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
+	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
 	-Wl,-reexport_framework,CFNetwork -Wl,-reexport_framework,CoreFoundation \
 	-Wl,-reexport_framework,AE -Wl,-reexport_framework,CarbonCore \
 	-Wl,-reexport_framework,DictionaryServices -Wl,-reexport_framework,FSEvents \
@@ -82,6 +85,7 @@ _stage_launchservices: .PHONY
 	@mkdir -p ${.OBJDIR}
 	${CC} -shared -dylib --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	    -I${.CURDIR}/LaunchServices -I${.CURDIR} -F${SYSROOT_DIR}/System/Library/Frameworks \
+	    -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
 	    ${LS_SRCS} -framework CoreFoundation ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
 	    -Wl,-install_name,/${LS_REL}/Versions/A/LaunchServices \
 	    -Wl,-current_version,1141.1.0 -Wl,-compatibility_version,1.0.0 \

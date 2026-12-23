@@ -31,16 +31,66 @@ enum {
 
 const CFStringRef kUTTagClassFilenameExtension = CFSTR("public.filename-extension");
 const CFStringRef kUTTagClassMIMEType = CFSTR("public.mime-type");
+const CFStringRef kUTTagClassNSPboardType = CFSTR("com.apple.nspboard-type");
+const CFStringRef kUTTagClassOSType = CFSTR("com.apple.ostype");
 const CFStringRef kUTTypeItem = CFSTR("public.item");
 const CFStringRef kUTTypeContent = CFSTR("public.content");
+const CFStringRef kUTTypeCompositeContent = CFSTR("public.composite-content");
 const CFStringRef kUTTypeData = CFSTR("public.data");
+const CFStringRef kUTTypeDirectory = CFSTR("public.directory");
+const CFStringRef kUTTypeFolder = CFSTR("public.folder");
+const CFStringRef kUTTypePackage = CFSTR("com.apple.package");
+const CFStringRef kUTTypeBundle = CFSTR("com.apple.bundle");
+const CFStringRef kUTTypeApplication = CFSTR("com.apple.application");
+const CFStringRef kUTTypeApplicationBundle = CFSTR("com.apple.application-bundle");
+const CFStringRef kUTTypeText = CFSTR("public.text");
 const CFStringRef kUTTypePlainText = CFSTR("public.plain-text");
 const CFStringRef kUTTypeUTF8PlainText = CFSTR("public.utf8-plain-text");
-const CFStringRef kUTTypeApplicationBundle = CFSTR("com.apple.application-bundle");
+const CFStringRef kUTTypeUTF16PlainText = CFSTR("public.utf16-plain-text");
+const CFStringRef kUTTypeUTF16ExternalPlainText = CFSTR("public.utf16-external-plain-text");
+const CFStringRef kUTTypeRTF = CFSTR("public.rtf");
 const CFStringRef kUTTypeHTML = CFSTR("public.html");
-const CFStringRef kUTTypeFileURL = CFSTR("public.file-url");
+const CFStringRef kUTTypeXML = CFSTR("public.xml");
+const CFStringRef kUTTypeJSON = CFSTR("public.json");
+const CFStringRef kUTTypeSourceCode = CFSTR("public.source-code");
+const CFStringRef kUTTypeScript = CFSTR("public.script");
+const CFStringRef kUTTypeShellScript = CFSTR("public.shell-script");
+const CFStringRef kUTTypePythonScript = CFSTR("public.python-script");
+const CFStringRef kUTTypeCSource = CFSTR("public.c-source");
+const CFStringRef kUTTypeCHeader = CFSTR("public.c-header");
+const CFStringRef kUTTypeCPlusPlusSource = CFSTR("public.c-plus-plus-source");
+const CFStringRef kUTTypeCPlusPlusHeader = CFSTR("public.c-plus-plus-header");
+const CFStringRef kUTTypeObjectiveCSource = CFSTR("public.objective-c-source");
+const CFStringRef kUTTypeObjectiveCPlusPlusSource = CFSTR("public.objective-c-plus-plus-source");
+const CFStringRef kUTTypeJavaScript = CFSTR("com.netscape.javascript-source");
+const CFStringRef kUTTypePropertyList = CFSTR("com.apple.property-list");
+const CFStringRef kUTTypePDF = CFSTR("com.adobe.pdf");
+const CFStringRef kUTTypeImage = CFSTR("public.image");
 const CFStringRef kUTTypeJPEG = CFSTR("public.jpeg");
 const CFStringRef kUTTypePNG = CFSTR("public.png");
+const CFStringRef kUTTypeGIF = CFSTR("com.compuserve.gif");
+const CFStringRef kUTTypeTIFF = CFSTR("public.tiff");
+const CFStringRef kUTTypeBMP = CFSTR("com.microsoft.bmp");
+const CFStringRef kUTTypeICO = CFSTR("com.microsoft.ico");
+const CFStringRef kUTTypeScalableVectorGraphics = CFSTR("public.svg-image");
+const CFStringRef kUTTypeAudiovisualContent = CFSTR("public.audiovisual-content");
+const CFStringRef kUTTypeMovie = CFSTR("public.movie");
+const CFStringRef kUTTypeVideo = CFSTR("public.video");
+const CFStringRef kUTTypeAudio = CFSTR("public.audio");
+const CFStringRef kUTTypeQuickTimeMovie = CFSTR("com.apple.quicktime-movie");
+const CFStringRef kUTTypeMPEG = CFSTR("public.mpeg");
+const CFStringRef kUTTypeMPEG4 = CFSTR("public.mpeg-4");
+const CFStringRef kUTTypeMPEG4Audio = CFSTR("public.mpeg-4-audio");
+const CFStringRef kUTTypeMP3 = CFSTR("public.mp3");
+const CFStringRef kUTTypeArchive = CFSTR("public.archive");
+const CFStringRef kUTTypeZipArchive = CFSTR("public.zip-archive");
+const CFStringRef kUTTypeGNUZipArchive = CFSTR("org.gnu.gnu-zip-archive");
+const CFStringRef kUTTypeBzip2Archive = CFSTR("public.bzip2-archive");
+const CFStringRef kUTTypeURL = CFSTR("public.url");
+const CFStringRef kUTTypeFileURL = CFSTR("public.file-url");
+const CFStringRef kUTTypeSymLink = CFSTR("public.symlink");
+const CFStringRef kUTTypeAliasFile = CFSTR("com.apple.alias-file");
+const CFStringRef kUTTypeExecutable = CFSTR("public.unix-executable");
 
 /* Quarantine dictionary keys and type values (macOS LSQuarantine.h ABI;
  * per EdenOS FREEDOM policy, constants are exposed without Gatekeeper enforcement). */
@@ -919,76 +969,375 @@ OSStatus LSFindApplicationForInfo(OSType inCreator, CFStringRef inBundleID,
     return kLSApplicationNotFoundErr;
 }
 
-/* Minimal UTI tag/conformance table for LaunchServices callers */
-typedef struct {
-    const char *ext;
-    const char *mime;
+/* =========================================================================
+ * Uniform Type Identifier (UTType*) registry, transitive conformance DAG,
+ * and stateless reversible dyn.* dynamic UTI codec
+ * ========================================================================= */
+typedef struct uti_decl {
     const char *uti;
-} uti_map_t;
+    const char *desc;
+    const char *parents[4];
+    const char *exts[5];
+    const char *mimes[4];
+    const char *ostypes[3];
+} uti_decl_t;
 
-static const uti_map_t kUTIMap[] = {
-    { "txt",  "text/plain",                          "public.plain-text" },
-    { "text", "text/plain",                          "public.plain-text" },
-    { "html", "text/html",                           "public.html" },
-    { "htm",  "text/html",                           "public.html" },
-    { "json", "application/json",                    "public.json" },
-    { "xml",  "application/xml",                     "public.xml" },
-    { "plist","application/x-plist",                 "com.apple.property-list" },
-    { "pdf",  "application/pdf",                     "com.adobe.pdf" },
-    { "png",  "image/png",                           "public.png" },
-    { "jpg",  "image/jpeg",                          "public.jpeg" },
-    { "jpeg", "image/jpeg",                          "public.jpeg" },
-    { "app",  "application/octet-stream",            "com.apple.application-bundle" },
-    { "pkg",  "application/x-newton-compatible-pkg", "com.apple.installer-package-archive" },
-    { "mpkg", "application/x-newton-compatible-pkg", "com.apple.installer-meta-package" },
-    { NULL, NULL, NULL }
+static const uti_decl_t kUTIDecls[] = {
+    /* Core abstract hierarchy */
+    { "public.item", "Item", { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.content", "Content", { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.composite-content", "Composite Content", { "public.content", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.data", "Data", { "public.item", NULL }, { NULL }, { "application/octet-stream", NULL }, { NULL } },
+    { "public.directory", "Folder", { "public.item", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.folder", "Folder", { "public.directory", NULL }, { NULL }, { NULL }, { "fold", "fldr", NULL } },
+    { "com.apple.package", "Package", { "public.directory", NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.bundle", "Bundle", { "public.directory", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.executable", "Executable", { "public.item", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.unix-executable", "Unix Executable", { "public.data", "public.executable", NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.application", "Application", { "public.executable", NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.application-bundle", "Application", { "com.apple.application", "com.apple.bundle", "com.apple.package", NULL }, { "app", NULL }, { NULL }, { "APPL", NULL } },
+    { "public.symlink", "Symbolic Link", { "public.item", NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.alias-file", "Alias", { "public.data", NULL }, { NULL }, { NULL }, { NULL } },
+
+    /* Text, markup, and source code */
+    { "public.text", "Text", { "public.data", "public.content", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.plain-text", "Plain Text Document", { "public.text", NULL }, { "txt", "text", NULL }, { "text/plain", NULL }, { "TEXT", NULL } },
+    { "public.utf8-plain-text", "UTF-8 Plain Text Document", { "public.plain-text", NULL }, { NULL }, { "text/plain;charset=utf-8", NULL }, { "utf8", NULL } },
+    { "public.utf16-plain-text", "UTF-16 Plain Text Document", { "public.plain-text", NULL }, { NULL }, { NULL }, { "utxt", NULL } },
+    { "public.utf16-external-plain-text", "UTF-16 External Plain Text Document", { "public.plain-text", NULL }, { NULL }, { NULL }, { "ut16", NULL } },
+    { "public.rtf", "Rich Text Document", { "public.text", NULL }, { "rtf", NULL }, { "text/rtf", "application/rtf", NULL }, { NULL } },
+    { "public.html", "HTML document", { "public.text", NULL }, { "html", "htm", "shtml", "shtm", NULL }, { "text/html", NULL }, { "HTML", NULL } },
+    { "public.xml", "XML text", { "public.text", NULL }, { "xml", NULL }, { "application/xml", "text/xml", NULL }, { NULL } },
+    { "public.json", "JSON", { "public.text", NULL }, { "json", NULL }, { "application/json", NULL }, { NULL } },
+    { "public.yaml", "YAML document", { "public.text", NULL }, { "yaml", "yml", NULL }, { "application/x-yaml", "text/yaml", NULL }, { NULL } },
+    { "public.css", "CSS stylesheet", { "public.plain-text", NULL }, { "css", NULL }, { "text/css", NULL }, { NULL } },
+    { "net.daringfireball.markdown", "Markdown document", { "public.plain-text", NULL }, { "md", "markdown", "mdown", "mkdn", NULL }, { "text/markdown", "text/x-markdown", NULL }, { NULL } },
+    { "public.source-code", "Source Code", { "public.plain-text", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.script", "Script", { "public.source-code", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.shell-script", "Shell Script", { "public.script", NULL }, { "sh", "bash", "zsh", NULL }, { "application/x-sh", "text/x-shellscript", NULL }, { NULL } },
+    { "public.python-script", "Python Script", { "public.shell-script", NULL }, { "py", NULL }, { "text/x-python-script", "text/x-python", NULL }, { NULL } },
+    { "public.c-source", "C Source Code", { "public.source-code", NULL }, { "c", NULL }, { "text/x-c", NULL }, { NULL } },
+    { "public.c-header", "C Header", { "public.source-code", NULL }, { "h", NULL }, { "text/x-c-header", NULL }, { NULL } },
+    { "public.c-plus-plus-source", "C++ Source Code", { "public.source-code", NULL }, { "cpp", "cc", "cxx", "c++", NULL }, { NULL }, { NULL } },
+    { "public.c-plus-plus-header", "C++ Header", { "public.source-code", NULL }, { "hpp", "hh", "hxx", NULL }, { NULL }, { NULL } },
+    { "public.objective-c-source", "Objective-C Source Code", { "public.source-code", NULL }, { "m", NULL }, { NULL }, { NULL } },
+    { "public.objective-c-plus-plus-source", "Objective-C++ Source Code", { "public.source-code", NULL }, { "mm", NULL }, { NULL }, { NULL } },
+    { "com.netscape.javascript-source", "JavaScript Source", { "public.source-code", "public.executable", NULL }, { "js", "mjs", "cjs", NULL }, { "text/javascript", "application/javascript", NULL }, { NULL } },
+    { "public.swift-source", "Swift Source Code", { "public.source-code", NULL }, { "swift", NULL }, { NULL }, { NULL } },
+    { "com.apple.property-list", "Property List", { "public.data", NULL }, { "plist", NULL }, { "application/x-plist", NULL }, { NULL } },
+
+    /* Documents and images */
+    { "com.adobe.pdf", "PDF Document", { "public.data", "public.composite-content", NULL }, { "pdf", NULL }, { "application/pdf", NULL }, { "PDF ", NULL } },
+    { "public.image", "Image", { "public.data", "public.content", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.png", "PNG Image", { "public.image", NULL }, { "png", NULL }, { "image/png", NULL }, { "PNGf", NULL } },
+    { "public.jpeg", "JPEG Image", { "public.image", NULL }, { "jpeg", "jpg", "jpe", NULL }, { "image/jpeg", "image/jpg", NULL }, { "JPEG", NULL } },
+    { "com.compuserve.gif", "GIF Image", { "public.image", NULL }, { "gif", NULL }, { "image/gif", NULL }, { "GIFf", NULL } },
+    { "public.tiff", "TIFF Image", { "public.image", NULL }, { "tiff", "tif", NULL }, { "image/tiff", NULL }, { "TIFF", NULL } },
+    { "com.microsoft.bmp", "Windows BMP Image", { "public.image", NULL }, { "bmp", NULL }, { "image/bmp", NULL }, { "BMPf", NULL } },
+    { "com.microsoft.ico", "Windows Icon Image", { "public.image", NULL }, { "ico", NULL }, { "image/x-icon", "image/vnd.microsoft.icon", NULL }, { NULL } },
+    { "org.webmproject.webp", "WebP Image", { "public.image", NULL }, { "webp", NULL }, { "image/webp", NULL }, { NULL } },
+    { "public.svg-image", "SVG Image", { "public.image", "public.xml", NULL }, { "svg", "svgz", NULL }, { "image/svg+xml", NULL }, { "svg ", NULL } },
+
+    /* Audio and video */
+    { "public.audiovisual-content", "Audiovisual Content", { "public.data", "public.content", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.movie", "Movie", { "public.audiovisual-content", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.video", "Video", { "public.audiovisual-content", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.audio", "Audio", { "public.audiovisual-content", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.mpeg-4", "MPEG-4 Movie", { "public.movie", NULL }, { "mp4", "mpg4", NULL }, { "video/mp4", "video/mp4v-es", NULL }, { "mpg4", "MP4 ", NULL } },
+    { "public.mpeg", "MPEG Movie", { "public.movie", NULL }, { "mpg", "mpeg", "mpe", NULL }, { "video/mpeg", NULL }, { NULL } },
+    { "com.apple.quicktime-movie", "QuickTime Movie", { "public.movie", NULL }, { "mov", "qt", NULL }, { "video/quicktime", NULL }, { "MooV", NULL } },
+    { "org.matroska.mkv", "Matroska Video", { "public.movie", NULL }, { "mkv", NULL }, { "video/x-matroska", NULL }, { NULL } },
+    { "org.webmproject.webm", "WebM Video", { "public.movie", NULL }, { "webm", NULL }, { "video/webm", NULL }, { NULL } },
+    { "public.avi", "AVI Movie", { "public.movie", NULL }, { "avi", NULL }, { "video/x-msvideo", "video/avi", NULL }, { NULL } },
+    { "public.mp3", "MP3 Audio", { "public.audio", NULL }, { "mp3", "mpga", NULL }, { "audio/mpeg", "audio/mp3", "audio/x-mpeg", NULL }, { "MPG3", "MP3 ", NULL } },
+    { "public.mpeg-4-audio", "MPEG-4 Audio", { "public.audio", NULL }, { "m4a", NULL }, { "audio/mp4", "audio/x-m4a", NULL }, { NULL } },
+    { "com.microsoft.waveform-audio", "Waveform Audio", { "public.audio", NULL }, { "wav", "wave", NULL }, { "audio/wav", "audio/x-wav", NULL }, { NULL } },
+    { "org.xiph.flac", "FLAC Audio", { "public.audio", NULL }, { "flac", NULL }, { "audio/flac", NULL }, { NULL } },
+    { "org.xiph.ogg", "Ogg Audio", { "public.audio", NULL }, { "ogg", "oga", NULL }, { "audio/ogg", NULL }, { NULL } },
+
+    /* Archives, URLs, and packages */
+    { "public.archive", "Archive", { "public.data", NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.pkware.zip-archive", "Zip Archive", { "public.archive", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.zip-archive", "ZIP Archive", { "com.pkware.zip-archive", NULL }, { "zip", NULL }, { "application/zip", "application/x-zip-compressed", NULL }, { NULL } },
+    { "org.gnu.gnu-zip-archive", "GZIP Archive", { "public.archive", NULL }, { "gz", "gzip", NULL }, { "application/gzip", "application/x-gzip", NULL }, { NULL } },
+    { "public.bzip2-archive", "BZIP2 Archive", { "public.archive", NULL }, { "bz2", NULL }, { "application/x-bzip2", NULL }, { NULL } },
+    { "public.tar-archive", "TAR Archive", { "public.archive", NULL }, { "tar", NULL }, { "application/x-tar", NULL }, { NULL } },
+    { "public.url", "URL", { "public.data", NULL }, { NULL }, { NULL }, { "url ", "gurl", NULL } },
+    { "public.file-url", "File URL", { "public.url", NULL }, { NULL }, { NULL }, { "furl", NULL } },
+    { "com.apple.installer-package", "Installer Package", { "public.archive", NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.installer-package-archive", "Installer Package", { "com.apple.installer-package", "public.archive", NULL }, { "pkg", NULL }, { "application/x-newton-compatible-pkg", NULL }, { NULL } },
+    { "com.apple.installer-meta-package", "Installer Meta-Package", { "com.apple.installer-package-archive", "com.apple.package", NULL }, { "mpkg", NULL }, { NULL }, { NULL } },
+    { NULL, NULL, { NULL }, { NULL }, { NULL }, { NULL } }
 };
 
-CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef inTagClass,
-                                                  CFStringRef inTag,
-                                                  CFStringRef inConformingToUTI) {
-    (void)inConformingToUTI;
-    if (!inTagClass || !inTag) return NULL;
-    char cls[128], tag[128];
-    if (!cfstring_to_cstr(inTagClass, cls, sizeof(cls)) ||
-        !cfstring_to_cstr(inTag, tag, sizeof(tag))) {
-        return NULL;
-    }
-    bool by_ext = (strcmp(cls, "public.filename-extension") == 0);
-    bool by_mime = (strcmp(cls, "public.mime-type") == 0);
-    for (size_t i = 0; kUTIMap[i].uti; i++) {
-        if (by_ext && strcasecmp(kUTIMap[i].ext, tag) == 0) {
-            return CFStringCreateWithCString(kCFAllocatorDefault, kUTIMap[i].uti,
-                                             kCFStringEncodingUTF8);
-        }
-        if (by_mime && strcasecmp(kUTIMap[i].mime, tag) == 0) {
-            return CFStringCreateWithCString(kCFAllocatorDefault, kUTIMap[i].uti,
-                                             kCFStringEncodingUTF8);
+static const uti_decl_t *uti_find_decl(const char *uti) {
+    if (!uti || !uti[0]) return NULL;
+    for (size_t i = 0; kUTIDecls[i].uti; i++) {
+        if (strcasecmp(kUTIDecls[i].uti, uti) == 0) {
+            return &kUTIDecls[i];
         }
     }
     return NULL;
 }
 
+static const char *const *uti_tags_for_class(const uti_decl_t *d, const char *cls, bool *out_ci) {
+    if (!d || !cls) return NULL;
+    if (strcasecmp(cls, "public.filename-extension") == 0) {
+        if (out_ci) *out_ci = true;
+        return d->exts;
+    }
+    if (strcasecmp(cls, "public.mime-type") == 0) {
+        if (out_ci) *out_ci = true;
+        return d->mimes;
+    }
+    if (strcasecmp(cls, "com.apple.ostype") == 0) {
+        if (out_ci) *out_ci = false;
+        return d->ostypes;
+    }
+    return NULL;
+}
+
+static bool uti_decl_has_tag(const uti_decl_t *d, const char *cls, const char *tag) {
+    bool ci = true;
+    const char *const *list = uti_tags_for_class(d, cls, &ci);
+    if (!list) return false;
+    for (size_t i = 0; list[i]; i++) {
+        if (ci ? (strcasecmp(list[i], tag) == 0) : (strcmp(list[i], tag) == 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static CFStringRef uti_create_dynamic(const char *cls, const char *tag, const char *conforms) {
+    char payload[512];
+    int n = (conforms && conforms[0])
+        ? snprintf(payload, sizeof(payload), "%s\x1f%s\x1f%s", cls, tag, conforms)
+        : snprintf(payload, sizeof(payload), "%s\x1f%s", cls, tag);
+    if (n < 0 || (size_t)n >= sizeof(payload)) return NULL;
+
+    char out[5 + sizeof(payload) * 2 + 1];
+    memcpy(out, "dyn.a", 5);
+    static const char kHex[] = "0123456789abcdef";
+    for (int i = 0; i < n; i++) {
+        unsigned char b = (unsigned char)payload[i];
+        out[5 + i * 2] = kHex[b >> 4];
+        out[5 + i * 2 + 1] = kHex[b & 0x0f];
+    }
+    out[5 + n * 2] = '\0';
+    return CFStringCreateWithCString(kCFAllocatorDefault, out, kCFStringEncodingUTF8);
+}
+
+static bool uti_decode_dynamic(const char *uti, char *out_cls, size_t cls_cap,
+                               char *out_tag, size_t tag_cap,
+                               char *out_conf, size_t conf_cap) {
+    if (!uti || strncasecmp(uti, "dyn.a", 5) != 0) return false;
+    const char *hex = uti + 5;
+    size_t hlen = strlen(hex);
+    if (hlen == 0 || (hlen & 1u) != 0 || hlen / 2 >= 512) return false;
+
+    char payload[512];
+    size_t plen = hlen / 2;
+    for (size_t i = 0; i < plen; i++) {
+        int hi = hex_nibble(hex[i * 2]);
+        int lo = hex_nibble(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return false;
+        payload[i] = (char)((hi << 4) | lo);
+    }
+    payload[plen] = '\0';
+
+    char *sep1 = strchr(payload, '\x1f');
+    if (!sep1) return false;
+    *sep1 = '\0';
+    char *tag_part = sep1 + 1;
+    char *sep2 = strchr(tag_part, '\x1f');
+    const char *conf_part = "";
+    if (sep2) {
+        *sep2 = '\0';
+        conf_part = sep2 + 1;
+    }
+    if (out_cls && cls_cap) snprintf(out_cls, cls_cap, "%s", payload);
+    if (out_tag && tag_cap) snprintf(out_tag, tag_cap, "%s", tag_part);
+    if (out_conf && conf_cap) snprintf(out_conf, conf_cap, "%s", conf_part);
+    return true;
+}
+
+static bool uti_conforms_cstr(const char *u1, const char *u2, int depth) {
+    if (!u1 || !u2 || !u1[0] || !u2[0] || depth > 16) return false;
+    if (strcasecmp(u1, u2) == 0) return true;
+
+    if (strncasecmp(u1, "dyn.", 4) == 0) {
+        char conf[256];
+        if (uti_decode_dynamic(u1, NULL, 0, NULL, 0, conf, sizeof(conf)) && conf[0]) {
+            return uti_conforms_cstr(conf, u2, depth + 1);
+        }
+        return false;
+    }
+
+    const uti_decl_t *d = uti_find_decl(u1);
+    if (!d) return false;
+    for (size_t i = 0; d->parents[i]; i++) {
+        if (uti_conforms_cstr(d->parents[i], u2, depth + 1)) return true;
+    }
+    return false;
+}
+
+Boolean UTTypeIsDynamic(CFStringRef inUTI) {
+    if (!inUTI) return false;
+    char buf[16];
+    if (CFGetTypeID(inUTI) != CFStringGetTypeID()) return false;
+    CFIndex len = CFStringGetLength(inUTI);
+    if (len <= 4) return false;
+    CFIndex used = 0;
+    CFStringGetBytes(inUTI, CFRangeMake(0, 5), kCFStringEncodingUTF8, 0, false,
+                     (UInt8 *)buf, 5, &used);
+    return used >= 5 && strncasecmp(buf, "dyn.", 4) == 0;
+}
+
+Boolean UTTypeIsDeclared(CFStringRef inUTI) {
+    if (!inUTI || UTTypeIsDynamic(inUTI)) return false;
+    char buf[256];
+    if (!cfstring_to_cstr(inUTI, buf, sizeof(buf))) return false;
+    return uti_find_decl(buf) != NULL;
+}
+
+CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef inTagClass,
+                                                  CFStringRef inTag,
+                                                  CFStringRef inConformingToUTI) {
+    if (!inTagClass || !inTag) return NULL;
+    char cls[128], tag[256], conf[256];
+    if (!cfstring_to_cstr(inTagClass, cls, sizeof(cls)) ||
+        !cfstring_to_cstr(inTag, tag, sizeof(tag))) {
+        return NULL;
+    }
+    conf[0] = '\0';
+    if (inConformingToUTI) {
+        cfstring_to_cstr(inConformingToUTI, conf, sizeof(conf));
+    }
+    if (tag[0] != '\0') {
+        for (size_t i = 0; kUTIDecls[i].uti; i++) {
+            if (!uti_decl_has_tag(&kUTIDecls[i], cls, tag)) continue;
+            if (conf[0] && !uti_conforms_cstr(kUTIDecls[i].uti, conf, 0)) continue;
+            return CFStringCreateWithCString(kCFAllocatorDefault, kUTIDecls[i].uti,
+                                             kCFStringEncodingUTF8);
+        }
+    }
+    return uti_create_dynamic(cls, tag, conf[0] ? conf : NULL);
+}
+
+CFArrayRef UTTypeCreateAllIdentifiersForTag(CFStringRef inTagClass,
+                                            CFStringRef inTag,
+                                            CFStringRef inConformingToUTI) {
+    if (!inTagClass || !inTag) return NULL;
+    char cls[128], tag[256], conf[256];
+    if (!cfstring_to_cstr(inTagClass, cls, sizeof(cls)) ||
+        !cfstring_to_cstr(inTag, tag, sizeof(tag))) {
+        return NULL;
+    }
+    conf[0] = '\0';
+    if (inConformingToUTI) {
+        cfstring_to_cstr(inConformingToUTI, conf, sizeof(conf));
+    }
+    CFMutableArrayRef arr = CFArrayCreateMutable(
+        kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!arr) return NULL;
+    if (tag[0] != '\0') {
+        for (size_t i = 0; kUTIDecls[i].uti; i++) {
+            if (!uti_decl_has_tag(&kUTIDecls[i], cls, tag)) continue;
+            if (conf[0] && !uti_conforms_cstr(kUTIDecls[i].uti, conf, 0)) continue;
+            CFStringRef s = CFStringCreateWithCString(
+                kCFAllocatorDefault, kUTIDecls[i].uti, kCFStringEncodingUTF8);
+            if (s) {
+                CFArrayAppendValue(arr, s);
+                CFRelease(s);
+            }
+        }
+    }
+    if (CFArrayGetCount(arr) == 0) {
+        CFStringRef dyn = uti_create_dynamic(cls, tag, conf[0] ? conf : NULL);
+        if (dyn) {
+            CFArrayAppendValue(arr, dyn);
+            CFRelease(dyn);
+        }
+    }
+    return arr;
+}
+
 CFStringRef UTTypeCopyPreferredTagWithClass(CFStringRef inUTI,
                                             CFStringRef inTagClass) {
     if (!inUTI || !inTagClass) return NULL;
-    char uti[128], cls[128];
+    char uti[1040], cls[128];
     if (!cfstring_to_cstr(inUTI, uti, sizeof(uti)) ||
         !cfstring_to_cstr(inTagClass, cls, sizeof(cls))) {
         return NULL;
     }
-    bool by_ext = (strcmp(cls, "public.filename-extension") == 0);
-    bool by_mime = (strcmp(cls, "public.mime-type") == 0);
-    for (size_t i = 0; kUTIMap[i].uti; i++) {
-        if (strcasecmp(kUTIMap[i].uti, uti) == 0) {
-            const char *val = by_ext ? kUTIMap[i].ext : (by_mime ? kUTIMap[i].mime : NULL);
-            if (val) {
-                return CFStringCreateWithCString(kCFAllocatorDefault, val,
-                                                 kCFStringEncodingUTF8);
-            }
+    if (strncasecmp(uti, "dyn.", 4) == 0) {
+        char dcls[128], dtag[256];
+        if (uti_decode_dynamic(uti, dcls, sizeof(dcls), dtag, sizeof(dtag), NULL, 0) &&
+            strcasecmp(dcls, cls) == 0) {
+            return CFStringCreateWithCString(kCFAllocatorDefault, dtag,
+                                             kCFStringEncodingUTF8);
         }
+        return NULL;
+    }
+    const uti_decl_t *d = uti_find_decl(uti);
+    const char *const *list = uti_tags_for_class(d, cls, NULL);
+    if (list && list[0]) {
+        return CFStringCreateWithCString(kCFAllocatorDefault, list[0],
+                                         kCFStringEncodingUTF8);
     }
     return NULL;
+}
+
+CFArrayRef UTTypeCopyAllTagsWithClass(CFStringRef inUTI,
+                                      CFStringRef inTagClass) {
+    if (!inUTI || !inTagClass) return NULL;
+    char uti[1040], cls[128];
+    if (!cfstring_to_cstr(inUTI, uti, sizeof(uti)) ||
+        !cfstring_to_cstr(inTagClass, cls, sizeof(cls))) {
+        return NULL;
+    }
+    if (strncasecmp(uti, "dyn.", 4) == 0) {
+        char dcls[128], dtag[256];
+        if (uti_decode_dynamic(uti, dcls, sizeof(dcls), dtag, sizeof(dtag), NULL, 0) &&
+            strcasecmp(dcls, cls) == 0) {
+            CFStringRef s = CFStringCreateWithCString(
+                kCFAllocatorDefault, dtag, kCFStringEncodingUTF8);
+            if (!s) return NULL;
+            const void *vals[1] = { s };
+            CFArrayRef arr = CFArrayCreate(kCFAllocatorDefault, vals, 1,
+                                           &kCFTypeArrayCallBacks);
+            CFRelease(s);
+            return arr;
+        }
+        return NULL;
+    }
+    const uti_decl_t *d = uti_find_decl(uti);
+    const char *const *list = uti_tags_for_class(d, cls, NULL);
+    if (!list || !list[0]) return NULL;
+    CFMutableArrayRef arr = CFArrayCreateMutable(
+        kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!arr) return NULL;
+    for (size_t i = 0; list[i]; i++) {
+        CFStringRef s = CFStringCreateWithCString(
+            kCFAllocatorDefault, list[i], kCFStringEncodingUTF8);
+        if (s) {
+            CFArrayAppendValue(arr, s);
+            CFRelease(s);
+        }
+    }
+    if (CFArrayGetCount(arr) == 0) {
+        CFRelease(arr);
+        return NULL;
+    }
+    return arr;
 }
 
 Boolean UTTypeEqual(CFStringRef inUTI1, CFStringRef inUTI2) {
@@ -999,44 +1348,45 @@ Boolean UTTypeEqual(CFStringRef inUTI1, CFStringRef inUTI2) {
 Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI) {
     if (!inUTI || !inConformsToUTI) return false;
     if (UTTypeEqual(inUTI, inConformsToUTI)) return true;
-    char u1[128], u2[128];
+    char u1[1040], u2[256];
     if (!cfstring_to_cstr(inUTI, u1, sizeof(u1)) ||
         !cfstring_to_cstr(inConformsToUTI, u2, sizeof(u2))) {
         return false;
     }
-    if (strcasecmp(u2, "public.item") == 0 || strcasecmp(u2, "public.data") == 0) {
-        return true;
-    }
-    if (strcasecmp(u1, "public.utf8-plain-text") == 0 &&
-        (strcasecmp(u2, "public.plain-text") == 0 || strcasecmp(u2, "public.text") == 0)) {
-        return true;
-    }
-    if (strcasecmp(u1, "com.apple.installer-package-archive") == 0 &&
-        (strcasecmp(u2, "public.archive") == 0 ||
-         strcasecmp(u2, "com.apple.installer-package") == 0)) {
-        return true;
-    }
-    if (strcasecmp(u1, "public.html") == 0 &&
-        (strcasecmp(u2, "public.text") == 0 || strcasecmp(u2, "public.content") == 0)) {
-        return true;
-    }
-    if ((strcasecmp(u1, "public.jpeg") == 0 || strcasecmp(u1, "public.png") == 0) &&
-        (strcasecmp(u2, "public.image") == 0 || strcasecmp(u2, "public.content") == 0)) {
-        return true;
-    }
-    if (strcasecmp(u1, "public.file-url") == 0 && strcasecmp(u2, "public.url") == 0) {
-        return true;
-    }
-    if (strcasecmp(u1, "com.apple.installer-meta-package") == 0 &&
-        (strcasecmp(u2, "com.apple.package") == 0 ||
-         strcasecmp(u2, "public.package") == 0 ||
-         strcasecmp(u2, "public.directory") == 0 ||
-         strcasecmp(u2, "public.archive") == 0 ||
-         strcasecmp(u2, "com.apple.installer-package") == 0 ||
-         strcasecmp(u2, "com.apple.installer-package-archive") == 0)) {
-        return true;
-    }
-    return false;
+    return uti_conforms_cstr(u1, u2, 0);
+}
+
+CFStringRef UTTypeCopyDescription(CFStringRef inUTI) {
+    if (!inUTI) return NULL;
+    char buf[256];
+    if (!cfstring_to_cstr(inUTI, buf, sizeof(buf))) return NULL;
+    const uti_decl_t *d = uti_find_decl(buf);
+    if (!d || !d->desc) return NULL;
+    return CFStringCreateWithCString(kCFAllocatorDefault, d->desc,
+                                     kCFStringEncodingUTF8);
+}
+
+CFStringRef UTCreateStringForOSType(OSType inOSType) {
+    UInt8 bytes[4];
+    bytes[0] = (UInt8)((inOSType >> 24) & 0xFFu);
+    bytes[1] = (UInt8)((inOSType >> 16) & 0xFFu);
+    bytes[2] = (UInt8)((inOSType >> 8) & 0xFFu);
+    bytes[3] = (UInt8)(inOSType & 0xFFu);
+    return CFStringCreateWithBytes(kCFAllocatorDefault, bytes, 4,
+                                   kCFStringEncodingMacRoman, false);
+}
+
+OSType UTGetOSTypeFromString(CFStringRef inString) {
+    if (!inString || CFGetTypeID(inString) != CFStringGetTypeID()) return 0;
+    CFIndex len = CFStringGetLength(inString);
+    if (len <= 0) return 0;
+    UInt8 bytes[4] = { 0, 0, 0, 0 };
+    CFIndex used = 0;
+    CFStringGetBytes(inString, CFRangeMake(0, len > 4 ? 4 : len),
+                     kCFStringEncodingMacRoman, 0, false, bytes, 4, &used);
+    if (used <= 0) return 0;
+    return ((OSType)bytes[0] << 24) | ((OSType)bytes[1] << 16) |
+           ((OSType)bytes[2] << 8) | (OSType)bytes[3];
 }
 
 /* =========================================================================
@@ -1375,13 +1725,15 @@ CFStringRef LSCopyDefaultRoleHandlerForContentType(CFStringRef inContentType,
     }
     if (!found[0]) {
         ls_ensure_initialized_locked();
-        for (size_t m = 0; kUTIMap[m].uti && !found[0]; m++) {
-            if (strcasecmp(kUTIMap[m].uti, uti) != 0) continue;
-            for (size_t i = 0; i < g_entry_count; i++) {
-                if (g_entries[i].bundle_id[0] &&
-                    strlist_contains_ci(&g_entries[i].extensions, kUTIMap[m].ext)) {
-                    snprintf(found, sizeof(found), "%s", g_entries[i].bundle_id);
-                    break;
+        const uti_decl_t *d = uti_find_decl(uti);
+        if (d) {
+            for (size_t m = 0; d->exts[m] && !found[0]; m++) {
+                for (size_t i = 0; i < g_entry_count; i++) {
+                    if (g_entries[i].bundle_id[0] &&
+                        strlist_contains_ci(&g_entries[i].extensions, d->exts[m])) {
+                        snprintf(found, sizeof(found), "%s", g_entries[i].bundle_id);
+                        break;
+                    }
                 }
             }
         }

@@ -151,16 +151,66 @@ extern "C" {
 
 extern const CFStringRef kUTTagClassFilenameExtension;
 extern const CFStringRef kUTTagClassMIMEType;
+extern const CFStringRef kUTTagClassNSPboardType;
+extern const CFStringRef kUTTagClassOSType;
 extern const CFStringRef kUTTypeItem;
 extern const CFStringRef kUTTypeContent;
+extern const CFStringRef kUTTypeCompositeContent;
 extern const CFStringRef kUTTypeData;
+extern const CFStringRef kUTTypeDirectory;
+extern const CFStringRef kUTTypeFolder;
+extern const CFStringRef kUTTypePackage;
+extern const CFStringRef kUTTypeBundle;
+extern const CFStringRef kUTTypeApplication;
+extern const CFStringRef kUTTypeApplicationBundle;
+extern const CFStringRef kUTTypeText;
 extern const CFStringRef kUTTypePlainText;
 extern const CFStringRef kUTTypeUTF8PlainText;
-extern const CFStringRef kUTTypeApplicationBundle;
+extern const CFStringRef kUTTypeUTF16PlainText;
+extern const CFStringRef kUTTypeUTF16ExternalPlainText;
+extern const CFStringRef kUTTypeRTF;
 extern const CFStringRef kUTTypeHTML;
-extern const CFStringRef kUTTypeFileURL;
+extern const CFStringRef kUTTypeXML;
+extern const CFStringRef kUTTypeJSON;
+extern const CFStringRef kUTTypeSourceCode;
+extern const CFStringRef kUTTypeScript;
+extern const CFStringRef kUTTypeShellScript;
+extern const CFStringRef kUTTypePythonScript;
+extern const CFStringRef kUTTypeCSource;
+extern const CFStringRef kUTTypeCHeader;
+extern const CFStringRef kUTTypeCPlusPlusSource;
+extern const CFStringRef kUTTypeCPlusPlusHeader;
+extern const CFStringRef kUTTypeObjectiveCSource;
+extern const CFStringRef kUTTypeObjectiveCPlusPlusSource;
+extern const CFStringRef kUTTypeJavaScript;
+extern const CFStringRef kUTTypePropertyList;
+extern const CFStringRef kUTTypePDF;
+extern const CFStringRef kUTTypeImage;
 extern const CFStringRef kUTTypeJPEG;
 extern const CFStringRef kUTTypePNG;
+extern const CFStringRef kUTTypeGIF;
+extern const CFStringRef kUTTypeTIFF;
+extern const CFStringRef kUTTypeBMP;
+extern const CFStringRef kUTTypeICO;
+extern const CFStringRef kUTTypeScalableVectorGraphics;
+extern const CFStringRef kUTTypeAudiovisualContent;
+extern const CFStringRef kUTTypeMovie;
+extern const CFStringRef kUTTypeVideo;
+extern const CFStringRef kUTTypeAudio;
+extern const CFStringRef kUTTypeQuickTimeMovie;
+extern const CFStringRef kUTTypeMPEG;
+extern const CFStringRef kUTTypeMPEG4;
+extern const CFStringRef kUTTypeMPEG4Audio;
+extern const CFStringRef kUTTypeMP3;
+extern const CFStringRef kUTTypeArchive;
+extern const CFStringRef kUTTypeZipArchive;
+extern const CFStringRef kUTTypeGNUZipArchive;
+extern const CFStringRef kUTTypeBzip2Archive;
+extern const CFStringRef kUTTypeURL;
+extern const CFStringRef kUTTypeFileURL;
+extern const CFStringRef kUTTypeSymLink;
+extern const CFStringRef kUTTypeAliasFile;
+extern const CFStringRef kUTTypeExecutable;
 
 /* Quarantine dictionary keys and type values (LSQuarantine.h ABI constants) */
 extern const CFStringRef kLSQuarantineAgentNameKey;
@@ -241,10 +291,20 @@ CFStringRef _Nullable LSCopyDefaultRoleHandlerForContentType(
 CFStringRef _Nullable UTTypeCreatePreferredIdentifierForTag(
     CFStringRef inTagClass, CFStringRef inTag,
     CFStringRef _Nullable inConformingToUTI);
+CFArrayRef _Nullable UTTypeCreateAllIdentifiersForTag(
+    CFStringRef inTagClass, CFStringRef inTag,
+    CFStringRef _Nullable inConformingToUTI);
 CFStringRef _Nullable UTTypeCopyPreferredTagWithClass(
+    CFStringRef inUTI, CFStringRef inTagClass);
+CFArrayRef _Nullable UTTypeCopyAllTagsWithClass(
     CFStringRef inUTI, CFStringRef inTagClass);
 Boolean UTTypeEqual(CFStringRef inUTI1, CFStringRef inUTI2);
 Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI);
+CFStringRef _Nullable UTTypeCopyDescription(CFStringRef inUTI);
+Boolean UTTypeIsDynamic(CFStringRef inUTI);
+Boolean UTTypeIsDeclared(CFStringRef inUTI);
+CFStringRef _Nullable UTCreateStringForOSType(OSType inOSType);
+OSType UTGetOSTypeFromString(CFStringRef inString);
 
 /* Bundle icon resolution & bounded in-memory LRU cache */
 struct CGImage;
