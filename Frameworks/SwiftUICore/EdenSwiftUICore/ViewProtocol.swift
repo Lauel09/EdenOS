@@ -170,18 +170,26 @@ private func _resolveExistentialView<V: View>(_ view: V, environment: Environmen
     resolveViewToLayoutNode(view, environment: environment)
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct _ConditionalContent<TrueContent: View, FalseContent: View>: View, _LayoutNodeConvertible {
-    public typealias Body = Never
+public struct _ConditionalContent<TrueContent, FalseContent> {
     public enum Storage {
         case trueContent(TrueContent)
         case falseContent(FalseContent)
     }
     public let storage: Storage
     public init(storage: Storage) { self.storage = storage }
-    public var body: Never { fatalError() }
+}
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension _ConditionalContent: View where TrueContent: View, FalseContent: View {
+    public typealias Body = Never
+    public var body: Never { fatalError() }
+}
+
+extension _ConditionalContent: _LayoutNodeConvertible where TrueContent: View, FalseContent: View {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         switch storage {
         case .trueContent(let v):
@@ -342,12 +350,28 @@ public struct Text: View, _LayoutNodeConvertible {
     public var alignment: TextAlignment = .leading
     public var lineLimit: Int? = nil
 
+    @_disfavoredOverload
     public init(_ content: String) {
         self.string = content
     }
 
     public init(verbatim content: String) {
         self.string = content
+    }
+
+    public init(
+        _ key: LocalizedStringKey,
+        tableName: String? = nil,
+        bundle: Bundle? = nil,
+        comment: StaticString? = nil
+    ) {
+        _ = comment
+        if let b = bundle {
+            let localized = b.localizedString(forKey: key.key, value: key.resolvedString, table: tableName)
+            self.string = localized == key.key ? key.resolvedString : localized
+        } else {
+            self.string = key.resolvedString
+        }
     }
 
     public var body: Never { fatalError() }
@@ -556,6 +580,124 @@ public struct _StrokedShapeView: View, _LayoutNodeConvertible {
     public var body: Never { fatalError() }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         .shape(kind, fill: nil, stroke: stroke, lineWidth: lineWidth)
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _ShapeView<Content: Shape, Style: ShapeStyle>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public var shape: Content
+    public var style: Style
+
+    public init(shape: Content, style: Style) {
+        self.shape = shape
+        self.style = style
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let fill = (style as? Color) ?? environment.foregroundColor ?? .primary
+        return .shape(shape._clipShapeKind, fill: fill, stroke: nil, lineWidth: 0)
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _StrokedShape<S: Shape>: Shape, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public var shape: S
+    public var style: StrokeStyle
+
+    public init(shape: S, style: StrokeStyle) {
+        self.shape = shape
+        self.style = style
+    }
+
+    public var body: Never { fatalError() }
+    public var _clipShapeKind: ClipShapeKind { shape._clipShapeKind }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        .shape(shape._clipShapeKind, fill: nil, stroke: environment.foregroundColor ?? .primary, lineWidth: style.lineWidth)
+    }
+}
+
+// MARK: - GeometryProxy, GeometryReader, Stack Layouts, VariadicView
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct GeometryProxy {
+    private let _size: CGSize
+    public let safeAreaInsets: EdgeInsets
+
+    public init(size: CGSize = .zero, safeAreaInsets: EdgeInsets = EdgeInsets()) {
+        self._size = size
+        self.safeAreaInsets = safeAreaInsets
+    }
+
+    public var size: CGSize { _size }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct GeometryReader<Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public var content: (GeometryProxy) -> Content
+
+    public init(@ViewBuilder content: @escaping (GeometryProxy) -> Content) {
+        self.content = content
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let proxy = GeometryProxy(size: CGSize(width: 320, height: 240))
+        return resolveViewToLayoutNode(content(proxy), environment: environment)
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _HStackLayout {
+    public var alignment: VerticalAlignment
+    public var spacing: CGFloat?
+
+    public init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil) {
+        self.alignment = alignment
+        self.spacing = spacing
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _VStackLayout {
+    public var alignment: HorizontalAlignment
+    public var spacing: CGFloat?
+
+    public init(alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil) {
+        self.alignment = alignment
+        self.spacing = spacing
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public enum _VariadicView {
+    @frozen
+    public struct Tree<Root, Content> {
+        public var root: Root
+        public var content: Content
+
+        public init(_ root: Root, @ViewBuilder content: () -> Content) {
+            self.root = root
+            self.content = content()
+        }
     }
 }
 

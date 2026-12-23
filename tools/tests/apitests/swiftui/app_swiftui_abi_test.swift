@@ -5,6 +5,7 @@
 // and core views compile and execute identically on host macOS SwiftUI and
 // EdenOS SwiftUI/SwiftUICore.
 
+import Darwin
 import Dispatch
 import Foundation
 import CoreGraphics
@@ -198,6 +199,43 @@ struct AppSwiftUIABITest {
             check("dispatch_time_advanced_by", false)
         }
         check("dispatch_time_advanced_never", dt0.advanced(by: .never) == dtFuture)
+
+        // 10. StrokeStyle
+        let defaultStroke = StrokeStyle()
+        check("stroke_style_default", defaultStroke.lineWidth == 1 && defaultStroke.lineCap == .butt && defaultStroke.lineJoin == .miter && defaultStroke.miterLimit == 10 && defaultStroke.dash.isEmpty && defaultStroke.dashPhase == 0)
+        let customStroke = StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .bevel, miterLimit: 4, dash: [6, 3], dashPhase: 1.5)
+        check("stroke_style_custom", customStroke.lineWidth == 2.5 && customStroke.lineCap == .round && customStroke.lineJoin == .bevel && customStroke.miterLimit == 4 && customStroke.dash == [6, 3] && customStroke.dashPhase == 1.5)
+        check("stroke_style_equatable", customStroke == StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .bevel, miterLimit: 4, dash: [6, 3], dashPhase: 1.5) && customStroke != defaultStroke)
+
+        // 11. LocalizedStringKey.StringInterpolation & Text(_:tableName:bundle:comment:)
+        let piVal: Double = 3.14159
+        let lskLiteral: LocalizedStringKey = "EdenOS"
+        let lskInterp: LocalizedStringKey = "Pi is \(piVal, specifier: "%.2f")"
+        check("lsk_equatable_literal", lskLiteral == LocalizedStringKey("EdenOS") && lskLiteral != LocalizedStringKey("Other"))
+        var explicitInterp = LocalizedStringKey.StringInterpolation(literalCapacity: 6, interpolationCount: 1)
+        explicitInterp.appendLiteral("Pi is ")
+        explicitInterp.appendInterpolation(piVal, specifier: "%.2f")
+        let lskFromInterp = LocalizedStringKey(stringInterpolation: explicitInterp)
+        check("lsk_string_interpolation_init", lskInterp != lskLiteral && lskFromInterp != lskLiteral)
+        let locText = Text(lskInterp, tableName: nil, bundle: nil, comment: "Formatted pi")
+        _ = locText
+        check("text_localized_key_init", isViewType(Text.self))
+
+        // 12. RangeReplaceableCollection.remove(atOffsets:) dynamic symbol resolution
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+        let removeOffsetsSym = dlsym(rtldDefault, "$sSm7SwiftUISMRzrlE6remove9atOffsetsy10Foundation8IndexSetV_tF")
+        check("remove_at_offsets_symbol_resolved", removeOffsetsSym != nil)
+
+        // 13. GeometryReader & _ConditionalContent
+        let reader = GeometryReader { proxy in
+            Text("w=\(Int(proxy.size.width))")
+        }
+        _ = reader
+        check("view_conformance_geometry_reader", isViewType(GeometryReader<Text>.self))
+        let condFirst: _ConditionalContent<Text, EmptyView> = ViewBuilder.buildEither(first: Text("yes"))
+        let condSecond: _ConditionalContent<Text, EmptyView> = ViewBuilder.buildEither(second: EmptyView())
+        _ = (condFirst, condSecond)
+        check("view_conformance_conditional_content", isViewType(_ConditionalContent<Text, EmptyView>.self))
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")

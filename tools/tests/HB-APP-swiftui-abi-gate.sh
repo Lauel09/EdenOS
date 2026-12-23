@@ -147,7 +147,17 @@ check_abi_exports() {
         '_$s7SwiftUI17VerticalAlignmentV6centerACvgZ' \
         '_$s7SwiftUI18RoundedCornerStyleO10continuousyA2CmFWC' \
         '_$s7SwiftUI5ColorVAA10ShapeStyleAAMc' \
-        '_$sxSg7SwiftUI4ViewA2bCRzlMc'
+        '_$sxSg7SwiftUI4ViewA2bCRzlMc' \
+        '_$s7SwiftUI11StrokeStyleVN' \
+        '_$s7SwiftUI10_ShapeViewVMn' \
+        '_$s7SwiftUI13_StrokedShapeVMn' \
+        '_$s7SwiftUI13GeometryProxyV4sizeSo6CGSizeVvg' \
+        '_$s7SwiftUI14GeometryReaderVyxGAA4ViewAAMc' \
+        '_$s7SwiftUI19_ConditionalContentVyxq_GAA4ViewA2aERzAaER_rlMc' \
+        '_$s7SwiftUI18LocalizedStringKeyV19stringInterpolationA2C0dG0V_tcfC' \
+        '_$sSd7SwiftUI18_FormatSpecifiableAAWP' \
+        '_$s7SwiftUI4TextV_9tableName6bundle7commentAcA18LocalizedStringKeyV_SSSgSo8NSBundleCSgs06StaticI0VSgtcfC' \
+        '_$sSm7SwiftUISMRzrlE6remove9atOffsetsy10Foundation8IndexSetV_tF'
     do
         if ! nm -gU "$_core_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUICore missing exported symbol $_sym" >&2
@@ -155,10 +165,21 @@ check_abi_exports() {
         fi
     done
 
-    if ! nm -gU "$_ui_bin" | grep -qF ' _$s7SwiftUI15ModifiedContentVyxq_GAA4ViewA2aERzAA0E8ModifierR_rlMc'; then
-        echo "ABI-FAIL [$_arch]: SwiftUI missing ModifiedContent:View conformance descriptor" >&2
-        _missing=1
-    fi
+    for _sym in \
+        '_$s7SwiftUI15ModifiedContentVyxq_GAA4ViewA2aERzAA0E8ModifierR_rlMc' \
+        '_$s7SwiftUI12_FrameLayoutVMn' \
+        '_$s7SwiftUI14_PaddingLayoutVAA12ViewModifierAAWP' \
+        '_$s7SwiftUI11_ClipEffectVMn' \
+        '_$s7SwiftUI16_OverlayModifierVMn' \
+        '_$s7SwiftUI19_BackgroundModifierVMn' \
+        '_$s7SwiftUI24_BackgroundStyleModifierVMn' \
+        '_$s7SwiftUI30_EnvironmentKeyWritingModifierVMn'
+    do
+        if ! nm -gU "$_ui_bin" | grep -qF " $_sym"; then
+            echo "ABI-FAIL [$_arch]: SwiftUI missing exported symbol $_sym" >&2
+            _missing=1
+        fi
+    done
 
     [ "$_missing" -eq 0 ] || gate_die "[$_arch] SwiftUI ABI symbol export check failed"
     gate_info "[$_arch] nm -gU _\$s7SwiftUI ABI symbol export check PASS"
@@ -323,14 +344,14 @@ with open(os.path.join(audit_dir, "coteditor.json")) as f:
 
 it_n = len(it.get("missing_by_library", {}).get("SwiftUI", []))
 ce_n = len(ce.get("missing_by_library", {}).get("SwiftUI", []))
-if it_n >= 93:
-    print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected < 93)", file=sys.stderr)
+if it_n != 0:
+    print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n >= 1352:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected < 1352)", file=sys.stderr)
+if ce_n >= 1152:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected < 1152)", file=sys.stderr)
     sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 93) coteditor_SwiftUI={ce_n} (was 1352)")
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1152)")
 PY
 }
 

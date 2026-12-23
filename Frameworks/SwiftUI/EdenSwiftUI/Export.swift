@@ -136,3 +136,118 @@ extension NSViewRepresentable {
 extension NSViewRepresentable where Coordinator == Void {
     public func makeCoordinator() -> Void { () }
 }
+
+// MARK: - Internal SwiftUI ViewModifier ABI Types
+
+@frozen
+public struct _FrameLayout: ViewModifier {
+    public let width: CGFloat?
+    public let height: CGFloat?
+    public let alignment: Alignment
+
+    public init(width: CGFloat? = nil, height: CGFloat? = nil, alignment: Alignment = .center) {
+        self.width = width
+        self.height = height
+        self.alignment = alignment
+    }
+
+    public func body(content: Content) -> some View {
+        content.frame(width: width, height: height, alignment: alignment)
+    }
+}
+
+@frozen
+public struct _PaddingLayout: ViewModifier {
+    public var edges: Edge.Set
+    public var insets: EdgeInsets?
+
+    public init(edges: Edge.Set = .all, insets: EdgeInsets?) {
+        self.edges = edges
+        self.insets = insets
+    }
+
+    public func body(content: Content) -> some View {
+        if let insets {
+            content.padding(insets)
+        } else {
+            content.padding(edges, nil)
+        }
+    }
+}
+
+@frozen
+public struct _ClipEffect<ClipShape: Shape>: ViewModifier {
+    public var shape: ClipShape
+    public var antialiased: Bool
+
+    public init(shape: ClipShape, antialiased: Bool = true) {
+        self.shape = shape
+        self.antialiased = antialiased
+    }
+
+    public func body(content: Content) -> some View {
+        content.clipShape(shape)
+    }
+}
+
+@frozen
+public struct _OverlayModifier<Overlay: View>: ViewModifier {
+    public var overlay: Overlay
+    public var alignment: Alignment
+
+    public init(overlay: Overlay, alignment: Alignment = .center) {
+        self.overlay = overlay
+        self.alignment = alignment
+    }
+
+    public func body(content: Content) -> some View {
+        content.overlay(alignment: alignment) { overlay }
+    }
+}
+
+@frozen
+public struct _BackgroundModifier<Background: View>: ViewModifier {
+    public var background: Background
+    public var alignment: Alignment
+
+    public init(background: Background, alignment: Alignment = .center) {
+        self.background = background
+        self.alignment = alignment
+    }
+
+    public func body(content: Content) -> some View {
+        content.background(alignment: alignment) { background }
+    }
+}
+
+@frozen
+public struct _BackgroundStyleModifier<Style: ShapeStyle>: ViewModifier {
+    public var style: Style
+
+    public init(style: Style) {
+        self.style = style
+    }
+
+    public func body(content: Content) -> some View {
+        if let color = style as? Color {
+            content.background(color)
+        } else {
+            content
+        }
+    }
+}
+
+@frozen
+public struct _EnvironmentKeyWritingModifier<Value>: ViewModifier {
+    public var keyPath: WritableKeyPath<EnvironmentValues, Value>
+    public var value: Value
+
+    public init(keyPath: WritableKeyPath<EnvironmentValues, Value>, value: Value) {
+        self.keyPath = keyPath
+        self.value = value
+    }
+
+    public func body(content: Content) -> some View {
+        content.environment(keyPath, value)
+    }
+}

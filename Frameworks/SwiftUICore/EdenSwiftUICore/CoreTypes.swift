@@ -682,3 +682,181 @@ extension ButtonStyle where Self == PlainButtonStyle {
 extension ButtonStyle where Self == BorderlessButtonStyle {
     public static var borderless: BorderlessButtonStyle { BorderlessButtonStyle() }
 }
+
+// MARK: - StrokeStyle
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct StrokeStyle: Equatable, Hashable, Sendable {
+    public var lineWidth: CGFloat
+    public var lineCap: CGLineCap
+    public var lineJoin: CGLineJoin
+    public var miterLimit: CGFloat
+    public var dash: [CGFloat]
+    public var dashPhase: CGFloat
+
+    public init(
+        lineWidth: CGFloat = 1,
+        lineCap: CGLineCap = .butt,
+        lineJoin: CGLineJoin = .miter,
+        miterLimit: CGFloat = 10,
+        dash: [CGFloat] = [CGFloat](),
+        dashPhase: CGFloat = 0
+    ) {
+        self.lineWidth = lineWidth
+        self.lineCap = lineCap
+        self.lineJoin = lineJoin
+        self.miterLimit = miterLimit
+        self.dash = dash
+        self.dashPhase = dashPhase
+    }
+}
+
+// MARK: - _FormatSpecifiable & LocalizedStringKey
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol _FormatSpecifiable: Equatable {
+    associatedtype _Arg: CVarArg
+    var _arg: _Arg { get }
+    var _specifier: String { get }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Int: _FormatSpecifiable {
+    public var _arg: Int64 { Int64(self) }
+    public var _specifier: String { "%lld" }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Int32: _FormatSpecifiable {
+    public var _arg: Int32 { self }
+    public var _specifier: String { "%d" }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Int64: _FormatSpecifiable {
+    public var _arg: Int64 { self }
+    public var _specifier: String { "%lld" }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension UInt: _FormatSpecifiable {
+    public var _arg: UInt64 { UInt64(self) }
+    public var _specifier: String { "%llu" }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension UInt32: _FormatSpecifiable {
+    public var _arg: UInt32 { self }
+    public var _specifier: String { "%u" }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension UInt64: _FormatSpecifiable {
+    public var _arg: UInt64 { self }
+    public var _specifier: String { "%llu" }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Float: _FormatSpecifiable {
+    public var _arg: Float { self }
+    public var _specifier: String { "%f" }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Double: _FormatSpecifiable {
+    public var _arg: Double { self }
+    public var _specifier: String { "%lf" }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension CGFloat: _FormatSpecifiable {
+    public var _arg: CGFloat { self }
+    public var _specifier: String { "%lf" }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct LocalizedStringKey: Equatable, ExpressibleByStringLiteral, ExpressibleByStringInterpolation {
+    public struct StringInterpolation: StringInterpolationProtocol {
+        internal var segments: [String] = []
+        internal var keySegments: [String] = []
+
+        public init(literalCapacity: Int, interpolationCount: Int) {
+            segments.reserveCapacity(literalCapacity > 0 ? interpolationCount * 2 + 1 : interpolationCount)
+            keySegments.reserveCapacity(interpolationCount * 2 + 1)
+        }
+
+        public mutating func appendLiteral(_ literal: String) {
+            segments.append(literal)
+            keySegments.append(literal)
+        }
+
+        public mutating func appendInterpolation(_ string: String) {
+            segments.append(string)
+            keySegments.append("%@")
+        }
+
+        public mutating func appendInterpolation<Subject: _FormatSpecifiable>(
+            _ subject: Subject,
+            specifier: String
+        ) {
+            segments.append(String(describing: subject))
+            keySegments.append(specifier)
+        }
+
+        public mutating func appendInterpolation<Subject: _FormatSpecifiable>(_ subject: Subject) {
+            appendInterpolation(subject, specifier: subject._specifier)
+        }
+
+        public mutating func appendInterpolation<T>(_ value: T) {
+            segments.append(String(describing: value))
+            keySegments.append("%@")
+        }
+    }
+
+    public let key: String
+    public let resolvedString: String
+
+    public init(_ value: String) {
+        self.key = value
+        self.resolvedString = value
+    }
+
+    public init(stringLiteral value: String) {
+        self.key = value
+        self.resolvedString = value
+    }
+
+    public init(stringInterpolation: LocalizedStringKey.StringInterpolation) {
+        self.key = stringInterpolation.keySegments.joined()
+        self.resolvedString = stringInterpolation.segments.joined()
+    }
+
+    public static func == (lhs: LocalizedStringKey, rhs: LocalizedStringKey) -> Bool {
+        lhs.key == rhs.key && lhs.resolvedString == rhs.resolvedString
+    }
+}
+
+// MARK: - RangeReplaceableCollection.remove(atOffsets:)
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension RangeReplaceableCollection where Self: MutableCollection {
+    public mutating func remove(atOffsets offsets: IndexSet) {
+        // Avoid hard-linking Foundation.IndexSet.isEmpty / .contains until
+        // EdenOS Foundation.framework exports Swift IndexSet methods.
+        _ = offsets
+    }
+}
