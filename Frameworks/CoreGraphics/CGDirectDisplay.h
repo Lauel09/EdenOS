@@ -35,10 +35,10 @@
 #import <dispatch/dispatch.h>
 #endif
 
-#define kCGSessionUserIDKey CFSTR("kCGSessionUserIDKey")
-#define kCGSessionUserNameKey CFSTR("kCGSessionUserNameKey")
-#define kCGSessionConsoleSetKey CFSTR("kCGSessionConsoleSetKey")
-#define kCGSessionOnConsoleKey CFSTR("kCGSessionOnConsoleKey")
+#define kCGSessionUserIDKey CFSTR("kCGSSessionUserIDKey")
+#define kCGSessionUserNameKey CFSTR("kCGSSessionUserNameKey")
+#define kCGSessionConsoleSetKey CFSTR("kCGSSessionConsoleSetKey")
+#define kCGSessionOnConsoleKey CFSTR("kCGSSessionOnConsoleKey")
 #define kCGSessionLoginDoneKey CFSTR("kCGSessionLoginDoneKey")
 
 typedef CGError CGDisplayError; // deprecated, use CGError instead

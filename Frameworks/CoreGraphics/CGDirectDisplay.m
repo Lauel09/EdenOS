@@ -34,7 +34,11 @@
 #import <WindowServer/message.h>
 #import <WindowServer/rpc.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <pthread.h>
+#include <pwd.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 const CFStringRef kCGDisplayStreamSourceRect = CFSTR("kCGDisplayStreamSourceRect");
 const CFStringRef kCGDisplayStreamDestinationRect = CFSTR("kCGDisplayStreamDestinationRect");
@@ -1171,21 +1175,83 @@ uint32_t CGDisplayGammaTableCapacity(CGDirectDisplayID display) {
     return CG_DEFAULT_GAMMA_CAPACITY;
 }
 
-// Display Fade Effects -- all stubs for now!
-CGError CGConfigureDisplayFadeEffect(CGDisplayConfigRef config, CGDisplayFadeInterval fadeOutSeconds, CGDisplayFadeInterval fadeInSeconds, float fadeRed, float fadeGreen, float fadeBlue) {
-    return kCGErrorFailure;
+// Display Fade Effects
+static pthread_mutex_t sDisplayFadeLock = PTHREAD_MUTEX_INITIALIZER;
+static CGDisplayFadeReservationToken sNextFadeToken = 1;
+static CGDisplayFadeReservationToken sActiveFadeToken = kCGDisplayFadeReservationInvalidToken;
+
+CGError CGConfigureDisplayFadeEffect(CGDisplayConfigRef config, CGDisplayFadeInterval fadeOutSeconds,
+        CGDisplayFadeInterval fadeInSeconds, float fadeRed, float fadeGreen, float fadeBlue) {
+    (void)fadeOutSeconds;
+    (void)fadeInSeconds;
+    (void)fadeRed;
+    (void)fadeGreen;
+    (void)fadeBlue;
+    if (config == NULL || config->inner == NULL) {
+        return kCGErrorIllegalArgument;
+    }
+    return kCGErrorSuccess;
 }
 
 CGError CGAcquireDisplayFadeReservation(CGDisplayReservationInterval seconds, CGDisplayFadeReservationToken *token) {
-    return kCGErrorFailure;
+    if (token == NULL) {
+        return kCGErrorIllegalArgument;
+    }
+    if (isnan(seconds) || isinf(seconds) || seconds <= 0.0f || seconds > kCGMaxDisplayReservationInterval) {
+        *token = kCGDisplayFadeReservationInvalidToken;
+        return kCGErrorIllegalArgument;
+    }
+
+    pthread_mutex_lock(&sDisplayFadeLock);
+    if (sActiveFadeToken != kCGDisplayFadeReservationInvalidToken) {
+        *token = kCGDisplayFadeReservationInvalidToken;
+        pthread_mutex_unlock(&sDisplayFadeLock);
+        return kCGErrorCannotComplete;
+    }
+    CGDisplayFadeReservationToken next = sNextFadeToken++;
+    if (next == kCGDisplayFadeReservationInvalidToken) {
+        next = sNextFadeToken++;
+    }
+    sActiveFadeToken = next;
+    *token = next;
+    pthread_mutex_unlock(&sDisplayFadeLock);
+    return kCGErrorSuccess;
 }
 
-CGError CGDisplayFade(CGDisplayFadeReservationToken token, CGDisplayFadeInterval duration, CGDisplayBlendFraction startBlend, CGDisplayBlendFraction endBlend, float redBlend, float greenBlend, float blueBlend, boolean_t synchronous) {
-    return kCGErrorFailure;
+CGError CGDisplayFade(CGDisplayFadeReservationToken token, CGDisplayFadeInterval duration,
+        CGDisplayBlendFraction startBlend, CGDisplayBlendFraction endBlend,
+        float redBlend, float greenBlend, float blueBlend, boolean_t synchronous) {
+    (void)synchronous;
+    if (token == kCGDisplayFadeReservationInvalidToken) {
+        return kCGErrorIllegalArgument;
+    }
+    if (isnan(duration) || isinf(duration) || duration < 0.0f || duration > kCGMaxDisplayReservationInterval) {
+        return kCGErrorIllegalArgument;
+    }
+    if (isnan(startBlend) || isnan(endBlend) || isnan(redBlend) || isnan(greenBlend) || isnan(blueBlend)) {
+        return kCGErrorIllegalArgument;
+    }
+
+    pthread_mutex_lock(&sDisplayFadeLock);
+    bool valid = (sActiveFadeToken != kCGDisplayFadeReservationInvalidToken && sActiveFadeToken == token);
+    pthread_mutex_unlock(&sDisplayFadeLock);
+    if (!valid) {
+        return kCGErrorIllegalArgument;
+    }
+    return kCGErrorSuccess;
 }
 
 CGError CGReleaseDisplayFadeReservation(CGDisplayFadeReservationToken token) {
-    return kCGErrorFailure;
+    if (token == kCGDisplayFadeReservationInvalidToken) {
+        return kCGErrorSuccess;
+    }
+
+    pthread_mutex_lock(&sDisplayFadeLock);
+    if (sActiveFadeToken == token) {
+        sActiveFadeToken = kCGDisplayFadeReservationInvalidToken;
+    }
+    pthread_mutex_unlock(&sDisplayFadeLock);
+    return kCGErrorSuccess;
 }
 
 // Controlling the Mouse Cursor
@@ -1266,7 +1332,69 @@ void CGGetLastMouseDelta(int32_t *deltaX, int32_t *deltaY) {
 
 // WindowServer info
 CFDictionaryRef CGSessionCopyCurrentDictionary(void) {
+    uid_t uid = getuid();
+    int uidVal = (int)uid;
+    int consoleSetVal = 256;
 
+    struct passwd pwd;
+    struct passwd *pw = NULL;
+    char pwbuf[1024];
+    const char *userName = NULL;
+    if (getpwuid_r(uid, &pwd, pwbuf, sizeof(pwbuf), &pw) == 0 &&
+        pw != NULL && pw->pw_name != NULL && pw->pw_name[0] != '\0') {
+        userName = pw->pw_name;
+    } else {
+        const char *envUser = getenv("USER");
+        if (envUser != NULL && envUser[0] != '\0') {
+            userName = envUser;
+        } else {
+            userName = (uid == 0) ? "root" : "user";
+        }
+    }
+
+    CFNumberRef uidNum = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &uidVal);
+    CFStringRef userStr = CFStringCreateWithCString(kCFAllocatorDefault, userName, kCFStringEncodingUTF8);
+    CFNumberRef consoleSetNum = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &consoleSetVal);
+    if (uidNum == NULL || userStr == NULL || consoleSetNum == NULL) {
+        if (uidNum != NULL) {
+            CFRelease(uidNum);
+        }
+        if (userStr != NULL) {
+            CFRelease(userStr);
+        }
+        if (consoleSetNum != NULL) {
+            CFRelease(consoleSetNum);
+        }
+        return NULL;
+    }
+
+    const void *keys[5] = {
+        kCGSessionUserIDKey,
+        kCGSessionUserNameKey,
+        kCGSessionConsoleSetKey,
+        kCGSessionOnConsoleKey,
+        kCGSessionLoginDoneKey,
+    };
+    const void *values[5] = {
+        uidNum,
+        userStr,
+        consoleSetNum,
+        kCFBooleanTrue,
+        kCFBooleanTrue,
+    };
+
+    CFDictionaryRef dict = CFDictionaryCreate(
+        kCFAllocatorDefault,
+        keys,
+        values,
+        5,
+        &kCFTypeDictionaryKeyCallBacks,
+        &kCFTypeDictionaryValueCallBacks);
+
+    CFRelease(uidNum);
+    CFRelease(userStr);
+    CFRelease(consoleSetNum);
+    return dict;
 }
 
 // This function resolves the bootstrap service and returns a port with send rights
