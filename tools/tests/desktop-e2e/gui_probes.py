@@ -3,8 +3,9 @@
 
 Mixed into gui_interact_driver.Desktop. The guest side is tools/tests/unittests/gui/guest_agent.c.
 
-EDEN_GUI_BREAK=popover,cost,settle,hid,panic (comma list) breaks one input on purpose, to show
-that the matching check can fail. A run with it set never records a pass.
+EDEN_GUI_BREAK=popover,cost,cost_window,settle,settle_window,steady,menu,dock_steady,wifi_popover,window_steady,pointer,micro_rel,long_drag,flick,p2_live_54,login_pointer,skylight_recover,audio_exercise,hid,panic
+(comma list) breaks one input on purpose, to show that the matching check can fail. A run with
+it set never records a pass.
 """
 import os
 import re
@@ -13,6 +14,7 @@ import time
 W, H = 1280, 800  # logical points
 PARK = (900, 655)
 SOUND = (1084, 13)
+WIFI = (1114, 13)
 SLIDER_Y = 104
 
 BROKEN = set(filter(None, os.environ.get("EDEN_GUI_BREAK", "").split(",")))
@@ -32,6 +34,34 @@ SETTLE_S = 0.4          # slider 0.07-0.12 s, window 0.00-0.12 s; before P2-LIVE
 WALLPAPER = (40, 250, 180, 450)  # left of the centred Settings window
 DOCK_SPAN = (480, 680, 756)      # x from, x to, y
 SLIDER_X = (1005, 1155)
+
+
+def crop_differs(a, b, threshold=40):
+    """True if any RGB byte in two equal-length crops differs by more than threshold."""
+    return len(a) != len(b) or any(abs(p - q) > threshold for p, q in zip(a, b))
+
+
+def find_broken_boxes(ref_boxes, now_boxes, threshold=40):
+    """Returns [(box_index, max_diff), ...] for every box whose pixels drifted past threshold."""
+    broken = []
+    for i, (ref, now) in enumerate(zip(ref_boxes, now_boxes)):
+        if len(ref) != len(now):
+            broken.append((i, 255))
+            continue
+        diff = max((abs(p - q) for p, q in zip(ref, now)), default=0)
+        if diff > threshold:
+            broken.append((i, diff))
+    return broken
+
+
+def evaluate_steadiness(opened, frames, broken, min_frames=15):
+    """True when the target visibly opened, enough frames were sampled, and 0 frames broke."""
+    return bool(opened) and frames >= min_frames and broken == 0
+
+
+def evaluate_settle(last_change_s, budget_s, moved):
+    """True when motion occurred and the screen stopped changing within budget_s after release."""
+    return bool(moved) and last_change_s <= budget_s
 
 
 class Probes:
@@ -224,10 +254,29 @@ class Probes:
                    0 < frames <= FRAMES_PER_MOVE * moves and per <= SLIDER_PIXELS * self.scale**2,
                    f"moves={moves} frames={frames} pixels_per_frame={per}")
 
+    def _drag_step(self, x0, y0, dx, dy):
+        """Short window drag used to simulate a late-draining drag backlog during watch()."""
+        self.q.move_abs(x0, y0)
+        self.q.button("left", True)
+        time.sleep(0.03)
+        for i in range(1, 5):
+            self.q.move_abs(x0 + dx * i / 4, y0 + dy * i / 4)
+            time.sleep(0.015)
+        self.release()
+
+    def _window_replay(self, x, y, dx=24, dy=12):
+        """Two-step late drag (out at 0.8s, back at 1.2s) so watch() always observes late motion."""
+        return (
+            (0.8, lambda: self._drag_step(x, y, dx, dy)),
+            (1.2, lambda: self._drag_step(x + dx, y + dy, -dx, -dy)),
+        )
+
     def settle_window(self):
         area, home = (0, 30, W, 700), self.org
         at, worst, motion, frames, pixels, full = home, 0.0, True, 0, 0, 0
-        for dx, dy in ((60, 30), (-60, -30)):
+        break_settle = bool({"settle", "settle_window"} & BROKEN)
+        break_cost = bool({"cost", "cost_window"} & BROKEN)
+        for leg, (dx, dy) in enumerate(((60, 30), (-60, -30))):
             x, y = at[0] + self.width / 2, at[1] + 14
             self.glide(x, y)
             time.sleep(0.8)
@@ -236,12 +285,18 @@ class Probes:
             start = self.crop(self.frame(), area, 2)
             self.q.button("left", True)
             time.sleep(0.05)
-            for i in range(1, 61):
-                self.q.move_abs(x + dx * i / 60, y + dy * i / 60)
+            steps = 220 if break_cost else 60
+            for i in range(1, steps + 1):
+                if break_cost and i <= 160:
+                    wobble = 20 if (i // 8) % 2 == 0 else -20
+                    self.q.move_abs(x + dx * i / steps + wobble, y + dy * i / steps)
+                else:
+                    self.q.move_abs(x + dx * i / steps, y + dy * i / steps)
                 time.sleep(1 / 60)
             self.release()
             self.pos = (x + dx, y + dy)
-            when, _, last = self.watch(area, 2.0)
+            later = self._window_replay(x + dx, y + dy) if (break_settle and leg == 0) else ()
+            when, _, last = self.watch(area, 2.0, later)
             after = self.stats()
             worst, motion = max(worst, when), motion and last != start
             frames += after["frames"] - before["frames"]
@@ -252,7 +307,7 @@ class Probes:
                 raise RuntimeError("the window did not report the end of its drag")
             at = (int(m[2]) / self.scale, int(m[3]) / self.scale)
         self.glide(*PARK)
-        self.check("settle-window", motion and worst <= SETTLE_S,
+        self.check("settle-window", evaluate_settle(worst, SETTLE_S, motion),
                    f"last_change={worst:.3f}s budget={SETTLE_S}s window_moved={motion}")
         per = pixels // max(1, frames)
         self.check("cost-window-drag",
@@ -260,3 +315,97 @@ class Probes:
                    f"moves=120 frames={frames} pixels_per_frame={per} full_repaints={full}")
         time.sleep(0.5)
         self.locate()
+
+    # --- pointer realism (P2-LIVE-50) ----------------------------------------
+    def pointer_realism(self):
+        """Drives the pointer like a hand: micro relative moves, long drag+settle, post-release flick."""
+        # 1. Small relative micro-steps onto a Dock tile, then 1px jitter without phantom status hover.
+        dock_box = (440, 660, 840, 790)
+        status_box = (1066, 2, 1170, 24)  # status icons only (excludes clock minute rollover)
+        tile_x, tile_y = 546, 756
+        start_x, start_y = tile_x - 32, tile_y - 32
+        self.glide(*PARK)
+        time.sleep(0.6)
+        status_ref = self.crop(self.frame(), status_box)
+        self.glide(start_x, start_y)
+        time.sleep(0.5)
+        idle_dock = self.crop(self.frame(), dock_box)
+        drop_rel = bool({"micro_rel", "pointer"} & BROKEN)
+        for _ in range(32):
+            self.move_rel(0 if drop_rel else self.scale, 0 if drop_rel else self.scale)
+        phantom = 0
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) * 3:
+            self.move_rel(0 if drop_rel else dx, 0 if drop_rel else dy)
+            time.sleep(0.04)
+            phantom += self.crop(self.frame(), status_box) != status_ref
+        time.sleep(0.35)
+        hover = self.crop(self.frame(), dock_box) != idle_dock
+        self.pos = (tile_x, tile_y)
+        self.glide(*PARK)
+        time.sleep(0.4)
+        self.check("pointer-micro-rel", hover and not phantom,
+                   f"dock_hover={hover} phantom_hover={phantom}/12")
+
+        # 2. Continuous multi-second window drag with settle-time check after release (P2-LIVE-47).
+        area = (0, 30, W, 700)
+        x, y = self.org[0] + self.width / 2, self.org[1] + 14
+        self.glide(x, y)
+        time.sleep(0.5)
+        n = len(self.log())
+        self.q.button("left", True)
+        time.sleep(0.05)
+        waypoints = ((0, 0), (50, 25), (50, -10), (-30, 20), (0, 0))
+        seen = set()
+        steps_per_seg = 65  # 4 * 65 / 60Hz ~= 4.3s continuous drag
+        for (ax, ay), (bx, by) in zip(waypoints, waypoints[1:]):
+            for i in range(1, steps_per_seg + 1):
+                cx = x + ax + (bx - ax) * i / steps_per_seg
+                cy = y + ay + (by - ay) * i / steps_per_seg
+                self.q.move_abs(cx, cy)
+                time.sleep(1 / 60)
+                if i % 20 == 0:
+                    seen.add(self.crop(self.frame(), area, 8))
+        self.release()
+        self.pos = (x, y)
+        later = self._window_replay(x, y) if ({"long_drag", "pointer", "settle"} & BROKEN) else ()
+        when, samples, _ = self.watch(area, 2.0, later)
+        m = self.wait_log(r"wm drag-end wid=(\d+) origin=\((-?\d+),(-?\d+)\)", n, 1)
+        drag_ended = bool(m and int(m[1]) == self.wid)
+        self.glide(*PARK)
+        self.check("pointer-long-drag-settle",
+                   drag_ended and len(seen) >= 4 and evaluate_settle(when, SETTLE_S, True),
+                   f"last_change={when:.3f}s budget={SETTLE_S}s frames_seen={len(seen)} "
+                   f"drag_end={drag_ended} samples={samples}")
+        time.sleep(0.4)
+        self.locate()
+
+        # 3. Quick flick straight after button release on a mouseUp-triggered control (P2-LIVE-43).
+        home = self.org
+        self.glide(*self.button(2, "centre", home))
+        self.q.button("left", True)
+        time.sleep(0.04)
+        if {"flick", "pointer"} & BROKEN:
+            # Drag off before release so the click is cancelled.
+            self.q.move_abs(*PARK)
+            time.sleep(0.02)
+            self.release()
+        else:
+            # Release on Zoom button, then flick away immediately with zero pause.
+            self.release()
+            self.q.move_abs(*PARK)
+        self.pos = PARK
+        landed = self.until(self.covers_edge, 1.5)
+        self.check("pointer-release-flick", landed, f"zoomed={landed}")
+        if landed:
+            self.settle()
+            self.org = (0, 0)
+            at = self.origin()
+            if at is not None:
+                self.press(*self.button(2, "centre", at))
+                self.glide(*PARK)
+                self.until(lambda: not self.covers_edge(), 3)
+                self.settle()
+            self.locate()
+        else:
+            self.glide(*PARK)
+            time.sleep(0.3)

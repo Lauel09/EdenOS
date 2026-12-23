@@ -143,6 +143,10 @@ else
     assert_current System/Library/Frameworks/IOKit.framework/Versions/A/IOKit Kernel/IOKitUser/hid.subproj
     KX=$(cd "$CSYS" && find System/Library/Extensions/EdenVirtIOHID.kext -type f -name EdenVirtIOHID | head -1)
     assert_current "${KX:-EdenVirtIOHID.kext}" Kernel/Extensions/EdenVirtIOHID
+    KX_GPU=$(cd "$CSYS" && find System/Library/Extensions/IOVirtIOGPU.kext -type f -name IOVirtIOGPU | head -1)
+    assert_current "${KX_GPU:-IOVirtIOGPU.kext}" Kernel/Extensions/IOVirtIOGPU
+    KX_HDA=$(cd "$CSYS" && find System/Library/Extensions/EdenIntelHDA.kext -type f -name EdenIntelHDA | head -1)
+    assert_current "${KX_HDA:-EdenIntelHDA.kext}" Kernel/Extensions/EdenIntelHDA
 
     step "Build UI programs from the working tree"
     mkdir -p "$OBJ/tools" "$BUILD/ccache"
@@ -167,7 +171,7 @@ else
         done
         set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$SYS" EDEN_SDKROOT="$SDK" RAVYN_SDKROOT="$SDK" \
             MAKEOBJDIRPREFIX="$OBJ" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
-        for d in Frameworks/AppKit Frameworks/CoreText CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer; do
+        for d in Frameworks/AppKit Frameworks/CoreText CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer CoreServices/loginwindow; do
             n=$(basename "$d")
             (bmake -C "$ROOT/$d" "$@" -j4 all > "$T/build-$n.log" 2>&1 || touch "$T/build-$n.fail") &
         done

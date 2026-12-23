@@ -215,6 +215,11 @@ from png_verify import write_checkpoint
 is_arm = (arch == "arm64")
 out = Path(out_dir)
 qemu_err = open(out / "qemu.err", "wb")
+# A killed gate must not orphan QEMU (it runs in its own session): turn
+# TERM/HUP into a normal exit so cleanup runs, with a group kill as backstop.
+import atexit, signal
+for _s in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(_s, lambda *_: sys.exit(143))
 proc = subprocess.Popen(
     qemu_cmd,
     stdin=subprocess.PIPE,
@@ -223,6 +228,7 @@ proc = subprocess.Popen(
     bufsize=0,
     start_new_session=True,
 )
+atexit.register(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
 watcher = SerialWatcher(proc, out / "serial.log")
 qmp = None
 checks = {}

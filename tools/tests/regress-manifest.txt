@@ -18,6 +18,8 @@ tier0 | UNIT-SKYLIGHT-SWITCHER | host | sh tools/fleet/verify-code.sh --asan too
 tier0 | UNIT-SKYLIGHT-ZORDER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live44_zorder_bleed_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-ALACRITTY | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/alacritty_chrome_crop_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
 tier0 | UNIT-SKYLIGHT-BEACON | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/beacon_hotkey_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-SKYLIGHT-P2-LIVE-39-42-43 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p2_live39_42_43_skylight_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-HIDD-P2-LIVE-43 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p2_live43_hidd_coalesce_test.c -- -IKernel/Extensions/IOHIDFamily/hidd -std=c11
 tier0 | GUI-PROBES-HOST     | host | sh tools/tests/HB-GUI-probes-host-gate.sh --arch both
 tier0 | UNIT-FREEDOM-PRIV   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/freedom/privacy_defaults_test.c -- -Iinclude -std=c11
 tier0 | APP-0-HOST-REF      | host | sh tools/tests/desktop-e2e/app-score.sh --host-ref
@@ -208,5 +210,6 @@ tier1 | P1-LIVE-56-loginwindow-relmouse | arm64 | sh tools/tests/HB-P1-LIVE-56-l
 tier1 | P1-LIVE-57-gpu-refresh-restore | arm64 | sh tools/tests/HB-P1-LIVE-57-gpu-refresh-restore-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-24-hexfiend-open | arm64 | sh tools/tests/HB-P0-LIVE-24-hexfiend-open-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-OPENGL-1 | arm64 | sh tools/tests/HB-APP-shared-cgl-iosurface-gate.sh --arch {ARCH}
+tier2 | P2-LIVE-49-launcher | arm64 | sh tools/tests/HB-P2-LIVE-49-launcher-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SWIFTUI-FINAL | arm64 | sh tools/tests/HB-APP-coteditor-swiftui-final-gate.sh --arch {ARCH}
 tier1 | APP-VLC-6-media-pipeline | arm64 | sh tools/tests/HB-APP-vlc-media-pipeline-gate.sh --arch {ARCH}

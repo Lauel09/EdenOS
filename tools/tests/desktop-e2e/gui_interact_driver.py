@@ -25,7 +25,10 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gui_probes import BROKEN, H, PARK, SLIDER_Y, SOUND, W, Probes  # noqa: E402
+from gui_probes import (  # noqa: E402
+    BROKEN, H, PARK, SLIDER_X, SLIDER_Y, SOUND, W, WIFI, Probes,
+    crop_differs, evaluate_steadiness, find_broken_boxes,
+)
 from qmp_driver import CRASH_PATTERNS, PANIC_PATTERNS, QMPDriver  # noqa: E402
 
 MEDIAN_MS, P90_MS = 150, 400
@@ -37,6 +40,9 @@ DOCK_TILES = (604, 546, 662, 488)  # Settings first
 DOCK_SHIFT = 29  # a minimized window adds a tile, which moves the others left by half a tile
 EMBLEM = (14, 13)
 SOUND_LABELS = ((987, 42, 1030, 57), (965, 76, 1047, 90), (1040, 140, 1130, 159), (965, 181, 1140, 215))
+MENU_BOXES = ((20, 42, 180, 62), (20, 96, 180, 116), (20, 210, 180, 230))
+DOCK_HOVER_BOXES = ((522, 680, 570, 712), (520, 728, 572, 772))
+WIFI_LABELS = ((1000, 44, 1120, 62), (1000, 90, 1220, 114), (1000, 160, 1220, 190))
 STATUS = (1066, 2, 1278, 24)
 # Open bugs: check-name prefix -> ticket in Docs/fleet/HARD-BLOCKERS.md. They are reported but
 # do not fail the gate. Only the Coordinator adds a line; whoever closes the ticket removes it.
@@ -366,6 +372,190 @@ class Desktop(Probes):
                    f"opened={opened} frames={frames} broken={broken}"
                    + (f" first_broken(box,max_diff)={sorted(first_bad)}" if first_bad else ""))
 
+    def steady_check(self, name, boxes, open_fn, step_fn, close_fn, break_keys,
+                     seconds=4.0, min_frames=15, threshold=40, detect_close_fn=None):
+        """Per-frame steadiness probe with mandatory disappearance detector self-check."""
+        def crops():
+            frame = self.frame()
+            return [self.crop(frame, box, 2) for box in boxes]
+
+        inject = bool(set(break_keys) & BROKEN)
+        det_close = detect_close_fn or close_fn
+
+        # 1. Detector self-check: must see every box disappear when the target closes.
+        self.glide(*PARK)
+        open_fn()
+        time.sleep(0.6)
+        ref = crops()
+        frames = broken = 0
+        while frames < 10:
+            if frames == 3 and not inject:
+                det_close()
+                time.sleep(0.5)
+            now = crops()
+            frames += 1
+            broken += bool(find_broken_boxes(ref, now, threshold))
+        blind = [i for i, (a, b) in enumerate(zip(ref, now)) if not crop_differs(a, b, threshold)]
+        self.check(f"{name}-detector", broken > 0 and not blind,
+                   f"after closing: broken={broken}/10 boxes_that_missed_it={blind}")
+        if inject:
+            det_close()
+        time.sleep(0.4)
+
+        # 2. Per-frame steadiness loop: 0 broken frames while driving the pointer.
+        self.glide(*PARK)
+        closed = crops()
+        open_fn()
+        time.sleep(0.6)
+        ref = crops()
+        ref_shot = (self.shots / f"frame{self.scale}.ppm").read_bytes()
+        opened = all(crop_differs(c, r, 15) for c, r in zip(closed, ref))
+        frames = broken = 0
+        first_bad = []
+        end = time.monotonic() + seconds
+        while opened and time.monotonic() < end:
+            if frames == 3 and inject:
+                det_close()
+                time.sleep(0.35)
+            else:
+                step_fn(frames)
+            now = crops()
+            frames += 1
+            bad = find_broken_boxes(ref, now, threshold)
+            if bad:
+                broken += 1
+                if broken == 1:
+                    first_bad = bad
+                    shot = self.shots / f"frame{self.scale}.ppm"
+                    shot.replace(self.shots / f"broken-{name}-{self.scale}x.ppm")
+                    (self.shots / f"ref-{name}-{self.scale}x.ppm").write_bytes(ref_shot)
+        close_fn()
+        self.glide(*PARK)
+        time.sleep(0.4)
+        self.check(f"{name}-steady", evaluate_steadiness(opened, frames, broken, min_frames),
+                   f"opened={opened} frames={frames} broken={broken}"
+                   + (f" first_broken(box,max_diff)={first_bad}" if first_bad else ""))
+
+    def steadiness(self):
+        """P2-LIVE-51: per-frame steadiness across menu, Dock hover+tooltip, Wi-Fi popover, window drag."""
+        # 1. Menu bar dropdown (Eden menu)
+        self.steady_check(
+            "menu-dropdown", MENU_BOXES,
+            open_fn=lambda: self.press(*EMBLEM),
+            step_fn=lambda f: self.q.move_abs(260 + (f * 7) % 40, 120),
+            close_fn=lambda: self.q.press_esc(),
+            break_keys=("menu", "steady"),
+        )
+
+        # 2. Dock hover & tooltip
+        self.steady_check(
+            "dock-hover", DOCK_HOVER_BOXES,
+            open_fn=lambda: self.glide(DOCK_TILES[1], DOCK_Y),
+            step_fn=lambda f: self.q.move_abs(DOCK_TILES[1], DOCK_Y + (f % 3) - 1),
+            close_fn=lambda: self.glide(*PARK),
+            break_keys=("dock_steady", "steady"),
+        )
+
+        # 3. Other status popover (Wi-Fi)
+        self.steady_check(
+            "wifi-popover", WIFI_LABELS,
+            open_fn=lambda: self.press(*WIFI),
+            step_fn=lambda f: self.q.move_abs(1160 + (f * 7) % 60, 50),
+            close_fn=lambda: self.q.press_esc(),
+            break_keys=("wifi_popover", "steady"),
+        )
+
+        # 4. Window drag chrome steadiness (horizontal drag dx in [0, 30], dy = 0)
+        ox, oy = self.org
+        win_boxes = (
+            (ox + 115, oy + 6, ox + 185, oy + 24),
+            (ox + 560, oy + 6, ox + 640, oy + 24),
+            (ox + 680, oy + 6, ox + 750, oy + 24),
+        )
+
+        def win_crops():
+            frame = self.frame()
+            return [self.crop(frame, box, 2) for box in win_boxes]
+
+        inject = bool({"window_steady", "steady"} & BROKEN)
+        # Detector self-check: minimize window at frame 3 and confirm all 3 chrome boxes see it.
+        self.glide(*PARK)
+        time.sleep(0.3)
+        ref = win_crops()
+        frames = broken = 0
+        minimized = False
+        while frames < 10:
+            if frames == 3 and not inject:
+                self.press(*self.button(1, "centre", self.org))
+                self.glide(*PARK)
+                self.until(lambda: not self.title_shown(), 1.5)
+                time.sleep(0.3)
+                minimized = True
+            now = win_crops()
+            frames += 1
+            broken += bool(find_broken_boxes(ref, now, 40))
+        blind = [i for i, (a, b) in enumerate(zip(ref, now)) if not crop_differs(a, b, 40)]
+        self.check("window-drag-detector", broken > 0 and not blind,
+                   f"after minimizing: broken={broken}/10 boxes_that_missed_it={blind}")
+        if minimized:
+            self.open_settings(new=False)
+            self.until(self.title_shown, 3)
+            time.sleep(0.4)
+            self.locate()
+
+        # Steadiness during live horizontal drag
+        ox, oy = self.org
+        win_boxes = (
+            (ox + 115, oy + 6, ox + 185, oy + 24),
+            (ox + 560, oy + 6, ox + 640, oy + 24),
+            (ox + 680, oy + 6, ox + 750, oy + 24),
+        )
+        drag_x, drag_y = ox + self.width / 2, oy + 14
+        self.glide(drag_x, drag_y)
+        self.q.button("left", True)
+        time.sleep(0.2)
+        ref = win_crops()
+        ref_shot = (self.shots / f"frame{self.scale}.ppm").read_bytes()
+        frames = broken = 0
+        first_bad = []
+        minimized = False
+        end = time.monotonic() + 4.0
+        while time.monotonic() < end:
+            if frames == 3 and inject:
+                self.release()
+                self.press(*self.button(1, "centre", self.org))
+                self.glide(*PARK)
+                self.until(lambda: not self.title_shown(), 1.5)
+                minimized = True
+            elif not minimized:
+                phase = frames % 20
+                dx = (phase if phase <= 10 else 20 - phase) * 3
+                self.q.move_abs(drag_x + dx, drag_y)
+            now = win_crops()
+            frames += 1
+            bad = find_broken_boxes(ref, now, 40)
+            if bad:
+                broken += 1
+                if broken == 1:
+                    first_bad = bad
+                    shot = self.shots / f"frame{self.scale}.ppm"
+                    shot.replace(self.shots / f"broken-window-drag-{self.scale}x.ppm")
+                    (self.shots / f"ref-window-drag-{self.scale}x.ppm").write_bytes(ref_shot)
+        if not minimized:
+            self.q.move_abs(drag_x, drag_y)
+            self.release()
+            self.pos = (drag_x, drag_y)
+        else:
+            self.open_settings(new=False)
+            self.until(self.title_shown, 3)
+            time.sleep(0.4)
+        self.glide(*PARK)
+        time.sleep(0.4)
+        self.locate()
+        self.check("window-drag-steady", evaluate_steadiness(True, frames, broken, 15),
+                   f"frames={frames} broken={broken}"
+                   + (f" first_broken(box,max_diff)={first_bad}" if first_bad else ""))
+
     def move_rel(self, dx, dy):
         self.q.execute("input-send-event", {"events": [
             {"type": "rel", "data": {"axis": "x", "value": dx}},
@@ -460,6 +650,142 @@ class Desktop(Probes):
         self.glide(*PARK)
         self.check("click-after-restore", self.until(self.covers_edge, 3))
 
+    # --- P2-LIVE-54: audio, lock/login by pointer, SkyLightServer recovery ---
+    def _focus_terminal(self):
+        """Brings Alacritty to front via its Dock tile and focuses its terminal surface."""
+        self.press(DOCK_TILES[3], DOCK_Y)
+        time.sleep(0.6)
+        self.press(W / 2, H / 2)
+        time.sleep(0.3)
+
+    def _run_terminal_cmd(self, cmd, pattern, timeout=10.0):
+        """Types a shell command into Alacritty and waits for pattern on the serial console."""
+        for attempt in range(2):
+            if attempt > 0:
+                self._focus_terminal()
+            n = len(self.log())
+            self.q.type_text(cmd + "\n")
+            m = self.wait_log(pattern, n, timeout)
+            if m:
+                return m, self.log()[n:]
+        return None, ""
+
+    def p2_live_54(self):
+        """P2-LIVE-54 driver exercises: audio-exercise, login-pointer, skylight-recover."""
+        # 1. Audio exercise: EdenIntelHDA ready + SystemUIServer sound slider + HB-L6-audio-probe.
+        break_audio = bool({"audio_exercise", "p2_live_54"} & BROKEN)
+        hda_ready = "EdenIntelHDA: ready" in self.log()
+        slider_box = (960, SLIDER_Y - 10, 1180, SLIDER_Y + 10)
+        self.glide(*PARK)
+        self.press(*SOUND)
+        time.sleep(0.6)
+        slider_before = self.crop(self.frame(), slider_box, 2)
+        self.glide(SLIDER_X[0] + 20, SLIDER_Y)
+        self.q.button("left", True)
+        time.sleep(0.05)
+        for x in (SLIDER_X[0] + 60, SLIDER_X[1] - 20, sum(SLIDER_X) // 2):
+            self.q.move_abs(x, SLIDER_Y)
+            time.sleep(0.08)
+        self.release()
+        self.pos = (sum(SLIDER_X) // 2, SLIDER_Y)
+        time.sleep(0.3)
+        slider_after = self.crop(self.frame(), slider_box, 2)
+        slider_moved = slider_after != slider_before
+        self.q.press_esc()
+        self.glide(*PARK)
+        time.sleep(0.4)
+
+        self._focus_terminal()
+        if break_audio:
+            aud_cmd = "echo P54_AUD_RC=1 > /dev/console"
+        else:
+            aud_cmd = "/usr/local/bin/HB-L6-audio-probe > /dev/console 2>&1; echo P54_AUD_RC=$? > /dev/console"
+        m_aud, aud_out = self._run_terminal_cmd(aud_cmd, r"P54_AUD_RC=(\d+)", timeout=20.0)
+        aud_rc = int(m_aud.group(1)) if m_aud else -1
+        probe_pass = (aud_rc == 0) and ("HB-L6-AUDIO-PROBE-PASS" in aud_out)
+        full_log = self.log()
+        hda_bad = [p for p in ("EdenIntelHDA: error", "HDA reset failed", "spinlock timeout") if p in full_log]
+        self.check("audio-exercise", slider_moved and probe_pass and not hda_bad,
+                   f"hda_boot_log={hda_ready} slider_moved={slider_moved} probe_rc={aud_rc} "
+                   f"probe_pass={probe_pass} hda_bad={hda_bad}")
+
+        # 2. Lock/login by pointer: Ctrl+Cmd+Q, click password field, type 'eden' + Return.
+        break_login = bool({"login_pointer", "p2_live_54"} & BROKEN)
+        bar_box = (8, 2, 220, 22)
+        self.glide(*PARK)
+        time.sleep(0.4)
+        bar_before = self.crop(self.frame(), bar_box, 2)
+        n_lock = len(self.log())
+        self.q.ctrl_cmd_q()
+        locked = self.wait_log(r"LOGINWINDOW: lock screen active", n_lock, 8) is not None
+        time.sleep(0.8)  # past 350ms lock_guard_until_ms
+        bar_hidden = crop_differs(bar_before, self.crop(self.frame(), bar_box, 2), 15)
+        n_unlock = len(self.log())
+        self.press(640, 538)  # lockscreen password pill center (1280x800 logical)
+        time.sleep(0.2)
+        self.q.type_text("wrongpass" if break_login else "eden")
+        self.q.press_return()
+        unlocked = self.wait_log(r"LOGINWINDOW: screen unlocked user=eden", n_unlock, 6) is not None
+        time.sleep(0.8)
+        bar_restored = not crop_differs(bar_before, self.crop(self.frame(), bar_box, 2), 25)
+        self.check("login-pointer", locked and bar_hidden and unlocked and bar_restored,
+                   f"locked={locked} bar_hidden={bar_hidden} unlocked={unlocked} bar_restored={bar_restored}")
+        if not unlocked:
+            # Recover desktop after fault-injected wrong password so remaining checks can run.
+            time.sleep(0.5)
+            n_rec = len(self.log())
+            self.press(640, 538)
+            time.sleep(0.2)
+            self.q.type_text("eden")
+            self.q.press_return()
+            self.wait_log(r"LOGINWINDOW: screen unlocked user=eden", n_rec, 6)
+            time.sleep(0.8)
+
+        # 3. SkyLightServer kill & launchd recovery.
+        break_sky = bool({"skylight_recover", "p2_live_54"} & BROKEN)
+        self._focus_terminal()
+        m_old, _ = self._run_terminal_cmd(
+            "echo P54_SKY_OLD $(ps -axo pid,command | grep SkyLightServer | grep -v grep) > /dev/console",
+            r"P54_SKY_OLD\s+(\d+)", timeout=8.0,
+        )
+        old_pid = int(m_old.group(1)) if m_old else None
+        stopped = False
+        if not break_sky:
+            n_stop = len(self.log())
+            self.q.type_text("launchctl stop com.apple.WindowServer > /dev/console 2>&1\n")
+            stopped = self.wait_log(r"com\.apple\.WindowServer: Stopping job", n_stop, 8) is not None
+            time.sleep(3.0)
+        shell_ok = self.until(lambda: all(s in self.procs() for s in SHELL), 12)
+        self._focus_terminal()
+        m_new, _ = self._run_terminal_cmd(
+            "echo P54_SKY_NEW $(ps -axo pid,command | grep SkyLightServer | grep -v grep) > /dev/console",
+            r"P54_SKY_NEW\s+(\d+)", timeout=8.0,
+        )
+        new_pid = int(m_new.group(1)) if m_new else None
+        respawned = bool(old_pid and new_pid and new_pid != old_pid)
+        st1 = self.stats()
+        self.glide(*PARK)
+        time.sleep(0.4)
+        dock_box = (440, 660, 840, 790)
+        dock_idle = self.crop(self.frame(), dock_box, 4)
+        self.glide(DOCK_TILES[1], DOCK_Y)
+        dock_ok = self.until(lambda: self.crop(self.frame(), dock_box, 4) != dock_idle, 2.0)
+        self.glide(*PARK)
+        time.sleep(0.3)
+        menu_box = (8, 34, 200, 200)
+        before_menu = self.crop(self.frame(), menu_box, 4)
+        self.press(*EMBLEM)
+        menu_ok = self.until(lambda: self.crop(self.frame(), menu_box, 4) != before_menu, 1.5)
+        self.q.press_esc()
+        self.glide(*PARK)
+        time.sleep(0.4)
+        st2 = self.stats()
+        frames_delta = st2["frames"] - st1["frames"]
+        self.check("skylight-recover",
+                   stopped and respawned and shell_ok and frames_delta > 0,
+                   f"old_pid={old_pid} new_pid={new_pid} stopped={stopped} shell_ok={shell_ok} "
+                   f"dock_ok={dock_ok} menu_ok={menu_ok} frames_delta={frames_delta}")
+
     def finish(self):
         procs = self.procs()
         for name in SHELL:
@@ -490,12 +816,15 @@ def main():
             d.speed()
             a.speed_done.touch()
         d.popover()
+        d.steadiness()
         d.relative()
         d.cost()
         d.settle_slider()
         d.settle_window()
+        d.pointer_realism()
         d.hid()
         d.clicks()
+        d.p2_live_54()
         d.finish()
         if a.nsevent:
             d.nsevent(a.nsevent)

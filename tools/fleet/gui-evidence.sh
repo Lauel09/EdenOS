@@ -9,6 +9,9 @@
 #   gui   UI code            needs a full gate pass (build + live desktop at 1x and 2x)
 #   build existing headers   need at least a --build-only pass (every UI consumer compiles)
 #
+# While ../build/gui-gate/paused exists, UI code needs only a --build-only pass: the user checks
+# the live desktop by hand. Delete that file to require the full gate again.
+#
 # Usage:
 #   gui-evidence.sh snapshot                      print "<blob> <path>" for the working tree
 #   gui-evidence.sh record <gui|build> <snapshot> store a pass (called by the gate only)
@@ -24,9 +27,13 @@ STORE="${EDEN_GUI_EVIDENCE_DIR:-$ROOT/../build/gui-gate/passed}"
 GATE="sh tools/tests/HB-GUI-interact-gate.sh --arch arm64"
 
 GUI_DIRS="CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer
-CoreServices/SystemSettings Frameworks/AppKit Frameworks/CoreText Kernel/IOKitUser/hid.subproj
-Kernel/Extensions/IOHIDFamily Kernel/Extensions/EdenVirtIOHID include/eden/HarmonyMetrics.h
-tools/tests/HB-GUI-interact-gate.sh tools/tests/desktop-e2e/gui_interact_driver.py"
+CoreServices/SystemSettings CoreServices/loginwindow Frameworks/AppKit Frameworks/CoreText
+Kernel/IOKitUser/hid.subproj Kernel/Extensions/IOHIDFamily Kernel/Extensions/EdenVirtIOHID
+Kernel/Extensions/IOVirtIOGPU Kernel/Extensions/EdenIntelHDA include/eden/HarmonyMetrics.h
+tools/qemu/eden-desktop.sh tools/tests/HB-GUI-interact-gate.sh
+tools/tests/desktop-e2e/gui_interact_driver.py tools/tests/desktop-e2e/gui_probes.py
+tools/tests/desktop-e2e/panic_capture.py tools/tests/desktop-e2e/build-gui-probes.sh
+tools/tests/desktop-e2e/guest_agent.c"
 GUI_RE="^($(printf '%s' "$GUI_DIRS" | tr '\n ' '||' | sed 's/\./\\./g'))(/|\$)"
 HDR_RE='^(Frameworks|PrivateFrameworks|include/eden)/.*\.(h|hpp)$'
 SKIP_RE='\.(md|txt)$|(^|/)buildstamp\.h$'
@@ -73,9 +80,11 @@ check() {
     awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/gui" "$T/want" > "$T/wgui"
     awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/hdr" "$T/want" > "$T/whdr"
     rc=0
+    LEVELS="gui" HOW="(about 2 min): $GATE"
+    [ ! -f "$ROOT/../build/gui-gate/paused" ] || { LEVELS="gui build" HOW="(under 1 min): $GATE --build-only"; }
     if [ -s "$T/wgui" ]; then
-        M=$(uncovered "$T/wgui" "gui")
-        [ -z "$M" ] || { rc=1; printf 'No desktop-gate pass covers this UI code:\n%s\nRun (about 2 min): %s\n' "$M" "$GATE" >&2; }
+        M=$(uncovered "$T/wgui" "$LEVELS")
+        [ -z "$M" ] || { rc=1; printf 'No desktop-gate pass covers this UI code:\n%s\nRun %s\n' "$M" "$HOW" >&2; }
     fi
     if [ -s "$T/whdr" ]; then
         M=$(uncovered "$T/whdr" "gui build")

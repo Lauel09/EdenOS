@@ -226,6 +226,7 @@ static int32_t g_cursor_x = (int32_t)(CA_DEFAULT_DISP_WIDTH / 2);
 static int32_t g_cursor_y = (int32_t)(CA_DEFAULT_DISP_HEIGHT / 2);
 static int g_cursor_initialized = 0;
 static uint32_t g_cursor_btn = 0;
+static sls_ptr_transition_queue_t g_ptr_transitions;
 static int g_cursor_visible = 1;
 static uint8_t g_cursor_bitmap[CA_CURSOR_MAX * CA_CURSOR_MAX * 4];
 static int g_cursor_bw = 0;
@@ -942,6 +943,7 @@ static void wm_clear_window_pointer_state_locked(uint32_t wid) {
         g_resize_wid = 0;
     if (g_grab_wid == wid)
         wm_clear_grab_locked();
+    sls_ptr_queue_drop_wid(&g_ptr_transitions, wid);
 }
 
 #define WM_PRESS_LINGER_NS 300000000LL
@@ -969,6 +971,7 @@ static void wm_on_shield_activated_locked(void) {
     g_hover_traffic_wid = 0;
     g_hover_traffic_part = 0;
     wm_clear_grab_locked();
+    memset(&g_ptr_transitions, 0, sizeof(g_ptr_transitions));
 }
 
 static void wm_recompute_focus_locked(void) {
@@ -2489,17 +2492,16 @@ static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
             rep.closed_by_wm = (uint32_t)s->closed_by_wm;
             rep.z_order = s->z_order;
         }
-        rep.cursor_x = g_cursor_x;
-        rep.cursor_y = g_cursor_y;
+        uint32_t live_btn = g_cursor_btn;
         if (req->wid != 0 && ((g_drag_wid != 0 && g_drag_wid != req->wid) ||
                               (g_resize_wid != 0 && g_resize_wid != req->wid) ||
                               (g_grab_wid != 0 && g_grab_wid != req->wid))) {
-            rep.cursor_btn = g_cursor_btn & ~1u;
-        } else {
-            rep.cursor_btn = g_cursor_btn;
+            live_btn = g_cursor_btn & ~1u;
         }
+        (void)sls_ptr_queue_pop_or_live(&g_ptr_transitions, req->wid, g_cursor_x, g_cursor_y,
+                                        live_btn, (uint32_t)g_event_seq, &rep.cursor_x,
+                                        &rep.cursor_y, &rep.cursor_btn, &rep.event_seq);
         rep.focused_wid = g_focused_wid;
-        rep.event_seq = (uint32_t)g_event_seq;
         struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
         if (fw != NULL && fw->onscreen && fw->title[0] != '\0')
             strncpy(rep.active_title, fw->title, CA_TITLE_MAX - 1);
@@ -2609,6 +2611,7 @@ static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
 
     pthread_mutex_lock(&g_wlock);
     rep.focused_wid = g_focused_wid;
+    sls_zorder_item_t zitems[CA_WIN_LIST_MAX];
     uint32_t n = 0;
     for (int i = 0; i < MAX_WIN && n < CA_WIN_LIST_MAX; i++) {
         struct swin *s = &g_wins[i];
@@ -2616,7 +2619,21 @@ static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
             continue;
         if (s->menubar_extra || s->level >= 20)
             continue;
-        ca_win_info_t *wi = &rep.wins[n++];
+        zitems[n++] = (sls_zorder_item_t){.wid = s->wid,
+                                          .app_id = (uint64_t)i,
+                                          .level = s->level,
+                                          .z_order = s->z_order,
+                                          .onscreen = s->onscreen,
+                                          .minimized = s->minimized,
+                                          .closed_by_wm = s->closed_by_wm,
+                                          .menubar_extra = s->menubar_extra,
+                                          .has_surface = 1};
+    }
+    /* P2-LIVE-39: sort strictly back-to-front by (level, z_order) so last is topmost. */
+    sls_sort_zorder_back_to_front(zitems, n);
+    for (uint32_t k = 0; k < n; k++) {
+        struct swin *s = &g_wins[(int)zitems[k].app_id];
+        ca_win_info_t *wi = &rep.wins[k];
         wi->wid = s->wid;
         wi->x = s->x;
         wi->y = s->y;
@@ -2712,30 +2729,40 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
     struct swin *s = (req->wid != 0) ? swin_find(req->wid) : NULL;
     if (s == NULL && req->title[0] != '\0') {
         size_t tlen = strlen(req->title);
+        sls_zorder_item_t cands[MAX_WIN];
+        int matched[MAX_WIN];
+        memset(cands, 0, sizeof(cands));
+        memset(matched, 0, sizeof(matched));
         for (int i = 0; i < MAX_WIN; i++) {
             if (!g_wins[i].used || g_wins[i].surface == NULL || g_wins[i].closed_by_wm)
                 continue;
-            if (g_wins[i].menubar_extra || g_wins[i].level >= 20)
-                continue;
-            if (strncasecmp(g_wins[i].title, req->title, tlen) == 0) {
-                s = &g_wins[i];
-                break;
-            }
+            cands[i] = (sls_zorder_item_t){.wid = g_wins[i].wid,
+                                           .level = g_wins[i].level,
+                                           .z_order = g_wins[i].z_order,
+                                           .onscreen = g_wins[i].onscreen,
+                                           .minimized = g_wins[i].minimized,
+                                           .closed_by_wm = g_wins[i].closed_by_wm,
+                                           .menubar_extra = g_wins[i].menubar_extra,
+                                           .has_surface = 1};
+            if (strncasecmp(g_wins[i].title, req->title, tlen) == 0)
+                matched[i] = 1;
         }
-        if (s == NULL) {
+        int best = sls_select_activate_candidate(cands, matched, MAX_WIN);
+        if (best < 0) {
+            memset(matched, 0, sizeof(matched));
             for (int i = 0; i < MAX_WIN; i++) {
                 if (!g_wins[i].used || g_wins[i].surface == NULL || g_wins[i].closed_by_wm)
-                    continue;
-                if (g_wins[i].menubar_extra || g_wins[i].level >= 20)
                     continue;
                 if (g_wins[i].conn != NULL && g_wins[i].conn->app_name[0] != '\0' &&
                     (strncasecmp(g_wins[i].conn->app_name, req->title, tlen) == 0 ||
                      strcasestr(g_wins[i].conn->app_name, req->title) != NULL)) {
-                    s = &g_wins[i];
-                    break;
+                    matched[i] = 1;
                 }
             }
+            best = sls_select_activate_candidate(cands, matched, MAX_WIN);
         }
+        if (best >= 0)
+            s = &g_wins[best];
     }
     if (s != NULL) {
         uint32_t old_fwid = g_focused_wid;
@@ -2760,6 +2787,8 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
             rep.focused_wid = s->wid;
         } else {
             s->onscreen = 1;
+            s->minimized = 0;
+            s->closed_by_wm = 0;
             wm_raise_app_windows_locked(s);
             g_focused_wid = s->wid;
             mark_focus_transition_locked(old_fwid, g_focused_wid);
@@ -3017,6 +3046,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         g_hover_traffic_wid = 0;
         g_hover_traffic_part = 0;
         wm_clear_grab_locked();
+        memset(&g_ptr_transitions, 0, sizeof(g_ptr_transitions));
         for (int i = 0; i < MAX_WIN; i++) {
             if (!g_wins[i].used || g_wins[i].level >= CA_SHIELDING_WINDOW_LEVEL)
                 continue;
@@ -3846,9 +3876,11 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             }
         }
 
+        uint32_t prev_btn = g_cursor_btn;
+        uint32_t pre_grab_wid = g_grab_wid;
         uint32_t combined_btn = update_combined_buttons_locked(sid, btn);
         int left_now = (combined_btn & 1u) != 0;
-        int left_prev = (g_cursor_btn & 1u) != 0;
+        int left_prev = (prev_btn & 1u) != 0;
         g_cursor_btn = combined_btn;
         int left_down = left_now && !left_prev;
         int left_up = !left_now && left_prev;
@@ -3858,6 +3890,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         int suppress_delivery = 0;
         int exclusive_delivery = 0;
         int throttle_delivery = 0;
+        struct sconn *close_notify_conn = NULL;
+        pid_t close_term_pid = 0;
         struct swin *active_shield = wm_active_shield_locked();
         if (active_shield != NULL) {
             focus_conn = active_shield->conn;
@@ -3877,7 +3911,6 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             }
         } else if (left_down) {
             g_ctl_wid = 0;
-            int had_active_grab = (g_drag_wid != 0 || g_resize_wid != 0 || g_grab_wid != 0);
             if (ny >= ca_render_server_get_menubar_height()) {
                 int part = 0;
                 struct swin *hit = wm_hit_test_locked(nx, ny, &part);
@@ -3961,7 +3994,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         g_resize_wid = 0;
                         g_grab_wid = hit->wid;
                         g_grab_conn = hit->conn;
-                        if (!had_active_grab && !hit->menubar_extra && hit->level < 20) {
+                        /* P2-LIVE-39: fresh left_down body click always raises/focuses hit. */
+                        if (!hit->menubar_extra && hit->level < 20) {
                             if (hit->wid != g_focused_wid) {
                                 wm_raise_app_windows_locked(hit);
                                 g_focused_wid = hit->wid;
@@ -4102,6 +4136,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             suppress_delivery = 1;
             if (hit != NULL && hit->wid == g_ctl_wid && part == g_ctl_part) {
                 if (part == WM_PART_CLOSE) {
+                    struct sconn *close_conn = hit->conn;
+                    int close_titled = hit->titled;
                     mark_win_dirty_locked(hit);
                     hit->onscreen = 0;
                     hit->minimized = 0;
@@ -4109,10 +4145,33 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                     wm_clear_window_pointer_state_locked(hit->wid);
                     wm_clear_grab_locked();
                     wm_recompute_focus_locked();
+                    /* P2-LIVE-42: notify client of SSD close and gracefully terminate
+                     * when this was the process's last onscreen normal window. */
+                    int remaining_onscreen = 0;
+                    if (close_conn != NULL) {
+                        for (int ci = 0; ci < MAX_WIN; ci++) {
+                            const struct swin *cw = &g_wins[ci];
+                            int same_owner = (cw->conn == close_conn) ||
+                                             (close_conn->pid > 1 && cw->conn != NULL &&
+                                              !cw->conn->dead && cw->conn->pid == close_conn->pid);
+                            if (cw->used && same_owner && (cw->onscreen || cw->minimized) &&
+                                !cw->closed_by_wm && !cw->menubar_extra && cw->level < 20) {
+                                remaining_onscreen++;
+                            }
+                        }
+                        if (!close_conn->dead) {
+                            close_notify_conn = close_conn;
+                            if (sls_ssd_close_should_terminate(
+                                    close_titled, (int32_t)close_conn->pid, (int32_t)getpid(),
+                                    remaining_onscreen)) {
+                                close_term_pid = close_conn->pid;
+                            }
+                        }
+                    }
                     dirty = 1;
                     suppress_delivery = 1;
-                    fprintf(stderr, "W7SKY wm close wid=%u at (%d,%d) focus=%u\n", hit->wid, nx, ny,
-                            g_focused_wid);
+                    fprintf(stderr, "W7SKY wm close wid=%u at (%d,%d) focus=%u term_pid=%d\n",
+                            hit->wid, nx, ny, g_focused_wid, (int)close_term_pid);
                 } else if (part == WM_PART_MINIMIZE) {
                     start_minimize_anim_locked(hit, disp_w, disp_h);
                     mark_win_dirty_locked(hit);
@@ -4237,7 +4296,9 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         }
         int seq = 0;
         int delivered = 0;
-        if (suppress_delivery) {
+        if (close_notify_conn != NULL) {
+            delivered = deliver_event_locked(close_notify_conn, 0, &seq);
+        } else if (suppress_delivery) {
             g_event_seq++;
             seq = g_event_seq;
         } else if (throttle_delivery) {
@@ -4248,6 +4309,14 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             }
         } else {
             delivered = deliver_event_locked(focus_conn, !exclusive_delivery, &seq);
+        }
+        /* P2-LIVE-43: preserve exact button-down/button-up coordinates across
+         * subsequent pointer motion events. */
+        if (!suppress_delivery && combined_btn != prev_btn) {
+            uint32_t trans_wid =
+                g_grab_wid ? g_grab_wid : (pre_grab_wid ? pre_grab_wid : g_focused_wid);
+            (void)sls_ptr_queue_push_event(&g_ptr_transitions, trans_wid, nx, ny, combined_btn,
+                                           prev_btn, (uint32_t)seq);
         }
         dnd_pending_ev_t dnd_evs[4];
         int dnd_nevs = 0;
@@ -4268,6 +4337,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             }
         }
         pthread_mutex_unlock(&g_wlock);
+
+        if (close_term_pid > 1) {
+            (void)kill(close_term_pid, SIGTERM);
+        }
 
         if (dnd_rel != NULL)
             release_win_surface(dnd_rel);

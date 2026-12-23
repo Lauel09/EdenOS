@@ -79,12 +79,22 @@ SERIAL_LOG=""
 DRY_RUN=0
 PRINT_MCP_ARGS=0
 PREPARE_IMG=0
+ZOOM_TO_FIT="auto"
+COCOA_SCALING="headless"
 
 # True if an unscaled RES_W x RES_H window fits the main host screen.
+# Defaults to unscaled (returns 0) when no host GUI screen can be queried (e.g. --dry-run in CI).
 host_fits_unscaled() {
-    [ "$(osascript -l JavaScript -e "ObjC.import('AppKit'); var s = \$.NSScreen.mainScreen,
-        v = s.visibleFrame.size, k = s.backingScaleFactor;
-        $RES_W / k <= v.width && $RES_H / k + 32 <= v.height" 2>/dev/null)" = true ]
+    case "${EDEN_HOST_FITS_UNSCALED:-}" in
+        1|true|yes) return 0 ;;
+        0|false|no) return 1 ;;
+    esac
+    [ "$(uname -s 2>/dev/null || true)" = "Darwin" ] || return 0
+    _fits=$(osascript -l JavaScript -e "ObjC.import('AppKit'); var s = \$.NSScreen.mainScreen;
+        if (!s || s.isNil()) { 'unknown'; } else {
+        var v = s.visibleFrame.size, k = s.backingScaleFactor;
+        ($RES_W / k <= v.width && $RES_H / k + 32 <= v.height) ? 'true' : 'false'; }" 2>/dev/null || true)
+    [ "$_fits" != "false" ]
 }
 
 usage() {
@@ -116,6 +126,8 @@ Options:
   --autologin                   Auto-login to desktop session (via boot-args & staged overlay)
   --interactive                 Show graphical loginwindow login screen (default)
   --headless                    Run without a host GUI window (-display none)
+  --zoom-to-fit                 Force Cocoa zoom-to-fit scaling (default: unscaled if it fits)
+  --no-zoom-to-fit              Force unscaled Cocoa window (-display cocoa)
   --qmp PATH                    Expose QMP control socket at unix:PATH
   --serial-log FILE             Tee serial console output to FILE
   --prepare-img                 Stage/build disk images without launching QEMU
@@ -202,8 +214,10 @@ while [ $# -gt 0 ]; do
         --persistent)  PERSISTENT=1; shift ;;
         --autologin)   AUTOLOGIN=1; shift ;;
         --interactive) AUTOLOGIN=0; shift ;;
-        --headless)    HEADLESS=1; shift ;;
-        --qmp)         [ $# -ge 2 ] || die "--qmp requires a socket path"; QMP_SOCK="$2"; shift 2 ;;
+        --headless)       HEADLESS=1; shift ;;
+        --zoom-to-fit)    ZOOM_TO_FIT="on"; shift ;;
+        --no-zoom-to-fit) ZOOM_TO_FIT="off"; shift ;;
+        --qmp)            [ $# -ge 2 ] || die "--qmp requires a socket path"; QMP_SOCK="$2"; shift 2 ;;
         --qmp=*)       QMP_SOCK="${1#*=}"; shift ;;
         --serial-log)  [ $# -ge 2 ] || die "--serial-log requires a file path"; SERIAL_LOG="$2"; shift 2 ;;
         --serial-log=*) SERIAL_LOG="${1#*=}"; shift ;;
@@ -475,11 +489,25 @@ if [ "$HEADLESS" -eq 1 ]; then
 else
     # Unscaled, the window shows the guest pixel for pixel. A scaled window starts tiny, and QEMU
     # squashes the pointer a little more each time it is resized, so scale only if we must.
-    if host_fits_unscaled; then
-        set -- "$@" -display cocoa
-    else
-        set -- "$@" -display cocoa,zoom-to-fit=on,zoom-interpolation=on
-    fi
+    case "$ZOOM_TO_FIT" in
+        on)
+            COCOA_SCALING="zoom-to-fit (explicit)"
+            set -- "$@" -display cocoa,zoom-to-fit=on,zoom-interpolation=on
+            ;;
+        off)
+            COCOA_SCALING="unscaled (explicit)"
+            set -- "$@" -display cocoa
+            ;;
+        *)
+            if host_fits_unscaled; then
+                COCOA_SCALING="unscaled"
+                set -- "$@" -display cocoa
+            else
+                COCOA_SCALING="zoom-to-fit (host screen smaller)"
+                set -- "$@" -display cocoa,zoom-to-fit=on,zoom-interpolation=on
+            fi
+            ;;
+    esac
 fi
 
 # QMP control socket (unix:/path or pipe:/prefix for sandboxed CI)
@@ -508,7 +536,7 @@ fi
 print_summary() {
     printf '=== EdenOS Desktop Launcher (P7-GM2) ===\n'
     printf '  Arch       : %s (%s)\n' "$ARCH" "$([ "$ARCH" = arm64 ] && echo 'HVF' || echo 'TCG')"
-    printf '  Display    : %sx%s @ %sx HiDPI\n' "$RES_W" "$RES_H" "$HIDPI"
+    printf '  Display    : %sx%s @ %sx HiDPI (%s)\n' "$RES_W" "$RES_H" "$HIDPI" "$COCOA_SCALING"
     printf '  Resources  : RAM=%s SMP=%s\n' "$RAM" "$SMP"
     printf '  Session    : %s (%s)\n' \
         "$([ "$AUTOLOGIN" -eq 1 ] && echo 'autologin' || echo 'interactive loginwindow [eden / eden]')" \

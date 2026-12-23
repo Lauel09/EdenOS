@@ -1,0 +1,171 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * p2_live43_hidd_coalesce_test.c -- Host ASan/UBSan regression test for
+ * P2-LIVE-43 (eden-hidd pointer transition preservation & reliable button-up).
+ *
+ * Verifies:
+ *   1. Button-down -> button-up -> same-drain move: preserves exact button-up
+ *      (x, y) coordinates and flushes button-up reliably (nonblocking == 0),
+ *      never overwriting release coordinates with the subsequent move.
+ *   2. Button-up as the last event in a drain: forwarded reliably
+ *      (nonblocking == 0), NOT treated as droppable pureMotion.
+ *   3. Consecutive pure motion events (0 -> 0 -> 0): still coalesce to latest
+ *      (x, y) for absolute tablet devices or summed (dx, dy) for relative mice,
+ *      and allow nonblocking == 1.
+ *   4. Cross-drain button state persistence: button-down in drain 1 followed by
+ *      button-up as first event of drain 2 is still recognized as a transition.
+ */
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "eden_hidd_coalesce.h"
+
+static int g_fails = 0;
+
+static void check_eq_int(const char *label, int got, int want) {
+    if (got != want) {
+        fprintf(stderr, "FAIL %s: got=%d want=%d\n", label, got, want);
+        g_fails++;
+    } else {
+        printf("PASS %s (%d)\n", label, got);
+    }
+}
+
+static void check_eq_u32(const char *label, uint32_t got, uint32_t want) {
+    if (got != want) {
+        fprintf(stderr, "FAIL %s: got=%u want=%u\n", label, got, want);
+        g_fails++;
+    } else {
+        printf("PASS %s (%u)\n", label, got);
+    }
+}
+
+static eden_hidd_ptr_sample_t make_sample(uint64_t sid, uint64_t ts, int32_t x, int32_t y,
+                                          uint32_t btn, uint32_t opts) {
+    eden_hidd_ptr_sample_t s;
+    memset(&s, 0, sizeof(s));
+    s.sender_id = sid;
+    s.timestamp = ts;
+    s.x = x;
+    s.y = y;
+    s.z = 0;
+    s.btn = btn;
+    s.opts = opts;
+    s.off = 64u;
+    return s;
+}
+
+static void test_down_up_then_same_drain_move_abs(void) {
+    eden_hidd_coalescer_t st;
+    eden_hidd_coalesce_init(&st, 0u, 1 /* is_tablet */);
+
+    eden_hidd_ptr_sample_t flushed;
+    int nb = -1;
+
+    /* 1. Button-down at (550, 200) */
+    eden_hidd_ptr_sample_t ev_down = make_sample(1u, 100u, 550, 200, 1u, 1u);
+    check_eq_int("down_buffers", eden_hidd_coalesce_step(&st, &ev_down, &flushed, &nb),
+                 EDEN_HIDD_ACT_BUFFER);
+
+    /* 2. Button-up at (550, 200) -> flushes button-down reliably, buffers button-up */
+    eden_hidd_ptr_sample_t ev_up = make_sample(1u, 110u, 550, 200, 0u, 1u);
+    check_eq_int("up_flushes_down", eden_hidd_coalesce_step(&st, &ev_up, &flushed, &nb),
+                 EDEN_HIDD_ACT_FLUSH_AND_BUFFER);
+    check_eq_int("down_flush_reliable", nb, 0);
+    check_eq_int("down_flush_x", flushed.x, 550);
+    check_eq_int("down_flush_y", flushed.y, 200);
+    check_eq_u32("down_flush_btn", flushed.btn, 1u);
+
+    /* 3. Immediate same-drain move to (758, 385) with btn=0 -> MUST NOT coalesce
+     * with button-up; must flush button-up reliably at exact (550, 200). */
+    eden_hidd_ptr_sample_t ev_move = make_sample(1u, 115u, 758, 385, 0u, 1u);
+    check_eq_int("move_flushes_up", eden_hidd_coalesce_step(&st, &ev_move, &flushed, &nb),
+                 EDEN_HIDD_ACT_FLUSH_AND_BUFFER);
+    check_eq_int("up_flush_reliable", nb, 0);
+    check_eq_int("up_flush_exact_x", flushed.x, 550);
+    check_eq_int("up_flush_exact_y", flushed.y, 200);
+    check_eq_u32("up_flush_btn", flushed.btn, 0u);
+
+    /* 4. Drain finishes -> final pure motion (758, 385) may use nonblocking=1 */
+    check_eq_int("finish_move", eden_hidd_coalesce_finish(&st, &flushed, &nb), 1);
+    check_eq_int("final_move_nonblocking", nb, 1);
+    check_eq_int("final_move_x", flushed.x, 758);
+    check_eq_int("final_move_y", flushed.y, 385);
+}
+
+static void test_button_up_last_in_drain_is_reliable(void) {
+    eden_hidd_coalescer_t st;
+    /* Simulate cross-drain: button was already held (last_btn=1) from previous drain. */
+    eden_hidd_coalesce_init(&st, 1u, 1);
+
+    eden_hidd_ptr_sample_t flushed;
+    int nb = -1;
+
+    eden_hidd_ptr_sample_t ev_up = make_sample(1u, 200u, 550, 200, 0u, 1u);
+    check_eq_int("last_up_buffers", eden_hidd_coalesce_step(&st, &ev_up, &flushed, &nb),
+                 EDEN_HIDD_ACT_BUFFER);
+
+    check_eq_int("last_up_finish", eden_hidd_coalesce_finish(&st, &flushed, &nb), 1);
+    check_eq_int("last_up_not_pure_motion", nb, 0);
+    check_eq_int("last_up_x", flushed.x, 550);
+    check_eq_int("last_up_y", flushed.y, 200);
+    check_eq_u32("last_up_btn", flushed.btn, 0u);
+    check_eq_u32("last_btn_persisted_0", st.last_btn, 0u);
+}
+
+static void test_pure_motion_coalesces_abs_and_rel(void) {
+    /* Absolute tablet: consecutive 0 -> 0 -> 0 moves coalesce to latest (x, y). */
+    eden_hidd_coalescer_t abs_st;
+    eden_hidd_coalesce_init(&abs_st, 0u, 1);
+    eden_hidd_ptr_sample_t flushed;
+    int nb = -1;
+
+    eden_hidd_ptr_sample_t m1 = make_sample(1u, 300u, 100, 200, 0u, 1u);
+    eden_hidd_ptr_sample_t m2 = make_sample(1u, 305u, 150, 250, 0u, 1u);
+    eden_hidd_ptr_sample_t m3 = make_sample(1u, 310u, 400, 500, 0u, 1u);
+
+    check_eq_int("abs_m1_buf", eden_hidd_coalesce_step(&abs_st, &m1, &flushed, &nb),
+                 EDEN_HIDD_ACT_BUFFER);
+    check_eq_int("abs_m2_coal", eden_hidd_coalesce_step(&abs_st, &m2, &flushed, &nb),
+                 EDEN_HIDD_ACT_COALESCE);
+    check_eq_int("abs_m3_coal", eden_hidd_coalesce_step(&abs_st, &m3, &flushed, &nb),
+                 EDEN_HIDD_ACT_COALESCE);
+    check_eq_int("abs_finish", eden_hidd_coalesce_finish(&abs_st, &flushed, &nb), 1);
+    check_eq_int("abs_nonblocking", nb, 1);
+    check_eq_int("abs_latest_x", flushed.x, 400);
+    check_eq_int("abs_latest_y", flushed.y, 500);
+
+    /* Relative mouse: consecutive 0 -> 0 -> 0 moves sum (dx, dy). */
+    eden_hidd_coalescer_t rel_st;
+    eden_hidd_coalesce_init(&rel_st, 0u, 0);
+
+    eden_hidd_ptr_sample_t r1 = make_sample(2u, 400u, 10, -5, 0u, 0u);
+    eden_hidd_ptr_sample_t r2 = make_sample(2u, 405u, 15, 20, 0u, 0u);
+    eden_hidd_ptr_sample_t r3 = make_sample(2u, 410u, -3, 7, 0u, 0u);
+
+    check_eq_int("rel_r1_buf", eden_hidd_coalesce_step(&rel_st, &r1, &flushed, &nb),
+                 EDEN_HIDD_ACT_BUFFER);
+    check_eq_int("rel_r2_coal", eden_hidd_coalesce_step(&rel_st, &r2, &flushed, &nb),
+                 EDEN_HIDD_ACT_COALESCE);
+    check_eq_int("rel_r3_coal", eden_hidd_coalesce_step(&rel_st, &r3, &flushed, &nb),
+                 EDEN_HIDD_ACT_COALESCE);
+    check_eq_int("rel_finish", eden_hidd_coalesce_finish(&rel_st, &flushed, &nb), 1);
+    check_eq_int("rel_nonblocking", nb, 1);
+    check_eq_int("rel_sum_dx", flushed.x, 22);
+    check_eq_int("rel_sum_dy", flushed.y, 22);
+}
+
+int main(void) {
+    test_down_up_then_same_drain_move_abs();
+    test_button_up_last_in_drain_is_reliable();
+    test_pure_motion_coalesces_abs_and_rel();
+
+    if (g_fails != 0) {
+        fprintf(stderr, "p2_live43_hidd_coalesce_test: %d failures\n", g_fails);
+        return 1;
+    }
+    printf("p2_live43_hidd_coalesce_test: ALL PASS\n");
+    return 0;
+}

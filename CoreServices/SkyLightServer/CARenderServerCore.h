@@ -933,4 +933,150 @@ static inline int sls_raise_app_zorder(sls_zorder_item_t *items, size_t n, uint3
     return 1;
 }
 
+/* Select the best window index to activate among matched normal windows:
+ * prefers onscreen non-minimized windows, breaking ties by highest (level, z_order).
+ * Falls back to highest (level, z_order) among matched non-closed windows.
+ * Returns -1 if no eligible candidate matched. */
+static inline int sls_select_activate_candidate(const sls_zorder_item_t *items, const int *matched,
+                                                size_t n) {
+    if (items == NULL || matched == NULL || n == 0)
+        return -1;
+    int best_idx = -1;
+    int best_onscreen = -1;
+    int32_t best_level = 0;
+    uint64_t best_z = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!matched[i])
+            continue;
+        const sls_zorder_item_t *w = &items[i];
+        if (w->closed_by_wm || !w->has_surface || w->menubar_extra || w->level >= 20)
+            continue;
+        int is_live = (w->onscreen && !w->minimized) ? 1 : 0;
+        if (best_idx < 0 || is_live > best_onscreen ||
+            (is_live == best_onscreen &&
+             (w->level > best_level || (w->level == best_level && w->z_order > best_z)))) {
+            best_idx = (int)i;
+            best_onscreen = is_live;
+            best_level = w->level;
+            best_z = w->z_order;
+        }
+    }
+    return best_idx;
+}
+
+/* Decide whether closing a server-drawn (SSD) window should send graceful
+ * SIGTERM to its owning process: true when the window is server-titled (SSD),
+ * belongs to a valid user process (pid > 1 and != server_pid), and has no
+ * remaining onscreen normal windows. */
+static inline int sls_ssd_close_should_terminate(int titled, int32_t owner_pid, int32_t server_pid,
+                                                 int remaining_onscreen_normal) {
+    if (!titled)
+        return 0;
+    if (owner_pid <= 1 || owner_pid == server_pid)
+        return 0;
+    return (remaining_onscreen_normal == 0) ? 1 : 0;
+}
+
+#define SLS_PTR_QUEUE_CAP 32u
+
+typedef struct sls_ptr_transition {
+    uint32_t target_wid;
+    int32_t x;
+    int32_t y;
+    uint32_t btn;
+    uint32_t seq;
+} sls_ptr_transition_t;
+
+typedef struct sls_ptr_transition_queue {
+    sls_ptr_transition_t items[SLS_PTR_QUEUE_CAP];
+    uint32_t head;
+    uint32_t count;
+} sls_ptr_transition_queue_t;
+
+/* Record a pointer button-down/button-up transition at its exact coordinates.
+ * Pure motion events (btn == prev_btn) are never queued and never overwrite
+ * pending button transitions (P2-LIVE-43). Returns 1 if queued, 0 otherwise. */
+static inline int sls_ptr_queue_push_event(sls_ptr_transition_queue_t *q, uint32_t target_wid,
+                                           int32_t x, int32_t y, uint32_t btn, uint32_t prev_btn,
+                                           uint32_t seq) {
+    if (q == NULL || btn == prev_btn)
+        return 0;
+    if (q->count >= SLS_PTR_QUEUE_CAP) {
+        q->head = (q->head + 1u) % SLS_PTR_QUEUE_CAP;
+        q->count = SLS_PTR_QUEUE_CAP - 1u;
+    }
+    uint32_t idx = (q->head + q->count) % SLS_PTR_QUEUE_CAP;
+    q->items[idx].target_wid = target_wid;
+    q->items[idx].x = x;
+    q->items[idx].y = y;
+    q->items[idx].btn = btn;
+    q->items[idx].seq = seq;
+    q->count++;
+    return 1;
+}
+
+/* Pop the oldest pending button transition matching query_wid (or untargeted
+ * target_wid == 0), preserving exact button-down/button-up coordinates across
+ * subsequent pointer motion. Global polls (query_wid == 0) only pop untargeted
+ * entries so they cannot steal a window's pending release. Returns 1 if a
+ * queued transition was returned, 0 if live state was returned. */
+static inline int sls_ptr_queue_pop_or_live(sls_ptr_transition_queue_t *q, uint32_t query_wid,
+                                            int32_t live_x, int32_t live_y, uint32_t live_btn,
+                                            uint32_t live_seq, int32_t *out_x, int32_t *out_y,
+                                            uint32_t *out_btn, uint32_t *out_seq) {
+    if (q != NULL && q->count > 0u) {
+        for (uint32_t offset = 0; offset < q->count; offset++) {
+            uint32_t idx = (q->head + offset) % SLS_PTR_QUEUE_CAP;
+            uint32_t twid = q->items[idx].target_wid;
+            int matches = (query_wid != 0u) ? (twid == query_wid || twid == 0u) : (twid == 0u);
+            if (!matches)
+                continue;
+            sls_ptr_transition_t ev = q->items[idx];
+            for (uint32_t k = offset; k + 1u < q->count; k++) {
+                uint32_t dst = (q->head + k) % SLS_PTR_QUEUE_CAP;
+                uint32_t src = (q->head + k + 1u) % SLS_PTR_QUEUE_CAP;
+                q->items[dst] = q->items[src];
+            }
+            q->count--;
+            if (q->count == 0u)
+                q->head = 0u;
+            if (out_x != NULL)
+                *out_x = ev.x;
+            if (out_y != NULL)
+                *out_y = ev.y;
+            if (out_btn != NULL)
+                *out_btn = ev.btn;
+            if (out_seq != NULL)
+                *out_seq = ev.seq;
+            return 1;
+        }
+    }
+    if (out_x != NULL)
+        *out_x = live_x;
+    if (out_y != NULL)
+        *out_y = live_y;
+    if (out_btn != NULL)
+        *out_btn = live_btn;
+    if (out_seq != NULL)
+        *out_seq = live_seq;
+    return 0;
+}
+
+/* Remove all queued pointer transitions targeting wid (e.g. on window close/destroy). */
+static inline void sls_ptr_queue_drop_wid(sls_ptr_transition_queue_t *q, uint32_t wid) {
+    if (q == NULL || wid == 0u || q->count == 0u)
+        return;
+    sls_ptr_transition_t kept[SLS_PTR_QUEUE_CAP];
+    uint32_t new_count = 0u;
+    for (uint32_t offset = 0; offset < q->count; offset++) {
+        uint32_t idx = (q->head + offset) % SLS_PTR_QUEUE_CAP;
+        if (q->items[idx].target_wid != wid)
+            kept[new_count++] = q->items[idx];
+    }
+    q->head = 0u;
+    q->count = new_count;
+    for (uint32_t i = 0; i < new_count; i++)
+        q->items[i] = kept[i];
+}
+
 #endif /* _CA_RENDER_SERVER_CORE_H_ */

@@ -28,6 +28,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "eden_hidd_coalesce.h"
 #include <sys/codesign.h>
 #include "W2HIDWire.h"
 
@@ -93,6 +94,7 @@ typedef struct {
     uint32_t usage;
     uint32_t vendorID;
     uint32_t productID;
+    uint32_t lastBtn;
     char product[64];
 } W2Service;
 
@@ -403,13 +405,10 @@ static void __drainService(W2Service *svc)
     uint8_t buf[W2_HID_MAX_EVENT_BYTES];
     uint8_t pending[W2_HID_MAX_EVENT_BYTES];
     uint32_t pendingLen = 0;
-    uint64_t pendingSender = 0;
-    uint32_t pendingBtn = 0;
-    uint32_t pendingOpts = 0;
-    uint32_t pendingOff = 0;
-    int hasPending = 0;
     int isTablet = (strstr(svc->product, "Tablet") != NULL ||
                     strstr(svc->product, "tablet") != NULL);
+    eden_hidd_coalescer_t coal;
+    eden_hidd_coalesce_init(&coal, svc->lastBtn, isTablet);
 
     for (;;) {
         uint32_t len = sizeof(buf);
@@ -420,52 +419,52 @@ static void __drainService(W2Service *svc)
         uint64_t sid = 0;
         uint32_t btn = 0, opts = 0, off = 0;
         if (__isPointerEvent(buf, len, &sid, &btn, &opts, &off)) {
-            if (hasPending && sid == pendingSender && btn == pendingBtn &&
-                opts == pendingOpts && off == pendingOff) {
-                /* Coalesce consecutive pointer moves with identical button state */
+            const W2QueueElement *nqe = (const W2QueueElement *)buf;
+            const W2PointerEventData *npe = (const W2PointerEventData *)(buf + off);
+            eden_hidd_ptr_sample_t sample;
+            sample.sender_id = sid;
+            sample.timestamp = nqe->timeStamp;
+            sample.x = npe->x;
+            sample.y = npe->y;
+            sample.z = npe->z;
+            sample.btn = btn;
+            sample.opts = opts;
+            sample.off = off;
+
+            eden_hidd_ptr_sample_t flushed;
+            int flush_nb = 0;
+            eden_hidd_action_t act = eden_hidd_coalesce_step(&coal, &sample, &flushed, &flush_nb);
+            if (act == EDEN_HIDD_ACT_COALESCE) {
                 W2QueueElement *pqe = (W2QueueElement *)pending;
-                const W2QueueElement *nqe = (const W2QueueElement *)buf;
-                W2PointerEventData *ppe = (W2PointerEventData *)(pending + pendingOff);
-                const W2PointerEventData *npe = (const W2PointerEventData *)(buf + off);
-                pqe->timeStamp = nqe->timeStamp;
-                if (isTablet || (opts & 1u)) {
-                    ppe->x = npe->x;
-                    ppe->y = npe->y;
-                    ppe->z = npe->z;
-                } else {
-                    ppe->x += npe->x;
-                    ppe->y += npe->y;
-                    ppe->z += npe->z;
-                }
+                W2PointerEventData *ppe = (W2PointerEventData *)(pending + coal.pending.off);
+                pqe->timeStamp = coal.pending.timestamp;
+                ppe->x = coal.pending.x;
+                ppe->y = coal.pending.y;
+                ppe->z = coal.pending.z;
                 continue;
             }
-            if (hasPending) {
-                /* Previous pointer event had different button state/sender: flush reliably */
-                __forwardEvent(pending, pendingLen, 0);
+            if (act == EDEN_HIDD_ACT_FLUSH_AND_BUFFER) {
+                __forwardEvent(pending, pendingLen, flush_nb);
             }
             memcpy(pending, buf, len);
             pendingLen = len;
-            pendingSender = sid;
-            pendingBtn = btn;
-            pendingOpts = opts;
-            pendingOff = off;
-            hasPending = 1;
             continue;
         }
 
-        if (hasPending) {
+        eden_hidd_ptr_sample_t flushed;
+        int flush_nb = 0;
+        if (eden_hidd_coalesce_finish(&coal, &flushed, &flush_nb)) {
             __forwardEvent(pending, pendingLen, 0);
-            hasPending = 0;
         }
         __forwardEvent(buf, len, 0);
     }
 
-    if (hasPending) {
-        /* Last coalesced pointer event in drain: if button state is 0, allow 0ms
-         * non-blocking send so slow listeners never stall hidd. */
-        int pureMotion = (pendingBtn == 0);
-        __forwardEvent(pending, pendingLen, pureMotion);
+    eden_hidd_ptr_sample_t flushed;
+    int flush_nb = 0;
+    if (eden_hidd_coalesce_finish(&coal, &flushed, &flush_nb)) {
+        __forwardEvent(pending, pendingLen, flush_nb);
     }
+    svc->lastBtn = coal.last_btn;
 }
 
 static void __queueCallback(CFMachPortRef port, void *msg, CFIndex size, void *info)

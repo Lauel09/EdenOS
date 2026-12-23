@@ -43,6 +43,21 @@ def macho(data, at=0):
     return uuid, segments
 
 
+def macho_arch(path):
+    """Return 'arm64' or 'x86_64' from the Mach-O header cputype, defaulting to 'arm64'."""
+    try:
+        hdr = Path(path).read_bytes()[:8]
+        if len(hdr) >= 8 and hdr[:4] == b"\xcf\xfa\xed\xfe":
+            cputype = struct.unpack_from("<I", hdr, 4)[0]
+            if cputype == 0x01000007:
+                return "x86_64"
+            if cputype == 0x0100000C:
+                return "arm64"
+    except OSError:
+        pass
+    return "arm64"
+
+
 def symbol_frames(trace, kernel, kernelcache, kexts):
     """Names every frame from the booted kernelcache and its kexts. LLDB does not name the kexts
     of a prelinked cache, and names nothing when the sysroot's kernel is not the booted one. The
@@ -53,6 +68,7 @@ def symbol_frames(trace, kernel, kernelcache, kexts):
     booted = re.search(r"Kernel UUID: ([0-9A-F-]{36})", trace)
     exact = booted and macho(kernel.read_bytes())[0] == bytes.fromhex(booted[1].replace("-", ""))
     symbols = kernel if exact else kernelcache
+    arch = macho_arch(symbols)
     binaries = {}
     for f in kexts.glob("**/Contents/MacOS/*"):
         uuid, own = macho(f.read_bytes())
@@ -71,7 +87,7 @@ def symbol_frames(trace, kernel, kernelcache, kexts):
             if start <= addr < end:
                 where = (f, 0, addr - start + own)
         name = subprocess.run(
-            ["xcrun", "atos", "-o", str(where[0]), "-arch", "arm64", "-l", hex(where[1]), hex(where[2])],
+            ["xcrun", "atos", "-o", str(where[0]), "-arch", arch, "-l", hex(where[1]), hex(where[2])],
             capture_output=True, text=True, timeout=60).stdout.strip()
         out.append(f"{addr:#018x}  {name}")
     return out
