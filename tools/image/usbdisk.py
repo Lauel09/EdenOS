@@ -49,6 +49,8 @@ MIB_SECTORS = (1 << 20) // SECTOR
 PART_START = MIB_SECTORS                  # 1 MiB alignment
 LABEL = "RAVYNUSB"
 RAMDISK_REL = "ravyn/root.img"
+# uefi_stub.c XNU_BOOT_DATA_MAX_END (960 MiB): XNU's static map covers NKPT*2M.
+RAMDISK_MAX_BYTES = 0x3C000000
 # MBR data disk: one FAT32 LBA partition (0x0C) at 1 MiB.  IOFDiskPartitionScheme
 # maps type 0x0C to DOS_FAT_32, which msdosfs mounts (Info.plist Content Table).
 DATA_LABEL = "RAVYNDATA"
@@ -144,6 +146,11 @@ def cmd_build(a: argparse.Namespace) -> int:
         print("usbdisk: root.img is 4 GiB or larger; FAT32 cannot hold it",
               file=sys.stderr)
         return 1
+    if rsize > RAMDISK_MAX_BYTES:
+        print(f"usbdisk: {root_img} is {rsize >> 20} MiB, exceeding "
+              f"{RAMDISK_MAX_BYTES >> 20} MiB RAM-disk limit "
+              "(uefi_stub.c XNU_BOOT_DATA_MAX_END)", file=sys.stderr)
+        return 1
     payload = tree_bytes(esp) + rsize
     # FAT tables + cluster slack + headroom for logs written back by the loader.
     part_mib = (payload * 103 // 100 >> 20) + 128 + a.extra_mb
@@ -178,6 +185,13 @@ def cmd_verify(a: argparse.Namespace) -> int:
     img = Path(a.image)
     errs: list[str] = []
     size = img.stat().st_size
+    min_size = (PART_START + 64) * SECTOR
+    if size < min_size:
+        print(f"usbdisk: FAIL image truncated ({size} bytes < {min_size} minimum)")
+        return 1
+    if size % SECTOR != 0:
+        print(f"usbdisk: FAIL image size {size} is not a multiple of {SECTOR} bytes")
+        return 1
     total = size // SECTOR
     with open(img, "rb") as fh:
         mbr = fh.read(SECTOR)
@@ -218,8 +232,17 @@ def cmd_verify(a: argparse.Namespace) -> int:
         r = subprocess.run(["mtype", "-i", dev, "::/" + RAMDISK_REL],
                            env=dict(os.environ, MTOOLS_SKIP_CHECK="1"),
                            capture_output=True)
-        if r.stdout[1024:1026] not in (b"H+", b"HX"):
-            errs.append("ravyn/root.img is not a bare HFS+ volume (md0 needs one)")
+        rsize = len(r.stdout)
+        if r.returncode != 0 or rsize < 2048:
+            errs.append("cannot read ravyn/root.img from ESP")
+        else:
+            if r.stdout[1024:1026] not in (b"H+", b"HX"):
+                errs.append("ravyn/root.img is not a bare HFS+ volume (md0 needs one)")
+            if rsize % 4096 != 0:
+                errs.append(f"ravyn/root.img size {rsize} is not 4096-byte aligned")
+            if rsize > RAMDISK_MAX_BYTES:
+                errs.append(f"ravyn/root.img is {rsize >> 20} MiB > "
+                            f"{RAMDISK_MAX_BYTES >> 20} MiB XNU_BOOT_DATA_MAX_END limit")
         r = subprocess.run(["mtype", "-i", dev, "::/boot-args"],
                            env=dict(os.environ, MTOOLS_SKIP_CHECK="1"),
                            capture_output=True, text=True)

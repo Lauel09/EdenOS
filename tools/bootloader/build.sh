@@ -88,8 +88,10 @@ find_zig() {
 
 # -mno-red-zone is mandatory: firmware may use the red zone with interrupts
 # enabled.  -fshort-wchar makes CHAR16 a real 16-bit wchar_t.
+# -mno-avx -mno-avx2 -mno-fma keeps BOOTX64.EFI safe on pre-AVX x86_64 CPUs
+# and UEFI firmware where XCR0/XSAVE may not be enabled.
 COMMON_FLAGS="-ffreestanding -fno-stack-protector -fno-builtin -mno-red-zone
- -fshort-wchar -O2 -Wall -Wextra -Wno-unused-parameter"
+ -mno-avx -mno-avx2 -mno-fma -fshort-wchar -O2 -Wall -Wextra -Wno-unused-parameter"
 
 if [ -n "${CC:-}" ] && [ -n "${LD:-}" ]; then
     toolchain=explicit

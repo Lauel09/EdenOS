@@ -1168,7 +1168,6 @@ static EFI_STATUS efi_read_rel_file(EFI_BOOT_SERVICES *bs, EFI_FILE *base_dir,
 #define RAVYN_RAMDISK_CHUNK   (32u << 20)
 
 static UINT8 *gRamdiskStage = 0;
-static UINTN gRamdiskStagePages = 0;
 static UINT64 gRamdiskSize = 0;
 static UINT64 gRamdiskPhys = 0;          /* destination in the booter region */
 
@@ -1189,7 +1188,6 @@ static void stage_ramdisk(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle)
     EFI_STATUS stt;
 
     gRamdiskStage = 0;
-    gRamdiskStagePages = 0;
     gRamdiskSize = 0;
     gRamdiskPhys = 0;
     if (!dev_handle ||
@@ -1240,7 +1238,6 @@ static void stage_ramdisk(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle)
         }
     }
     gRamdiskStage = (UINT8 *)(UINTN)addr;
-    gRamdiskStagePages = pages;
     gRamdiskSize = size;
     loader_log(LOG_INFO, "ramdisk: staged %llu MiB", size >> 20);
 out:

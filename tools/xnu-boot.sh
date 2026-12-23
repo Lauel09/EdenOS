@@ -10,7 +10,7 @@
 #                          [--test-job PLIST] [--fast] [--trace]
 #                          [--stop-on REGEX] [--screendump FILE[@MARKER]]
 #                          [--phase-table] [--reuse-image|--no-reuse-image]
-#                          [--quick-input] [--pcores] [--image-only]
+#                          [--quick-input] [--pcores] [--image-only|--build-only]
 #                          [--qcow2 [--qcow2-file PATH]] [--snapshot] [--raw]
 #                          [--checkpoint NAME --checkpoint-after REGEX]
 #                          [--from-checkpoint NAME] [--serial-after REGEX]
@@ -66,8 +66,8 @@
 #   --quick-input    A4: reduce the fixed 1 s gap between --serial-input lines
 #                    to 0.3 s (override with A4_INPUT_INTERVAL).  The `sleep`
 #                    commands inside a serial script are untouched.
-#   --image-only     A4: stage/build (or reuse) root.img, then exit before QEMU.
-#                    Host-side only; used by tools/tests/A4-reuse-gate.sh.
+#   --image-only     A4: stage/build (or reuse) root.img (and usb.img with
+#   --build-only     --laptop), then exit before QEMU.  Host-side only.
 #   --qcow2          (default) convert root.img to $OUT/root.qcow2 (qemu-img
 #                    convert) and boot from it with format=qcow2.  The conversion
 #                    is cached under the A4 content stamp, so repeated boots from
@@ -260,7 +260,7 @@ while [ $# -gt 0 ]; do
         --reuse-image) REUSE_IMAGE=1; shift ;;
         --no-reuse-image) REUSE_IMAGE=0; shift ;;
         --quick-input) QUICK_INPUT=1; shift ;;
-        --image-only) IMAGE_ONLY=1; shift ;;
+        --image-only|--build-only) IMAGE_ONLY=1; shift ;;
         --qcow2) QCOW2=1; shift ;;
         --qcow2-file) QCOW2_FILE=$2; shift 2 ;;
         --snapshot) SNAPSHOT=1; shift ;;
@@ -306,7 +306,21 @@ case $ARCH in
         ;;
     x86_64)
         LOADER_NAME=BOOTX64.EFI
-        SYSROOT_NAME=sysroot
+        if [ -n "${XNU_BOOT_AMD64_SYSROOT:-}" ]; then
+            SYSROOT="$XNU_BOOT_AMD64_SYSROOT"
+            SYSROOT_NAME=$(basename "$SYSROOT")
+        elif [ -d "$BUILD_DIR/sysroot-amd64" ]; then
+            SYSROOT="$BUILD_DIR/sysroot-amd64"
+            SYSROOT_NAME=sysroot-amd64
+        else
+            SYSROOT="$BUILD_DIR/sysroot"
+            SYSROOT_NAME=sysroot
+        fi
+        EXT_SRC="${XNU_BOOT_EXT_SRC:-$SYSROOT/System/Library/Extensions}"
+        [ "$KERNEL_SET" = 1 ] || KERNEL="$SYSROOT/System/Library/Kernels/kernel"
+        if [ -d "$SYSROOT/System/Library/Extensions/hfs_encodings.kext" ]; then
+            HFS_ENC_SRC="$SYSROOT/System/Library/Extensions/hfs_encodings.kext"
+        fi
         ;;
     *) log_fatal "--arch must be arm64 or x86_64, got '$ARCH'" 2 ;;
 esac
@@ -321,8 +335,8 @@ if [ "$LAPTOP" = 1 ]; then
     QEMU_SMP=4
     # The RAM disk must fit in the booter region below 960 MiB
     # (uefi_stub.c XNU_BOOT_DATA_MAX_END: XNU's static map covers NKPT*2M),
-    # so it cannot carry the 1.2 GiB swapfile margin of disk boots.
-    ROOT_FREE_MB=256
+    # so keep a lean 64 MiB free margin and prune build/dev/test bloat below.
+    ROOT_FREE_MB=64
     [ "$CPU_SET" = 1 ] || CPU=Skylake-Client
     BOOT_ARGS="${BOOT_ARGS:+$BOOT_ARGS }rd=md0"
     command -v mformat >/dev/null 2>&1 || log_fatal "--laptop needs mtools (brew install mtools)" 2
@@ -348,13 +362,15 @@ if [ "$INTERACTIVE" = 1 ]; then
 fi
 
 [ -f "$KERNEL" ] || log_fatal "no kernel at $KERNEL (build it: tools/macbuild.sh --stage Kernel)" 2
-if [ "$ARCH" = arm64 ]; then
-    [ -f "$FW/edk2-aarch64-code.fd" ] || \
-        log_fatal "missing firmware $FW/edk2-aarch64-code.fd (set QEMU_FW_DIR)" 2
-else
-    for f in "$FW/edk2-x86_64-code.fd" "$FW/edk2-i386-vars.fd"; do
-        [ -f "$f" ] || log_fatal "missing firmware $f (set QEMU_FW_DIR)" 2
-    done
+if [ "$IMAGE_ONLY" = 0 ]; then
+    if [ "$ARCH" = arm64 ]; then
+        [ -f "$FW/edk2-aarch64-code.fd" ] || \
+            log_fatal "missing firmware $FW/edk2-aarch64-code.fd (set QEMU_FW_DIR)" 2
+    else
+        for f in "$FW/edk2-x86_64-code.fd" "$FW/edk2-i386-vars.fd"; do
+            [ -f "$f" ] || log_fatal "missing firmware $f (set QEMU_FW_DIR)" 2
+        done
+    fi
 fi
 if [ -n "$SERIAL_INPUT" ]; then
     [ -f "$SERIAL_INPUT" ] || log_fatal "no such --serial-input file: $SERIAL_INPUT" 2
@@ -448,6 +464,8 @@ if [ "$BUILD" = 1 ]; then
         if [ -z "$LOADER_OPT" ]; then
             _loader=$ROOT/tools/bootloader/BOOTAA64.EFI
             if [ ! -f "$_loader" ] || [ "$_loader" -ot "$ROOT/tools/bootloader/uefi_stub_arm64.c" ] ||
+               [ "$_loader" -ot "$ROOT/tools/bootloader/edenboot_common.c" ] ||
+               [ "$_loader" -ot "$ROOT/tools/bootloader/edenboot_common.h" ] ||
                [ "$_loader" -ot "$ROOT/tools/bootloader/xnu_handoff_arm64.S" ] ||
                [ "$_loader" -ot "$ROOT/tools/bootloader/build-arm64.sh" ]; then
                 "$ROOT/tools/bootloader/build-arm64.sh" -q ||
@@ -462,11 +480,13 @@ if [ "$BUILD" = 1 ]; then
             log_fatal "no arm64 loader at $LOADER_SRC (pass --loader PATH to an existing BOOTAA64.EFI)" 2
         fi
     else
-        # Z8: the loader is a pure function of uefi_stub.c + build.sh.  Rebuilding
-        # it on every boot cost ~0.6 s and was pure ravyn-made wait (X4: no guest
-        # wait; this is host setup).  Reuse it while both inputs are older.
+        # Z8: the loader is a pure function of its sources + build.sh.
+        # Reuse it while all inputs are older.
         _loader=$ROOT/tools/bootloader/BOOTX64.EFI
         if [ ! -f "$_loader" ] || [ "$_loader" -ot "$ROOT/tools/bootloader/uefi_stub.c" ] ||
+           [ "$_loader" -ot "$ROOT/tools/bootloader/edenboot_common.c" ] ||
+           [ "$_loader" -ot "$ROOT/tools/bootloader/edenboot_common.h" ] ||
+           [ "$_loader" -ot "$ROOT/tools/bootloader/xnu_handoff.S" ] ||
            [ "$_loader" -ot "$ROOT/tools/bootloader/build.sh" ]; then
             "$ROOT/tools/bootloader/build.sh" -q
             log_info "loader rebuilt from source"
@@ -500,10 +520,12 @@ chmod -R u+rwX "$OUT/fat"
 # Variable store: x86_64 uses the split i386 vars file.  The Homebrew AArch64
 # code image is unified (no separate vars file), so arm64 copies one only
 # when the firmware directory ships it.
-if [ "$ARCH" = arm64 ]; then
-    [ -f "$FW/edk2-aarch64-vars.fd" ] && cp "$FW/edk2-aarch64-vars.fd" "$OUT/vars.fd"
-else
-    cp "$FW/edk2-i386-vars.fd" "$OUT/vars.fd"
+if [ "$IMAGE_ONLY" = 0 ]; then
+    if [ "$ARCH" = arm64 ]; then
+        [ -f "$FW/edk2-aarch64-vars.fd" ] && cp "$FW/edk2-aarch64-vars.fd" "$OUT/vars.fd"
+    else
+        cp "$FW/edk2-i386-vars.fd" "$OUT/vars.fd"
+    fi
 fi
 
 if [ -n "$BOOT_ARGS" ]; then
@@ -601,8 +623,9 @@ if [ "$USE_ROOT" = 1 ]; then
         jobargs=""
         for job in $TEST_JOB; do jobargs="$jobargs --job $job"; done
         img_stamp=$(run_stamp "$ROOT" "$BUILD_DIR" --sysroot "$SYSROOT_NAME" $jobargs 2>/dev/null || echo "")
-        # The free-space margin changes the image bytes, so it is part of the key.
+        # The free-space margin and laptop pruning change the image bytes, so include them in the key.
         [ -z "$img_stamp" ] || [ "$ROOT_FREE_MB" = 1229 ] || img_stamp="$img_stamp-free$ROOT_FREE_MB"
+        [ -z "$img_stamp" ] || [ "$LAPTOP" = 0 ] || img_stamp="$img_stamp-laptop"
         if [ "$REUSE_IMAGE" = 1 ]; then
             # arm64 gets its own cache: its sysroot differs from x86_64's, and
             # the x86_64 cache path stays unchanged for existing boots.
@@ -834,6 +857,40 @@ if [ "$USE_ROOT" = 1 ]; then
         for rel in ${XNU_BOOT_STAGE_EXCLUDE:-}; do
             rm -f "$ROOT_STAGE/$rel"
         done
+        # Laptop RAM-disk profile: prune SDK/build/test artifacts from the
+        # staged root (never mutating $SYSROOT) so root.img stays comfortably
+        # below uefi_stub.c's 960 MiB XNU_BOOT_DATA_MAX_END ceiling.
+        if [ "$LAPTOP" = 1 ]; then
+            find "$ROOT_STAGE/usr/lib" -maxdepth 2 -name '*.a' -delete 2>/dev/null || true
+            find "$ROOT_STAGE" -name '*.dSYM' -exec rm -rf {} + 2>/dev/null || true
+            if [ -d "$ROOT_STAGE/usr/lib/swift" ]; then
+                find "$ROOT_STAGE/usr/lib/swift" -name '*.swiftmodule' -exec rm -rf {} + 2>/dev/null || true
+            fi
+            if [ -d "$ROOT_STAGE/System/Library/Frameworks" ]; then
+                find "$ROOT_STAGE/System/Library/Frameworks" -maxdepth 4 -type d \
+                    \( -name Headers -o -name PrivateHeaders -o -name Modules \) \
+                    -exec rm -rf {} + 2>/dev/null || true
+            fi
+            if [ -f "$ROOT_STAGE/usr/lib/libicudata.dylib" ] && [ ! -L "$ROOT_STAGE/usr/lib/libicudata.dylib" ]; then
+                for _icu in "$ROOT_STAGE/usr/lib/libicudata."*.*.dylib; do
+                    if [ -f "$_icu" ]; then
+                        ln -sf "$(basename "$_icu")" "$ROOT_STAGE/usr/lib/libicudata.dylib"
+                        break
+                    fi
+                done
+            fi
+            if [ -d "$ROOT_STAGE/usr/local/bin" ]; then
+                rm -f "$ROOT_STAGE/usr/local/bin"/HB-* \
+                      "$ROOT_STAGE/usr/local/bin"/hb-* \
+                      "$ROOT_STAGE/usr/local/bin"/P8-* \
+                      "$ROOT_STAGE/usr/local/bin"/p8-* \
+                      "$ROOT_STAGE/usr/local/bin"/p8_* \
+                      "$ROOT_STAGE/usr/local/bin"/p1_* \
+                      "$ROOT_STAGE/usr/local/bin"/p0-* \
+                      "$ROOT_STAGE/usr/local/bin"/obs_* \
+                      "$ROOT_STAGE/usr/local/bin"/test_* 2>/dev/null || true
+            fi
+        fi
         # The staged executables must not reference a library the image
         # lacks: symaudit's MISSING LIBS section must be empty.
         # Z8: the old loop forked `file -b` once per staged binary (~124 on a
@@ -873,9 +930,47 @@ PY
             fi
             missing=$(printf '%s\n' "$audit" | awk '/^MISSING LIBS:/{f=1;next}/^LOAD-TIME/{f=0}f&&NF')
             if [ -n "$missing" ]; then
-                log_error "staged userland has MISSING LIBS:"
-                printf '%s\n' "$missing" >&2
-                exit 1
+                # LC_LOAD_WEAK_DYLIB references are optional at dyld load time;
+                # only non-weak missing libraries are fatal.
+                missing_hard=$(python3 - "$SYSROOT" "$missing" <<'PY'
+import os, re, subprocess, sys
+sysroot, text = sys.argv[1], sys.argv[2]
+def is_weak_only(missing_lib, importers):
+    for imp in importers:
+        matches = []
+        for sub in ('usr/lib', 'usr/lib/swift', 'usr/lib/system', 'System/Library/Frameworks', 'System/Library/PrivateFrameworks'):
+            base = os.path.join(sysroot, sub)
+            if not os.path.isdir(base): continue
+            for dp, _, files in os.walk(base):
+                if imp in files:
+                    matches.append(os.path.join(dp, imp))
+        if not matches:
+            return False
+        for mpath in matches:
+            out = subprocess.run(['otool', '-l', mpath], capture_output=True, text=True).stdout.splitlines()
+            for idx, line in enumerate(out):
+                m = re.match(r'\s+cmd (LC_\w+)', line)
+                if m and m.group(1) in ('LC_LOAD_DYLIB', 'LC_REEXPORT_DYLIB', 'LC_LOAD_UPWARD_DYLIB') and idx + 2 < len(out):
+                    if missing_lib in out[idx + 2]:
+                        return False
+    return True
+for raw in text.splitlines():
+    s = raw.strip()
+    if not s or ' <- ' not in s:
+        print(raw)
+        continue
+    lib, who = s.split(' <- ', 1)
+    imps = [w.strip() for w in who.split(',') if w.strip()]
+    if not imps or not is_weak_only(lib.strip(), imps):
+        print(raw)
+PY
+)
+                if [ -n "$missing_hard" ]; then
+                    log_error "staged userland has MISSING LIBS:"
+                    printf '%s\n' "$missing_hard" >&2
+                    exit 1
+                fi
+                log_warn "ignoring weak-only missing dylibs: $(printf '%s' "$missing" | tr '\n' ' ')"
             fi
             if [ "$audit_rc" -ne 0 ]; then
                 log_error "staged userland has unresolved load-time symbols:"
@@ -891,7 +986,7 @@ PY
     log_info "STAGE-DONE epoch=$(date +%s)"
     for rel in ${gate_dyld:-}; do
         mkdir -p "$ROOT_STAGE/$rel"
-        cp -P "$BUILD_DIR/sysroot/$rel/crashp2dyld" "$ROOT_STAGE/$rel/crashp2dyld"
+        cp -P "$SYSROOT/$rel/crashp2dyld" "$ROOT_STAGE/$rel/crashp2dyld"
     done
     if [ -n "$TEST_JOB" ]; then
         mkdir -p "$ROOT_STAGE/System/Library/LaunchDaemons"
@@ -979,7 +1074,7 @@ ensure_denim_usbdisk() {
 }
 
 run_usbdisk() {
-    if [ "${EDEN_USBDISK:-denim}" = denim ]; then
+    if [ "${EDEN_USBDISK:-python}" = denim ]; then
         ensure_denim_usbdisk
         "$OUT/usbdisk-denim" "$@"
     else

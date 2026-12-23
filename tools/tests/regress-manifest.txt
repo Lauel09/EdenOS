@@ -270,3 +270,4 @@ tier1 | APP-VSCODIUM-ITERM2-FSEVENTS-2 | arm64 | sh tools/tests/HB-APP-vscodium-
 tier1 | P1-HW-3-hda-laptop | arm64 | sh tools/tests/HB-P1-HW-3-hda-laptop-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-CGDISPLAY-2 | arm64 | sh tools/tests/HB-APP-shared-cgdisplay-mode-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-UTTYPES-1 | arm64 | sh tools/tests/HB-APP-shared-uttypes-gate.sh --arch {ARCH}
+tier0 | P1-HW-1-laptop-usb-build | host | sh tools/tests/HB-P1-HW-1-laptop-usb-build-gate.sh
