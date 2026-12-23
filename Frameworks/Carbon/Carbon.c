@@ -416,14 +416,7 @@ int32_t TISSelectInputSource(void *inputSource)
     return EDEN_NO_ERR;
 }
 
-/* Minimal valid UCKeyboardLayout header (64 bytes) consumed by CoreServices's
- * UCKeyTranslate implementation. */
-static const uint8_t s_us_uchr_stub[64] = {
-    0x02, 0x10, 0x00, 0x00, /* keyLayoutHeaderFormat = kUCKeyLayoutHeaderFormat (0x1002 LE) */
-    0x00, 0x00, 0x00, 0x00, /* keyLayoutDataVersion */
-    0x00, 0x00, 0x00, 0x00, /* keyLayoutFeatureInfoOffset */
-    0x01, 0x00, 0x00, 0x00  /* keyboardTypeCount = 1 */
-};
+#include "us_uchr_layout.h"
 
 void *TISGetInputSourceProperty(void *inputSource, CFStringRef propertyKey)
 {
@@ -446,8 +439,8 @@ void *TISGetInputSourceProperty(void *inputSource, CFStringRef propertyKey)
         if (s_us_uchr_data == NULL) {
             s_us_uchr_data = CFDataCreateWithBytesNoCopy(
                 kCFAllocatorDefault,
-                s_us_uchr_stub,
-                (CFIndex)sizeof(s_us_uchr_stub),
+                (const UInt8 *)&s_us_uchr_layout,
+                (CFIndex)sizeof(s_us_uchr_layout),
                 kCFAllocatorNull);
         }
         CFDataRef data = s_us_uchr_data;

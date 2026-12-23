@@ -130,34 +130,141 @@ OSErr Gestalt(OSType selector, SInt32 *response)
     return 0;
 }
 
-/* US-QWERTY virtual keycode -> ASCII translation for UCKeyTranslate (CarbonCore). */
-static const uint8_t s_vk_lower[128] = {
-    [0x00] = 'a', [0x01] = 's', [0x02] = 'd', [0x03] = 'f', [0x04] = 'h',
-    [0x05] = 'g', [0x06] = 'z', [0x07] = 'x', [0x08] = 'c', [0x09] = 'v',
-    [0x0B] = 'b', [0x0C] = 'q', [0x0D] = 'w', [0x0E] = 'e', [0x0F] = 'r',
-    [0x10] = 'y', [0x11] = 't', [0x12] = '1', [0x13] = '2', [0x14] = '3',
-    [0x15] = '4', [0x16] = '6', [0x17] = '5', [0x18] = '=', [0x19] = '9',
-    [0x1A] = '7', [0x1B] = '-', [0x1C] = '8', [0x1D] = '0', [0x1E] = ']',
-    [0x1F] = 'o', [0x20] = 'u', [0x21] = '[', [0x22] = 'i', [0x23] = 'p',
-    [0x24] = '\r',[0x25] = 'l', [0x26] = 'j', [0x27] = '\'',[0x28] = 'k',
-    [0x29] = ';', [0x2A] = '\\',[0x2B] = ',', [0x2C] = '/', [0x2D] = 'n',
-    [0x2E] = 'm', [0x2F] = '.', [0x30] = '\t',[0x31] = ' ', [0x32] = '`',
-    [0x33] = 0x7F,[0x35] = 0x1B,[0x4C] = '\r'
-};
+/* =========================================================================
+ * CarbonCore UnicodeUtilities: UCKeyTranslate ('uchr' table parser)
+ * ========================================================================= */
+#define EDEN_UC_OUTPUT_BUF_TOO_SMALL   (-25340)
+#define EDEN_UC_LAYOUT_HEADER_FORMAT   0x1002U
+#define EDEN_UC_MOD_TO_TBL_FORMAT      0x3001U
+#define EDEN_UC_K2C_INDEX_FORMAT       0x4001U
+#define EDEN_UC_STATE_REC_INDEX_FORMAT 0x5001U
+#define EDEN_UC_STATE_TERM_FORMAT      0x6001U
+#define EDEN_UC_SEQ_DATA_INDEX_FORMAT  0x7001U
+#define EDEN_UC_OUT_STATE_MASK         0x4000U
+#define EDEN_UC_OUT_SEQ_MASK           0x8000U
+#define EDEN_UC_OUT_TEST_MASK          0xC000U
+#define EDEN_UC_OUT_INDEX_MASK         0x3FFFU
+#define EDEN_UC_STATE_ENTRY_TERMINAL   0x0001U
+#define EDEN_UC_STATE_ENTRY_RANGE      0x0002U
+#define EDEN_UC_ACTION_UP              1U
+#define EDEN_UC_ACTION_DISPLAY         3U
+#define EDEN_UC_OPT_NO_DEAD_KEYS       1U
 
-static const uint8_t s_vk_upper[128] = {
-    [0x00] = 'A', [0x01] = 'S', [0x02] = 'D', [0x03] = 'F', [0x04] = 'H',
-    [0x05] = 'G', [0x06] = 'Z', [0x07] = 'X', [0x08] = 'C', [0x09] = 'V',
-    [0x0B] = 'B', [0x0C] = 'Q', [0x0D] = 'W', [0x0E] = 'E', [0x0F] = 'R',
-    [0x10] = 'Y', [0x11] = 'T', [0x12] = '!', [0x13] = '@', [0x14] = '#',
-    [0x15] = '$', [0x16] = '^', [0x17] = '%', [0x18] = '+', [0x19] = '(',
-    [0x1A] = '&', [0x1B] = '_', [0x1C] = '*', [0x1D] = ')', [0x1E] = '}',
-    [0x1F] = 'O', [0x20] = 'U', [0x21] = '{', [0x22] = 'I', [0x23] = 'P',
-    [0x24] = '\r',[0x25] = 'L', [0x26] = 'J', [0x27] = '"', [0x28] = 'K',
-    [0x29] = ':', [0x2A] = '|', [0x2B] = '<', [0x2C] = '?', [0x2D] = 'N',
-    [0x2E] = 'M', [0x2F] = '>', [0x30] = '\t',[0x31] = ' ', [0x32] = '~',
-    [0x33] = 0x7F,[0x35] = 0x1B,[0x4C] = '\r'
-};
+#pragma pack(push, 2)
+typedef struct {
+    uint32_t keyboardTypeFirst;
+    uint32_t keyboardTypeLast;
+    uint32_t keyModifiersToTableNumOffset;
+    uint32_t keyToCharTableIndexOffset;
+    uint32_t keyStateRecordsIndexOffset;
+    uint32_t keyStateTerminatorsOffset;
+    uint32_t keySequenceDataIndexOffset;
+} eden_uc_kbd_type_hdr_t;
+
+typedef struct {
+    uint16_t keyLayoutHeaderFormat;
+    uint16_t keyLayoutDataVersion;
+    uint32_t keyLayoutFeatureInfoOffset;
+    uint32_t keyboardTypeCount;
+    eden_uc_kbd_type_hdr_t keyboardTypeList[1];
+} eden_uc_kbd_layout_t;
+
+typedef struct {
+    uint16_t keyModifiersToTableNumFormat;
+    uint16_t defaultTableNum;
+    uint32_t modifiersCount;
+    uint8_t tableNum[1];
+} eden_uc_mod_to_tbl_t;
+
+typedef struct {
+    uint16_t keyToCharTableIndexFormat;
+    uint16_t keyToCharTableSize;
+    uint32_t keyToCharTableCount;
+    uint32_t keyToCharTableOffsets[1];
+} eden_uc_k2c_index_t;
+
+typedef struct {
+    uint16_t keyStateRecordsIndexFormat;
+    uint16_t keyStateRecordCount;
+    uint32_t keyStateRecordOffsets[1];
+} eden_uc_state_rec_index_t;
+
+typedef struct {
+    uint16_t stateZeroCharData;
+    uint16_t stateZeroNextState;
+    uint16_t stateEntryCount;
+    uint16_t stateEntryFormat;
+} eden_uc_state_rec_hdr_t;
+
+typedef struct {
+    uint16_t curState;
+    uint16_t charData;
+} eden_uc_state_entry_term_t;
+
+typedef struct {
+    uint16_t curStateStart;
+    uint8_t curStateRange;
+    uint8_t deltaMultiplier;
+    uint16_t charData;
+    uint16_t nextState;
+} eden_uc_state_entry_range_t;
+
+typedef struct {
+    uint16_t keyStateTerminatorsFormat;
+    uint16_t keyStateTerminatorCount;
+    uint16_t keyStateTerminators[1];
+} eden_uc_state_terms_t;
+
+typedef struct {
+    uint16_t keySequenceDataIndexFormat;
+    uint16_t charSequenceCount;
+    uint16_t charSequenceOffsets[1];
+} eden_uc_seq_data_index_t;
+#pragma pack(pop)
+
+_Static_assert(sizeof(eden_uc_kbd_type_hdr_t) == 28, "UCKeyboardTypeHeader must be 28 bytes");
+_Static_assert(sizeof(eden_uc_kbd_layout_t) == 40, "UCKeyboardLayout header must be 40 bytes");
+
+static void uc_emit_char_seq(const uint8_t *base, uint32_t seq_off, uint16_t seq, uint16_t *out,
+                             size_t *out_len, size_t out_cap)
+{
+    if ((seq & EDEN_UC_OUT_TEST_MASK) == EDEN_UC_OUT_SEQ_MASK && seq_off != 0U) {
+        const eden_uc_seq_data_index_t *sidx =
+            (const eden_uc_seq_data_index_t *)(base + seq_off);
+        uint16_t idx = (uint16_t)(seq & EDEN_UC_OUT_INDEX_MASK);
+        if (sidx->keySequenceDataIndexFormat == EDEN_UC_SEQ_DATA_INDEX_FORMAT &&
+            idx < sidx->charSequenceCount) {
+            uint16_t start_b = sidx->charSequenceOffsets[idx];
+            uint16_t end_b = sidx->charSequenceOffsets[idx + 1U];
+            if (end_b > start_b) {
+                const uint8_t *seq_base = (const uint8_t *)sidx + start_b;
+                size_t count = (size_t)(end_b - start_b) / sizeof(uint16_t);
+                for (size_t i = 0; i < count && *out_len < out_cap; i++) {
+                    uint16_t ch = 0;
+                    memcpy(&ch, seq_base + i * sizeof(uint16_t), sizeof(ch));
+                    out[(*out_len)++] = ch;
+                }
+                return;
+            }
+        }
+    }
+    if (seq < 0xFFFEU && *out_len < out_cap) {
+        out[(*out_len)++] = seq;
+    }
+}
+
+static uint16_t uc_get_state_terminator(const uint8_t *base, uint32_t term_off, uint16_t state)
+{
+    if (term_off == 0U || state == 0U) {
+        return 0xFFFEU;
+    }
+    const eden_uc_state_terms_t *terms = (const eden_uc_state_terms_t *)(base + term_off);
+    if (terms->keyStateTerminatorsFormat != EDEN_UC_STATE_TERM_FORMAT ||
+        state > terms->keyStateTerminatorCount) {
+        return 0xFFFEU;
+    }
+    return terms->keyStateTerminators[state - 1U];
+}
 
 int32_t UCKeyTranslate(const void *keyLayoutPtr,
                        uint16_t virtualKeyCode,
@@ -170,35 +277,180 @@ int32_t UCKeyTranslate(const void *keyLayoutPtr,
                        unsigned long *actualStringLength,
                        uint16_t *unicodeString)
 {
-    (void)keyLayoutPtr;
-    (void)keyAction;
-    (void)keyboardType;
-    (void)keyTranslateOptions;
-    if (deadKeyState != NULL)
-        *deadKeyState = 0;
-    if (actualStringLength != NULL)
-        *actualStringLength = 0;
-    if (virtualKeyCode >= 128 || maxStringLength == 0 || unicodeString == NULL)
-        return 0;
-
-    /* modifierKeyState is (Carbon modifiers >> 8): shiftKey=0x02, alphaLock=0x04, controlKey=0x10 */
-    int shift = (modifierKeyState & 0x02) != 0;
-    int caps  = (modifierKeyState & 0x04) != 0;
-    int ctrl  = (modifierKeyState & 0x10) != 0;
-    uint8_t ch = shift ? s_vk_upper[virtualKeyCode] : s_vk_lower[virtualKeyCode];
-    if (ch == 0)
-        return 0;
-    if (caps && ch >= 'a' && ch <= 'z')
-        ch = (uint8_t)(ch - 'a' + 'A');
-    if (ctrl) {
-        if (ch >= 'a' && ch <= 'z')
-            ch = (uint8_t)(ch - 'a' + 1);
-        else if (ch >= 'A' && ch <= 'Z')
-            ch = (uint8_t)(ch - 'A' + 1);
+    if (keyLayoutPtr == NULL || actualStringLength == NULL || deadKeyState == NULL ||
+        unicodeString == NULL || keyAction > EDEN_UC_ACTION_DISPLAY) {
+        return paramErr;
     }
-    unicodeString[0] = (uint16_t)ch;
-    if (actualStringLength != NULL)
-        *actualStringLength = 1;
+
+    const uint8_t *base = (const uint8_t *)keyLayoutPtr;
+    const eden_uc_kbd_layout_t *layout = (const eden_uc_kbd_layout_t *)keyLayoutPtr;
+    if (layout->keyLayoutHeaderFormat != EDEN_UC_LAYOUT_HEADER_FORMAT ||
+        layout->keyboardTypeCount == 0U) {
+        return paramErr;
+    }
+
+    *actualStringLength = 0;
+
+    const eden_uc_kbd_type_hdr_t *th = &layout->keyboardTypeList[0];
+    for (uint32_t i = 0; i < layout->keyboardTypeCount; i++) {
+        const eden_uc_kbd_type_hdr_t *cand = &layout->keyboardTypeList[i];
+        if (keyboardType >= cand->keyboardTypeFirst && keyboardType <= cand->keyboardTypeLast) {
+            th = cand;
+            break;
+        }
+    }
+    if (th->keyModifiersToTableNumOffset == 0U || th->keyToCharTableIndexOffset == 0U) {
+        return paramErr;
+    }
+
+    const eden_uc_mod_to_tbl_t *mod_tbl =
+        (const eden_uc_mod_to_tbl_t *)(base + th->keyModifiersToTableNumOffset);
+    const eden_uc_k2c_index_t *k2c =
+        (const eden_uc_k2c_index_t *)(base + th->keyToCharTableIndexOffset);
+    if (mod_tbl->keyModifiersToTableNumFormat != EDEN_UC_MOD_TO_TBL_FORMAT ||
+        k2c->keyToCharTableIndexFormat != EDEN_UC_K2C_INDEX_FORMAT ||
+        k2c->keyToCharTableCount == 0U) {
+        return paramErr;
+    }
+
+    if (virtualKeyCode >= k2c->keyToCharTableSize) {
+        return 0;
+    }
+
+    uint32_t mod_idx = modifierKeyState & 0xFFU;
+    uint32_t table_num = (mod_idx < mod_tbl->modifiersCount) ? (uint32_t)mod_tbl->tableNum[mod_idx]
+                                                             : (uint32_t)mod_tbl->defaultTableNum;
+    if (table_num >= k2c->keyToCharTableCount) {
+        table_num = 0U;
+    }
+
+    const uint8_t *char_table = base + k2c->keyToCharTableOffsets[table_num];
+    uint16_t key_out = 0;
+    memcpy(&key_out, char_table + (size_t)virtualKeyCode * sizeof(uint16_t), sizeof(key_out));
+
+    uint16_t cur_state = (uint16_t)(*deadKeyState & 0xFFFFU);
+    uint16_t next_state = 0U;
+    int composed_match = 0;
+    uint16_t out_buf[256];
+    size_t out_len = 0;
+
+    if ((key_out & EDEN_UC_OUT_TEST_MASK) == EDEN_UC_OUT_STATE_MASK &&
+        th->keyStateRecordsIndexOffset != 0U) {
+        const eden_uc_state_rec_index_t *sr_idx =
+            (const eden_uc_state_rec_index_t *)(base + th->keyStateRecordsIndexOffset);
+        uint16_t rec_num = (uint16_t)(key_out & EDEN_UC_OUT_INDEX_MASK);
+        if (sr_idx->keyStateRecordsIndexFormat != EDEN_UC_STATE_REC_INDEX_FORMAT ||
+            rec_num >= sr_idx->keyStateRecordCount) {
+            return paramErr;
+        }
+        const uint8_t *rec_ptr = base + sr_idx->keyStateRecordOffsets[rec_num];
+        eden_uc_state_rec_hdr_t rec;
+        memcpy(&rec, rec_ptr, sizeof(rec));
+        const uint8_t *entries_ptr = rec_ptr + sizeof(rec);
+
+        if (cur_state == 0U) {
+            uc_emit_char_seq(base, th->keySequenceDataIndexOffset, rec.stateZeroCharData, out_buf,
+                             &out_len, sizeof(out_buf) / sizeof(out_buf[0]));
+            next_state = rec.stateZeroNextState;
+        } else {
+            int found = 0;
+            uint16_t match_char = 0xFFFEU;
+            uint16_t match_next = 0U;
+            if (rec.stateEntryFormat == EDEN_UC_STATE_ENTRY_TERMINAL) {
+                for (uint16_t e = 0; e < rec.stateEntryCount; e++) {
+                    eden_uc_state_entry_term_t ent;
+                    memcpy(&ent, entries_ptr + (size_t)e * sizeof(ent), sizeof(ent));
+                    if (ent.curState == cur_state) {
+                        found = 1;
+                        match_char = ent.charData;
+                        match_next = 0U;
+                        break;
+                    }
+                }
+            } else if (rec.stateEntryFormat == EDEN_UC_STATE_ENTRY_RANGE) {
+                for (uint16_t e = 0; e < rec.stateEntryCount; e++) {
+                    eden_uc_state_entry_range_t ent;
+                    memcpy(&ent, entries_ptr + (size_t)e * sizeof(ent), sizeof(ent));
+                    if (cur_state >= ent.curStateStart &&
+                        cur_state <= (uint16_t)(ent.curStateStart + ent.curStateRange)) {
+                        uint16_t delta =
+                            (uint16_t)((cur_state - ent.curStateStart) * ent.deltaMultiplier);
+                        found = 1;
+                        match_char = (ent.charData < 0xFFFEU) ? (uint16_t)(ent.charData + delta)
+                                                              : ent.charData;
+                        match_next =
+                            (ent.nextState != 0U) ? (uint16_t)(ent.nextState + delta) : 0U;
+                        break;
+                    }
+                }
+            }
+
+            if (found) {
+                uc_emit_char_seq(base, th->keySequenceDataIndexOffset, match_char, out_buf,
+                                 &out_len, sizeof(out_buf) / sizeof(out_buf[0]));
+                next_state = match_next;
+                composed_match = 1;
+            } else {
+                uint16_t term =
+                    uc_get_state_terminator(base, th->keyStateTerminatorsOffset, cur_state);
+                uc_emit_char_seq(base, th->keySequenceDataIndexOffset, term, out_buf, &out_len,
+                                 sizeof(out_buf) / sizeof(out_buf[0]));
+                uc_emit_char_seq(base, th->keySequenceDataIndexOffset, rec.stateZeroCharData,
+                                 out_buf, &out_len, sizeof(out_buf) / sizeof(out_buf[0]));
+                next_state = rec.stateZeroNextState;
+            }
+        }
+    } else {
+        if (cur_state != 0U) {
+            uint16_t term =
+                uc_get_state_terminator(base, th->keyStateTerminatorsOffset, cur_state);
+            uc_emit_char_seq(base, th->keySequenceDataIndexOffset, term, out_buf, &out_len,
+                             sizeof(out_buf) / sizeof(out_buf[0]));
+        }
+        uc_emit_char_seq(base, th->keySequenceDataIndexOffset, key_out, out_buf, &out_len,
+                         sizeof(out_buf) / sizeof(out_buf[0]));
+        next_state = 0U;
+    }
+
+    int no_dead = (keyTranslateOptions & EDEN_UC_OPT_NO_DEAD_KEYS) != 0U;
+    if (next_state != 0U) {
+        if (no_dead) {
+            if (out_len == 0) {
+                uint16_t term =
+                    uc_get_state_terminator(base, th->keyStateTerminatorsOffset, next_state);
+                uc_emit_char_seq(base, th->keySequenceDataIndexOffset, term, out_buf, &out_len,
+                                 sizeof(out_buf) / sizeof(out_buf[0]));
+            }
+            next_state = 0U;
+        } else if (keyAction == EDEN_UC_ACTION_DISPLAY) {
+            if (out_len == 0) {
+                uint16_t term =
+                    uc_get_state_terminator(base, th->keyStateTerminatorsOffset, next_state);
+                uc_emit_char_seq(base, th->keySequenceDataIndexOffset, term, out_buf, &out_len,
+                                 sizeof(out_buf) / sizeof(out_buf[0]));
+            }
+        } else if (keyAction == EDEN_UC_ACTION_UP && cur_state != 0U && out_len > 0) {
+            next_state = 0U;
+        }
+    }
+
+    if (next_state != 0U) {
+        *deadKeyState = (uint32_t)next_state;
+    } else if (composed_match && cur_state != 0U) {
+        *deadKeyState = ((uint32_t)cur_state << 16);
+    } else {
+        *deadKeyState = 0U;
+    }
+
+    size_t to_copy = (out_len <= (size_t)maxStringLength) ? out_len : (size_t)maxStringLength;
+    for (size_t i = 0; i < to_copy; i++) {
+        unicodeString[i] = out_buf[i];
+    }
+    *actualStringLength = (unsigned long)to_copy;
+
+    if (out_len > (size_t)maxStringLength) {
+        return EDEN_UC_OUTPUT_BUF_TOO_SMALL;
+    }
     return 0;
 }
 
