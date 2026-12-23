@@ -226,6 +226,9 @@ enum {
     kAudioHardwarePropertyDefaultSystemOutputDevice = 'sOut',
     kAudioHardwarePropertyTranslateUIDToDevice      = 'uidd',
     kAudioHardwarePropertyIsInitingOrExiting        = 'inot',
+    kAudioHardwarePropertyRunLoop                   = 'rnlp',
+    kAudioHardwarePropertyProcessIsAudible          = 'pmut',
+    kAudioHardwarePropertySleepingIsAllowed         = 'slep',
 
     /* AudioDevice */
     kAudioDevicePropertyDeviceUID                   = 'uid ',
@@ -233,6 +236,7 @@ enum {
     kAudioDevicePropertyDeviceIsAlive               = 'livn',
     kAudioDevicePropertyDeviceIsRunning             = 'goin',
     kAudioDevicePropertyDeviceIsRunningSomewhere    = 'gone',
+    kAudioDevicePropertyHogMode                     = 'oink',
     kAudioDevicePropertyNominalSampleRate           = 'nsrt',
     kAudioDevicePropertyAvailableNominalSampleRates = 'nsr#',
     kAudioDevicePropertyBufferFrameSize             = 'fsiz',

@@ -75,6 +75,12 @@ typedef struct {
 } ca_duck_state_t;
 
 typedef struct {
+    AudioDeviceID device_id;
+    pid_t         hog_pid;
+    bool          active;
+} ca_hog_state_t;
+
+typedef struct {
     pthread_mutex_t          lock;
     mach_port_t              daemon_port;
     bool                     daemon_connected;
@@ -91,6 +97,11 @@ typedef struct {
     uint32_t                 default_system_output_id;
     uint32_t                 default_input_id;
 
+    /* System object HAL properties */
+    CFRunLoopRef             run_loop;
+    UInt32                   process_is_audible;
+    UInt32                   sleeping_is_allowed;
+
     /* Read-only mapped CoreAudioClockSnapshot */
     const CoreAudioClockSnapshot *clock_snap;
     int                      clock_fd;
@@ -105,6 +116,7 @@ typedef struct {
     ca_block_listener_t      block_listeners[CA_MAX_LISTENERS];
 #endif
     ca_duck_state_t          duck_states[CA_MAX_DEVICES];
+    ca_hog_state_t           hog_states[CA_MAX_DEVICES];
 } ca_hal_client_t;
 
 static ca_hal_client_t g_hal = {
@@ -117,6 +129,9 @@ static ca_hal_client_t g_hal = {
     .default_output_id    = 2U,
     .default_system_output_id = 2U,
     .default_input_id     = 2U,
+    .run_loop             = NULL,
+    .process_is_audible   = 1U,
+    .sleeping_is_allowed  = 1U,
     .clock_snap           = NULL,
     .clock_fd             = -1,
     .notify_port          = MACH_PORT_NULL,
@@ -706,6 +721,27 @@ static OSStatus hal_get_property(AudioObjectID oid,
             UInt32 v = 0;
             return write_prop_bytes(&v, sizeof(v), ioSize, outData);
         }
+        if (sel == kAudioHardwarePropertyRunLoop) {
+            pthread_mutex_lock(&g_hal.lock);
+            CFRunLoopRef rl = g_hal.run_loop;
+            if (outData && *ioSize >= sizeof(CFRunLoopRef) && rl) {
+                CFRetain(rl);
+            }
+            pthread_mutex_unlock(&g_hal.lock);
+            return write_prop_bytes(&rl, sizeof(rl), ioSize, outData);
+        }
+        if (sel == kAudioHardwarePropertyProcessIsAudible) {
+            pthread_mutex_lock(&g_hal.lock);
+            UInt32 v = g_hal.process_is_audible;
+            pthread_mutex_unlock(&g_hal.lock);
+            return write_prop_bytes(&v, sizeof(v), ioSize, outData);
+        }
+        if (sel == kAudioHardwarePropertySleepingIsAllowed) {
+            pthread_mutex_lock(&g_hal.lock);
+            UInt32 v = g_hal.sleeping_is_allowed;
+            pthread_mutex_unlock(&g_hal.lock);
+            return write_prop_bytes(&v, sizeof(v), ioSize, outData);
+        }
         if (sel == kAudioHardwarePropertyTranslateUIDToDevice) {
             AudioDeviceID found = kAudioObjectUnknown;
             if (qualSize >= sizeof(CFStringRef) && qualData) {
@@ -818,6 +854,18 @@ static OSStatus hal_get_property(AudioObjectID oid,
         case kAudioDevicePropertyDeviceIsRunningSomewhere: {
             UInt32 v = dev.is_running || atomic_load_explicit(&g_hal.local_running, memory_order_acquire);
             return write_prop_bytes(&v, sizeof(v), ioSize, outData);
+        }
+        case kAudioDevicePropertyHogMode: {
+            pid_t hog_pid = (pid_t)-1;
+            pthread_mutex_lock(&g_hal.lock);
+            for (size_t i = 0; i < CA_MAX_DEVICES; i++) {
+                if (g_hal.hog_states[i].active && g_hal.hog_states[i].device_id == oid) {
+                    hog_pid = g_hal.hog_states[i].hog_pid;
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&g_hal.lock);
+            return write_prop_bytes(&hog_pid, sizeof(hog_pid), ioSize, outData);
         }
         case kAudioDevicePropertyNominalSampleRate:
             return write_prop_bytes(&client_rate, sizeof(client_rate), ioSize, outData);
@@ -958,7 +1006,10 @@ OSStatus AudioObjectIsPropertySettable(AudioObjectID inObjectID,
     if (inObjectID == kAudioObjectSystemObject) {
         if (inAddress->mSelector == kAudioHardwarePropertyDefaultOutputDevice ||
             inAddress->mSelector == kAudioHardwarePropertyDefaultSystemOutputDevice ||
-            inAddress->mSelector == kAudioHardwarePropertyDefaultInputDevice) {
+            inAddress->mSelector == kAudioHardwarePropertyDefaultInputDevice ||
+            inAddress->mSelector == kAudioHardwarePropertyRunLoop ||
+            inAddress->mSelector == kAudioHardwarePropertyProcessIsAudible ||
+            inAddress->mSelector == kAudioHardwarePropertySleepingIsAllowed) {
             settable = 1;
         }
     } else {
@@ -967,7 +1018,8 @@ OSStatus AudioObjectIsPropertySettable(AudioObjectID inObjectID,
             inAddress->mSelector == kAudioDevicePropertyVolumeScalar ||
             inAddress->mSelector == kAudioDevicePropertyVolumeDecibels ||
             inAddress->mSelector == kAudioHardwareServiceDeviceProperty_VirtualMainVolume ||
-            inAddress->mSelector == kAudioDevicePropertyMute) {
+            inAddress->mSelector == kAudioDevicePropertyMute ||
+            inAddress->mSelector == kAudioDevicePropertyHogMode) {
             settable = 1;
         }
     }
@@ -1005,14 +1057,63 @@ OSStatus AudioObjectSetPropertyData(AudioObjectID inObjectID,
     ca_refresh_devices();
 
     if (inObjectID == kAudioObjectSystemObject) {
-        if (inDataSize < sizeof(AudioDeviceID)) return kAudioHardwareBadPropertySizeError;
-        AudioDeviceID target = *(const AudioDeviceID *)inData;
+        if (inAddress->mSelector == kAudioHardwarePropertyRunLoop) {
+            if (inDataSize != sizeof(CFRunLoopRef)) return kAudioHardwareBadPropertySizeError;
+            CFRunLoopRef new_rl = NULL;
+            memcpy(&new_rl, inData, sizeof(new_rl));
+            if (new_rl) {
+                CFRetain(new_rl);
+            }
+            pthread_mutex_lock(&g_hal.lock);
+            CFRunLoopRef old_rl = g_hal.run_loop;
+            g_hal.run_loop = new_rl;
+            pthread_mutex_unlock(&g_hal.lock);
+            if (old_rl) {
+                CFRelease(old_rl);
+            }
+            return kAudioHardwareNoError;
+        }
+        if (inAddress->mSelector == kAudioHardwarePropertyProcessIsAudible) {
+            if (inDataSize != sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            UInt32 v = 0;
+            memcpy(&v, inData, sizeof(v));
+            v = v ? 1U : 0U;
+            pthread_mutex_lock(&g_hal.lock);
+            UInt32 prev = g_hal.process_is_audible;
+            g_hal.process_is_audible = v;
+            pthread_mutex_unlock(&g_hal.lock);
+            if (prev != v) {
+                ca_hal_notify_property(kAudioObjectSystemObject,
+                                       kAudioHardwarePropertyProcessIsAudible,
+                                       inAddress->mScope, inAddress->mElement);
+            }
+            return kAudioHardwareNoError;
+        }
+        if (inAddress->mSelector == kAudioHardwarePropertySleepingIsAllowed) {
+            if (inDataSize != sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+            UInt32 v = 0;
+            memcpy(&v, inData, sizeof(v));
+            v = v ? 1U : 0U;
+            pthread_mutex_lock(&g_hal.lock);
+            UInt32 prev = g_hal.sleeping_is_allowed;
+            g_hal.sleeping_is_allowed = v;
+            pthread_mutex_unlock(&g_hal.lock);
+            if (prev != v) {
+                ca_hal_notify_property(kAudioObjectSystemObject,
+                                       kAudioHardwarePropertySleepingIsAllowed,
+                                       inAddress->mScope, inAddress->mElement);
+            }
+            return kAudioHardwareNoError;
+        }
+
         uint32_t kind = 0;
         if (inAddress->mSelector == kAudioHardwarePropertyDefaultOutputDevice) kind = CA_DEF_OUTPUT;
         else if (inAddress->mSelector == kAudioHardwarePropertyDefaultSystemOutputDevice) kind = CA_DEF_SYSTEM_OUTPUT;
         else if (inAddress->mSelector == kAudioHardwarePropertyDefaultInputDevice) kind = CA_DEF_INPUT;
         else return kAudioHardwareUnsupportedOperationError;
 
+        if (inDataSize < sizeof(AudioDeviceID)) return kAudioHardwareBadPropertySizeError;
+        AudioDeviceID target = *(const AudioDeviceID *)inData;
         ca_mach_req_t req;
         ca_mach_rep_t rep;
         memset(&req, 0, sizeof(req));
@@ -1027,6 +1128,43 @@ OSStatus AudioObjectSetPropertyData(AudioObjectID inObjectID,
     }
 
     if (!ca_hal_is_valid_device(inObjectID)) return kAudioHardwareBadObjectError;
+
+    if (inAddress->mSelector == kAudioDevicePropertyHogMode) {
+        if (inDataSize != sizeof(pid_t)) return kAudioHardwareBadPropertySizeError;
+        pid_t self_pid = getpid();
+        bool changed = false;
+        pthread_mutex_lock(&g_hal.lock);
+        size_t slot = CA_MAX_DEVICES;
+        pid_t cur = (pid_t)-1;
+        for (size_t i = 0; i < CA_MAX_DEVICES; i++) {
+            if (g_hal.hog_states[i].active && g_hal.hog_states[i].device_id == inObjectID) {
+                slot = i;
+                cur = g_hal.hog_states[i].hog_pid;
+                break;
+            }
+            if (slot == CA_MAX_DEVICES && !g_hal.hog_states[i].active) {
+                slot = i;
+            }
+        }
+        pid_t next = cur;
+        if (cur == (pid_t)-1) {
+            next = self_pid;
+        } else if (cur == self_pid) {
+            next = (pid_t)-1;
+        }
+        if (next != cur && slot < CA_MAX_DEVICES) {
+            g_hal.hog_states[slot].device_id = inObjectID;
+            g_hal.hog_states[slot].hog_pid   = next;
+            g_hal.hog_states[slot].active    = (next != (pid_t)-1);
+            changed = true;
+        }
+        pthread_mutex_unlock(&g_hal.lock);
+        if (changed) {
+            ca_hal_notify_property(inObjectID, kAudioDevicePropertyHogMode,
+                                   inAddress->mScope, inAddress->mElement);
+        }
+        return kAudioHardwareNoError;
+    }
 
     if (inAddress->mSelector == kAudioDevicePropertyNominalSampleRate) {
         if (inDataSize < sizeof(Float64)) return kAudioHardwareBadPropertySizeError;
