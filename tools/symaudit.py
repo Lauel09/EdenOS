@@ -76,12 +76,33 @@ def exported(inst, sym, seen=None):
 
 def short(s): return os.path.basename(s) if s else s
 
+missing_req = []
+missing_weak = []
+for k, i in sorted(imgs.items()):
+    if not i.missing:
+        continue
+    who = [short(x.install) for x in imgs.values() if any(d == k for d, _ in x.deps)]
+    has_req = any(
+        cmd != 'LC_LOAD_WEAK_DYLIB'
+        for x in imgs.values()
+        for d, cmd in x.deps
+        if d == k
+    )
+    has_weak = any(
+        cmd == 'LC_LOAD_WEAK_DYLIB'
+        for x in imgs.values()
+        for d, cmd in x.deps
+        if d == k
+    )
+    if has_weak and not has_req:
+        missing_weak.append((k, who))
+    else:
+        missing_req.append((k, who))
+
 print('images:', len(imgs))
 print('MISSING LIBS:')
-for k, i in sorted(imgs.items()):
-    if i.missing:
-        who = [short(x.install) for x in imgs.values() if any(d == k for d, _ in x.deps)]
-        print(' ', k, '<-', ','.join(who)[:200])
+for k, who in missing_req:
+    print(' ', k, '<-', ','.join(who)[:200])
 
 loadbad = collections.defaultdict(list)
 lazybad = collections.defaultdict(list)
@@ -98,7 +119,9 @@ for k, i in sorted(imgs.items()):
     def resolve(frm):
         for b, d in ordmap.items():
             stem = b.split('.')[0]
-            if frm == stem or frm == stem.replace('lib','',1) or frm == b: return d
+            nodylib = b[:-6] if b.endswith('.dylib') else b
+            if frm in (stem, stem.replace('lib', '', 1), b, nodylib, nodylib.replace('lib', '', 1)):
+                return d
         return None
     for sym, frm, weak in i.undef:
         if sym == 'dyld_stub_binder' : continue
@@ -146,6 +169,11 @@ for k, v in sorted(lazybad.items(), key=lambda t: -len(t[1])):
     print(f'  {k}: {len(v)}')
     for sym, frm, where in sorted(v)[:15]:
         print(f'     {sym}  (from {frm})' + (f'  [exists in {where}]' if where else ''))
+
+if missing_weak:
+    print('MISSING WEAK LIBS (optional):')
+    for k, who in missing_weak:
+        print(' ', k, '<-', ','.join(who)[:200])
 
 if loadn:
     sys.exit(1)
