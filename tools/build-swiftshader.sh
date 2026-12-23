@@ -18,6 +18,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 EDEN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_ROOT="${BUILD_ROOT:-$(cd "$EDEN_ROOT/.." && pwd)/build}"
 THIRD_PARTY="$BUILD_ROOT/third_party"
+. "$EDEN_ROOT/tools/lib/toolchain-env.sh"
 . "$EDEN_ROOT/tools/lib/prebuilt-cache.sh"
 
 GLSLANG_REPO="${GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
@@ -30,7 +31,6 @@ SWIFTSHADER_SRC="${SWIFTSHADER_SRC:-$THIRD_PARTY/SwiftShader}"
 
 CMAKE_BIN="${CMAKE_BIN:-$(command -v cmake || true)}"
 NINJA_BIN="${NINJA_BIN:-$(command -v ninja || true)}"
-CCACHE_BIN="${CCACHE_BIN:-$(command -v ccache || true)}"
 
 [ -n "$CMAKE_BIN" ] || { echo "ERROR: cmake not found in PATH" >&2; exit 1; }
 [ -n "$NINJA_BIN" ] || { echo "ERROR: ninja not found in PATH" >&2; exit 1; }
@@ -72,10 +72,9 @@ case "$ARCH_MODE" in
     *) echo "ERROR: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
 esac
 
-export CCACHE_DIR="${CCACHE_DIR:-$BUILD_ROOT/ccache}"
-mkdir -p "$CCACHE_DIR" "$THIRD_PARTY"
+mkdir -p "$THIRD_PARTY"
 
-HOST_JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8)"
+HOST_JOBS="$(eden_host_nproc)"
 
 fetch_repo() {
     local name="$1" url="$2" rev="$3" dest="$4"
@@ -98,19 +97,26 @@ fetch_repo() {
 
 build_arch() {
     local arch="$1"
-    local vk_arch osx_arch triple sdk sysroot
+    unset EDEN_SYSROOT EDEN_SDKROOT
+    eden_toolchain_init "$arch"
+    [ -x "$EDEN_CC" ] || { echo "ERROR: EdenOS toolchain clang not found at $EDEN_CC" >&2; exit 1; }
+
+    local vk_arch="$EDEN_CLANG_ARCH" osx_arch="$EDEN_CLANG_ARCH" sysroot="$EDEN_SYSROOT"
+    local triple sdk extra_cpu_flags
     if [ "$arch" = "arm64" ]; then
-        vk_arch="arm64"
-        osx_arch="arm64"
         triple="aarch64-apple-darwin19"
-        sdk="${SDK_ARM64:-$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}"
-        sysroot="$BUILD_ROOT/sysroot-arm64"
+        sdk="${SDK_ARM64:-$EDEN_SDKROOT}"
+        extra_cpu_flags=""
     else
-        vk_arch="x86_64"
-        osx_arch="x86_64"
         triple="x86_64-apple-darwin19"
-        sdk="${SDK_AMD64:-$EDEN_ROOT/out/amd64-sdk}"
-        sysroot="$BUILD_ROOT/sysroot-amd64"
+        if [ -n "${SDK_AMD64:-}" ]; then
+            sdk="$SDK_AMD64"
+        elif [ -d "$EDEN_ROOT/out/amd64-sdk" ]; then
+            sdk="$EDEN_ROOT/out/amd64-sdk"
+        else
+            sdk="$EDEN_SDKROOT"
+        fi
+        extra_cpu_flags="-mno-avx -mno-avx2 -mno-fma -mno-f16c"
     fi
 
     [ -d "$sdk" ] || { echo "ERROR: SDK not found at $sdk" >&2; exit 1; }
@@ -125,16 +131,22 @@ build_arch() {
     fi
     mkdir -p "$glslang_build" "$ss_build" "$install_dir/lib"
 
-    local common_flags="--target=$triple -mmacos-version-min=10.15 -isysroot $sdk -Wno-incompatible-sysroot"
+    local common_flags="--target=$triple -mmacos-version-min=10.15 -isysroot $sdk -Wno-incompatible-sysroot $extra_cpu_flags"
     local launcher_args=()
-    if [ -n "$CCACHE_BIN" ]; then
-        launcher_args=(-DCMAKE_C_COMPILER_LAUNCHER="$CCACHE_BIN" -DCMAKE_CXX_COMPILER_LAUNCHER="$CCACHE_BIN")
+    if [ -n "$EDEN_CCACHE" ]; then
+        launcher_args=(-DCMAKE_C_COMPILER_LAUNCHER="$EDEN_CCACHE" -DCMAKE_CXX_COMPILER_LAUNCHER="$EDEN_CCACHE")
     fi
 
     echo "=== [$arch] Building glslang ==="
     "$CMAKE_BIN" -S "$GLSLANG_SRC" -B "$glslang_build" -G Ninja \
         -DCMAKE_MAKE_PROGRAM="$NINJA_BIN" \
+        -DCMAKE_SYSTEM_NAME=Darwin \
+        -DCMAKE_SYSTEM_PROCESSOR="$osx_arch" \
         -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER="$EDEN_CC" \
+        -DCMAKE_CXX_COMPILER="$EDEN_CXX" \
+        -DCMAKE_AR="$EDEN_AR" \
+        -DCMAKE_RANLIB="$EDEN_RANLIB" \
         -DCMAKE_OSX_ARCHITECTURES="$osx_arch" \
         -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
         -DCMAKE_OSX_SYSROOT="$sdk" \
@@ -157,7 +169,13 @@ build_arch() {
     echo "=== [$arch] Building SwiftShader ==="
     "$CMAKE_BIN" -S "$SWIFTSHADER_SRC" -B "$ss_build" -G Ninja \
         -DCMAKE_MAKE_PROGRAM="$NINJA_BIN" \
+        -DCMAKE_SYSTEM_NAME=Darwin \
+        -DCMAKE_SYSTEM_PROCESSOR="$osx_arch" \
         -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER="$EDEN_CC" \
+        -DCMAKE_CXX_COMPILER="$EDEN_CXX" \
+        -DCMAKE_AR="$EDEN_AR" \
+        -DCMAKE_RANLIB="$EDEN_RANLIB" \
         -DCMAKE_OSX_ARCHITECTURES="$osx_arch" \
         -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
         -DCMAKE_OSX_SYSROOT="$sdk" \
@@ -176,7 +194,7 @@ build_arch() {
     [ -f "$dylib" ] || { echo "ERROR: expected $dylib after SwiftShader build" >&2; exit 1; }
 
     cp -f "$dylib" "$install_dir/lib/libvk_swiftshader.dylib"
-    install_name_tool -id /usr/lib/libvk_swiftshader.dylib "$install_dir/lib/libvk_swiftshader.dylib"
+    "$EDEN_INSTALL_NAME_TOOL" -id /usr/lib/libvk_swiftshader.dylib "$install_dir/lib/libvk_swiftshader.dylib"
 }
 
 stage_sysroot() {

@@ -41,7 +41,7 @@ while [ $# -gt 0 ]; do
 done
 
 OS=$(uname -s)
-ARCH=$(uname -m)
+HOST_ARCH=$(uname -m)
 
 # Ensure Homebrew and Swiftly/Swift paths are discoverable when present.
 for _p in /opt/homebrew/bin /usr/local/bin "$HOME/.local/share/swiftly/bin" /usr/share/swift/usr/bin /opt/swift/usr/bin; do
@@ -75,7 +75,7 @@ install_linux_swift() {
         echo "error: curl is required to install Swift" >&2
         exit 1
     fi
-    _arch_tag=$ARCH
+    _arch_tag=$HOST_ARCH
     case "$_arch_tag" in
         arm64) _arch_tag=aarch64 ;;
         amd64) _arch_tag=x86_64 ;;
@@ -148,7 +148,7 @@ check_host() {
         return 0
     }
 
-    echo "==> setup-host: checking $OS ($ARCH) prerequisites"
+    echo "==> setup-host: checking $OS ($HOST_ARCH) prerequisites"
     check_cmd clang clang
     check_cmd clang++ clang++
     check_cmd cmake cmake

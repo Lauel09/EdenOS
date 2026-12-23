@@ -18,11 +18,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 EDEN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_ROOT="${BUILD_ROOT:-$(cd "$EDEN_ROOT/.." && pwd)/build}"
 LLVM_SRC="$EDEN_ROOT/Developer/Default.xctoolchain/llvm/llvm"
+. "$EDEN_ROOT/tools/lib/toolchain-env.sh"
 . "$EDEN_ROOT/tools/lib/prebuilt-cache.sh"
 
 CMAKE_BIN="${CMAKE_BIN:-$(command -v cmake || true)}"
 NINJA_BIN="${NINJA_BIN:-$(command -v ninja || true)}"
-CCACHE_BIN="${CCACHE_BIN:-$(command -v ccache || true)}"
 
 [ -d "$LLVM_SRC" ] || { echo "ERROR: in-tree LLVM source not found at $LLVM_SRC" >&2; exit 1; }
 [ -n "$CMAKE_BIN" ] || { echo "ERROR: cmake not found in PATH" >&2; exit 1; }
@@ -65,44 +65,41 @@ case "$ARCH_MODE" in
     *) echo "ERROR: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
 esac
 
-export CCACHE_DIR="${CCACHE_DIR:-$BUILD_ROOT/ccache}"
-mkdir -p "$CCACHE_DIR"
-
-HOST_JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8)"
+HOST_JOBS="$(eden_host_nproc)"
 
 build_arch() {
     local arch="$1"
-    local osx_arch bdir
-    if [ "$arch" = "arm64" ]; then
-        osx_arch="arm64"
-        bdir="$BUILD_ROOT/llvm-arm64"
-    else
-        osx_arch="x86_64"
-        bdir="$BUILD_ROOT/llvm-x86_64"
-    fi
+    unset EDEN_SYSROOT EDEN_SDKROOT
+    eden_toolchain_init "$arch"
+    local osx_arch="$EDEN_CLANG_ARCH"
+    local bdir="$BUILD_ROOT/llvm-$EDEN_CLANG_ARCH"
 
     if [ "$DO_CLEAN" -eq 1 ]; then
         rm -rf "$bdir"
     fi
     mkdir -p "$bdir"
 
-    local launcher_args=()
-    if [ -n "$CCACHE_BIN" ]; then
-        launcher_args=(-DCMAKE_C_COMPILER_LAUNCHER="$CCACHE_BIN" -DCMAKE_CXX_COMPILER_LAUNCHER="$CCACHE_BIN")
+    local extra_cmake_args=()
+    if [ -n "$EDEN_CCACHE" ]; then
+        extra_cmake_args+=(-DCMAKE_C_COMPILER_LAUNCHER="$EDEN_CCACHE" -DCMAKE_CXX_COMPILER_LAUNCHER="$EDEN_CCACHE")
+    fi
+    if [ "$(eden_host_os)" = "Darwin" ]; then
+        extra_cmake_args+=(-DCMAKE_OSX_ARCHITECTURES="$osx_arch")
     fi
 
     echo "=== [$arch] Configuring in-tree LLVM (clang;tapi;lld) into $bdir ==="
     "$CMAKE_BIN" -S "$LLVM_SRC" -B "$bdir" -G Ninja \
         -DCMAKE_MAKE_PROGRAM="$NINJA_BIN" \
         -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_OSX_ARCHITECTURES="$osx_arch" \
+        -DCMAKE_C_COMPILER="$HOST_CC" \
+        -DCMAKE_CXX_COMPILER="$HOST_CXX" \
         -DLLVM_ENABLE_PROJECTS="clang;tapi;lld" \
         -DLLVM_TARGETS_TO_BUILD="X86;AArch64" \
         -DLLVM_INCLUDE_TESTS=OFF \
         -DLLVM_INCLUDE_BENCHMARKS=OFF \
         -DLLVM_INCLUDE_EXAMPLES=OFF \
         -DLLVM_ENABLE_ZSTD=OFF \
-        "${launcher_args[@]}"
+        "${extra_cmake_args[@]}"
 
     echo "=== [$arch] Building LLVM libraries and tools ==="
     "$CMAKE_BIN" --build "$bdir" -j "$HOST_JOBS"

@@ -10,12 +10,15 @@
 #   - BSD/lib/libjpeg (libjpeg-turbo static): for fast IDCT subsampled JPEG thumbnails
 #
 # Usage:
-#   bash tools/build-imageio-codecs.sh [--arch arm64|amd64|both] [--clean]
+#   bash tools/build-imageio-codecs.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_ROOT="${BUILD_ROOT:-$(cd "$ROOT/.." && pwd)/build}"
+. "$ROOT/tools/lib/toolchain-env.sh"
+. "$ROOT/tools/lib/prebuilt-cache.sh"
+
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALLS="$THIRD_PARTY/tarballs"
 SRC_BASE="$THIRD_PARTY/src"
@@ -28,10 +31,21 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --arch) ARCH_ARG="$2"; shift 2 ;;
         --arch=*) ARCH_ARG="${1#--arch=}"; shift ;;
-        --clean) CLEAN=1; shift ;;
+        --clean) CLEAN=1; EDEN_PREBUILT_FROM_SOURCE=1; shift ;;
+        --from-source) EDEN_PREBUILT_FROM_SOURCE=1; shift ;;
+        -h|--help)
+            echo "Usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]"
+            exit 0
+            ;;
         *) echo "Unknown arg: $1" >&2; exit 2 ;;
     esac
 done
+
+case "$ARCH_ARG" in
+    arm64|amd64) ARCHES="$ARCH_ARG" ;;
+    both) ARCHES="arm64 amd64" ;;
+    *) echo "ERROR: invalid --arch '$ARCH_ARG' (use arm64|amd64|both)" >&2; exit 2 ;;
+esac
 
 LIBWEBP_VER="1.6.0"
 LIBAVIF_VER="1.4.2"
@@ -41,7 +55,10 @@ LIBWEBP_URL="https://storage.googleapis.com/downloads.webmproject.org/releases/w
 LIBAVIF_URL="https://github.com/AOMediaCodec/libavif/archive/v1.4.2/libavif-1.4.2.tar.gz"
 TINYEXR_GIT="https://github.com/syoyo/tinyexr.git"
 
-mkdir -p "$TARBALLS" "$SRC_BASE" "$WORK_BASE"
+LIBWEBP_SRC="$SRC_BASE/libwebp-${LIBWEBP_VER}"
+LIBAVIF_SRC="$SRC_BASE/libavif-${LIBAVIF_VER}"
+TINYEXR_SRC="$SRC_BASE/tinyexr-${TINYEXR_VER}"
+NCPU="$(eden_host_nproc)"
 
 fetch_tarball() {
     local name="$1" url="$2"
@@ -65,44 +82,21 @@ unpack_tarball() {
     tar -xzf "$tarball" -C "$marker_dir" --strip-components=1
 }
 
-fetch_tarball "libwebp-${LIBWEBP_VER}.tar.gz" "$LIBWEBP_URL"
-fetch_tarball "libavif-${LIBAVIF_VER}.tar.gz" "$LIBAVIF_URL"
+fetch_all_sources() {
+    mkdir -p "$TARBALLS" "$SRC_BASE" "$WORK_BASE"
+    fetch_tarball "libwebp-${LIBWEBP_VER}.tar.gz" "$LIBWEBP_URL"
+    fetch_tarball "libavif-${LIBAVIF_VER}.tar.gz" "$LIBAVIF_URL"
+    unpack_tarball "$TARBALLS/libwebp-${LIBWEBP_VER}.tar.gz" "$LIBWEBP_SRC"
+    unpack_tarball "$TARBALLS/libavif-${LIBAVIF_VER}.tar.gz" "$LIBAVIF_SRC"
 
-LIBWEBP_SRC="$SRC_BASE/libwebp-${LIBWEBP_VER}"
-LIBAVIF_SRC="$SRC_BASE/libavif-${LIBAVIF_VER}"
-TINYEXR_SRC="$SRC_BASE/tinyexr-${TINYEXR_VER}"
-
-unpack_tarball "$TARBALLS/libwebp-${LIBWEBP_VER}.tar.gz" "$LIBWEBP_SRC"
-unpack_tarball "$TARBALLS/libavif-${LIBAVIF_VER}.tar.gz" "$LIBAVIF_SRC"
-
-if [ ! -f "$TINYEXR_SRC/tinyexr.h" ]; then
-    echo "[fetch] cloning tinyexr v${TINYEXR_VER} ..."
-    rm -rf "$TINYEXR_SRC"
-    git clone --depth 1 --branch "v${TINYEXR_VER}" "$TINYEXR_GIT" "$TINYEXR_SRC"
-else
-    echo "[fetch] cached: $TINYEXR_SRC"
-fi
-
-# Locate EdenOS toolchain
-TOOLCHAIN=""
-for p in \
-    "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain" \
-    "$BUILD_ROOT/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"; do
-    if [ -x "$p/usr/bin/clang" ]; then
-        TOOLCHAIN="$p"
-        break
+    if [ ! -f "$TINYEXR_SRC/tinyexr.h" ]; then
+        echo "[fetch] cloning tinyexr v${TINYEXR_VER} ..."
+        rm -rf "$TINYEXR_SRC"
+        git clone --depth 1 --branch "v${TINYEXR_VER}" "$TINYEXR_GIT" "$TINYEXR_SRC"
+    else
+        echo "[fetch] cached: $TINYEXR_SRC"
     fi
-done
-if [ -z "$TOOLCHAIN" ]; then
-    echo "ERROR: Could not locate EdenOS toolchain under $BUILD_ROOT" >&2
-    exit 1
-fi
-
-CC="$TOOLCHAIN/usr/bin/clang"
-CXX="$TOOLCHAIN/usr/bin/clang++"
-AR="$TOOLCHAIN/usr/bin/ar"
-RANLIB="$TOOLCHAIN/usr/bin/ranlib"
-NCPU="$(sysctl -n hw.ncpu 2>/dev/null || echo 8)"
+}
 
 fixup_dylib_ids() {
     local libdir="$1"
@@ -116,20 +110,20 @@ fixup_dylib_ids() {
         # Normalize libfoo.X.Y.Z.dylib -> libfoo.X.dylib for Mach-O LC_ID_DYLIB
         major_id="$(printf '%s' "$base" | sed -E 's/^([^.]+\.[0-9]+)\.[0-9.]+\.dylib$/\1.dylib/')"
         if [ -e "$libdir/$major_id" ]; then
-            install_name_tool -id "/usr/lib/$major_id" "$f"
+            "$EDEN_INSTALL_NAME_TOOL" -id "/usr/lib/$major_id" "$f"
         else
-            install_name_tool -id "/usr/lib/$base" "$f"
+            "$EDEN_INSTALL_NAME_TOOL" -id "/usr/lib/$base" "$f"
         fi
-        otool -L "$f" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
+        "$EDEN_OTOOL" -L "$f" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
             local depbase dep_major
             depbase="$(basename "$dep")"
             dep_major="$(printf '%s' "$depbase" | sed -E 's/^([^.]+\.[0-9]+)\.[0-9.]+\.dylib$/\1.dylib/')"
             case "$dep" in
                 @rpath/*|"$WORK_BASE"/*|"$BUILD_ROOT"/*|"$ROOT"/*|/usr/local/*|/usr/lib/*.dylib)
                     if [ "$dep" != "/usr/lib/$dep_major" ] && [ -e "$libdir/$dep_major" ]; then
-                        install_name_tool -change "$dep" "/usr/lib/$dep_major" "$f"
+                        "$EDEN_INSTALL_NAME_TOOL" -change "$dep" "/usr/lib/$dep_major" "$f"
                     elif [ "$dep" != "/usr/lib/$depbase" ] && [ -e "$libdir/$depbase" ]; then
-                        install_name_tool -change "$dep" "/usr/lib/$depbase" "$f"
+                        "$EDEN_INSTALL_NAME_TOOL" -change "$dep" "/usr/lib/$depbase" "$f"
                     fi
                     ;;
             esac
@@ -152,9 +146,9 @@ verify_dylibs() {
             continue
         fi
         local archs id deps
-        archs="$(lipo -archs "$p")"
-        id="$(otool -D "$p" | tail -n 1)"
-        deps="$(otool -L "$p" | tail -n +2 | awk '{print $1}')"
+        archs="$("$EDEN_LIPO" -archs "$p")"
+        id="$("$EDEN_OTOOL" -D "$p" | tail -n 1)"
+        deps="$("$EDEN_OTOOL" -L "$p" | tail -n +2 | awk '{print $1}')"
         echo "  $name: arch=[$archs] id=[$id]"
         if [ "$archs" != "$expected_arch" ]; then
             echo "FAIL: $name expected arch $expected_arch, got $archs" >&2
@@ -176,27 +170,27 @@ verify_dylibs() {
     fi
 }
 
+resolve_arch_sdk() {
+    local arch="$1"
+    if [ "$arch" = "amd64" ] && [ -d "$ROOT/out/amd64-sdk" ]; then
+        printf '%s\n' "$ROOT/out/amd64-sdk"
+    else
+        printf '%s\n' "$EDEN_SDKROOT"
+    fi
+}
+
 build_arch() {
     local arch="$1"
-    local clang_arch cmake_proc extra_flags sysroot sdk
-    if [ "$arch" = "arm64" ]; then
-        clang_arch="arm64"
-        cmake_proc="arm64"
-        extra_flags=""
-        sysroot="$BUILD_ROOT/sysroot-arm64"
-        sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        if [ ! -d "$sdk" ]; then
-            sdk="$BUILD_ROOT/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        fi
-    elif [ "$arch" = "amd64" ]; then
-        clang_arch="x86_64"
-        cmake_proc="x86_64"
-        extra_flags="-mno-avx -mno-avx2"
-        sysroot="$BUILD_ROOT/sysroot-amd64"
-        sdk="$ROOT/out/amd64-sdk"
-    else
-        echo "ERROR: unsupported arch $arch" >&2
-        exit 2
+    unset EDEN_SYSROOT EDEN_SDKROOT
+    eden_toolchain_init "$arch"
+    [ -x "$EDEN_CC" ] || { echo "ERROR: EdenOS toolchain clang not found at $EDEN_CC" >&2; exit 1; }
+
+    local CC="$EDEN_CC" CXX="$EDEN_CXX" AR="$EDEN_AR" RANLIB="$EDEN_RANLIB"
+    local clang_arch="$EDEN_CLANG_ARCH" cmake_proc="$EDEN_CLANG_ARCH" sysroot="$EDEN_SYSROOT"
+    local sdk="$(resolve_arch_sdk "$arch")"
+    local extra_flags=""
+    if [ "$arch" = "amd64" ]; then
+        extra_flags="-mno-avx -mno-avx2 -mno-fma -mno-f16c"
     fi
 
     if [ ! -d "$sysroot/usr/lib" ]; then
@@ -399,15 +393,54 @@ build_arch() {
         "$avif_ver_dylib" \
         "$tiff_ver_dylib"
 
-    echo "  libtinyexr.a: arch=[$(lipo -archs "$sysroot/usr/lib/libtinyexr.a")]"
-    echo "  libjpeg.a:    arch=[$(lipo -archs "$sysroot/usr/lib/libjpeg.a")]"
+    echo "  libtinyexr.a: arch=[$("$EDEN_LIPO" -archs "$sysroot/usr/lib/libtinyexr.a")]"
+    echo "  libjpeg.a:    arch=[$("$EDEN_LIPO" -archs "$sysroot/usr/lib/libjpeg.a")]"
 }
 
-case "$ARCH_ARG" in
-    arm64) build_arch arm64 ;;
-    amd64) build_arch amd64 ;;
-    both)  build_arch arm64; build_arch amd64 ;;
-    *) echo "ERROR: invalid --arch '$ARCH_ARG' (use arm64|amd64|both)" >&2; exit 2 ;;
-esac
+stage_sdk_from_sysroot() {
+    local arch="$1"
+    unset EDEN_SYSROOT EDEN_SDKROOT
+    eden_toolchain_init "$arch"
+    local sysroot="$EDEN_SYSROOT"
+    local sdk="$(resolve_arch_sdk "$arch")"
+    [ -d "$sdk" ] || return 0
+    mkdir -p "$sdk/usr/lib" "$sdk/usr/include"
+    cp -a "$sysroot/usr/lib"/libsharpyuv*.dylib "$sysroot/usr/lib"/libwebp*.dylib \
+        "$sysroot/usr/lib"/libavif*.dylib "$sysroot/usr/lib"/libtiff*.dylib "$sdk/usr/lib/"
+    cp -f "$sysroot/usr/lib/libtinyexr.a" "$sysroot/usr/lib/libjpeg.a" "$sdk/usr/lib/"
+    cp -a "$sysroot/usr/include/webp" "$sysroot/usr/include/avif" "$sdk/usr/include/"
+    cp -f "$sysroot/usr/include/tinyexr.h" "$sysroot/usr/include/jpeglib.h" \
+        "$sysroot/usr/include/jmorecfg.h" "$sysroot/usr/include/jerror.h" \
+        "$sysroot/usr/include/jconfig.h" "$sysroot/usr/include"/tiff*.h "$sdk/usr/include/"
+}
+
+RECIPE=$(prebuilt_recipe_hash "@$ROOT/tools/build-imageio-codecs.sh" "@$ROOT/contrib/libwebp" "@$ROOT/contrib/libavif" "@$ROOT/contrib/tinyexr" "$LIBWEBP_VER" "$LIBAVIF_VER" "$TINYEXR_VER")
+pkg_name() { prebuilt_pkg_name imageio-codecs "${LIBWEBP_VER}-${LIBAVIF_VER}-${TINYEXR_VER}" "$1" "$RECIPE"; }
+
+prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
+if [ -n "$PREBUILT_TODO" ]; then
+    fetch_all_sources
+fi
+for arch in $PREBUILT_TODO; do
+    build_arch "$arch"
+    prebuilt_pack_paths "$(pkg_name "$arch")" "$BUILD_ROOT" \
+        "sysroot-$arch/usr/lib/libsharpyuv*.dylib" \
+        "sysroot-$arch/usr/lib/libwebp*.dylib" \
+        "sysroot-$arch/usr/lib/libavif*.dylib" \
+        "sysroot-$arch/usr/lib/libtiff*.dylib" \
+        "sysroot-$arch/usr/lib/libtinyexr.a" \
+        "sysroot-$arch/usr/lib/libjpeg.a" \
+        "sysroot-$arch/usr/include/webp" \
+        "sysroot-$arch/usr/include/avif" \
+        "sysroot-$arch/usr/include/tinyexr.h" \
+        "sysroot-$arch/usr/include/jpeglib.h" \
+        "sysroot-$arch/usr/include/jmorecfg.h" \
+        "sysroot-$arch/usr/include/jerror.h" \
+        "sysroot-$arch/usr/include/jconfig.h" \
+        "sysroot-$arch/usr/include/tiff*.h"
+done
+for arch in $ARCHES; do
+    stage_sdk_from_sysroot "$arch"
+done
 
 echo "SUCCESS: P8-IMG-3 ImageIO codecs built and verified ($ARCH_ARG)."

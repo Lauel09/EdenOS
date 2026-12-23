@@ -5,17 +5,18 @@
 # with ZERO duplicate vendored ggml build.
 #
 # Usage:
-#   tools/build-llama.sh [--arch arm64|amd64|both] [--clean]
+#   tools/build-llama.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 EDEN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-BUILD_ROOT="$(cd "$EDEN_ROOT/.." && pwd)/build"
+BUILD_ROOT="${BUILD_ROOT:-$(cd "$EDEN_ROOT/.." && pwd)/build}"
+. "$EDEN_ROOT/tools/lib/toolchain-env.sh"
+. "$EDEN_ROOT/tools/lib/prebuilt-cache.sh"
+
 LLAMA_REPO="${LLAMA_REPO:-https://github.com/ggml-org/llama.cpp.git}"
 LLAMA_TAG="${LLAMA_TAG:-v1.1.1}"
 LLAMA_SRC="${LLAMA_SRC:-$BUILD_ROOT/upstream-src/llama.cpp}"
-TC="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
-CCACHE_BIN="${CCACHE_BIN:-$(command -v ccache || true)}"
 CMAKE_BIN="${CMAKE_BIN:-$(command -v cmake || true)}"
 NINJA_BIN="${NINJA_BIN:-$(command -v ninja || true)}"
 
@@ -31,11 +32,18 @@ while [ $# -gt 0 ]; do
             shift
             ARCH_ARG="${1:-both}"
             ;;
+        --arch=*)
+            ARCH_ARG="${1#--arch=}"
+            ;;
         --clean)
             DO_CLEAN=1
+            EDEN_PREBUILT_FROM_SOURCE=1
+            ;;
+        --from-source)
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both] [--clean]"
+            echo "Usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]"
             exit 0
             ;;
         *)
@@ -46,43 +54,48 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-export CCACHE_DIR="$BUILD_ROOT/ccache"
-mkdir -p "$CCACHE_DIR"
+case "$ARCH_ARG" in
+    arm64|amd64) ARCHES="$ARCH_ARG" ;;
+    both) ARCHES="arm64 amd64" ;;
+    *) echo "ERROR: invalid --arch '$ARCH_ARG' (expected arm64, amd64, or both)" >&2; exit 1 ;;
+esac
 
-if [ ! -d "$LLAMA_SRC" ] || [ ! -f "$LLAMA_SRC/CMakeLists.txt" ]; then
-    echo "[fetch] Cloning upstream llama.cpp ($LLAMA_TAG) into $LLAMA_SRC..."
-    mkdir -p "$(dirname "$LLAMA_SRC")"
-    git clone --depth 1 --branch "$LLAMA_TAG" "$LLAMA_REPO" "$LLAMA_SRC"
-fi
+HOST_JOBS="$(eden_host_nproc)"
 
-HOST_JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 8)"
+fetch_llama_src() {
+    if [ ! -d "$LLAMA_SRC" ] || [ ! -f "$LLAMA_SRC/CMakeLists.txt" ]; then
+        echo "[fetch] Cloning upstream llama.cpp ($LLAMA_TAG) into $LLAMA_SRC..."
+        mkdir -p "$(dirname "$LLAMA_SRC")"
+        git clone --depth 1 --branch "$LLAMA_TAG" "$LLAMA_REPO" "$LLAMA_SRC"
+    fi
+}
 
 fix_install_names_and_rpath() {
     local dylib="$1"
     local id_path="$2"
 
-    install_name_tool -id "$id_path" "$dylib"
+    "$EDEN_INSTALL_NAME_TOOL" -id "$id_path" "$dylib"
 
     local dep
-    otool -L "$dylib" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
+    "$EDEN_OTOOL" -L "$dylib" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do
         [ -z "$dep" ] && continue
         case "$dep" in
             *libggml-base*.dylib)
-                install_name_tool -change "$dep" "/usr/lib/libggml-base.dylib" "$dylib"
+                "$EDEN_INSTALL_NAME_TOOL" -change "$dep" "/usr/lib/libggml-base.dylib" "$dylib"
                 ;;
             *libggml.dylib|*libggml.[0-9]*.dylib)
-                install_name_tool -change "$dep" "/usr/lib/libggml.dylib" "$dylib"
+                "$EDEN_INSTALL_NAME_TOOL" -change "$dep" "/usr/lib/libggml.dylib" "$dylib"
                 ;;
             *libllama*.dylib)
-                install_name_tool -change "$dep" "/usr/lib/libllama.dylib" "$dylib"
+                "$EDEN_INSTALL_NAME_TOOL" -change "$dep" "/usr/lib/libllama.dylib" "$dylib"
                 ;;
         esac
     done
 
     local rpath
-    otool -l "$dylib" | awk '/cmd LC_RPATH/{flag=1;next} flag && /path /{print $2; flag=0}' | while IFS= read -r rpath; do
+    "$EDEN_OTOOL" -l "$dylib" | awk '/cmd LC_RPATH/{flag=1;next} flag && /path /{print $2; flag=0}' | while IFS= read -r rpath; do
         [ -z "$rpath" ] && continue
-        install_name_tool -delete_rpath "$rpath" "$dylib" 2>/dev/null || true
+        "$EDEN_INSTALL_NAME_TOOL" -delete_rpath "$rpath" "$dylib" 2>/dev/null || true
     done
 }
 
@@ -100,19 +113,19 @@ audit_sysroot_arch() {
     fi
 
     local got_arch got_id deps
-    got_arch="$(lipo -archs "$f")"
+    got_arch="$("$EDEN_LIPO" -archs "$f")"
     if [ "$got_arch" != "$expected_lipo" ]; then
         echo "FAIL: $f arch mismatch: got '$got_arch', expected '$expected_lipo'" >&2
         exit 1
     fi
 
-    got_id="$(otool -D "$f" | tail -n 1 | tr -d ' \r')"
+    got_id="$("$EDEN_OTOOL" -D "$f" | tail -n 1 | tr -d ' \r')"
     if [ "$got_id" != "$eid" ]; then
         echo "FAIL: $f install_name mismatch: got '$got_id', expected '$eid'" >&2
         exit 1
     fi
 
-    deps="$(otool -L "$f" | tail -n +2)"
+    deps="$("$EDEN_OTOOL" -L "$f" | tail -n +2)"
     echo "  [OK] libllama.dylib: arch=$got_arch id=$got_id"
     echo "$deps" | sed 's/^/       /'
 
@@ -132,7 +145,7 @@ audit_sysroot_arch() {
 
     # Verify ZERO duplicate _ggml_* symbols exported by libllama.dylib
     local dup_ggml
-    dup_ggml="$(nm -gU "$f" | awk '{print $3}' | grep -E '^_ggml_' || true)"
+    dup_ggml="$("$EDEN_NM" -gU "$f" | awk '{print $3}' | grep -E '^_ggml_' || true)"
     local dup_count=0
     if [ -n "$dup_ggml" ]; then
         dup_count="$(printf '%s\n' "$dup_ggml" | wc -l | tr -d ' ')"
@@ -145,10 +158,9 @@ audit_sysroot_arch() {
     fi
 
     if [ "$arch" = "amd64" ]; then
-        local objdump_bin="$TC/usr/bin/llvm-objdump"
-        if [ ! -x "$objdump_bin" ]; then
-            objdump_bin="/usr/bin/objdump"
-        fi
+        local objdump_bin
+        objdump_bin="$(eden_find_tool llvm-objdump || eden_find_tool objdump || true)"
+        [ -n "$objdump_bin" ] || { echo "FAIL: llvm-objdump/objdump not found" >&2; exit 1; }
         local avx_count
         avx_count="$("$objdump_bin" -d "$f" | grep -Eic '(%ymm|%zmm|\bv(add|sub|mul|div|fmadd|fmsub|fnmadd|fnmsub|mova|movu|movd|movq|broadcast|zeroupper|insert|extract|perm|shuf|cvt|pxor|por|pand|padd|pmul|dp|sqrt|max|min|cmp|blend|gather|maskmov))' || true)"
         echo "  [AVX check] libllama.dylib: $avx_count AVX/AVX2/FMA/F16C instructions"
@@ -161,23 +173,20 @@ audit_sysroot_arch() {
 
 build_arch() {
     local arch="$1"
-    local sysroot sdk triple cmake_proc osx_arch lipo_arch cpu_flags
+    unset EDEN_SYSROOT EDEN_SDKROOT
+    eden_toolchain_init "$arch"
+    [ -x "$EDEN_CC" ] || { echo "ERROR: EdenOS toolchain clang not found at $EDEN_CC" >&2; exit 1; }
+
+    local sysroot="$EDEN_SYSROOT" sdk="$EDEN_SDKROOT"
+    local cmake_proc="$EDEN_CLANG_ARCH" osx_arch="$EDEN_CLANG_ARCH" lipo_arch="$EDEN_CLANG_ARCH"
+    local triple cpu_flags
 
     if [ "$arch" = "arm64" ]; then
-        sysroot="$BUILD_ROOT/sysroot-arm64"
-        sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
         triple="arm64-apple-darwin21"
-        cmake_proc="arm64"
-        osx_arch="arm64"
-        lipo_arch="arm64"
         cpu_flags="-march=armv8.2-a+fp16+dotprod"
     elif [ "$arch" = "amd64" ]; then
-        sysroot="$BUILD_ROOT/sysroot-amd64"
-        sdk="$EDEN_ROOT/out/amd64-sdk"
+        [ -d "$EDEN_ROOT/out/amd64-sdk" ] && sdk="$EDEN_ROOT/out/amd64-sdk"
         triple="x86_64-apple-darwin21"
-        cmake_proc="x86_64"
-        osx_arch="x86_64"
-        lipo_arch="x86_64"
         cpu_flags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2"
     else
         echo "ERROR: unsupported arch '$arch'" >&2
@@ -242,14 +251,14 @@ set(CMAKE_OSX_ARCHITECTURES "$osx_arch" CACHE STRING "" FORCE)
 set(CMAKE_OSX_SYSROOT "$sdk" CACHE PATH "" FORCE)
 set(CMAKE_SYSROOT "$sdk")
 
-set(CMAKE_C_COMPILER "$TC/usr/bin/clang")
-set(CMAKE_CXX_COMPILER "$TC/usr/bin/clang++")
-set(CMAKE_AR "$TC/usr/bin/ar" CACHE FILEPATH "" FORCE)
-set(CMAKE_RANLIB "$TC/usr/bin/ranlib" CACHE FILEPATH "" FORCE)
-set(CMAKE_LINKER "$TC/usr/bin/ld64" CACHE FILEPATH "" FORCE)
+set(CMAKE_C_COMPILER "$EDEN_CC")
+set(CMAKE_CXX_COMPILER "$EDEN_CXX")
+set(CMAKE_AR "$EDEN_AR" CACHE FILEPATH "" FORCE)
+set(CMAKE_RANLIB "$EDEN_RANLIB" CACHE FILEPATH "" FORCE)
+set(CMAKE_LINKER "$EDEN_LD" CACHE FILEPATH "" FORCE)
 
-set(CMAKE_C_COMPILER_LAUNCHER "$CCACHE_BIN")
-set(CMAKE_CXX_COMPILER_LAUNCHER "$CCACHE_BIN")
+set(CMAKE_C_COMPILER_LAUNCHER "$EDEN_CCACHE")
+set(CMAKE_CXX_COMPILER_LAUNCHER "$EDEN_CCACHE")
 
 set(CMAKE_FIND_ROOT_PATH "$sysroot;$sdk;$ggml_cmake_dir")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
@@ -331,21 +340,24 @@ EOF
     audit_sysroot_arch "$arch" "$lipo_arch" "$sysroot"
 }
 
-case "$ARCH_ARG" in
-    arm64)
-        build_arch arm64
-        ;;
-    amd64)
-        build_arch amd64
-        ;;
-    both)
-        build_arch arm64
-        build_arch amd64
-        ;;
-    *)
-        echo "ERROR: invalid --arch '$ARCH_ARG' (expected arm64, amd64, or both)" >&2
-        exit 1
-        ;;
-esac
+RECIPE=$(prebuilt_recipe_hash "@$EDEN_ROOT/tools/build-llama.sh" "$LLAMA_TAG")
+pkg_name() { prebuilt_pkg_name llama "$LLAMA_TAG" "$1" "$RECIPE"; }
+
+prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
+if [ -n "$PREBUILT_TODO" ]; then
+    fetch_llama_src
+fi
+for arch in $PREBUILT_TODO; do
+    build_arch "$arch"
+    pack_files=(
+        "sysroot-$arch/usr/lib/libllama.dylib"
+        "sysroot-$arch/usr/include/llama.h"
+        "sysroot-$arch/usr/lib/pkgconfig/llama.pc"
+    )
+    if [ -f "$BUILD_ROOT/sysroot-$arch/usr/include/llama-cpp.h" ]; then
+        pack_files+=("sysroot-$arch/usr/include/llama-cpp.h")
+    fi
+    prebuilt_pack_paths "$(pkg_name "$arch")" "$BUILD_ROOT" "${pack_files[@]}"
+done
 
 echo "=== build-llama.sh ($ARCH_ARG) COMPLETE ==="

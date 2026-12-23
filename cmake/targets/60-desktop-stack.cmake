@@ -23,6 +23,11 @@ function(eden_add_script_target TARGET_NAME)
         return()
     endif()
     set(_stamp "${EDEN_STAMP_DIR}/${SC_STAMP_NAME}.stamp")
+    set(_shell sh)
+    file(STRINGS "${CMAKE_SOURCE_DIR}/tools/${SC_SCRIPT}" _shebang LIMIT_COUNT 1)
+    if(_shebang MATCHES "bash")
+        set(_shell bash)
+    endif()
     add_custom_command(
         OUTPUT "${_stamp}"
         COMMAND ${CMAKE_COMMAND} -E env
@@ -30,7 +35,7 @@ function(eden_add_script_target TARGET_NAME)
             "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
             "EDEN_SDKROOT=${EDEN_SDKROOT}"
             "EDEN_SYSROOT=${EDEN_SYSROOT}"
-            sh "${CMAKE_SOURCE_DIR}/tools/${SC_SCRIPT}" --arch "${_eden_desktop_arch}" ${SC_EXTRA_ARGS}
+            ${_shell} "${CMAKE_SOURCE_DIR}/tools/${SC_SCRIPT}" --arch "${_eden_desktop_arch}" ${SC_EXTRA_ARGS}
         COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
         DEPENDS
             "${CMAKE_SOURCE_DIR}/tools/${SC_SCRIPT}"
@@ -60,7 +65,7 @@ eden_add_script_target(eden-upstream-imageio
     SCRIPT build-imageio-codecs.sh
     STAMP_NAME upstream-imageio
     COMMENT "Staging ImageIO upstream codecs"
-    DEPENDS sysroot
+    DEPENDS sysroot eden-upstream-math-media
 )
 eden_add_script_target(eden-upstream-opengl
     SCRIPT build-upstream-opengl.sh

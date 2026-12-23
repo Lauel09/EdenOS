@@ -14,13 +14,18 @@
 #   sh tools/build-llvm-symbolize.sh [--arch arm64|amd64|both] [--from-source]
 
 set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+. "$ROOT/tools/lib/toolchain-env.sh"
+
 BREW_PREFIX=""
-if command -v brew >/dev/null 2>&1; then
-    BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
-elif [ -x /opt/homebrew/bin/brew ]; then # probe
-    BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
-elif [ -x /usr/local/bin/brew ]; then # probe
-    BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+if [ "$(eden_host_os)" = "Darwin" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+    elif [ -x /usr/local/bin/brew ]; then # probe
+        BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+    fi
 fi
 export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
@@ -57,7 +62,6 @@ case "$ARCH_MODE" in
     *) echo "FAIL: invalid --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
 esac
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
 LLVM_SRC="$ROOT/Developer/Default.xctoolchain/llvm/llvm"
@@ -74,19 +78,17 @@ if [ -z "$PREBUILT_TODO" ]; then
     exit 0
 fi
 
-TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
-[ -x "$TC/usr/bin/clang" ] || TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
-
 [ -d "$LLVM_SRC" ] || { echo "FAIL: missing in-tree LLVM at $LLVM_SRC" >&2; exit 1; }
-[ -x "$TC/usr/bin/clang++" ] || { echo "FAIL: missing EdenOS toolchain clang++ at $TC/usr/bin/clang++" >&2; exit 1; }
 
 CMAKE_BIN=$(command -v cmake)
 NINJA_BIN=$(command -v ninja)
-CCACHE_BIN=$(command -v ccache 2>/dev/null || true)
-NCPU=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
+NCPU=$(eden_host_nproc)
+HOST_CC=$(eden_find_host_clang)
+HOST_CXX=$(eden_find_host_clangxx)
 
-mkdir -p "$BUILD/ccache"
-export CCACHE_DIR="$BUILD/ccache"
+eden_toolchain_init arm64
+[ -x "$EDEN_CXX" ] || { echo "FAIL: missing EdenOS toolchain clang++ at $EDEN_CXX" >&2; exit 1; }
+CCACHE_BIN="$EDEN_CCACHE"
 unset MACOSX_DEPLOYMENT_TARGET
 
 # Locate or build a host llvm-tblgen so cross-compilation never runs target binaries.
@@ -98,7 +100,12 @@ for cand in \
     "$BUILD/llvm-symbolize-host-tblgen/bin/llvm-tblgen"
 do
     if [ -x "$cand" ]; then
-        if lipo -archs "$cand" 2>/dev/null | grep -qw "$HOST_ARCH"; then
+        if [ "$(eden_host_os)" = "Darwin" ]; then
+            if "$EDEN_LIPO" -archs "$cand" 2>/dev/null | grep -qw "$HOST_ARCH"; then
+                TBLGEN="$cand"
+                break
+            fi
+        elif "$cand" --version >/dev/null 2>&1; then
             TBLGEN="$cand"
             break
         fi
@@ -111,8 +118,8 @@ if [ -z "$TBLGEN" ]; then
     mkdir -p "$TBLGEN_DIR"
     "$CMAKE_BIN" -G Ninja -S "$LLVM_SRC" -B "$TBLGEN_DIR" -Wno-dev \
         -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_COMPILER=/usr/bin/clang \
-        -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+        -DCMAKE_C_COMPILER="$HOST_CC" \
+        -DCMAKE_CXX_COMPILER="$HOST_CXX" \
         ${CCACHE_BIN:+-DCMAKE_C_COMPILER_LAUNCHER="$CCACHE_BIN"} \
         ${CCACHE_BIN:+-DCMAKE_CXX_COMPILER_LAUNCHER="$CCACHE_BIN"} \
         -DLLVM_TARGETS_TO_BUILD="" \
@@ -137,18 +144,18 @@ echo "==> [build-llvm-symbolize] Using host llvm-tblgen: $TBLGEN"
 
 build_arch() {
     _arch="$1"
+    unset EDEN_SYSROOT EDEN_SDKROOT
+    eden_toolchain_init "$_arch"
+    _slice="$EDEN_CLANG_ARCH"
+    _sysroot="$EDEN_SYSROOT"
+    _sdk="$EDEN_SDKROOT"
     if [ "$_arch" = "arm64" ]; then
-        _slice="arm64"
         _triple="aarch64-apple-darwin19"
-        _sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        _sysroot="$BUILD/sysroot-arm64"
         _extra_flags=""
     else
-        _slice="x86_64"
         _triple="x86_64-apple-darwin19"
-        _sdk="$ROOT/out/amd64-sdk"
-        _sysroot="$BUILD/sysroot-amd64"
-        _extra_flags="-mno-avx -mno-avx2"
+        [ -d "$ROOT/out/amd64-sdk" ] && _sdk="$ROOT/out/amd64-sdk"
+        _extra_flags="-mno-avx -mno-avx2 -mno-fma -mno-f16c"
     fi
 
     [ -d "$_sdk" ] || { echo "FAIL: missing SDK $_sdk" >&2; exit 1; }
@@ -159,7 +166,7 @@ build_arch() {
 
     _common_flags="--target=$_triple -mmacos-version-min=10.15 -fPIC -fvisibility=hidden $_extra_flags"
     _cxx_flags="$_common_flags -fvisibility-inlines-hidden"
-    _ld_flags="--target=$_triple --ld-path=$TC/usr/bin/ld64 -L$_sdk/usr/lib -L$_sysroot/usr/lib"
+    _ld_flags="--target=$_triple --ld-path=$EDEN_LD -L$_sdk/usr/lib -L$_sysroot/usr/lib"
 
     echo "==> [build-llvm-symbolize][$_arch] Configuring in $_out"
     "$CMAKE_BIN" -G Ninja -S "$LLVM_SRC" -B "$_out" -Wno-dev \
@@ -169,14 +176,14 @@ build_arch() {
         -DCMAKE_OSX_SYSROOT="$_sdk" \
         -DCMAKE_OSX_DEPLOYMENT_TARGET="10.15" \
         -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_COMPILER="$TC/usr/bin/clang" \
-        -DCMAKE_CXX_COMPILER="$TC/usr/bin/clang++" \
-        -DCMAKE_AR="$TC/usr/bin/llvm-ar" \
-        -DCMAKE_RANLIB="$TC/usr/bin/llvm-ranlib" \
-        -DCMAKE_NM="$TC/usr/bin/llvm-nm" \
-        -DCMAKE_STRIP="$TC/usr/bin/llvm-strip" \
-        ${CCACHE_BIN:+-DCMAKE_C_COMPILER_LAUNCHER="$CCACHE_BIN"} \
-        ${CCACHE_BIN:+-DCMAKE_CXX_COMPILER_LAUNCHER="$CCACHE_BIN"} \
+        -DCMAKE_C_COMPILER="$EDEN_CC" \
+        -DCMAKE_CXX_COMPILER="$EDEN_CXX" \
+        -DCMAKE_AR="$EDEN_AR" \
+        -DCMAKE_RANLIB="$EDEN_RANLIB" \
+        -DCMAKE_NM="$EDEN_NM" \
+        -DCMAKE_STRIP="$EDEN_STRIP" \
+        ${EDEN_CCACHE:+-DCMAKE_C_COMPILER_LAUNCHER="$EDEN_CCACHE"} \
+        ${EDEN_CCACHE:+-DCMAKE_CXX_COMPILER_LAUNCHER="$EDEN_CCACHE"} \
         -DCMAKE_C_FLAGS="$_common_flags" \
         -DCMAKE_CXX_FLAGS="$_cxx_flags" \
         -DCMAKE_EXE_LINKER_FLAGS="$_ld_flags" \
@@ -239,7 +246,7 @@ build_arch() {
     do
         _libpath="$_out/lib/$lib"
         [ -f "$_libpath" ] || { echo "FAIL: [$_arch] missing $_libpath" >&2; exit 1; }
-        _la=$(lipo -archs "$_libpath")
+        _la=$("$EDEN_LIPO" -archs "$_libpath")
         [ "$_la" = "$_slice" ] || { echo "FAIL: [$_arch] $_libpath arch=$_la != $_slice" >&2; exit 1; }
     done
 
