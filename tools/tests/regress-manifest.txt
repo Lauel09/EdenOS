@@ -207,3 +207,4 @@ tier0 | UNIT-HID-RELMOUSE-P1-LIVE-56 | host | sh tools/fleet/verify-code.sh --as
 tier1 | P1-LIVE-56-loginwindow-relmouse | arm64 | sh tools/tests/HB-P1-LIVE-56-loginwindow-relmouse-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-57-gpu-refresh-restore | arm64 | sh tools/tests/HB-P1-LIVE-57-gpu-refresh-restore-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-24-hexfiend-open | arm64 | sh tools/tests/HB-P0-LIVE-24-hexfiend-open-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-OPENGL-1 | arm64 | sh tools/tests/HB-APP-shared-cgl-iosurface-gate.sh --arch {ARCH}

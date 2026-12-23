@@ -46,6 +46,8 @@
 #define EDEN_GL_UNSIGNED_INT_8_8_8_8_REV  0x8367u
 #define EDEN_GL_PACK_ALIGNMENT            0x0D05u
 #define EDEN_GL_UNPACK_ROW_LENGTH         0x0CF2u
+#define EDEN_GL_UNPACK_SKIP_ROWS          0x0CF3u
+#define EDEN_GL_UNPACK_SKIP_PIXELS        0x0CF4u
 #define EDEN_GL_UNPACK_ALIGNMENT          0x0CF5u
 
 typedef struct EdenGLIOSurfaceVirtIOInfo {
@@ -678,15 +680,102 @@ int CGLGetLastIOSurfaceImportZeroCopy(void)
 
 static size_t eden_gl_bytes_per_pixel(unsigned int format, unsigned int type)
 {
-    if (type == EDEN_GL_UNSIGNED_INT_8_8_8_8_REV || type == 0x8035u /* GL_UNSIGNED_INT_8_8_8_8 */)
+    /* Packed pixel types determine bytes per pixel directly. */
+    switch (type) {
+    case EDEN_GL_UNSIGNED_INT_8_8_8_8_REV:
+    case 0x8035u: /* GL_UNSIGNED_INT_8_8_8_8 */
+    case 0x8036u: /* GL_UNSIGNED_INT_10_10_10_2 */
+    case 0x8368u: /* GL_UNSIGNED_INT_2_10_10_10_REV */
+    case 0x84FAu: /* GL_UNSIGNED_INT_24_8 */
+    case 0x8C3Bu: /* GL_UNSIGNED_INT_10F_11F_11F_REV */
+    case 0x8C3Eu: /* GL_UNSIGNED_INT_5_9_9_9_REV */
         return 4;
-    if (format == 0x1908u /* GL_RGBA */ || format == EDEN_GL_BGRA)
-        return 4;
-    if (format == 0x1907u /* GL_RGB */)
-        return 3;
-    if (format == 0x1903u /* GL_RED */ || format == 0x1906u /* GL_ALPHA */)
+    case 0x85BAu: /* GL_UNSIGNED_SHORT_8_8_APPLE */
+    case 0x85BBu: /* GL_UNSIGNED_SHORT_8_8_REV_APPLE */
+    case 0x8363u: /* GL_UNSIGNED_SHORT_5_6_5 */
+    case 0x8364u: /* GL_UNSIGNED_SHORT_5_6_5_REV */
+    case 0x8033u: /* GL_UNSIGNED_SHORT_4_4_4_4 */
+    case 0x8365u: /* GL_UNSIGNED_SHORT_4_4_4_4_REV */
+    case 0x8034u: /* GL_UNSIGNED_SHORT_5_5_5_1 */
+    case 0x8366u: /* GL_UNSIGNED_SHORT_1_5_5_5_REV */
+        return 2;
+    case 0x8032u: /* GL_UNSIGNED_BYTE_3_3_2 */
+    case 0x8362u: /* GL_UNSIGNED_BYTE_2_3_3_REV */
         return 1;
-    return 4;
+    default:
+        break;
+    }
+
+    if (format == 0x85B9u /* GL_YCBCR_422_APPLE */)
+        return 2;
+
+    size_t components = 4;
+    switch (format) {
+    case 0x1901u: /* GL_STENCIL_INDEX */
+    case 0x1902u: /* GL_DEPTH_COMPONENT */
+    case 0x1903u: /* GL_RED */
+    case 0x1904u: /* GL_GREEN */
+    case 0x1905u: /* GL_BLUE */
+    case 0x1906u: /* GL_ALPHA */
+    case 0x1909u: /* GL_LUMINANCE */
+    case 0x8D94u: /* GL_RED_INTEGER */
+        components = 1;
+        break;
+    case 0x8227u: /* GL_RG */
+    case 0x190Au: /* GL_LUMINANCE_ALPHA */
+    case 0x8228u: /* GL_RG_INTEGER */
+    case 0x84F9u: /* GL_DEPTH_STENCIL */
+        components = 2;
+        break;
+    case 0x1907u: /* GL_RGB */
+    case 0x80E0u: /* GL_BGR */
+    case 0x8D98u: /* GL_RGB_INTEGER */
+    case 0x8D9Au: /* GL_BGR_INTEGER */
+        components = 3;
+        break;
+    case 0x1908u: /* GL_RGBA */
+    case EDEN_GL_BGRA:
+    case 0x8D99u: /* GL_RGBA_INTEGER */
+    case 0x8D9Bu: /* GL_BGRA_INTEGER */
+        components = 4;
+        break;
+    default:
+        components = 4;
+        break;
+    }
+
+    size_t comp_size = 1;
+    switch (type) {
+    case 0x1400u: /* GL_BYTE */
+    case 0x1401u: /* GL_UNSIGNED_BYTE */
+        comp_size = 1;
+        break;
+    case 0x1402u: /* GL_SHORT */
+    case 0x1403u: /* GL_UNSIGNED_SHORT */
+    case 0x140Bu: /* GL_HALF_FLOAT */
+        comp_size = 2;
+        break;
+    case 0x1404u: /* GL_INT */
+    case 0x1405u: /* GL_UNSIGNED_INT */
+    case 0x1406u: /* GL_FLOAT */
+        comp_size = 4;
+        break;
+    default:
+        comp_size = 1;
+        break;
+    }
+
+    return components * comp_size;
+}
+
+static EGLint eden_gl_dmabuf_fourcc(unsigned int format, unsigned int type)
+{
+    if (format == EDEN_GL_BGRA &&
+        (type == EDEN_GL_UNSIGNED_INT_8_8_8_8_REV || type == 0x1401u /* GL_UNSIGNED_BYTE */))
+        return 0x34325241; /* DRM_FORMAT_ARGB8888 */
+    if (format == 0x1908u /* GL_RGBA */ && type == 0x1401u /* GL_UNSIGNED_BYTE */)
+        return 0x34324241; /* DRM_FORMAT_ABGR8888 */
+    return 0;
 }
 
 CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
@@ -695,11 +784,16 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
                                 unsigned int format, unsigned int type,
                                 void *ioSurface, unsigned int plane)
 {
-    if (!ctx || !ioSurface || width <= 0 || height <= 0)
+    if (!ctx)
+        return kCGLBadContext;
+    if (!ioSurface || width <= 0 || height <= 0)
         return kCGLBadValue;
 
     typedef int (*PFN_IOSurfaceLock)(void *, uint32_t, uint32_t *);
     typedef int (*PFN_IOSurfaceUnlock)(void *, uint32_t, uint32_t *);
+    typedef size_t (*PFN_IOSurfaceGetPlaneCount)(void *);
+    typedef void *(*PFN_IOSurfaceGetBaseAddress)(void *);
+    typedef size_t (*PFN_IOSurfaceGetBytesPerRow)(void *);
     typedef void *(*PFN_IOSurfaceGetBaseAddressOfPlane)(void *, size_t);
     typedef size_t (*PFN_IOSurfaceGetBytesPerRowOfPlane)(void *, size_t);
     typedef int (*PFN_IOSurfaceGetVirtIOInfo)(void *, EdenGLIOSurfaceVirtIOInfo *);
@@ -714,6 +808,12 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
 
     PFN_IOSurfaceLock fn_lock = (PFN_IOSurfaceLock)dlsym(RTLD_DEFAULT, "IOSurfaceLock");
     PFN_IOSurfaceUnlock fn_unlock = (PFN_IOSurfaceUnlock)dlsym(RTLD_DEFAULT, "IOSurfaceUnlock");
+    PFN_IOSurfaceGetPlaneCount fn_plane_count =
+        (PFN_IOSurfaceGetPlaneCount)dlsym(RTLD_DEFAULT, "IOSurfaceGetPlaneCount");
+    PFN_IOSurfaceGetBaseAddress fn_base_single =
+        (PFN_IOSurfaceGetBaseAddress)dlsym(RTLD_DEFAULT, "IOSurfaceGetBaseAddress");
+    PFN_IOSurfaceGetBytesPerRow fn_bpr_single =
+        (PFN_IOSurfaceGetBytesPerRow)dlsym(RTLD_DEFAULT, "IOSurfaceGetBytesPerRow");
     PFN_IOSurfaceGetBaseAddressOfPlane fn_base =
         (PFN_IOSurfaceGetBaseAddressOfPlane)dlsym(RTLD_DEFAULT, "IOSurfaceGetBaseAddressOfPlane");
     PFN_IOSurfaceGetBytesPerRowOfPlane fn_bpr =
@@ -724,15 +824,25 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
     PFN_glPixelStorei fn_ps = (PFN_glPixelStorei)_eden_gl_resolve("glPixelStorei");
     PFN_glGetIntegerv fn_getiv = (PFN_glGetIntegerv)_eden_gl_resolve("glGetIntegerv");
 
+    size_t plane_count = fn_plane_count ? fn_plane_count(ioSurface) : 0;
+    if (plane_count == 0) {
+        if (plane != 0)
+            return kCGLBadValue;
+    } else if ((size_t)plane >= plane_count) {
+        return kCGLBadValue;
+    }
+
     if (!fn_tex2d)
         return kCGLBadState;
 
     g_last_iosurface_zero_copy = 0;
 
-    /* Fast path: when IOSurface is backed by a VirtIO-GPU Venus blob resource
-     * and the active EGL/Zink stack supports EGL_LINUX_DMA_BUF_EXT image import
-     * on the Eden VirtIO handle, bind the texture directly without CPU staging. */
-    if (fn_vio) {
+    /* Fast path: when a single-plane 32-bit BGRA/RGBA IOSurface is backed by a
+     * VirtIO-GPU Venus blob resource and the active EGL/Zink stack supports
+     * EGL_LINUX_DMA_BUF_EXT image import, bind directly without CPU staging.
+     * Multi-plane video surfaces (NV12) and non-32-bit formats use CPU upload. */
+    EGLint dmabuf_fourcc = eden_gl_dmabuf_fourcc(format, type);
+    if (fn_vio && plane == 0 && plane_count <= 1 && dmabuf_fourcc != 0) {
         EdenGLIOSurfaceVirtIOInfo vinfo;
         memset(&vinfo, 0, sizeof(vinfo));
         if (fn_vio(ioSurface, &vinfo) == 0 && vinfo.virtio_res_id != 0) {
@@ -746,13 +856,15 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
             const char *egl_exts = eglQueryString(ectx->egl_dpy, EGL_EXTENSIONS);
             if (fn_create_img && fn_destroy_img && fn_egl_tex && egl_exts &&
                 strstr(egl_exts, "EGL_EXT_image_dma_buf_import")) {
-                size_t bpr = fn_bpr ? fn_bpr(ioSurface, (size_t)plane)
-                                    : (size_t)width * eden_gl_bytes_per_pixel(format, type);
-                /* DRM_FORMAT_ARGB8888 = 'A','R','2','4' = 0x34325241 */
+                size_t bpr = fn_bpr ? fn_bpr(ioSurface, 0) : 0;
+                if (bpr == 0 && fn_bpr_single)
+                    bpr = fn_bpr_single(ioSurface);
+                if (bpr == 0)
+                    bpr = (size_t)width * eden_gl_bytes_per_pixel(format, type);
                 const EGLint attrs[] = {
                     EGL_WIDTH, width,
                     EGL_HEIGHT, height,
-                    0x3271 /* EGL_LINUX_DRM_FOURCC_EXT */, 0x34325241,
+                    0x3271 /* EGL_LINUX_DRM_FOURCC_EXT */, dmabuf_fourcc,
                     0x3272 /* EGL_DMA_BUF_PLANE0_FD_EXT */, (EGLint)vinfo.virtio_res_id,
                     0x3273 /* EGL_DMA_BUF_PLANE0_OFFSET_EXT */, 0,
                     0x3274 /* EGL_DMA_BUF_PLANE0_PITCH_EXT */, (EGLint)bpr,
@@ -771,32 +883,65 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
     }
 
     /* Fallback path: CPU-mapped IOSurface upload (used on 2D/software Vulkan
-     * such as SwiftShader/Lavapipe, or non-blob IOSurfaces). Respects plane
-     * stride via GL_UNPACK_ROW_LENGTH so 64-byte aligned surfaces stay exact. */
-    void *pixels = NULL;
-    if (fn_lock && fn_base && fn_unlock) {
+     * such as SwiftShader/Lavapipe, multi-plane NV12, or non-blob IOSurfaces).
+     * Respects plane stride via GL_UNPACK_ROW_LENGTH and saves/restores all
+     * unpack pixel-store parameters so padded rows stay exact. */
+    if (fn_lock && (fn_base || fn_base_single) && fn_unlock) {
         fn_lock(ioSurface, 1u /* kIOSurfaceLockReadOnly */, NULL);
-        pixels = fn_base(ioSurface, (size_t)plane);
+        void *pixels = fn_base ? fn_base(ioSurface, (size_t)plane) : NULL;
+        if (!pixels && plane == 0 && fn_base_single)
+            pixels = fn_base_single(ioSurface);
+        size_t bpr = fn_bpr ? fn_bpr(ioSurface, (size_t)plane) : 0;
+        if (bpr == 0 && plane == 0 && fn_bpr_single)
+            bpr = fn_bpr_single(ioSurface);
+        size_t bpp = eden_gl_bytes_per_pixel(format, type);
+
         int prev_row_len = 0;
         int prev_align = 4;
-        int restored_row_len = 0;
-        if (fn_ps && fn_bpr) {
-            size_t bpr = fn_bpr(ioSurface, (size_t)plane);
-            size_t bpp = eden_gl_bytes_per_pixel(format, type);
+        int prev_skip_rows = 0;
+        int prev_skip_pixels = 0;
+        if (fn_ps) {
+            if (fn_getiv) {
+                fn_getiv(EDEN_GL_UNPACK_ROW_LENGTH, &prev_row_len);
+                fn_getiv(EDEN_GL_UNPACK_ALIGNMENT, &prev_align);
+                fn_getiv(EDEN_GL_UNPACK_SKIP_ROWS, &prev_skip_rows);
+                fn_getiv(EDEN_GL_UNPACK_SKIP_PIXELS, &prev_skip_pixels);
+            }
+            fn_ps(EDEN_GL_UNPACK_ALIGNMENT, 1);
+            fn_ps(EDEN_GL_UNPACK_SKIP_ROWS, 0);
+            fn_ps(EDEN_GL_UNPACK_SKIP_PIXELS, 0);
             if (bpr > 0 && bpp > 0 && (bpr % bpp) == 0) {
-                if (fn_getiv) {
-                    fn_getiv(EDEN_GL_UNPACK_ROW_LENGTH, &prev_row_len);
-                    fn_getiv(EDEN_GL_UNPACK_ALIGNMENT, &prev_align);
-                }
-                fn_ps(EDEN_GL_UNPACK_ALIGNMENT, 1);
                 fn_ps(EDEN_GL_UNPACK_ROW_LENGTH, (int)(bpr / bpp));
-                restored_row_len = 1;
+            } else {
+                fn_ps(EDEN_GL_UNPACK_ROW_LENGTH, 0);
             }
         }
-        fn_tex2d(target, 0, (int)internal_format, width, height, 0, format, type, pixels);
-        if (restored_row_len && fn_ps) {
+
+        uint8_t *packed_tmp = NULL;
+        const void *upload_ptr = pixels;
+        if (pixels && bpr > 0 && bpp > 0 && (bpr % bpp) != 0) {
+            size_t row_bytes = (size_t)width * bpp;
+            if (bpr >= row_bytes) {
+                packed_tmp = (uint8_t *)malloc(row_bytes * (size_t)height);
+                if (packed_tmp) {
+                    const uint8_t *src = (const uint8_t *)pixels;
+                    for (int y = 0; y < height; y++) {
+                        memcpy(packed_tmp + (size_t)y * row_bytes,
+                               src + (size_t)y * bpr, row_bytes);
+                    }
+                    upload_ptr = packed_tmp;
+                }
+            }
+        }
+
+        fn_tex2d(target, 0, (int)internal_format, width, height, 0, format, type, upload_ptr);
+        free(packed_tmp);
+
+        if (fn_ps) {
             fn_ps(EDEN_GL_UNPACK_ROW_LENGTH, prev_row_len);
             fn_ps(EDEN_GL_UNPACK_ALIGNMENT, prev_align);
+            fn_ps(EDEN_GL_UNPACK_SKIP_ROWS, prev_skip_rows);
+            fn_ps(EDEN_GL_UNPACK_SKIP_PIXELS, prev_skip_pixels);
         }
         fn_unlock(ioSurface, 1u, NULL);
     } else {
