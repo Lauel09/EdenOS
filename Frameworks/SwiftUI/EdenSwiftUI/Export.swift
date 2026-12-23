@@ -272,3 +272,222 @@ extension EnvironmentValues {
         set { self[SymbolColorRenderingModeKey.self] = newValue }
     }
 }
+
+// MARK: - @AppStorage (UserDefaults-Backed Property Wrapper)
+
+@available(macOS 11.0, *)
+@propertyWrapper
+public struct AppStorage<Value> {
+    private let getter: () -> Value
+    private let setter: (Value) -> Void
+
+    private init(getter: @escaping () -> Value, setter: @escaping (Value) -> Void) {
+        self.getter = getter
+        self.setter = setter
+    }
+
+    public var wrappedValue: Value {
+        get { getter() }
+        nonmutating set { setter(newValue) }
+    }
+
+    public var projectedValue: Binding<Value> {
+        let g = getter
+        let s = setter
+        return Binding<Value>(get: g, set: s)
+    }
+
+    public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == Bool {
+        let defaults = store ?? .standard
+        self.init(
+            getter: {
+                guard defaults.object(forKey: key) != nil else { return wrappedValue }
+                return defaults.bool(forKey: key)
+            },
+            setter: { defaults.set($0, forKey: key) }
+        )
+    }
+
+    public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == Int {
+        let defaults = store ?? .standard
+        self.init(
+            getter: {
+                guard defaults.object(forKey: key) != nil else { return wrappedValue }
+                return defaults.integer(forKey: key)
+            },
+            setter: { defaults.set($0, forKey: key) }
+        )
+    }
+
+    public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == Double {
+        let defaults = store ?? .standard
+        self.init(
+            getter: {
+                guard defaults.object(forKey: key) != nil else { return wrappedValue }
+                return defaults.double(forKey: key)
+            },
+            setter: { defaults.set($0, forKey: key) }
+        )
+    }
+
+    public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == String {
+        let defaults = store ?? .standard
+        self.init(
+            getter: { defaults.string(forKey: key) ?? wrappedValue },
+            setter: { defaults.set($0, forKey: key) }
+        )
+    }
+
+    public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value: RawRepresentable, Value.RawValue == Int {
+        let defaults = store ?? .standard
+        self.init(
+            getter: {
+                guard defaults.object(forKey: key) != nil else { return wrappedValue }
+                return Value(rawValue: defaults.integer(forKey: key)) ?? wrappedValue
+            },
+            setter: { defaults.set($0.rawValue, forKey: key) }
+        )
+    }
+
+    public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value: RawRepresentable, Value.RawValue == String {
+        let defaults = store ?? .standard
+        self.init(
+            getter: {
+                guard let raw = defaults.string(forKey: key) else { return wrappedValue }
+                return Value(rawValue: raw) ?? wrappedValue
+            },
+            setter: { defaults.set($0.rawValue, forKey: key) }
+        )
+    }
+}
+
+@available(macOS 11.0, *)
+extension AppStorage where Value: ExpressibleByNilLiteral {
+    public init(_ key: String, store: UserDefaults? = nil) where Value == Bool? {
+        let defaults = store ?? .standard
+        self.init(
+            getter: {
+                guard defaults.object(forKey: key) != nil else { return nil }
+                return defaults.bool(forKey: key)
+            },
+            setter: { newValue in
+                if let newValue {
+                    defaults.set(newValue, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        )
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == Int? {
+        let defaults = store ?? .standard
+        self.init(
+            getter: {
+                guard defaults.object(forKey: key) != nil else { return nil }
+                return defaults.integer(forKey: key)
+            },
+            setter: { newValue in
+                if let newValue {
+                    defaults.set(newValue, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        )
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == Double? {
+        let defaults = store ?? .standard
+        self.init(
+            getter: {
+                guard defaults.object(forKey: key) != nil else { return nil }
+                return defaults.double(forKey: key)
+            },
+            setter: { newValue in
+                if let newValue {
+                    defaults.set(newValue, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        )
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == String? {
+        let defaults = store ?? .standard
+        self.init(
+            getter: { defaults.string(forKey: key) },
+            setter: { newValue in
+                if let newValue {
+                    defaults.set(newValue, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        )
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == Data? {
+        let defaults = store ?? .standard
+        self.init(
+            getter: { defaults.data(forKey: key) },
+            setter: { newValue in
+                if let newValue {
+                    defaults.set(newValue, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        )
+    }
+}
+
+// MARK: - @FocusState & FocusState.Binding
+
+@available(macOS 12.0, *)
+@propertyWrapper
+public struct FocusState<Value> where Value: Hashable {
+    @propertyWrapper
+    public struct Binding {
+        private let _binding: SwiftUICore.Binding<Value>
+
+        internal init(_binding: SwiftUICore.Binding<Value>) {
+            self._binding = _binding
+        }
+
+        public var wrappedValue: Value {
+            get { _binding.wrappedValue }
+            nonmutating set { _binding.wrappedValue = newValue }
+        }
+
+        public var projectedValue: FocusState<Value>.Binding {
+            self
+        }
+    }
+
+    private let box: StateBox<Value>
+
+    public init() where Value == Bool {
+        self.box = StateBox(initialValue: false, host: nil)
+    }
+
+    public init<T>() where Value == T?, T: Hashable {
+        self.box = StateBox(initialValue: nil, host: nil)
+    }
+
+    public var wrappedValue: Value {
+        get { box.value }
+        nonmutating set { box.value = newValue }
+    }
+
+    public var projectedValue: FocusState<Value>.Binding {
+        let b = box
+        return FocusState<Value>.Binding(
+            _binding: SwiftUICore.Binding<Value>(
+                get: { b.value },
+                set: { b.value = $0 }
+            )
+        )
+    }
+}

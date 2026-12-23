@@ -77,6 +77,28 @@ private struct SampleContentView: View {
 
 private func isViewType<V: View>(_ _: V.Type) -> Bool { true }
 private func isShapeStyleType<S: ShapeStyle>(_ _: S.Type) -> Bool { true }
+private func isIdentifiableType<I: Identifiable>(_ _: I.Type) -> Bool { true }
+private func isRandomAccessCollectionType<C: RandomAccessCollection>(_ _: C.Type) -> Bool { true }
+
+private enum StorageTheme: String, Equatable {
+    case light
+    case dark
+}
+
+private enum StoragePriority: Int, Equatable {
+    case low = 1
+    case high = 9
+}
+
+private struct BindingRecord: Identifiable, Equatable {
+    var id: Int
+    var title: String
+}
+
+private enum TestFocusField: Hashable {
+    case editor
+    case search
+}
 
 @main
 struct AppSwiftUIABITest {
@@ -315,6 +337,126 @@ struct AppSwiftUIABITest {
         let modView = styledText.fontWeight(.medium).textScale(.secondary)
         _ = (lskWithText, modView)
         check("text_and_view_modifiers_valid", isViewType(Text.self))
+
+        // 17. AppStorage (APP-COTEDITOR-SWIFTUI-ABI-4)
+        let suiteName = "org.edenos.test.appstorage.\(getpid())"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        testDefaults.removePersistentDomain(forName: suiteName)
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let asStr = AppStorage<String>(wrappedValue: "default", "k_str", store: testDefaults)
+        check("appstorage_string_default", asStr.wrappedValue == "default")
+        asStr.wrappedValue = "updated"
+        check("appstorage_string_write", asStr.wrappedValue == "updated")
+        asStr.projectedValue.wrappedValue = "via_binding"
+        check("appstorage_string_binding", asStr.wrappedValue == "via_binding")
+
+        let asBool = AppStorage<Bool>(wrappedValue: true, "k_bool", store: testDefaults)
+        check("appstorage_bool_default", asBool.wrappedValue == true)
+        asBool.wrappedValue = false
+        check("appstorage_bool_write", asBool.wrappedValue == false)
+
+        let asInt = AppStorage<Int>(wrappedValue: 42, "k_int", store: testDefaults)
+        check("appstorage_int_default", asInt.wrappedValue == 42)
+        asInt.wrappedValue = 108
+        check("appstorage_int_write", asInt.wrappedValue == 108)
+
+        let asDouble = AppStorage<Double>(wrappedValue: 2.5, "k_dbl", store: testDefaults)
+        check("appstorage_double_default", Swift.abs(asDouble.wrappedValue - 2.5) < 1e-9)
+        asDouble.wrappedValue = 7.75
+        check("appstorage_double_write", Swift.abs(asDouble.wrappedValue - 7.75) < 1e-9)
+
+        let asRawStr = AppStorage<StorageTheme>(wrappedValue: .light, "k_raw_str", store: testDefaults)
+        check("appstorage_raw_str_default", asRawStr.wrappedValue == .light)
+        asRawStr.wrappedValue = .dark
+        check("appstorage_raw_str_write", asRawStr.wrappedValue == .dark)
+
+        let asRawInt = AppStorage<StoragePriority>(wrappedValue: .low, "k_raw_int", store: testDefaults)
+        check("appstorage_raw_int_default", asRawInt.wrappedValue == .low)
+        asRawInt.wrappedValue = .high
+        check("appstorage_raw_int_write", asRawInt.wrappedValue == .high)
+
+        let asOptStr = AppStorage<String?>("k_opt_str", store: testDefaults)
+        check("appstorage_opt_str_nil", asOptStr.wrappedValue == nil)
+        asOptStr.wrappedValue = "hello"
+        check("appstorage_opt_str_set", asOptStr.wrappedValue == "hello")
+        asOptStr.wrappedValue = nil
+        check("appstorage_opt_str_clear", asOptStr.wrappedValue == nil)
+
+        let asOptDbl = AppStorage<Double?>("k_opt_dbl", store: testDefaults)
+        check("appstorage_opt_dbl_nil", asOptDbl.wrappedValue == nil)
+        asOptDbl.wrappedValue = 3.25
+        check("appstorage_opt_dbl_set", asOptDbl.wrappedValue == 3.25)
+        asOptDbl.wrappedValue = nil
+        check("appstorage_opt_dbl_clear", asOptDbl.wrappedValue == nil)
+
+        let asOptData = AppStorage<Data?>("k_opt_data", store: testDefaults)
+        check("appstorage_opt_data_nil", asOptData.wrappedValue == nil)
+        let sampleData = Data([0x45, 0x64, 0x65, 0x6E])
+        asOptData.wrappedValue = sampleData
+        check("appstorage_opt_data_set", asOptData.wrappedValue == sampleData)
+        asOptData.wrappedValue = nil
+        check("appstorage_opt_data_clear", asOptData.wrappedValue == nil)
+
+        // 18. Binding transaction, animation, dynamicMember, collection, Identifiable
+        var txValStore = 1
+        var txSawAnimation = false
+        var txSawDisables = false
+        let txBinding = Binding<Int>(
+            get: { txValStore },
+            set: { newVal, tx in
+                txValStore = newVal
+                txSawAnimation = (tx.animation != nil)
+                txSawDisables = tx.disablesAnimations
+            }
+        )
+        var customTx = Transaction(animation: .easeIn(duration: 0.2))
+        customTx.disablesAnimations = true
+        txBinding.transaction(customTx).wrappedValue = 5
+        check("binding_tx_init_and_modifier", txValStore == 5 && txSawAnimation && txSawDisables)
+        txBinding.animation(.linear(duration: 0.1)).wrappedValue = 9
+        check("binding_animation_modifier", txValStore == 9 && txSawAnimation && !txSawDisables)
+
+        var rec = BindingRecord(id: 77, title: "Initial")
+        let recBinding = Binding<BindingRecord>(get: { rec }, set: { rec = $0 })
+        check("binding_identifiable", isIdentifiableType(Binding<BindingRecord>.self) && recBinding.id == 77)
+        let titleBinding: Binding<String> = recBinding.title
+        titleBinding.wrappedValue = "Renamed"
+        check("binding_dynamic_member", rec.title == "Renamed" && titleBinding.wrappedValue == "Renamed")
+
+        var rows = [
+            BindingRecord(id: 1, title: "One"),
+            BindingRecord(id: 2, title: "Two"),
+            BindingRecord(id: 3, title: "Three"),
+        ]
+        let rowsBinding = Binding<[BindingRecord]>(get: { rows }, set: { rows = $0 })
+        check("binding_random_access_collection", isRandomAccessCollectionType(Binding<[BindingRecord]>.self) && rowsBinding.count == 3)
+        let secondRowBinding: Binding<BindingRecord> = rowsBinding[1]
+        secondRowBinding.title.wrappedValue = "Dos"
+        check("binding_collection_subscript_write", rows[1].title == "Dos" && rowsBinding[1].id == 2)
+
+        // 19. FocusState & FocusState.Binding
+        let boolFocus = FocusState<Bool>()
+        check("focus_state_bool_default", boolFocus.wrappedValue == false)
+        boolFocus.wrappedValue = true
+        let boolFocusBinding: FocusState<Bool>.Binding = boolFocus.projectedValue
+        _ = boolFocusBinding.wrappedValue
+        let optFocus = FocusState<TestFocusField?>()
+        check("focus_state_opt_default", optFocus.wrappedValue == nil)
+        optFocus.wrappedValue = .editor
+        let optFocusBinding: FocusState<TestFocusField?>.Binding = optFocus.projectedValue
+        _ = optFocusBinding.wrappedValue
+        check("focus_state_types_valid", true)
+
+        // 20. Color.RGBColorSpace & Color initializers
+        check("color_rgb_space_cases", Color.RGBColorSpace.sRGB != Color.RGBColorSpace.sRGBLinear)
+        let cSRGB = Color(.sRGB, red: 0.2, green: 0.4, blue: 0.6, opacity: 0.8)
+        let cLinear = Color(.sRGBLinear, red: 0.2, green: 0.4, blue: 0.6, opacity: 0.8)
+        let cWhite = Color(.sRGB, white: 0.5, opacity: 0.9)
+        let cWhiteLin = Color(.sRGBLinear, white: 0.5, opacity: 0.9)
+        let cHSB = Color(hue: 0.33, saturation: 0.75, brightness: 0.8, opacity: 0.95)
+        check("color_space_inits_distinct", cSRGB != cLinear && cWhite != cWhiteLin && cHSB != cSRGB)
+        check("color_srgb_equatable", cSRGB == Color(.sRGB, red: 0.2, green: 0.4, blue: 0.6, opacity: 0.8))
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")

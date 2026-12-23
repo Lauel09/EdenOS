@@ -104,26 +104,136 @@ public struct State<Value> {
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @propertyWrapper
+@dynamicMemberLookup
 public struct Binding<Value> {
+    public var transaction: Transaction
     private let getter: () -> Value
-    private let setter: (Value) -> Void
+    private let setter: (Value, Transaction) -> Void
 
     public init(get: @escaping () -> Value, set: @escaping (Value) -> Void) {
+        self.transaction = Transaction()
+        self.getter = get
+        self.setter = { value, _ in set(value) }
+    }
+
+    public init(get: @escaping () -> Value, set: @escaping (Value, Transaction) -> Void) {
+        self.transaction = Transaction()
         self.getter = get
         self.setter = set
     }
 
     public static func constant(_ value: Value) -> Binding<Value> {
-        Binding(get: { value }, set: { _ in })
+        Binding(get: { value }, set: { _, _ in })
     }
 
     public var wrappedValue: Value {
         get { getter() }
-        nonmutating set { setter(newValue) }
+        nonmutating set { setter(newValue, transaction) }
     }
 
     public var projectedValue: Binding<Value> { self }
+
+    public subscript<Subject>(dynamicMember keyPath: WritableKeyPath<Value, Subject>) -> Binding<Subject> {
+        let baseGetter = self.getter
+        let baseSetter = self.setter
+        let baseTransaction = self.transaction
+        return Binding<Subject>(
+            get: { baseGetter()[keyPath: keyPath] },
+            set: { newValue, tx in
+                var root = baseGetter()
+                root[keyPath: keyPath] = newValue
+                baseSetter(root, tx)
+            }
+        ).transaction(baseTransaction)
+    }
+
+    public func transaction(_ transaction: Transaction) -> Binding<Value> {
+        var copy = self
+        copy.transaction = transaction
+        return copy
+    }
+
+    public func animation(_ animation: Animation? = .default) -> Binding<Value> {
+        var copy = self
+        copy.transaction.animation = animation
+        return copy
+    }
 }
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Binding: Identifiable where Value: Identifiable {
+    public typealias ID = Value.ID
+
+    public var id: Value.ID {
+        wrappedValue.id
+    }
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Binding: Sequence where Value: MutableCollection {
+    public typealias Element = Binding<Value.Element>
+    public typealias Iterator = IndexingIterator<Binding<Value>>
+    public typealias SubSequence = Slice<Binding<Value>>
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Binding: Collection where Value: MutableCollection {
+    public typealias Index = Value.Index
+    public typealias Indices = Value.Indices
+
+    public var startIndex: Binding<Value>.Index {
+        wrappedValue.startIndex
+    }
+
+    public var endIndex: Binding<Value>.Index {
+        wrappedValue.endIndex
+    }
+
+    public var indices: Value.Indices {
+        wrappedValue.indices
+    }
+
+    public func index(after i: Binding<Value>.Index) -> Binding<Value>.Index {
+        wrappedValue.index(after: i)
+    }
+
+    public func formIndex(after i: inout Binding<Value>.Index) {
+        wrappedValue.formIndex(after: &i)
+    }
+
+    public subscript(position: Binding<Value>.Index) -> Binding<Value>.Element {
+        let baseGetter = self.getter
+        let baseSetter = self.setter
+        let baseTransaction = self.transaction
+        return Binding<Value.Element>(
+            get: { baseGetter()[position] },
+            set: { newValue, tx in
+                var collection = baseGetter()
+                collection[position] = newValue
+                baseSetter(collection, tx)
+            }
+        ).transaction(baseTransaction)
+    }
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Binding: BidirectionalCollection where Value: BidirectionalCollection, Value: MutableCollection {
+    public func index(before i: Binding<Value>.Index) -> Binding<Value>.Index {
+        wrappedValue.index(before: i)
+    }
+
+    public func formIndex(before i: inout Binding<Value>.Index) {
+        wrappedValue.formIndex(before: &i)
+    }
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Binding: RandomAccessCollection where Value: MutableCollection, Value: RandomAccessCollection {}
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)

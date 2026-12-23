@@ -481,10 +481,86 @@ public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
         self.storage = storage
     }
 
+    public enum RGBColorSpace: Equatable, Hashable, Sendable {
+        case sRGB
+        case sRGBLinear
+        case displayP3
+    }
+
+    private static func linearToSRGB(_ c: Double) -> Double {
+        let sign = c < 0 ? -1.0 : 1.0
+        let a = Swift.abs(c)
+        let encoded = a <= 0.0031308 ? (12.92 * a) : (1.055 * pow(a, 1.0 / 2.4) - 0.055)
+        return sign * encoded
+    }
+
+    public init(
+        _ colorSpace: Color.RGBColorSpace = .sRGB,
+        red: Double,
+        green: Double,
+        blue: Double,
+        opacity: Double = 1
+    ) {
+        let r: Double
+        let g: Double
+        let b: Double
+        switch colorSpace {
+        case .sRGB, .displayP3:
+            r = red
+            g = green
+            b = blue
+        case .sRGBLinear:
+            r = Self.linearToSRGB(red)
+            g = Self.linearToSRGB(green)
+            b = Self.linearToSRGB(blue)
+        }
+        self.storage = .rgba(ResolvedRGBA(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(opacity)))
+    }
+
+    public init(
+        _ colorSpace: Color.RGBColorSpace = .sRGB,
+        white: Double,
+        opacity: Double = 1
+    ) {
+        self.init(colorSpace, red: white, green: white, blue: white, opacity: opacity)
+    }
+
+    public init(hue: Double, saturation: Double, brightness: Double, opacity: Double = 1) {
+        let h = ((hue.truncatingRemainder(dividingBy: 1.0)) + 1.0).truncatingRemainder(dividingBy: 1.0)
+        let s = max(0.0, min(1.0, saturation))
+        let v = max(0.0, min(1.0, brightness))
+        let r: Double
+        let g: Double
+        let b: Double
+        if s == 0.0 {
+            r = v
+            g = v
+            b = v
+        } else {
+            let scaled = h * 6.0
+            let sector = Int(floor(scaled)) % 6
+            let f = scaled - floor(scaled)
+            let p = v * (1.0 - s)
+            let q = v * (1.0 - s * f)
+            let t = v * (1.0 - s * (1.0 - f))
+            switch sector {
+            case 0: (r, g, b) = (v, t, p)
+            case 1: (r, g, b) = (q, v, p)
+            case 2: (r, g, b) = (p, v, t)
+            case 3: (r, g, b) = (p, q, v)
+            case 4: (r, g, b) = (t, p, v)
+            default: (r, g, b) = (v, p, q)
+            }
+        }
+        self.storage = .rgba(ResolvedRGBA(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(opacity)))
+    }
+
+    @_disfavoredOverload
     public init(red: Double, green: Double, blue: Double, opacity: Double = 1.0) {
         self.storage = .rgba(ResolvedRGBA(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: CGFloat(opacity)))
     }
 
+    @_disfavoredOverload
     public init(white: Double, opacity: Double = 1.0) {
         self.init(red: white, green: white, blue: white, opacity: opacity)
     }

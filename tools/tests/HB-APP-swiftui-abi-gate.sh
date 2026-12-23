@@ -170,7 +170,21 @@ check_abi_exports() {
         '_$s7SwiftUI4TextV10fontWeightyAcA4FontV0E0VSgF' \
         '_$s7SwiftUI4TextV9textScale_9isEnabledA2C0E0V_SbtF' \
         '_$s7SwiftUI4ViewPAAE10fontWeightyQrAA4FontV0E0VSgF' \
-        '_$s7SwiftUI4ViewPAAE9textScale_9isEnabledQrAA4TextV0E0V_SbtF'
+        '_$s7SwiftUI4ViewPAAE9textScale_9isEnabledQrAA4TextV0E0V_SbtF' \
+        '_$s7SwiftUI7BindingV11transactionyACyxGAA11TransactionVF' \
+        '_$s7SwiftUI7BindingV13dynamicMemberACyqd__Gs15WritableKeyPathCyxqd__G_tcluig' \
+        '_$s7SwiftUI7BindingV3get3setACyxGxyc_yx_AA11TransactionVtctcfC' \
+        '_$s7SwiftUI7BindingV9animationyACyxGAA9AnimationVSgF' \
+        '_$s7SwiftUI7BindingVAASMRzlEyACy7ElementQzG5IndexQzcig' \
+        '_$s7SwiftUI7BindingVAAs12IdentifiableRzlE2id2IDQzvg' \
+        '_$s7SwiftUI7BindingVyxGSkAASMRzSkRzlMc' \
+        '_$s7SwiftUI7BindingVyxGs12IdentifiableAAsAERzlMc' \
+        '_$s7SwiftUI5ColorV13RGBColorSpaceO10sRGBLinearyA2EmFWC' \
+        '_$s7SwiftUI5ColorV13RGBColorSpaceO4sRGByA2EmFWC' \
+        '_$s7SwiftUI5ColorV13RGBColorSpaceOMa' \
+        '_$s7SwiftUI5ColorV3hue10saturation10brightness7opacityACSd_S3dtcfC' \
+        '_$s7SwiftUI5ColorV_3red5green4blue7opacityA2C13RGBColorSpaceO_S4dtcfC' \
+        '_$s7SwiftUI5ColorV_5white7opacityA2C13RGBColorSpaceO_S2dtcfC'
     do
         if ! nm -gU "$_core_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUICore missing exported symbol $_sym" >&2
@@ -186,7 +200,28 @@ check_abi_exports() {
         '_$s7SwiftUI16_OverlayModifierVMn' \
         '_$s7SwiftUI19_BackgroundModifierVMn' \
         '_$s7SwiftUI24_BackgroundStyleModifierVMn' \
-        '_$s7SwiftUI30_EnvironmentKeyWritingModifierVMn'
+        '_$s7SwiftUI30_EnvironmentKeyWritingModifierVMn' \
+        '_$s7SwiftUI10AppStorageV12wrappedValue_5storeACySSGSS_SSSo14NSUserDefaultsCSgtcSSRszlufC' \
+        '_$s7SwiftUI10AppStorageV12wrappedValue_5storeACySbGSb_SSSo14NSUserDefaultsCSgtcSbRszlufC' \
+        '_$s7SwiftUI10AppStorageV12wrappedValue_5storeACySdGSd_SSSo14NSUserDefaultsCSgtcSdRszlufC' \
+        '_$s7SwiftUI10AppStorageV12wrappedValue_5storeACySiGSi_SSSo14NSUserDefaultsCSgtcSiRszlufC' \
+        '_$s7SwiftUI10AppStorageV12wrappedValue_5storeACyxGx_SSSo14NSUserDefaultsCSgtcSYRzSS03RawF0RtzlufC' \
+        '_$s7SwiftUI10AppStorageV12wrappedValue_5storeACyxGx_SSSo14NSUserDefaultsCSgtcSYRzSi03RawF0RtzlufC' \
+        '_$s7SwiftUI10AppStorageV12wrappedValuexvg' \
+        '_$s7SwiftUI10AppStorageV12wrappedValuexvs' \
+        '_$s7SwiftUI10AppStorageV14projectedValueAA7BindingVyxGvg' \
+        '_$s7SwiftUI10AppStorageVAAs23ExpressibleByNilLiteralRzlE_5storeACy10Foundation4DataVSgGSS_So14NSUserDefaultsCSgtcAIRszrlufC' \
+        '_$s7SwiftUI10AppStorageVAAs23ExpressibleByNilLiteralRzlE_5storeACySSSgGSS_So14NSUserDefaultsCSgtcAFRszrlufC' \
+        '_$s7SwiftUI10AppStorageVAAs23ExpressibleByNilLiteralRzlE_5storeACySdSgGSS_So14NSUserDefaultsCSgtcAFRszrlufC' \
+        '_$s7SwiftUI10AppStorageVMn' \
+        '_$s7SwiftUI10FocusStateV12wrappedValuexvg' \
+        '_$s7SwiftUI10FocusStateV12wrappedValuexvs' \
+        '_$s7SwiftUI10FocusStateV14projectedValueAC7BindingVyx_Gvg' \
+        '_$s7SwiftUI10FocusStateV7BindingVMn' \
+        '_$s7SwiftUI10FocusStateVACySbGycSbRszrlufC' \
+        '_$s7SwiftUI10FocusStateVACyqd__SgGycADRszSHRd__lufC' \
+        '_$s7SwiftUI10FocusStateVMa' \
+        '_$s7SwiftUI10FocusStateVMn'
     do
         if ! nm -gU "$_ui_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUI missing exported symbol $_sym" >&2
@@ -355,16 +390,23 @@ with open(os.path.join(audit_dir, "iterm2.json")) as f:
 with open(os.path.join(audit_dir, "coteditor.json")) as f:
     ce = json.load(f)
 
-it_n = len(it.get("missing_by_library", {}).get("SwiftUI", []))
-ce_n = len(ce.get("missing_by_library", {}).get("SwiftUI", []))
+it_syms = it.get("missing_by_library", {}).get("SwiftUI", [])
+ce_syms = ce.get("missing_by_library", {}).get("SwiftUI", [])
+it_n = len(it_syms)
+ce_n = len(ce_syms)
 if it_n != 0:
     print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n > 1020:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 1020)", file=sys.stderr)
+if ce_n > 935:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 935)", file=sys.stderr)
     sys.exit(1)
+for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color"):
+    rem = [s for s in ce_syms if s.startswith(prefix)]
+    if rem:
+        print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {prefix}: {rem}", file=sys.stderr)
+        sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113)")
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 AppStorage/Binding/FocusState/Color)")
 PY
 }
 
