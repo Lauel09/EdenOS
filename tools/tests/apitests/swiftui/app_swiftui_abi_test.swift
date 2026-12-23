@@ -10,6 +10,7 @@ import Dispatch
 import Foundation
 import CoreGraphics
 import AppKit
+import UniformTypeIdentifiers
 import SwiftUI
 
 private var totalChecks = 0
@@ -338,6 +339,39 @@ private struct SampleLocalizedError: LocalizedError {
 private final class SampleObservableModel: Observable {
     var label: String = "Initial"
 }
+
+private struct SampleOutlineNode: Identifiable {
+    let id: Int
+    let title: String
+    var children: [SampleOutlineNode]?
+}
+
+private struct SampleTextDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.plainText] }
+    var text: String
+
+    init(text: String = "") {
+        self.text = text
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        if let data = configuration.file.regularFileContents,
+           let str = String(data: data, encoding: .utf8) {
+            self.text = str
+        } else {
+            self.text = ""
+        }
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        _ = configuration
+        return FileWrapper(regularFileWithContents: Data(text.utf8))
+    }
+}
+
+private func isFormStyleType<S: FormStyle>(_ _: S.Type) -> Bool { true }
+private func isTimelineScheduleType<S: TimelineSchedule>(_ _: S.Type) -> Bool { true }
+private func isFileDocumentType<D: FileDocument>(_ _: D.Type) -> Bool { true }
 
 @main
 struct AppSwiftUIABITest {
@@ -1395,6 +1429,103 @@ struct AppSwiftUIABITest {
               VerticalEdge.Set.all.contains(.top) &&
               VerticalEdge.Set.all.contains(.bottom) &&
               checkIsView(styledCmdView))
+
+        // 30. Scroll/Split/Grid/Tab/Timeline, Controls/Slider/Form, Graphics/Shadow & Drag/FileDocument (APP-COTEDITOR-SWIFTUI-ABI-14)
+        let sv = ScrollView(.vertical, showsIndicators: true) { Text("ScrollBody") }
+            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+            .scrollContentBackground(.hidden)
+        let vsplit = VSplitView { Text("Top"); Text("Bottom") }
+        let hsplit = HSplitView { Text("Left"); Text("Right") }
+        var navVis: NavigationSplitViewVisibility = .all
+        let navVisBinding = Binding<NavigationSplitViewVisibility>(get: { navVis }, set: { navVis = $0 })
+        let navSplit = NavigationSplitView(columnVisibility: navVisBinding) { Text("Sidebar") } detail: { Text("Detail") }
+        let gridView = Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
+            GridRow(alignment: .center) { Text("A"); Text("B") }
+        }
+        let ctrlGroup = ControlGroup { Button("One") {}; Button("Two") {} }
+        let outlineData = [SampleOutlineNode(id: 1, title: "Root", children: nil)]
+        let outlineTable = Table(of: SampleOutlineNode.self) {
+            TableColumn(Text("Title")) { node in Text(node.title) }
+        } rows: {
+            OutlineGroup(outlineData, children: \.children)
+        }
+        let periodic = PeriodicTimelineSchedule(from: Date(timeIntervalSince1970: 0), by: 60.0)
+        let timeline = TimelineView(periodic) { _ in Text("Tick") }
+        let unavail = ContentUnavailableView { Text("Empty") } description: { Text("No items") } actions: { Button("Reload") {} }
+        if #available(macOS 15.0, *) {
+            let tabView = TabView { Tab { Text("Tab1") } label: { Text("First") } }
+            _ = checkIsView(tabView)
+        }
+        check("c14_scroll_split_grid_tab_timeline",
+              isViewType(ScrollView<Text>.self) &&
+              isViewType(VSplitView<Text>.self) &&
+              isViewType(HSplitView<Text>.self) &&
+              isViewType(Grid<Text>.self) &&
+              isViewType(GridRow<Text>.self) &&
+              isViewType(ControlGroup<Text>.self) &&
+              isTimelineScheduleType(PeriodicTimelineSchedule.self) &&
+              isTimelineScheduleType(EveryMinuteTimelineSchedule.self) &&
+              checkIsView(sv) && checkIsView(vsplit) && checkIsView(hsplit) &&
+              checkIsView(navSplit) && checkIsView(gridView) && checkIsView(ctrlGroup) &&
+              checkIsView(outlineTable) && checkIsView(timeline) && checkIsView(unavail))
+
+        let formView = Form { GroupBox { Text("Inside Box") }; Button("Plain") {} }
+            .formStyle(.grouped)
+            .alternatingRowBackgrounds(.enabled)
+            .tableColumnHeaders(.hidden)
+            .horizontalRadioGroupLayout()
+            .interactiveDismissDisabled(true)
+            .badge(3)
+        var sliderVal: Double = 0.5
+        let sliderBinding = Binding<Double>(get: { sliderVal }, set: { sliderVal = $0 })
+        let basicSlider = Slider(value: sliderBinding, in: 0...1)
+        if #available(macOS 26.0, *) {
+            let sizedBtn = Button(role: .close) {}.buttonSizing(.flexible)
+            _ = (checkIsView(sizedBtn), ControlSize.extraLarge != .regular)
+        }
+        check("c14_controls_slider_button_form",
+              isFormStyleType(GroupedFormStyle.self) &&
+              isViewType(Form<Text>.self) &&
+              isViewType(GroupBox<EmptyView, Text>.self) &&
+              checkIsView(formView) && checkIsView(basicSlider) &&
+              dlsym(rtldDefault, "$s7SwiftUI10ButtonRoleV5closeACvgZ") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI11ControlSizeO10extraLargeyA2CmFWC") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI12ButtonSizingV8flexibleACvgZ") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI10SliderTickVMn") != nil)
+
+        let dropShadow = ShadowStyle.drop(color: .black, radius: 4, x: 0, y: 2)
+        let nsFromSwiftUI = NSColor(Color.blue)
+        _ = (dropShadow, nsFromSwiftUI)
+        check("c14_graphics_shape_color_shadow",
+              isShapeStyleType(Material.self) &&
+              isShapeStyleType(SeparatorShapeStyle.self) &&
+              isShapeStyleType(PlaceholderTextShapeStyle.self) &&
+              isShapeStyleType(WindowBackgroundShapeStyle.self) &&
+              isShapeStyleType(BackgroundStyle.self) &&
+              BlendMode.destinationOut != .normal &&
+              dlsym(rtldDefault, "$s7SwiftUI11ShadowStyleV4drop5color6radius1x1yAcA5ColorV_12CoreGraphics7CGFloatVA2MtFZ") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI13FillShapeViewVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI15StrokeShapeViewVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI14ViewDimensionsV6height12CoreGraphics7CGFloatVvg") != nil)
+
+        var exporterPresented = false
+        let exporterBinding = Binding<Bool>(get: { exporterPresented }, set: { exporterPresented = $0 })
+        let sampleDoc: SampleTextDocument? = SampleTextDocument(text: "EdenOS")
+        let fileModView = Text("Doc")
+            .fileExporter(isPresented: exporterBinding, document: sampleDoc, contentTypes: [.plainText], defaultFilename: "doc.txt", onCompletion: { _ in }, onCancellation: {})
+            .fileImporter(isPresented: exporterBinding, allowedContentTypes: [.plainText], onCompletion: { _ in })
+            .fileImporter(isPresented: exporterBinding, allowedContentTypes: [.plainText], allowsMultipleSelection: true, onCompletion: { _ in })
+            .fileDialogMessage(Text("Choose file"))
+            .fileDialogDefaultDirectory(nil)
+            .fileDialogConfirmationLabel(Text("Open"))
+        check("c14_drag_drop_file_document",
+              isFileDocumentType(SampleTextDocument.self) &&
+              SampleTextDocument.writableContentTypes == SampleTextDocument.readableContentTypes &&
+              checkIsView(fileModView) &&
+              dlsym(rtldDefault, "$s7SwiftUI11DragSessionV5phaseAC5PhaseOvg") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI11DropSessionV05localD0AC05LocalD0VSgvg") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI12FileDocumentMp") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI29FileDocumentReadConfigurationV4fileSo13NSFileWrapperCvg") != nil)
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")

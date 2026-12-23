@@ -219,6 +219,7 @@ public enum ControlSize: Hashable, CaseIterable, Sendable {
     case small
     case regular
     case large
+    case extraLarge
 }
 
 @available(macOS 10.15, *)
@@ -689,7 +690,7 @@ public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct Material: Equatable, Hashable, Sendable {
+public struct Material: Equatable, Hashable, Sendable, ShapeStyle {
     public enum Kind: String, Equatable, Hashable, Sendable {
         case ultraThin
         case thin
@@ -707,6 +708,11 @@ public struct Material: Equatable, Hashable, Sendable {
     public static let regularMaterial = Material(kind: .regular)
     public static let thickMaterial = Material(kind: .thick)
     public static let ultraThickMaterial = Material(kind: .ultraThick)
+    public static let ultraThin = Material(kind: .ultraThin)
+    public static let thin = Material(kind: .thin)
+    public static let regular = Material(kind: .regular)
+    public static let thick = Material(kind: .thick)
+    public static let ultraThick = Material(kind: .ultraThick)
     public static let bar = Material(kind: .bar)
 }
 
@@ -922,6 +928,15 @@ public struct LocalizedStringKey: Equatable, ExpressibleByStringLiteral, Express
 
         public mutating func appendInterpolation<Subject: _FormatSpecifiable>(_ subject: Subject) {
             appendInterpolation(subject, specifier: subject._specifier)
+        }
+
+        @available(macOS 12.0, *)
+        public mutating func appendInterpolation<F: FormatStyle>(
+            _ input: F.FormatInput,
+            format: F
+        ) where F.FormatInput: Equatable, F.FormatOutput == String {
+            segments.append(format.format(input))
+            keySegments.append("%@")
         }
 
         public mutating func appendInterpolation<T>(_ value: T) {

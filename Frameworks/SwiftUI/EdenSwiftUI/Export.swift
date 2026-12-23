@@ -33,6 +33,13 @@ public func nsColorFromResolved(_ rgba: ResolvedRGBA) -> NSColor {
     NSColor(srgbRed: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha)
 }
 
+extension NSColor {
+    public convenience init(_ color: Color) {
+        let rgba = color.resolve(in: .light)
+        self.init(srgbRed: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha)
+    }
+}
+
 // MARK: - ButtonRole & Role-Aware Button Initializer (Tier-1 ABI)
 
 public struct ButtonRole: Equatable, Hashable, Sendable {
@@ -41,6 +48,7 @@ public struct ButtonRole: Equatable, Hashable, Sendable {
 
     public static let destructive = ButtonRole(rawValue: 1)
     public static let cancel = ButtonRole(rawValue: 2)
+    public static var close: ButtonRole { ButtonRole(rawValue: 3) }
 }
 
 extension Button {

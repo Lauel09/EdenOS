@@ -87,6 +87,7 @@ rewrite_swift_deps() {
         libswiftQuartzCore.dylib \
         libswiftAppKit.dylib \
         libswiftMetal.dylib \
+        libswiftUniformTypeIdentifiers.dylib \
         libswift_Concurrency.dylib \
         libswift_StringProcessing.dylib \
         libswift_errno.dylib \
@@ -148,9 +149,11 @@ build_arch() {
     local ct_fw="$sysroot/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText"
     local qc_fw="$sysroot/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore"
     local ak_fw="$sysroot/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
+    local uti_fw="$sysroot/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers"
 
     for req in "$swift_sys/libswiftCore.dylib" "$swift_sys/libswiftObservation.dylib" \
-               "$ag_fw" "$combine_fw" "$cf_fw" "$fdn_fw" "$cg_fw" "$ct_fw" "$qc_fw" "$ak_fw"; do
+               "$swift_sys/libswiftUniformTypeIdentifiers.dylib" \
+               "$ag_fw" "$combine_fw" "$cf_fw" "$fdn_fw" "$cg_fw" "$ct_fw" "$qc_fw" "$ak_fw" "$uti_fw"; do
         [ -f "$req" ] || { echo "FAIL: [$arch] missing required staged dependency $req" >&2; exit 1; }
     done
 
@@ -274,6 +277,7 @@ build_arch() {
         -emit-module -emit-module-path "$objdir/ui/SwiftUI.swiftmodule" \
         -emit-module-interface-path "$objdir/ui/SwiftUI.swiftinterface" \
         -c "$EDEN_UI_SRC/Export.swift" \
+           "$EDEN_UI_SRC/AppABICluster14.swift" \
            "$EDEN_UI_SRC/HarmonyBridge.swift" \
            "$EDEN_UI_SRC/DisplayListRenderer.swift" \
            "$EDEN_UI_SRC/NSHostingView.swift" \
@@ -290,6 +294,7 @@ build_arch() {
         "$ag_fw" \
         "$combine_fw" \
         "$swift_sys/libswiftObservation.dylib" \
+        "$swift_sys/libswiftUniformTypeIdentifiers.dylib" \
         "$swift_sys/libswiftCore.dylib" \
         "$swift_sys/libswiftDarwin.dylib" \
         "$swift_sys/libswiftDispatch.dylib" \
@@ -305,6 +310,7 @@ build_arch() {
         "$qc_fw" \
         "$fdn_fw" \
         "$ak_fw" \
+        "$uti_fw" \
         -lc++ -lobjc -lSystem \
         -o "$objdir/SwiftUI"
 

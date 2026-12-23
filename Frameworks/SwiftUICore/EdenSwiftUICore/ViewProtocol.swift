@@ -750,6 +750,13 @@ extension Shape {
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Rectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
+    public struct _Inset: Shape, Sendable {
+        public typealias Body = Never
+        public var amount: CGFloat
+        public init(amount: CGFloat = 0) { self.amount = amount }
+        public var body: Never { fatalError() }
+        public func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: amount, dy: amount)) }
+    }
     public typealias Body = Never
     public init() {}
     public var body: Never { fatalError() }
@@ -765,6 +772,21 @@ public struct Rectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct RoundedRectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
+    public struct _Inset: Shape, Sendable {
+        public typealias Body = Never
+        public var cornerRadius: CGFloat
+        public var style: RoundedCornerStyle
+        public var amount: CGFloat
+        public init(cornerRadius: CGFloat = 0, style: RoundedCornerStyle = .circular, amount: CGFloat = 0) {
+            self.cornerRadius = cornerRadius
+            self.style = style
+            self.amount = amount
+        }
+        public var body: Never { fatalError() }
+        public func path(in rect: CGRect) -> Path {
+            Path(roundedRect: rect.insetBy(dx: amount, dy: amount), cornerRadius: max(0, cornerRadius - amount), style: style)
+        }
+    }
     public typealias Body = Never
     public let cornerRadius: CGFloat
     public let style: RoundedCornerStyle
@@ -785,6 +807,13 @@ public struct RoundedRectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertibl
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Circle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
+    public struct _Inset: Shape, Sendable {
+        public typealias Body = Never
+        public var amount: CGFloat
+        public init(amount: CGFloat = 0) { self.amount = amount }
+        public var body: Never { fatalError() }
+        public func path(in rect: CGRect) -> Path { Path(ellipseIn: rect.insetBy(dx: amount, dy: amount)) }
+    }
     public typealias Body = Never
     public init() {}
     public var body: Never { fatalError() }
