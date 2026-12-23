@@ -184,3 +184,4 @@ tier1 | APP-COTEDITOR-STOREKIT-SWIFTUI-1 | arm64 | sh tools/tests/HB-APP-cotedit
 tier1 | APP-COTEDITOR-CORETRANSFERABLE-1 | arm64 | sh tools/tests/HB-APP-coteditor-coretransferable-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-APPINTENTS-1 | arm64 | sh tools/tests/HB-APP-coteditor-appintents-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-55-coreautolayout | arm64 | sh tools/tests/HB-P1-LIVE-55-coreautolayout-gate.sh --arch {ARCH}
+tier1 | APP-TRANSMISSION-2 | arm64 | sh tools/tests/HB-APP-transmission-2-gate.sh --arch {ARCH}

@@ -410,6 +410,7 @@ static NSAppearance *sCachedHCDarkAqua = nil;
 }
 + (NSRunningApplication *)currentApplication;
 + (NSRunningApplication *)runningApplicationWithProcessIdentifier:(pid_t)pid;
++ (NSArray *)runningApplicationsWithBundleIdentifier:(NSString *)bundleIdentifier;
 - (BOOL)activateWithOptions:(NSUInteger)options;
 - (BOOL)isActive;
 - (BOOL)isHidden;
@@ -447,6 +448,19 @@ static NSRunningApplication *sCurrentRunningApp = nil;
     if (pid == getpid())
         return [self currentApplication];
     return [[[self alloc] initWithPID:pid] autorelease];
+}
++ (NSArray *)runningApplicationsWithBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier == nil) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"Invalid parameter not satisfying: bundleIdentifier != nil"];
+    }
+    if ([bundleIdentifier length] == 0)
+        return [NSArray array];
+    NSRunningApplication *cur = [self currentApplication];
+    NSString *curID = [cur bundleIdentifier];
+    if (curID != nil && [curID isEqualToString:bundleIdentifier])
+        return [NSArray arrayWithObject:cur];
+    return [NSArray array];
 }
 - (BOOL)activateWithOptions:(NSUInteger)options { (void)options; _active = YES; _hidden = NO; return YES; }
 - (BOOL)isActive { return _active; }
