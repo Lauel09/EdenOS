@@ -71,31 +71,45 @@ void __NSPopExceptionFrame(NSExceptionFrame *frame) {
     (void)frame;
 }
 
+static void _NSFoundationUncaughtExceptionHandler(id exception) {
+    NSUncaughtExceptionHandler *proc = NSGetUncaughtExceptionHandler();
+    if (proc) {
+        proc(exception);
+    }
+    if ([exception isKindOfClass:[NSException class]]) {
+        NSString *name = [(NSException *)exception name];
+        NSString *reason = [(NSException *)exception reason];
+        fprintf(stderr, "*** Terminating app due to uncaught exception '%s', reason: '%s'\n",
+                name ? [name UTF8String] : "(null)",
+                reason ? [reason UTF8String] : "(null)");
+    } else {
+        fprintf(stderr, "*** Terminating app due to uncaught exception of type %s (%p)\n",
+                object_getClassName(exception), exception);
+    }
+    fflush(stderr);
+    abort();
+}
+
 static void defaultHandler(id exception) {
-    fprintf(stderr, "*** Uncaught exception of type %s\n",
-            object_getClassName(exception));
-    __builtin_trap();
+    _NSFoundationUncaughtExceptionHandler(exception);
 }
 
 id _NSRaiseException(id exception) {
-    NSUncaughtExceptionHandler *proc = NSGetUncaughtExceptionHandler();
-
     // doesn't return if a handler exists
     objc_exception_throw(exception);
 
-    // no handler was found
-    if (proc) {
-        proc(exception);
-    } else {
-        defaultHandler(exception);
-    }
-
+    // fallback if throw ever returns
+    _NSFoundationUncaughtExceptionHandler(exception);
     __builtin_trap();
     return nil;
 }
 
 
 @implementation NSException
+
++(void)load {
+    objc_setUncaughtExceptionHandler(_NSFoundationUncaughtExceptionHandler);
+}
 
 +(void)raise:(NSString *)name format:(NSString *)format,... {
    va_list  arguments;

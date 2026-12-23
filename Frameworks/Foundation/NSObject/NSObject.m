@@ -35,6 +35,7 @@ SOFTWARE.*/
 #import "forwarding.h"
 
 #include <CoreFoundation/CFRuntime.h>
+#include <stdlib.h>
 
 /* zoe 2/10/26 - we now use NSObject from Apple's runtime. The remaining functions
  * here are additions or changes to the base class */
@@ -92,39 +93,93 @@ BOOL NSObjectIsKindOfClass(id object,Class kindOf) {
  * concrete subclass.  An +alloc that called NSAllocateObject(self) directly
  * handed out abstract instances ([NSMutableData new] -> abstract -length). */
 
-+ (NSMethodSignature *) methodSignatureForSelector:(SEL) sel
+static const char *_NSFindProtocolMethodTypes(Class cls, SEL sel, BOOL isInstanceMethod)
 {
-	Method m;
-	m = class_getClassMethod(self, sel);
-	if (m) {
-		/* A real Objective-C method */
-                char *p = method_getTypeEncoding(m);
-		return [NSMethodSignature 
-		    signatureWithObjCTypes:method_getTypeEncoding(m)];
-	}
-
-	[NSException raise:NSInvalidArgumentException 
-		format:@"+[%s %s]: unrecognized selector sent to class %p", 
-		class_getName(self), sel_getName(sel), self];
-	return nil;
+    for (Class cur = cls; cur != Nil; cur = class_getSuperclass(cur)) {
+        unsigned int count = 0;
+        Protocol **protocols = class_copyProtocolList(cur, &count);
+        if (protocols == NULL) {
+            continue;
+        }
+        const char *types = NULL;
+        for (unsigned int i = 0; i < count; i++) {
+            struct objc_method_description desc =
+                protocol_getMethodDescription(protocols[i], sel, YES, isInstanceMethod);
+            if (desc.types == NULL) {
+                desc = protocol_getMethodDescription(protocols[i], sel, NO, isInstanceMethod);
+            }
+            if (desc.types != NULL) {
+                types = desc.types;
+                break;
+            }
+        }
+        free(protocols);
+        if (types != NULL) {
+            return types;
+        }
+    }
+    return NULL;
 }
 
--(NSMethodSignature *) methodSignatureForSelector:(SEL) sel
++ (NSMethodSignature *)instanceMethodSignatureForSelector:(SEL)sel
 {
-	Class		   cls;
-	Method		   m;
-	cls = object_getClass(self);
-	m = class_getInstanceMethod(cls, sel);
-	if (m) {
-		/* A real Objective-C method */
-		return [NSMethodSignature 
-		    signatureWithObjCTypes:method_getTypeEncoding(m)];
-	}
+    if (sel == NULL) {
+        return nil;
+    }
+    Method m = class_getInstanceMethod(self, sel);
+    const char *types = m ? method_getTypeEncoding(m)
+                          : _NSFindProtocolMethodTypes(self, sel, YES);
+    if (types == NULL) {
+        return nil;
+    }
+    return [NSMethodSignature signatureWithObjCTypes:types];
+}
 
-	[NSException raise:NSInvalidArgumentException 
-		format:@"-[%s %s]: unrecognized selector sent to instance %p", 
-		class_getName(cls), sel_getName(sel), self];
-	return nil;
++ (NSMethodSignature *)methodSignatureForSelector:(SEL)sel
+{
+    if (sel == NULL) {
+        return nil;
+    }
+    Method m = class_getClassMethod(self, sel);
+    const char *types = m ? method_getTypeEncoding(m)
+                          : _NSFindProtocolMethodTypes(self, sel, NO);
+    if (types == NULL) {
+        return nil;
+    }
+    return [NSMethodSignature signatureWithObjCTypes:types];
+}
+
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel
+{
+    if (sel == NULL) {
+        return nil;
+    }
+    Class cls = object_getClass(self);
+    Method m = class_getInstanceMethod(cls, sel);
+    const char *types = m ? method_getTypeEncoding(m)
+                          : _NSFindProtocolMethodTypes(cls, sel, YES);
+    if (types == NULL) {
+        return nil;
+    }
+    return [NSMethodSignature signatureWithObjCTypes:types];
+}
+
++ (void)doesNotRecognizeSelector:(SEL)sel
+{
+    [NSException raise:NSInvalidArgumentException
+                format:@"+[%s %s]: unrecognized selector sent to class %p",
+                       class_getName(self),
+                       sel ? sel_getName(sel) : "<null selector>",
+                       self];
+}
+
+- (void)doesNotRecognizeSelector:(SEL)sel
+{
+    [NSException raise:NSInvalidArgumentException
+                format:@"-[%s %s]: unrecognized selector sent to instance %p",
+                       class_getName(object_getClass(self)),
+                       sel ? sel_getName(sel) : "<null selector>",
+                       self];
 }
 
 +(NSInteger)version {
@@ -183,10 +238,14 @@ extern id NSObjCForward_stret(id self, SEL _cmd, ...);
    return [signature frameLength];
 }
 
++(void)forwardInvocation:(NSInvocation *)invocation {
+    [self doesNotRecognizeSelector:invocation ? [invocation selector] : NULL];
+}
+
 -(void)forwardInvocation:(NSInvocation *)invocation {
     /* NSObject's default, as on macOS: nobody handled the message.
      * (Re-invoking it here sent the same unknown message again.) */
-    [self doesNotRecognizeSelector:[invocation selector]];
+    [self doesNotRecognizeSelector:invocation ? [invocation selector] : NULL];
 }
 
 -(id)forwardSelector:(SEL)selector arguments:(void *)arguments {
