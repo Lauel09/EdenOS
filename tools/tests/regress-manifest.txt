@@ -246,3 +246,5 @@ tier0 | UNIT-SKYLIGHT-SCROLL-P2-LIVE-27 | host | sh tools/fleet/verify-code.sh -
 tier1 | P2-LIVE-27-scroll-wheel | arm64 | sh tools/tests/HB-P2-LIVE-27-scroll-wheel-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SWIFT-APPKIT-3 | arm64 | sh tools/tests/HB-APP-coteditor-swift-appkit-3-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SWIFT-FOUNDATION-5 | arm64 | sh tools/tests/HB-APP-coteditor-swift-foundation-5-gate.sh --arch {ARCH}
+tier0 | UNIT-SKYLIGHT-FOCUS-NOTIFY-P2-LIVE-63 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p2_live63_focus_notify_test.c
+tier1 | P2-LIVE-63-focus-notify | arm64 | sh tools/tests/HB-P2-LIVE-63-focus-notify-gate.sh --arch {ARCH}

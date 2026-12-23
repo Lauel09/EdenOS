@@ -1137,4 +1137,30 @@ static inline uint32_t sls_select_scroll_target_wid(uint32_t shield_wid, uint32_
     return 0u;
 }
 
+/* P2-LIVE-63: Darwin notifyd topic for focus-change push notifications. */
+#define CA_FOCUS_CHANGED_NOTIFY_NAME "org.edenos.skylight.focusChanged"
+
+/* Tracks the last focused window ID published via notifyd so SkyLightServer
+ * deduplicates repeated transitions to the same wid and avoids redundant IPC. */
+typedef struct ca_focus_notify_state {
+    uint32_t last_published_wid;
+    int initialized;
+} ca_focus_notify_state_t;
+
+/* Pure-C focus-publish helper. Updates *st and sets *out_wid when focused_wid
+ * differs from the last published value (or on the initial publish).
+ * Returns 1 if the caller should publish *out_wid outside g_wlock, 0 otherwise. */
+static inline int ca_focus_notify_prepare(ca_focus_notify_state_t *st, uint32_t focused_wid,
+                                          uint32_t *out_wid) {
+    if (!st)
+        return 0;
+    if (st->initialized && st->last_published_wid == focused_wid)
+        return 0;
+    st->last_published_wid = focused_wid;
+    st->initialized = 1;
+    if (out_wid)
+        *out_wid = focused_wid;
+    return 1;
+}
+
 #endif /* _CA_RENDER_SERVER_CORE_H_ */

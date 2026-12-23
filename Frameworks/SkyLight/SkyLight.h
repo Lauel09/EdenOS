@@ -383,6 +383,16 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
                     uint32_t *outSwitcherActive, char *outActiveApp,
                     size_t activeAppLen, char *outActiveMenu,
                     size_t activeMenuLen);
+/* P2-LIVE-63: Darwin notifyd topic posted by SkyLightServer on focus changes.
+ * State payload holds the currently focused window ID (0 if none). */
+extern const char *const kSLSFocusChangedNotification;
+
+/* Fast cached focused-window query backed by notify_register_check /
+ * notify_check / notify_get_state. Performs zero Mach IPC to SkyLightServer
+ * when focus is unchanged, falling back to SLSQueryWMState only if notifyd
+ * state is uninitialized or unavailable. */
+int SLSGetFocusedWindowIDCached(CGSConnectionID cid, uint32_t *outFocusedWid);
+
 int SLSSetDockRect(CGSConnectionID cid, CGRect dockRect);
 int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode);
 int SLSGetCompositorStats(CGSConnectionID cid, uint64_t *outFrames,

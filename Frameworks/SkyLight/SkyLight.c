@@ -29,6 +29,7 @@
 #include <sys/fbio.h>
 #include <pthread.h>
 #include <mach/mach.h>
+#include <notify.h>
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CFString.h>
 #include <CoreFoundation/CFUUID.h>
@@ -2630,6 +2631,61 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
         strncpy(outActiveMenu, rbuf.rep.active_menu, activeMenuLen - 1);
         outActiveMenu[activeMenuLen - 1] = '\0';
     }
+    return kSLSErrorSuccess;
+}
+
+/* P2-LIVE-63: Darwin notifyd topic for SkyLightServer focus-change pushes. */
+const char *const kSLSFocusChangedNotification = "org.edenos.skylight.focusChanged";
+
+static pthread_mutex_t sls_focus_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+static int sls_focus_notify_tok = NOTIFY_TOKEN_INVALID;
+static int sls_focus_cache_valid = 0;
+static uint32_t sls_focus_cached_wid = 0;
+
+int SLSGetFocusedWindowIDCached(CGSConnectionID cid, uint32_t *outFocusedWid)
+{
+    if (outFocusedWid == NULL)
+        return kSLSErrorFailure;
+
+    pthread_mutex_lock(&sls_focus_cache_lock);
+    if (sls_focus_notify_tok == NOTIFY_TOKEN_INVALID) {
+        int tok = NOTIFY_TOKEN_INVALID;
+        if (notify_register_check(kSLSFocusChangedNotification, &tok) == NOTIFY_STATUS_OK)
+            sls_focus_notify_tok = tok;
+    }
+    if (sls_focus_notify_tok != NOTIFY_TOKEN_INVALID) {
+        int changed = 0;
+        if (notify_check(sls_focus_notify_tok, &changed) == NOTIFY_STATUS_OK) {
+            if (!changed && sls_focus_cache_valid) {
+                *outFocusedWid = sls_focus_cached_wid;
+                pthread_mutex_unlock(&sls_focus_cache_lock);
+                return kSLSErrorSuccess;
+            }
+            uint64_t state_val = 0;
+            if (notify_get_state(sls_focus_notify_tok, &state_val) == NOTIFY_STATUS_OK) {
+                if (state_val != 0 || sls_focus_cache_valid) {
+                    sls_focus_cached_wid = (uint32_t)state_val;
+                    sls_focus_cache_valid = 1;
+                    *outFocusedWid = sls_focus_cached_wid;
+                    pthread_mutex_unlock(&sls_focus_cache_lock);
+                    return kSLSErrorSuccess;
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&sls_focus_cache_lock);
+
+    /* Fallback: notifyd unavailable or state not yet initialized. */
+    uint32_t fwid = 0;
+    int rc = SLSQueryWMState(cid, &fwid, NULL, NULL, NULL, NULL, 0, NULL, 0);
+    if (rc != kSLSErrorSuccess)
+        return rc;
+
+    pthread_mutex_lock(&sls_focus_cache_lock);
+    sls_focus_cached_wid = fwid;
+    sls_focus_cache_valid = 1;
+    pthread_mutex_unlock(&sls_focus_cache_lock);
+    *outFocusedWid = fwid;
     return kSLSErrorSuccess;
 }
 
