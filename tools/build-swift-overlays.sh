@@ -15,6 +15,7 @@
 #   - /usr/lib/swift/libswiftUniformTypeIdentifiers.dylib
 #   - /usr/lib/swift/libswiftMetal.dylib
 #   - /usr/lib/swift/libswiftAppKit.dylib
+#   - /usr/lib/swift/libswiftCoreMedia.dylib
 #
 # Usage:
 #   tools/build-swift-overlays.sh [--arch arm64|amd64|both]
@@ -89,6 +90,7 @@ rewrite_swift_deps() {
         libswiftUniformTypeIdentifiers.dylib \
         libswiftMetal.dylib \
         libswiftAppKit.dylib \
+        libswiftCoreMedia.dylib \
         libswift_Concurrency.dylib \
         libswift_StringProcessing.dylib \
         libswift_errno.dylib \
@@ -479,8 +481,39 @@ build_arch() {
     rewrite_swift_deps "$objdir/libswiftAppKit.dylib"
     verify_dylib "$objdir/libswiftAppKit.dylib" "$slice_arch" "/usr/lib/swift/libswiftAppKit.dylib"
 
-    # Stage all 11 overlays into target sysroot (arm64 under buildlock)
-    echo "==> [build-swift-overlays][$arch] Staging 11 overlay dylibs into $swift_sys"
+    # ------------------------------------------------------------------
+    # 12. libswiftCoreMedia.dylib (CMTime Swift overlay + CoreMedia.framework re-export)
+    # ------------------------------------------------------------------
+    local cm_fw="$sysroot/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia"
+    [ -f "$cm_fw" ] || { echo "FAIL: missing $cm_fw" >&2; exit 1; }
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/CoreMedia/coremedia_force_load.c" -o "$objdir/coremedia_force_load.o"
+
+    mkdir -p "$objdir/CoreMedia.swiftmodule"
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name CoreMedia -import-underlying-module \
+        -emit-module \
+        -emit-module-path "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
+        -emit-module-interface-path "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/CoreMedia/CoreMedia.swift" -o "$objdir/CoreMedia.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftCoreMedia.dylib \
+        -current_version 3255.79.5 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$cm_fw" \
+        "$objdir/CoreMedia.o" "$objdir/coremedia_force_load.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$objdir/libswiftCoreFoundation.dylib" \
+        -lSystem \
+        -o "$objdir/libswiftCoreMedia.dylib"
+    rewrite_swift_deps "$objdir/libswiftCoreMedia.dylib"
+    verify_dylib "$objdir/libswiftCoreMedia.dylib" "$slice_arch" "/usr/lib/swift/libswiftCoreMedia.dylib"
+
+    # Stage all 12 overlays into target sysroot (arm64 under buildlock)
+    echo "==> [build-swift-overlays][$arch] Staging 12 overlay dylibs into $swift_sys"
     if [ "$arch" = "arm64" ]; then
         acquire_lock
         trap release_lock EXIT
@@ -496,10 +529,16 @@ build_arch() {
         libswiftXPC.dylib \
         libswiftUniformTypeIdentifiers.dylib \
         libswiftMetal.dylib \
-        libswiftAppKit.dylib
+        libswiftAppKit.dylib \
+        libswiftCoreMedia.dylib
     do
         cp -f "$objdir/$dylib_name" "$swift_sys/$dylib_name"
     done
+    mkdir -p "$swift_sys/CoreMedia.swiftmodule"
+    cp -f "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
+        "$swift_sys/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
+    cp -f "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
+        "$swift_sys/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
     if [ "$arch" = "arm64" ]; then
         release_lock
         trap - EXIT
@@ -637,6 +676,19 @@ build_arch() {
     do
         if ! nm -gU "$swift_sys/libswiftAppKit.dylib" | grep -qF " $sym"; then
             echo "FAIL: [$arch] libswiftAppKit.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$sSo6CMTimea9CoreMediaE5value9timescaleABs5Int64V_s5Int32VtcfC' \
+        '_$sSo6CMTimea9CoreMediaE7seconds18preferredTimescaleABSd_s5Int32VtcfC' \
+        '_$sSo6CMTimea9CoreMediaE2leoiySbAB_ABtFZ' \
+        '_$sSo6CMTimea9CoreMediaE7secondsSdvg' \
+        '__swift_FORCE_LOAD_$_swiftCoreMedia'
+    do
+        if ! nm -gU "$swift_sys/libswiftCoreMedia.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftCoreMedia.dylib missing $sym" >&2
             missing=1
         fi
     done
