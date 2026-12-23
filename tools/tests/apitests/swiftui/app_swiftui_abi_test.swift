@@ -249,6 +249,30 @@ private struct CustomCacheLayout: Layout {
     }
 }
 
+private func isDisclosureGroupStyleType<S: DisclosureGroupStyle>(_ _: S.Type) -> Bool { true }
+private func isLabeledContentStyleType<S: LabeledContentStyle>(_ _: S.Type) -> Bool { true }
+
+private struct CustomDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            configuration.label
+            if configuration.isExpanded {
+                configuration.content
+            }
+        }
+    }
+}
+
+private struct CustomLabeledStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            configuration.label
+            Spacer()
+            configuration.content
+        }
+    }
+}
+
 @main
 struct AppSwiftUIABITest {
     static func main() {
@@ -751,6 +775,54 @@ struct AppSwiftUIABITest {
             Text("Cached")
         }
         check("layout_call_as_function_view", checkIsView(laidOutView) && checkIsView(cachedView))
+
+        // 25. DisclosureGroup & LabeledContent (+ Style/Configuration) (APP-COTEDITOR-SWIFTUI-ABI-9)
+        var expanded = true
+        let expandedBinding = Binding<Bool>(get: { expanded }, set: { expanded = $0 })
+        let dgBound = DisclosureGroup(isExpanded: expandedBinding) {
+            Text("Details")
+        } label: {
+            Text("Summary")
+        }
+        let dgUnbound = DisclosureGroup {
+            Text("Hidden")
+        } label: {
+            Text("Toggle")
+        }
+        let dgStringTitle = DisclosureGroup("Section") {
+            Text("Body")
+        }
+        let dgStyled = dgBound.disclosureGroupStyle(CustomDisclosureStyle())
+        let dgAutoStyled = dgUnbound.disclosureGroupStyle(.automatic)
+        _ = (dgStringTitle, dgStyled, dgAutoStyled)
+        check("disclosure_group_view_conformances",
+              isViewType(DisclosureGroup<Text, Text>.self) &&
+              isViewType(DisclosureGroupStyleConfiguration.Label.self) &&
+              isViewType(DisclosureGroupStyleConfiguration.Content.self) &&
+              checkIsView(dgStyled) &&
+              checkIsView(dgAutoStyled))
+        check("disclosure_group_style_conformances",
+              isDisclosureGroupStyleType(CustomDisclosureStyle.self) &&
+              isDisclosureGroupStyleType(AutomaticDisclosureGroupStyle.self))
+
+        let lcCustom = LabeledContent {
+            Text("Value")
+        } label: {
+            Text("Key")
+        }
+        let lcStrVal = LabeledContent("Encoding", value: "UTF-8")
+        let lcStyled = lcCustom.labeledContentStyle(CustomLabeledStyle())
+        let lcAutoStyled = lcStrVal.labeledContentStyle(.automatic)
+        _ = (lcStyled, lcAutoStyled)
+        check("labeled_content_view_conformances",
+              isViewType(LabeledContent<Text, Text>.self) &&
+              isViewType(LabeledContentStyleConfiguration.Label.self) &&
+              isViewType(LabeledContentStyleConfiguration.Content.self) &&
+              checkIsView(lcStyled) &&
+              checkIsView(lcAutoStyled))
+        check("labeled_content_style_conformances",
+              isLabeledContentStyleType(CustomLabeledStyle.self) &&
+              isLabeledContentStyleType(AutomaticLabeledContentStyle.self))
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")

@@ -824,3 +824,343 @@ public struct FocusState<Value> where Value: Hashable {
         )
     }
 }
+
+// MARK: - DisclosureGroup, DisclosureGroupStyle & DisclosureGroupStyleConfiguration
+
+public struct DisclosureGroupStyleConfiguration {
+    public struct Label: View, _LayoutNodeConvertible {
+        public typealias Body = Never
+        fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+        fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+            self._builder = _builder
+        }
+
+        public var body: Never { fatalError() }
+
+        public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+            _builder(environment)
+        }
+    }
+
+    public struct Content: View, _LayoutNodeConvertible {
+        public typealias Body = Never
+        fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+        fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+            self._builder = _builder
+        }
+
+        public var body: Never { fatalError() }
+
+        public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+            _builder(environment)
+        }
+    }
+
+    private let _label: Label
+    private let _content: Content
+
+    public var label: Label { _label }
+    public var content: Content { _content }
+    @Binding public var isExpanded: Bool
+
+    internal init(label: Label, content: Content, isExpanded: Binding<Bool>) {
+        self._label = label
+        self._content = content
+        self._isExpanded = isExpanded
+    }
+}
+
+public protocol DisclosureGroupStyle {
+    associatedtype Body: View
+    @ViewBuilder func makeBody(configuration: Self.Configuration) -> Self.Body
+    typealias Configuration = DisclosureGroupStyleConfiguration
+}
+
+public struct AutomaticDisclosureGroupStyle: DisclosureGroupStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            configuration.label
+            if configuration.isExpanded {
+                configuration.content
+            }
+        }
+    }
+}
+
+extension DisclosureGroupStyle where Self == AutomaticDisclosureGroupStyle {
+    public static var automatic: AutomaticDisclosureGroupStyle {
+        AutomaticDisclosureGroupStyle()
+    }
+}
+
+private struct _AnyDisclosureGroupStyleKey: EnvironmentKey {
+    static let defaultValue: (DisclosureGroupStyleConfiguration, EnvironmentValues) -> LayoutNode = { config, env in
+        resolveViewToLayoutNode(AutomaticDisclosureGroupStyle().makeBody(configuration: config), environment: env)
+    }
+}
+
+extension EnvironmentValues {
+    fileprivate var _disclosureGroupStyleRenderer: (DisclosureGroupStyleConfiguration, EnvironmentValues) -> LayoutNode {
+        get { self[_AnyDisclosureGroupStyleKey.self] }
+        set { self[_AnyDisclosureGroupStyleKey.self] = newValue }
+    }
+}
+
+public struct DisclosureGroup<Label: View, Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    private let _label: Label
+    private let _content: () -> Content
+    private let _isExpanded: Binding<Bool>
+
+    public init(
+        isExpanded: Binding<Bool>,
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder label: () -> Label
+    ) {
+        self._isExpanded = isExpanded
+        self._content = content
+        self._label = label()
+    }
+
+    public init(
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder label: () -> Label
+    ) {
+        let box = StateBox(initialValue: false, host: nil)
+        self._isExpanded = Binding<Bool>(get: { box.value }, set: { box.value = $0 })
+        self._content = content
+        self._label = label()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let lbl = _label
+        let cnt = _content
+        let config = DisclosureGroupStyleConfiguration(
+            label: DisclosureGroupStyleConfiguration.Label { env in
+                resolveViewToLayoutNode(lbl, environment: env)
+            },
+            content: DisclosureGroupStyleConfiguration.Content { env in
+                resolveViewToLayoutNode(cnt(), environment: env)
+            },
+            isExpanded: _isExpanded
+        )
+        return environment._disclosureGroupStyleRenderer(config, environment)
+    }
+}
+
+extension DisclosureGroup where Label == Text {
+    public init<S: StringProtocol>(
+        _ label: S,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(content: content, label: { Text(String(label)) })
+    }
+
+    public init<S: StringProtocol>(
+        _ label: S,
+        isExpanded: Binding<Bool>,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(isExpanded: isExpanded, content: content, label: { Text(String(label)) })
+    }
+
+    public init(
+        _ titleKey: LocalizedStringKey,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(content: content, label: { Text(titleKey) })
+    }
+
+    public init(
+        _ titleKey: LocalizedStringKey,
+        isExpanded: Binding<Bool>,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(isExpanded: isExpanded, content: content, label: { Text(titleKey) })
+    }
+}
+
+extension View {
+    public func disclosureGroupStyle<S: DisclosureGroupStyle>(_ style: S) -> some View {
+        environment(\._disclosureGroupStyleRenderer) { config, env in
+            resolveViewToLayoutNode(style.makeBody(configuration: config), environment: env)
+        }
+    }
+}
+
+// MARK: - LabeledContent, LabeledContentStyle & LabeledContentStyleConfiguration
+
+public struct LabeledContentStyleConfiguration {
+    public struct Label: View, _LayoutNodeConvertible {
+        public typealias Body = Never
+        fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+        fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+            self._builder = _builder
+        }
+
+        public var body: Never { fatalError() }
+
+        public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+            _builder(environment)
+        }
+    }
+
+    public struct Content: View, _LayoutNodeConvertible {
+        public typealias Body = Never
+        fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+        fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+            self._builder = _builder
+        }
+
+        public var body: Never { fatalError() }
+
+        public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+            _builder(environment)
+        }
+    }
+
+    private let _label: Label
+    private let _content: Content
+
+    public var label: Label { _label }
+    public var content: Content { _content }
+
+    internal init(label: Label, content: Content) {
+        self._label = label
+        self._content = content
+    }
+}
+
+public protocol LabeledContentStyle {
+    associatedtype Body: View
+    @ViewBuilder func makeBody(configuration: Self.Configuration) -> Self.Body
+    typealias Configuration = LabeledContentStyleConfiguration
+}
+
+public struct AutomaticLabeledContentStyle: LabeledContentStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            configuration.label
+            Spacer()
+            configuration.content
+        }
+    }
+}
+
+extension LabeledContentStyle where Self == AutomaticLabeledContentStyle {
+    public static var automatic: AutomaticLabeledContentStyle {
+        AutomaticLabeledContentStyle()
+    }
+}
+
+private struct _AnyLabeledContentStyleKey: EnvironmentKey {
+    static let defaultValue: (LabeledContentStyleConfiguration, EnvironmentValues) -> LayoutNode = { config, env in
+        resolveViewToLayoutNode(AutomaticLabeledContentStyle().makeBody(configuration: config), environment: env)
+    }
+}
+
+extension EnvironmentValues {
+    fileprivate var _labeledContentStyleRenderer: (LabeledContentStyleConfiguration, EnvironmentValues) -> LayoutNode {
+        get { self[_AnyLabeledContentStyleKey.self] }
+        set { self[_AnyLabeledContentStyleKey.self] = newValue }
+    }
+}
+
+public struct LabeledContent<Label, Content> {
+    fileprivate let _label: Label
+    fileprivate let _content: Content
+}
+
+extension LabeledContent: View, _LayoutNodeConvertible where Label: View, Content: View {
+    public typealias Body = Never
+
+    public init(
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder label: () -> Label
+    ) {
+        self._content = content()
+        self._label = label()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let lbl = _label
+        let cnt = _content
+        let config = LabeledContentStyleConfiguration(
+            label: LabeledContentStyleConfiguration.Label { env in
+                resolveViewToLayoutNode(lbl, environment: env)
+            },
+            content: LabeledContentStyleConfiguration.Content { env in
+                resolveViewToLayoutNode(cnt, environment: env)
+            }
+        )
+        return environment._labeledContentStyleRenderer(config, environment)
+    }
+}
+
+extension LabeledContent where Label == Text, Content: View {
+    public init(
+        _ titleKey: LocalizedStringKey,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(content: content, label: { Text(titleKey) })
+    }
+
+    public init<S: StringProtocol>(
+        _ title: S,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(content: content, label: { Text(String(title)) })
+    }
+}
+
+extension LabeledContent where Label == Text, Content == Text {
+    public init<S: StringProtocol>(
+        _ titleKey: LocalizedStringKey,
+        value: S
+    ) {
+        self.init(content: { Text(String(value)) }, label: { Text(titleKey) })
+    }
+
+    public init<S1: StringProtocol, S2: StringProtocol>(
+        _ title: S1,
+        value: S2
+    ) {
+        self.init(content: { Text(String(value)) }, label: { Text(String(title)) })
+    }
+
+    public init<F: FormatStyle>(
+        _ titleKey: LocalizedStringKey,
+        value: F.FormatInput,
+        format: F
+    ) where F.FormatInput: Equatable, F.FormatOutput == String {
+        self.init(content: { Text(format.format(value)) }, label: { Text(titleKey) })
+    }
+
+    public init<S: StringProtocol, F: FormatStyle>(
+        _ title: S,
+        value: F.FormatInput,
+        format: F
+    ) where F.FormatInput: Equatable, F.FormatOutput == String {
+        self.init(content: { Text(format.format(value)) }, label: { Text(String(title)) })
+    }
+}
+
+extension View {
+    public func labeledContentStyle<S: LabeledContentStyle>(_ style: S) -> some View {
+        environment(\._labeledContentStyleRenderer) { config, env in
+            resolveViewToLayoutNode(style.makeBody(configuration: config), environment: env)
+        }
+    }
+}

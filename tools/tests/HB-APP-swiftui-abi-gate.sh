@@ -336,7 +336,46 @@ check_abi_exports() {
         '_$s7SwiftUI16_FlexFrameLayoutVAA12ViewModifierAAMc' \
         '_$s7SwiftUI17_SaturationEffectVAA12ViewModifierAAMc' \
         '_$s7SwiftUI18_AspectRatioLayoutVAA12ViewModifierAAMc' \
-        '_$s7SwiftUI32_EnvironmentKeyTransformModifierVyxGAA04ViewF0AAMc'
+        '_$s7SwiftUI32_EnvironmentKeyTransformModifierVyxGAA04ViewF0AAMc' \
+        '_$s4Body7SwiftUI19LabeledContentStylePTl' \
+        '_$s4Body7SwiftUI20DisclosureGroupStylePTl' \
+        '_$s7SwiftUI14LabeledContentVA2A4ViewRzAaDR_rlE7content5labelACyxq_Gq_yXE_xyXEtcfC' \
+        '_$s7SwiftUI14LabeledContentVMn' \
+        '_$s7SwiftUI14LabeledContentVyxq_GAA4ViewA2aERzAaER_rlMc' \
+        '_$s7SwiftUI15DisclosureGroupV10isExpanded7content5labelACyxq_GAA7BindingVySbG_q_ycxyXEtcfC' \
+        '_$s7SwiftUI15DisclosureGroupV7content5labelACyxq_Gq_yc_xyXEtcfC' \
+        '_$s7SwiftUI15DisclosureGroupVA2A4TextVRszrlE_7contentACyAEq_Gqd___q_yctcSyRd__lufC' \
+        '_$s7SwiftUI15DisclosureGroupVMn' \
+        '_$s7SwiftUI15DisclosureGroupVyxq_GAA4ViewAAMc' \
+        '_$s7SwiftUI19LabeledContentStyleMp' \
+        '_$s7SwiftUI19LabeledContentStyleP4BodyAC_AA4ViewTn' \
+        '_$s7SwiftUI19LabeledContentStyleP8makeBody13configuration0G0QzAA0cdE13ConfigurationV_tFTq' \
+        '_$s7SwiftUI20DisclosureGroupStyleMp' \
+        '_$s7SwiftUI20DisclosureGroupStyleP4BodyAC_AA4ViewTn' \
+        '_$s7SwiftUI20DisclosureGroupStyleP8makeBody13configuration0G0QzAA0cdE13ConfigurationV_tFTq' \
+        '_$s7SwiftUI32LabeledContentStyleConfigurationV0D0VAA4ViewAAMc' \
+        '_$s7SwiftUI32LabeledContentStyleConfigurationV0D0VMa' \
+        '_$s7SwiftUI32LabeledContentStyleConfigurationV0D0VMn' \
+        '_$s7SwiftUI32LabeledContentStyleConfigurationV5LabelVAA4ViewAAMc' \
+        '_$s7SwiftUI32LabeledContentStyleConfigurationV5LabelVMa' \
+        '_$s7SwiftUI32LabeledContentStyleConfigurationV5LabelVMn' \
+        '_$s7SwiftUI32LabeledContentStyleConfigurationV5labelAC5LabelVvg' \
+        '_$s7SwiftUI32LabeledContentStyleConfigurationV7contentAC0D0Vvg' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationV11$isExpandedAA7BindingVySbGvg' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationV5LabelVAA4ViewAAMc' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationV5LabelVMa' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationV5LabelVMn' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationV5labelAC5LabelVvg' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationV7ContentVAA4ViewAAMc' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationV7ContentVMa' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationV7ContentVMn' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationV7contentAC7ContentVvg' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationVMa' \
+        '_$s7SwiftUI33DisclosureGroupStyleConfigurationVMn' \
+        '_$s7SwiftUI4ViewPAAE19labeledContentStyleyQrqd__AA07LabeledeF0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE19labeledContentStyleyQrqd__AA07LabeledeF0Rd__lFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE20disclosureGroupStyleyQrqd__AA010DisclosureeF0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE20disclosureGroupStyleyQrqd__AA010DisclosureeF0Rd__lFQOMQ'
     do
         if ! nm -gU "$_ui_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUI missing exported symbol $_sym" >&2
@@ -512,21 +551,25 @@ ce_n = len(ce_syms)
 if it_n != 0:
     print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n > 792:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 792)", file=sys.stderr)
+if ce_n > 755:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 755)", file=sys.stderr)
     sys.exit(1)
-for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color", "_$s7SwiftUI10Animatable", "_$s7SwiftUI19EmptyAnimatableData", "_$s14AnimatableData7SwiftUI", "_$s7SwiftUI5ShapeP", "_$s7SwiftUI22HierarchicalShapeStyleV", "_$s7SwiftUI11ViewSpacing", "_$s7SwiftUI13LayoutSubview", "_$s7SwiftUI14LayoutSubviews", "_$s7SwiftUI11_LayoutRoot", "_$s7SwiftUI6LayoutP", "_$s5Cache7SwiftUI6Layout"):
+for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color", "_$s7SwiftUI10Animatable", "_$s7SwiftUI19EmptyAnimatableData", "_$s14AnimatableData7SwiftUI", "_$s7SwiftUI5ShapeP", "_$s7SwiftUI22HierarchicalShapeStyleV", "_$s7SwiftUI11ViewSpacing", "_$s7SwiftUI13LayoutSubview", "_$s7SwiftUI14LayoutSubviews", "_$s7SwiftUI11_LayoutRoot", "_$s7SwiftUI6LayoutP", "_$s5Cache7SwiftUI6Layout", "_$s7SwiftUI15DisclosureGroup", "_$s7SwiftUI20DisclosureGroupStyle", "_$s7SwiftUI33DisclosureGroupStyleConfiguration", "_$s7SwiftUI19LabeledContentStyle", "_$s7SwiftUI32LabeledContentStyleConfiguration", "_$s4Body7SwiftUI19LabeledContentStyle", "_$s4Body7SwiftUI20DisclosureGroupStyle"):
     rem = [s for s in ce_syms if s.startswith(prefix)]
     if rem:
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {prefix}: {rem}", file=sys.stderr)
         sys.exit(1)
-for token in ("NSViewRepresentable", "NSViewControllerRepresentable", "ViewModifier", "Environment", "LayoutSubview", "LayoutSubviews", "ViewSpacing", "_LayoutRoot"):
+for token in ("NSViewRepresentable", "NSViewControllerRepresentable", "ViewModifier", "Environment", "LayoutSubview", "LayoutSubviews", "ViewSpacing", "_LayoutRoot", "DisclosureGroup", "disclosureGroupStyle", "labeledContentStyle"):
     rem = [s for s in ce_syms if token in s]
     if rem:
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {token}: {rem}", file=sys.stderr)
         sys.exit(1)
+rem_lc = [s for s in ce_syms if "LabeledContent" in s and "LocalizedStringResource" not in s]
+if rem_lc:
+    print(f"AUDIT-FAIL coteditor: {len(rem_lc)} non-LocalizedStringResource LabeledContent symbols: {rem_lc}", file=sys.stderr)
+    sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 AppStorage/Binding/FocusState/Color/Representable/ViewModifier/Environment/Animatable/Shape/HierarchicalShapeStyle/Layout/ViewSpacing/_LayoutRoot)")
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 DisclosureGroup, 0 non-LocalizedStringResource LabeledContent)")
 PY
 }
 
