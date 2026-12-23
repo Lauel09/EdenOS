@@ -178,6 +178,7 @@ struct __FSEventStream {
     dispatch_queue_t privateQueue;
     CFRunLoopRef runloop;
     CFStringRef runloopMode;
+    CFRunLoopSourceRef runloopSource;
 
     uint32_t nextSeq;
     int refcount;
@@ -208,9 +209,15 @@ batch_free(fse_batch_t *b)
 }
 
 static void
+fse_runloop_source_perform(void *info)
+{
+    (void)info;
+}
+
+static void
 invoke_callback(FSEventStreamRef s, fse_batch_t *b)
 {
-    if (!s || !b || b->count == 0) {
+    if (!s || !b || b->count == 0 || s->invalidated) {
         batch_free(b);
         return;
     }
@@ -728,6 +735,13 @@ FSEventStreamRelease(FSEventStreamRef s)
     pthread_mutex_unlock(&s->host_lock);
     pthread_mutex_destroy(&s->host_lock);
 #endif
+    if (s->runloopSource) {
+        if (s->runloop && s->runloopMode)
+            CFRunLoopRemoveSource(s->runloop, s->runloopSource, s->runloopMode);
+        CFRunLoopSourceInvalidate(s->runloopSource);
+        CFRelease(s->runloopSource);
+        s->runloopSource = NULL;
+    }
     if (s->paths)          CFRelease(s->paths);
     if (s->exclusionPaths) CFRelease(s->exclusionPaths);
     if (s->runloop)        CFRelease(s->runloop);
@@ -743,22 +757,38 @@ void
 FSEventStreamScheduleWithRunLoop(FSEventStreamRef s, CFRunLoopRef runLoop,
                                  CFStringRef runLoopMode)
 {
-    if (!s || !runLoop || !runLoopMode)
+    if (!s || !runLoop || !runLoopMode || s->invalidated)
         return;
+    if (s->runloop && s->runloopMode && s->runloopSource)
+        CFRunLoopRemoveSource(s->runloop, s->runloopSource, s->runloopMode);
     if (s->runloop)     CFRelease(s->runloop);
     if (s->runloopMode) CFRelease(s->runloopMode);
     s->runloop     = (CFRunLoopRef)CFRetain(runLoop);
     s->runloopMode = CFStringCreateCopy(NULL, runLoopMode);
+    if (!s->runloopSource) {
+        CFRunLoopSourceContext src_ctx;
+        memset(&src_ctx, 0, sizeof(src_ctx));
+        src_ctx.version = 0;
+        src_ctx.info    = s;
+        src_ctx.perform = fse_runloop_source_perform;
+        s->runloopSource = CFRunLoopSourceCreate(s->allocator, 0, &src_ctx);
+    }
+    if (s->runloopSource)
+        CFRunLoopAddSource(s->runloop, s->runloopSource, s->runloopMode);
 }
 
 void
 FSEventStreamUnscheduleFromRunLoop(FSEventStreamRef s, CFRunLoopRef runLoop,
                                    CFStringRef runLoopMode)
 {
-    (void)runLoop;
-    (void)runLoopMode;
     if (!s)
         return;
+    if (s->runloopSource) {
+        if (runLoop && runLoopMode)
+            CFRunLoopRemoveSource(runLoop, s->runloopSource, runLoopMode);
+        if (s->runloop && s->runloopMode)
+            CFRunLoopRemoveSource(s->runloop, s->runloopSource, s->runloopMode);
+    }
     if (s->runloop)     CFRelease(s->runloop);
     if (s->runloopMode) CFRelease(s->runloopMode);
     s->runloop     = NULL;
@@ -775,6 +805,8 @@ FSEventStreamSetDispatchQueue(FSEventStreamRef s, dispatch_queue_t q)
     if (s->queue)
         dispatch_release(s->queue);
     s->queue = q;
+    if (s->runloop && s->runloopMode && s->runloopSource)
+        CFRunLoopRemoveSource(s->runloop, s->runloopSource, s->runloopMode);
     if (s->runloop) {
         CFRelease(s->runloop);
         s->runloop = NULL;
@@ -988,6 +1020,13 @@ FSEventStreamInvalidate(FSEventStreamRef s)
     if (!s || s->invalidated)
         return;
     FSEventStreamStop(s);
+    if (s->runloopSource) {
+        if (s->runloop && s->runloopMode)
+            CFRunLoopRemoveSource(s->runloop, s->runloopSource, s->runloopMode);
+        CFRunLoopSourceInvalidate(s->runloopSource);
+        CFRelease(s->runloopSource);
+        s->runloopSource = NULL;
+    }
     if (s->runloop) {
         CFRelease(s->runloop);
         s->runloop = NULL;
@@ -1064,14 +1103,18 @@ FSEventStreamCopyPathsBeingWatched(ConstFSEventStreamRef s)
     return s ? CFArrayCreateCopy(NULL, s->paths) : NULL;
 }
 
-void
+Boolean
 FSEventStreamSetExclusionPaths(FSEventStreamRef s, CFArrayRef pathsToExclude)
 {
-    if (!s)
-        return;
+    if (!s || !pathsToExclude)
+        return false;
+    CFArrayRef copy = CFArrayCreateCopy(NULL, pathsToExclude);
+    if (!copy)
+        return false;
     if (s->exclusionPaths)
         CFRelease(s->exclusionPaths);
-    s->exclusionPaths = pathsToExclude ? CFArrayCreateCopy(NULL, pathsToExclude) : NULL;
+    s->exclusionPaths = copy;
+    return true;
 }
 
 CFStringRef

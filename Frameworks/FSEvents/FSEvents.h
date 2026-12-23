@@ -131,7 +131,7 @@ extern void FSEventStreamStop(FSEventStreamRef streamRef);
 extern void FSEventStreamShow(ConstFSEventStreamRef streamRef);
 extern CFStringRef FSEventStreamCopyDescription(
     ConstFSEventStreamRef streamRef);
-extern void FSEventStreamSetExclusionPaths(FSEventStreamRef streamRef,
+extern Boolean FSEventStreamSetExclusionPaths(FSEventStreamRef streamRef,
     CFArrayRef pathsToExclude);
 
 #ifdef __cplusplus
