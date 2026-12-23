@@ -48,7 +48,8 @@ job.h jobUser.c: ${.CURDIR}/job.defs
 	sed -e 's|\(InP->request_fds.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;\)|\1 InP->request_fds.copy = MACH_MSG_PHYSICAL_COPY;|' \
 	  jobUser.c > jobUser.c.new && mv jobUser.c.new jobUser.c
 
-libbootstrap.o liblaunch.o libvproc.o: job.h helper.h
+# These include MIG headers, which a parallel first build must generate first.
+libbootstrap.o liblaunch.o libvproc.o libbootstrap.pico liblaunch.pico libvproc.pico: job.h helper.h
 lib${LIB}.a: jobUser.c launchd_helperUser.c
 ${.OBJDIR}/lib${LIB}.dylib: lib${LIB}.a
 	${CC} -fuse-ld=${LD} -shared -dylib -o ${.TARGET} \
