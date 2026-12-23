@@ -919,6 +919,12 @@ static void releasePatternInfo(void *info){
    return NSColorTypeComponentBased;
 }
 
+-(NSColor *)colorUsingType:(NSColorType)type {
+   if([self type]==type)
+      return self;
+   return nil;
+}
+
 -(NSColorSpace *)colorSpace {
    NSString *name=[self colorSpaceName];
 

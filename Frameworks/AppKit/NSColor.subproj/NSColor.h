@@ -144,6 +144,7 @@ typedef NS_ENUM(NSInteger, NSColorType) {
 
 /* SDK NSColor.h lines 146-161, 361-363. */
 - (NSColorType)type;
+- (NSColor *)colorUsingType:(NSColorType)type;
 - (NSColorSpace *)colorSpace;
 - (NSColor *)colorUsingColorSpace:(NSColorSpace *)space;
 

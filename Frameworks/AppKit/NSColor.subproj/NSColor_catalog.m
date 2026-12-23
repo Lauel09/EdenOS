@@ -222,6 +222,20 @@ static NSColor *_edenHarmonyAccentPaletteColor(CUIHarmonyAccent accent,
    return _colorName;
 }
 
+- (NSColor *)colorUsingType:(NSColorType)type {
+   if (type == NSColorTypeCatalog)
+      return self;
+   if (type == NSColorTypeComponentBased) {
+      NSColor *resolved = [self _resolvedColor];
+      if (resolved == nil)
+         return nil;
+      if ([resolved type] == NSColorTypeComponentBased)
+         return resolved;
+      return [resolved colorUsingType:NSColorTypeComponentBased];
+   }
+   return nil;
+}
+
 - (NSColor *)colorUsingColorSpace:(NSColorSpace *)space {
    /* SDK NSColor.h: catalog colors resolve their underlying component color
     * lazily before any color-space operation. */
