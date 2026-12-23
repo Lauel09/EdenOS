@@ -1164,3 +1164,320 @@ extension View {
         }
     }
 }
+
+// MARK: - PrimitiveButtonStyle & PrimitiveButtonStyleConfiguration
+
+public struct PrimitiveButtonStyleConfiguration {
+    public struct Label: View, _LayoutNodeConvertible {
+        public typealias Body = Never
+        fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+        fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+            self._builder = _builder
+        }
+
+        public var body: Never { fatalError() }
+
+        public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+            _builder(environment)
+        }
+    }
+
+    private let _role: ButtonRole?
+    private let _label: Label
+    private let _trigger: () -> Void
+
+    public var role: ButtonRole? { _role }
+    public var label: Label { _label }
+
+    public func trigger() {
+        _trigger()
+    }
+
+    internal init(role: ButtonRole? = nil, label: Label, trigger: @escaping () -> Void) {
+        self._role = role
+        self._label = label
+        self._trigger = trigger
+    }
+}
+
+public protocol PrimitiveButtonStyle {
+    associatedtype Body: View
+    @ViewBuilder func makeBody(configuration: Self.Configuration) -> Self.Body
+    typealias Configuration = PrimitiveButtonStyleConfiguration
+}
+
+public struct LinkButtonStyle: PrimitiveButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Button(action: configuration.trigger) {
+            configuration.label
+        }
+        .foregroundColor(.accentColor)
+    }
+}
+
+extension PrimitiveButtonStyle where Self == LinkButtonStyle {
+    public static var link: LinkButtonStyle { LinkButtonStyle() }
+}
+
+extension PlainButtonStyle: PrimitiveButtonStyle {
+    public func makeBody(configuration: Configuration) -> some View {
+        Button(action: configuration.trigger) {
+            configuration.label
+        }
+    }
+}
+
+extension PrimitiveButtonStyle where Self == PlainButtonStyle {
+    public static var plain: PlainButtonStyle { PlainButtonStyle() }
+}
+
+extension BorderedButtonStyle: PrimitiveButtonStyle {
+    public func makeBody(configuration: Configuration) -> some View {
+        Button(action: configuration.trigger) {
+            configuration.label
+        }
+    }
+}
+
+extension PrimitiveButtonStyle where Self == BorderedButtonStyle {
+    public static var bordered: BorderedButtonStyle { BorderedButtonStyle() }
+}
+
+extension BorderlessButtonStyle: PrimitiveButtonStyle {
+    public func makeBody(configuration: Configuration) -> some View {
+        Button(action: configuration.trigger) {
+            configuration.label
+        }
+    }
+}
+
+extension PrimitiveButtonStyle where Self == BorderlessButtonStyle {
+    public static var borderless: BorderlessButtonStyle { BorderlessButtonStyle() }
+}
+
+extension View {
+    public func buttonStyle<S: PrimitiveButtonStyle>(_ style: S) -> some View {
+        if let kindStyle = style as? any ButtonStyle {
+            return AnyView(environment(\.buttonStyleKind, kindStyle._styleKind))
+        }
+        return AnyView(self)
+    }
+}
+
+// MARK: - CoordinateSpace & CoordinateSpaceProtocol
+
+public enum CoordinateSpace: Hashable {
+    case global
+    case local
+    case named(AnyHashable)
+
+    public var isGlobal: Bool {
+        if case .global = self { return true }
+        return false
+    }
+
+    public var isLocal: Bool {
+        if case .local = self { return true }
+        return false
+    }
+}
+
+public protocol CoordinateSpaceProtocol {
+    var coordinateSpace: CoordinateSpace { get }
+}
+
+public struct LocalCoordinateSpace: CoordinateSpaceProtocol {
+    public init() {}
+    public var coordinateSpace: CoordinateSpace { .local }
+}
+
+extension CoordinateSpaceProtocol where Self == LocalCoordinateSpace {
+    public static var local: LocalCoordinateSpace { LocalCoordinateSpace() }
+}
+
+public struct GlobalCoordinateSpace: CoordinateSpaceProtocol {
+    public init() {}
+    public var coordinateSpace: CoordinateSpace { .global }
+}
+
+extension CoordinateSpaceProtocol where Self == GlobalCoordinateSpace {
+    public static var global: GlobalCoordinateSpace { GlobalCoordinateSpace() }
+}
+
+public struct NamedCoordinateSpace: CoordinateSpaceProtocol, Equatable {
+    private let _name: AnyHashable
+
+    internal init(_ name: AnyHashable) {
+        self._name = name
+    }
+
+    public var coordinateSpace: CoordinateSpace { .named(_name) }
+
+    public static func == (lhs: NamedCoordinateSpace, rhs: NamedCoordinateSpace) -> Bool {
+        lhs._name == rhs._name
+    }
+}
+
+extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace {
+    public static func named(_ name: some Hashable) -> NamedCoordinateSpace {
+        NamedCoordinateSpace(AnyHashable(name))
+    }
+}
+
+// MARK: - Gesture, GestureMask, TapGesture, DragGesture, _EndedGesture & _ChangedGesture
+
+public struct _GestureInputs {
+    public init() {}
+}
+
+public struct _GestureOutputs<Value> {
+    public init() {}
+}
+
+public protocol Gesture<Value> {
+    associatedtype Value
+    associatedtype Body: Gesture
+    var body: Self.Body { get }
+    static func _makeGesture(gesture: _GraphValue<Self>, inputs: _GestureInputs) -> _GestureOutputs<Self.Value>
+}
+
+extension Never: Gesture {
+    public typealias Value = Never
+}
+
+extension Gesture {
+    public static func _makeGesture(gesture: _GraphValue<Self>, inputs: _GestureInputs) -> _GestureOutputs<Self.Value> {
+        _ = gesture
+        _ = inputs
+        return _GestureOutputs()
+    }
+}
+
+@frozen
+public struct GestureMask: OptionSet {
+    public let rawValue: UInt32
+
+    public init(rawValue: UInt32) {
+        self.rawValue = rawValue
+    }
+
+    public static let none: GestureMask = []
+    public static let gesture = GestureMask(rawValue: 1 << 0)
+    public static let subviews = GestureMask(rawValue: 1 << 1)
+    public static let all: GestureMask = [.gesture, .subviews]
+}
+
+public struct TapGesture: Gesture {
+    public typealias Value = Void
+    public typealias Body = Never
+
+    public var count: Int
+
+    public init(count: Int = 1) {
+        self.count = count
+    }
+
+    public var body: Never { fatalError() }
+}
+
+public struct DragGesture: Gesture {
+    public typealias Body = Never
+
+    public struct Value: Equatable, Sendable {
+        public var time: Date
+        public var location: CGPoint
+        public var startLocation: CGPoint
+
+        public var translation: CGSize {
+            CGSize(width: location.x - startLocation.x, height: location.y - startLocation.y)
+        }
+
+        public var predictedEndLocation: CGPoint { location }
+        public var predictedEndTranslation: CGSize { translation }
+
+        public init(time: Date = Date(), location: CGPoint = .zero, startLocation: CGPoint = .zero) {
+            self.time = time
+            self.location = location
+            self.startLocation = startLocation
+        }
+    }
+
+    public var minimumDistance: CGFloat
+    public var coordinateSpace: CoordinateSpace
+
+    @_disfavoredOverload
+    public init(minimumDistance: CGFloat = 10, coordinateSpace: CoordinateSpace = .local) {
+        self.minimumDistance = minimumDistance
+        self.coordinateSpace = coordinateSpace
+    }
+
+    public init<C: CoordinateSpaceProtocol>(minimumDistance: CGFloat = 10, coordinateSpace: C = .local) {
+        self.minimumDistance = minimumDistance
+        self.coordinateSpace = coordinateSpace.coordinateSpace
+    }
+
+    public var body: Never { fatalError() }
+}
+
+public struct _EndedGesture<Content: Gesture>: Gesture {
+    public typealias Value = Content.Value
+    public typealias Body = Never
+
+    public var content: Content
+    public var action: (Content.Value) -> Void
+
+    internal init(content: Content, action: @escaping (Content.Value) -> Void) {
+        self.content = content
+        self.action = action
+    }
+
+    public var body: Never { fatalError() }
+}
+
+public struct _ChangedGesture<Content: Gesture>: Gesture where Content.Value: Equatable {
+    public typealias Value = Content.Value
+    public typealias Body = Never
+
+    public var content: Content
+    public var action: (Content.Value) -> Void
+
+    internal init(content: Content, action: @escaping (Content.Value) -> Void) {
+        self.content = content
+        self.action = action
+    }
+
+    public var body: Never { fatalError() }
+}
+
+extension Gesture {
+    public func onEnded(_ action: @escaping (Self.Value) -> Void) -> _EndedGesture<Self> {
+        _EndedGesture(content: self, action: action)
+    }
+}
+
+extension Gesture where Self.Value: Equatable {
+    public func onChanged(_ action: @escaping (Self.Value) -> Void) -> _ChangedGesture<Self> {
+        _ChangedGesture(content: self, action: action)
+    }
+}
+
+extension View {
+    public func onTapGesture(count: Int = 1, perform action: @escaping () -> Void) -> some View {
+        _ = count
+        return _ModifiedView(content: self) { content, env in
+            .button(label: resolveViewToLayoutNode(content, environment: env), style: .plain, action: action, identifier: nil)
+        }
+    }
+
+    public func simultaneousGesture<T: Gesture>(
+        _ gesture: T,
+        including mask: GestureMask = .all
+    ) -> some View {
+        _ = gesture
+        _ = mask
+        return self
+    }
+}

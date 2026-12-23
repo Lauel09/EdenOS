@@ -1545,6 +1545,7 @@ extension View {
         }
     }
 
+    @_disfavoredOverload
     public func buttonStyle<S: ButtonStyle>(_ style: S) -> _ModifiedView<Self> {
         _ModifiedView(content: self) { content, env in
             var next = env
@@ -1563,6 +1564,7 @@ extension View {
         }
     }
 
+    @_disfavoredOverload
     public func onTapGesture(perform action: @escaping () -> Void) -> _ModifiedView<Self> {
         _ModifiedView(content: self) { content, env in
             .button(label: resolveViewToLayoutNode(content, environment: env), style: .plain, action: action, identifier: nil)

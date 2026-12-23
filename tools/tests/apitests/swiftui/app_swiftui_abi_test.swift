@@ -273,6 +273,19 @@ private struct CustomLabeledStyle: LabeledContentStyle {
     }
 }
 
+private func isPrimitiveButtonStyleType<S: PrimitiveButtonStyle>(_ _: S.Type) -> Bool { true }
+private func isGestureType<G: Gesture>(_ _: G.Type) -> Bool { true }
+private func isCoordinateSpaceProtocolType<C: CoordinateSpaceProtocol>(_ _: C.Type) -> Bool { true }
+
+private struct CustomPrimitiveButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onTapGesture {
+                configuration.trigger()
+            }
+    }
+}
+
 @main
 struct AppSwiftUIABITest {
     static func main() {
@@ -823,6 +836,71 @@ struct AppSwiftUIABITest {
         check("labeled_content_style_conformances",
               isLabeledContentStyleType(CustomLabeledStyle.self) &&
               isLabeledContentStyleType(AutomaticLabeledContentStyle.self))
+
+        // 26. PrimitiveButtonStyle & Gesture / CoordinateSpaceProtocol (APP-COTEDITOR-SWIFTUI-ABI-10)
+        check("primitive_button_style_conformances",
+              isPrimitiveButtonStyleType(CustomPrimitiveButtonStyle.self) &&
+              isPrimitiveButtonStyleType(LinkButtonStyle.self) &&
+              isPrimitiveButtonStyleType(PlainButtonStyle.self) &&
+              isPrimitiveButtonStyleType(BorderedButtonStyle.self) &&
+              isPrimitiveButtonStyleType(BorderlessButtonStyle.self) &&
+              isViewType(PrimitiveButtonStyleConfiguration.Label.self))
+        let pbsCustom = Button("Custom") {}.buttonStyle(CustomPrimitiveButtonStyle())
+        let pbsLink = Button("Link") {}.buttonStyle(LinkButtonStyle())
+        let pbsPlain = Button("Plain") {}.buttonStyle(PlainButtonStyle())
+        let pbsBordered = Button("Bordered") {}.buttonStyle(BorderedButtonStyle())
+        let pbsBorderless = Button("Borderless") {}.buttonStyle(BorderlessButtonStyle())
+        check("primitive_button_style_modifier_views",
+              checkIsView(pbsCustom) &&
+              checkIsView(pbsLink) &&
+              checkIsView(pbsPlain) &&
+              checkIsView(pbsBordered) &&
+              checkIsView(pbsBorderless))
+
+        let localCS: LocalCoordinateSpace = .local
+        check("coordinate_space_protocol_local",
+              isCoordinateSpaceProtocolType(LocalCoordinateSpace.self) &&
+              localCS.coordinateSpace.isLocal &&
+              !localCS.coordinateSpace.isGlobal)
+
+        let maskAll = GestureMask.all
+        check("gesture_mask_options",
+              maskAll.contains(.gesture) &&
+              maskAll.contains(.subviews) &&
+              !GestureMask.none.contains(.gesture))
+
+        let tapDefault = TapGesture()
+        let tapDouble = TapGesture(count: 2)
+        let tapEnded = tapDouble.onEnded { }
+        check("tap_gesture_and_ended",
+              tapDefault.count == 1 &&
+              tapDouble.count == 2 &&
+              isGestureType(TapGesture.self) &&
+              isGestureType(_EndedGesture<TapGesture>.self) &&
+              isGestureType(type(of: tapEnded)))
+
+        let dragDefault = DragGesture()
+        let dragLocal = DragGesture(minimumDistance: 12, coordinateSpace: .local)
+        let dragChanged = dragLocal.onChanged { val in _ = val.translation }
+        let dragChained = dragChanged.onEnded { val in _ = val.translation }
+        check("drag_gesture_and_modifiers",
+              dragDefault.minimumDistance == 10 &&
+              dragLocal.minimumDistance == 12 &&
+              isGestureType(DragGesture.self) &&
+              isEquatableType(DragGesture.Value.self) &&
+              isGestureType(_ChangedGesture<DragGesture>.self) &&
+              isGestureType(_EndedGesture<_ChangedGesture<DragGesture>>.self) &&
+              isGestureType(type(of: dragChained)))
+
+        let tapViewDefault = Text("Tap").onTapGesture { }
+        let tapViewDouble = Text("DoubleTap").onTapGesture(count: 2) { }
+        let simTapView = Text("SimTap").simultaneousGesture(tapEnded, including: .all)
+        let simDragView = Text("SimDrag").simultaneousGesture(dragChained)
+        check("view_gesture_modifiers",
+              checkIsView(tapViewDefault) &&
+              checkIsView(tapViewDouble) &&
+              checkIsView(simTapView) &&
+              checkIsView(simDragView))
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")
