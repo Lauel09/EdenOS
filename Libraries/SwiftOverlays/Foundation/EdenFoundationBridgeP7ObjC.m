@@ -183,6 +183,48 @@ long long eden_nsnumber_to_long_long(id num) {
     return ((long long (*)(id, SEL))objc_msgSend)(num, sel_registerName("longLongValue"));
 }
 
+extern id const NSLocalizedDescriptionKey;
+
+id eden_nserror_user_info_localized_description(id obj) {
+    if (!obj) return nil;
+    Class errCls = objc_getClass("NSError");
+    if (!errCls) return nil;
+    if (!((BOOL (*)(id, SEL, Class))objc_msgSend)(obj, sel_registerName("isKindOfClass:"), errCls)) {
+        return nil;
+    }
+    id userInfo = ((id (*)(id, SEL))objc_msgSend)(obj, sel_registerName("userInfo"));
+    if (!userInfo) return nil;
+    Class strCls = objc_getClass("NSString");
+    if (!strCls) return nil;
+    id val = nil;
+    if (NSLocalizedDescriptionKey) {
+        val = ((id (*)(id, SEL, id))objc_msgSend)(userInfo, sel_registerName("objectForKey:"), NSLocalizedDescriptionKey);
+    }
+    if (!val) {
+        id key = ((id (*)(id, SEL, const char *))objc_msgSend)(
+            (id)strCls, sel_registerName("stringWithUTF8String:"), "NSLocalizedDescription");
+        if (key) {
+            val = ((id (*)(id, SEL, id))objc_msgSend)(userInfo, sel_registerName("objectForKey:"), key);
+        }
+    }
+    if (!val) return nil;
+    if (!((BOOL (*)(id, SEL, Class))objc_msgSend)(val, sel_registerName("isKindOfClass:"), strCls)) {
+        return nil;
+    }
+    return retain_ret(val);
+}
+
+id eden_p7_nserror_domain(id obj) {
+    if (!obj) return nil;
+    id res = ((id (*)(id, SEL))objc_msgSend)(obj, sel_registerName("domain"));
+    return retain_ret(res);
+}
+
+long eden_p7_nserror_code(id obj) {
+    if (!obj) return 0;
+    return ((long (*)(id, SEL))objc_msgSend)(obj, sel_registerName("code"));
+}
+
 static id eden_swift_objectForKeyedSubscript(id self, SEL _cmd, id key) {
     (void)_cmd;
     id val = ((id (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("objectForKey:"), key);

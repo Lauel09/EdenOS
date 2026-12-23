@@ -94,3 +94,482 @@ extension Date {
     return Date(timeIntervalSinceReferenceDate: _eden_nsdate_time_interval_since_ref(nsdate))
   }
 }
+
+// MARK: - Data.base64EncodedString(options:) (NSData.Base64EncodingOptions ABI)
+
+private let _edenBase64Alphabet: [UInt8] = Array(
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".utf8
+)
+
+extension Data {
+  @_silgen_name("$s10Foundation4DataV19base64EncodedString7optionsSSSo27NSDataBase64EncodingOptionsV_tF")
+  public func _eden_base64EncodedString(options: NSData.Base64EncodingOptions = []) -> String {
+    let count = self.count
+    if count == 0 { return "" }
+
+    var bytes = [UInt8](repeating: 0, count: count)
+    self.copyBytes(to: &bytes, count: count)
+
+    let maxLineLength: Int
+    if options.contains(.lineLength64Characters) {
+      maxLineLength = 64
+    } else if options.contains(.lineLength76Characters) {
+      maxLineLength = 76
+    } else {
+      maxLineLength = 0
+    }
+
+    let lineEnding: [UInt8]
+    if maxLineLength > 0 {
+      let hasCR = options.contains(.endLineWithCarriageReturn)
+      let hasLF = options.contains(.endLineWithLineFeed)
+      if hasCR && !hasLF {
+        lineEnding = [0x0D]
+      } else if hasLF && !hasCR {
+        lineEnding = [0x0A]
+      } else {
+        lineEnding = [0x0D, 0x0A]
+      }
+    } else {
+      lineEnding = []
+    }
+
+    let encodedLen = ((count + 2) / 3) * 4
+    var out = [UInt8]()
+    let extraLines = maxLineLength > 0 ? (encodedLen / maxLineLength) * lineEnding.count : 0
+    out.reserveCapacity(encodedLen + extraLines)
+
+    var linePos = 0
+    @inline(__always)
+    func emit(_ byte: UInt8) {
+      if maxLineLength > 0 && linePos == maxLineLength {
+        out.append(contentsOf: lineEnding)
+        linePos = 0
+      }
+      out.append(byte)
+      linePos += 1
+    }
+
+    var i = 0
+    while i < count {
+      let b0 = bytes[i]
+      let has1 = (i + 1) < count
+      let has2 = (i + 2) < count
+      let b1: UInt8 = has1 ? bytes[i + 1] : 0
+      let b2: UInt8 = has2 ? bytes[i + 2] : 0
+
+      let triple = (UInt32(b0) << 16) | (UInt32(b1) << 8) | UInt32(b2)
+      emit(_edenBase64Alphabet[Int((triple >> 18) & 0x3F)])
+      emit(_edenBase64Alphabet[Int((triple >> 12) & 0x3F)])
+      emit(has1 ? _edenBase64Alphabet[Int((triple >> 6) & 0x3F)] : 0x3D)
+      emit(has2 ? _edenBase64Alphabet[Int(triple & 0x3F)] : 0x3D)
+      i += 3
+    }
+
+    return String(decoding: out, as: UTF8.self)
+  }
+}
+
+// MARK: - StringProtocol: range(of:options:range:locale:), replacingOccurrences(of:with:options:range:), contains(_:)
+
+private func _edenStripDiacritics(_ s: String) -> String {
+  var result = String.UnicodeScalarView()
+  for scalar in s.unicodeScalars {
+    if !scalar.properties.isDiacritic {
+      result.append(scalar)
+    }
+  }
+  return String(result)
+}
+
+private func _edenCharsEqual(
+  _ a: Character,
+  _ b: Character,
+  caseInsensitive: Bool,
+  diacriticInsensitive: Bool
+) -> Bool {
+  if !caseInsensitive && !diacriticInsensitive {
+    return a == b
+  }
+  var sa = String(a)
+  var sb = String(b)
+  if diacriticInsensitive {
+    sa = _edenStripDiacritics(sa)
+    sb = _edenStripDiacritics(sb)
+  }
+  if caseInsensitive {
+    return sa.lowercased() == sb.lowercased()
+  }
+  return sa == sb
+}
+
+private func _edenScalarsEqual(
+  _ a: UnicodeScalar,
+  _ b: UnicodeScalar,
+  caseInsensitive: Bool
+) -> Bool {
+  if a == b { return true }
+  if !caseInsensitive { return false }
+  if a.value < 128 && b.value < 128 {
+    let la = (a.value >= 65 && a.value <= 90) ? (a.value + 32) : a.value
+    let lb = (b.value >= 65 && b.value <= 90) ? (b.value + 32) : b.value
+    return la == lb
+  }
+  return String(a).lowercased() == String(b).lowercased()
+}
+
+private func _edenLiteralRange(
+  in hay: Substring,
+  of needle: String,
+  caseInsensitive: Bool,
+  backwards: Bool,
+  anchored: Bool
+) -> Range<String.Index>? {
+  if needle.isEmpty || hay.isEmpty { return nil }
+
+  if !caseInsensitive {
+    let hayUTF8 = hay.utf8
+    let needleBytes = Array(needle.utf8)
+    let nLen = needleBytes.count
+    let hLen = hayUTF8.count
+    if nLen > hLen { return nil }
+
+    if anchored {
+      if backwards {
+        let start = hayUTF8.index(hayUTF8.endIndex, offsetBy: -nLen)
+        var hi = start
+        for b in needleBytes {
+          if hayUTF8[hi] != b { return nil }
+          hi = hayUTF8.index(after: hi)
+        }
+        return start..<hayUTF8.endIndex
+      } else {
+        var hi = hayUTF8.startIndex
+        for b in needleBytes {
+          if hayUTF8[hi] != b { return nil }
+          hi = hayUTF8.index(after: hi)
+        }
+        return hayUTF8.startIndex..<hi
+      }
+    }
+
+    if backwards {
+      var start = hayUTF8.index(hayUTF8.endIndex, offsetBy: -nLen)
+      while true {
+        var hi = start
+        var matched = true
+        for b in needleBytes {
+          if hayUTF8[hi] != b {
+            matched = false
+            break
+          }
+          hi = hayUTF8.index(after: hi)
+        }
+        if matched {
+          return start..<hi
+        }
+        if start == hayUTF8.startIndex { break }
+        start = hayUTF8.index(before: start)
+      }
+      return nil
+    } else {
+      let limit = hayUTF8.index(hayUTF8.endIndex, offsetBy: -nLen)
+      var start = hayUTF8.startIndex
+      while true {
+        var hi = start
+        var matched = true
+        for b in needleBytes {
+          if hayUTF8[hi] != b {
+            matched = false
+            break
+          }
+          hi = hayUTF8.index(after: hi)
+        }
+        if matched {
+          return start..<hi
+        }
+        if start == limit { break }
+        start = hayUTF8.index(after: start)
+      }
+      return nil
+    }
+  }
+
+  // Case-insensitive literal scalar match
+  let hayScalars = hay.unicodeScalars
+  let needleScalars = Array(needle.unicodeScalars)
+  let nLen = needleScalars.count
+  let hLen = hayScalars.count
+  if nLen > hLen { return nil }
+
+  if anchored {
+    if backwards {
+      let start = hayScalars.index(hayScalars.endIndex, offsetBy: -nLen)
+      var hi = start
+      for ns in needleScalars {
+        if !_edenScalarsEqual(hayScalars[hi], ns, caseInsensitive: true) { return nil }
+        hi = hayScalars.index(after: hi)
+      }
+      return start..<hayScalars.endIndex
+    } else {
+      var hi = hayScalars.startIndex
+      for ns in needleScalars {
+        if !_edenScalarsEqual(hayScalars[hi], ns, caseInsensitive: true) { return nil }
+        hi = hayScalars.index(after: hi)
+      }
+      return hayScalars.startIndex..<hi
+    }
+  }
+
+  if backwards {
+    var start = hayScalars.index(hayScalars.endIndex, offsetBy: -nLen)
+    while true {
+      var hi = start
+      var matched = true
+      for ns in needleScalars {
+        if !_edenScalarsEqual(hayScalars[hi], ns, caseInsensitive: true) {
+          matched = false
+          break
+        }
+        hi = hayScalars.index(after: hi)
+      }
+      if matched { return start..<hi }
+      if start == hayScalars.startIndex { break }
+      start = hayScalars.index(before: start)
+    }
+    return nil
+  } else {
+    let limit = hayScalars.index(hayScalars.endIndex, offsetBy: -nLen)
+    var start = hayScalars.startIndex
+    while true {
+      var hi = start
+      var matched = true
+      for ns in needleScalars {
+        if !_edenScalarsEqual(hayScalars[hi], ns, caseInsensitive: true) {
+          matched = false
+          break
+        }
+        hi = hayScalars.index(after: hi)
+      }
+      if matched { return start..<hi }
+      if start == limit { break }
+      start = hayScalars.index(after: start)
+    }
+    return nil
+  }
+}
+
+private func _edenCharacterRange(
+  in hay: Substring,
+  of needle: String,
+  caseInsensitive: Bool,
+  diacriticInsensitive: Bool,
+  backwards: Bool,
+  anchored: Bool
+) -> Range<String.Index>? {
+  if needle.isEmpty || hay.isEmpty { return nil }
+
+  let needleChars = Array(needle)
+  let nLen = needleChars.count
+  var hayIndices = [String.Index]()
+  hayIndices.reserveCapacity(hay.count + 1)
+  var idx = hay.startIndex
+  while idx < hay.endIndex {
+    hayIndices.append(idx)
+    idx = hay.index(after: idx)
+  }
+  let hLen = hayIndices.count
+  hayIndices.append(hay.endIndex)
+
+  if nLen > hLen { return nil }
+
+  @inline(__always)
+  func matchesAt(_ pos: Int) -> Bool {
+    for j in 0..<nLen {
+      if !_edenCharsEqual(
+        hay[hayIndices[pos + j]],
+        needleChars[j],
+        caseInsensitive: caseInsensitive,
+        diacriticInsensitive: diacriticInsensitive
+      ) {
+        return false
+      }
+    }
+    return true
+  }
+
+  if anchored {
+    let pos = backwards ? (hLen - nLen) : 0
+    if matchesAt(pos) {
+      return hayIndices[pos]..<hayIndices[pos + nLen]
+    }
+    return nil
+  }
+
+  if backwards {
+    var pos = hLen - nLen
+    while pos >= 0 {
+      if matchesAt(pos) {
+        return hayIndices[pos]..<hayIndices[pos + nLen]
+      }
+      pos -= 1
+    }
+    return nil
+  } else {
+    for pos in 0...(hLen - nLen) {
+      if matchesAt(pos) {
+        return hayIndices[pos]..<hayIndices[pos + nLen]
+      }
+    }
+    return nil
+  }
+}
+
+extension StringProtocol {
+  @_silgen_name("$sSy10FoundationE8containsySbqd__SyRd__lF")
+  public func _eden_contains<T: StringProtocol>(_ other: T) -> Bool {
+    if other.isEmpty { return false }
+    return self._eden_range(of: other, options: [], range: nil, locale: nil) != nil
+  }
+
+  @_silgen_name("$sSy10FoundationE5range2of7optionsAB6localeSnySS5IndexVGSgqd___So22NSStringCompareOptionsVAiA6LocaleVSgtSyRd__lF")
+  public func _eden_range<T: StringProtocol>(
+    of aString: T,
+    options mask: NSString.CompareOptions = [],
+    range searchRange: Range<String.Index>? = nil,
+    locale: Locale? = nil
+  ) -> Range<String.Index>? {
+    _ = locale
+    let needle = String(aString)
+    if needle.isEmpty { return nil }
+
+    let fullRange = searchRange ?? (self.startIndex..<self.endIndex)
+    if fullRange.isEmpty { return nil }
+
+    let haySlice: Substring
+    if let s = self as? String {
+      haySlice = s[fullRange]
+    } else if let sub = self as? Substring {
+      haySlice = sub[fullRange]
+    } else {
+      haySlice = Substring(self[fullRange])
+    }
+    let caseInsensitive = mask.contains(.caseInsensitive)
+    let literal = mask.contains(.literal)
+    let backwards = mask.contains(.backwards)
+    let anchored = mask.contains(.anchored)
+    let diacriticInsensitive = mask.contains(.diacriticInsensitive)
+
+    if literal {
+      return _edenLiteralRange(
+        in: haySlice,
+        of: needle,
+        caseInsensitive: caseInsensitive,
+        backwards: backwards,
+        anchored: anchored
+      )
+    }
+
+    return _edenCharacterRange(
+      in: haySlice,
+      of: needle,
+      caseInsensitive: caseInsensitive,
+      diacriticInsensitive: diacriticInsensitive,
+      backwards: backwards,
+      anchored: anchored
+    )
+  }
+
+  @_silgen_name("$sSy10FoundationE20replacingOccurrences2of4with7options5rangeSSqd___qd_0_So22NSStringCompareOptionsVSnySS5IndexVGSgtSyRd__SyRd_0_r0_lF")
+  public func _eden_replacingOccurrences<Target: StringProtocol, Replacement: StringProtocol>(
+    of target: Target,
+    with replacement: Replacement,
+    options: NSString.CompareOptions = [],
+    range searchRange: Range<String.Index>? = nil
+  ) -> String {
+    let targetStr = String(target)
+    if targetStr.isEmpty { return String(self) }
+
+    let fullRange = searchRange ?? (self.startIndex..<self.endIndex)
+    if fullRange.isEmpty { return String(self) }
+
+    let replacementStr = String(replacement)
+    let prefix = String(self[self.startIndex..<fullRange.lowerBound])
+    let suffix = String(self[fullRange.upperBound..<self.endIndex])
+
+    if options.contains(.anchored) {
+      if let found = self._eden_range(of: targetStr, options: options, range: fullRange, locale: nil) {
+        return prefix
+          + String(self[fullRange.lowerBound..<found.lowerBound])
+          + replacementStr
+          + String(self[found.upperBound..<fullRange.upperBound])
+          + suffix
+      }
+      return String(self)
+    }
+
+    if options.contains(.backwards) {
+      var pieces = [String]()
+      var cursor = fullRange.upperBound
+      while cursor > fullRange.lowerBound {
+        guard let found = self._eden_range(
+          of: targetStr,
+          options: options,
+          range: fullRange.lowerBound..<cursor,
+          locale: nil
+        ) else {
+          break
+        }
+        pieces.append(String(self[found.upperBound..<cursor]))
+        pieces.append(replacementStr)
+        cursor = found.lowerBound
+      }
+      pieces.append(String(self[fullRange.lowerBound..<cursor]))
+      var middle = ""
+      for piece in pieces.reversed() {
+        middle += piece
+      }
+      return prefix + middle + suffix
+    }
+
+    var middle = ""
+    var cursor = fullRange.lowerBound
+    while cursor < fullRange.upperBound {
+      guard let found = self._eden_range(
+        of: targetStr,
+        options: options,
+        range: cursor..<fullRange.upperBound,
+        locale: nil
+      ) else {
+        middle += String(self[cursor..<fullRange.upperBound])
+        break
+      }
+      middle += String(self[cursor..<found.lowerBound])
+      middle += replacementStr
+      cursor = found.upperBound
+    }
+    return prefix + middle + suffix
+  }
+}
+
+// MARK: - Error.localizedDescription
+
+@_silgen_name("eden_nserror_user_info_localized_description")
+private func _eden_nserror_user_info_localized_description(_ obj: AnyObject) -> AnyObject?
+
+extension Error {
+  public var _eden_localizedDescription: String {
+    @_silgen_name("$ss5ErrorP10FoundationE20localizedDescriptionSSvg")
+    get {
+      if let localized = self as? LocalizedError, let desc = localized.errorDescription {
+        return desc
+      }
+      if let descObj = _eden_nserror_user_info_localized_description(self as AnyObject) {
+        var len = 0
+        let cstr = _eden_nsstring_utf8_bytes(descObj, &len)
+        return String(cString: cstr)
+      }
+      return "The operation couldn\u{2019}t be completed. (\(self._domain) error \(self._code).)"
+    }
+  }
+}

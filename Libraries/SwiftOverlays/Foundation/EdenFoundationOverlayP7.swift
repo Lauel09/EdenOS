@@ -425,3 +425,31 @@ extension NSDictionary {
     }
   }
 }
+
+// MARK: - NSError / CFError : Error conformance (required by swift_getErrorValue)
+
+@_silgen_name("eden_p7_nserror_domain")
+private func _eden_nserror_domain(_ obj: AnyObject) -> AnyObject?
+
+@_silgen_name("eden_p7_nserror_code")
+private func _eden_nserror_code(_ obj: AnyObject) -> Int
+
+extension NSError : Error {
+  public var _domain: String {
+    if let d = _eden_nserror_domain(self) {
+      return _eden_read_nsstring(d)
+    }
+    return ""
+  }
+  public var _code: Int { return _eden_nserror_code(self) }
+}
+
+extension CFError : Error {
+  public var _domain: String {
+    if let d = _eden_nserror_domain(self) {
+      return _eden_read_nsstring(d)
+    }
+    return ""
+  }
+  public var _code: Int { return _eden_nserror_code(self) }
+}

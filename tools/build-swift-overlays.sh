@@ -862,7 +862,12 @@ build_arch() {
         '_$sSi10FoundationE19_bridgeToObjectiveCSo8NSNumberCyF' \
         '_$sSo11NSPredicateC10FoundationE6format_ABSSh_s7CVarArg_pdtcfC' \
         '_$sSu10FoundationE19_bridgeToObjectiveCSo8NSNumberCyF' \
-        '_$sSy10FoundationE32localizedCaseInsensitiveContainsySbqd__SyRd__lF'
+        '_$sSy10FoundationE32localizedCaseInsensitiveContainsySbqd__SyRd__lF' \
+        '_$s10Foundation4DataV19base64EncodedString7optionsSSSo27NSDataBase64EncodingOptionsV_tF' \
+        '_$sSy10FoundationE20replacingOccurrences2of4with7options5rangeSSqd___qd_0_So22NSStringCompareOptionsVSnySS5IndexVGSgtSyRd__SyRd_0_r0_lF' \
+        '_$sSy10FoundationE5range2of7optionsAB6localeSnySS5IndexVGSgqd___So22NSStringCompareOptionsVAiA6LocaleVSgtSyRd__lF' \
+        '_$sSy10FoundationE8containsySbqd__SyRd__lF' \
+        '_$ss5ErrorP10FoundationE20localizedDescriptionSSvg'
     do
         if ! nm -gU "$swift_sys/libswiftFoundation.dylib" | grep -qF " $sym"; then
             echo "FAIL: [$arch] libswiftFoundation.dylib missing $sym" >&2
