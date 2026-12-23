@@ -42,6 +42,7 @@
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSEvent_CoreGraphics.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSColorSpace.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSMenu.h>
@@ -98,6 +99,7 @@ NSString * const NSWindowWillStartLiveResizeNotification=@"NSWindowWillStartLive
 NSString * const NSWindowDidEndLiveResizeNotification=@"NSWindowDidEndLiveResizeNotification";
 NSString * const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChangeOcclusionStateNotification";
 NSString * const NSWindowDidChangeScreenNotification = @"NSWindowDidChangeScreenNotification";
+NSString * const NSWindowDidChangeScreenProfileNotification = @"NSWindowDidChangeScreenProfileNotification";
 NSString * const NSWindowDidEnterFullScreenNotification = @"NSWindowDidEnterFullScreenNotification";
 NSString * const NSWindowDidExitFullScreenNotification = @"NSWindowDidExitFullScreenNotification";
 NSString * const NSWindowWillEnterFullScreenNotification = @"NSWindowWillEnterFullScreenNotification";
@@ -518,6 +520,8 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
     [_autosaveFrameName release];
     [_threadToContext release];
     [_undoManager release];
+    [_colorSpace release];
+    _colorSpace = nil;
     [NSApp _removeWindow:self];
 
     [super dealloc];
@@ -1853,12 +1857,22 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSColorSpace *)colorSpace {
-   NSUnimplementedMethod();
-   return nil;
+   if (_colorSpace != nil)
+      return _colorSpace;
+   NSColorSpace *cs = [[self screen] colorSpace];
+   if (cs == nil)
+      cs = [[NSScreen mainScreen] colorSpace];
+   if (cs == nil)
+      cs = [NSColorSpace sRGBColorSpace];
+   return cs;
 }
 
 -(void)setColorSpace:(NSColorSpace *)newColorSpace {
-   NSUnimplementedMethod();
+   if (_colorSpace == newColorSpace)
+      return;
+   NSColorSpace *retained = [newColorSpace retain];
+   [_colorSpace release];
+   _colorSpace = retained;
 }
 
 -(BOOL)isOnActiveSpace {

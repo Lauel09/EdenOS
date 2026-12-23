@@ -73,6 +73,7 @@ _appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scal
 -initWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame {
     _frame=frame;
     _visibleFrame=visibleFrame;
+    _colorSpace = [[NSColorSpace sRGBColorSpace] retain];
     _backingScaleFactor = _edenEnvBackingScale();
     _maximumPotentialExtendedDynamicRangeColorComponentsValue = 1.0;
     _maximumExtendedDynamicRangeColorComponentValue = 1.0;
@@ -95,7 +96,8 @@ _appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scal
 -(void)_propertiesFromMode:(CGDisplayModeRef)mode colorSpace:(CGColorSpaceRef)cs displayID:(CGDirectDisplayID)displayID {
     _depth = 8; // I think component size is always 8 bits
     if (cs != NULL) {
-        _colorSpace = [[[NSColorSpace alloc] initWithCGColorSpace:cs] retain];
+        [_colorSpace release];
+        _colorSpace = [[NSColorSpace alloc] initWithCGColorSpace:cs];
         switch(CGColorSpaceGetModel(cs)) {
             case kCGColorSpaceModelMonochrome:
                 // This could be either CalibratedWhite or CalibratedBlack. Prefer
@@ -113,7 +115,8 @@ _appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scal
                 _depth |= 0xffffff00; break; // NSCustomColorSpace
         }
     } else {
-        _colorSpace = nil;
+        [_colorSpace release];
+        _colorSpace = [[NSColorSpace sRGBColorSpace] retain];
         _depth |= 0x0200; // Safe default: NSCalibratedRGBColorSpace
     }
 

@@ -146,6 +146,7 @@ APPKIT_EXPORT NSString *const NSWindowWillStartLiveResizeNotification;
 APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 APPKIT_EXPORT NSString *const NSWindowDidChangeOcclusionStateNotification;
 APPKIT_EXPORT NSString *const NSWindowDidChangeScreenNotification;
+APPKIT_EXPORT NSString *const NSWindowDidChangeScreenProfileNotification;
 APPKIT_EXPORT NSString *const NSWindowDidEnterFullScreenNotification;
 APPKIT_EXPORT NSString *const NSWindowDidExitFullScreenNotification;
 APPKIT_EXPORT NSString *const NSWindowWillEnterFullScreenNotification;
@@ -266,6 +267,7 @@ APPKIT_EXPORT NSString *const NSWindowWillExitFullScreenNotification;
     NSScreen *_preferredScreen;
     NSWindowCollectionBehavior _collectionBehavior;
     NSWindowAnimationBehavior _animationBehavior;
+    NSColorSpace *_colorSpace;
 }
 
 + (NSWindowDepth)defaultDepthLimit;
