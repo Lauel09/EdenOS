@@ -79,7 +79,9 @@ static void test_forward_exc(mach_port_t svc_port) {
 
     msg.req.msgh_body.msgh_descriptor_count = 2;
 
-    msg.req.thread.name = mach_thread_self();
+    mach_port_t self_thread = mach_thread_self();
+
+    msg.req.thread.name = self_thread;
     msg.req.thread.disposition = MACH_MSG_TYPE_COPY_SEND;
     msg.req.thread.type = MACH_MSG_PORT_DESCRIPTOR;
 
@@ -102,7 +104,8 @@ static void test_forward_exc(mach_port_t svc_port) {
     check("forward-2405-reply-id-2505", kr == KERN_SUCCESS && msg.rep.Head.msgh_id == 2505);
     check("forward-2405-retcode-ok", kr == KERN_SUCCESS && msg.rep.RetCode == KERN_SUCCESS);
 
-    (void)mach_port_deallocate(mach_task_self(), msg.req.thread.name);
+    check("forward-2405-thread-port-dealloc",
+          mach_port_deallocate(mach_task_self(), self_thread) == KERN_SUCCESS);
     (void)mach_port_mod_refs(mach_task_self(), reply_port, MACH_PORT_RIGHT_RECEIVE, -1);
 }
 

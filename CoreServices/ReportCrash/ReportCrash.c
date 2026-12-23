@@ -1716,16 +1716,63 @@ int main(void) {
         rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
         rcv_buf.hdr.msgh_local_port = port_set;
 
+        uint8_t *msg_buf = rcv_buf.raw;
+        size_t msg_buf_cap = sizeof(rcv_buf);
+        uint8_t *dyn_buf = NULL;
+
         kr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_LARGE, 0, sizeof(rcv_buf), port_set,
                       MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
-        if (kr != KERN_SUCCESS) {
+        if (kr == MACH_RCV_TOO_LARGE) {
+            mach_msg_size_t reported_size = rcv_buf.hdr.msgh_size;
+            size_t need = rc_mach_compute_large_rcv_size(reported_size, MAX_TRAILER_SIZE);
+            if (need > 0u) {
+                dyn_buf = malloc(need);
+            }
+            if (dyn_buf != NULL) {
+                memset(dyn_buf, 0, need);
+                mach_msg_header_t *dhdr = (mach_msg_header_t *)dyn_buf;
+                dhdr->msgh_size = (mach_msg_size_t)need;
+                dhdr->msgh_local_port = port_set;
+                kr = mach_msg(dhdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, (mach_msg_size_t)need,
+                              port_set, 0, MACH_PORT_NULL);
+                if (kr == KERN_SUCCESS) {
+                    msg_buf = dyn_buf;
+                    msg_buf_cap = need;
+                } else {
+                    fprintf(stderr, "ReportCrash: large mach_msg receive failed (size=%zu kr=%d)\n",
+                            need, (int)kr);
+                    RC_LOG_ERROR("large mach_msg receive failed size=%zu kr=%d", need, (int)kr);
+                    free(dyn_buf);
+                    continue;
+                }
+            } else {
+                /* Exceeds cap or allocation failed: drain without MACH_RCV_LARGE so
+                 * the kernel dequeues and destroys the oversized message instead of
+                 * spinning forever. */
+                memset(&rcv_buf, 0, sizeof(rcv_buf));
+                rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
+                rcv_buf.hdr.msgh_local_port = port_set;
+                kern_return_t dkr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+                                             sizeof(rcv_buf), port_set, 0, MACH_PORT_NULL);
+                if (dkr == KERN_SUCCESS) {
+                    mach_msg_destroy(&rcv_buf.hdr);
+                }
+                fprintf(stderr,
+                        "ReportCrash: drained oversized mach_msg (reported=%u drain_kr=%d)\n",
+                        (unsigned)reported_size, (int)dkr);
+                RC_LOG_ERROR("drained oversized mach_msg reported=%u drain_kr=%d",
+                             (unsigned)reported_size, (int)dkr);
+                continue;
+            }
+        } else if (kr != KERN_SUCCESS) {
             fprintf(stderr, "ReportCrash: mach_msg receive error: %d\n", kr);
             RC_LOG_ERROR("mach_msg receive error kr=%d", (int)kr);
             continue;
         }
 
+        mach_msg_header_t *msg_hdr = (mach_msg_header_t *)msg_buf;
         rc_mach_exc_parsed_t parsed;
-        bool ok = rc_mach_parse_exc_msg(rcv_buf.raw, sizeof(rcv_buf), &parsed);
+        bool ok = rc_mach_parse_exc_msg(msg_buf, msg_buf_cap, &parsed);
         kern_return_t rep_code = ok ? KERN_SUCCESS : MIG_BAD_ID;
 
         if (ok && parsed.has_ports && MACH_PORT_VALID(parsed.task_port)) {
@@ -1735,6 +1782,7 @@ int main(void) {
         }
 
         /* Send MIG reply (id + 100) so kernel or Crashpad completes exception handoff */
+        bool reply_sent = false;
         if (parsed.remote_port != MACH_PORT_NULL) {
             union {
                 mach_msg_header_t hdr;
@@ -1743,17 +1791,34 @@ int main(void) {
             mach_msg_size_t rep_size = 0;
             if (rc_mach_build_exc_reply(&parsed, rep_code, rep_buf.raw, sizeof(rep_buf),
                                         &rep_size)) {
-                (void)mach_msg(&rep_buf.hdr, MACH_SEND_MSG, rep_size, 0, MACH_PORT_NULL,
-                               MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+                kern_return_t skr = mach_msg(&rep_buf.hdr, MACH_SEND_MSG, rep_size, 0,
+                                             MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+                if (skr == KERN_SUCCESS) {
+                    reply_sent = true;
+                }
             }
         }
 
-        /* Release received task/thread send rights so kernel reaps corpses cleanly */
-        if (parsed.has_ports && MACH_PORT_VALID(parsed.thread_port)) {
-            (void)mach_port_deallocate(mach_task_self(), parsed.thread_port);
+        if (!ok) {
+            /* Destroy any descriptors (ports/OOL) and unsent reply right on malformed
+             * or unhandled messages so 0 rights are leaked. */
+            if (reply_sent) {
+                msg_hdr->msgh_remote_port = MACH_PORT_NULL;
+            }
+            mach_msg_destroy(msg_hdr);
+        } else {
+            /* Release received task/thread send rights so kernel reaps corpses cleanly */
+            if (parsed.has_ports && MACH_PORT_VALID(parsed.thread_port)) {
+                (void)mach_port_deallocate(mach_task_self(), parsed.thread_port);
+            }
+            if (parsed.has_ports && MACH_PORT_VALID(parsed.task_port)) {
+                (void)mach_port_deallocate(mach_task_self(), parsed.task_port);
+            }
+            if (!reply_sent && MACH_PORT_VALID(msg_hdr->msgh_remote_port)) {
+                (void)mach_port_deallocate(mach_task_self(), msg_hdr->msgh_remote_port);
+            }
         }
-        if (parsed.has_ports && MACH_PORT_VALID(parsed.task_port)) {
-            (void)mach_port_deallocate(mach_task_self(), parsed.task_port);
-        }
+
+        free(dyn_buf);
     }
 }

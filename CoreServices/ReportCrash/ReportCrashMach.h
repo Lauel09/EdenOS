@@ -32,10 +32,31 @@
 
 #define RC_MACH_EXC_MAX_CODES 2u
 #define RC_MACH_EXC_RCV_BUF_SIZE 2048u
+#define RC_MACH_EXC_MAX_RCV_BUF_SIZE (64u * 1024u)
 #define RC_MACH_EXC_MAX_STATE_WORDS 256u
 
 #define RC_MACH_REPLY_BASE_SIZE                                                                    \
     (sizeof(mach_msg_header_t) + sizeof(NDR_record_t) + sizeof(kern_return_t))
+
+/* Compute the receive buffer size needed after MACH_RCV_TOO_LARGE, including
+ * trailer overhead and rejecting messages above RC_MACH_EXC_MAX_RCV_BUF_SIZE.
+ * Returns 0 if reported_size is invalid, overflows, or exceeds the cap. */
+static inline size_t rc_mach_compute_large_rcv_size(mach_msg_size_t reported_size,
+                                                    size_t trailer_size) {
+    if (reported_size < sizeof(mach_msg_header_t)) {
+        return 0u;
+    }
+    if ((size_t)reported_size > RC_MACH_EXC_MAX_RCV_BUF_SIZE ||
+        trailer_size > RC_MACH_EXC_MAX_RCV_BUF_SIZE - (size_t)reported_size) {
+        return 0u;
+    }
+    size_t need = (size_t)reported_size + trailer_size;
+    size_t aligned = (need + 7u) & ~(size_t)7u;
+    if (aligned < need || aligned > RC_MACH_EXC_MAX_RCV_BUF_SIZE) {
+        return need;
+    }
+    return aligned;
+}
 
 typedef struct rc_mach_exc_parsed {
     mach_msg_id_t msgh_id;
@@ -55,7 +76,9 @@ typedef struct rc_mach_exc_parsed {
 } rc_mach_exc_parsed_t;
 
 /* Extract received thread/task port send rights from a complex Mach message
- * even if trailing fields are malformed, so callers never leak send rights. */
+ * with exactly 2 port descriptors (2405/2407). Messages with any other
+ * descriptor count are rejected so callers destroy all descriptors via
+ * mach_msg_destroy() without misparsing or leaking rights. */
 static inline void rc_mach_extract_ports(const uint8_t *bytes, size_t msg_len,
                                          mach_msg_bits_t msgh_bits, mach_port_t *out_thread,
                                          mach_port_t *out_task, bool *out_has_ports) {
@@ -74,7 +97,7 @@ static inline void rc_mach_extract_ports(const uint8_t *bytes, size_t msg_len,
 
     mach_msg_body_t body;
     memcpy(&body, bytes + body_off, sizeof(body));
-    if (body.msgh_descriptor_count < 2u) {
+    if (body.msgh_descriptor_count != 2u) {
         return;
     }
 

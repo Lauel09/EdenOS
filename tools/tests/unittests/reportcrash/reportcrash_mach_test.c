@@ -267,11 +267,112 @@ static void test_invalid_and_port_extraction(void) {
     check("rcv-buf-size-2048", RC_MACH_EXC_RCV_BUF_SIZE == 2048u);
 }
 
+static void test_descriptor_counts_and_oversized(void) {
+    rc_mach_exc_parsed_t p;
+    uint8_t wire[RC_MACH_EXC_RCV_BUF_SIZE];
+    int64_t codes[2] = {0x11LL, 0x22LL};
+
+    /* descriptor_count == 1 must be rejected for 2405 and 2407 */
+    (void)build_wire_exc_msg(wire, sizeof(wire), RC_MACH_EXC_RAISE_ID, (mach_port_t)0x2020u,
+                             (mach_port_t)0x3020u, (mach_port_t)0x4020u, EXC_CRASH, 2, codes, false,
+                             0, 0, NULL);
+    mach_msg_body_t body1;
+    body1.msgh_descriptor_count = 1u;
+    memcpy(wire + sizeof(mach_msg_header_t), &body1, sizeof(body1));
+    check("desc-count-1-2405-rejected", !rc_mach_parse_exc_msg(wire, sizeof(wire), &p));
+    check("desc-count-1-2405-no-ports",
+          !p.has_ports && p.thread_port == MACH_PORT_NULL && p.task_port == MACH_PORT_NULL);
+
+    /* descriptor_count == 3 must be rejected (no misparse of 3rd descriptor) */
+    uint8_t wire3[RC_MACH_EXC_RCV_BUF_SIZE];
+    memset(wire3, 0, sizeof(wire3));
+    size_t off = sizeof(mach_msg_header_t);
+    mach_msg_body_t body3;
+    body3.msgh_descriptor_count = 3u;
+    memcpy(wire3 + off, &body3, sizeof(body3));
+    off += sizeof(body3);
+    for (uint32_t i = 0; i < 3u; i++) {
+        mach_msg_port_descriptor_t d;
+        memset(&d, 0, sizeof(d));
+        d.name = (mach_port_t)(0x5000u + i);
+        d.disposition = MACH_MSG_TYPE_PORT_SEND;
+        d.type = MACH_MSG_PORT_DESCRIPTOR;
+        memcpy(wire3 + off, &d, sizeof(d));
+        off += sizeof(d);
+    }
+    NDR_record_t ndr = NDR_record;
+    memcpy(wire3 + off, &ndr, sizeof(ndr));
+    off += sizeof(ndr);
+    exception_type_t exc = EXC_CRASH;
+    memcpy(wire3 + off, &exc, sizeof(exc));
+    off += sizeof(exc);
+    mach_msg_type_number_t cc = 2u;
+    memcpy(wire3 + off, &cc, sizeof(cc));
+    off += sizeof(cc);
+    memcpy(wire3 + off, codes, sizeof(codes));
+    off += sizeof(codes);
+
+    mach_msg_header_t hdr3;
+    memset(&hdr3, 0, sizeof(hdr3));
+    hdr3.msgh_bits = MACH_MSGH_BITS_COMPLEX |
+                     MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_MSG_TYPE_PORT_SEND);
+    hdr3.msgh_size = (mach_msg_size_t)off;
+    hdr3.msgh_remote_port = (mach_port_t)0x2021u;
+    hdr3.msgh_local_port = (mach_port_t)0x101u;
+    hdr3.msgh_id = RC_MACH_EXC_RAISE_ID;
+    memcpy(wire3, &hdr3, sizeof(hdr3));
+
+    check("desc-count-3-2405-rejected", !rc_mach_parse_exc_msg(wire3, sizeof(wire3), &p));
+    check("desc-count-3-2405-no-ports",
+          !p.has_ports && p.thread_port == MACH_PORT_NULL && p.task_port == MACH_PORT_NULL);
+
+    hdr3.msgh_id = RC_MACH_EXC_RAISE_STATE_IDENTITY_ID;
+    memcpy(wire3, &hdr3, sizeof(hdr3));
+    check("desc-count-3-2407-rejected", !rc_mach_parse_exc_msg(wire3, sizeof(wire3), &p));
+    check("desc-count-3-2407-no-ports",
+          !p.has_ports && p.thread_port == MACH_PORT_NULL && p.task_port == MACH_PORT_NULL);
+
+    /* Oversized message sizing helper (MACH_RCV_TOO_LARGE handling) */
+    size_t sz_4k = rc_mach_compute_large_rcv_size(4096u, MAX_TRAILER_SIZE);
+    check("oversized-4k-valid",
+          sz_4k >= 4096u + MAX_TRAILER_SIZE && sz_4k <= RC_MACH_EXC_MAX_RCV_BUF_SIZE);
+
+    mach_msg_size_t max_payload =
+        (mach_msg_size_t)(RC_MACH_EXC_MAX_RCV_BUF_SIZE - MAX_TRAILER_SIZE);
+    size_t sz_cap = rc_mach_compute_large_rcv_size(max_payload, MAX_TRAILER_SIZE);
+    check("oversized-at-cap-valid", sz_cap == RC_MACH_EXC_MAX_RCV_BUF_SIZE);
+
+    size_t sz_over = rc_mach_compute_large_rcv_size(max_payload + 1u, MAX_TRAILER_SIZE);
+    check("oversized-above-cap-rejected", sz_over == 0u);
+
+    size_t sz_huge = rc_mach_compute_large_rcv_size(UINT32_MAX, MAX_TRAILER_SIZE);
+    check("oversized-uint32max-rejected", sz_huge == 0u);
+
+    size_t sz_tiny = rc_mach_compute_large_rcv_size(4u, MAX_TRAILER_SIZE);
+    check("oversized-tiny-rejected", sz_tiny == 0u);
+
+    /* Valid 2405 message inside a >2048-byte dynamically-sized receive buffer */
+    uint8_t big_wire[4096];
+    size_t base_len = build_wire_exc_msg(
+        big_wire, sizeof(big_wire), RC_MACH_EXC_RAISE_ID, (mach_port_t)0x2030u,
+        (mach_port_t)0x3030u, (mach_port_t)0x4030u, EXC_BAD_ACCESS, 2, codes, false, 0, 0, NULL);
+    mach_msg_header_t big_hdr;
+    memcpy(&big_hdr, big_wire, sizeof(big_hdr));
+    big_hdr.msgh_size = 3072u;
+    memcpy(big_wire, &big_hdr, sizeof(big_hdr));
+    check("oversized-wire-parse-ok",
+          base_len < 3072u && rc_mach_parse_exc_msg(big_wire, sizeof(big_wire), &p));
+    check("oversized-wire-ports", p.has_ports && p.thread_port == (mach_port_t)0x3030u &&
+                                      p.task_port == (mach_port_t)0x4030u &&
+                                      p.exception == EXC_BAD_ACCESS);
+}
+
 int main(void) {
     test_valid_2405();
     test_valid_2406();
     test_valid_2407();
     test_invalid_and_port_extraction();
+    test_descriptor_counts_and_oversized();
 
     if (g_fails == 0) {
         printf("PASS: reportcrash_mach_test (FAILS=0)\n");
