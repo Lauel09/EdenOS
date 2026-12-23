@@ -177,3 +177,4 @@ tier1 | APP-SHARED-SWIFT-FOUNDATION-1 | arm64 | sh tools/tests/HB-APP-shared-swi
 tier1 | APP-SUBLIME-TEXT-1 | arm64 | sh tools/tests/HB-APP-sublime-text-1-gate.sh --arch {ARCH}
 tier1 | APP-ITERM2-SCREENCAPTUREKIT-1 | arm64 | sh tools/tests/HB-APP-iterm2-screencapturekit-gate.sh --arch {ARCH}
 tier1 | APP-ITERM2-AVKIT-DEVICECHECK-1 | arm64 | sh tools/tests/HB-APP-iterm2-avkit-devicecheck-gate.sh --arch {ARCH}
+tier1 | APP-SUBLIME-TEXT-2 | arm64 | sh tools/tests/HB-APP-sublime-text-2-gate.sh --arch {ARCH}

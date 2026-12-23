@@ -36,11 +36,26 @@ CFLAGS += --sysroot=${EDEN_SDKROOT} -fblocks -I${.CURDIR} -I${.CURDIR:H} \
 	-Wno-nullability-completeness -Wno-deprecated-declarations \
 	-Wno-int-to-void-pointer-cast -Wno-pointer-to-int-cast \
 	-Wno-incompatible-pointer-types -Wno-unused-function -Wno-unused-variable
-LDFLAGS += --sysroot=${EDEN_SDKROOT} -F${EDEN_SDKROOT}/System/Library/Frameworks \
+.if "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"
+CFLAGS += -mno-avx -mno-avx2 -mno-fma
+.endif
+LDFLAGS += --sysroot=${SYSROOT_DIR} \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
+	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-L${SYSROOT_DIR}/usr/lib -L${EDEN_SDKROOT}/usr/lib \
 	-Wl,-current_version,1498.700.2 -Wl,-compatibility_version,1.0.0 \
 	-framework CoreFoundation -framework Security -framework Network \
 	-framework SystemConfiguration -lcurl -lSystem
+
+# Re-export the NSURL*/NSHTTP*/NSNetService*/NSHost classes and constants that
+# macOS CFNetwork.framework vends and EdenOS Foundation.framework defines, so
+# binaries binding them to CFNetwork's two-level namespace ordinal resolve.
+FOUNDATION_LIB = ${SYSROOT_DIR}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+.if exists(${FOUNDATION_LIB})
+LDFLAGS += -Wl,-reexported_symbols_list,${.CURDIR}/CFNetwork.reexports \
+	${FOUNDATION_LIB}
+.endif
 
 fmwk-install-hook:
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
@@ -48,6 +63,10 @@ fmwk-install-hook:
 	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
 .endfor
+
+cfnetwork-reexports: .PHONY
+	rm -rf ${.OBJDIR}/${FRAMEWORK}.framework
+	${MAKE} -C ${.CURDIR} all fmwk-install-hook
 
 # libcurl (and curl/curl.h) must be staged in the sysroot before compiling.
 .if !exists(${SYSROOT_DIR}/usr/lib/libcurl.dylib) || !exists(${SYSROOT_DIR}/usr/include/curl/curl.h)

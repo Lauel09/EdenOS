@@ -479,6 +479,10 @@ fmwk-install-hook:
 .for h in ${CG_SDK_HEADERS}
 	[ -f ${CG_SDK_DIR}/${h} ] || cp -f ${.CURDIR:H}/CoreGraphics/${h} ${CG_SDK_DIR}/
 .endfor
+	@if [ -f "${SYSROOT_DIR}/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork" ] && \
+	    ! ${NM} -m "${SYSROOT_DIR}/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork" 2>/dev/null | grep -q 'indirect.*_OBJC_CLASS_\$$_NSMutableURLRequest'; then \
+	    ${MAKE} -C ${.CURDIR:H}/CFNetwork cfnetwork-reexports; \
+	fi
 
 # compression, curl and sqlite3 must be in the sysroot before compiling.
 .if !exists(${SYSROOT_DIR}/usr/lib/libcompression.dylib) || !exists(${SYSROOT_DIR}/usr/lib/libcurl.dylib)
