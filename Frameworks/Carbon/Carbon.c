@@ -33,9 +33,18 @@ const CFStringRef kTISNotifyEnabledKeyboardInputSourcesChanged =
 /* Carbon OSStatus error codes (MacErrors.h / CarbonEventsCore.h). */
 #define EDEN_NO_ERR                   0
 #define EDEN_PARAM_ERR                (-50)
+#define EDEN_ERR_AE_COERCION_FAIL     (-1700)
 #define EDEN_ERR_AE_EVENT_NOT_HANDLED (-1708)
 #define EDEN_EVENT_PARAM_NOT_FOUND    (-9870)
+#define EDEN_EVENT_NOT_HANDLED_ERR    (-9874)
 #define EDEN_EVENT_LOOP_TIMED_OUT_ERR (-9875)
+
+/* Carbon Event parameter & keyboard constants (AEDataModel.h / CarbonEvents*.h). */
+#define EDEN_TYPE_WILD_CARD            0x2a2a2a2aU /* '****' */
+#define EDEN_EVENT_PARAM_DIRECT_OBJECT 0x2d2d2d2dU /* '----' */
+#define EDEN_TYPE_EVENT_HOT_KEY_ID     0x686b6964U /* 'hkid' */
+#define EDEN_EVENT_CLASS_KEYBOARD      0x6b657962U /* 'keyb' */
+#define EDEN_EVENT_HOT_KEY_PRESSED     5U
 
 /* PhysicalKeyboardLayoutType FourCC values (HIToolbox/Keyboards.h). */
 #define EDEN_KBD_ANSI    0x414e5349U /* 'ANSI' */
@@ -108,13 +117,39 @@ typedef struct EdenEventHotKeyNode {
     struct EdenEventHotKeyNode *next;
 } EdenEventHotKeyNode;
 
+typedef struct EdenEventParamNode {
+    uint32_t name;
+    uint32_t type;
+    size_t size;
+    void *data;
+    struct EdenEventParamNode *next;
+} EdenEventParamNode;
+
 typedef struct EdenCarbonEventNode {
     uint32_t event_class;
     uint32_t event_kind;
+    double timestamp;
+    uint32_t attributes;
     uint32_t refcount;
     Boolean queued;
+    EdenEventParamNode *params;
     struct EdenCarbonEventNode *next;
 } EdenCarbonEventNode;
+
+typedef int32_t (*EdenEventHandlerProc)(void *inCallRef, void *inEvent, void *inUserData);
+
+typedef struct EdenDispatchEntry {
+    void *handler_ref;
+    EdenEventHandlerProc proc;
+    void *user_data;
+} EdenDispatchEntry;
+
+typedef struct EdenHandlerCallContext {
+    void *target;
+    EdenDispatchEntry *entries;
+    size_t count;
+    size_t next_index;
+} EdenHandlerCallContext;
 
 typedef struct EdenHIRect {
     double x;
@@ -763,20 +798,329 @@ int32_t RemoveEventHandler(void *inHandlerRef)
     return status;
 }
 
+static Boolean carbon_event_matches_list(const EdenCarbonEventNode *ev, size_t num_types,
+                                         const EdenEventTypeSpec *list);
+void ReleaseEvent(void *inEvent);
+
+static EdenCarbonEventNode *carbon_find_event_locked(void *inEvent)
+{
+    EdenCarbonEventNode *node = s_carbon_events;
+    while (node != NULL) {
+        if ((void *)node == inEvent) {
+            return node;
+        }
+        node = node->next;
+    }
+    return NULL;
+}
+
+static Boolean carbon_handler_installed_locked(void *handler_ref)
+{
+    EdenEventHandlerNode *node = s_event_handlers;
+    while (node != NULL) {
+        if ((void *)node == handler_ref) {
+            return TRUE;
+        }
+        node = node->next;
+    }
+    return FALSE;
+}
+
+static void carbon_free_event_params(EdenCarbonEventNode *ev)
+{
+    EdenEventParamNode *p = ev->params;
+    ev->params = NULL;
+    while (p != NULL) {
+        EdenEventParamNode *next = p->next;
+        free(p->data);
+        free(p);
+        p = next;
+    }
+}
+
+int32_t CreateEvent(CFAllocatorRef inAllocator, uint32_t inClassID, uint32_t inKind,
+                    double inWhen, uint32_t inAttributes, void **outEvent)
+{
+    (void)inAllocator;
+    if (outEvent == NULL) {
+        return EDEN_PARAM_ERR;
+    }
+    *outEvent = NULL;
+
+    EdenCarbonEventNode *ev = (EdenCarbonEventNode *)calloc(1, sizeof(*ev));
+    if (ev == NULL) {
+        return EDEN_PARAM_ERR;
+    }
+    ev->event_class = inClassID;
+    ev->event_kind = inKind;
+    ev->timestamp = inWhen;
+    ev->attributes = inAttributes;
+    ev->refcount = 1;
+    ev->queued = FALSE;
+    ev->params = NULL;
+
+    pthread_mutex_lock(&s_carbon_lock);
+    ev->next = s_carbon_events;
+    s_carbon_events = ev;
+    pthread_mutex_unlock(&s_carbon_lock);
+
+    *outEvent = (void *)ev;
+    return EDEN_NO_ERR;
+}
+
+void *RetainEvent(void *inEvent)
+{
+    if (inEvent == NULL) {
+        return NULL;
+    }
+    void *result = NULL;
+    pthread_mutex_lock(&s_carbon_lock);
+    EdenCarbonEventNode *ev = carbon_find_event_locked(inEvent);
+    if (ev != NULL) {
+        if (ev->refcount < UINT32_MAX) {
+            ev->refcount++;
+        }
+        result = inEvent;
+    }
+    pthread_mutex_unlock(&s_carbon_lock);
+    return result;
+}
+
+size_t GetEventRetainCount(void *inEvent)
+{
+    if (inEvent == NULL) {
+        return 0;
+    }
+    size_t count = 0;
+    pthread_mutex_lock(&s_carbon_lock);
+    EdenCarbonEventNode *ev = carbon_find_event_locked(inEvent);
+    if (ev != NULL) {
+        count = (size_t)ev->refcount;
+    }
+    pthread_mutex_unlock(&s_carbon_lock);
+    return count;
+}
+
+uint32_t GetEventClass(void *inEvent)
+{
+    if (inEvent == NULL) {
+        return 0;
+    }
+    uint32_t cls = 0;
+    pthread_mutex_lock(&s_carbon_lock);
+    EdenCarbonEventNode *ev = carbon_find_event_locked(inEvent);
+    if (ev != NULL) {
+        cls = ev->event_class;
+    }
+    pthread_mutex_unlock(&s_carbon_lock);
+    return cls;
+}
+
+uint32_t GetEventKind(void *inEvent)
+{
+    if (inEvent == NULL) {
+        return 0;
+    }
+    uint32_t kind = 0;
+    pthread_mutex_lock(&s_carbon_lock);
+    EdenCarbonEventNode *ev = carbon_find_event_locked(inEvent);
+    if (ev != NULL) {
+        kind = ev->event_kind;
+    }
+    pthread_mutex_unlock(&s_carbon_lock);
+    return kind;
+}
+
+int32_t SetEventParameter(void *inEvent, uint32_t inName, uint32_t inType, size_t inSize,
+                          const void *inDataPtr)
+{
+    if (inEvent == NULL || (inSize > 0 && inDataPtr == NULL)) {
+        return EDEN_PARAM_ERR;
+    }
+
+    void *copy = NULL;
+    if (inSize > 0) {
+        copy = malloc(inSize);
+        if (copy == NULL) {
+            return EDEN_PARAM_ERR;
+        }
+        memcpy(copy, inDataPtr, inSize);
+    }
+
+    pthread_mutex_lock(&s_carbon_lock);
+    EdenCarbonEventNode *ev = carbon_find_event_locked(inEvent);
+    if (ev == NULL) {
+        pthread_mutex_unlock(&s_carbon_lock);
+        free(copy);
+        return EDEN_PARAM_ERR;
+    }
+
+    EdenEventParamNode *node = ev->params;
+    while (node != NULL) {
+        if (node->name == inName) {
+            free(node->data);
+            node->type = inType;
+            node->size = inSize;
+            node->data = copy;
+            pthread_mutex_unlock(&s_carbon_lock);
+            return EDEN_NO_ERR;
+        }
+        node = node->next;
+    }
+
+    EdenEventParamNode *fresh = (EdenEventParamNode *)calloc(1, sizeof(*fresh));
+    if (fresh == NULL) {
+        pthread_mutex_unlock(&s_carbon_lock);
+        free(copy);
+        return EDEN_PARAM_ERR;
+    }
+    fresh->name = inName;
+    fresh->type = inType;
+    fresh->size = inSize;
+    fresh->data = copy;
+    fresh->next = ev->params;
+    ev->params = fresh;
+    pthread_mutex_unlock(&s_carbon_lock);
+    return EDEN_NO_ERR;
+}
+
 int32_t GetEventParameter(void *inEvent, uint32_t inName, uint32_t inDesiredType,
                           uint32_t *outActualType, size_t inBufferSize, size_t *outActualSize,
                           void *outData)
 {
-    (void)inName;
-    (void)inDesiredType;
-    (void)outActualType;
-    (void)inBufferSize;
-    (void)outActualSize;
-    (void)outData;
     if (inEvent == NULL) {
         return EDEN_PARAM_ERR;
     }
+    if (outData == NULL && inBufferSize > 0) {
+        return EDEN_PARAM_ERR;
+    }
+    if (inDesiredType == EDEN_TYPE_WILD_CARD && outData != NULL) {
+        return EDEN_PARAM_ERR;
+    }
+
+    pthread_mutex_lock(&s_carbon_lock);
+    EdenCarbonEventNode *ev = carbon_find_event_locked(inEvent);
+    if (ev == NULL) {
+        pthread_mutex_unlock(&s_carbon_lock);
+        return EDEN_PARAM_ERR;
+    }
+
+    EdenEventParamNode *node = ev->params;
+    while (node != NULL) {
+        if (node->name == inName) {
+            if (inDesiredType != EDEN_TYPE_WILD_CARD && inDesiredType != node->type) {
+                pthread_mutex_unlock(&s_carbon_lock);
+                return EDEN_ERR_AE_COERCION_FAIL;
+            }
+            if (outActualType != NULL) {
+                *outActualType = node->type;
+            }
+            if (outActualSize != NULL) {
+                *outActualSize = node->size;
+            }
+            if (outData != NULL && inBufferSize > 0 && node->size > 0 && node->data != NULL) {
+                size_t to_copy = (node->size < inBufferSize) ? node->size : inBufferSize;
+                memcpy(outData, node->data, to_copy);
+            }
+            pthread_mutex_unlock(&s_carbon_lock);
+            return EDEN_NO_ERR;
+        }
+        node = node->next;
+    }
+    pthread_mutex_unlock(&s_carbon_lock);
     return EDEN_EVENT_PARAM_NOT_FOUND;
+}
+
+int32_t CallNextEventHandler(void *inCallRef, void *inEvent)
+{
+    if (inCallRef == NULL || inEvent == NULL) {
+        return EDEN_EVENT_NOT_HANDLED_ERR;
+    }
+
+    EdenHandlerCallContext *ctx = (EdenHandlerCallContext *)inCallRef;
+    while (ctx->next_index < ctx->count) {
+        EdenDispatchEntry entry = ctx->entries[ctx->next_index++];
+
+        pthread_mutex_lock(&s_carbon_lock);
+        Boolean alive = carbon_handler_installed_locked(entry.handler_ref);
+        pthread_mutex_unlock(&s_carbon_lock);
+
+        if (!alive || entry.proc == NULL) {
+            continue;
+        }
+
+        int32_t rc = entry.proc(inCallRef, inEvent, entry.user_data);
+        if (rc != EDEN_EVENT_NOT_HANDLED_ERR) {
+            return rc;
+        }
+    }
+    return EDEN_EVENT_NOT_HANDLED_ERR;
+}
+
+int32_t SendEventToEventTarget(void *inEvent, void *inTarget)
+{
+    if (inTarget == NULL) {
+        return EDEN_PARAM_ERR;
+    }
+    if (inEvent == NULL) {
+        return EDEN_EVENT_NOT_HANDLED_ERR;
+    }
+
+    EdenDispatchEntry *entries = NULL;
+    size_t count = 0;
+
+    pthread_mutex_lock(&s_carbon_lock);
+    EdenCarbonEventNode *ev = carbon_find_event_locked(inEvent);
+    if (ev == NULL) {
+        pthread_mutex_unlock(&s_carbon_lock);
+        return EDEN_EVENT_NOT_HANDLED_ERR;
+    }
+
+    EdenEventHandlerNode *h = s_event_handlers;
+    while (h != NULL) {
+        if (h->target == inTarget && carbon_event_matches_list(ev, h->num_types, h->types)) {
+            count++;
+        }
+        h = h->next;
+    }
+
+    if (count == 0) {
+        pthread_mutex_unlock(&s_carbon_lock);
+        return EDEN_EVENT_NOT_HANDLED_ERR;
+    }
+
+    entries = (EdenDispatchEntry *)malloc(count * sizeof(*entries));
+    if (entries == NULL) {
+        pthread_mutex_unlock(&s_carbon_lock);
+        return EDEN_PARAM_ERR;
+    }
+
+    size_t idx = 0;
+    h = s_event_handlers;
+    while (h != NULL && idx < count) {
+        if (h->target == inTarget && carbon_event_matches_list(ev, h->num_types, h->types)) {
+            entries[idx].handler_ref = (void *)h;
+            entries[idx].proc = (EdenEventHandlerProc)h->handler;
+            entries[idx].user_data = h->user_data;
+            idx++;
+        }
+        h = h->next;
+    }
+    if (ev->refcount < UINT32_MAX) {
+        ev->refcount++;
+    }
+    pthread_mutex_unlock(&s_carbon_lock);
+
+    EdenHandlerCallContext ctx;
+    ctx.target = inTarget;
+    ctx.entries = entries;
+    ctx.count = idx;
+    ctx.next_index = 0;
+
+    int32_t status = CallNextEventHandler((void *)&ctx, inEvent);
+    free(entries);
+    ReleaseEvent(inEvent);
+    return status;
 }
 
 int32_t RegisterEventHotKey(uint32_t inHotKeyCode, uint32_t inHotKeyModifiers,
@@ -887,6 +1231,7 @@ void ReleaseEvent(void *inEvent)
     if (inEvent == NULL) {
         return;
     }
+    EdenCarbonEventNode *to_free = NULL;
     pthread_mutex_lock(&s_carbon_lock);
     EdenCarbonEventNode **pp = &s_carbon_events;
     while (*pp != NULL) {
@@ -896,13 +1241,17 @@ void ReleaseEvent(void *inEvent)
                 ev->refcount--;
             } else {
                 *pp = ev->next;
-                free(ev);
+                to_free = ev;
             }
             break;
         }
         pp = &(*pp)->next;
     }
     pthread_mutex_unlock(&s_carbon_lock);
+    if (to_free != NULL) {
+        carbon_free_event_params(to_free);
+        free(to_free);
+    }
 }
 
 int32_t AEProcessEvent(void *inEvent)
