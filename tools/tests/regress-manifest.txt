@@ -268,3 +268,4 @@ tier1 | APP-TRANSMISSION-5-nib-connector | arm64 | sh tools/tests/HB-APP-transmi
 tier1 | APP-FIREFOX-5-rlimit-nofile | arm64 | sh tools/tests/HB-APP-firefox-5-rlimit-nofile-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-ITERM2-FSEVENTS-2 | arm64 | sh tools/tests/HB-APP-vscodium-iterm2-fsevents-2-gate.sh --arch {ARCH}
 tier1 | P1-HW-3-hda-laptop | arm64 | sh tools/tests/HB-P1-HW-3-hda-laptop-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-CGDISPLAY-2 | arm64 | sh tools/tests/HB-APP-shared-cgdisplay-mode-gate.sh --arch {ARCH}

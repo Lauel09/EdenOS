@@ -31,6 +31,7 @@
 #import <Onyx2D/O2Context_builtin.h>
 #import <CoreFoundation/CFMachPort.h>
 #import <CoreFoundation/CFBundle.h>
+#import <CoreFoundation/CFRuntime.h>
 #import <WindowServer/message.h>
 #import <WindowServer/rpc.h>
 #include <dlfcn.h>
@@ -79,6 +80,89 @@ extern int SLSGetOnlineDisplayList(unsigned int maxDisplays, void *list, unsigne
 extern bool SLDisplayIsMain(unsigned int display);
 extern bool SLDisplayIsActive(unsigned int display);
 extern bool SLDisplayIsOnline(unsigned int display);
+extern int SLSGetDisplayBackingScaleFactor(unsigned int display, double *outScale);
+extern int SLSSetDisplayMode(unsigned int display, unsigned int width, unsigned int height);
+
+/* Public IOKit display mode flag bits (IOGraphicsTypes.h) */
+#define kCGDisplayModeValidFlag 0x00000001u
+#define kCGDisplayModeSafeFlag 0x00000002u
+#define kCGDisplayModeDefaultFlag 0x00000004u
+#define kCGDisplayModeUsableForDesktopGUIFlag 0x02000000u
+
+typedef struct __CGDisplayModeObj {
+    CFRuntimeBase base;
+    size_t width;
+    size_t height;
+    size_t pixelWidth;
+    size_t pixelHeight;
+    uint32_t depth;
+    double refresh;
+    uint32_t flags;
+    int32_t ioDisplayModeID;
+} CGDisplayModeObj;
+
+static void cgDisplayModeFinalize(CFTypeRef cf) {
+    (void)cf;
+}
+
+static const CFRuntimeClass kCGDisplayModeClass = {
+    .version = 0,
+    .className = "CGDisplayMode",
+    .finalize = cgDisplayModeFinalize,
+};
+
+static CFTypeID sCGDisplayModeTypeID = _kCFRuntimeNotATypeID;
+static pthread_once_t sCGDisplayModeTypeOnce = PTHREAD_ONCE_INIT;
+
+static void cgDisplayModeRegisterClass(void) {
+    sCGDisplayModeTypeID = _CFRuntimeRegisterClass(&kCGDisplayModeClass);
+}
+
+CFTypeID CGDisplayModeGetTypeID(void) {
+    pthread_once(&sCGDisplayModeTypeOnce, cgDisplayModeRegisterClass);
+    return sCGDisplayModeTypeID;
+}
+
+static int32_t cgDisplayModeIDForSize(size_t width, size_t height) {
+    int32_t modeID = (int32_t)(((width & 0x3FFFu) << 16) | (height & 0xFFFFu));
+    return (modeID != 0) ? modeID : 1;
+}
+
+static CGDisplayModeRef cgDisplayModeCreate(size_t width, size_t height, double scale,
+                                            uint32_t depth, double refresh, uint32_t flags) {
+    if (width == 0 || height == 0) {
+        return NULL;
+    }
+    if (!isfinite(scale) || scale <= 0.0) {
+        scale = 1.0;
+    }
+    CFTypeID typeID = CGDisplayModeGetTypeID();
+    if (typeID == _kCFRuntimeNotATypeID) {
+        return NULL;
+    }
+    CGDisplayModeObj *mode = (CGDisplayModeObj *)_CFRuntimeCreateInstance(
+        kCFAllocatorDefault, typeID, sizeof(CGDisplayModeObj) - sizeof(CFRuntimeBase), NULL);
+    if (mode == NULL) {
+        return NULL;
+    }
+    size_t pixelWidth = (size_t)llround((double)width * scale);
+    size_t pixelHeight = (size_t)llround((double)height * scale);
+    if (pixelWidth < width) {
+        pixelWidth = width;
+    }
+    if (pixelHeight < height) {
+        pixelHeight = height;
+    }
+    mode->width = width;
+    mode->height = height;
+    mode->pixelWidth = pixelWidth;
+    mode->pixelHeight = pixelHeight;
+    mode->depth = depth;
+    mode->refresh = refresh;
+    mode->flags = flags;
+    mode->ioDisplayModeID = cgDisplayModeIDForSize(width, height);
+    return (CGDisplayModeRef)mode;
+}
 
 // make a RPC to WindowServer with optional reply (legacy non-display paths)
 kern_return_t _windowServerRPC(void *data, size_t len, void *replyBuf, int *replyLen);
@@ -544,14 +628,22 @@ CGError CGDisplaySetStereoOperation(CGDirectDisplayID display, boolean_t stereo,
 }
 
 CGError CGConfigureDisplayWithDisplayMode(CGDisplayConfigRef config, CGDirectDisplayID display, CGDisplayModeRef mode, CFDictionaryRef options) {
-    if(config == NULL || config->inner == NULL || display == kCGNullDirectDisplay)
+    (void)options;
+    if (config == NULL || config->inner == NULL || display == kCGNullDirectDisplay || mode == NULL) {
         return kCGErrorIllegalArgument;
+    }
 
+    const CGDisplayModeObj *m = (const CGDisplayModeObj *)mode;
     struct _CGDispCfgMode op = {
         .opcode = CGDISPCFG_MODE,
         .display = display,
     };
-    memcpy(&op.mode, mode, sizeof(struct CGDisplayMode));
+    op.mode.refcount = 1;
+    op.mode.width = (uint32_t)m->width;
+    op.mode.height = (uint32_t)m->height;
+    op.mode.depth = m->depth;
+    op.mode.refresh = (float)m->refresh;
+    op.mode.flags = m->flags;
 
     void *_inner = realloc(config->inner, config->inner->length + sizeof(op));
     if(_inner == NULL)
@@ -718,12 +810,102 @@ uint32_t CGDisplayVendorNumber(CGDirectDisplayID display) {
 }
 
 // Registering for Notification of Config Changes
-CGError CGDisplayRegisterReconfigurationCallback(CGDisplayReconfigurationCallBack callback, void *userInfo) {
-    return kCGErrorFailure; // FIXME: not yet implemented
+typedef struct {
+    CGDisplayReconfigurationCallBack callback;
+    void *userInfo;
+} CGReconfigCallbackEntry;
+
+static pthread_mutex_t sReconfigLock = PTHREAD_MUTEX_INITIALIZER;
+static CGReconfigCallbackEntry *sReconfigCallbacks = NULL;
+static size_t sReconfigCount = 0;
+static size_t sReconfigCapacity = 0;
+
+static void cgFireReconfigurationCallbacks(CGDirectDisplayID display,
+                                           CGDisplayChangeSummaryFlags flags) {
+    CGReconfigCallbackEntry stackBuf[32];
+    CGReconfigCallbackEntry *snapshot = stackBuf;
+    size_t count = 0;
+
+    pthread_mutex_lock(&sReconfigLock);
+    count = sReconfigCount;
+    if (count > 0) {
+        if (count > 32) {
+            snapshot = (CGReconfigCallbackEntry *)malloc(count * sizeof(CGReconfigCallbackEntry));
+            if (snapshot == NULL) {
+                pthread_mutex_unlock(&sReconfigLock);
+                return;
+            }
+        }
+        memcpy(snapshot, sReconfigCallbacks, count * sizeof(CGReconfigCallbackEntry));
+    }
+    pthread_mutex_unlock(&sReconfigLock);
+
+    for (size_t i = 0; i < count; i++) {
+        if (snapshot[i].callback != NULL) {
+            snapshot[i].callback(display, flags, snapshot[i].userInfo);
+        }
+    }
+
+    if (snapshot != stackBuf) {
+        free(snapshot);
+    }
 }
 
-CGError CGDisplayRemoveReconfigurationCallback(CGDisplayReconfigurationCallBack callback, void *userInfo) {
-    return kCGErrorFailure; // FIXME: not yet implemented
+CGError CGDisplayRegisterReconfigurationCallback(CGDisplayReconfigurationCallBack callback,
+                                                 void *userInfo) {
+    if (callback == NULL) {
+        return kCGErrorIllegalArgument;
+    }
+
+    pthread_mutex_lock(&sReconfigLock);
+    for (size_t i = 0; i < sReconfigCount; i++) {
+        if (sReconfigCallbacks[i].callback == callback &&
+            sReconfigCallbacks[i].userInfo == userInfo) {
+            pthread_mutex_unlock(&sReconfigLock);
+            return kCGErrorSuccess;
+        }
+    }
+    if (sReconfigCount == sReconfigCapacity) {
+        size_t nextCap = (sReconfigCapacity == 0) ? 8 : (sReconfigCapacity * 2);
+        CGReconfigCallbackEntry *grown = (CGReconfigCallbackEntry *)realloc(
+            sReconfigCallbacks, nextCap * sizeof(CGReconfigCallbackEntry));
+        if (grown == NULL) {
+            pthread_mutex_unlock(&sReconfigLock);
+            return kCGErrorFailure;
+        }
+        sReconfigCallbacks = grown;
+        sReconfigCapacity = nextCap;
+    }
+    sReconfigCallbacks[sReconfigCount].callback = callback;
+    sReconfigCallbacks[sReconfigCount].userInfo = userInfo;
+    sReconfigCount++;
+    pthread_mutex_unlock(&sReconfigLock);
+    return kCGErrorSuccess;
+}
+
+CGError CGDisplayRemoveReconfigurationCallback(CGDisplayReconfigurationCallBack callback,
+                                               void *userInfo) {
+    /* Verified on host macOS: removing NULL or an absent (callback, userInfo)
+     * pair returns kCGErrorSuccess (0). */
+    if (callback == NULL) {
+        return kCGErrorSuccess;
+    }
+
+    pthread_mutex_lock(&sReconfigLock);
+    for (size_t i = 0; i < sReconfigCount; i++) {
+        if (sReconfigCallbacks[i].callback == callback &&
+            sReconfigCallbacks[i].userInfo == userInfo) {
+            size_t tail = sReconfigCount - i - 1;
+            if (tail > 0) {
+                memmove(&sReconfigCallbacks[i], &sReconfigCallbacks[i + 1],
+                        tail * sizeof(CGReconfigCallbackEntry));
+            }
+            sReconfigCount--;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&sReconfigLock);
+    return kCGErrorSuccess;
 }
 
 // Retrieving Display Parameters -- backed by SkyLight (/dev/fb runtime geometry)
@@ -741,141 +923,176 @@ size_t CGDisplayPixelsWide(CGDirectDisplayID display) {
     return rect.size.width;
 }
 
-// Creating and Managing Display Modes
+// Creating and Managing Display Modes -- backed by SkyLight
 CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { {kCGDisplayCopyDisplayMode, 4} };
-    data.val1 = display;
-    struct {
-        struct wsRPCBase base;
-        struct CGDisplayMode mode;
-    } reply;
-    int len = sizeof(reply);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &reply, &len);
-    if(ret == KERN_SUCCESS) {
-        if(reply.base.len > 0) {
-            struct CGDisplayMode *ret = calloc(sizeof(struct CGDisplayMode), 1);
-            if(ret) {
-                memcpy(ret, &reply.mode, sizeof(struct CGDisplayMode));
-                // we don't retain ret because it already has a refcount from WS
-            }
-            return ret;
-        }
+    if (display == kCGNullDirectDisplay) {
+        display = CGMainDisplayID();
     }
-    return NULL;
+    if (display == kCGNullDirectDisplay || !SLDisplayIsOnline((unsigned int)display)) {
+        return NULL;
+    }
+    CGRect bounds = SLDisplayBounds((unsigned int)display);
+    if (bounds.size.width <= 0.0 || bounds.size.height <= 0.0) {
+        return NULL;
+    }
+    double scale = 1.0;
+    if (SLSGetDisplayBackingScaleFactor((unsigned int)display, &scale) != kCGErrorSuccess ||
+        !isfinite(scale) || scale <= 0.0) {
+        scale = 1.0;
+    }
+    size_t width = (size_t)llround(bounds.size.width);
+    size_t height = (size_t)llround(bounds.size.height);
+    uint32_t flags = kCGDisplayModeValidFlag | kCGDisplayModeSafeFlag |
+                     kCGDisplayModeDefaultFlag | kCGDisplayModeUsableForDesktopGUIFlag;
+    return cgDisplayModeCreate(width, height, scale, 32u, 60.0, flags);
 }
 
 CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID display, CFDictionaryRef options) {
-    struct wsRPCSimple data = { {kCGDisplayCopyAllDisplayModes, 4} };
-    data.val1 = display;
-    struct {
-        struct wsRPCBase base;
-        struct CGDisplayMode mode[32];
-    } reply;
-    int len = sizeof(reply);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &reply, &len);
-    if(ret == KERN_SUCCESS) {
-        if(reply.base.len > 0) {
-            CFMutableArrayRef entries = CFArrayCreateMutable(NULL, 
-                    reply.base.len / sizeof(struct CGDisplayMode), NULL);
-            for(int i = 0; i < reply.base.len / sizeof(struct CGDisplayMode); ++i) {
-                struct CGDisplayMode *entry = calloc(sizeof(struct CGDisplayMode), 1);
-                if(entry) {
-                    memcpy(entry, &reply.mode[i], sizeof(struct CGDisplayMode));
-                    // we don't retain entry because it already has a refcount from WS
-                    CFArrayAppendValue(entries, entry);
-                }
-            }
-            CFRetain(entries);
-            return entries;
+    (void)options;
+    if (display == kCGNullDirectDisplay) {
+        display = CGMainDisplayID();
+    }
+    if (display == kCGNullDirectDisplay || !SLDisplayIsOnline((unsigned int)display)) {
+        return NULL;
+    }
+    CGDisplayModeRef current = CGDisplayCopyDisplayMode(display);
+    if (current == NULL) {
+        return NULL;
+    }
+    const CGDisplayModeObj *curObj = (const CGDisplayModeObj *)current;
+    size_t curW = curObj->width;
+    size_t curH = curObj->height;
+    double scale = (curW > 0) ? ((double)curObj->pixelWidth / (double)curW) : 1.0;
+
+    CFMutableArrayRef entries = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (entries == NULL) {
+        CGDisplayModeRelease(current);
+        return NULL;
+    }
+    CFArrayAppendValue(entries, current);
+    CGDisplayModeRelease(current);
+
+    static const struct {
+        size_t w;
+        size_t h;
+    } kStandardModes[] = {
+        {1280, 800},
+        {1280, 720},
+        {1440, 900},
+        {1680, 1050},
+        {1920, 1080},
+    };
+    const uint32_t extraFlags =
+        kCGDisplayModeValidFlag | kCGDisplayModeSafeFlag | kCGDisplayModeUsableForDesktopGUIFlag;
+    const size_t stdCount = sizeof(kStandardModes) / sizeof(kStandardModes[0]);
+    for (size_t i = 0; i < stdCount; i++) {
+        if (kStandardModes[i].w == curW && kStandardModes[i].h == curH) {
+            continue;
+        }
+        CGDisplayModeRef extra = cgDisplayModeCreate(kStandardModes[i].w, kStandardModes[i].h,
+                                                     scale, 32u, 60.0, extraFlags);
+        if (extra != NULL) {
+            CFArrayAppendValue(entries, extra);
+            CGDisplayModeRelease(extra);
         }
     }
-    return NULL;
-
+    return entries;
 }
 
-CGError CGDisplaySetDisplayMode(CGDirectDisplayID display, CGDisplayModeRef mode, CFDictionaryRef options) {
-    if(mode == NULL)
+CGError CGDisplaySetDisplayMode(CGDirectDisplayID display, CGDisplayModeRef mode,
+                                CFDictionaryRef options) {
+    (void)options;
+    if (mode == NULL || display == kCGNullDirectDisplay ||
+        !SLDisplayIsOnline((unsigned int)display)) {
         return kCGErrorIllegalArgument;
-
-    struct {
-        struct wsRPCBase base;
-        uint32_t display;
-        struct CGDisplayMode mode;
-    } data = {
-        .base = { kCGDisplaySetDisplayMode, 4 + sizeof(struct CGDisplayMode) }
-    };
-
-    data.display = display;
-    memcpy(&data.mode, mode, sizeof(data.mode));
-
-    struct wsRPCSimple reply = {0};
-    int len = sizeof(reply);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &reply, &len);
-
-    if(ret == KERN_SUCCESS) {
-        return reply.val1;
     }
-    return kCGErrorFailure;
+    const CGDisplayModeObj *m = (const CGDisplayModeObj *)mode;
+    if (m->width == 0 || m->height == 0) {
+        return kCGErrorIllegalArgument;
+    }
+
+    int rc = SLSSetDisplayMode((unsigned int)display, (unsigned int)m->width,
+                               (unsigned int)m->height);
+    if (rc != kCGErrorSuccess) {
+        return (CGError)rc;
+    }
+
+    cgFireReconfigurationCallbacks(display, kCGDisplayBeginConfigurationFlag);
+    cgFireReconfigurationCallbacks(display,
+                                   kCGDisplaySetModeFlag | kCGDisplayDesktopShapeChangedFlag);
+    return kCGErrorSuccess;
 }
 
 CGDisplayModeRef CGDisplayModeRetain(CGDisplayModeRef mode) {
-    if(mode != NULL) {
-        int one = 1;
-        __sync_fetch_and_add(&(mode->refcount), one);
+    if (mode == NULL) {
+        return NULL;
     }
-    return mode;
+    return (CGDisplayModeRef)CFRetain(mode);
 }
 
 void CGDisplayModeRelease(CGDisplayModeRef mode) {
-    if(mode == NULL)
-        return;
-
-    int one = 1;
-    int count = __sync_fetch_and_sub(&(mode->refcount), one);
-
-    if(count == 1) // we just released the last ref
-        free(mode);
+    if (mode != NULL) {
+        CFRelease(mode);
+    }
 }
 
 // Getting Information About a Display Mode
 size_t CGDisplayModeGetWidth(CGDisplayModeRef mode) {
-    if(mode == NULL)
+    if (mode == NULL) {
         return 0;
-    return mode->width;
+    }
+    return ((const CGDisplayModeObj *)mode)->width;
 }
 
 size_t CGDisplayModeGetHeight(CGDisplayModeRef mode) {
-    if(mode == NULL)
+    if (mode == NULL) {
         return 0;
-    return mode->height;
+    }
+    return ((const CGDisplayModeObj *)mode)->height;
+}
+
+size_t CGDisplayModeGetPixelWidth(CGDisplayModeRef mode) {
+    if (mode == NULL) {
+        return 0;
+    }
+    return ((const CGDisplayModeObj *)mode)->pixelWidth;
+}
+
+size_t CGDisplayModeGetPixelHeight(CGDisplayModeRef mode) {
+    if (mode == NULL) {
+        return 0;
+    }
+    return ((const CGDisplayModeObj *)mode)->pixelHeight;
 }
 
 double CGDisplayModeGetRefreshRate(CGDisplayModeRef mode) {
-    if(mode == NULL)
-        return 0;
-    return mode->refresh;
+    if (mode == NULL) {
+        return 0.0;
+    }
+    return ((const CGDisplayModeObj *)mode)->refresh;
 }
 
 uint32_t CGDisplayModeGetIOFlags(CGDisplayModeRef mode) {
-    if(mode == NULL)
+    if (mode == NULL) {
         return 0;
-    return mode->flags;
+    }
+    return ((const CGDisplayModeObj *)mode)->flags;
 }
 
 int32_t CGDisplayModeGetIODisplayModeID(CGDisplayModeRef mode) {
-    return 0;
+    if (mode == NULL) {
+        return 0;
+    }
+    return ((const CGDisplayModeObj *)mode)->ioDisplayModeID;
 }
 
 bool CGDisplayModeIsUsableForDesktopGUI(CGDisplayModeRef mode) {
-    if(mode == NULL)
+    if (mode == NULL) {
         return false;
-    if(mode->width >= 1024 && mode->height >= 768 && mode->depth >= 24)
-        return true;
-    return false;
-}
-
-CFTypeID CGDisplayModeGetTypeID(void) {
-    return 0; // FIXME
+    }
+    const CGDisplayModeObj *m = (const CGDisplayModeObj *)mode;
+    return (m->flags & kCGDisplayModeUsableForDesktopGUIFlag) != 0 && m->width >= 640 &&
+           m->height >= 480 && m->depth >= 24;
 }
 
 // Adjusting the Display Gamma
