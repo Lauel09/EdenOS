@@ -9,6 +9,7 @@
 #
 # Usage: tools/build-pdfium-upstream.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 BREW_PREFIX=""
 if command -v brew >/dev/null 2>&1; then
@@ -28,7 +29,7 @@ TARBALLS="$THIRD_PARTY/tarballs"
 
 TC="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 [ -x "$TC/usr/bin/clang" ] || TC="$BUILD_ROOT/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
-HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
+HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 
 OPENJPEG_VER="2.5.4"
 OPENJPEG_URL="https://github.com/uclouvain/openjpeg/archive/refs/tags/v${OPENJPEG_VER}.tar.gz"

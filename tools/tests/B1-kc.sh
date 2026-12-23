@@ -22,4 +22,9 @@ fi
 _magic=$(od -An -tx1 -N4 "$TMP" | tr -d ' \n')
 [ "$_magic" = cffaedfe ] || { echo "B1-kc: FAIL bad magic $_magic" >&2; exit 1; }
 mv -f "$TMP" "$KC"
-echo "B1-kc: PASS $KC $(shasum -a 256 "$KC" | cut -c1-16) from $KEXTDIR"
+if command -v shasum >/dev/null 2>&1; then
+    _kc_sha=$(shasum -a 256 "$KC" | cut -c1-16)
+else
+    _kc_sha=$(sha256sum "$KC" | cut -c1-16)
+fi
+echo "B1-kc: PASS $KC $_kc_sha from $KEXTDIR"

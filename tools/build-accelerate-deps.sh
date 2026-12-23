@@ -13,6 +13,7 @@
 #
 # Usage: tools/build-accelerate-deps.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 BREW_PREFIX=""
 if command -v brew >/dev/null 2>&1; then
@@ -30,7 +31,7 @@ BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 UPSTREAM_DIR="$BUILD_ROOT/upstream-src"
 SLEEF_SRC="$UPSTREAM_DIR/sleef"
 EIGEN_SRC="$UPSTREAM_DIR/eigen"
-HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
+HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 
 SLEEF_REPO="https://github.com/shibatch/sleef.git"
 SLEEF_TAG="3.8"

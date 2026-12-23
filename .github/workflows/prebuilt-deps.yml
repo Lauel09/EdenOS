@@ -1,0 +1,105 @@
+name: Prebuilt upstream deps publish
+
+# Compiles heavy upstream monoliths and Swift runtime/overlays directly on
+# GitHub Actions CI and publishes verified .tar.zst + .sha256 archives to the
+# `prebuilt-deps` GitHub Release on Lauel09/EdenOS so local machines never have
+# to compile monoliths from scratch just to populate the cache.
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: Target architecture to build and publish
+        required: false
+        default: all
+        type: choice
+        options: [all, arm64, amd64]
+      packages:
+        description: Space-separated package list (or 'all')
+        required: false
+        default: all
+        type: string
+      clobber:
+        description: Overwrite existing release assets with the same name
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: prebuilt-deps-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: prebuilt-deps (${{ matrix.target_arch }} on ${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, label: macos-arm64, target_arch: arm64 }
+          - { os: ubuntu-latest, label: linux-x86_64, target_arch: amd64 }
+    if: >-
+      inputs.arch == 'all' ||
+      inputs.arch == matrix.target_arch
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup host prerequisites
+        run: |
+          sh tools/setup-host.sh --install
+
+      - name: Fetch or restore Default.xctoolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sh tools/build/bootstrap-toolchain.sh ../build
+
+      - name: Build base sysroot (SDK + Libsystem + CoreFoundation)
+        run: |
+          PRESET="${{ matrix.target_arch }}"
+          [ "$PRESET" = "amd64" ] && PRESET="x86_64"
+          cmake --preset "$PRESET"
+          cmake --build --preset "$PRESET" --target sysroot
+
+      - name: Build prebuilt monoliths from source into prebuilt-cache
+        env:
+          EDEN_PREBUILT_FROM_SOURCE: "1"
+          BUILD_ROOT: ${{ github.workspace }}/../build
+        run: |
+          set -eu
+          ARCH="${{ matrix.target_arch }}"
+          PKGS="${{ inputs.packages }}"
+          if [ "$PKGS" = "all" ]; then
+            PKGS="cups swift-core swift-string-processing llvm-libs swiftshader upstream-opengl jsc pdfium-upstream"
+            if [ "$ARCH" = "arm64" ]; then
+              PKGS="$PKGS wpewebkit-deps wpewebkit-media wpewebkit"
+            fi
+          fi
+          for pkg in $PKGS; do
+            script="tools/build-${pkg}.sh"
+            if [ ! -f "$script" ]; then
+              echo "::warning::skipping unknown package script $script"
+              continue
+            fi
+            echo "==> Building $script (--arch $ARCH)"
+            sh "$script" --arch "$ARCH" --from-source
+          done
+          ls -lh ../build/prebuilt-cache/
+
+      - name: Publish verified archives directly to GitHub Release (prebuilt-deps)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ROOT: ${{ github.workspace }}/../build
+        run: |
+          FLAGS=""
+          if [ "${{ inputs.clobber }}" = "true" ]; then
+            FLAGS="--clobber"
+          fi
+          sh tools/publish-prebuilt-cache.sh $FLAGS

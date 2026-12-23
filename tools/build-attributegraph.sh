@@ -9,6 +9,7 @@
 #   tools/build-attributegraph.sh [--arch arm64|amd64|both]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -42,7 +43,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
-SDK=$(xcrun --show-sdk-path)
+SDK="${SDK:-$(eden_find_sdk)}"
 SWIFT_SRC="$BUILD/swift-src"
 AG_ROOT="$ROOT/Frameworks/AttributeGraph"
 OAG_SRC="$AG_ROOT/OpenAttributeGraph/Sources"
@@ -217,7 +218,7 @@ build_arch() {
     local oag_swift_files
     oag_swift_files=$(find "$OAG_SRC/OpenAttributeGraph" -name '*.swift' | sort)
 
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -no-verify-emitted-module-interface \
         -swift-version 5 \
         -module-name AttributeGraph \
@@ -249,7 +250,7 @@ build_arch() {
     local shims_swift_files
     shims_swift_files=$(find "$OAG_SRC/OpenAttributeGraphShims" -name '*.swift' ! -path '*/Adapter/*' ! -name 'DebugClient.swift' ! -name 'Graph+Debug.swift' ! -name 'Metadata+Debug.swift' | sort)
 
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -no-verify-emitted-module-interface \
         -swift-version 5 \
         -module-name OpenAttributeGraphShims \

@@ -31,7 +31,7 @@
 #
 # Default download location:
 #   $EDEN_TOOLCHAIN_BASE_URL (default
-#   https://github.com/Lauel09/eden-os/releases/download)
+#   https://github.com/Lauel09/EdenOS/releases/download)
 #     /toolchain-<rev>/eden-toolchain-<rev>-<host>.tar.xz
 #
 # Exit status: 0 = installed, 1 = fetch/install failure, 2 = usage error.
@@ -123,7 +123,7 @@ else
     if have xz; then EXT=tar.xz; else EXT=tar.gz; fi
     ARCHIVE=eden-toolchain-$REV-$HOST_TAG.$EXT
     if [ -z "$URL" ]; then
-        BASE=${EDEN_TOOLCHAIN_BASE_URL:-https://github.com/Lauel09/eden-os/releases/download}
+        BASE=${EDEN_TOOLCHAIN_BASE_URL:-https://github.com/Lauel09/EdenOS/releases/download}
         URL=$BASE/toolchain-$REV/$ARCHIVE
     fi
     ARCHIVE_PATH=$WORK/$ARCHIVE

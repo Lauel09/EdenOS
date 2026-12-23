@@ -25,24 +25,36 @@ isolated fleet worktrees, including the shared `../build/ccache` cache).
 * OpenSSL development headers
 * libxml2, zlib
 
-### macOS (Apple Silicon — primary target)
+### macOS & Linux Quick Start (From Scratch)
 
-Install the build tools with Homebrew:
-
-```sh
-brew install bmake cmake ninja ccache make openssl@3
-```
-
-A full Xcode installation is not required, but the Command Line Tools must be
-installed (`xcode-select --install`). The tree's yacc/lex shims fall back to
-Homebrew `bison`/`flex` when present.
-
-#### Quick start (unified CMake + Ninja + `ccache`, arm64)
+Bootstrap host prerequisites once on either macOS (Homebrew + Command Line Tools)
+or Linux (`apt`/`dnf` + official `swift.org` Swift toolchain):
 
 ```sh
 cd /path/to/EdenOS
+tools/setup-host.sh --install    # installs missing host tools
+tools/setup-host.sh --check      # verifies host environment
+```
+
+#### Unified CMake + Ninja + `ccache` build (arm64 or x86_64)
+
+`cmake --preset` automatically runs `tools/build/bootstrap-toolchain.sh`, which
+fetches the CI-published `Default.xctoolchain` bundle for your host (`macos-arm64`
+or `linux-x86_64`) from GitHub Releases before falling back to a source build:
+
+```sh
 cmake --preset arm64
-cmake --build --preset arm64 --target sysroot
+cmake --build --preset arm64 --target sysroot   # core bootable OS (kernel + libc + core FW + BSD)
+cmake --build --preset arm64 --target desktop   # full desktop + SwiftUI + upstream monoliths (uses prebuilt-cache)
+cmake --build --preset arm64 --target boot-gate # arm64 QEMU boot gate (R1-R9)
+```
+
+For `x86_64` (`amd64`):
+
+```sh
+cmake --preset x86_64
+cmake --build --preset x86_64 --target sysroot
+cmake --build --preset x86_64 --target desktop
 ```
 
 One-command cold-build + boot gate (wipes `../build/sysroot-arm64`,
@@ -63,12 +75,13 @@ cmake --build --preset arm64 --target B2-targets A12-targets A13-targets A14-tar
 cmake --build --preset arm64 --target boot-gate
 ```
 
-To build `x86_64` (kept intact for major milestones):
+#### CI-Published Toolchain & Prebuilt Monolith Releases
 
-```sh
-cmake --preset x86_64
-cmake --build --preset x86_64 --target sysroot
-```
+Heavy upstream monoliths (`prebuilt-deps`) and host toolchains (`toolchain-<rev>`)
+are compiled directly on GitHub Actions CI and published to GitHub Releases on
+`Lauel09/EdenOS`:
+- `.github/workflows/toolchain.yml` — builds and publishes `macos-arm64` and `linux-x86_64` `Default.xctoolchain` bundles.
+- `.github/workflows/prebuilt-deps.yml` — builds and publishes `arm64` and `amd64` `.tar.zst` + `.sha256` monolith archives consumed automatically by `tools/lib/prebuilt-cache.sh`.
 
 #### Legacy / staged `macbuild.sh` driver
 

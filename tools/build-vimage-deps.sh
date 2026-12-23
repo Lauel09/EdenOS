@@ -12,6 +12,7 @@
 #
 # Usage: tools/build-vimage-deps.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 export PATH="$PATH:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -19,7 +20,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 UPSTREAM_DIR="$BUILD_ROOT/upstream-src"
 LIBYUV_SRC="$UPSTREAM_DIR/libyuv"
-HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
+HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 
 LIBYUV_REPO="https://chromium.googlesource.com/libyuv/libyuv"
 LIBYUV_FALLBACK_REPO="https://github.com/lemenkov/libyuv.git"

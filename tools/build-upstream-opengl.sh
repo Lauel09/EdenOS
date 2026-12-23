@@ -15,6 +15,7 @@
 #
 # Usage: tools/build-upstream-opengl.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 BREW_PREFIX=""
 if command -v brew >/dev/null 2>&1; then
@@ -33,7 +34,7 @@ TARBALL_DIR="$THIRD_PARTY/tarballs"
 . "$ROOT/tools/lib/prebuilt-cache.sh"
 PYLIB="$THIRD_PARTY/.mesa-pylib"
 PYBIN_DIR="$THIRD_PARTY/.mesa-bin"
-HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
+HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 
 MESA_VER="${MESA_VER:-24.3.4}"

@@ -39,14 +39,41 @@ if [ ! -d "${SDK}/usr/include" ]; then
   cp -a "${SRCSDK}/." "${SDK}/"
 fi
 mkdir -p "${SDK}/usr/lib" "${SDK}/usr/local/lib/kernel" "${OBJ}"
-cp -f "$("${HOST_CC:-clang}" --print-resource-dir)"/lib/darwin/libclang_rt.osx.a \
-  "${SDK}/usr/lib/libclang_rt.osx.a"
-cp -f "$("${HOST_CC:-clang}" --print-resource-dir)"/lib/darwin/libclang_rt.cc_kext.a \
-  "${SDK}/usr/local/lib/kernel/libcc_kext.a"
+_TC_RES=$("${TC}/usr/bin/clang" --print-resource-dir 2>/dev/null || true)
+_HOST_CC_BIN=${HOST_CC:-$(command -v clang 2>/dev/null || echo /usr/bin/clang)}
+_HOST_CXX_BIN=${HOST_CXX:-$(command -v clang++ 2>/dev/null || echo /usr/bin/clang++)}
+_HOST_RES=$("${_HOST_CC_BIN}" --print-resource-dir 2>/dev/null || true)
+for _rt in \
+    "${_TC_RES}/lib/darwin/libclang_rt.osx.a" \
+    "${SRCSDK}/usr/lib/libclang_rt.osx.a" \
+    "${_HOST_RES}/lib/darwin/libclang_rt.osx.a"; do
+  if [ -f "$_rt" ]; then
+    cp -f "$_rt" "${SDK}/usr/lib/libclang_rt.osx.a"
+    break
+  fi
+done
+for _rt in \
+    "${_TC_RES}/lib/darwin/libclang_rt.cc_kext.a" \
+    "${SRCSDK}/usr/local/lib/kernel/libcc_kext.a" \
+    "${_HOST_RES}/lib/darwin/libclang_rt.cc_kext.a"; do
+  if [ -f "$_rt" ]; then
+    cp -f "$_rt" "${SDK}/usr/local/lib/kernel/libcc_kext.a"
+    break
+  fi
+done
 
-export PATH="${TC}/usr/bin:/opt/homebrew/bin:${PATH}"
-JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
-GMAKE="SHELL=/bin/bash gmake -C ${REPO}/Kernel/xnu LOGCOLORS=y MAKEJOBS=--jobs=${JOBS} PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 SDKVERSION=10.15 SRCROOT=${REPO}/Kernel/xnu MIGCOM=${TC}/usr/libexec/migcom MIG=${TC}/usr/bin/mig IIG=${TC}/usr/bin/iig CC=${_XNU_CC} CXX=${_XNU_CXX} UNIFDEF=${TC}/usr/bin/unifdef CTFCONVERT=${TC}/usr/bin/ctfconvert CTFMERGE=${TC}/usr/bin/ctfmerge CTFINSERT=${TC}/usr/bin/ctfinsert AR=${TC}/usr/bin/ar NM=${TC}/usr/bin/nm NMEDIT=${TC}/usr/bin/nmedit DSYMUTIL=${TC}/usr/bin/dsymutil LIPO=${TC}/usr/bin/lipo STRIP=${TC}/usr/bin/strip AS=${TC}/usr/bin/as AVAILABILITY_PL=${SDK}/usr/local/libexec/availability.pl AVAILABILITY_PL_PATH=${SDK}/usr/local/libexec/availability.pl XCRUN=env\\ DEVELOPER_DIR=${BUILD}/Developer\\ ${TC}/usr/bin/xcrun SDKROOT=macosx HOST_OS_VERSION=10.15 VERBOSE=YES DEVELOPER_DIR=/Library/Developer/CommandLineTools HOST_SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_SDKROOT_RESOLVED=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 HOST_CODESIGN_ALLOCATE=/bin/true LIBTOOL=${TC}/usr/bin/libtool KERNEL_CONFIGS=${KERNEL_CONFIG} ARCH_CONFIGS=X86_64 HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ HOST_LD="
+_GMAKE_BIN=$(command -v gmake 2>/dev/null || command -v make)
+if [ "$(uname -s)" = Darwin ]; then
+  _HOST_DEV_DIR=${DEVELOPER_DIR:-$(xcode-select -p 2>/dev/null || echo /Library/Developer/CommandLineTools)}
+  _HOST_SDKROOT=${HOST_SDKROOT:-${_HOST_DEV_DIR}/SDKs/MacOSX.sdk}
+  export PATH="${TC}/usr/bin:/opt/homebrew/bin:${PATH}"
+else
+  _HOST_DEV_DIR=${BUILD}/Developer
+  _HOST_SDKROOT=${HOST_SDKROOT:-${SDK}}
+  export PATH="${TC}/usr/bin:${PATH}"
+fi
+JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 8)}
+GMAKE="SHELL=/bin/bash ${_GMAKE_BIN} -C ${REPO}/Kernel/xnu LOGCOLORS=y MAKEJOBS=--jobs=${JOBS} PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 SDKVERSION=10.15 SRCROOT=${REPO}/Kernel/xnu MIGCOM=${TC}/usr/libexec/migcom MIG=${TC}/usr/bin/mig IIG=${TC}/usr/bin/iig CC=${_XNU_CC} CXX=${_XNU_CXX} UNIFDEF=${TC}/usr/bin/unifdef CTFCONVERT=${TC}/usr/bin/ctfconvert CTFMERGE=${TC}/usr/bin/ctfmerge CTFINSERT=${TC}/usr/bin/ctfinsert AR=${TC}/usr/bin/ar NM=${TC}/usr/bin/nm NMEDIT=${TC}/usr/bin/nmedit DSYMUTIL=${TC}/usr/bin/dsymutil LIPO=${TC}/usr/bin/lipo STRIP=${TC}/usr/bin/strip AS=${TC}/usr/bin/as AVAILABILITY_PL=${SDK}/usr/local/libexec/availability.pl AVAILABILITY_PL_PATH=${SDK}/usr/local/libexec/availability.pl XCRUN=env\\ DEVELOPER_DIR=${BUILD}/Developer\\ ${TC}/usr/bin/xcrun SDKROOT=macosx HOST_OS_VERSION=10.15 VERBOSE=YES DEVELOPER_DIR=${_HOST_DEV_DIR} HOST_SDKROOT=${_HOST_SDKROOT} HOST_SDKROOT_RESOLVED=${_HOST_SDKROOT} HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 HOST_CODESIGN_ALLOCATE=/bin/true LIBTOOL=${TC}/usr/bin/libtool KERNEL_CONFIGS=${KERNEL_CONFIG} ARCH_CONFIGS=X86_64 HOST_CC=${_HOST_CC_BIN} HOST_CXX=${_HOST_CXX_BIN} HOST_LD="
 
 # 1. Install x86_64 kernel headers into isolated out/amd64-sdk
 eval ${GMAKE} OBJROOT=${OBJ} DSTROOT=${SDK} SYMROOT=${OBJ}/sym BUILD_STATIC_LINK=1 MACHINE=x86_64 installhdrs

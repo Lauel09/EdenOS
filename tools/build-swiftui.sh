@@ -11,6 +11,7 @@
 #   tools/build-swiftui.sh [--arch arm64|amd64|both]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -44,7 +45,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${BUILD_ROOT:-${EDEN_BUILD_DIR:-$PARENT/build}}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
-SDK=$(xcrun --show-sdk-path)
+SDK="${SDK:-$(eden_find_sdk)}"
 
 SUICORE_ROOT="$ROOT/Frameworks/SwiftUICore"
 SUI_ROOT="$ROOT/Frameworks/SwiftUI"
@@ -191,7 +192,7 @@ build_arch() {
     # ------------------------------------------------------------------
     # 2. Compile SwiftUICore.framework (canonical module SwiftUICore)
     # ------------------------------------------------------------------
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -no-verify-emitted-module-interface \
         -swift-version 5 \
         -module-name SwiftUICore \
@@ -256,7 +257,7 @@ build_arch() {
     # ------------------------------------------------------------------
     # 3. Compile SwiftUI.framework (canonical module SwiftUI, re-exports SwiftUICore)
     # ------------------------------------------------------------------
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -no-verify-emitted-module-interface \
         -swift-version 5 \
         -module-name SwiftUI \

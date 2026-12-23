@@ -17,6 +17,7 @@
 #   tools/build-eden-swift-sdk.sh [--arch arm64|amd64|both]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -51,8 +52,8 @@ PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
 COORD="${EDEN_COORD_DIR:-$PARENT/coord}"
 LOCK="${EDEN_BUILDLOCK:-$COORD/buildlock}"
-HOST_SDK=$(xcrun --show-sdk-path)
-TAPI=$(xcrun --find tapi)
+HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
+TAPI=$(eden_find_tool tapi)
 
 OC_INC="$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include"
 OAG_SRC="$ROOT/Frameworks/AttributeGraph/OpenAttributeGraph/Sources"
@@ -88,7 +89,7 @@ check_zero_avx() {
     local label="$2"
     # Disassemble x86_64 and ensure zero AVX/AVX2/FMA vector instructions (ymm/zmm/vfmadd/vfnmadd/vfmsub/vfnmsub/vzeroupper/vbroadcast/vpbroadcast)
     local avx_hits
-    avx_hits=$(xcrun objdump -d --x86-asm-syntax=intel "$bin" 2>/dev/null | \
+    avx_hits=$("$(eden_find_tool llvm-objdump || eden_find_tool objdump)" -d --x86-asm-syntax=intel "$bin" 2>/dev/null | \
         grep -E '\b(ymm[0-9]+|zmm[0-9]+|vfmadd|vfnmadd|vfmsub|vfnmsub|vzeroupper|vzerouppers|vbroadcast|vpbroadcast|vmovdqu|vmovaps|vmovups|vmovapd|vmovupd|vaddps|vaddpd|vmulps|vmulpd|vpxor|vpadd|vpsub)\b' | \
         head -n 5 || true)
     if [ -n "$avx_hits" ]; then
@@ -469,7 +470,7 @@ struct SmokeEntry {
 }
 SWIFT
 
-    xcrun swiftc -O -parse-as-library \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library \
         -swift-version 5 \
         -cxx-interoperability-mode=default \
         -sdk "$sdk_dir" \

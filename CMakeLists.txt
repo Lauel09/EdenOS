@@ -113,6 +113,11 @@ endif()
 
 add_custom_target(sysroot ALL DEPENDS ${_sysroot_deps})
 
+# ----------------------------------------------------------------------------
+# Layer 4: Full desktop, upstream monoliths, and SwiftUI/WebKit stack
+# ----------------------------------------------------------------------------
+include(targets/60-desktop-stack)
+
 if(EDEN_TARGET_ARCH STREQUAL "arm64")
     add_custom_target(boot-gate
         COMMAND sh "${CMAKE_SOURCE_DIR}/tools/tests/A64-ladder.sh"

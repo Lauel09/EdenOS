@@ -57,20 +57,9 @@ jobs:
             ../build/Developer
             ../build/tmp
 
-      - name: Install build prerequisites (macOS)
-        if: runner.os == 'macOS'
+      - name: Setup host prerequisites
         run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install \
-            bmake cmake ninja make bison flex openssl@3 libxml2 zlib
-
-      - name: Install build prerequisites (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            bmake cmake ninja-build make bison flex clang lld \
-            libssl-dev libxml2-dev zlib1g-dev uuid-dev libarchive-dev \
-            libbz2-dev liblzma-dev pkg-config python3 xz-utils
+          sh tools/setup-host.sh --install --no-swift
 
       - name: Build the toolchain (Developer stage)
         env:

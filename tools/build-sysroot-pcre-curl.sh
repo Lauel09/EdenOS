@@ -12,6 +12,7 @@
 #
 # Usage: tools/build-sysroot-pcre-curl.sh [--arch arm64|amd64|both] [--only all|pcre|zstd|sqlite3|curl] [--clean]
 set -euo pipefail
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 BREW_PREFIX=""
 if command -v brew >/dev/null 2>&1; then
@@ -28,7 +29,7 @@ BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 . "$ROOT/tools/build/host-tools.sh"
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
-HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
+HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 EDEN_SDK_ARM64="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 EDEN_SDK_AMD64="$ROOT/out/amd64-sdk"
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}

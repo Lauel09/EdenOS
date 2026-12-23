@@ -11,6 +11,7 @@
 #
 # Usage: tools/build-cups.sh [--arch arm64|amd64|both] [--from-source] [--clean]
 set -euo pipefail
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 BREW_PREFIX="${HOMEBREW_PREFIX:-}"
 if [ -z "$BREW_PREFIX" ]; then
@@ -34,7 +35,7 @@ CUPS_REPO="https://github.com/OpenPrinting/cups.git"
 UPSTREAM_DIR="$BUILD_ROOT/upstream-src"
 CUPS_SRC="$UPSTREAM_DIR/cups"
 
-HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
+HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 TOOLCHAIN="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 if [ ! -x "$TOOLCHAIN/usr/bin/clang" ]; then
     TOOLCHAIN="$BUILD_ROOT/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"

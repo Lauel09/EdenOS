@@ -254,7 +254,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--list-checks", action="store_true")
+    ap.add_argument("--host-portability", action="store_true",
+                    help="audit tools/build-*.sh, kbuild-*.sh, and cmake/ for unguarded macOS host assumptions")
     args = ap.parse_args(argv)
+
+    if args.host_portability:
+        return scan_host_portability(args.root, args.json, args.quiet)
 
     if args.list_checks:
         for name, severity, _, kind, message in CHECKS:
@@ -271,6 +276,59 @@ def main(argv: list[str]) -> int:
                           "count": len(findings)}, indent=2))
     else:
         summarise(findings, args.quiet)
+    return 1 if findings else 0
+
+
+def scan_host_portability(root: str, as_json: bool, quiet: bool) -> int:
+    """Audit build scripts and CMake files for unguarded macOS-only host calls."""
+    import glob as _glob
+    patterns = [
+        ("unguarded-xcrun", re.compile(r"\bxcrun\b"),
+         "bare xcrun call (use tools/lib/toolchain-env.sh helpers instead)"),
+        ("hardcoded-clt", re.compile(r"/Library/Developer/CommandLineTools"),
+         "hardcoded /Library/Developer/CommandLineTools path outside Darwin guard"),
+    ]
+    targets = (
+        sorted(_glob.glob(os.path.join(root, "tools", "build-*.sh")))
+        + sorted(_glob.glob(os.path.join(root, "tools", "kbuild-*.sh")))
+        + sorted(_glob.glob(os.path.join(root, "cmake", "**", "*.cmake"), recursive=True))
+    )
+    findings = []
+    for path in targets:
+        rel = os.path.relpath(path, root)
+        in_darwin_guard = False
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            for lineno, raw in enumerate(f, 1):
+                stripped = raw.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                if 'uname -s' in stripped and 'Darwin' in stripped:
+                    in_darwin_guard = True
+                    continue
+                if in_darwin_guard and stripped in ("else", "fi"):
+                    in_darwin_guard = False
+                for check_name, rx, msg in patterns:
+                    if rx.search(stripped):
+                        # Allow guarded Darwin blocks or explicit $TC/usr/bin/xcrun
+                        if in_darwin_guard or "/usr/bin/xcrun" in stripped or "EDEN_XCRUN" in stripped:
+                            continue
+                        findings.append({
+                            "file": rel,
+                            "line": lineno,
+                            "check": check_name,
+                            "severity": "high",
+                            "message": msg,
+                            "snippet": stripped[:120],
+                        })
+    if as_json:
+        print(json.dumps({"root": root, "findings": findings, "count": len(findings)}, indent=2))
+    elif not quiet:
+        if not findings:
+            print("host-portability audit: PASS (0 findings)")
+        else:
+            for item in findings:
+                print(f"{item['file']}:{item['line']}: [{item['check']}] {item['message']}\n  {item['snippet']}")
+            print(f"host-portability audit: FAIL ({len(findings)} findings)")
     return 1 if findings else 0
 
 

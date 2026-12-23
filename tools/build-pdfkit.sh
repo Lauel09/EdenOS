@@ -8,6 +8,7 @@
 #   sh tools/build-pdfkit.sh [--arch arm64|amd64|both]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 BREW_PREFIX="${HOMEBREW_PREFIX:-}"
 if [ -z "$BREW_PREFIX" ]; then
@@ -60,11 +61,11 @@ TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xcto
 [ -x "$TC/usr/bin/clang" ] || TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
 CLANG="$TC/usr/bin/clang"
 LD64="$TC/usr/bin/ld64"
-APPLE_SDK=$(xcrun --show-sdk-path)
+APPLE_SDK="${SDK:-$(eden_find_sdk)}"
 OBJDUMP="$TC/usr/bin/llvm-objdump"
 [ -x "$OBJDUMP" ] || OBJDUMP=$(command -v llvm-objdump 2>/dev/null || true)
 [ -x "$OBJDUMP" ] || [ -z "$BREW_PREFIX" ] || [ ! -x "$BREW_PREFIX/opt/llvm/bin/llvm-objdump" ] || OBJDUMP="$BREW_PREFIX/opt/llvm/bin/llvm-objdump"
-[ -x "$OBJDUMP" ] || OBJDUMP=$(xcrun -f llvm-objdump 2>/dev/null || command -v objdump 2>/dev/null || true)
+[ -x "$OBJDUMP" ] || OBJDUMP=$(eden_find_tool llvm-objdump 2>/dev/null || command -v objdump 2>/dev/null || true)
 CCACHE_BIN=$(command -v ccache 2>/dev/null || true)
 
 SRC_DIR="$ROOT/Frameworks/PDFKit"

@@ -7,6 +7,7 @@
 #   sh tools/build-symbols.sh [--arch arm64|amd64|x86_64|both]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -41,7 +42,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-${BUILD_ROOT:-$PARENT/build}}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
-SDK=$(xcrun --show-sdk-path)
+SDK="${SDK:-$(eden_find_sdk)}"
 SYM_ROOT="$ROOT/Frameworks/Symbols"
 
 [ -f "$SYM_ROOT/Symbols.swift" ] || { echo "FAIL: missing $SYM_ROOT/Symbols.swift" >&2; exit 1; }
@@ -129,7 +130,7 @@ build_arch() {
 
     # 1. Compile Swift Symbols module with library evolution enabled
     # shellcheck disable=SC2086
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -swift-version 5 \
         -module-name Symbols \
         -target "$_target" -sdk "$SDK" $_swift_extra \

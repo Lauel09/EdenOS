@@ -14,6 +14,7 @@
 #   sh tools/build-swift-core.sh [--arch arm64|amd64|x86_64|both] [--from-source] [--clean]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 BREW_PREFIX="${HOMEBREW_PREFIX:-}"
 if [ -z "$BREW_PREFIX" ]; then
@@ -37,10 +38,10 @@ LOCK="${EDEN_BUILDLOCK:-$COORD/buildlock}"
 
 SWIFT_CORE_VER="6.2.0"
 SWIFT_SRC="${EDEN_SWIFT_SRC:-$BUILD_ROOT/swift-src/swift}"
-HOST_SDK="${HOST_SDK:-$(xcrun --show-sdk-path)}"
-CC_BIN="${CC:-$(xcrun --find clang)}"
-CXX_BIN="${CXX:-$(xcrun --find clang++)}"
-SWIFTC_BIN="${SWIFTC:-$(xcrun --find swiftc)}"
+HOST_SDK="${HOST_SDK:-$(eden_find_sdk)}"
+CC_BIN="${CC:-$(eden_find_host_clang)}"
+CXX_BIN="${CXX:-$(eden_find_host_clangxx)}"
+SWIFTC_BIN="${SWIFTC:-$(eden_find_swiftc)}"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}"
 
 ARCH_MODE="both"

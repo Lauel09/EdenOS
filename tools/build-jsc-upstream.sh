@@ -11,6 +11,7 @@
 #
 # Usage: tools/build-jsc-upstream.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -euo pipefail
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 BREW_PREFIX=""
 if command -v brew >/dev/null 2>&1; then
@@ -30,7 +31,7 @@ WEBKIT_TAG="wpewebkit-2.54.5"
 WEBKIT_REPO="https://github.com/WebKit/WebKit.git"
 # Not shared with build-wpewebkit.sh, whose WPE patches would change this build.
 WEBKIT_SRC="$BUILD_ROOT/third_party/webkit/jsc-2.54.5"
-HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
+HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 export CCACHE_DIR="${CCACHE_DIR:-$BUILD_ROOT/ccache}"
 

@@ -5,6 +5,7 @@
 # Usage:
 #   tools/build-ggml.sh [--arch arm64|amd64|both] [--clean]
 set -euo pipefail
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 EDEN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -92,7 +93,7 @@ if [ ! -x "$GLSLC_SHIM" ]; then
     chmod +x "$GLSLC_SHIM"
 fi
 
-HOST_SDK="$(xcrun --show-sdk-path)"
+HOST_SDK="${HOST_SDK:-$(eden_find_sdk)}"
 HOST_JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 8)"
 
 prepare_stage_inc() {

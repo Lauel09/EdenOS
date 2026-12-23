@@ -10,6 +10,7 @@
 #   Verified builds are cached in ../build/prebuilt-cache, keyed by the recipe
 #   (patches + configure flags), and reused unless --clean or --from-source.
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 BREW_PREFIX=$(brew --prefix 2>/dev/null || true)
 _base_path="/usr/bin:/bin:/usr/sbin:/sbin"
@@ -29,7 +30,7 @@ DEPS_ROOT="$THIRD_PARTY/wpe-deps"
 WEBKIT_TAG="wpewebkit-2.54.5"
 WEBKIT_SRC="$THIRD_PARTY/webkit/webkit-2.54.5"
 EDEN_PLAT_SRC="$ROOT/Libraries/WebKitEngine/WPEPlatformEden"
-HOST_SDK=$(xcrun --show-sdk-path)
+HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 JOBS=${WPE_JOBS:-4}
 . "$ROOT/tools/lib/prebuilt-cache.sh"
 CCACHE=$(command -v ccache || true)

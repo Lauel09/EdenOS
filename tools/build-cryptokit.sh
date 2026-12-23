@@ -7,6 +7,7 @@
 #   sh tools/build-cryptokit.sh [--arch arm64|amd64|both]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -41,7 +42,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-${BUILD_ROOT:-$PARENT/build}}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
-SDK=$(xcrun --show-sdk-path)
+SDK="${SDK:-$(eden_find_sdk)}"
 CK_ROOT="$ROOT/Frameworks/CryptoKit"
 
 [ -f "$CK_ROOT/CKOpenSSLBridge.c" ] || { echo "FAIL: missing $CK_ROOT/CKOpenSSLBridge.c" >&2; exit 1; }
@@ -155,7 +156,7 @@ build_arch() {
 
     # 2. Compile Swift CryptoKit module with library evolution enabled
     # shellcheck disable=SC2086
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -swift-version 5 \
         -module-name CryptoKit \
         -target "$_target" -sdk "$SDK" $_swift_extra \

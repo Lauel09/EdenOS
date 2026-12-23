@@ -8,6 +8,7 @@
 #   sh tools/build-coretransferable.sh [--arch arm64|amd64|x86_64|both]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -42,7 +43,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-${BUILD_ROOT:-$PARENT/build}}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
-SDK=$(xcrun --show-sdk-path)
+SDK="${SDK:-$(eden_find_sdk)}"
 CT_ROOT="$ROOT/Frameworks/CoreTransferable"
 
 [ -f "$CT_ROOT/CoreTransferable.swift" ] || { echo "FAIL: missing $CT_ROOT/CoreTransferable.swift" >&2; exit 1; }
@@ -143,7 +144,7 @@ build_arch() {
 
     # 1. Compile Swift CoreTransferable module with library evolution enabled
     # shellcheck disable=SC2086
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -swift-version 5 \
         -module-name CoreTransferable \
         -target "$_target" -sdk "$SDK" $_swift_extra \

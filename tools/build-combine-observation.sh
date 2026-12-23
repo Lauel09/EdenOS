@@ -10,6 +10,7 @@
 #   tools/build-combine-observation.sh [--arch arm64|amd64|both]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -43,7 +44,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
-SDK=$(xcrun --show-sdk-path)
+SDK="${SDK:-$(eden_find_sdk)}"
 SWIFT_SRC="$BUILD/swift-src"
 OBS_SRC="$SWIFT_SRC/swift/stdlib/public/Observation/Sources/Observation"
 OBS_GLUE="$ROOT/Libraries/SwiftOverlays/Observation"
@@ -165,7 +166,7 @@ build_arch() {
         -I"$core_build/include" \
         -c "$OBS_SRC/ThreadLocal.cpp" -o "$objdir/ThreadLocal.o"
 
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -module-name Observation \
         -target "$target" -sdk "$SDK" $swift_extra \
         -Xfrontend -disable-implicit-string-processing-module-import \
@@ -212,7 +213,7 @@ build_arch() {
     oc_core_files=$(find "$OC_SRC/OpenCombine" -name '*.swift' | sort)
     oc_fdn_files=$(find "$OC_SRC/OpenCombineFoundation" -name '*.swift' ! -name 'URLSession.swift' | sort)
 
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -swift-version 5 \
         -module-name Combine \
         -module-alias OpenCombine=Combine \
@@ -223,7 +224,7 @@ build_arch() {
         -c $oc_core_files "$SHIM_SRC/Publishers.CombineLatest.swift" "$SHIM_SRC/Publishers.Merge.swift" \
         -o "$objdir/CombineCore.o"
 
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -swift-version 5 \
         -module-name OpenCombineDispatch \
         -module-alias OpenCombine=Combine \
@@ -232,7 +233,7 @@ build_arch() {
         -c "$OC_SRC/OpenCombineDispatch/DispatchQueue+Scheduler.swift" \
         -o "$objdir/OpenCombineDispatch.o"
 
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -swift-version 5 \
         -module-name OpenCombineFoundation \
         -module-alias OpenCombine=Combine \
@@ -267,7 +268,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=14.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$DISPATCH_OVERLAY/dispatch_shims.c" -o "$objdir/dispatch_shims.o"
 
-    xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
         -swift-version 5 \
         -module-name Dispatch -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \

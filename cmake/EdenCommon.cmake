@@ -67,7 +67,7 @@ add_link_options(
 )
 
 find_program(EDEN_BMAKE bmake REQUIRED)
-find_program(EDEN_GMAKE gmake REQUIRED)
+find_program(EDEN_GMAKE NAMES gmake make REQUIRED)
 find_program(EDEN_PYTHON3 python3 REQUIRED)
 
 include(ProcessorCount)

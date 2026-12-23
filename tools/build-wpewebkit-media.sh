@@ -16,6 +16,7 @@
 # Usage:
 #   bash tools/build-wpewebkit-media.sh [--arch arm64|amd64|both] [--clean] [--from-source]
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 BREW_PREFIX="${HOMEBREW_PREFIX:-}"
 if [ -z "$BREW_PREFIX" ]; then
@@ -47,7 +48,7 @@ THIRD_PARTY="$BUILD_ROOT/third_party"
 DEPS_ROOT="$THIRD_PARTY/wpe-deps"
 . "$ROOT/tools/lib/prebuilt-cache.sh"
 PLUGINS_SRC="$ROOT/Libraries/WebKitEngine/media-plugins"
-HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
+HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 export CCACHE_DIR="${CCACHE_DIR:-$BUILD_ROOT/ccache}"
 
