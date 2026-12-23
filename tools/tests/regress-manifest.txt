@@ -234,3 +234,4 @@ tier0 | UNIT-SUI-UNLOCK-STRIP-P2-LIVE-29 | host | sh tools/fleet/verify-code.sh 
 tier1 | P2-LIVE-29-unlock-strip | arm64 | sh tools/tests/HB-P2-LIVE-29-unlock-strip-gate.sh --arch {ARCH}
 tier1 | APP-VLC-8-video-frames | arm64 | sh tools/tests/HB-APP-vlc-8-video-frames-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-8 | arm64 | sh tools/tests/HB-APP-sublime-text-8-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-65-coretext-baseline | arm64 | sh tools/tests/HB-P1-LIVE-65-coretext-baseline-gate.sh --arch {ARCH}

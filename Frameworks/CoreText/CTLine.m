@@ -1249,53 +1249,52 @@ CGFloat CTLineGetTypographicBounds(CTLineRef lineRef, CGFloat *ascent, CGFloat *
 
 static void _EdenDrawRunGlyphs(CTFontRef font, const CGGlyph *glyphs, const CGPoint *positions,
                                size_t count, CGContextRef ctx, CGColorRef fgColor,
-                               CGPoint basePos) {
+                               CGAffineTransform textMatrix) {
     if (font == NULL || glyphs == NULL || positions == NULL || count == 0 || ctx == NULL)
         return;
     KTFont *kt = (KTFont *)font;
-    CGPoint stackPos[128];
-    CGPoint *drawPos = count <= 128 ? stackPos : malloc(count * sizeof(CGPoint));
-    if (drawPos == NULL)
-        return;
-    for (size_t i = 0; i < count; i++) {
-        drawPos[i] = CGPointMake(basePos.x + positions[i].x, basePos.y + positions[i].y);
-    }
     if (fgColor)
         CGContextSetFillColorWithColor(ctx, fgColor);
     CGFontRef cgFont = [kt cgFont];
     if (cgFont)
         CGContextSetFont(ctx, cgFont);
     CGContextSetFontSize(ctx, CTFontGetSize(font));
+    /* CGContextShowGlyphsAtPositions transforms glyph positions by the
+       context's textMatrix; restore textMatrix so run-absolute positions
+       are not double-shifted by prior runs or textPosition. */
+    CGContextSetTextMatrix(ctx, textMatrix);
     if (!KTHarfBuzzFontHasColor(kt)) {
-        CGContextShowGlyphsAtPositions(ctx, glyphs, drawPos, count);
+        CGContextShowGlyphsAtPositions(ctx, glyphs, positions, count);
     } else {
         size_t batchStart = 0;
         for (size_t i = 0; i < count; i++) {
             if (KTHarfBuzzGlyphHasColorPaint(kt, glyphs[i])) {
                 if (i > batchStart) {
-                    CGContextShowGlyphsAtPositions(ctx, glyphs + batchStart, drawPos + batchStart,
+                    CGContextSetTextMatrix(ctx, textMatrix);
+                    CGContextShowGlyphsAtPositions(ctx, glyphs + batchStart, positions + batchStart,
                                                    i - batchStart);
                 }
-                if (!KTHarfBuzzPaintGlyph(kt, glyphs[i], drawPos[i], ctx, fgColor)) {
-                    CGContextShowGlyphsAtPositions(ctx, &glyphs[i], &drawPos[i], 1);
+                CGPoint userPos = CGPointApplyAffineTransform(positions[i], textMatrix);
+                if (!KTHarfBuzzPaintGlyph(kt, glyphs[i], userPos, ctx, fgColor)) {
+                    CGContextSetTextMatrix(ctx, textMatrix);
+                    CGContextShowGlyphsAtPositions(ctx, &glyphs[i], &positions[i], 1);
                 }
                 batchStart = i + 1;
             }
         }
         if (batchStart < count) {
-            CGContextShowGlyphsAtPositions(ctx, glyphs + batchStart, drawPos + batchStart,
+            CGContextSetTextMatrix(ctx, textMatrix);
+            CGContextShowGlyphsAtPositions(ctx, glyphs + batchStart, positions + batchStart,
                                            count - batchStart);
         }
     }
-    if (drawPos != stackPos)
-        free(drawPos);
 }
 
 void CTLineDraw(CTLineRef lineRef, CGContextRef ctx) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
     if (!line || !ctx || !line->_font) return;
     CFIndex runCount = line->_runs ? CFArrayGetCount(line->_runs) : 0;
-    CGPoint basePos = CGContextGetTextPosition(ctx);
+    CGAffineTransform savedTM = CGContextGetTextMatrix(ctx);
     if (runCount <= 0) {
         _EdenCTRun *run = line->_run;
         NSUInteger n = run ? run->_glyphCount : 0;
@@ -1303,7 +1302,7 @@ void CTLineDraw(CTLineRef lineRef, CGContextRef ctx) {
             return;
         CGContextSaveGState(ctx);
         _EdenDrawRunGlyphs(line->_font, run->_glyphs, run->_positions, (size_t)n, ctx, line->_color,
-                           basePos);
+                           savedTM);
     } else {
         CGContextSaveGState(ctx);
         for (CFIndex ri = 0; ri < runCount; ri++) {
@@ -1314,7 +1313,7 @@ void CTLineDraw(CTLineRef lineRef, CGContextRef ctx) {
             CTFontRef rf = run->_font ? run->_font : line->_font;
             CGColorRef rc = run->_color ? run->_color : line->_color;
             _EdenDrawRunGlyphs(rf, run->_glyphs, run->_positions, (size_t)run->_glyphCount, ctx, rc,
-                               basePos);
+                               savedTM);
         }
     }
     /* Ruby annotations are drawn above (before) or below (after) the base
@@ -1347,6 +1346,7 @@ void CTLineDraw(CTLineRef lineRef, CGContextRef ctx) {
                         ? CTFontGetAscent(line->_font) + CTFontGetDescent(rubyFont)
                         : -CTFontGetDescent(line->_font) - CTFontGetAscent(rubyFont);
                     CGContextSaveGState(ctx);
+                    CGContextSetTextMatrix(ctx, savedTM);
                     CGContextTranslateCTM(ctx, x, y);
                     CFAttributedStringRef ras = _EdenAttrString((NSString *)text, rubyFont, line->_color);
                     if (ras) {
@@ -1363,6 +1363,11 @@ void CTLineDraw(CTLineRef lineRef, CGContextRef ctx) {
         }
     }
     CGContextRestoreGState(ctx);
+    CGPoint endPt = CGPointApplyAffineTransform(CGPointMake(line->_width, 0), savedTM);
+    CGAffineTransform nextTM = savedTM;
+    nextTM.tx = endPt.x;
+    nextTM.ty = endPt.y;
+    CGContextSetTextMatrix(ctx, nextTM);
 }
 
 CFRange CTLineGetStringRange(CTLineRef lineRef) {
@@ -1751,9 +1756,9 @@ void CTRunDraw(CTRunRef runRef, CGContextRef ctx, CFRange range) {
     _EdenRunRangeFromStart(runRef, range, &r);
     if (r.length <= 0) return;
     CGContextSaveGState(ctx);
-    CGPoint basePos = CGContextGetTextPosition(ctx);
+    CGAffineTransform savedTM = CGContextGetTextMatrix(ctx);
     _EdenDrawRunGlyphs(run->_font, run->_glyphs + r.location, run->_positions + r.location,
-                       (size_t)r.length, ctx, run->_color, basePos);
+                       (size_t)r.length, ctx, run->_color, savedTM);
     CGContextRestoreGState(ctx);
 }
 

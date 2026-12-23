@@ -121,7 +121,10 @@ const CGFloat kCTFontWidthUltraExpanded = 0.4;
 CFTypeID CTFontGetTypeID(void) { return (CFTypeID)_EdenCTFontTypeID; }
 
 BOOL _EdenCTFontIsFont(CFTypeRef obj) {
-    return obj != NULL && [(id)obj isKindOfClass:[KTFont class]];
+    if (obj == NULL) return NO;
+    if ([(id)obj isKindOfClass:[KTFont class]]) return YES;
+    Class nsFontClass = NSClassFromString(@"NSFont");
+    return nsFontClass != Nil && [(id)obj isKindOfClass:nsFontClass];
 }
 
 /* ---- OpenType name table ---- */
@@ -738,7 +741,13 @@ CGRect CTFontGetBoundingBox(CTFontRef self) { return [self boundingRect]; }
 CGFloat CTFontGetUnderlinePosition(CTFontRef self) { return [self underlinePosition]; }
 CGFloat CTFontGetUnderlineThickness(CTFontRef self) { return [self underlineThickness]; }
 CGFloat CTFontGetAscent(CTFontRef self) { return [self ascender]; }
-CGFloat CTFontGetDescent(CTFontRef self) { return [self descender]; }
+CGFloat CTFontGetDescent(CTFontRef self) {
+    if (self == NULL) return 0;
+    CGFloat d = [self descender];
+    /* KTFont -descender returns positive CoreText descent, whereas toll-free
+       bridged NSFont -descender returns AppKit's negative descender. */
+    return [(id)self isKindOfClass:[KTFont class]] ? d : -d;
+}
 CGFloat CTFontGetLeading(CTFontRef self) { return [self leading]; }
 CGFloat CTFontGetSlantAngle(CTFontRef self) { return [self italicAngle]; }
 CGFloat CTFontGetXHeight(CTFontRef self) { return [self xHeight]; }
@@ -799,8 +808,8 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey, CFStrin
 /* ---- metrics ---- */
 
 CGAffineTransform CTFontGetMatrix(CTFontRef font) {
+    if (font == NULL || ![(id)font isKindOfClass:[KTFont class]]) return CGAffineTransformIdentity;
     KTFont *kt = (KTFont *)font;
-    if (kt == NULL) return CGAffineTransformIdentity;
     /* Host probe: the stored matrix without its translation. */
     CGAffineTransform m = [kt matrix];
     m.tx = 0; m.ty = 0;
