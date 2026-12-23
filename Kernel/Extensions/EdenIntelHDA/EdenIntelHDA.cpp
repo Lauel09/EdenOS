@@ -48,6 +48,8 @@ struct hda_widget_node {
     uint8_t  nid;
     uint8_t  wtype;
     uint32_t wcap;
+    uint32_t pinCap;
+    uint32_t cfgDefault;
     uint8_t  connCount;
     uint8_t  conns[HDA_MAX_CONNS];
 };
@@ -125,6 +127,8 @@ private:
     IOBufferMemoryDescriptor *fRirbMem;
     volatile uint32_t        *fCorb;
     volatile uint64_t        *fRirb;
+    uint16_t                  fCorbEntries;
+    uint16_t                  fRirbEntries;
     uint16_t                  fCorbWp;
     uint16_t                  fRirbRp;
     bool                      fUseCorb;
@@ -133,9 +137,13 @@ private:
     uint8_t                   fCodecAddr;
     uint32_t                  fCodecVendorId;
     uint8_t                   fAfgNid;
+    uint32_t                  fAfgOutAmpCap;
+    uint32_t                  fAfgInAmpCap;
     uint8_t                   fDacNid;
+    uint8_t                   fSecDacNid;
     uint8_t                   fAdcNid;
     uint8_t                   fOutPinNid;
+    uint8_t                   fSecOutPinNid;
     uint8_t                   fInPinNid;
     hda_widget_node           fWidgets[HDA_MAX_WIDGETS];
     uint32_t                  fWidgetCount;
@@ -197,11 +205,15 @@ private:
     bool                      resetController(void);
     bool                      setupCorbRirb(void);
     bool                      sendVerb(uint32_t verb, uint32_t *respOut);
+    void                      setNodePowerD0(uint8_t nid, uint32_t maxWaitMs);
+    void                      unmuteWidgetAmp(uint8_t nid, uint32_t wcap, bool isOutput, uint8_t index);
     uint8_t                   readConnList(uint8_t nid, uint8_t *outConns, uint8_t maxConns);
     const hda_widget_node    *findWidget(uint8_t nid) const;
     bool                      findWidgetPath(uint8_t startNid, uint8_t targetType, uint8_t targetNid,
                                              uint8_t *pathOut, uint32_t maxDepth, uint32_t *lenOut);
     void                      configureWidgetPath(const uint8_t *path, uint32_t len, bool isOutput);
+    void                      configureOutputPin(const hda_widget_node *pin, uint8_t *dacOut, uint16_t fmt);
+    bool                      probeCodecAtAddress(uint8_t cad);
     bool                      probeAndConfigCodec(void);
     bool                      allocStreams(void);
     void                      programStreamPrepare(uint8_t sdIdx, uint8_t tag,
@@ -375,15 +387,21 @@ bool EdenIntelHDADevice::init(OSDictionary *properties)
     fRirbMem           = NULL;
     fCorb              = NULL;
     fRirb              = NULL;
+    fCorbEntries       = HDA_CORB_ENTRIES;
+    fRirbEntries       = HDA_RIRB_ENTRIES;
     fCorbWp            = 0;
     fRirbRp            = 0;
     fUseCorb           = false;
     fCodecAddr         = 0;
     fCodecVendorId     = 0;
     fAfgNid            = 1;
+    fAfgOutAmpCap      = 0;
+    fAfgInAmpCap       = 0;
     fDacNid            = 0;
+    fSecDacNid         = 0;
     fAdcNid            = 0;
     fOutPinNid         = 0;
+    fSecOutPinNid      = 0;
     fInPinNid          = 0;
     fWidgetCount       = 0;
     bzero(fWidgets, sizeof(fWidgets));
@@ -572,8 +590,23 @@ IOBufferMemoryDescriptor *EdenIntelHDADevice::allocDma(size_t bytes)
 
 bool EdenIntelHDADevice::resetController(void)
 {
+    bool isCavs = (fPci != NULL && hda_is_intel_cavs_device(fVendorId, fDeviceId));
+    UInt32 savedCgctl = 0;
+    if (isCavs) {
+        /*
+         * Intel cAVS PCH (Ice Lake 8086:34C8): disable MISCBDCGE during
+         * controller reset so CRST exit and codec STATESTS enumeration
+         * complete reliably, then restore after link settle.
+         */
+        savedCgctl = fPci->configRead32(HDA_PCI_REG_CGCTL);
+        if (savedCgctl != 0xFFFFFFFFU && (savedCgctl & HDA_PCI_CGCTL_MISCBDCGE) != 0U) {
+            fPci->configWrite32(HDA_PCI_REG_CGCTL, savedCgctl & ~HDA_PCI_CGCTL_MISCBDCGE);
+        }
+    }
+
     wr8(HDA_REG_CORBCTL, 0);
     wr8(HDA_REG_RIRBCTL, 0);
+    wr16(HDA_REG_STATESTS, 0x7FFFU);
 
     wr32(HDA_REG_GCTL, rd32(HDA_REG_GCTL) & ~HDA_GCTL_CRST);
     for (int i = 0; i < 1000; i++) {
@@ -592,14 +625,29 @@ bool EdenIntelHDADevice::resetController(void)
         IODelay(100);
     }
     if (!awake) {
+        if (isCavs && savedCgctl != 0xFFFFFFFFU)
+            fPci->configWrite32(HDA_PCI_REG_CGCTL, savedCgctl);
         IOLog("EdenIntelHDA: controller failed to leave reset\n");
         return false;
     }
 
+    /*
+     * Intel HDA 1.0a §4.3: wait at least 521 us (25 frames) after CRST=1
+     * before sampling STATESTS so all codecs (analog + HDMI) finish
+     * asserting their state-change bits.
+     */
+    IODelay(1000);
     for (int i = 0; i < 200; i++) {
         if (rd16(HDA_REG_STATESTS) != 0)
             break;
         IODelay(100);
+    }
+    if (rd16(HDA_REG_STATESTS) != 0) {
+        IODelay(1000);
+    }
+
+    if (isCavs && savedCgctl != 0xFFFFFFFFU && (savedCgctl & HDA_PCI_CGCTL_MISCBDCGE) != 0U) {
+        fPci->configWrite32(HDA_PCI_REG_CGCTL, savedCgctl);
     }
 
     uint16_t gcap = rd16(HDA_REG_GCAP);
@@ -636,9 +684,21 @@ bool EdenIntelHDADevice::setupCorbRirb(void)
 
     wr8(HDA_REG_CORBCTL, 0);
     wr8(HDA_REG_RIRBCTL, 0);
-    IODelay(100);
+    for (int i = 0; i < 100; i++) {
+        if ((rd8(HDA_REG_CORBCTL) & HDA_CORBCTL_RUN) == 0 &&
+            (rd8(HDA_REG_RIRBCTL) & HDA_RIRBCTL_DMAEN) == 0)
+            break;
+        IODelay(10);
+    }
 
-    wr8(HDA_REG_CORBSIZE, 0x02);
+    uint8_t corbSizeCode = 0x02U;
+    uint16_t corbEntries = HDA_CORB_ENTRIES;
+    if (!hda_select_ring_size(rd8(HDA_REG_CORBSIZE), &corbSizeCode, &corbEntries)) {
+        corbSizeCode = 0x02U;
+        corbEntries  = HDA_CORB_ENTRIES;
+    }
+    fCorbEntries = corbEntries;
+    wr8(HDA_REG_CORBSIZE, corbSizeCode);
     wr32(HDA_REG_CORBLBASE, (uint32_t)(corbPhys & 0xFFFFFFFFULL));
     wr32(HDA_REG_CORBUBASE, (uint32_t)(corbPhys >> 32));
     wr16(HDA_REG_CORBWP, 0);
@@ -652,13 +712,22 @@ bool EdenIntelHDADevice::setupCorbRirb(void)
         if ((rd16(HDA_REG_CORBRP) & HDA_CORBRP_RST) == 0) break;
         IODelay(10);
     }
+    wr8(HDA_REG_CORBSTS, HDA_CORBSTS_CMEI);
     fCorbWp = 0;
 
-    wr8(HDA_REG_RIRBSIZE, 0x02);
+    uint8_t rirbSizeCode = 0x02U;
+    uint16_t rirbEntries = HDA_RIRB_ENTRIES;
+    if (!hda_select_ring_size(rd8(HDA_REG_RIRBSIZE), &rirbSizeCode, &rirbEntries)) {
+        rirbSizeCode = 0x02U;
+        rirbEntries  = HDA_RIRB_ENTRIES;
+    }
+    fRirbEntries = rirbEntries;
+    wr8(HDA_REG_RIRBSIZE, rirbSizeCode);
     wr32(HDA_REG_RIRBLBASE, (uint32_t)(rirbPhys & 0xFFFFFFFFULL));
     wr32(HDA_REG_RIRBUBASE, (uint32_t)(rirbPhys >> 32));
     wr16(HDA_REG_RIRBWP, HDA_RIRBWP_RST);
     wr16(HDA_REG_RINTCNT, 1);
+    wr8(HDA_REG_RIRBSTS, HDA_RIRBSTS_RINTFL | HDA_RIRBSTS_RIRBOIS);
     fRirbRp = 0;
 
     wr8(HDA_REG_CORBCTL, HDA_CORBCTL_RUN);
@@ -671,19 +740,21 @@ bool EdenIntelHDADevice::setupCorbRirb(void)
 
 bool EdenIntelHDADevice::sendVerb(uint32_t verb, uint32_t *respOut)
 {
-    if (fUseCorb) {
-        uint16_t nextWp = (uint16_t)((fCorbWp + 1U) % HDA_CORB_ENTRIES);
+    if (fUseCorb && fCorbEntries > 0 && fRirbEntries > 0) {
+        uint16_t nextWp = (uint16_t)((fCorbWp + 1U) % fCorbEntries);
         fCorb[nextWp] = OSSwapHostToLittleInt32(verb);
         OSSynchronizeIO();
         fCorbWp = nextWp;
         wr16(HDA_REG_CORBWP, fCorbWp);
 
         for (int i = 0; i < 2000; i++) {
-            uint16_t rirbWp = rd16(HDA_REG_RIRBWP) & 0xFFU;
-            if (rirbWp != fRirbRp) {
-                fRirbRp = (uint16_t)((fRirbRp + 1U) % HDA_RIRB_ENTRIES);
+            uint16_t rirbWp = (uint16_t)((rd16(HDA_REG_RIRBWP) & 0xFFU) % fRirbEntries);
+            while (rirbWp != fRirbRp) {
+                fRirbRp = (uint16_t)((fRirbRp + 1U) % fRirbEntries);
                 uint64_t entry = OSSwapLittleToHostInt64(fRirb[fRirbRp]);
                 wr8(HDA_REG_RIRBSTS, HDA_RIRBSTS_RINTFL);
+                if (hda_rirb_is_unsolicited(entry))
+                    continue;
                 if (respOut)
                     *respOut = (uint32_t)(entry & 0xFFFFFFFFULL);
                 return true;
@@ -711,6 +782,34 @@ bool EdenIntelHDADevice::sendVerb(uint32_t verb, uint32_t *respOut)
         IODelay(10);
     }
     return false;
+}
+
+void EdenIntelHDADevice::setNodePowerD0(uint8_t nid, uint32_t maxWaitMs)
+{
+    sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_POWER_STATE, 0x00U), NULL);
+    if (maxWaitMs == 0)
+        return;
+    for (uint32_t i = 0; i < maxWaitMs; i++) {
+        uint32_t pwr = 0;
+        if (sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_POWER_STATE, 0x00U), &pwr) &&
+            hda_power_state_is_d0(pwr)) {
+            return;
+        }
+        IODelay(1000);
+    }
+}
+
+void EdenIntelHDADevice::unmuteWidgetAmp(uint8_t nid, uint32_t wcap, bool isOutput, uint8_t index)
+{
+    uint32_t ampCap = isOutput ? fAfgOutAmpCap : fAfgInAmpCap;
+    if ((wcap & HDA_WCAP_AMP_OVR) != 0U) {
+        uint32_t param = isOutput ? HDA_PARAM_OUT_AMP_CAP : HDA_PARAM_IN_AMP_CAP;
+        uint32_t wAmpCap = 0;
+        if (sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_PARAM, param), &wAmpCap))
+            ampCap = wAmpCap;
+    }
+    uint16_t payload = hda_amp_unmute_payload(ampCap, isOutput ? 1 : 0, index);
+    sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_AMP_GAIN_MUTE, payload), NULL);
 }
 
 uint8_t EdenIntelHDADevice::readConnList(uint8_t nid, uint8_t *outConns, uint8_t maxConns)
@@ -841,54 +940,98 @@ bool EdenIntelHDADevice::findWidgetPath(uint8_t startNid, uint8_t targetType, ui
 
 void EdenIntelHDADevice::configureWidgetPath(const uint8_t *path, uint32_t len, bool isOutput)
 {
+    (void)isOutput;
     for (uint32_t i = 0; i < len; i++) {
         uint8_t nid = path[i];
         const hda_widget_node *w = findWidget(nid);
         if (!w)
             continue;
 
-        sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_POWER_STATE, 0x00), NULL);
+        if (w->wcap & HDA_WCAP_POWER)
+            setNodePowerD0(nid, 10);
+        else
+            setNodePowerD0(nid, 0);
 
-        /* Program connection select if this node has >1 inputs and a next hop */
-        if (i + 1 < len && w->connCount > 1) {
+        uint8_t connIdx = 0;
+        if (i + 1 < len && w->connCount > 0) {
             uint8_t nextNid = path[i + 1];
             for (uint8_t c = 0; c < w->connCount; c++) {
                 if (w->conns[c] == nextNid) {
-                    sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_CONN_SEL, c), NULL);
+                    connIdx = c;
+                    if (w->connCount > 1) {
+                        sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_CONN_SEL, c), NULL);
+                    }
                     break;
                 }
             }
         }
 
-        /* Unmute intermediate MIX / SEL widgets */
+        /* Unmute intermediate MIX / SEL widgets using their amp caps & exact input index */
         if (w->wtype == HDA_WIDGET_AUDIO_MIX || w->wtype == HDA_WIDGET_AUDIO_SEL) {
-            if (isOutput) {
-                sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_AMP_GAIN_MUTE, 0xB07FU), NULL);
-                sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_AMP_GAIN_MUTE, 0x7000U), NULL);
-            } else {
-                sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_AMP_GAIN_MUTE, 0x707FU), NULL);
-                sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_AMP_GAIN_MUTE, 0xB000U), NULL);
-            }
+            if (w->wcap & HDA_WCAP_OUT_AMP)
+                unmuteWidgetAmp(nid, w->wcap, true, 0);
+            if (w->wcap & HDA_WCAP_IN_AMP)
+                unmuteWidgetAmp(nid, w->wcap, false, connIdx);
         }
     }
 }
 
-bool EdenIntelHDADevice::probeAndConfigCodec(void)
+void EdenIntelHDADevice::configureOutputPin(const hda_widget_node *pin, uint8_t *dacOut, uint16_t fmt)
 {
-    uint16_t ssts = rd16(HDA_REG_STATESTS);
-    fCodecAddr = 0;
-    for (uint8_t c = 0; c < 15; c++) {
-        if (ssts & (1U << c)) {
-            fCodecAddr = c;
-            break;
-        }
+    if (!pin)
+        return;
+
+    uint8_t outPath[16];
+    uint32_t outPathLen = 0;
+    uint8_t dacNid = 0;
+    if (findWidgetPath(pin->nid, HDA_WIDGET_AUDIO_OUT, 0, outPath, 16, &outPathLen)) {
+        dacNid = outPath[outPathLen - 1U];
+        configureWidgetPath(outPath, outPathLen, true);
+        IOLog("EdenIntelHDA: output widget graph depth=%u (Pin=%u -> DAC=%u)\n",
+              outPathLen, pin->nid, dacNid);
+    } else if (dacOut && *dacOut != 0) {
+        dacNid = *dacOut;
     }
 
-    uint32_t vid = 0;
-    if (!sendVerb(hda_make_verb(fCodecAddr, 0, HDA_VERB_GET_PARAM, HDA_PARAM_VENDOR_ID), &vid)) {
-        IOLog("EdenIntelHDA: codec %u did not respond to VENDOR_ID\n", fCodecAddr);
-        return false;
+    if (dacOut && dacNid != 0)
+        *dacOut = dacNid;
+
+    if (dacNid != 0) {
+        const hda_widget_node *dac = findWidget(dacNid);
+        sendVerb(hda_make_verb(fCodecAddr, dacNid, HDA_VERB_SET_CHANNEL_STREAMID,
+                               (HDA_PLAY_STREAM_TAG << 4) | 0x0U), NULL);
+        sendVerb(hda_make_verb(fCodecAddr, dacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
+        if (!dac || (dac->wcap & HDA_WCAP_OUT_AMP) != 0U)
+            unmuteWidgetAmp(dacNid, dac ? dac->wcap : 0U, true, 0);
     }
+
+    uint8_t pinCtrl = hda_pin_output_ctrl_byte(pin->cfgDefault, pin->pinCap);
+    sendVerb(hda_make_verb(fCodecAddr, pin->nid, HDA_VERB_SET_PIN_WIDGET_CTRL, pinCtrl), NULL);
+    if ((pin->wcap & HDA_WCAP_OUT_AMP) != 0U)
+        unmuteWidgetAmp(pin->nid, pin->wcap, true, 0);
+    if (hda_pin_needs_eapd(pin->pinCap))
+        sendVerb(hda_make_verb(fCodecAddr, pin->nid, HDA_VERB_SET_EAPD_BTLENABLE, HDA_EAPD_ENABLE), NULL);
+}
+
+bool EdenIntelHDADevice::probeCodecAtAddress(uint8_t cad)
+{
+    fCodecAddr     = cad;
+    fCodecVendorId = 0;
+    fAfgNid        = 1;
+    fAfgOutAmpCap  = 0;
+    fAfgInAmpCap   = 0;
+    fDacNid        = 0;
+    fSecDacNid     = 0;
+    fAdcNid        = 0;
+    fOutPinNid     = 0;
+    fSecOutPinNid  = 0;
+    fInPinNid      = 0;
+    fWidgetCount   = 0;
+    bzero(fWidgets, sizeof(fWidgets));
+
+    uint32_t vid = 0;
+    if (!sendVerb(hda_make_verb(fCodecAddr, 0, HDA_VERB_GET_PARAM, HDA_PARAM_VENDOR_ID), &vid))
+        return false;
     fCodecVendorId = vid;
 
     uint32_t rootNodes = 0;
@@ -908,28 +1051,36 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
         }
     }
 
-    sendVerb(hda_make_verb(fCodecAddr, fAfgNid, HDA_VERB_SET_POWER_STATE, 0x00), NULL);
+    /* Power up AFG to D0 and wait for PS-Act == D0 (up to 50 ms on real codecs) */
+    setNodePowerD0(fAfgNid, 50);
+
+    sendVerb(hda_make_verb(fCodecAddr, fAfgNid, HDA_VERB_GET_PARAM, HDA_PARAM_OUT_AMP_CAP), &fAfgOutAmpCap);
+    sendVerb(hda_make_verb(fCodecAddr, fAfgNid, HDA_VERB_GET_PARAM, HDA_PARAM_IN_AMP_CAP), &fAfgInAmpCap);
 
     uint32_t afgNodes = 0;
     sendVerb(hda_make_verb(fCodecAddr, fAfgNid, HDA_VERB_GET_PARAM, HDA_PARAM_SUB_NODE_COUNT), &afgNodes);
     uint8_t wStart = (uint8_t)((afgNodes >> 16) & 0xFFU);
     uint8_t wCount = (uint8_t)(afgNodes & 0xFFU);
 
-    fWidgetCount = 0;
+    uint32_t bestOutPrio = 0;
+    uint32_t secOutPrio  = 0;
+    uint32_t bestInPrio  = 0;
+
     for (uint8_t i = 0; i < wCount && fWidgetCount < HDA_MAX_WIDGETS; i++) {
         uint8_t nid = (uint8_t)(wStart + i);
         uint32_t wcap = 0;
         if (!sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_PARAM, HDA_PARAM_AUDIO_WIDGET_CAP), &wcap))
             continue;
         uint8_t wtype = (uint8_t)((wcap >> 20) & 0x0FU);
-        sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_POWER_STATE, 0x00), NULL);
+        setNodePowerD0(nid, (wcap & HDA_WCAP_POWER) ? 10 : 0);
 
         hda_widget_node *wn = &fWidgets[fWidgetCount++];
-        wn->nid   = nid;
-        wn->wtype = wtype;
-        wn->wcap  = wcap;
-        /* Bit 8 of AUDIO_WIDGET_CAP indicates connection list presence */
-        if (wcap & (1U << 8)) {
+        wn->nid        = nid;
+        wn->wtype      = wtype;
+        wn->wcap       = wcap;
+        wn->pinCap     = 0;
+        wn->cfgDefault = 0;
+        if (wcap & HDA_WCAP_CONN_LIST) {
             wn->connCount = readConnList(nid, wn->conns, HDA_MAX_CONNS);
         } else {
             wn->connCount = 0;
@@ -941,24 +1092,80 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
             fAdcNid = nid;
         } else if (wtype == HDA_WIDGET_PIN_COMPLEX) {
             uint32_t cfg = 0;
+            uint32_t pcap = 0;
             sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_CONFIG_DEFAULT, 0), &cfg);
-            uint8_t defDev = (uint8_t)((cfg >> 20) & 0x0FU);
-            if (defDev <= 2 && fOutPinNid == 0) {
-                fOutPinNid = nid;
-            } else if ((defDev == 8 || defDev == 10) && fInPinNid == 0) {
-                fInPinNid = nid;
+            sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_PARAM, HDA_PARAM_PIN_CAP), &pcap);
+            wn->cfgDefault = cfg;
+            wn->pinCap     = pcap;
+
+            uint32_t outPrio = hda_pin_output_priority(cfg, pcap);
+            if (outPrio > bestOutPrio) {
+                if (fOutPinNid != 0 && bestOutPrio > secOutPrio) {
+                    fSecOutPinNid = fOutPinNid;
+                    secOutPrio    = bestOutPrio;
+                }
+                fOutPinNid  = nid;
+                bestOutPrio = outPrio;
+            } else if (outPrio > secOutPrio && nid != fOutPinNid) {
+                fSecOutPinNid = nid;
+                secOutPrio    = outPrio;
+            }
+
+            uint32_t inPrio = hda_pin_input_priority(cfg, pcap);
+            if (inPrio > bestInPrio) {
+                fInPinNid  = nid;
+                bestInPrio = inPrio;
             }
         }
     }
+    return true;
+}
 
-    /* Traverse GET_CONN_LIST graph for output path (OutPin -> ... -> DAC) */
-    uint8_t outPath[16];
-    uint32_t outPathLen = 0;
-    if (fOutPinNid != 0 && findWidgetPath(fOutPinNid, HDA_WIDGET_AUDIO_OUT, 0, outPath, 16, &outPathLen)) {
-        fDacNid = outPath[outPathLen - 1U];
-        configureWidgetPath(outPath, outPathLen, true);
-        IOLog("EdenIntelHDA: output widget graph depth=%u (Pin=%u -> DAC=%u)\n",
-              outPathLen, fOutPinNid, fDacNid);
+bool EdenIntelHDADevice::probeAndConfigCodec(void)
+{
+    uint16_t ssts = rd16(HDA_REG_STATESTS);
+    uint8_t firstResponding = 0xFFU;
+    bool foundAnalog = false;
+
+    for (uint8_t c = 0; c < 15; c++) {
+        if ((ssts & (1U << c)) == 0U)
+            continue;
+        if (!probeCodecAtAddress(c))
+            continue;
+        if (firstResponding == 0xFFU)
+            firstResponding = c;
+        if (fOutPinNid != 0) {
+            foundAnalog = true;
+            break;
+        }
+    }
+
+    if (!foundAnalog) {
+        uint8_t fallback = (firstResponding != 0xFFU) ? firstResponding : 0;
+        if (!probeCodecAtAddress(fallback)) {
+            IOLog("EdenIntelHDA: codec %u did not respond to VENDOR_ID\n", fallback);
+            return false;
+        }
+    }
+
+    uint16_t fmt = hda_encode_format(fSampleRate, fChannels, fBitsPerSample);
+
+    const hda_widget_node *primPin = (fOutPinNid != 0) ? findWidget(fOutPinNid) : NULL;
+    if (primPin) {
+        configureOutputPin(primPin, &fDacNid, fmt);
+    } else if (fDacNid != 0) {
+        const hda_widget_node *dac = findWidget(fDacNid);
+        sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_CHANNEL_STREAMID,
+                               (HDA_PLAY_STREAM_TAG << 4) | 0x0U), NULL);
+        sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
+        if (!dac || (dac->wcap & HDA_WCAP_OUT_AMP) != 0U)
+            unmuteWidgetAmp(fDacNid, dac ? dac->wcap : 0U, true, 0);
+    }
+
+    /* Also configure secondary output pin (e.g. ALC256 Headphone alongside Speaker) */
+    const hda_widget_node *secPin = (fSecOutPinNid != 0) ? findWidget(fSecOutPinNid) : NULL;
+    if (secPin) {
+        configureOutputPin(secPin, &fSecDacNid, fmt);
     }
 
     /* Traverse GET_CONN_LIST graph for input path (ADC -> ... -> InPin) */
@@ -971,36 +1178,25 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
               inPathLen, fAdcNid, fInPinNid);
     }
 
-    uint16_t fmt = hda_encode_format(fSampleRate, fChannels, fBitsPerSample);
-
-    if (fDacNid != 0) {
-        sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_CHANNEL_STREAMID,
-                               (HDA_PLAY_STREAM_TAG << 4) | 0x0U), NULL);
-        sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
-        sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_AMP_GAIN_MUTE, 0xB07FU), NULL);
-    }
-    if (fOutPinNid != 0) {
-        sendVerb(hda_make_verb(fCodecAddr, fOutPinNid, HDA_VERB_SET_PIN_WIDGET_CTRL,
-                               HDA_PIN_OUT_EN | HDA_PIN_HP_EN), NULL);
-        sendVerb(hda_make_verb(fCodecAddr, fOutPinNid, HDA_VERB_SET_AMP_GAIN_MUTE, 0xB07FU), NULL);
-        sendVerb(hda_make_verb(fCodecAddr, fOutPinNid, HDA_VERB_SET_EAPD_BTLENABLE, 0x02U), NULL);
-    }
-
     if (fAdcNid != 0) {
+        const hda_widget_node *adc = findWidget(fAdcNid);
         sendVerb(hda_make_verb(fCodecAddr, fAdcNid, HDA_VERB_SET_CHANNEL_STREAMID,
                                (HDA_CAP_STREAM_TAG << 4) | 0x0U), NULL);
         sendVerb(hda_make_verb(fCodecAddr, fAdcNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
-        sendVerb(hda_make_verb(fCodecAddr, fAdcNid, HDA_VERB_SET_AMP_GAIN_MUTE, 0x707FU), NULL);
+        if (!adc || (adc->wcap & HDA_WCAP_IN_AMP) != 0U)
+            unmuteWidgetAmp(fAdcNid, adc ? adc->wcap : 0U, false, 0);
     }
     if (fInPinNid != 0) {
         sendVerb(hda_make_verb(fCodecAddr, fInPinNid, HDA_VERB_SET_PIN_WIDGET_CTRL,
                                HDA_PIN_IN_EN), NULL);
     }
 
-    os_log(hdaLog(), "HDA codec cad=%u vid=0x%08x AFG=%u widgets=%u DAC=%u OutPin=%u ADC=%u InPin=%u",
-           fCodecAddr, fCodecVendorId, fAfgNid, fWidgetCount, fDacNid, fOutPinNid, fAdcNid, fInPinNid);
-    IOLog("EdenIntelHDA: codec cad=%u vid=0x%08x AFG=%u widgets=%u DAC=%u OutPin=%u ADC=%u InPin=%u\n",
-          fCodecAddr, fCodecVendorId, fAfgNid, fWidgetCount, fDacNid, fOutPinNid, fAdcNid, fInPinNid);
+    os_log(hdaLog(), "HDA codec cad=%u vid=0x%08x AFG=%u widgets=%u DAC=%u/%u OutPin=%u/%u ADC=%u InPin=%u",
+           fCodecAddr, fCodecVendorId, fAfgNid, fWidgetCount, fDacNid, fSecDacNid,
+           fOutPinNid, fSecOutPinNid, fAdcNid, fInPinNid);
+    IOLog("EdenIntelHDA: codec cad=%u vid=0x%08x AFG=%u widgets=%u DAC=%u/%u OutPin=%u/%u ADC=%u InPin=%u\n",
+          fCodecAddr, fCodecVendorId, fAfgNid, fWidgetCount, fDacNid, fSecDacNid,
+          fOutPinNid, fSecOutPinNid, fAdcNid, fInPinNid);
     return true;
 }
 
@@ -1284,6 +1480,22 @@ bool EdenIntelHDADevice::initHardware(IOService *provider)
     fPci->setMemoryEnable(true);
     fPci->setBusMasterEnable(true);
 
+    /*
+     * Intel PCH HDA (including Ice Lake 8086:34C8): force Traffic Class 0
+     * (TCSEL[2:0] = 0) and clear PCIe DEVC No-Snoop so CORB/RIRB/BDL DMA
+     * remains cache-coherent with CPU memory.
+     */
+    if (fVendorId == HDA_PCI_VENDOR_INTEL) {
+        UInt8 tcsel = fPci->configRead8(HDA_PCI_REG_TCSEL);
+        if ((tcsel & HDA_PCI_TCSEL_MASK) != 0U) {
+            fPci->configWrite8(HDA_PCI_REG_TCSEL, (UInt8)(tcsel & ~HDA_PCI_TCSEL_MASK));
+        }
+        UInt16 devc = fPci->configRead16(HDA_PCI_REG_DEVC);
+        if (devc != 0xFFFFU && (devc & HDA_PCI_DEVC_NSNPEN) != 0U) {
+            fPci->configWrite16(HDA_PCI_REG_DEVC, (UInt16)(devc & ~HDA_PCI_DEVC_NSNPEN));
+        }
+    }
+
     fBar0Map = mapBar0(fPci);
     if (!fBar0Map) {
         IOLog("EdenIntelHDA: failed to map BAR0 (pci %04x:%04x)\n", fVendorId, fDeviceId);
@@ -1393,6 +1605,8 @@ IOReturn EdenIntelHDADevice::startStreams(uint32_t dirs)
     if ((dirs & EDEN_AUDIO_DIR_PLAYBACK) && !fPlayRunning) {
         if (fDacNid != 0)
             sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
+        if (fSecDacNid != 0 && fSecDacNid != fDacNid)
+            sendVerb(hda_make_verb(fCodecAddr, fSecDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
 
         /* Prepare stream & write SD_CTL with IRQs ENABLED (never under fHwLock) */
         populateBdl();
@@ -1517,6 +1731,8 @@ IOReturn EdenIntelHDADevice::setFormat(uint32_t rate, uint32_t channels, uint32_
     uint16_t fmt = hda_encode_format(rate, channels, bits);
     if (fDacNid != 0)
         sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
+    if (fSecDacNid != 0 && fSecDacNid != fDacNid)
+        sendVerb(hda_make_verb(fCodecAddr, fSecDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
     if (fAdcNid != 0)
         sendVerb(hda_make_verb(fCodecAddr, fAdcNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
 

@@ -59,13 +59,26 @@
 
 #define HDA_CORBRP_RST      (1U << 15)
 #define HDA_CORBCTL_RUN     (1U << 1)
+#define HDA_CORBSTS_CMEI    (1U << 0)
 #define HDA_RIRBWP_RST      (1U << 15)
 #define HDA_RIRBCTL_DMAEN   (1U << 1)
 #define HDA_RIRBCTL_INTCTL  (1U << 0)
 #define HDA_RIRBSTS_RINTFL  (1U << 0)
+#define HDA_RIRBSTS_RIRBOIS (1U << 2)
+#define HDA_RIRB_EX_UNSOL   (1U << 4)
 
 #define HDA_ICS_ICB         (1U << 0)  /* Immediate Command Busy */
 #define HDA_ICS_IRV         (1U << 1)  /* Immediate Result Valid */
+
+/* ---- PCI Config Space Registers (Intel PCH HDA) ---- */
+#define HDA_PCI_VENDOR_INTEL            0x8086U
+#define HDA_PCI_DEV_ICL_HDA             0x34C8U
+#define HDA_PCI_REG_TCSEL               0x44U /* 8-bit: Traffic Class Select */
+#define HDA_PCI_TCSEL_MASK              0x07U
+#define HDA_PCI_REG_CGCTL               0x48U /* 32-bit: Clock Gating Control (Intel cAVS) */
+#define HDA_PCI_CGCTL_MISCBDCGE         (1U << 6)
+#define HDA_PCI_REG_DEVC                0x78U /* 16-bit: PCIe Device Control */
+#define HDA_PCI_DEVC_NSNPEN             (1U << 11) /* No Snoop Enable */
 
 /* ---- Stream Descriptor Register Offsets (base = 0x80 + idx * 0x20) ---- */
 #define HDA_SD_BASE(idx)    (0x80U + ((uint32_t)(idx) * 0x20U))
@@ -103,6 +116,9 @@ typedef struct __attribute__((packed)) hda_bdl_entry {
 #define HDA_VERB_GET_PARAM              0xF00U
 #define HDA_VERB_GET_CONN_SEL           0xF01U
 #define HDA_VERB_GET_CONN_LIST          0xF02U
+#define HDA_VERB_GET_POWER_STATE        0xF05U
+#define HDA_VERB_GET_PIN_WIDGET_CTRL    0xF07U
+#define HDA_VERB_GET_EAPD_BTLENABLE     0xF0CU
 #define HDA_VERB_SET_STREAM_FORMAT      0x200U
 #define HDA_VERB_SET_AMP_GAIN_MUTE      0x300U
 #define HDA_VERB_SET_CONN_SEL           0x701U
@@ -117,9 +133,17 @@ typedef struct __attribute__((packed)) hda_bdl_entry {
 #define HDA_PARAM_SUB_NODE_COUNT        0x04U
 #define HDA_PARAM_FUNC_GROUP_TYPE       0x05U
 #define HDA_PARAM_AUDIO_WIDGET_CAP      0x09U
+#define HDA_PARAM_PIN_CAP               0x0CU
 #define HDA_PARAM_IN_AMP_CAP            0x0DU
 #define HDA_PARAM_CONN_LIST_LEN         0x0EU
 #define HDA_PARAM_OUT_AMP_CAP           0x12U
+
+/* Audio Widget Capabilities bits */
+#define HDA_WCAP_IN_AMP                 (1U << 1)
+#define HDA_WCAP_OUT_AMP                (1U << 2)
+#define HDA_WCAP_AMP_OVR                (1U << 3)
+#define HDA_WCAP_CONN_LIST              (1U << 8)
+#define HDA_WCAP_POWER                  (1U << 10)
 
 /* Widget Types (bits 23:20 of AUDIO_WIDGET_CAP) */
 #define HDA_WIDGET_AUDIO_OUT            0x0U
@@ -128,10 +152,130 @@ typedef struct __attribute__((packed)) hda_bdl_entry {
 #define HDA_WIDGET_AUDIO_SEL            0x3U
 #define HDA_WIDGET_PIN_COMPLEX          0x4U
 
+/* Pin Capabilities bits (HDA_PARAM_PIN_CAP) */
+#define HDA_PIN_CAP_HP_DRV              (1U << 3)
+#define HDA_PIN_CAP_OUT                 (1U << 4)
+#define HDA_PIN_CAP_IN                  (1U << 5)
+#define HDA_PIN_CAP_EAPD                (1U << 16)
+
+/* Pin Configuration Default fields */
+#define HDA_PIN_CONN_JACK               0x0U
+#define HDA_PIN_CONN_NONE               0x1U
+#define HDA_PIN_CONN_FIXED              0x2U
+#define HDA_PIN_CONN_BOTH               0x3U
+
+#define HDA_PIN_DEV_LINE_OUT            0x0U
+#define HDA_PIN_DEV_SPEAKER             0x1U
+#define HDA_PIN_DEV_HP_OUT              0x2U
+#define HDA_PIN_DEV_LINE_IN             0x8U
+#define HDA_PIN_DEV_MIC_IN              0xAU
+
 /* Pin Widget Control bits */
 #define HDA_PIN_IN_EN                   (1U << 5)
 #define HDA_PIN_OUT_EN                  (1U << 6)
 #define HDA_PIN_HP_EN                   (1U << 7)
+
+/* EAPD/BTL Enable bits */
+#define HDA_EAPD_ENABLE                 (1U << 1)
+
+static inline int hda_is_intel_cavs_device(uint16_t vendor, uint16_t device)
+{
+    if (vendor != HDA_PCI_VENDOR_INTEL)
+        return 0;
+    return (device == HDA_PCI_DEV_ICL_HDA || device == 0x38C8U ||
+            device == 0x9DC8U || device == 0xA0C8U || device == 0x51C8U);
+}
+
+static inline int hda_select_ring_size(uint8_t szcap_reg,
+                                       uint8_t *size_code_out,
+                                       uint16_t *entries_out)
+{
+    if (!size_code_out || !entries_out)
+        return 0;
+    if (szcap_reg & 0x40U) {
+        *size_code_out = 0x02U;
+        *entries_out   = 256U;
+        return 1;
+    }
+    if (szcap_reg & 0x20U) {
+        *size_code_out = 0x01U;
+        *entries_out   = 16U;
+        return 1;
+    }
+    if (szcap_reg & 0x10U) {
+        *size_code_out = 0x00U;
+        *entries_out   = 2U;
+        return 1;
+    }
+    return 0;
+}
+
+static inline int hda_rirb_is_unsolicited(uint64_t rirb_entry)
+{
+    return ((((uint32_t)(rirb_entry >> 32)) & HDA_RIRB_EX_UNSOL) != 0U) ? 1 : 0;
+}
+
+static inline int hda_power_state_is_d0(uint32_t pwr_resp)
+{
+    return ((pwr_resp & 0xF0U) == 0U) ? 1 : 0;
+}
+
+static inline uint16_t hda_amp_unmute_payload(uint32_t amp_cap, int is_output, uint8_t index)
+{
+    uint8_t offset    = (uint8_t)(amp_cap & 0x7FU);
+    uint8_t num_steps = (uint8_t)((amp_cap >> 8) & 0x7FU);
+    uint8_t gain      = (offset <= num_steps) ? offset : num_steps;
+    uint16_t ctrl     = is_output
+        ? 0xB000U
+        : (uint16_t)(0x7000U | (((uint16_t)(index & 0x0FU)) << 8));
+    return (uint16_t)(ctrl | (uint16_t)(gain & 0x7FU));
+}
+
+static inline uint32_t hda_pin_output_priority(uint32_t cfg_default, uint32_t pin_cap)
+{
+    uint32_t port_conn = (cfg_default >> 30) & 0x03U;
+    uint32_t def_dev   = (cfg_default >> 20) & 0x0FU;
+    if (port_conn == HDA_PIN_CONN_NONE)
+        return 0U;
+    if ((pin_cap & HDA_PIN_CAP_OUT) == 0U)
+        return 0U;
+    if (def_dev == HDA_PIN_DEV_SPEAKER)
+        return (port_conn == HDA_PIN_CONN_FIXED) ? 100U : 90U;
+    if (def_dev == HDA_PIN_DEV_HP_OUT)
+        return 80U;
+    if (def_dev == HDA_PIN_DEV_LINE_OUT)
+        return 70U;
+    return 0U;
+}
+
+static inline uint32_t hda_pin_input_priority(uint32_t cfg_default, uint32_t pin_cap)
+{
+    uint32_t port_conn = (cfg_default >> 30) & 0x03U;
+    uint32_t def_dev   = (cfg_default >> 20) & 0x0FU;
+    if (port_conn == HDA_PIN_CONN_NONE)
+        return 0U;
+    if ((pin_cap & HDA_PIN_CAP_IN) == 0U)
+        return 0U;
+    if (def_dev == HDA_PIN_DEV_MIC_IN)
+        return (port_conn == HDA_PIN_CONN_FIXED) ? 100U : 90U;
+    if (def_dev == HDA_PIN_DEV_LINE_IN)
+        return 70U;
+    return 0U;
+}
+
+static inline uint8_t hda_pin_output_ctrl_byte(uint32_t cfg_default, uint32_t pin_cap)
+{
+    uint8_t ctrl = HDA_PIN_OUT_EN;
+    uint32_t def_dev = (cfg_default >> 20) & 0x0FU;
+    if (def_dev == HDA_PIN_DEV_HP_OUT && (pin_cap & HDA_PIN_CAP_HP_DRV) != 0U)
+        ctrl |= HDA_PIN_HP_EN;
+    return ctrl;
+}
+
+static inline int hda_pin_needs_eapd(uint32_t pin_cap)
+{
+    return ((pin_cap & HDA_PIN_CAP_EAPD) != 0U) ? 1 : 0;
+}
 
 static inline uint32_t hda_make_verb(uint8_t cad, uint8_t nid, uint32_t verb, uint32_t payload)
 {
