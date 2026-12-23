@@ -1,0 +1,389 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# HB-APP-VSCODIUM-security-gate.sh
+# Differential parity + FREEDOM policy gate for APP-VSCODIUM-SECURITY-1
+# (Security.framework _SecTaskGetCodeSignStatus).
+#
+# Usage:
+#   sh tools/tests/HB-APP-VSCODIUM-security-gate.sh [--arch arm64] [--host-only] [--guest]
+
+set -eu
+
+run_guest_gate() {
+    PARITY_PROBE="${PARITY_PROBE:-/usr/local/bin/HB-APP-VSCODIUM-SECURITY-probe}"
+    FREEDOM_TEST="${FREEDOM_TEST:-/usr/local/bin/HB-APP-VSCODIUM-SECURITY-freedom}"
+    OUT="/tmp/hb-app-vscodium-security.out"
+    ERR="/tmp/hb-app-vscodium-security.err"
+    FOUT="/tmp/hb-app-vscodium-security-freedom.out"
+    FERR="/tmp/hb-app-vscodium-security-freedom.err"
+
+    if [ ! -x "$PARITY_PROBE" ]; then
+        echo "HB-APP-VSCODIUM-SECURITY-FAIL reason=missing_parity_probe path=$PARITY_PROBE"
+        exit 1
+    fi
+    if [ ! -x "$FREEDOM_TEST" ]; then
+        echo "HB-APP-VSCODIUM-SECURITY-FAIL reason=missing_freedom_test path=$FREEDOM_TEST"
+        exit 1
+    fi
+
+    RC=0
+    "$PARITY_PROBE" >"$OUT" 2>"$ERR" || RC=$?
+    cat "$OUT"
+    if [ -s "$ERR" ]; then
+        echo "--- PARITY STDERR ---"
+        cat "$ERR"
+    fi
+
+    FRC=0
+    "$FREEDOM_TEST" >"$FOUT" 2>"$FERR" || FRC=$?
+    cat "$FOUT"
+    if [ -s "$FERR" ]; then
+        echo "--- FREEDOM STDERR ---"
+        cat "$FERR"
+    fi
+
+    CRASHES=0
+    if [ -d /Library/Logs/DiagnosticReports ]; then
+        CRASHES=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -cE 'HB-APP-VSCODIUM-SECURITY|\.crash$|\.ips$' || true)
+    fi
+
+    if [ "$RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$OUT" || ! grep -q "^HB-APP-VSCODIUM-SECURITY-PROBE-DONE$" "$OUT"; then
+        echo "HB-APP-VSCODIUM-SECURITY-FAIL reason=parity_probe_failed rc=$RC crashes=$CRASHES"
+        exit 1
+    fi
+    if [ "$FRC" -ne 0 ] || ! grep -q "^FREEDOM-FAILS=0$" "$FOUT" || ! grep -q "^HB-APP-VSCODIUM-SECURITY-FREEDOM-DONE$" "$FOUT"; then
+        echo "HB-APP-VSCODIUM-SECURITY-FAIL reason=freedom_test_failed rc=$FRC crashes=$CRASHES"
+        exit 1
+    fi
+    if [ "$CRASHES" -ne 0 ]; then
+        echo "HB-APP-VSCODIUM-SECURITY-FAIL reason=reportcrash_corpses crashes=$CRASHES"
+        exit 1
+    fi
+
+    echo "HB-APP-VSCODIUM-SECURITY-PASS fails=0 freedom_fails=0 crashes=0"
+    exit 0
+}
+
+for arg in "$@"; do
+    if [ "$arg" = "--guest" ]; then
+        run_guest_gate
+    fi
+done
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+. "$SCRIPT_DIR/lib/gate-common.sh"
+
+GATE_OUT_DEFAULT="/tmp/eden-gate-APP-VSCODIUM-SECURITY"
+GATE_OUT="${GATE_OUT:-$GATE_OUT_DEFAULT}"
+gate_init "APP-VSCODIUM-SECURITY" "$@"
+
+PROBE_SRC="$GATE_ROOT/tools/tests/apitests/security/vscodium_sectask_test.c"
+FREEDOM_SRC="$GATE_ROOT/tools/tests/unittests/security/vscodium_sectask_freedom_test.c"
+HOST_OUT="$GATE_OUT/host.out"
+HOST_SDK=$(xcrun --show-sdk-path)
+
+[ -f "$PROBE_SRC" ] || gate_die "Missing parity probe source: $PROBE_SRC"
+[ -f "$FREEDOM_SRC" ] || gate_die "Missing freedom test source: $FREEDOM_SRC"
+
+# 1. Host macOS ground-truth oracle
+gate_info "Running host macOS differential oracle"
+gate_diff_host "$PROBE_SRC" "$HOST_OUT" -- -std=c11 -Wall -Wextra \
+    -isysroot "$HOST_SDK" -framework CoreFoundation -framework Security
+grep -q "^FAILS=0$" "$HOST_OUT" || gate_die "Host oracle reported non-zero FAILS"
+grep -q "^HB-APP-VSCODIUM-SECURITY-PROBE-DONE$" "$HOST_OUT" || gate_die "Host oracle missing DONE marker"
+
+if [ "$GATE_HOST_ONLY" = "1" ]; then
+    gate_info "Host-only pass complete"
+    exit 0
+fi
+
+find_qemu() {
+    _bin="$1"
+    if command -v "$_bin" >/dev/null 2>&1; then
+        command -v "$_bin"
+        return 0
+    fi
+    _brew_prefix=""
+    if command -v brew >/dev/null 2>&1; then
+        _brew_prefix=$(brew --prefix 2>/dev/null || true)
+    fi
+    for _dir in ${_brew_prefix:+"$_brew_prefix/bin"} /usr/local/bin /usr/bin; do
+        if [ -x "$_dir/$_bin" ]; then
+            echo "$_dir/$_bin"
+            return 0
+        fi
+    done
+    gate_die "QEMU binary not found: $_bin"
+}
+
+find_edk2() {
+    _fd="$1"
+    _brew_prefix=""
+    if command -v brew >/dev/null 2>&1; then
+        _brew_prefix=$(brew --prefix 2>/dev/null || true)
+    fi
+    for _dir in ${_brew_prefix:+"$_brew_prefix/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
+        if [ -f "$_dir/$_fd" ]; then
+            echo "$_dir/$_fd"
+            return 0
+        fi
+    done
+    gate_die "EDK2 firmware not found: $_fd"
+}
+
+check_required_symbols() {
+    _fw="$1"
+    gate_info "Checking _SecTaskGetCodeSignStatus export in $_fw"
+    if ! nm -gU "$_fw" | grep -q '_SecTaskGetCodeSignStatus$'; then
+        gate_die "Missing _SecTaskGetCodeSignStatus export in $_fw"
+    fi
+    gate_info "SYMBOL-PASS: _SecTaskGetCodeSignStatus exported by $_fw"
+}
+
+run_qemu_probe() {
+    _arch="$1"
+    _esp="$2"
+    _hfs="$3"
+    _outdir="$4"
+    _timeout="$5"
+    _serial="$_outdir/serial.log"
+    _clean="$_outdir/serial.clean.log"
+    _qerr="$_outdir/qemu.stderr"
+    _eden_out="$_outdir/eden.out"
+
+    if [ "$_arch" = "arm64" ]; then
+        _qemu=$(find_qemu qemu-system-aarch64)
+        _bios=$(find_edk2 edk2-aarch64-code.fd)
+    else
+        _qemu=$(find_qemu qemu-system-x86_64)
+        _bios=$(find_edk2 edk2-x86_64-code.fd)
+    fi
+
+    /usr/bin/python3 - "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" "$_serial" "$_clean" "$_qerr" "$_eden_out" "$_timeout" <<'PY'
+import os, re, select, subprocess, sys, time
+
+arch, qemu, bios, esp, hfs, serial_path, clean_path, qerr_path, eden_out_path, timeout_s = sys.argv[1:11]
+timeout = float(timeout_s)
+
+if arch == "arm64":
+    cmd = [
+        qemu,
+        "-M", "virt,gic-version=3,highmem=on",
+        "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "1",
+        "-bios", bios,
+        "-drive", f"if=none,id=esp,format=raw,file={esp}",
+        "-device", "virtio-blk-device,drive=esp",
+        "-device", "ahci,id=ahci0",
+        "-drive", f"if=none,id=root,format=raw,file={hfs}",
+        "-device", "ide-hd,drive=root,bus=ahci0.0",
+        "-device", "virtio-rng-device",
+        "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot",
+        "-serial", "stdio",
+    ]
+else:
+    cmd = [
+        qemu,
+        "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-accel", "tcg",
+        "-device", "virtio-rng-pci",
+        "-drive", f"file={esp},format=raw,file.locking=off",
+        "-drive", f"file={hfs},format=raw,file.locking=off",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={bios}",
+        "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot", "-no-shutdown",
+        "-serial", "stdio",
+    ]
+
+guest_cmds = [
+    "sh /usr/local/bin/HB-APP-VSCODIUM-security-gate.sh --guest",
+    "echo APP_VSCODIUM_SECURITY_END_RC=$?",
+]
+
+errf = open(qerr_path, "wb")
+proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf)
+raw = bytearray()
+logged_in = False
+sent_cmds = False
+login_pos = 0
+start = time.monotonic()
+done = False
+end_re = re.compile(r"APP_VSCODIUM_SECURITY_END_RC=(\d+)")
+
+try:
+    while time.monotonic() - start < timeout:
+        r, _, _ = select.select([proc.stdout], [], [], 0.25)
+        if r:
+            chunk = os.read(proc.stdout.fileno(), 8192)
+            if not chunk:
+                break
+            raw.extend(chunk)
+            text = raw.decode("utf-8", "ignore")
+            if not logged_in and ("login:" in text[-500:]):
+                logged_in = True
+                login_pos = len(text)
+                proc.stdin.write(b"root\n")
+                proc.stdin.flush()
+                time.sleep(0.5)
+            elif logged_in and not sent_cmds and ("root@localhost" in text[login_pos:] or "~ #" in text[login_pos:] or "~#" in text[login_pos:]):
+                sent_cmds = True
+                time.sleep(0.8)
+                for c in guest_cmds:
+                    proc.stdin.write((c + "\n").encode("utf-8"))
+                    proc.stdin.flush()
+                    time.sleep(0.3)
+            if sent_cmds and end_re.search(text):
+                time.sleep(0.3)
+                done = True
+                break
+        if proc.poll() is not None:
+            break
+finally:
+    try:
+        proc.terminate()
+        proc.wait(timeout=5)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    errf.close()
+
+with open(serial_path, "wb") as f:
+    f.write(raw)
+
+clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw.decode("utf-8", "ignore")).replace("\r", "")
+with open(clean_path, "w") as f:
+    f.write(clean)
+
+parity_lines = []
+freedom_lines = []
+for line in clean.splitlines():
+    if line.startswith(("CHECK ", "CHECKS=", "FAILS=", "HB-APP-VSCODIUM-SECURITY-PROBE-DONE")):
+        parity_lines.append(line)
+        if line == "HB-APP-VSCODIUM-SECURITY-PROBE-DONE":
+            break
+for line in clean.splitlines():
+    if line.startswith(("FREEDOM-CHECK ", "FREEDOM-CHECKS=", "FREEDOM-FAILS=", "HB-APP-VSCODIUM-SECURITY-FREEDOM-DONE")):
+        freedom_lines.append(line)
+        if line == "HB-APP-VSCODIUM-SECURITY-FREEDOM-DONE":
+            break
+
+with open(eden_out_path, "w") as f:
+    f.write("\n".join(parity_lines) + "\n")
+
+elapsed = time.monotonic() - start
+for line in parity_lines:
+    print(f"  [{arch}] {line}")
+for line in freedom_lines:
+    print(f"  [{arch}] {line}")
+
+if not done:
+    print(f"HB-APP-VSCODIUM-SECURITY-GATE-FAIL [{arch}] reason=timeout elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
+    sys.exit(1)
+if "HB-APP-VSCODIUM-SECURITY-PASS" not in clean or "APP_VSCODIUM_SECURITY_END_RC=0" not in clean:
+    print(f"HB-APP-VSCODIUM-SECURITY-GATE-FAIL [{arch}] reason=runtime_failure elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
+    sys.exit(1)
+
+print(f"HB-APP-VSCODIUM-SECURITY-QEMU-PASS [{arch}] elapsed={elapsed:.1f}s log={clean_path}")
+PY
+}
+
+check_app_audit() {
+    _arch="$1"
+    _sysroot="$2"
+    _audit_dir="$GATE_ROOT/../build/app-corpus/audit-$_arch"
+    _scoreboard="$GATE_ROOT/tools/tests/desktop-e2e/app_scoreboard.py"
+    if [ ! -f "$_scoreboard" ] || [ ! -d "$_audit_dir" ]; then
+        gate_info "[$_arch] Skipping static app audit (scoreboard or audit dir unavailable)"
+        return 0
+    fi
+    gate_info "[$_arch] Running vscodium static Security audit"
+    /usr/bin/python3 "$_scoreboard" audit --arch "$_arch" --sysroot "$_sysroot" --app vscodium || true
+    /usr/bin/python3 - "$_audit_dir/vscodium.json" <<'PY'
+import json, os, sys
+
+json_path = sys.argv[1]
+if not os.path.isfile(json_path):
+    print(f"AUDIT-SKIP: {json_path} not found")
+    sys.exit(0)
+with open(json_path) as f:
+    d = json.load(f)
+bad_syms = d.get("missing_by_library", {}).get("Security", [])
+if bad_syms:
+    print(f"AUDIT-FAIL vscodium: missing Security symbols={bad_syms}", file=sys.stderr)
+    sys.exit(1)
+print("AUDIT-PASS vscodium=(0 missing Security symbols)")
+PY
+}
+
+run_arch() {
+    _arch="$1"
+    gate_arch_vars "$_arch"
+
+    _outdir="$GATE_OUT/$_arch"
+    mkdir -p "$_outdir"
+    _probe_bin="$_outdir/HB-APP-VSCODIUM-SECURITY-probe"
+    _freedom_bin="$_outdir/HB-APP-VSCODIUM-SECURITY-freedom"
+    _fw="$EDEN_SYSROOT/System/Library/Frameworks/Security.framework/Versions/A/Security"
+
+    gate_info "[$_arch] Verifying Security.framework binary hygiene and required symbols"
+    gate_verify_bin "$_arch" "$_fw"
+    check_required_symbols "$_fw"
+
+    gate_info "[$_arch] Cross-compiling stock-SDK parity probe and EdenOS FREEDOM test"
+    _slice_arch="arm64"
+    _cc_extra=""
+    if [ "$_arch" = "amd64" ]; then
+        _slice_arch="x86_64"
+        _cc_extra="-march=penryn -mno-avx -mno-avx2 -mno-fma"
+    fi
+    xcrun clang -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
+        -std=c11 -O2 -Wall -Wextra $_cc_extra \
+        -framework CoreFoundation -framework Security \
+        "$PROBE_SRC" -o "$_probe_bin"
+    gate_verify_bin "$_arch" "$_probe_bin"
+
+    xcrun clang -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
+        -std=c11 -O2 -Wall -Wextra $_cc_extra \
+        -framework CoreFoundation -framework Security \
+        "$FREEDOM_SRC" -o "$_freedom_bin"
+    gate_verify_bin "$_arch" "$_freedom_bin"
+
+    gate_info "[$_arch] Staging probes & guest runner into $EDEN_SYSROOT"
+    gate_acquire_lock
+    mkdir -p "$EDEN_SYSROOT/usr/local/bin"
+    cp -f "$_probe_bin" "$EDEN_SYSROOT/usr/local/bin/HB-APP-VSCODIUM-SECURITY-probe"
+    cp -f "$_freedom_bin" "$EDEN_SYSROOT/usr/local/bin/HB-APP-VSCODIUM-SECURITY-freedom"
+    cp -f "$SCRIPT_DIR/HB-APP-VSCODIUM-security-gate.sh" "$EDEN_SYSROOT/usr/local/bin/HB-APP-VSCODIUM-security-gate.sh"
+    chmod +x \
+        "$EDEN_SYSROOT/usr/local/bin/HB-APP-VSCODIUM-SECURITY-probe" \
+        "$EDEN_SYSROOT/usr/local/bin/HB-APP-VSCODIUM-SECURITY-freedom" \
+        "$EDEN_SYSROOT/usr/local/bin/HB-APP-VSCODIUM-security-gate.sh"
+
+    _mkarch="$_arch"
+    [ "$_arch" = "amd64" ] && _mkarch="x86_64"
+    _timeout=180
+    [ "$_arch" = "amd64" ] && _timeout=360
+
+    gate_info "[$_arch] Building cold boot image"
+    if [ "$_arch" = "arm64" ]; then
+        sh "$GATE_ROOT/tools/mkimage.sh" --arch "$_mkarch" --format real \
+            --root "$EDEN_SYSROOT" --boot-args "serial=3" \
+            -o "$_outdir/gate.img" --verify > "$_outdir/mkimage.log" 2>&1
+    else
+        sh "$GATE_ROOT/tools/mkimage.sh" --arch "$_mkarch" --format real \
+            --root "$EDEN_SYSROOT" \
+            -o "$_outdir/gate.img" > "$_outdir/mkimage.log" 2>&1
+    fi
+    gate_release_lock
+
+    gate_info "[$_arch] Booting QEMU and running Security SecTask parity + FREEDOM tests"
+    run_qemu_probe "$_arch" "$_outdir/gate.esp.img" "$_outdir/gate.hfs.img" "$_outdir" "$_timeout"
+    gate_assert_serial_clean "$_outdir/serial.clean.log"
+    gate_diff_compare "$HOST_OUT" "$_outdir/eden.out" "APP-VSCODIUM-SECURITY-$_arch"
+    check_app_audit "$_arch" "$EDEN_SYSROOT"
+}
+
+for _a in $GATE_ARCHES; do
+    run_arch "$_a"
+done
+
+gate_info "ALL PASS (arches=$GATE_ARCHES)"

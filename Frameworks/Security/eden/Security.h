@@ -723,6 +723,7 @@ CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef entitlemen
 CFDictionaryRef SecTaskCopyValuesForEntitlements(SecTaskRef task, CFArrayRef entitlements, CFErrorRef *error);
 CFStringRef SecTaskCopySigningIdentifier(SecTaskRef task, CFErrorRef *error);
 CFStringRef SecTaskCopyTeamIdentifier(SecTaskRef task, CFErrorRef *error);
+uint32_t SecTaskGetCodeSignStatus(SecTaskRef task);
 typedef struct __SecKeychainItem *SecKeychainItemRef;
 typedef uint32_t SecKeychainStatus;
 enum {

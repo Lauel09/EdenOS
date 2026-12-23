@@ -22,6 +22,8 @@
 #include <ctype.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <errno.h>
+#include <signal.h>
 #include <dlfcn.h>
 #if __has_include(<mach/message.h>)
 #include <mach/message.h>
@@ -2229,6 +2231,28 @@ CFStringRef SecTaskCopySigningIdentifier(SecTaskRef task, CFErrorRef *error) {
 }
 CFStringRef SecTaskCopyTeamIdentifier(SecTaskRef task, CFErrorRef *error) {
     return task_copy_signature_string(task, error, true);
+}
+
+#define EDEN_CS_OPS_STATUS 0u
+#define EDEN_CS_VALID 0x00000001u
+extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
+
+uint32_t SecTaskGetCodeSignStatus(SecTaskRef task) {
+    struct __SecTask *t = NULL;
+    if (!task_valid(task, &t) || t->pid <= 0) {
+        return 0;
+    }
+    uint32_t flags = 0;
+    if (csops(t->pid, EDEN_CS_OPS_STATUS, &flags, sizeof(flags)) == 0) {
+        return flags | EDEN_CS_VALID;
+    }
+    if (errno == ESRCH) {
+        return 0;
+    }
+    if (t->pid == getpid() || kill(t->pid, 0) == 0 || errno == EPERM) {
+        return EDEN_CS_VALID;
+    }
+    return 0;
 }
 
 /* ---------------- constants ---------------- */
