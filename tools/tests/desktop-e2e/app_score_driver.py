@@ -723,6 +723,10 @@ def run_live_score(args: argparse.Namespace) -> int:
 
     exe_name = resolve_bundle_executable(Path(args.bundle_path))
     guest_exe = f"/Applications/{app_name}/Contents/MacOS/{exe_name}"
+    if app_id == "macvim":
+        # Host macOS MacVim.app/Contents/MacOS/MacVim is NSApplicationMain and ignores
+        # CLI file args; upstream Contents/bin/mvim launches Contents/MacOS/Vim -g.
+        guest_exe = f"/Applications/{app_name}/Contents/MacOS/Vim"
 
     launch_ok = False
     job_ok = False
@@ -985,7 +989,7 @@ def run_live_score(args: argparse.Namespace) -> int:
                 f"printf 'EDEN_MACVIM_ORIG\\n' > {MACVIM_FIXTURE_PATH}",
                 wait_s=15.0,
             )
-            launch_args = f"-g {MACVIM_FIXTURE_PATH}"
+            launch_args = f"-g -f {MACVIM_FIXTURE_PATH}"
         elif app_id == "sublime-text":
             run_guest(
                 f"rm -rf {SUBLIME_DIR}; mkdir -p {SUBLIME_DIR}; "
@@ -1094,7 +1098,8 @@ def run_live_score(args: argparse.Namespace) -> int:
 
         click_alive = False
         if alive and pid > 0 and img_launch is not None and diff_launch > 0.005:
-            qmp.click(sw * 0.5, sh * 0.5, sw=sw, sh=sh)
+            cx, cy = (sw * 0.25, sh * 0.25) if app_id == "macvim" else (sw * 0.5, sh * 0.5)
+            qmp.click(cx, cy, sw=sw, sh=sh)
             watcher.pump(1.5)
             st_c = run_guest(f"kill -0 {pid} 2>/dev/null && echo ALIVE=1 || echo ALIVE=0", wait_s=15.0)
             click_alive = "ALIVE=1" in st_c
@@ -1206,16 +1211,26 @@ def run_live_score(args: argparse.Namespace) -> int:
                 print(f"  [{app_id}] JOB={'PASS' if job_ok else 'FAIL'} ({job_msg})", flush=True)
 
             elif app_id == "macvim":
-                qmp.click(sw * 0.5, sh * 0.5, sw=sw, sh=sh)
-                watcher.pump(0.5)
+                qmp.click(sw * 0.25, sh * 0.25, sw=sw, sh=sh)
+                watcher.pump(0.8)
                 qmp.press_esc()
-                watcher.pump(0.3)
+                watcher.pump(0.4)
                 qmp.type_text(f"o{MACVIM_EDIT_TOKEN}")
-                watcher.pump(0.3)
+                watcher.pump(0.4)
                 qmp.press_esc()
-                watcher.pump(0.3)
-                qmp.type_text(":wq\n")
-                watcher.pump(2.5)
+                watcher.pump(0.4)
+                qmp.type_text(":wq")
+                qmp.press_return()
+                save_dl = time.monotonic() + 12.0
+                while time.monotonic() < save_dl:
+                    watcher.pump(1.0)
+                    cur_txt = run_guest(
+                        f"test -f {MACVIM_FIXTURE_PATH} && cat {MACVIM_FIXTURE_PATH} || echo __MISSING__",
+                        wait_s=15.0,
+                    )
+                    st_q = run_guest(f"kill -0 {pid} 2>/dev/null && echo ALIVE=1 || echo ALIVE=0", wait_s=15.0)
+                    if "__MISSING__" not in cur_txt and MACVIM_EDIT_TOKEN in cur_txt and "ALIVE=0" in st_q:
+                        break
                 run_guest(f"kill -0 {pid} 2>/dev/null && kill {pid} 2>/dev/null || true", wait_s=15.0)
                 txt_out = run_guest(
                     f"test -f {MACVIM_FIXTURE_PATH} && cat {MACVIM_FIXTURE_PATH} || echo __MISSING__",
