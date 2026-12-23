@@ -13,7 +13,7 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 | 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 0 / 28 | ? | ? | ? | ? |
 | 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 0 / 57 | ? | ? | ? | ? |
 | 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 0 / 36 | ? | ? | ? | ? |
-| 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 0 / 264 | ? | ? | ? | ? |
+| 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 0 / 212 (`AppKit` 130: 105 Swift `_$s` already exported by `libswiftAppKit.dylib` need `AppKit.framework` relink/re-export + 25 ObjC; `Foundation` 82) | ? | ? | ? | ? |
 
 `?` = not measured on current `main`; `FAIL (ticket)`; `PASS (commit)`. Earlier app gates do not count here.
 

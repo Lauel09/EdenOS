@@ -244,3 +244,4 @@ tier1 | APP-SUBLIME-TEXT-9 | arm64 | sh tools/tests/HB-APP-sublime-text-9-gate.s
 tier1 | APP-VLC-9-caopengllayer | arm64 | sh tools/tests/HB-APP-vlc-9-caopengllayer-gate.sh --arch {ARCH}
 tier0 | UNIT-SKYLIGHT-SCROLL-P2-LIVE-27 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p2_live27_scroll_wheel_test.c
 tier1 | P2-LIVE-27-scroll-wheel | arm64 | sh tools/tests/HB-P2-LIVE-27-scroll-wheel-gate.sh --arch {ARCH}
+tier1 | APP-COTEDITOR-SWIFT-APPKIT-3 | arm64 | sh tools/tests/HB-APP-coteditor-swift-appkit-3-gate.sh --arch {ARCH}

@@ -95,3 +95,5 @@ extension NSImage {
     self.init(size: NSSize(width: 0, height: 0))
   }
 }
+
+extension NSEvent.SpecialKey: @unchecked Sendable {}
