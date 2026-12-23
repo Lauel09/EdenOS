@@ -327,6 +327,17 @@ private func isPickerStyleType<S: PickerStyle>(_ _: S.Type) -> Bool { true }
 private func isToggleStyleType<S: ToggleStyle>(_ _: S.Type) -> Bool { true }
 private func isLabelStyleType<S: LabelStyle>(_ _: S.Type) -> Bool { true }
 private func isMenuStyleType<S: MenuStyle>(_ _: S.Type) -> Bool { true }
+private func isTextSelectabilityType<S: TextSelectability>(_ _: S.Type) -> Bool { true }
+private func isTabViewStyleType<S: TabViewStyle>(_ _: S.Type) -> Bool { true }
+private func isTransitionType<T: Transition>(_ _: T.Type) -> Bool { true }
+
+private struct SampleLocalizedError: LocalizedError {
+    var errorDescription: String? { "Sample error" }
+}
+
+private final class SampleObservableModel: Observable {
+    var label: String = "Initial"
+}
 
 @main
 struct AppSwiftUIABITest {
@@ -1268,6 +1279,122 @@ struct AppSwiftUIABITest {
               checkIsView(progVal) &&
               checkIsView(colorPickerCustom) &&
               checkIsView(colorPickerTitle))
+
+        // 29. Hosting, Presentation, State/Focus, Scroll/Tabs/Layout & Symbols/Commands (APP-COTEDITOR-SWIFTUI-ABI-13)
+
+        // 29a. NSHostingView, NSHostingController, NSHostingSizingOptions & SafeAreaRegions
+        let hostingOpts: NSHostingSizingOptions = [.intrinsicContentSize, .preferredContentSize]
+        let hostView = NSHostingView(rootView: Text("Hosted"))
+        hostView.sizingOptions = hostingOpts
+        hostView.safeAreaRegions = .all
+        let hostCtrl = NSHostingController(rootView: Text("HostedCtrl"))
+        hostCtrl.sizingOptions = hostingOpts
+        hostCtrl.safeAreaRegions = .container
+        check("hosting_view_controller_options",
+              hostingOpts.contains(.intrinsicContentSize) &&
+              hostingOpts.contains(.preferredContentSize) &&
+              hostView.sizingOptions == hostingOpts &&
+              hostCtrl.sizingOptions == hostingOpts)
+
+        // 29b. PresentationSizing, sheet, alert, confirmationDialog & help
+        var sheetShown = false
+        let sheetShownBinding = Binding<Bool>(get: { sheetShown }, set: { sheetShown = $0 })
+        var sheetItem: TableSampleItem? = nil
+        let sheetItemBinding = Binding<TableSampleItem?>(get: { sheetItem }, set: { sheetItem = $0 })
+        let sampleErr: SampleLocalizedError? = nil
+        let alertPayload: String? = "Payload"
+        let presentedView = Text("Host")
+            .sheet(isPresented: sheetShownBinding, onDismiss: nil) { Text("Sheet") }
+            .sheet(item: sheetItemBinding, onDismiss: nil) { item in Text(item.name) }
+            .alert(isPresented: sheetShownBinding, error: sampleErr, actions: { _ in Button("OK") {} }, message: { _ in Text("Msg") })
+            .alert(Text("Notice"), isPresented: sheetShownBinding, presenting: alertPayload, actions: { _ in Button("OK") {} }, message: { s in Text(s) })
+            .confirmationDialog(Text("Confirm"), isPresented: sheetShownBinding, titleVisibility: .visible, presenting: alertPayload, actions: { _ in Button("Yes") {} }, message: { s in Text(s) })
+            .confirmationDialog(Text("Confirm2"), isPresented: sheetShownBinding, titleVisibility: .automatic, actions: { Button("Yes") {} }, message: { Text("Sure?") })
+            .help(Text("Tooltip"))
+            .help("Plain tooltip")
+        if #available(macOS 15.0, *) {
+            let sizedView = Text("Sized").presentationSizing(.fitted.fitted(horizontal: true, vertical: false).sticky(horizontal: false, vertical: true))
+            _ = checkIsView(sizedView)
+        }
+        check("presentation_sheet_alert_dialog_help", checkIsView(presentedView))
+
+        // 29c. Bindable, LazyState ABI, TextSelectability, onChange, focused & focusScope
+        let obsModel = SampleObservableModel()
+        let bindable = Bindable(wrappedValue: obsModel)
+        let modelLabelBinding: Binding<String> = bindable.label
+        modelLabelBinding.wrappedValue = "Bound"
+        let ns = Namespace()
+        var changeHits = 0
+        let stateFocusView = Text("Editable")
+            .textSelection(.enabled)
+            .textSelection(.disabled)
+            .onChange(of: obsModel.label, initial: true) { _, _ in changeHits += 1 }
+            .onChange(of: obsModel.label, initial: true) { changeHits += 1 }
+            .focused(boolFocusBinding)
+            .focused(optFocusBinding, equals: .editor)
+            .focusScope(ns.wrappedValue)
+        check("state_bindable_selectability_focus",
+              obsModel.label == "Bound" &&
+              isTextSelectabilityType(EnabledTextSelectability.self) &&
+              isTextSelectabilityType(DisabledTextSelectability.self) &&
+              dlsym(rtldDefault, "$s7SwiftUI9LazyStateVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI16TagValueTraitKeyVMn") != nil &&
+              checkIsView(stateFocusView))
+
+        // 29d. Scroll, Tabs & Layout
+        let lazyStack = LazyVStack(alignment: .leading, spacing: 8, pinnedViews: [.sectionHeaders]) {
+            Text("Item 1")
+            Text("Item 2")
+        }
+        let layoutModView = lazyStack
+            .contentMargins(12, for: .scrollContent)
+            .contentMargins(.horizontal, 8, for: .scrollContent)
+            .navigationSplitViewColumnWidth(220)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
+            .scenePadding(.all)
+        if #available(macOS 15.0, *) {
+            var pos = ScrollPosition(idType: Int.self, edge: .top)
+            pos.scrollTo(id: 1, anchor: .top)
+            let posBinding = Binding<ScrollPosition>(get: { pos }, set: { pos = $0 })
+            let scrollView = Text("Scroll").scrollPosition(posBinding, anchor: .top)
+            let tabStyled = Text("Tabs").tabViewStyle(TabBarOnlyTabViewStyle())
+            _ = (checkIsView(scrollView), checkIsView(tabStyled), isTabViewStyleType(TabBarOnlyTabViewStyle.self))
+        }
+        if #available(macOS 26.0, *) {
+            let edgeStyled = Text("Edge").scrollEdgeEffectStyle(.soft, for: .top)
+            _ = checkIsView(edgeStyled)
+        }
+        check("scroll_tabs_lazyvstack_layout",
+              isViewType(LazyVStack<Text>.self) &&
+              checkIsView(layoutModView))
+
+        // 29e. Symbols, Styling, Transitions, Accessibility & Commands
+        let symVar = SymbolVariants.circle.fill
+        let accFocus = AccessibilityFocusState<TestFocusField?>()
+        let accTraits: AccessibilityTraits = [.isButton, .isHeader, .isSearchField, .updatesFrequently]
+        let styledCmdView = Text("Styled")
+            .foregroundStyle(TintShapeStyle())
+            .symbolVariant(symVar)
+            .accessibilityFocused(accFocus.projectedValue, equals: .search)
+            .lineLimit(2, reservesSpace: true)
+            .lineLimit(1...4)
+            .monospacedDigit()
+            .listRowSeparator(.hidden, edges: .all)
+            .keyboardShortcut(.defaultAction)
+            .keyboardShortcut(.cancelAction)
+            .onDeleteCommand { }
+            .onExitCommand { }
+        let opacityTr = OpacityTransition()
+        let anyTr = AnyTransition(opacityTr)
+        _ = (accTraits, anyTr)
+        check("symbols_transitions_accessibility_commands",
+              isShapeStyleType(TintShapeStyle.self) &&
+              isTransitionType(OpacityTransition.self) &&
+              symVar == SymbolVariants.circle.fill &&
+              KeyboardShortcut.defaultAction != KeyboardShortcut.cancelAction &&
+              VerticalEdge.Set.all.contains(.top) &&
+              VerticalEdge.Set.all.contains(.bottom) &&
+              checkIsView(styledCmdView))
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")

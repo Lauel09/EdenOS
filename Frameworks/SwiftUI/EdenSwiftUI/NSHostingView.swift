@@ -25,6 +25,9 @@ open class NSHostingView<Content: View>: NSView {
     private var appearanceObserver: NSObjectProtocol?
     private var distributedObserver: NSObjectProtocol?
 
+    open var sizingOptions: NSHostingSizingOptions = .standardBounds
+    open var safeAreaRegions: SafeAreaRegions = .all
+
     public var rootView: Content {
         get { viewGraphHost.rootView }
         set {
@@ -76,6 +79,19 @@ open class NSHostingView<Content: View>: NSView {
             self?.refreshAppearanceFromSystem()
         }
 
+        syncCachedSize()
+    }
+
+    public init?(coder: NSCoder, rootView: Content) {
+        _ = coder
+        HarmonyBridge.bootstrap()
+        var initialEnv = EnvironmentValues()
+        initialEnv.colorScheme = HarmonyBridge.colorScheme(for: nil)
+        initialEnv.harmonyBackdropBlurEnabled = HarmonyBridge.isBackdropBlurEnabled()
+        initialEnv.displayScale = 2.0
+        self.viewGraphHost = ViewGraphHost(rootView: rootView, environment: initialEnv)
+        super.init(frame: .zero)
+        self.wantsLayer = true
         syncCachedSize()
     }
 
@@ -280,12 +296,28 @@ open class NSHostingView<Content: View>: NSView {
 open class NSHostingController<Content: View>: NSViewController {
     public let hostingView: NSHostingView<Content>
 
+    open var sizingOptions: NSHostingSizingOptions {
+        get { hostingView.sizingOptions }
+        set { hostingView.sizingOptions = newValue }
+    }
+
+    open var safeAreaRegions: SafeAreaRegions {
+        get { hostingView.safeAreaRegions }
+        set { hostingView.safeAreaRegions = newValue }
+    }
+
     public var rootView: Content {
         get { hostingView.rootView }
         set { hostingView.rootView = newValue }
     }
 
     public init(rootView: Content) {
+        self.hostingView = NSHostingView(rootView: rootView)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    public init?(coder: NSCoder, rootView: Content) {
+        _ = coder
         self.hostingView = NSHostingView(rootView: rootView)
         super.init(nibName: nil, bundle: nil)
     }

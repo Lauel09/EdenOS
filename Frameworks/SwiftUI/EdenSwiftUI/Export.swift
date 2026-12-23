@@ -3157,3 +3157,811 @@ extension ColorPicker where Label == Text {
         self.init(selection: selection, supportsOpacity: supportsOpacity, label: { Text(String(title)) })
     }
 }
+
+// MARK: - AppKit Hosting Options & Sheet Representation (APP-COTEDITOR-SWIFTUI-ABI-13)
+
+public struct NSHostingSizingOptions: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static var minSize: NSHostingSizingOptions { NSHostingSizingOptions(rawValue: 1 << 0) }
+    public static var intrinsicContentSize: NSHostingSizingOptions { NSHostingSizingOptions(rawValue: 1 << 1) }
+    public static var maxSize: NSHostingSizingOptions { NSHostingSizingOptions(rawValue: 1 << 2) }
+    public static var preferredContentSize: NSHostingSizingOptions { NSHostingSizingOptions(rawValue: 1 << 3) }
+    public static var standardBounds: NSHostingSizingOptions { [.minSize, .intrinsicContentSize, .maxSize] }
+}
+
+public struct SafeAreaRegions: OptionSet, Sendable {
+    public let rawValue: UInt
+    public init(rawValue: UInt) { self.rawValue = rawValue }
+
+    public static var container: SafeAreaRegions { SafeAreaRegions(rawValue: 1 << 0) }
+    public static var keyboard: SafeAreaRegions { SafeAreaRegions(rawValue: 1 << 1) }
+    public static var all: SafeAreaRegions { [.container, .keyboard] }
+}
+
+extension NSWindow {
+    public struct HostingSheetRepresentation<Content: View> {
+        public let content: Content
+        internal init(content: Content) { self.content = content }
+    }
+
+    @discardableResult
+    public func beginSheet<Content: View>(
+        @ViewBuilder content: () -> Content,
+        completionHandler: (() -> Void)? = nil
+    ) -> NSWindow.HostingSheetRepresentation<Content> {
+        _ = completionHandler
+        return NSWindow.HostingSheetRepresentation(content: content())
+    }
+}
+
+// MARK: - PresentationSizing, Sheet, Alert, ConfirmationDialog & Help ABI
+
+public struct PresentationSizingRoot {
+    private let _size: CGSize
+
+    internal init(size: CGSize = CGSize(width: 400, height: 300)) {
+        self._size = size
+    }
+
+    public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
+        CGSize(
+            width: proposal.width ?? _size.width,
+            height: proposal.height ?? _size.height
+        )
+    }
+}
+
+public struct PresentationSizingContext {
+    public init() {}
+}
+
+public protocol PresentationSizing {
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize
+}
+
+public struct FittedPresentationSizing: PresentationSizing, Sendable {
+    public init() {}
+
+    public func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        _ = context
+        let sz = root.sizeThatFits(.unspecified)
+        return ProposedViewSize(width: sz.width, height: sz.height)
+    }
+}
+
+public struct _ModifiedPresentationSizing<Base: PresentationSizing>: PresentationSizing {
+    public let base: Base
+    public let horizontal: Bool
+    public let vertical: Bool
+
+    internal init(base: Base, horizontal: Bool, vertical: Bool) {
+        self.base = base
+        self.horizontal = horizontal
+        self.vertical = vertical
+    }
+
+    public func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        base.proposedSize(for: root, context: context)
+    }
+}
+
+extension PresentationSizing where Self == FittedPresentationSizing {
+    public static var fitted: FittedPresentationSizing { FittedPresentationSizing() }
+}
+
+extension PresentationSizing {
+    public func fitted(horizontal: Bool = true, vertical: Bool = true) -> some PresentationSizing {
+        _ModifiedPresentationSizing(base: self, horizontal: horizontal, vertical: vertical)
+    }
+
+    public func sticky(horizontal: Bool = true, vertical: Bool = true) -> some PresentationSizing {
+        _ModifiedPresentationSizing(base: self, horizontal: horizontal, vertical: vertical)
+    }
+}
+
+extension View {
+    public func presentationSizing<S: PresentationSizing>(_ sizing: S) -> some View {
+        _ = sizing
+        return self
+    }
+
+    public func sheet<Content: View>(
+        isPresented: Binding<Bool>,
+        onDismiss: (() -> Void)? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        _ = isPresented
+        _ = onDismiss
+        _ = content
+        return self
+    }
+
+    public func sheet<Item: Identifiable, Content: View>(
+        item: Binding<Item?>,
+        onDismiss: (() -> Void)? = nil,
+        @ViewBuilder content: @escaping (Item) -> Content
+    ) -> some View {
+        _ = item
+        _ = onDismiss
+        _ = content
+        return self
+    }
+
+    public func alert<E: LocalizedError, A: View, M: View>(
+        isPresented: Binding<Bool>,
+        error: E?,
+        @ViewBuilder actions: (E) -> A,
+        @ViewBuilder message: (E) -> M
+    ) -> some View {
+        _ = isPresented
+        if let error {
+            _ = actions(error)
+            _ = message(error)
+        }
+        return self
+    }
+
+    public func alert<A: View, M: View, T>(
+        _ title: Text,
+        isPresented: Binding<Bool>,
+        presenting data: T?,
+        @ViewBuilder actions: (T) -> A,
+        @ViewBuilder message: (T) -> M
+    ) -> some View {
+        _ = title
+        _ = isPresented
+        if let data {
+            _ = actions(data)
+            _ = message(data)
+        }
+        return self
+    }
+
+    public func confirmationDialog<A: View, M: View, T>(
+        _ title: Text,
+        isPresented: Binding<Bool>,
+        titleVisibility: Visibility = .automatic,
+        presenting data: T?,
+        @ViewBuilder actions: (T) -> A,
+        @ViewBuilder message: (T) -> M
+    ) -> some View {
+        _ = title
+        _ = isPresented
+        _ = titleVisibility
+        if let data {
+            _ = actions(data)
+            _ = message(data)
+        }
+        return self
+    }
+
+    public func confirmationDialog<A: View, M: View>(
+        _ title: Text,
+        isPresented: Binding<Bool>,
+        titleVisibility: Visibility = .automatic,
+        @ViewBuilder actions: () -> A,
+        @ViewBuilder message: () -> M
+    ) -> some View {
+        _ = title
+        _ = isPresented
+        _ = titleVisibility
+        _ = actions()
+        _ = message()
+        return self
+    }
+
+    public func help(_ text: Text) -> some View {
+        _ = text
+        return self
+    }
+
+    @_disfavoredOverload
+    public func help<S: StringProtocol>(_ text: S) -> some View {
+        _ = text
+        return self
+    }
+}
+
+// MARK: - LazyState, Bindable, TextSelectability, Namespace & Focus ABI
+
+@propertyWrapper
+public struct LazyState<Value> {
+    public enum Storage {
+        case value(Value)
+        case thunk(() -> Value)
+    }
+
+    private final class Box {
+        var storage: Storage
+        init(_ storage: Storage) { self.storage = storage }
+        var resolved: Value {
+            get {
+                switch storage {
+                case .value(let v): return v
+                case .thunk(let f):
+                    let v = f()
+                    storage = .value(v)
+                    return v
+                }
+            }
+            set {
+                storage = .value(newValue)
+            }
+        }
+    }
+
+    private let _box: Box
+
+    public init(wrappedValue: @autoclosure @escaping () -> Value) {
+        self._box = Box(.thunk(wrappedValue))
+    }
+
+    public var wrappedValue: Value {
+        get { _box.resolved }
+        nonmutating set { _box.resolved = newValue }
+    }
+
+    public var projectedValue: Binding<Value> {
+        let box = _box
+        return Binding<Value>(
+            get: { box.resolved },
+            set: { box.resolved = $0 }
+        )
+    }
+}
+
+@dynamicMemberLookup
+@propertyWrapper
+public struct Bindable<Value> {
+    public var wrappedValue: Value
+
+    public var projectedValue: Bindable<Value> { self }
+
+    internal init(_rawWrappedValue: Value) {
+        self.wrappedValue = _rawWrappedValue
+    }
+}
+
+extension Bindable where Value: AnyObject, Value: Observable {
+    public init(wrappedValue: Value) {
+        self.wrappedValue = wrappedValue
+    }
+}
+
+extension Bindable where Value: AnyObject {
+    public subscript<Subject>(dynamicMember keyPath: ReferenceWritableKeyPath<Value, Subject>) -> Binding<Subject> {
+        let obj = wrappedValue
+        return Binding<Subject>(
+            get: { obj[keyPath: keyPath] },
+            set: { obj[keyPath: keyPath] = $0 }
+        )
+    }
+}
+
+public protocol TextSelectability {
+    static var allowsSelection: Bool { get }
+}
+
+public struct EnabledTextSelectability: TextSelectability {
+    public init() {}
+    public static var allowsSelection: Bool { true }
+}
+
+extension TextSelectability where Self == EnabledTextSelectability {
+    public static var enabled: EnabledTextSelectability { EnabledTextSelectability() }
+}
+
+public struct DisabledTextSelectability: TextSelectability {
+    public init() {}
+    public static var allowsSelection: Bool { false }
+}
+
+extension TextSelectability where Self == DisabledTextSelectability {
+    public static var disabled: DisabledTextSelectability { DisabledTextSelectability() }
+}
+
+@propertyWrapper
+public struct Namespace: Sendable {
+    public struct ID: Hashable, Sendable {
+        private let rawValue: Int
+        internal init(rawValue: Int) { self.rawValue = rawValue }
+    }
+
+    private let _id: ID
+
+    public init() {
+        self._id = ID(rawValue: 1)
+    }
+
+    public var wrappedValue: ID { _id }
+}
+
+public struct ResetFocusAction {
+    public init() {}
+
+    public func callAsFunction(in namespace: Namespace.ID) {
+        _ = namespace
+    }
+}
+
+@propertyWrapper
+public struct AccessibilityFocusState<Value: Hashable> {
+    @propertyWrapper
+    public struct Binding {
+        private let _binding: SwiftUICore.Binding<Value>
+
+        internal init(_binding: SwiftUICore.Binding<Value>) {
+            self._binding = _binding
+        }
+
+        public var wrappedValue: Value {
+            get { _binding.wrappedValue }
+            nonmutating set { _binding.wrappedValue = newValue }
+        }
+
+        public var projectedValue: AccessibilityFocusState<Value>.Binding { self }
+    }
+
+    private let box: StateBox<Value>
+
+    public init() where Value == Bool {
+        self.box = StateBox(initialValue: false, host: nil)
+    }
+
+    public init<T>() where Value == T?, T: Hashable {
+        self.box = StateBox(initialValue: nil, host: nil)
+    }
+
+    public var wrappedValue: Value {
+        get { box.value }
+        nonmutating set { box.value = newValue }
+    }
+
+    public var projectedValue: AccessibilityFocusState<Value>.Binding {
+        let b = box
+        return AccessibilityFocusState<Value>.Binding(
+            _binding: SwiftUICore.Binding<Value>(get: { b.value }, set: { b.value = $0 })
+        )
+    }
+}
+
+extension View {
+    public func textSelection<S: TextSelectability>(_ selectability: S) -> some View {
+        _ = selectability
+        return self
+    }
+
+    public func onChange<V: Equatable>(
+        of value: V,
+        initial: Bool = false,
+        _ action: @escaping (_ oldValue: V, _ newValue: V) -> Void
+    ) -> some View {
+        if initial {
+            action(value, value)
+        }
+        return self
+    }
+
+    public func onChange<V: Equatable>(
+        of value: V,
+        initial: Bool = false,
+        _ action: @escaping () -> Void
+    ) -> some View {
+        _ = value
+        if initial {
+            action()
+        }
+        return self
+    }
+
+    public func focused<Value: Hashable>(_ binding: FocusState<Value>.Binding, equals value: Value) -> some View {
+        _ = binding
+        _ = value
+        return self
+    }
+
+    public func focused(_ condition: FocusState<Bool>.Binding) -> some View {
+        _ = condition
+        return self
+    }
+
+    public func focusScope(_ namespace: Namespace.ID) -> some View {
+        _ = namespace
+        return self
+    }
+
+    public func prefersDefaultFocus(_ prefersDefaultFocus: Bool = true, in namespace: Namespace.ID) -> some View {
+        _ = prefersDefaultFocus
+        _ = namespace
+        return self
+    }
+
+    public func accessibilityFocused<Value: Hashable>(
+        _ binding: AccessibilityFocusState<Value>.Binding,
+        equals value: Value
+    ) -> some View {
+        _ = binding
+        _ = value
+        return self
+    }
+}
+
+// MARK: - Scroll, Tabs & Layout ABI
+
+public struct ScrollPosition: Sendable {
+    private var _edge: Edge?
+
+    public init(idType: (some Hashable & Sendable).Type = AnyHashable.self, edge: Edge) {
+        _ = idType
+        self._edge = edge
+    }
+
+    public mutating func scrollTo(id: some Hashable & Sendable, anchor: UnitPoint? = nil) {
+        _ = id
+        _ = anchor
+    }
+}
+
+public struct ScrollEdgeEffectStyle: Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static var automatic: ScrollEdgeEffectStyle { ScrollEdgeEffectStyle(rawValue: 0) }
+    public static var hard: ScrollEdgeEffectStyle { ScrollEdgeEffectStyle(rawValue: 1) }
+    public static var soft: ScrollEdgeEffectStyle { ScrollEdgeEffectStyle(rawValue: 2) }
+}
+
+public struct ContentMarginPlacement: Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static var automatic: ContentMarginPlacement { ContentMarginPlacement(rawValue: 0) }
+    public static var scrollContent: ContentMarginPlacement { ContentMarginPlacement(rawValue: 1) }
+    public static var scrollIndicators: ContentMarginPlacement { ContentMarginPlacement(rawValue: 2) }
+}
+
+public struct PinnedScrollableViews: OptionSet, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+
+    public static var sectionHeaders: PinnedScrollableViews { PinnedScrollableViews(rawValue: 1 << 0) }
+    public static var sectionFooters: PinnedScrollableViews { PinnedScrollableViews(rawValue: 1 << 1) }
+}
+
+public struct LazyVStack<Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let alignment: HorizontalAlignment
+    public let spacing: CGFloat?
+    public let pinnedViews: PinnedScrollableViews
+    public let content: Content
+
+    public init(
+        alignment: HorizontalAlignment = .center,
+        spacing: CGFloat? = nil,
+        pinnedViews: PinnedScrollableViews = .init(),
+        @ViewBuilder content: () -> Content
+    ) {
+        self.alignment = alignment
+        self.spacing = spacing
+        self.pinnedViews = pinnedViews
+        self.content = content()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        VStack(alignment: alignment, spacing: spacing) {
+            content
+        }._makeLayoutNode(environment: environment)
+    }
+}
+
+public struct _TabViewValue<Style: TabViewStyle, SelectionValue: Hashable> {
+    public init() {}
+}
+
+public protocol TabViewStyle {
+    static func _makeView<SelectionValue: Hashable>(
+        value: _GraphValue<_TabViewValue<Self, SelectionValue>>,
+        inputs: _ViewInputs
+    ) -> _ViewOutputs
+    static func _makeViewList<SelectionValue: Hashable>(
+        value: _GraphValue<_TabViewValue<Self, SelectionValue>>,
+        inputs: _ViewListInputs
+    ) -> _ViewListOutputs
+}
+
+extension TabViewStyle {
+    public static func _makeView<SelectionValue: Hashable>(
+        value: _GraphValue<_TabViewValue<Self, SelectionValue>>,
+        inputs: _ViewInputs
+    ) -> _ViewOutputs {
+        _ = value
+        _ = inputs
+        return _ViewOutputs()
+    }
+
+    public static func _makeViewList<SelectionValue: Hashable>(
+        value: _GraphValue<_TabViewValue<Self, SelectionValue>>,
+        inputs: _ViewListInputs
+    ) -> _ViewListOutputs {
+        _ = value
+        _ = inputs
+        return _ViewListOutputs()
+    }
+}
+
+public struct TabBarOnlyTabViewStyle: TabViewStyle {
+    public init() {}
+}
+
+extension TabViewStyle where Self == TabBarOnlyTabViewStyle {
+    public static var tabBarOnly: TabBarOnlyTabViewStyle { TabBarOnlyTabViewStyle() }
+}
+
+public enum VerticalEdge: Int8, CaseIterable, Codable, Hashable, Sendable {
+    case top
+    case bottom
+
+    @frozen
+    public struct Set: OptionSet, Sendable {
+        public let rawValue: Int8
+        public init(rawValue: Int8) { self.rawValue = rawValue }
+
+        public static var top: VerticalEdge.Set { VerticalEdge.Set(rawValue: 1 << 0) }
+        public static var bottom: VerticalEdge.Set { VerticalEdge.Set(rawValue: 1 << 1) }
+        public static var all: VerticalEdge.Set { [.top, .bottom] }
+
+        public init(_ e: VerticalEdge) {
+            switch e {
+            case .top: self = .top
+            case .bottom: self = .bottom
+            }
+        }
+    }
+}
+
+extension View {
+    public func scrollPosition(_ position: Binding<ScrollPosition>, anchor: UnitPoint? = nil) -> some View {
+        _ = position
+        _ = anchor
+        return self
+    }
+
+    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View {
+        _ = style
+        _ = edges
+        return self
+    }
+
+    public func contentMargins(_ length: CGFloat, for placement: ContentMarginPlacement = .automatic) -> some View {
+        _ = length
+        _ = placement
+        return self
+    }
+
+    public func contentMargins(
+        _ edges: Edge.Set = .all,
+        _ length: CGFloat?,
+        for placement: ContentMarginPlacement = .automatic
+    ) -> some View {
+        _ = edges
+        _ = length
+        _ = placement
+        return self
+    }
+
+    public func tabViewStyle<S: TabViewStyle>(_ style: S) -> some View {
+        _ = style
+        return self
+    }
+
+    public func navigationSplitViewColumnWidth(_ width: CGFloat) -> some View {
+        _ = width
+        return self
+    }
+
+    public func navigationSplitViewColumnWidth(
+        min: CGFloat? = nil,
+        ideal: CGFloat,
+        max: CGFloat? = nil
+    ) -> some View {
+        _ = min
+        _ = ideal
+        _ = max
+        return self
+    }
+
+    public func scenePadding(_ edges: Edge.Set = .all) -> some View {
+        _ = edges
+        return self
+    }
+}
+
+// MARK: - Symbols, Styling, Transitions, Traits, Accessibility & Commands ABI
+
+public struct SymbolVariants: Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static var none: SymbolVariants { SymbolVariants(rawValue: 0) }
+    public static var circle: SymbolVariants { SymbolVariants(rawValue: 1 << 0) }
+    public static var square: SymbolVariants { SymbolVariants(rawValue: 1 << 1) }
+    public static var rectangle: SymbolVariants { SymbolVariants(rawValue: 1 << 2) }
+    public static var fill: SymbolVariants { SymbolVariants(rawValue: 1 << 3) }
+    public static var slash: SymbolVariants { SymbolVariants(rawValue: 1 << 4) }
+
+    public var circle: SymbolVariants { SymbolVariants(rawValue: rawValue | (1 << 0)) }
+    public var square: SymbolVariants { SymbolVariants(rawValue: rawValue | (1 << 1)) }
+    public var rectangle: SymbolVariants { SymbolVariants(rawValue: rawValue | (1 << 2)) }
+    public var fill: SymbolVariants { SymbolVariants(rawValue: rawValue | (1 << 3)) }
+    public var slash: SymbolVariants { SymbolVariants(rawValue: rawValue | (1 << 4)) }
+}
+
+public struct TintShapeStyle: ShapeStyle, Equatable, Hashable, Sendable {
+    public init() {}
+}
+
+extension ShapeStyle where Self == TintShapeStyle {
+    public static var tint: TintShapeStyle { TintShapeStyle() }
+}
+
+public struct TransitionProperties: Sendable {
+    public var hasMotion: Bool
+    public init(hasMotion: Bool = true) { self.hasMotion = hasMotion }
+}
+
+public enum TransitionPhase: Equatable, Hashable, Sendable {
+    case willAppear
+    case identity
+    case didDisappear
+
+    public var isIdentity: Bool { self == .identity }
+    public var value: Double {
+        switch self {
+        case .willAppear: return -1.0
+        case .identity: return 0.0
+        case .didDisappear: return 1.0
+        }
+    }
+}
+
+public struct PlaceholderContentView<Value>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public var body: Never { fatalError() }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        _ = environment
+        return .empty
+    }
+}
+
+public protocol Transition {
+    associatedtype Body: View
+    @ViewBuilder func body(content: Self.Content, phase: TransitionPhase) -> Self.Body
+    static var properties: TransitionProperties { get }
+    typealias Content = PlaceholderContentView<Self>
+}
+
+extension Transition {
+    public static var properties: TransitionProperties { TransitionProperties() }
+}
+
+public struct _AnimatedTransition<Base: Transition>: Transition {
+    public let base: Base
+    public let animation: Animation?
+
+    internal init(base: Base, animation: Animation?) {
+        self.base = base
+        self.animation = animation
+    }
+
+    public func body(content: Content, phase: TransitionPhase) -> some View {
+        _ = phase
+        return content
+    }
+}
+
+extension Transition {
+    public func animation(_ animation: Animation?) -> some Transition {
+        _AnimatedTransition(base: self, animation: animation)
+    }
+}
+
+public struct OpacityTransition: Transition {
+    public init() {}
+
+    public func body(content: Content, phase: TransitionPhase) -> some View {
+        content.opacity(phase.isIdentity ? 1.0 : 0.0)
+    }
+}
+
+public struct AnyTransition {
+    public init<T: Transition>(_ transition: T) {
+        _ = transition
+    }
+}
+
+public protocol _ViewTraitKey {
+    associatedtype Value
+    static var defaultValue: Self.Value { get }
+}
+
+public struct TagValueTraitKey<V: Hashable>: _ViewTraitKey {
+    public enum Value {
+        case untagged
+        case tagged(V)
+    }
+
+    public static var defaultValue: Value { .untagged }
+}
+
+public struct TransitionTraitKey: _ViewTraitKey {
+    public static var defaultValue: AnyTransition? { nil }
+}
+
+public struct AccessibilityTraits: OptionSet, Sendable {
+    public let rawValue: UInt64
+    public init(rawValue: UInt64) { self.rawValue = rawValue }
+
+    public static var isButton: AccessibilityTraits { AccessibilityTraits(rawValue: 1 << 0) }
+    public static var isHeader: AccessibilityTraits { AccessibilityTraits(rawValue: 1 << 1) }
+    public static var isSelected: AccessibilityTraits { AccessibilityTraits(rawValue: 1 << 2) }
+    public static var isLink: AccessibilityTraits { AccessibilityTraits(rawValue: 1 << 3) }
+    public static var isSearchField: AccessibilityTraits { AccessibilityTraits(rawValue: 1 << 4) }
+    public static var isImage: AccessibilityTraits { AccessibilityTraits(rawValue: 1 << 5) }
+    public static var updatesFrequently: AccessibilityTraits { AccessibilityTraits(rawValue: 1 << 6) }
+    public static var isStaticText: AccessibilityTraits { AccessibilityTraits(rawValue: 1 << 7) }
+}
+
+public struct KeyboardShortcut: Equatable, Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static var defaultAction: KeyboardShortcut { KeyboardShortcut(rawValue: 1) }
+    public static var cancelAction: KeyboardShortcut { KeyboardShortcut(rawValue: 2) }
+}
+
+extension View {
+    public func symbolVariant(_ variant: SymbolVariants) -> some View {
+        _ = variant
+        return self
+    }
+
+    public func lineLimit(_ number: Int, reservesSpace: Bool) -> some View {
+        _ = number
+        _ = reservesSpace
+        return self
+    }
+
+    public func lineLimit(_ limit: ClosedRange<Int>) -> some View {
+        _ = limit
+        return self
+    }
+
+    public func monospacedDigit() -> some View {
+        self
+    }
+
+    public func listRowSeparator(_ visibility: Visibility, edges: VerticalEdge.Set = .all) -> some View {
+        _ = visibility
+        _ = edges
+        return self
+    }
+
+    public func keyboardShortcut(_ shortcut: KeyboardShortcut) -> some View {
+        _ = shortcut
+        return self
+    }
+
+    public func onDeleteCommand(perform action: (() -> Void)?) -> some View {
+        _ = action
+        return self
+    }
+
+    public func onExitCommand(perform action: (() -> Void)?) -> some View {
+        _ = action
+        return self
+    }
+}
