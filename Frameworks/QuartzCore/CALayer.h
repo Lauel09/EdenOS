@@ -52,6 +52,9 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
     NSString *_minificationFilter;
     NSString *_magnificationFilter;
     BOOL _needsDisplay;
+    BOOL _needsDisplayOnBoundsChange;
+    BOOL _needsLayout;
+    unsigned int _autoresizingMask;
     NSMutableDictionary *_animations;
     NSNumber *_textureId;
     CGColorRef _backgroundColor;
@@ -97,6 +100,8 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 @property BOOL masksToBounds;
 @property CGFloat zPosition;
 @property CGFloat contentsScale;
+@property BOOL needsDisplayOnBoundsChange;
+@property unsigned int autoresizingMask;
 @property(copy) NSString *name;
 @property CATransform3D transform;
 @property CATransform3D sublayerTransform;
@@ -122,6 +127,10 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 - (void)removeFromSuperlayer;
 - (void)setNeedsDisplay;
 - (void)setNeedsDisplayInRect:(CGRect)rect;
+- (void)setNeedsLayout;
+- (BOOL)needsLayout;
+- (void)layoutIfNeeded;
+- (void)layoutSublayers;
 
 - (void)addAnimation:(CAAnimation *)animation forKey:(NSString *)key;
 - (CAAnimation *)animationForKey:(NSString *)key;
@@ -140,6 +149,7 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 
 - (void)displayLayer:(CALayer *)layer;
 - (void)drawLayer:(CALayer *)layer inContext:(CGContextRef)context;
+- (void)layoutSublayersOfLayer:(CALayer *)layer;
 - (id<CAAction>)actionForLayer:(CALayer *)layer forKey:(NSString *)key;
 
 @end

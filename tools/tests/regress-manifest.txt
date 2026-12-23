@@ -241,3 +241,4 @@ tier0 | UNIT-FILER-GEOMETRY-P2-LIVE-31-44 | host | sh tools/fleet/verify-code.sh
 tier1 | P2-LIVE-31-44-atlas | arm64 | sh tools/tests/HB-P2-LIVE-31-44-atlas-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-4-nib-ax | arm64 | sh tools/tests/HB-APP-transmission-4-nib-ax-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-9 | arm64 | sh tools/tests/HB-APP-sublime-text-9-gate.sh --arch {ARCH}
+tier1 | APP-VLC-9-caopengllayer | arm64 | sh tools/tests/HB-APP-vlc-9-caopengllayer-gate.sh --arch {ARCH}

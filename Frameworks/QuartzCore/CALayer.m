@@ -117,6 +117,7 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 }
 
 -(void)setBounds:(CGRect)value {
+   CGRect oldBounds = _bounds;
    CAAnimation *animation=[self animationForKey:@"bounds"];
 
    if(animation==nil && ![CATransaction disableActions]){
@@ -127,6 +128,11 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    }
 
    _bounds=value;
+   if (!CGRectEqualToRect(oldBounds, value)) {
+    if (_needsDisplayOnBoundsChange)
+     [self setNeedsDisplay];
+    [self setNeedsLayout];
+   }
 }
 
 -(CGRect)frame {
@@ -331,6 +337,22 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    _contentsScale = value;
 }
 
+-(BOOL)needsDisplayOnBoundsChange {
+   return _needsDisplayOnBoundsChange;
+}
+
+-(void)setNeedsDisplayOnBoundsChange:(BOOL)value {
+   _needsDisplayOnBoundsChange = value ? YES : NO;
+}
+
+-(unsigned int)autoresizingMask {
+   return _autoresizingMask;
+}
+
+-(void)setAutoresizingMask:(unsigned int)value {
+   _autoresizingMask = value;
+}
+
 -(CFTimeInterval)beginTime { return _beginTime; }
 -(void)setBeginTime:(CFTimeInterval)value { _beginTime=value; }
 -(CFTimeInterval)duration { return _duration; }
@@ -430,6 +452,9 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    _masksToBounds=NO;
    _zPosition=0.0;
    _contentsScale=1.0;
+   _needsDisplayOnBoundsChange=NO;
+   _needsLayout=NO;
+   _autoresizingMask=kCALayerNotSizable;
    _name=nil;
    _remoteClientId=0;
    _anchorPointZ=0.0;
@@ -537,6 +562,8 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 }
 
 -(void)displayIfNeeded {
+   if (_needsDisplay)
+    [self display];
 }
 
 -(void)drawInContext:(CGContextRef)context {
@@ -772,7 +799,28 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 }
 
 -(void)setNeedsDisplayInRect:(CGRect)rect {
+   (void)rect;
    _needsDisplay=YES;
+}
+
+-(void)setNeedsLayout {
+   _needsLayout=YES;
+}
+
+-(BOOL)needsLayout {
+   return _needsLayout;
+}
+
+-(void)layoutIfNeeded {
+   if (_needsLayout) {
+    _needsLayout=NO;
+    [self layoutSublayers];
+   }
+}
+
+-(void)layoutSublayers {
+   if ([_delegate respondsToSelector:@selector(layoutSublayersOfLayer:)])
+    [_delegate layoutSublayersOfLayer:self];
 }
 
 -(void)addAnimation:(CAAnimation *)animation forKey:(NSString *)key {
