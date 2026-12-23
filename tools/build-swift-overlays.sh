@@ -124,6 +124,117 @@ verify_dylib() {
     sh "$ROOT/tools/fleet/verify-bin.sh" "$verify_arch" "$dylib"
 }
 
+relink_foundation_framework() {
+    local arch="$1"
+    local slice_arch="$2"
+    local sysroot="$3"
+    local objdir="$4"
+    local payload_archive="$5"
+    local cc_extra="$6"
+
+    local bmake_bin
+    bmake_bin="${BMAKE:-$(command -v bmake || true)}"
+    [ -n "$bmake_bin" ] && [ -x "$bmake_bin" ] || { echo "FAIL: bmake not found in PATH (set BMAKE)" >&2; exit 1; }
+
+    local bmake_arch target_triple eden_sdkroot
+    if [ "$arch" = "arm64" ]; then
+        bmake_arch="arm64"
+        target_triple="aarch64-apple-darwin"
+        if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ]; then
+            eden_sdkroot="$EDEN_SDKROOT"
+        elif [ -d "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include" ]; then
+            eden_sdkroot="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        else
+            eden_sdkroot="$BUILD/sdk-edenos-arm64"
+        fi
+    else
+        bmake_arch="x86_64"
+        target_triple="x86_64-apple-darwin"
+        if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ]; then
+            eden_sdkroot="$EDEN_SDKROOT"
+        elif [ -d "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include" ]; then
+            local base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+            eden_sdkroot="$objdir/eden-sdk-amd64"
+            mkdir -p "$eden_sdkroot/System/Library/Frameworks" "$eden_sdkroot/usr"
+            ln -sfn "$base_sdk/usr/include" "$eden_sdkroot/usr/include"
+            ln -sfn "$base_sdk/usr/local" "$eden_sdkroot/usr/local"
+            ln -sfn "$sysroot/usr/lib" "$eden_sdkroot/usr/lib"
+            for fw_path in "$sysroot/System/Library/Frameworks/"*.framework; do
+                [ -e "$fw_path" ] || continue
+                local fw_name
+                fw_name=$(basename "$fw_path")
+                [ "$fw_name" = "Foundation.framework" ] && continue
+                ln -sfn "$fw_path" "$eden_sdkroot/System/Library/Frameworks/$fw_name"
+            done
+            if [ -d "$base_sdk/System/Library/Frameworks/System.framework" ] && [ ! -e "$eden_sdkroot/System/Library/Frameworks/System.framework" ]; then
+                ln -sfn "$base_sdk/System/Library/Frameworks/System.framework" \
+                    "$eden_sdkroot/System/Library/Frameworks/System.framework"
+            fi
+        else
+            eden_sdkroot="$BUILD/sdk-edenos-amd64"
+        fi
+    fi
+    [ -d "$eden_sdkroot/usr/include" ] || { echo "FAIL: missing EdenOS SDK at $eden_sdkroot" >&2; exit 1; }
+
+    local cc_wrap="$BUILD/ninja-$arch/tools/cc"
+    local cxx_wrap="$BUILD/ninja-$arch/tools/cxx"
+    if [ ! -x "$cc_wrap" ] || [ ! -x "$cxx_wrap" ]; then
+        local eden_clang="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
+        if [ ! -x "$eden_clang" ]; then
+            eden_clang=$(xcrun -f clang)
+        fi
+        local eden_clangxx="${eden_clang}++"
+        if [ ! -x "$eden_clangxx" ]; then
+            eden_clangxx=$(xcrun -f clang++)
+        fi
+        cc_wrap="$objdir/eden-cc-$arch.sh"
+        cxx_wrap="$objdir/eden-cxx-$arch.sh"
+        cat > "$cc_wrap" <<EOF
+#!/bin/sh
+unset MACOSX_DEPLOYMENT_TARGET
+exec "$eden_clang" --target=$target_triple $cc_extra "\$@"
+EOF
+        cat > "$cxx_wrap" <<EOF
+#!/bin/sh
+unset MACOSX_DEPLOYMENT_TARGET
+exec "$eden_clangxx" --target=$target_triple $cc_extra "\$@"
+EOF
+        chmod +x "$cc_wrap" "$cxx_wrap"
+    fi
+
+    local makeobjdirprefix="$BUILD/ninja-$arch/bmake-obj"
+    mkdir -p "$makeobjdirprefix"
+
+    local jobs
+    jobs=$(sysctl -n hw.ncpu 2>/dev/null || echo 8)
+
+    echo "==> [build-swift-overlays][$arch] Relinking Foundation.framework with Swift Foundation payload"
+    acquire_lock
+    trap release_lock EXIT
+    MAKESYSPATH="$ROOT/BSD/share/mk" \
+    MAKEOBJDIRPREFIX="$makeobjdirprefix" \
+    CC="$cc_wrap" \
+    CXX="$cxx_wrap" \
+    TARGET_CLANG="$cc_wrap" \
+    "$bmake_bin" -C "$ROOT" -j"$jobs" \
+        TARGET_ARCH="$bmake_arch" \
+        ROOT_BINARY_DIR="$BUILD" \
+        SYSROOT_DIR="$sysroot" \
+        EDEN_SDKROOT="$eden_sdkroot" \
+        MAKEOBJDIRPREFIX="$makeobjdirprefix" \
+        SWIFT_FDN_PAYLOAD="$payload_archive" \
+        HOST_CC=/usr/bin/clang \
+        HOST_CXX=/usr/bin/clang++ \
+        SKIP_STAGE_DEPS=1 \
+        TOP_SUBDIR=Frameworks \
+        FMWK_SUBDIR=Foundation \
+        Frameworks
+    codesign -f -s - "$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" 2>/dev/null || true
+    codesign -f -s - "$eden_sdkroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" 2>/dev/null || true
+    release_lock
+    trap - EXIT
+}
+
 build_arch() {
     local arch="$1"
     local slice_arch target sysroot objdir core_dir fdn_dir cc_extra swift_extra
@@ -343,10 +454,24 @@ build_arch() {
     verify_dylib "$objdir/libswiftDispatch.dylib" "$slice_arch" "/usr/lib/swift/libswiftDispatch.dylib"
 
     # ------------------------------------------------------------------
-    # 4. libswiftFoundation.dylib (preserve ALL existing Phase 5 symbols + add P7 ObjC bridge)
+    # 4. Foundation.framework (native Swift Foundation payload) + thin libswiftFoundation.dylib
+    #    Matches macOS 13+/15+ ABI: Foundation.framework directly exports all _$s10Foundation*
+    #    symbols with zero circular dependencies, and /usr/lib/swift/libswiftFoundation.dylib
+    #    re-exports Foundation.framework via LC_REEXPORT_DYLIB for direct libswiftFoundation apps.
     # ------------------------------------------------------------------
+    acquire_lock
+    trap release_lock EXIT
+    cp -f "$objdir/libswiftDarwin.dylib" "$swift_sys/libswiftDarwin.dylib"
+    cp -f "$objdir/libswiftos.dylib" "$swift_sys/libswiftos.dylib"
+    cp -f "$objdir/libswiftObjectiveC.dylib" "$swift_sys/libswiftObjectiveC.dylib"
+    release_lock
+    trap - EXIT
+
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -fno-objc-arc -c "$SRC_DIR/Foundation/EdenFoundationBridgeP7ObjC.m" -o "$objdir/EdenFoundationBridgeP7ObjC.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/Foundation/foundation_force_load.c" -o "$objdir/foundation_force_load.o"
 
     xcrun swiftc -Onone -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
@@ -369,13 +494,8 @@ build_arch() {
         fdn_extra_objs="$fdn_dir/EdenFoundationBridgeExtra.o"
     fi
 
-    local eden_fdn_fw="$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
-    [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw" >&2; exit 1; }
-
-    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
-        -install_name /usr/lib/swift/libswiftFoundation.dylib \
-        -current_version 1.0.0 -compatibility_version 1.0.0 \
-        -Wl,-adhoc_codesign \
+    local payload_archive="$objdir/libswiftFoundationPayload.a"
+    libtool -static -o "$payload_archive" \
         "$fdn_dir/FoundationEssentials.o" \
         $fdn_extra_objs \
         "$fdn_dir/FoundationBridgeObjC.o" \
@@ -386,16 +506,26 @@ build_arch() {
         "$objdir/EdenFoundationBridgeP7ObjC.o" \
         "$objdir/EdenFoundationOverlayP7.o" \
         "$objdir/EdenFoundationURLDataBridgeP7.o" \
-        "$objdir/EdenFoundationCharacterSetErrorP7.o" \
-        "$swift_sys/libswiftCore.dylib" \
-        "$objdir/libswiftDarwin.dylib" \
-        "$swift_sys/libswift_errno.dylib" \
-        "$objdir/libswiftos.dylib" \
-        "$swift_sys/libswift_StringProcessing.dylib" \
-        "$objdir/libswiftObjectiveC.dylib" \
-        "$objdir/libswiftDispatch.dylib" \
-        "$eden_fdn_fw" \
-        -lobjc -lSystem \
+        "$objdir/EdenFoundationCharacterSetErrorP7.o"
+
+    relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
+
+    local eden_fdn_fw="$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw" >&2; exit 1; }
+    verify_dylib "$eden_fdn_fw" "$slice_arch" "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    if otool -L "$eden_fdn_fw" | tail -n +2 | grep -qE "libswiftFoundation\.dylib|libswiftDispatch\.dylib"; then
+        echo "FAIL: [$arch] circular dependency in Foundation.framework:" >&2
+        otool -L "$eden_fdn_fw" >&2
+        exit 1
+    fi
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftFoundation.dylib \
+        -current_version 1.0.0 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$eden_fdn_fw" \
+        "$objdir/foundation_force_load.o" \
+        -lSystem \
         -o "$objdir/libswiftFoundation.dylib"
     rewrite_swift_deps "$objdir/libswiftFoundation.dylib"
     verify_dylib "$objdir/libswiftFoundation.dylib" "$slice_arch" "/usr/lib/swift/libswiftFoundation.dylib"
@@ -901,11 +1031,19 @@ build_arch() {
         '_$s10Foundation10POSIXErrorV8_nsErrorSo7NSErrorCvg' \
         '_$s10Foundation10POSIXErrorVAA21_BridgedStoredNSErrorAAMc'
     do
-        if ! nm -gU "$swift_sys/libswiftFoundation.dylib" | grep -qF " $sym"; then
-            echo "FAIL: [$arch] libswiftFoundation.dylib missing $sym" >&2
+        if ! nm -gU "$eden_fdn_fw" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] Foundation.framework missing $sym" >&2
             missing=1
         fi
     done
+    if ! nm -gU "$swift_sys/libswiftFoundation.dylib" | grep -qF " __swift_FORCE_LOAD_\$_swiftFoundation"; then
+        echo "FAIL: [$arch] libswiftFoundation.dylib missing force-load marker" >&2
+        missing=1
+    fi
+    if ! otool -l "$swift_sys/libswiftFoundation.dylib" | awk '/cmd LC_REEXPORT_DYLIB/{f=1} f && /name \/System\/Library\/Frameworks\/Foundation\.framework\/Versions\/C\/Foundation/{found=1; exit} END{exit !found}'; then
+        echo "FAIL: [$arch] libswiftFoundation.dylib missing LC_REEXPORT_DYLIB to Foundation.framework" >&2
+        missing=1
+    fi
 
     for sym in \
         '_$s14CoreFoundation9_CFObjectMp' \

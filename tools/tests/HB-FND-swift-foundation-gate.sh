@@ -11,13 +11,21 @@ set -eu
 
 run_guest_gate() {
     PROBE="${PROBE:-/usr/local/bin/HB-FND-SWIFT-FOUNDATION-probe}"
+    REEXPORT_PROBE="${REEXPORT_PROBE:-/usr/local/bin/HB-FND-SWIFT-FOUNDATION-reexport-probe}"
+    OBJC_PROBE="${OBJC_PROBE:-/usr/local/bin/HB-FND-OBJC-FOUNDATION-probe}"
     OUT="/tmp/hb-fnd-swift-foundation.out"
     ERR="/tmp/hb-fnd-swift-foundation.err"
+    REEXPORT_OUT="/tmp/hb-fnd-swift-foundation-reexport.out"
+    REEXPORT_ERR="/tmp/hb-fnd-swift-foundation-reexport.err"
+    OBJC_OUT="/tmp/hb-fnd-objc-foundation.out"
+    OBJC_ERR="/tmp/hb-fnd-objc-foundation.err"
 
-    if [ ! -x "$PROBE" ]; then
-        echo "HB-FND-SWIFT-FOUNDATION-FAIL reason=missing_probe path=$PROBE"
-        exit 1
-    fi
+    for _p in "$PROBE" "$REEXPORT_PROBE" "$OBJC_PROBE"; do
+        if [ ! -x "$_p" ]; then
+            echo "HB-FND-SWIFT-FOUNDATION-FAIL reason=missing_probe path=$_p"
+            exit 1
+        fi
+    done
 
     RC=0
     TMPDIR=/tmp "$PROBE" >"$OUT" 2>"$ERR" || RC=$?
@@ -27,13 +35,37 @@ run_guest_gate() {
         cat "$ERR"
     fi
 
+    REEXPORT_RC=0
+    TMPDIR=/tmp "$REEXPORT_PROBE" >"$REEXPORT_OUT" 2>"$REEXPORT_ERR" || REEXPORT_RC=$?
+    if [ -s "$REEXPORT_ERR" ]; then
+        echo "--- REEXPORT PROBE STDERR ---"
+        cat "$REEXPORT_ERR"
+    fi
+
+    OBJC_RC=0
+    TMPDIR=/tmp "$OBJC_PROBE" >"$OBJC_OUT" 2>"$OBJC_ERR" || OBJC_RC=$?
+    cat "$OBJC_OUT"
+    if [ -s "$OBJC_ERR" ]; then
+        echo "--- OBJC PROBE STDERR ---"
+        cat "$OBJC_ERR"
+    fi
+
     CRASHES=0
     if [ -d /Library/Logs/DiagnosticReports ]; then
-        CRASHES=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -cE 'HB-FND-SWIFT-FOUNDATION|\.crash$|\.ips$' || true)
+        CRASHES=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -cE 'HB-FND-(SWIFT|OBJC)-FOUNDATION|\.crash$|\.ips$' || true)
     fi
 
     if [ "$RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$OUT" || ! grep -q "^HB-FND-SWIFT-FOUNDATION-PROBE-DONE$" "$OUT"; then
-        echo "HB-FND-SWIFT-FOUNDATION-FAIL reason=probe_failed rc=$RC crashes=$CRASHES"
+        echo "HB-FND-SWIFT-FOUNDATION-FAIL reason=foundation_probe_failed rc=$RC crashes=$CRASHES"
+        exit 1
+    fi
+    if [ "$REEXPORT_RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$REEXPORT_OUT" || ! grep -q "^HB-FND-SWIFT-FOUNDATION-PROBE-DONE$" "$REEXPORT_OUT" || ! cmp -s "$OUT" "$REEXPORT_OUT"; then
+        echo "HB-FND-SWIFT-FOUNDATION-FAIL reason=reexport_probe_failed rc=$REEXPORT_RC crashes=$CRASHES"
+        exit 1
+    fi
+    echo "REEXPORT-PROBE-PASS"
+    if [ "$OBJC_RC" -ne 0 ] || ! grep -q "^OBJC-FOUNDATION-PASS$" "$OBJC_OUT"; then
+        echo "HB-FND-SWIFT-FOUNDATION-FAIL reason=objc_probe_failed rc=$OBJC_RC crashes=$CRASHES"
         exit 1
     fi
     if [ "$CRASHES" -ne 0 ]; then
@@ -117,7 +149,8 @@ find_edk2() {
 
 verify_foundation_exports() {
     _arch="$1"
-    _fdn_bin="$2"
+    _fdn_fw="$2"
+    _swift_fdn="$3"
 
     for _sym in \
         '_$s10Foundation4DataV19base64EncodedString7optionsSSSo27NSDataBase64EncodingOptionsV_tF' \
@@ -151,10 +184,19 @@ verify_foundation_exports() {
         '_$s10Foundation10CocoaErrorVAA21_BridgedStoredNSErrorAAMc' \
         '_$s10Foundation10POSIXErrorV8_nsErrorSo7NSErrorCvg' \
         '_$s10Foundation10POSIXErrorVAA21_BridgedStoredNSErrorAAMc'; do
-        nm -gU "$_fdn_bin" | grep -qF " ${_sym}" || gate_die "[$_arch] Missing exported symbol $_sym in $_fdn_bin"
+        nm -gU "$_fdn_fw" | grep -qF " ${_sym}" || gate_die "[$_arch] Missing exported symbol $_sym in $_fdn_fw"
     done
 
-    gate_info "[$_arch] Verified 31 required libswiftFoundation.dylib exports"
+    if otool -L "$_fdn_fw" | tail -n +2 | grep -qE 'libswiftFoundation\.dylib|libswiftDispatch\.dylib'; then
+        gate_die "[$_arch] Circular dependency in Foundation.framework"
+    fi
+
+    nm -gU "$_swift_fdn" | grep -qF ' __swift_FORCE_LOAD_$_swiftFoundation' || \
+        gate_die "[$_arch] Missing __swift_FORCE_LOAD_\$_swiftFoundation in $_swift_fdn"
+    otool -l "$_swift_fdn" | awk '/cmd LC_REEXPORT_DYLIB/{f=1} f && /name \/System\/Library\/Frameworks\/Foundation\.framework\/Versions\/C\/Foundation/{found=1; exit} END{exit !found}' || \
+        gate_die "[$_arch] $_swift_fdn missing LC_REEXPORT_DYLIB to Foundation.framework"
+
+    gate_info "[$_arch] Verified 31 required Foundation.framework Swift exports + acyclic libswiftFoundation.dylib re-export"
 }
 
 run_qemu_probe() {
@@ -300,21 +342,37 @@ check_app_audit() {
         gate_info "[$_arch] Skipping static app audit (scoreboard or audit dir unavailable)"
         return 0
     fi
-    gate_info "[$_arch] Running hex-fiend static audit"
-    /usr/bin/python3 "$_scoreboard" audit --app hex-fiend --arch "$_arch" || true
+    gate_info "[$_arch] Running iterm2, coteditor, and hex-fiend static audits"
+    for _app in iterm2 coteditor hex-fiend; do
+        /usr/bin/python3 "$_scoreboard" --app "$_app" --arch "$_arch" audit || true
+    done
     /usr/bin/python3 - "$_audit_dir" <<'PY'
 import json, os, sys
 
 audit_dir = sys.argv[1]
-with open(os.path.join(audit_dir, "hex-fiend.json")) as f:
-    d = json.load(f)
-mbl = d.get("missing_by_library", {})
-syms = mbl.get("libswiftFoundation", [])
-if syms:
-    print(f"AUDIT-FAIL hex-fiend libswiftFoundation: {syms}", file=sys.stderr)
-    sys.exit(1)
+checks = [
+    ("iterm2", "Foundation", 245),
+    ("coteditor", "Foundation", 445),
+    ("hex-fiend", "libswiftFoundation", 0),
+    ("hex-fiend", "Foundation", 0),
+]
+summary = []
+for app, lib, limit in checks:
+    path = os.path.join(audit_dir, f"{app}.json")
+    if not os.path.exists(path):
+        print(f"AUDIT-FAIL missing {path}", file=sys.stderr)
+        sys.exit(1)
+    with open(path) as f:
+        d = json.load(f)
+    mbl = d.get("missing_by_library", {})
+    syms = mbl.get(lib, [])
+    cnt = len(syms)
+    if cnt > limit:
+        print(f"AUDIT-FAIL {app} {lib}={cnt} > {limit}", file=sys.stderr)
+        sys.exit(1)
+    summary.append(f"{app}.{lib}={cnt}<={limit}")
 
-print("AUDIT-PASS hex-fiend=(0 libswiftFoundation)")
+print("AUDIT-PASS " + " ".join(summary))
 PY
 }
 
@@ -325,30 +383,78 @@ run_arch() {
     _outdir="$GATE_OUT/$_arch"
     mkdir -p "$_outdir"
     _probe_bin="$_outdir/HB-FND-SWIFT-FOUNDATION-probe"
-    _fdn_bin="$EDEN_SYSROOT/usr/lib/swift/libswiftFoundation.dylib"
+    _reexport_bin="$_outdir/HB-FND-SWIFT-FOUNDATION-reexport-probe"
+    _objc_src="$_outdir/hb_fnd_objc_probe.m"
+    _objc_bin="$_outdir/HB-FND-OBJC-FOUNDATION-probe"
+    _fdn_fw="$EDEN_SYSROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    _swift_fdn="$EDEN_SYSROOT/usr/lib/swift/libswiftFoundation.dylib"
 
-    gate_info "[$_arch] Verifying libswiftFoundation.dylib binary hygiene & exports"
-    gate_verify_bin "$_arch" "$_fdn_bin"
-    verify_foundation_exports "$_arch" "$_fdn_bin"
+    gate_info "[$_arch] Verifying Foundation.framework and libswiftFoundation.dylib hygiene & exports"
+    gate_verify_bin "$_arch" "$_fdn_fw"
+    gate_verify_bin "$_arch" "$_swift_fdn"
+    verify_foundation_exports "$_arch" "$_fdn_fw" "$_swift_fdn"
 
-    gate_info "[$_arch] Cross-compiling stock-SDK Foundation Swift overlay probe"
+    gate_info "[$_arch] Cross-compiling Foundation.framework-linked, libswiftFoundation-linked, and ObjC-only probes"
     _swift_target="arm64-apple-macosx15.0"
+    _clang_arch="arm64"
     _swift_extra=""
+    _clang_extra=""
     if [ "$_arch" = "amd64" ]; then
         _swift_target="x86_64-apple-macosx15.0"
+        _clang_arch="x86_64"
         _swift_extra="-Xcc -mno-avx -Xcc -mno-avx2"
+        _clang_extra="-mno-avx -mno-avx2 -mno-fma"
     fi
     xcrun swiftc -O -parse-as-library -target "$_swift_target" -sdk "$HOST_SDK" $_swift_extra \
         "$PROBE_SRC" -o "$_probe_bin"
+    otool -L "$_probe_bin" | grep -qF "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" || \
+        gate_die "[$_arch] Stock Swift probe does not link Foundation.framework"
     gate_verify_bin "$_arch" "$_probe_bin"
 
-    gate_info "[$_arch] Staging probe & guest runner into $EDEN_SYSROOT"
+    cp -f "$_probe_bin" "$_reexport_bin"
+    install_name_tool -change \
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" \
+        "/usr/lib/swift/libswiftFoundation.dylib" \
+        "$_reexport_bin"
+    codesign -f -s - "$_reexport_bin" 2>/dev/null || true
+    otool -L "$_reexport_bin" | grep -qF "/usr/lib/swift/libswiftFoundation.dylib" || \
+        gate_die "[$_arch] Re-export Swift probe does not link libswiftFoundation.dylib"
+    gate_verify_bin "$_arch" "$_reexport_bin"
+
+    cat > "$_objc_src" <<'OBJC_EOF'
+#import <Foundation/Foundation.h>
+#import <stdio.h>
+
+int main(void) {
+    @autoreleasepool {
+        NSString *s = [@"EdenOS-Foundation-ObjC" stringByAppendingString:@"-OK"];
+        NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
+        BOOL hasDigit = [digits characterIsMember:'7'];
+        NSError *err = [NSError errorWithDomain:NSCocoaErrorDomain code:260 userInfo:nil];
+        if (![s isEqualToString:@"EdenOS-Foundation-ObjC-OK"] || !hasDigit || err.code != 260) {
+            fprintf(stderr, "OBJC-FOUNDATION-FAIL\n");
+            return 1;
+        }
+        printf("OBJC-FOUNDATION-PASS\n");
+    }
+    return 0;
+}
+OBJC_EOF
+    clang -arch "$_clang_arch" -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" -O2 $_clang_extra \
+        -fobjc-arc -framework Foundation "$_objc_src" -o "$_objc_bin"
+    gate_verify_bin "$_arch" "$_objc_bin"
+
+    gate_info "[$_arch] Staging probes & guest runner into $EDEN_SYSROOT"
     gate_acquire_lock
     mkdir -p "$EDEN_SYSROOT/usr/local/bin"
     cp -f "$_probe_bin" "$EDEN_SYSROOT/usr/local/bin/HB-FND-SWIFT-FOUNDATION-probe"
+    cp -f "$_reexport_bin" "$EDEN_SYSROOT/usr/local/bin/HB-FND-SWIFT-FOUNDATION-reexport-probe"
+    cp -f "$_objc_bin" "$EDEN_SYSROOT/usr/local/bin/HB-FND-OBJC-FOUNDATION-probe"
     cp -f "$SCRIPT_DIR/HB-FND-swift-foundation-gate.sh" "$EDEN_SYSROOT/usr/local/bin/HB-FND-swift-foundation-gate.sh"
     chmod +x \
         "$EDEN_SYSROOT/usr/local/bin/HB-FND-SWIFT-FOUNDATION-probe" \
+        "$EDEN_SYSROOT/usr/local/bin/HB-FND-SWIFT-FOUNDATION-reexport-probe" \
+        "$EDEN_SYSROOT/usr/local/bin/HB-FND-OBJC-FOUNDATION-probe" \
         "$EDEN_SYSROOT/usr/local/bin/HB-FND-swift-foundation-gate.sh"
 
     _mkarch="$_arch"

@@ -428,6 +428,27 @@ LDFLAGS += -F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-Wl,-reexport_framework,CoreAutoLayout
 .endif
 
+# Embed Swift Foundation payload directly into Foundation.framework (matching macOS 13+/15+
+# ABI where Swift binaries bind _$s10Foundation* against Foundation.framework with zero
+# circular dependency; /usr/lib/swift/libswiftFoundation.dylib re-exports Foundation.framework).
+SWIFT_FDN_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+SWIFT_FDN_PAYLOAD ?= ${ROOT_BINARY_DIR}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
+.if exists(${SWIFT_FDN_PAYLOAD}) && \
+    exists(${SYSROOT_DIR}/usr/lib/swift/libswiftCore.dylib) && \
+    exists(${SYSROOT_DIR}/usr/lib/swift/libswiftDarwin.dylib) && \
+    exists(${SYSROOT_DIR}/usr/lib/swift/libswift_errno.dylib) && \
+    exists(${SYSROOT_DIR}/usr/lib/swift/libswiftos.dylib) && \
+    exists(${SYSROOT_DIR}/usr/lib/swift/libswift_StringProcessing.dylib) && \
+    exists(${SYSROOT_DIR}/usr/lib/swift/libswiftObjectiveC.dylib)
+LDFLAGS += -Wl,-force_load,${SWIFT_FDN_PAYLOAD} \
+	${SYSROOT_DIR}/usr/lib/swift/libswiftCore.dylib \
+	${SYSROOT_DIR}/usr/lib/swift/libswiftDarwin.dylib \
+	${SYSROOT_DIR}/usr/lib/swift/libswift_errno.dylib \
+	${SYSROOT_DIR}/usr/lib/swift/libswiftos.dylib \
+	${SYSROOT_DIR}/usr/lib/swift/libswift_StringProcessing.dylib \
+	${SYSROOT_DIR}/usr/lib/swift/libswiftObjectiveC.dylib
+.endif
+
 .for file in NSProcessInfo NSStringsFileParser NSData NSNumberFormatter
 CFLAGS.${file}.o = -I${.CURDIR}/NSString
 .endfor
