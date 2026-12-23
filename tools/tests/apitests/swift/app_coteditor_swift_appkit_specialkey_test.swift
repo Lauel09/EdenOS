@@ -187,6 +187,49 @@ struct AppCoteditorSwiftAppKitSpecialKeyTest {
     )
     check("event_special_key_multi_nil", multiEvent?.specialKey == nil)
 
+    // Verify full macOS 0xF700...0xF8FF PUA range (512 scalars) and exact boundaries
+    func probeSpecialKey(_ scalarVal: Int) -> NSEvent.SpecialKey? {
+      guard let u = Unicode.Scalar(scalarVal) else { return nil }
+      let s = String(u)
+      return autoreleasepool {
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: 0, context: nil, characters: s,
+          charactersIgnoringModifiers: s, isARepeat: false, keyCode: 0
+        )?.specialKey
+      }
+    }
+
+    var puaRangeOK = true
+    var puaCount = 0
+    for v in 0xF700...0xF8FF {
+      if let sk = probeSpecialKey(v), sk.rawValue == v && Int(sk.unicodeScalar.value) == v {
+        puaCount += 1
+      } else {
+        puaRangeOK = false
+      }
+    }
+    check("event_special_key_pua_f700_f8ff_all_512", puaRangeOK && puaCount == 512)
+    check(
+      "event_special_key_pua_boundaries",
+      probeSpecialKey(0xF6FF) == nil
+        && probeSpecialKey(0xF700)?.rawValue == 0xF700
+        && probeSpecialKey(0xF747)?.rawValue == 0xF747
+        && probeSpecialKey(0xF748)?.rawValue == 0xF748
+        && probeSpecialKey(0xF8FF)?.rawValue == 0xF8FF
+        && probeSpecialKey(0xF900) == nil
+    )
+
+    var totalAccepted = 0
+    for range in [0x0000...0x00FF, 0x2000...0x203F, 0xF6F0...0xF910] {
+      for v in range {
+        if probeSpecialKey(v) != nil {
+          totalAccepted += 1
+        }
+      }
+    }
+    check("event_special_key_total_accepted_522", totalAccepted == 522)
+
     print("CHECKS=\(totalChecks)")
     print("FAILS=\(totalFails)")
     print("HB-APP-COTEDITOR-SWIFT-APPKIT-3-PROBE-DONE")

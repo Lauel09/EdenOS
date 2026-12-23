@@ -173,7 +173,7 @@ extension NSEvent {
       return nil
     }
     let v = Int(scalar.value)
-    if (v >= 0xF700 && v <= 0xF747)
+    if (v >= 0xF700 && v <= 0xF8FF)
       || v == 0x0003 || v == 0x0008 || v == 0x0009 || v == 0x000A
       || v == 0x000C || v == 0x000D || v == 0x0019 || v == 0x007F
       || v == 0x2028 || v == 0x2029
