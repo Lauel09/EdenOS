@@ -1,0 +1,4 @@
+module CKOpenSSLBridge {
+    header "CKOpenSSLBridge.h"
+    export *
+}

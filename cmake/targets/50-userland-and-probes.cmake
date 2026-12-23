@@ -509,6 +509,23 @@ add_custom_command(
 )
 add_custom_target(eden-login DEPENDS "${_login_bin}")
 
+set(_cryptokit_fw "${EDEN_SYSROOT}/System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit")
+add_custom_command(
+    OUTPUT "${_cryptokit_fw}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        sh "${CMAKE_SOURCE_DIR}/tools/build-cryptokit.sh" --arch "${_eden_app_arch}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/build-cryptokit.sh"
+        "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/CKOpenSSLBridge.h"
+        "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/CKOpenSSLBridge.c"
+        "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/CryptoKit.swift"
+        "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/module.modulemap"
+        "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/Info.plist"
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging CryptoKit.framework"
+)
+add_custom_target(eden-cryptokit DEPENDS "${_cryptokit_fw}")
+
 # Umbrella targets replacing ad-hoc side build scripts
 add_custom_target(B2-targets DEPENDS Security CoreServices ${_eden_b2_probes})
 add_custom_target(A12-targets DEPENDS CoreServices Foundation Onyx2D SkyLight CoreGraphics mathtest fdntest d14fbtest d14drawtest)
@@ -522,7 +539,7 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
-    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-login
+    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-cryptokit eden-login
     eden-ipconfigd
     eden-app-pulse eden-app-beacon eden-app-system-settings
     cftest rngtest xpctest mathtest fdntest
