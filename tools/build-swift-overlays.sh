@@ -804,29 +804,58 @@ build_arch() {
     # ------------------------------------------------------------------
     local appkit_fw="$sysroot/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
     [ -f "$appkit_fw" ] || { echo "FAIL: missing $appkit_fw" >&2; exit 1; }
+    local dts_fw="$sysroot/System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/DeveloperToolsSupport"
+    local appkit_coteditor2_src="$SRC_DIR/AppKit/EdenAppKitCotEditor2P8.swift"
+    local appkit_has_coteditor2=0
 
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/AppKit/appkit_force_load.c" -o "$objdir/appkit_force_load.o"
 
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
-        -module-name AppKit -import-underlying-module \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c "$SRC_DIR/AppKit/AppKit.swift" -o "$objdir/AppKit.o"
+    if [ -f "$dts_fw" ] && [ -f "$appkit_coteditor2_src" ]; then
+        appkit_has_coteditor2=1
+        "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -whole-module-optimization -parse-as-library -enable-library-evolution \
+            -module-name AppKit -import-underlying-module \
+            -target "$target" -sdk "$SDK" $swift_extra \
+            -emit-object -o "$objdir/AppKit.o" \
+            "$SRC_DIR/AppKit/AppKit.swift" \
+            "$appkit_coteditor2_src"
 
-    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
-        -install_name /usr/lib/swift/libswiftAppKit.dylib \
-        -current_version 2685.10.108 -compatibility_version 1.0.0 \
-        -Wl,-adhoc_codesign \
-        -Wl,-reexport_library,"$appkit_fw" \
-        "$objdir/AppKit.o" "$objdir/appkit_force_load.o" \
-        "$swift_sys/libswiftCore.dylib" \
-        "$objdir/libswiftObjectiveC.dylib" \
-        "$objdir/libswiftCoreFoundation.dylib" \
-        "$objdir/libswiftCoreGraphics.dylib" \
-        "$objdir/libswiftFoundation.dylib" \
-        "$eden_fdn_fw" \
-        -lobjc -lSystem \
-        -o "$objdir/libswiftAppKit.dylib"
+        clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+            -install_name /usr/lib/swift/libswiftAppKit.dylib \
+            -current_version 2685.10.108 -compatibility_version 1.0.0 \
+            -Wl,-adhoc_codesign \
+            -Wl,-reexport_library,"$appkit_fw" \
+            "$objdir/AppKit.o" "$objdir/appkit_force_load.o" \
+            "$swift_sys/libswiftCore.dylib" \
+            "$objdir/libswiftObjectiveC.dylib" \
+            "$objdir/libswiftCoreFoundation.dylib" \
+            "$objdir/libswiftCoreGraphics.dylib" \
+            "$objdir/libswiftFoundation.dylib" \
+            "$eden_fdn_fw" \
+            "$dts_fw" \
+            -lobjc -lSystem \
+            -o "$objdir/libswiftAppKit.dylib"
+    else
+        "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
+            -module-name AppKit -import-underlying-module \
+            -target "$target" -sdk "$SDK" $swift_extra \
+            -c "$SRC_DIR/AppKit/AppKit.swift" -o "$objdir/AppKit.o"
+
+        clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+            -install_name /usr/lib/swift/libswiftAppKit.dylib \
+            -current_version 2685.10.108 -compatibility_version 1.0.0 \
+            -Wl,-adhoc_codesign \
+            -Wl,-reexport_library,"$appkit_fw" \
+            "$objdir/AppKit.o" "$objdir/appkit_force_load.o" \
+            "$swift_sys/libswiftCore.dylib" \
+            "$objdir/libswiftObjectiveC.dylib" \
+            "$objdir/libswiftCoreFoundation.dylib" \
+            "$objdir/libswiftCoreGraphics.dylib" \
+            "$objdir/libswiftFoundation.dylib" \
+            "$eden_fdn_fw" \
+            -lobjc -lSystem \
+            -o "$objdir/libswiftAppKit.dylib"
+    fi
     rewrite_swift_deps "$objdir/libswiftAppKit.dylib"
     verify_dylib "$objdir/libswiftAppKit.dylib" "$slice_arch" "/usr/lib/swift/libswiftAppKit.dylib"
 
@@ -1324,6 +1353,18 @@ build_arch() {
             missing=1
         fi
     done
+    if [ "$appkit_has_coteditor2" -eq 1 ]; then
+        for sym in \
+            '_$s10Foundation15AttributeScopesO6AppKitE0dE10AttributesVMn' \
+            '_$sSo7NSColorC6AppKitE8resourceAB21DeveloperToolsSupport13ColorResourceV_tcfC' \
+            '_$sSo7NSImageC6AppKitE8resourceAB21DeveloperToolsSupport13ImageResourceV_tcfC'
+        do
+            if ! nm -gU "$swift_sys/libswiftAppKit.dylib" | grep -qF " $sym"; then
+                echo "FAIL: [$arch] libswiftAppKit.dylib missing $sym" >&2
+                missing=1
+            fi
+        done
+    fi
 
     for sym in \
         '_$sSo6CMTimea9CoreMediaE5value9timescaleABs5Int64V_s5Int32VtcfC' \

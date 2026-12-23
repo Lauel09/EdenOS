@@ -24,7 +24,8 @@ fi
 export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+BUILD_ROOT=$(CDPATH= cd -- "${BUILD_ROOT:-${EDEN_BUILD_DIR:-$ROOT/../build}}" && pwd -P)
+. "$ROOT/tools/lib/prebuilt-cache.sh"
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
 HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
@@ -72,11 +73,15 @@ while [ $# -gt 0 ]; do
         --only=*)
             ONLY_COMP="${1#--only=}"
             ;;
+        --from-source)
+            EDEN_PREBUILT_FROM_SOURCE=1
+            ;;
         --clean)
             CLEAN_BUILD=1
+            EDEN_PREBUILT_FROM_SOURCE=1
             ;;
         *)
-            echo "usage: $0 [--arch arm64|amd64|both] [--only all|cacert|openssl|nghttp2|nghttp3|ngtcp2|cares] [--clean]" >&2
+            echo "usage: $0 [--arch arm64|amd64|both] [--only all|cacert|openssl|nghttp2|nghttp3|ngtcp2|cares] [--from-source] [--clean]" >&2
             exit 2
             ;;
     esac
@@ -179,6 +184,9 @@ verify_staged_dylib() {
             exit 1
         fi
     done
+    local verify_arch="$expect_arch"
+    [ "$verify_arch" = "x86_64" ] && verify_arch="amd64"
+    sh "$ROOT/tools/fleet/verify-bin.sh" "$verify_arch" "$dylib"
     printf "  OK  %-38s arch=%-6s id=%s deps=[%s]\n" \
         "${dylib#$sysroot}" "$got_arch" "$got_id" "$(echo "$deps" | tr '\n' ' ' | sed 's/ $//')"
 }
@@ -234,10 +242,14 @@ build_openssl_arch() {
     local clang_arch="$arch"
     local ssl_target="darwin64-arm64-cc"
     local min_ver="11.0"
+    local arch_cflags=""
+    local ssl_extra_opts=""
     if [ "$arch" = "amd64" ]; then
         clang_arch="x86_64"
         ssl_target="darwin64-x86_64-cc"
         min_ver="10.15"
+        arch_cflags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
+        ssl_extra_opts="no-asm"
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-$arch"
@@ -253,12 +265,12 @@ build_openssl_arch() {
     echo "[openssl-$arch] Building shared + static OpenSSL ${OPENSSL_VER} LTS ($ssl_target)..."
     (
         cd "$build_dir"
-        if [ ! -f Makefile ] || [ "$CLEAN_BUILD" -eq 1 ]; then
+        if [ ! -f Makefile ] || [ "$CLEAN_BUILD" -eq 1 ] || { [ "$arch" = "amd64" ] && ! grep -q 'OPENSSL_NO_ASM' Makefile 2>/dev/null; }; then
             CC="/usr/bin/clang" \
-            CFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common" \
+            CFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common $arch_cflags" \
             LDFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system" \
             perl "$OPENSSL_SRC/Configure" "$ssl_target" \
-                shared no-tests no-dso no-async no-engine no-legacy \
+                shared no-tests no-dso no-async no-engine no-legacy $ssl_extra_opts \
                 --prefix=/usr \
                 --libdir=lib \
                 --openssldir=/etc/ssl
@@ -300,9 +312,11 @@ build_cmake_lib_arch() {
 
     local clang_arch="$arch"
     local min_ver="11.0"
+    local arch_cflags=""
     if [ "$arch" = "amd64" ]; then
         clang_arch="x86_64"
         min_ver="10.15"
+        arch_cflags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-$arch"
@@ -323,6 +337,8 @@ build_cmake_lib_arch() {
         -DCMAKE_OSX_SYSROOT="$HOST_SDK" \
         -DCMAKE_C_COMPILER=/usr/bin/clang \
         -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+        -DCMAKE_C_FLAGS="$arch_cflags" \
+        -DCMAKE_CXX_FLAGS="$arch_cflags" \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DCMAKE_INSTALL_LIBDIR=lib \
@@ -459,13 +475,75 @@ build_all_for_arch() {
     fi
 }
 
-fetch_sources
+pack_stage_for_arch() {
+    local arch="$1"
+    local sysroot="$BUILD_ROOT/sysroot-$arch"
+    local pb_stage="$BUILD_ROOT/net-crypto-upstream-$arch/stage"
+    rm -rf "$pb_stage"
+    mkdir -p "$pb_stage/etc/ssl" "$pb_stage/usr/lib/pkgconfig" "$pb_stage/usr/include"
+    cp -f "$sysroot/etc/ssl/cert.pem" "$pb_stage/etc/ssl/cert.pem"
+    cp -Rf "$sysroot/usr/include/openssl" "$pb_stage/usr/include/"
+    for d in nghttp2 nghttp3 ngtcp2; do
+        [ -d "$sysroot/usr/include/$d" ] && cp -Rf "$sysroot/usr/include/$d" "$pb_stage/usr/include/"
+    done
+    for h in "$sysroot/usr/include/"ares*.h; do
+        [ -f "$h" ] && cp -f "$h" "$pb_stage/usr/include/"
+    done
+    for f in "$sysroot/usr/lib/"libcrypto* "$sysroot/usr/lib/"libssl* "$sysroot/usr/lib/"libnghttp2* "$sysroot/usr/lib/"libnghttp3* "$sysroot/usr/lib/"libngtcp2* "$sysroot/usr/lib/"libcares*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        cp -RP "$f" "$pb_stage/usr/lib/"
+    done
+    for pc in libcrypto.pc libssl.pc openssl.pc libnghttp2.pc libnghttp3.pc libngtcp2.pc libngtcp2_crypto_ossl.pc libcares.pc; do
+        [ -f "$sysroot/usr/lib/pkgconfig/$pc" ] && cp -f "$sysroot/usr/lib/pkgconfig/$pc" "$pb_stage/usr/lib/pkgconfig/"
+    done
+    prebuilt_pack_paths "$(pkg_name "$arch")" "$BUILD_ROOT" "net-crypto-upstream-$arch/stage"
+}
 
-if [ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_all_for_arch arm64
-fi
-if [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ]; then
-    build_all_for_arch amd64
+stage_from_prebuilt_arch() {
+    local arch="$1"
+    local sysroot="$BUILD_ROOT/sysroot-$arch"
+    local pb_stage="$BUILD_ROOT/net-crypto-upstream-$arch/stage"
+    [ -d "$sysroot/usr/lib" ] || { echo "FAIL: missing sysroot $sysroot" >&2; exit 1; }
+    mkdir -p "$sysroot/etc/ssl/certs" "$sysroot/System/Library/OpenSSL" "$sysroot/usr/lib/pkgconfig" "$sysroot/usr/include"
+    install -m 0644 "$pb_stage/etc/ssl/cert.pem" "$sysroot/etc/ssl/cert.pem"
+    ln -sf /etc/ssl/cert.pem "$sysroot/System/Library/OpenSSL/cert.pem"
+    ln -sf /etc/ssl/cert.pem "$sysroot/etc/ssl/certs/ca-certificates.crt"
+    cp -RP "$pb_stage/usr/lib/"* "$sysroot/usr/lib/"
+    cp -Rf "$pb_stage/usr/include/"* "$sysroot/usr/include/"
+    if [ -d "$EDEN_SDK/usr/include" ]; then
+        cp -Rf "$pb_stage/usr/include/"* "$EDEN_SDK/usr/include/"
+    fi
+    echo "  OK  [$arch] staged net-crypto-upstream from prebuilt cache"
+}
+
+case "$ARCH_MODE" in
+    arm64|amd64) ARCHES="$ARCH_MODE" ;;
+    both)        ARCHES="arm64 amd64" ;;
+esac
+
+if [ "$ONLY_COMP" = "all" ]; then
+    RECIPE=$(prebuilt_recipe_hash "@$ROOT/tools/build-net-crypto-upstream.sh" "openssl-$OPENSSL_VER" "nghttp2-$NGHTTP2_VER" "ngtcp2-$NGTCP2_VER" "nghttp3-$NGHTTP3_VER" "cares-$CARES_VER")
+    pkg_name() { prebuilt_pkg_name net-crypto-upstream "$OPENSSL_VER" "$1" "$RECIPE"; }
+    prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
+    if [ -n "$PREBUILT_TODO" ]; then
+        fetch_sources
+    fi
+    for arch in $ARCHES; do
+        case " $PREBUILT_TODO " in
+            *" $arch "*)
+                build_all_for_arch "$arch"
+                pack_stage_for_arch "$arch"
+                ;;
+            *)
+                stage_from_prebuilt_arch "$arch"
+                ;;
+        esac
+    done
+else
+    fetch_sources
+    for arch in $ARCHES; do
+        build_all_for_arch "$arch"
+    done
 fi
 
 echo "=== build-net-crypto-upstream.sh DONE (arch=$ARCH_MODE) ==="

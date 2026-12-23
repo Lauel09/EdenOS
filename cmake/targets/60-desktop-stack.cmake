@@ -117,6 +117,18 @@ eden_add_script_target(eden-swift-foundation-overlay
     COMMENT "Staging Swift Foundation overlay"
     DEPENDS eden-swift-overlays
 )
+eden_add_script_target(eden-desktop-developertoolssupport
+    SCRIPT build-developertoolssupport.sh
+    STAMP_NAME desktop-developertoolssupport
+    COMMENT "Staging DeveloperToolsSupport.framework"
+    DEPENDS eden-swift-foundation-overlay
+)
+eden_add_script_target(eden-swift-appkit-overlay
+    SCRIPT build-swift-appkit-overlay.sh
+    STAMP_NAME swift-appkit-overlay
+    COMMENT "Staging Swift AppKit overlay (105/105 CotEditor symbols)"
+    DEPENDS eden-desktop-developertoolssupport
+)
 eden_add_script_target(eden-combine-observation
     SCRIPT build-combine-observation.sh
     STAMP_NAME combine-observation
@@ -133,7 +145,7 @@ eden_add_script_target(eden-swiftui
     SCRIPT build-swiftui.sh
     STAMP_NAME swiftui
     COMMENT "Staging SwiftUI + SwiftUICore"
-    DEPENDS eden-attributegraph
+    DEPENDS eden-attributegraph eden-swift-appkit-overlay
 )
 
 # WPE WebKit (arm64-only until arm64 gate passes, per workspace policy).
@@ -170,6 +182,7 @@ add_custom_target(desktop
         eden-pdfkit
         eden-jsc
         eden-llvm-libs
+        eden-swift-appkit-overlay
         eden-swiftui
         eden-wpewebkit
 )

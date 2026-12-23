@@ -523,6 +523,7 @@ set(_sysuiserver_deps
     "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Makefile"
     "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SystemUIServer.m"
     "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/StatusBarIPC.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/StatusStripLockState.h"
     "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/com.apple.SystemUIServer.plist"
 )
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")

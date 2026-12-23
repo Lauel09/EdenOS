@@ -246,19 +246,22 @@ build_arch() {
     local arch="$1"
     local slice_arch target sysroot objdir fdn_dir cc_extra swift_extra
 
+    if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ]; then
+        sysroot="$EDEN_SYSROOT"
+    else
+        sysroot="$BUILD/sysroot-$arch"
+    fi
+    objdir="$BUILD/obj-swift-foundation-$arch"
+
     if [ "$arch" = "arm64" ]; then
         slice_arch="arm64"
         target="arm64-apple-macos15.0"
-        sysroot="$BUILD/sysroot-arm64"
-        objdir="$BUILD/obj-swift-foundation-arm64"
         fdn_dir="$SWIFT_SRC/build-foundation-arm64"
         cc_extra=""
         swift_extra=""
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"
-        sysroot="$BUILD/sysroot-amd64"
-        objdir="$BUILD/obj-swift-foundation-amd64"
         fdn_dir="$SWIFT_SRC/build-overlays-x86_64"
         cc_extra="-mno-avx -mno-avx2 -mno-fma"
         swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"

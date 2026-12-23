@@ -111,7 +111,10 @@ verify_dylib() {
 verify_exports() {
     _arch="$1"
     _dylib="$2"
-    _audit_json="$BUILD/app-corpus/audit-arm64/coteditor.json"
+    _audit_json="$BUILD/app-corpus/audit-${_arch}/coteditor.json"
+    if [ ! -f "$_audit_json" ]; then
+        _audit_json="$BUILD/app-corpus/audit-arm64/coteditor.json"
+    fi
 
     if ! otool -l "$_dylib" | awk '/cmd LC_REEXPORT_DYLIB/{f=1} f && /name \/System\/Library\/Frameworks\/AppKit\.framework\/Versions\/C\/AppKit/{found=1; exit} END{exit !found}'; then
         echo "FAIL: [$_arch] libswiftAppKit.dylib missing LC_REEXPORT_DYLIB to AppKit.framework" >&2
@@ -174,18 +177,20 @@ PY
 
 build_arch() {
     _arch="$1"
+    if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ]; then
+        _sysroot="$EDEN_SYSROOT"
+    else
+        _sysroot="$BUILD/sysroot-$_arch"
+    fi
+    _objdir="$BUILD/obj-swift-appkit-$_arch"
     if [ "$_arch" = "arm64" ]; then
         _slice_arch="arm64"
         _target="arm64-apple-macos15.0"
-        _sysroot="${EDEN_SYSROOT:-$BUILD/sysroot-arm64}"
-        _objdir="$BUILD/obj-swift-appkit-arm64"
         _cc_extra=""
         _swift_extra=""
     else
         _slice_arch="x86_64"
         _target="x86_64-apple-macos15.0"
-        _sysroot="${EDEN_SYSROOT:-$BUILD/sysroot-amd64}"
-        _objdir="$BUILD/obj-swift-appkit-amd64"
         _cc_extra="-mno-avx -mno-avx2 -mno-fma"
         _swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
     fi
