@@ -934,6 +934,18 @@ public struct _VStackLayout {
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public enum _VariadicView {
+    public struct Children: RandomAccessCollection {
+        public typealias Element = AnyView
+        public typealias Index = Int
+
+        public var startIndex: Int { 0 }
+        public var endIndex: Int { 0 }
+
+        public subscript(position: Int) -> AnyView {
+            fatalError("Empty _VariadicView.Children")
+        }
+    }
+
     @frozen
     public struct Tree<Root, Content> {
         public var root: Root
@@ -943,6 +955,285 @@ public enum _VariadicView {
             self.root = root
             self.content = content()
         }
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol _VariadicView_Root {
+    static var _viewListOptions: Int { get }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension _VariadicView_Root {
+    public static var _viewListOptions: Int { 0 }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol _VariadicView_ViewRoot: _VariadicView_Root {
+    associatedtype Body: View
+    @ViewBuilder func body(children: _VariadicView.Children) -> Self.Body
+    static func _makeView(
+        root: _GraphValue<Self>,
+        inputs: _ViewInputs,
+        body: (_Graph, _ViewInputs) -> _ViewListOutputs
+    ) -> _ViewOutputs
+    static func _makeViewList(
+        root: _GraphValue<Self>,
+        inputs: _ViewListInputs,
+        body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs
+    ) -> _ViewListOutputs
+    static func _viewListCount(
+        inputs: _ViewListCountInputs,
+        body: (_ViewListCountInputs) -> Int?
+    ) -> Int?
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension _VariadicView_ViewRoot {
+    public static func _makeView(
+        root: _GraphValue<Self>,
+        inputs: _ViewInputs,
+        body: (_Graph, _ViewInputs) -> _ViewListOutputs
+    ) -> _ViewOutputs {
+        _ = root
+        _ = body(_Graph(), inputs)
+        return _ViewOutputs()
+    }
+
+    public static func _makeViewList(
+        root: _GraphValue<Self>,
+        inputs: _ViewListInputs,
+        body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs
+    ) -> _ViewListOutputs {
+        _ = root
+        return body(_Graph(), inputs)
+    }
+
+    public static func _viewListCount(
+        inputs: _ViewListCountInputs,
+        body: (_ViewListCountInputs) -> Int?
+    ) -> Int? {
+        body(inputs)
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension _VariadicView_ViewRoot where Body == Never {
+    public func body(children: _VariadicView.Children) -> Never {
+        _ = children
+        fatalError("_VariadicView_ViewRoot.body should never be called")
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension _VariadicView.Tree: View where Root: _VariadicView_ViewRoot, Content: View {
+    public typealias Body = Never
+    public var body: Never { fatalError() }
+}
+
+extension _VariadicView.Tree: _LayoutNodeConvertible where Root: _VariadicView_ViewRoot, Content: View {
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        resolveViewToLayoutNode(content, environment: environment)
+    }
+}
+
+// MARK: - Layout, LayoutSubview, LayoutSubviews & _LayoutRoot
+
+@available(macOS 13.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct LayoutSubview: Equatable, Sendable {
+    private let id: Int
+    private let idealSize: CGSize
+    public var priority: Double
+    public var spacing: ViewSpacing
+
+    public init(id: Int = 0, idealSize: CGSize = .zero, priority: Double = 0, spacing: ViewSpacing = ViewSpacing()) {
+        self.id = id
+        self.idealSize = idealSize
+        self.priority = priority
+        self.spacing = spacing
+    }
+
+    public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
+        proposal.replacingUnspecifiedDimensions(by: idealSize)
+    }
+
+    public func place(at position: CGPoint, anchor: UnitPoint = .topLeading, proposal: ProposedViewSize) {
+        _ = position
+        _ = anchor
+        _ = proposal
+    }
+
+    public static func == (lhs: LayoutSubview, rhs: LayoutSubview) -> Bool {
+        lhs.id == rhs.id
+    }
+}
+
+@available(macOS 13.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct LayoutSubviews: Equatable, RandomAccessCollection, Sendable {
+    public typealias Element = LayoutSubview
+    public typealias Index = Int
+    public typealias SubSequence = LayoutSubviews
+
+    private var storage: [LayoutSubview]
+    public var layoutDirection: LayoutDirection
+
+    public init(_ subviews: [LayoutSubview] = [], layoutDirection: LayoutDirection = .leftToRight) {
+        self.storage = subviews
+        self.layoutDirection = layoutDirection
+    }
+
+    public var startIndex: Int { storage.startIndex }
+    public var endIndex: Int { storage.endIndex }
+
+    public subscript(index: Int) -> LayoutSubview {
+        storage[index]
+    }
+
+    public subscript(bounds: Range<Int>) -> LayoutSubviews {
+        LayoutSubviews(Array(storage[bounds]), layoutDirection: layoutDirection)
+    }
+
+    public subscript<S: Sequence>(indices: S) -> LayoutSubviews where S.Element == Int {
+        LayoutSubviews(indices.map { storage[$0] }, layoutDirection: layoutDirection)
+    }
+}
+
+@available(macOS 13.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol Layout: Animatable {
+    static var layoutProperties: LayoutProperties { get }
+    associatedtype Cache = Void
+    typealias Subviews = LayoutSubviews
+
+    func makeCache(subviews: Self.Subviews) -> Self.Cache
+    func updateCache(_ cache: inout Self.Cache, subviews: Self.Subviews)
+    func spacing(subviews: Self.Subviews, cache: inout Self.Cache) -> ViewSpacing
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Self.Subviews, cache: inout Self.Cache) -> CGSize
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Self.Subviews, cache: inout Self.Cache)
+    func explicitAlignment(
+        of guide: HorizontalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Self.Subviews,
+        cache: inout Self.Cache
+    ) -> CGFloat?
+    func explicitAlignment(
+        of guide: VerticalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Self.Subviews,
+        cache: inout Self.Cache
+    ) -> CGFloat?
+    @available(macOS 14.0, *)
+    static func _makeLayoutView(
+        root: _GraphValue<Self>,
+        inputs: _ViewInputs,
+        body: (_Graph, _ViewInputs) -> _ViewListOutputs
+    ) -> _ViewOutputs
+}
+
+@available(macOS 13.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Layout {
+    public static var layoutProperties: LayoutProperties {
+        LayoutProperties()
+    }
+
+    public func updateCache(_ cache: inout Self.Cache, subviews: Self.Subviews) {
+        cache = makeCache(subviews: subviews)
+    }
+
+    public func spacing(subviews: Self.Subviews, cache: inout Self.Cache) -> ViewSpacing {
+        _ = cache
+        var result = ViewSpacing.zero
+        for subview in subviews {
+            result.formUnion(subview.spacing)
+        }
+        return result
+    }
+
+    public func explicitAlignment(
+        of guide: HorizontalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Self.Subviews,
+        cache: inout Self.Cache
+    ) -> CGFloat? {
+        _ = guide
+        _ = bounds
+        _ = proposal
+        _ = subviews
+        _ = cache
+        return nil
+    }
+
+    public func explicitAlignment(
+        of guide: VerticalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Self.Subviews,
+        cache: inout Self.Cache
+    ) -> CGFloat? {
+        _ = guide
+        _ = bounds
+        _ = proposal
+        _ = subviews
+        _ = cache
+        return nil
+    }
+
+    @available(macOS 14.0, *)
+    public static func _makeLayoutView(
+        root: _GraphValue<Self>,
+        inputs: _ViewInputs,
+        body: (_Graph, _ViewInputs) -> _ViewListOutputs
+    ) -> _ViewOutputs {
+        _ = root
+        _ = body(_Graph(), inputs)
+        return _ViewOutputs()
+    }
+
+    public func callAsFunction<V: View>(@ViewBuilder _ content: () -> V) -> some View {
+        _VariadicView.Tree(_LayoutRoot(self)) { content() }
+    }
+}
+
+@available(macOS 13.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Layout where Self.Cache == Void {
+    public func makeCache(subviews: Self.Subviews) -> Self.Cache {
+        _ = subviews
+        return ()
+    }
+}
+
+@frozen
+@available(macOS 13.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _LayoutRoot<L: Layout>: _VariadicView_ViewRoot {
+    public typealias Body = Never
+    public var layout: L
+
+    public init(_ layout: L) {
+        self.layout = layout
+    }
+
+    public static func _makeView(
+        root: _GraphValue<_LayoutRoot<L>>,
+        inputs: _ViewInputs,
+        body: (_Graph, _ViewInputs) -> _ViewListOutputs
+    ) -> _ViewOutputs {
+        _ = root
+        _ = body(_Graph(), inputs)
+        return _ViewOutputs()
     }
 }
 

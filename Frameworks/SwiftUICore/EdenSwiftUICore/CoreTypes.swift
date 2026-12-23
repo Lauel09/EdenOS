@@ -1346,3 +1346,62 @@ public struct Path: Equatable, Sendable {
         }
     }
 }
+
+// MARK: - ViewSpacing & LayoutProperties
+
+@available(macOS 13.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct ViewSpacing: Sendable {
+    private var top: CGFloat
+    private var leading: CGFloat
+    private var bottom: CGFloat
+    private var trailing: CGFloat
+
+    public static let zero = ViewSpacing(top: 0, leading: 0, bottom: 0, trailing: 0)
+
+    private init(top: CGFloat, leading: CGFloat, bottom: CGFloat, trailing: CGFloat) {
+        self.top = top
+        self.leading = leading
+        self.bottom = bottom
+        self.trailing = trailing
+    }
+
+    public init() {
+        self.top = 8
+        self.leading = 8
+        self.bottom = 8
+        self.trailing = 8
+    }
+
+    public mutating func formUnion(_ other: ViewSpacing, edges: Edge.Set = .all) {
+        if edges.contains(.top) { top = min(top, other.top) }
+        if edges.contains(.leading) { leading = min(leading, other.leading) }
+        if edges.contains(.bottom) { bottom = min(bottom, other.bottom) }
+        if edges.contains(.trailing) { trailing = min(trailing, other.trailing) }
+    }
+
+    public func union(_ other: ViewSpacing, edges: Edge.Set = .all) -> ViewSpacing {
+        var copy = self
+        copy.formUnion(other, edges: edges)
+        return copy
+    }
+
+    public func distance(to next: ViewSpacing, along axis: Axis) -> CGFloat {
+        switch axis {
+        case .horizontal:
+            return min(trailing, next.leading)
+        case .vertical:
+            return min(bottom, next.top)
+        }
+    }
+}
+
+@available(macOS 13.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct LayoutProperties: Sendable {
+    public var stackOrientation: Axis?
+
+    public init() {
+        self.stackOrientation = nil
+    }
+}

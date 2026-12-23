@@ -194,6 +194,61 @@ private struct CustomStrokeShape: Shape {
     func path(in rect: CGRect) -> Path { Path(rect) }
 }
 
+private func isLayoutType<L: Layout>(_ _: L.Type) -> Bool { true }
+private func isEquatableType<E: Equatable>(_ _: E.Type) -> Bool { true }
+
+private struct SimpleBoxLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        var maxW: CGFloat = 0
+        var totalH: CGFloat = 0
+        for subview in subviews {
+            let sz = subview.sizeThatFits(proposal)
+            maxW = max(maxW, sz.width)
+            totalH += sz.height
+        }
+        return CGSize(width: maxW, height: totalH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for i in subviews.indices {
+            let sub = subviews[i]
+            let sz = sub.sizeThatFits(proposal)
+            sub.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: proposal)
+            if i + 1 < subviews.count {
+                y += sz.height + sub.spacing.distance(to: subviews[i + 1].spacing, along: .vertical)
+            } else {
+                y += sz.height
+            }
+        }
+    }
+}
+
+private struct CustomCacheLayout: Layout {
+    struct Cache {
+        var subviewCount: Int
+    }
+
+    static var layoutProperties: LayoutProperties {
+        var props = LayoutProperties()
+        props.stackOrientation = .horizontal
+        return props
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(subviewCount: subviews.count)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        _ = cache.subviewCount
+        return proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        _ = (bounds, proposal, subviews, cache)
+    }
+}
+
 @main
 struct AppSwiftUIABITest {
     static func main() {
@@ -656,6 +711,46 @@ struct AppSwiftUIABITest {
         let hierStyledText = Text("Hierarchy").foregroundStyle(HierarchicalShapeStyle.secondary)
         _ = hierStyledText
         check("hierarchical_shape_style_text_modifier", isViewType(Text.self))
+
+        // 24. Layout, LayoutSubview(s), ViewSpacing & _LayoutRoot (APP-COTEDITOR-SWIFTUI-ABI-8)
+        let vsDef = ViewSpacing()
+        let vsZero = ViewSpacing.zero
+        let vsUnion = vsZero.union(vsDef)
+        check("view_spacing_distances",
+              vsDef.distance(to: vsDef, along: .horizontal) == 8.0 &&
+              vsDef.distance(to: vsDef, along: .vertical) == 8.0 &&
+              vsZero.distance(to: vsZero, along: .horizontal) == 0.0 &&
+              vsZero.distance(to: vsDef, along: .horizontal) == 0.0 &&
+              vsUnion.distance(to: vsDef, along: .horizontal) == 0.0)
+
+        var lp = LayoutProperties()
+        let lpDefaultNil = (lp.stackOrientation == nil)
+        lp.stackOrientation = .vertical
+        check("layout_properties", lpDefaultNil && lp.stackOrientation == .vertical)
+
+        check("layout_subview_types",
+              isEquatableType(LayoutSubview.self) &&
+              isEquatableType(LayoutSubviews.self) &&
+              isRandomAccessCollectionType(LayoutSubviews.self))
+
+        check("layout_conformances_and_properties",
+              isLayoutType(SimpleBoxLayout.self) &&
+              isAnimatableType(SimpleBoxLayout.self) &&
+              SimpleBoxLayout.layoutProperties.stackOrientation == nil &&
+              isLayoutType(CustomCacheLayout.self) &&
+              CustomCacheLayout.layoutProperties.stackOrientation == .horizontal)
+
+        let simpleLayout = SimpleBoxLayout()
+        let laidOutView = simpleLayout {
+            Text("Line 1")
+            Text("Line 2")
+        }
+        func checkIsView<V: View>(_ _: V) -> Bool { true }
+        let cachedLayout = CustomCacheLayout()
+        let cachedView = cachedLayout {
+            Text("Cached")
+        }
+        check("layout_call_as_function_view", checkIsView(laidOutView) && checkIsView(cachedView))
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")

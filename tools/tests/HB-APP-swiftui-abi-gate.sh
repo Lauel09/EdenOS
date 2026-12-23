@@ -213,7 +213,43 @@ check_abi_exports() {
         '_$s7SwiftUI22HierarchicalShapeStyleV9secondaryACvgZ' \
         '_$s7SwiftUI22HierarchicalShapeStyleVAA0dE0AAMc' \
         '_$s7SwiftUI22HierarchicalShapeStyleVMn' \
-        '_$s7SwiftUI22HierarchicalShapeStyleVN'
+        '_$s7SwiftUI22HierarchicalShapeStyleVN' \
+        '_$s5Cache7SwiftUI6LayoutPTl' \
+        '_$s7SwiftUI11ViewSpacingV8distance2to5along12CoreGraphics7CGFloatVAC_AA4AxisOtF' \
+        '_$s7SwiftUI11ViewSpacingVMa' \
+        '_$s7SwiftUI11_LayoutRootVMa' \
+        '_$s7SwiftUI11_LayoutRootVMn' \
+        '_$s7SwiftUI11_LayoutRootVyACyxGxcfC' \
+        '_$s7SwiftUI11_LayoutRootVyxGAA014_VariadicView_D0AAMc' \
+        '_$s7SwiftUI11_LayoutRootVyxGAA014_VariadicView_fD0AAMc' \
+        '_$s7SwiftUI13LayoutSubviewV12sizeThatFitsySo6CGSizeVAA16ProposedViewSizeVF' \
+        '_$s7SwiftUI13LayoutSubviewV5place2at6anchor8proposalySo7CGPointV_AA9UnitPointVAA16ProposedViewSizeVtF' \
+        '_$s7SwiftUI13LayoutSubviewV7spacingAA11ViewSpacingVvg' \
+        '_$s7SwiftUI13LayoutSubviewVMa' \
+        '_$s7SwiftUI13LayoutSubviewVMn' \
+        '_$s7SwiftUI13_VariadicViewO4TreeVy_xq_GAA0D0A2A01_cd1_D4RootRzAaGR_rlMc' \
+        '_$s7SwiftUI14LayoutSubviewsVMa' \
+        '_$s7SwiftUI14LayoutSubviewsVMn' \
+        '_$s7SwiftUI14LayoutSubviewsVSTAAMc' \
+        '_$s7SwiftUI14LayoutSubviewsVSlAAMc' \
+        '_$s7SwiftUI14LayoutSubviewsVyAA0C7SubviewVSicig' \
+        '_$s7SwiftUI6LayoutP05_makeC4View4root6inputs4bodyAA01_E7OutputsVAA11_GraphValueVyxG_AA01_E6InputsVAA01_e4ListI0VAA01_J0V_ANtXEtFZTq' \
+        '_$s7SwiftUI6LayoutP11updateCache_8subviewsy0E0Qzz_AA0C8SubviewsVtFTq' \
+        '_$s7SwiftUI6LayoutP12sizeThatFits8proposal8subviews5cacheSo6CGSizeVAA16ProposedViewSizeV_AA0C8SubviewsV5CacheQzztFTq' \
+        '_$s7SwiftUI6LayoutP13placeSubviews2in8proposal8subviews5cacheySo6CGRectV_AA16ProposedViewSizeVAA0cE0V5CacheQzztFTq' \
+        '_$s7SwiftUI6LayoutP16layoutPropertiesAA0cE0VvgZTq' \
+        '_$s7SwiftUI6LayoutP17explicitAlignment2of2in8proposal8subviews5cache12CoreGraphics7CGFloatVSgAA010HorizontalE0V_So6CGRectVAA16ProposedViewSizeVAA0C8SubviewsV5CacheQzztFTq' \
+        '_$s7SwiftUI6LayoutP17explicitAlignment2of2in8proposal8subviews5cache12CoreGraphics7CGFloatVSgAA08VerticalE0V_So6CGRectVAA16ProposedViewSizeVAA0C8SubviewsV5CacheQzztFTq' \
+        '_$s7SwiftUI6LayoutP7spacing8subviews5cacheAA11ViewSpacingVAA0C8SubviewsV_5CacheQzztFTq' \
+        '_$s7SwiftUI6LayoutP9makeCache8subviews0E0QzAA0C8SubviewsV_tFTq' \
+        '_$s7SwiftUI6LayoutPAA10AnimatableTb' \
+        '_$s7SwiftUI6LayoutPAAE05_makeC4View4root6inputs4bodyAA01_E7OutputsVAA11_GraphValueVyxG_AA01_E6InputsVAA01_e4ListI0VAA01_J0V_ANtXEtFZ' \
+        '_$s7SwiftUI6LayoutPAAE11updateCache_8subviewsy0E0Qzz_AA0C8SubviewsVtF' \
+        '_$s7SwiftUI6LayoutPAAE16layoutPropertiesAA0cE0VvgZ' \
+        '_$s7SwiftUI6LayoutPAAE17explicitAlignment2of2in8proposal8subviews5cache12CoreGraphics7CGFloatVSgAA010HorizontalE0V_So6CGRectVAA16ProposedViewSizeVAA0C8SubviewsV5CacheQzztF' \
+        '_$s7SwiftUI6LayoutPAAE17explicitAlignment2of2in8proposal8subviews5cache12CoreGraphics7CGFloatVSgAA08VerticalE0V_So6CGRectVAA16ProposedViewSizeVAA0C8SubviewsV5CacheQzztF' \
+        '_$s7SwiftUI6LayoutPAAE7spacing8subviews5cacheAA11ViewSpacingVAA0C8SubviewsV_5CacheQzztF' \
+        '_$s7SwiftUI6LayoutPAAyt5CacheRtzrlE04makeD08subviewsyAA0C8SubviewsV_tF'
     do
         if ! nm -gU "$_core_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUICore missing exported symbol $_sym" >&2
@@ -476,21 +512,21 @@ ce_n = len(ce_syms)
 if it_n != 0:
     print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n > 835:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 835)", file=sys.stderr)
+if ce_n > 792:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 792)", file=sys.stderr)
     sys.exit(1)
-for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color", "_$s7SwiftUI10Animatable", "_$s7SwiftUI19EmptyAnimatableData", "_$s14AnimatableData7SwiftUI", "_$s7SwiftUI5ShapeP", "_$s7SwiftUI22HierarchicalShapeStyleV"):
+for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color", "_$s7SwiftUI10Animatable", "_$s7SwiftUI19EmptyAnimatableData", "_$s14AnimatableData7SwiftUI", "_$s7SwiftUI5ShapeP", "_$s7SwiftUI22HierarchicalShapeStyleV", "_$s7SwiftUI11ViewSpacing", "_$s7SwiftUI13LayoutSubview", "_$s7SwiftUI14LayoutSubviews", "_$s7SwiftUI11_LayoutRoot", "_$s7SwiftUI6LayoutP", "_$s5Cache7SwiftUI6Layout"):
     rem = [s for s in ce_syms if s.startswith(prefix)]
     if rem:
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {prefix}: {rem}", file=sys.stderr)
         sys.exit(1)
-for token in ("NSViewRepresentable", "NSViewControllerRepresentable", "ViewModifier", "Environment"):
+for token in ("NSViewRepresentable", "NSViewControllerRepresentable", "ViewModifier", "Environment", "LayoutSubview", "LayoutSubviews", "ViewSpacing", "_LayoutRoot"):
     rem = [s for s in ce_syms if token in s]
     if rem:
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {token}: {rem}", file=sys.stderr)
         sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 AppStorage/Binding/FocusState/Color/Representable/ViewModifier/Environment/Animatable/Shape/HierarchicalShapeStyle)")
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 AppStorage/Binding/FocusState/Color/Representable/ViewModifier/Environment/Animatable/Shape/HierarchicalShapeStyle/Layout/ViewSpacing/_LayoutRoot)")
 PY
 }
 
