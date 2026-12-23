@@ -7,7 +7,7 @@
 #
 # Usage:
 #   sh tools/tests/desktop-e2e/app-score.sh --host-ref
-#   sh tools/tests/desktop-e2e/app-score.sh <id> --arch arm64 [--soak-s <sec>] [--out <dir>] [--keep-pngs <dir>]
+#   sh tools/tests/desktop-e2e/app-score.sh <id> --arch arm64 [--soak-s <sec>] [--out <dir>] [--keep-pngs <dir>] [--reference-dir <dir>]
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -19,13 +19,14 @@ ARCH="arm64"
 SOAK_S="600"
 OUT_DIR=""
 KEEP_PNGS=""
+REFERENCE_DIR=""
 HOST_REF=0
 
 usage() {
     cat <<'EOF'
 Usage:
   sh tools/tests/desktop-e2e/app-score.sh --host-ref
-  sh tools/tests/desktop-e2e/app-score.sh [--app <id> | <id>] [--arch arm64] [--soak-s <sec>] [--out <dir>] [--keep-pngs <dir>] [--host-ref]
+  sh tools/tests/desktop-e2e/app-score.sh [--app <id> | <id>] [--arch arm64] [--soak-s <sec>] [--out <dir>] [--keep-pngs <dir>] [--reference-dir <dir>] [--host-ref]
 EOF
 }
 
@@ -74,6 +75,15 @@ while [ "$#" -gt 0 ]; do
             ;;
         --keep-pngs=*)
             KEEP_PNGS="${1#--keep-pngs=}"
+            shift
+            ;;
+        --reference-dir)
+            [ "$#" -ge 2 ] || gate_die "--reference-dir requires a directory"
+            REFERENCE_DIR="$2"
+            shift 2
+            ;;
+        --reference-dir=*)
+            REFERENCE_DIR="${1#--reference-dir=}"
             shift
             ;;
         --host-ref)
@@ -269,8 +279,7 @@ rm -f "${QMP_PIPE}.in" "${QMP_PIPE}.out"
 mkfifo "${QMP_PIPE}.in" "${QMP_PIPE}.out"
 
 SCORE_RC=0
-# shellcheck disable=SC2086
-"$PY" -u "$SCRIPT_DIR/app_score_driver.py" \
+set -- \
     --repo-root "$GATE_ROOT" \
     --app-id "$APP_ID" \
     --app-name "$APP_NAME" \
@@ -278,10 +287,16 @@ SCORE_RC=0
     --gaps "$GAPS_STR" \
     --arch "$ARCH" \
     --soak-s "$SOAK_S" \
-    $DRIVER_AUDIO_FLAG \
     --img-dir "$IMG_DIR" \
     --out-dir "$WORK_DIR" \
     --png-dir "$PNG_DIR" \
-    --qmp-pipe "$QMP_PIPE" || SCORE_RC=$?
+    --qmp-pipe "$QMP_PIPE"
+if [ -n "$DRIVER_AUDIO_FLAG" ]; then
+    set -- "$@" "$DRIVER_AUDIO_FLAG"
+fi
+if [ -n "$REFERENCE_DIR" ]; then
+    set -- "$@" --reference-dir "$REFERENCE_DIR"
+fi
+"$PY" -u "$SCRIPT_DIR/app_score_driver.py" "$@" || SCORE_RC=$?
 
 exit "$SCORE_RC"

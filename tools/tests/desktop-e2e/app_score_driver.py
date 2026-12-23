@@ -133,11 +133,67 @@ RENDER_EXPECT = {
 }
 
 
-def review_render(app_id: str, png_dir: Path, out_dir: Path, started: float) -> str:
+def resolve_app_reference_dir(
+    repo_root: Path,
+    app_id: str,
+    explicit_dir: Optional[str] = None,
+) -> Tuple[Optional[Path], Optional[str]]:
+    """Resolve optional macOS reference screenshot dir (explicit or auto-discovered)."""
+    if explicit_dir:
+        p = Path(explicit_dir)
+        if not p.is_dir():
+            return None, f"reference directory does not exist: {p}"
+        return p.resolve(), None
+    auto_dir = repo_root.parent / "build" / "app-corpus" / "macos-ref" / app_id
+    if auto_dir.is_dir():
+        return auto_dir.resolve(), None
+    return None, None
+
+
+def review_render(
+    app_id: str,
+    png_dir: Path,
+    out_dir: Path,
+    started: float,
+    repo_root: Optional[Path] = None,
+    reference_dir: Optional[str] = None,
+) -> str:
     """Have the screenshots of this run judged by eye (render_review.py)."""
+    root = repo_root or HERE.parents[2]
+    ref_dir, ref_err = resolve_app_reference_dir(root, app_id, reference_dir)
+    if ref_err:
+        outcome = {
+            "render": "ERROR",
+            "problems": [ref_err],
+            "images": {},
+            "controls": {},
+            "reference_dir": str(reference_dir),
+        }
+        (out_dir / "render.json").write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")
+        render_review.report(outcome, prefix=f"  [{app_id}] ")
+        return outcome["render"]
+
     shots = [p for p in sorted(png_dir.glob("0[2-5]-*.png")) if p.stat().st_mtime >= started]
-    print(f"  [{app_id}] RENDER reviewing {len(shots)} screenshots", flush=True)
-    outcome = render_review.review(shots, RENDER_EXPECT.get(app_id))
+    references: Dict[str, Path] = {}
+    if ref_dir is not None:
+        try:
+            references = render_review.resolve_references(shots, reference_dir=ref_dir)
+        except render_review.ReviewError as exc:
+            outcome = {
+                "render": "ERROR",
+                "problems": [str(exc)],
+                "images": {},
+                "controls": {},
+                "reference_dir": str(ref_dir),
+            }
+            (out_dir / "render.json").write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")
+            render_review.report(outcome, prefix=f"  [{app_id}] ")
+            return outcome["render"]
+    ref_note = f" (refs={len(references)} from {ref_dir})" if ref_dir is not None else ""
+    print(f"  [{app_id}] RENDER reviewing {len(shots)} screenshots{ref_note}", flush=True)
+    outcome = render_review.review(shots, RENDER_EXPECT.get(app_id), references=references)
+    if ref_dir is not None:
+        outcome["reference_dir"] = str(ref_dir)
     (out_dir / "render.json").write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")
     render_review.report(outcome, prefix=f"  [{app_id}] ")
     return outcome["render"]
@@ -713,6 +769,56 @@ def run_host_ref(repo_root: Path) -> int:
     else:
         print(f"  FAIL  APPS_JSON_TARGETS missing={missing_ids}")
         fails += 1
+
+    # 6. Side-by-side --reference-dir resolution, auto-discovery, pairing & missing-ref ERROR
+    with tempfile.TemporaryDirectory(prefix="app0_ref_dir_") as td:
+        tdir = Path(td)
+        fake_repo = tdir / "EdenOS"
+        fake_repo.mkdir()
+        auto_ref = tdir / "build" / "app-corpus" / "macos-ref" / "alacritty"
+        auto_ref.mkdir(parents=True)
+        (auto_ref / "02-launch.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+        got_auto, err_auto = resolve_app_reference_dir(fake_repo, "alacritty")
+        got_none, err_none = resolve_app_reference_dir(fake_repo, "macvim")
+        got_miss, err_miss = resolve_app_reference_dir(fake_repo, "alacritty", str(tdir / "no-such-ref-dir"))
+        png_dir = tdir / "pngs"
+        out_dir = tdir / "out"
+        png_dir.mkdir()
+        out_dir.mkdir()
+        s1 = png_dir / "02-launch.png"
+        s2 = png_dir / "05-soak-end.png"
+        s1.write_bytes(b"\x89PNG\r\n\x1a\n")
+        s2.write_bytes(b"\x89PNG\r\n\x1a\n")
+        paired = render_review.resolve_references([s1, s2], reference_dir=got_auto)
+        err_render = review_render(
+            "alacritty",
+            png_dir,
+            out_dir,
+            started=0.0,
+            repo_root=fake_repo,
+            reference_dir=str(tdir / "no-such-ref-dir"),
+        )
+        err_json = json.loads((out_dir / "render.json").read_text(encoding="utf-8"))
+        ref_checks_ok = (
+            got_auto == auto_ref.resolve()
+            and err_auto is None
+            and got_none is None
+            and err_none is None
+            and got_miss is None
+            and bool(err_miss)
+            and list(paired.keys()) == ["02-launch.png"]
+            and err_render == "ERROR"
+            and err_json.get("render") == "ERROR"
+        )
+        if ref_checks_ok:
+            print("  PASS  HOST_REF_RENDER_REFERENCE_DIR (auto-discover + pairing + missing-dir ERROR)")
+        else:
+            print(
+                f"  FAIL  HOST_REF_RENDER_REFERENCE_DIR auto={got_auto} none={got_none} "
+                f"miss_err={err_miss} paired={paired} err_render={err_render}"
+            )
+            fails += 1
 
     print(f"=== [APP-0 HOST-REF] {'PASS' if fails == 0 else f'FAIL ({fails})'} ===")
     return 0 if fails == 0 else 1
@@ -1670,7 +1776,18 @@ def run_live_score(args: argparse.Namespace) -> int:
         qemu_err.close()
 
     # 7. RENDER phase: runs after the VM has stopped, so it holds no guest resources.
-    render = review_render(app_id, png_dir, out_dir, run_started) if launch_ok else "SKIP"
+    render = (
+        review_render(
+            app_id,
+            png_dir,
+            out_dir,
+            run_started,
+            repo_root=Path(args.repo_root).resolve(),
+            reference_dir=args.reference_dir,
+        )
+        if launch_ok
+        else "SKIP"
+    )
     if render != "PASS":
         fail_reasons.append(f"render: {render} (see render.json)")
 
@@ -1720,6 +1837,7 @@ def main() -> int:
     ap.add_argument("--arch", default="arm64")
     ap.add_argument("--soak-s", type=int, default=600)
     ap.add_argument("--enable-audio", action="store_true", help="Enable Intel HDA audio device in QEMU")
+    ap.add_argument("--reference-dir", default=None, help="Directory of macOS reference PNGs for side-by-side render review")
     ap.add_argument("--img-dir")
     ap.add_argument("--out-dir")
     ap.add_argument("--png-dir")

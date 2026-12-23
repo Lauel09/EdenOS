@@ -2,16 +2,19 @@
 # SPDX-License-Identifier: MPL-2.0
 """Ask Gemini whether app screenshots are drawn correctly (P2-LIVE-64).
 
-  render_review.py [--expect NAME.png=TEXT] [--out FILE.json] IMAGE.png ...
+  render_review.py [--expect NAME.png=TEXT] [--reference NAME.png=REF.png]
+                   [--reference-dir DIR] [--out FILE.json] IMAGE.png ...
   render_review.py --self-test        # offline, no model
 
-Each image goes to a new `agy` session that sees nothing but the picture: not the app's
-ticket, the fix or the expected result. It must list defects before it gives a verdict.
-This script, not the model, sets the result:
+Each image goes to a new `agy` session that sees nothing but the picture (and, when paired,
+a macOS reference screenshot of the same app): not the app's ticket, the fix or the expected
+result. It must list defects before it gives a verdict. This script, not the model, sets the
+result:
 
   PASS   every image was read and has no drawing error (style notes are only recorded)
   FAIL   at least one image has a defect or lacks its expected text
-  ERROR  no trustworthy answer (tool missing, timeout, or a control was judged wrongly)
+  ERROR  no trustworthy answer (tool missing, timeout, missing/unreadable reference, or a
+         control was judged wrongly)
 
 Every batch includes a correct and a broken control window, drawn on the host with a random
 word the model must read back. Only PASS exits 0, so a missing review never counts as a pass.
@@ -55,6 +58,31 @@ PROMPT = (
     "Never use style for something that is drawn incorrectly, even if it is minor. "
     "Then give the verdict: FAIL if any finding is not style, otherwise PASS."
 )
+COMPARE_PROMPT = (
+    "Open both image files in this folder: screen.png (the candidate app screenshot under test) "
+    "and reference.png (the macOS reference screenshot of the same app). Read no other file. "
+    "First transcribe all text in the app window of screen.png exactly as drawn. "
+    "Then compare screen.png against reference.png and list every drawing defect in screen.png, "
+    "however small; give an empty list if nothing is drawn wrong. Specifically check for controls, "
+    "buttons, labels, menus, icons or text present in reference.png that are blank, missing, "
+    "clipped, overlapping, misplaced, off-baseline, or badly spaced in screen.png. "
+    "Ignore the wallpaper, the dock, the menu bar and a text cursor that is not visible (it blinks). "
+    "Judge only how things are drawn, not what the program printed: a view may be scrolled, so "
+    "content above or below it is not missing. "
+    "Give each finding a kind: "
+    "cut_off (text or a control is clipped by an edge or by something else), "
+    "overlap (things are drawn on top of each other), "
+    "bad_spacing (letters unevenly spaced, or a proportional font in fixed-width cells), "
+    "misplaced (text, cursor or a control is off its line, box or baseline), "
+    "missing (something present in reference.png or expected in a control is blank or not drawn), "
+    "stray_pixels (borders, blocks or marks that do not belong), "
+    "unreadable (text too faint, garbled or upside down), or "
+    "style (drawn correctly, but differs from macOS reference.png only due to intentional Harmony "
+    "theme, colour palette, font family, or window-chrome/padding design choices). "
+    "Never use style for something that is drawn incorrectly, blank, clipped, overlapping, "
+    "misplaced or badly spaced, even if it is minor. "
+    "Then give the verdict: FAIL if any finding is not style, otherwise PASS."
+)
 KINDS = ["cut_off", "overlap", "bad_spacing", "misplaced", "missing", "stray_pixels", "unreadable", "style"]
 SCHEMA = {
     "type": "object",
@@ -75,7 +103,7 @@ SCHEMA = {
     "required": ["image_opened", "transcription", "defects", "verdict"],
 }
 
-Reviewer = Callable[[Path], dict]
+Reviewer = Callable[..., dict]
 
 
 class ReviewError(Exception):
@@ -87,15 +115,69 @@ def find_agy() -> Optional[str]:
     return os.environ.get("EDEN_AGY") or shutil.which("agy") or (str(local) if local.exists() else None)
 
 
-def ask_gemini(image: Path) -> dict:
+def _validate_reference(reference: Path) -> None:
+    """Verify an explicitly requested reference image exists and is readable."""
+    if not reference.is_file():
+        raise ReviewError(f"reference image missing or not a file: {reference}")
+    try:
+        with reference.open("rb") as fh:
+            fh.read(1)
+    except OSError as exc:
+        raise ReviewError(f"cannot read reference image {reference}: {exc}")
+
+
+def resolve_references(
+    images: List[Path],
+    reference_args: Optional[List[str]] = None,
+    reference_dir: Optional[Path] = None,
+) -> Dict[str, Path]:
+    """Build image.name -> ref_path mapping from --reference-dir and --reference specs.
+
+    Raises ReviewError if reference_dir does not exist, a --reference spec is malformed,
+    or an explicit --reference file is missing/unreadable.
+    """
+    refs: Dict[str, Path] = {}
+    if reference_dir is not None:
+        if not reference_dir.is_dir():
+            raise ReviewError(f"reference directory does not exist: {reference_dir}")
+        for img in images:
+            cand = reference_dir / img.name
+            if cand.exists() or cand.is_symlink():
+                _validate_reference(cand)
+                refs[img.name] = cand
+    for spec in (reference_args or []):
+        if "=" not in spec:
+            raise ReviewError(f"malformed --reference spec (expected NAME.png=REF.png): {spec}")
+        name, raw_path = spec.split("=", 1)
+        if not name or not raw_path:
+            raise ReviewError(f"malformed --reference spec (expected NAME.png=REF.png): {spec}")
+        ref_path = Path(raw_path)
+        _validate_reference(ref_path)
+        refs[name] = ref_path
+    return refs
+
+
+def ask_gemini(image: Path, reference: Optional[Path] = None) -> dict:
+    if reference is not None:
+        _validate_reference(reference)
     agy = find_agy()
     if not agy:
         raise ReviewError("agy not found (set EDEN_AGY)")
     with tempfile.TemporaryDirectory(prefix="eden-render-") as tmp:
         # A neutral file name, so the session cannot guess the app or the expected verdict.
-        shutil.copyfile(image, Path(tmp) / "screen.png")
+        try:
+            shutil.copyfile(image, Path(tmp) / "screen.png")
+        except OSError as exc:
+            raise ReviewError(f"cannot read image {image}: {exc}")
+        prompt = PROMPT
+        if reference is not None:
+            try:
+                shutil.copyfile(reference, Path(tmp) / "reference.png")
+            except OSError as exc:
+                raise ReviewError(f"cannot read reference image {reference}: {exc}")
+            prompt = COMPARE_PROMPT
         (Path(tmp) / "schema.json").write_text(json.dumps(SCHEMA), encoding="utf-8")
-        cmd = [agy, "-p", PROMPT, "--mode", "plan", "--output-format", "json", "--json-schema", "schema.json"]
+        cmd = [agy, "-p", prompt, "--mode", "plan", "--output-format", "json", "--json-schema", "schema.json"]
         model = os.environ.get("EDEN_REVIEW_MODEL")
         if model:
             cmd += ["--model", model]
@@ -141,14 +223,23 @@ def judge(answer: object, expect: str = "") -> dict:
             "transcription": answer["transcription"], "model_verdict": answer["verdict"]}
 
 
-def review_one(image: Path, expect: str, reviewer: Reviewer) -> dict:
+def review_one(image: Path, expect: str, reviewer: Reviewer,
+               reference: Optional[Path] = None) -> dict:
+    ref_name = reference.name if reference is not None else None
     error = ""
     for _ in range(ATTEMPTS):
         try:
-            return judge(reviewer(image), expect)
+            if reference is not None:
+                _validate_reference(reference)
+                raw = reviewer(image, reference)
+            else:
+                raw = reviewer(image)
+            res = judge(raw, expect)
+            res["reference"] = ref_name
+            return res
         except ReviewError as exc:
             error = str(exc)
-    return {"result": "ERROR", "defects": [], "error": error}
+    return {"result": "ERROR", "defects": [], "error": error, "reference": ref_name}
 
 
 def make_controls(folder: Path) -> Dict[str, tuple]:
@@ -183,14 +274,19 @@ def combine(images: Dict[str, dict], controls: Dict[str, dict]) -> dict:
 
 
 def review(images: List[Path], expect: Optional[Dict[str, str]] = None,
+           references: Optional[Dict[str, Path]] = None,
            reviewer: Reviewer = ask_gemini) -> dict:
     expect = expect or {}
+    references = references or {}
     try:
         with tempfile.TemporaryDirectory(prefix="eden-controls-") as tmp, \
                 concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
             made = make_controls(Path(tmp))
             control_jobs = {k: pool.submit(review_one, image, "", reviewer) for k, (image, _, _) in made.items()}
-            image_jobs = {p.name: pool.submit(review_one, p, expect.get(p.name, ""), reviewer) for p in images}
+            image_jobs = {
+                p.name: pool.submit(review_one, p, expect.get(p.name, ""), reviewer, references.get(p.name))
+                for p in images
+            }
             controls = {}
             for kind, job in control_jobs.items():
                 _, word, want = made[kind]
@@ -204,7 +300,9 @@ def review(images: List[Path], expect: Optional[Dict[str, str]] = None,
 
 def report(outcome: dict, prefix: str = "") -> None:
     for name, r in outcome["images"].items():
-        print(f"{prefix}RENDER {name}: {r['result']}", flush=True)
+        ref = r.get("reference")
+        ref_note = f" (vs {ref})" if ref else ""
+        print(f"{prefix}RENDER {name}{ref_note}: {r['result']}", flush=True)
         for defect in r["defects"]:
             print(f"{prefix}  - {defect}", flush=True)
     for problem in outcome["problems"]:
@@ -240,6 +338,117 @@ def self_test() -> int:
         ("missing controls void batch", combine(shot, {})["render"], "ERROR"),
         ("no screenshots is an error", combine({}, {"good": good, "bad": bad})["render"], "ERROR"),
     ]
+
+    # Side-by-side macOS reference comparison checks (offline, deterministic, no model)
+    with tempfile.TemporaryDirectory(prefix="eden-ref-selftest-") as td:
+        tdir = Path(td)
+        shot_a = tdir / "02-launch.png"
+        shot_b = tdir / "04-job-reopen.png"
+        shot_a.write_bytes(b"\x89PNG\r\n\x1a\n")
+        shot_b.write_bytes(b"\x89PNG\r\n\x1a\n")
+        ref_dir = tdir / "macos-ref"
+        ref_dir.mkdir()
+        ref_a = ref_dir / "02-launch.png"
+        ref_a.write_bytes(b"\x89PNG\r\n\x1a\n")
+        explicit_ref = tdir / "custom-ref.png"
+        explicit_ref.write_bytes(b"\x89PNG\r\n\x1a\n")
+        missing_ref = tdir / "does-not-exist.png"
+        unreadable_ref = tdir / "unreadable-ref.png"
+        unreadable_ref.write_bytes(b"\x89PNG\r\n\x1a\n")
+        unreadable_ref.chmod(0o000)
+
+        try:
+            # 1. Auto-pairing via --reference-dir (matches 02-launch.png, leaves 04-job-reopen.png single-image)
+            paired_dir = resolve_references([shot_a, shot_b], reference_dir=ref_dir)
+            cases.append(("reference-dir pairs matching PNGs only",
+                          sorted(paired_dir.keys()) == ["02-launch.png"] and paired_dir["02-launch.png"] == ref_a, True))
+
+            # 2. Explicit --reference pairing overrides/adds
+            paired_exp = resolve_references(
+                [shot_a, shot_b],
+                reference_args=[f"04-job-reopen.png={explicit_ref}"],
+                reference_dir=ref_dir,
+            )
+            cases.append(("explicit --reference pairs alongside --reference-dir",
+                          paired_exp.get("02-launch.png") == ref_a and paired_exp.get("04-job-reopen.png") == explicit_ref,
+                          True))
+
+            # 3. Missing --reference-dir raises ReviewError
+            dir_err = False
+            try:
+                resolve_references([shot_a], reference_dir=tdir / "no-such-dir")
+            except ReviewError:
+                dir_err = True
+            cases.append(("missing --reference-dir raises ReviewError", dir_err, True))
+
+            # 4. Missing explicit --reference raises ReviewError
+            ref_err = False
+            try:
+                resolve_references([shot_a], reference_args=[f"02-launch.png={missing_ref}"])
+            except ReviewError:
+                ref_err = True
+            cases.append(("missing explicit --reference raises ReviewError", ref_err, True))
+
+            # 5. Missing/unreadable reference in review_one -> ERROR (never PASS), voids batch
+            seen_refs: List[Optional[Path]] = []
+
+            def fake_compare(raw):
+                def _fn(_img, ref=None):
+                    seen_refs.append(ref)
+                    return raw
+                return _fn
+
+            miss_res = review_one(shot_a, "", fake_compare(answer()), reference=missing_ref)
+            cases.append(("missing reference returns ERROR", miss_res["result"], "ERROR"))
+            cases.append(("missing reference voids batch",
+                          combine({"02-launch.png": miss_res}, {"good": good, "bad": bad})["render"], "ERROR"))
+
+            # Unreadable reference (only enforced when not running as root)
+            if os.geteuid() != 0:
+                unread_res = review_one(shot_a, "", fake_compare(answer()), reference=unreadable_ref)
+                cases.append(("unreadable reference returns ERROR", unread_res["result"], "ERROR"))
+
+            # 6. ask_gemini with missing reference raises ReviewError immediately
+            ask_err = False
+            try:
+                ask_gemini(shot_a, reference=missing_ref)
+            except ReviewError:
+                ask_err = True
+            cases.append(("ask_gemini missing reference raises ReviewError", ask_err, True))
+
+            # 7. Side-by-side clean -> PASS, reference recorded
+            seen_refs.clear()
+            sbs_clean = review_one(shot_a, "", fake_compare(answer()), reference=ref_a)
+            cases.append(("side-by-side clean passes", sbs_clean["result"], "PASS"))
+            cases.append(("side-by-side records reference filename", sbs_clean.get("reference"), ref_a.name))
+            cases.append(("side-by-side passes reference path to reviewer", seen_refs == [ref_a], True))
+
+            # 8. Side-by-side drawing defect -> FAIL
+            sbs_fail = review_one(
+                shot_a, "", fake_compare(answer(verdict="FAIL", defects=["inspector button blank vs reference"], kind="missing")),
+                reference=ref_a,
+            )
+            cases.append(("side-by-side drawing defect fails", sbs_fail["result"], "FAIL"))
+            cases.append(("side-by-side failure records reference filename", sbs_fail.get("reference"), ref_a.name))
+
+            # 9. Side-by-side style-only difference vs macOS -> PASS
+            sbs_style = review_one(
+                shot_a, "",
+                fake_compare(answer(verdict="PASS", defects=["Harmony titlebar colour differs from macOS"], kind="style")),
+                reference=ref_a,
+            )
+            cases.append(("side-by-side style-only diff vs macOS passes", sbs_style["result"], "PASS"))
+            cases.append(("side-by-side style note recorded", len(sbs_style.get("style_notes", [])), 1))
+
+            # 10. Single-image review records reference=None
+            single_res = review_one(shot_b, "", lambda _img: answer())
+            cases.append(("single-image review records reference=None", single_res.get("reference"), None))
+        finally:
+            try:
+                unreadable_ref.chmod(0o644)
+            except OSError:
+                pass
+
     fails = 0
     for label, got, want in cases:
         ok = got == want
@@ -252,6 +461,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("images", nargs="*", type=Path)
     ap.add_argument("--expect", action="append", default=[], metavar="NAME.png=TEXT")
+    ap.add_argument("--reference", action="append", default=[], metavar="NAME.png=REF.png",
+                    help="Explicitly pair IMAGE.png with a macOS reference PNG (repeatable)")
+    ap.add_argument("--reference-dir", type=Path, default=None, metavar="DIR",
+                    help="Directory of macOS reference PNGs auto-paired by matching filename")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
@@ -264,7 +477,18 @@ def main() -> int:
     for p in a.images:
         if not p.is_file():
             ap.error(f"no such image: {p}")
-    outcome = review(a.images, dict(e.split("=", 1) for e in a.expect))
+    try:
+        references = resolve_references(a.images, reference_args=a.reference, reference_dir=a.reference_dir)
+    except ReviewError as exc:
+        outcome = {"render": "ERROR", "problems": [str(exc)], "images": {}, "controls": {}}
+        if a.out:
+            a.out.write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")
+        report(outcome)
+        print(f"RENDER {outcome['render']}")
+        return 1
+    outcome = review(a.images, dict(e.split("=", 1) for e in a.expect), references=references)
+    if a.reference_dir is not None:
+        outcome["reference_dir"] = str(a.reference_dir)
     if a.out:
         a.out.write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")
     report(outcome)
