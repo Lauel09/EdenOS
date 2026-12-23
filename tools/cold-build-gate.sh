@@ -103,6 +103,9 @@ set -- \
     "$SYSROOT_DIR/usr/bin/login" \
     "$SYSROOT_DIR/usr/sbin/mDNSResponder" \
     "$SYSROOT_DIR/usr/libexec/fseventsd" \
+    "$SYSROOT_DIR/System/Library/CoreServices/usernoted" \
+    "$SYSROOT_DIR/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo" \
     "$SYSROOT_DIR/System/Library/Frameworks/Security.framework/Versions/A/Security" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/FSEvents" \

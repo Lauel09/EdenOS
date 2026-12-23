@@ -193,7 +193,17 @@ eden_toolchain_init() {
     EDEN_CCACHE=
     if [ "${EDEN_NO_CCACHE:-0}" != "1" ]; then
         EDEN_CCACHE=$(command -v ccache 2>/dev/null || true)
-        [ -z "$EDEN_CCACHE" ] && [ -x /opt/homebrew/bin/ccache ] && EDEN_CCACHE=/opt/homebrew/bin/ccache
+        if [ -z "$EDEN_CCACHE" ]; then
+            _eden_brew_pfx=
+            if command -v brew >/dev/null 2>&1; then
+                _eden_brew_pfx=$(brew --prefix 2>/dev/null || true)
+            elif [ -x /opt/homebrew/bin/brew ]; then # probe
+                _eden_brew_pfx=$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+            elif [ -x /usr/local/bin/brew ]; then # probe
+                _eden_brew_pfx=$(/usr/local/bin/brew --prefix 2>/dev/null || true)
+            fi
+            [ -n "$_eden_brew_pfx" ] && [ -x "$_eden_brew_pfx/bin/ccache" ] && EDEN_CCACHE="$_eden_brew_pfx/bin/ccache"
+        fi
         if [ -n "$EDEN_CCACHE" ]; then
             export CCACHE_DIR="${EDEN_CCACHE_DIR:-$BUILD_ROOT/ccache}"
             export CCACHE_BASEDIR="${CCACHE_BASEDIR:-$(dirname "$BUILD_ROOT")}"

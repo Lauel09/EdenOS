@@ -439,6 +439,32 @@ add_custom_command(
 )
 add_custom_target(eden-fseventsd DEPENDS "${_fseventsd_bin}" "${_fseventsd_plist}")
 
+set(_usernoted_bin "${EDEN_SYSROOT}/System/Library/CoreServices/usernoted")
+set(_usernoted_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.usernoted.plist")
+set(_usernoted_deps
+    "${CMAKE_SOURCE_DIR}/CoreServices/usernoted/Makefile"
+    "${CMAKE_SOURCE_DIR}/CoreServices/usernoted/main.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/usernoted/store.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/usernoted/store.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/usernoted/usernoted_proto.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/usernoted/com.apple.usernoted.plist"
+)
+if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
+    list(APPEND _usernoted_deps eden-libraries)
+endif()
+add_custom_command(
+    OUTPUT "${_usernoted_bin}" "${_usernoted_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/usernoted"
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        install
+    DEPENDS ${_usernoted_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging usernoted"
+)
+add_custom_target(eden-usernoted DEPENDS "${_usernoted_bin}" "${_usernoted_plist}")
+
 set(_loginwindow_bin "${EDEN_SYSROOT}/System/Library/CoreServices/loginwindow")
 set(_loginwindow_local "${EDEN_SYSROOT}/usr/local/bin/loginwindow")
 set(_loginwindow_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.loginwindow.plist")
@@ -978,7 +1004,7 @@ add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
     eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-swift-core eden-login
     ${_eden_swift_extras}
-    eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-loginwindow
+    eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-usernoted eden-loginwindow
     eden-dock eden-systemuiserver ${_eden_reportcrash_extras}
     eden-app-pulse eden-app-beacon eden-app-system-settings eden-app-atlas
     cftest rngtest xpctest mathtest fdntest

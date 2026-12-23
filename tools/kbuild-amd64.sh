@@ -8,18 +8,34 @@ set -ex
 unset MACOSX_DEPLOYMENT_TARGET
 KERNEL_CONFIG=${KERNEL_CONFIG:-RELEASE}
 TC=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
-SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+if [ -d "${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk/usr/include" ]; then
+  SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+elif [ -d "${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk/usr/include" ]; then
+  SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk
+else
+  SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+fi
 SDK=${REPO}/out/amd64-sdk
 OBJ=${REPO}/out/amd64-xnu
 SYSROOT_AMD64=${SYSROOT_AMD64:-${BUILD}/sysroot-amd64}
 export EDEN_SDKROOT=${SDK}
+
+# Probe Homebrew prefix portably (Apple Silicon, Intel macOS, or custom prefix).
+_BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+  _BREW_PREFIX=$(brew --prefix 2>/dev/null || true)
+elif [ -x /opt/homebrew/bin/brew ]; then # probe
+  _BREW_PREFIX=$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+elif [ -x /usr/local/bin/brew ]; then # probe
+  _BREW_PREFIX=$(/usr/local/bin/brew --prefix 2>/dev/null || true)
+fi
 
 # Optional ccache wrapper for XNU C/C++ compiles (never wraps the linker).
 _XNU_CC=${TC}/usr/bin/clang
 _XNU_CXX=${TC}/usr/bin/clang++
 if [ "${EDEN_NO_CCACHE:-0}" != "1" ]; then
   _CCACHE=$(command -v ccache 2>/dev/null || true)
-  [ -z "$_CCACHE" ] && [ -x /opt/homebrew/bin/ccache ] && _CCACHE=/opt/homebrew/bin/ccache
+  [ -z "$_CCACHE" ] && [ -n "$_BREW_PREFIX" ] && [ -x "$_BREW_PREFIX/bin/ccache" ] && _CCACHE="$_BREW_PREFIX/bin/ccache"
   if [ -n "$_CCACHE" ]; then
     export CCACHE_DIR=${CCACHE_DIR:-${BUILD}/ccache}
     export CCACHE_BASEDIR=${CCACHE_BASEDIR:-$(dirname "${REPO}")}
@@ -66,7 +82,7 @@ _GMAKE_BIN=$(command -v gmake 2>/dev/null || command -v make)
 if [ "$(uname -s)" = Darwin ]; then
   _HOST_DEV_DIR=${DEVELOPER_DIR:-$(xcode-select -p 2>/dev/null || echo /Library/Developer/CommandLineTools)}
   _HOST_SDKROOT=${HOST_SDKROOT:-${_HOST_DEV_DIR}/SDKs/MacOSX.sdk}
-  export PATH="${TC}/usr/bin:/opt/homebrew/bin:${PATH}"
+  export PATH="${TC}/usr/bin${_BREW_PREFIX:+:${_BREW_PREFIX}/bin}:${PATH}"
 else
   _HOST_DEV_DIR=${BUILD}/Developer
   _HOST_SDKROOT=${HOST_SDKROOT:-${SDK}}
