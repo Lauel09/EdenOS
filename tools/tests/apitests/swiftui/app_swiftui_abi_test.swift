@@ -103,6 +103,7 @@ private enum TestFocusField: Hashable {
 
 private func isNSViewRepresentableType<R: NSViewRepresentable>(_ _: R.Type) -> Bool { true }
 private func isNSViewControllerRepresentableType<R: NSViewControllerRepresentable>(_ _: R.Type) -> Bool { true }
+private func isViewModifierType<M: ViewModifier>(_ _: M.Type) -> Bool { true }
 
 private final class RepCoordinator {
     let tag: String
@@ -541,6 +542,41 @@ struct AppSwiftUIABITest {
         check("nsvc_rep_custom_coord", vcCoord.tag == "vc-coord" && !vcCoord.dismantled)
         CustomNSVCRep.dismantleNSViewController(testNSVC, coordinator: vcCoord)
         check("nsvc_rep_custom_dismantle", vcCoord.dismantled)
+
+        // 22. ViewModifier SPI, Core Effect/Layout Modifiers & Environment (APP-COTEDITOR-SWIFTUI-ABI-6)
+        let scaleEff = _ScaleEffect(scale: CGSize(width: 2.0, height: 1.5), anchor: .topLeading)
+        let opacityEff = _OpacityEffect(opacity: 0.4)
+        let rotEff = _RotationEffect(angle: .degrees(90), anchor: .center)
+        let fixedLay = _FixedSizeLayout(horizontal: true, vertical: false)
+        let satEff = _SaturationEffect(amount: 0.75)
+        let aspectLay = _AspectRatioLayout(aspectRatio: 1.5, contentMode: .fit)
+        let envTransform = _EnvironmentKeyTransformModifier<Int>(keyPath: \.customCount) { $0 += 3 }
+        check("effect_modifiers_values", scaleEff.scale.width == 2.0 && scaleEff.anchor == .topLeading && opacityEff.opacity == 0.4 && rotEff.angle == .degrees(90) && satEff.amount == 0.75 && aspectLay.aspectRatio == 1.5 && aspectLay.contentMode == .fit)
+        check("effect_modifiers_equatable", scaleEff == _ScaleEffect(scale: CGSize(width: 2.0, height: 1.5), anchor: .topLeading) && opacityEff != _OpacityEffect(opacity: 1.0) && rotEff != _RotationEffect(angle: .zero) && satEff != _SaturationEffect(amount: 1.0))
+        _ = (fixedLay, envTransform)
+        check("core_view_modifier_conformances",
+              isViewModifierType(_ScaleEffect.self) &&
+              isViewModifierType(_OpacityEffect.self) &&
+              isViewModifierType(_RotationEffect.self) &&
+              isViewModifierType(_FixedSizeLayout.self) &&
+              isViewModifierType(_FlexFrameLayout.self) &&
+              isViewModifierType(_SaturationEffect.self) &&
+              isViewModifierType(_AspectRatioLayout.self) &&
+              isViewModifierType(_EnvironmentKeyTransformModifier<Int>.self))
+        let envReader = Environment(\.customCount)
+        _ = envReader
+        check("content_mode_cases", ContentMode.fit != ContentMode.fill)
+        if #available(macOS 26.0, *) {
+            var envSym = EnvironmentValues()
+            let wasNil = (envSym.symbolColorRenderingMode == nil)
+            envSym.symbolColorRenderingMode = .gradient
+            let wasSet = (envSym.symbolColorRenderingMode != nil)
+            _ = (wasNil, wasSet)
+        }
+        check("env_symbol_color_rendering_mode_symbols",
+              dlsym(rtldDefault, "$s7SwiftUI17EnvironmentValuesVAAE24symbolColorRenderingModeAA06SymbolfgH0VSgvg") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI17EnvironmentValuesVAAE24symbolColorRenderingModeAA06SymbolfgH0VSgvs") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI17EnvironmentValuesVAAE24symbolColorRenderingModeAA06SymbolfgH0VSgvpMV") != nil)
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")

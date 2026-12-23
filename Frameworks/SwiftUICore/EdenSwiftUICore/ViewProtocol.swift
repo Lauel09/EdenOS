@@ -9,6 +9,12 @@ import CoreGraphics
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _Graph {
+    public init() {}
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct _GraphValue<Value> {
     public init() {}
 }

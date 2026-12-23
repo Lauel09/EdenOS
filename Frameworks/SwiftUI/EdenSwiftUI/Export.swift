@@ -71,6 +71,47 @@ public protocol ViewModifier {
     associatedtype Body: View
     typealias Content = _ViewModifier_Content<Self>
     @ViewBuilder func body(content: Self.Content) -> Self.Body
+    static func _makeView(
+        modifier: _GraphValue<Self>,
+        inputs: _ViewInputs,
+        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs
+    ) -> _ViewOutputs
+    static func _makeViewList(
+        modifier: _GraphValue<Self>,
+        inputs: _ViewListInputs,
+        body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs
+    ) -> _ViewListOutputs
+    static func _viewListCount(
+        inputs: _ViewListCountInputs,
+        body: (_ViewListCountInputs) -> Int?
+    ) -> Int?
+}
+
+extension ViewModifier {
+    public static func _makeView(
+        modifier: _GraphValue<Self>,
+        inputs: _ViewInputs,
+        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs
+    ) -> _ViewOutputs {
+        _ = modifier
+        return body(_Graph(), inputs)
+    }
+
+    public static func _makeViewList(
+        modifier: _GraphValue<Self>,
+        inputs: _ViewListInputs,
+        body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs
+    ) -> _ViewListOutputs {
+        _ = modifier
+        return body(_Graph(), inputs)
+    }
+
+    public static func _viewListCount(
+        inputs: _ViewListCountInputs,
+        body: (_ViewListCountInputs) -> Int?
+    ) -> Int? {
+        body(inputs)
+    }
 }
 
 public struct ModifiedContent<Content, Modifier> {
@@ -420,24 +461,148 @@ public struct _EnvironmentKeyWritingModifier<Value>: ViewModifier {
     }
 }
 
-// MARK: - SwiftUI-Module EnvironmentValues Extensions
+@frozen
+public struct _EnvironmentKeyTransformModifier<Value>: ViewModifier {
+    public var keyPath: WritableKeyPath<EnvironmentValues, Value>
+    public var transform: (inout Value) -> Void
 
-public struct SymbolColorRenderingMode: Equatable, Hashable, Sendable {
-    private let rawValue: Int
-    private init(rawValue: Int) { self.rawValue = rawValue }
+    public init(
+        keyPath: WritableKeyPath<EnvironmentValues, Value>,
+        transform: @escaping (inout Value) -> Void
+    ) {
+        self.keyPath = keyPath
+        self.transform = transform
+    }
 
-    public static let flat = SymbolColorRenderingMode(rawValue: 0)
-    public static let gradient = SymbolColorRenderingMode(rawValue: 1)
+    public func body(content: Content) -> some View {
+        content
+    }
 }
 
-private struct SymbolColorRenderingModeKey: EnvironmentKey {
-    static let defaultValue: SymbolColorRenderingMode? = nil
+@frozen
+public struct _ScaleEffect: ViewModifier, Equatable {
+    public var scale: CGSize
+    public var anchor: UnitPoint
+
+    public init(scale: CGSize, anchor: UnitPoint = .center) {
+        self.scale = scale
+        self.anchor = anchor
+    }
+
+    public func body(content: Content) -> some View {
+        content
+    }
 }
 
-extension EnvironmentValues {
-    public var symbolColorRenderingMode: SymbolColorRenderingMode? {
-        get { self[SymbolColorRenderingModeKey.self] }
-        set { self[SymbolColorRenderingModeKey.self] = newValue }
+@frozen
+public struct _OpacityEffect: ViewModifier, Equatable {
+    public var opacity: Double
+
+    public init(opacity: Double) {
+        self.opacity = opacity
+    }
+
+    public func body(content: Content) -> some View {
+        content.opacity(opacity)
+    }
+}
+
+@frozen
+public struct _RotationEffect: ViewModifier, Equatable {
+    public var angle: Angle
+    public var anchor: UnitPoint
+
+    public init(angle: Angle, anchor: UnitPoint = .center) {
+        self.angle = angle
+        self.anchor = anchor
+    }
+
+    public func body(content: Content) -> some View {
+        content
+    }
+}
+
+@frozen
+public struct _FixedSizeLayout: ViewModifier {
+    public var horizontal: Bool
+    public var vertical: Bool
+
+    public init(horizontal: Bool = true, vertical: Bool = true) {
+        self.horizontal = horizontal
+        self.vertical = vertical
+    }
+
+    public func body(content: Content) -> some View {
+        content
+    }
+}
+
+@frozen
+public struct _FlexFrameLayout: ViewModifier {
+    public var minWidth: CGFloat?
+    public var idealWidth: CGFloat?
+    public var maxWidth: CGFloat?
+    public var minHeight: CGFloat?
+    public var idealHeight: CGFloat?
+    public var maxHeight: CGFloat?
+    public var alignment: Alignment
+
+    public init(
+        minWidth: CGFloat? = nil,
+        idealWidth: CGFloat? = nil,
+        maxWidth: CGFloat? = nil,
+        minHeight: CGFloat? = nil,
+        idealHeight: CGFloat? = nil,
+        maxHeight: CGFloat? = nil,
+        alignment: Alignment = .center
+    ) {
+        self.minWidth = minWidth
+        self.idealWidth = idealWidth
+        self.maxWidth = maxWidth
+        self.minHeight = minHeight
+        self.idealHeight = idealHeight
+        self.maxHeight = maxHeight
+        self.alignment = alignment
+    }
+
+    public func body(content: Content) -> some View {
+        content.frame(
+            minWidth: minWidth,
+            idealWidth: idealWidth,
+            maxWidth: maxWidth,
+            minHeight: minHeight,
+            idealHeight: idealHeight,
+            maxHeight: maxHeight,
+            alignment: alignment
+        )
+    }
+}
+
+@frozen
+public struct _SaturationEffect: ViewModifier, Equatable {
+    public var amount: Double
+
+    public init(amount: Double) {
+        self.amount = amount
+    }
+
+    public func body(content: Content) -> some View {
+        content
+    }
+}
+
+@frozen
+public struct _AspectRatioLayout: ViewModifier {
+    public var aspectRatio: CGFloat?
+    public var contentMode: ContentMode
+
+    public init(aspectRatio: CGFloat? = nil, contentMode: ContentMode) {
+        self.aspectRatio = aspectRatio
+        self.contentMode = contentMode
+    }
+
+    public func body(content: Content) -> some View {
+        content
     }
 }
 

@@ -124,6 +124,9 @@ private struct LineLimitKey: EnvironmentKey {
 private struct TintColorKey: EnvironmentKey {
     static let defaultValue: Color? = nil
 }
+private struct SymbolColorRenderingModeKey: EnvironmentKey {
+    static let defaultValue: SymbolColorRenderingMode? = nil
+}
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
@@ -275,6 +278,12 @@ extension EnvironmentValues {
         get { self[TintColorKey.self] }
         set { self[TintColorKey.self] = newValue }
     }
+
+    @available(macOS 14.0, *)
+    public var symbolColorRenderingMode: SymbolColorRenderingMode? {
+        get { self[SymbolColorRenderingModeKey.self] }
+        set { self[SymbolColorRenderingModeKey.self] = newValue }
+    }
 }
 
 extension EnvironmentValues {
@@ -292,16 +301,29 @@ extension EnvironmentValues {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@frozen
 @propertyWrapper
 public struct Environment<Value> {
-    private let keyPath: KeyPath<EnvironmentValues, Value>
+    @usableFromInline
+    @frozen internal enum Content: @unchecked Sendable {
+        case keyPath(KeyPath<EnvironmentValues, Value>)
+        case value(Value)
+    }
 
+    @usableFromInline
+    internal var content: Content
+
+    @inlinable
     public init(_ keyPath: KeyPath<EnvironmentValues, Value>) {
-        self.keyPath = keyPath
+        self.content = .keyPath(keyPath)
     }
 
     public var wrappedValue: Value {
-        let env = ActiveEvaluationContext.currentEnvironment
-        return env[keyPath: keyPath]
+        switch content {
+        case .value(let v):
+            return v
+        case .keyPath(let keyPath):
+            return ActiveEvaluationContext.currentEnvironment[keyPath: keyPath]
+        }
     }
 }

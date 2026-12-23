@@ -1088,3 +1088,21 @@ public enum AccessibilityHeadingLevel: UInt, Equatable, Hashable, Sendable {
     case h5 = 5
     case h6 = 6
 }
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public enum ContentMode: Hashable, CaseIterable, Sendable {
+    case fit
+    case fill
+}
+
+@available(macOS 14.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct SymbolColorRenderingMode: Equatable, Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let flat = SymbolColorRenderingMode(rawValue: 0)
+    public static let gradient = SymbolColorRenderingMode(rawValue: 1)
+}

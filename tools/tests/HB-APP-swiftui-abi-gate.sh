@@ -257,7 +257,21 @@ check_abi_exports() {
         '_$s7SwiftUI29NSViewControllerRepresentablePAAE35_invalidatesSizeOnConstraintChangesSbvgZ' \
         '_$s7SwiftUI29NSViewControllerRepresentablePAAE4bodys5NeverOvg' \
         '_$s7SwiftUI29NSViewControllerRepresentablePAAE9_makeView4view6inputsAA01_G7OutputsVAA11_GraphValueVyxG_AA01_G6InputsVtFZ' \
-        '_$s7SwiftUI29NSViewControllerRepresentablePAAyt11CoordinatorRtzrlE04makeF0yyF'
+        '_$s7SwiftUI29NSViewControllerRepresentablePAAyt11CoordinatorRtzrlE04makeF0yyF' \
+        '_$s7SwiftUI12ViewModifierP05_makeC08modifier6inputs4bodyAA01_C7OutputsVAA11_GraphValueVyxG_AA01_C6InputsVAiA01_J0V_ANtctFZTq' \
+        '_$s7SwiftUI12ViewModifierP05_makeC4List8modifier6inputs4bodyAA01_cF7OutputsVAA11_GraphValueVyxG_AA01_cF6InputsVAiA01_K0V_ANtctFZTq' \
+        '_$s7SwiftUI12ViewModifierP14_viewListCount6inputs4bodySiSgAA01_cfG6InputsV_AgIXEtFZTq' \
+        '_$s7SwiftUI12ViewModifierPAAE05_makeC08modifier6inputs4bodyAA01_C7OutputsVAA11_GraphValueVyxG_AA01_C6InputsVAiA01_J0V_ANtctFZ' \
+        '_$s7SwiftUI12ViewModifierPAAE05_makeC4List8modifier6inputs4bodyAA01_cF7OutputsVAA11_GraphValueVyxG_AA01_cF6InputsVAiA01_K0V_ANtctFZ' \
+        '_$s7SwiftUI12ViewModifierPAAE14_viewListCount6inputs4bodySiSgAA01_cfG6InputsV_AgIXEtFZ' \
+        '_$s7SwiftUI12_ScaleEffectVAA12ViewModifierAAMc' \
+        '_$s7SwiftUI14_OpacityEffectVAA12ViewModifierAAMc' \
+        '_$s7SwiftUI15_RotationEffectVAA12ViewModifierAAMc' \
+        '_$s7SwiftUI16_FixedSizeLayoutVAA12ViewModifierAAMc' \
+        '_$s7SwiftUI16_FlexFrameLayoutVAA12ViewModifierAAMc' \
+        '_$s7SwiftUI17_SaturationEffectVAA12ViewModifierAAMc' \
+        '_$s7SwiftUI18_AspectRatioLayoutVAA12ViewModifierAAMc' \
+        '_$s7SwiftUI32_EnvironmentKeyTransformModifierVyxGAA04ViewF0AAMc'
     do
         if ! nm -gU "$_ui_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUI missing exported symbol $_sym" >&2
@@ -433,21 +447,21 @@ ce_n = len(ce_syms)
 if it_n != 0:
     print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n > 896:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 896)", file=sys.stderr)
+if ce_n >= 875:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected < 875)", file=sys.stderr)
     sys.exit(1)
 for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color"):
     rem = [s for s in ce_syms if s.startswith(prefix)]
     if rem:
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {prefix}: {rem}", file=sys.stderr)
         sys.exit(1)
-for token in ("NSViewRepresentable", "NSViewControllerRepresentable"):
+for token in ("NSViewRepresentable", "NSViewControllerRepresentable", "ViewModifier", "Environment"):
     rem = [s for s in ce_syms if token in s]
     if rem:
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {token}: {rem}", file=sys.stderr)
         sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 AppStorage/Binding/FocusState/Color/NSViewRepresentable/NSViewControllerRepresentable)")
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 AppStorage/Binding/FocusState/Color/Representable/ViewModifier/Environment)")
 PY
 }
 
