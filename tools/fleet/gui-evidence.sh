@@ -13,6 +13,7 @@
 #   gui-evidence.sh snapshot                      print "<blob> <path>" for the working tree
 #   gui-evidence.sh record <gui|build> <snapshot> store a pass (called by the gate only)
 #   gui-evidence.sh has <gui|build> <snapshot>    exit 0 if this exact tree already passed
+#   gui-evidence.sh on-main <snapshot>            exit 0 if main holds these UI sources
 #   gui-evidence.sh check-staged                  pre-commit
 #   gui-evidence.sh check-range <old> <new>       pre-push
 set -eu
@@ -83,6 +84,24 @@ check() {
     return $rc
 }
 
+# Only what shapes the programs counts: not the test scripts, nor other people's new headers.
+on_main() {
+    T=$(mktemp -d "${TMPDIR:-/tmp}/gui-evidence.XXXXXX")
+    trap 'rm -rf "$T"' EXIT
+    git ls-tree -r main -- $GUI_DIRS Frameworks PrivateFrameworks include/eden |
+        awk -F'\t' '{split($1,a," "); if (a[1] ~ /^100/) print a[3]" "$2}' > "$T/tree"
+    python3 - "$1" "$T/tree" "$GUI_RE" "$HDR_RE" "$SKIP_RE" <<'PY'
+import re, sys
+gui, hdr, skip = map(re.compile, sys.argv[3:6])
+def load(p):
+    d = dict(reversed(l.rstrip("\n").split(" ", 1)) for l in open(p))
+    return {f: b for f, b in d.items() if not skip.search(f) and not f.startswith("tools/")}
+have, main = load(sys.argv[1]), load(sys.argv[2])
+ok = all(have.get(f) == b for f, b in main.items() if gui.search(f) or hdr.search(f))
+sys.exit(0 if ok and all(f in main for f in have if gui.search(f)) else 1)
+PY
+}
+
 raw() { awk -F'\t' '{split($1,a," "); print a[5], a[4], $2}'; }
 
 case "${1:-}" in
@@ -94,7 +113,8 @@ case "${1:-}" in
         ls -t "$STORE/$2" | tail -n +201 | while IFS= read -r o; do rm -f "$STORE/$2/$o"; done
         ;;
     has) [ -f "$STORE/$2/$(git hash-object "$3")" ] ;;
+    on-main) on_main "$2" ;;
     check-staged) git diff --cached --raw --no-renames --no-abbrev | raw | check ;;
     check-range) git diff --raw --no-renames --no-abbrev "$2" "$3" | raw | check ;;
-    *) sed -n '2,21p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,22p' "$0" >&2; exit 2 ;;
 esac

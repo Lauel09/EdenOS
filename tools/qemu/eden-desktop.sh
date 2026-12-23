@@ -637,6 +637,16 @@ else
     fi
 fi
 
+# Name desktop programs that do not match the source tree. A caller with its own sysroot
+# updates its cached image itself, so the image check is only for the shared one.
+_stale_img=""
+if [ "$NEED_STAGE" -eq 0 ] && [ "$SYSROOT" = "$BUILD/sysroot-$ARCH" ]; then
+    _stale_img="$HFS_IMG"
+fi
+sh "$REPO/tools/fleet/gui-programs.sh" stale "$SYSROOT" "$_stale_img" | while IFS= read -r _line; do
+    warn "$_line"
+done || true
+
 if [ "$NEED_STAGE" -eq 1 ]; then
     printf '[eden-desktop] Staging isolated %s root copy (sysroot stays read-only)...\n' "$ARCH" >&2
     STAGE_ROOT="$IMG_DIR/.stage-root.$$"

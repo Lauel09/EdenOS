@@ -4,7 +4,8 @@
 # desktop at 1x and 2x together, and fails on slow or wrong responses to a real pointer.
 # A pass is recorded by content (tools/fleet/gui-evidence.sh); the git hooks require it.
 #
-# Everything is built in ../build/gui-gate; the canonical sysroots and SDKs are only read.
+# Everything is built in ../build/gui-gate; the canonical SDKs are only read. After a full pass,
+# gui-programs.sh copies the tested programs to sysroot-arm64 once their sources are on main.
 #
 # Usage: HB-GUI-interact-gate.sh --arch arm64 [--build-only] [--force] [--fresh] [--sysroot DIR]
 #   --build-only   only prove that every UI program compiles (enough for header changes)
@@ -19,6 +20,7 @@ BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD="$ROOT/../coord"
 W="$BUILD/gui-gate"
 EV="$ROOT/tools/fleet/gui-evidence.sh"
+PROGRAMS="$ROOT/tools/fleet/gui-programs.sh"
 BUILD_ONLY=0 FORCE=0 FRESH=0 GIVEN=""
 die() { echo "HB-GUI-interact FAIL: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
@@ -55,6 +57,7 @@ exit_if_passed() {
     sh "$EV" snapshot > "$T/snap"
     [ "$FORCE" = 0 ] && [ -z "$GIVEN" ] || return 0
     if sh "$EV" has gui "$T/snap" || { [ "$BUILD_ONLY" = 1 ] && sh "$EV" has build "$T/snap"; }; then
+        [ "$BUILD_ONLY" = 1 ] || sh "$PROGRAMS" promote || echo "warning: shared sysroot not updated" >&2
         echo "HB-GUI-interact: PASS (these exact contents already passed)"
         exit 0
     fi
@@ -322,6 +325,10 @@ if [ $rc != 0 ]; then
     rm -f "${T:?}/frame1.ppm" "${T:?}/frame2.ppm"
     die "see the FAIL lines above; screenshots and serial logs: $T"
 fi
-[ -n "$GIVEN" ] || sh "$EV" record gui "$T/tested"
+if [ -z "$GIVEN" ]; then
+    sh "$EV" record gui "$T/tested"
+    { sh "$PROGRAMS" save "$T/tested" "$SYS" && sh "$PROGRAMS" promote; } ||
+        echo "warning: shared sysroot not updated" >&2
+fi
 step "PASS"
 echo "HB-GUI-interact: PASS"
