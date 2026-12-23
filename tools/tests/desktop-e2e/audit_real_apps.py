@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
 """Dual-arch (arm64 + amd64) dynamic library & undefined-symbol auditor for real macOS apps
-against EdenOS sysroots (/Users/ariya/eden-os/build/sysroot-{arm64,amd64}).
+against EdenOS sysroots (<build-dir>/sysroot-{arm64,amd64}).
 
 Audits Alacritty.app (from the target sysroot) plus staged unmodified universal
-Hex Fiend.app and MacVim.app (from /Users/ariya/eden-os/build/desktop-e2e-cache/apps/):
+Hex Fiend.app and MacVim.app (from <build-dir>/desktop-e2e-cache/apps/):
   - Verifies every LC_LOAD_DYLIB / LC_LOAD_WEAK_DYLIB / @rpath / @executable_path /
     @loader_path dependency exists in the target sysroot (or app bundle) with matching
     Mach-O slice (arm64 or x86_64).
@@ -13,7 +13,7 @@ Hex Fiend.app and MacVim.app (from /Users/ariya/eden-os/build/desktop-e2e-cache/
     recursively following LC_REEXPORT_DYLIB / LC_SUB_FRAMEWORK / LC_SUB_UMBRELLA /
     LC_SUB_LIBRARY re-exports.
   - Writes structured JSON reports to:
-      /Users/ariya/eden-os/build/desktop-e2e-cache/symbol-audit-{arm64,amd64}.json
+      <build-dir>/desktop-e2e-cache/symbol-audit-{arm64,amd64}.json
 """
 
 from __future__ import annotations
@@ -31,7 +31,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-DEFAULT_BUILD_DIR = Path("/Users/ariya/eden-os/build")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_BUILD_DIR = Path(
+    os.environ.get("EDEN_BUILD_DIR")
+    or os.environ.get("BUILD")
+    or str(REPO_ROOT.parent / "build")
+)
 DEFAULT_CACHE_DIR = DEFAULT_BUILD_DIR / "desktop-e2e-cache"
 
 IMPORT_LINE_RE = re.compile(

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
 """Stage unmodified universal macOS .dmg releases and a universal .pkg fixture
-out-of-tree under /Users/ariya/eden-os/build/desktop-e2e-cache/.
+out-of-tree under <build-dir>/desktop-e2e-cache/.
 
 Idempotently downloads official unmodified universal (arm64 + x86_64) GitHub
 releases for Hex Fiend and MacVim, verifies SHA-256 + lipo -archs + otool -l
@@ -26,7 +26,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-DEFAULT_CACHE_DIR = Path("/Users/ariya/eden-os/build/desktop-e2e-cache")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_BUILD_DIR = Path(
+    os.environ.get("EDEN_BUILD_DIR")
+    or os.environ.get("BUILD")
+    or str(REPO_ROOT.parent / "build")
+)
+DEFAULT_CACHE_DIR = DEFAULT_BUILD_DIR / "desktop-e2e-cache"
 DEFAULT_SDK = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
 
 # Official unmodified universal (arm64 + x86_64) GitHub releases targeting macOS 11-14 cleanly.
@@ -126,6 +132,34 @@ def parse_minos(bin_path: Path, arch: str) -> Optional[str]:
     return None
 
 
+def _find_7z() -> Optional[str]:
+    """Locate 7zz or 7z via PATH, HOMEBREW_PREFIX, or `brew --prefix`."""
+    for name in ("7zz", "7z"):
+        found = shutil.which(name)
+        if found:
+            return found
+    prefixes: List[str] = []
+    env_prefix = os.environ.get("HOMEBREW_PREFIX", "").strip()
+    if env_prefix:
+        prefixes.append(env_prefix)
+    brew = shutil.which("brew")
+    if brew:
+        res = subprocess.run(
+            [brew, "--prefix"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            prefixes.append(res.stdout.strip())
+    for prefix in prefixes:
+        for name in ("7zz", "7z"):
+            cand = Path(prefix) / "bin" / name
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return str(cand)
+    return None
+
+
 def extract_app_from_dmg(dmg_path: Path, app_name: str, dest_app: Path) -> None:
     """Extract unmodified .app bundle from .dmg (hdiutil attach first, 7zz/7z fallback in sandboxes)."""
     mnt = Path(tempfile.mkdtemp(prefix="eden_dmg_mnt_"))
@@ -152,12 +186,7 @@ def extract_app_from_dmg(dmg_path: Path, app_name: str, dest_app: Path) -> None:
             search_root = mnt
         else:
             # Sandbox-safe fallback: use 7zz / 7z (handles UDZO/ULFO/HFS+/APFS .dmg without kernel mount)
-            seven_z = (
-                shutil.which("7zz")
-                or shutil.which("7z")
-                or ("/opt/homebrew/bin/7zz" if os.path.exists("/opt/homebrew/bin/7zz") else None)
-                or ("/opt/homebrew/bin/7z" if os.path.exists("/opt/homebrew/bin/7z") else None)
-            )
+            seven_z = _find_7z()
             if not seven_z:
                 raise RuntimeError(
                     f"hdiutil attach failed ({res.stderr.strip()}) and 7zz/7z not found"

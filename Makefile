@@ -110,7 +110,7 @@ _WORLD_SWIFT_EXTRAS += swift-stringprocessing
 
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
 	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy libaprutil .WAIT libpmsample \
-	.WAIT Frameworks .WAIT libcups ${_WORLD_SWIFT_EXTRAS} .WAIT BSD .WAIT login \
+	.WAIT Frameworks .WAIT libcups swift-core .WAIT ${_WORLD_SWIFT_EXTRAS} .WAIT BSD .WAIT login \
 	zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
 
 # zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-
@@ -136,6 +136,10 @@ login:
 libcups:
 	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_SDKROOT=${EDEN_SDKROOT} \
 		sh ${.CURDIR}/tools/build-cups.sh --arch ${_CUPS_ARCH}
+
+swift-core:
+	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+		sh ${.CURDIR}/tools/build-swift-core.sh --arch ${_CUPS_ARCH}
 
 cryptokit:
 	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \

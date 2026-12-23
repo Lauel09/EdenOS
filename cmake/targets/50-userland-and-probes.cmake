@@ -632,6 +632,21 @@ add_custom_command(
 )
 add_custom_target(eden-coretransferable DEPENDS "${_ct_fw}")
 
+set(_swift_core_dylib "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib")
+add_custom_command(
+    OUTPUT "${_swift_core_dylib}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        sh "${CMAKE_SOURCE_DIR}/tools/build-swift-core.sh" --arch "${_eden_app_arch}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/build-swift-core.sh"
+        "${CMAKE_SOURCE_DIR}/tools/lib/prebuilt-cache.sh"
+    USES_TERMINAL
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Staging libswiftCore.dylib (prebuilt-cache / source)"
+)
+add_custom_target(eden-swift-core DEPENDS "${_swift_core_dylib}")
+
 set(_swift_sp_dylib "${EDEN_SYSROOT}/usr/lib/swift/libswift_StringProcessing.dylib")
 set(_swift_sp_deps
     "${CMAKE_SOURCE_DIR}/tools/build-swift-string-processing.sh"
@@ -714,7 +729,7 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
-    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-login
+    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-swift-core eden-login
     ${_eden_swift_extras}
     eden-ipconfigd
     eden-app-pulse eden-app-beacon eden-app-system-settings

@@ -91,13 +91,14 @@ cmake --preset "$CMAKE_PRESET"
 echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
 cmake --build --preset "$CMAKE_PRESET" --target sysroot
 
-echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libaprutil, libcups, login, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + staged Swift frameworks)"
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + staged Swift frameworks)"
 set -- \
     "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
     "$SYSROOT_DIR/usr/lib/libpmenergy.dylib" \
     "$SYSROOT_DIR/usr/lib/libpmsample.dylib" \
     "$SYSROOT_DIR/usr/lib/libaprutil-1.0.dylib" \
     "$SYSROOT_DIR/usr/lib/libcups.2.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftCore.dylib" \
     "$SYSROOT_DIR/usr/bin/login" \
     "$SYSROOT_DIR/System/Library/Frameworks/Security.framework/Versions/A/Security" \
     "$SYSROOT_DIR/System/Library/Frameworks/Network.framework/Versions/A/Network" \
@@ -125,6 +126,9 @@ for _opt_fw in _StoreKit_SwiftUI CoreTransferable AppIntents; do
         set -- "$@" "$_opt_bin"
     fi
 done
+if [ -f "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib" ]; then
+    set -- "$@" "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib"
+fi
 sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" "$@"
 
 elapsed=$(( $(date +%s) - start ))
