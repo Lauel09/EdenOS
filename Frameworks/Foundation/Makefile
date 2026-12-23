@@ -17,13 +17,16 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 # AAPCS64 mirror: NSObject/msgSendv-Darwin_arm64.s (Docs/arm64/A12.md).
 .if ${TARGET_ARCH} == "arm64" || ${TARGET_ARCH} == "aarch64"
 MSGSENDV_SRC = NSObject/msgSendv-Darwin_arm64.s
+FORWARDING_ASM_SRC = NSObject/forwarding-Darwin_arm64.s
 .else
 MSGSENDV_SRC = NSObject/msgSendv-Darwin_x86_64.s
+FORWARDING_ASM_SRC = NSObject/forwarding-Darwin_x86_64.s
 .endif
 
 SRCS = 	NSFormatter.m \
 	NSUserNotification.m \
 	${MSGSENDV_SRC} \
+	${FORWARDING_ASM_SRC} \
 	NSDictionary/NSEnumerator_dictionaryObjects.m \
 	NSDictionary/NSMutableDictionary.m \
 	NSDictionary/NSEnumerator_dictionaryKeys.m \

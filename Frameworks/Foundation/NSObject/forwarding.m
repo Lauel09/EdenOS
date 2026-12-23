@@ -3,34 +3,29 @@
 #import <Foundation/NSInvocation.h>
 #include <Foundation/NSMethodSignature.h>
 #include <Foundation/NSException.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
-#define NSABISizeofRegisterReturn 8
-/* Lane A12 (D12 arm64): tail-jump syntax and the clobber barrier below are
- * per-arch. AAPCS64 uses x0-x7 for the integer argument registers and `b`
- * for a tail branch; the x86_64 forms are preserved for __x86_64__. */
-#if defined(__arm64__)
-#define NSABIasm_jmp_objc_msgSend __asm__("b _objc_msgSend")
-#define NSABIasm_jmp_objc_msgSend_stret __asm__("b _objc_msgSend_stret")
-#define NSABI_FORWARD_CLOBBERS "memory", "x2", "x3", "x4", "x5", "x6", "x7"
-#else
-#define NSABIasm_jmp_objc_msgSend __asm__("jmp _objc_msgSend")
-#define NSABIasm_jmp_objc_msgSend_stret __asm__("jmp _objc_msgSend_stret")
-#define NSABI_FORWARD_CLOBBERS "memory", "rdx", "rcx", "r8", "r9"
-#endif
+static const char *skipTypeQualifiers(const char *type) {
+    while (type && (*type == 'r' || *type == 'n' || *type == 'N' ||
+                    *type == 'o' || *type == 'O' || *type == 'R' || *type == 'V')) {
+        type++;
+    }
+    return type;
+}
 
 static void OBJCRaiseException(const char *name,const char *format,...) {
     va_list arguments;
-    
+
     va_start(arguments,format);
-    
+
     fprintf(stderr,"ObjC:%s:",name);
     vfprintf(stderr,format,arguments);
     fprintf(stderr,"\n");
     fflush(stderr);
     va_end(arguments);
 }
-
 
 #if !FOUNDATION_DISALLOW_FORWARDING
 @interface NSObject(fastforwarding)
@@ -52,6 +47,32 @@ id NSObjCGetFastForwardTarget(id object,SEL selector){
 }
 #endif
 
+#if defined(__arm64__)
+typedef struct _NSForwardFrameArm64 {
+    uint8_t  q[8][16];
+    uint64_t x[9];
+    void    *stackArgs;
+    uint64_t retX[2];
+    uint8_t  retQ[4][16];
+} NSForwardFrame;
+#elif defined(__x86_64__)
+typedef struct _NSForwardFrameX86_64 {
+    uint8_t  xmm[8][16];
+    uint64_t rdi;
+    uint64_t rsi;
+    uint64_t rdx;
+    uint64_t rcx;
+    uint64_t r8;
+    uint64_t r9;
+    uint64_t rax;
+    uint64_t isStret;
+    void    *stackArgs;
+    uint64_t retInt[2];
+    uint64_t _pad;
+    uint8_t  retXmm[2][16];
+} NSForwardFrame;
+#endif
+
 void NSObjCForwardInvocation(void *returnValue,id object,SEL selector,va_list arguments){
    NSMethodSignature *signature=[object methodSignatureForSelector:selector];
    if(signature==nil)
@@ -62,32 +83,33 @@ void NSObjCForwardInvocation(void *returnValue,id object,SEL selector,va_list ar
     OBJCRaiseException("ForwardingDisallowed", "%c[%s %s(%d)]", class_isMetaClass(class) ? '+' : '-', class_getName(class) , sel_getName(selector), selector);
 #endif
 
-    /* FIXME: Convert the va_list to the packed arg frame needed by NSInvocation.
-     * This is ugly af. We should change the handful of call sites to use a
-     * packed arg frame and void * passing. There's no need for va_list.
-     */
-    int frameLength = [signature frameLength];
+    NSUInteger frameLength = [signature frameLength];
     uint8_t *packedFrame = __builtin_alloca(frameLength);
     bzero(packedFrame, frameLength);
     *(id *)packedFrame = object;
     *(SEL *)(packedFrame + sizeof(id)) = selector;
 
-    int argc = [signature numberOfArguments];
-    for (int i = 2; i < argc; ++i) {
-        int size = 0, align = 0;
-        const char *type = [signature getArgumentTypeAtIndex:i];
+    NSUInteger argc = [signature numberOfArguments];
+    for (NSUInteger i = 2; i < argc; ++i) {
+        NSUInteger size = 0, align = 0;
+        const char *type = skipTypeQualifiers([signature getArgumentTypeAtIndex:i]);
         NSGetSizeAndAlignment(type, &size, &align);
-        int offset = [signature _argumentOffsetAtIndex:i];
+        NSUInteger offset = [signature _argumentOffsetAtIndex:i];
 
-        if (type[0] == 'f' || type[0] == 'd') { // float/double in FP registers
+        if (type[0] == 'f' || type[0] == 'd') {
             double val = va_arg(arguments, double);
-            memcpy(packedFrame + offset, &val, size);
-        } else if (size <= sizeof(uintptr_t)) { // anything else is a pointer
+            if (type[0] == 'f') {
+                float fval = (float)val;
+                memcpy(packedFrame + offset, &fval, sizeof(float));
+            } else {
+                memcpy(packedFrame + offset, &val, sizeof(double));
+            }
+        } else if (size <= sizeof(uintptr_t)) {
             uintptr_t val = va_arg(arguments, uintptr_t);
             memcpy(packedFrame + offset, &val, size);
         } else {
             NSRaiseException(NSInvalidArgumentException, object, selector,
-                @"Unhandled argument type %s size %d in NSObjCForwardInvocation", type, size);
+                @"Unhandled argument type %s size %lu in NSObjCForwardInvocation", type, (unsigned long)size);
         }
     }
 
@@ -95,41 +117,124 @@ void NSObjCForwardInvocation(void *returnValue,id object,SEL selector,va_list ar
     [invocation setTarget:object];
 
     [object forwardInvocation:invocation];
-    [invocation getReturnValue:returnValue];
+    if (returnValue != NULL)
+        [invocation getReturnValue:returnValue];
    }
 }
 
-static inline id __attribute__((always_inline)) __fastForward(id obj, SEL _cmd) {
-    id check = NSObjCGetFastForwardTarget(obj, _cmd);
-    if (!check)
-        return nil;
-    obj = check;
-    NSABIasm_jmp_objc_msgSend;
+void NSObjCForwardSlow(NSForwardFrame *frame) {
+#if defined(__arm64__)
+    memset(frame->retX, 0, sizeof(frame->retX));
+    memset(frame->retQ, 0, sizeof(frame->retQ));
+    id object = (id)(uintptr_t)frame->x[0];
+    SEL selector = (SEL)(uintptr_t)frame->x[1];
+#elif defined(__x86_64__)
+    memset(frame->retInt, 0, sizeof(frame->retInt));
+    memset(frame->retXmm, 0, sizeof(frame->retXmm));
+    id object = (id)(uintptr_t)(frame->isStret ? frame->rsi : frame->rdi);
+    SEL selector = (SEL)(uintptr_t)(frame->isStret ? frame->rdx : frame->rsi);
+#endif
+
+    NSMethodSignature *signature = [object methodSignatureForSelector:selector];
+    if (signature == nil) {
+        [object doesNotRecognizeSelector:selector];
+        return;
+    }
+
+#if FOUNDATION_DISALLOW_FORWARDING
+    Class cls = object_getClass(object);
+    OBJCRaiseException("ForwardingDisallowed", "%c[%s %s(%p)]",
+        class_isMetaClass(cls) ? '+' : '-', class_getName(cls), sel_getName(selector), selector);
+#endif
+
+    NSUInteger frameLength = [signature frameLength];
+    uint8_t *packedFrame = __builtin_alloca(frameLength > 0 ? frameLength : 16);
+    bzero(packedFrame, frameLength);
+    if (frameLength >= sizeof(id))
+        *(id *)packedFrame = object;
+    if (frameLength >= sizeof(id) + sizeof(SEL))
+        *(SEL *)(packedFrame + sizeof(id)) = selector;
+
+    NSUInteger argc = [signature numberOfArguments];
+#if defined(__arm64__)
+    NSUInteger intIdx = 2; /* x2..x7 */
+    NSUInteger fpIdx = 0;  /* q0..q7 */
+    const uint8_t *stackCursor = (const uint8_t *)frame->stackArgs;
+#elif defined(__x86_64__)
+    uint64_t intRegs[6] = { frame->rdi, frame->rsi, frame->rdx, frame->rcx, frame->r8, frame->r9 };
+    NSUInteger intIdx = frame->isStret ? 3 : 2;
+    NSUInteger fpIdx = 0;  /* xmm0..xmm7 */
+    const uint8_t *stackCursor = (const uint8_t *)frame->stackArgs;
+#endif
+
+    for (NSUInteger i = 2; i < argc; ++i) {
+        NSUInteger size = 0, align = 0;
+        const char *type = skipTypeQualifiers([signature getArgumentTypeAtIndex:i]);
+        NSGetSizeAndAlignment(type, &size, &align);
+        NSUInteger offset = [signature _argumentOffsetAtIndex:i];
+
+        if (type[0] == 'f' || type[0] == 'd') {
+            if (fpIdx < 8) {
+#if defined(__arm64__)
+                memcpy(packedFrame + offset, frame->q[fpIdx], size);
+#elif defined(__x86_64__)
+                memcpy(packedFrame + offset, frame->xmm[fpIdx], size);
+#endif
+                fpIdx++;
+            } else {
+                memcpy(packedFrame + offset, stackCursor, size);
+                stackCursor += sizeof(uintptr_t);
+            }
+        } else if (size <= sizeof(uintptr_t)) {
+#if defined(__arm64__)
+            if (intIdx < 8) {
+                memcpy(packedFrame + offset, &frame->x[intIdx], size);
+                intIdx++;
+            } else {
+                memcpy(packedFrame + offset, stackCursor, size);
+                stackCursor += sizeof(uintptr_t);
+            }
+#elif defined(__x86_64__)
+            if (intIdx < 6) {
+                memcpy(packedFrame + offset, &intRegs[intIdx], size);
+                intIdx++;
+            } else {
+                memcpy(packedFrame + offset, stackCursor, size);
+                stackCursor += sizeof(uintptr_t);
+            }
+#endif
+        } else {
+            NSRaiseException(NSInvalidArgumentException, object, selector,
+                @"Unhandled argument type %s size %lu in NSObjCForwardSlow", type, (unsigned long)size);
+        }
+    }
+
+    NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature arguments:packedFrame];
+    [invocation setTarget:object];
+    [object forwardInvocation:invocation];
+
+    const char *retType = skipTypeQualifiers([signature methodReturnType]);
+    NSUInteger retSize = [signature methodReturnLength];
+    if (retSize == 0 || (retType != NULL && retType[0] == 'v'))
+        return;
+
+#if defined(__arm64__)
+    if (retType[0] == 'f' || retType[0] == 'd') {
+        [invocation getReturnValue:&frame->retQ[0]];
+    } else if (retSize <= sizeof(frame->retX)) {
+        [invocation getReturnValue:&frame->retX[0]];
+    } else if (frame->x[8] != 0) {
+        [invocation getReturnValue:(void *)(uintptr_t)frame->x[8]];
+    }
+#elif defined(__x86_64__)
+    if (frame->isStret) {
+        if (frame->rdi != 0)
+            [invocation getReturnValue:(void *)(uintptr_t)frame->rdi];
+        frame->retInt[0] = frame->rdi;
+    } else if (retType[0] == 'f' || retType[0] == 'd') {
+        [invocation getReturnValue:&frame->retXmm[0]];
+    } else if (retSize <= sizeof(frame->retInt)) {
+        [invocation getReturnValue:&frame->retInt[0]];
+    }
+#endif
 }
-
-void NSObjCForward(id object,SEL selector,...){
-   __fastForward(object, selector);
-
-   // Erect a barrier here by telling clang we clobbered the regs
-   asm volatile("" ::: NSABI_FORWARD_CLOBBERS);
-
-   va_list arguments;
-   va_start(arguments,selector);
-   uint8_t returnValue[NSABISizeofRegisterReturn] __attribute__((aligned(16)));
-   NSObjCForwardInvocation(returnValue,object,selector,arguments);
-   va_end(arguments);
-}
-
-void NSObjCForward_stret(void *returnValue,id object,SEL selector,...){
-   __fastForward(object, selector);
-
-   // Erect a barrier here by telling clang we clobbered the regs
-   asm volatile("" ::: NSABI_FORWARD_CLOBBERS);
-
-   va_list arguments;
-   va_start(arguments,selector);
-   NSObjCForwardInvocation(returnValue,object,selector,arguments);
-   va_end(arguments);
-}
-
-
