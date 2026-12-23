@@ -91,7 +91,7 @@ cmake --preset "$CMAKE_PRESET"
 echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
 cmake --build --preset "$CMAKE_PRESET" --target sysroot
 
-echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + staged Swift frameworks)"
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + staged Swift frameworks)"
 set -- \
     "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
     "$SYSROOT_DIR/usr/lib/libpmenergy.dylib" \
@@ -100,6 +100,7 @@ set -- \
     "$SYSROOT_DIR/usr/lib/libcups.2.dylib" \
     "$SYSROOT_DIR/usr/lib/swift/libswiftCore.dylib" \
     "$SYSROOT_DIR/usr/bin/login" \
+    "$SYSROOT_DIR/usr/sbin/mDNSResponder" \
     "$SYSROOT_DIR/System/Library/Frameworks/Security.framework/Versions/A/Security" \
     "$SYSROOT_DIR/System/Library/Frameworks/Network.framework/Versions/A/Network" \
     "$SYSROOT_DIR/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration" \

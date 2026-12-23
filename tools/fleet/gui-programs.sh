@@ -1,21 +1,35 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# gui-programs.sh -- Keeps the desktop programs in ../build/sysroot-arm64 in step with main.
+# gui-programs.sh -- Keeps the desktop programs in ../build/sysroot-<arch> in step with main.
 #
 # HB-GUI-interact-gate.sh builds in a private sysroot, normally before the commit exists. It
 # saves the programs that it tested; they are copied to the shared sysroot once main holds
 # exactly the sources they were built from (at the end of the gate, or in post-commit).
 #
 # Usage:
-#   gui-programs.sh save <snapshot> <sysroot>   keep the programs of a gate pass (gate only)
-#   gui-programs.sh promote                     copy the newest pass that matches main
-#   gui-programs.sh stale <sysroot> [image]     name programs older than their source
+#   gui-programs.sh [--arch arm64|amd64] save <snapshot> <sysroot>
+#   gui-programs.sh [--arch arm64|amd64] promote
+#   gui-programs.sh [--arch arm64|amd64] stale <sysroot> [image]
 set -eu
 
+ARCH="${EDEN_ARCH:-arm64}"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --arch)   [ $# -ge 2 ] || { echo "gui-programs: --arch requires a value" >&2; exit 2; }; ARCH="$2"; shift 2 ;;
+        --arch=*) ARCH="${1#*=}"; shift ;;
+        *)        break ;;
+    esac
+done
+case "$ARCH" in
+    arm64|amd64) ;;
+    x86_64) ARCH="amd64" ;;
+    *) echo "gui-programs: unsupported arch '$ARCH' (expected arm64|amd64)" >&2; exit 2 ;;
+esac
+
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
-BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+BUILD="${EDEN_BUILD_DIR:-$(CDPATH= cd -- "$ROOT/../build" && pwd -P)}"
 W="${EDEN_GUI_GATE_DIR:-$BUILD/gui-gate}"
-SHARED="${EDEN_GUI_SHARED_SYSROOT:-$BUILD/sysroot-arm64}"
+SHARED="${EDEN_GUI_SHARED_SYSROOT:-$BUILD/sysroot-$ARCH}"
 EV="$ROOT/tools/fleet/gui-evidence.sh"
 cd "$ROOT"
 
@@ -32,8 +46,9 @@ hidd|usr/libexec/hidd|usr/libexec/hidd|Kernel/Extensions/IOHIDFamily/hidd;Kernel
 LIST
 }
 lines() { printf '%s\n' "$1" | tr ';' '\n'; }
-mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1"; }
-when() { date -r "$1" '+%d %b %H:%M' 2>/dev/null || date -d "@$1" '+%d %b %H:%M'; }
+mtime() { python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$1"; }
+when() { python3 -c 'import sys, time; print(time.strftime("%d %b %H:%M", time.localtime(int(sys.argv[1]))))' "$1"; }
+touch_epoch() { python3 -c 'import os, sys; t = int(sys.argv[1]); os.utime(sys.argv[2], (t, t))' "$1" "$2"; }
 not_code() { grep -vE '\.(md|txt)$|(^|/)buildstamp\.h$|(^|/)tests/' || true; }
 # git_src ARGS... : run git with the program's sources ($src) as pathspecs
 git_src() {
@@ -53,8 +68,8 @@ install_path() { # FROM TO PATH
         mkdir -p "$2/$(dirname -- "$f")"
         rm -f "$2/$f.new.$$"
         cp -pP "$1/$f" "$2/$f.new.$$"
-        # -h: do not follow an existing link to a directory
-        mv -fh "$2/$f.new.$$" "$2/$f"
+        # Do not follow an existing symlink to a directory (BSD -h, GNU -T).
+        mv -fh "$2/$f.new.$$" "$2/$f" 2>/dev/null || mv -fT "$2/$f.new.$$" "$2/$f" 2>/dev/null || { rm -f "$2/$f"; mv -f "$2/$f.new.$$" "$2/$f"; }
     done
 }
 
@@ -66,7 +81,7 @@ save() { # SNAPSHOT SYSROOT
     programs | while IFS='|' read -r _name _bin paths _src; do
         lines "$paths" | while IFS= read -r p; do
             mkdir -p "$D.tmp/root/$(dirname -- "$p")"
-            cp -cRp "$2/$p" "$D.tmp/root/$p"
+            cp -cRp "$2/$p" "$D.tmp/root/$p" 2>/dev/null || cp -Rp "$2/$p" "$D.tmp/root/$p"
         done
     done
     cp "$1" "$D.tmp/snapshot"
@@ -105,7 +120,7 @@ promote() {
         fi
         lines "$paths" | while IFS= read -r p; do install_path "$D/root" "$SHARED" "$p"; done
         # Tested before the commit, so it can look older than the commit that it matches.
-        [ "$(mtime "$SHARED/$bin")" -ge "$ct" ] || touch -t "$(date -r "$ct" +%Y%m%d%H%M.%S)" "$SHARED/$bin"
+        [ "$(mtime "$SHARED/$bin")" -ge "$ct" ] || touch_epoch "$ct" "$SHARED/$bin"
         echo "gui-programs: updated $name in $SHARED"
     done
 }

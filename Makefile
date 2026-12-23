@@ -110,7 +110,7 @@ _WORLD_SWIFT_EXTRAS += swift-stringprocessing
 
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
 	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy libaprutil .WAIT libpmsample \
-	.WAIT Frameworks .WAIT libcups swift-core .WAIT ${_WORLD_SWIFT_EXTRAS} .WAIT BSD .WAIT login \
+	.WAIT Frameworks .WAIT libcups swift-core .WAIT ${_WORLD_SWIFT_EXTRAS} .WAIT BSD .WAIT login mdnsresponder \
 	zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
 
 # zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-
@@ -132,6 +132,10 @@ libaprutil:
 
 login:
 	${MAKE} -C ${.CURDIR}/BSD/usr.bin/login all
+
+GMAKE_BIN != command -v gmake 2>/dev/null || command -v make
+mdnsresponder:
+	${GMAKE_BIN} -C ${.CURDIR}/SysApps/mDNSResponder EDEN_BUILD_DIR=${ROOT_BINARY_DIR} EDEN_ARCH=${_CUPS_ARCH} EDEN_SDKROOT=${EDEN_SDKROOT} install
 
 libcups:
 	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_SDKROOT=${EDEN_SDKROOT} \

@@ -334,7 +334,7 @@ add_custom_command(
 add_custom_target(eden-ipconfigd DEPENDS "${_ipconfigd_bin}" "${_ipconfigd_plist}")
 
 # ----------------------------------------------------------------------------
-# Dual-arch core system libraries & userland (libsandbox, libcups, login)
+# Dual-arch core system libraries & userland (libsandbox, libcups, login, mDNSResponder)
 # ----------------------------------------------------------------------------
 # On warm dual-arch hosts where EdenOS.sdk symlinks to ravynOS-arm64.sdk,
 # prefer out/amd64-sdk for x86_64 builds when present (clean clones use EDEN_SDKROOT).
@@ -342,6 +342,44 @@ set(_eden_target_sdkroot "${EDEN_SDKROOT}")
 if(EDEN_TARGET_ARCH STREQUAL "x86_64" AND EXISTS "${CMAKE_SOURCE_DIR}/out/amd64-sdk/usr/lib/libSystem.B.dylib")
     set(_eden_target_sdkroot "${CMAKE_SOURCE_DIR}/out/amd64-sdk")
 endif()
+
+set(_mdns_src "${CMAKE_SOURCE_DIR}/BSD/usr.sbin/mDNSResponder")
+set(_mdns_bin "${EDEN_SYSROOT}/usr/sbin/mDNSResponder")
+set(_mdns_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.mDNSResponder.plist")
+set(_mdns_deps
+    "${CMAKE_SOURCE_DIR}/SysApps/mDNSResponder/Makefile"
+    "${CMAKE_SOURCE_DIR}/SystemLibrary/LaunchDaemons/com.apple.mDNSResponder.plist"
+    "${_mdns_src}/mDNSCore/mDNS.c"
+    "${_mdns_src}/mDNSCore/DNSCommon.c"
+    "${_mdns_src}/mDNSCore/uDNS.c"
+    "${_mdns_src}/mDNSCore/CryptoAlg.c"
+    "${_mdns_src}/mDNSCore/DNSDigest.c"
+    "${_mdns_src}/mDNSPosix/mDNSPosix.c"
+    "${_mdns_src}/mDNSPosix/mDNSUNP.c"
+    "${_mdns_src}/mDNSPosix/PosixDaemon.c"
+    "${_mdns_src}/mDNSPosix/posix_utilities.c"
+    "${_mdns_src}/mDNSShared/uds_daemon.c"
+    "${_mdns_src}/mDNSShared/dnssd_ipc.c"
+    "${_mdns_src}/mDNSShared/mDNSDebug.c"
+    "${_mdns_src}/mDNSShared/ClientRequests.c"
+    "${_mdns_src}/mDNSShared/PlatformCommon.c"
+    "${_mdns_src}/mDNSShared/GenLinkedList.c"
+    "${_mdns_src}/mDNSShared/dns_sd.h"
+)
+if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
+    list(APPEND _mdns_deps eden-libraries)
+endif()
+add_custom_command(
+    OUTPUT "${_mdns_bin}" "${_mdns_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/SysApps/mDNSResponder"
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        "EDEN_ARCH=${_eden_app_arch}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        install
+    DEPENDS ${_mdns_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging mDNSResponder"
+)
+add_custom_target(eden-mdnsresponder DEPENDS "${_mdns_bin}" "${_mdns_plist}")
 
 set(_libsandbox_dylib "${EDEN_SYSROOT}/usr/lib/libsandbox.1.dylib")
 set(_libsandbox_hdr "${EDEN_SYSROOT}/usr/include/libsandbox.h")
@@ -731,7 +769,7 @@ add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
     eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-swift-core eden-login
     ${_eden_swift_extras}
-    eden-ipconfigd
+    eden-ipconfigd eden-mdnsresponder
     eden-app-pulse eden-app-beacon eden-app-system-settings
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit
