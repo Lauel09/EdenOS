@@ -132,13 +132,12 @@ static int32_t cgDisplayModeIDForSize(size_t width, size_t height) {
     return (modeID != 0) ? modeID : 1;
 }
 
-static CGDisplayModeRef cgDisplayModeCreate(size_t width, size_t height, double scale,
-                                            uint32_t depth, double refresh, uint32_t flags) {
+static CGDisplayModeRef cgDisplayModeCreateWithPixels(size_t width, size_t height,
+                                                      size_t pixelWidth, size_t pixelHeight,
+                                                      uint32_t depth, double refresh,
+                                                      uint32_t flags) {
     if (width == 0 || height == 0) {
         return NULL;
-    }
-    if (!isfinite(scale) || scale <= 0.0) {
-        scale = 1.0;
     }
     CFTypeID typeID = CGDisplayModeGetTypeID();
     if (typeID == _kCFRuntimeNotATypeID) {
@@ -149,8 +148,6 @@ static CGDisplayModeRef cgDisplayModeCreate(size_t width, size_t height, double 
     if (mode == NULL) {
         return NULL;
     }
-    size_t pixelWidth = (size_t)llround((double)width * scale);
-    size_t pixelHeight = (size_t)llround((double)height * scale);
     if (pixelWidth < width) {
         pixelWidth = width;
     }
@@ -166,6 +163,17 @@ static CGDisplayModeRef cgDisplayModeCreate(size_t width, size_t height, double 
     mode->flags = flags;
     mode->ioDisplayModeID = cgDisplayModeIDForSize(width, height);
     return (CGDisplayModeRef)mode;
+}
+
+static CGDisplayModeRef cgDisplayModeCreate(size_t width, size_t height, double scale,
+                                            uint32_t depth, double refresh, uint32_t flags) {
+    if (!isfinite(scale) || scale <= 0.0) {
+        scale = 1.0;
+    }
+    size_t pixelWidth = (size_t)llround((double)width * scale);
+    size_t pixelHeight = (size_t)llround((double)height * scale);
+    return cgDisplayModeCreateWithPixels(width, height, pixelWidth, pixelHeight, depth, refresh,
+                                         flags);
 }
 
 // make a RPC to WindowServer with optional reply (legacy non-display paths)
@@ -944,11 +952,21 @@ CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID display) {
         !isfinite(scale) || scale <= 0.0) {
         scale = 1.0;
     }
-    size_t width = (size_t)llround(bounds.size.width);
-    size_t height = (size_t)llround(bounds.size.height);
+    /* SLDisplayBounds reports physical framebuffer pixels; convert to logical points
+     * for CGDisplayModeGetWidth/Height while keeping exact physical pixel dimensions. */
+    size_t physW = (size_t)llround(bounds.size.width);
+    size_t physH = (size_t)llround(bounds.size.height);
+    size_t width = (size_t)llround((double)physW / scale);
+    size_t height = (size_t)llround((double)physH / scale);
+    if (width == 0) {
+        width = 1;
+    }
+    if (height == 0) {
+        height = 1;
+    }
     uint32_t flags = kCGDisplayModeValidFlag | kCGDisplayModeSafeFlag |
                      kCGDisplayModeDefaultFlag | kCGDisplayModeUsableForDesktopGUIFlag;
-    return cgDisplayModeCreate(width, height, scale, 32u, 60.0, flags);
+    return cgDisplayModeCreateWithPixels(width, height, physW, physH, 32u, 60.0, flags);
 }
 
 CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID display, CFDictionaryRef options) {
@@ -966,7 +984,11 @@ CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID display, CFDictionaryR
     const CGDisplayModeObj *curObj = (const CGDisplayModeObj *)current;
     size_t curW = curObj->width;
     size_t curH = curObj->height;
-    double scale = (curW > 0) ? ((double)curObj->pixelWidth / (double)curW) : 1.0;
+    double scale = 1.0;
+    if (SLSGetDisplayBackingScaleFactor((unsigned int)display, &scale) != kCGErrorSuccess ||
+        !isfinite(scale) || scale <= 0.0) {
+        scale = (curW > 0) ? ((double)curObj->pixelWidth / (double)curW) : 1.0;
+    }
 
     CFMutableArrayRef entries = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     if (entries == NULL) {
@@ -1014,14 +1036,19 @@ CGError CGDisplaySetDisplayMode(CGDirectDisplayID display, CGDisplayModeRef mode
     if (m->width == 0 || m->height == 0) {
         return kCGErrorIllegalArgument;
     }
+    size_t targetW = (m->pixelWidth > 0) ? m->pixelWidth : m->width;
+    size_t targetH = (m->pixelHeight > 0) ? m->pixelHeight : m->height;
 
-    int rc = SLSSetDisplayMode((unsigned int)display, (unsigned int)m->width,
-                               (unsigned int)m->height);
+    /* macOS delivers kCGDisplayBeginConfigurationFlag before geometry changes so
+     * callbacks observe the pre-change mode/bounds, then completion flags after. */
+    cgFireReconfigurationCallbacks(display, kCGDisplayBeginConfigurationFlag);
+
+    int rc = SLSSetDisplayMode((unsigned int)display, (unsigned int)targetW,
+                               (unsigned int)targetH);
     if (rc != kCGErrorSuccess) {
         return (CGError)rc;
     }
 
-    cgFireReconfigurationCallbacks(display, kCGDisplayBeginConfigurationFlag);
     cgFireReconfigurationCallbacks(display,
                                    kCGDisplaySetModeFlag | kCGDisplayDesktopShapeChangedFlag);
     return kCGErrorSuccess;

@@ -20,7 +20,7 @@ run_guest_gate() {
     fi
 
     RC=0
-    "$PROBE" >"$OUT" 2>"$ERR" || RC=$?
+    "$PROBE" --live-modeset >"$OUT" 2>"$ERR" || RC=$?
     cat "$OUT"
     if [ -s "$ERR" ]; then
         echo "--- PROBE STDERR ---"
@@ -32,7 +32,7 @@ run_guest_gate() {
         CRASHES=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -cE 'HB-APP-shared-cgdisplay-mode|\.crash$|\.ips$' || true)
     fi
 
-    if [ "$RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$OUT" || ! grep -q "^CHECK live_display_mode_suite_ok: 1$" "$OUT" || ! grep -q "^APP-SHARED-CGDISPLAY-MODE-PROBE-DONE$" "$OUT"; then
+    if [ "$RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$OUT" || ! grep -q "^CHECK live_display_mode_suite_ok: 1$" "$OUT" || ! grep -q "^CHECK live_modeset_and_callbacks_ok: 1$" "$OUT" || ! grep -q "^APP-SHARED-CGDISPLAY-MODE-PROBE-DONE$" "$OUT"; then
         echo "HB-APP-SHARED-CGDISPLAY-MODE-FAIL reason=probe_failed rc=$RC crashes=$CRASHES"
         exit 1
     fi
@@ -174,6 +174,7 @@ if arch == "arm64":
         "-drive", f"if=none,id=root,format=raw,file={hfs}",
         "-device", "ide-hd,drive=root,bus=ahci0.0",
         "-device", "virtio-rng-device",
+        "-device", "virtio-gpu-pci",
         "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot",
         "-serial", "stdio",
     ]
@@ -316,10 +317,9 @@ run_arch() {
     gate_info "[$_arch] Booting QEMU and running CGDisplayMode parity probe"
     run_qemu_probe "$_arch" "$_outdir/gate.esp.img" "$_outdir/gate.hfs.img" "$_outdir" "$_timeout"
     gate_assert_serial_clean "$_outdir/serial.clean.log"
-    if grep -q "^CHECK live_display_mode_suite_ok: 1$" "$HOST_OUT"; then
-        gate_diff_compare "$HOST_OUT" "$_outdir/eden.out" "APP-SHARED-CGDISPLAY-2-$_arch"
-    else
-        /usr/bin/python3 - "$HOST_OUT" "$_outdir/eden.out" "$_outdir/eden.common.out" <<'PY'
+    # Diff every CHECK key emitted by host macOS oracle against EdenOS (guest also
+    # runs --live-modeset checks that are omitted on host to avoid disrupting the host desktop).
+    /usr/bin/python3 - "$HOST_OUT" "$_outdir/eden.out" "$_outdir/eden.common.out" <<'PY'
 import sys
 
 host_path, eden_path, out_path = sys.argv[1:4]
@@ -337,8 +337,7 @@ with open(eden_path, "r", encoding="utf-8", errors="ignore") as f, \
         else:
             out.write(line)
 PY
-        gate_diff_compare "$HOST_OUT" "$_outdir/eden.common.out" "APP-SHARED-CGDISPLAY-2-$_arch"
-    fi
+    gate_diff_compare "$HOST_OUT" "$_outdir/eden.common.out" "APP-SHARED-CGDISPLAY-2-$_arch"
 }
 
 for _a in $GATE_ARCHES; do
