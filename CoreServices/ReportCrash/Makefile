@@ -20,12 +20,13 @@ else ifeq ($(ARCH),amd64)
 TARGET_TRIPLE := x86_64-apple-darwin19
 SYSROOT_DIR   := $(BUILD)/sysroot-amd64
 SDK_DIR       := $(ROOT)/out/amd64-sdk
-ARCH_FLAGS    := -mno-avx -mno-avx2
+ARCH_FLAGS    := -mno-avx -mno-avx2 -mno-fma
 else
 $(error Unsupported ARCH=$(ARCH); use arm64 or amd64)
 endif
 
-CLANG := $(TC)/usr/bin/clang
+CCACHE := $(shell command -v ccache 2>/dev/null)
+CLANG := $(if $(CCACHE),$(CCACHE) ,)$(TC)/usr/bin/clang
 LD_PATH := $(TC)/usr/bin/ld64
 DESTDIR ?= $(SYSROOT_DIR)
 OUT_BIN := ReportCrash.$(ARCH)
@@ -46,7 +47,7 @@ LDLIBS := -framework CoreSymbolication -framework CoreFoundation -lSystem
 
 all: $(OUT_BIN)
 
-$(OUT_BIN): ReportCrash.c
+$(OUT_BIN): ReportCrash.c ReportCrashMach.h
 	MACOSX_DEPLOYMENT_TARGET= $(CLANG) $(CFLAGS) -o $@ ReportCrash.c $(LDFLAGS) $(LDLIBS)
 
 install: $(OUT_BIN)

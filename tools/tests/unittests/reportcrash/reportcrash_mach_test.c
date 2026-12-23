@@ -1,0 +1,282 @@
+/* SPDX-License-Identifier: MPL-2.0
+ *
+ * reportcrash_mach_test.c:
+ * Host ASan/UBSan unit test exercising the real production
+ * CoreServices/ReportCrash/ReportCrashMach.h header (no shadow model).
+ */
+
+#include "../../../../CoreServices/ReportCrash/ReportCrashMach.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int g_fails = 0;
+
+static void check(const char *name, int cond) {
+    printf("CHECK %s: %s\n", name, cond ? "PASS" : "FAIL");
+    if (!cond) {
+        g_fails++;
+    }
+}
+
+static size_t build_wire_exc_msg(uint8_t *buf, size_t cap, mach_msg_id_t msg_id,
+                                 mach_port_t remote_port, mach_port_t thread_port,
+                                 mach_port_t task_port, exception_type_t exc, uint32_t code_cnt,
+                                 const int64_t *codes, bool with_state, int32_t flavor,
+                                 uint32_t state_cnt, const uint32_t *state) {
+    bool complex =
+        (msg_id == RC_MACH_EXC_RAISE_ID || msg_id == RC_MACH_EXC_RAISE_STATE_IDENTITY_ID);
+    memset(buf, 0, cap);
+
+    size_t off = sizeof(mach_msg_header_t);
+    if (complex) {
+        mach_msg_body_t body;
+        body.msgh_descriptor_count = 2;
+        memcpy(buf + off, &body, sizeof(body));
+        off += sizeof(body);
+
+        mach_msg_port_descriptor_t d_th;
+        memset(&d_th, 0, sizeof(d_th));
+        d_th.name = thread_port;
+        d_th.disposition = MACH_MSG_TYPE_PORT_SEND;
+        d_th.type = MACH_MSG_PORT_DESCRIPTOR;
+        memcpy(buf + off, &d_th, sizeof(d_th));
+        off += sizeof(d_th);
+
+        mach_msg_port_descriptor_t d_task;
+        memset(&d_task, 0, sizeof(d_task));
+        d_task.name = task_port;
+        d_task.disposition = MACH_MSG_TYPE_PORT_SEND;
+        d_task.type = MACH_MSG_PORT_DESCRIPTOR;
+        memcpy(buf + off, &d_task, sizeof(d_task));
+        off += sizeof(d_task);
+    }
+
+    NDR_record_t ndr = NDR_record;
+    memcpy(buf + off, &ndr, sizeof(ndr));
+    off += sizeof(ndr);
+
+    memcpy(buf + off, &exc, sizeof(exc));
+    off += sizeof(exc);
+
+    mach_msg_type_number_t cc = (mach_msg_type_number_t)code_cnt;
+    memcpy(buf + off, &cc, sizeof(cc));
+    off += sizeof(cc);
+
+    if (code_cnt > 0 && codes != NULL) {
+        size_t cb = (size_t)code_cnt * sizeof(int64_t);
+        memcpy(buf + off, codes, cb);
+        off += cb;
+    }
+
+    if (with_state) {
+        memcpy(buf + off, &flavor, sizeof(flavor));
+        off += sizeof(flavor);
+
+        mach_msg_type_number_t sc = (mach_msg_type_number_t)state_cnt;
+        memcpy(buf + off, &sc, sizeof(sc));
+        off += sizeof(sc);
+
+        if (state_cnt > 0 && state != NULL) {
+            size_t sb = (size_t)state_cnt * sizeof(uint32_t);
+            memcpy(buf + off, state, sb);
+            off += sb;
+        }
+    }
+
+    mach_msg_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.msgh_bits = (complex ? MACH_MSGH_BITS_COMPLEX : 0u) |
+                    MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_MSG_TYPE_PORT_SEND);
+    hdr.msgh_size = (mach_msg_size_t)off;
+    hdr.msgh_remote_port = remote_port;
+    hdr.msgh_local_port = (mach_port_t)0x101u;
+    hdr.msgh_id = msg_id;
+    memcpy(buf, &hdr, sizeof(hdr));
+
+    return off;
+}
+
+static void test_valid_2405(void) {
+    uint8_t wire[RC_MACH_EXC_RCV_BUF_SIZE];
+    int64_t codes[2] = {0x0b000001LL, 0x00000000deadbeefLL};
+    size_t len = build_wire_exc_msg(wire, sizeof(wire), RC_MACH_EXC_RAISE_ID, (mach_port_t)0x2001u,
+                                    (mach_port_t)0x3001u, (mach_port_t)0x4001u, EXC_BAD_ACCESS, 2,
+                                    codes, false, 0, 0, NULL);
+
+    rc_mach_exc_parsed_t p;
+    bool ok = rc_mach_parse_exc_msg(wire, sizeof(wire), &p);
+    check("2405-parse-ok", ok);
+    check("2405-msgh-id", p.msgh_id == 2405);
+    check("2405-has-ports", p.has_ports);
+    check("2405-thread-port", p.thread_port == (mach_port_t)0x3001u);
+    check("2405-task-port", p.task_port == (mach_port_t)0x4001u);
+    check("2405-exception", p.exception == EXC_BAD_ACCESS);
+    check("2405-codes", p.code_count == 2u && p.code[0] == codes[0] && p.code[1] == codes[1]);
+    check("2405-no-state", !p.has_state);
+    check("2405-wire-fits-2048", len < RC_MACH_EXC_RCV_BUF_SIZE);
+
+    uint8_t rep[RC_MACH_EXC_RCV_BUF_SIZE];
+    mach_msg_size_t rep_sz = 0;
+    bool rok = rc_mach_build_exc_reply(&p, KERN_SUCCESS, rep, sizeof(rep), &rep_sz);
+    check("2405-reply-ok", rok && rep_sz == (mach_msg_size_t)RC_MACH_REPLY_BASE_SIZE);
+
+    mach_msg_header_t rhdr;
+    kern_return_t rcode = KERN_FAILURE;
+    memcpy(&rhdr, rep, sizeof(rhdr));
+    memcpy(&rcode, rep + sizeof(mach_msg_header_t) + sizeof(NDR_record_t), sizeof(rcode));
+    check("2405-reply-id-2505", rhdr.msgh_id == 2505);
+    check("2405-reply-retcode", rcode == KERN_SUCCESS);
+    check("2405-reply-remote", rhdr.msgh_remote_port == (mach_port_t)0x2001u);
+}
+
+static void test_valid_2406(void) {
+    uint8_t wire[RC_MACH_EXC_RCV_BUF_SIZE];
+    int64_t codes[2] = {1LL, 0x1234LL};
+    uint32_t state[68];
+    for (uint32_t i = 0; i < 68u; i++) {
+        state[i] = 0xA5000000u + i;
+    }
+
+    size_t len = build_wire_exc_msg(wire, sizeof(wire), RC_MACH_EXC_RAISE_STATE_ID,
+                                    (mach_port_t)0x2002u, MACH_PORT_NULL, MACH_PORT_NULL,
+                                    EXC_BAD_INSTRUCTION, 2, codes, true, 6, 68u, state);
+    check("2406-wire-fits-2048", len < RC_MACH_EXC_RCV_BUF_SIZE);
+
+    rc_mach_exc_parsed_t p;
+    bool ok = rc_mach_parse_exc_msg(wire, sizeof(wire), &p);
+    check("2406-parse-ok", ok);
+    check("2406-no-ports",
+          !p.has_ports && p.thread_port == MACH_PORT_NULL && p.task_port == MACH_PORT_NULL);
+    check("2406-has-state", p.has_state && p.state_flavor == 6 && p.state_count == 68u);
+    check("2406-state-words", p.state[0] == 0xA5000000u && p.state[67] == 0xA5000043u);
+
+    uint8_t rep[RC_MACH_EXC_RCV_BUF_SIZE];
+    mach_msg_size_t rep_sz = 0;
+    bool rok = rc_mach_build_exc_reply(&p, KERN_SUCCESS, rep, sizeof(rep), &rep_sz);
+    size_t expect_sz = RC_MACH_REPLY_BASE_SIZE + sizeof(int32_t) + sizeof(mach_msg_type_number_t) +
+                       68u * sizeof(uint32_t);
+    check("2406-reply-ok", rok && rep_sz == (mach_msg_size_t)expect_sz);
+
+    mach_msg_header_t rhdr;
+    int32_t rflavor = 0;
+    mach_msg_type_number_t rcnt = 0;
+    uint32_t rlast = 0;
+    memcpy(&rhdr, rep, sizeof(rhdr));
+    memcpy(&rflavor, rep + RC_MACH_REPLY_BASE_SIZE, sizeof(rflavor));
+    memcpy(&rcnt, rep + RC_MACH_REPLY_BASE_SIZE + sizeof(int32_t), sizeof(rcnt));
+    memcpy(&rlast, rep + expect_sz - sizeof(uint32_t), sizeof(rlast));
+    check("2406-reply-id-2506", rhdr.msgh_id == 2506);
+    check("2406-reply-state-echo", rflavor == 6 && rcnt == 68u && rlast == 0xA5000043u);
+}
+
+static void test_valid_2407(void) {
+    uint8_t wire[RC_MACH_EXC_RCV_BUF_SIZE];
+    int64_t codes[1] = {0x42LL};
+    uint32_t state[42];
+    for (uint32_t i = 0; i < 42u; i++) {
+        state[i] = 0x5A000000u + i;
+    }
+
+    size_t len = build_wire_exc_msg(wire, sizeof(wire), RC_MACH_EXC_RAISE_STATE_IDENTITY_ID,
+                                    (mach_port_t)0x2003u, (mach_port_t)0x3003u,
+                                    (mach_port_t)0x4003u, EXC_CRASH, 1, codes, true, 4, 42u, state);
+    check("2407-wire-fits-2048", len < RC_MACH_EXC_RCV_BUF_SIZE);
+
+    rc_mach_exc_parsed_t p;
+    bool ok = rc_mach_parse_exc_msg(wire, sizeof(wire), &p);
+    check("2407-parse-ok", ok);
+    check("2407-ports", p.has_ports && p.thread_port == (mach_port_t)0x3003u &&
+                            p.task_port == (mach_port_t)0x4003u);
+    check("2407-codes", p.code_count == 1u && p.code[0] == 0x42LL && p.code[1] == 0LL);
+    check("2407-state",
+          p.has_state && p.state_flavor == 4 && p.state_count == 42u && p.state[41] == 0x5A000029u);
+
+    uint8_t rep[RC_MACH_EXC_RCV_BUF_SIZE];
+    mach_msg_size_t rep_sz = 0;
+    bool rok = rc_mach_build_exc_reply(&p, KERN_SUCCESS, rep, sizeof(rep), &rep_sz);
+    mach_msg_header_t rhdr;
+    memcpy(&rhdr, rep, sizeof(rhdr));
+    check("2407-reply-id-2507", rok && rhdr.msgh_id == 2507);
+
+    /* Error reply on 2407 must be compact 36-byte MIG error reply */
+    mach_msg_size_t err_sz = 0;
+    bool eok = rc_mach_build_exc_reply(&p, KERN_FAILURE, rep, sizeof(rep), &err_sz);
+    kern_return_t erc = KERN_SUCCESS;
+    memcpy(&erc, rep + sizeof(mach_msg_header_t) + sizeof(NDR_record_t), sizeof(erc));
+    check("2407-error-reply-compact",
+          eok && err_sz == (mach_msg_size_t)RC_MACH_REPLY_BASE_SIZE && erc == KERN_FAILURE);
+}
+
+static void test_invalid_and_port_extraction(void) {
+    rc_mach_exc_parsed_t p;
+
+    /* NULL / short buffer */
+    check("null-buf-rejected", !rc_mach_parse_exc_msg(NULL, 64, &p));
+    uint8_t tiny[8] = {0};
+    check("tiny-buf-rejected", !rc_mach_parse_exc_msg(tiny, sizeof(tiny), &p));
+
+    /* Unknown msgh_id -> parse false, MIG_BAD_ID reply still buildable */
+    uint8_t wire[RC_MACH_EXC_RCV_BUF_SIZE];
+    int64_t codes[2] = {0, 0};
+    (void)build_wire_exc_msg(wire, sizeof(wire), 9999, (mach_port_t)0x2009u, MACH_PORT_NULL,
+                             MACH_PORT_NULL, EXC_CRASH, 2, codes, false, 0, 0, NULL);
+    check("unknown-id-rejected", !rc_mach_parse_exc_msg(wire, sizeof(wire), &p));
+    uint8_t rep[128];
+    mach_msg_size_t rep_sz = 0;
+    bool rok = rc_mach_build_exc_reply(&p, MIG_BAD_ID, rep, sizeof(rep), &rep_sz);
+    mach_msg_header_t rhdr;
+    kern_return_t rcode = KERN_SUCCESS;
+    memcpy(&rhdr, rep, sizeof(rhdr));
+    memcpy(&rcode, rep + sizeof(mach_msg_header_t) + sizeof(NDR_record_t), sizeof(rcode));
+    check("unknown-id-mig-bad-id-reply", rok && rhdr.msgh_id == 10099 && rcode == MIG_BAD_ID &&
+                                             rep_sz == (mach_msg_size_t)RC_MACH_REPLY_BASE_SIZE);
+
+    /* Truncated 2405 AFTER port descriptors: parse must fail, BUT ports must still be extracted */
+    (void)build_wire_exc_msg(wire, sizeof(wire), RC_MACH_EXC_RAISE_ID, (mach_port_t)0x2010u,
+                             (mach_port_t)0x3010u, (mach_port_t)0x4010u, EXC_CRASH, 2, codes, false,
+                             0, 0, NULL);
+    mach_msg_header_t hdr;
+    memcpy(&hdr, wire, sizeof(hdr));
+    hdr.msgh_size = (mach_msg_size_t)(sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t) +
+                                      2u * sizeof(mach_msg_port_descriptor_t) + 4u);
+    memcpy(wire, &hdr, sizeof(hdr));
+    check("truncated-2405-rejected", !rc_mach_parse_exc_msg(wire, sizeof(wire), &p));
+    check("truncated-2405-ports-extracted", p.has_ports && p.thread_port == (mach_port_t)0x3010u &&
+                                                p.task_port == (mach_port_t)0x4010u);
+
+    /* Excessive codeCnt > 2 */
+    (void)build_wire_exc_msg(wire, sizeof(wire), RC_MACH_EXC_RAISE_ID, (mach_port_t)0x2011u,
+                             (mach_port_t)0x3011u, (mach_port_t)0x4011u, EXC_CRASH, 2, codes, false,
+                             0, 0, NULL);
+    mach_msg_type_number_t bad_cc = 99u;
+    size_t cc_off = sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t) +
+                    2u * sizeof(mach_msg_port_descriptor_t) + sizeof(NDR_record_t) +
+                    sizeof(exception_type_t);
+    memcpy(wire + cc_off, &bad_cc, sizeof(bad_cc));
+    check("bad-codecnt-rejected", !rc_mach_parse_exc_msg(wire, sizeof(wire), &p));
+
+    /* Reply with MACH_PORT_NULL remote_port or undersized buffer rejected */
+    p.remote_port = MACH_PORT_NULL;
+    check("null-remote-reply-rejected",
+          !rc_mach_build_exc_reply(&p, KERN_SUCCESS, rep, sizeof(rep), &rep_sz));
+    p.remote_port = (mach_port_t)0x2012u;
+    check("small-reply-buf-rejected",
+          !rc_mach_build_exc_reply(&p, KERN_SUCCESS, rep, 16u, &rep_sz));
+
+    check("rcv-buf-size-2048", RC_MACH_EXC_RCV_BUF_SIZE == 2048u);
+}
+
+int main(void) {
+    test_valid_2405();
+    test_valid_2406();
+    test_valid_2407();
+    test_invalid_and_port_extraction();
+
+    if (g_fails == 0) {
+        printf("PASS: reportcrash_mach_test (FAILS=0)\n");
+        return 0;
+    }
+    printf("FAIL: reportcrash_mach_test (FAILS=%d)\n", g_fails);
+    return 1;
+}

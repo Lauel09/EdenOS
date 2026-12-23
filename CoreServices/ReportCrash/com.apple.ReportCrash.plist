@@ -14,5 +14,10 @@
 	<true/>
 	<key>EnablePressuredExit</key>
 	<false/>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.ReportCrash</key>
+		<true/>
+	</dict>
 </dict>
 </plist>
