@@ -294,6 +294,12 @@ public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content> {
     public var data: Data
     public var id: KeyPath<Data.Element, ID>
     public var content: (Data.Element) -> Content
+
+    public init(_data data: Data, id: KeyPath<Data.Element, ID>, content: @escaping (Data.Element) -> Content) {
+        self.data = data
+        self.id = id
+        self.content = content
+    }
 }
 
 @available(macOS 10.15, *)

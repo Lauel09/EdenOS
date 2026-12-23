@@ -1481,3 +1481,1026 @@ extension View {
         return self
     }
 }
+
+// MARK: - Section (View & TableRowContent)
+
+public struct Section<Parent, Content, Footer> {
+    public let header: Parent
+    public let content: Content
+    public let footer: Footer
+    public let isExpanded: Binding<Bool>?
+
+    internal init(isExpanded: Binding<Bool>? = nil, content: Content, header: Parent, footer: Footer) {
+        self.isExpanded = isExpanded
+        self.content = content
+        self.header = header
+        self.footer = footer
+    }
+
+    public static func create(
+        isExpanded: Binding<Bool>? = nil,
+        content: Content,
+        header: Parent,
+        footer: Footer
+    ) -> Section<Parent, Content, Footer> {
+        Section(isExpanded: isExpanded, content: content, header: header, footer: footer)
+    }
+}
+
+extension Section: View, _LayoutNodeConvertible where Parent: View, Content: View, Footer: View {
+    public typealias Body = Never
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        var nodes: [LayoutNode] = []
+        let headerNode = resolveViewToLayoutNode(header, environment: environment)
+        if case .empty = headerNode {} else { nodes.append(headerNode) }
+        let contentNode = resolveViewToLayoutNode(content, environment: environment)
+        if case .empty = contentNode {} else { nodes.append(contentNode) }
+        let footerNode = resolveViewToLayoutNode(footer, environment: environment)
+        if case .empty = footerNode {} else { nodes.append(footerNode) }
+        return .vstack(alignment: .leading, spacing: 6, children: nodes)
+    }
+}
+
+extension Section where Parent: View, Content: View, Footer: View {
+    public init(
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder header: () -> Parent,
+        @ViewBuilder footer: () -> Footer
+    ) {
+        self.init(content: content(), header: header(), footer: footer())
+    }
+
+    public init(header: Parent, footer: Footer, @ViewBuilder content: () -> Content) {
+        self.init(content: content(), header: header, footer: footer)
+    }
+}
+
+extension Section where Parent == EmptyView, Content: View, Footer: View {
+    public init(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
+        self.init(content: content(), header: EmptyView(), footer: footer())
+    }
+
+    public init(footer: Footer, @ViewBuilder content: () -> Content) {
+        self.init(content: content(), header: EmptyView(), footer: footer)
+    }
+}
+
+extension Section where Parent: View, Content: View, Footer == EmptyView {
+    public init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Parent) {
+        self.init(content: content(), header: header(), footer: EmptyView())
+    }
+
+    public init(header: Parent, @ViewBuilder content: () -> Content) {
+        self.init(content: content(), header: header, footer: EmptyView())
+    }
+
+    public init(
+        isExpanded: Binding<Bool>,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder header: () -> Parent
+    ) {
+        self.init(isExpanded: isExpanded, content: content(), header: header(), footer: EmptyView())
+    }
+}
+
+extension Section where Parent == EmptyView, Content: View, Footer == EmptyView {
+    public init(@ViewBuilder content: () -> Content) {
+        self.init(content: content(), header: EmptyView(), footer: EmptyView())
+    }
+}
+
+extension Section where Parent == Text, Content: View, Footer == EmptyView {
+    public init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.init(content: content(), header: Text(titleKey), footer: EmptyView())
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, @ViewBuilder content: () -> Content) {
+        self.init(content: content(), header: Text(String(title)), footer: EmptyView())
+    }
+
+    public init(
+        _ titleKey: LocalizedStringKey,
+        isExpanded: Binding<Bool>,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(isExpanded: isExpanded, content: content(), header: Text(titleKey), footer: EmptyView())
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(
+        _ title: S,
+        isExpanded: Binding<Bool>,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(isExpanded: isExpanded, content: content(), header: Text(String(title)), footer: EmptyView())
+    }
+}
+
+// MARK: - List, ListStyle, PlainListStyle & BorderedListStyle
+
+public struct _ListValue<Style: ListStyle, SelectionValue: Hashable> {
+    public init() {}
+}
+
+public protocol ListStyle {
+    static func _makeView<SelectionValue: Hashable>(
+        value: _GraphValue<_ListValue<Self, SelectionValue>>,
+        inputs: _ViewInputs
+    ) -> _ViewOutputs
+    static func _makeViewList<SelectionValue: Hashable>(
+        value: _GraphValue<_ListValue<Self, SelectionValue>>,
+        inputs: _ViewListInputs
+    ) -> _ViewListOutputs
+}
+
+extension ListStyle {
+    public static func _makeView<SelectionValue: Hashable>(
+        value: _GraphValue<_ListValue<Self, SelectionValue>>,
+        inputs: _ViewInputs
+    ) -> _ViewOutputs {
+        _ = value
+        _ = inputs
+        return _ViewOutputs()
+    }
+
+    public static func _makeViewList<SelectionValue: Hashable>(
+        value: _GraphValue<_ListValue<Self, SelectionValue>>,
+        inputs: _ViewListInputs
+    ) -> _ViewListOutputs {
+        _ = value
+        _ = inputs
+        return _ViewListOutputs()
+    }
+}
+
+public struct PlainListStyle: ListStyle {
+    public init() {}
+}
+
+extension ListStyle where Self == PlainListStyle {
+    public static var plain: PlainListStyle { PlainListStyle() }
+}
+
+public struct BorderedListStyle: ListStyle {
+    public let alternatesRowBackgrounds: Bool
+
+    public init() {
+        self.alternatesRowBackgrounds = false
+    }
+
+    public init(alternatesRowBackgrounds: Bool) {
+        self.alternatesRowBackgrounds = alternatesRowBackgrounds
+    }
+}
+
+extension ListStyle where Self == BorderedListStyle {
+    public static var bordered: BorderedListStyle { BorderedListStyle() }
+    public static func bordered(alternatesRowBackgrounds: Bool) -> BorderedListStyle {
+        BorderedListStyle(alternatesRowBackgrounds: alternatesRowBackgrounds)
+    }
+}
+
+public struct List<SelectionValue: Hashable, Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let content: Content
+
+    public init(selection: Binding<Set<SelectionValue>>?, @ViewBuilder content: () -> Content) {
+        _ = selection
+        self.content = content()
+    }
+
+    public init(selection: Binding<SelectionValue?>?, @ViewBuilder content: () -> Content) {
+        _ = selection
+        self.content = content()
+    }
+
+    @_disfavoredOverload
+    public init(selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) {
+        _ = selection
+        self.content = content()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        resolveViewToLayoutNode(content, environment: environment)
+    }
+}
+
+extension List where SelectionValue == Never {
+    public init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+}
+
+extension View {
+    public func listStyle<S: ListStyle>(_ style: S) -> some View {
+        _ = style
+        return self
+    }
+}
+
+// MARK: - ForEach.create ABI
+
+extension ForEach where Data.Element: Identifiable, ID == Data.Element.ID {
+    public static func create(
+        _ data: Data,
+        @ViewBuilder content: @escaping (Data.Element) -> Content
+    ) -> ForEach<Data, ID, Content> {
+        ForEach(_data: data, id: \.id, content: content)
+    }
+}
+
+extension ForEach {
+    public static func create(
+        _ data: Data,
+        id: KeyPath<Data.Element, ID>,
+        @ViewBuilder content: @escaping (Data.Element) -> Content
+    ) -> ForEach<Data, ID, Content> {
+        ForEach(_data: data, id: id, content: content)
+    }
+}
+
+// MARK: - TextField, TextFieldStyle & PlainTextFieldStyle
+
+public struct _TextFieldStyleLabel: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+    fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+        self._builder = _builder
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        _builder(environment)
+    }
+}
+
+public protocol TextFieldStyle {
+    associatedtype _Body: View
+    @ViewBuilder func _body(configuration: TextField<Self._Label>) -> Self._Body
+    typealias _Label = _TextFieldStyleLabel
+}
+
+public struct PlainTextFieldStyle: TextFieldStyle {
+    public init() {}
+
+    public func _body(configuration: TextField<PlainTextFieldStyle._Label>) -> some View {
+        configuration
+    }
+}
+
+extension TextFieldStyle where Self == PlainTextFieldStyle {
+    public static var plain: PlainTextFieldStyle { PlainTextFieldStyle() }
+}
+
+public struct TextField<Label: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let label: Label
+    public let prompt: Text?
+    public let axis: Axis
+    private let _textBinding: Binding<String>
+
+    public init(
+        text: Binding<String>,
+        prompt: Text? = nil,
+        axis: Axis,
+        @ViewBuilder label: () -> Label
+    ) {
+        self._textBinding = text
+        self.prompt = prompt
+        self.axis = axis
+        self.label = label()
+    }
+
+    public init(
+        text: Binding<String>,
+        prompt: Text? = nil,
+        @ViewBuilder label: () -> Label
+    ) {
+        self._textBinding = text
+        self.prompt = prompt
+        self.axis = .horizontal
+        self.label = label()
+    }
+
+    public init<F: ParseableFormatStyle>(
+        value: Binding<F.FormatInput>,
+        format: F,
+        prompt: Text? = nil,
+        @ViewBuilder label: () -> Label
+    ) where F.FormatOutput == String {
+        self._textBinding = Binding<String>(
+            get: { format.format(value.wrappedValue) },
+            set: { str in
+                if let parsed = try? format.parseStrategy.parse(str) {
+                    value.wrappedValue = parsed
+                }
+            }
+        )
+        self.prompt = prompt
+        self.axis = .horizontal
+        self.label = label()
+    }
+
+    public init<F: ParseableFormatStyle>(
+        value: Binding<F.FormatInput?>,
+        format: F,
+        prompt: Text? = nil,
+        @ViewBuilder label: () -> Label
+    ) where F.FormatOutput == String {
+        self._textBinding = Binding<String>(
+            get: { value.wrappedValue.map { format.format($0) } ?? "" },
+            set: { str in
+                if str.isEmpty {
+                    value.wrappedValue = nil
+                } else if let parsed = try? format.parseStrategy.parse(str) {
+                    value.wrappedValue = parsed
+                }
+            }
+        )
+        self.prompt = prompt
+        self.axis = .horizontal
+        self.label = label()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let display = _textBinding.wrappedValue.isEmpty ? (prompt?.string ?? "") : _textBinding.wrappedValue
+        return resolveViewToLayoutNode(Text(display), environment: environment)
+    }
+}
+
+extension TextField where Label == Text {
+    public init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
+        self.init(text: text, prompt: nil, label: { Text(titleKey) })
+    }
+
+    public init(_ titleKey: LocalizedStringKey, text: Binding<String>, prompt: Text?) {
+        self.init(text: text, prompt: prompt, label: { Text(titleKey) })
+    }
+
+    public init(_ titleKey: LocalizedStringKey, text: Binding<String>, axis: Axis) {
+        self.init(text: text, prompt: nil, axis: axis, label: { Text(titleKey) })
+    }
+
+    public init(_ titleKey: LocalizedStringKey, text: Binding<String>, prompt: Text?, axis: Axis) {
+        self.init(text: text, prompt: prompt, axis: axis, label: { Text(titleKey) })
+    }
+
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, text: Binding<String>) {
+        self.init(text: text, prompt: nil, label: { Text(String(title)) })
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, text: Binding<String>, prompt: Text?) {
+        self.init(text: text, prompt: prompt, label: { Text(String(title)) })
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, text: Binding<String>, axis: Axis) {
+        self.init(text: text, prompt: nil, axis: axis, label: { Text(String(title)) })
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, text: Binding<String>, prompt: Text?, axis: Axis) {
+        self.init(text: text, prompt: prompt, axis: axis, label: { Text(String(title)) })
+    }
+}
+
+extension View {
+    public func textFieldStyle<S: TextFieldStyle>(_ style: S) -> some View {
+        _ = style
+        return self
+    }
+}
+
+// MARK: - Table, TableColumn, TableRow & TableStyle ABI
+
+public struct _TableColumnInputs {
+    public init() {}
+}
+
+public struct _TableColumnOutputs {
+    public init() {}
+}
+
+public struct _TableRowInputs {
+    public init() {}
+}
+
+public struct _TableRowOutputs {
+    public init() {}
+}
+
+public protocol TableColumnContent<TableRowValue, TableColumnSortComparator> {
+    associatedtype TableRowValue: Identifiable = Self.TableColumnBody.TableRowValue
+    associatedtype TableColumnSortComparator: SortComparator = Self.TableColumnBody.TableColumnSortComparator
+    associatedtype TableColumnBody: TableColumnContent
+    var tableColumnBody: Self.TableColumnBody { get }
+    static func _makeContent(content: _GraphValue<Self>, inputs: _TableColumnInputs) -> _TableColumnOutputs
+    static func _tableColumnCount(inputs: _TableColumnInputs) -> Int?
+}
+
+extension TableColumnContent {
+    public static func _makeContent(content: _GraphValue<Self>, inputs: _TableColumnInputs) -> _TableColumnOutputs {
+        _ = content
+        _ = inputs
+        return _TableColumnOutputs()
+    }
+
+    public static func _tableColumnCount(inputs: _TableColumnInputs) -> Int? {
+        _ = inputs
+        return nil
+    }
+}
+
+extension TableColumnContent where TableColumnBody == Never {
+    public var tableColumnBody: Never {
+        fatalError("TableColumnContent.tableColumnBody should never be called")
+    }
+}
+
+extension Never: TableColumnContent {
+    public typealias TableRowValue = Never
+    public typealias TableColumnSortComparator = Never
+    public typealias TableColumnBody = Never
+    public var tableColumnBody: Never { fatalError() }
+}
+
+public struct TableColumnAlignment: Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static var automatic: TableColumnAlignment { TableColumnAlignment(rawValue: 0) }
+    public static var leading: TableColumnAlignment { TableColumnAlignment(rawValue: 1) }
+    public static var center: TableColumnAlignment { TableColumnAlignment(rawValue: 2) }
+    public static var trailing: TableColumnAlignment { TableColumnAlignment(rawValue: 3) }
+    public static var numeric: TableColumnAlignment { TableColumnAlignment(rawValue: 4) }
+}
+
+public struct _AlignedTableColumnContent<Base: TableColumnContent>: TableColumnContent {
+    public typealias TableRowValue = Base.TableRowValue
+    public typealias TableColumnSortComparator = Base.TableColumnSortComparator
+    public typealias TableColumnBody = Never
+
+    public let base: Base
+    public let alignment: TableColumnAlignment
+
+    internal init(base: Base, alignment: TableColumnAlignment) {
+        self.base = base
+        self.alignment = alignment
+    }
+}
+
+extension TableColumnContent {
+    public func alignment(_ alignment: TableColumnAlignment) -> some TableColumnContent<Self.TableRowValue, Self.TableColumnSortComparator> {
+        _AlignedTableColumnContent(base: self, alignment: alignment)
+    }
+}
+
+@frozen
+public struct TupleTableColumnContent<RowValue: Identifiable, Sort: SortComparator, T>: TableColumnContent {
+    public typealias TableRowValue = RowValue
+    public typealias TableColumnSortComparator = Sort
+    public typealias TableColumnBody = Never
+
+    public var value: T
+
+    public init(_ value: T, valueType: RowValue.Type = RowValue.self, sortType: Sort.Type = Sort.self) {
+        _ = valueType
+        _ = sortType
+        self.value = value
+    }
+}
+
+public struct TableColumn<RowValue: Identifiable, Sort: SortComparator, Content: View, Label: View>: TableColumnContent {
+    public typealias TableRowValue = RowValue
+    public typealias TableColumnSortComparator = Sort
+    public typealias TableColumnBody = Never
+
+    public let label: Label
+    public let content: (RowValue) -> Content
+    public var minWidth: CGFloat?
+    public var idealWidth: CGFloat?
+    public var maxWidth: CGFloat?
+
+    internal init(
+        label: Label,
+        content: @escaping (RowValue) -> Content,
+        minWidth: CGFloat? = nil,
+        idealWidth: CGFloat? = nil,
+        maxWidth: CGFloat? = nil
+    ) {
+        self.label = label
+        self.content = content
+        self.minWidth = minWidth
+        self.idealWidth = idealWidth
+        self.maxWidth = maxWidth
+    }
+
+    public func width(_ width: CGFloat? = nil) -> TableColumn<RowValue, Sort, Content, Label> {
+        var copy = self
+        copy.minWidth = width
+        copy.idealWidth = width
+        copy.maxWidth = width
+        return copy
+    }
+
+    public func width(
+        min: CGFloat? = nil,
+        ideal: CGFloat? = nil,
+        max: CGFloat? = nil
+    ) -> TableColumn<RowValue, Sort, Content, Label> {
+        var copy = self
+        copy.minWidth = min
+        copy.idealWidth = ideal
+        copy.maxWidth = max
+        return copy
+    }
+}
+
+extension TableColumn where RowValue == Sort.Compared, Label == Text {
+    public init(
+        _ text: Text,
+        sortUsing comparator: Sort,
+        @ViewBuilder content: @escaping (RowValue) -> Content
+    ) {
+        _ = comparator
+        self.init(label: text, content: content)
+    }
+
+    public init(
+        _ titleKey: LocalizedStringKey,
+        sortUsing comparator: Sort,
+        @ViewBuilder content: @escaping (RowValue) -> Content
+    ) {
+        self.init(Text(titleKey), sortUsing: comparator, content: content)
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(
+        _ title: S,
+        sortUsing comparator: Sort,
+        @ViewBuilder content: @escaping (RowValue) -> Content
+    ) {
+        self.init(Text(String(title)), sortUsing: comparator, content: content)
+    }
+}
+
+extension TableColumn where Sort == Never, Label == Text {
+    public init(
+        _ text: Text,
+        @ViewBuilder content: @escaping (RowValue) -> Content
+    ) {
+        self.init(label: text, content: content)
+    }
+
+    public init(
+        _ titleKey: LocalizedStringKey,
+        @ViewBuilder content: @escaping (RowValue) -> Content
+    ) {
+        self.init(Text(titleKey), content: content)
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(
+        _ title: S,
+        @ViewBuilder content: @escaping (RowValue) -> Content
+    ) {
+        self.init(Text(String(title)), content: content)
+    }
+
+    public init(_ text: Text, value: KeyPath<RowValue, String>) where Content == Text {
+        self.init(label: text, content: { row in Text(row[keyPath: value]) })
+    }
+
+    public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, String>) where Content == Text {
+        self.init(Text(titleKey), value: value)
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, value: KeyPath<RowValue, String>) where Content == Text {
+        self.init(Text(String(title)), value: value)
+    }
+}
+
+
+@resultBuilder
+public struct TableColumnBuilder<RowValue: Identifiable, Sort: SortComparator> {
+    public static func buildExpression<Content: View, Label: View>(
+        _ column: TableColumn<RowValue, Sort, Content, Label>
+    ) -> TableColumn<RowValue, Sort, Content, Label> {
+        column
+    }
+
+    @_disfavoredOverload
+    public static func buildExpression<Content: View, Label: View>(
+        _ column: TableColumn<RowValue, Never, Content, Label>
+    ) -> TableColumn<RowValue, Never, Content, Label> {
+        column
+    }
+
+    public static func buildExpression<Column: TableColumnContent>(
+        _ column: Column
+    ) -> Column where RowValue == Column.TableRowValue, Sort == Column.TableColumnSortComparator {
+        column
+    }
+
+    @_disfavoredOverload
+    public static func buildExpression<Column: TableColumnContent>(
+        _ column: Column
+    ) -> Column where RowValue == Column.TableRowValue, Column.TableColumnSortComparator == Never {
+        column
+    }
+
+    public static func buildBlock<Column: TableColumnContent>(
+        _ column: Column
+    ) -> Column where RowValue == Column.TableRowValue, Sort == Column.TableColumnSortComparator {
+        column
+    }
+
+    @_disfavoredOverload
+    public static func buildBlock<Column: TableColumnContent>(
+        _ column: Column
+    ) -> Column where RowValue == Column.TableRowValue, Column.TableColumnSortComparator == Never {
+        column
+    }
+
+    public static func buildBlock<C0: TableColumnContent, C1: TableColumnContent>(
+        _ c0: C0,
+        _ c1: C1
+    ) -> TupleTableColumnContent<RowValue, Sort, (C0, C1)>
+    where C0.TableRowValue == RowValue, C1.TableRowValue == RowValue {
+        TupleTableColumnContent((c0, c1))
+    }
+
+    public static func buildBlock<C0: TableColumnContent, C1: TableColumnContent, C2: TableColumnContent>(
+        _ c0: C0,
+        _ c1: C1,
+        _ c2: C2
+    ) -> TupleTableColumnContent<RowValue, Sort, (C0, C1, C2)>
+    where C0.TableRowValue == RowValue, C1.TableRowValue == RowValue, C2.TableRowValue == RowValue {
+        TupleTableColumnContent((c0, c1, c2))
+    }
+
+    public static func buildBlock<C0: TableColumnContent, C1: TableColumnContent, C2: TableColumnContent, C3: TableColumnContent>(
+        _ c0: C0,
+        _ c1: C1,
+        _ c2: C2,
+        _ c3: C3
+    ) -> TupleTableColumnContent<RowValue, Sort, (C0, C1, C2, C3)>
+    where C0.TableRowValue == RowValue, C1.TableRowValue == RowValue, C2.TableRowValue == RowValue, C3.TableRowValue == RowValue {
+        TupleTableColumnContent((c0, c1, c2, c3))
+    }
+}
+
+public protocol TableRowContent<TableRowValue> {
+    associatedtype TableRowValue: Identifiable = Self.TableRowBody.TableRowValue
+    associatedtype TableRowBody: TableRowContent
+    var tableRowBody: Self.TableRowBody { get }
+    static func _makeRows(content: _GraphValue<Self>, inputs: _TableRowInputs) -> _TableRowOutputs
+    static func _tableRowCount(inputs: _TableRowInputs) -> Int?
+    static func _containsOutlineSymbol(inputs: _TableRowInputs) -> Bool
+}
+
+extension TableRowContent {
+    public static func _makeRows(content: _GraphValue<Self>, inputs: _TableRowInputs) -> _TableRowOutputs {
+        _ = content
+        _ = inputs
+        return _TableRowOutputs()
+    }
+
+    public static func _tableRowCount(inputs: _TableRowInputs) -> Int? {
+        _ = inputs
+        return nil
+    }
+
+    public static func _containsOutlineSymbol(inputs: _TableRowInputs) -> Bool {
+        _ = inputs
+        return false
+    }
+}
+
+extension TableRowContent where TableRowBody == Never {
+    public var tableRowBody: Never {
+        fatalError("TableRowContent.tableRowBody should never be called")
+    }
+}
+
+extension Never: TableRowContent {
+    public typealias TableRowBody = Never
+    public var tableRowBody: Never { fatalError() }
+}
+
+public protocol DynamicTableRowContent: TableRowContent {
+    associatedtype Data: Collection
+    var data: Self.Data { get }
+}
+
+public struct TableRow<Value: Identifiable>: TableRowContent {
+    public typealias TableRowValue = Value
+    public typealias TableRowBody = Never
+
+    public let value: Value
+
+    public init(_ value: Value) {
+        self.value = value
+    }
+}
+
+public struct EmptyTableRowContent<Value: Identifiable>: TableRowContent {
+    public typealias TableRowValue = Value
+    public typealias TableRowBody = Never
+
+    public init() {}
+}
+
+public struct TableHeaderRowContent<Value: Identifiable, Content: View>: TableRowContent {
+    public typealias TableRowValue = Value
+    public typealias TableRowBody = Never
+
+    public let content: Content
+
+    public init(_ content: Content) {
+        self.content = content
+    }
+}
+
+public struct TableForEachContent<Data: RandomAccessCollection>: TableRowContent where Data.Element: Identifiable {
+    public typealias TableRowValue = Data.Element
+    public typealias TableRowBody = Never
+
+    public let data: Data
+
+    public init(_ data: Data) {
+        self.data = data
+    }
+}
+
+extension ForEach: TableRowContent where Content: TableRowContent {
+    public typealias TableRowValue = Content.TableRowValue
+    public typealias TableRowBody = Never
+
+    public init<V>(
+        _ data: Data,
+        id: KeyPath<Data.Element, ID>,
+        @TableRowBuilder<V> content: @escaping (Data.Element) -> Content
+    ) where V == Content.TableRowValue {
+        self.init(_data: data, id: id, content: content)
+    }
+
+    public init<V>(
+        _ data: Data,
+        @TableRowBuilder<V> content: @escaping (Data.Element) -> Content
+    ) where ID == Data.Element.ID, V == Content.TableRowValue, Data.Element: Identifiable {
+        self.init(_data: data, id: \.id, content: content)
+    }
+
+    public init(_ data: Data) where ID == Data.Element.ID, Content == TableRow<Data.Element>, Data.Element: Identifiable {
+        self.init(_data: data, id: \.id, content: { TableRow($0) })
+    }
+}
+
+extension ForEach: DynamicTableRowContent where Content: TableRowContent {}
+
+extension Section: TableRowContent where Parent: TableRowContent, Content: TableRowContent, Footer: TableRowContent {
+    public typealias TableRowValue = Content.TableRowValue
+    public typealias TableRowBody = Never
+
+    public init<V, H: View>(
+        @TableRowBuilder<V> content: () -> Content,
+        @ViewBuilder header: () -> H
+    ) where Parent == TableHeaderRowContent<V, H>, Footer == EmptyTableRowContent<V>, V == Content.TableRowValue {
+        self.init(
+            content: content(),
+            header: TableHeaderRowContent<V, H>(header()),
+            footer: EmptyTableRowContent<V>()
+        )
+    }
+
+    public init<V>(
+        _ titleKey: LocalizedStringKey,
+        @TableRowBuilder<V> content: () -> Content
+    ) where Parent == TableHeaderRowContent<V, Text>, Footer == EmptyTableRowContent<V>, V == Content.TableRowValue {
+        self.init(content: content, header: { Text(titleKey) })
+    }
+
+    @_disfavoredOverload
+    public init<V, S: StringProtocol>(
+        _ title: S,
+        @TableRowBuilder<V> content: () -> Content
+    ) where Parent == TableHeaderRowContent<V, Text>, Footer == EmptyTableRowContent<V>, V == Content.TableRowValue {
+        self.init(content: content, header: { Text(String(title)) })
+    }
+
+    public init<V>(
+        @TableRowBuilder<V> content: () -> Content
+    ) where Parent == EmptyTableRowContent<V>, Footer == EmptyTableRowContent<V>, V == Content.TableRowValue {
+        self.init(
+            content: content(),
+            header: EmptyTableRowContent<V>(),
+            footer: EmptyTableRowContent<V>()
+        )
+    }
+}
+
+@resultBuilder
+public struct TableRowBuilder<Value: Identifiable> {
+    public static func buildExpression<Content: TableRowContent>(
+        _ content: Content
+    ) -> Content where Content.TableRowValue == Value {
+        content
+    }
+
+    public static func buildBlock() -> EmptyTableRowContent<Value> {
+        EmptyTableRowContent<Value>()
+    }
+
+    public static func buildBlock<Content: TableRowContent>(
+        _ content: Content
+    ) -> Content where Content.TableRowValue == Value {
+        content
+    }
+}
+
+public struct Table<Value, Rows: TableRowContent, Columns: TableColumnContent>: View, _LayoutNodeConvertible
+where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
+    public typealias Body = Never
+
+    public let rows: Rows
+    public let columns: Columns
+
+    public init(
+        @TableColumnBuilder<Value, Never> columns: () -> Columns,
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) {
+        self.columns = columns()
+        self.rows = rows()
+    }
+
+    public init(
+        of valueType: Value.Type,
+        @TableColumnBuilder<Value, Never> columns: () -> Columns,
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) {
+        _ = valueType
+        self.columns = columns()
+        self.rows = rows()
+    }
+
+    public init(
+        selection: Binding<Value.ID?>,
+        @TableColumnBuilder<Value, Never> columns: () -> Columns,
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) {
+        _ = selection
+        self.columns = columns()
+        self.rows = rows()
+    }
+
+    public init(
+        of valueType: Value.Type,
+        selection: Binding<Value.ID?>,
+        @TableColumnBuilder<Value, Never> columns: () -> Columns,
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) {
+        _ = valueType
+        self.init(selection: selection, columns: columns, rows: rows)
+    }
+
+    public init(
+        selection: Binding<Set<Value.ID>>,
+        @TableColumnBuilder<Value, Never> columns: () -> Columns,
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) {
+        _ = selection
+        self.columns = columns()
+        self.rows = rows()
+    }
+
+    public init(
+        of valueType: Value.Type,
+        selection: Binding<Set<Value.ID>>,
+        @TableColumnBuilder<Value, Never> columns: () -> Columns,
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) {
+        _ = valueType
+        self.init(selection: selection, columns: columns, rows: rows)
+    }
+
+    public init<Data: RandomAccessCollection>(
+        _ data: Data,
+        @TableColumnBuilder<Value, Never> columns: () -> Columns
+    ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element {
+        self.rows = TableForEachContent(data)
+        self.columns = columns()
+    }
+
+    public init<Data: RandomAccessCollection>(
+        _ data: Data,
+        selection: Binding<Value.ID?>,
+        @TableColumnBuilder<Value, Never> columns: () -> Columns
+    ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element {
+        _ = selection
+        self.rows = TableForEachContent(data)
+        self.columns = columns()
+    }
+
+    public init<Data: RandomAccessCollection>(
+        _ data: Data,
+        selection: Binding<Set<Value.ID>>,
+        @TableColumnBuilder<Value, Never> columns: () -> Columns
+    ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element {
+        _ = selection
+        self.rows = TableForEachContent(data)
+        self.columns = columns()
+    }
+
+    public init<Data: RandomAccessCollection, Sort: SortComparator>(
+        _ data: Data,
+        sortOrder: Binding<[Sort]>,
+        @TableColumnBuilder<Value, Sort> columns: () -> Columns
+    ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element, Data.Element == Sort.Compared {
+        _ = sortOrder
+        self.rows = TableForEachContent(data)
+        self.columns = columns()
+    }
+
+    public init<Data: RandomAccessCollection, Sort: SortComparator>(
+        _ data: Data,
+        selection: Binding<Value.ID?>,
+        sortOrder: Binding<[Sort]>,
+        @TableColumnBuilder<Value, Sort> columns: () -> Columns
+    ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element, Data.Element == Sort.Compared {
+        _ = selection
+        _ = sortOrder
+        self.rows = TableForEachContent(data)
+        self.columns = columns()
+    }
+
+    public init<Data: RandomAccessCollection, Sort: SortComparator>(
+        _ data: Data,
+        selection: Binding<Set<Value.ID>>,
+        sortOrder: Binding<[Sort]>,
+        @TableColumnBuilder<Value, Sort> columns: () -> Columns
+    ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element, Data.Element == Sort.Compared {
+        _ = selection
+        _ = sortOrder
+        self.rows = TableForEachContent(data)
+        self.columns = columns()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        _ = environment
+        return .empty
+    }
+}
+
+public struct TableStyleConfiguration {
+    public init() {}
+}
+
+public protocol TableStyle {
+    associatedtype Body: View
+    @ViewBuilder func makeBody(configuration: Self.Configuration) -> Self.Body
+    typealias Configuration = TableStyleConfiguration
+}
+
+public struct BorderedTableStyle: TableStyle {
+    public let alternatesRowBackgrounds: Bool
+
+    public init() {
+        self.alternatesRowBackgrounds = false
+    }
+
+    public init(alternatesRowBackgrounds: Bool) {
+        self.alternatesRowBackgrounds = alternatesRowBackgrounds
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        _ = configuration
+        return EmptyView()
+    }
+}
+
+extension TableStyle where Self == BorderedTableStyle {
+    public static var bordered: BorderedTableStyle { BorderedTableStyle() }
+}
+
+extension View {
+    public func tableStyle<S: TableStyle>(_ style: S) -> some View {
+        _ = style
+        return self
+    }
+}

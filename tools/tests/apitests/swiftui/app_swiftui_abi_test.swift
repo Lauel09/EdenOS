@@ -286,6 +286,33 @@ private struct CustomPrimitiveButtonStyle: PrimitiveButtonStyle {
     }
 }
 
+private struct TableSampleItem: Identifiable, Hashable, Comparable {
+    let id: Int
+    let name: String
+    let size: Int
+    static func < (lhs: TableSampleItem, rhs: TableSampleItem) -> Bool {
+        lhs.size < rhs.size
+    }
+}
+
+private struct TestIntParseStrategy: ParseStrategy {
+    func parse(_ value: String) throws -> Int {
+        Int(value) ?? 0
+    }
+}
+
+private struct TestIntFormatStyle: ParseableFormatStyle {
+    var parseStrategy: TestIntParseStrategy { TestIntParseStrategy() }
+    func format(_ value: Int) -> String { "\(value)" }
+}
+
+private func isListStyleType<S: ListStyle>(_ _: S.Type) -> Bool { true }
+private func isTextFieldStyleType<S: TextFieldStyle>(_ _: S.Type) -> Bool { true }
+private func isTableStyleType<S: TableStyle>(_ _: S.Type) -> Bool { true }
+private func isTableRowContentType<R: TableRowContent>(_ _: R.Type) -> Bool { true }
+private func isDynamicTableRowContentType<R: DynamicTableRowContent>(_ _: R.Type) -> Bool { true }
+private func isTableColumnContentType<C: TableColumnContent>(_ _: C.Type) -> Bool { true }
+
 @main
 struct AppSwiftUIABITest {
     static func main() {
@@ -901,6 +928,178 @@ struct AppSwiftUIABITest {
               checkIsView(tapViewDouble) &&
               checkIsView(simTapView) &&
               checkIsView(simDragView))
+
+        // 27. Table, TableColumn, Section, List, ForEach & TextField (APP-COTEDITOR-SWIFTUI-ABI-11)
+        let sampleItems = [
+            TableSampleItem(id: 1, name: "Alpha", size: 120),
+            TableSampleItem(id: 2, name: "Beta", size: 64),
+        ]
+
+        // 27a. Section (View + TableRowContent)
+        var secExpanded = true
+        let secExpandedBinding = Binding<Bool>(get: { secExpanded }, set: { secExpanded = $0 })
+        let secPlain = Section { Text("Body") }
+        let secTitle = Section("Header") { Text("Body") }
+        let secHeaderFooter = Section {
+            Text("Body")
+        } header: {
+            Text("H")
+        } footer: {
+            Text("F")
+        }
+        let secCollapsible = Section(isExpanded: secExpandedBinding) {
+            Text("Body")
+        } header: {
+            Text("Collapsible")
+        }
+        check("section_view_conformances",
+              checkIsView(secPlain) &&
+              checkIsView(secTitle) &&
+              checkIsView(secHeaderFooter) &&
+              checkIsView(secCollapsible) &&
+              isViewType(Section<EmptyView, Text, EmptyView>.self))
+
+        // 27b. List + PlainListStyle + BorderedListStyle
+        var multiSel: Set<Int> = [1]
+        var optSel: Int? = 2
+        var reqSel: Int = 1
+        let multiSelBinding = Binding<Set<Int>>(get: { multiSel }, set: { multiSel = $0 })
+        let optSelBinding = Binding<Int?>(get: { optSel }, set: { optSel = $0 })
+        let reqSelBinding = Binding<Int>(get: { reqSel }, set: { reqSel = $0 })
+
+        let listMulti = List(selection: multiSelBinding) {
+            Section("Items") {
+                ForEach(sampleItems) { item in
+                    Text(item.name)
+                }
+            }
+        }.listStyle(PlainListStyle())
+        let listOpt = List(selection: optSelBinding) {
+            Text("Single")
+        }.listStyle(BorderedListStyle(alternatesRowBackgrounds: true))
+        let listReq = List(selection: reqSelBinding) {
+            Text("Required")
+        }.listStyle(.plain)
+        let listPlain = List {
+            Text("NoSel")
+        }
+        check("list_and_styles",
+              isViewType(List<Int, Text>.self) &&
+              isListStyleType(PlainListStyle.self) &&
+              isListStyleType(BorderedListStyle.self) &&
+              checkIsView(listMulti) &&
+              checkIsView(listOpt) &&
+              checkIsView(listReq) &&
+              checkIsView(listPlain))
+
+        // 27c. TextField + TextFieldStyle + PlainTextFieldStyle
+        var tfText = "hello"
+        var tfInt = 42
+        var tfOptInt: Int? = 7
+        let tfTextBinding = Binding<String>(get: { tfText }, set: { tfText = $0 })
+        let tfIntBinding = Binding<Int>(get: { tfInt }, set: { tfInt = $0 })
+        let tfOptIntBinding = Binding<Int?>(get: { tfOptInt }, set: { tfOptInt = $0 })
+
+        let tfPrompt = TextField(text: tfTextBinding, prompt: Text("Placeholder")) {
+            Text("Label")
+        }.textFieldStyle(PlainTextFieldStyle())
+        let tfAxis = TextField(text: tfTextBinding, prompt: Text("Multiline"), axis: .vertical) {
+            Text("Notes")
+        }.textFieldStyle(.plain)
+        let tfFormat = TextField(value: tfIntBinding, format: TestIntFormatStyle(), prompt: Text("Count")) {
+            Text("Count")
+        }
+        let tfOptFormat = TextField(value: tfOptIntBinding, format: TestIntFormatStyle(), prompt: Text("Optional")) {
+            Text("Optional")
+        }
+        let tfTitle = TextField("Title", text: tfTextBinding)
+        check("textfield_and_styles",
+              isViewType(TextField<Text>.self) &&
+              isTextFieldStyleType(PlainTextFieldStyle.self) &&
+              checkIsView(tfPrompt) &&
+              checkIsView(tfAxis) &&
+              checkIsView(tfFormat) &&
+              checkIsView(tfOptFormat) &&
+              checkIsView(tfTitle))
+
+        // 27d. Table, TableColumn, TableColumnAlignment, TableRow & BorderedTableStyle
+        check("table_column_alignment_cases",
+              TableColumnAlignment.leading != .center &&
+              TableColumnAlignment.center != .trailing &&
+              TableColumnAlignment.trailing != .automatic)
+
+        var sortOrder: [ComparableComparator<TableSampleItem>] = [ComparableComparator(order: .forward)]
+        let sortOrderBinding = Binding<[ComparableComparator<TableSampleItem>]>(
+            get: { sortOrder },
+            set: { sortOrder = $0 }
+        )
+
+        let tableMultiUnsorted = Table(sampleItems, selection: multiSelBinding) {
+            TableColumn(Text("Name")) { item in
+                Text(item.name)
+            }
+            .width(min: 80, ideal: 120, max: 240)
+            TableColumn(Text("Size")) { item in
+                Text("\(item.size)")
+            }
+            .width(64)
+            .alignment(.trailing)
+        }
+        .tableStyle(BorderedTableStyle())
+
+        let tableSingleSorted = Table(sampleItems, selection: optSelBinding, sortOrder: sortOrderBinding) {
+            TableColumn(Text("Size"), sortUsing: ComparableComparator<TableSampleItem>(order: .forward)) { item in
+                Text("\(item.size)")
+            }
+            .alignment(.center)
+        }
+        .tableStyle(.bordered)
+
+        let tableMultiSorted = Table(sampleItems, selection: multiSelBinding, sortOrder: sortOrderBinding) {
+            TableColumn(Text("Custom"), sortUsing: ComparableComparator<TableSampleItem>(order: .reverse)) { item in
+                Text("\(item.size)")
+            }
+        }
+
+        let tableExplicitRowsSingle = Table(of: TableSampleItem.self, selection: optSelBinding) {
+            TableColumn(Text("Name")) { item in
+                Text(item.name)
+            }
+        } rows: {
+            Section("Group") {
+                ForEach(sampleItems, id: \.id) { item in
+                    TableRow(item)
+                }
+            }
+        }
+
+        let tableExplicitRowsMulti = Table(of: TableSampleItem.self, selection: multiSelBinding) {
+            TableColumn(Text("Name")) { item in
+                Text(item.name)
+            }
+        } rows: {
+            Section {
+                TableRow(sampleItems[0])
+            } header: {
+                Text("Header")
+            }
+        }
+
+        check("table_and_column_conformances",
+              isTableStyleType(BorderedTableStyle.self) &&
+              isTableRowContentType(TableRow<TableSampleItem>.self) &&
+              isTableRowContentType(EmptyTableRowContent<TableSampleItem>.self) &&
+              isTableRowContentType(TableHeaderRowContent<TableSampleItem, Text>.self) &&
+              isTableRowContentType(TableForEachContent<[TableSampleItem]>.self) &&
+              isTableRowContentType(ForEach<[TableSampleItem], Int, TableRow<TableSampleItem>>.self) &&
+              isDynamicTableRowContentType(ForEach<[TableSampleItem], Int, TableRow<TableSampleItem>>.self) &&
+              isTableRowContentType(Section<TableHeaderRowContent<TableSampleItem, Text>, TableRow<TableSampleItem>, EmptyTableRowContent<TableSampleItem>>.self) &&
+              isTableColumnContentType(TableColumn<TableSampleItem, Never, Text, Text>.self) &&
+              checkIsView(tableMultiUnsorted) &&
+              checkIsView(tableSingleSorted) &&
+              checkIsView(tableMultiSorted) &&
+              checkIsView(tableExplicitRowsSingle) &&
+              checkIsView(tableExplicitRowsMulti))
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")
