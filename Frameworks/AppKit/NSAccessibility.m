@@ -4,8 +4,7 @@
 // EdenOS AppKit — Canonical macOS AX wire constants and helpers
 //
 
-#import <Foundation/NSString.h>
-#import <Foundation/NSObject.h>
+#import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSAccessibility.h>
 
@@ -327,9 +326,35 @@ NSString * const NSAccessibilitySelectedChildrenMovedNotification = @"AXSelected
 
 NSString * const NSAccessibilityErrorCodeExceptionInfo = @"NSAccessibilityErrorCode";
 
+NSString * const NSAccessibilityAnnouncementKey = @"AXAnnouncementKey";
+NSString * const NSAccessibilityAnnouncementRequestedNotification = @"AXAnnouncementRequested";
+NSString * const NSAccessibilityPriorityKey = @"AXPriorityKey";
+NSString * const NSAccessibilityLevelIndicatorRole = @"AXLevelIndicator";
+NSString * const NSAccessibilityMarkedMisspelledTextAttribute = @"AXMarkedMisspelled";
+
 void NSAccessibilityPostNotification(id element, NSString *notification) {
     if (!element || !notification) return;
     _NSAccessibilityServerPostNotification(element, notification);
+}
+
+void NSAccessibilityPostNotificationWithUserInfo(id element, NSString *notification, NSDictionary *userInfo) {
+    (void)userInfo;
+    if (!element || !notification) return;
+    _NSAccessibilityServerPostNotification(element, notification);
+}
+
+NSString *NSAccessibilityActionDescription(NSString *action) {
+    if (!action || [action length] == 0) return @"";
+    if ([action isEqualToString:NSAccessibilityPressAction]) return @"press";
+    if ([action isEqualToString:NSAccessibilityIncrementAction]) return @"increment";
+    if ([action isEqualToString:NSAccessibilityDecrementAction]) return @"decrement";
+    if ([action isEqualToString:NSAccessibilityConfirmAction]) return @"confirm";
+    if ([action isEqualToString:NSAccessibilityCancelAction]) return @"cancel";
+    if ([action isEqualToString:NSAccessibilityShowMenuAction]) return @"show menu";
+    if ([action isEqualToString:NSAccessibilityPickAction]) return @"pick";
+    if ([action isEqualToString:NSAccessibilityRaiseAction]) return @"raise";
+    if ([action isEqualToString:NSAccessibilityDeleteAction]) return @"delete";
+    return action;
 }
 
 NSString *const NSAccessibilityRoleDescription(NSString *role, NSString *subrole) {
@@ -381,3 +406,133 @@ id NSAccessibilityUnignoredAncestor(id element) {
     }
     return nil;
 }
+
+@implementation NSAccessibilityCustomAction
+
+@synthesize name = _name;
+@synthesize handler = _handler;
+@synthesize target = _target;
+@synthesize selector = _selector;
+
+- (instancetype)initWithName:(NSString *)name handler:(BOOL (^)(void))handler {
+    self = [super init];
+    if (self != nil) {
+        _name = [name copy];
+        _handler = [handler copy];
+        _target = nil;
+        _selector = NULL;
+    }
+    return self;
+}
+
+- (instancetype)initWithName:(NSString *)name target:(id<NSObject>)target selector:(SEL)selector {
+    self = [super init];
+    if (self != nil) {
+        _name = [name copy];
+        _handler = nil;
+        _target = target;
+        _selector = selector;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_name release];
+    [_handler release];
+    [super dealloc];
+}
+
+@end
+
+@implementation NSAccessibilityElement
+
+@synthesize accessibilityRole = _accessibilityRole;
+@synthesize accessibilityLabel = _accessibilityLabel;
+@synthesize accessibilityParent = _accessibilityParent;
+
++ (id)accessibilityElementWithRole:(NSString *)role
+                             frame:(NSRect)frame
+                             label:(NSString *)label
+                            parent:(id)parent {
+    NSAccessibilityElement *element = [[[self alloc] init] autorelease];
+    [element setAccessibilityRole:role];
+    [element setAccessibilityFrame:frame];
+    [element setAccessibilityLabel:label];
+    [element setAccessibilityParent:parent];
+    return element;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self != nil) {
+        _accessibilityRole = nil;
+        _accessibilityLabel = nil;
+        _accessibilityParent = nil;
+        _accessibilityChildren = nil;
+        _accessibilityFrame = NSZeroRect;
+        _accessibilityFrameInParentSpace = NSZeroRect;
+        _hasFrameInParentSpace = NO;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_accessibilityRole release];
+    [_accessibilityLabel release];
+    [_accessibilityChildren release];
+    [super dealloc];
+}
+
+- (NSArray *)accessibilityChildren {
+    if (_accessibilityChildren == nil) {
+        return nil;
+    }
+    return [[_accessibilityChildren copy] autorelease];
+}
+
+- (void)setAccessibilityChildren:(NSArray *)children {
+    NSMutableArray *next = (children != nil) ? [children mutableCopy] : nil;
+    [_accessibilityChildren release];
+    _accessibilityChildren = next;
+}
+
+- (void)accessibilityAddChildElement:(NSAccessibilityElement *)childElement {
+    if (childElement == nil) {
+        return;
+    }
+    if (_accessibilityChildren == nil) {
+        _accessibilityChildren = [[NSMutableArray alloc] init];
+    }
+    [_accessibilityChildren addObject:childElement];
+    [childElement setAccessibilityParent:self];
+}
+
+- (NSRect)accessibilityFrame {
+    if (_hasFrameInParentSpace) {
+        if (_accessibilityParent != nil &&
+            [_accessibilityParent respondsToSelector:@selector(accessibilityFrame)]) {
+            NSRect parentFrame = [_accessibilityParent accessibilityFrame];
+            return NSMakeRect(parentFrame.origin.x + _accessibilityFrameInParentSpace.origin.x,
+                              parentFrame.origin.y + _accessibilityFrameInParentSpace.origin.y,
+                              _accessibilityFrameInParentSpace.size.width,
+                              _accessibilityFrameInParentSpace.size.height);
+        }
+        return NSZeroRect;
+    }
+    return _accessibilityFrame;
+}
+
+- (void)setAccessibilityFrame:(NSRect)frame {
+    _accessibilityFrame = frame;
+}
+
+- (NSRect)accessibilityFrameInParentSpace {
+    return _accessibilityFrameInParentSpace;
+}
+
+- (void)setAccessibilityFrameInParentSpace:(NSRect)frame {
+    _accessibilityFrameInParentSpace = frame;
+    _hasFrameInParentSpace = !NSIsEmptyRect(frame);
+}
+
+@end

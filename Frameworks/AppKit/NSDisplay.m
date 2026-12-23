@@ -387,6 +387,7 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [_cancelButton setTarget:self];
     [_cancelButton setAction:@selector(cancel:)];
     [_cancelButton setBezelStyle:NSRoundedBezelStyle];
+    [_cancelButton setKeyEquivalent:@"\033"];
     [content addSubview:_cancelButton];
 
     [self setDefaultButtonCell:[_okButton cell]];
@@ -455,15 +456,61 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
 }
 
 - (BOOL)_fileMatchesAllowedTypes:(NSString *)filename {
+    if ([_client respondsToSelector:@selector(allowsOtherFileTypes)] &&
+        [_client allowsOtherFileTypes])
+        return YES;
     NSArray *allowed = [_client allowedFileTypes];
+    if ((allowed == nil || [allowed count] == 0) &&
+        [_client respondsToSelector:@selector(allowedContentTypes)]) {
+        allowed = [_client performSelector:@selector(allowedContentTypes)];
+    }
     if (allowed == nil || [allowed count] == 0)
         return YES;
     NSString *ext = [[filename pathExtension] lowercaseString];
-    for (NSString *t in allowed) {
-        NSString *lt = [t lowercaseString];
+    for (id item in allowed) {
+        NSString *token = nil;
+        NSString *prefExt = nil;
+        if ([item isKindOfClass:[NSString class]]) {
+            token = (NSString *)item;
+        } else {
+            if ([item respondsToSelector:@selector(identifier)])
+                token = [item performSelector:@selector(identifier)];
+            if ([item respondsToSelector:@selector(preferredFilenameExtension)])
+                prefExt = [item performSelector:@selector(preferredFilenameExtension)];
+        }
+        if (prefExt != nil && [prefExt length] > 0 &&
+            [[prefExt lowercaseString] isEqualToString:ext])
+            return YES;
+        if (token == nil)
+            continue;
+        NSString *lt = [token lowercaseString];
+        if ([lt length] == 0 || [lt isEqualToString:@"*"] || [lt isEqualToString:@".*"] ||
+            [lt isEqualToString:@"public.data"] || [lt isEqualToString:@"public.item"] ||
+            [lt isEqualToString:@"public.content"] ||
+            [lt isEqualToString:@"public.composite-content"])
+            return YES;
         if ([lt isEqualToString:ext])
             return YES;
         if ([lt hasPrefix:@"."] && [[lt substringFromIndex:1] isEqualToString:ext])
+            return YES;
+        if (([lt isEqualToString:@"public.plain-text"] || [lt isEqualToString:@"public.text"]) &&
+            ([ext isEqualToString:@"txt"] || [ext isEqualToString:@"text"] ||
+             [ext isEqualToString:@"md"] || [ext isEqualToString:@"log"]))
+            return YES;
+        if ([lt isEqualToString:@"public.png"] && [ext isEqualToString:@"png"])
+            return YES;
+        if (([lt isEqualToString:@"public.jpeg"] || [lt isEqualToString:@"public.jpg"]) &&
+            ([ext isEqualToString:@"jpg"] || [ext isEqualToString:@"jpeg"]))
+            return YES;
+        if (([lt isEqualToString:@"com.adobe.pdf"] || [lt isEqualToString:@"public.pdf"]) &&
+            [ext isEqualToString:@"pdf"])
+            return YES;
+        if ([lt isEqualToString:@"public.json"] && [ext isEqualToString:@"json"])
+            return YES;
+        if ([lt isEqualToString:@"public.xml"] && [ext isEqualToString:@"xml"])
+            return YES;
+        if ([lt isEqualToString:@"public.html"] &&
+            ([ext isEqualToString:@"html"] || [ext isEqualToString:@"htm"]))
             return YES;
     }
     return NO;
@@ -475,6 +522,7 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     NSArray *names;
     NSUInteger i, count;
     BOOL allowFiles = _saveMode || ![_client isKindOfClass:[NSOpenPanel class]] || [(NSOpenPanel *)_client canChooseFiles];
+    BOOL showHidden = [_client respondsToSelector:@selector(showsHiddenFiles)] && [_client showsHiddenFiles];
 
     directory = [directory stringByStandardizingPath];
     [directory retain];
@@ -490,7 +538,7 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
         NSString *full;
         BOOL isDir = NO;
 
-        if ([name hasPrefix:@"."])
+        if (!showHidden && [name hasPrefix:@"."])
             continue;
         full = [_directory stringByAppendingPathComponent:name];
         if ([[NSFileManager defaultManager] fileExistsAtPath:full isDirectory:&isDir] && isDir)
@@ -544,6 +592,34 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     }
 }
 
+- (void)cancelOperation:(id)sender {
+    [self cancel:sender];
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if ([event type] == NSKeyDown) {
+        NSString *chars = [event charactersIgnoringModifiers];
+        unsigned short kc = [event keyCode];
+        NSUInteger mods = [event modifierFlags];
+        if (kc == 0x35 || ([chars length] == 1 && [chars characterAtIndex:0] == 0x1B) ||
+            ((mods & NSCommandKeyMask) && [chars isEqualToString:@"."])) {
+            [self cancel:self];
+            return YES;
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+
+- (void)keyDown:(NSEvent *)event {
+    NSString *chars = [event charactersIgnoringModifiers];
+    unsigned short kc = [event keyCode];
+    if (kc == 0x35 || ([chars length] == 1 && [chars characterAtIndex:0] == 0x1B)) {
+        [self cancel:self];
+        return;
+    }
+    [super keyDown:event];
+}
+
 - (void)accept:(id)sender {
     NSString *name = [_nameField stringValue];
     NSString *path;
@@ -578,8 +654,10 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
                 [_client _setActiveW10Panel:nil];
                 if (_isSheet)
                     [NSApp endSheet:self returnCode:NSOKButton];
-                else
+                else {
                     [NSApp stopModalWithCode:NSOKButton];
+                    [self orderOut:nil];
+                }
                 return;
             }
         }
@@ -594,8 +672,10 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
             [_client _setActiveW10Panel:nil];
             if (_isSheet)
                 [NSApp endSheet:self returnCode:NSOKButton];
-            else
+            else {
                 [NSApp stopModalWithCode:NSOKButton];
+                [self orderOut:nil];
+            }
         }
         return;
     }
@@ -614,8 +694,10 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
             [_client _setActiveW10Panel:nil];
             if (_isSheet)
                 [NSApp endSheet:self returnCode:NSOKButton];
-            else
+            else {
                 [NSApp stopModalWithCode:NSOKButton];
+                [self orderOut:nil];
+            }
             return;
         }
         [self loadDirectory:path];
@@ -633,8 +715,10 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [_client _setActiveW10Panel:nil];
     if (_isSheet)
         [NSApp endSheet:self returnCode:NSOKButton];
-    else
+    else {
         [NSApp stopModalWithCode:NSOKButton];
+        [self orderOut:nil];
+    }
 }
 
 - (void)cancel:(id)sender {
@@ -642,8 +726,10 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [_client _setActiveW10Panel:nil];
     if (_isSheet)
         [NSApp endSheet:self returnCode:NSCancelButton];
-    else
+    else {
         [NSApp stopModalWithCode:NSCancelButton];
+        [self orderOut:nil];
+    }
 }
 
 - (int)runModal {
@@ -911,8 +997,10 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
         /* A20: button down/up also move the pointer (menu tracking reads
          * +mouseLocation from the press point before any move event). */
         if(_type == NSMouseMoved || _type == NSLeftMouseDragged || _type == NSRightMouseDragged ||
+           _type == NSOtherMouseDragged ||
            _type == NSLeftMouseDown || _type == NSLeftMouseUp ||
-           _type == NSRightMouseDown || _type == NSRightMouseUp) {
+           _type == NSRightMouseDown || _type == NSRightMouseUp ||
+           _type == NSOtherMouseDown || _type == NSOtherMouseUp) {
             /* Apple: +[NSEvent mouseLocation] is in screen coordinates, while
              * an event's location is in its window's base coordinates. */
             NSWindow *eventWindow = [result window];
@@ -1122,10 +1210,11 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
 }
 
 -(int)openPanel:(NSOpenPanel *)openPanel runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
+   if (types != nil && [types count] > 0 && [[openPanel allowedFileTypes] count] == 0)
+      [openPanel setAllowedFileTypes:types];
    W10FilePanel *panel=[[W10FilePanel alloc] initWithClient:openPanel saveMode:NO directory:directory file:file];
    int result;
 
-   (void)types;
    result=[panel runModal];
    [panel release];
    return result;

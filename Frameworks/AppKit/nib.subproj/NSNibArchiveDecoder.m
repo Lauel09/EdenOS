@@ -362,11 +362,27 @@ static BOOL d1_bool(D1ValueEntry *v, const unsigned char *p) {
     /* Decode archived Auto Layout metadata for NSView instances after caching
      * the view so self-referential NSLayoutConstraint items resolve cleanly. */
     if ([object isKindOfClass:[NSView class]]) {
-        D1ValueEntry *tamic = [self _valueOfObject:idx forKey:@"NSViewTranslatesAutoresizingMaskIntoConstraints"];
-        if (tamic != NULL &&
-            [object respondsToSelector:@selector(setTranslatesAutoresizingMaskIntoConstraints:)]) {
-            [(NSView *)object setTranslatesAutoresizingMaskIntoConstraints:
-                d1_bool(tamic, _archive.data + tamic->offset)];
+        if ([object respondsToSelector:@selector(setTranslatesAutoresizingMaskIntoConstraints:)]) {
+            D1ValueEntry *noTamic = [self
+                _valueOfObject:idx
+                        forKey:@"NSViewDoesNotTranslateAutoresizingMaskIntoConstraints"];
+            if (noTamic == NULL) {
+                noTamic = [self _valueOfObject:idx forKey:@"NSDoNotTranslateAutoresizingMask"];
+            }
+            if (noTamic != NULL) {
+                [(NSView *)object
+                    setTranslatesAutoresizingMaskIntoConstraints:!d1_bool(
+                        noTamic, _archive.data + noTamic->offset)];
+            } else {
+                D1ValueEntry *tamic =
+                    [self _valueOfObject:idx
+                                  forKey:@"NSViewTranslatesAutoresizingMaskIntoConstraints"];
+                if (tamic != NULL) {
+                    [(NSView *)object
+                        setTranslatesAutoresizingMaskIntoConstraints:d1_bool(
+                            tamic, _archive.data + tamic->offset)];
+                }
+            }
         }
         D1ValueEntry *cv = [self _valueOfObject:idx forKey:@"NSViewConstraints"];
         if (cv != NULL && cv->type == 10) {

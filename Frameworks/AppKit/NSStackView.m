@@ -10,10 +10,53 @@
 
 #import <AppKit/NSStackView.h>
 #import <AppKit/NSLayoutGuide.h>
+#import <objc/runtime.h>
 #include <float.h>
 #include <math.h>
 
 const CGFloat NSStackViewSpacingUseDefault = (CGFloat)FLT_MAX;
+
+@interface NSStackViewContainer : NSView
+@end
+
+static char kEdenStackViewContainerViewsKey;
+
+@implementation NSStackViewContainer (EdenStackViewCoding)
+
+- (NSArray *)_edenNonDroppedViews {
+    return (NSArray *)objc_getAssociatedObject(self, &kEdenStackViewContainerViewsKey);
+}
+
+- (void)_setEdenNonDroppedViews:(NSArray *)views {
+    objc_setAssociatedObject(self, &kEdenStackViewContainerViewsKey, views,
+                             OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self != nil && [coder allowsKeyedCoding]) {
+        id views = [coder decodeObjectForKey:@"NSStackViewContainerNonDroppedViews"];
+        if (![views isKindOfClass:[NSArray class]]) {
+            views = [coder decodeObjectForKey:@"NSStackViewContainerViews"];
+        }
+        if ([views isKindOfClass:[NSArray class]]) {
+            [self _setEdenNonDroppedViews:(NSArray *)views];
+        }
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeRect:[self frame] forKey:@"NSFrame"];
+        NSArray *views = [self _edenNonDroppedViews];
+        if (views != nil) {
+            [coder encodeObject:views forKey:@"NSStackViewContainerNonDroppedViews"];
+        }
+    }
+}
+
+@end
 
 @implementation NSStackView
 
@@ -47,12 +90,142 @@ const CGFloat NSStackViewSpacingUseDefault = (CGFloat)FLT_MAX;
     return self;
 }
 
+- (void)_edenAddDecodedViews:(id)obj inGravity:(NSStackViewGravity)gravity {
+    NSArray *views = nil;
+    if ([obj isKindOfClass:[NSStackViewContainer class]]) {
+        views = [(NSStackViewContainer *)obj _edenNonDroppedViews];
+    } else if ([obj isKindOfClass:[NSArray class]]) {
+        views = (NSArray *)obj;
+    }
+    if (views == nil) {
+        return;
+    }
+    for (NSUInteger i = 0, n = [views count]; i < n; i++) {
+        id item = [views objectAtIndex:i];
+        if ([item isKindOfClass:[NSView class]] && item != self &&
+            ![item isKindOfClass:[NSStackViewContainer class]]) {
+            [self addView:(NSView *)item inGravity:gravity];
+        }
+    }
+}
+
 - (id)initWithCoder:(NSCoder *)coder {
     self = [super initWithCoder:coder];
     if (self != nil) {
         [self _edenInitStackDefaults];
+        if ([coder allowsKeyedCoding]) {
+            if ([coder containsValueForKey:@"NSStackViewOrientation"]) {
+                _orientation =
+                    (NSUserInterfaceLayoutOrientation)[coder decodeIntegerForKey:@"NSStackViewOrientation"];
+                _alignment = (_orientation == NSUserInterfaceLayoutOrientationVertical)
+                                 ? NSLayoutAttributeCenterX
+                                 : NSLayoutAttributeCenterY;
+            }
+            if ([coder containsValueForKey:@"NSStackViewAlignment"]) {
+                _alignment = (NSLayoutAttribute)[coder decodeIntegerForKey:@"NSStackViewAlignment"];
+            }
+            if ([coder containsValueForKey:@"NSStackViewdistribution"]) {
+                _distribution =
+                    (NSStackViewDistribution)[coder decodeIntegerForKey:@"NSStackViewdistribution"];
+            } else if ([coder containsValueForKey:@"NSStackViewDistribution"]) {
+                _distribution =
+                    (NSStackViewDistribution)[coder decodeIntegerForKey:@"NSStackViewDistribution"];
+            } else if ([coder containsValueForKey:@"NSStackViewHasEqualSpacing"] &&
+                       [coder decodeBoolForKey:@"NSStackViewHasEqualSpacing"]) {
+                _distribution = NSStackViewDistributionEqualSpacing;
+            }
+            if ([coder containsValueForKey:@"NSStackViewSpacing"]) {
+                _spacing = (CGFloat)[coder decodeDoubleForKey:@"NSStackViewSpacing"];
+            }
+            if ([coder containsValueForKey:@"NSStackViewEdgeInsets.top"]) {
+                _edgeInsets.top = (CGFloat)[coder decodeDoubleForKey:@"NSStackViewEdgeInsets.top"];
+            }
+            if ([coder containsValueForKey:@"NSStackViewEdgeInsets.left"]) {
+                _edgeInsets.left = (CGFloat)[coder decodeDoubleForKey:@"NSStackViewEdgeInsets.left"];
+            }
+            if ([coder containsValueForKey:@"NSStackViewEdgeInsets.bottom"]) {
+                _edgeInsets.bottom =
+                    (CGFloat)[coder decodeDoubleForKey:@"NSStackViewEdgeInsets.bottom"];
+            }
+            if ([coder containsValueForKey:@"NSStackViewEdgeInsets.right"]) {
+                _edgeInsets.right =
+                    (CGFloat)[coder decodeDoubleForKey:@"NSStackViewEdgeInsets.right"];
+            }
+            _detachesHiddenViews = [coder containsValueForKey:@"NSStackViewDetachesHiddenViews"]
+                                       ? [coder decodeBoolForKey:@"NSStackViewDetachesHiddenViews"]
+                                       : NO;
+            if ([coder containsValueForKey:@"NSStackViewHorizontalHugging"]) {
+                _huggingH = [coder decodeFloatForKey:@"NSStackViewHorizontalHugging"];
+            }
+            if ([coder containsValueForKey:@"NSStackViewVerticalHugging"]) {
+                _huggingV = [coder decodeFloatForKey:@"NSStackViewVerticalHugging"];
+            }
+            if ([coder containsValueForKey:@"NSStackViewHorizontalClippingResistance"]) {
+                _clippingH = [coder decodeFloatForKey:@"NSStackViewHorizontalClippingResistance"];
+            }
+            if ([coder containsValueForKey:@"NSStackViewVerticalClippingResistance"]) {
+                _clippingV = [coder decodeFloatForKey:@"NSStackViewVerticalClippingResistance"];
+            }
+
+            id beg = [coder decodeObjectForKey:@"NSStackViewBeginningContainer"];
+            id mid = [coder decodeObjectForKey:@"NSStackViewMiddleContainer"];
+            id end = [coder decodeObjectForKey:@"NSStackViewEndContainer"];
+            if (beg != nil || mid != nil || end != nil) {
+                [self _edenAddDecodedViews:beg inGravity:NSStackViewGravityLeading];
+                [self _edenAddDecodedViews:mid inGravity:NSStackViewGravityCenter];
+                [self _edenAddDecodedViews:end inGravity:NSStackViewGravityTrailing];
+            } else {
+                id arr = [coder decodeObjectForKey:@"NSStackViewArrangedSubviews"];
+                if (arr == nil) {
+                    arr = [coder decodeObjectForKey:@"NSStackViewViews"];
+                }
+                if (arr != nil) {
+                    [self _edenAddDecodedViews:arr inGravity:NSStackViewGravityLeading];
+                } else {
+                    NSArray *subs = [[self subviews] copy];
+                    [self _edenAddDecodedViews:subs inGravity:NSStackViewGravityLeading];
+                    [subs release];
+                }
+            }
+            [self _invalidateStackConstraints];
+        }
     }
     return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if (![coder allowsKeyedCoding]) {
+        return;
+    }
+    [coder encodeRect:[self frame] forKey:@"NSFrame"];
+    [coder encodeInteger:_orientation forKey:@"NSStackViewOrientation"];
+    [coder encodeInteger:_alignment forKey:@"NSStackViewAlignment"];
+    [coder encodeInteger:_distribution forKey:@"NSStackViewdistribution"];
+    [coder encodeDouble:(double)_spacing forKey:@"NSStackViewSpacing"];
+    [coder encodeDouble:(double)_edgeInsets.top forKey:@"NSStackViewEdgeInsets.top"];
+    [coder encodeDouble:(double)_edgeInsets.left forKey:@"NSStackViewEdgeInsets.left"];
+    [coder encodeDouble:(double)_edgeInsets.bottom forKey:@"NSStackViewEdgeInsets.bottom"];
+    [coder encodeDouble:(double)_edgeInsets.right forKey:@"NSStackViewEdgeInsets.right"];
+    [coder encodeBool:_detachesHiddenViews forKey:@"NSStackViewDetachesHiddenViews"];
+    [coder encodeFloat:_huggingH forKey:@"NSStackViewHorizontalHugging"];
+    [coder encodeFloat:_huggingV forKey:@"NSStackViewVerticalHugging"];
+    [coder encodeFloat:_clippingH forKey:@"NSStackViewHorizontalClippingResistance"];
+    [coder encodeFloat:_clippingV forKey:@"NSStackViewVerticalClippingResistance"];
+    if ([_leadingViews count] > 0) {
+        NSStackViewContainer *c = [[[NSStackViewContainer alloc] initWithFrame:NSZeroRect] autorelease];
+        [c _setEdenNonDroppedViews:_leadingViews];
+        [coder encodeObject:c forKey:@"NSStackViewBeginningContainer"];
+    }
+    if ([_centerViews count] > 0) {
+        NSStackViewContainer *c = [[[NSStackViewContainer alloc] initWithFrame:NSZeroRect] autorelease];
+        [c _setEdenNonDroppedViews:_centerViews];
+        [coder encodeObject:c forKey:@"NSStackViewMiddleContainer"];
+    }
+    if ([_trailingViews count] > 0) {
+        NSStackViewContainer *c = [[[NSStackViewContainer alloc] initWithFrame:NSZeroRect] autorelease];
+        [c _setEdenNonDroppedViews:_trailingViews];
+        [coder encodeObject:c forKey:@"NSStackViewEndContainer"];
+    }
 }
 
 - (void)dealloc {

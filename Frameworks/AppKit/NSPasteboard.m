@@ -43,6 +43,7 @@ NSString *const NSPasteboardTypeFileURL = @"public.file-url";
 NSString *const NSPasteboardTypeURL = @"public.url";
 NSString *const NSPasteboardTypeFilePromiseContentType = @"com.apple.pasteboard.promised-file-content-type";
 NSString *const NSPasteboardTypeFilePromiseURL = @"com.apple.pasteboard.promised-file-url";
+NSString *const NSPasteboardTypeMultipleTextSelection = @"com.apple.cocoa.pasteboard.multiple-text-selection";
 
 NSString * const NSColorPboardType=@"NSColorPboardType";
 NSString * const NSFileContentsPboardType=@"NSFileContentsPboardType";

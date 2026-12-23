@@ -7,6 +7,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSRaise.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 NSString * const NSWorkspaceWillPowerOffNotification=@"NSWorkspaceWillPowerOffNotification";
@@ -17,6 +19,10 @@ NSString * const NSWorkspaceDidTerminateApplicationNotification=@"NSWorkspaceDid
 NSString * const NSWorkspaceDidMountNotification=@"NSWorkspaceDidMountNotification";
 NSString * const NSWorkspaceDidUnmountNotification=@"NSWorkspaceDidUnmountNotification";
 NSString * const NSWorkspaceApplicationKey=@"NSWorkspaceApplicationKey";
+NSString * const NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification=@"NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification";
+NSString * const NSWorkspaceActiveSpaceDidChangeNotification=@"NSWorkspaceActiveSpaceDidChangeNotification";
+NSString * const NSWorkspaceSessionDidBecomeActiveNotification=@"NSWorkspaceSessionDidBecomeActiveNotification";
+NSString * const NSWorkspaceSessionDidResignActiveNotification=@"NSWorkspaceSessionDidResignActiveNotification";
 
 NSString * const NSWorkspaceRecycleOperation=@"NSWorkspaceRecycleOperation";
 
@@ -24,6 +30,75 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
 
 @interface NSRunningApplication : NSObject
 + (NSRunningApplication *)runningApplicationWithProcessIdentifier:(pid_t)pid;
+@end
+
+@implementation NSWorkspaceOpenConfiguration
+
+@synthesize promptsUserIfNeeded = _promptsUserIfNeeded;
+@synthesize addsToRecentItems = _addsToRecentItems;
+@synthesize activates = _activates;
+@synthesize hides = _hides;
+@synthesize hidesOthers = _hidesOthers;
+@synthesize forPrinting = _forPrinting;
+@synthesize createsNewApplicationInstance = _createsNewApplicationInstance;
+@synthesize allowsRunningApplicationSubstitution = _allowsRunningApplicationSubstitution;
+@synthesize arguments = _arguments;
+@synthesize environment = _environment;
+@synthesize appleEvent = _appleEvent;
+@synthesize architecture = _architecture;
+@synthesize requiresUniversalLinks = _requiresUniversalLinks;
+
++ (instancetype)configuration {
+   return [[[self alloc] init] autorelease];
+}
+
+- (instancetype)init {
+   self = [super init];
+   if (self != nil) {
+      _promptsUserIfNeeded = YES;
+      _addsToRecentItems = YES;
+      _activates = YES;
+      _hides = NO;
+      _hidesOthers = NO;
+      _forPrinting = NO;
+      _createsNewApplicationInstance = NO;
+      _allowsRunningApplicationSubstitution = YES;
+      _arguments = [[NSArray alloc] init];
+      _environment = [[NSDictionary alloc] init];
+      _appleEvent = nil;
+      _architecture = CPU_TYPE_ANY;
+      _requiresUniversalLinks = NO;
+   }
+   return self;
+}
+
+- (void)dealloc {
+   [_arguments release];
+   [_environment release];
+   [_appleEvent release];
+   [super dealloc];
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+   NSWorkspaceOpenConfiguration *copy = [[[self class] allocWithZone:zone] init];
+   if (copy != nil) {
+      copy.promptsUserIfNeeded = _promptsUserIfNeeded;
+      copy.addsToRecentItems = _addsToRecentItems;
+      copy.activates = _activates;
+      copy.hides = _hides;
+      copy.hidesOthers = _hidesOthers;
+      copy.forPrinting = _forPrinting;
+      copy.createsNewApplicationInstance = _createsNewApplicationInstance;
+      copy.allowsRunningApplicationSubstitution = _allowsRunningApplicationSubstitution;
+      copy.arguments = _arguments;
+      copy.environment = _environment;
+      copy.appleEvent = _appleEvent;
+      copy.architecture = _architecture;
+      copy.requiresUniversalLinks = _requiresUniversalLinks;
+   }
+   return copy;
+}
+
 @end
 
 @implementation NSWorkspace
@@ -186,14 +261,166 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
    return 0;
 }
 
--(NSString *)absolutePathForAppBundleWithIdentifier:(NSString *)identifier {
-   NSInvalidAbstractInvocation();
-   return 0;
+static NSString *_edenBundleIdentifierAtAppPath(NSString *appPath) {
+   if (appPath == nil || [appPath length] == 0) {
+      return nil;
+   }
+   NSFileManager *fm = [NSFileManager defaultManager];
+   NSString *plistPath = [appPath stringByAppendingPathComponent:@"Contents/Info.plist"];
+   if (![fm fileExistsAtPath:plistPath]) {
+      plistPath = [appPath stringByAppendingPathComponent:@"Info.plist"];
+      if (![fm fileExistsAtPath:plistPath]) {
+         return nil;
+      }
+   }
+   NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+   if (![info isKindOfClass:[NSDictionary class]]) {
+      return nil;
+   }
+   id bid = [info objectForKey:@"CFBundleIdentifier"];
+   return [bid isKindOfClass:[NSString class]] ? (NSString *)bid : nil;
+}
+
+static NSString *_edenCanonicalBundlePath(NSString *appPath) {
+   if (appPath == nil || [appPath length] == 0) {
+      return nil;
+   }
+   char resolved[PATH_MAX];
+   const char *fsPath = [appPath fileSystemRepresentation];
+   if (fsPath != NULL && realpath(fsPath, resolved) != NULL) {
+      return [NSString stringWithUTF8String:resolved];
+   }
+   return [appPath stringByStandardizingPath];
+}
+
+static void _edenAddMatchingBundleURL(NSString *appPath,
+                                      NSString *bundleIdentifier,
+                                      NSMutableArray *results,
+                                      NSMutableSet *seenCanonicalPaths) {
+   if (appPath == nil || [appPath length] == 0) {
+      return;
+   }
+   NSString *canonical = _edenCanonicalBundlePath(appPath);
+   if (canonical == nil || [canonical length] == 0 || [seenCanonicalPaths containsObject:canonical]) {
+      return;
+   }
+   NSString *bid = _edenBundleIdentifierAtAppPath(appPath);
+   if (bid != nil && [bid isEqualToString:bundleIdentifier]) {
+      [seenCanonicalPaths addObject:canonical];
+      NSURL *url = [NSURL fileURLWithPath:appPath];
+      if (url != nil) {
+         [results addObject:url];
+      }
+   }
+}
+
+- (NSArray *)URLsForApplicationsWithBundleIdentifier:(NSString *)bundleIdentifier {
+   if (bundleIdentifier == nil || [bundleIdentifier length] == 0) {
+      return [NSArray array];
+   }
+
+   NSMutableArray *results = [NSMutableArray array];
+   NSMutableSet *seen = [NSMutableSet set];
+   NSFileManager *fm = [NSFileManager defaultManager];
+
+   NSArray *searchDirs = [NSArray arrayWithObjects:
+      @"/Applications",
+      @"/Applications/Utilities",
+      @"/System/Applications",
+      @"/System/Applications/Utilities",
+      @"/System/Library/CoreServices",
+      [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"],
+      nil];
+
+   for (NSString *dir in searchDirs) {
+      NSArray *entries = [fm contentsOfDirectoryAtPath:dir error:nil];
+      if (entries == nil || [entries count] == 0) {
+         continue;
+      }
+      NSArray *sorted = [entries sortedArrayUsingSelector:@selector(compare:)];
+      for (NSString *entry in sorted) {
+         if ([[entry pathExtension] caseInsensitiveCompare:@"app"] != NSOrderedSame) {
+            continue;
+         }
+         NSString *candidate = [dir stringByAppendingPathComponent:entry];
+         _edenAddMatchingBundleURL(candidate, bundleIdentifier, results, seen);
+      }
+   }
+
+   NSBundle *mainBundle = [NSBundle mainBundle];
+   if (mainBundle != nil) {
+      NSString *mainID = [mainBundle bundleIdentifier];
+      NSString *mainPath = [mainBundle bundlePath];
+      if (mainID != nil && [mainID isEqualToString:bundleIdentifier] &&
+          mainPath != nil && [mainPath length] > 0) {
+         NSString *canonical = _edenCanonicalBundlePath(mainPath);
+         if (canonical != nil && [canonical length] > 0 && ![seen containsObject:canonical]) {
+            [seen addObject:canonical];
+            NSURL *url = [NSURL fileURLWithPath:mainPath];
+            if (url != nil) {
+               [results addObject:url];
+            }
+         }
+      }
+   }
+
+   return [NSArray arrayWithArray:results];
+}
+
+- (NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)bundleIdentifier {
+   if (bundleIdentifier == nil || [bundleIdentifier length] == 0) {
+      return nil;
+   }
+   NSArray *urls = [self URLsForApplicationsWithBundleIdentifier:bundleIdentifier];
+   return ([urls count] > 0) ? [urls objectAtIndex:0] : nil;
+}
+
+- (NSString *)absolutePathForAppBundleWithIdentifier:(NSString *)identifier {
+   return [[self URLForApplicationWithBundleIdentifier:identifier] path];
+}
+
+- (NSString *)fullPathForApplication:(NSString *)appName {
+   if (appName == nil || [appName length] == 0) {
+      return nil;
+   }
+
+   NSFileManager *fm = [NSFileManager defaultManager];
+   NSString *expanded = [appName stringByExpandingTildeInPath];
+   if ([expanded isAbsolutePath]) {
+      if ([fm fileExistsAtPath:expanded]) {
+         return expanded;
+      }
+      if ([[expanded pathExtension] caseInsensitiveCompare:@"app"] != NSOrderedSame) {
+         NSString *withExt = [expanded stringByAppendingString:@".app"];
+         if ([fm fileExistsAtPath:withExt]) {
+            return withExt;
+         }
+      }
+      return nil;
+   }
+
+   BOOL hasAppExt = ([[appName pathExtension] caseInsensitiveCompare:@"app"] == NSOrderedSame);
+   NSString *bundleName = hasAppExt ? appName : [appName stringByAppendingString:@".app"];
+   NSArray *searchDirs = [NSArray arrayWithObjects:
+      @"/Applications",
+      @"/Applications/Utilities",
+      @"/System/Applications",
+      @"/System/Applications/Utilities",
+      @"/System/Library/CoreServices",
+      [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"],
+      nil];
+
+   for (NSString *dir in searchDirs) {
+      NSString *candidate = [dir stringByAppendingPathComponent:bundleName];
+      if ([fm fileExistsAtPath:candidate]) {
+         return candidate;
+      }
+   }
+   return nil;
 }
 
 -(NSString *)pathForApplication:(NSString *)application {
-   NSInvalidAbstractInvocation();
-   return 0;
+   return [self fullPathForApplication:application];
 }
 
 -(NSArray *)launchedApplications {
@@ -202,13 +429,23 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
 }
 
 -(BOOL)launchApplication:(NSString *)application {
-   NSInvalidAbstractInvocation();
-   return 0;
+   return [self launchApplication:application showIcon:YES autolaunch:NO];
 }
 
 -(BOOL)launchApplication:(NSString *)application showIcon:(BOOL)showIcon autolaunch:(BOOL)autolaunch {
-   NSInvalidAbstractInvocation();
-   return 0;
+   (void)showIcon;
+   (void)autolaunch;
+   NSString *resolvedPath = [self fullPathForApplication:application];
+   if (resolvedPath == nil || [resolvedPath length] == 0) {
+      return NO;
+   }
+   NSURL *url = [NSURL fileURLWithPath:resolvedPath];
+   NSError *error = nil;
+   NSRunningApplication *app = [self launchApplicationAtURL:url
+                                                    options:0
+                                              configuration:nil
+                                                      error:&error];
+   return (app != nil && error == nil);
 }
 
 - (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url
@@ -273,6 +510,24 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
       return [runningAppClass runningApplicationWithProcessIdentifier:[task processIdentifier]];
    }
    return nil;
+}
+
+- (void)openApplicationAtURL:(NSURL *)applicationURL
+               configuration:(NSWorkspaceOpenConfiguration *)configuration
+           completionHandler:(void (^)(NSRunningApplication *app, NSError *error))completionHandler {
+   NSMutableDictionary *launchConfig = [NSMutableDictionary dictionary];
+   if (configuration != nil && [[configuration arguments] count] > 0) {
+      [launchConfig setObject:[configuration arguments]
+                       forKey:NSWorkspaceLaunchConfigurationArguments];
+   }
+   NSError *error = nil;
+   NSRunningApplication *app = [self launchApplicationAtURL:applicationURL
+                                                    options:0
+                                              configuration:launchConfig
+                                                      error:&error];
+   if (completionHandler != nil) {
+      completionHandler(app, error);
+   }
 }
 
 -(void)findApplications {

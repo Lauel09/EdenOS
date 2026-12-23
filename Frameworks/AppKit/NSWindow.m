@@ -96,6 +96,12 @@ NSString * const NSWindowWillCloseNotification=@"NSWindowWillCloseNotification";
 NSString * const NSWindowWillMoveNotification=@"NSWindowWillMoveNotification";
 NSString * const NSWindowWillStartLiveResizeNotification=@"NSWindowWillStartLiveResizeNotification";
 NSString * const NSWindowDidEndLiveResizeNotification=@"NSWindowDidEndLiveResizeNotification";
+NSString * const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChangeOcclusionStateNotification";
+NSString * const NSWindowDidChangeScreenNotification = @"NSWindowDidChangeScreenNotification";
+NSString * const NSWindowDidEnterFullScreenNotification = @"NSWindowDidEnterFullScreenNotification";
+NSString * const NSWindowDidExitFullScreenNotification = @"NSWindowDidExitFullScreenNotification";
+NSString * const NSWindowWillEnterFullScreenNotification = @"NSWindowWillEnterFullScreenNotification";
+NSString * const NSWindowWillExitFullScreenNotification = @"NSWindowWillExitFullScreenNotification";
 
 NSString * const NSWindowWillAnimateNotification=@"NSWindowWillAnimateNotification";
 NSString * const NSWindowAnimatingNotification=@"NSWindowAnimatingNotification";
@@ -1264,7 +1270,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
                 SLSReleaseRegion(rgn);
             }
         }
-        [self _updateWSState];
+        [self _updateWSStateMovingOrigin:YES];
 
         [_context release];
         _context = nil;
@@ -1317,6 +1323,9 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
     _frame=newFrame;
     _makeSureIsOnAScreen=YES;
+    if (didSize || didMove) {
+        _isZoomed = NO;
+    }
 
     if(didSize) {
         NSSize oldSize = [_backgroundView frame].size;
@@ -1338,7 +1347,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
     // Sync WS to our new geometry & position before redisplaying
     if(tellWS)
-        [self _updateWSStateMovingOrigin:didMove];
+        [self _updateWSStateMovingOrigin:(didMove || didSize)];
 
     // If you setFrame:display:YES before rearranging views with only setFrame:
     // calls (which do not mark the view for display) Cocoa will properly
@@ -1886,6 +1895,8 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(BOOL)isZoomed {
+    if (_isZoomed)
+        return YES;
     NSRect zoomedFrame = [self zoomedFrame];
     return NSEqualRects( _frame, zoomedFrame );
 }
@@ -2868,6 +2879,20 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
      [[_backgroundView hitTest:_mouseDownLocationInWindow] rightMouseDragged:event];
      break;
 
+    case NSOtherMouseDown:
+     _mouseDownLocationInWindow=[event locationInWindow];
+     [[_backgroundView hitTest:[event locationInWindow]] otherMouseDown:event];
+     break;
+
+    case NSOtherMouseUp:
+     [[_backgroundView hitTest:_mouseDownLocationInWindow] otherMouseUp:event];
+     _mouseDownLocationInWindow=NSMakePoint(NAN,NAN);
+     break;
+
+    case NSOtherMouseDragged:
+     [[_backgroundView hitTest:_mouseDownLocationInWindow] otherMouseDragged:event];
+     break;
+
     case NSMouseEntered:
      [[_backgroundView hitTest:[event locationInWindow]] mouseEntered:event];
      break;
@@ -3088,7 +3113,9 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 - (NSRect) zoomedFrame;
 {
     NSScreen *screen = [self screen];
-    NSRect zoomedFrame = [screen visibleFrame];
+    if (screen == nil)
+        screen = [NSScreen mainScreen];
+    NSRect zoomedFrame = (screen != nil) ? [screen visibleFrame] : _frame;
 
     if (_delegate && [_delegate respondsToSelector: @selector(windowWillUseStandardFrame:defaultFrame:)]) {
         zoomedFrame = [_delegate windowWillUseStandardFrame: self defaultFrame: zoomedFrame];
@@ -3101,28 +3128,33 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 }
 
 -(void)zoom:sender {
+    [self _syncFrameFromSkyLight];
     NSRect zoomedFrame = [self zoomedFrame];
-    if (NSEqualRects( _frame, zoomedFrame )) zoomedFrame = _savedFrame;
+    BOOL currentlyZoomed = _isZoomed || NSEqualRects( _frame, zoomedFrame );
+    NSRect targetFrame = currentlyZoomed ? _savedFrame : zoomedFrame;
 
     // Make sure we obey our minimums
     NSSize minSize = [self minSize];
-    if (NSWidth(zoomedFrame) < minSize.width) {
-        zoomedFrame.size.width = minSize.width;
+    if (NSWidth(targetFrame) < minSize.width) {
+        targetFrame.size.width = minSize.width;
     }
-    if (NSHeight(zoomedFrame) < minSize.height) {
-        zoomedFrame.size.height = minSize.height;
+    if (NSHeight(targetFrame) < minSize.height) {
+        targetFrame.size.height = minSize.height;
     }
 
     BOOL shouldZoom = YES;
     if (_delegate && [_delegate respondsToSelector: @selector( windowShouldZoom:toFrame: )]) {
-        shouldZoom = [_delegate windowShouldZoom: self toFrame: zoomedFrame];
+        shouldZoom = [_delegate windowShouldZoom: self toFrame: targetFrame];
     } else if ([self respondsToSelector: @selector( windowShouldZoom:toFrame: )]) {
-        shouldZoom = [self windowShouldZoom: self toFrame: zoomedFrame];
+        shouldZoom = [self windowShouldZoom: self toFrame: targetFrame];
     }
 
     if (shouldZoom) {
-        _savedFrame = [self frame];
-        [self setFrame: zoomedFrame display: YES];
+        if (!currentlyZoomed) {
+            _savedFrame = [self frame];
+        }
+        [self setFrame: targetFrame display: YES];
+        _isZoomed = !currentlyZoomed;
     }
 }
 
@@ -3908,9 +3940,9 @@ void CGNativeBorderFrameWidthsForStyle(unsigned styleMask,CGFloat *top,CGFloat *
 CGRect CGInsetRectForNativeWindowBorder(CGRect frame,unsigned styleMask) {
     CGFloat top, left, bottom, right;
     CGNativeBorderFrameWidthsForStyle(styleMask, &top, &left, &bottom, &right);
-    frame.origin.x += left;
-    frame.origin.y += bottom;
-    frame.size.width -= right;
+    (void)left;
+    (void)bottom;
+    (void)right;
     frame.size.height -= top;
     return frame;
 }
@@ -3918,9 +3950,9 @@ CGRect CGInsetRectForNativeWindowBorder(CGRect frame,unsigned styleMask) {
 CGRect CGOutsetRectForNativeWindowBorder(CGRect frame,unsigned styleMask) {
     CGFloat top, left, bottom, right;
     CGNativeBorderFrameWidthsForStyle(styleMask, &top, &left, &bottom, &right);
-    frame.origin.x -= left;
-    frame.origin.y -= bottom;
-    frame.size.width += right;
+    (void)left;
+    (void)bottom;
+    (void)right;
     frame.size.height += top;
     return frame;
 }

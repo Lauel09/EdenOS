@@ -22,6 +22,7 @@ typedef NS_ENUM(NSInteger, NSColorType) {
 };
 
 APPKIT_EXPORT NSString *const NSControlTintDidChangeNotification;
+APPKIT_EXPORT NSString *const NSSystemColorsDidChangeNotification;
 
 @interface NSColor : NSObject <NSCopying, NSSecureCoding>
 

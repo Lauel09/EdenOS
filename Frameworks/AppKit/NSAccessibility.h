@@ -1,4 +1,4 @@
-#import <Foundation/NSString.h>
+#import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 
 APPKIT_EXPORT NSString *const NSAccessibilityChildrenAttribute;
@@ -317,9 +317,23 @@ APPKIT_EXPORT NSString *const NSAccessibilitySelectedChildrenMovedNotification;
 
 APPKIT_EXPORT NSString *const NSAccessibilityErrorCodeExceptionInfo;
 
+APPKIT_EXPORT NSString *const NSAccessibilityAnnouncementKey;
+APPKIT_EXPORT NSString *const NSAccessibilityAnnouncementRequestedNotification;
+APPKIT_EXPORT NSString *const NSAccessibilityPriorityKey;
+APPKIT_EXPORT NSString *const NSAccessibilityLevelIndicatorRole;
+APPKIT_EXPORT NSString *const NSAccessibilityMarkedMisspelledTextAttribute;
+
 APPKIT_EXPORT void NSAccessibilityPostNotification(
     id element,
     NSString *notification);
+
+APPKIT_EXPORT void NSAccessibilityPostNotificationWithUserInfo(
+    id element,
+    NSString *notification,
+    NSDictionary *userInfo);
+
+APPKIT_EXPORT NSString *NSAccessibilityActionDescription(
+    NSString *action);
 
 APPKIT_EXPORT NSString *const NSAccessibilityRoleDescription(
     NSString *role,
@@ -328,7 +342,50 @@ APPKIT_EXPORT NSString *const NSAccessibilityRoleDescription(
 APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(
     id element);
 
+@interface NSAccessibilityCustomAction : NSObject {
+    NSString *_name;
+    BOOL (^_handler)(void);
+    id<NSObject> _target;
+    SEL _selector;
+}
+
+- (instancetype)initWithName:(NSString *)name handler:(BOOL (^)(void))handler;
+- (instancetype)initWithName:(NSString *)name target:(id<NSObject>)target selector:(SEL)selector;
+
+@property (copy) NSString *name;
+@property (copy) BOOL (^handler)(void);
+@property (assign) id<NSObject> target;
+@property SEL selector;
+
+@end
+
+@interface NSAccessibilityElement : NSObject {
+    NSString *_accessibilityRole;
+    NSString *_accessibilityLabel;
+    id _accessibilityParent;
+    NSMutableArray *_accessibilityChildren;
+    NSRect _accessibilityFrame;
+    NSRect _accessibilityFrameInParentSpace;
+    BOOL _hasFrameInParentSpace;
+}
+
++ (id)accessibilityElementWithRole:(NSString *)role
+                             frame:(NSRect)frame
+                             label:(NSString *)label
+                            parent:(id)parent;
+- (void)accessibilityAddChildElement:(NSAccessibilityElement *)childElement;
+
+@property (copy) NSString *accessibilityRole;
+@property (copy) NSString *accessibilityLabel;
+@property (assign) id accessibilityParent;
+@property (copy) NSArray *accessibilityChildren;
+@property NSRect accessibilityFrame;
+@property NSRect accessibilityFrameInParentSpace;
+
+@end
+
 @interface NSObject (NSAccessibility)
 - (NSArray *)accessibilityAttributeNames;
 - accessibilityAttributeValue:(NSString *)attribute;
+- (BOOL)accessibilitySetOverrideValue:(id)value forAttribute:(NSString *)attribute;
 @end

@@ -36,6 +36,7 @@ enum {
 @property BOOL showsTagField;
 @property (copy) NSArray *tagNames;
 @property BOOL showsContentTypes;
+@property BOOL showsHiddenFiles;
 
 + (NSSavePanel *)savePanel;
 
@@ -71,6 +72,8 @@ enum {
 - (NSArray *)tagNames;
 - (void)setShowsContentTypes:(BOOL)flag;
 - (BOOL)showsContentTypes;
+- (void)setShowsHiddenFiles:(BOOL)flag;
+- (BOOL)showsHiddenFiles;
 
 - (NSURL *)directoryURL;
 - (void)setDirectoryURL:(NSURL *)url;

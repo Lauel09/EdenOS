@@ -35,6 +35,9 @@ typedef enum {
      * value 18 is NSEventTypeRotate on Apple and broke unmodified binaries
      * that compare event.type against NSScrollWheel. */
     NSScrollWheel = 22,
+    NSOtherMouseDown = 25,
+    NSOtherMouseUp = 26,
+    NSOtherMouseDragged = 27,
     NSApplicationDefined = 19,
     NSAppKitDefined = 20
 } NSEventType;
@@ -57,6 +60,9 @@ enum {
     NSPeriodicMask = 1 << NSPeriodic,
     NSCursorUpdateMask = 1 << NSCursorUpdate,
     NSScrollWheelMask = 1 << NSScrollWheel,
+    NSOtherMouseDownMask = 1 << NSOtherMouseDown,
+    NSOtherMouseUpMask = 1 << NSOtherMouseUp,
+    NSOtherMouseDraggedMask = 1 << NSOtherMouseDragged,
     NSApplicationDefinedMask = 1 << NSApplicationDefined,
     NSAppKitDefinedMask = 1 << NSAppKitDefined,
     NSAnyEventMask = 0xffffffff,
@@ -206,6 +212,7 @@ enum {
 - (NSInteger)windowNumber;
 
 - (int)clickCount;
+- (NSInteger)buttonNumber;
 - (float)deltaX;
 - (float)deltaY;
 - (float)deltaZ;

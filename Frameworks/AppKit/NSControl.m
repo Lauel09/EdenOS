@@ -18,6 +18,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSObject+BindingSupport.h>
+#import <AppKit/NSView+AutoLayout.h>
+#include <math.h>
 
 NSString * const NSControlTextDidBeginEditingNotification=@"NSControlTextDidBeginEditingNotification";
 NSString * const NSControlTextDidChangeNotification=@"NSControlTextDidChangeNotification";
@@ -209,6 +211,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 -(void)setFont:(NSFont *)font {
    [_cell setFont:font];
+   [self invalidateIntrinsicContentSize];
    [self setNeedsDisplay:YES];
 }
 
@@ -269,12 +272,14 @@ static NSMutableDictionary *cellClassDictionary = nil;
 -(void)setObjectValue:(id <NSCopying>)object {
     [self abortEditing];
     [(NSCell *)[self selectedCell] setObjectValue:object];
+    [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay:YES];
 }
 
 -(void)setStringValue:(NSString *)value {
     [self abortEditing];
     [[self selectedCell] setStringValue:value];
+    [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay:YES];
 }
 
@@ -305,6 +310,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 -(void)setAttributedStringValue:(NSAttributedString *)value {
     [self abortEditing];
     [[self selectedCell] setAttributedStringValue:value];
+    [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay:YES];
 }
 
@@ -444,6 +450,17 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 -(void)calcSize {
    // do nothing
+}
+
+-(NSSize)intrinsicContentSize {
+   NSCell *cell = [self cell];
+   if (cell == nil) {
+      return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
+   }
+   NSSize sz = [cell cellSize];
+   CGFloat w = (sz.width > 0.0 && sz.width < 10000.0) ? ceil(sz.width) : NSViewNoIntrinsicMetric;
+   CGFloat h = (sz.height > 0.0 && sz.height < 10000.0) ? ceil(sz.height) : NSViewNoIntrinsicMetric;
+   return NSMakeSize(w, h);
 }
 
 -(void)sizeToFit {

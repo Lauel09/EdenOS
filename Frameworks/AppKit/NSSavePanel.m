@@ -23,6 +23,7 @@ static char kSavePanelActiveW10Key;
 static char kSavePanelShowsTagFieldKey;
 static char kSavePanelTagNamesKey;
 static char kSavePanelShowsContentTypesKey;
+static char kSavePanelShowsHiddenFilesKey;
 
 @implementation NSSavePanel
 
@@ -33,6 +34,7 @@ static char kSavePanelShowsContentTypesKey;
 @dynamic showsTagField;
 @dynamic tagNames;
 @dynamic showsContentTypes;
+@dynamic showsHiddenFiles;
 
 +(NSSavePanel *)savePanel {
    return [[self new] autorelease];
@@ -330,6 +332,15 @@ static char kSavePanelShowsContentTypesKey;
 
 -(BOOL)showsContentTypes {
    NSNumber *n = objc_getAssociatedObject(self, &kSavePanelShowsContentTypesKey);
+   return n ? [n boolValue] : NO;
+}
+
+-(void)setShowsHiddenFiles:(BOOL)flag {
+   objc_setAssociatedObject(self, &kSavePanelShowsHiddenFilesKey, [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(BOOL)showsHiddenFiles {
+   NSNumber *n = objc_getAssociatedObject(self, &kSavePanelShowsHiddenFilesKey);
    return n ? [n boolValue] : NO;
 }
 

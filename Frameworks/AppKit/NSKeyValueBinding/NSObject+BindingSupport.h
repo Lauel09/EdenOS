@@ -75,6 +75,12 @@ APPKIT_EXPORT NSString *const NSConditionallySetsEditableBindingOption;
 APPKIT_EXPORT NSString *const NSContinuouslyUpdatesValueBindingOption;
 APPKIT_EXPORT NSString *const NSDisplayPatternBindingOption;
 
+// Binding names
+APPKIT_EXPORT NSString *const NSHiddenBinding;
+APPKIT_EXPORT NSString *const NSMaxValueBinding;
+APPKIT_EXPORT NSString *const NSTitleBinding;
+APPKIT_EXPORT NSString *const NSValueBinding;
+
 enum {
     kNSBindingDebugLogLevel1 = 1,
     kNSBindingDebugLogLevel2,

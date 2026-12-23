@@ -212,6 +212,13 @@ tier1 | P0-LIVE-24-hexfiend-open | arm64 | sh tools/tests/HB-P0-LIVE-24-hexfiend
 tier1 | APP-SHARED-OPENGL-1 | arm64 | sh tools/tests/HB-APP-shared-cgl-iosurface-gate.sh --arch {ARCH}
 tier2 | P2-LIVE-49-launcher | arm64 | sh tools/tests/HB-P2-LIVE-49-launcher-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SWIFTUI-FINAL | arm64 | sh tools/tests/HB-APP-coteditor-swiftui-final-gate.sh --arch {ARCH}
+tier1 | P2-LIVE-55-57-45-appkit | arm64 | sh tools/tests/HB-P2-LIVE-55-57-45-appkit-gate.sh --arch {ARCH}
 tier1 | APP-VLC-6-media-pipeline | arm64 | sh tools/tests/HB-APP-vlc-media-pipeline-gate.sh --arch {ARCH}
 tier1 | APP-VLC-7 | arm64 | sh tools/tests/HB-APP-vlc-7-playback-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-59-62-63-dock-pulse | arm64 | sh tools/tests/HB-P2-LIVE-59-62-63-dock-pulse-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-55-appkit | arm64 | sh tools/tests/HB-P1-LIVE-55-appkit-gate.sh --arch {ARCH}
+tier1 | P2-LIVE-36-37-41-appkit | arm64 | sh tools/tests/HB-P2-LIVE-36-37-41-appkit-batch-gate.sh --arch {ARCH}
+tier1 | APP-SUBLIME-TEXT-6 | arm64 | sh tools/tests/HB-APP-sublime-text-6-gate.sh --arch {ARCH}
+tier1 | APP-SUBLIME-TEXT-7 | arm64 | sh tools/tests/HB-APP-sublime-text-7-gate.sh --arch {ARCH}
+tier1 | APP-VLC-2 | arm64 | sh tools/tests/HB-APP-vlc-2-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-APPKIT-2 | arm64 | sh tools/tests/HB-APP-shared-appkit-2-gate.sh --arch {ARCH}

@@ -16,6 +16,8 @@ typedef enum {
     NSCriticalAlertStyle,
 } NSAlertStyle;
 
+typedef NSInteger NSModalResponse;
+
 enum {
     NSAlertFirstButtonReturn = 1000,
     NSAlertSecondButtonReturn = 1001,
@@ -72,6 +74,7 @@ enum {
 - (void)layout;
 
 - (void)beginSheetModalForWindow:(NSWindow *)window modalDelegate:delegate didEndSelector:(SEL)selector contextInfo:(void *)info;
+- (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler;
 - (NSInteger)runModal;
 
 @end

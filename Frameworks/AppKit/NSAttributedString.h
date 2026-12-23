@@ -37,8 +37,12 @@ APPKIT_EXPORT NSString *const NSBackgroundColorDocumentAttribute;
 APPKIT_EXPORT NSString *const NSCharacterEncodingDocumentOption;
 APPKIT_EXPORT NSString *const NSDocumentTypeDocumentAttribute;
 APPKIT_EXPORT NSString *const NSRTFTextDocumentType;
+APPKIT_EXPORT NSString *const NSHTMLTextDocumentType;
 
 APPKIT_EXPORT NSString *const NSSpellingStateAttributeName;
+APPKIT_EXPORT NSString *const NSMarkedClauseSegmentAttributeName;
+APPKIT_EXPORT NSString *const NSTextInputReplacementRangeAttributeName;
+APPKIT_EXPORT NSString *const NSWritingDirectionAttributeName;
 
 enum {
     NSSpellingStateSpellingFlag = 0x01,

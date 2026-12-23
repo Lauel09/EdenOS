@@ -144,6 +144,12 @@ APPKIT_EXPORT NSString *const NSWindowDidUpdateNotification;
 APPKIT_EXPORT NSString *const NSWindowWillCloseNotification;
 APPKIT_EXPORT NSString *const NSWindowWillStartLiveResizeNotification;
 APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
+APPKIT_EXPORT NSString *const NSWindowDidChangeOcclusionStateNotification;
+APPKIT_EXPORT NSString *const NSWindowDidChangeScreenNotification;
+APPKIT_EXPORT NSString *const NSWindowDidEnterFullScreenNotification;
+APPKIT_EXPORT NSString *const NSWindowDidExitFullScreenNotification;
+APPKIT_EXPORT NSString *const NSWindowWillEnterFullScreenNotification;
+APPKIT_EXPORT NSString *const NSWindowWillExitFullScreenNotification;
 
 @interface NSWindow : NSResponder <NSAppearanceCustomization> {
     int _number;

@@ -42,6 +42,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _helpAnchor=nil;
    _buttons=[NSMutableArray new];
    _window=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,10,10) styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:NO];
+   [_window setReleasedWhenClosed:NO];
    _suppressionButton=[[NSButton alloc] init];
  //  [_suppressionButton setButtonType:NSSwitchButton];
    [_suppressionButton setTitle:NSLocalizedStringFromTableInBundle(@"Do not show this message again", nil, [NSBundle bundleForClass: [NSAlert class]], @"Default NSAlert supression button title")];
@@ -454,6 +455,34 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self release];
 }
 
+-(BOOL)_isRunningAsSheet {
+   if ([_window isSheet])
+      return YES;
+   NSArray *wins = [NSApp windows];
+   NSUInteger count = [wins count];
+   for (NSUInteger i = 0; i < count; i++) {
+      NSWindow *w = [wins objectAtIndex:i];
+      if ([w attachedSheet] == _window)
+         return YES;
+   }
+   return NO;
+}
+
+-(void)_completionSheetDidEnd:(NSWindow *)sheet returnCode:(NSInteger)returnCode contextInfo:(void *)contextInfo {
+   (void)sheet;
+   void (^handler)(NSModalResponse) = (void (^)(NSModalResponse))contextInfo;
+   @try {
+      if (handler != nil) {
+         handler(returnCode);
+      }
+   } @finally {
+      if (handler != nil) {
+         [handler release];
+      }
+      [self release];
+   }
+}
+
 -(void)beginSheetModalForWindow:(NSWindow *)window modalDelegate:delegate didEndSelector:(SEL)selector contextInfo:(void *)info {
    [_window setStyleMask:NSDocModalWindowMask];
    [self layoutIfNeeded];
@@ -463,6 +492,32 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
    [self retain];
    [NSApp beginSheet:_window modalForWindow:window modalDelegate:self didEndSelector:@selector(sheetDidEnd:returnCode:contextInfo:) contextInfo:info];
+   [self _logGeometry];
+}
+
+-(void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler {
+   void (^copiedHandler)(NSModalResponse) = (handler != nil) ? [handler copy] : nil;
+   if (sheetWindow == nil) {
+      NSModalResponse rc = [self runModal];
+      @try {
+         if (copiedHandler != nil) {
+            copiedHandler(rc);
+         }
+      } @finally {
+         [copiedHandler release];
+      }
+      return;
+   }
+   [_window setStyleMask:NSDocModalWindowMask];
+   [self layoutIfNeeded];
+   if ([_buttons count] > 0) {
+      [_window setDefaultButtonCell:[[_buttons objectAtIndex:0] cell]];
+   }
+   _sheetDelegate = nil;
+   _sheetDidEnd = NULL;
+
+   [self retain];
+   [NSApp beginSheet:_window modalForWindow:sheetWindow modalDelegate:self didEndSelector:@selector(_completionSheetDidEnd:returnCode:contextInfo:) contextInfo:(void *)copiedHandler];
    [self _logGeometry];
 }
 
@@ -477,12 +532,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)_alertButton:sender {
-   if([_window isSheet])
-    [NSApp endSheet:_window returnCode:[sender tag]];
-   else
-    [NSApp stopModalWithCode:[sender tag]];
-
-    [_window close];
+   NSInteger tag = [sender tag];
+   [[self retain] autorelease];
+   if ([self _isRunningAsSheet]) {
+      [NSApp endSheet:_window returnCode:(int)tag];
+   } else {
+      [NSApp stopModalWithCode:(int)tag];
+      [_window close];
    }
+}
 
 @end

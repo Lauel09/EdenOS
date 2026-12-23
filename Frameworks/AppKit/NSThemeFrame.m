@@ -173,6 +173,13 @@ static const char kEdenThemeFrameControlHoverKey = 0;
     return NSMakeRect(0, h - th, NSWidth(_frame), th);
 }
 
+-(void)viewDidChangeEffectiveAppearance {
+    [self setNeedsDisplay:YES];
+    NSRect titleRect = [self _titleBarRect];
+    if (!NSIsEmptyRect(titleRect))
+        [self setNeedsDisplayInRect:titleRect];
+}
+
 -(NSView *)hitTest:(NSPoint)point {
     NSNumber *prevObj = objc_getAssociatedObject(self, &kEdenThemeFrameControlHoverKey);
     BOOL inRect = (prevObj != nil) ? [prevObj boolValue] : NO;
@@ -224,7 +231,10 @@ static const char kEdenThemeFrameControlHoverKey = 0;
     }
 
     NSWindow *window = [self window];
-    O2Context *_context = [[window graphicsContext] graphicsPort];
+    NSGraphicsContext *gc = [NSGraphicsContext currentContext];
+    if (gc == nil)
+        gc = [window graphicsContext];
+    O2Context *_context = [gc graphicsPort];
     BOOL hasBackdrop = [window _hasActiveBehindWindowVisualEffectView];
     NSAppearance *effApp = [window effectiveAppearance];
     CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];

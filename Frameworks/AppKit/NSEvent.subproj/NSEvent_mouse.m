@@ -8,15 +8,31 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEvent_mouse.h>
 
+static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
+        switch (type) {
+                case NSRightMouseDown:
+                case NSRightMouseUp:
+                case NSRightMouseDragged:
+                        return 1;
+                case NSOtherMouseDown:
+                case NSOtherMouseUp:
+                case NSOtherMouseDragged:
+                        return 2;
+                default:
+                        return 0;
+        }
+}
+
 @implementation NSEvent_mouse
 
 -initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window clickCount:(int)clickCount deltaX:(float)deltaX deltaY:(float)deltaY {
-        [super initWithType:type location:location modifierFlags:modifierFlags window:window];
-
-        _clickCount = clickCount;
-        _deltaX = deltaX;
-        _deltaY = deltaY;
-
+        self = [super initWithType:type location:location modifierFlags:modifierFlags window:window];
+        if (self != nil) {
+                _clickCount = clickCount;
+                _deltaX = deltaX;
+                _deltaY = deltaY;
+                _buttonNumber = _defaultButtonNumberForMouseType(type);
+        }
         return self;
 }
 
@@ -24,17 +40,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         return _clickCount;
 }
 
+- (NSInteger)buttonNumber {
+        return _buttonNumber;
+}
+
 -initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window deltaY:(float)deltaY {
-        [super initWithType:type location:location modifierFlags:modifierFlags window:window];
-
-        _deltaY = deltaY;
-
+        self = [super initWithType:type location:location modifierFlags:modifierFlags window:window];
+        if (self != nil) {
+                _deltaY = deltaY;
+                _buttonNumber = _defaultButtonNumberForMouseType(type);
+        }
         return self;
 }
 
 -initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext*)context eventNumber:(NSInteger)eventNumber trackingNumber:(NSInteger)tracking userData:(void *)userData {
-   self=[super initWithType:type location:location modifierFlags:modifierFlags window:(id)windowNumber];
+   (void)context;
+   (void)eventNumber;
+   self=[super initWithType:type location:location modifierFlags:modifierFlags window:nil];
    if(self!=nil){
+    _timestamp=timestamp;
+    _windowNumber=windowNumber;
+    _buttonNumber=0;
     _trackingNumber=tracking;
     _userData=userData;
    }
@@ -42,8 +68,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext*)context eventNumber:(NSInteger)eventNumber clickCount:(NSInteger)clickCount pressure:(float)pressure {
-   [super initWithType:type location:location modifierFlags:modifierFlags window:(id)windowNumber];
-   _clickCount=clickCount;
+   (void)context;
+   (void)eventNumber;
+   (void)pressure;
+   self=[super initWithType:type location:location modifierFlags:modifierFlags window:nil];
+   if(self!=nil){
+    _timestamp=timestamp;
+    _windowNumber=windowNumber;
+    _buttonNumber=0;
+    _clickCount=(int)clickCount;
+   }
    return self;
 }
 

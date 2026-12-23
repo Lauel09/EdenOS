@@ -94,6 +94,7 @@ typedef enum {
     NSWindow *_keyWindow;
     NSWindow *_mainWindow;
     NSMenu *_mainMenu;
+    NSMenu *_appleMenu;
     NSMenu *_windowsMenu;
     void *_hidClient;
     NSWindow *_menuBarWindow;
@@ -212,6 +213,8 @@ typedef enum {
 - (void)replyToOpenOrPrint:(NSApplicationDelegateReply)reply;
 
 - (void)arrangeInFront:sender;
+
+- (void)setAppleMenu:(NSMenu *)menu;
 
 - (NSMenu *)servicesMenu;
 - (void)setServicesMenu:(NSMenu *)menu;

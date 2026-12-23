@@ -91,11 +91,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSNibConnector.h>
 #import <AppKit/NSNibControlConnector.h>
 #import <AppKit/NSNibOutletConnector.h>
+#import <AppKit/NSIBUserDefinedRuntimeAttributesConnector.h>
 #import <AppKit/NSObjectController.h>
 #import <AppKit/NSOpenPanel.h>
 #import <AppKit/NSOpenGL.h>
 #import <AppKit/NSOutlineView.h>
 #import <AppKit/NSPageLayout.h>
+#import <AppKit/NSPanGestureRecognizer.h>
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSPasteboard.h>

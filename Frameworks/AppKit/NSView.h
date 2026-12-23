@@ -66,6 +66,7 @@ typedef NSInteger NSViewLayerContentsRedrawPolicy;
 APPKIT_EXPORT NSString *const NSViewFrameDidChangeNotification;
 APPKIT_EXPORT NSString *const NSViewBoundsDidChangeNotification;
 APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
+APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotification;
 
 @interface NSView : NSResponder <NSAnimatablePropertyContainer, NSAppearanceCustomization> {
     NSRect _frame;

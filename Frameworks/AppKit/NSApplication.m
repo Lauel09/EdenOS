@@ -13,6 +13,8 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <servers/bootstrap.h>
 #import <Foundation/NSSocket_bsd.h>
 #import <Foundation/NSSelectInputSource.h>
+#import <Foundation/NSAppleEventManager.h>
+#import <Foundation/NSAppleEventDescriptor.h>
 #import <AppKit/NSApplication.h>
 
 #import <AppKit/NSWindow-Private.h>
@@ -491,6 +493,10 @@ static char kEdenViewAppearanceKey;
 - (void)_propagateEffectiveAppearanceChange;
 @end
 
+@interface NSWindow (EdenTitlebarInvalidate)
+- (void)_invalidateTitlebar;
+@end
+
 @interface NSApplication (EdenAppearancePropagation)
 - (void)_notifyEffectiveAppearanceChanged;
 @end
@@ -533,16 +539,24 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
     for (NSWindow *w in wins) {
         [[w _backgroundView] _propagateEffectiveAppearanceChange];
         [w _updateVisualEffectBackdrop];
+        [w _invalidateTitlebar];
         [w setViewsNeedDisplay:YES];
+        if ([w isVisible] && ![w isMiniaturized])
+            [w display];
     }
     if (_menuBarWindow != nil) {
         [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
         [_menuBarWindow _updateVisualEffectBackdrop];
+        [_menuBarWindow _invalidateTitlebar];
         [_menuBarWindow setViewsNeedDisplay:YES];
+        if ([_menuBarWindow isVisible] && ![_menuBarWindow isMiniaturized])
+            [_menuBarWindow display];
     }
 }
-- (void)setPresentationOptions:(NSUInteger)options { (void)options; }
-- (NSUInteger)presentationOptions { return 0; }
+static NSUInteger sEdenPresentationOptions = 0;
+- (void)setPresentationOptions:(NSUInteger)options { sEdenPresentationOptions = options; }
+- (NSUInteger)presentationOptions { return sEdenPresentationOptions; }
+- (NSUInteger)currentSystemPresentationOptions { return sEdenPresentationOptions; }
 @end
 
 @implementation NSWindow (EdenWinitCompat)
@@ -569,7 +583,10 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
     objc_setAssociatedObject(self, &kEdenWindowAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [[self _backgroundView] _propagateEffectiveAppearanceChange];
     [self _updateVisualEffectBackdrop];
+    [self _invalidateTitlebar];
     [self setViewsNeedDisplay:YES];
+    if ([self isVisible] && ![self isMiniaturized])
+        [self display];
 }
 - (NSAppearance *)effectiveAppearance {
     NSAppearance *own = [self appearance];
@@ -1904,6 +1921,7 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
     _display=[[NSDisplay currentDisplay] retain];
     _windows=[[NSMutableArray new] retain];
     _mainMenu=nil;
+    _appleMenu=nil;
 
     NSBundle *mainBundle = [NSBundle mainBundle];
     bundleID = [[mainBundle bundleIdentifier] retain];
@@ -1975,6 +1993,8 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         [_menuBarWindow release];
         _menuBarWindow = nil;
     }
+    [_appleMenu release];
+    _appleMenu = nil;
     [super dealloc];
 }
 
@@ -1992,6 +2012,8 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
 }
 
 -(NSWindow *)windowWithWindowNumber:(NSInteger)number {
+   if(number <= 0)
+    return nil;
    if(_menuBarWindow != nil && (uint32_t)[_menuBarWindow windowNumber] == (uint32_t)number)
     return _menuBarWindow;
 
@@ -2484,13 +2506,36 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
       needsUntitled = NO;
    }
 
-   if(needsUntitled && _delegate &&
-      [_delegate respondsToSelector: @selector(applicationShouldOpenUntitledFile:)]) {
-       needsUntitled = [_delegate applicationShouldOpenUntitledFile: self];
-   }
-
-   if(needsUntitled && _delegate && [_delegate respondsToSelector: @selector(applicationOpenUntitledFile:)]) {
-     needsUntitled = ![_delegate applicationOpenUntitledFile: self];
+   if (needsUntitled && _delegate &&
+       ([_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)] ||
+        [_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)])) {
+       NSMutableDictionary *aeThreadDict = [[NSThread currentThread] threadDictionary];
+       NSString *aeKey = @"NSAppleEventManagerCurrentEvent";
+       NSAppleEventDescriptor *priorEvent = [[aeThreadDict objectForKey:aeKey] retain];
+       NSAppleEventDescriptor *oappEvent = [NSAppleEventDescriptor
+           appleEventWithEventClass:(AEEventClass)0x61657674u /* kCoreEventClass ('aevt') */
+                            eventID:(AEEventID)0x6f617070u    /* kAEOpenApplication ('oapp') */
+                   targetDescriptor:[NSAppleEventDescriptor currentProcessDescriptor]
+                           returnID:kAutoGenerateReturnID
+                      transactionID:kAnyTransactionID];
+       if (oappEvent != nil) {
+           [aeThreadDict setObject:oappEvent forKey:aeKey];
+       }
+       @try {
+           if ([_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)]) {
+               needsUntitled = [_delegate applicationShouldOpenUntitledFile:self];
+           }
+           if (needsUntitled && [_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)]) {
+               needsUntitled = ![_delegate applicationOpenUntitledFile:self];
+           }
+       } @finally {
+           if (priorEvent != nil) {
+               [aeThreadDict setObject:priorEvent forKey:aeKey];
+               [priorEvent release];
+           } else {
+               [aeThreadDict removeObjectForKey:aeKey];
+           }
+       }
    }
 
    if(needsUntitled && controller && ![controller documentClassForType:[controller defaultType]]) {
@@ -2814,6 +2859,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
 -(NSEvent *)nextEventMatchingMask:(unsigned int)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
    NSEvent *nextEvent=nil;
+   BOOL wasRunning=_isRunning;
 
    do {
    NSAutoreleasePool *pool=[NSAutoreleasePool new];
@@ -2833,7 +2879,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
      /* Pump CFRunLoopGetMain() observers & sources (needed by winit/Alacritty for
       * kCFRunLoopBeforeWaiting -> AboutToWait/RedrawRequested/Exit and EventLoopProxy). */
      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, true);
-     if(!_isRunning) {
+     if(wasRunning && !_isRunning) {
       [pool release];
       return nil;
      }
@@ -2861,7 +2907,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    NS_ENDHANDLER
 
    [pool release];
-   }while(nextEvent==nil && _isRunning && [untilDate timeIntervalSinceNow]>0);
+   }while(nextEvent==nil && (!wasRunning || _isRunning) && [untilDate timeIntervalSinceNow]>0);
 
    if(nextEvent!=nil){
     pthread_mutex_lock(_lock);
@@ -3081,8 +3127,13 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
         NSWindow          *window=[event window];
 
         // in theory this could get weird, but all we want is the ESC-cancel keybinding, afaik NSApp doesn't respond to any other doCommandBySelectors...
-        if([event type]==NSKeyDown && window == [session modalWindow])
+        if([event type]==NSKeyDown && window == [session modalWindow]) {
+            if([window performKeyEquivalent:event]) {
+                [pool release];
+                continue;
+            }
             [self interpretKeyEvents:[NSArray arrayWithObject:event]];
+        }
 
         if(window==[session modalWindow] || [window worksWhenModal])
             [self sendEvent:event];
@@ -3176,6 +3227,18 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 -(void)cancel:sender {
     if ([self modalWindow] != nil)
         [self abortModal];
+}
+
+-(void)cancelOperation:(id)sender {
+    NSWindow *mw = [self modalWindow];
+    if (mw != nil) {
+        if ([mw respondsToSelector:@selector(cancelOperation:)])
+            [mw cancelOperation:sender];
+        else if ([mw respondsToSelector:@selector(cancel:)])
+            [mw performSelector:@selector(cancel:) withObject:sender];
+        else
+            [self abortModal];
+    }
 }
 
 -(void)beginSheet:(NSWindow *)sheet modalForWindow:(NSWindow *)window modalDelegate:modalDelegate didEndSelector:(SEL)didEndSelector contextInfo:(void *)contextInfo {
@@ -3401,6 +3464,14 @@ typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
         rect.origin.x += CASCADE_DELTA;
         rect.origin.y -= CASCADE_DELTA;
     }
+}
+
+-(void)setAppleMenu:(NSMenu *)menu {
+   if(_appleMenu == menu)
+      return;
+   NSMenu *old = _appleMenu;
+   _appleMenu = [menu retain];
+   [old release];
 }
 
 -(NSMenu *)servicesMenu {

@@ -8,8 +8,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
+#import <mach/machine.h>
 
-@class NSImage, NSRunningApplication, NSView;
+@class NSAppleEventDescriptor, NSImage, NSRunningApplication, NSView;
 
 typedef NSString *NSWorkspaceLaunchConfigurationKey;
 typedef NSUInteger NSWorkspaceLaunchOptions;
@@ -22,6 +23,44 @@ APPKIT_EXPORT NSString *const NSWorkspaceDidTerminateApplicationNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidMountNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidUnmountNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceApplicationKey;
+APPKIT_EXPORT NSString *const NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceActiveSpaceDidChangeNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceSessionDidBecomeActiveNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceSessionDidResignActiveNotification;
+
+@interface NSWorkspaceOpenConfiguration : NSObject <NSCopying> {
+    BOOL _promptsUserIfNeeded;
+    BOOL _addsToRecentItems;
+    BOOL _activates;
+    BOOL _hides;
+    BOOL _hidesOthers;
+    BOOL _forPrinting;
+    BOOL _createsNewApplicationInstance;
+    BOOL _allowsRunningApplicationSubstitution;
+    NSArray *_arguments;
+    NSDictionary *_environment;
+    NSAppleEventDescriptor *_appleEvent;
+    cpu_type_t _architecture;
+    BOOL _requiresUniversalLinks;
+}
+
++ (instancetype)configuration;
+
+@property BOOL promptsUserIfNeeded;
+@property BOOL addsToRecentItems;
+@property BOOL activates;
+@property BOOL hides;
+@property BOOL hidesOthers;
+@property (getter=isForPrinting) BOOL forPrinting;
+@property BOOL createsNewApplicationInstance;
+@property BOOL allowsRunningApplicationSubstitution;
+@property (copy) NSArray *arguments;
+@property (copy) NSDictionary *environment;
+@property (retain) NSAppleEventDescriptor *appleEvent;
+@property cpu_type_t architecture;
+@property BOOL requiresUniversalLinks;
+
+@end
 
 APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;
 
@@ -74,7 +113,10 @@ APPKIT_EXPORT NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigura
 - (void)noteUserDefaultsChanged;
 
 - (BOOL)isFilePackageAtPath:(NSString *)path;
+- (NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)bundleIdentifier;
+- (NSArray *)URLsForApplicationsWithBundleIdentifier:(NSString *)bundleIdentifier;
 - (NSString *)absolutePathForAppBundleWithIdentifier:(NSString *)identifier;
+- (NSString *)fullPathForApplication:(NSString *)appName;
 - (NSString *)pathForApplication:(NSString *)application;
 - (NSArray *)launchedApplications;
 - (BOOL)launchApplication:(NSString *)application;
@@ -83,6 +125,9 @@ APPKIT_EXPORT NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigura
                                          options:(NSWorkspaceLaunchOptions)options
                                    configuration:(NSDictionary *)configuration
                                            error:(NSError **)error;
+- (void)openApplicationAtURL:(NSURL *)applicationURL
+               configuration:(NSWorkspaceOpenConfiguration *)configuration
+           completionHandler:(void (^)(NSRunningApplication *app, NSError *error))completionHandler;
 
 - (void)findApplications;
 - (NSDictionary *)activeApplication;

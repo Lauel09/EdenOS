@@ -39,6 +39,11 @@ NSString * const NSConditionallySetsEditableBindingOption=@"NSConditionallySetsE
 NSString * const NSContinuouslyUpdatesValueBindingOption=@"NSContinuouslyUpdatesValue"; // Do not change.
 NSString * const NSDisplayPatternBindingOption=@"NSDisplayPattern"; // Do not change.
 
+NSString *const NSHiddenBinding = @"hidden";
+NSString *const NSMaxValueBinding = @"maxValue";
+NSString *const NSTitleBinding = @"title";
+NSString *const NSValueBinding = @"value";
+
 
 
 int NSBindingDebugLogLevel = 0; // Defaults to no logging

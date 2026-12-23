@@ -20,6 +20,9 @@ NSString * const NSFontTraitsAttribute=@"NSFontTraitsAttribute";
 NSString * const NSFontFaceAttribute=@"NSFontFaceAttribute";
 NSString * const NSFontFixedAdvanceAttribute=@"NSFontFixedAdvanceAttribute";
 NSString * const NSFontVisibleNameAttribute=@"NSFontVisibleNameAttribute";
+NSString * const NSFontFeatureSettingsAttribute = @"NSCTFontFeatureSettingsAttribute";
+NSString * const NSFontFeatureTypeIdentifierKey = @"CTFeatureTypeIdentifier";
+NSString * const NSFontFeatureSelectorIdentifierKey = @"CTFeatureSelectorIdentifier";
 
 NSString * const NSFontSymbolicTrait = @"NSFontSymbolicTrait";
 NSString * const NSFontWeightTrait = @"NSFontWeightTrait";

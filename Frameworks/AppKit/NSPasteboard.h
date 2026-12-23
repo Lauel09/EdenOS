@@ -40,6 +40,7 @@ APPKIT_EXPORT NSString *const NSPasteboardTypeFileURL;
 APPKIT_EXPORT NSString *const NSPasteboardTypeURL;
 APPKIT_EXPORT NSString *const NSPasteboardTypeFilePromiseContentType;
 APPKIT_EXPORT NSString *const NSPasteboardTypeFilePromiseURL;
+APPKIT_EXPORT NSString *const NSPasteboardTypeMultipleTextSelection;
 
 // Old Pasteboard Types
 APPKIT_EXPORT NSString *const NSColorPboardType;

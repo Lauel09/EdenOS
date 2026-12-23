@@ -391,7 +391,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         [self _createTrayIcon];
     }
 #endif
-    [self _update];
+    [self _syncToSystemUIServer];
 }
 - (NSImage *)alternateImage{
     return _alternateImage;
@@ -401,7 +401,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [_alternateImage release];
     _alternateImage = nil;
     _alternateImage = [image copy];
-    [self _update];
+    [self _syncToSystemUIServer];
 #endif
 }
 
@@ -476,9 +476,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _menu;
 }
 - (void)setMenu:(NSMenu *)menu{
-    [_menu release];
-    _menu = nil;
-    _menu = [menu copy];
+    if (_menu != menu) {
+        [_menu release];
+        _menu = [menu retain];
+    }
 #ifdef WIN32
     //Preprocess Menu into HMENU ready for Win32 Events
     if(_win32Menu == NULL){

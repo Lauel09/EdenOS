@@ -153,6 +153,7 @@ SRCS = \
     NSOutlineView.m \
     NSPDFImageRep.m \
     NSPageLayout.m \
+    NSPanGestureRecognizer.m \
     NSPanel.m \
     NSParagraphStyle.m \
     NSPasteboard.m \
@@ -289,6 +290,7 @@ SRCS = \
     nib.subproj/NSCustomResource.m \
     nib.subproj/NSCustomView.m \
     nib.subproj/NSIBObjectData.m \
+    nib.subproj/NSIBUserDefinedRuntimeAttributesConnector.m \
     nib.subproj/NSNib.m \
     nib.subproj/NSNibArchiveDecoder.m \
     nib.subproj/NSNibAXRelationshipConnector.m \
@@ -449,6 +451,7 @@ HEADERS = \
     NSOutlineView.h \
     NSPDFImageRep.h \
     NSPageLayout.h \
+    NSPanGestureRecognizer.h \
     NSPanel.h \
     NSParagraphStyle.h \
     NSPasteboard.h \
@@ -590,6 +593,7 @@ HEADERS = \
     nib.subproj/NSCustomResource.h \
     nib.subproj/NSCustomView.h \
     nib.subproj/NSIBObjectData.h \
+    nib.subproj/NSIBUserDefinedRuntimeAttributesConnector.h \
     nib.subproj/NSNib.h \
     nib.subproj/NSNibAXRelationshipConnector.h \
     nib.subproj/NSNibBindingConnector.h \

@@ -18,6 +18,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSMenuView.h"
 #import "NSMenuBarView.h"
 
+NSString *const NSMenuDidEndTrackingNotification = @"NSMenuDidEndTrackingNotification";
+
 @implementation NSMenu
 
 +(void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {

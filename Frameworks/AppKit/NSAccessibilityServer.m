@@ -685,6 +685,8 @@ void NSAccessibilityServerStart(void) {
 // Cocoa Accessibility Category Implementations
 // ============================================================================
 
+static char kAXOverrideValuesKey;
+
 @implementation NSObject (NSAccessibility)
 
 - (NSArray *)accessibilityAttributeNames {
@@ -695,6 +697,16 @@ void NSAccessibilityServerStart(void) {
 }
 
 - (id)accessibilityAttributeValue:(NSString *)attribute {
+    if (attribute != nil) {
+        NSMutableDictionary *overrides =
+            objc_getAssociatedObject(self, &kAXOverrideValuesKey);
+        if (overrides != nil) {
+            id overrideVal = [overrides objectForKey:attribute];
+            if (overrideVal != nil) {
+                return overrideVal;
+            }
+        }
+    }
     if ([attribute isEqualToString:NSAccessibilityRoleAttribute]) {
         return NSAccessibilityUnknownRole;
     }
@@ -704,6 +716,26 @@ void NSAccessibilityServerStart(void) {
         return NSAccessibilityRoleDescription(role, subrole);
     }
     return nil;
+}
+
+- (BOOL)accessibilitySetOverrideValue:(id)value forAttribute:(NSString *)attribute {
+    if (attribute == nil) {
+        return NO;
+    }
+    NSMutableDictionary *overrides =
+        objc_getAssociatedObject(self, &kAXOverrideValuesKey);
+    if (value == nil) {
+        [overrides removeObjectForKey:attribute];
+        return YES;
+    }
+    if (overrides == nil) {
+        overrides = [[NSMutableDictionary alloc] init];
+        objc_setAssociatedObject(self, &kAXOverrideValuesKey, overrides,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [overrides release];
+    }
+    [overrides setObject:value forKey:attribute];
+    return YES;
 }
 
 - (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute {

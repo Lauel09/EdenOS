@@ -41,7 +41,11 @@ NSString * const NSBackgroundColorDocumentAttribute=@"NSBackgroundColorDocumentA
 NSString * const NSCharacterEncodingDocumentOption=@"CharacterEncoding";
 NSString * const NSDocumentTypeDocumentAttribute=@"DocumentType";
 NSString * const NSRTFTextDocumentType=@"NSRTF";
+NSString * const NSHTMLTextDocumentType = @"NSHTML";
 NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; // temporary attribute
+NSString * const NSMarkedClauseSegmentAttributeName = @"NSMarkedClauseSegment";
+NSString * const NSTextInputReplacementRangeAttributeName = @"NSTextInputReplacementRangeAttributeName";
+NSString * const NSWritingDirectionAttributeName = @"NSWritingDirection";
 
 @implementation NSAttributedString(NSAttributedString_AppKit)
 
