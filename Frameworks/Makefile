@@ -53,6 +53,7 @@ SUBDIR += AuthenticationServices
 SUBDIR += Vision
 SUBDIR += StoreKit
 SUBDIR += GameController
+SUBDIR += CoreHaptics
 .endif
 
 all: ${SUBDIR}
@@ -112,6 +113,7 @@ SUBDIR_DEPEND_AuthenticationServices = Foundation CoreFoundation
 SUBDIR_DEPEND_Vision = Foundation CoreFoundation CoreGraphics
 SUBDIR_DEPEND_StoreKit = Foundation CoreFoundation
 SUBDIR_DEPEND_GameController = Foundation CoreFoundation
+SUBDIR_DEPEND_CoreHaptics = Foundation CoreFoundation
 .endif
 
 .include <bsd.subdir.mk>
