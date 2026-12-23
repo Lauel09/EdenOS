@@ -6,6 +6,7 @@
 
 #include <VideoToolbox/VideoToolbox.h>
 #include <CoreFoundation/CFRuntime.h>
+#include <CoreVideo/CVImageBuffer.h>
 #include <CoreVideo/CVPixelBufferIOSurface.h>
 #include <CoreVideo/CVPixelBufferPool.h>
 #include <IOSurface/IOSurface.h>
@@ -212,6 +213,58 @@ static int vt_dict_get_double(CFDictionaryRef d, CFStringRef key, double *out) {
     CFTypeRef v = CFDictionaryGetValue(d, key);
     if (!v || CFGetTypeID(v) != CFNumberGetTypeID()) return 0;
     return CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, out) ? 1 : 0;
+}
+
+static int vt_pixfmt_is_supported(OSType pf) {
+    switch (pf) {
+        case '420v':
+        case '420f':
+        case 'y420':
+        case 'BGRA':
+        case 'RGBA':
+        case 'ABGR':
+        case 0x00000020:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int vt_dict_pick_pixfmt(CFDictionaryRef d, CFStringRef key, OSType *out) {
+    if (!d || !key || !out) return 0;
+    CFTypeRef v = CFDictionaryGetValue(d, key);
+    if (!v) return 0;
+    CFTypeID tid = CFGetTypeID(v);
+    if (tid == CFNumberGetTypeID()) {
+        long long lv = 0;
+        if (CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &lv) && lv != 0) {
+            *out = (OSType)lv;
+            return 1;
+        }
+        return 0;
+    }
+    if (tid == CFArrayGetTypeID()) {
+        CFArrayRef arr = (CFArrayRef)v;
+        CFIndex n = CFArrayGetCount(arr);
+        OSType firstValid = 0;
+        for (CFIndex i = 0; i < n; i++) {
+            CFTypeRef elem = CFArrayGetValueAtIndex(arr, i);
+            if (!elem || CFGetTypeID(elem) != CFNumberGetTypeID()) continue;
+            long long lv = 0;
+            if (!CFNumberGetValue((CFNumberRef)elem, kCFNumberLongLongType, &lv) || lv == 0) continue;
+            OSType cand = (OSType)lv;
+            if (vt_pixfmt_is_supported(cand)) {
+                *out = cand;
+                return 1;
+            }
+            if (!firstValid) firstValid = cand;
+        }
+        if (firstValid) {
+            *out = firstValid;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static CVPixelBufferPoolRef vt_create_iosurface_pool(int32_t width, int32_t height, OSType pixfmt, CFDictionaryRef extraAttrs) {
@@ -523,11 +576,11 @@ OSStatus VTDecompressionSessionCreate(
         return kVTCouldNotFindVideoDecoderErr;
     }
 
-    int64_t reqPF = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    OSType reqPF = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
     int64_t reqW = dims.width > 0 ? dims.width : 64;
     int64_t reqH = dims.height > 0 ? dims.height : 64;
     if (destinationImageBufferAttributes) {
-        vt_dict_get_int(destinationImageBufferAttributes, kCVPixelBufferPixelFormatTypeKey, &reqPF);
+        vt_dict_pick_pixfmt(destinationImageBufferAttributes, kCVPixelBufferPixelFormatTypeKey, &reqPF);
         int64_t aw = 0, ah = 0;
         if (vt_dict_get_int(destinationImageBufferAttributes, kCVPixelBufferWidthKey, &aw) && aw > 0) reqW = aw;
         if (vt_dict_get_int(destinationImageBufferAttributes, kCVPixelBufferHeightKey, &ah) && ah > 0) reqH = ah;
@@ -631,6 +684,85 @@ static CVPixelBufferRef vt_ensure_pool_and_alloc_pb(struct OpaqueVTDecompression
     return pb;
 }
 
+static void vt_attach_color_info(
+    CVPixelBufferRef pb,
+    enum AVColorSpace cs,
+    enum AVColorPrimaries prim,
+    enum AVColorTransferCharacteristic trc,
+    CMVideoFormatDescriptionRef fmtDesc,
+    int width,
+    int height,
+    OSType dstPF)
+{
+    if (!pb) return;
+    int isYUV = (dstPF == '420v' || dstPF == '420f' || dstPF == 'y420');
+    int isHD = (width >= 1280 || height >= 720);
+
+    CFStringRef ycbcrVal = NULL;
+    switch (cs) {
+        case AVCOL_SPC_BT709:       ycbcrVal = kCVImageBufferYCbCrMatrix_ITU_R_709_2; break;
+        case AVCOL_SPC_BT470BG:
+        case AVCOL_SPC_SMPTE170M:   ycbcrVal = kCVImageBufferYCbCrMatrix_ITU_R_601_4; break;
+        case AVCOL_SPC_SMPTE240M:   ycbcrVal = kCVImageBufferYCbCrMatrix_SMPTE_240M_1995; break;
+        case AVCOL_SPC_BT2020_NCL:
+        case AVCOL_SPC_BT2020_CL:   ycbcrVal = kCVImageBufferYCbCrMatrix_ITU_R_2020; break;
+        default:                    break;
+    }
+    if (!ycbcrVal && fmtDesc) {
+        CFTypeRef ext = CMFormatDescriptionGetExtension(fmtDesc, kCVImageBufferYCbCrMatrixKey);
+        if (ext && CFGetTypeID(ext) == CFStringGetTypeID()) ycbcrVal = (CFStringRef)ext;
+    }
+    if (!ycbcrVal && isYUV) {
+        ycbcrVal = isHD ? kCVImageBufferYCbCrMatrix_ITU_R_709_2 : kCVImageBufferYCbCrMatrix_ITU_R_601_4;
+    }
+    if (ycbcrVal) {
+        CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, ycbcrVal, kCVAttachmentMode_ShouldPropagate);
+    }
+
+    CFStringRef primVal = NULL;
+    switch (prim) {
+        case AVCOL_PRI_BT709:       primVal = kCVImageBufferColorPrimaries_ITU_R_709_2; break;
+        case AVCOL_PRI_BT470BG:     primVal = kCVImageBufferColorPrimaries_EBU_3213; break;
+        case AVCOL_PRI_SMPTE170M:
+        case AVCOL_PRI_SMPTE240M:   primVal = kCVImageBufferColorPrimaries_SMPTE_C; break;
+        case AVCOL_PRI_BT2020:      primVal = kCVImageBufferColorPrimaries_ITU_R_2020; break;
+        case AVCOL_PRI_SMPTE431:    primVal = kCVImageBufferColorPrimaries_DCI_P3; break;
+        case AVCOL_PRI_SMPTE432:    primVal = kCVImageBufferColorPrimaries_P3_D65; break;
+        default:                    break;
+    }
+    if (!primVal && fmtDesc) {
+        CFTypeRef ext = CMFormatDescriptionGetExtension(fmtDesc, kCVImageBufferColorPrimariesKey);
+        if (ext && CFGetTypeID(ext) == CFStringGetTypeID()) primVal = (CFStringRef)ext;
+    }
+    if (!primVal) {
+        primVal = (isHD || !isYUV) ? kCVImageBufferColorPrimaries_ITU_R_709_2 : kCVImageBufferColorPrimaries_SMPTE_C;
+    }
+    CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, primVal, kCVAttachmentMode_ShouldPropagate);
+
+    CFStringRef trcVal = NULL;
+    switch (trc) {
+        case AVCOL_TRC_BT709:
+        case AVCOL_TRC_SMPTE170M:   trcVal = kCVImageBufferTransferFunction_ITU_R_709_2; break;
+        case AVCOL_TRC_SMPTE240M:   trcVal = kCVImageBufferTransferFunction_SMPTE_240M_1995; break;
+        case AVCOL_TRC_LINEAR:      trcVal = kCVImageBufferTransferFunction_Linear; break;
+        case AVCOL_TRC_IEC61966_2_1: trcVal = kCVImageBufferTransferFunction_sRGB; break;
+        case AVCOL_TRC_BT2020_10:
+        case AVCOL_TRC_BT2020_12:   trcVal = kCVImageBufferTransferFunction_ITU_R_2020; break;
+        case AVCOL_TRC_SMPTE2084:   trcVal = kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ; break;
+        case AVCOL_TRC_ARIB_STD_B67: trcVal = kCVImageBufferTransferFunction_ITU_R_2100_HLG; break;
+        case AVCOL_TRC_SMPTE428:    trcVal = kCVImageBufferTransferFunction_SMPTE_ST_428_1; break;
+        default:                    break;
+    }
+    if (!trcVal && fmtDesc) {
+        CFTypeRef ext = CMFormatDescriptionGetExtension(fmtDesc, kCVImageBufferTransferFunctionKey);
+        if (ext && CFGetTypeID(ext) == CFStringGetTypeID()) trcVal = (CFStringRef)ext;
+    }
+    if (!trcVal) {
+        trcVal = isYUV ? kCVImageBufferTransferFunction_ITU_R_709_2 : kCVImageBufferTransferFunction_sRGB;
+    }
+    CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, trcVal, kCVAttachmentMode_ShouldPropagate);
+}
+
 static CVPixelBufferRef vt_avframe_to_pixelbuffer(struct OpaqueVTDecompressionSession *s, const AVFrame *f) {
     if (!f || f->width <= 0 || f->height <= 0) return NULL;
     CVPixelBufferRef pb = vt_ensure_pool_and_alloc_pb(s, f->width, f->height);
@@ -688,6 +820,8 @@ static CVPixelBufferRef vt_avframe_to_pixelbuffer(struct OpaqueVTDecompressionSe
     }
 
     CVPixelBufferUnlockBaseAddress(pb, 0);
+    vt_attach_color_info(pb, f->colorspace, f->color_primaries, f->color_trc,
+                         s->fmtDesc, f->width, f->height, s->dstPixelFormat);
     return pb;
 }
 
@@ -734,6 +868,10 @@ static CVPixelBufferRef vt_dav1d_pic_to_pixelbuffer(struct OpaqueVTDecompression
     }
 
     CVPixelBufferUnlockBaseAddress(pb, 0);
+    enum AVColorSpace dcs = pic->seq_hdr ? (enum AVColorSpace)pic->seq_hdr->mtrx : AVCOL_SPC_UNSPECIFIED;
+    enum AVColorPrimaries dpri = pic->seq_hdr ? (enum AVColorPrimaries)pic->seq_hdr->pri : AVCOL_PRI_UNSPECIFIED;
+    enum AVColorTransferCharacteristic dtrc = pic->seq_hdr ? (enum AVColorTransferCharacteristic)pic->seq_hdr->trc : AVCOL_TRC_UNSPECIFIED;
+    vt_attach_color_info(pb, dcs, dpri, dtrc, s->fmtDesc, pic->p.w, pic->p.h, s->dstPixelFormat);
     return pb;
 }
 
@@ -1080,9 +1218,7 @@ OSStatus VTCompressionSessionCreate(
 
     OSType srcPF = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
     if (sourceImageBufferAttributes) {
-        int64_t pf = 0;
-        if (vt_dict_get_int(sourceImageBufferAttributes, kCVPixelBufferPixelFormatTypeKey, &pf) && pf != 0)
-            srcPF = (OSType)pf;
+        vt_dict_pick_pixfmt(sourceImageBufferAttributes, kCVPixelBufferPixelFormatTypeKey, &srcPF);
     }
     s->sourcePool = vt_create_iosurface_pool(width, height, srcPF, sourceImageBufferAttributes);
 

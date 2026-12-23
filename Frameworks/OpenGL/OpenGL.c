@@ -234,7 +234,8 @@ CGLError CGLChoosePixelFormat(const CGLPixelFormatAttribute *attributes,
     pf->stencil_size = 8;
     pf->double_buffer = 1;
     pf->accelerated = 1;
-    pf->profile = kCGLOGLPVersion_3_2_Core;
+    /* macOS CGL defaults to Legacy (2.1) when kCGLPFAOpenGLProfile is omitted. */
+    pf->profile = kCGLOGLPVersion_Legacy;
 
     if (attributes) {
         for (int i = 0; attributes[i] != 0 && i < 128; i++) {
@@ -298,7 +299,7 @@ CGLError CGLDescribePixelFormat(CGLPixelFormatObj pixelFormat, int screenNumber,
     case kCGLPFADepthSize:           *valuep = pf ? pf->depth_size : 24;   break;
     case kCGLPFAStencilSize:         *valuep = pf ? pf->stencil_size : 8;  break;
     case kCGLPFAAccelerated:         *valuep = 1; break;
-    case kCGLPFAOpenGLProfile:       *valuep = pf ? pf->profile : kCGLOGLPVersion_3_2_Core; break;
+    case kCGLPFAOpenGLProfile:       *valuep = pf ? pf->profile : kCGLOGLPVersion_Legacy; break;
     case kCGLPFAVirtualScreenCount:  *valuep = 1; break;
     default:                         *valuep = 0; break;
     }
@@ -350,7 +351,7 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share,
 
     EGLContext share_egl = share ? ((EdenGLContext *)share)->egl_ctx : EGL_NO_CONTEXT;
     EGLContext egl_ctx = EGL_NO_CONTEXT;
-    int profile = pf ? pf->profile : kCGLOGLPVersion_3_2_Core;
+    int profile = pf ? pf->profile : kCGLOGLPVersion_Legacy;
 
     if (profile == kCGLOGLPVersion_GL4_Core) {
         const EGLint attr41[] = {
@@ -835,6 +836,19 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
     if (!fn_tex2d)
         return kCGLBadState;
 
+    EdenGLContext *ectx = (EdenGLContext *)ctx;
+    pthread_mutex_lock(&ectx->lock);
+    EdenGLContext *prev_ctx = tls_current_ctx;
+    int switched_ctx = 0;
+    if (prev_ctx != ectx) {
+        eglBindAPI(EGL_OPENGL_API);
+        if (!eglMakeCurrent(ectx->egl_dpy, ectx->egl_surface, ectx->egl_surface, ectx->egl_ctx)) {
+            pthread_mutex_unlock(&ectx->lock);
+            return kCGLBadContext;
+        }
+        switched_ctx = 1;
+    }
+
     g_last_iosurface_zero_copy = 0;
 
     /* Fast path: when a single-plane 32-bit BGRA/RGBA IOSurface is backed by a
@@ -846,7 +860,6 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
         EdenGLIOSurfaceVirtIOInfo vinfo;
         memset(&vinfo, 0, sizeof(vinfo));
         if (fn_vio(ioSurface, &vinfo) == 0 && vinfo.virtio_res_id != 0) {
-            EdenGLContext *ectx = (EdenGLContext *)ctx;
             PFN_eglCreateImageKHR fn_create_img =
                 (PFN_eglCreateImageKHR)_eden_gl_resolve("eglCreateImageKHR");
             PFN_eglDestroyImageKHR fn_destroy_img =
@@ -876,6 +889,15 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
                     fn_egl_tex(target, img);
                     fn_destroy_img(ectx->egl_dpy, img);
                     g_last_iosurface_zero_copy = 1;
+                    if (switched_ctx) {
+                        if (prev_ctx)
+                            eglMakeCurrent(prev_ctx->egl_dpy, prev_ctx->egl_surface,
+                                           prev_ctx->egl_surface, prev_ctx->egl_ctx);
+                        else
+                            eglMakeCurrent(ectx->egl_dpy, EGL_NO_SURFACE,
+                                           EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                    }
+                    pthread_mutex_unlock(&ectx->lock);
                     return kCGLNoError;
                 }
             }
@@ -947,6 +969,15 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
     } else {
         fn_tex2d(target, 0, (int)internal_format, width, height, 0, format, type, NULL);
     }
+    if (switched_ctx) {
+        if (prev_ctx)
+            eglMakeCurrent(prev_ctx->egl_dpy, prev_ctx->egl_surface,
+                           prev_ctx->egl_surface, prev_ctx->egl_ctx);
+        else
+            eglMakeCurrent(ectx->egl_dpy, EGL_NO_SURFACE,
+                           EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    }
+    pthread_mutex_unlock(&ectx->lock);
     return kCGLNoError;
 }
 
