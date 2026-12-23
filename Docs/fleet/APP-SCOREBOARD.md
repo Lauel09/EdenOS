@@ -1,12 +1,12 @@
 # App Scoreboard
 
-Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 1 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
+Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 2 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
 
 | # | App | Its main job | Load gaps | Launch | Job | Soak |
 |---:|---|---|---|---|---|---|
 | 1 | `alacritty` 0.17.0 | run a shell command and scroll its output | 0 / 0 | PASS (`P0-LIVE-22`: live `arm64@2x` Light+Dark auto-launch & Dock reopen, `HB-L6-alacritty-gate.sh` PASS, 0 crashes) | PASS (`P0-LIVE-22`: `ls -l /usr/bin` + `Shift+PageUp` scrollback verified live on `arm64@2x` Light+Dark, 0 crashes) | PASS (`QA-DESKTOP-43`: 14m40s + 2m40s 4-app soak, 0 crashes) |
 | 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 3 | PASS (`P0-LIVE-23`: `-[NSColor colorUsingType:]` `171/171` parity PASS; live `arm64@2x` Light+Dark launch, 0 `SIGABRT`/panics) | PASS (`P0-LIVE-23`: live `arm64@2x` Light+Dark edit `DEADBEEF`->`DEADCAFE`, `Cmd+S` verified on disk, reopen in Dark Mode, 0 crashes) | ? |
-| 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | PASS (`APP-MACVIM-4`: GUI window visible & active on `arm64` HVF, menu bar + buffer + status line rendered, 0 exceptions/crashes) | PASS (`APP-MACVIM-7`: `backingAlignedRect:options:` on `NSView`/`NSWindow`/`NSScreen`, `28/28` parity PASS; live `arm64@2x` Light+Dark `:e`/edit/`:wq`/reopen verified persisted bytes, 0 exceptions/crashes) | ? |
+| 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | PASS (`APP-MACVIM-4`: GUI window visible & active on `arm64` HVF, menu bar + buffer + status line rendered, 0 exceptions/crashes) | PASS (`APP-MACVIM-7`: `backingAlignedRect:options:` on `NSView`/`NSWindow`/`NSScreen`, `28/28` parity PASS; live `arm64@2x` Light+Dark `:e`/edit/`:wq`/reopen verified persisted bytes, 0 exceptions/crashes) | PASS (`QA-DESKTOP-44`: 12m33s / 752.8s soak across Light<->Dark+Lock, RSS 154.1->231.2 MB, Vim 24.5->25.2 MB, 0 soak crashes/hangs) |
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 5 | ? | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 0 / 15 | ? | ? | ? |
 | 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 1 / 27 | ? | ? | ? |

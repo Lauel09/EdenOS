@@ -1,13 +1,14 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-23 (`main` — **0 P0s open**, **0 P1s open**; `alacritty` Launch/Job/Soak PASS -> **Score 1/10**; `hex-fiend` Launch+Job PASS (`P0-LIVE-23` closed) & `macvim` Launch+Job PASS (`APP-MACVIM-7` closed), both ready for Soak; P2 polish items tracked below).
+Updated: 2026-12-23 (`main` — **0 P0s open**, **1 P1 open (`P1-LIVE-55` MacVim 2nd-launch Sparkle AutoLayout `NSException`/`SIGABRT`)**; `alacritty` & `macvim` Launch/Job/Soak PASS -> **Score 2/10**; `hex-fiend` Launch+Job PASS (`P0-LIVE-23` closed), ready for Soak; P2 polish items tracked below).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-23, observed live on ARM64 HVF)
 *(None open — `P0-LIVE-23` closed 2026-12-23.)*
 
-## P1 / P2 — Live QEMU Desktop QA Findings (`QA-DESKTOP-34`–`QA-DESKTOP-42`, 2026-12-22–23, `arm64` HVF)
-- **`P2-LIVE-27` (`QA-103`, `Frameworks/AppKit` / `CoreServices/SkyLightServer`, `arm64` 2x):** `Alacritty` 0.17.0 mouse wheel-up scroll is a no-op (`diff=0.000000`) while `Shift+PageUp` scrollback passes (`diff=0.003513`). *(Repro confirmed in `QA-DESKTOP-35`, `QA-DESKTOP-36`, `QA-DESKTOP-40`, `QA-DESKTOP-41`; blocked in `QA-DESKTOP-42` by `P0-LIVE-22`.)*
+## P1 / P2 — Live QEMU Desktop QA Findings (`QA-DESKTOP-34`–`QA-DESKTOP-44`, 2026-12-22–23, `arm64` HVF)
+- **`P1-LIVE-55` (`QA-123`, `Frameworks/CoreAutoLayout` / `Frameworks/AppKit`, `arm64` 2x):** `MacVim` 9.2.1252 2nd-launch Sparkle update prompt hits `CoreAutoLayout` `AM_UNSATISFIED` / `AM_UNBOUND` (clipped dialog buttons) followed by uncaught `NSException` -> `SIGABRT` (`QA-DESKTOP-44`, `MacVim-2026-12-23-042200.ips`, shots `08b`/`09b`).
+- **`P2-LIVE-27` (`QA-103`, `Frameworks/AppKit` / `CoreServices/SkyLightServer`, `arm64` 2x):** `Alacritty` 0.17.0 mouse wheel-up scroll is a no-op or near-no-op (~1 line per 8 steps in `QA-DESKTOP-44`) while `Shift+PageUp` scrollback passes.
 - **`P2-LIVE-29` (`QA-107`, `CoreServices/SystemUIServer`, `arm64` 2x):** Post-unlock (`Ctrl+Cmd+Q` -> `eden`) top-right status strip briefly renders bare clock (`"18:41"`) without Sound/Wi-Fi/Appearance icons before recovering (`QA-DESKTOP-36`, shots 25c -> 26; `NOT_REPRO` in `QA-DESKTOP-41` & `QA-DESKTOP-42` shot `11c`).
 - **`P2-LIVE-31` (`QA-110`, `CoreServices/Filer`, `arm64` 2x):** After `+250,+80` titlebar drag in Light mode, 1st click on `Downloads` did not navigate (`QA-DESKTOP-37`; `NOT_REPRO` in `QA-DESKTOP-41` & `QA-DESKTOP-42` shots `08a`–`08c`).
 - **`P2-LIVE-33` (`QA-114`, `Applications/Beacon`, `arm64` 2x):** `Beacon.app` `Calc` row for `2+2` renders subtitle `2+2` and `Copy`, but the primary result text (`= 4`) is blank/invisible in both Light and Dark modes (`QA-DESKTOP-39`, `QA-DESKTOP-40`, `QA-DESKTOP-41`, `QA-DESKTOP-42` shot `09a`).
@@ -15,7 +16,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P2-LIVE-35` (`QA-116`, `Frameworks/AppKit`, `arm64` 2x):** `Hex Fiend` 2.18.1 Dark Mode bottom status bar renders with a white background (`QA-DESKTOP-40`, `QA-DESKTOP-41`, `QA-DESKTOP-42` shot `18c`), and its `File` menu omits the `Save` item (`QA-DESKTOP-40`, `QA-DESKTOP-41`, `QA-DESKTOP-42` shot `18b`) even though `Cmd+S` saves cleanly.
 - **`P2-LIVE-36` (`QA-118`, `Frameworks/AppKit`, `arm64` 2x):** Pressing `Return` or single-clicking a matched app row for `Pulse` in `Beacon.app` leaves Beacon open without launching `Pulse.app` — throws `NSInvalidArgumentException -[NSWorkspace launchApplication:] abstract class` at `Frameworks/AppKit/NSWorkspace.m:193` (`QA-DESKTOP-41`, `QA-DESKTOP-42` shot `09c`).
 - **`P2-LIVE-37` (`QA-120`, `Frameworks/AppKit`, `arm64` 2x):** `Hex Fiend` 2.18.1 `Cmd+S` on an `Untitled` document throws uncaught `NSInvalidArgumentException -[NSSavePanel setShowsHiddenFiles:]` (app stays alive; `QA-DESKTOP-42`).
-- **`P2-LIVE-38` (`QA-122`, `Applications/Pulse`, `arm64`):** `Pulse.app` Processes tab stays Light on live Light->Dark toggle until Lock/Unlock repaint (`QA-DESKTOP-43` shots `34_pulse_proc_dark.png` vs `36_unlocked.png`).
+- **`P2-LIVE-39` (`QA-124`, `CoreServices/SkyLightServer`, `arm64` 2x):** `MacVim` launched behind `Alacritty` drags via titlebar, but clicking its window body or Dock icon fails to raise Z-order or focus (`QA-DESKTOP-44`).
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
