@@ -2,7 +2,7 @@ MK_WERROR = no
 FRAMEWORK = LaunchServices
 FMWK_VERSION = A
 
-SRCS = LaunchServices.mm LSAppRecord.mm UTTypes.mm LSIPC.mm
+SRCS = LaunchServices.mm LSAppRecord.mm LSIPC.mm
 HEADERS = LaunchServices.h UTCoreTypes.h UTTypes.h
 RESOURCES= Info.plist InitDB.sql DBSchema_3_4.sql
 

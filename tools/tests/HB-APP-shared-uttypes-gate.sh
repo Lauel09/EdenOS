@@ -60,12 +60,66 @@ GATE_OUT="${GATE_OUT:-$GATE_OUT_DEFAULT}"
 gate_init "APP-SHARED-UTTYPES-1" "$@"
 
 PROBE_SRC="$GATE_ROOT/tools/tests/apitests/launchservices/app_shared_uttypes_test.c"
-UTTYPES_SRC="$GATE_ROOT/Frameworks/CoreServices/LaunchServices/UTTypes.mm"
+LS_REGISTRY_SRC="$GATE_ROOT/Frameworks/CoreServices/LaunchServices/LSRegistry.c"
 HOST_OUT="$GATE_OUT/host.out"
+HOST_NONLSD_OUT="$GATE_OUT/host.nonlsd.out"
 HOST_SDK=$(xcrun --show-sdk-path)
 
 [ -f "$PROBE_SRC" ] || gate_die "Missing probe source: $PROBE_SRC"
-[ -f "$UTTYPES_SRC" ] || gate_die "Missing UTTypes source: $UTTYPES_SRC"
+[ -f "$LS_REGISTRY_SRC" ] || gate_die "Missing compiled LaunchServices source: $LS_REGISTRY_SRC"
+
+NON_LSD_KEYS="
+conforms_self_html
+equal_case_html
+equal_neg_html_png
+dyn_nonnull
+dyn_prefix
+dyn_is_dynamic
+dyn_is_declared
+dyn_conforms_self
+dyn_equal_self
+dyn_roundtrip_ext
+dyn_data_is_dynamic
+dyn_data_conforms_data
+dyn_data_roundtrip_ext
+dyn_ostype_is_dynamic
+dyn_ostype_conforms_data
+dyn_ostype_roundtrip
+dyn_ostype_wrong_class_null
+dyn_ostype_case_ne
+dyn_pboard_is_dynamic
+dyn_pboard_conforms_data
+dyn_pboard_roundtrip
+dyn_pboard_wrong_class_null
+custom_cls_html_all_null
+custom_cls_html_pref_null
+custom_cls_dyn_is_dynamic
+custom_cls_dyn_is_declared
+custom_cls_dyn_roundtrip
+custom_cls_dyn_pboard_null
+custom_cls_dyn_ne_html
+pct_is_dynamic
+pct_is_declared
+pct_roundtrip
+pct_all_single_dyn
+und_is_dynamic
+und_is_declared
+und_roundtrip
+und_all_single_dyn
+cross_mime_html_is_dynamic
+cross_mime_html_ne_pub_html
+cross_pub_html_ne_mime_html
+cross_mime_html_not_conforms_html
+cross_mime_html_roundtrip_mime
+cross_mime_html_ext_null
+null_equal
+null_conforms
+null_is_dynamic
+null_is_declared
+null_create_pref
+null_copy_tag
+null_copy_desc
+"
 
 cross_compile_probe() {
     _arch="$1"
@@ -88,47 +142,49 @@ cross_compile_probe() {
     gate_verify_bin "$_arch" "$_probe_bin"
 }
 
-# 1. Static check on UTTypes.mm
-gate_info "Running static analysis on UTTypes.mm"
-gate_verify_code "$UTTYPES_SRC"
+# 1. Static check on compiled LaunchServices C implementation & probe
+gate_info "Running static analysis on compiled LSRegistry.c and probe"
+gate_verify_code "$LS_REGISTRY_SRC" "$PROBE_SRC"
 
-# 2. Host macOS ground-truth oracle FIRST
+# 2. Host macOS ground-truth oracle FIRST (never skipped)
 HOST_LSD_BLOCKED=0
-if [ "${EDEN_HOST_SANDBOX_NO_LSD:-0}" = "1" ]; then
+gate_info "Running host macOS UTType differential oracle"
+xcrun clang -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations \
+    -isysroot "$HOST_SDK" -framework CoreServices -framework CoreFoundation \
+    "$PROBE_SRC" -o "$GATE_OUT/host-probe"
+_host_rc=0
+"$GATE_OUT/host-probe" >"$HOST_OUT" 2>"$GATE_OUT/host.err" || _host_rc=$?
+cat "$HOST_OUT"
+
+if ! grep -q "^APP-SHARED-UTTYPES-1-PROBE-DONE$" "$HOST_OUT"; then
+    cat "$GATE_OUT/host.err" >&2
+    gate_die "Host macOS oracle crashed or truncated before APP-SHARED-UTTYPES-1-PROBE-DONE (rc=$_host_rc)"
+fi
+
+if [ "$_host_rc" -eq 0 ] && grep -q "^FAILS=0$" "$HOST_OUT"; then
+    gate_info "Host macOS oracle PASSED (FAILS=0)"
+elif grep -q "^CHECK ext_html: dyn\." "$HOST_OUT"; then
     HOST_LSD_BLOCKED=1
-    gate_info "Host lsd sandbox bypass set (EDEN_HOST_SANDBOX_NO_LSD=1); compiling host probe"
-    xcrun clang -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations \
-        -isysroot "$HOST_SDK" -framework CoreServices -framework CoreFoundation \
-        "$PROBE_SRC" -o "$GATE_OUT/host-probe"
+    gate_info "Host Seatbelt sandbox blocked com.apple.lsd.mapdb; verifying every non-lsd host check"
+    : >"$HOST_NONLSD_OUT"
+    _verified_count=0
+    for _k in $NON_LSD_KEYS; do
+        if ! grep -q "^CHECK $_k:" "$HOST_OUT"; then
+            cat "$GATE_OUT/host.err" >&2
+            gate_die "Non-lsd host check missing CHECK line: $_k"
+        fi
+        if grep -q "^FAIL $_k:" "$GATE_OUT/host.err"; then
+            cat "$GATE_OUT/host.err" >&2
+            gate_die "Non-lsd host check failed: $_k"
+        fi
+        grep "^CHECK $_k:" "$HOST_OUT" >>"$HOST_NONLSD_OUT"
+        _verified_count=$((_verified_count + 1))
+    done
+    [ "$_verified_count" -gt 0 ] || gate_die "No non-lsd host checks verified"
+    gate_info "All $_verified_count non-lsd host macOS checks PASSED"
 else
-    gate_info "Running host macOS UTType differential oracle"
-    xcrun clang -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations \
-        -isysroot "$HOST_SDK" -framework CoreServices -framework CoreFoundation \
-        "$PROBE_SRC" -o "$GATE_OUT/host-probe"
-    _host_rc=0
-    "$GATE_OUT/host-probe" >"$HOST_OUT" 2>"$GATE_OUT/host.err" || _host_rc=$?
-    cat "$HOST_OUT"
-    if [ "$_host_rc" -eq 0 ] && grep -q "^FAILS=0$" "$HOST_OUT" && grep -q "^APP-SHARED-UTTYPES-1-PROBE-DONE$" "$HOST_OUT"; then
-        gate_info "Host macOS oracle PASSED (FAILS=0)"
-    elif [ "$GATE_HOST_ONLY" = "1" ] && grep -q "^CHECK ext_html: dyn\." "$HOST_OUT"; then
-        HOST_LSD_BLOCKED=1
-        gate_info "Host Seatbelt sandbox blocked com.apple.lsd.mapdb; verifying non-lsd host checks"
-        for _k in conforms_self_html equal_case_html equal_neg_html_png \
-                  dyn_nonnull dyn_prefix dyn_is_dynamic dyn_is_declared \
-                  dyn_conforms_self dyn_equal_self dyn_roundtrip_ext \
-                  dyn_data_is_dynamic dyn_data_conforms_data dyn_data_roundtrip_ext \
-                  null_equal null_conforms null_is_dynamic null_is_declared \
-                  null_create_pref null_copy_tag null_copy_desc; do
-            if grep -q "^FAIL $_k:" "$GATE_OUT/host.err"; then
-                cat "$GATE_OUT/host.err" >&2
-                gate_die "Non-lsd host check failed: $_k"
-            fi
-        done
-        gate_info "All non-lsd host macOS checks PASSED"
-    else
-        cat "$GATE_OUT/host.err" >&2
-        gate_die "Host macOS oracle failed (rc=$_host_rc)"
-    fi
+    cat "$GATE_OUT/host.err" >&2
+    gate_die "Host macOS oracle failed (rc=$_host_rc)"
 fi
 
 if [ "$GATE_HOST_ONLY" = "1" ]; then
@@ -212,6 +268,7 @@ if arch == "arm64":
         "-drive", f"if=none,id=root,format=raw,file={hfs}",
         "-device", "ide-hd,drive=root,bus=ahci0.0",
         "-device", "virtio-rng-device",
+        "-nic", "none",
         "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot",
         "-serial", "stdio",
     ]
@@ -355,6 +412,25 @@ run_arch() {
     gate_assert_serial_clean "$_outdir/serial.clean.log"
     if [ "$HOST_LSD_BLOCKED" = "0" ]; then
         gate_diff_compare "$HOST_OUT" "$_outdir/eden.out" "APP-SHARED-UTTYPES-1-$_arch"
+    else
+        gate_info "[$_arch] Host Seatbelt blocked lsd; diffing all host-verified non-lsd CHECK keys against guest"
+        _eden_subset="$_outdir/eden.nonlsd.out"
+        /usr/bin/python3 - "$HOST_NONLSD_OUT" "$_outdir/eden.out" "$_eden_subset" <<'PY'
+import sys
+host_path, eden_path, out_path = sys.argv[1:4]
+host_keys = set()
+with open(host_path) as f:
+    for line in f:
+        if line.startswith("CHECK ") and ":" in line:
+            host_keys.add(line.split(":", 1)[0])
+if not host_keys:
+    sys.exit(1)
+with open(eden_path) as fin, open(out_path, "w") as fout:
+    for line in fin:
+        if line.startswith("CHECK ") and ":" in line and line.split(":", 1)[0] in host_keys:
+            fout.write(line)
+PY
+        gate_diff_compare "$HOST_NONLSD_OUT" "$_eden_subset" "APP-SHARED-UTTYPES-1-$_arch"
     fi
 }
 

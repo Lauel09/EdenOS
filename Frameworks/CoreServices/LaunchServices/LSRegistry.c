@@ -980,94 +980,95 @@ typedef struct uti_decl {
     const char *exts[5];
     const char *mimes[4];
     const char *ostypes[3];
+    const char *pboards[3];
 } uti_decl_t;
 
 static const uti_decl_t kUTIDecls[] = {
     /* Core abstract hierarchy */
-    { "public.item", "Item", { NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.content", "Content", { NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.composite-content", "Composite Content", { "public.content", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.data", "Data", { "public.item", NULL }, { NULL }, { "application/octet-stream", NULL }, { NULL } },
-    { "public.directory", "Folder", { "public.item", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.folder", "Folder", { "public.directory", NULL }, { NULL }, { NULL }, { "fold", "fldr", NULL } },
-    { "com.apple.package", "Package", { "public.directory", NULL }, { NULL }, { NULL }, { NULL } },
-    { "com.apple.bundle", "Bundle", { "public.directory", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.executable", "Executable", { "public.item", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.unix-executable", "Unix Executable", { "public.data", "public.executable", NULL }, { NULL }, { NULL }, { NULL } },
-    { "com.apple.application", "Application", { "public.executable", NULL }, { NULL }, { NULL }, { NULL } },
-    { "com.apple.application-bundle", "Application", { "com.apple.application", "com.apple.bundle", "com.apple.package", NULL }, { "app", NULL }, { NULL }, { "APPL", NULL } },
-    { "public.symlink", "Symbolic Link", { "public.item", NULL }, { NULL }, { NULL }, { NULL } },
-    { "com.apple.alias-file", "Alias", { "public.data", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.item", "Item", { NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.content", "Content", { NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.composite-content", "Composite Content", { "public.content", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.data", "Data", { "public.item", NULL }, { NULL }, { "application/octet-stream", NULL }, { NULL }, { NULL } },
+    { "public.directory", "Folder", { "public.item", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.folder", "Folder", { "public.directory", NULL }, { NULL }, { NULL }, { "fold", "fldr", NULL }, { NULL } },
+    { "com.apple.package", "Package", { "public.directory", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.bundle", "Bundle", { "public.directory", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.executable", "Executable", { "public.item", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.unix-executable", "Unix Executable", { "public.data", "public.executable", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.application", "Application", { "public.executable", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.application-bundle", "Application", { "com.apple.application", "com.apple.bundle", "com.apple.package", NULL }, { "app", NULL }, { NULL }, { "APPL", NULL }, { NULL } },
+    { "public.symlink", "Symbolic Link", { "public.item", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.alias-file", "Alias", { "public.data", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
 
     /* Text, markup, and source code */
-    { "public.text", "Text", { "public.data", "public.content", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.plain-text", "Plain Text Document", { "public.text", NULL }, { "txt", "text", NULL }, { "text/plain", NULL }, { "TEXT", NULL } },
-    { "public.utf8-plain-text", "UTF-8 Plain Text Document", { "public.plain-text", NULL }, { NULL }, { "text/plain;charset=utf-8", NULL }, { "utf8", NULL } },
-    { "public.utf16-plain-text", "UTF-16 Plain Text Document", { "public.plain-text", NULL }, { NULL }, { NULL }, { "utxt", NULL } },
-    { "public.utf16-external-plain-text", "UTF-16 External Plain Text Document", { "public.plain-text", NULL }, { NULL }, { NULL }, { "ut16", NULL } },
-    { "public.rtf", "Rich Text Document", { "public.text", NULL }, { "rtf", NULL }, { "text/rtf", "application/rtf", NULL }, { NULL } },
-    { "public.html", "HTML document", { "public.text", NULL }, { "html", "htm", "shtml", "shtm", NULL }, { "text/html", NULL }, { "HTML", NULL } },
-    { "public.xml", "XML text", { "public.text", NULL }, { "xml", NULL }, { "application/xml", "text/xml", NULL }, { NULL } },
-    { "public.json", "JSON", { "public.text", NULL }, { "json", NULL }, { "application/json", NULL }, { NULL } },
-    { "public.yaml", "YAML document", { "public.text", NULL }, { "yaml", "yml", NULL }, { "application/x-yaml", "text/yaml", NULL }, { NULL } },
-    { "public.css", "CSS stylesheet", { "public.plain-text", NULL }, { "css", NULL }, { "text/css", NULL }, { NULL } },
-    { "net.daringfireball.markdown", "Markdown document", { "public.plain-text", NULL }, { "md", "markdown", "mdown", "mkdn", NULL }, { "text/markdown", "text/x-markdown", NULL }, { NULL } },
-    { "public.source-code", "Source Code", { "public.plain-text", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.script", "Script", { "public.source-code", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.shell-script", "Shell Script", { "public.script", NULL }, { "sh", "bash", "zsh", NULL }, { "application/x-sh", "text/x-shellscript", NULL }, { NULL } },
-    { "public.python-script", "Python Script", { "public.shell-script", NULL }, { "py", NULL }, { "text/x-python-script", "text/x-python", NULL }, { NULL } },
-    { "public.c-source", "C Source Code", { "public.source-code", NULL }, { "c", NULL }, { "text/x-c", NULL }, { NULL } },
-    { "public.c-header", "C Header", { "public.source-code", NULL }, { "h", NULL }, { "text/x-c-header", NULL }, { NULL } },
-    { "public.c-plus-plus-source", "C++ Source Code", { "public.source-code", NULL }, { "cpp", "cc", "cxx", "c++", NULL }, { NULL }, { NULL } },
-    { "public.c-plus-plus-header", "C++ Header", { "public.source-code", NULL }, { "hpp", "hh", "hxx", NULL }, { NULL }, { NULL } },
-    { "public.objective-c-source", "Objective-C Source Code", { "public.source-code", NULL }, { "m", NULL }, { NULL }, { NULL } },
-    { "public.objective-c-plus-plus-source", "Objective-C++ Source Code", { "public.source-code", NULL }, { "mm", NULL }, { NULL }, { NULL } },
-    { "com.netscape.javascript-source", "JavaScript Source", { "public.source-code", "public.executable", NULL }, { "js", "mjs", "cjs", NULL }, { "text/javascript", "application/javascript", NULL }, { NULL } },
-    { "public.swift-source", "Swift Source Code", { "public.source-code", NULL }, { "swift", NULL }, { NULL }, { NULL } },
-    { "com.apple.property-list", "Property List", { "public.data", NULL }, { "plist", NULL }, { "application/x-plist", NULL }, { NULL } },
+    { "public.text", "Text", { "public.data", "public.content", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.plain-text", "Plain Text Document", { "public.text", NULL }, { "txt", "text", NULL }, { "text/plain", NULL }, { "TEXT", NULL }, { NULL } },
+    { "public.utf8-plain-text", "UTF-8 Plain Text Document", { "public.plain-text", NULL }, { NULL }, { "text/plain;charset=utf-8", NULL }, { "utf8", NULL }, { "NSStringPboardType", NULL } },
+    { "public.utf16-plain-text", "UTF-16 Plain Text Document", { "public.plain-text", NULL }, { NULL }, { NULL }, { "utxt", NULL }, { NULL } },
+    { "public.utf16-external-plain-text", "UTF-16 External Plain Text Document", { "public.plain-text", NULL }, { NULL }, { NULL }, { "ut16", NULL }, { NULL } },
+    { "public.rtf", "Rich Text Document", { "public.text", NULL }, { "rtf", NULL }, { "text/rtf", "application/rtf", NULL }, { "RTF ", NULL }, { "NeXT Rich Text Format v1.0 pasteboard type", "NSRTFPboardType", NULL } },
+    { "public.html", "HTML document", { "public.text", NULL }, { "html", "htm", "shtml", "shtm", NULL }, { "text/html", NULL }, { "HTML", NULL }, { "Apple HTML pasteboard type", NULL } },
+    { "public.xml", "XML text", { "public.text", NULL }, { "xml", NULL }, { "application/xml", "text/xml", NULL }, { NULL }, { NULL } },
+    { "public.json", "JSON", { "public.text", NULL }, { "json", NULL }, { "application/json", NULL }, { NULL }, { NULL } },
+    { "public.yaml", "YAML document", { "public.text", NULL }, { "yaml", "yml", NULL }, { "application/x-yaml", "text/yaml", NULL }, { NULL }, { NULL } },
+    { "public.css", "CSS stylesheet", { "public.plain-text", NULL }, { "css", NULL }, { "text/css", NULL }, { NULL }, { NULL } },
+    { "net.daringfireball.markdown", "Markdown document", { "public.plain-text", NULL }, { "md", "markdown", "mdown", "mkdn", NULL }, { "text/markdown", "text/x-markdown", NULL }, { NULL }, { NULL } },
+    { "public.source-code", "Source Code", { "public.plain-text", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.script", "Script", { "public.source-code", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.shell-script", "Shell Script", { "public.script", NULL }, { "sh", "bash", "zsh", NULL }, { "application/x-sh", "text/x-shellscript", NULL }, { NULL }, { NULL } },
+    { "public.python-script", "Python Script", { "public.shell-script", NULL }, { "py", NULL }, { "text/x-python-script", "text/x-python", NULL }, { NULL }, { NULL } },
+    { "public.c-source", "C Source Code", { "public.source-code", NULL }, { "c", NULL }, { "text/x-c", NULL }, { NULL }, { NULL } },
+    { "public.c-header", "C Header", { "public.source-code", NULL }, { "h", NULL }, { "text/x-c-header", NULL }, { NULL }, { NULL } },
+    { "public.c-plus-plus-source", "C++ Source Code", { "public.source-code", NULL }, { "cpp", "cc", "cxx", "c++", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.c-plus-plus-header", "C++ Header", { "public.source-code", NULL }, { "hpp", "hh", "hxx", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.objective-c-source", "Objective-C Source Code", { "public.source-code", NULL }, { "m", NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.objective-c-plus-plus-source", "Objective-C++ Source Code", { "public.source-code", NULL }, { "mm", NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.netscape.javascript-source", "JavaScript Source", { "public.source-code", "public.executable", NULL }, { "js", "mjs", "cjs", NULL }, { "text/javascript", "application/javascript", NULL }, { NULL }, { NULL } },
+    { "public.swift-source", "Swift Source Code", { "public.source-code", NULL }, { "swift", NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.property-list", "Property List", { "public.data", NULL }, { "plist", NULL }, { "application/x-plist", NULL }, { NULL }, { NULL } },
 
     /* Documents and images */
-    { "com.adobe.pdf", "PDF Document", { "public.data", "public.composite-content", NULL }, { "pdf", NULL }, { "application/pdf", NULL }, { "PDF ", NULL } },
-    { "public.image", "Image", { "public.data", "public.content", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.png", "PNG Image", { "public.image", NULL }, { "png", NULL }, { "image/png", NULL }, { "PNGf", NULL } },
-    { "public.jpeg", "JPEG Image", { "public.image", NULL }, { "jpeg", "jpg", "jpe", NULL }, { "image/jpeg", "image/jpg", NULL }, { "JPEG", NULL } },
-    { "com.compuserve.gif", "GIF Image", { "public.image", NULL }, { "gif", NULL }, { "image/gif", NULL }, { "GIFf", NULL } },
-    { "public.tiff", "TIFF Image", { "public.image", NULL }, { "tiff", "tif", NULL }, { "image/tiff", NULL }, { "TIFF", NULL } },
-    { "com.microsoft.bmp", "Windows BMP Image", { "public.image", NULL }, { "bmp", NULL }, { "image/bmp", NULL }, { "BMPf", NULL } },
-    { "com.microsoft.ico", "Windows Icon Image", { "public.image", NULL }, { "ico", NULL }, { "image/x-icon", "image/vnd.microsoft.icon", NULL }, { NULL } },
-    { "org.webmproject.webp", "WebP Image", { "public.image", NULL }, { "webp", NULL }, { "image/webp", NULL }, { NULL } },
-    { "public.svg-image", "SVG Image", { "public.image", "public.xml", NULL }, { "svg", "svgz", NULL }, { "image/svg+xml", NULL }, { "svg ", NULL } },
+    { "com.adobe.pdf", "PDF Document", { "public.data", "public.composite-content", NULL }, { "pdf", NULL }, { "application/pdf", NULL }, { "PDF ", NULL }, { "Apple PDF pasteboard type", NULL } },
+    { "public.image", "Image", { "public.data", "public.content", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.png", "PNG Image", { "public.image", NULL }, { "png", NULL }, { "image/png", NULL }, { "PNGf", NULL }, { "Apple PNG pasteboard type", NULL } },
+    { "public.jpeg", "JPEG Image", { "public.image", NULL }, { "jpeg", "jpg", "jpe", NULL }, { "image/jpeg", "image/jpg", NULL }, { "JPEG", NULL }, { NULL } },
+    { "com.compuserve.gif", "GIF Image", { "public.image", NULL }, { "gif", NULL }, { "image/gif", NULL }, { "GIFf", NULL }, { NULL } },
+    { "public.tiff", "TIFF Image", { "public.image", NULL }, { "tiff", "tif", NULL }, { "image/tiff", NULL }, { "TIFF", NULL }, { "NeXT TIFF v4.0 pasteboard type", "NSTIFFPboardType", NULL } },
+    { "com.microsoft.bmp", "Windows BMP Image", { "public.image", NULL }, { "bmp", NULL }, { "image/bmp", NULL }, { "BMPf", NULL }, { NULL } },
+    { "com.microsoft.ico", "Windows Icon Image", { "public.image", NULL }, { "ico", NULL }, { "image/x-icon", "image/vnd.microsoft.icon", NULL }, { NULL }, { NULL } },
+    { "org.webmproject.webp", "WebP Image", { "public.image", NULL }, { "webp", NULL }, { "image/webp", NULL }, { NULL }, { NULL } },
+    { "public.svg-image", "SVG Image", { "public.image", "public.xml", NULL }, { "svg", "svgz", NULL }, { "image/svg+xml", NULL }, { "svg ", NULL }, { NULL } },
 
     /* Audio and video */
-    { "public.audiovisual-content", "Audiovisual Content", { "public.data", "public.content", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.movie", "Movie", { "public.audiovisual-content", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.video", "Video", { "public.audiovisual-content", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.audio", "Audio", { "public.audiovisual-content", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.mpeg-4", "MPEG-4 Movie", { "public.movie", NULL }, { "mp4", "mpg4", NULL }, { "video/mp4", "video/mp4v-es", NULL }, { "mpg4", "MP4 ", NULL } },
-    { "public.mpeg", "MPEG Movie", { "public.movie", NULL }, { "mpg", "mpeg", "mpe", NULL }, { "video/mpeg", NULL }, { NULL } },
-    { "com.apple.quicktime-movie", "QuickTime Movie", { "public.movie", NULL }, { "mov", "qt", NULL }, { "video/quicktime", NULL }, { "MooV", NULL } },
-    { "org.matroska.mkv", "Matroska Video", { "public.movie", NULL }, { "mkv", NULL }, { "video/x-matroska", NULL }, { NULL } },
-    { "org.webmproject.webm", "WebM Video", { "public.movie", NULL }, { "webm", NULL }, { "video/webm", NULL }, { NULL } },
-    { "public.avi", "AVI Movie", { "public.movie", NULL }, { "avi", NULL }, { "video/x-msvideo", "video/avi", NULL }, { NULL } },
-    { "public.mp3", "MP3 Audio", { "public.audio", NULL }, { "mp3", "mpga", NULL }, { "audio/mpeg", "audio/mp3", "audio/x-mpeg", NULL }, { "MPG3", "MP3 ", NULL } },
-    { "public.mpeg-4-audio", "MPEG-4 Audio", { "public.audio", NULL }, { "m4a", NULL }, { "audio/mp4", "audio/x-m4a", NULL }, { NULL } },
-    { "com.microsoft.waveform-audio", "Waveform Audio", { "public.audio", NULL }, { "wav", "wave", NULL }, { "audio/wav", "audio/x-wav", NULL }, { NULL } },
-    { "org.xiph.flac", "FLAC Audio", { "public.audio", NULL }, { "flac", NULL }, { "audio/flac", NULL }, { NULL } },
-    { "org.xiph.ogg", "Ogg Audio", { "public.audio", NULL }, { "ogg", "oga", NULL }, { "audio/ogg", NULL }, { NULL } },
+    { "public.audiovisual-content", "Audiovisual Content", { "public.data", "public.content", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.movie", "Movie", { "public.audiovisual-content", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.video", "Video", { "public.audiovisual-content", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.audio", "Audio", { "public.audiovisual-content", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.mpeg-4", "MPEG-4 Movie", { "public.movie", NULL }, { "mp4", "mpg4", NULL }, { "video/mp4", "video/mp4v-es", NULL }, { "mpg4", "MP4 ", NULL }, { NULL } },
+    { "public.mpeg", "MPEG Movie", { "public.movie", NULL }, { "mpg", "mpeg", "mpe", NULL }, { "video/mpeg", NULL }, { NULL }, { NULL } },
+    { "com.apple.quicktime-movie", "QuickTime Movie", { "public.movie", NULL }, { "mov", "qt", NULL }, { "video/quicktime", NULL }, { "MooV", NULL }, { NULL } },
+    { "org.matroska.mkv", "Matroska Video", { "public.movie", NULL }, { "mkv", NULL }, { "video/x-matroska", NULL }, { NULL }, { NULL } },
+    { "org.webmproject.webm", "WebM Video", { "public.movie", NULL }, { "webm", NULL }, { "video/webm", NULL }, { NULL }, { NULL } },
+    { "public.avi", "AVI Movie", { "public.movie", NULL }, { "avi", NULL }, { "video/x-msvideo", "video/avi", NULL }, { NULL }, { NULL } },
+    { "public.mp3", "MP3 Audio", { "public.audio", NULL }, { "mp3", "mpga", NULL }, { "audio/mpeg", "audio/mp3", "audio/x-mpeg", NULL }, { "MPG3", "MP3 ", NULL }, { NULL } },
+    { "public.mpeg-4-audio", "MPEG-4 Audio", { "public.audio", NULL }, { "m4a", NULL }, { "audio/mp4", "audio/x-m4a", NULL }, { NULL }, { NULL } },
+    { "com.microsoft.waveform-audio", "Waveform Audio", { "public.audio", NULL }, { "wav", "wave", NULL }, { "audio/wav", "audio/x-wav", NULL }, { NULL }, { NULL } },
+    { "org.xiph.flac", "FLAC Audio", { "public.audio", NULL }, { "flac", NULL }, { "audio/flac", NULL }, { NULL }, { NULL } },
+    { "org.xiph.ogg", "Ogg Audio", { "public.audio", NULL }, { "ogg", "oga", NULL }, { "audio/ogg", NULL }, { NULL }, { NULL } },
 
     /* Archives, URLs, and packages */
-    { "public.archive", "Archive", { "public.data", NULL }, { NULL }, { NULL }, { NULL } },
-    { "com.pkware.zip-archive", "Zip Archive", { "public.archive", NULL }, { NULL }, { NULL }, { NULL } },
-    { "public.zip-archive", "ZIP Archive", { "com.pkware.zip-archive", NULL }, { "zip", NULL }, { "application/zip", "application/x-zip-compressed", NULL }, { NULL } },
-    { "org.gnu.gnu-zip-archive", "GZIP Archive", { "public.archive", NULL }, { "gz", "gzip", NULL }, { "application/gzip", "application/x-gzip", NULL }, { NULL } },
-    { "public.bzip2-archive", "BZIP2 Archive", { "public.archive", NULL }, { "bz2", NULL }, { "application/x-bzip2", NULL }, { NULL } },
-    { "public.tar-archive", "TAR Archive", { "public.archive", NULL }, { "tar", NULL }, { "application/x-tar", NULL }, { NULL } },
-    { "public.url", "URL", { "public.data", NULL }, { NULL }, { NULL }, { "url ", "gurl", NULL } },
-    { "public.file-url", "File URL", { "public.url", NULL }, { NULL }, { NULL }, { "furl", NULL } },
-    { "com.apple.installer-package", "Installer Package", { "public.archive", NULL }, { NULL }, { NULL }, { NULL } },
-    { "com.apple.installer-package-archive", "Installer Package", { "com.apple.installer-package", "public.archive", NULL }, { "pkg", NULL }, { "application/x-newton-compatible-pkg", NULL }, { NULL } },
-    { "com.apple.installer-meta-package", "Installer Meta-Package", { "com.apple.installer-package-archive", "com.apple.package", NULL }, { "mpkg", NULL }, { NULL }, { NULL } },
-    { NULL, NULL, { NULL }, { NULL }, { NULL }, { NULL } }
+    { "public.archive", "Archive", { "public.data", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.pkware.zip-archive", "Zip Archive", { "public.archive", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "public.zip-archive", "ZIP Archive", { "com.pkware.zip-archive", NULL }, { "zip", NULL }, { "application/zip", "application/x-zip-compressed", NULL }, { NULL }, { NULL } },
+    { "org.gnu.gnu-zip-archive", "GZIP Archive", { "public.archive", NULL }, { "gz", "gzip", NULL }, { "application/gzip", "application/x-gzip", NULL }, { NULL }, { NULL } },
+    { "public.bzip2-archive", "BZIP2 Archive", { "public.archive", NULL }, { "bz2", NULL }, { "application/x-bzip2", NULL }, { NULL }, { NULL } },
+    { "public.tar-archive", "TAR Archive", { "public.archive", NULL }, { "tar", NULL }, { "application/x-tar", NULL }, { NULL }, { NULL } },
+    { "public.url", "URL", { "public.data", NULL }, { NULL }, { NULL }, { "url ", "gurl", NULL }, { "Apple URL pasteboard type", NULL } },
+    { "public.file-url", "File URL", { "public.url", NULL }, { NULL }, { NULL }, { "furl", NULL }, { "NSFilenamesPboardType", NULL } },
+    { "com.apple.installer-package", "Installer Package", { "public.archive", NULL }, { NULL }, { NULL }, { NULL }, { NULL } },
+    { "com.apple.installer-package-archive", "Installer Package", { "com.apple.installer-package", "public.archive", NULL }, { "pkg", NULL }, { "application/x-newton-compatible-pkg", NULL }, { NULL }, { NULL } },
+    { "com.apple.installer-meta-package", "Installer Meta-Package", { "com.apple.installer-package-archive", "com.apple.package", NULL }, { "mpkg", NULL }, { NULL }, { NULL }, { NULL } },
+    { NULL, NULL, { NULL }, { NULL }, { NULL }, { NULL }, { NULL } }
 };
 
 static const uti_decl_t *uti_find_decl(const char *uti) {
@@ -1093,6 +1094,10 @@ static const char *const *uti_tags_for_class(const uti_decl_t *d, const char *cl
     if (strcasecmp(cls, "com.apple.ostype") == 0) {
         if (out_ci) *out_ci = false;
         return d->ostypes;
+    }
+    if (strcasecmp(cls, "com.apple.nspboard-type") == 0) {
+        if (out_ci) *out_ci = false;
+        return d->pboards;
     }
     return NULL;
 }
@@ -1169,6 +1174,23 @@ static bool uti_decode_dynamic(const char *uti, char *out_cls, size_t cls_cap,
     return true;
 }
 
+static bool uti_conforms_cstr(const char *u1, const char *u2, int depth);
+
+static bool uti_dynamic_matches_declared(const char *dyn_uti, const char *decl_uti, int depth) {
+    if (!dyn_uti || !decl_uti || depth > 16) return false;
+    char dcls[128], dtag[256], dconf[256];
+    if (!uti_decode_dynamic(dyn_uti, dcls, sizeof(dcls), dtag, sizeof(dtag), dconf, sizeof(dconf))) {
+        return false;
+    }
+    if (!dcls[0] || !dtag[0]) return false;
+    const uti_decl_t *decl = uti_find_decl(decl_uti);
+    if (!decl) return false;
+    if (dconf[0] && !uti_conforms_cstr(decl->uti, dconf, depth + 1)) {
+        return false;
+    }
+    return uti_decl_has_tag(decl, dcls, dtag);
+}
+
 static bool uti_conforms_cstr(const char *u1, const char *u2, int depth) {
     if (!u1 || !u2 || !u1[0] || !u2[0] || depth > 16) return false;
     if (strcasecmp(u1, u2) == 0) return true;
@@ -1176,7 +1198,16 @@ static bool uti_conforms_cstr(const char *u1, const char *u2, int depth) {
     if (strncasecmp(u1, "dyn.", 4) == 0) {
         char conf[256];
         if (uti_decode_dynamic(u1, NULL, 0, NULL, 0, conf, sizeof(conf)) && conf[0]) {
-            return uti_conforms_cstr(conf, u2, depth + 1);
+            if (uti_conforms_cstr(conf, u2, depth + 1)) return true;
+        }
+        if (strncasecmp(u2, "dyn.", 4) != 0) {
+            if (uti_dynamic_matches_declared(u1, u2, depth + 1)) return true;
+            for (size_t i = 0; kUTIDecls[i].uti; i++) {
+                if (uti_dynamic_matches_declared(u1, kUTIDecls[i].uti, depth + 1) &&
+                    uti_conforms_cstr(kUTIDecls[i].uti, u2, depth + 1)) {
+                    return true;
+                }
+            }
         }
         return false;
     }
@@ -1342,7 +1373,19 @@ CFArrayRef UTTypeCopyAllTagsWithClass(CFStringRef inUTI,
 
 Boolean UTTypeEqual(CFStringRef inUTI1, CFStringRef inUTI2) {
     if (!inUTI1 || !inUTI2) return false;
-    return CFStringCompare(inUTI1, inUTI2, kCFCompareCaseInsensitive) == kCFCompareEqualTo;
+    if (CFStringCompare(inUTI1, inUTI2, kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+        return true;
+    }
+    bool dyn1 = UTTypeIsDynamic(inUTI1);
+    bool dyn2 = UTTypeIsDynamic(inUTI2);
+    if (dyn1 == dyn2) return false;
+    char u1[1040], u2[1040];
+    if (!cfstring_to_cstr(inUTI1, u1, sizeof(u1)) ||
+        !cfstring_to_cstr(inUTI2, u2, sizeof(u2))) {
+        return false;
+    }
+    return dyn1 ? uti_dynamic_matches_declared(u1, u2, 0)
+                : uti_dynamic_matches_declared(u2, u1, 0);
 }
 
 Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI) {
@@ -1357,7 +1400,7 @@ Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI) {
 }
 
 CFStringRef UTTypeCopyDescription(CFStringRef inUTI) {
-    if (!inUTI) return NULL;
+    if (!inUTI || UTTypeIsDynamic(inUTI)) return NULL;
     char buf[256];
     if (!cfstring_to_cstr(inUTI, buf, sizeof(buf))) return NULL;
     const uti_decl_t *d = uti_find_decl(buf);
