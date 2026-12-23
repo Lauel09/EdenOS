@@ -8,6 +8,11 @@ include(CMakeParseArguments)
 find_program(EDEN_HOST_CC clang REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 find_program(EDEN_HOST_CXX clang++ REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 
+option(EDEN_FORCE_REBUILD_STAGES
+    "Force rebuilding bmake stages even when staged outputs already exist"
+    OFF
+)
+
 function(eden_add_bmake_stage TARGET_NAME)
     cmake_parse_arguments(BM
         "HOST_STAGE"
@@ -18,6 +23,22 @@ function(eden_add_bmake_stage TARGET_NAME)
 
     if(NOT BM_STAGE_NAME)
         set(BM_STAGE_NAME "${TARGET_NAME}")
+    endif()
+
+    set(_outputs_ready FALSE)
+    if(BM_OUTPUTS AND NOT EDEN_FORCE_REBUILD_STAGES)
+        set(_outputs_ready TRUE)
+        foreach(_out IN LISTS BM_OUTPUTS)
+            if(NOT EXISTS "${_out}")
+                set(_outputs_ready FALSE)
+                break()
+            endif()
+        endforeach()
+    endif()
+
+    if(_outputs_ready)
+        add_custom_target(${TARGET_NAME})
+        return()
     endif()
 
     set(_stamp "${EDEN_STAMP_DIR}/${TARGET_NAME}.stamp")

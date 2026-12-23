@@ -16,7 +16,7 @@ HEADERS = \
 	Headers/DCError.h \
 	Headers/DCDevice.h \
 	Headers/DCAppAttestService.h
-RESOURCES = Info.plist
+RESOURCES_FILES = Info.plist
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \
 	-I${.CURDIR} -I${.CURDIR}/Headers -I${.CURDIR}/.. \

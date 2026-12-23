@@ -15,7 +15,7 @@ HEADERS = \
 	Headers/OSAKit.h \
 	Headers/OSALanguage.h \
 	Headers/OSAScript.h
-RESOURCES = Info.plist
+RESOURCES_FILES = Info.plist
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \
 	-I${.CURDIR} -I${.CURDIR}/Headers -I${.CURDIR}/.. \

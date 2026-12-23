@@ -2,6 +2,22 @@
 # Per-framework Ninja DAG targets (each framework is an independent node in
 # the unified Ninja graph with explicit outputs and inter-framework edges).
 
+function(_eden_framework_bin_path DEP_NAME OUT_VAR)
+    if(DEP_NAME STREQUAL "Foundation" OR DEP_NAME STREQUAL "AppKit")
+        set(_ver "C")
+    else()
+        set(_ver "A")
+    endif()
+    if(DEP_NAME STREQUAL "SkyLight" OR IS_DIRECTORY "${CMAKE_SOURCE_DIR}/PrivateFrameworks/${DEP_NAME}")
+        set(_path "${EDEN_SYSROOT}/System/Library/PrivateFrameworks/${DEP_NAME}.framework/Versions/${_ver}/${DEP_NAME}")
+    elseif(DEP_NAME STREQUAL "FSEvents")
+        set(_path "${EDEN_SYSROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/${DEP_NAME}.framework/Versions/${_ver}/${DEP_NAME}")
+    else()
+        set(_path "${EDEN_SYSROOT}/System/Library/Frameworks/${DEP_NAME}.framework/Versions/${_ver}/${DEP_NAME}")
+    endif()
+    set(${OUT_VAR} "${_path}" PARENT_SCOPE)
+endfunction()
+
 function(eden_add_framework_node NAME VERSION)
     set(_stamp "${EDEN_STAMP_DIR}/fw-${NAME}.stamp")
     set(_subdir "${NAME}")
@@ -15,6 +31,17 @@ function(eden_add_framework_node NAME VERSION)
     else()
         set(_out_bin "${EDEN_SYSROOT}/System/Library/Frameworks/${NAME}.framework/Versions/${VERSION}/${NAME}")
     endif()
+
+    set(_fw_deps "")
+    foreach(_dep IN LISTS ARGN)
+        if(NOT EDEN_FORCE_REBUILD_STAGES AND NOT _dep MATCHES "^eden-")
+            _eden_framework_bin_path("${_dep}" _dep_bin)
+            if(EXISTS "${_dep_bin}")
+                continue()
+            endif()
+        endif()
+        list(APPEND _fw_deps "${_dep}")
+    endforeach()
 
     add_custom_command(
         OUTPUT "${_stamp}" "${_out_bin}"
@@ -43,7 +70,7 @@ function(eden_add_framework_node NAME VERSION)
             "FMWK_SUBDIR=${_subdir}"
             Frameworks
         COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
-        DEPENDS ${ARGN}
+        DEPENDS ${_fw_deps}
         COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] framework ${NAME}"
     )
 
@@ -97,6 +124,7 @@ eden_add_framework_node(Vision              A Foundation CoreFoundation CoreGrap
 eden_add_framework_node(StoreKit            A Foundation CoreFoundation)
 eden_add_framework_node(_StoreKit_SwiftUI   A Foundation CoreFoundation StoreKit)
 eden_add_framework_node(AppIntents          A Foundation CoreFoundation)
+add_custom_target(eden-appintents DEPENDS AppIntents)
 eden_add_framework_node(GameController      A CoreFoundation Foundation)
 eden_add_framework_node(CoreHaptics         A CoreFoundation Foundation)
 eden_add_framework_node(ForceFeedback       A CoreFoundation)
@@ -148,10 +176,26 @@ foreach(_gfw IN ITEMS ServiceManagement UserNotifications)
     add_custom_target(${_gfw} DEPENDS "${_gfw_stamp}" "${_gfw_bin}")
 endforeach()
 
+# Include Swift-runtime-dependent frameworks in eden-frameworks only when their
+# staged Swift runtime / SwiftUI prerequisites exist so clean-clone cold builds
+# (`--target sysroot`) never fail on unbuilt layers.
+set(_eden_swift_frameworks "")
+if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCoreFoundation.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftObjectiveC.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswift_Concurrency.dylib")
+    list(APPEND _eden_swift_frameworks AppIntents)
+    if(EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI"
+       AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore")
+        list(APPEND _eden_swift_frameworks _StoreKit_SwiftUI)
+    endif()
+endif()
+
 add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz WebKit Cocoa
-    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit _StoreKit_SwiftUI AppIntents GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation
+    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit ${_eden_swift_frameworks} GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation
     CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
 )

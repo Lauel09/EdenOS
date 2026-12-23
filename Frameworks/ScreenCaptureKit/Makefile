@@ -17,7 +17,7 @@ HEADERS = \
 	Headers/SCError.h \
 	Headers/SCShareableContent.h \
 	Headers/SCStream.h
-RESOURCES = Info.plist
+RESOURCES_FILES = Info.plist
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fobjc-arc -fblocks \
 	-I${.CURDIR} -I${.CURDIR}/Headers -I${.CURDIR}/.. \

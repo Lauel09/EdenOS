@@ -91,8 +91,8 @@ cmake --preset "$CMAKE_PRESET"
 echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
 cmake --build --preset "$CMAKE_PRESET" --target sysroot
 
-echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libaprutil, libcups, login, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio)"
-sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" \
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libaprutil, libcups, login, Security, Network, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + staged Swift frameworks)"
+set -- \
     "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
     "$SYSROOT_DIR/usr/lib/libpmenergy.dylib" \
     "$SYSROOT_DIR/usr/lib/libpmsample.dylib" \
@@ -114,7 +114,18 @@ sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" \
     "$SYSROOT_DIR/System/Library/Frameworks/Contacts.framework/Versions/A/Contacts" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreMediaIO.framework/Versions/A/CoreMediaIO" \
     "$SYSROOT_DIR/System/Library/Frameworks/MediaAccessibility.framework/Versions/A/MediaAccessibility" \
-    "$SYSROOT_DIR/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio"
+    "$SYSROOT_DIR/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio" \
+    "$SYSROOT_DIR/System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit" \
+    "$SYSROOT_DIR/System/Library/Frameworks/AVKit.framework/Versions/A/AVKit" \
+    "$SYSROOT_DIR/System/Library/Frameworks/DeviceCheck.framework/Versions/A/DeviceCheck" \
+    "$SYSROOT_DIR/System/Library/Frameworks/OSAKit.framework/Versions/A/OSAKit"
+for _opt_fw in _StoreKit_SwiftUI CoreTransferable AppIntents; do
+    _opt_bin="$SYSROOT_DIR/System/Library/Frameworks/${_opt_fw}.framework/Versions/A/${_opt_fw}"
+    if [ -f "$_opt_bin" ]; then
+        set -- "$@" "$_opt_bin"
+    fi
+done
+sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" "$@"
 
 elapsed=$(( $(date +%s) - start ))
 echo "==> cold-build-gate [$ARCH]: cold build succeeded in ${elapsed}s"
