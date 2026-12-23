@@ -60,13 +60,31 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 @property (nonatomic, strong) NSColor *trackBg;
 @property (nonatomic, strong) NSColor *rowAltBg;
 @property (nonatomic, strong) NSColor *rowSelectedBg;
++ (void)setTestGlobalPrefsPath:(NSString *)path;
 + (BOOL)systemIsDarkMode;
 + (instancetype)themeForDark:(BOOL)dark;
 @end
 
+static NSString *sPLTestGlobalPrefsPath = nil;
+
 @implementation PLTheme
 
++ (void)setTestGlobalPrefsPath:(NSString *)path {
+    sPLTestGlobalPrefsPath = [path copy];
+}
+
 + (BOOL)systemIsDarkMode {
+    if (sPLTestGlobalPrefsPath.length > 0) {
+        NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:sPLTestGlobalPrefsPath];
+        if ([dict isKindOfClass:[NSDictionary class]]) {
+            id val = dict[@"AppleInterfaceStyle"];
+            return (
+                [val isKindOfClass:[NSString class]] &&
+                [(NSString *)val rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location !=
+                    NSNotFound);
+        }
+        return NO;
+    }
     CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
@@ -75,6 +93,21 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
     if ([NSAppearance respondsToSelector:refSel]) {
         ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])(
             [NSAppearance class], refSel);
+    }
+    /* Read .GlobalPreferences.plist directly from disk so live Light<->Dark toggles are
+       never masked by a stale in-process CFPreferences cache. */
+    NSString *home = NSHomeDirectory();
+    if (home.length > 0) {
+        NSString *gpPath =
+            [home stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"];
+        NSDictionary *gp = [NSDictionary dictionaryWithContentsOfFile:gpPath];
+        if ([gp isKindOfClass:[NSDictionary class]]) {
+            id val = gp[@"AppleInterfaceStyle"];
+            return (
+                [val isKindOfClass:[NSString class]] &&
+                [(NSString *)val rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location !=
+                    NSNotFound);
+        }
     }
     CFPropertyListRef styleVal =
         CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
@@ -109,7 +142,8 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
         t.accent = PLColorHex(HM_COLOR_JADE_HEX, 1.0);
         t.trackBg = PLColorHex(0x2B3330u, 1.0);
         t.rowAltBg = PLColorHex(0x181D1Bu, 1.0);
-        t.rowSelectedBg = PLColorHex(HM_COLOR_JADE_HEX, 0.28);
+        /* Opaque pre-blended Harmony Dark Emerald selection (NSRectFill uses Copy). */
+        t.rowSelectedBg = PLColorHex(0x1E3830u, 1.0);
     } else {
         t.windowBg = PLColorHex(HM_COLOR_LIGHT_BG_HEX, 1.0);
         t.headerBg = PLColorHex(0xEFECE4u, 1.0);
@@ -120,7 +154,8 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
         t.accent = PLColorHex(HM_COLOR_EMERALD_HEX, 1.0);
         t.trackBg = PLColorHex(0xE6E3DAu, 1.0);
         t.rowAltBg = PLColorHex(0xF9F8F4u, 1.0);
-        t.rowSelectedBg = PLColorHex(HM_COLOR_EMERALD_HEX, 0.16);
+        /* Opaque pre-blended Harmony Light soft Emerald selection (WCAG AA >= 5.2:1). */
+        t.rowSelectedBg = PLColorHex(0xE3F1ECu, 1.0);
     }
     return t;
 }
@@ -429,15 +464,18 @@ typedef struct {
     CGFloat memX, memW;
 } PLProcessColumns;
 
+static const CGFloat kPLScrollerReservePt = 18.0;
+
 static PLProcessColumns PLComputeProcessColumns(CGFloat width) {
     PLProcessColumns c;
     CGFloat w = MAX(320.0, width);
-    CGFloat pad = 12.0;
+    CGFloat pad = HM_SPACING_MD_PT;
     CGFloat gap = 10.0;
+    CGFloat rightReserve = pad + kPLScrollerReservePt;
     c.pidX = pad;
     c.pidW = 60.0;
     c.memW = 84.0;
-    c.memX = w - pad - c.memW;
+    c.memX = w - rightReserve - c.memW;
     c.cpuW = 68.0;
     c.cpuX = c.memX - gap - c.cpuW;
     c.stateW = 84.0;
@@ -583,6 +621,8 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
         if (p.pid == self.selectedPID && self.selectedPID > 0) {
             [t.rowSelectedBg setFill];
             NSRectFill(rRect);
+            [t.accent setFill];
+            NSRectFill(NSMakeRect(0, y + 3.0, 3.0, kPLRowHeightPt - 6.0));
         } else if ((i % 2) == 1) {
             [t.rowAltBg setFill];
             NSRectFill(rRect);
@@ -660,6 +700,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
 @property (nonatomic, assign) NSInteger activeTab;
 @property (nonatomic, assign) PLSortColumn sortColumn;
 @property (nonatomic, copy) NSString *searchQuery;
+@property (nonatomic, assign) NSUInteger themeFlushCount;
 @end
 
 @implementation PLAppController
@@ -994,32 +1035,38 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     if (self.theme.appearance) {
         [NSAppearance setCurrentAppearance:self.theme.appearance];
     }
+    NSView *content = [self.window contentView];
+    NSView *bgView = [content superview];
+    if (bgView) {
+        [bgView setNeedsDisplay:YES];
+    }
+    [content setNeedsDisplay:YES];
+    [self.headerView setNeedsDisplay:YES];
+    [self.titleLabel setNeedsDisplay:YES];
+    [self.subtitleLabel setNeedsDisplay:YES];
+    [self.tabControl setNeedsDisplay:YES];
+    [self.refreshButton setNeedsDisplay:YES];
+    [self.overviewView setNeedsDisplay:YES];
+    [self.processesContainer setNeedsDisplay:YES];
+    [self.searchField setNeedsDisplay:YES];
+    [self.sortControl setNeedsDisplay:YES];
+    [self.endProcessButton setNeedsDisplay:YES];
+    [self.statusLabel setNeedsDisplay:YES];
+    [self.tableHeaderView setNeedsDisplay:YES];
+    [self.processScrollView setNeedsDisplay:YES];
+    NSClipView *clip = [self.processScrollView contentView];
+    if (clip) {
+        [clip setNeedsDisplay:YES];
+    }
+    [self.processListView setNeedsDisplay:YES];
     if ([self.window isVisible]) {
-        NSView *content = [self.window contentView];
-        NSView *bgView = [content superview];
         [self.window disableFlushWindow];
-        if (bgView) {
-            [bgView setNeedsDisplay:YES];
-        }
-        [content setNeedsDisplay:YES];
-        [self.headerView setNeedsDisplay:YES];
-        if (self.activeTab == 0) {
-            [self.overviewView setNeedsDisplay:YES];
-        } else {
-            [self.processesContainer setNeedsDisplay:YES];
-            [self.tableHeaderView setNeedsDisplay:YES];
-            [self.processScrollView setNeedsDisplay:YES];
-            NSClipView *clip = [self.processScrollView contentView];
-            if (clip) {
-                [clip setNeedsDisplay:YES];
-            }
-            [self.processListView setNeedsDisplay:YES];
-        }
         [self.window display];
         [self.window enableFlushWindow];
         [self.window flushWindow];
         [self.window setViewsNeedDisplay:NO];
     }
+    self.themeFlushCount++;
 }
 
 - (void)_applyThemeNow {
@@ -1030,6 +1077,12 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
             [NSApp setAppearance:t.appearance];
         }
         [self.window setAppearance:t.appearance];
+        [self.headerView setAppearance:t.appearance];
+        [self.overviewView setAppearance:t.appearance];
+        [self.processesContainer setAppearance:t.appearance];
+        [self.tableHeaderView setAppearance:t.appearance];
+        [self.processScrollView setAppearance:t.appearance];
+        [self.processListView setAppearance:t.appearance];
     }
     [self.window setBackgroundColor:t.windowBg];
     self.headerView.fillColor = t.headerBg;
@@ -1222,6 +1275,7 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
 - (void)_pollSkyLightWindowSize:(NSTimer *)timer {
     (void)timer;
     [self _syncWindowSizeFromSkyLightIfNeeded];
+    [self _refreshThemeFromSystem];
 }
 
 - (void)_sampleAndUpdateUI {
@@ -1382,24 +1436,27 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
     [self _syncWindowSizeFromSkyLightIfNeeded];
 }
 
-- (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    (void)notification;
-    [self _buildMainMenu];
-    [self _buildWindow];
-
+- (void)_registerThemeNotifications {
     [[NSDistributedNotificationCenter defaultCenter]
         addObserver:self
            selector:@selector(_onDistributedThemeChanged:)
                name:kPLAppleThemeChangedNotification
              object:nil];
-    {
+    if (_harmonyNotifyToken == -1) {
         __weak PLAppController *weakSelf = self;
         notify_register_dispatch("org.edenos.harmony.themeChanged", &_harmonyNotifyToken,
-                                 dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(int token) {
+                                 dispatch_get_main_queue(), ^(int token) {
                                      (void)token;
-                                     [weakSelf _onDistributedThemeChanged:nil];
+                                     [weakSelf _refreshThemeFromSystem];
                                  });
     }
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    (void)notification;
+    [self _buildMainMenu];
+    [self _buildWindow];
+    [self _registerThemeNotifications];
 
     /* Prime baseline CPU counters, then take initial sample. */
     [self.collector collectSnapshot];
@@ -1463,6 +1520,13 @@ static BOOL PLVerifyProcessesLayout(PLAppController *ctrl) {
     CGFloat docW = ctrl.processListView.frame.size.width;
     if (docW < 320.0 || docW + 0.5 < clipW)
         return NO;
+    PLProcessColumns cols = PLComputeProcessColumns(docW);
+    CGFloat scrollerW = 16.0;
+    NSScroller *vs = [ctrl.processScrollView verticalScroller];
+    if (vs && vs.frame.size.width > scrollerW)
+        scrollerW = vs.frame.size.width;
+    if (cols.memX + cols.memW > docW - scrollerW - HM_SPACING_SM_PT + 0.5)
+        return NO;
     if (!PLViewInsideSuperview(ctrl.tableHeaderView))
         return NO;
     if (!PLViewInsideSuperview(ctrl.endProcessButton))
@@ -1472,6 +1536,116 @@ static BOOL PLVerifyProcessesLayout(PLAppController *ctrl) {
     if (!PLViewInsideSuperview(ctrl.processScrollView))
         return NO;
     return YES;
+}
+
+static double PLLinearChannel(double c) {
+    return (c <= 0.03928) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+}
+
+static double PLRelativeLuminance(double r, double g, double b) {
+    return 0.2126 * PLLinearChannel(r) + 0.7152 * PLLinearChannel(g) + 0.0722 * PLLinearChannel(b);
+}
+
+static double PLContrastRatioRGB(double r1, double g1, double b1, double r2, double g2, double b2) {
+    double l1 = PLRelativeLuminance(r1, g1, b1);
+    double l2 = PLRelativeLuminance(r2, g2, b2);
+    if (l1 < l2) {
+        double tmp = l1;
+        l1 = l2;
+        l2 = tmp;
+    }
+    return (l1 + 0.05) / (l2 + 0.05);
+}
+
+static BOOL PLVerifySelectedRowContrast(PLAppController *ctrl, double *outLightCR,
+                                        double *outDarkCR) {
+    if (!ctrl || !ctrl.processListView || ctrl.processListView.rows.count == 0)
+        return NO;
+    PLTheme *savedTheme = ctrl.theme;
+    pid_t savedSel = ctrl.processListView.selectedPID;
+    ctrl.processListView.selectedPID = ctrl.processListView.rows[0].pid;
+
+    BOOL ok = YES;
+    double lightMinCR = 0.0;
+    double darkMinCR = 0.0;
+    NSRect docF = [ctrl.processListView frame];
+    NSInteger bmpW = (NSInteger)MIN(1200.0, MAX(320.0, floor(docF.size.width)));
+    NSInteger bmpH = (NSInteger)MAX(64.0, kPLRowHeightPt * 2.0);
+    PLProcessColumns cols = PLComputeProcessColumns((CGFloat)bmpW);
+
+    for (int pass = 0; pass < 2; pass++) {
+        PLTheme *t = [PLTheme themeForDark:(pass == 1)];
+        ctrl.processListView.theme = t;
+        BOOL opaqueSel = ([t.rowSelectedBg alphaComponent] >= 0.99);
+
+        NSBitmapImageRep *rep =
+            [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                    pixelsWide:bmpW
+                                                    pixelsHigh:bmpH
+                                                 bitsPerSample:8
+                                               samplesPerPixel:4
+                                                      hasAlpha:YES
+                                                      isPlanar:NO
+                                                colorSpaceName:NSCalibratedRGBColorSpace
+                                                   bytesPerRow:bmpW * 4
+                                                  bitsPerPixel:32];
+        double minCR = 0.0;
+        if (rep) {
+            NSGraphicsContext *prevCtx = [NSGraphicsContext currentContext];
+            NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+            if (ctx) {
+                [NSGraphicsContext setCurrentContext:ctx];
+                [ctrl.processListView drawRect:NSMakeRect(0, 0, (CGFloat)bmpW, (CGFloat)bmpH)];
+                [ctx flushGraphics];
+                [NSGraphicsContext setCurrentContext:prevCtx];
+
+                const unsigned char *px = [rep bitmapData];
+                if (px) {
+                    NSInteger sx =
+                        MIN(bmpW - 4, MAX(4, (NSInteger)floor(cols.nameX + cols.nameW - 4.0)));
+                    NSInteger sy = (NSInteger)floor(kPLRowHeightPt * 0.5);
+                    const unsigned char *bg = px + (sy * bmpW + sx) * 4;
+                    double bgR = (double)bg[0] / 255.0;
+                    double bgG = (double)bg[1] / 255.0;
+                    double bgB = (double)bg[2] / 255.0;
+                    /* If translucent fill was written via NSRectFill Copy, un-premultiply RGB
+                       or fall back to raw color RGB to measure actual opaque-surface contrast. */
+                    if (!opaqueSel) {
+                        NSColor *rgb =
+                            [t.rowSelectedBg colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+                        if (rgb) {
+                            bgR = [rgb redComponent];
+                            bgG = [rgb greenComponent];
+                            bgB = [rgb blueComponent];
+                        }
+                    }
+                    NSColor *pCol =
+                        [t.primaryText colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+                    NSColor *sCol =
+                        [t.secondaryText colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+                    double pCR = PLContrastRatioRGB(bgR, bgG, bgB, [pCol redComponent],
+                                                    [pCol greenComponent], [pCol blueComponent]);
+                    double sCR = PLContrastRatioRGB(bgR, bgG, bgB, [sCol redComponent],
+                                                    [sCol greenComponent], [sCol blueComponent]);
+                    minCR = MIN(pCR, sCR);
+                }
+            }
+        }
+        if (pass == 0)
+            lightMinCR = minCR;
+        else
+            darkMinCR = minCR;
+        if (!opaqueSel || minCR < 4.5)
+            ok = NO;
+    }
+
+    ctrl.processListView.selectedPID = savedSel;
+    ctrl.processListView.theme = savedTheme;
+    if (outLightCR)
+        *outLightCR = lightMinCR;
+    if (outDarkCR)
+        *outDarkCR = darkMinCR;
+    return ok;
 }
 
 static BOOL PLVerifyNoResizeOcclusion(PLAppController *ctrl, CGFloat expectedWinW) {
@@ -1585,6 +1759,59 @@ static void PLBurnBriefCPU(void) {
     (void)acc;
 }
 
+static BOOL PLVerifyLiveThemeSwitch(PLAppController *ctrl, uint32_t *outNotifyRc) {
+    if (!ctrl || !ctrl.window)
+        return NO;
+    NSString *tmpPlist =
+        [NSString stringWithFormat:@"/tmp/pulse-theme-selftest-%d.plist", (int)getpid()];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm removeItemAtPath:tmpPlist error:nil];
+
+    /* Start in Light Mode with window unfocused; register Darwin themeChanged notification. */
+    [@{} writeToFile:tmpPlist atomically:YES];
+    [PLTheme setTestGlobalPrefsPath:tmpPlist];
+    [ctrl _registerThemeNotifications];
+    ctrl.theme = [PLTheme themeForDark:NO];
+    [ctrl _applyThemeNow];
+    NSUInteger flushBeforeDark = ctrl.themeFlushCount;
+
+    /* Live Light -> Dark without focusing window. */
+    [@{@"AppleInterfaceStyle" : @"Dark"} writeToFile:tmpPlist atomically:YES];
+    uint32_t postDark = notify_post("org.edenos.harmony.themeChanged");
+    if (outNotifyRc)
+        *outNotifyRc = postDark;
+    if (postDark != NOTIFY_STATUS_OK) {
+        [ctrl _onDistributedThemeChanged:nil];
+    }
+    for (int i = 0; i < 20 && !ctrl.theme.dark; i++) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+    }
+    NSString *darkAppName = [[ctrl.window appearance] name] ?: @"";
+    BOOL switchedToDark =
+        (ctrl.theme.dark && ctrl.overviewView.theme.dark && ctrl.processListView.theme.dark &&
+         ctrl.tableHeaderView.theme.dark && ctrl.themeFlushCount > flushBeforeDark &&
+         [darkAppName rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location !=
+             NSNotFound);
+
+    /* Live Dark -> Light without focusing window. */
+    NSUInteger flushBeforeLight = ctrl.themeFlushCount;
+    [@{} writeToFile:tmpPlist atomically:YES];
+    uint32_t postLight = notify_post("org.edenos.harmony.themeChanged");
+    if (postLight != NOTIFY_STATUS_OK) {
+        [ctrl _onDistributedThemeChanged:nil];
+    }
+    for (int i = 0; i < 20 && ctrl.theme.dark; i++) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+    }
+    BOOL switchedToLight =
+        (!ctrl.theme.dark && !ctrl.overviewView.theme.dark && !ctrl.processListView.theme.dark &&
+         !ctrl.tableHeaderView.theme.dark && ctrl.themeFlushCount > flushBeforeLight);
+
+    [PLTheme setTestGlobalPrefsPath:nil];
+    [fm removeItemAtPath:tmpPlist error:nil];
+    return (switchedToDark && switchedToLight);
+}
+
 static int PLRunSelfTest(void) {
     @autoreleasepool {
         int fails = 0;
@@ -1646,6 +1873,11 @@ static int PLRunSelfTest(void) {
             [ctrl refreshNow:nil];
             noOcclusionOk = noOcclusionOk && PLVerifyNoResizeOcclusion(ctrl, 1100.0);
         }
+        double lightSelCR = 0.0;
+        double darkSelCR = 0.0;
+        int selContrastOk = PLVerifySelectedRowContrast(ctrl, &lightSelCR, &darkSelCR) ? 1 : 0;
+        uint32_t themeNotifyRc = 0;
+        int liveThemeOk = PLVerifyLiveThemeSwitch(ctrl, &themeNotifyRc) ? 1 : 0;
         [ctrl.window setDelegate:nil];
         [ctrl.window orderOut:nil];
         int procsLayoutOk = layoutOk ? 1 : 0;
@@ -1659,6 +1891,9 @@ static int PLRunSelfTest(void) {
         printf("CHECK PULSE_THEME_OK: %d\n", themeOk);
         printf("CHECK PULSE_PROCESSES_LAYOUT_OK: %d\n", procsLayoutOk);
         printf("CHECK PULSE_RESIZE_NO_OCCLUSION_OK: %d\n", resizeNoOcclusionOk);
+        printf("CHECK PULSE_SELECTED_ROW_CONTRAST_OK: %d (light_cr=%.2f dark_cr=%.2f)\n",
+               selContrastOk, lightSelCR, darkSelCR);
+        printf("CHECK PULSE_LIVE_THEME_SWITCH_OK: %d (notify_rc=%u)\n", liveThemeOk, themeNotifyRc);
         printf("CHECK PULSE_PROC_METRICS_OK: %d (self_cpu=%.1f%% self_rss=%llu nonzero_rss=%lu)\n",
                procMetricsOk, selfCpu, (unsigned long long)selfRss, (unsigned long)nonZeroRssCount);
 
@@ -1677,6 +1912,10 @@ static int PLRunSelfTest(void) {
         if (!procsLayoutOk)
             fails++;
         if (!resizeNoOcclusionOk)
+            fails++;
+        if (!selContrastOk)
+            fails++;
+        if (!liveThemeOk)
             fails++;
         if (!procMetricsOk)
             fails++;

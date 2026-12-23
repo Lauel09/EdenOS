@@ -193,6 +193,10 @@ typedef struct {
 @property (nonatomic, copy) NSString *sectionHeader;
 @property (nonatomic, copy) NSString *emptyMessage;
 @property (nonatomic, weak) id<BCResultsViewDelegate> delegate;
++ (NSRect)titleRectForRowRect:(NSRect)rowRect
+                        textX:(CGFloat)textX
+                        textW:(CGFloat)textW
+                    titleSize:(NSSize)titleSize;
 @end
 
 @implementation BCResultsView
@@ -358,11 +362,32 @@ static const NSInteger kBCMaxVisibleRows = 6;
 
         NSString *title = item.title ?: @"";
         NSString *subtitle = item.subtitle ?: @"";
-        [title drawInRect:NSMakeRect(textX, NSMidY(rowRect) + 1.0, textW, 19.0)
-            withAttributes:titleAttrs];
-        [subtitle drawInRect:NSMakeRect(textX, NSMinY(rowRect) + 5.0, textW, 15.0)
-              withAttributes:subAttrs];
+        NSSize titleSize = [title sizeWithAttributes:titleAttrs];
+        NSSize subSize = [subtitle sizeWithAttributes:subAttrs];
+        NSRect titleRect = [BCResultsView titleRectForRowRect:rowRect
+                                                        textX:textX
+                                                        textW:textW
+                                                    titleSize:titleSize];
+        CGFloat subH = MAX(16.0, ceil(subSize.height) + 1.0);
+        NSRect subRect = NSMakeRect(textX, NSMinY(rowRect) + 3.0, textW, subH);
+        [title drawInRect:titleRect withAttributes:titleAttrs];
+        [subtitle drawInRect:subRect withAttributes:subAttrs];
     }
+}
+
++ (NSRect)titleRectForRowRect:(NSRect)rowRect
+                        textX:(CGFloat)textX
+                        textW:(CGFloat)textW
+                    titleSize:(NSSize)titleSize {
+    /* Ensure titleRect height always exceeds font line height (e.g. JetBrainsMono 15pt = 20pt)
+     * so AppKit drawInRect: never drops the first line. */
+    CGFloat titleH = MAX(22.0, ceil(titleSize.height) + 2.0);
+    CGFloat maxH = MAX(22.0, NSHeight(rowRect) - 18.0);
+    if (titleH > maxH) {
+        titleH = maxH;
+    }
+    CGFloat titleY = NSMaxY(rowRect) - titleH - 1.0;
+    return NSMakeRect(textX, titleY, textW, titleH);
 }
 
 @end
@@ -1205,6 +1230,104 @@ static int BCRunSelfTest(NSString *sysrootOverride) {
            (unsigned long)retypeCaret.location);
     if (!escResetOk) {
         fails++;
+    }
+
+    /* 12. P2-LIVE-33: Deterministic Calc ("2+2" -> "= 4") title layout & pixel check (Light + Dark) */
+    {
+        NSRect rb = ctrl.resultsView.bounds;
+        NSInteger bmpW = (NSInteger)floor(NSWidth(rb));
+        NSInteger bmpH = (NSInteger)floor(NSHeight(rb));
+        CGFloat topY = NSHeight(rb) - kBCHeaderHeight - 4.0;
+        CGFloat rowY = topY - kBCRowHeight;
+        NSRect rowRect = NSMakeRect(HM_SPACING_MD_PT, rowY + 2.0,
+                                    NSWidth(rb) - 2.0 * HM_SPACING_MD_PT, kBCRowHeight - 4.0);
+        CGFloat textX = NSMinX(rowRect) + 12.0 + 46.0 + 12.0;
+
+        NSFont *calcFont = BCMonoFont(HM_FONT_HEADLINE_PT);
+        NSDictionary *calcAttrs = @{
+            NSFontAttributeName : calcFont ?: BCFont(HM_FONT_HEADLINE_PT, NO),
+        };
+        NSSize calcTitleSz = [@"= 4" sizeWithAttributes:calcAttrs];
+        NSRect calcTitleRect = [BCResultsView titleRectForRowRect:rowRect
+                                                            textX:textX
+                                                            textW:NSMaxX(rowRect) - textX - 90.0
+                                                        titleSize:calcTitleSz];
+        CGFloat calcRectH = NSHeight(calcTitleRect);
+        BOOL fontFitsRect =
+            (calcFont != nil && calcTitleSz.width > 0.0 && calcTitleSz.height > 0.0 &&
+             calcRectH >= ceil(calcTitleSz.height) + 2.0);
+
+        NSUInteger lightInk = 0;
+        NSUInteger darkInk = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            ctrl.theme.dark = (pass == 1);
+            ctrl.resultsView.theme = ctrl.theme;
+            NSBitmapImageRep *rep =
+                [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                        pixelsWide:bmpW
+                                                        pixelsHigh:bmpH
+                                                     bitsPerSample:8
+                                                   samplesPerPixel:4
+                                                          hasAlpha:YES
+                                                          isPlanar:NO
+                                                    colorSpaceName:NSCalibratedRGBColorSpace
+                                                       bytesPerRow:bmpW * 4
+                                                      bitsPerPixel:32];
+            if (rep) {
+                NSGraphicsContext *prev = [NSGraphicsContext currentContext];
+                NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+                if (ctx) {
+                    [NSGraphicsContext setCurrentContext:ctx];
+                    [ctrl.resultsView drawRect:rb];
+                    [ctx flushGraphics];
+                    [NSGraphicsContext setCurrentContext:prev];
+
+                    const unsigned char *px = [rep bitmapData];
+                    if (px) {
+                        /* Sample background pixel in row 0 away from text */
+                        NSInteger bgX = MIN(bmpW - 20, (NSInteger)floor(textX) + 180);
+                        NSInteger bgViewY = (NSInteger)floor(NSMidY(rowRect) + 8.0);
+                        NSInteger bgY = MAX(0, MIN(bmpH - 1, bmpH - 1 - bgViewY));
+                        const unsigned char *bg = px + (bgY * bmpW + bgX) * 4;
+
+                        NSInteger x0 = MAX(0, (NSInteger)floor(textX));
+                        NSInteger x1 = MIN(bmpW - 1, x0 + 80);
+                        NSInteger yViewMin = (NSInteger)floor(NSMidY(rowRect) + 1.0);
+                        NSInteger yViewMax = (NSInteger)floor(NSMaxY(rowRect) - 1.0);
+                        NSUInteger ink = 0;
+                        for (NSInteger vy = yViewMin; vy <= yViewMax; vy++) {
+                            NSInteger py = bmpH - 1 - vy;
+                            if (py < 0 || py >= bmpH)
+                                continue;
+                            const unsigned char *rowPtr = px + py * bmpW * 4;
+                            for (NSInteger x = x0; x <= x1; x++) {
+                                const unsigned char *p = rowPtr + x * 4;
+                                int dr = (int)p[0] - (int)bg[0];
+                                int dg = (int)p[1] - (int)bg[1];
+                                int db = (int)p[2] - (int)bg[2];
+                                if (dr * dr + dg * dg + db * db > 400) {
+                                    ink++;
+                                }
+                            }
+                        }
+                        if (pass == 0) {
+                            lightInk = ink;
+                        } else {
+                            darkInk = ink;
+                        }
+                    }
+                }
+            }
+        }
+        BOOL calcRenderOk = (fontFitsRect && lightInk >= 12 && darkInk >= 12);
+        printf("CHECK BEACON_CALC_RENDER_OK: %d (font=%s titleH=%.1f rectH=%.1f light_px=%lu "
+               "dark_px=%lu)\n",
+               calcRenderOk ? 1 : 0, calcFont ? [[calcFont fontName] UTF8String] : "nil",
+               (double)calcTitleSz.height, (double)calcRectH, (unsigned long)lightInk,
+               (unsigned long)darkInk);
+        if (!calcRenderOk) {
+            fails++;
+        }
     }
 
     [ctrl dismissPanel];
