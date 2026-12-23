@@ -208,14 +208,40 @@ EOF
     local jobs
     jobs=$(sysctl -n hw.ncpu 2>/dev/null || echo 8)
 
+    local fdn_cc_wrap="$objdir/eden-fdn-cc-$arch.sh"
+    cat > "$fdn_cc_wrap" <<EOF
+#!/bin/sh
+is_fdn_link=0
+for _a in "\$@"; do
+    case "\$_a" in
+        *-force_load*libswiftFoundationPayload.a*) is_fdn_link=1 ;;
+    esac
+done
+if [ "\$is_fdn_link" -eq 1 ]; then
+    exec "$cc_wrap" "\$@" \
+        "$sysroot/usr/lib/swift/libswift_Concurrency.dylib" \
+        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVMa,_\$s8Dispatch0A4DataV10FoundationE6RegionVMa' \
+        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVMn,_\$s8Dispatch0A4DataV10FoundationE6RegionVMn' \
+        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVN,_\$s8Dispatch0A4DataV10FoundationE6RegionVN' \
+        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVAA0D8ProtocolAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVAD0B8ProtocolADMc' \
+        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVAA15ContiguousBytesAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVAD15ContiguousBytesADMc' \
+        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSlAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSlADMc' \
+        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSKAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSKADMc' \
+        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSkAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSkADMc' \
+        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSTAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSTADMc'
+fi
+exec "$cc_wrap" "\$@"
+EOF
+    chmod +x "$fdn_cc_wrap"
+
     echo "==> [build-swift-overlays][$arch] Relinking Foundation.framework with Swift Foundation payload"
     acquire_lock
     trap release_lock EXIT
     MAKESYSPATH="$ROOT/BSD/share/mk" \
     MAKEOBJDIRPREFIX="$makeobjdirprefix" \
-    CC="$cc_wrap" \
+    CC="$fdn_cc_wrap" \
     CXX="$cxx_wrap" \
-    TARGET_CLANG="$cc_wrap" \
+    TARGET_CLANG="$fdn_cc_wrap" \
     "$bmake_bin" -C "$ROOT" -j"$jobs" \
         TARGET_ARCH="$bmake_arch" \
         ROOT_BINARY_DIR="$BUILD" \
@@ -489,6 +515,18 @@ build_arch() {
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/Foundation/EdenFoundationCharacterSetErrorP7.swift" -o "$objdir/EdenFoundationCharacterSetErrorP7.o"
 
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name Foundation -import-underlying-module \
+        -I "$swift_sys" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/Foundation/EdenFoundationIndexSetP7.swift" -o "$objdir/EdenFoundationIndexSetP7.o"
+
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name Foundation -import-underlying-module \
+        -I "$swift_sys" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/Foundation/EdenFoundationAsyncWSP8.swift" -o "$objdir/EdenFoundationAsyncWSP8.o"
+
     local fdn_extra_objs=""
     if [ -f "$fdn_dir/EdenFoundationBridgeExtra.o" ]; then
         fdn_extra_objs="$fdn_dir/EdenFoundationBridgeExtra.o"
@@ -506,7 +544,9 @@ build_arch() {
         "$objdir/EdenFoundationBridgeP7ObjC.o" \
         "$objdir/EdenFoundationOverlayP7.o" \
         "$objdir/EdenFoundationURLDataBridgeP7.o" \
-        "$objdir/EdenFoundationCharacterSetErrorP7.o"
+        "$objdir/EdenFoundationCharacterSetErrorP7.o" \
+        "$objdir/EdenFoundationIndexSetP7.o" \
+        "$objdir/EdenFoundationAsyncWSP8.o"
 
     relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
 
@@ -1029,7 +1069,70 @@ build_arch() {
         '_$s10Foundation10CocoaErrorV03_nsC0So7NSErrorCvg' \
         '_$s10Foundation10CocoaErrorVAA21_BridgedStoredNSErrorAAMc' \
         '_$s10Foundation10POSIXErrorV8_nsErrorSo7NSErrorCvg' \
-        '_$s10Foundation10POSIXErrorVAA21_BridgedStoredNSErrorAAMc'
+        '_$s10Foundation10POSIXErrorVAA21_BridgedStoredNSErrorAAMc' \
+        '_$s10Foundation8IndexSetV08filteredbC014includeIntegerACSbSiKXE_tKF' \
+        '_$s10Foundation8IndexSetV0B0VMa' \
+        '_$s10Foundation8IndexSetV0B0VSQAAMc' \
+        '_$s10Foundation8IndexSetV10integersInACSnySiG_tcfC' \
+        '_$s10Foundation8IndexSetV10integersInACx_tcSXRzSi5BoundRtzlufC' \
+        '_$s10Foundation8IndexSetV10intersects10integersInSbSnySiG_tF' \
+        '_$s10Foundation8IndexSetV10intersects10integersInSbx_tSXRzSi5BoundRtzlF' \
+        '_$s10Foundation8IndexSetV12intersectionyA2CF' \
+        '_$s10Foundation8IndexSetV12makeIterators08IndexingE0VyACGyF' \
+        '_$s10Foundation8IndexSetV18integerGreaterThanySiSgSiF' \
+        '_$s10Foundation8IndexSetV19_bridgeToObjectiveCSo07NSIndexC0CyF' \
+        '_$s10Foundation8IndexSetV2eeoiySbAC_ACtFZ' \
+        '_$s10Foundation8IndexSetV36_unconditionallyBridgeFromObjectiveCyACSo07NSIndexC0CSgFZ' \
+        '_$s10Foundation8IndexSetV4lastSiSgvg' \
+        '_$s10Foundation8IndexSetV5count2inSiSnySiG_tF' \
+        '_$s10Foundation8IndexSetV5count2inSix_tSXRzSi5BoundRtzlF' \
+        '_$s10Foundation8IndexSetV5countSivg' \
+        '_$s10Foundation8IndexSetV5firstSiSgvg' \
+        '_$s10Foundation8IndexSetV5shift10startingAt2byySi_SitF' \
+        '_$s10Foundation8IndexSetV5unionyA2CF' \
+        '_$s10Foundation8IndexSetV6insert10integersInySnySiG_tF' \
+        '_$s10Foundation8IndexSetV6insert10integersInyx_tSXRzSi5BoundRtzlF' \
+        '_$s10Foundation8IndexSetV6insertySb8inserted_Si17memberAfterInserttSiF' \
+        '_$s10Foundation8IndexSetV6remove10integersInySNySiG_tF' \
+        '_$s10Foundation8IndexSetV6remove10integersInySnySiG_tF' \
+        '_$s10Foundation8IndexSetV6removeySiSgSiF' \
+        '_$s10Foundation8IndexSetV7integerACSi_tcfC' \
+        '_$s10Foundation8IndexSetV7isEmptySbvg' \
+        '_$s10Foundation8IndexSetV8contains10integersInSbSnySiG_tF' \
+        '_$s10Foundation8IndexSetV8containsySbSiF' \
+        '_$s10Foundation8IndexSetV9RangeViewV12makeIterators08IndexingG0VyAEGyF' \
+        '_$s10Foundation8IndexSetV9RangeViewVMa' \
+        '_$s10Foundation8IndexSetV9RangeViewVMn' \
+        '_$s10Foundation8IndexSetV9RangeViewVSKAAMc' \
+        '_$s10Foundation8IndexSetV9RangeViewVSTAAMc' \
+        '_$s10Foundation8IndexSetV9RangeViewVSlAAMc' \
+        '_$s10Foundation8IndexSetV9formUnionyyACF' \
+        '_$s10Foundation8IndexSetV9rangeView2ofAC05RangeE0VSnySiG_tF' \
+        '_$s10Foundation8IndexSetV9rangeViewAC05RangeE0Vvg' \
+        '_$s10Foundation8IndexSetVACycfC' \
+        '_$s10Foundation8IndexSetVMa' \
+        '_$s10Foundation8IndexSetVMn' \
+        '_$s10Foundation8IndexSetVSKAAMc' \
+        '_$s10Foundation8IndexSetVSQAAMc' \
+        '_$s10Foundation8IndexSetVSTAAMc' \
+        '_$s10Foundation8IndexSetVSlAAMc' \
+        '_$s10Foundation8IndexSetVs0C7AlgebraAAMc' \
+        '_$s8Dispatch0A4DataV10FoundationE6RegionVAD0B8ProtocolADMc' \
+        '_$s8Dispatch0A4DataV10FoundationE6RegionVMa' \
+        '_$s8Dispatch0A4DataV10FoundationE6RegionVSlADMc' \
+        '_$s8Dispatch0A4DataV10FoundationE7regionsSayAcDE6RegionVGvg' \
+        '_$sSo12NSURLSessionC10FoundationE4data3for8delegateAC4DataV_So13NSURLResponseCtAC10URLRequestV_So0A12TaskDelegate_pSgtYaKF' \
+        '_$sSo12NSURLSessionC10FoundationE4data3for8delegateAC4DataV_So13NSURLResponseCtAC10URLRequestV_So0A12TaskDelegate_pSgtYaKFTu' \
+        '_$sSo12NSURLSessionC10FoundationE4data4from8delegateAC4DataV_So13NSURLResponseCtAC3URLV_So0A12TaskDelegate_pSgtYaKF' \
+        '_$sSo12NSURLSessionC10FoundationE4data4from8delegateAC4DataV_So13NSURLResponseCtAC3URLV_So0A12TaskDelegate_pSgtYaKFTu' \
+        '_$sSo12NSURLSessionC10FoundationE8download4from8delegateAC3URLV_So13NSURLResponseCtAH_So0A12TaskDelegate_pSgtYaKF' \
+        '_$sSo12NSURLSessionC10FoundationE8download4from8delegateAC3URLV_So13NSURLResponseCtAH_So0A12TaskDelegate_pSgtYaKFTu' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageO4datayAeC4DataVcAEmFWC' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageO6stringyAESScAEmFWC' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMa' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMn' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE4send_17completionHandleryAbCE7MessageO_ys5Error_pSgctF' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7receive17completionHandleryys6ResultOyAbCE7MessageOs5Error_pGc_tF'
     do
         if ! nm -gU "$eden_fdn_fw" | grep -qF " $sym"; then
             echo "FAIL: [$arch] Foundation.framework missing $sym" >&2

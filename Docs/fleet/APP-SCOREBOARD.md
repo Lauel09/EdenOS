@@ -12,7 +12,7 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 | 6 | `vlc` 3.0.24 | play a local H.264/AAC file with picture and sound | 1 / 13 (0 system; Breakpad Inspector only) | FAIL (`APP-VLC-2` WIP in `Frameworks/AppKit/` passed `17/17` host+`arm64` parity + `--build-only` GUI-interact, awaiting non-sandbox `HB-GUI-interact-gate.sh --arch arm64` to commit; `APP-VLC-5` landed `AudioToolbox` `AudioChannelLayout`/`ChannelMap`/`Latency`/`kHALOutputParam_Volume` (`15/15` host+`arm64` parity PASS) so headless `--intf dummy --aout auhal` now decodes H.264 via `videotoolbox` + opens `auhal` analog output cleanly (`RC=0`); GUI still hits `APP-VLC-3`: `macosx interface error: Loading the macosx interface failed` + `-[NSMutableArray_concrete defaultType]` in `NSApplication -finishLaunching`) | ? | ? |
 | 7 | `firefox` 162.0.1 | load an HTTPS page, follow a link, type in a form | 0 / 28 | ? | ? | ? |
 | 8 | `vscodium` 1.143.17232 | open a folder, edit, save, use the integrated terminal | 0 / 57 | ? | ? | ? |
-| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 0 / 53 | ? | ? | ? |
+| 9 | `iterm2` 3.7.10 | run a shell in two tabs and copy/paste between them | 0 / 36 | ? | ? | ? |
 | 10 | `coteditor` 7.2.1 | open, highlight, edit and save a source file | 0 / 483 | ? | ? | ? |
 
 `?` = not measured on current `main`; `FAIL (ticket)`; `PASS (commit)`. Earlier app gates do not count here.

@@ -268,7 +268,23 @@ verify_25_symbols() {
         '_$sSo9NSDecimala10FoundationE2eeoiySbAB_ABtFZ' \
         '_$sSo9NSScannerC10FoundationE20NumberRepresentationO7decimalyA2EmFWC' \
         '_$sSo9NSScannerC10FoundationE20NumberRepresentationOMa' \
-        '_$sSo9NSScannerC10FoundationE9scanInt3214representations0D0VSgAbCE20NumberRepresentationO_tF'
+        '_$sSo9NSScannerC10FoundationE9scanInt3214representations0D0VSgAbCE20NumberRepresentationO_tF' \
+        '_$s8Dispatch0A4DataV10FoundationE6RegionVAD0B8ProtocolADMc' \
+        '_$s8Dispatch0A4DataV10FoundationE6RegionVMa' \
+        '_$s8Dispatch0A4DataV10FoundationE6RegionVSlADMc' \
+        '_$s8Dispatch0A4DataV10FoundationE7regionsSayAcDE6RegionVGvg' \
+        '_$sSo12NSURLSessionC10FoundationE4data3for8delegateAC4DataV_So13NSURLResponseCtAC10URLRequestV_So0A12TaskDelegate_pSgtYaKF' \
+        '_$sSo12NSURLSessionC10FoundationE4data3for8delegateAC4DataV_So13NSURLResponseCtAC10URLRequestV_So0A12TaskDelegate_pSgtYaKFTu' \
+        '_$sSo12NSURLSessionC10FoundationE4data4from8delegateAC4DataV_So13NSURLResponseCtAC3URLV_So0A12TaskDelegate_pSgtYaKF' \
+        '_$sSo12NSURLSessionC10FoundationE4data4from8delegateAC4DataV_So13NSURLResponseCtAC3URLV_So0A12TaskDelegate_pSgtYaKFTu' \
+        '_$sSo12NSURLSessionC10FoundationE8download4from8delegateAC3URLV_So13NSURLResponseCtAH_So0A12TaskDelegate_pSgtYaKF' \
+        '_$sSo12NSURLSessionC10FoundationE8download4from8delegateAC3URLV_So13NSURLResponseCtAH_So0A12TaskDelegate_pSgtYaKFTu' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageO4datayAeC4DataVcAEmFWC' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageO6stringyAESScAEmFWC' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMa' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMn' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE4send_17completionHandleryAbCE7MessageO_ys5Error_pSgctF' \
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7receive17completionHandleryys6ResultOyAbCE7MessageOs5Error_pGc_tF'
     do
         if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
             gate_info "[$_check_arch] MISSING symbol: $_sym"
@@ -276,7 +292,7 @@ verify_25_symbols() {
         fi
     done
     [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
-    gate_info "[$_check_arch] All 177 target symbols exported in $_fw"
+    gate_info "[$_check_arch] All 193 target symbols exported in $_fw"
 }
 
 find_qemu() {

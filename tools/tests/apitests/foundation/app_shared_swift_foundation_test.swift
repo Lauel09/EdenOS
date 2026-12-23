@@ -6,6 +6,7 @@
 
 import Foundation
 import CoreGraphics
+import Dispatch
 
 private enum ProbeCustomError: Error {
   case sampleFailure
@@ -25,6 +26,17 @@ private func _probeDebugDesc<T: CustomDebugStringConvertible>(_ value: T) -> Str
   return value.debugDescription
 }
 
+private func _probeDataProtocolBytes<D: DataProtocol>(_ d: D) -> [UInt8] {
+  return Array(d)
+}
+
+private func _probeCollectionSlice<C: Collection>(_ c: C) -> [C.Element] {
+  guard c.count >= 3 else { return Array(c) }
+  let i1 = c.index(c.startIndex, offsetBy: 1)
+  let i3 = c.index(c.startIndex, offsetBy: 3)
+  return Array(c[i1..<i3])
+}
+
 @main
 struct AppSharedSwiftFoundationProbe {
   static var checks = 0
@@ -40,7 +52,7 @@ struct AppSharedSwiftFoundationProbe {
     }
   }
 
-  static func main() {
+  static func main() async {
     print("HB-APP-SHARED-SWIFT-FOUNDATION-PROBE-START")
     // 1. String & LocalizationValue (12 symbols)
     let lvPlain: String.LocalizationValue = "Hello plain"
@@ -873,6 +885,97 @@ struct AppSharedSwiftFoundationProbe {
     let vBad = scBad.scanInt32(representation: .decimal)
     let scanOk = (vPos == 12345) && (vNeg == -987) && (vBad == nil)
     check("scanner_scan_int32", scanOk, "pos=\(String(describing: vPos)),neg=\(String(describing: vNeg)),bad=\(vBad == nil)")
+
+    // 10. APP-ITERM2-SWIFT-FOUNDATION-3: DispatchData.Region/regions, URLSession async, URLSessionWebSocketTask.Message/send/receive
+    // 10a. DispatchData.Region & DispatchData.regions (4 symbols)
+    let ddPart1 = Array("hello ".utf8).withUnsafeBytes { DispatchData(bytes: $0) }
+    let ddPart2 = Array("world!".utf8).withUnsafeBytes { DispatchData(bytes: $0) }
+    var ddCombined = ddPart1
+    ddCombined.append(ddPart2)
+    var ddRebuilt: [UInt8] = []
+    var ddFirstSlice: [UInt8] = []
+    let ddRegions = ddCombined.regions
+    for reg in ddRegions {
+      let bytes = _probeDataProtocolBytes(reg)
+      if ddFirstSlice.isEmpty && bytes.count >= 3 {
+        ddFirstSlice = _probeCollectionSlice(reg)
+      }
+      ddRebuilt.append(contentsOf: bytes)
+    }
+    let ddStr = String(decoding: ddRebuilt, as: UTF8.self)
+    let ddSliceStr = String(decoding: ddFirstSlice, as: UTF8.self)
+    let ddEmptyOk = DispatchData.empty.regions.isEmpty
+    let ddOk = (ddStr == "hello world!") && (ddSliceStr == "el") && ddEmptyOk && (ddRegions.count >= 1)
+    check("dispatch_data_regions", ddOk, "str=\(ddStr),slice=\(ddSliceStr),empty=\(ddEmptyOk)")
+
+    // 10b. URLSessionWebSocketTask.Message + send / receive (6 symbols)
+    let wsMsgData = URLSessionWebSocketTask.Message.data(Data("bin".utf8))
+    let wsMsgStr = URLSessionWebSocketTask.Message.string("txt")
+    var wsEnumOk = false
+    if case .data(let d) = wsMsgData, case .string(let s) = wsMsgStr {
+      wsEnumOk = (String(data: d, encoding: .utf8) == "bin") && (s == "txt")
+    }
+    check("ws_message_enum", wsEnumOk, "ok=\(wsEnumOk)")
+
+    let wsSession = URLSession(configuration: .ephemeral)
+    let wsTask = wsSession.webSocketTask(with: URL(string: "ws://127.0.0.1:1")!)
+    wsTask.cancel()
+    let wsSendSem = DispatchSemaphore(value: 0)
+    var wsSendGotErr = false
+    wsTask.send(.string("ping")) { err in
+      wsSendGotErr = (err != nil)
+      wsSendSem.signal()
+    }
+    let wsSendWaited = wsSendSem.wait(timeout: .now() + .seconds(5)) == .success
+    let wsRecvSem = DispatchSemaphore(value: 0)
+    var wsRecvGotErr = false
+    wsTask.receive { result in
+      if case .failure = result {
+        wsRecvGotErr = true
+      }
+      wsRecvSem.signal()
+    }
+    let wsRecvWaited = wsRecvSem.wait(timeout: .now() + .seconds(5)) == .success
+    wsSession.invalidateAndCancel()
+    let wsOpsOk = wsSendWaited && wsSendGotErr && wsRecvWaited && wsRecvGotErr
+    check("ws_send_receive_cancel", wsOpsOk, "send=\(wsSendWaited && wsSendGotErr),recv=\(wsRecvWaited && wsRecvGotErr)")
+
+    // 10c. URLSession async data(from:delegate:), data(for:delegate:), download(from:delegate:) (6 symbols)
+    do {
+      let (dFrom, respFrom) = try await URLSession.shared.data(from: fileURL, delegate: nil)
+      let sFrom = String(data: dFrom, encoding: .utf8) ?? "nil"
+      let okFrom = (sFrom == "hello eden!") && (respFrom.url != nil)
+      check("urlsession_async_data_from", okFrom, "str=\(sFrom),hasURL=\(respFrom.url != nil)")
+    } catch {
+      check("urlsession_async_data_from", false, "threw:\(error)")
+    }
+
+    do {
+      let fileReq = URLRequest(url: fileURL)
+      let (dFor, respFor) = try await URLSession.shared.data(for: fileReq, delegate: nil)
+      let sFor = String(data: dFor, encoding: .utf8) ?? "nil"
+      let okFor = (sFor == "hello eden!") && (respFor.url != nil)
+      check("urlsession_async_data_for", okFor, "str=\(sFor),hasURL=\(respFor.url != nil)")
+    } catch {
+      check("urlsession_async_data_for", false, "threw:\(error)")
+    }
+
+    do {
+      let (dlURL, respDL) = try await URLSession.shared.download(from: fileURL, delegate: nil)
+      defer { try? fm.removeItem(at: dlURL) }
+      let sDL = try String(contentsOf: dlURL)
+      let okDL = (sDL == "hello eden!") && (respDL.url != nil)
+      check("urlsession_async_download_from", okDL, "str=\(sDL),hasURL=\(respDL.url != nil)")
+    } catch {
+      check("urlsession_async_download_from", false, "threw:\(error)")
+    }
+
+    do {
+      _ = try await URLSession.shared.data(from: missingURL, delegate: nil)
+      check("urlsession_async_data_missing", false, "no_throw")
+    } catch {
+      check("urlsession_async_data_missing", true, "threw")
+    }
 
     print("CHECKS=\(checks)")
     print("FAILS=\(fails)")

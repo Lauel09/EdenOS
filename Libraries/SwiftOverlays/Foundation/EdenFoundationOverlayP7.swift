@@ -2660,6 +2660,11 @@ extension URLRequest : _ObjectiveCBridgeable {
   }
 }
 
+@_silgen_name("eden_urlrequest_to_nsurlrequest")
+public func _eden_urlrequest_to_nsurlrequest(_ req: URLRequest) -> NSURLRequest {
+  return req._bridgeToObjectiveC()
+}
+
 // MARK: Measurement<UnitType>
 
 public struct Measurement<UnitType : Unit> : Equatable, Hashable, CustomStringConvertible, CustomDebugStringConvertible {
