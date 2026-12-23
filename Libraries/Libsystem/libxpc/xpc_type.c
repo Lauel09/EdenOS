@@ -773,7 +773,11 @@ xpc_copy(xpc_object_t obj)
 			 * dictionary with the same XPCErrorDescription. */
 			xotmp = xpc_dictionary_create(NULL, NULL, 0);
 			xpc_dictionary_apply(obj, ^(const char *k, xpc_object_t v) {
-			    xpc_dictionary_set_value(xotmp, k, xpc_copy(v));
+			    xpc_object_t cv = xpc_copy(v);
+			    if (cv != NULL) {
+				    xpc_dictionary_set_value(xotmp, k, cv);
+				    xpc_release(cv);
+			    }
 			    return (bool)true;
 			});
 			return (xotmp);
@@ -782,7 +786,11 @@ xpc_copy(xpc_object_t obj)
 			xotmp = xpc_array_create(NULL, 0);
 			xpc_array_apply(obj, ^(size_t idx, xpc_object_t v) {
 			    (void)idx;
-			    xpc_array_append_value(xotmp, xpc_copy(v));
+			    xpc_object_t cv = xpc_copy(v);
+			    if (cv != NULL) {
+				    xpc_array_append_value(xotmp, cv);
+				    xpc_release(cv);
+			    }
 			    return ((bool)true);
 			});
 			return (xotmp);

@@ -99,14 +99,16 @@ xpc_pack(struct xpc_object *xo, void **buf, uint64_t id, size_t *size,
 {
 	struct xpc_frame_header *header;
 	mpack_writer_t writer;
-	char *packed, *ret;
-	size_t packed_size;
+	char *packed = NULL, *ret;
+	size_t packed_size = 0;
 
 	mpack_writer_init_growable(&writer, &packed, &packed_size);
 	xpc2mpack_r(&writer, xo, list);
 
-	if (mpack_writer_destroy(&writer) != mpack_ok)
+	if (mpack_writer_destroy(&writer) != mpack_ok) {
+		free(packed);
 		return (-1);
+	}
 
 	ret = malloc(packed_size + sizeof(*header));
 	memset(ret, 0, packed_size + sizeof(*header));
@@ -141,10 +143,12 @@ xpc_unpack(void *buf, size_t size, struct xpc_resource *res, size_t nres)
 	mpack_tree_init(&tree, (const char *)buf, size);
 	if (mpack_tree_error(&tree) != mpack_ok) {
 		debugf("unpack failed: %d", mpack_tree_error(&tree))
+		mpack_tree_destroy(&tree);
 		return (NULL);
 	}
 
 	xo = mpack2xpc_r(mpack_tree_root(&tree), res, nres, &next);
+	mpack_tree_destroy(&tree);
 	return (xo);
 }
 
@@ -166,6 +170,10 @@ xpc_object_destroy(struct xpc_object *xo)
 		xpc_release((xpc_object_t)xo->xo_remote_conn);
 
 #ifdef __MACH__
+	if (xo->xo_audit_token != NULL) {
+		free(xo->xo_audit_token);
+		xo->xo_audit_token = NULL;
+	}
 	if (xo->xo_reply_port != NULL) {
 		mach_port_t rp = (mach_port_t)(uintptr_t)xo->xo_reply_port;
 		xo->xo_reply_port = NULL;

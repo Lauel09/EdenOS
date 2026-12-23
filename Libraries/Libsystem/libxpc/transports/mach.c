@@ -190,11 +190,7 @@ mach_create_server_source(xpc_port_t port, void *context, dispatch_queue_t tq)
 	return (ret);
 }
 
-#if defined(__x86_64__) || defined(__arm64__)
-#define _ALIGN(x) (((uint64_t)x + 63) & ~63) /* align to register size */
-#else
-#error Unsupported platform!
-#endif
+#define _ALIGN(x) (((uint64_t)(x) + 63) & ~63) /* align to register size */
 
 static int
 mach_send(xpc_port_t local, xpc_port_t remote, void *buf, size_t len,
@@ -358,6 +354,16 @@ mach_recv(xpc_port_t local, xpc_port_t *remote, void **buf, size_t *len,
 
 	if (request->msgh_id == MACH_NOTIFY_NO_SENDERS ||
 	    request->msgh_id == MACH_NOTIFY_DEAD_NAME) {
+		if (request->msgh_id == MACH_NOTIFY_DEAD_NAME &&
+		    request->msgh_size >=
+		    offsetof(mach_dead_name_notification_t, not_port) +
+		    sizeof(mach_port_name_t)) {
+			mach_dead_name_notification_t *dn =
+			    (mach_dead_name_notification_t *)request;
+			if (MACH_PORT_VALID(dn->not_port))
+				(void)mach_port_deallocate(mach_task_self(),
+				    dn->not_port);
+		}
 		mach_msg_destroy(request);
 		free(message);
 		return (0);

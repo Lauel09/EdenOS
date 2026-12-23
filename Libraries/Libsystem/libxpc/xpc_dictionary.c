@@ -245,7 +245,10 @@ mpack2xpc_r(const mpack_node_t node, struct xpc_resource *res, size_t nres,
 		for (i = 0; i < mpack_node_array_length(node); i++) {
 			xpc_object_t item = mpack2xpc_r(
 			    mpack_node_array_at(node, i), res, nres, next);
-			xpc_array_append_value(xotmp, item);
+			if (item != NULL) {
+				xpc_array_append_value(xotmp, item);
+				xpc_release(item);
+			}
 		}
 		break;
 
@@ -259,9 +262,9 @@ mpack2xpc_r(const mpack_node_t node, struct xpc_resource *res, size_t nres,
 			if (key != NULL) {
 				xpc_dictionary_set_value(xotmp, key, value);
 				free(key);
-			} else if (value != NULL) {
-				xpc_release(value);
 			}
+			if (value != NULL)
+				xpc_release(value);
 		}
 		break;
 
@@ -510,7 +513,10 @@ xpc_dictionary_get_uuid(xpc_object_t xdict, const char *key)
 void
 xpc_dictionary_set_uuid(xpc_object_t xdict, const char *key, const uuid_t uuid)
 {
-	xpc_dictionary_set_value(xdict, key, xpc_uuid_create(uuid));
+	xpc_object_t xotmp = xpc_uuid_create(uuid);
+	xpc_dictionary_set_value(xdict, key, xotmp);
+	if (xotmp != NULL)
+		xpc_release(xotmp);
 }
 
 xpc_connection_t

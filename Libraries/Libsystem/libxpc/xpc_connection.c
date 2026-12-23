@@ -184,7 +184,7 @@ xpc_connection_set_self_credentials(struct xpc_connection *conn)
 xpc_connection_t
 xpc_connection_create(const char *name, dispatch_queue_t targetq)
 {
-	char *qname;
+	char qname[96];
 	struct xpc_transport *transport = xpc_get_transport();
 	struct xpc_connection *conn;
 
@@ -224,24 +224,24 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	conn->xc_suspend_count = 1;
 
 	/* Create send queue */
-	asprintf(&qname, "com.edenos.xpc.connection.sendq.%p", conn);
+	snprintf(qname, sizeof(qname), "com.edenos.xpc.connection.sendq.%p", conn);
 	conn->xc_send_queue = dispatch_queue_create(qname, NULL);
 
 	/* Sends issued before the first resume/activate are held here
 	 * until activation (host probe C113); suspend() does not hold
 	 * sends, only receives. */
-	asprintf(&qname, "com.edenos.xpc.connection.heldq.%p", conn);
+	snprintf(qname, sizeof(qname), "com.edenos.xpc.connection.heldq.%p", conn);
 	conn->xc_held_queue = dispatch_queue_create(qname, NULL);
 	dispatch_suspend(conn->xc_held_queue);
 
 	/* Create recv queue */
-	asprintf(&qname, "com.edenos.xpc.connection.recvq.%p", conn);
+	snprintf(qname, sizeof(qname), "com.edenos.xpc.connection.recvq.%p", conn);
 	conn->xc_recv_queue = dispatch_queue_create(qname, NULL);
 
 	/* Target queue: as on macOS, the default is a private serial queue, not
 	 * the main queue (a sync send from the main thread would deadlock, and a
 	 * server's handlers would depend on the main queue draining). */
-	asprintf(&qname, "com.edenos.xpc.connection.targetq.%p", conn);
+	snprintf(qname, sizeof(qname), "com.edenos.xpc.connection.targetq.%p", conn);
 	conn->xc_default_target_queue = dispatch_queue_create(qname, NULL);
 	conn->xc_target_queue = targetq ? targetq : conn->xc_default_target_queue;
 
@@ -1037,8 +1037,9 @@ xpc_connection_destroy(struct xpc_connection *conn)
 		conn->xc_local_port_released = true;
 	}
 	if (conn->xc_notify_port != 0) {
-		(void)mach_port_deallocate(mach_task_self(),
-		    (mach_port_t)conn->xc_notify_port);
+		(void)mach_port_mod_refs(mach_task_self(),
+		    (mach_port_t)conn->xc_notify_port,
+		    MACH_PORT_RIGHT_RECEIVE, -1);
 		conn->xc_notify_port = 0;
 	}
 	if (conn->xc_remote_port != 0 && conn->xc_remote_owned) {
@@ -1679,8 +1680,19 @@ xpc_connection_peer_notify(void *context)
 	kr = mach_msg(msg, MACH_RCV_MSG, 0, sizeof(buf),
 	    (mach_port_t)peer->xc_notify_port, MACH_MSG_TIMEOUT_NONE,
 	    MACH_PORT_NULL);
-	if (kr == KERN_SUCCESS)
+	if (kr == KERN_SUCCESS) {
+		if (msg->msgh_id == MACH_NOTIFY_DEAD_NAME &&
+		    msg->msgh_size >=
+		    offsetof(mach_dead_name_notification_t, not_port) +
+		    sizeof(mach_port_name_t)) {
+			mach_dead_name_notification_t *dn =
+			    (mach_dead_name_notification_t *)msg;
+			if (MACH_PORT_VALID(dn->not_port))
+				(void)mach_port_deallocate(mach_task_self(),
+				    dn->not_port);
+		}
 		mach_msg_destroy(msg);
+	}
 	/* Host probe: the peer observes CONNECTION_INVALID, then is torn
 	 * down like any cancelled connection. */
 	xpc_connection_cancel((xpc_connection_t)peer);
@@ -1700,7 +1712,8 @@ xpc_connection_create_peer_notify_source(struct xpc_connection *peer)
 	    (mach_port_t)peer->xc_remote_port, MACH_NOTIFY_DEAD_NAME, 1, np,
 	    MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
 	if (kr != KERN_SUCCESS) {
-		mach_port_deallocate(mach_task_self(), np);
+		(void)mach_port_mod_refs(mach_task_self(), np,
+		    MACH_PORT_RIGHT_RECEIVE, -1);
 		return (NULL);
 	}
 	if (prev != MACH_PORT_NULL)
@@ -1731,8 +1744,13 @@ xpc_connection_new_peer(void *context, xpc_port_t local, xpc_port_t remote, disp
 	 * the peer uses the listener's local port instead. */
 	peer->xc_flags &= ~XPC_CONNECTION_MACH_SERVICE_LISTENER;
 #ifdef MACH
-	if (peer->xc_local_port != 0 && (xpc_port_t)peer->xc_local_port != local)
-		mach_port_deallocate(mach_task_self(), (mach_port_t)peer->xc_local_port);
+	if (peer->xc_local_port != 0 && (xpc_port_t)peer->xc_local_port != local) {
+		(void)mach_port_mod_refs(mach_task_self(),
+		    (mach_port_t)peer->xc_local_port,
+		    MACH_PORT_RIGHT_RECEIVE, -1);
+		(void)mach_port_deallocate(mach_task_self(),
+		    (mach_port_t)peer->xc_local_port);
+	}
 #endif
 	peer->xc_local_port = local;
 	peer->xc_remote_port = remote;
@@ -1802,8 +1820,9 @@ xpc_connection_destroy_peer(void *context)
 			if (prev != MACH_PORT_NULL)
 				mach_port_deallocate(mach_task_self(), prev);
 		}
-		mach_port_deallocate(mach_task_self(),
-		    (mach_port_t)conn->xc_notify_port);
+		(void)mach_port_mod_refs(mach_task_self(),
+		    (mach_port_t)conn->xc_notify_port,
+		    MACH_PORT_RIGHT_RECEIVE, -1);
 		conn->xc_notify_port = 0;
 	}
 #endif
@@ -1978,6 +1997,11 @@ xpc_connection_recv_message(void *context)
 		return;
 	}
 
+#ifdef MACH
+	if (MACH_PORT_VALID((mach_port_t)(uintptr_t)remote))
+		(void)mach_port_deallocate(mach_task_self(),
+		    (mach_port_t)(uintptr_t)remote);
+#endif
 	debugf("msg=%p, id=%lu", result, id);
 
 	conn->xc_creds = creds;
@@ -2040,6 +2064,11 @@ xpc_connection_recv_mach_message(void *context)
 		    xpc_release((xpc_object_t)conn);
 		});
 	} else {
+#ifdef MACH
+		if (MACH_PORT_VALID((mach_port_t)(uintptr_t)remote))
+			(void)mach_port_deallocate(mach_task_self(),
+			    (mach_port_t)(uintptr_t)remote);
+#endif
 		peer->xc_creds = creds;
 		xpc_connection_dispatch_callback(peer, result, id);
 		xpc_release(result);
