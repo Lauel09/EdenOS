@@ -13,7 +13,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSNibConnector
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   if([coder allowsKeyedCoding]){
+    [coder encodeObject:_source forKey:@"NSSource"];
+    [coder encodeObject:_destination forKey:@"NSDestination"];
+    [coder encodeObject:_label forKey:@"NSLabel"];
+   }
+   else {
+    [coder encodeObject:_source];
+    [coder encodeObject:_destination];
+    [coder encodeObject:_label];
+   }
 }
 
 -initWithCoder:(NSCoder *)coder {
@@ -25,7 +34,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _label=[[keyed decodeObjectForKey:@"NSLabel"] retain];
    }
    else {
-    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] is not implemented for coder %@",[self class],sel_getName(_cmd),coder];
+    _source=[[coder decodeObject] retain];
+    _destination=[[coder decodeObject] retain];
+    _label=[[coder decodeObject] retain];
    }
    return self;
 }
@@ -75,7 +86,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)establishConnection {
-   NSInvalidAbstractInvocation();
+   /* Base NSNibConnector is a no-op on macOS; concrete subclasses override. */
 }
 
 @end

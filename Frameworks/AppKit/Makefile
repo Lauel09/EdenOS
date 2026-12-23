@@ -294,6 +294,7 @@ SRCS = \
     nib.subproj/NSNib.m \
     nib.subproj/NSNibArchiveDecoder.m \
     nib.subproj/NSNibAXRelationshipConnector.m \
+    nib.subproj/NSNibAuxiliaryActionConnector.m \
     nib.subproj/NSNibBindingConnector.m \
     nib.subproj/NSNibConnector.m \
     nib.subproj/NSNibControlConnector.m \
@@ -596,6 +597,7 @@ HEADERS = \
     nib.subproj/NSIBUserDefinedRuntimeAttributesConnector.h \
     nib.subproj/NSNib.h \
     nib.subproj/NSNibAXRelationshipConnector.h \
+    nib.subproj/NSNibAuxiliaryActionConnector.h \
     nib.subproj/NSNibBindingConnector.h \
     nib.subproj/NSNibConnector.h \
     nib.subproj/NSNibControlConnector.h \

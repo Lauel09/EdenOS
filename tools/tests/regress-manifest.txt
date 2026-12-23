@@ -263,3 +263,4 @@ tier1 | APP-FIREFOX-1-angle-metal | arm64 | sh tools/tests/HB-APP-firefox-1-angl
 tier1 | APP-SHARED-CGDISPLAY-1 | arm64 | sh tools/tests/HB-APP-shared-cgdisplay-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-PASTEBOARD-1 | arm64 | sh tools/tests/HB-APP-shared-pasteboard-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-11-urlconn | arm64 | sh tools/tests/HB-APP-sublime-urlconnection-gate.sh --arch {ARCH}
+tier1 | APP-TRANSMISSION-5-nib-connector | arm64 | sh tools/tests/HB-APP-transmission-5-nib-connector-gate.sh --arch {ARCH}
