@@ -148,3 +148,4 @@ tier1 | FND-SWIFT-DARWIN-OS-1 | arm64 | sh tools/tests/HB-FND-swift-darwin-os-ga
 tier1 | APP-VSCODIUM-SYSCONF-1 | arm64 | sh tools/tests/HB-APP-vscodium-sysconf-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-GAMECONTROLLER-1 | arm64 | sh tools/tests/HB-APP-vscodium-gamecontroller-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-COREHAPTICS-1 | arm64 | sh tools/tests/HB-APP-vscodium-corehaptics-gate.sh --arch {ARCH}
+tier1 | APP-COTEDITOR-SWIFT-OVERLAYS-2 | arm64 | sh tools/tests/HB-APP-coteditor-swift-overlays-gate.sh --arch {ARCH}

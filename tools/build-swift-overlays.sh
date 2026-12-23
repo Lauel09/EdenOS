@@ -96,8 +96,10 @@ rewrite_swift_deps() {
         libswiftAVFoundation.dylib \
         libswiftWebKit.dylib \
         libswift_Concurrency.dylib \
+        libswift_DarwinFoundation1.dylib \
         libswift_StringProcessing.dylib \
         libswift_errno.dylib \
+        libswiftSynchronization.dylib \
         libswiftos.dylib
     do
         install_name_tool -change "@rpath/$dep" "/usr/lib/swift/$dep" "$dylib" 2>/dev/null || true
@@ -198,6 +200,48 @@ build_arch() {
     verify_dylib "$objdir/libswiftos.dylib" "$slice_arch" "/usr/lib/swift/libswiftos.dylib"
 
     # ------------------------------------------------------------------
+    # 0c. libswift_DarwinFoundation1.dylib (re-exports libswiftDarwin.dylib)
+    # ------------------------------------------------------------------
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/DarwinFoundation1/darwin_foundation1_force_load.c" -o "$objdir/darwin_foundation1_force_load.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswift_DarwinFoundation1.dylib \
+        -current_version 1.0.0 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$objdir/libswiftDarwin.dylib" \
+        "$objdir/darwin_foundation1_force_load.o" \
+        -lSystem \
+        -o "$objdir/libswift_DarwinFoundation1.dylib"
+    rewrite_swift_deps "$objdir/libswift_DarwinFoundation1.dylib"
+    verify_dylib "$objdir/libswift_DarwinFoundation1.dylib" "$slice_arch" "/usr/lib/swift/libswift_DarwinFoundation1.dylib"
+
+    # ------------------------------------------------------------------
+    # 0d. libswiftSynchronization.dylib (Mutex + _Cell backed by os_unfair_lock)
+    # ------------------------------------------------------------------
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/Synchronization/synchronization_force_load.c" -o "$objdir/synchronization_force_load.o"
+
+    xcrun swiftc -O -parse-as-library -parse-stdlib -enable-library-evolution \
+        -enable-experimental-feature RawLayout \
+        -enable-experimental-feature StaticExclusiveOnly \
+        -module-name Synchronization \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/Synchronization/Synchronization.swift" -o "$objdir/Synchronization.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftSynchronization.dylib \
+        -current_version 1.0.0 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        "$objdir/Synchronization.o" "$objdir/synchronization_force_load.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$objdir/libswiftDarwin.dylib" \
+        -lSystem \
+        -o "$objdir/libswiftSynchronization.dylib"
+    rewrite_swift_deps "$objdir/libswiftSynchronization.dylib"
+    verify_dylib "$objdir/libswiftSynchronization.dylib" "$slice_arch" "/usr/lib/swift/libswiftSynchronization.dylib"
+
+    # ------------------------------------------------------------------
     # 1. libswiftObjectiveC.dylib
     # ------------------------------------------------------------------
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
@@ -247,26 +291,51 @@ build_arch() {
     verify_dylib "$objdir/libswiftCoreGraphics.dylib" "$slice_arch" "/usr/lib/swift/libswiftCoreGraphics.dylib"
 
     # ------------------------------------------------------------------
-    # 3. libswiftDispatch.dylib
+    # 3. libswiftDispatch.dylib (with Combine.Scheduler ABI when Combine.framework is staged)
     # ------------------------------------------------------------------
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/Dispatch/dispatch_shims.c" -o "$objdir/dispatch_shims.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
-        -module-name Dispatch -import-underlying-module \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c "$SRC_DIR/Dispatch/Dispatch.swift" -o "$objdir/Dispatch.o"
+    local combine_fw="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
+    local combine_mod="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Modules"
+    local sched_src="$SRC_DIR/Dispatch/DispatchCombineScheduler.swift"
+    if [ -f "$combine_fw" ] && [ -d "$combine_mod/Combine.swiftmodule" ] && [ -f "$sched_src" ]; then
+        xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+            -swift-version 5 \
+            -module-name Dispatch -import-underlying-module \
+            -target "$target" -sdk "$SDK" $swift_extra \
+            -I "$combine_mod" \
+            -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
+            -c "$SRC_DIR/Dispatch/Dispatch.swift" "$sched_src" -o "$objdir/Dispatch.o"
 
-    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
-        -install_name /usr/lib/swift/libswiftDispatch.dylib \
-        -current_version 56.0.0 -compatibility_version 1.0.0 \
-        -Wl,-adhoc_codesign \
-        "$objdir/Dispatch.o" "$objdir/dispatch_shims.o" \
-        "$swift_sys/libswiftCore.dylib" \
-        "$objdir/libswiftDarwin.dylib" \
-        "$objdir/libswiftObjectiveC.dylib" \
-        -lobjc -lSystem \
-        -o "$objdir/libswiftDispatch.dylib"
+        clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+            -install_name /usr/lib/swift/libswiftDispatch.dylib \
+            -current_version 56.0.0 -compatibility_version 1.0.0 \
+            -Wl,-adhoc_codesign \
+            "$objdir/Dispatch.o" "$objdir/dispatch_shims.o" \
+            "$swift_sys/libswiftCore.dylib" \
+            "$objdir/libswiftDarwin.dylib" \
+            "$objdir/libswiftObjectiveC.dylib" \
+            "$combine_fw" \
+            -lobjc -lSystem \
+            -o "$objdir/libswiftDispatch.dylib"
+    else
+        xcrun swiftc -O -parse-as-library -enable-library-evolution \
+            -module-name Dispatch -import-underlying-module \
+            -target "$target" -sdk "$SDK" $swift_extra \
+            -c "$SRC_DIR/Dispatch/Dispatch.swift" -o "$objdir/Dispatch.o"
+
+        clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+            -install_name /usr/lib/swift/libswiftDispatch.dylib \
+            -current_version 56.0.0 -compatibility_version 1.0.0 \
+            -Wl,-adhoc_codesign \
+            "$objdir/Dispatch.o" "$objdir/dispatch_shims.o" \
+            "$swift_sys/libswiftCore.dylib" \
+            "$objdir/libswiftDarwin.dylib" \
+            "$objdir/libswiftObjectiveC.dylib" \
+            -lobjc -lSystem \
+            -o "$objdir/libswiftDispatch.dylib"
+    fi
     rewrite_swift_deps "$objdir/libswiftDispatch.dylib"
     verify_dylib "$objdir/libswiftDispatch.dylib" "$slice_arch" "/usr/lib/swift/libswiftDispatch.dylib"
 
@@ -632,15 +701,17 @@ build_arch() {
     rewrite_swift_deps "$objdir/libswiftWebKit.dylib"
     verify_dylib "$objdir/libswiftWebKit.dylib" "$slice_arch" "/usr/lib/swift/libswiftWebKit.dylib"
 
-    # Stage all 16 overlays into target sysroot (arm64 under buildlock)
-    echo "==> [build-swift-overlays][$arch] Staging 16 overlay dylibs into $swift_sys"
+    # Stage all 18 overlays into target sysroot (arm64 under buildlock)
+    echo "==> [build-swift-overlays][$arch] Staging 18 overlay dylibs into $swift_sys"
     if [ "$arch" = "arm64" ]; then
         acquire_lock
         trap release_lock EXIT
     fi
     for dylib_name in \
         libswiftDarwin.dylib \
+        libswift_DarwinFoundation1.dylib \
         libswiftos.dylib \
+        libswiftSynchronization.dylib \
         libswiftObjectiveC.dylib \
         libswiftCoreGraphics.dylib \
         libswiftDispatch.dylib \
@@ -730,6 +801,27 @@ build_arch() {
         fi
     done
 
+    if ! nm -gU "$swift_sys/libswift_DarwinFoundation1.dylib" | grep -qF " __swift_FORCE_LOAD_\$_swift_DarwinFoundation1"; then
+        echo "FAIL: [$arch] libswift_DarwinFoundation1.dylib missing force-load marker" >&2
+        missing=1
+    fi
+    if ! otool -L "$swift_sys/libswift_DarwinFoundation1.dylib" | grep -qF "/usr/lib/swift/libswiftDarwin.dylib"; then
+        echo "FAIL: [$arch] libswift_DarwinFoundation1.dylib missing libswiftDarwin re-export" >&2
+        missing=1
+    fi
+
+    for sym in \
+        '_$s15Synchronization5MutexVMa' \
+        '_$s15Synchronization5MutexVMn' \
+        '_$s15Synchronization5_CellVMn' \
+        '__swift_FORCE_LOAD_$_swiftSynchronization'
+    do
+        if ! nm -gU "$swift_sys/libswiftSynchronization.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftSynchronization.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
     for sym in \
         '_$s8Dispatch0A13WorkItemFlagsVMa' \
         '_$s8Dispatch0A13WorkItemFlagsVMn' \
@@ -745,6 +837,20 @@ build_arch() {
             missing=1
         fi
     done
+    if [ -f "$combine_fw" ]; then
+        for sym in \
+            '_$sSo17OS_dispatch_queueC7Combine9Scheduler8DispatchMc' \
+            '_$sSo17OS_dispatch_queueC8DispatchE16SchedulerOptionsVMa' \
+            '_$sSo17OS_dispatch_queueC8DispatchE16SchedulerOptionsVMn' \
+            '_$sSo17OS_dispatch_queueC8DispatchE17SchedulerTimeTypeV6StrideV12floatLiteralAGSd_tcfC' \
+            '_$sSo17OS_dispatch_queueC8DispatchE17SchedulerTimeTypeV6StrideVMa'
+        do
+            if ! nm -gU "$swift_sys/libswiftDispatch.dylib" | grep -qF " $sym"; then
+                echo "FAIL: [$arch] libswiftDispatch.dylib missing $sym" >&2
+                missing=1
+            fi
+        done
+    fi
 
     for sym in \
         '_$s10Foundation12NotificationV36_unconditionallyBridgeFromObjectiveCyACSo14NSNotificationCSgFZ' \

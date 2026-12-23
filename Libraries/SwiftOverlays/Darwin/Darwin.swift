@@ -5,7 +5,7 @@ public var MAP_FAILED: UnsafeMutableRawPointer? {
     UnsafeMutableRawPointer(bitPattern: -1)
 }
 
-public enum POSIXErrorCode: Int32, Equatable, Hashable, Sendable {
+@objc public enum POSIXErrorCode: Int32, Equatable, Hashable, Sendable {
     case EPERM = 1, ENOENT = 2, ESRCH = 3, EINTR = 4, EIO = 5, ENXIO = 6, E2BIG = 7
     case ENOEXEC = 8, EBADF = 9, ECHILD = 10, EDEADLK = 11, ENOMEM = 12, EACCES = 13
     case EFAULT = 14, ENOTBLK = 15, EBUSY = 16, EEXIST = 17, EXDEV = 18, ENODEV = 19
