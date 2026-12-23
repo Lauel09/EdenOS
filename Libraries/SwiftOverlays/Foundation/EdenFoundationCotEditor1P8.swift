@@ -501,10 +501,17 @@ public struct InlinePresentationIntent: OptionSet, Codable, Hashable, Sendable {
 public protocol AttributedStringKey {
     associatedtype Value: Hashable
     static var name: String { get }
+    static var runBoundaries: AttributedString.AttributeRunBoundaries? { get }
+    static var inheritedByAddedText: Bool { get }
+    static var invalidationConditions: Set<AttributedString.AttributeInvalidationCondition>? { get }
 }
 
 extension AttributedStringKey {
     public var description: String { Self.name }
+
+    public static var runBoundaries: AttributedString.AttributeRunBoundaries? { nil }
+    public static var inheritedByAddedText: Bool { true }
+    public static var invalidationConditions: Set<AttributedString.AttributeInvalidationCondition>? { nil }
 }
 
 public protocol EncodableAttributedStringKey: AttributedStringKey {

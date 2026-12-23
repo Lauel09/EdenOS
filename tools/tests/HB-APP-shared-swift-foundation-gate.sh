@@ -339,7 +339,87 @@ verify_25_symbols() {
         '_$s10Foundation18AttributeContainerVMa' \
         '_$s10Foundation22AttributeDynamicLookupO13dynamicMemberxs7KeyPathCyAA0B6ScopesO0A10AttributesVxG_tcAA016AttributedStringG0Rzluig' \
         '_$s10Foundation22AttributeDynamicLookupO13dynamicMemberxs7KeyPathCyAA0B6ScopesO0A10AttributesVxG_tcAA016AttributedStringG0RzluipMV' \
-        '_$s10Foundation22AttributeDynamicLookupOMn'
+        '_$s10Foundation22AttributeDynamicLookupOMn' \
+        '_$s10Foundation16AttributedStringV10charactersAC13CharacterViewVvg' \
+        '_$s10Foundation16AttributedStringV10startIndexAC0E0Vvg' \
+        '_$s10Foundation16AttributedStringV13CharacterViewV10startIndexAC0G0Vvg' \
+        '_$s10Foundation16AttributedStringV13CharacterViewV6_index_8offsetByAC5IndexVAI_SitF' \
+        '_$s10Foundation16AttributedStringV13CharacterViewV8endIndexAC0G0Vvg' \
+        '_$s10Foundation16AttributedStringV13CharacterViewV9_distance4from2toSiAC5IndexV_AJtF' \
+        '_$s10Foundation16AttributedStringV13CharacterViewVMa' \
+        '_$s10Foundation16AttributedStringV13CharacterViewVMn' \
+        '_$s10Foundation16AttributedStringV13CharacterViewVSKAAMc' \
+        '_$s10Foundation16AttributedStringV13CharacterViewVSTAAMc' \
+        '_$s10Foundation16AttributedStringV13CharacterViewVSlAAMc' \
+        '_$s10Foundation16AttributedStringV13CharacterViewVys5SliceVyAEGSnyAC5IndexVGcig' \
+        '_$s10Foundation16AttributedStringV13stringLiteralACSS_tcfC' \
+        '_$s10Foundation16AttributedStringV14removeSubrangeyyxSXRzAC5IndexV5BoundRtzlF' \
+        '_$s10Foundation16AttributedStringV17FormattingOptionsVMa' \
+        '_$s10Foundation16AttributedStringV17FormattingOptionsVMn' \
+        '_$s10Foundation16AttributedStringV17FormattingOptionsVs10SetAlgebraAAMc' \
+        '_$s10Foundation16AttributedStringV1poiyA2C_ACtFZ' \
+        '_$s10Foundation16AttributedStringV22MarkdownParsingOptionsV13FailurePolicyO10throwErroryA2GmFWC' \
+        '_$s10Foundation16AttributedStringV22MarkdownParsingOptionsV13FailurePolicyOMa' \
+        '_$s10Foundation16AttributedStringV22MarkdownParsingOptionsV17InterpretedSyntaxO4fullyA2GmFWC' \
+        '_$s10Foundation16AttributedStringV22MarkdownParsingOptionsV17InterpretedSyntaxOMa' \
+        '_$s10Foundation16AttributedStringV22MarkdownParsingOptionsV24allowsExtendedAttributes17interpretedSyntax13failurePolicy12languageCodeAESb_AE011InterpretedK0OAE07FailureM0OSSSgtcfC' \
+        '_$s10Foundation16AttributedStringV22MarkdownParsingOptionsVMa' \
+        '_$s10Foundation16AttributedStringV2peoiyyACz_ACtFZ' \
+        '_$s10Foundation16AttributedStringV4RunsV3RunV10attributesAA18AttributeContainerVvg' \
+        '_$s10Foundation16AttributedStringV4RunsV3RunV5rangeSnyAC5IndexVGvg' \
+        '_$s10Foundation16AttributedStringV4RunsV3RunVMa' \
+        '_$s10Foundation16AttributedStringV4RunsV5IndexVMa' \
+        '_$s10Foundation16AttributedStringV4RunsV5IndexVSQAAMc' \
+        '_$s10Foundation16AttributedStringV4RunsVMa' \
+        '_$s10Foundation16AttributedStringV4RunsVMn' \
+        '_$s10Foundation16AttributedStringV4RunsVSTAAMc' \
+        '_$s10Foundation16AttributedStringV4RunsVSlAAMc' \
+        '_$s10Foundation16AttributedStringV4runsAC4RunsVvg' \
+        '_$s10Foundation16AttributedStringV5IndexVMa' \
+        '_$s10Foundation16AttributedStringV5IndexVMn' \
+        '_$s10Foundation16AttributedStringV5IndexVSLAAMc' \
+        '_$s10Foundation16AttributedStringV5IndexVSQAAMc' \
+        '_$s10Foundation16AttributedStringV6appendyyxAA0bC8ProtocolRzlF' \
+        '_$s10Foundation16AttributedStringV6insert_2atyx_AC5IndexVtAA0bC8ProtocolRzlF' \
+        '_$s10Foundation16AttributedStringV8markdown7options7baseURLACSS_AC22MarkdownParsingOptionsVAA0G0VSgtKcfC' \
+        '_$s10Foundation16AttributedStringV9localized7options5table6bundle6locale7commentACSSAAE17LocalizationValueV_AC17FormattingOptionsVSSSgSo8NSBundleCSgAA6LocaleVSgs06StaticC0VSgtcfC' \
+        '_$s10Foundation16AttributedStringVAA0bC8ProtocolAAMc' \
+        '_$s10Foundation16AttributedStringVACycfC' \
+        '_$s10Foundation16AttributedStringVMa' \
+        '_$s10Foundation16AttributedStringVMn' \
+        '_$s10Foundation16AttributedStringV_10attributesACSS_AA18AttributeContainerVtcfC' \
+        '_$s10Foundation16AttributedStringVy5ValueQzSgxmcAA0bC3KeyRzluig' \
+        '_$s10Foundation16AttributedStringVy5ValueQzSgxmcAA0bC3KeyRzluis' \
+        '_$s10Foundation16AttributedStringVyAA0B9SubstringVxcSXRzAC5IndexV5BoundRtzluiM' \
+        '_$s10Foundation16AttributedStringVyAA0B9SubstringVxcSXRzAC5IndexV5BoundRtzluig' \
+        '_$s10Foundation19AttributedStringKeyP13runBoundariesAA0bC0V012AttributeRunF0OSgvgZTq' \
+        '_$s10Foundation19AttributedStringKeyP20inheritedByAddedTextSbvgZTq' \
+        '_$s10Foundation19AttributedStringKeyP22invalidationConditionsShyAA0bC0V30AttributeInvalidationConditionVGSgvgZTq' \
+        '_$s10Foundation19AttributedStringKeyPAAE13runBoundariesAA0bC0V012AttributeRunF0OSgvgZ' \
+        '_$s10Foundation19AttributedStringKeyPAAE20inheritedByAddedTextSbvgZ' \
+        '_$s10Foundation19AttributedStringKeyPAAE22invalidationConditionsShyAA0bC0V30AttributeInvalidationConditionVGSgvgZ' \
+        '_$s10Foundation18IntegerFormatStyleV6localeACyxGAA6LocaleV_tcfC' \
+        '_$s10Foundation18IntegerFormatStyleV7PercentV6localeAEyx_GAA6LocaleV_tcfC' \
+        '_$s10Foundation18IntegerFormatStyleV7PercentVMn' \
+        '_$s10Foundation18IntegerFormatStyleV7PercentVyx_GAA0cD0AAMc' \
+        '_$s10Foundation18IntegerFormatStyleV8groupingyACyxGAA06NumbercD13ConfigurationO8GroupingVF' \
+        '_$s10Foundation18IntegerFormatStyleVMn' \
+        '_$s10Foundation18IntegerFormatStyleVyxGAA09ParseablecD0AAMc' \
+        '_$s10Foundation18IntegerFormatStyleVyxGAA0cD0AAMc' \
+        '_$s10Foundation19AttributedSubstringV10charactersAA0B6StringV13CharacterViewVvg' \
+        '_$s10Foundation19AttributedSubstringVMa' \
+        '_$s10Foundation19AttributedSubstringVy5ValueQzSgxmcAA0B9StringKeyRzluis' \
+        '_$s10Foundation24AttributedStringProtocolPAAE17settingAttributesyAA0bC0VAA18AttributeContainerVF' \
+        '_$s10Foundation24AttributedStringProtocolPAAE19replacingAttributes_4withAA0bC0VAA18AttributeContainerV_AItF' \
+        '_$s10Foundation30NumberFormatStyleConfigurationO8GroupingV5neverAEvgZ' \
+        '_$s10Foundation30NumberFormatStyleConfigurationO8GroupingVMa' \
+        '_$s10Foundation30NumberFormatStyleConfigurationO9PrecisionV14fractionLengthyAESiFZ' \
+        '_$s10Foundation30NumberFormatStyleConfigurationO9PrecisionV14fractionLengthyAExSXRzSi5BoundRtzlFZ' \
+        '_$s10Foundation30NumberFormatStyleConfigurationO9PrecisionVMa' \
+        '_$sSS10FoundationE11_charactersSSAA16AttributedStringV13CharacterViewV_tcfC' \
+        '_$sSS10FoundationEySSs5SliceVyAA16AttributedStringV13CharacterViewVGcfC' \
+        '_$sSn10FoundationAA16AttributedStringV5IndexVRszrlE_2inSnyAEGSgSo8_NSRangeV_qd__tcAA0bC8ProtocolRd__lufC' \
+        '_$sSn10FoundationAA16AttributedStringV5IndexVRszrlE_2inSnyAEGSgqd___qd_0_tcSXRd__AA0bC8ProtocolRd_0_SSADV5BoundRtd__r0_lufC'
     do
         if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
             gate_info "[$_check_arch] MISSING symbol: $_sym"
@@ -347,7 +427,7 @@ verify_25_symbols() {
         fi
     done
     [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
-    gate_info "[$_check_arch] All 248 target symbols exported in $_fw"
+    gate_info "[$_check_arch] All 328 target symbols exported in $_fw"
 }
 
 find_qemu() {

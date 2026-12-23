@@ -384,8 +384,18 @@ REGEX_EOF
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c -primary-file "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
+        "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \
         "$SRC_DIR/EdenFoundationOverlayP7.swift" \
         -o "$objdir/EdenFoundationCotEditor1P8.o"
+
+    xcrun swiftc -frontend -O -parse-as-library -enable-library-evolution \
+        -module-name Foundation -import-underlying-module \
+        -I "$swift_sys" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c -primary-file "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \
+        "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
+        "$SRC_DIR/EdenFoundationOverlayP7.swift" \
+        -o "$objdir/EdenFoundationCotEditor2P8.o"
 
     local fdn_extra_objs=""
     if [ -f "$SWIFT_SRC/overlay-src/EdenFoundationBridgeExtra.swift" ]; then
@@ -417,7 +427,8 @@ REGEX_EOF
         "$objdir/EdenFoundationCharacterSetErrorP7.o" \
         "$objdir/EdenFoundationIndexSetP7.o" \
         "$objdir/EdenFoundationAsyncWSP8.o" \
-        "$objdir/EdenFoundationCotEditor1P8.o"
+        "$objdir/EdenFoundationCotEditor1P8.o" \
+        "$objdir/EdenFoundationCotEditor2P8.o"
 
     relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
 
@@ -538,7 +549,15 @@ REGEX_EOF
         '_$s10Foundation15AttributeScopesO0A10AttributesVMn' \
         '_$s10Foundation18AttributeContainerVACycfC' \
         '_$s10Foundation18AttributeContainerV7BuilderV14callAsFunctionyAC5ValueQzF' \
-        '_$s10Foundation22AttributeDynamicLookupOMn'
+        '_$s10Foundation22AttributeDynamicLookupOMn' \
+        '_$s10Foundation16AttributedStringVMa' \
+        '_$s10Foundation16AttributedStringV10charactersAC13CharacterViewVvg' \
+        '_$s10Foundation16AttributedStringV13CharacterViewVSTAAMc' \
+        '_$s10Foundation19AttributedStringKeyP13runBoundariesAA0bC0V012AttributeRunF0OSgvgZTq' \
+        '_$s10Foundation19AttributedStringKeyP20inheritedByAddedTextSbvgZTq' \
+        '_$s10Foundation19AttributedStringKeyP22invalidationConditionsShyAA0bC0V30AttributeInvalidationConditionVGSgvgZTq' \
+        '_$s10Foundation18IntegerFormatStyleVMn' \
+        '_$s10Foundation18IntegerFormatStyleVyxGAA0cD0AAMc'
     do
         if ! nm -gU "$eden_fdn_fw" | grep -qF " $sym"; then
             echo "FAIL: [$arch] Foundation.framework missing $sym" >&2

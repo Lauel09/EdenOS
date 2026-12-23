@@ -1074,11 +1074,117 @@ struct AppSharedSwiftFoundationProbe {
       && (container != built)
     check("attribute_container_scopes", attrOk, "link=\(built.link?.absoluteString ?? "nil"),eq=\(container == built)")
 
+    runSection12(linkTarget: linkTarget)
+
     print("CHECKS=\(checks)")
     print("FAILS=\(fails)")
     print("HB-APP-SHARED-SWIFT-FOUNDATION-PROBE-DONE")
     if fails != 0 {
       exit(1)
     }
+  }
+
+  static func runSection12(linkTarget: URL) {
+    // 12. APP-COTEDITOR-SWIFT-FOUNDATION-2: AttributedString, AttributedSubstring, AttributedStringProtocol, Range(_:in:), IntegerFormatStyle & NumberFormatStyleConfiguration
+    // 12a. AttributedString init, characters, runs, attributes, AttributedSubstring modify, append/insert/removeSubrange/+
+    var attrEmpty = AttributedString()
+    let attrA = AttributedString("Hello", attributes: AttributeContainer.inlinePresentationIntent(.stronglyEmphasized))
+    let attrB: AttributedString = " World"
+    attrEmpty += attrA
+    let attrCombined = attrEmpty + attrB
+    var attrMut = attrCombined
+    let attrExcl = AttributedString("!")
+    attrMut.append(attrExcl)
+    let spaceIdx = attrMut.characters.index(attrMut.startIndex, offsetBy: 5)
+    attrMut.insert(AttributedString(","), at: spaceIdx)
+    let afterComma = attrMut.characters.index(after: spaceIdx)
+    let removeEnd = attrMut.characters.index(afterComma, offsetBy: 1)
+    attrMut.removeSubrange(afterComma..<removeEnd)
+    let mutStr = String(attrMut.characters)
+    let sliceStart = attrMut.startIndex
+    let sliceEnd = attrMut.characters.index(sliceStart, offsetBy: 5)
+    attrMut[sliceStart..<sliceEnd].link = linkTarget
+    let subSliceStr = String(attrMut.characters[sliceStart..<sliceEnd])
+    let subLink = attrMut[sliceStart..<sliceEnd][AttributeScopes.FoundationAttributes.LinkAttribute.self]
+    let runCount = attrMut.runs.count
+    let firstRunLink = attrMut.runs.first?.attributes[AttributeScopes.FoundationAttributes.LinkAttribute.self]
+    let attrSetAll = attrA.settingAttributes(AttributeContainer.link(linkTarget))
+    let attrReplaced = attrA.replacingAttributes(
+      AttributeContainer.inlinePresentationIntent(.stronglyEmphasized),
+      with: AttributeContainer.inlinePresentationIntent(.code)
+    )
+    let attrBasicOk = (mutStr == "Hello,World!")
+      && (subSliceStr == "Hello")
+      && (subLink == linkTarget)
+      && (firstRunLink == linkTarget)
+      && (runCount >= 2)
+      && (attrSetAll[AttributeScopes.FoundationAttributes.LinkAttribute.self] == linkTarget)
+      && (attrReplaced[AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute.self] == .code)
+    check("attrstr_core_ops", attrBasicOk, "s=\(mutStr)|sub=\(subSliceStr)|runs=\(runCount)")
+
+    // 12b. AttributedString localized, markdown, Range(_:in:) (NSRange & String.Index), NSAttributedString round-trip & AttributedStringKey defaults
+    let attrLoc = AttributedString(
+      localized: String.LocalizationValue("LocAttr"),
+      options: [],
+      table: nil,
+      bundle: nil,
+      locale: Locale(identifier: "en_001"),
+      comment: nil
+    )
+    let mdOpts = AttributedString.MarkdownParsingOptions(
+      allowsExtendedAttributes: false,
+      interpretedSyntax: .full,
+      failurePolicy: .throwError,
+      languageCode: nil
+    )
+    var mdOk = false
+    if let mdAttr = try? AttributedString(markdown: "Hi **bold** `code`", options: mdOpts, baseURL: nil) {
+      let mdPlain = String(mdAttr.characters)
+      let hasBold = mdAttr.runs.contains { $0.attributes.inlinePresentationIntent == .stronglyEmphasized }
+      let hasCode = mdAttr.runs.contains { $0.attributes.inlinePresentationIntent == .code }
+      mdOk = (mdPlain == "Hi bold code") && hasBold && hasCode
+    }
+    let rangeBase = AttributedString("A😀BC")
+    let rNS = Range(NSRange(location: 1, length: 2), in: rangeBase)
+    let rNSStr = rNS.map { String(rangeBase[$0].characters) } ?? "nil"
+    let rNSStrHex = rNSStr.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: ",")
+    let plainStr = String(rangeBase.characters)
+    let sStart = plainStr.index(plainStr.startIndex, offsetBy: 2)
+    let sEnd = plainStr.index(sStart, offsetBy: 2)
+    let rStr = Range(sStart..<sEnd, in: rangeBase)
+    let rStrSlice = rStr.map { String(rangeBase[$0].characters) } ?? "nil"
+    let nsBridgeOut = NSAttributedString(attrSetAll)
+    let nsBridgeBack = AttributedString(nsBridgeOut)
+    let keyDefaultsOk = (AttributeScopes.FoundationAttributes.LinkAttribute.runBoundaries == nil)
+      && (AttributeScopes.FoundationAttributes.LinkAttribute.inheritedByAddedText == true)
+      && (AttributeScopes.FoundationAttributes.LinkAttribute.invalidationConditions == nil)
+    let attrBridgeOk = (String(attrLoc.characters) == "LocAttr")
+      && mdOk
+      && (rNSStr == "😀")
+      && (rStrSlice == "BC")
+      && (String(nsBridgeBack.characters) == "Hello")
+      && (nsBridgeBack[AttributeScopes.FoundationAttributes.LinkAttribute.self] == linkTarget)
+      && keyDefaultsOk
+    check("attrstr_md_range_bridge", attrBridgeOk, "loc=\(String(attrLoc.characters))|md=\(mdOk)|u=\(rNSStrHex)|s=\(rStrSlice)|kd=\(keyDefaultsOk)")
+
+    // 12c. IntegerFormatStyle, Percent & NumberFormatStyleConfiguration
+    let intFmtDefault = IntegerFormatStyle<Int>(locale: Locale(identifier: "en_001"))
+    let intFmtNever = IntegerFormatStyle<Int>(locale: Locale(identifier: "en_001")).grouping(.never)
+    let intFmtFrac = IntegerFormatStyle<Int>(locale: Locale(identifier: "en_001")).grouping(.never).precision(.fractionLength(2))
+    let intFmtFracRange = IntegerFormatStyle<Int>(locale: Locale(identifier: "en_001")).grouping(.never).precision(.fractionLength(0...2))
+    let pctFmt = IntegerFormatStyle<Int>.Percent(locale: Locale(identifier: "en_001"))
+    let f1 = intFmtDefault.format(1234567)
+    let f2 = intFmtNever.format(1234567)
+    let f3 = intFmtFrac.format(42)
+    let f4 = intFmtFracRange.format(42)
+    let f5 = pctFmt.format(75)
+    let parsedInt = try? intFmtDefault.parseStrategy.parse("1,234,567")
+    let intFmtOk = (f1 == "1,234,567")
+      && (f2 == "1234567")
+      && (f3 == "42.00")
+      && (f4 == "42")
+      && (f5 == "75%")
+      && (parsedInt == 1234567)
+    check("integer_format_style", intFmtOk, "\(f1)|\(f2)|\(f3)|\(f4)|\(f5)|p=\(parsedInt ?? -1)")
   }
 }
