@@ -252,3 +252,4 @@ tier1 | APP-COTEDITOR-SWIFT-FOUNDATION-6 | arm64 | sh tools/tests/HB-APP-cotedit
 tier1 | P2-LIVE-65-hexfiend-render | arm64 | sh tools/tests/HB-P2-LIVE-65-hexfiend-render-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-10 | arm64 | sh tools/tests/HB-APP-sublime-text-10-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-VSCODIUM-REPORTCRASH-1 | arm64 | sh tools/tests/HB-APP-crashpad-reportcrash-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-PTY-1 | arm64 | sh tools/tests/HB-APP-vscodium-pty-1-gate.sh --arch {ARCH}
