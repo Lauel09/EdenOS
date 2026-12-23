@@ -149,7 +149,55 @@ verify_25_symbols() {
         '_$sSo17NSKeyedUnarchiverC10FoundationE16unarchivedObject7ofClass4fromxSgxm_AC4DataVtKSo8NSObjectCRbzSo8NSCodingRzlFZ' \
         '_$sSo9NSDecimala10FoundationE11descriptionSSvg' \
         '_$sSo9NSDecimala10FoundationE6string6localeABSgSSh_AC6LocaleVSghtcfC' \
-        '_$sSo9NSDecimalaSE10FoundationMc'
+        '_$sSo9NSDecimalaSE10FoundationMc' \
+        '_$s10Foundation21NSKeyValueObservationC10invalidateyyFTj' \
+        '_$s10Foundation21NSKeyValueObservationCMa' \
+        '_$s10Foundation21NSKeyValueObservationCMn' \
+        '_$s10Foundation21_BridgedStoredNSErrorPAAE08_bridgedD0xSgSo0D0C_tcfC' \
+        '_$s10Foundation26_ObjectiveCBridgeableErrorP15_bridgedNSErrorxSgSo0F0Ch_tcfCTq' \
+        '_$s10Foundation27_KeyValueCodingAndObservingPAAE7observe_7options13changeHandlerAA05NSKeyC11ObservationCs0B4PathCyxqd__G_So0kcF7OptionsVyx_AA0kC14ObservedChangeVyqd__GtctlF' \
+        '_$sSo8NSObjectC10Foundation27_KeyValueCodingAndObservingACWP' \
+        '_$s10Foundation24NSKeyValueObservedChangeV03newC0xSgvg' \
+        '_$s10Foundation24NSKeyValueObservedChangeVMn' \
+        '_$s10Foundation27_KeyValueCodingAndObservingPAAE010willChangeC03forys0B4PathCyxqd__Gn_tlF' \
+        '_$s10Foundation27_KeyValueCodingAndObservingPAAE09didChangeC03forys0B4PathCyxqd__Gn_tlF' \
+        '_$s10Foundation10CocoaErrorV4CodeV16coderReadCorruptAEvgZ' \
+        '_$s10Foundation10CocoaErrorV5error_8userInfo3urls0C0_pAC4CodeV_SDys11AnyHashableVypGSgAA3URLVSgtFZ' \
+        '_$s10Foundation8URLErrorV25clientCertificateRejectedAC4CodeVvgZ' \
+        '_$s10Foundation8URLErrorV25clientCertificateRequiredAC4CodeVvgZ' \
+        '_$s10Foundation8URLErrorV26serverCertificateUntrustedAC4CodeVvgZ' \
+        '_$s10Foundation8URLErrorV27serverCertificateHasBadDateAC4CodeVvgZ' \
+        '_$s10Foundation8URLErrorV28serverCertificateNotYetValidAC4CodeVvgZ' \
+        '_$s10Foundation8URLErrorV31serverCertificateHasUnknownRootAC4CodeVvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV14cannotFindHostAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV14dataNotAllowedAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV14unsupportedURLAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV15dnsLookupFailedAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV19cannotConnectToHostAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV19resourceUnavailableAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV21networkConnectionLostAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV22notConnectedToInternetAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV22secureConnectionFailedAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV23internationalRoamingOffAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV25clientCertificateRejectedAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV25clientCertificateRequiredAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV26serverCertificateUntrustedAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV27serverCertificateHasBadDateAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV28serverCertificateNotYetValidAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV31serverCertificateHasUnknownRootAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV6badURLAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV8rawValueAESi_tcfC' \
+        '_$s10Foundation8URLErrorV4CodeV8rawValueSivg' \
+        '_$s10Foundation8URLErrorV4CodeV8timedOutAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeV9cancelledAEvgZ' \
+        '_$s10Foundation8URLErrorV4CodeVMa' \
+        '_$s10Foundation8URLErrorV4CodeVMn' \
+        '_$s10Foundation8URLErrorV4CodeVSQAAMc' \
+        '_$s10Foundation8URLErrorV8_nsErrorSo7NSErrorCvg' \
+        '_$s10Foundation8URLErrorVAA21_BridgedStoredNSErrorAAMc' \
+        '_$s10Foundation8URLErrorVMa' \
+        '_$s10Foundation8URLErrorVMn' \
+        '_$s10Foundation8URLErrorVs5ErrorAAMc'
     do
         if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
             gate_info "[$_check_arch] MISSING symbol: $_sym"
@@ -157,7 +205,7 @@ verify_25_symbols() {
         fi
     done
     [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
-    gate_info "[$_check_arch] All 58 target symbols exported in $_fw"
+    gate_info "[$_check_arch] All 106 target symbols exported in $_fw"
 }
 
 find_qemu() {

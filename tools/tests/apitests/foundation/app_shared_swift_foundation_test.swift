@@ -14,6 +14,12 @@ private final class ProbeUndoTarget {
   var value: Int = 10
 }
 
+private final class ProbeKVOTarget : NSObject {
+  @objc dynamic var count: Int = 10
+  @objc dynamic var label: String = "init"
+  @objc var manualValue: Int = 1
+}
+
 @main
 struct AppSharedSwiftFoundationProbe {
   static var checks = 0
@@ -502,6 +508,89 @@ struct AppSharedSwiftFoundationProbe {
     } else {
       check("nsdecimal_encodable", false, "nil_dec")
     }
+
+    // 7. APP-SHARED-SWIFT-FOUNDATION-4: URLError, _ObjectiveCBridgeableError, CocoaError & Swift KVO
+    let urlErr = URLError(.networkConnectionLost, userInfo: ["reason": "dropped"])
+    let urlNSErr = urlErr._nsError
+    let urlBasicOk = (URLError.errorDomain == NSURLErrorDomain)
+      && (urlErr.code == .networkConnectionLost)
+      && (urlErr.code.rawValue == -1005)
+      && (urlErr.errorCode == -1005)
+      && (urlNSErr.domain == NSURLErrorDomain)
+      && (urlNSErr.code == -1005)
+    check("urlerror_basic", urlBasicOk, "\(urlNSErr.domain):\(urlNSErr.code)")
+
+    let urlAsAnyErr: Error = urlErr
+    let urlBridgedNS: NSError = urlAsAnyErr as NSError
+    let rawURLNS = NSError(domain: NSURLErrorDomain, code: URLError.Code.timedOut.rawValue, userInfo: nil)
+    let bridgedBack = (rawURLNS as Error) as? URLError
+    let wrongDomainNS = NSError(domain: "com.eden.not.urlerror", code: -1005, userInfo: nil)
+    let wrongBridged = (wrongDomainNS as Error) as? URLError
+    let urlBridgeOk = (urlBridgedNS.domain == NSURLErrorDomain)
+      && (urlBridgedNS.code == -1005)
+      && (bridgedBack?.code == .timedOut)
+      && (wrongBridged == nil)
+    check("urlerror_bridge", urlBridgeOk, "back=\(bridgedBack?.code.rawValue ?? 0),wrongNil=\(wrongBridged == nil)")
+
+    let urlCodesOk = (URLError.Code.cancelled.rawValue == -999)
+      && (URLError.Code.badURL.rawValue == -1000)
+      && (URLError.Code.timedOut.rawValue == -1001)
+      && (URLError.Code.unsupportedURL.rawValue == -1002)
+      && (URLError.Code.cannotFindHost.rawValue == -1003)
+      && (URLError.Code.cannotConnectToHost.rawValue == -1004)
+      && (URLError.Code.dnsLookupFailed.rawValue == -1006)
+      && (URLError.Code.resourceUnavailable.rawValue == -1008)
+      && (URLError.Code.notConnectedToInternet.rawValue == -1009)
+      && (URLError.Code.internationalRoamingOff.rawValue == -1018)
+      && (URLError.Code.dataNotAllowed.rawValue == -1020)
+      && (URLError.Code.secureConnectionFailed.rawValue == -1200)
+      && (URLError.serverCertificateHasBadDate == .serverCertificateHasBadDate && URLError.serverCertificateHasBadDate.rawValue == -1201)
+      && (URLError.serverCertificateUntrusted == .serverCertificateUntrusted && URLError.serverCertificateUntrusted.rawValue == -1202)
+      && (URLError.serverCertificateHasUnknownRoot == .serverCertificateHasUnknownRoot && URLError.serverCertificateHasUnknownRoot.rawValue == -1203)
+      && (URLError.serverCertificateNotYetValid == .serverCertificateNotYetValid && URLError.serverCertificateNotYetValid.rawValue == -1204)
+      && (URLError.clientCertificateRejected == .clientCertificateRejected && URLError.clientCertificateRejected.rawValue == -1205)
+      && (URLError.clientCertificateRequired == .clientCertificateRequired && URLError.clientCertificateRequired.rawValue == -1206)
+    check("urlerror_codes", urlCodesOk, "ok=\(urlCodesOk)")
+
+    let cocoaCorrupt = CocoaError.error(.coderReadCorrupt, userInfo: [NSLocalizedDescriptionKey: "bad data"], url: fileURL)
+    let cocoaTyped = cocoaCorrupt as? CocoaError
+    let cocoaNS = cocoaCorrupt as NSError
+    let cocoaOk = (CocoaError.Code.coderReadCorrupt.rawValue == 4864)
+      && (cocoaTyped?.code == .coderReadCorrupt)
+      && (cocoaNS.domain == NSCocoaErrorDomain)
+      && (cocoaNS.code == 4864)
+      && (cocoaTyped?.url?.lastPathComponent == "sample.txt")
+    check("cocoaerror_corrupt_url", cocoaOk, "code=\(cocoaNS.code),file=\(cocoaTyped?.url?.lastPathComponent ?? "nil")")
+
+    // Swift KVO: observe(.initial, .old, .new) + invalidate()
+    let kvoTarget = ProbeKVOTarget()
+    var intEvents: [String] = []
+    let intObs = kvoTarget.observe(\.count, options: [.initial, .old, .new]) { _, ch in
+      intEvents.append("\(ch.oldValue.map(String.init) ?? "nil")->\(ch.newValue.map(String.init) ?? "nil")")
+    }
+    kvoTarget.count = 25
+    intObs.invalidate()
+    kvoTarget.count = 99
+    check("kvo_observe_int", intEvents == ["nil->10", "10->25"], intEvents.joined(separator: ","))
+
+    var strEvents: [String] = []
+    let strObs = kvoTarget.observe(\.label, options: [.old, .new]) { _, ch in
+      strEvents.append("\(ch.oldValue ?? "nil")->\(ch.newValue ?? "nil")")
+    }
+    kvoTarget.label = "updated"
+    strObs.invalidate()
+    kvoTarget.label = "ignored"
+    check("kvo_observe_string", strEvents == ["init->updated"], strEvents.joined(separator: ","))
+
+    var manualEvents: [String] = []
+    let manualObs = kvoTarget.observe(\.manualValue, options: [.old, .new]) { _, ch in
+      manualEvents.append("\(ch.oldValue.map(String.init) ?? "nil")->\(ch.newValue.map(String.init) ?? "nil")")
+    }
+    kvoTarget.willChangeValue(for: \.manualValue)
+    kvoTarget.manualValue = 7
+    kvoTarget.didChangeValue(for: \.manualValue)
+    manualObs.invalidate()
+    check("kvo_manual_will_did", manualEvents == ["1->7"], manualEvents.joined(separator: ","))
 
     print("CHECKS=\(checks)")
     print("FAILS=\(fails)")

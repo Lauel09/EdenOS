@@ -825,6 +825,11 @@ extension NSError : Error {
   public var _code: Int { return _eden_nserror_code(self) }
 }
 
+@_silgen_name("eden_p7_box_nserror_as_error")
+public func _eden_p7_box_nserror_as_error(_ err: NSError) -> Error {
+  return err
+}
+
 extension CFError : Error {
   public var _domain: String {
     if let d = _eden_nserror_domain(self) {
@@ -2103,5 +2108,205 @@ extension Decimal : CustomStringConvertible, Encodable {
     } else {
       try container.encode(NSDecimalNumber(decimal: copy).doubleValue)
     }
+  }
+}
+
+// MARK: - APP-SHARED-SWIFT-FOUNDATION-4: Swift KVO Overlay
+
+public protocol _KeyValueCodingAndObserving {}
+
+extension NSObject : _KeyValueCodingAndObserving {}
+
+public struct NSKeyValueObservedChange<Value> {
+  public typealias Kind = NSKeyValueChange
+
+  public let kind: Kind
+  public let newValue: Value?
+  public let oldValue: Value?
+  public let isPrior: Bool
+
+  internal init(
+    kind: Kind,
+    newValue: Value?,
+    oldValue: Value?,
+    isPrior: Bool
+  ) {
+    self.kind = kind
+    self.newValue = newValue
+    self.oldValue = oldValue
+    self.isPrior = isPrior
+  }
+}
+
+extension NSKeyValueObservedChange : Sendable where Value : Sendable {}
+
+private let _eden_kvo_install_observe_imp: Bool = {
+  let sel = NSSelectorFromString("observeValueForKeyPath:ofObject:change:context:")
+  let imp: @convention(c) (
+    AnyObject,
+    Selector,
+    NSString?,
+    AnyObject?,
+    NSDictionary?,
+    UnsafeMutableRawPointer?
+  ) -> Void = { obsObj, _, _, object, change, context in
+    guard let obs = obsObj as? NSKeyValueObservation else { return }
+    obs._handleObserve(object: object, change: change, context: context)
+  }
+  _ = class_replaceMethod(NSKeyValueObservation.self, sel, unsafeBitCast(imp, to: IMP.self), "v@:@@@^v")
+  return true
+}()
+
+@objc(_NSKeyValueObservation)
+public class NSKeyValueObservation : NSObject {
+  private var _lock = pthread_mutex_t()
+  private weak var _object: NSObject?
+  private let _path: String
+  private var _isRegistered: Bool = false
+  private var _callback: ((NSObject, NSDictionary?) -> Void)?
+
+  internal init(
+    object: NSObject,
+    path: String,
+    options: NSKeyValueObservingOptions,
+    callback: @escaping (NSObject, NSDictionary?) -> Void
+  ) {
+    _ = _eden_kvo_install_observe_imp
+    pthread_mutex_init(&_lock, nil)
+    self._object = object
+    self._path = path
+    self._callback = callback
+    self._isRegistered = true
+    super.init()
+    let ctx = Unmanaged.passUnretained(self).toOpaque()
+    object.addObserver(self, forKeyPath: path, options: options, context: ctx)
+  }
+
+  @objc public func invalidate() {
+    pthread_mutex_lock(&_lock)
+    guard _isRegistered, let obj = _object else {
+      _isRegistered = false
+      _object = nil
+      _callback = nil
+      pthread_mutex_unlock(&_lock)
+      return
+    }
+    _isRegistered = false
+    _object = nil
+    _callback = nil
+    pthread_mutex_unlock(&_lock)
+    let ctx = Unmanaged.passUnretained(self).toOpaque()
+    obj.removeObserver(self, forKeyPath: _path, context: ctx)
+  }
+
+  deinit {
+    invalidate()
+    pthread_mutex_destroy(&_lock)
+  }
+
+  internal func _handleObserve(
+    object: AnyObject?,
+    change: NSDictionary?,
+    context: UnsafeMutableRawPointer?
+  ) {
+    guard context == Unmanaged.passUnretained(self).toOpaque() else {
+      return
+    }
+    pthread_mutex_lock(&_lock)
+    let cb = _callback
+    let target = (object as? NSObject) ?? _object
+    pthread_mutex_unlock(&_lock)
+    if let cb = cb, let target = target {
+      cb(target, change)
+    }
+  }
+}
+
+extension NSKeyValueObservation : @unchecked Sendable {}
+
+private func _eden_kvo_cast<Value>(_ raw: Any?) -> Value? {
+  guard let raw = raw else { return nil }
+  if raw is NSNull {
+    return nil
+  }
+  if let typed = raw as? Value {
+    return typed
+  }
+  if let nsStr = raw as? NSString {
+    if let s = _eden_read_nsstring(nsStr) as? Value {
+      return s
+    }
+  }
+  if let nsNum = raw as? NSNumber {
+    if Value.self == Int.self, let v = Int(exactly: nsNum.int64Value) as? Value { return v }
+    if Value.self == Bool.self, let v = nsNum.boolValue as? Value { return v }
+    if Value.self == Double.self, let v = nsNum.doubleValue as? Value { return v }
+    if Value.self == Float.self, let v = nsNum.floatValue as? Value { return v }
+    if Value.self == Int64.self, let v = nsNum.int64Value as? Value { return v }
+    if Value.self == UInt64.self, let v = nsNum.uint64Value as? Value { return v }
+    if Value.self == Int32.self, let v = nsNum.int32Value as? Value { return v }
+    if Value.self == UInt32.self, let v = nsNum.uint32Value as? Value { return v }
+    if Value.self == UInt.self, let v = UInt(exactly: nsNum.uint64Value) as? Value { return v }
+  }
+  return nil
+}
+
+private func _eden_kvo_dict_get(_ dict: NSDictionary?, _ key: NSKeyValueChangeKey) -> AnyObject? {
+  guard let dict = dict else { return nil }
+  let nsKey = _eden_make_nsstring(key.rawValue)
+  return _eden_nsdict_object_for_key(dict, nsKey)
+}
+
+extension _KeyValueCodingAndObserving {
+  public func observe<Value>(
+    _ keyPath: KeyPath<Self, Value>,
+    options: NSKeyValueObservingOptions = [],
+    changeHandler: @escaping (Self, NSKeyValueObservedChange<Value>) -> Void
+  ) -> NSKeyValueObservation {
+    guard let obj = self as? NSObject,
+          let path = keyPath._kvcKeyPathString else {
+      fatalError("Could not extract a String from KeyPath \(keyPath)")
+    }
+    return NSKeyValueObservation(object: obj, path: path, options: options) { observedObj, rawChange in
+      guard let typedObj = observedObj as? Self else { return }
+      let kindRaw: UInt
+      if let kNum = _eden_kvo_dict_get(rawChange, .kindKey) as? NSNumber {
+        kindRaw = kNum.uintValue
+      } else {
+        kindRaw = NSKeyValueChange.setting.rawValue
+      }
+      let kind = NSKeyValueChange(rawValue: kindRaw) ?? .setting
+      let newVal: Value? = _eden_kvo_cast(_eden_kvo_dict_get(rawChange, .newKey))
+      let oldVal: Value? = _eden_kvo_cast(_eden_kvo_dict_get(rawChange, .oldKey))
+      let isPrior: Bool
+      if let pNum = _eden_kvo_dict_get(rawChange, .notificationIsPriorKey) as? NSNumber {
+        isPrior = pNum.boolValue
+      } else {
+        isPrior = false
+      }
+      let change = NSKeyValueObservedChange<Value>(
+        kind: kind,
+        newValue: newVal,
+        oldValue: oldVal,
+        isPrior: isPrior
+      )
+      changeHandler(typedObj, change)
+    }
+  }
+
+  public func willChangeValue<Value>(for keyPath: __owned KeyPath<Self, Value>) {
+    guard let obj = self as? NSObject,
+          let path = keyPath._kvcKeyPathString else {
+      return
+    }
+    obj.willChangeValue(forKey: path)
+  }
+
+  public func didChangeValue<Value>(for keyPath: __owned KeyPath<Self, Value>) {
+    guard let obj = self as? NSObject,
+          let path = keyPath._kvcKeyPathString else {
+      return
+    }
+    obj.didChangeValue(forKey: path)
   }
 }

@@ -78,6 +78,13 @@ private func _eden_charset_is_superset(_ h1: Int, _ h2: Int) -> Int32
 @_silgen_name("eden_charset_to_nsobject")
 private func _eden_charset_to_nsobject(_ handle: Int) -> NSCharacterSet
 
+
+@_silgen_name("eden_p7_box_nserror_as_error")
+private func _eden_cs_box_nserror_as_error(_ err: NSError) -> Error
+
+@_silgen_name("$s10Foundation3URLV36_unconditionallyBridgeFromObjectiveCyACSo5NSURLCSgFZ")
+private func _eden_cs_url_from_nsurl(_ url: NSURL?) -> FoundationEssentials.URL
+
 private func _eden_cs_make_nsstring(_ s: String) -> AnyObject {
   let bytes = Array(s.utf8)
   if bytes.isEmpty {
@@ -126,6 +133,20 @@ private func _eden_cs_bridge_any_to_objc(_ value: Any) -> AnyObject {
   if let u32 = value as? UInt32 {
     return _eden_cs_nsnumber_from_unsigned_long_long(UInt64(u32))
   }
+  if let u = value as? FoundationEssentials.URL {
+    let abs = _eden_cs_make_nsstring(u.absoluteString)
+    typealias _URLWithStringFn = @convention(c) (AnyObject, Selector, AnyObject) -> Unmanaged<NSURL>?
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _URLWithStringFn.self)
+      if let res = fn(NSURL.self, sel_registerName("URLWithString:"), abs)?.takeUnretainedValue() {
+        return res
+      }
+      let p = _eden_cs_make_nsstring(u.path)
+      if let res = fn(NSURL.self, sel_registerName("fileURLWithPath:"), p)?.takeUnretainedValue() {
+        return res
+      }
+    }
+  }
   return value as AnyObject
 }
 
@@ -160,7 +181,11 @@ private func _eden_cs_read_user_info(_ nsError: NSError) -> [String: Any] {
       continue
     }
     let keyStr = _eden_cs_read_nsstring(kObj)
-    dict[keyStr] = vObj
+    if let nsurl = vObj as? NSURL {
+      dict[keyStr] = _eden_cs_url_from_nsurl(nsurl)
+    } else {
+      dict[keyStr] = vObj
+    }
   }
   return dict
 }
@@ -253,7 +278,18 @@ extension FoundationEssentials.CharacterSet {
 // MARK: - _ObjectiveCBridgeableError / CustomNSError / _ErrorCodeProtocol / _BridgedStoredNSError
 
 public protocol _ObjectiveCBridgeableError : Error {
-  init?(_bridgedNSError: NSError)
+  init?(_bridgedNSError: __shared NSError)
+}
+
+public func _bridgeNSErrorToError<T : _ObjectiveCBridgeableError>(
+  _ error: NSError,
+  out: UnsafeMutablePointer<T>
+) -> Bool {
+  if let bridged = T(_bridgedNSError: error) {
+    out.initialize(to: bridged)
+    return true
+  }
+  return false
 }
 
 public protocol CustomNSError : Error {
@@ -359,9 +395,14 @@ extension _BridgedStoredNSError {
 
 extension FoundationEssentials.CocoaError.Code : _ErrorCodeProtocol {
   public typealias _ErrorType = FoundationEssentials.CocoaError
+
+  public static var coderReadCorrupt: FoundationEssentials.CocoaError.Code {
+    @_silgen_name("$s10Foundation10CocoaErrorV4CodeV16coderReadCorruptAEvgZ")
+    get { return FoundationEssentials.CocoaError.Code(rawValue: 4864) }
+  }
 }
 
-extension FoundationEssentials.CocoaError : _BridgedStoredNSError {
+extension FoundationEssentials.CocoaError : _BridgedStoredNSError, _ObjectiveCBridgeableError {
   public var _nsError: NSError {
     @_silgen_name("$s10Foundation10CocoaErrorV03_nsC0So7NSErrorCvg")
     get {
@@ -385,6 +426,31 @@ extension FoundationEssentials.CocoaError : _BridgedStoredNSError {
     hasher.combine(FoundationEssentials.CocoaError.errorDomain)
     hasher.combine(self.code.rawValue)
   }
+
+  @_silgen_name("$s10Foundation10CocoaErrorV5error_8userInfo3urls0C0_pAC4CodeV_SDys11AnyHashableVypGSgAA3URLVSgtFZ")
+  public static func error(
+    _ code: FoundationEssentials.CocoaError.Code,
+    userInfo: [AnyHashable : Any]? = nil,
+    url: FoundationEssentials.URL? = nil
+  ) -> Error {
+    var info: [String : Any] = [:]
+    if let ui = userInfo {
+      for (k, v) in ui {
+        if let ks = k.base as? String {
+          info[ks] = v
+        } else if let ns = k.base as? NSString {
+          info[_eden_cs_read_nsstring(ns)] = v
+        } else {
+          info[String(describing: k.base)] = v
+        }
+      }
+    }
+    if let u = url {
+      info["NSURL"] = u
+    }
+    let err = FoundationEssentials.CocoaError(code, userInfo: info)
+    return _eden_cs_box_nserror_as_error(err._nsError)
+  }
 }
 
 extension Darwin.POSIXErrorCode : _ErrorCodeProtocol {
@@ -405,4 +471,92 @@ extension FoundationEssentials.POSIXError : _BridgedStoredNSError {
     let posixCode = Darwin.POSIXErrorCode(rawValue: c) ?? .EINVAL
     self.init(posixCode)
   }
+}
+
+// MARK: - URLError & URLError.Code (APP-SHARED-SWIFT-FOUNDATION-4)
+
+public struct URLError : _BridgedStoredNSError, Error {
+  public let _nsError: NSError
+
+  public init(_nsError error: NSError) {
+    self._nsError = error
+  }
+
+  public static var errorDomain: String {
+    return "NSURLErrorDomain"
+  }
+
+  public struct Code : RawRepresentable, Hashable, Equatable, _ErrorCodeProtocol, Sendable {
+    public typealias _ErrorType = URLError
+    public typealias RawValue = Int
+
+    public let rawValue: Int
+
+    public init(rawValue: Int) {
+      self.rawValue = rawValue
+    }
+  }
+}
+
+extension URLError.Code {
+  public static var unknown: URLError.Code { return URLError.Code(rawValue: -1) }
+  public static var cancelled: URLError.Code { return URLError.Code(rawValue: -999) }
+  public static var badURL: URLError.Code { return URLError.Code(rawValue: -1000) }
+  public static var timedOut: URLError.Code { return URLError.Code(rawValue: -1001) }
+  public static var unsupportedURL: URLError.Code { return URLError.Code(rawValue: -1002) }
+  public static var cannotFindHost: URLError.Code { return URLError.Code(rawValue: -1003) }
+  public static var cannotConnectToHost: URLError.Code { return URLError.Code(rawValue: -1004) }
+  public static var networkConnectionLost: URLError.Code { return URLError.Code(rawValue: -1005) }
+  public static var dnsLookupFailed: URLError.Code { return URLError.Code(rawValue: -1006) }
+  public static var httpTooManyRedirects: URLError.Code { return URLError.Code(rawValue: -1007) }
+  public static var resourceUnavailable: URLError.Code { return URLError.Code(rawValue: -1008) }
+  public static var notConnectedToInternet: URLError.Code { return URLError.Code(rawValue: -1009) }
+  public static var redirectToNonExistentLocation: URLError.Code { return URLError.Code(rawValue: -1010) }
+  public static var badServerResponse: URLError.Code { return URLError.Code(rawValue: -1011) }
+  public static var userCancelledAuthentication: URLError.Code { return URLError.Code(rawValue: -1012) }
+  public static var userAuthenticationRequired: URLError.Code { return URLError.Code(rawValue: -1013) }
+  public static var zeroByteResource: URLError.Code { return URLError.Code(rawValue: -1014) }
+  public static var cannotDecodeRawData: URLError.Code { return URLError.Code(rawValue: -1015) }
+  public static var cannotDecodeContentData: URLError.Code { return URLError.Code(rawValue: -1016) }
+  public static var cannotParseResponse: URLError.Code { return URLError.Code(rawValue: -1017) }
+  public static var internationalRoamingOff: URLError.Code { return URLError.Code(rawValue: -1018) }
+  public static var callIsActive: URLError.Code { return URLError.Code(rawValue: -1019) }
+  public static var dataNotAllowed: URLError.Code { return URLError.Code(rawValue: -1020) }
+  public static var requestBodyStreamExhausted: URLError.Code { return URLError.Code(rawValue: -1021) }
+  public static var appTransportSecurityRequiresSecureConnection: URLError.Code { return URLError.Code(rawValue: -1022) }
+  public static var fileDoesNotExist: URLError.Code { return URLError.Code(rawValue: -1100) }
+  public static var fileIsDirectory: URLError.Code { return URLError.Code(rawValue: -1101) }
+  public static var noPermissionsToReadFile: URLError.Code { return URLError.Code(rawValue: -1102) }
+  public static var dataLengthExceedsMaximum: URLError.Code { return URLError.Code(rawValue: -1103) }
+  public static var secureConnectionFailed: URLError.Code { return URLError.Code(rawValue: -1200) }
+  public static var serverCertificateHasBadDate: URLError.Code { return URLError.Code(rawValue: -1201) }
+  public static var serverCertificateUntrusted: URLError.Code { return URLError.Code(rawValue: -1202) }
+  public static var serverCertificateHasUnknownRoot: URLError.Code { return URLError.Code(rawValue: -1203) }
+  public static var serverCertificateNotYetValid: URLError.Code { return URLError.Code(rawValue: -1204) }
+  public static var clientCertificateRejected: URLError.Code { return URLError.Code(rawValue: -1205) }
+  public static var clientCertificateRequired: URLError.Code { return URLError.Code(rawValue: -1206) }
+  public static var cannotLoadFromNetwork: URLError.Code { return URLError.Code(rawValue: -2000) }
+}
+
+extension URLError {
+  public static var unknown: URLError.Code { return .unknown }
+  public static var cancelled: URLError.Code { return .cancelled }
+  public static var badURL: URLError.Code { return .badURL }
+  public static var timedOut: URLError.Code { return .timedOut }
+  public static var unsupportedURL: URLError.Code { return .unsupportedURL }
+  public static var cannotFindHost: URLError.Code { return .cannotFindHost }
+  public static var cannotConnectToHost: URLError.Code { return .cannotConnectToHost }
+  public static var networkConnectionLost: URLError.Code { return .networkConnectionLost }
+  public static var dnsLookupFailed: URLError.Code { return .dnsLookupFailed }
+  public static var resourceUnavailable: URLError.Code { return .resourceUnavailable }
+  public static var notConnectedToInternet: URLError.Code { return .notConnectedToInternet }
+  public static var internationalRoamingOff: URLError.Code { return .internationalRoamingOff }
+  public static var dataNotAllowed: URLError.Code { return .dataNotAllowed }
+  public static var secureConnectionFailed: URLError.Code { return .secureConnectionFailed }
+  public static var serverCertificateHasBadDate: URLError.Code { return .serverCertificateHasBadDate }
+  public static var serverCertificateUntrusted: URLError.Code { return .serverCertificateUntrusted }
+  public static var serverCertificateHasUnknownRoot: URLError.Code { return .serverCertificateHasUnknownRoot }
+  public static var serverCertificateNotYetValid: URLError.Code { return .serverCertificateNotYetValid }
+  public static var clientCertificateRejected: URLError.Code { return .clientCertificateRejected }
+  public static var clientCertificateRequired: URLError.Code { return .clientCertificateRequired }
 }
