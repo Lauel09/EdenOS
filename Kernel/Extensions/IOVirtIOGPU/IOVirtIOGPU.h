@@ -115,7 +115,7 @@ public:
     IOReturn setScanoutBlob(uint32_t scanoutId, uint32_t resId,
                             uint32_t width, uint32_t height,
                             uint32_t format, uint32_t stride);
-    IOReturn setRefreshSuppressed(bool suppress, bool *outPrev);
+    IOReturn setRefreshSuppressed(void *ownerClient, bool suppress, bool *outPrev);
     IOReturn copyResourceMemory(uint32_t resId, IOMemoryDescriptor **outMemory);
     void     cleanupClient(void *ownerClient);
 
@@ -230,6 +230,8 @@ private:
     IOTimerEventSource       *fRefreshTimer;
     uint64_t                  fLastFrameHash;
     bool                      fRefreshSuppressed;
+    bool                      fRefreshForceFlush;
+    void                     *fRefreshOwner;    // client that suppressed it
     bool                      fStopping;
 
     IOVirtIOGPUAccelerator   *fAccelerator;
@@ -277,6 +279,12 @@ private:
     void destroyResourceEntryLocked(VirtIOGPUResourceEntry *entry);
 
     static void refreshTimerFired(OSObject *owner, IOTimerEventSource *sender);
+    static IOReturn setRefreshSuppressedAction(OSObject *owner, void *arg0,
+                                               void *arg1, void *arg2, void *arg3);
+    static IOReturn syncFrameHashAction(OSObject *owner, void *arg0,
+                                        void *arg1, void *arg2, void *arg3);
+    static IOReturn stopRefreshTimerAction(OSObject *owner, void *arg0,
+                                           void *arg1, void *arg2, void *arg3);
     void onRefreshTick();
 };
 

@@ -188,6 +188,8 @@ IOVirtIOGPU::start(IOService *provider)
     fRefreshTimer       = NULL;
     fLastFrameHash      = 0;
     fRefreshSuppressed  = false;
+    fRefreshForceFlush  = false;
+    fRefreshOwner       = NULL;
     fStopping           = false;
     fAccelerator        = NULL;
 
@@ -403,6 +405,19 @@ IOVirtIOGPU::start(IOService *provider)
         }
     }
 
+    // Start periodic dirty-hash refresh timer before publishing service so
+    // early user clients calling selector 21 always observe a live workloop.
+    fLastFrameHash = computeFrameHash();
+    fRefreshLoop = IOWorkLoop::workLoop();
+    if (fRefreshLoop) {
+        fRefreshTimer = IOTimerEventSource::timerEventSource(this, refreshTimerFired);
+        if (fRefreshTimer &&
+            fRefreshLoop->addEventSource(fRefreshTimer) == kIOReturnSuccess) {
+            fRefreshTimer->setTimeoutMS(kFlushPeriodMs);
+        }
+    }
+    setProperty("VirtIOGPURefreshSuppressed", false);
+
     setupForCurrentConfig();
     registerService();
 
@@ -418,17 +433,6 @@ IOVirtIOGPU::start(IOService *provider)
         } else {
             fAccelerator->release();
             fAccelerator = NULL;
-        }
-    }
-
-    // Start periodic dirty-hash refresh timer for direct /dev/fb mmap writes
-    fLastFrameHash = computeFrameHash();
-    fRefreshLoop = IOWorkLoop::workLoop();
-    if (fRefreshLoop) {
-        fRefreshTimer = IOTimerEventSource::timerEventSource(this, refreshTimerFired);
-        if (fRefreshTimer &&
-            fRefreshLoop->addEventSource(fRefreshTimer) == kIOReturnSuccess) {
-            fRefreshTimer->setTimeoutMS(kFlushPeriodMs);
         }
     }
 
@@ -452,7 +456,11 @@ fail:
 void
 IOVirtIOGPU::stop(IOService *provider)
 {
-    fStopping = true;
+    if (fRefreshLoop) {
+        fRefreshLoop->runAction(stopRefreshTimerAction, this);
+    } else {
+        fStopping = true;
+    }
 
     if (fRefreshTimer) {
         fRefreshTimer->cancelTimeout();
@@ -1448,6 +1456,78 @@ IOVirtIOGPU::refreshTimerFired(OSObject *owner, IOTimerEventSource *sender)
         self->onRefreshTick();
 }
 
+IOReturn
+IOVirtIOGPU::setRefreshSuppressedAction(OSObject *owner, void *arg0,
+                                        void *arg1, void *arg2, void *arg3)
+{
+    (void)arg3;
+    IOVirtIOGPU *self = OSDynamicCast(IOVirtIOGPU, owner);
+    if (!self || self->fStopping)
+        return kIOReturnNotReady;
+
+    void *ownerClient = arg0;
+    bool suppress = (arg1 != NULL);
+    bool *outPrev = static_cast<bool *>(arg2);
+    bool prev = self->fRefreshSuppressed;
+
+    if (outPrev)
+        *outPrev = prev;
+
+    if (prev && self->fRefreshOwner != NULL && self->fRefreshOwner != ownerClient)
+        return kIOReturnExclusiveAccess;
+
+    self->fRefreshSuppressed = suppress;
+    self->fRefreshOwner = suppress ? ownerClient : NULL;
+
+    if (self->fRefreshTimer && !self->fStopping) {
+        if (suppress) {
+            self->fRefreshForceFlush = false;
+            self->fRefreshTimer->cancelTimeout();
+        } else if (prev) {
+            // Force one immediate publish on the next tick so any /dev/fb
+            // writes made during or right after suppression become visible.
+            self->fRefreshForceFlush = true;
+            self->fRefreshTimer->setTimeoutMS(kFlushPeriodMs);
+        }
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::syncFrameHashAction(OSObject *owner, void *arg0,
+                                 void *arg1, void *arg2, void *arg3)
+{
+    (void)arg0;
+    (void)arg1;
+    (void)arg2;
+    (void)arg3;
+    IOVirtIOGPU *self = OSDynamicCast(IOVirtIOGPU, owner);
+    if (!self || self->fStopping || self->fRefreshSuppressed)
+        return kIOReturnSuccess;
+    self->fLastFrameHash = self->computeFrameHash();
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::stopRefreshTimerAction(OSObject *owner, void *arg0,
+                                    void *arg1, void *arg2, void *arg3)
+{
+    (void)arg0;
+    (void)arg1;
+    (void)arg2;
+    (void)arg3;
+    IOVirtIOGPU *self = OSDynamicCast(IOVirtIOGPU, owner);
+    if (!self)
+        return kIOReturnBadArgument;
+    self->fStopping = true;
+    self->fRefreshSuppressed = false;
+    self->fRefreshForceFlush = false;
+    self->fRefreshOwner = NULL;
+    if (self->fRefreshTimer)
+        self->fRefreshTimer->cancelTimeout();
+    return kIOReturnSuccess;
+}
+
 void
 IOVirtIOGPU::onRefreshTick()
 {
@@ -1455,7 +1535,8 @@ IOVirtIOGPU::onRefreshTick()
         return;
 
     uint64_t h = computeFrameHash();
-    if (h != fLastFrameHash) {
+    if (fRefreshForceFlush || h != fLastFrameHash) {
+        fRefreshForceFlush = false;
         fLastFrameHash = h;
         flushRect(0, 0, fWidth, fHeight);
     }
@@ -1615,7 +1696,8 @@ IOVirtIOGPU::switchResolution(uint32_t width, uint32_t height)
     setProperty("VirtIOGPUHeight", (uint64_t)fHeight, 32);
     setProperty("VirtIOGPUStride", (uint64_t)fPitch, 32);
     setProperty("VirtIOGPUBackingSize", fBackingSize, 64);
-    fLastFrameHash = computeFrameHash();
+    if (!fStopping && fRefreshLoop && !fRefreshLoop->inGate())
+        fRefreshLoop->runAction(syncFrameHashAction, this);
 
     IOLog("IOVirtIOGPU: switched resolution to %ux%u@32 (res=%u backing=%lluB contig=%d)\n",
           fWidth, fHeight, fScanoutResId,
@@ -1649,8 +1731,8 @@ IOVirtIOGPU::flushRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
               cmdResourceFlushLocked(fScanoutResId, x, y, width, height);
     IOLockUnlock(fCmdLock);
 
-    if (ok && !fRefreshSuppressed)
-        fLastFrameHash = computeFrameHash();
+    if (ok && !fStopping && fRefreshLoop && !fRefreshLoop->inGate())
+        fRefreshLoop->runAction(syncFrameHashAction, this);
     return ok ? kIOReturnSuccess : kIOReturnIOError;
 }
 
@@ -2488,22 +2570,19 @@ IOVirtIOGPU::setScanoutBlob(uint32_t scanoutId, uint32_t resId,
 }
 
 IOReturn
-IOVirtIOGPU::setRefreshSuppressed(bool suppress, bool *outPrev)
+IOVirtIOGPU::setRefreshSuppressed(void *ownerClient, bool suppress, bool *outPrev)
 {
-    bool prev = fRefreshSuppressed;
-    fRefreshSuppressed = suppress;
-    if (outPrev)
-        *outPrev = prev;
+    if (!ownerClient)
+        return kIOReturnBadArgument;
+    if (!fRefreshLoop || fStopping)
+        return kIOReturnNotReady;
 
-    if (fRefreshTimer && !fStopping) {
-        if (suppress) {
-            fRefreshTimer->cancelTimeout();
-        } else if (prev) {
-            fLastFrameHash = computeFrameHash();
-            fRefreshTimer->setTimeoutMS(kFlushPeriodMs);
-        }
-    }
-    return kIOReturnSuccess;
+    IOReturn ret = fRefreshLoop->runAction(
+        setRefreshSuppressedAction, this, ownerClient,
+        (void *)(uintptr_t)(suppress ? 1 : 0), outPrev, NULL);
+    if (ret == kIOReturnSuccess)
+        setProperty("VirtIOGPURefreshSuppressed", suppress);
+    return ret;
 }
 
 IOReturn
@@ -2528,7 +2607,16 @@ IOVirtIOGPU::copyResourceMemory(uint32_t resId, IOMemoryDescriptor **outMemory)
 void
 IOVirtIOGPU::cleanupClient(void *ownerClient)
 {
-    if (!ownerClient || !fCmdLock)
+    if (!ownerClient)
+        return;
+
+    // A compositor that dies must not leave the screen frozen. Non-owners are
+    // safely rejected under the refresh workloop gate without disturbing the
+    // active owner.
+    if (fRefreshLoop && !fStopping)
+        (void)setRefreshSuppressed(ownerClient, false, NULL);
+
+    if (!fCmdLock)
         return;
 
     IOLockLock(fCmdLock);
@@ -2938,7 +3026,7 @@ dispatchGPUSelector(IOVirtIOGPU *gpu, void *ownerClient, uint32_t selector,
         if (args->scalarInputCount < 1)
             return kIOReturnBadArgument;
         bool prev = false;
-        IOReturn kr = gpu->setRefreshSuppressed(args->scalarInput[0] != 0, &prev);
+        IOReturn kr = gpu->setRefreshSuppressed(ownerClient, args->scalarInput[0] != 0, &prev);
         if (kr == kIOReturnSuccess && args->scalarOutputCount >= 1) {
             args->scalarOutput[0] = prev ? 1 : 0;
             args->scalarOutputCount = 1;

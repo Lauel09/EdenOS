@@ -201,4 +201,5 @@ tier1 | APP-SUBLIME-TEXT-5 | arm64 | sh tools/tests/HB-APP-sublime-text-5-fseven
 tier1 | P1-LIVE-58-hda-spinlock | arm64 | sh tools/tests/unittests/kernel/p1_live58_hda_spinlock_gate.sh --arch {ARCH}
 tier0 | UNIT-HID-RELMOUSE-P1-LIVE-56 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/hid/p1_live56_relmouse_test.c -- -Iinclude -std=c17 -lm
 tier1 | P1-LIVE-56-loginwindow-relmouse | arm64 | sh tools/tests/HB-P1-LIVE-56-loginwindow-relmouse-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-57-gpu-refresh-restore | arm64 | sh tools/tests/HB-P1-LIVE-57-gpu-refresh-restore-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-24-hexfiend-open | arm64 | sh tools/tests/HB-P0-LIVE-24-hexfiend-open-gate.sh --arch {ARCH}
