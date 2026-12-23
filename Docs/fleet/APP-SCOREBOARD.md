@@ -1,11 +1,11 @@
 # App Scoreboard
 
-Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 2 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
+Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 1 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
 
 | # | App | Its main job | Load gaps | Launch | Job | Soak |
 |---:|---|---|---|---|---|---|
 | 1 | `alacritty` 0.17.0 | run a shell command and scroll its output | 0 / 0 | PASS (`81581f724`) | PASS (`81581f724`) | PASS (`81581f724`) |
-| 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 11 | PASS (`b4629ee73`; `P1-LIVE-51` blank body pane fixed on `main`) | PASS (`b4629ee73`: `deadbeef` edit + `Cmd+S` + `Cmd+Q` + `xxd` disk verify + reopen, 0 crashes) | PASS (`b4629ee73`: `QA-DESKTOP-39` multi-app soak, 0 crashes) |
+| 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 11 | PASS (`47731108e`: window visible & responds to click, 0 crashes) | FAIL (`P1-LIVE-54`: `QA-DESKTOP-41` on `47731108e` — blank hex/ASCII/line-number body pane on initial open & reopen in Light/Dark until typed edit; `deadbeef` + `Cmd+S` + `Cmd+Q` + `xxd` disk verify still PASS) | PASS (`47731108e`: `QA-DESKTOP-41` 196.6s 4-app soak, 0 crashes) |
 | 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | PASS (`APP-MACVIM-4`: GUI window visible & active on `arm64` HVF, menu bar + buffer + status line rendered, 0 exceptions/crashes) | FAIL (`APP-MACVIM-5`: keyboard events reach HIDD but do not yet enter text into `MMTextView` for edit/save/reopen) | FAIL (`APP-MACVIM-5`) |
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 5 | ? | ? | ? |
 | 5 | `transmission` 4.1.5 | add a torrent file and transfer from a local peer | 0 / 15 | ? | ? | ? |
