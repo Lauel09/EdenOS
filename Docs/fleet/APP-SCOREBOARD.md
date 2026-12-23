@@ -1,10 +1,10 @@
 # App Scoreboard
 
-Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 1 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
+Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/apps.json`. **Score: 0 / 10** (an app counts when Launch, Job and Soak all pass on the same `main` commit).
 
 | # | App | Its main job | Load gaps | Launch | Job | Soak |
 |---:|---|---|---|---|---|---|
-| 1 | `alacritty` 0.17.0 | run a shell command and scroll its output | 0 / 0 | PASS (`81581f724`) | PASS (`81581f724`) | PASS (`81581f724`) |
+| 1 | `alacritty` 0.17.0 | run a shell command and scroll its output | 0 / 0 | FAIL (`P0-LIVE-22`: `QA-DESKTOP-42` on `dbaaf423e` — 100% `SIGABRT` `rc=134` in `winit` `app_did_finish_launching`) | FAIL (`P0-LIVE-22`) | FAIL (`P0-LIVE-22`) |
 | 2 | `hex-fiend` 2.18.1 | open a binary file, edit bytes, save, reopen | 0 / 8 | PASS (`47731108e`: window visible & responds to click, 0 crashes) | FAIL (`P1-LIVE-54`: `QA-DESKTOP-41` on `47731108e` — blank hex/ASCII/line-number body pane on initial open & reopen in Light/Dark until typed edit; `deadbeef` + `Cmd+S` + `Cmd+Q` + `xxd` disk verify still PASS) | PASS (`47731108e`: `QA-DESKTOP-41` 196.6s 4-app soak, 0 crashes) |
 | 3 | `macvim` 9.2.1252 | open a text file, edit, save, reopen | 0 / 0 | PASS (`APP-MACVIM-4`: GUI window visible & active on `arm64` HVF, menu bar + buffer + status line rendered, 0 exceptions/crashes) | FAIL (`APP-MACVIM-6`: AppKit key/`NSTextInputClient` routing landed in `APP-MACVIM-5` `44/44` parity PASS & keys reach `MMVimController sendMessage:2`, but `Foundation` `NSConnection` DO `processInput:data:` is not yet delivered to the `Vim` child process) | FAIL (`APP-MACVIM-6`) |
 | 4 | `sublime-text` 4215 | open a folder, edit and save a file | 0 / 5 | ? | ? | ? |
