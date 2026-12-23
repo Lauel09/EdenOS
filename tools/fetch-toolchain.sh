@@ -44,6 +44,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 URL=
 FILE=
 REV=
+REV_EXPLICIT=0
 BUILD_DIR=
 FORCE=0
 SKIP_CHECKSUM=0
@@ -55,8 +56,8 @@ while [ $# -gt 0 ]; do
         --url=*) URL=${1#--url=} ;;
         --file) FILE=$2; shift ;;
         --file=*) FILE=${1#--file=} ;;
-        --rev) REV=$2; shift ;;
-        --rev=*) REV=${1#--rev=} ;;
+        --rev) REV=$2; REV_EXPLICIT=1; shift ;;
+        --rev=*) REV=${1#--rev=}; REV_EXPLICIT=1 ;;
         --build-dir) BUILD_DIR=$2; shift ;;
         --build-dir=*) BUILD_DIR=${1#--build-dir=} ;;
         --force) FORCE=1 ;;
@@ -122,17 +123,42 @@ else
     need curl
     if have xz; then EXT=tar.xz; else EXT=tar.gz; fi
     ARCHIVE=eden-toolchain-$REV-$HOST_TAG.$EXT
+    URL_EXPLICIT=1
     if [ -z "$URL" ]; then
+        URL_EXPLICIT=0
         BASE=${EDEN_TOOLCHAIN_BASE_URL:-https://github.com/Lauel09/EdenOS/releases/download}
         URL=$BASE/toolchain-$REV/$ARCHIVE
     fi
     ARCHIVE_PATH=$WORK/$ARCHIVE
     step "downloading toolchain bundle"
     log "  $URL"
-    curl -fL --progress-bar -o "$ARCHIVE_PATH" "$URL" || \
-        die "download failed: $URL
+    if ! curl -fL --progress-bar -o "$ARCHIVE_PATH" "$URL"; then
+        FALLBACK_URL=
+        if [ "$URL_EXPLICIT" = 0 ] && [ "$REV_EXPLICIT" = 0 ] && [ -z "${EDEN_TOOLCHAIN_BASE_URL:-}" ]; then
+            REPO_SLUG=${EDEN_TOOLCHAIN_REPO:-Lauel09/EdenOS}
+            API_URL="https://api.github.com/repos/$REPO_SLUG/releases?per_page=25"
+            TOKEN=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+            log "  no bundle for $REV; looking up latest toolchain-* release for $HOST_TAG..."
+            if [ -n "$TOKEN" ]; then
+                REL_JSON=$(curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "$API_URL" 2>/dev/null || true)
+            else
+                REL_JSON=$(curl -fsSL -H "Accept: application/vnd.github+json" "$API_URL" 2>/dev/null || true)
+            fi
+            FALLBACK_URL=$(printf '%s\n' "$REL_JSON" \
+                | grep -o "https://github\\.com/[^\"]*/releases/download/toolchain-[^\"]*/eden-toolchain-[^\"]*-${HOST_TAG}\\.${EXT}" \
+                | head -n 1 || true)
+        fi
+        if [ -n "$FALLBACK_URL" ]; then
+            URL=$FALLBACK_URL
+            log "  using latest bundle: $URL"
+            curl -fL --progress-bar -o "$ARCHIVE_PATH" "$URL" || \
+                die "download failed: $URL"
+        else
+            die "download failed: $URL
 Bundles are published per source revision; $REV may have no bundle yet.
 Build the toolchain from source instead: tools/macbuild.sh --stage Developer"
+        fi
+    fi
     if [ "$SKIP_CHECKSUM" = 0 ]; then
         curl -fL -s -o "$ARCHIVE_PATH.sha256" "$URL.sha256" || \
             die "could not download the checksum sidecar: $URL.sha256

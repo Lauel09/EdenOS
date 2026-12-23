@@ -42,13 +42,13 @@ jobs:
         run: |
           case "${{ inputs.arch }}" in
             arm64)
-              echo 'matrix={"include":[{"os":"macos-14","label":"macos-arm64","target_arch":"arm64"}]}' >> "$GITHUB_OUTPUT"
+              echo 'matrix={"include":[{"os":"macos-latest","label":"macos-arm64","target_arch":"arm64"}]}' >> "$GITHUB_OUTPUT"
               ;;
             amd64)
               echo 'matrix={"include":[{"os":"ubuntu-latest","label":"linux-x86_64","target_arch":"amd64"}]}' >> "$GITHUB_OUTPUT"
               ;;
             *)
-              echo 'matrix={"include":[{"os":"macos-14","label":"macos-arm64","target_arch":"arm64"},{"os":"ubuntu-latest","label":"linux-x86_64","target_arch":"amd64"}]}' >> "$GITHUB_OUTPUT"
+              echo 'matrix={"include":[{"os":"macos-latest","label":"macos-arm64","target_arch":"arm64"},{"os":"ubuntu-latest","label":"linux-x86_64","target_arch":"amd64"}]}' >> "$GITHUB_OUTPUT"
               ;;
           esac
 
