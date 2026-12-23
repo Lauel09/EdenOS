@@ -32,6 +32,7 @@ typedef enum {
 - (BOOL)pullsDown;
 - (NSMenu *)menu;
 - (BOOL)autoenablesItems;
+- (BOOL)usesItemFromMenu;
 - (NSRectEdge)preferredEdge;
 
 - (NSArray *)itemArray;
@@ -55,6 +56,7 @@ typedef enum {
 - (void)setPullsDown:(BOOL)flag;
 - (void)setMenu:(NSMenu *)menu;
 - (void)setAutoenablesItems:(BOOL)value;
+- (void)setUsesItemFromMenu:(BOOL)flag;
 - (void)setPreferredEdge:(NSRectEdge)edge;
 
 - (void)addItemWithTitle:(NSString *)title;

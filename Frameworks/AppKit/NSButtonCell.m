@@ -700,24 +700,9 @@ static CGFloat _edenHarmonyControlCornerRadius(void) {
     }
     else if ([self isKindOfClass:[NSPopUpButtonCell class]])
     {
-        switch (_controlSize)
-        {
-            case NSRegularControlSize:
-                frame.size.width  = 2;
-                frame.size.height = 1;
-                frame.origin.x    = 1;
-                break;
-
-            case NSSmallControlSize:
-                frame.size.width  = 4;
-                frame.size.height = 3;
-                frame.origin.x    = 2;
-                frame.origin.y    = 3;
-                break;
-
-            case NSMiniControlSize:
-                break;
-        }
+        /* Harmony pop-up buttons render directly within their cell frame without
+         * legacy Cocotron inset/downward shifts that clip text in compact table rows. */
+        return frame;
     }
 
     return frame;
@@ -1167,13 +1152,16 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
 
     case NSImageLeft:
      imageOrigin.x=frame.origin.x+kImageMargin;
-     titleRect.origin.x+=imageSize.width+4;
-     titleRect.size.width-=imageSize.width+4;
+     if (imageSize.width > 0.0) {
+      titleRect.origin.x+=imageSize.width+4;
+      titleRect.size.width-=imageSize.width+4;
+     }
      break;
 
     case NSImageRight:
      imageOrigin.x=frame.origin.x+(frame.size.width-imageSize.width)-kImageMargin;
-     titleRect.size.width-=(imageSize.width+4);
+     if (imageSize.width > 0.0)
+      titleRect.size.width-=(imageSize.width+4);
      break;
 
     case NSImageBelow:

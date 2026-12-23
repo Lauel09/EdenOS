@@ -31,6 +31,7 @@
 #import <AppKit/NSImage.h>
 #import <AppKit/NSToolbarView.h>
 #import <AppKit/NSAttributedString.h>
+#import <AppKit/NSStringDrawer.h>
 #import <CoreUI/HarmonyTheme.h>
 #import <Onyx2D/O2Context.h>
 #import <objc/runtime.h>
@@ -345,11 +346,27 @@ static const char kEdenThemeFrameControlHoverKey = 0;
         };
         NSAttributedString *title = [[NSAttributedString alloc] initWithString:t attributes:attrs];
         NSSize size = [title size];
-        NSRect titleRect = NSMakeRect(
-            _frame.size.width / 2 - size.width / 2,
-            _frame.size.height - NSWindowTitleHeight / 2 - size.height / 2,
-            size.width, size.height);
-        [title drawInRect:titleRect];
+        CGFloat minLeft = NSMaxX(_zoomButtonRect) + HM_SPACING_SM_PT;
+        CGFloat rightPad = HM_CSD_CONTROL_INSET_PT;
+        CGFloat availW = fmax(0.0, _frame.size.width - minLeft - rightPad);
+        if (availW > 0.0) {
+            CGFloat drawX;
+            CGFloat drawW;
+            if (size.width <= availW) {
+                CGFloat centeredX = floor((_frame.size.width - size.width) * 0.5);
+                CGFloat maxLeft = _frame.size.width - rightPad - size.width;
+                drawX = fmin(fmax(minLeft, centeredX), maxLeft);
+                drawW = size.width;
+            } else {
+                drawX = minLeft;
+                drawW = availW;
+            }
+            NSRect titleRect = NSMakeRect(
+                drawX,
+                floor(_frame.size.height - NSWindowTitleHeight * 0.5 - size.height * 0.5),
+                drawW, size.height);
+            [title _clipAndDrawInRect:titleRect truncatingTail:YES];
+        }
         [title release];
     }
 }

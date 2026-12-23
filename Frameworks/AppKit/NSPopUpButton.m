@@ -28,12 +28,16 @@ static NSString * const NSPopUpButtonBindingObservationContext=@"NSPopUpButtonBi
 }
 
 -(void)dealloc {
-   NS_DURING
-    [self removeObserver:self forKeyPath:@"cell.selectedItem"];
-    [self removeObserver:self forKeyPath:@"cell.menu.itemArray"];
-   NS_HANDLER
-   NS_ENDHANDLER
-	
+   if (_observerAdded) {
+      @try {
+         [self removeObserver:self forKeyPath:@"cell.selectedItem"];
+         [self removeObserver:self forKeyPath:@"cell.menu.itemArray"];
+      } @catch (NSException *ignored) {
+         (void)ignored;
+      }
+      _observerAdded = NO;
+   }
+
    [super dealloc];
 }
 

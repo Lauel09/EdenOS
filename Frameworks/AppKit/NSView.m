@@ -2410,8 +2410,78 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
    [[self window] flushWindow];
 }
 
+-(void)_displayRectIgnoringOpacity:(NSRect)rect inContext:(NSGraphicsContext *)context isRoot:(BOOL)isRoot {
+   if (context == nil || [self isHidden])
+      return;
+
+   NSRect drawRect = NSIntersectionRect(rect, [self bounds]);
+   if (NSIsEmptyRect(drawRect))
+      return;
+
+   CGContextRef graphicsPort = [context graphicsPort];
+   NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+
+   [NSGraphicsContext saveGraphicsState];
+   [NSGraphicsContext setCurrentContext:context];
+   [[context focusStack] addObject:self];
+   CGContextSaveGState(graphicsPort);
+
+   if (isRoot) {
+      if ([self isFlipped]) {
+         CGAffineTransform flip = CGAffineTransformMake(1, 0, 0, -1, 0, _bounds.size.height);
+         CGContextConcatCTM(graphicsPort, flip);
+      }
+      CGContextTranslateCTM(graphicsPort, -_bounds.origin.x, -_bounds.origin.y);
+   }
+   CGContextClipToRect(graphicsPort, drawRect);
+   [self setUpGState];
+
+   NSAppearance *eff = [self effectiveAppearance];
+   if (eff != nil) {
+      [eff performAsCurrentDrawingAppearance:^{
+         [self drawRect:drawRect];
+      }];
+   } else {
+      [self drawRect:drawRect];
+   }
+
+   CGContextRestoreGState(graphicsPort);
+   [[context focusStack] removeLastObject];
+   [NSGraphicsContext restoreGraphicsState];
+   [pool drain];
+
+   NSEnumerator *viewEnumerator = [self _subviewsInDisplayOrderEnumerator];
+   NSView *child = nil;
+   while ((child = [viewEnumerator nextObject])) {
+      if ([child isHidden])
+         continue;
+      NSRect childFrame = [child frame];
+      NSRect inter = NSIntersectionRect(drawRect, childFrame);
+      if (NSIsEmptyRect(inter))
+         continue;
+      NSRect childRect = [self convertRect:inter toView:child];
+      childRect = NSIntersectionRect(childRect, [child bounds]);
+      if (NSIsEmptyRect(childRect))
+         continue;
+
+      CGContextSaveGState(graphicsPort);
+      if (isRoot) {
+         if ([self isFlipped]) {
+            CGAffineTransform rootFlip = CGAffineTransformMake(1, 0, 0, -1, 0, _bounds.size.height);
+            CGContextConcatCTM(graphicsPort, rootFlip);
+         }
+         CGContextTranslateCTM(graphicsPort, -_bounds.origin.x, -_bounds.origin.y);
+      }
+      BOOL flip = ([child isFlipped] != [self isFlipped]);
+      CGAffineTransform xf = concatViewTransform(CGAffineTransformIdentity, child, self, YES, flip);
+      CGContextConcatCTM(graphicsPort, xf);
+      [child _displayRectIgnoringOpacity:childRect inContext:context isRoot:NO];
+      CGContextRestoreGState(graphicsPort);
+   }
+}
+
 -(void)displayRectIgnoringOpacity:(NSRect)rect inContext:(NSGraphicsContext *)context {
-   NSUnimplementedMethod();
+   [self _displayRectIgnoringOpacity:rect inContext:context isRoot:YES];
 }
 
 -(void)drawRect:(NSRect)rect {

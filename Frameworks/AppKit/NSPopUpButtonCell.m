@@ -7,7 +7,12 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSPopUpButtonCell.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsStyle.h>
@@ -15,14 +20,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSPopUpWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+#include <math.h>
 
 @implementation NSPopUpButtonCell
 
 -init {
    self = [super init];
    _pullsDown = NO;
-   _menu = [[[NSMenu alloc] init] retain];
-   _selectedIndex=-1;
+   _autoenablesItems = YES;
+   _usesItemFromMenu = YES;
+   _menu = [[NSMenu alloc] init];
+   _selectedIndex = -1;
    _arrowPosition = NSPopUpArrowAtCenter;
    _preferredEdge = NSMaxYEdge;
    return self;
@@ -37,10 +45,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if([coder allowsKeyedCoding]){
     _pullsDown=[coder decodeBoolForKey:@"NSPullDown"];
     _menu=[[coder decodeObjectForKey:@"NSMenu"] retain];
-    _selectedIndex=[coder decodeIntForKey:@"NSSelectedIndex"];
-    _arrowPosition = [coder decodeIntForKey: @"NSArrowPosition"];
-    _preferredEdge = [coder decodeIntForKey: @"NSPreferredEdge"];
-    _usesItemFromMenu=[coder decodeBoolForKey:@"NSUsesItemFromMenu"];
+    if ([coder containsValueForKey:@"NSSelectedIndex"])
+     _selectedIndex=[coder decodeIntForKey:@"NSSelectedIndex"];
+    else
+     _selectedIndex=([_menu numberOfItems] > 0) ? 0 : -1;
+    _arrowPosition = [coder decodeIntForKey:@"NSArrowPosition"];
+    _preferredEdge = [coder decodeIntForKey:@"NSPreferredEdge"];
+    if ([coder containsValueForKey:@"NSUsesItemFromMenu"])
+     _usesItemFromMenu=[coder decodeBoolForKey:@"NSUsesItemFromMenu"];
+    else
+     _usesItemFromMenu=YES;
+    _autoenablesItems = YES;
 
     [self synchronizeTitleAndSelectedItem];
    }
@@ -60,11 +75,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -initTextCell:(NSString *)string pullsDown:(BOOL)pullDown {
    [super initTextCell:string];
-   _menu = [[NSMenu alloc] initWithTitle:string];
-   [_menu addItemWithTitle:string action:[self action] keyEquivalent:@""];
+   _menu = [[NSMenu alloc] initWithTitle:string ?: @""];
+   [_menu addItemWithTitle:string ?: @"" action:[self action] keyEquivalent:@""];
+   _selectedIndex = 0;
    _arrowPosition = NSPopUpArrowAtCenter;
    _preferredEdge = NSMaxYEdge;
-   _pullsDown=pullDown;
+   _pullsDown = pullDown;
+   _autoenablesItems = YES;
+   _usesItemFromMenu = YES;
    return self;
 }
 
@@ -87,6 +105,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(BOOL)autoenablesItems {
    return _autoenablesItems;
+}
+
+-(BOOL)usesItemFromMenu {
+   return _usesItemFromMenu;
 }
 
 -(NSPopUpArrowPosition)arrowPosition {
@@ -180,12 +202,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _autoenablesItems=value?YES:NO;
 }
 
+-(void)setUsesItemFromMenu:(BOOL)flag {
+   _usesItemFromMenu = flag ? YES : NO;
+   [self synchronizeTitleAndSelectedItem];
+}
+
 -(void)setArrowPosition:(NSPopUpArrowPosition)position {
     _arrowPosition = position;
 }
 
 -(void)setPreferredEdge:(NSRectEdge)edge {
-   edge=_preferredEdge;
+   _preferredEdge = edge;
 }
 
 -(void)_addItemWithTitle:(NSString *)title {
@@ -267,7 +294,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)selectItemAtIndex:(NSInteger)index {
-   NSMenuItem *item=(index<0)?nil:[self itemAtIndex:index];
+   NSMenuItem *item = (index < 0 || index >= [_menu numberOfItems]) ? nil : [self itemAtIndex:index];
 
    [self selectItem:item];
 }
@@ -301,22 +328,81 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
--(void)synchronizeTitleAndSelectedItem {
-   NSArray    *itemArray=[_menu itemArray];
-   NSMenuItem *item=nil;
-   
-   if(_selectedIndex<0 || _pullsDown){
-    if([itemArray count]>0)
-     item=[itemArray objectAtIndex:0];
-   }
-   else {
-    item=[itemArray objectAtIndex:_selectedIndex];
-   }
-  [super setTitle:[item title]];
-    // For a redraw of the control
-  [(NSControl *)[self controlView] updateCell:self];
+-(NSMenuItem *)_displayMenuItem {
+   if (!_usesItemFromMenu || _menu == nil)
+      return nil;
+   NSArray *itemArray = [_menu itemArray];
+   NSUInteger count = [itemArray count];
+   if (count == 0)
+      return nil;
+   if (_pullsDown)
+      return [itemArray objectAtIndex:0];
+   if (_selectedIndex >= 0 && (NSUInteger)_selectedIndex < count)
+      return [itemArray objectAtIndex:(NSUInteger)_selectedIndex];
+   return nil;
 }
 
+-(NSString *)title {
+   if (_usesItemFromMenu) {
+      NSMenuItem *item = [self _displayMenuItem];
+      if (item != nil)
+         return [item title] ?: @"";
+   }
+   return [super title] ?: @"";
+}
+
+-(NSAttributedString *)attributedTitle {
+   if (_usesItemFromMenu) {
+      NSMenuItem *item = [self _displayMenuItem];
+      if (item != nil) {
+         NSAttributedString *itemAttr = [item attributedTitle];
+         if (itemAttr != nil)
+            return itemAttr;
+         NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+         NSMutableParagraphStyle *paraStyle = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
+         NSFont *font = [self font];
+         if (font != nil)
+            [attributes setObject:font forKey:NSFontAttributeName];
+         [paraStyle setLineBreakMode:_lineBreakMode];
+         [paraStyle setAlignment:_textAlignment];
+         [attributes setObject:paraStyle forKey:NSParagraphStyleAttributeName];
+         if ([self isEnabled])
+            [attributes setObject:[NSColor controlTextColor] forKey:NSForegroundColorAttributeName];
+         else
+            [attributes setObject:[NSColor disabledControlTextColor] forKey:NSForegroundColorAttributeName];
+         return [[[NSAttributedString alloc] initWithString:([item title] ?: @"") attributes:attributes] autorelease];
+      }
+   }
+   return [super attributedTitle];
+}
+
+-(id)objectValue {
+   return [NSNumber numberWithInteger:_selectedIndex];
+}
+
+-(void)setObjectValue:(id <NSCopying>)value {
+   if (_pullsDown) {
+      /* Pull-down buttons keep item 0 as their displayed title; a nil table
+       * objectValue must not clear or override the pull-down menu item title. */
+      return;
+   }
+   if (value == nil) {
+      [self selectItemAtIndex:-1];
+   } else if ([(id)value respondsToSelector:@selector(integerValue)]) {
+      [self selectItemAtIndex:[(NSNumber *)value integerValue]];
+   } else if ([(id)value isKindOfClass:[NSString class]]) {
+      [self selectItemWithTitle:(NSString *)value];
+   }
+}
+
+-(void)synchronizeTitleAndSelectedItem {
+   if (!_usesItemFromMenu)
+      return;
+   NSMenuItem *item = [self _displayMenuItem];
+   [super setTitle:[item title] ?: @""];
+   // For a redraw of the control
+   [(NSControl *)[self controlView] updateCell:self];
+}
 
 -(NSImage *)arrowImage {
    if(_pullsDown)
@@ -325,65 +411,104 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return [NSImage imageNamed:@"NSPopUpButtonCellPopUp"];
 }
 
--(NSRect)_arrowRectForRect:(NSRect)frame
-{
-	NSRect result = NSZeroRect;
-	if( _arrowPosition != NSPopUpNoArrow ) {
-		NSImage * arrowImage = ( _arrowPosition != NSPopUpNoArrow ) ? [self arrowImage] : NULL;
-		
-		if (arrowImage != nil) {
-			
-			// Scale down the arrows so they look proportional to the control size
-			float sizeFactor = 0;
-			
-			switch ([self controlSize]) {
-				case NSRegularControlSize:
-					sizeFactor = 0;
-					break;
-				case NSSmallControlSize:
-					sizeFactor = 1;
-					break;
-				case NSMiniControlSize:
-					sizeFactor = 2;
-					break;
-			}
-			NSRect otherFrame = frame;
-			NSSize arrowSize = [arrowImage size];
-			otherFrame.origin.x += otherFrame.size.width - ( arrowSize.width + (4 - sizeFactor) );
-			otherFrame.origin.y += ( otherFrame.size.height - arrowSize.height ) / 2;
-			otherFrame.size =  arrowSize;
-			
-			result = NSInsetRect(otherFrame, sizeFactor, sizeFactor);
-		}
-	}
-	return result;
+-(NSRect)_arrowRectForRect:(NSRect)frame {
+   if (_arrowPosition == NSPopUpNoArrow)
+      return NSZeroRect;
+
+   NSImage *arrowImage = [self arrowImage];
+   CGFloat sizeFactor = 0.0;
+   switch ([self controlSize]) {
+      case NSRegularControlSize: sizeFactor = 0.0; break;
+      case NSSmallControlSize:   sizeFactor = 1.0; break;
+      case NSMiniControlSize:    sizeFactor = 2.0; break;
+   }
+
+   if (arrowImage != nil) {
+      NSRect otherFrame = frame;
+      NSSize arrowSize = [arrowImage size];
+      otherFrame.origin.x += otherFrame.size.width - (arrowSize.width + (4.0 - sizeFactor));
+      otherFrame.origin.y += floor((otherFrame.size.height - arrowSize.height) * 0.5);
+      otherFrame.size = arrowSize;
+      return NSInsetRect(otherFrame, sizeFactor, sizeFactor);
+   }
+
+   /* Vector fallback when legacy .tiff arrow assets are not present in Resources. */
+   CGFloat dim = (sizeFactor == 0.0) ? 12.0 : ((sizeFactor == 1.0) ? 10.0 : 8.0);
+   CGFloat rightInset = (sizeFactor == 0.0) ? 5.0 : ((sizeFactor == 1.0) ? 4.0 : 3.0);
+   if (frame.size.width < dim + rightInset)
+      return NSZeroRect;
+   CGFloat ax = NSMaxX(frame) - dim - rightInset;
+   CGFloat ay = frame.origin.y + floor((frame.size.height - dim) * 0.5);
+   return NSMakeRect(ax, ay, dim, dim);
 }
 
--(NSRect)titleRectForBounds:(NSRect)rect 
-{
-	rect = [super titleRectForBounds:rect];
-	if (_arrowPosition != NSPopUpNoArrow) {
-		// Don't use the room used by the arrow, with some margin
-		NSRect arrowRect = [self _arrowRectForRect:rect];
-		rect.size.width = NSMinX(arrowRect) - NSMinX(rect) - 5.;
-	}
-	return rect;
+-(NSRect)titleRectForBounds:(NSRect)rect {
+   NSRect orig = rect;
+   rect = [super titleRectForBounds:rect];
+   if ([self isBordered] && rect.size.width > 8.0) {
+      CGFloat leftPad = 4.0;
+      rect.origin.x += leftPad;
+      rect.size.width = MAX(0.0, rect.size.width - leftPad);
+   }
+   if (_arrowPosition != NSPopUpNoArrow) {
+      NSRect arrowRect = [self _arrowRectForRect:orig];
+      if (!NSIsEmptyRect(arrowRect) && NSMinX(arrowRect) > NSMinX(rect)) {
+         rect.size.width = MAX(0.0, NSMinX(arrowRect) - NSMinX(rect) - 3.0);
+      }
+   } else if ([self isBordered] && rect.size.width > 4.0) {
+      rect.size.width = MAX(0.0, rect.size.width - 4.0);
+   }
+   return rect;
+}
+
+-(void)_drawVectorArrowInRect:(NSRect)arrowFrame flipped:(BOOL)flipped {
+   CGFloat cx = NSMidX(arrowFrame);
+   CGFloat cy = NSMidY(arrowFrame);
+   CGFloat dx = MIN(2.6, arrowFrame.size.width * 0.28);
+   CGFloat dy = MIN(1.9, arrowFrame.size.height * 0.19);
+   NSBezierPath *path = [NSBezierPath bezierPath];
+   [path setLineWidth:1.25];
+   [path setLineCapStyle:NSRoundLineCapStyle];
+   [path setLineJoinStyle:NSRoundLineJoinStyle];
+
+   if (_pullsDown) {
+      CGFloat tipY = flipped ? (cy + dy * 0.7) : (cy - dy * 0.7);
+      CGFloat wingY = flipped ? (cy - dy * 0.7) : (cy + dy * 0.7);
+      [path moveToPoint:NSMakePoint(cx - dx, wingY)];
+      [path lineToPoint:NSMakePoint(cx, tipY)];
+      [path lineToPoint:NSMakePoint(cx + dx, wingY)];
+   } else {
+      CGFloat gap = MAX(1.2, arrowFrame.size.height * 0.12);
+      /* Upper chevron */
+      [path moveToPoint:NSMakePoint(cx - dx, cy - gap)];
+      [path lineToPoint:NSMakePoint(cx, cy - gap - dy)];
+      [path lineToPoint:NSMakePoint(cx + dx, cy - gap)];
+      /* Lower chevron */
+      [path moveToPoint:NSMakePoint(cx - dx, cy + gap)];
+      [path lineToPoint:NSMakePoint(cx, cy + gap + dy)];
+      [path lineToPoint:NSMakePoint(cx + dx, cy + gap)];
+   }
+   NSColor *stroke = [self isEnabled]
+       ? [[NSColor labelColor] colorWithAlphaComponent:0.75]
+       : [NSColor disabledControlTextColor];
+   [stroke setStroke];
+   [path stroke];
 }
 
 -(void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView {
+   [super drawBezelWithFrame:frame inView:controlView];
 
-	[super drawBezelWithFrame: frame inView: controlView];
-
-	// Now draw the arrow
-    if( _arrowPosition != NSPopUpNoArrow )
-	{
-		NSImage * arrowImage = ( _arrowPosition != NSPopUpNoArrow ) ? [self arrowImage] : NULL;
-		
-		if (arrowImage == NULL) return;
-				
-		NSRect arrowFrame = [self _arrowRectForRect:frame];
-		[[controlView graphicsStyle] drawButtonImage:arrowImage inRect:arrowFrame enabled:YES mixed:YES];
-	}
+   if (_arrowPosition != NSPopUpNoArrow) {
+      NSRect arrowFrame = [self _arrowRectForRect:frame];
+      if (NSIsEmptyRect(arrowFrame))
+         return;
+      NSImage *arrowImage = [self arrowImage];
+      if (arrowImage != nil) {
+         [[controlView graphicsStyle] drawButtonImage:arrowImage inRect:arrowFrame enabled:[self isEnabled] mixed:NO];
+      } else {
+         [self _drawVectorArrowInRect:arrowFrame flipped:[controlView isFlipped]];
+      }
+   }
 }
 
 -(NSSize)cellSize  {
@@ -434,16 +559,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(NSImage *)image
 {
-    NSArray    *itemArray=[_menu itemArray];
-    NSMenuItem *item=nil;
-    if(_selectedIndex<0 || _pullsDown){
-        if([itemArray count]>0)
-            item=[itemArray objectAtIndex:0];
-    }
-    else {
-        item=[itemArray objectAtIndex:_selectedIndex];
-    }
-    return [item image];
+    return [[self _displayMenuItem] image];
 }
 
 
