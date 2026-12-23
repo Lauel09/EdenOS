@@ -1,10 +1,10 @@
 # Hard Blockers (For Smarter Models)
 
-Updated: 2026-12-23 (`main` — **0 P0s open** (`P0-LIVE-22` Alacritty 0.17.0 `SIGABRT` closed!), **0 P1s open** (`P1-LIVE-54` closed -> **Score 1/10** with `hex-fiend` PASS); `APP-MACVIM-7` blocks `macvim` `:wq` save; P2 polish items tracked below).
+Updated: 2026-12-23 (`main` — **1 P0 open (`P0-LIVE-23` Hex Fiend 2.18.1 100% SIGABRT on launch: `Unknown color value NSNumber_longLong`)**, **0 P1s open**; `alacritty` Launch/Job/Soak PASS -> **Score 1/10**; `APP-MACVIM-7` blocks `macvim` `:wq` save; P2 polish items tracked below).
 Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` unless noted).
 
 ## P0 — Live QEMU Desktop & Kernel Triage (2026-12-23, observed live on ARM64 HVF)
-*(None open — `P0-LIVE-22` closed 2026-12-23.)*
+- **`P0-LIVE-23` (`QA-121`, `Frameworks/Foundation` / `CoreFoundation`, `arm64`):** `Hex Fiend` 2.18.1 **100% SIGABRT on launch** (`3x .ips`: `Hex_Fiend-2026-12-23-024851/025002/025044.ips`) with uncaught `NSException 'Unknown color value NSNumber_longLong'` at `Hex Fiend+0x31570/+0x32194/+0x2f074` (`QA-DESKTOP-43` shots `05b_hf_abort_log.png`, `05d_hf_retest.png`). Triggered after `P2-LIVE-28` enabled `loadByteThemes` plist loading — likely `NSPropertyListSerialization` / `NSNumber` plist parsing mismatch vs macOS (`NSDictionary`/`NSArray`/`NSString` vs `NSNumber_longLong`). Regresses `hex-fiend` Launch/Job/Soak to `FAIL`.
 
 ## P1 / P2 — Live QEMU Desktop QA Findings (`QA-DESKTOP-34`–`QA-DESKTOP-42`, 2026-12-22–23, `arm64` HVF)
 - **`APP-MACVIM-7` (`Frameworks/AppKit`, `arm64` 2x):** After `APP-MACVIM-6` fixed `Foundation` DO `NSMachPort` delivery (live `MacVim` 9.2.1252 opens files via `:e`), dirtying the buffer (`ihello`/`o`/`s///`) throws an uncaught `NSException` (`SIGABRT`) in `-[NSAppearance performAsCurrentDrawingAppearance:]` <- `-[NSView displayRectIgnoringOpacity:]`, blocking `:wq` save (`macvim` **Job**).
@@ -16,6 +16,7 @@ Remove items once committed and verified on `main` (dual-arch `arm64` + `amd64` 
 - **`P2-LIVE-35` (`QA-116`, `Frameworks/AppKit`, `arm64` 2x):** `Hex Fiend` 2.18.1 Dark Mode bottom status bar renders with a white background (`QA-DESKTOP-40`, `QA-DESKTOP-41`, `QA-DESKTOP-42` shot `18c`), and its `File` menu omits the `Save` item (`QA-DESKTOP-40`, `QA-DESKTOP-41`, `QA-DESKTOP-42` shot `18b`) even though `Cmd+S` saves cleanly.
 - **`P2-LIVE-36` (`QA-118`, `Frameworks/AppKit`, `arm64` 2x):** Pressing `Return` or single-clicking a matched app row for `Pulse` in `Beacon.app` leaves Beacon open without launching `Pulse.app` — throws `NSInvalidArgumentException -[NSWorkspace launchApplication:] abstract class` at `Frameworks/AppKit/NSWorkspace.m:193` (`QA-DESKTOP-41`, `QA-DESKTOP-42` shot `09c`).
 - **`P2-LIVE-37` (`QA-120`, `Frameworks/AppKit`, `arm64` 2x):** `Hex Fiend` 2.18.1 `Cmd+S` on an `Untitled` document throws uncaught `NSInvalidArgumentException -[NSSavePanel setShowsHiddenFiles:]` (app stays alive; `QA-DESKTOP-42`).
+- **`P2-LIVE-38` (`QA-122`, `Applications/Pulse`, `arm64`):** `Pulse.app` Processes tab stays Light on live Light->Dark toggle until Lock/Unlock repaint (`QA-DESKTOP-43` shots `34_pulse_proc_dark.png` vs `36_unlocked.png`).
 
 ## P0 — Urgent Infrastructure
 *(None open — `P0-INFRA-QEMU-MCP` closed 2026-12-21.)*
