@@ -56,6 +56,8 @@ esac
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
+BUILD_ROOT="${BUILD_ROOT:-$BUILD}"
+export BUILD_ROOT
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
 SDK="${SDK:-$(eden_find_sdk)}"
 SRC_DIR="$ROOT/Libraries/SwiftOverlays"
@@ -611,6 +613,21 @@ build_arch() {
         "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
         -o "$objdir/EdenFoundationCotEditor5P8.o"
 
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
+        -module-name Foundation -import-underlying-module \
+        -I "$swift_sys" \
+        -I "$combine_mod" \
+        -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c -primary-file "$SRC_DIR/Foundation/EdenFoundationCotEditor6P8.swift" \
+        "$SRC_DIR/Foundation/EdenFoundationCotEditor1P8.swift" \
+        "$SRC_DIR/Foundation/EdenFoundationCotEditor2P8.swift" \
+        "$SRC_DIR/Foundation/EdenFoundationCotEditor3P8.swift" \
+        "$SRC_DIR/Foundation/EdenFoundationCotEditor4P8.swift" \
+        "$SRC_DIR/Foundation/EdenFoundationCotEditor5P8.swift" \
+        "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
+        -o "$objdir/EdenFoundationCotEditor6P8.o"
+
     local fdn_extra_objs=""
     if [ -f "$fdn_dir/EdenFoundationBridgeExtra.o" ]; then
         fdn_extra_objs="$fdn_dir/EdenFoundationBridgeExtra.o"
@@ -635,7 +652,8 @@ build_arch() {
         "$objdir/EdenFoundationCotEditor2P8.o" \
         "$objdir/EdenFoundationCotEditor3P8.o" \
         "$objdir/EdenFoundationCotEditor4P8.o" \
-        "$objdir/EdenFoundationCotEditor5P8.o"
+        "$objdir/EdenFoundationCotEditor5P8.o" \
+        "$objdir/EdenFoundationCotEditor6P8.o"
 
     relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
 
@@ -1291,7 +1309,12 @@ build_arch() {
         '_$s10Foundation15ListFormatStyleVMn' \
         '_$s10Foundation3URLV11FormatStyleVMa' \
         '_$s10Foundation4DateV11FormatStyleVMa' \
-        '_$sSz10FoundationE9formattedSSyF'
+        '_$sSz10FoundationE9formattedSSyF' \
+        '_$s10Foundation24FloatingPointFormatStyleVMn' \
+        '_$s10Foundation26FloatingPointParseStrategyVMn' \
+        '_$sSo9NSDecimala10FoundationE11FormatStyleV8CurrencyVMa' \
+        '_$ss8DurationV10FoundationE15TimeFormatStyleVMa' \
+        '_$ss8DurationV10FoundationE16UnitsFormatStyleVMa'
     do
         if ! nm -gU "$eden_fdn_fw" | grep -qF " $sym"; then
             echo "FAIL: [$arch] Foundation.framework missing $sym" >&2
