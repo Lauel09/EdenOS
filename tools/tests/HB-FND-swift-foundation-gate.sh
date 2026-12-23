@@ -124,11 +124,37 @@ verify_foundation_exports() {
         '_$sSy10FoundationE20replacingOccurrences2of4with7options5rangeSSqd___qd_0_So22NSStringCompareOptionsVSnySS5IndexVGSgtSyRd__SyRd_0_r0_lF' \
         '_$sSy10FoundationE5range2of7optionsAB6localeSnySS5IndexVGSgqd___So22NSStringCompareOptionsVAiA6LocaleVSgtSyRd__lF' \
         '_$sSy10FoundationE8containsySbqd__SyRd__lF' \
-        '_$ss5ErrorP10FoundationE20localizedDescriptionSSvg'; do
+        '_$ss5ErrorP10FoundationE20localizedDescriptionSSvg' \
+        '_$s10Foundation10NSNotFoundSivg' \
+        '_$s10Foundation12CharacterSetV12charactersInACSSh_tcfC' \
+        '_$s10Foundation12CharacterSetV13alphanumericsACvgZ' \
+        '_$s10Foundation12CharacterSetV13decimalDigitsACvgZ' \
+        '_$s10Foundation12CharacterSetV16lowercaseLettersACvgZ' \
+        '_$s10Foundation12CharacterSetV16uppercaseLettersACvgZ' \
+        '_$s10Foundation12CharacterSetV10isSuperset2ofSbAC_tF' \
+        '_$s10Foundation12CharacterSetV5unionyA2CF' \
+        '_$s10Foundation12CharacterSetV8invertedACvg' \
+        '_$s10Foundation12CharacterSetV19_bridgeToObjectiveCSo011NSCharacterC0CyF' \
+        '_$s10Foundation13CustomNSErrorMp' \
+        '_$s10Foundation13CustomNSErrorP11errorDomainSSvgZTq' \
+        '_$s10Foundation13CustomNSErrorP9errorCodeSivgTq' \
+        '_$s10Foundation13CustomNSErrorP13errorUserInfoSDySSypGvgTq' \
+        '_$s10Foundation13CustomNSErrorPs5ErrorTb' \
+        '_$s10Foundation18_ErrorCodeProtocolMp' \
+        '_$s10Foundation18_ErrorCodeProtocolP01_B4TypeAC_AA21_BridgedStoredNSErrorTn' \
+        '_$s10Foundation18_ErrorCodeProtocolPAAE2teoiySbx_s0B0_ptFZ' \
+        '_$s10Foundation18_ErrorCodeProtocolPSQTb' \
+        '_$s10Foundation21_BridgedStoredNSErrorMp' \
+        '_$s4Code10Foundation21_BridgedStoredNSErrorPTl' \
+        '_$s10Foundation10CocoaErrorV4CodeVAA01_cD8ProtocolAAMc' \
+        '_$s10Foundation10CocoaErrorV03_nsC0So7NSErrorCvg' \
+        '_$s10Foundation10CocoaErrorVAA21_BridgedStoredNSErrorAAMc' \
+        '_$s10Foundation10POSIXErrorV8_nsErrorSo7NSErrorCvg' \
+        '_$s10Foundation10POSIXErrorVAA21_BridgedStoredNSErrorAAMc'; do
         nm -gU "$_fdn_bin" | grep -qF " ${_sym}" || gate_die "[$_arch] Missing exported symbol $_sym in $_fdn_bin"
     done
 
-    gate_info "[$_arch] Verified 5 required libswiftFoundation.dylib exports"
+    gate_info "[$_arch] Verified 31 required libswiftFoundation.dylib exports"
 }
 
 run_qemu_probe() {

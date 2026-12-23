@@ -5,9 +5,11 @@
 
 #include <objc/runtime.h>
 #include <objc/message.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 extern id objc_retain(id obj);
@@ -223,6 +225,156 @@ id eden_p7_nserror_domain(id obj) {
 long eden_p7_nserror_code(id obj) {
     if (!obj) return 0;
     return ((long (*)(id, SEL))objc_msgSend)(obj, sel_registerName("code"));
+}
+
+id eden_p7_nserror_user_info(id obj) {
+    if (!obj) return nil;
+    id res = ((id (*)(id, SEL))objc_msgSend)(obj, sel_registerName("userInfo"));
+    return retain_ret(res);
+}
+
+id eden_p7_nserror_create(id domain, long code, id userInfo) {
+    Class cls = objc_getClass("NSError");
+    if (!cls) return nil;
+    id res = ((id (*)(id, SEL, id, long, id))objc_msgSend)(
+        (id)cls, sel_registerName("errorWithDomain:code:userInfo:"), domain, code, userInfo);
+    return retain_ret(res);
+}
+
+extern void objc_release(id obj);
+
+enum {
+    EDEN_CHARSET_HANDLE_BASE = 1024
+};
+
+static pthread_mutex_t eden_charset_lock = PTHREAD_MUTEX_INITIALIZER;
+static id *eden_charset_table = NULL;
+static size_t eden_charset_count = 0;
+static size_t eden_charset_cap = 0;
+
+static long eden_charset_register(id nsCharset) {
+    if (!nsCharset) return 0;
+    id immutable = ((id (*)(id, SEL))objc_msgSend)(nsCharset, sel_registerName("copy"));
+    if (!immutable) return 0;
+
+    pthread_mutex_lock(&eden_charset_lock);
+    if (eden_charset_count == eden_charset_cap) {
+        size_t newCap = eden_charset_cap ? eden_charset_cap * 2 : 32;
+        id *newTable = (id *)realloc(eden_charset_table, newCap * sizeof(id));
+        if (!newTable) {
+            pthread_mutex_unlock(&eden_charset_lock);
+            objc_release(immutable);
+            return 0;
+        }
+        eden_charset_table = newTable;
+        eden_charset_cap = newCap;
+    }
+    size_t idx = eden_charset_count++;
+    eden_charset_table[idx] = immutable;
+    pthread_mutex_unlock(&eden_charset_lock);
+    return (long)(EDEN_CHARSET_HANDLE_BASE + idx);
+}
+
+static id eden_charset_lookup_borrowed(long handle) {
+    Class cls = objc_getClass("NSCharacterSet");
+    if (!cls) return nil;
+    switch (handle) {
+        case 1:
+            return ((id (*)(id, SEL))objc_msgSend)(
+                (id)cls, sel_registerName("whitespaceCharacterSet"));
+        case 2:
+            return ((id (*)(id, SEL))objc_msgSend)(
+                (id)cls, sel_registerName("newlineCharacterSet"));
+        case 3:
+            return ((id (*)(id, SEL))objc_msgSend)(
+                (id)cls, sel_registerName("whitespaceAndNewlineCharacterSet"));
+        case 4:
+            return ((id (*)(id, SEL))objc_msgSend)(
+                (id)cls, sel_registerName("alphanumericCharacterSet"));
+        case 5:
+            return ((id (*)(id, SEL))objc_msgSend)(
+                (id)cls, sel_registerName("decimalDigitCharacterSet"));
+        case 6:
+            return ((id (*)(id, SEL))objc_msgSend)(
+                (id)cls, sel_registerName("lowercaseLetterCharacterSet"));
+        case 7:
+            return ((id (*)(id, SEL))objc_msgSend)(
+                (id)cls, sel_registerName("uppercaseLetterCharacterSet"));
+        default:
+            break;
+    }
+    if (handle >= EDEN_CHARSET_HANDLE_BASE) {
+        size_t idx = (size_t)(handle - EDEN_CHARSET_HANDLE_BASE);
+        id found = nil;
+        pthread_mutex_lock(&eden_charset_lock);
+        if (idx < eden_charset_count) {
+            found = eden_charset_table[idx];
+        }
+        pthread_mutex_unlock(&eden_charset_lock);
+        if (found) return found;
+    }
+    Class strCls = objc_getClass("NSString");
+    id empty = ((id (*)(id, SEL))objc_msgSend)((id)strCls, sel_registerName("string"));
+    return ((id (*)(id, SEL, id))objc_msgSend)(
+        (id)cls, sel_registerName("characterSetWithCharactersInString:"), empty);
+}
+
+id eden_charset_to_nsobject(long handle) {
+    id cs = eden_charset_lookup_borrowed(handle);
+    return retain_ret(cs);
+}
+
+long eden_charset_create_from_utf8(const uint8_t *utf8, size_t len) {
+    Class strCls = objc_getClass("NSString");
+    Class csCls = objc_getClass("NSCharacterSet");
+    if (!strCls || !csCls) return 0;
+
+    id str = nil;
+    if (utf8 && len > 0) {
+        id allocStr = ((id (*)(id, SEL))objc_msgSend)((id)strCls, sel_registerName("alloc"));
+        /* NSUTF8StringEncoding == 4 */
+        str = ((id (*)(id, SEL, const void *, size_t, unsigned long))objc_msgSend)(
+            allocStr, sel_registerName("initWithBytes:length:encoding:"), utf8, len, 4UL);
+    } else {
+        str = retain_ret(((id (*)(id, SEL))objc_msgSend)((id)strCls, sel_registerName("string")));
+    }
+    if (!str) return 0;
+
+    id cs = ((id (*)(id, SEL, id))objc_msgSend)(
+        (id)csCls, sel_registerName("characterSetWithCharactersInString:"), str);
+    long handle = eden_charset_register(cs);
+    objc_release(str);
+    return handle;
+}
+
+long eden_charset_inverted(long handle) {
+    id cs = eden_charset_lookup_borrowed(handle);
+    if (!cs) return 0;
+    id inv = ((id (*)(id, SEL))objc_msgSend)(cs, sel_registerName("invertedSet"));
+    return eden_charset_register(inv);
+}
+
+long eden_charset_union(long h1, long h2) {
+    id cs1 = eden_charset_lookup_borrowed(h1);
+    id cs2 = eden_charset_lookup_borrowed(h2);
+    if (!cs1) return h2;
+    if (!cs2) return h1;
+
+    id mut = ((id (*)(id, SEL))objc_msgSend)(cs1, sel_registerName("mutableCopy"));
+    if (!mut) return 0;
+    ((void (*)(id, SEL, id))objc_msgSend)(
+        mut, sel_registerName("formUnionWithCharacterSet:"), cs2);
+    long handle = eden_charset_register(mut);
+    objc_release(mut);
+    return handle;
+}
+
+int eden_charset_is_superset(long h1, long h2) {
+    id cs1 = eden_charset_lookup_borrowed(h1);
+    id cs2 = eden_charset_lookup_borrowed(h2);
+    if (!cs1 || !cs2) return 0;
+    return ((BOOL (*)(id, SEL, id))objc_msgSend)(
+        cs1, sel_registerName("isSupersetOfSet:"), cs2) ? 1 : 0;
 }
 
 static id eden_swift_objectForKeyedSubscript(id self, SEL _cmd, id key) {

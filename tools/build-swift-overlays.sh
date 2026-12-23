@@ -111,17 +111,17 @@ verify_dylib() {
     local dylib="$1"
     local expected_arch="$2"
     local expected_id="$3"
+    local verify_arch="$expected_arch"
+    if [ "$verify_arch" = "x86_64" ]; then
+        verify_arch="amd64"
+    fi
 
     local got_arch got_id
     got_arch=$(lipo -archs "$dylib")
     [ "$got_arch" = "$expected_arch" ] || { echo "FAIL: $dylib arch=$got_arch != $expected_arch" >&2; exit 1; }
     got_id=$(otool -D "$dylib" | tail -n +2 | head -n 1)
     [ "$got_id" = "$expected_id" ] || { echo "FAIL: $dylib id=$got_id != $expected_id" >&2; exit 1; }
-    if otool -L "$dylib" | tail -n +2 | grep -qE "/opt/homebrew|/usr/local|@rpath|/Users/|/Library/Developer|/Applications/Xcode"; then
-        echo "FAIL: $dylib has forbidden linkage:" >&2
-        otool -L "$dylib" >&2
-        exit 1
-    fi
+    sh "$ROOT/tools/fleet/verify-bin.sh" "$verify_arch" "$dylib"
 }
 
 build_arch() {
@@ -135,15 +135,18 @@ build_arch() {
     if [ "$arch" = "arm64" ]; then
         slice_arch="arm64"
         target="arm64-apple-macos15.0"
-        fdn_dir="$SWIFT_SRC/build-foundation-arm64"
         cc_extra=""
         swift_extra=""
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"
-        fdn_dir="$SWIFT_SRC/build-overlays-x86_64"
         cc_extra="-mno-avx -mno-avx2 -mno-fma"
-        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma"
+        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
+    fi
+
+    fdn_dir="${EDEN_SWIFT_FDN_DIR:-$SWIFT_SRC/build-foundation-$arch}"
+    if [ ! -f "$fdn_dir/FoundationEssentials.o" ] && [ -f "$SWIFT_SRC/build-overlays-$slice_arch/FoundationEssentials.o" ]; then
+        fdn_dir="$SWIFT_SRC/build-overlays-$slice_arch"
     fi
 
     local swift_sys="$sysroot/usr/lib/swift"
@@ -355,6 +358,12 @@ build_arch() {
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/Foundation/EdenFoundationURLDataBridgeP7.swift" -o "$objdir/EdenFoundationURLDataBridgeP7.o"
 
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name Foundation -import-underlying-module \
+        -I "$swift_sys" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/Foundation/EdenFoundationCharacterSetErrorP7.swift" -o "$objdir/EdenFoundationCharacterSetErrorP7.o"
+
     local fdn_extra_objs=""
     if [ -f "$fdn_dir/EdenFoundationBridgeExtra.o" ]; then
         fdn_extra_objs="$fdn_dir/EdenFoundationBridgeExtra.o"
@@ -377,6 +386,7 @@ build_arch() {
         "$objdir/EdenFoundationBridgeP7ObjC.o" \
         "$objdir/EdenFoundationOverlayP7.o" \
         "$objdir/EdenFoundationURLDataBridgeP7.o" \
+        "$objdir/EdenFoundationCharacterSetErrorP7.o" \
         "$swift_sys/libswiftCore.dylib" \
         "$objdir/libswiftDarwin.dylib" \
         "$swift_sys/libswift_errno.dylib" \
@@ -701,12 +711,10 @@ build_arch() {
     rewrite_swift_deps "$objdir/libswiftWebKit.dylib"
     verify_dylib "$objdir/libswiftWebKit.dylib" "$slice_arch" "/usr/lib/swift/libswiftWebKit.dylib"
 
-    # Stage all 18 overlays into target sysroot (arm64 under buildlock)
+    # Stage all 18 overlays into target sysroot under buildlock on all arches
     echo "==> [build-swift-overlays][$arch] Staging 18 overlay dylibs into $swift_sys"
-    if [ "$arch" = "arm64" ]; then
-        acquire_lock
-        trap release_lock EXIT
-    fi
+    acquire_lock
+    trap release_lock EXIT
     for dylib_name in \
         libswiftDarwin.dylib \
         libswift_DarwinFoundation1.dylib \
@@ -742,10 +750,8 @@ build_arch() {
         "$swift_sys/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
     cp -f "$objdir/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
         "$swift_sys/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
-    if [ "$arch" = "arm64" ]; then
-        release_lock
-        trap - EXIT
-    fi
+    release_lock
+    trap - EXIT
 
     # Verify required symbols are exported
     echo "==> [build-swift-overlays][$arch] Verifying exported symbols"
@@ -867,7 +873,33 @@ build_arch() {
         '_$sSy10FoundationE20replacingOccurrences2of4with7options5rangeSSqd___qd_0_So22NSStringCompareOptionsVSnySS5IndexVGSgtSyRd__SyRd_0_r0_lF' \
         '_$sSy10FoundationE5range2of7optionsAB6localeSnySS5IndexVGSgqd___So22NSStringCompareOptionsVAiA6LocaleVSgtSyRd__lF' \
         '_$sSy10FoundationE8containsySbqd__SyRd__lF' \
-        '_$ss5ErrorP10FoundationE20localizedDescriptionSSvg'
+        '_$ss5ErrorP10FoundationE20localizedDescriptionSSvg' \
+        '_$s10Foundation10NSNotFoundSivg' \
+        '_$s10Foundation12CharacterSetV12charactersInACSSh_tcfC' \
+        '_$s10Foundation12CharacterSetV13alphanumericsACvgZ' \
+        '_$s10Foundation12CharacterSetV13decimalDigitsACvgZ' \
+        '_$s10Foundation12CharacterSetV16lowercaseLettersACvgZ' \
+        '_$s10Foundation12CharacterSetV16uppercaseLettersACvgZ' \
+        '_$s10Foundation12CharacterSetV10isSuperset2ofSbAC_tF' \
+        '_$s10Foundation12CharacterSetV5unionyA2CF' \
+        '_$s10Foundation12CharacterSetV8invertedACvg' \
+        '_$s10Foundation12CharacterSetV19_bridgeToObjectiveCSo011NSCharacterC0CyF' \
+        '_$s10Foundation13CustomNSErrorMp' \
+        '_$s10Foundation13CustomNSErrorP11errorDomainSSvgZTq' \
+        '_$s10Foundation13CustomNSErrorP9errorCodeSivgTq' \
+        '_$s10Foundation13CustomNSErrorP13errorUserInfoSDySSypGvgTq' \
+        '_$s10Foundation13CustomNSErrorPs5ErrorTb' \
+        '_$s10Foundation18_ErrorCodeProtocolMp' \
+        '_$s10Foundation18_ErrorCodeProtocolP01_B4TypeAC_AA21_BridgedStoredNSErrorTn' \
+        '_$s10Foundation18_ErrorCodeProtocolPAAE2teoiySbx_s0B0_ptFZ' \
+        '_$s10Foundation18_ErrorCodeProtocolPSQTb' \
+        '_$s10Foundation21_BridgedStoredNSErrorMp' \
+        '_$s4Code10Foundation21_BridgedStoredNSErrorPTl' \
+        '_$s10Foundation10CocoaErrorV4CodeVAA01_cD8ProtocolAAMc' \
+        '_$s10Foundation10CocoaErrorV03_nsC0So7NSErrorCvg' \
+        '_$s10Foundation10CocoaErrorVAA21_BridgedStoredNSErrorAAMc' \
+        '_$s10Foundation10POSIXErrorV8_nsErrorSo7NSErrorCvg' \
+        '_$s10Foundation10POSIXErrorVAA21_BridgedStoredNSErrorAAMc'
     do
         if ! nm -gU "$swift_sys/libswiftFoundation.dylib" | grep -qF " $sym"; then
             echo "FAIL: [$arch] libswiftFoundation.dylib missing $sym" >&2

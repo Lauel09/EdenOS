@@ -157,6 +157,119 @@ private func testErrorLocalizedDescription() {
     report("error_localized_swift", okSwift, "d3=\(d3) d4_ok=\(d4.contains("ProbeLocalizedError error 1.)")) d5_ok=\(d5.contains("ProbePlainError error 0.)")) d6_ok=\(d6.contains("ProbePlainError error 1.)"))")
 }
 
+private struct ProbeCustomNSError: CustomNSError {
+    static var errorDomain: String { "org.edenos.custom.probe" }
+    let codeValue: Int
+    var errorCode: Int { codeValue }
+    var errorUserInfo: [String: Any] { ["detail": "custom-payload", "count": 3] }
+}
+
+private enum ProbeDefaultCustomNSError: CustomNSError {
+    case first
+    case second
+}
+
+private func readBridgedStoredNSError<E: _BridgedStoredNSError>(_ err: E) -> (String, Int, Int) {
+    let ns = err._nsError
+    return (ns.domain, ns.code, Int(truncatingIfNeeded: err.code.rawValue))
+}
+
+private func testNSNotFound() {
+    let val = NSNotFound
+    let ok = (val == Int.max) && (val > 0)
+    report("nsnotfound_value", ok, "val=\(val) matches_int_max=\(val == Int.max)")
+}
+
+private func testCharacterSet() {
+    let alphaNum = CharacterSet.alphanumerics
+    let digits = CharacterSet.decimalDigits
+    let lower = CharacterSet.lowercaseLetters
+    let upper = CharacterSet.uppercaseLetters
+    let customDigits = CharacterSet(charactersIn: "0123456789")
+    let customMixed = CharacterSet(charactersIn: "012a")
+    let emptySet = CharacterSet(charactersIn: "")
+
+    let okPredef = alphaNum.isSuperset(of: digits)
+        && alphaNum.isSuperset(of: lower)
+        && alphaNum.isSuperset(of: upper)
+        && digits.isSuperset(of: customDigits)
+        && !digits.isSuperset(of: customMixed)
+        && lower.isSuperset(of: CharacterSet(charactersIn: "abc"))
+        && !lower.isSuperset(of: CharacterSet(charactersIn: "ABC"))
+        && upper.isSuperset(of: CharacterSet(charactersIn: "XYZ"))
+        && !upper.isSuperset(of: CharacterSet(charactersIn: "xyz"))
+        && digits.isSuperset(of: emptySet)
+    report("charset_predefined_superset", okPredef, "ok=\(okPredef)")
+
+    let hex = digits.union(CharacterSet(charactersIn: "abcdefABCDEF"))
+    let wsAndDigits = CharacterSet.whitespaces.union(digits)
+    let okUnion = hex.isSuperset(of: CharacterSet(charactersIn: "09afAF"))
+        && !hex.isSuperset(of: CharacterSet(charactersIn: "g"))
+        && wsAndDigits.isSuperset(of: CharacterSet(charactersIn: " 5"))
+        && !wsAndDigits.isSuperset(of: CharacterSet(charactersIn: "a"))
+    report("charset_union", okUnion, "ok=\(okUnion)")
+
+    let nonDigits = digits.inverted
+    let okInverted = nonDigits.isSuperset(of: CharacterSet(charactersIn: "abc!"))
+        && !nonDigits.isSuperset(of: CharacterSet(charactersIn: "5"))
+        && nonDigits.inverted.isSuperset(of: CharacterSet(charactersIn: "09"))
+    report("charset_inverted", okInverted, "ok=\(okInverted)")
+
+    let nsDigits = digits as NSCharacterSet
+    let nsCustom = CharacterSet(charactersIn: "xyz") as NSCharacterSet
+    let m7 = nsDigits.characterIsMember(unichar(Unicode.Scalar("7").value))
+    let mx = nsDigits.characterIsMember(unichar(Unicode.Scalar("x").value))
+    let my = nsCustom.characterIsMember(unichar(Unicode.Scalar("y").value))
+    let ma = nsCustom.characterIsMember(unichar(Unicode.Scalar("a").value))
+    let okBridge = m7 && !mx && my && !ma
+    report("charset_objc_bridge", okBridge, "m7=\(m7) mx=\(mx) my=\(my) ma=\(ma)")
+}
+
+private func testCustomNSErrorAndBridgedErrors() {
+    let custom = ProbeCustomNSError(codeValue: 9001)
+    let customAsErr: Error = custom
+    let defErr = ProbeDefaultCustomNSError.first
+    let okCustom = (ProbeCustomNSError.errorDomain == "org.edenos.custom.probe")
+        && (custom.errorCode == 9001)
+        && ((custom.errorUserInfo["detail"] as? String) == "custom-payload")
+        && (customAsErr._domain == "org.edenos.custom.probe")
+        && (customAsErr._code == 9001)
+        && defErr.errorUserInfo.isEmpty
+    report("custom_nserror", okCustom, "domain=\(customAsErr._domain) code=\(customAsErr._code)")
+
+    let cocoaErr = CocoaError(.fileReadNoSuchFile)
+    let cocoaAsErr: Error = cocoaErr
+    let nsCocoa: Error = NSError(
+        domain: NSCocoaErrorDomain,
+        code: CocoaError.fileWriteFileExists.rawValue,
+        userInfo: nil
+    )
+    let mCocoaHit = (CocoaError.fileReadNoSuchFile ~= cocoaAsErr)
+    let mCocoaMiss = (CocoaError.fileWriteFileExists ~= cocoaAsErr)
+    let mNSHit = (CocoaError.fileWriteFileExists ~= nsCocoa)
+    let mPlainMiss = (CocoaError.fileReadNoSuchFile ~= ProbePlainError.alpha)
+    let cocoaTuple = readBridgedStoredNSError(cocoaErr)
+    let okCocoa = mCocoaHit && !mCocoaMiss && mNSHit && !mPlainMiss
+        && (cocoaTuple.0 == NSCocoaErrorDomain)
+        && (cocoaTuple.1 == CocoaError.fileReadNoSuchFile.rawValue)
+        && (cocoaTuple.2 == CocoaError.fileReadNoSuchFile.rawValue)
+    report("cocoa_error_protocol_match", okCocoa, "hit=\(mCocoaHit) miss=\(mCocoaMiss) nsHit=\(mNSHit) code=\(cocoaTuple.1)")
+
+    let posixErr = POSIXError(.ENOENT)
+    let posixAsErr: Error = posixErr
+    let posixNS = posixErr._nsError
+    let posixTuple = readBridgedStoredNSError(posixErr)
+    let mPosixHit = (POSIXError.ENOENT ~= posixAsErr)
+    let mPosixMiss = (POSIXError.EACCES ~= posixAsErr)
+    let okPosix = (posixNS.domain == NSPOSIXErrorDomain)
+        && (posixNS.code == Int(ENOENT))
+        && (posixTuple.0 == NSPOSIXErrorDomain)
+        && (posixTuple.1 == Int(ENOENT))
+        && (posixTuple.2 == Int(ENOENT))
+        && mPosixHit && !mPosixMiss
+    report("posix_error_bridged_nserror", okPosix, "domain=\(posixNS.domain) code=\(posixNS.code) hit=\(mPosixHit)")
+}
+
 @main
 struct FndSwiftFoundationProbe {
     static func main() {
@@ -165,6 +278,9 @@ struct FndSwiftFoundationProbe {
         testStringProtocolRange()
         testStringProtocolReplacingOccurrences()
         testErrorLocalizedDescription()
+        testNSNotFound()
+        testCharacterSet()
+        testCustomNSErrorAndBridgedErrors()
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")
         print("HB-FND-SWIFT-FOUNDATION-PROBE-DONE")

@@ -228,6 +228,12 @@ REGEX_EOF
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/EdenFoundationURLDataBridgeP7.swift" -o "$objdir/EdenFoundationURLDataBridgeP7.o"
 
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name Foundation -import-underlying-module \
+        -I "$swift_sys" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/EdenFoundationCharacterSetErrorP7.swift" -o "$objdir/EdenFoundationCharacterSetErrorP7.o"
+
     local fdn_extra_objs=""
     if [ -f "$SWIFT_SRC/overlay-src/EdenFoundationBridgeExtra.swift" ]; then
         xcrun swiftc -O -parse-as-library -enable-library-evolution \
@@ -254,6 +260,7 @@ REGEX_EOF
         "$objdir/EdenFoundationBridgeP7ObjC.o" \
         "$objdir/EdenFoundationOverlayP7.o" \
         "$objdir/EdenFoundationURLDataBridgeP7.o" \
+        "$objdir/EdenFoundationCharacterSetErrorP7.o" \
         "$swift_sys/libswiftCore.dylib" \
         "$swift_sys/libswiftDarwin.dylib" \
         "$swift_sys/libswift_errno.dylib" \
