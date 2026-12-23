@@ -234,6 +234,12 @@ static int g_cursor_hx = 0;
 static int g_cursor_hy = 0;
 static uint32_t g_focused_wid = 0;
 static uint32_t g_drag_wid = 0;
+/* Titlebar control pressed and waiting for release. */
+static uint32_t g_ctl_wid = 0;
+static int g_ctl_part = 0;
+/* The window under the last press, as it was then. */
+static ca_win_info_t g_press_win;
+static int64_t g_press_until_ns = 0;
 static int32_t g_drag_off_x = 0;
 static int32_t g_drag_off_y = 0;
 static uint32_t g_resize_wid = 0;
@@ -930,10 +936,23 @@ static void wm_clear_window_pointer_state_locked(uint32_t wid) {
     }
     if (g_drag_wid == wid)
         g_drag_wid = 0;
+    if (g_ctl_wid == wid)
+        g_ctl_wid = 0;
     if (g_resize_wid == wid)
         g_resize_wid = 0;
     if (g_grab_wid == wid)
         wm_clear_grab_locked();
+}
+
+#define WM_PRESS_LINGER_NS 300000000LL
+
+/* Apps read raw clicks at their own pace. Until the slow ones have caught up, a window that
+ * vanished because of a click still owns that click. */
+static int wm_press_window_hidden_locked(void) {
+    if (g_press_win.wid == 0 || sky_mono_ns() > g_press_until_ns)
+        return 0;
+    struct swin *s = swin_find(g_press_win.wid);
+    return s == NULL || !s->onscreen || s->minimized || s->closed_by_wm;
 }
 
 static void wm_on_shield_activated_locked(void) {
@@ -2579,7 +2598,8 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
 }
 
 static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
-    (void)h;
+    const ca_msg_win_list_req_t *req = (const ca_msg_win_list_req_t *)h;
+    int for_input = h->msgh_size >= sizeof(*req) && (req->flags & CA_WIN_LIST_FOR_INPUT) != 0;
     ca_msg_win_list_rep_t rep;
     memset(&rep, 0, sizeof(rep));
     rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -2610,6 +2630,8 @@ static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
         memcpy(wi->title, s->title, CA_TITLE_MAX);
         wi->title[CA_TITLE_MAX - 1] = '\0';
     }
+    if (for_input && n < CA_WIN_LIST_MAX && wm_press_window_hidden_locked())
+        rep.wins[n++] = g_press_win; /* last is topmost */
     rep.count = n;
     rep.status = 0;
     pthread_mutex_unlock(&g_wlock);
@@ -3717,12 +3739,9 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part) {
             continue;
         if (shield != NULL && w->level < CA_SHIELDING_WINDOW_LEVEL)
             continue;
-        uint32_t surf_w = (uint32_t)IOSurfaceGetWidth(w->surface);
-        uint32_t surf_h = (uint32_t)IOSurfaceGetHeight(w->surface);
         int part = WM_PART_CONTENT;
-        int hit =
-            sls_hit_test_window_rect(px, py, w->x, w->y, w->w, w->h, w->titled, w->menubar_extra,
-                                     w->level, surf_w, surf_h, tb_h, disp_scale, &part);
+        int hit = sls_hit_test_window_rect(px, py, w->x, w->y, w->w, w->h, w->titled,
+                                           w->menubar_extra, w->level, tb_h, disp_scale, &part);
         if (hit) {
             if (best == NULL || w->level > best->level ||
                 (w->level == best->level && w->z_order > best->z_order)) {
@@ -3833,6 +3852,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         g_cursor_btn = combined_btn;
         int left_down = left_now && !left_prev;
         int left_up = !left_now && left_prev;
+        if (left_now || left_up)
+            g_press_until_ns = sky_mono_ns() + WM_PRESS_LINGER_NS;
 
         int suppress_delivery = 0;
         int exclusive_delivery = 0;
@@ -3855,6 +3876,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 wm_clear_grab_locked();
             }
         } else if (left_down) {
+            g_ctl_wid = 0;
             int had_active_grab = (g_drag_wid != 0 || g_resize_wid != 0 || g_grab_wid != 0);
             if (ny >= ca_render_server_get_menubar_height()) {
                 int part = 0;
@@ -3862,36 +3884,27 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 if (hit != NULL) {
                     focus_conn = hit->conn;
                     exclusive_delivery = 1;
-                    if (part == WM_PART_CLOSE) {
-                        mark_win_dirty_locked(hit);
-                        hit->onscreen = 0;
-                        hit->minimized = 0;
-                        hit->closed_by_wm = 1;
-                        wm_clear_window_pointer_state_locked(hit->wid);
-                        wm_clear_grab_locked();
-                        wm_recompute_focus_locked();
-                        dirty = 1;
-                        suppress_delivery = 1;
-                        fprintf(stderr, "W7SKY wm close wid=%u at (%d,%d) focus=%u\n", hit->wid, nx,
-                                ny, g_focused_wid);
-                    } else if (part == WM_PART_MINIMIZE) {
-                        start_minimize_anim_locked(hit, disp_w, disp_h);
-                        mark_win_dirty_locked(hit);
-                        hit->onscreen = 0;
-                        hit->minimized = 1;
-                        wm_clear_window_pointer_state_locked(hit->wid);
-                        wm_clear_grab_locked();
-                        wm_recompute_focus_locked();
-                        dirty = 1;
-                        suppress_delivery = 1;
-                        fprintf(stderr, "W7SKY wm minimize wid=%u at (%d,%d) focus=%u\n", hit->wid,
-                                nx, ny, g_focused_wid);
-                    } else if (part == WM_PART_ZOOM) {
+                    g_press_win = (ca_win_info_t){.wid = hit->wid,
+                                                  .x = hit->x,
+                                                  .y = hit->y,
+                                                  .w = hit->w,
+                                                  .h = hit->h,
+                                                  .level = hit->level,
+                                                  .onscreen = 1,
+                                                  .titled = (uint32_t)hit->titled};
+                    /* App-drawn Close/Zoom belong to the app: it gets this click from hidd and
+                     * may veto, prompt to save, or quit. Minimize stays here because AppKit's
+                     * miniaturize: does not reach the server. */
+                    if (!hit->titled && (part == WM_PART_CLOSE || part == WM_PART_ZOOM))
+                        part = WM_PART_CONTENT;
+                    if (part == WM_PART_CLOSE || part == WM_PART_MINIMIZE || part == WM_PART_ZOOM) {
+                        /* Act on release: hiding the window on press would hand this same
+                         * press to whatever window is underneath. */
                         g_drag_wid = 0;
                         g_resize_wid = 0;
                         wm_clear_grab_locked();
-                        wm_toggle_zoom_locked(hit, disp_w, disp_h);
-                        dirty = 1;
+                        g_ctl_wid = hit->wid;
+                        g_ctl_part = part;
                         suppress_delivery = 1;
                     } else if (part >= WM_PART_RESIZE_L) {
                         if (!hit->menubar_extra && hit->level < 20) {
@@ -4083,6 +4096,45 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 wm_clear_grab_locked();
                 suppress_delivery = 1;
             }
+        } else if (left_up && g_ctl_wid != 0) {
+            int part = 0;
+            struct swin *hit = wm_hit_test_locked(nx, ny, &part);
+            suppress_delivery = 1;
+            if (hit != NULL && hit->wid == g_ctl_wid && part == g_ctl_part) {
+                if (part == WM_PART_CLOSE) {
+                    mark_win_dirty_locked(hit);
+                    hit->onscreen = 0;
+                    hit->minimized = 0;
+                    hit->closed_by_wm = 1;
+                    wm_clear_window_pointer_state_locked(hit->wid);
+                    wm_clear_grab_locked();
+                    wm_recompute_focus_locked();
+                    dirty = 1;
+                    suppress_delivery = 1;
+                    fprintf(stderr, "W7SKY wm close wid=%u at (%d,%d) focus=%u\n", hit->wid, nx, ny,
+                            g_focused_wid);
+                } else if (part == WM_PART_MINIMIZE) {
+                    start_minimize_anim_locked(hit, disp_w, disp_h);
+                    mark_win_dirty_locked(hit);
+                    hit->onscreen = 0;
+                    hit->minimized = 1;
+                    wm_clear_window_pointer_state_locked(hit->wid);
+                    wm_clear_grab_locked();
+                    wm_recompute_focus_locked();
+                    dirty = 1;
+                    suppress_delivery = 1;
+                    fprintf(stderr, "W7SKY wm minimize wid=%u at (%d,%d) focus=%u\n", hit->wid, nx,
+                            ny, g_focused_wid);
+                } else if (part == WM_PART_ZOOM) {
+                    g_drag_wid = 0;
+                    g_resize_wid = 0;
+                    wm_clear_grab_locked();
+                    wm_toggle_zoom_locked(hit, disp_w, disp_h);
+                    dirty = 1;
+                    suppress_delivery = 1;
+                }
+            }
+            g_ctl_wid = 0;
         } else if (left_up) {
             int was_wm_drag = (g_drag_wid != 0);
             int was_wm_resize = (g_resize_wid != 0);
@@ -4370,25 +4422,6 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         dirty = 1;
                         consumed = 1;
                     }
-                }
-            } else if (active_shield == NULL && cmd_held && usage == 0x1A && down != 0 &&
-                       !g_switcher.active) {
-                /* Cmd+W: close focused window */
-                struct swin *cur = g_focused_wid ? swin_find(g_focused_wid) : NULL;
-                if (cur != NULL && cur->onscreen && !cur->menubar_extra && cur->level < 20) {
-                    uint32_t old_fw = g_focused_wid;
-                    mark_win_dirty_locked(cur);
-                    cur->onscreen = 0;
-                    cur->minimized = 0;
-                    cur->closed_by_wm = 1;
-                    if (g_resize_wid == cur->wid)
-                        cur->live_resizing = 0;
-                    wm_clear_window_pointer_state_locked(cur->wid);
-                    wake_conn = cur->conn;
-                    wm_recompute_focus_locked();
-                    mark_focus_transition_locked(old_fw, g_focused_wid);
-                    dirty = 1;
-                    consumed = 1;
                 }
             } else if (active_shield == NULL && cmd_held && usage == 0x10 && down != 0 &&
                        !g_switcher.active) {

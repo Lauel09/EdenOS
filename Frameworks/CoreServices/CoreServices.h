@@ -415,6 +415,8 @@ extern const CFStringRef kLSQuarantineOriginURLKey;
 extern const CFStringRef kLSQuarantineDataURLKey;
 
 #ifndef _EDEN_LAUNCHSERVICES_H_
+/* Lets LaunchServices.h, included later, skip the types declared here. */
+#define _EDEN_CORESERVICES_LS_TYPES_
 typedef OptionBits LSRolesMask;
 typedef struct OpaqueLSSharedFileListRef *LSSharedFileListRef;
 typedef struct OpaqueLSSharedFileListItemRef *LSSharedFileListItemRef;

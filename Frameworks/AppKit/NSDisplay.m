@@ -42,6 +42,7 @@ SOFTWARE. */
 #import <CoreText/CoreText.h>
 #import <Onyx2D/O2Font.h>
 #import <SkyLight/SkyLight.h>
+#include "../../CoreServices/SkyLightServer/CARenderProto.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,7 +55,6 @@ static int _cursorHideCount = 0;
 static int _lastCursorShape = -1;
 static int _lastCursorSent = 0;
 
-#define MENU_BAR_HEIGHT 24  // exclude from visibleFrame height
 
 /* A20: _eventQueue is appended on the mach service thread (postEvent:)
  * while the main thread dequeues/discards it here - concurrent
@@ -723,7 +723,7 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     if(dispH == 0) dispH = 800;
     NSRect frame = NSMakeRect(0, 0, (CGFloat)dispW, (CGFloat)dispH);
     NSRect visFrame = frame;
-    visFrame.size.height -= MENU_BAR_HEIGHT;
+    visFrame.size.height -= CA_MENUBAR_HEIGHT;
     NSScreen *screen = [[[NSScreen alloc] initWithFrame:frame visibleFrame:visFrame] retain];
     [screen _propertiesFromMode:mode colorSpace:cs displayID:mainDisplay];
     CGDisplayModeRelease(mode);

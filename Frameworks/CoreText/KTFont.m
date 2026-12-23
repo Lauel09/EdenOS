@@ -215,6 +215,10 @@ static NSString *_KTAxisNameForTag(uint32_t tag) {
    [super dealloc];
 }
 
+-(CGFontRef)baseFont {
+   return _baseFont;
+}
+
 -(NSString *)uiUsage {
    return _uiUsage;
 }

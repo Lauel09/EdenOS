@@ -39,6 +39,8 @@ double KTWeightTraitToWght(double weightTrait);
 
 - (CFStringRef)copyName;
 - (CGFloat)pointSize;
+/* The font before variations: what covers which characters does not vary. */
+- (CGFontRef)baseFont;
 - (CGFloat)fontSize;
 
 - (CGRect)boundingRect;

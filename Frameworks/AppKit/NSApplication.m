@@ -1035,6 +1035,7 @@ static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, doubl
     } rcv;
     memset(&req, 0, sizeof(req));
     memset(&rcv, 0, sizeof(rcv));
+    req.flags = CA_WIN_LIST_FOR_INPUT;
     if (!appkit_ca_rpc(st, &req.header, sizeof(req), &rcv.rep.header, sizeof(rcv),
                        CA_MSG_WIN_LIST) || rcv.rep.status != 0)
         return NO;
@@ -1584,6 +1585,9 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                                                         backingScale, slWins, &slCount);
             if (shieldActive && !processOwnsShield) {
                 st->capturedWinNum = 0;
+                deliver = NO;
+            } else if ((prev & 3) != 0 && st->capturedWinNum == 0) {
+                /* The press went to another app, so its drag and release do too. */
                 deliver = NO;
             } else if (haveList) {
                 uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;

@@ -498,6 +498,10 @@ typedef struct ca_win_info {
     char     title[CA_TITLE_MAX];
 } ca_win_info_t;
 
+/* The caller is routing a pointer event: include the window that a click has just hidden, so
+ * that a late reader does not give that click to the window underneath. */
+#define CA_WIN_LIST_FOR_INPUT 1u
+
 typedef struct ca_msg_win_list_req {
     mach_msg_header_t header;
     uint32_t          flags;

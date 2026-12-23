@@ -35,6 +35,7 @@ typedef enum {
     NSRect _miniButtonRect;
     NSRect _zoomButtonRect;
     NSPoint pointer;
+    NSPoint _pressedPoint;
     NSRect controls;
 }
 

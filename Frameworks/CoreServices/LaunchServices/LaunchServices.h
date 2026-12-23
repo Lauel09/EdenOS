@@ -65,13 +65,21 @@ typedef enum LSAcceptanceFlags : OptionBits {
     kLSAcceptAllowLoginUI = 0x00000002u
 } LSAcceptanceFlags;
 
+#ifdef _EDEN_CORESERVICES_LS_TYPES_
+enum : OptionBits {
+#else
 typedef enum LSRolesMask : OptionBits {
+#endif
     kLSRolesNone = 0x00000001u,
     kLSRolesViewer = 0x00000002u,
     kLSRolesEditor = 0x00000004u,
     kLSRolesShell = 0x00000008u,
     kLSRolesAll = 0xFFFFFFFFu
+#ifdef _EDEN_CORESERVICES_LS_TYPES_
+};
+#else
 } LSRolesMask;
+#endif
 
 typedef enum LSRequestedInfo : OptionBits {
     kLSRequestExtension = 0x00000001u,
@@ -130,10 +138,12 @@ typedef struct OpaqueLSSharedFileListRef *LSSharedFileListRef;
 typedef struct OpaqueLSSharedFileListItemRef *LSSharedFileListItemRef;
 typedef UInt32 LSSharedFileListResolutionFlags;
 
+#ifndef _EDEN_CORESERVICES_LS_TYPES_
 enum {
     kLSSharedFileListNoUserInteraction = 1u << 0,
     kLSSharedFileListDoNotMountVolumes = 1u << 1
 };
+#endif
 
 #ifdef __cplusplus
 extern "C" {

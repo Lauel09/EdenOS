@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <objc/runtime.h>
 
 extern void _EdenCTFontDescriptorSetSystemUIFont(CTFontDescriptorRef descriptor, BOOL isSystemUIFont);
 
@@ -809,6 +810,12 @@ CGAffineTransform CTFontGetMatrix(CTFontRef font) {
 CFCharacterSetRef CTFontCopyCharacterSet(CTFontRef font) {
     KTFont *kt = (KTFont *)font;
     if (kt == NULL) return NULL;
+    /* AppKit asks for this on every string it draws and the scan below costs tens
+       of ms. Keyed by font object, not name: embedded fonts can share a name. */
+    static char sCoverageKey;
+    id owner = (id)[kt baseFont];
+    id cached = owner != nil ? objc_getAssociatedObject(owner, &sCoverageKey) : nil;
+    if (cached != nil) return (CFCharacterSetRef)CFRetain((CFTypeRef)cached);
     CFMutableCharacterSetRef result = CFCharacterSetCreateMutable(NULL);
     if (result == NULL) return NULL;
     /* Coverage via the font's own glyph resolution, chunked: the O2Font
@@ -850,7 +857,11 @@ CFCharacterSetRef CTFontCopyCharacterSet(CTFontRef font) {
             CFCharacterSetAddCharactersInRange(result, CFRangeMake((CFIndex)smpStart, (CFIndex)(0x1FB00u - smpStart)));
         }
     }
-    return (CFCharacterSetRef)result;
+    CFCharacterSetRef coverage = CFCharacterSetCreateCopy(NULL, result);
+    CFRelease(result);
+    if (owner != nil && coverage != NULL)
+        objc_setAssociatedObject(owner, &sCoverageKey, (id)coverage, OBJC_ASSOCIATION_RETAIN);
+    return coverage;
 }
 
 CFStringEncoding CTFontGetStringEncoding(CTFontRef font) {

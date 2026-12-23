@@ -641,6 +641,7 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
     -I${.CURDIR:H} -I${.CURDIR}/Headers -I${.CURDIR:H}/Foundation/Headers \
     -I${.CURDIR:H}/Foundation/platform_posix \
     -I${.CURDIR} -I${.OBJDIR} \
+	-I${ROOT_SOURCE_DIR}/include \
 	-I${ROOT_SOURCE_DIR}/Kernel/IOKitUser/hid.subproj \
 	-I${ROOT_SOURCE_DIR}/Kernel/IOKitUser/hidsystem.subproj \
 	-I${ROOT_SOURCE_DIR}/Libraries/zlib \

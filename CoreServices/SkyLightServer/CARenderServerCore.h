@@ -282,35 +282,21 @@ static inline int ca_should_use_fast_sw_shadow(int interactive_drag_resize, floa
 #define WM_RESIZE_CORNER 12
 #endif
 
-/* Derive effective CSD hitbox scale for a client-side decorated (!titled)
- * window from its actual rendered surface-to-window scale.
- * Compositor blits (surf_w x surf_h) onto (win_w x win_h):
- *   - 1:1 surfaces (surf_w == win_w) or supersampled surfaces (surf_w > win_w)
- *     render AppKit NSThemeFrame chrome (32pt titlebar, x=10/34/58, y=8..24)
- *     at 1x window-pixel coordinates even on 2x HiDPI displays.
- *   - True compositor-upscaled surfaces (win_w/surf_w >= 1.5 and
- *     win_h/surf_h >= 1.5) scale CSD hitboxes proportionally up to disp_scale. */
-static inline double sls_csd_effective_scale(int32_t win_w, int32_t win_h, uint32_t surf_w,
-                                             uint32_t surf_h, double disp_scale) {
-    double dscale = hm_clamp_scale(disp_scale);
-    if (dscale <= 1.0 || win_w <= 0 || win_h <= 0 || surf_w == 0 || surf_h == 0)
-        return 1.0;
-    double sx = (double)win_w / (double)surf_w;
-    double sy = (double)win_h / (double)surf_h;
-    double ratio = (sx < sy) ? sx : sy;
-    if (ratio < 1.5)
-        return 1.0;
-    if (ratio > dscale)
-        ratio = dscale;
-    return hm_clamp_scale(ratio);
+/* CSD chrome is drawn by the app in points at the display scale. The surface size
+ * says nothing about it: a 1:1 surface on a 2x display still has 2x chrome. */
+static inline int sls_csd_control_hit(int32_t dx, int32_t dy, int index, double scale) {
+    double x = HM_CSD_CONTROL_INSET_PT + index * (HM_CSD_CONTROL_SIZE_PT + HM_CSD_CONTROL_GAP_PT);
+    double y = (HM_CSD_TITLEBAR_HEIGHT_PT - HM_CSD_CONTROL_SIZE_PT) * 0.5;
+    return dx >= hm_pt_to_px(x, scale) && dx < hm_pt_to_px(x + HM_CSD_CONTROL_SIZE_PT, scale) &&
+           dy >= hm_pt_to_px(y, scale) && dy < hm_pt_to_px(y + HM_CSD_CONTROL_SIZE_PT, scale);
 }
 
 /* Pure window-rect hit-tester shared between SkyLightServer wm_hit_test_locked
  * and host/guest regression tests. Returns 1 if (px, py) hits the window. */
 static inline int sls_hit_test_window_rect(int32_t px, int32_t py, int32_t wx, int32_t wy,
                                            int32_t ww, int32_t wh, int titled, int menubar_extra,
-                                           int32_t level, uint32_t surf_w, uint32_t surf_h,
-                                           int32_t tb_h, double disp_scale, int *out_part) {
+                                           int32_t level, int32_t tb_h, double disp_scale,
+                                           int *out_part) {
     int hit = 0;
     int part = WM_PART_CONTENT;
     int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
@@ -366,10 +352,10 @@ static inline int sls_hit_test_window_rect(int32_t px, int32_t py, int32_t wx, i
         }
     } else if (!menubar_extra && level == 0 && ww >= WM_MIN_WIN_W && wh >= WM_MIN_WIN_H) {
         /* Client-side decorated normal app window (NSThemeFrame 32pt titlebar) */
-        double csd_scale = sls_csd_effective_scale(ww, wh, surf_w, surf_h, ssd_scale);
+        double csd_scale = ssd_scale;
         int edge = hm_pt_to_px(WM_RESIZE_EDGE, csd_scale);
         int corner = hm_pt_to_px(WM_RESIZE_CORNER, csd_scale);
-        int csd_tb_h = hm_pt_to_px(32.0, csd_scale);
+        int csd_tb_h = hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, csd_scale);
         int x0 = wx - edge;
         int x1 = wx + ww + edge;
         int y0 = wy - edge;
@@ -384,19 +370,11 @@ static inline int sls_hit_test_window_rect(int32_t px, int32_t py, int32_t wx, i
             int corner_r = (px >= wx + ww - corner);
             int corner_t = (py < wy + corner);
             int corner_b = (py >= wy + wh - corner);
-            if (px >= wx + hm_pt_to_px(10.0, csd_scale) &&
-                px <= wx + hm_pt_to_px(26.0, csd_scale) && py >= wy + hm_pt_to_px(6.0, csd_scale) &&
-                py <= wy + hm_pt_to_px(26.0, csd_scale))
+            if (sls_csd_control_hit(px - wx, py - wy, 0, csd_scale))
                 part = WM_PART_CLOSE;
-            else if (px >= wx + hm_pt_to_px(34.0, csd_scale) &&
-                     px <= wx + hm_pt_to_px(50.0, csd_scale) &&
-                     py >= wy + hm_pt_to_px(6.0, csd_scale) &&
-                     py <= wy + hm_pt_to_px(26.0, csd_scale))
+            else if (sls_csd_control_hit(px - wx, py - wy, 1, csd_scale))
                 part = WM_PART_MINIMIZE;
-            else if (px >= wx + hm_pt_to_px(58.0, csd_scale) &&
-                     px <= wx + hm_pt_to_px(74.0, csd_scale) &&
-                     py >= wy + hm_pt_to_px(6.0, csd_scale) &&
-                     py <= wy + hm_pt_to_px(26.0, csd_scale))
+            else if (sls_csd_control_hit(px - wx, py - wy, 2, csd_scale))
                 part = WM_PART_ZOOM;
             else if ((on_l && corner_t) || (on_t && corner_l))
                 part = WM_PART_RESIZE_TL;

@@ -34,6 +34,7 @@
 #import <CoreUI/HarmonyTheme.h>
 #import <Onyx2D/O2Context.h>
 #import <objc/runtime.h>
+#include <eden/HarmonyMetrics.h>
 #include <math.h>
 
 extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
@@ -42,7 +43,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
 @implementation NSThemeFrame
 
 // ABI-preserved constants; dynamic Harmony metrics are queried from CoreUI at draw time.
-const float NSWindowTitleHeight = 32;
+const float NSWindowTitleHeight = HM_CSD_TITLEBAR_HEIGHT_PT;
 const float NSWindowEdgePad = 2;
 const float NSWindowCornerRadius = 8;
 const float NSWindowControlDiameter = 14;
@@ -307,9 +308,9 @@ static const char kEdenThemeFrameControlHoverKey = 0;
     }
 
     /* EdenOS Harmony Geometric Window Controls (16x16pt rounded squares) */
-    const CGFloat ctrlSize = 16.0;
-    const CGFloat ctrlGap = 8.0;
-    CGRect button = NSMakeRect(10.0,
+    const CGFloat ctrlSize = HM_CSD_CONTROL_SIZE_PT;
+    const CGFloat ctrlGap = HM_CSD_CONTROL_GAP_PT;
+    CGRect button = NSMakeRect(HM_CSD_CONTROL_INSET_PT,
         _frame.size.height - NSWindowTitleHeight * 0.5 - ctrlSize * 0.5,
         ctrlSize, ctrlSize);
     _closeButtonRect = button;
@@ -382,16 +383,25 @@ static const char kEdenThemeFrameControlHoverKey = 0;
     CGNativeBorderFrameWidthsForStyle([[self window] styleMask], &top, &left, &bottom, &right);
     NSPoint pos = [event locationInWindow];
 
-    if(NSPointInRect(pos, _closeButtonRect))
-        [[self window] performClose:self];
-    else if(NSPointInRect(pos, _miniButtonRect))
-        [[self window] performMiniaturize:self];
-    else if(NSPointInRect(pos, _zoomButtonRect))
-        [[self window] performZoom:self];
-    else if(pos.y > (NSMaxY(_frame) - top)) // in titlebar?
+    _pressedPoint = pos;
+    if(NSPointInRect(pos, _closeButtonRect) || NSPointInRect(pos, _miniButtonRect) ||
+       NSPointInRect(pos, _zoomButtonRect))
+        return; // the controls act on release, see mouseUp:
+    if(pos.y > (NSMaxY(_frame) - top)) // in titlebar?
         [[self window] requestMove:event];
     else if([[self window] isMovableByWindowBackground])
         [[self window] requestMove:event];
+}
+
+/* Acting on press would hide this window while the button is still down, and the
+ * window underneath would take the same press. SkyLightServer does the minimize. */
+-(void)mouseUp:(NSEvent *)event {
+    NSPoint pos = [event locationInWindow];
+
+    if(NSPointInRect(_pressedPoint, _closeButtonRect) && NSPointInRect(pos, _closeButtonRect))
+        [[self window] performClose:self];
+    else if(NSPointInRect(_pressedPoint, _zoomButtonRect) && NSPointInRect(pos, _zoomButtonRect))
+        [[self window] performZoom:self];
 }
 
 @end
