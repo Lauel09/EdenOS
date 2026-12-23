@@ -210,14 +210,12 @@ _appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scal
     _backingScaleFactor = scale;
 }
 
+extern NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options);
+
 -(NSRect)backingAlignedRect:(NSRect)rect options:(NSAlignmentOptions)options {
-    (void)options;
-    CGFloat s = (_backingScaleFactor >= 1.0) ? _backingScaleFactor : 1.0;
-    CGFloat minX = floor(NSMinX(rect) * s) / s;
-    CGFloat minY = floor(NSMinY(rect) * s) / s;
-    CGFloat maxX = ceil(NSMaxX(rect) * s) / s;
-    CGFloat maxY = ceil(NSMaxY(rect) * s) / s;
-    return NSMakeRect(minX, minY, maxX - minX, maxY - minY);
+    NSRect backing = [self convertRectToBacking:rect];
+    NSRect aligned = _appkit_align_rect_with_options(backing, options);
+    return [self convertRectFromBacking:aligned];
 }
 
 -(NSRect)convertRectFromBacking:(NSRect)rect {

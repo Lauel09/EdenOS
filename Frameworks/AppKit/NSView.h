@@ -393,6 +393,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (NSSize)convertSizeFromBacking:(NSSize)aSize;
 - (NSRect)convertRectToBacking:(NSRect)aRect;
 - (NSRect)convertRectFromBacking:(NSRect)aRect;
+- (NSRect)backingAlignedRect:(NSRect)aRect options:(NSAlignmentOptions)options;
 - (void)viewDidChangeEffectiveAppearance;
 - (BOOL)allowsVibrancy;
 

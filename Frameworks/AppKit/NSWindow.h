@@ -422,6 +422,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (CGFloat)backingScaleFactor;
 - (NSRect)convertRectToBacking:(NSRect)rect;
 - (NSRect)convertRectFromBacking:(NSRect)rect;
+- (NSRect)backingAlignedRect:(NSRect)rect options:(NSAlignmentOptions)options;
 - (NSSize)convertSizeToBacking:(NSSize)size;
 - (NSSize)convertSizeFromBacking:(NSSize)size;
 - (NSPoint)convertPointToBacking:(NSPoint)point;

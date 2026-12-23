@@ -1961,6 +1961,90 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
     return NSMakePoint(point.x * s, point.y * s);
 }
 
+static CGFloat _edenAlignAxisValue(CGFloat v, BOOL inward, BOOL outward, BOOL nearest, BOOL inwardIsPlusInf) {
+    const double eps = 1e-9;
+    if (nearest)
+        return (CGFloat)floor((double)v + 0.5);
+    if (inward)
+        return inwardIsPlusInf ? (CGFloat)ceil((double)v - eps) : (CGFloat)floor((double)v + eps);
+    if (outward)
+        return inwardIsPlusInf ? (CGFloat)floor((double)v + eps) : (CGFloat)ceil((double)v - eps);
+    return v;
+}
+
+static void _edenAlignAxis(CGFloat minV, CGFloat sizeV,
+                           BOOL minIn, BOOL minOut, BOOL minNear,
+                           BOOL maxIn, BOOL maxOut, BOOL maxNear,
+                           BOOL szIn, BOOL szOut, BOOL szNear,
+                           const char *axisDesc,
+                           CGFloat *outMin, CGFloat *outSize) {
+    BOOL hasMin = minIn || minOut || minNear;
+    BOOL hasMax = maxIn || maxOut || maxNear;
+    BOOL hasSz = szIn || szOut || szNear;
+    int count = (hasMin ? 1 : 0) + (hasMax ? 1 : 0) + (hasSz ? 1 : 0);
+    if (count != 2) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"The options parameter is invalid. There should be specifiers for exactly two out of %s.",
+                           axisDesc];
+    }
+    CGFloat maxV = minV + sizeV;
+    if (hasMin && hasMax) {
+        CGFloat aMin = _edenAlignAxisValue(minV, minIn, minOut, minNear, YES);
+        CGFloat aMax = _edenAlignAxisValue(maxV, maxIn, maxOut, maxNear, NO);
+        *outMin = aMin;
+        *outSize = (aMax > aMin) ? (aMax - aMin) : 0.0;
+    } else if (hasMin && hasSz) {
+        CGFloat aMin = _edenAlignAxisValue(minV, minIn, minOut, minNear, YES);
+        CGFloat aSz = _edenAlignAxisValue(sizeV, szIn, szOut, szNear, NO);
+        if (aSz < 0.0)
+            aSz = 0.0;
+        *outMin = aMin;
+        *outSize = aSz;
+    } else {
+        CGFloat aMax = _edenAlignAxisValue(maxV, maxIn, maxOut, maxNear, NO);
+        CGFloat aSz = _edenAlignAxisValue(sizeV, szIn, szOut, szNear, NO);
+        if (aSz < 0.0)
+            aSz = 0.0;
+        *outMin = aMax - aSz;
+        *outSize = aSz;
+    }
+}
+
+NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) {
+    CGFloat x = 0.0, w = 0.0, y = 0.0, h = 0.0;
+    _edenAlignAxis(rect.origin.x, rect.size.width,
+                   (options & NSAlignMinXInward) != 0,
+                   (options & NSAlignMinXOutward) != 0,
+                   (options & NSAlignMinXNearest) != 0,
+                   (options & NSAlignMaxXInward) != 0,
+                   (options & NSAlignMaxXOutward) != 0,
+                   (options & NSAlignMaxXNearest) != 0,
+                   (options & NSAlignWidthInward) != 0,
+                   (options & NSAlignWidthOutward) != 0,
+                   (options & NSAlignWidthNearest) != 0,
+                   "{minX, maxX, width}",
+                   &x, &w);
+    _edenAlignAxis(rect.origin.y, rect.size.height,
+                   (options & NSAlignMinYInward) != 0,
+                   (options & NSAlignMinYOutward) != 0,
+                   (options & NSAlignMinYNearest) != 0,
+                   (options & NSAlignMaxYInward) != 0,
+                   (options & NSAlignMaxYOutward) != 0,
+                   (options & NSAlignMaxYNearest) != 0,
+                   (options & NSAlignHeightInward) != 0,
+                   (options & NSAlignHeightOutward) != 0,
+                   (options & NSAlignHeightNearest) != 0,
+                   "{minY, maxY, height}",
+                   &y, &h);
+    return NSMakeRect(x, y, w, h);
+}
+
+-(NSRect)backingAlignedRect:(NSRect)rect options:(NSAlignmentOptions)options {
+    NSRect backing = [self convertRectToBacking:rect];
+    NSRect aligned = _appkit_align_rect_with_options(backing, options);
+    return [self convertRectFromBacking:aligned];
+}
+
 -(NSPoint)convertPointFromBacking:(NSPoint)point {
     CGFloat s = [self _backingScaleFactor];
     return NSMakePoint(point.x / s, point.y / s);

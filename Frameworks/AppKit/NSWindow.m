@@ -574,6 +574,8 @@ static char kEdenWindowBackingScaleKey;
     [_backgroundView setNeedsDisplay:YES];
 }
 
+extern NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options);
+
 -(NSRect)convertRectToBacking:(NSRect)rect {
     CGFloat s = [self backingScaleFactor];
     return NSMakeRect(rect.origin.x * s, rect.origin.y * s,
@@ -584,6 +586,12 @@ static char kEdenWindowBackingScaleKey;
     CGFloat s = [self backingScaleFactor];
     return NSMakeRect(rect.origin.x / s, rect.origin.y / s,
                       rect.size.width / s, rect.size.height / s);
+}
+
+-(NSRect)backingAlignedRect:(NSRect)rect options:(NSAlignmentOptions)options {
+    NSRect backing = [self convertRectToBacking:rect];
+    NSRect aligned = _appkit_align_rect_with_options(backing, options);
+    return [self convertRectFromBacking:aligned];
 }
 
 -(NSPoint)convertPointToBacking:(NSPoint)point {
