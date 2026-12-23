@@ -176,3 +176,4 @@ tier1 | P0-LIVE-23-nscolor-type | arm64 | sh tools/tests/HB-P0-LIVE-23-nscolor-t
 tier1 | APP-SHARED-SWIFT-FOUNDATION-1 | arm64 | sh tools/tests/HB-APP-shared-swift-foundation-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-1 | arm64 | sh tools/tests/HB-APP-sublime-text-1-gate.sh --arch {ARCH}
 tier1 | APP-ITERM2-SCREENCAPTUREKIT-1 | arm64 | sh tools/tests/HB-APP-iterm2-screencapturekit-gate.sh --arch {ARCH}
+tier1 | APP-ITERM2-AVKIT-DEVICECHECK-1 | arm64 | sh tools/tests/HB-APP-iterm2-avkit-devicecheck-gate.sh --arch {ARCH}

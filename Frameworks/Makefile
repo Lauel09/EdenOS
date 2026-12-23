@@ -64,6 +64,8 @@ SUBDIR += Contacts
 SUBDIR += CoreMediaIO
 SUBDIR += MediaAccessibility
 SUBDIR += ScreenCaptureKit
+SUBDIR += AVKit
+SUBDIR += DeviceCheck
 .endif
 
 all: ${SUBDIR}
@@ -134,6 +136,8 @@ SUBDIR_DEPEND_Contacts = Foundation
 SUBDIR_DEPEND_CoreMediaIO = CoreFoundation CoreAudio
 SUBDIR_DEPEND_MediaAccessibility = CoreFoundation CoreGraphics CoreText
 SUBDIR_DEPEND_ScreenCaptureKit = CoreFoundation Foundation CoreGraphics CoreMedia
+SUBDIR_DEPEND_AVKit = CoreFoundation Foundation AppKit AVFoundation QuartzCore
+SUBDIR_DEPEND_DeviceCheck = CoreFoundation Foundation
 .endif
 
 .include <bsd.subdir.mk>
