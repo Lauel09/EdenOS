@@ -150,10 +150,12 @@ build_arch() {
     local qc_fw="$sysroot/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore"
     local ak_fw="$sysroot/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
     local uti_fw="$sysroot/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers"
+    local ctf_fw="$sysroot/System/Library/Frameworks/CoreTransferable.framework/Versions/A/CoreTransferable"
+    local dts_fw="$sysroot/System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/DeveloperToolsSupport"
 
     for req in "$swift_sys/libswiftCore.dylib" "$swift_sys/libswiftObservation.dylib" \
                "$swift_sys/libswiftUniformTypeIdentifiers.dylib" \
-               "$ag_fw" "$combine_fw" "$cf_fw" "$fdn_fw" "$cg_fw" "$ct_fw" "$qc_fw" "$ak_fw" "$uti_fw"; do
+               "$ag_fw" "$combine_fw" "$cf_fw" "$fdn_fw" "$cg_fw" "$ct_fw" "$qc_fw" "$ak_fw" "$uti_fw" "$ctf_fw" "$dts_fw"; do
         [ -f "$req" ] || { echo "FAIL: [$arch] missing required staged dependency $req" >&2; exit 1; }
     done
 
@@ -266,6 +268,8 @@ build_arch() {
         -I "$objdir/core" \
         -I "$sdk_stage/System/Library/PrivateFrameworks/AttributeGraph.framework/Versions/A/Modules" \
         -I "$sdk_stage/System/Library/Frameworks/Combine.framework/Versions/A/Modules" \
+        -I "$sdk_stage/System/Library/Frameworks/CoreTransferable.framework/Versions/A/Modules" \
+        -I "$sdk_stage/System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/Modules" \
         -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
         -I "$sdk_stage/usr/lib/swift" \
         -I "$OAG_SRC/Platform/include" \
@@ -279,6 +283,7 @@ build_arch() {
         -c "$EDEN_UI_SRC/Export.swift" \
            "$EDEN_UI_SRC/AppABICluster14.swift" \
            "$EDEN_UI_SRC/AppABICluster15.swift" \
+           "$EDEN_UI_SRC/AppABICluster16.swift" \
            "$EDEN_UI_SRC/HarmonyBridge.swift" \
            "$EDEN_UI_SRC/DisplayListRenderer.swift" \
            "$EDEN_UI_SRC/NSHostingView.swift" \
@@ -312,6 +317,8 @@ build_arch() {
         "$fdn_fw" \
         "$ak_fw" \
         "$uti_fw" \
+        "$ctf_fw" \
+        "$dts_fw" \
         -lc++ -lobjc -lSystem \
         -o "$objdir/SwiftUI"
 

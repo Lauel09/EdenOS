@@ -74,7 +74,7 @@ SUICORE_INC="$GATE_ROOT/Frameworks/SwiftUICore/EdenSwiftUICore/include"
 # 1. Host macOS ground-truth oracle (compile against real Apple SwiftUI first)
 gate_info "Compiling & running host macOS SwiftUI differential oracle"
 xcrun swiftc -O -parse-as-library -swift-version 5 -sdk "$HOST_SDK" \
-    -framework SwiftUI -framework AppKit -framework Foundation -framework CoreGraphics -framework UniformTypeIdentifiers \
+    -framework SwiftUI -framework AppKit -framework Foundation -framework CoreGraphics -framework UniformTypeIdentifiers -framework CoreTransferable -framework DeveloperToolsSupport \
     "$PROBE_SRC" -o "$HOST_BIN"
 "$HOST_BIN" > "$HOST_OUT"
 grep -q "^FAILS=0$" "$HOST_OUT" || gate_die "Host oracle reported non-zero FAILS"
@@ -666,7 +666,24 @@ check_abi_exports() {
         '_$s7SwiftUI21DefaultShareLinkLabelVMn' \
         '_$s7SwiftUI9ShareLinkVMn' \
         '_$s7SwiftUI3LogO013runtimeIssuesC0So9OS_os_logCvgZ' \
-        '_$sSo8NSWindowC7SwiftUIE10beginSheet7content17completionHandlerAbCE07HostingE14RepresentationCy_xGxyXE_yycSgtAC4ViewRzlF'
+        '_$sSo8NSWindowC7SwiftUIE10beginSheet7content17completionHandlerAbCE07HostingE14RepresentationCy_xGxyXE_yycSgtAC4ViewRzlF' \
+        '_$s7SwiftUI15TableRowContentPAAE9draggableyQrqd__yXA16CoreTransferable0H0Rd__lF' \
+        '_$s7SwiftUI15TableRowContentPAAE9draggableyQrqd__yXA16CoreTransferable0H0Rd__lFQOMQ' \
+        '_$s7SwiftUI22DynamicTableRowContentPAAE15dropDestination3for6actionAA08ModifiedF0VyxAA08OnInsertdE8ModifierVGqd__m_ySi_Sayqd__Gtct16CoreTransferable0P0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE12fileExporter11isPresented4item12contentTypes15defaultFilename12onCompletion0M12CancellationQrAA7BindingVySbG_qd__SgSay22UniformTypeIdentifiers6UTTypeVGSSSgys6ResultOy10Foundation3URLVs5Error_pGcyyct16CoreTransferable0Z0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE12fileExporter11isPresented4item12contentTypes15defaultFilename12onCompletion0M12CancellationQrAA7BindingVySbG_qd__SgSay22UniformTypeIdentifiers6UTTypeVGSSSgys6ResultOy10Foundation3URLVs5Error_pGcyyct16CoreTransferable0Z0Rd__lFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE13dragContainer3for2in_Qrqd__m_AA9NamespaceV2IDVSgqd_0_SayAIs12IdentifiablePQyd__Gct16CoreTransferable0L0Rd__sALRd__7ElementQyd_0_Rsd__SlRd_0_s8SendableANRQr0_lF' \
+        '_$s7SwiftUI4ViewPAAE13dragContainer3for2in_Qrqd__m_AA9NamespaceV2IDVSgqd_0_SayAIs12IdentifiablePQyd__Gct16CoreTransferable0L0Rd__sALRd__7ElementQyd_0_Rsd__SlRd_0_s8SendableANRQr0_lFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE15dropDestination3for9isEnabled6actionQrqd__m_SbySayqd__G_AA11DropSessionVtct16CoreTransferable0M0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE15dropDestination3for9isEnabled6actionQrqd__m_SbySayqd__G_AA11DropSessionVtct16CoreTransferable0M0Rd__lFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE8copyableyQrSayqd__GyXA16CoreTransferable0F0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE8copyableyQrSayqd__GyXA16CoreTransferable0F0Rd__lFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE9draggable_18containerNamespace_Qrqd__m_AA0F0V2IDVSgqd__Sgyct16CoreTransferable0I0Rd__s12IdentifiableRd__s8SendableAHsANPRpd__lF' \
+        '_$s7SwiftUI4ViewPAAE9draggable_18containerNamespace_Qrqd__m_AA0F0V2IDVSgqd__Sgyct16CoreTransferable0I0Rd__s12IdentifiableRd__s8SendableAHsANPRpd__lFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE9draggable_4item18containerNamespaceQrqd__m_qd__SgyXAAA0G0V2IDVSgt16CoreTransferable0J0Rd__s12IdentifiableRd__s8SendableAJsAOPRpd__lF' \
+        '_$s7SwiftUI4ViewPAAE9draggable_4item18containerNamespaceQrqd__m_qd__SgyXAAA0G0V2IDVSgt16CoreTransferable0J0Rd__s12IdentifiableRd__s8SendableAJsAOPRpd__lFQOMQ' \
+        '_$s7SwiftUI5ImageVyAC21DeveloperToolsSupport0C8ResourceVcfC' \
+        '_$s7SwiftUI7ForEachVAAE6create_2id7contentACyxq_q0_Gx_s7KeyPathCy7ElementQzq_Gq0_AKctFZ'
     do
         if ! nm -gU "$_ui_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUI missing exported symbol $_sym" >&2
@@ -842,8 +859,8 @@ ce_n = len(ce_syms)
 if it_n != 0:
     print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n > 60:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 60)", file=sys.stderr)
+if ce_n > 31:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 31)", file=sys.stderr)
     sys.exit(1)
 for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color", "_$s7SwiftUI10Animatable", "_$s7SwiftUI19EmptyAnimatableData", "_$s14AnimatableData7SwiftUI", "_$s7SwiftUI5ShapeP", "_$s7SwiftUI22HierarchicalShapeStyleV", "_$s7SwiftUI11ViewSpacing", "_$s7SwiftUI13LayoutSubview", "_$s7SwiftUI14LayoutSubviews", "_$s7SwiftUI11_LayoutRoot", "_$s7SwiftUI6LayoutP", "_$s5Cache7SwiftUI6Layout", "_$s7SwiftUI15DisclosureGroup", "_$s7SwiftUI20DisclosureGroupStyle", "_$s7SwiftUI33DisclosureGroupStyleConfiguration", "_$s7SwiftUI19LabeledContentStyle", "_$s7SwiftUI32LabeledContentStyleConfiguration", "_$s4Body7SwiftUI19LabeledContentStyle", "_$s4Body7SwiftUI20DisclosureGroupStyle", "_$s7SwiftUI20PrimitiveButtonStyle", "_$s7SwiftUI33PrimitiveButtonStyleConfiguration", "_$s4Body7SwiftUI20PrimitiveButtonStyle", "_$s7SwiftUI15LinkButtonStyle", "_$s7SwiftUI10TapGesture", "_$s7SwiftUI11DragGesture", "_$s7SwiftUI13_EndedGesture", "_$s7SwiftUI15_ChangedGesture", "_$s7SwiftUI11GestureMask", "_$s7SwiftUI20LocalCoordinateSpace", "_$s7SwiftUI23CoordinateSpaceProtocol", "_$s7SwiftUI5TableV", "_$s7SwiftUI18TableColumnContent", "_$s7SwiftUI20TableColumnAlignment", "_$s7SwiftUI23TupleTableColumnContent", "_$s7SwiftUI18BorderedTableStyle", "_$s7SwiftUI19TableForEachContent", "_$s7SwiftUI20EmptyTableRowContent", "_$s7SwiftUI21TableHeaderRowContent", "_$s7SwiftUI8TableRowV", "_$s7SwiftUI7SectionV", "_$s7SwiftUI4ListV", "_$s7SwiftUI14PlainListStyle", "_$s7SwiftUI17BorderedListStyle", "_$s7SwiftUI19PlainTextFieldStyle", "_$s7SwiftUI6PickerV", "_$s7SwiftUI15MenuPickerStyle", "_$s7SwiftUI17InlinePickerStyle", "_$s7SwiftUI20SegmentedPickerStyle", "_$s7SwiftUI21RadioGroupPickerStyle", "_$s7SwiftUI6ToggleV", "_$s7SwiftUI17ButtonToggleStyle", "_$s7SwiftUI5LabelV", "_$s7SwiftUI18IconOnlyLabelStyle", "_$s7SwiftUI22TitleAndIconLabelStyle", "_$s7SwiftUI4MenuV", "_$s7SwiftUI15ButtonMenuStyle", "_$s7SwiftUI9MenuOrder", "_$s7SwiftUI7StepperV", "_$s7SwiftUI4LinkV", "_$s7SwiftUI8HelpLinkV", "_$s7SwiftUI12ProgressViewV", "_$s7SwiftUI11ColorPickerV", "_$s7SwiftUI13NSHostingView", "_$s7SwiftUI19NSHostingController", "_$s7SwiftUI22NSHostingSizingOptions", "_$s7SwiftUI18PresentationSizing", "_$s7SwiftUI24FittedPresentationSizing", "_$s7SwiftUI9LazyState", "_$s7SwiftUI8Bindable", "_$s7SwiftUI24EnabledTextSelectability", "_$s7SwiftUI25DisabledTextSelectability", "_$s7SwiftUI14ScrollPosition", "_$s7SwiftUI21ScrollEdgeEffectStyle", "_$s7SwiftUI010TabBarOnlyC9ViewStyle", "_$s7SwiftUI10LazyVStack", "_$s7SwiftUI14SymbolVariants", "_$s7SwiftUI14TintShapeStyle", "_$s7SwiftUI17OpacityTransition", "_$s7SwiftUI16TagValueTraitKey", "_$s7SwiftUI19AccessibilityTraits", "_$s7SwiftUI23AccessibilityFocusState", "_$s7SwiftUI16KeyboardShortcut", "_$s7SwiftUI10ScrollViewV", "_$s7SwiftUI10VSplitViewV", "_$s7SwiftUI10HSplitViewV", "_$s7SwiftUI4GridV", "_$s7SwiftUI7GridRowV", "_$s7SwiftUI12ControlGroupV", "_$s7SwiftUI12OutlineGroupV", "_$s7SwiftUI12TimelineViewV", "_$s7SwiftUI10ButtonRoleV5close", "_$s7SwiftUI12ButtonSizingV", "_$s7SwiftUI11ControlSizeO10extraLarge", "_$s7SwiftUI10SliderTickV", "_$s7SwiftUI4FormV", "_$s7SwiftUI8GroupBoxV", "_$s7SwiftUI11ShadowStyleV", "_$s7SwiftUI13FillShapeViewV", "_$s7SwiftUI14FillShapeStyleV", "_$s7SwiftUI15StrokeShapeViewV", "_$s7SwiftUI14ViewDimensionsV", "_$s7SwiftUI11DragSessionV", "_$s7SwiftUI11DropSessionV", "_$s7SwiftUI12FileDocument", "_$s7SwiftUI29FileDocumentReadConfiguration", "_$s7SwiftUI30FileDocumentWriteConfiguration"):
     rem = [s for s in ce_syms if s.startswith(prefix)]
@@ -872,13 +889,13 @@ if rem_tc:
     print(f"AUDIT-FAIL coteditor: {len(rem_tc)} non-KeyPathComparator TableColumn symbols: {rem_tc}", file=sys.stderr)
     sys.exit(1)
 
-for token in ("KeyEquivalent", "EventModifiers", "SubmitTriggers", "KeyPress", "AccessibilityAttachmentModifier", "AccessibilityActionKind", "AccessibilityChildBehavior", "OnInsertTableRowModifier", "AnyLocation", "_OffsetEffect", "_TaskModifier", "_TaskValueModifier", "_AnimationModifier", "_ZStackLayout", "_ContentShapeModifier", "_TraitWritingModifier", "_TagTraitWritingModifier", "_ForegroundStyleModifier", "_MatchedGeometryEffect", "PopoverAttachmentAnchor", "DefaultShareLinkLabel", "runtimeIssuesLog"):
+for token in ("KeyEquivalent", "EventModifiers", "SubmitTriggers", "KeyPress", "AccessibilityAttachmentModifier", "AccessibilityActionKind", "AccessibilityChildBehavior", "OnInsertTableRowModifier", "AnyLocation", "_OffsetEffect", "_TaskModifier", "_TaskValueModifier", "_AnimationModifier", "_ZStackLayout", "_ContentShapeModifier", "_TraitWritingModifier", "_TagTraitWritingModifier", "_ForegroundStyleModifier", "_MatchedGeometryEffect", "PopoverAttachmentAnchor", "DefaultShareLinkLabel", "runtimeIssuesLog", "CoreTransferable", "DeveloperToolsSupport", "ForEach"):
     rem = [s for s in ce_syms if token in s]
     if rem:
-        print(f"AUDIT-FAIL coteditor: {len(rem)} missing Cluster15 symbols for {token}: {rem}", file=sys.stderr)
+        print(f"AUDIT-FAIL coteditor: {len(rem)} missing Cluster15/16 symbols for {token}: {rem}", file=sys.stderr)
         sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 Cluster15 Keyboard/Accessibility/TableRow/InternalModifiers/Popover/ShareLink)")
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 Cluster16 CoreTransferable/ImageResource/ForEach.create)")
 PY
 }
 
@@ -912,6 +929,8 @@ run_arch() {
         -I "$_sdk_stage/System/Library/Frameworks/SwiftUICore.framework/Versions/A/Modules" \
         -I "$_sdk_stage/System/Library/PrivateFrameworks/AttributeGraph.framework/Versions/A/Modules" \
         -I "$_sdk_stage/System/Library/Frameworks/Combine.framework/Versions/A/Modules" \
+        -I "$_sdk_stage/System/Library/Frameworks/CoreTransferable.framework/Versions/A/Modules" \
+        -I "$_sdk_stage/System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/Modules" \
         -I "$_sdk_stage/usr/lib/swift" \
         -I "$OC_INC" \
         -I "$OAG_SRC/Platform/include" \
@@ -925,6 +944,8 @@ run_arch() {
         "$EDEN_SYSROOT/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore" \
         "$EDEN_SYSROOT/System/Library/PrivateFrameworks/AttributeGraph.framework/Versions/A/AttributeGraph" \
         "$EDEN_SYSROOT/System/Library/Frameworks/Combine.framework/Versions/A/Combine" \
+        "$EDEN_SYSROOT/System/Library/Frameworks/CoreTransferable.framework/Versions/A/CoreTransferable" \
+        "$EDEN_SYSROOT/System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/DeveloperToolsSupport" \
         "$EDEN_SYSROOT/usr/lib/swift/libswiftObservation.dylib" \
         "$EDEN_SYSROOT/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib" \
         -framework AppKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation -framework UniformTypeIdentifiers \

@@ -12,6 +12,8 @@ import Combine
 import CoreGraphics
 import AppKit
 import UniformTypeIdentifiers
+import CoreTransferable
+import DeveloperToolsSupport
 import SwiftUI
 
 private var totalChecks = 0
@@ -373,6 +375,14 @@ private struct SampleTextDocument: FileDocument {
 private func isFormStyleType<S: FormStyle>(_ _: S.Type) -> Bool { true }
 private func isTimelineScheduleType<S: TimelineSchedule>(_ _: S.Type) -> Bool { true }
 private func isFileDocumentType<D: FileDocument>(_ _: D.Type) -> Bool { true }
+
+private struct SampleTransferItem: Identifiable, Transferable, Sendable {
+    let id: Int
+    let title: String
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: \.title)
+    }
+}
 
 @main
 struct AppSwiftUIABITest {
@@ -1625,6 +1635,61 @@ struct AppSwiftUIABITest {
               dlsym(rtldDefault, "$s7SwiftUI22LayoutPriorityTraitKeyVMn") != nil &&
               dlsym(rtldDefault, "$s7SwiftUI3LogO013runtimeIssuesC0So9OS_os_logCvgZ") != nil &&
               dlsym(rtldDefault, "$sSo8NSWindowC7SwiftUIE10beginSheet7content17completionHandlerAbCE07HostingE14RepresentationCy_xGxyXE_yycSgtAC4ViewRzlF") != nil)
+
+        // 32. CoreTransferable SwiftUI modifiers, Image(ImageResource) & ForEach.create ABI (APP-COTEDITOR-SWIFTUI-ABI-16)
+        let transferItem = SampleTransferItem(id: 1, title: "Payload")
+        let draggableRow = TableRow(transferItem).draggable(transferItem)
+        let dropTable = Table(of: SampleTransferItem.self) {
+            TableColumn(Text("Title")) { item in Text(item.title) }
+        } rows: {
+            ForEach([transferItem], id: \.id) { item in
+                TableRow(item)
+            }
+            .dropDestination(for: SampleTransferItem.self) { _, _ in }
+        }
+        let c16View = Text("Transfer")
+            .fileExporter(
+                isPresented: exporterBinding,
+                item: transferItem,
+                contentTypes: [.json],
+                defaultFilename: "item.json",
+                onCompletion: { _ in },
+                onCancellation: {}
+            )
+            .copyable([transferItem])
+        if #available(macOS 26.0, *) {
+            let dragView26 = Text("Drag26")
+                .dragContainer(for: SampleTransferItem.self, in: ns.wrappedValue) { _ in [transferItem] }
+                .dropDestination(for: SampleTransferItem.self, isEnabled: true) { _, _ in }
+                .draggable(SampleTransferItem.self, containerNamespace: ns.wrappedValue) { transferItem }
+                .draggable(SampleTransferItem.self, item: transferItem, containerNamespace: ns.wrappedValue)
+            _ = checkIsView(dragView26)
+        }
+        let imgRes = ImageResource(name: "sample_icon", bundle: .main)
+        let resImgView = Image(imgRes)
+        _ = draggableRow
+        check("c16_transferable_and_image_resource_views",
+              checkIsView(dropTable) &&
+              checkIsView(c16View) &&
+              checkIsView(resImgView))
+        check("c16_coretransferable_and_foreach_abi_symbols",
+              dlsym(rtldDefault, "$s7SwiftUI15TableRowContentPAAE9draggableyQrqd__yXA16CoreTransferable0H0Rd__lF") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI15TableRowContentPAAE9draggableyQrqd__yXA16CoreTransferable0H0Rd__lFQOMQ") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI22DynamicTableRowContentPAAE15dropDestination3for6actionAA08ModifiedF0VyxAA08OnInsertdE8ModifierVGqd__m_ySi_Sayqd__Gtct16CoreTransferable0P0Rd__lF") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE12fileExporter11isPresented4item12contentTypes15defaultFilename12onCompletion0M12CancellationQrAA7BindingVySbG_qd__SgSay22UniformTypeIdentifiers6UTTypeVGSSSgys6ResultOy10Foundation3URLVs5Error_pGcyyct16CoreTransferable0Z0Rd__lF") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE12fileExporter11isPresented4item12contentTypes15defaultFilename12onCompletion0M12CancellationQrAA7BindingVySbG_qd__SgSay22UniformTypeIdentifiers6UTTypeVGSSSgys6ResultOy10Foundation3URLVs5Error_pGcyyct16CoreTransferable0Z0Rd__lFQOMQ") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE13dragContainer3for2in_Qrqd__m_AA9NamespaceV2IDVSgqd_0_SayAIs12IdentifiablePQyd__Gct16CoreTransferable0L0Rd__sALRd__7ElementQyd_0_Rsd__SlRd_0_s8SendableANRQr0_lF") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE13dragContainer3for2in_Qrqd__m_AA9NamespaceV2IDVSgqd_0_SayAIs12IdentifiablePQyd__Gct16CoreTransferable0L0Rd__sALRd__7ElementQyd_0_Rsd__SlRd_0_s8SendableANRQr0_lFQOMQ") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE15dropDestination3for9isEnabled6actionQrqd__m_SbySayqd__G_AA11DropSessionVtct16CoreTransferable0M0Rd__lF") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE15dropDestination3for9isEnabled6actionQrqd__m_SbySayqd__G_AA11DropSessionVtct16CoreTransferable0M0Rd__lFQOMQ") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE8copyableyQrSayqd__GyXA16CoreTransferable0F0Rd__lF") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE8copyableyQrSayqd__GyXA16CoreTransferable0F0Rd__lFQOMQ") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE9draggable_18containerNamespace_Qrqd__m_AA0F0V2IDVSgqd__Sgyct16CoreTransferable0I0Rd__s12IdentifiableRd__s8SendableAHsANPRpd__lF") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE9draggable_18containerNamespace_Qrqd__m_AA0F0V2IDVSgqd__Sgyct16CoreTransferable0I0Rd__s12IdentifiableRd__s8SendableAHsANPRpd__lFQOMQ") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE9draggable_4item18containerNamespaceQrqd__m_qd__SgyXAAA0G0V2IDVSgt16CoreTransferable0J0Rd__s12IdentifiableRd__s8SendableAJsAOPRpd__lF") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI4ViewPAAE9draggable_4item18containerNamespaceQrqd__m_qd__SgyXAAA0G0V2IDVSgt16CoreTransferable0J0Rd__s12IdentifiableRd__s8SendableAJsAOPRpd__lFQOMQ") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI5ImageVyAC21DeveloperToolsSupport0C8ResourceVcfC") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI7ForEachVAAE6create_2id7contentACyxq_q0_Gx_s7KeyPathCy7ElementQzq_Gq0_AKctFZ") != nil)
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")
