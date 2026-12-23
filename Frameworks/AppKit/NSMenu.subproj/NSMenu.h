@@ -10,6 +10,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/AppKitExport.h>
 
 APPKIT_EXPORT NSString *const NSMenuDidEndTrackingNotification;
+APPKIT_EXPORT NSString *const NSMenuDidChangeItemNotification;
+APPKIT_EXPORT NSString *const NSMenuWillSendActionNotification;
 
 @class NSScreen, NSMenu, NSMenuItem, NSWindow, NSEvent, NSView, NSFont;
 @class NSMenuWindow;

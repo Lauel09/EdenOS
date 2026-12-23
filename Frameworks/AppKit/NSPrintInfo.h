@@ -30,6 +30,7 @@ APPKIT_EXPORT NSString *const NSPrintSaveJob;
 APPKIT_EXPORT NSString *const NSPrintCancelJob;
 
 APPKIT_EXPORT NSString *const NSPrintSavePath;
+APPKIT_EXPORT NSString *const NSPrintJobSavingURL;
 
 APPKIT_EXPORT NSString *const NSPrintCopies;
 APPKIT_EXPORT NSString *const NSPrintAllPages;

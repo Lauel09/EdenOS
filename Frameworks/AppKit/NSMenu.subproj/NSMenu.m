@@ -19,6 +19,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSMenuBarView.h"
 
 NSString *const NSMenuDidEndTrackingNotification = @"NSMenuDidEndTrackingNotification";
+NSString *const NSMenuDidChangeItemNotification = @"NSMenuDidChangeItemNotification";
+NSString *const NSMenuWillSendActionNotification = @"NSMenuWillSendActionNotification";
 
 @implementation NSMenu
 
@@ -284,7 +286,9 @@ BOOL itemIsEnabled(NSMenuItem *item) {
     BOOL enabled=NO;
     
     if([item action]!=NULL){
-        id target=[NSApp targetForAction:[item action] to:[item target] from:nil];
+        id target = (NSApp != nil)
+            ? [NSApp targetForAction:[item action] to:[item target] from:nil]
+            : [item target];
         
         if ((target == nil) || ![target respondsToSelector:[item action]]) {
             enabled = NO;
@@ -325,6 +329,34 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 }
 
 -(void)itemChanged:(NSMenuItem *)item {
+    if (item == nil)
+        return;
+    NSUInteger idx = [_itemArray indexOfObjectIdenticalTo:item];
+    NSDictionary *info = (idx != NSNotFound)
+        ? [NSDictionary dictionaryWithObject:[NSNumber numberWithUnsignedInteger:idx]
+                                      forKey:@"NSMenuItemIndex"]
+        : nil;
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSMenuDidChangeItemNotification
+                                                        object:self
+                                                      userInfo:info];
+}
+
+-(BOOL)_sendActionForMenuItem:(NSMenuItem *)item {
+    if (item == nil)
+        return NO;
+    NSDictionary *info = [NSDictionary dictionaryWithObject:item forKey:@"MenuItem"];
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSMenuWillSendActionNotification
+                                                        object:self
+                                                      userInfo:info];
+    if (NSApp != nil)
+        return [NSApp sendAction:[item action] to:[item target] from:item];
+    id target = [item target];
+    SEL action = [item action];
+    if (target != nil && action != NULL && [target respondsToSelector:action]) {
+        [target performSelector:action withObject:item];
+        return YES;
+    }
+    return NO;
 }
 
 -(BOOL)performKeyEquivalent:(NSEvent *)event {
@@ -351,7 +383,7 @@ BOOL itemIsEnabled(NSMenuItem *item) {
             }
             if(eventShift == itemWantsShift && [key caseInsensitiveCompare:characters] == NSOrderedSame){
                 if (itemIsEnabled(item))
-                    return [NSApp sendAction:[item action] to:[item target] from:item];
+                    return [self _sendActionForMenuItem:item];
             }
         }
         
@@ -367,7 +399,7 @@ BOOL itemIsEnabled(NSMenuItem *item) {
         [self update];
 
     if(itemIsEnabled(item))
-        return [NSApp sendAction:[item action] to:[item target] from:item];
+        return [self _sendActionForMenuItem:item];
 
     return NO;
 }
@@ -473,7 +505,7 @@ static BOOL _menuBarVisible=YES;
    if(_autoenablesItems)
     [self update];
    if(itemIsEnabled(item))
-    [NSApp sendAction:[item action] to:[item target] from:item];
+    [self _sendActionForMenuItem:item];
 }
 
 -(void)cancelTracking {

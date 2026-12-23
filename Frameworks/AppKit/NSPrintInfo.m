@@ -24,6 +24,7 @@ NSString * const NSPrintSaveJob = @"NSPrintSaveJob";
 NSString * const NSPrintCancelJob = @"NSPrintCancelJob";
 
 NSString * const NSPrintSavePath = @"NSPrintSavePath";
+NSString * const NSPrintJobSavingURL = @"NSJobSavingURL";
 
 NSString * const NSPrintCopies=@"NSPrintCopies"; 
 NSString * const NSPrintAllPages=@"NSPrintAllPages"; 

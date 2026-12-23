@@ -6,6 +6,8 @@
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSResponder.h>
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSMenuItem.h>
+#import <dispatch/dispatch.h>
 #import <objc/runtime.h>
 
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPicker = @"NSTouchBarItemIdentifierCharacterPicker";
@@ -330,6 +332,113 @@ static const void *kNSApplicationAutoCustomizeTouchBarKey = &kNSApplicationAutoC
 
 - (void)toggleTouchBarCustomizationPalette:(id)sender {
     (void)sender;
+}
+
+@end
+
+@interface _NSDefaultHapticFeedbackPerformer : NSObject <NSHapticFeedbackPerformer>
+@end
+
+@implementation _NSDefaultHapticFeedbackPerformer
+
+- (void)performFeedbackPattern:(NSHapticFeedbackPattern)pattern
+               performanceTime:(NSHapticFeedbackPerformanceTime)performanceTime {
+    (void)pattern;
+    (void)performanceTime;
+}
+
+@end
+
+@implementation NSHapticFeedbackManager
+
++ (id<NSHapticFeedbackPerformer>)defaultPerformer {
+    static _NSDefaultHapticFeedbackPerformer *sharedPerformer = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sharedPerformer = [[_NSDefaultHapticFeedbackPerformer alloc] init];
+    });
+    return sharedPerformer;
+}
+
+@end
+
+@implementation NSSharingServicePickerTouchBarItem
+
+- (instancetype)initWithIdentifier:(NSTouchBarItemIdentifier)identifier {
+    self = [super initWithIdentifier:identifier];
+    if (self != nil) {
+        _enabled = YES;
+        _buttonTitle = @"";
+        _buttonImage = [[NSImage alloc] initWithSize:NSMakeSize(16.0, 16.0)];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_activityItemsConfiguration release];
+    [_buttonTitle release];
+    [_buttonImage release];
+    [_menuFormRepresentation release];
+    [super dealloc];
+}
+
+- (id<NSSharingServicePickerTouchBarItemDelegate>)delegate {
+    return _delegate;
+}
+
+- (void)setDelegate:(id<NSSharingServicePickerTouchBarItemDelegate>)delegate {
+    _delegate = delegate;
+}
+
+- (BOOL)isEnabled {
+    return _enabled;
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    _enabled = enabled ? YES : NO;
+}
+
+- (id)activityItemsConfiguration {
+    return _activityItemsConfiguration;
+}
+
+- (void)setActivityItemsConfiguration:(id)activityItemsConfiguration {
+    if (_activityItemsConfiguration == activityItemsConfiguration)
+        return;
+    [_activityItemsConfiguration release];
+    _activityItemsConfiguration = [activityItemsConfiguration retain];
+}
+
+- (NSString *)buttonTitle {
+    return _buttonTitle ? _buttonTitle : @"";
+}
+
+- (void)setButtonTitle:(NSString *)buttonTitle {
+    NSString *copied = buttonTitle ? [buttonTitle copy] : @"";
+    [_buttonTitle release];
+    _buttonTitle = copied;
+}
+
+- (NSImage *)buttonImage {
+    return _buttonImage;
+}
+
+- (void)setButtonImage:(NSImage *)buttonImage {
+    if (_buttonImage == buttonImage)
+        return;
+    [_buttonImage release];
+    _buttonImage = [buttonImage retain];
+}
+
+- (NSMenuItem *)menuFormRepresentation {
+    return _menuFormRepresentation;
+}
+
+- (void)setMenuFormRepresentation:(NSMenuItem *)menuFormRepresentation {
+    if (_menuFormRepresentation == menuFormRepresentation)
+        return;
+    [_menuFormRepresentation release];
+    _menuFormRepresentation = [menuFormRepresentation retain];
 }
 
 @end

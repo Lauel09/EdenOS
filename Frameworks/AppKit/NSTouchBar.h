@@ -149,3 +149,64 @@ APPKIT_EXPORT NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsP
 - (void)setAutomaticCustomizeTouchBarMenuItemEnabled:(BOOL)flag;
 - (void)toggleTouchBarCustomizationPalette:(id)sender;
 @end
+
+typedef NS_ENUM(NSInteger, NSHapticFeedbackPattern) {
+    NSHapticFeedbackPatternGeneric = 0,
+    NSHapticFeedbackPatternAlignment = 1,
+    NSHapticFeedbackPatternLevelChange = 2
+};
+
+typedef NS_ENUM(NSUInteger, NSHapticFeedbackPerformanceTime) {
+    NSHapticFeedbackPerformanceTimeDefault = 0,
+    NSHapticFeedbackPerformanceTimeNow = 1,
+    NSHapticFeedbackPerformanceTimeDrawCompleted = 2
+};
+
+@protocol NSHapticFeedbackPerformer <NSObject>
+@required
+- (void)performFeedbackPattern:(NSHapticFeedbackPattern)pattern
+               performanceTime:(NSHapticFeedbackPerformanceTime)performanceTime;
+@end
+
+@interface NSHapticFeedbackManager : NSObject
++ (id<NSHapticFeedbackPerformer>)defaultPerformer;
+@end
+
+@class NSMenuItem;
+@protocol NSSharingServicePickerDelegate;
+@class NSSharingServicePickerTouchBarItem;
+
+@protocol NSSharingServicePickerTouchBarItemDelegate <NSSharingServicePickerDelegate>
+@required
+- (NSArray *)itemsForSharingServicePickerTouchBarItem:
+    (NSSharingServicePickerTouchBarItem *)pickerTouchBarItem;
+@end
+
+@interface NSSharingServicePickerTouchBarItem : NSTouchBarItem {
+    id<NSSharingServicePickerTouchBarItemDelegate> _delegate;
+    BOOL _enabled;
+    id _activityItemsConfiguration;
+    NSString *_buttonTitle;
+    NSImage *_buttonImage;
+    NSMenuItem *_menuFormRepresentation;
+}
+
+- (id<NSSharingServicePickerTouchBarItemDelegate>)delegate;
+- (void)setDelegate:(id<NSSharingServicePickerTouchBarItemDelegate>)delegate;
+
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)enabled;
+
+- (id)activityItemsConfiguration;
+- (void)setActivityItemsConfiguration:(id)activityItemsConfiguration;
+
+- (NSString *)buttonTitle;
+- (void)setButtonTitle:(NSString *)buttonTitle;
+
+- (NSImage *)buttonImage;
+- (void)setButtonImage:(NSImage *)buttonImage;
+
+- (NSMenuItem *)menuFormRepresentation;
+- (void)setMenuFormRepresentation:(NSMenuItem *)menuFormRepresentation;
+
+@end
