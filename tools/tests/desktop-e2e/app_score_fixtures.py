@@ -17,9 +17,11 @@ import http.server
 import os
 import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.parse
 from pathlib import Path
@@ -658,6 +660,346 @@ def generate_vlc_mp4_fixture(
         "generator": "fallback-mp4",
         "has_av": False,
     }
+
+
+# ---------------------------------------------------------------------------
+# Loopback HTTPS/HTTP web fixture server for Firefox (zero external network)
+# ---------------------------------------------------------------------------
+
+FIREFOX_FORM_TOKEN = "EDEN_FIREFOX_FORM_OK"
+
+
+def find_openssl() -> Optional[str]:
+    """Locate openssl dynamically via env or PATH."""
+    env_bin = os.environ.get("OPENSSL", "").strip()
+    if env_bin and os.access(env_bin, os.X_OK):
+        return env_bin
+    return shutil.which("openssl")
+
+
+def generate_self_signed_cert(out_dir: Path) -> Optional[Tuple[Path, Path]]:
+    """Generate a temporary self-signed cert/key pair via openssl, or None."""
+    openssl_bin = find_openssl()
+    if not openssl_bin:
+        return None
+    cert_path = out_dir / "fixture-cert.pem"
+    key_path = out_dir / "fixture-key.pem"
+    base_cmd = [
+        openssl_bin,
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        str(key_path),
+        "-out",
+        str(cert_path),
+        "-days",
+        "1",
+        "-subj",
+        "/CN=localhost",
+    ]
+    for extra in (["-addext", "subjectAltName=IP:127.0.0.1,IP:10.0.2.2,DNS:localhost"], []):
+        try:
+            res = subprocess.run(
+                base_cmd + extra,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+            )
+            if res.returncode == 0 and cert_path.is_file() and key_path.is_file():
+                return cert_path, key_path
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return None
+
+
+class LoopbackWebFixtureServer:
+    """Self-contained loopback HTTPS (with HTTP fallback) server for Firefox APP-0.
+
+    Serves:
+      GET  /        -> start page with link to /form
+      GET  /form    -> form page with autofocus text input 'token' posting to /submit
+      POST /submit  -> records submitted token value in self.submissions
+    """
+
+    def __init__(
+        self,
+        bind_host: str = "127.0.0.1",
+        announce_host: str = "127.0.0.1",
+        use_tls: bool = True,
+    ) -> None:
+        self.bind_host = bind_host
+        self.announce_host = announce_host
+        self.use_tls = use_tls
+
+        self._lock = threading.Lock()
+        self._tmpdir: Optional[tempfile.TemporaryDirectory[str]] = None
+        self._http_server: Optional[_QuietTrackerHTTPServer] = None
+        self._http_thread: Optional[threading.Thread] = None
+        self.cert_path: Optional[Path] = None
+        self.key_path: Optional[Path] = None
+
+        self.scheme: str = "http"
+        self.port: int = 0
+        self.start_url: str = ""
+        self.form_url: str = ""
+
+        # Live telemetry
+        self.start_loads: int = 0
+        self.form_loads: int = 0
+        self.submissions: List[str] = []
+
+    def _prepare_tls(self) -> Optional[ssl.SSLContext]:
+        if not self.use_tls:
+            return None
+        if self._tmpdir is None:
+            self._tmpdir = tempfile.TemporaryDirectory(prefix="app0_web_tls_")
+        pair = generate_self_signed_cert(Path(self._tmpdir.name))
+        if not pair:
+            return None
+        self.cert_path, self.key_path = pair
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certfile=str(self.cert_path), keyfile=str(self.key_path))
+        return ctx
+
+    def _render_route(self, method: str, path: str, body: bytes = b"") -> Tuple[int, str, bytes]:
+        parsed = urllib.parse.urlparse(path).path
+        if method == "GET" and parsed in ("/", "/index.html"):
+            with self._lock:
+                self.start_loads += 1
+            html = (
+                "<!doctype html><html><head><meta charset='utf-8'><title>EdenOS Start</title></head>"
+                "<body style='margin:0;padding:40px;font-family:sans-serif;background:#f5f7fa;'>"
+                "<h1>EdenOS APP-0 Firefox Fixture</h1>"
+                "<p><a id='next-link' href='/form' "
+                "style='display:inline-block;padding:24px 36px;background:#0a66c2;color:#fff;"
+                "font-size:28px;text-decoration:none;border-radius:8px;'>Open Form</a></p>"
+                "</body></html>"
+            ).encode("utf-8")
+            return 200, "text/html; charset=utf-8", html
+
+        if method == "GET" and parsed == "/form":
+            with self._lock:
+                self.form_loads += 1
+            html = (
+                "<!doctype html><html><head><meta charset='utf-8'><title>EdenOS Form</title></head>"
+                "<body style='margin:0;padding:40px;font-family:sans-serif;background:#eef5ee;'>"
+                "<h1>EdenOS APP-0 Form</h1>"
+                "<form method='POST' action='/submit'>"
+                "<input id='token' name='token' type='text' autofocus "
+                "style='font-size:24px;padding:10px;width:420px;' />"
+                "<button type='submit' style='font-size:24px;padding:10px 20px;'>Submit</button>"
+                "</form></body></html>"
+            ).encode("utf-8")
+            return 200, "text/html; charset=utf-8", html
+
+        if method == "POST" and parsed == "/submit":
+            qs = urllib.parse.parse_qs(body.decode("utf-8", errors="replace"))
+            token = qs.get("token", [""])[0].strip()
+            with self._lock:
+                self.submissions.append(token)
+            html = (
+                "<!doctype html><html><head><meta charset='utf-8'><title>Submitted</title></head>"
+                f"<body><h1>SUBMIT_OK:{token}</h1></body></html>"
+            ).encode("utf-8")
+            return 200, "text/html; charset=utf-8", html
+
+        return 404, "text/plain; charset=utf-8", b"Not Found"
+
+    def start(self) -> "LoopbackWebFixtureServer":
+        srv = self
+
+        class WebHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+            def do_GET(self) -> None:  # noqa: N802
+                code, ctype, data = srv._render_route("GET", self.path)
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_POST(self) -> None:  # noqa: N802
+                clen = int(self.headers.get("Content-Length", "0") or "0")
+                raw = self.rfile.read(max(0, min(clen, 65536)))
+                code, ctype, data = srv._render_route("POST", self.path, raw)
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        tls_ctx = self._prepare_tls()
+        httpd = _QuietTrackerHTTPServer((self.bind_host, 0), WebHandler)
+        if tls_ctx is not None:
+            httpd.socket = tls_ctx.wrap_socket(httpd.socket, server_side=True)
+            self.scheme = "https"
+        else:
+            self.scheme = "http"
+
+        self._http_server = httpd
+        self.port = httpd.server_address[1]
+        self.start_url = f"{self.scheme}://{self.announce_host}:{self.port}/"
+        self.form_url = f"{self.scheme}://{self.announce_host}:{self.port}/form"
+        self._http_thread = threading.Thread(
+            target=httpd.serve_forever,
+            kwargs={"poll_interval": 0.2},
+            daemon=True,
+        )
+        self._http_thread.start()
+        return self
+
+    def stop(self) -> None:
+        if self._http_server is not None:
+            try:
+                self._http_server.shutdown()
+                self._http_server.server_close()
+            except OSError:
+                pass
+            self._http_server = None
+        if self._tmpdir is not None:
+            try:
+                self._tmpdir.cleanup()
+            except OSError:
+                pass
+            self._tmpdir = None
+
+    def __enter__(self) -> "LoopbackWebFixtureServer":
+        return self.start()
+
+    def __exit__(self, *_: Any) -> None:
+        self.stop()
+
+    def self_test_socketpair(self, expected_token: str = FIREFOX_FORM_TOKEN, timeout_s: float = 5.0) -> str:
+        """Exercise full HTTP/TLS request-response flow over AF_UNIX socketpair."""
+        tls_ctx = self._prepare_tls()
+        self.scheme = "https" if tls_ctx is not None else "http"
+
+        def _serve_one(sock: socket.socket) -> None:
+            conn: socket.socket = sock
+            try:
+                conn.settimeout(timeout_s)
+                if tls_ctx is not None:
+                    conn = tls_ctx.wrap_socket(sock, server_side=True)
+                data = bytearray()
+                while b"\r\n\r\n" not in data:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        return
+                    data.extend(chunk)
+                head_raw, rest = bytes(data).split(b"\r\n\r\n", 1)
+                lines = head_raw.decode("iso-8859-1").split("\r\n")
+                parts = lines[0].split()
+                method, path = parts[0], parts[1]
+                clen = 0
+                for hdr in lines[1:]:
+                    if hdr.lower().startswith("content-length:"):
+                        clen = int(hdr.split(":", 1)[1].strip())
+                body = bytearray(rest)
+                while len(body) < clen:
+                    chunk = conn.recv(clen - len(body))
+                    if not chunk:
+                        break
+                    body.extend(chunk)
+                code, ctype, resp_body = self._render_route(method, path, bytes(body[:clen]))
+                resp = (
+                    f"HTTP/1.1 {code} OK\r\n"
+                    f"Content-Type: {ctype}\r\n"
+                    f"Content-Length: {len(resp_body)}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("ascii") + resp_body
+                conn.sendall(resp)
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        def _roundtrip(req_bytes: bytes) -> str:
+            srv_sock, cli_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+            t = threading.Thread(target=_serve_one, args=(srv_sock,), daemon=True)
+            t.start()
+            conn: socket.socket = cli_sock
+            try:
+                conn.settimeout(timeout_s)
+                if tls_ctx is not None:
+                    cli_ctx = ssl._create_unverified_context()
+                    conn = cli_ctx.wrap_socket(cli_sock, server_hostname="localhost")
+                conn.sendall(req_bytes)
+                chunks: List[bytes] = []
+                while True:
+                    c = conn.recv(4096)
+                    if not c:
+                        break
+                    chunks.append(c)
+                return b"".join(chunks).decode("utf-8", errors="replace")
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                t.join(timeout=timeout_s)
+
+        r1 = _roundtrip(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        if "href='/form'" not in r1:
+            raise RuntimeError("Start page missing /form link")
+        r2 = _roundtrip(b"GET /form HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        if "action='/submit'" not in r2:
+            raise RuntimeError("Form page missing /submit form")
+        form_body = urllib.parse.urlencode({"token": expected_token}).encode("ascii")
+        r3 = _roundtrip(
+            (
+                "POST /submit HTTP/1.1\r\n"
+                "Host: localhost\r\n"
+                "Content-Type: application/x-www-form-urlencoded\r\n"
+                f"Content-Length: {len(form_body)}\r\n"
+                "Connection: close\r\n\r\n"
+            ).encode("ascii")
+            + form_body
+        )
+        if f"SUBMIT_OK:{expected_token}" not in r3:
+            raise RuntimeError(f"Submit response mismatch: {r3!r}")
+        return f"socketpair-{self.scheme}"
+
+
+def exercise_web_fixture(
+    start_url: str,
+    expected_token: str = FIREFOX_FORM_TOKEN,
+    timeout_s: float = 5.0,
+) -> str:
+    """Reference HTTP/HTTPS client for --host-ref verification."""
+    import urllib.request
+
+    ctx = ssl._create_unverified_context() if start_url.startswith("https://") else None
+    with urllib.request.urlopen(start_url, timeout=timeout_s, context=ctx) as resp:
+        html1 = resp.read().decode("utf-8", errors="replace")
+    if "href='/form'" not in html1:
+        raise RuntimeError("Start page missing /form link")
+
+    form_url = urllib.parse.urljoin(start_url, "/form")
+    with urllib.request.urlopen(form_url, timeout=timeout_s, context=ctx) as resp:
+        html2 = resp.read().decode("utf-8", errors="replace")
+    if "action='/submit'" not in html2:
+        raise RuntimeError("Form page missing /submit form")
+
+    submit_url = urllib.parse.urljoin(start_url, "/submit")
+    data = urllib.parse.urlencode({"token": expected_token}).encode("ascii")
+    req = urllib.request.Request(
+        submit_url,
+        data=data,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout_s, context=ctx) as resp:
+        html3 = resp.read().decode("utf-8", errors="replace")
+    if f"SUBMIT_OK:{expected_token}" not in html3:
+        raise RuntimeError(f"Submit response mismatch: {html3!r}")
+    scheme = urllib.parse.urlparse(start_url).scheme
+    return f"tcp-{scheme}"
 
 
 def _cli() -> int:

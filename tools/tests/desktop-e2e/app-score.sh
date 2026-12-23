@@ -25,12 +25,21 @@ usage() {
     cat <<'EOF'
 Usage:
   sh tools/tests/desktop-e2e/app-score.sh --host-ref
-  sh tools/tests/desktop-e2e/app-score.sh <id> --arch arm64 [--soak-s <sec>] [--out <dir>] [--keep-pngs <dir>] [--host-ref]
+  sh tools/tests/desktop-e2e/app-score.sh [--app <id> | <id>] [--arch arm64] [--soak-s <sec>] [--out <dir>] [--keep-pngs <dir>] [--host-ref]
 EOF
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --app)
+            [ "$#" -ge 2 ] || gate_die "--app requires an app id"
+            APP_ID="$2"
+            shift 2
+            ;;
+        --app=*)
+            APP_ID="${1#--app=}"
+            shift
+            ;;
         --arch)
             [ "$#" -ge 2 ] || gate_die "--arch requires a value"
             ARCH="$2"

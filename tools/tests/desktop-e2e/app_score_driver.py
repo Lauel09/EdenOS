@@ -21,6 +21,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -33,9 +34,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from app_score_fixtures import (  # noqa: E402
+    FIREFOX_FORM_TOKEN,
     LoopbackBitTorrentSeeder,
+    LoopbackWebFixtureServer,
     TRANSMISSION_PAYLOAD_NAME,
     download_from_local_seeder,
+    exercise_web_fixture,
     generate_vlc_mp4_fixture,
 )
 from png_verify import FrameImage, run_self_test as png_self_test, write_checkpoint  # noqa: E402
@@ -64,6 +68,27 @@ TRANSMISSION_OUT_DIR = "/tmp/app-score-transmission/out"
 VLC_STAGED_CLIP = "/var/tmp/app-score-vlc/clip.mp4"
 VLC_DIR = "/tmp/app-score-vlc"
 VLC_CLIP_PATH = "/tmp/app-score-vlc/clip.mp4"
+VLC_AGENT_LABEL = "com.eden.appscore.vlc"
+VLC_AGENT_PLIST = "/tmp/app-score-vlc-agent.plist"
+
+FIREFOX_PROFILE_DIR = "/tmp/app-score-firefox-profile"
+
+VSCODIUM_DIR = "/tmp/app-score-vscodium"
+VSCODIUM_FILE = "/tmp/app-score-vscodium/hello.txt"
+VSCODIUM_SIBLING_FILE = "/tmp/app-score-vscodium/sibling.txt"
+VSCODIUM_USER_DATA_DIR = "/tmp/app-score-vscodium-ud"
+VSCODIUM_ORIG_TEXT = "EDEN_VSCODIUM_ORIG\n"
+VSCODIUM_EDIT_TOKEN = "EDEN_VSCODIUM_EDITED"
+VSCODIUM_TERM_MARKER_PATH = "/tmp/app-score-vscodium-term.txt"
+VSCODIUM_TERM_MARKER_TEXT = "EDEN_VSCODIUM_TERM_OK"
+
+ITERM2_TAB1_MARKER_PATH = "/tmp/app-score-iterm2-tab1.txt"
+ITERM2_TAB2_MARKER_PATH = "/tmp/app-score-iterm2-tab2.txt"
+ITERM2_TOKEN = "EDEN_ITERM2_CLIP_OK"
+
+COTEDITOR_FIXTURE_PATH = "/tmp/app-score-coteditor.c"
+COTEDITOR_ORIG_TEXT = "int main(void) { return 0; }\n"
+COTEDITOR_EDIT_TOKEN = "/* EDEN_COTEDITOR_EDITED */"
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +193,95 @@ def verify_vlc_job_result(
     if not audio_active:
         return False, f"audio playback inactive ({audio_detail or 'coreaudiod inactive'})"
     return True, f"video frame_diff={diff:.4f} + audio active ({audio_detail or 'coreaudiod'})"
+
+
+def build_uid501_launchagent_plist(
+    label: str,
+    program_args: List[str],
+    home_dir: str,
+    log_path: str,
+) -> bytes:
+    """Build a LaunchAgent plist for launching an app in gui/501 as UID 501."""
+    payload = {
+        "Label": label,
+        "ProgramArguments": list(program_args),
+        "RunAtLoad": True,
+        "StandardOutPath": log_path,
+        "StandardErrorPath": log_path,
+        "EnvironmentVariables": {
+            "HOME": home_dir,
+            "USER": "eden",
+            "LOGNAME": "eden",
+        },
+    }
+    return plistlib.dumps(payload, fmt=plistlib.FMT_XML)
+
+
+def verify_firefox_job_result(
+    start_loads: int,
+    form_loads: int,
+    submissions: List[str],
+    expected_token: str,
+    window_visible: bool,
+) -> Tuple[bool, str]:
+    if not window_visible:
+        return False, "Firefox window not visible"
+    if start_loads < 1:
+        return False, "start page (/) was never loaded"
+    if form_loads < 1:
+        return False, "link navigation to /form never occurred"
+    if expected_token not in submissions:
+        return False, f"expected form token {expected_token!r} not submitted (got {submissions!r})"
+    return True, f"start={start_loads} form={form_loads} submitted={expected_token!r}"
+
+
+def verify_vscodium_job_result(
+    orig_text: str,
+    saved_text: Optional[str],
+    term_marker: Optional[str],
+    window_visible: bool,
+) -> Tuple[bool, str]:
+    if not window_visible:
+        return False, "VSCodium window not visible"
+    if saved_text is None:
+        return False, f"fixture file {VSCODIUM_FILE} missing after save"
+    if saved_text == orig_text:
+        return False, "fixture file unchanged after edit+Cmd+S"
+    if VSCODIUM_EDIT_TOKEN not in saved_text:
+        return False, f"edited token {VSCODIUM_EDIT_TOKEN!r} missing from saved file ({saved_text!r})"
+    if term_marker is None or VSCODIUM_TERM_MARKER_TEXT not in term_marker:
+        return False, f"integrated terminal marker missing or mismatched ({term_marker!r})"
+    return True, f"file edited ({VSCODIUM_EDIT_TOKEN!r}) + integrated terminal verified"
+
+
+def verify_iterm2_job_result(
+    tab1_marker: Optional[str],
+    tab2_marker: Optional[str],
+    window_visible: bool,
+) -> Tuple[bool, str]:
+    if not window_visible:
+        return False, "iTerm2 window not visible"
+    if tab1_marker is None or ITERM2_TOKEN not in tab1_marker:
+        return False, f"tab 1 marker missing or mismatched ({tab1_marker!r})"
+    if tab2_marker is None or ITERM2_TOKEN not in tab2_marker:
+        return False, f"tab 2 pasted marker missing or mismatched ({tab2_marker!r})"
+    return True, f"tab1 + tab2 copy/paste verified ({ITERM2_TOKEN!r})"
+
+
+def verify_coteditor_job_result(
+    orig_text: str,
+    saved_text: Optional[str],
+    reopened_ok: bool,
+) -> Tuple[bool, str]:
+    if saved_text is None:
+        return False, f"source fixture {COTEDITOR_FIXTURE_PATH} missing after save"
+    if saved_text == orig_text:
+        return False, "source fixture unchanged after edit+Cmd+S"
+    if COTEDITOR_EDIT_TOKEN not in saved_text:
+        return False, f"edited token {COTEDITOR_EDIT_TOKEN!r} missing from saved source ({saved_text!r})"
+    if not reopened_ok:
+        return False, "reopen after save failed to render visible window"
+    return True, f"source file edited ({COTEDITOR_EDIT_TOKEN!r}) + reopened"
 
 
 def extract_ips_filenames(crash_output: str) -> List[str]:
@@ -410,11 +524,25 @@ def run_host_ref(repo_root: Path) -> int:
             print(f"  FAIL  HOST_REF_JOB[transmission] loopback transfer error: {exc}")
             fails += 1
 
-        # VLC (deterministic .mp4 fixture + frame delta + audio activity checks)
+        # VLC (deterministic .mp4 fixture + frame delta + audio activity + UID-501 plist checks)
         vlc_clip = tdir / "vlc" / "clip.mp4"
         vlc_info = generate_vlc_mp4_fixture(vlc_clip, duration_s=2, allow_fallback=True)
         vlc_bytes = vlc_clip.read_bytes() if vlc_clip.is_file() else b""
         mp4_ok = len(vlc_bytes) >= 24 and b"ftyp" in vlc_bytes[:32]
+        vlc_plist = plistlib.loads(
+            build_uid501_launchagent_plist(
+                VLC_AGENT_LABEL,
+                ["/Applications/VLC.app/Contents/MacOS/VLC", "--loop", VLC_CLIP_PATH],
+                "/var/tmp/eden-home",
+                "/tmp/app-score-vlc.log",
+            )
+        )
+        vlc_plist_ok = (
+            vlc_plist.get("Label") == VLC_AGENT_LABEL
+            and vlc_plist.get("RunAtLoad") is True
+            and vlc_plist.get("EnvironmentVariables", {}).get("USER") == "eden"
+            and vlc_plist.get("EnvironmentVariables", {}).get("HOME") == "/var/tmp/eden-home"
+        )
         ok6, msg6 = verify_vlc_job_result(
             frame_a, frame_b, window_visible=True, audio_active=True, audio_detail="coreaudiod pid=42"
         )
@@ -427,14 +555,105 @@ def run_host_ref(repo_root: Path) -> int:
         bad6_win, _ = verify_vlc_job_result(
             frame_a, frame_b, window_visible=False, audio_active=True, audio_detail="coreaudiod pid=42"
         )
-        if mp4_ok and ok6 and not bad6_static and not bad6_audio and not bad6_win:
+        if mp4_ok and vlc_plist_ok and ok6 and not bad6_static and not bad6_audio and not bad6_win:
             print(
-                f"  PASS  HOST_REF_JOB[vlc] ({msg6}, mp4={vlc_info['generator']} {vlc_info['size']}B)"
+                f"  PASS  HOST_REF_JOB[vlc] ({msg6}, mp4={vlc_info['generator']} {vlc_info['size']}B, uid501_plist=ok)"
             )
         else:
             print(
-                f"  FAIL  HOST_REF_JOB[vlc] mp4={mp4_ok} ok={ok6} "
+                f"  FAIL  HOST_REF_JOB[vlc] mp4={mp4_ok} plist={vlc_plist_ok} ok={ok6} "
                 f"static={bad6_static} audio={bad6_audio} win={bad6_win}"
+            )
+            fails += 1
+
+        # Firefox (loopback HTTPS/HTTP fixture server + link navigation + form submission)
+        try:
+            web_srv = LoopbackWebFixtureServer(bind_host="127.0.0.1", announce_host="127.0.0.1", use_tls=True)
+            try:
+                web_srv.start()
+                web_via = exercise_web_fixture(web_srv.start_url, FIREFOX_FORM_TOKEN, timeout_s=5.0)
+            except PermissionError:
+                web_srv.stop()
+                web_via = web_srv.self_test_socketpair(FIREFOX_FORM_TOKEN, timeout_s=5.0)
+            finally:
+                web_srv.stop()
+            ok7, msg7 = verify_firefox_job_result(
+                web_srv.start_loads, web_srv.form_loads, web_srv.submissions, FIREFOX_FORM_TOKEN, window_visible=True
+            )
+            bad7_start, _ = verify_firefox_job_result(
+                0, web_srv.form_loads, web_srv.submissions, FIREFOX_FORM_TOKEN, window_visible=True
+            )
+            bad7_form, _ = verify_firefox_job_result(
+                web_srv.start_loads, 0, web_srv.submissions, FIREFOX_FORM_TOKEN, window_visible=True
+            )
+            bad7_tok, _ = verify_firefox_job_result(
+                web_srv.start_loads, web_srv.form_loads, ["WRONG"], FIREFOX_FORM_TOKEN, window_visible=True
+            )
+            bad7_win, _ = verify_firefox_job_result(
+                web_srv.start_loads, web_srv.form_loads, web_srv.submissions, FIREFOX_FORM_TOKEN, window_visible=False
+            )
+            if ok7 and not bad7_start and not bad7_form and not bad7_tok and not bad7_win:
+                print(f"  PASS  HOST_REF_JOB[firefox] ({msg7}, via={web_via})")
+            else:
+                print(
+                    f"  FAIL  HOST_REF_JOB[firefox] ok={ok7} start={bad7_start} "
+                    f"form={bad7_form} tok={bad7_tok} win={bad7_win}"
+                )
+                fails += 1
+        except Exception as exc:
+            print(f"  FAIL  HOST_REF_JOB[firefox] loopback web fixture error: {exc}")
+            fails += 1
+
+        # VSCodium (folder + file edit/save + integrated terminal marker)
+        vc_dir = tdir / "vscodium"
+        vc_dir.mkdir()
+        vc_file = vc_dir / "hello.txt"
+        vc_file.write_text(VSCODIUM_ORIG_TEXT, encoding="utf-8")
+        orig_vc = vc_file.read_text(encoding="utf-8")
+        vc_file.write_text(orig_vc + VSCODIUM_EDIT_TOKEN + "\n", encoding="utf-8")
+        ok8, msg8 = verify_vscodium_job_result(
+            orig_vc, vc_file.read_text(encoding="utf-8"), VSCODIUM_TERM_MARKER_TEXT + "\n", window_visible=True
+        )
+        bad8_unch, _ = verify_vscodium_job_result(
+            orig_vc, orig_vc, VSCODIUM_TERM_MARKER_TEXT + "\n", window_visible=True
+        )
+        bad8_term, _ = verify_vscodium_job_result(
+            orig_vc, vc_file.read_text(encoding="utf-8"), None, window_visible=True
+        )
+        bad8_win, _ = verify_vscodium_job_result(
+            orig_vc, vc_file.read_text(encoding="utf-8"), VSCODIUM_TERM_MARKER_TEXT + "\n", window_visible=False
+        )
+        if ok8 and not bad8_unch and not bad8_term and not bad8_win:
+            print(f"  PASS  HOST_REF_JOB[vscodium] ({msg8})")
+        else:
+            print(f"  FAIL  HOST_REF_JOB[vscodium] ok={ok8} unch={bad8_unch} term={bad8_term} win={bad8_win}")
+            fails += 1
+
+        # iTerm2 (tab 1 command + tab 2 copy/paste marker)
+        ok9, msg9 = verify_iterm2_job_result(ITERM2_TOKEN + "\n", ITERM2_TOKEN + "\n", window_visible=True)
+        bad9_t1, _ = verify_iterm2_job_result(None, ITERM2_TOKEN + "\n", window_visible=True)
+        bad9_t2, _ = verify_iterm2_job_result(ITERM2_TOKEN + "\n", "WRONG\n", window_visible=True)
+        bad9_win, _ = verify_iterm2_job_result(ITERM2_TOKEN + "\n", ITERM2_TOKEN + "\n", window_visible=False)
+        if ok9 and not bad9_t1 and not bad9_t2 and not bad9_win:
+            print(f"  PASS  HOST_REF_JOB[iterm2] ({msg9})")
+        else:
+            print(f"  FAIL  HOST_REF_JOB[iterm2] ok={ok9} t1={bad9_t1} t2={bad9_t2} win={bad9_win}")
+            fails += 1
+
+        # CotEditor (open source file + edit + save + reopen)
+        ce_file = tdir / "coteditor.c"
+        ce_file.write_text(COTEDITOR_ORIG_TEXT, encoding="utf-8")
+        orig_ce = ce_file.read_text(encoding="utf-8")
+        ce_file.write_text(orig_ce + COTEDITOR_EDIT_TOKEN + "\n", encoding="utf-8")
+        ok10, msg10 = verify_coteditor_job_result(orig_ce, ce_file.read_text(encoding="utf-8"), reopened_ok=True)
+        bad10_unch, _ = verify_coteditor_job_result(orig_ce, orig_ce, reopened_ok=True)
+        bad10_miss, _ = verify_coteditor_job_result(orig_ce, None, reopened_ok=True)
+        bad10_reop, _ = verify_coteditor_job_result(orig_ce, ce_file.read_text(encoding="utf-8"), reopened_ok=False)
+        if ok10 and not bad10_unch and not bad10_miss and not bad10_reop:
+            print(f"  PASS  HOST_REF_JOB[coteditor] ({msg10})")
+        else:
+            print(
+                f"  FAIL  HOST_REF_JOB[coteditor] ok={ok10} unch={bad10_unch} miss={bad10_miss} reop={bad10_reop}"
             )
             fails += 1
 
@@ -451,8 +670,19 @@ def run_host_ref(repo_root: Path) -> int:
         print(f"  FAIL  HOST_REF_STRUCTURED_FAILURE got={sf}")
         fails += 1
 
-    # 5. apps.json presence for all 6 wave-1 + wave-2 target apps
-    target_ids = ("alacritty", "hex-fiend", "macvim", "sublime-text", "transmission", "vlc")
+    # 5. apps.json presence for all 10 scoreboard target apps
+    target_ids = (
+        "alacritty",
+        "hex-fiend",
+        "macvim",
+        "sublime-text",
+        "transmission",
+        "vlc",
+        "firefox",
+        "vscodium",
+        "iterm2",
+        "coteditor",
+    )
     apps_json = json.loads((HERE / "apps.json").read_text(encoding="utf-8"))["apps"]
     ids = {a["id"] for a in apps_json}
     missing_ids = [x for x in target_ids if x not in ids]
@@ -502,6 +732,7 @@ def run_live_score(args: argparse.Namespace) -> int:
     captured_ips: List[str] = []
     last_stderr_tail = ""
     bt_seeder: Optional[LoopbackBitTorrentSeeder] = None
+    web_server: Optional[LoopbackWebFixtureServer] = None
 
     enable_audio = bool(getattr(args, "enable_audio", False) or app_id == "vlc")
     qemu_cmd = [
@@ -596,13 +827,53 @@ def run_live_score(args: argparse.Namespace) -> int:
         png_name: str,
         log_path: str,
         settle_s: float = 18.0,
+        run_as_uid501: bool = False,
     ) -> Tuple[int, bool, Optional[FrameImage], float, str]:
-        out_pid = run_guest(
-            f'HOME=/var/root "{guest_exe}" {launch_args} >{log_path} 2>&1 </dev/null & echo LAUNCH_PID=$!',
-            wait_s=20.0,
-        )
-        m_pid = re.search(r"LAUNCH_PID=(\d+)", out_pid)
-        pid = int(m_pid.group(1)) if m_pid else 0
+        pid = 0
+        if run_as_uid501:
+            eden_home = os.path.join(os.sep, "Users", "eden")
+            prog_args = [guest_exe] + shlex.split(launch_args)
+            plist_raw = build_uid501_launchagent_plist(
+                VLC_AGENT_LABEL, prog_args, eden_home, log_path
+            ).decode("utf-8")
+            # Collapse tabs/newlines so interactive serial /bin/sh never triggers tab-completion
+            plist_xml = " ".join(ln.strip() for ln in plist_raw.splitlines() if ln.strip())
+            plist_quoted = shlex.quote(plist_xml)
+            boot_out = run_guest(
+                f'mkdir -p "{eden_home}"; chmod 0777 "{eden_home}" 2>/dev/null || true; '
+                f": > {log_path}; chmod 0666 {log_path}; "
+                f"printf '%s' {plist_quoted} > {VLC_AGENT_PLIST}; "
+                f"chmod 0644 {VLC_AGENT_PLIST}; "
+                f"/bin/launchctl bootout gui/501/{VLC_AGENT_LABEL} 2>/dev/null || true; "
+                f"/bin/launchctl bootstrap gui/501 {VLC_AGENT_PLIST} 2>&1; echo BOOT_RC=$?",
+                wait_s=20.0,
+            )
+            print(
+                f"  [{app_id}] uid501 launchctl bootstrap (HOME={eden_home}): {tail_lines(boot_out, 4)}",
+                flush=True,
+            )
+            # Poll briefly for UID-501 process PID
+            pid_dl = time.monotonic() + 5.0
+            while time.monotonic() < pid_dl and pid <= 0:
+                watcher.pump(0.4)
+                out_pid = run_guest(
+                    f"ps -axo pid=,uid=,comm= | awk -v exe='{exe_name}' "
+                    "'$2==501 && index($3, exe)>0 {print \"LAUNCH_PID=\"$1\" LAUNCH_UID=\"$2; exit}'",
+                    wait_s=15.0,
+                )
+                m_pid = re.search(r"LAUNCH_PID=(\d+)", out_pid)
+                if m_pid:
+                    pid = int(m_pid.group(1))
+                    print(f"  [{app_id}] observed uid501 process: {out_pid.strip()}", flush=True)
+                    break
+        else:
+            out_pid = run_guest(
+                f'HOME=/var/root "{guest_exe}" {launch_args} >{log_path} 2>&1 </dev/null & echo LAUNCH_PID=$!',
+                wait_s=20.0,
+            )
+            m_pid = re.search(r"LAUNCH_PID=(\d+)", out_pid)
+            pid = int(m_pid.group(1)) if m_pid else 0
+
         dl = time.monotonic() + settle_s
         alive = False
         app_img: Optional[FrameImage] = None
@@ -760,16 +1031,57 @@ def run_live_score(args: argparse.Namespace) -> int:
             run_guest(
                 f"rm -rf {VLC_DIR}; mkdir -p {VLC_DIR}; "
                 f"test -f {VLC_STAGED_CLIP} && cp {VLC_STAGED_CLIP} {VLC_CLIP_PATH} || true; "
+                f"chmod -R a+rwX {VLC_DIR} 2>/dev/null || true; "
                 "ps -axo comm | grep -q '[c]oreaudiod' || (/usr/sbin/coreaudiod >/tmp/coreaudiod.log 2>&1 </dev/null &)",
                 wait_s=20.0,
             )
             watcher.pump(0.5)
             launch_args = f"--no-video-title-show --loop {VLC_CLIP_PATH}"
+        elif app_id == "firefox":
+            web_server = LoopbackWebFixtureServer(
+                bind_host="127.0.0.1",
+                announce_host="10.0.2.2",
+                use_tls=True,
+            ).start()
+            run_guest(f"rm -rf {FIREFOX_PROFILE_DIR}; mkdir -p {FIREFOX_PROFILE_DIR}", wait_s=15.0)
+            print(
+                f"  [{app_id}] loopback web fixture ready url={web_server.start_url} scheme={web_server.scheme}",
+                flush=True,
+            )
+            launch_args = f'--new-instance --profile {FIREFOX_PROFILE_DIR} "{web_server.start_url}"'
+        elif app_id == "vscodium":
+            run_guest(
+                f"rm -rf {VSCODIUM_DIR} {VSCODIUM_USER_DATA_DIR} {VSCODIUM_TERM_MARKER_PATH}; "
+                f"mkdir -p {VSCODIUM_DIR} {VSCODIUM_USER_DATA_DIR}; "
+                f"printf 'EDEN_VSCODIUM_ORIG\\n' > {VSCODIUM_FILE}; "
+                f"printf 'EDEN_VSCODIUM_SIBLING\\n' > {VSCODIUM_SIBLING_FILE}",
+                wait_s=15.0,
+            )
+            launch_args = (
+                f'--no-sandbox --user-data-dir "{VSCODIUM_USER_DATA_DIR}" '
+                f'"{VSCODIUM_DIR}" "{VSCODIUM_FILE}"'
+            )
+        elif app_id == "iterm2":
+            run_guest(
+                f"rm -f {ITERM2_TAB1_MARKER_PATH} {ITERM2_TAB2_MARKER_PATH}",
+                wait_s=15.0,
+            )
+        elif app_id == "coteditor":
+            run_guest(
+                f"printf '%s' 'int main(void) {{ return 0; }}\\n' > {COTEDITOR_FIXTURE_PATH}",
+                wait_s=15.0,
+            )
+            launch_args = COTEDITOR_FIXTURE_PATH
 
         # 4. LAUNCH phase
         app_log = f"/tmp/app-score-{app_id}.log"
         pid, alive, img_launch, diff_launch, log_out = launch_and_settle(
-            launch_args, img_desk, "02-launch.png", app_log, settle_s=18.0
+            launch_args,
+            img_desk,
+            "02-launch.png",
+            app_log,
+            settle_s=18.0,
+            run_as_uid501=(app_id == "vlc"),
         )
         if log_out:
             for ln in log_out.splitlines()[:15]:
@@ -1040,6 +1352,206 @@ def run_live_score(args: argparse.Namespace) -> int:
                 else:
                     print(f"  [{app_id}] JOB=PASS ({job_msg})", flush=True)
 
+            elif app_id == "firefox":
+                assert web_server is not None
+                # Wait for start page load, follow link to /form, fill token, submit
+                load_dl = time.monotonic() + 20.0
+                while time.monotonic() < load_dl and web_server.start_loads < 1:
+                    watcher.pump(1.0)
+                # Navigate via link click / keyboard focus (Tab + Return) or direct URL fallback
+                qmp.click(sw * 0.14, sh * 0.25, sw=sw, sh=sh)
+                watcher.pump(2.0)
+                if web_server.form_loads < 1:
+                    qmp.chord(["cmd"], "l")
+                    watcher.pump(0.4)
+                    qmp.type_text(web_server.form_url)
+                    qmp.press_return()
+                    form_dl = time.monotonic() + 12.0
+                    while time.monotonic() < form_dl and web_server.form_loads < 1:
+                        watcher.pump(1.0)
+                if web_server.form_loads >= 1:
+                    watcher.pump(1.0)
+                    qmp.type_text(FIREFOX_FORM_TOKEN)
+                    watcher.pump(0.4)
+                    qmp.press_return()
+                    sub_dl = time.monotonic() + 12.0
+                    while time.monotonic() < sub_dl and FIREFOX_FORM_TOKEN not in web_server.submissions:
+                        watcher.pump(1.0)
+                _, img_ff = qmp.screendump(png_dir / "03-job-firefox.png", as_png=True)
+                write_checkpoint(img_ff, png_dir / "03-job-firefox.png", meta={"app": app_id, "step": "form_submit"})
+                win_vis = img_desk.diff_ratio(img_ff, step=2)["diff_ratio"] > 0.005
+                job_ok, job_msg = verify_firefox_job_result(
+                    web_server.start_loads,
+                    web_server.form_loads,
+                    list(web_server.submissions),
+                    FIREFOX_FORM_TOKEN,
+                    window_visible=win_vis,
+                )
+                if not job_ok:
+                    _, job_ips, _ = check_guest_crashes()
+                    job_log = run_guest(f"tail -n 30 {app_log} 2>/dev/null || true", wait_s=15.0)
+                    record_failure("job", f"firefox: {job_msg}", job_ips, job_log)
+                    print(
+                        f"  [{app_id}] JOB=FAIL ({job_msg}) ips={job_ips} stderr_tail={tail_lines(job_log, 6)!r}",
+                        flush=True,
+                    )
+                else:
+                    print(f"  [{app_id}] JOB=PASS ({job_msg})", flush=True)
+
+            elif app_id == "vscodium":
+                # Click editor area, type edit token, Cmd+S save, then open integrated terminal
+                qmp.click(sw * 0.55, sh * 0.40, sw=sw, sh=sh)
+                watcher.pump(1.0)
+                qmp.press_return()
+                watcher.pump(0.3)
+                qmp.type_text(VSCODIUM_EDIT_TOKEN)
+                watcher.pump(0.5)
+                qmp.chord(["cmd"], "s")
+                saved_text: Optional[str] = None
+                save_dl = time.monotonic() + 12.0
+                while time.monotonic() < save_dl:
+                    watcher.pump(1.0)
+                    cur_txt = run_guest(
+                        f"test -f {VSCODIUM_FILE} && cat {VSCODIUM_FILE} || echo __MISSING__",
+                        wait_s=15.0,
+                    )
+                    if "__MISSING__" not in cur_txt:
+                        saved_text = cur_txt
+                        if VSCODIUM_EDIT_TOKEN in cur_txt:
+                            break
+                # Open integrated terminal (Ctrl+`) and run shell command
+                qmp.chord(["ctrl"], "grave_accent")
+                watcher.pump(2.0)
+                qmp.type_text(f"echo {VSCODIUM_TERM_MARKER_TEXT} > {VSCODIUM_TERM_MARKER_PATH}")
+                qmp.press_return()
+                term_marker: Optional[str] = None
+                t_dl = time.monotonic() + 12.0
+                while time.monotonic() < t_dl:
+                    watcher.pump(1.0)
+                    out_t = run_guest(
+                        f"test -f {VSCODIUM_TERM_MARKER_PATH} && cat {VSCODIUM_TERM_MARKER_PATH} || echo __MISSING__",
+                        wait_s=15.0,
+                    )
+                    if "__MISSING__" not in out_t and out_t:
+                        term_marker = out_t
+                        break
+                _, img_vc = qmp.screendump(png_dir / "03-job-vscodium.png", as_png=True)
+                write_checkpoint(img_vc, png_dir / "03-job-vscodium.png", meta={"app": app_id, "step": "saved_and_term"})
+                win_vis = img_desk.diff_ratio(img_vc, step=2)["diff_ratio"] > 0.005
+                job_ok, job_msg = verify_vscodium_job_result(
+                    VSCODIUM_ORIG_TEXT, saved_text, term_marker, window_visible=win_vis
+                )
+                if not job_ok:
+                    _, job_ips, _ = check_guest_crashes()
+                    job_log = run_guest(f"tail -n 30 {app_log} 2>/dev/null || true", wait_s=15.0)
+                    record_failure("job", f"vscodium: {job_msg}", job_ips, job_log)
+                    print(
+                        f"  [{app_id}] JOB=FAIL ({job_msg}) ips={job_ips} stderr_tail={tail_lines(job_log, 6)!r}",
+                        flush=True,
+                    )
+                else:
+                    print(f"  [{app_id}] JOB=PASS ({job_msg})", flush=True)
+
+            elif app_id == "iterm2":
+                # Tab 1: write marker 1 and copy token to clipboard; Cmd+T for tab 2; paste into marker 2
+                qmp.click(sw * 0.5, sh * 0.5, sw=sw, sh=sh)
+                watcher.pump(0.8)
+                qmp.type_text(
+                    f"printf '%s\\n' {ITERM2_TOKEN} > {ITERM2_TAB1_MARKER_PATH}; "
+                    f"printf '%s' {ITERM2_TOKEN} | pbcopy"
+                )
+                qmp.press_return()
+                tab1_marker: Optional[str] = None
+                t1_dl = time.monotonic() + 12.0
+                while time.monotonic() < t1_dl:
+                    watcher.pump(1.0)
+                    out_1 = run_guest(
+                        f"test -f {ITERM2_TAB1_MARKER_PATH} && cat {ITERM2_TAB1_MARKER_PATH} || echo __MISSING__",
+                        wait_s=15.0,
+                    )
+                    if "__MISSING__" not in out_1 and out_1:
+                        tab1_marker = out_1
+                        break
+                qmp.chord(["cmd"], "t")
+                watcher.pump(1.5)
+                qmp.type_text("printf '%s\\n' '")
+                qmp.chord(["cmd"], "v")
+                watcher.pump(0.4)
+                qmp.type_text(f"' > {ITERM2_TAB2_MARKER_PATH}")
+                qmp.press_return()
+                tab2_marker: Optional[str] = None
+                t2_dl = time.monotonic() + 12.0
+                while time.monotonic() < t2_dl:
+                    watcher.pump(1.0)
+                    out_2 = run_guest(
+                        f"test -f {ITERM2_TAB2_MARKER_PATH} && cat {ITERM2_TAB2_MARKER_PATH} || echo __MISSING__",
+                        wait_s=15.0,
+                    )
+                    if "__MISSING__" not in out_2 and out_2:
+                        tab2_marker = out_2
+                        break
+                _, img_it = qmp.screendump(png_dir / "03-job-iterm2.png", as_png=True)
+                write_checkpoint(img_it, png_dir / "03-job-iterm2.png", meta={"app": app_id, "step": "two_tabs"})
+                win_vis = img_desk.diff_ratio(img_it, step=2)["diff_ratio"] > 0.005
+                job_ok, job_msg = verify_iterm2_job_result(tab1_marker, tab2_marker, window_visible=win_vis)
+                if not job_ok:
+                    _, job_ips, _ = check_guest_crashes()
+                    job_log = run_guest(f"tail -n 30 {app_log} 2>/dev/null || true", wait_s=15.0)
+                    record_failure("job", f"iterm2: {job_msg}", job_ips, job_log)
+                    print(
+                        f"  [{app_id}] JOB=FAIL ({job_msg}) ips={job_ips} stderr_tail={tail_lines(job_log, 6)!r}",
+                        flush=True,
+                    )
+                else:
+                    print(f"  [{app_id}] JOB=PASS ({job_msg})", flush=True)
+
+            elif app_id == "coteditor":
+                # Click source editor, edit, Cmd+S save, quit, reopen, verify persisted bytes
+                qmp.click(sw * 0.5, sh * 0.45, sw=sw, sh=sh)
+                watcher.pump(1.0)
+                qmp.press_return()
+                watcher.pump(0.3)
+                qmp.type_text(COTEDITOR_EDIT_TOKEN)
+                watcher.pump(0.5)
+                qmp.chord(["cmd"], "s")
+                save_dl = time.monotonic() + 12.0
+                while time.monotonic() < save_dl:
+                    watcher.pump(1.0)
+                    cur_txt = run_guest(
+                        f"test -f {COTEDITOR_FIXTURE_PATH} && cat {COTEDITOR_FIXTURE_PATH} || echo __MISSING__",
+                        wait_s=15.0,
+                    )
+                    if "__MISSING__" not in cur_txt and COTEDITOR_EDIT_TOKEN in cur_txt:
+                        break
+                qmp.cmd_q()
+                quit_dl = time.monotonic() + 8.0
+                while time.monotonic() < quit_dl:
+                    watcher.pump(1.0)
+                    st_q = run_guest(f"kill -0 {pid} 2>/dev/null && echo ALIVE=1 || echo ALIVE=0", wait_s=15.0)
+                    if "ALIVE=0" in st_q:
+                        break
+                run_guest(f"kill -0 {pid} 2>/dev/null && kill {pid} 2>/dev/null || true", wait_s=15.0)
+                txt_out = run_guest(
+                    f"test -f {COTEDITOR_FIXTURE_PATH} && cat {COTEDITOR_FIXTURE_PATH} || echo __MISSING__",
+                    wait_s=15.0,
+                )
+                saved_text = None if "__MISSING__" in txt_out else txt_out
+                pid, alive2, img_reopen, diff_reopen, _ = launch_and_settle(
+                    launch_args, img_desk, "04-job-reopen.png", app_log, settle_s=15.0
+                )
+                reopened_ok = bool(alive2 and img_reopen is not None and diff_reopen > 0.005)
+                job_ok, job_msg = verify_coteditor_job_result(COTEDITOR_ORIG_TEXT, saved_text, reopened_ok)
+                if not job_ok:
+                    _, job_ips, _ = check_guest_crashes()
+                    job_log = run_guest(f"tail -n 30 {app_log} 2>/dev/null || true", wait_s=15.0)
+                    record_failure("job", f"coteditor: {job_msg}", job_ips, job_log)
+                    print(
+                        f"  [{app_id}] JOB=FAIL ({job_msg}) ips={job_ips} stderr_tail={tail_lines(job_log, 6)!r}",
+                        flush=True,
+                    )
+                else:
+                    print(f"  [{app_id}] JOB=PASS ({job_msg})", flush=True)
+
             else:
                 record_failure("job", f"no job driver defined for app_id={app_id}", [], "")
 
@@ -1101,6 +1613,8 @@ def run_live_score(args: argparse.Namespace) -> int:
                 flush=True,
             )
 
+        if app_id == "vlc":
+            run_guest(f"/bin/launchctl bootout gui/501/{VLC_AGENT_LABEL} 2>/dev/null || true", wait_s=10.0)
         watcher.send_command("sync; halt -q")
         watcher.pump(1.5)
 
@@ -1110,6 +1624,8 @@ def run_live_score(args: argparse.Namespace) -> int:
     finally:
         if bt_seeder is not None:
             bt_seeder.stop()
+        if web_server is not None:
+            web_server.stop()
         terminate_qemu(proc, qmp)
         watcher.close()
         qemu_err.close()
