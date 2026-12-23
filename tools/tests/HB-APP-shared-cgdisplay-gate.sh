@@ -276,6 +276,7 @@ PY
 run_arch() {
     _arch="$1"
     gate_arch_vars "$_arch"
+    [ -n "${EDEN_SYSROOT_OVERRIDE:-}" ] && EDEN_SYSROOT="$EDEN_SYSROOT_OVERRIDE"
 
     _outdir="$GATE_OUT/$_arch"
     mkdir -p "$_outdir"
@@ -317,6 +318,25 @@ run_arch() {
     gate_assert_serial_clean "$_outdir/serial.clean.log"
     if grep -q "^CHECK live_display_suite_ok: 1$" "$HOST_OUT"; then
         gate_diff_compare "$HOST_OUT" "$_outdir/eden.out" "APP-SHARED-CGDISPLAY-1-$_arch"
+    else
+        gate_info "[$_arch] Host ran headless (no WindowServer); diffing all host-verified CHECK keys against guest"
+        _eden_subset="$_outdir/eden.headless-subset.out"
+        /usr/bin/python3 - "$HOST_OUT" "$_outdir/eden.out" "$_eden_subset" <<'PY'
+import sys
+host_path, eden_path, out_path = sys.argv[1:4]
+host_keys = set()
+with open(host_path) as f:
+    for line in f:
+        if line.startswith("CHECK ") and ":" in line:
+            host_keys.add(line.split(":", 1)[0])
+if not host_keys:
+    sys.exit(1)
+with open(eden_path) as fin, open(out_path, "w") as fout:
+    for line in fin:
+        if line.startswith("CHECK ") and ":" in line and line.split(":", 1)[0] in host_keys:
+            fout.write(line)
+PY
+        gate_diff_compare "$HOST_OUT" "$_eden_subset" "APP-SHARED-CGDISPLAY-1-$_arch"
     fi
 }
 

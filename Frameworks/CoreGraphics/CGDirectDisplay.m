@@ -82,6 +82,10 @@ extern bool SLDisplayIsActive(unsigned int display);
 extern bool SLDisplayIsOnline(unsigned int display);
 extern int SLSGetDisplayBackingScaleFactor(unsigned int display, double *outScale);
 extern int SLSSetDisplayMode(unsigned int display, unsigned int width, unsigned int height);
+extern int SLDisplayUnitNumber(unsigned int display);
+extern int SLDisplayVendorNumber(unsigned int display);
+extern int SLDisplayModelNumber(unsigned int display);
+extern int SLDisplaySerialNumber(unsigned int display);
 
 /* Public IOKit display mode flag bits (IOGraphicsTypes.h) */
 #define kCGDisplayModeValidFlag 0x00000001u
@@ -275,10 +279,6 @@ CGError CGGetActiveDisplayList(uint32_t maxDisplays, CGDirectDisplayID *activeDi
 CGError CGGetDisplaysWithOpenGLDisplayMask(CGOpenGLDisplayMask mask, uint32_t maxDisplays,
                                            CGDirectDisplayID *displays,
                                            uint32_t *matchingDisplayCount) {
-    if (matchingDisplayCount == NULL) {
-        return kCGErrorIllegalArgument;
-    }
-
     CGDirectDisplayID list[CG_MAX_DISPLAYS];
     uint32_t count = cgOnlineDisplayList(list);
     uint32_t matched = 0;
@@ -293,20 +293,18 @@ CGError CGGetDisplaysWithOpenGLDisplayMask(CGOpenGLDisplayMask mask, uint32_t ma
         }
     }
 
-    if (displays != NULL && maxDisplays > 0 && matched > maxDisplays) {
-        *matchingDisplayCount = maxDisplays;
-    } else {
-        *matchingDisplayCount = matched;
+    if (matchingDisplayCount != NULL) {
+        if (displays != NULL && maxDisplays > 0 && matched > maxDisplays) {
+            *matchingDisplayCount = maxDisplays;
+        } else {
+            *matchingDisplayCount = matched;
+        }
     }
     return kCGErrorSuccess;
 }
 
 CGError CGGetDisplaysWithPoint(CGPoint point, uint32_t maxDisplays, CGDirectDisplayID *displays,
                                uint32_t *matchingDisplayCount) {
-    if (matchingDisplayCount == NULL) {
-        return kCGErrorIllegalArgument;
-    }
-
     CGDirectDisplayID list[CG_MAX_DISPLAYS];
     uint32_t count = cgActiveDisplayList(list);
     uint32_t matched = 0;
@@ -321,31 +319,38 @@ CGError CGGetDisplaysWithPoint(CGPoint point, uint32_t maxDisplays, CGDirectDisp
         }
     }
 
-    if (displays != NULL && maxDisplays > 0 && matched > maxDisplays) {
-        *matchingDisplayCount = maxDisplays;
-    } else {
-        *matchingDisplayCount = matched;
+    if (matchingDisplayCount != NULL) {
+        if (displays != NULL && maxDisplays > 0 && matched > maxDisplays) {
+            *matchingDisplayCount = maxDisplays;
+        } else {
+            *matchingDisplayCount = matched;
+        }
     }
     return kCGErrorSuccess;
 }
 
 CGError CGGetDisplaysWithRect(CGRect rect, uint32_t maxDisplays, CGDirectDisplayID *displays,
                               uint32_t *matchingDisplayCount) {
-    if (matchingDisplayCount == NULL) {
-        return kCGErrorIllegalArgument;
-    }
-    if (CGRectIsNull(rect) || CGRectIsEmpty(rect)) {
-        *matchingDisplayCount = 0;
+    if (CGRectIsNull(rect)) {
+        if (matchingDisplayCount != NULL) {
+            *matchingDisplayCount = 0;
+        }
         return kCGErrorSuccess;
     }
 
     CGDirectDisplayID list[CG_MAX_DISPLAYS];
     uint32_t count = cgActiveDisplayList(list);
     uint32_t matched = 0;
+    CGRect stdRect = CGRectStandardize(rect);
 
     for (uint32_t i = 0; i < count; i++) {
         CGRect bounds = SLDisplayBounds((unsigned int)list[i]);
-        if (!CGRectIsEmpty(bounds) && CGRectIntersectsRect(bounds, rect)) {
+        if (CGRectIsEmpty(bounds)) {
+            continue;
+        }
+        bool hit = CGRectIsEmpty(stdRect) ? CGRectContainsPoint(bounds, stdRect.origin)
+                                          : CGRectIntersectsRect(bounds, stdRect);
+        if (hit) {
             if (displays != NULL && maxDisplays > 0 && matched < maxDisplays) {
                 displays[matched] = list[i];
             }
@@ -353,22 +358,24 @@ CGError CGGetDisplaysWithRect(CGRect rect, uint32_t maxDisplays, CGDirectDisplay
         }
     }
 
-    if (displays != NULL && maxDisplays > 0 && matched > maxDisplays) {
-        *matchingDisplayCount = maxDisplays;
-    } else {
-        *matchingDisplayCount = matched;
+    if (matchingDisplayCount != NULL) {
+        if (displays != NULL && maxDisplays > 0 && matched > maxDisplays) {
+            *matchingDisplayCount = maxDisplays;
+        } else {
+            *matchingDisplayCount = matched;
+        }
     }
     return kCGErrorSuccess;
 }
 
 CGDirectDisplayID CGOpenGLDisplayMaskToDisplayID(CGOpenGLDisplayMask mask) {
-    if (mask == 0 || (mask & (mask - 1u)) != 0) {
+    if (mask == 0) {
         return kCGNullDirectDisplay;
     }
     CGDirectDisplayID list[CG_MAX_DISPLAYS];
     uint32_t count = cgOnlineDisplayList(list);
     for (uint32_t i = 0; i < count; i++) {
-        if (mask == (CGOpenGLDisplayMask)(1u << i)) {
+        if ((mask & (CGOpenGLDisplayMask)(1u << i)) != 0) {
             return list[i];
         }
     }
@@ -376,6 +383,9 @@ CGDirectDisplayID CGOpenGLDisplayMaskToDisplayID(CGOpenGLDisplayMask mask) {
 }
 
 CGOpenGLDisplayMask CGDisplayIDToOpenGLDisplayMask(CGDirectDisplayID display) {
+    if (display == kCGNullDirectDisplay) {
+        display = CGMainDisplayID();
+    }
     int idx = cgOnlineDisplayIndex(display);
     if (idx < 0 || idx >= CG_MAX_DISPLAYS) {
         return 0;
@@ -656,17 +666,20 @@ CGError CGConfigureDisplayWithDisplayMode(CGDisplayConfigRef config, CGDirectDis
 
 // Getting the Display Configuration
 CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
-    if (display == kCGNullDirectDisplay || !SLDisplayIsOnline((unsigned int)display)) {
-        return NULL;
+    if (display == kCGNullDirectDisplay) {
+        display = CGMainDisplayID();
     }
-    ColorSyncProfileRef prof = ColorSyncProfileCreateWithDisplayID((uint32_t)display);
-    if (prof != NULL) {
-        CGColorSpaceRef cs = CGColorSpaceCreateWithColorSyncProfile(prof, NULL);
-        CFRelease(prof);
-        if (cs != NULL) {
-            return cs;
+    if (display != kCGNullDirectDisplay && SLDisplayIsOnline((unsigned int)display)) {
+        ColorSyncProfileRef prof = ColorSyncProfileCreateWithDisplayID((uint32_t)display);
+        if (prof != NULL) {
+            CGColorSpaceRef cs = CGColorSpaceCreateWithColorSyncProfile(prof, NULL);
+            CFRelease(prof);
+            if (cs != NULL) {
+                return cs;
+            }
         }
     }
+    /* Host macOS returns a valid RGB fallback color space even for invalid/offline displays. */
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (srgb != NULL) {
         return srgb;
@@ -722,16 +735,15 @@ CGDirectDisplayID CGDisplayMirrorsDisplay(CGDirectDisplayID display) {
 }
 
 uint32_t CGDisplayModelNumber(CGDirectDisplayID display) {
-    int idx = cgOnlineDisplayIndex(display);
-    if (idx < 0) {
-        return 0;
-    }
-    return 0x0001u + (uint32_t)idx;
+    return (uint32_t)SLDisplayModelNumber((unsigned int)display);
 }
 
 CGDirectDisplayID CGDisplayPrimaryDisplay(CGDirectDisplayID display) {
-    if (display == kCGNullDirectDisplay || !SLDisplayIsOnline((unsigned int)display)) {
+    if (display == kCGNullDirectDisplay) {
         return kCGNullDirectDisplay;
+    }
+    if (!SLDisplayIsOnline((unsigned int)display)) {
+        return 0xFFFFFFFFu;
     }
     return display;
 }
@@ -742,6 +754,9 @@ double CGDisplayRotation(CGDirectDisplayID display) {
 }
 
 CGSize CGDisplayScreenSize(CGDirectDisplayID display) {
+    if (display == kCGNullDirectDisplay) {
+        display = CGMainDisplayID();
+    }
     if (display == kCGNullDirectDisplay || !SLDisplayIsOnline((unsigned int)display)) {
         return CGSizeZero;
     }
@@ -755,19 +770,11 @@ CGSize CGDisplayScreenSize(CGDirectDisplayID display) {
 }
 
 uint32_t CGDisplaySerialNumber(CGDirectDisplayID display) {
-    int idx = cgOnlineDisplayIndex(display);
-    if (idx < 0) {
-        return 0;
-    }
-    return 0x0001u + (uint32_t)idx;
+    return (uint32_t)SLDisplaySerialNumber((unsigned int)display);
 }
 
 uint32_t CGDisplayUnitNumber(CGDirectDisplayID display) {
-    int idx = cgOnlineDisplayIndex(display);
-    if (idx < 0) {
-        return 0;
-    }
-    return (uint32_t)idx;
+    return (uint32_t)SLDisplayUnitNumber((unsigned int)display);
 }
 
 boolean_t CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID display) {
@@ -803,10 +810,7 @@ id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID display) {
 }
 
 uint32_t CGDisplayVendorNumber(CGDirectDisplayID display) {
-    if (cgOnlineDisplayIndex(display) < 0) {
-        return 0;
-    }
-    return 0x0610u;
+    return (uint32_t)SLDisplayVendorNumber((unsigned int)display);
 }
 
 // Registering for Notification of Config Changes

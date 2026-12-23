@@ -1993,6 +1993,12 @@ static int sls_display_matches(unsigned int display)
     return sls_geom.valid && display == Y2_MAIN_DISPLAY;
 }
 
+static int sls_display_matches_or_main(unsigned int display)
+{
+    sls_display_query();
+    return sls_geom.valid && (display == Y2_MAIN_DISPLAY || display == 0u);
+}
+
 CGRect SLDisplayBounds(unsigned int display)
 {
     if (!sls_display_matches(display))
@@ -2017,10 +2023,22 @@ bool SLDisplayIsAsleep(unsigned int display) { (void)display; return false; }
 bool SLDisplayIsBuiltin(unsigned int display) { (void)display; return false; }
 bool SLDisplayIsCaptured(unsigned int display) { (void)display; return false; }
 double SLDisplayRotation(unsigned int display) { (void)display; return 0.0; }
-int SLDisplayUnitNumber(unsigned int display) { (void)display; return 1; }
-int SLDisplayVendorNumber(unsigned int display) { (void)display; return 7789; }
-int SLDisplayModelNumber(unsigned int display) { (void)display; return 23709; }
-int SLDisplaySerialNumber(unsigned int display) { (void)display; return 552298; }
+int SLDisplayUnitNumber(unsigned int display)
+{
+    return sls_display_matches_or_main(display) ? 1 : (int)0xFFFFFFFFu;
+}
+int SLDisplayVendorNumber(unsigned int display)
+{
+    return sls_display_matches_or_main(display) ? 7789 : (int)0xFFFFFFFFu;
+}
+int SLDisplayModelNumber(unsigned int display)
+{
+    return sls_display_matches_or_main(display) ? 23709 : (int)0xFFFFFFFFu;
+}
+int SLDisplaySerialNumber(unsigned int display)
+{
+    return sls_display_matches_or_main(display) ? 552298 : (int)0xFFFFFFFFu;
+}
 int SLDisplayBitsPerPixel(unsigned int display)
 {
     return sls_display_matches(display) ? sls_geom.depth : 0;
@@ -2037,7 +2055,7 @@ unsigned int SLMainDisplayID(void)
     return sls_geom.valid ? Y2_MAIN_DISPLAY : 0u;
 }
 unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display)
-{ return sls_display_matches(display) ? 1u : 0u; }
+{ return sls_display_matches_or_main(display) ? 1u : 0u; }
 CGSize SLDisplayScreenSize(unsigned int display)
 { (void)display; return CGSizeMake(338.7, 211.7); }
 
