@@ -111,14 +111,11 @@ _out="$GATE_OUT/arm64"
 mkdir -p "$_out"
 gate_arch_vars "arm64"
 _sys="$EDEN_SYSROOT"
-_sdk="$EDEN_SDKROOT"
+_host_sdk=$(xcrun --show-sdk-path)
 _guest_bin="$_out/p2_live27_cgevent_scroll_arm64"
 
 gate_info "[arm64] Cross-compiling p2_live27_cgevent_scroll_test.m for EdenOS arm64"
-clang -target arm64-apple-macos15.0 -isysroot "$_sdk" \
-    -F"$_sys/System/Library/Frameworks" \
-    -L"$_sys/usr/lib" -L"$_sys/usr/lib/system" \
-    -Wl,-syslibroot,"$_sys" \
+xcrun clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$_host_sdk" \
     -fobjc-arc -Wall -Wextra \
     "$API_SRC" \
     -framework CoreGraphics -framework CoreFoundation \
@@ -187,8 +184,9 @@ gate_acquire_lock
 _stage="$_out/stage-root"
 rm -rf "$_stage"
 cp -cR "$_sys" "$_stage"
-cp "$_guest_bin" "$_stage/tmp/p2_live27_cgevent_scroll_arm64"
-chmod 755 "$_stage/tmp/p2_live27_cgevent_scroll_arm64"
+mkdir -p "$_stage/usr/local/bin"
+cp "$_guest_bin" "$_stage/usr/local/bin/p2_live27_cgevent_scroll_arm64"
+chmod 755 "$_stage/usr/local/bin/p2_live27_cgevent_scroll_arm64"
 rm -rf "$_stage/System/Library/dyld/dyld_shared_cache_"* \
        "$_stage/var/db/dyld/dyld_shared_cache_"*
 sh "$GATE_ROOT/tools/mkimage.sh" --arch arm64 --format real --hfs-free-mb 256 \
@@ -200,6 +198,7 @@ sh "$GATE_ROOT/tools/mkimage.sh" --arch arm64 --format real --hfs-free-mb 256 \
 }
 rm -rf "$_stage"
 gate_release_lock
+trap cleanup_gate INT TERM EXIT
 
 acquire_bootslot
 gate_info "[arm64] Cold-booting QEMU HVF to run in-guest CGEvent scroll oracle (slot=$BOOTSLOT)"
@@ -249,10 +248,10 @@ try:
                 p.stdin.flush()
                 sent_login = True
             if sent_login and not ran_test and ("#" in txt[-120:] or "$" in txt[-120:]):
-                p.stdin.write(b"/tmp/p2_live27_cgevent_scroll_arm64; echo GUEST_RC=$?; echo GATE-OK\n")
+                p.stdin.write(b'/usr/local/bin/p2_live27_cgevent_scroll_arm64; echo GUEST_RC=$?; echo "GATE""-OK"\n')
                 p.stdin.flush()
                 ran_test = True
-            if "GATE-OK" in txt or "panic(" in txt:
+            if "\nGATE-OK" in txt.replace("\r", "") or "panic(" in txt:
                 break
 finally:
     try:
