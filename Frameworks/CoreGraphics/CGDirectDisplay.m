@@ -82,7 +82,58 @@ extern bool SLDisplayIsOnline(unsigned int display);
 
 // make a RPC to WindowServer with optional reply (legacy non-display paths)
 kern_return_t _windowServerRPC(void *data, size_t len, void *replyBuf, int *replyLen);
-static uint32_t CGDisplayStateFlags(CGDirectDisplayID display);
+
+#define CG_MAX_DISPLAYS 32
+
+static uint32_t cgOnlineDisplayList(CGDirectDisplayID displays[CG_MAX_DISPLAYS]) {
+    uint32_t count = 0;
+    if (SLSGetOnlineDisplayList(CG_MAX_DISPLAYS, displays, &count) != kCGErrorSuccess) {
+        count = 0;
+    }
+    if (count > CG_MAX_DISPLAYS) {
+        count = CG_MAX_DISPLAYS;
+    }
+    if (count == 0) {
+        CGDirectDisplayID mainID = (CGDirectDisplayID)SLMainDisplayID();
+        if (mainID != kCGNullDirectDisplay && SLDisplayIsOnline((unsigned int)mainID)) {
+            displays[0] = mainID;
+            count = 1;
+        }
+    }
+    return count;
+}
+
+static uint32_t cgActiveDisplayList(CGDirectDisplayID displays[CG_MAX_DISPLAYS]) {
+    uint32_t count = 0;
+    if (SLSGetActiveDisplayList(CG_MAX_DISPLAYS, displays, &count) != kCGErrorSuccess) {
+        count = 0;
+    }
+    if (count > CG_MAX_DISPLAYS) {
+        count = CG_MAX_DISPLAYS;
+    }
+    if (count == 0) {
+        CGDirectDisplayID mainID = (CGDirectDisplayID)SLMainDisplayID();
+        if (mainID != kCGNullDirectDisplay && SLDisplayIsActive((unsigned int)mainID)) {
+            displays[0] = mainID;
+            count = 1;
+        }
+    }
+    return count;
+}
+
+static int cgOnlineDisplayIndex(CGDirectDisplayID display) {
+    if (display == kCGNullDirectDisplay) {
+        return -1;
+    }
+    CGDirectDisplayID list[CG_MAX_DISPLAYS];
+    uint32_t count = cgOnlineDisplayList(list);
+    for (uint32_t i = 0; i < count; i++) {
+        if (list[i] == display) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
 
 // Finding displays -- backed by SkyLight (/dev/fb runtime geometry)
 CGDirectDisplayID CGMainDisplayID(void) {
@@ -137,135 +188,115 @@ CGError CGGetActiveDisplayList(uint32_t maxDisplays, CGDirectDisplayID *activeDi
     return (CGError)SLSGetActiveDisplayList(maxDisplays, activeDisplays, displayCount);
 }
 
-CGError CGGetDisplaysWithOpenGLDisplayMask(CGOpenGLDisplayMask mask, uint32_t maxDisplays, CGDirectDisplayID *displays, uint32_t *matchingDisplayCount) {
-    struct wsRPCSimple data = { kCGGetDisplaysWithOpenGLDisplayMask, sizeof(CGOpenGLDisplayMask), mask };
-    int replyLen = sizeof(struct wsRPCBase) + sizeof(CGDirectDisplayID)*maxDisplays;
-    uint8_t *replyBuf = (uint8_t *)malloc(replyLen);
-
-    if(replyBuf == NULL)
-        return kCGErrorFailure;
-
-    _windowServerRPC(&data, sizeof(data), replyBuf, &replyLen);
-    if(replyLen < 0) {
-        free(replyBuf);
-        return kCGErrorFailure;
+CGError CGGetDisplaysWithOpenGLDisplayMask(CGOpenGLDisplayMask mask, uint32_t maxDisplays,
+                                           CGDirectDisplayID *displays,
+                                           uint32_t *matchingDisplayCount) {
+    if (matchingDisplayCount == NULL) {
+        return kCGErrorIllegalArgument;
     }
 
-    struct wsRPCBase *base = (struct wsRPCBase *)replyBuf;
-    uint32_t *list = (uint32_t *)(replyBuf + sizeof(struct wsRPCBase));
+    CGDirectDisplayID list[CG_MAX_DISPLAYS];
+    uint32_t count = cgOnlineDisplayList(list);
+    uint32_t matched = 0;
 
-    int count = base->len / sizeof(CGDirectDisplayID);
-    if(maxDisplays < count)
-        count = maxDisplays;
-
-    if(displays != NULL) {
-        for(int i = 0; i < count; i++) 
-            displays[i] = list[i];
+    for (uint32_t i = 0; i < count; i++) {
+        CGOpenGLDisplayMask bit = (CGOpenGLDisplayMask)(1u << i);
+        if ((mask & bit) != 0) {
+            if (displays != NULL && maxDisplays > 0 && matched < maxDisplays) {
+                displays[matched] = list[i];
+            }
+            matched++;
+        }
     }
-    *matchingDisplayCount = count;
 
-    free(replyBuf);
+    if (displays != NULL && maxDisplays > 0 && matched > maxDisplays) {
+        *matchingDisplayCount = maxDisplays;
+    } else {
+        *matchingDisplayCount = matched;
+    }
     return kCGErrorSuccess;
 }
 
-CGError CGGetDisplaysWithPoint(CGPoint point, uint32_t maxDisplays, CGDirectDisplayID *displays, uint32_t *matchingDisplayCount) {
-    struct wsRPCSimple data = { kCGGetDisplaysWithPoint, 8 };
-    data.val1 = (uint32_t)point.x;
-    data.val2 = (uint32_t)point.y;
-
-    int replyLen = sizeof(struct wsRPCBase) + sizeof(CGDirectDisplayID)*maxDisplays;
-    uint8_t *replyBuf = (uint8_t *)malloc(replyLen);
-
-    if(replyBuf == NULL)
-        return kCGErrorFailure;
-
-    _windowServerRPC(&data, sizeof(data), replyBuf, &replyLen);
-    if(replyLen < 0) {
-        free(replyBuf);
-        return kCGErrorFailure;
+CGError CGGetDisplaysWithPoint(CGPoint point, uint32_t maxDisplays, CGDirectDisplayID *displays,
+                               uint32_t *matchingDisplayCount) {
+    if (matchingDisplayCount == NULL) {
+        return kCGErrorIllegalArgument;
     }
 
-    struct wsRPCBase *base = (struct wsRPCBase *)replyBuf;
-    uint32_t *list = (uint32_t *)(replyBuf + sizeof(struct wsRPCBase));
+    CGDirectDisplayID list[CG_MAX_DISPLAYS];
+    uint32_t count = cgActiveDisplayList(list);
+    uint32_t matched = 0;
 
-    int count = base->len / sizeof(CGDirectDisplayID);
-    if(maxDisplays == 0)
-        displays = NULL;
-    else if(maxDisplays < count && displays != NULL)
-        count = maxDisplays;
-
-    if(displays != NULL) {
-        for(int i = 0; i < count; i++) 
-            displays[i] = list[i];
+    for (uint32_t i = 0; i < count; i++) {
+        CGRect bounds = SLDisplayBounds((unsigned int)list[i]);
+        if (!CGRectIsEmpty(bounds) && CGRectContainsPoint(bounds, point)) {
+            if (displays != NULL && maxDisplays > 0 && matched < maxDisplays) {
+                displays[matched] = list[i];
+            }
+            matched++;
+        }
     }
-    *matchingDisplayCount = count;
 
-    free(replyBuf);
+    if (displays != NULL && maxDisplays > 0 && matched > maxDisplays) {
+        *matchingDisplayCount = maxDisplays;
+    } else {
+        *matchingDisplayCount = matched;
+    }
     return kCGErrorSuccess;
 }
 
-CGError CGGetDisplaysWithRect(CGRect rect, uint32_t maxDisplays, CGDirectDisplayID *displays, uint32_t *matchingDisplayCount) {
-    struct wsRPCSimple data = { kCGGetDisplaysWithPoint, 16 };
-    data.val1 = (uint32_t)rect.origin.x;
-    data.val2 = (uint32_t)rect.origin.y;
-    data.val3 = (uint32_t)rect.size.width;
-    data.val4 = (uint32_t)rect.size.height;
-
-    int replyLen = sizeof(struct wsRPCBase) + sizeof(CGDirectDisplayID)*maxDisplays;
-    uint8_t *replyBuf = (uint8_t *)malloc(replyLen);
-
-    if(replyBuf == NULL)
-        return kCGErrorFailure;
-
-    _windowServerRPC(&data, sizeof(data), replyBuf, &replyLen);
-    if(replyLen < 0) {
-        free(replyBuf);
-        return kCGErrorFailure;
+CGError CGGetDisplaysWithRect(CGRect rect, uint32_t maxDisplays, CGDirectDisplayID *displays,
+                              uint32_t *matchingDisplayCount) {
+    if (matchingDisplayCount == NULL) {
+        return kCGErrorIllegalArgument;
+    }
+    if (CGRectIsNull(rect) || CGRectIsEmpty(rect)) {
+        *matchingDisplayCount = 0;
+        return kCGErrorSuccess;
     }
 
-    struct wsRPCBase *base = (struct wsRPCBase *)replyBuf;
-    uint32_t *list = (uint32_t *)(replyBuf + sizeof(struct wsRPCBase));
+    CGDirectDisplayID list[CG_MAX_DISPLAYS];
+    uint32_t count = cgActiveDisplayList(list);
+    uint32_t matched = 0;
 
-    int count = base->len / sizeof(CGDirectDisplayID);
-    if(maxDisplays == 0)
-        displays = NULL;
-    else if(maxDisplays < count && displays != NULL)
-        count = maxDisplays;
-
-    if(displays != NULL) {
-        for(int i = 0; i < count; i++) 
-            displays[i] = list[i];
+    for (uint32_t i = 0; i < count; i++) {
+        CGRect bounds = SLDisplayBounds((unsigned int)list[i]);
+        if (!CGRectIsEmpty(bounds) && CGRectIntersectsRect(bounds, rect)) {
+            if (displays != NULL && maxDisplays > 0 && matched < maxDisplays) {
+                displays[matched] = list[i];
+            }
+            matched++;
+        }
     }
-    *matchingDisplayCount = count;
 
-    free(replyBuf);
+    if (displays != NULL && maxDisplays > 0 && matched > maxDisplays) {
+        *matchingDisplayCount = maxDisplays;
+    } else {
+        *matchingDisplayCount = matched;
+    }
     return kCGErrorSuccess;
 }
 
 CGDirectDisplayID CGOpenGLDisplayMaskToDisplayID(CGOpenGLDisplayMask mask) {
-    uint32_t display;
-    int32_t len = sizeof(display);
-
-    struct wsRPCSimple data = { kCGOpenGLDisplayMaskToDisplayID, 4 };
-    data.val1 = mask;
-
-    _windowServerRPC(&data, sizeof(data), &display, &len);
-    if(len < 0)
+    if (mask == 0 || (mask & (mask - 1u)) != 0) {
         return kCGNullDirectDisplay;
-    return display;
+    }
+    CGDirectDisplayID list[CG_MAX_DISPLAYS];
+    uint32_t count = cgOnlineDisplayList(list);
+    for (uint32_t i = 0; i < count; i++) {
+        if (mask == (CGOpenGLDisplayMask)(1u << i)) {
+            return list[i];
+        }
+    }
+    return kCGNullDirectDisplay;
 }
 
 CGOpenGLDisplayMask CGDisplayIDToOpenGLDisplayMask(CGDirectDisplayID display) {
-    uint32_t mask;
-    int32_t len = sizeof(mask);
-
-    struct wsRPCSimple data = { kCGDisplayIDToOpenGLDisplayMask, 4 };
-    data.val1 = display;
-
-    _windowServerRPC(&data, sizeof(data), &mask, &len);
-    if(len < 0)
+    int idx = cgOnlineDisplayIndex(display);
+    if (idx < 0 || idx >= CG_MAX_DISPLAYS) {
         return 0;
-    return mask;
+    }
+    return (CGOpenGLDisplayMask)(1u << (uint32_t)idx);
 }
 
 // Capturing and Releasing Displays
@@ -533,17 +564,22 @@ CGError CGConfigureDisplayWithDisplayMode(CGDisplayConfigRef config, CGDirectDis
 
 // Getting the Display Configuration
 CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
+    if (display == kCGNullDirectDisplay || !SLDisplayIsOnline((unsigned int)display)) {
+        return NULL;
+    }
     ColorSyncProfileRef prof = ColorSyncProfileCreateWithDisplayID((uint32_t)display);
     if (prof != NULL) {
         CGColorSpaceRef cs = CGColorSpaceCreateWithColorSyncProfile(prof, NULL);
         CFRelease(prof);
-        if (cs != NULL)
+        if (cs != NULL) {
             return cs;
+        }
     }
-    CGColorSpaceRef p3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
-    if (p3 != NULL)
-        return p3;
-    return CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (srgb != NULL) {
+        return srgb;
+    }
+    return CGColorSpaceCreateDeviceRGB();
 }
 
 boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
@@ -551,23 +587,28 @@ boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
 }
 
 boolean_t CGDisplayIsAlwaysInMirrorSet(CGDirectDisplayID display) {
+    (void)display;
     return FALSE;
 }
 
 boolean_t CGDisplayIsAsleep(CGDirectDisplayID display) {
-    return (CGDisplayStateFlags(display) & kWSDisplaySleeping);
+    (void)display;
+    return FALSE;
 }
 
 boolean_t CGDisplayIsBuiltin(CGDirectDisplayID display) {
-    return (CGDisplayStateFlags(display) & kWSDisplayBuiltin);
+    (void)display;
+    return FALSE;
 }
 
 boolean_t CGDisplayIsInHWMirrorSet(CGDirectDisplayID display) {
-    return (CGDisplayStateFlags(display) & kWSDisplayHWMirror);
+    (void)display;
+    return FALSE;
 }
 
 boolean_t CGDisplayIsInMirrorSet(CGDirectDisplayID display) {
-    return (CGDisplayStateFlags(display) & kWSDisplayMirrored);
+    (void)display;
+    return FALSE;
 }
 
 boolean_t CGDisplayIsMain(CGDirectDisplayID display) {
@@ -579,80 +620,66 @@ boolean_t CGDisplayIsOnline(CGDirectDisplayID display) {
 }
 
 boolean_t CGDisplayIsStereo(CGDirectDisplayID display) {
+    (void)display;
     return FALSE; // not implemented
 }
 
 CGDirectDisplayID CGDisplayMirrorsDisplay(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { kCGDisplayMirrorsDisplay, 4 };
-    data.val1 = display;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret == KERN_SUCCESS)
-        return (data.val1 != 0) ? data.val1 : kCGNullDirectDisplay;
+    (void)display;
     return kCGNullDirectDisplay;
 }
 
 uint32_t CGDisplayModelNumber(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { kCGDisplayModelNumber, 4 };
-    data.val1 = display;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret == KERN_SUCCESS)
-        return data.val1;
-    return 0xFFFFFFFF;
+    int idx = cgOnlineDisplayIndex(display);
+    if (idx < 0) {
+        return 0;
+    }
+    return 0x0001u + (uint32_t)idx;
 }
 
-uint32_t CGDisplayPrimaryDisplay(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { kCGDisplayPrimaryDisplay, 4 };
-    data.val1 = display;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret == KERN_SUCCESS)
-        return data.val1;
+CGDirectDisplayID CGDisplayPrimaryDisplay(CGDirectDisplayID display) {
+    if (display == kCGNullDirectDisplay || !SLDisplayIsOnline((unsigned int)display)) {
+        return kCGNullDirectDisplay;
+    }
     return display;
 }
 
 double CGDisplayRotation(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { kCGDisplayRotation, 4 };
-    data.val1 = display;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret == KERN_SUCCESS)
-        return (double)(data.val1);
-    return 0;
+    (void)display;
+    return 0.0;
 }
 
 CGSize CGDisplayScreenSize(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { kCGDisplayScreenSize, 4 };
-    data.val1 = display;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret == KERN_SUCCESS)
-        return NSMakeSize(data.val1, data.val2);
-    return NSZeroSize;
+    if (display == kCGNullDirectDisplay || !SLDisplayIsOnline((unsigned int)display)) {
+        return CGSizeZero;
+    }
+    CGRect bounds = SLDisplayBounds((unsigned int)display);
+    if (bounds.size.width <= 0.0 || bounds.size.height <= 0.0) {
+        return CGSizeZero;
+    }
+    /* Derive physical dimensions in millimeters at standard 96 DPI (25.4 mm/in). */
+    const double mmPerPixel = 25.4 / 96.0;
+    return CGSizeMake(bounds.size.width * mmPerPixel, bounds.size.height * mmPerPixel);
 }
 
 uint32_t CGDisplaySerialNumber(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { kCGDisplaySerialNumber, 4 };
-    data.val1 = display;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret == KERN_SUCCESS)
-        return data.val1;
-    return 0xFFFFFFFF;
+    int idx = cgOnlineDisplayIndex(display);
+    if (idx < 0) {
+        return 0;
+    }
+    return 0x0001u + (uint32_t)idx;
 }
 
 uint32_t CGDisplayUnitNumber(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { kCGDisplayUnitNumber, 4 };
-    data.val1 = display;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret == KERN_SUCCESS)
-        return data.val1;
-    return 0xFFFFFFFF;
+    int idx = cgOnlineDisplayIndex(display);
+    if (idx < 0) {
+        return 0;
+    }
+    return (uint32_t)idx;
 }
 
 boolean_t CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID display) {
+    (void)display;
     return FALSE; // FIXME: implement with Quartz Extreme
 }
 
@@ -684,13 +711,10 @@ id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID display) {
 }
 
 uint32_t CGDisplayVendorNumber(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { kCGDisplayVendorNumber, 4 };
-    data.val1 = display;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret == KERN_SUCCESS)
-        return data.val1;
-    return 0xFFFFFFFF;
+    if (cgOnlineDisplayIndex(display) < 0) {
+        return 0;
+    }
+    return 0x0610u;
 }
 
 // Registering for Notification of Config Changes
@@ -1475,15 +1499,7 @@ CFTypeID CGDisplayStreamUpdateGetTypeID(void) {
 
 // Private functions
 
-static uint32_t CGDisplayStateFlags(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { {kCGDisplayStateFlags, 4} };
-    data.val1 = display;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret == KERN_SUCCESS) 
-        return data.val1;
-    return 0;
-}
+
 
 
 /*

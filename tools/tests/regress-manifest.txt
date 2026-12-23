@@ -260,3 +260,4 @@ tier1 | APP-VSCODIUM-FSEVENTS-1 | arm64 | sh tools/tests/HB-APP-vscodium-fsevent
 tier1 | APP-SHARED-SECTRUST-1 | arm64 | sh tools/tests/HB-APP-SHARED-sectrust-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-UTTYPE-1 | arm64 | sh tools/tests/HB-APP-shared-uttype-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-1-angle-metal | arm64 | sh tools/tests/HB-APP-firefox-1-angle-metal-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-CGDISPLAY-1 | arm64 | sh tools/tests/HB-APP-shared-cgdisplay-gate.sh --arch {ARCH}
