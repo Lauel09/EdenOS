@@ -236,3 +236,4 @@ tier1 | APP-VLC-8-video-frames | arm64 | sh tools/tests/HB-APP-vlc-8-video-frame
 tier1 | APP-SUBLIME-TEXT-8 | arm64 | sh tools/tests/HB-APP-sublime-text-8-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-65-coretext-baseline | arm64 | sh tools/tests/HB-P1-LIVE-65-coretext-baseline-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-64-attr-keys | arm64 | sh tools/tests/HB-P1-LIVE-64-attr-keys-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-TEXTKIT2-UIFOUNDATION-1 | arm64 | sh tools/tests/HB-APP-shared-textkit2-uifoundation-gate.sh --arch {ARCH}

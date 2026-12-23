@@ -280,4 +280,6 @@ UIF_EXTERN
 
 NS_ASSUME_NONNULL_END
 
+#import "NSTextKit2.h"
+
 #endif /* EDEN_UIFOUNDATION_H */
