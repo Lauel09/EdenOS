@@ -225,3 +225,4 @@ tier1 | APP-SHARED-APPKIT-2 | arm64 | sh tools/tests/HB-APP-shared-appkit-2-gate
 tier1 | P2-LIVE-58-60-62-input-wm | arm64 | sh tools/tests/HB-P2-LIVE-58-60-62-input-wm-gate.sh --arch {ARCH}
 tier0 | UNIT-DESKTOP-STRESS-P2-LIVE-52 | host | sh tools/tests/HB-P2-LIVE-52-desktop-stress-gate.sh --self-test
 tier2 | P2-LIVE-52-desktop-stress | arm64 | sh tools/tests/HB-P2-LIVE-52-desktop-stress-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-63-menubar-dispatch | arm64 | sh tools/tests/HB-P1-LIVE-63-menubar-dispatch-gate.sh --arch {ARCH}

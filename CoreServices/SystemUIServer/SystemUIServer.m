@@ -56,6 +56,7 @@
 #include "../../include/eden/HarmonyMetrics.h"
 #include "../../include/eden/SurfaceBackBuffer.h"
 #include "StatusBarIPC.h"
+#include "MenuActionDispatch.h"
 
 #ifndef SUI_ACT_ACTIVATE_MENU_ROW
 #define SUI_ACT_ACTIVATE_MENU_ROW 12u
@@ -110,6 +111,8 @@ typedef struct sui_client_item {
 } sui_client_item_t;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static IOHIDEventSystemClientRef g_hid_client = NULL;
+static volatile sig_atomic_t g_dispatching_synth_key = 0;
 static sui_client_item_t g_items[SUI_MAX_CLIENT_ITEMS];
 static uint32_t g_next_item_id = 1;
 static volatile sig_atomic_t g_stop = 0;
@@ -3200,7 +3203,23 @@ static int sui_launch_or_focus_settings(const char *const *candidates) {
     return sui_spawn_app_async(candidates);
 }
 
-static int sui_execute_menu_action(int menu_idx, const char *label, int is_submenu) {
+static int sui_hid_emit_key_event(uint32_t usage_page, uint32_t usage, int down, void *ctx) {
+    IOHIDEventSystemClientRef client = (IOHIDEventSystemClientRef)ctx;
+    if (!client)
+        return 0;
+    uint64_t ts = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    IOHIDEventRef ev = IOHIDEventCreateKeyboardEvent(kCFAllocatorDefault, ts, usage_page, usage,
+                                                     down ? true : false, 0);
+    if (!ev)
+        return 0;
+    IOHIDEventSystemClientDispatchEvent(client, ev);
+    CFRelease(ev);
+    usleep(8000);
+    return 1;
+}
+
+static int sui_execute_menu_action(int menu_idx, const char *label, const char *shortcut,
+                                   int is_submenu) {
     if (!label || !label[0])
         return -1;
     static const char *const kSystemSettingsPaths[] = {
@@ -3232,6 +3251,28 @@ static int sui_execute_menu_action(int menu_idx, const char *label, int is_subme
         if (strcmp(label, "Alacritty.app") == 0) {
             return sui_spawn_app_async(kAlacrittyPaths);
         }
+    }
+
+    sui_menu_hid_action_t act;
+    if (sui_menu_lookup_hid_action(menu_idx, label, shortcut, is_submenu, &act)) {
+        pthread_mutex_lock(&g_lock);
+        IOHIDEventSystemClientRef client = g_hid_client;
+        if (client != NULL)
+            CFRetain(client);
+        pthread_mutex_unlock(&g_lock);
+        if (client == NULL) {
+            fprintf(stderr, "SYSTEMUISERVER: menu action '%s' skipped (no HID client)\n", label);
+            return -1;
+        }
+        g_dispatching_synth_key = 1;
+        int ok = sui_menu_dispatch_hid_sequence(&act, sui_hid_emit_key_event, client);
+        g_dispatching_synth_key = 0;
+        CFRelease(client);
+        fprintf(stderr,
+                "SYSTEMUISERVER: dispatched menu action '%s' -> hid_usage=0x%02x mods=0x%x\n",
+                label, act.usage, act.mods);
+        fflush(stderr);
+        return ok ? 0 : -1;
     }
     return 0;
 }
@@ -3905,6 +3946,7 @@ static void *sui_ipc_thread(void *arg) {
                 pthread_mutex_unlock(&g_lock);
             } else if (req->action == SUI_ACT_ACTIVATE_MENU_ROW) {
                 char act_label[40] = "";
+                char act_shortcut[16] = "";
                 int act_menu = -1;
                 pthread_mutex_lock(&g_lock);
                 int row = (int)req->arg1;
@@ -3914,6 +3956,8 @@ static void *sui_ipc_thread(void *arg) {
                     act_menu = g_active_menu_idx;
                     strncpy(act_label, g_menu_rows[row].label, sizeof(act_label) - 1);
                     act_label[sizeof(act_label) - 1] = '\0';
+                    strncpy(act_shortcut, g_menu_rows[row].shortcut, sizeof(act_shortcut) - 1);
+                    act_shortcut[sizeof(act_shortcut) - 1] = '\0';
                     fprintf(stderr, "SYSTEMUISERVER: ipc activated menu item='%s'\n", act_label);
                     sui_close_menu_locked(1);
                 } else {
@@ -3921,7 +3965,7 @@ static void *sui_ipc_thread(void *arg) {
                 }
                 pthread_mutex_unlock(&g_lock);
                 if (act_menu >= 0 && act_label[0])
-                    rep.status = sui_execute_menu_action(act_menu, act_label, 0);
+                    rep.status = sui_execute_menu_action(act_menu, act_label, act_shortcut, 0);
             } else {
                 rep.status = -1;
             }
@@ -4073,6 +4117,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
 
     uint32_t etype = (uint32_t)IOHIDEventGetType(event);
     if (etype == kIOHIDEventTypeKeyboard) {
+        if (g_dispatching_synth_key)
+            return;
         int64_t usage = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsage);
         int64_t down = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardDown);
         /* Escape key (HID Usage 0x29) dismisses any open menu, submenu, and popover cleanly */
@@ -4198,6 +4244,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
 
     if (left_up) {
         char act_label[40] = "";
+        char act_shortcut[16] = "";
         int act_menu_idx = -1;
         int act_is_sub = 0;
         pthread_mutex_lock(&g_lock);
@@ -4211,6 +4258,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                     act_is_sub = 1;
                     strncpy(act_label, g_submenu_rows[sub_r].label, sizeof(act_label) - 1);
                     act_label[sizeof(act_label) - 1] = '\0';
+                    strncpy(act_shortcut, g_submenu_rows[sub_r].shortcut, sizeof(act_shortcut) - 1);
+                    act_shortcut[sizeof(act_shortcut) - 1] = '\0';
                     fprintf(stderr, "SYSTEMUISERVER: activated submenu item='%s'\n", act_label);
                 }
                 sui_close_menu_locked(1);
@@ -4219,6 +4268,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                     act_menu_idx = g_active_menu_idx;
                     strncpy(act_label, g_menu_rows[menu_r].label, sizeof(act_label) - 1);
                     act_label[sizeof(act_label) - 1] = '\0';
+                    strncpy(act_shortcut, g_menu_rows[menu_r].shortcut, sizeof(act_shortcut) - 1);
+                    act_shortcut[sizeof(act_shortcut) - 1] = '\0';
                     fprintf(stderr, "SYSTEMUISERVER: activated menu item='%s'\n", act_label);
                 }
                 sui_close_menu_locked(1);
@@ -4232,7 +4283,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         }
         pthread_mutex_unlock(&g_lock);
         if (act_menu_idx >= 0 && act_label[0])
-            (void)sui_execute_menu_action(act_menu_idx, act_label, act_is_sub);
+            (void)sui_execute_menu_action(act_menu_idx, act_label, act_shortcut, act_is_sub);
         return;
     }
 
@@ -4315,6 +4366,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
 
     {
         char act_label[40] = "";
+        char act_shortcut[16] = "";
         int act_menu_idx = -1;
         int act_is_sub = 0;
         int menu_handled = 0;
@@ -4327,6 +4379,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                     act_is_sub = 1;
                     strncpy(act_label, g_submenu_rows[sub_r].label, sizeof(act_label) - 1);
                     act_label[sizeof(act_label) - 1] = '\0';
+                    strncpy(act_shortcut, g_submenu_rows[sub_r].shortcut, sizeof(act_shortcut) - 1);
+                    act_shortcut[sizeof(act_shortcut) - 1] = '\0';
                     fprintf(stderr, "SYSTEMUISERVER: clicked submenu item='%s'\n", act_label);
                 }
                 sui_close_menu_locked(1);
@@ -4341,6 +4395,9 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                             act_menu_idx = g_active_menu_idx;
                             strncpy(act_label, g_menu_rows[menu_r].label, sizeof(act_label) - 1);
                             act_label[sizeof(act_label) - 1] = '\0';
+                            strncpy(act_shortcut, g_menu_rows[menu_r].shortcut,
+                                    sizeof(act_shortcut) - 1);
+                            act_shortcut[sizeof(act_shortcut) - 1] = '\0';
                             fprintf(stderr, "SYSTEMUISERVER: clicked menu item='%s'\n", act_label);
                         }
                         sui_close_menu_locked(1);
@@ -4375,7 +4432,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         }
         pthread_mutex_unlock(&g_lock);
         if (act_menu_idx >= 0 && act_label[0])
-            (void)sui_execute_menu_action(act_menu_idx, act_label, act_is_sub);
+            (void)sui_execute_menu_action(act_menu_idx, act_label, act_shortcut, act_is_sub);
         if (menu_handled)
             return;
     }
@@ -4857,6 +4914,9 @@ int main(int argc, char **argv) {
     IOHIDEventSystemClientRef hid = IOHIDEventSystemClientCreateWithType(
         kCFAllocatorDefault, kIOHIDEventSystemClientTypeMonitor, NULL);
     if (hid != NULL) {
+        pthread_mutex_lock(&g_lock);
+        g_hid_client = hid;
+        pthread_mutex_unlock(&g_lock);
         IOHIDEventSystemClientRegisterEventCallback(hid, sui_hid_cb, NULL, NULL);
         IOHIDEventSystemClientScheduleWithRunLoop(hid, CFRunLoopGetCurrent(),
                                                   kCFRunLoopDefaultMode);
@@ -4990,6 +5050,9 @@ int main(int argc, char **argv) {
     }
 
     if (hid != NULL) {
+        pthread_mutex_lock(&g_lock);
+        g_hid_client = NULL;
+        pthread_mutex_unlock(&g_lock);
         IOHIDEventSystemClientUnscheduleWithRunLoop(hid, CFRunLoopGetCurrent(),
                                                     kCFRunLoopDefaultMode);
         CFRelease(hid);
