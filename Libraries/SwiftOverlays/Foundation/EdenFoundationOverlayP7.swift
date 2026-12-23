@@ -289,6 +289,91 @@ extension String : _ObjectiveCBridgeable {
   }
 }
 
+private func _eden_nsnumber_exact_signed<T: FixedWidthInteger & SignedInteger>(_ x: NSNumber) -> T? {
+  let t = x.objCType.pointee
+  if t == 100 /* 'd' */ {
+    return T(exactly: x.doubleValue)
+  }
+  if t == 102 /* 'f' */ {
+    return T(exactly: x.floatValue)
+  }
+  if t == 81 /* 'Q' */ || t == 76 /* 'L' */ {
+    return T(exactly: x.uint64Value)
+  }
+  return T(exactly: x.int64Value)
+}
+
+private func _eden_nsnumber_exact_unsigned<T: FixedWidthInteger & UnsignedInteger>(_ x: NSNumber) -> T? {
+  let t = x.objCType.pointee
+  if t == 100 /* 'd' */ {
+    return T(exactly: x.doubleValue)
+  }
+  if t == 102 /* 'f' */ {
+    return T(exactly: x.floatValue)
+  }
+  if t == 81 /* 'Q' */ || t == 76 /* 'L' */ {
+    return T(exactly: x.uint64Value)
+  }
+  return T(exactly: x.int64Value)
+}
+
+private func _eden_nsnumber_exact_double(_ x: NSNumber) -> Double? {
+  let t = x.objCType.pointee
+  if t == 100 /* 'd' */ {
+    return x.doubleValue
+  }
+  if t == 102 /* 'f' */ {
+    return Double(x.floatValue)
+  }
+  if t == 81 /* 'Q' */ || t == 76 /* 'L' */ {
+    return Double(exactly: x.uint64Value)
+  }
+  return Double(exactly: x.int64Value)
+}
+
+private func _eden_nsnumber_exact_float(_ x: NSNumber) -> Float? {
+  let t = x.objCType.pointee
+  if t == 102 /* 'f' */ {
+    return x.floatValue
+  }
+  if t == 100 /* 'd' */ {
+    let d = x.doubleValue
+    if d.isNaN { return Float.nan }
+    if d.isInfinite { return d.sign == .minus ? -Float.infinity : Float.infinity }
+    return Float(exactly: d)
+  }
+  if t == 81 /* 'Q' */ || t == 76 /* 'L' */ {
+    return Float(exactly: x.uint64Value)
+  }
+  return Float(exactly: x.int64Value)
+}
+
+private func _eden_nsnumber_exact_bool(_ x: NSNumber) -> Bool? {
+  let t = x.objCType.pointee
+  if t == 100 /* 'd' */ {
+    let d = x.doubleValue
+    if d == 0.0 { return false }
+    if d == 1.0 { return true }
+    return nil
+  }
+  if t == 102 /* 'f' */ {
+    let f = x.floatValue
+    if f == 0.0 { return false }
+    if f == 1.0 { return true }
+    return nil
+  }
+  if t == 81 /* 'Q' */ || t == 76 /* 'L' */ {
+    let u = x.uint64Value
+    if u == 0 { return false }
+    if u == 1 { return true }
+    return nil
+  }
+  let v = x.int64Value
+  if v == 0 { return false }
+  if v == 1 { return true }
+  return nil
+}
+
 extension Int : _ObjectiveCBridgeable {
   public static func _getObjectiveCType() -> Any.Type {
     return NSNumber.self
@@ -299,12 +384,12 @@ extension Int : _ObjectiveCBridgeable {
   }
 
   public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout Int?) {
-    result = Int(_eden_nsnumber_to_long_long(x))
+    result = Int(truncatingIfNeeded: _eden_nsnumber_to_long_long(x))
   }
 
   public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout Int?) -> Bool {
-    if _eden_is_nsnumber(x) != 0 {
-      result = Int(_eden_nsnumber_to_long_long(x))
+    if _eden_is_nsnumber(x) != 0, let v: Int = _eden_nsnumber_exact_signed(x) {
+      result = v
       return true
     }
     return false
@@ -312,55 +397,350 @@ extension Int : _ObjectiveCBridgeable {
 
   public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Int {
     guard let x = source else { return 0 }
-    return Int(_eden_nsnumber_to_long_long(x))
+    return Int(truncatingIfNeeded: _eden_nsnumber_to_long_long(x))
   }
 }
 
-extension UInt {
+extension UInt : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
   public func _bridgeToObjectiveC() -> NSNumber {
     return _eden_nsnumber_from_unsigned_long_long(UInt64(self))
   }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout UInt?) {
+    result = UInt(truncatingIfNeeded: x.uint64Value)
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout UInt?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v: UInt = _eden_nsnumber_exact_unsigned(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt {
+    guard let x = source else { return 0 }
+    return UInt(truncatingIfNeeded: x.uint64Value)
+  }
 }
 
-extension Bool {
+extension Bool : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
   public func _bridgeToObjectiveC() -> NSNumber {
     return _eden_nsnumber_from_bool(self ? 1 : 0)
   }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout Bool?) {
+    result = x.boolValue
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout Bool?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v = _eden_nsnumber_exact_bool(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Bool {
+    guard let x = source else { return false }
+    return x.boolValue
+  }
 }
 
-extension Double {
+extension Double : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
   public func _bridgeToObjectiveC() -> NSNumber {
     return _eden_nsnumber_from_double(self)
   }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout Double?) {
+    result = x.doubleValue
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout Double?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v = _eden_nsnumber_exact_double(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Double {
+    guard let x = source else { return 0.0 }
+    return x.doubleValue
+  }
 }
 
-extension Float {
+extension Float : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
   public func _bridgeToObjectiveC() -> NSNumber {
     return _eden_nsnumber_from_float(self)
   }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout Float?) {
+    result = x.floatValue
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout Float?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v = _eden_nsnumber_exact_float(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Float {
+    guard let x = source else { return 0.0 }
+    return x.floatValue
+  }
 }
 
-extension Int64 {
+extension Int64 : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
   public func _bridgeToObjectiveC() -> NSNumber {
     return _eden_nsnumber_from_long_long(self)
   }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout Int64?) {
+    result = x.int64Value
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout Int64?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v: Int64 = _eden_nsnumber_exact_signed(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Int64 {
+    guard let x = source else { return 0 }
+    return x.int64Value
+  }
 }
 
-extension UInt64 {
+extension UInt64 : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
   public func _bridgeToObjectiveC() -> NSNumber {
     return _eden_nsnumber_from_unsigned_long_long(self)
   }
-}
 
-extension Int32 {
-  public func _bridgeToObjectiveC() -> NSNumber {
-    return _eden_nsnumber_from_long_long(Int64(self))
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout UInt64?) {
+    result = x.uint64Value
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout UInt64?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v: UInt64 = _eden_nsnumber_exact_unsigned(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt64 {
+    guard let x = source else { return 0 }
+    return x.uint64Value
   }
 }
 
-extension UInt32 {
+extension Int32 : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_long_long(Int64(self))
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout Int32?) {
+    result = x.int32Value
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout Int32?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v: Int32 = _eden_nsnumber_exact_signed(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Int32 {
+    guard let x = source else { return 0 }
+    return x.int32Value
+  }
+}
+
+extension UInt32 : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
   public func _bridgeToObjectiveC() -> NSNumber {
     return _eden_nsnumber_from_unsigned_long_long(UInt64(self))
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout UInt32?) {
+    result = x.uint32Value
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout UInt32?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v: UInt32 = _eden_nsnumber_exact_unsigned(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt32 {
+    guard let x = source else { return 0 }
+    return x.uint32Value
+  }
+}
+
+extension Int16 : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_long_long(Int64(self))
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout Int16?) {
+    result = x.int16Value
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout Int16?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v: Int16 = _eden_nsnumber_exact_signed(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Int16 {
+    guard let x = source else { return 0 }
+    return x.int16Value
+  }
+}
+
+extension UInt16 : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_unsigned_long_long(UInt64(self))
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout UInt16?) {
+    result = x.uint16Value
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout UInt16?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v: UInt16 = _eden_nsnumber_exact_unsigned(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt16 {
+    guard let x = source else { return 0 }
+    return x.uint16Value
+  }
+}
+
+extension Int8 : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_long_long(Int64(self))
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout Int8?) {
+    result = x.int8Value
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout Int8?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v: Int8 = _eden_nsnumber_exact_signed(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> Int8 {
+    guard let x = source else { return 0 }
+    return x.int8Value
+  }
+}
+
+extension UInt8 : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSNumber.self
+  }
+
+  public func _bridgeToObjectiveC() -> NSNumber {
+    return _eden_nsnumber_from_unsigned_long_long(UInt64(self))
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSNumber, result: inout UInt8?) {
+    result = x.uint8Value
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSNumber, result: inout UInt8?) -> Bool {
+    if _eden_is_nsnumber(x) != 0, let v: UInt8 = _eden_nsnumber_exact_unsigned(x) {
+      result = v
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt8 {
+    guard let x = source else { return 0 }
+    return x.uint8Value
+  }
+}
+
+// MARK: - NSNumber literal initializers
+
+extension NSNumber {
+  @_silgen_name("$sSo8NSNumberC10FoundationE14booleanLiteralABSb_tcfC")
+  public static func _eden_init_booleanLiteral(_ value: Bool) -> NSNumber {
+    return _eden_nsnumber_from_bool(value ? 1 : 0)
+  }
+
+  @_silgen_name("$sSo8NSNumberC10FoundationE14integerLiteralABSi_tcfC")
+  public static func _eden_init_integerLiteral(_ value: Int) -> NSNumber {
+    return _eden_nsnumber_from_long_long(Int64(value))
+  }
+
+  @_silgen_name("$sSo8NSNumberC10FoundationE12floatLiteralABSd_tcfC")
+  public static func _eden_init_floatLiteral(_ value: Double) -> NSNumber {
+    return _eden_nsnumber_from_double(value)
   }
 }
 
