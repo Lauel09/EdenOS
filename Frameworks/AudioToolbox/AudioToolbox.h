@@ -519,22 +519,27 @@ enum {
 };
 
 enum {
-    kAudioUnitProperty_MakeConnection        = 1,
-    kAudioUnitProperty_SampleRate            = 2,
-    kAudioUnitProperty_StreamFormat          = 8,
-    kAudioUnitProperty_ElementCount          = 11,
-    kAudioUnitProperty_MaximumFramesPerSlice = 14,
-    kAudioUnitProperty_SetRenderCallback     = 23,
-    kAudioOutputUnitProperty_CurrentDevice   = 2000,
-    kAudioOutputUnitProperty_EnableIO        = 2003,
+    kAudioUnitProperty_MakeConnection         = 1,
+    kAudioUnitProperty_SampleRate             = 2,
+    kAudioUnitProperty_StreamFormat           = 8,
+    kAudioUnitProperty_ElementCount           = 11,
+    kAudioUnitProperty_Latency                = 12,
+    kAudioUnitProperty_SupportedNumChannels   = 13,
+    kAudioUnitProperty_MaximumFramesPerSlice  = 14,
+    kAudioUnitProperty_AudioChannelLayout     = 19,
+    kAudioUnitProperty_SetRenderCallback      = 23,
+    kAudioOutputUnitProperty_CurrentDevice    = 2000,
+    kAudioOutputUnitProperty_ChannelMap       = 2002,
+    kAudioOutputUnitProperty_EnableIO         = 2003,
     kAudioOutputUnitProperty_SetInputCallback = 2005,
-    kAudioOutputUnitProperty_HasIO           = 2006
+    kAudioOutputUnitProperty_HasIO            = 2006
 };
 
 enum {
     kMultiChannelMixerParam_Volume = 0,
     kMultiChannelMixerParam_Enable = 1,
-    kMultiChannelMixerParam_Pan    = 2
+    kMultiChannelMixerParam_Pan    = 2,
+    kHALOutputParam_Volume         = 14
 };
 
 typedef OSStatus (*AURenderCallback)(

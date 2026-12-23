@@ -153,6 +153,8 @@ static inline float atomic_load_f32(const _Atomic uint32_t *src) {
 
 typedef struct {
     AudioStreamBasicDescription format;
+    AudioChannelLayout         *channel_layout;
+    UInt32                      channel_layout_size;
     AURenderCallbackStruct      callback;
     AudioUnitConnection         connection;
     _Atomic uint32_t            volume_bits;
@@ -190,6 +192,8 @@ struct ComponentInstanceRecord {
     UInt32                      enable_io_input;
     UInt32                      enable_io_output;
     AURenderCallbackStruct      input_callback;
+    SInt32                      channel_map[AU_MAX_CHANNELS];
+    UInt32                      channel_map_count;
 
     /* Buses */
     UInt32                      input_bus_count;
@@ -428,9 +432,21 @@ static OSStatus au_hal_ioproc(AudioObjectID inDevice,
     }
 
     au_fire_notifies(au, kAudioUnitRenderAction_PostRender, &ts, 0, nframes, abl);
+    Float32 vol = atomic_load_f32(&au->out_bus[0].volume_bits);
+    if (vol < 0.0f) vol = 0.0f;
+    UInt32 cmap_cnt = au->channel_map_count;
     for (UInt32 f = 0; f < nframes; f++) {
         for (UInt32 c = 0; c < hal_ch; c++) {
-            dst[f * hal_ch + c] = read_bus_sample(in_fmt, abl, c, f);
+            float s = 0.0f;
+            if (cmap_cnt > 0) {
+                SInt32 mapped = (c < cmap_cnt) ? au->channel_map[c] : -1;
+                if (mapped >= 0) {
+                    s = read_bus_sample(in_fmt, abl, (UInt32)mapped, f);
+                }
+            } else {
+                s = read_bus_sample(in_fmt, abl, c, f);
+            }
+            dst[f * hal_ch + c] = s * vol;
         }
     }
     return noErr;
@@ -564,6 +580,16 @@ OSStatus AudioComponentInstanceDispose(AudioComponentInstance inInstance) {
         AudioOutputUnitStop(au);
     }
     AudioUnitUninitialize(au);
+    for (UInt32 i = 0; i < AU_MAX_BUSES; i++) {
+        free(au->in_bus[i].channel_layout);
+        au->in_bus[i].channel_layout = NULL;
+        au->in_bus[i].channel_layout_size = 0;
+    }
+    for (UInt32 i = 0; i < 2; i++) {
+        free(au->out_bus[i].channel_layout);
+        au->out_bus[i].channel_layout = NULL;
+        au->out_bus[i].channel_layout_size = 0;
+    }
     pthread_mutex_destroy(&au->lock);
     free(au);
     return noErr;
@@ -764,15 +790,49 @@ OSStatus AudioUnitRemovePropertyListenerWithUserData(AudioUnit inUnit,
 
 /* ---- Properties ---- */
 
+static AudioChannelLayoutTag au_default_channel_layout_tag(UInt32 ch) {
+    switch (ch) {
+        case 1:  return kAudioChannelLayoutTag_Mono;
+        case 2:  return kAudioChannelLayoutTag_Stereo;
+        case 4:  return kAudioChannelLayoutTag_Quadraphonic;
+        case 6:  return kAudioChannelLayoutTag_MPEG_5_1_A;
+        case 8:  return kAudioChannelLayoutTag_MPEG_7_1_A;
+        default: return kAudioChannelLayoutTag_Unknown | (ch & 0xFFFFU);
+    }
+}
+
+static au_bus_t *au_get_bus(struct ComponentInstanceRecord *au,
+                            AudioUnitScope inScope,
+                            AudioUnitElement inElement,
+                            OSStatus *outErr) {
+    if (inScope == kAudioUnitScope_Input) {
+        if (inElement >= au->input_bus_count) {
+            *outErr = kAudioUnitErr_InvalidElement;
+            return NULL;
+        }
+        *outErr = noErr;
+        return &au->in_bus[inElement];
+    }
+    if (inScope == kAudioUnitScope_Output) {
+        if (inElement >= au->output_bus_count) {
+            *outErr = kAudioUnitErr_InvalidElement;
+            return NULL;
+        }
+        *outErr = noErr;
+        return &au->out_bus[inElement];
+    }
+    *outErr = kAudioUnitErr_InvalidScope;
+    return NULL;
+}
+
 OSStatus AudioUnitGetPropertyInfo(AudioUnit inUnit,
                                   AudioUnitPropertyID inID,
                                   AudioUnitScope inScope,
                                   AudioUnitElement inElement,
                                   UInt32 *outDataSize,
                                   Boolean *outWritable) {
-    (void)inScope;
-    (void)inElement;
     if (!inUnit) return kAudioUnitErr_InvalidParameter;
+    struct ComponentInstanceRecord *au = inUnit;
     UInt32 sz = 0;
     Boolean wr = 0;
 
@@ -782,22 +842,55 @@ OSStatus AudioUnitGetPropertyInfo(AudioUnit inUnit,
         case kAudioUnitProperty_SampleRate:
             sz = sizeof(Float64); wr = 1; break;
         case kAudioUnitProperty_ElementCount:
-            sz = sizeof(UInt32); wr = au_is_mixer_unit(inUnit) ? 1 : 0; break;
+            sz = sizeof(UInt32); wr = au_is_mixer_unit(au) ? 1 : 0; break;
+        case kAudioUnitProperty_Latency:
+            if (inScope != kAudioUnitScope_Global) return kAudioUnitErr_InvalidScope;
+            if (inElement != 0) return kAudioUnitErr_InvalidElement;
+            sz = sizeof(Float64); wr = 0; break;
         case kAudioUnitProperty_MaximumFramesPerSlice:
             sz = sizeof(UInt32); wr = 1; break;
+        case kAudioUnitProperty_AudioChannelLayout: {
+            pthread_mutex_lock(&au->lock);
+            OSStatus berr = noErr;
+            au_bus_t *bus = au_get_bus(au, inScope, inElement, &berr);
+            if (!bus) {
+                pthread_mutex_unlock(&au->lock);
+                return berr;
+            }
+            sz = bus->channel_layout ? bus->channel_layout_size : (UInt32)sizeof(AudioChannelLayout);
+            wr = 1;
+            pthread_mutex_unlock(&au->lock);
+            break;
+        }
         case kAudioUnitProperty_SetRenderCallback:
             sz = sizeof(AURenderCallbackStruct); wr = 1; break;
         case kAudioUnitProperty_MakeConnection:
             sz = sizeof(AudioUnitConnection); wr = 1; break;
         case kAudioOutputUnitProperty_CurrentDevice:
-            if (!au_is_output_unit(inUnit)) return kAudioUnitErr_InvalidProperty;
+            if (!au_is_output_unit(au)) return kAudioUnitErr_InvalidProperty;
             sz = sizeof(AudioDeviceID); wr = 1; break;
+        case kAudioOutputUnitProperty_ChannelMap: {
+            if (!au_is_output_unit(au) && !au_is_converter_unit(au)) {
+                return kAudioUnitErr_InvalidProperty;
+            }
+            if (inScope != kAudioUnitScope_Output && inScope != kAudioUnitScope_Input) {
+                return kAudioUnitErr_InvalidScope;
+            }
+            if (inElement != 0) return kAudioUnitErr_InvalidElement;
+            pthread_mutex_lock(&au->lock);
+            UInt32 ch = au->channel_map_count ? au->channel_map_count
+                      : (au->out_bus[0].format.mChannelsPerFrame ? au->out_bus[0].format.mChannelsPerFrame : 2U);
+            sz = ch * (UInt32)sizeof(SInt32);
+            wr = 1;
+            pthread_mutex_unlock(&au->lock);
+            break;
+        }
         case kAudioOutputUnitProperty_EnableIO:
         case kAudioOutputUnitProperty_HasIO:
-            if (!au_is_output_unit(inUnit)) return kAudioUnitErr_InvalidProperty;
+            if (!au_is_output_unit(au)) return kAudioUnitErr_InvalidProperty;
             sz = sizeof(UInt32); wr = (inID == kAudioOutputUnitProperty_EnableIO) ? 1 : 0; break;
         case kAudioOutputUnitProperty_SetInputCallback:
-            if (!au_is_output_unit(inUnit)) return kAudioUnitErr_InvalidProperty;
+            if (!au_is_output_unit(au)) return kAudioUnitErr_InvalidProperty;
             sz = sizeof(AURenderCallbackStruct); wr = 1; break;
         default:
             return kAudioUnitErr_InvalidProperty;
@@ -851,17 +944,80 @@ OSStatus AudioUnitGetProperty(AudioUnit inUnit,
             *ioDataSize = sizeof(UInt32);
             break;
         }
+        case kAudioUnitProperty_Latency:
+            if (inScope != kAudioUnitScope_Global) { st = kAudioUnitErr_InvalidScope; break; }
+            if (inElement != 0) { st = kAudioUnitErr_InvalidElement; break; }
+            if (*ioDataSize < sizeof(Float64)) { st = kAudioUnitErr_InvalidPropertyValue; break; }
+            *(Float64 *)outData = 0.0;
+            *ioDataSize = sizeof(Float64);
+            break;
         case kAudioUnitProperty_MaximumFramesPerSlice:
             if (*ioDataSize < sizeof(UInt32)) { st = kAudioUnitErr_InvalidPropertyValue; break; }
             *(UInt32 *)outData = au->max_frames;
             *ioDataSize = sizeof(UInt32);
             break;
+        case kAudioUnitProperty_AudioChannelLayout: {
+            OSStatus berr = noErr;
+            au_bus_t *bus = au_get_bus(au, inScope, inElement, &berr);
+            if (!bus) { st = berr; break; }
+            const UInt32 hdr_sz = (UInt32)offsetof(AudioChannelLayout, mChannelDescriptions);
+            if (bus->channel_layout) {
+                UInt32 min_sz = (bus->channel_layout->mChannelLayoutTag ==
+                                 kAudioChannelLayoutTag_UseChannelDescriptions)
+                                    ? bus->channel_layout_size
+                                    : hdr_sz;
+                if (*ioDataSize < min_sz) {
+                    st = kAudioUnitErr_InvalidPropertyValue;
+                    break;
+                }
+                UInt32 copy_sz = (*ioDataSize < bus->channel_layout_size)
+                                     ? *ioDataSize
+                                     : bus->channel_layout_size;
+                memcpy(outData, bus->channel_layout, copy_sz);
+                *ioDataSize = copy_sz;
+            } else {
+                if (*ioDataSize < hdr_sz) {
+                    st = kAudioUnitErr_InvalidPropertyValue;
+                    break;
+                }
+                UInt32 out_sz = (*ioDataSize >= sizeof(AudioChannelLayout))
+                                    ? (UInt32)sizeof(AudioChannelLayout)
+                                    : hdr_sz;
+                memset(outData, 0, out_sz);
+                AudioChannelLayout *acl = (AudioChannelLayout *)outData;
+                UInt32 ch = bus->format.mChannelsPerFrame ? bus->format.mChannelsPerFrame : 2U;
+                acl->mChannelLayoutTag = au_default_channel_layout_tag(ch);
+                *ioDataSize = out_sz;
+            }
+            break;
+        }
         case kAudioOutputUnitProperty_CurrentDevice:
             if (!au_is_output_unit(au)) { st = kAudioUnitErr_InvalidProperty; break; }
             if (*ioDataSize < sizeof(AudioDeviceID)) { st = kAudioUnitErr_InvalidPropertyValue; break; }
             *(AudioDeviceID *)outData = au->device_id;
             *ioDataSize = sizeof(AudioDeviceID);
             break;
+        case kAudioOutputUnitProperty_ChannelMap: {
+            if (!au_is_output_unit(au) && !au_is_converter_unit(au)) {
+                st = kAudioUnitErr_InvalidProperty; break;
+            }
+            if (inScope != kAudioUnitScope_Output && inScope != kAudioUnitScope_Input) {
+                st = kAudioUnitErr_InvalidScope; break;
+            }
+            if (inElement != 0) { st = kAudioUnitErr_InvalidElement; break; }
+            UInt32 ch = au->channel_map_count ? au->channel_map_count
+                      : (au->out_bus[0].format.mChannelsPerFrame ? au->out_bus[0].format.mChannelsPerFrame : 2U);
+            UInt32 need = ch * (UInt32)sizeof(SInt32);
+            if (*ioDataSize < need) { st = kAudioUnitErr_InvalidPropertyValue; break; }
+            SInt32 *dst = (SInt32 *)outData;
+            if (au->channel_map_count > 0) {
+                memcpy(dst, au->channel_map, need);
+            } else {
+                for (UInt32 i = 0; i < ch; i++) dst[i] = (SInt32)i;
+            }
+            *ioDataSize = need;
+            break;
+        }
         case kAudioOutputUnitProperty_EnableIO:
             if (!au_is_output_unit(au)) { st = kAudioUnitErr_InvalidProperty; break; }
             if (*ioDataSize < sizeof(UInt32)) { st = kAudioUnitErr_InvalidPropertyValue; break; }
@@ -954,12 +1110,47 @@ OSStatus AudioUnitSetProperty(AudioUnit inUnit,
             }
             break;
         }
+        case kAudioUnitProperty_Latency:
+            st = kAudioUnitErr_PropertyNotWritable;
+            break;
         case kAudioUnitProperty_MaximumFramesPerSlice:
             if (inScope != kAudioUnitScope_Global) { st = kAudioUnitErr_InvalidScope; break; }
             if (inElement != 0) { st = kAudioUnitErr_InvalidElement; break; }
             if (!inData || inDataSize < sizeof(UInt32)) { st = kAudioUnitErr_InvalidPropertyValue; break; }
             au->max_frames = *(const UInt32 *)inData;
             break;
+        case kAudioUnitProperty_AudioChannelLayout: {
+            OSStatus berr = noErr;
+            au_bus_t *bus = au_get_bus(au, inScope, inElement, &berr);
+            if (!bus) { st = berr; break; }
+            if (!inData || inDataSize == 0) {
+                free(bus->channel_layout);
+                bus->channel_layout = NULL;
+                bus->channel_layout_size = 0;
+                break;
+            }
+            const UInt32 hdr_sz = (UInt32)offsetof(AudioChannelLayout, mChannelDescriptions);
+            if (inDataSize < hdr_sz) {
+                st = kAudioUnitErr_InvalidPropertyValue; break;
+            }
+            const AudioChannelLayout *acl = (const AudioChannelLayout *)inData;
+            if (acl->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions) {
+                if (acl->mNumberChannelDescriptions > 64U) {
+                    st = kAudioUnitErr_InvalidPropertyValue; break;
+                }
+                UInt32 req_sz = hdr_sz + acl->mNumberChannelDescriptions * (UInt32)sizeof(AudioChannelDescription);
+                if (inDataSize < req_sz) {
+                    st = kAudioUnitErr_InvalidPropertyValue; break;
+                }
+            }
+            AudioChannelLayout *copy = (AudioChannelLayout *)malloc(inDataSize);
+            if (!copy) { st = kAudioUnitErr_FailedInitialization; break; }
+            memcpy(copy, inData, inDataSize);
+            free(bus->channel_layout);
+            bus->channel_layout = copy;
+            bus->channel_layout_size = inDataSize;
+            break;
+        }
         case kAudioUnitProperty_SetRenderCallback: {
             if (inElement >= au->input_bus_count) { st = kAudioUnitErr_InvalidElement; break; }
             if (!inData) {
@@ -986,6 +1177,29 @@ OSStatus AudioUnitSetProperty(AudioUnit inUnit,
             if (!inData || inDataSize < sizeof(AudioDeviceID)) { st = kAudioUnitErr_InvalidPropertyValue; break; }
             au->device_id = *(const AudioDeviceID *)inData;
             break;
+        case kAudioOutputUnitProperty_ChannelMap: {
+            if (!au_is_output_unit(au) && !au_is_converter_unit(au)) {
+                st = kAudioUnitErr_InvalidProperty; break;
+            }
+            if (inScope != kAudioUnitScope_Output && inScope != kAudioUnitScope_Input) {
+                st = kAudioUnitErr_InvalidScope; break;
+            }
+            if (inElement != 0) { st = kAudioUnitErr_InvalidElement; break; }
+            if (!inData || inDataSize == 0) {
+                au->channel_map_count = 0;
+                break;
+            }
+            if ((inDataSize % sizeof(SInt32)) != 0) {
+                st = kAudioUnitErr_InvalidPropertyValue; break;
+            }
+            UInt32 cnt = inDataSize / (UInt32)sizeof(SInt32);
+            if (cnt > AU_MAX_CHANNELS) {
+                st = kAudioUnitErr_InvalidPropertyValue; break;
+            }
+            memcpy(au->channel_map, inData, inDataSize);
+            au->channel_map_count = cnt;
+            break;
+        }
         case kAudioOutputUnitProperty_EnableIO:
             if (!au_is_output_unit(au)) { st = kAudioUnitErr_InvalidProperty; break; }
             if (!inData || inDataSize < sizeof(UInt32)) { st = kAudioUnitErr_InvalidPropertyValue; break; }
@@ -1027,7 +1241,7 @@ OSStatus AudioUnitSetProperty(AudioUnit inUnit,
     return st;
 }
 
-/* ---- Atomic Parameters (Mixer Volume/Enable/Pan & Varispeed Rate/Cents) ---- */
+/* ---- Atomic Parameters (HALOutput Volume, Mixer Volume/Enable/Pan & Varispeed Rate/Cents) ---- */
 
 OSStatus AudioUnitGetParameter(AudioUnit inUnit,
                                AudioUnitParameterID inID,
@@ -1047,6 +1261,15 @@ OSStatus AudioUnitGetParameter(AudioUnit inUnit,
             return noErr;
         }
         return kAudioUnitErr_InvalidParameter;
+    }
+
+    if (au_is_output_unit(au) && inID == kHALOutputParam_Volume) {
+        if (inScope != kAudioUnitScope_Global && inScope != kAudioUnitScope_Output) {
+            return kAudioUnitErr_InvalidScope;
+        }
+        if (inElement != 0) return kAudioUnitErr_InvalidElement;
+        *outValue = atomic_load_f32(&au->out_bus[0].volume_bits);
+        return noErr;
     }
 
     au_bus_t *bus = NULL;
@@ -1088,6 +1311,15 @@ OSStatus AudioUnitSetParameter(AudioUnit inUnit,
             return noErr;
         }
         return kAudioUnitErr_InvalidParameter;
+    }
+
+    if (au_is_output_unit(au) && inID == kHALOutputParam_Volume) {
+        if (inScope != kAudioUnitScope_Global && inScope != kAudioUnitScope_Output) {
+            return kAudioUnitErr_InvalidScope;
+        }
+        if (inElement != 0) return kAudioUnitErr_InvalidElement;
+        atomic_store_f32(&au->out_bus[0].volume_bits, inValue);
+        return noErr;
     }
 
     au_bus_t *bus = NULL;
