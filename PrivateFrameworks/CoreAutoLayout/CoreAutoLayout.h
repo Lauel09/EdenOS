@@ -213,6 +213,7 @@ CAL_EXTERN
 
 - (BOOL)removeConstraintWithMarker:(id)marker;
 - (BOOL)updateConstant:(double)newConstant forConstraintWithMarker:(id)marker;
+- (BOOL)updatePriority:(NSLayoutPriority)newPriority forConstraintWithMarker:(id)marker;
 
 /* Edit variables & stay constraints */
 - (BOOL)addEditVariable:(NSISVariable *)variable priority:(NSLayoutPriority)priority;
@@ -230,6 +231,7 @@ CAL_EXTERN
 - (BOOL)addLayoutConstraint:(NSLayoutConstraint *)constraint;
 - (BOOL)removeLayoutConstraint:(NSLayoutConstraint *)constraint;
 - (BOOL)updateConstantForLayoutConstraint:(NSLayoutConstraint *)constraint;
+- (BOOL)updatePriorityForLayoutConstraint:(NSLayoutConstraint *)constraint;
 
 /* Default per-item variable storage (minX, minY, width, height) for any object */
 - (NSISVariable *)minXVariableForItem:(id)item;

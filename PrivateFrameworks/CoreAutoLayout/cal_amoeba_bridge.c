@@ -382,6 +382,14 @@ cal_status_t cal_update_constant(cal_solver_t *s, cal_constraint_t cid, double n
     if (fabs(delta) <= CAL_ZERO_TOL) return CAL_OK;
 
     if (!slot->am_cons) {
+        int sat = 0;
+        if (slot->rel == CAL_EQ)       sat = (fabs(new_constant) <= 1e-6);
+        else if (slot->rel == CAL_LEQ) sat = (new_constant <= 1e-6);
+        else                           sat = (new_constant >= -1e-6);
+        if (!sat && slot->priority >= CAL_PRIORITY_REQUIRED) {
+            cal_set_error(s, "unsatisfiable constant constraint update");
+            return CAL_ERR_UNSATISFIABLE;
+        }
         slot->constant = new_constant;
         return CAL_OK;
     }
@@ -400,6 +408,46 @@ cal_status_t cal_update_constant(cal_solver_t *s, cal_constraint_t cid, double n
         return CAL_ERR_UNSATISFIABLE;
     }
     slot->constant = new_constant;
+    s->op_count++;
+    s->vars_dirty = 1;
+    return CAL_OK;
+}
+
+cal_status_t cal_set_priority(cal_solver_t *s, cal_constraint_t cid, float new_priority) {
+    if (!s || !s->am || cid == CAL_CONSTRAINT_NONE || cid >= s->cons_cap) {
+        return CAL_ERR_INVALID;
+    }
+    if (new_priority <= 0.0f || new_priority > CAL_PRIORITY_REQUIRED) {
+        return CAL_ERR_INVALID;
+    }
+    cal_cons_slot_t *slot = &s->cons[cid];
+    if (!slot->alive) return CAL_ERR_INVALID;
+    if (fabsf(slot->priority - new_priority) <= 1e-6f) return CAL_OK;
+
+    if (!slot->am_cons) {
+        if (new_priority >= CAL_PRIORITY_REQUIRED) {
+            int sat = 0;
+            if (slot->rel == CAL_EQ)       sat = (fabs(slot->constant) <= 1e-6);
+            else if (slot->rel == CAL_LEQ) sat = (slot->constant <= 1e-6);
+            else                           sat = (slot->constant >= -1e-6);
+            if (!sat) {
+                cal_set_error(s, "unsatisfiable constant constraint priority change");
+                return CAL_ERR_UNSATISFIABLE;
+            }
+        }
+        slot->priority = new_priority;
+        return CAL_OK;
+    }
+
+    am_Num strength = cal_priority_to_strength(new_priority);
+    int r = am_setstrength(slot->am_cons, strength);
+    if (r != AM_OK) {
+        am_updatevars(s->am);
+        s->vars_dirty = 0;
+        cal_set_error(s, "amoeba: priority update failed");
+        return (r == AM_UNSATISFIED || r == AM_UNBOUND) ? CAL_ERR_UNSATISFIABLE : CAL_ERR_INVALID;
+    }
+    slot->priority = new_priority;
     s->op_count++;
     s->vars_dirty = 1;
     return CAL_OK;

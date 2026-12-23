@@ -67,6 +67,7 @@ extern cal_status_t  cal_add_constraint(cal_solver_t *s,
                                         cal_constraint_t *out_cid);
 extern cal_status_t  cal_remove_constraint(cal_solver_t *s, cal_constraint_t cid);
 extern cal_status_t  cal_update_constant(cal_solver_t *s, cal_constraint_t cid, double new_constant);
+extern cal_status_t  cal_set_priority(cal_solver_t *s, cal_constraint_t cid, float new_priority);
 extern cal_status_t  cal_add_edit_var(cal_solver_t *s, cal_var_t v, float priority);
 extern cal_status_t  cal_suggest_value(cal_solver_t *s, cal_var_t v, double value);
 extern cal_status_t  cal_remove_edit_var(cal_solver_t *s, cal_var_t v);
@@ -484,6 +485,20 @@ static uint32_t gNextVarID = 1;
     return YES;
 }
 
+- (BOOL)updatePriority:(NSLayoutPriority)newPriority forConstraintWithMarker:(id)marker {
+    if (!marker) return NO;
+    _CALConstraintMeta *meta = [_markerToMeta objectForKey:marker];
+    if (!meta) return NO;
+    cal_status_t st = cal_set_priority(_solver, meta->cid, newPriority);
+    if (st != CAL_OK) {
+        NSString *err = [NSString stringWithUTF8String:cal_last_error(_solver)];
+        [self _recordInfeasibility:err marker:marker];
+        return NO;
+    }
+    meta->priority = newPriority;
+    return YES;
+}
+
 - (BOOL)addEditVariable:(NSISVariable *)variable priority:(NSLayoutPriority)priority {
     cal_var_t cv = [self _ensureCalVar:variable];
     if (cv == CAL_VAR_NONE) return NO;
@@ -677,6 +692,23 @@ static uint32_t gNextVarID = 1;
     NSISLinearExpression *expr = [constraint nsis_linearExpressionInEngine:self];
     double newConst = expr ? expr.constant : -(double)constraint.constant;
     return [self updateConstant:newConst forConstraintWithMarker:constraint];
+}
+
+- (BOOL)updatePriorityForLayoutConstraint:(NSLayoutConstraint *)constraint {
+    if (!constraint) return NO;
+    if ([constraint isKindOfClass:[NSContentSizeLayoutConstraint class]]) {
+        NSContentSizeLayoutConstraint *csc = (NSContentSizeLayoutConstraint *)constraint;
+        NSString *hugKey = [NSString stringWithFormat:@"csc-hug-%p", csc];
+        NSString *compKey = [NSString stringWithFormat:@"csc-comp-%p", csc];
+        BOOL ok1 = (csc.huggingPriority > 0.0)
+                   ? [self updatePriority:(NSLayoutPriority)csc.huggingPriority forConstraintWithMarker:hugKey]
+                   : NO;
+        BOOL ok2 = (csc.compressionResistancePriority > 0.0)
+                   ? [self updatePriority:(NSLayoutPriority)csc.compressionResistancePriority forConstraintWithMarker:compKey]
+                   : NO;
+        return ok1 || ok2;
+    }
+    return [self updatePriority:constraint.priority forConstraintWithMarker:constraint];
 }
 
 @end
@@ -1428,20 +1460,34 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
         _secondAttribute = (NSLayoutAttribute)[coder decodeIntegerForKey:@"NSSecondAttribute"];
         _multiplier      = [coder containsValueForKey:@"NSMultiplier"]
                            ? (CGFloat)[coder decodeDoubleForKey:@"NSMultiplier"] : 1.0;
+        double rawConst = 0.0;
+        if ([coder containsValueForKey:@"NSConstantV2"]) {
+            rawConst = [coder decodeDoubleForKey:@"NSConstantV2"];
+        } else if ([coder containsValueForKey:@"NSConstant"]) {
+            rawConst = [coder decodeDoubleForKey:@"NSConstant"];
+        }
         if ([coder containsValueForKey:@"NSSymbolicConstant"]) {
             NSString *sym = [coder decodeObjectForKey:@"NSSymbolicConstant"];
             if ([sym isEqualToString:@"NSSpace"]) {
-                _constant = kCALStandardSiblingSpacing;
+                BOOL isSuperview = (_firstItem && _secondItem &&
+                                    (cal_is_descendant(_firstItem, _secondItem) ||
+                                     cal_is_descendant(_secondItem, _firstItem)));
+                CGFloat baseSpace = isSuperview ? kCALStandardSuperviewSpacing
+                                                : kCALStandardSiblingSpacing;
+                double symMult = [coder containsValueForKey:@"NSSymbolicConstantMultiplier"]
+                                 ? [coder decodeDoubleForKey:@"NSSymbolicConstantMultiplier"] : 1.0;
+                _constant = (CGFloat)(baseSpace * symMult);
             } else {
-                _constant = (CGFloat)[coder decodeDoubleForKey:@"NSConstant"];
+                _constant = (CGFloat)rawConst;
             }
         } else {
-            _constant = (CGFloat)[coder decodeDoubleForKey:@"NSConstant"];
+            _constant = (CGFloat)rawConst;
         }
         _priority = [coder containsValueForKey:@"NSPriority"]
                     ? [coder decodeFloatForKey:@"NSPriority"] : NSLayoutPriorityRequired;
         if (_priority <= 0.0f) _priority = NSLayoutPriorityRequired;
-        _shouldBeArchived = YES;
+        _shouldBeArchived = [coder containsValueForKey:@"NSShouldBeArchived"]
+                            ? [coder decodeBoolForKey:@"NSShouldBeArchived"] : YES;
         _identifier = [[coder decodeObjectForKey:@"NSIdentifier"] copy];
     }
     return self;
@@ -1472,11 +1518,20 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
         [NSException raise:NSInvalidArgumentException
                     format:@"NSLayoutConstraint priority must be in (0, 1000], got %g", priority];
     }
-    if (_engine && ((_priority >= NSLayoutPriorityRequired) != (priority >= NSLayoutPriorityRequired))) {
-        [NSException raise:NSInternalInconsistencyException
-                    format:@"Cannot change priority between required and optional on an installed constraint"];
-    }
+    if (fabsf(_priority - priority) <= 1e-6f) return;
     _priority = priority;
+    NSISEngine *eng = _engine;
+    if (eng) {
+        [eng updatePriorityForLayoutConstraint:self];
+        SEL dirtySel = NSSelectorFromString(@"_edenConstraintConstantDidChange:");
+        id target = cal_view_for_item(_firstItem) ?: cal_view_for_item(_secondItem);
+        if (target && [target respondsToSelector:dirtySel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            [target performSelector:dirtySel withObject:self];
+#pragma clang diagnostic pop
+        }
+    }
 }
 
 - (void)setConstant:(CGFloat)constant {
