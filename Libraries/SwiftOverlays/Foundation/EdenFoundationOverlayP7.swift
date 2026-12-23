@@ -1376,3 +1376,256 @@ public func _convertErrorToNSError(_ error: Error) -> NSError {
   let dom = _eden_make_nsstring(error._domain)
   return _eden_nserror_create(dom, error._code, error._userInfo)
 }
+
+// MARK: - APP-SHARED-SWIFT-FOUNDATION-2: NSRange / Range<String.Index> & StringProtocol Overlay
+
+private func _eden_optional_locale_is_some(_ ptr: UnsafeRawPointer) -> Bool {
+  let meta = _eden_fe_locale_metadata(0)
+  let vwt = meta.load(fromByteOffset: -8, as: UnsafeRawPointer.self)
+  let getTag = unsafeBitCast(
+    vwt.load(fromByteOffset: 48, as: UnsafeRawPointer.self),
+    to: _EdenVWTGetEnumTagSinglePayloadFn.self
+  )
+  return getTag(ptr, 1, meta) == 0
+}
+
+private func _eden_optional_locale_to_nslocale(_ ptr: UnsafeRawPointer) -> NSLocale? {
+  if !_eden_optional_locale_is_some(ptr) {
+    return nil
+  }
+  return ptr.assumingMemoryBound(to: _EdenResilientProxy.self).pointee._eden_locale_bridgeToObjectiveC()
+}
+
+extension _EdenResilientProxy {
+  @_silgen_name("$s10Foundation12CharacterSetV19_bridgeToObjectiveCSo011NSCharacterC0CyF")
+  internal func _fe_charset_bridgeToObjectiveC() -> NSCharacterSet
+}
+
+private func _eden_range_from_nsrange<S : StringProtocol>(
+  _ nsRange: NSRange,
+  in target: S
+) -> Range<String.Index>? {
+  guard nsRange.location != NSNotFound, nsRange.location >= 0, nsRange.length >= 0 else {
+    return nil
+  }
+  let u = target.utf16
+  guard let start = u.index(u.startIndex, offsetBy: nsRange.location, limitedBy: u.endIndex),
+        let end = u.index(start, offsetBy: nsRange.length, limitedBy: u.endIndex) else {
+    return nil
+  }
+  return start..<end
+}
+
+extension Range where Bound == String.Index {
+  public init?(_ range: NSRange, in string: __shared String) {
+    guard let r = _eden_range_from_nsrange(range, in: string) else {
+      return nil
+    }
+    self = r
+  }
+}
+
+extension NSRange : CustomStringConvertible {
+  public var description: String {
+    return "{\(location), \(length)}"
+  }
+
+  public func intersection(_ other: NSRange) -> NSRange? {
+    if self.location == NSNotFound || other.location == NSNotFound {
+      return nil
+    }
+    if self.location < 0 || self.length < 0 || other.location < 0 || other.length < 0 {
+      return nil
+    }
+    let (selfUpper, selfOverflow) = self.location.addingReportingOverflow(self.length)
+    let (otherUpper, otherOverflow) = other.location.addingReportingOverflow(other.length)
+    if selfOverflow || otherOverflow {
+      return nil
+    }
+    if other.location > selfUpper || self.location > otherUpper {
+      return nil
+    }
+    let lo = Swift.max(self.location, other.location)
+    let hi = Swift.min(selfUpper, otherUpper)
+    if lo < hi {
+      return NSRange(location: lo, length: hi - lo)
+    }
+    if self.length == 0 && other.length > 0 && self.location >= other.location && self.location < otherUpper {
+      return self
+    }
+    if other.length == 0 && self.length > 0 && other.location >= self.location && other.location < selfUpper {
+      return other
+    }
+    return nil
+  }
+
+  public init<R : RangeExpression, S : StringProtocol>(
+    _ region: R,
+    in target: S
+  ) where R.Bound == String.Index {
+    let r = region.relative(to: target)
+    let start = r.lowerBound.utf16Offset(in: target)
+    let end = r.upperBound.utf16Offset(in: target)
+    self.init(location: start, length: end - start)
+  }
+}
+
+extension StringProtocol {
+  public func getLineStart<R : RangeExpression>(
+    _ start: UnsafeMutablePointer<String.Index>,
+    end lineEnd: UnsafeMutablePointer<String.Index>,
+    contentsEnd: UnsafeMutablePointer<String.Index>,
+    for range: R
+  ) where R.Bound == String.Index {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    let nsRange = NSRange(range, in: self)
+    var s = 0
+    var e = 0
+    var c = 0
+    ns.getLineStart(&s, end: &e, contentsEnd: &c, for: nsRange)
+    let u = self.utf16
+    start.pointee = u.index(u.startIndex, offsetBy: s)
+    lineEnd.pointee = u.index(u.startIndex, offsetBy: e)
+    contentsEnd.pointee = u.index(u.startIndex, offsetBy: c)
+  }
+
+  public func enumerateLines(invoking body: @escaping (_ line: String, _ stop: inout Bool) -> Void) {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    ns.enumerateLines { line, stopPtr in
+      var stop = false
+      body(line, &stop)
+      if stop {
+        stopPtr.pointee = ObjCBool(true)
+      }
+    }
+  }
+
+  @_silgen_name("$sSy10FoundationE16rangeOfCharacter4from7options0B0SnySS5IndexVGSgAA0D3SetV_So22NSStringCompareOptionsVAItF")
+  public func _eden_rangeOfCharacter(
+    from aSet: _EdenResilientProxy,
+    options mask: NSString.CompareOptions = [],
+    range aRange: Range<String.Index>? = nil
+  ) -> Range<String.Index>? {
+    let nsSet = aSet._fe_charset_bridgeToObjectiveC()
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    let searchRange = aRange.map { NSRange($0, in: self) } ?? NSRange(location: 0, length: ns.length)
+    let found = ns.rangeOfCharacter(from: nsSet, options: mask, range: searchRange)
+    return _eden_range_from_nsrange(found, in: self)
+  }
+
+  public var localizedLowercase: String {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    let sel = NSSelectorFromString("localizedLowercaseString")
+    if ns.responds(to: sel), let res = ns.perform(sel)?.takeUnretainedValue() as? NSString {
+      return _eden_read_nsstring(res)
+    }
+    return String(self).lowercased()
+  }
+
+  public func enumerateSubstrings<R : RangeExpression>(
+    in range: R,
+    options opts: NSString.EnumerationOptions = [],
+    _ body: @escaping (
+      _ substring: String?,
+      _ substringRange: Range<String.Index>,
+      _ enclosingRange: Range<String.Index>,
+      _ stop: inout Bool
+    ) -> Void
+  ) where R.Bound == String.Index {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    let nsRange = NSRange(range, in: self)
+    ns.enumerateSubstrings(in: nsRange, options: opts) { sub, subNSRange, encNSRange, stopPtr in
+      let subRange = _eden_range_from_nsrange(subNSRange, in: self) ?? (self.startIndex..<self.startIndex)
+      let encRange = _eden_range_from_nsrange(encNSRange, in: self) ?? (self.startIndex..<self.startIndex)
+      var stop = false
+      body(sub, subRange, encRange, &stop)
+      if stop {
+        stopPtr.pointee = ObjCBool(true)
+      }
+    }
+  }
+
+  @_silgen_name("$sSy10FoundationE21addingPercentEncoding21withAllowedCharactersSSSgAA12CharacterSetV_tF")
+  public func _eden_addingPercentEncoding(
+    withAllowedCharacters allowedCharacters: _EdenResilientProxy
+  ) -> String? {
+    let nsSet = allowedCharacters._fe_charset_bridgeToObjectiveC()
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    return ns.addingPercentEncoding(withAllowedCharacters: nsSet)
+  }
+
+  public func caseInsensitiveCompare<T : StringProtocol>(_ aString: T) -> ComparisonResult {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    return ns.caseInsensitiveCompare(String(aString))
+  }
+
+  public var removingPercentEncoding: String? {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    return ns.removingPercentEncoding
+  }
+
+  public func localizedStandardCompare<T : StringProtocol>(_ string: T) -> ComparisonResult {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    return ns.localizedStandardCompare(String(string))
+  }
+
+  public func localizedCaseInsensitiveCompare<T : StringProtocol>(_ aString: T) -> ComparisonResult {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    return ns.localizedCaseInsensitiveCompare(String(aString))
+  }
+
+  public var decomposedStringWithCanonicalMapping: String {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    return ns.decomposedStringWithCanonicalMapping
+  }
+
+  public var precomposedStringWithCanonicalMapping: String {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    return ns.precomposedStringWithCanonicalMapping
+  }
+
+  @_silgen_name("$sSy10FoundationE7compare_7options5range6localeSo18NSComparisonResultVqd___So22NSStringCompareOptionsVSnySS5IndexVGSgAA6LocaleVSgtSyRd__lF")
+  public func _eden_compare<T : StringProtocol>(
+    _ aString: T,
+    options mask: NSString.CompareOptions = [],
+    range: Range<String.Index>? = nil,
+    locale localePtr: UnsafeRawPointer
+  ) -> ComparisonResult {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    let searchRange = range.map { NSRange($0, in: self) } ?? NSRange(location: 0, length: ns.length)
+    let nsLocale = _eden_optional_locale_to_nslocale(localePtr)
+    if let loc = nsLocale {
+      let foldMask = mask.intersection([.caseInsensitive, .diacriticInsensitive, .widthInsensitive])
+      if !foldMask.isEmpty {
+        let subStr = (searchRange.location == 0 && searchRange.length == ns.length)
+          ? ns
+          : (_eden_make_nsstring(ns.substring(with: searchRange)) as! NSString)
+        let otherNS = _eden_make_nsstring(String(aString)) as! NSString
+        let foldedSelf = _eden_make_nsstring(subStr.folding(options: foldMask, locale: loc)) as! NSString
+        let foldedOther = otherNS.folding(options: foldMask, locale: loc)
+        let remOpts = mask.subtracting(foldMask)
+        return foldedSelf.compare(foldedOther, options: remOpts, range: NSRange(location: 0, length: foldedSelf.length))
+      }
+    }
+    return ns.compare(String(aString), options: mask, range: searchRange)
+  }
+
+  @_silgen_name("$sSy10FoundationE7folding7options6localeSSSo22NSStringCompareOptionsV_AA6LocaleVSgtF")
+  public func _eden_folding(
+    options: NSString.CompareOptions = [],
+    locale localePtr: UnsafeRawPointer
+  ) -> String {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    let nsLocale = _eden_optional_locale_to_nslocale(localePtr)
+    return ns.folding(options: options, locale: nsLocale)
+  }
+
+  public func padding<T : StringProtocol>(
+    toLength newLength: Int,
+    withPad padString: T,
+    startingAt padIndex: Int
+  ) -> String {
+    let ns = _eden_make_nsstring(String(self)) as! NSString
+    return ns.padding(toLength: newLength, withPad: String(padString), startingAt: padIndex)
+  }
+}

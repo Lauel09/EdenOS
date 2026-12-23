@@ -116,7 +116,26 @@ verify_25_symbols() {
         '_$s10Foundation6LocaleV19_bridgeToObjectiveCSo8NSLocaleCyF' \
         '_$s10Foundation8TimeZoneV19_bridgeToObjectiveCSo06NSTimeC0CyF' \
         '_$sSD10FoundationE34_conditionallyBridgeFromObjectiveC_6resultSbSo12NSDictionaryC_SDyxq_GSgztFZ' \
-        '_$s10Foundation22_convertErrorToNSErrorySo0E0Cs0C0_pF'
+        '_$s10Foundation22_convertErrorToNSErrorySo0E0Cs0C0_pF' \
+        '_$sSn10FoundationSS5IndexVRszrlE_2inSnyACGSgSo8_NSRangeV_SShtcfC' \
+        '_$sSo8_NSRangeV10FoundationE11descriptionSSvg' \
+        '_$sSo8_NSRangeV10FoundationE12intersectionyABSgABF' \
+        '_$sSo8_NSRangeV10FoundationE_2inABx_q_tcSXRzSyR_SS5IndexV5BoundRtzr0_lufC' \
+        '_$sSy10FoundationE12getLineStart_3end11contentsEnd3forySpySS5IndexVG_A2Hqd__tSXRd__AG5BoundRtd__lF' \
+        '_$sSy10FoundationE14enumerateLines8invokingyySS_Sbztc_tF' \
+        '_$sSy10FoundationE16rangeOfCharacter4from7options0B0SnySS5IndexVGSgAA0D3SetV_So22NSStringCompareOptionsVAItF' \
+        '_$sSy10FoundationE18localizedLowercaseSSvg' \
+        '_$sSy10FoundationE19enumerateSubstrings2in7options_yqd___So26NSStringEnumerationOptionsVySSSg_SnySS5IndexVGAJSbztctSXRd__AI5BoundRtd__lF' \
+        '_$sSy10FoundationE21addingPercentEncoding21withAllowedCharactersSSSgAA12CharacterSetV_tF' \
+        '_$sSy10FoundationE22caseInsensitiveCompareySo18NSComparisonResultVqd__SyRd__lF' \
+        '_$sSy10FoundationE23removingPercentEncodingSSSgvg' \
+        '_$sSy10FoundationE24localizedStandardCompareySo18NSComparisonResultVqd__SyRd__lF' \
+        '_$sSy10FoundationE31localizedCaseInsensitiveCompareySo18NSComparisonResultVqd__SyRd__lF' \
+        '_$sSy10FoundationE36decomposedStringWithCanonicalMappingSSvg' \
+        '_$sSy10FoundationE37precomposedStringWithCanonicalMappingSSvg' \
+        '_$sSy10FoundationE7compare_7options5range6localeSo18NSComparisonResultVqd___So22NSStringCompareOptionsVSnySS5IndexVGSgAA6LocaleVSgtSyRd__lF' \
+        '_$sSy10FoundationE7folding7options6localeSSSo22NSStringCompareOptionsV_AA6LocaleVSgtF' \
+        '_$sSy10FoundationE7padding8toLength7withPad10startingAtSSSi_qd__SitSyRd__lF'
     do
         if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
             gate_info "[$_check_arch] MISSING symbol: $_sym"
@@ -124,7 +143,7 @@ verify_25_symbols() {
         fi
     done
     [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
-    gate_info "[$_check_arch] All 25 target symbols exported in $_fw"
+    gate_info "[$_check_arch] All 44 target symbols exported in $_fw"
 }
 
 find_qemu() {

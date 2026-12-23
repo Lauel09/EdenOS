@@ -245,6 +245,163 @@ struct AppSharedSwiftFoundationProbe {
     let nsRoundTrip: NSError = roundTripErr as NSError
     check("error_convert_nserror", nsRoundTrip.domain == "com.eden.shared.test" && nsRoundTrip.code == 77, "\(nsRoundTrip.domain):\(nsRoundTrip.code)")
 
+    // 4. APP-SHARED-SWIFT-FOUNDATION-2: NSRange / Range<String.Index> (4 symbols)
+    let rDesc = NSRange(location: 3, length: 7).description
+    check("nsrange_description", rDesc == "{3, 7}", rDesc)
+
+    let rOverlap = NSRange(location: 2, length: 5).intersection(NSRange(location: 4, length: 5))
+    check("nsrange_inter_overlap", rOverlap == NSRange(location: 4, length: 3), String(describing: rOverlap))
+
+    let rTouch = NSRange(location: 0, length: 5).intersection(NSRange(location: 5, length: 3))
+    check("nsrange_inter_touch", rTouch == nil, String(describing: rTouch))
+
+    let rDisjoint = NSRange(location: 0, length: 5).intersection(NSRange(location: 6, length: 3))
+    check("nsrange_inter_disjoint", rDisjoint == nil, String(describing: rDisjoint))
+
+    let rEmptyIn = NSRange(location: 0, length: 5).intersection(NSRange(location: 2, length: 0))
+    check("nsrange_inter_empty_in", rEmptyIn == NSRange(location: 2, length: 0), String(describing: rEmptyIn))
+
+    let rEmptyEnd = NSRange(location: 0, length: 5).intersection(NSRange(location: 5, length: 0))
+    check("nsrange_inter_empty_end", rEmptyEnd == nil, String(describing: rEmptyEnd))
+
+    let rNotFound = NSRange(location: NSNotFound, length: 0).intersection(NSRange(location: 0, length: 5))
+    check("nsrange_inter_notfound", rNotFound == nil, String(describing: rNotFound))
+
+    let unicodeStr = "A😀B"
+    if let emojiRange = Range(NSRange(location: 1, length: 2), in: unicodeStr) {
+      let slice = String(unicodeStr[emojiRange])
+      let sliceHex = slice.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: ",")
+      let backNS = NSRange(emojiRange, in: unicodeStr)
+      check("range_nsrange_unicode", slice == "😀" && backNS == NSRange(location: 1, length: 2), "u=\(sliceHex):\(backNS.description)")
+    } else {
+      check("range_nsrange_unicode", false, "nil")
+    }
+
+    let rangeEmptyEnd = Range(NSRange(location: 4, length: 0), in: unicodeStr)
+    check("range_nsrange_empty_end", rangeEmptyEnd == (unicodeStr.endIndex..<unicodeStr.endIndex), rangeEmptyEnd == nil ? "nil" : "ok")
+
+    let rangeOOB = Range(NSRange(location: 4, length: 1), in: unicodeStr)
+    check("range_nsrange_oob", rangeOOB == nil, rangeOOB == nil ? "nil" : "non-nil")
+
+    let rangeNF = Range(NSRange(location: NSNotFound, length: 0), in: unicodeStr)
+    check("range_nsrange_notfound", rangeNF == nil, rangeNF == nil ? "nil" : "non-nil")
+
+    let subStart = unicodeStr.index(after: unicodeStr.startIndex)
+    let unicodeSub = unicodeStr[subStart...] // "😀B"
+    let subNSRange = NSRange(unicodeSub.startIndex..<unicodeSub.endIndex, in: unicodeSub)
+    check("nsrange_init_substring", subNSRange == NSRange(location: 0, length: 3), subNSRange.description)
+
+    // 5. APP-SHARED-SWIFT-FOUNDATION-2: StringProtocol Foundation extensions (15 symbols)
+    let multiLine = "first line\nsecond😀line\r\nthird"
+    var lineStart = multiLine.startIndex
+    var lineEnd = multiLine.startIndex
+    var contentsEnd = multiLine.startIndex
+    let secondIdx = multiLine.index(multiLine.startIndex, offsetBy: 12)
+    multiLine.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd, for: secondIdx..<secondIdx)
+    let lineText = String(multiLine[lineStart..<contentsEnd])
+    let lineWithTerm = String(multiLine[lineStart..<lineEnd])
+    check("sp_get_line_start", lineText == "second😀line" && lineWithTerm == "second😀line\r\n", "clen=\(lineText.utf16.count)|len=\(lineWithTerm.utf16.count)")
+
+    var allLines: [String] = []
+    multiLine.enumerateLines { line, _ in
+      allLines.append(line)
+    }
+    check("sp_enum_lines_all", allLines == ["first line", "second😀line", "third"], "count=\(allLines.count),lens=\(allLines.map { String($0.utf16.count) }.joined(separator: ","))")
+
+    var stoppedLines: [String] = []
+    multiLine.enumerateLines { line, stop in
+      stoppedLines.append(line)
+      if stoppedLines.count == 2 {
+        stop = true
+      }
+    }
+    check("sp_enum_lines_stop", stoppedLines == ["first line", "second😀line"], "count=\(stoppedLines.count),lens=\(stoppedLines.map { String($0.utf16.count) }.joined(separator: ","))")
+
+    let searchStr = "abc 123 def 456"
+    if let rDigit = searchStr.rangeOfCharacter(from: .decimalDigits, options: [], range: nil) {
+      let ch = String(searchStr[rDigit])
+      check("sp_range_of_char_fwd", ch == "1" && NSRange(rDigit, in: searchStr) == NSRange(location: 4, length: 1), "\(ch):\(NSRange(rDigit, in: searchStr).description)")
+    } else {
+      check("sp_range_of_char_fwd", false, "nil")
+    }
+
+    if let rDigitBack = searchStr.rangeOfCharacter(from: .decimalDigits, options: [.backwards], range: nil) {
+      let ch = String(searchStr[rDigitBack])
+      check("sp_range_of_char_back", ch == "6" && NSRange(rDigitBack, in: searchStr) == NSRange(location: 14, length: 1), "\(ch):\(NSRange(rDigitBack, in: searchStr).description)")
+    } else {
+      check("sp_range_of_char_back", false, "nil")
+    }
+
+    let rDigitNone = "abcdef".rangeOfCharacter(from: .decimalDigits, options: [], range: nil)
+    check("sp_range_of_char_none", rDigitNone == nil, rDigitNone == nil ? "nil" : "non-nil")
+
+    let locLower = "HeLLo ÄÖÜ 123".localizedLowercase
+    let locLowerHex = locLower.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: ",")
+    check("sp_localized_lowercase", locLower == "hello äöü 123", "scalars=\(locLowerHex)")
+
+    let subText = "one\ntwo\nthree"
+    var enumSubs: [String] = []
+    subText.enumerateSubstrings(in: subText.startIndex..<subText.endIndex, options: [.byLines]) { sub, subR, encR, stop in
+      enumSubs.append("\(sub ?? "nil"):\(NSRange(subR, in: subText).description):\(NSRange(encR, in: subText).description)")
+      if enumSubs.count == 2 {
+        stop = true
+      }
+    }
+    check("sp_enum_substrings_stop", enumSubs == ["one:{0, 3}:{0, 4}", "two:{4, 3}:{4, 4}"], enumSubs.joined(separator: ";"))
+
+    var noSubCount = 0
+    var allSubNil = true
+    subText.enumerateSubstrings(in: subText.startIndex..<subText.endIndex, options: [.byLines, .substringNotRequired]) { sub, _, _, _ in
+      noSubCount += 1
+      if sub != nil { allSubNil = false }
+    }
+    check("sp_enum_substrings_noreq", noSubCount == 3 && allSubNil, "count=\(noSubCount),allNil=\(allSubNil)")
+
+    let allowed = CharacterSet.alphanumerics
+    let pctEncoded = "hello world/a+b".addingPercentEncoding(withAllowedCharacters: allowed)
+    check("sp_adding_percent", pctEncoded == "hello%20world%2Fa%2Bb", pctEncoded ?? "nil")
+
+    let pctDecoded = "hello%20world%2Fa%2Bb".removingPercentEncoding
+    check("sp_removing_percent_ok", pctDecoded == "hello world/a+b", pctDecoded ?? "nil")
+
+    let pctInvalid = "bad%ZZescape".removingPercentEncoding
+    check("sp_removing_percent_bad", pctInvalid == nil, pctInvalid ?? "nil")
+
+    let ciEq = "Hello".caseInsensitiveCompare("hELLo")
+    let ciLt = "apple".caseInsensitiveCompare("Banana")
+    check("sp_case_insensitive_cmp", ciEq == .orderedSame && ciLt == .orderedAscending, "\(ciEq.rawValue),\(ciLt.rawValue)")
+
+    let stdNum = "file2.txt".localizedStandardCompare("file10.txt")
+    check("sp_localized_standard_cmp", stdNum == .orderedAscending, "\(stdNum.rawValue)")
+
+    let lciEq = "CotEditor".localizedCaseInsensitiveCompare("coteditor")
+    check("sp_localized_ci_cmp", lciEq == .orderedSame, "\(lciEq.rawValue)")
+
+    let precomp = "\u{00E9}" // é
+    let decomp = precomp.decomposedStringWithCanonicalMapping
+    let decompScalars = decomp.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: ",")
+    check("sp_decomposed_canonical", decompScalars == "65,301", decompScalars)
+
+    let recomp = "e\u{0301}".precomposedStringWithCanonicalMapping
+    let recompScalars = recomp.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: ",")
+    check("sp_precomposed_canonical", recompScalars == "e9", recompScalars)
+
+    let cmpNum = "item2".compare("item10", options: [.numeric], range: nil, locale: Locale(identifier: "en_US"))
+    let cmpDia = "café".compare("CAFE", options: [.caseInsensitive, .diacriticInsensitive], range: nil, locale: nil)
+    let cmpRangeStr = "xxABCyy"
+    let cmpRangeStart = cmpRangeStr.index(cmpRangeStr.startIndex, offsetBy: 2)
+    let cmpRangeEnd = cmpRangeStr.index(cmpRangeStart, offsetBy: 3)
+    let cmpSubRange = cmpRangeStr.compare("abc", options: [.caseInsensitive], range: cmpRangeStart..<cmpRangeEnd, locale: nil)
+    check("sp_compare_options", cmpNum == .orderedAscending && cmpDia == .orderedSame && cmpSubRange == .orderedSame, "\(cmpNum.rawValue),\(cmpDia.rawValue),\(cmpSubRange.rawValue)")
+
+    let folded = "Café NAÏVE".folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US"))
+    let foldedNil = "Éclair".folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    check("sp_folding", folded == "cafe naive" && foldedNil == "eclair", "\(folded)|\(foldedNil)")
+
+    let padExtend = "hi".padding(toLength: 6, withPad: "ab", startingAt: 1)
+    let padTrunc = "hello world".padding(toLength: 5, withPad: ".", startingAt: 0)
+    check("sp_padding", padExtend == "hibaba" && padTrunc == "hello", "\(padExtend)|\(padTrunc)")
+
     print("CHECKS=\(checks)")
     print("FAILS=\(fails)")
     print("HB-APP-SHARED-SWIFT-FOUNDATION-PROBE-DONE")
