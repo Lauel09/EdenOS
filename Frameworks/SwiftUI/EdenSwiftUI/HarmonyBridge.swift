@@ -87,7 +87,7 @@ public final class HarmonyBridge: ColorResolverDelegate, TextMeasurerDelegate {
         case .medium: wRaw = 2
         case .light, .thin, .ultraLight: wRaw = 0
         case .regular: wRaw = 1
-        @unknown default: wRaw = 1
+        default: wRaw = 1
         }
         return FontCacheKey(
             sizeTenths: Int((sz * 10.0).rounded()),
@@ -117,7 +117,7 @@ public final class HarmonyBridge: ColorResolverDelegate, TextMeasurerDelegate {
             w = .light
         case .regular:
             w = .regular
-        @unknown default:
+        default:
             w = .regular
         }
         let created: NSFont

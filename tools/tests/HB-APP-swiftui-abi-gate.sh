@@ -157,7 +157,20 @@ check_abi_exports() {
         '_$s7SwiftUI18LocalizedStringKeyV19stringInterpolationA2C0dG0V_tcfC' \
         '_$sSd7SwiftUI18_FormatSpecifiableAAWP' \
         '_$s7SwiftUI4TextV_9tableName6bundle7commentAcA18LocalizedStringKeyV_SSSgSo8NSBundleCSgs06StaticI0VSgtcfC' \
-        '_$sSm7SwiftUISMRzrlE6remove9atOffsetsy10Foundation8IndexSetV_tF'
+        '_$sSm7SwiftUISMRzrlE6remove9atOffsetsy10Foundation8IndexSetV_tF' \
+        '_$s7SwiftUI17EnvironmentValuesV10imageScaleAA5ImageV0F0Ovg' \
+        '_$s7SwiftUI17EnvironmentValuesV14truncationModeAA4TextV010TruncationF0Ovg' \
+        '_$s7SwiftUI17EnvironmentValuesV22multilineTextAlignmentAA0fG0Ovg' \
+        '_$s7SwiftUI17EnvironmentValuesV6locale10Foundation6LocaleVvg' \
+        '_$s7SwiftUI4FontV6WeightV8semiboldAEvgZ' \
+        '_$s7SwiftUI4FontV6custom_4sizeACSS_12CoreGraphics7CGFloatVtFZ' \
+        '_$s7SwiftUI4FontV6system4size6weight6designAC12CoreGraphics7CGFloatV_AC6WeightVSgAC6DesignOSgtFZ' \
+        '_$s7SwiftUI4FontVyACSo9CTFontRefacfC' \
+        '_$s7SwiftUI4TextV15foregroundStyleyACxAA05ShapeE0RzlF' \
+        '_$s7SwiftUI4TextV10fontWeightyAcA4FontV0E0VSgF' \
+        '_$s7SwiftUI4TextV9textScale_9isEnabledA2C0E0V_SbtF' \
+        '_$s7SwiftUI4ViewPAAE10fontWeightyQrAA4FontV0E0VSgF' \
+        '_$s7SwiftUI4ViewPAAE9textScale_9isEnabledQrAA4TextV0E0V_SbtF'
     do
         if ! nm -gU "$_core_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUICore missing exported symbol $_sym" >&2
@@ -347,11 +360,11 @@ ce_n = len(ce.get("missing_by_library", {}).get("SwiftUI", []))
 if it_n != 0:
     print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n >= 1152:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected < 1152)", file=sys.stderr)
+if ce_n > 1020:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 1020)", file=sys.stderr)
     sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1152)")
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113)")
 PY
 }
 

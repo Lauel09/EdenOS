@@ -4,6 +4,8 @@
 
 import Foundation
 import CoreGraphics
+import CoreText
+import Darwin
 
 // MARK: - Edge & EdgeInsets
 
@@ -288,16 +290,20 @@ public func withTransaction<Result>(_ transaction: Transaction, _ body: () throw
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Font: Equatable, Hashable, Sendable {
-    public enum Weight: Int, Equatable, Hashable, Sendable {
-        case ultraLight = 100
-        case thin = 200
-        case light = 300
-        case regular = 400
-        case medium = 500
-        case semibold = 600
-        case bold = 700
-        case heavy = 800
-        case black = 900
+    @frozen
+    public struct Weight: Equatable, Hashable, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+
+        public static let ultraLight = Weight(rawValue: 100)
+        public static let thin = Weight(rawValue: 200)
+        public static let light = Weight(rawValue: 300)
+        public static let regular = Weight(rawValue: 400)
+        public static let medium = Weight(rawValue: 500)
+        public static let semibold = Weight(rawValue: 600)
+        public static let bold = Weight(rawValue: 700)
+        public static let heavy = Weight(rawValue: 800)
+        public static let black = Weight(rawValue: 900)
     }
 
     public enum Design: Equatable, Hashable, Sendable {
@@ -325,12 +331,25 @@ public struct Font: Equatable, Hashable, Sendable {
     public var weight: Weight
     public var design: Design
     public var isMonospacedDigit: Bool
+    public var customName: String?
 
-    public init(size: CGFloat, weight: Weight = .regular, design: Design = .default, isMonospacedDigit: Bool = false) {
+    public init(size: CGFloat, weight: Weight = .regular, design: Design = .default, isMonospacedDigit: Bool = false, customName: String? = nil) {
         self.size = size
         self.weight = weight
         self.design = design
         self.isMonospacedDigit = isMonospacedDigit
+        self.customName = customName
+    }
+
+    public init(_ font: CTFont) {
+        typealias CTFontGetSizeFn = @convention(c) (CTFont) -> CGFloat
+        var resolvedSize: CGFloat = 13.0
+        if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CTFontGetSize") {
+            let fn = unsafeBitCast(sym, to: CTFontGetSizeFn.self)
+            let s = fn(font)
+            if s > 0 { resolvedSize = s }
+        }
+        self.init(size: resolvedSize)
     }
 
     public static let largeTitle = Font(size: 26, weight: .bold)
@@ -345,6 +364,15 @@ public struct Font: Equatable, Hashable, Sendable {
     public static let caption = Font(size: 11, weight: .medium)
     public static let caption2 = Font(size: 10, weight: .regular)
 
+    public static func custom(_ name: String, size: CGFloat) -> Font {
+        Font(size: size, weight: .regular, design: .default, isMonospacedDigit: false, customName: name)
+    }
+
+    public static func system(size: CGFloat, weight: Weight? = nil, design: Design? = nil) -> Font {
+        Font(size: size, weight: weight ?? .regular, design: design ?? .default)
+    }
+
+    @_disfavoredOverload
     public static func system(size: CGFloat, weight: Weight = .regular, design: Design = .default) -> Font {
         Font(size: size, weight: weight, design: design)
     }
@@ -859,4 +887,128 @@ extension RangeReplaceableCollection where Self: MutableCollection {
         // EdenOS Foundation.framework exports Swift IndexSet methods.
         _ = offsets
     }
+}
+
+// MARK: - Environment & Accessibility Supporting Types
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public enum Visibility: Hashable, CaseIterable, Sendable {
+    case automatic
+    case visible
+    case hidden
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public enum LayoutDirection: Hashable, CaseIterable, Sendable {
+    case leftToRight
+    case rightToLeft
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public enum ColorSchemeContrast: Hashable, CaseIterable, Sendable {
+    case standard
+    case increased
+}
+
+@available(macOS 11.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public enum SidebarRowSize: Hashable, CaseIterable, Sendable {
+    case small
+    case medium
+    case large
+}
+
+@available(macOS 14.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct BadgeProminence: Equatable, Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let decreased = BadgeProminence(rawValue: 0)
+    public static let standard = BadgeProminence(rawValue: 1)
+    public static let increased = BadgeProminence(rawValue: 2)
+}
+
+@available(macOS 13.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct ContentTransition: Equatable, Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let identity = ContentTransition(rawValue: 0)
+    public static let opacity = ContentTransition(rawValue: 1)
+    public static let interpolate = ContentTransition(rawValue: 2)
+    public static func numericText(countsDown: Bool = false) -> ContentTransition {
+        ContentTransition(rawValue: countsDown ? 4 : 3)
+    }
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct ButtonBorderShape: Equatable, Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let automatic = ButtonBorderShape(rawValue: 0)
+    public static let capsule = ButtonBorderShape(rawValue: 1)
+    public static let roundedRectangle = ButtonBorderShape(rawValue: 2)
+    public static let circle = ButtonBorderShape(rawValue: 3)
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct SymbolRenderingMode: Equatable, Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let monochrome = SymbolRenderingMode(rawValue: 0)
+    public static let multicolor = SymbolRenderingMode(rawValue: 1)
+    public static let hierarchical = SymbolRenderingMode(rawValue: 2)
+    public static let palette = SymbolRenderingMode(rawValue: 3)
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct DismissAction: Sendable {
+    private let action: (@Sendable () -> Void)?
+    public init(_ action: (@Sendable () -> Void)? = nil) { self.action = action }
+    public func callAsFunction() { action?() }
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct ResetFocusAction: Sendable {
+    public init() {}
+    public func callAsFunction() {}
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct AccessibilityTextContentType: Equatable, Hashable, Sendable {
+    public let rawValue: String
+    private init(rawValue: String) { self.rawValue = rawValue }
+
+    public static let plain = AccessibilityTextContentType(rawValue: "plain")
+    public static let console = AccessibilityTextContentType(rawValue: "console")
+    public static let fileSystem = AccessibilityTextContentType(rawValue: "fileSystem")
+    public static let messaging = AccessibilityTextContentType(rawValue: "messaging")
+    public static let narrative = AccessibilityTextContentType(rawValue: "narrative")
+    public static let sourceCode = AccessibilityTextContentType(rawValue: "sourceCode")
+    public static let spreadsheet = AccessibilityTextContentType(rawValue: "spreadsheet")
+    public static let wordProcessing = AccessibilityTextContentType(rawValue: "wordProcessing")
+}
+
+@available(macOS 12.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public enum AccessibilityHeadingLevel: UInt, Equatable, Hashable, Sendable {
+    case unspecified = 0
+    case h1 = 1
+    case h2 = 2
+    case h3 = 3
+    case h4 = 4
+    case h5 = 5
+    case h6 = 6
 }

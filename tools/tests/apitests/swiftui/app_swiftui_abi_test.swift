@@ -237,6 +237,85 @@ struct AppSwiftUIABITest {
         _ = (condFirst, condSecond)
         check("view_conformance_conditional_content", isViewType(_ConditionalContent<Text, EmptyView>.self))
 
+        // 14. EnvironmentValues defaults & overrides (APP-COTEDITOR-SWIFTUI-ABI-3)
+        var env3 = EnvironmentValues()
+        check("env3_image_scale_default", env3.imageScale == .medium)
+        env3.imageScale = .large
+        check("env3_image_scale_override", env3.imageScale == .large)
+        check("env3_line_spacing_default", env3.lineSpacing == 0)
+        env3.lineSpacing = 4.5
+        check("env3_line_spacing_override", env3.lineSpacing == 4.5)
+        check("env3_appears_active_default", env3.appearsActive == true)
+        env3.appearsActive = false
+        check("env3_appears_active_override", env3.appearsActive == false)
+        check("env3_truncation_mode_default", env3.truncationMode == .tail)
+        env3.truncationMode = .middle
+        check("env3_truncation_mode_override", env3.truncationMode == .middle)
+        check("env3_layout_direction_default", env3.layoutDirection == .leftToRight)
+        env3.layoutDirection = .rightToLeft
+        check("env3_layout_direction_override", env3.layoutDirection == .rightToLeft)
+        check("env3_multiline_alignment_default", env3.multilineTextAlignment == .leading)
+        env3.multilineTextAlignment = .trailing
+        check("env3_multiline_alignment_override", env3.multilineTextAlignment == .trailing)
+        check("env3_min_list_row_height_default", env3.defaultMinListRowHeight == 24)
+        env3.defaultMinListRowHeight = 32
+        check("env3_min_list_row_height_override", env3.defaultMinListRowHeight == 32)
+        check("env3_menu_indicator_default", env3.menuIndicatorVisibility == .automatic)
+        env3.menuIndicatorVisibility = .hidden
+        check("env3_menu_indicator_override", env3.menuIndicatorVisibility == .hidden)
+        check("env3_line_limit_default", env3.lineLimit == nil)
+        env3.lineLimit = 3
+        check("env3_line_limit_override", env3.lineLimit == 3)
+        check("env3_color_scheme_contrast_default", env3.colorSchemeContrast == .standard)
+        check("env3_reduce_motion_default", env3.accessibilityReduceMotion == false)
+        check("env3_diff_without_color_default", env3.accessibilityDifferentiateWithoutColor == false)
+        check("env3_undo_manager_default", env3.undoManager == nil)
+        check("env3_badge_prominence_default", env3.badgeProminence == .standard)
+        env3.badgeProminence = .increased
+        check("env3_badge_prominence_override", env3.badgeProminence == .increased)
+        check("env3_symbol_rendering_default", env3.symbolRenderingMode == nil)
+        env3.symbolRenderingMode = .hierarchical
+        check("env3_symbol_rendering_override", env3.symbolRenderingMode != nil)
+        check("env3_sidebar_row_size_default", env3.sidebarRowSize == .medium)
+        env3.sidebarRowSize = .large
+        check("env3_sidebar_row_size_override", env3.sidebarRowSize == .large)
+        _ = env3.locale
+        let targetLocale = Locale(identifier: "en_US")
+        env3.locale = targetLocale
+        check("env3_locale_override", env3.locale == targetLocale)
+
+        // 15. Font & Font.Weight ABI parity
+        check("font_weight_distinct", Font.Weight.ultraLight != .bold && Font.Weight.light != .medium && Font.Weight.regular != .semibold)
+        let customFont = Font.custom("Helvetica", size: 14)
+        let sysOptFont = Font.system(size: 15, weight: .semibold, design: .monospaced)
+        let weightedBody = Font.body.weight(.medium)
+        check("font_custom_and_weighted", customFont != sysOptFont && weightedBody != Font.body.weight(.bold))
+
+        // 16. Text nested types, inits & modifiers parity
+        check("text_truncation_mode_cases", Text.TruncationMode.head != .tail && Text.TruncationMode.tail != .middle)
+        check("text_scale_cases", Text.Scale.default != .secondary)
+        check("text_line_style_single", Text.LineStyle.single == .single)
+        let sub: Substring = "EdenText"[...]
+        let styledText = Text(sub)
+            .bold(true)
+            .italic()
+            .italic(false)
+            .monospacedDigit()
+            .kerning(1.5)
+            .fontWeight(.semibold)
+            .textScale(.secondary, isEnabled: true)
+            .foregroundStyle(Color.red)
+            .accessibilityLabel(Text("Label"))
+            .accessibilityLabel("PlainLabel")
+            .accessibilityHeading(.h2)
+            .accessibilityTextContentType(.sourceCode)
+            .speechSpellsOutCharacters(true)
+            .speechAlwaysIncludesPunctuation(true)
+        let lskWithText: LocalizedStringKey = "Prefix \(Text("Inner"))"
+        let modView = styledText.fontWeight(.medium).textScale(.secondary)
+        _ = (lskWithText, modView)
+        check("text_and_view_modifiers_valid", isViewType(Text.self))
+
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")
         print("HB-APP-SWIFTUI-ABI-PROBE-DONE")

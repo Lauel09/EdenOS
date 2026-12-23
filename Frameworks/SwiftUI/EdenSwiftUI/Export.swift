@@ -251,3 +251,24 @@ public struct _EnvironmentKeyWritingModifier<Value>: ViewModifier {
         content.environment(keyPath, value)
     }
 }
+
+// MARK: - SwiftUI-Module EnvironmentValues Extensions
+
+public struct SymbolColorRenderingMode: Equatable, Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let flat = SymbolColorRenderingMode(rawValue: 0)
+    public static let gradient = SymbolColorRenderingMode(rawValue: 1)
+}
+
+private struct SymbolColorRenderingModeKey: EnvironmentKey {
+    static let defaultValue: SymbolColorRenderingMode? = nil
+}
+
+extension EnvironmentValues {
+    public var symbolColorRenderingMode: SymbolColorRenderingMode? {
+        get { self[SymbolColorRenderingModeKey.self] }
+        set { self[SymbolColorRenderingModeKey.self] = newValue }
+    }
+}

@@ -344,15 +344,40 @@ public struct ViewBuilder {
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Text: View, _LayoutNodeConvertible {
     public typealias Body = Never
+
+    public enum TruncationMode: Hashable, CaseIterable, Sendable {
+        case head
+        case tail
+        case middle
+    }
+
+    @available(macOS 14.0, *)
+    public struct Scale: Equatable, Hashable, Sendable {
+        private let rawValue: Int
+        private init(rawValue: Int) { self.rawValue = rawValue }
+
+        public static let `default` = Scale(rawValue: 0)
+        public static let secondary = Scale(rawValue: 1)
+    }
+
+    public struct LineStyle: Equatable, Hashable, Sendable {
+        private let rawValue: Int
+        private init(rawValue: Int) { self.rawValue = rawValue }
+
+        public static let single = LineStyle(rawValue: 1)
+    }
+
     public let string: String
     public var fontOverride: Font?
     public var colorOverride: Color?
     public var alignment: TextAlignment = .leading
     public var lineLimit: Int? = nil
+    public var isItalic: Bool = false
+    public var kerningValue: CGFloat = 0
 
     @_disfavoredOverload
-    public init(_ content: String) {
-        self.string = content
+    public init<S: StringProtocol>(_ content: S) {
+        self.string = String(content)
     }
 
     public init(verbatim content: String) {
@@ -374,6 +399,11 @@ public struct Text: View, _LayoutNodeConvertible {
         }
     }
 
+    @available(macOS 12.0, *)
+    public init<F: FormatStyle>(_ input: F.FormatInput, format: F) where F.FormatInput: Equatable, F.FormatOutput == String {
+        self.string = format.format(input)
+    }
+
     public var body: Never { fatalError() }
 
     public func font(_ font: Font?) -> Text {
@@ -386,6 +416,43 @@ public struct Text: View, _LayoutNodeConvertible {
         var copy = self
         copy.fontOverride = (copy.fontOverride ?? .body).bold()
         return copy
+    }
+
+    @available(macOS 13.0, *)
+    public func bold(_ isActive: Bool) -> Text {
+        isActive ? bold() : self
+    }
+
+    public func italic() -> Text {
+        var copy = self
+        copy.isItalic = true
+        return copy
+    }
+
+    @available(macOS 13.0, *)
+    public func italic(_ isActive: Bool) -> Text {
+        var copy = self
+        copy.isItalic = isActive
+        return copy
+    }
+
+    public func monospacedDigit() -> Text {
+        var copy = self
+        copy.fontOverride = (copy.fontOverride ?? .body).monospacedDigit()
+        return copy
+    }
+
+    public func kerning(_ kerning: CGFloat) -> Text {
+        var copy = self
+        copy.kerningValue = kerning
+        return copy
+    }
+
+    @available(macOS 14.0, *)
+    public func textScale(_ scale: Text.Scale, isEnabled: Bool = true) -> Text {
+        _ = scale
+        _ = isEnabled
+        return self
     }
 
     public func fontWeight(_ weight: Font.Weight?) -> Text {
@@ -402,8 +469,55 @@ public struct Text: View, _LayoutNodeConvertible {
         return copy
     }
 
-    public func foregroundStyle(_ color: Color) -> Text {
-        foregroundColor(color)
+    @available(macOS 14.0, *)
+    public func foregroundStyle<S: ShapeStyle>(_ style: S) -> Text {
+        if let color = style as? Color {
+            return foregroundColor(color)
+        }
+        return self
+    }
+
+    @available(macOS 12.0, *)
+    public func accessibilityLabel(_ label: Text) -> Text {
+        _ = label
+        return self
+    }
+
+    @available(macOS 12.0, *)
+    public func accessibilityLabel(_ labelKey: LocalizedStringKey) -> Text {
+        _ = labelKey
+        return self
+    }
+
+    @available(macOS 12.0, *)
+    @_disfavoredOverload
+    public func accessibilityLabel<S: StringProtocol>(_ label: S) -> Text {
+        _ = label
+        return self
+    }
+
+    @available(macOS 12.0, *)
+    public func accessibilityHeading(_ level: AccessibilityHeadingLevel) -> Text {
+        _ = level
+        return self
+    }
+
+    @available(macOS 12.0, *)
+    public func accessibilityTextContentType(_ value: AccessibilityTextContentType) -> Text {
+        _ = value
+        return self
+    }
+
+    @available(macOS 12.0, *)
+    public func speechSpellsOutCharacters(_ value: Bool = true) -> Text {
+        _ = value
+        return self
+    }
+
+    @available(macOS 12.0, *)
+    public func speechAlwaysIncludesPunctuation(_ value: Bool = true) -> Text {
+        _ = value
+        return self
     }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
@@ -415,8 +529,24 @@ public struct Text: View, _LayoutNodeConvertible {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension LocalizedStringKey.StringInterpolation {
+    public mutating func appendInterpolation(_ text: Text) {
+        segments.append(text.string)
+        keySegments.append("%@")
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Image: View, _LayoutNodeConvertible {
     public typealias Body = Never
+
+    public enum Scale: Hashable, CaseIterable, Sendable {
+        case small
+        case medium
+        case large
+    }
+
     public enum Source: Equatable, Hashable, Sendable {
         case systemName(String)
     }
@@ -1031,5 +1161,23 @@ extension View {
         _ModifiedView(content: self) { content, env in
             .button(label: resolveViewToLayoutNode(content, environment: env), style: .plain, action: action, identifier: nil)
         }
+    }
+
+    @available(macOS 13.0, *)
+    public func fontWeight(_ weight: Font.Weight?) -> some View {
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            if let weight {
+                next.font = (next.font ?? .body).weight(weight)
+            }
+            return resolveViewToLayoutNode(content, environment: next)
+        }
+    }
+
+    @available(macOS 14.0, *)
+    public func textScale(_ scale: Text.Scale, isEnabled: Bool = true) -> some View {
+        _ = scale
+        _ = isEnabled
+        return self
     }
 }
