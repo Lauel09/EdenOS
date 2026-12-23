@@ -32,6 +32,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 @interface FilerAppDelegate : NSObject <NSApplicationDelegate> {
     int _harmonyNotifyToken;
     atomic_bool _themeRefreshPending;
+    BOOL _isApplyingTheme;
 }
 @property (nonatomic, strong) NSMutableArray<FLBrowserController *> *controllers;
 @property (nonatomic, copy, nullable) NSString *initialPath;
@@ -48,6 +49,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
         _initialViewMode = FLViewModeList;
         _harmonyNotifyToken = -1;
         atomic_init(&_themeRefreshPending, false);
+        _isApplyingTheme = NO;
     }
     return self;
 }
@@ -309,6 +311,12 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 /* ---- Distributed Notification Handlers (Live Theme & Gate Control) ---- */
 
 - (void)_wakeMainRunLoop {
+    if (getenv("FILER_SELFTEST_MODE"))
+        return;
+    if (![NSThread isMainThread]) {
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+        return;
+    }
     NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
                                      location:NSZeroPoint
                                 modifierFlags:0
@@ -326,6 +334,11 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 }
 
 - (void)_applyDistributedThemeInfo:(nullable NSDictionary *)info {
+    if (_isApplyingTheme) {
+        atomic_store(&_themeRefreshPending, true);
+        return;
+    }
+    _isApplyingTheme = YES;
     atomic_store(&_themeRefreshPending, false);
     BOOL dark = FLIsDarkMode();
     id styleObj = info[@"AppleInterfaceStyle"];
@@ -336,7 +349,14 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     for (FLBrowserController *c in [self.controllers copy]) {
         [c applyThemeWithDarkMode:dark];
     }
+    _isApplyingTheme = NO;
     [self _wakeMainRunLoop];
+    if (atomic_exchange(&_themeRefreshPending, false)) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf _applyDistributedThemeInfo:nil];
+        });
+    }
 }
 
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
@@ -346,14 +366,14 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
         return;
     }
     if (info == nil && atomic_exchange(&_themeRefreshPending, true)) {
-        [self _wakeMainRunLoop];
+        CFRunLoopWakeUp(CFRunLoopGetMain());
         return;
     }
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         [weakSelf _applyDistributedThemeInfo:info];
     });
-    [self _wakeMainRunLoop];
+    CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 - (void)_onDistributedControl:(NSNotification *)note {
@@ -942,6 +962,94 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     if (!postDragSidebarOk)
         fails++;
 
+    /* 5o. P1-LIVE-59: 6-cycle zoomed Light <-> Dark + focus/resign + sidebar/view/inspector soak */
+    [self.controllers addObject:darkInitCtrl];
+    [darkInitCtrl navigateToPath:sandbox pushHistory:YES];
+    NSRect soakZoomF = [darkInitCtrl clampedStandardFrame];
+    [darkInitCtrl.window setFrame:soakZoomF display:NO];
+    [darkInitCtrl windowDidResize:[NSNotification notificationWithName:NSWindowDidResizeNotification
+                                                                object:darkInitCtrl.window]];
+    NSRect soakWA = [darkInitCtrl currentWorkArea];
+    NSUInteger soakFlStart = [darkInitCtrl synchronousFlushCount];
+    BOOL soakOk = YES;
+    const int kSoakCycles = 6;
+    NSInteger failCyc = -1;
+    NSString *failApp = @"";
+    NSInteger failRows = -1;
+    BOOL failHdr = NO;
+    BOOL failClean = NO;
+    BOOL failFrame = NO;
+    for (int cyc = 0; cyc < kSoakCycles * 2; cyc++) {
+        BOOL wantDark = ((cyc % 2) == 0);
+        CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), wantDark ? CFSTR("Dark") : NULL,
+                              kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                              kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                                 kCFPreferencesAnyHost);
+        NSNotification *themeNote =
+            ((cyc % 3) == 0)
+                ? nil
+                : [NSNotification
+                      notificationWithName:FLAppleInterfaceThemeChangedNotification
+                                    object:nil
+                                  userInfo:@{
+                                      @"AppleInterfaceStyle" : wantDark ? @"Dark" : @"Light"
+                                  }];
+        [self _onDistributedThemeChanged:themeNote];
+        [darkInitCtrl
+            windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification
+                                                             object:darkInitCtrl.window]];
+        [darkInitCtrl windowDidResignMain:[NSNotification
+                                              notificationWithName:NSWindowDidResignMainNotification
+                                                            object:darkInitCtrl.window]];
+        [darkInitCtrl
+            windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification
+                                                             object:darkInitCtrl.window]];
+        [darkInitCtrl windowDidBecomeMain:[NSNotification
+                                              notificationWithName:NSWindowDidBecomeMainNotification
+                                                            object:darkInitCtrl.window]];
+        if ((cyc % 2) == 0) {
+            [darkInitCtrl setViewMode:FLViewModeGrid];
+            [darkInitCtrl setViewMode:FLViewModeList];
+        }
+        if ((cyc % 3) == 0) {
+            [darkInitCtrl showGetInfo:nil];
+            [darkInitCtrl closeGetInfo:nil];
+        }
+        [darkInitCtrl simulateSidebarClickForPath:((cyc % 2) == 0 ? downloadsPath : documentsPath)];
+        [darkInitCtrl navigateToPath:sandbox pushHistory:NO];
+        NSString *wantApp = wantDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+        NSString *gotApp = [[darkInitCtrl.window appearance] name] ?: @"";
+        NSRect curF = darkInitCtrl.window.frame;
+        BOOL hasScreen = (darkInitCtrl.window.screen != nil);
+        BOOL frameOk = (curF.size.width >= 760.0 && curF.size.height >= 480.0 &&
+                        (!hasScreen || (curF.origin.y >= NSMinY(soakWA) - 0.5 &&
+                                        NSMaxY(curF) <= NSMaxY(soakWA) + 0.5)));
+        BOOL hdrOk = [darkInitCtrl hasVisibleTableHeader];
+        BOOL cleanOk = ![darkInitCtrl.window viewsNeedDisplay];
+        if (![gotApp isEqualToString:wantApp] || darkInitCtrl.tableRowCount != 3 || !hdrOk ||
+            !cleanOk || !frameOk) {
+            soakOk = NO;
+            failCyc = cyc;
+            failApp = gotApp;
+            failRows = darkInitCtrl.tableRowCount;
+            failHdr = hdrOk;
+            failClean = cleanOk;
+            failFrame = frameOk;
+            break;
+        }
+    }
+    NSUInteger soakFlEnd = [darkInitCtrl synchronousFlushCount];
+    soakOk = soakOk && (soakFlEnd >= soakFlStart + (NSUInteger)(kSoakCycles * 2));
+    printf("FILER_SELFTEST_THEME_FOCUS_SOAK=%s cycles=%d transitions=%d fl=%lu->%lu "
+           "(failCyc=%ld app=%s rows=%ld hdr=%d clean=%d frame=%d)\n",
+           soakOk ? "PASS" : "FAIL", kSoakCycles, kSoakCycles * 2, (unsigned long)soakFlStart,
+           (unsigned long)soakFlEnd, (long)failCyc, [failApp UTF8String], (long)failRows,
+           failHdr ? 1 : 0, failClean ? 1 : 0, failFrame ? 1 : 0);
+    if (!soakOk)
+        fails++;
+    [self.controllers removeObjectIdenticalTo:darkInitCtrl];
+
     [darkInitCtrl.window close];
     CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), savedStyle, kCFPreferencesAnyApplication,
                           kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -992,7 +1100,7 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
                                                           object:nil];
     __weak typeof(self) weakSelf = self;
     notify_register_dispatch("org.edenos.harmony.themeChanged", &_harmonyNotifyToken,
-                             dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(int token) {
+                             dispatch_get_main_queue(), ^(int token) {
                                  (void)token;
                                  [weakSelf _onDistributedThemeChanged:nil];
                              });

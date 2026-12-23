@@ -468,6 +468,7 @@ try:
         "FILER_SELFTEST_ACCEPT_FIRST_MOUSE=PASS",
         "FILER_SELFTEST_UNFOCUSED_THEME_REPAINT=PASS",
         "FILER_SELFTEST_POST_DRAG_SIDEBAR_NAV=PASS",
+        "FILER_SELFTEST_THEME_FOCUS_SOAK=PASS",
     ):
         check(marker.split("=")[0], marker in st_out, f"{marker} in selftest output")
 
@@ -602,6 +603,25 @@ try:
             "fresh_dark_open", launch_tmo)
         pump(settle)
         w_fd, h_fd, rgb_fd, png_fd = screendump_png("dark-fresh-open")
+
+        # P1-LIVE-59: 5-cycle zoomed Light<->Dark live soak with 0 crashes
+        rc_soak, soak_out = run_cmd(
+            "/usr/local/bin/HB-P8-filer-driver --ctl zoom; "
+            "i=0; while [ $i -lt 5 ]; do "
+            "  /usr/local/bin/HB-P8-filer-driver --theme light >/dev/null 2>&1; "
+            "  notifyutil -p org.edenos.harmony.themeChanged 2>/dev/null || true; "
+            "  sleep 0.4; "
+            "  /usr/local/bin/HB-P8-filer-driver --theme dark >/dev/null 2>&1; "
+            "  notifyutil -p org.edenos.harmony.themeChanged 2>/dev/null || true; "
+            "  sleep 0.4; "
+            "  i=$((i+1)); "
+            "done; "
+            "ps -axo pid,comm | grep -q '[F]iler' && echo SOAK_FILER_ALIVE=1 || echo SOAK_FILER_ALIVE=0",
+            "live_theme_soak", step_tmo)
+        pump(settle)
+        check("LIVE_THEME_FOCUS_SOAK_5CYCLES",
+              rc_soak == 0 and "SOAK_FILER_ALIVE=1" in soak_out,
+              f"rc={rc_soak} alive={'SOAK_FILER_ALIVE=1' in soak_out}")
 
     # Clean shutdown + log & crash checks
     rc_log, log_txt = run_cmd(

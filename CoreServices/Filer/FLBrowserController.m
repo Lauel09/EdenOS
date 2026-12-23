@@ -1238,6 +1238,7 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 @property (nonatomic, assign) BOOL isClosing;
 @property (nonatomic, assign) BOOL isClampingFrame;
 @property (nonatomic, assign) BOOL isDarkMode;
+@property (nonatomic, assign) BOOL isApplyingTheme;
 @property (nonatomic, assign) BOOL isFlushingDisplay;
 @property (nonatomic, assign) BOOL isPresentingWindow;
 @property (nonatomic, assign) BOOL isUpdatingItems;
@@ -1273,6 +1274,7 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 }
 
 - (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_window) {
         [_window setDelegate:nil];
@@ -1719,6 +1721,10 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 - (void)_wakeAppRunLoopNow {
     if (getenv("FILER_SELFTEST_MODE") || !NSApp)
         return;
+    if (![NSThread isMainThread]) {
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+        return;
+    }
     NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
                                        location:NSZeroPoint
                                   modifierFlags:0
@@ -1885,19 +1891,13 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
         [self _flushWindowDisplayNow];
         [self _invalidateTitlebarAndChrome];
         [self performSelector:@selector(_flushWindowDisplayNow) withObject:nil afterDelay:0.25];
+        __weak typeof(self) weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(350 * NSEC_PER_MSEC)),
-                       dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                           NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
-                                                              location:NSZeroPoint
-                                                         modifierFlags:0
-                                                             timestamp:0
-                                                          windowNumber:0
-                                                               context:nil
-                                                               subtype:0
-                                                                 data1:0
-                                                                 data2:0];
-                           if (wake)
-                               [NSApp postEvent:wake atStart:NO];
+                       dispatch_get_main_queue(), ^{
+                           __strong typeof(weakSelf) strongSelf = weakSelf;
+                           if (strongSelf && !strongSelf.isClosing) {
+                               [strongSelf _wakeAppRunLoopNow];
+                           }
                        });
     }
     [self _emitGateMarker:@"LAUNCH_READY" detail:self.currentPath];
@@ -2724,23 +2724,30 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 /* ========================================================================= */
 
 - (void)applyThemeWithDarkMode:(BOOL)dark {
-    if (!self.window || self.isClosing)
+    if (!self.window || self.isClosing || self.isApplyingTheme)
         return;
+    self.isApplyingTheme = YES;
     self.isDarkMode = dark;
     FLApplyAppearance(dark, self.window);
     NSAppearance *app =
         [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
     if (app) {
         NSView *content = [self.window contentView];
-        if (content && [content respondsToSelector:@selector(setAppearance:)]) {
-            [content setAppearance:app];
+        NSArray<NSView *> *targets = @[
+            content ?: (NSView *)self.splitView,
+            self.splitView,
+            self.sidebarView,
+            self.rightContainer,
+            self.toolbarEffectView,
+            self.listScrollView,
+            self.gridScrollView,
+        ];
+        for (NSView *v in targets) {
+            if (v && [v respondsToSelector:@selector(setAppearance:)] &&
+                ![[[v appearance] name] isEqualToString:app.name]) {
+                [v setAppearance:app];
+            }
         }
-        [self.splitView setAppearance:app];
-        [self.sidebarView setAppearance:app];
-        [self.rightContainer setAppearance:app];
-        [self.toolbarEffectView setAppearance:app];
-        [self.listScrollView setAppearance:app];
-        [self.gridScrollView setAppearance:app];
     }
     [self.window setBackgroundColor:[NSColor windowBackgroundColor]];
     [self.listScrollView setBackgroundColor:[NSColor controlBackgroundColor]];
@@ -2770,6 +2777,7 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
         }
     }
     [self _flushAndWakeDisplayNow];
+    self.isApplyingTheme = NO;
     [self _emitGateMarker:@"THEME_READY" detail:(dark ? @"1" : @"0")];
 }
 
@@ -3016,9 +3024,11 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
         [self.gridView setNeedsDisplay:YES];
     }
     if (!getenv("FILER_SELFTEST_MODE") && [self.window isVisible]) {
+        self.isFlushingDisplay = YES;
         [self.window display];
         [self.window flushWindow];
         [self.window setViewsNeedDisplay:NO];
+        self.isFlushingDisplay = NO;
     }
 }
 

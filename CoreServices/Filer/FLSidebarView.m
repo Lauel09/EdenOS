@@ -61,10 +61,10 @@ void FLApplyAppearance(BOOL dark, NSWindow *_Nullable window) {
     if (!app)
         return;
     [NSAppearance setCurrentAppearance:app];
-    if (NSApp) {
+    if (NSApp && ![[[NSApp appearance] name] isEqualToString:app.name]) {
         [NSApp setAppearance:app];
     }
-    if (window) {
+    if (window && ![[[window appearance] name] isEqualToString:app.name]) {
         [window setAppearance:app];
     }
 }
@@ -416,7 +416,7 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 
 - (void)applyTheme {
     NSAppearance *app = [NSAppearance currentAppearance];
-    if (app) {
+    if (app && ![[[self appearance] name] isEqualToString:app.name]) {
         [self setAppearance:app];
     }
     [self setMaterial:NSVisualEffectMaterialSidebar];

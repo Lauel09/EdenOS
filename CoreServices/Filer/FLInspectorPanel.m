@@ -320,24 +320,13 @@
     [self.panel setBackgroundColor:[NSColor windowBackgroundColor]];
     NSView *themeFrame = [[self.panel contentView] superview];
     if (themeFrame) {
-        if ([self.panel isVisible] && [themeFrame lockFocusIfCanDraw]) {
-            NSRect tb = [themeFrame bounds];
-            CGFloat titleH = 34.0;
-            NSRect titleBarRect = NSMakeRect(0.0, MAX(0.0, tb.size.height - titleH), tb.size.width,
-                                             MIN(titleH, tb.size.height));
-            CGContextRef ctx = (CGContextRef)[[NSGraphicsContext currentContext] graphicsPort];
-            if (ctx) {
-                CGContextClearRect(ctx, NSRectToCGRect(titleBarRect));
-            }
-            [themeFrame unlockFocus];
-        }
         [themeFrame setNeedsDisplay:YES];
     }
     [self.headerEffect setNeedsDisplay:YES];
     [self.headerView setNeedsDisplay:YES];
     [self.cardView setNeedsDisplay:YES];
     [[self.panel contentView] setNeedsDisplay:YES];
-    if ([self.panel isVisible]) {
+    if ([self.panel isVisible] && !getenv("FILER_SELFTEST_MODE")) {
         [self.panel display];
     }
 }
