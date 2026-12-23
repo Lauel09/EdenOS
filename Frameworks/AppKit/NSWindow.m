@@ -2036,18 +2036,33 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(BOOL)makeFirstResponder:(NSResponder *)responder {
+   if (responder == nil)
+    responder = self;
 
    if(_firstResponder==responder ||
       ([responder isKindOfClass:[NSControl class]] && _firstResponder==[(NSControl *)responder currentEditor]))
     return YES;
 
-   if(![_firstResponder resignFirstResponder])
+   NSResponder *oldResponder = _firstResponder;
+   if(![oldResponder resignFirstResponder])
     return NO;
+
+   if ([oldResponder respondsToSelector:@selector(inputContext)]) {
+    id oldCtx = [(id)oldResponder performSelector:@selector(inputContext)];
+    if (oldCtx != nil && [oldCtx respondsToSelector:@selector(deactivate)])
+     [oldCtx performSelector:@selector(deactivate)];
+   }
 
    _firstResponder=responder;
 
-   if([_firstResponder becomeFirstResponder])
+   if([_firstResponder becomeFirstResponder]) {
+    if ([_firstResponder respondsToSelector:@selector(inputContext)]) {
+     id newCtx = [(id)_firstResponder performSelector:@selector(inputContext)];
+     if (newCtx != nil && [newCtx respondsToSelector:@selector(activate)])
+      [newCtx performSelector:@selector(activate)];
+    }
     return YES;
+   }
 
    _firstResponder=self;
 

@@ -1219,20 +1219,21 @@ static const char kNSViewEnclosingMenuItemKey = 0;
    [self removeTrackingArea:tag];
 }
 
+static const char kNSViewInputContextKey = 0;
+
 -(NSTextInputContext *)inputContext {
-   static void *s_views[64];
-   static id s_ctxs[64];
-   static int s_count = 0;
-   for (int i = 0; i < s_count; i++) {
-      if (s_views[i] == (void *)self)
-         return (NSTextInputContext *)s_ctxs[i];
-   }
+   Protocol *proto = objc_getProtocol("NSTextInputClient");
+   if (proto == NULL || ![self conformsToProtocol:proto])
+      return nil;
+
+   id ctx = objc_getAssociatedObject(self, &kNSViewInputContextKey);
+   if (ctx != nil)
+      return (NSTextInputContext *)ctx;
+
    Class cls = NSClassFromString(@"NSTextInputContext");
-   id ctx = [(id)[cls alloc] performSelector:@selector(initWithClient:) withObject:self];
-   if (s_count < 64 && ctx) {
-      s_views[s_count] = (void *)self;
-      s_ctxs[s_count] = ctx;
-      s_count++;
+   ctx = [[(id)[cls alloc] performSelector:@selector(initWithClient:) withObject:self] autorelease];
+   if (ctx != nil) {
+      objc_setAssociatedObject(self, &kNSViewInputContextKey, ctx, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
    }
    return (NSTextInputContext *)ctx;
 }

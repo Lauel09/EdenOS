@@ -64,6 +64,79 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         [_nextResponder doCommandBySelector:selector];
 }
 
+static SEL _appkit_default_command_for_event(NSEvent *event) {
+   NSString *chars = [event characters];
+   NSString *charsIgn = [event charactersIgnoringModifiers];
+   NSUInteger mods = [event modifierFlags];
+   BOOL shift = (mods & NSShiftKeyMask) != 0;
+   BOOL ctrl = (mods & NSControlKeyMask) != 0;
+
+   if ([chars length] != 1)
+    return NULL;
+
+   unichar ch = [chars characterAtIndex:0];
+   unichar ig = ([charsIgn length] > 0) ? [charsIgn characterAtIndex:0] : ch;
+
+   if (ctrl) {
+    unichar low = (ig >= 'A' && ig <= 'Z') ? (unichar)(ig + ('a' - 'A')) : ig;
+    switch (low) {
+     case 'a': return @selector(moveToBeginningOfParagraph:);
+     case 'b': return @selector(moveBackward:);
+     case 'd': return @selector(deleteForward:);
+     case 'e': return @selector(moveToEndOfParagraph:);
+     case 'f': return @selector(moveForward:);
+     case 'h': return @selector(deleteBackward:);
+     case 'k': return @selector(deleteToEndOfParagraph:);
+     case 'n': return @selector(moveDown:);
+     case 'p': return @selector(moveUp:);
+     case 'y': return @selector(yank:);
+     default:  return @selector(noop:);
+    }
+   }
+
+   switch (ch) {
+    case '\r':
+    case '\n':
+     return @selector(insertNewline:);
+    case '\t':
+     return shift ? @selector(insertBacktab:) : @selector(insertTab:);
+    case 0x19: /* NSBackTabCharacter */
+     return @selector(insertBacktab:);
+    case 0x7f:
+    case 0x08:
+     return @selector(deleteBackward:);
+    case 0x1b: /* Escape */
+     return @selector(cancelOperation:);
+    case NSUpArrowFunctionKey:
+     return shift ? @selector(moveUpAndModifySelection:) : @selector(moveUp:);
+    case NSDownArrowFunctionKey:
+     return shift ? @selector(moveDownAndModifySelection:) : @selector(moveDown:);
+    case NSLeftArrowFunctionKey:
+     return shift ? @selector(moveLeftAndModifySelection:) : @selector(moveLeft:);
+    case NSRightArrowFunctionKey:
+     return shift ? @selector(moveRightAndModifySelection:) : @selector(moveRight:);
+    case NSDeleteFunctionKey:
+     return @selector(deleteForward:);
+    case NSHomeFunctionKey:
+     return @selector(scrollToBeginningOfDocument:);
+    case NSEndFunctionKey:
+     return @selector(scrollToEndOfDocument:);
+    case NSPageUpFunctionKey:
+     return @selector(scrollPageUp:);
+    case NSPageDownFunctionKey:
+     return @selector(scrollPageDown:);
+    default:
+     break;
+   }
+
+   if (ch >= NSUpArrowFunctionKey && ch <= NSModeSwitchFunctionKey)
+    return @selector(noop:);
+   if (ch < 0x20)
+    return @selector(noop:);
+
+   return NULL;
+}
+
 -(void)interpretKeyEvents:(NSArray *)events {
    int i,icount=[events count];
 
@@ -77,53 +150,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      int j = 0, jcount = [selectorNames count];
 
      for (j = 0; j < jcount; ++j) {
-      //  NSLog(@"doing %@ for %@", [selectorNames objectAtIndex:j], keyBinding);
       [self doCommandBySelector:NSSelectorFromString([selectorNames objectAtIndex:j])];
      }
+     continue;
     }
-    else if([self respondsToSelector:@selector(insertText:replacementRange:)] ||
-            [self respondsToSelector:@selector(insertText:)]){
-     string=[event characters];
 
-     if([string length]>0){
-      unsigned j,length=[string length];
-      unichar  buffer[length];
-      [string getCharacters:buffer];
-      if([self respondsToSelector:@selector(insertText:replacementRange:)]){
-       /* Preserve printable text and pass control/function keys as commands when appropriate. */
-       if(length==1 && (buffer[0]=='\r' || buffer[0]=='\n')){
-        if([self respondsToSelector:@selector(doCommandBySelector:)])
-         [self doCommandBySelector:@selector(insertNewline:)];
-        else
-         [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
-       } else if(length==1 && buffer[0]=='\t'){
-        if([self respondsToSelector:@selector(doCommandBySelector:)])
-         [self doCommandBySelector:@selector(insertTab:)];
-        else
-         [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
-       } else if(length==1 && (buffer[0]==0x7f || buffer[0]==0x08)){
-        if([self respondsToSelector:@selector(doCommandBySelector:)])
-         [self doCommandBySelector:@selector(deleteBackward:)];
-        else
-         [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
-       } else if(length==1 && buffer[0]>=0x20 && !(buffer[0]>=NSUpArrowFunctionKey && buffer[0]<=NSModeSwitchFunctionKey)){
-        [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
-       } else if(length>1){
-        [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
-       }
-      } else {
-       for(j=0;j<length;j++){
-        unichar check=buffer[j];
-        if(check>=NSUpArrowFunctionKey && check<=NSModeSwitchFunctionKey)
-         check=' ';
-        else if(check<' ')
-         check=' ';
-        buffer[j]=check;
-       }
-       string=[NSString stringWithCharacters:buffer length:length];
-       [self insertText:string];
-      }
-     }
+    SEL cmdSel = _appkit_default_command_for_event(event);
+    if (cmdSel != NULL) {
+     [self doCommandBySelector:cmdSel];
+     continue;
+    }
+
+    if (([event modifierFlags] & (NSCommandKeyMask | NSControlKeyMask)) != 0)
+     continue;
+
+    string = [event characters];
+    if ([string length] == 0)
+     continue;
+
+    if ([self respondsToSelector:@selector(insertText:replacementRange:)]) {
+     [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
+    } else if ([self respondsToSelector:@selector(insertText:)]) {
+     [self insertText:string];
     }
    }
 }
