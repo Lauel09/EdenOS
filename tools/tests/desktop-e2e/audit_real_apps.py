@@ -25,10 +25,11 @@ import plistlib
 import re
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 DEFAULT_BUILD_DIR = Path("/Users/ariya/eden-os/build")
 DEFAULT_CACHE_DIR = DEFAULT_BUILD_DIR / "desktop-e2e-cache"
@@ -52,7 +53,16 @@ def lipo_archs(path: Path) -> List[str]:
 
 def parse_load_commands(bin_path: Path, slice_arch: str) -> Dict[str, List[str]]:
     """Extract load dylibs, weak dylibs, re-exports, upward dylibs, and rpaths."""
-    res = run(["/usr/bin/otool", "-arch", slice_arch, "-l", str(bin_path)])
+    path_str = str(bin_path)
+    if "(" in path_str or ")" in path_str:
+        # otool-classic misparses paths containing parentheses (e.g. "Helper (GPU)")
+        # as ar archive(member) syntax; invoke otool via a parenthesis-free symlink.
+        with tempfile.TemporaryDirectory(prefix="eden_otool_") as tmp_dir:
+            link_path = Path(tmp_dir) / "macho_bin"
+            os.symlink(os.path.abspath(path_str), link_path)
+            res = run(["/usr/bin/otool", "-arch", slice_arch, "-l", str(link_path)])
+    else:
+        res = run(["/usr/bin/otool", "-arch", slice_arch, "-l", path_str])
     out: Dict[str, List[str]] = {
         "load": [],
         "weak": [],

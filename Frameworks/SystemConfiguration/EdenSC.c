@@ -339,12 +339,16 @@ defaultRoute(int family, char *ifname, size_t ifnameLen, void *gateway, size_t g
 #pragma mark -
 #pragma mark SCDynamicStore (Mach MIG client for configd)
 
+const CFStringRef kSCDynamicStoreUseSessionKeys = CFSTR("UseSessionKeys");
+
 #define SC_STORE_SESSION_KEY CFSTR("__eden_sc_session__")
 
 typedef struct {
 	pthread_mutex_t		lock;
 	SCDynamicStoreRef	storeRef; /* non-owning */
 	CFStringRef		name;
+	CFDictionaryRef		options;
+	Boolean			useSessionKeys;
 	SCDynamicStoreCallBack	callout;
 	SCDynamicStoreContext	context;
 	mach_port_t		sessionPort;
@@ -390,6 +394,7 @@ scSessionConnectLocked(eden_sc_session_t *sess)
 	kern_return_t	kr;
 	int		scStatus = kSCStatusFailed;
 	CFDataRef	nameData = NULL;
+	CFDataRef	optData = NULL;
 
 	if (sess->sessionPort != MACH_PORT_NULL) return TRUE;
 
@@ -400,12 +405,17 @@ scSessionConnectLocked(eden_sc_session_t *sess)
 	}
 
 	nameData = scSerializeStringUTF8(sess->name ? sess->name : CFSTR("EdenSC"));
+	if (sess->options != NULL) {
+		optData = scSerializePlist(sess->options);
+	}
 	kr = configopen(serverPort,
 			(xmlData_t)(nameData ? CFDataGetBytePtr(nameData) : NULL),
 			(mach_msg_type_number_t)(nameData ? CFDataGetLength(nameData) : 0),
-			NULL, 0,
+			(xmlData_t)(optData ? CFDataGetBytePtr(optData) : NULL),
+			(mach_msg_type_number_t)(optData ? CFDataGetLength(optData) : 0),
 			&sessionPort, &scStatus);
 	if (nameData != NULL) CFRelease(nameData);
+	if (optData != NULL) CFRelease(optData);
 	(void)mach_port_deallocate(mach_task_self(), serverPort);
 
 	if ((kr != KERN_SUCCESS) || (scStatus != kSCStatusOK) || (sessionPort == MACH_PORT_NULL)) {
@@ -463,18 +473,34 @@ SCDynamicStoreGetTypeID(void)
 }
 
 SCDynamicStoreRef
-SCDynamicStoreCreate(CFAllocatorRef allocator,
-		     CFStringRef name,
-		     SCDynamicStoreCallBack callout,
-		     SCDynamicStoreContext *context)
+SCDynamicStoreCreateWithOptions(CFAllocatorRef allocator,
+				CFStringRef name,
+				CFDictionaryRef storeOptions,
+				SCDynamicStoreCallBack callout,
+				SCDynamicStoreContext *context)
 {
 	CFMutableDictionaryRef	store;
 	eden_sc_session_t	*sess;
 	CFDataRef		ptrData;
+	Boolean			useSessionKeys = FALSE;
 
-	if (name == NULL) {
+	if ((name == NULL) || (CFGetTypeID(name) != CFStringGetTypeID())) {
 		errorSet(kSCStatusInvalidArgument);
 		return NULL;
+	}
+	if (storeOptions != NULL) {
+		if (CFGetTypeID(storeOptions) != CFDictionaryGetTypeID()) {
+			errorSet(kSCStatusInvalidArgument);
+			return NULL;
+		}
+		CFTypeRef optVal = CFDictionaryGetValue(storeOptions, kSCDynamicStoreUseSessionKeys);
+		if (optVal != NULL) {
+			if (CFGetTypeID(optVal) != CFBooleanGetTypeID()) {
+				errorSet(kSCStatusInvalidArgument);
+				return NULL;
+			}
+			useSessionKeys = CFBooleanGetValue((CFBooleanRef)optVal);
+		}
 	}
 	store = CFDictionaryCreateMutable(allocator, 0,
 					  &kCFTypeDictionaryKeyCallBacks,
@@ -492,6 +518,10 @@ SCDynamicStoreCreate(CFAllocatorRef allocator,
 	pthread_mutex_init(&sess->lock, NULL);
 	sess->storeRef = (SCDynamicStoreRef)(void *)store;
 	sess->name = CFStringCreateCopy(allocator, name);
+	if (storeOptions != NULL) {
+		sess->options = CFDictionaryCreateCopy(allocator, storeOptions);
+	}
+	sess->useSessionKeys = useSessionKeys;
 	sess->callout = callout;
 	if (context != NULL) {
 		sess->context = *context;
@@ -511,6 +541,7 @@ SCDynamicStoreCreate(CFAllocatorRef allocator,
 			(void)mach_port_deallocate(mach_task_self(), sess->sessionPort);
 		}
 		if (sess->name != NULL) CFRelease(sess->name);
+		if (sess->options != NULL) CFRelease(sess->options);
 		pthread_mutex_destroy(&sess->lock);
 		free(sess);
 		CFRelease(store);
@@ -525,14 +556,12 @@ SCDynamicStoreCreate(CFAllocatorRef allocator,
 }
 
 SCDynamicStoreRef
-SCDynamicStoreCreateWithOptions(CFAllocatorRef allocator,
-				CFStringRef name,
-				CFDictionaryRef storeOptions,
-				SCDynamicStoreCallBack callout,
-				SCDynamicStoreContext *context)
+SCDynamicStoreCreate(CFAllocatorRef allocator,
+		     CFStringRef name,
+		     SCDynamicStoreCallBack callout,
+		     SCDynamicStoreContext *context)
 {
-	(void)storeOptions;
-	return SCDynamicStoreCreate(allocator, name, callout, context);
+	return SCDynamicStoreCreateWithOptions(allocator, name, NULL, callout, context);
 }
 
 CFPropertyListRef
@@ -622,12 +651,29 @@ SCDynamicStoreSetValue(SCDynamicStoreRef store, CFStringRef key, CFPropertyListR
 		CFRelease(valData);
 		return FALSE;
 	}
-	kr = configset(sess->sessionPort,
-		       (xmlData_t)CFDataGetBytePtr(keyData),
-		       (mach_msg_type_number_t)CFDataGetLength(keyData),
-		       (xmlData_t)CFDataGetBytePtr(valData),
-		       (mach_msg_type_number_t)CFDataGetLength(valData),
-		       0, &newInst, &scStatus);
+	if (sess->useSessionKeys) {
+		kr = configadd_s(sess->sessionPort,
+				 (xmlData_t)CFDataGetBytePtr(keyData),
+				 (mach_msg_type_number_t)CFDataGetLength(keyData),
+				 (xmlData_t)CFDataGetBytePtr(valData),
+				 (mach_msg_type_number_t)CFDataGetLength(valData),
+				 &newInst, &scStatus);
+		if ((kr == KERN_SUCCESS) && (scStatus == kSCStatusKeyExists)) {
+			kr = configset(sess->sessionPort,
+				       (xmlData_t)CFDataGetBytePtr(keyData),
+				       (mach_msg_type_number_t)CFDataGetLength(keyData),
+				       (xmlData_t)CFDataGetBytePtr(valData),
+				       (mach_msg_type_number_t)CFDataGetLength(valData),
+				       0, &newInst, &scStatus);
+		}
+	} else {
+		kr = configset(sess->sessionPort,
+			       (xmlData_t)CFDataGetBytePtr(keyData),
+			       (mach_msg_type_number_t)CFDataGetLength(keyData),
+			       (xmlData_t)CFDataGetBytePtr(valData),
+			       (mach_msg_type_number_t)CFDataGetLength(valData),
+			       0, &newInst, &scStatus);
+	}
 	if (kr != KERN_SUCCESS) {
 		scSessionResetPortLocked(sess);
 	}
@@ -676,12 +722,21 @@ SCDynamicStoreAddValue(SCDynamicStoreRef store, CFStringRef key, CFPropertyListR
 		CFRelease(valData);
 		return FALSE;
 	}
-	kr = configadd(sess->sessionPort,
-		       (xmlData_t)CFDataGetBytePtr(keyData),
-		       (mach_msg_type_number_t)CFDataGetLength(keyData),
-		       (xmlData_t)CFDataGetBytePtr(valData),
-		       (mach_msg_type_number_t)CFDataGetLength(valData),
-		       &newInst, &scStatus);
+	if (sess->useSessionKeys) {
+		kr = configadd_s(sess->sessionPort,
+				 (xmlData_t)CFDataGetBytePtr(keyData),
+				 (mach_msg_type_number_t)CFDataGetLength(keyData),
+				 (xmlData_t)CFDataGetBytePtr(valData),
+				 (mach_msg_type_number_t)CFDataGetLength(valData),
+				 &newInst, &scStatus);
+	} else {
+		kr = configadd(sess->sessionPort,
+			       (xmlData_t)CFDataGetBytePtr(keyData),
+			       (mach_msg_type_number_t)CFDataGetLength(keyData),
+			       (xmlData_t)CFDataGetBytePtr(valData),
+			       (mach_msg_type_number_t)CFDataGetLength(valData),
+			       &newInst, &scStatus);
+	}
 	if (kr != KERN_SUCCESS) {
 		scSessionResetPortLocked(sess);
 	}
