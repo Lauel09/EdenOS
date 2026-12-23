@@ -2599,6 +2599,8 @@ int SLSWindowPerformWMAction(CGSConnectionID cid, CGSWindowID wid,
     return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_WM_ACTION, 0, NULL);
 }
 
+static uint64_t sls_wm_query_ipc_count = 0;
+
 int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
                     uint32_t *outWindowCount, uint32_t *outVisibleCount,
                     uint32_t *outSwitcherActive, char *outActiveApp,
@@ -2616,6 +2618,7 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
     ca_msg_wm_query_req_t req;
     struct { ca_msg_wm_query_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
     memset(&req, 0, sizeof(req));
+    __atomic_fetch_add(&sls_wm_query_ipc_count, 1ULL, __ATOMIC_RELAXED);
     if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_WM_QUERY,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
@@ -2641,22 +2644,49 @@ static pthread_mutex_t sls_focus_cache_lock = PTHREAD_MUTEX_INITIALIZER;
 static int sls_focus_notify_tok = NOTIFY_TOKEN_INVALID;
 static int sls_focus_cache_valid = 0;
 static uint32_t sls_focus_cached_wid = 0;
+static uint64_t sls_focus_cache_epoch = 0;
+static uint64_t sls_focus_cache_hits = 0;
+static uint64_t sls_focus_notify_refreshes = 0;
+static uint64_t sls_focus_ipc_fallbacks = 0;
+
+void SLSGetFocusCacheStats(SLSFocusCacheStats *outStats)
+{
+    if (outStats == NULL)
+        return;
+    pthread_mutex_lock(&sls_focus_cache_lock);
+    outStats->cache_hits = sls_focus_cache_hits;
+    outStats->notify_refreshes = sls_focus_notify_refreshes;
+    outStats->ipc_fallbacks = sls_focus_ipc_fallbacks;
+    pthread_mutex_unlock(&sls_focus_cache_lock);
+    outStats->query_wm_state_calls =
+        __atomic_load_n(&sls_wm_query_ipc_count, __ATOMIC_RELAXED);
+}
 
 int SLSGetFocusedWindowIDCached(CGSConnectionID cid, uint32_t *outFocusedWid)
 {
     if (outFocusedWid == NULL)
         return kSLSErrorFailure;
 
+    const char *disable_env = getenv("EDEN_SLS_DISABLE_FOCUS_CACHE");
+    if (disable_env != NULL && disable_env[0] != '\0' && strcmp(disable_env, "0") != 0) {
+        pthread_mutex_lock(&sls_focus_cache_lock);
+        sls_focus_ipc_fallbacks++;
+        pthread_mutex_unlock(&sls_focus_cache_lock);
+        return SLSQueryWMState(cid, outFocusedWid, NULL, NULL, NULL, NULL, 0, NULL, 0);
+    }
+
     pthread_mutex_lock(&sls_focus_cache_lock);
     if (sls_focus_notify_tok == NOTIFY_TOKEN_INVALID) {
         int tok = NOTIFY_TOKEN_INVALID;
-        if (notify_register_check(kSLSFocusChangedNotification, &tok) == NOTIFY_STATUS_OK)
+        if (notify_register_check(kSLSFocusChangedNotification, &tok) == NOTIFY_STATUS_OK &&
+            tok != NOTIFY_TOKEN_INVALID)
             sls_focus_notify_tok = tok;
     }
     if (sls_focus_notify_tok != NOTIFY_TOKEN_INVALID) {
         int changed = 0;
         if (notify_check(sls_focus_notify_tok, &changed) == NOTIFY_STATUS_OK) {
             if (!changed && sls_focus_cache_valid) {
+                sls_focus_cache_hits++;
                 *outFocusedWid = sls_focus_cached_wid;
                 pthread_mutex_unlock(&sls_focus_cache_lock);
                 return kSLSErrorSuccess;
@@ -2666,13 +2696,25 @@ int SLSGetFocusedWindowIDCached(CGSConnectionID cid, uint32_t *outFocusedWid)
                 if (state_val != 0 || sls_focus_cache_valid) {
                     sls_focus_cached_wid = (uint32_t)state_val;
                     sls_focus_cache_valid = 1;
+                    sls_focus_cache_epoch++;
+                    sls_focus_notify_refreshes++;
                     *outFocusedWid = sls_focus_cached_wid;
                     pthread_mutex_unlock(&sls_focus_cache_lock);
                     return kSLSErrorSuccess;
                 }
+            } else {
+                notify_cancel(sls_focus_notify_tok);
+                sls_focus_notify_tok = NOTIFY_TOKEN_INVALID;
+                sls_focus_cache_valid = 0;
             }
+        } else {
+            notify_cancel(sls_focus_notify_tok);
+            sls_focus_notify_tok = NOTIFY_TOKEN_INVALID;
+            sls_focus_cache_valid = 0;
         }
     }
+    uint64_t start_epoch = sls_focus_cache_epoch;
+    sls_focus_ipc_fallbacks++;
     pthread_mutex_unlock(&sls_focus_cache_lock);
 
     /* Fallback: notifyd unavailable or state not yet initialized. */
@@ -2682,8 +2724,44 @@ int SLSGetFocusedWindowIDCached(CGSConnectionID cid, uint32_t *outFocusedWid)
         return rc;
 
     pthread_mutex_lock(&sls_focus_cache_lock);
-    sls_focus_cached_wid = fwid;
-    sls_focus_cache_valid = 1;
+    if (sls_focus_cache_epoch != start_epoch) {
+        /* Another thread updated the cache while we were unlocked; discard stale fallback. */
+        fwid = sls_focus_cached_wid;
+    } else if (sls_focus_notify_tok != NOTIFY_TOKEN_INVALID) {
+        int post_changed = 0;
+        if (notify_check(sls_focus_notify_tok, &post_changed) == NOTIFY_STATUS_OK) {
+            if (post_changed) {
+                uint64_t post_val = 0;
+                if (notify_get_state(sls_focus_notify_tok, &post_val) == NOTIFY_STATUS_OK) {
+                    sls_focus_cached_wid = (uint32_t)post_val;
+                    sls_focus_cache_valid = 1;
+                    sls_focus_cache_epoch++;
+                    sls_focus_notify_refreshes++;
+                    fwid = sls_focus_cached_wid;
+                } else {
+                    notify_cancel(sls_focus_notify_tok);
+                    sls_focus_notify_tok = NOTIFY_TOKEN_INVALID;
+                    sls_focus_cached_wid = fwid;
+                    sls_focus_cache_valid = 1;
+                    sls_focus_cache_epoch++;
+                }
+            } else {
+                sls_focus_cached_wid = fwid;
+                sls_focus_cache_valid = 1;
+                sls_focus_cache_epoch++;
+            }
+        } else {
+            notify_cancel(sls_focus_notify_tok);
+            sls_focus_notify_tok = NOTIFY_TOKEN_INVALID;
+            sls_focus_cached_wid = fwid;
+            sls_focus_cache_valid = 1;
+            sls_focus_cache_epoch++;
+        }
+    } else {
+        sls_focus_cached_wid = fwid;
+        sls_focus_cache_valid = 1;
+        sls_focus_cache_epoch++;
+    }
     pthread_mutex_unlock(&sls_focus_cache_lock);
     *outFocusedWid = fwid;
     return kSLSErrorSuccess;

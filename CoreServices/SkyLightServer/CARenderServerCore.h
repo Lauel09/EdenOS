@@ -1140,27 +1140,85 @@ static inline uint32_t sls_select_scroll_target_wid(uint32_t shield_wid, uint32_
 /* P2-LIVE-63: Darwin notifyd topic for focus-change push notifications. */
 #define CA_FOCUS_CHANGED_NOTIFY_NAME "org.edenos.skylight.focusChanged"
 
-/* Tracks the last focused window ID published via notifyd so SkyLightServer
- * deduplicates repeated transitions to the same wid and avoids redundant IPC. */
+/* Tracks the last focused window ID successfully published via notifyd.
+ * Bit 32 = initialized, bits 31..0 = last_published_wid. Stored in a single
+ * 64-bit word so lock-ordered readers under g_wlock can check for changes
+ * atomically without taking g_focus_pub_lock (lock order: g_focus_pub_lock ->
+ * g_wlock, never reverse). */
 typedef struct ca_focus_notify_state {
-    uint32_t last_published_wid;
-    int initialized;
+    uint64_t published_packed;
 } ca_focus_notify_state_t;
 
-/* Pure-C focus-publish helper. Updates *st and sets *out_wid when focused_wid
- * differs from the last published value (or on the initial publish).
- * Returns 1 if the caller should publish *out_wid outside g_wlock, 0 otherwise. */
-static inline int ca_focus_notify_prepare(ca_focus_notify_state_t *st, uint32_t focused_wid,
-                                          uint32_t *out_wid) {
+static inline int ca_focus_notify_should_publish(const ca_focus_notify_state_t *st,
+                                                 uint32_t focused_wid) {
     if (!st)
         return 0;
-    if (st->initialized && st->last_published_wid == focused_wid)
+    uint64_t packed = __atomic_load_n(&st->published_packed, __ATOMIC_ACQUIRE);
+    if ((packed >> 32) != 0ULL && (uint32_t)packed == focused_wid)
         return 0;
-    st->last_published_wid = focused_wid;
-    st->initialized = 1;
-    if (out_wid)
-        *out_wid = focused_wid;
     return 1;
+}
+
+static inline void ca_focus_notify_commit(ca_focus_notify_state_t *st, uint32_t focused_wid) {
+    if (!st)
+        return;
+    uint64_t packed = (1ULL << 32) | (uint64_t)focused_wid;
+    __atomic_store_n(&st->published_packed, packed, __ATOMIC_RELEASE);
+}
+
+static inline void ca_focus_notify_reset(ca_focus_notify_state_t *st) {
+    if (!st)
+        return;
+    __atomic_store_n(&st->published_packed, 0ULL, __ATOMIC_RELEASE);
+}
+
+typedef struct ca_focus_notify_ops {
+    uint32_t (*read_latest_wid)(void *ctx);
+    int (*ensure_token)(void *ctx, int *tok_io);
+    int (*set_state)(void *ctx, int tok, uint64_t state);
+    int (*post)(void *ctx);
+    void (*cancel_token)(void *ctx, int tok);
+} ca_focus_notify_ops_t;
+
+/* Serialized publisher (caller must hold g_focus_pub_lock, never g_wlock).
+ * Re-reads the latest focused_wid via ops->read_latest_wid() so concurrent
+ * focus mutations always converge to the newest wid without stale overwrites.
+ * Only commits *st after ensure_token/set_state/post all succeed; on any
+ * notifyd error, cancels and invalidates *tok_io and resets *st so a later
+ * call retries cleanly once notifyd is available. Returns 0 on success, -1 on
+ * error. */
+static inline int ca_focus_notify_sync(ca_focus_notify_state_t *st, int *tok_io, int invalid_tok,
+                                       const ca_focus_notify_ops_t *ops, void *ctx) {
+    if (!st || !tok_io || !ops || !ops->read_latest_wid || !ops->ensure_token || !ops->set_state ||
+        !ops->post)
+        return -1;
+
+    for (int attempt = 0; attempt < 8; attempt++) {
+        uint32_t wid = ops->read_latest_wid(ctx);
+        if (!ca_focus_notify_should_publish(st, wid))
+            return 0;
+
+        if (*tok_io == invalid_tok) {
+            if (ops->ensure_token(ctx, tok_io) != 0 || *tok_io == invalid_tok) {
+                ca_focus_notify_reset(st);
+                return -1;
+            }
+        }
+
+        if (ops->set_state(ctx, *tok_io, (uint64_t)wid) != 0 || ops->post(ctx) != 0) {
+            if (ops->cancel_token)
+                ops->cancel_token(ctx, *tok_io);
+            *tok_io = invalid_tok;
+            ca_focus_notify_reset(st);
+            return -1;
+        }
+
+        ca_focus_notify_commit(st, wid);
+
+        if (ops->read_latest_wid(ctx) == wid)
+            return 0;
+    }
+    return 0;
 }
 
 #endif /* _CA_RENDER_SERVER_CORE_H_ */

@@ -393,6 +393,16 @@ extern const char *const kSLSFocusChangedNotification;
  * state is uninitialized or unavailable. */
 int SLSGetFocusedWindowIDCached(CGSConnectionID cid, uint32_t *outFocusedWid);
 
+/* Diagnostic counters for SLSGetFocusedWindowIDCached() and SLSQueryWMState(). */
+typedef struct SLSFocusCacheStats {
+    uint64_t cache_hits;
+    uint64_t notify_refreshes;
+    uint64_t ipc_fallbacks;
+    uint64_t query_wm_state_calls;
+} SLSFocusCacheStats;
+
+void SLSGetFocusCacheStats(SLSFocusCacheStats *outStats);
+
 int SLSSetDockRect(CGSConnectionID cid, CGRect dockRect);
 int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode);
 int SLSGetCompositorStats(CGSConnectionID cid, uint64_t *outFrames,

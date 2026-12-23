@@ -234,27 +234,60 @@ static int g_cursor_bh = 0;
 static int g_cursor_hx = 0;
 static int g_cursor_hy = 0;
 static uint32_t g_focused_wid = 0;
-/* P2-LIVE-63: deduplicated focus-change notifyd publisher (state under g_wlock,
- * notifyd IPC strictly outside g_wlock under g_focus_pub_lock). */
+/* P2-LIVE-63: deduplicated focus-change notifyd publisher.
+ * Lock order is strictly g_focus_pub_lock -> g_wlock (never reverse). */
 static ca_focus_notify_state_t g_focus_notify_state;
 static pthread_mutex_t g_focus_pub_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_focus_notify_token = NOTIFY_TOKEN_INVALID;
 
-static int sls_focus_notify_take_locked(uint32_t *out_wid) {
-    return ca_focus_notify_prepare(&g_focus_notify_state, g_focused_wid, out_wid);
+static uint32_t sls_focus_read_latest_wid(void *ctx) {
+    (void)ctx;
+    pthread_mutex_lock(&g_wlock);
+    uint32_t wid = g_focused_wid;
+    pthread_mutex_unlock(&g_wlock);
+    return wid;
 }
 
-static void sls_focus_notify_publish(uint32_t wid) {
+static int sls_focus_ensure_token(void *ctx, int *tok_io) {
+    (void)ctx;
+    int tok = NOTIFY_TOKEN_INVALID;
+    if (notify_register_check(CA_FOCUS_CHANGED_NOTIFY_NAME, &tok) != NOTIFY_STATUS_OK ||
+        tok == NOTIFY_TOKEN_INVALID)
+        return -1;
+    *tok_io = tok;
+    return 0;
+}
+
+static int sls_focus_set_state(void *ctx, int tok, uint64_t state) {
+    (void)ctx;
+    return (notify_set_state(tok, state) == NOTIFY_STATUS_OK) ? 0 : -1;
+}
+
+static int sls_focus_post(void *ctx) {
+    (void)ctx;
+    return (notify_post(CA_FOCUS_CHANGED_NOTIFY_NAME) == NOTIFY_STATUS_OK) ? 0 : -1;
+}
+
+static void sls_focus_cancel_token(void *ctx, int tok) {
+    (void)ctx;
+    (void)notify_cancel(tok);
+}
+
+static int sls_focus_notify_needed_locked(void) {
+    return ca_focus_notify_should_publish(&g_focus_notify_state, g_focused_wid);
+}
+
+static void sls_focus_notify_publish(void) {
+    static const ca_focus_notify_ops_t ops = {
+        .read_latest_wid = sls_focus_read_latest_wid,
+        .ensure_token = sls_focus_ensure_token,
+        .set_state = sls_focus_set_state,
+        .post = sls_focus_post,
+        .cancel_token = sls_focus_cancel_token,
+    };
     pthread_mutex_lock(&g_focus_pub_lock);
-    if (g_focus_notify_token == NOTIFY_TOKEN_INVALID) {
-        int tok = NOTIFY_TOKEN_INVALID;
-        if (notify_register_check(CA_FOCUS_CHANGED_NOTIFY_NAME, &tok) == NOTIFY_STATUS_OK)
-            g_focus_notify_token = tok;
-    }
-    if (g_focus_notify_token != NOTIFY_TOKEN_INVALID) {
-        (void)notify_set_state(g_focus_notify_token, (uint64_t)wid);
-        (void)notify_post(CA_FOCUS_CHANGED_NOTIFY_NAME);
-    }
+    (void)ca_focus_notify_sync(&g_focus_notify_state, &g_focus_notify_token, NOTIFY_TOKEN_INVALID,
+                               &ops, NULL);
     pthread_mutex_unlock(&g_focus_pub_lock);
 }
 static uint32_t g_drag_wid = 0;
@@ -549,11 +582,10 @@ int sls_step_animations_vblank(void) {
                     mark_focus_transition_locked(old_fw, g_focused_wid);
             }
         }
-        uint32_t pub_fwid = 0;
-        int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+        int pub_focus = sls_focus_notify_needed_locked();
         pthread_mutex_unlock(&g_wlock);
         if (pub_focus)
-            sls_focus_notify_publish(pub_fwid);
+            sls_focus_notify_publish();
         if (to_rel != NULL)
             release_win_surface(to_rel);
         return 0;
@@ -1759,11 +1791,10 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
             }
         }
     }
-    uint32_t pub_fwid = 0;
-    int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+    int pub_focus = sls_focus_notify_needed_locked();
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
-        sls_focus_notify_publish(pub_fwid);
+        sls_focus_notify_publish();
     if (dirty)
         ca_damage_notify();
     reply_retcode(reply_port, 30010, ret);
@@ -1817,11 +1848,10 @@ static void handle_30005(mach_msg_header_t *h) {
                 dirty = 1;
         }
     }
-    uint32_t pub_fwid = 0;
-    int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+    int pub_focus = sls_focus_notify_needed_locked();
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
-        sls_focus_notify_publish(pub_fwid);
+        sls_focus_notify_publish();
     if (old_surf != NULL)
         release_win_surface(old_surf);
     if (anim_surf != NULL)
@@ -1909,11 +1939,10 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         mark_focus_transition_locked(old_fwid, g_focused_wid);
         dirty = 1;
     }
-    uint32_t pub_fwid = 0;
-    int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+    int pub_focus = sls_focus_notify_needed_locked();
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
-        sls_focus_notify_publish(pub_fwid);
+        sls_focus_notify_publish();
 
     if (old_surf != NULL)
         release_win_surface(old_surf);
@@ -1989,11 +2018,10 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
     } else {
         rep.status = 1000;
     }
-    uint32_t pub_fwid = 0;
-    int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+    int pub_focus = sls_focus_notify_needed_locked();
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
-        sls_focus_notify_publish(pub_fwid);
+        sls_focus_notify_publish();
 
     if (dirty) {
         ca_damage_notify();
@@ -2847,11 +2875,10 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
         rep.status = 1000;
         rep.focused_wid = g_focused_wid;
     }
-    uint32_t pub_fwid = 0;
-    int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+    int pub_focus = sls_focus_notify_needed_locked();
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
-        sls_focus_notify_publish(pub_fwid);
+        sls_focus_notify_publish();
 
     if (dirty) {
         ca_damage_notify();
@@ -3127,11 +3154,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         dirty = 1;
         wm_recompute_focus_locked();
         g_session_resets++;
-        uint32_t pub_fwid = 0;
-        int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+        int pub_focus = sls_focus_notify_needed_locked();
         pthread_mutex_unlock(&g_wlock);
         if (pub_focus)
-            sls_focus_notify_publish(pub_fwid);
+            sls_focus_notify_publish();
         for (int i = 0; i < nrel; i++)
             release_win_surface(to_rel[i]);
         uint32_t reaped_ctx = ca_render_server_reap_dead_contexts();
@@ -3154,11 +3180,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         rep.width = (uint32_t)s->w;
         rep.height = (uint32_t)s->h;
     }
-    uint32_t pub_fwid = 0;
-    int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+    int pub_focus = sls_focus_notify_needed_locked();
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
-        sls_focus_notify_publish(pub_fwid);
+        sls_focus_notify_publish();
 
     if (dirty)
         ca_damage_notify();
@@ -3625,11 +3650,10 @@ static void *cleanup_thread_main(void *arg) {
         g_dnd.target_conn = NULL;
         g_dnd.accepted_op = 0;
     }
-    uint32_t pub_fwid = 0;
-    int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+    int pub_focus = sls_focus_notify_needed_locked();
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
-        sls_focus_notify_publish(pub_fwid);
+        sls_focus_notify_publish();
     dnd_flush_events(dnd_evs, dnd_nevs);
     for (int i = 0; i < 2; i++) {
         if (a->conn->port[i] != MACH_PORT_NULL) {
@@ -4402,11 +4426,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 dirty |= dnd_update_position_locked(nx, ny, dnd_evs, &dnd_nevs, 4);
             }
         }
-        uint32_t pub_fwid = 0;
-        int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+        int pub_focus = sls_focus_notify_needed_locked();
         pthread_mutex_unlock(&g_wlock);
         if (pub_focus)
-            sls_focus_notify_publish(pub_fwid);
+            sls_focus_notify_publish();
 
         if (close_term_pid > 1) {
             (void)kill(close_term_pid, SIGTERM);
@@ -4627,11 +4650,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                     focus_conn = fw->conn;
             }
         }
-        uint32_t pub_fwid = 0;
-        int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+        int pub_focus = sls_focus_notify_needed_locked();
         pthread_mutex_unlock(&g_wlock);
         if (pub_focus)
-            sls_focus_notify_publish(pub_fwid);
+            sls_focus_notify_publish();
         if (trigger_lock)
             (void)notify_post("org.edenos.loginwindow.lockScreen");
         if (beacon_action == 1) {
@@ -4979,12 +5001,11 @@ int main(int argc, char **argv) {
             pthread_mutex_unlock(&g_wlock);
             ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
         }
-        uint32_t pub_fwid = 0;
         pthread_mutex_lock(&g_wlock);
-        int pub_focus = sls_focus_notify_take_locked(&pub_fwid);
+        int pub_focus = sls_focus_notify_needed_locked();
         pthread_mutex_unlock(&g_wlock);
         if (pub_focus)
-            sls_focus_notify_publish(pub_fwid);
+            sls_focus_notify_publish();
     }
     fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok, carender, g_uuid);
     fflush(stderr);

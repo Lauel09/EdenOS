@@ -75,13 +75,28 @@ resolve_sdk() {
     echo "$EDEN_SYSROOT"
 }
 
+stage_skylight_framework() {
+    _dst_root="$1"
+    _fw_bin="$2"
+    _fw_hdr="$3"
+    _fw_dir="$_dst_root/System/Library/PrivateFrameworks/SkyLight.framework"
+    mkdir -p "$_fw_dir/Versions/A/Headers" "$_fw_dir/Versions/A/PrivateHeaders"
+    cp -f "$_fw_bin" "$_fw_dir/Versions/A/SkyLight"
+    cp -f "$_fw_hdr" "$_fw_dir/Versions/A/Headers/SkyLight.h"
+    cp -f "$_fw_hdr" "$_fw_dir/Versions/A/PrivateHeaders/SkyLight.h"
+    ln -sfn A "$_fw_dir/Versions/Current"
+    ln -sfn Versions/A/SkyLight "$_fw_dir/SkyLight"
+    ln -sfn Versions/A/Headers "$_fw_dir/Headers"
+    ln -sfn Versions/A/PrivateHeaders "$_fw_dir/PrivateHeaders"
+}
+
 build_and_stage_all() {
     _clang="$GATE_TC/usr/bin/clang"
     _ld="$GATE_TC/usr/bin/ld64"
     [ -x "$_clang" ] || gate_die "EdenOS clang missing: $_clang"
     [ -x "$_ld" ] || gate_die "EdenOS ld64 missing: $_ld"
 
-    gate_info "Building & staging SkyLightServer and verifying SkyLight.framework (arm64 + amd64)"
+    gate_info "Building & staging SkyLight.framework and SkyLightServer (arm64 + amd64)"
     gate_acquire_lock
 
     for _a in arm64 amd64; do
@@ -89,13 +104,41 @@ build_and_stage_all() {
         _sdk=$(resolve_sdk "$_a")
         _sys="$EDEN_SYSROOT"
         _tmp="$GATE_OUT/build-$_a/SkyLightServer"
-        mkdir -p "$_tmp"
+        _fw_tmp="$GATE_OUT/build-$_a/SkyLight.framework"
+        mkdir -p "$_tmp" "$_fw_tmp"
         if [ "$_a" = "amd64" ]; then
             _arch_flags="-arch x86_64 -mno-avx -mno-avx2 -mno-fma"
         else
             _arch_flags="-arch arm64"
         fi
 
+        # 1. Compile and stage SkyLight.framework into sysroot and arch SDKs.
+        _fw_src="$GATE_ROOT/Frameworks/SkyLight"
+        # shellcheck disable=SC2086
+        "$_clang" $_arch_flags --sysroot="$_sdk" -mmacos-version-min=10.15 -O2 -std=gnu17 \
+            -dynamiclib \
+            -install_name /System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight \
+            -I"$_fw_src" -I"$GATE_ROOT/Frameworks" -I"$GATE_ROOT/CoreServices" \
+            -I"$GATE_ROOT/include" -I"$_sys/usr/include" \
+            -Wno-nullability-completeness -Wno-incompatible-sysroot -w \
+            "$_fw_src/SkyLight.c" \
+            -fuse-ld="$_ld" \
+            -L"$_sdk/usr/lib/system" -L"$_sys/usr/lib" \
+            -F"$_sys/System/Library/Frameworks" -F"$_sys/System/Library/PrivateFrameworks" \
+            -framework CoreFoundation -framework IOSurface -lSystem \
+            -o "$_fw_tmp/SkyLight" || {
+            gate_release_lock
+            gate_die "[$_a] SkyLight.framework build failed"
+        }
+        codesign -s - --pagesize 4096 --force "$_fw_tmp/SkyLight" >/dev/null 2>&1
+        stage_skylight_framework "$_sys" "$_fw_tmp/SkyLight" "$_fw_src/SkyLight.h"
+        for _sdk_dst in "$_sdk" "$EDEN_SDK" "$GATE_ROOT/out/${_a}-sdk"; do
+            if [ -n "$_sdk_dst" ] && [ -d "$_sdk_dst" ] && [ "$_sdk_dst" != "$_sys" ]; then
+                stage_skylight_framework "$_sdk_dst" "$_fw_tmp/SkyLight" "$_fw_src/SkyLight.h"
+            fi
+        done
+
+        # 2. Compile and stage SkyLightServer.
         _sl_dir="$GATE_ROOT/CoreServices/SkyLightServer"
         for _src in SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c SLVulkanCompositor.c; do
             # shellcheck disable=SC2086
@@ -160,6 +203,7 @@ build_guest_probe() {
 #include <notify.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static IOSurfaceRef make_test_surface(int width, int height) {
@@ -199,6 +243,8 @@ static IOSurfaceRef make_test_surface(int width, int height) {
     return surf;
 }
 
+/* Strictly requires notify_check() to report changed != 0 with expected_wid.
+ * No post-timeout notify_get_state() fallback so a missing notify_post() fails. */
 static int wait_notify_wid(int tok, uint32_t expected_wid, int max_ms, uint64_t *out_state) {
     for (int ms = 0; ms <= max_ms; ms++) {
         int changed = 0;
@@ -213,13 +259,6 @@ static int wait_notify_wid(int tok, uint32_t expected_wid, int max_ms, uint64_t 
         }
         if (ms < max_ms)
             usleep(1000);
-    }
-    uint64_t st = 0;
-    if (notify_get_state(tok, &st) == NOTIFY_STATUS_OK) {
-        if (out_state)
-            *out_state = st;
-        if ((uint32_t)st == expected_wid)
-            return 0;
     }
     return -1;
 }
@@ -236,10 +275,49 @@ static int verify_transition(CGSConnectionID cid, int tok, uint32_t expected_wid
     int ok = (rc_wm == kSLSErrorSuccess && rc_cached == kSLSErrorSuccess &&
               wm_wid == expected_wid && cached == expected_wid &&
               got_notify && (uint32_t)notify_st == expected_wid);
-    printf("CHECK %s: %s (expected=%u wm=%u cached=%u notify_state=%llu)\n",
+    printf("CHECK %s: %s (expected=%u wm=%u cached=%u got_notify=%d notify_state=%llu)\n",
            label, ok ? "PASS" : "FAIL", expected_wid, wm_wid, cached,
-           (unsigned long long)notify_st);
+           got_notify, (unsigned long long)notify_st);
     return ok ? 0 : 1;
+}
+
+static int run_idle_zero_ipc_check(CGSConnectionID cid, int tok, uint32_t expected_wid,
+                                   uint64_t *out_hits, uint64_t *out_ipcs,
+                                   uint64_t *out_fallbacks, int *out_changed_after) {
+    int changed_before = 0;
+    (void)notify_check(tok, &changed_before);
+
+    SLSFocusCacheStats st_before, st_after;
+    SLSGetFocusCacheStats(&st_before);
+
+    int idle_ok = 1;
+    for (int i = 0; i < 20; i++) {
+        uint32_t got = 0;
+        if (SLSGetFocusedWindowIDCached(cid, &got) != kSLSErrorSuccess || got != expected_wid) {
+            idle_ok = 0;
+            break;
+        }
+    }
+
+    SLSGetFocusCacheStats(&st_after);
+    int changed_after = 0;
+    (void)notify_check(tok, &changed_after);
+
+    uint64_t hits = st_after.cache_hits - st_before.cache_hits;
+    uint64_t ipcs = st_after.query_wm_state_calls - st_before.query_wm_state_calls;
+    uint64_t fallbacks = st_after.ipc_fallbacks - st_before.ipc_fallbacks;
+
+    if (out_hits)
+        *out_hits = hits;
+    if (out_ipcs)
+        *out_ipcs = ipcs;
+    if (out_fallbacks)
+        *out_fallbacks = fallbacks;
+    if (out_changed_after)
+        *out_changed_after = changed_after;
+
+    return (idle_ok && changed_after == 0 && hits == 20ULL && ipcs == 0ULL &&
+            fallbacks == 0ULL) ? 1 : 0;
 }
 
 int main(void) {
@@ -291,25 +369,36 @@ int main(void) {
     (void)SLSOrderWindow(cid, w1, kCGSOrderAbove, 0);
     fails += verify_transition(cid, tok, w1, "focus-transition-back-w1");
 
-    /* Idle check: 20 repeated SLSGetFocusedWindowIDCached calls with zero changes. */
-    int changed_before = 0;
-    (void)notify_check(tok, &changed_before);
-    int idle_ok = 1;
-    for (int i = 0; i < 20; i++) {
-        uint32_t got = 0;
-        if (SLSGetFocusedWindowIDCached(cid, &got) != kSLSErrorSuccess || got != w1) {
-            idle_ok = 0;
-            break;
-        }
-    }
+    /* Idle check: 20 repeated SLSGetFocusedWindowIDCached calls with 0 Mach IPC. */
+    uint64_t hits = 0, ipcs = 0, fallbacks = 0;
     int changed_after = 0;
-    (void)notify_check(tok, &changed_after);
-    if (!idle_ok || changed_after != 0) {
-        printf("CHECK idle-zero-ipc-cache: FAIL (idle_ok=%d changed_after=%d)\n",
-               idle_ok, changed_after);
+    int idle_pass = run_idle_zero_ipc_check(cid, tok, w1, &hits, &ipcs, &fallbacks, &changed_after);
+    if (!idle_pass) {
+        printf("CHECK idle-zero-ipc-cache: FAIL (hits=%llu ipcs=%llu fallbacks=%llu changed_after=%d)\n",
+               (unsigned long long)hits, (unsigned long long)ipcs,
+               (unsigned long long)fallbacks, changed_after);
         fails++;
     } else {
-        printf("CHECK idle-zero-ipc-cache: PASS (20 polls, changed_after=0)\n");
+        printf("CHECK idle-zero-ipc-cache: PASS (20 polls, hits=%llu, ipcs=%llu, fallbacks=%llu, changed_after=0)\n",
+               (unsigned long long)hits, (unsigned long long)ipcs,
+               (unsigned long long)fallbacks);
+    }
+
+    /* Negative proof: with caching disabled, the exact same idle check MUST FAIL
+     * and observe 20 real SLSQueryWMState Mach IPCs / 0 cache hits. */
+    setenv("EDEN_SLS_DISABLE_FOCUS_CACHE", "1", 1);
+    uint64_t neg_hits = 0, neg_ipcs = 0, neg_fallbacks = 0;
+    int neg_changed = 0;
+    int neg_pass = run_idle_zero_ipc_check(cid, tok, w1, &neg_hits, &neg_ipcs, &neg_fallbacks,
+                                           &neg_changed);
+    unsetenv("EDEN_SLS_DISABLE_FOCUS_CACHE");
+    if (neg_pass || neg_hits != 0ULL || neg_ipcs != 20ULL) {
+        printf("CHECK idle-cache-disabled-fails: FAIL (neg_pass=%d neg_hits=%llu neg_ipcs=%llu)\n",
+               neg_pass, (unsigned long long)neg_hits, (unsigned long long)neg_ipcs);
+        fails++;
+    } else {
+        printf("CHECK idle-cache-disabled-fails: PASS (disabled cache failed zero-IPC check: hits=%llu ipcs=%llu)\n",
+               (unsigned long long)neg_hits, (unsigned long long)neg_ipcs);
     }
 
     /* Cleanup both windows and verify cached state tracks focus release. */
@@ -368,14 +457,16 @@ run_host_tests() {
 
     grep -q "CA_FOCUS_CHANGED_NOTIFY_NAME" "$GATE_ROOT/CoreServices/SkyLightServer/CARenderServerCore.h" \
         || gate_die "[host] CARenderServerCore.h missing CA_FOCUS_CHANGED_NOTIFY_NAME"
-    grep -q "ca_focus_notify_prepare" "$GATE_ROOT/CoreServices/SkyLightServer/CARenderServerCore.h" \
-        || gate_die "[host] CARenderServerCore.h missing ca_focus_notify_prepare"
+    grep -q "ca_focus_notify_sync" "$GATE_ROOT/CoreServices/SkyLightServer/CARenderServerCore.h" \
+        || gate_die "[host] CARenderServerCore.h missing ca_focus_notify_sync"
     grep -q "sls_focus_notify_publish" "$GATE_ROOT/CoreServices/SkyLightServer/SkyLightServer.c" \
         || gate_die "[host] SkyLightServer.c missing sls_focus_notify_publish"
     grep -q "kSLSFocusChangedNotification" "$GATE_ROOT/Frameworks/SkyLight/SkyLight.c" \
         || gate_die "[host] SkyLight.c missing kSLSFocusChangedNotification"
     grep -q "SLSGetFocusedWindowIDCached" "$GATE_ROOT/Frameworks/SkyLight/SkyLight.c" \
         || gate_die "[host] SkyLight.c missing SLSGetFocusedWindowIDCached"
+    grep -q "SLSGetFocusCacheStats" "$GATE_ROOT/Frameworks/SkyLight/SkyLight.c" \
+        || gate_die "[host] SkyLight.c missing SLSGetFocusCacheStats"
 
     echo "CHECK host-unit-and-static-analysis: PASS"
 }
