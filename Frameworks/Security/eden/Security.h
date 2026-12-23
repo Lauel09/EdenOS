@@ -10,7 +10,11 @@
 /* Keychain status codes (values as in Security/SecBase.h). */
 enum {
     errSecSuccess = 0,
+    errSecParam = -50,
+    errSecNoTrustSettings = -25263,
     errSecDuplicateItem = -25299,
+    errSecItemNotFound = -25300,
+    errSecDataNotModifiable = -25317,
 };
 #else
 typedef struct { uint32_t val[8]; } audit_token_t;

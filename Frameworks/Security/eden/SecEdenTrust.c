@@ -693,6 +693,7 @@ OSStatus SecTrustSetAnchorCertificates(SecTrustRef trust, CFArrayRef anchors) {
     if (trust->anchors) CFRelease(trust->anchors);
     trust->anchors = anchors ? CFArrayCreateCopy(kCFAllocatorDefault, anchors) : NULL;
     trust->anchorsSet = anchors != NULL;
+    trust->anchorsOnly = anchors != NULL;
     trust->chainBuilt = false;
     trust->evaluated = false;
     return 0;
@@ -2051,8 +2052,16 @@ OSStatus SecTrustSettingsSetTrustSettings(SecCertificateRef cert, uint32_t domai
     if (!key) { CFRelease(db); return ERR_PARAM; }
     CFMutableDictionaryRef entry = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!entry) { CFRelease(key); CFRelease(db); return ERR_PARAM; }
-    if (settings) CFDictionarySetValue(entry, CFSTR("TrustSettings"), settings);
-    else CFDictionarySetValue(entry, CFSTR("TrustSettings"), CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks));
+    if (settings && CFGetTypeID(settings) == CFArrayGetTypeID()) {
+        CFDictionarySetValue(entry, CFSTR("TrustSettings"), settings);
+    } else if (settings) {
+        const void *vals[1] = { settings };
+        CFArrayRef arr = CFArrayCreate(kCFAllocatorDefault, vals, 1, &kCFTypeArrayCallBacks);
+        if (arr) { CFDictionarySetValue(entry, CFSTR("TrustSettings"), arr); CFRelease(arr); }
+    } else {
+        CFArrayRef empty = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
+        if (empty) { CFDictionarySetValue(entry, CFSTR("TrustSettings"), empty); CFRelease(empty); }
+    }
     CFDateRef now = CFDateCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent());
     if (now) { CFDictionarySetValue(entry, CFSTR("ModificationDate"), now); CFRelease(now); }
     CFDictionarySetValue(entry, CFSTR("Cert"), cert->der);
