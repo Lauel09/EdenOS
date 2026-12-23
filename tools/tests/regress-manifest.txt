@@ -151,3 +151,4 @@ tier1 | APP-COTEDITOR-SWIFT-OVERLAYS-2 | arm64 | sh tools/tests/HB-APP-coteditor
 tier1 | FND-SWIFT-FOUNDATION-1 | arm64 | sh tools/tests/HB-FND-swift-foundation-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-COREHAPTICS-1 | arm64 | sh tools/tests/HB-APP-vscodium-corehaptics-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-FORCEFEEDBACK-1 | arm64 | sh tools/tests/HB-APP-vscodium-forcefeedback-gate.sh --arch {ARCH}
+tier1 | APP-MACVIM-6 | arm64 | sh tools/tests/HB-APP-macvim-do-gate.sh --arch {ARCH}

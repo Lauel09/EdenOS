@@ -73,27 +73,25 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
 - (void)_unscheduleAll;
 @end
 
-@interface F73MachPortTimerTarget : NSObject {
-    NSMachPort *_port;
+static inline CFStringRef F73MachPortCFMode(NSString *mode)
+{
+    if (mode == nil || [mode isEqualToString:NSDefaultRunLoopMode])
+        return kCFRunLoopDefaultMode;
+    if ([mode isEqualToString:NSRunLoopCommonModes])
+        return kCFRunLoopCommonModes;
+    return (CFStringRef)mode;
 }
-- (id)initWithPort:(NSMachPort *)port;
-- (void)fire:(NSTimer *)timer;
-@end
 
-@implementation F73MachPortTimerTarget
-- (id)initWithPort:(NSMachPort *)port
+static void F73MachPortCFCallback(CFMachPortRef cfmp, void *msg, CFIndex size, void *info)
 {
-    self = [super init];
-    if (self != nil)
-        _port = port;
-    return self;
+    (void)cfmp;
+    NSMachPort *port = (NSMachPort *)info;
+    if (port == nil)
+        return;
+    [port retain];
+    [port _deliverMachMessage:msg size:size];
+    [port release];
 }
-- (void)fire:(NSTimer *)timer
-{
-    (void)timer;
-    [_port _drainReceivedMessages];
-}
-@end
 
 @implementation NSMachPort
 
@@ -333,13 +331,27 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
 
 - (void)_unscheduleAll
 {
-    NSUInteger i;
-    for (i = 0; i < [_schedules count]; i++) {
-        NSDictionary *entry = [_schedules objectAtIndex:i];
-        NSTimer *timer = [entry objectForKey:@"timer"];
-        [timer invalidate];
-    }
+    NSArray *entries = [_schedules copy];
     [_schedules removeAllObjects];
+    NSUInteger i;
+    for (i = 0; i < [entries count]; i++) {
+        NSDictionary *entry = [entries objectAtIndex:i];
+        NSRunLoop *runLoop = [entry objectForKey:@"runLoop"];
+        NSString *mode = [entry objectForKey:@"mode"];
+        CFRunLoopSourceRef rls = (CFRunLoopSourceRef)[[entry objectForKey:@"rls"] pointerValue];
+        CFMachPortRef cfmp = (CFMachPortRef)[[entry objectForKey:@"cfmp"] pointerValue];
+        CFRunLoopRef cfRL = runLoop != nil ? [runLoop getCFRunLoop] : NULL;
+        if (cfRL != NULL && rls != NULL)
+            CFRunLoopRemoveSource(cfRL, rls, F73MachPortCFMode(mode));
+        if (rls != NULL)
+            CFRelease(rls);
+        if (cfmp != NULL) {
+            if (i + 1 == [entries count])
+                CFMachPortInvalidate(cfmp);
+            CFRelease(cfmp);
+        }
+    }
+    [entries release];
 }
 
 - (void)invalidate
@@ -400,7 +412,7 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
 
 - (void)scheduleInRunLoop:(NSRunLoop *)runLoop forMode:(NSString *)mode
 {
-    if (!_valid || runLoop == nil)
+    if (!_valid || runLoop == nil || mode == nil)
         return;
     NSUInteger i;
     for (i = 0; i < [_schedules count]; i++) {
@@ -408,15 +420,30 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
         if ([entry objectForKey:@"runLoop"] == runLoop && [[entry objectForKey:@"mode"] isEqualToString:mode])
             return;
     }
-    F73MachPortTimerTarget *target = [[F73MachPortTimerTarget alloc] initWithPort:self];
-    NSTimer *timer = [NSTimer timerWithTimeInterval:0.005 target:target selector:@selector(fire:) userInfo:nil repeats:YES];
-    [target release];
-    if (timer == nil)
+    mach_port_type_t types = 0;
+    if (mach_port_type(mach_task_self(), _machPort, &types) != KERN_SUCCESS ||
+        (types & MACH_PORT_TYPE_RECEIVE) == 0)
         return;
-    [runLoop addTimer:timer forMode:mode];
+    CFRunLoopRef cfRL = [runLoop getCFRunLoop];
+    if (cfRL == NULL)
+        return;
+    CFMachPortContext ctx = { 0, (void *)self, NULL, NULL, NULL };
+    Boolean shouldFreeInfo = false;
+    CFMachPortRef cfmp = CFMachPortCreateWithPort(kCFAllocatorDefault, _machPort,
+                                                  F73MachPortCFCallback, &ctx, &shouldFreeInfo);
+    if (cfmp == NULL)
+        return;
+    CFRunLoopSourceRef rls = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, cfmp, 0);
+    if (rls == NULL) {
+        CFRelease(cfmp);
+        return;
+    }
+    CFRunLoopAddSource(cfRL, rls, F73MachPortCFMode(mode));
     NSDictionary *entry = [NSDictionary dictionaryWithObjectsAndKeys:
-        runLoop, @"runLoop", mode, @"mode",
-        timer, @"timer", nil];
+        runLoop, @"runLoop",
+        [[mode copy] autorelease], @"mode",
+        [NSValue valueWithPointer:cfmp], @"cfmp",
+        [NSValue valueWithPointer:rls], @"rls", nil];
     [_schedules addObject:entry];
 }
 
@@ -426,9 +453,19 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
     for (i = 0; i < [_schedules count]; i++) {
         NSDictionary *entry = [_schedules objectAtIndex:i];
         if ([entry objectForKey:@"runLoop"] == runLoop && [[entry objectForKey:@"mode"] isEqualToString:mode]) {
-            NSTimer *timer = [entry objectForKey:@"timer"];
-            [timer invalidate];
+            CFRunLoopSourceRef rls = (CFRunLoopSourceRef)[[entry objectForKey:@"rls"] pointerValue];
+            CFMachPortRef cfmp = (CFMachPortRef)[[entry objectForKey:@"cfmp"] pointerValue];
+            CFRunLoopRef cfRL = runLoop != nil ? [runLoop getCFRunLoop] : NULL;
             [_schedules removeObjectAtIndex:i];
+            if (cfRL != NULL && rls != NULL)
+                CFRunLoopRemoveSource(cfRL, rls, F73MachPortCFMode(mode));
+            if (rls != NULL)
+                CFRelease(rls);
+            if (cfmp != NULL) {
+                if ([_schedules count] == 0)
+                    CFMachPortInvalidate(cfmp);
+                CFRelease(cfmp);
+            }
             return;
         }
     }
