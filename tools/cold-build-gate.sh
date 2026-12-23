@@ -91,11 +91,16 @@ cmake --preset "$CMAKE_PRESET"
 echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
 cmake --build --preset "$CMAKE_PRESET" --target sysroot
 
-echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libcups, login)"
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (libsandbox, libpmenergy, libpmsample, libcups, login, Network, CoreGraphics, Accessibility)"
 sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" \
     "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
+    "$SYSROOT_DIR/usr/lib/libpmenergy.dylib" \
+    "$SYSROOT_DIR/usr/lib/libpmsample.dylib" \
     "$SYSROOT_DIR/usr/lib/libcups.2.dylib" \
-    "$SYSROOT_DIR/usr/bin/login"
+    "$SYSROOT_DIR/usr/bin/login" \
+    "$SYSROOT_DIR/System/Library/Frameworks/Network.framework/Versions/A/Network" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics" \
+    "$SYSROOT_DIR/System/Library/Frameworks/Accessibility.framework/Versions/A/Accessibility"
 
 elapsed=$(( $(date +%s) - start ))
 echo "==> cold-build-gate [$ARCH]: cold build succeeded in ${elapsed}s"

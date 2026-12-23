@@ -113,24 +113,21 @@ build_arch() {
     local arch="$1"
     local slice_arch target sysroot objdir sdk_stage core_build cc_extra swift_extra
 
+    sysroot="$BUILD/sysroot-$arch"
+    objdir="$BUILD/obj-combine-observation-$arch"
+    sdk_stage="$BUILD/sdk-edenos-$arch"
+    core_build="$SWIFT_SRC/build-core-$arch"
+
     if [ "$arch" = "arm64" ]; then
         slice_arch="arm64"
         target="arm64-apple-macos14.0"
-        sysroot="$BUILD/sysroot-arm64"
-        objdir="$BUILD/obj-combine-observation-arm64"
-        sdk_stage="$BUILD/sdk-edenos-arm64"
-        core_build="$SWIFT_SRC/build-core-arm64"
         cc_extra=""
         swift_extra=""
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos14.0"
-        sysroot="$BUILD/sysroot-amd64"
-        objdir="$BUILD/obj-combine-observation-amd64"
-        sdk_stage="$BUILD/sdk-edenos-amd64"
-        core_build="$SWIFT_SRC/build-core-amd64"
-        cc_extra="-mno-avx -mno-avx2"
-        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2"
+        cc_extra="-mno-avx -mno-avx2 -mno-fma"
+        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma"
     fi
 
     local swift_sys="$sysroot/usr/lib/swift"

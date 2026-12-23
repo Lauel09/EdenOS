@@ -97,6 +97,15 @@ _CG_SWIFT_EXTRA =
 _CG_SWIFT_OBJ = ${.OBJDIR}/CoreGraphicsSwift.o
 _CG_SWIFT_LIBDIR = ${SYSROOT_DIR}/usr/lib/swift
 
+# Cold-sysroot bootstrap: link the Swift overlay only once usr/lib/swift is staged.
+.if exists(${_CG_SWIFT_LIBDIR}/libswiftCore.dylib) && \
+    exists(${_CG_SWIFT_LIBDIR}/libswiftCoreFoundation.dylib) && \
+    exists(${_CG_SWIFT_LIBDIR}/libswiftObjectiveC.dylib)
+_CG_HAVE_SWIFT = 1
+.else
+_CG_HAVE_SWIFT = 0
+.endif
+
 CFLAGS+= -arch ${_CG_ARCH} -I${.CURDIR:H}/OpenGL -I${.CURDIR:H} -I${.OBJDIR:H} -fblocks \
 	-I${.CURDIR}/Foundation/Headers -I${.OBJDIR} \
 	-I${ROOT_SOURCE_DIR}/CoreServices -Wno-implicit-function-declaration
@@ -110,10 +119,12 @@ CFLAGS+= -arch ${_CG_ARCH} -I${.CURDIR:H}/OpenGL -I${.CURDIR:H} -I${.OBJDIR:H} -
 LDFLAGS+= -arch ${_CG_ARCH} -Wl,-syslibroot,${SYSROOT_DIR} \
 	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
 	-Wl,-upward_library,${SYSROOT_DIR}/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
+.if ${_CG_HAVE_SWIFT} == 1
 LDFLAGS+= ${_CG_SWIFT_OBJ} \
 	${_CG_SWIFT_LIBDIR}/libswiftCore.dylib \
 	${_CG_SWIFT_LIBDIR}/libswiftCoreFoundation.dylib \
 	${_CG_SWIFT_LIBDIR}/libswiftObjectiveC.dylib
+.endif
 LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework Onyx2D -framework ColorSync -framework Foundation -framework CoreFoundation \
 	-lobjc -lSystem \
@@ -126,6 +137,7 @@ all: copy-headers libCoreGraphics.a
 copy-headers:
 	ln -sf ${.CURDIR:H}/OpenGL/include ${.OBJDIR}/OpenGL
 
+.if ${_CG_HAVE_SWIFT} == 1
 ${_CG_SWIFT_OBJ}: ${.CURDIR}/CoreGraphicsSwift.swift
 	_sdk=$$(xcrun --show-sdk-path); \
 	xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
@@ -134,22 +146,25 @@ ${_CG_SWIFT_OBJ}: ${.CURDIR}/CoreGraphicsSwift.swift
 		-c ${.CURDIR}/CoreGraphicsSwift.swift -o ${.TARGET}
 
 ${FRAMEWORK}: ${_CG_SWIFT_OBJ}
+.endif
 
 fmwk-install-hook:
 	_cg_bin="${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK}"; \
-	for _dep in \
-		libswiftCore.dylib \
-		libswiftCoreFoundation.dylib \
-		libswift_Concurrency.dylib \
-		libswiftDarwin.dylib \
-		libswiftDispatch.dylib \
-		libswiftObjectiveC.dylib \
-		libswiftFoundation.dylib \
-		libswift_StringProcessing.dylib \
-		libswift_errno.dylib \
-		libswiftos.dylib; do \
-		install_name_tool -change "@rpath/$$_dep" "/usr/lib/swift/$$_dep" "$$_cg_bin" 2>/dev/null || true; \
-	done; \
+	if [ "${_CG_HAVE_SWIFT}" = "1" ]; then \
+		for _dep in \
+			libswiftCore.dylib \
+			libswiftCoreFoundation.dylib \
+			libswift_Concurrency.dylib \
+			libswiftDarwin.dylib \
+			libswiftDispatch.dylib \
+			libswiftObjectiveC.dylib \
+			libswiftFoundation.dylib \
+			libswift_StringProcessing.dylib \
+			libswift_errno.dylib \
+			libswiftos.dylib; do \
+			install_name_tool -change "@rpath/$$_dep" "/usr/lib/swift/$$_dep" "$$_cg_bin" 2>/dev/null || true; \
+		done; \
+	fi; \
 	codesign -f -s - "$$_cg_bin" 2>/dev/null || true
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
@@ -159,6 +174,8 @@ fmwk-install-hook:
 
 .include <rvn.framework.mk>
 LDFLAGS := ${LDFLAGS:N--sysroot=*}
+.if ${_CG_HAVE_SWIFT} == 1
 LDFLAGS+= '-Wl,-U,__swift_FORCE_LOAD_$$_swiftDispatch' \
 	'-Wl,-U,__swift_FORCE_LOAD_$$_swiftIOKit' \
 	'-Wl,-U,__swift_FORCE_LOAD_$$_swift_Builtin_float'
+.endif
