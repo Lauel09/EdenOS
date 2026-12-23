@@ -553,6 +553,31 @@ add_custom_command(
 )
 add_custom_target(eden-charts DEPENDS "${_charts_fw}")
 
+set(_visionkit_fw "${EDEN_SYSROOT}/System/Library/Frameworks/VisionKit.framework/Versions/A/VisionKit")
+set(_visionkit_deps
+    "${CMAKE_SOURCE_DIR}/tools/build-visionkit.sh"
+    "${CMAKE_SOURCE_DIR}/Frameworks/VisionKit/VisionKit.swift"
+    "${CMAKE_SOURCE_DIR}/Frameworks/VisionKit/Info.plist"
+)
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit")
+    list(APPEND _visionkit_deps AppKit)
+endif()
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+    list(APPEND _visionkit_deps Foundation)
+endif()
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics")
+    list(APPEND _visionkit_deps CoreGraphics)
+endif()
+add_custom_command(
+    OUTPUT "${_visionkit_fw}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        sh "${CMAKE_SOURCE_DIR}/tools/build-visionkit.sh" --arch "${_eden_app_arch}"
+    DEPENDS ${_visionkit_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging VisionKit.framework"
+)
+add_custom_target(eden-visionkit DEPENDS "${_visionkit_fw}")
+
 # Include out-of-tree Swift frameworks in eden-world-extras only when their
 # staged Swift runtime / OpenSSL / SwiftUI prerequisites exist in the sysroot
 # so clean-clone cold builds (`--target sysroot`) never fail on unbuilt layers.
@@ -569,6 +594,13 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_BUILD_DIR}/sdk-edenos-${_eden_app_arch}/System/Library/Frameworks/SwiftUI.framework/Versions/A/Modules"
    AND EXISTS "${EDEN_BUILD_DIR}/obj-swiftui-${_eden_app_arch}/spi_inc")
     list(APPEND _eden_swift_extras eden-charts)
+endif()
+if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswift_Concurrency.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftAppKit.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
+   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+    list(APPEND _eden_swift_extras eden-visionkit)
 endif()
 
 # Umbrella targets replacing ad-hoc side build scripts
