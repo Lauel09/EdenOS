@@ -28,7 +28,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SYSTEMVERSION_PLIST "/System/Library/CoreServices/SystemVersion.plist"
+#define SYSTEMVERSION_PLIST      "/System/Library/CoreServices/SystemVersion.plist"
+#define EDEN_MIN_MAXFILES        122880
+#define EDEN_MIN_MAXFILESPERPROC 61440
 
 static int
 sysctl_get_string(const char *name, char *buf, size_t buflen)
@@ -47,6 +49,17 @@ static int
 sysctl_set_string(const char *name, const char *value)
 {
 	return sysctlbyname(name, NULL, NULL, value, strlen(value) + 1);
+}
+
+static void
+sysctl_raise_int_min(const char *name, int min_value)
+{
+	int cur = 0;
+	size_t len = sizeof(cur);
+
+	if (sysctlbyname(name, &cur, &len, NULL, 0) == 0 && len == sizeof(cur) &&
+	    cur < min_value)
+		(void)sysctlbyname(name, NULL, NULL, &min_value, sizeof(min_value));
 }
 
 /*
@@ -124,6 +137,14 @@ ravyn_pid1_sysinit(void)
 	/* Apple default when no hostname is configured. */
 	if (sysctl_get_string("kern.hostname", cur, sizeof(cur)) == 0 && cur[0] == '\0')
 		(void)sysctl_set_string("kern.hostname", "localhost");
+
+	/*
+	 * Raise open-file limits to match macOS defaults so setrlimit(RLIMIT_NOFILE)
+	 * above OPEN_MAX (10240) succeeds. Raise kern.maxfiles before
+	 * kern.maxfilesperproc and never lower higher kernel values.
+	 */
+	sysctl_raise_int_min("kern.maxfiles", EDEN_MIN_MAXFILES);
+	sysctl_raise_int_min("kern.maxfilesperproc", EDEN_MIN_MAXFILESPERPROC);
 
 	plist = read_systemversion_plist();
 	if (plist == NULL)
