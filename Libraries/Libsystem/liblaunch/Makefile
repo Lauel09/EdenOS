@@ -36,17 +36,22 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} -umbrella System \
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 
-helper.h launchd_helperUser.c launchd_helperServer.c: ${.CURDIR}/helper.defs
+launchd_helperUser.c: ${.CURDIR}/helper.defs
 	${MIG} ${MIG_FLAGS} -header helper.h -sheader helperServer.h \
 	  ${.CURDIR}/helper.defs
 
-job.h jobUser.c: ${.CURDIR}/job.defs
+helper.h launchd_helperServer.c: launchd_helperUser.c
+
+# One rule per mig run: two names on one rule run it twice at once.
+jobUser.c: ${.CURDIR}/job.defs
 	${MIG} ${MIG_FLAGS} -sheader jobServer.h ${.CURDIR}/job.defs
 # mig leaves the OOL-ports descriptor's copy field uninitialized, and the
 # kernel rejects anything but PHYSICAL/VIRTUAL copy with MACH_SEND_INVALID_TYPE
 # (ipc_kmsg.c ipc_kmsg_copyin_ool_ports_descriptor).  Initialize it.
 	sed -e 's|\(InP->request_fds.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;\)|\1 InP->request_fds.copy = MACH_MSG_PHYSICAL_COPY;|' \
 	  jobUser.c > jobUser.c.new && mv jobUser.c.new jobUser.c
+
+job.h: jobUser.c
 
 # These include MIG headers, which a parallel first build must generate first.
 libbootstrap.o liblaunch.o libvproc.o libbootstrap.pico liblaunch.pico libvproc.pico: job.h helper.h
