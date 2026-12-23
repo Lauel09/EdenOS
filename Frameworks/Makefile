@@ -55,6 +55,7 @@ SUBDIR += StoreKit
 SUBDIR += GameController
 SUBDIR += CoreHaptics
 SUBDIR += ForceFeedback
+SUBDIR += CoreBluetooth
 .endif
 
 all: ${SUBDIR}
@@ -116,6 +117,7 @@ SUBDIR_DEPEND_StoreKit = Foundation CoreFoundation
 SUBDIR_DEPEND_GameController = Foundation CoreFoundation
 SUBDIR_DEPEND_CoreHaptics = Foundation CoreFoundation
 SUBDIR_DEPEND_ForceFeedback = CoreFoundation
+SUBDIR_DEPEND_CoreBluetooth = Foundation
 .endif
 
 .include <bsd.subdir.mk>
