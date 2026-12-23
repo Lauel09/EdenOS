@@ -57,6 +57,7 @@
 #include "../../include/eden/SurfaceBackBuffer.h"
 #include "StatusBarIPC.h"
 #include "MenuActionDispatch.h"
+#include "StatusStripLockState.h"
 
 #ifndef SUI_ACT_ACTIVATE_MENU_ROW
 #define SUI_ACT_ACTIVATE_MENU_ROW 12u
@@ -190,7 +191,7 @@ static uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
 static uint32_t g_harmony_blur = 0;
 static int g_harmony_notify_tok = -1;
 static int g_lock_notify_tok = -1;
-static int g_locked = 0;
+static sui_lock_state_t g_lock_state = {0, 1, 0, 0, 0};
 static char g_clock_str[24] = "Sat 12:00 AM";
 static char g_date_str[48] = "Saturday, January 1, 2026";
 static char g_tz_str[32] = "UTC";
@@ -1254,6 +1255,7 @@ static void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer,
     g_harmony_accent = acc;
     g_harmony_blur = blur;
     g_theme_change_count++;
+    sui_lock_note_theme_change(&g_lock_state);
     sui_invalidate_sym_cache_locked();
     sui_apply_window_materials_locked();
     sui_render_locked();
@@ -2126,9 +2128,9 @@ static void sui_write_ready_locked(void) {
             "popover=%u menu=%d submenu=%d open_surfaces=%u hover_builtin=%d hover_item=%d "
             "clock=\"%s\" net=%d wifi=%d ipv4=\"%s\" vol=%.2f muted=%d\n",
             (int)getpid(), g_strip_x, SUI_STRIP_W, SUI_STRIP_H, g_disp_w, g_disp_h, g_dark_mode,
-            g_locked, g_scale, g_active_popover, g_active_menu_idx, g_active_submenu_row, open_surf,
-            g_hover_builtin, g_hover_item_id, g_clock_str, g_net_up, g_wifi_up, g_ipv4_str,
-            g_audio_vol, g_audio_muted);
+            g_lock_state.locked, g_scale, g_active_popover, g_active_menu_idx, g_active_submenu_row,
+            open_surf, g_hover_builtin, g_hover_item_id, g_clock_str, g_net_up, g_wifi_up,
+            g_ipv4_str, g_audio_vol, g_audio_muted);
     for (int i = 0; i < g_mb_title_count; i++) {
         fprintf(f, "menubar[%d]=%s cx=%d cy=%d x=%d w=%d\n", i, g_mb_titles[i].title,
                 g_mb_titles[i].x + g_mb_titles[i].w / 2, SUI_STRIP_H / 2, g_mb_titles[i].x,
@@ -2152,10 +2154,10 @@ static void sui_write_ready_locked(void) {
 }
 
 static void sui_render_locked(void) {
-    if (!g_surf && !g_locked)
+    if (!g_surf && !g_lock_state.locked)
         return;
     int W = SUI_STRIP_W, H = SUI_STRIP_H;
-    int do_draw = (g_surf != NULL && g_surf_attached && !g_locked);
+    int do_draw = (g_surf != NULL && g_surf_attached && !g_lock_state.locked);
     uint8_t *base = NULL;
     size_t bpr = 0;
     int W_px = 0, H_px = 0;
@@ -3278,6 +3280,8 @@ static int sui_execute_menu_action(int menu_idx, const char *label, const char *
 }
 
 static void sui_open_submenu_locked(int row_idx) {
+    if (!sui_lock_input_allowed(&g_lock_state))
+        return;
     if (g_active_menu_idx < 0 || row_idx < 0 || row_idx >= g_menu_row_count) {
         sui_close_submenu_locked();
         return;
@@ -3317,7 +3321,7 @@ static void sui_open_submenu_locked(int row_idx) {
 }
 
 static void sui_open_or_scrub_menu_locked(int idx, int is_scrub) {
-    if (g_locked)
+    if (!sui_lock_input_allowed(&g_lock_state))
         return;
     if (g_mb_title_count == 0)
         sui_sync_menubar_titles_locked();
@@ -3395,31 +3399,56 @@ static void sui_dismiss_all_locked(void) {
     }
 }
 
+static void sui_lock_cb_dismiss(void *ctx) {
+    (void)ctx;
+    sui_dismiss_all_locked();
+}
+
+static void sui_lock_cb_refresh_materials(void *ctx) {
+    (void)ctx;
+    sui_apply_window_materials_locked();
+}
+
+static void sui_lock_cb_render_strip(void *ctx) {
+    (void)ctx;
+    sui_render_locked();
+}
+
+static void sui_lock_cb_order_above(void *ctx) {
+    (void)ctx;
+    if (g_wid != 0)
+        SLSOrderWindow(g_cid, g_wid, kCGSOrderAbove, 0);
+}
+
+static void sui_lock_cb_write_ready(void *ctx) {
+    (void)ctx;
+    sui_write_ready_locked();
+}
+
 static void sui_set_locked_locked(int locked) {
-    int want = locked ? 1 : 0;
-    if (g_locked == want)
+    static const sui_lock_ops_t kLockOps = {
+        .dismiss_overlays = sui_lock_cb_dismiss,
+        .refresh_materials = sui_lock_cb_refresh_materials,
+        .render_strip = sui_lock_cb_render_strip,
+        .order_strip_above = sui_lock_cb_order_above,
+        .order_strip_out = NULL,
+        .write_ready = sui_lock_cb_write_ready,
+    };
+    if (!sui_lock_transition(&g_lock_state, locked, &kLockOps, NULL))
         return;
-    if (want) {
-        g_locked = 1;
-        sui_dismiss_all_locked();
-        if (g_wid != 0)
-            SLSOrderWindow(g_cid, g_wid, kCGSOrderOut, 0);
-        sui_write_ready_locked();
-        fprintf(stderr, "SYSTEMUISERVER: shielded for lock screen (ordered out wid=%u)\n",
+    if (g_lock_state.locked) {
+        fprintf(stderr, "SYSTEMUISERVER: shielded for lock screen (kept strip alive wid=%u)\n",
                 (unsigned)g_wid);
     } else {
-        g_locked = 0;
-        if (g_wid != 0)
-            SLSOrderWindow(g_cid, g_wid, kCGSOrderAbove, 0);
-        sui_apply_window_materials_locked();
-        sui_render_locked();
-        fprintf(stderr, "SYSTEMUISERVER: restored top bar after unlock (wid=%u)\n",
-                (unsigned)g_wid);
+        fprintf(
+            stderr,
+            "SYSTEMUISERVER: restored top bar after unlock (rendered before order-above wid=%u)\n",
+            (unsigned)g_wid);
     }
 }
 
 static void sui_open_popover_locked(uint32_t kind) {
-    if (g_locked)
+    if (!sui_lock_input_allowed(&g_lock_state))
         return;
     if (kind == SUI_POPOVER_NONE) {
         sui_close_popover_locked();
@@ -3864,18 +3893,22 @@ static void *sui_ipc_thread(void *arg) {
                 char title[SUI_TITLE_MAX] = "";
                 int sx = 0, sy = SUI_STRIP_H / 2;
                 pthread_mutex_lock(&g_lock);
-                sui_dismiss_all_locked();
-                for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
-                    if (g_items[i].used && g_items[i].item_id == req->arg1 &&
-                        g_items[i].callback_port != MACH_PORT_NULL) {
-                        if (mach_port_mod_refs(mach_task_self(), g_items[i].callback_port,
-                                               MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS) {
-                            hit_id = g_items[i].item_id;
-                            cb = g_items[i].callback_port;
-                            strncpy(title, g_items[i].title, SUI_TITLE_MAX - 1);
-                            sx = g_strip_x + g_items[i].local_x + g_items[i].local_w / 2;
+                if (!sui_lock_input_allowed(&g_lock_state)) {
+                    rep.status = -1;
+                } else {
+                    sui_dismiss_all_locked();
+                    for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
+                        if (g_items[i].used && g_items[i].item_id == req->arg1 &&
+                            g_items[i].callback_port != MACH_PORT_NULL) {
+                            if (mach_port_mod_refs(mach_task_self(), g_items[i].callback_port,
+                                                   MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS) {
+                                hit_id = g_items[i].item_id;
+                                cb = g_items[i].callback_port;
+                                strncpy(title, g_items[i].title, SUI_TITLE_MAX - 1);
+                                sx = g_strip_x + g_items[i].local_x + g_items[i].local_w / 2;
+                            }
+                            break;
                         }
-                        break;
                     }
                 }
                 pthread_mutex_unlock(&g_lock);
@@ -3889,7 +3922,10 @@ static void *sui_ipc_thread(void *arg) {
                 else
                     sui_refresh_system_status(0);
                 pthread_mutex_lock(&g_lock);
-                sui_open_popover_locked(req->arg1);
+                if (!sui_lock_input_allowed(&g_lock_state))
+                    rep.status = -1;
+                else
+                    sui_open_popover_locked(req->arg1);
                 pthread_mutex_unlock(&g_lock);
             } else if (req->action == SUI_ACT_CLOSE_POPOVER) {
                 pthread_mutex_lock(&g_lock);
@@ -3917,24 +3953,33 @@ static void *sui_ipc_thread(void *arg) {
                 pthread_mutex_unlock(&g_lock);
             } else if (req->action == SUI_ACT_OPEN_MENU) {
                 pthread_mutex_lock(&g_lock);
-                sui_sync_menubar_titles_locked();
-                if ((int)req->arg1 >= 0 && (int)req->arg1 < g_mb_title_count)
-                    sui_open_or_scrub_menu_locked((int)req->arg1, 0);
-                else
+                if (!sui_lock_input_allowed(&g_lock_state)) {
                     rep.status = -1;
+                } else {
+                    sui_sync_menubar_titles_locked();
+                    if ((int)req->arg1 >= 0 && (int)req->arg1 < g_mb_title_count)
+                        sui_open_or_scrub_menu_locked((int)req->arg1, 0);
+                    else
+                        rep.status = -1;
+                }
                 pthread_mutex_unlock(&g_lock);
             } else if (req->action == SUI_ACT_SCRUB_MENU) {
                 pthread_mutex_lock(&g_lock);
-                sui_sync_menubar_titles_locked();
-                if ((int)req->arg1 >= 0 && (int)req->arg1 < g_mb_title_count)
-                    sui_open_or_scrub_menu_locked((int)req->arg1, 1);
-                else
+                if (!sui_lock_input_allowed(&g_lock_state)) {
                     rep.status = -1;
+                } else {
+                    sui_sync_menubar_titles_locked();
+                    if ((int)req->arg1 >= 0 && (int)req->arg1 < g_mb_title_count)
+                        sui_open_or_scrub_menu_locked((int)req->arg1, 1);
+                    else
+                        rep.status = -1;
+                }
                 pthread_mutex_unlock(&g_lock);
             } else if (req->action == SUI_ACT_OPEN_SUBMENU) {
                 pthread_mutex_lock(&g_lock);
-                if (g_active_menu_idx >= 0 && (int)req->arg1 >= 0 &&
-                    (int)req->arg1 < g_menu_row_count && g_menu_rows[req->arg1].has_submenu) {
+                if (sui_lock_input_allowed(&g_lock_state) && g_active_menu_idx >= 0 &&
+                    (int)req->arg1 >= 0 && (int)req->arg1 < g_menu_row_count &&
+                    g_menu_rows[req->arg1].has_submenu) {
                     sui_open_submenu_locked((int)req->arg1);
                 } else {
                     rep.status = -1;
@@ -3950,9 +3995,9 @@ static void *sui_ipc_thread(void *arg) {
                 int act_menu = -1;
                 pthread_mutex_lock(&g_lock);
                 int row = (int)req->arg1;
-                if (g_active_menu_idx >= 0 && row >= 0 && row < g_menu_row_count &&
-                    !g_menu_rows[row].is_sep && g_menu_rows[row].enabled &&
-                    !g_menu_rows[row].has_submenu) {
+                if (sui_lock_input_allowed(&g_lock_state) && g_active_menu_idx >= 0 && row >= 0 &&
+                    row < g_menu_row_count && !g_menu_rows[row].is_sep &&
+                    g_menu_rows[row].enabled && !g_menu_rows[row].has_submenu) {
                     act_menu = g_active_menu_idx;
                     strncpy(act_label, g_menu_rows[row].label, sizeof(act_label) - 1);
                     act_label[sizeof(act_label) - 1] = '\0';
@@ -4043,6 +4088,8 @@ static int sui_query_cursor(int *out_x, int *out_y) {
 }
 
 static void sui_handle_popover_click(int px, int py) {
+    if (!sui_lock_input_allowed(&g_lock_state))
+        return;
     uint32_t pop = g_active_popover;
     if (pop == SUI_POPOVER_SOUND) {
         /* Volume slider hit box: x=14..254, y=62..90 */
@@ -4112,7 +4159,7 @@ static void sui_handle_popover_click(int px, int py) {
 }
 
 static void sui_hid_cb_impl(IOHIDEventRef event) {
-    if (!event || g_locked)
+    if (!event || !sui_lock_input_allowed(&g_lock_state))
         return;
 
     uint32_t etype = (uint32_t)IOHIDEventGetType(event);
@@ -4124,7 +4171,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         /* Escape key (HID Usage 0x29) dismisses any open menu, submenu, and popover cleanly */
         if (usage == 0x29 && down != 0) {
             pthread_mutex_lock(&g_lock);
-            sui_dismiss_all_locked();
+            if (sui_lock_input_allowed(&g_lock_state))
+                sui_dismiss_all_locked();
             pthread_mutex_unlock(&g_lock);
         }
         return;
@@ -4467,12 +4515,14 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
 
     if (g_cur_y < SUI_STRIP_H && g_cur_x < g_strip_x) {
         pthread_mutex_lock(&g_lock);
-        sui_sync_menubar_titles_locked();
-        int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
-        if (mb_idx >= 0) {
-            g_menu_pressed_idx = mb_idx;
-            g_menu_opened_on_down = 1;
-            sui_open_or_scrub_menu_locked(mb_idx, 0);
+        if (sui_lock_input_allowed(&g_lock_state)) {
+            sui_sync_menubar_titles_locked();
+            int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
+            if (mb_idx >= 0) {
+                g_menu_pressed_idx = mb_idx;
+                g_menu_opened_on_down = 1;
+                sui_open_or_scrub_menu_locked(mb_idx, 0);
+            }
         }
         pthread_mutex_unlock(&g_lock);
         return;
@@ -4489,6 +4539,10 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
     int close_only = 0;
 
     pthread_mutex_lock(&g_lock);
+    if (!sui_lock_input_allowed(&g_lock_state)) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
     if (lx >= g_vol_x && lx < g_vol_x + g_vol_w) {
         if (g_active_popover == SUI_POPOVER_SOUND)
             close_only = 1;
@@ -4979,6 +5033,7 @@ int main(int argc, char **argv) {
             g_harmony_accent = cur_acc;
             g_harmony_blur = cur_blur;
             g_theme_change_count++;
+            sui_lock_note_theme_change(&g_lock_state);
             sui_invalidate_sym_cache_locked();
             sui_apply_window_materials_locked();
             if (g_active_popover != SUI_POPOVER_NONE)
@@ -5035,7 +5090,7 @@ int main(int argc, char **argv) {
                 need_render = 1;
         }
 
-        if (need_render && !g_locked) {
+        if (need_render && sui_lock_input_allowed(&g_lock_state)) {
             pthread_mutex_lock(&g_lock);
             sui_render_locked();
             if (g_active_popover != SUI_POPOVER_NONE)

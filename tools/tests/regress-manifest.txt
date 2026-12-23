@@ -230,3 +230,5 @@ tier0 | UNIT-HID-VIRTIO-SCROLL-P1-LIVE-62 | host | sh tools/fleet/verify-code.sh
 tier1 | P1-LIVE-62-virtio-scroll | arm64 | sh tools/tests/HB-P1-LIVE-62-virtio-scroll-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-63-cfprefsd-leak | arm64 | sh tools/tests/HB-P2-LIVE-63-cfprefsd-leak-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-60-61-appkit | arm64 | sh tools/tests/HB-P1-LIVE-60-61-appkit-gate.sh --arch {ARCH}
+tier0 | UNIT-SUI-UNLOCK-STRIP-P2-LIVE-29 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/systemuiserver/p2_live29_unlock_strip_test.c -- -ICoreServices/SystemUIServer -std=c11
+tier1 | P2-LIVE-29-unlock-strip | arm64 | sh tools/tests/HB-P2-LIVE-29-unlock-strip-gate.sh --arch {ARCH}
