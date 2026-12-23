@@ -30,7 +30,7 @@ TOOLS_DIR=
 DENIM_DIR=
 SDK=
 TAPI_BIN=
-HOST_SDK=${HOST_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}
+HOST_SDK=${HOST_SDK:-}
 INSTALL=
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -70,6 +70,13 @@ fi
 if [ -z "$TAPI_BIN" ]; then
 	TAPI_BIN=$BUILD/llvm-arm64/bin/tapi
 	[ -x "$TAPI_BIN" ] || TAPI_BIN=$LLVM_DIR/bin/tapi
+fi
+if [ -z "$HOST_SDK" ]; then
+	if [ "$(uname -s)" = Darwin ] && [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk ]; then
+		HOST_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+	else
+		HOST_SDK=$SDK
+	fi
 fi
 
 [ -d "$LLVM_DIR/bin" ] || die "no LLVM bin at $LLVM_DIR/bin"
@@ -187,11 +194,14 @@ python3 "$SELF_DIR/gen-guest-sdk.py" \
 
 # Binary hygiene verification: zero /opt/homebrew, /usr/local/lib, or /Users/ leaks
 log "verifying binary hygiene ($ARCH)"
+OTOOL_BIN=$(command -v otool 2>/dev/null || true)
+[ -n "$OTOOL_BIN" ] || OTOOL_BIN="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/otool"
 LEAKS=0
 for b in "$CBIN"/* "$CLIB"/*.dylib "$ROOT/usr/bin/xcrun" "$ROOT/usr/bin/xcode-select"; do
 	[ -f "$b" ] && [ ! -L "$b" ] || continue
 	case "$b" in *.cfg) continue ;; esac
-	bad=$(otool -L "$b" 2>/dev/null | awk 'NR>1 {print $1}' | grep -E '^(/opt/homebrew|/usr/local/lib|/Users/)' || true)
+	[ -x "$OTOOL_BIN" ] || continue
+	bad=$("$OTOOL_BIN" -L "$b" 2>/dev/null | awk 'NR>1 {print $1}' | grep -E '^(/opt/homebrew|/usr/local/lib|/Users/)' || true)
 	if [ -n "$bad" ]; then
 		echo "clt-install: LEAK in $b: $bad" >&2
 		LEAKS=$((LEAKS + 1))

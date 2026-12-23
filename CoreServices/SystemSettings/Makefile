@@ -5,7 +5,19 @@ ROOT           := $(abspath ../..)
 BUILD_ROOT     := $(abspath $(ROOT)/../build)
 SYSROOT_ARM64  := $(BUILD_ROOT)/sysroot-arm64
 SYSROOT_AMD64  := $(BUILD_ROOT)/sysroot-amd64
-APPLE_SDK      := $(shell xcrun --sdk macosx --show-sdk-path)
+HOST_OS        := $(shell uname -s)
+TC_BIN         := $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+ifeq ($(HOST_OS),Darwin)
+  APPLE_SDK    ?= $(shell xcrun --sdk macosx --show-sdk-path)
+  CLANG        := /usr/bin/clang
+  ARM64_FLAGS  := -arch arm64 -mmacosx-version-min=11.0
+  AMD64_FLAGS  := -arch x86_64 -mmacosx-version-min=11.0
+else
+  APPLE_SDK    ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+  CLANG        := $(TC_BIN)/clang --ld-path=$(TC_BIN)/ld64
+  ARM64_FLAGS  := --target=arm64-apple-macos11.0 -F"$(SYSROOT_ARM64)/System/Library/Frameworks" -L"$(SYSROOT_ARM64)/usr/lib"
+  AMD64_FLAGS  := --target=x86_64-apple-macos11.0 -F"$(SYSROOT_AMD64)/System/Library/Frameworks" -L"$(SYSROOT_AMD64)/usr/lib"
+endif
 
 APP_NAME       := System Settings
 APP_BUNDLE     := System Settings.app
@@ -16,7 +28,7 @@ SRCS := main.m SSTheme.m SSBackend.m SSPaneViews.m SSAppController.m
 
 COMMON_CFLAGS := -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
                  -I"$(ROOT)/include" \
-                 -mmacosx-version-min=11.0 -isysroot "$(APPLE_SDK)"
+                 -isysroot "$(APPLE_SDK)"
 FRAMEWORKS    := -framework Cocoa -framework CoreFoundation -framework CoreGraphics \
                  -framework CoreAudio -framework SystemConfiguration -framework CoreWLAN \
                  -framework IOKit -framework Security -framework ImageIO -framework QuartzCore
@@ -31,7 +43,7 @@ wallpapers:
 arm64:
 	@mkdir -p "$(OUT_DIR)/arm64/$(APP_BUNDLE)/Contents/MacOS" \
 	          "$(OUT_DIR)/arm64/$(APP_BUNDLE)/Contents/Resources"
-	/usr/bin/clang -arch arm64 $(COMMON_CFLAGS) $(SRCS) $(FRAMEWORKS) \
+	$(CLANG) $(ARM64_FLAGS) $(COMMON_CFLAGS) $(SRCS) $(FRAMEWORKS) \
 		-o "$(OUT_DIR)/arm64/$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)"
 	cp -f Info.plist "$(OUT_DIR)/arm64/$(APP_BUNDLE)/Contents/Info.plist"
 	printf 'APPL????' > "$(OUT_DIR)/arm64/$(APP_BUNDLE)/Contents/PkgInfo"
@@ -39,7 +51,7 @@ arm64:
 amd64:
 	@mkdir -p "$(OUT_DIR)/amd64/$(APP_BUNDLE)/Contents/MacOS" \
 	          "$(OUT_DIR)/amd64/$(APP_BUNDLE)/Contents/Resources"
-	/usr/bin/clang -arch x86_64 $(COMMON_CFLAGS) $(SRCS) $(FRAMEWORKS) \
+	$(CLANG) $(AMD64_FLAGS) $(COMMON_CFLAGS) $(SRCS) $(FRAMEWORKS) \
 		-o "$(OUT_DIR)/amd64/$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)"
 	cp -f Info.plist "$(OUT_DIR)/amd64/$(APP_BUNDLE)/Contents/Info.plist"
 	printf 'APPL????' > "$(OUT_DIR)/amd64/$(APP_BUNDLE)/Contents/PkgInfo"

@@ -280,21 +280,33 @@ def main(argv: list[str]) -> int:
 
 
 def scan_host_portability(root: str, as_json: bool, quiet: bool) -> int:
-    """Audit build scripts and CMake files for unguarded macOS-only host calls."""
+    """Audit build scripts, Makefiles, and CMake files for unguarded macOS-only host calls."""
     import glob as _glob
     patterns = [
-        ("unguarded-xcrun", re.compile(r"\bxcrun\b"),
-         "bare xcrun call (use tools/lib/toolchain-env.sh helpers instead)"),
+        ("unguarded-xcrun", re.compile(r"(?:^|[;&|`(=]\s*|\$\(\s*shell\s+)xcrun\b"),
+         "bare xcrun call (use tools/lib/toolchain-env.sh helpers or Darwin guard)"),
         ("hardcoded-clt", re.compile(r"/Library/Developer/CommandLineTools"),
          "hardcoded /Library/Developer/CommandLineTools path outside Darwin guard"),
     ]
     targets = (
         sorted(_glob.glob(os.path.join(root, "tools", "build-*.sh")))
         + sorted(_glob.glob(os.path.join(root, "tools", "kbuild-*.sh")))
+        + [os.path.join(root, "tools", "clt", "clt-install.sh")]
         + sorted(_glob.glob(os.path.join(root, "cmake", "**", "*.cmake"), recursive=True))
+        + [
+            os.path.join(root, "Kernel", "Makefile"),
+            os.path.join(root, "Libraries", "Libsystem", "Makefile"),
+            os.path.join(root, "Libraries", "libcompression", "Makefile"),
+            os.path.join(root, "Services", "securityd", "Makefile"),
+        ]
+        + sorted(_glob.glob(os.path.join(root, "Frameworks", "*", "Makefile")))
+        + sorted(_glob.glob(os.path.join(root, "CoreServices", "*", "Makefile")))
+        + sorted(_glob.glob(os.path.join(root, "Applications", "*", "Makefile")))
     )
     findings = []
     for path in targets:
+        if not os.path.isfile(path):
+            continue
         rel = os.path.relpath(path, root)
         in_darwin_guard = False
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
@@ -302,15 +314,22 @@ def scan_host_portability(root: str, as_json: bool, quiet: bool) -> int:
                 stripped = raw.strip()
                 if not stripped or stripped.startswith("#"):
                     continue
-                if 'uname -s' in stripped and 'Darwin' in stripped:
+                if (('uname -s' in stripped and 'Darwin' in stripped)
+                        or ('ifeq ($(HOST_OS),Darwin)' in stripped)
+                        or ('.if' in stripped and 'Darwin' in stripped)):
                     in_darwin_guard = True
                     continue
-                if in_darwin_guard and stripped in ("else", "fi"):
+                if in_darwin_guard and stripped in ("else", "fi", ".else", ".endif", "endif"):
                     in_darwin_guard = False
                 for check_name, rx, msg in patterns:
                     if rx.search(stripped):
-                        # Allow guarded Darwin blocks or explicit $TC/usr/bin/xcrun
-                        if in_darwin_guard or "/usr/bin/xcrun" in stripped or "EDEN_XCRUN" in stripped:
+                        # Allow guarded Darwin blocks, explicit $TC/usr/bin/xcrun,
+                        # guest-path CLT staging in clt-install.sh, or leak-check greps.
+                        if (in_darwin_guard
+                                or "/usr/bin/xcrun" in stripped
+                                or "EDEN_XCRUN" in stripped
+                                or "CLT=$ROOT/Library/Developer/CommandLineTools" in stripped
+                                or "grep " in stripped):
                             continue
                         findings.append({
                             "file": rel,

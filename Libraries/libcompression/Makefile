@@ -7,7 +7,8 @@ ARCH ?= arm64
 ROOT := $(abspath $(CURDIR)/../..)
 BUILD_ROOT := $(abspath $(ROOT)/../build)
 SYSROOT := $(BUILD_ROOT)/sysroot-$(ARCH)
-HOST_SDK := $(shell xcrun --show-sdk-path)
+HOST_OS := $(shell uname -s)
+TC_BIN := $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 
 ifeq ($(ARCH),amd64)
   CLANG_ARCH := x86_64
@@ -19,18 +20,30 @@ else
   SDK_DIR ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 endif
 
+ifeq ($(HOST_OS),Darwin)
+  HOST_SDK ?= $(shell xcrun --show-sdk-path)
+  CC ?= clang
+  TARGET_FLAGS := -arch $(CLANG_ARCH) -mmacosx-version-min=10.15
+  LD_HOST_FLAGS :=
+else
+  HOST_SDK ?= $(if $(wildcard $(SDK_DIR)),$(SDK_DIR),$(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
+  CC ?= $(TC_BIN)/clang
+  TARGET_FLAGS := --target=$(CLANG_ARCH)-apple-macos10.15
+  LD_HOST_FLAGS := --ld-path=$(TC_BIN)/ld64
+endif
+
 LZFSE_LIB := $(SYSROOT)/usr/lib/liblzfse.a
 LZ4_DIR := $(BUILD_ROOT)/lz4-$(ARCH)
 BROTLI_DIR := $(BUILD_ROOT)/brotli-$(ARCH)
 OBJ_DIR := $(BUILD_ROOT)/obj-libcompression-$(ARCH)
 TARGET := $(OBJ_DIR)/libcompression.dylib
 
-CFLAGS := -arch $(CLANG_ARCH) -isysroot $(HOST_SDK) -mmacosx-version-min=10.15 \
+CFLAGS := $(TARGET_FLAGS) -isysroot $(HOST_SDK) \
           -std=c11 -O2 -Wall -Wextra -fPIC -fvisibility=hidden $(EXTRA_CFLAGS) \
           -I$(CURDIR) -I$(SYSROOT)/usr/include -I$(ROOT)/contrib/lzfse/src \
           -I$(LZ4_DIR)/include -I$(BROTLI_DIR)/include
 
-LDFLAGS := -arch $(CLANG_ARCH) -isysroot $(HOST_SDK) -mmacosx-version-min=10.15 \
+LDFLAGS := $(TARGET_FLAGS) $(LD_HOST_FLAGS) -isysroot $(HOST_SDK) \
            -dynamiclib \
            -Wl,-install_name,/usr/lib/libcompression.dylib \
            -Wl,-compatibility_version,1.0.0 -Wl,-current_version,1.0.0 \
@@ -45,19 +58,19 @@ $(OBJ_DIR):
 	mkdir -p $(OBJ_DIR)
 
 $(OBJ_DIR)/libcompression.o: libcompression.c compression.h | $(OBJ_DIR)
-	clang $(CFLAGS) -c libcompression.c -o $@
+	$(CC) $(CFLAGS) -c libcompression.c -o $@
 
 $(TARGET): $(OBJ_DIR)/libcompression.o $(LZFSE_LIB) $(LZ4_DIR)/lib/liblz4.a \
            $(BROTLI_DIR)/lib/libbrotlienc.a $(BROTLI_DIR)/lib/libbrotlidec.a \
            $(BROTLI_DIR)/lib/libbrotlicommon.a exports.txt
-	clang $(LDFLAGS) -o $@ $(OBJ_DIR)/libcompression.o \
+	$(CC) $(LDFLAGS) -o $@ $(OBJ_DIR)/libcompression.o \
 		$(LZFSE_LIB) \
 		$(LZ4_DIR)/lib/liblz4.a \
 		$(BROTLI_DIR)/lib/libbrotlienc.a \
 		$(BROTLI_DIR)/lib/libbrotlidec.a \
 		$(BROTLI_DIR)/lib/libbrotlicommon.a \
 		$(SYSROOT)/usr/lib/libz.1.dylib $(SYSROOT)/usr/lib/liblzma.5.dylib
-	codesign -s - --force $@
+	codesign -s - --force $@ 2>/dev/null || true
 
 install: $(TARGET)
 	mkdir -p $(SYSROOT)/usr/lib $(SYSROOT)/usr/include

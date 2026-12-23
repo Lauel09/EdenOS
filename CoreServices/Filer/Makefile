@@ -4,9 +4,16 @@
 
 ROOT        := $(abspath ../..)
 BUILD_ROOT  ?= $(abspath $(ROOT)/../build)
-APPLE_SDK   := $(shell xcrun --sdk macosx --show-sdk-path)
+HOST_OS     := $(shell uname -s)
+TC_BIN      := $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 CCACHE      := $(shell command -v ccache 2>/dev/null || true)
-CLANG       := $(if $(CCACHE),$(CCACHE) ,)/usr/bin/clang
+ifeq ($(HOST_OS),Darwin)
+  APPLE_SDK   ?= $(shell xcrun --sdk macosx --show-sdk-path)
+  CLANG       := $(if $(CCACHE),$(CCACHE) ,)/usr/bin/clang
+else
+  APPLE_SDK   ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+  CLANG       := $(if $(CCACHE),$(CCACHE) ,)$(TC_BIN)/clang --ld-path=$(TC_BIN)/ld64
+endif
 
 APP_NAME    := Atlas
 APP_BUNDLE  := Atlas.app
@@ -15,7 +22,7 @@ OUT_DIR     ?= $(ROOT)/out/filer
 SRCS := FLFileModel.m FLFileOps.m FLSidebarView.m FLInspectorPanel.m FLBrowserController.m FilerMain.m
 
 COMMON_CFLAGS := -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations -Wno-nullability-completeness \
-                 -I"$(ROOT)/include" -mmacosx-version-min=11.0 -isysroot "$(APPLE_SDK)"
+                 -I"$(ROOT)/include" -isysroot "$(APPLE_SDK)"
 AMD64_CFLAGS  := -march=penryn -mno-avx -mno-avx2 -mno-fma
 FRAMEWORKS    := -framework Cocoa -framework CoreFoundation -framework CoreServices \
                  -framework CoreGraphics -framework QuartzCore
@@ -34,6 +41,11 @@ endif
 
 SYSROOT_ARCH := $(if $(filter x86_64,$(ARCH)),amd64,$(ARCH))
 SYSROOT_DIR  ?= $(BUILD_ROOT)/sysroot-$(SYSROOT_ARCH)
+ifeq ($(HOST_OS),Darwin)
+  TARGET_FLAGS := -arch $(CLANG_ARCH) -mmacosx-version-min=11.0
+else
+  TARGET_FLAGS := --target=$(CLANG_ARCH)-apple-macos11.0 -F"$(SYSROOT_DIR)/System/Library/Frameworks" -L"$(SYSROOT_DIR)/usr/lib"
+endif
 APP_OUT      := $(OUT_DIR)/$(SYSROOT_ARCH)/$(APP_BUNDLE)
 STAGE_DIR    := $(SYSROOT_DIR)/System/Library/CoreServices
 
@@ -44,7 +56,7 @@ all: arm64 amd64
 build-arch:
 	@mkdir -p "$(APP_OUT)/Contents/MacOS" \
 	          "$(APP_OUT)/Contents/Resources"
-	$(CLANG) -arch $(CLANG_ARCH) $(COMMON_CFLAGS) $(ARCH_CFLAGS) $(SRCS) $(FRAMEWORKS) \
+	$(CLANG) $(TARGET_FLAGS) $(COMMON_CFLAGS) $(ARCH_CFLAGS) $(SRCS) $(FRAMEWORKS) \
 		-o "$(APP_OUT)/Contents/MacOS/$(APP_NAME)"
 	ln -sf "$(APP_NAME)" "$(APP_OUT)/Contents/MacOS/Filer"
 	cp -f Info.plist "$(APP_OUT)/Contents/Info.plist"

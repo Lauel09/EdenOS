@@ -37,7 +37,6 @@ PLATFORM_DIR=${ROOT_BINARY_DIR}/Developer/Platforms/EdenOS.platform
 # xcrun at the Developer tree we built (it looks for toolchains in
 # $DEVELOPER_DIR/Toolchains). DEVELOPER_DIR itself must stay the CLT: the host
 # /usr/bin/clang is Apple's xcrun shim and rejects any other directory.
-XNU_DEVELOPER_DIR=/Library/Developer/CommandLineTools
 # SETUP programs are host executables.  They must use the host macOS SDK,
 # not the incompletely populated ravynOS target SDK that XNU itself is
 # installing headers into.  Keep the Linux/default xcrun resolution unchanged.
@@ -46,6 +45,7 @@ XNU_INSTALL_HOST_SDKROOT_RESOLVED=
 XNU_INSTALL_HOST_TOOL_ARGS=
 XNU_ALL_HOST_ARGS=
 .if "${.MAKE.OS}" == "Darwin"
+XNU_DEVELOPER_DIR=/Library/Developer/CommandLineTools
 RAVYN_DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer
 XNU_XCRUN=env DEVELOPER_DIR=${RAVYN_DEVELOPER_DIR} ${XCRUN}
 XNU_INSTALL_HOST_SDKROOT=${XNU_DEVELOPER_DIR}/SDKs/MacOSX.sdk
@@ -58,6 +58,7 @@ XNU_ALL_HOST_ARGS=HOST_SDKROOT=${XNU_INSTALL_HOST_SDKROOT} \
 	HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 \
 	HOST_CODESIGN_ALLOCATE=/bin/true
 .else
+XNU_DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer
 XNU_XCRUN=${XCRUN}
 .endif
 
@@ -125,10 +126,19 @@ libclang_rt_profile: installhdrs .PHONY
 
 compiler_rt: .PHONY
 	mkdir -p ${EDEN_SDKROOT}/usr/lib ${EDEN_SDKROOT}/usr/local/lib/kernel
-	cp -f $$(${HOST_CC:Uclang} --print-resource-dir)/lib/darwin/libclang_rt.osx.a \
-	  ${EDEN_SDKROOT}/usr/lib/libclang_rt.osx.a
-	cp -f $$(${HOST_CC:Uclang} --print-resource-dir)/lib/darwin/libclang_rt.cc_kext.a \
-	  ${EDEN_SDKROOT}/usr/local/lib/kernel/libcc_kext.a
+	_rt_dir=""; \
+	for _cand in ${TOOLCHAIN}/usr/lib/clang/*/lib/darwin; do \
+		if [ -f "$$_cand/libclang_rt.osx.a" ]; then _rt_dir="$$_cand"; break; fi; \
+	done; \
+	if [ -z "$$_rt_dir" ]; then \
+		_res=$$(${HOST_CC:Uclang} --print-resource-dir 2>/dev/null || true); \
+		[ -f "$$_res/lib/darwin/libclang_rt.osx.a" ] && _rt_dir="$$_res/lib/darwin"; \
+	fi; \
+	if [ -n "$$_rt_dir" ]; then \
+		cp -f "$$_rt_dir/libclang_rt.osx.a" ${EDEN_SDKROOT}/usr/lib/libclang_rt.osx.a; \
+		[ -f "$$_rt_dir/libclang_rt.cc_kext.a" ] && \
+			cp -f "$$_rt_dir/libclang_rt.cc_kext.a" ${EDEN_SDKROOT}/usr/local/lib/kernel/libcc_kext.a; \
+	fi
 
 xnu_all: xnu_devdir installhdrs libfirehose_kernel compiler_rt libclang_rt_profile
 	PATH="${PATH}" SHELL=/bin/bash ${GMAKE} -C ${.CURDIR}/xnu LOGCOLORS=y \

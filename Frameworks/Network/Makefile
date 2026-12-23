@@ -65,8 +65,10 @@ LDFLAGS += -lssl -lcrypto -lcares -lngtcp2 -lngtcp2_crypto_ossl \
 
 .if ${_NW_HAVE_SWIFT} == 1
 ${_NW_SWIFT_OBJ}: ${.CURDIR}/NetworkSwift.swift
-	_sdk=$$(xcrun --show-sdk-path); \
-	xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
+	eden_toolchain_init "${_NW_ARCH}" "${ROOT_SOURCE_DIR}" "${ROOT_BINARY_DIR}"; \
+	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
+	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \
 		-module-name Network \
 		-target ${_NW_SWIFT_TARGET} -sdk "$$_sdk" ${_NW_SWIFT_EXTRA} \
 		-c ${.CURDIR}/NetworkSwift.swift -o ${.TARGET}

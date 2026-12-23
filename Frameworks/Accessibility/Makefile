@@ -51,8 +51,10 @@ LDFLAGS += -framework Foundation -framework CoreFoundation -framework CoreGraphi
 
 .if ${_AX_HAVE_SWIFT} == 1
 ${_AX_SWIFT_OBJ}: ${.CURDIR}/AccessibilitySwift.swift
-	_sdk=$$(xcrun --show-sdk-path); \
-	xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
+	eden_toolchain_init "${_AX_ARCH}" "${ROOT_SOURCE_DIR}" "${ROOT_BINARY_DIR}"; \
+	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
+	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \
 		-module-name Accessibility \
 		-target ${_AX_SWIFT_TARGET} -sdk "$$_sdk" ${_AX_SWIFT_EXTRA} \
 		-c ${.CURDIR}/AccessibilitySwift.swift -o ${.TARGET}

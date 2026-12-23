@@ -46,8 +46,10 @@ LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
           -lobjc -lSystem
 
 ${_SKS_SWIFT_OBJ}: ${.CURDIR}/_StoreKit_SwiftUI.swift
-	_sdk=$$(xcrun --show-sdk-path); \
-	xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
+	eden_toolchain_init "${_SKS_ARCH}" "${ROOT_SOURCE_DIR}" "${ROOT_BINARY_DIR}"; \
+	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
+	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \
 		-module-name _StoreKit_SwiftUI \
 		-target ${_SKS_SWIFT_TARGET} -sdk "$$_sdk" ${_SKS_SWIFT_EXTRA} \
 		-c ${.CURDIR}/_StoreKit_SwiftUI.swift -o ${.TARGET}

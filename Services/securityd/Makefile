@@ -21,14 +21,24 @@ else
   $(error Unsupported ARCH=$(ARCH); use arm64 or amd64)
 endif
 
-SDKROOT ?= $(shell xcrun --show-sdk-path)
-CC ?= clang
+HOST_OS := $(shell uname -s)
+BUILD_ROOT := $(abspath $(CURDIR)/../../../build)
+TC_BIN := $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+ifeq ($(HOST_OS),Darwin)
+  SDKROOT ?= $(shell xcrun --show-sdk-path)
+  CC ?= clang
+  LD_HOST_FLAGS :=
+else
+  SDKROOT ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+  CC ?= $(TC_BIN)/clang
+  LD_HOST_FLAGS := --ld-path=$(TC_BIN)/ld64
+endif
 SQLITE_DIR := $(abspath $(CURDIR)/../../contrib/sqlite3)
 
 CFLAGS := -target $(TARGET_TRIPLE) -isysroot $(SDKROOT) -O2 -Wall -Wextra \
           -I$(CURDIR) -I$(SQLITE_DIR) -I$(SYSROOT_DIR)/usr/include \
           -DSQLITE_THREADSAFE=1 -DUSE_PREAD=1 -DHAVE_USLEEP=1
-LDFLAGS := -target $(TARGET_TRIPLE) -isysroot $(SDKROOT) \
+LDFLAGS := -target $(TARGET_TRIPLE) $(LD_HOST_FLAGS) -isysroot $(SDKROOT) \
            -L$(SYSROOT_DIR)/usr/lib -lcrypto -lpthread
 
 BIN := $(OBJ_DIR)/securityd

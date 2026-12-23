@@ -49,8 +49,10 @@ LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
           -lobjc -lSystem
 
 ${_AI_SWIFT_OBJ}: ${.CURDIR}/AppIntents.swift
-	_sdk=$$(xcrun --show-sdk-path); \
-	xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
+	eden_toolchain_init "${_AI_ARCH}" "${ROOT_SOURCE_DIR}" "${ROOT_BINARY_DIR}"; \
+	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
+	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \
 		-module-name AppIntents \
 		-target ${_AI_SWIFT_TARGET} -sdk "$$_sdk" ${_AI_SWIFT_EXTRA} \
 		-c ${.CURDIR}/AppIntents.swift -o ${.TARGET}
@@ -62,8 +64,10 @@ ${_AI_SHIM_OBJ}: ${.CURDIR}/Makefile
 		'    public init(stringLiteral value: String) { self.key = value }' \
 		'}' \
 		> ${_AI_SHIM_SWIFT}
-	_sdk=$$(xcrun --show-sdk-path); \
-	xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
+	eden_toolchain_init "${_AI_ARCH}" "${ROOT_SOURCE_DIR}" "${ROOT_BINARY_DIR}"; \
+	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
+	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \
 		-module-name Foundation \
 		-target ${_AI_SWIFT_TARGET} -sdk "$$_sdk" ${_AI_SWIFT_EXTRA} \
 		-c ${_AI_SHIM_SWIFT} -o ${.TARGET}
