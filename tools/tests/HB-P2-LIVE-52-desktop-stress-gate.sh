@@ -178,27 +178,68 @@ done
 printf 'P2-LIVE-52 %s stress\n' "$$" > "$GATE_COORD/bootslot.$SLOT/owner"
 
 gate_arch_vars arm64
-QMP_SOCK="$TMP_RUN/qmp.sock"
+QMP_PREFIX="$TMP_RUN/qmp"
+mkfifo "${QMP_PREFIX}.in" "${QMP_PREFIX}.out"
 SERIAL_LOG="$TMP_RUN/serial.log"
 QEMU_LOG="$TMP_RUN/qemu.log"
-IMG_DIR="${EDEN_P2_LIVE_52_IMG_DIR:-/tmp/eden-desktop-live/arm64}"
+STAGE_SYSROOT="$TMP_RUN/sysroot-arm64"
+IMG_DIR="$TMP_RUN/img"
 EVIDENCE_DIR="${EDEN_P2_LIVE_52_EVIDENCE_DIR:-$GATE_BUILD/evidence/p2-live52-stress-arm64}"
 KERNEL_BIN="$EDEN_SYSROOT/System/Library/Kernels/kernel"
 KEXTS_DIR="$EDEN_SYSROOT/System/Library/Extensions"
 
-sh "$LAUNCHER" --arch arm64 --autologin --headless --reuse-img --img-dir "$IMG_DIR" \
-    --qmp "unix:$QMP_SOCK" --serial-log "$SERIAL_LOG" > "$QEMU_LOG" 2>&1 </dev/null &
+# Stage an isolated APFS CoW sysroot copy with the stress watchdog LaunchDaemon
+if ! cp -cR "$EDEN_SYSROOT" "$STAGE_SYSROOT" 2>/dev/null; then
+    rm -rf "$STAGE_SYSROOT"
+    mkdir -p "$STAGE_SYSROOT"
+    cp -a "$EDEN_SYSROOT/." "$STAGE_SYSROOT/"
+fi
+mkdir -p "$STAGE_SYSROOT/usr/local/bin" "$STAGE_SYSROOT/System/Library/LaunchDaemons"
+cp "$WD_ARM" "$STAGE_SYSROOT/usr/local/bin/p2-live52-watchdog"
+chmod 755 "$STAGE_SYSROOT/usr/local/bin/p2-live52-watchdog"
+WD_DUR=$((DURATION + 300))
+cat > "$STAGE_SYSROOT/System/Library/LaunchDaemons/org.edenos.p2-live52-watchdog.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.edenos.p2-live52-watchdog</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/p2-live52-watchdog</string>
+		<string>--run</string>
+		<string>--duration</string>
+		<string>${WD_DUR}</string>
+		<string>--interval</string>
+		<string>2000</string>
+	</array>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>
+PLIST
+
+EDEN_SYSROOT_ARM64="$STAGE_SYSROOT" EDEN_QEMU_REL_MOUSE=1 \
+sh "$LAUNCHER" --arch arm64 --autologin --headless --preset 1280x800 --hidpi 1 \
+    --img-dir "$IMG_DIR" --qmp "pipe:$QMP_PREFIX" --serial-log "$SERIAL_LOG" \
+    > "$QEMU_LOG" 2>&1 </dev/null &
 QEMU_PID=$!
 
 gate_info "Step 3: Drive ${DURATION}s desktop stress with ${HOST_LOAD_WORKERS} host CPU workers"
 if ! python3 "$DRIVER_PY" \
-    --qmp "unix:$QMP_SOCK" \
+    --qmp "pipe:$QMP_PREFIX" \
     --serial "$SERIAL_LOG" \
     --duration "$DURATION" \
     --host-load-workers "$HOST_LOAD_WORKERS" \
     --evidence-dir "$EVIDENCE_DIR" \
     --kernel "$KERNEL_BIN" \
     --kexts "$KEXTS_DIR"; then
+    [ -f "$QEMU_LOG" ] && tail -n 30 "$QEMU_LOG" >&2 || true
     gate_die "desktop stress run failed (evidence preserved in $EVIDENCE_DIR)"
 fi
 

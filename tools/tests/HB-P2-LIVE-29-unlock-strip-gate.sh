@@ -76,86 +76,99 @@ for arch in $GATE_ARCHES; do
 done
 gate_arch_vars "$ARCH"
 
-IMG="$GATE_BUILD/images/edenos-${ARCH}.img"
-[ -f "$IMG" ] || gate_die "Missing disk image for $ARCH: $IMG"
-
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/hb-p2-live29.XXXXXX")
+IMG_DIR="$WORKDIR/img"
 SERIAL="$GATE_OUT/serial-${ARCH}.log"
-QMP_SOCK="$GATE_OUT/qmp-${ARCH}.sock"
-rm -f "$SERIAL" "$QMP_SOCK"
+QMP_PREFIX="$WORKDIR/qmp"
+cleanup() {
+    rm -rf "$WORKDIR"
+}
+trap cleanup EXIT INT TERM
+mkdir -p "$IMG_DIR"
+rm -f "$SERIAL"
+mkfifo "${QMP_PREFIX}.in" "${QMP_PREFIX}.out"
 
 gate_info "Booting $ARCH desktop for live lock/unlock status-strip verification"
-python3 - "$GATE_ROOT" "$ARCH" "$SERIAL" "$QMP_SOCK" <<'PY'
-import json, os, socket, subprocess, sys, time
+python3 - "$GATE_ROOT" "$ARCH" "$EDEN_SYSROOT" "$IMG_DIR" "$SERIAL" "$QMP_PREFIX" <<'PY'
+import os, re, subprocess, sys, time
 
-root, arch, serial_log, qmp_sock = sys.argv[1:5]
+root, arch, sysroot_dir, img_dir, serial_log, qmp_prefix = sys.argv[1:7]
+sys.path.insert(0, os.path.join(root, "tools", "tests", "desktop-e2e"))
+from qmp_driver import QMPDriver
+
+vm_env = os.environ.copy()
+vm_env["EDEN_SYSROOT_ARM64"] = sysroot_dir
 cmd = [
     "sh", os.path.join(root, "tools/qemu/eden-desktop.sh"),
     "--arch", arch,
     "--autologin",
-    "--serial-log", serial_log,
-    "--qmp-sock", qmp_sock,
     "--headless",
+    "--preset", "1280x800",
+    "--hidpi", "1",
+    "--no-audio",
+    "--img-dir", img_dir,
+    "--qmp", f"pipe:{qmp_prefix}",
+    "--serial-log", serial_log,
 ]
-proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+proc = subprocess.Popen(cmd, env=vm_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-def qmp_connect(path, timeout=90):
+def read_serial():
+    if not os.path.exists(serial_log):
+        return ""
+    with open(serial_log, "r", errors="replace") as f:
+        return f.read()
+
+def wait_serial(pattern, timeout=90.0, start_pos=0):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if os.path.exists(path):
-            try:
-                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                s.connect(path)
-                s.settimeout(5.0)
-                s.recv(4096)
-                s.sendall(b'{"execute":"qmp_capabilities"}\n')
-                s.recv(4096)
-                return s
-            except OSError:
-                pass
-        time.sleep(0.5)
-    raise RuntimeError("QMP socket did not come up")
+        txt = read_serial()[start_pos:]
+        m = re.search(pattern, txt)
+        if m:
+            return m, txt
+        time.sleep(0.4)
+    raise RuntimeError(f"Timed out waiting for serial pattern: {pattern}")
 
-def qmp_send_keys(sock, keys):
-    payload = {
-        "execute": "send-key",
-        "arguments": {"keys": [{"type": "qcode", "data": k} for k in keys]},
-    }
-    sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
-    sock.recv(4096)
-
-def wait_serial(needle, timeout=90):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if os.path.exists(serial_log):
-            with open(serial_log, "r", errors="replace") as f:
-                data = f.read()
-            if needle in data:
-                return data
-        time.sleep(0.5)
-    raise RuntimeError(f"Timed out waiting for serial marker: {needle}")
-
+qmp = None
 try:
-    qmp = qmp_connect(qmp_sock, timeout=90)
-    wait_serial("SYSTEMUISERVER: ready", timeout=90)
-    time.sleep(2.0)
+    qmp = QMPDriver.connect_pipe(qmp_prefix)
+    wait_serial(r"W6SKY .* create wid=\d+ bounds=0,168,800,632", timeout=90.0)
+    time.sleep(3.0)
 
     # Lock screen with Ctrl+Cmd+Q
-    qmp_send_keys(qmp, ["ctrl", "meta_l", "q"])
-    wait_serial("SYSTEMUISERVER: shielded for lock screen (kept strip alive", timeout=30)
-    time.sleep(1.0)
+    qmp.ctrl_cmd_q()
+    time.sleep(4.0)
 
     # Unlock by typing password "eden" + Enter
-    for ch in "eden":
-        qmp_send_keys(qmp, [ch])
-        time.sleep(0.12)
-    qmp_send_keys(qmp, ["ret"])
-    data = wait_serial(
-        "SYSTEMUISERVER: restored top bar after unlock (rendered before order-above",
-        timeout=30,
-    )
-    if "ordered out wid=" in data:
+    qmp.type_text("eden\n")
+    time.sleep(5.0)
+
+    # Focus Alacritty and dump /tmp/systemuiserver.log to console
+    qmp.click(300, 400)
+    time.sleep(0.6)
+    mark = len(read_serial())
+    qmp.type_text('echo "SUILOG_BEGIN" >/dev/console; cat /tmp/systemuiserver.log >/dev/console; echo "SUILOG_END" >/dev/console\n')
+    m_log, _ = wait_serial(r"SUILOG_BEGIN[\s\S]*?SUILOG_END", timeout=25.0, start_pos=mark)
+    suilog = m_log.group(0)
+
+    if "SYSTEMUISERVER: ready" not in suilog:
+        print(suilog[-2000:], flush=True)
+        raise RuntimeError("Missing 'SYSTEMUISERVER: ready' in /tmp/systemuiserver.log")
+    if "SYSTEMUISERVER: shielded for lock screen (kept strip alive" not in suilog:
+        print(suilog[-2000:], flush=True)
+        raise RuntimeError("Missing lock-shield keep-alive marker in /tmp/systemuiserver.log")
+    if "SYSTEMUISERVER: restored top bar after unlock (rendered before order-above" not in suilog:
+        print(suilog[-2000:], flush=True)
+        raise RuntimeError("Missing unlock render-before-order-above marker in /tmp/systemuiserver.log")
+    if "ordered out wid=" in suilog:
+        print(suilog[-2000:], flush=True)
         raise RuntimeError("Regression: SystemUIServer still ordered out status strip on lock")
 finally:
+    if qmp is not None:
+        try:
+            qmp.quit()
+            qmp.close()
+        except Exception:
+            pass
     proc.terminate()
     try:
         proc.wait(timeout=10)
