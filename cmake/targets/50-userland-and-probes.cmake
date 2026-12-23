@@ -432,6 +432,39 @@ add_custom_command(
 )
 add_custom_target(eden-libpmsample DEPENDS "${_libpmsample_dylib}" "${_libpmsample_hdr}")
 
+set(_libaprutil_dylib "${EDEN_SYSROOT}/usr/lib/libaprutil-1.0.dylib")
+set(_libaprutil_hdr "${EDEN_SYSROOT}/usr/include/apr-1/apr_base64.h")
+set(_libaprutil_deps
+    "${CMAKE_SOURCE_DIR}/Libraries/libaprutil/Makefile"
+    "${CMAKE_SOURCE_DIR}/Libraries/libaprutil/apr_base64.c"
+    "${CMAKE_SOURCE_DIR}/Libraries/libaprutil/apr_base64.h"
+)
+if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
+    list(APPEND _libaprutil_deps eden-libraries)
+endif()
+add_custom_command(
+    OUTPUT "${_libaprutil_dylib}" "${_libaprutil_hdr}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "LD=${CMAKE_LINKER}"
+        ${EDEN_BMAKE} -C "${CMAKE_SOURCE_DIR}/Libraries/libaprutil"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "MACOS_VERSION_MIN=${EDEN_MACOS_VERSION_MIN}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        all
+    DEPENDS ${_libaprutil_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging libaprutil-1.0.dylib"
+)
+add_custom_target(eden-libaprutil DEPENDS "${_libaprutil_dylib}" "${_libaprutil_hdr}")
+
 set(_libcups_dylib "${EDEN_SYSROOT}/usr/lib/libcups.2.dylib")
 add_custom_command(
     OUTPUT "${_libcups_dylib}"
@@ -489,7 +522,7 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
-    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libcups eden-login
+    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-login
     eden-ipconfigd
     eden-app-pulse eden-app-beacon eden-app-system-settings
     cftest rngtest xpctest mathtest fdntest
