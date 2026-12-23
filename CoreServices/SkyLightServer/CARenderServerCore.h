@@ -1079,4 +1079,62 @@ static inline void sls_ptr_queue_drop_wid(sls_ptr_transition_queue_t *q, uint32_
         q->items[i] = kept[i];
 }
 
+/* -------------------------------------------------------------------------
+ * P2-LIVE-58: VirtIO-GPU hardware cursor top-left coordinate from pointer
+ * coordinate and hotspot. QEMU Cocoa renders cursor bitmaps at (pos.x, pos.y)
+ * without reliably applying host hotspot shifts across shape changes, so we
+ * subtract (hot_x, hot_y) here and pass (0, 0) as the VirtIO hotspot.
+ * ------------------------------------------------------------------------- */
+static inline void ca_hw_cursor_compute_pos(int32_t x, int32_t y, int32_t hot_x, int32_t hot_y,
+                                            uint32_t *out_pos_x, uint32_t *out_pos_y) {
+    int32_t hx = (hot_x > 0) ? hot_x : 0;
+    int32_t hy = (hot_y > 0) ? hot_y : 0;
+    int32_t px = x - hx;
+    int32_t py = y - hy;
+    if (out_pos_x)
+        *out_pos_x = (px > 0) ? (uint32_t)px : 0u;
+    if (out_pos_y)
+        *out_pos_y = (py > 0) ? (uint32_t)py : 0u;
+}
+
+/* -------------------------------------------------------------------------
+ * P2-LIVE-60: Minimized window ghost-restore guard.
+ * kCGSOrderAbove / kCGSOrderBelow must NEVER clear minimized; only explicit
+ * unminimize requests (Dock click, Cmd+Tab, CA_WM_ACT_DEMINIATURIZE) restore.
+ * ------------------------------------------------------------------------- */
+static inline int sls_order_should_unminimize(int minimized, int place, int explicit_unminimize) {
+    (void)place;
+    return (minimized != 0 && explicit_unminimize != 0) ? 1 : 0;
+}
+
+static inline int sls_window_is_hittable(int used, int onscreen, int minimized, int closed_by_wm,
+                                         int has_surface) {
+    return (used && onscreen && !minimized && !closed_by_wm && has_surface) ? 1 : 0;
+}
+
+/* -------------------------------------------------------------------------
+ * P1-LIVE-62 / P2-LIVE-27: Scroll-wheel target window routing.
+ * Routes scroll events to the hittable window under the pointer, falling back
+ * to the focused window if onscreen and not minimized/closed, while honoring
+ * any active Lock-Screen shield window. Returns 0 if no target is eligible.
+ * ------------------------------------------------------------------------- */
+static inline uint32_t sls_select_scroll_target_wid(uint32_t shield_wid, uint32_t hit_wid,
+                                                    int hit_onscreen, int hit_minimized,
+                                                    int hit_closed, uint32_t focused_wid,
+                                                    int focused_onscreen, int focused_minimized,
+                                                    int focused_closed, int *out_shield_blocked) {
+    if (out_shield_blocked)
+        *out_shield_blocked = 0;
+    if (shield_wid != 0u) {
+        if (out_shield_blocked && hit_wid != shield_wid)
+            *out_shield_blocked = 1;
+        return shield_wid;
+    }
+    if (hit_wid != 0u && hit_onscreen && !hit_minimized && !hit_closed)
+        return hit_wid;
+    if (focused_wid != 0u && focused_onscreen && !focused_minimized && !focused_closed)
+        return focused_wid;
+    return 0u;
+}
+
 #endif /* _CA_RENDER_SERVER_CORE_H_ */

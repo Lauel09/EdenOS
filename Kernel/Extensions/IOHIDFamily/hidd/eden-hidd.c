@@ -335,24 +335,15 @@ static void __applySettingsToEvent(uint8_t *buf, uint32_t len)
     W2QueueElement *qe = (W2QueueElement *)buf;
     uint32_t off = (uint32_t)sizeof(W2QueueElement) + qe->attributeLength;
     uint32_t count = qe->eventCount;
+    (void)eden_hidd_apply_scroll_settings(buf, len, off, count, gHidSettings.naturalScroll ? 1 : 0);
     for (uint32_t idx = 0; idx < count && off + 16 <= len; idx++) {
         uint32_t evSize = 0, evType = 0, evOpts = 0;
         memcpy(&evSize, buf + off + 0, 4);
         memcpy(&evType, buf + off + 4, 4);
         memcpy(&evOpts, buf + off + 8, 4);
         if (evSize < 16 || off + evSize > len) break;
-        if (evType == W2_HID_EVENT_TYPE_SCROLL && evSize >= 28) {
-            if (gHidSettings.naturalScroll) {
-                int32_t x = 0, y = 0;
-                memcpy(&x, buf + off + 16, 4);
-                memcpy(&y, buf + off + 20, 4);
-                x = -x;
-                y = -y;
-                memcpy(buf + off + 16, &x, 4);
-                memcpy(buf + off + 20, &y, 4);
-            }
-        } else if ((evType == W2_HID_EVENT_TYPE_POINTER_REAL || evType == W2_HID_EVENT_TYPE_POINTER) &&
-                   evSize >= 32 && !(evOpts & 1u) && gHidSettings.mouseAccel != 1.0) {
+        if ((evType == W2_HID_EVENT_TYPE_POINTER_REAL || evType == W2_HID_EVENT_TYPE_POINTER) &&
+            evSize >= 32 && !(evOpts & 1u) && gHidSettings.mouseAccel != 1.0) {
             int32_t x = 0, y = 0;
             memcpy(&x, buf + off + 16, 4);
             memcpy(&y, buf + off + 20, 4);

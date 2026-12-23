@@ -1662,33 +1662,28 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
             if (old_fwid != g_focused_wid)
                 dirty = 1;
         } else if (place == 1) {
-            /* kCGSOrderAbove / orderFront */
-            int was_min = s->minimized;
-            s->minimized = 0;
-            s->closed_by_wm = 0;
-            struct swin *other = other_wid ? swin_find(other_wid) : NULL;
-            if (other != NULL && other != s) {
-                uint64_t target_z = other->z_order + 1;
-                for (int i = 0; i < MAX_WIN; i++) {
-                    if (g_wins[i].used && &g_wins[i] != s && g_wins[i].z_order >= target_z) {
-                        g_wins[i].z_order++;
-                        if (g_wins[i].z_order >= g_next_z)
-                            g_next_z = g_wins[i].z_order + 1;
-                    }
-                }
-                s->z_order = target_z;
-                if (s->z_order >= g_next_z)
-                    g_next_z = s->z_order + 1;
-            } else {
-                wm_raise_app_windows_locked(s);
-            }
-            if (was_min && s->surface != NULL) {
-                uint32_t dw = 0, dh = 0;
-                ca_render_server_get_display_size(&dw, &dh);
+            /* kCGSOrderAbove / orderFront (P2-LIVE-60: never unminimize implicitly) */
+            if (s->minimized && !sls_order_should_unminimize(s->minimized, place, 0)) {
+                s->minimized = 1;
                 s->onscreen = 0;
-                start_window_anim_locked(s, dw, dh, 1);
-                dirty = 1;
             } else {
+                s->closed_by_wm = 0;
+                struct swin *other = other_wid ? swin_find(other_wid) : NULL;
+                if (other != NULL && other != s) {
+                    uint64_t target_z = other->z_order + 1;
+                    for (int i = 0; i < MAX_WIN; i++) {
+                        if (g_wins[i].used && &g_wins[i] != s && g_wins[i].z_order >= target_z) {
+                            g_wins[i].z_order++;
+                            if (g_wins[i].z_order >= g_next_z)
+                                g_next_z = g_wins[i].z_order + 1;
+                        }
+                    }
+                    s->z_order = target_z;
+                    if (s->z_order >= g_next_z)
+                        g_next_z = s->z_order + 1;
+                } else {
+                    wm_raise_app_windows_locked(s);
+                }
                 s->onscreen = 1;
                 if (s->level >= CA_SHIELDING_WINDOW_LEVEL)
                     wm_on_shield_activated_locked();
@@ -1702,37 +1697,39 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
                     dirty = 1;
             }
         } else if (place == -1) {
-            /* kCGSOrderBelow / orderBack */
-            s->onscreen = 1;
-            struct swin *other = other_wid ? swin_find(other_wid) : NULL;
-            if (other != NULL && other != s) {
-                uint64_t target_z = other->z_order;
-                for (int i = 0; i < MAX_WIN; i++) {
-                    if (g_wins[i].used && &g_wins[i] != s && g_wins[i].z_order >= target_z) {
-                        g_wins[i].z_order++;
-                        if (g_wins[i].z_order >= g_next_z)
-                            g_next_z = g_wins[i].z_order + 1;
+            /* kCGSOrderBelow / orderBack (P2-LIVE-60: never unminimize implicitly) */
+            if (!s->minimized) {
+                s->onscreen = 1;
+                struct swin *other = other_wid ? swin_find(other_wid) : NULL;
+                if (other != NULL && other != s) {
+                    uint64_t target_z = other->z_order;
+                    for (int i = 0; i < MAX_WIN; i++) {
+                        if (g_wins[i].used && &g_wins[i] != s && g_wins[i].z_order >= target_z) {
+                            g_wins[i].z_order++;
+                            if (g_wins[i].z_order >= g_next_z)
+                                g_next_z = g_wins[i].z_order + 1;
+                        }
                     }
-                }
-                s->z_order = target_z;
-            } else {
-                for (int i = 0; i < MAX_WIN; i++) {
-                    if (g_wins[i].used && &g_wins[i] != s) {
-                        g_wins[i].z_order++;
-                        if (g_wins[i].z_order >= g_next_z)
-                            g_next_z = g_wins[i].z_order + 1;
+                    s->z_order = target_z;
+                } else {
+                    for (int i = 0; i < MAX_WIN; i++) {
+                        if (g_wins[i].used && &g_wins[i] != s) {
+                            g_wins[i].z_order++;
+                            if (g_wins[i].z_order >= g_next_z)
+                                g_next_z = g_wins[i].z_order + 1;
+                        }
                     }
+                    s->z_order = 1;
                 }
-                s->z_order = 1;
+                wm_recompute_focus_locked();
+                if (s->surface != NULL) {
+                    mark_win_dirty_locked(s);
+                    dirty = 1;
+                }
+                mark_focus_transition_locked(old_fwid, g_focused_wid);
+                if (old_fwid != g_focused_wid)
+                    dirty = 1;
             }
-            wm_recompute_focus_locked();
-            if (s->surface != NULL) {
-                mark_win_dirty_locked(s);
-                dirty = 1;
-            }
-            mark_focus_transition_locked(old_fwid, g_focused_wid);
-            if (old_fwid != g_focused_wid)
-                dirty = 1;
         }
     }
     pthread_mutex_unlock(&g_wlock);
@@ -2785,6 +2782,11 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
             rep.status = 0;
             rep.wid = s->wid;
             rep.focused_wid = s->wid;
+        } else if (s->minimized) {
+            /* P2-LIVE-60: Never unminimize without explicit req->unminimize. */
+            rep.status = 0;
+            rep.wid = s->wid;
+            rep.focused_wid = g_focused_wid;
         } else {
             s->onscreen = 1;
             s->minimized = 0;
@@ -3007,6 +3009,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
             int vis = g_cursor_visible;
             pthread_mutex_unlock(&g_wlock);
             (void)ca_render_server_hw_cursor_set_shape(sh, &hx, &hy);
+            pthread_mutex_lock(&g_wlock);
+            g_cursor_hx = hx;
+            g_cursor_hy = hy;
+            pthread_mutex_unlock(&g_wlock);
             ca_render_server_hw_cursor_update(cx, cy, hx, hy, vis);
             send_win_reply(reply_port, CA_MSG_WIN_WM_ACTION, &rep);
             return;
@@ -3765,7 +3771,8 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part) {
     double disp_scale = (tb_h > CA_TITLEBAR_HEIGHT) ? 2.0 : 1.0;
     for (int i = 0; i < MAX_WIN; i++) {
         struct swin *w = &g_wins[i];
-        if (!w->used || !w->onscreen || w->surface == NULL)
+        if (!sls_window_is_hittable(w->used, w->onscreen, w->minimized, w->closed_by_wm,
+                                    w->surface != NULL))
             continue;
         if (shield != NULL && w->level < CA_SHIELDING_WINDOW_LEVEL)
             continue;
@@ -4348,6 +4355,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
 
         if (hw_shape_changed) {
             (void)ca_render_server_hw_cursor_set_shape(hw_new_shape, &hw_hx, &hw_hy);
+            pthread_mutex_lock(&g_wlock);
+            g_cursor_hx = hw_hx;
+            g_cursor_hy = hw_hy;
+            pthread_mutex_unlock(&g_wlock);
         }
         if (hw_cur_updated)
             ca_render_server_hw_cursor_update(nx, ny, hw_hx, hw_hy, hw_vis);
@@ -4604,6 +4615,33 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             deliver_event_target(focus_conn);
         else if (wake_conn != NULL)
             deliver_event_target(wake_conn);
+        return;
+    }
+
+    if (type == kIOHIDEventTypeScroll) {
+        pthread_mutex_lock(&g_wlock);
+        struct swin *active_shield = wm_active_shield_locked();
+        int32_t mb_h = ca_render_server_get_menubar_height();
+        struct swin *hit =
+            (g_cursor_y >= mb_h) ? wm_hit_test_locked(g_cursor_x, g_cursor_y, NULL) : NULL;
+        struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+        int shield_blocked = 0;
+        uint32_t target_wid = sls_select_scroll_target_wid(
+            active_shield ? active_shield->wid : 0u, hit ? hit->wid : 0u, hit ? hit->onscreen : 0,
+            hit ? hit->minimized : 0, hit ? hit->closed_by_wm : 0, fw ? fw->wid : 0u,
+            fw ? fw->onscreen : 0, fw ? fw->minimized : 0, fw ? fw->closed_by_wm : 0,
+            &shield_blocked);
+        if (shield_blocked)
+            g_shield_blocked_events++;
+        struct swin *tw = target_wid ? swin_find(target_wid) : NULL;
+        struct sconn *target_conn = tw ? tw->conn : NULL;
+        int seq = 0;
+        int delivered = deliver_event_locked(target_conn, 0, &seq);
+        pthread_mutex_unlock(&g_wlock);
+        if (sky_log_input_events_enabled()) {
+            fprintf(stderr, "W7SKY scroll target_wid=%u seq=%d delivered=%d\n", target_wid, seq,
+                    delivered);
+        }
         return;
     }
 

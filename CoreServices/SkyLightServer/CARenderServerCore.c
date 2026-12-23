@@ -159,6 +159,8 @@ struct ca_display_state {
     uint32_t hw_cursor_shape;
     int hw_cursor_scale;
     int hw_cursor_custom;
+    int32_t hw_cursor_hot_x;
+    int32_t hw_cursor_hot_y;
     uint64_t hw_cursor_moves;
     int cursor_mirror_fb;
     int32_t cursor_mirror_prev_x;
@@ -717,14 +719,20 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
     g_disp.hw_cursor_bitmap_ok = 0;
     g_disp.hw_cursor_scale = 0;
     g_disp.hw_cursor_custom = 0;
+    g_disp.hw_cursor_hot_x = 0;
+    g_disp.hw_cursor_hot_y = 0;
     if (hwc_allowed && g_disp.gpu_conn != MACH_PORT_NULL) {
         g_disp.hw_cursor_ready = 1;
         if (ca_render_server_hw_cursor_set_shape(CA_CURSOR_ARROW, &init_hx, &init_hy) == 0) {
             g_disp.hw_cursor_bitmap_ok = 1;
         }
-        uint64_t cin[5] = {(uint64_t)(g_disp.width / 2u), (uint64_t)(g_disp.height / 2u),
-                           (uint64_t)(init_hx > 0 ? init_hx : 0),
-                           (uint64_t)(init_hy > 0 ? init_hy : 0), 1ULL};
+        g_disp.hw_cursor_hot_x = (init_hx > 0) ? init_hx : 0;
+        g_disp.hw_cursor_hot_y = (init_hy > 0) ? init_hy : 0;
+        uint32_t init_px = 0u, init_py = 0u;
+        ca_hw_cursor_compute_pos((int32_t)(g_disp.width / 2u), (int32_t)(g_disp.height / 2u),
+                                 g_disp.hw_cursor_hot_x, g_disp.hw_cursor_hot_y, &init_px,
+                                 &init_py);
+        uint64_t cin[5] = {(uint64_t)init_px, (uint64_t)init_py, 0ULL, 0ULL, 1ULL};
         kern_return_t ckr = IOConnectCallScalarMethod(
             g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor, cin, 5, NULL, NULL);
         g_disp.hw_cursor_ready = (ckr == KERN_SUCCESS) ? 1 : 0;
@@ -778,7 +786,9 @@ void ca_render_server_hw_cursor_move(int32_t x, int32_t y) {
         x = 0;
     if (y < 0)
         y = 0;
-    uint64_t in[2] = {(uint64_t)x, (uint64_t)y};
+    uint32_t pos_x = 0u, pos_y = 0u;
+    ca_hw_cursor_compute_pos(x, y, g_disp.hw_cursor_hot_x, g_disp.hw_cursor_hot_y, &pos_x, &pos_y);
+    uint64_t in[2] = {(uint64_t)pos_x, (uint64_t)pos_y};
     if (IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorMoveCursor, in, 2, NULL,
                                   NULL) == KERN_SUCCESS) {
         __sync_fetch_and_add(&g_disp.hw_cursor_moves, 1ULL);
@@ -809,8 +819,11 @@ void ca_render_server_hw_cursor_update(int32_t x, int32_t y, int32_t hot_x, int3
         hot_x = 0;
     if (hot_y < 0)
         hot_y = 0;
-    uint64_t in[5] = {(uint64_t)x, (uint64_t)y, (uint64_t)hot_x, (uint64_t)hot_y,
-                      visible ? 1ULL : 0ULL};
+    g_disp.hw_cursor_hot_x = hot_x;
+    g_disp.hw_cursor_hot_y = hot_y;
+    uint32_t pos_x = 0u, pos_y = 0u;
+    ca_hw_cursor_compute_pos(x, y, hot_x, hot_y, &pos_x, &pos_y);
+    uint64_t in[5] = {(uint64_t)pos_x, (uint64_t)pos_y, 0ULL, 0ULL, visible ? 1ULL : 0ULL};
     (void)IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor, in, 5, NULL,
                                     NULL);
 }
@@ -1031,12 +1044,14 @@ int ca_render_server_hw_cursor_set_shape(uint32_t shape, int32_t *out_hx, int32_
         *out_hx = hx;
     if (out_hy)
         *out_hy = hy;
+    g_disp.hw_cursor_hot_x = (hx > 0) ? hx : 0;
+    g_disp.hw_cursor_hot_y = (hy > 0) ? hy : 0;
     if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
         return -1;
     if (g_disp.hw_cursor_bitmap_ok && !g_disp.hw_cursor_custom && g_disp.hw_cursor_shape == shape &&
         g_disp.hw_cursor_scale == scale)
         return 0;
-    uint64_t in[4] = {64ULL, 64ULL, (uint64_t)hx, (uint64_t)hy};
+    uint64_t in[4] = {64ULL, 64ULL, 0ULL, 0ULL};
     kern_return_t kr = IOConnectCallMethod(g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage, in, 4,
                                            buf, sizeof(buf), NULL, NULL, NULL, NULL);
     if (kr == KERN_SUCCESS) {
@@ -1069,12 +1084,14 @@ int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t w
         hot_x = 0;
     if (hot_y < 0)
         hot_y = 0;
-    uint64_t in[4] = {64ULL, 64ULL, (uint64_t)hot_x, (uint64_t)hot_y};
+    uint64_t in[4] = {64ULL, 64ULL, 0ULL, 0ULL};
     kern_return_t kr = IOConnectCallMethod(g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage, in, 4,
                                            buf, sizeof(buf), NULL, NULL, NULL, NULL);
     if (kr == KERN_SUCCESS) {
         g_disp.hw_cursor_bitmap_ok = 1;
         g_disp.hw_cursor_custom = 1;
+        g_disp.hw_cursor_hot_x = hot_x;
+        g_disp.hw_cursor_hot_y = hot_y;
         return 0;
     }
     return -1;

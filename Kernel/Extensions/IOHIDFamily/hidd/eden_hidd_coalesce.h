@@ -116,4 +116,52 @@ static inline int eden_hidd_coalesce_finish(eden_hidd_coalescer_t *st,
     return 1;
 }
 
+/* -------------------------------------------------------------------------
+ * P1-LIVE-62 / P2-LIVE-27: Scroll-wheel event settings helper.
+ * Preserves signed 32-bit x/y/z scroll deltas (with INT32_MIN-safe negation)
+ * when applying com.apple.swipescrolldirection (natural scrolling).
+ * Returns the number of scroll sub-events processed.
+ * ------------------------------------------------------------------------- */
+#define EDEN_HIDD_EVENT_TYPE_SCROLL 6u
+
+static inline int32_t eden_hidd_negate_i32_safe(int32_t v) {
+    if (v == (-2147483647 - 1))
+        return 2147483647;
+    return -v;
+}
+
+static inline uint32_t eden_hidd_apply_scroll_settings(uint8_t *buf, uint32_t len,
+                                                       uint32_t first_event_off,
+                                                       uint32_t event_count, int natural_scroll) {
+    if (buf == NULL || first_event_off >= len)
+        return 0u;
+    uint32_t off = first_event_off;
+    uint32_t handled = 0u;
+    for (uint32_t idx = 0; idx < event_count && off + 16u <= len; idx++) {
+        uint32_t ev_size = 0u;
+        uint32_t ev_type = 0u;
+        memcpy(&ev_size, buf + off + 0u, 4u);
+        memcpy(&ev_type, buf + off + 4u, 4u);
+        if (ev_size < 16u || off + ev_size > len)
+            break;
+        if (ev_type == EDEN_HIDD_EVENT_TYPE_SCROLL && ev_size >= 28u) {
+            if (natural_scroll != 0) {
+                int32_t x = 0, y = 0, z = 0;
+                memcpy(&x, buf + off + 16u, 4u);
+                memcpy(&y, buf + off + 20u, 4u);
+                memcpy(&z, buf + off + 24u, 4u);
+                x = eden_hidd_negate_i32_safe(x);
+                y = eden_hidd_negate_i32_safe(y);
+                z = eden_hidd_negate_i32_safe(z);
+                memcpy(buf + off + 16u, &x, 4u);
+                memcpy(buf + off + 20u, &y, 4u);
+                memcpy(buf + off + 24u, &z, 4u);
+            }
+            handled++;
+        }
+        off += ev_size;
+    }
+    return handled;
+}
+
 #endif /* _EDEN_HIDD_COALESCE_H_ */
