@@ -284,7 +284,62 @@ verify_25_symbols() {
         '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMa' \
         '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMn' \
         '_$sSo25NSURLSessionWebSocketTaskC10FoundationE4send_17completionHandleryAbCE7MessageO_ys5Error_pSgctF' \
-        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7receive17completionHandleryys6ResultOyAbCE7MessageOs5Error_pGc_tF'
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7receive17completionHandleryys6ResultOyAbCE7MessageOs5Error_pGc_tF' \
+        '_$s10Foundation23LocalizedStringResourceV17BundleDescriptionO4mainyA2EmFWC' \
+        '_$s10Foundation23LocalizedStringResourceV17BundleDescriptionO5atURLyAeA0H0VcAEmFWC' \
+        '_$s10Foundation23LocalizedStringResourceV17BundleDescriptionO8forClassyAEyXlXpcAEmFWC' \
+        '_$s10Foundation23LocalizedStringResourceV17BundleDescriptionOMa' \
+        '_$s10Foundation23LocalizedStringResourceV6localeAA6LocaleVvs' \
+        '_$s10Foundation23LocalizedStringResourceVAA06CustombcD11ConvertibleAAWP' \
+        '_$s10Foundation23LocalizedStringResourceVSQAAMc' \
+        '_$s10Foundation23LocalizedStringResourceV_12defaultValue5table6locale6bundle7commentACs06StaticC0V_SSAAE012LocalizationF0VSSSgAA6LocaleVAC17BundleDescriptionOAJSgtcfC' \
+        '_$s10Foundation23LocalizedStringResourceV_5table6locale6bundle7commentACSSAAE17LocalizationValueV_SSSgAA6LocaleVAC17BundleDescriptionOs06StaticC0VSgtcfC' \
+        '_$sSS10FoundationE9localizedSSAA23LocalizedStringResourceV_tcfC' \
+        '_$sSS10FoundationE9localized5table6bundle6locale7commentS2SAAE17LocalizationValueV_SSSgSo8NSBundleCSgAA6LocaleVs12StaticStringVSgtcfC' \
+        '_$sSS10FoundationE17LocalizationValueV19StringInterpolationV06appendE0yyxAA015CustomLocalizedD19ResourceConvertibleRzlF' \
+        '_$sSS10FoundationE17LocalizationValueV19StringInterpolationV06appendE0_6formatyx_q_t11FormatInputQy_RszAA0H5StyleR_Sy0H6OutputRp_r0_lF' \
+        '_$s10Foundation14SortComparatorP7compareySo18NSComparisonResultV8ComparedQz_AHtFTq' \
+        '_$s10Foundation14SortComparatorPAASSAAE0C0VRszrlE17localizedStandardAEvgZ' \
+        '_$s10Foundation14SortComparatorPAASSAAE0C0VRszrlE9localizedAEvgZ' \
+        '_$s10Foundation17KeyPathComparatorVMa' \
+        '_$s10Foundation17KeyPathComparatorVMn' \
+        '_$s10Foundation17KeyPathComparatorV_10comparatorACyxGs0bC0Cyxqd__G_qd_0_tc8ComparedQyd_0_Rsd__AA04SortD0Rd_0_r0_lufC' \
+        '_$s10Foundation17KeyPathComparatorV_5orderACyxGs0bC0Cyxqd__G_AA9SortOrderOtcSLRd__lufC' \
+        '_$s10Foundation17KeyPathComparatorV_5orderACyxGs0bC0Cyxqd__SgG_AA9SortOrderOtcSLRd__lufC' \
+        '_$s10Foundation17KeyPathComparatorVyxGAA04SortD0AAMc' \
+        '_$s10Foundation17KeyPathComparatorVyxGSQAAMc' \
+        '_$sSS10FoundationE10ComparatorVAA04SortB0AAMc' \
+        '_$sSS10FoundationE10ComparatorVMa' \
+        '_$sSS10FoundationE18StandardComparatorV09localizedB0ACvgZ' \
+        '_$sSS10FoundationE18StandardComparatorVMa' \
+        '_$sST10FoundationE7compareySo18NSComparisonResultV8ComparedQyd___AFtAA14SortComparatorRd__7ElementQzRsd__lF' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV024InlinePresentationIntentB0OAA19AttributedStringKeyAAMc' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV024InlinePresentationIntentB0OMn' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV024InlinePresentationIntentB0ON' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV04LinkB0OAA19AttributedStringKeyAAMc' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV04LinkB0OMn' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV04LinkB0ON' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV09ByteCountB0O9ComponentO5valueyA2ImFWC' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV09ByteCountB0O9ComponentOMa' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV09ByteCountB0OAA19AttributedStringKeyAAMc' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV09ByteCountB0OMn' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV09ByteCountB0ON' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV24inlinePresentationIntentAE06InlinefgB0Ovg' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV24inlinePresentationIntentAE06InlinefgB0OvpMV' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV4linkAE04LinkB0Ovg' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV4linkAE04LinkB0OvpMV' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV9byteCountAE04BytefB0Ovg' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesV9byteCountAE04BytefB0OvpMV' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesVMn' \
+        '_$s10Foundation18AttributeContainerV13dynamicMemberAC7BuilderVy_xGs7KeyPathCyAA0B13DynamicLookupOxG_tcAA016AttributedStringG0Rzluig' \
+        '_$s10Foundation18AttributeContainerV13dynamicMemberAC7BuilderVy_xGs7KeyPathCyAA0B13DynamicLookupOxG_tcAA016AttributedStringG0RzluigZ' \
+        '_$s10Foundation18AttributeContainerV7BuilderV14callAsFunctionyAC5ValueQzF' \
+        '_$s10Foundation18AttributeContainerV7BuilderVMn' \
+        '_$s10Foundation18AttributeContainerVACycfC' \
+        '_$s10Foundation18AttributeContainerVMa' \
+        '_$s10Foundation22AttributeDynamicLookupO13dynamicMemberxs7KeyPathCyAA0B6ScopesO0A10AttributesVxG_tcAA016AttributedStringG0Rzluig' \
+        '_$s10Foundation22AttributeDynamicLookupO13dynamicMemberxs7KeyPathCyAA0B6ScopesO0A10AttributesVxG_tcAA016AttributedStringG0RzluipMV' \
+        '_$s10Foundation22AttributeDynamicLookupOMn'
     do
         if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
             gate_info "[$_check_arch] MISSING symbol: $_sym"
@@ -292,7 +347,7 @@ verify_25_symbols() {
         fi
     done
     [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
-    gate_info "[$_check_arch] All 193 target symbols exported in $_fw"
+    gate_info "[$_check_arch] All 248 target symbols exported in $_fw"
 }
 
 find_qemu() {

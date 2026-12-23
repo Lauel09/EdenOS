@@ -228,7 +228,8 @@ if [ "\$is_fdn_link" -eq 1 ]; then
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSlAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSlADMc' \
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSKAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSKADMc' \
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSkAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSkADMc' \
-        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSTAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSTADMc'
+        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSTAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSTADMc' \
+        '-Wl,-alias,_\$s10Foundation14SortComparatorP7compareyAA16ComparisonResultO8ComparedQz_AHtFTq,_\$s10Foundation14SortComparatorP7compareySo18NSComparisonResultV8ComparedQz_AHtFTq'
 fi
 exec "$cc_wrap" "\$@"
 EOF
@@ -527,6 +528,14 @@ build_arch() {
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/Foundation/EdenFoundationAsyncWSP8.swift" -o "$objdir/EdenFoundationAsyncWSP8.o"
 
+    xcrun swiftc -frontend -O -parse-as-library -enable-library-evolution \
+        -module-name Foundation -import-underlying-module \
+        -I "$swift_sys" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c -primary-file "$SRC_DIR/Foundation/EdenFoundationCotEditor1P8.swift" \
+        "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
+        -o "$objdir/EdenFoundationCotEditor1P8.o"
+
     local fdn_extra_objs=""
     if [ -f "$fdn_dir/EdenFoundationBridgeExtra.o" ]; then
         fdn_extra_objs="$fdn_dir/EdenFoundationBridgeExtra.o"
@@ -546,7 +555,8 @@ build_arch() {
         "$objdir/EdenFoundationURLDataBridgeP7.o" \
         "$objdir/EdenFoundationCharacterSetErrorP7.o" \
         "$objdir/EdenFoundationIndexSetP7.o" \
-        "$objdir/EdenFoundationAsyncWSP8.o"
+        "$objdir/EdenFoundationAsyncWSP8.o" \
+        "$objdir/EdenFoundationCotEditor1P8.o"
 
     relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
 
@@ -1132,7 +1142,18 @@ build_arch() {
         '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMa' \
         '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMn' \
         '_$sSo25NSURLSessionWebSocketTaskC10FoundationE4send_17completionHandleryAbCE7MessageO_ys5Error_pSgctF' \
-        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7receive17completionHandleryys6ResultOyAbCE7MessageOs5Error_pGc_tF'
+        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7receive17completionHandleryys6ResultOyAbCE7MessageOs5Error_pGc_tF' \
+        '_$s10Foundation23LocalizedStringResourceV17BundleDescriptionO4mainyA2EmFWC' \
+        '_$s10Foundation23LocalizedStringResourceV6localeAA6LocaleVvs' \
+        '_$sSS10FoundationE9localizedSSAA23LocalizedStringResourceV_tcfC' \
+        '_$s10Foundation14SortComparatorP7compareySo18NSComparisonResultV8ComparedQz_AHtFTq' \
+        '_$s10Foundation17KeyPathComparatorVMn' \
+        '_$sSS10FoundationE18StandardComparatorV09localizedB0ACvgZ' \
+        '_$sST10FoundationE7compareySo18NSComparisonResultV8ComparedQyd___AFtAA14SortComparatorRd__7ElementQzRsd__lF' \
+        '_$s10Foundation15AttributeScopesO0A10AttributesVMn' \
+        '_$s10Foundation18AttributeContainerVACycfC' \
+        '_$s10Foundation18AttributeContainerV7BuilderV14callAsFunctionyAC5ValueQzF' \
+        '_$s10Foundation22AttributeDynamicLookupOMn'
     do
         if ! nm -gU "$eden_fdn_fw" | grep -qF " $sym"; then
             echo "FAIL: [$arch] Foundation.framework missing $sym" >&2

@@ -37,6 +37,19 @@ private func _probeCollectionSlice<C: Collection>(_ c: C) -> [C.Element] {
   return Array(c[i1..<i3])
 }
 
+private struct ProbeSortableItem {
+  let name: String
+  let rank: Int
+  let tag: Int?
+}
+
+private struct ProbeLocConvertible: CustomLocalizedStringResourceConvertible {
+  let title: String
+  var localizedStringResource: LocalizedStringResource {
+    LocalizedStringResource(String.LocalizationValue(title))
+  }
+}
+
 @main
 struct AppSharedSwiftFoundationProbe {
   static var checks = 0
@@ -976,6 +989,90 @@ struct AppSharedSwiftFoundationProbe {
     } catch {
       check("urlsession_async_data_missing", true, "threw")
     }
+
+    // 11. APP-COTEDITOR-SWIFT-FOUNDATION-1: LocalizedStringResource, KeyPathComparator/SortComparator, AttributeScopes/AttributeContainer
+    // 11a. LocalizedStringResource & String(localized:) (13 symbols)
+    var lsrMain = LocalizedStringResource(
+      "coteditor_key_1",
+      defaultValue: "Default Title",
+      table: nil,
+      locale: Locale(identifier: "en_001"),
+      bundle: .main,
+      comment: "unit test"
+    )
+    let lsrEq1 = lsrMain
+    let lsrEqSame = (lsrEq1 == lsrMain)
+    lsrMain.locale = Locale(identifier: "en_001")
+    let lsrSimple = LocalizedStringResource(
+      String.LocalizationValue("Hello CotEditor"),
+      table: nil,
+      locale: Locale(identifier: "en_001"),
+      bundle: .forClass(ProbeKVOTarget.self),
+      comment: nil
+    )
+    let lsrAtURL = LocalizedStringResource(
+      String.LocalizationValue("Bundle URL Text"),
+      table: nil,
+      locale: Locale(identifier: "en_001"),
+      bundle: .atURL(baseDir),
+      comment: nil
+    )
+    let sFromLSR1 = String(localized: lsrMain)
+    let sFromLSR2 = String(localized: lsrSimple)
+    let sFromLSR3 = String(localized: lsrAtURL)
+    let sFromLV = String(localized: String.LocalizationValue("Direct LV"), table: nil, bundle: nil, locale: Locale(identifier: "en_001"), comment: nil)
+    let lsrConv = ProbeLocConvertible(title: "NestedRes")
+    let lvWithConv: String.LocalizationValue = "Item: \(lsrConv)"
+    let sFromConvLV = String(localized: lvWithConv, table: nil, bundle: nil, locale: Locale(identifier: "en_001"), comment: nil)
+    let lsrOk = lsrEqSame
+      && (lsrMain != lsrSimple)
+      && (lsrSimple != lsrAtURL)
+      && (lsrMain.locale.identifier == "en_001")
+      && (sFromLSR1 == "Default Title")
+      && (sFromLSR2 == "Hello CotEditor")
+      && (sFromLSR3 == "Bundle URL Text")
+      && (sFromLV == "Direct LV")
+      && (sFromConvLV == "Item: NestedRes")
+    check("lsr_basic_and_bundles", lsrOk, "\(sFromLSR1)|\(sFromLSR2)|\(sFromLSR3)|\(sFromLV)|\(sFromConvLV)|eq=\(lsrEqSame),neq=\(lsrMain != lsrSimple)")
+
+    // 11b. KeyPathComparator, String.StandardComparator, String.Comparator, Sequence.compare (15 symbols)
+    let items = [
+      ProbeSortableItem(name: "file10.txt", rank: 2, tag: 5),
+      ProbeSortableItem(name: "file2.txt", rank: 1, tag: nil),
+      ProbeSortableItem(name: "file1.txt", rank: 1, tag: 3),
+    ]
+    let byRank = KeyPathComparator(\ProbeSortableItem.rank, order: .forward)
+    let byRankSame = KeyPathComparator(\ProbeSortableItem.rank, order: .forward)
+    let byTag = KeyPathComparator(\ProbeSortableItem.tag, order: .forward)
+    let byNameStd = KeyPathComparator(\ProbeSortableItem.name, comparator: String.StandardComparator.localizedStandard)
+    let byNameLoc = KeyPathComparator(\ProbeSortableItem.name, comparator: .localized)
+    let byNameLocStd = KeyPathComparator(\ProbeSortableItem.name, comparator: .localizedStandard)
+    let sortedByRankThenName = items.sorted(using: [byRank, byNameStd]).map { $0.name }
+    let sortedByTag = items.sorted(using: [byTag, byNameLoc]).map { $0.name }
+    let seqCmp1 = [byRank, byNameLocStd].compare(items[1], items[2])
+    let seqCmp2 = [byRank].compare(items[0], items[1])
+    let kpOk = (byRank == byRankSame)
+      && (sortedByRankThenName == ["file1.txt", "file2.txt", "file10.txt"])
+      && (sortedByTag == ["file2.txt", "file1.txt", "file10.txt"])
+      && (seqCmp1 == .orderedDescending)
+      && (seqCmp2 == .orderedDescending)
+    check("keypath_and_string_comparators", kpOk, "r=\(sortedByRankThenName.joined(separator: ","))|t=\(sortedByTag.joined(separator: ","))|c=\(seqCmp1.rawValue),\(seqCmp2.rawValue)")
+
+    // 11c. AttributeScopes.FoundationAttributes, AttributeDynamicLookup, AttributeContainer & Builder (27 symbols)
+    var container = AttributeContainer()
+    let linkTarget = URL(string: "https://coteditor.com")!
+    container.link = linkTarget
+    container.inlinePresentationIntent = .code
+    container.byteCount = .value
+    let built = AttributeContainer.link(linkTarget).inlinePresentationIntent(.emphasized).byteCount(.value)
+    let attrOk = (container.link == linkTarget)
+      && (container.inlinePresentationIntent == .code)
+      && (container.byteCount == .value)
+      && (built.link == linkTarget)
+      && (built.inlinePresentationIntent == .emphasized)
+      && (built.byteCount == .value)
+      && (container != built)
+    check("attribute_container_scopes", attrOk, "link=\(built.link?.absoluteString ?? "nil"),eq=\(container == built)")
 
     print("CHECKS=\(checks)")
     print("FAILS=\(fails)")
