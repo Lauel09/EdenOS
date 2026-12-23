@@ -1465,49 +1465,7 @@ OSStatus LSCopyItemAttribute(const FSRef *inItem,
     return EDEN_LS_ATTR_NOT_FOUND_ERR;
 }
 
-CFStringRef UTTypeCopyDescription(CFStringRef inUTI)
-{
-    if (inUTI == NULL) {
-        return NULL;
-    }
-    static const struct {
-        const char *uti;
-        const char *desc;
-    } kUTIDescs[] = {
-        {"public.plain-text", "Plain Text Document"},
-        {"public.utf8-plain-text", "UTF-8 Plain Text Document"},
-        {"public.text", "Text"},
-        {"public.html", "HTML document"},
-        {"public.xml", "XML text"},
-        {"public.json", "JSON"},
-        {"public.pdf", "PDF document"},
-        {"public.png", "PNG image"},
-        {"public.jpeg", "JPEG image"},
-        {"public.gif", "GIF image"},
-        {"public.tiff", "TIFF image"},
-        {"public.svg-image", "SVG image"},
-        {"public.mp3", "MP3 audio"},
-        {"public.mpeg-4", "MPEG-4 movie"},
-        {"public.folder", "Folder"},
-        {"public.data", "Data"},
-        {"public.item", "Item"},
-        {"com.apple.application", "Application"},
-        {"com.apple.application-bundle", "Application"},
-        {"com.apple.bundle", "Bundle"},
-        {"public.zip-archive", "ZIP archive"},
-    };
-
-    char buf[128];
-    if (!CFStringGetCString(inUTI, buf, (CFIndex)sizeof(buf), kCFStringEncodingUTF8)) {
-        return NULL;
-    }
-    for (size_t i = 0; i < sizeof(kUTIDescs) / sizeof(kUTIDescs[0]); i++) {
-        if (strcmp(buf, kUTIDescs[i].uti) == 0) {
-            return CFStringCreateWithCString(kCFAllocatorDefault, kUTIDescs[i].desc, kCFStringEncodingUTF8);
-        }
-    }
-    return NULL;
-}
+/* UTTypeCopyDescription is provided by re-exported LaunchServices (LSRegistry.c). */
 
 OSStatus LSCopyApplicationForMIMEType(CFStringRef inMIMEType, OptionBits inRoleMask, CFURLRef *outAppURL)
 {
