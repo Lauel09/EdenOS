@@ -21,6 +21,10 @@ private final class ProbeKVOTarget : NSObject {
   @objc var manualValue: Int = 1
 }
 
+private func _probeDebugDesc<T: CustomDebugStringConvertible>(_ value: T) -> String {
+  return value.debugDescription
+}
+
 @main
 struct AppSharedSwiftFoundationProbe {
   static var checks = 0
@@ -729,6 +733,146 @@ struct AppSharedSwiftFoundationProbe {
       && (h1 == h2 && h1 != h3)
       && (cstr == [104, 105, 0])
     check("sp_iterm2_ext", spExtOk, "parts=\(parts.joined(separator: "-")),up=\(upEN),cstr=\(cstr?.count ?? -1)")
+
+    // 9. APP-ITERM2-SWIFT-FOUNDATION-2: URLRequest, Measurement, FileHandle, FileManager, Collections, NSObject, Decimal, Scanner
+    // 9a. URLRequest (12 symbols)
+    let reqURL = URL(string: "https://example.com/api/v1")!
+    var req = URLRequest(url: reqURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30.0)
+    let initURLStr = req.url?.absoluteString ?? "nil"
+    let defaultMethod = req.httpMethod ?? "nil"
+    req.httpMethod = "POST"
+    let postMethod = req.httpMethod ?? "nil"
+    req.timeoutInterval = 45.0
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.httpBody = Data("{\"ok\":true}".utf8)
+    let nsReqWithBody = req as NSURLRequest
+    let bodyStr = nsReqWithBody.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "nil"
+    let headerVal = nsReqWithBody.value(forHTTPHeaderField: "Content-Type") ?? "nil"
+    let timeoutAfter = nsReqWithBody.timeoutInterval
+    let backReq = nsReqWithBody as URLRequest
+    let backURLStr = backReq.url?.absoluteString ?? "nil"
+    let backMethod = backReq.httpMethod ?? "nil"
+    req.httpBody = nil
+    let stream = InputStream(data: Data("stream-data".utf8))
+    req.httpBodyStream = stream
+    let nsReqStream = req as NSURLRequest
+    let hasStream = (nsReqStream.httpBodyStream != nil)
+    let urlReqOk = (initURLStr == "https://example.com/api/v1")
+      && (defaultMethod == "GET")
+      && (postMethod == "POST")
+      && (bodyStr == "{\"ok\":true}")
+      && (headerVal == "application/json")
+      && (timeoutAfter == 45.0)
+      && (backURLStr == "https://example.com/api/v1")
+      && (backMethod == "POST")
+      && hasStream
+    check("urlrequest_ops", urlReqOk, "m=\(defaultMethod)->\(postMethod),hdr=\(headerVal),to=\(Int(timeoutAfter)),stream=\(hasStream)")
+
+    // 9b. Measurement<UnitType> (3 symbols)
+    let meas = Measurement<Unit>(value: 42.5, unit: Unit(symbol: "m"))
+    let nsMeas: NSMeasurement = meas as NSMeasurement
+    let measOk = (nsMeas.doubleValue == 42.5) && (nsMeas.unit.symbol == "m")
+    check("measurement_bridge", measOk, "val=\(nsMeas.doubleValue),sym=\(nsMeas.unit.symbol)")
+
+    // 9c. NSFileHandle.write(contentsOf:) & seekToEnd() (2 symbols)
+    let fhWriteURL = baseDir.appendingPathComponent("fh_write.bin")
+    do {
+      fm.createFile(atPath: fhWriteURL.path, contents: nil, attributes: nil)
+      let wfh = try FileHandle(forWritingTo: fhWriteURL)
+      try wfh.write(contentsOf: Data("hello".utf8))
+      let extraBytes: [UInt8] = Array(" world!".utf8)
+      try wfh.write(contentsOf: extraBytes)
+      let endOffset = try wfh.seekToEnd()
+      try? wfh.close()
+      let readBack = try Data(contentsOf: fhWriteURL)
+      let readStr = String(data: readBack, encoding: .utf8) ?? "nil"
+      let fhWriteOk = (endOffset == 12) && (readStr == "hello world!")
+      check("filehandle_write_seek", fhWriteOk, "end=\(endOffset),str=\(readStr)")
+    } catch {
+      check("filehandle_write_seek", false, "threw:\(error)")
+    }
+
+    // 9d. FileManager.enumerator(at:...) & replaceItemAt(_:...) (2 symbols)
+    let enumDir = baseDir.appendingPathComponent("enum_dir")
+    do {
+      try fm.createDirectory(at: enumDir, withIntermediateDirectories: true)
+      try Data("a".utf8).write(to: enumDir.appendingPathComponent("f1.txt"))
+      try Data("b".utf8).write(to: enumDir.appendingPathComponent("f2.txt"))
+      var errCalled = false
+      var names: [String] = []
+      if let en = fm.enumerator(at: enumDir, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles], errorHandler: { _, _ in
+        errCalled = true
+        return true
+      }) {
+        for item in en {
+          if let u = item as? URL {
+            names.append(u.lastPathComponent)
+          } else if let nsu = item as? NSURL, let last = nsu.lastPathComponent {
+            names.append(last)
+          }
+        }
+      }
+      names.sort()
+      let enumOk = (names == ["f1.txt", "f2.txt"]) && !errCalled
+      check("fm_enumerator_url", enumOk, names.joined(separator: ","))
+    } catch {
+      check("fm_enumerator_url", false, "threw:\(error)")
+    }
+
+    let repOrigURL = baseDir.appendingPathComponent("rep_orig.txt")
+    let repNewURL = baseDir.appendingPathComponent("rep_new.txt")
+    do {
+      try Data("old-content".utf8).write(to: repOrigURL)
+      try Data("new-content".utf8).write(to: repNewURL)
+      let resulting = try fm.replaceItemAt(repOrigURL, withItemAt: repNewURL, backupItemName: nil, options: [])
+      let replacedStr = try String(contentsOf: repOrigURL)
+      let repOk = (replacedStr == "new-content") && (resulting?.lastPathComponent == "rep_orig.txt")
+      check("fm_replace_item_at", repOk, "res=\(resulting?.lastPathComponent ?? "nil"),str=\(replacedStr)")
+    } catch {
+      check("fm_replace_item_at", false, "threw:\(error)")
+    }
+
+    // 9e. NSDictionary(dictionary:), NSEnumerator.makeIterator(), NSSet(arrayLiteral:), NSData indices, NSObject.debugDescription, Decimal ==, Scanner.scanInt32 (10 symbols)
+    let srcDict: NSDictionary = ["k": "v", "n": NSNumber(value: 3)]
+    let copiedDict = NSDictionary(dictionary: srcDict)
+    let dictCopyOk = (copiedDict.count == 2) && ((copiedDict["k"] as? String) == "v")
+    check("nsdict_init_dict", dictCopyOk, "count=\(copiedDict.count)")
+
+    let nsArrForEnum: NSArray = ["e1", "e2", "e3"]
+    let enumerator = nsArrForEnum.objectEnumerator()
+    var enumItems: [String] = []
+    for obj in enumerator {
+      if let s = obj as? String {
+        enumItems.append(s)
+      }
+    }
+    check("nsenumerator_iter", enumItems == ["e1", "e2", "e3"], enumItems.joined(separator: ","))
+
+    let litSet: NSSet = NSSet(arrayLiteral: "s1", "s2", "s1")
+    check("nsset_array_literal", litSet.count == 2 && litSet.contains("s1") && litSet.contains("s2"), "count=\(litSet.count)")
+
+    let nsDataIdx = NSData(bytes: [UInt8]([10, 20, 30, 40]), length: 4)
+    check("nsdata_indices", nsDataIdx.startIndex == 0 && nsDataIdx.endIndex == 4, "\(nsDataIdx.startIndex)..\(nsDataIdx.endIndex)")
+
+    let dbgObj = NSString(string: "dbg-hello")
+    let dbgDesc = _probeDebugDesc(dbgObj as NSObject)
+    check("nsobject_debug_desc", dbgDesc == "dbg-hello", dbgDesc)
+
+    let decEq1 = Decimal(string: "1.50", locale: Locale(identifier: "en_001"))!
+    let decEq2 = Decimal(string: "1.5", locale: Locale(identifier: "en_001"))!
+    let decNeq = Decimal(string: "2.5", locale: Locale(identifier: "en_001"))!
+    let decNaN = NSDecimalNumber.notANumber.decimalValue
+    let decEqOk = (decEq1 == decEq2) && !(decEq1 == decNeq) && (decNaN == decNaN) && !(decNaN == decEq1)
+    check("decimal_eq", decEqOk, "ok=\(decEqOk)")
+
+    let scPos = Scanner(string: "12345")
+    let vPos = scPos.scanInt32(representation: .decimal)
+    let scNeg = Scanner(string: "-987")
+    let vNeg = scNeg.scanInt32(representation: .decimal)
+    let scBad = Scanner(string: "xyz")
+    let vBad = scBad.scanInt32(representation: .decimal)
+    let scanOk = (vPos == 12345) && (vNeg == -987) && (vBad == nil)
+    check("scanner_scan_int32", scanOk, "pos=\(String(describing: vPos)),neg=\(String(describing: vNeg)),bad=\(vBad == nil)")
 
     print("CHECKS=\(checks)")
     print("FAILS=\(fails)")

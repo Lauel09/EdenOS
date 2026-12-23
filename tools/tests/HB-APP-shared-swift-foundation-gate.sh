@@ -239,7 +239,36 @@ verify_25_symbols() {
         '_$sSy10FoundationE10uppercased4withSSAA6LocaleVSg_tF' \
         '_$sSy10FoundationE16localizedCompareySo18NSComparisonResultVqd__SyRd__lF' \
         '_$sSy10FoundationE4hashSivg' \
-        '_$sSy10FoundationE7cString5usingSays4Int8VGSgSSAAE8EncodingV_tF'
+        '_$sSy10FoundationE7cString5usingSays4Int8VGSgSSAAE8EncodingV_tF' \
+        '_$s10Foundation10URLRequestVMa' \
+        '_$s10Foundation10URLRequestVMn' \
+        '_$s10Foundation10URLRequestV3url11cachePolicy15timeoutIntervalAcA3URLV_So017NSURLRequestCacheE0VSdtcfC' \
+        '_$s10Foundation10URLRequestV3urlAA3URLVSgvg' \
+        '_$s10Foundation10URLRequestV10httpMethodSSSgvg' \
+        '_$s10Foundation10URLRequestV10httpMethodSSSgvs' \
+        '_$s10Foundation10URLRequestV8httpBodyAA4DataVSgvs' \
+        '_$s10Foundation10URLRequestV14httpBodyStreamSo07NSInputE0CSgvs' \
+        '_$s10Foundation10URLRequestV15timeoutIntervalSdvs' \
+        '_$s10Foundation10URLRequestV8setValue_18forHTTPHeaderFieldySSSg_SStF' \
+        '_$s10Foundation10URLRequestV19_bridgeToObjectiveCSo12NSURLRequestCyF' \
+        '_$s10Foundation10URLRequestV36_unconditionallyBridgeFromObjectiveCyACSo12NSURLRequestCSgFZ' \
+        '_$s10Foundation11MeasurementVMn' \
+        '_$s10Foundation11MeasurementV5value4unitACyxGSd_xtcfC' \
+        '_$s10Foundation11MeasurementV19_bridgeToObjectiveCSo13NSMeasurementCyF' \
+        '_$sSo12NSFileHandleC10FoundationE5write10contentsOfyx_tKAC12DataProtocolRzlF' \
+        '_$sSo12NSFileHandleC10FoundationE9seekToEnds6UInt64VyKF' \
+        '_$sSo13NSFileManagerC10FoundationE10enumerator2at26includingPropertiesForKeys7options12errorHandlerSo21NSDirectoryEnumeratorCSgAC3URLV_SaySo16NSURLResourceKeyaGSgSo0M18EnumerationOptionsVSbAM_s5Error_ptcSgtF' \
+        '_$sSo13NSFileManagerC10FoundationE13replaceItemAt_04witheF006backupE4Name7optionsAC3URLVSgAI_AISSSgSo0abE18ReplacementOptionsVtKF' \
+        '_$sSo12NSDictionaryC10FoundationE10dictionaryA2Bh_tcfC' \
+        '_$sSo12NSEnumeratorC10FoundationE12makeIteratorAC017NSFastEnumerationD0VyF' \
+        '_$sSo5NSSetC10FoundationE12arrayLiteralABypd_tcfC' \
+        '_$sSo6NSDataC10FoundationE10startIndexSivg' \
+        '_$sSo6NSDataC10FoundationE8endIndexSivg' \
+        '_$sSo8NSObjectCs28CustomDebugStringConvertible10FoundationMc' \
+        '_$sSo9NSDecimala10FoundationE2eeoiySbAB_ABtFZ' \
+        '_$sSo9NSScannerC10FoundationE20NumberRepresentationO7decimalyA2EmFWC' \
+        '_$sSo9NSScannerC10FoundationE20NumberRepresentationOMa' \
+        '_$sSo9NSScannerC10FoundationE9scanInt3214representations0D0VSgAbCE20NumberRepresentationO_tF'
     do
         if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
             gate_info "[$_check_arch] MISSING symbol: $_sym"
@@ -247,7 +276,7 @@ verify_25_symbols() {
         fi
     done
     [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
-    gate_info "[$_check_arch] All 148 target symbols exported in $_fw"
+    gate_info "[$_check_arch] All 177 target symbols exported in $_fw"
 }
 
 find_qemu() {

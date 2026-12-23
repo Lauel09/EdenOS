@@ -4,6 +4,7 @@
 // resilient ABI layout of FoundationEssentials.
 
 import Foundation
+import Darwin
 
 @_silgen_name("eden_nsstring_utf8_bytes")
 private func _eden_nsstring_utf8_bytes(_ str: AnyObject, _ outLen: UnsafeMutablePointer<Int>) -> UnsafePointer<CChar>
@@ -727,6 +728,174 @@ extension CGRect {
   @_silgen_name("$sSo6CGRectV10FoundationE19_bridgeToObjectiveCSo7NSValueCyF")
   public func _eden_cgrect_bridgeToObjectiveC() -> NSValue {
     return NSValue(rect: self)
+  }
+}
+
+// MARK: - APP-ITERM2-SWIFT-FOUNDATION-2: FileHandle.write(contentsOf:) & FileManager URL Extensions
+
+private func _eden_udb_nsurl_from_url(_ url: URL) -> NSURL {
+  if url.isFileURL {
+    return NSURL(fileURLWithPath: url.path)
+  }
+  return NSURL(string: url.absoluteString) ?? NSURL(fileURLWithPath: "/")
+}
+
+extension FileHandle {
+  @_silgen_name("$sSo12NSFileHandleC10FoundationE5write10contentsOfyx_tKAC12DataProtocolRzlF")
+  public func _eden_write<T: DataProtocol>(contentsOf data: T) throws {
+    let rawData: Data
+    if let d = data as? Data {
+      rawData = d
+    } else {
+      rawData = Data(data)
+    }
+    let nsData = rawData._eden_data_bridgeToObjectiveC() as! NSData
+    let sel = NSSelectorFromString("writeData:error:")
+    if self.responds(to: sel), let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      typealias _WriteDataErrFn = @convention(c) (
+        AnyObject,
+        Selector,
+        NSData,
+        UnsafeMutablePointer<Unmanaged<NSError>?>
+      ) -> ObjCBool
+      let fn = unsafeBitCast(sym, to: _WriteDataErrFn.self)
+      var errUnmanaged: Unmanaged<NSError>? = nil
+      let ok = fn(self, sel, nsData, &errUnmanaged)
+      if !ok.boolValue {
+        if let e = errUnmanaged?.takeUnretainedValue() {
+          throw e
+        }
+        throw CocoaError(.fileWriteUnknown)
+      }
+      return
+    }
+    let count = nsData.length
+    if count == 0 { return }
+    let ptr = nsData.bytes
+    let fd = self.fileDescriptor
+    var written = 0
+    while written < count {
+      let n = Darwin.write(fd, ptr.advanced(by: written), count - written)
+      if n < 0 {
+        if errno == EINTR { continue }
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil)
+      }
+      written += n
+    }
+  }
+}
+
+extension FileManager {
+  @_silgen_name("$sSo13NSFileManagerC10FoundationE10enumerator2at26includingPropertiesForKeys7options12errorHandlerSo21NSDirectoryEnumeratorCSgAC3URLV_SaySo16NSURLResourceKeyaGSgSo0M18EnumerationOptionsVSbAM_s5Error_ptcSgtF")
+  public func _eden_enumerator(
+    at url: URL,
+    includingPropertiesForKeys keys: [URLResourceKey]?,
+    options mask: FileManager.DirectoryEnumerationOptions = [],
+    errorHandler handler: ((URL, Error) -> Bool)? = nil
+  ) -> FileManager.DirectoryEnumerator? {
+    let nsurl = _eden_udb_nsurl_from_url(url)
+    let objcHandler: (@convention(block) (NSURL, NSError) -> Bool)?
+    if let swiftHandler = handler {
+      objcHandler = { (errNSURL: NSURL, errNS: NSError) -> Bool in
+        let swiftURL = URL._eden_url_unconditionallyBridgeFromObjectiveC(errNSURL)
+        return swiftHandler(swiftURL, errNS)
+      }
+    } else {
+      objcHandler = nil
+    }
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else {
+      return nil
+    }
+    typealias _EnumAtURLFn = @convention(c) (
+      AnyObject,
+      Selector,
+      NSURL,
+      NSArray?,
+      UInt,
+      (@convention(block) (NSURL, NSError) -> Bool)?
+    ) -> Unmanaged<FileManager.DirectoryEnumerator>?
+    let fn = unsafeBitCast(sym, to: _EnumAtURLFn.self)
+    let sel = NSSelectorFromString("enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:")
+    var nsKeys: NSArray? = nil
+    if let keys = keys {
+      let arr = NSMutableArray(capacity: keys.count)
+      for k in keys {
+        arr.add(NSString(string: k.rawValue))
+      }
+      nsKeys = arr
+    }
+    return fn(self, sel, nsurl, nsKeys, mask.rawValue, objcHandler)?.takeUnretainedValue()
+  }
+
+  @_silgen_name("$sSo13NSFileManagerC10FoundationE13replaceItemAt_04witheF006backupE4Name7optionsAC3URLVSgAI_AISSSgSo0abE18ReplacementOptionsVtKF")
+  public func _eden_replaceItemAt(
+    _ originalItemURL: URL,
+    withItemAt newItemURL: URL,
+    backupItemName: String? = nil,
+    options: FileManager.ItemReplacementOptions = []
+  ) throws -> URL? {
+    let origNSURL = _eden_udb_nsurl_from_url(originalItemURL)
+    let newNSURL = _eden_udb_nsurl_from_url(newItemURL)
+    let nsBackup: NSString? = backupItemName.map { NSString(string: $0) }
+    let sel = NSSelectorFromString("replaceItemAtURL:withItemAtURL:backupItemName:options:resultingItemURL:error:")
+    if self.responds(to: sel), let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      typealias _ReplaceFn = @convention(c) (
+        AnyObject,
+        Selector,
+        NSURL,
+        NSURL,
+        NSString?,
+        UInt,
+        UnsafeMutablePointer<Unmanaged<NSURL>?>,
+        UnsafeMutablePointer<Unmanaged<NSError>?>
+      ) -> ObjCBool
+      let fn = unsafeBitCast(sym, to: _ReplaceFn.self)
+      var resultingUnmanaged: Unmanaged<NSURL>? = nil
+      var errUnmanaged: Unmanaged<NSError>? = nil
+      let ok = fn(self, sel, origNSURL, newNSURL, nsBackup, options.rawValue, &resultingUnmanaged, &errUnmanaged)
+      if !ok.boolValue {
+        if let e = errUnmanaged?.takeUnretainedValue() {
+          throw e
+        }
+        throw CocoaError(.fileWriteUnknown)
+      }
+      guard let resNSURL = resultingUnmanaged?.takeUnretainedValue() else {
+        return nil
+      }
+      return URL._eden_url_unconditionallyBridgeFromObjectiveC(resNSURL)
+    }
+
+    // POSIX fallback when underlying NSFileManager does not implement replaceItemAtURL:
+    guard originalItemURL.isFileURL && newItemURL.isFileURL else {
+      throw CocoaError(.fileWriteUnsupportedScheme)
+    }
+    let origPath = originalItemURL.path
+    let newPath = newItemURL.path
+    var newSt = stat()
+    if lstat(newPath, &newSt) != 0 {
+      throw CocoaError(.fileNoSuchFile)
+    }
+    var origSt = stat()
+    let origExists = (lstat(origPath, &origSt) == 0)
+    var backupPath: String? = nil
+    if let bName = backupItemName, !bName.isEmpty, origExists {
+      let parentURL = originalItemURL.deletingLastPathComponent()
+      let bPath = parentURL.appendingPathComponent(bName).path
+      if rename(origPath, bPath) == 0 {
+        backupPath = bPath
+      }
+    }
+    if rename(newPath, origPath) != 0 {
+      let err = errno
+      if let bPath = backupPath {
+        _ = rename(bPath, origPath)
+      }
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(err), userInfo: nil)
+    }
+    if let bPath = backupPath, !options.contains(.withoutDeletingBackupItem) {
+      _ = unlink(bPath)
+    }
+    return originalItemURL
   }
 }
 

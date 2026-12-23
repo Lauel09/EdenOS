@@ -2443,4 +2443,410 @@ extension String {
   }
 }
 
+// MARK: - APP-ITERM2-SWIFT-FOUNDATION-2: URLRequest, Measurement, FileHandle, Collections, NSObject, Decimal, Scanner
+
+private func _eden_destroy_url(_ ptr: UnsafeMutableRawPointer) {
+  let meta = _eden_fe_url_metadata(0)
+  let vwt = meta.load(fromByteOffset: -8, as: UnsafeRawPointer.self)
+  let destroy = unsafeBitCast(vwt.load(fromByteOffset: 8, as: UnsafeRawPointer.self), to: _EdenVWTDestroyFn.self)
+  destroy(ptr, meta)
+}
+
+private func _eden_optional_url_none() -> _EdenResilientProxy {
+  var raw = _EdenResilientProxy()
+  let meta = _eden_fe_url_metadata(0)
+  let vwt = meta.load(fromByteOffset: -8, as: UnsafeRawPointer.self)
+  let storeTag = unsafeBitCast(
+    vwt.load(fromByteOffset: 56, as: UnsafeRawPointer.self),
+    to: _EdenVWTStoreEnumTagSinglePayloadFn.self
+  )
+  withUnsafeMutableBytes(of: &raw) { buf in
+    storeTag(buf.baseAddress!, 1, 1, meta)
+  }
+  return raw
+}
+
+extension _EdenResilientProxy {
+  @_silgen_name("$s10Foundation3URLV36_unconditionallyBridgeFromObjectiveCyACSo5NSURLCSgFZ")
+  internal static func _fe_url_unconditionallyBridgeFromObjectiveC(_ source: NSURL?) -> _EdenResilientProxy
+}
+
+internal final class _EdenURLRequestBox {
+  var request: NSMutableURLRequest
+
+  init(_ request: NSMutableURLRequest) {
+    self.request = request
+  }
+}
+
+public struct URLRequest {
+  public typealias CachePolicy = NSURLRequest.CachePolicy
+  public typealias NetworkServiceType = NSURLRequest.NetworkServiceType
+
+  private var _box: _EdenURLRequestBox
+
+  private mutating func _ensureUnique() -> NSMutableURLRequest {
+    if !isKnownUniquelyReferenced(&_box) {
+      let copy = (_box.request.mutableCopy() as? NSMutableURLRequest) ?? NSMutableURLRequest()
+      _box = _EdenURLRequestBox(copy)
+    }
+    return _box.request
+  }
+
+  internal init(_mutableRequest request: NSMutableURLRequest) {
+    self._box = _EdenURLRequestBox(request)
+  }
+
+  @_silgen_name("$s10Foundation10URLRequestV3url11cachePolicy15timeoutIntervalAcA3URLV_So017NSURLRequestCacheE0VSdtcfC")
+  public init(
+    _eden_urlPtr urlPtr: UnsafeMutableRawPointer,
+    cachePolicy: CachePolicy = .useProtocolCachePolicy,
+    timeoutInterval: TimeInterval = 60.0
+  ) {
+    defer { _eden_destroy_url(urlPtr) }
+    let nsurl = urlPtr.assumingMemoryBound(to: _EdenResilientProxy.self).pointee._toNSURL()
+    typealias _AllocFn = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>
+    typealias _InitReqFn = @convention(c) (
+      Unmanaged<AnyObject>,
+      Selector,
+      NSURL,
+      UInt,
+      Double
+    ) -> Unmanaged<NSMutableURLRequest>
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let allocFn = unsafeBitCast(sym, to: _AllocFn.self)
+      let initFn = unsafeBitCast(sym, to: _InitReqFn.self)
+      let obj = allocFn(NSMutableURLRequest.self, NSSelectorFromString("alloc"))
+      let req = initFn(
+        obj,
+        NSSelectorFromString("initWithURL:cachePolicy:timeoutInterval:"),
+        nsurl,
+        cachePolicy.rawValue,
+        timeoutInterval
+      ).takeRetainedValue()
+      self._box = _EdenURLRequestBox(req)
+    } else {
+      self._box = _EdenURLRequestBox(NSMutableURLRequest())
+    }
+  }
+
+  @_silgen_name("$s10Foundation10URLRequestV3urlAA3URLVSgvg")
+  public func _eden_get_url() -> _EdenResilientProxy {
+    typealias _GetURLFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSURL>?
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else {
+      return _eden_optional_url_none()
+    }
+    let fn = unsafeBitCast(sym, to: _GetURLFn.self)
+    guard let nsurl = fn(_box.request, NSSelectorFromString("URL"))?.takeUnretainedValue() else {
+      return _eden_optional_url_none()
+    }
+    return _EdenResilientProxy._fe_url_unconditionallyBridgeFromObjectiveC(nsurl)
+  }
+
+  public var httpMethod: String? {
+    get {
+      return _box.request.httpMethod
+    }
+    set {
+      let req = _ensureUnique()
+      if let v = newValue {
+        req.httpMethod = v
+      } else {
+        req.httpMethod = "GET"
+      }
+    }
+  }
+
+  @_silgen_name("$s10Foundation10URLRequestV8httpBodyAA4DataVSgvs")
+  public mutating func _eden_set_httpBody(_ newValue: _EdenDataRaw) {
+    var raw = newValue
+    let meta = _eden_fe_data_metadata(0)
+    let vwt = meta.load(fromByteOffset: -8, as: UnsafeRawPointer.self)
+    let getTag = unsafeBitCast(
+      vwt.load(fromByteOffset: 48, as: UnsafeRawPointer.self),
+      to: _EdenVWTGetEnumTagSinglePayloadFn.self
+    )
+    let isSome = withUnsafeBytes(of: &raw) { buf in
+      getTag(buf.baseAddress!, 1, meta) == 0
+    }
+    let req = _ensureUnique()
+    typealias _SetBodyFn = @convention(c) (AnyObject, Selector, NSData?) -> Void
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else {
+      return
+    }
+    let fn = unsafeBitCast(sym, to: _SetBodyFn.self)
+    let sel = NSSelectorFromString("setHTTPBody:")
+    if isSome {
+      let nsData = raw._fe_bridgeToObjectiveC()
+      let destroy = unsafeBitCast(
+        vwt.load(fromByteOffset: 8, as: UnsafeRawPointer.self),
+        to: _EdenVWTDestroyFn.self
+      )
+      withUnsafeMutableBytes(of: &raw) { buf in
+        destroy(buf.baseAddress!, meta)
+      }
+      fn(req, sel, nsData)
+    } else {
+      fn(req, sel, nil)
+    }
+  }
+
+  public var httpBodyStream: InputStream? {
+    get {
+      return _box.request.httpBodyStream
+    }
+    set {
+      _ensureUnique().httpBodyStream = newValue
+    }
+  }
+
+  public var timeoutInterval: TimeInterval {
+    get {
+      return _box.request.timeoutInterval
+    }
+    set {
+      _ensureUnique().timeoutInterval = newValue
+    }
+  }
+
+  public mutating func setValue(_ value: String?, forHTTPHeaderField field: String) {
+    let req = _ensureUnique()
+    let upper = field.uppercased()
+    if let v = value {
+      req.setValue(v, forHTTPHeaderField: upper)
+    } else {
+      typealias _GetHdrsFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSDictionary>?
+      typealias _SetHdrsFn = @convention(c) (AnyObject, Selector, NSDictionary?) -> Void
+      guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else { return }
+      let getFn = unsafeBitCast(sym, to: _GetHdrsFn.self)
+      let setFn = unsafeBitCast(sym, to: _SetHdrsFn.self)
+      if let dict = getFn(req, NSSelectorFromString("allHTTPHeaderFields"))?.takeUnretainedValue(),
+         let mut = dict.mutableCopy() as? NSMutableDictionary {
+        mut.removeObject(forKey: _eden_make_nsstring(field))
+        mut.removeObject(forKey: _eden_make_nsstring(upper))
+        setFn(req, NSSelectorFromString("setAllHTTPHeaderFields:"), mut)
+      }
+    }
+  }
+
+  public func value(forHTTPHeaderField field: String) -> String? {
+    return _box.request.value(forHTTPHeaderField: field)
+  }
+}
+
+extension URLRequest : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSURLRequest.self
+  }
+
+  public func _bridgeToObjectiveC() -> NSURLRequest {
+    return (_box.request.copy() as? NSURLRequest) ?? _box.request
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSURLRequest, result: inout URLRequest?) {
+    result = _unconditionallyBridgeFromObjectiveC(x)
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSURLRequest, result: inout URLRequest?) -> Bool {
+    result = _unconditionallyBridgeFromObjectiveC(x)
+    return true
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSURLRequest?) -> URLRequest {
+    if let s = source, let mut = s.mutableCopy() as? NSMutableURLRequest {
+      return URLRequest(_mutableRequest: mut)
+    }
+    return URLRequest(_mutableRequest: NSMutableURLRequest())
+  }
+}
+
+// MARK: Measurement<UnitType>
+
+public struct Measurement<UnitType : Unit> : Equatable, Hashable, CustomStringConvertible, CustomDebugStringConvertible {
+  public let unit: UnitType
+  public var value: Double
+
+  public init(value: Double, unit: UnitType) {
+    self.value = value
+    self.unit = unit
+  }
+
+  public static func == (lhs: Measurement<UnitType>, rhs: Measurement<UnitType>) -> Bool {
+    return lhs.value == rhs.value && lhs.unit.isEqual(rhs.unit)
+  }
+
+  public func hash(into hasher: inout Hasher) {
+    hasher.combine(value)
+    hasher.combine(unit)
+  }
+
+  public var description: String {
+    return "\(value) \(unit.symbol)"
+  }
+
+  public var debugDescription: String {
+    return description
+  }
+}
+
+extension Measurement : _ObjectiveCBridgeable {
+  public static func _getObjectiveCType() -> Any.Type {
+    return NSMeasurement.self
+  }
+
+  public func _bridgeToObjectiveC() -> NSMeasurement {
+    return NSMeasurement(doubleValue: value, unit: unit)
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSMeasurement, result: inout Measurement<UnitType>?) {
+    if let u = x.unit as? UnitType {
+      result = Measurement<UnitType>(value: x.doubleValue, unit: u)
+    } else {
+      fatalError("Unable to bridge NSMeasurement unit to \(UnitType.self)")
+    }
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(
+    _ x: NSMeasurement,
+    result: inout Measurement<UnitType>?
+  ) -> Bool {
+    if let u = x.unit as? UnitType {
+      result = Measurement<UnitType>(value: x.doubleValue, unit: u)
+      return true
+    }
+    return false
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSMeasurement?) -> Measurement<UnitType> {
+    guard let x = source, let u = x.unit as? UnitType else {
+      fatalError("Unable to bridge NSMeasurement to Measurement<\(UnitType.self)>")
+    }
+    return Measurement<UnitType>(value: x.doubleValue, unit: u)
+  }
+}
+
+// MARK: FileHandle.seekToEnd()
+
+extension FileHandle {
+  @_silgen_name("$sSo12NSFileHandleC10FoundationE9seekToEnds6UInt64VyKF")
+  public func _eden_seekToEnd() throws -> UInt64 {
+    let sel = NSSelectorFromString("seekToEndReturningOffset:error:")
+    if self.responds(to: sel), let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      typealias _SeekToEndFn = @convention(c) (
+        AnyObject,
+        Selector,
+        UnsafeMutablePointer<UInt64>,
+        UnsafeMutablePointer<Unmanaged<NSError>?>
+      ) -> ObjCBool
+      let fn = unsafeBitCast(sym, to: _SeekToEndFn.self)
+      var offset: UInt64 = 0
+      var errUnmanaged: Unmanaged<NSError>? = nil
+      let ok = fn(self, sel, &offset, &errUnmanaged)
+      if !ok.boolValue {
+        if let e = errUnmanaged?.takeUnretainedValue() {
+          throw e
+        }
+        throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), NSFileReadUnknownError, nil)
+      }
+      return offset
+    }
+    let pos = lseek(self.fileDescriptor, 0, SEEK_END)
+    if pos < 0 {
+      throw _eden_nserror_create(_eden_make_nsstring(NSPOSIXErrorDomain), Int(errno), nil)
+    }
+    return UInt64(pos)
+  }
+}
+
+// MARK: NSDictionary(dictionary:), NSEnumerator.makeIterator(), NSSet(arrayLiteral:), NSData indices
+
+extension NSDictionary {
+  @_silgen_name("$sSo12NSDictionaryC10FoundationE10dictionaryA2Bh_tcfC")
+  public class func _eden_init_dictionary(_ otherDictionary: __shared NSDictionary) -> NSDictionary {
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      typealias _AllocFn = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>
+      typealias _InitDictFn = @convention(c) (Unmanaged<AnyObject>, Selector, NSDictionary) -> Unmanaged<NSDictionary>
+      let allocFn = unsafeBitCast(sym, to: _AllocFn.self)
+      let initFn = unsafeBitCast(sym, to: _InitDictFn.self)
+      let obj = allocFn(self, NSSelectorFromString("alloc"))
+      return initFn(obj, NSSelectorFromString("initWithDictionary:"), otherDictionary).takeRetainedValue()
+    }
+    return (otherDictionary.copy() as? NSDictionary) ?? otherDictionary
+  }
+}
+
+extension NSEnumerator : Sequence {
+  public func makeIterator() -> NSFastEnumerationIterator {
+    return NSFastEnumerationIterator(self)
+  }
+}
+
+extension NSSet {
+  @_silgen_name("$sSo5NSSetC10FoundationE12arrayLiteralABypd_tcfC")
+  public class func _eden_init_arrayLiteral(_ elements: Any...) -> NSSet {
+    let nsArr = elements._bridgeToObjectiveC()
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      typealias _AllocFn = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>
+      typealias _InitArrFn = @convention(c) (Unmanaged<AnyObject>, Selector, NSArray) -> Unmanaged<NSSet>
+      let allocFn = unsafeBitCast(sym, to: _AllocFn.self)
+      let initFn = unsafeBitCast(sym, to: _InitArrFn.self)
+      let obj = allocFn(self, NSSelectorFromString("alloc"))
+      return initFn(obj, NSSelectorFromString("initWithArray:"), nsArr).takeRetainedValue()
+    }
+    return NSSet()
+  }
+}
+
+extension NSData {
+  public var startIndex: Int {
+    return 0
+  }
+
+  public var endIndex: Int {
+    return self.length
+  }
+}
+
+// MARK: NSObject : CustomDebugStringConvertible
+
+extension NSObject : CustomDebugStringConvertible {}
+
+// MARK: Decimal ==
+
+extension Decimal : Equatable {
+  public static func == (lhs: Decimal, rhs: Decimal) -> Bool {
+    var l = lhs
+    var r = rhs
+    let lNaN = (l._length == 0 && l._isNegative != 0)
+    let rNaN = (r._length == 0 && r._isNegative != 0)
+    if lNaN || rNaN {
+      return lNaN && rNaN
+    }
+    return NSDecimalCompare(&l, &r) == .orderedSame
+  }
+}
+
+// MARK: Scanner.NumberRepresentation & scanInt32(representation:)
+
+extension Scanner {
+  public enum NumberRepresentation : Sendable, Equatable, Hashable {
+    case decimal
+    case hexadecimal
+  }
+
+  public func scanInt32(representation: NumberRepresentation = .decimal) -> Int32? {
+    var value: Int32 = 0
+    switch representation {
+    case .decimal:
+      return self.scanInt32(&value) ? value : nil
+    case .hexadecimal:
+      var u32: UInt32 = 0
+      if self.scanHexInt32(&u32) {
+        return Int32(bitPattern: u32)
+      }
+      return nil
+    }
+  }
+}
+
 
