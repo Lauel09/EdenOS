@@ -82,6 +82,12 @@ WK_EXTERN
             inContentWorld:(WKContentWorld *)contentWorld
          completionHandler:(WK_SWIFT_UI_ACTOR void (^ _Nullable)(id WK_NULLABLE_RESULT, NSError * _Nullable error))completionHandler;
 
+- (void)callAsyncJavaScript:(NSString *)functionBody
+                  arguments:(nullable NSDictionary *)arguments
+                    inFrame:(nullable WKFrameInfo *)frame
+             inContentWorld:(WKContentWorld *)contentWorld
+          completionHandler:(WK_SWIFT_UI_ACTOR void (^ _Nullable)(id WK_NULLABLE_RESULT result, NSError * _Nullable error))completionHandler;
+
 - (void)findString:(NSString *)string
     withConfiguration:(nullable WKFindConfiguration *)configuration
     completionHandler:(WK_SWIFT_UI_ACTOR void (^)(WKFindResult *result))completionHandler;

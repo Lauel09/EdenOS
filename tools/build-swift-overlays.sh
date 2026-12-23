@@ -17,6 +17,7 @@
 #   - /usr/lib/swift/libswiftAppKit.dylib
 #   - /usr/lib/swift/libswiftCoreMedia.dylib
 #   - /usr/lib/swift/libswiftAVFoundation.dylib
+#   - /usr/lib/swift/libswiftWebKit.dylib
 #
 # Usage:
 #   tools/build-swift-overlays.sh [--arch arm64|amd64|both]
@@ -93,6 +94,7 @@ rewrite_swift_deps() {
         libswiftAppKit.dylib \
         libswiftCoreMedia.dylib \
         libswiftAVFoundation.dylib \
+        libswiftWebKit.dylib \
         libswift_Concurrency.dylib \
         libswift_StringProcessing.dylib \
         libswift_errno.dylib \
@@ -551,8 +553,42 @@ build_arch() {
     rewrite_swift_deps "$objdir/libswiftAVFoundation.dylib"
     verify_dylib "$objdir/libswiftAVFoundation.dylib" "$slice_arch" "/usr/lib/swift/libswiftAVFoundation.dylib"
 
-    # Stage all 13 overlays into target sysroot (arm64 under buildlock)
-    echo "==> [build-swift-overlays][$arch] Staging 13 overlay dylibs into $swift_sys"
+    # ------------------------------------------------------------------
+    # 14. libswiftWebKit.dylib (WKWebView JS overlay + WebKit.framework re-export)
+    # ------------------------------------------------------------------
+    local wk_fw="$sysroot/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"
+    [ -f "$wk_fw" ] || { echo "FAIL: missing $wk_fw" >&2; exit 1; }
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/WebKit/webkit_force_load.c" -o "$objdir/webkit_force_load.o"
+
+    mkdir -p "$objdir/WebKit.swiftmodule"
+    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        -module-name WebKit -import-underlying-module \
+        -emit-module \
+        -emit-module-path "$objdir/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
+        -emit-module-interface-path "$objdir/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/WebKit/WebKit.swift" -o "$objdir/WebKit.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftWebKit.dylib \
+        -current_version 622.1.22 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$wk_fw" \
+        "$objdir/WebKit.o" "$objdir/webkit_force_load.o" \
+        "$swift_sys/libswiftCore.dylib" \
+        "$swift_sys/libswift_Concurrency.dylib" \
+        "$objdir/libswiftObjectiveC.dylib" \
+        "$objdir/libswiftFoundation.dylib" \
+        "$eden_fdn_fw" \
+        -lobjc -lSystem \
+        -o "$objdir/libswiftWebKit.dylib"
+    rewrite_swift_deps "$objdir/libswiftWebKit.dylib"
+    verify_dylib "$objdir/libswiftWebKit.dylib" "$slice_arch" "/usr/lib/swift/libswiftWebKit.dylib"
+
+    # Stage all 14 overlays into target sysroot (arm64 under buildlock)
+    echo "==> [build-swift-overlays][$arch] Staging 14 overlay dylibs into $swift_sys"
     if [ "$arch" = "arm64" ]; then
         acquire_lock
         trap release_lock EXIT
@@ -570,11 +606,12 @@ build_arch() {
         libswiftMetal.dylib \
         libswiftAppKit.dylib \
         libswiftCoreMedia.dylib \
-        libswiftAVFoundation.dylib
+        libswiftAVFoundation.dylib \
+        libswiftWebKit.dylib
     do
         cp -f "$objdir/$dylib_name" "$swift_sys/$dylib_name"
     done
-    mkdir -p "$swift_sys/CoreMedia.swiftmodule" "$swift_sys/AVFoundation.swiftmodule"
+    mkdir -p "$swift_sys/CoreMedia.swiftmodule" "$swift_sys/AVFoundation.swiftmodule" "$swift_sys/WebKit.swiftmodule"
     cp -f "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
         "$swift_sys/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
     cp -f "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
@@ -583,6 +620,10 @@ build_arch() {
         "$swift_sys/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
     cp -f "$objdir/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
         "$swift_sys/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
+    cp -f "$objdir/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
+        "$swift_sys/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
+    cp -f "$objdir/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
+        "$swift_sys/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
     if [ "$arch" = "arm64" ]; then
         release_lock
         trap - EXIT
@@ -754,6 +795,21 @@ build_arch() {
     do
         if ! nm -gU "$swift_sys/libswiftAVFoundation.dylib" | grep -qF " $sym"; then
             echo "FAIL: [$arch] libswiftAVFoundation.dylib missing $sym" >&2
+            missing=1
+        fi
+    done
+
+    for sym in \
+        '_$sSo9WKWebViewC6WebKitE18evaluateJavaScript_2in12contentWorldypSgSS_So11WKFrameInfoCSgSo09WKContentJ0CtYaKF' \
+        '_$sSo9WKWebViewC6WebKitE18evaluateJavaScript_2in12contentWorldypSgSS_So11WKFrameInfoCSgSo09WKContentJ0CtYaKFTu' \
+        '_$sSo9WKWebViewC6WebKitE18evaluateJavaScript_2inAE17completionHandlerySS_So11WKFrameInfoCSgSo14WKContentWorldCys6ResultOyyps5Error_pGcSgtF' \
+        '_$sSo9WKWebViewC6WebKitE19callAsyncJavaScript_9arguments2in12contentWorldypSgSS_SDySSypGSo11WKFrameInfoCSgSo09WKContentL0CtYaKF' \
+        '_$sSo9WKWebViewC6WebKitE19callAsyncJavaScript_9arguments2in12contentWorldypSgSS_SDySSypGSo11WKFrameInfoCSgSo09WKContentL0CtYaKFTu' \
+        '_$sSo9WKWebViewC6WebKitE19callAsyncJavaScript_9arguments2inAF17completionHandlerySS_SDySSypGSo11WKFrameInfoCSgSo14WKContentWorldCys6ResultOyyps5Error_pGcSgtF' \
+        '__swift_FORCE_LOAD_$_swiftWebKit'
+    do
+        if ! nm -gU "$swift_sys/libswiftWebKit.dylib" | grep -qF " $sym"; then
+            echo "FAIL: [$arch] libswiftWebKit.dylib missing $sym" >&2
             missing=1
         fi
     done

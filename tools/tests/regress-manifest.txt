@@ -140,3 +140,4 @@ tier1 | APP-COTEDITOR-CG-SWIFT-1 | arm64 | sh tools/tests/HB-APP-coteditor-cg-sw
 tier1 | FND-STOREKIT-1 | arm64 | sh tools/tests/HB-FND-storekit-gate.sh --arch {ARCH}
 tier1 | APP-MACVIM-4 | arm64 | sh tools/tests/HB-APP-macvim-launch-gate.sh --arch {ARCH}
 tier1 | FND-STOREKIT-2 | arm64 | sh tools/tests/HB-FND-storekit-swift-gate.sh --arch {ARCH}
+tier1 | APP-ITERM2-WEBKIT-OVERLAY-1 | arm64 | sh tools/tests/HB-APP-iterm2-webkit-overlay-gate.sh --arch {ARCH}

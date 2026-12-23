@@ -577,6 +577,47 @@
     [_bridge evaluateJavaScript:javaScriptString ?: @"" worldName:worldName completionHandler:completionHandler];
 }
 
+- (void)callAsyncJavaScript:(NSString *)functionBody
+                  arguments:(nullable NSDictionary *)arguments
+                    inFrame:(nullable WKFrameInfo *)frame
+             inContentWorld:(WKContentWorld *)contentWorld
+          completionHandler:(void (^ _Nullable)(id _Nullable result, NSError * _Nullable error))completionHandler {
+    NSString *body = functionBody ?: @"";
+    NSString *wrapped = nil;
+    if (arguments.count > 0) {
+        NSArray *keys = [[arguments allKeys] sortedArrayUsingSelector:@selector(compare:)];
+        NSMutableArray *values = [NSMutableArray arrayWithCapacity:keys.count];
+        for (NSString *key in keys) {
+            id val = arguments[key];
+            [values addObject:val ?: [NSNull null]];
+        }
+        NSError *jsonErr = nil;
+        NSData *jsonData = [NSJSONSerialization dataWithJSONObject:values options:0 error:&jsonErr];
+        if (!jsonData || jsonErr) {
+            if (completionHandler) {
+                NSError *err = jsonErr ?: [NSError errorWithDomain:WKErrorDomain
+                                                              code:WKErrorJavaScriptExceptionOccurred
+                                                          userInfo:@{ NSLocalizedDescriptionKey : @"Failed to serialize JavaScript arguments" }];
+                WKDispatchMain(^{
+                    completionHandler(nil, err);
+                });
+            }
+            return;
+        }
+        NSString *valsJSON = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding] ?: @"[]";
+        wrapped = [NSString stringWithFormat:@"(function(%@){\n%@\n}).apply(undefined,%@);",
+                                             [keys componentsJoinedByString:@","],
+                                             body,
+                                             valsJSON];
+    } else {
+        wrapped = [NSString stringWithFormat:@"(function(){\n%@\n})();", body];
+    }
+    [self evaluateJavaScript:wrapped
+                     inFrame:frame
+              inContentWorld:contentWorld ?: [WKContentWorld pageWorld]
+           completionHandler:completionHandler];
+}
+
 - (void)findString:(NSString *)string
     withConfiguration:(nullable WKFindConfiguration *)configuration
     completionHandler:(void (^)(WKFindResult *result))completionHandler {
