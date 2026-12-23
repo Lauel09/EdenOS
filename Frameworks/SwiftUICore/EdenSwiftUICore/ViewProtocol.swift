@@ -5,16 +5,94 @@
 import Foundation
 import CoreGraphics
 
-// MARK: - View Protocol
+// MARK: - View Protocol & Graph ABI Placeholders
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _GraphValue<Value> {
+    public init() {}
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _ViewInputs {
+    public init() {}
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _ViewOutputs {
+    public init() {}
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _ViewListInputs {
+    public init() {}
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _ViewListOutputs {
+    public init() {}
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _ViewListCountInputs {
+    public init() {}
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public protocol View {
     associatedtype Body: View
     @ViewBuilder var body: Self.Body { get }
+    static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs
+    static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs
+    static func _viewListCount(inputs: _ViewListCountInputs) -> Int?
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension View {
+    public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
+        _ = view
+        _ = inputs
+        return _ViewOutputs()
+    }
+
+    public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        _ = view
+        _ = inputs
+        return _ViewListOutputs()
+    }
+
+    public static func _viewListCount(inputs: _ViewListCountInputs) -> Int? {
+        _ = inputs
+        return nil
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension Never: View {
     public typealias Body = Never
     public var body: Never { fatalError("Never.body should never be called") }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Optional: View where Wrapped: View {
+    public typealias Body = Never
+    public var body: Never { fatalError() }
+}
+
+extension Optional: _LayoutNodeConvertible where Wrapped: View {
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        guard let wrapped = self else { return .empty }
+        return resolveViewToLayoutNode(wrapped, environment: environment)
+    }
 }
 
 public protocol _LayoutNodeConvertible {
@@ -44,6 +122,8 @@ public func resolveViewToLayoutNode<V: View>(_ view: V, environment: Environment
 
 // MARK: - EmptyView, TupleView, ConditionalContent, AnyView, Group, ForEach
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct EmptyView: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public init() {}
@@ -51,6 +131,8 @@ public struct EmptyView: View, _LayoutNodeConvertible {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode { .empty }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct TupleView<T>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public var value: T
@@ -88,6 +170,8 @@ private func _resolveExistentialView<V: View>(_ view: V, environment: Environmen
     resolveViewToLayoutNode(view, environment: environment)
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct _ConditionalContent<TrueContent: View, FalseContent: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public enum Storage {
@@ -108,6 +192,8 @@ public struct _ConditionalContent<TrueContent: View, FalseContent: View>: View, 
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct AnyView: View, _LayoutNodeConvertible {
     public typealias Body = Never
     private let builder: (EnvironmentValues) -> LayoutNode
@@ -120,21 +206,38 @@ public struct AnyView: View, _LayoutNodeConvertible {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode { builder(environment) }
 }
 
-public struct Group<Content: View>: View, _LayoutNodeConvertible {
-    public typealias Body = Never
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct Group<Content> {
     public let content: Content
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Group: View where Content: View {
+    public typealias Body = Never
     public init(@ViewBuilder content: () -> Content) { self.content = content() }
     public var body: Never { fatalError() }
+}
+
+extension Group: _LayoutNodeConvertible where Content: View {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         resolveViewToLayoutNode(content, environment: environment)
     }
 }
 
-public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>: View, _LayoutNodeConvertible {
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content> {
+    public var data: Data
+    public var id: KeyPath<Data.Element, ID>
+    public var content: (Data.Element) -> Content
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension ForEach: View where Content: View {
     public typealias Body = Never
-    public let data: Data
-    public let id: KeyPath<Data.Element, ID>
-    public let content: (Data.Element) -> Content
 
     public init(_ data: Data, id: KeyPath<Data.Element, ID>, @ViewBuilder content: @escaping (Data.Element) -> Content) {
         self.data = data
@@ -143,7 +246,9 @@ public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>
     }
 
     public var body: Never { fatalError() }
+}
 
+extension ForEach: _LayoutNodeConvertible where Content: View {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         var nodes: [LayoutNode] = []
         for (idx, item) in data.enumerated() {
@@ -156,13 +261,17 @@ public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>
     }
 }
 
-extension ForEach where Data.Element: Identifiable, ID == Data.Element.ID {
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension ForEach where Data.Element: Identifiable, ID == Data.Element.ID, Content: View {
     public init(_ data: Data, @ViewBuilder content: @escaping (Data.Element) -> Content) {
         self.init(data, id: \.id, content: content)
     }
 }
 
-extension ForEach where Data == Range<Int>, ID == Int {
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension ForEach where Data == Range<Int>, ID == Int, Content: View {
     public init(_ data: Range<Int>, @ViewBuilder content: @escaping (Int) -> Content) {
         self.init(data, id: \.self, content: content)
     }
@@ -170,6 +279,8 @@ extension ForEach where Data == Range<Int>, ID == Int {
 
 // MARK: - ViewBuilder
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @resultBuilder
 public struct ViewBuilder {
     public static func buildBlock() -> EmptyView { EmptyView() }
@@ -221,6 +332,8 @@ public struct ViewBuilder {
 
 // MARK: - Primitive Views (Text, Image, Color, Spacer, Divider, Shapes, Button)
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Text: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public let string: String
@@ -270,12 +383,14 @@ public struct Text: View, _LayoutNodeConvertible {
     }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        let resolvedFont = fontOverride ?? environment.font
-        let resolvedColor = colorOverride ?? environment.foregroundColor
+        let resolvedFont = fontOverride ?? environment.font ?? .body
+        let resolvedColor = colorOverride ?? environment.foregroundColor ?? .primary
         return .text(string, font: resolvedFont, color: resolvedColor, alignment: alignment, lineLimit: lineLimit)
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Image: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public enum Source: Equatable, Hashable, Sendable {
@@ -301,20 +416,27 @@ public struct Image: View, _LayoutNodeConvertible {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         switch source {
         case .systemName(let name):
-            let pointSize = renderingSize ?? max(16, environment.font.size * 1.15)
-            return .symbolImage(name: name, pointSize: pointSize, color: environment.foregroundColor, resizable: isResizable)
+            let pointSize = renderingSize ?? max(16, (environment.font ?? .body).size * 1.15)
+            return .symbolImage(name: name, pointSize: pointSize, color: environment.foregroundColor ?? .primary, resizable: isResizable)
         }
     }
 }
 
-extension Color: View, _LayoutNodeConvertible {
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension Color: View {
     public typealias Body = Never
     public var body: Never { fatalError() }
+}
+
+extension Color: _LayoutNodeConvertible {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         .colorFill(self)
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Spacer: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public let minLength: CGFloat
@@ -329,6 +451,8 @@ public struct Spacer: View, _LayoutNodeConvertible {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Divider: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public init() {}
@@ -347,54 +471,68 @@ public enum ClipShapeKind: Equatable, Hashable, Sendable {
     case capsule
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public protocol Shape: View {
     var _clipShapeKind: ClipShapeKind { get }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Rectangle: Shape, _LayoutNodeConvertible {
     public typealias Body = Never
     public init() {}
     public var body: Never { fatalError() }
     public var _clipShapeKind: ClipShapeKind { .rectangle }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        .shape(.rectangle, fill: environment.foregroundColor, stroke: nil, lineWidth: 0)
+        .shape(.rectangle, fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
     }
     public func fill(_ color: Color) -> _FilledShapeView { _FilledShapeView(kind: .rectangle, fill: color) }
     public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .rectangle, stroke: color, lineWidth: lineWidth) }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct RoundedRectangle: Shape, _LayoutNodeConvertible {
     public typealias Body = Never
     public let cornerRadius: CGFloat
-    public init(cornerRadius: CGFloat) { self.cornerRadius = cornerRadius }
+    public let style: RoundedCornerStyle
+    public init(cornerRadius: CGFloat, style: RoundedCornerStyle = .circular) {
+        self.cornerRadius = cornerRadius
+        self.style = style
+    }
     public var body: Never { fatalError() }
     public var _clipShapeKind: ClipShapeKind { .roundedRectangle(cornerRadius: cornerRadius) }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        .shape(.roundedRectangle(cornerRadius: cornerRadius), fill: environment.foregroundColor, stroke: nil, lineWidth: 0)
+        .shape(.roundedRectangle(cornerRadius: cornerRadius), fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
     }
     public func fill(_ color: Color) -> _FilledShapeView { _FilledShapeView(kind: .roundedRectangle(cornerRadius: cornerRadius), fill: color) }
     public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .roundedRectangle(cornerRadius: cornerRadius), stroke: color, lineWidth: lineWidth) }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Circle: Shape, _LayoutNodeConvertible {
     public typealias Body = Never
     public init() {}
     public var body: Never { fatalError() }
     public var _clipShapeKind: ClipShapeKind { .circle }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        .shape(.circle, fill: environment.foregroundColor, stroke: nil, lineWidth: 0)
+        .shape(.circle, fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
     }
     public func fill(_ color: Color) -> _FilledShapeView { _FilledShapeView(kind: .circle, fill: color) }
     public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .circle, stroke: color, lineWidth: lineWidth) }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Capsule: Shape, _LayoutNodeConvertible {
     public typealias Body = Never
     public init() {}
     public var body: Never { fatalError() }
     public var _clipShapeKind: ClipShapeKind { .capsule }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        .shape(.capsule, fill: environment.foregroundColor, stroke: nil, lineWidth: 0)
+        .shape(.capsule, fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
     }
     public func fill(_ color: Color) -> _FilledShapeView { _FilledShapeView(kind: .capsule, fill: color) }
     public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .capsule, stroke: color, lineWidth: lineWidth) }
@@ -423,6 +561,8 @@ public struct _StrokedShapeView: View, _LayoutNodeConvertible {
 
 // MARK: - Button
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Button<Label: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public let action: () -> Void
@@ -469,6 +609,8 @@ private func flattenGroupChildren(_ node: LayoutNode) -> [LayoutNode] {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct VStack<Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public let alignment: HorizontalAlignment
@@ -489,6 +631,8 @@ public struct VStack<Content: View>: View, _LayoutNodeConvertible {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct HStack<Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public let alignment: VerticalAlignment
@@ -509,6 +653,8 @@ public struct HStack<Content: View>: View, _LayoutNodeConvertible {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct ZStack<Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public let alignment: Alignment
@@ -546,6 +692,8 @@ public struct _ModifiedView<Content: View>: View, _LayoutNodeConvertible {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension View {
     public func padding(_ insets: EdgeInsets) -> _ModifiedView<Self> {
         _ModifiedView(content: self) { content, env in

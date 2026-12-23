@@ -140,8 +140,8 @@ build_arch() {
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"
         fdn_dir="$SWIFT_SRC/build-overlays-x86_64"
-        cc_extra="-mno-avx -mno-avx2"
-        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2"
+        cc_extra="-mno-avx -mno-avx2 -mno-fma"
+        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma"
     fi
 
     local swift_sys="$sysroot/usr/lib/swift"
@@ -649,7 +649,8 @@ build_arch() {
         '_$s8Dispatch0A3QoSV11unspecifiedACvgZ' \
         '_$s8Dispatch0A3QoSVMa' \
         '_$sSo17OS_dispatch_queueC8DispatchE4mainABvgZ' \
-        '_$sSo17OS_dispatch_queueC8DispatchE5async5group3qos5flags7executeySo0a1_b1_F0CSg_AC0D3QoSVAC0D13WorkItemFlagsVyyXBtF'
+        '_$sSo17OS_dispatch_queueC8DispatchE5async5group3qos5flags7executeySo0a1_b1_F0CSg_AC0D3QoSVAC0D13WorkItemFlagsVyyXBtF' \
+        '_$s8Dispatch0A4TimeV8distance2toAA0aB8IntervalOAC_tF'
     do
         if ! nm -gU "$swift_sys/libswiftDispatch.dylib" | grep -qF " $sym"; then
             echo "FAIL: [$arch] libswiftDispatch.dylib missing $sym" >&2

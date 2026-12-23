@@ -4,11 +4,15 @@
 import Foundation
 import CoreGraphics
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public protocol EnvironmentKey {
     associatedtype Value
     static var defaultValue: Value { get }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct EnvironmentValues {
     private var storage: [ObjectIdentifier: Any] = [:]
 
@@ -31,10 +35,10 @@ private struct ColorSchemeKey: EnvironmentKey {
     static let defaultValue: ColorScheme = .light
 }
 private struct FontKey: EnvironmentKey {
-    static let defaultValue: Font = .body
+    static let defaultValue: Font? = nil
 }
 private struct ForegroundColorKey: EnvironmentKey {
-    static let defaultValue: Color = .primary
+    static let defaultValue: Color? = nil
 }
 private struct DisplayScaleKey: EnvironmentKey {
     static let defaultValue: CGFloat = 2.0
@@ -52,18 +56,20 @@ private struct ButtonStyleKindKey: EnvironmentKey {
     static let defaultValue: ButtonStyleKind = .automatic
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension EnvironmentValues {
     public var colorScheme: ColorScheme {
         get { self[ColorSchemeKey.self] }
         set { self[ColorSchemeKey.self] = newValue }
     }
 
-    public var font: Font {
+    public var font: Font? {
         get { self[FontKey.self] }
         set { self[FontKey.self] = newValue }
     }
 
-    public var foregroundColor: Color {
+    public var foregroundColor: Color? {
         get { self[ForegroundColorKey.self] }
         set { self[ForegroundColorKey.self] = newValue }
     }
@@ -82,7 +88,9 @@ extension EnvironmentValues {
         get { self[ControlSizeKey.self] }
         set { self[ControlSizeKey.self] = newValue }
     }
+}
 
+extension EnvironmentValues {
     /// EdenOS Harmony backdrop blur opt-in state (strictly OFF by default).
     public var harmonyBackdropBlurEnabled: Bool {
         get { self[BackdropBlurEnabledKey.self] }
@@ -95,6 +103,8 @@ extension EnvironmentValues {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @propertyWrapper
 public struct Environment<Value> {
     private let keyPath: KeyPath<EnvironmentValues, Value>

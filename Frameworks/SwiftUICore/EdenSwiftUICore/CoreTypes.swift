@@ -7,6 +7,8 @@ import CoreGraphics
 
 // MARK: - Edge & EdgeInsets
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public enum Edge: Int8, CaseIterable, Hashable, Sendable {
     case top
     case leading
@@ -31,6 +33,8 @@ public enum Edge: Int8, CaseIterable, Hashable, Sendable {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct EdgeInsets: Equatable, Hashable, Sendable {
     public var top: CGFloat
     public var leading: CGFloat
@@ -44,6 +48,10 @@ public struct EdgeInsets: Equatable, Hashable, Sendable {
         self.trailing = trailing
     }
 
+    public init(_all: CGFloat) {
+        self.init(top: _all, leading: _all, bottom: _all, trailing: _all)
+    }
+
     public init() {
         self.init(top: 0, leading: 0, bottom: 0, trailing: 0)
     }
@@ -53,6 +61,8 @@ public struct EdgeInsets: Equatable, Hashable, Sendable {
 
 // MARK: - Axis
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public enum Axis: Int8, CaseIterable, Hashable, Sendable {
     case horizontal
     case vertical
@@ -67,6 +77,8 @@ public enum Axis: Int8, CaseIterable, Hashable, Sendable {
 
 // MARK: - Alignment
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct HorizontalAlignment: Equatable, Hashable, Sendable {
     public let fraction: CGFloat
     public init(fraction: CGFloat) { self.fraction = fraction }
@@ -76,6 +88,8 @@ public struct HorizontalAlignment: Equatable, Hashable, Sendable {
     public static let trailing = HorizontalAlignment(fraction: 1.0)
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct VerticalAlignment: Equatable, Hashable, Sendable {
     public let fraction: CGFloat
     public init(fraction: CGFloat) { self.fraction = fraction }
@@ -87,6 +101,8 @@ public struct VerticalAlignment: Equatable, Hashable, Sendable {
     public static let lastTextBaseline = VerticalAlignment(fraction: 0.5)
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Alignment: Equatable, Hashable, Sendable {
     public var horizontal: HorizontalAlignment
     public var vertical: VerticalAlignment
@@ -107,12 +123,16 @@ public struct Alignment: Equatable, Hashable, Sendable {
     public static let bottomTrailing = Alignment(horizontal: .trailing, vertical: .bottom)
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public enum TextAlignment: Hashable, CaseIterable, Sendable {
     case leading
     case center
     case trailing
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct UnitPoint: Equatable, Hashable, Sendable {
     public var x: CGFloat
     public var y: CGFloat
@@ -134,6 +154,8 @@ public struct UnitPoint: Equatable, Hashable, Sendable {
     public static let bottomTrailing = UnitPoint(x: 1, y: 1)
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Angle: Equatable, Hashable, Comparable, Sendable {
     public var radians: Double
     public var degrees: Double {
@@ -154,6 +176,8 @@ public struct Angle: Equatable, Hashable, Comparable, Sendable {
 
 // MARK: - ProposedViewSize
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct ProposedViewSize: Equatable, Hashable, Sendable {
     public var width: CGFloat?
     public var height: CGFloat?
@@ -177,13 +201,17 @@ public struct ProposedViewSize: Equatable, Hashable, Sendable {
     }
 }
 
-// MARK: - ColorScheme & ControlSize
+// MARK: - ColorScheme, ControlSize & RoundedCornerStyle
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public enum ColorScheme: Hashable, CaseIterable, Sendable {
     case light
     case dark
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public enum ControlSize: Hashable, CaseIterable, Sendable {
     case mini
     case small
@@ -191,8 +219,17 @@ public enum ControlSize: Hashable, CaseIterable, Sendable {
     case large
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public enum RoundedCornerStyle: Hashable, Sendable {
+    case circular
+    case continuous
+}
+
 // MARK: - Transaction & Animation
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Animation: Equatable, Hashable, Sendable {
     public enum Curve: Equatable, Hashable, Sendable {
         case linear
@@ -220,6 +257,8 @@ public struct Animation: Equatable, Hashable, Sendable {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Transaction: Sendable {
     public var animation: Animation?
     public var disablesAnimations: Bool
@@ -230,11 +269,15 @@ public struct Transaction: Sendable {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public func withAnimation<Result>(_ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result {
     _ = animation
     return try body()
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public func withTransaction<Result>(_ transaction: Transaction, _ body: () throws -> Result) rethrows -> Result {
     _ = transaction
     return try body()
@@ -242,6 +285,8 @@ public func withTransaction<Result>(_ transaction: Transaction, _ body: () throw
 
 // MARK: - Font
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Font: Equatable, Hashable, Sendable {
     public enum Weight: Int, Equatable, Hashable, Sendable {
         case ultraLight = 100
@@ -390,7 +435,13 @@ public final class ColorResolutionRegistry {
     public static var delegate: (any ColorResolverDelegate)?
 }
 
-public struct Color: Equatable, Hashable, Sendable {
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol ShapeStyle {}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
     public enum Storage: Equatable, Hashable, Sendable {
         case rgba(ResolvedRGBA)
         case semantic(SemanticColorToken, opacity: CGFloat)
@@ -532,6 +583,8 @@ public struct Color: Equatable, Hashable, Sendable {
 
 // MARK: - Material
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Material: Equatable, Hashable, Sendable {
     public enum Kind: String, Equatable, Hashable, Sendable {
         case ultraThin
@@ -563,47 +616,69 @@ public enum ButtonStyleKind: Equatable, Hashable, Sendable {
     case borderless
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public protocol ButtonStyle {
     var _styleKind: ButtonStyleKind { get }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct AutomaticButtonStyle: ButtonStyle {
     public init() {}
     public var _styleKind: ButtonStyleKind { .automatic }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct BorderedProminentButtonStyle: ButtonStyle {
     public init() {}
     public var _styleKind: ButtonStyleKind { .borderedProminent }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct BorderedButtonStyle: ButtonStyle {
     public init() {}
     public var _styleKind: ButtonStyleKind { .bordered }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct PlainButtonStyle: ButtonStyle {
     public init() {}
     public var _styleKind: ButtonStyleKind { .plain }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct BorderlessButtonStyle: ButtonStyle {
     public init() {}
     public var _styleKind: ButtonStyleKind { .borderless }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension ButtonStyle where Self == AutomaticButtonStyle {
     public static var automatic: AutomaticButtonStyle { AutomaticButtonStyle() }
 }
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension ButtonStyle where Self == BorderedProminentButtonStyle {
     public static var borderedProminent: BorderedProminentButtonStyle { BorderedProminentButtonStyle() }
 }
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension ButtonStyle where Self == BorderedButtonStyle {
     public static var bordered: BorderedButtonStyle { BorderedButtonStyle() }
 }
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension ButtonStyle where Self == PlainButtonStyle {
     public static var plain: PlainButtonStyle { PlainButtonStyle() }
 }
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension ButtonStyle where Self == BorderlessButtonStyle {
     public static var borderless: BorderlessButtonStyle { BorderlessButtonStyle() }
 }

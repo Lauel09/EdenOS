@@ -120,22 +120,20 @@ build_arch() {
     local arch="$1"
     local slice_arch target sysroot objdir sdk_stage cc_extra swift_extra
 
+    sysroot="$BUILD/sysroot-$arch"
+    objdir="$BUILD/obj-swiftui-$arch"
+    sdk_stage="$BUILD/sdk-edenos-$arch"
+
     if [ "$arch" = "arm64" ]; then
         slice_arch="arm64"
         target="arm64-apple-macos14.0"
-        sysroot="$BUILD/sysroot-arm64"
-        objdir="$BUILD/obj-swiftui-arm64"
-        sdk_stage="$BUILD/sdk-edenos-arm64"
         cc_extra=""
         swift_extra=""
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos14.0"
-        sysroot="$BUILD/sysroot-amd64"
-        objdir="$BUILD/obj-swiftui-amd64"
-        sdk_stage="$BUILD/sdk-edenos-amd64"
-        cc_extra="-mno-avx -mno-avx2"
-        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2"
+        cc_extra="-mno-avx -mno-avx2 -mno-fma"
+        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma"
     fi
 
     local swift_sys="$sysroot/usr/lib/swift"
@@ -362,12 +360,18 @@ build_arch() {
     for sym in \
         '__MovableLockCreate' \
         '__threadTransactionID' \
-        '_$s11SwiftUICore4ViewMp' \
-        '_$s11SwiftUICore4TextVMn' \
-        '_$s11SwiftUICore5ColorVMn' \
-        '_$s11SwiftUICore6VStackVMn' \
-        '_$s11SwiftUICore6HStackVMn' \
-        '_$s11SwiftUICore5StateVMn' \
+        '_$s7SwiftUI4ViewMp' \
+        '_$s4Body7SwiftUI4ViewPTl' \
+        '_$s7SwiftUI4TextVMn' \
+        '_$s7SwiftUI5ColorVMn' \
+        '_$s7SwiftUI6VStackVMn' \
+        '_$s7SwiftUI6HStackVMn' \
+        '_$s7SwiftUI5StateVMn' \
+        '_$s7SwiftUI10EdgeInsetsVMn' \
+        '_$s7SwiftUI17EnvironmentValuesVMn' \
+        '_$s7SwiftUI16RoundedRectangleVMn' \
+        '_$s7SwiftUI17VerticalAlignmentV6centerACvgZ' \
+        '_$s7SwiftUI18RoundedCornerStyleO10continuousyA2CmFWC' \
         '_$s11SwiftUICore13ViewGraphHostCMn'
     do
         if ! nm -gU "$core_sys/Versions/A/SwiftUICore" | grep -qF " $sym"; then

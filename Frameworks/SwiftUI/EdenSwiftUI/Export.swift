@@ -23,6 +23,10 @@ extension Color {
             self.init(red: 0.5, green: 0.5, blue: 0.5, opacity: 1.0)
         }
     }
+
+    public init(_ color: NSColor) {
+        self.init(nsColor: color)
+    }
 }
 
 public func nsColorFromResolved(_ rgba: ResolvedRGBA) -> NSColor {

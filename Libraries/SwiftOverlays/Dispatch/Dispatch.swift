@@ -674,6 +674,28 @@ public struct DispatchTime : Comparable, Sendable {
     return _eden_dispatch_mach_to_nsec(UInt64(rawValue))
   }
 
+  public func distance(to: DispatchTime) -> DispatchTimeInterval {
+    let start = self.uptimeNanoseconds
+    let end = to.uptimeNanoseconds
+    if end >= start {
+      let result = end &- start
+      if result > UInt64(Int.max) {
+        return .never
+      }
+      return .nanoseconds(Int(result))
+    } else {
+      let result = start &- end
+      if result > UInt64(Int.max) {
+        return .never
+      }
+      return .nanoseconds(-Int(result))
+    }
+  }
+
+  public func advanced(by n: DispatchTimeInterval) -> DispatchTime {
+    return self + n
+  }
+
   public static func < (a: DispatchTime, b: DispatchTime) -> Bool {
     return a.rawValue < b.rawValue
   }

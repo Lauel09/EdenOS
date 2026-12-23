@@ -51,6 +51,8 @@ private final class StateSlotAnchor<Value>: @unchecked Sendable {
     var boundBox: StateBox<Value>?
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @propertyWrapper
 public struct State<Value> {
     private let initialValue: () -> Value
@@ -99,6 +101,8 @@ public struct State<Value> {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @propertyWrapper
 public struct Binding<Value> {
     private let getter: () -> Value
@@ -121,6 +125,8 @@ public struct Binding<Value> {
     public var projectedValue: Binding<Value> { self }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @propertyWrapper
 public struct ObservedObject<ObjectType: ObservableObject> {
     public var wrappedValue: ObjectType
@@ -140,6 +146,8 @@ public struct ObservedObject<ObjectType: ObservableObject> {
     public var projectedValue: ObjectType { wrappedValue }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @propertyWrapper
 public struct StateObject<ObjectType: ObservableObject> {
     private let thunk: () -> ObjectType
