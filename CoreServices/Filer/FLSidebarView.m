@@ -2,6 +2,7 @@
 // FLSidebarView.m -- Frosted NSVisualEffectView sidebar + shared semantic theme & CoreGlyphs helpers.
 
 #import "FLSidebarView.h"
+#include "FLWindowGeometry.h"
 #import <CoreFoundation/CoreFoundation.h>
 
 NSString *const FLThemeChangedNotification = @"FLThemeChangedNotification";
@@ -149,6 +150,11 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 
 @implementation FLSidebarHeaderView
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+
 - (BOOL)isOpaque {
     return NO;
 }
@@ -293,6 +299,27 @@ NSColor *FLIconTintColor(FLIconCategory category) {
 - (BOOL)isOpaque {
     return NO;
 }
+- (nullable NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    if (hit != self) {
+        return hit;
+    }
+    NSPoint local = [self convertPoint:point fromView:[self superview]];
+    if (!NSPointInRect(local, [self bounds])) {
+        return hit;
+    }
+    for (NSView *sub in self.subviews) {
+        if (![sub isKindOfClass:[FLSidebarRowView class]] || [sub isHidden]) {
+            continue;
+        }
+        NSRect f = [sub frame];
+        if (local.x >= f.origin.x && local.x < NSMaxX(f) && local.y >= f.origin.y &&
+            local.y < f.origin.y + FL_SIDEBAR_ROW_PITCH_PT) {
+            return sub;
+        }
+    }
+    return hit;
+}
 @end
 
 /* ---- FLSidebarView ---- */
@@ -347,20 +374,21 @@ NSColor *FLIconTintColor(FLIconCategory category) {
         [v removeFromSuperview];
 
     CGFloat w = MAX(180.0, self.bounds.size.width);
-    CGFloat y = 12.0;
+    CGFloat y = FL_SIDEBAR_TOP_PAD_PT;
 
     /* Favorites section */
-    FLSidebarHeaderView *favHdr =
-        [[FLSidebarHeaderView alloc] initWithFrame:NSMakeRect(0, y, w, 20.0)];
+    FLSidebarHeaderView *favHdr = [[FLSidebarHeaderView alloc]
+        initWithFrame:NSMakeRect(0, y, w, FL_SIDEBAR_HEADER_HEIGHT_PT)];
     favHdr.title = @"Favorites";
     [favHdr setAutoresizingMask:NSViewWidthSizable];
     [self.stackView addSubview:favHdr];
-    y += 22.0;
+    y += FL_SIDEBAR_HEADER_PITCH_PT;
 
     NSString *stdSel = [self.selectedPath stringByStandardizingPath];
     NSArray<FLSidebarItem *> *favs = [FLFileModel favoriteSidebarItems];
     for (FLSidebarItem *it in favs) {
-        FLSidebarRowView *row = [[FLSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, 28.0)];
+        FLSidebarRowView *row =
+            [[FLSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, FL_SIDEBAR_ROW_HEIGHT_PT)];
         row.item = it;
         row.selected = (stdSel && [[it.path stringByStandardizingPath] isEqualToString:stdSel]);
         row.target = self;
@@ -368,22 +396,23 @@ NSColor *FLIconTintColor(FLIconCategory category) {
         row.ejectAction = @selector(_rowEjectClicked:);
         [row setAutoresizingMask:NSViewWidthSizable];
         [self.stackView addSubview:row];
-        y += 30.0;
+        y += FL_SIDEBAR_ROW_PITCH_PT;
     }
 
-    y += 12.0;
+    y += FL_SIDEBAR_SECTION_GAP_PT;
 
     /* Locations section */
-    FLSidebarHeaderView *locHdr =
-        [[FLSidebarHeaderView alloc] initWithFrame:NSMakeRect(0, y, w, 20.0)];
+    FLSidebarHeaderView *locHdr = [[FLSidebarHeaderView alloc]
+        initWithFrame:NSMakeRect(0, y, w, FL_SIDEBAR_HEADER_HEIGHT_PT)];
     locHdr.title = @"Locations";
     [locHdr setAutoresizingMask:NSViewWidthSizable];
     [self.stackView addSubview:locHdr];
-    y += 22.0;
+    y += FL_SIDEBAR_HEADER_PITCH_PT;
 
     NSArray<FLSidebarItem *> *locs = [FLFileModel locationSidebarItems];
     for (FLSidebarItem *it in locs) {
-        FLSidebarRowView *row = [[FLSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, 28.0)];
+        FLSidebarRowView *row =
+            [[FLSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, FL_SIDEBAR_ROW_HEIGHT_PT)];
         row.item = it;
         row.selected = (stdSel && [[it.path stringByStandardizingPath] isEqualToString:stdSel]);
         row.target = self;
@@ -391,27 +420,63 @@ NSColor *FLIconTintColor(FLIconCategory category) {
         row.ejectAction = @selector(_rowEjectClicked:);
         [row setAutoresizingMask:NSViewWidthSizable];
         [self.stackView addSubview:row];
-        y += 30.0;
+        y += FL_SIDEBAR_ROW_PITCH_PT;
     }
 
     [self applyTheme];
 }
 
+- (void)syncLayoutAfterWindowMove {
+    if (!self.stackView)
+        return;
+    NSRect b = [self bounds];
+    CGFloat w = MAX(120.0, b.size.width);
+    NSRect wantStack = NSMakeRect(0.0, 0.0, w, b.size.height);
+    if (!NSEqualRects(self.stackView.frame, wantStack)) {
+        [self.stackView setFrame:wantStack];
+    }
+    for (NSView *v in self.stackView.subviews) {
+        NSRect f = [v frame];
+        if (fabs(f.size.width - w) > 0.5) {
+            f.size.width = w;
+            [v setFrame:f];
+        }
+        [v setNeedsDisplay:YES];
+    }
+    [self.stackView setNeedsDisplay:YES];
+    [self setNeedsDisplay:YES];
+}
+
 - (void)setFrameSize:(NSSize)newSize {
     [super setFrameSize:newSize];
-    if (self.stackView) {
-        CGFloat w = MAX(120.0, newSize.width);
-        [self.stackView setFrame:NSMakeRect(0.0, 0.0, w, newSize.height)];
-        for (NSView *v in self.stackView.subviews) {
-            NSRect f = [v frame];
-            if (fabs(f.size.width - w) > 0.5) {
-                f.size.width = w;
-                [v setFrame:f];
-            }
-            [v setNeedsDisplay:YES];
+    [self syncLayoutAfterWindowMove];
+}
+
+- (nullable FLSidebarRowView *)_rowViewAtStackPoint:(NSPoint)localPt {
+    for (NSView *sub in self.stackView.subviews) {
+        if (![sub isKindOfClass:[FLSidebarRowView class]] || [sub isHidden])
+            continue;
+        NSRect f = [sub frame];
+        if (localPt.x >= f.origin.x && localPt.x < NSMaxX(f) && localPt.y >= f.origin.y &&
+            localPt.y < f.origin.y + FL_SIDEBAR_ROW_PITCH_PT) {
+            return (FLSidebarRowView *)sub;
         }
-        [self.stackView setNeedsDisplay:YES];
     }
+    return nil;
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.stackView) {
+        [super mouseDown:event];
+        return;
+    }
+    NSPoint local = [self.stackView convertPoint:[event locationInWindow] fromView:nil];
+    FLSidebarRowView *row = [self _rowViewAtStackPoint:local];
+    if (row) {
+        [self _rowClicked:row];
+        return;
+    }
+    [super mouseDown:event];
 }
 
 - (void)applyTheme {
@@ -459,6 +524,37 @@ NSColor *FLIconTintColor(FLIconCategory category) {
                                       isEjectable:NO
                                           isTrash:NO];
     [self _rowClicked:synthetic];
+    return NO;
+}
+
+- (BOOL)simulateHitTestClickForPath:(NSString *)path atPitchGap:(BOOL)atPitchGap {
+    if (!path || path.length == 0 || !self.stackView)
+        return NO;
+    NSString *stdTarget = [path stringByStandardizingPath];
+    FLSidebarRowView *targetRow = nil;
+    for (NSView *sub in self.stackView.subviews) {
+        if ([sub isKindOfClass:[FLSidebarRowView class]]) {
+            FLSidebarRowView *row = (FLSidebarRowView *)sub;
+            if (row.item.path &&
+                [[row.item.path stringByStandardizingPath] isEqualToString:stdTarget]) {
+                targetRow = row;
+                break;
+            }
+        }
+    }
+    if (!targetRow)
+        return NO;
+    NSRect rf = [targetRow frame];
+    CGFloat clickY = atPitchGap ? (rf.origin.y + FL_SIDEBAR_ROW_HEIGHT_PT + 1.0)
+                                : (rf.origin.y + rf.size.height * 0.5);
+    NSPoint ptInStack = NSMakePoint(rf.origin.x + rf.size.width * 0.5, clickY);
+    NSPoint ptInSelf = [self convertPoint:ptInStack fromView:self.stackView];
+    NSPoint ptInSuper = [[self superview] convertPoint:ptInSelf fromView:self];
+    NSView *hit = [self hitTest:ptInSuper];
+    if (hit == targetRow) {
+        [self _rowClicked:targetRow];
+        return YES;
+    }
     return NO;
 }
 

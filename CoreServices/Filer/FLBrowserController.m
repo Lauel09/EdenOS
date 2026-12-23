@@ -7,6 +7,7 @@
 #import "FLInspectorPanel.h"
 #import <CoreFoundation/CoreFoundation.h>
 #include <eden/HarmonyMetrics.h>
+#include "FLWindowGeometry.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <stdio.h>
@@ -17,11 +18,18 @@
 
 @interface FLSidebarView (FLSidebarClickSupport)
 - (BOOL)simulateClickForPath:(NSString *)path;
+- (BOOL)simulateHitTestClickForPath:(NSString *)path atPitchGap:(BOOL)atPitchGap;
+- (void)syncLayoutAfterWindowMove;
 @end
 
-/* Safe bottom Dock clearance (48pt icon + 12pt pad + 6pt margin + 22pt shelf/label room). */
-static const CGFloat kFLDockReservePt =
-    HM_DOCK_ICON_DEFAULT_PT + (2.0 * HM_DOCK_PADDING_PT) + HM_DOCK_BOTTOM_MARGIN_PT + 22.0;
+static inline FLRectPt FLRectPtFromNSRect(NSRect r) {
+    FLRectPt out = {r.origin.x, r.origin.y, r.size.width, r.size.height};
+    return out;
+}
+
+static inline NSRect FLNSRectFromRectPt(FLRectPt r) {
+    return NSMakeRect(r.x, r.y, r.width, r.height);
+}
 
 static NSString *FLSanitizeSearchQuery(NSString *raw) {
     if (!raw || raw.length == 0)
@@ -1610,29 +1618,25 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     [container addSubview:self.gridScrollView];
 }
 
+- (CGFloat)_backingScaleForScreen:(nullable NSScreen *)screen {
+    NSScreen *scr = screen ?: [self.window screen] ?: [NSScreen mainScreen];
+    CGFloat scale = 1.0;
+    if (scr && [scr respondsToSelector:@selector(backingScaleFactor)]) {
+        scale = [scr backingScaleFactor];
+    } else if (self.window && [self.window respondsToSelector:@selector(backingScaleFactor)]) {
+        scale = [self.window backingScaleFactor];
+    }
+    return (CGFloat)hm_clamp_scale(scale);
+}
+
 - (NSRect)_workAreaForScreen:(nullable NSScreen *)screen {
     NSScreen *scr = screen ?: [self.window screen] ?: [NSScreen mainScreen];
     NSRect sf = scr ? [scr frame] : NSMakeRect(0.0, 0.0, 1280.0, 800.0);
-    if (sf.size.width <= 0.0 || sf.size.height <= 0.0) {
-        sf = NSMakeRect(0.0, 0.0, 1280.0, 800.0);
-    }
-    /* sf, HM_MENUBAR_HEIGHT_PT (28pt), and kFLDockReservePt (88pt) are all in logical points.
-     * At 2x on 2560x1600 physical (1280x800 logical), 28pt = 56px MenuBar and 88pt = 176px Dock
-     * clearance, leaving 684pt of usable height so 616pt windows cascade cleanly without clamping. */
-    CGFloat dockReserve = kFLDockReservePt;
-    HarmonyRectPt wa = hm_work_area_pt(sf.size.width, sf.size.height, dockReserve);
-    NSRect harmonyArea =
-        NSMakeRect(sf.origin.x + wa.x, sf.origin.y + dockReserve, wa.width, MAX(240.0, wa.height));
-    if (scr) {
-        NSRect vf = [scr visibleFrame];
-        if (vf.size.width > 100.0 && vf.size.height > 100.0) {
-            NSRect inter = NSIntersectionRect(vf, harmonyArea);
-            if (inter.size.width >= 320.0 && inter.size.height >= 240.0) {
-                return inter;
-            }
-        }
-    }
-    return harmonyArea;
+    NSRect vf = scr ? [scr visibleFrame] : NSZeroRect;
+    CGFloat scale = [self _backingScaleForScreen:scr];
+    FLRectPt wa = fl_work_area_pt(FLRectPtFromNSRect(sf), FLRectPtFromNSRect(vf),
+                                  (scr != nil) ? 1 : 0, (double)scale);
+    return FLNSRectFromRectPt(wa);
 }
 
 - (NSRect)currentWorkArea {
@@ -1641,35 +1645,24 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 
 - (NSRect)_clampFrameToWorkArea:(NSRect)frame forScreen:(nullable NSScreen *)screen {
     NSRect wa = [self _workAreaForScreen:screen];
-    NSSize minSz = self.window ? [self.window minSize] : NSMakeSize(760.0, 480.0);
-    if (frame.size.width > wa.size.width)
-        frame.size.width = wa.size.width;
-    if (frame.size.height > wa.size.height)
-        frame.size.height = wa.size.height;
-    if (minSz.width > 0.0 && wa.size.width >= minSz.width && frame.size.width < minSz.width) {
-        frame.size.width = minSz.width;
-    }
-    if (minSz.height > 0.0 && wa.size.height >= minSz.height && frame.size.height < minSz.height) {
-        frame.size.height = minSz.height;
-    }
-    if (frame.origin.x < NSMinX(wa))
-        frame.origin.x = NSMinX(wa);
-    if (NSMaxX(frame) > NSMaxX(wa))
-        frame.origin.x = MAX(NSMinX(wa), NSMaxX(wa) - frame.size.width);
-    if (frame.origin.y < NSMinY(wa))
-        frame.origin.y = NSMinY(wa);
-    if (NSMaxY(frame) > NSMaxY(wa))
-        frame.origin.y = MAX(NSMinY(wa), NSMaxY(wa) - frame.size.height);
-    return frame;
+    NSSize minSz = self.window ? [self.window minSize]
+                               : NSMakeSize(FL_MIN_WINDOW_WIDTH_PT, FL_MIN_WINDOW_HEIGHT_PT);
+    CGFloat scale = [self _backingScaleForScreen:screen];
+    FLRectPt clamped =
+        fl_clamp_frame_to_work_area(FLRectPtFromNSRect(frame), FLRectPtFromNSRect(wa),
+                                    (double)minSz.width, (double)minSz.height, (double)scale);
+    return FLNSRectFromRectPt(clamped);
 }
 
 - (NSRect)clampedStandardFrame {
-    NSRect wa = [self _workAreaForScreen:[self.window screen]];
-    NSRect target = wa;
-    if (wa.size.width > 780.0 && wa.size.height > 500.0) {
-        target = NSInsetRect(wa, 4.0, 4.0);
-    }
-    return [self _clampFrameToWorkArea:target forScreen:[self.window screen]];
+    NSScreen *scr = [self.window screen];
+    NSRect wa = [self _workAreaForScreen:scr];
+    NSSize minSz = self.window ? [self.window minSize]
+                               : NSMakeSize(FL_MIN_WINDOW_WIDTH_PT, FL_MIN_WINDOW_HEIGHT_PT);
+    CGFloat scale = [self _backingScaleForScreen:scr];
+    FLRectPt target = fl_standard_zoom_frame(FLRectPtFromNSRect(wa), (double)minSz.width,
+                                             (double)minSz.height, (double)scale);
+    return FLNSRectFromRectPt(target);
 }
 
 - (void)_layoutTableColumns {
@@ -1930,8 +1923,13 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 - (void)_invalidateTitlebarAndChrome {
     if (!self.window || self.isClosing)
         return;
+    NSView *themeFrame = [[self.window contentView] superview];
+    if (themeFrame) {
+        [themeFrame setNeedsDisplay:YES];
+    }
     [self.toolbarEffectView setNeedsDisplay:YES];
     [self.toolbarContent setNeedsDisplay:YES];
+    [self.sidebarView setNeedsDisplay:YES];
 }
 
 /* ========================================================================= */
@@ -2399,6 +2397,12 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 
 - (BOOL)simulateSidebarClickForPath:(NSString *)path {
     return self.sidebarView ? [self.sidebarView simulateClickForPath:path] : NO;
+}
+
+- (BOOL)simulateSidebarHitTestClickForPath:(NSString *)path atPitchGap:(BOOL)atPitchGap {
+    return self.sidebarView
+               ? [self.sidebarView simulateHitTestClickForPath:path atPitchGap:atPitchGap]
+               : NO;
 }
 
 - (void)_gridSelectionChanged:(FLIconGridView *)grid {
@@ -2987,20 +2991,25 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 
 - (NSRect)windowWillUseStandardFrame:(NSWindow *)window defaultFrame:(NSRect)newFrame {
     (void)newFrame;
-    NSRect wa = [self _workAreaForScreen:[window screen]];
-    NSRect target = wa;
-    if (wa.size.width > 780.0 && wa.size.height > 500.0) {
-        target = NSInsetRect(wa, 4.0, 4.0);
-    }
-    return [self _clampFrameToWorkArea:target forScreen:[window screen]];
+    NSScreen *scr = [window screen];
+    NSRect wa = [self _workAreaForScreen:scr];
+    NSSize minSz =
+        window ? [window minSize] : NSMakeSize(FL_MIN_WINDOW_WIDTH_PT, FL_MIN_WINDOW_HEIGHT_PT);
+    CGFloat scale = [self _backingScaleForScreen:scr];
+    FLRectPt target = fl_standard_zoom_frame(FLRectPtFromNSRect(wa), (double)minSz.width,
+                                             (double)minSz.height, (double)scale);
+    return FLNSRectFromRectPt(target);
 }
 
 - (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)frameSize {
     NSRect wa = [self _workAreaForScreen:[sender screen]];
+    CGFloat scale = [self _backingScaleForScreen:[sender screen]];
     if (frameSize.width > wa.size.width)
         frameSize.width = wa.size.width;
     if (frameSize.height > wa.size.height)
         frameSize.height = wa.size.height;
+    frameSize.width = (CGFloat)hm_pixel_align(frameSize.width, (double)scale);
+    frameSize.height = (CGFloat)hm_pixel_align(frameSize.height, (double)scale);
     return frameSize;
 }
 
@@ -3057,6 +3066,8 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     if (self.isClosing)
         return;
     self.lastFocusFlushTime = 0.0;
+    [self.splitView adjustSubviews];
+    [self.sidebarView syncLayoutAfterWindowMove];
     [self _invalidateTitlebarAndChrome];
 }
 
@@ -3066,24 +3077,25 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
         return;
     if (!self.isClampingFrame && self.window) {
         NSRect cur = [self.window frame];
-        NSRect clamped = [self _clampFrameToWorkArea:cur forScreen:[self.window screen]];
-        if (fabs(cur.origin.x - clamped.origin.x) > 0.5 ||
-            fabs(cur.origin.y - clamped.origin.y) > 0.5 ||
-            fabs(cur.size.width - clamped.size.width) > 0.5 ||
-            fabs(cur.size.height - clamped.size.height) > 0.5) {
+        NSScreen *scr = [self.window screen];
+        CGFloat scale = [self _backingScaleForScreen:scr];
+        NSRect clamped = [self _clampFrameToWorkArea:cur forScreen:scr];
+        if (fl_frame_needs_clamp(FLRectPtFromNSRect(cur), FLRectPtFromNSRect(clamped),
+                                 (double)scale)) {
             self.isClampingFrame = YES;
-            [self.window setFrame:clamped display:NO];
+            [self.window setFrame:clamped display:YES];
             self.isClampingFrame = NO;
         }
     }
     [self.splitView adjustSubviews];
+    [self.sidebarView syncLayoutAfterWindowMove];
     [self _updateToolbarTitleBounds];
     [self _layoutTableColumns];
     if (self.viewMode == FLViewModeGrid) {
         [self.gridView reloadGridForWidth:self.gridScrollView.bounds.size.width];
     }
-    [self _flushWindowDisplayNow];
     [self _invalidateTitlebarAndChrome];
+    [self _flushWindowDisplayNow];
 }
 
 - (void)windowWillClose:(NSNotification *)notification {

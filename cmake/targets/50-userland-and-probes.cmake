@@ -318,6 +318,7 @@ add_custom_target(eden-app-system-settings DEPENDS "${_sys_settings_bin}")
 set(_atlas_bin "${EDEN_SYSROOT}/System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas")
 set(_atlas_deps
     "${CMAKE_SOURCE_DIR}/CoreServices/Filer/Makefile"
+    "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLWindowGeometry.h"
     "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLFileModel.h"
     "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLFileModel.m"
     "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FLFileOps.h"

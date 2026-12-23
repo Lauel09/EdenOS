@@ -22,8 +22,10 @@
 - (FLInspectorPanel *)activeInspectorPanel;
 - (nullable NSMenu *)contextMenuForItemAtIndex:(NSInteger)index;
 - (nullable NSMenu *)gridContextMenuForIndex:(NSInteger)index;
+- (BOOL)simulateSidebarHitTestClickForPath:(NSString *)path atPitchGap:(BOOL)atPitchGap;
 @end
 #include <eden/HarmonyMetrics.h>
+#include "FLWindowGeometry.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -926,7 +928,8 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     [darkInitCtrl windowDidMove:[NSNotification notificationWithName:NSWindowDidMoveNotification
                                                               object:darkInitCtrl.window]];
     NSUInteger pdFl0 = [darkInitCtrl synchronousFlushCount];
-    BOOL dlRowMatched = [darkInitCtrl simulateSidebarClickForPath:downloadsPath];
+    BOOL dlRowMatched = [darkInitCtrl simulateSidebarHitTestClickForPath:downloadsPath
+                                                              atPitchGap:YES];
     NSUInteger pdFl1 = [darkInitCtrl synchronousFlushCount];
     BOOL dlNavOk =
         (dlRowMatched &&
