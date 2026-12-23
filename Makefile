@@ -79,6 +79,11 @@ _WORLD_SWIFT_EXTRAS += visionkit
 .if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib)
 _WORLD_SWIFT_EXTRAS += symbols
 .endif
+.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftFoundation.dylib) && \
+    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation)
+_WORLD_SWIFT_EXTRAS += developertoolssupport
+.endif
 
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
 	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy libaprutil .WAIT libpmsample \
@@ -124,6 +129,10 @@ visionkit:
 symbols:
 	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
 		sh ${.CURDIR}/tools/build-symbols.sh --arch ${_CUPS_ARCH}
+
+developertoolssupport:
+	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+		sh ${.CURDIR}/tools/build-developertoolssupport.sh --arch ${_CUPS_ARCH}
 
 # ------------------------------------------------------------------------
 

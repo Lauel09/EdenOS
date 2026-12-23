@@ -594,6 +594,25 @@ add_custom_command(
 )
 add_custom_target(eden-symbols DEPENDS "${_symbols_fw}")
 
+set(_dts_fw "${EDEN_SYSROOT}/System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/DeveloperToolsSupport")
+set(_dts_deps
+    "${CMAKE_SOURCE_DIR}/tools/build-developertoolssupport.sh"
+    "${CMAKE_SOURCE_DIR}/Frameworks/DeveloperToolsSupport/DeveloperToolsSupport.swift"
+    "${CMAKE_SOURCE_DIR}/Frameworks/DeveloperToolsSupport/Info.plist"
+)
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+    list(APPEND _dts_deps Foundation)
+endif()
+add_custom_command(
+    OUTPUT "${_dts_fw}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        sh "${CMAKE_SOURCE_DIR}/tools/build-developertoolssupport.sh" --arch "${_eden_app_arch}"
+    DEPENDS ${_dts_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging DeveloperToolsSupport.framework"
+)
+add_custom_target(eden-developertoolssupport DEPENDS "${_dts_fw}")
+
 # Include out-of-tree Swift frameworks in eden-world-extras only when their
 # staged Swift runtime / OpenSSL / SwiftUI prerequisites exist in the sysroot
 # so clean-clone cold builds (`--target sysroot`) never fail on unbuilt layers.
@@ -620,6 +639,11 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
 endif()
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib")
     list(APPEND _eden_swift_extras eden-symbols)
+endif()
+if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+    list(APPEND _eden_swift_extras eden-developertoolssupport)
 endif()
 
 # Umbrella targets replacing ad-hoc side build scripts
