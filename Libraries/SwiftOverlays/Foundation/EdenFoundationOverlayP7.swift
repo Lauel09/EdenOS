@@ -1360,6 +1360,41 @@ extension _EdenResilientProxy {
             result[key] = true
           }
         }
+      } else if key == .isReadableKey {
+        result[key] = (access(p, R_OK) == 0)
+      } else if key == .isWritableKey {
+        result[key] = (access(p, W_OK) == 0)
+      } else if key == .isExecutableKey {
+        result[key] = (access(p, X_OK) == 0)
+      } else if key == .isAliasFileKey {
+        result[key] = (fmt == S_IFLNK)
+      } else if key == .isUserImmutableKey {
+        result[key] = ((st.st_flags & UInt32(UF_IMMUTABLE)) != 0)
+      } else if key == .creationDateKey {
+        let ts: Double
+        if st.st_birthtimespec.tv_sec != 0 || st.st_birthtimespec.tv_nsec != 0 {
+          ts = Double(st.st_birthtimespec.tv_sec) + Double(st.st_birthtimespec.tv_nsec) / 1_000_000_000.0
+        } else {
+          ts = Double(st.st_ctimespec.tv_sec) + Double(st.st_ctimespec.tv_nsec) / 1_000_000_000.0
+        }
+        result[key] = NSDate(timeIntervalSince1970: ts)
+      } else if key == .contentModificationDateKey {
+        let ts = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1_000_000_000.0
+        result[key] = NSDate(timeIntervalSince1970: ts)
+      } else if key == .nameKey {
+        if p == "/" {
+          result[key] = "/"
+        } else {
+          let trimmed = p.hasSuffix("/") ? String(p.dropLast()) : p
+          let lastComp = trimmed.split(separator: "/").last.map(String.init) ?? trimmed
+          result[key] = lastComp
+        }
+      } else if key == .isHiddenKey {
+        let trimmed = p.hasSuffix("/") && p != "/" ? String(p.dropLast()) : p
+        let lastComp = trimmed.split(separator: "/").last.map(String.init) ?? ""
+        let dotHidden = lastComp.hasPrefix(".") && lastComp != "." && lastComp != ".."
+        let flagHidden = ((st.st_flags & UInt32(UF_HIDDEN)) != 0)
+        result[key] = (dotHidden || flagHidden)
       } else {
         let u = cachedNSURL ?? NSURL(fileURLWithPath: p)
         cachedNSURL = u

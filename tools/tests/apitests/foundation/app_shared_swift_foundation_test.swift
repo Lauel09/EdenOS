@@ -7,6 +7,7 @@
 import Foundation
 import CoreGraphics
 import Dispatch
+import Combine
 
 private enum ProbeCustomError: Error {
   case sampleFailure
@@ -49,6 +50,32 @@ private struct ProbeLocConvertible: CustomLocalizedStringResourceConvertible {
     LocalizedStringResource(String.LocalizationValue(title))
   }
 }
+
+private struct ProbeRecoverableErr: RecoverableError {
+  var recoveryOptions: [String] { ["Retry", "Cancel"] }
+  func attemptRecovery(optionIndex recoveryOptionIndex: Int) -> Bool {
+    return recoveryOptionIndex == 0
+  }
+}
+
+private struct ProbeCodableMsg: Codable, Equatable {
+  let name: String
+  let value: Int
+}
+
+private func _probeSetAlgebraUnion<S: SetAlgebra>(_ a: S, _ b: S) -> S {
+  return a.union(b)
+}
+
+private func _probeTopLevelEncode<E: TopLevelEncoder, V: Encodable>(_ value: V, using encoder: E) throws -> E.Output {
+  return try encoder.encode(value)
+}
+
+private func _probeTopLevelDecode<D: TopLevelDecoder, V: Decodable>(_ type: V.Type, from data: D.Input, using decoder: D) throws -> V {
+  return try decoder.decode(type, from: data)
+}
+
+
 
 @main
 struct AppSharedSwiftFoundationProbe {
@@ -844,9 +871,9 @@ struct AppSharedSwiftFoundationProbe {
       check("fm_enumerator_url", false, "threw:\(error)")
     }
 
-    let repOrigURL = baseDir.appendingPathComponent("rep_orig.txt")
-    let repNewURL = baseDir.appendingPathComponent("rep_new.txt")
     do {
+      let repOrigURL = baseDir.appendingPathComponent("rep_orig.txt")
+      let repNewURL = baseDir.appendingPathComponent("rep_new.txt")
       try Data("old-content".utf8).write(to: repOrigURL)
       try Data("new-content".utf8).write(to: repNewURL)
       let resulting = try fm.replaceItemAt(repOrigURL, withItemAt: repNewURL, backupItemName: nil, options: [])
@@ -1075,6 +1102,7 @@ struct AppSharedSwiftFoundationProbe {
     check("attribute_container_scopes", attrOk, "link=\(built.link?.absoluteString ?? "nil"),eq=\(container == built)")
 
     runSection12(linkTarget: linkTarget)
+    runSection13(baseDir: baseDir, fileURL: fileURL, linkURL: linkURL)
 
     print("CHECKS=\(checks)")
     print("FAILS=\(fails)")
@@ -1186,5 +1214,163 @@ struct AppSharedSwiftFoundationProbe {
       && (f5 == "75%")
       && (parsedInt == 1234567)
     check("integer_format_style", intFmtOk, "\(f1)|\(f2)|\(f3)|\(f4)|\(f5)|p=\(parsedInt ?? -1)")
+  }
+
+  static func runSection13(baseDir: URL, fileURL: URL, linkURL: URL) {
+    // 13. APP-COTEDITOR-SWIFT-FOUNDATION-3: 62 core Foundation symbols
+    // 13a. URLResourceValues & URL (17 symbols)
+    let hiddenURL = baseDir.appendingPathComponent(".hidden_ce3.txt")
+    try? Data("h".utf8).write(to: hiddenURL)
+    do {
+      let rv = try fileURL.resourceValues(forKeys: [
+        .isReadableKey, .isWritableKey, .isExecutableKey, .isAliasFileKey,
+        .isUserImmutableKey, .creationDateKey, .contentModificationDateKey,
+        .nameKey, .isHiddenKey
+      ])
+      let hrv = try hiddenURL.resourceValues(forKeys: [.isHiddenKey, .nameKey])
+      let rvOk = (rv.isReadable == true)
+        && (rv.isWritable == true)
+        && (rv.isExecutable == false)
+        && (rv.isAliasFile == false)
+        && (rv.isUserImmutable == false)
+        && (rv.creationDate != nil)
+        && (rv.contentModificationDate != nil)
+        && (rv.name == "sample.txt")
+        && (rv.isHidden == false)
+        && (hrv.isHidden == true)
+        && (hrv.name == ".hidden_ce3.txt")
+      check("ce3_url_rv_extended", rvOk, "r=\(rv.isReadable == true),w=\(rv.isWritable == true),x=\(rv.isExecutable == false),name=\(rv.name ?? "nil"),hid=\(rv.isHidden == false)/\(hrv.isHidden == true)")
+    } catch {
+      check("ce3_url_rv_extended", false, "threw:\(error)")
+    }
+
+    do {
+      let bm = try fileURL.bookmarkData(options: [], includingResourceValuesForKeys: [.nameKey], relativeTo: nil)
+      var stale = true
+      let resBM = try URL(resolvingBookmarkData: bm, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+      let resAlias = try URL(resolvingAliasFileAt: linkURL, options: [])
+      var mutURL = fileURL
+      mutURL.removeCachedResourceValue(forKey: .nameKey)
+      let appDir = URL.applicationDirectory
+      let appSup = URL.applicationSupportDirectory
+      let secStart = fileURL.startAccessingSecurityScopedResource()
+      let _ = secStart
+      fileURL.stopAccessingSecurityScopedResource()
+      let dirURL = try URL(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+      let urlOpsOk = (bm.count > 0)
+        && (resBM.lastPathComponent == "sample.txt")
+        && (resAlias.lastPathComponent == "sample.txt")
+        && (appDir.lastPathComponent == "Applications")
+        && (appSup.lastPathComponent == "Application Support")
+        && (dirURL.lastPathComponent == "Application Support")
+      check("ce3_url_ops", urlOpsOk, "bm=\(bm.count > 0),alias=\(resAlias.lastPathComponent),app=\(appDir.lastPathComponent),sup=\(dirURL.lastPathComponent)")
+    } catch {
+      check("ce3_url_ops", false, "threw:\(error)")
+    }
+
+    // 13b. String, Substring, StringProtocol & CharacterSet (14 symbols)
+    let punct = CharacterSet.punctuationCharacters
+    let punctOk = punct.contains("!") && !punct.contains("A")
+    let algUnion = _probeSetAlgebraUnion(CharacterSet(charactersIn: "a"), CharacterSet(charactersIn: "b"))
+    let csAlgOk = punctOk && algUnion.contains("a") && algUnion.contains("b") && !algUnion.contains("c")
+    let encName = String.localizedName(of: .utf8)
+    let availEncs = String.availableStringEncodings
+    let subStr = "hello world"[...]
+    let subNS: NSString = subStr._bridgeToObjectiveC()
+    let lenBytes = "café".lengthOfBytes(using: .utf8)
+    let canAscii = "abc".canBeConverted(to: .ascii) && !"café".canBeConverted(to: .ascii)
+    let xform = "café".applyingTransform(.stripDiacritics, reverse: false)
+    let locUp = "hello".localizedUppercase
+    let locCap = "hello world".localizedCapitalized
+    let decompCompat = "\u{FB01}".decomposedStringWithCompatibilityMapping
+    let precompCompat = "\u{FB01}".precomposedStringWithCompatibilityMapping
+    let strOk = csAlgOk
+      && !encName.isEmpty
+      && availEncs.contains(.utf8)
+      && availEncs.contains(.ascii)
+      && (String(subNS) == "hello world")
+      && (lenBytes == 5)
+      && canAscii
+      && (xform == "cafe")
+      && (locUp == "HELLO")
+      && (locCap == "Hello World")
+      && (decompCompat == "fi")
+      && (precompCompat == "fi")
+    check("ce3_string_charset", strOk, "len=\(lenBytes),xf=\(xform ?? "nil"),up=\(locUp),cap=\(locCap),dc=\(decompCompat)")
+
+    // 13c. Data, PropertyListEncoder, JSONDecoder/JSONEncoder Combine (5 symbols)
+    let rawNSData = NSData(bytes: [UInt8]([1, 2, 3, 4]), length: 4)
+    let refData = Data(referencing: rawNSData)
+    var condData: Data? = nil
+    let condOk = Data._conditionallyBridgeFromObjectiveC(rawNSData, result: &condData)
+    let msg = ProbeCodableMsg(name: "cot", value: 7)
+    let plistEnc = PropertyListEncoder()
+    plistEnc.outputFormat = .xml
+    let xmlData = try? plistEnc.encode(msg)
+    let xmlStr = xmlData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    plistEnc.outputFormat = .binary
+    let binData = try? plistEnc.encode(msg)
+    let isBinaryPlist = (binData?.prefix(6) == Data("bplist".utf8))
+    var combineDecoded: ProbeCodableMsg? = nil
+    if let encData = try? _probeTopLevelEncode(msg, using: JSONEncoder()) {
+      combineDecoded = try? _probeTopLevelDecode(ProbeCodableMsg.self, from: encData, using: JSONDecoder())
+    }
+    let dataCombineOk = (refData == Data([1, 2, 3, 4]))
+      && condOk && (condData == refData)
+      && xmlStr.contains("<plist")
+      && isBinaryPlist
+      && (combineDecoded == msg)
+    check("ce3_data_plist_combine", dataCombineOk, "ref=\(refData.count),xml=\(xmlStr.contains("<plist")),bin=\(isBinaryPlist),comb=\(combineDecoded == msg)")
+
+    // 13d. AffineTransform, RecoverableError, Locale.Language, NSCoder, NSRange, NSDecimal, NSRunLoop Combine (26 symbols)
+    let at = AffineTransform(translationByX: 10, byY: 20)
+    let nsAT = at._bridgeToObjectiveC()
+    let atOk = (at.tX == 10 && at.tY == 20)
+      && (nsAT.transformStruct.tX == 10 && nsAT.transformStruct.tY == 20)
+    let recErr = ProbeRecoverableErr()
+    var recRes0 = false
+    var recRes1 = true
+    recErr.attemptRecovery(optionIndex: 0) { recRes0 = $0 }
+    recErr.attemptRecovery(optionIndex: 1) { recRes1 = $0 }
+    let recOk = (recErr.recoveryOptions == ["Retry", "Cancel"]) && recRes0 && !recRes1
+    let langEN = Locale.Language(languageCode: Locale.LanguageCode("en"), script: nil, region: nil)
+    let langJA = Locale.Language(languageCode: Locale.LanguageCode("ja"), script: nil, region: nil)
+    let langOk = (langEN.languageCode?.identifier == "en")
+      && (langEN.maximalIdentifier == "en-Latn-US")
+      && (langJA.languageCode?.identifier == "ja")
+      && (langJA.maximalIdentifier == "ja-Jpan-JP")
+    var coderOk = false
+    let arch = NSKeyedArchiver(requiringSecureCoding: true)
+    arch.encode(NSString(string: "ce3"), forKey: "title")
+    arch.encode([NSString(string: "a"), NSString(string: "b")] as NSArray, forKey: "items")
+    arch.finishEncoding()
+    if let unarch = try? NSKeyedUnarchiver(forReadingFrom: arch.encodedData) {
+      let t = unarch.decodeObject(of: NSString.self, forKey: "title")
+      let arr = unarch.decodeArrayOfObjects(ofClass: NSString.self, forKey: "items")
+      unarch.finishDecoding()
+      coderOk = (t == "ce3") && (arr?.map { String($0) } == ["a", "b"])
+    }
+    let nr = NSRange(location: 4, length: 9)
+    let nrVal = nr._bridgeToObjectiveC()
+    var nrBack: NSRange? = nil
+    let nrCondOk = NSRange._conditionallyBridgeFromObjectiveC(nrVal, result: &nrBack)
+    let nrSet: Set<NSRange> = [nr, NSRange(location: 4, length: 9), NSRange(location: 1, length: 2)]
+    let nrOk = nrCondOk && (nrBack == nr) && (nrSet.count == 2)
+    let decLit: Decimal = 5
+    let decInt = Decimal(3)
+    let decProd = decLit * decInt
+    let decPow = pow(Decimal(2), 10)
+    let decOk = (decProd == Decimal(15)) && (decPow == Decimal(1024))
+    let rlStrideSec = RunLoop.SchedulerTimeType.Stride.seconds(2.5)
+    let rlStrideInt: RunLoop.SchedulerTimeType.Stride = 3
+    var rlFired = false
+    let rlOpts: RunLoop.SchedulerOptions? = nil
+    RunLoop.current.schedule(options: rlOpts) {
+      rlFired = true
+    }
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+    let rlOk = (rlStrideSec.timeInterval == 2.5) && (rlStrideInt.timeInterval == 3.0) && rlFired
+    let group4Ok = atOk && recOk && langOk && coderOk && nrOk && decOk && rlOk
+    check("ce3_group4_all", group4Ok, "at=\(atOk),rec=\(recOk),lang=\(langOk),coder=\(coderOk),nr=\(nrOk),dec=\(decOk),rl=\(rlOk)")
   }
 }

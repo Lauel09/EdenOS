@@ -198,31 +198,14 @@ public var NSNotFound: Int {
 
 // MARK: - CharacterSet
 
-private var _eden_cs_neg_lock: pthread_mutex_t = {
-  var m = pthread_mutex_t()
-  pthread_mutex_init(&m, nil)
-  return m
-}()
-private var _eden_cs_neg_next_id: Int = -1
-private var _eden_cs_neg_table: [Int: NSCharacterSet] = [:]
+@_silgen_name("eden_charset_register_nscharset")
+private func _eden_charset_register_nscharset(_ ns: NSCharacterSet) -> Int
 
 private func _eden_cs_register_nscharset(_ ns: NSCharacterSet) -> Int {
-  let immutable = (ns.copy() as? NSCharacterSet) ?? ns
-  pthread_mutex_lock(&_eden_cs_neg_lock)
-  let h = _eden_cs_neg_next_id
-  _eden_cs_neg_next_id -= 1
-  _eden_cs_neg_table[h] = immutable
-  pthread_mutex_unlock(&_eden_cs_neg_lock)
-  return h
+  return _eden_charset_register_nscharset(ns)
 }
 
 private func _eden_cs_resolve_nscharset(_ handle: Int) -> NSCharacterSet {
-  if handle < 0 {
-    pthread_mutex_lock(&_eden_cs_neg_lock)
-    let found = _eden_cs_neg_table[handle]
-    pthread_mutex_unlock(&_eden_cs_neg_lock)
-    return found ?? NSCharacterSet()
-  }
   return _eden_charset_to_nsobject(handle)
 }
 
@@ -320,6 +303,11 @@ extension FoundationEssentials.CharacterSet {
   public static var illegalCharacters: FoundationEssentials.CharacterSet {
     @_silgen_name("$s10Foundation12CharacterSetV17illegalCharactersACvgZ")
     get { return _eden_make_charset(_eden_cs_register_nscharset(_eden_cs_objc_get_class_charset("illegalCharacterSet"))) }
+  }
+
+  public static var punctuationCharacters: FoundationEssentials.CharacterSet {
+    @_silgen_name("$s10Foundation12CharacterSetV21punctuationCharactersACvgZ")
+    get { return _eden_make_charset(_eden_cs_register_nscharset(_eden_cs_objc_get_class_charset("punctuationCharacterSet"))) }
   }
 
   @_silgen_name("$s10Foundation12CharacterSetV10isSuperset2ofSbAC_tF")
@@ -445,6 +433,63 @@ extension FoundationEssentials.CharacterSet {
       return _eden_make_charset(_eden_charset_create_from_utf8(nil, 0))
     }
     return _eden_make_charset(_eden_cs_register_nscharset(s))
+  }
+}
+
+extension FoundationEssentials.CharacterSet : SetAlgebra {
+  public typealias Element = Unicode.Scalar
+
+  public func intersection(_ other: FoundationEssentials.CharacterSet) -> FoundationEssentials.CharacterSet {
+    let m = _eden_cs_mutable_copy(_eden_cs_resolve_nscharset(_eden_read_charset_handle(self)))
+    let ns2 = _eden_cs_resolve_nscharset(_eden_read_charset_handle(other))
+    typealias _FormInterFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _FormInterFn.self)
+      fn(m, sel_registerName("formIntersectionWithCharacterSet:"), ns2)
+    }
+    return _eden_make_charset(_eden_cs_register_nscharset(m))
+  }
+
+  public func symmetricDifference(_ other: FoundationEssentials.CharacterSet) -> FoundationEssentials.CharacterSet {
+    return self.union(other).subtracting(self.intersection(other))
+  }
+
+  public mutating func formUnion(_ other: FoundationEssentials.CharacterSet) {
+    self = self.union(other)
+  }
+
+  public mutating func formIntersection(_ other: FoundationEssentials.CharacterSet) {
+    self = self.intersection(other)
+  }
+
+  public mutating func formSymmetricDifference(_ other: FoundationEssentials.CharacterSet) {
+    self = self.symmetricDifference(other)
+  }
+
+  public mutating func remove(_ character: Unicode.Scalar) -> Unicode.Scalar? {
+    let ns = _eden_cs_resolve_nscharset(_eden_read_charset_handle(self))
+    typealias _LongMemberFn = @convention(c) (AnyObject, Selector, UInt32) -> ObjCBool
+    var present = false
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _LongMemberFn.self)
+      present = fn(ns, sel_registerName("longCharacterIsMember:"), character.value).boolValue
+    }
+    if !present {
+      return nil
+    }
+    let m = _eden_cs_mutable_copy(ns)
+    m.removeCharacters(in: NSRange(location: Int(character.value), length: 1))
+    self = _eden_make_charset(_eden_cs_register_nscharset(m))
+    return character
+  }
+
+  public mutating func update(with newMember: Unicode.Scalar) -> Unicode.Scalar? {
+    let res = self.insert(newMember)
+    return res.inserted ? nil : newMember
+  }
+
+  public var isEmpty: Bool {
+    return self == FoundationEssentials.CharacterSet()
   }
 }
 

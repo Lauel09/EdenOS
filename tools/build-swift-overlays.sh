@@ -221,6 +221,8 @@ done
 if [ "\$is_fdn_link" -eq 1 ]; then
     exec "$cc_wrap" "\$@" \
         "$sysroot/usr/lib/swift/libswift_Concurrency.dylib" \
+        "$sysroot/usr/lib/swift/libswiftCoreFoundation.dylib" \
+        "$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Combine" \
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVMa,_\$s8Dispatch0A4DataV10FoundationE6RegionVMa' \
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVMn,_\$s8Dispatch0A4DataV10FoundationE6RegionVMn' \
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVN,_\$s8Dispatch0A4DataV10FoundationE6RegionVN' \
@@ -547,6 +549,18 @@ build_arch() {
         "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
         -o "$objdir/EdenFoundationCotEditor2P8.o"
 
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
+        -module-name Foundation -import-underlying-module \
+        -I "$swift_sys" \
+        -I "$combine_mod" \
+        -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c -primary-file "$SRC_DIR/Foundation/EdenFoundationCotEditor3P8.swift" \
+        "$SRC_DIR/Foundation/EdenFoundationCotEditor1P8.swift" \
+        "$SRC_DIR/Foundation/EdenFoundationCotEditor2P8.swift" \
+        "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
+        -o "$objdir/EdenFoundationCotEditor3P8.o"
+
     local fdn_extra_objs=""
     if [ -f "$fdn_dir/EdenFoundationBridgeExtra.o" ]; then
         fdn_extra_objs="$fdn_dir/EdenFoundationBridgeExtra.o"
@@ -568,7 +582,8 @@ build_arch() {
         "$objdir/EdenFoundationIndexSetP7.o" \
         "$objdir/EdenFoundationAsyncWSP8.o" \
         "$objdir/EdenFoundationCotEditor1P8.o" \
-        "$objdir/EdenFoundationCotEditor2P8.o"
+        "$objdir/EdenFoundationCotEditor2P8.o" \
+        "$objdir/EdenFoundationCotEditor3P8.o"
 
     relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
 
@@ -1173,7 +1188,18 @@ build_arch() {
         '_$s10Foundation19AttributedStringKeyP20inheritedByAddedTextSbvgZTq' \
         '_$s10Foundation19AttributedStringKeyP22invalidationConditionsShyAA0bC0V30AttributeInvalidationConditionVGSgvgZTq' \
         '_$s10Foundation18IntegerFormatStyleVMn' \
-        '_$s10Foundation18IntegerFormatStyleVyxGAA0cD0AAMc'
+        '_$s10Foundation18IntegerFormatStyleVyxGAA0cD0AAMc' \
+        '_$s10Foundation17URLResourceValuesV10isReadableSbSgvg' \
+        '_$s10Foundation3URLV20applicationDirectoryACvgZ' \
+        '_$s10Foundation12CharacterSetV21punctuationCharactersACvgZ' \
+        '_$s10Foundation12CharacterSetVs0C7AlgebraAAMc' \
+        '_$s10Foundation19PropertyListEncoderC12outputFormatSo010NSPropertycF0VvsTj' \
+        '_$s10Foundation11JSONDecoderC7Combine15TopLevelDecoderAAMc' \
+        '_$s10Foundation11JSONEncoderC7Combine15TopLevelEncoderAAMc' \
+        '_$s10Foundation15AffineTransformVMa' \
+        '_$s10Foundation16RecoverableErrorMp' \
+        '_$s10Foundation6LocaleV8LanguageV17maximalIdentifierSSvg' \
+        '_$sSo9NSRunLoopC7Combine9Scheduler10FoundationMc'
     do
         if ! nm -gU "$eden_fdn_fw" | grep -qF " $sym"; then
             echo "FAIL: [$arch] Foundation.framework missing $sym" >&2

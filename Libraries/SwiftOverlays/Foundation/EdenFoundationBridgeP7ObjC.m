@@ -377,6 +377,77 @@ int eden_charset_is_superset(long h1, long h2) {
         cs1, sel_registerName("isSupersetOfSet:"), cs2) ? 1 : 0;
 }
 
+long eden_charset_register_nscharset(id nsCharset) {
+    return eden_charset_register(nsCharset);
+}
+
+int eden_charset_contains_scalar(long handle, uint32_t scalar) {
+    id cs = eden_charset_lookup_borrowed(handle);
+    if (!cs) return 0;
+    SEL longSel = sel_registerName("longCharacterIsMember:");
+    if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(cs, sel_registerName("respondsToSelector:"), longSel)) {
+        return ((BOOL (*)(id, SEL, uint32_t))objc_msgSend)(cs, longSel, scalar) ? 1 : 0;
+    }
+    if (scalar <= 0xFFFF) {
+        return ((BOOL (*)(id, SEL, uint16_t))objc_msgSend)(
+            cs, sel_registerName("characterIsMember:"), (uint16_t)scalar) ? 1 : 0;
+    }
+    return 0;
+}
+
+typedef struct {
+    unsigned long location;
+    unsigned long length;
+} EdenNSRange;
+
+id eden_nsindexset_create_from_ranges(const unsigned long *locs, const unsigned long *lens, size_t count) {
+    if (!locs || !lens || count == 0) {
+        Class cls = objc_getClass("NSIndexSet");
+        if (!cls) return nil;
+        id allocObj = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("alloc"));
+        return ((id (*)(id, SEL))objc_msgSend)(allocObj, sel_registerName("init"));
+    }
+    if (count == 1) {
+        Class cls = objc_getClass("NSIndexSet");
+        if (!cls) return nil;
+        EdenNSRange r = { locs[0], lens[0] };
+        id allocObj = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("alloc"));
+        return ((id (*)(id, SEL, EdenNSRange))objc_msgSend)(
+            allocObj, sel_registerName("initWithIndexesInRange:"), r);
+    }
+    Class mutCls = objc_getClass("NSMutableIndexSet");
+    if (!mutCls) return nil;
+    id allocMut = ((id (*)(id, SEL))objc_msgSend)((id)mutCls, sel_registerName("alloc"));
+    id mut = ((id (*)(id, SEL))objc_msgSend)(allocMut, sel_registerName("init"));
+    if (!mut) return nil;
+    SEL addSel = sel_registerName("addIndexesInRange:");
+    for (size_t i = 0; i < count; i++) {
+        if (lens[i] == 0) continue;
+        EdenNSRange r = { locs[i], lens[i] };
+        ((void (*)(id, SEL, EdenNSRange))objc_msgSend)(mut, addSel, r);
+    }
+    id immutable = ((id (*)(id, SEL))objc_msgSend)(mut, sel_registerName("copy"));
+    objc_release(mut);
+    return immutable;
+}
+
+size_t eden_nsindexset_copy_ranges(id nsIndexSet, unsigned long *outLocs, unsigned long *outLens, size_t cap) {
+    if (!nsIndexSet) return 0;
+    __block size_t total = 0;
+    void (^enumerator)(EdenNSRange, BOOL *) = ^(EdenNSRange r, BOOL *stop) {
+        (void)stop;
+        if (r.length == 0) return;
+        if (outLocs && outLens && total < cap) {
+            outLocs[total] = r.location;
+            outLens[total] = r.length;
+        }
+        total++;
+    };
+    ((void (*)(id, SEL, void (^)(EdenNSRange, BOOL *)))objc_msgSend)(
+        nsIndexSet, sel_registerName("enumerateRangesUsingBlock:"), enumerator);
+    return total;
+}
+
 static id eden_swift_objectForKeyedSubscript(id self, SEL _cmd, id key) {
     (void)_cmd;
     id val = ((id (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("objectForKey:"), key);

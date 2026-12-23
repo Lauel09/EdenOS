@@ -198,6 +198,8 @@ done
 if [ "\$is_fdn_link" -eq 1 ]; then
     exec "$cc_wrap" "\$@" \
         "$sysroot/usr/lib/swift/libswift_Concurrency.dylib" \
+        "$sysroot/usr/lib/swift/libswiftCoreFoundation.dylib" \
+        "$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Combine" \
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVMa,_\$s8Dispatch0A4DataV10FoundationE6RegionVMa' \
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVMn,_\$s8Dispatch0A4DataV10FoundationE6RegionVMn' \
         '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVN,_\$s8Dispatch0A4DataV10FoundationE6RegionVN' \
@@ -289,7 +291,10 @@ build_arch() {
     # If the target sysroot's libswift_StringProcessing.dylib lacks RegexWordBoundaryKind.simple
     # (as on arm64), substitute an out-of-tree RegexPatternCache.swift that avoids calling
     # wordBoundaryKind(.simple) / ignoresCase() while leaving swift-foundation untouched.
-    local use_fe_rsp="$fe_rsp"
+    # Also substitute EdenFoundationBridge.swift so CharacterSet.contains(_:) delegates
+    # non-whitespace/newline handles to eden_charset_contains_scalar in EdenFoundationBridgeP7ObjC.m.
+    cp -f "$fe_rsp" "$objdir/fe_files.rsp"
+    local use_fe_rsp="$objdir/fe_files.rsp"
     if ! nm -gU "$swift_sys/libswift_StringProcessing.dylib" 2>/dev/null | grep -qF '_$s17_StringProcessing21RegexWordBoundaryKindV6simpleACvgZ'; then
         cat > "$objdir/RegexPatternCache.swift" << 'REGEX_EOF'
 struct RegexPatternCache: @unchecked Sendable {
@@ -316,8 +321,129 @@ struct RegexPatternCache: @unchecked Sendable {
     }
 }
 REGEX_EOF
-        sed "s|.*/RegexPatternCache\.swift|$objdir/RegexPatternCache.swift|" "$fe_rsp" > "$objdir/fe_files.rsp"
-        use_fe_rsp="$objdir/fe_files.rsp"
+        sed "s|.*/RegexPatternCache\.swift|$objdir/RegexPatternCache.swift|" "$use_fe_rsp" > "$use_fe_rsp.tmp"
+        mv -f "$use_fe_rsp.tmp" "$use_fe_rsp"
+    fi
+    if [ -f "$SWIFT_SRC/overlay-src/EdenFoundationBridge.swift" ]; then
+        cat > "$objdir/EdenFoundationBridge.swift" << 'BRIDGE_EOF'
+import Darwin
+
+@_silgen_name("eden_nsstring_from_utf8")
+internal func _eden_nsstring_from_utf8(_ utf8: UnsafePointer<UInt8>, _ len: Int) -> AnyObject
+
+@_silgen_name("eden_nsstring_utf8_bytes")
+internal func _eden_nsstring_utf8_bytes(_ str: AnyObject, _ outLen: UnsafeMutablePointer<Int>) -> UnsafePointer<CChar>
+
+@_silgen_name("eden_nsurl_from_file_path")
+internal func _eden_nsurl_from_file_path(_ utf8: UnsafePointer<UInt8>, _ len: Int, _ isDir: Int32) -> AnyObject
+
+@_silgen_name("eden_nserror_code")
+internal func _eden_nserror_code(_ err: AnyObject) -> Int
+
+@_silgen_name("eden_nserror_domain")
+internal func _eden_nserror_domain(_ err: AnyObject) -> AnyObject?
+
+@_silgen_name("eden_charset_contains_scalar")
+internal func _eden_charset_contains_scalar(_ handle: Int, _ scalar: UInt32) -> Int32
+
+public struct CharacterSet: Equatable, Hashable, Sendable {
+    internal let _kind: Int
+    internal init(_kind: Int) { self._kind = _kind }
+    public static var whitespaces: CharacterSet { CharacterSet(_kind: 1) }
+    public static var newlines: CharacterSet { CharacterSet(_kind: 2) }
+    public static var whitespacesAndNewlines: CharacterSet { CharacterSet(_kind: 3) }
+    public func contains(_ scalar: Unicode.Scalar) -> Bool {
+        let v = scalar.value
+        let isWS = (v == 0x20 || v == 0x09 || v == 0x0B || v == 0x0C)
+        let isNL = (v == 0x0A || v == 0x0D || v == 0x85 || v == 0x2028 || v == 0x2029)
+        switch _kind {
+        case 1: return isWS
+        case 2: return isNL
+        case 3: return isWS || isNL
+        default: return _eden_charset_contains_scalar(_kind, v) != 0
+        }
+    }
+}
+
+extension String {
+    public func trimmingCharacters(in set: CharacterSet) -> String {
+        var scalars = Array(self.unicodeScalars)
+        while let first = scalars.first, set.contains(first) { scalars.removeFirst() }
+        while let last = scalars.last, set.contains(last) { scalars.removeLast() }
+        return String(String.UnicodeScalarView(scalars))
+    }
+}
+
+public struct _EdenBridgedNSError: Error, CustomStringConvertible {
+    public let domain: String
+    public let code: Int
+    public var description: String { "\(domain)(\(code))" }
+}
+
+@_silgen_name("$s10Foundation22_convertNSErrorToErrorys0E0_pSo0C0CSgF")
+public func _eden_convertNSErrorToError(_ error: AnyObject?) -> Error {
+    guard let err = error else { return _EdenBridgedNSError(domain: "NSCocoaErrorDomain", code: 0) }
+    let code = _eden_nserror_code(err)
+    var domain = "NSCocoaErrorDomain"
+    if let domObj = _eden_nserror_domain(err) {
+        var len = 0
+        let cstr = _eden_nsstring_utf8_bytes(domObj, &len)
+        domain = String(cString: cstr)
+    }
+    return _EdenBridgedNSError(domain: domain, code: code)
+}
+
+extension URL {
+    @_silgen_name("$s10Foundation3URLV19_bridgeToObjectiveCSo5NSURLCyF")
+    public func _eden_url_bridgeToObjectiveC() -> AnyObject {
+        let p = self.path
+        return p.utf8.withContiguousStorageIfAvailable { buf in
+            _eden_nsurl_from_file_path(buf.baseAddress!, buf.count, self.hasDirectoryPath ? 1 : 0)
+        } ?? {
+            let bytes = Array(p.utf8)
+            return bytes.withUnsafeBufferPointer { buf in
+                _eden_nsurl_from_file_path(buf.baseAddress!, buf.count, self.hasDirectoryPath ? 1 : 0)
+            }
+        }()
+    }
+}
+
+// String._bridgeToObjectiveC() -> NSString
+@_silgen_name("$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF")
+public func _eden_string_bridgeToObjectiveC(_ s: String) -> AnyObject {
+    let bytes = Array(s.utf8)
+    if bytes.isEmpty {
+        var zero: UInt8 = 0
+        return _eden_nsstring_from_utf8(&zero, 0)
+    }
+    return bytes.withUnsafeBufferPointer { buf in
+        _eden_nsstring_from_utf8(buf.baseAddress!, buf.count)
+    }
+}
+
+// String._unconditionallyBridgeFromObjectiveC(_ source: NSString?) -> String
+@_silgen_name("$sSS10FoundationE36_unconditionallyBridgeFromObjectiveCySSSo8NSStringCSgFZ")
+public func _eden_string_unconditionallyBridgeFromObjectiveC(_ source: AnyObject?) -> String {
+    guard let obj = source else { return "" }
+    var len = 0
+    let cstr = _eden_nsstring_utf8_bytes(obj, &len)
+    return String(cString: cstr)
+}
+
+extension Data {
+    @_silgen_name("$s10Foundation4DataV10contentsOf7optionsAcA3URLVh_So20NSDataReadingOptionsVtKcfC")
+    public init(_eden_contentsOf url: borrowing URL, options: UInt) throws {
+        try self.init(contentsOf: url, options: Data.ReadingOptions(rawValue: options))
+    }
+
+    @_silgen_name("$s10Foundation4DataV5write2to7optionsyAA3URLV_So20NSDataWritingOptionsVtKF")
+    public func _eden_write(to url: borrowing URL, options: UInt) throws {
+        try self.write(to: url, options: Data.WritingOptions(rawValue: options))
+    }
+}
+BRIDGE_EOF
+        sed "s|.*/EdenFoundationBridge\.swift|$objdir/EdenFoundationBridge.swift|" "$use_fe_rsp" > "$use_fe_rsp.tmp"
+        mv -f "$use_fe_rsp.tmp" "$use_fe_rsp"
     fi
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -whole-module-optimization -parse-as-library -enable-library-evolution \
@@ -398,6 +524,19 @@ REGEX_EOF
         "$SRC_DIR/EdenFoundationOverlayP7.swift" \
         -o "$objdir/EdenFoundationCotEditor2P8.o"
 
+    local combine_mod="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Modules"
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
+        -module-name Foundation -import-underlying-module \
+        -I "$swift_sys" \
+        -I "$combine_mod" \
+        -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c -primary-file "$SRC_DIR/EdenFoundationCotEditor3P8.swift" \
+        "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
+        "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \
+        "$SRC_DIR/EdenFoundationOverlayP7.swift" \
+        -o "$objdir/EdenFoundationCotEditor3P8.o"
+
     local fdn_extra_objs=""
     if [ -f "$SWIFT_SRC/overlay-src/EdenFoundationBridgeExtra.swift" ]; then
         "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
@@ -429,7 +568,8 @@ REGEX_EOF
         "$objdir/EdenFoundationIndexSetP7.o" \
         "$objdir/EdenFoundationAsyncWSP8.o" \
         "$objdir/EdenFoundationCotEditor1P8.o" \
-        "$objdir/EdenFoundationCotEditor2P8.o"
+        "$objdir/EdenFoundationCotEditor2P8.o" \
+        "$objdir/EdenFoundationCotEditor3P8.o"
 
     relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
 
@@ -558,7 +698,18 @@ REGEX_EOF
         '_$s10Foundation19AttributedStringKeyP20inheritedByAddedTextSbvgZTq' \
         '_$s10Foundation19AttributedStringKeyP22invalidationConditionsShyAA0bC0V30AttributeInvalidationConditionVGSgvgZTq' \
         '_$s10Foundation18IntegerFormatStyleVMn' \
-        '_$s10Foundation18IntegerFormatStyleVyxGAA0cD0AAMc'
+        '_$s10Foundation18IntegerFormatStyleVyxGAA0cD0AAMc' \
+        '_$s10Foundation17URLResourceValuesV10isReadableSbSgvg' \
+        '_$s10Foundation3URLV20applicationDirectoryACvgZ' \
+        '_$s10Foundation12CharacterSetV21punctuationCharactersACvgZ' \
+        '_$s10Foundation12CharacterSetVs0C7AlgebraAAMc' \
+        '_$s10Foundation19PropertyListEncoderC12outputFormatSo010NSPropertycF0VvsTj' \
+        '_$s10Foundation11JSONDecoderC7Combine15TopLevelDecoderAAMc' \
+        '_$s10Foundation11JSONEncoderC7Combine15TopLevelEncoderAAMc' \
+        '_$s10Foundation15AffineTransformVMa' \
+        '_$s10Foundation16RecoverableErrorMp' \
+        '_$s10Foundation6LocaleV8LanguageV17maximalIdentifierSSvg' \
+        '_$sSo9NSRunLoopC7Combine9Scheduler10FoundationMc'
     do
         if ! nm -gU "$eden_fdn_fw" | grep -qF " $sym"; then
             echo "FAIL: [$arch] Foundation.framework missing $sym" >&2

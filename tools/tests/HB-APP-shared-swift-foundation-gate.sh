@@ -419,7 +419,69 @@ verify_25_symbols() {
         '_$sSS10FoundationE11_charactersSSAA16AttributedStringV13CharacterViewV_tcfC' \
         '_$sSS10FoundationEySSs5SliceVyAA16AttributedStringV13CharacterViewVGcfC' \
         '_$sSn10FoundationAA16AttributedStringV5IndexVRszrlE_2inSnyAEGSgSo8_NSRangeV_qd__tcAA0bC8ProtocolRd__lufC' \
-        '_$sSn10FoundationAA16AttributedStringV5IndexVRszrlE_2inSnyAEGSgqd___qd_0_tcSXRd__AA0bC8ProtocolRd_0_SSADV5BoundRtd__r0_lufC'
+        '_$sSn10FoundationAA16AttributedStringV5IndexVRszrlE_2inSnyAEGSgqd___qd_0_tcSXRd__AA0bC8ProtocolRd_0_SSADV5BoundRtd__r0_lufC' \
+        '_$s10Foundation17URLResourceValuesV10isReadableSbSgvg' \
+        '_$s10Foundation17URLResourceValuesV10isWritableSbSgvg' \
+        '_$s10Foundation17URLResourceValuesV11isAliasFileSbSgvg' \
+        '_$s10Foundation17URLResourceValuesV12creationDateAA0E0VSgvg' \
+        '_$s10Foundation17URLResourceValuesV12isExecutableSbSgvg' \
+        '_$s10Foundation17URLResourceValuesV15isUserImmutableSbSgvg' \
+        '_$s10Foundation17URLResourceValuesV23contentModificationDateAA0F0VSgvg' \
+        '_$s10Foundation17URLResourceValuesV4nameSSSgvg' \
+        '_$s10Foundation17URLResourceValuesV8isHiddenSbSgvg' \
+        '_$s10Foundation3URLV12bookmarkData7options30includingResourceValuesForKeys10relativeToAA0D0VSo28NSURLBookmarkCreationOptionsV_ShySo16NSURLResourceKeyaGSgACSgtKF' \
+        '_$s10Foundation3URLV20applicationDirectoryACvgZ' \
+        '_$s10Foundation3URLV20resolvingAliasFileAt7optionsA2Ch_So30NSURLBookmarkResolutionOptionsVtKcfC' \
+        '_$s10Foundation3URLV25removeCachedResourceValue6forKeyySo013NSURLResourceH0a_tF' \
+        '_$s10Foundation3URLV27applicationSupportDirectoryACvgZ' \
+        '_$s10Foundation3URLV35stopAccessingSecurityScopedResourceyyF' \
+        '_$s10Foundation3URLV36startAccessingSecurityScopedResourceSbyF' \
+        '_$s10Foundation3URLV3for2in14appropriateFor6createACSo21NSSearchPathDirectoryV_So0hI10DomainMaskVACSgSbtKcfC' \
+        '_$s10Foundation12CharacterSetV21punctuationCharactersACvgZ' \
+        '_$s10Foundation12CharacterSetVs0C7AlgebraAAMc' \
+        '_$sSS10FoundationE13localizedName2ofS2SAAE8EncodingV_tFZ' \
+        '_$sSS10FoundationE24availableStringEncodingsSaySSAAE8EncodingVGvgZ' \
+        '_$sSs10FoundationE19_bridgeToObjectiveCSo8NSStringCyF' \
+        '_$sSy10FoundationE13lengthOfBytes5usingSiSSAAE8EncodingV_tF' \
+        '_$sSy10FoundationE14canBeConverted2toSbSSAAE8EncodingV_tF' \
+        '_$sSy10FoundationE17applyingTransform_7reverseSSSgSo08NSStringC0a_SbtF' \
+        '_$sSy10FoundationE18localizedUppercaseSSvg' \
+        '_$sSy10FoundationE18localizedUppercaseSSvpMV' \
+        '_$sSy10FoundationE20localizedCapitalizedSSvg' \
+        '_$sSy10FoundationE20localizedCapitalizedSSvpMV' \
+        '_$sSy10FoundationE40decomposedStringWithCompatibilityMappingSSvg' \
+        '_$sSy10FoundationE41precomposedStringWithCompatibilityMappingSSvg' \
+        '_$s10Foundation4DataV11referencingACSo6NSDataCh_tcfC' \
+        '_$s10Foundation4DataV34_conditionallyBridgeFromObjectiveC_6resultSbSo6NSDataC_ACSgztFZ' \
+        '_$s10Foundation19PropertyListEncoderC12outputFormatSo010NSPropertycF0VvsTj' \
+        '_$s10Foundation11JSONDecoderC7Combine15TopLevelDecoderAAMc' \
+        '_$s10Foundation11JSONEncoderC7Combine15TopLevelEncoderAAMc' \
+        '_$s10Foundation15AffineTransformV14translationByX3byYAC12CoreGraphics7CGFloatV_AHtcfC' \
+        '_$s10Foundation15AffineTransformV19_bridgeToObjectiveCSo08NSAffineC0CyF' \
+        '_$s10Foundation15AffineTransformVMa' \
+        '_$s10Foundation16RecoverableErrorMp' \
+        '_$s10Foundation16RecoverableErrorP15attemptRecovery11optionIndex13resultHandlerySi_ySbctFTq' \
+        '_$s10Foundation16RecoverableErrorP15attemptRecovery11optionIndexSbSi_tFTq' \
+        '_$s10Foundation16RecoverableErrorP15recoveryOptionsSaySSGvgTq' \
+        '_$s10Foundation16RecoverableErrorPAAE15attemptRecovery11optionIndex13resultHandlerySi_ySbctF' \
+        '_$s10Foundation16RecoverableErrorPs0C0Tb' \
+        '_$s10Foundation6LocaleV8LanguageV12languageCodeAC0cE0VSgvg' \
+        '_$s10Foundation6LocaleV8LanguageV17maximalIdentifierSSvg' \
+        '_$sSo7NSCoderC10FoundationE12decodeObject2of6forKeyxSgxm_SStSo8NSObjectCRbzSo8NSCodingRzlF' \
+        '_$sSo7NSCoderC10FoundationE20decodeArrayOfObjects7ofClass6forKeySayxGSgxm_SStSo8NSObjectCRbzSo14NSSecureCodingRzlF' \
+        '_$sSo8_NSRangeV10FoundationE19_bridgeToObjectiveCSo7NSValueCyF' \
+        '_$sSo8_NSRangeV10FoundationE34_conditionallyBridgeFromObjectiveC_6resultSbSo7NSValueC_ABSgztFZ' \
+        '_$sSo8_NSRangeVSH10FoundationMc' \
+        '_$sSo9NSDecimala10FoundationE14integerLiteralABSi_tcfC' \
+        '_$sSo9NSDecimala10FoundationE1moiyA2B_ABtFZ' \
+        '_$sSo9NSDecimala10FoundationEyABSicfC' \
+        '_$s10Foundation3powySo9NSDecimalaAD_SitF' \
+        '_$sSo9NSRunLoopC10FoundationE16SchedulerOptionsVMa' \
+        '_$sSo9NSRunLoopC10FoundationE16SchedulerOptionsVMn' \
+        '_$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideV14integerLiteralAGSd_tcfC' \
+        '_$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideV7secondsyAGSdFZ' \
+        '_$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideVMa' \
+        '_$sSo9NSRunLoopC7Combine9Scheduler10FoundationMc'
     do
         if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
             gate_info "[$_check_arch] MISSING symbol: $_sym"
@@ -427,7 +489,7 @@ verify_25_symbols() {
         fi
     done
     [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
-    gate_info "[$_check_arch] All 328 target symbols exported in $_fw"
+    gate_info "[$_check_arch] All 390 target symbols exported in $_fw"
 }
 
 find_qemu() {
