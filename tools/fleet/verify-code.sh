@@ -11,7 +11,13 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+_BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$_BREW_PREFIX" ] && command -v brew >/dev/null 2>&1; then
+    _BREW_PREFIX=$(brew --prefix 2>/dev/null || true)
+elif [ -z "$_BREW_PREFIX" ] && [ -x /opt/homebrew/bin/brew ]; then # probe
+    _BREW_PREFIX=$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+fi
+export PATH="${_BREW_PREFIX:+$_BREW_PREFIX/bin:}/usr/local/bin:$PATH"
 
 usage() {
     cat <<'EOF'

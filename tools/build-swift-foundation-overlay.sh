@@ -114,6 +114,20 @@ relink_foundation_framework() {
 
     local bmake_bin
     bmake_bin="${BMAKE:-$(command -v bmake || true)}"
+    if [ -z "$bmake_bin" ]; then
+        local _brew_pfx="${HOMEBREW_PREFIX:-}"
+        if [ -z "$_brew_pfx" ] && command -v brew >/dev/null 2>&1; then
+            _brew_pfx=$(brew --prefix 2>/dev/null || true)
+        elif [ -z "$_brew_pfx" ] && [ -x /opt/homebrew/bin/brew ]; then # probe
+            _brew_pfx=$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+        fi
+        for _d in ${_brew_pfx:+"$_brew_pfx/bin"} /usr/local/bin /usr/bin; do
+            if [ -x "$_d/bmake" ]; then
+                bmake_bin="$_d/bmake"
+                break
+            fi
+        done
+    fi
     [ -n "$bmake_bin" ] && [ -x "$bmake_bin" ] || { echo "FAIL: bmake not found in PATH (set BMAKE)" >&2; exit 1; }
 
     local bmake_arch target_triple eden_sdkroot
@@ -240,6 +254,10 @@ exec "$cc_wrap" "\$@"
 EOF
     chmod +x "$fdn_cc_wrap"
 
+    local host_cc host_cxx
+    host_cc=$(eden_find_host_clang)
+    host_cxx=$(eden_find_host_clangxx)
+
     echo "==> [build-swift-foundation-overlay][$arch] Relinking Foundation.framework with Swift Foundation payload"
     acquire_lock
     trap release_lock EXIT
@@ -255,8 +273,8 @@ EOF
         EDEN_SDKROOT="$eden_sdkroot" \
         MAKEOBJDIRPREFIX="$makeobjdirprefix" \
         SWIFT_FDN_PAYLOAD="$payload_archive" \
-        HOST_CC=/usr/bin/clang \
-        HOST_CXX=/usr/bin/clang++ \
+        HOST_CC="$host_cc" \
+        HOST_CXX="$host_cxx" \
         SKIP_STAGE_DEPS=1 \
         TOP_SUBDIR=Frameworks \
         FMWK_SUBDIR=Foundation \
@@ -321,7 +339,9 @@ build_arch() {
     # wordBoundaryKind(.simple) / ignoresCase() while leaving swift-foundation untouched.
     # Also substitute EdenFoundationBridge.swift so CharacterSet.contains(_:) delegates
     # non-whitespace/newline handles to eden_charset_contains_scalar in EdenFoundationBridgeP7ObjC.m.
-    cp -f "$fe_rsp" "$objdir/fe_files.rsp"
+    # Rewrite any stale absolute swift-src prefix in fe_files.rsp to the current $SWIFT_SRC
+    # so a relocated build tree or fresh clone compiles cleanly.
+    sed "s|^\"[^\"]*/swift-src/|\"$SWIFT_SRC/|" "$fe_rsp" > "$objdir/fe_files.rsp"
     local use_fe_rsp="$objdir/fe_files.rsp"
     if ! nm -gU "$swift_sys/libswift_StringProcessing.dylib" 2>/dev/null | grep -qF '_$s17_StringProcessing21RegexWordBoundaryKindV6simpleACvgZ'; then
         cat > "$objdir/RegexPatternCache.swift" << 'REGEX_EOF'

@@ -7,11 +7,19 @@
 #
 # Usage: HB-P1-LIVE-56-loginwindow-relmouse-gate.sh [--arch arm64] [--scale 1|2]
 set -eu
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+# Probe Homebrew prefix portably without hardcoding /opt/homebrew
+_BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$_BREW_PREFIX" ] && command -v brew >/dev/null 2>&1; then
+    _BREW_PREFIX=$(brew --prefix 2>/dev/null || true)
+elif [ -z "$_BREW_PREFIX" ] && [ -x /opt/homebrew/bin/brew ]; then # probe
+    _BREW_PREFIX=$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+fi
+export PATH="${_BREW_PREFIX:+$_BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
-BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-COORD="$ROOT/../coord"
+BUILD="${EDEN_BUILD_DIR:-$(CDPATH= cd -- "$ROOT/../build" && pwd -P)}"
+COORD="${EDEN_COORD_DIR:-$ROOT/../coord}"
+ARCH="arm64"
 SCALE=2
 
 die() { echo "HB-P1-LIVE-56 FAIL: $*" >&2; exit 1; }
@@ -45,9 +53,9 @@ clang -std=c17 -Wall -Wextra -Werror -fsanitize=address,undefined -O1 \
     -I"$ROOT/include" "$UNIT_SRC" -lm -o "$T/p1_live56_relmouse_test"
 "$T/p1_live56_relmouse_test"
 
-echo "=== [2/3] Preparing login-screen arm64 image (scale=${SCALE}x, virtio-mouse-pci) ==="
-SYS="$BUILD/sysroot-arm64"
-[ -f "$SYS/System/Library/CoreServices/loginwindow" ] || die "missing arm64 loginwindow in $SYS"
+echo "=== [2/3] Preparing login-screen ${ARCH} image (scale=${SCALE}x, virtio-mouse-pci) ==="
+SYS="${EDEN_SYSROOT_ARM64:-${EDEN_SYSROOT:-$BUILD/sysroot-$ARCH}}"
+[ -f "$SYS/System/Library/CoreServices/loginwindow" ] || die "missing ${ARCH} loginwindow in $SYS"
 IMG="$T/img"
 RES=2560x1600
 [ "$SCALE" = 2 ] || RES=1280x800

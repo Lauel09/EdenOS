@@ -13,7 +13,14 @@
 #   sh tools/tests/desktop-e2e/verify-harness.sh [--arch arm64|amd64|both]
 set -eu
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+# Probe Homebrew prefix portably without hardcoding /opt/homebrew
+_BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$_BREW_PREFIX" ] && command -v brew >/dev/null 2>&1; then
+    _BREW_PREFIX=$(brew --prefix 2>/dev/null || true)
+elif [ -z "$_BREW_PREFIX" ] && [ -x /opt/homebrew/bin/brew ]; then # probe
+    _BREW_PREFIX=$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+fi
+export PATH="${_BREW_PREFIX:+$_BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 ARCH_MODE="both"
 while [ "$#" -gt 0 ]; do
@@ -36,7 +43,7 @@ ROOT=$(CDPATH= cd -- "$HARNESS_DIR/../../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 CACHE_DIR="$BUILD/desktop-e2e-cache"
-X86_ALLOW="/Users/ariya/eden-os/fleet/x86-boot-allowed"
+X86_ALLOW="${EDEN_X86_ALLOW:-$ROOT/../fleet/x86-boot-allowed}"
 PY="/usr/bin/python3"
 WORK=$(mktemp -d "/tmp/eden-desktop-e2e-harness.XXXXXX")
 
@@ -168,11 +175,41 @@ run_qemu_smoke() {
     rm -f "${QB}.in" "${QB}.out"
     mkfifo "${QB}.in" "${QB}.out"
 
+find_qemu() {
+    _bin="$1"
+    if command -v "$_bin" >/dev/null 2>&1; then
+        command -v "$_bin"
+        return 0
+    fi
+    for _dir in ${_BREW_PREFIX:+"$_BREW_PREFIX/bin"} /usr/local/bin /usr/bin; do
+        if [ -x "$_dir/$_bin" ]; then
+            printf '%s\n' "$_dir/$_bin"
+            return 0
+        fi
+    done
+    echo "verify-harness FAIL: QEMU binary not found: $_bin" >&2
+    return 1
+}
+
+find_edk2() {
+    _fd="$1"
+    for _dir in ${_BREW_PREFIX:+"$_BREW_PREFIX/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
+        if [ -f "$_dir/$_fd" ]; then
+            printf '%s\n' "$_dir/$_fd"
+            return 0
+        fi
+    done
+    echo "verify-harness FAIL: EDK2 firmware not found: $_fd" >&2
+    return 1
+}
+
     if [ "$_arch" = "arm64" ]; then
         TIMEOUT_S="${E2E_SMOKE_TIMEOUT_ARM64:-180}"
-        set -- /opt/homebrew/bin/qemu-system-aarch64 \
+        _qemu_bin=$(find_qemu qemu-system-aarch64) || return 1
+        _edk2_fd=$(find_edk2 edk2-aarch64-code.fd) || return 1
+        set -- "$_qemu_bin" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
-            -bios /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+            -bios "$_edk2_fd" \
             -device virtio-gpu-pci \
             -device virtio-keyboard-pci,id=vkbd \
             -device virtio-tablet-pci,id=vtab \
@@ -186,7 +223,9 @@ run_qemu_smoke() {
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     else
         TIMEOUT_S="${E2E_SMOKE_TIMEOUT_AMD64:-420}"
-        set -- /opt/homebrew/bin/qemu-system-x86_64 \
+        _qemu_bin=$(find_qemu qemu-system-x86_64) || return 1
+        _edk2_fd=$(find_edk2 edk2-x86_64-code.fd) || return 1
+        set -- "$_qemu_bin" \
             -M q35 -cpu Penryn -m 2G -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \
             -device virtio-rng-pci \
@@ -196,7 +235,7 @@ run_qemu_smoke() {
             -chardev "pipe,id=qmp0,path=$QB" -mon chardev=qmp0,mode=control \
             -drive "file=$_out/smoke.esp.img,format=raw,file.locking=off" \
             -drive "file=$_out/smoke.hfs.img,format=raw,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd" \
+            -drive "if=pflash,format=raw,readonly=on,file=$_edk2_fd" \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     fi
 
