@@ -28,12 +28,22 @@
 #include <string.h>
 
 #include "eden_vkmetal.h"
+#import "MTLShaderCompiler.h"
 
 /* ------------------------------------------------------------------------- */
 /* Helpers                                                                   */
 /* ------------------------------------------------------------------------- */
 
+static int eden_mtl_trace(void) {
+    static int cached = -1;
+    if (cached < 0) cached = (getenv("EDEN_METAL_TRACE") != NULL) ? 1 : 0;
+    return cached;
+}
+
 static NSError *eden_mtl_error(NSInteger code, const char *msg) {
+    if (eden_mtl_trace()) {
+        fprintf(stderr, "[Metal.trace] error code=%ld msg=%s\n", (long)code, msg ? msg : "(null)");
+    }
     NSString *desc = msg && *msg
         ? [NSString stringWithUTF8String:msg]
         : @"Metal Vulkan/Indium error";
@@ -43,8 +53,11 @@ static NSError *eden_mtl_error(NSInteger code, const char *msg) {
 }
 
 static eden_vkm_format_t eden_mtl_to_vkm_format(MTLPixelFormat fmt) {
-    switch (fmt) {
+    switch ((NSUInteger)fmt) {
         case MTLPixelFormatR8Unorm:               return EDEN_VKM_FMT_R8_UNORM;
+        case 13: /* R8Uint */
+        case 14: /* R8Sint */                     return EDEN_VKM_FMT_R8_UNORM;
+        case 30: /* RG8Unorm */                   return EDEN_VKM_FMT_RGBA8_UNORM;
         case MTLPixelFormatR32Float:              return EDEN_VKM_FMT_R32_FLOAT;
         case MTLPixelFormatRGBA8Unorm:            return EDEN_VKM_FMT_RGBA8_UNORM;
         case MTLPixelFormatRGBA8Unorm_sRGB:       return EDEN_VKM_FMT_RGBA8_SRGB;
@@ -53,7 +66,9 @@ static eden_vkm_format_t eden_mtl_to_vkm_format(MTLPixelFormat fmt) {
         case MTLPixelFormatRGBA16Float:           return EDEN_VKM_FMT_RGBA16_FLOAT;
         case MTLPixelFormatRGBA32Float:           return EDEN_VKM_FMT_RGBA32_FLOAT;
         case MTLPixelFormatDepth32Float:          return EDEN_VKM_FMT_DEPTH32_FLOAT;
-        case MTLPixelFormatDepth24Unorm_Stencil8: return EDEN_VKM_FMT_DEPTH24_STENCIL8;
+        case 253: /* Stencil8 */
+        case MTLPixelFormatDepth24Unorm_Stencil8:
+        case 260: /* Depth32Float_Stencil8 */     return EDEN_VKM_FMT_DEPTH24_STENCIL8;
         default:                                  return EDEN_VKM_FMT_INVALID;
     }
 }
@@ -91,7 +106,10 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 /* Descriptor Classes                                                        */
 /* ------------------------------------------------------------------------- */
 
-@implementation MTLTextureDescriptor
+@implementation MTLTextureDescriptor {
+    MTLCPUCacheMode _cpuCacheMode;
+    BOOL _allowGPUOptimizedContents;
+}
 @synthesize textureType = _textureType;
 @synthesize pixelFormat = _pixelFormat;
 @synthesize width = _width;
@@ -103,6 +121,11 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 @synthesize resourceOptions = _resourceOptions;
 @synthesize storageMode = _storageMode;
 @synthesize usage = _usage;
+
+- (MTLCPUCacheMode)cpuCacheMode { return _cpuCacheMode; }
+- (void)setCpuCacheMode:(MTLCPUCacheMode)m { _cpuCacheMode = m; }
+- (BOOL)allowGPUOptimizedContents { return _allowGPUOptimizedContents; }
+- (void)setAllowGPUOptimizedContents:(BOOL)v { _allowGPUOptimizedContents = v; }
 
 - (instancetype)init {
     self = [super init];
@@ -118,6 +141,7 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
         _storageMode = MTLStorageModeShared;
         _resourceOptions = MTLResourceStorageModeShared;
         _usage = MTLTextureUsageShaderRead;
+        _allowGPUOptimizedContents = YES;
     }
     return self;
 }
@@ -126,12 +150,28 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
                                                        width:(NSUInteger)width
                                                       height:(NSUInteger)height
                                                    mipmapped:(BOOL)mipmapped {
-    (void)mipmapped;
     MTLTextureDescriptor *d = [[[MTLTextureDescriptor alloc] init] autorelease];
     d.textureType = MTLTextureType2D;
     d.pixelFormat = pixelFormat;
     d.width = width;
     d.height = height;
+    if (mipmapped && (width > 1 || height > 1)) {
+        NSUInteger m = width > height ? width : height;
+        NSUInteger levels = 1;
+        while (m > 1) { m >>= 1; levels++; }
+        d.mipmapLevelCount = levels;
+    }
+    return d;
+}
+
++ (MTLTextureDescriptor *)textureCubeDescriptorWithPixelFormat:(MTLPixelFormat)pixelFormat
+                                                          size:(NSUInteger)size
+                                                     mipmapped:(BOOL)mipmapped {
+    MTLTextureDescriptor *d = [self texture2DDescriptorWithPixelFormat:pixelFormat
+                                                                 width:size
+                                                                height:size
+                                                             mipmapped:mipmapped];
+    d.textureType = MTLTextureTypeCube;
     return d;
 }
 
@@ -148,13 +188,34 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     c.resourceOptions = _resourceOptions;
     c.storageMode = _storageMode;
     c.usage = _usage;
+    [c setCpuCacheMode:_cpuCacheMode];
+    [c setAllowGPUOptimizedContents:_allowGPUOptimizedContents];
     return c;
 }
 @end
 
-@implementation MTLCompileOptions
+@implementation MTLCompileOptions {
+    NSDictionary *_preprocessorMacros;
+    BOOL _preserveInvariance;
+    NSInteger _mathMode;
+    NSInteger _mathFloatingPointFunctions;
+}
 @synthesize fastMathEnabled = _fastMathEnabled;
 @synthesize languageVersion = _languageVersion;
+
+- (NSDictionary *)preprocessorMacros { return _preprocessorMacros; }
+- (void)setPreprocessorMacros:(NSDictionary *)macros {
+    if (_preprocessorMacros != macros) {
+        [_preprocessorMacros release];
+        _preprocessorMacros = [macros copy];
+    }
+}
+- (BOOL)preserveInvariance { return _preserveInvariance; }
+- (void)setPreserveInvariance:(BOOL)v { _preserveInvariance = v; }
+- (NSInteger)mathMode { return _mathMode; }
+- (void)setMathMode:(NSInteger)v { _mathMode = v; }
+- (NSInteger)mathFloatingPointFunctions { return _mathFloatingPointFunctions; }
+- (void)setMathFloatingPointFunctions:(NSInteger)v { _mathFloatingPointFunctions = v; }
 
 - (instancetype)init {
     self = [super init];
@@ -165,15 +226,33 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     return self;
 }
 
+- (void)dealloc {
+    [_preprocessorMacros release];
+    [super dealloc];
+}
+
 - (id)copyWithZone:(NSZone *)zone {
     MTLCompileOptions *c = [[[self class] allocWithZone:zone] init];
     c.fastMathEnabled = _fastMathEnabled;
     c.languageVersion = _languageVersion;
+    [c setPreprocessorMacros:_preprocessorMacros];
+    [c setPreserveInvariance:_preserveInvariance];
+    [c setMathMode:_mathMode];
+    [c setMathFloatingPointFunctions:_mathFloatingPointFunctions];
     return c;
 }
 @end
 
-@implementation MTLSamplerDescriptor
+@implementation MTLSamplerDescriptor {
+    NSUInteger _mipFilter;
+    NSUInteger _maxAnisotropy;
+    MTLCompareFunction _compareFunction;
+    float _lodMinClamp;
+    float _lodMaxClamp;
+    NSUInteger _borderColor;
+    BOOL _supportArgumentBuffers;
+    NSString *_label;
+}
 @synthesize minFilter = _minFilter;
 @synthesize magFilter = _magFilter;
 @synthesize sAddressMode = _sAddressMode;
@@ -181,17 +260,49 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 @synthesize rAddressMode = _rAddressMode;
 @synthesize normalizedCoordinates = _normalizedCoordinates;
 
+- (NSUInteger)mipFilter { return _mipFilter; }
+- (void)setMipFilter:(NSUInteger)v { _mipFilter = v; }
+- (NSUInteger)maxAnisotropy { return _maxAnisotropy; }
+- (void)setMaxAnisotropy:(NSUInteger)v { _maxAnisotropy = v; }
+- (MTLCompareFunction)compareFunction { return _compareFunction; }
+- (void)setCompareFunction:(MTLCompareFunction)v { _compareFunction = v; }
+- (float)lodMinClamp { return _lodMinClamp; }
+- (void)setLodMinClamp:(float)v { _lodMinClamp = v; }
+- (float)lodMaxClamp { return _lodMaxClamp; }
+- (void)setLodMaxClamp:(float)v { _lodMaxClamp = v; }
+- (NSUInteger)borderColor { return _borderColor; }
+- (void)setBorderColor:(NSUInteger)v { _borderColor = v; }
+- (BOOL)supportArgumentBuffers { return _supportArgumentBuffers; }
+- (void)setSupportArgumentBuffers:(BOOL)v { _supportArgumentBuffers = v; }
+- (NSString *)label { return _label; }
+- (void)setLabel:(NSString *)l {
+    if (_label != l) {
+        [_label release];
+        _label = [l copy];
+    }
+}
+
 - (instancetype)init {
     self = [super init];
     if (self) {
         _minFilter = MTLSamplerMinMagFilterNearest;
         _magFilter = MTLSamplerMinMagFilterNearest;
+        _mipFilter = 0;
+        _maxAnisotropy = 1;
         _sAddressMode = MTLSamplerAddressModeClampToEdge;
         _tAddressMode = MTLSamplerAddressModeClampToEdge;
         _rAddressMode = MTLSamplerAddressModeClampToEdge;
         _normalizedCoordinates = YES;
+        _compareFunction = MTLCompareFunctionNever;
+        _lodMinClamp = 0.0f;
+        _lodMaxClamp = 3.402823466e+38f;
     }
     return self;
+}
+
+- (void)dealloc {
+    [_label release];
+    [super dealloc];
 }
 
 - (id)copyWithZone:(NSZone *)zone {
@@ -202,6 +313,14 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     c.tAddressMode = _tAddressMode;
     c.rAddressMode = _rAddressMode;
     c.normalizedCoordinates = _normalizedCoordinates;
+    [c setMipFilter:_mipFilter];
+    [c setMaxAnisotropy:_maxAnisotropy];
+    [c setCompareFunction:_compareFunction];
+    [c setLodMinClamp:_lodMinClamp];
+    [c setLodMaxClamp:_lodMaxClamp];
+    [c setBorderColor:_borderColor];
+    [c setSupportArgumentBuffers:_supportArgumentBuffers];
+    [c setLabel:_label];
     return c;
 }
 @end
@@ -441,14 +560,54 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 }
 @end
 
-@implementation MTLRenderPipelineColorAttachmentDescriptor
+@implementation MTLRenderPipelineColorAttachmentDescriptor {
+    NSUInteger _writeMask;
+    NSUInteger _rgbBlendOperation;
+    NSUInteger _alphaBlendOperation;
+    NSUInteger _sourceRGBBlendFactor;
+    NSUInteger _destinationRGBBlendFactor;
+    NSUInteger _sourceAlphaBlendFactor;
+    NSUInteger _destinationAlphaBlendFactor;
+}
 @synthesize pixelFormat = _pixelFormat;
 @synthesize blendingEnabled = _blendingEnabled;
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _writeMask = 0xF;
+        _sourceRGBBlendFactor = 1;
+        _sourceAlphaBlendFactor = 1;
+    }
+    return self;
+}
+
+- (NSUInteger)writeMask { return _writeMask; }
+- (void)setWriteMask:(NSUInteger)v { _writeMask = v; }
+- (NSUInteger)rgbBlendOperation { return _rgbBlendOperation; }
+- (void)setRgbBlendOperation:(NSUInteger)v { _rgbBlendOperation = v; }
+- (NSUInteger)alphaBlendOperation { return _alphaBlendOperation; }
+- (void)setAlphaBlendOperation:(NSUInteger)v { _alphaBlendOperation = v; }
+- (NSUInteger)sourceRGBBlendFactor { return _sourceRGBBlendFactor; }
+- (void)setSourceRGBBlendFactor:(NSUInteger)v { _sourceRGBBlendFactor = v; }
+- (NSUInteger)destinationRGBBlendFactor { return _destinationRGBBlendFactor; }
+- (void)setDestinationRGBBlendFactor:(NSUInteger)v { _destinationRGBBlendFactor = v; }
+- (NSUInteger)sourceAlphaBlendFactor { return _sourceAlphaBlendFactor; }
+- (void)setSourceAlphaBlendFactor:(NSUInteger)v { _sourceAlphaBlendFactor = v; }
+- (NSUInteger)destinationAlphaBlendFactor { return _destinationAlphaBlendFactor; }
+- (void)setDestinationAlphaBlendFactor:(NSUInteger)v { _destinationAlphaBlendFactor = v; }
 
 - (id)copyWithZone:(NSZone *)zone {
     MTLRenderPipelineColorAttachmentDescriptor *c = [[[self class] allocWithZone:zone] init];
     c.pixelFormat = _pixelFormat;
     c.blendingEnabled = _blendingEnabled;
+    [c setWriteMask:_writeMask];
+    [c setRgbBlendOperation:_rgbBlendOperation];
+    [c setAlphaBlendOperation:_alphaBlendOperation];
+    [c setSourceRGBBlendFactor:_sourceRGBBlendFactor];
+    [c setDestinationRGBBlendFactor:_destinationRGBBlendFactor];
+    [c setSourceAlphaBlendFactor:_sourceAlphaBlendFactor];
+    [c setDestinationAlphaBlendFactor:_destinationAlphaBlendFactor];
     return c;
 }
 @end
@@ -479,6 +638,11 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 
 @implementation MTLRenderPipelineDescriptor {
     MTLRenderPipelineColorAttachmentDescriptorArray *_colorAttachments;
+    MTLPixelFormat _stencilAttachmentPixelFormat;
+    BOOL _alphaToCoverageEnabled;
+    BOOL _alphaToOneEnabled;
+    BOOL _rasterizationEnabled;
+    NSUInteger _inputPrimitiveTopology;
 }
 @synthesize label = _label;
 @synthesize vertexFunction = _vertexFunction;
@@ -488,14 +652,44 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 @synthesize depthAttachmentPixelFormat = _depthAttachmentPixelFormat;
 @synthesize sampleCount = _sampleCount;
 
+- (NSUInteger)rasterSampleCount { return _sampleCount; }
+- (void)setRasterSampleCount:(NSUInteger)v { _sampleCount = v ? v : 1; }
+- (MTLPixelFormat)stencilAttachmentPixelFormat { return _stencilAttachmentPixelFormat; }
+- (void)setStencilAttachmentPixelFormat:(MTLPixelFormat)v { _stencilAttachmentPixelFormat = v; }
+- (BOOL)isAlphaToCoverageEnabled { return _alphaToCoverageEnabled; }
+- (void)setAlphaToCoverageEnabled:(BOOL)v { _alphaToCoverageEnabled = v; }
+- (BOOL)isAlphaToOneEnabled { return _alphaToOneEnabled; }
+- (void)setAlphaToOneEnabled:(BOOL)v { _alphaToOneEnabled = v; }
+- (BOOL)isRasterizationEnabled { return _rasterizationEnabled; }
+- (void)setRasterizationEnabled:(BOOL)v { _rasterizationEnabled = v; }
+- (NSUInteger)inputPrimitiveTopology { return _inputPrimitiveTopology; }
+- (void)setInputPrimitiveTopology:(NSUInteger)v { _inputPrimitiveTopology = v; }
+
 - (instancetype)init {
     self = [super init];
     if (self) {
         _colorAttachments = [[MTLRenderPipelineColorAttachmentDescriptorArray alloc] init];
         _depthAttachmentPixelFormat = MTLPixelFormatInvalid;
+        _stencilAttachmentPixelFormat = MTLPixelFormatInvalid;
         _sampleCount = 1;
+        _rasterizationEnabled = YES;
     }
     return self;
+}
+
+- (void)reset {
+    [_label release]; _label = nil;
+    [_vertexFunction release]; _vertexFunction = nil;
+    [_fragmentFunction release]; _fragmentFunction = nil;
+    [_vertexDescriptor release]; _vertexDescriptor = nil;
+    _depthAttachmentPixelFormat = MTLPixelFormatInvalid;
+    _stencilAttachmentPixelFormat = MTLPixelFormatInvalid;
+    _sampleCount = 1;
+    _alphaToCoverageEnabled = NO;
+    _alphaToOneEnabled = NO;
+    _rasterizationEnabled = YES;
+    _inputPrimitiveTopology = 0;
+    for (NSUInteger i = 0; i < 8; i++) _colorAttachments[i] = nil;
 }
 
 - (void)dealloc {
@@ -515,6 +709,11 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     c.vertexDescriptor = _vertexDescriptor;
     c.depthAttachmentPixelFormat = _depthAttachmentPixelFormat;
     c.sampleCount = _sampleCount;
+    [c setStencilAttachmentPixelFormat:_stencilAttachmentPixelFormat];
+    [c setAlphaToCoverageEnabled:_alphaToCoverageEnabled];
+    [c setAlphaToOneEnabled:_alphaToOneEnabled];
+    [c setRasterizationEnabled:_rasterizationEnabled];
+    [c setInputPrimitiveTopology:_inputPrimitiveTopology];
     for (NSUInteger i = 0; i < 8; i++) c.colorAttachments[i] = _colorAttachments[i];
     return c;
 }
@@ -524,11 +723,18 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 @synthesize texture = _texture;
 @synthesize level = _level;
 @synthesize slice = _slice;
+@synthesize depthPlane = _depthPlane;
+@synthesize resolveTexture = _resolveTexture;
+@synthesize resolveLevel = _resolveLevel;
+@synthesize resolveSlice = _resolveSlice;
+@synthesize resolveDepthPlane = _resolveDepthPlane;
 @synthesize loadAction = _loadAction;
 @synthesize storeAction = _storeAction;
+@synthesize storeActionOptions = _storeActionOptions;
 
 - (void)dealloc {
     [_texture release];
+    [_resolveTexture release];
     [super dealloc];
 }
 @end
@@ -562,9 +768,44 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     c.texture = self.texture;
     c.level = self.level;
     c.slice = self.slice;
+    c.depthPlane = self.depthPlane;
+    c.resolveTexture = self.resolveTexture;
+    c.resolveLevel = self.resolveLevel;
+    c.resolveSlice = self.resolveSlice;
+    c.resolveDepthPlane = self.resolveDepthPlane;
     c.loadAction = self.loadAction;
     c.storeAction = self.storeAction;
+    c.storeActionOptions = self.storeActionOptions;
     c.clearDepth = _clearDepth;
+    return c;
+}
+@end
+
+@implementation MTLRenderPassStencilAttachmentDescriptor
+@synthesize clearStencil = _clearStencil;
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _clearStencil = 0;
+        self.loadAction = MTLLoadActionClear;
+        self.storeAction = MTLStoreActionDontCare;
+    }
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    MTLRenderPassStencilAttachmentDescriptor *c = [[[self class] allocWithZone:zone] init];
+    c.texture = self.texture;
+    c.level = self.level;
+    c.slice = self.slice;
+    c.depthPlane = self.depthPlane;
+    c.resolveTexture = self.resolveTexture;
+    c.resolveLevel = self.resolveLevel;
+    c.resolveSlice = self.resolveSlice;
+    c.resolveDepthPlane = self.resolveDepthPlane;
+    c.loadAction = self.loadAction;
+    c.storeAction = self.storeAction;
+    c.storeActionOptions = self.storeActionOptions;
+    c.clearStencil = _clearStencil;
     return c;
 }
 @end
@@ -596,8 +837,13 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 @implementation MTLRenderPassDescriptor {
     MTLRenderPassColorAttachmentDescriptorArray *_colorAttachments;
     MTLRenderPassDepthAttachmentDescriptor *_depthAttachment;
+    MTLRenderPassStencilAttachmentDescriptor *_stencilAttachment;
 }
 @synthesize colorAttachments = _colorAttachments;
+@synthesize visibilityResultBuffer = _visibilityResultBuffer;
+@synthesize renderTargetWidth = _renderTargetWidth;
+@synthesize renderTargetHeight = _renderTargetHeight;
+@synthesize defaultRasterSampleCount = _defaultRasterSampleCount;
 
 + (MTLRenderPassDescriptor *)renderPassDescriptor {
     return [[[MTLRenderPassDescriptor alloc] init] autorelease];
@@ -608,6 +854,7 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     if (self) {
         _colorAttachments = [[MTLRenderPassColorAttachmentDescriptorArray alloc] init];
         _depthAttachment = [[MTLRenderPassDepthAttachmentDescriptor alloc] init];
+        _stencilAttachment = [[MTLRenderPassStencilAttachmentDescriptor alloc] init];
     }
     return self;
 }
@@ -615,6 +862,8 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 - (void)dealloc {
     [_colorAttachments release];
     [_depthAttachment release];
+    [_stencilAttachment release];
+    [_visibilityResultBuffer release];
     [super dealloc];
 }
 
@@ -626,6 +875,16 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 - (void)setDepthAttachment:(MTLRenderPassDepthAttachmentDescriptor *)depthAttachment {
     [_depthAttachment release];
     _depthAttachment = depthAttachment ? [depthAttachment copy] : [[MTLRenderPassDepthAttachmentDescriptor alloc] init];
+}
+
+- (MTLRenderPassStencilAttachmentDescriptor *)stencilAttachment {
+    if (!_stencilAttachment) _stencilAttachment = [[MTLRenderPassStencilAttachmentDescriptor alloc] init];
+    return _stencilAttachment;
+}
+
+- (void)setStencilAttachment:(MTLRenderPassStencilAttachmentDescriptor *)stencilAttachment {
+    [_stencilAttachment release];
+    _stencilAttachment = stencilAttachment ? [stencilAttachment copy] : [[MTLRenderPassStencilAttachmentDescriptor alloc] init];
 }
 @end
 
@@ -669,6 +928,10 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     MTLCPUCacheMode _cpuCacheMode;
     IOSurfaceRef _iosurface;
     NSString *_label;
+    EdenMTLTexture *_parentTexture;
+    NSUInteger _parentRelativeLevel;
+    NSUInteger _parentRelativeSlice;
+    BOOL _isView;
 }
 - (void)syncToIOSurface;
 @end
@@ -702,6 +965,9 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 @public
     EdenMTLDevice *_device;
     eden_vkm_library_t *_vkm;
+    NSString *_source;
+    NSDictionary *_macros;
+    NSMutableArray *_lazyLibs;
 }
 @end
 
@@ -753,6 +1019,8 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     eden_vkm_render_enc_t *_vkm;
     NSString *_label;
     BOOL _ended;
+    EdenMTLBuffer *_boundVBufs[EDEN_VKM_MAX_BUFFERS];
+    EdenMTLBuffer *_boundFBufs[EDEN_VKM_MAX_BUFFERS];
 }
 @end
 
@@ -776,6 +1044,15 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 }
 @end
 
+typedef struct EdenPendingReadback {
+    EdenMTLTexture *srcTex;
+    EdenMTLBuffer *dstBuf;
+    uint32_t x, y, w, h;
+    size_t dstOffset;
+    size_t dstBytesPerRow;
+    struct EdenPendingReadback *next;
+} EdenPendingReadback;
+
 @interface EdenMTLCommandBuffer : NSObject <MTLCommandBuffer> {
 @public
     EdenMTLDevice *_device;
@@ -786,10 +1063,19 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     NSString *_label;
     NSMutableArray *_retainedObjects;
     NSMutableArray *_drawablesToPresent;
+    NSMutableArray *_scheduledHandlers;
+    NSMutableArray *_completedHandlers;
+    EdenPendingReadback *_readbackHead;
+    EdenPendingReadback *_readbackTail;
     pthread_mutex_t _cbLock;
     pthread_cond_t _cbCond;
     int _pendingCallbacks;
 }
+- (void)_addPendingReadbackFromTexture:(EdenMTLTexture *)src
+                                     x:(uint32_t)x y:(uint32_t)y w:(uint32_t)w h:(uint32_t)h
+                              toBuffer:(EdenMTLBuffer *)dst
+                             dstOffset:(size_t)dstOffset
+                        dstBytesPerRow:(size_t)dstBytesPerRow;
 @end
 
 /* ------------------------------------------------------------------------- */
@@ -805,6 +1091,7 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 - (id<MTLDevice>)device { return _device; }
 - (void *)contents { return _vkm ? eden_vkm_buffer_contents(_vkm) : NULL; }
 - (void)didModifyRange:(NSRange)range { (void)range; }
+- (NSUInteger)setPurgeableState:(NSUInteger)state { return state == 1 ? 2 : state; }
 
 - (void)dealloc {
     if (_vkm && _device) eden_vkm_buffer_destroy(_device->_vkm, _vkm);
@@ -834,6 +1121,21 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 @synthesize iosurface = _iosurface;
 
 - (id<MTLDevice>)device { return _device; }
+- (id<MTLTexture>)parentTexture { return _parentTexture; }
+- (NSUInteger)parentRelativeLevel { return _parentRelativeLevel; }
+- (NSUInteger)parentRelativeSlice { return _parentRelativeSlice; }
+- (NSUInteger)setPurgeableState:(NSUInteger)state { return state == 1 ? 2 : state; }
+
+- (void)replaceRegion:(MTLRegion)region
+          mipmapLevel:(NSUInteger)level
+                slice:(NSUInteger)slice
+            withBytes:(const void *)pixelBytes
+          bytesPerRow:(NSUInteger)bytesPerRow
+        bytesPerImage:(NSUInteger)bytesPerImage {
+    (void)slice;
+    (void)bytesPerImage;
+    [self replaceRegion:region mipmapLevel:level withBytes:pixelBytes bytesPerRow:bytesPerRow];
+}
 
 - (void)replaceRegion:(MTLRegion)region
           mipmapLevel:(NSUInteger)level
@@ -864,6 +1166,17 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 
 - (void)getBytes:(void *)pixelBytes
      bytesPerRow:(NSUInteger)bytesPerRow
+   bytesPerImage:(NSUInteger)bytesPerImage
+      fromRegion:(MTLRegion)region
+     mipmapLevel:(NSUInteger)level
+           slice:(NSUInteger)slice {
+    (void)bytesPerImage;
+    (void)slice;
+    [self getBytes:pixelBytes bytesPerRow:bytesPerRow fromRegion:region mipmapLevel:level];
+}
+
+- (void)getBytes:(void *)pixelBytes
+     bytesPerRow:(NSUInteger)bytesPerRow
       fromRegion:(MTLRegion)region
      mipmapLevel:(NSUInteger)level {
     (void)level;
@@ -872,6 +1185,54 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
                               (uint32_t)region.origin.x, (uint32_t)region.origin.y,
                               (uint32_t)region.size.width, (uint32_t)region.size.height,
                               pixelBytes, bytesPerRow);
+}
+
+- (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat {
+    return [self newTextureViewWithPixelFormat:pixelFormat
+                                   textureType:_textureType
+                                        levels:NSMakeRange(0, _mipmapLevelCount ? _mipmapLevelCount : 1)
+                                        slices:NSMakeRange(0, _arrayLength ? _arrayLength : 1)];
+}
+
+- (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat
+                                    textureType:(MTLTextureType)textureType
+                                         levels:(NSRange)levelRange
+                                         slices:(NSRange)sliceRange {
+    EdenMTLTexture *view = [[EdenMTLTexture alloc] init];
+    view->_device = [_device retain];
+    view->_vkm = _vkm;
+    view->_isView = YES;
+    view->_parentTexture = [self retain];
+    view->_parentRelativeLevel = levelRange.location;
+    view->_parentRelativeSlice = sliceRange.location;
+    view->_textureType = textureType;
+    view->_pixelFormat = pixelFormat;
+    view->_width = _width;
+    view->_height = _height;
+    view->_depth = _depth;
+    view->_mipmapLevelCount = levelRange.length ? levelRange.length : 1;
+    view->_sampleCount = _sampleCount;
+    view->_arrayLength = sliceRange.length ? sliceRange.length : 1;
+    view->_usage = _usage;
+    view->_storageMode = _storageMode;
+    view->_cpuCacheMode = _cpuCacheMode;
+    if (_iosurface) {
+        CFRetain(_iosurface);
+        view->_iosurface = _iosurface;
+    }
+    return view;
+}
+
+- (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat
+                                    textureType:(MTLTextureType)textureType
+                                         levels:(NSRange)levelRange
+                                         slices:(NSRange)sliceRange
+                                        swizzle:(uint32_t)swizzle {
+    (void)swizzle;
+    return [self newTextureViewWithPixelFormat:pixelFormat
+                                   textureType:textureType
+                                        levels:levelRange
+                                        slices:sliceRange];
 }
 
 - (void)syncToIOSurface {
@@ -888,7 +1249,8 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 }
 
 - (void)dealloc {
-    if (_vkm && _device) eden_vkm_texture_destroy(_device->_vkm, _vkm);
+    if (!_isView && _vkm && _device) eden_vkm_texture_destroy(_device->_vkm, _vkm);
+    [_parentTexture release];
     if (_iosurface) CFRelease(_iosurface);
     [_label release];
     [_device release];
@@ -1051,31 +1413,75 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
             const char *s = eden_vkm_library_function_name_at(_vkm, i);
             if (s) [arr addObject:[NSString stringWithUTF8String:s]];
         }
+    } else if (_source) {
+        return _EdenMSLListEntryFunctions(_source);
     }
     return arr;
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)functionName {
-    if (!_vkm || !functionName) return nil;
-    char err[256] = {0};
-    eden_vkm_function_t *fn = eden_vkm_library_new_function(_vkm, [functionName UTF8String],
-                                                            err, sizeof(err));
-    if (!fn) return nil;
-    EdenMTLFunction *f = [[EdenMTLFunction alloc] init];
-    f->_device = [_device retain];
-    f->_library = [self retain];
-    f->_vkm = fn;
-    f->_name = [functionName copy];
-    return f;
+    return [self newFunctionWithName:functionName constantValues:nil error:NULL];
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name
                         constantValues:(MTLFunctionConstantValues *)constantValues
                                  error:(NSError **)error {
-    (void)constantValues;
-    id<MTLFunction> fn = [self newFunctionWithName:name];
-    if (!fn && error) {
+    if (!name) {
+        if (error) *error = eden_mtl_error(11, "nil function name");
+        return nil;
+    }
+    if (eden_mtl_trace()) {
+        fprintf(stderr, "[Metal.trace] newFunctionWithName:%s constVals=%p vkm=%p\n",
+                [name UTF8String], (void *)constantValues, (void *)_vkm);
+    }
+    if (_vkm && !constantValues) {
+        char err[256] = {0};
+        eden_vkm_function_t *fn = eden_vkm_library_new_function(_vkm, [name UTF8String],
+                                                                err, sizeof(err));
+        if (fn) {
+            EdenMTLFunction *f = [[EdenMTLFunction alloc] init];
+            f->_device = [_device retain];
+            f->_library = [self retain];
+            f->_vkm = fn;
+            f->_name = [name copy];
+            return f;
+        }
+    }
+    if (_source && _device && _device->_vkm) {
+        NSString *norm = _EdenMSLNormalizeForFunction(_source, name, _macros, constantValues);
+        if (norm) {
+            char err[1024] = {0};
+            eden_vkm_library_t *sub = eden_vkm_library_create_from_source(_device->_vkm,
+                                                                          [norm UTF8String],
+                                                                          err, sizeof(err));
+            if (sub) {
+                char fnErr[256] = {0};
+                eden_vkm_function_t *fn = eden_vkm_library_new_function(sub, [name UTF8String],
+                                                                        fnErr, sizeof(fnErr));
+                if (fn) {
+                    if (!_lazyLibs) _lazyLibs = [[NSMutableArray alloc] init];
+                    [_lazyLibs addObject:[NSValue valueWithPointer:sub]];
+                    EdenMTLFunction *f = [[EdenMTLFunction alloc] init];
+                    f->_device = [_device retain];
+                    f->_library = [self retain];
+                    f->_vkm = fn;
+                    f->_name = [name copy];
+                    return f;
+                }
+                eden_vkm_library_destroy(sub);
+                if (error) *error = eden_mtl_error(11, fnErr);
+                return nil;
+            }
+            if (eden_mtl_trace()) {
+                fprintf(stderr, "[Metal.trace] lazy compile failed for %s: %s\n--- NORM MSL ---\n%s\n",
+                        [name UTF8String], err, [norm UTF8String]);
+            }
+            if (error) *error = eden_mtl_error(2, err);
+            return nil;
+        }
+    }
+    if (error) {
         *error = eden_mtl_error(11, "function not found in library");
     }
-    return fn;
+    return nil;
 }
 - (void)newFunctionWithName:(NSString *)name
              constantValues:(MTLFunctionConstantValues *)constantValues
@@ -1089,6 +1495,13 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 }
 - (void)dealloc {
     if (_vkm) eden_vkm_library_destroy(_vkm);
+    for (NSValue *v in _lazyLibs) {
+        eden_vkm_library_t *sub = (eden_vkm_library_t *)[v pointerValue];
+        if (sub) eden_vkm_library_destroy(sub);
+    }
+    [_lazyLibs release];
+    [_macros release];
+    [_source release];
     [_device release];
     [super dealloc];
 }
@@ -1160,11 +1573,48 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     eden_vkm_render_enc_set_scissor(_vkm, (uint32_t)r.x, (uint32_t)r.y, (uint32_t)r.width, (uint32_t)r.height);
 }
 
+- (void)setCullMode:(NSUInteger)cullMode { (void)cullMode; }
+- (void)setFrontFacingWinding:(NSUInteger)winding { (void)winding; }
+- (void)setTriangleFillMode:(NSUInteger)fillMode { (void)fillMode; }
+- (void)setDepthClipMode:(NSUInteger)depthClipMode { (void)depthClipMode; }
+- (void)setDepthBias:(float)depthBias slopeScale:(float)slopeScale clamp:(float)clamp {
+    (void)depthBias; (void)slopeScale; (void)clamp;
+}
+- (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a {
+    (void)r; (void)g; (void)b; (void)a;
+}
+- (void)setStencilReferenceValue:(uint32_t)referenceValue { (void)referenceValue; }
+- (void)setStencilFrontReferenceValue:(uint32_t)front backReferenceValue:(uint32_t)back {
+    (void)front; (void)back;
+}
+- (void)setVisibilityResultMode:(NSUInteger)mode offset:(NSUInteger)offset {
+    (void)mode; (void)offset;
+}
+- (void)useResource:(id<MTLResource>)resource usage:(NSUInteger)usage stages:(NSUInteger)stages {
+    (void)resource; (void)usage; (void)stages;
+}
+- (void)memoryBarrierWithScope:(NSUInteger)scope afterStages:(NSUInteger)after beforeStages:(NSUInteger)before {
+    (void)scope; (void)after; (void)before;
+}
+- (void)memoryBarrierWithResources:(const id<MTLResource> *)resources count:(NSUInteger)count afterStages:(NSUInteger)after beforeStages:(NSUInteger)before {
+    (void)resources; (void)count; (void)after; (void)before;
+}
+- (void)pushDebugGroup:(NSString *)string { (void)string; }
+- (void)popDebugGroup {}
+- (void)insertDebugSignpost:(NSString *)string { (void)string; }
+
 - (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     if (_ended || !_vkm) return;
     EdenMTLBuffer *b = (EdenMTLBuffer *)buffer;
     if (b) [_cmdBuf->_retainedObjects addObject:b];
+    if (index < EDEN_VKM_MAX_BUFFERS) _boundVBufs[index] = b;
     eden_vkm_render_enc_set_vertex_buffer(_vkm, b ? b->_vkm : NULL, offset, index);
+}
+
+- (void)setVertexBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    if (_ended || !_vkm || index >= EDEN_VKM_MAX_BUFFERS) return;
+    EdenMTLBuffer *b = _boundVBufs[index];
+    if (b) eden_vkm_render_enc_set_vertex_buffer(_vkm, b->_vkm, offset, index);
 }
 
 - (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
@@ -1172,11 +1622,33 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     eden_vkm_render_enc_set_vertex_bytes(_vkm, bytes, length, index);
 }
 
+- (void)setVertexTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
+    (void)texture; (void)index;
+}
+
+- (void)setVertexSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
+    (void)sampler; (void)index;
+}
+
+- (void)setVertexSamplerState:(id<MTLSamplerState>)sampler
+                  lodMinClamp:(float)lodMinClamp
+                  lodMaxClamp:(float)lodMaxClamp
+                      atIndex:(NSUInteger)index {
+    (void)sampler; (void)lodMinClamp; (void)lodMaxClamp; (void)index;
+}
+
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     if (_ended || !_vkm) return;
     EdenMTLBuffer *b = (EdenMTLBuffer *)buffer;
     if (b) [_cmdBuf->_retainedObjects addObject:b];
+    if (index < EDEN_VKM_MAX_BUFFERS) _boundFBufs[index] = b;
     eden_vkm_render_enc_set_fragment_buffer(_vkm, b ? b->_vkm : NULL, offset, index);
+}
+
+- (void)setFragmentBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    if (_ended || !_vkm || index >= EDEN_VKM_MAX_BUFFERS) return;
+    EdenMTLBuffer *b = _boundFBufs[index];
+    if (b) eden_vkm_render_enc_set_fragment_buffer(_vkm, b->_vkm, offset, index);
 }
 
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
@@ -1198,6 +1670,14 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     eden_vkm_render_enc_set_fragment_sampler(_vkm, s ? s->_vkm : NULL, index);
 }
 
+- (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler
+                    lodMinClamp:(float)lodMinClamp
+                    lodMaxClamp:(float)lodMaxClamp
+                        atIndex:(NSUInteger)index {
+    (void)lodMinClamp; (void)lodMaxClamp;
+    [self setFragmentSamplerState:sampler atIndex:index];
+}
+
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType vertexStart:(NSUInteger)vertexStart vertexCount:(NSUInteger)vertexCount {
     [self drawPrimitives:primitiveType vertexStart:vertexStart vertexCount:vertexCount instanceCount:1];
 }
@@ -1205,6 +1685,15 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType vertexStart:(NSUInteger)vertexStart vertexCount:(NSUInteger)vertexCount instanceCount:(NSUInteger)instanceCount {
     if (_ended || !_vkm) return;
     eden_vkm_render_enc_draw(_vkm, (eden_vkm_prim_t)primitiveType, vertexStart, vertexCount, instanceCount);
+}
+
+- (void)drawPrimitives:(MTLPrimitiveType)primitiveType
+           vertexStart:(NSUInteger)vertexStart
+           vertexCount:(NSUInteger)vertexCount
+         instanceCount:(NSUInteger)instanceCount
+          baseInstance:(NSUInteger)baseInstance {
+    (void)baseInstance;
+    [self drawPrimitives:primitiveType vertexStart:vertexStart vertexCount:vertexCount instanceCount:instanceCount];
 }
 
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType indexCount:(NSUInteger)indexCount indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)indexBufferOffset {
@@ -1218,6 +1707,20 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     eden_vkm_render_enc_draw_indexed(_vkm, (eden_vkm_prim_t)primitiveType, indexCount,
                                      (eden_vkm_index_type_t)indexType, b->_vkm,
                                      indexBufferOffset, instanceCount);
+}
+
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
+                   indexCount:(NSUInteger)indexCount
+                    indexType:(MTLIndexType)indexType
+                  indexBuffer:(id<MTLBuffer>)indexBuffer
+            indexBufferOffset:(NSUInteger)indexBufferOffset
+                instanceCount:(NSUInteger)instanceCount
+                   baseVertex:(NSInteger)baseVertex
+                 baseInstance:(NSUInteger)baseInstance {
+    (void)baseVertex; (void)baseInstance;
+    [self drawIndexedPrimitives:primitiveType indexCount:indexCount indexType:indexType
+                    indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset
+                  instanceCount:instanceCount];
 }
 
 - (void)endEncoding {
@@ -1269,6 +1772,17 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     if (t) [_cmdBuf->_retainedObjects addObject:t];
     eden_vkm_compute_enc_set_texture(_vkm, t ? t->_vkm : NULL, index);
 }
+
+- (void)setSamplerState:(id<MTLSamplerState>)sampler
+            lodMinClamp:(float)lodMinClamp
+            lodMaxClamp:(float)lodMaxClamp
+                atIndex:(NSUInteger)index {
+    (void)sampler; (void)lodMinClamp; (void)lodMaxClamp; (void)index;
+}
+
+- (void)pushDebugGroup:(NSString *)string { (void)string; }
+- (void)popDebugGroup {}
+- (void)insertDebugSignpost:(NSString *)string { (void)string; }
 
 - (void)dispatchThreadgroups:(MTLSize)grid threadsPerThreadgroup:(MTLSize)tg {
     if (_ended || !_vkm) return;
@@ -1337,12 +1851,67 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
                                    (uint32_t)sourceSize.width, (uint32_t)sourceSize.height);
 }
 
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture
+            sourceSlice:(NSUInteger)sourceSlice
+            sourceLevel:(NSUInteger)sourceLevel
+           sourceOrigin:(MTLOrigin)sourceOrigin
+             sourceSize:(MTLSize)sourceSize
+               toBuffer:(id<MTLBuffer>)destinationBuffer
+      destinationOffset:(NSUInteger)destinationOffset
+   destinationBytesPerRow:(NSUInteger)destinationBytesPerRow
+ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
+                options:(NSUInteger)options {
+    (void)sourceSlice; (void)sourceLevel; (void)destinationBytesPerImage; (void)options;
+    if (_ended || !_vkm || !sourceTexture || !destinationBuffer) return;
+    EdenMTLTexture *s = (EdenMTLTexture *)sourceTexture;
+    EdenMTLBuffer *d = (EdenMTLBuffer *)destinationBuffer;
+    [_cmdBuf _addPendingReadbackFromTexture:s
+                                          x:(uint32_t)sourceOrigin.x
+                                          y:(uint32_t)sourceOrigin.y
+                                          w:(uint32_t)sourceSize.width
+                                          h:(uint32_t)sourceSize.height
+                                   toBuffer:d
+                                  dstOffset:destinationOffset
+                             dstBytesPerRow:destinationBytesPerRow];
+}
+
+- (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer
+          sourceOffset:(NSUInteger)sourceOffset
+     sourceBytesPerRow:(NSUInteger)sourceBytesPerRow
+   sourceBytesPerImage:(NSUInteger)sourceBytesPerImage
+            sourceSize:(MTLSize)sourceSize
+             toTexture:(id<MTLTexture>)destinationTexture
+      destinationSlice:(NSUInteger)destinationSlice
+      destinationLevel:(NSUInteger)destinationLevel
+     destinationOrigin:(MTLOrigin)destinationOrigin
+               options:(NSUInteger)options {
+    (void)sourceBytesPerImage; (void)destinationSlice; (void)destinationLevel; (void)options;
+    if (_ended || !_vkm || !sourceBuffer || !destinationTexture) return;
+    EdenMTLBuffer *s = (EdenMTLBuffer *)sourceBuffer;
+    EdenMTLTexture *d = (EdenMTLTexture *)destinationTexture;
+    [_cmdBuf->_retainedObjects addObject:s];
+    [_cmdBuf->_retainedObjects addObject:d];
+    const uint8_t *srcBase = (const uint8_t *)[s contents];
+    if (srcBase && d->_vkm) {
+        eden_vkm_texture_upload(_device->_vkm, d->_vkm,
+                                (uint32_t)destinationOrigin.x, (uint32_t)destinationOrigin.y,
+                                (uint32_t)sourceSize.width, (uint32_t)sourceSize.height,
+                                srcBase + sourceOffset, sourceBytesPerRow);
+    }
+}
+
 - (void)fillBuffer:(id<MTLBuffer>)buffer range:(NSRange)range value:(uint8_t)value {
     if (_ended || !_vkm || !buffer || range.length == 0) return;
     EdenMTLBuffer *b = (EdenMTLBuffer *)buffer;
     [_cmdBuf->_retainedObjects addObject:b];
     eden_vkm_blit_enc_fill_buffer(_vkm, b->_vkm, range.location, range.length, value);
 }
+
+- (void)synchronizeResource:(id<MTLResource>)resource { (void)resource; }
+- (void)generateMipmapsForTexture:(id<MTLTexture>)texture { (void)texture; }
+- (void)pushDebugGroup:(NSString *)string { (void)string; }
+- (void)popDebugGroup {}
+- (void)insertDebugSignpost:(NSString *)string { (void)string; }
 
 - (void)endEncoding {
     if (_ended) return;
@@ -1366,39 +1935,52 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 /* CommandBuffer & CommandQueue                                              */
 /* ------------------------------------------------------------------------- */
 
-struct EdenCompletedCtx {
-    EdenMTLCommandBuffer *cb;
-    MTLCommandBufferHandler block;
-};
-
-static void eden_vkm_user_completed_trampoline(void *ctx) {
-    struct EdenCompletedCtx *c = (struct EdenCompletedCtx *)ctx;
-    if (!c) return;
-    EdenMTLCommandBuffer *cb = c->cb;
-    MTLCommandBufferHandler blk = c->block;
-    free(c);
-
-    cb->_status = MTLCommandBufferStatusCompleted;
-    if (blk) {
-        blk(cb);
-        Block_release(blk);
-    }
-
-    pthread_mutex_lock(&cb->_cbLock);
-    cb->_pendingCallbacks--;
-    pthread_cond_broadcast(&cb->_cbCond);
-    pthread_mutex_unlock(&cb->_cbLock);
-    [cb release];
-}
-
-static void eden_vkm_present_trampoline(void *ctx) {
+static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
     EdenMTLCommandBuffer *cb = (EdenMTLCommandBuffer *)ctx;
     if (!cb) return;
-    cb->_status = MTLCommandBufferStatusCompleted;
+
+    /* 1. Flush deferred texture->buffer readbacks BEFORE user handlers / wait */
+    EdenPendingReadback *rb = cb->_readbackHead;
+    cb->_readbackHead = NULL;
+    cb->_readbackTail = NULL;
+    while (rb) {
+        EdenPendingReadback *next = rb->next;
+        uint8_t *dstBase = (uint8_t *)[rb->dstBuf contents];
+        if (dstBase && rb->srcTex && rb->srcTex->_vkm && cb->_device) {
+            eden_vkm_texture_readback(cb->_device->_vkm, rb->srcTex->_vkm,
+                                      rb->x, rb->y, rb->w, rb->h,
+                                      dstBase + rb->dstOffset, rb->dstBytesPerRow);
+        }
+        [rb->srcTex release];
+        [rb->dstBuf release];
+        free(rb);
+        rb = next;
+    }
+
+    /* 2. Present scheduled drawables */
     for (id<MTLDrawable> d in cb->_drawablesToPresent) {
         [d present];
     }
     [cb->_drawablesToPresent removeAllObjects];
+
+    cb->_status = MTLCommandBufferStatusCompleted;
+
+    /* 3. Invoke scheduled and completed handlers */
+    NSArray *sched = [cb->_scheduledHandlers copy];
+    [cb->_scheduledHandlers removeAllObjects];
+    for (id blkObj in sched) {
+        MTLCommandBufferHandler blk = (MTLCommandBufferHandler)blkObj;
+        blk(cb);
+    }
+    [sched release];
+
+    NSArray *comp = [cb->_completedHandlers copy];
+    [cb->_completedHandlers removeAllObjects];
+    for (id blkObj in comp) {
+        MTLCommandBufferHandler blk = (MTLCommandBufferHandler)blkObj;
+        blk(cb);
+    }
+    [comp release];
 
     pthread_mutex_lock(&cb->_cbLock);
     cb->_pendingCallbacks--;
@@ -1417,6 +1999,8 @@ static void eden_vkm_present_trampoline(void *ctx) {
     if (self) {
         _retainedObjects = [[NSMutableArray alloc] init];
         _drawablesToPresent = [[NSMutableArray alloc] init];
+        _scheduledHandlers = [[NSMutableArray alloc] init];
+        _completedHandlers = [[NSMutableArray alloc] init];
         pthread_mutex_init(&_cbLock, NULL);
         pthread_cond_init(&_cbCond, NULL);
         _pendingCallbacks = 0;
@@ -1425,6 +2009,36 @@ static void eden_vkm_present_trampoline(void *ctx) {
 }
 
 - (id<MTLDevice>)device { return _device; }
+- (CFTimeInterval)GPUStartTime { return 0.0; }
+- (CFTimeInterval)GPUEndTime { return 0.0; }
+- (void)pushDebugGroup:(NSString *)string { (void)string; }
+- (void)popDebugGroup {}
+
+- (void)enqueue {
+    if (_status == MTLCommandBufferStatusNotEnqueued) {
+        _status = MTLCommandBufferStatusEnqueued;
+    }
+}
+
+- (void)_addPendingReadbackFromTexture:(EdenMTLTexture *)src
+                                     x:(uint32_t)x y:(uint32_t)y w:(uint32_t)w h:(uint32_t)h
+                              toBuffer:(EdenMTLBuffer *)dst
+                             dstOffset:(size_t)dstOffset
+                        dstBytesPerRow:(size_t)dstBytesPerRow {
+    EdenPendingReadback *rb = (EdenPendingReadback *)calloc(1, sizeof(*rb));
+    if (!rb) return;
+    rb->srcTex = [src retain];
+    rb->dstBuf = [dst retain];
+    rb->x = x; rb->y = y; rb->w = w; rb->h = h;
+    rb->dstOffset = dstOffset;
+    rb->dstBytesPerRow = dstBytesPerRow;
+    if (_readbackTail) {
+        _readbackTail->next = rb;
+        _readbackTail = rb;
+    } else {
+        _readbackHead = _readbackTail = rb;
+    }
+}
 
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)desc {
     if (!_vkm || !desc) return nil;
@@ -1521,28 +2135,35 @@ static void eden_vkm_present_trampoline(void *ctx) {
     if (drawable) [_drawablesToPresent addObject:drawable];
 }
 
+- (void)addScheduledHandler:(MTLCommandBufferHandler)block {
+    if (!block) return;
+    MTLCommandBufferHandler copied = Block_copy(block);
+    [_scheduledHandlers addObject:(id)copied];
+    Block_release(copied);
+}
+
 - (void)addCompletedHandler:(MTLCommandBufferHandler)block {
-    if (!_vkm || !block) return;
-    struct EdenCompletedCtx *ctx = (struct EdenCompletedCtx *)malloc(sizeof(*ctx));
-    if (!ctx) return;
-    ctx->cb = [self retain];
-    ctx->block = Block_copy(block);
-    pthread_mutex_lock(&_cbLock);
-    _pendingCallbacks++;
-    pthread_mutex_unlock(&_cbLock);
-    eden_vkm_cmdbuf_add_completed_handler(_vkm, eden_vkm_user_completed_trampoline, ctx);
+    if (!block) return;
+    MTLCommandBufferHandler copied = Block_copy(block);
+    [_completedHandlers addObject:(id)copied];
+    Block_release(copied);
 }
 
 - (void)commit {
     if (!_vkm) return;
-    if ([_drawablesToPresent count] > 0) {
+    if (_readbackHead != NULL || [_drawablesToPresent count] > 0 ||
+        [_scheduledHandlers count] > 0 || [_completedHandlers count] > 0) {
         pthread_mutex_lock(&_cbLock);
         _pendingCallbacks++;
         pthread_mutex_unlock(&_cbLock);
-        eden_vkm_cmdbuf_add_completed_handler(_vkm, eden_vkm_present_trampoline, [self retain]);
+        eden_vkm_cmdbuf_add_completed_handler(_vkm, eden_vkm_cmdbuf_finish_trampoline, [self retain]);
     }
     _status = MTLCommandBufferStatusCommitted;
     eden_vkm_cmdbuf_commit(_vkm);
+}
+
+- (void)waitUntilScheduled {
+    [self waitUntilCompleted];
 }
 
 - (void)waitUntilCompleted {
@@ -1557,9 +2178,19 @@ static void eden_vkm_present_trampoline(void *ctx) {
 }
 
 - (void)dealloc {
+    EdenPendingReadback *rb = _readbackHead;
+    while (rb) {
+        EdenPendingReadback *next = rb->next;
+        [rb->srcTex release];
+        [rb->dstBuf release];
+        free(rb);
+        rb = next;
+    }
     if (_vkm) eden_vkm_cmdbuf_destroy(_vkm);
     pthread_cond_destroy(&_cbCond);
     pthread_mutex_destroy(&_cbLock);
+    [_completedHandlers release];
+    [_scheduledHandlers release];
     [_drawablesToPresent release];
     [_retainedObjects release];
     [_error release];
@@ -1620,7 +2251,38 @@ static void eden_vkm_present_trampoline(void *ctx) {
 }
 - (BOOL)isLowPower { return NO; }
 - (BOOL)isHeadless { return NO; }
+- (BOOL)isRemovable { return NO; }
 - (BOOL)hasUnifiedMemory { return YES; }
+- (BOOL)isDepth24Stencil8PixelFormatSupported { return YES; }
+- (BOOL)areProgrammableSamplePositionsSupported { return NO; }
+- (BOOL)areRasterOrderGroupsSupported { return NO; }
+- (NSUInteger)maxBufferLength { return (NSUInteger)(256ULL * 1024ULL * 1024ULL); }
+- (NSUInteger)readWriteTextureSupport { return 0; }
+- (BOOL)supports32BitFloatFiltering { return YES; }
+- (BOOL)supportsBCTextureCompression { return NO; }
+- (BOOL)supportsPullModelInterpolation { return NO; }
+- (BOOL)supportsTextureSampleCount:(NSUInteger)sampleCount { return sampleCount == 1; }
+- (BOOL)supportsFamily:(NSInteger)gpuFamily {
+    BOOL ok = NO;
+    switch (gpuFamily) {
+        case 2001: /* MTLGPUFamilyMac1 */
+        case 2002: /* MTLGPUFamilyMac2 */
+        case 3001: /* MTLGPUFamilyCommon1 */
+        case 3002: /* MTLGPUFamilyCommon2 */
+            ok = YES;
+            break;
+        default:
+            ok = NO;
+            break;
+    }
+    if (eden_mtl_trace()) {
+        fprintf(stderr, "[Metal.trace] supportsFamily:%ld -> %d\n", (long)gpuFamily, (int)ok);
+    }
+    return ok;
+}
+- (BOOL)supportsFeatureSet:(NSUInteger)featureSet {
+    return featureSet >= 10000 && featureSet <= 10005;
+}
 
 - (id<MTLCommandQueue>)newCommandQueue {
     eden_vkm_cmd_queue_t *q = eden_vkm_queue_create(_vkm);
@@ -1762,22 +2424,41 @@ static void eden_vkm_present_trampoline(void *ctx) {
 - (id<MTLLibrary>)newLibraryWithSource:(NSString *)source
                                options:(MTLCompileOptions *)options
                                  error:(NSError **)error {
-    (void)options;
     if (!source) {
         if (error) *error = eden_mtl_error(1, "nil MSL source");
         return nil;
     }
-    char err[1024] = {0};
-    eden_vkm_library_t *lib = eden_vkm_library_create_from_source(_vkm, [source UTF8String],
-                                                                  err, sizeof(err));
-    if (!lib) {
-        if (error) *error = eden_mtl_error(2, err);
-        return nil;
+    if (eden_mtl_trace()) {
+        fprintf(stderr, "[Metal.trace] newLibraryWithSource len=%lu\n", (unsigned long)[source length]);
+        if ([source length] < 16384) {
+            fprintf(stderr, "[Metal.trace] MSL SRC:\n%s\n[Metal.trace] END MSL\n", [source UTF8String]);
+        }
     }
-    EdenMTLLibrary *m = [[EdenMTLLibrary alloc] init];
-    m->_device = [self retain];
-    m->_vkm = lib;
-    return m;
+    char err[1024] = {0};
+    eden_vkm_library_t *lib = NULL;
+    if ([source length] < 16384 && !options.preprocessorMacros) {
+        lib = eden_vkm_library_create_from_source(_vkm, [source UTF8String], err, sizeof(err));
+    }
+    if (lib) {
+        EdenMTLLibrary *m = [[EdenMTLLibrary alloc] init];
+        m->_device = [self retain];
+        m->_vkm = lib;
+        m->_source = [source copy];
+        return m;
+    }
+    if (_EdenMSLHasEntryPoint(source)) {
+        if (eden_mtl_trace()) {
+            fprintf(stderr, "[Metal.trace] newLibraryWithSource -> lazy source-backed library\n");
+        }
+        EdenMTLLibrary *m = [[EdenMTLLibrary alloc] init];
+        m->_device = [self retain];
+        m->_vkm = NULL;
+        m->_source = [source copy];
+        m->_macros = options.preprocessorMacros ? [options.preprocessorMacros copy] : nil;
+        return m;
+    }
+    if (error) *error = eden_mtl_error(2, err[0] ? err : "invalid MSL source");
+    return nil;
 }
 
 - (id<MTLLibrary>)newLibraryWithBytes:(const void *)bytes length:(size_t)len error:(NSError **)error {
@@ -1787,6 +2468,10 @@ static void eden_vkm_present_trampoline(void *ctx) {
     }
     char err[1024] = {0};
     const uint8_t *p = (const uint8_t *)bytes;
+    if (eden_mtl_trace()) {
+        fprintf(stderr, "[Metal.trace] newLibraryWithBytes len=%zu magic=%02x%02x%02x%02x\n",
+                len, p[0], p[1], p[2], p[3]);
+    }
     eden_vkm_library_t *lib = NULL;
     if (p[0] == 'M' && p[1] == 'T' && p[2] == 'L' && p[3] == 'B') {
         lib = eden_vkm_library_create_from_metallib(_vkm, bytes, len, err, sizeof(err));
@@ -2046,234 +2731,4 @@ NSArray<id<MTLDevice>> *MTLCopyAllDevices(void) {
     return arr;
 }
 
-/* ------------------------------------------------------------------------- */
-/* CAMetalLayer: 3-Surface IOSurface Swapchain Ring                          */
-/* ------------------------------------------------------------------------- */
-
-#define EDEN_SWAPCHAIN_MAX_SLOTS 3
-
-typedef struct {
-    IOSurfaceRef surface;
-    EdenMTLTexture *texture;
-    BOOL inUse;
-} EdenSwapchainSlot;
-
-@interface CAMetalLayer ()
-- (void)_retireSlotIndex:(NSUInteger)slotIndex;
-@end
-
-@interface EdenCAMetalDrawable : NSObject <CAMetalDrawable> {
-@public
-    CAMetalLayer *_layer;
-    EdenMTLTexture *_texture;
-    NSUInteger _slotIndex;
-    BOOL _presented;
-}
-@end
-
-@implementation EdenCAMetalDrawable
-- (id<MTLTexture>)texture { return _texture; }
-- (CAMetalLayer *)layer { return _layer; }
-
-- (void)present {
-    if (_presented) return;
-    _presented = YES;
-    [_texture syncToIOSurface];
-    if (_texture && _texture->_iosurface) {
-        _layer.contents = (id)_texture->_iosurface;
-    }
-    [_layer _retireSlotIndex:_slotIndex];
-}
-
-- (void)dealloc {
-    if (!_presented && _layer) {
-        [_layer _retireSlotIndex:_slotIndex];
-    }
-    [_texture release];
-    [_layer release];
-    [super dealloc];
-}
-@end
-
-@implementation CAMetalLayer {
-    id<MTLDevice> _device;
-    MTLPixelFormat _pixelFormat;
-    BOOL _framebufferOnly;
-    CGSize _drawableSize;
-    BOOL _presentsWithTransaction;
-    NSUInteger _maximumDrawableCount;
-
-    pthread_mutex_t _ringLock;
-    pthread_cond_t _ringCond;
-    EdenSwapchainSlot _slots[EDEN_SWAPCHAIN_MAX_SLOTS];
-    NSUInteger _nextCursor;
-    uint32_t _ringWidth;
-    uint32_t _ringHeight;
-    MTLPixelFormat _ringFormat;
-}
-
-@synthesize device = _device;
-@synthesize pixelFormat = _pixelFormat;
-@synthesize framebufferOnly = _framebufferOnly;
-@synthesize drawableSize = _drawableSize;
-@synthesize presentsWithTransaction = _presentsWithTransaction;
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _pixelFormat = MTLPixelFormatBGRA8Unorm;
-        _framebufferOnly = YES;
-        _maximumDrawableCount = 3;
-        pthread_mutex_init(&_ringLock, NULL);
-        pthread_cond_init(&_ringCond, NULL);
-        memset(_slots, 0, sizeof(_slots));
-    }
-    return self;
-}
-
-- (NSUInteger)maximumDrawableCount {
-    return _maximumDrawableCount;
-}
-
-- (void)setMaximumDrawableCount:(NSUInteger)count {
-    if (count < 2) count = 2;
-    if (count > EDEN_SWAPCHAIN_MAX_SLOTS) count = EDEN_SWAPCHAIN_MAX_SLOTS;
-    _maximumDrawableCount = count;
-}
-
-- (void)_resetRingLocked {
-    for (NSUInteger i = 0; i < EDEN_SWAPCHAIN_MAX_SLOTS; i++) {
-        [_slots[i].texture release];
-        _slots[i].texture = nil;
-        if (_slots[i].surface) {
-            CFRelease(_slots[i].surface);
-            _slots[i].surface = NULL;
-        }
-        _slots[i].inUse = NO;
-    }
-    _nextCursor = 0;
-}
-
-- (void)_retireSlotIndex:(NSUInteger)slotIndex {
-    pthread_mutex_lock(&_ringLock);
-    if (slotIndex < EDEN_SWAPCHAIN_MAX_SLOTS) {
-        _slots[slotIndex].inUse = NO;
-        pthread_cond_signal(&_ringCond);
-    }
-    pthread_mutex_unlock(&_ringLock);
-}
-
-static IOSurfaceRef eden_create_swapchain_iosurface(uint32_t w, uint32_t h, MTLPixelFormat fmt) {
-    uint32_t bpp = (uint32_t)MTLPixelFormatBytesPerPixel(fmt);
-    if (bpp == 0) bpp = 4;
-    uint32_t bpr = ((w * bpp) + 63u) & ~63u;
-    uint32_t allocSize = bpr * h;
-    uint32_t fourcc = (fmt == MTLPixelFormatRGBA8Unorm || fmt == MTLPixelFormatRGBA8Unorm_sRGB)
-        ? 0x52474241u /* 'RGBA' */
-        : 0x42475241u /* 'BGRA' */;
-
-    NSDictionary *props = [NSDictionary dictionaryWithObjectsAndKeys:
-        [NSNumber numberWithUnsignedInt:w],         (id)kIOSurfaceWidth,
-        [NSNumber numberWithUnsignedInt:h],         (id)kIOSurfaceHeight,
-        [NSNumber numberWithUnsignedInt:bpp],       (id)kIOSurfaceBytesPerElement,
-        [NSNumber numberWithUnsignedInt:bpr],       (id)kIOSurfaceBytesPerRow,
-        [NSNumber numberWithUnsignedInt:allocSize], (id)kIOSurfaceAllocSize,
-        [NSNumber numberWithUnsignedInt:fourcc],    (id)kIOSurfacePixelFormat,
-        nil];
-    return IOSurfaceCreate((CFDictionaryRef)props);
-}
-
-- (id<CAMetalDrawable>)nextDrawable {
-    id<MTLDevice> dev = _device;
-    if (!dev) {
-        dev = [MTLCreateSystemDefaultDevice() autorelease];
-        self.device = dev;
-    }
-    if (!dev) return nil;
-
-    uint32_t w = (uint32_t)_drawableSize.width;
-    uint32_t h = (uint32_t)_drawableSize.height;
-    if (w == 0 || h == 0) {
-        CGRect b = self.bounds;
-        CGFloat scale = self.contentsScale > 0.0 ? self.contentsScale : 1.0;
-        w = (uint32_t)(b.size.width * scale);
-        h = (uint32_t)(b.size.height * scale);
-    }
-    if (w == 0) w = 1;
-    if (h == 0) h = 1;
-
-    MTLPixelFormat fmt = _pixelFormat ? _pixelFormat : MTLPixelFormatBGRA8Unorm;
-    NSUInteger ringCount = _maximumDrawableCount ? _maximumDrawableCount : 3;
-    if (ringCount > EDEN_SWAPCHAIN_MAX_SLOTS) ringCount = EDEN_SWAPCHAIN_MAX_SLOTS;
-
-    pthread_mutex_lock(&_ringLock);
-
-    if (_ringWidth != w || _ringHeight != h || _ringFormat != fmt) {
-        [self _resetRingLocked];
-        _ringWidth = w;
-        _ringHeight = h;
-        _ringFormat = fmt;
-    }
-
-    NSUInteger chosen = NSNotFound;
-    while (chosen == NSNotFound) {
-        for (NSUInteger i = 0; i < ringCount; i++) {
-            NSUInteger idx = (_nextCursor + i) % ringCount;
-            if (!_slots[idx].inUse) {
-                chosen = idx;
-                break;
-            }
-        }
-        if (chosen == NSNotFound) {
-            /* Wait for a retired surface via timeline-semaphore completion handler */
-            pthread_cond_wait(&_ringCond, &_ringLock);
-        }
-    }
-
-    if (!_slots[chosen].surface) {
-        IOSurfaceRef surf = eden_create_swapchain_iosurface(w, h, fmt);
-        if (!surf) {
-            pthread_mutex_unlock(&_ringLock);
-            return nil;
-        }
-        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt
-                                                                                      width:w
-                                                                                     height:h
-                                                                                  mipmapped:NO];
-        td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-        td.storageMode = MTLStorageModeShared;
-        td.resourceOptions = MTLResourceStorageModeShared;
-        EdenMTLTexture *tex = (EdenMTLTexture *)[dev newTextureWithDescriptor:td iosurface:surf plane:0];
-        if (!tex) {
-            CFRelease(surf);
-            pthread_mutex_unlock(&_ringLock);
-            return nil;
-        }
-        _slots[chosen].surface = surf;
-        _slots[chosen].texture = tex;
-    }
-
-    _slots[chosen].inUse = YES;
-    _nextCursor = (chosen + 1) % ringCount;
-    EdenMTLTexture *slotTex = [_slots[chosen].texture retain];
-
-    pthread_mutex_unlock(&_ringLock);
-
-    EdenCAMetalDrawable *drawable = [[[EdenCAMetalDrawable alloc] init] autorelease];
-    drawable->_layer = [self retain];
-    drawable->_texture = slotTex;
-    drawable->_slotIndex = chosen;
-    drawable->_presented = NO;
-    return drawable;
-}
-
-- (void)dealloc {
-    pthread_mutex_lock(&_ringLock);
-    [self _resetRingLocked];
-    pthread_mutex_unlock(&_ringLock);
-    pthread_cond_destroy(&_ringCond);
-    pthread_mutex_destroy(&_ringLock);
-    [_device release];
-    [super dealloc];
-}
-@end
+/* CAMetalLayer is defined in QuartzCore.framework and re-exported by Metal. */

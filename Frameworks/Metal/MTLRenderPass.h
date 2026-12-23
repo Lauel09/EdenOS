@@ -20,12 +20,20 @@ typedef NS_ENUM(NSUInteger, MTLStoreAction) {
     MTLStoreActionStore    = 1,
 };
 
+@protocol MTLBuffer;
+
 @interface MTLRenderPassAttachmentDescriptor : NSObject
 @property (nullable, retain, nonatomic) id<MTLTexture> texture;
 @property (nonatomic) NSUInteger level;
 @property (nonatomic) NSUInteger slice;
+@property (nonatomic) NSUInteger depthPlane;
+@property (nullable, retain, nonatomic) id<MTLTexture> resolveTexture;
+@property (nonatomic) NSUInteger resolveLevel;
+@property (nonatomic) NSUInteger resolveSlice;
+@property (nonatomic) NSUInteger resolveDepthPlane;
 @property (nonatomic) MTLLoadAction loadAction;
 @property (nonatomic) MTLStoreAction storeAction;
+@property (nonatomic) NSUInteger storeActionOptions;
 @end
 
 @interface MTLRenderPassColorAttachmentDescriptor : MTLRenderPassAttachmentDescriptor
@@ -36,6 +44,10 @@ typedef NS_ENUM(NSUInteger, MTLStoreAction) {
 @property (nonatomic) double clearDepth;
 @end
 
+@interface MTLRenderPassStencilAttachmentDescriptor : MTLRenderPassAttachmentDescriptor
+@property (nonatomic) uint32_t clearStencil;
+@end
+
 @interface MTLRenderPassColorAttachmentDescriptorArray : NSObject
 - (MTLRenderPassColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)attachmentIndex;
 - (void)setObject:(MTLRenderPassColorAttachmentDescriptor *)attachment atIndexedSubscript:(NSUInteger)attachmentIndex;
@@ -44,5 +56,10 @@ typedef NS_ENUM(NSUInteger, MTLStoreAction) {
 @interface MTLRenderPassDescriptor : NSObject
 @property (readonly) MTLRenderPassColorAttachmentDescriptorArray *colorAttachments;
 @property (nonatomic, copy, null_resettable) MTLRenderPassDepthAttachmentDescriptor *depthAttachment;
+@property (nonatomic, copy, null_resettable) MTLRenderPassStencilAttachmentDescriptor *stencilAttachment;
+@property (nullable, retain, nonatomic) id<MTLBuffer> visibilityResultBuffer;
+@property (nonatomic) NSUInteger renderTargetWidth;
+@property (nonatomic) NSUInteger renderTargetHeight;
+@property (nonatomic) NSUInteger defaultRasterSampleCount;
 + (MTLRenderPassDescriptor *)renderPassDescriptor;
 @end

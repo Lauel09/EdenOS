@@ -517,7 +517,28 @@ void MTLRemoveDeviceObserver(id<NSObject> observer) {
 - (NSUInteger)hash {
     return [_byIndex hash] ^ ([_byName hash] * 31u);
 }
+
+- (BOOL)_edenConstantForIndex:(NSUInteger)index
+                         type:(MTLDataType *)outType
+                        bytes:(const void **)outBytes
+                       length:(size_t *)outLen {
+    EdenMTLConstantEntry *e = [_byIndex objectForKey:[NSNumber numberWithUnsignedInteger:index]];
+    if (!e || !e->_data) return NO;
+    if (outType) *outType = e->_type;
+    if (outBytes) *outBytes = [e->_data bytes];
+    if (outLen) *outLen = [e->_data length];
+    return YES;
+}
 @end
+
+BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
+                                   NSUInteger index,
+                                   MTLDataType *outType,
+                                   const void **outBytes,
+                                   size_t *outLen) {
+    if (!vals) return NO;
+    return [vals _edenConstantForIndex:index type:outType bytes:outBytes length:outLen];
+}
 
 /* ------------------------------------------------------------------------- */
 /* MTLSharedEventListener & Events                                           */
