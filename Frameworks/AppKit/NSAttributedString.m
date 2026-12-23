@@ -38,6 +38,8 @@ NSString * const NSExpansionAttributeName=@"NSExpansionAttributeName";
 NSString * const NSCursorAttributeName=@"NSCursorAttributeName";
 NSString * const NSToolTipAttributeName=@"NSToolTipAttributeName";
 NSString * const NSBackgroundColorDocumentAttribute=@"NSBackgroundColorDocumentAttribute";
+NSString * const NSDocumentTypeDocumentAttribute=@"DocumentType";
+NSString * const NSRTFTextDocumentType=@"NSRTF";
 NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; // temporary attribute
 
 @implementation NSAttributedString(NSAttributedString_AppKit)
@@ -296,8 +298,17 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
 
 
 -(NSData *)dataFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes error:(NSError **)error {
-   NSUnimplementedMethod();
-   return 0;
+   NSString *docType = [attributes objectForKey:NSDocumentTypeDocumentAttribute];
+   if (docType == nil || [docType isEqualToString:NSRTFTextDocumentType]) {
+      NSData *data = [self RTFFromRange:range documentAttributes:attributes];
+      if (data != nil) {
+         return data;
+      }
+   }
+   if (error != NULL) {
+      *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+   }
+   return nil;
 }
 
 -(NSData *)docFormatFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes {

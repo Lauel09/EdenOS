@@ -50,6 +50,7 @@ APPKIT_EXPORT NSString *const NSApplicationDidUnhideNotification;
 APPKIT_EXPORT NSString *const NSApplicationWillTerminateNotification;
 
 APPKIT_EXPORT NSString *const NSApplicationDidChangeScreenParametersNotification;
+APPKIT_EXPORT NSString *const NSApplicationLaunchUserNotificationKey;
 
 APPKIT_EXPORT id NSApp;
 

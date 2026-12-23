@@ -56,6 +56,14 @@ NSImageName const NSImageNameTouchBarAddTemplate = @"NSTouchBarAddTemplate";
 NSImageName const NSImageNameTouchBarBookmarksTemplate = @"NSTouchBarBookmarksTemplate";
 NSImageName const NSImageNameTouchBarGoDownTemplate = @"NSTouchBarGoDownTemplate";
 NSImageName const NSImageNameTouchBarGoUpTemplate = @"NSTouchBarGoUpTemplate";
+NSImageName const NSImageNameCaution = @"NSCaution";
+NSImageName const NSImageNameFolder = @"NSFolder";
+NSImageName const NSImageNameMultipleDocuments = @"NSMultipleDocuments";
+NSImageName const NSImageNameQuickLookTemplate = @"NSQuickLookTemplate";
+NSImageName const NSImageNameShareTemplate = @"NSShareTemplate";
+NSImageName const NSImageNameStatusAvailable = @"NSStatusAvailable";
+NSImageName const NSImageNameStatusPartiallyAvailable = @"NSStatusPartiallyAvailable";
+NSImageName const NSImageNameStatusUnavailable = @"NSStatusUnavailable";
 
 @implementation NSImageSymbolConfiguration
 
@@ -256,6 +264,38 @@ static NSString *_edenFallbackSymbolForImageName(NSString *name, BOOL *outIsTemp
     if ([name isEqualToString:NSImageNameTouchBarGoUpTemplate]) {
         if (outIsTemplate) *outIsTemplate = YES;
         return @"chevron.up";
+    }
+    if ([name isEqualToString:NSImageNameCaution]) {
+        if (outIsTemplate) *outIsTemplate = NO;
+        return @"exclamationmark.triangle.fill";
+    }
+    if ([name isEqualToString:NSImageNameFolder]) {
+        if (outIsTemplate) *outIsTemplate = NO;
+        return @"folder.fill";
+    }
+    if ([name isEqualToString:NSImageNameMultipleDocuments]) {
+        if (outIsTemplate) *outIsTemplate = NO;
+        return @"doc.on.doc";
+    }
+    if ([name isEqualToString:NSImageNameQuickLookTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"eye";
+    }
+    if ([name isEqualToString:NSImageNameShareTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"square.and.arrow.up";
+    }
+    if ([name isEqualToString:NSImageNameStatusAvailable]) {
+        if (outIsTemplate) *outIsTemplate = NO;
+        return @"circle.fill";
+    }
+    if ([name isEqualToString:NSImageNameStatusPartiallyAvailable]) {
+        if (outIsTemplate) *outIsTemplate = NO;
+        return @"minus.circle.fill";
+    }
+    if ([name isEqualToString:NSImageNameStatusUnavailable]) {
+        if (outIsTemplate) *outIsTemplate = NO;
+        return @"xmark.circle.fill";
     }
     return nil;
 }

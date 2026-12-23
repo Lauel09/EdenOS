@@ -191,6 +191,7 @@ SRCS = \
     NSSegmentedControl/NSSegmentedCell.m \
     NSSegmentedControl/NSSegmentedControl.m \
     NSShadow.m \
+    NSSharingService.m \
     NSSheetContext.m \
     NSSlider.m \
     NSSliderCell.m \
@@ -246,6 +247,7 @@ SRCS = \
     NSTextView.subproj/NSTypesetter_concrete.m \
     NSTextView.subproj/NSUndoTextOperation.m \
     NSThemeFrame.m \
+    NSTitlebarAccessoryViewController.m \
     NSTokenAttachmentCell.m \
     NSTokenField.m \
     NSTokenFieldCell.m \
@@ -484,6 +486,7 @@ HEADERS = \
     NSSegmentedControl/NSSegmentedCell.h \
     NSSegmentedControl/NSSegmentedControl.h \
     NSShadow.h \
+    NSSharingService.h \
     NSSheetContext.h \
     NSSlider.h \
     NSSliderCell.h \
@@ -542,6 +545,7 @@ HEADERS = \
     NSTextView.subproj/NSTypesetter_concrete.h \
     NSTextView.subproj/NSUndoTextOperation.h \
     NSThemeFrame.h \
+    NSTitlebarAccessoryViewController.h \
     NSTokenAttachmentCell.h \
     NSTokenField.h \
     NSTokenFieldCell.h \
