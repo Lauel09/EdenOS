@@ -15,7 +15,294 @@ NSString *const UNErrorDomain = @"UNErrorDomain";
 NSString *const UNNotificationDefaultActionIdentifier = @"com.apple.UNNotificationDefaultActionIdentifier";
 NSString *const UNNotificationDismissActionIdentifier = @"com.apple.UNNotificationDismissActionIdentifier";
 
+NSString *const UNNotificationAttachmentOptionsTypeHintKey = @"typeHint";
+NSString *const UNNotificationAttachmentOptionsThumbnailHiddenKey = @"thumbnailHidden";
+NSString *const UNNotificationAttachmentOptionsThumbnailClippingRectKey = @"thumbnailClippingRect";
+NSString *const UNNotificationAttachmentOptionsThumbnailTimeKey = @"thumbnailTime";
+
 static const char *const kUserNotedService = "com.apple.usernoted.client";
+
+/* -------------------------------------------------------------------------- */
+/* UNNotificationAttachment                                                   */
+/* -------------------------------------------------------------------------- */
+
+static unsigned long long unAttachmentMaxSizeForType(NSString *uti) {
+    /* Apple UNNotificationAttachment documented size limits:
+     * Audio: 5 MB, Image: 10 MB, Movie: 50 MB. */
+    static const unsigned long long kAudioMax = 5ULL * 1024ULL * 1024ULL;
+    static const unsigned long long kImageMax = 10ULL * 1024ULL * 1024ULL;
+    static const unsigned long long kMovieMax = 50ULL * 1024ULL * 1024ULL;
+
+    if ([uti isEqualToString:@"public.aiff-audio"] ||
+        [uti isEqualToString:@"public.aifc-audio"] ||
+        [uti isEqualToString:@"com.microsoft.waveform-audio"] ||
+        [uti isEqualToString:@"public.mp3"] ||
+        [uti isEqualToString:@"public.mpeg-4-audio"] ||
+        [uti isEqualToString:@"public.audio"]) {
+        return kAudioMax;
+    }
+    if ([uti isEqualToString:@"public.mpeg"] ||
+        [uti isEqualToString:@"public.mpeg-2-video"] ||
+        [uti isEqualToString:@"public.mpeg-4"] ||
+        [uti isEqualToString:@"public.avi"] ||
+        [uti isEqualToString:@"com.apple.quicktime-movie"] ||
+        [uti isEqualToString:@"com.apple.m4v-video"] ||
+        [uti isEqualToString:@"public.3gpp"] ||
+        [uti isEqualToString:@"public.3gpp2"] ||
+        [uti isEqualToString:@"public.movie"] ||
+        [uti isEqualToString:@"public.audiovisual-content"]) {
+        return kMovieMax;
+    }
+    return kImageMax;
+}
+
+static BOOL unIsSupportedAttachmentUTI(NSString *uti) {
+    if (!uti || [uti length] == 0) return NO;
+    static NSSet *supported = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        supported = [[NSSet alloc] initWithObjects:
+            /* Images */
+            @"public.png",
+            @"public.jpeg",
+            @"public.jpeg-2000",
+            @"com.compuserve.gif",
+            @"public.tiff",
+            @"public.heic",
+            @"public.heif",
+            @"org.webmproject.webp",
+            @"com.microsoft.bmp",
+            @"com.apple.icns",
+            @"public.image",
+            /* Audio */
+            @"public.aiff-audio",
+            @"public.aifc-audio",
+            @"com.microsoft.waveform-audio",
+            @"public.mp3",
+            @"public.mpeg-4-audio",
+            @"public.audio",
+            /* Video / Movie */
+            @"public.mpeg",
+            @"public.mpeg-2-video",
+            @"public.mpeg-4",
+            @"public.avi",
+            @"com.apple.quicktime-movie",
+            @"com.apple.m4v-video",
+            @"public.3gpp",
+            @"public.3gpp2",
+            @"public.movie",
+            @"public.audiovisual-content",
+            nil];
+    });
+    return [supported containsObject:uti];
+}
+
+static NSString *unAttachmentUTIForExtension(NSString *ext) {
+    if (!ext || [ext length] == 0) return nil;
+    NSString *lower = [ext lowercaseString];
+    static NSDictionary *extMap = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        extMap = [[NSDictionary alloc] initWithObjectsAndKeys:
+            /* Images */
+            @"public.png", @"png",
+            @"public.jpeg", @"jpg",
+            @"public.jpeg", @"jpeg",
+            @"public.jpeg-2000", @"jp2",
+            @"com.compuserve.gif", @"gif",
+            @"public.tiff", @"tif",
+            @"public.tiff", @"tiff",
+            @"public.heic", @"heic",
+            @"public.heif", @"heif",
+            @"org.webmproject.webp", @"webp",
+            @"com.microsoft.bmp", @"bmp",
+            @"com.apple.icns", @"icns",
+            /* Audio */
+            @"public.aiff-audio", @"aif",
+            @"public.aiff-audio", @"aiff",
+            @"public.aifc-audio", @"aifc",
+            @"com.microsoft.waveform-audio", @"wav",
+            @"com.microsoft.waveform-audio", @"wave",
+            @"public.mp3", @"mp3",
+            @"public.mpeg-4-audio", @"m4a",
+            /* Video */
+            @"public.mpeg", @"mpg",
+            @"public.mpeg", @"mpeg",
+            @"public.mpeg", @"mp2",
+            @"public.mpeg-2-video", @"m2v",
+            @"public.mpeg-4", @"mp4",
+            @"com.apple.m4v-video", @"m4v",
+            @"com.apple.quicktime-movie", @"mov",
+            @"com.apple.quicktime-movie", @"qt",
+            @"public.avi", @"avi",
+            @"public.3gpp", @"3gp",
+            @"public.3gpp2", @"3g2",
+            nil];
+    });
+    return [extMap objectForKey:lower];
+}
+
+static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
+    NSDictionary *info = description
+        ? [NSDictionary dictionaryWithObject:description forKey:NSLocalizedDescriptionKey]
+        : nil;
+    return [NSError errorWithDomain:UNErrorDomain code:code userInfo:info];
+}
+
+@implementation UNNotificationAttachment
+@synthesize identifier = _identifier;
+@synthesize URL = _URL;
+@synthesize type = _type;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
+- (instancetype)_initWithIdentifier:(NSString *)identifier
+                                URL:(NSURL *)URL
+                               type:(NSString *)type
+                            options:(NSDictionary *)options {
+    self = [super init];
+    if (self) {
+        _identifier = [identifier copy];
+        _URL = [URL copy];
+        _type = [type copy];
+        _options = [options copy];
+    }
+    return self;
+}
+
++ (nullable instancetype)attachmentWithIdentifier:(NSString *)identifier
+                                              URL:(NSURL *)URL
+                                          options:(nullable NSDictionary *)options
+                                            error:(NSError * _Nullable * _Nullable)error {
+    if (!URL || ![URL isFileURL]) {
+        if (error) {
+            *error = unAttachmentError(UNErrorCodeAttachmentInvalidURL,
+                                       @"Invalid attachment file URL");
+        }
+        return nil;
+    }
+
+    NSString *path = [URL path];
+    BOOL isDir = NO;
+    if (!path || [path length] == 0 ||
+        ![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] || isDir) {
+        if (error) {
+            *error = unAttachmentError(UNErrorCodeAttachmentInvalidURL,
+                                       @"Attachment file does not exist");
+        }
+        return nil;
+    }
+
+    NSString *resolvedType = nil;
+    id hintObj = options ? [options objectForKey:UNNotificationAttachmentOptionsTypeHintKey] : nil;
+    if (hintObj != nil) {
+        if ([hintObj isKindOfClass:[NSString class]] && unIsSupportedAttachmentUTI((NSString *)hintObj)) {
+            resolvedType = (NSString *)hintObj;
+        } else {
+            if (error) {
+                *error = unAttachmentError(UNErrorCodeAttachmentUnrecognizedType,
+                                           @"Unrecognized attachment file type");
+            }
+            return nil;
+        }
+    } else {
+        resolvedType = unAttachmentUTIForExtension([URL pathExtension]);
+        if (!resolvedType) {
+            if (error) {
+                *error = unAttachmentError(UNErrorCodeAttachmentUnrecognizedType,
+                                           @"Unrecognized attachment file type");
+            }
+            return nil;
+        }
+    }
+
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
+    if (attrs) {
+        unsigned long long fileSize = [attrs fileSize];
+        unsigned long long maxSize = unAttachmentMaxSizeForType(resolvedType);
+        if (fileSize > maxSize) {
+            if (error) {
+                *error = unAttachmentError(UNErrorCodeAttachmentInvalidFileSize,
+                                           @"Invalid attachment file size");
+            }
+            return nil;
+        }
+    }
+
+    NSString *resolvedID = (identifier && [identifier length] > 0)
+        ? identifier
+        : [[NSUUID UUID] UUIDString];
+
+    UNNotificationAttachment *att = [[self alloc] _initWithIdentifier:resolvedID
+                                                                  URL:URL
+                                                                 type:resolvedType
+                                                              options:options];
+    return [att autorelease];
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    return [[[self class] allocWithZone:zone] _initWithIdentifier:_identifier
+                                                              URL:_URL
+                                                             type:_type
+                                                          options:_options];
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:_identifier forKey:@"identifier"];
+    if ([_URL isFileURL] && [_URL path]) {
+        [coder encodeObject:[_URL path] forKey:@"URLPath"];
+    } else {
+        [coder encodeObject:[_URL absoluteString] forKey:@"URLString"];
+    }
+    [coder encodeObject:_type forKey:@"type"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    NSString *ident = [coder decodeObjectOfClass:[NSString class] forKey:@"identifier"];
+    NSString *urlPath = [coder decodeObjectOfClass:[NSString class] forKey:@"URLPath"];
+    NSURL *url = nil;
+    if (urlPath) {
+        url = [NSURL fileURLWithPath:urlPath];
+    } else {
+        NSString *urlStr = [coder decodeObjectOfClass:[NSString class] forKey:@"URLString"];
+        if (urlStr) {
+            url = [NSURL URLWithString:urlStr];
+        } else {
+            url = [coder decodeObjectOfClass:[NSURL class] forKey:@"URL"];
+        }
+    }
+    NSString *type = [coder decodeObjectOfClass:[NSString class] forKey:@"type"];
+    if (!ident || !url || !type) {
+        [self release];
+        return nil;
+    }
+    return [self _initWithIdentifier:ident URL:url type:type options:nil];
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNNotificationAttachment class]]) return NO;
+    UNNotificationAttachment *other = (UNNotificationAttachment *)object;
+    BOOL idEq = (_identifier == other->_identifier) || [_identifier isEqualToString:other->_identifier];
+    BOOL urlEq = (_URL == other->_URL) || [_URL isEqual:other->_URL];
+    BOOL typeEq = (_type == other->_type) || [_type isEqualToString:other->_type];
+    return idEq && urlEq && typeEq;
+}
+
+- (NSUInteger)hash {
+    return [_identifier hash] ^ [_URL hash] ^ [_type hash];
+}
+
+- (void)dealloc {
+    [_identifier release];
+    [_URL release];
+    [_type release];
+    [_options release];
+    [super dealloc];
+}
+@end
 
 /* -------------------------------------------------------------------------- */
 /* UNNotificationSound                                                        */
@@ -25,6 +312,10 @@ static const char *const kUserNotedService = "com.apple.usernoted.client";
     NSString *_name;
 }
 @synthesize name = _name;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
 
 + (instancetype)defaultSound {
     return [self soundNamed:@"default"];
@@ -42,6 +333,19 @@ static const char *const kUserNotedService = "com.apple.usernoted.client";
     return c;
 }
 
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:_name forKey:@"name"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        NSString *n = [coder decodeObjectOfClass:[NSString class] forKey:@"name"];
+        _name = [n copy] ?: [@"default" copy];
+    }
+    return self;
+}
+
 - (void)dealloc {
     [_name release];
     [super dealloc];
@@ -53,6 +357,7 @@ static const char *const kUserNotedService = "com.apple.usernoted.client";
 /* -------------------------------------------------------------------------- */
 
 @implementation UNNotificationContent
+@synthesize attachments = _attachments;
 @synthesize title = _title;
 @synthesize subtitle = _subtitle;
 @synthesize body = _body;
@@ -64,9 +369,14 @@ static const char *const kUserNotedService = "com.apple.usernoted.client";
 @synthesize threadIdentifier = _threadIdentifier;
 @synthesize targetContentIdentifier = _targetContentIdentifier;
 
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
 - (instancetype)init {
     self = [super init];
     if (self) {
+        _attachments = [[NSArray alloc] init];
         _title = [@"" copy];
         _subtitle = [@"" copy];
         _body = [@"" copy];
@@ -79,6 +389,7 @@ static const char *const kUserNotedService = "com.apple.usernoted.client";
 }
 
 - (void)_copyFieldsTo:(UNNotificationContent *)dst {
+    [dst->_attachments release]; dst->_attachments = [_attachments copy];
     [dst->_title release]; dst->_title = [_title copy];
     [dst->_subtitle release]; dst->_subtitle = [_subtitle copy];
     [dst->_body release]; dst->_body = [_body copy];
@@ -103,7 +414,45 @@ static const char *const kUserNotedService = "com.apple.usernoted.client";
     return c;
 }
 
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:_attachments forKey:@"attachments"];
+    [coder encodeObject:_title forKey:@"title"];
+    [coder encodeObject:_subtitle forKey:@"subtitle"];
+    [coder encodeObject:_body forKey:@"body"];
+    [coder encodeObject:_badge forKey:@"badge"];
+    [coder encodeObject:_sound forKey:@"sound"];
+    [coder encodeObject:_launchImageName forKey:@"launchImageName"];
+    [coder encodeObject:_userInfo forKey:@"userInfo"];
+    [coder encodeObject:_categoryIdentifier forKey:@"categoryIdentifier"];
+    [coder encodeObject:_threadIdentifier forKey:@"threadIdentifier"];
+    [coder encodeObject:_targetContentIdentifier forKey:@"targetContentIdentifier"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        NSSet *attClasses = [NSSet setWithObjects:[NSArray class], [UNNotificationAttachment class], nil];
+        NSArray *atts = [coder decodeObjectOfClasses:attClasses forKey:@"attachments"];
+        _attachments = [atts copy] ?: [[NSArray alloc] init];
+        _title = [[coder decodeObjectOfClass:[NSString class] forKey:@"title"] copy] ?: [@"" copy];
+        _subtitle = [[coder decodeObjectOfClass:[NSString class] forKey:@"subtitle"] copy] ?: [@"" copy];
+        _body = [[coder decodeObjectOfClass:[NSString class] forKey:@"body"] copy] ?: [@"" copy];
+        _badge = [[coder decodeObjectOfClass:[NSNumber class] forKey:@"badge"] copy];
+        _sound = [[coder decodeObjectOfClass:[UNNotificationSound class] forKey:@"sound"] copy];
+        _launchImageName = [[coder decodeObjectOfClass:[NSString class] forKey:@"launchImageName"] copy] ?: [@"" copy];
+        NSSet *uiClasses = [NSSet setWithObjects:[NSDictionary class], [NSArray class], [NSString class],
+                                                 [NSNumber class], [NSData class], [NSDate class], nil];
+        NSDictionary *ui = [coder decodeObjectOfClasses:uiClasses forKey:@"userInfo"];
+        _userInfo = [ui copy] ?: [[NSDictionary alloc] init];
+        _categoryIdentifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"categoryIdentifier"] copy] ?: [@"" copy];
+        _threadIdentifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"threadIdentifier"] copy] ?: [@"" copy];
+        _targetContentIdentifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"targetContentIdentifier"] copy];
+    }
+    return self;
+}
+
 - (void)dealloc {
+    [_attachments release];
     [_title release];
     [_subtitle release];
     [_body release];
@@ -119,6 +468,7 @@ static const char *const kUserNotedService = "com.apple.usernoted.client";
 @end
 
 @implementation UNMutableNotificationContent
+- (void)setAttachments:(NSArray<UNNotificationAttachment *> *)v { if (_attachments != v) { [_attachments release]; _attachments = [v copy] ?: [[NSArray alloc] init]; } }
 - (void)setTitle:(NSString *)v { if (_title != v) { [_title release]; _title = [v copy] ?: [@"" copy]; } }
 - (void)setSubtitle:(NSString *)v { if (_subtitle != v) { [_subtitle release]; _subtitle = [v copy] ?: [@"" copy]; } }
 - (void)setBody:(NSString *)v { if (_body != v) { [_body release]; _body = [v copy] ?: [@"" copy]; } }

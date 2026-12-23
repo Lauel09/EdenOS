@@ -15,6 +15,30 @@ FOUNDATION_EXPORT NSString *const UNErrorDomain;
 FOUNDATION_EXPORT NSString *const UNNotificationDefaultActionIdentifier;
 FOUNDATION_EXPORT NSString *const UNNotificationDismissActionIdentifier;
 
+FOUNDATION_EXPORT NSString *const UNNotificationAttachmentOptionsTypeHintKey;
+FOUNDATION_EXPORT NSString *const UNNotificationAttachmentOptionsThumbnailHiddenKey;
+FOUNDATION_EXPORT NSString *const UNNotificationAttachmentOptionsThumbnailClippingRectKey;
+FOUNDATION_EXPORT NSString *const UNNotificationAttachmentOptionsThumbnailTimeKey;
+
+typedef NS_ENUM(NSInteger, UNErrorCode) {
+    UNErrorCodeNotificationsNotAllowed           = 1,
+
+    UNErrorCodeAttachmentInvalidURL              = 100,
+    UNErrorCodeAttachmentUnrecognizedType        = 101,
+    UNErrorCodeAttachmentInvalidFileSize         = 102,
+    UNErrorCodeAttachmentNotInDataStore          = 103,
+    UNErrorCodeAttachmentMoveIntoDataStoreFailed = 104,
+    UNErrorCodeAttachmentCorrupt                 = 105,
+
+    UNErrorCodeNotificationInvalidNoDate         = 1400,
+    UNErrorCodeNotificationInvalidNoContent      = 1401,
+
+    UNErrorCodeContentProvidingObjectNotAllowed  = 1500,
+    UNErrorCodeContentProvidingInvalid           = 1501,
+
+    UNErrorCodeBadgeInputInvalid                 = 1600,
+};
+
 typedef NS_OPTIONS(NSUInteger, UNAuthorizationOptions) {
     UNAuthorizationOptionNone                        = 0,
     UNAuthorizationOptionBadge                       = (1 << 0),
@@ -71,14 +95,34 @@ typedef NS_OPTIONS(NSUInteger, UNNotificationCategoryOptions) {
     UNNotificationCategoryOptionHiddenPreviewsShowSubtitle = (1 << 3),
 };
 
-@interface UNNotificationSound : NSObject <NSCopying>
+@interface UNNotificationAttachment : NSObject <NSCopying, NSSecureCoding> {
+@private
+    NSString *_identifier;
+    NSURL *_URL;
+    NSString *_type;
+    NSDictionary *_options;
+}
+@property (nonatomic, copy, readonly) NSString *identifier;
+@property (nonatomic, copy, readonly) NSURL *URL;
+@property (nonatomic, copy, readonly) NSString *type;
+
++ (nullable instancetype)attachmentWithIdentifier:(NSString *)identifier
+                                              URL:(NSURL *)URL
+                                          options:(nullable NSDictionary *)options
+                                            error:(NSError * _Nullable * _Nullable)error;
+
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
+@interface UNNotificationSound : NSObject <NSCopying, NSSecureCoding>
 + (instancetype)defaultSound;
 + (instancetype)soundNamed:(NSString *)name;
 @property (nonatomic, copy, readonly) NSString *name;
 @end
 
-@interface UNNotificationContent : NSObject <NSCopying, NSMutableCopying> {
+@interface UNNotificationContent : NSObject <NSCopying, NSMutableCopying, NSSecureCoding> {
 @protected
+    NSArray<UNNotificationAttachment *> *_attachments;
     NSString *_title;
     NSString *_subtitle;
     NSString *_body;
@@ -90,6 +134,7 @@ typedef NS_OPTIONS(NSUInteger, UNNotificationCategoryOptions) {
     NSString *_threadIdentifier;
     NSString *_targetContentIdentifier;
 }
+@property (nonatomic, copy, readonly) NSArray<UNNotificationAttachment *> *attachments;
 @property (nonatomic, copy, readonly) NSString *title;
 @property (nonatomic, copy, readonly) NSString *subtitle;
 @property (nonatomic, copy, readonly) NSString *body;
@@ -103,6 +148,7 @@ typedef NS_OPTIONS(NSUInteger, UNNotificationCategoryOptions) {
 @end
 
 @interface UNMutableNotificationContent : UNNotificationContent
+@property (nonatomic, copy) NSArray<UNNotificationAttachment *> *attachments;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *subtitle;
 @property (nonatomic, copy) NSString *body;
