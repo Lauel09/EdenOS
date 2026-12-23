@@ -23,7 +23,6 @@ BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 UPSTREAM_DIR="$BUILD_ROOT/upstream-src"
 TCL_SRC="$UPSTREAM_DIR/tcl"
 HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
-SDK_DIR="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 
 TCL_REPO="https://github.com/tcltk/tcl.git"
@@ -229,10 +228,20 @@ MK
     mkdir -p "$sysroot/System/Library/Frameworks/Tcl.framework/Versions/8.5/lib"
     ln -sf "../Resources/Scripts" "$sysroot/System/Library/Frameworks/Tcl.framework/Versions/8.5/lib/tcl8.6"
 
-    if [ -d "$SDK_DIR" ] && [ "$arch" = "arm64" ]; then
-        install_framework "$SDK_DIR/System/Library/Frameworks" "$final_dylib" "$norm_stage" "$arch"
-        mkdir -p "$SDK_DIR/System/Library/Frameworks/Tcl.framework/Versions/8.5/lib"
-        ln -sf "../Resources/Scripts" "$SDK_DIR/System/Library/Frameworks/Tcl.framework/Versions/8.5/lib/tcl8.6"
+    local sdk_dir="${EDEN_SDKROOT:-${SDK_DIR:-}}"
+    if [ -z "$sdk_dir" ]; then
+        if [ "$arch" = "arm64" ]; then
+            sdk_dir="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        elif [ -d "$ROOT/out/amd64-sdk" ]; then
+            sdk_dir="$ROOT/out/amd64-sdk"
+        else
+            sdk_dir="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+        fi
+    fi
+    if [ -d "$sdk_dir" ]; then
+        install_framework "$sdk_dir/System/Library/Frameworks" "$final_dylib" "$norm_stage" "$arch"
+        mkdir -p "$sdk_dir/System/Library/Frameworks/Tcl.framework/Versions/8.5/lib"
+        ln -sf "../Resources/Scripts" "$sdk_dir/System/Library/Frameworks/Tcl.framework/Versions/8.5/lib/tcl8.6"
     fi
 }
 

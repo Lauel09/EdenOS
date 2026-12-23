@@ -8,7 +8,15 @@
 # Usage:
 #   sh tools/tests/HB-P0-LIVE-2-o2font-gate.sh [--arch arm64|amd64|both]
 set -eu
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+    BREW_PREFIX=$(HOME="${HOME:-/tmp}" brew --prefix 2>/dev/null || true)
+elif [ -x /opt/homebrew/bin/brew ]; then # probe
+    BREW_PREFIX=$(HOME="${HOME:-/tmp}" /opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+elif [ -x /usr/local/bin/brew ]; then # probe
+    BREW_PREFIX=$(HOME="${HOME:-/tmp}" /usr/local/bin/brew --prefix 2>/dev/null || true)
+fi
+export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}$PATH:/usr/local/bin"
 
 ARCH_MODE="both"
 while [ "$#" -gt 0 ]; do
@@ -202,18 +210,36 @@ run_gate() {
         --root "$_sys" -o "$_out/gate.img" > "$_out/mkimage.log" 2>&1
     release_lock
 
+    if [ "$_arch" = "arm64" ]; then
+        _qname="qemu-system-aarch64"; _fwname="edk2-aarch64-code.fd"
+    else
+        _qname="qemu-system-x86_64"; _fwname="edk2-x86_64-code.fd"
+    fi
+    _qbin=$(command -v "$_qname" 2>/dev/null || true)
+    if [ -z "$_qbin" ]; then
+        for _d in ${BREW_PREFIX:+"$BREW_PREFIX/bin"} /usr/local/bin /usr/bin; do
+            [ -x "$_d/$_qname" ] && _qbin="$_d/$_qname" && break
+        done
+    fi
+    [ -n "$_qbin" ] || { echo "FAIL: $_qname not found" >&2; exit 1; }
+    _edk2_fw=""
+    for _d in ${BREW_PREFIX:+"$BREW_PREFIX/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
+        [ -f "$_d/$_fwname" ] && _edk2_fw="$_d/$_fwname" && break
+    done
+    [ -n "$_edk2_fw" ] || { echo "FAIL: $_fwname not found" >&2; exit 1; }
+
     echo "=== [$_arch] Cold-booting QEMU ==="
-    python3 - "$_arch" "$_out" << 'PYEOF'
+    python3 - "$_arch" "$_out" "$_qbin" "$_edk2_fw" << 'PYEOF'
 import os, select, subprocess, sys, time
 
-arch, out = sys.argv[1], sys.argv[2]
+arch, out, qbin, edk2_fw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 esp, hfs = os.path.join(out, "gate.esp.img"), os.path.join(out, "gate.hfs.img")
 
 if arch == "arm64":
     argv = [
-        "/opt/homebrew/bin/qemu-system-aarch64", "-M", "virt,gic-version=3,highmem=on",
+        qbin, "-M", "virt,gic-version=3,highmem=on",
         "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
-        "-bios", "/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
+        "-bios", edk2_fw,
         "-drive", f"if=none,id=esp,format=raw,file={esp},file.locking=off",
         "-device", "virtio-blk-device,drive=esp", "-device", "virtio-rng-device",
         "-device", "ahci,id=ahci0",
@@ -223,11 +249,11 @@ if arch == "arm64":
     ]
 else:
     argv = [
-        "/opt/homebrew/bin/qemu-system-x86_64", "-M", "q35", "-cpu", "Penryn",
+        qbin, "-M", "q35", "-cpu", "Penryn",
         "-m", "2G", "-accel", "tcg", "-device", "virtio-rng-pci",
         "-drive", f"file={esp},format=raw,file.locking=off",
         "-drive", f"file={hfs},format=raw,file.locking=off",
-        "-drive", "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={edk2_fw}",
         "-device", "virtio-gpu-pci,xres=1280,yres=800",
     ]
 

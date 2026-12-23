@@ -20,8 +20,45 @@ BUILD=${BUILD:-$(CDPATH= cd -- "$ROOT/../build" && pwd -P)}
 PROBE_SRC="$ROOT/tools/tests/HB-P0-LIVE-1-swap-jetsam-probe.c"
 WORK=${P0_LIVE1_WORK:-"/tmp/HB-P0-LIVE-1"}
 ARCHES="arm64 amd64"
-SDK_HOST=${SDK_HOST:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}
+SDK_HOST=${SDK_HOST:-$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)}
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+
+BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+    BREW_PREFIX=$(HOME="${HOME:-/tmp}" brew --prefix 2>/dev/null || true)
+elif [ -x /opt/homebrew/bin/brew ]; then # probe
+    BREW_PREFIX=$(HOME="${HOME:-/tmp}" /opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+elif [ -x /usr/local/bin/brew ]; then # probe
+    BREW_PREFIX=$(HOME="${HOME:-/tmp}" /usr/local/bin/brew --prefix 2>/dev/null || true)
+fi
+
+find_qemu_bin() {
+    _qname="$1"
+    if command -v "$_qname" >/dev/null 2>&1; then
+        command -v "$_qname"
+        return 0
+    fi
+    for _d in ${BREW_PREFIX:+"$BREW_PREFIX/bin"} /usr/local/bin /usr/bin; do
+        if [ -x "$_d/$_qname" ]; then
+            printf '%s\n' "$_d/$_qname"
+            return 0
+        fi
+    done
+    echo "ERROR: $_qname not found in PATH or Homebrew prefix" >&2
+    return 1
+}
+
+find_edk2_fw() {
+    _fname="$1"
+    for _d in ${BREW_PREFIX:+"$BREW_PREFIX/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
+        if [ -f "$_d/$_fname" ]; then
+            printf '%s\n' "$_d/$_fname"
+            return 0
+        fi
+    done
+    echo "ERROR: $_fname not found in Homebrew or system qemu share dir" >&2
+    return 1
+}
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SDK_AMD64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
 [ -d "$SDK_AMD64" ] || SDK_AMD64="$BUILD/sdk-edenos-amd64"
@@ -128,10 +165,12 @@ run_guest_arch() {
     mkfifo "$QB.in" "$QB.out"
 
     if [ "$_arch" = "arm64" ]; then
-        set -- /opt/homebrew/bin/qemu-system-aarch64 \
+        _qemu_bin=$(find_qemu_bin qemu-system-aarch64)
+        _edk2_fw=$(find_edk2_fw edk2-aarch64-code.fd)
+        set -- "$_qemu_bin" \
             -machine virt,gic-version=3,highmem=on -accel hvf -cpu host \
             -m "$_mem_mb" -smp 2 \
-            -bios /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+            -bios "$_edk2_fw" \
             -drive "if=virtio,format=raw,file=$_out/gate.esp.img,file.locking=off" \
             -device virtio-rng-device \
             -device ahci,id=ahci0 \
@@ -140,14 +179,16 @@ run_guest_arch() {
             -chardev "pipe,id=qmp0,path=$QB" -mon chardev=qmp0,mode=control \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     else
-        set -- /opt/homebrew/bin/qemu-system-x86_64 \
+        _qemu_bin=$(find_qemu_bin qemu-system-x86_64)
+        _edk2_fw=$(find_edk2_fw edk2-x86_64-code.fd)
+        set -- "$_qemu_bin" \
             -M q35 -cpu Penryn -m "$_mem_mb" -smp 2 -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \
             -device virtio-rng-pci \
             -chardev "pipe,id=qmp0,path=$QB" -mon chardev=qmp0,mode=control \
             -drive "file=$_out/gate.esp.img,format=raw,file.locking=off" \
             -drive "file=$_out/gate.hfs.img,format=raw,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd" \
+            -drive "if=pflash,format=raw,readonly=on,file=$_edk2_fw" \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     fi
 

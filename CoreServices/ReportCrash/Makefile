@@ -13,13 +13,15 @@ endif
 
 ifeq ($(ARCH),arm64)
 TARGET_TRIPLE := aarch64-apple-darwin19
-SYSROOT_DIR   := $(BUILD)/sysroot-arm64
-SDK_DIR       := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SYSROOT_DIR   ?= $(BUILD)/sysroot-arm64
+_DEFAULT_SDK  := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK_DIR       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEFAULT_SDK))
 ARCH_FLAGS    :=
 else ifeq ($(ARCH),amd64)
 TARGET_TRIPLE := x86_64-apple-darwin19
-SYSROOT_DIR   := $(BUILD)/sysroot-amd64
-SDK_DIR       := $(ROOT)/out/amd64-sdk
+SYSROOT_DIR   ?= $(BUILD)/sysroot-amd64
+_DEFAULT_SDK  := $(if $(wildcard $(ROOT)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT)/out/amd64-sdk,$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
+SDK_DIR       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEFAULT_SDK))
 ARCH_FLAGS    := -mno-avx -mno-avx2 -mno-fma
 else
 $(error Unsupported ARCH=$(ARCH); use arm64 or amd64)

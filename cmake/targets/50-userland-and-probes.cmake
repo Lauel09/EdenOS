@@ -929,6 +929,40 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
     list(APPEND _eden_swift_extras eden-swift-stringprocessing)
 endif()
 
+# Dual-arch ReportCrash daemon + com.apple.ReportCrash Mach service LaunchDaemon
+set(_reportcrash_bin "${EDEN_SYSROOT}/System/Library/CoreServices/ReportCrash")
+set(_reportcrash_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.ReportCrash.plist")
+set(_reportcrash_deps
+    "${CMAKE_SOURCE_DIR}/CoreServices/ReportCrash/Makefile"
+    "${CMAKE_SOURCE_DIR}/CoreServices/ReportCrash/ReportCrash.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/ReportCrash/ReportCrashMach.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/ReportCrash/com.apple.ReportCrash.plist"
+)
+if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
+    list(APPEND _reportcrash_deps eden-libraries)
+endif()
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation")
+    list(APPEND _reportcrash_deps CoreFoundation)
+endif()
+add_custom_command(
+    OUTPUT "${_reportcrash_bin}" "${_reportcrash_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/ReportCrash"
+        "BUILD=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "DESTDIR=${EDEN_SYSROOT}"
+        install
+    DEPENDS ${_reportcrash_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging ReportCrash"
+)
+add_custom_target(eden-reportcrash DEPENDS "${_reportcrash_bin}" "${_reportcrash_plist}")
+
+set(_eden_reportcrash_extras "")
+if(EXISTS "${EDEN_SYSROOT}/System/Library/PrivateFrameworks/CoreSymbolication.framework/Versions/A/CoreSymbolication")
+    list(APPEND _eden_reportcrash_extras eden-reportcrash)
+endif()
+
 # Umbrella targets replacing ad-hoc side build scripts
 add_custom_target(B2-targets DEPENDS Security CoreServices ${_eden_b2_probes})
 add_custom_target(A12-targets DEPENDS CoreServices Foundation Onyx2D SkyLight CoreGraphics mathtest fdntest d14fbtest d14drawtest)
@@ -945,7 +979,7 @@ add_custom_target(eden-world-extras DEPENDS
     eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-swift-core eden-login
     ${_eden_swift_extras}
     eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-loginwindow
-    eden-dock eden-systemuiserver
+    eden-dock eden-systemuiserver ${_eden_reportcrash_extras}
     eden-app-pulse eden-app-beacon eden-app-system-settings eden-app-atlas
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit

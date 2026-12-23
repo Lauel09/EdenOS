@@ -63,9 +63,10 @@ SKIP_PATTERNS = (
     "/testsuite/", "/Plugins/",
     # Overlay scripts run inside the installed system, not on the build host.
     "/ISO/overlays/",
-    # Vendored third-party CI scaffolding.
+    # Vendored third-party CI / release / QA scaffolding (never invoked by EdenOS builds).
     "/.gitlab-ci/", "/libinput/", "/libpng/ci/", "/BATS Scripts/",
     "/old-launchd/", "/utils/ci/", "/utils/release/",
+    "/ggml/upstream/scripts/",
     # Vendored LLVM subprojects: read, never edited by this fork.
     "/llvm/llvm/", "/llvm/lldb/", "/llvm/clang/", "/llvm/compiler-rt/",
     "/llvm/lld/", "/llvm/libcxx/", "/llvm/libcxxabi/", "/llvm/openmp/",
@@ -84,6 +85,8 @@ ALLOWLIST = {
     "tools/build.sh",
     # The installer script runs on the installed system, not the build host.
     "tools/edenOS_install.sh",
+    # Vendored upstream expat maintainer QA helper (never run by EdenOS build).
+    "contrib/expat/qa.sh",
 }
 
 BUILD_FILES = (".mk", "Makefile", "makefile", "GNUmakefile")
