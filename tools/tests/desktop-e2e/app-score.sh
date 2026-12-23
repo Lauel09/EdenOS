@@ -223,13 +223,27 @@ if ! cp -cR "$BUNDLE_PATH" "$STAGE_ROOT/Applications/$APP_NAME" 2>/dev/null; the
     cp -R "$BUNDLE_PATH" "$STAGE_ROOT/Applications/$APP_NAME"
 fi
 
+if [ "$APP_ID" = "vlc" ]; then
+    mkdir -p "$STAGE_ROOT/var/tmp/app-score-vlc"
+    "$PY" "$SCRIPT_DIR/app_score_fixtures.py" generate-vlc-mp4 \
+        "$STAGE_ROOT/var/tmp/app-score-vlc/clip.mp4" 6
+fi
+
+AUDIO_FLAG="--no-audio"
+DRIVER_AUDIO_FLAG=""
+if [ "$APP_ID" = "vlc" ]; then
+    AUDIO_FLAG=""
+    DRIVER_AUDIO_FLAG="--enable-audio"
+fi
+
+# shellcheck disable=SC2086
 EDEN_SYSROOT_ARM64="$STAGE_ROOT" sh "$GATE_ROOT/tools/qemu/eden-desktop.sh" \
     --arch "$ARCH" \
     --autologin \
     --headless \
     --preset 1280x800 \
     --hidpi 1 \
-    --no-audio \
+    $AUDIO_FLAG \
     --img-dir "$IMG_DIR" \
     --prepare-img > "$WORK_DIR/prepare-img.log" 2>&1 || {
         tail -n 30 "$WORK_DIR/prepare-img.log" >&2
@@ -246,6 +260,7 @@ rm -f "${QMP_PIPE}.in" "${QMP_PIPE}.out"
 mkfifo "${QMP_PIPE}.in" "${QMP_PIPE}.out"
 
 SCORE_RC=0
+# shellcheck disable=SC2086
 "$PY" -u "$SCRIPT_DIR/app_score_driver.py" \
     --repo-root "$GATE_ROOT" \
     --app-id "$APP_ID" \
@@ -254,6 +269,7 @@ SCORE_RC=0
     --gaps "$GAPS_STR" \
     --arch "$ARCH" \
     --soak-s "$SOAK_S" \
+    $DRIVER_AUDIO_FLAG \
     --img-dir "$IMG_DIR" \
     --out-dir "$WORK_DIR" \
     --png-dir "$PNG_DIR" \

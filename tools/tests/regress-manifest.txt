@@ -19,6 +19,7 @@ tier0 | UNIT-SKYLIGHT-ZORDER | host | sh tools/fleet/verify-code.sh --asan tools
 tier0 | UNIT-SKYLIGHT-ALACRITTY | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/alacritty_chrome_crop_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
 tier0 | UNIT-SKYLIGHT-BEACON | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/beacon_hotkey_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-FREEDOM-PRIV   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/freedom/privacy_defaults_test.c -- -Iinclude -std=c11
+tier0 | APP-0-HOST-REF      | host | sh tools/tests/desktop-e2e/app-score.sh --host-ref
 
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
 tier1 | P8-PERF-1-boot      | both | sh tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}

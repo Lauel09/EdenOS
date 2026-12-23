@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import base64
 import json
 import os
 import plistlib
@@ -31,6 +32,12 @@ from typing import Dict, List, Optional, Tuple
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from app_score_fixtures import (  # noqa: E402
+    LoopbackBitTorrentSeeder,
+    TRANSMISSION_PAYLOAD_NAME,
+    download_from_local_seeder,
+    generate_vlc_mp4_fixture,
+)
 from png_verify import FrameImage, run_self_test as png_self_test, write_checkpoint  # noqa: E402
 from qmp_driver import QMPDriver, QMPError, SerialWatcher, terminate_qemu  # noqa: E402
 
@@ -43,6 +50,20 @@ HEXFIEND_ORIG_BYTES = b"EDEN_HEX_000000\n"
 MACVIM_FIXTURE_PATH = "/tmp/app-score-macvim.txt"
 MACVIM_ORIG_TEXT = "EDEN_MACVIM_ORIG\n"
 MACVIM_EDIT_TOKEN = "EDEN_MACVIM_EDITED"
+
+SUBLIME_DIR = "/tmp/app-score-sublime"
+SUBLIME_FILE = "/tmp/app-score-sublime/hello.txt"
+SUBLIME_SIBLING_FILE = "/tmp/app-score-sublime/sibling.txt"
+SUBLIME_ORIG_TEXT = "EDEN_SUBLIME_ORIG\n"
+SUBLIME_EDIT_TOKEN = "EDEN_SUBLIME_EDITED"
+
+TRANSMISSION_DIR = "/tmp/app-score-transmission"
+TRANSMISSION_TORRENT_PATH = "/tmp/app-score-transmission/fixture.torrent"
+TRANSMISSION_OUT_DIR = "/tmp/app-score-transmission/out"
+
+VLC_STAGED_CLIP = "/var/tmp/app-score-vlc/clip.mp4"
+VLC_DIR = "/tmp/app-score-vlc"
+VLC_CLIP_PATH = "/tmp/app-score-vlc/clip.mp4"
 
 
 # ---------------------------------------------------------------------------
@@ -93,6 +114,91 @@ def verify_macvim_job_result(
     if not reopened_ok:
         return False, "reopen after save failed to render visible window"
     return True, f"text modified with {MACVIM_EDIT_TOKEN!r} + reopened"
+
+
+def verify_sublime_job_result(
+    orig_text: str,
+    saved_text: Optional[str],
+    window_visible: bool,
+) -> Tuple[bool, str]:
+    if not window_visible:
+        return False, "Sublime Text window not visible"
+    if saved_text is None:
+        return False, f"fixture file {SUBLIME_FILE} missing after save"
+    if saved_text == orig_text:
+        return False, "fixture file unchanged after edit+Cmd+S"
+    if SUBLIME_EDIT_TOKEN not in saved_text:
+        return False, f"edited token {SUBLIME_EDIT_TOKEN!r} missing from saved file ({saved_text!r})"
+    return True, f"folder file edited with {SUBLIME_EDIT_TOKEN!r} and persisted on disk"
+
+
+def verify_transmission_job_result(
+    expected_sha256: str,
+    actual_sha256: Optional[str],
+    expected_size: int,
+    actual_size: Optional[int],
+    window_visible: bool,
+) -> Tuple[bool, str]:
+    if not window_visible:
+        return False, "Transmission window not visible"
+    if actual_size is None or actual_sha256 is None:
+        return False, "downloaded torrent payload file missing on disk"
+    if actual_size != expected_size:
+        return False, f"payload size mismatch (got {actual_size}B, expected {expected_size}B)"
+    if actual_sha256.lower() != expected_sha256.lower():
+        return False, f"payload SHA-256 mismatch (got {actual_sha256}, expected {expected_sha256})"
+    return True, f"transferred {actual_size}B matching SHA-256 {actual_sha256[:12]}..."
+
+
+def verify_vlc_job_result(
+    frame1: Optional[FrameImage],
+    frame2: Optional[FrameImage],
+    window_visible: bool,
+    audio_active: bool,
+    audio_detail: str = "",
+    min_frame_diff: float = 0.002,
+) -> Tuple[bool, str]:
+    if not window_visible:
+        return False, "VLC window not visible"
+    if frame1 is None or frame2 is None:
+        return False, "missing video frame captures"
+    diff = frame1.diff_ratio(frame2, step=2)["diff_ratio"]
+    if diff < min_frame_diff:
+        return False, f"video frames static (diff={diff:.6f} < {min_frame_diff})"
+    if not audio_active:
+        return False, f"audio playback inactive ({audio_detail or 'coreaudiod inactive'})"
+    return True, f"video frame_diff={diff:.4f} + audio active ({audio_detail or 'coreaudiod'})"
+
+
+def extract_ips_filenames(crash_output: str) -> List[str]:
+    names: List[str] = []
+    for ln in crash_output.splitlines():
+        if ln.startswith("CRASH_FILE="):
+            raw = ln.split("=", 1)[1].strip()
+            if raw:
+                names.append(Path(raw).name)
+    return names
+
+
+def tail_lines(text: str, max_lines: int = 12) -> str:
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    return " | ".join(lines[-max_lines:])
+
+
+def build_structured_failure(
+    phase: str,
+    reason: str,
+    ips_files: List[str],
+    stderr_tail: str,
+) -> Dict[str, object]:
+    return {
+        "phase": phase,
+        "reason": reason,
+        "ips_files": list(ips_files),
+        "stderr_tail": stderr_tail,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -242,12 +348,116 @@ def run_host_ref(repo_root: Path) -> int:
             print(f"  FAIL  HOST_REF_JOB[macvim] ok={ok3} bad_unchanged={bad3} bad_reopen={bad3b}")
             fails += 1
 
-    # 4. apps.json presence for target 3 apps
+        # Sublime Text (folder + edit + save; negative: unchanged, missing file, missing window)
+        st_dir = tdir / "sublime"
+        st_dir.mkdir()
+        st_file = st_dir / "hello.txt"
+        st_file.write_text(SUBLIME_ORIG_TEXT, encoding="utf-8")
+        orig_st = st_file.read_text(encoding="utf-8")
+        st_file.write_text(orig_st + SUBLIME_EDIT_TOKEN + "\n", encoding="utf-8")
+        ok4, msg4 = verify_sublime_job_result(orig_st, st_file.read_text(encoding="utf-8"), window_visible=True)
+        bad4_unch, _ = verify_sublime_job_result(orig_st, orig_st, window_visible=True)
+        bad4_miss, _ = verify_sublime_job_result(orig_st, None, window_visible=True)
+        bad4_win, _ = verify_sublime_job_result(orig_st, st_file.read_text(encoding="utf-8"), window_visible=False)
+        if ok4 and not bad4_unch and not bad4_miss and not bad4_win:
+            print(f"  PASS  HOST_REF_JOB[sublime-text] ({msg4})")
+        else:
+            print(
+                f"  FAIL  HOST_REF_JOB[sublime-text] ok={ok4} unch={bad4_unch} miss={bad4_miss} win={bad4_win}"
+            )
+            fails += 1
+
+        # Transmission (live 127.0.0.1 loopback tracker + BitTorrent peer transfer + SHA-256;
+        # falls back to AF_UNIX socketpair if host sandbox blocks AF_INET loopback bind)
+        try:
+            dl_path = tdir / "transmission_out" / TRANSMISSION_PAYLOAD_NAME
+            transport = "tcp-127.0.0.1"
+            seeder = LoopbackBitTorrentSeeder(bind_host="127.0.0.1", announce_host="127.0.0.1")
+            try:
+                seeder.start()
+                _, got_sha = download_from_local_seeder(seeder.torrent_bytes, dl_path, timeout_s=5.0)
+            except PermissionError:
+                seeder.stop()
+                transport = "socketpair"
+                _, got_sha = seeder.self_test_socketpair(dl_path, timeout_s=5.0)
+            finally:
+                seeder.stop()
+            got_size = dl_path.stat().st_size
+            ok5, msg5 = verify_transmission_job_result(
+                seeder.payload_sha256, got_sha, len(seeder.payload), got_size, window_visible=True
+            )
+            bad5_sha, _ = verify_transmission_job_result(
+                seeder.payload_sha256, "0" * 64, len(seeder.payload), got_size, window_visible=True
+            )
+            bad5_sz, _ = verify_transmission_job_result(
+                seeder.payload_sha256, got_sha, len(seeder.payload), got_size - 1, window_visible=True
+            )
+            bad5_win, _ = verify_transmission_job_result(
+                seeder.payload_sha256, got_sha, len(seeder.payload), got_size, window_visible=False
+            )
+            seeder_ok = seeder.announces >= 1 and seeder.handshakes >= 1 and seeder.pieces_served >= 1
+            if ok5 and seeder_ok and not bad5_sha and not bad5_sz and not bad5_win:
+                print(
+                    f"  PASS  HOST_REF_JOB[transmission] ({msg5}, pieces={seeder.pieces_served}, via={transport})"
+                )
+            else:
+                print(
+                    f"  FAIL  HOST_REF_JOB[transmission] ok={ok5} seeder={seeder_ok} "
+                    f"bad_sha={bad5_sha} bad_sz={bad5_sz} bad_win={bad5_win}"
+                )
+                fails += 1
+        except Exception as exc:
+            print(f"  FAIL  HOST_REF_JOB[transmission] loopback transfer error: {exc}")
+            fails += 1
+
+        # VLC (deterministic .mp4 fixture + frame delta + audio activity checks)
+        vlc_clip = tdir / "vlc" / "clip.mp4"
+        vlc_info = generate_vlc_mp4_fixture(vlc_clip, duration_s=2, allow_fallback=True)
+        vlc_bytes = vlc_clip.read_bytes() if vlc_clip.is_file() else b""
+        mp4_ok = len(vlc_bytes) >= 24 and b"ftyp" in vlc_bytes[:32]
+        ok6, msg6 = verify_vlc_job_result(
+            frame_a, frame_b, window_visible=True, audio_active=True, audio_detail="coreaudiod pid=42"
+        )
+        bad6_static, _ = verify_vlc_job_result(
+            frame_a, frame_a, window_visible=True, audio_active=True, audio_detail="coreaudiod pid=42"
+        )
+        bad6_audio, _ = verify_vlc_job_result(
+            frame_a, frame_b, window_visible=True, audio_active=False, audio_detail="coreaudiod stopped"
+        )
+        bad6_win, _ = verify_vlc_job_result(
+            frame_a, frame_b, window_visible=False, audio_active=True, audio_detail="coreaudiod pid=42"
+        )
+        if mp4_ok and ok6 and not bad6_static and not bad6_audio and not bad6_win:
+            print(
+                f"  PASS  HOST_REF_JOB[vlc] ({msg6}, mp4={vlc_info['generator']} {vlc_info['size']}B)"
+            )
+        else:
+            print(
+                f"  FAIL  HOST_REF_JOB[vlc] mp4={mp4_ok} ok={ok6} "
+                f"static={bad6_static} audio={bad6_audio} win={bad6_win}"
+            )
+            fails += 1
+
+    # 4. Structured failure reporting helper check
+    sample_crash = (
+        "CRASH_FILE=/Library/Logs/DiagnosticReports/Sublime Text-2026-12-23-130000.ips\n"
+        "GUEST_CRASH_COUNT=1\n"
+    )
+    ips_names = extract_ips_filenames(sample_crash)
+    sf = build_structured_failure("launch", "process exited", ips_names, tail_lines("line1\nNSInvalidArgumentException\n"))
+    if ips_names == ["Sublime Text-2026-12-23-130000.ips"] and "NSInvalidArgumentException" in str(sf["stderr_tail"]):
+        print("  PASS  HOST_REF_STRUCTURED_FAILURE (ips + stderr_tail)")
+    else:
+        print(f"  FAIL  HOST_REF_STRUCTURED_FAILURE got={sf}")
+        fails += 1
+
+    # 5. apps.json presence for all 6 wave-1 + wave-2 target apps
+    target_ids = ("alacritty", "hex-fiend", "macvim", "sublime-text", "transmission", "vlc")
     apps_json = json.loads((HERE / "apps.json").read_text(encoding="utf-8"))["apps"]
     ids = {a["id"] for a in apps_json}
-    missing_ids = [x for x in ("alacritty", "hex-fiend", "macvim") if x not in ids]
+    missing_ids = [x for x in target_ids if x not in ids]
     if not missing_ids:
-        print("  PASS  APPS_JSON_TARGETS (alacritty, hex-fiend, macvim)")
+        print(f"  PASS  APPS_JSON_TARGETS ({', '.join(target_ids)})")
     else:
         print(f"  FAIL  APPS_JSON_TARGETS missing={missing_ids}")
         fails += 1
@@ -288,7 +498,12 @@ def run_live_score(args: argparse.Namespace) -> int:
     job_ok = False
     soak_ok = False
     fail_reasons: List[str] = []
+    structured_failures: List[Dict[str, object]] = []
+    captured_ips: List[str] = []
+    last_stderr_tail = ""
+    bt_seeder: Optional[LoopbackBitTorrentSeeder] = None
 
+    enable_audio = bool(getattr(args, "enable_audio", False) or app_id == "vlc")
     qemu_cmd = [
         "/bin/sh",
         str(Path(args.repo_root) / "tools" / "qemu" / "eden-desktop.sh"),
@@ -300,13 +515,18 @@ def run_live_score(args: argparse.Namespace) -> int:
         "1280x800",
         "--hidpi",
         "1",
-        "--no-audio",
-        "--reuse-img",
-        "--img-dir",
-        str(args.img_dir),
-        "--qmp",
-        f"pipe:{qb}",
     ]
+    if not enable_audio:
+        qemu_cmd.append("--no-audio")
+    qemu_cmd.extend(
+        [
+            "--reuse-img",
+            "--img-dir",
+            str(args.img_dir),
+            "--qmp",
+            f"pipe:{qb}",
+        ]
+    )
 
     qemu_err = open(out_dir / "qemu.stderr", "wb")
     for _s in (signal.SIGTERM, signal.SIGHUP):
@@ -348,7 +568,7 @@ def run_live_score(args: argparse.Namespace) -> int:
             return ""
         return txt[bi + len(bmark) : ei].strip()
 
-    def check_guest_crashes() -> Tuple[int, str]:
+    def check_guest_crashes() -> Tuple[int, List[str], str]:
         out = run_guest(
             "c=0; for f in /Library/Logs/DiagnosticReports/*.crash /Library/Logs/DiagnosticReports/*.ips; do "
             '[ -f "$f" ] && { c=$((c+1)); echo "CRASH_FILE=$f"; head -n 40 "$f"; }; done; '
@@ -356,7 +576,19 @@ def run_live_score(args: argparse.Namespace) -> int:
             wait_s=20.0,
         )
         m = re.search(r"GUEST_CRASH_COUNT=(\d+)", out)
-        return (int(m.group(1)) if m else -1), out
+        ips_list = extract_ips_filenames(out)
+        for name in ips_list:
+            if name not in captured_ips:
+                captured_ips.append(name)
+        return (int(m.group(1)) if m else -1), ips_list, out
+
+    def record_failure(phase: str, reason: str, ips_list: List[str], log_text: str) -> None:
+        nonlocal last_stderr_tail
+        stail = tail_lines(log_text, max_lines=10)
+        if stail:
+            last_stderr_tail = stail
+        fail_reasons.append(f"{phase}: {reason}")
+        structured_failures.append(build_structured_failure(phase, reason, ips_list, stail))
 
     def launch_and_settle(
         launch_args: str,
@@ -483,6 +715,56 @@ def run_live_score(args: argparse.Namespace) -> int:
                 wait_s=15.0,
             )
             launch_args = f"-g {MACVIM_FIXTURE_PATH}"
+        elif app_id == "sublime-text":
+            run_guest(
+                f"rm -rf {SUBLIME_DIR}; mkdir -p {SUBLIME_DIR}; "
+                f"printf 'EDEN_SUBLIME_ORIG\\n' > {SUBLIME_FILE}; "
+                f"printf 'EDEN_SUBLIME_SIBLING\\n' > {SUBLIME_SIBLING_FILE}",
+                wait_s=15.0,
+            )
+            launch_args = f'"{SUBLIME_DIR}" "{SUBLIME_FILE}"'
+        elif app_id == "transmission":
+            bt_seeder = LoopbackBitTorrentSeeder(
+                bind_host="127.0.0.1",
+                announce_host="10.0.2.2",
+            ).start()
+            torrent_b64 = base64.b64encode(bt_seeder.torrent_bytes).decode("ascii")
+            plist_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                '<plist version="1.0"><dict>'
+                '<key>AutoStartDownload</key><true/>'
+                '<key>DownloadAsk</key><false/>'
+                '<key>DownloadAskManual</key><false/>'
+                '<key>DownloadAskMulti</key><false/>'
+                f'<key>DownloadFolder</key><string>{TRANSMISSION_OUT_DIR}</string>'
+                '<key>DownloadLocationConstant</key><true/>'
+                '<key>UseIncompleteDownloadFolder</key><false/>'
+                '</dict></plist>\n'
+            )
+            plist_b64 = base64.b64encode(plist_xml.encode("utf-8")).decode("ascii")
+            run_guest(
+                f"rm -rf {TRANSMISSION_DIR}; mkdir -p {TRANSMISSION_OUT_DIR} /var/root/Library/Preferences; "
+                f"printf '%s' '{torrent_b64}' | base64 -d > {TRANSMISSION_TORRENT_PATH}; "
+                f"printf '%s' '{plist_b64}' | base64 -d > /var/root/Library/Preferences/org.m0k.transmission.plist",
+                wait_s=20.0,
+            )
+            print(
+                f"  [{app_id}] loopback seeder ready tracker=127.0.0.1:{bt_seeder.tracker_port} "
+                f"peer=127.0.0.1:{bt_seeder.peer_port} sha256={bt_seeder.payload_sha256[:12]}...",
+                flush=True,
+            )
+            launch_args = TRANSMISSION_TORRENT_PATH
+        elif app_id == "vlc":
+            run_guest(
+                f"rm -rf {VLC_DIR}; mkdir -p {VLC_DIR}; "
+                f"test -f {VLC_STAGED_CLIP} && cp {VLC_STAGED_CLIP} {VLC_CLIP_PATH} || true; "
+                "ps -axo comm | grep -q '[c]oreaudiod' || (/usr/sbin/coreaudiod >/tmp/coreaudiod.log 2>&1 </dev/null &)",
+                wait_s=20.0,
+            )
+            watcher.pump(0.5)
+            launch_args = f"--no-video-title-show --loop {VLC_CLIP_PATH}"
 
         # 4. LAUNCH phase
         app_log = f"/tmp/app-score-{app_id}.log"
@@ -505,28 +787,35 @@ def run_live_score(args: argparse.Namespace) -> int:
             st_c = run_guest(f"kill -0 {pid} 2>/dev/null && echo ALIVE=1 || echo ALIVE=0", wait_s=15.0)
             click_alive = "ALIVE=1" in st_c
 
-        guest_crashes, crash_detail = check_guest_crashes()
+        guest_crashes, launch_ips, _ = check_guest_crashes()
         panics, serial_crashes = watcher.check_panics_and_crashes()
 
         if dyld_m:
-            fail_reasons.append(f"launch: dyld error: {dyld_m.group(1).strip()}")
+            record_failure("launch", f"dyld error: {dyld_m.group(1).strip()}", launch_ips, log_out)
         elif pid <= 0 or not alive:
             first_err = next((ln.strip() for ln in log_out.splitlines() if ln.strip()), "process exited immediately")
-            fail_reasons.append(f"launch: process exited (pid={pid}): {first_err}")
+            record_failure("launch", f"process exited (pid={pid}): {first_err}", launch_ips, log_out)
         elif not vb_launch["is_non_blank"] or diff_launch <= 0.005:
-            fail_reasons.append(f"launch: window not visible (diff_vs_desktop={diff_launch:.4f})")
+            record_failure("launch", f"window not visible (diff_vs_desktop={diff_launch:.4f})", launch_ips, log_out)
         elif not click_alive:
-            fail_reasons.append("launch: process died after click")
+            record_failure("launch", "process died after click", launch_ips, log_out)
         elif guest_crashes != 0 or serial_crashes or panics:
-            fail_reasons.append(
-                f"launch: crash/panic detected (guest_crashes={guest_crashes}, serial={serial_crashes}, panics={panics})"
+            record_failure(
+                "launch",
+                f"crash/panic detected (guest_crashes={guest_crashes}, serial={serial_crashes}, panics={panics})",
+                launch_ips,
+                log_out,
             )
         else:
             launch_ok = True
 
+        launch_extra = ""
+        if not launch_ok:
+            launch_extra = f" ips={launch_ips} stderr_tail={tail_lines(log_out, 6)!r}"
         print(
             f"  [{app_id}] LAUNCH={'PASS' if launch_ok else 'FAIL'} "
-            f"(pid={pid} alive={alive} diff={diff_launch:.4f} click_alive={click_alive} crashes={guest_crashes})",
+            f"(pid={pid} alive={alive} diff={diff_launch:.4f} click_alive={click_alive} crashes={guest_crashes})"
+            f"{launch_extra}",
             flush=True,
         )
 
@@ -628,11 +917,131 @@ def run_live_score(args: argparse.Namespace) -> int:
                 reopened_ok = bool(alive2 and img_reopen is not None and diff_reopen > 0.005)
                 job_ok, job_msg = verify_macvim_job_result(MACVIM_ORIG_TEXT, saved_text, reopened_ok)
                 if not job_ok:
-                    fail_reasons.append(f"job(macvim): {job_msg}")
+                    _, job_ips, _ = check_guest_crashes()
+                    job_log = run_guest(f"tail -n 30 {app_log} 2>/dev/null || true", wait_s=15.0)
+                    record_failure("job", f"macvim: {job_msg}", job_ips, job_log)
                 print(f"  [{app_id}] JOB={'PASS' if job_ok else 'FAIL'} ({job_msg})", flush=True)
 
+            elif app_id == "sublime-text":
+                # Click editor pane (right of sidebar), type token, Cmd+S
+                qmp.click(sw * 0.55, sh * 0.45, sw=sw, sh=sh)
+                watcher.pump(1.0)
+                qmp.press_return()
+                watcher.pump(0.3)
+                qmp.type_text(SUBLIME_EDIT_TOKEN)
+                watcher.pump(0.5)
+                qmp.chord(["cmd"], "s")
+                saved_text: Optional[str] = None
+                save_dl = time.monotonic() + 12.0
+                while time.monotonic() < save_dl:
+                    watcher.pump(1.0)
+                    cur_txt = run_guest(
+                        f"test -f {SUBLIME_FILE} && cat {SUBLIME_FILE} || echo __MISSING__",
+                        wait_s=15.0,
+                    )
+                    if "__MISSING__" not in cur_txt:
+                        saved_text = cur_txt
+                        if SUBLIME_EDIT_TOKEN in cur_txt:
+                            break
+                _, img_after = qmp.screendump(png_dir / "03-job-saved.png", as_png=True)
+                write_checkpoint(img_after, png_dir / "03-job-saved.png", meta={"app": app_id, "step": "saved"})
+                win_vis = img_desk.diff_ratio(img_after, step=2)["diff_ratio"] > 0.005
+                job_ok, job_msg = verify_sublime_job_result(SUBLIME_ORIG_TEXT, saved_text, window_visible=win_vis)
+                if not job_ok:
+                    _, job_ips, _ = check_guest_crashes()
+                    job_log = run_guest(f"tail -n 30 {app_log} 2>/dev/null || true", wait_s=15.0)
+                    record_failure("job", f"sublime-text: {job_msg}", job_ips, job_log)
+                    print(
+                        f"  [{app_id}] JOB=FAIL ({job_msg}) ips={job_ips} stderr_tail={tail_lines(job_log, 6)!r}",
+                        flush=True,
+                    )
+                else:
+                    print(f"  [{app_id}] JOB=PASS ({job_msg})", flush=True)
+
+            elif app_id == "transmission":
+                assert bt_seeder is not None
+                expected_size = len(bt_seeder.payload)
+                expected_sha = bt_seeder.payload_sha256
+                actual_size: Optional[int] = None
+                actual_sha: Optional[str] = None
+                dl_deadline = time.monotonic() + 30.0
+                cand_paths = (
+                    f"{TRANSMISSION_OUT_DIR}/{TRANSMISSION_PAYLOAD_NAME}",
+                    f"/var/root/Downloads/{TRANSMISSION_PAYLOAD_NAME}",
+                )
+                while time.monotonic() < dl_deadline:
+                    watcher.pump(2.0)
+                    probe_cmd = " ; ".join(
+                        f'if [ -f "{p}" ]; then echo FOUND={p}; wc -c < "{p}"; /usr/bin/shasum -a 256 "{p}"; fi'
+                        for p in cand_paths
+                    )
+                    out_t = run_guest(probe_cmd, wait_s=15.0)
+                    if "FOUND=" in out_t:
+                        m_sz = re.search(r"FOUND=.*\n\s*(\d+)", out_t)
+                        m_sh = re.search(r"([0-9a-fA-F]{64})\s+", out_t)
+                        if m_sz:
+                            actual_size = int(m_sz.group(1))
+                        if m_sh:
+                            actual_sha = m_sh.group(1).lower()
+                        if actual_size == expected_size and actual_sha == expected_sha:
+                            break
+                _, img_tr = qmp.screendump(png_dir / "03-job-transfer.png", as_png=True)
+                write_checkpoint(img_tr, png_dir / "03-job-transfer.png", meta={"app": app_id, "step": "transfer"})
+                win_vis = img_desk.diff_ratio(img_tr, step=2)["diff_ratio"] > 0.005
+                job_ok, job_msg = verify_transmission_job_result(
+                    expected_sha, actual_sha, expected_size, actual_size, window_visible=win_vis
+                )
+                seeder_summary = (
+                    f"announces={bt_seeder.announces} handshakes={bt_seeder.handshakes} "
+                    f"pieces={bt_seeder.pieces_served} bytes={bt_seeder.bytes_served}"
+                )
+                if not job_ok:
+                    _, job_ips, _ = check_guest_crashes()
+                    job_log = run_guest(f"tail -n 30 {app_log} 2>/dev/null || true", wait_s=15.0)
+                    record_failure("job", f"transmission: {job_msg} ({seeder_summary})", job_ips, job_log)
+                    print(
+                        f"  [{app_id}] JOB=FAIL ({job_msg}; {seeder_summary}) "
+                        f"ips={job_ips} stderr_tail={tail_lines(job_log, 6)!r}",
+                        flush=True,
+                    )
+                else:
+                    print(f"  [{app_id}] JOB=PASS ({job_msg}; {seeder_summary})", flush=True)
+
+            elif app_id == "vlc":
+                _, img_f1 = qmp.screendump(png_dir / "03-job-frame1.png", as_png=True)
+                write_checkpoint(img_f1, png_dir / "03-job-frame1.png", meta={"app": app_id, "step": "frame1"})
+                watcher.pump(2.5)
+                _, img_f2 = qmp.screendump(png_dir / "04-job-frame2.png", as_png=True)
+                write_checkpoint(img_f2, png_dir / "04-job-frame2.png", meta={"app": app_id, "step": "frame2"})
+                aud_after = run_guest(
+                    "ps -axo pid,time,comm | grep '[c]oreaudiod' | head -n 1 || echo NO_COREAUDIOD",
+                    wait_s=15.0,
+                )
+                vlc_log_tail = run_guest(f"tail -n 40 {app_log} 2>/dev/null || true", wait_s=15.0)
+                coreaudio_up = "coreaudiod" in aud_after and "NO_COREAUDIOD" not in aud_after
+                audio_err = bool(
+                    re.search(r"(audio output failed|no audio device|cannot open audio)", vlc_log_tail, re.I)
+                )
+                audio_active = coreaudio_up and not audio_err
+                audio_detail = aud_after.strip() if coreaudio_up else "coreaudiod not running"
+                if audio_err:
+                    audio_detail = f"vlc audio error ({tail_lines(vlc_log_tail, 3)})"
+                win_vis = img_desk.diff_ratio(img_f2, step=2)["diff_ratio"] > 0.005
+                job_ok, job_msg = verify_vlc_job_result(
+                    img_f1, img_f2, window_visible=win_vis, audio_active=audio_active, audio_detail=audio_detail
+                )
+                if not job_ok:
+                    _, job_ips, _ = check_guest_crashes()
+                    record_failure("job", f"vlc: {job_msg}", job_ips, vlc_log_tail)
+                    print(
+                        f"  [{app_id}] JOB=FAIL ({job_msg}) ips={job_ips} stderr_tail={tail_lines(vlc_log_tail, 6)!r}",
+                        flush=True,
+                    )
+                else:
+                    print(f"  [{app_id}] JOB=PASS ({job_msg})", flush=True)
+
             else:
-                fail_reasons.append(f"job: no job driver defined for app_id={app_id}")
+                record_failure("job", f"no job driver defined for app_id={app_id}", [], "")
 
         # 6. SOAK phase (only if launch succeeded and app PID is alive)
         if launch_ok and pid > 0:
@@ -673,19 +1082,19 @@ def run_live_score(args: argparse.Namespace) -> int:
                     last_ping = time.monotonic()
 
             if soak_failed_msg is None:
-                guest_crashes_end, _ = check_guest_crashes()
+                guest_crashes_end, soak_ips, _ = check_guest_crashes()
                 _, img_soak = qmp.screendump(png_dir / "05-soak-end.png", as_png=True)
                 vb_soak = img_soak.variance_and_non_blank(step=2)
                 write_checkpoint(img_soak, png_dir / "05-soak-end.png", meta={"app": app_id, "step": "soak_end"})
                 if guest_crashes_end != 0:
-                    soak_failed_msg = f"diagnostic crash reports={guest_crashes_end}"
+                    soak_failed_msg = f"diagnostic crash reports={guest_crashes_end} ips={soak_ips}"
                 elif not vb_soak["is_non_blank"]:
                     soak_failed_msg = "framebuffer blank at soak end"
                 else:
                     soak_ok = True
 
             if soak_failed_msg:
-                fail_reasons.append(f"soak: {soak_failed_msg}")
+                record_failure("soak", soak_failed_msg, captured_ips, "")
             print(
                 f"  [{app_id}] SOAK={'PASS' if soak_ok else 'FAIL'}"
                 + (f" ({soak_failed_msg})" if soak_failed_msg else f" ({soak_s}s clean)"),
@@ -695,23 +1104,43 @@ def run_live_score(args: argparse.Namespace) -> int:
         watcher.send_command("sync; halt -q")
         watcher.pump(1.5)
 
-    except (QMPError, RuntimeError, OSError) as exc:
-        fail_reasons.append(f"harness: {exc}")
+    except Exception as exc:  # noqa: BLE001 — never crash harness on guest/app failure
+        record_failure("harness", str(exc), captured_ips, "")
         print(f"  [{app_id}] HARNESS_ERROR: {exc}", flush=True)
     finally:
+        if bt_seeder is not None:
+            bt_seeder.stop()
         terminate_qemu(proc, qmp)
         watcher.close()
         qemu_err.close()
+
+    result_payload = {
+        "app_id": app_id,
+        "app_name": app_name,
+        "gaps": gaps_str,
+        "launch": "PASS" if launch_ok else "FAIL",
+        "job": "PASS" if job_ok else "FAIL",
+        "soak": "PASS" if soak_ok else "FAIL",
+        "ips_files": captured_ips,
+        "stderr_tail": last_stderr_tail,
+        "failures": structured_failures,
+    }
+    try:
+        (out_dir / "result.json").write_text(json.dumps(result_payload, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
 
     if fail_reasons:
         for r in fail_reasons:
             print(f"  [{app_id}] DETAIL: {r}", flush=True)
 
+    ips_tag = ",".join(captured_ips) if captured_ips else "none"
     print(
         f"SCORE {app_id} gaps={gaps_str} "
         f"launch={'PASS' if launch_ok else 'FAIL'} "
         f"job={'PASS' if job_ok else 'FAIL'} "
-        f"soak={'PASS' if soak_ok else 'FAIL'}",
+        f"soak={'PASS' if soak_ok else 'FAIL'} "
+        f"ips={ips_tag}",
         flush=True,
     )
     return 0 if (launch_ok and job_ok and soak_ok) else 1
@@ -727,6 +1156,7 @@ def main() -> int:
     ap.add_argument("--gaps", default="?/?")
     ap.add_argument("--arch", default="arm64")
     ap.add_argument("--soak-s", type=int, default=600)
+    ap.add_argument("--enable-audio", action="store_true", help="Enable Intel HDA audio device in QEMU")
     ap.add_argument("--img-dir")
     ap.add_argument("--out-dir")
     ap.add_argument("--png-dir")
