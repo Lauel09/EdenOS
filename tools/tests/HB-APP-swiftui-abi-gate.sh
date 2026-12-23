@@ -252,7 +252,23 @@ check_abi_exports() {
         '_$s7SwiftUI6LayoutPAAyt5CacheRtzrlE04makeD08subviewsyAA0C8SubviewsV_tF' \
         '_$s7SwiftUI11ControlSizeO10extraLargeyA2CmFWC' \
         '_$s7SwiftUI8MaterialV7regularACvgZ' \
-        '_$s7SwiftUI8MaterialVAA10ShapeStyleAAMc'
+        '_$s7SwiftUI8MaterialVAA10ShapeStyleAAMc' \
+        '_$s7SwiftUI9AnimationV6linearACvgZ' \
+        '_$s7SwiftUI9AnimationV6spring8response15dampingFraction13blendDurationACSd_S2dtFZ' \
+        '_$s7SwiftUI9AnimationV5delayyACSdF' \
+        '_$s7SwiftUI27AnimationCompletionCriteriaV17logicallyCompleteACvgZ' \
+        '_$s7SwiftUI13withAnimation_18completionCriteria_0E0xAA0D0VSg_AA0d10CompletionF0VxyKXEyyctKlF' \
+        '_$s7SwiftUI5ImageV12ResizingModeO7stretchyA2EmFWC' \
+        '_$s7SwiftUI5ImageV9resizable9capInsets12resizingModeAcA04EdgeF0V_AC08ResizingH0OtF' \
+        '_$s7SwiftUI5ImageV19symbolRenderingModeyAcA06SymboleF0VSgF' \
+        '_$s7SwiftUI13_ZStackLayoutVMn' \
+        '_$s7SwiftUI4ViewPAAE7paddingyQrAA4EdgeO3SetV_12CoreGraphics7CGFloatVSgtF' \
+        '_$s7SwiftUI4ViewPAAE5frame5width6height9alignmentQr12CoreGraphics7CGFloatVSg_AkA9AlignmentVtF' \
+        '_$s7SwiftUI4ViewPAAE7overlay9alignment7contentQrAA9AlignmentV_qd__yXEtAaBRd__lF' \
+        '_$s7SwiftUI4ViewPAAE7overlay_9alignmentQrqd___AA9AlignmentVtAaBRd__lF' \
+        '_$s7SwiftUI4ViewPAAE9clipShape_5styleQrqd___AA9FillStyleVtAA0E0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE8disabledyQrSbF' \
+        '_$sSM7SwiftUIE4move11fromOffsets8toOffsety10Foundation8IndexSetV_SitF'
     do
         if ! nm -gU "$_core_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUICore missing exported symbol $_sym" >&2
@@ -624,7 +640,33 @@ check_abi_exports() {
         '_$s7SwiftUI11DropSessionVMn' \
         '_$s7SwiftUI12FileDocumentMp' \
         '_$s7SwiftUI29FileDocumentReadConfigurationVMn' \
-        '_$s7SwiftUI30FileDocumentWriteConfigurationVMn'
+        '_$s7SwiftUI30FileDocumentWriteConfigurationVMn' \
+        '_$s7SwiftUI13KeyEquivalentV7upArrowACvgZ' \
+        '_$s7SwiftUI13KeyEquivalentV9downArrowACvgZ' \
+        '_$s7SwiftUI14EventModifiersV5shiftACvgZ' \
+        '_$s7SwiftUI14EventModifiersV6optionACvgZ' \
+        '_$s7SwiftUI14SubmitTriggersV4textACvgZ' \
+        '_$s7SwiftUI8KeyPressV6ResultO7handledyA2EmFWC' \
+        '_$s7SwiftUI31AccessibilityAttachmentModifierVAA04ViewE0AAMc' \
+        '_$s7SwiftUI23AccessibilityActionKindV7defaultACvgZ' \
+        '_$s7SwiftUI26AccessibilityChildBehaviorV7combineACvgZ' \
+        '_$s7SwiftUI24OnInsertTableRowModifierVAA01_ef7ContentG0AAMc' \
+        '_$s7SwiftUI15ModifiedContentVyxq_GAA08TableRowD0A2aERzAA01_efD8ModifierR_rlMc' \
+        '_$s7SwiftUI11AnyLocationCMn' \
+        '_$s7SwiftUI13_OffsetEffectVMn' \
+        '_$s7SwiftUI13_TaskModifierVAA04ViewD0AAMc' \
+        '_$s7SwiftUI18_TaskValueModifierVyxGAA04ViewE0AAMc' \
+        '_$s7SwiftUI18_AnimationModifierVyxGAA04ViewD0AAMc' \
+        '_$s7SwiftUI21_ContentShapeModifierVyxGAA04ViewE0AAMc' \
+        '_$s7SwiftUI21_TraitWritingModifierVyxGAA04ViewE0AAMc' \
+        '_$s7SwiftUI24_TagTraitWritingModifierVyxGAA04ViewF0AAMc' \
+        '_$s7SwiftUI24_ForegroundStyleModifierVyxGAA04ViewE0AAMc' \
+        '_$s7SwiftUI22_MatchedGeometryEffectVMn' \
+        '_$s7SwiftUI23PopoverAttachmentAnchorO4rectyAcA0E0V6SourceVySo6CGRectV_GcACmFWC' \
+        '_$s7SwiftUI21DefaultShareLinkLabelVMn' \
+        '_$s7SwiftUI9ShareLinkVMn' \
+        '_$s7SwiftUI3LogO013runtimeIssuesC0So9OS_os_logCvgZ' \
+        '_$sSo8NSWindowC7SwiftUIE10beginSheet7content17completionHandlerAbCE07HostingE14RepresentationCy_xGxyXE_yycSgtAC4ViewRzlF'
     do
         if ! nm -gU "$_ui_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUI missing exported symbol $_sym" >&2
@@ -800,8 +842,8 @@ ce_n = len(ce_syms)
 if it_n != 0:
     print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n > 230:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 230)", file=sys.stderr)
+if ce_n > 60:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 60)", file=sys.stderr)
     sys.exit(1)
 for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color", "_$s7SwiftUI10Animatable", "_$s7SwiftUI19EmptyAnimatableData", "_$s14AnimatableData7SwiftUI", "_$s7SwiftUI5ShapeP", "_$s7SwiftUI22HierarchicalShapeStyleV", "_$s7SwiftUI11ViewSpacing", "_$s7SwiftUI13LayoutSubview", "_$s7SwiftUI14LayoutSubviews", "_$s7SwiftUI11_LayoutRoot", "_$s7SwiftUI6LayoutP", "_$s5Cache7SwiftUI6Layout", "_$s7SwiftUI15DisclosureGroup", "_$s7SwiftUI20DisclosureGroupStyle", "_$s7SwiftUI33DisclosureGroupStyleConfiguration", "_$s7SwiftUI19LabeledContentStyle", "_$s7SwiftUI32LabeledContentStyleConfiguration", "_$s4Body7SwiftUI19LabeledContentStyle", "_$s4Body7SwiftUI20DisclosureGroupStyle", "_$s7SwiftUI20PrimitiveButtonStyle", "_$s7SwiftUI33PrimitiveButtonStyleConfiguration", "_$s4Body7SwiftUI20PrimitiveButtonStyle", "_$s7SwiftUI15LinkButtonStyle", "_$s7SwiftUI10TapGesture", "_$s7SwiftUI11DragGesture", "_$s7SwiftUI13_EndedGesture", "_$s7SwiftUI15_ChangedGesture", "_$s7SwiftUI11GestureMask", "_$s7SwiftUI20LocalCoordinateSpace", "_$s7SwiftUI23CoordinateSpaceProtocol", "_$s7SwiftUI5TableV", "_$s7SwiftUI18TableColumnContent", "_$s7SwiftUI20TableColumnAlignment", "_$s7SwiftUI23TupleTableColumnContent", "_$s7SwiftUI18BorderedTableStyle", "_$s7SwiftUI19TableForEachContent", "_$s7SwiftUI20EmptyTableRowContent", "_$s7SwiftUI21TableHeaderRowContent", "_$s7SwiftUI8TableRowV", "_$s7SwiftUI7SectionV", "_$s7SwiftUI4ListV", "_$s7SwiftUI14PlainListStyle", "_$s7SwiftUI17BorderedListStyle", "_$s7SwiftUI19PlainTextFieldStyle", "_$s7SwiftUI6PickerV", "_$s7SwiftUI15MenuPickerStyle", "_$s7SwiftUI17InlinePickerStyle", "_$s7SwiftUI20SegmentedPickerStyle", "_$s7SwiftUI21RadioGroupPickerStyle", "_$s7SwiftUI6ToggleV", "_$s7SwiftUI17ButtonToggleStyle", "_$s7SwiftUI5LabelV", "_$s7SwiftUI18IconOnlyLabelStyle", "_$s7SwiftUI22TitleAndIconLabelStyle", "_$s7SwiftUI4MenuV", "_$s7SwiftUI15ButtonMenuStyle", "_$s7SwiftUI9MenuOrder", "_$s7SwiftUI7StepperV", "_$s7SwiftUI4LinkV", "_$s7SwiftUI8HelpLinkV", "_$s7SwiftUI12ProgressViewV", "_$s7SwiftUI11ColorPickerV", "_$s7SwiftUI13NSHostingView", "_$s7SwiftUI19NSHostingController", "_$s7SwiftUI22NSHostingSizingOptions", "_$s7SwiftUI18PresentationSizing", "_$s7SwiftUI24FittedPresentationSizing", "_$s7SwiftUI9LazyState", "_$s7SwiftUI8Bindable", "_$s7SwiftUI24EnabledTextSelectability", "_$s7SwiftUI25DisabledTextSelectability", "_$s7SwiftUI14ScrollPosition", "_$s7SwiftUI21ScrollEdgeEffectStyle", "_$s7SwiftUI010TabBarOnlyC9ViewStyle", "_$s7SwiftUI10LazyVStack", "_$s7SwiftUI14SymbolVariants", "_$s7SwiftUI14TintShapeStyle", "_$s7SwiftUI17OpacityTransition", "_$s7SwiftUI16TagValueTraitKey", "_$s7SwiftUI19AccessibilityTraits", "_$s7SwiftUI23AccessibilityFocusState", "_$s7SwiftUI16KeyboardShortcut", "_$s7SwiftUI10ScrollViewV", "_$s7SwiftUI10VSplitViewV", "_$s7SwiftUI10HSplitViewV", "_$s7SwiftUI4GridV", "_$s7SwiftUI7GridRowV", "_$s7SwiftUI12ControlGroupV", "_$s7SwiftUI12OutlineGroupV", "_$s7SwiftUI12TimelineViewV", "_$s7SwiftUI10ButtonRoleV5close", "_$s7SwiftUI12ButtonSizingV", "_$s7SwiftUI11ControlSizeO10extraLarge", "_$s7SwiftUI10SliderTickV", "_$s7SwiftUI4FormV", "_$s7SwiftUI8GroupBoxV", "_$s7SwiftUI11ShadowStyleV", "_$s7SwiftUI13FillShapeViewV", "_$s7SwiftUI14FillShapeStyleV", "_$s7SwiftUI15StrokeShapeViewV", "_$s7SwiftUI14ViewDimensionsV", "_$s7SwiftUI11DragSessionV", "_$s7SwiftUI11DropSessionV", "_$s7SwiftUI12FileDocument", "_$s7SwiftUI29FileDocumentReadConfiguration", "_$s7SwiftUI30FileDocumentWriteConfiguration"):
     rem = [s for s in ce_syms if s.startswith(prefix)]
@@ -830,7 +872,13 @@ if rem_tc:
     print(f"AUDIT-FAIL coteditor: {len(rem_tc)} non-KeyPathComparator TableColumn symbols: {rem_tc}", file=sys.stderr)
     sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 Cluster14 Scroll/Split/Grid/Tab/Controls/Graphics/DragDrop/FileDocument)")
+for token in ("KeyEquivalent", "EventModifiers", "SubmitTriggers", "KeyPress", "AccessibilityAttachmentModifier", "AccessibilityActionKind", "AccessibilityChildBehavior", "OnInsertTableRowModifier", "AnyLocation", "_OffsetEffect", "_TaskModifier", "_TaskValueModifier", "_AnimationModifier", "_ZStackLayout", "_ContentShapeModifier", "_TraitWritingModifier", "_TagTraitWritingModifier", "_ForegroundStyleModifier", "_MatchedGeometryEffect", "PopoverAttachmentAnchor", "DefaultShareLinkLabel", "runtimeIssuesLog"):
+    rem = [s for s in ce_syms if token in s]
+    if rem:
+        print(f"AUDIT-FAIL coteditor: {len(rem)} missing Cluster15 symbols for {token}: {rem}", file=sys.stderr)
+        sys.exit(1)
+
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 Cluster15 Keyboard/Accessibility/TableRow/InternalModifiers/Popover/ShareLink)")
 PY
 }
 

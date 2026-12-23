@@ -8,6 +8,7 @@
 import Darwin
 import Dispatch
 import Foundation
+import Combine
 import CoreGraphics
 import AppKit
 import UniformTypeIdentifiers
@@ -1526,6 +1527,104 @@ struct AppSwiftUIABITest {
               dlsym(rtldDefault, "$s7SwiftUI11DropSessionV05localD0AC05LocalD0VSgvg") != nil &&
               dlsym(rtldDefault, "$s7SwiftUI12FileDocumentMp") != nil &&
               dlsym(rtldDefault, "$s7SwiftUI29FileDocumentReadConfigurationV4fileSo13NSFileWrapperCvg") != nil)
+
+        // 31. Keyboard/Focus/Submit, Accessibility, TableRow Modifiers, Animation/Image/Popover/ShareLink & Internal Modifiers (APP-COTEDITOR-SWIFTUI-ABI-15)
+        let keyMods: EventModifiers = [.shift, .option]
+        let keyModsRaw = EventModifiers(rawValue: keyMods.rawValue)
+        let kbdView = Text("Keys")
+            .onKeyPress(.upArrow) { .handled }
+            .onKeyPress(.downArrow) { .ignored }
+            .onSubmit(of: .text) {}
+            .onCommand(Selector(("noop:")), perform: {})
+            .onReceive(Just(1)) { _ in }
+        if #available(macOS 15.0, *) {
+            let altView = Text("Alt")
+                .modifierKeyAlternate(.option) { Text("Option") }
+                .onModifierKeysChanged(mask: .shift, initial: false) { _, _ in }
+            _ = checkIsView(altView)
+        }
+        check("c15_keyboard_submit_commands",
+              KeyEquivalent.upArrow != KeyEquivalent.downArrow &&
+              keyMods == keyModsRaw &&
+              keyMods.contains(.shift) && keyMods.contains(.option) &&
+              SubmitTriggers.text == SubmitTriggers.text &&
+              KeyPress.Result.handled != KeyPress.Result.ignored &&
+              checkIsView(kbdView))
+
+        let rotorEntries = [TableSampleItem(id: 1, name: "First", size: 10)]
+        let accChained: ModifiedContent<Text, AccessibilityAttachmentModifier> = Text("Accessible")
+            .accessibilityLabel(Text("Title"))
+            .accessibilityAction(.default) {}
+            .accessibilityHeading(.h2)
+            .accessibilityAddTraits(.isHeader)
+        let accMore = Text("More")
+            .accessibilityHint("Hint")
+            .accessibilityLabel(Text("Enabled"), isEnabled: true)
+            .accessibilityLabel("StrLabel")
+            .accessibilityValue(Text("Val"))
+            .accessibilityValue("StrVal")
+            .accessibilityHidden(false)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityRemoveTraits(.isButton)
+            .accessibilitySortPriority(1.0)
+            .accessibilityElement(children: .combine)
+            .accessibilityRotor(Text("Items"), entries: rotorEntries, entryID: \.id, entryLabel: \.name)
+            .accessibilityLabeledPair(role: .label, id: 1, in: ns.wrappedValue)
+            .accessibilityRepresentation { Text("Rep") }
+        check("c15_accessibility_and_table_row_modifiers",
+              AccessibilityActionKind.default == AccessibilityActionKind.default &&
+              AccessibilityChildBehavior.combine != AccessibilityChildBehavior.contain &&
+              AccessibilityLabeledPairRole.label != AccessibilityLabeledPairRole.content &&
+              isViewModifierType(AccessibilityAttachmentModifier.self) &&
+              checkIsView(accChained) && checkIsView(accMore) &&
+              dlsym(rtldDefault, "$s7SwiftUI24OnInsertTableRowModifierVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI15ModifiedContentVyxq_GAA08TableRowD0A2aERzAA01_efD8ModifierR_rlMc") != nil)
+
+        let animLin = Animation.linear.delay(0.1)
+        let animSpring = Animation.spring(response: 0.4, dampingFraction: 0.8, blendDuration: 0)
+        var animCompleted = false
+        let animRes = withAnimation(animLin, completionCriteria: .logicallyComplete) {
+            19 + 23
+        } completion: {
+            animCompleted = true
+        }
+        _ = (animSpring, animCompleted)
+        let imgView = Image(nsImage: NSImage())
+            .resizable(capInsets: EdgeInsets(), resizingMode: .stretch)
+            .symbolRenderingMode(.hierarchical)
+        var popShown = false
+        let popBinding = Binding<Bool>(get: { popShown }, set: { popShown = $0 })
+        let coreModView = Text("CoreMod")
+            .padding(.horizontal, 8)
+            .frame(width: 100, height: 40, alignment: .leading)
+            .overlay(alignment: .topTrailing) { imgView }
+            .overlay(EmptyView(), alignment: .center)
+            .clipShape(RoundedRectangle(cornerRadius: 6), style: FillStyle(eoFill: false, antialiased: true))
+            .disabled(false)
+            .popover(isPresented: popBinding, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) { Text("Pop") }
+            .containerRelativeFrame(.horizontal, alignment: .leading)
+        let shareLink = ShareLink(item: sampleURL, subject: Text("Subj"), message: Text("Msg"))
+        check("c15_animation_image_popover_sharelink_core",
+              animRes == 42 &&
+              AnimationCompletionCriteria.logicallyComplete == AnimationCompletionCriteria.logicallyComplete &&
+              Image.ResizingMode.stretch != Image.ResizingMode.tile &&
+              checkIsView(coreModView) && checkIsView(shareLink) &&
+              dlsym(rtldDefault, "$s7SwiftUI11AnyLocationCMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI13_OffsetEffectVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI13_TaskModifierVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI18_TaskValueModifierVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI18_AnimationModifierVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI13_ZStackLayoutVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI21_ContentShapeModifierVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI21_TraitWritingModifierVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI24_TagTraitWritingModifierVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI24_ForegroundStyleModifierVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI22_MatchedGeometryEffectVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI14OnMoveTraitKeyVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI14ZIndexTraitKeyVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI22LayoutPriorityTraitKeyVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI3LogO013runtimeIssuesC0So9OS_os_logCvgZ") != nil &&
+              dlsym(rtldDefault, "$sSo8NSWindowC7SwiftUIE10beginSheet7content17completionHandlerAbCE07HostingE14RepresentationCy_xGxyXE_yycSgtAC4ViewRzlF") != nil)
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")

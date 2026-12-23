@@ -3189,7 +3189,7 @@ public struct SafeAreaRegions: OptionSet, Sendable {
 }
 
 extension NSWindow {
-    public struct HostingSheetRepresentation<Content: View> {
+    public final class HostingSheetRepresentation<Content: View> {
         public let content: Content
         internal init(content: Content) { self.content = content }
     }

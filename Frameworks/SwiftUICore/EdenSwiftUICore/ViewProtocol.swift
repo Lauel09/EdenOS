@@ -607,6 +607,11 @@ public struct Image: View, _LayoutNodeConvertible {
         case large
     }
 
+    public enum ResizingMode: Hashable, Sendable {
+        case tile
+        case stretch
+    }
+
     public enum Source: Equatable, Hashable, Sendable {
         case systemName(String)
     }
@@ -614,6 +619,9 @@ public struct Image: View, _LayoutNodeConvertible {
     public let source: Source
     public var isResizable: Bool = false
     public var renderingSize: CGFloat? = nil
+    public var capInsets: EdgeInsets = EdgeInsets()
+    public var resizingMode: ResizingMode = .stretch
+    public var symbolRenderingModeValue: SymbolRenderingMode? = nil
 
     public init(systemName: String) {
         self.source = .systemName(systemName)
@@ -621,9 +629,21 @@ public struct Image: View, _LayoutNodeConvertible {
 
     public var body: Never { fatalError() }
 
-    public func resizable() -> Image {
+    public func resizable(
+        capInsets: EdgeInsets = EdgeInsets(),
+        resizingMode: Image.ResizingMode = .stretch
+    ) -> Image {
         var copy = self
         copy.isResizable = true
+        copy.capInsets = capInsets
+        copy.resizingMode = resizingMode
+        return copy
+    }
+
+    @available(macOS 12.0, *)
+    public func symbolRenderingMode(_ mode: SymbolRenderingMode?) -> Image {
+        var copy = self
+        copy.symbolRenderingModeValue = mode
         return copy
     }
 
@@ -741,6 +761,13 @@ extension Shape {
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol InsettableShape: Shape {
+    associatedtype InsetShape: InsettableShape
+    func inset(by amount: CGFloat) -> Self.InsetShape
+}
+
 extension Shape {
     internal var _clipShapeKind: ClipShapeKind {
         (self as? _ClipShapeProvider)?._clipShapeKind ?? .rectangle
@@ -749,13 +776,17 @@ extension Shape {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct Rectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
-    public struct _Inset: Shape, Sendable {
+public struct Rectangle: InsettableShape, _ClipShapeProvider, _LayoutNodeConvertible {
+    public struct _Inset: InsettableShape, Sendable {
         public typealias Body = Never
         public var amount: CGFloat
         public init(amount: CGFloat = 0) { self.amount = amount }
         public var body: Never { fatalError() }
         public func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: amount, dy: amount)) }
+        public func inset(by amount: CGFloat) -> Rectangle._Inset { Rectangle._Inset(amount: self.amount + amount) }
+    }
+    public func inset(by amount: CGFloat) -> Rectangle._Inset {
+        Rectangle._Inset(amount: amount)
     }
     public typealias Body = Never
     public init() {}
@@ -771,8 +802,8 @@ public struct Rectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct RoundedRectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
-    public struct _Inset: Shape, Sendable {
+public struct RoundedRectangle: InsettableShape, _ClipShapeProvider, _LayoutNodeConvertible {
+    public struct _Inset: InsettableShape, Sendable {
         public typealias Body = Never
         public var cornerRadius: CGFloat
         public var style: RoundedCornerStyle
@@ -786,6 +817,12 @@ public struct RoundedRectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertibl
         public func path(in rect: CGRect) -> Path {
             Path(roundedRect: rect.insetBy(dx: amount, dy: amount), cornerRadius: max(0, cornerRadius - amount), style: style)
         }
+        public func inset(by amount: CGFloat) -> RoundedRectangle._Inset {
+            RoundedRectangle._Inset(cornerRadius: cornerRadius, style: style, amount: self.amount + amount)
+        }
+    }
+    public func inset(by amount: CGFloat) -> RoundedRectangle._Inset {
+        RoundedRectangle._Inset(cornerRadius: cornerRadius, style: style, amount: amount)
     }
     public typealias Body = Never
     public let cornerRadius: CGFloat
@@ -806,13 +843,17 @@ public struct RoundedRectangle: Shape, _ClipShapeProvider, _LayoutNodeConvertibl
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct Circle: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
-    public struct _Inset: Shape, Sendable {
+public struct Circle: InsettableShape, _ClipShapeProvider, _LayoutNodeConvertible {
+    public struct _Inset: InsettableShape, Sendable {
         public typealias Body = Never
         public var amount: CGFloat
         public init(amount: CGFloat = 0) { self.amount = amount }
         public var body: Never { fatalError() }
         public func path(in rect: CGRect) -> Path { Path(ellipseIn: rect.insetBy(dx: amount, dy: amount)) }
+        public func inset(by amount: CGFloat) -> Circle._Inset { Circle._Inset(amount: self.amount + amount) }
+    }
+    public func inset(by amount: CGFloat) -> Circle._Inset {
+        Circle._Inset(amount: amount)
     }
     public typealias Body = Never
     public init() {}
@@ -963,6 +1004,17 @@ public struct _VStackLayout {
     public init(alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil) {
         self.alignment = alignment
         self.spacing = spacing
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _ZStackLayout {
+    public var alignment: Alignment
+
+    public init(alignment: Alignment = .center) {
+        self.alignment = alignment
     }
 }
 
@@ -1414,7 +1466,7 @@ extension View {
         }
     }
 
-    public func padding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> _ModifiedView<Self> {
+    public func padding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> some View {
         let v = length ?? 16
         let insets = EdgeInsets(
             top: edges.contains(.top) ? v : 0,
@@ -1425,7 +1477,7 @@ extension View {
         return padding(insets)
     }
 
-    public func padding(_ length: CGFloat) -> _ModifiedView<Self> {
+    public func padding(_ length: CGFloat) -> some View {
         padding(.all, length)
     }
 
@@ -1433,7 +1485,7 @@ extension View {
         width: CGFloat? = nil,
         height: CGFloat? = nil,
         alignment: Alignment = .center
-    ) -> _ModifiedView<Self> {
+    ) -> some View {
         _ModifiedView(content: self) { content, env in
             .frame(
                 width: width, height: height,
@@ -1530,12 +1582,23 @@ extension View {
         }
     }
 
-    public func overlay<V: View>(alignment: Alignment = .center, @ViewBuilder content ov: @escaping () -> V) -> _ModifiedView<Self> {
+    public func overlay<V: View>(alignment: Alignment = .center, @ViewBuilder content: () -> V) -> some View {
         _ = alignment
-        return _ModifiedView(content: self) { content, env in
+        let ov = content()
+        return _ModifiedView(content: self) { base, env in
             .overlay(
-                overlay: resolveViewToLayoutNode(ov(), environment: env),
-                child: resolveViewToLayoutNode(content, environment: env)
+                overlay: resolveViewToLayoutNode(ov, environment: env),
+                child: resolveViewToLayoutNode(base, environment: env)
+            )
+        }
+    }
+
+    public func overlay<Overlay: View>(_ overlay: Overlay, alignment: Alignment = .center) -> some View {
+        _ = alignment
+        return _ModifiedView(content: self) { base, env in
+            .overlay(
+                overlay: resolveViewToLayoutNode(overlay, environment: env),
+                child: resolveViewToLayoutNode(base, environment: env)
             )
         }
     }
@@ -1546,10 +1609,16 @@ extension View {
         }
     }
 
-    public func clipShape<S: Shape>(_ shape: S) -> _ModifiedView<Self> {
-        _ModifiedView(content: self) { content, env in
+    public func clipShape<S: Shape>(_ shape: S, style: FillStyle = FillStyle()) -> some View {
+        _ = style
+        return _ModifiedView(content: self) { content, env in
             .clip(shape._clipShapeKind, resolveViewToLayoutNode(content, environment: env))
         }
+    }
+
+    public func disabled(_ disabled: Bool) -> some View {
+        _ = disabled
+        return self
     }
 
     public func shadow(color: Color = Color.black.opacity(0.18), radius: CGFloat, x: CGFloat = 0, y: CGFloat = 0) -> _ModifiedView<Self> {

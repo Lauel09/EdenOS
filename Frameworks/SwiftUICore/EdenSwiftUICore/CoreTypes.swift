@@ -251,13 +251,37 @@ public struct Animation: Equatable, Hashable, Sendable {
     }
 
     public static let `default` = Animation(duration: 0.25, curve: .easeInOut)
-    public static func linear(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .linear) }
+    public static var linear: Animation { Animation(duration: 0.25, curve: .linear) }
+    public static func linear(duration: Double) -> Animation { Animation(duration: duration, curve: .linear) }
     public static func easeIn(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .easeIn) }
     public static func easeOut(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .easeOut) }
     public static func easeInOut(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .easeInOut) }
+    public static func spring(
+        response: Double = 0.55,
+        dampingFraction: Double = 0.825,
+        blendDuration: Double = 0
+    ) -> Animation {
+        _ = blendDuration
+        return Animation(duration: response, curve: .spring(response: response, dampingFraction: dampingFraction))
+    }
+    @_disfavoredOverload
     public static func spring(response: Double = 0.35, dampingFraction: Double = 0.82) -> Animation {
         Animation(duration: response, curve: .spring(response: response, dampingFraction: dampingFraction))
     }
+    public func delay(_ delay: Double) -> Animation {
+        _ = delay
+        return self
+    }
+}
+
+@available(macOS 14.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct AnimationCompletionCriteria: Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static var logicallyComplete: AnimationCompletionCriteria { AnimationCompletionCriteria(rawValue: 0) }
+    public static var removed: AnimationCompletionCriteria { AnimationCompletionCriteria(rawValue: 1) }
 }
 
 @available(macOS 10.15, *)
@@ -277,6 +301,21 @@ public struct Transaction: Sendable {
 public func withAnimation<Result>(_ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result {
     _ = animation
     return try body()
+}
+
+@available(macOS 14.0, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public func withAnimation<Result>(
+    _ animation: Animation? = .default,
+    completionCriteria: AnimationCompletionCriteria = .logicallyComplete,
+    _ body: () throws -> Result,
+    completion: @escaping () -> Void
+) rethrows -> Result {
+    _ = animation
+    _ = completionCriteria
+    let result = try body()
+    completion()
+    return result
 }
 
 @available(macOS 10.15, *)
@@ -823,6 +862,19 @@ public struct StrokeStyle: Equatable, Hashable, Sendable {
     }
 }
 
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct FillStyle: Equatable, Hashable, Sendable {
+    public var isEOFilled: Bool
+    public var isAntialiased: Bool
+
+    public init(eoFill: Bool = false, antialiased: Bool = true) {
+        self.isEOFilled = eoFill
+        self.isAntialiased = antialiased
+    }
+}
+
 // MARK: - _FormatSpecifiable & LocalizedStringKey
 
 @available(macOS 10.15, *)
@@ -968,7 +1020,7 @@ public struct LocalizedStringKey: Equatable, ExpressibleByStringLiteral, Express
     }
 }
 
-// MARK: - RangeReplaceableCollection.remove(atOffsets:)
+// MARK: - Collection Offset Helpers
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
@@ -977,6 +1029,15 @@ extension RangeReplaceableCollection where Self: MutableCollection {
         // Avoid hard-linking Foundation.IndexSet.isEmpty / .contains until
         // EdenOS Foundation.framework exports Swift IndexSet methods.
         _ = offsets
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension MutableCollection {
+    public mutating func move(fromOffsets source: IndexSet, toOffset destination: Int) {
+        _ = source
+        _ = destination
     }
 }
 

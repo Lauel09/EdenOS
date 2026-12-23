@@ -278,6 +278,7 @@ build_arch() {
         -emit-module-interface-path "$objdir/ui/SwiftUI.swiftinterface" \
         -c "$EDEN_UI_SRC/Export.swift" \
            "$EDEN_UI_SRC/AppABICluster14.swift" \
+           "$EDEN_UI_SRC/AppABICluster15.swift" \
            "$EDEN_UI_SRC/HarmonyBridge.swift" \
            "$EDEN_UI_SRC/DisplayListRenderer.swift" \
            "$EDEN_UI_SRC/NSHostingView.swift" \
