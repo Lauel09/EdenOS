@@ -1,8 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# HB-P2-LIVE-31-44-atlas-gate.sh -- P2-LIVE-31 (Atlas post-drag 1st click on
-# Downloads sidebar row) and P2-LIVE-44 (Atlas zoomed un-zoom hitbox mismatch
-# at 2x) verification gate.
+# HB-P2-LIVE-31-44-atlas-gate.sh -- Real live arm64@2x desktop HID/WM gate for:
+#   - P2-LIVE-31: Atlas post-drag (+250,+80 pt) 1st real HID click on Downloads
+#     sidebar row navigates to Downloads.
+#   - P2-LIVE-44: Atlas Zoom pill click at 2x zooms and 2nd click un-zooms
+#     (restores frame with zero W7SKY wm drag-start on the un-zoom click).
 #
 # Usage:
 #   sh tools/tests/HB-P2-LIVE-31-44-atlas-gate.sh --self-test
@@ -36,15 +38,14 @@ UNIT_SRC="$GATE_ROOT/tools/tests/unittests/filer/p2_live31_44_atlas_geometry_tes
 GEOM_HDR="$GATE_ROOT/CoreServices/Filer/FLWindowGeometry.h"
 CTRL_SRC="$GATE_ROOT/CoreServices/Filer/FLBrowserController.m"
 SIDEBAR_SRC="$GATE_ROOT/CoreServices/Filer/FLSidebarView.m"
-MAIN_SRC="$GATE_ROOT/CoreServices/Filer/FilerMain.m"
 
 # 1. Host ASan/UBSan unit test + static analysis
 gate_info "Running P2-LIVE-31/44 host ASan/UBSan unit test"
-gate_verify_code --asan "$UNIT_SRC"
+gate_verify_code --asan "$UNIT_SRC" -- -I"$GATE_ROOT/include" -std=c11 -lm
 gate_info "Running static analysis on FLWindowGeometry.h, FLBrowserController.m, FLSidebarView.m"
 gate_verify_code "$GEOM_HDR" "$CTRL_SRC" "$SIDEBAR_SRC"
 
-# 2. Source-level wiring assertions
+# 2. Source-level wiring assertions (no dead shadow helpers; real production wiring)
 gate_info "Checking FLWindowGeometry and post-drag sidebar wiring"
 grep -q '#include "FLWindowGeometry.h"' "$CTRL_SRC" || \
     gate_die "FLBrowserController.m missing #include \"FLWindowGeometry.h\""
@@ -58,8 +59,9 @@ grep -q 'syncLayoutAfterWindowMove' "$CTRL_SRC" || \
     gate_die "FLBrowserController.m missing syncLayoutAfterWindowMove call"
 grep -q 'FL_SIDEBAR_ROW_PITCH_PT' "$SIDEBAR_SRC" || \
     gate_die "FLSidebarView.m missing FL_SIDEBAR_ROW_PITCH_PT pitch-band hit-test"
-grep -q 'simulateSidebarHitTestClickForPath:' "$MAIN_SRC" || \
-    gate_die "FilerMain.m missing post-drag sidebar hit-test self-test"
+if grep -Eq 'fl_csd_hit_test_px|fl_sidebar_hit_test_flipped_pt|fl_screen_px_to_sidebar_flipped_pt' "$GEOM_HDR"; then
+    gate_die "FLWindowGeometry.h still contains dead shadow helpers"
+fi
 
 # 3. Binary hygiene on all requested architectures
 for arch in $GATE_ARCHES; do
@@ -75,30 +77,14 @@ if [ "$SELF_TEST" -eq 1 ] || [ "$GATE_HOST_ONLY" -eq 1 ]; then
     exit 0
 fi
 
-# 4. Live nightly VM path (stage/boot headlessly, run Atlas --self-test over serial)
-find_edk2() {
-    _qbin="$1"
-    _fname="$2"
-    _override="${3:-}"
-    if [ -n "$_override" ] && [ -r "$_override" ]; then
-        printf '%s\n' "$_override"
-        return 0
-    fi
-    _qdir=""
-    [ -n "$_qbin" ] && _qdir=$(dirname -- "$_qbin")
-    for _cand in \
-        "${_qdir:+$_qdir/../share/qemu/$_fname}" \
-        "/usr/local/share/qemu/$_fname" \
-        "/usr/share/qemu/$_fname" \
-        "/usr/share/edk2/aarch64/$_fname" \
-        "/usr/share/edk2/ovmf/$_fname"; do
-        if [ -n "$_cand" ] && [ -r "$_cand" ]; then
-            printf '%s\n' "$_cand"
-            return 0
-        fi
-    done
-    return 1
-}
+# 4. Real live arm64@2x desktop HID/WM verification via eden-desktop.sh + pipe-QMP
+ARCH=""
+for arch in $GATE_ARCHES; do
+    ARCH="$arch"
+    break
+done
+[ "$ARCH" = "arm64" ] || gate_die "Live desktop HID/WM gate is restricted to arm64 HVF only (got '$ARCH')"
+gate_arch_vars "$ARCH"
 
 BOOT_SLOT=""
 release_bootslot() {
@@ -117,72 +103,103 @@ acquire_bootslot() {
                 BOOT_SLOT="$_n"
                 break
             fi
+            _o=$(awk '{print $2; exit}' "$GATE_COORD/bootslot.$_n/owner" 2>/dev/null || true)
+            if [ -n "$_o" ] && ! kill -0 "$_o" 2>/dev/null; then
+                rm -rf "$GATE_COORD/bootslot.$_n"
+            fi
         done
         [ -n "$BOOT_SLOT" ] && break
         [ "$(date +%s)" -lt "$_dl" ] || gate_die "Timed out waiting for bootslot"
         sleep 2
     done
     printf '%s %s boot\n' "$GATE_ID" "$$" > "$GATE_COORD/bootslot.$BOOT_SLOT/owner"
-    trap 'release_bootslot' EXIT INT TERM
 }
 
-run_qemu_selftest() {
-    _arch="$1"
-    _serial="$2"
-    _qerr="$3"
-    shift 3
-    python3 -u - "$_arch" "$_serial" "$_qerr" "$@" <<'PY'
-import os, re, select, subprocess, sys, time
+acquire_bootslot
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/hb-p2-live31-44.XXXXXX")
+IMG_DIR="$WORKDIR/img"
+QMP_PREFIX="$WORKDIR/qmp"
+RUN_DIR="$GATE_OUT/$ARCH"
+mkdir -p "$RUN_DIR" "$IMG_DIR"
+SERIAL="$RUN_DIR/serial-${ARCH}.log"
+SHOT_DIR="$RUN_DIR/shots"
+mkdir -p "$SHOT_DIR"
+rm -f "$SERIAL"
+mkfifo "${QMP_PREFIX}.in" "${QMP_PREFIX}.out"
 
-arch, serial_path, qemu_err_path = sys.argv[1], sys.argv[2], sys.argv[3]
-cmd = sys.argv[4:]
-is_arm = (arch == "arm64")
+cleanup() {
+    rm -rf "$WORKDIR"
+    release_bootslot
+}
+trap cleanup EXIT INT TERM
 
-serial_f = open(serial_path, "wb")
-qemu_err = open(qemu_err_path, "wb")
-proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=qemu_err)
+gate_info "Booting $ARCH 2560x1600@2x live desktop for real HID/WM Atlas verification (slot=$BOOT_SLOT)"
+PY_RC=0
+python3 -u - "$GATE_ROOT" "$ARCH" "$EDEN_SYSROOT" "$IMG_DIR" "$SERIAL" "$QMP_PREFIX" "$SHOT_DIR" <<'PY' || PY_RC=$?
+import os, re, subprocess, sys, time
 
-sbuf = bytearray()
+root, arch, sysroot_dir, img_dir, serial_log, qmp_prefix, shot_dir = sys.argv[1:8]
+sys.path.insert(0, os.path.join(root, "tools", "tests", "desktop-e2e"))
+from qmp_driver import QMPDriver
 
-def pump(sec):
-    end = time.monotonic() + sec
-    while time.monotonic() < end:
-        rem = max(0.01, min(0.1, end - time.monotonic()))
-        r, _, _ = select.select([proc.stdout], [], [], rem)
-        if r:
-            chunk = os.read(proc.stdout.fileno(), 8192)
-            if not chunk:
-                break
-            serial_f.write(chunk)
-            serial_f.flush()
-            sbuf.extend(chunk)
+SW = 2560.0
+SH = 1600.0
+SCALE = 2.0
 
-def wait_for(marker, deadline):
-    m = marker.encode("utf-8") if isinstance(marker, str) else marker
-    while time.monotonic() < deadline:
-        if m in sbuf:
-            return True
-        if proc.poll() is not None:
-            return False
-        pump(0.15)
-    return m in sbuf
+# Canonical HarmonyMetrics.h & FLWindowGeometry.h constants (pt -> px @2x)
+HM_CSD_TITLEBAR_H_PT = 32.0
+HM_CSD_CTRL_SIZE_PT = 16.0
+HM_CSD_CTRL_INSET_PT = 10.0
+HM_CSD_CTRL_GAP_PT = 8.0
 
-def run_cmd(sh_cmd, tag, max_s=60):
-    token = f"__DONE_{tag}__"
-    pat = re.compile(rf"(?m)^{re.escape(token)}:(\d+)\r*$")
-    start = len(sbuf)
-    proc.stdin.write(("\x15" + sh_cmd + f"; echo {token}:$?\n").encode("utf-8"))
-    proc.stdin.flush()
-    dl = time.monotonic() + max_s
-    while time.monotonic() < dl:
-        tail_s = sbuf[start:].decode("utf-8", "replace")
-        m = pat.search(tail_s)
+FL_SIDEBAR_TOP_PAD_PT = 12.0
+FL_SIDEBAR_HEADER_PITCH_PT = 22.0
+FL_SIDEBAR_ROW_HEIGHT_PT = 28.0
+FL_SIDEBAR_ROW_PITCH_PT = 30.0
+DOWNLOADS_ROW_INDEX = 3  # Favorites: Desktop(0), Applications(1), Documents(2), Downloads(3), Home(4)
+
+ZOOM_OFFSET_X_PX = int(round((HM_CSD_CTRL_INSET_PT + 2.0 * (HM_CSD_CTRL_SIZE_PT + HM_CSD_CTRL_GAP_PT) + HM_CSD_CTRL_SIZE_PT * 0.5) * SCALE))
+ZOOM_OFFSET_Y_PX = int(round((HM_CSD_TITLEBAR_H_PT * 0.5) * SCALE))
+DRAG_START_OFF_X_PX = int(round(180.0 * SCALE))
+DRAG_START_OFF_Y_PX = int(round((HM_CSD_TITLEBAR_H_PT * 0.5) * SCALE))
+DRAG_DX_PX = int(round(250.0 * SCALE))
+DRAG_DY_PX = int(round(80.0 * SCALE))
+DOWNLOADS_OFF_X_PX = int(round(80.0 * SCALE))
+DOWNLOADS_OFF_Y_PX = int(round((HM_CSD_TITLEBAR_H_PT + FL_SIDEBAR_TOP_PAD_PT + FL_SIDEBAR_HEADER_PITCH_PT + DOWNLOADS_ROW_INDEX * FL_SIDEBAR_ROW_PITCH_PT + FL_SIDEBAR_ROW_HEIGHT_PT * 0.5) * SCALE))
+
+vm_env = os.environ.copy()
+vm_env["EDEN_SYSROOT_ARM64"] = sysroot_dir
+cmd = [
+    "sh", os.path.join(root, "tools/qemu/eden-desktop.sh"),
+    "--arch", arch,
+    "--autologin",
+    "--headless",
+    "--preset", "2560x1600",
+    "--hidpi", "2",
+    "--no-audio",
+    "--img-dir", img_dir,
+    "--qmp", f"pipe:{qmp_prefix}",
+    "--serial-log", serial_log,
+]
+proc = subprocess.Popen(cmd, env=vm_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def read_serial():
+    if not os.path.exists(serial_log):
+        return ""
+    with open(serial_log, "r", errors="replace") as f:
+        return f.read()
+
+def wait_serial(pattern, timeout=90.0, start_pos=0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        txt = read_serial()[start_pos:]
+        m = re.search(pattern, txt)
         if m:
-            return int(m.group(1)), tail_s
+            return m, txt
         if proc.poll() is not None:
-            return -1, tail_s
-        pump(0.15)
-    return -2, sbuf[start:].decode("utf-8", "replace")
+            raise RuntimeError(f"QEMU exited early (rc={proc.returncode}) waiting for: {pattern}")
+        time.sleep(0.35)
+    raise RuntimeError(f"Timed out waiting for serial pattern: {pattern}")
 
 fails = 0
 def check(name, cond, detail):
@@ -190,157 +207,166 @@ def check(name, cond, detail):
     status = "PASS" if cond else "FAIL"
     if not cond:
         fails += 1
-    print(f"  [{arch}] {status} {name}: {detail}")
+    print(f"  [{arch}@2x] {status} {name}: {detail}", flush=True)
 
+qmp = None
 try:
-    boot_dl = time.monotonic() + (100 if is_arm else 300)
-    ok = wait_for("login:", boot_dl) or wait_for("sh-", time.monotonic() + 10)
-    check("BOOT_TO_SHELL", ok, "reached login/shell prompt")
-    if not ok:
-        raise RuntimeError("Failed to boot to login/shell")
+    qmp = QMPDriver.connect_pipe(qmp_prefix)
+    # Wait for desktop session + Alacritty window (height >= 800px, skipping 52px menu bar)
+    m_term, _ = wait_serial(
+        r"W6SKY 30263 create wid=(\d+) bounds=0,(\d+),(\d+),([89]\d\d|\d{4,})",
+        timeout=120.0,
+    )
+    term_wid = int(m_term.group(1))
+    tx, ty, tw, th = 0, int(m_term.group(2)), int(m_term.group(3)), int(m_term.group(4))
+    check("DESKTOP_READY", True, f"terminal wid={term_wid} bounds=({tx},{ty},{tw},{th})")
+    time.sleep(3.5)
 
-    if b"login:" in sbuf:
-        proc.stdin.write(b"root\n")
-        proc.stdin.flush()
-        wait_for("# ", time.monotonic() + 25)
-    proc.stdin.write(b"exec /bin/sh\nexport HOME=/var/root\n")
-    proc.stdin.flush()
-    pump(0.5 if is_arm else 1.2)
+    # Focus terminal window and launch Atlas.app in real live GUI mode (NOT --self-test)
+    # Use a guaranteed-writable HOME so lazy Downloads creation on 1st sidebar click works.
+    qmp.click(tx + 120, ty + th - 120, sw=SW, sh=SH)
+    time.sleep(0.8)
+    launch_mark = len(read_serial())
+    qmp.type_text(
+        "rm -rf /tmp/atlas-live-home/Downloads; "
+        "mkdir -p /tmp/atlas-live-home/Desktop /tmp/atlas-live-home/Documents /tmp/atlas-live-home/.Trash; "
+        "HOME=/tmp/atlas-live-home FILER_GATE_READY_MARKER=1 "
+        "/System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas >/dev/console 2>&1 &\n"
+    )
 
-    cmd_tmo = 45 if is_arm else 120
-    desktop_dl = time.monotonic() + (35 if is_arm else 240)
-    while time.monotonic() < desktop_dl:
-        if b"LOGINWINDOW: desktop session ready" in sbuf or b"SYSTEMUISERVER: ready" in sbuf:
-            break
-        pump(0.25)
+    m_launch, _ = wait_serial(r"FILER_LAUNCH_READY=([^\r\n]+)", timeout=45.0, start_pos=launch_mark)
+    launch_path = m_launch.group(1).strip()
+    check("ATLAS_LAUNCH_LIVE", True, f"initial_path={launch_path}")
 
-    run_cmd(
-        "export HOME=/var/root; "
-        "i=0; while [ $i -lt 30 ] && [ ! -f /tmp/systemuiserver.ready ]; do sleep 0.5 2>/dev/null || sleep 1; i=$((i+1)); done; "
-        "ps -axo pid,comm | grep -q '[S]kyLightServer' || (/usr/local/bin/SkyLightServer >/tmp/skylight.log 2>&1 & sleep 2); "
-        "rm -rf /var/root/Downloads; "
-        "mkdir -p /var/root/Desktop /var/root/Documents /var/root/.Trash; "
-        "sleep 1",
-        "wait_desktop_ready", cmd_tmo)
+    # Find Atlas window creation bounds in serial log since launch_mark
+    post_launch = read_serial()[launch_mark:]
+    win_matches = list(re.finditer(r"W6SKY 30263 create wid=(\d+) bounds=(-?\d+),(-?\d+),(\d+),(\d+)", post_launch))
+    # Pick the main Atlas browser window (width >= 1400px @2x, height >= 900px @2x)
+    atlas_win = None
+    for wm in win_matches:
+        ww, wh = int(wm.group(4)), int(wm.group(5))
+        if ww >= 1400 and wh >= 900:
+            atlas_win = (int(wm.group(1)), int(wm.group(2)), int(wm.group(3)), ww, wh)
+    if atlas_win is None:
+        raise RuntimeError(f"Could not find Atlas main window create line in serial log ({len(win_matches)} creates)")
+    awid, ax, ay, aw, ah = atlas_win
+    check("ATLAS_WINDOW_BOUNDS", True, f"wid={awid} bounds=({ax},{ay},{aw},{ah})")
+    time.sleep(1.5)
+    qmp.screendump(os.path.join(shot_dir, "01-atlas-initial.png"), as_png=True)
 
-    selftest_tmo = 90 if is_arm else 360
-    rc_st, st_out = run_cmd(
-        "export HOME=/var/root; "
-        "if [ -x /System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas ]; then "
-        "  ATLAS_BIN=/System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas; "
-        "else "
-        "  ATLAS_BIN=/System/Library/CoreServices/Filer.app/Contents/MacOS/Filer; "
-        "fi; "
-        "HOME=/var/root \"$ATLAS_BIN\" --self-test 2>/tmp/atlas-selftest.err",
-        "atlas_selftest", selftest_tmo)
+    # ------------------------------------------------------------------
+    # P2-LIVE-31: Drag Atlas titlebar by +250,+80 pt (+500,+160 px @2x),
+    # then send a SINGLE real HID click on the Downloads sidebar row.
+    # ------------------------------------------------------------------
+    drag_mark = len(read_serial())
+    dsx = ax + DRAG_START_OFF_X_PX
+    dsy = ay + DRAG_START_OFF_Y_PX
+    dex = min(int(SW) - 40, dsx + DRAG_DX_PX)
+    dey = min(int(SH) - 40, dsy + DRAG_DY_PX)
+    qmp.drag(dsx, dsy, dex, dey, steps=18, sw=SW, sh=SH)
+    time.sleep(1.0)
 
-    check("ATLAS_SELFTEST_RC", rc_st == 0, f"rc={rc_st}")
-    for marker in (
-        "FILER_SELFTEST_RESULT=PASS FAILS=0",
-        "FILER_SELFTEST_ZOOM_WORKAREA=PASS",
-        "FILER_SELFTEST_ZOOM_REPAINT=PASS",
-        "FILER_SELFTEST_POST_DRAG_SIDEBAR_NAV=PASS",
-    ):
-        check(marker.split("=")[0], marker in st_out, f"{marker} in selftest output")
+    m_drag_start, _ = wait_serial(rf"W7SKY wm drag-start wid={awid} at \((-?\d+),(-?\d+)\) origin=\((-?\d+),(-?\d+)\)",
+                                  timeout=15.0, start_pos=drag_mark)
+    m_drag_end, _ = wait_serial(rf"W7SKY wm drag-end wid={awid} origin=\((-?\d+),(-?\d+)\)",
+                                timeout=15.0, start_pos=drag_mark)
+    nx, ny = int(m_drag_end.group(1)), int(m_drag_end.group(2))
+    moved_dx, moved_dy = nx - ax, ny - ay
+    check("P2_LIVE_31_TITLEBAR_DRAG", (moved_dx > 100 and moved_dy > 40),
+          f"wid={awid} ({ax},{ay}) -> ({nx},{ny}) delta=({moved_dx},{moved_dy})px")
+    qmp.screendump(os.path.join(shot_dir, "02-atlas-post-drag.png"), as_png=True)
 
-    rc_cr, crash_out = run_cmd(
-        "N=$(find /Library/Logs/DiagnosticReports -maxdepth 1 \\( -name '*.crash' -o -name '*.ips' \\) 2>/dev/null "
-        "| grep -E 'Atlas|Filer' | wc -l | tr -d ' '); "
-        "printf '\\nATLAS_CRASH_COUNT=%s\\n' \"$N\"; "
-        "if [ \"$N\" != 0 ]; then "
-        "  find /Library/Logs/DiagnosticReports -maxdepth 1 \\( -name '*.crash' -o -name '*.ips' \\) 2>/dev/null "
-        "  | grep -E 'Atlas|Filer' | while read -r f; do echo === CRASH \"$f\" ===; head -n 40 \"$f\"; done; "
-        "fi",
-        "atlas_crashes", cmd_tmo)
-    m_cr = re.search(r"ATLAS_CRASH_COUNT=(\d+)", crash_out)
-    crash_n = int(m_cr.group(1)) if m_cr else -1
-    check("ZERO_ATLAS_CRASHES", rc_cr == 0 and crash_n == 0, f"rc={rc_cr} crash_count={crash_n}")
+    # Single real HID click on Downloads sidebar row using live post-drag origin (nx, ny)
+    dl_x = nx + DOWNLOADS_OFF_X_PX
+    dl_y = ny + DOWNLOADS_OFF_Y_PX
+    nav_mark = len(read_serial())
+    qmp.click(dl_x, dl_y, sw=SW, sh=SH)
+    try:
+        m_nav, _ = wait_serial(r"FILER_NAV_READY=([^\r\n]+)", timeout=12.0, start_pos=nav_mark)
+        nav_path = m_nav.group(1).strip()
+        check("P2_LIVE_31_FIRST_CLICK_DOWNLOADS", nav_path.endswith("/Downloads"),
+              f"1st click at ({dl_x},{dl_y}) navigated to {nav_path}")
+    except RuntimeError:
+        check("P2_LIVE_31_FIRST_CLICK_DOWNLOADS", False,
+              f"1st click at ({dl_x},{dl_y}) produced no FILER_NAV_READY within 12s")
+    time.sleep(0.8)
+    qmp.screendump(os.path.join(shot_dir, "03-atlas-downloads.png"), as_png=True)
+
+    # ------------------------------------------------------------------
+    # P2-LIVE-44: Click Zoom pill center at 2x -> verify zoom, then click
+    # zoomed Zoom pill center again -> verify un-zoom with 0 wm drag-start.
+    # ------------------------------------------------------------------
+    zoom1_x = nx + ZOOM_OFFSET_X_PX
+    zoom1_y = ny + ZOOM_OFFSET_Y_PX
+    z1_mark = len(read_serial())
+    qmp.click(zoom1_x, zoom1_y, sw=SW, sh=SH)
+    time.sleep(1.0)
+    try:
+        m_z1, z1_txt = wait_serial(
+            r"FILER_FRAME_PX=(-?\d+),(-?\d+),(\d+),(\d+)",
+            timeout=12.0, start_pos=z1_mark)
+        zx, zy, zw, zh = (int(m_z1.group(i)) for i in range(1, 5))
+        z1_drag = bool(re.search(rf"W7SKY wm drag-start wid={awid}", z1_txt))
+        check("P2_LIVE_44_ZOOM_IN", (zw > aw and zh > ah and not z1_drag),
+              f"click=({zoom1_x},{zoom1_y}) zoomed rect=({zx},{zy},{zw},{zh}) drag_start={z1_drag}")
+    except RuntimeError:
+        z1_txt = read_serial()[z1_mark:]
+        z1_drag = bool(re.search(rf"W7SKY wm drag-start wid={awid}", z1_txt))
+        check("P2_LIVE_44_ZOOM_IN", False,
+              f"click=({zoom1_x},{zoom1_y}) did not zoom (drag_start={z1_drag})")
+        zx, zy, zw, zh = nx, ny, aw, ah
+    qmp.screendump(os.path.join(shot_dir, "04-atlas-zoomed.png"), as_png=True)
+
+    # Second click: click the ZOOMED Zoom pill center to un-zoom
+    zoom2_x = zx + ZOOM_OFFSET_X_PX
+    zoom2_y = zy + ZOOM_OFFSET_Y_PX
+    z2_mark = len(read_serial())
+    qmp.click(zoom2_x, zoom2_y, sw=SW, sh=SH)
+    time.sleep(1.0)
+    try:
+        m_z2, z2_txt = wait_serial(
+            r"FILER_FRAME_PX=(-?\d+),(-?\d+),(\d+),(\d+)",
+            timeout=12.0, start_pos=z2_mark)
+        ux, uy, uw, uh = (int(m_z2.group(i)) for i in range(1, 5))
+        z2_drag = bool(re.search(rf"W7SKY wm drag-start wid={awid}", z2_txt))
+        check("P2_LIVE_44_UNZOOM_NO_DRAG", (uw < zw and uh < zh and not z2_drag),
+              f"click=({zoom2_x},{zoom2_y}) restored rect=({ux},{uy},{uw},{uh}) drag_start={z2_drag}")
+    except RuntimeError:
+        z2_txt = read_serial()[z2_mark:]
+        z2_drag = bool(re.search(rf"W7SKY wm drag-start wid={awid}", z2_txt))
+        check("P2_LIVE_44_UNZOOM_NO_DRAG", False,
+              f"click=({zoom2_x},{zoom2_y}) did not un-zoom (drag_start={z2_drag})")
+    qmp.screendump(os.path.join(shot_dir, "05-atlas-unzoomed.png"), as_png=True)
+
+    # Check for zero Atlas/Filer crash reports in guest (click exposed left strip of centered Alacritty)
+    alacritty_x = max(500, min(ux - 60, 580)) if 'ux' in locals() else 540
+    qmp.click(alacritty_x, 500, sw=SW, sh=SH)
+    time.sleep(0.8)
+    cr_mark = len(read_serial())
+    qmp.type_text(
+        'N=$(find /Library/Logs/DiagnosticReports -maxdepth 1 \\( -name "*.crash" -o -name "*.ips" \\) 2>/dev/null '
+        '| grep -E "Atlas|Filer" | wc -l | tr -d " "); '
+        'echo "ATLAS_CRASH_COUNT=$N" >/dev/console\n'
+    )
+    m_cr, _ = wait_serial(r"ATLAS_CRASH_COUNT=(\d+)", timeout=15.0, start_pos=cr_mark)
+    crash_n = int(m_cr.group(1))
+    check("ZERO_ATLAS_CRASHES", crash_n == 0, f"crash_count={crash_n}")
 finally:
+    if qmp is not None:
+        try:
+            qmp.quit()
+            qmp.close()
+        except Exception:
+            pass
     proc.terminate()
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
         proc.kill()
-    serial_f.close()
-    qemu_err.close()
 
 sys.exit(0 if fails == 0 else 1)
 PY
-}
 
-ARCH=""
-for arch in $GATE_ARCHES; do
-    ARCH="$arch"
-    break
-done
-[ -n "$ARCH" ] || gate_die "No target architecture selected"
-gate_arch_vars "$ARCH"
-
-RUN_DIR="$GATE_OUT/$ARCH"
-mkdir -p "$RUN_DIR"
-SERIAL="$RUN_DIR/serial-${ARCH}.log"
-QEMU_ERR="$RUN_DIR/qemu-${ARCH}.err"
-MKIMAGE_LOG="$RUN_DIR/mkimage-${ARCH}.log"
-IMG_BASE="$RUN_DIR/p2-live31-44-atlas.img"
-rm -f "$SERIAL" "$QEMU_ERR" "$MKIMAGE_LOG"
-
-if [ "$ARCH" = "arm64" ]; then
-    QEMU_BIN=$(command -v qemu-system-aarch64 2>/dev/null || true)
-    [ -n "$QEMU_BIN" ] || gate_die "qemu-system-aarch64 not found in PATH"
-    FW_PATH=$(find_edk2 "$QEMU_BIN" edk2-aarch64-code.fd "${LADDER_FW:-}" || true)
-    [ -n "$FW_PATH" ] || gate_die "edk2-aarch64-code.fd not found"
-    MKIMAGE_ARCH="arm64"
-else
-    QEMU_BIN=$(command -v qemu-system-x86_64 2>/dev/null || true)
-    [ -n "$QEMU_BIN" ] || gate_die "qemu-system-x86_64 not found in PATH"
-    FW_PATH=$(find_edk2 "$QEMU_BIN" edk2-x86_64-code.fd "${OVMF_CODE:-}" || true)
-    [ -n "$FW_PATH" ] || gate_die "edk2-x86_64-code.fd not found"
-    MKIMAGE_ARCH="x86_64"
-fi
-
-gate_info "Staging $ARCH disk image for in-guest Atlas --self-test"
-gate_acquire_lock
-if ! sh "$GATE_ROOT/tools/mkimage.sh" --arch "$MKIMAGE_ARCH" --format real \
-    --root "$EDEN_SYSROOT" --boot-args "serial=3 eden.autologin=1" \
-    -o "$IMG_BASE" --verify > "$MKIMAGE_LOG" 2>&1; then
-    tail -n 25 "$MKIMAGE_LOG" >&2 || true
-    gate_release_lock
-    gate_die "mkimage failed for $ARCH (see $MKIMAGE_LOG)"
-fi
-gate_release_lock
-
-gate_info "Booting $ARCH headlessly and running Atlas --self-test over serial"
-acquire_bootslot
-PY_RC=0
-if [ "$ARCH" = "arm64" ]; then
-    run_qemu_selftest "$ARCH" "$SERIAL" "$QEMU_ERR" \
-        "$QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-        -m 2G -smp 2 -bios "$FW_PATH" \
-        -device virtio-gpu-pci,xres=2560,yres=1600 \
-        -device virtio-keyboard-pci,id=vkbd \
-        -device virtio-rng-device \
-        -drive "if=none,id=esp,format=raw,file=${IMG_BASE}.esp.img" \
-        -device virtio-blk-device,drive=esp \
-        -device ahci,id=ahci0 \
-        -drive "if=none,id=root,format=raw,file=${IMG_BASE}.hfs.img" \
-        -device ide-hd,drive=root,bus=ahci0.0 \
-        -snapshot -display none -monitor none -no-reboot -serial stdio || PY_RC=$?
-else
-    run_qemu_selftest "$ARCH" "$SERIAL" "$QEMU_ERR" \
-        "$QEMU_BIN" -M q35 -cpu Penryn -m 2G -accel tcg \
-        -vga none -device VGA,xres=1280,yres=800 \
-        -device virtio-rng-pci \
-        -device virtio-keyboard-pci,id=vkbd \
-        -device virtio-tablet-pci,id=vtab \
-        -device virtio-mouse-pci,id=vmouse \
-        -drive "file=${IMG_BASE}.esp.img,format=raw,file.locking=off" \
-        -drive "file=${IMG_BASE}.hfs.img,format=raw,file.locking=off" \
-        -drive "if=pflash,format=raw,readonly=on,file=$FW_PATH" \
-        -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio || PY_RC=$?
-fi
-release_bootslot
-trap - EXIT INT TERM
-
-[ "$PY_RC" -eq 0 ] || gate_die "In-guest Atlas --self-test failed on $ARCH (rc=$PY_RC, see $SERIAL)"
+[ "$PY_RC" -eq 0 ] || gate_die "Live arm64@2x HID/WM Atlas gate failed (rc=$PY_RC, see $SERIAL)"
 gate_assert_serial_clean "$SERIAL"
-echo "PASS: P2-LIVE-31-44-ATLAS ($ARCH in-guest Atlas --self-test verified, FAILS=0)"
+echo "PASS: P2-LIVE-31-44-ATLAS ($ARCH@2x live HID/WM post-drag Downloads + Zoom/Un-zoom verified, FAILS=0)"

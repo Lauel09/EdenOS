@@ -3096,6 +3096,18 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     }
     [self _invalidateTitlebarAndChrome];
     [self _flushWindowDisplayNow];
+    if (getenv("FILER_GATE_READY_MARKER") && self.window) {
+        NSRect wf = [self.window frame];
+        NSScreen *scr = [self.window screen] ?: [NSScreen mainScreen];
+        CGFloat scrH = scr ? [scr frame].size.height : 800.0;
+        CGFloat scale = [self _backingScaleForScreen:scr];
+        int wx = (int)llround(wf.origin.x * scale);
+        int wy = (int)llround((scrH - NSMaxY(wf)) * scale);
+        int ww = (int)llround(wf.size.width * scale);
+        int wh = (int)llround(wf.size.height * scale);
+        [self _emitGateMarker:@"FRAME_PX"
+                       detail:[NSString stringWithFormat:@"%d,%d,%d,%d", wx, wy, ww, wh]];
+    }
 }
 
 - (void)windowWillClose:(NSNotification *)notification {

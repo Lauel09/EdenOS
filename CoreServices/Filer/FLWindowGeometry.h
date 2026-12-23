@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
  * FLWindowGeometry.h -- Pure-C window work-area, zoom-frame, clamping,
- * CSD titlebar/Zoom-pill hit-testing, and sidebar row coordinate geometry
- * for Atlas.app (CoreServices/Filer).
+ * and sidebar layout constants for Atlas.app (CoreServices/Filer).
  *
  * All shell/chrome constants are sourced strictly from <eden/HarmonyMetrics.h>
  * so Filer and host ASan/UBSan tests share identical pixel-aligned math.
@@ -49,28 +48,6 @@ typedef struct {
     double width;
     double height;
 } FLRectPt;
-
-typedef struct {
-    int32_t x;
-    int32_t y;
-    int32_t width;
-    int32_t height;
-} FLRectPx;
-
-typedef enum {
-    FL_CSD_HIT_NONE = 0,
-    FL_CSD_HIT_CLOSE = 1,
-    FL_CSD_HIT_MINIMIZE = 2,
-    FL_CSD_HIT_ZOOM = 3,
-    FL_CSD_HIT_TITLEBAR_DRAG = 4,
-    FL_CSD_HIT_CONTENT = 5,
-} FLCSDHitRegion;
-
-typedef enum {
-    FL_CSD_CTRL_CLOSE = 0,
-    FL_CSD_CTRL_MINIMIZE = 1,
-    FL_CSD_CTRL_ZOOM = 2,
-} FLCSDControlIndex;
 
 /* ==========================================================================
  * 2. Work Area, Clamping & Zoom Frame (Bottom-Left Logical Points)
@@ -229,153 +206,6 @@ static inline int fl_frame_needs_clamp(FLRectPt cur, FLRectPt clamped, double sc
         return 1;
     }
     return 0;
-}
-
-/* ==========================================================================
- * 3. CSD Titlebar & Zoom-Pill Hit-Testing (Top-Down Physical Pixels)
- * ========================================================================== */
-
-static inline FLRectPx fl_window_top_down_px(FLRectPt win_frame_pt, double screen_h_pt,
-                                             double scale) {
-    double s = hm_clamp_scale(scale);
-    FLRectPx px;
-    double top_pt = screen_h_pt - (win_frame_pt.y + win_frame_pt.height);
-    px.x = hm_pt_to_px(win_frame_pt.x, s);
-    px.y = hm_pt_to_px(top_pt, s);
-    px.width = hm_pt_to_px(win_frame_pt.width, s);
-    px.height = hm_pt_to_px(win_frame_pt.height, s);
-    return px;
-}
-
-static inline FLRectPx fl_csd_control_rect_px(FLRectPt win_frame_pt, double screen_h_pt,
-                                              double scale, FLCSDControlIndex ctrl) {
-    double s = hm_clamp_scale(scale);
-    FLRectPx win_px = fl_window_top_down_px(win_frame_pt, screen_h_pt, s);
-    double ctrl_x_pt =
-        HM_CSD_CONTROL_INSET_PT + (double)ctrl * (HM_CSD_CONTROL_SIZE_PT + HM_CSD_CONTROL_GAP_PT);
-    double ctrl_y_pt = (HM_CSD_TITLEBAR_HEIGHT_PT - HM_CSD_CONTROL_SIZE_PT) * 0.5;
-    FLRectPx r;
-    r.x = win_px.x + hm_pt_to_px(ctrl_x_pt, s);
-    r.y = win_px.y + hm_pt_to_px(ctrl_y_pt, s);
-    r.width = hm_pt_to_px(HM_CSD_CONTROL_SIZE_PT, s);
-    r.height = hm_pt_to_px(HM_CSD_CONTROL_SIZE_PT, s);
-    return r;
-}
-
-static inline int fl_point_in_rect_px(int32_t px, int32_t py, FLRectPx r) {
-    return (px >= r.x && px < r.x + r.width && py >= r.y && py < r.y + r.height) ? 1 : 0;
-}
-
-static inline FLCSDHitRegion fl_csd_hit_test_px(FLRectPt win_frame_pt, double screen_h_pt,
-                                                double scale, int32_t px, int32_t py) {
-    double s = hm_clamp_scale(scale);
-    FLRectPx win_px = fl_window_top_down_px(win_frame_pt, screen_h_pt, s);
-    if (!fl_point_in_rect_px(px, py, win_px)) {
-        return FL_CSD_HIT_NONE;
-    }
-    if (fl_point_in_rect_px(
-            px, py, fl_csd_control_rect_px(win_frame_pt, screen_h_pt, s, FL_CSD_CTRL_CLOSE))) {
-        return FL_CSD_HIT_CLOSE;
-    }
-    if (fl_point_in_rect_px(
-            px, py, fl_csd_control_rect_px(win_frame_pt, screen_h_pt, s, FL_CSD_CTRL_MINIMIZE))) {
-        return FL_CSD_HIT_MINIMIZE;
-    }
-    if (fl_point_in_rect_px(
-            px, py, fl_csd_control_rect_px(win_frame_pt, screen_h_pt, s, FL_CSD_CTRL_ZOOM))) {
-        return FL_CSD_HIT_ZOOM;
-    }
-    int32_t titlebar_h_px = hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, s);
-    if (py < win_px.y + titlebar_h_px) {
-        return FL_CSD_HIT_TITLEBAR_DRAG;
-    }
-    return FL_CSD_HIT_CONTENT;
-}
-
-/* ==========================================================================
- * 4. Post-Drag Sidebar Row Geometry & Hit-Testing (Flipped Stack Points)
- * ========================================================================== */
-
-static inline double fl_sidebar_section_rows_top_pt(int section, int fav_count) {
-    double fav_rows_top = FL_SIDEBAR_TOP_PAD_PT + FL_SIDEBAR_HEADER_PITCH_PT;
-    if (section <= 0) {
-        return fav_rows_top;
-    }
-    return fav_rows_top + (double)fav_count * FL_SIDEBAR_ROW_PITCH_PT + FL_SIDEBAR_SECTION_GAP_PT +
-           FL_SIDEBAR_HEADER_PITCH_PT;
-}
-
-static inline FLRectPt fl_sidebar_row_rect_pt(int section, int row_in_section, int fav_count,
-                                              double sidebar_w_pt) {
-    FLRectPt r;
-    r.x = 0.0;
-    r.y = fl_sidebar_section_rows_top_pt(section, fav_count) +
-          (double)row_in_section * FL_SIDEBAR_ROW_PITCH_PT;
-    r.width = sidebar_w_pt;
-    r.height = FL_SIDEBAR_ROW_HEIGHT_PT;
-    return r;
-}
-
-/* Hit-test a point in FLSidebarStackView's flipped coordinate space against all
- * rows using the full row pitch band [row.y, row.y + FL_SIDEBAR_ROW_PITCH_PT)
- * so clicks in the 2pt visual gap between rows never drop navigation. */
-static inline int fl_sidebar_hit_test_flipped_pt(double x_pt, double y_pt, double sidebar_w_pt,
-                                                 int fav_count, int loc_count, int *out_section,
-                                                 int *out_row) {
-    if (x_pt < 0.0 || x_pt >= sidebar_w_pt) {
-        return 0;
-    }
-    double fav_top = fl_sidebar_section_rows_top_pt(0, fav_count);
-    double fav_end = fav_top + (double)fav_count * FL_SIDEBAR_ROW_PITCH_PT;
-    if (fav_count > 0 && y_pt >= fav_top && y_pt < fav_end) {
-        int idx = (int)floor((y_pt - fav_top) / FL_SIDEBAR_ROW_PITCH_PT);
-        if (idx >= 0 && idx < fav_count) {
-            if (out_section) {
-                *out_section = 0;
-            }
-            if (out_row) {
-                *out_row = idx;
-            }
-            return 1;
-        }
-    }
-    double loc_top = fl_sidebar_section_rows_top_pt(1, fav_count);
-    double loc_end = loc_top + (double)loc_count * FL_SIDEBAR_ROW_PITCH_PT;
-    if (loc_count > 0 && y_pt >= loc_top && y_pt < loc_end) {
-        int idx = (int)floor((y_pt - loc_top) / FL_SIDEBAR_ROW_PITCH_PT);
-        if (idx >= 0 && idx < loc_count) {
-            if (out_section) {
-                *out_section = 1;
-            }
-            if (out_row) {
-                *out_row = idx;
-            }
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Convert a top-down physical screen click into FLSidebarStackView's flipped
- * logical point coordinates, accounting for HM_CSD_TITLEBAR_HEIGHT_PT. */
-static inline int fl_screen_px_to_sidebar_flipped_pt(FLRectPt win_frame_pt, double screen_h_pt,
-                                                     double scale, int32_t screen_px_x,
-                                                     int32_t screen_px_y, double *out_sb_x_pt,
-                                                     double *out_sb_y_pt) {
-    double s = hm_clamp_scale(scale);
-    FLRectPx win_px = fl_window_top_down_px(win_frame_pt, screen_h_pt, s);
-    int32_t titlebar_h_px = hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, s);
-    if (screen_px_x < win_px.x || screen_px_x >= win_px.x + win_px.width ||
-        screen_px_y < win_px.y + titlebar_h_px || screen_px_y >= win_px.y + win_px.height) {
-        return 0;
-    }
-    if (out_sb_x_pt) {
-        *out_sb_x_pt = hm_px_to_pt((double)(screen_px_x - win_px.x), s);
-    }
-    if (out_sb_y_pt) {
-        *out_sb_y_pt = hm_px_to_pt((double)(screen_px_y - (win_px.y + titlebar_h_px)), s);
-    }
-    return 1;
 }
 
 #ifdef __cplusplus
