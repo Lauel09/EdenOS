@@ -8,6 +8,7 @@
 #   tools/build-swift-foundation-overlay.sh [--arch arm64|amd64|both]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -41,7 +42,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
-SDK=$(xcrun --show-sdk-path)
+SDK="${SDK:-$(eden_find_sdk)}"
 SRC_DIR="$ROOT/Libraries/SwiftOverlays/Foundation"
 SWIFT_SRC="$BUILD/swift-src"
 SF_SRC="$SWIFT_SRC/swift-foundation/Sources"
@@ -158,11 +159,11 @@ relink_foundation_framework() {
     if [ ! -x "$cc_wrap" ] || [ ! -x "$cxx_wrap" ]; then
         local eden_clang="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
         if [ ! -x "$eden_clang" ]; then
-            eden_clang=$(xcrun -f clang)
+            eden_clang=$(eden_find_host_clang)
         fi
         local eden_clangxx="${eden_clang}++"
         if [ ! -x "$eden_clangxx" ]; then
-            eden_clangxx=$(xcrun -f clang++)
+            eden_clangxx=$(eden_find_host_clangxx)
         fi
         cc_wrap="$objdir/eden-cc-$arch.sh"
         cxx_wrap="$objdir/eden-cxx-$arch.sh"
@@ -319,7 +320,7 @@ REGEX_EOF
         use_fe_rsp="$objdir/fe_files.rsp"
     fi
 
-    xcrun swiftc -O -whole-module-optimization -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -whole-module-optimization -parse-as-library -enable-library-evolution \
         -target "$target" -sdk "$SDK" $swift_extra \
         -module-name FoundationEssentials -module-abi-name Foundation -package-name SwiftFoundation \
         -I "$SF_SRC/_FoundationCShims/include" \
@@ -351,35 +352,35 @@ REGEX_EOF
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -fno-objc-arc -c "$SRC_DIR/EdenFoundationBridgeP7ObjC.m" -o "$objdir/EdenFoundationBridgeP7ObjC.o"
 
-    xcrun swiftc -Onone -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -Onone -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/EdenFoundationOverlayP7.swift" -o "$objdir/EdenFoundationOverlayP7.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name _EdenFoundationURLDataBridgeP7 \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/EdenFoundationURLDataBridgeP7.swift" -o "$objdir/EdenFoundationURLDataBridgeP7.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/EdenFoundationCharacterSetErrorP7.swift" -o "$objdir/EdenFoundationCharacterSetErrorP7.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/EdenFoundationIndexSetP7.swift" -o "$objdir/EdenFoundationIndexSetP7.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/EdenFoundationAsyncWSP8.swift" -o "$objdir/EdenFoundationAsyncWSP8.o"
 
-    xcrun swiftc -frontend -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
@@ -388,7 +389,7 @@ REGEX_EOF
         "$SRC_DIR/EdenFoundationOverlayP7.swift" \
         -o "$objdir/EdenFoundationCotEditor1P8.o"
 
-    xcrun swiftc -frontend -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
@@ -399,7 +400,7 @@ REGEX_EOF
 
     local fdn_extra_objs=""
     if [ -f "$SWIFT_SRC/overlay-src/EdenFoundationBridgeExtra.swift" ]; then
-        xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
             -module-name EdenFoundationBridgeExtra \
             -target "$target" -sdk "$SDK" $swift_extra \
             -c "$SWIFT_SRC/overlay-src/EdenFoundationBridgeExtra.swift" -o "$objdir/EdenFoundationBridgeExtra.o"

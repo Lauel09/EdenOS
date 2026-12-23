@@ -23,6 +23,7 @@
 #   tools/build-swift-overlays.sh [--arch arm64|amd64|both]
 
 set -eu
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
 while [ $# -gt 0 ]; do
@@ -56,7 +57,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
-SDK=$(xcrun --show-sdk-path)
+SDK="${SDK:-$(eden_find_sdk)}"
 SRC_DIR="$ROOT/Libraries/SwiftOverlays"
 SWIFT_SRC="$BUILD/swift-src"
 
@@ -181,11 +182,11 @@ relink_foundation_framework() {
     if [ ! -x "$cc_wrap" ] || [ ! -x "$cxx_wrap" ]; then
         local eden_clang="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
         if [ ! -x "$eden_clang" ]; then
-            eden_clang=$(xcrun -f clang)
+            eden_clang=$(eden_find_host_clang)
         fi
         local eden_clangxx="${eden_clang}++"
         if [ ! -x "$eden_clangxx" ]; then
-            eden_clangxx=$(xcrun -f clang++)
+            eden_clangxx=$(eden_find_host_clangxx)
         fi
         cc_wrap="$objdir/eden-cc-$arch.sh"
         cxx_wrap="$objdir/eden-cxx-$arch.sh"
@@ -301,7 +302,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/Darwin/darwin_shims.c" -o "$objdir/darwin_shims.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Darwin -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/Darwin/Darwin.swift" -o "$objdir/Darwin.o"
@@ -323,7 +324,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/os/os_shims.c" -o "$objdir/os_shims.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name os -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/os/os.swift" -o "$objdir/os.o"
@@ -363,7 +364,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/Synchronization/synchronization_force_load.c" -o "$objdir/synchronization_force_load.o"
 
-    xcrun swiftc -O -parse-as-library -parse-stdlib -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -parse-stdlib -enable-library-evolution \
         -enable-experimental-feature RawLayout \
         -enable-experimental-feature StaticExclusiveOnly \
         -module-name Synchronization \
@@ -388,7 +389,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/ObjectiveC/objc_force_load.c" -o "$objdir/objc_force_load.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name ObjectiveC -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/ObjectiveC/ObjectiveC.swift" -o "$objdir/ObjectiveC.o"
@@ -413,7 +414,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/CoreGraphics/cg_force_load.c" -o "$objdir/cg_force_load.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name CoreGraphics -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/CoreGraphics/CoreGraphics.swift" -o "$objdir/CoreGraphics.o"
@@ -441,7 +442,7 @@ build_arch() {
     local combine_mod="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Modules"
     local sched_src="$SRC_DIR/Dispatch/DispatchCombineScheduler.swift"
     if [ -f "$combine_fw" ] && [ -d "$combine_mod/Combine.swiftmodule" ] && [ -f "$sched_src" ]; then
-        xcrun swiftc -O -wmo -parse-as-library -enable-library-evolution \
+        "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
             -swift-version 5 \
             -module-name Dispatch -import-underlying-module \
             -target "$target" -sdk "$SDK" $swift_extra \
@@ -461,7 +462,7 @@ build_arch() {
             -lobjc -lSystem \
             -o "$objdir/libswiftDispatch.dylib"
     else
-        xcrun swiftc -O -parse-as-library -enable-library-evolution \
+        "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
             -module-name Dispatch -import-underlying-module \
             -target "$target" -sdk "$SDK" $swift_extra \
             -c "$SRC_DIR/Dispatch/Dispatch.swift" -o "$objdir/Dispatch.o"
@@ -500,35 +501,35 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/Foundation/foundation_force_load.c" -o "$objdir/foundation_force_load.o"
 
-    xcrun swiftc -Onone -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -Onone -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" -o "$objdir/EdenFoundationOverlayP7.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name _EdenFoundationURLDataBridgeP7 \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/Foundation/EdenFoundationURLDataBridgeP7.swift" -o "$objdir/EdenFoundationURLDataBridgeP7.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/Foundation/EdenFoundationCharacterSetErrorP7.swift" -o "$objdir/EdenFoundationCharacterSetErrorP7.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/Foundation/EdenFoundationIndexSetP7.swift" -o "$objdir/EdenFoundationIndexSetP7.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/Foundation/EdenFoundationAsyncWSP8.swift" -o "$objdir/EdenFoundationAsyncWSP8.o"
 
-    xcrun swiftc -frontend -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
@@ -537,7 +538,7 @@ build_arch() {
         "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
         -o "$objdir/EdenFoundationCotEditor1P8.o"
 
-    xcrun swiftc -frontend -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
@@ -600,12 +601,12 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/CoreFoundation/cf_force_load.c" -o "$objdir/cf_force_load.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name CoreFoundation -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/CoreFoundation/CoreFoundation.swift" -o "$objdir/CoreFoundation.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name CoreGraphics \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/CoreFoundation/CGFloat.swift" -o "$objdir/CGFloat.o"
@@ -632,7 +633,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/IOKit/iokit_force_load.c" -o "$objdir/iokit_force_load.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name IOKit -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/IOKit/IOKit.swift" -o "$objdir/IOKit.o"
@@ -662,7 +663,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -fno-objc-arc -c "$SRC_DIR/QuartzCore/qc_nsvalue.m" -o "$objdir/qc_nsvalue.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name QuartzCore -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/QuartzCore/QuartzCore.swift" -o "$objdir/QuartzCore.o"
@@ -693,7 +694,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/XPC/xpc_shims.c" -o "$objdir/xpc_shims.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name XPC -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/XPC/XPC.swift" -o "$objdir/XPC.o"
@@ -720,7 +721,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/UniformTypeIdentifiers/ut_force_load.c" -o "$objdir/ut_force_load.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name UniformTypeIdentifiers -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/UniformTypeIdentifiers/UniformTypeIdentifiers.swift" -o "$objdir/UniformTypeIdentifiers.o"
@@ -749,7 +750,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/Metal/metal_force_load.c" -o "$objdir/metal_force_load.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Metal -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/Metal/Metal.swift" -o "$objdir/Metal.o"
@@ -778,7 +779,7 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/AppKit/appkit_force_load.c" -o "$objdir/appkit_force_load.o"
 
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name AppKit -import-underlying-module \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/AppKit/AppKit.swift" -o "$objdir/AppKit.o"
@@ -810,7 +811,7 @@ build_arch() {
         -c "$SRC_DIR/CoreMedia/coremedia_force_load.c" -o "$objdir/coremedia_force_load.o"
 
     mkdir -p "$objdir/CoreMedia.swiftmodule"
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name CoreMedia -import-underlying-module \
         -emit-module \
         -emit-module-path "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
@@ -841,7 +842,7 @@ build_arch() {
         -c "$SRC_DIR/AVFoundation/avfoundation_force_load.c" -o "$objdir/avfoundation_force_load.o"
 
     mkdir -p "$objdir/AVFoundation.swiftmodule"
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name AVFoundation -import-underlying-module \
         -emit-module \
         -emit-module-path "$objdir/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
@@ -878,7 +879,7 @@ build_arch() {
         -c "$SRC_DIR/WebKit/webkit_force_load.c" -o "$objdir/webkit_force_load.o"
 
     mkdir -p "$objdir/WebKit.swiftmodule"
-    xcrun swiftc -O -parse-as-library -enable-library-evolution \
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name WebKit -import-underlying-module \
         -emit-module \
         -emit-module-path "$objdir/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
