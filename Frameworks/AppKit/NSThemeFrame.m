@@ -318,19 +318,10 @@ static const char kEdenThemeFrameControlHoverKey = 0;
     }
 
     /* EdenOS Harmony Geometric Window Controls (16x16pt rounded squares) */
-    const CGFloat ctrlSize = HM_CSD_CONTROL_SIZE_PT;
-    const CGFloat ctrlGap = HM_CSD_CONTROL_GAP_PT;
-    CGRect button = NSMakeRect(HM_CSD_CONTROL_INSET_PT,
-        _frame.size.height - NSWindowTitleHeight * 0.5 - ctrlSize * 0.5,
-        ctrlSize, ctrlSize);
-    _closeButtonRect = button;
-    button.origin.x += ctrlSize + ctrlGap;
-    _miniButtonRect = button;
-    button.origin.x += ctrlSize + ctrlGap;
-    _zoomButtonRect = button;
-
+    [self _updateWindowControlRects];
     controls = NSMakeRect(_closeButtonRect.origin.x, _closeButtonRect.origin.y,
-                          3.0 * ctrlSize + 2.0 * ctrlGap, ctrlSize);
+                          3.0 * HM_CSD_CONTROL_SIZE_PT + 2.0 * HM_CSD_CONTROL_GAP_PT,
+                          HM_CSD_CONTROL_SIZE_PT);
 
     BOOL keyWin = [window isKeyWindow];
     BOOL closeHover = NSPointInRect(pointer, _closeButtonRect);
@@ -388,9 +379,28 @@ static const char kEdenThemeFrameControlHoverKey = 0;
    [contentView setFrame:contentFrame];
 }
 
+-(void)_updateWindowControlRects {
+    const CGFloat ctrlSize = HM_CSD_CONTROL_SIZE_PT;
+    const CGFloat ctrlGap = HM_CSD_CONTROL_GAP_PT;
+    CGRect button = NSMakeRect(HM_CSD_CONTROL_INSET_PT,
+        _frame.size.height - NSWindowTitleHeight * 0.5 - ctrlSize * 0.5,
+        ctrlSize, ctrlSize);
+    _closeButtonRect = button;
+    button.origin.x += ctrlSize + ctrlGap;
+    _miniButtonRect = button;
+    button.origin.x += ctrlSize + ctrlGap;
+    _zoomButtonRect = button;
+}
+
+-(void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    [self _updateWindowControlRects];
+}
+
 -(void)mouseDown:(NSEvent *)event {
     CGFloat top, left, right, bottom;
     CGNativeBorderFrameWidthsForStyle([[self window] styleMask], &top, &left, &bottom, &right);
+    [self _updateWindowControlRects];
     NSPoint pos = [event locationInWindow];
 
     _pressedPoint = pos;
@@ -406,6 +416,7 @@ static const char kEdenThemeFrameControlHoverKey = 0;
 /* Acting on press would hide this window while the button is still down, and the
  * window underneath would take the same press. SkyLightServer does the minimize. */
 -(void)mouseUp:(NSEvent *)event {
+    [self _updateWindowControlRects];
     NSPoint pos = [event locationInWindow];
 
     if(NSPointInRect(_pressedPoint, _closeButtonRect) && NSPointInRect(pos, _closeButtonRect))

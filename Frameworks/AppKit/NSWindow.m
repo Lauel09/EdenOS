@@ -1251,47 +1251,32 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
     return _animationContext;
 }
 
--(void)invalidateContextsWithNewSize:(NSSize)size forceRebuild:(BOOL)forceRebuild {
-#if 0
-    O2Image *snapshot = nil;
-    if(_context)
-        snapshot = O2BitmapContextCreateImage(_context);
-    NSSize oldSize = _frame.size;
-#endif
-
+-(void)_invalidateContextsWithNewSize:(NSSize)size forceRebuild:(BOOL)forceRebuild tellWS:(BOOL)tellWS {
     if(!NSEqualSizes(_frame.size,size) || forceRebuild) {
         _frame.size = size;
-        if(_slsConnection != 0 && _slsWindowID != 0) {
-            CGRect localR = _appkit_window_logical_to_skylight_local_rect(
-                _frame.size, (double)[self backingScaleFactor]);
-            CGSRegionRef rgn = NULL;
-            if(SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn != NULL) {
-                SLSSetWindowShape(_slsConnection, _slsWindowID, 0.0f, 0.0f, rgn);
-                SLSReleaseRegion(rgn);
+        if(tellWS) {
+            if(_slsConnection != 0 && _slsWindowID != 0) {
+                CGRect localR = _appkit_window_logical_to_skylight_local_rect(
+                    _frame.size, (double)[self backingScaleFactor]);
+                CGSRegionRef rgn = NULL;
+                if(SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn != NULL) {
+                    SLSSetWindowShape(_slsConnection, _slsWindowID, 0.0f, 0.0f, rgn);
+                    SLSReleaseRegion(rgn);
+                }
             }
+            [self _updateWSStateMovingOrigin:YES];
         }
-        [self _updateWSStateMovingOrigin:YES];
 
         [_context release];
         _context = nil;
         [self cgContext];
-        //[_caContext release];
-        //_caContext = NULL;
-        //CGLReleaseContext(_cglContext);
-        //_cglContext = NULL;
-        //[self createCGLContextObjIfNeeded];
     }
 
     [self cgContext];
+}
 
-#if 0
-    if(snapshot) {
-        [_context drawImage:snapshot inRect:NSMakeRect(0,0,oldSize.width,oldSize.height)];
-        [snapshot release];
-    }
-#endif
-
-    //CGLSurfaceResize(_cglContext, size.width, size.height);
+-(void)invalidateContextsWithNewSize:(NSSize)size forceRebuild:(BOOL)forceRebuild {
+    [self _invalidateContextsWithNewSize:size forceRebuild:forceRebuild tellWS:YES];
 }
 
 -(void)invalidateContextsWithNewSize:(NSSize)size {
@@ -1334,7 +1319,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
         if (_contentView != nil) {
             [_contentView _edenLiveResizeToSize:[_contentView bounds].size];
         }
-        [self invalidateContextsWithNewSize:_frame.size forceRebuild:YES];
+        [self _invalidateContextsWithNewSize:_frame.size forceRebuild:YES tellWS:tellWS];
         [self resetCursorRects];
         [self saveFrameUsingName:_autosaveFrameName];
         [self postNotificationName:NSWindowDidResizeNotification];
@@ -2335,10 +2320,12 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
             NSLog(@"E9-FLUSH window=%d", _number);
 
         if(!([self isOpaque] && [_contentView isKindOfClass:[NSOpenGLView class]] && [_contentView isOpaque])) {
+            if(_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
+                [self _syncFrameFromSkyLight];
+            }
             O2ContextFlush(_context);
             [self _presentStagingSurfaceToIOSurface];
             if(_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
-                [self _syncFrameFromSkyLight];
                 SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
                                _appkit_window_logical_to_skylight_local_rect(
                                    _frame.size, (double)[self backingScaleFactor]));
@@ -2796,6 +2783,14 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
     // Some events can cause our window to be destroyed
     // So make sure self lives at least through this current run loop...
     [[self retain] autorelease];
+
+    if (_slsConnection != 0 && _slsWindowID != 0) {
+        NSEventType et = [event type];
+        if (et == NSLeftMouseDown || et == NSLeftMouseUp || et == NSLeftMouseDragged ||
+            et == NSMouseMoved || et == NSRightMouseDown || et == NSOtherMouseDown) {
+            [self _syncFrameFromSkyLight];
+        }
+    }
 
     if (_sheetContext != nil) {
         NSView *view = [_backgroundView hitTest:[event locationInWindow]];
@@ -3889,18 +3884,55 @@ static void _invalidateVEVSubtree(NSView *view) {
     return YES;
 }
 
+-(BOOL)_syncFrameFromSkyLightBounds:(CGRect)slBounds
+                       screenHeight:(double)physScreenH
+                       backingScale:(double)scale {
+    static __thread BOOL sInSyncFrameFromSkyLight = NO;
+    if (sInSyncFrameFromSkyLight)
+        return NO;
+    if (slBounds.size.width <= 0.0 || slBounds.size.height <= 0.0)
+        return NO;
+    double s = (scale >= 1.0 && scale <= 4.0) ? scale : 1.0;
+    NSSize newSize = NSMakeSize((CGFloat)round((double)slBounds.size.width / s),
+                                (CGFloat)round((double)slBounds.size.height / s));
+    if (newSize.width < 1.0 || newSize.height < 1.0)
+        return NO;
+    NSPoint newOrigin = NSZeroPoint;
+    _appkit_skylight_origin_to_logical_origin((double)slBounds.origin.x,
+                                              (double)slBounds.origin.y,
+                                              newSize, physScreenH, s, &newOrigin);
+    BOOL sizeChanged = (fabs((double)newSize.width - (double)_frame.size.width) >= 0.5 ||
+                        fabs((double)newSize.height - (double)_frame.size.height) >= 0.5);
+    BOOL originChanged = (fabs((double)newOrigin.x - (double)_frame.origin.x) >= 0.5 ||
+                          fabs((double)newOrigin.y - (double)_frame.origin.y) >= 0.5);
+    if (!sizeChanged && !originChanged)
+        return NO;
+    if (sizeChanged) {
+        sInSyncFrameFromSkyLight = YES;
+        [self setFrame:NSMakeRect(newOrigin.x, newOrigin.y, newSize.width, newSize.height)
+               display:YES
+               animate:NO
+                tellWS:NO];
+        if (_isVisible)
+            [self displayIfNeeded];
+        sInSyncFrameFromSkyLight = NO;
+        return YES;
+    }
+    return [self _syncOriginFromSkyLightX:(double)slBounds.origin.x
+                                        y:(double)slBounds.origin.y
+                             screenHeight:physScreenH
+                             backingScale:s];
+}
+
 -(BOOL)_syncFrameFromSkyLight {
     if (_slsConnection == 0 || _slsWindowID == 0)
         return NO;
     CGRect slBounds = CGRectZero;
     if (SLSGetWindowBounds(_slsConnection, _slsWindowID, &slBounds) != kSLSErrorSuccess)
         return NO;
-    if (slBounds.size.width <= 0.0 || slBounds.size.height <= 0.0)
-        return NO;
-    return [self _syncOriginFromSkyLightX:(double)slBounds.origin.x
-                                        y:(double)slBounds.origin.y
-                             screenHeight:(double)[self _slsScreenHeight]
-                             backingScale:(double)[self backingScaleFactor]];
+    return [self _syncFrameFromSkyLightBounds:slBounds
+                                 screenHeight:(double)[self _slsScreenHeight]
+                                 backingScale:(double)[self backingScaleFactor]];
 }
 
 -(BOOL)_updateWSStateMovingOrigin:(BOOL)moveOrigin {
@@ -3970,8 +4002,8 @@ void CGNativeBorderFrameWidthsForStyle(unsigned styleMask,CGFloat *top,CGFloat *
         // FIXME: tool window style?
         default:
             *top=32;
-            *left=2;
-            *bottom=3;
-            *right=2;
+            *left=0;
+            *bottom=0;
+            *right=0;
     }
 }

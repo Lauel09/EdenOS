@@ -1,0 +1,316 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# HB-P1-LIVE-60-61-appkit-gate.sh
+# Differential parity gate for P1-LIVE-60, P1-LIVE-61, and P2-LIVE-48:
+#   - P1-LIVE-60: NSControl -mouseDown: self-destruct action (0 UAF / SIGSEGV)
+#   - P1-LIVE-61: NSWindow frame/content/subview/backing resize + SkyLight bounds sync
+#   - P2-LIVE-48: Styled window zero left/bottom/right border inset (0 black strips)
+#
+# Usage:
+#   sh tools/tests/HB-P1-LIVE-60-61-appkit-gate.sh [--arch arm64] [--host-only] [--guest]
+
+set -eu
+
+run_guest_gate() {
+    PROBE="${PROBE:-/usr/local/bin/HB-P1-LIVE-60-61-probe}"
+    PROBE_OUT="/tmp/hb-p1-live-60-61.out"
+    PROBE_ERR="/tmp/hb-p1-live-60-61.err"
+
+    if [ ! -x "$PROBE" ]; then
+        echo "P1-LIVE-60-61-FAIL reason=missing_probe path=$PROBE"
+        exit 1
+    fi
+
+    : >"$PROBE_OUT"
+    : >"$PROBE_ERR"
+
+    PRC=0
+    "$PROBE" >>"$PROBE_OUT" 2>>"$PROBE_ERR" || PRC=$?
+    echo "=== P1-LIVE-60-61 PROBE OUTPUT (rc=$PRC) ==="
+    cat "$PROBE_OUT"
+    if [ -s "$PROBE_ERR" ]; then
+        echo "--- P1-LIVE-60-61 PROBE STDERR ---"
+        cat "$PROBE_ERR"
+    fi
+
+    UNCAUGHT=$(grep -c "EDEN-UNCAUGHT\|unrecognized selector\|NSInvalidAbstractInvocation" "$PROBE_ERR" 2>/dev/null || true)
+
+    CRASHES=0
+    if [ -d /Library/Logs/DiagnosticReports ]; then
+        CRASHES=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -cE 'HB-P1-LIVE-60-61|\.crash$|\.ips$' || true)
+    fi
+
+    if [ "$PRC" -ne 0 ] || ! grep -q "^SUMMARY: FAILS=0$" "$PROBE_OUT"; then
+        echo "P1-LIVE-60-61-FAIL reason=probe_failed rc=$PRC crashes=$CRASHES"
+        exit 1
+    fi
+    if [ "$UNCAUGHT" -ne 0 ]; then
+        echo "P1-LIVE-60-61-FAIL reason=stderr_regression uncaught=$UNCAUGHT"
+        exit 1
+    fi
+    if [ "$CRASHES" -ne 0 ]; then
+        echo "P1-LIVE-60-61-FAIL reason=reportcrash_corpses crashes=$CRASHES"
+        exit 1
+    fi
+
+    echo "P1-LIVE-60-61-PASS fails=0 crashes=0"
+    exit 0
+}
+
+for arg in "$@"; do
+    if [ "$arg" = "--guest" ]; then
+        run_guest_gate
+    fi
+done
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+# shellcheck source=lib/gate-common.sh
+. "$SCRIPT_DIR/lib/gate-common.sh"
+
+GATE_OUT_DEFAULT="/tmp/eden-p1-live-60-61-appkit"
+GATE_OUT="${GATE_OUT:-$GATE_OUT_DEFAULT}"
+gate_init "P1-LIVE-60-61" "$@"
+
+PROBE_SRC="$GATE_ROOT/tools/tests/apitests/appkit/p1_live_60_61_p2_48_appkit_test.m"
+HOST_OUT="$GATE_OUT/host.probe.out"
+HOST_SDK=$(xcrun --show-sdk-path)
+
+[ -f "$PROBE_SRC" ] || gate_die "Missing probe source: $PROBE_SRC"
+mkdir -p "$GATE_OUT"
+
+# 1. Host macOS ground-truth oracle (must pass 100% on macOS first)
+gate_info "Running host macOS differential oracle"
+HOST_BIN="$GATE_OUT/host_p1_live_60_61_probe"
+
+xcrun clang -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" -Wno-deprecated-declarations \
+    -fobjc-exceptions -framework AppKit -framework Foundation \
+    "$PROBE_SRC" -o "$HOST_BIN"
+
+: >"$HOST_OUT"
+"$HOST_BIN" >>"$HOST_OUT"
+grep -q "^SUMMARY: FAILS=0$" "$HOST_OUT" || {
+    cat "$HOST_OUT" >&2
+    gate_die "Host oracle reported non-zero FAILS"
+}
+HOST_CHECKS=$(grep -c "^CHECK " "$HOST_OUT" || true)
+gate_info "Host oracle PASS ($HOST_CHECKS CHECK lines, FAILS=0)"
+
+if [ "$GATE_HOST_ONLY" = "1" ]; then
+    gate_info "Host-only pass complete"
+    exit 0
+fi
+
+find_qemu() {
+    _bin="$1"
+    if command -v "$_bin" >/dev/null 2>&1; then
+        command -v "$_bin"
+        return 0
+    fi
+    _brew_prefix=""
+    if command -v brew >/dev/null 2>&1; then
+        _brew_prefix=$(brew --prefix 2>/dev/null || true)
+    fi
+    for _dir in ${_brew_prefix:+"$_brew_prefix/bin"} /usr/local/bin /usr/bin; do
+        if [ -x "$_dir/$_bin" ]; then
+            echo "$_dir/$_bin"
+            return 0
+        fi
+    done
+    gate_die "QEMU binary not found: $_bin"
+}
+
+find_edk2() {
+    _fd="$1"
+    _brew_prefix=""
+    if command -v brew >/dev/null 2>&1; then
+        _brew_prefix=$(brew --prefix 2>/dev/null || true)
+    fi
+    for _dir in ${_brew_prefix:+"$_brew_prefix/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
+        if [ -f "$_dir/$_fd" ]; then
+            echo "$_dir/$_fd"
+            return 0
+        fi
+    done
+    gate_die "EDK2 firmware not found: $_fd"
+}
+
+run_qemu_probe() {
+    _arch="$1"
+    _esp="$2"
+    _hfs="$3"
+    _outdir="$4"
+    _timeout="$5"
+    _serial="$_outdir/serial.log"
+    _clean="$_outdir/serial.clean.log"
+    _qerr="$_outdir/qemu.stderr"
+    _eden_out="$_outdir/eden.probe.out"
+
+    if [ "$_arch" != "arm64" ]; then
+        gate_die "Refusing to boot non-arm64 VM (got --arch $_arch)"
+    fi
+
+    _qemu=$(find_qemu qemu-system-aarch64)
+    _bios=$(find_edk2 edk2-aarch64-code.fd)
+
+    /usr/bin/python3 - "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" "$_serial" "$_clean" "$_qerr" "$_eden_out" "$_timeout" <<'PY'
+import os, re, select, subprocess, sys, time
+
+arch, qemu, bios, esp, hfs, serial_path, clean_path, qerr_path, eden_out_path, timeout_s = sys.argv[1:11]
+timeout = float(timeout_s)
+
+cmd = [
+    qemu,
+    "-M", "virt,gic-version=3,highmem=on",
+    "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
+    "-bios", bios,
+    "-drive", f"if=none,id=esp,format=raw,file={esp}",
+    "-device", "virtio-blk-device,drive=esp",
+    "-device", "ahci,id=ahci0",
+    "-drive", f"if=none,id=root,format=raw,file={hfs}",
+    "-device", "ide-hd,drive=root,bus=ahci0.0",
+    "-device", "virtio-rng-device",
+    "-nic", "none",
+    "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot",
+    "-serial", "stdio",
+]
+
+guest_cmds = [
+    "sh /usr/local/bin/HB-P1-LIVE-60-61-appkit-gate.sh --guest",
+    "echo P1_LIVE_60_61_END_RC=$?",
+]
+
+errf = open(qerr_path, "wb")
+proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf)
+raw = bytearray()
+logged_in = False
+sent_cmds = False
+login_pos = 0
+start = time.monotonic()
+done = False
+end_re = re.compile(r"P1_LIVE_60_61_END_RC=(\d+)")
+
+try:
+    while time.monotonic() - start < timeout:
+        r, _, _ = select.select([proc.stdout], [], [], 0.25)
+        if r:
+            chunk = os.read(proc.stdout.fileno(), 8192)
+            if not chunk:
+                break
+            raw.extend(chunk)
+            text = raw.decode("utf-8", "ignore")
+            if not logged_in and ("login:" in text[-500:]):
+                logged_in = True
+                login_pos = len(text)
+                proc.stdin.write(b"root\n")
+                proc.stdin.flush()
+                time.sleep(0.5)
+            elif logged_in and not sent_cmds and ("root@localhost" in text[login_pos:] or "~ #" in text[login_pos:] or "~#" in text[login_pos:]):
+                sent_cmds = True
+                time.sleep(0.8)
+                for c in guest_cmds:
+                    proc.stdin.write((c + "\n").encode("utf-8"))
+                    proc.stdin.flush()
+                    time.sleep(0.3)
+            if sent_cmds and end_re.search(text):
+                time.sleep(0.3)
+                done = True
+                break
+        if proc.poll() is not None:
+            break
+finally:
+    try:
+        proc.terminate()
+        proc.wait(timeout=5)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    errf.close()
+
+with open(serial_path, "wb") as f:
+    f.write(raw)
+
+clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw.decode("utf-8", "ignore")).replace("\r", "")
+with open(clean_path, "w") as f:
+    f.write(clean)
+
+probe_lines = []
+capture = False
+for line in clean.splitlines():
+    if line.startswith("=== P1-LIVE-60-61 PROBE OUTPUT"):
+        capture = True
+        continue
+    if line.startswith("--- ") or line.startswith("P1-LIVE-60-61-"):
+        capture = False
+        continue
+    if capture and (line.startswith("CHECK ") or line.startswith("SUMMARY: ")):
+        probe_lines.append(line)
+
+with open(eden_out_path, "w") as f:
+    f.write("\n".join(probe_lines) + "\n")
+
+elapsed = time.monotonic() - start
+for line in probe_lines:
+    print(f"  [{arch}] {line}")
+
+if not done:
+    print(f"P1-LIVE-60-61-GATE-FAIL [{arch}] reason=timeout elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
+    sys.exit(1)
+if "P1-LIVE-60-61-PASS" not in clean or "P1_LIVE_60_61_END_RC=0" not in clean:
+    print(f"P1-LIVE-60-61-GATE-FAIL [{arch}] reason=runtime_failure elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
+    sys.exit(1)
+
+print(f"P1-LIVE-60-61-QEMU-PASS [{arch}] elapsed={elapsed:.1f}s log={clean_path}")
+PY
+}
+
+run_arch() {
+    _arch="$1"
+    if [ "$_arch" != "arm64" ]; then
+        gate_die "P1-LIVE-60-61 gate is arm64 HVF only (got $_arch)"
+    fi
+    gate_arch_vars "$_arch"
+
+    _outdir="$GATE_OUT/$_arch"
+    mkdir -p "$_outdir"
+    _probe_bin="$_outdir/HB-P1-LIVE-60-61-probe"
+
+    gate_info "[$_arch] Verifying AppKit.framework binary hygiene"
+    gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
+
+    gate_info "[$_arch] Cross-compiling stock-SDK probe"
+    xcrun clang -arch "$_arch" -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
+        -O2 -Wno-deprecated-declarations -fobjc-exceptions \
+        -framework AppKit -framework Foundation \
+        "$PROBE_SRC" -o "$_probe_bin"
+    gate_verify_bin "$_arch" "$_probe_bin"
+
+    gate_info "[$_arch] Staging probe & guest runner into $EDEN_SYSROOT"
+    gate_acquire_lock
+    mkdir -p "$EDEN_SYSROOT/usr/local/bin"
+    cp -f "$_probe_bin" "$EDEN_SYSROOT/usr/local/bin/HB-P1-LIVE-60-61-probe"
+    cp -f "$SCRIPT_DIR/HB-P1-LIVE-60-61-appkit-gate.sh" "$EDEN_SYSROOT/usr/local/bin/HB-P1-LIVE-60-61-appkit-gate.sh"
+    chmod +x \
+        "$EDEN_SYSROOT/usr/local/bin/HB-P1-LIVE-60-61-probe" \
+        "$EDEN_SYSROOT/usr/local/bin/HB-P1-LIVE-60-61-appkit-gate.sh"
+
+    gate_info "[$_arch] Building cold boot image"
+    sh "$GATE_ROOT/tools/mkimage.sh" --arch "$_arch" --format real \
+        --root "$EDEN_SYSROOT" --boot-args "serial=3" \
+        -o "$_outdir/gate.img" --verify > "$_outdir/mkimage.log" 2>&1
+    gate_release_lock
+
+    gate_info "[$_arch] Running probe in QEMU HVF"
+    run_qemu_probe "$_arch" "$_outdir/gate.esp.img" "$_outdir/gate.hfs.img" "$_outdir" 120
+
+    gate_assert_serial_clean "$_outdir/serial.clean.log"
+    gate_diff_compare "$HOST_OUT" "$_outdir/eden.probe.out" "$_arch"
+    gate_info "[$_arch] Differential parity PASS"
+}
+
+for arch in $GATE_ARCHES; do
+    run_arch "$arch"
+done
+
+gate_info "ALL PASS"

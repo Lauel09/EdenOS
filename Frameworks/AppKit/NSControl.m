@@ -551,6 +551,9 @@ static NSMutableDictionary *cellClassDictionary = nil;
    if(![self isEnabled])
     return;
 
+   [[self retain] autorelease];
+   [[_cell retain] autorelease];
+
    [_cell setControlView:self];
    [self lockFocus];
 
@@ -592,10 +595,14 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
    if(sendAction){
     [self sendAction:[self action] to:[self target]];
-    [self lockFocus];
-    [_cell highlight:NO withFrame:[self bounds] inView:self];
-    [self unlockFocus];
-    [self setNeedsDisplay:YES];
+    if([self window]!=nil && [self superview]!=nil){
+     [self lockFocus];
+     [_cell highlight:NO withFrame:[self bounds] inView:self];
+     [self unlockFocus];
+     [self setNeedsDisplay:YES];
+    } else {
+     [_cell setHighlighted:NO];
+    }
    }
 }
 
