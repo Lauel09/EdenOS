@@ -19,6 +19,10 @@ APPKIT_EXPORT NSImageName const NSImageNameAdvanced;
 APPKIT_EXPORT NSImageName const NSImageNameApplicationIcon;
 APPKIT_EXPORT NSImageName const NSImageNameColorPanel;
 APPKIT_EXPORT NSImageName const NSImageNamePreferencesGeneral;
+APPKIT_EXPORT NSImageName const NSImageNameTouchBarAddTemplate;
+APPKIT_EXPORT NSImageName const NSImageNameTouchBarBookmarksTemplate;
+APPKIT_EXPORT NSImageName const NSImageNameTouchBarGoDownTemplate;
+APPKIT_EXPORT NSImageName const NSImageNameTouchBarGoUpTemplate;
 
 typedef enum {
     NSImageCacheDefault,

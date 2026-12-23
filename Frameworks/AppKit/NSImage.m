@@ -52,6 +52,10 @@ NSImageName const NSImageNameAdvanced = @"NSAdvanced";
 NSImageName const NSImageNameApplicationIcon = @"NSApplicationIcon";
 NSImageName const NSImageNameColorPanel = @"NSColorPanel";
 NSImageName const NSImageNamePreferencesGeneral = @"NSPreferencesGeneral";
+NSImageName const NSImageNameTouchBarAddTemplate = @"NSTouchBarAddTemplate";
+NSImageName const NSImageNameTouchBarBookmarksTemplate = @"NSTouchBarBookmarksTemplate";
+NSImageName const NSImageNameTouchBarGoDownTemplate = @"NSTouchBarGoDownTemplate";
+NSImageName const NSImageNameTouchBarGoUpTemplate = @"NSTouchBarGoUpTemplate";
 
 @implementation NSImageSymbolConfiguration
 
@@ -236,6 +240,22 @@ static NSString *_edenFallbackSymbolForImageName(NSString *name, BOOL *outIsTemp
     if ([name isEqualToString:NSImageNameApplicationIcon]) {
         if (outIsTemplate) *outIsTemplate = NO;
         return @"app.badge";
+    }
+    if ([name isEqualToString:NSImageNameTouchBarAddTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"plus";
+    }
+    if ([name isEqualToString:NSImageNameTouchBarBookmarksTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"bookmark";
+    }
+    if ([name isEqualToString:NSImageNameTouchBarGoDownTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"chevron.down";
+    }
+    if ([name isEqualToString:NSImageNameTouchBarGoUpTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"chevron.up";
     }
     return nil;
 }

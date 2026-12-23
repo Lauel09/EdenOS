@@ -7,12 +7,19 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSRaise.h>
+#include <unistd.h>
 
 NSString * const NSWorkspaceWillPowerOffNotification=@"NSWorkspaceWillPowerOffNotification";
 NSString * const NSWorkspaceDidWakeNotification=@"NSWorkspaceDidWakeNotification";
 NSString * const NSWorkspaceWillSleepNotification=@"NSWorkspaceWillSleepNotification";
 
 NSString * const NSWorkspaceRecycleOperation=@"NSWorkspaceRecycleOperation";
+
+NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments = @"NSWorkspaceLaunchConfigurationArguments";
+
+@interface NSRunningApplication : NSObject
++ (NSRunningApplication *)runningApplicationWithProcessIdentifier:(pid_t)pid;
+@end
 
 @implementation NSWorkspace
 
@@ -197,6 +204,70 @@ NSString * const NSWorkspaceRecycleOperation=@"NSWorkspaceRecycleOperation";
 -(BOOL)launchApplication:(NSString *)application showIcon:(BOOL)showIcon autolaunch:(BOOL)autolaunch {
    NSInvalidAbstractInvocation();
    return 0;
+}
+
+- (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url
+                                         options:(NSWorkspaceLaunchOptions)options
+                                   configuration:(NSDictionary *)configuration
+                                           error:(NSError **)error {
+   (void)options;
+   if (url == nil || ![url isFileURL]) {
+      if (error != NULL) {
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+      }
+      return nil;
+   }
+
+   NSString *path = [url path];
+   BOOL isDir = NO;
+   if (path == nil || ![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir]) {
+      if (error != NULL) {
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+      }
+      return nil;
+   }
+
+   NSString *execPath = path;
+   if (isDir) {
+      NSBundle *bundle = [NSBundle bundleWithPath:path];
+      execPath = [bundle executablePath];
+   }
+   if (execPath == nil || access([execPath fileSystemRepresentation], X_OK) != 0) {
+      if (error != NULL) {
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+      }
+      return nil;
+   }
+
+   NSMutableArray *launchArgs = [NSMutableArray array];
+   id cfgArgs = [configuration objectForKey:NSWorkspaceLaunchConfigurationArguments];
+   if ([cfgArgs isKindOfClass:[NSArray class]]) {
+      for (id item in (NSArray *)cfgArgs) {
+         if ([item isKindOfClass:[NSString class]]) {
+            [launchArgs addObject:item];
+         }
+      }
+   }
+
+   NSTask *task = [[[NSTask alloc] init] autorelease];
+   [task setLaunchPath:execPath];
+   [task setArguments:launchArgs];
+   @try {
+      [task launch];
+   } @catch (NSException *ex) {
+      if (error != NULL) {
+         NSDictionary *info = [NSDictionary dictionaryWithObject:[ex reason] ? [ex reason] : @"Launch failed"
+                                                          forKey:NSLocalizedDescriptionKey];
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:info];
+      }
+      return nil;
+   }
+
+   Class runningAppClass = NSClassFromString(@"NSRunningApplication");
+   if (runningAppClass != Nil) {
+      return [runningAppClass runningApplicationWithProcessIdentifier:[task processIdentifier]];
+   }
+   return nil;
 }
 
 -(void)findApplications {

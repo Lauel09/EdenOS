@@ -174,3 +174,4 @@ tier1 | APP-ITERM2-METALKIT-1 | arm64 | sh tools/tests/HB-APP-iterm2-metalkit-ga
 tier1 | APP-VSCODIUM-AVFAUDIO-1 | arm64 | sh tools/tests/HB-APP-vscodium-avfaudio-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-23-nscolor-type | arm64 | sh tools/tests/HB-P0-LIVE-23-nscolor-type-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-SWIFT-FOUNDATION-1 | arm64 | sh tools/tests/HB-APP-shared-swift-foundation-gate.sh --arch {ARCH}
+tier1 | APP-SUBLIME-TEXT-1 | arm64 | sh tools/tests/HB-APP-sublime-text-1-gate.sh --arch {ARCH}

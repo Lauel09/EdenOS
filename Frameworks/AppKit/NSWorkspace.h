@@ -9,13 +9,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 
-@class NSImage, NSView;
+@class NSImage, NSRunningApplication, NSView;
+
+typedef NSString *NSWorkspaceLaunchConfigurationKey;
+typedef NSUInteger NSWorkspaceLaunchOptions;
 
 APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidWakeNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceWillSleepNotification;
 
 APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;
+
+APPKIT_EXPORT NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments;
 
 @interface NSWorkspace : NSObject {
     NSNotificationCenter *_notificationCenter;
@@ -69,6 +74,10 @@ APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;
 - (NSArray *)launchedApplications;
 - (BOOL)launchApplication:(NSString *)application;
 - (BOOL)launchApplication:(NSString *)application showIcon:(BOOL)showIcon autolaunch:(BOOL)autolaunch;
+- (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url
+                                         options:(NSWorkspaceLaunchOptions)options
+                                   configuration:(NSDictionary *)configuration
+                                           error:(NSError **)error;
 
 - (void)findApplications;
 - (NSDictionary *)activeApplication;
