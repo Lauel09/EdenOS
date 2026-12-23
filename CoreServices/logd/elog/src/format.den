@@ -99,7 +99,7 @@ pub fn matches_filter(rec: Record, flt: Filter) -> bool {
 }
 
 fn json_escape(s: string) -> string {
-    mut out := list()
+    mut out := [..]u8{}
     for b in []u8(s) {
         switch b {
             case '"':

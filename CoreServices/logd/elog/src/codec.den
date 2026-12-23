@@ -313,7 +313,7 @@ pub fn encode_record(rec: Record) -> [..]u8 {
     spname := clamp_str(rec.signpost_name, MAX_SPNAME_LEN)
     flags := if rec.dropped_before > 0 then FLAG_DROPPED_BEFORE else 0
 
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(HEADER_SIZE + sub.len + cat.len + proc.len + msg.len + spname.len + TRAILER_SIZE)
 
     // 0..8: magic "ELOG", version=2, flags, source, level
@@ -496,7 +496,7 @@ pub fn decode_record(frame: []u8) -> Result[Record, DecodeError] {
 }
 
 pub fn encode_stats(st: Stats) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(STATS_FRAME_SIZE)
     // Magic "ELST"
     out.push(0x45)

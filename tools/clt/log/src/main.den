@@ -200,7 +200,7 @@ pub fn cli_run_show(argv: []string, ring_wire: []u8, now_wall_ns: u64) -> int {
         eprint(o.err_msg)
         return 2
     }
-    mut recs := list()
+    mut recs := [..]elog.Record{}
     segs := elog.list_segments(o.journal_dir)
     for seg in segs {
         raw := fs.read(seg.path) or _ {
@@ -381,7 +381,7 @@ fn main() {
         print_usage()
         return
     }
-    empty := list()
+    empty := [..]u8{}
     if o.subcmd == "show" {
         rc := cli_run_show(argv, empty, 0)
         if rc != 0 {
