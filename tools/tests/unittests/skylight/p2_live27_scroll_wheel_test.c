@@ -1,17 +1,15 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
  * p2_live27_scroll_wheel_test.c -- Host ASan/UBSan unit test for P2-LIVE-27:
- * Traces the full non-AppKit scroll-wheel pipeline:
+ * Exercises the real production non-AppKit scroll-wheel pipeline headers:
  *   1. hidd (eden_hidd_coalesce.h): IOHIDScrollEventData 16.16 fixed-point wire
  *      deltas, natural-scroll negation (INT32_MIN-safe), and non-coalescing
  *      against pending pointer motion.
  *   2. SkyLightServer (CARenderServerCore.h): targeted scroll-wheel window
  *      routing (pointer-hit -> focus fallback -> lock-shield interception).
- *   3. CoreGraphics (CGEvent.m): proves the pre-fix fixed-point/point delta
- *      under-scaling bug (FixedPtDeltaAxis1=1 instead of 65536, PointDeltaAxis1=1
- *      instead of 10 -> ~1/10 line per wheel step) and verifies post-fix
- *      macOS-parity scaling, continuous/pixel deltas, independent overrides,
- *      and phase/momentum/count fields.
+ *   3. CoreGraphics (CGEventScrollMath.h): directly executes the production
+ *      scroll-wheel init, scaling, getter, and setter functions shared with
+ *      Frameworks/CoreGraphics/CGEvent.m under ASan/UBSan.
  */
 
 #include <math.h>
@@ -21,6 +19,7 @@
 #include <string.h>
 
 #include "../../../../CoreServices/SkyLightServer/CARenderServerCore.h"
+#include "../../../../Frameworks/CoreGraphics/CGEventScrollMath.h"
 #include "../../../../Kernel/Extensions/IOHIDFamily/hidd/eden_hidd_coalesce.h"
 
 static int g_checks = 0;
@@ -34,50 +33,6 @@ static int g_fails = 0;
             g_fails++;                                                                             \
         }                                                                                          \
     } while (0)
-
-/* Pre-fix CGEvent.m integer getter returned (int64_t)scrollLines[axis] for ALL
- * scroll fields (DeltaAxis, FixedPtDeltaAxis, PointDeltaAxis). */
-static int64_t pre_fix_cgevent_get_int_scroll(double scroll_lines) {
-    int64_t d = (int64_t)scroll_lines;
-    if (d == 0 && scroll_lines != 0.0)
-        d = (scroll_lines > 0.0) ? 1 : -1;
-    return d;
-}
-
-/* Post-fix CGEvent.m scroll-wheel model (matching Frameworks/CoreGraphics/CGEvent.m). */
-typedef struct cg_scroll_model {
-    int64_t delta[3];
-    int64_t fixed_pt[3];
-    double point_delta[3];
-    int64_t is_continuous;
-    int64_t scroll_phase;
-    int64_t momentum_phase;
-    int64_t scroll_count;
-    double pixels_per_line;
-} cg_scroll_model_t;
-
-static void cg_scroll_model_init(cg_scroll_model_t *m, int is_line_unit, double ppl, int32_t w1,
-                                 int32_t w2, int32_t w3) {
-    memset(m, 0, sizeof(*m));
-    m->pixels_per_line = (ppl > 0.0) ? ppl : 10.0;
-    m->is_continuous = is_line_unit ? 0 : 1;
-    int32_t w[3] = {w1, w2, w3};
-    for (int i = 0; i < 3; i++) {
-        if (is_line_unit) {
-            m->delta[i] = (int64_t)w[i];
-            m->fixed_pt[i] = (int64_t)w[i] * 65536LL;
-            m->point_delta[i] = (double)w[i] * m->pixels_per_line;
-        } else {
-            double lines = (double)w[i] / m->pixels_per_line;
-            int64_t d = (int64_t)lines;
-            if (d == 0 && w[i] != 0)
-                d = (w[i] > 0) ? 1 : -1;
-            m->delta[i] = d;
-            m->fixed_pt[i] = (int64_t)llround(lines * 65536.0);
-            m->point_delta[i] = (double)w[i];
-        }
-    }
-}
 
 static void test_hidd_scroll_wire_pipeline(void) {
     /* Kernel IOHIDEventService::dispatchScrollWheelEvent encodes 1 wheel notch
@@ -156,48 +111,184 @@ static void test_skylight_scroll_target_routing(void) {
     CHECK(target == 1000u && blocked == 1, "SkyLight shield intercepts scroll events");
 }
 
-static void test_cgevent_scroll_scaling_prefix_vs_postfix(void) {
-    /* Pre-fix bug proof: for a 1-notch discrete wheel-up event (1.0 line),
-     * pre-fix CGEventGetIntegerValueField returned 1 for BOTH FixedPtDeltaAxis1
-     * (missing *65536 -> 65536x under-scaled) and PointDeltaAxis1 (missing *10 ->
-     * 10x under-scaled, ~1/10 line per wheel notch). */
-    int64_t prefix_fixed = pre_fix_cgevent_get_int_scroll(1.0);
-    int64_t prefix_point = pre_fix_cgevent_get_int_scroll(1.0);
-    CHECK(prefix_fixed != 65536LL, "pre-fix FixedPtDeltaAxis1 failed to scale by 65536");
-    CHECK(prefix_point != 10LL, "pre-fix PointDeltaAxis1 failed to scale by pixelsPerLine (10)");
+static void test_cgevent_scroll_math_production(void) {
+    cg_scroll_state_t st;
+    int64_t iv = 0;
+    double dv = 0.0;
 
-    /* Post-fix discrete wheel-up (1 line notch): exact host macOS parity */
-    cg_scroll_model_t m;
-    cg_scroll_model_init(&m, 1, 10.0, 1, 0, 0);
-    CHECK(m.is_continuous == 0, "UnitLine event is non-continuous (0)");
-    CHECK(m.delta[0] == 1LL, "UnitLine(1) DeltaAxis1 == 1");
-    CHECK(m.fixed_pt[0] == 65536LL, "UnitLine(1) FixedPtDeltaAxis1 int == 65536");
-    CHECK(fabs(((double)m.fixed_pt[0] / 65536.0) - 1.0) < 1e-9,
+    /* 1. Discrete wheel-up (+1 line notch): exact host macOS parity */
+    int32_t w_up[3] = {1, 0, 0};
+    CHECK(cg_scroll_state_init(&st, CG_SCROLL_UNIT_LINE, CG_SCROLL_DEFAULT_PPL, 1u, w_up) == 1,
+          "cg_scroll_state_init(UnitLine, +1) succeeds");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_IS_CONTINUOUS, &iv) == 1 && iv == 0,
+          "UnitLine event is non-continuous (0)");
+    CHECK(cg_scroll_state_get_double(&st, CG_SCROLL_FIELD_IS_CONTINUOUS, &dv) == 1 &&
+              fabs(dv - 0.0) < 1e-9,
+          "UnitLine IsContinuous dbl == 0.0");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_DELTA_AXIS1, &iv) == 1 && iv == 1LL,
+          "UnitLine(1) DeltaAxis1 int == 1");
+    CHECK(cg_scroll_state_get_double(&st, CG_SCROLL_FIELD_DELTA_AXIS1, &dv) == 1 &&
+              fabs(dv - 1.0) < 1e-9,
+          "UnitLine(1) DeltaAxis1 dbl == 1.0");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, &iv) == 1 &&
+              iv == 65536LL,
+          "UnitLine(1) FixedPtDeltaAxis1 int == 65536");
+    CHECK(cg_scroll_state_get_double(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, &dv) == 1 &&
+              fabs(dv - 1.0) < 1e-9,
           "UnitLine(1) FixedPtDeltaAxis1 dbl == 1.0");
-    CHECK((int64_t)llround(m.point_delta[0]) == 10LL, "UnitLine(1) PointDeltaAxis1 int == 10");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_POINT_DELTA_AXIS1, &iv) == 1 && iv == 10LL,
+          "UnitLine(1) PointDeltaAxis1 int == 10");
+    CHECK(cg_scroll_state_get_double(&st, CG_SCROLL_FIELD_POINT_DELTA_AXIS1, &dv) == 1 &&
+              fabs(dv - 10.0) < 1e-9,
+          "UnitLine(1) PointDeltaAxis1 dbl == 10.0");
 
-    /* Post-fix discrete wheel-down (-1 line notch) */
-    cg_scroll_model_init(&m, 1, 10.0, -1, 0, 0);
-    CHECK(m.delta[0] == -1LL && m.fixed_pt[0] == -65536LL &&
-              (int64_t)llround(m.point_delta[0]) == -10LL,
-          "UnitLine(-1) scales symmetrically to -1 / -65536 / -10");
+    /* 2. Discrete wheel-down (-1) + horizontal (-2) + wheel_count > 3 clamping */
+    int32_t w_multi[3] = {-1, -2, 3};
+    CHECK(cg_scroll_state_init(&st, CG_SCROLL_UNIT_LINE, 0.0, 99u, w_multi) == 1,
+          "cg_scroll_state_init clamps wheel_count > 3 and falls back on ppl <= 0");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_DELTA_AXIS1, &iv) == 1 && iv == -1LL,
+          "UnitLine(-1) DeltaAxis1 == -1");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, &iv) == 1 &&
+              iv == -65536LL,
+          "UnitLine(-1) FixedPtDeltaAxis1 == -65536");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_POINT_DELTA_AXIS1, &iv) == 1 && iv == -10LL,
+          "UnitLine(-1) PointDeltaAxis1 == -10");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_DELTA_AXIS2, &iv) == 1 && iv == -2LL,
+          "UnitLine(-2) DeltaAxis2 == -2");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS2, &iv) == 1 &&
+              iv == -131072LL,
+          "UnitLine(-2) FixedPtDeltaAxis2 == -131072");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_POINT_DELTA_AXIS2, &iv) == 1 && iv == -20LL,
+          "UnitLine(-2) PointDeltaAxis2 == -20");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_DELTA_AXIS3, &iv) == 1 && iv == 3LL,
+          "UnitLine(3) DeltaAxis3 == 3");
 
-    /* Post-fix continuous pixel scroll (-5 px and +25 px) */
-    cg_scroll_model_init(&m, 0, 10.0, -5, 0, 0);
-    CHECK(m.is_continuous == 1 && m.delta[0] == -1LL && m.fixed_pt[0] == -32768LL &&
-              (int64_t)llround(m.point_delta[0]) == -5LL,
-          "UnitPixel(-5) produces continuous=1, delta=-1, fixedPt=-32768 (-0.5), point=-5");
+    /* 3. Continuous trackpad pixel deltas (-5 px and +25 px) */
+    int32_t w_pxm5[3] = {-5, 0, 0};
+    CHECK(cg_scroll_state_init(&st, CG_SCROLL_UNIT_PIXEL, 10.0, 1u, w_pxm5) == 1,
+          "cg_scroll_state_init(UnitPixel, -5) succeeds");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_IS_CONTINUOUS, &iv) == 1 && iv == 1,
+          "UnitPixel(-5) IsContinuous == 1");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_DELTA_AXIS1, &iv) == 1 && iv == -1LL,
+          "UnitPixel(-5) DeltaAxis1 == -1");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, &iv) == 1 &&
+              iv == -32768LL,
+          "UnitPixel(-5) FixedPtDeltaAxis1 int == -32768");
+    CHECK(cg_scroll_state_get_double(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, &dv) == 1 &&
+              fabs(dv - (-0.5)) < 1e-9,
+          "UnitPixel(-5) FixedPtDeltaAxis1 dbl == -0.5");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_POINT_DELTA_AXIS1, &iv) == 1 && iv == -5LL,
+          "UnitPixel(-5) PointDeltaAxis1 == -5");
 
-    cg_scroll_model_init(&m, 0, 10.0, 25, 0, 0);
-    CHECK(m.is_continuous == 1 && m.delta[0] == 2LL && m.fixed_pt[0] == 163840LL &&
-              (int64_t)llround(m.point_delta[0]) == 25LL,
-          "UnitPixel(25) produces continuous=1, delta=2, fixedPt=163840 (2.5), point=25");
+    int32_t w_px25[3] = {25, 0, 0};
+    CHECK(cg_scroll_state_init(&st, CG_SCROLL_UNIT_PIXEL, 10.0, 1u, w_px25) == 1,
+          "cg_scroll_state_init(UnitPixel, +25) succeeds");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_DELTA_AXIS1, &iv) == 1 && iv == 2LL,
+          "UnitPixel(25) DeltaAxis1 == 2");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, &iv) == 1 &&
+              iv == 163840LL,
+          "UnitPixel(25) FixedPtDeltaAxis1 int == 163840");
+    CHECK(cg_scroll_state_get_double(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, &dv) == 1 &&
+              fabs(dv - 2.5) < 1e-9,
+          "UnitPixel(25) FixedPtDeltaAxis1 dbl == 2.5");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_POINT_DELTA_AXIS1, &iv) == 1 && iv == 25LL,
+          "UnitPixel(25) PointDeltaAxis1 == 25");
+
+    /* 4. Independent field overrides (FixedPt and Point overrides preserve Delta) */
+    CHECK(cg_scroll_state_init(&st, CG_SCROLL_UNIT_LINE, 10.0, 1u, w_up) == 1,
+          "re-init UnitLine(1) for override checks");
+    CHECK(cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, 131072LL) == 1,
+          "set FixedPtDeltaAxis1 int override");
+    CHECK(cg_scroll_state_get_double(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, &dv) == 1 &&
+              fabs(dv - 2.0) < 1e-9,
+          "FixedPtDeltaAxis1 override reads back as 2.0");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_DELTA_AXIS1, &iv) == 1 && iv == 1LL,
+          "FixedPtDeltaAxis1 override preserves DeltaAxis1");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_POINT_DELTA_AXIS1, &iv) == 1 && iv == 10LL,
+          "FixedPtDeltaAxis1 override preserves PointDeltaAxis1");
+
+    CHECK(cg_scroll_state_set_double(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, -2.5) == 1,
+          "set FixedPtDeltaAxis1 double override");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, &iv) == 1 &&
+              iv == -163840LL,
+          "FixedPtDeltaAxis1 double override scales to -163840");
+
+    CHECK(cg_scroll_state_set_double(&st, CG_SCROLL_FIELD_POINT_DELTA_AXIS1, 45.0) == 1,
+          "set PointDeltaAxis1 double override");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_POINT_DELTA_AXIS1, &iv) == 1 && iv == 45LL,
+          "PointDeltaAxis1 override reads back as 45");
+
+    /* Setting DeltaAxis1 cascades FixedPt (*65536) and Point (*8.0) per macOS oracle */
+    cg_scroll_state_reset(&st, 10.0);
+    CHECK(cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_DELTA_AXIS1, 2LL) == 1,
+          "set DeltaAxis1 on reset state");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_FIXED_PT_DELTA_AXIS1, &iv) == 1 &&
+              iv == 131072LL,
+          "set DeltaAxis1 cascades FixedPtDeltaAxis1 to 131072");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_POINT_DELTA_AXIS1, &iv) == 1 && iv == 16LL,
+          "set DeltaAxis1 cascades PointDeltaAxis1 to 16");
+
+    /* 5. Phase, momentum, scroll count, instant mouser, accelerated, and raw fields */
+    CHECK(cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_IS_CONTINUOUS, 1LL) == 1 &&
+              st.units == CG_SCROLL_UNIT_PIXEL,
+          "setting IsContinuous=1 switches units to pixel");
+    CHECK(cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_SCROLL_PHASE, 4LL) == 1 &&
+              cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_SCROLL_PHASE, &iv) == 1 && iv == 4LL,
+          "ScrollPhase int round-trip");
+    CHECK(cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_MOMENTUM_PHASE, 2LL) == 1 &&
+              cg_scroll_state_get_double(&st, CG_SCROLL_FIELD_MOMENTUM_PHASE, &dv) == 1 &&
+              fabs(dv - 2.0) < 1e-9,
+          "MomentumPhase int->double round-trip");
+    CHECK(cg_scroll_state_set_double(&st, CG_SCROLL_FIELD_MOMENTUM_OPTION_PHASE, 3.0) == 1 &&
+              cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_MOMENTUM_OPTION_PHASE, &iv) == 1 &&
+              iv == 3LL,
+          "MomentumOptionPhase double->int round-trip");
+    CHECK(cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_SCROLL_COUNT, 7LL) == 1 &&
+              cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_SCROLL_COUNT, &iv) == 1 && iv == 7LL,
+          "ScrollCount round-trip");
+    CHECK(cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_INSTANT_MOUSER, 1LL) == 1 &&
+              cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_INSTANT_MOUSER, &iv) == 1 && iv == 1LL,
+          "InstantMouser round-trip");
+    CHECK(cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_ACCEL_DELTA_AXIS1, 12LL) == 1 &&
+              cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_ACCEL_DELTA_AXIS2, -4LL) == 1 &&
+              cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_ACCEL_DELTA_AXIS1, &iv) == 1 &&
+              iv == 12LL,
+          "AcceleratedDeltaAxis1/2 round-trip");
+    CHECK(cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_RAW_DELTA_AXIS1, 9LL) == 1 &&
+              cg_scroll_state_set_int(&st, CG_SCROLL_FIELD_RAW_DELTA_AXIS2, -3LL) == 1 &&
+              cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_RAW_DELTA_AXIS2, &iv) == 1 && iv == -3LL,
+          "RawDeltaAxis1/2 round-trip");
+
+    /* 6. NULL and bounds/unknown-field safety */
+    cg_scroll_state_reset(NULL, 10.0);
+    cg_scroll_state_set_pixels_per_line(NULL, 20.0);
+    CHECK(cg_scroll_state_init(NULL, CG_SCROLL_UNIT_LINE, 10.0, 1u, w_up) == 0,
+          "cg_scroll_state_init rejects NULL state");
+    CHECK(cg_scroll_state_init(&st, CG_SCROLL_UNIT_LINE, 10.0, 1u, NULL) == 0,
+          "cg_scroll_state_init rejects NULL wheel array");
+    CHECK(cg_scroll_state_init(&st, CG_SCROLL_UNIT_LINE, 10.0, 0u, w_up) == 0,
+          "cg_scroll_state_init rejects wheel_count == 0");
+    CHECK(cg_scroll_state_get_int(NULL, CG_SCROLL_FIELD_DELTA_AXIS1, &iv) == 0 && iv == 0,
+          "cg_scroll_state_get_int rejects NULL state");
+    CHECK(cg_scroll_state_get_int(&st, CG_SCROLL_FIELD_DELTA_AXIS1, NULL) == 0,
+          "cg_scroll_state_get_int rejects NULL out_val");
+    CHECK(cg_scroll_state_get_double(NULL, CG_SCROLL_FIELD_DELTA_AXIS1, &dv) == 0 &&
+              fabs(dv) < 1e-12,
+          "cg_scroll_state_get_double rejects NULL state");
+    CHECK(cg_scroll_state_set_int(NULL, CG_SCROLL_FIELD_DELTA_AXIS1, 1LL) == 0,
+          "cg_scroll_state_set_int rejects NULL state");
+    CHECK(cg_scroll_state_set_double(NULL, CG_SCROLL_FIELD_DELTA_AXIS1, 1.0) == 0,
+          "cg_scroll_state_set_double rejects NULL state");
+    CHECK(cg_scroll_field_axis(9999u) == -1, "unknown field returns axis -1");
+    CHECK(cg_scroll_state_get_int(&st, 9999u, &iv) == 0 && iv == 0,
+          "unknown field ignored by get_int");
+    CHECK(cg_scroll_state_set_int(&st, 9999u, 42LL) == 0, "unknown field ignored by set_int");
 }
 
 int main(void) {
     test_hidd_scroll_wire_pipeline();
     test_skylight_scroll_target_routing();
-    test_cgevent_scroll_scaling_prefix_vs_postfix();
+    test_cgevent_scroll_math_production();
 
     if (g_fails != 0) {
         fprintf(stderr, "p2_live27_scroll_wheel_test: FAIL (%d/%d failed)\n", g_fails, g_checks);

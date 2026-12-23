@@ -5,9 +5,10 @@
 #
 # Modes:
 #   --host-only | --self-test: zero-VM host verification. Runs:
-#     1. Host ASan/UBSan unit test (p2_live27_scroll_wheel_test.c)
-#     2. Host macOS CoreGraphics oracle test (p2_live27_cgevent_scroll_test.m)
-#     3. Dual-arch (arm64 + amd64) CoreGraphics.framework verify-bin.sh checks
+#     1. Host ASan/UBSan unit test on production CGEventScrollMath.h (p2_live27_scroll_wheel_test.c)
+#     2. Static analysis (verify-code.sh) on CGEventScrollMath.h + CGEvent.m
+#     3. Host macOS CoreGraphics oracle test (p2_live27_cgevent_scroll_test.m)
+#     4. Dual-arch (arm64 + amd64) CoreGraphics.framework verify-bin.sh checks
 #   --arch arm64: nightly arm64 HVF guest gate. Runs host checks, cross-compiles
 #     p2_live27_cgevent_scroll_test.m for arm64, boots arm64 HVF guest, runs
 #     the test in-guest, and compares every CHECK line 1:1 against host macOS.
@@ -53,18 +54,24 @@ fi
 
 UNIT_SRC="$GATE_ROOT/tools/tests/unittests/skylight/p2_live27_scroll_wheel_test.c"
 API_SRC="$GATE_ROOT/tools/tests/apitests/coregraphics/p2_live27_cgevent_scroll_test.m"
+SCROLL_MATH_HDR="$GATE_ROOT/Frameworks/CoreGraphics/CGEventScrollMath.h"
 CGEVENT_SRC="$GATE_ROOT/Frameworks/CoreGraphics/CGEvent.m"
 [ -f "$UNIT_SRC" ] || gate_die "missing unit test: $UNIT_SRC"
 [ -f "$API_SRC" ] || gate_die "missing API test: $API_SRC"
+[ -f "$SCROLL_MATH_HDR" ] || gate_die "missing CGEventScrollMath.h: $SCROLL_MATH_HDR"
 [ -f "$CGEVENT_SRC" ] || gate_die "missing CGEvent.m: $CGEVENT_SRC"
 
 HOST_OUT="$GATE_OUT/host"
 mkdir -p "$HOST_OUT"
 
 run_host_checks() {
-    gate_info "[host] Running ASan/UBSan scroll-wheel unit test"
+    gate_info "[host] Running ASan/UBSan scroll-wheel unit test on production CGEventScrollMath.h"
     sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan "$UNIT_SRC" \
         || gate_die "[host] ASan unit test failed"
+
+    gate_info "[host] Running verify-code.sh on CGEventScrollMath.h + CGEvent.m"
+    sh "$GATE_ROOT/tools/fleet/verify-code.sh" "$SCROLL_MATH_HDR" "$CGEVENT_SRC" \
+        || gate_die "[host] verify-code.sh failed on CGEventScrollMath.h + CGEvent.m"
 
     gate_info "[host] Running macOS CoreGraphics scroll-wheel oracle test"
     clang -Wall -Wextra -fobjc-arc "$API_SRC" \
@@ -79,14 +86,6 @@ run_host_checks() {
     _nchecks=$(wc -l < "$HOST_OUT/oracle.checks" | tr -d ' ')
     [ "$_nchecks" -ge 35 ] || gate_die "[host] expected >= 35 oracle checks, got $_nchecks"
     gate_info "[host] macOS oracle PASS ($_nchecks CHECK lines)"
-
-    gate_info "[host] Checking CGEvent.m scroll-wheel scaling invariants"
-    grep -q "CG_SCROLL_FIXED_UNIT" "$CGEVENT_SRC" \
-        || gate_die "[host] CGEvent.m missing 16.16 fixed-point scaling"
-    grep -q "kCGScrollWheelEventScrollPhase" "$CGEVENT_SRC" \
-        || gate_die "[host] CGEvent.m missing kCGScrollWheelEventScrollPhase handling"
-    grep -q "kCGScrollWheelEventMomentumPhase" "$CGEVENT_SRC" \
-        || gate_die "[host] CGEvent.m missing kCGScrollWheelEventMomentumPhase handling"
 
     gate_info "[host] Verifying dual-arch CoreGraphics.framework binaries"
     for _a in arm64 amd64; do
