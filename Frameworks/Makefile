@@ -59,6 +59,7 @@ SUBDIR += CoreBluetooth
 SUBDIR += CoreML
 SUBDIR += SecurityInterface
 SUBDIR += CryptoTokenKit
+SUBDIR += Contacts
 .endif
 
 all: ${SUBDIR}
@@ -124,6 +125,7 @@ SUBDIR_DEPEND_CoreBluetooth = Foundation
 SUBDIR_DEPEND_CoreML = Foundation
 SUBDIR_DEPEND_SecurityInterface = Foundation AppKit Security
 SUBDIR_DEPEND_CryptoTokenKit = Foundation
+SUBDIR_DEPEND_Contacts = Foundation
 .endif
 
 .include <bsd.subdir.mk>
