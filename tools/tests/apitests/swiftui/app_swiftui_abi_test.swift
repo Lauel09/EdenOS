@@ -306,12 +306,27 @@ private struct TestIntFormatStyle: ParseableFormatStyle {
     func format(_ value: Int) -> String { "\(value)" }
 }
 
+private struct TestDoubleParseStrategy: ParseStrategy {
+    func parse(_ value: String) throws -> Double {
+        Double(value) ?? 0.0
+    }
+}
+
+private struct TestDoubleFormatStyle: ParseableFormatStyle {
+    var parseStrategy: TestDoubleParseStrategy { TestDoubleParseStrategy() }
+    func format(_ value: Double) -> String { "\(value)" }
+}
+
 private func isListStyleType<S: ListStyle>(_ _: S.Type) -> Bool { true }
 private func isTextFieldStyleType<S: TextFieldStyle>(_ _: S.Type) -> Bool { true }
 private func isTableStyleType<S: TableStyle>(_ _: S.Type) -> Bool { true }
 private func isTableRowContentType<R: TableRowContent>(_ _: R.Type) -> Bool { true }
 private func isDynamicTableRowContentType<R: DynamicTableRowContent>(_ _: R.Type) -> Bool { true }
 private func isTableColumnContentType<C: TableColumnContent>(_ _: C.Type) -> Bool { true }
+private func isPickerStyleType<S: PickerStyle>(_ _: S.Type) -> Bool { true }
+private func isToggleStyleType<S: ToggleStyle>(_ _: S.Type) -> Bool { true }
+private func isLabelStyleType<S: LabelStyle>(_ _: S.Type) -> Bool { true }
+private func isMenuStyleType<S: MenuStyle>(_ _: S.Type) -> Bool { true }
 
 @main
 struct AppSwiftUIABITest {
@@ -1100,6 +1115,159 @@ struct AppSwiftUIABITest {
               checkIsView(tableMultiSorted) &&
               checkIsView(tableExplicitRowsSingle) &&
               checkIsView(tableExplicitRowsMulti))
+
+        // 28. Controls & Styles: Picker, Toggle, Label, Menu, Stepper, Link, HelpLink, ProgressView, ColorPicker (APP-COTEDITOR-SWIFTUI-ABI-12)
+
+        // 28a. Picker & PickerStyle
+        var pickerSel = 1
+        let pickerSelBinding = Binding<Int>(get: { pickerSel }, set: { pickerSel = $0 })
+        let pickerMenu = Picker(selection: pickerSelBinding, label: Text("Mode")) {
+            Text("One")
+            Text("Two")
+        }.pickerStyle(MenuPickerStyle())
+        let pickerInline = Picker("Mode", selection: pickerSelBinding) {
+            Text("One")
+        }.pickerStyle(InlinePickerStyle())
+        let pickerSegmented = Picker("Mode", selection: pickerSelBinding) {
+            Text("One")
+        }.pickerStyle(SegmentedPickerStyle())
+        let pickerRadio = Picker("Mode", selection: pickerSelBinding) {
+            Text("One")
+        }.pickerStyle(RadioGroupPickerStyle())
+        check("picker_and_styles",
+              isViewType(Picker<Text, Int, Text>.self) &&
+              isPickerStyleType(MenuPickerStyle.self) &&
+              isPickerStyleType(InlinePickerStyle.self) &&
+              isPickerStyleType(SegmentedPickerStyle.self) &&
+              isPickerStyleType(RadioGroupPickerStyle.self) &&
+              checkIsView(pickerMenu) &&
+              checkIsView(pickerInline) &&
+              checkIsView(pickerSegmented) &&
+              checkIsView(pickerRadio))
+
+        // 28b. Toggle & ToggleStyle
+        var toggleOn = true
+        let toggleBinding = Binding<Bool>(get: { toggleOn }, set: { toggleOn = $0 })
+        let toggleCustom = Toggle(isOn: toggleBinding) {
+            Text("Wrap Lines")
+        }.toggleStyle(ButtonToggleStyle())
+        let toggleTitle = Toggle("Wrap Lines", isOn: toggleBinding).toggleStyle(.button)
+        check("toggle_and_styles",
+              isViewType(Toggle<Text>.self) &&
+              isToggleStyleType(ButtonToggleStyle.self) &&
+              checkIsView(toggleCustom) &&
+              checkIsView(toggleTitle))
+
+        // 28c. Label, LabelStyle & label modifiers
+        let labelCustom = Label {
+            Text("Inspect")
+        } icon: {
+            Image(systemName: "info.circle")
+        }.labelStyle(IconOnlyLabelStyle())
+        let labelSys = Label("Inspect", systemImage: "info.circle")
+            .labelStyle(TitleAndIconLabelStyle())
+            .labelsHidden()
+        if #available(macOS 15.0, *) {
+            let labelVis = labelSys.labelsVisibility(.hidden)
+            _ = checkIsView(labelVis)
+        }
+        if #available(macOS 26.0, *) {
+            let labelMetrics = labelSys
+                .labelReservedIconWidth(18)
+                .labelIconToTitleSpacing(6)
+            _ = checkIsView(labelMetrics)
+        }
+        check("label_and_styles",
+              isViewType(Label<Text, Image>.self) &&
+              isLabelStyleType(IconOnlyLabelStyle.self) &&
+              isLabelStyleType(TitleAndIconLabelStyle.self) &&
+              checkIsView(labelCustom) &&
+              checkIsView(labelSys))
+
+        // 28d. Menu, MenuStyle, MenuOrder & contextMenu
+        let menuBasic = Menu {
+            Button("Action") {}
+        } label: {
+            Text("Actions")
+        }
+        .menuStyle(ButtonMenuStyle())
+        .menuOrder(.fixed)
+        let menuPrimary = Menu {
+            Button("Item") {}
+        } label: {
+            Text("Run")
+        } primaryAction: {}
+        let ctxBasic = Text("Target").contextMenu {
+            Button("Copy") {}
+        }
+        let ctxSel = Text("Selection").contextMenu(forSelectionType: Int.self) { _ in
+            Button("Delete") {}
+        } primaryAction: { _ in }
+        check("menu_and_context_menu",
+              isViewType(Menu<Text, Button<Text>>.self) &&
+              isMenuStyleType(ButtonMenuStyle.self) &&
+              MenuOrder.fixed == MenuOrder.fixed &&
+              MenuOrder.fixed != MenuOrder.automatic &&
+              checkIsView(menuBasic) &&
+              checkIsView(menuPrimary) &&
+              checkIsView(ctxBasic) &&
+              checkIsView(ctxSel))
+
+        // 28e. Stepper, Link, HelpLink, ProgressView & ColorPicker
+        var stepInt = 4
+        let stepIntBinding = Binding<Int>(get: { stepInt }, set: { stepInt = $0 })
+        let stepperInt = Stepper(value: stepIntBinding, in: 1...10, step: 1, onEditingChanged: { _ in }) {
+            Text("Tab Width")
+        }
+        var stepDbl = 1.5
+        let stepDblBinding = Binding<Double>(get: { stepDbl }, set: { stepDbl = $0 })
+        let stepperFmt = Stepper(value: stepDblBinding, in: 0.5...4.0, step: 0.5, format: TestDoubleFormatStyle(), label: {
+            Text("Line Height")
+        }, onEditingChanged: { _ in })
+
+        let sampleURL = URL(string: "https://coteditor.com")!
+        let linkCustom = Link(destination: sampleURL) {
+            Text("Website")
+        }
+        let linkTitle = Link("CotEditor", destination: sampleURL)
+
+        let helpAction = HelpLink { }
+        let helpAnchor = HelpLink(anchor: "settings_general")
+
+        let progIndet = ProgressView()
+        let progLabel = ProgressView {
+            Text("Loading")
+        }
+        let progVal = ProgressView(value: 0.4, total: 1.0) {
+            Text("Indexing")
+        } currentValueLabel: {
+            Text("40%")
+        }
+
+        var pickedColor = Color.blue
+        let colorBinding = Binding<Color>(get: { pickedColor }, set: { pickedColor = $0 })
+        let colorPickerCustom = ColorPicker(selection: colorBinding, supportsOpacity: true) {
+            Text("Accent")
+        }
+        let colorPickerTitle = ColorPicker("Background", selection: colorBinding, supportsOpacity: false)
+
+        check("controls_stepper_link_help_progress_color",
+              isViewType(Stepper<Text>.self) &&
+              isViewType(Link<Text>.self) &&
+              isViewType(HelpLink.self) &&
+              isViewType(ProgressView<EmptyView, EmptyView>.self) &&
+              isViewType(ColorPicker<Text>.self) &&
+              checkIsView(stepperInt) &&
+              checkIsView(stepperFmt) &&
+              checkIsView(linkCustom) &&
+              checkIsView(linkTitle) &&
+              checkIsView(helpAction) &&
+              checkIsView(helpAnchor) &&
+              checkIsView(progIndet) &&
+              checkIsView(progLabel) &&
+              checkIsView(progVal) &&
+              checkIsView(colorPickerCustom) &&
+              checkIsView(colorPickerTitle))
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")

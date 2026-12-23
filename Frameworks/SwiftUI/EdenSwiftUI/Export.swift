@@ -2504,3 +2504,656 @@ extension View {
         return self
     }
 }
+
+// MARK: - Picker & PickerStyle ABI
+
+public struct _PickerValue<Style: PickerStyle, SelectionValue: Hashable> {
+    public init() {}
+}
+
+public protocol PickerStyle {
+    static func _makeView<SelectionValue: Hashable>(
+        value: _GraphValue<_PickerValue<Self, SelectionValue>>,
+        inputs: _ViewInputs
+    ) -> _ViewOutputs
+    static func _makeViewList<SelectionValue: Hashable>(
+        value: _GraphValue<_PickerValue<Self, SelectionValue>>,
+        inputs: _ViewListInputs
+    ) -> _ViewListOutputs
+}
+
+extension PickerStyle {
+    public static func _makeView<SelectionValue: Hashable>(
+        value: _GraphValue<_PickerValue<Self, SelectionValue>>,
+        inputs: _ViewInputs
+    ) -> _ViewOutputs {
+        _ = value
+        _ = inputs
+        return _ViewOutputs()
+    }
+
+    public static func _makeViewList<SelectionValue: Hashable>(
+        value: _GraphValue<_PickerValue<Self, SelectionValue>>,
+        inputs: _ViewListInputs
+    ) -> _ViewListOutputs {
+        _ = value
+        _ = inputs
+        return _ViewListOutputs()
+    }
+}
+
+public struct MenuPickerStyle: PickerStyle {
+    public init() {}
+}
+
+extension PickerStyle where Self == MenuPickerStyle {
+    public static var menu: MenuPickerStyle { MenuPickerStyle() }
+}
+
+public struct InlinePickerStyle: PickerStyle {
+    public init() {}
+}
+
+extension PickerStyle where Self == InlinePickerStyle {
+    public static var inline: InlinePickerStyle { InlinePickerStyle() }
+}
+
+public struct SegmentedPickerStyle: PickerStyle {
+    public init() {}
+}
+
+extension PickerStyle where Self == SegmentedPickerStyle {
+    public static var segmented: SegmentedPickerStyle { SegmentedPickerStyle() }
+}
+
+public struct RadioGroupPickerStyle: PickerStyle {
+    public init() {}
+}
+
+extension PickerStyle where Self == RadioGroupPickerStyle {
+    public static var radioGroup: RadioGroupPickerStyle { RadioGroupPickerStyle() }
+}
+
+public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let selection: Binding<SelectionValue>
+    public let label: Label
+    public let content: Content
+
+    public init(
+        selection: Binding<SelectionValue>,
+        label: Label,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.selection = selection
+        self.label = label
+        self.content = content()
+    }
+
+    public init(
+        selection: Binding<SelectionValue>,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder label: () -> Label
+    ) {
+        self.selection = selection
+        self.content = content()
+        self.label = label()
+    }
+
+    public init<CurrentValueLabel: View>(
+        selection: Binding<SelectionValue>,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder label: () -> Label,
+        @ViewBuilder currentValueLabel: () -> CurrentValueLabel
+    ) {
+        _ = currentValueLabel()
+        self.selection = selection
+        self.content = content()
+        self.label = label()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        resolveViewToLayoutNode(label, environment: environment)
+    }
+}
+
+extension Picker where Label == Text {
+    public init(
+        _ titleKey: LocalizedStringKey,
+        selection: Binding<SelectionValue>,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(selection: selection, label: Text(titleKey), content: content)
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(
+        _ title: S,
+        selection: Binding<SelectionValue>,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(selection: selection, label: Text(String(title)), content: content)
+    }
+}
+
+extension View {
+    public func pickerStyle<S: PickerStyle>(_ style: S) -> some View {
+        _ = style
+        return self
+    }
+}
+
+// MARK: - Toggle & ToggleStyle ABI
+
+public struct ToggleStyleConfiguration {
+    public struct Label: View, _LayoutNodeConvertible {
+        public typealias Body = Never
+        fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+        fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+            self._builder = _builder
+        }
+
+        public var body: Never { fatalError() }
+
+        public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+            _builder(environment)
+        }
+    }
+
+    public let label: Label
+    @Binding public var isOn: Bool
+    public var isMixed: Bool
+
+    internal init(label: Label, isOn: Binding<Bool>, isMixed: Bool = false) {
+        self.label = label
+        self._isOn = isOn
+        self.isMixed = isMixed
+    }
+}
+
+public protocol ToggleStyle {
+    associatedtype Body: View
+    @ViewBuilder func makeBody(configuration: Self.Configuration) -> Self.Body
+    typealias Configuration = ToggleStyleConfiguration
+}
+
+public struct ButtonToggleStyle: ToggleStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Button(action: { configuration.isOn.toggle() }) {
+            configuration.label
+        }
+    }
+}
+
+extension ToggleStyle where Self == ButtonToggleStyle {
+    public static var button: ButtonToggleStyle { ButtonToggleStyle() }
+}
+
+public struct Toggle<Label: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let isOn: Binding<Bool>
+    public let label: Label
+
+    public init(isOn: Binding<Bool>, @ViewBuilder label: () -> Label) {
+        self.isOn = isOn
+        self.label = label()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        resolveViewToLayoutNode(label, environment: environment)
+    }
+}
+
+extension Toggle where Label == Text {
+    public init(_ titleKey: LocalizedStringKey, isOn: Binding<Bool>) {
+        self.init(isOn: isOn, label: { Text(titleKey) })
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, isOn: Binding<Bool>) {
+        self.init(isOn: isOn, label: { Text(String(title)) })
+    }
+}
+
+extension View {
+    public func toggleStyle<S: ToggleStyle>(_ style: S) -> some View {
+        _ = style
+        return self
+    }
+}
+
+// MARK: - Label, LabelStyle & Label Modifiers ABI
+
+public struct LabelStyleConfiguration {
+    public struct Title: View, _LayoutNodeConvertible {
+        public typealias Body = Never
+        fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+        fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+            self._builder = _builder
+        }
+
+        public var body: Never { fatalError() }
+
+        public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+            _builder(environment)
+        }
+    }
+
+    public struct Icon: View, _LayoutNodeConvertible {
+        public typealias Body = Never
+        fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+        fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+            self._builder = _builder
+        }
+
+        public var body: Never { fatalError() }
+
+        public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+            _builder(environment)
+        }
+    }
+
+    public var title: Title
+    public var icon: Icon
+
+    internal init(title: Title, icon: Icon) {
+        self.title = title
+        self.icon = icon
+    }
+}
+
+public protocol LabelStyle {
+    associatedtype Body: View
+    @ViewBuilder func makeBody(configuration: Self.Configuration) -> Self.Body
+    typealias Configuration = LabelStyleConfiguration
+}
+
+public struct IconOnlyLabelStyle: LabelStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.icon
+    }
+}
+
+extension LabelStyle where Self == IconOnlyLabelStyle {
+    public static var iconOnly: IconOnlyLabelStyle { IconOnlyLabelStyle() }
+}
+
+public struct TitleAndIconLabelStyle: LabelStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .center, spacing: 4) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
+extension LabelStyle where Self == TitleAndIconLabelStyle {
+    public static var titleAndIcon: TitleAndIconLabelStyle { TitleAndIconLabelStyle() }
+}
+
+public struct Label<Title: View, Icon: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let title: Title
+    public let icon: Icon
+
+    public init(@ViewBuilder title: () -> Title, @ViewBuilder icon: () -> Icon) {
+        self.title = title()
+        self.icon = icon()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        HStack(alignment: .center, spacing: 4) {
+            icon
+            title
+        }
+        ._makeLayoutNode(environment: environment)
+    }
+}
+
+extension Label where Title == Text, Icon == Image {
+    public init(_ titleKey: LocalizedStringKey, systemImage name: String) {
+        self.init(title: { Text(titleKey) }, icon: { Image(systemName: name) })
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, systemImage name: String) {
+        self.init(title: { Text(String(title)) }, icon: { Image(systemName: name) })
+    }
+}
+
+extension View {
+    public func labelStyle<S: LabelStyle>(_ style: S) -> some View {
+        _ = style
+        return self
+    }
+
+    public func labelsHidden() -> some View {
+        self
+    }
+
+    public func labelsVisibility(_ visibility: Visibility) -> some View {
+        _ = visibility
+        return self
+    }
+
+    public func labelReservedIconWidth(_ value: CGFloat) -> some View {
+        _ = value
+        return self
+    }
+
+    public func labelIconToTitleSpacing(_ value: CGFloat) -> some View {
+        _ = value
+        return self
+    }
+}
+
+// MARK: - Menu, MenuStyle, MenuOrder & ContextMenu ABI
+
+public struct MenuStyleConfiguration {
+    public struct Label: View, _LayoutNodeConvertible {
+        public typealias Body = Never
+        fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+        fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+            self._builder = _builder
+        }
+
+        public var body: Never { fatalError() }
+
+        public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+            _builder(environment)
+        }
+    }
+
+    public init() {}
+}
+
+public protocol MenuStyle {
+    associatedtype Body: View
+    @ViewBuilder func makeBody(configuration: Self.Configuration) -> Self.Body
+    typealias Configuration = MenuStyleConfiguration
+}
+
+public struct ButtonMenuStyle: MenuStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        _ = configuration
+        return EmptyView()
+    }
+}
+
+extension MenuStyle where Self == ButtonMenuStyle {
+    public static var button: ButtonMenuStyle { ButtonMenuStyle() }
+}
+
+public struct MenuOrder: Equatable, Hashable, Sendable {
+    private let rawValue: Int
+    private init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static var automatic: MenuOrder { MenuOrder(rawValue: 0) }
+    public static var fixed: MenuOrder { MenuOrder(rawValue: 1) }
+}
+
+public struct Menu<Label: View, Content: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let label: Label
+    public let content: Content
+    public let primaryAction: (() -> Void)?
+
+    public init(@ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
+        self.content = content()
+        self.label = label()
+        self.primaryAction = nil
+    }
+
+    public init(
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder label: () -> Label,
+        primaryAction: @escaping () -> Void
+    ) {
+        self.content = content()
+        self.label = label()
+        self.primaryAction = primaryAction
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        resolveViewToLayoutNode(label, environment: environment)
+    }
+}
+
+extension Menu where Label == Text {
+    public init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.init(content: content, label: { Text(titleKey) })
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, @ViewBuilder content: () -> Content) {
+        self.init(content: content, label: { Text(String(title)) })
+    }
+}
+
+extension View {
+    public func menuStyle<S: MenuStyle>(_ style: S) -> some View {
+        _ = style
+        return self
+    }
+
+    public func menuOrder(_ order: MenuOrder) -> some View {
+        _ = order
+        return self
+    }
+
+    public func contextMenu<MenuItems: View>(@ViewBuilder menuItems: () -> MenuItems) -> some View {
+        _ = menuItems()
+        return self
+    }
+
+    public func contextMenu<I: Hashable, M: View>(
+        forSelectionType itemType: I.Type = I.self,
+        @ViewBuilder menu: @escaping (Set<I>) -> M,
+        primaryAction: ((Set<I>) -> Void)? = nil
+    ) -> some View {
+        _ = itemType
+        _ = menu
+        _ = primaryAction
+        return self
+    }
+}
+
+// MARK: - Stepper, Link, HelpLink, ProgressView & ColorPicker ABI
+
+public struct Stepper<Label: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let label: Label
+
+    public init<V: Strideable>(
+        value: Binding<V>,
+        in bounds: ClosedRange<V>,
+        step: V.Stride = 1,
+        onEditingChanged: @escaping (Bool) -> Void = { _ in },
+        @ViewBuilder label: () -> Label
+    ) {
+        _ = value
+        _ = bounds
+        _ = step
+        _ = onEditingChanged
+        self.label = label()
+    }
+
+    public init<F: ParseableFormatStyle>(
+        value: Binding<F.FormatInput>,
+        in bounds: ClosedRange<F.FormatInput>,
+        step: F.FormatInput.Stride = 1,
+        format: F,
+        @ViewBuilder label: () -> Label,
+        onEditingChanged: @escaping (Bool) -> Void = { _ in }
+    ) where F.FormatInput: BinaryFloatingPoint, F.FormatOutput == String {
+        _ = value
+        _ = bounds
+        _ = step
+        _ = format
+        _ = onEditingChanged
+        self.label = label()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        resolveViewToLayoutNode(label, environment: environment)
+    }
+}
+
+public struct Link<Label: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let destination: URL
+    public let label: Label
+
+    public init(destination: URL, @ViewBuilder label: () -> Label) {
+        self.destination = destination
+        self.label = label()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        resolveViewToLayoutNode(label, environment: environment)
+    }
+}
+
+extension Link where Label == Text {
+    public init(_ titleKey: LocalizedStringKey, destination: URL) {
+        self.init(destination: destination, label: { Text(titleKey) })
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, destination: URL) {
+        self.init(destination: destination, label: { Text(String(title)) })
+    }
+}
+
+public struct HelpLink: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    private let _action: (() -> Void)?
+    private let _anchor: String?
+
+    public init(action: @escaping () -> Void) {
+        self._action = action
+        self._anchor = nil
+    }
+
+    public init(anchor: String) {
+        self._action = nil
+        self._anchor = anchor
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        _ = environment
+        return .empty
+    }
+}
+
+public struct ProgressView<Label: View, CurrentValueLabel: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let label: Label
+    public let currentValueLabel: CurrentValueLabel
+    public let fractionCompleted: Double?
+
+    internal init(fractionCompleted: Double?, label: Label, currentValueLabel: CurrentValueLabel) {
+        self.fractionCompleted = fractionCompleted
+        self.label = label
+        self.currentValueLabel = currentValueLabel
+    }
+
+    public init<V: BinaryFloatingPoint>(
+        value: V?,
+        total: V = 1.0,
+        @ViewBuilder label: () -> Label,
+        @ViewBuilder currentValueLabel: () -> CurrentValueLabel
+    ) {
+        if let v = value, total > 0 {
+            self.fractionCompleted = Double(v / total)
+        } else {
+            self.fractionCompleted = nil
+        }
+        self.label = label()
+        self.currentValueLabel = currentValueLabel()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        resolveViewToLayoutNode(label, environment: environment)
+    }
+}
+
+extension ProgressView where CurrentValueLabel == EmptyView {
+    public init(@ViewBuilder label: () -> Label) {
+        self.init(fractionCompleted: nil, label: label(), currentValueLabel: EmptyView())
+    }
+
+    public init() where Label == EmptyView {
+        self.init(fractionCompleted: nil, label: EmptyView(), currentValueLabel: EmptyView())
+    }
+}
+
+public struct ColorPicker<Label: View>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    public let selection: Binding<Color>
+    public let supportsOpacity: Bool
+    public let label: Label
+
+    public init(
+        selection: Binding<Color>,
+        supportsOpacity: Bool = true,
+        @ViewBuilder label: () -> Label
+    ) {
+        self.selection = selection
+        self.supportsOpacity = supportsOpacity
+        self.label = label()
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        resolveViewToLayoutNode(label, environment: environment)
+    }
+}
+
+extension ColorPicker where Label == Text {
+    public init(
+        _ titleKey: LocalizedStringKey,
+        selection: Binding<Color>,
+        supportsOpacity: Bool = true
+    ) {
+        self.init(selection: selection, supportsOpacity: supportsOpacity, label: { Text(titleKey) })
+    }
+
+    @_disfavoredOverload
+    public init<S: StringProtocol>(
+        _ title: S,
+        selection: Binding<Color>,
+        supportsOpacity: Bool = true
+    ) {
+        self.init(selection: selection, supportsOpacity: supportsOpacity, label: { Text(String(title)) })
+    }
+}

@@ -469,7 +469,85 @@ check_abi_exports() {
         '_$s7SwiftUI9TextFieldV4text6prompt4axis5labelACyxGAA7BindingVySSG_AA0C0VSgAA4AxisOxyXEtcfC' \
         '_$s7SwiftUI9TextFieldV4text6prompt5labelACyxGAA7BindingVySSG_AA0C0VSgxyXEtcfC' \
         '_$s7SwiftUI9TextFieldVMn' \
-        '_$s7SwiftUI9TextFieldVyxGAA4ViewAAMc'
+        '_$s7SwiftUI9TextFieldVyxGAA4ViewAAMc' \
+        '_$s7SwiftUI6PickerV9selection5label7contentACyxq_q0_GAA7BindingVyq_G_xq0_yXEtcfC' \
+        '_$s7SwiftUI6PickerV9selection7content5label17currentValueLabelACyxq_q0_GAA7BindingVyq_G_q0_yXExyXEqd__yXEtcAA4ViewRd__lufC' \
+        '_$s7SwiftUI6PickerVMn' \
+        '_$s7SwiftUI6PickerVyxq_q0_GAA4ViewAAMc' \
+        '_$s7SwiftUI15MenuPickerStyleVAA0dE0AAWP' \
+        '_$s7SwiftUI15MenuPickerStyleVACycfC' \
+        '_$s7SwiftUI17InlinePickerStyleVAA0dE0AAWP' \
+        '_$s7SwiftUI17InlinePickerStyleVACycfC' \
+        '_$s7SwiftUI20SegmentedPickerStyleVAA0dE0AAWP' \
+        '_$s7SwiftUI20SegmentedPickerStyleVACycfC' \
+        '_$s7SwiftUI21RadioGroupPickerStyleVAA0eF0AAWP' \
+        '_$s7SwiftUI21RadioGroupPickerStyleVACycfC' \
+        '_$s7SwiftUI4ViewPAAE11pickerStyleyQrqd__AA06PickerE0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE11pickerStyleyQrqd__AA06PickerE0Rd__lFQOMQ' \
+        '_$s7SwiftUI6ToggleV4isOn5labelACyxGAA7BindingVySbG_xyXEtcfC' \
+        '_$s7SwiftUI6ToggleVA2A4TextVRszrlE_4isOnACyAEGqd___AA7BindingVySbGtcSyRd__lufC' \
+        '_$s7SwiftUI6ToggleVMn' \
+        '_$s7SwiftUI6ToggleVyxGAA4ViewAAMc' \
+        '_$s7SwiftUI17ButtonToggleStyleVAA0dE0AAMc' \
+        '_$s7SwiftUI17ButtonToggleStyleVACycfC' \
+        '_$s7SwiftUI4ViewPAAE11toggleStyleyQrqd__AA06ToggleE0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE11toggleStyleyQrqd__AA06ToggleE0Rd__lFQOMQ' \
+        '_$s7SwiftUI5LabelV5title4iconACyxq_GxyXE_q_yXEtcfC' \
+        '_$s7SwiftUI5LabelVA2A4TextVRszAA5ImageVRs_rlE_06systemE0ACyAeGGqd___SStcSyRd__lufC' \
+        '_$s7SwiftUI5LabelVMn' \
+        '_$s7SwiftUI5LabelVyxq_GAA4ViewAAMc' \
+        '_$s7SwiftUI18IconOnlyLabelStyleVAA0eF0AAMc' \
+        '_$s7SwiftUI18IconOnlyLabelStyleVACycfC' \
+        '_$s7SwiftUI22TitleAndIconLabelStyleVAA0fG0AAMc' \
+        '_$s7SwiftUI22TitleAndIconLabelStyleVACycfC' \
+        '_$s7SwiftUI4ViewPAAE10labelStyleyQrqd__AA05LabelE0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE10labelStyleyQrqd__AA05LabelE0Rd__lFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE12labelsHiddenQryF' \
+        '_$s7SwiftUI4ViewPAAE12labelsHiddenQryFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE16labelsVisibilityyQrAA0E0OF' \
+        '_$s7SwiftUI4ViewPAAE16labelsVisibilityyQrAA0E0OFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE22labelReservedIconWidthyQr12CoreGraphics7CGFloatVF' \
+        '_$s7SwiftUI4ViewPAAE22labelReservedIconWidthyQr12CoreGraphics7CGFloatVFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE23labelIconToTitleSpacingyQr12CoreGraphics7CGFloatVF' \
+        '_$s7SwiftUI4ViewPAAE23labelIconToTitleSpacingyQr12CoreGraphics7CGFloatVFQOMQ' \
+        '_$s7SwiftUI4MenuV7content5labelACyxq_Gq_yXE_xyXEtcfC' \
+        '_$s7SwiftUI4MenuV7content5label13primaryActionACyxq_Gq_yXE_xyXEyyctcfC' \
+        '_$s7SwiftUI4MenuVMa' \
+        '_$s7SwiftUI4MenuVMn' \
+        '_$s7SwiftUI4MenuVyxq_GAA4ViewAAMc' \
+        '_$s7SwiftUI15ButtonMenuStyleVAA0dE0AAMc' \
+        '_$s7SwiftUI15ButtonMenuStyleVACycfC' \
+        '_$s7SwiftUI9MenuOrderV5fixedACvgZ' \
+        '_$s7SwiftUI9MenuOrderVMa' \
+        '_$s7SwiftUI4ViewPAAE9menuStyleyQrqd__AA04MenuE0Rd__lF' \
+        '_$s7SwiftUI4ViewPAAE9menuStyleyQrqd__AA04MenuE0Rd__lFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE9menuOrderyQrAA04MenuE0VF' \
+        '_$s7SwiftUI4ViewPAAE9menuOrderyQrAA04MenuE0VFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE11contextMenu9menuItemsQrqd__yXE_tAaBRd__lF' \
+        '_$s7SwiftUI4ViewPAAE11contextMenu9menuItemsQrqd__yXE_tAaBRd__lFQOMQ' \
+        '_$s7SwiftUI4ViewPAAE11contextMenu16forSelectionType4menu13primaryActionQrqd__m_qd_0_Shyqd__GcyAHcSgtSHRd__AaBRd_0_r0_lF' \
+        '_$s7SwiftUI4ViewPAAE11contextMenu16forSelectionType4menu13primaryActionQrqd__m_qd_0_Shyqd__GcyAHcSgtSHRd__AaBRd_0_r0_lFQOMQ' \
+        '_$s7SwiftUI7StepperV5value2in4step16onEditingChanged5labelACyxGAA7BindingVyqd__G_SNyqd__G6StrideQyd__ySbcxyXEtcSxRd__lufC' \
+        '_$s7SwiftUI7StepperV5value2in4step6format5label16onEditingChangedACyxGAA7BindingVy11FormatInputQyd__G_SNyANGAM_6StrideQYd__qd__xyXEySbctc10Foundation09ParseableM5StyleRd__SBANRQSS0M6OutputRtd__lufC' \
+        '_$s7SwiftUI7StepperVMn' \
+        '_$s7SwiftUI7StepperVyxGAA4ViewAAMc' \
+        '_$s7SwiftUI4LinkV11destination5labelACyxG10Foundation3URLV_xyXEtcfC' \
+        '_$s7SwiftUI4LinkVA2A4TextVRszrlE_11destinationACyAEGqd___10Foundation3URLVtcSyRd__lufC' \
+        '_$s7SwiftUI4LinkVMn' \
+        '_$s7SwiftUI4LinkVyxGAA4ViewAAMc' \
+        '_$s7SwiftUI8HelpLinkV6actionACyyc_tcfC' \
+        '_$s7SwiftUI8HelpLinkV6anchorACSS_tcfC' \
+        '_$s7SwiftUI8HelpLinkVAA4ViewAAMc' \
+        '_$s7SwiftUI8HelpLinkVMa' \
+        '_$s7SwiftUI8HelpLinkVMn' \
+        '_$s7SwiftUI12ProgressViewV5value5total5label17currentValueLabelACyxq_Gqd__Sg_qd__xyXEq_yXEtcSBRd__lufC' \
+        '_$s7SwiftUI12ProgressViewVA2A05EmptyD0VRs_rlE5labelACyxAEGxyXE_tcfC' \
+        '_$s7SwiftUI12ProgressViewVA2A05EmptyD0VRs_rlEACyA2EGycAERszrlufC' \
+        '_$s7SwiftUI12ProgressViewVMn' \
+        '_$s7SwiftUI12ProgressViewVyxq_GAA0D0AAMc' \
+        '_$s7SwiftUI11ColorPickerV9selection15supportsOpacity5labelACyxGAA7BindingVyAA0C0VG_SbxyXEtcfC' \
+        '_$s7SwiftUI11ColorPickerVA2A4TextVRszrlE_9selection15supportsOpacityACyAEGAA18LocalizedStringKeyV_AA7BindingVyAA0C0VGSbtcfC' \
+        '_$s7SwiftUI11ColorPickerVMn'
     do
         if ! nm -gU "$_ui_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUI missing exported symbol $_sym" >&2
@@ -645,15 +723,15 @@ ce_n = len(ce_syms)
 if it_n != 0:
     print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n > 661:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 661)", file=sys.stderr)
+if ce_n > 560:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 560)", file=sys.stderr)
     sys.exit(1)
-for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color", "_$s7SwiftUI10Animatable", "_$s7SwiftUI19EmptyAnimatableData", "_$s14AnimatableData7SwiftUI", "_$s7SwiftUI5ShapeP", "_$s7SwiftUI22HierarchicalShapeStyleV", "_$s7SwiftUI11ViewSpacing", "_$s7SwiftUI13LayoutSubview", "_$s7SwiftUI14LayoutSubviews", "_$s7SwiftUI11_LayoutRoot", "_$s7SwiftUI6LayoutP", "_$s5Cache7SwiftUI6Layout", "_$s7SwiftUI15DisclosureGroup", "_$s7SwiftUI20DisclosureGroupStyle", "_$s7SwiftUI33DisclosureGroupStyleConfiguration", "_$s7SwiftUI19LabeledContentStyle", "_$s7SwiftUI32LabeledContentStyleConfiguration", "_$s4Body7SwiftUI19LabeledContentStyle", "_$s4Body7SwiftUI20DisclosureGroupStyle", "_$s7SwiftUI20PrimitiveButtonStyle", "_$s7SwiftUI33PrimitiveButtonStyleConfiguration", "_$s4Body7SwiftUI20PrimitiveButtonStyle", "_$s7SwiftUI15LinkButtonStyle", "_$s7SwiftUI10TapGesture", "_$s7SwiftUI11DragGesture", "_$s7SwiftUI13_EndedGesture", "_$s7SwiftUI15_ChangedGesture", "_$s7SwiftUI11GestureMask", "_$s7SwiftUI20LocalCoordinateSpace", "_$s7SwiftUI23CoordinateSpaceProtocol", "_$s7SwiftUI5TableV", "_$s7SwiftUI18TableColumnContent", "_$s7SwiftUI20TableColumnAlignment", "_$s7SwiftUI23TupleTableColumnContent", "_$s7SwiftUI18BorderedTableStyle", "_$s7SwiftUI19TableForEachContent", "_$s7SwiftUI20EmptyTableRowContent", "_$s7SwiftUI21TableHeaderRowContent", "_$s7SwiftUI8TableRowV", "_$s7SwiftUI7SectionV", "_$s7SwiftUI4ListV", "_$s7SwiftUI14PlainListStyle", "_$s7SwiftUI17BorderedListStyle", "_$s7SwiftUI19PlainTextFieldStyle"):
+for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color", "_$s7SwiftUI10Animatable", "_$s7SwiftUI19EmptyAnimatableData", "_$s14AnimatableData7SwiftUI", "_$s7SwiftUI5ShapeP", "_$s7SwiftUI22HierarchicalShapeStyleV", "_$s7SwiftUI11ViewSpacing", "_$s7SwiftUI13LayoutSubview", "_$s7SwiftUI14LayoutSubviews", "_$s7SwiftUI11_LayoutRoot", "_$s7SwiftUI6LayoutP", "_$s5Cache7SwiftUI6Layout", "_$s7SwiftUI15DisclosureGroup", "_$s7SwiftUI20DisclosureGroupStyle", "_$s7SwiftUI33DisclosureGroupStyleConfiguration", "_$s7SwiftUI19LabeledContentStyle", "_$s7SwiftUI32LabeledContentStyleConfiguration", "_$s4Body7SwiftUI19LabeledContentStyle", "_$s4Body7SwiftUI20DisclosureGroupStyle", "_$s7SwiftUI20PrimitiveButtonStyle", "_$s7SwiftUI33PrimitiveButtonStyleConfiguration", "_$s4Body7SwiftUI20PrimitiveButtonStyle", "_$s7SwiftUI15LinkButtonStyle", "_$s7SwiftUI10TapGesture", "_$s7SwiftUI11DragGesture", "_$s7SwiftUI13_EndedGesture", "_$s7SwiftUI15_ChangedGesture", "_$s7SwiftUI11GestureMask", "_$s7SwiftUI20LocalCoordinateSpace", "_$s7SwiftUI23CoordinateSpaceProtocol", "_$s7SwiftUI5TableV", "_$s7SwiftUI18TableColumnContent", "_$s7SwiftUI20TableColumnAlignment", "_$s7SwiftUI23TupleTableColumnContent", "_$s7SwiftUI18BorderedTableStyle", "_$s7SwiftUI19TableForEachContent", "_$s7SwiftUI20EmptyTableRowContent", "_$s7SwiftUI21TableHeaderRowContent", "_$s7SwiftUI8TableRowV", "_$s7SwiftUI7SectionV", "_$s7SwiftUI4ListV", "_$s7SwiftUI14PlainListStyle", "_$s7SwiftUI17BorderedListStyle", "_$s7SwiftUI19PlainTextFieldStyle", "_$s7SwiftUI6PickerV", "_$s7SwiftUI15MenuPickerStyle", "_$s7SwiftUI17InlinePickerStyle", "_$s7SwiftUI20SegmentedPickerStyle", "_$s7SwiftUI21RadioGroupPickerStyle", "_$s7SwiftUI6ToggleV", "_$s7SwiftUI17ButtonToggleStyle", "_$s7SwiftUI5LabelV", "_$s7SwiftUI18IconOnlyLabelStyle", "_$s7SwiftUI22TitleAndIconLabelStyle", "_$s7SwiftUI4MenuV", "_$s7SwiftUI15ButtonMenuStyle", "_$s7SwiftUI9MenuOrder", "_$s7SwiftUI7StepperV", "_$s7SwiftUI4LinkV", "_$s7SwiftUI8HelpLinkV", "_$s7SwiftUI12ProgressViewV", "_$s7SwiftUI11ColorPickerV"):
     rem = [s for s in ce_syms if s.startswith(prefix)]
     if rem:
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {prefix}: {rem}", file=sys.stderr)
         sys.exit(1)
-for token in ("NSViewRepresentable", "NSViewControllerRepresentable", "ViewModifier", "Environment", "LayoutSubview", "LayoutSubviews", "ViewSpacing", "_LayoutRoot", "DisclosureGroup", "disclosureGroupStyle", "labeledContentStyle", "PrimitiveButtonStyle", "TapGesture", "DragGesture", "_EndedGesture", "_ChangedGesture", "GestureMask", "LocalCoordinateSpace", "onTapGesture", "simultaneousGesture", "BorderedTableStyle", "tableStyle", "PlainListStyle", "BorderedListStyle", "listStyle", "textFieldStyle"):
+for token in ("NSViewRepresentable", "NSViewControllerRepresentable", "ViewModifier", "Environment", "LayoutSubview", "LayoutSubviews", "ViewSpacing", "_LayoutRoot", "DisclosureGroup", "disclosureGroupStyle", "labeledContentStyle", "PrimitiveButtonStyle", "TapGesture", "DragGesture", "_EndedGesture", "_ChangedGesture", "GestureMask", "LocalCoordinateSpace", "onTapGesture", "simultaneousGesture", "BorderedTableStyle", "tableStyle", "PlainListStyle", "BorderedListStyle", "listStyle", "textFieldStyle", "pickerStyle", "toggleStyle", "labelStyle", "labelsHidden", "labelsVisibility", "labelReservedIconWidth", "labelIconToTitleSpacing", "menuStyle", "menuOrder", "contextMenu", "MenuPickerStyle", "InlinePickerStyle", "SegmentedPickerStyle", "RadioGroupPickerStyle", "ButtonToggleStyle", "IconOnlyLabelStyle", "TitleAndIconLabelStyle", "ButtonMenuStyle", "HelpLink", "ProgressView", "ColorPicker"):
     rem = [s for s in ce_syms if token in s]
     if rem:
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {token}: {rem}", file=sys.stderr)
@@ -671,7 +749,7 @@ if rem_tc:
     print(f"AUDIT-FAIL coteditor: {len(rem_tc)} non-KeyPathComparator TableColumn symbols: {rem_tc}", file=sys.stderr)
     sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 Table/TableColumn, 0 Section/List, 0 TextField)")
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 Picker/Toggle/Label/Menu/Stepper/Link/HelpLink/ProgressView/ColorPicker)")
 PY
 }
 
