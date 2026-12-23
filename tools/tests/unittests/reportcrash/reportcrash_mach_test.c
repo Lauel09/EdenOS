@@ -368,7 +368,8 @@ static void test_descriptor_counts_and_oversized(void) {
                                       p.exception == EXC_BAD_ACCESS);
 }
 
-static kern_return_t send_oversized_msg(mach_port_t dst, size_t msg_size) {
+static kern_return_t send_sized_msg(mach_port_t dst, size_t msg_size, mach_msg_id_t msg_id,
+                                    uint64_t tail_sentinel) {
     uint8_t *buf = calloc(1, msg_size);
     if (!buf) {
         return KERN_RESOURCE_SHORTAGE;
@@ -379,10 +380,13 @@ static kern_return_t send_oversized_msg(mach_port_t dst, size_t msg_size) {
     hdr.msgh_size = (mach_msg_size_t)msg_size;
     hdr.msgh_remote_port = dst;
     hdr.msgh_local_port = MACH_PORT_NULL;
-    hdr.msgh_id = 9001;
+    hdr.msgh_id = msg_id;
     memcpy(buf, &hdr, sizeof(hdr));
+    if (msg_size >= sizeof(mach_msg_header_t) + sizeof(tail_sentinel)) {
+        memcpy(buf + msg_size - sizeof(tail_sentinel), &tail_sentinel, sizeof(tail_sentinel));
+    }
 
-    kern_return_t kr = mach_msg((mach_msg_header_t *)buf, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+    kern_return_t kr = mach_msg((mach_msg_header_t *)(void *)buf, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
                                 (mach_msg_size_t)msg_size, 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
     free(buf);
     return kr;
@@ -441,8 +445,72 @@ static kern_return_t send_live_2405_msg(mach_port_t dst, mach_port_t reply_port,
     hdr.msgh_id = RC_MACH_EXC_RAISE_ID;
     memcpy(buf, &hdr, sizeof(hdr));
 
-    return mach_msg((mach_msg_header_t *)buf, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+    return mach_msg((mach_msg_header_t *)(void *)buf, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
                     (mach_msg_size_t)off, 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
+}
+
+typedef struct drain_inject_ctx {
+    mach_port_t port_to_drain;
+    int called;
+    kern_return_t pre_drain_kr;
+} drain_inject_ctx_t;
+
+/* Simulates an allocation failure combined with a concurrent dequeue of the
+ * oversized head message on target_port, so the production drain path in
+ * rc_mach_rcv_port_set_msg() dequeues the queued valid 2405 message with
+ * dkr == KERN_SUCCESS and must preserve it instead of dropping it. */
+static void *inject_pre_drain_and_fail_alloc(size_t size, void *ctx) {
+    (void)size;
+    drain_inject_ctx_t *dctx = (drain_inject_ctx_t *)ctx;
+    dctx->called++;
+
+    union {
+        mach_msg_header_t hdr;
+        uint8_t raw[RC_MACH_EXC_RCV_BUF_SIZE];
+    } tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.hdr.msgh_size = sizeof(tmp);
+    tmp.hdr.msgh_local_port = dctx->port_to_drain;
+    dctx->pre_drain_kr = mach_msg(&tmp.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(tmp),
+                                  dctx->port_to_drain, 0, MACH_PORT_NULL);
+    return NULL;
+}
+
+static void verify_2405_reply_roundtrip(mach_port_t self, mach_port_t reply_port,
+                                        const rc_mach_exc_parsed_t *p, const char *sent_check,
+                                        const char *rcvd_check) {
+    uint8_t rep[RC_MACH_EXC_RCV_BUF_SIZE];
+    mach_msg_size_t rep_sz = 0;
+    bool rok = rc_mach_build_exc_reply(p, KERN_SUCCESS, rep, sizeof(rep), &rep_sz);
+    kern_return_t skr =
+        rok ? mach_msg((mach_msg_header_t *)(void *)rep, MACH_SEND_MSG | MACH_SEND_TIMEOUT, rep_sz,
+                       0, MACH_PORT_NULL, 100, MACH_PORT_NULL)
+            : KERN_FAILURE;
+    check(sent_check, skr == KERN_SUCCESS);
+
+    union {
+        mach_msg_header_t hdr;
+        uint8_t raw[128];
+    } rbuf;
+    memset(&rbuf, 0, sizeof(rbuf));
+    kern_return_t rkr = mach_msg(&rbuf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
+                                 reply_port, 100, MACH_PORT_NULL);
+    kern_return_t rep_rc = KERN_FAILURE;
+    if (rkr == KERN_SUCCESS) {
+        memcpy(&rep_rc, rbuf.raw + sizeof(mach_msg_header_t) + sizeof(NDR_record_t),
+               sizeof(rep_rc));
+    }
+    check(rcvd_check, rkr == KERN_SUCCESS && rbuf.hdr.msgh_id == 2505 && rep_rc == KERN_SUCCESS);
+
+    if (MACH_PORT_VALID(p->thread_port)) {
+        (void)mach_port_deallocate(self, p->thread_port);
+    }
+    if (MACH_PORT_VALID(p->task_port)) {
+        (void)mach_port_deallocate(self, p->task_port);
+    }
+    if (skr != KERN_SUCCESS && MACH_PORT_VALID(p->remote_port)) {
+        (void)mach_port_deallocate(self, p->remote_port);
+    }
 }
 
 static void test_port_set_oversized_drain_regression(void) {
@@ -467,136 +535,111 @@ static void test_port_set_oversized_drain_regression(void) {
     }
 
     const size_t oversized_sz = RC_MACH_EXC_MAX_RCV_BUF_SIZE + 4096u;
+    const size_t medium_sz = 4096u;
+    const uint64_t medium_sentinel = 0xfeedfacecafebeefULL;
     const int64_t codes[2] = {0x0b000001LL, 0x00000000cafebabeLL};
-
-    /* Subtest 1 (Fixed behavior):
-     * Enqueue oversized (>64 KiB) message on port A and valid 2405 message on port B.
-     * MACH_RCV_LARGE | MACH_RCV_LARGE_IDENTITY must identify port A specifically,
-     * draining target_port (port A) must leave port B intact, and the next receive on
-     * port_set must deliver port B's valid 2405 message. */
-    check("portset-send-oversized-a", send_oversized_msg(port_a, oversized_sz) == KERN_SUCCESS);
-    check("portset-send-valid-2405-b",
-          send_live_2405_msg(port_b, reply_port, th_self, self, codes) == KERN_SUCCESS);
+    const rc_mach_rcv_opts_t rcv_opts = {
+        .extra_rcv_opts = MACH_RCV_TIMEOUT,
+        .rcv_timeout = 100,
+        .alloc_fn = NULL,
+        .alloc_ctx = NULL,
+    };
 
     union {
         mach_msg_header_t hdr;
         uint8_t raw[RC_MACH_EXC_RCV_BUF_SIZE];
     } rcv_buf;
-    memset(&rcv_buf, 0, sizeof(rcv_buf));
-    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
-    rcv_buf.hdr.msgh_local_port = port_set;
-    kr = mach_msg(&rcv_buf.hdr,
-                  MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_LARGE_IDENTITY | MACH_RCV_TIMEOUT, 0,
-                  sizeof(rcv_buf), port_set, 100, MACH_PORT_NULL);
-    check("portset-fixed-large-identity-identifies-port-a",
-          kr == MACH_RCV_TOO_LARGE && rcv_buf.hdr.msgh_local_port == port_a);
-    check("portset-oversized-exceeds-64k-cap",
-          rc_mach_compute_large_rcv_size(rcv_buf.hdr.msgh_size, MAX_TRAILER_SIZE) == 0u);
+    rc_mach_rcv_result_t res;
 
-    mach_port_t target_port =
-        MACH_PORT_VALID(rcv_buf.hdr.msgh_local_port) ? rcv_buf.hdr.msgh_local_port : port_set;
-    memset(&rcv_buf, 0, sizeof(rcv_buf));
-    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
-    rcv_buf.hdr.msgh_local_port = target_port;
-    kern_return_t dkr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rcv_buf),
-                                 target_port, 0, MACH_PORT_NULL);
-    check("portset-drain-target-port-a-only", target_port == port_a && dkr == MACH_RCV_TOO_LARGE);
-
-    memset(&rcv_buf, 0, sizeof(rcv_buf));
-    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
-    rcv_buf.hdr.msgh_local_port = port_set;
-    kr = mach_msg(&rcv_buf.hdr,
-                  MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_LARGE_IDENTITY | MACH_RCV_TIMEOUT, 0,
-                  sizeof(rcv_buf), port_set, 100, MACH_PORT_NULL);
-    check("portset-port-b-2405-received",
-          kr == KERN_SUCCESS && rcv_buf.hdr.msgh_local_port == port_b);
-
-    rc_mach_exc_parsed_t p;
-    bool ok = (kr == KERN_SUCCESS) && rc_mach_parse_exc_msg(rcv_buf.raw, sizeof(rcv_buf), &p);
-    check("portset-port-b-2405-parsed-intact",
-          ok && p.msgh_id == RC_MACH_EXC_RAISE_ID && p.has_ports && p.exception == EXC_BAD_ACCESS &&
-              p.code_count == 2u && p.code[0] == codes[0] && p.code[1] == codes[1]);
-
-    if (ok) {
-        uint8_t rep[RC_MACH_EXC_RCV_BUF_SIZE];
-        mach_msg_size_t rep_sz = 0;
-        bool rok = rc_mach_build_exc_reply(&p, KERN_SUCCESS, rep, sizeof(rep), &rep_sz);
-        kern_return_t skr =
-            rok ? mach_msg((mach_msg_header_t *)rep, MACH_SEND_MSG | MACH_SEND_TIMEOUT, rep_sz, 0,
-                           MACH_PORT_NULL, 100, MACH_PORT_NULL)
-                : KERN_FAILURE;
-        check("portset-port-b-2505-reply-sent", skr == KERN_SUCCESS);
-
-        union {
-            mach_msg_header_t hdr;
-            uint8_t raw[128];
-        } rbuf;
-        memset(&rbuf, 0, sizeof(rbuf));
-        kern_return_t rkr = mach_msg(&rbuf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
-                                     reply_port, 100, MACH_PORT_NULL);
-        kern_return_t rep_rc = KERN_FAILURE;
-        if (rkr == KERN_SUCCESS) {
-            memcpy(&rep_rc, rbuf.raw + sizeof(mach_msg_header_t) + sizeof(NDR_record_t),
-                   sizeof(rep_rc));
-        }
-        check("portset-port-b-2505-reply-received",
-              rkr == KERN_SUCCESS && rbuf.hdr.msgh_id == 2505 && rep_rc == KERN_SUCCESS);
-
-        if (MACH_PORT_VALID(p.thread_port)) {
-            (void)mach_port_deallocate(self, p.thread_port);
-        }
-        if (MACH_PORT_VALID(p.task_port)) {
-            (void)mach_port_deallocate(self, p.task_port);
-        }
-    }
-
-    /* Subtest 2 (Pre-fix regression proof + dkr == KERN_SUCCESS preservation):
-     * Without MACH_RCV_LARGE_IDENTITY, XNU does not identify port A and rotates port A
-     * behind port B, so a pre-fix drain on port_set dequeues port B's valid 2405 message
-     * (dkr == KERN_SUCCESS) while leaving port A's oversized message still queued.
-     * The old code destroyed and dropped that valid message; the fixed code both targets
-     * port A and never drops a dkr == KERN_SUCCESS message. */
-    check("portset-old-send-oversized-a", send_oversized_msg(port_a, oversized_sz) == KERN_SUCCESS);
-    check("portset-old-send-valid-2405-b",
+    /* Case A: Oversized (>64 KiB) msg on port_a + valid 2405 msg on port_b.
+     * Production rc_mach_rcv_port_set_msg() must drain port_a only and leave
+     * port_b's 2405 message intact for the next receive + 2505 reply. */
+    check("portset-case-a-send-oversized-a",
+          send_sized_msg(port_a, oversized_sz, 9001, 0ULL) == KERN_SUCCESS);
+    check("portset-case-a-send-valid-2405-b",
           send_live_2405_msg(port_b, reply_port, th_self, self, codes) == KERN_SUCCESS);
 
-    memset(&rcv_buf, 0, sizeof(rcv_buf));
-    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
-    rcv_buf.hdr.msgh_local_port = port_set;
-    kr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_TIMEOUT, 0,
-                  sizeof(rcv_buf), port_set, 100, MACH_PORT_NULL);
-    check("portset-old-large-no-identity-misses-port-a",
-          kr == MACH_RCV_TOO_LARGE && rcv_buf.hdr.msgh_local_port != port_a);
+    kr = rc_mach_rcv_port_set_msg(port_set, &rcv_buf.hdr, sizeof(rcv_buf), &rcv_opts, &res);
+    check("portset-case-a-drained-port-a-only",
+          kr == MACH_RCV_TOO_LARGE && res.drained_oversized && res.drain_kr == MACH_RCV_TOO_LARGE &&
+              res.target_port == port_a && !res.heap_allocated &&
+              res.reported_size >= oversized_sz);
+    rc_mach_rcv_result_cleanup(&res);
 
-    memset(&rcv_buf, 0, sizeof(rcv_buf));
-    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
-    rcv_buf.hdr.msgh_local_port = port_set;
-    dkr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rcv_buf), port_set, 0,
-                   MACH_PORT_NULL);
-    rc_mach_exc_parsed_t p2;
-    bool ok2 = (dkr == KERN_SUCCESS) && rc_mach_parse_exc_msg(rcv_buf.raw, sizeof(rcv_buf), &p2);
-    check("portset-old-drain-hits-port-b-dkr-success-and-parses",
-          dkr == KERN_SUCCESS && rcv_buf.hdr.msgh_local_port == port_b && ok2 &&
-              p2.msgh_id == RC_MACH_EXC_RAISE_ID && p2.code[1] == codes[1]);
-    if (ok2) {
-        if (MACH_PORT_VALID(p2.thread_port)) {
-            (void)mach_port_deallocate(self, p2.thread_port);
-        }
-        if (MACH_PORT_VALID(p2.task_port)) {
-            (void)mach_port_deallocate(self, p2.task_port);
-        }
-        if (MACH_PORT_VALID(p2.remote_port)) {
-            (void)mach_port_deallocate(self, p2.remote_port);
-        }
+    kr = rc_mach_rcv_port_set_msg(port_set, &rcv_buf.hdr, sizeof(rcv_buf), &rcv_opts, &res);
+    check("portset-case-a-port-b-2405-received", kr == KERN_SUCCESS && res.msg_hdr != NULL &&
+                                                     res.msg_hdr->msgh_local_port == port_b &&
+                                                     !res.heap_allocated && !res.drained_oversized);
+
+    rc_mach_exc_parsed_t p;
+    bool ok = (kr == KERN_SUCCESS) && rc_mach_parse_exc_msg(res.msg_buf, res.msg_buf_cap, &p);
+    check("portset-case-a-port-b-2405-parsed-intact",
+          ok && p.msgh_id == RC_MACH_EXC_RAISE_ID && p.has_ports && p.exception == EXC_BAD_ACCESS &&
+              p.code_count == 2u && p.code[0] == codes[0] && p.code[1] == codes[1]);
+    if (ok) {
+        verify_2405_reply_roundtrip(self, reply_port, &p, "portset-case-a-port-b-2505-reply-sent",
+                                    "portset-case-a-port-b-2505-reply-received");
     }
+    rc_mach_rcv_result_cleanup(&res);
 
-    /* Clean up the still-queued oversized message on port A. */
-    memset(&rcv_buf, 0, sizeof(rcv_buf));
-    rcv_buf.hdr.msgh_size = sizeof(rcv_buf);
-    rcv_buf.hdr.msgh_local_port = port_a;
-    dkr = mach_msg(&rcv_buf.hdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rcv_buf), port_a, 0,
-                   MACH_PORT_NULL);
-    check("portset-old-leftover-port-a-oversized-confirmed", dkr == MACH_RCV_TOO_LARGE);
+    /* Case B: Medium (>2 KiB, <=64 KiB) msg on port_a.
+     * Production rc_mach_rcv_port_set_msg() must dynamically reallocate and
+     * receive the complete message cleanly with zero leaks. */
+    check("portset-case-b-send-medium-a",
+          send_sized_msg(port_a, medium_sz, 9002, medium_sentinel) == KERN_SUCCESS);
+
+    kr = rc_mach_rcv_port_set_msg(port_set, &rcv_buf.hdr, sizeof(rcv_buf), &rcv_opts, &res);
+    uint64_t got_sentinel = 0ULL;
+    if (kr == KERN_SUCCESS && res.msg_buf != NULL && res.msg_buf_cap >= medium_sz) {
+        memcpy(&got_sentinel, res.msg_buf + medium_sz - sizeof(got_sentinel), sizeof(got_sentinel));
+    }
+    check("portset-case-b-medium-reallocated-intact",
+          kr == KERN_SUCCESS && res.heap_allocated && res.msg_buf != rcv_buf.raw &&
+              res.msg_buf_cap >= medium_sz && !res.drained_oversized && res.target_port == port_a &&
+              res.msg_hdr != NULL && res.msg_hdr->msgh_id == 9002 &&
+              res.msg_hdr->msgh_size == medium_sz && got_sentinel == medium_sentinel);
+    rc_mach_rcv_result_cleanup(&res);
+
+    /* Case C: dkr == KERN_SUCCESS preservation during drain path.
+     * Enqueue a medium msg followed by a valid 2405 msg on port_a; inject
+     * alloc failure after draining the medium head msg so the production drain
+     * receive on target_port dequeues the valid 2405 msg with dkr == KERN_SUCCESS
+     * and must return it intact rather than dropping it. */
+    check("portset-case-c-send-medium-head-a",
+          send_sized_msg(port_a, medium_sz, 9003, 0ULL) == KERN_SUCCESS);
+    check("portset-case-c-send-valid-2405-tail-a",
+          send_live_2405_msg(port_a, reply_port, th_self, self, codes) == KERN_SUCCESS);
+
+    drain_inject_ctx_t dctx = {
+        .port_to_drain = port_a,
+        .called = 0,
+        .pre_drain_kr = KERN_FAILURE,
+    };
+    const rc_mach_rcv_opts_t inject_opts = {
+        .extra_rcv_opts = MACH_RCV_TIMEOUT,
+        .rcv_timeout = 100,
+        .alloc_fn = inject_pre_drain_and_fail_alloc,
+        .alloc_ctx = &dctx,
+    };
+
+    kr = rc_mach_rcv_port_set_msg(port_set, &rcv_buf.hdr, sizeof(rcv_buf), &inject_opts, &res);
+    check("portset-case-c-inject-ran", dctx.called == 1 && dctx.pre_drain_kr == MACH_RCV_TOO_LARGE);
+    check("portset-case-c-dkr-success-preserved",
+          kr == KERN_SUCCESS && res.drain_kr == KERN_SUCCESS && !res.drained_oversized &&
+              !res.heap_allocated && res.target_port == port_a && res.msg_hdr != NULL &&
+              res.msg_hdr->msgh_local_port == port_a);
+
+    rc_mach_exc_parsed_t p3;
+    bool ok3 = (kr == KERN_SUCCESS) && rc_mach_parse_exc_msg(res.msg_buf, res.msg_buf_cap, &p3);
+    check("portset-case-c-preserved-2405-parsed-intact",
+          ok3 && p3.msgh_id == RC_MACH_EXC_RAISE_ID && p3.has_ports &&
+              p3.exception == EXC_BAD_ACCESS && p3.code_count == 2u && p3.code[0] == codes[0] &&
+              p3.code[1] == codes[1]);
+    if (ok3) {
+        verify_2405_reply_roundtrip(self, reply_port, &p3, "portset-case-c-preserved-2505-sent",
+                                    "portset-case-c-preserved-2505-received");
+    }
+    rc_mach_rcv_result_cleanup(&res);
 
 cleanup:
     if (MACH_PORT_VALID(port_set)) {

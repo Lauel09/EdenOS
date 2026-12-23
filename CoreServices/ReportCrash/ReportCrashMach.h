@@ -23,6 +23,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define RC_MACH_EXC_RAISE_ID 2405
@@ -316,6 +317,148 @@ static inline bool rc_mach_build_exc_reply(const rc_mach_exc_parsed_t *req, kern
 
     *out_size = (mach_msg_size_t)total_size;
     return true;
+}
+
+typedef struct rc_mach_rcv_opts {
+    mach_msg_option_t extra_rcv_opts;
+    mach_msg_timeout_t rcv_timeout;
+    /* Optional allocator override for testing allocation-failure / drain paths.
+     * When NULL, malloc() is used. Non-NULL returns must be free()-compatible. */
+    void *(*alloc_fn)(size_t size, void *ctx);
+    void *alloc_ctx;
+} rc_mach_rcv_opts_t;
+
+typedef struct rc_mach_rcv_result {
+    uint8_t *msg_buf;
+    mach_msg_header_t *msg_hdr;
+    size_t msg_buf_cap;
+    bool heap_allocated;
+    bool drained_oversized;
+    bool large_rcv_failed;
+    mach_port_t target_port;
+    mach_msg_size_t reported_size;
+    size_t large_rcv_size;
+    kern_return_t kr;
+    kern_return_t drain_kr;
+} rc_mach_rcv_result_t;
+
+static inline void rc_mach_rcv_result_cleanup(rc_mach_rcv_result_t *res) {
+    if (!res) {
+        return;
+    }
+    if (res->heap_allocated && res->msg_buf != NULL) {
+        free(res->msg_buf);
+    }
+    res->msg_buf = NULL;
+    res->msg_hdr = NULL;
+    res->msg_buf_cap = 0u;
+    res->heap_allocated = false;
+}
+
+/* Receive a Mach message from port_set using inline_buf for normal messages,
+ * dynamically reallocating up to RC_MACH_EXC_MAX_RCV_BUF_SIZE on
+ * MACH_RCV_TOO_LARGE, and draining only the identified target_port when the
+ * message exceeds the cap or allocation fails. If the drain receive dequeues a
+ * normal-sized message (dkr == KERN_SUCCESS), preserve and return it. */
+static inline kern_return_t
+rc_mach_rcv_port_set_msg(mach_port_t port_set, mach_msg_header_t *inline_buf, size_t inline_cap,
+                         const rc_mach_rcv_opts_t *opts, rc_mach_rcv_result_t *out) {
+    if (!inline_buf || !out || inline_cap < sizeof(mach_msg_header_t) ||
+        inline_cap > (size_t)UINT32_MAX) {
+        if (out) {
+            memset(out, 0, sizeof(*out));
+            out->kr = KERN_INVALID_ARGUMENT;
+        }
+        return KERN_INVALID_ARGUMENT;
+    }
+
+    memset(out, 0, sizeof(*out));
+
+    mach_msg_option_t extra_opts = opts ? opts->extra_rcv_opts : 0;
+    mach_msg_timeout_t timeout = opts ? opts->rcv_timeout : MACH_MSG_TIMEOUT_NONE;
+
+    uint8_t *ibuf = (uint8_t *)inline_buf;
+    memset(ibuf, 0, inline_cap);
+    inline_buf->msgh_size = (mach_msg_size_t)inline_cap;
+    inline_buf->msgh_local_port = port_set;
+
+    kern_return_t kr =
+        mach_msg(inline_buf, MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_LARGE_IDENTITY | extra_opts,
+                 0, (mach_msg_size_t)inline_cap, port_set, timeout, MACH_PORT_NULL);
+    if (kr == KERN_SUCCESS) {
+        out->msg_buf = ibuf;
+        out->msg_hdr = inline_buf;
+        out->msg_buf_cap = inline_cap;
+        out->heap_allocated = false;
+        out->target_port = inline_buf->msgh_local_port;
+        out->kr = KERN_SUCCESS;
+        return KERN_SUCCESS;
+    }
+
+    if (kr != MACH_RCV_TOO_LARGE) {
+        out->kr = kr;
+        return kr;
+    }
+
+    mach_msg_size_t reported_size = inline_buf->msgh_size;
+    mach_port_t target_port =
+        MACH_PORT_VALID(inline_buf->msgh_local_port) ? inline_buf->msgh_local_port : port_set;
+    out->reported_size = reported_size;
+    out->target_port = target_port;
+
+    size_t need = rc_mach_compute_large_rcv_size(reported_size, MAX_TRAILER_SIZE);
+    uint8_t *dyn_buf = NULL;
+    if (need > 0u) {
+        dyn_buf = (opts && opts->alloc_fn) ? (uint8_t *)opts->alloc_fn(need, opts->alloc_ctx)
+                                           : (uint8_t *)malloc(need);
+    }
+
+    if (dyn_buf != NULL) {
+        memset(dyn_buf, 0, need);
+        mach_msg_header_t *dhdr = (mach_msg_header_t *)(void *)dyn_buf;
+        dhdr->msgh_size = (mach_msg_size_t)need;
+        dhdr->msgh_local_port = target_port;
+        kr = mach_msg(dhdr, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, (mach_msg_size_t)need, target_port,
+                      0, MACH_PORT_NULL);
+        if (kr == KERN_SUCCESS) {
+            out->msg_buf = dyn_buf;
+            out->msg_hdr = dhdr;
+            out->msg_buf_cap = need;
+            out->heap_allocated = true;
+            out->kr = KERN_SUCCESS;
+            return KERN_SUCCESS;
+        }
+        free(dyn_buf);
+        out->large_rcv_failed = true;
+        out->large_rcv_size = need;
+        out->kr = kr;
+        return kr;
+    }
+
+    /* Exceeds cap or allocation failed: drain only target_port without
+     * MACH_RCV_LARGE so the kernel dequeues and destroys the oversized
+     * message instead of spinning forever or dropping another port's
+     * valid message. If a normal-sized message was dequeued instead
+     * (dkr == KERN_SUCCESS), preserve and return it. */
+    memset(ibuf, 0, inline_cap);
+    inline_buf->msgh_size = (mach_msg_size_t)inline_cap;
+    inline_buf->msgh_local_port = target_port;
+    kern_return_t dkr = mach_msg(inline_buf, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+                                 (mach_msg_size_t)inline_cap, target_port, 0, MACH_PORT_NULL);
+    out->drain_kr = dkr;
+    if (dkr == KERN_SUCCESS) {
+        out->msg_buf = ibuf;
+        out->msg_hdr = inline_buf;
+        out->msg_buf_cap = inline_cap;
+        out->heap_allocated = false;
+        out->drained_oversized = false;
+        out->kr = KERN_SUCCESS;
+        return KERN_SUCCESS;
+    }
+
+    out->drained_oversized = true;
+    out->kr = MACH_RCV_TOO_LARGE;
+    return MACH_RCV_TOO_LARGE;
 }
 
 #endif /* REPORTCRASH_MACH_H */
