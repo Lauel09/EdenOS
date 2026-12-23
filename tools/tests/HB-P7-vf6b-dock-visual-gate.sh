@@ -7,7 +7,17 @@
 # Usage: tools/tests/HB-P7-vf6b-dock-visual-gate.sh [--arch arm64|amd64|both] [--keep-pngs DIR] [--out DIR]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:$PATH"
+BREW_PREFIX="${HOMEBREW_PREFIX:-}"
+if [ -z "$BREW_PREFIX" ]; then
+    if command -v brew >/dev/null 2>&1; then
+        BREW_PREFIX=$(brew --prefix 2>/dev/null || true)
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        BREW_PREFIX=$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+    elif [ -x /usr/local/bin/brew ]; then # probe
+        BREW_PREFIX=$(/usr/local/bin/brew --prefix 2>/dev/null || true)
+    fi
+fi
+[ -n "$BREW_PREFIX" ] && export PATH="$BREW_PREFIX/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 cd "$ROOT"
 
@@ -43,7 +53,7 @@ fi
 
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD="$ROOT/../coord"
-FLEET_DIR="/Users/ariya/eden-os/fleet"
+FLEET_DIR="${FLEET_DIR:-$ROOT/../fleet}"
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 [ -d "$TC/usr/bin" ] || TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
 
@@ -60,8 +70,8 @@ SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm6
 SDK_AMD64="$ROOT/out/amd64-sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
+FW_ARM64="${LADDER_FW:-${BREW_PREFIX:-/opt/homebrew}/share/qemu/edk2-aarch64-code.fd}"
+FW_AMD64="${OVMF_CODE:-${BREW_PREFIX:-/opt/homebrew}/share/qemu/edk2-x86_64-code.fd}"
 ARM64_TIMEOUT="${VF6B_ARM64_TIMEOUT:-240}"
 AMD64_TIMEOUT="${VF6B_AMD64_TIMEOUT:-360}"
 

@@ -381,6 +381,72 @@ add_custom_command(
 )
 add_custom_target(eden-mdnsresponder DEPENDS "${_mdns_bin}" "${_mdns_plist}")
 
+set(_fseventsd_bin "${EDEN_SYSROOT}/usr/libexec/fseventsd")
+set(_fseventsd_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.fseventsd.plist")
+set(_fseventsd_deps
+    "${CMAKE_SOURCE_DIR}/CoreServices/fseventsd/Makefile"
+    "${CMAKE_SOURCE_DIR}/CoreServices/fseventsd/main.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/fseventsd/journal.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/fseventsd/journal.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/fseventsd/fseventsd_proto.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/fseventsd/com.apple.fseventsd.plist"
+)
+if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
+    list(APPEND _fseventsd_deps eden-libraries)
+endif()
+add_custom_command(
+    OUTPUT "${_fseventsd_bin}" "${_fseventsd_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/fseventsd"
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        install
+    DEPENDS ${_fseventsd_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging fseventsd"
+)
+add_custom_target(eden-fseventsd DEPENDS "${_fseventsd_bin}" "${_fseventsd_plist}")
+
+set(_loginwindow_bin "${EDEN_SYSROOT}/System/Library/CoreServices/loginwindow")
+set(_loginwindow_local "${EDEN_SYSROOT}/usr/local/bin/loginwindow")
+set(_loginwindow_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.loginwindow.plist")
+set(_loginwindow_deps
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/Makefile"
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/loginwindow.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/lw_render.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/lw_render.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/com.apple.loginwindow.plist"
+)
+if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
+    list(APPEND _loginwindow_deps eden-libraries)
+endif()
+if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SkyLight.framework/Versions/A/SkyLight")
+    list(APPEND _loginwindow_deps CoreFoundation IOSurface SkyLight CoreGraphics CoreText CoreUI)
+endif()
+add_custom_command(
+    OUTPUT "${_loginwindow_bin}" "${_loginwindow_local}" "${_loginwindow_plist}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "LD=${CMAKE_LINKER}"
+        ${EDEN_BMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow"
+        "ROOT_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "MACOS_VERSION_MIN=${EDEN_MACOS_VERSION_MIN}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        all
+    DEPENDS ${_loginwindow_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging loginwindow"
+)
+add_custom_target(eden-loginwindow DEPENDS "${_loginwindow_bin}" "${_loginwindow_local}" "${_loginwindow_plist}")
+
 set(_libsandbox_dylib "${EDEN_SYSROOT}/usr/lib/libsandbox.1.dylib")
 set(_libsandbox_hdr "${EDEN_SYSROOT}/usr/include/libsandbox.h")
 add_custom_command(
@@ -769,7 +835,7 @@ add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
     eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-swift-core eden-login
     ${_eden_swift_extras}
-    eden-ipconfigd eden-mdnsresponder
+    eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-loginwindow
     eden-app-pulse eden-app-beacon eden-app-system-settings
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit
