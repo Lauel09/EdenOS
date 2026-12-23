@@ -60,6 +60,7 @@ SUBDIR += CoreML
 SUBDIR += SecurityInterface
 SUBDIR += CryptoTokenKit
 SUBDIR += Contacts
+SUBDIR += CoreMediaIO
 .endif
 
 all: ${SUBDIR}
@@ -126,6 +127,7 @@ SUBDIR_DEPEND_CoreML = Foundation
 SUBDIR_DEPEND_SecurityInterface = Foundation AppKit Security
 SUBDIR_DEPEND_CryptoTokenKit = Foundation
 SUBDIR_DEPEND_Contacts = Foundation
+SUBDIR_DEPEND_CoreMediaIO = CoreFoundation CoreAudio
 .endif
 
 .include <bsd.subdir.mk>

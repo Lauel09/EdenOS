@@ -165,3 +165,4 @@ tier1 | APP-ITERM2-CHARTS-1 | arm64 | sh tools/tests/HB-APP-iterm2-charts-gate.s
 tier1 | APP-ITERM2-CONTACTS-1 | arm64 | sh tools/tests/HB-APP-iterm2-contacts-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-VISIONKIT-1 | arm64 | sh tools/tests/HB-APP-coteditor-visionkit-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-23-hexfiend-launch | arm64 | sh tools/tests/HB-P0-LIVE-23-hexfiend-launch-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-COREMEDIAIO-1 | arm64 | sh tools/tests/HB-APP-vscodium-coremediaio-gate.sh --arch {ARCH}
