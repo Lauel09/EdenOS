@@ -10,6 +10,10 @@ private enum ProbeCustomError: Error {
   case sampleFailure
 }
 
+private final class ProbeUndoTarget {
+  var value: Int = 10
+}
+
 @main
 struct AppSharedSwiftFoundationProbe {
   static var checks = 0
@@ -26,6 +30,7 @@ struct AppSharedSwiftFoundationProbe {
   }
 
   static func main() {
+    print("HB-APP-SHARED-SWIFT-FOUNDATION-PROBE-START")
     // 1. String & LocalizationValue (12 symbols)
     let lvPlain: String.LocalizationValue = "Hello plain"
     let sPlain = String(
@@ -401,6 +406,102 @@ struct AppSharedSwiftFoundationProbe {
     let padExtend = "hi".padding(toLength: 6, withPad: "ab", startingAt: 1)
     let padTrunc = "hello world".padding(toLength: 5, withPad: ".", startingAt: 0)
     check("sp_padding", padExtend == "hibaba" && padTrunc == "hello", "\(padExtend)|\(padTrunc)")
+
+    // 6. APP-SHARED-SWIFT-FOUNDATION-3: Collections, ObjC Helpers & NSDecimal (14 symbols)
+    let iterArr: NSArray = ["alpha", "beta", "gamma"]
+    var arrCollected: [String] = []
+    for elem in iterArr {
+      if let s = elem as? String {
+        arrCollected.append(s)
+      }
+    }
+    check("nsarray_fast_iter", arrCollected == ["alpha", "beta", "gamma"], arrCollected.joined(separator: ","))
+
+    let iterDict: NSDictionary = ["k1": NSNumber(value: 1), "k2": NSNumber(value: 2)]
+    var dictPairs: [String] = []
+    for (k, v) in iterDict {
+      if let ks = k as? String, let vn = v as? NSNumber {
+        dictPairs.append("\(ks)=\(vn.intValue)")
+      }
+    }
+    dictPairs.sort()
+    check("nsdict_iter", dictPairs == ["k1=1", "k2=2"], dictPairs.joined(separator: ","))
+
+    let swiftSet: Set<String> = ["red", "green", "blue"]
+    let nsSet: NSSet = swiftSet as NSSet
+    check("set_bridge_to_objc", nsSet.count == 3 && nsSet.contains("green") && !nsSet.contains("yellow"), "count=\(nsSet.count)")
+
+    let ahStr = AnyHashable("eden")
+    let ahInt = AnyHashable(99)
+    let nsAhStr: NSObject = ahStr as NSObject
+    let nsAhInt: NSObject = ahInt as NSObject
+    let ahOk = ((nsAhStr as? NSString) == "eden") && ((nsAhInt as? NSNumber)?.intValue == 99)
+    check("anyhashable_bridge_to_objc", ahOk, "ok=\(ahOk)")
+
+    // NSFileHandle.read(upToCount:)
+    let fhURL = baseDir.appendingPathComponent("fh_read.bin")
+    do {
+      try Data("abcdef".utf8).write(to: fhURL)
+      let fh = try FileHandle(forReadingFrom: fhURL)
+      defer { try? fh.close() }
+      let r0 = try fh.read(upToCount: 0)
+      let r1 = try fh.read(upToCount: 2)
+      let r2 = try fh.read(upToCount: 10)
+      let r3 = try fh.read(upToCount: 4)
+      let s1 = r1.flatMap { String(data: $0, encoding: .utf8) } ?? "nil"
+      let s2 = r2.flatMap { String(data: $0, encoding: .utf8) } ?? "nil"
+      let ok = (r0 == nil) && (s1 == "ab") && (s2 == "cdef") && (r3 == nil)
+      check("filehandle_read_upto", ok, "r0=\(r0 == nil),r1=\(s1),r2=\(s2),eof=\(r3 == nil)")
+    } catch {
+      check("filehandle_read_upto", false, "threw:\(error)")
+    }
+
+    // NSUndoManager.registerUndo(withTarget:handler:)
+    let undoMgr = UndoManager()
+    undoMgr.groupsByEvent = false
+    let undoTarget = ProbeUndoTarget()
+    undoMgr.beginUndoGrouping()
+    undoTarget.value = 42
+    undoMgr.registerUndo(withTarget: undoTarget) { t in
+      t.value = 10
+    }
+    undoMgr.endUndoGrouping()
+    let canUndoBefore = undoMgr.canUndo
+    undoMgr.undo()
+    check("undomanager_register_handler", canUndoBefore && undoTarget.value == 10, "canUndo=\(canUndoBefore),val=\(undoTarget.value)")
+
+    // NSKeyedUnarchiver.unarchivedObject(ofClass:from:)
+    do {
+      let origNS: NSString = "archived-eden-value"
+      let archived = try NSKeyedArchiver.archivedData(withRootObject: origNS, requiringSecureCoding: true)
+      let decoded = try NSKeyedUnarchiver.unarchivedObject(ofClass: NSString.self, from: archived)
+      let val = decoded.map { String($0) } ?? "nil"
+      check("keyed_unarchiver_class", val == "archived-eden-value", val)
+    } catch {
+      check("keyed_unarchiver_class", false, "threw:\(error)")
+    }
+
+    // NSDecimal (Decimal): init?(string:locale:), description, Encodable
+    let decEN = Decimal(string: "123.45", locale: Locale(identifier: "en_001"))
+    let decSci = Decimal(string: "1.5e2", locale: Locale(identifier: "en_001"))
+    let decNeg = Decimal(string: "-0.005", locale: nil)
+    let decBad = Decimal(string: "not_a_number", locale: nil)
+    let decENDesc = decEN?.description ?? "nil"
+    let decSciDesc = decSci?.description ?? "nil"
+    let decNegDesc = decNeg?.description ?? "nil"
+    check("nsdecimal_init_desc", decENDesc == "123.45" && decSciDesc == "150" && decNegDesc == "-0.005" && decBad == nil, "\(decENDesc)|\(decSciDesc)|\(decNegDesc)|bad=\(decBad == nil)")
+
+    if let d = decEN {
+      do {
+        let encData = try JSONEncoder().encode(["v": d])
+        let encStr = String(data: encData, encoding: .utf8) ?? ""
+        check("nsdecimal_encodable", encStr == "{\"v\":123.45}", encStr)
+      } catch {
+        check("nsdecimal_encodable", false, "threw:\(error)")
+      }
+    } else {
+      check("nsdecimal_encodable", false, "nil_dec")
+    }
 
     print("CHECKS=\(checks)")
     print("FAILS=\(fails)")

@@ -135,7 +135,21 @@ verify_25_symbols() {
         '_$sSy10FoundationE37precomposedStringWithCanonicalMappingSSvg' \
         '_$sSy10FoundationE7compare_7options5range6localeSo18NSComparisonResultVqd___So22NSStringCompareOptionsVSnySS5IndexVGSgAA6LocaleVSgtSyRd__lF' \
         '_$sSy10FoundationE7folding7options6localeSSSo22NSStringCompareOptionsV_AA6LocaleVSgtF' \
-        '_$sSy10FoundationE7padding8toLength7withPad10startingAtSSSi_qd__SitSyRd__lF'
+        '_$sSy10FoundationE7padding8toLength7withPad10startingAtSSSi_qd__SitSyRd__lF' \
+        '_$s10Foundation25NSFastEnumerationIteratorVMa' \
+        '_$s10Foundation25NSFastEnumerationIteratorVStAAMc' \
+        '_$sSo7NSArrayC10FoundationE12makeIteratorAC017NSFastEnumerationD0VyF' \
+        '_$sSo12NSDictionaryC10FoundationE12makeIteratorAbCE0D0CyF' \
+        '_$sSo12NSDictionaryC10FoundationE8IteratorCMa' \
+        '_$sSo12NSDictionaryC10FoundationE8IteratorCStACMc' \
+        '_$sSh10FoundationE19_bridgeToObjectiveCSo5NSSetCyF' \
+        '_$ss11AnyHashableV10FoundationE19_bridgeToObjectiveCSo8NSObjectCyF' \
+        '_$sSo12NSFileHandleC10FoundationE4read9upToCountAC4DataVSgSi_tKF' \
+        '_$sSo13NSUndoManagerC10FoundationE12registerUndo10withTarget7handleryx_yxctRlzClF' \
+        '_$sSo17NSKeyedUnarchiverC10FoundationE16unarchivedObject7ofClass4fromxSgxm_AC4DataVtKSo8NSObjectCRbzSo8NSCodingRzlFZ' \
+        '_$sSo9NSDecimala10FoundationE11descriptionSSvg' \
+        '_$sSo9NSDecimala10FoundationE6string6localeABSgSSh_AC6LocaleVSghtcfC' \
+        '_$sSo9NSDecimalaSE10FoundationMc'
     do
         if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
             gate_info "[$_check_arch] MISSING symbol: $_sym"
@@ -143,7 +157,7 @@ verify_25_symbols() {
         fi
     done
     [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
-    gate_info "[$_check_arch] All 44 target symbols exported in $_fw"
+    gate_info "[$_check_arch] All 58 target symbols exported in $_fw"
 }
 
 find_qemu() {

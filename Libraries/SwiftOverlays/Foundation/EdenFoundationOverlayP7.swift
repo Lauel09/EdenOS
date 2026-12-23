@@ -1142,6 +1142,9 @@ extension _EdenResilientProxy {
   @_silgen_name("$s10Foundation6LocaleV10identifierSSvg")
   internal func _fe_locale_identifier() -> String
 
+  @_silgen_name("$s10Foundation6LocaleV16decimalSeparatorSSSgvg")
+  internal func _fe_locale_decimalSeparator() -> String?
+
   @_silgen_name("$s10Foundation6LocaleV19_bridgeToObjectiveCSo8NSLocaleCyF")
   public func _eden_locale_bridgeToObjectiveC() -> NSLocale {
     let id = self._fe_locale_identifier()
@@ -1627,5 +1630,478 @@ extension StringProtocol {
   ) -> String {
     let ns = _eden_make_nsstring(String(self)) as! NSString
     return ns.padding(toLength: newLength, withPad: String(padString), startingAt: padIndex)
+  }
+}
+
+// MARK: - APP-SHARED-SWIFT-FOUNDATION-3: Collections, ObjC Helpers & NSDecimal Overlay
+
+@_silgen_name("$s10Foundation4DataVMa")
+private func _eden_fe_data_metadata(_ request: Int) -> UnsafeRawPointer
+
+private typealias _EdenVWTStoreEnumTagSinglePayloadFn = @convention(c) (
+  UnsafeMutableRawPointer,
+  UInt32,
+  UInt32,
+  UnsafeRawPointer
+) -> Void
+
+extension _EdenDataRaw {
+  @_silgen_name("$s10Foundation4DataV19_bridgeToObjectiveCSo6NSDataCyF")
+  internal func _fe_bridgeToObjectiveC() -> NSData
+
+  @_silgen_name("$s10Foundation4DataV36_unconditionallyBridgeFromObjectiveCyACSo6NSDataCSgFZ")
+  internal static func _fe_unconditionallyBridgeFromObjectiveC(_ source: NSData?) -> _EdenDataRaw
+
+  internal static func _eden_none() -> _EdenDataRaw {
+    var raw = _EdenDataRaw(_w0: 0, _w1: 0)
+    let meta = _eden_fe_data_metadata(0)
+    let vwt = meta.load(fromByteOffset: -8, as: UnsafeRawPointer.self)
+    let storeTag = unsafeBitCast(
+      vwt.load(fromByteOffset: 56, as: UnsafeRawPointer.self),
+      to: _EdenVWTStoreEnumTagSinglePayloadFn.self
+    )
+    withUnsafeMutableBytes(of: &raw) { buf in
+      storeTag(buf.baseAddress!, 1, 1, meta)
+    }
+    return raw
+  }
+}
+
+public struct NSFastEnumerationIterator : IteratorProtocol {
+  private var _objects: [AnyObject]
+  private var _index: Int
+
+  public init(_ enumerable: NSFastEnumeration) {
+    self._objects = []
+    self._index = 0
+    var state = NSFastEnumerationState(
+      state: 0,
+      itemsPtr: nil,
+      mutationsPtr: nil,
+      extra: (0, 0, 0, 0, 0)
+    )
+    var stackBuf = [AnyObject?](repeating: nil, count: 16)
+    while true {
+      let count = stackBuf.withUnsafeMutableBufferPointer { buf -> Int in
+        let rawPtr = AutoreleasingUnsafeMutablePointer<AnyObject?>(buf.baseAddress!)
+        return enumerable.countByEnumerating(with: &state, objects: rawPtr, count: buf.count)
+      }
+      if count == 0 {
+        break
+      }
+      if let itemsPtr = state.itemsPtr {
+        for i in 0..<count {
+          if let obj = itemsPtr[i] {
+            self._objects.append(obj)
+          }
+        }
+      }
+    }
+  }
+
+  public mutating func next() -> Any? {
+    if _index >= _objects.count {
+      return nil
+    }
+    let elem = _objects[_index]
+    _index += 1
+    return elem
+  }
+}
+
+extension NSArray : Sequence {
+  public func makeIterator() -> NSFastEnumerationIterator {
+    return NSFastEnumerationIterator(self)
+  }
+}
+
+private var _eden_nsdict_iter_lock: pthread_mutex_t = {
+  var m = pthread_mutex_t()
+  pthread_mutex_init(&m, nil)
+  return m
+}()
+private var _eden_nsdict_iter_next_id: Int = 1
+private var _eden_nsdict_iter_dicts: [Int: AnyObject] = [:]
+private var _eden_nsdict_iter_keys: [Int: AnyObject] = [:]
+private var _eden_nsdict_iter_pos: [Int: Int] = [:]
+private var _eden_nsdict_iter_cnt: [Int: Int] = [:]
+
+extension NSDictionary : Sequence {
+  public final class Iterator : IteratorProtocol {
+    public typealias Element = (key: Any, value: Any)
+
+    private var _id: Int = 0
+
+    internal init(_ dict: NSDictionary) {
+      let keys = _eden_nsdict_all_keys(dict)
+      let cnt = keys.map { _eden_nsarray_count($0) } ?? 0
+      pthread_mutex_lock(&_eden_nsdict_iter_lock)
+      let id = _eden_nsdict_iter_next_id
+      _eden_nsdict_iter_next_id += 1
+      _eden_nsdict_iter_dicts[id] = dict
+      if let k = keys {
+        _eden_nsdict_iter_keys[id] = k
+      }
+      _eden_nsdict_iter_cnt[id] = cnt
+      _eden_nsdict_iter_pos[id] = 0
+      pthread_mutex_unlock(&_eden_nsdict_iter_lock)
+      self._id = id
+    }
+
+    deinit {
+      pthread_mutex_lock(&_eden_nsdict_iter_lock)
+      _eden_nsdict_iter_dicts.removeValue(forKey: _id)
+      _eden_nsdict_iter_keys.removeValue(forKey: _id)
+      _eden_nsdict_iter_pos.removeValue(forKey: _id)
+      _eden_nsdict_iter_cnt.removeValue(forKey: _id)
+      pthread_mutex_unlock(&_eden_nsdict_iter_lock)
+    }
+
+    public func next() -> (key: Any, value: Any)? {
+      pthread_mutex_lock(&_eden_nsdict_iter_lock)
+      let pos = _eden_nsdict_iter_pos[_id] ?? 0
+      let cnt = _eden_nsdict_iter_cnt[_id] ?? 0
+      guard pos < cnt,
+            let keys = _eden_nsdict_iter_keys[_id],
+            let dict = _eden_nsdict_iter_dicts[_id] else {
+        pthread_mutex_unlock(&_eden_nsdict_iter_lock)
+        return nil
+      }
+      _eden_nsdict_iter_pos[_id] = pos + 1
+      pthread_mutex_unlock(&_eden_nsdict_iter_lock)
+      guard let k = _eden_nsarray_object_at(keys, pos) else {
+        return nil
+      }
+      let v: Any = _eden_nsdict_object_for_key(dict, k) ?? _eden_nsnull()
+      return (key: k, value: v)
+    }
+  }
+
+  public func makeIterator() -> NSDictionary.Iterator {
+    return NSDictionary.Iterator(self)
+  }
+}
+
+extension Set {
+  public func _bridgeToObjectiveC() -> NSSet {
+    if self.isEmpty {
+      return NSSet()
+    }
+    let mutable = NSMutableSet(capacity: self.count)
+    for elem in self {
+      mutable.add(_eden_bridge_any_to_objc(elem))
+    }
+    return (mutable.copy() as? NSSet) ?? mutable
+  }
+}
+
+extension AnyHashable {
+  public func _bridgeToObjectiveC() -> NSObject {
+    let bridged = _eden_bridge_any_to_objc(self.base)
+    if let obj = bridged as? NSObject {
+      return obj
+    }
+    return _eden_nsnull() as! NSObject
+  }
+}
+
+extension FileHandle {
+  @_silgen_name("$sSo12NSFileHandleC10FoundationE4read9upToCountAC4DataVSgSi_tKF")
+  public func _eden_read(upToCount count: Int) throws -> _EdenDataRaw {
+    if count <= 0 {
+      return _EdenDataRaw._eden_none()
+    }
+    typealias _ReadUpToFn = @convention(c) (
+      AnyObject,
+      Selector,
+      Int,
+      UnsafeMutablePointer<Unmanaged<NSError>?>
+    ) -> Unmanaged<NSData>?
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else {
+      throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), NSFileReadUnknownError, nil)
+    }
+    let fn = unsafeBitCast(sym, to: _ReadUpToFn.self)
+    let sel = NSSelectorFromString("readDataUpToLength:error:")
+    var errUnmanaged: Unmanaged<NSError>? = nil
+    guard let dataUnmanaged = fn(self, sel, count, &errUnmanaged) else {
+      if let e = errUnmanaged?.takeUnretainedValue() {
+        throw e
+      }
+      throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), NSFileReadUnknownError, nil)
+    }
+    let nsData = dataUnmanaged.takeUnretainedValue()
+    if nsData.length == 0 {
+      return _EdenDataRaw._eden_none()
+    }
+    return _EdenDataRaw._fe_unconditionallyBridgeFromObjectiveC(nsData)
+  }
+}
+
+extension UndoManager {
+  public func registerUndo<TargetType : AnyObject>(
+    withTarget target: TargetType,
+    handler: @escaping (TargetType) -> Void
+  ) {
+    let op = BlockOperation {
+      handler(target)
+    }
+    let proxy = self.prepare(withInvocationTarget: op) as AnyObject
+    typealias _VoidMsgFn = @convention(c) (AnyObject, Selector) -> Void
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _VoidMsgFn.self)
+      fn(proxy, NSSelectorFromString("main"))
+    }
+  }
+}
+
+extension NSKeyedUnarchiver {
+  @_silgen_name("$sSo17NSKeyedUnarchiverC10FoundationE16unarchivedObject7ofClass4fromxSgxm_AC4DataVtKSo8NSObjectCRbzSo8NSCodingRzlFZ")
+  public class func _eden_unarchivedObject<DecodedObjectType : NSObject & NSCoding>(
+    ofClass cls: DecodedObjectType.Type,
+    from data: _EdenDataRaw
+  ) throws -> DecodedObjectType? {
+    let nsData = data._fe_bridgeToObjectiveC()
+    typealias _UnarchiveFn = @convention(c) (
+      AnyObject,
+      Selector,
+      AnyClass,
+      NSData,
+      UnsafeMutablePointer<Unmanaged<NSError>?>
+    ) -> Unmanaged<AnyObject>?
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else {
+      throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), NSFileReadCorruptFileError, nil)
+    }
+    let fn = unsafeBitCast(sym, to: _UnarchiveFn.self)
+    let sel = NSSelectorFromString("unarchivedObjectOfClass:fromData:error:")
+    var errUnmanaged: Unmanaged<NSError>? = nil
+    guard let objUnmanaged = fn(NSKeyedUnarchiver.self, sel, cls, nsData, &errUnmanaged) else {
+      if let e = errUnmanaged?.takeUnretainedValue() {
+        throw e
+      }
+      return nil
+    }
+    return objUnmanaged.takeUnretainedValue() as? DecodedObjectType
+  }
+}
+
+private func _eden_parse_nsdecimal(_ string: String, decimalSeparator: String) -> Decimal? {
+  let chars = Array(string.unicodeScalars)
+  var idx = 0
+  while idx < chars.count && (chars[idx] == " " || chars[idx] == "\t" || chars[idx] == "\n" || chars[idx] == "\r") {
+    idx += 1
+  }
+  if idx >= chars.count {
+    return nil
+  }
+
+  var isNegative = false
+  if chars[idx] == "-" {
+    isNegative = true
+    idx += 1
+  } else if chars[idx] == "+" {
+    idx += 1
+  }
+
+  let sepScalars = Array(decimalSeparator.unicodeScalars)
+  var limbs: [UInt16] = [0, 0, 0, 0, 0, 0, 0, 0]
+  var limbCount = 0
+  var digitCount = 0
+  var seenDecimal = false
+  var fracDigits = 0
+  var truncatedDigits = 0
+
+  func multiplyAdd(_ digit: UInt32) -> Bool {
+    var carry: UInt32 = digit
+    var newCount = limbCount
+    if newCount == 0 && digit != 0 {
+      limbs[0] = UInt16(digit)
+      limbCount = 1
+      return true
+    }
+    for i in 0..<8 {
+      if i >= newCount && carry == 0 {
+        break
+      }
+      let prod = UInt32(limbs[i]) * 10 + carry
+      limbs[i] = UInt16(prod & 0xFFFF)
+      carry = prod >> 16
+      if i >= newCount && limbs[i] != 0 {
+        newCount = i + 1
+      }
+    }
+    if carry != 0 {
+      return false
+    }
+    limbCount = newCount
+    return true
+  }
+
+  while idx < chars.count {
+    let sc = chars[idx]
+    if sc.value >= 0x30 && sc.value <= 0x39 {
+      digitCount += 1
+      let d = sc.value - 0x30
+      if truncatedDigits == 0 {
+        let savedLimbs = limbs
+        let savedCount = limbCount
+        if multiplyAdd(d) {
+          if seenDecimal {
+            fracDigits += 1
+          }
+        } else {
+          limbs = savedLimbs
+          limbCount = savedCount
+          if !seenDecimal {
+            truncatedDigits += 1
+          }
+        }
+      } else if !seenDecimal {
+        truncatedDigits += 1
+      }
+      idx += 1
+    } else if !seenDecimal && !sepScalars.isEmpty && idx + sepScalars.count <= chars.count {
+      var match = true
+      for k in 0..<sepScalars.count {
+        if chars[idx + k] != sepScalars[k] {
+          match = false
+          break
+        }
+      }
+      if match {
+        seenDecimal = true
+        idx += sepScalars.count
+      } else {
+        break
+      }
+    } else {
+      break
+    }
+  }
+
+  if digitCount == 0 {
+    return nil
+  }
+
+  var expOffset = 0
+  if idx < chars.count && (chars[idx] == "e" || chars[idx] == "E") {
+    let expStart = idx
+    idx += 1
+    var expNeg = false
+    if idx < chars.count && chars[idx] == "-" {
+      expNeg = true
+      idx += 1
+    } else if idx < chars.count && chars[idx] == "+" {
+      idx += 1
+    }
+    var expVal = 0
+    var expDigits = 0
+    while idx < chars.count && chars[idx].value >= 0x30 && chars[idx].value <= 0x39 {
+      expDigits += 1
+      if expVal < 10000 {
+        expVal = expVal * 10 + Int(chars[idx].value - 0x30)
+      }
+      idx += 1
+    }
+    if expDigits > 0 {
+      expOffset = expNeg ? -expVal : expVal
+    } else {
+      idx = expStart
+    }
+  }
+
+  if limbCount == 0 {
+    var zero = Decimal()
+    zero._exponent = 0
+    zero._length = 0
+    zero._isNegative = 0
+    zero._isCompact = 1
+    return zero
+  }
+
+  let totalExp = expOffset - fracDigits + truncatedDigits
+  if totalExp < -128 || totalExp > 127 {
+    return nil
+  }
+
+  var dec = Decimal()
+  dec._exponent = Int32(totalExp)
+  dec._length = UInt32(limbCount)
+  dec._isNegative = isNegative ? 1 : 0
+  dec._isCompact = 0
+  dec._reserved = 0
+  dec._mantissa = (
+    limbs[0], limbs[1], limbs[2], limbs[3],
+    limbs[4], limbs[5], limbs[6], limbs[7]
+  )
+  NSDecimalCompact(&dec)
+  return dec
+}
+
+private func _eden_decimal_separator_for_locale_id(_ id: String) -> String {
+  let base = id.split(separator: "@", maxSplits: 1).first.map(String.init) ?? id
+  let norm = base.lowercased()
+  let parts = norm.split { $0 == "_" || $0 == "-" }.map(String.init)
+  guard let lang = parts.first, !lang.isEmpty else {
+    return "."
+  }
+  var region = ""
+  if parts.count >= 2 {
+    for p in parts.dropFirst() {
+      if p.count == 2 {
+        region = p
+      }
+    }
+  }
+  if region == "ch" || region == "li" || region == "us" {
+    return "."
+  }
+  if lang == "es" {
+    let dotEsRegions: Set<String> = ["mx", "gt", "hn", "ni", "sv", "pa", "do", "pr", "pe"]
+    return dotEsRegions.contains(region) ? "." : ","
+  }
+  let commaLangs: Set<String> = [
+    "fr", "de", "it", "pt", "nl", "ru", "pl", "sv", "da", "nb", "nn", "no",
+    "fi", "cs", "sk", "hu", "ro", "bg", "el", "tr", "uk", "vi", "id", "ca",
+    "hr", "sr", "sl", "et", "lv", "lt", "is", "eu", "gl", "af", "sq", "be",
+    "bs", "mk", "ka", "hy", "az", "kk", "uz", "ky", "tk", "mn"
+  ]
+  return commaLangs.contains(lang) ? "," : "."
+}
+
+extension Decimal : CustomStringConvertible, Encodable {
+  public var description: String {
+    var copy = self
+    return NSDecimalString(&copy, nil)
+  }
+
+  @_silgen_name("$sSo9NSDecimala10FoundationE6string6localeABSgSSh_AC6LocaleVSghtcfC")
+  public static func _eden_init_string_locale(
+    _ string: __shared String,
+    locale localePtr: UnsafeRawPointer
+  ) -> Decimal? {
+    var sep = "."
+    if _eden_optional_locale_is_some(localePtr) {
+      let locProxy = localePtr.assumingMemoryBound(to: _EdenResilientProxy.self).pointee
+      if let s = locProxy._fe_locale_decimalSeparator(), !s.isEmpty, s != "." {
+        sep = s
+      } else if let s = locProxy._eden_locale_bridgeToObjectiveC().object(forKey: .decimalSeparator) as? String,
+                !s.isEmpty, s != "." {
+        sep = s
+      } else {
+        sep = _eden_decimal_separator_for_locale_id(locProxy._fe_locale_identifier())
+      }
+    }
+    return _eden_parse_nsdecimal(string, decimalSeparator: sep)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    var copy = self
+    let str = NSDecimalString(&copy, nil)
+    if let d = Double(str) {
+      try container.encode(d)
+    } else {
+      try container.encode(NSDecimalNumber(decimal: copy).doubleValue)
+    }
   }
 }
