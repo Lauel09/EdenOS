@@ -372,6 +372,66 @@ add_custom_command(
 )
 add_custom_target(eden-libsandbox DEPENDS "${_libsandbox_dylib}" "${_libsandbox_hdr}")
 
+set(_libpmenergy_dylib "${EDEN_SYSROOT}/usr/lib/libpmenergy.dylib")
+set(_libpmenergy_hdr "${EDEN_SYSROOT}/usr/include/pmenergy.h")
+add_custom_command(
+    OUTPUT "${_libpmenergy_dylib}" "${_libpmenergy_hdr}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "LD=${CMAKE_LINKER}"
+        ${EDEN_BMAKE} -C "${CMAKE_SOURCE_DIR}/Libraries/libpmenergy"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "MACOS_VERSION_MIN=${EDEN_MACOS_VERSION_MIN}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        all
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Libraries/libpmenergy/Makefile"
+        "${CMAKE_SOURCE_DIR}/Libraries/libpmenergy/libpmenergy.c"
+        "${CMAKE_SOURCE_DIR}/Libraries/libpmenergy/pmenergy.h"
+        eden-libraries
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging libpmenergy.dylib"
+)
+add_custom_target(eden-libpmenergy DEPENDS "${_libpmenergy_dylib}" "${_libpmenergy_hdr}")
+
+set(_libpmsample_dylib "${EDEN_SYSROOT}/usr/lib/libpmsample.dylib")
+set(_libpmsample_hdr "${EDEN_SYSROOT}/usr/include/pmsample.h")
+add_custom_command(
+    OUTPUT "${_libpmsample_dylib}" "${_libpmsample_hdr}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "LD=${CMAKE_LINKER}"
+        ${EDEN_BMAKE} -C "${CMAKE_SOURCE_DIR}/Libraries/libpmsample"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "MACOS_VERSION_MIN=${EDEN_MACOS_VERSION_MIN}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        all
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Libraries/libpmsample/Makefile"
+        "${CMAKE_SOURCE_DIR}/Libraries/libpmsample/libpmsample.c"
+        "${CMAKE_SOURCE_DIR}/Libraries/libpmsample/pmsample.h"
+        "${_libpmenergy_dylib}"
+        "${_libpmenergy_hdr}"
+        eden-libpmenergy
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging libpmsample.dylib"
+)
+add_custom_target(eden-libpmsample DEPENDS "${_libpmsample_dylib}" "${_libpmsample_hdr}")
+
 set(_libcups_dylib "${EDEN_SYSROOT}/usr/lib/libcups.2.dylib")
 add_custom_command(
     OUTPUT "${_libcups_dylib}"
@@ -429,7 +489,7 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
-    eden-libsandbox eden-libcups eden-login
+    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libcups eden-login
     eden-ipconfigd
     eden-app-pulse eden-app-beacon eden-app-system-settings
     cftest rngtest xpctest mathtest fdntest

@@ -65,6 +65,12 @@ zsh:
 libsandbox:
 	${MAKE} -C ${.CURDIR}/Libraries/libsandbox all
 
+libpmenergy:
+	${MAKE} -C ${.CURDIR}/Libraries/libpmenergy all
+
+libpmsample:
+	${MAKE} -C ${.CURDIR}/Libraries/libpmsample all
+
 login:
 	${MAKE} -C ${.CURDIR}/BSD/usr.bin/login all
 
