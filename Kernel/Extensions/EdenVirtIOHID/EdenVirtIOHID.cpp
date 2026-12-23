@@ -342,7 +342,7 @@ RavynVirtIOPointingService::postScroll(SInt32 dy, SInt32 dx)
         return;
     clock_get_uptime((uint64_t *)&now);
     dispatchScrollWheelEvent(now, (SInt32)eden_virtio_scroll_clamp_s16(dy),
-        (SInt32)eden_virtio_scroll_clamp_s16(dx), 0);
+        (SInt32)eden_virtio_scroll_hwheel_delta(dx), 0);
 }
 
 void
@@ -524,7 +524,7 @@ RavynVirtIOPointing::postScroll(SInt32 dy, SInt32 dx)
         return;
     clock_get_uptime((uint64_t *)&now);
     dispatchScrollWheelEvent(eden_virtio_scroll_clamp_s16(dy),
-        eden_virtio_scroll_clamp_s16(dx), 0, *(AbsoluteTime *)&now);
+        eden_virtio_scroll_hwheel_delta(dx), 0, *(AbsoluteTime *)&now);
 }
 
 void

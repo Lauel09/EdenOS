@@ -90,6 +90,25 @@ eden_virtio_scroll_clamp_s16(int32_t v)
 }
 
 /*
+ * Convert Linux evdev REL_HWHEEL delta (+1 = right, -1 = left) to Apple
+ * IOHIDEvent / NSEvent horizontal deltaAxis2 (-1 = right, +1 = left),
+ * matching IOHIDEventDriver::handleScrollReport (kHIDUsage_Csmr_ACPan
+ * negation). Negates in int64_t so INT32_MIN saturates cleanly to +32767
+ * without signed-overflow UB.
+ */
+static inline int16_t
+eden_virtio_scroll_hwheel_delta(int32_t dx)
+{
+    int64_t neg = -(int64_t)dx;
+
+    if (neg > (int64_t)INT16_MAX)
+        return (int16_t)INT16_MAX;
+    if (neg < (int64_t)INT16_MIN)
+        return (int16_t)INT16_MIN;
+    return (int16_t)neg;
+}
+
+/*
  * Accumulate one virtio-input evdev event into the pending scroll state.
  * Accepts EV_REL REL_WHEEL (8) and REL_HWHEEL (6) for any pointer device
  * (both virtio-tablet and virtio-mouse). Returns true if the event was a

@@ -135,6 +135,40 @@ static void test_saturation_and_s16_clamp(void) {
     CHECK(eden_virtio_scroll_clamp_s16(7) == 7, "clamp preserves +7");
 }
 
+/* Pre-fix EdenVirtIOHID::postScroll passed REL_HWHEEL un-negated as deltaAxis2. */
+static int16_t prefix_hwheel_delta(int32_t dx) {
+    return eden_virtio_scroll_clamp_s16(dx);
+}
+
+static void test_hwheel_macos_sign_parity(void) {
+    /* Pre-fix regression: Linux REL_HWHEEL +1 (scroll-right) produced +1 instead of -1. */
+    CHECK(prefix_hwheel_delta(1) == 1, "pre-fix REL_HWHEEL +1 was inverted (+1)");
+    CHECK(prefix_hwheel_delta(-1) == -1, "pre-fix REL_HWHEEL -1 was inverted (-1)");
+
+    /* Post-fix parity with macOS IOHIDEventDriver::handleScrollReport / CGEvent:
+     * traditional scroll-right (REL_HWHEEL=+1) -> deltaAxis2=-1,
+     * traditional scroll-left  (REL_HWHEEL=-1) -> deltaAxis2=+1,
+     * vertical scroll-up       (REL_WHEEL=+1)  -> deltaAxis1=+1 (unchanged). */
+    CHECK(eden_virtio_scroll_hwheel_delta(1) == -1, "REL_HWHEEL +1 -> deltaAxis2 -1");
+    CHECK(eden_virtio_scroll_hwheel_delta(-1) == 1, "REL_HWHEEL -1 -> deltaAxis2 +1");
+    CHECK(eden_virtio_scroll_hwheel_delta(0) == 0, "REL_HWHEEL 0 -> deltaAxis2 0");
+    CHECK(eden_virtio_scroll_hwheel_delta(5) == -5, "REL_HWHEEL +5 -> deltaAxis2 -5");
+    CHECK(eden_virtio_scroll_hwheel_delta(-7) == 7, "REL_HWHEEL -7 -> deltaAxis2 +7");
+
+    /* Overflow-safe clamping on extremes (zero UB under UBSan). */
+    CHECK(eden_virtio_scroll_hwheel_delta(INT32_MIN) == INT16_MAX,
+          "REL_HWHEEL INT32_MIN -> +32767 (INT16_MAX)");
+    CHECK(eden_virtio_scroll_hwheel_delta(INT32_MAX) == INT16_MIN,
+          "REL_HWHEEL INT32_MAX -> -32768 (INT16_MIN)");
+    CHECK(eden_virtio_scroll_hwheel_delta(INT16_MIN) == INT16_MAX,
+          "REL_HWHEEL -32768 -> +32767 (INT16_MAX)");
+    CHECK(eden_virtio_scroll_hwheel_delta(INT16_MAX) == -32767, "REL_HWHEEL +32767 -> -32767");
+
+    /* Vertical REL_WHEEL remains un-negated (+1 = up, -1 = down). */
+    CHECK(eden_virtio_scroll_clamp_s16(1) == 1, "REL_WHEEL +1 -> deltaAxis1 +1");
+    CHECK(eden_virtio_scroll_clamp_s16(-1) == -1, "REL_WHEEL -1 -> deltaAxis1 -1");
+}
+
 int main(void) {
     CHECK(REL_HWHEEL == 6, "REL_HWHEEL == 6");
     CHECK(REL_WHEEL == 8, "REL_WHEEL == 8");
@@ -143,6 +177,7 @@ int main(void) {
     test_device_gating_and_non_scroll_codes();
     test_sign_coalescing_and_reset();
     test_saturation_and_s16_clamp();
+    test_hwheel_macos_sign_parity();
 
     if (g_failures != 0) {
         fprintf(stderr, "FAIL: p1_live62_virtio_scroll_test (%d failures)\n", g_failures);

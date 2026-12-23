@@ -227,7 +227,7 @@ tier0 | UNIT-DESKTOP-STRESS-P2-LIVE-52 | host | sh tools/tests/HB-P2-LIVE-52-des
 tier2 | P2-LIVE-52-desktop-stress | arm64 | sh tools/tests/HB-P2-LIVE-52-desktop-stress-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-63-menubar-dispatch | arm64 | sh tools/tests/HB-P1-LIVE-63-menubar-dispatch-gate.sh --arch {ARCH}
 tier0 | UNIT-HID-VIRTIO-SCROLL-P1-LIVE-62 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/hid/p1_live62_virtio_scroll_test.c -- -Iinclude -IKernel/Extensions/EdenVirtIOHID -std=c17
-tier1 | P1-LIVE-62-virtio-scroll | arm64 | sh tools/tests/HB-P1-LIVE-62-virtio-scroll-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-62-virtio-scroll-e2e | arm64 | sh tools/tests/HB-P1-LIVE-62-virtio-scroll-e2e-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-63-cfprefsd-leak | arm64 | sh tools/tests/HB-P2-LIVE-63-cfprefsd-leak-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-60-61-appkit | arm64 | sh tools/tests/HB-P1-LIVE-60-61-appkit-gate.sh --arch {ARCH}
 tier0 | UNIT-SUI-UNLOCK-STRIP-P2-LIVE-29 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/systemuiserver/p2_live29_unlock_strip_test.c -- -ICoreServices/SystemUIServer -std=c11
