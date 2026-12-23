@@ -481,7 +481,53 @@ verify_25_symbols() {
         '_$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideV14integerLiteralAGSd_tcfC' \
         '_$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideV7secondsyAGSdFZ' \
         '_$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideVMa' \
-        '_$sSo9NSRunLoopC7Combine9Scheduler10FoundationMc'
+        '_$sSo9NSRunLoopC7Combine9Scheduler10FoundationMc' \
+        '_$s10Foundation37_KeyValueCodingAndObservingPublishingPAASo8NSObjectCRbzrlE9publisher3for7optionsAeAE0bcF9PublisherVy_xqd__Gs0B4PathCyxqd__G_So05NSKeycF7OptionsVtlF' \
+        '_$s7SubjectSo20NSNotificationCenterC10FoundationE16MainActorMessagePTl' \
+        '_$sSo13NSFileManagerC10FoundationE32UbiquityIdentityDidChangeMessageVMa' \
+        '_$sSo13NSFileManagerC10FoundationE32UbiquityIdentityDidChangeMessageVMn' \
+        '_$sSo13NSFileManagerC10FoundationE32UbiquityIdentityDidChangeMessageVSo20NSNotificationCenterCACE09MainActorH0ACWP' \
+        '_$sSo14NSUserDefaultsC10FoundationE16DidChangeMessageVMa' \
+        '_$sSo14NSUserDefaultsC10FoundationE16DidChangeMessageVMn' \
+        '_$sSo14NSUserDefaultsC10FoundationE16DidChangeMessageVSo20NSNotificationCenterCACE05AsyncF0ACWP' \
+        '_$sSo15NSMetadataQueryC10FoundationE25DidFinishGatheringMessageVMa' \
+        '_$sSo15NSMetadataQueryC10FoundationE25DidFinishGatheringMessageVMn' \
+        '_$sSo15NSMetadataQueryC10FoundationE25DidFinishGatheringMessageVSo20NSNotificationCenterCACE05AsyncG0ACWP' \
+        '_$sSo20NSNotificationCenterC10FoundationE11addObserver2of3for5usingAbCE16ObservationTokenV7SubjectQy__xyq_ScMYcctAbCE17MessageIdentifierRzAbCE09MainActorL0R_0L4TypeQzRs_AKRLCr0_lF' \
+        '_$sSo20NSNotificationCenterC10FoundationE11addObserver2of3for5usingAbCE16ObservationTokenV7SubjectQy__xyq_YaYbctAbCE17MessageIdentifierRzAbCE05AsyncL0R_0L4TypeQzRs_AKRLCr0_lF' \
+        '_$sSo20NSNotificationCenterC10FoundationE11addObserver2of3for5usingAbCE16ObservationTokenV7SubjectQy_m_xyq_ScMYcctAbCE17MessageIdentifierRzAbCE09MainActorL0R_0L4TypeQzRs_r0_lF' \
+        '_$sSo20NSNotificationCenterC10FoundationE11addObserver2of3for5usingAbCE16ObservationTokenV7SubjectQzSg_xmyxScMYcctAbCE16MainActorMessageRzAKRLClF' \
+        '_$sSo20NSNotificationCenterC10FoundationE13NotificationsC17makeAsyncIteratorAE0G0VyF' \
+        '_$sSo20NSNotificationCenterC10FoundationE13NotificationsC8IteratorVMa' \
+        '_$sSo20NSNotificationCenterC10FoundationE13NotificationsC8IteratorVScIACMc' \
+        '_$sSo20NSNotificationCenterC10FoundationE13NotificationsCMa' \
+        '_$sSo20NSNotificationCenterC10FoundationE13NotificationsCMn' \
+        '_$sSo20NSNotificationCenterC10FoundationE13NotificationsCSciACMc' \
+        '_$sSo20NSNotificationCenterC10FoundationE13notifications5named6objectAbCE13NotificationsCSo0A4Namea_yXlSgtF' \
+        '_$sSo20NSNotificationCenterC10FoundationE14removeObserveryyAbCE16ObservationTokenVF' \
+        '_$sSo20NSNotificationCenterC10FoundationE16MainActorMessageMp' \
+        '_$sSo20NSNotificationCenterC10FoundationE16MainActorMessageP04makeF0yxSgAC12NotificationVFZTq' \
+        '_$sSo20NSNotificationCenterC10FoundationE16MainActorMessageP16makeNotificationyAC0H0VxFZTq' \
+        '_$sSo20NSNotificationCenterC10FoundationE16MainActorMessageP4nameSo0A4NameavgZTq' \
+        '_$sSo20NSNotificationCenterC10FoundationE16MainActorMessagePACE04makeF0yxSgAC12NotificationVFZ' \
+        '_$sSo20NSNotificationCenterC10FoundationE16MainActorMessagePACE16makeNotificationyAC0H0VxFZ' \
+        '_$sSo20NSNotificationCenterC10FoundationE16MainActorMessagePACE4nameSo0A4NameavgZ' \
+        '_$sSo20NSNotificationCenterC10FoundationE16ObservationTokenVMa' \
+        '_$sSo20NSNotificationCenterC10FoundationE16ObservationTokenVMn' \
+        '_$sSo20NSNotificationCenterC10FoundationE16ObservationTokenVSHACMc' \
+        '_$sSo20NSNotificationCenterC10FoundationE16ObservationTokenVSQACMc' \
+        '_$sSo20NSNotificationCenterC10FoundationE21BaseMessageIdentifierVAEy_xGycAbCE05AsyncE0RzlufC' \
+        '_$sSo20NSNotificationCenterC10FoundationE21BaseMessageIdentifierVAEy_xGycAbCE09MainActorE0RzlufC' \
+        '_$sSo20NSNotificationCenterC10FoundationE21BaseMessageIdentifierVMn' \
+        '_$sSo20NSNotificationCenterC10FoundationE21BaseMessageIdentifierVy_xGAbCE0eF0ACMc' \
+        '_$sSo20NSNotificationCenterC10FoundationE4post_7subjectyx_7SubjectQztAbCE16MainActorMessageRzAGRLClF' \
+        '_$sSo20NSNotificationCenterC10FoundationE9PublisherV7CombineAdCMc' \
+        '_$sSo20NSNotificationCenterC10FoundationE9PublisherVMa' \
+        '_$sSo20NSNotificationCenterC10FoundationE9PublisherVMn' \
+        '_$sSo20NSNotificationCenterC10FoundationE9publisher3for6objectAbCE9PublisherVSo0A4Namea_yXlSgtF' \
+        '_$sSo8NSObjectC10FoundationE26KeyValueObservingPublisherVMa' \
+        '_$sSo8NSObjectC10FoundationE26KeyValueObservingPublisherVMn' \
+        '_$sSo8NSObjectC10FoundationE26KeyValueObservingPublisherVy_xq_G7Combine0F0ACMc'
     do
         if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
             gate_info "[$_check_arch] MISSING symbol: $_sym"
@@ -489,7 +535,7 @@ verify_25_symbols() {
         fi
     done
     [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
-    gate_info "[$_check_arch] All 390 target symbols exported in $_fw"
+    gate_info "[$_check_arch] All 436 target symbols exported in $_fw"
 }
 
 find_qemu() {

@@ -75,6 +75,39 @@ private func _probeTopLevelDecode<D: TopLevelDecoder, V: Decodable>(_ type: V.Ty
   return try decoder.decode(type, from: data)
 }
 
+private final class ProbeMsgSubject: NSObject, Sendable {
+  let tag: String
+  init(tag: String) { self.tag = tag }
+}
+
+@available(macOS 26.0, *)
+private struct ProbeMainActorMsg: NotificationCenter.MainActorMessage {
+  typealias Subject = ProbeMsgSubject
+  let code: Int
+  static var name: Notification.Name { Notification.Name("com.eden.ce4.mainActorMsg") }
+  static func makeMessage(_ notification: Notification) -> Self? {
+    guard let c = notification.userInfo?["code"] as? Int else { return nil }
+    return ProbeMainActorMsg(code: c)
+  }
+  static func makeNotification(_ message: Self) -> Notification {
+    Notification(name: name, object: nil, userInfo: ["code": message.code])
+  }
+}
+
+@available(macOS 26.0, *)
+private struct ProbeAsyncMsg: NotificationCenter.AsyncMessage {
+  typealias Subject = ProbeMsgSubject
+  let label: String
+  static var name: Notification.Name { Notification.Name("com.eden.ce4.asyncMsg") }
+  static func makeMessage(_ notification: Notification) -> Self? {
+    guard let l = notification.userInfo?["label"] as? String else { return nil }
+    return ProbeAsyncMsg(label: l)
+  }
+  static func makeNotification(_ message: Self) -> Notification {
+    Notification(name: name, object: nil, userInfo: ["label": message.label])
+  }
+}
+
 
 
 @main
@@ -1103,6 +1136,7 @@ struct AppSharedSwiftFoundationProbe {
 
     runSection12(linkTarget: linkTarget)
     runSection13(baseDir: baseDir, fileURL: fileURL, linkURL: linkURL)
+    await runSection14()
 
     print("CHECKS=\(checks)")
     print("FAILS=\(fails)")
@@ -1372,5 +1406,143 @@ struct AppSharedSwiftFoundationProbe {
     let rlOk = (rlStrideSec.timeInterval == 2.5) && (rlStrideInt.timeInterval == 3.0) && rlFired
     let group4Ok = atOk && recOk && langOk && coderOk && nrOk && decOk && rlOk
     check("ce3_group4_all", group4Ok, "at=\(atOk),rec=\(recOk),lang=\(langOk),coder=\(coderOk),nr=\(nrOk),dec=\(decOk),rl=\(rlOk)")
+  }
+
+  static func runSection14() async {
+    // 14. APP-COTEDITOR-SWIFT-FOUNDATION-4: NotificationCenter AsyncSequence, Combine Publishers & Typed Messages (46 symbols)
+    let nc = NotificationCenter()
+
+    // 14a. NotificationCenter.notifications(named:object:) (AsyncSequence)
+    let seqName = Notification.Name("com.eden.ce4.asyncSeq")
+    let seqObj = NSObject()
+    let otherObj = NSObject()
+    let seqTask = Task<[Int], Never> {
+      var got: [Int] = []
+      for await note in nc.notifications(named: seqName, object: seqObj) {
+        if let v = note.userInfo?["v"] as? Int {
+          got.append(v)
+        }
+        if got.count == 2 {
+          break
+        }
+      }
+      return got
+    }
+    try? await Task.sleep(nanoseconds: 30_000_000)
+    nc.post(name: seqName, object: otherObj, userInfo: ["v": 99])
+    nc.post(name: seqName, object: seqObj, userInfo: ["v": 1])
+    nc.post(name: seqName, object: seqObj, userInfo: ["v": 2])
+    nc.post(name: seqName, object: seqObj, userInfo: ["v": 3])
+    let seqVals = await seqTask.value
+    check("ce4_nc_async_seq", seqVals == [1, 2], "vals=\(seqVals)")
+
+    // 14b. Combine Publishers: NotificationCenter.Publisher & NSObject.KeyValueObservingPublisher
+    let pubName = Notification.Name("com.eden.ce4.pub")
+    let pubObj = NSObject()
+    var pubVals: [String] = []
+    let pubCancellable = nc.publisher(for: pubName, object: pubObj).sink { note in
+      if let s = note.userInfo?["s"] as? String {
+        pubVals.append(s)
+      }
+    }
+    nc.post(name: pubName, object: otherObj, userInfo: ["s": "skip"])
+    nc.post(name: pubName, object: pubObj, userInfo: ["s": "a"])
+    nc.post(name: pubName, object: pubObj, userInfo: ["s": "b"])
+    pubCancellable.cancel()
+    nc.post(name: pubName, object: pubObj, userInfo: ["s": "after"])
+
+    let kvoObj = ProbeKVOTarget()
+    var kvoPubVals: [Int] = []
+    let kvoCancellable = kvoObj.publisher(for: \.count, options: [.initial, .new]).sink { v in
+      kvoPubVals.append(v)
+    }
+    kvoObj.count = 20
+    kvoObj.count = 30
+    kvoCancellable.cancel()
+    kvoObj.count = 40
+    let pubOk = (pubVals == ["a", "b"]) && (kvoPubVals == [10, 20, 30])
+    check("ce4_combine_publishers", pubOk, "nc=\(pubVals),kvo=\(kvoPubVals)")
+
+    // 14c. Typed NotificationCenter Messages (macOS 26.0+)
+    if #available(macOS 26.0, *) {
+      let subj1 = ProbeMsgSubject(tag: "s1")
+      let subj2 = ProbeMsgSubject(tag: "s2")
+
+      let mainResult: (Bool, String) = await MainActor.run {
+        var specificCodes: [Int] = []
+        var typeCodes: [Int] = []
+        var optCodes: [Int] = []
+        var idCodes: [Int] = []
+
+        let baseMainId = NotificationCenter.BaseMessageIdentifier<ProbeMainActorMsg>()
+        let tok1 = nc.addObserver(of: subj1, for: baseMainId) { msg in
+          specificCodes.append(msg.code)
+        }
+        let tok2 = nc.addObserver(of: ProbeMsgSubject.self, for: baseMainId) { msg in
+          typeCodes.append(msg.code)
+        }
+        let optSubj: ProbeMsgSubject? = subj1
+        let tok3 = nc.addObserver(of: optSubj, for: ProbeMainActorMsg.self) { msg in
+          optCodes.append(msg.code)
+        }
+        let tok4 = nc.addObserver(of: subj1, for: ProbeMainActorMsg.self) { msg in
+          idCodes.append(msg.code)
+        }
+
+        let tokSet: Set<NotificationCenter.ObservationToken> = [tok1, tok1, tok2, tok3, tok4]
+        let tokEqOk = (tok1 == tok1) && (tok1 != tok2) && (tokSet.count == 4)
+
+        nc.post(ProbeMainActorMsg(code: 10), subject: subj1)
+        nc.post(ProbeMainActorMsg(code: 20), subject: subj2)
+        nc.removeObserver(tok1)
+        nc.removeObserver(tok2)
+        nc.removeObserver(tok3)
+        nc.removeObserver(tok4)
+        nc.post(ProbeMainActorMsg(code: 30), subject: subj1)
+
+        let ubiqNameOk = FileManager.UbiquityIdentityDidChangeMessage.name == .NSUbiquityIdentityDidChange
+        let ubiqMsg = FileManager.UbiquityIdentityDidChangeMessage.makeMessage(Notification(name: .NSUbiquityIdentityDidChange))
+        let ubiqOk = ubiqNameOk && (ubiqMsg != nil)
+
+        let ok = tokEqOk
+          && (specificCodes == [10])
+          && (typeCodes == [10, 20])
+          && (optCodes == [10])
+          && (idCodes == [10])
+          && ubiqOk
+        return (ok, "tok=\(tokEqOk),sp=\(specificCodes),ty=\(typeCodes),op=\(optCodes),id=\(idCodes),ub=\(ubiqOk)")
+      }
+
+      let asyncSem = DispatchSemaphore(value: 0)
+      let asyncLock = NSLock()
+      var asyncLabels: [String] = []
+      let baseAsyncId = NotificationCenter.BaseMessageIdentifier<ProbeAsyncMsg>()
+      let asyncTok = nc.addObserver(of: subj1, for: baseAsyncId) { msg in
+        asyncLock.lock()
+        asyncLabels.append(msg.label)
+        asyncLock.unlock()
+        asyncSem.signal()
+      }
+      nc.post(ProbeAsyncMsg(label: "hello"), subject: subj1)
+      let waited = asyncSem.wait(timeout: .now() + .seconds(5)) == .success
+      nc.removeObserver(asyncTok)
+      nc.post(ProbeAsyncMsg(label: "ignored"), subject: subj1)
+      asyncLock.lock()
+      let gotAsync = asyncLabels
+      asyncLock.unlock()
+      let asyncOk = waited && (gotAsync == ["hello"])
+
+      // Concrete system messages
+      let udNameOk = UserDefaults.DidChangeMessage.name == UserDefaults.didChangeNotification
+      let udMsg = UserDefaults.DidChangeMessage.makeMessage(Notification(name: UserDefaults.didChangeNotification))
+      let mqNameOk = NSMetadataQuery.DidFinishGatheringMessage.name == .NSMetadataQueryDidFinishGathering
+      let mqMsg = NSMetadataQuery.DidFinishGatheringMessage.makeMessage(Notification(name: .NSMetadataQueryDidFinishGathering))
+      let concreteOk = udNameOk && (udMsg != nil) && mqNameOk && (mqMsg != nil)
+
+      let typedOk = mainResult.0 && asyncOk && concreteOk
+      check("ce4_typed_messages", typedOk, "\(mainResult.1)|async=\(gotAsync)|conc=\(concreteOk)")
+    } else {
+      check("ce4_typed_messages", false, "unavailable")
+    }
   }
 }
