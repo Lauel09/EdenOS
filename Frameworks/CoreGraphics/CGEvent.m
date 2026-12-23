@@ -22,6 +22,7 @@
  */
 
 #include <TargetConditionals.h>
+#include <math.h>
 #include <stdarg.h>
 #import <CoreFoundation/CFRuntime.h>
 #import <CoreFoundation/CFMachPort.h>
@@ -45,15 +46,33 @@ struct __CGEvent {
     CGScrollEventUnit scrollUnits;
     CGEventTimestamp timestamp;
     CGEventFlags flags;
-    /* Apple stores wheel deltas as line counts; kCGScrollWheelEvent* getters
-     * scale by the source's pixels-per-line (host probe: default 10.0). */
-    double scrollLines[3];
+    /* P2-LIVE-27: Host-verified macOS scroll-wheel fields.
+     * - scrollDelta[3]: integer line delta (DeltaAxis1..3)
+     * - scrollFixedPt[3]: 16.16 fixed-point line delta (int = lines*65536, dbl = lines)
+     * - scrollPointDelta[3]: point/pixel delta (PointDeltaAxis1..3)
+     * - scrollIsContinuous: 0 for UnitLine, 1 for UnitPixel (mutable)
+     * - phase / momentum / count / instantMouser / accelerated / raw fields */
+    int64_t scrollDelta[3];
+    int64_t scrollFixedPt[3];
+    double scrollPointDelta[3];
+    int64_t scrollIsContinuous;
+    int64_t scrollPhase;
+    int64_t scrollMomentumPhase;
+    int64_t scrollMomentumOptionPhase;
+    int64_t scrollCount;
+    int64_t scrollInstantMouser;
+    int64_t scrollAccelDelta[2];
+    int64_t scrollRawDelta[2];
     double pixelsPerLine;
 };
 
 /* Apple: private sources start at the physical keyboard type reported by
  * LMGetKbdType(); 40 is the USB ANSI layout used on the reference host. */
 #define Y1_DEFAULT_KEYBOARD_TYPE 40
+#define CG_SCROLL_FIXED_SCALE 65536.0
+#define CG_SCROLL_FIXED_UNIT 65536LL
+#define CG_SCROLL_DEFAULT_PPL 10.0
+#define CG_SCROLL_SET_DELTA_PPL 8.0
 
 CFTypeID CGEventGetTypeID(void) {
     return (CFTypeID)1;
@@ -69,6 +88,8 @@ CGEventRef CGEventCreate(CGEventSourceRef source) {
         return NULL;
     ev->type = kCGEventNull;
     ev->source = source ? (CGEventSourceRef)CFRetain(source) : NULL;
+    double ppl = source ? ((struct __CGEventSource *)source)->pixelsPerLine : CG_SCROLL_DEFAULT_PPL;
+    ev->pixelsPerLine = (ppl > 0.0) ? ppl : CG_SCROLL_DEFAULT_PPL;
     return (CGEventRef)ev;
 }
 
@@ -79,6 +100,8 @@ void CGEventSetSource(CGEventRef event, CGEventSourceRef source) {
     if(ev->source)
         CFRelease(ev->source);
     ev->source = source ? (CGEventSourceRef)CFRetain(source) : NULL;
+    if(source != NULL && ((struct __CGEventSource *)source)->pixelsPerLine > 0.0)
+        ev->pixelsPerLine = ((struct __CGEventSource *)source)->pixelsPerLine;
 }
 
 CGEventSourceRef CGEventCreateSourceFromEvent(CGEventRef event) {
@@ -131,19 +154,31 @@ static CGEventRef cg_create_scroll_wheel_event_internal(CGEventSourceRef source,
         return NULL;
     ev->type = kCGEventScrollWheel;
     ev->scrollUnits = units;
-    ev->pixelsPerLine = source
-        ? ((struct __CGEventSource *)source)->pixelsPerLine : 10.0;
-    if(ev->pixelsPerLine <= 0.0)
-        ev->pixelsPerLine = 10.0;
+    ev->scrollIsContinuous = (units == kCGScrollEventUnitPixel) ? 1 : 0;
+    double ppl = source ? ((struct __CGEventSource *)source)->pixelsPerLine : CG_SCROLL_DEFAULT_PPL;
+    ev->pixelsPerLine = (ppl > 0.0) ? ppl : CG_SCROLL_DEFAULT_PPL;
 
-    /* Host probe (kCGScrollEventUnitLine, wheel1=3): DeltaAxis1=3,
-     * FixedPtDeltaAxis1=3.0, PointDeltaAxis1=30.0; Pixel wheel1=25 gives
-     * 2 / 2.5 / 25.0.  The internal representation is therefore lines. */
+    /* Host macOS probe:
+     * - UnitLine wheel1=1: Delta=1, FixedPt=65536 (1.0), Point=10 (10.0), IsContinuous=0
+     * - UnitLine wheel1=3: Delta=3, FixedPt=196608 (3.0), Point=30 (30.0), IsContinuous=0
+     * - UnitPixel wheel1=25: Delta=2, FixedPt=163840 (2.5), Point=25 (25.0), IsContinuous=1
+     * - UnitPixel wheel1=-5: Delta=-1, FixedPt=-32768 (-0.5), Point=-5 (-5.0), IsContinuous=1 */
     uint32_t active = wheelCount > 3 ? 3 : wheelCount;
     for(uint32_t i = 0; i < 3; i++) {
         int32_t v = (i < active) ? wheel[i] : 0;
-        ev->scrollLines[i] = (units == kCGScrollEventUnitLine)
-            ? (double)v : (double)v / ev->pixelsPerLine;
+        if(units == kCGScrollEventUnitLine) {
+            ev->scrollDelta[i] = (int64_t)v;
+            ev->scrollFixedPt[i] = (int64_t)v * CG_SCROLL_FIXED_UNIT;
+            ev->scrollPointDelta[i] = (double)v * ev->pixelsPerLine;
+        } else {
+            double lines = (double)v / ev->pixelsPerLine;
+            int64_t d = (int64_t)lines;
+            if(d == 0 && v != 0)
+                d = (v > 0) ? 1 : -1;
+            ev->scrollDelta[i] = d;
+            ev->scrollFixedPt[i] = (int64_t)llround(lines * CG_SCROLL_FIXED_SCALE);
+            ev->scrollPointDelta[i] = (double)v;
+        }
     }
     return (CGEventRef)ev;
 }
@@ -253,18 +288,47 @@ int64_t CGEventGetIntegerValueField(CGEventRef event, CGEventField field) {
         case kCGKeyboardEventKeyboardType:
             return Y1_DEFAULT_KEYBOARD_TYPE;
         case kCGScrollWheelEventIsContinuous:
-            return (ev->scrollUnits == kCGScrollEventUnitPixel) ? 1 : 0;
+            return ev->scrollIsContinuous ? 1 : 0;
+        case kCGScrollWheelEventScrollPhase:
+            return ev->scrollPhase;
+        case kCGScrollWheelEventMomentumPhase:
+            return ev->scrollMomentumPhase;
+        case kCGScrollWheelEventMomentumOptionPhase:
+            return ev->scrollMomentumOptionPhase;
+        case kCGScrollWheelEventScrollCount:
+            return ev->scrollCount;
+        case kCGScrollWheelEventInstantMouser:
+            return ev->scrollInstantMouser;
+        case kCGScrollWheelEventAcceleratedDeltaAxis1:
+            return ev->scrollAccelDelta[0];
+        case kCGScrollWheelEventAcceleratedDeltaAxis2:
+            return ev->scrollAccelDelta[1];
+        case kCGScrollWheelEventRawDeltaAxis1:
+            return ev->scrollRawDelta[0];
+        case kCGScrollWheelEventRawDeltaAxis2:
+            return ev->scrollRawDelta[1];
         default:
             break;
     }
     int axis = cg_scroll_axis(field);
-    if(axis >= 0) {
-        int64_t d = (int64_t)ev->scrollLines[axis];
-        if(d == 0 && ev->scrollLines[axis] != 0.0)
-            d = (ev->scrollLines[axis] > 0.0) ? 1 : -1;
-        return d;
+    if(axis < 0)
+        return 0;
+    switch(field) {
+        case kCGScrollWheelEventDeltaAxis1:
+        case kCGScrollWheelEventDeltaAxis2:
+        case kCGScrollWheelEventDeltaAxis3:
+            return ev->scrollDelta[axis];
+        case kCGScrollWheelEventFixedPtDeltaAxis1:
+        case kCGScrollWheelEventFixedPtDeltaAxis2:
+        case kCGScrollWheelEventFixedPtDeltaAxis3:
+            return ev->scrollFixedPt[axis];
+        case kCGScrollWheelEventPointDeltaAxis1:
+        case kCGScrollWheelEventPointDeltaAxis2:
+        case kCGScrollWheelEventPointDeltaAxis3:
+            return (int64_t)llround(ev->scrollPointDelta[axis]);
+        default:
+            return 0;
     }
-    return 0;
 }
 
 void CGEventSetIntegerValueField(CGEventRef event, CGEventField field, int64_t value) {
@@ -274,9 +338,40 @@ void CGEventSetIntegerValueField(CGEventRef event, CGEventField field, int64_t v
     switch(field) {
         case kCGKeyboardEventKeycode:
             ev->virtualKey = (CGKeyCode)value;
-            break;
+            return;
         case kCGKeyboardEventKeyboardType:
-            break;
+            return;
+        case kCGScrollWheelEventIsContinuous:
+            ev->scrollIsContinuous = value ? 1 : 0;
+            ev->scrollUnits = value ? kCGScrollEventUnitPixel : kCGScrollEventUnitLine;
+            return;
+        case kCGScrollWheelEventScrollPhase:
+            ev->scrollPhase = value;
+            return;
+        case kCGScrollWheelEventMomentumPhase:
+            ev->scrollMomentumPhase = value;
+            return;
+        case kCGScrollWheelEventMomentumOptionPhase:
+            ev->scrollMomentumOptionPhase = value;
+            return;
+        case kCGScrollWheelEventScrollCount:
+            ev->scrollCount = value;
+            return;
+        case kCGScrollWheelEventInstantMouser:
+            ev->scrollInstantMouser = value;
+            return;
+        case kCGScrollWheelEventAcceleratedDeltaAxis1:
+            ev->scrollAccelDelta[0] = value;
+            return;
+        case kCGScrollWheelEventAcceleratedDeltaAxis2:
+            ev->scrollAccelDelta[1] = value;
+            return;
+        case kCGScrollWheelEventRawDeltaAxis1:
+            ev->scrollRawDelta[0] = value;
+            return;
+        case kCGScrollWheelEventRawDeltaAxis2:
+            ev->scrollRawDelta[1] = value;
+            return;
         default:
             break;
     }
@@ -287,17 +382,19 @@ void CGEventSetIntegerValueField(CGEventRef event, CGEventField field, int64_t v
         case kCGScrollWheelEventDeltaAxis1:
         case kCGScrollWheelEventDeltaAxis2:
         case kCGScrollWheelEventDeltaAxis3:
-            ev->scrollLines[axis] = (double)value;
+            ev->scrollDelta[axis] = value;
+            ev->scrollFixedPt[axis] = value * CG_SCROLL_FIXED_UNIT;
+            ev->scrollPointDelta[axis] = (double)value * CG_SCROLL_SET_DELTA_PPL;
             break;
         case kCGScrollWheelEventFixedPtDeltaAxis1:
         case kCGScrollWheelEventFixedPtDeltaAxis2:
         case kCGScrollWheelEventFixedPtDeltaAxis3:
-            ev->scrollLines[axis] = value;
+            ev->scrollFixedPt[axis] = value;
             break;
         case kCGScrollWheelEventPointDeltaAxis1:
         case kCGScrollWheelEventPointDeltaAxis2:
         case kCGScrollWheelEventPointDeltaAxis3:
-            ev->scrollLines[axis] = value / ev->pixelsPerLine;
+            ev->scrollPointDelta[axis] = (double)value;
             break;
         default:
             break;
@@ -308,6 +405,30 @@ double CGEventGetDoubleValueField(CGEventRef event, CGEventField field) {
     struct __CGEvent *ev = (struct __CGEvent *)event;
     if(ev == NULL)
         return 0.0;
+    switch(field) {
+        case kCGScrollWheelEventIsContinuous:
+            return ev->scrollIsContinuous ? 1.0 : 0.0;
+        case kCGScrollWheelEventScrollPhase:
+            return (double)ev->scrollPhase;
+        case kCGScrollWheelEventMomentumPhase:
+            return (double)ev->scrollMomentumPhase;
+        case kCGScrollWheelEventMomentumOptionPhase:
+            return (double)ev->scrollMomentumOptionPhase;
+        case kCGScrollWheelEventScrollCount:
+            return (double)ev->scrollCount;
+        case kCGScrollWheelEventInstantMouser:
+            return (double)ev->scrollInstantMouser;
+        case kCGScrollWheelEventAcceleratedDeltaAxis1:
+            return (double)ev->scrollAccelDelta[0];
+        case kCGScrollWheelEventAcceleratedDeltaAxis2:
+            return (double)ev->scrollAccelDelta[1];
+        case kCGScrollWheelEventRawDeltaAxis1:
+            return (double)ev->scrollRawDelta[0];
+        case kCGScrollWheelEventRawDeltaAxis2:
+            return (double)ev->scrollRawDelta[1];
+        default:
+            break;
+    }
     int axis = cg_scroll_axis(field);
     if(axis < 0)
         return 0.0;
@@ -315,15 +436,15 @@ double CGEventGetDoubleValueField(CGEventRef event, CGEventField field) {
         case kCGScrollWheelEventDeltaAxis1:
         case kCGScrollWheelEventDeltaAxis2:
         case kCGScrollWheelEventDeltaAxis3:
-            return (double)(int64_t)ev->scrollLines[axis];
+            return (double)ev->scrollDelta[axis];
         case kCGScrollWheelEventFixedPtDeltaAxis1:
         case kCGScrollWheelEventFixedPtDeltaAxis2:
         case kCGScrollWheelEventFixedPtDeltaAxis3:
-            return ev->scrollLines[axis];
+            return (double)ev->scrollFixedPt[axis] / CG_SCROLL_FIXED_SCALE;
         case kCGScrollWheelEventPointDeltaAxis1:
         case kCGScrollWheelEventPointDeltaAxis2:
         case kCGScrollWheelEventPointDeltaAxis3:
-            return ev->scrollLines[axis] * ev->pixelsPerLine;
+            return ev->scrollPointDelta[axis];
         default:
             return 0.0;
     }
@@ -333,6 +454,41 @@ void CGEventSetDoubleValueField(CGEventRef event, CGEventField field, double val
     struct __CGEvent *ev = (struct __CGEvent *)event;
     if(ev == NULL)
         return;
+    switch(field) {
+        case kCGScrollWheelEventIsContinuous:
+            ev->scrollIsContinuous = (value != 0.0) ? 1 : 0;
+            ev->scrollUnits = (value != 0.0) ? kCGScrollEventUnitPixel : kCGScrollEventUnitLine;
+            return;
+        case kCGScrollWheelEventScrollPhase:
+            ev->scrollPhase = (int64_t)llround(value);
+            return;
+        case kCGScrollWheelEventMomentumPhase:
+            ev->scrollMomentumPhase = (int64_t)llround(value);
+            return;
+        case kCGScrollWheelEventMomentumOptionPhase:
+            ev->scrollMomentumOptionPhase = (int64_t)llround(value);
+            return;
+        case kCGScrollWheelEventScrollCount:
+            ev->scrollCount = (int64_t)llround(value);
+            return;
+        case kCGScrollWheelEventInstantMouser:
+            ev->scrollInstantMouser = (int64_t)llround(value);
+            return;
+        case kCGScrollWheelEventAcceleratedDeltaAxis1:
+            ev->scrollAccelDelta[0] = (int64_t)llround(value);
+            return;
+        case kCGScrollWheelEventAcceleratedDeltaAxis2:
+            ev->scrollAccelDelta[1] = (int64_t)llround(value);
+            return;
+        case kCGScrollWheelEventRawDeltaAxis1:
+            ev->scrollRawDelta[0] = (int64_t)llround(value);
+            return;
+        case kCGScrollWheelEventRawDeltaAxis2:
+            ev->scrollRawDelta[1] = (int64_t)llround(value);
+            return;
+        default:
+            break;
+    }
     int axis = cg_scroll_axis(field);
     if(axis < 0)
         return;
@@ -340,15 +496,19 @@ void CGEventSetDoubleValueField(CGEventRef event, CGEventField field, double val
         case kCGScrollWheelEventDeltaAxis1:
         case kCGScrollWheelEventDeltaAxis2:
         case kCGScrollWheelEventDeltaAxis3:
+            ev->scrollDelta[axis] = (int64_t)value;
+            ev->scrollFixedPt[axis] = (int64_t)llround(value * CG_SCROLL_FIXED_SCALE);
+            ev->scrollPointDelta[axis] = value * CG_SCROLL_SET_DELTA_PPL;
+            break;
         case kCGScrollWheelEventFixedPtDeltaAxis1:
         case kCGScrollWheelEventFixedPtDeltaAxis2:
         case kCGScrollWheelEventFixedPtDeltaAxis3:
-            ev->scrollLines[axis] = value;
+            ev->scrollFixedPt[axis] = (int64_t)llround(value * CG_SCROLL_FIXED_SCALE);
             break;
         case kCGScrollWheelEventPointDeltaAxis1:
         case kCGScrollWheelEventPointDeltaAxis2:
         case kCGScrollWheelEventPointDeltaAxis3:
-            ev->scrollLines[axis] = value / ev->pixelsPerLine;
+            ev->scrollPointDelta[axis] = value;
             break;
         default:
             break;
