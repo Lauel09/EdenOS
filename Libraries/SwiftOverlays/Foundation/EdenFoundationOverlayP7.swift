@@ -3,6 +3,7 @@
 // Compiled with -module-name Foundation -enable-library-evolution -import-underlying-module.
 
 @_exported import Foundation
+import Darwin
 
 @_silgen_name("eden_nsstring_from_utf8")
 private func _eden_nsstring_from_utf8(_ utf8: UnsafePointer<UInt8>, _ len: Int) -> AnyObject
@@ -832,4 +833,546 @@ extension CFError : Error {
     return ""
   }
   public var _code: Int { return _eden_nserror_code(self) }
+}
+
+// MARK: - APP-SHARED-SWIFT-FOUNDATION-1: Shared String/Localization, URL/URLResourceValues, Core Bridging & Data
+
+@_silgen_name("$s10Foundation22_convertNSErrorToErrorys0E0_pSo0C0CSgF")
+public func _convertNSErrorToError(_ error: NSError?) -> Error
+
+@_silgen_name("eden_p7_nserror_create")
+private func _eden_nserror_create(_ domain: AnyObject, _ code: Int, _ userInfo: AnyObject?) -> NSError
+
+@_silgen_name("eden_nsdata_create")
+private func _eden_nsdata_create(_ bytes: UnsafeRawPointer?, _ length: Int) -> AnyObject
+
+// MARK: _FormatSpecifiable
+
+public protocol _FormatSpecifiable : Equatable, Sendable {
+  associatedtype _Arg : CVarArg, Sendable
+  var _arg: Self._Arg { get }
+}
+
+extension Int : _FormatSpecifiable {
+  public typealias _Arg = Int64
+  public var _arg: Int64 { return Int64(self) }
+}
+
+extension Int8 : _FormatSpecifiable {
+  public typealias _Arg = Int32
+  public var _arg: Int32 { return Int32(self) }
+}
+
+extension Int16 : _FormatSpecifiable {
+  public typealias _Arg = Int32
+  public var _arg: Int32 { return Int32(self) }
+}
+
+extension Int32 : _FormatSpecifiable {
+  public typealias _Arg = Int32
+  public var _arg: Int32 { return self }
+}
+
+extension Int64 : _FormatSpecifiable {
+  public typealias _Arg = Int64
+  public var _arg: Int64 { return self }
+}
+
+extension UInt : _FormatSpecifiable {
+  public typealias _Arg = UInt64
+  public var _arg: UInt64 { return UInt64(self) }
+}
+
+extension UInt8 : _FormatSpecifiable {
+  public typealias _Arg = UInt32
+  public var _arg: UInt32 { return UInt32(self) }
+}
+
+extension UInt16 : _FormatSpecifiable {
+  public typealias _Arg = UInt32
+  public var _arg: UInt32 { return UInt32(self) }
+}
+
+extension UInt32 : _FormatSpecifiable {
+  public typealias _Arg = UInt32
+  public var _arg: UInt32 { return self }
+}
+
+extension UInt64 : _FormatSpecifiable {
+  public typealias _Arg = UInt64
+  public var _arg: UInt64 { return self }
+}
+
+extension Float : _FormatSpecifiable {
+  public typealias _Arg = Double
+  public var _arg: Double { return Double(self) }
+}
+
+extension Double : _FormatSpecifiable {
+  public typealias _Arg = Double
+  public var _arg: Double { return self }
+}
+
+// MARK: String.LocalizationValue & String Initializers
+
+private func _eden_static_string_to_string(_ s: StaticString) -> String {
+  if s.hasPointerRepresentation {
+    if s.utf8CodeUnitCount == 0 { return "" }
+    return String(decoding: UnsafeBufferPointer(start: s.utf8Start, count: s.utf8CodeUnitCount), as: UTF8.self)
+  }
+  return String(s.unicodeScalar)
+}
+
+private func _eden_escape_percent(_ s: String) -> String {
+  if !s.contains("%") { return s }
+  var out = ""
+  out.reserveCapacity(s.count + 4)
+  for ch in s {
+    if ch == "%" {
+      out.append("%%")
+    } else {
+      out.append(ch)
+    }
+  }
+  return out
+}
+
+extension String {
+  public struct LocalizationValue : Equatable, ExpressibleByStringInterpolation {
+    internal enum _Arg : Equatable {
+      case string(String)
+      case int64(Int64)
+      case uint64(UInt64)
+      case int32(Int32)
+      case uint32(UInt32)
+      case double(Double)
+
+      var cVarArg: CVarArg {
+        switch self {
+        case .string(let s): return s
+        case .int64(let v): return v
+        case .uint64(let v): return v
+        case .int32(let v): return v
+        case .uint32(let v): return v
+        case .double(let v): return v
+        }
+      }
+    }
+
+    internal var _key: String
+    internal var _arguments: [_Arg]
+
+    public init(_ value: String) {
+      self._key = value
+      self._arguments = []
+    }
+
+    public init(stringLiteral value: String) {
+      self._key = value
+      self._arguments = []
+    }
+
+    public init(stringInterpolation: StringInterpolation) {
+      self._key = stringInterpolation._key
+      self._arguments = stringInterpolation._arguments
+    }
+
+    public struct StringInterpolation : StringInterpolationProtocol {
+      internal var _key: String
+      internal var _arguments: [_Arg]
+
+      public init(literalCapacity: Int, interpolationCount: Int) {
+        self._key = ""
+        self._key.reserveCapacity(Swift.max(0, literalCapacity))
+        self._arguments = []
+        self._arguments.reserveCapacity(Swift.max(0, interpolationCount))
+      }
+
+      public mutating func appendLiteral(_ literal: String) {
+        self._key.append(_eden_escape_percent(literal))
+      }
+
+      public mutating func appendInterpolation(_ string: String) {
+        self._key.append("%@")
+        self._arguments.append(.string(string))
+      }
+
+      public mutating func appendInterpolation<T>(_ value: T, specifier: String) where T : _FormatSpecifiable {
+        self._key.append(specifier)
+        let a = value._arg
+        if let v = a as? Int64 {
+          self._arguments.append(.int64(v))
+        } else if let v = a as? UInt64 {
+          self._arguments.append(.uint64(v))
+        } else if let v = a as? Int32 {
+          self._arguments.append(.int32(v))
+        } else if let v = a as? UInt32 {
+          self._arguments.append(.uint32(v))
+        } else if let v = a as? Double {
+          self._arguments.append(.double(v))
+        } else if let v = a as? Float {
+          self._arguments.append(.double(Double(v)))
+        } else if let v = a as? Int {
+          self._arguments.append(.int64(Int64(v)))
+        } else if let v = a as? UInt {
+          self._arguments.append(.uint64(UInt64(v)))
+        } else {
+          self._arguments.append(.string(String(describing: value)))
+        }
+      }
+    }
+  }
+
+  public init(format: __shared String, _ arguments: CVarArg...) {
+    let ns = withVaList(arguments) { va in
+      NSString(format: format, arguments: va)
+    }
+    self = _eden_read_nsstring(ns)
+  }
+
+  public init(utf16CodeUnits: UnsafePointer<unichar>, count: Int) {
+    if count <= 0 {
+      self = ""
+    } else {
+      self = String(decoding: UnsafeBufferPointer(start: utf16CodeUnits, count: count), as: UTF16.self)
+    }
+  }
+
+  public init(_ cocoaString: NSString) {
+    self = _eden_read_nsstring(cocoaString)
+  }
+
+  @_silgen_name("$sSS10FoundationE9localized12defaultValue5table6bundle6locale7commentSSs12StaticStringV_SSAAE012LocalizationD0VSSSgSo8NSBundleCSgAA6LocaleVAISgtcfC")
+  public static func _eden_init_localized(
+    _ key: StaticString,
+    defaultValue: String.LocalizationValue,
+    table: String?,
+    bundle: Bundle?,
+    localePtr: UnsafeMutableRawPointer,
+    comment: StaticString?
+  ) -> String {
+    _ = comment
+    defer { _eden_destroy_locale(localePtr) }
+    let keyStr = _eden_static_string_to_string(key)
+    let targetBundle = bundle ?? Bundle.main
+    let resolved = targetBundle.localizedString(forKey: keyStr, value: defaultValue._key, table: table)
+    if defaultValue._arguments.isEmpty {
+      return resolved
+    }
+    let cArgs: [CVarArg] = defaultValue._arguments.map { $0.cVarArg }
+    let ns = withVaList(cArgs) { va in
+      NSString(format: resolved, arguments: va)
+    }
+    return _eden_read_nsstring(ns)
+  }
+}
+
+// MARK: Resilient FoundationEssentials ABI Proxies (UUID, Locale, TimeZone, URL, Data)
+
+@_silgen_name("$s10Foundation6LocaleVMa")
+private func _eden_fe_locale_metadata(_ request: Int) -> UnsafeRawPointer
+
+@_silgen_name("$s10Foundation3URLVMa")
+private func _eden_fe_url_metadata(_ request: Int) -> UnsafeRawPointer
+
+private typealias _EdenVWTDestroyFn = @convention(c) (UnsafeMutableRawPointer, UnsafeRawPointer) -> Void
+private typealias _EdenVWTGetEnumTagSinglePayloadFn = @convention(c) (UnsafeRawPointer, UInt32, UnsafeRawPointer) -> UInt32
+
+private func _eden_destroy_locale(_ ptr: UnsafeMutableRawPointer) {
+  let meta = _eden_fe_locale_metadata(0)
+  let vwt = meta.load(fromByteOffset: -8, as: UnsafeRawPointer.self)
+  let destroy = unsafeBitCast(vwt.load(fromByteOffset: 8, as: UnsafeRawPointer.self), to: _EdenVWTDestroyFn.self)
+  destroy(ptr, meta)
+}
+
+private func _eden_optional_url_is_some(_ ptr: UnsafeRawPointer) -> Bool {
+  let meta = _eden_fe_url_metadata(0)
+  let vwt = meta.load(fromByteOffset: -8, as: UnsafeRawPointer.self)
+  let getTag = unsafeBitCast(
+    vwt.load(fromByteOffset: 48, as: UnsafeRawPointer.self),
+    to: _EdenVWTGetEnumTagSinglePayloadFn.self
+  )
+  return getTag(ptr, 1, meta) == 0
+}
+
+@frozen
+public struct _EdenDataRaw {
+  internal var _w0: UInt64
+  internal var _w1: UInt64
+
+  @_silgen_name("$s10Foundation4DataV5countSivg")
+  internal func _fe_count() -> Int
+
+  @_silgen_name("$s10Foundation4DataV9copyBytes2to5countySpys5UInt8VG_SitF")
+  internal func _fe_copyBytes(to pointer: UnsafeMutablePointer<UInt8>, count: Int)
+
+  @_silgen_name("$s10Foundation4DataV13base64Encoded7optionsACSgSSh_AC21Base64DecodingOptionsVtcfC")
+  internal static func _fe_init_base64Encoded(
+    _ base64String: __shared String,
+    _ options: UnsafePointer<UInt>
+  ) -> _EdenDataRaw
+
+  @_silgen_name("$s10Foundation4DataV13base64Encoded7optionsACSgSSh_So27NSDataBase64DecodingOptionsVtcfC")
+  public static func _eden_init_base64Encoded(
+    _ base64String: __shared String,
+    options: NSData.Base64DecodingOptions
+  ) -> _EdenDataRaw {
+    var rawOpts = options.rawValue
+    return withUnsafePointer(to: &rawOpts) { ptr in
+      _EdenDataRaw._fe_init_base64Encoded(base64String, ptr)
+    }
+  }
+}
+
+public struct _EdenResilientProxy {
+  internal var _w0: UInt64 = 0
+  internal var _w1: UInt64 = 0
+}
+
+extension _EdenResilientProxy {
+  @_silgen_name("$s10Foundation4UUIDV10uuidStringSSvg")
+  internal func _fe_uuidString() -> String
+
+  @_silgen_name("$s10Foundation4UUIDV19_bridgeToObjectiveCSo6NSUUIDCyF")
+  public func _eden_uuid_bridgeToObjectiveC() -> NSUUID {
+    let s = self._fe_uuidString()
+    return NSUUID(uuidString: s) ?? NSUUID()
+  }
+
+  @_silgen_name("$s10Foundation6LocaleV10identifierSSvg")
+  internal func _fe_locale_identifier() -> String
+
+  @_silgen_name("$s10Foundation6LocaleV19_bridgeToObjectiveCSo8NSLocaleCyF")
+  public func _eden_locale_bridgeToObjectiveC() -> NSLocale {
+    let id = self._fe_locale_identifier()
+    return NSLocale(localeIdentifier: id)
+  }
+
+  @_silgen_name("$s10Foundation8TimeZoneV10identifierSSvg")
+  internal func _fe_tz_identifier() -> String
+
+  @_silgen_name("$s10Foundation8TimeZoneV19_bridgeToObjectiveCSo06NSTimeC0CyF")
+  public func _eden_tz_bridgeToObjectiveC() -> NSTimeZone {
+    let id = self._fe_tz_identifier()
+    if let tz = NSTimeZone(name: id) {
+      return tz
+    }
+    return NSTimeZone(forSecondsFromGMT: 0)
+  }
+}
+
+// MARK: URLResourceValues & URL Overlay Methods
+
+public struct URLResourceValues {
+  public var allValues: [URLResourceKey : Any]
+
+  public init() {
+    self.allValues = [:]
+  }
+
+  internal init(_ values: [URLResourceKey : Any]) {
+    self.allValues = values
+  }
+
+  public var isDirectory: Bool? {
+    if let b = allValues[.isDirectoryKey] as? Bool { return b }
+    if let n = allValues[.isDirectoryKey] as? NSNumber { return n.boolValue }
+    return nil
+  }
+
+  public var isSymbolicLink: Bool? {
+    if let b = allValues[.isSymbolicLinkKey] as? Bool { return b }
+    if let n = allValues[.isSymbolicLinkKey] as? NSNumber { return n.boolValue }
+    return nil
+  }
+
+  public var fileSize: Int? {
+    if let i = allValues[.fileSizeKey] as? Int { return i }
+    if let n = allValues[.fileSizeKey] as? NSNumber { return n.intValue }
+    return nil
+  }
+}
+
+extension _EdenResilientProxy {
+  @_silgen_name("$s10Foundation3URLV4pathSSvg")
+  internal func _fe_path() -> String
+
+  @_silgen_name("$s10Foundation3URLV14absoluteStringSSvg")
+  internal func _fe_absoluteString() -> String
+
+  @_silgen_name("$s10Foundation3URLV15fileURLWithPathACSSh_tcfC")
+  internal static func _fe_init_fileURLWithPath(_ path: __shared String) -> _EdenResilientProxy
+
+  @_silgen_name("$s10Foundation3URLV15fileURLWithPath11isDirectoryACSSh_SbtcfC")
+  internal static func _fe_init_fileURLWithPath(_ path: __shared String, isDirectory: Bool) -> _EdenResilientProxy
+
+  internal func _toNSURL() -> NSURL {
+    let abs = self._fe_absoluteString()
+    if abs.hasPrefix("file:") {
+      let p = self._fe_path()
+      return NSURL(fileURLWithPath: p)
+    }
+    if let u = NSURL(string: abs) {
+      return u
+    }
+    return NSURL(fileURLWithPath: self._fe_path())
+  }
+
+  @_silgen_name("$s10Foundation3URLV24checkResourceIsReachableSbyKF")
+  public func _eden_checkResourceIsReachable() throws -> Bool {
+    let nsurl = self._toNSURL()
+    var err: NSError? = nil
+    if nsurl.checkResourceIsReachableAndReturnError(&err) {
+      return true
+    }
+    throw err ?? _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), NSFileReadUnknownError, nil)
+  }
+
+  @_silgen_name("$s10Foundation3URLV14resourceValues7forKeysAA011URLResourceD0VShySo16NSURLResourceKeyaG_tKF")
+  public func _eden_resourceValues(forKeys keys: Set<URLResourceKey>) throws -> URLResourceValues {
+    let abs = self._fe_absoluteString()
+    if !abs.hasPrefix("file:") {
+      throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), NSFileReadUnsupportedSchemeError, nil)
+    }
+    let p = self._fe_path()
+    var st = stat()
+    if lstat(p, &st) != 0 {
+      let e = errno
+      let code: Int
+      if e == ENOENT || e == ENOTDIR {
+        code = NSFileReadNoSuchFileError
+      } else if e == EACCES || e == EPERM {
+        code = NSFileReadNoPermissionError
+      } else {
+        code = NSFileReadUnknownError
+      }
+      throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), code, nil)
+    }
+    let fmt = st.st_mode & S_IFMT
+    var result: [URLResourceKey : Any] = [:]
+    result.reserveCapacity(keys.count)
+    var cachedNSURL: NSURL? = nil
+    for key in keys {
+      if key == .isDirectoryKey {
+        result[key] = (fmt == S_IFDIR)
+      } else if key == .isSymbolicLinkKey {
+        result[key] = (fmt == S_IFLNK)
+      } else if key == .isRegularFileKey {
+        result[key] = (fmt == S_IFREG)
+      } else if key == .fileSizeKey {
+        if fmt == S_IFREG || fmt == S_IFLNK {
+          result[key] = Int(st.st_size)
+        }
+      } else {
+        let u = cachedNSURL ?? NSURL(fileURLWithPath: p)
+        cachedNSURL = u
+        var val: AnyObject? = nil
+        if (try? u.getResourceValue(&val, forKey: key)) != nil, let v = val {
+          result[key] = v
+        }
+      }
+    }
+    return URLResourceValues(result)
+  }
+
+  @_silgen_name("$s10Foundation3URLV21resolvingBookmarkData7options10relativeTo08bookmarkE7IsStaleAcA0E0Vh_So30NSURLBookmarkResolutionOptionsVACSghSbztKcfC")
+  public static func _eden_init_resolvingBookmarkData(
+    _ data: __shared _EdenDataRaw,
+    options: NSURL.BookmarkResolutionOptions,
+    relativeTo relativePtr: UnsafeRawPointer,
+    bookmarkDataIsStale: inout Bool
+  ) throws -> _EdenResilientProxy {
+    let count = data._fe_count()
+    let nsData: NSData
+    if count <= 0 {
+      var zero: UInt8 = 0
+      nsData = _eden_nsdata_create(&zero, 0) as! NSData
+    } else {
+      var buf = [UInt8](repeating: 0, count: count)
+      buf.withUnsafeMutableBufferPointer { ptr in
+        data._fe_copyBytes(to: ptr.baseAddress!, count: count)
+      }
+      nsData = buf.withUnsafeBytes { raw in
+        _eden_nsdata_create(raw.baseAddress, count) as! NSData
+      }
+    }
+
+    var nsRelative: NSURL? = nil
+    if _eden_optional_url_is_some(relativePtr) {
+      let relProxy = relativePtr.assumingMemoryBound(to: _EdenResilientProxy.self).pointee
+      nsRelative = relProxy._toNSURL()
+    }
+
+    var staleObjC: ObjCBool = false
+    var errUnmanaged: Unmanaged<NSError>? = nil
+    typealias _ResolveBookmarkFn = @convention(c) (
+      AnyObject,
+      Selector,
+      NSData,
+      UInt,
+      NSURL?,
+      UnsafeMutablePointer<ObjCBool>,
+      UnsafeMutablePointer<Unmanaged<NSError>?>
+    ) -> Unmanaged<NSURL>?
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else {
+      throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), NSFileReadUnknownError, nil)
+    }
+    let fn = unsafeBitCast(sym, to: _ResolveBookmarkFn.self)
+    let sel = NSSelectorFromString("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:")
+    guard let resolvedUnmanaged = fn(NSURL.self, sel, nsData, options.rawValue, nsRelative, &staleObjC, &errUnmanaged) else {
+      if let e = errUnmanaged?.takeUnretainedValue() {
+        let dom = _eden_nserror_domain(e).map { _eden_read_nsstring($0) } ?? NSCocoaErrorDomain
+        let code = _eden_nserror_code(e)
+        if dom == NSCocoaErrorDomain && code == 3840 {
+          throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), NSFileReadCorruptFileError, nil)
+        }
+        throw e
+      }
+      throw _eden_nserror_create(_eden_make_nsstring(NSCocoaErrorDomain), NSFileReadCorruptFileError, nil)
+    }
+    let resolved = resolvedUnmanaged.takeUnretainedValue()
+    bookmarkDataIsStale = staleObjC.boolValue
+    let path = resolved.path ?? "/"
+    var st = stat()
+    let isDir = (lstat(path, &st) == 0) && ((st.st_mode & S_IFMT) == S_IFDIR)
+    return _EdenResilientProxy._fe_init_fileURLWithPath(path, isDirectory: isDir)
+  }
+}
+
+// MARK: Dictionary._conditionallyBridgeFromObjectiveC & _convertErrorToNSError
+
+extension Dictionary {
+  public static func _conditionallyBridgeFromObjectiveC(
+    _ x: NSDictionary,
+    result: inout [Key : Value]?
+  ) -> Bool {
+    guard let keysArr = _eden_nsdict_all_keys(x) else {
+      result = [:]
+      return true
+    }
+    let count = _eden_nsarray_count(keysArr)
+    var dict: [Key : Value] = [:]
+    dict.reserveCapacity(count)
+    for i in 0..<count {
+      guard let kObj = _eden_nsarray_object_at(keysArr, i),
+            let vObj = _eden_nsdict_object_for_key(x, kObj) else {
+        continue
+      }
+      guard let k = kObj as? Key, let v = vObj as? Value else {
+        result = nil
+        return false
+      }
+      dict[k] = v
+    }
+    result = dict
+    return true
+  }
+}
+
+public func _convertErrorToNSError(_ error: Error) -> NSError {
+  if let ns = (error as Any) as? NSError {
+    return ns
+  }
+  let dom = _eden_make_nsstring(error._domain)
+  return _eden_nserror_create(dom, error._code, error._userInfo)
 }

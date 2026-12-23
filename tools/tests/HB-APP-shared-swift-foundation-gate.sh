@@ -1,0 +1,381 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# HB-APP-shared-swift-foundation-gate.sh
+# Differential parity gate for APP-SHARED-SWIFT-FOUNDATION-1:
+#   - Verifies all 25 shared Foundation Swift overlay ABI symbols required by
+#     both iterm2 3.7.10 and coteditor 7.2.1 are exported on arm64 & amd64
+#   - Host macOS oracle + EdenOS arm64 HVF differential parity probe
+#   - Static app audits for iterm2 & coteditor
+#
+# Usage:
+#   sh tools/tests/HB-APP-shared-swift-foundation-gate.sh [--arch arm64] [--host-only] [--guest]
+
+set -eu
+
+run_guest_gate() {
+    PROBE="${PROBE:-/usr/local/bin/HB-APP-SHARED-SWIFT-FOUNDATION-probe}"
+    OUT="/tmp/hb-app-shared-swift-foundation.out"
+    ERR="/tmp/hb-app-shared-swift-foundation.err"
+
+    if [ ! -x "$PROBE" ]; then
+        echo "HB-APP-SHARED-SWIFT-FOUNDATION-FAIL reason=missing_probe path=$PROBE"
+        exit 1
+    fi
+
+    RC=0
+    TMPDIR=/tmp "$PROBE" >"$OUT" 2>"$ERR" || RC=$?
+    cat "$OUT"
+    if [ -s "$ERR" ]; then
+        echo "--- PROBE STDERR ---"
+        cat "$ERR"
+    fi
+
+    CRASHES=0
+    if [ -d /Library/Logs/DiagnosticReports ]; then
+        CRASHES=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -cE 'HB-APP-SHARED-SWIFT-FOUNDATION|\.crash$|\.ips$' || true)
+    fi
+
+    if [ "$RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$OUT" || ! grep -q "^HB-APP-SHARED-SWIFT-FOUNDATION-PROBE-DONE$" "$OUT"; then
+        echo "HB-APP-SHARED-SWIFT-FOUNDATION-FAIL reason=probe_failed rc=$RC crashes=$CRASHES"
+        exit 1
+    fi
+    if [ "$CRASHES" -ne 0 ]; then
+        echo "HB-APP-SHARED-SWIFT-FOUNDATION-FAIL reason=reportcrash_corpses crashes=$CRASHES"
+        exit 1
+    fi
+
+    echo "HB-APP-SHARED-SWIFT-FOUNDATION-PASS fails=0 crashes=0"
+    exit 0
+}
+
+for arg in "$@"; do
+    if [ "$arg" = "--guest" ]; then
+        run_guest_gate
+    fi
+done
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+. "$SCRIPT_DIR/lib/gate-common.sh"
+
+GATE_OUT_DEFAULT="/tmp/eden-app-shared-swift-foundation"
+GATE_OUT="${GATE_OUT:-$GATE_OUT_DEFAULT}"
+gate_init "APP-SHARED-SWIFT-FOUNDATION-1" "$@"
+
+PROBE_SRC="$GATE_ROOT/tools/tests/apitests/foundation/app_shared_swift_foundation_test.swift"
+HOST_OUT="$GATE_OUT/host.out"
+HOST_SDK=$(xcrun --show-sdk-path)
+HOST_ARCH=$(uname -m)
+
+[ -f "$PROBE_SRC" ] || gate_die "Missing probe source: $PROBE_SRC"
+
+# 1. Host macOS ground-truth oracle
+gate_info "Compiling & running host macOS differential oracle (${HOST_ARCH}-apple-macosx15.0)"
+HOST_BIN="$GATE_OUT/host-probe"
+xcrun swiftc -O -parse-as-library -target "${HOST_ARCH}-apple-macosx15.0" -sdk "$HOST_SDK" \
+    "$PROBE_SRC" -o "$HOST_BIN"
+"$HOST_BIN" > "$HOST_OUT"
+cat "$HOST_OUT"
+grep -q "^FAILS=0$" "$HOST_OUT" || gate_die "Host oracle reported non-zero FAILS"
+grep -q "^HB-APP-SHARED-SWIFT-FOUNDATION-PROBE-DONE$" "$HOST_OUT" || gate_die "Host oracle missing DONE marker"
+gate_info "Host macOS oracle PASS"
+
+if [ "$GATE_HOST_ONLY" = "1" ]; then
+    gate_info "Host-only pass complete"
+    exit 0
+fi
+
+verify_25_symbols() {
+    _check_arch="$1"
+    _fw="$2"
+    _swift_lib="$3"
+    gate_verify_bin "$_check_arch" "$_fw"
+    gate_verify_bin "$_check_arch" "$_swift_lib"
+    _sym_miss=0
+    for _sym in \
+        '_$sSS10FoundationE17LocalizationValueVMa' \
+        '_$sSS10FoundationE17LocalizationValueV13stringLiteralACSS_tcfC' \
+        '_$sSS10FoundationE17LocalizationValueV19stringInterpolationA2C06StringE0V_tcfC' \
+        '_$sSS10FoundationE17LocalizationValueV19StringInterpolationVMa' \
+        '_$sSS10FoundationE17LocalizationValueV19StringInterpolationV15literalCapacity18interpolationCountAESi_SitcfC' \
+        '_$sSS10FoundationE17LocalizationValueV19StringInterpolationV13appendLiteralyySSF' \
+        '_$sSS10FoundationE17LocalizationValueV19StringInterpolationV06appendE0yySSF' \
+        '_$sSS10FoundationE17LocalizationValueV19StringInterpolationV06appendE0_9specifieryx_SStAA18_FormatSpecifiableRzlF' \
+        '_$sSS10FoundationE9localized12defaultValue5table6bundle6locale7commentSSs12StaticStringV_SSAAE012LocalizationD0VSSSgSo8NSBundleCSgAA6LocaleVAISgtcfC' \
+        '_$sSS10FoundationE6format_S2Sh_s7CVarArg_pdtcfC' \
+        '_$sSS10FoundationE14utf16CodeUnits5countSSSPys6UInt16VG_SitcfC' \
+        '_$sSS10FoundationEySSSo8NSStringCcfC' \
+        '_$s10Foundation17URLResourceValuesVMa' \
+        '_$s10Foundation17URLResourceValuesV11isDirectorySbSgvg' \
+        '_$s10Foundation17URLResourceValuesV14isSymbolicLinkSbSgvg' \
+        '_$s10Foundation17URLResourceValuesV8fileSizeSiSgvg' \
+        '_$s10Foundation3URLV14resourceValues7forKeysAA011URLResourceD0VShySo16NSURLResourceKeyaG_tKF' \
+        '_$s10Foundation3URLV24checkResourceIsReachableSbyKF' \
+        '_$s10Foundation3URLV21resolvingBookmarkData7options10relativeTo08bookmarkE7IsStaleAcA0E0Vh_So30NSURLBookmarkResolutionOptionsVACSghSbztKcfC' \
+        '_$s10Foundation4DataV13base64Encoded7optionsACSgSSh_So27NSDataBase64DecodingOptionsVtcfC' \
+        '_$s10Foundation4UUIDV19_bridgeToObjectiveCSo6NSUUIDCyF' \
+        '_$s10Foundation6LocaleV19_bridgeToObjectiveCSo8NSLocaleCyF' \
+        '_$s10Foundation8TimeZoneV19_bridgeToObjectiveCSo06NSTimeC0CyF' \
+        '_$sSD10FoundationE34_conditionallyBridgeFromObjectiveC_6resultSbSo12NSDictionaryC_SDyxq_GSgztFZ' \
+        '_$s10Foundation22_convertErrorToNSErrorySo0E0Cs0C0_pF'
+    do
+        if ! nm -gU "$_fw" | grep -qF " ${_sym}"; then
+            gate_info "[$_check_arch] MISSING symbol: $_sym"
+            _sym_miss=$((_sym_miss + 1))
+        fi
+    done
+    [ "$_sym_miss" -eq 0 ] || gate_die "[$_check_arch] Missing $_sym_miss target symbols in $_fw"
+    gate_info "[$_check_arch] All 25 target symbols exported in $_fw"
+}
+
+find_qemu() {
+    _bin="$1"
+    if command -v "$_bin" >/dev/null 2>&1; then
+        command -v "$_bin"
+        return 0
+    fi
+    _brew_prefix=""
+    if command -v brew >/dev/null 2>&1; then
+        _brew_prefix=$(brew --prefix 2>/dev/null || true)
+    fi
+    for _dir in ${_brew_prefix:+"$_brew_prefix/bin"} /usr/local/bin /usr/bin; do
+        if [ -x "$_dir/$_bin" ]; then
+            echo "$_dir/$_bin"
+            return 0
+        fi
+    done
+    gate_die "QEMU binary not found: $_bin"
+}
+
+find_edk2() {
+    _fd="$1"
+    _brew_prefix=""
+    if command -v brew >/dev/null 2>&1; then
+        _brew_prefix=$(brew --prefix 2>/dev/null || true)
+    fi
+    for _dir in ${_brew_prefix:+"$_brew_prefix/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
+        if [ -f "$_dir/$_fd" ]; then
+            echo "$_dir/$_fd"
+            return 0
+        fi
+    done
+    gate_die "EDK2 firmware not found: $_fd"
+}
+
+run_qemu_probe() {
+    _arch="$1"
+    _esp="$2"
+    _hfs="$3"
+    _outdir="$4"
+    _timeout="$5"
+    _serial="$_outdir/serial.log"
+    _clean="$_outdir/serial.clean.log"
+    _qerr="$_outdir/qemu.stderr"
+    _eden_out="$_outdir/eden.out"
+
+    if [ "$_arch" = "arm64" ]; then
+        _qemu=$(find_qemu qemu-system-aarch64)
+        _bios=$(find_edk2 edk2-aarch64-code.fd)
+    else
+        _qemu=$(find_qemu qemu-system-x86_64)
+        _bios=$(find_edk2 edk2-x86_64-code.fd)
+    fi
+
+    /usr/bin/python3 - "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" "$_serial" "$_clean" "$_qerr" "$_eden_out" "$_timeout" <<'PY'
+import os, re, select, subprocess, sys, time
+
+arch, qemu, bios, esp, hfs, serial_path, clean_path, qerr_path, eden_out_path, timeout_s = sys.argv[1:11]
+timeout = float(timeout_s)
+
+if arch == "arm64":
+    cmd = [
+        qemu,
+        "-M", "virt,gic-version=3,highmem=on",
+        "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
+        "-bios", bios,
+        "-drive", f"if=none,id=esp,format=raw,file={esp}",
+        "-device", "virtio-blk-device,drive=esp",
+        "-device", "ahci,id=ahci0",
+        "-drive", f"if=none,id=root,format=raw,file={hfs}",
+        "-device", "ide-hd,drive=root,bus=ahci0.0",
+        "-device", "virtio-rng-device",
+        "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot",
+        "-serial", "stdio",
+    ]
+else:
+    cmd = [
+        qemu,
+        "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-accel", "tcg",
+        "-device", "virtio-rng-pci",
+        "-drive", f"file={esp},format=raw,file.locking=off",
+        "-drive", f"file={hfs},format=raw,file.locking=off",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={bios}",
+        "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot", "-no-shutdown",
+        "-serial", "stdio",
+    ]
+
+guest_cmds = [
+    "sh /usr/local/bin/HB-APP-shared-swift-foundation-gate.sh --guest",
+    "echo APP_SHARED_FDN_END_RC=$?",
+]
+
+errf = open(qerr_path, "wb")
+proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf)
+raw = bytearray()
+logged_in = False
+sent_cmds = False
+login_pos = 0
+start = time.monotonic()
+done = False
+end_re = re.compile(r"APP_SHARED_FDN_END_RC=(\d+)")
+
+try:
+    while time.monotonic() - start < timeout:
+        r, _, _ = select.select([proc.stdout], [], [], 0.25)
+        if r:
+            chunk = os.read(proc.stdout.fileno(), 8192)
+            if not chunk:
+                break
+            raw.extend(chunk)
+            text = raw.decode("utf-8", "ignore")
+            if not logged_in and ("login:" in text[-500:]):
+                logged_in = True
+                login_pos = len(text)
+                proc.stdin.write(b"root\n")
+                proc.stdin.flush()
+                time.sleep(0.5)
+            elif logged_in and not sent_cmds and ("root@localhost" in text[login_pos:] or "~ #" in text[login_pos:] or "~#" in text[login_pos:]):
+                sent_cmds = True
+                time.sleep(0.8)
+                for c in guest_cmds:
+                    proc.stdin.write((c + "\n").encode("utf-8"))
+                    proc.stdin.flush()
+                    time.sleep(0.3)
+            if sent_cmds and end_re.search(text):
+                time.sleep(0.3)
+                done = True
+                break
+        if proc.poll() is not None:
+            break
+finally:
+    try:
+        proc.terminate()
+        proc.wait(timeout=5)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    errf.close()
+
+with open(serial_path, "wb") as f:
+    f.write(raw)
+
+clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw.decode("utf-8", "ignore")).replace("\r", "")
+with open(clean_path, "w") as f:
+    f.write(clean)
+
+probe_lines = []
+for line in clean.splitlines():
+    if line.startswith(("CHECK ", "CHECKS=", "FAILS=", "HB-APP-SHARED-SWIFT-FOUNDATION-PROBE-DONE")):
+        probe_lines.append(line)
+        if line == "HB-APP-SHARED-SWIFT-FOUNDATION-PROBE-DONE":
+            break
+with open(eden_out_path, "w") as f:
+    f.write("\n".join(probe_lines) + "\n")
+
+elapsed = time.monotonic() - start
+for line in probe_lines:
+    print(f"  [{arch}] {line}")
+
+if not done:
+    print(f"HB-APP-SHARED-SWIFT-FOUNDATION-GATE-FAIL [{arch}] reason=timeout elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
+    sys.exit(1)
+if "HB-APP-SHARED-SWIFT-FOUNDATION-PASS" not in clean or "APP_SHARED_FDN_END_RC=0" not in clean:
+    print(f"HB-APP-SHARED-SWIFT-FOUNDATION-GATE-FAIL [{arch}] reason=runtime_failure elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
+    sys.exit(1)
+
+print(f"HB-APP-SHARED-SWIFT-FOUNDATION-QEMU-PASS [{arch}] elapsed={elapsed:.1f}s log={clean_path}")
+PY
+}
+
+# Verify dual-arch symbol exports + binary hygiene on both arm64 & amd64 sysroots when present
+for _static_arch in arm64 amd64; do
+    _sroot="$GATE_BUILD/sysroot-$_static_arch"
+    _sfw="$_sroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    _slib="$_sroot/usr/lib/swift/libswiftFoundation.dylib"
+    if [ -f "$_sfw" ] && [ -f "$_slib" ]; then
+        verify_25_symbols "$_static_arch" "$_sfw" "$_slib"
+    fi
+done
+
+run_arch() {
+    _arch="$1"
+    gate_arch_vars "$_arch"
+
+    _outdir="$GATE_OUT/$_arch"
+    mkdir -p "$_outdir"
+    _probe_bin="$_outdir/HB-APP-SHARED-SWIFT-FOUNDATION-probe"
+    _fdn_fw="$EDEN_SYSROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    _swift_fdn="$EDEN_SYSROOT/usr/lib/swift/libswiftFoundation.dylib"
+
+    verify_25_symbols "$_arch" "$_fdn_fw" "$_swift_fdn"
+
+    gate_info "[$_arch] Cross-compiling stock-SDK Swift probe binary"
+    _swift_target="arm64-apple-macosx15.0"
+    _swift_extra=""
+    if [ "$_arch" = "amd64" ]; then
+        _swift_target="x86_64-apple-macosx15.0"
+        _swift_extra="-Xcc -mno-avx -Xcc -mno-avx2"
+    fi
+    xcrun swiftc -O -parse-as-library -target "$_swift_target" -sdk "$HOST_SDK" $_swift_extra \
+        "$PROBE_SRC" -o "$_probe_bin"
+    gate_verify_bin "$_arch" "$_probe_bin"
+
+    gate_info "[$_arch] Staging probe & guest runner into $EDEN_SYSROOT"
+    gate_acquire_lock
+    mkdir -p "$EDEN_SYSROOT/usr/local/bin"
+    cp -f "$_probe_bin" "$EDEN_SYSROOT/usr/local/bin/HB-APP-SHARED-SWIFT-FOUNDATION-probe"
+    cp -f "$SCRIPT_DIR/HB-APP-shared-swift-foundation-gate.sh" "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-swift-foundation-gate.sh"
+    chmod +x \
+        "$EDEN_SYSROOT/usr/local/bin/HB-APP-SHARED-SWIFT-FOUNDATION-probe" \
+        "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-swift-foundation-gate.sh"
+
+    _mkarch="$_arch"
+    [ "$_arch" = "amd64" ] && _mkarch="x86_64"
+    _timeout=180
+    [ "$_arch" = "amd64" ] && _timeout=360
+
+    gate_info "[$_arch] Building cold boot image"
+    if [ "$_arch" = "arm64" ]; then
+        sh "$GATE_ROOT/tools/mkimage.sh" --arch "$_mkarch" --format real \
+            --root "$EDEN_SYSROOT" --boot-args "serial=3" \
+            -o "$_outdir/gate.img" --verify > "$_outdir/mkimage.log" 2>&1
+    else
+        sh "$GATE_ROOT/tools/mkimage.sh" --arch "$_mkarch" --format real \
+            --root "$EDEN_SYSROOT" \
+            -o "$_outdir/gate.img" > "$_outdir/mkimage.log" 2>&1
+    fi
+    gate_release_lock
+
+    gate_info "[$_arch] Booting QEMU and running APP-SHARED-SWIFT-FOUNDATION-1 parity probe"
+    run_qemu_probe "$_arch" "$_outdir/gate.esp.img" "$_outdir/gate.hfs.img" "$_outdir" "$_timeout"
+    gate_assert_serial_clean "$_outdir/serial.clean.log"
+    gate_diff_compare "$HOST_OUT" "$_outdir/eden.out" "APP-SHARED-SWIFT-FOUNDATION-1-$_arch"
+
+    if [ "${KEEP_IMAGES:-0}" != "1" ]; then
+        rm -f "$_outdir/gate.img" "$_outdir/gate.esp.img" "$_outdir/gate.hfs.img"
+    fi
+}
+
+for _a in $GATE_ARCHES; do
+    run_arch "$_a"
+done
+
+# Run static app audits for iterm2 & coteditor when app_scoreboard.py is present
+if [ -f "$GATE_ROOT/tools/tests/desktop-e2e/app_scoreboard.py" ]; then
+    gate_info "Running static app audits for iterm2 & coteditor"
+    /usr/bin/python3 "$GATE_ROOT/tools/tests/desktop-e2e/app_scoreboard.py" --arch arm64 audit --app iterm2 || true
+    /usr/bin/python3 "$GATE_ROOT/tools/tests/desktop-e2e/app_scoreboard.py" --arch arm64 audit --app coteditor || true
+fi
+
+gate_info "ALL PASS (arches=$GATE_ARCHES)"
