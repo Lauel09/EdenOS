@@ -254,3 +254,4 @@ tier1 | APP-SUBLIME-TEXT-10 | arm64 | sh tools/tests/HB-APP-sublime-text-10-gate
 tier1 | APP-SUBLIME-VSCODIUM-REPORTCRASH-1 | arm64 | sh tools/tests/HB-APP-crashpad-reportcrash-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-PTY-1 | arm64 | sh tools/tests/HB-APP-vscodium-pty-1-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-2-nss | arm64 | sh tools/tests/HB-APP-firefox-2-nss-gate.sh --arch {ARCH}
+tier1 | APP-ITERM2-1-server | arm64 | sh tools/tests/HB-APP-iterm2-1-server-gate.sh --arch {ARCH}
