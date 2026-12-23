@@ -386,3 +386,9 @@ extension URL {
     self = self.appendingPathExtension(for: contentType)
   }
 }
+
+extension URLResourceValues {
+  public var contentType: UTType? {
+    return nil
+  }
+}

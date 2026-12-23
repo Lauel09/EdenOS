@@ -130,3 +130,4 @@ tier1 | P1-LIVE-50-transient-blanking | arm64 | sh tools/tests/HB-P1-LIVE-50-tra
 tier1 | APP-COTEDITOR-NETWORK-1 | arm64 | sh tools/tests/HB-APP-coteditor-network-gate.sh --arch {ARCH}
 tier1 | APP-ITERM2-CG-OBJC-1 | arm64 | sh tools/tests/HB-APP-iterm2-cg-objc-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-COMBINE-1 | arm64 | sh tools/tests/HB-APP-coteditor-combine-gate.sh --arch {ARCH}
+tier1 | APP-ITERM2-APPKIT-UTI-1 | arm64 | sh tools/tests/HB-APP-iterm2-appkit-uti-gate.sh --arch {ARCH}
