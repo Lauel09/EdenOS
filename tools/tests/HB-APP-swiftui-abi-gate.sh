@@ -74,7 +74,7 @@ SUICORE_INC="$GATE_ROOT/Frameworks/SwiftUICore/EdenSwiftUICore/include"
 # 1. Host macOS ground-truth oracle (compile against real Apple SwiftUI first)
 gate_info "Compiling & running host macOS SwiftUI differential oracle"
 xcrun swiftc -O -parse-as-library -swift-version 5 -sdk "$HOST_SDK" \
-    -framework SwiftUI -framework Foundation -framework CoreGraphics \
+    -framework SwiftUI -framework AppKit -framework Foundation -framework CoreGraphics \
     "$PROBE_SRC" -o "$HOST_BIN"
 "$HOST_BIN" > "$HOST_OUT"
 grep -q "^FAILS=0$" "$HOST_OUT" || gate_die "Host oracle reported non-zero FAILS"
@@ -221,7 +221,43 @@ check_abi_exports() {
         '_$s7SwiftUI10FocusStateVACySbGycSbRszrlufC' \
         '_$s7SwiftUI10FocusStateVACyqd__SgGycADRszSHRd__lufC' \
         '_$s7SwiftUI10FocusStateVMa' \
-        '_$s7SwiftUI10FocusStateVMn'
+        '_$s7SwiftUI10FocusStateVMn' \
+        '_$s7SwiftUI19NSViewRepresentableP12sizeThatFits_6nsView7contextSo6CGSizeVSgAA08ProposedI4SizeV_0C4TypeQzAA0cD7ContextVyxGtFTq' \
+        '_$s7SwiftUI19NSViewRepresentableP14_layoutOptionsyAA013_PlatformViewd6LayoutF0V0C4TypeQzFZTq' \
+        '_$s7SwiftUI19NSViewRepresentableP19_identifiedViewTree2inAA011_IdentifiedfG0O0C4TypeQz_tFTq' \
+        '_$s7SwiftUI19NSViewRepresentableP21_overrideLayoutTraits_3foryAA01_fG0Vz_0C4TypeQztFTq' \
+        '_$s7SwiftUI19NSViewRepresentableP21_overrideSizeThatFits_2in6nsViewySo6CGSizeVz_AA09_ProposedF0V0C4TypeQztFTq' \
+        '_$s7SwiftUI19NSViewRepresentableP24_modifyBridgedViewInputsyyAA01_gH0VzFZTq' \
+        '_$s7SwiftUI19NSViewRepresentableP35_invalidatesSizeOnConstraintChangesSbvgZTq' \
+        '_$s7SwiftUI19NSViewRepresentablePAAE12sizeThatFits_6nsView7contextSo6CGSizeVSgAA08ProposedI4SizeV_0C4TypeQzAA0cD7ContextVyxGtF' \
+        '_$s7SwiftUI19NSViewRepresentablePAAE13_makeViewList4view6inputsAA01_fG7OutputsVAA11_GraphValueVyxG_AA01_fG6InputsVtFZ' \
+        '_$s7SwiftUI19NSViewRepresentablePAAE14_layoutOptionsyAA013_PlatformViewd6LayoutF0V0C4TypeQzFZ' \
+        '_$s7SwiftUI19NSViewRepresentablePAAE19_identifiedViewTree2inAA011_IdentifiedfG0O0C4TypeQz_tF' \
+        '_$s7SwiftUI19NSViewRepresentablePAAE21_overrideLayoutTraits_3foryAA01_fG0Vz_0C4TypeQztF' \
+        '_$s7SwiftUI19NSViewRepresentablePAAE21_overrideSizeThatFits_2in6nsViewySo6CGSizeVz_AA09_ProposedF0V0C4TypeQztF' \
+        '_$s7SwiftUI19NSViewRepresentablePAAE24_modifyBridgedViewInputsyyAA01_gH0VzFZ' \
+        '_$s7SwiftUI19NSViewRepresentablePAAE35_invalidatesSizeOnConstraintChangesSbvgZ' \
+        '_$s7SwiftUI19NSViewRepresentablePAAE9_makeView4view6inputsAA01_F7OutputsVAA11_GraphValueVyxG_AA01_F6InputsVtFZ' \
+        '_$s11Coordinator7SwiftUI29NSViewControllerRepresentablePTl' \
+        '_$s7SwiftUI29NSViewControllerRepresentableMp' \
+        '_$s7SwiftUI29NSViewControllerRepresentableP04makecD07context0cD4TypeQzAA0cdE7ContextVyxG_tFTq' \
+        '_$s7SwiftUI29NSViewControllerRepresentableP06updatecD0_7contexty0cD4TypeQz_AA0cdE7ContextVyxGtFTq' \
+        '_$s7SwiftUI29NSViewControllerRepresentableP09dismantlecD0_11coordinatory0cD4TypeQz_11CoordinatorQztFZTq' \
+        '_$s7SwiftUI29NSViewControllerRepresentableP12sizeThatFits_06nsViewD07contextSo6CGSizeVSgAA08ProposedJ4SizeV_0cD4TypeQzAA0cdE7ContextVyxGtFTq' \
+        '_$s7SwiftUI29NSViewControllerRepresentableP14_layoutOptionsyAA013_PlatformViewe6LayoutG0V0cD4TypeQzFZTq' \
+        '_$s7SwiftUI29NSViewControllerRepresentableP15makeCoordinator0G0QzyFTq' \
+        '_$s7SwiftUI29NSViewControllerRepresentableP19_identifiedViewTree2inAA011_IdentifiedgH0O0cD4TypeQz_tFTq' \
+        '_$s7SwiftUI29NSViewControllerRepresentableP35_invalidatesSizeOnConstraintChangesSbvgZTq' \
+        '_$s7SwiftUI29NSViewControllerRepresentablePAA4ViewTb' \
+        '_$s7SwiftUI29NSViewControllerRepresentablePAAE09dismantlecD0_11coordinatory0cD4TypeQz_11CoordinatorQztFZ' \
+        '_$s7SwiftUI29NSViewControllerRepresentablePAAE12sizeThatFits_06nsViewD07contextSo6CGSizeVSgAA08ProposedJ4SizeV_0cD4TypeQzAA0cdE7ContextVyxGtF' \
+        '_$s7SwiftUI29NSViewControllerRepresentablePAAE13_makeViewList4view6inputsAA01_gH7OutputsVAA11_GraphValueVyxG_AA01_gH6InputsVtFZ' \
+        '_$s7SwiftUI29NSViewControllerRepresentablePAAE14_layoutOptionsyAA013_PlatformViewe6LayoutG0V0cD4TypeQzFZ' \
+        '_$s7SwiftUI29NSViewControllerRepresentablePAAE19_identifiedViewTree2inAA011_IdentifiedgH0O0cD4TypeQz_tF' \
+        '_$s7SwiftUI29NSViewControllerRepresentablePAAE35_invalidatesSizeOnConstraintChangesSbvgZ' \
+        '_$s7SwiftUI29NSViewControllerRepresentablePAAE4bodys5NeverOvg' \
+        '_$s7SwiftUI29NSViewControllerRepresentablePAAE9_makeView4view6inputsAA01_G7OutputsVAA11_GraphValueVyxG_AA01_G6InputsVtFZ' \
+        '_$s7SwiftUI29NSViewControllerRepresentablePAAyt11CoordinatorRtzrlE04makeF0yyF'
     do
         if ! nm -gU "$_ui_bin" | grep -qF " $_sym"; then
             echo "ABI-FAIL [$_arch]: SwiftUI missing exported symbol $_sym" >&2
@@ -397,16 +433,21 @@ ce_n = len(ce_syms)
 if it_n != 0:
     print(f"AUDIT-FAIL iterm2: SwiftUI missing={it_n} (expected 0)", file=sys.stderr)
     sys.exit(1)
-if ce_n > 935:
-    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 935)", file=sys.stderr)
+if ce_n > 896:
+    print(f"AUDIT-FAIL coteditor: SwiftUI missing={ce_n} (expected <= 896)", file=sys.stderr)
     sys.exit(1)
 for prefix in ("_$s7SwiftUI10AppStorage", "_$s7SwiftUI7Binding", "_$s7SwiftUI10FocusState", "_$s7SwiftUI5Color"):
     rem = [s for s in ce_syms if s.startswith(prefix)]
     if rem:
         print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {prefix}: {rem}", file=sys.stderr)
         sys.exit(1)
+for token in ("NSViewRepresentable", "NSViewControllerRepresentable"):
+    rem = [s for s in ce_syms if token in s]
+    if rem:
+        print(f"AUDIT-FAIL coteditor: {len(rem)} missing symbols for {token}: {rem}", file=sys.stderr)
+        sys.exit(1)
 
-print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 AppStorage/Binding/FocusState/Color)")
+print(f"AUDIT-PASS iterm2_SwiftUI={it_n} (was 28) coteditor_SwiftUI={ce_n} (was 1113; 0 AppStorage/Binding/FocusState/Color/NSViewRepresentable/NSViewControllerRepresentable)")
 PY
 }
 

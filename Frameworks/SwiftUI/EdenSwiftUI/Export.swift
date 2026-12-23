@@ -101,15 +101,47 @@ extension View {
     }
 }
 
+// MARK: - Representable SPI Supporting Types
+
+public struct _PlatformViewRepresentableLayoutOptions: OptionSet, Equatable, Hashable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+}
+
+public enum _IdentifiedViewTree {
+    case empty
+    case array([_IdentifiedViewTree])
+}
+
+public struct _LayoutTraits: Equatable, Sendable {
+    public init() {}
+}
+
+public struct _ProposedSize: Equatable, Hashable, Sendable {
+    public var width: CGFloat?
+    public var height: CGFloat?
+
+    public init(width: CGFloat? = nil, height: CGFloat? = nil) {
+        self.width = width
+        self.height = height
+    }
+}
+
 // MARK: - NSViewRepresentable (Tier-1 AppKit Interop ABI)
 
 public struct NSViewRepresentableContext<Representable: NSViewRepresentable> {
     public let coordinator: Representable.Coordinator
+    public var transaction: Transaction
     public let environment: EnvironmentValues
 
-    public init(coordinator: Representable.Coordinator, environment: EnvironmentValues) {
+    public init(
+        coordinator: Representable.Coordinator,
+        environment: EnvironmentValues,
+        transaction: Transaction = Transaction()
+    ) {
         self.coordinator = coordinator
         self.environment = environment
+        self.transaction = transaction
     }
 }
 
@@ -117,11 +149,19 @@ public protocol NSViewRepresentable: View where Body == Never {
     associatedtype NSViewType: NSView
     associatedtype Coordinator = Void
     typealias Context = NSViewRepresentableContext<Self>
+    typealias LayoutOptions = _PlatformViewRepresentableLayoutOptions
 
     func makeNSView(context: Context) -> NSViewType
     func updateNSView(_ nsView: NSViewType, context: Context)
     static func dismantleNSView(_ nsView: NSViewType, coordinator: Coordinator)
     func makeCoordinator() -> Coordinator
+    func _identifiedViewTree(in nsView: NSViewType) -> _IdentifiedViewTree
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSViewType, context: Context) -> CGSize?
+    func _overrideSizeThatFits(_ size: inout CGSize, in proposedSize: _ProposedSize, nsView: NSViewType)
+    func _overrideLayoutTraits(_ layoutTraits: inout _LayoutTraits, for nsView: NSViewType)
+    static func _modifyBridgedViewInputs(_ inputs: inout _ViewInputs)
+    static var _invalidatesSizeOnConstraintChanges: Bool { get }
+    static func _layoutOptions(_ provider: NSViewType) -> LayoutOptions
 }
 
 extension NSViewRepresentable {
@@ -131,9 +171,137 @@ extension NSViewRepresentable {
         _ = nsView
         _ = coordinator
     }
+
+    public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
+        _ = view
+        _ = inputs
+        return _ViewOutputs()
+    }
+
+    public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        _ = view
+        _ = inputs
+        return _ViewListOutputs()
+    }
+
+    public func _identifiedViewTree(in nsView: NSViewType) -> _IdentifiedViewTree {
+        _ = nsView
+        return .empty
+    }
+
+    public func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSViewType, context: Context) -> CGSize? {
+        _ = proposal
+        _ = nsView
+        _ = context
+        return nil
+    }
+
+    public func _overrideSizeThatFits(_ size: inout CGSize, in proposedSize: _ProposedSize, nsView: NSViewType) {
+        _ = size
+        _ = proposedSize
+        _ = nsView
+    }
+
+    public func _overrideLayoutTraits(_ layoutTraits: inout _LayoutTraits, for nsView: NSViewType) {
+        _ = layoutTraits
+        _ = nsView
+    }
+
+    public static func _modifyBridgedViewInputs(_ inputs: inout _ViewInputs) {
+        _ = inputs
+    }
+
+    public static var _invalidatesSizeOnConstraintChanges: Bool {
+        true
+    }
+
+    public static func _layoutOptions(_ provider: NSViewType) -> LayoutOptions {
+        _ = provider
+        return []
+    }
 }
 
 extension NSViewRepresentable where Coordinator == Void {
+    public func makeCoordinator() -> Void { () }
+}
+
+// MARK: - NSViewControllerRepresentable (Tier-1 AppKit Interop ABI)
+
+public struct NSViewControllerRepresentableContext<Representable: NSViewControllerRepresentable> {
+    public let coordinator: Representable.Coordinator
+    public var transaction: Transaction
+    public let environment: EnvironmentValues
+
+    public init(
+        coordinator: Representable.Coordinator,
+        environment: EnvironmentValues,
+        transaction: Transaction = Transaction()
+    ) {
+        self.coordinator = coordinator
+        self.environment = environment
+        self.transaction = transaction
+    }
+}
+
+public protocol NSViewControllerRepresentable: View where Body == Never {
+    associatedtype NSViewControllerType: NSViewController
+    associatedtype Coordinator = Void
+    typealias Context = NSViewControllerRepresentableContext<Self>
+    typealias LayoutOptions = _PlatformViewRepresentableLayoutOptions
+
+    func makeNSViewController(context: Context) -> NSViewControllerType
+    func updateNSViewController(_ nsViewController: NSViewControllerType, context: Context)
+    static func dismantleNSViewController(_ nsViewController: NSViewControllerType, coordinator: Coordinator)
+    func makeCoordinator() -> Coordinator
+    func _identifiedViewTree(in nsViewController: NSViewControllerType) -> _IdentifiedViewTree
+    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: NSViewControllerType, context: Context) -> CGSize?
+    static var _invalidatesSizeOnConstraintChanges: Bool { get }
+    static func _layoutOptions(_ provider: NSViewControllerType) -> LayoutOptions
+}
+
+extension NSViewControllerRepresentable {
+    public var body: Never { fatalError("NSViewControllerRepresentable.body should never be called") }
+
+    public static func dismantleNSViewController(_ nsViewController: NSViewControllerType, coordinator: Coordinator) {
+        _ = nsViewController
+        _ = coordinator
+    }
+
+    public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
+        _ = view
+        _ = inputs
+        return _ViewOutputs()
+    }
+
+    public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        _ = view
+        _ = inputs
+        return _ViewListOutputs()
+    }
+
+    public func _identifiedViewTree(in nsViewController: NSViewControllerType) -> _IdentifiedViewTree {
+        _ = nsViewController
+        return .empty
+    }
+
+    public func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: NSViewControllerType, context: Context) -> CGSize? {
+        _ = proposal
+        _ = nsViewController
+        _ = context
+        return nil
+    }
+
+    public static var _invalidatesSizeOnConstraintChanges: Bool {
+        true
+    }
+
+    public static func _layoutOptions(_ provider: NSViewControllerType) -> LayoutOptions {
+        _ = provider
+        return []
+    }
+}
+
+extension NSViewControllerRepresentable where Coordinator == Void {
     public func makeCoordinator() -> Void { () }
 }
 

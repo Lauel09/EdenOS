@@ -9,6 +9,7 @@ import Darwin
 import Dispatch
 import Foundation
 import CoreGraphics
+import AppKit
 import SwiftUI
 
 private var totalChecks = 0
@@ -98,6 +99,59 @@ private struct BindingRecord: Identifiable, Equatable {
 private enum TestFocusField: Hashable {
     case editor
     case search
+}
+
+private func isNSViewRepresentableType<R: NSViewRepresentable>(_ _: R.Type) -> Bool { true }
+private func isNSViewControllerRepresentableType<R: NSViewControllerRepresentable>(_ _: R.Type) -> Bool { true }
+
+private final class RepCoordinator {
+    let tag: String
+    var dismantled = false
+    init(tag: String) { self.tag = tag }
+}
+
+private struct DefaultNSViewRep: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+private struct CustomNSViewRep: NSViewRepresentable {
+    func makeCoordinator() -> RepCoordinator { RepCoordinator(tag: "view-coord") }
+    func makeNSView(context: Context) -> NSView {
+        _ = context.coordinator.tag
+        _ = context.environment.colorScheme
+        return NSView()
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 100, height: proposal.height ?? 50)
+    }
+    static func dismantleNSView(_ nsView: NSView, coordinator: RepCoordinator) {
+        _ = nsView
+        coordinator.dismantled = true
+    }
+}
+
+private struct DefaultNSVCRep: NSViewControllerRepresentable {
+    func makeNSViewController(context: Context) -> NSViewController { NSViewController() }
+    func updateNSViewController(_ nsViewController: NSViewController, context: Context) {}
+}
+
+private struct CustomNSVCRep: NSViewControllerRepresentable {
+    func makeCoordinator() -> RepCoordinator { RepCoordinator(tag: "vc-coord") }
+    func makeNSViewController(context: Context) -> NSViewController {
+        _ = context.coordinator.tag
+        _ = context.environment.colorScheme
+        return NSViewController()
+    }
+    func updateNSViewController(_ nsViewController: NSViewController, context: Context) {}
+    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: NSViewController, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 200, height: proposal.height ?? 120)
+    }
+    static func dismantleNSViewController(_ nsViewController: NSViewController, coordinator: RepCoordinator) {
+        _ = nsViewController
+        coordinator.dismantled = true
+    }
 }
 
 @main
@@ -457,6 +511,36 @@ struct AppSwiftUIABITest {
         let cHSB = Color(hue: 0.33, saturation: 0.75, brightness: 0.8, opacity: 0.95)
         check("color_space_inits_distinct", cSRGB != cLinear && cWhite != cWhiteLin && cHSB != cSRGB)
         check("color_srgb_equatable", cSRGB == Color(.sRGB, red: 0.2, green: 0.4, blue: 0.6, opacity: 0.8))
+
+        // 21. NSViewRepresentable & NSViewControllerRepresentable (APP-COTEDITOR-SWIFTUI-ABI-5)
+        check("nsview_rep_conformances", isNSViewRepresentableType(DefaultNSViewRep.self) && isViewType(DefaultNSViewRep.self) && isViewType(CustomNSViewRep.self))
+        check("nsvc_rep_conformances", isNSViewControllerRepresentableType(DefaultNSVCRep.self) && isViewType(DefaultNSVCRep.self) && isViewType(CustomNSVCRep.self))
+
+        let defViewRep = DefaultNSViewRep()
+        defViewRep.makeCoordinator()
+        let testNSView = NSView()
+        DefaultNSViewRep.dismantleNSView(testNSView, coordinator: ())
+        check("nsview_rep_default_invalidates", DefaultNSViewRep._invalidatesSizeOnConstraintChanges == true)
+        _ = DefaultNSViewRep._layoutOptions(testNSView)
+
+        let customViewRep = CustomNSViewRep()
+        let viewCoord = customViewRep.makeCoordinator()
+        check("nsview_rep_custom_coord", viewCoord.tag == "view-coord" && !viewCoord.dismantled)
+        CustomNSViewRep.dismantleNSView(testNSView, coordinator: viewCoord)
+        check("nsview_rep_custom_dismantle", viewCoord.dismantled)
+
+        let defVCRep = DefaultNSVCRep()
+        defVCRep.makeCoordinator()
+        let testNSVC = NSViewController()
+        DefaultNSVCRep.dismantleNSViewController(testNSVC, coordinator: ())
+        check("nsvc_rep_default_invalidates", DefaultNSVCRep._invalidatesSizeOnConstraintChanges == true)
+        _ = DefaultNSVCRep._layoutOptions(testNSVC)
+
+        let customVCRep = CustomNSVCRep()
+        let vcCoord = customVCRep.makeCoordinator()
+        check("nsvc_rep_custom_coord", vcCoord.tag == "vc-coord" && !vcCoord.dismantled)
+        CustomNSVCRep.dismantleNSViewController(testNSVC, coordinator: vcCoord)
+        check("nsvc_rep_custom_dismantle", vcCoord.dismantled)
 
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")
