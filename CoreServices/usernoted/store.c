@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <libgen.h>
+#include <math.h>
 #include <pthread.h>
 #include <sqlite3.h>
 #include <stdio.h>
@@ -21,10 +22,6 @@ struct un_store {
     char *path;
 };
 
-static char *dup_or_empty(const char *s) {
-    return strdup(s ? s : "");
-}
-
 static char *col_str(sqlite3_stmt *stmt, int col) {
     const unsigned char *t = sqlite3_column_text(stmt, col);
     return strdup(t ? (const char *)t : "");
@@ -32,7 +29,8 @@ static char *col_str(sqlite3_stmt *stmt, int col) {
 
 static void mkdir_p(const char *path) {
     char *tmp = strdup(path);
-    if (!tmp) return;
+    if (!tmp)
+        return;
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/') {
             *p = '\0';
@@ -95,26 +93,29 @@ static const char *kSchemaSQL =
     ");";
 
 un_store_t *un_store_open(const char *db_path) {
-    if (!db_path || !*db_path) return NULL;
+    if (!db_path || !*db_path)
+        return NULL;
     char *dir_copy = strdup(db_path);
     if (dir_copy) {
         char *d = dirname(dir_copy);
-        if (d && *d) mkdir_p(d);
+        if (d && *d)
+            mkdir_p(d);
         free(dir_copy);
     }
 
     un_store_t *st = (un_store_t *)calloc(1, sizeof(*st));
-    if (!st) return NULL;
+    if (!st)
+        return NULL;
     pthread_mutex_init(&st->mu, NULL);
     st->path = strdup(db_path);
 
-    int rc = sqlite3_open_v2(db_path, &st->db,
-                             SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
-                             NULL);
+    int rc = sqlite3_open_v2(
+        db_path, &st->db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
     if (rc != SQLITE_OK) {
-        fprintf(stderr, "usernoted: sqlite3_open(%s) failed: %s\n",
-                db_path, st->db ? sqlite3_errmsg(st->db) : "oom");
-        if (st->db) sqlite3_close(st->db);
+        fprintf(stderr, "usernoted: sqlite3_open(%s) failed: %s\n", db_path,
+                st->db ? sqlite3_errmsg(st->db) : "oom");
+        if (st->db)
+            sqlite3_close(st->db);
         pthread_mutex_destroy(&st->mu);
         free(st->path);
         free(st);
@@ -136,7 +137,8 @@ un_store_t *un_store_open(const char *db_path) {
 }
 
 void un_store_close(un_store_t *st) {
-    if (!st) return;
+    if (!st)
+        return;
     pthread_mutex_lock(&st->mu);
     if (st->db) {
         sqlite3_close(st->db);
@@ -153,7 +155,8 @@ const char *un_store_path(const un_store_t *st) {
 }
 
 bool un_store_insert_delivered(un_store_t *st, const un_delivered_rec_t *rec) {
-    if (!st || !rec || !rec->id || !rec->bundle_id) return false;
+    if (!st || !rec || !rec->id || !rec->bundle_id)
+        return false;
     static const char *sql =
         "INSERT OR REPLACE INTO delivered "
         "(id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, badge, "
@@ -190,7 +193,8 @@ bool un_store_insert_delivered(un_store_t *st, const un_delivered_rec_t *rec) {
 }
 
 bool un_store_insert_pending(un_store_t *st, const un_pending_rec_t *rec) {
-    if (!st || !rec || !rec->id || !rec->bundle_id) return false;
+    if (!st || !rec || !rec->id || !rec->bundle_id)
+        return false;
     static const char *sql =
         "INSERT OR REPLACE INTO pending "
         "(id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, badge, "
@@ -252,20 +256,23 @@ static void fill_delivered_from_stmt(sqlite3_stmt *stmt, un_delivered_rec_t *r) 
     r->dnd_suppressed = sqlite3_column_int(stmt, 13);
 }
 
-bool un_store_get_delivered(un_store_t *st, const char *bundle_id,
-                            un_delivered_rec_t **out_recs, size_t *out_count) {
-    if (!st || !out_recs || !out_count) return false;
+bool un_store_get_delivered(un_store_t *st, const char *bundle_id, un_delivered_rec_t **out_recs,
+                            size_t *out_count) {
+    if (!st || !out_recs || !out_count)
+        return false;
     *out_recs = NULL;
     *out_count = 0;
 
     bool filter = (bundle_id && *bundle_id);
-    const char *sql = filter
-        ? "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, badge, "
-          "delivered_at, read_flag, dismissed_flag, dnd_suppressed FROM delivered "
-          "WHERE bundle_id = ? ORDER BY delivered_at DESC;"
-        : "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, badge, "
-          "delivered_at, read_flag, dismissed_flag, dnd_suppressed FROM delivered "
-          "ORDER BY delivered_at DESC;";
+    const char *sql =
+        filter ? "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, "
+                 "sound, badge, "
+                 "delivered_at, read_flag, dismissed_flag, dnd_suppressed FROM delivered "
+                 "WHERE bundle_id = ? ORDER BY delivered_at DESC;"
+               : "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, "
+                 "sound, badge, "
+                 "delivered_at, read_flag, dismissed_flag, dnd_suppressed FROM delivered "
+                 "ORDER BY delivered_at DESC;";
 
     pthread_mutex_lock(&st->mu);
     sqlite3_stmt *stmt = NULL;
@@ -274,7 +281,8 @@ bool un_store_get_delivered(un_store_t *st, const char *bundle_id,
     bool ok = false;
 
     if (sqlite3_prepare_v2(st->db, sql, -1, &stmt, NULL) == SQLITE_OK) {
-        if (filter) sqlite3_bind_text(stmt, 1, bundle_id, -1, SQLITE_TRANSIENT);
+        if (filter)
+            sqlite3_bind_text(stmt, 1, bundle_id, -1, SQLITE_TRANSIENT);
         while (sqlite3_step(stmt) == SQLITE_ROW) {
             if (count == cap) {
                 size_t ncap = cap ? cap * 2 : 16;
@@ -302,24 +310,28 @@ bool un_store_get_delivered(un_store_t *st, const char *bundle_id,
 
 bool un_store_find_delivered(un_store_t *st, const char *bundle_id, const char *id,
                              un_delivered_rec_t *out_rec) {
-    if (!st || !id || !out_rec) return false;
+    if (!st || !id || !out_rec)
+        return false;
     memset(out_rec, 0, sizeof(*out_rec));
 
     bool filter = (bundle_id && *bundle_id);
-    const char *sql = filter
-        ? "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, badge, "
-          "delivered_at, read_flag, dismissed_flag, dnd_suppressed FROM delivered "
-          "WHERE id = ? AND bundle_id = ? LIMIT 1;"
-        : "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, badge, "
-          "delivered_at, read_flag, dismissed_flag, dnd_suppressed FROM delivered "
-          "WHERE id = ? LIMIT 1;";
+    const char *sql =
+        filter ? "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, "
+                 "sound, badge, "
+                 "delivered_at, read_flag, dismissed_flag, dnd_suppressed FROM delivered "
+                 "WHERE id = ? AND bundle_id = ? LIMIT 1;"
+               : "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, "
+                 "sound, badge, "
+                 "delivered_at, read_flag, dismissed_flag, dnd_suppressed FROM delivered "
+                 "WHERE id = ? LIMIT 1;";
 
     pthread_mutex_lock(&st->mu);
     sqlite3_stmt *stmt = NULL;
     bool found = false;
     if (sqlite3_prepare_v2(st->db, sql, -1, &stmt, NULL) == SQLITE_OK) {
         sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT);
-        if (filter) sqlite3_bind_text(stmt, 2, bundle_id, -1, SQLITE_TRANSIENT);
+        if (filter)
+            sqlite3_bind_text(stmt, 2, bundle_id, -1, SQLITE_TRANSIENT);
         if (sqlite3_step(stmt) == SQLITE_ROW) {
             fill_delivered_from_stmt(stmt, out_rec);
             found = true;
@@ -331,7 +343,8 @@ bool un_store_find_delivered(un_store_t *st, const char *bundle_id, const char *
 }
 
 void un_delivered_free(un_delivered_rec_t *r) {
-    if (!r) return;
+    if (!r)
+        return;
     free(r->id);
     free(r->bundle_id);
     free(r->thread_id);
@@ -345,27 +358,30 @@ void un_delivered_free(un_delivered_rec_t *r) {
 }
 
 void un_delivered_list_free(un_delivered_rec_t *recs, size_t count) {
-    if (!recs) return;
+    if (!recs)
+        return;
     for (size_t i = 0; i < count; i++) {
         un_delivered_free(&recs[i]);
     }
     free(recs);
 }
 
-bool un_store_get_pending(un_store_t *st, const char *bundle_id,
-                          un_pending_rec_t **out_recs, size_t *out_count) {
-    if (!st || !out_recs || !out_count) return false;
+bool un_store_get_pending(un_store_t *st, const char *bundle_id, un_pending_rec_t **out_recs,
+                          size_t *out_count) {
+    if (!st || !out_recs || !out_count)
+        return false;
     *out_recs = NULL;
     *out_count = 0;
 
     bool filter = (bundle_id && *bundle_id);
-    const char *sql = filter
-        ? "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, badge, "
-          "trigger_type, fire_at, interval_sec, repeats FROM pending "
-          "WHERE bundle_id = ? ORDER BY fire_at ASC;"
-        : "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, badge, "
-          "trigger_type, fire_at, interval_sec, repeats FROM pending "
-          "ORDER BY fire_at ASC;";
+    const char *sql = filter ? "SELECT id, bundle_id, thread_id, category_id, title, subtitle, "
+                               "body, user_info, sound, badge, "
+                               "trigger_type, fire_at, interval_sec, repeats FROM pending "
+                               "WHERE bundle_id = ? ORDER BY fire_at ASC;"
+                             : "SELECT id, bundle_id, thread_id, category_id, title, subtitle, "
+                               "body, user_info, sound, badge, "
+                               "trigger_type, fire_at, interval_sec, repeats FROM pending "
+                               "ORDER BY fire_at ASC;";
 
     pthread_mutex_lock(&st->mu);
     sqlite3_stmt *stmt = NULL;
@@ -374,7 +390,8 @@ bool un_store_get_pending(un_store_t *st, const char *bundle_id,
     bool ok = false;
 
     if (sqlite3_prepare_v2(st->db, sql, -1, &stmt, NULL) == SQLITE_OK) {
-        if (filter) sqlite3_bind_text(stmt, 1, bundle_id, -1, SQLITE_TRANSIENT);
+        if (filter)
+            sqlite3_bind_text(stmt, 1, bundle_id, -1, SQLITE_TRANSIENT);
         while (sqlite3_step(stmt) == SQLITE_ROW) {
             if (count == cap) {
                 size_t ncap = cap ? cap * 2 : 16;
@@ -424,7 +441,8 @@ bool un_store_get_pending(un_store_t *st, const char *bundle_id,
 }
 
 void un_pending_list_free(un_pending_rec_t *recs, size_t count) {
-    if (!recs) return;
+    if (!recs)
+        return;
     for (size_t i = 0; i < count; i++) {
         free(recs[i].id);
         free(recs[i].bundle_id);
@@ -441,7 +459,8 @@ void un_pending_list_free(un_pending_rec_t *recs, size_t count) {
 
 static bool remove_from_table(un_store_t *st, const char *table, const char *bundle_id,
                               const char *const *ids, size_t id_count) {
-    if (!st) return false;
+    if (!st)
+        return false;
     pthread_mutex_lock(&st->mu);
     bool ok = true;
     char sql[256];
@@ -476,7 +495,8 @@ static bool remove_from_table(un_store_t *st, const char *table, const char *bun
                 } else {
                     sqlite3_bind_text(stmt, 1, ids[i] ? ids[i] : "", -1, SQLITE_TRANSIENT);
                 }
-                if (sqlite3_step(stmt) != SQLITE_DONE) ok = false;
+                if (sqlite3_step(stmt) != SQLITE_DONE)
+                    ok = false;
             }
             sqlite3_finalize(stmt);
         } else {
@@ -487,22 +507,24 @@ static bool remove_from_table(un_store_t *st, const char *table, const char *bun
     return ok;
 }
 
-bool un_store_remove_delivered(un_store_t *st, const char *bundle_id,
-                               const char *const *ids, size_t id_count) {
+bool un_store_remove_delivered(un_store_t *st, const char *bundle_id, const char *const *ids,
+                               size_t id_count) {
     return remove_from_table(st, "delivered", bundle_id, ids, id_count);
 }
 
-bool un_store_remove_pending(un_store_t *st, const char *bundle_id,
-                             const char *const *ids, size_t id_count) {
+bool un_store_remove_pending(un_store_t *st, const char *bundle_id, const char *const *ids,
+                             size_t id_count) {
     return remove_from_table(st, "pending", bundle_id, ids, id_count);
 }
 
 size_t un_store_promote_due(un_store_t *st, double now, bool dnd_active) {
-    if (!st) return 0;
+    if (!st)
+        return 0;
     pthread_mutex_lock(&st->mu);
 
     const char *sel_sql =
-        "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, badge, "
+        "SELECT id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, "
+        "badge, "
         "trigger_type, fire_at, interval_sec, repeats FROM pending WHERE fire_at <= ?;";
     sqlite3_stmt *sel = NULL;
     un_pending_rec_t *due = NULL;
@@ -514,7 +536,8 @@ size_t un_store_promote_due(un_store_t *st, double now, bool dnd_active) {
             if (count == cap) {
                 size_t ncap = cap ? cap * 2 : 8;
                 un_pending_rec_t *na = (un_pending_rec_t *)realloc(due, ncap * sizeof(*na));
-                if (!na) break;
+                if (!na)
+                    break;
                 due = na;
                 cap = ncap;
             }
@@ -549,11 +572,11 @@ size_t un_store_promote_due(un_store_t *st, double now, bool dnd_active) {
 
     if (count > 0) {
         sqlite3_exec(st->db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
-        const char *ins_sql =
-            "INSERT OR REPLACE INTO delivered "
-            "(id, bundle_id, thread_id, category_id, title, subtitle, body, user_info, sound, badge, "
-            " delivered_at, read_flag, dismissed_flag, dnd_suppressed) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?);";
+        const char *ins_sql = "INSERT OR REPLACE INTO delivered "
+                              "(id, bundle_id, thread_id, category_id, title, subtitle, body, "
+                              "user_info, sound, badge, "
+                              " delivered_at, read_flag, dismissed_flag, dnd_suppressed) "
+                              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?);";
         const char *del_sql = "DELETE FROM pending WHERE id = ?;";
         const char *upd_sql = "UPDATE pending SET fire_at = ? WHERE id = ?;";
 
@@ -574,7 +597,8 @@ size_t un_store_promote_due(un_store_t *st, double now, bool dnd_active) {
                 sqlite3_bind_text(ins, 6, r->subtitle, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(ins, 7, r->body, -1, SQLITE_TRANSIENT);
                 if (r->user_info && r->user_info_len > 0) {
-                    sqlite3_bind_blob(ins, 8, r->user_info, (int)r->user_info_len, SQLITE_TRANSIENT);
+                    sqlite3_bind_blob(ins, 8, r->user_info, (int)r->user_info_len,
+                                      SQLITE_TRANSIENT);
                 } else {
                     sqlite3_bind_null(ins, 8);
                 }
@@ -599,9 +623,12 @@ size_t un_store_promote_due(un_store_t *st, double now, bool dnd_active) {
                 }
             }
         }
-        if (ins) sqlite3_finalize(ins);
-        if (del) sqlite3_finalize(del);
-        if (upd) sqlite3_finalize(upd);
+        if (ins)
+            sqlite3_finalize(ins);
+        if (del)
+            sqlite3_finalize(del);
+        if (upd)
+            sqlite3_finalize(upd);
         sqlite3_exec(st->db, "COMMIT;", NULL, NULL, NULL);
     }
 
@@ -610,12 +637,59 @@ size_t un_store_promote_due(un_store_t *st, double now, bool dnd_active) {
     return count;
 }
 
+bool un_store_next_fire_at(un_store_t *st, double *out_fire_at) {
+    if (!st || !out_fire_at)
+        return false;
+    bool found = false;
+    double earliest = 0.0;
+
+    pthread_mutex_lock(&st->mu);
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(st->db, "SELECT MIN(fire_at) FROM pending;", -1, &stmt, NULL) ==
+        SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_type(stmt, 0) != SQLITE_NULL) {
+            earliest = sqlite3_column_double(stmt, 0);
+            found = true;
+        }
+        sqlite3_finalize(stmt);
+    }
+    pthread_mutex_unlock(&st->mu);
+
+    if (found)
+        *out_fire_at = earliest;
+    return found;
+}
+
+uint64_t un_timer_compute_delay_ns(bool has_next, double next_fire_at, double now) {
+    if (!has_next || !isfinite(next_fire_at) || !isfinite(now)) {
+        return UN_TIMER_DISARMED;
+    }
+    double delta_sec = next_fire_at - now;
+    if (delta_sec <= 0.0) {
+        return 0ULL;
+    }
+    double max_sec = (double)UN_TIMER_MAX_SLEEP_NS / 1e9;
+    if (delta_sec >= max_sec) {
+        return UN_TIMER_MAX_SLEEP_NS;
+    }
+    double ns = ceil(delta_sec * 1e9);
+    if (ns <= 0.0) {
+        return 0ULL;
+    }
+    if (ns >= (double)UN_TIMER_MAX_SLEEP_NS) {
+        return UN_TIMER_MAX_SLEEP_NS;
+    }
+    return (uint64_t)ns;
+}
+
 bool un_store_get_dnd(un_store_t *st) {
-    if (!st) return false;
+    if (!st)
+        return false;
     bool dnd = false;
     pthread_mutex_lock(&st->mu);
     sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(st->db, "SELECT value FROM focus_state WHERE key = 'dnd';", -1, &stmt, NULL) == SQLITE_OK) {
+    if (sqlite3_prepare_v2(st->db, "SELECT value FROM focus_state WHERE key = 'dnd';", -1, &stmt,
+                           NULL) == SQLITE_OK) {
         if (sqlite3_step(stmt) == SQLITE_ROW) {
             const unsigned char *v = sqlite3_column_text(stmt, 0);
             if (v && (strcmp((const char *)v, "1") == 0 || strcmp((const char *)v, "true") == 0)) {
@@ -629,13 +703,14 @@ bool un_store_get_dnd(un_store_t *st) {
 }
 
 bool un_store_set_dnd(un_store_t *st, bool enabled) {
-    if (!st) return false;
+    if (!st)
+        return false;
     pthread_mutex_lock(&st->mu);
     sqlite3_stmt *stmt = NULL;
     bool ok = false;
     if (sqlite3_prepare_v2(st->db,
-                           "INSERT OR REPLACE INTO focus_state (key, value) VALUES ('dnd', ?);",
-                           -1, &stmt, NULL) == SQLITE_OK) {
+                           "INSERT OR REPLACE INTO focus_state (key, value) VALUES ('dnd', ?);", -1,
+                           &stmt, NULL) == SQLITE_OK) {
         sqlite3_bind_text(stmt, 1, enabled ? "1" : "0", -1, SQLITE_STATIC);
         ok = (sqlite3_step(stmt) == SQLITE_DONE);
         sqlite3_finalize(stmt);
