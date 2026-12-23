@@ -383,10 +383,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSInteger     i;
 
    for(i=0;(key=[state nextObject])!=nil;i++){
-    id value=[self objectForKey:key];
-
-    objects[i]=value;
-    keys[i]=key;
+    if (objects != NULL)
+     objects[i]=[self objectForKey:key];
+    if (keys != NULL)
+     keys[i]=key;
    }
 }
 
@@ -396,8 +396,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSUInteger    i;
 
    for(i=0;i<count && (key=[state nextObject])!=nil;i++){
-    keys[i]=key;
-    objects[i]=[self objectForKey:key];
+    if (keys != NULL)
+     keys[i]=key;
+    if (objects != NULL)
+     objects[i]=[self objectForKey:key];
    }
 }
 

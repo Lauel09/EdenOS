@@ -19,8 +19,11 @@
  */
 #include <sys/types.h>
 #include <errno.h>
+#include <pthread.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <launch.h>
 #include "xpc/xpc.h"
 #include "xpc_internal.h"
 #include <stddef.h>
@@ -185,15 +188,176 @@ amfi_launch_constraint_set_spawnattr(void *attr, void *constraints)
 	return attr == NULL ? EINVAL : 0;
 }
 
+#include <dlfcn.h>
+
+static pthread_mutex_t _launch_activate_mtx = PTHREAD_MUTEX_INITIALIZER;
+static bool _launch_checkin_done = false;
+static launch_data_t _launch_checkin_resp = NULL;
+static launch_data_t _launch_checkin_sockets = NULL;
+static char **_launch_activated_names = NULL;
+static size_t _launch_activated_count = 0;
+
+struct _liblaunch_api {
+	launch_data_t (*data_new_string)(const char *);
+	launch_data_t (*msg)(launch_data_t);
+	void (*data_free)(launch_data_t);
+	launch_data_type_t (*data_get_type)(const launch_data_t);
+	launch_data_t (*data_dict_lookup)(const launch_data_t, const char *);
+	size_t (*data_array_get_count)(const launch_data_t);
+	launch_data_t (*data_array_get_index)(const launch_data_t, size_t);
+	int (*data_get_fd)(const launch_data_t);
+};
+
+static bool
+_resolve_liblaunch_api(struct _liblaunch_api *api)
+{
+	static bool resolved = false;
+	static bool ok = false;
+	static struct _liblaunch_api cached;
+
+	if (!resolved) {
+		void *h = dlopen("/usr/lib/system/liblaunch.dylib",
+		    RTLD_LAZY | RTLD_NOLOAD);
+		if (h == NULL)
+			h = dlopen("/usr/lib/system/liblaunch.dylib", RTLD_LAZY);
+		if (h != NULL) {
+			cached.data_new_string = dlsym(h, "launch_data_new_string");
+			cached.msg = dlsym(h, "launch_msg");
+			cached.data_free = dlsym(h, "launch_data_free");
+			cached.data_get_type = dlsym(h, "launch_data_get_type");
+			cached.data_dict_lookup = dlsym(h, "launch_data_dict_lookup");
+			cached.data_array_get_count = dlsym(h, "launch_data_array_get_count");
+			cached.data_array_get_index = dlsym(h, "launch_data_array_get_index");
+			cached.data_get_fd = dlsym(h, "launch_data_get_fd");
+			ok = (cached.data_new_string != NULL &&
+			    cached.msg != NULL &&
+			    cached.data_free != NULL &&
+			    cached.data_get_type != NULL &&
+			    cached.data_dict_lookup != NULL &&
+			    cached.data_array_get_count != NULL &&
+			    cached.data_array_get_index != NULL &&
+			    cached.data_get_fd != NULL);
+		}
+		resolved = true;
+	}
+	if (!ok)
+		return false;
+	*api = cached;
+	return true;
+}
+
 int
 launch_activate_socket(const char *name, int **fds, size_t *count)
 {
-	(void)name;
-	(void)count;
-	if (fds != NULL)
-		*fds = NULL;
-	/* Host probe: launchd has no service for an unknown name. */
-	return 3;
+	struct _liblaunch_api ll;
+	launch_data_t entry;
+	int *out = NULL;
+	size_t i, raw_cnt = 0, valid_cnt = 0;
+	char **new_names;
+	char *name_copy;
+	size_t name_len;
+
+	if (name == NULL || fds == NULL || count == NULL)
+		return EINVAL;
+
+	pthread_mutex_lock(&_launch_activate_mtx);
+
+	if (!_resolve_liblaunch_api(&ll)) {
+		pthread_mutex_unlock(&_launch_activate_mtx);
+		return ESRCH;
+	}
+
+	if (!_launch_checkin_done) {
+		launch_data_t req = ll.data_new_string(LAUNCH_KEY_CHECKIN);
+		_launch_checkin_done = true;
+		if (req != NULL) {
+			_launch_checkin_resp = ll.msg(req);
+			ll.data_free(req);
+		}
+		if (_launch_checkin_resp != NULL &&
+		    ll.data_get_type(_launch_checkin_resp) ==
+		    LAUNCH_DATA_DICTIONARY) {
+			launch_data_t s = ll.data_dict_lookup(
+			    _launch_checkin_resp, LAUNCH_JOBKEY_SOCKETS);
+			if (s != NULL &&
+			    ll.data_get_type(s) == LAUNCH_DATA_DICTIONARY)
+				_launch_checkin_sockets = s;
+		}
+	}
+
+	if (_launch_checkin_sockets == NULL) {
+		pthread_mutex_unlock(&_launch_activate_mtx);
+		return ESRCH;
+	}
+
+	for (i = 0; i < _launch_activated_count; i++) {
+		if (strcmp(_launch_activated_names[i], name) == 0) {
+			pthread_mutex_unlock(&_launch_activate_mtx);
+			return EALREADY;
+		}
+	}
+
+	entry = ll.data_dict_lookup(_launch_checkin_sockets, name);
+	if (entry == NULL) {
+		pthread_mutex_unlock(&_launch_activate_mtx);
+		return ENOENT;
+	}
+
+	if (ll.data_get_type(entry) == LAUNCH_DATA_ARRAY) {
+		raw_cnt = ll.data_array_get_count(entry);
+		if (raw_cnt == 0) {
+			pthread_mutex_unlock(&_launch_activate_mtx);
+			return ENOENT;
+		}
+		out = malloc(raw_cnt * sizeof(int));
+		if (out == NULL) {
+			pthread_mutex_unlock(&_launch_activate_mtx);
+			return ENOMEM;
+		}
+		for (i = 0; i < raw_cnt; i++) {
+			launch_data_t item = ll.data_array_get_index(entry, i);
+			int fd = (item != NULL) ? ll.data_get_fd(item) : -1;
+			if (fd >= 0)
+				out[valid_cnt++] = fd;
+		}
+	} else if (ll.data_get_type(entry) == LAUNCH_DATA_FD) {
+		int fd = ll.data_get_fd(entry);
+		if (fd >= 0) {
+			out = malloc(sizeof(int));
+			if (out == NULL) {
+				pthread_mutex_unlock(&_launch_activate_mtx);
+				return ENOMEM;
+			}
+			out[valid_cnt++] = fd;
+		}
+	}
+
+	if (valid_cnt == 0) {
+		free(out);
+		pthread_mutex_unlock(&_launch_activate_mtx);
+		return ENOENT;
+	}
+
+	name_len = strlen(name) + 1;
+	name_copy = malloc(name_len);
+	new_names = realloc(_launch_activated_names,
+	    (_launch_activated_count + 1) * sizeof(char *));
+	if (name_copy == NULL || new_names == NULL) {
+		free(name_copy);
+		if (new_names != NULL)
+			_launch_activated_names = new_names;
+		free(out);
+		pthread_mutex_unlock(&_launch_activate_mtx);
+		return ENOMEM;
+	}
+	memcpy(name_copy, name, name_len);
+	_launch_activated_names = new_names;
+	_launch_activated_names[_launch_activated_count++] = name_copy;
+
+	*fds = out;
+	*count = valid_cnt;
+	pthread_mutex_unlock(&_launch_activate_mtx);
+	return 0;
 }
 
 /* Batch 5 SPIs — all host-probed with deterministic results (D7-probe5.c). */

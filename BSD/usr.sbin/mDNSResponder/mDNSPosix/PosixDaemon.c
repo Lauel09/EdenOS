@@ -39,6 +39,7 @@
 #include <sys/socket.h>
 #if defined(__RAVYNOS__)
 #include <sys/stat.h>
+#include <launch.h>
 #endif
 
 #if __APPLE__
@@ -266,8 +267,27 @@ int main(int argc, char **argv)
     }
 #endif
 
+#if defined(__RAVYNOS__)
+    if (mStatus_NoError == err)
+    {
+        int *launchd_fds = NULL;
+        size_t launchd_fds_count = 0;
+        int lerr = launch_activate_socket("Listeners", &launchd_fds, &launchd_fds_count);
+        if (lerr == 0 && launchd_fds != NULL && launchd_fds_count > 0)
+        {
+            LogMsg("mDNSResponder adopted %zu launchd listener socket(s)", launchd_fds_count);
+            err = udsserver_init(launchd_fds, (mDNSu32)launchd_fds_count);
+            free(launchd_fds);
+        }
+        else
+        {
+            err = udsserver_init(mDNSNULL, 0);
+        }
+    }
+#else
     if (mStatus_NoError == err)
         err = udsserver_init(mDNSNULL, 0);
+#endif
 
 #if defined(__RAVYNOS__)
     if (mStatus_NoError == err) mDNSPlatformRegisterEtcHosts(&mDNSStorage);
