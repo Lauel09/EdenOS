@@ -117,6 +117,7 @@ static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
     mach_timebase_info_data_t _timebase;
     NSMutableDictionary<NSNumber *, NSNumber *> *_prevProcCpuNs;
     uint64_t _prevProcSampleWallNs;
+    mach_port_t _hostPort;
 }
 @end
 
@@ -142,8 +143,16 @@ static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
         }
         _prevProcCpuNs = [NSMutableDictionary dictionary];
         _prevProcSampleWallNs = 0;
+        _hostPort = mach_host_self();
     }
     return self;
+}
+
+- (void)dealloc {
+    if (_hostPort != MACH_PORT_NULL) {
+        mach_port_deallocate(mach_task_self(), _hostPort);
+        _hostPort = MACH_PORT_NULL;
+    }
 }
 
 - (void)_probeProcInfoSymbols {
@@ -183,11 +192,15 @@ static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
     snap.cpuArchName = @"unknown";
 #endif
 
+    if (_hostPort == MACH_PORT_NULL) {
+        return;
+    }
+
     /* Primary: host_statistics64(HOST_CPU_LOAD_INFO) deltas. */
     host_cpu_load_info_data_t cpuInfo;
     mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
     kern_return_t kr =
-        host_statistics64(mach_host_self(), HOST_CPU_LOAD_INFO, (host_info64_t)&cpuInfo, &count);
+        host_statistics64(_hostPort, HOST_CPU_LOAD_INFO, (host_info64_t)&cpuInfo, &count);
     if (kr == KERN_SUCCESS) {
         uint64_t curUser = cpuInfo.cpu_ticks[CPU_STATE_USER];
         uint64_t curSys = cpuInfo.cpu_ticks[CPU_STATE_SYSTEM];
@@ -233,7 +246,7 @@ static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
     natural_t procCount = 0;
     processor_info_array_t procInfo = NULL;
     mach_msg_type_number_t procInfoCnt = 0;
-    kr = host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &procCount, &procInfo,
+    kr = host_processor_info(_hostPort, PROCESSOR_CPU_LOAD_INFO, &procCount, &procInfo,
                              &procInfoCnt);
     if (kr == KERN_SUCCESS && procInfo != NULL && procCount > 0) {
         uint64_t sumU = 0, sumS = 0, sumI = 0, sumN = 0;
@@ -263,15 +276,19 @@ static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
         return;
     }
 
+    if (_hostPort == MACH_PORT_NULL) {
+        return;
+    }
+
     vm_size_t pageSize = 0;
-    if (host_page_size(mach_host_self(), &pageSize) != KERN_SUCCESS || pageSize == 0) {
+    if (host_page_size(_hostPort, &pageSize) != KERN_SUCCESS || pageSize == 0) {
         pageSize = (vm_size_t)getpagesize();
     }
 
     vm_statistics64_data_t vmStats;
     mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
     kern_return_t kr =
-        host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vmStats, &count);
+        host_statistics64(_hostPort, HOST_VM_INFO64, (host_info64_t)&vmStats, &count);
     if (kr != KERN_SUCCESS) {
         return;
     }
@@ -341,115 +358,127 @@ static NSString *PLProcessStateString(char pstat) {
         [NSMutableDictionary dictionaryWithCapacity:count];
 
     for (size_t i = 0; i < count; i++) {
-        const struct kinfo_proc *kp = &procs[i];
-        pid_t pid = kp->kp_proc.p_pid;
-        if (pid < 0)
-            continue;
+        @autoreleasepool {
+            const struct kinfo_proc *kp = &procs[i];
+            pid_t pid = kp->kp_proc.p_pid;
+            if (pid < 0)
+                continue;
 
-        PLProcessInfo *info = [[PLProcessInfo alloc] init];
-        info.pid = pid;
-        info.ppid = kp->kp_eproc.e_ppid;
-        info.uid = kp->kp_eproc.e_ucred.cr_uid;
+            PLProcessInfo *info = [[PLProcessInfo alloc] init];
+            info.pid = pid;
+            info.ppid = kp->kp_eproc.e_ppid;
+            info.uid = kp->kp_eproc.e_ucred.cr_uid;
 
-        char nameBuf[MAXCOMLEN + 1];
-        memcpy(nameBuf, kp->kp_proc.p_comm, MAXCOMLEN);
-        nameBuf[MAXCOMLEN] = '\0';
-        NSString *name = [NSString stringWithUTF8String:nameBuf];
-        info.name = (name.length > 0) ? name : @"(unknown)";
-        info.state = PLProcessStateString(kp->kp_proc.p_stat);
+            char nameBuf[MAXCOMLEN + 1];
+            memcpy(nameBuf, kp->kp_proc.p_comm, MAXCOMLEN);
+            nameBuf[MAXCOMLEN] = '\0';
+            NSString *name = [NSString stringWithUTF8String:nameBuf];
+            info.name = (name.length > 0) ? name : @"(unknown)";
+            info.state = PLProcessStateString(kp->kp_proc.p_stat);
 
-        BOOL hasCpuSample = NO;
-        uint64_t totalCpuNs = 0;
-        uint64_t rss = 0;
+            if (kp->kp_proc.p_stat == SZOMB) {
+                info.cpuPercent = 0.0;
+                info.rssBytes = 0;
+                [list addObject:info];
+                continue;
+            }
 
-        if (pidInfoFn && pid > 0) {
-            PLProcTaskInfo ti;
-            memset(&ti, 0, sizeof(ti));
-            int ret = pidInfoFn((int)pid, kPLProcPidTaskInfoFlavor, 0, &ti, (int)sizeof(ti));
-            if (ret == (int)sizeof(ti)) {
-                hasCpuSample = YES;
-                totalCpuNs = PLMachTicksToNs(ti.pti_total_user + ti.pti_total_system, _timebase);
-                if (ti.pti_resident_size > 0) {
-                    rss = ti.pti_resident_size;
+            BOOL hasCpuSample = NO;
+            uint64_t totalCpuNs = 0;
+            uint64_t rss = 0;
+
+            if (pidInfoFn && pid > 0) {
+                PLProcTaskInfo ti;
+                memset(&ti, 0, sizeof(ti));
+                int ret = pidInfoFn((int)pid, kPLProcPidTaskInfoFlavor, 0, &ti, (int)sizeof(ti));
+                if (ret == (int)sizeof(ti)) {
+                    hasCpuSample = YES;
+                    totalCpuNs =
+                        PLMachTicksToNs(ti.pti_total_user + ti.pti_total_system, _timebase);
+                    if (ti.pti_resident_size > 0) {
+                        rss = ti.pti_resident_size;
+                    }
+                }
+                if (!hasCpuSample || rss == 0) {
+                    PLProcTaskAllInfo tai;
+                    memset(&tai, 0, sizeof(tai));
+                    int allRet =
+                        pidInfoFn((int)pid, kPLProcPidTaskAllInfoFlavor, 0, &tai, (int)sizeof(tai));
+                    if (allRet == (int)sizeof(tai)) {
+                        if (!hasCpuSample) {
+                            hasCpuSample = YES;
+                            totalCpuNs = PLMachTicksToNs(
+                                tai.ptinfo.pti_total_user + tai.ptinfo.pti_total_system, _timebase);
+                        }
+                        if (rss == 0 && tai.ptinfo.pti_resident_size > 0) {
+                            rss = tai.ptinfo.pti_resident_size;
+                        }
+                    }
                 }
             }
-            if (!hasCpuSample || rss == 0) {
-                PLProcTaskAllInfo tai;
-                memset(&tai, 0, sizeof(tai));
-                int allRet =
-                    pidInfoFn((int)pid, kPLProcPidTaskAllInfoFlavor, 0, &tai, (int)sizeof(tai));
-                if (allRet == (int)sizeof(tai)) {
+
+            if ((!hasCpuSample || rss == 0) && pidRusageFn && pid > 0) {
+                PLRusageInfoV0 ri;
+                memset(&ri, 0, sizeof(ri));
+                if (pidRusageFn((int)pid, kPLRusageInfoV0Flavor, &ri) == 0) {
                     if (!hasCpuSample) {
                         hasCpuSample = YES;
-                        totalCpuNs = PLMachTicksToNs(
-                            tai.ptinfo.pti_total_user + tai.ptinfo.pti_total_system, _timebase);
+                        totalCpuNs =
+                            PLMachTicksToNs(ri.ri_user_time + ri.ri_system_time, _timebase);
                     }
-                    if (rss == 0 && tai.ptinfo.pti_resident_size > 0) {
-                        rss = tai.ptinfo.pti_resident_size;
+                    if (rss == 0) {
+                        rss =
+                            (ri.ri_resident_size > 0) ? ri.ri_resident_size : ri.ri_phys_footprint;
                     }
                 }
             }
-        }
 
-        if ((!hasCpuSample || rss == 0) && pidRusageFn && pid > 0) {
-            PLRusageInfoV0 ri;
-            memset(&ri, 0, sizeof(ri));
-            if (pidRusageFn((int)pid, kPLRusageInfoV0Flavor, &ri) == 0) {
-                if (!hasCpuSample) {
-                    hasCpuSample = YES;
-                    totalCpuNs = PLMachTicksToNs(ri.ri_user_time + ri.ri_system_time, _timebase);
-                }
-                if (rss == 0) {
-                    rss = (ri.ri_resident_size > 0) ? ri.ri_resident_size : ri.ri_phys_footprint;
-                }
-            }
-        }
-
-        if (pid == selfPid && (!hasCpuSample || rss == 0)) {
-            struct rusage ru;
-            memset(&ru, 0, sizeof(ru));
-            if (getrusage(RUSAGE_SELF, &ru) == 0) {
-                if (!hasCpuSample) {
-                    hasCpuSample = YES;
-                    uint64_t uNs = (uint64_t)ru.ru_utime.tv_sec * 1000000000ULL +
-                                   (uint64_t)ru.ru_utime.tv_usec * 1000ULL;
-                    uint64_t sNs = (uint64_t)ru.ru_stime.tv_sec * 1000000000ULL +
-                                   (uint64_t)ru.ru_stime.tv_usec * 1000ULL;
-                    totalCpuNs = uNs + sNs;
-                }
-                if (rss == 0 && ru.ru_maxrss > 0) {
-                    rss = (uint64_t)ru.ru_maxrss;
+            if (pid == selfPid && (!hasCpuSample || rss == 0)) {
+                struct rusage ru;
+                memset(&ru, 0, sizeof(ru));
+                if (getrusage(RUSAGE_SELF, &ru) == 0) {
+                    if (!hasCpuSample) {
+                        hasCpuSample = YES;
+                        uint64_t uNs = (uint64_t)ru.ru_utime.tv_sec * 1000000000ULL +
+                                       (uint64_t)ru.ru_utime.tv_usec * 1000ULL;
+                        uint64_t sNs = (uint64_t)ru.ru_stime.tv_sec * 1000000000ULL +
+                                       (uint64_t)ru.ru_stime.tv_usec * 1000ULL;
+                        totalCpuNs = uNs + sNs;
+                    }
+                    if (rss == 0 && ru.ru_maxrss > 0) {
+                        rss = (uint64_t)ru.ru_maxrss;
+                    }
                 }
             }
-        }
 
-        if (rss == 0 && kp->kp_eproc.e_xrssize > 0) {
-            rss = (uint64_t)kp->kp_eproc.e_xrssize * pageBytes;
-        }
-
-        double pct = 0.0;
-        if (FSCALE > 0) {
-            pct = 100.0 * (double)kp->kp_proc.p_pctcpu / (double)FSCALE;
-        }
-        if (hasCpuSample) {
-            NSNumber *pidKey = @(pid);
-            nextProcCpuNs[pidKey] = @(totalCpuNs);
-            NSNumber *prevNum = _prevProcCpuNs[pidKey];
-            if (prevNum && deltaWallNs > 0) {
-                uint64_t prevNs = [prevNum unsignedLongLongValue];
-                uint64_t deltaCpuNs = (totalCpuNs >= prevNs) ? (totalCpuNs - prevNs) : 0;
-                pct = 100.0 * (double)deltaCpuNs / (double)deltaWallNs;
+            if (rss == 0 && kp->kp_eproc.e_xrssize > 0) {
+                rss = (uint64_t)kp->kp_eproc.e_xrssize * pageBytes;
             }
-        }
-        if (pct < 0.0) {
-            pct = 0.0;
-        } else if (pct > maxCpuPct) {
-            pct = maxCpuPct;
-        }
 
-        info.cpuPercent = pct;
-        info.rssBytes = rss;
-        [list addObject:info];
+            double pct = 0.0;
+            if (FSCALE > 0) {
+                pct = 100.0 * (double)kp->kp_proc.p_pctcpu / (double)FSCALE;
+            }
+            if (hasCpuSample) {
+                NSNumber *pidKey = @(pid);
+                nextProcCpuNs[pidKey] = @(totalCpuNs);
+                NSNumber *prevNum = _prevProcCpuNs[pidKey];
+                if (prevNum && deltaWallNs > 0) {
+                    uint64_t prevNs = [prevNum unsignedLongLongValue];
+                    uint64_t deltaCpuNs = (totalCpuNs >= prevNs) ? (totalCpuNs - prevNs) : 0;
+                    pct = 100.0 * (double)deltaCpuNs / (double)deltaWallNs;
+                }
+            }
+            if (pct < 0.0) {
+                pct = 0.0;
+            } else if (pct > maxCpuPct) {
+                pct = maxCpuPct;
+            }
+
+            info.cpuPercent = pct;
+            info.rssBytes = rss;
+            [list addObject:info];
+        }
     }
 
     _prevProcCpuNs = nextProcCpuNs;

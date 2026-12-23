@@ -39,6 +39,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -311,6 +312,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static dock_tile_t g_tiles[DOCK_MAX_TILES];
 static int g_tile_count = 0;
 static volatile sig_atomic_t g_stop = 0;
+static volatile sig_atomic_t g_child_exited = 0;
 
 /* Pinned app paths (loaded from / persisted to ~/Library/Preferences/com.apple.dock.plist) */
 static char g_pinned_paths[DOCK_MAX_PINNED][256];
@@ -363,7 +365,9 @@ static int g_tip_render_w = -1, g_tip_render_h = -1;
 static int g_tip_render_dark = -1;
 static double g_tip_render_scale = 0.0;
 static int g_hover_render_pending = 0;
+static int g_hover_render_urgent = 0;
 static uint64_t g_last_hover_render_ms = 0;
+static uint64_t g_last_rendered_layout_hash = 0;
 
 /* Floating Frosted Context Menu window (level 24, SLBackdropMaterialMenu) */
 static CGSWindowID g_ctx_wid = 0;
@@ -431,6 +435,21 @@ static int (*g_proc_pidpath_fn)(int pid, void *buffer, uint32_t buffersize) = NU
 static void on_sig(int sig) {
     (void)sig;
     g_stop = 1;
+}
+
+static void on_sigchld(int sig) {
+    (void)sig;
+    g_child_exited = 1;
+}
+
+static int dock_reap_children(void) {
+    int reaped = 0;
+    int status = 0;
+    g_child_exited = 0;
+    while (waitpid(-1, &status, WNOHANG) > 0) {
+        reaped++;
+    }
+    return reaped;
 }
 
 static uint64_t dock_now_ms(void) {
@@ -3011,12 +3030,48 @@ static void dock_update_tooltip_locked(int show, const char *text, int anchor_lo
 
 /* ---- Main Dock Rendering (Frosted Pill Window + Transparent Icon Overlay) ---- */
 
+static uint64_t dock_fnv1a_u64(uint64_t h, uint64_t v) {
+    h ^= v;
+    h *= 1099511628211ULL;
+    return h;
+}
+
+static uint64_t dock_layout_hash_locked(void) {
+    uint64_t h = 1469598103934665603ULL;
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_hover_active);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_hover_idx);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_press_idx);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_bounce_active);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_bounce_offset_y);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_dark_mode);
+    h = dock_fnv1a_u64(h, (uint64_t)g_harmony_family);
+    h = dock_fnv1a_u64(h, (uint64_t)g_harmony_accent);
+    h = dock_fnv1a_u64(h, (uint64_t)g_harmony_blur);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_tile_count);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_dock_x);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_dock_y);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_dock_w);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_dock_h);
+    for (int i = 0; i < g_tile_count; i++) {
+        const dock_tile_t *t = &g_tiles[i];
+        h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->local_x);
+        h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->draw_size);
+        h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->is_running);
+        h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->is_minimized);
+        for (const char *p = t->badge; *p; p++) {
+            h = dock_fnv1a_u64(h, (uint64_t)(unsigned char)*p);
+        }
+    }
+    return h;
+}
+
 static void dock_render_locked(void) {
     if (!g_surf)
         return;
     dock_compute_layout_locked();
     if (!g_surf)
         return;
+    g_last_rendered_layout_hash = dock_layout_hash_locked();
 
     double sc = hm_clamp_scale(g_backing_scale);
     int W = g_dock_w, H = g_dock_h;
@@ -4353,7 +4408,7 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
     }
 
     /* Fast-path pointer motion outside Dock band when not hovering */
-    uint64_t now_ms = dock_now_ms();
+    int wake_loop = 0;
     pthread_mutex_lock(&g_lock);
     int in_band = dock_in_band_locked(g_cur_x, g_cur_y);
     if (!g_hover_active && !in_band) {
@@ -4370,24 +4425,30 @@ static void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef 
         dock_compute_layout_locked();
         g_hover_idx = dock_hit_tile_locked(g_cur_x, g_cur_y);
         if (!was_active || g_hover_idx != old_hover || abs(new_lx - old_lx) >= 2) {
-            uint64_t min_interval = (!was_active || g_hover_idx != old_hover) ? 16 : 33;
-            if (now_ms - g_last_hover_render_ms >= min_interval) {
-                g_hover_render_pending = 0;
-                g_last_hover_render_ms = now_ms;
-                dock_render_locked();
-            } else {
-                g_hover_render_pending = 1;
+            int was_pending = g_hover_render_pending;
+            g_hover_render_pending = 1;
+            if (!was_active || g_hover_idx != old_hover) {
+                g_hover_render_urgent = 1;
+            }
+            if (!was_pending) {
+                wake_loop = 1;
             }
         }
     } else if (g_hover_active) {
+        int was_pending = g_hover_render_pending;
         g_hover_active = 0;
         g_hover_local_x = -1;
         g_hover_idx = -1;
-        g_hover_render_pending = 0;
-        g_last_hover_render_ms = now_ms;
-        dock_render_locked();
+        g_hover_render_pending = 1;
+        g_hover_render_urgent = 1;
+        if (!was_pending) {
+            wake_loop = 1;
+        }
     }
     pthread_mutex_unlock(&g_lock);
+    if (wake_loop) {
+        CFRunLoopStop(CFRunLoopGetCurrent());
+    }
 }
 
 static uint32_t hash_win_list(const ca_msg_win_list_rep_t *wl) {
@@ -4673,6 +4734,14 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, on_sig);
     signal(SIGINT, on_sig);
+    {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = on_sigchld;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;
+        sigaction(SIGCHLD, &sa, NULL);
+    }
 
     if (!dock_acquire_single_instance_lock()) {
         fprintf(stderr, "DOCK: another instance is already running; exiting (pid=%d)\n",
@@ -4841,22 +4910,32 @@ int main(int argc, char **argv) {
     uint64_t last_disp_poll_ms = last_poll_ms;
     uint64_t last_harmony_poll_ms = last_poll_ms;
     while (!g_stop) {
-        double slice = (g_bounce_active || g_hover_render_pending) ? 0.033 : 0.25;
+        double slice = (g_bounce_active || g_hover_render_pending) ? 0.016 : 0.25;
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, slice, false);
         if (g_stop)
             break;
 
+        (void)dock_reap_children();
+
         uint64_t now_ms = dock_now_ms();
 
-        /* Flush any coalesced hover-magnification render at <= 30Hz */
-        if (g_hover_render_pending && (now_ms - g_last_hover_render_ms >= 33)) {
-            pthread_mutex_lock(&g_lock);
-            if (g_hover_render_pending) {
-                g_hover_render_pending = 0;
-                g_last_hover_render_ms = now_ms;
-                dock_render_locked();
+        /* Flush any coalesced hover-magnification render after draining pending pointer moves */
+        if (g_hover_render_pending) {
+            uint64_t min_interval = g_hover_render_urgent ? 16 : 33;
+            if (g_last_hover_render_ms == 0 || (now_ms - g_last_hover_render_ms) >= min_interval) {
+                pthread_mutex_lock(&g_lock);
+                if (g_hover_render_pending) {
+                    g_hover_render_pending = 0;
+                    g_hover_render_urgent = 0;
+                    dock_compute_layout_locked();
+                    uint64_t h = dock_layout_hash_locked();
+                    if (h != g_last_rendered_layout_hash) {
+                        g_last_hover_render_ms = now_ms;
+                        dock_render_locked();
+                    }
+                }
+                pthread_mutex_unlock(&g_lock);
             }
-            pthread_mutex_unlock(&g_lock);
         }
 
         /* Poll live display geometry & backing scale at ~1 Hz (P0-LIVE-11) */

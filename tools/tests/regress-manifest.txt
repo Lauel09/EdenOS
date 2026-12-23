@@ -214,3 +214,4 @@ tier2 | P2-LIVE-49-launcher | arm64 | sh tools/tests/HB-P2-LIVE-49-launcher-gate
 tier1 | APP-COTEDITOR-SWIFTUI-FINAL | arm64 | sh tools/tests/HB-APP-coteditor-swiftui-final-gate.sh --arch {ARCH}
 tier1 | APP-VLC-6-media-pipeline | arm64 | sh tools/tests/HB-APP-vlc-media-pipeline-gate.sh --arch {ARCH}
 tier1 | APP-VLC-7 | arm64 | sh tools/tests/HB-APP-vlc-7-playback-gate.sh --arch {ARCH}
+tier1 | P2-LIVE-59-62-63-dock-pulse | arm64 | sh tools/tests/HB-P2-LIVE-59-62-63-dock-pulse-gate.sh --arch {ARCH}

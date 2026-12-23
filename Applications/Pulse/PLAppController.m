@@ -8,6 +8,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -62,18 +63,29 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 @property (nonatomic, strong) NSColor *rowSelectedBg;
 + (void)setTestGlobalPrefsPath:(NSString *)path;
 + (BOOL)systemIsDarkMode;
++ (BOOL)systemIsDarkModeForceRefresh:(BOOL)force;
 + (instancetype)themeForDark:(BOOL)dark;
 @end
 
 static NSString *sPLTestGlobalPrefsPath = nil;
+static BOOL sPLCachedThemeValid = NO;
+static BOOL sPLCachedThemeDark = NO;
+static time_t sPLCachedPrefsMtime = 0;
+static off_t sPLCachedPrefsSize = -1;
+static ino_t sPLCachedPrefsIno = 0;
 
 @implementation PLTheme
 
 + (void)setTestGlobalPrefsPath:(NSString *)path {
     sPLTestGlobalPrefsPath = [path copy];
+    sPLCachedThemeValid = NO;
 }
 
 + (BOOL)systemIsDarkMode {
+    return [self systemIsDarkModeForceRefresh:NO];
+}
+
++ (BOOL)systemIsDarkModeForceRefresh:(BOOL)force {
     if (sPLTestGlobalPrefsPath.length > 0) {
         NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:sPLTestGlobalPrefsPath];
         if ([dict isKindOfClass:[NSDictionary class]]) {
@@ -85,6 +97,17 @@ static NSString *sPLTestGlobalPrefsPath = nil;
         }
         return NO;
     }
+    NSString *home = NSHomeDirectory();
+    NSString *gpPath =
+        (home.length > 0)
+            ? [home stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"]
+            : nil;
+    struct stat st;
+    BOOL haveStat = (gpPath.length > 0 && stat(gpPath.fileSystemRepresentation, &st) == 0);
+    if (!force && sPLCachedThemeValid && haveStat && st.st_mtime == sPLCachedPrefsMtime &&
+        st.st_size == sPLCachedPrefsSize && st.st_ino == sPLCachedPrefsIno) {
+        return sPLCachedThemeDark;
+    }
     CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
@@ -94,34 +117,41 @@ static NSString *sPLTestGlobalPrefsPath = nil;
         ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])(
             [NSAppearance class], refSel);
     }
+    BOOL isDark = NO;
+    BOOL resolvedFromFile = NO;
     /* Read .GlobalPreferences.plist directly from disk so live Light<->Dark toggles are
        never masked by a stale in-process CFPreferences cache. */
-    NSString *home = NSHomeDirectory();
-    if (home.length > 0) {
-        NSString *gpPath =
-            [home stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"];
+    if (gpPath.length > 0) {
         NSDictionary *gp = [NSDictionary dictionaryWithContentsOfFile:gpPath];
         if ([gp isKindOfClass:[NSDictionary class]]) {
             id val = gp[@"AppleInterfaceStyle"];
-            return (
-                [val isKindOfClass:[NSString class]] &&
-                [(NSString *)val rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location !=
-                    NSNotFound);
+            isDark =
+                ([val isKindOfClass:[NSString class]] &&
+                 [(NSString *)val rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location !=
+                     NSNotFound);
+            resolvedFromFile = YES;
         }
     }
-    CFPropertyListRef styleVal =
-        CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
-                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (styleVal) {
-        BOOL isDark = NO;
-        if (CFGetTypeID(styleVal) == CFStringGetTypeID()) {
-            isDark = (CFStringCompare((CFStringRef)styleVal, CFSTR("Dark"),
-                                      kCFCompareCaseInsensitive) == kCFCompareEqualTo);
+    if (!resolvedFromFile) {
+        CFPropertyListRef styleVal =
+            CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
+                                   kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        if (styleVal) {
+            if (CFGetTypeID(styleVal) == CFStringGetTypeID()) {
+                isDark = (CFStringCompare((CFStringRef)styleVal, CFSTR("Dark"),
+                                          kCFCompareCaseInsensitive) == kCFCompareEqualTo);
+            }
+            CFRelease(styleVal);
         }
-        CFRelease(styleVal);
-        return isDark;
     }
-    return NO;
+    if (haveStat) {
+        sPLCachedPrefsMtime = st.st_mtime;
+        sPLCachedPrefsSize = st.st_size;
+        sPLCachedPrefsIno = st.st_ino;
+        sPLCachedThemeDark = isDark;
+        sPLCachedThemeValid = YES;
+    }
+    return isDark;
 }
 
 + (instancetype)themeForDark:(BOOL)dark {
@@ -1108,19 +1138,25 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     [self _presentWindowImmediately];
 }
 
-- (void)_refreshThemeFromSystem {
-    BOOL dark = [PLTheme systemIsDarkMode];
-    if (dark != self.theme.dark) {
-        self.theme = [PLTheme themeForDark:dark];
-        [self _applyThemeNow];
+- (void)_refreshThemeFromSystemForce:(BOOL)force {
+    @autoreleasepool {
+        BOOL dark = [PLTheme systemIsDarkModeForceRefresh:force];
+        if (dark != self.theme.dark) {
+            self.theme = [PLTheme themeForDark:dark];
+            [self _applyThemeNow];
+        }
     }
+}
+
+- (void)_refreshThemeFromSystem {
+    [self _refreshThemeFromSystemForce:NO];
 }
 
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
     (void)note;
     if ([NSThread isMainThread]) {
         atomic_store(&_themeRefreshPending, false);
-        [self _refreshThemeFromSystem];
+        [self _refreshThemeFromSystemForce:YES];
         return;
     }
     if (atomic_exchange(&_themeRefreshPending, true)) {
@@ -1132,7 +1168,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
         if (!strongSelf)
             return;
         atomic_store(&strongSelf->_themeRefreshPending, false);
-        [strongSelf _refreshThemeFromSystem];
+        [strongSelf _refreshThemeFromSystemForce:YES];
     });
 }
 
@@ -1274,35 +1310,38 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
 
 - (void)_pollSkyLightWindowSize:(NSTimer *)timer {
     (void)timer;
-    [self _syncWindowSizeFromSkyLightIfNeeded];
-    [self _refreshThemeFromSystem];
+    @autoreleasepool {
+        [self _syncWindowSizeFromSkyLightIfNeeded];
+    }
 }
 
 - (void)_sampleAndUpdateUI {
-    [self _syncWindowSizeFromSkyLightIfNeeded];
-    [self _refreshThemeFromSystem];
-    PLSystemSnapshot *snap = [self.collector collectSnapshot];
-    self.latestSnapshot = snap;
+    @autoreleasepool {
+        [self _syncWindowSizeFromSkyLightIfNeeded];
+        [self _refreshThemeFromSystem];
+        PLSystemSnapshot *snap = [self.collector collectSnapshot];
+        self.latestSnapshot = snap;
 
-    [self.cpuHistory addObject:@(snap.cpuTotalPercent)];
-    while (self.cpuHistory.count > kPLHistoryCapacity) {
-        [self.cpuHistory removeObjectAtIndex:0];
-    }
+        [self.cpuHistory addObject:@(snap.cpuTotalPercent)];
+        while (self.cpuHistory.count > kPLHistoryCapacity) {
+            [self.cpuHistory removeObjectAtIndex:0];
+        }
 
-    [self.subtitleLabel
-        setStringValue:[NSString
-                           stringWithFormat:@"Uptime: %@  ·  %u cores  ·  %lu processes",
-                                            [PLMetricsCollector formatUptime:snap.uptimeSeconds],
-                                            snap.cpuCoreCount,
-                                            (unsigned long)snap.processes.count]];
-    [self.headerView setNeedsDisplayInRect:[self.subtitleLabel frame]];
+        [self.subtitleLabel
+            setStringValue:[NSString stringWithFormat:@"Uptime: %@  ·  %u cores  ·  %lu processes",
+                                                      [PLMetricsCollector
+                                                          formatUptime:snap.uptimeSeconds],
+                                                      snap.cpuCoreCount,
+                                                      (unsigned long)snap.processes.count]];
+        [self.headerView setNeedsDisplayInRect:[self.subtitleLabel frame]];
 
-    self.overviewView.snapshot = snap;
-    self.overviewView.cpuHistory = self.cpuHistory;
-    if (self.activeTab == 0) {
-        [self.overviewView setNeedsDisplay:YES];
-    } else {
-        [self _reloadProcessList];
+        self.overviewView.snapshot = snap;
+        self.overviewView.cpuHistory = self.cpuHistory;
+        if (self.activeTab == 0) {
+            [self.overviewView setNeedsDisplay:YES];
+        } else {
+            [self _reloadProcessList];
+        }
     }
 }
 
@@ -1447,7 +1486,7 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
         notify_register_dispatch("org.edenos.harmony.themeChanged", &_harmonyNotifyToken,
                                  dispatch_get_main_queue(), ^(int token) {
                                      (void)token;
-                                     [weakSelf _refreshThemeFromSystem];
+                                     [weakSelf _refreshThemeFromSystemForce:YES];
                                  });
     }
 }

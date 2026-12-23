@@ -181,7 +181,7 @@ static bool url_to_path(CFURLRef url, char *out, size_t cap) {
 }
 
 static CFDictionaryRef load_plist_dict(const char *plist_path) {
-    int fd = open(plist_path, O_RDONLY);
+    int fd = open(plist_path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return NULL;
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > (8 * 1024 * 1024)) {
@@ -643,7 +643,8 @@ static OSStatus ls_spawn_app(const char *app_path, const char *exec_name,
     }
     if (flags & kLSLaunchAndWaitForExit) {
         int status = 0;
-        waitpid(pid, &status, 0);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
     }
     return 0;
 }
