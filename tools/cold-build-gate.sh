@@ -91,7 +91,7 @@ cmake --preset "$CMAKE_PRESET"
 echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
 cmake --build --preset "$CMAKE_PRESET" --target sysroot
 
-echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (launchd, libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, Security, LaunchServices, HIServices, Network, Foundation, QuartzCore, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + optional Metal/ReportCrash/Swift)"
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (launchd, libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, fseventsd, Security, LaunchServices, FSEvents, HIServices, Network, Foundation, QuartzCore, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + optional Metal/ReportCrash/Swift)"
 set -- \
     "$SYSROOT_DIR/sbin/launchd" \
     "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
@@ -102,8 +102,10 @@ set -- \
     "$SYSROOT_DIR/usr/lib/swift/libswiftCore.dylib" \
     "$SYSROOT_DIR/usr/bin/login" \
     "$SYSROOT_DIR/usr/sbin/mDNSResponder" \
+    "$SYSROOT_DIR/usr/libexec/fseventsd" \
     "$SYSROOT_DIR/System/Library/Frameworks/Security.framework/Versions/A/Security" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/FSEvents" \
     "$SYSROOT_DIR/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/HIServices" \
     "$SYSROOT_DIR/System/Library/Frameworks/Network.framework/Versions/A/Network" \
     "$SYSROOT_DIR/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" \

@@ -491,7 +491,7 @@ if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
     list(APPEND _dock_deps eden-libraries)
 endif()
 if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SkyLight.framework/Versions/A/SkyLight")
-    list(APPEND _dock_deps CoreFoundation Foundation IOSurface SkyLight CoreGraphics CoreText CoreUI CoreServices LaunchServices)
+    list(APPEND _dock_deps CoreFoundation Foundation IOSurface SkyLight CoreGraphics CoreText CoreUI CoreServices)
 endif()
 add_custom_command(
     OUTPUT "${_dock_bin}" "${_dock_plist}"

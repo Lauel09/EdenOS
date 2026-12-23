@@ -108,17 +108,50 @@ clang -arch x86_64 -static -nostdlib -Wl,-e,_start \
 otool -l "$STUB" | grep -A3 -E "LC_SEGMENT_64|LC_UNIXTHREAD"
 
 # c. boot twice with the §3 QEMU line; 25 s each, then kill QEMU
+resolve_qemu_fw_dir() {
+    if [ -n "${QEMU_FW_DIR:-}" ]; then
+        printf '%s\n' "$QEMU_FW_DIR"
+        return 0
+    fi
+    _brew_pfx=""
+    if command -v brew >/dev/null 2>&1; then
+        _brew_pfx=$(brew --prefix 2>/dev/null || true)
+    elif [ -x /opt/homebrew/bin/brew ]; then # probe
+        _brew_pfx=$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)
+    elif [ -x /usr/local/bin/brew ]; then # probe
+        _brew_pfx=$(/usr/local/bin/brew --prefix 2>/dev/null || true)
+    fi
+    for _dir in \
+        "${_brew_pfx:+$_brew_pfx/share/qemu}" \
+        /opt/homebrew/share/qemu \
+        /usr/local/share/qemu \
+        /usr/share/qemu \
+        /usr/share/OVMF; do
+        [ -n "$_dir" ] || continue
+        if [ -f "$_dir/edk2-x86_64-code.fd" ] && [ -f "$_dir/edk2-i386-vars.fd" ]; then
+            printf '%s\n' "$_dir"
+            return 0
+        fi
+    done
+    return 1
+}
+
+FW_DIR=$(resolve_qemu_fw_dir) || {
+    echo "darwin-gate: EDK2 firmware (edk2-x86_64-code.fd + edk2-i386-vars.fd) not found; set QEMU_FW_DIR" >&2
+    exit 2
+}
+
 run_boot() {
     dir="$1"; kernel_src="$2"; kernel_dst="$3"
     mkdir -p "$dir/EFI/BOOT"
     cp "$ROOT/tools/bootloader/BOOTX64.EFI" "$dir/EFI/BOOT/BOOTX64.EFI"
     mkdir -p "$(dirname "$dir/$kernel_dst")"
     cp "$kernel_src" "$dir/$kernel_dst"
-    cp /opt/homebrew/share/qemu/edk2-i386-vars.fd "$dir/vars.fd"
+    cp "$FW_DIR/edk2-i386-vars.fd" "$dir/vars.fd"
     qemu-system-x86_64 \
         -machine q35 -m 2048 \
         -display none -monitor none \
-        -drive if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd \
+        -drive if=pflash,format=raw,readonly=on,file="$FW_DIR/edk2-x86_64-code.fd" \
         -drive if=pflash,format=raw,file="$dir/vars.fd" \
         -drive format=raw,file=fat:rw:"$dir" \
         -serial file:"$dir/serial.log" &

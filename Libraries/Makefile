@@ -12,7 +12,7 @@ RTLIB2 = ${SYSROOT_DIR}/usr/lib/system/libcompiler_rt.dylib
 # /usr/lib/dyld executable is a separate nested target and links against the
 # startup archives produced by Libsystem, so schedule it after Libsystem.
 SUBDIR = libfirehose_kernel CrashReporterClient MiscLibs objc4 dyld Libsystem \
-	openbsm/libbsm ICU zlib libiconv libxml2 HarfBuzz libbom libsandbox \
+	openbsm/libbsm ICU zlib HarfBuzz libbom libsandbox \
 	libpmenergy libpmsample libaprutil dyld/dyld \
 	../CoreServices/WindowServer/mtdev \
 	../CoreServices/WindowServer/libevdev \
@@ -24,9 +24,6 @@ SUBDIR_DEPEND_libsandbox = Libsystem
 SUBDIR_DEPEND_libpmenergy = Libsystem
 SUBDIR_DEPEND_libpmsample = Libsystem libpmenergy
 SUBDIR_DEPEND_libaprutil = Libsystem
-# C2: the two system dylibs link ICU/zlib (libxml2) and libcharset (libiconv).
-SUBDIR_DEPEND_libxml2 = ICU zlib
-SUBDIR_DEPEND_libiconv = Libsystem
 SUBDIR_DEPEND_../CoreServices/WindowServer/libinput = ../CoreServices/WindowServer/mtdev ../CoreServices/WindowServer/libevdev MiscLibs
 # ICU links libc++ and compiler-rt, which the Libraries `all' target builds.
 all_subdir_ICU: libcxx_dylib compiler_rt
@@ -36,7 +33,23 @@ all_subdir_HarfBuzz: libcxx_dylib
 # Don't try to link Foundation or System
 MK_OBJC_RUNTIME = no
 
-all: libcxx_dylib compiler_rt
+all: libcxx_dylib compiler_rt libiconv_c2 libxml2_c2
+
+# C2: build libiconv and libxml2 via the archived helper scripts (moved to
+# tools/tests/legacy/ in 100341b9d) with ROOT_SOURCE_DIR anchored cleanly.
+libiconv_c2: Libsystem
+	sed 's|^cd .*|cd "${ROOT_SOURCE_DIR}"|' \
+	  "${ROOT_SOURCE_DIR}/tools/tests/legacy/C2-build-libiconv.sh" | \
+	  TARGET_ARCH=${TARGET_ARCH} ROOT_BINARY_DIR=${ROOT_BINARY_DIR} \
+	  SYSROOT_DIR=${SYSROOT_DIR} EDEN_SDKROOT=${EDEN_SDKROOT} \
+	  TOOLCHAIN=${TOOLCHAIN} bash -e
+
+libxml2_c2: ICU zlib
+	sed 's|^cd .*|cd "${ROOT_SOURCE_DIR}"|' \
+	  "${ROOT_SOURCE_DIR}/tools/tests/legacy/C2-build-libxml2.sh" | \
+	  TARGET_ARCH=${TARGET_ARCH} ROOT_BINARY_DIR=${ROOT_BINARY_DIR} \
+	  SYSROOT_DIR=${SYSROOT_DIR} EDEN_SDKROOT=${EDEN_SDKROOT} \
+	  TOOLCHAIN=${TOOLCHAIN} bash -e
 
 # ------------------------------------------------------------------------
 #                  LLVM BUILTINS AND RUNTIME
@@ -78,6 +91,7 @@ runtime:
 	-DCOMPILER_RT_BUILD_ORC=OFF -DCOMPILER_RT_EXTERNALIZE_DEBUGINFO=OFF \
 	-DCOMPILER_RT_HAS_ATOMIC_KEYWORD=ON -DCOMPILER_RT_EXCLUDE_ATOMIC_BUILTIN=OFF \
 	-DDARWIN_macosx_CACHED_SYSROOT=${EDEN_SDKROOT} \
+	-DDARWIN_macosx_OVERRIDE_SDK_VERSION=${MACOS_VERSION_MIN} \
 	-DDARWIN_osx_SYSROOT=${EDEN_SDKROOT} \
 	-DDARWIN_osx_ARCHS=${TARGET_ARCH} \
 	-DDARWIN_osx_BUILTIN_ARCHS=${TARGET_ARCH}
@@ -154,15 +168,10 @@ libunwind: runtime
 # used anyway: drop the SDK dir for arm64 (lane A3); for the other
 # arches, whose SDK is long-lived and populated, pass -nostdinc++ and
 # an explicit -isysroot (X1 host probe: full libcxxabi TU passes).
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-LIBCXX_SDK_CXX =
-.else
 LIBCXX_SDK_CXX = -nostdinc++ -isysroot${EDEN_SDKROOT}
-.endif
 
 LIBCXX_FLAGS = --target=${CpuArch}-apple-darwin \
-    -Wno-macro-redefined ${LIBCXX_SDK_CXX} \
-    -isystem${TOOLCHAIN}/usr/lib/clang/17/include -std=c++23 \
+    -Wno-macro-redefined ${LIBCXX_SDK_CXX} -std=c++23 \
     -I${EDEN_SDKROOT}/usr/local/include -I${EDEN_SDKROOT}/usr/include \
     -DCRT_HAS_128BIT -fuse-ld=${LD} -Wno-unused-command-line-argument \
     -Wno-incompatible-sysroot -Wno-user-defined-literals \
@@ -204,7 +213,7 @@ libcxx: libunwind
 	-DLIBCXXABI_INCLUDE_TESTS=OFF -DLIBCXXABI_ENABLE_SHARED=OFF \
         -DLIBCXXABI_SILENT_TERMINATE=ON \
 	&& \
-	env MAKEFLAGS="" .MAKEFLAGS="" MACOSX_DEPLOYMENT_TARGET="" \
+	env MAKEFLAGS="" .MAKEFLAGS="" MACOSX_DEPLOYMENT_TARGET="" SDKROOT=${EDEN_SDKROOT} \
 		${GMAKE} -C${.OBJDIR}/llvm_target/libcxx -j${.MAKE.JOBS}
 	cp -fv ${.OBJDIR}/llvm_target/libcxx/lib/libc++.a \
 		${.OBJDIR}/llvm_target/libcxx/lib/libc++abi.a \

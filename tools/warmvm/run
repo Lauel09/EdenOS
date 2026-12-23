@@ -26,7 +26,45 @@ VPORT = None  # TCP port of the virtio-console chardev; set by launch_qemu or th
 SLOG = STATE / "serial.log"
 STATEF = STATE / "state.json"
 LOCKF = STATE / "cli.lock"
-FW = Path(os.environ.get("QEMU_FW_DIR", "/opt/homebrew/share/qemu"))
+def _resolve_qemu_fw_dir() -> Path:
+    env_dir = os.environ.get("QEMU_FW_DIR")
+    if env_dir:
+        return Path(env_dir)
+    candidates = []
+    brew_bin = shutil.which("brew")
+    if not brew_bin:
+        for probe in ("/opt/homebrew/bin/brew", "/usr/local/bin/brew"):
+            if os.access(probe, os.X_OK):
+                brew_bin = probe
+                break
+    if brew_bin:
+        try:
+            pfx = subprocess.check_output(
+                [brew_bin, "--prefix"], text=True, stderr=subprocess.DEVNULL
+            ).strip()
+            if pfx:
+                candidates.append(Path(pfx) / "share/qemu")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    for fallback in (
+        "/opt/homebrew/share/qemu",
+        "/usr/local/share/qemu",
+        "/usr/share/qemu",
+        "/usr/share/OVMF",
+    ):
+        p = Path(fallback)
+        if p not in candidates:
+            candidates.append(p)
+    for d in candidates:
+        if (d / "edk2-aarch64-code.fd").is_file():
+            return d
+    for d in candidates:
+        if d.is_dir():
+            return d
+    return candidates[0]
+
+
+FW = _resolve_qemu_fw_dir()
 AGENT_GUEST = "/usr/libexec/warmvm-agent"
 WW_TMP = "/private/tmp/.warmvm"
 TRANSPORT_ORDER = os.environ.get("WARMVM_TRANSPORT_ORDER", "virtio,esp,serial").split(",")
