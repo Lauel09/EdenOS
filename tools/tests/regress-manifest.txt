@@ -144,5 +144,6 @@ tier1 | APP-ITERM2-WEBKIT-OVERLAY-1 | arm64 | sh tools/tests/HB-APP-iterm2-webki
 tier1 | APP-FND-OBJC-1 | arm64 | sh tools/tests/HB-APP-foundation-objc-gate.sh --arch {ARCH}
 tier1 | APP-ITERM2-COTEDITOR-SWIFTUI-ABI-1 | arm64 | sh tools/tests/HB-APP-swiftui-abi-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-SECURITY-1 | arm64 | sh tools/tests/HB-APP-VSCODIUM-security-gate.sh --arch {ARCH}
-tier1 | APP-VSCODIUM-SYSCONF-1 | arm64 | sh tools/tests/HB-APP-vscodium-sysconf-gate.sh --arch {ARCH}
 tier1 | FND-SWIFT-DARWIN-OS-1 | arm64 | sh tools/tests/HB-FND-swift-darwin-os-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-SYSCONF-1 | arm64 | sh tools/tests/HB-APP-vscodium-sysconf-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-GAMECONTROLLER-1 | arm64 | sh tools/tests/HB-APP-vscodium-gamecontroller-gate.sh --arch {ARCH}
