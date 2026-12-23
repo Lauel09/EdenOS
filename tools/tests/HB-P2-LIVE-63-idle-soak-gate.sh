@@ -87,7 +87,6 @@ fi
 
 PROBE_SRC="$GATE_ROOT/tools/tests/unittests/desktop/p2_live63_idle_soak_probe.c"
 LAUNCHER="$GATE_ROOT/tools/qemu/eden-desktop.sh"
-SDK_EDEN="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
 [ -f "$PROBE_SRC" ] || gate_die "missing probe source: $PROBE_SRC"
 
 TMP_RUN=$(mktemp -d "${TMPDIR:-/tmp}/eden-p2-live-63-soak.XXXXXX")
@@ -112,10 +111,27 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
+resolve_sdk() {
+    _a="$1"
+    gate_arch_vars "$_a"
+    for _cand in \
+        "$EDEN_SDK" \
+        "$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk" \
+        "$GATE_ROOT/out/${_a}-sdk" \
+        "$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64-H10.sdk"; do
+        if [ -f "$_cand/usr/include/runetype.h" ] && [ -f "$_cand/usr/include/mach/mach.h" ] && [ -f "$_cand/usr/include/machine/signal.h" ]; then
+            printf '%s\n' "$_cand"
+            return 0
+        fi
+    done
+    gate_die "no EdenOS SDK with usr/include found for $_a"
+}
+
 compile_guest_probe() {
     _arch="$1"
     _out="$2"
     gate_arch_vars "$_arch"
+    _sdk=$(resolve_sdk "$_arch")
     case "$_arch" in
         arm64)
             _tflags="--target=arm64-apple-macos11.0"
@@ -128,10 +144,10 @@ compile_guest_probe() {
             ;;
     esac
     # shellcheck disable=SC2086
-    nice -n 10 "$GATE_TC/usr/bin/clang" $_tflags --sysroot="$SDK_EDEN" \
+    nice -n 10 "$GATE_TC/usr/bin/clang" $_tflags --sysroot="$_sdk" \
         --ld-path="$GATE_TC/usr/bin/ld64" -O2 -std=c17 -Wall -Wextra -Werror \
         "$PROBE_SRC" -L"$EDEN_SYSROOT/usr/lib" -L"$EDEN_SYSROOT/usr/lib/system" -lSystem \
-        -o "$_out" || gate_die "failed to compile $_arch probe"
+        -o "$_out" || gate_die "failed to compile $_arch probe (sdk=$_sdk)"
     gate_verify_bin "$_arch" "$_out"
 }
 
@@ -196,6 +212,21 @@ if [ "$SELF_TEST" -eq 1 ]; then
         || gate_die "EDEN_SOAK_BREAK=rss did not fail proc-self check"
     echo "CHECK fault-inject-rss-fail: PASS rc=$RSS_BREAK_RC"
 
+    SIGINT_OUT="$TMP_RUN/host-break-sigterm.out"
+    "$HOST_BIN" --run --duration 20 --warmup 0 --interval 1 \
+        --procs self --max-cpu 100.0 --max-rss-kb 4096 --crash-dir "$CRASH_DIR" \
+        >"$SIGINT_OUT" 2>&1 &
+    _spid=$!
+    sleep 1
+    kill -TERM "$_spid" 2>/dev/null || true
+    SIGINT_RC=0
+    wait "$_spid" || SIGINT_RC=$?
+    cat "$SIGINT_OUT"
+    [ "$SIGINT_RC" -eq 1 ] || gate_die "SIGTERM incomplete soak expected rc=1, got rc=$SIGINT_RC"
+    grep -q "^CHECK soak-complete: FAIL" "$SIGINT_OUT" \
+        || gate_die "SIGTERM incomplete soak did not fail soak-complete check"
+    echo "CHECK fault-inject-incomplete-soak-fail: PASS rc=$SIGINT_RC"
+
     echo "CHECK p2-live-63-idle-soak-host-only: PASS"
     gate_info "PASS"
     exit 0
@@ -203,6 +234,9 @@ fi
 
 [ "$GATE_ARCHES" = "arm64" ] || gate_die "live idle soak gate runs on --arch arm64 only (got: $GATE_ARCHES)"
 [ -f "$LAUNCHER" ] || gate_die "missing launcher: $LAUNCHER"
+HEX_FIEND_SRC="$GATE_BUILD/app-corpus/apps/hex-fiend/Hex Fiend.app"
+[ -x "$HEX_FIEND_SRC/Contents/MacOS/Hex Fiend" ] \
+    || gate_die "missing Hex Fiend.app executable at $HEX_FIEND_SRC"
 
 gate_info "Step 1: Compile & verify arm64 idle soak probe"
 PROBE_ARM="$TMP_RUN/p2-live63-idle-soak-probe"
@@ -227,6 +261,9 @@ done
 printf 'P2-LIVE-63-SOAK %s idle-soak\n' "$$" > "$GATE_COORD/bootslot.$SLOT/owner"
 
 gate_arch_vars arm64
+[ -f "$EDEN_SYSROOT/System/Library/Kernels/kernel" ] \
+    || gate_die "missing bootable arm64 kernel in $EDEN_SYSROOT"
+
 SERIAL_LOG="$TMP_RUN/serial.log"
 QEMU_LOG="$TMP_RUN/qemu.log"
 STAGE_SYSROOT="$TMP_RUN/stage-root"
@@ -239,9 +276,15 @@ if ! cp -cR "$EDEN_SYSROOT" "$STAGE_SYSROOT" 2>/dev/null; then
     cp -a "$EDEN_SYSROOT/." "$STAGE_SYSROOT/"
 fi
 
-mkdir -p "$STAGE_SYSROOT/usr/local/bin" "$STAGE_SYSROOT/System/Library/LaunchDaemons"
+mkdir -p "$STAGE_SYSROOT/usr/local/bin" "$STAGE_SYSROOT/System/Library/LaunchDaemons" "$STAGE_SYSROOT/Applications"
 cp "$PROBE_ARM" "$STAGE_SYSROOT/usr/local/bin/p2-live63-idle-soak-probe"
 chmod 755 "$STAGE_SYSROOT/usr/local/bin/p2-live63-idle-soak-probe"
+rm -rf "$STAGE_SYSROOT/Applications/Hex Fiend.app"
+if ! cp -cR "$HEX_FIEND_SRC" "$STAGE_SYSROOT/Applications/Hex Fiend.app" 2>/dev/null; then
+    cp -a "$HEX_FIEND_SRC" "$STAGE_SYSROOT/Applications/Hex Fiend.app"
+fi
+[ -x "$STAGE_SYSROOT/Applications/Hex Fiend.app/Contents/MacOS/Hex Fiend" ] \
+    || gate_die "failed to stage Hex Fiend.app into $STAGE_SYSROOT/Applications/"
 
 cat > "$STAGE_SYSROOT/usr/local/bin/p2-live63-idle-soak-runner.sh" <<RUNNER
 #!/bin/sh
@@ -334,7 +377,10 @@ if [ -f "$SERIAL_LOG" ]; then
     cp "$SERIAL_LOG" "$EVIDENCE_LOG"
 fi
 
-[ "$DONE" -eq 1 ] || gate_die "guest idle soak timed out after ${TIMEOUT_S}s (log=$EVIDENCE_LOG)"
+[ "$DONE" -eq 1 ] || {
+    [ -f "$QEMU_LOG" ] && tail -n 30 "$QEMU_LOG" >&2 || true
+    gate_die "guest idle soak did not complete (elapsed=${ELAPSED}s/${TIMEOUT_S}s, log=$EVIDENCE_LOG)"
+}
 grep -q "P2-LIVE-63-IDLE-SOAK-DONE" "$SERIAL_LOG" \
     || gate_die "missing P2-LIVE-63-IDLE-SOAK-DONE marker (log=$EVIDENCE_LOG)"
 grep -q "FAILS=0" "$SERIAL_LOG" \

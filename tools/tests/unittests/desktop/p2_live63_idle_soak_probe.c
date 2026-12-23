@@ -136,18 +136,32 @@ static int soak_read_cpu_ticks(soak_cpu_ticks_t *out) {
     return 0;
 }
 
-static double soak_compute_cpu_busy_pct(const soak_cpu_ticks_t *prev,
-                                        const soak_cpu_ticks_t *curr) {
+static bool soak_compute_cpu_busy_pct_checked(const soak_cpu_ticks_t *prev,
+                                              const soak_cpu_ticks_t *curr, double *pct_out,
+                                              uint64_t *total_out) {
     uint64_t du = (curr->user >= prev->user) ? (curr->user - prev->user) : 0;
     uint64_t ds = (curr->system >= prev->system) ? (curr->system - prev->system) : 0;
     uint64_t di = (curr->idle >= prev->idle) ? (curr->idle - prev->idle) : 0;
     uint64_t dn = (curr->nice >= prev->nice) ? (curr->nice - prev->nice) : 0;
     uint64_t busy = du + ds + dn;
     uint64_t total = busy + di;
-    if (total == 0) {
-        return 0.0;
+    if (total_out) {
+        *total_out = total;
     }
-    return (100.0 * (double)busy) / (double)total;
+    if (total == 0) {
+        if (pct_out) {
+            *pct_out = 0.0;
+        }
+        return false;
+    }
+    if (pct_out) {
+        *pct_out = (100.0 * (double)busy) / (double)total;
+    }
+    return true;
+}
+
+static bool soak_is_complete(bool stopped, uint64_t now_ms, uint64_t end_ms) {
+    return (!stopped && now_ms >= end_ms);
 }
 
 static soak_rss_eval_t soak_evaluate_rss(const soak_rss_sample_t *samples, size_t count,
@@ -283,25 +297,20 @@ static int soak_poll_sysctl_procs(soak_proc_entry_t **out_procs, size_t *out_cou
         free(kbuf);
         return -1;
     }
+    size_t live_count = 0;
     for (size_t i = 0; i < count; i++) {
-        entries[i].pid = kbuf[i].kp_proc.p_pid;
-        snprintf(entries[i].comm, sizeof(entries[i].comm), "%s", kbuf[i].kp_proc.p_comm);
+        if (kbuf[i].kp_proc.p_stat == SZOMB) {
+            continue;
+        }
+        entries[live_count].pid = kbuf[i].kp_proc.p_pid;
+        snprintf(entries[live_count].comm, sizeof(entries[live_count].comm), "%s",
+                 kbuf[i].kp_proc.p_comm);
+        live_count++;
     }
     free(kbuf);
     *out_procs = entries;
-    *out_count = count;
+    *out_count = live_count;
     return 0;
-}
-
-static bool soak_pid_alive_sysctl(pid_t pid) {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
-    struct kinfo_proc kp;
-    size_t len = sizeof(kp);
-    memset(&kp, 0, sizeof(kp));
-    if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len == 0) {
-        return false;
-    }
-    return kp.kp_proc.p_pid == pid;
 }
 
 static int soak_sample_pid_rss_and_ports(pid_t pid, int64_t *rss_kb_out, int64_t *ports_out) {
@@ -355,11 +364,7 @@ static int soak_sample_pid_rss_and_ports(pid_t pid, int64_t *rss_kb_out, int64_t
         }
     }
 
-    /* Fallback: confirm PID existence via sysctl KERN_PROC_PID */
     if (rss_kb < 0) {
-        if (!soak_pid_alive_sysctl(pid)) {
-            return -1;
-        }
         return -1;
     }
 
@@ -444,26 +449,42 @@ static void soak_sanitize_label(const char *in, char *out, size_t out_sz) {
 static int run_selftest(void) {
     int fails = 0;
 
-    /* 1. CPU delta math: clean <2.0% PASS case and injected 5.4% FAIL case */
+    /* 1. CPU delta math: clean <2.0% PASS, injected 5.4% FAIL, and zero-tick FAIL */
     soak_cpu_ticks_t c0 = {1000, 500, 10000, 0};
     soak_cpu_ticks_t c_clean = {1006, 502, 10992, 0}; /* 8 busy / 1000 total = 0.8% */
     soak_cpu_ticks_t c_high = {1040, 514, 10946, 0};  /* 54 busy / 1000 total = 5.4% */
-    double pct_clean = soak_compute_cpu_busy_pct(&c0, &c_clean);
-    double pct_high = soak_compute_cpu_busy_pct(&c0, &c_high);
-    double pct_zero = soak_compute_cpu_busy_pct(&c0, &c0);
+    double pct_clean = 0.0;
+    double pct_high = 0.0;
+    double pct_zero = -1.0;
+    uint64_t ticks_clean = 0;
+    uint64_t ticks_high = 0;
+    uint64_t ticks_zero = 99;
+    bool clean_ok = soak_compute_cpu_busy_pct_checked(&c0, &c_clean, &pct_clean, &ticks_clean);
+    bool high_ok = soak_compute_cpu_busy_pct_checked(&c0, &c_high, &pct_high, &ticks_high);
+    bool zero_ok = soak_compute_cpu_busy_pct_checked(&c0, &c0, &pct_zero, &ticks_zero);
 
-    if (fabs(pct_clean - 0.8) < 0.01 && pct_clean < 2.0 && fabs(pct_zero) < 1e-6) {
-        printf("CHECK cpu-delta-clean: PASS pct=%.2f limit=2.00\n", pct_clean);
+    if (clean_ok && ticks_clean == 1000 && fabs(pct_clean - 0.8) < 0.01 && pct_clean < 2.0) {
+        printf("CHECK cpu-delta-clean: PASS pct=%.2f limit=2.00 ticks=%llu\n", pct_clean,
+               (unsigned long long)ticks_clean);
     } else {
-        printf("CHECK cpu-delta-clean: FAIL pct=%.2f zero=%.2f\n", pct_clean, pct_zero);
+        printf("CHECK cpu-delta-clean: FAIL ok=%d pct=%.2f ticks=%llu\n", clean_ok ? 1 : 0,
+               pct_clean, (unsigned long long)ticks_clean);
         fails++;
     }
 
-    if (fabs(pct_high - 5.4) < 0.01 && pct_high > 2.0) {
+    if (high_ok && ticks_high == 1000 && fabs(pct_high - 5.4) < 0.01 && pct_high > 2.0) {
         printf("CHECK cpu-delta-injected-fail: PASS pct=%.2f limit=2.00 detected_over=1\n",
                pct_high);
     } else {
-        printf("CHECK cpu-delta-injected-fail: FAIL pct=%.2f\n", pct_high);
+        printf("CHECK cpu-delta-injected-fail: FAIL ok=%d pct=%.2f\n", high_ok ? 1 : 0, pct_high);
+        fails++;
+    }
+
+    if (!zero_ok && ticks_zero == 0) {
+        printf("CHECK cpu-delta-zero-ticks-fail: PASS sampled=0 ticks=0\n");
+    } else {
+        printf("CHECK cpu-delta-zero-ticks-fail: FAIL sampled=%d ticks=%llu\n", zero_ok ? 1 : 0,
+               (unsigned long long)ticks_zero);
         fails++;
     }
 
@@ -514,8 +535,17 @@ static int run_selftest(void) {
     if (soak_read_cpu_ticks(&live_c0) == 0) {
         usleep(50000);
         if (soak_read_cpu_ticks(&live_c1) == 0) {
-            double live_pct = soak_compute_cpu_busy_pct(&live_c0, &live_c1);
-            printf("CHECK live-host-cpu-sample: PASS pct=%.2f\n", live_pct);
+            double live_pct = 0.0;
+            uint64_t live_ticks = 0;
+            bool live_ok =
+                soak_compute_cpu_busy_pct_checked(&live_c0, &live_c1, &live_pct, &live_ticks);
+            if (live_ok && live_ticks > 0) {
+                printf("CHECK live-host-cpu-sample: PASS pct=%.2f ticks=%llu\n", live_pct,
+                       (unsigned long long)live_ticks);
+            } else {
+                printf("CHECK live-host-cpu-sample: FAIL ticks=0\n");
+                fails++;
+            }
         } else {
             printf("CHECK live-host-cpu-sample: FAIL second_read\n");
             fails++;
@@ -617,6 +647,63 @@ static int run_selftest(void) {
         }
     }
 
+    /* 7. Negative zombie-exit check: unreaped SZOMB child must be excluded from sysctl poll */
+    pid_t zchild = fork();
+    if (zchild < 0) {
+        printf("CHECK zombie-filter-negative: FAIL fork errno=%d\n", errno);
+        fails++;
+    } else if (zchild == 0) {
+        _exit(0);
+    } else {
+        bool saw_zomb = false;
+        for (int w = 0; w < 50; w++) {
+            int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, zchild};
+            struct kinfo_proc kp;
+            size_t klen = sizeof(kp);
+            memset(&kp, 0, sizeof(kp));
+            if (sysctl(mib, 4, &kp, &klen, NULL, 0) == 0 && klen > 0 &&
+                kp.kp_proc.p_stat == SZOMB) {
+                saw_zomb = true;
+                break;
+            }
+            usleep(10000);
+        }
+        soak_proc_entry_t *zprocs = NULL;
+        size_t nzprocs = 0;
+        bool found_in_poll = false;
+        int zrc = soak_poll_sysctl_procs(&zprocs, &nzprocs);
+        if (zrc == 0) {
+            for (size_t i = 0; i < nzprocs; i++) {
+                if (zprocs[i].pid == zchild) {
+                    found_in_poll = true;
+                    break;
+                }
+            }
+            free(zprocs);
+        }
+        int zstatus = 0;
+        (void)waitpid(zchild, &zstatus, 0);
+        if (saw_zomb && zrc == 0 && !found_in_poll) {
+            printf("CHECK zombie-filter-negative: PASS zpid=%d filtered=1\n", (int)zchild);
+        } else {
+            printf("CHECK zombie-filter-negative: FAIL saw_zomb=%d rc=%d found=%d\n",
+                   saw_zomb ? 1 : 0, zrc, found_in_poll ? 1 : 0);
+            fails++;
+        }
+    }
+
+    /* 8. Negative incomplete-soak check: g_stop or now_ms < end_ms must fail completion */
+    bool inc_sig = soak_is_complete(true, 1000ULL, 1000ULL);
+    bool inc_early = soak_is_complete(false, 999ULL, 1000ULL);
+    bool inc_done = soak_is_complete(false, 1000ULL, 1000ULL);
+    if (!inc_sig && !inc_early && inc_done) {
+        printf("CHECK incomplete-soak-negative: PASS sig_blocked=1 early_blocked=1 done=1\n");
+    } else {
+        printf("CHECK incomplete-soak-negative: FAIL sig=%d early=%d done=%d\n", inc_sig ? 1 : 0,
+               inc_early ? 1 : 0, inc_done ? 1 : 0);
+        fails++;
+    }
+
     printf("FAILS=%d\n", fails);
     printf("P2-LIVE-63-IDLE-SOAK-SELFTEST-DONE\n");
     return fails == 0 ? 0 : 1;
@@ -624,8 +711,13 @@ static int run_selftest(void) {
 
 static int run_soak(int duration_s, int warmup_s, int interval_s, double max_cpu_pct,
                     int64_t max_rss_kb, const char *procs_csv, const char *crash_dir) {
-    signal(SIGINT, soak_handle_signal);
-    signal(SIGTERM, soak_handle_signal);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = soak_handle_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
 
     const char *break_env = getenv("EDEN_SOAK_BREAK");
     bool break_cpu = (break_env && strcmp(break_env, "cpu") == 0);
@@ -682,7 +774,10 @@ static int run_soak(int duration_s, int warmup_s, int interval_s, double max_cpu
         double interval_cpu = -1.0;
         if (soak_read_cpu_ticks(&cpu_now) == 0) {
             if (has_cpu_prev) {
-                interval_cpu = soak_compute_cpu_busy_pct(&cpu_prev, &cpu_now);
+                double iv_pct = 0.0;
+                if (soak_compute_cpu_busy_pct_checked(&cpu_prev, &cpu_now, &iv_pct, NULL)) {
+                    interval_cpu = iv_pct;
+                }
             }
             if (post_warmup && !has_cpu_win_start) {
                 cpu_win_start = cpu_now;
@@ -768,13 +863,25 @@ static int run_soak(int duration_s, int warmup_s, int interval_s, double max_cpu
 
     int fails = 0;
 
-    /* Evaluate overall idle CPU % across post-warmup window */
+    /* Fail if soak was interrupted or ended before the full duration */
+    uint64_t final_now_ms = soak_now_ms();
+    if (soak_is_complete(g_stop != 0, final_now_ms, end_ms)) {
+        printf("CHECK soak-complete: PASS elapsed_s=%.1f target_s=%d interrupted=0\n",
+               (double)(final_now_ms - start_ms) / 1000.0, duration_s);
+    } else {
+        printf("CHECK soak-complete: FAIL elapsed_s=%.1f target_s=%d interrupted=%d\n",
+               (double)(final_now_ms - start_ms) / 1000.0, duration_s, g_stop ? 1 : 0);
+        fails++;
+    }
+
+    /* Evaluate overall idle CPU % across post-warmup window (require total > 0 ticks) */
     double overall_cpu_pct = 0.0;
+    uint64_t overall_cpu_ticks = 0;
     bool cpu_sampled = false;
     soak_cpu_ticks_t cpu_end;
     if (has_cpu_win_start && soak_read_cpu_ticks(&cpu_end) == 0) {
-        overall_cpu_pct = soak_compute_cpu_busy_pct(&cpu_win_start, &cpu_end);
-        cpu_sampled = true;
+        cpu_sampled = soak_compute_cpu_busy_pct_checked(&cpu_win_start, &cpu_end, &overall_cpu_pct,
+                                                        &overall_cpu_ticks);
     }
     if (break_cpu) {
         double injected = max_cpu_pct + 3.4;
@@ -786,10 +893,12 @@ static int run_soak(int duration_s, int warmup_s, int interval_s, double max_cpu
     }
 
     if (cpu_sampled && overall_cpu_pct <= max_cpu_pct) {
-        printf("CHECK idle-cpu: PASS avg_pct=%.2f max_pct=%.2f\n", overall_cpu_pct, max_cpu_pct);
+        printf("CHECK idle-cpu: PASS avg_pct=%.2f max_pct=%.2f ticks=%llu\n", overall_cpu_pct,
+               max_cpu_pct, (unsigned long long)overall_cpu_ticks);
     } else {
-        printf("CHECK idle-cpu: FAIL avg_pct=%.2f max_pct=%.2f sampled=%d\n", overall_cpu_pct,
-               max_cpu_pct, cpu_sampled ? 1 : 0);
+        printf("CHECK idle-cpu: FAIL avg_pct=%.2f max_pct=%.2f sampled=%d ticks=%llu\n",
+               overall_cpu_pct, max_cpu_pct, cpu_sampled ? 1 : 0,
+               (unsigned long long)overall_cpu_ticks);
         fails++;
     }
 
