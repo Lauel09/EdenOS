@@ -157,3 +157,4 @@ tier1 | APP-VSCODIUM-COREBLUETOOTH | arm64 | sh tools/tests/HB-APP-vscodium-core
 tier1 | P2-LIVE-28-nsbundle | arm64 | sh tools/tests/HB-P2-LIVE-28-nsbundle-gate.sh --arch {ARCH}
 tier1 | APP-ITERM2-APRUTIL-1 | arm64 | sh tools/tests/HB-APP-iterm2-aprutil-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-COREML | arm64 | sh tools/tests/HB-APP-vscodium-coreml-gate.sh --arch {ARCH}
+tier1 | APP-ITERM2-CRYPTOKIT-1 | arm64 | sh tools/tests/HB-APP-iterm2-cryptokit-gate.sh --arch {ARCH}
