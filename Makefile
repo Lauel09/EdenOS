@@ -55,7 +55,7 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # parallelises internally; the leaf programs after BSD build concurrently.
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
 	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy libaprutil .WAIT libpmsample \
-	.WAIT Frameworks .WAIT libcups cryptokit .WAIT BSD .WAIT login \
+	.WAIT Frameworks .WAIT libcups cryptokit charts .WAIT BSD .WAIT login \
 	zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
 
 # zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-
@@ -90,6 +90,10 @@ libcups:
 cryptokit:
 	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
 		sh ${.CURDIR}/tools/build-cryptokit.sh --arch ${_CUPS_ARCH}
+
+charts:
+	EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+		sh ${.CURDIR}/tools/build-charts.sh --arch ${_CUPS_ARCH}
 
 # ------------------------------------------------------------------------
 

@@ -526,6 +526,20 @@ add_custom_command(
 )
 add_custom_target(eden-cryptokit DEPENDS "${_cryptokit_fw}")
 
+set(_charts_fw "${EDEN_SYSROOT}/System/Library/Frameworks/Charts.framework/Versions/A/Charts")
+add_custom_command(
+    OUTPUT "${_charts_fw}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        sh "${CMAKE_SOURCE_DIR}/tools/build-charts.sh" --arch "${_eden_app_arch}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/build-charts.sh"
+        "${CMAKE_SOURCE_DIR}/Frameworks/Charts/Charts.swift"
+        "${CMAKE_SOURCE_DIR}/Frameworks/Charts/Info.plist"
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Charts.framework"
+)
+add_custom_target(eden-charts DEPENDS "${_charts_fw}")
+
 # Umbrella targets replacing ad-hoc side build scripts
 add_custom_target(B2-targets DEPENDS Security CoreServices ${_eden_b2_probes})
 add_custom_target(A12-targets DEPENDS CoreServices Foundation Onyx2D SkyLight CoreGraphics mathtest fdntest d14fbtest d14drawtest)
@@ -539,7 +553,7 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
-    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-cryptokit eden-login
+    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-cryptokit eden-charts eden-login
     eden-ipconfigd
     eden-app-pulse eden-app-beacon eden-app-system-settings
     cftest rngtest xpctest mathtest fdntest
