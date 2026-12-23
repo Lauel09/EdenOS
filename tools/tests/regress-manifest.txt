@@ -277,3 +277,4 @@ tier1 | APP-SHARED-CGEVENT-1 | arm64 | sh tools/tests/HB-APP-shared-cgevent-gate
 tier1 | APP-SHARED-UCKEYTRANSLATE-1 | arm64 | sh tools/tests/HB-APP-shared-uckeytranslate-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-CGWINDOW-1 | arm64 | sh tools/tests/HB-APP-shared-cgwindow-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-IOPM-1 | arm64 | sh tools/tests/HB-APP-shared-iopm-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-CVDISPLAYLINK-1 | arm64 | sh tools/tests/HB-APP-shared-cvdisplaylink-gate.sh --arch {ARCH}
