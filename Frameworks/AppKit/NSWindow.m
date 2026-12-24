@@ -69,9 +69,11 @@
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSButton.h>
 #import <objc/runtime.h>
+#import <CoreUI/HarmonyTheme.h>
 #import <SkyLight/SkyLight.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Onyx2D/O2Context_builtin.h>
+#include <eden/HarmonyMetrics.h>
 #include <math.h>
 
 @interface NSVisualEffectView (EdenWindowSync)
@@ -794,10 +796,10 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)setStyleMask:(NSUInteger)mask {
-    _styleMask=mask;
+    _styleMask = mask;
     [_backgroundView resizeSubviewsWithOldSize:[_backgroundView frame].size];
     [_backgroundView setNeedsDisplay:YES]; // FIXME: verify this is done
-    // FIXME: do we need to tell WS about the new style?
+    [self _updateVisualEffectBackdrop];
 }
 
 -(void)postNotificationName:(NSString *)name {
@@ -3870,10 +3872,17 @@ static void _invalidateVEVSubtree(NSView *view) {
         SLSWindowSetBackdropMaterial(_slsConnection, _slsWindowID,
                                      slMat, slApp, blur, corner, tint);
     } else {
+        float corner = 0.0f;
+        if ((_styleMask & NSTitledWindowMask) != 0 && _styleMask != NSBorderlessWindowMask) {
+            double winRadius = HM_CORNER_RADIUS_WINDOW_PT;
+            CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+            CUIHarmonyThemeGetMetric(family, "windowCornerRadius", &winRadius);
+            corner = (float)winRadius;
+        }
         SLSWindowSetBackdropMaterial(_slsConnection, _slsWindowID,
                                      SLBackdropMaterialNone,
                                      SLBackdropAppearanceAuto,
-                                     0.0f, 0.0f, 0.0f);
+                                     0.0f, corner, 0.0f);
         SLSSetWindowOpacity(_slsConnection, _slsWindowID, _isOpaque ? true : false);
     }
 }
