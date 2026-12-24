@@ -418,18 +418,45 @@ static void verify_fixtures(const char *dir, const uint8_t *payload, size_t len,
     free(dec);
 }
 
+static uint32_t crc32_bytes(const uint8_t *buf, size_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= buf[i];
+        for (int b = 0; b < 8; ++b) {
+            crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+        }
+    }
+    return ~crc;
+}
+
 static void emit_b64_blob(const char *name, const char *raw_sha, const uint8_t *data, size_t len) {
     NSData *d = [NSData dataWithBytes:data length:len];
     NSString *b64 = [d base64EncodedStringWithOptions:0];
     const char *s = [b64 UTF8String];
     size_t slen = strlen(s);
-    printf("GUEST_BLOB_BEGIN %s %s %zu\n", name, raw_sha, len);
-    for (size_t off = 0; off < slen; off += 76) {
+    char blob_sha[65];
+    sha256_hex(data, len, blob_sha);
+    size_t nchunks = (slen + 75) / 76;
+    char line[256];
+    int n = snprintf(line, sizeof(line),
+                     "<<GUEST_BLOB_BEGIN %s %s %s %zu %zu>>\n",
+                     name, raw_sha, blob_sha, len, nchunks);
+    if (n > 0 && (size_t)n < sizeof(line)) fwrite(line, 1, (size_t)n, stdout);
+    size_t idx = 0;
+    for (size_t off = 0; off < slen; off += 76, ++idx) {
         size_t chunk = slen - off;
         if (chunk > 76) chunk = 76;
-        printf("GB64 %s %.*s\n", name, (int)chunk, s + off);
+        uint32_t crc = crc32_bytes((const uint8_t *)(s + off), chunk);
+        n = snprintf(line, sizeof(line),
+                     "<<GB64 %s %zu %.*s %08x>>\n",
+                     name, idx, (int)chunk, s + off, crc);
+        if (n > 0 && (size_t)n < sizeof(line)) fwrite(line, 1, (size_t)n, stdout);
     }
-    printf("GUEST_BLOB_END %s %zu\n", name, len);
+    n = snprintf(line, sizeof(line),
+                 "<<GUEST_BLOB_END %s %zu %zu>>\n",
+                 name, len, nchunks);
+    if (n > 0 && (size_t)n < sizeof(line)) fwrite(line, 1, (size_t)n, stdout);
+    fflush(stdout);
 }
 
 static void emit_guest_blobs(const uint8_t *payload, size_t len, const char *raw_sha) {

@@ -14,7 +14,10 @@
 # Usage:
 #   sh tools/tests/HB-P8-ACCEL-4-compression-gate.sh [--arch arm64|amd64|both]
 set -eu
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+for _p in /opt/homebrew/bin /usr/local/bin; do
+    [ -d "$_p" ] && case ":$PATH:" in *":$_p:"*) ;; *) PATH="$PATH:$_p" ;; esac
+done
+export PATH
 
 ARCH_MODE="both"
 while [ "$#" -gt 0 ]; do
@@ -52,16 +55,20 @@ echo "=== [host] Compiling & running macOS reference probe + generating host fix
 /usr/bin/clang -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations \
     -framework Foundation -lcompression "$PROBE_SRC" -o "$OUT_BASE/host-probe"
 
+_host_ref_tmp="$OUT_BASE/host-ref.txt"
 {
     echo "# Host macOS /usr/lib/libcompression.dylib + Foundation NSData reference output"
     echo "# Host: $(uname -srm) / $(sw_vers -productName) $(sw_vers -productVersion)"
     echo ""
     "$OUT_BASE/host-probe" --host --self-test --generate-fixtures "$HOST_FIXTURES"
-} | tee "$HOST_REF"
+} | tee "$_host_ref_tmp"
 
-if ! grep -q "SUMMARY HB-P8-ACCEL-4-compression-probe FAILS=0" "$HOST_REF"; then
+if ! grep -q "SUMMARY HB-P8-ACCEL-4-compression-probe FAILS=0" "$_host_ref_tmp"; then
     echo "FAIL [host] reference probe failed" >&2
     exit 1
+fi
+if [ "${UPDATE_HOST_REF:-0}" = "1" ] || [ ! -f "$HOST_REF" ]; then
+    cp -f "$_host_ref_tmp" "$HOST_REF"
 fi
 
 build_arch() {
@@ -215,7 +222,7 @@ export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 FAILS=0
 
 echo "=== P8-ACCEL-4-GUEST: Mode 1 -- EdenOS-compiled probe (self-test + host->guest cross-decode + emit guest blobs) ==="
-/usr/local/bin/HB-P8-ACCEL-4-probe --self-test --verify-fixtures /usr/local/share/p8-accel4-host-fixtures --emit-guest-blobs
+/usr/local/bin/HB-P8-ACCEL-4-probe --self-test --verify-fixtures /usr/local/share/p8-accel4-host-fixtures --emit-guest-blobs > /tmp/p8-accel4-probe1.out 2>&1
 RC1=$?
 echo "P8-ACCEL-4-GUEST eden_probe_rc=$RC1"
 [ "$RC1" -eq 0 ] || FAILS=$((FAILS + 1))
@@ -225,6 +232,10 @@ echo "=== P8-ACCEL-4-GUEST: Mode 2 -- UNMODIFIED HOST-COMPILED MACOS MACH-O prob
 RC2=$?
 echo "P8-ACCEL-4-GUEST host_macho_rc=$RC2"
 [ "$RC2" -eq 0 ] || FAILS=$((FAILS + 1))
+
+cat /tmp/p8-accel4-probe1.out
+grep '^<<' /tmp/p8-accel4-probe1.out
+rm -f /tmp/p8-accel4-probe1.out
 
 CORPSES=$(ls /Library/Logs/DiagnosticReports/*.crash /tmp/*.crash 2>/dev/null | wc -l | tr -d ' ')
 echo "P8-ACCEL-4-GUEST crash_corpses=$CORPSES"
@@ -386,31 +397,129 @@ PYEOF
     rm -rf "$_gfix"
     mkdir -p "$_gfix"
     python3 - "$_out/serial.log" "$_gfix" << 'PYEOF'
-import base64, collections, os, re, sys
+import base64, collections, hashlib, os, re, sys, zlib
+
 log_path, out_dir = sys.argv[1], sys.argv[2]
 txt = open(log_path, "r", errors="replace").read().replace("\r\n", "\n").replace("\r", "")
-chunks = collections.defaultdict(list)
-expected_lens = {}
-for line in txt.splitlines():
-    s = line.strip()
-    m_beg = re.match(r"^GUEST_BLOB_BEGIN\s+([A-Za-z0-9_]+)\s+[0-9a-f]{64}\s+(\d+)$", s)
-    if m_beg:
-        expected_lens[m_beg.group(1)] = int(m_beg.group(2))
-        continue
-    m = re.match(r"^GB64\s+([A-Za-z0-9_]+)\s+([A-Za-z0-9+/=]+)$", s)
-    if m:
-        chunks[m.group(1)].append(m.group(2))
+
+beg_re = re.compile(
+    r"<<GUEST_BLOB_BEGIN\s+([A-Za-z0-9_]+)\s+([0-9a-f]{64})\s+([0-9a-f]{64})\s+(\d+)\s+(\d+)>>"
+)
+end_re = re.compile(
+    r"<<GUEST_BLOB_END\s+([A-Za-z0-9_]+)\s+(\d+)\s+(\d+)>>"
+)
+chunk_re = re.compile(
+    r"<<GB64\s+([A-Za-z0-9_]+)\s+(\d+)\s+([A-Za-z0-9+/=]+)\s+([0-9a-f]{8})>>"
+)
+
+begins = {}
+for m in beg_re.finditer(txt):
+    begins[m.group(1)] = (m.group(2), m.group(3), int(m.group(4)), int(m.group(5)))
+
+ends = {}
+for m in end_re.finditer(txt):
+    ends[m.group(1)] = (int(m.group(2)), int(m.group(3)))
+
+chunks = collections.defaultdict(dict)
+for m in chunk_re.finditer(txt):
+    name, idx, payload, crc_hex = m.group(1), int(m.group(2)), m.group(3), m.group(4)
+    calc_crc = zlib.crc32(payload.encode("ascii")) & 0xFFFFFFFF
+    if calc_crc != int(crc_hex, 16):
+        sys.stderr.write(
+            f"FAIL: blob {name} chunk {idx} CRC32 mismatch: got {calc_crc:08x}, expected {crc_hex}\n"
+        )
+        sys.exit(1)
+    prev = chunks[name].get(idx)
+    if prev is not None and prev != payload:
+        sys.stderr.write(f"FAIL: blob {name} chunk {idx} conflicting duplicate payload\n")
+        sys.exit(1)
+    chunks[name][idx] = payload
+
+expected_names = {
+    "lzfse_buf", "lzfse_stream",
+    "lz4_buf", "lz4_stream",
+    "lz4_raw_buf", "lz4_raw_stream",
+    "zlib_buf", "zlib_stream",
+    "lzma_buf", "lzma_stream",
+    "brotli_buf", "brotli_stream",
+    "nsdata_lzfse", "nsdata_lz4", "nsdata_lzma", "nsdata_zlib",
+}
+
+missing_begins = sorted(expected_names - set(begins.keys()))
+if missing_begins:
+    sys.stderr.write(f"FAIL: missing GUEST_BLOB_BEGIN for: {', '.join(missing_begins)}\n")
+    sys.exit(1)
+
+b64_re = re.compile(r"^[A-Za-z0-9+/=]+$")
+
+def recover_spliced_chunk(text, name, idx, expected_chunk_len):
+    prefix_pat = re.compile(rf"<<GB64\s+{re.escape(name)}\s+{idx}\s+")
+    for pm in prefix_pat.finditer(text):
+        window = text[pm.end():pm.end() + 4096]
+        next_tag = window.find("<<")
+        if next_tag != -1:
+            window = window[:next_tag]
+        em = re.search(r"\s+([0-9a-f\n]{8,16})>>", window)
+        if not em:
+            continue
+        crc_hex = re.sub(r"\s+", "", em.group(1))
+        if len(crc_hex) != 8:
+            continue
+        span = window[:em.start()]
+        want_crc = int(crc_hex, 16)
+        if len(span) < expected_chunk_len:
+            continue
+        for k in range(expected_chunk_len + 1):
+            tail_len = expected_chunk_len - k
+            cand = (span[:k] + span[len(span) - tail_len:]) if tail_len > 0 else span[:k]
+            if b64_re.match(cand) and (zlib.crc32(cand.encode("ascii")) & 0xFFFFFFFF) == want_crc:
+                return cand
+    return None
+
 count = 0
-for name, parts in sorted(chunks.items()):
-    raw = base64.b64decode("".join(parts))
-    exp = expected_lens.get(name)
-    if exp is not None and len(raw) != exp:
-        sys.stderr.write(f"FAIL: blob {name} length mismatch: got {len(raw)}, expected {exp}\n")
+recovered_total = 0
+for name in sorted(expected_names):
+    _raw_sha, blob_sha, exp_len, exp_chunks = begins[name]
+    if name not in ends or ends[name] != (exp_len, exp_chunks):
+        sys.stderr.write(
+            f"FAIL: blob {name} missing or mismatched GUEST_BLOB_END "
+            f"(got {ends.get(name)}, expected {(exp_len, exp_chunks)})\n"
+        )
+        sys.exit(1)
+    blob_chunks = chunks.get(name, {})
+    b64_total_len = ((exp_len + 2) // 3) * 4
+    for i in range(exp_chunks):
+        if i not in blob_chunks:
+            exp_clen = 76 if i < exp_chunks - 1 else (b64_total_len - 76 * (exp_chunks - 1))
+            rec = recover_spliced_chunk(txt, name, i, exp_clen)
+            if rec is not None:
+                blob_chunks[i] = rec
+                recovered_total += 1
+    missing_idx = [i for i in range(exp_chunks) if i not in blob_chunks]
+    if missing_idx or len(blob_chunks) != exp_chunks:
+        sys.stderr.write(
+            f"FAIL: blob {name} chunk count/index mismatch: "
+            f"got {len(blob_chunks)}/{exp_chunks}, missing={missing_idx[:10]}\n"
+        )
+        sys.exit(1)
+    b64_str = "".join(blob_chunks[i] for i in range(exp_chunks))
+    try:
+        raw = base64.b64decode(b64_str, validate=True)
+    except Exception as exc:
+        sys.stderr.write(f"FAIL: blob {name} base64 decode error: {exc}\n")
+        sys.exit(1)
+    if len(raw) != exp_len:
+        sys.stderr.write(f"FAIL: blob {name} length mismatch: got {len(raw)}, expected {exp_len}\n")
+        sys.exit(1)
+    got_sha = hashlib.sha256(raw).hexdigest()
+    if got_sha != blob_sha:
+        sys.stderr.write(f"FAIL: blob {name} SHA-256 mismatch: got {got_sha}, expected {blob_sha}\n")
         sys.exit(1)
     with open(os.path.join(out_dir, f"{name}.bin"), "wb") as fp:
         fp.write(raw)
     count += 1
-print(f"Extracted {count} guest-compressed blobs from serial log")
+
+print(f"Extracted {count} guest-compressed blobs from serial log (CRC32 + len + SHA-256 verified)")
 if count != 16:
     sys.stderr.write(f"FAIL: expected 16 guest blobs (6 algs x 2 modes + 4 NSData), got {count}\n")
     sys.exit(1)
