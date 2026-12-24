@@ -89,6 +89,7 @@ run_arch() {
 import json
 import os
 import pty
+import re
 import select
 import signal
 import subprocess
@@ -157,6 +158,20 @@ def wait_for(needle, timeout, start_offset=0):
         pump(0.1)
         if nb in sbuf[start_offset:]:
             return True
+        if proc.poll() is not None:
+            return False
+    return False
+
+ALACRITTY_WIN_RE = re.compile(rb"W6SKY \d+ create wid=\d+ bounds=\d+,\d+,800,(\d+)")
+
+def wait_for_alacritty_window(timeout, start_offset=0):
+    # macOS parity: 800x600 content with 0 px horizontal border + >=24 pt titlebar (32 pt CSD -> 632)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        pump(0.1)
+        for m in ALACRITTY_WIN_RE.finditer(sbuf[start_offset:]):
+            if int(m.group(1)) >= 624:
+                return True
         if proc.poll() is not None:
             return False
     return False
@@ -336,9 +351,9 @@ try:
     alac_launch_mark = len(sbuf)
     if not wait_for("login:", step_timeout):
         raise RuntimeError("timed out waiting for serial login: prompt")
-    # Wait for Alacritty to create its 802x632 SkyLight window and register with hidd
-    if not wait_for("bounds=0,168,802,632", boot_timeout, start_offset=alac_launch_mark):
-        raise RuntimeError("timed out waiting for Alacritty window creation (bounds=0,168,802,632)")
+    # Wait for Alacritty to create its 800x632 (macOS-parity 0 px side border) SkyLight window and register with hidd
+    if not wait_for_alacritty_window(boot_timeout, start_offset=alac_launch_mark):
+        raise RuntimeError("timed out waiting for Alacritty window creation (width=800, height>=624)")
     alac_win_mark = len(sbuf)
     wait_for("W2HIDD-REGISTER", step_timeout, start_offset=alac_win_mark)
     print(f"PY_PASS: {arch} desktop session + Alacritty + serial login: ready", flush=True)
