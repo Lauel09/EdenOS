@@ -1,0 +1,23 @@
+Intel Wi-Fi firmware for the OpenBSD if_iwx(4) port (EdenIntelIwx.kext)
+
+These files are proprietary Intel firmware, NOT open source. They are
+redistributed unmodified under the terms in LICENCE.iwlwifi_firmware.
+
+Source: linux-firmware main branch (git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git),
+        intel/iwlwifi/, WHENCE Version 74.3cda2a2c.0
+        (https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/intel/iwlwifi)
+Fetched: 2026-12-25
+Licence: LICENSES/LICENCE.iwlwifi-firmware from the same linux-firmware tree
+        (SHA256 16d5040c7cf851fc693b7542e20870935b99802533ea1bfd231c377a2305e5c5)
+
+Files (content is byte-for-byte identical to linux-firmware):
+  iwlwifi-Qu-b0-hr-b0-77.ucode
+    SHA256 5e53c77a19f0cfabe039541bad814f90f47a6fec75ca6e3274610167c25897de
+  iwlwifi-Qu-c0-hr-b0-77.ucode
+    SHA256 71bfd1f64299dcc32a6b3ff068a3b7c189f56a78d9d90add4b79cd463506700e
+  iwlwifi-QuZ-a0-hr-b0-77.ucode
+    SHA256 8f1b9bb98739a402d8414b7855b2c42256550ede329d06947d0f431f538dde77
+
+The driver loads these from /System/Library/Firmware/non-oss/intel-wifi.
+OpenBSD's iwx-<name> loader names are mapped to the upstream
+iwlwifi-<name>.ucode filenames by loadfirmware().

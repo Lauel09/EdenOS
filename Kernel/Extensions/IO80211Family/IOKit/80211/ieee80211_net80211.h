@@ -86,6 +86,7 @@ enum io80211_security_type {
 #define IO80211_CAP_WPA2_PSK        (1u << 3)
 #define IO80211_CAP_WPA3_SAE        (1u << 4)
 #define IO80211_CAP_CCMP            (1u << 5)
+#define IO80211_CAP_KERNEL_SUPPLICANT (1u << 6)
 #define IO80211_CAP_VIRTUAL_RADIO   (1u << 16)
 
 /*
@@ -151,6 +152,9 @@ struct io80211_scan_results {
     struct io80211_bss_info bss[IEEE80211_SCAN_MAX_BSS];
 };
 
+/* io80211_assoc_req flags */
+#define IO80211_ASSOC_FLAG_KERNEL_SUPPLICANT 0x00000001u
+
 struct io80211_assoc_req {
     uint8_t  ssid[IEEE80211_NWID_LEN];
     uint32_t ssid_len;
@@ -160,6 +164,11 @@ struct io80211_assoc_req {
     uint32_t security;
     uint32_t rsn_ie_len;
     uint8_t  rsn_ie[IEEE80211_RSN_IE_MAX];
+    /* Hardware drivers with IO80211_CAP_KERNEL_SUPPLICANT receive the PMK
+     * before association and run the WPA2 4-way handshake in net80211. */
+    uint32_t flags;
+    uint32_t pmk_set;
+    uint8_t  pmk[32];
 };
 
 struct io80211_state_info {

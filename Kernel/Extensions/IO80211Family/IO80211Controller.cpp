@@ -140,6 +140,7 @@ IOReturn IO80211Controller::enable(IONetworkInterface *netif)
 {
     (void)netif;
     IOLockLock(_wifiLock);
+    onRefreshStateLocked();
     bool linked = (_ic.ic_power_on != 0 &&
                    _ic.ic_state == IEEE80211_S_RUN &&
                    _ic.ic_port_authorized != 0);
@@ -328,6 +329,11 @@ IOReturn IO80211Controller::onDataLoopbackTest(struct io80211_data_loopback *req
 {
     (void)req;
     return kIOReturnUnsupported;
+}
+
+void IO80211Controller::onRefreshStateLocked()
+{
+    /* Virtual radio keeps its state in the base _ic directly. */
 }
 
 /* --- SIOCGDRVSPEC / SIOCSDRVSPEC ioctl handler --- */
@@ -527,6 +533,7 @@ SInt32 IO80211Controller::handle80211Ioctl(unsigned long cmd, void *ifdrvData, b
         struct io80211_state_info st;
         memset(&st, 0, sizeof(st));
         IOLockLock(_wifiLock);
+        onRefreshStateLocked();
         st.state = (uint32_t)_ic.ic_state;
         st.power_on = _ic.ic_power_on;
         st.associated = (_ic.ic_state == IEEE80211_S_ASSOC ||
