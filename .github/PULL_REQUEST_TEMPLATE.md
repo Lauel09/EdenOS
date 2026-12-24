@@ -32,6 +32,11 @@ must be labelled host-only and never count as parity.
 - [ ] EdenOS VM: <!-- command + per-check results, diffs vs host -->
 - [ ] Host-only tooling exception (if used): <!-- why it cannot run in guest -->
 
+## File headers
+
+- [ ] Every new EdenOS file starts with the license, contributor name,
+      contributor email and year written (`CONTRIBUTING.md`, "File header").
+
 ## Build impact
 
 - Stage/arch affected: <!-- Developer|Kernel|Libraries|BSD|world, TARGET_ARCH -->
