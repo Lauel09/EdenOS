@@ -170,8 +170,31 @@ gate_assert_serial_clean() {
     fi
 }
 
+gate_is_aqua_session() {
+    sh "$GATE_ROOT/tools/tests/diff-oracle.sh" is-aqua
+}
+
+gate_oracle_cache_dir() {
+    printf '%s\n' "${EDEN_ORACLE_CACHE_DIR:-$GATE_BUILD/oracle-cache}"
+}
+
 gate_diff_host() {
-    sh "$GATE_ROOT/tools/tests/diff-oracle.sh" run-host "$@" || gate_die "host oracle failed"
+    _has_cache_key=0
+    case "${1:-}" in
+        --cache-key|--cache-key=*) _has_cache_key=1 ;;
+    esac
+    if [ "$_has_cache_key" -eq 0 ] && [ -n "${GATE_ORACLE_CACHE_KEY:-}" ]; then
+        EDEN_BUILD_DIR="$GATE_BUILD" sh "$GATE_ROOT/tools/tests/diff-oracle.sh" run-host \
+            --cache-key "$GATE_ORACLE_CACHE_KEY" "$@" || gate_die "host oracle failed"
+    else
+        EDEN_BUILD_DIR="$GATE_BUILD" sh "$GATE_ROOT/tools/tests/diff-oracle.sh" run-host "$@" || gate_die "host oracle failed"
+    fi
+}
+
+gate_diff_host_cached() {
+    _key="$1"
+    shift || gate_die "gate_diff_host_cached requires <cache-key> <probe> <out-log> [-- flags...]"
+    gate_diff_host --cache-key "$_key" "$@"
 }
 
 gate_diff_compare() {
