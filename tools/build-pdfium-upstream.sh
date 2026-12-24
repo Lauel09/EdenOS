@@ -22,7 +22,7 @@ fi
 export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+BUILD_ROOT="${EDEN_BUILD_DIR:-${BUILD_ROOT:-$(CDPATH= cd -- "$ROOT/../build" && pwd -P)}}"
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALLS="$THIRD_PARTY/tarballs"
 . "$ROOT/tools/lib/prebuilt-cache.sh"
@@ -134,12 +134,17 @@ verify_binary_hygiene() {
 build_arch() {
     local arch="$1"
     local clang_arch triple cpu_proc extra_flags sysroot sdk onyx_obj
+    if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ]; then
+        sysroot="$EDEN_SYSROOT"
+    else
+        sysroot="$BUILD_ROOT/sysroot-$arch"
+    fi
+
     if [ "$arch" = "arm64" ]; then
         clang_arch="arm64"
         triple="aarch64-apple-darwin"
         cpu_proc="arm64"
         extra_flags=""
-        sysroot="$BUILD_ROOT/sysroot-arm64"
         sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
         onyx_obj="$BUILD_ROOT/out/arm64-obj$ROOT/Frameworks/Onyx2D"
     else
@@ -147,7 +152,6 @@ build_arch() {
         triple="x86_64-apple-darwin"
         cpu_proc="x86_64"
         extra_flags="-mno-avx -mno-avx2"
-        sysroot="$BUILD_ROOT/sysroot-amd64"
         sdk="$ROOT/out/amd64-sdk"
         onyx_obj="$BUILD_ROOT/out/amd64-obj$ROOT/Frameworks/Onyx2D"
     fi
@@ -285,5 +289,16 @@ for a in $PREBUILT_TODO; do
         "sysroot-$a/usr/lib/libopenjp2*" "sysroot-$a/usr/lib/libpdfium*" \
         "sysroot-$a/usr/include/openjpeg-2.5" "sysroot-$a/usr/include/pdfium"
 done
+
+if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ] && [ "$EDEN_SYSROOT" != "$BUILD_ROOT/sysroot-$ARCHES" ]; then
+    _src_sys="$BUILD_ROOT/sysroot-$ARCHES"
+    if [ -d "$_src_sys/usr/lib" ] && [ -f "$_src_sys/usr/lib/libpdfium.dylib" ]; then
+        mkdir -p "$EDEN_SYSROOT/usr/lib" "$EDEN_SYSROOT/usr/include/openjpeg-2.5" "$EDEN_SYSROOT/usr/include/pdfium/cpp"
+        cp -f "$_src_sys/usr/lib/libopenjp2"* "$_src_sys/usr/lib/libpdfium"* "$EDEN_SYSROOT/usr/lib/"
+        [ -d "$_src_sys/usr/include/openjpeg-2.5" ] && cp -f "$_src_sys/usr/include/openjpeg-2.5/"*.h "$EDEN_SYSROOT/usr/include/openjpeg-2.5/"
+        [ -d "$_src_sys/usr/include/pdfium" ] && cp -f "$_src_sys/usr/include/pdfium/"*.h "$EDEN_SYSROOT/usr/include/pdfium/"
+        [ -d "$_src_sys/usr/include/pdfium/cpp" ] && cp -f "$_src_sys/usr/include/pdfium/cpp/"*.h "$EDEN_SYSROOT/usr/include/pdfium/cpp/"
+    fi
+fi
 
 echo "PASS: build-pdfium-upstream.sh (${ARCH_MODE}) completed."
