@@ -52,7 +52,7 @@ case "$CMD" in
         ln -s ../../coord "$T/coord"    # VM slots are shared by the whole machine
         # Default.xctoolchain links into llvm-*, so those come along
         for d in Developer llvm-arm64 llvm-x86_64 sysroot-arm64 sysroot-amd64 sdk-edenos-arm64 \
-                 sdk-edenos-amd64 tools denim-tools host-tools; do
+                 sdk-edenos-amd64 tools denim-tools host-tools app-corpus; do
             [ ! -d "$TOP/build/$d" ] || cp -cR "$TOP/build/$d" "$T/build/"
         done
         # Running builds change the compiler cache during the copy; a missing entry only costs a rebuild
