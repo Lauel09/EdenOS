@@ -9,3 +9,5 @@ jsc-2.54.5-arm64-7beba9ff6d33.tar.zst jsc-2.54.5-arm64-1a7de1f9a755.tar.zst
 math-media-ffmpeg-n7.1.2-arm64-21266d295b67.tar.zst math-media-ffmpeg-n7.1.2-arm64-14e2c9974efc.tar.zst
 pdfium-8206-arm64-7f5a8e9d6ce6.tar.zst pdfium-8206-arm64-0b53410b051f.tar.zst
 mesa-24.3.4-arm64-adba5136a73f.tar.zst mesa-24.3.4-arm64-48f33141791b.tar.zst
+# amd64: the same llvm-libs script diff applies. Without this line the amd64 build stops.
+llvm-libs-17.0.6-amd64-5c46260a8c3e.tar.zst llvm-libs-17.0.6-amd64-9f05985c539e.tar.zst
