@@ -327,3 +327,4 @@ tier1 | P2-LIVE-76-batch | arm64 | sh tools/tests/HB-P2-LIVE-76-batch-gate.sh --
 tier1 | SKYLIGHT-drag-damage | arm64 | sh tools/tests/HB-SKYLIGHT-drag-damage-gate.sh --arch {ARCH}
 tier1 | APPKIT-nscell-title-alignment | arm64 | sh tools/tests/HB-APPKIT-nscell-title-alignment-gate.sh --arch {ARCH}
 tier1 | DOCK-reopen-event | arm64 | sh tools/tests/HB-DOCK-reopen-event-gate.sh --arch {ARCH}
+tier1 | APPKIT-nsgradient-angle | arm64 | sh tools/tests/HB-APPKIT-nsgradient-angle-gate.sh --arch {ARCH}
