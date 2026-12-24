@@ -109,6 +109,9 @@ SRCS = \
     NSForm.m \
     NSFormCell.m \
     NSGestureRecognizer.m \
+    NSMagnificationGestureRecognizer.m \
+    NSPressGestureRecognizer.m \
+    NSRotationGestureRecognizer.m \
     NSGlyphGenerator.m \
     NSGlyphInfo.m \
     NSGradient.m \
@@ -432,6 +435,9 @@ HEADERS = \
     NSForm.h \
     NSFormCell.h \
     NSGestureRecognizer.h \
+    NSMagnificationGestureRecognizer.h \
+    NSPressGestureRecognizer.h \
+    NSRotationGestureRecognizer.h \
     NSGlyphGenerator.h \
     NSGlyphInfo.h \
     NSGradient.h \

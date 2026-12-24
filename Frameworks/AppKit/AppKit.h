@@ -69,6 +69,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSForm.h>
 #import <AppKit/NSFormCell.h>
 #import <AppKit/NSGestureRecognizer.h>
+#import <AppKit/NSMagnificationGestureRecognizer.h>
+#import <AppKit/NSPressGestureRecognizer.h>
+#import <AppKit/NSRotationGestureRecognizer.h>
 #import <AppKit/NSGlyphGenerator.h>
 #import <AppKit/NSGlyphInfo.h>
 #import <AppKit/NSGradient.h>
