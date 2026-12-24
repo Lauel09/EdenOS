@@ -324,3 +324,4 @@ tier1 | P1-LIVE-72-minmax | arm64 | sh tools/tests/HB-P1-LIVE-72-minmax-gate.sh 
 tier1 | P2-LIVE-73-button-hover | arm64 | sh tools/tests/HB-P2-LIVE-73-button-hover-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-69-text-batch | arm64 | sh tools/tests/HB-P2-LIVE-69-text-batch-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-76-batch | arm64 | sh tools/tests/HB-P2-LIVE-76-batch-gate.sh --arch {ARCH}
+tier1 | SKYLIGHT-drag-damage | arm64 | sh tools/tests/HB-SKYLIGHT-drag-damage-gate.sh --arch {ARCH}

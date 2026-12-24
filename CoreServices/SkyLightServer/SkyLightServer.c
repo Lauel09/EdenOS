@@ -915,14 +915,37 @@ static void sconn_release(struct sconn *c) {
         free(c);
 }
 
+static int win_has_shadow_locked(const struct swin *s) {
+    if (s == NULL)
+        return 0;
+    return (s->titled || s->backdrop_material > SL_BACKDROP_MATERIAL_NONE ||
+            (s->shadow_custom && s->shadow_std_dev > 0.0f && s->shadow_density > 0.0f));
+}
+
 static void mark_win_dirty_locked(const struct swin *s) {
     if (s == NULL)
         return;
-    int has_shadow = (s->titled || s->backdrop_material > SL_BACKDROP_MATERIAL_NONE ||
-                      (s->shadow_custom && s->shadow_std_dev > 0.0f && s->shadow_density > 0.0f));
     ca_dirty_rect_t r;
-    ca_window_visual_bounds_ex(s->x, s->y, s->w, s->h, s->titled, has_shadow, &r);
+    ca_window_visual_bounds_ex(s->x, s->y, s->w, s->h, s->titled, win_has_shadow_locked(s), &r);
     ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);
+}
+
+/* P1-LIVE-67: Atomically damage the union of old and new visual bounds (including
+ * titlebar + shadow margins) after updating window geometry, preventing the 60 Hz
+ * compositor from draining only the old rect between two separate damage calls. */
+static void mark_win_move_dirty_locked(const struct swin *s, int32_t old_x, int32_t old_y,
+                                       int32_t old_w, int32_t old_h) {
+    if (s == NULL)
+        return;
+    int has_shadow = win_has_shadow_locked(s);
+    ca_dirty_rect_t old_r, new_r;
+    ca_window_visual_bounds_ex(old_x, old_y, old_w, old_h, s->titled, has_shadow, &old_r);
+    ca_window_visual_bounds_ex(s->x, s->y, s->w, s->h, s->titled, has_shadow, &new_r);
+    int32_t ux0 = (old_r.x0 < new_r.x0) ? old_r.x0 : new_r.x0;
+    int32_t uy0 = (old_r.y0 < new_r.y0) ? old_r.y0 : new_r.y0;
+    int32_t ux1 = (old_r.x1 > new_r.x1) ? old_r.x1 : new_r.x1;
+    int32_t uy1 = (old_r.y1 > new_r.y1) ? old_r.y1 : new_r.y1;
+    ca_damage_mark_rect(ux0, uy0, ux1, uy1);
 }
 
 /* P1-LIVE-67 Slice 4: Content-only damage for backing IOSurface flushes/swaps
@@ -1689,14 +1712,13 @@ static void handle_30006(mach_msg_header_t *h) {
         int nx = (int)w[9];
         int ny = sls_clamp_win_y((int32_t)w[10], s->w, s->h, s->titled, s->menubar_extra, s->level);
         if (nx != s->x || ny != s->y) {
-            if (s->onscreen && s->surface != NULL) {
-                mark_win_dirty_locked(s);
-                dirty = 1;
-            }
+            int32_t ox = s->x, oy = s->y;
             s->x = nx;
             s->y = ny;
-            if (dirty)
-                mark_win_dirty_locked(s);
+            if (s->onscreen && s->surface != NULL) {
+                mark_win_move_dirty_locked(s, ox, oy, s->w, s->h);
+                dirty = 1;
+            }
         }
     }
     pthread_mutex_unlock(&g_wlock);
@@ -1716,16 +1738,15 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h) {
     if (s != NULL) {
         y = sls_clamp_win_y(y, w, ht, s->titled, s->menubar_extra, s->level);
         if (s->x != x || s->y != y || s->w != w || s->h != ht) {
-            if (s->onscreen && s->surface != NULL) {
-                mark_win_dirty_locked(s);
-                dirty = 1;
-            }
+            int32_t ox = s->x, oy = s->y, ow = s->w, oh = s->h;
             s->x = x;
             s->y = y;
             s->w = w;
             s->h = ht;
-            if (dirty)
-                mark_win_dirty_locked(s);
+            if (s->onscreen && s->surface != NULL) {
+                mark_win_move_dirty_locked(s, ox, oy, ow, oh);
+                dirty = 1;
+            }
         }
     }
     pthread_mutex_unlock(&g_wlock);
@@ -1980,6 +2001,8 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         if (old_surf != NULL && surf != NULL && old_titled == s->titled && old_y == s->y &&
             old_fwid == g_focused_wid) {
             mark_win_content_dirty_locked(s);
+        } else if (old_y != s->y) {
+            mark_win_move_dirty_locked(s, s->x, old_y, s->w, s->h);
         } else {
             mark_win_dirty_locked(s);
         }
@@ -3060,14 +3083,14 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
             int32_t cw = req->w;
             int32_t ch = req->h;
             sls_clamp_win_size(&cw, &ch, s->min_w, s->min_h, s->max_w, s->max_h);
-            mark_win_dirty_locked(s);
+            int32_t ox = s->x, oy = s->y, ow = s->w, oh = s->h;
             s->x = req->x;
             s->y = sls_clamp_win_y(req->y, cw, ch, s->titled, s->menubar_extra, s->level);
             s->w = cw;
             s->h = ch;
             s->zoomed = 0;
             s->resize_seq++;
-            mark_win_dirty_locked(s);
+            mark_win_move_dirty_locked(s, ox, oy, ow, oh);
             dirty = 1;
             wake_conn = s->conn;
         } else {
@@ -4290,7 +4313,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                     }
                 }
                 if (rx != rw->x || ry != rw->y || r_w != rw->w || r_h != rw->h) {
-                    mark_win_dirty_locked(rw);
+                    int32_t ox = rw->x, oy = rw->y, ow = rw->w, oh = rw->h;
                     rw->x = rx;
                     rw->y = ry;
                     rw->w = r_w;
@@ -4298,7 +4321,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                     rw->zoomed = 0;
                     rw->resize_seq++;
                     rw->resize_pin_until_ns = sky_mono_ns() + 32000000LL;
-                    mark_win_dirty_locked(rw);
+                    mark_win_move_dirty_locked(rw, ox, oy, ow, oh);
                     dirty = 1;
                 }
                 focus_conn = rw->conn;
@@ -4322,10 +4345,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 if (wx > (int)disp_w - 32)
                     wx = (int)disp_w - 32;
                 if (wx != dw->x || wy != dw->y) {
-                    mark_win_dirty_locked(dw);
+                    int32_t ox = dw->x, oy = dw->y;
                     dw->x = wx;
                     dw->y = wy;
-                    mark_win_dirty_locked(dw);
+                    mark_win_move_dirty_locked(dw, ox, oy, dw->w, dw->h);
                     dirty = 1;
                 }
             } else {
