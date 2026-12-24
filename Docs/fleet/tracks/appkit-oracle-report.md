@@ -60,6 +60,29 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Text API helper classes (slice 9f)
+
+- `appkit_nsstringdrawingcontext_test.m` (6 checks) — zero defaults for
+  actualScaleFactor/totalBounds/minimumScaleFactor/maximumNumberOfLines and setter round-trips.
+  Host does not expose minimumTrackingAdjustment or the private
+  _setActualScaleFactor:totalBounds: selector, so those remain implementation details.
+- `appkit_nstintconfiguration_test.m` (14 checks) — default/monochrome nil base and
+  equivalent colors with no accent adaptation; fixed/preferred store the supplied NSColor by
+  identity, fixed does not adapt, preferred adapts, equivalents are NSColor objects; copy
+  preserves fields.
+- `appkit_nstextattachmentviewprovider_test.m` (11 checks) — weak attachment/layout manager,
+  location storage and runtime setter, nil view default, base loadView/bounds hooks, tracks
+  flag, view setter, and subclass loadView creating a view.
+- `appkit_nstextcheckingcontroller_test.m` (8 checks) — weak client, document tag 1 then 2,
+  measured 29-key validAnnotations set with key spot checks, and tag setter. Host lifecycle
+  hooks call into the client's NSTextInputClient methods (selectedRange/hasMarkedText), so the
+  oracle with a plain client does not call them; the implementation hooks are safe no-ops.
+
+Gate `tools/tests/HB-APPKIT-2-text-api-gate.sh` follows the private sysroot/SDK build,
+image SHA match, guest probes, `verify-bin.sh` and crash-report pattern. Host log:
+`../build/evidence/appkit-2-text-api-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-text-api-arm64.log`.
+
 ## Grid layout, media browser and slider classes (slice 9e)
 
 - `appkit_nscollectionviewgridlayout_test.m` (12 checks) — NSCollectionViewLayout
