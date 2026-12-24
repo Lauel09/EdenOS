@@ -320,3 +320,4 @@ tier1 | APP-SHARED-TOUCHBAR-1 | arm64 | sh tools/tests/HB-APP-shared-touchbar-sc
 tier1 | APP-FIREFOX-7-nsapplication | arm64 | sh tools/tests/HB-APP-firefox-7-nsapplication-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-8-nsscreen | arm64 | sh tools/tests/HB-APP-firefox-8-nsscreen-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-6-segmented | arm64 | sh tools/tests/HB-APP-transmission-6-segmented-gate.sh --arch {ARCH}
+tier1 | APP-VLC-11-control-tint | arm64 | sh tools/tests/HB-APP-vlc-11-control-tint-gate.sh --arch {ARCH}
