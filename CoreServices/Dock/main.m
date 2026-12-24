@@ -1627,9 +1627,11 @@ static void dock_normalize_path(const char *in, char *out, size_t out_sz) {
         out[--len] = '\0';
 }
 
-static pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_name) {
-    if (!app_path || !app_path[0] || !g_proc_pidpath_fn)
+static int dock_resolve_app_exec_path(const char *app_path, const char *exec_name, char *out_norm,
+                                      size_t out_sz) {
+    if (!app_path || !app_path[0] || !out_norm || out_sz == 0)
         return 0;
+    out_norm[0] = '\0';
     char raw_target[PATH_MAX];
     raw_target[0] = '\0';
     size_t alen = strlen(app_path);
@@ -1675,9 +1677,33 @@ static pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_n
     } else {
         snprintf(raw_target, sizeof(raw_target), "%s", app_path);
     }
+    dock_normalize_path(raw_target, out_norm, out_sz);
+    return out_norm[0] != '\0';
+}
+
+/* Returns 1 if pid's executable path matches app_path, 0 if it definitely belongs
+ * to a different executable, or -1 if either path cannot be resolved. */
+static int dock_pid_matches_app_path(pid_t pid, const char *app_path, const char *exec_name) {
+    if (pid <= 1 || !app_path || !app_path[0] || !g_proc_pidpath_fn)
+        return -1;
     char norm_target[PATH_MAX];
-    dock_normalize_path(raw_target, norm_target, sizeof(norm_target));
-    if (!norm_target[0])
+    if (!dock_resolve_app_exec_path(app_path, exec_name, norm_target, sizeof(norm_target)))
+        return -1;
+    char pbuf[PATH_MAX];
+    if (g_proc_pidpath_fn((int)pid, pbuf, sizeof(pbuf)) <= 0)
+        return -1;
+    char norm_proc[PATH_MAX];
+    dock_normalize_path(pbuf, norm_proc, sizeof(norm_proc));
+    if (!norm_proc[0])
+        return -1;
+    return (strcmp(norm_proc, norm_target) == 0) ? 1 : 0;
+}
+
+static pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_name) {
+    if (!app_path || !app_path[0] || !g_proc_pidpath_fn)
+        return 0;
+    char norm_target[PATH_MAX];
+    if (!dock_resolve_app_exec_path(app_path, exec_name, norm_target, sizeof(norm_target)))
         return 0;
 
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
@@ -2336,7 +2362,14 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
             for (int j = 0; j < g_tile_count; j++) {
                 if (g_tiles[j].kind != DOCK_TILE_PINNED && g_tiles[j].kind != DOCK_TILE_TRANSIENT)
                     continue;
-                if ((opid > 0 && g_tiles[j].pid == opid) ||
+                int path_match = -1;
+                if (opid > 0 && g_tiles[j].app_path[0]) {
+                    path_match =
+                        dock_pid_matches_app_path(opid, g_tiles[j].app_path, g_tiles[j].exec_name);
+                    if (path_match == 0)
+                        continue;
+                }
+                if (path_match == 1 || (opid > 0 && g_tiles[j].pid == opid) ||
                     (oapp[0] && dock_title_matches_tile(oapp, &g_tiles[j])) ||
                     (wi->title[0] && dock_title_matches_tile(wi->title, &g_tiles[j]))) {
                     dock_tile_attach_window(&g_tiles[j], wi, opid);
@@ -2442,7 +2475,14 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
             for (int j = 0; j < base_app_count; j++) {
                 if (g_tiles[j].kind != DOCK_TILE_PINNED && g_tiles[j].kind != DOCK_TILE_TRANSIENT)
                     continue;
-                if ((opid > 0 && g_tiles[j].pid == opid) ||
+                int path_match = -1;
+                if (opid > 0 && g_tiles[j].app_path[0]) {
+                    path_match =
+                        dock_pid_matches_app_path(opid, g_tiles[j].app_path, g_tiles[j].exec_name);
+                    if (path_match == 0)
+                        continue;
+                }
+                if (path_match == 1 || (opid > 0 && g_tiles[j].pid == opid) ||
                     (oapp[0] && dock_title_matches_tile(oapp, &g_tiles[j])) ||
                     (wi->title[0] && dock_title_matches_tile(wi->title, &g_tiles[j]))) {
                     if (t->pid <= 0)
@@ -4198,12 +4238,21 @@ static void *dock_action_worker(void *arg) {
             pid_t opid = 0;
             char oapp[CA_TITLE_MAX] = "";
             int owner_hit = 0;
+            int path_mismatch = 0;
             if (dock_owner_lookup(wi->wid, &opid, oapp, sizeof(oapp))) {
-                if ((chosen->pid > 0 && opid == chosen->pid) ||
-                    (oapp[0] && dock_title_matches_tile(oapp, chosen)))
+                int path_match = -1;
+                if (opid > 0 && chosen->app_path[0]) {
+                    path_match =
+                        dock_pid_matches_app_path(opid, chosen->app_path, chosen->exec_name);
+                }
+                if (path_match == 0) {
+                    path_mismatch = 1;
+                } else if (path_match == 1 || (chosen->pid > 0 && opid == chosen->pid) ||
+                           (oapp[0] && dock_title_matches_tile(oapp, chosen))) {
                     owner_hit = 1;
+                }
             }
-            int title_hit = dock_title_matches_tile(wi->title, chosen);
+            int title_hit = (!path_mismatch && dock_title_matches_tile(wi->title, chosen));
             if (!is_known_wid && !owner_hit && !title_hit)
                 continue;
             if (wi->minimized) {

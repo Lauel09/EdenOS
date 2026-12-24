@@ -195,14 +195,26 @@ def main():
             (last_info[2] if last_info else None),
         )
 
+    def park_pointer_and_read_dock(tag, wait_no_transient=False):
+        """Move pointer out of Dock hover band so magnification resets, then read dock.ready."""
+        qmp.move_abs(SW / 2.0, SH / 4.0, sw=SW, sh=SH)
+        time.sleep(0.15)
+        dw, dh, tiles, txt = read_dock_ready(tag)
+        if wait_no_transient:
+            for i in range(15):
+                transient = [
+                    name for name, info in tiles.items()
+                    if info.get("pinned", 1) == 0 and info.get("min", 0) == 0
+                ]
+                if not transient:
+                    break
+                time.sleep(0.3)
+                dw, dh, tiles, txt = read_dock_ready(f"{tag}_SETTLE_{i}")
+        return dw, dh, tiles, txt
+
     def test_surviving_helper_does_not_block_launch():
         """Spawn a helper whose name prefixes 'Atlas' and verify Dock still launches Atlas."""
-        dw, dh, tiles, _ = read_dock_ready("HELPER_RDY0")
-        info = tiles.get("Atlas")
-        if not info:
-            live_check("helper_exact_path_launch", False, "Atlas tile missing in dock.ready")
-            return
-        # Ensure Atlas is not running first
+        # Ensure Atlas is not running first and any transient probe tile has cleared
         existing = get_app_pids(("Atlas", "Filer"), "HELPER_PRE")
         if existing:
             run_and_capture(
@@ -212,12 +224,24 @@ def main():
             time.sleep(0.6)
 
         hpid_txt = run_and_capture(
-            'cp /bin/sleep "/tmp/Atlas Helper" && chmod +x "/tmp/Atlas Helper" '
+            'if [ -x /usr/local/bin/dock_untitled_helper ]; then '
+            'cp /usr/local/bin/dock_untitled_helper "/tmp/Atlas Helper"; '
+            'else cp /bin/sleep "/tmp/Atlas Helper"; fi '
+            '&& chmod +x "/tmp/Atlas Helper" '
             '&& "/tmp/Atlas Helper" 120 >/dev/null 2>&1 & echo $!',
             "HELPER_SPAWN",
         ).strip()
         helper_pid = int(hpid_txt.splitlines()[-1]) if hpid_txt and hpid_txt.splitlines()[-1].isdigit() else 0
-        time.sleep(0.4)
+        time.sleep(0.8)
+
+        # Re-read dock.ready AFTER helper spawn with pointer parked
+        dw, dh, tiles, _ = park_pointer_and_read_dock("HELPER_RDY1", wait_no_transient=False)
+        info = tiles.get("Atlas")
+        if not info:
+            live_check("helper_exact_path_launch", False, "Atlas tile missing in dock.ready")
+            return
+        pre_tile_pid = info["pid"]
+        pre_tile_wid = info["wid"]
 
         log_off = dock_log_len("HELPER_LOGOFF")
         qmp.click(info["cx"], info["cy"], sw=dw, sh=dh)
@@ -229,6 +253,7 @@ def main():
         win_cnt = info_after["wids"] if info_after else 0
         not_blocked = (
             helper_pid > 1
+            and pre_tile_pid != helper_pid
             and ok_open
             and win_cnt >= 1
             and len(atlas_pids) == 1
@@ -239,8 +264,10 @@ def main():
         live_check(
             "helper_exact_path_launch",
             not_blocked,
-            f"helper_pid={helper_pid} atlas_pids={atlas_pids} tile_pid={tile_pid} "
-            f"reopen_window_count={win_cnt} ok_open={ok_open}",
+            f"helper_pid={helper_pid} pre_tile_pid={pre_tile_pid} pre_tile_wid={pre_tile_wid} "
+            f"atlas_pids={atlas_pids} tile_pid={tile_pid} "
+            f"reopen_window_count={win_cnt} ok_open={ok_open} "
+            f"click=({info['cx']},{info['cy']})",
         )
 
         # Clean up helper and Atlas before main reopen loop
@@ -256,13 +283,15 @@ def main():
         run_and_capture('rm -f "/tmp/Atlas Helper" 2>/dev/null || true', "HELPER_RM")
         time.sleep(0.6)
 
-    def exercise_app_reopen(tag_id, tile_name, proc_pattern, do_fast_repeat=False, strict_same_pid=True):
-        dw, dh, tiles, _ = read_dock_ready(f"{tag_id}_RDY0")
+    def exercise_app_reopen(tag_id, tile_name, proc_pattern, do_fast_repeat=True, strict_same_pid=True):
+        dw, dh, tiles, _ = park_pointer_and_read_dock(f"{tag_id}_RDY0", wait_no_transient=True)
         info = tiles.get(tile_name)
         if not info:
             live_check(f"{tag_id}_reopen_window_count", False, f"tile={tile_name} missing")
             live_check(f"{tag_id}_pid_count", False, f"tile={tile_name} missing")
             live_check(f"{tag_id}_click_latency_ms", False, f"tile={tile_name} missing")
+            if do_fast_repeat:
+                live_check(f"{tag_id}_fast_close_click_repeat", False, f"tile={tile_name} missing")
             return
 
         pids0 = get_app_pids(proc_pattern, f"{tag_id}_PID0")
@@ -279,6 +308,8 @@ def main():
             live_check(f"{tag_id}_reopen_window_count", False, "reopen_window_count=0 launch failed")
             live_check(f"{tag_id}_pid_count", False, f"pid_count={len(pids_open)}")
             live_check(f"{tag_id}_click_latency_ms", False, "click_latency_ms=-1")
+            if do_fast_repeat:
+                live_check(f"{tag_id}_fast_close_click_repeat", False, "launch failed")
             return
         orig_pid = pids_open[0]
 
@@ -290,6 +321,8 @@ def main():
             live_check(f"{tag_id}_reopen_window_count", False, f"window did not close info={info}")
             live_check(f"{tag_id}_pid_count", False, f"pid_count={len(pids_closed)}")
             live_check(f"{tag_id}_click_latency_ms", False, "click_latency_ms=-1")
+            if do_fast_repeat:
+                live_check(f"{tag_id}_fast_close_click_repeat", False, "window did not close")
             return
 
         exited_on_close = (len(pids_closed) == 0 and not strict_same_pid)
@@ -300,7 +333,9 @@ def main():
                 f"orig_pid={orig_pid} pids_closed={pids_closed}",
             )
 
-        # Click real Dock icon via HID pointer and measure latency
+        # Park pointer and re-read tile coordinates before clicking real Dock icon
+        dw, dh, tiles_re, _ = park_pointer_and_read_dock(f"{tag_id}_RDY_RE")
+        info = tiles_re.get(tile_name) or info
         log_off = dock_log_len(f"{tag_id}_LOGOFF")
         t_click = time.monotonic()
         qmp.click(info["cx"], info["cy"], sw=dw, sh=dh)
@@ -335,20 +370,35 @@ def main():
             f"click_latency_ms={latency_ms}",
         )
 
-        if do_fast_repeat and pid_ok and ok_reopen and not exited_on_close:
-            log_off2 = dock_log_len(f"{tag_id}_LOGOFF2")
-            qmp.chord(["cmd"], "w")
-            time.sleep(0.25)
-            qmp.click(info_re["cx"], info_re["cy"], sw=dw, sh=dh)
-            ok_fast, dw, dh, _ = wait_for_window(tile_name, True, timeout_s=8.0, tag_prefix=f"{tag_id}_FAST")
-            pids_fast = get_app_pids(proc_pattern, f"{tag_id}_PID4")
-            dlog2 = dock_log_since(log_off2, f"{tag_id}_DLOG2").strip()
-            fast_ok = (pids_fast == [orig_pid] and ok_fast and ("skipped relaunch" not in dlog2))
-            live_check(
-                f"{tag_id}_fast_close_click_repeat",
-                fast_ok,
-                f"orig_pid={orig_pid} pids_fast={pids_fast} ok_fast={ok_fast} dlog2={dlog2!r}",
-            )
+        if do_fast_repeat:
+            if pid_ok and ok_reopen:
+                dw, dh, tiles_fast, _ = park_pointer_and_read_dock(f"{tag_id}_RDY_FAST")
+                info_fast = tiles_fast.get(tile_name) or info_re or info
+                log_off2 = dock_log_len(f"{tag_id}_LOGOFF2")
+                qmp.chord(["cmd"], "w")
+                time.sleep(0.25)
+                qmp.click(info_fast["cx"], info_fast["cy"], sw=dw, sh=dh)
+                ok_fast, dw, dh, info_fast_after = wait_for_window(
+                    tile_name, True, timeout_s=8.0, tag_prefix=f"{tag_id}_FAST"
+                )
+                pids_fast = get_app_pids(proc_pattern, f"{tag_id}_PID4")
+                dlog2 = dock_log_since(log_off2, f"{tag_id}_DLOG2").strip()
+                fast_pid_ok = (len(pids_fast) == 1) and (exited_on_close or pids_fast == [orig_pid])
+                fast_win_ok = ok_fast and (
+                    info_fast_after is not None and (info_fast_after["wid"] != 0 or info_fast_after["wids"] > 0)
+                )
+                fast_ok = fast_pid_ok and fast_win_ok and ("skipped relaunch" not in dlog2)
+                live_check(
+                    f"{tag_id}_fast_close_click_repeat",
+                    fast_ok,
+                    f"orig_pid={orig_pid} pids_fast={pids_fast} ok_fast={ok_fast} dlog2={dlog2!r}",
+                )
+            else:
+                live_check(
+                    f"{tag_id}_fast_close_click_repeat",
+                    False,
+                    f"reopen_failed pid_ok={pid_ok} ok_reopen={ok_reopen}",
+                )
 
         # Cleanly quit app before next test
         qmp.cmd_q()
@@ -396,11 +446,11 @@ def main():
         # Part B: Prove exact-path matching with a surviving helper process
         test_surviving_helper_does_not_block_launch()
 
-        # Part C: Exercise Atlas, Hex Fiend, and Alacritty real-pointer reopen
+        # Part C: Exercise Atlas, Hex Fiend, and Alacritty real-pointer reopen + fast-close repeat
         targets = [
             ("atlas", "Atlas", ("Atlas", "Filer"), True, True),
-            ("hex_fiend", "Hex Fiend", ("Hex Fiend", "HexFiend"), False, False),
-            ("alacritty", "Alacritty", ("alacritty", "Alacritty"), False, False),
+            ("hex_fiend", "Hex Fiend", ("Hex Fiend", "HexFiend"), True, False),
+            ("alacritty", "Alacritty", ("alacritty", "Alacritty"), True, False),
         ]
         for tid, tname, ppat, fast_rep, strict_pid in targets:
             exercise_app_reopen(tid, tname, ppat, do_fast_repeat=fast_rep, strict_same_pid=strict_pid)
