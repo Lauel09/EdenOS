@@ -7,6 +7,7 @@
 #include "../../../../CoreServices/SkyLightServer/SLWireCheck.h"
 #include "../../../../CoreServices/SkyLightServer/SLCursorWire.h"
 #include "../../../../CoreServices/SkyLightServer/SLTransitionWire.h"
+#include "../../../../CoreServices/SkyLightServer/SLSessionWire.h"
 
 static void test_simple_error(void) {
     assert(sl_wire_simple_error(0x131513u, 44u, 44u) == 0);
@@ -315,6 +316,116 @@ static void test_transition_registry(void) {
     assert(sl_transition_new(&reg, 1, 0, 0, 0, opt, 300.0, &id) == 0 && id == 0);
 }
 
+static void test_session_wire(void) {
+    uint8_t msg[0x200];
+    memset(msg, 0, sizeof(msg));
+    const char *name = "Demo";
+    uint32_t nlen = 4, pad = 4, size = 0x4c + pad;
+    sl_sess_wr32(msg + 0x20, 0x1111u);
+    sl_sess_wr32(msg + 0x24, 0x2222u);
+    sl_sess_wr32(msg + 0x28, 7u);
+    sl_sess_wr32(msg + 0x30, 2u);
+    sl_sess_wr32(msg + 0x34, 123u);
+    sl_sess_wr32(msg + 0x3c, nlen);
+    memcpy(msg + 0x40, name, nlen);
+    msg[0x40 + pad] = 1;
+    sl_app_registration_t reg;
+    assert(sl_app_create_validate(msg, size, 0x1313u, &reg) == 0);
+    assert(reg.psn_hi == 0x1111u && reg.psn_lo == 0x2222u && reg.session_id == 7u &&
+           reg.app_type == 2u && reg.pid == 123u && strcmp(reg.name, "Demo") == 0);
+    assert(sl_app_create_validate(msg, size, 0x80131513u, &reg) == -304);
+    assert(sl_app_create_validate(msg, size - 4, 0x1313u, &reg) == -304);
+    assert(sl_app_create_validate(msg, 0x4cu - 4, 0x1313u, &reg) == -304);
+    sl_sess_wr32(msg + 0x3c, 0x81u);
+    assert(sl_app_create_validate(msg, 0x4c + 0x84, 0x1313u, &reg) == -304);
+    sl_sess_wr32(msg + 0x3c, nlen);
+    sl_sess_wr32(msg + 0x30, 0u);
+    assert(sl_app_create_validate(msg, size, 0x1313u, &reg) == -50);
+    sl_sess_wr32(msg + 0x30, 5u);
+    assert(sl_app_create_validate(msg, size, 0x1313u, &reg) == -50);
+    sl_sess_wr32(msg + 0x30, 1u);
+    sl_sess_wr32(msg + 0x28, 0u);
+    assert(sl_app_create_validate(msg, size, 0x1313u, &reg) == -50);
+    sl_sess_wr32(msg + 0x28, 7u);
+    sl_sess_wr32(msg + 0x34, 1u);
+    msg[0x40 + pad] = 0;
+    assert(sl_app_create_validate(msg, size, 0x1313u, &reg) == -50);
+    msg[0x40 + pad] = 1;
+    assert(sl_app_create_validate(msg, size, 0x1313u, &reg) == 0);
+    /* A zero-length name is rejected even though the shape is valid. */
+    sl_sess_wr32(msg + 0x3c, 0u);
+    assert(sl_app_create_validate(msg, 0x4cu, 0x1313u, &reg) == -50);
+    sl_sess_wr32(msg + 0x3c, nlen);
+    msg[0x40] = 0;
+    assert(sl_app_create_validate(msg, size, 0x1313u, &reg) == -50);
+
+    sl_conn_props_t props;
+    sl_conn_props_init(&props);
+    uint8_t pmsg[0x100];
+    uint8_t ool[8] = {'h', 'e', 'l', 'l', 'o', 0, 0, 0};
+    uint32_t keyn = 3u, keypad = 4u;
+    memset(pmsg, 0, sizeof(pmsg));
+    sl_sess_wr32(pmsg + 0x18, 1u);
+    pmsg[0x27] = 1;
+    sl_sess_wr32(pmsg + 0x28, 5u);
+    sl_sess_wr32(pmsg + 0x34, 9u);
+    sl_sess_wr32(pmsg + 0x3c, keyn);
+    memcpy(pmsg + 0x40, "abc", keyn);
+    sl_sess_wr32(pmsg + 0x40 + keypad, 5u);
+    assert(sl_conn_prop_set(&props, pmsg, 0x44u + keypad, 0x80131513u, ool, 5u) == 0);
+    assert(sl_conn_prop_set(&props, pmsg, 0x44u + keypad, 0x13u, ool, 5u) == -304);
+    pmsg[0x27] = 2;
+    assert(sl_conn_prop_set(&props, pmsg, 0x44u + keypad, 0x80131513u, ool, 5u) == -300);
+    pmsg[0x27] = 1;
+    assert(sl_conn_prop_set(&props, pmsg, 0x44u + keypad, 0x80131513u, ool, 4u) == -304);
+    sl_sess_wr32(pmsg + 0x40 + keypad, 6u);
+    assert(sl_conn_prop_set(&props, pmsg, 0x44u + keypad, 0x80131513u, ool, 5u) == -300);
+    sl_sess_wr32(pmsg + 0x40 + keypad, 5u);
+    assert(sl_conn_prop_set(&props, pmsg, 0x44u + keypad - 4u, 0x80131513u, ool, 5u) == -304);
+    sl_sess_wr32(pmsg + 0x3c, 0x81u);
+    assert(sl_conn_prop_set(&props, pmsg, 0x44u + 0x84u, 0x80131513u, ool, 5u) == -304);
+    sl_sess_wr32(pmsg + 0x3c, keyn);
+
+    uint8_t gmsg[0x100];
+    uint8_t hdr[0x38];
+    const uint8_t *data = NULL;
+    uint32_t dl = 0;
+    memset(gmsg, 0, sizeof(gmsg));
+    sl_sess_wr32(gmsg + 0x20, 9u);
+    sl_sess_wr32(gmsg + 0x28, 3u);
+    memcpy(gmsg + 0x2c, "abc", 3u);
+    assert(sl_conn_prop_get(&props, gmsg, 0x2cu + 4u, 0x13u, hdr, &data, &dl) == 0);
+    assert(dl == 5u && data != NULL && memcmp(data, "hello", 5u) == 0);
+    assert(hdr[0x18] == 1u && hdr[0x24] == 1 && hdr[0x25] == 1 && hdr[0x27] == 1);
+    assert(hdr[0x28] == 5u && hdr[0x2c] == 0 && hdr[0x2d] == 1 && hdr[0x34] == 5u);
+    assert(sl_conn_prop_get(&props, gmsg, 0x2cu + 4u, 0x80131513u, hdr, &data, &dl) == -304);
+    assert(sl_conn_prop_get(&props, gmsg, 0x2cu + 3u, 0x13u, hdr, &data, &dl) == -304);
+    sl_sess_wr32(gmsg + 0x20, 10u);
+    assert(sl_conn_prop_get(&props, gmsg, 0x2cu + 4u, 0x13u, hdr, &data, &dl) == 0);
+    assert(dl == 0u && data == NULL && hdr[0x28] == 0u);
+    sl_sess_wr32(gmsg + 0x20, 9u);
+
+    /* Same (cid,key) replaces the stored bytes. */
+    uint8_t ool2[6] = {'w', 'o', 'r', 'l', 'd', '!'};
+    sl_sess_wr32(pmsg + 0x28, 6u);
+    sl_sess_wr32(pmsg + 0x40 + keypad, 6u);
+    assert(sl_conn_prop_set(&props, pmsg, 0x44u + keypad, 0x80131513u, ool2, 6u) == 0);
+    assert(sl_conn_prop_get(&props, gmsg, 0x2cu + 4u, 0x13u, hdr, &data, &dl) == 0);
+    assert(dl == 6u && memcmp(data, "world!", 6u) == 0);
+
+    /* Fill the table: 128 slots total; the 129th distinct entry answers 1000. */
+    for (uint32_t i = 1; i < SL_CONN_PROP_SLOTS; i++) {
+        sl_sess_wr32(pmsg + 0x34, i + 100u);
+        sl_sess_wr32(pmsg + 0x3c, 1u);
+        memcpy(pmsg + 0x40, "x", 1u);
+        sl_sess_wr32(pmsg + 0x40 + 4u, 6u);
+        assert(sl_conn_prop_set(&props, pmsg, 0x48u, 0x80131513u, ool2, 6u) == 0);
+    }
+    sl_sess_wr32(pmsg + 0x34, 999u);
+    assert(sl_conn_prop_set(&props, pmsg, 0x48u, 0x80131513u, ool2, 6u) == 1000);
+    sl_conn_props_clear(&props);
+}
+
 int main(void) {
     test_simple_error();
     test_desc_type();
@@ -327,6 +438,7 @@ int main(void) {
     test_reply_bodies();
     test_cursor_registry();
     test_transition_registry();
+    test_session_wire();
     printf("PASS p1_live80_wire_validate_test\n");
     return 0;
 }

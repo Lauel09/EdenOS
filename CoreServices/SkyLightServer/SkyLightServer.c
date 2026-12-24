@@ -41,6 +41,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include "SLCursorWire.h"
 #include "SLBackdropBlur.h"
 #include "SLTransitionWire.h"
+#include "SLSessionWire.h"
 #include "SLWireCheck.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
@@ -208,6 +209,8 @@ struct sconn {
     char app_name[CA_TITLE_MAX];
     char menu_items[CA_MENU_ITEMS_MAX];
     uint32_t owner_id;
+    int app_registered;
+    sl_app_registration_t app_reg;
     int dead;
     int refcnt; /* protected by g_wlock */
 };
@@ -216,6 +219,7 @@ static struct sconn *g_conns;
 static uint32_t g_next_owner_id = 1;
 static sl_cursor_registry_t g_cursor_reg;
 static sl_transition_registry_t g_transitions;
+static sl_conn_props_t g_conn_props;
 
 struct cleanup_arg {
     struct sconn *conn;
@@ -1844,6 +1848,90 @@ static void handle_30294(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         vm_deallocate(mach_task_self(), addr, alloc_size);
     free(msgbuf);
     free(oolbuf);
+}
+
+static void handle_30283(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    sl_app_registration_t reg;
+    int err = sl_app_create_validate((const uint8_t *)h, h->msgh_size, h->msgh_bits, &reg);
+    if (err == 0 && conn != NULL && conn->app_registered)
+        err = -50;
+    if (err != 0) {
+        reply_retcode(reply_port, 30283, err);
+        return;
+    }
+    if (conn != NULL) {
+        conn->app_registered = 1;
+        conn->app_reg = reg;
+        snprintf(conn->app_name, sizeof(conn->app_name), "%s", reg.name);
+    }
+    reply_retcode(reply_port, 30283, 0);
+}
+
+static void handle_30181(mach_port_t reply_port, mach_msg_header_t *h) {
+    const uint8_t *msg = (const uint8_t *)h;
+    uint64_t ool_addr = 0;
+    uint32_t ool_size = 0;
+    if (h->msgh_size >= 0x2cu) {
+        memcpy(&ool_addr, msg + 0x1c, sizeof(ool_addr));
+        memcpy(&ool_size, msg + 0x28, sizeof(ool_size));
+    }
+    const uint8_t *ool =
+        ool_size != 0 && ool_addr != 0 ? (const uint8_t *)(uintptr_t)ool_addr : NULL;
+    pthread_mutex_lock(&g_wlock);
+    int err = sl_conn_prop_set(&g_conn_props, msg, h->msgh_size, h->msgh_bits, ool, ool_size);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30181, err);
+}
+
+static void handle_30182(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint8_t hdr[0x38];
+    const uint8_t *data = NULL;
+    uint32_t data_len = 0;
+    pthread_mutex_lock(&g_wlock);
+    int err = sl_conn_prop_get(&g_conn_props, (const uint8_t *)h, h->msgh_size, h->msgh_bits, hdr,
+                               &data, &data_len);
+    if (err == 0 && data_len != 0 && data != NULL) {
+        /* Copy while the store lock is held: a concurrent set may replace it. */
+        vm_size_t alloc = (vm_size_t)round_page(data_len);
+        vm_address_t addr = 0;
+        if (vm_allocate(mach_task_self(), &addr, alloc, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
+            err = 1000;
+        } else {
+            memcpy((void *)(uintptr_t)addr, data, data_len);
+            mach_msg_header_t *rh = (mach_msg_header_t *)hdr;
+            rh->msgh_bits =
+                MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, MACH_MSGH_BITS_COMPLEX);
+            rh->msgh_size = sizeof(hdr);
+            rh->msgh_remote_port = reply_port;
+            rh->msgh_local_port = MACH_PORT_NULL;
+            rh->msgh_reserved = 0;
+            rh->msgh_id = 30282;
+            mach_msg_ool_descriptor_t *d = (mach_msg_ool_descriptor_t *)(hdr + 0x1c);
+            d->address = (void *)(uintptr_t)addr;
+            d->deallocate = 0;
+            d->copy = MACH_MSG_VIRTUAL_COPY;
+            d->pad1 = 0;
+            d->type = MACH_MSG_OOL_DESCRIPTOR;
+            d->size = data_len;
+            pthread_mutex_unlock(&g_wlock);
+            (void)ca_send_mach_reply(rh, sizeof(hdr), "W6SKY");
+            vm_deallocate(mach_task_self(), addr, alloc);
+            return;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (err != 0) {
+        reply_retcode(reply_port, 30182, err);
+        return;
+    }
+    mach_msg_header_t *rh = (mach_msg_header_t *)hdr;
+    rh->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, MACH_MSGH_BITS_COMPLEX);
+    rh->msgh_size = sizeof(hdr);
+    rh->msgh_remote_port = reply_port;
+    rh->msgh_local_port = MACH_PORT_NULL;
+    rh->msgh_reserved = 0;
+    rh->msgh_id = 30282;
+    (void)ca_send_mach_reply(rh, sizeof(hdr), "W6SKY");
 }
 
 static void handle_30217(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
@@ -5320,6 +5408,15 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     case 30219:
         handle_30219(reply_port, h);
         break;
+    case 30283:
+        handle_30283(reply_port, h, conn);
+        break;
+    case 30181:
+        handle_30181(reply_port, h);
+        break;
+    case 30182:
+        handle_30182(reply_port, h);
+        break;
     case 30010:
         handle_30010(reply_port, h, conn);
         break;
@@ -5516,6 +5613,7 @@ int main(int argc, char **argv) {
     sls_load_harmony_prefs_startup();
     sl_cursor_registry_init(&g_cursor_reg);
     sl_transition_registry_init(&g_transitions);
+    sl_conn_props_init(&g_conn_props);
     ca_render_server_init();
     {
         uint32_t dw = 0, dh = 0;
