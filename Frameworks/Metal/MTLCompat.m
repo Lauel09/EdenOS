@@ -14,6 +14,7 @@
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 #include <stdint.h>
+#include "eden_vkmetal.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -516,6 +517,22 @@ void MTLRemoveDeviceObserver(id<NSObject> observer) {
 
 - (NSUInteger)hash {
     return [_byIndex hash] ^ ([_byName hash] * 31u);
+}
+
+/* Every value, for eden_vkm_library_new_function_with_constants. The entries point into this object. */
+- (NSData *)_edenConstants {
+    NSMutableData *all = [NSMutableData data];
+    for (NSNumber *k in _byIndex) {
+        EdenMTLConstantEntry *e = [_byIndex objectForKey:k];
+        eden_vkm_constant_t c = { NULL, [k unsignedIntegerValue], (uint32_t)e->_type, [e->_data bytes] };
+        [all appendBytes:&c length:sizeof(c)];
+    }
+    for (NSString *k in _byName) {
+        EdenMTLConstantEntry *e = [_byName objectForKey:k];
+        eden_vkm_constant_t c = { [k UTF8String], 0, (uint32_t)e->_type, [e->_data bytes] };
+        [all appendBytes:&c length:sizeof(c)];
+    }
+    return all;
 }
 
 - (BOOL)_edenConstantForIndex:(NSUInteger)index

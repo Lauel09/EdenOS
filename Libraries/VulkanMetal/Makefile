@@ -44,6 +44,9 @@ IRIDIUM_SRCS := \
 	$(INDIUM)/src/iridium/spirv.cpp
 
 INDIUM_SRCS := \
+	$(INDIUM)/src/indium/function-table.cpp \
+	$(INDIUM)/src/indium/multisample-readback-kernel.cpp \
+	$(INDIUM)/src/indium/timestamp-convert-kernel.cpp \
 	$(INDIUM)/src/indium/argument-encoder.cpp \
 	$(INDIUM)/src/indium/blit-command-encoder.cpp \
 	$(INDIUM)/src/indium/buffer.cpp \
@@ -146,13 +149,19 @@ LIBS := $(GLSLANG_LIBS) $(LLVM_LIBS) -lz -lc++ -lSystem
 
 all: $(TARGET)
 
-$(GEN_DIR)/iridium/iridium-id.hpp:
-	@mkdir -p $(GEN_DIR)/iridium
-	@printf '#pragma once\n#define INDIUM_TRANSLATOR_ID "edenos-iridium-894df8d-llvm17.0.6"\n' > $@
+# Cached translations are keyed by this, so it follows the translator's sources: a stale one would be reused.
+INDIUM_HDRS := $(wildcard $(INDIUM)/include/*/*.hpp $(INDIUM)/private-include/*/*.hpp)
+INDIUM_ID   := $(shell cat $(IRIDIUM_SRCS) $(INDIUM_HDRS) | shasum -a 256 | cut -c1-12)
 
-$(GEN_DIR)/indium/record-id.hpp:
+$(IRIDIUM_OBJS) $(INDIUM_OBJS) $(BRIDGE_OBJS): $(INDIUM_HDRS)
+
+$(GEN_DIR)/iridium/iridium-id.hpp: $(IRIDIUM_SRCS) $(INDIUM_HDRS)
+	@mkdir -p $(GEN_DIR)/iridium
+	@printf '#pragma once\n#define INDIUM_TRANSLATOR_ID "edenos-iridium-$(INDIUM_ID)-llvm17.0.6"\n' > $@
+
+$(GEN_DIR)/indium/record-id.hpp: $(IRIDIUM_SRCS) $(INDIUM_HDRS)
 	@mkdir -p $(GEN_DIR)/indium
-	@printf '#pragma once\n#define INDIUM_RECORD_ID "edenos-indium-record-894df8d"\n' > $@
+	@printf '#pragma once\n#define INDIUM_RECORD_ID "edenos-indium-record-$(INDIUM_ID)"\n' > $@
 
 $(OBJ_DIR)/iridium_%.o: $(INDIUM)/src/iridium/%.cpp $(GEN_DIR)/iridium/iridium-id.hpp
 	@mkdir -p $(OBJ_DIR)

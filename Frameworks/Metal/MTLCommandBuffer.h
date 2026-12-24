@@ -110,6 +110,13 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 @interface MTLRenderPipelineColorAttachmentDescriptor : NSObject <NSCopying>
 @property (nonatomic) MTLPixelFormat pixelFormat;
 @property (nonatomic, getter=isBlendingEnabled) BOOL blendingEnabled;
+@property (nonatomic) NSUInteger sourceRGBBlendFactor;
+@property (nonatomic) NSUInteger destinationRGBBlendFactor;
+@property (nonatomic) NSUInteger rgbBlendOperation;
+@property (nonatomic) NSUInteger sourceAlphaBlendFactor;
+@property (nonatomic) NSUInteger destinationAlphaBlendFactor;
+@property (nonatomic) NSUInteger alphaBlendOperation;
+@property (nonatomic) NSUInteger writeMask;
 @end
 
 @interface MTLRenderPipelineColorAttachmentDescriptorArray : NSObject
@@ -145,6 +152,17 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 - (void)endEncoding;
 @end
 
+typedef NS_OPTIONS(NSUInteger, MTLResourceUsage) {
+    MTLResourceUsageRead   = 1 << 0,
+    MTLResourceUsageWrite  = 1 << 1,
+    MTLResourceUsageSample = 1 << 2,
+};
+
+typedef NS_OPTIONS(NSUInteger, MTLRenderStages) {
+    MTLRenderStageVertex   = 1 << 0,
+    MTLRenderStageFragment = 1 << 1,
+};
+
 @protocol MTLRenderCommandEncoder <MTLCommandEncoder>
 - (void)setRenderPipelineState:(id<MTLRenderPipelineState>)pipelineState;
 - (void)setDepthStencilState:(nullable id<MTLDepthStencilState>)depthStencilState;
@@ -160,6 +178,9 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType vertexStart:(NSUInteger)vertexStart vertexCount:(NSUInteger)vertexCount instanceCount:(NSUInteger)instanceCount;
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType indexCount:(NSUInteger)indexCount indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)indexBufferOffset;
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType indexCount:(NSUInteger)indexCount indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)indexBufferOffset instanceCount:(NSUInteger)instanceCount;
+- (void)drawPrimitives:(MTLPrimitiveType)primitiveType vertexStart:(NSUInteger)vertexStart vertexCount:(NSUInteger)vertexCount instanceCount:(NSUInteger)instanceCount baseInstance:(NSUInteger)baseInstance;
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType indexCount:(NSUInteger)indexCount indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)indexBufferOffset instanceCount:(NSUInteger)instanceCount baseVertex:(NSInteger)baseVertex baseInstance:(NSUInteger)baseInstance;
+- (void)useResource:(id<MTLResource>)resource usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages;
 @end
 
 @protocol MTLComputeCommandEncoder <MTLCommandEncoder>

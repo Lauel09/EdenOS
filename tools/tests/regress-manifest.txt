@@ -108,6 +108,7 @@ tier1 | FND-CORELOCATION-1 | arm64 | sh tools/tests/HB-FND-corelocation-gate.sh 
 tier1 | APP-FF-AUDIOTOOLBOX | arm64 | sh tools/tests/HB-APP-FF-audiotoolbox-gate.sh --arch {ARCH}
 tier1 | FND-LOCALAUTH-1 | arm64 | sh tools/tests/HB-FND-localauth-gate.sh --arch {ARCH}
 tier1 | FND-ACCESSIBILITY-1 | arm64 | sh tools/tests/HB-FND-accessibility-gate.sh --arch {ARCH}
+tier1 | P8-METAL-VULKAN | arm64 | sh tools/tests/HB-P8-metal-vulkan-gate.sh --arch {ARCH}
 tier1 | APP-FF-METAL | arm64 | sh tools/tests/HB-APP-FF-metal-gate.sh --arch {ARCH}
 tier1 | APP-FF-PRINTCORE-1 | arm64 | sh tools/tests/HB-APP-FF-printcore-gate.sh --arch {ARCH}
 tier1 | APP-FF-AVFOUNDATION-1 | arm64 | sh tools/tests/HB-APP-FF-avfoundation-gate.sh --arch {ARCH}

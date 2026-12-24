@@ -117,6 +117,144 @@ static NSString *join_path(const char *dir, const char *file) {
     return [NSString stringWithFormat:@"%s/%s", dir, file];
 }
 
+/* Draws every built-in of HB-P8-metal-air-builtins.metal. macOS compiles the source; EdenOS loads the AIR that macOS
+ * made of it. Both have to give the same pixels. */
+static void run_air_builtins(id<MTLDevice> device, id<MTLCommandQueue> queue, const char *dir) {
+    enum { N = 32 };
+    NSError *err = nil;
+    NSString *source = [NSString stringWithContentsOfFile:join_path(dir, "HB-P8-metal-air-builtins.metal")
+                                                 encoding:NSUTF8StringEncoding error:NULL];
+    id<MTLLibrary> lib = source
+        ? [device newLibraryWithSource:source options:nil error:&err]
+        : [device newLibraryWithURL:[NSURL fileURLWithPath:join_path(dir, "air-builtins.metallib")] error:&err];
+    check(lib != nil, "air_builtins.load", lib ? (source ? "source" : "metallib") : [[err localizedDescription] UTF8String]);
+    if (!lib) return;
+
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                  width:N height:N mipmapped:NO];
+    td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    td.storageMode = MTLStorageModeShared;
+    MTLTextureDescriptor *dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                                                                  width:N height:N mipmapped:NO];
+    dd.usage = MTLTextureUsageRenderTarget;
+    dd.storageMode = MTLStorageModePrivate;
+    MTLDepthStencilDescriptor *dsd = [[MTLDepthStencilDescriptor alloc] init];
+    dsd.depthCompareFunction = MTLCompareFunctionLess;
+    dsd.depthWriteEnabled = YES;
+    id<MTLDepthStencilState> depthLess = [device newDepthStencilStateWithDescriptor:dsd];
+
+    const float first[4] = { 1, 0, 0, 0.5f }, second[4] = { 0, 0, 1, 0.5f };
+    id<MTLBuffer> bufs[2] = {
+        [device newBufferWithBytes:first length:sizeof(first) options:MTLResourceStorageModeShared],
+        [device newBufferWithBytes:second length:sizeof(second) options:MTLResourceStorageModeShared],
+    };
+
+    static const struct {
+        const char *name, *vs, *fs;
+        int constant;              /* function constant 0: -1 none */
+        int targets, points, addresses, blend;
+        float clearDepth;          /* 0: no depth attachment */
+        struct { uint8_t x, y, target, rgba[4]; } px[4];
+        int pixels;
+    } cases[] = {
+        { "builtins", "air_vertex", "air_fragment", -1, 2, 0, 1, 0, 0.3f,
+          { { 16, 16, 0, { 51, 27, 255, 255 } }, { 16, 16, 1, { 255, 0, 255, 255 } } }, 2 },
+        /* the function writes depth 0.25, which is not less than 0.2: nothing is drawn */
+        { "depth_output", "air_vertex", "air_fragment", -1, 2, 0, 1, 0, 0.2f,
+          { { 16, 16, 0, { 0, 0, 0, 255 } }, { 16, 16, 1, { 0, 0, 0, 255 } } }, 2 },
+        { "point", "air_point_vertex", "air_point_fragment", -1, 1, 1, 0, 0, 0,
+          { { 12, 12, 0, { 255, 255, 0, 255 } }, { 20, 12, 0, { 0, 255, 0, 255 } },
+            { 12, 20, 0, { 255, 0, 0, 255 } }, { 4, 4, 0, { 0, 0, 0, 255 } } }, 4 },
+        { "sample_mask_on", "air_vertex", "air_masked_fragment", 1, 1, 0, 0, 0, 0, { { 16, 16, 0, { 0, 0, 0, 255 } } }, 1 },
+        { "sample_mask_off", "air_vertex", "air_masked_fragment", 0, 1, 0, 0, 0, 0, { { 16, 16, 0, { 255, 255, 0, 255 } } }, 1 },
+        { "switch", "air_vertex", "air_switch_fragment", -1, 1, 0, 0, 0, 0,
+          { { 16, 16, 0, { 255, 0, 0, 255 } }, { 17, 16, 0, { 0, 255, 0, 255 } },
+            { 18, 16, 0, { 0, 0, 255, 255 } }, { 19, 16, 0, { 255, 255, 255, 255 } } }, 4 },
+        /* one + one with green masked off, over a clear colour of black */
+        { "blend_and_write_mask", "air_vertex", "air_masked_fragment", 0, 1, 0, 0, 1, 0, { { 16, 16, 0, { 255, 0, 0, 255 } } }, 1 },
+    };
+
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        char name[64], msg[256] = "";
+        snprintf(name, sizeof(name), "air_builtins.%s", cases[c].name);
+        id<MTLFunction> vs = [lib newFunctionWithName:@(cases[c].vs)], fs = nil;
+        if (cases[c].constant >= 0) {
+            MTLFunctionConstantValues *values = [[MTLFunctionConstantValues alloc] init];
+            BOOL value = cases[c].constant != 0;
+            [values setConstantValue:&value type:MTLDataTypeBool withName:@"writeMask"];
+            fs = [lib newFunctionWithName:@(cases[c].fs) constantValues:values error:&err];
+        } else {
+            fs = [lib newFunctionWithName:@(cases[c].fs)];
+        }
+        MTLRenderPipelineDescriptor *rpd = [[MTLRenderPipelineDescriptor alloc] init];
+        rpd.vertexFunction = vs;
+        rpd.fragmentFunction = fs;
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        id<MTLTexture> targets[2] = { nil, nil };
+        for (int t = 0; t < cases[c].targets; t++) {
+            targets[t] = [device newTextureWithDescriptor:td];
+            rpd.colorAttachments[t].pixelFormat = MTLPixelFormatRGBA8Unorm;
+            pass.colorAttachments[t].texture = targets[t];
+            pass.colorAttachments[t].loadAction = MTLLoadActionClear;
+            pass.colorAttachments[t].storeAction = MTLStoreActionStore;
+            pass.colorAttachments[t].clearColor = MTLClearColorMake(0, 0, 0, 1);
+        }
+        if (cases[c].blend) {
+            rpd.colorAttachments[0].blendingEnabled = YES;
+            rpd.colorAttachments[0].sourceRGBBlendFactor = 1;      /* One */
+            rpd.colorAttachments[0].destinationRGBBlendFactor = 1;
+            rpd.colorAttachments[0].writeMask = 8 | 2 | 1;         /* red, blue, alpha */
+        }
+        if (cases[c].clearDepth > 0) {
+            rpd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+            pass.depthAttachment.texture = [device newTextureWithDescriptor:dd];
+            pass.depthAttachment.loadAction = MTLLoadActionClear;
+            pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+            pass.depthAttachment.clearDepth = cases[c].clearDepth;
+        }
+        err = nil;
+        id<MTLRenderPipelineState> pso = vs && fs ? [device newRenderPipelineStateWithDescriptor:rpd error:&err] : nil;
+        if (!pso) {
+            check(0, name, err ? [[err localizedDescription] UTF8String] : "missing function");
+            continue;
+        }
+        id<MTLCommandBuffer> cb = [queue commandBuffer];
+        id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
+        [enc setRenderPipelineState:pso];
+        if (cases[c].clearDepth > 0) [enc setDepthStencilState:depthLess];
+        if (cases[c].addresses) {
+            id<MTLArgumentEncoder> args = [fs newArgumentEncoderWithBufferIndex:0];
+            id<MTLBuffer> table = [device newBufferWithLength:args ? args.encodedLength : 16 options:MTLResourceStorageModeShared];
+            [args setArgumentBuffer:table offset:0];
+            for (int i = 0; i < 2; i++) {
+                [args setBuffer:bufs[i] offset:0 atIndex:i];
+                if ([enc respondsToSelector:@selector(useResource:usage:stages:)])
+                    [enc useResource:bufs[i] usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            }
+            [enc setFragmentBuffer:table offset:0 atIndex:0];
+        }
+        if (cases[c].points)
+            [enc drawPrimitives:MTLPrimitiveTypePoint vertexStart:0 vertexCount:1];
+        else
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:7 vertexCount:3 instanceCount:1 baseInstance:2];
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+
+        int ok = 1;
+        for (int i = 0; i < cases[c].pixels; i++) {
+            uint8_t rgba[4] = { 0, 0, 0, 0 };
+            const uint8_t *want = cases[c].px[i].rgba;
+            [targets[cases[c].px[i].target] getBytes:rgba bytesPerRow:N * 4
+                                          fromRegion:MTLRegionMake2D(cases[c].px[i].x, cases[c].px[i].y, 1, 1) mipmapLevel:0];
+            for (int k = 0; k < 4; k++) ok &= abs((int)rgba[k] - (int)want[k]) <= 1;
+            size_t used = strlen(msg);
+            snprintf(msg + used, sizeof(msg) - used, "%s(%u,%u,%u,%u)", i ? " " : "", rgba[0], rgba[1], rgba[2], rgba[3]);
+        }
+        check(ok, name, msg);
+    }
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         const char *fixture_dir = (argc > 1) ? argv[1] : "/usr/local/share/eden-metal-test";
@@ -179,6 +317,8 @@ int main(int argc, char **argv) {
                   glHandle ? "OpenGL.framework loaded" : dlerror());
             if (glHandle) dlclose(glHandle);
         }
+
+        run_air_builtins(device, queue, fixture_dir);
 
         /* ================================================================
          * 1a. Precompiled Apple .metallib: Triangle (AAPLShaders.metallib)
@@ -688,7 +828,9 @@ int main(int argc, char **argv) {
 
             char msg[128];
             snprintf(msg, sizeof(msg), "frames=%d unique_iosurfaces=%d", framesCompleted, seenCount);
-            check(framesCompleted == 120 && seenCount >= 1 && seenCount <= 3,
+            /* macOS itself uses 3 or 4 surfaces from run to run; EdenOS has a fixed ring of 3. */
+            const int maxSurfaces = dlsym(RTLD_DEFAULT, "eden_vkm_get_cache_stats") ? 3 : 4;
+            check(framesCompleted == 120 && seenCount >= 1 && seenCount <= maxSurfaces,
                   "swapchain.120_frames_bounded_ring", msg);
 
             if (finalTex) {

@@ -650,6 +650,31 @@ eden_vkm_function_t *
 eden_vkm_library_new_function(eden_vkm_library_t *lib,
                               const char *name,
                               char *err_buf, size_t err_cap) {
+    return eden_vkm_library_new_function_with_constants(lib, name, nullptr, 0, err_buf, err_cap);
+}
+
+/* The scalar type and component count of an MTLDataType a function constant can have. */
+static bool constant_type(uint32_t type, Indium::FunctionConstantType &scalar, size_t &size, size_t &components) {
+    using T = Indium::FunctionConstantType;
+    static const struct { uint32_t first; T scalar; size_t size; } types[] = {
+        { 3, T::Float, 4 }, { 16, T::Half, 2 }, { 29, T::Int, 4 }, { 33, T::UInt, 4 }, { 37, T::Short, 2 },
+        { 41, T::UShort, 2 }, { 45, T::Char, 1 }, { 49, T::UChar, 1 }, { 53, T::Bool, 1 },
+    };
+    for (const auto &t : types) {
+        if (type >= t.first && type < t.first + 4) {
+            scalar = t.scalar;
+            size = t.size;
+            components = type - t.first + 1;
+            return true;
+        }
+    }
+    return false;
+}
+
+eden_vkm_function_t *
+eden_vkm_library_new_function_with_constants(eden_vkm_library_t *lib, const char *name,
+                                             const eden_vkm_constant_t *constants, size_t count,
+                                             char *err_buf, size_t err_cap) {
     if (!lib || !name) {
         set_err(err_buf, err_cap, "invalid arguments to new_function");
         return nullptr;
@@ -657,7 +682,33 @@ eden_vkm_library_new_function(eden_vkm_library_t *lib,
     try {
         std::shared_ptr<Indium::Function> fn;
         if (lib->native_lib) {
-            fn = lib->native_lib->newFunction(name);
+            Indium::FunctionConstantValues values;
+            for (size_t i = 0; i < count; ++i) {
+                const auto &c = constants[i];
+                Indium::FunctionConstantType scalar;
+                size_t size = 0, components = 0;
+                if (!c.bytes || !constant_type(c.type, scalar, size, components)) {
+                    set_err(err_buf, err_cap, std::string("function constant ") + (c.name ? c.name : std::to_string(c.index).c_str())
+                            + " has unsupported data type " + std::to_string(c.type));
+                    return nullptr;
+                }
+                std::vector<uint64_t> bits(components, 0);
+                for (size_t k = 0; k < components; ++k) {
+                    memcpy(&bits[k], static_cast<const uint8_t *>(c.bytes) + k * size, size);
+                    if (scalar == Indium::FunctionConstantType::Bool) bits[k] = bits[k] != 0;
+                }
+                if (components == 1) {
+                    c.name ? values.setValue(std::string(c.name), scalar, bits[0]) : values.setValue(c.index, scalar, bits[0]);
+                } else {
+                    c.name ? values.setVectorValue(std::string(c.name), scalar, bits) : values.setVectorValue(c.index, scalar, bits);
+                }
+            }
+            std::string message;
+            fn = count ? lib->native_lib->newFunction(name, values, &message) : lib->native_lib->newFunction(name);
+            if (!fn && !message.empty()) {
+                set_err(err_buf, err_cap, message);
+                return nullptr;
+            }
         } else {
             auto it = lib->msl_libs.find(name);
             if (it != lib->msl_libs.end()) {
@@ -784,16 +835,20 @@ eden_vkm_render_pipeline_create(eden_vkm_device_t *dev,
         if (desc->fs_fn && desc->fs_fn->fn) {
             rpd.fragmentFunction = desc->fs_fn->fn;
         }
-        if (desc->color_fmt != EDEN_VKM_FMT_INVALID) {
+        size_t color_count = EDEN_VKM_MAX_COLOR_ATTACHMENTS;
+        while (color_count && desc->colors[color_count - 1].format == EDEN_VKM_FMT_INVALID) --color_count;
+        for (size_t i = 0; i < color_count; ++i) {
+            const auto &c = desc->colors[i];
             Indium::RenderPipelineColorAttachmentDescriptor ca;
-            ca.pixelFormat = to_indium_format(desc->color_fmt);
-            ca.blendingEnabled = (desc->blend_enable != 0);
-            if (ca.blendingEnabled) {
-                ca.sourceRGBBlendFactor = Indium::BlendFactor::SourceAlpha;
-                ca.destinationRGBBlendFactor = Indium::BlendFactor::OneMinusSourceAlpha;
-                ca.sourceAlphaBlendFactor = Indium::BlendFactor::One;
-                ca.destinationAlphaBlendFactor = Indium::BlendFactor::OneMinusSourceAlpha;
-            }
+            ca.pixelFormat = to_indium_format(c.format);
+            ca.writeMask = static_cast<Indium::ColorWriteMask>(c.write_mask);
+            ca.blendingEnabled = (c.blend_enable != 0);
+            ca.sourceRGBBlendFactor = static_cast<Indium::BlendFactor>(c.src_rgb);
+            ca.destinationRGBBlendFactor = static_cast<Indium::BlendFactor>(c.dst_rgb);
+            ca.rgbBlendOperation = static_cast<Indium::BlendOperation>(c.op_rgb);
+            ca.sourceAlphaBlendFactor = static_cast<Indium::BlendFactor>(c.src_alpha);
+            ca.destinationAlphaBlendFactor = static_cast<Indium::BlendFactor>(c.dst_alpha);
+            ca.alphaBlendOperation = static_cast<Indium::BlendOperation>(c.op_alpha);
             rpd.colorAttachments.push_back(ca);
         }
         if (desc->depth_fmt != EDEN_VKM_FMT_INVALID) {
@@ -948,13 +1003,15 @@ eden_vkm_render_enc_begin(eden_vkm_cmd_buf_t *cb,
     }
     try {
         Indium::RenderPassDescriptor rpd;
-        if (desc->color_target && desc->color_target->tex) {
+        size_t color_count = EDEN_VKM_MAX_COLOR_ATTACHMENTS;
+        while (color_count && !desc->colors[color_count - 1].target) --color_count;
+        for (size_t i = 0; i < color_count; ++i) {
+            const auto &c = desc->colors[i];
             Indium::RenderPassColorAttachmentDescriptor ca;
-            ca.texture = desc->color_target->tex;
-            ca.loadAction = to_load_action(desc->color_load);
-            ca.storeAction = to_store_action(desc->color_store);
-            ca.clearColor = Indium::ClearColor(desc->clear_color[0], desc->clear_color[1],
-                                               desc->clear_color[2], desc->clear_color[3]);
+            if (c.target) ca.texture = c.target->tex;
+            ca.loadAction = to_load_action(c.load);
+            ca.storeAction = to_store_action(c.store);
+            ca.clearColor = Indium::ClearColor(c.clear[0], c.clear[1], c.clear[2], c.clear[3]);
             rpd.colorAttachments.push_back(std::move(ca));
         }
         if (desc->depth_target && desc->depth_target->tex) {
@@ -1055,23 +1112,24 @@ eden_vkm_render_enc_set_fragment_sampler(eden_vkm_render_enc_t *enc,
 
 void
 eden_vkm_render_enc_draw(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
-                         size_t vertex_start, size_t vertex_count, size_t instance_count) {
+                         size_t vertex_start, size_t vertex_count, size_t instance_count,
+                         size_t base_instance) {
     if (!enc || !enc->enc) return;
     enc->enc->drawPrimitives(to_prim(prim), vertex_start, vertex_count,
-                             instance_count ? instance_count : 1);
+                             instance_count ? instance_count : 1, base_instance);
 }
 
 void
 eden_vkm_render_enc_draw_indexed(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
                                  size_t index_count, eden_vkm_index_type_t index_type,
                                  eden_vkm_buffer_t *index_buf, size_t index_offset,
-                                 size_t instance_count) {
+                                 size_t instance_count, int64_t base_vertex, size_t base_instance) {
     if (!enc || !enc->enc || !index_buf || !index_buf->buf) return;
     auto it = (index_type == EDEN_VKM_INDEX_UINT32)
         ? Indium::IndexType::UInt32
         : Indium::IndexType::UInt16;
     enc->enc->drawIndexedPrimitives(to_prim(prim), index_count, it, index_buf->buf,
-                                    index_offset, instance_count ? instance_count : 1);
+                                    index_offset, instance_count ? instance_count : 1, base_vertex, base_instance);
 }
 
 void

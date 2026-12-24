@@ -93,6 +93,12 @@ else
     echo "  INFO: host CLT only (no xcrun metal); using Apple-compiled .metallib fixtures from contrib/indium/test/"
 fi
 
+# The built-ins test: macOS draws from the source, EdenOS from the AIR macOS makes of the same source.
+cp -f "$ROOT/tools/tests/HB-P8-metal-air-builtins.metal" "$HOST_FIX/"
+/usr/bin/clang++ -std=c++17 -fobjc-arc -O1 "$ROOT/tools/tests/HB-P8-metal-air-builtins-fixture.mm" \
+    -framework Foundation -framework Metal -o "$OUT/hb-p8-metal-fixture"
+"$OUT/hb-p8-metal-fixture" "$HOST_FIX/HB-P8-metal-air-builtins.metal" "$OUT/air-builtins.metallib"
+
 /usr/bin/clang -O2 -Wall -Wno-deprecated-declarations \
     "$ROOT/tools/tests/HB-P8-metal-vulkan-probe.m" \
     -framework Foundation -framework Metal -framework QuartzCore -framework IOSurface \
@@ -215,6 +221,8 @@ run_arch_gate() {
     cp -f "$FIXTURE_SRC/triangle/AAPLShaders.metallib" "$SYSROOT/usr/local/share/eden-metal-test/"
     cp -f "$FIXTURE_SRC/texturing/shaders.metallib" "$SYSROOT/usr/local/share/eden-metal-test/"
     cp -f "$FIXTURE_SRC/basic-compute/add.metallib" "$SYSROOT/usr/local/share/eden-metal-test/"
+
+    cp -f "$OUT/air-builtins.metallib" "$SYSROOT/usr/local/share/eden-metal-test/"
 
     local IMG="$AOUT/metal-vk-$ARCH.img"
     if [ "${SKIP_MKIMAGE:-0}" != "1" ] || [ ! -f "${IMG%.img}.hfs.img" ]; then
@@ -377,6 +385,14 @@ PYEOF
         "PASS: metallib.compute.load" \
         "PASS: metallib.compute.output" \
         "PASS: metallib.compute.cache_hit" \
+        "PASS: air_builtins.load" \
+        "PASS: air_builtins.builtins" \
+        "PASS: air_builtins.depth_output" \
+        "PASS: air_builtins.point" \
+        "PASS: air_builtins.sample_mask_on" \
+        "PASS: air_builtins.sample_mask_off" \
+        "PASS: air_builtins.switch" \
+        "PASS: air_builtins.blend_and_write_mask" \
         "PASS: runtime_msl.compile" \
         "PASS: runtime_msl.async_completed_handler" \
         "PASS: runtime_msl.depth_occlusion" \
