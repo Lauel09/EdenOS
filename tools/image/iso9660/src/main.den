@@ -392,8 +392,8 @@ fn next_value_ok(argv: []string, i: int) -> bool {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras_top := list()
-    mut extras_sub := list()
+    mut extras_top := [..]string{}
+    mut extras_sub := [..]string{}
     mut mode := 0
     mut terminated := false
     mut just_filled := false
@@ -621,7 +621,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if mode == 0 {
         return Err(argfail("the following arguments are required: cmd", 0))
     }
-    mut missing := list()
+    mut missing := [..]string{}
     if !a.srcdir_found {
         missing.push("srcdir")
     }
@@ -631,7 +631,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if missing.len > 0 {
         return Err(argfail("the following arguments are required: {join_comma(missing)}", 1))
     }
-    mut all_extras := list()
+    mut all_extras := [..]string{}
     for extra in extras_top {
         all_extras.push(extra.clone())
     }
@@ -813,9 +813,9 @@ fn do_build(a: Args) -> Result[void, Fail] {
             return Err(fail("timestamp out of range for platform time_t"))
     }
     _ := root_list_check(a.srcdir.clone())?
-    mut dirs := list()
-    mut files := list()
-    dirs.push(DirRec{name: "", parent: -1, rel: "", ident: list(),
+    mut dirs := [..]DirRec{}
+    mut files := [..]FileRec{}
+    dirs.push(DirRec{name: "", parent: -1, rel: "", ident: [..]u8{},
         extent: 0, size: 0, number: 0})
     _ := walk(mut dirs, mut files, a.srcdir.clone(), 0, "", a.level)?
     mut boot_idx := -1
@@ -845,12 +845,12 @@ fn do_build(a: Args) -> Result[void, Fail] {
     pvd := primary_volume_descriptor(a.volume_id.clone(), lay.total,
         lay.pt_size, lay.l_path_lba, lay.m_path_lba, root_extent,
         root_size, civil)?
-    mut br := list()
+    mut br := [..]u8{}
     if has_boot {
         br = boot_record_descriptor(lay.catalog_lba)?
     }
     term := terminator_sector()
-    mut catalog := list()
+    mut catalog := [..]u8{}
     if has_boot {
         mut bios_lba := u64(0)
         if boot_idx >= 0 && boot_idx < files.len {
@@ -865,7 +865,7 @@ fn do_build(a: Args) -> Result[void, Fail] {
     }
     lpt := path_table(lay.ordered.clone(), dirs.clone(), false)?
     mpt := path_table(lay.ordered.clone(), dirs.clone(), true)?
-    mut dir_datas := list()
+    mut dir_datas := [..][..]u8{}
     for oi in 0..lay.ordered.len {
         idx := lay.ordered[oi]
         dd := dir_data(idx, dirs.clone(), files.clone(), civil)?

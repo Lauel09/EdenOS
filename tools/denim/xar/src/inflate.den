@@ -24,7 +24,7 @@ struct BitReader {
     bit_cnt: int
 
     fn new(src: []u8, start: int) -> BitReader {
-        mut copy := list()
+        mut copy := [..]u8{}
         copy.reserve(src.len)
         for i in 0..src.len {
             copy.push(src[i])
@@ -103,7 +103,7 @@ fn build_huff(lengths: []int) -> Result[HuffTable, InflateError] {
         offs[bits] = total
         total = math.sat_add(total, counts[bits])
     }
-    mut syms := list()
+    mut syms := [..]int{}
     syms.reserve(total)
     for _ in 0..total {
         syms.push(0)
@@ -144,7 +144,7 @@ fn decode_huff(mut br: BitReader, tbl: HuffTable) -> Result[int, InflateError] {
 }
 
 fn build_fixed_lit() -> Result[HuffTable, InflateError] {
-    mut lens := list()
+    mut lens := [..]int{}
     lens.reserve(288)
     for i in 0..288 {
         if i <= 143 {
@@ -161,7 +161,7 @@ fn build_fixed_lit() -> Result[HuffTable, InflateError] {
 }
 
 fn build_fixed_dist() -> Result[HuffTable, InflateError] {
-    mut lens := list()
+    mut lens := [..]int{}
     lens.reserve(32)
     for _ in 0..32 {
         lens.push(5)
@@ -256,7 +256,7 @@ fn push_repeated(mut dst: [..]int, val: int, count: int, limit: int) {
 }
 
 fn read_dynamic_lengths(mut br: BitReader, cl_tbl: HuffTable, total: int) -> Result[[..]int, InflateError] {
-    mut all_lens := list()
+    mut all_lens := [..]int{}
     all_lens.reserve(total)
     for _ in 0..total {
         if all_lens.len >= total {
@@ -291,7 +291,7 @@ fn read_dynamic_tables(mut br: BitReader) -> Result[DynTables, InflateError] {
     hdist := math.sat_add(int(br.read_bits(5)? & u32(31)), 1)
     hclen := math.sat_add(int(br.read_bits(4)? & u32(15)), 4)
 
-    mut cl_lens := list()
+    mut cl_lens := [..]int{}
     for _ in 0..19 {
         cl_lens.push(0)
     }
@@ -314,14 +314,14 @@ fn read_dynamic_tables(mut br: BitReader) -> Result[DynTables, InflateError] {
     if all_lens.len < total {
         return Err(ierr("incomplete dynamic huffman lengths"))
     }
-    mut lit_lens := list()
+    mut lit_lens := [..]int{}
     lit_lens.reserve(hlit)
     for i in 0..hlit {
         if i < all_lens.len {
             lit_lens.push(all_lens[i])
         }
     }
-    mut dist_lens := list()
+    mut dist_lens := [..]int{}
     dist_lens.reserve(hdist)
     for i in 0..hdist {
         idx := math.sat_add(hlit, i)
@@ -336,7 +336,7 @@ fn read_dynamic_tables(mut br: BitReader) -> Result[DynTables, InflateError] {
 
 pub fn inflate_raw(data: []u8, start: int) -> Result[[..]u8, InflateError] {
     mut br := BitReader.new(data, start)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(math.sat_mul(data.len, 2))
     for _ in 0..1000000 {
         bfinal := br.read_bits(1)?

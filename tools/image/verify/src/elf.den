@@ -77,7 +77,7 @@ fn parse_elf_bytes(data_str: string) -> Result[ElfInfo, Fail] {
     phoff := rd64(b, 32)
     phentsize := rd16(b, 54)
     phnum := rd16(b, 56)
-    mut phdrs := list()
+    mut phdrs := [..]ElfPhdr{}
     if phnum != u64(0) {
         len_u := u64(b.len & 2147483647)
         total := math.sat_add(phoff, math.sat_mul(phnum, phentsize))
@@ -115,7 +115,7 @@ fn exceeds_max(vaddr: u64, memsz: u64, maxm: u64) -> bool {
 }
 
 fn elf_sorted_load_indices(info: ElfInfo) -> [..]int {
-    mut idx := list()
+    mut idx := [..]int{}
     for pi in 0..info.phdrs.len {
         p := info.phdrs[pi].clone()
         if p.ptype == u64(1) {
@@ -150,7 +150,7 @@ fn elf_sorted_load_indices(info: ElfInfo) -> [..]int {
 }
 
 fn elf_problems(info: ElfInfo) -> [..]string {
-    mut out := list()
+    mut out := [..]string{}
     if info.etype != u64(2) {
         out.push("e_type is {info.etype}, expected ET_EXEC (2): the loader does not relocate")
     }

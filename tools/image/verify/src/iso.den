@@ -60,7 +60,7 @@ fn default_boot_entry() -> BootEntry {
 
 fn default_boot_info() -> BootInfo {
     return BootInfo{catalog_lba: 0, platform: 0,
-        entries: list()}
+        entries: [..]BootEntry{}}
 }
 
 struct IsoRes {
@@ -519,8 +519,8 @@ fn verify_iso(image: []u8, path: string) -> Result[IsoRes, Fail] {
     if !saw_term {
         return Err(fail("volume descriptor set has no terminator"))
     }
-    mut visited := list()
-    mut files := list()
+    mut visited := [..]u64{}
+    mut files := [..]IsoFile{}
     walk_dir(image, root.clone(), "", 0, total, mut visited, mut files)?
     volid := cps_to_string(cps_rstrip_ws(ascii_replace_cps(pvd.clone(), 40, 72)))
     mut res := IsoRes{volume_id: own volid, sectors: total, nbytes: ilen,

@@ -32,7 +32,7 @@ struct ForkData {
 fn vol_slice(b: []u8, lo: u64, hi: u64) -> [..]u8 {
     bl := size_u64(b.len)
     if lo > bl {
-        return list()
+        return [..]u8{}
     }
     mut hic := hi
     if hic > bl {
@@ -67,7 +67,7 @@ fn py_slice(b: []u8, lo: int, hi: int) -> [..]u8 {
         c = n
     }
     if c < a {
-        return list()
+        return [..]u8{}
     }
     return slice_b(b, a, c)
 }
@@ -109,7 +109,7 @@ fn read_fork(vol: []u8, fork_b: []u8, total_blocks: u64, block_size: u64
     ov: []OvRec, has_fid: bool, fid: u64) -> Result[ForkData, Fail] {
     lsize := rd64be(fork_b, 0)
     tblks := rd32be(fork_b, 12)
-    mut extents := list()
+    mut extents := [..]Ext{}
     for i in 0..8 {
         sb := rd32be(fork_b, len_u64(math.sat_add(math.sat_mul(i, 8), 16)))
         bc := rd32be(fork_b, len_u64(math.sat_add(math.sat_mul(i, 8), 20)))
@@ -146,7 +146,7 @@ fn read_fork(vol: []u8, fork_b: []u8, total_blocks: u64, block_size: u64
             }
         }
     }
-    mut out := list()
+    mut out := [..]u8{}
     for ei in 0..extents.len {
         e := extents[ei].clone()
         if math.sat_add(e.sb, e.bc) > total_blocks {
@@ -167,7 +167,7 @@ fn read_fork(vol: []u8, fork_b: []u8, total_blocks: u64, block_size: u64
 }
 
 fn parse_extents_tree(ext_b: []u8) -> [..]OvRec {
-    mut result := list()
+    mut result := [..]OvRec{}
     if ext_b.len < 120 {
         return result
     }
@@ -182,7 +182,7 @@ fn parse_extents_tree(ext_b: []u8) -> [..]OvRec {
         return result
     }
     mut node := first_leaf
-    mut seen := list()
+    mut seen := [..]u64{}
     for _ in 0..math.sat_add(to_int(total_nodes), 2) {
         if node == u64(0) || node >= total_nodes {
             break
@@ -199,7 +199,7 @@ fn parse_extents_tree(ext_b: []u8) -> [..]OvRec {
         fl := rd32be(blk, 0)
         nrecs := to_int(rd16be(blk, 10))
         ns_i := to_int(node_size)
-        mut offs := list()
+        mut offs := [..]u64{}
         for i in 0..math.sat_add(nrecs, 1) {
             mut off := 0
             two := math.sat_mul(math.sat_add(i, 1), 2)
@@ -218,7 +218,7 @@ fn parse_extents_tree(ext_b: []u8) -> [..]OvRec {
             fork_type := byte_at(rec, 2)
             file_id := rd32be(rec, 4)
             start_block := rd32be(rec, 8)
-            mut vals := list()
+            mut vals := [..]Ext{}
             for j in 0..8 {
                 vals.push(Ext{sb: rd32be(rec, len_u64(math.sat_add(math.sat_mul(j, 8), 12))),
                     bc: rd32be(rec, len_u64(math.sat_add(math.sat_mul(j, 8), 16)))})
@@ -257,7 +257,7 @@ fn parse_node(cat: []u8, node_size: u64, total_nodes: u64
     }
     ns_i := to_int(node_size)
     two_n := math.sat_mul(math.sat_add(nrecs, 1), 2)
-    mut offs := list()
+    mut offs := [..]u64{}
     for idx in 0..math.sat_add(nrecs, 1) {
         two := math.sat_mul(math.sat_add(idx, 1), 2)
         mut off := 0
@@ -340,7 +340,7 @@ fn key_repr(p: u64, units: []u32) -> string {
 
 fn decode_units(units: []u32) -> string {
     cps := utf16_units_cps(units)
-    mut fixed := list()
+    mut fixed := [..]u32{}
     for i in 0..cps.len {
         if cps[i] == u32(0x2F) {
             fixed.push(0x3A)
@@ -399,7 +399,7 @@ fn folder_path(folders: []FolderRec, fid: u64) -> Option[string] {
     if fid == u64(2) {
         return "/"
     }
-    mut names_rev := list()
+    mut names_rev := [..]string{}
     mut cur := fid
     for _ in 0..math.sat_add(folders.len, 2) {
         if cur == u64(2) {
@@ -510,7 +510,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
     if math.sat_mul(total_blocks, block_size) != size_u64(vol.len) {
         return Err(fail("totalBlocks * blockSize != partition byte size"))
     }
-    empty_ov := list()
+    empty_ov := [..]OvRec{}
     ext_res := read_fork(vol, slice_b(vh, 192, 272), total_blocks,
         block_size, empty_ov, false, 0)?
     ov := parse_extents_tree(ext_res.data)
@@ -576,10 +576,10 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
     if cur != first_leaf {
         return Err(fail("leftmost index walk reached {cur}, expected {first_leaf}"))
     }
-    mut records := list()
+    mut records := [..]RawRec{}
     mut has_prev := false
     mut prev_parent := 0
-    mut prev_units := list()
+    mut prev_units := [..]u32{}
     mut leaf := first_leaf
     mut prev_leaf := u64(0)
     mut seen_leaves := 0
@@ -601,8 +601,8 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
             if klen != math.sat_add(u64(6), math.sat_mul(u64(2), ulen)) {
                 return Err(fail("inconsistent catalog keyLength vs unicode length"))
             }
-            mut units := list()
-            mut folded := list()
+            mut units := [..]u32{}
+            mut folded := [..]u32{}
             for ui in 0..to_int(ulen) {
                 uu := rd16be32(cat, math.sat_add(math.sat_add(rs, u64(8)),
                     len_u64(math.sat_mul(ui, 2))))
@@ -616,7 +616,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
             prev_parent = parent
             prev_units = folded.clone()
             has_prev = true
-            mut rr := RawRec{parent: parent, units: list(),
+            mut rr := RawRec{parent: parent, units: [..]u32{},
                 pstart: math.sat_add(math.sat_add(rs, u64(2)), klen), pend: re}
             rr.units = own units
             records.push(own rr)
@@ -634,9 +634,9 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
     if len_u64(records.len) != leaf_records {
         return Err(fail("leafRecords header mismatch"))
     }
-    mut folders := list()
-    mut files := list()
-    mut threads := list()
+    mut folders := [..]FolderRec{}
+    mut files := [..]FileRec{}
+    mut threads := [..]ThreadRec{}
     for ri in 0..records.len {
         rec := records[ri].clone()
         payload := vol_slice(cat, rec.pstart, rec.pend)
@@ -673,7 +673,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
             }
             t_parent := rd32be(payload, 4)
             t_ulen := to_int(rd16be(payload, 8))
-            mut t_units := list()
+            mut t_units := [..]u32{}
             for ui in 0..t_ulen {
                 t_units.push(rd16be32(payload,
                     len_u64(math.sat_add(math.sat_mul(ui, 2), 10))))
@@ -699,7 +699,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
     if len_u64(files.len) != file_count {
         return Err(fail("VolumeHeader fileCount mismatch"))
     }
-    mut paths := list()
+    mut paths := [..]string{}
     for fi in 0..folders.len {
         fr := folders[fi].clone()
         ti := find_thread(threads, fr.fid)

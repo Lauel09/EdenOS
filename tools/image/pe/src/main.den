@@ -152,7 +152,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return list()
+        return [..]u8{}
     }
     return b[lo..hi].clone()
 }
@@ -256,7 +256,7 @@ fn hex_digits(v: u64) -> string {
     if v == u64(0) {
         return "0"
     }
-    mut buf := list()
+    mut buf := [..]u8{}
     mut rem := v
     for _ in 0..16 {
         if rem == u64(0) {
@@ -550,7 +550,7 @@ fn set_req_arg(a: Args, val: string) -> Result[Args, ArgFail] {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras := list()
+    mut extras := [..]string{}
     mut terminated := false
     mut just_filled := false
     mut i := 1
@@ -912,8 +912,8 @@ fn default_info() -> Info {
         sname: "", uefi: false, entry_rva: 0, entry_section: "",
         image_base: 0, image_size: 0, size_of_headers: 0,
         section_align: 0, file_align: 0, characteristics: 0,
-        exec_image: false, dll: false, sections: list(),
-        dirs: list(), nbytes: 0}
+        exec_image: false, dll: false, sections: [..]Section{},
+        dirs: [..]DirEnt{}, nbytes: 0}
 }
 
 fn parse_pe(data: string) -> Result[Info, Fail] {
@@ -998,7 +998,7 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
     }
     section_table := math.sat_add(opt, opt_size)
     nsec := to_int(nsections)
-    mut sections := list()
+    mut sections := [..]Section{}
     for i in 0..nsec {
         off_u := math.sat_add(section_table, math.sat_mul(u64(i & 2147483647), u64(40)))
         if math.sat_add(off_u, u64(40)) > len_u {
@@ -1095,7 +1095,7 @@ fn parse_pe(data: string) -> Result[Info, Fail] {
     if !entry_exec {
         return Err(fail("entry point {hexalt(entry_rva)} is in {entry_name}, which is not executable"))
     }
-    mut dirs := list()
+    mut dirs := [..]DirEnt{}
     mut maxd := to_int(num_dirs)
     if maxd > 16 {
         maxd = 16

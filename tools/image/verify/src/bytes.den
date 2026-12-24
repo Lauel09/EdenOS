@@ -106,7 +106,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return list()
+        return [..]u8{}
     }
     return b[lo..hi].clone()
 }
@@ -210,7 +210,7 @@ fn hex_digits(v: u64) -> string {
     if v == u64(0) {
         return "0"
     }
-    mut buf := list()
+    mut buf := [..]u8{}
     mut rem := v
     for _ in 0..16 {
         if rem == u64(0) {
@@ -548,7 +548,7 @@ fn cps_rstrip_ws(cps: []u32) -> [..]u32 {
         }
         end -= 1
     }
-    mut out := list()
+    mut out := [..]u32{}
     for i in 0..end {
         out.push(cps[i])
     }
@@ -556,7 +556,7 @@ fn cps_rstrip_ws(cps: []u32) -> [..]u32 {
 }
 
 fn ascii_replace_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     if lo < 0 || hi < lo || hi > b.len {
         return out
     }
@@ -572,7 +572,7 @@ fn ascii_replace_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
 }
 
 fn utf16_units_cps(units: []u32) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     mut i := 0
     for _ in 0..units.len {
         if i < 0 || i >= units.len {
@@ -604,9 +604,9 @@ fn utf16_units_cps(units: []u32) -> [..]u32 {
 }
 
 fn utf16le_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
-    mut units := list()
+    mut units := [..]u32{}
     if lo < 0 || hi < lo || hi > b.len {
-        return list()
+        return [..]u32{}
     }
     mut i := lo
     for _ in 0..math.sat_add(((hi - lo) / 2), 1) {
@@ -719,7 +719,7 @@ fn dec_u64(v: u64) -> string {
     if v == u64(0) {
         return "0"
     }
-    mut buf := list()
+    mut buf := [..]u8{}
     mut rem := v
     for _ in 0..20 {
         if rem == u64(0) {
@@ -831,7 +831,7 @@ fn bytes_eq(a: []u8, b: []u8) -> bool {
 fn vol_slice(b: []u8, lo: u64, hi: u64) -> [..]u8 {
     bl := len_u64(b.len)
     if lo > bl {
-        return list()
+        return [..]u8{}
     }
     mut hic := hi
     if hic > bl {

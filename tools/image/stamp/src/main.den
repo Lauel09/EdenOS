@@ -61,7 +61,7 @@ fn substr_from(s: string, lo: int, hi: int) -> string {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return list()
+        return [..]u8{}
     }
     return b[lo..hi].clone()
 }
@@ -123,7 +123,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 }
 
 fn utf8_replace(b: []u8) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -214,7 +214,7 @@ fn hex_val(c: u8) -> u64 {
 
 fn hex_decode(s: string) -> [..]u8 {
     b := []u8(s)
-    mut out := list()
+    mut out := [..]u8{}
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -284,7 +284,7 @@ fn octal_str(v0: u64) -> string {
     if v0 == u64(0) {
         return "0"
     }
-    mut rev := list()
+    mut rev := [..]string{}
     mut v := v0
     for _ in 0..24 {
         if v == u64(0) {
@@ -355,7 +355,7 @@ fn bytes_to_string(b: []u8) -> string {
 
 fn split_on(s: string, sep: u8) -> [..]string {
     b := []u8(s)
-    mut out := list()
+    mut out := [..]string{}
     mut start := 0
     mut i := 0
     for _ in 0..b.len {
@@ -375,30 +375,30 @@ fn split_on(s: string, sep: u8) -> [..]string {
 }
 
 fn sysroot_trees() -> [..]string {
-    return list("bin", "usr/bin", "usr/libexec", "sbin", "usr/sbin", "usr/local/bin",
+    return [..]string{"bin", "usr/bin", "usr/libexec", "sbin", "usr/sbin", "usr/local/bin",
         "usr/lib", "usr/share/zsh", "usr/share/man", "usr/share/i18n",
         "System/Library/Colors", "System/Library/Frameworks",
         "System/Library/PrivateFrameworks", "System/Library/LaunchDaemons",
-        "private/etc")
+        "private/etc"}
 }
 
 fn sysroot_files() -> [..]string {
-    return list("System/Library/CoreServices/SystemVersion.plist")
+    return [..]string{"System/Library/CoreServices/SystemVersion.plist"}
 }
 
 fn sysroot_dirs() -> [..]string {
-    return list("System/Library/CoreServices/WindowServer.app")
+    return [..]string{"System/Library/CoreServices/WindowServer.app"}
 }
 
 fn source_files() -> [..]string {
-    return list("BSD/etc/master.passwd", "BSD/etc/passwd", "BSD/etc/group",
+    return [..]string{"BSD/etc/master.passwd", "BSD/etc/passwd", "BSD/etc/group",
         "BSD/etc/hosts", "BSD/etc/shells", "BSD/etc/profile",
         "BSD/etc/zprofile", "BSD/etc/zshrc",
-        "tools/xnu-boot.sh", "tools/image/hfs.py", "tools/symaudit.py")
+        "tools/xnu-boot.sh", "tools/image/hfs.py", "tools/symaudit.py"}
 }
 
 fn source_dirs() -> [..]string {
-    return list("BSD/usr.bin/man/pages", "BSD/share/locale")
+    return [..]string{"BSD/usr.bin/man/pages", "BSD/share/locale"}
 }
 
 fn push_triple(mut args: [..]string, op: string, a: string, b: string) {
@@ -769,7 +769,7 @@ fn w_set(mut w: [..]u64, idx: int, v: u64) {
 
 fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
     mask := u64(0xFFFFFFFF)
-    mut w := list()
+    mut w := [..]u64{}
     for _ in 0..64 {
         w.push(0)
     }
@@ -825,7 +825,7 @@ fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
 }
 
 fn sha256(data: []u8) -> [..]u8 {
-    mut msg := list()
+    mut msg := [..]u8{}
     for i in 0..data.len {
         msg.push(data[i])
     }
@@ -845,7 +845,7 @@ fn sha256(data: []u8) -> [..]u8 {
     msg.push(u8_of((bitlen >> 16) & 0xFF))
     msg.push(u8_of((bitlen >> 8) & 0xFF))
     msg.push(u8_of(bitlen & 0xFF))
-    mut hs := list()
+    mut hs := [..]u64{}
     hs.push(0x6A09E667)
     hs.push(0xBB67AE85)
     hs.push(0x3C6EF372)
@@ -858,7 +858,7 @@ fn sha256(data: []u8) -> [..]u8 {
     for blk in 0..blocks {
         sha_block(msg.clone(), blk, mut hs)
     }
-    mut out := list()
+    mut out := [..]u8{}
     for hi in 0..hs.len {
         v := u64_at(hs.clone(), hi)
         out.push(u8_of((v >> 24) & 0xFF))
@@ -900,7 +900,7 @@ struct Parsed {
 
 fn parse_args(argv: []string) -> Parsed {
     mut p := Parsed{root: "", build: "", sysroot_name: "sysroot",
-        jobs: list(), err_arg: "", has_err: false}
+        jobs: [..]string{}, err_arg: "", has_err: false}
     if argv.len < 3 {
         return p
     }
@@ -970,14 +970,14 @@ fn push_jobs(mut ops: [..]string, jobs: [..]string) {
 fn build_rargs(root: string, build: string, sysroot_name: string
     jobs: [..]string) -> [..]string {
     sysroot := pjoin(build.clone(), sysroot_name.clone())
-    mut ops := list()
+    mut ops := [..]string{}
     push_walks(mut ops, sysroot.clone(), sysroot_trees())
     push_adds(mut ops, sysroot.clone(), "sysroot:", sysroot_files())
     push_walks(mut ops, sysroot.clone(), sysroot_dirs())
     push_adds(mut ops, root.clone(), "source:", source_files())
     push_walks(mut ops, root.clone(), source_dirs())
     push_jobs(mut ops, jobs.clone())
-    mut rargs := list()
+    mut rargs := [..]string{}
     rargs.push("-e")
     rargs.push(ruby_src())
     rargs.push("--")
@@ -1049,7 +1049,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         eprint("stamp.py: unknown arg {disp_backslash(p.err_arg.clone())}")
         return 2
     }
-    mut out := list()
+    mut out := [..]u8{}
     if p.sysroot_name == "sysroot" {
         app_s(mut out, "ravyn-rootimg-stamp-v1\n")
     } else {

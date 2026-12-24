@@ -47,7 +47,7 @@ struct Done {
 
 fn cps_of(s: string) -> [..]u32 {
     b := []u8(s)
-    mut out := list()
+    mut out := [..]u32{}
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -176,25 +176,25 @@ fn lstat_kind(path: string) -> [..]u64 {
         case Ok(info):
             mode := u64(info.mode)
             if info.kind == .Folder {
-                return list(u64(0), mode)
+                return [..]u64{u64(0), mode}
             }
             if info.kind == .Link {
-                return list(u64(1), mode)
+                return [..]u64{u64(1), mode}
             }
             if info.size > 0 {
-                return list(u64(2), mode)
+                return [..]u64{u64(2), mode}
             }
             return stat_tool_kind(path)
         case Err(_):
-            return list(u64(4), 0)
+            return [..]u64{u64(4), 0}
     }
 }
 
 // fs.stat reports pipes and devices as files; reading one could hang.
 // They have size 0, so only empty entries pay for a process.
 fn stat_tool_kind(path: string) -> [..]u64 {
-    mut out := list(u64(4), 0)
-    mut args := list()
+    mut out := [..]u64{u64(4), 0}
+    mut args := [..]string{}
     args.push("-f")
     args.push("%p")
     args.push(path.clone())
@@ -214,7 +214,7 @@ fn stat_tool_kind(path: string) -> [..]u64 {
                     } else if t == u64(32768) {
                         kind = 2
                     }
-                    return list(kind, m & 4095)
+                    return [..]u64{kind, m & 4095}
                 case None:
                     return out
             }
@@ -224,7 +224,7 @@ fn stat_tool_kind(path: string) -> [..]u64 {
 }
 
 fn readlink_bytes(path: string) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     switch fs.read_link(path.clone()) {
         case Ok(dest):
             b := []u8(dest)
@@ -238,7 +238,7 @@ fn readlink_bytes(path: string) -> [..]u8 {
 }
 
 fn sorted_indices(names: []string) -> [..]int {
-    mut out := list()
+    mut out := [..]int{}
     for i in 0..names.len {
         out.push(i)
     }
@@ -270,14 +270,14 @@ fn sorted_indices(names: []string) -> [..]int {
 
 fn walk_into(path: string, parent_idx: int, parent_rel: string
     mut all: [..]Staged) -> Result[void, Fail] {
-    mut entries := list()
+    mut entries := [..]fs.DirEntry{}
     switch fs.list(path.clone()) {
         case Ok(v):
             entries = v.clone()
         case Err(e):
             return Err(fail(errno_text(path.clone(), e.clone())))
     }
-    mut names := list()
+    mut names := [..]string{}
     for i in 0..entries.len {
         names.push(entries[i].name.clone())
     }
@@ -313,17 +313,17 @@ fn walk_into(path: string, parent_idx: int, parent_rel: string
             }
             idx := all.len
             all.push(Staged{name: name.clone(), rel: rel.clone(), is_dir: true,
-                is_link: false, mode: m, data: list(), cnid: cnid,
-                parent: parent_cnid, blocks: 0, ext_sb: list(),
-                ext_bc: list(), start_block: 0})
+                is_link: false, mode: m, data: [..]u8{}, cnid: cnid,
+                parent: parent_cnid, blocks: 0, ext_sb: [..]u64{},
+                ext_bc: [..]u64{}, start_block: 0})
             _ := walk_into(full.clone(), idx, rel.clone(), mut all)?
         } else if kind == u64(1) {
             all.push(Staged{name: name.clone(), rel: rel.clone(), is_dir: false,
                 is_link: true, mode: imode, data: readlink_bytes(full.clone()),
                 cnid: cnid, parent: parent_cnid, blocks: 0,
-                ext_sb: list(), ext_bc: list(), start_block: 0})
+                ext_sb: [..]u64{}, ext_bc: [..]u64{}, start_block: 0})
         } else if kind == u64(2) || kind == u64(4) {
-            mut data := list()
+            mut data := [..]u8{}
             switch fs.read(full.clone()) {
                 case Ok(v):
                     vs := v.clone()
@@ -340,8 +340,8 @@ fn walk_into(path: string, parent_idx: int, parent_rel: string
             }
             all.push(Staged{name: name.clone(), rel: rel.clone(), is_dir: false,
                 is_link: false, mode: m, data: own data, cnid: cnid,
-                parent: parent_cnid, blocks: 0, ext_sb: list(),
-                ext_bc: list(), start_block: 0})
+                parent: parent_cnid, blocks: 0, ext_sb: [..]u64{},
+                ext_bc: [..]u64{}, start_block: 0})
         } else {
             continue
         }
@@ -367,8 +367,8 @@ fn collect(root: string, has_root: bool, label: string
         }
     }
     all.push(Staged{name: label.clone(), rel: "", is_dir: true, is_link: false,
-        mode: root_mode, data: list(), cnid: 2, parent: 1,
-        blocks: 0, ext_sb: list(), ext_bc: list(), start_block: 0})
+        mode: root_mode, data: [..]u8{}, cnid: 2, parent: 1,
+        blocks: 0, ext_sb: [..]u64{}, ext_bc: [..]u64{}, start_block: 0})
     if has_root {
         _ := walk_into(root.clone(), 0, "", mut all)?
     }
@@ -419,7 +419,7 @@ fn push_nfd_cps(mut out: [..]u32, cp: u32) {
 
 fn hfs_units(name: string) -> Result[[..]u32, Fail] {
     cps := cps_of(name.clone())
-    mut dec := list()
+    mut dec := [..]u32{}
     for i in 0..cps.len {
         mut cp := cps[i]
         if cp == u32(58) {
@@ -427,7 +427,7 @@ fn hfs_units(name: string) -> Result[[..]u32, Fail] {
         }
         push_nfd_cps(mut dec, cp)
     }
-    mut units := list()
+    mut units := [..]u32{}
     for i in 0..dec.len {
         cp := dec[i]
         if cp <= u32(0xFFFF) {
@@ -445,7 +445,7 @@ fn hfs_units(name: string) -> Result[[..]u32, Fail] {
 }
 
 fn fold_units(units: []u32, sensitive: bool) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     for i in 0..units.len {
         mut u := units[i]
         if !sensitive {
@@ -462,7 +462,7 @@ fn fold_units(units: []u32, sensitive: bool) -> [..]u32 {
 }
 
 fn zeros_vec(n: int) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     if n <= 0 {
         return out
     }
@@ -522,7 +522,7 @@ fn dec_u64(v: u64) -> string {
     if v == u64(0) {
         return "0"
     }
-    mut buf := list()
+    mut buf := [..]u8{}
     mut rem := v
     for _ in 0..20 {
         if rem == u64(0) {
@@ -552,7 +552,7 @@ fn dec_int(v: int) -> string {
 }
 
 fn pack_bsd(uid: u64, gid: u64, mode: u64) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     p32be(mut out, uid & 0xFFFFFFFF)
     p32be(mut out, gid & 0xFFFFFFFF)
     out.push(0)
@@ -563,7 +563,7 @@ fn pack_bsd(uid: u64, gid: u64, mode: u64) -> [..]u8 {
 }
 
 fn pack_fork(logical: u64, clump: u64, total: u64, sb: []u64, bc: []u64) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     p64be(mut out, logical)
     p32be(mut out, clump & 0xFFFFFFFF)
     p32be(mut out, total & 0xFFFFFFFF)
@@ -592,7 +592,7 @@ fn pack_folder(fid: u64, valence: u64, fcount: u64, ts: u64, mode: u64
     if sensitive {
         flags = 0x10
     }
-    mut out := list()
+    mut out := [..]u8{}
     p16be(mut out, 1)
     p16be(mut out, flags)
     p32be(mut out, valence & 0xFFFFFFFF)
@@ -621,7 +621,7 @@ fn pack_file(fid: u64, ts: u64, mode: u64, is_link: bool, logical: u64
     mut userinfo := zero16()
     if is_link {
         fmode = 40960 | (mode & 4095)
-        mut ui := list()
+        mut ui := [..]u8{}
         p32be(mut ui, 0x736C6E6B)
         p32be(mut ui, 0x72686170)
         p16be(mut ui, 0)
@@ -634,7 +634,7 @@ fn pack_file(fid: u64, ts: u64, mode: u64, is_link: bool, logical: u64
     for i in 0..bc.len {
         total = math.sat_add(total, bc[i])
     }
-    mut out := list()
+    mut out := [..]u8{}
     p16be(mut out, 2)
     p16be(mut out, 2)
     p32be(mut out, 0)
@@ -660,7 +660,7 @@ fn pack_thread(is_folder: bool, parent: u64, units: []u32) -> [..]u8 {
     if is_folder {
         rt = 3
     }
-    mut out := list()
+    mut out := [..]u8{}
     p16be(mut out, rt)
     p16be(mut out, 0)
     p32be(mut out, parent & 0xFFFFFFFF)
@@ -676,7 +676,7 @@ fn pack_cat_key(parent: u64, units: []u32) -> Result[[..]u8, Fail] {
     if key_len > u64(516) {
         return Err(fail("catalog key too long: {key_len}"))
     }
-    mut out := list()
+    mut out := [..]u8{}
     p16be(mut out, key_len)
     p32be(mut out, parent & 0xFFFFFFFF)
     p16be(mut out, len_u64(units.len))
@@ -687,7 +687,7 @@ fn pack_cat_key(parent: u64, units: []u32) -> Result[[..]u8, Fail] {
 }
 
 fn pack_extent_key(fid: u64, start: u64) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     p16be(mut out, 10)
     out.push(0)
     out.push(0)
@@ -697,7 +697,7 @@ fn pack_extent_key(fid: u64, start: u64) -> [..]u8 {
 }
 
 fn pack_extent_record(sb: []u64, bc: []u64) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..8 {
         mut s := 0
         mut c := 0
@@ -726,7 +726,7 @@ fn pack_btree_node(kind: int, height: int, recs: [..][..]u8, node_size: int
     put_byte_at(mut buf, 9, u8_of(len_u64(height) & 255))
     p16be_at(mut buf, 10, len_u64(recs.len))
     mut offset := 14
-    mut offs := list()
+    mut offs := [..]int{}
     offs.push(14)
     for ri in 0..recs.len {
         rec := recs[ri].clone()
@@ -795,7 +795,7 @@ struct NodeGrp {
 }
 
 fn kv_concat(k: []u8, v: []u8) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     append_bytes(mut out, k)
     append_bytes(mut out, v)
     return out
@@ -810,14 +810,14 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
     mut first_leaf := 0
     mut last_leaf := 0
     mut leaf_records := 0
-    mut internal := list()
+    mut internal := [..][..]u8{}
     if items.len == 0 {
         if total_nodes < 2 {
             total_nodes = 2
         }
     } else {
         mut groups := [..][..]KV{}
-        mut cur_grp := list()
+        mut cur_grp := [..]KV{}
         mut cur_bytes := 16
         for ii in 0..items.len {
             it := items[ii].clone()
@@ -828,7 +828,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
             needed := math.sat_add(rl, 2)
             if cur_grp.len > 0 && math.sat_add(cur_bytes, needed) > node_size {
                 groups.push(cur_grp.clone())
-                cur_grp = list()
+                cur_grp = [..]KV{}
                 cur_bytes = 16
             }
             cur_grp.push(own it)
@@ -838,7 +838,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
             groups.push(cur_grp.clone())
         }
         mut next_num := 1
-        mut leaf_nums := list()
+        mut leaf_nums := [..]u64{}
         for gi in 0..groups.len {
             leaf_nums.push(math.sat_add(next_num, len_u64(gi)))
         }
@@ -848,7 +848,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
         }
         next_num = math.sat_add(next_num, len_u64(groups.len))
         leaf_records = len_u64(items.len)
-        mut by_idx := list()
+        mut by_idx := [..]NodeGrp{}
         for gi in 0..groups.len {
             grp := groups[gi].clone()
             num := u64_at(leaf_nums, len_u64(gi))
@@ -858,7 +858,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
             if gi > 0 {
                 bl = u64_at(leaf_nums, len_u64(math.sat_sub(gi, 1)))
             }
-            mut recs := list()
+            mut recs := [..][..]u8{}
             for ri in 0..grp.len {
                 recs.push(kv_concat(grp[ri].k.clone(), grp[ri].v.clone()))
             }
@@ -866,12 +866,12 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
             packed := pack_btree_node(-1, 1, recs.clone(), node_size, fl, bl)?
             node_place(mut by_idx, num, packed.clone())
         }
-        mut lvl_firsts := list()
-        mut lvl_nums := list()
+        mut lvl_firsts := [..]KV{}
+        mut lvl_nums := [..]u64{}
         for gi in 0..groups.len {
             grp := groups[gi].clone()
             if grp.len > 0 {
-                lvl_firsts.push(KV{k: grp[0].k.clone(), v: list()})
+                lvl_firsts.push(KV{k: grp[0].k.clone(), v: [..]u8{}})
                 lvl_nums.push(u64_at(leaf_nums, len_u64(gi)))
             }
         }
@@ -882,7 +882,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
             }
             height = math.sat_add(height, 1)
             mut igrps := [..][..]KV{}
-            mut cur_igrp := list()
+            mut cur_igrp := [..]KV{}
             mut cur_ib := 16
             for fi in 0..lvl_firsts.len {
                 fk := lvl_firsts[fi].clone()
@@ -897,10 +897,10 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
                 needed := math.sat_add(rl, 2)
                 if cur_igrp.len > 0 && math.sat_add(cur_ib, needed) > node_size {
                     igrps.push(cur_igrp.clone())
-                    cur_igrp = list()
+                    cur_igrp = [..]KV{}
                     cur_ib = 16
                 }
-                mut rec := KV{k: fk.k.clone(), v: list()}
+                mut rec := KV{k: fk.k.clone(), v: [..]u8{}}
                 p32be(mut rec.v, cn)
                 cur_igrp.push(own rec)
                 cur_ib = math.sat_add(cur_ib, needed)
@@ -908,7 +908,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
             if cur_igrp.len > 0 {
                 igrps.push(cur_igrp.clone())
             }
-            mut new_nums := list()
+            mut new_nums := [..]u64{}
             for gi in 0..igrps.len {
                 new_nums.push(math.sat_add(next_num, len_u64(gi)))
             }
@@ -922,19 +922,19 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
                 if gi > 0 {
                     bl = u64_at(new_nums, len_u64(math.sat_sub(gi, 1)))
                 }
-                mut recs := list()
+                mut recs := [..][..]u8{}
                 for ri in 0..grp.len {
                     recs.push(kv_concat(grp[ri].k.clone(), grp[ri].v.clone()))
                 }
                 packed := pack_btree_node(0, height, recs.clone(), node_size, fl, bl)?
                 node_place(mut by_idx, num, packed.clone())
             }
-            mut nf := list()
-            mut nn := list()
+            mut nf := [..]KV{}
+            mut nn := [..]u64{}
             for gi in 0..igrps.len {
                 grp := igrps[gi].clone()
                 if grp.len > 0 {
-                    nf.push(KV{k: grp[0].k.clone(), v: list()})
+                    nf.push(KV{k: grp[0].k.clone(), v: [..]u8{}})
                     nn.push(u64_at(new_nums, len_u64(gi)))
                 }
             }
@@ -976,7 +976,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
         }
     }
     free_nodes := math.sat_sub(total_nodes, used_nodes)
-    mut hdr := list()
+    mut hdr := [..]u8{}
     p16be(mut hdr, len_u64(tree_depth))
     p32be(mut hdr, root_node)
     p32be(mut hdr, leaf_records)
@@ -1001,7 +1001,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
     if map_count > 0 {
         first_map_num = math.sat_add(len_u64(internal.len), u64(1))
     }
-    mut map_slice := list()
+    mut map_slice := [..]u8{}
     for i in 0..header_map_bytes {
         if i >= 0 && i < bitmap.len {
             map_slice.push(bitmap[i])
@@ -1013,7 +1013,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
     header_recs.push(map_slice.clone())
     header_node := pack_btree_node(1, 0, header_recs.clone(), node_size,
         first_map_num, 0)?
-    mut out := list()
+    mut out := [..]u8{}
     append_bytes(mut out, header_node.clone())
     for i in 0..internal.len {
         append_bytes(mut out, internal[i].clone())
@@ -1025,7 +1025,7 @@ fn build_btree(items: []KV, node_size: int, max_key: u64, cmp_type: u64
             next_map = math.sat_add(this_num, u64(1))
         }
         start := math.sat_add(header_map_bytes, math.sat_mul(i, map_node_bytes))
-        mut chunk := list()
+        mut chunk := [..]u8{}
         for j in 0..map_node_bytes {
             idx := math.sat_add(start, j)
             if idx >= 0 && idx < bitmap.len {
@@ -1050,12 +1050,12 @@ fn node_place(mut store: [..]NodeGrp, num: u64, packed: [..]u8) {
     for i in 0..store.len {
         if store[i].num == num {
             mut g := store[i].clone()
-            g.recs = list(KV{k: packed.clone(), v: list()})
+            g.recs = [..]KV{KV{k: packed.clone(), v: [..]u8{}}}
             store[i] = own g
             return
         }
     }
-    store.push(NodeGrp{recs: list(KV{k: packed.clone(), v: list()}), num: num})
+    store.push(NodeGrp{recs: [..]KV{KV{k: packed.clone(), v: [..]u8{}}}, num: num})
 }
 
 fn node_get(store: []NodeGrp, num: u64) -> [..]u8 {
@@ -1067,10 +1067,10 @@ fn node_get(store: []NodeGrp, num: u64) -> [..]u8 {
             if g.recs.len > 0 {
                 return g.recs[0].k.clone()
             }
-            return list()
+            return [..]u8{}
         }
     }
-    return list()
+    return [..]u8{}
 }
 
 fn ff_threshold(ff_min: u64) -> u64 {
@@ -1088,7 +1088,7 @@ fn cat_cmp_type(sensitive: bool) -> u64 {
 }
 
 fn frag_parts(blocks: int, ff_active: bool, ff_min: u64) -> [..]int {
-    mut out := list()
+    mut out := [..]int{}
     if ff_active && len_u64(blocks) >= ff_threshold(ff_min) {
         base := blocks / 10
         rem := blocks % 10
@@ -1158,8 +1158,8 @@ fn sort_cat_items(mut items: [..]CatItem) {
 }
 
 fn make_items(all: []Staged, sensitive: bool, ts: u64) -> Result[[..]CatItem, Fail] {
-    mut keyed := list()
-    mut seen := list()
+    mut keyed := [..]CatItem{}
+    mut seen := [..]SeenKey{}
     for ei in 0..all.len {
         e := all[ei].clone()
         units := hfs_units(e.name.clone())?
@@ -1186,7 +1186,7 @@ fn make_items(all: []Staged, sensitive: bool, ts: u64) -> Result[[..]CatItem, Fa
         }
         seen.push(SeenKey{parent: e.parent, folded: folded.clone(), rel: own seen_rel})
         rec_key := pack_cat_key(e.parent, units.clone())?
-        mut rec_val := list()
+        mut rec_val := [..]u8{}
         if e.is_dir {
             mut valence := 0
             mut fcount := 0
@@ -1209,7 +1209,7 @@ fn make_items(all: []Staged, sensitive: bool, ts: u64) -> Result[[..]CatItem, Fa
         t_folded := fold_units([..]u32{}, sensitive)
         t_key := pack_cat_key(e.cnid, [..]u32{})?
         t_val := pack_thread(e.is_dir, e.parent, units.clone())
-        keyed.push(CatItem{parent: e.cnid, folded: own t_folded, units: list(),
+        keyed.push(CatItem{parent: e.cnid, folded: own t_folded, units: [..]u32{},
             k: t_key.clone(), v: t_val.clone()})
     }
     sort_cat_items(mut keyed)
@@ -1217,7 +1217,7 @@ fn make_items(all: []Staged, sensitive: bool, ts: u64) -> Result[[..]CatItem, Fa
 }
 
 fn items_to_kv(items: []CatItem) -> [..]KV {
-    mut out := list()
+    mut out := [..]KV{}
     for i in 0..items.len {
         it := items[i].clone()
         out.push(KV{k: it.k.clone(), v: it.v.clone()})
@@ -1229,7 +1229,7 @@ fn build_volume(root: string, has_root: bool, label: string
     size_fixed: bool, size_bytes: int, free_mb: Bound
     sensitive: bool, ff_active: bool, ff_min: u64) -> Result[[..]u8, Fail] {
     ts := 0xDC000000
-    mut all := list()
+    mut all := [..]Staged{}
     _ := collect(root.clone(), has_root, label.clone(), mut all)?
     mut data_total := 0
     mut overflow_est := 0
@@ -1250,8 +1250,8 @@ fn build_volume(root: string, has_root: bool, label: string
             mut st := all[ei].clone()
             st.blocks = len_u64(bc)
             if bc > 0 {
-                st.ext_sb = list(0)
-                st.ext_bc = list(len_u64(bc))
+                st.ext_sb = [..]u64{0}
+                st.ext_bc = [..]u64{len_u64(bc)}
             }
             all[ei] = own st
         }
@@ -1302,8 +1302,8 @@ fn build_volume(root: string, has_root: bool, label: string
         e0 := all[ei].clone()
         if !e0.is_dir {
             parts := frag_parts(to_int(math.sat_add(e0.blocks, u64(0))), ff_active, ff_min)
-            mut sbs := list()
-            mut bcs := list()
+            mut sbs := [..]u64{}
+            mut bcs := [..]u64{}
             for pi in 0..parts.len {
                 pb := parts[pi]
                 if pb > 0 {
@@ -1345,7 +1345,7 @@ fn build_volume(root: string, has_root: bool, label: string
     if final_cat.len != math.sat_mul(catalog_blocks, 4096) {
         return Err(fail("internal catalog size assertion"))
     }
-    mut ov_items := list()
+    mut ov_items := [..]KV{}
     for ei in 0..all.len {
         e := all[ei].clone()
         if !e.is_dir && e.ext_bc.len > 8 {
@@ -1360,8 +1360,8 @@ fn build_volume(root: string, has_root: bool, label: string
                         fabn = math.sat_add(fabn, e.ext_bc[fi])
                     }
                 }
-                mut csb := list()
-                mut cbc := list()
+                mut csb := [..]u64{}
+                mut cbc := [..]u64{}
                 for fi in cs..e.ext_bc.len {
                     if fi >= 0 && fi < math.sat_add(cs, 8) && fi < e.ext_sb.len {
                         csb.push(e.ext_sb[fi])
@@ -1435,7 +1435,7 @@ fn build_volume(root: string, has_root: bool, label: string
         ver = 5
     }
     fold_bytes := math.sat_mul(len_u64(bitmap_blocks), u64(4096))
-    mut vh := list()
+    mut vh := [..]u8{}
     p16be(mut vh, sig)
     p16be(mut vh, ver)
     p32be(mut vh, 0x80000100)
@@ -1466,19 +1466,19 @@ fn build_volume(root: string, has_root: bool, label: string
     }
     append_bytes(mut vh, finder.clone())
     append_bytes(mut vh, pack_fork(fold_bytes, fold_bytes, len_u64(bitmap_blocks),
-        list(len_u64(alloc_start)), list(len_u64(bitmap_blocks))).clone())
+        [..]u64{len_u64(alloc_start)}, [..]u64{len_u64(bitmap_blocks)}).clone())
     append_bytes(mut vh, pack_fork(math.sat_mul(len_u64(extents_blocks), u64(4096)),
         math.sat_mul(len_u64(extents_blocks), u64(4096)), len_u64(extents_blocks),
-        list(len_u64(ext_start)), list(len_u64(extents_blocks))).clone())
+        [..]u64{len_u64(ext_start)}, [..]u64{len_u64(extents_blocks)}).clone())
     append_bytes(mut vh, pack_fork(math.sat_mul(len_u64(catalog_blocks), u64(4096)),
         math.sat_mul(len_u64(catalog_blocks), u64(4096)), len_u64(catalog_blocks),
-        list(len_u64(cat_start)), list(len_u64(catalog_blocks))).clone())
+        [..]u64{len_u64(cat_start)}, [..]u64{len_u64(catalog_blocks)}).clone())
     append_bytes(mut vh, pack_fork(math.sat_mul(len_u64(attr_blocks), u64(4096)),
         math.sat_mul(len_u64(attr_blocks), u64(4096)), len_u64(attr_blocks),
-        list(len_u64(attr_start)), list(len_u64(attr_blocks))).clone())
+        [..]u64{len_u64(attr_start)}, [..]u64{len_u64(attr_blocks)}).clone())
     append_bytes(mut vh, pack_fork(0, 0, 0,
         [..]u64{}, [..]u64{}).clone())
-    mut vol := list()
+    mut vol := [..]u8{}
     if total_blocks > 0 {
         vol = zeros_vec(math.sat_mul(total_blocks, 4096))
     }
@@ -1494,7 +1494,7 @@ fn build_volume(root: string, has_root: bool, label: string
             for xi in 0..e.ext_bc.len {
                 if xi < e.ext_sb.len {
                     nbytes := math.sat_mul(to_int(e.ext_bc[xi]), 4096)
-                    mut chunk := list()
+                    mut chunk := [..]u8{}
                     for ti in 0..nbytes {
                         bi := math.sat_add(pos, ti)
                         if bi >= 0 && bi < e.data.len {
@@ -1590,14 +1590,14 @@ fn build_mbr(part_sectors: u64) -> [..]u8 {
     put_byte_at(mut mbr, 451, 254)
     put_byte_at(mut mbr, 452, 255)
     put_byte_at(mut mbr, 453, 255)
-    mut tmp := list()
+    mut tmp := [..]u8{}
     p32le(mut tmp, 2048)
     for i in 0..4 {
         if i < tmp.len {
             put_byte_at(mut mbr, math.sat_add(454, i), tmp[i])
         }
     }
-    mut tmp2 := list()
+    mut tmp2 := [..]u8{}
     p32le(mut tmp2, part_sectors & 0xFFFFFFFF)
     for i in 0..4 {
         if i < tmp2.len {
@@ -1633,7 +1633,7 @@ fn do_build_write(output: string, root: string, has_root: bool, label: string
     vol := build_volume(root.clone(), has_root, label.clone(), size_found,
         size_bytes, free_mb.clone(), sensitive, ff_active, ff_min)?
     part_sectors := size_u64(vol.len) / u64(512)
-    mut image := list()
+    mut image := [..]u8{}
     if partition_mbr {
         append_bytes(mut image, build_mbr(part_sectors).clone())
         for _ in 0..(2047 * 512) {
@@ -1646,7 +1646,7 @@ fn do_build_write(output: string, root: string, has_root: bool, label: string
     mut st := match_stream(fs.create(output.clone()), output.clone())?
     _ := write_all_st(output.clone(), st, image.clone())?
     _ := st.close()
-    return Done{image: list(), image_bytes: size_u64(image.len),
+    return Done{image: [..]u8{}, image_bytes: size_u64(image.len),
         sectors: part_sectors}
 }
 

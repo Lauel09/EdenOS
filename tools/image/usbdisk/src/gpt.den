@@ -27,7 +27,7 @@ fn append_bytes(mut out: [..]u8, data: []u8) {
 }
 
 fn zeros_vec(n: int) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     if n <= 0 {
         return out
     }
@@ -301,7 +301,7 @@ fn w_set(mut w: [..]u64, idx: int, v: u64) {
 
 fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
     mask := u64(0xFFFFFFFF)
-    mut w := list()
+    mut w := [..]u64{}
     for _ in 0..64 {
         w.push(0)
     }
@@ -357,7 +357,7 @@ fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
 }
 
 fn sha256(data: []u8) -> [..]u8 {
-    mut msg := list()
+    mut msg := [..]u8{}
     for i in 0..data.len {
         msg.push(data[i])
     }
@@ -377,7 +377,7 @@ fn sha256(data: []u8) -> [..]u8 {
     msg.push(u8_of((bitlen >> 16) & 0xFF))
     msg.push(u8_of((bitlen >> 8) & 0xFF))
     msg.push(u8_of(bitlen & 0xFF))
-    mut hs := list()
+    mut hs := [..]u64{}
     hs.push(0x6A09E667)
     hs.push(0xBB67AE85)
     hs.push(0x3C6EF372)
@@ -390,7 +390,7 @@ fn sha256(data: []u8) -> [..]u8 {
     for blk in 0..blocks {
         sha_block(msg.clone(), blk, mut hs)
     }
-    mut out := list()
+    mut out := [..]u8{}
     for hi in 0..hs.len {
         v := u64_at(hs.clone(), hi)
         out.push(u8_of((v >> 24) & 0xFF))
@@ -422,7 +422,7 @@ fn det_guid_le(seed: string) -> [..]u8 {
     sb.write("ravynos-image:")
     sb.write(seed.clone())
     digest := sha256(owned_bytes(sb.finish()))
-    mut d := list()
+    mut d := [..]u8{}
     for i in 0..16 {
         d.push(u8_of(byte_at(digest, len_u64(i))))
     }
@@ -430,7 +430,7 @@ fn det_guid_le(seed: string) -> [..]u8 {
     b8 := byte_at(d, 8)
     put_byte(mut d, 6, u8_of((b6 & 15) | 64))
     put_byte(mut d, 8, u8_of((b8 & 63) | 128))
-    mut out := list()
+    mut out := [..]u8{}
     out.push(u8_of(byte_at(d, 3)))
     out.push(u8_of(byte_at(d, 2)))
     out.push(u8_of(byte_at(d, 1)))
@@ -446,7 +446,7 @@ fn det_guid_le(seed: string) -> [..]u8 {
 }
 
 fn esp_guid_le() -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     out.push(0x28)
     out.push(0x73)
     out.push(0x2A)
@@ -471,7 +471,7 @@ fn serial_bytes(label_s: string) -> [..]u8 {
     sb.write("ravynos-fat:")
     sb.write(label_s.clone())
     digest := sha256(owned_bytes(sb.finish()))
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..4 {
         out.push(u8_of(byte_at(digest, len_u64(i))))
     }
@@ -575,7 +575,7 @@ fn gpt_entries_u(partition_start: u64, partition_end: u64
     put_le64(mut e, 48, 0)
     name := "EFI System Partition"
     nb := owned_bytes(name)
-    mut enc := list()
+    mut enc := [..]u8{}
     mut i := 0
     for i < nb.len {
         if enc.len >= 72 {

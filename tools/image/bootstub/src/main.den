@@ -174,7 +174,7 @@ fn set_int_arg(a: Args, kind: int, val: string) -> Result[Args, ArgFail] {
 }
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
-    mut a := Args{output: "", markers: list(), load_size: 2048,
+    mut a := Args{output: "", markers: [..]string{}, load_size: 2048,
         delay_loops: 8, print_hex: false, help: false}
     mut i := 1
     for i < argv.len {
@@ -326,7 +326,7 @@ fn decode_cp(b: []u8, i: int) -> u32 {
 }
 
 fn build_stub(markers: []string, delay_loops: int) -> Result[[..]u8, Fail] {
-    mut code := list()
+    mut code := [..]u8{}
     code.push(0xFA)
     code.push(0x31)
     code.push(0xC0)
@@ -498,7 +498,7 @@ fn build_image(markers: []string, load_size: int, delay_loops: int) -> Result[[.
 
 fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     parsed := parse_args(argv)
-    mut a := Args{output: "", markers: list(), load_size: 2048,
+    mut a := Args{output: "", markers: [..]string{}, load_size: 2048,
         delay_loops: 8, print_hex: false, help: false}
     switch parsed {
         case Ok(v):

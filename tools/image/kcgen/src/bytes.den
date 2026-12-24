@@ -223,7 +223,7 @@ pub fn hex(x: u64) -> string {
 const B64_TBL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 pub fn base64(data: []u8, wrap: int) -> string {
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(math.sat_add(math.sat_mul(data.len, 2), 8))
     mut col := 0
     mut b0 := u8(0)

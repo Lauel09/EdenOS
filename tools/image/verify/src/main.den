@@ -276,7 +276,7 @@ fn fill_or_extra(a: Args, arg: string
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras := list()
+    mut extras := [..]string{}
     mut terminated := false
     mut i := 1
     for i < argv.len {

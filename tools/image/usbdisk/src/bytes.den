@@ -106,7 +106,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return list()
+        return [..]u8{}
     }
     return b[lo..hi].clone()
 }
@@ -348,7 +348,7 @@ fn dec_u64(v: u64) -> string {
     if v == u64(0) {
         return "0"
     }
-    mut buf := list()
+    mut buf := [..]u8{}
     mut rem := v
     for _ in 0..20 {
         if rem == u64(0) {
@@ -400,7 +400,7 @@ fn fmt_size10(v: u64) -> string {
 }
 fn owned_bytes(s: string) -> [..]u8 {
     bb := []u8(s)
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..bb.len {
         out.push(bb[i])
     }
@@ -408,7 +408,7 @@ fn owned_bytes(s: string) -> [..]u8 {
 }
 
 fn one_byte(v: u8) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     out.push(v)
     return out
 }
@@ -448,7 +448,7 @@ fn bound_to_int_sat(b: Bound) -> int {
 
 fn cps_of(s: string) -> [..]u32 {
     b := []u8(s)
-    mut out := list()
+    mut out := [..]u32{}
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -493,7 +493,7 @@ fn cmp_cps(a: []u32, b: []u32) -> int {
 }
 
 fn sorted_indices(names: []string) -> [..]int {
-    mut out := list()
+    mut out := [..]int{}
     for i in 0..names.len {
         out.push(i)
     }
@@ -653,7 +653,7 @@ fn path_prefix_of(s: string) -> string {
 
 fn path_comps(s: string) -> [..]string {
     b := []u8(s)
-    mut out := list()
+    mut out := [..]string{}
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -721,7 +721,7 @@ fn path_parent(s: string) -> string {
         }
         return "."
     }
-    mut head := list()
+    mut head := [..]string{}
     last_idx := math.sat_sub(comps.len, 1)
     for i in 0..comps.len {
         if i < last_idx {
@@ -786,7 +786,7 @@ fn slice_clamp(b: []u8, lo: int, hi: int) -> [..]u8 {
     if l > b.len {
         l = b.len
     }
-    mut out := list()
+    mut out := [..]u8{}
     for i in l..h {
         out.push(b[i])
     }

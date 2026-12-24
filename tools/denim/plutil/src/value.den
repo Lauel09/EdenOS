@@ -28,7 +28,7 @@ pub struct PlistDoc {
     pub root: int
 
     pub fn new() -> PlistDoc {
-        return PlistDoc{nodes: list(), root: -1}
+        return PlistDoc{nodes: [..]NodeKind{}, root: -1}
     }
 
     pub fn add(mut self, own node: NodeKind) -> int {
@@ -115,7 +115,7 @@ fn b64_val(c: u8) -> int {
 
 pub fn b64_decode(s: string) -> Result[[..]u8, PlistError] {
     raw := []u8(s)
-    mut clean := list()
+    mut clean := [..]u8{}
     for i in 0..raw.len {
         c := raw[i]
         if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
@@ -123,7 +123,7 @@ pub fn b64_decode(s: string) -> Result[[..]u8, PlistError] {
         }
         clean.push(c)
     }
-    mut out := list()
+    mut out := [..]u8{}
     mut i := 0
     for _ in 0..clean.len {
         if i < 0 || i >= clean.len {
@@ -242,7 +242,7 @@ pub fn parse_iso_date(s: string) -> Result[f64, PlistError] {
 }
 
 pub fn sorted_indices(keys: []string) -> [..]int {
-    mut idxs := list()
+    mut idxs := [..]int{}
     idxs.reserve(keys.len)
     for i in 0..keys.len {
         idxs.push(i)
@@ -276,7 +276,7 @@ pub fn sorted_indices(keys: []string) -> [..]int {
 }
 
 pub fn sorted_indices_ci(keys: []string) -> [..]int {
-    mut idxs := list()
+    mut idxs := [..]int{}
     idxs.reserve(keys.len)
     for i in 0..keys.len {
         idxs.push(i)

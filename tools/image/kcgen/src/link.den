@@ -199,7 +199,7 @@ fn symbol_new_va(k: Kext, sym_idx: int) -> Result[u64, Fail] {
 }
 
 fn kernel_values(kernel: MachO) -> [..]NamedVa {
-    mut out := list()
+    mut out := [..]NamedVa{}
     globals_idx := globals(kernel)
     for gi in globals_idx {
         if gi < 0 || gi >= kernel.symbols.len {
@@ -231,7 +231,7 @@ fn resolver_add_unresolved(mut r: Resolver, id: string, name: string) {
             return
         }
     }
-    mut names := list()
+    mut names := [..]string{}
     names.push(name.clone())
     r.unresolved.push(Unresolved{id: id.clone(), names: own names})
 }
@@ -286,7 +286,7 @@ fn resolve_symbol(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, name: st
     if si := own_idx {
         return translate_kext_symbol(kexts, ki, si)?
     }
-    mut candidates := list()
+    mut candidates := [..]int{}
     for dep in kexts[ki].deps {
         j := find_kext_in_index(by_id, dep)
         if j >= 0 && !int_contains(candidates, j) {
@@ -298,7 +298,7 @@ fn resolve_symbol(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, name: st
             candidates.push(oi)
         }
     }
-    mut hits := list()
+    mut hits := [..]Hit{}
     for ci in candidates {
         if h := kext_symbol_hit(kexts, ci, name) {
             hits.push(h)
@@ -380,11 +380,11 @@ fn int_contains(xs: []int, v: int) -> bool {
 
 fn unresolved_msg(r: Resolver) -> string {
     mut msg := "unresolved symbols:"
-    mut ids := list()
+    mut ids := [..]string{}
     for u in r.unresolved {
         ids.push(u.id.clone())
     }
-    mut idx := list()
+    mut idx := [..]int{}
     for i in 0..ids.len {
         idx.push(i)
     }
@@ -396,11 +396,11 @@ fn unresolved_msg(r: Resolver) -> string {
         if si >= r.unresolved.len {
             continue
         }
-        mut names := list()
+        mut names := [..]string{}
         for n in r.unresolved[si].names {
             names.push(n.clone())
         }
-        mut nidx := list()
+        mut nidx := [..]int{}
         for i in 0..names.len {
             nidx.push(i)
         }
@@ -445,7 +445,7 @@ fn check_done_strict(r: Resolver, allow_unresolved_kernel: bool) -> Result[void,
 }
 
 fn read_export_lists(paths: []string) -> Result[[..]string, Fail] {
-    mut names := list()
+    mut names := [..]string{}
     for p in paths {
         data := fs.read(p) or {
             return Err(fail("{p}: export list not found"))
@@ -479,7 +479,7 @@ fn is_space_byte(c: u8) -> bool {
 }
 
 fn segment_image(m: MachO) -> Result[[..]SegImage, Fail] {
-    mut out := list()
+    mut out := [..]SegImage{}
     for i in 0..m.segments.len {
         fo := m.segments[i].fileoff
         fs := m.segments[i].filesize
@@ -553,7 +553,7 @@ fn apply_relocs(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image:
     k := kexts[ki]
     rel := relocs(k.macho)?
     // GOT slots: __got UNSIGNED external reloc locations.
-    mut got_slots := list()
+    mut got_slots := [..]NamedVa{}
     for r in rel.ext {
         if reloc_scattered(r) {
             continue
@@ -573,9 +573,9 @@ fn apply_relocs(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image:
         }
     }
     mut n_ext := 0
-    mut kaslr := list()
+    mut kaslr := [..]u64{}
 
-    mut ordered := list()
+    mut ordered := [..]Reloc{}
     for r in rel.ext {
         ordered.push(r)
     }
@@ -934,7 +934,7 @@ fn rewrite_pc_relative(kexts: []Kext, ki: int, mut image: [..]SegImage) -> Resul
     }
     k := kexts[ki]
     rel := relocs(k.macho)?
-    mut covered := list()
+    mut covered := [..]int{}
     for r in rel.ext {
         if !reloc_scattered(r) && r.r_type != ARM64_RELOC_ADDEND {
             covered.push(int(r.r_address))

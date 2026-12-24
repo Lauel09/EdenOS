@@ -37,7 +37,7 @@ fn default_args() -> Args {
         root_img: "", root_found: false, output: "", output_found: false,
         image: "", image_found: false, path: "", path_found: false,
         extra_mb: .Pos(64), mb: .Pos(64),
-        files: list()}
+        files: [..]string{}}
 }
 
 fn eprint_usage(level: int) {
@@ -494,8 +494,8 @@ fn cmd_level(arg: string) -> int {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras_top := list()
-    mut extras_sub := list()
+    mut extras_top := [..]string{}
+    mut extras_sub := [..]string{}
     mut mode := 0
     mut terminated := false
     mut i := 1
@@ -720,7 +720,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if mode == 0 {
         return Err(argfail("the following arguments are required: cmd", 0))
     }
-    mut missing := list()
+    mut missing := [..]string{}
     if mode == 1 {
         if !a.esp_found {
             missing.push("--esp-dir")
@@ -750,7 +750,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if missing.len > 0 {
         return Err(argfail("the following arguments are required: {join_comma(missing.clone())}", mode))
     }
-    mut all_extras := list()
+    mut all_extras := [..]string{}
     for extra in extras_top {
         all_extras.push(extra.clone())
     }
@@ -879,7 +879,7 @@ fn parse_stat_pair(s: string) -> StatRes {
 fn lstat_path(path: string) -> StatRes {
     unk := StatRes{kind: 4, size: 0, ok: false}
     switch proc.run(proc.Cmd{bin: "/usr/bin/stat",
-        args: list("-f", "%p %z", path.clone()), dir: None, input: ""}) {
+        args: [..]string{"-f", "%p %z", path.clone()}, dir: None, input: ""}) {
         case Ok(r):
             if proc_exit_code(r.exit.clone()) != 0 {
                 return unk
@@ -900,7 +900,7 @@ fn trim_nl(s: string) -> string {
 
 fn readlink_str(path: string) -> string {
     switch proc.run(proc.Cmd{bin: "/usr/bin/readlink",
-        args: list(path.clone()), dir: None, input: ""}) {
+        args: [..]string{path.clone()}, dir: None, input: ""}) {
         case Ok(r):
             if proc_exit_code(r.exit.clone()) != 0 {
                 return ""
@@ -971,7 +971,7 @@ fn file_size_follow(path: string) -> Result[u64, Fail] {
 }
 
 fn env_set(mut env: [..]os.Var, key: string, val: string) -> [..]os.Var {
-    mut out := list()
+    mut out := [..]os.Var{}
     mut replaced := false
     for i in 0..env.len {
         v := env[i].clone()
@@ -1014,7 +1014,7 @@ fn run_tool(args: [..]string) -> Result[void, Fail] {
     if args.len > 0 {
         bin = args[0].clone()
     }
-    mut subargs := list()
+    mut subargs := [..]string{}
     for i in 1..args.len {
         subargs.push(args[i].clone())
     }
@@ -1098,7 +1098,7 @@ fn read_upto(st: io.Stream, n: int) -> [..]u8 {
                 break
         }
     }
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..filled {
         if i < buf.len {
             out.push(buf[i])
@@ -1153,7 +1153,7 @@ fn write_zeros(path: string, st: io.Stream, n: u64) -> Result[void, Fail] {
 }
 
 fn rm_f(path: string) {
-    switch proc.run(proc.Cmd{bin: "/bin/rm", args: list("-f", path.clone()),
+    switch proc.run(proc.Cmd{bin: "/bin/rm", args: [..]string{"-f", path.clone()},
         dir: None, input: ""}) {
         case Ok(_):
             return
@@ -1164,7 +1164,7 @@ fn rm_f(path: string) {
 
 fn mv_file(tmp: string, out: string) -> Result[void, Fail] {
     switch proc.run(proc.Cmd{bin: "/bin/mv",
-        args: list(tmp.clone(), out.clone()), dir: None, input: ""}) {
+        args: [..]string{tmp.clone(), out.clone()}, dir: None, input: ""}) {
         case Ok(r):
             if proc_exit_code(r.exit.clone()) != 0 {
                 return Err(fail(errno_text_io(out.clone())))
@@ -1277,7 +1277,7 @@ fn tree_add(path: string, mut total: u64, depth: int) -> Result[void, Fail] {
     if depth > 64 {
         return
     }
-    mut entries := list()
+    mut entries := [..]fs.DirEntry{}
     switch fs.list(path.clone()) {
         case Ok(v):
             entries = v.clone()
@@ -1357,10 +1357,10 @@ fn stage_build(esp: string, tmp: string, root_path: string
     _ := write_gpt_stream(tmp.clone(), st, total_sectors, part_sectors)?
     close_quiet(own st)
     dev := "{tmp}@@1048576"
-    _ := run_tool(list("mformat", "-i", dev.clone(), "-F", "-T",
+    _ := run_tool([..]string{"mformat", "-i", dev.clone(), "-F", "-T",
         dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "RAVYNUSB",
-        "-N", "52564e55", "::"))?
-    mut names := list()
+        "-N", "52564e55", "::"})?
+    mut names := [..]string{}
     switch fs.list(esp.clone()) {
         case Ok(v):
             for i in 0..v.len {
@@ -1370,7 +1370,7 @@ fn stage_build(esp: string, tmp: string, root_path: string
             return Err(fail(errno_text(esp.clone(), e.clone())))
     }
     idx := sorted_indices(names.clone())
-    mut mcopy := list("mcopy", "-i", dev.clone(), "-s", "-Q", "-m")
+    mut mcopy := [..]string{"mcopy", "-i", dev.clone(), "-s", "-Q", "-m"}
     for i in 0..idx.len {
         ni := idx[i]
         if ni >= 0 && ni < names.len {
@@ -1379,9 +1379,9 @@ fn stage_build(esp: string, tmp: string, root_path: string
     }
     mcopy.push("::/")
     _ := run_tool(mcopy.clone())?
-    _ := run_tool(list("mmd", "-i", dev.clone(), "::/ravyn"))?
-    _ := run_tool(list("mcopy", "-i", dev.clone(), "-Q",
-        root_path.clone(), "::/ravyn/root.img"))?
+    _ := run_tool([..]string{"mmd", "-i", dev.clone(), "::/ravyn"})?
+    _ := run_tool([..]string{"mcopy", "-i", dev.clone(), "-Q",
+        root_path.clone(), "::/ravyn/root.img"})?
     return
 }
 
@@ -1472,9 +1472,9 @@ fn stage_data(tmp: string, part_sectors: u64, total_bytes: u64
     _ := write_zeros(tmp.clone(), st, math.sat_sub(total_bytes, u64(512)))?
     close_quiet(own st)
     dev := "{tmp}@@1048576"
-    _ := run_tool(list("mformat", "-i", dev.clone(), "-F", "-T",
+    _ := run_tool([..]string{"mformat", "-i", dev.clone(), "-F", "-T",
         dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "RAVYNDATA",
-        "-N", "52564e55", "::"))?
+        "-N", "52564e55", "::"})?
     for i in 0..files.len {
         spec := files[i].clone()
         ci := colon_index(spec.clone())
@@ -1484,8 +1484,8 @@ fn stage_data(tmp: string, part_sectors: u64, total_bytes: u64
         host := substr_from(spec.clone(), 0, ci)
         guest := lstrip_slashes(substr_from(spec.clone(),
             math.sat_add(ci, 1), spec.len))
-        _ := run_tool(list("mcopy", "-i", dev.clone(), "-Q",
-            host.clone(), "::/{guest}"))?
+        _ := run_tool([..]string{"mcopy", "-i", dev.clone(), "-Q",
+            host.clone(), "::/{guest}"})?
     }
     return
 }
@@ -1578,7 +1578,7 @@ fn do_verify(a: Args) -> Result[int, Fail] {
     _ := skip_bytes(st2, math.sat_mul(math.sat_sub(total, u64(1)), u64(512)))
     bhdr := read_upto(st2, 512)
     close_quiet(own st2)
-    mut errs := list()
+    mut errs := [..]string{}
     mut mbr_ok := false
     if mbr.len >= 512 && byte_at(mbr.clone(), 510) == u64(85) &&
     byte_at(mbr.clone(), 511) == u64(170) &&
@@ -1619,21 +1619,21 @@ fn do_verify(a: Args) -> Result[int, Fail] {
             } else if ri == 3 {
                 rel = "ravyn/root.img"
             }
-            r := run_capture("mdir", list("-i", dev.clone(), "-b",
-                "::/{rel}"), false)?
+            r := run_capture("mdir", [..]string{"-i", dev.clone(), "-b",
+                "::/{rel}"}, false)?
             if proc_exit_code(r.exit.clone()) != 0 {
                 errs.push("ESP lacks {rel}")
             }
         }
-        r := run_capture("mtype", list("-i", dev.clone(),
-            "::/ravyn/root.img"), false)?
+        r := run_capture("mtype", [..]string{"-i", dev.clone(),
+            "::/ravyn/root.img"}, false)?
         outb := owned_bytes(r.stdout.clone())
         s2 := slice_b(outb.clone(), 1024, 1026)
         if !is_hfs_sig(s2.clone()) {
             errs.push("ravyn/root.img is not a bare HFS+ volume (md0 needs one)")
         }
-        r2 := run_capture("mtype", list("-i", dev.clone(),
-            "::/boot-args"), false)?
+        r2 := run_capture("mtype", [..]string{"-i", dev.clone(),
+            "::/boot-args"}, false)?
         if !has_ws_token(r2.stdout.clone(), "rd=md0") {
             errs.push("boot-args lacks rd=md0")
         }
@@ -1652,8 +1652,8 @@ fn do_read(a: Args, is_data: bool) -> Result[void, Fail] {
     img := py_path(a.image.clone())
     dev := "{img}@@1048576"
     stripped := lstrip_slashes(a.path.clone())
-    r := run_capture("mtype", list("-i", dev.clone(),
-        "::/{stripped}"), false)?
+    r := run_capture("mtype", [..]string{"-i", dev.clone(),
+        "::/{stripped}"}, false)?
     if proc_exit_code(r.exit.clone()) != 0 {
         msg := strip_ws(r.stderr.clone())
         if is_data {

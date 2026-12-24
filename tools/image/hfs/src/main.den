@@ -434,7 +434,7 @@ fn normalize_path(s: string) -> string {
     } else if lead >= 1 {
         prefix = "/"
     }
-    mut comps := list()
+    mut comps := [..]string{}
     mut cur := strings.Builder.with_cap(32)
     mut have_cur := false
     for i in lead..b.len {
@@ -453,7 +453,7 @@ fn normalize_path(s: string) -> string {
     if have_cur {
         comps.push(cur.finish())
     }
-    mut kept := list()
+    mut kept := [..]string{}
     for i in 0..comps.len {
         c := comps[i].clone()
         if c == "." {
@@ -480,8 +480,8 @@ fn normalize_path(s: string) -> string {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras_top := list()
-    mut extras_sub := list()
+    mut extras_top := [..]string{}
+    mut extras_sub := [..]string{}
     mut mode := 0
     mut terminated := false
     mut i := 1
@@ -739,7 +739,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if mode == 0 {
         return Err(argfail("the following arguments are required: cmd", 0))
     }
-    mut missing := list()
+    mut missing := [..]string{}
     if mode == 1 {
         if !a.output_found {
             missing.push("-o/--output")
@@ -752,7 +752,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if missing.len > 0 {
         return Err(argfail("the following arguments are required: {join_comma(missing)}", mode))
     }
-    mut all_extras := list()
+    mut all_extras := [..]string{}
     for extra in extras_top {
         all_extras.push(extra.clone())
     }
@@ -824,7 +824,7 @@ fn do_verify(a: Args) -> Result[void, Fail] {
 
 fn owned_bytes(s: string) -> [..]u8 {
     bb := []u8(s)
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..bb.len {
         out.push(bb[i])
     }

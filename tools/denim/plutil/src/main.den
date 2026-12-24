@@ -46,7 +46,7 @@ fn detect_fmt(data: []u8) -> PlistFmt {
 fn read_input(path: string) -> Result[[..]u8, PlistError] {
     if path == "-" {
         mut st := io.stdin()
-        mut out := list()
+        mut out := [..]u8{}
         mut buf := [4096]u8{}
         for _ in 0..100000 {
             n := st.read(mut buf) or _ {
@@ -65,7 +65,7 @@ fn read_input(path: string) -> Result[[..]u8, PlistError] {
         return Err(perr("{path}: file does not exist or is not readable or is not a regular file (Error Domain=NSCocoaErrorDomain Code=260)"))
     }
     b := []u8(raw)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(b.len)
     for i in 0..b.len {
         out.push(b[i])
@@ -110,7 +110,7 @@ fn encode_doc(doc: PlistDoc, fmt: PlistFmt) -> Result[[..]u8, PlistError] {
         case .Xml1:
             s := serialize_xml(doc)
             b := []u8(s)
-            mut out := list()
+            mut out := [..]u8{}
             out.reserve(b.len)
             for i in 0..b.len {
                 out.push(b[i])
@@ -119,7 +119,7 @@ fn encode_doc(doc: PlistDoc, fmt: PlistFmt) -> Result[[..]u8, PlistError] {
         case .Json:
             s := serialize_json(doc)?
             b := []u8(s)
-            mut out := list()
+            mut out := [..]u8{}
             out.reserve(b.len)
             for i in 0..b.len {
                 out.push(b[i])
@@ -209,15 +209,15 @@ fn copy_subtree(src: PlistDoc, id: int, depth: int, mut dst: PlistDoc) -> Result
         case .Date(secs):
             return dst.add(.Date(secs))
         case .Array(items):
-            mut new_items := list()
+            mut new_items := [..]int{}
             for i in 0..items.len {
                 cid := copy_subtree(src, items[i], next_d, mut dst)?
                 new_items.push(cid)
             }
             return dst.add(.Array(own new_items))
         case .Dict(keys, vals):
-            mut new_keys := list()
-            mut new_vals := list()
+            mut new_keys := [..]string{}
+            mut new_vals := [..]int{}
             for i in 0..keys.len {
                 if i < vals.len {
                     cid := copy_subtree(src, vals[i], next_d, mut dst)?
@@ -242,7 +242,7 @@ fn run(argv: []string) -> Result[int in 0..=255, PlistError] {
     mut replace_typ := ""
     mut replace_val := ""
     mut out_path := ""
-    mut files := list()
+    mut files := [..]string{}
 
     mut i := 1
     for _ in 0..argv.len {

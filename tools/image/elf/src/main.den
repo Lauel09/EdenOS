@@ -159,7 +159,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return list()
+        return [..]u8{}
     }
     return b[lo..hi].clone()
 }
@@ -263,7 +263,7 @@ fn hex_digits(v: u64) -> string {
     if v == u64(0) {
         return "0"
     }
-    mut buf := list()
+    mut buf := [..]u8{}
     mut rem := v
     for _ in 0..16 {
         if rem == u64(0) {
@@ -646,7 +646,7 @@ fn set_bound_arg(a: Args, kind: int, val: string) -> Result[Args, ArgFail] {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras := list()
+    mut extras := [..]string{}
     mut terminated := false
     mut just_filled := false
     mut i := 1
@@ -897,7 +897,7 @@ fn parse_info(path: string) -> Result[Info, Fail] {
     phoff := rd64(b, 32)
     phentsize := rd16(b, 54)
     phnum := rd16(b, 56)
-    mut phdrs := list()
+    mut phdrs := [..]Phdr{}
     if phnum != u64(0) {
         len_u := u64(b.len & 2147483647)
         total := math.sat_add(phoff, math.sat_mul(phnum, phentsize))
@@ -935,7 +935,7 @@ fn exceeds_max(vaddr: u64, memsz: u64, maxm: u64) -> bool {
 }
 
 fn sorted_load_indices(info: Info) -> [..]int {
-    mut idx := list()
+    mut idx := [..]int{}
     for pi in 0..info.phdrs.len {
         p := info.phdrs[pi].clone()
         if p.ptype == u64(1) {
@@ -970,7 +970,7 @@ fn sorted_load_indices(info: Info) -> [..]int {
 }
 
 fn problems(info: Info, a: Args) -> [..]string {
-    mut out := list()
+    mut out := [..]string{}
     if info.etype != u64(2) {
         out.push("e_type is {info.etype}, expected ET_EXEC (2): the loader does not relocate")
     }

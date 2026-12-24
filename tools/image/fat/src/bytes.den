@@ -107,7 +107,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return list()
+        return [..]u8{}
     }
     return b[lo..hi].clone()
 }
@@ -349,7 +349,7 @@ fn dec_u64(v: u64) -> string {
     if v == u64(0) {
         return "0"
     }
-    mut buf := list()
+    mut buf := [..]u8{}
     mut rem := v
     for _ in 0..20 {
         if rem == u64(0) {
@@ -483,7 +483,7 @@ fn push_dec2(mut out: [..]u8, v: int) {
 }
 
 fn year4_bytes(y: int) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     if y < 0 {
         out.push(45)
         ay := math.sat_sub(0, y)
@@ -500,7 +500,7 @@ fn year4_bytes(y: int) -> [..]u8 {
 }
 
 fn dir_date_bytes(c: Civil) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     mut yb := math.sat_sub(c.year, 1900) % 256
     if yb < 0 {
         yb = math.sat_add(yb, 256)
@@ -516,7 +516,7 @@ fn dir_date_bytes(c: Civil) -> [..]u8 {
 }
 
 fn vol_date_bytes(c: Civil) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     yb := year4_bytes(c.year)
     for i in 0..yb.len {
         out.push(yb[i])
@@ -534,7 +534,7 @@ fn vol_date_bytes(c: Civil) -> [..]u8 {
 
 fn owned_bytes(s: string) -> [..]u8 {
     bb := []u8(s)
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..bb.len {
         out.push(bb[i])
     }
@@ -542,7 +542,7 @@ fn owned_bytes(s: string) -> [..]u8 {
 }
 
 fn one_byte(v: u8) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     out.push(v)
     return out
 }

@@ -65,7 +65,7 @@ fn dom_keys_csv(d: Dom) -> Result[string, Error] {
     fields := d.as_object() or {
         return Err(Error.at(.TypeMismatch, 0))
     }
-    mut out := list()
+    mut out := [..]u8{}
     mut first := true
     for f in fields {
         if !first {
