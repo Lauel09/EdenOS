@@ -109,6 +109,7 @@ fi
 
 stage_guest_cmds() {
     _root="$1"
+    mkdir -p "$_root/usr/local/share"
     cat > "$_root/usr/local/share/gate-cmds.sh" << 'GUEST'
 #!/bin/sh
 set -u

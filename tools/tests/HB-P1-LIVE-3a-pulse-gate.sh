@@ -68,7 +68,7 @@ assert_pulse_checks() {
     grep -q "CHECK PULSE_LIVE_THEME_SWITCH_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_LIVE_THEME_SWITCH_OK: 1"
     grep -q "CHECK PULSE_PROC_METRICS_OK: 1" "$_log" || gate_die "[$_label] missing CHECK PULSE_PROC_METRICS_OK: 1"
     grep -q "PULSE_SELF_TEST_RESULT=PASS FAILS=0" "$_log" || gate_die "[$_label] missing FAILS=0"
-    _pcount=$(awk '/^CHECK PULSE_PROCS_COUNT:/ {print $3; exit}' "$_log" | tr -d '\r')
+    _pcount=$(sed -n 's/.*CHECK PULSE_PROCS_COUNT: \([0-9][0-9]*\).*/\1/p' "$_log" | head -n 1)
     if [ -z "$_pcount" ] || [ "$_pcount" -lt 5 ] 2>/dev/null; then
         gate_die "[$_label] CHECK PULSE_PROCS_COUNT expected >=5, got '${_pcount:-empty}'"
     fi
@@ -110,6 +110,7 @@ fi
 
 stage_guest_cmds() {
     _root="$1"
+    mkdir -p "$_root/usr/local/share"
     cat > "$_root/usr/local/share/gate-cmds.sh" << 'GUEST'
 #!/bin/sh
 set -u
