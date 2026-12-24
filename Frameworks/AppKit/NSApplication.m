@@ -1860,6 +1860,90 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 }
             }
         }
+    } else if(type == kIOHIDEventTypeScroll) {
+        double sx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollX);
+        double sy = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollY);
+        if (sx != 0.0 || sy != 0.0) {
+            if (!st->curInitialized) {
+                st->curX = dispW * 0.5;
+                st->curY = dispH * 0.5;
+                st->curInitialized = YES;
+            }
+            BOOL shieldActive = NO;
+            double backingScale = 1.0;
+            BOOL processOwnsShield = [app _ownsShieldingWindow];
+            BOOL haveSL = appkit_ca_query_stats(st, &shieldActive, &backingScale);
+            if (!haveSL || backingScale < 1.0) {
+                NSScreen *ms = [NSScreen mainScreen];
+                backingScale = (ms != nil) ? (double)[ms backingScaleFactor] : 1.0;
+                if (backingScale < 1.0)
+                    backingScale = 1.0;
+            }
+
+            NSPoint screenPt = NSZeroPoint;
+            _appkit_hid_physical_to_logical_screen_point(st->curX, st->curY, dispH, backingScale,
+                                                         &screenPt);
+
+            NSWindow *win = nil;
+            BOOL deliver = NO;
+            AppKitSkyLightWinInfo slWins[CA_WIN_LIST_MAX];
+            uint32_t slCount = 0;
+            BOOL haveList = NO;
+            uint32_t targetWid = 0;
+
+            if (haveSL) {
+                haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
+                                                            backingScale, slWins, &slCount);
+                if (shieldActive && !processOwnsShield) {
+                    deliver = NO;
+                } else if (haveList) {
+                    BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
+                        NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
+                        return (owned != nil && owned != app->_menuBarWindow);
+                    };
+                    deliver = _appkit_should_deliver_pointer(st->curX, st->curY, backingScale,
+                                                             shieldActive, processOwnsShield,
+                                                             0, slWins, slCount,
+                                                             ownsWid, &targetWid);
+                    if (deliver && targetWid != 0) {
+                        win = [app windowWithWindowNumber:(NSInteger)targetWid];
+                        if (win == nil)
+                            deliver = NO;
+                    }
+                }
+            } else {
+                win = [app _windowForScreenPoint:screenPt];
+                if (win == nil)
+                    win = [app keyWindow];
+                if (win == nil)
+                    win = [app mainWindow];
+                deliver = (win != nil);
+            }
+
+            if (deliver && win != nil) {
+                NSPoint loc = NSMakePoint(screenPt.x - [win frame].origin.x,
+                                          screenPt.y - [win frame].origin.y);
+                if (haveSL && haveList && targetWid != 0) {
+                    for (uint32_t i = 0; i < slCount; i++) {
+                        if (slWins[i].wid == targetWid && slWins[i].w > 0 && slWins[i].h > 0) {
+                            _appkit_hid_physical_to_logical_window_point(
+                                st->curX, st->curY, (double)slWins[i].x, (double)slWins[i].y,
+                                (double)slWins[i].h, backingScale, &loc);
+                            break;
+                        }
+                    }
+                }
+                NSEvent *e = [NSEvent mouseEventWithType:NSScrollWheel
+                                                location:loc
+                                           modifierFlags:st->modFlags
+                                                  window:win
+                                              clickCount:0
+                                                  deltaX:(float)sx
+                                                  deltaY:(float)sy];
+                [disp postEvent:e atStart:NO];
+                posted = YES;
+            }
+        }
     }
 
     if(posted)
@@ -3004,6 +3088,40 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
      if([nextEvent type]==NSAppKitSystem){
       [nextEvent release];
       nextEvent=nil;
+     }
+
+     /* P1-LIVE-62: Coalesce consecutive queued mouse-drag/move events of the same
+      * type, window, and modifier flags to the latest position without crossing any
+      * button-up/down, key, scroll, or window boundary. */
+     if (dequeue && nextEvent != nil && [NSEvent isMouseCoalescingEnabled]) {
+      NSEventType evType = [nextEvent type];
+      if (evType == NSLeftMouseDragged || evType == NSRightMouseDragged ||
+          evType == NSOtherMouseDragged || evType == NSMouseMoved) {
+       NSInteger targetWinNum = [nextEvent windowNumber];
+       NSUInteger targetMods = [nextEvent modifierFlags];
+       NSDate *past = [NSDate distantPast];
+       for (int coalesceStep = 0; coalesceStep < 4096; coalesceStep++) {
+        NSEvent *peek = [_display nextEventMatchingMask:NSAnyEventMask
+                                              untilDate:past
+                                                 inMode:mode
+                                                dequeue:NO];
+        if (peek == nil || [peek type] != evType ||
+            [peek windowNumber] != targetWinNum ||
+            [peek modifierFlags] != targetMods) {
+         break;
+        }
+        NSEvent *newer = [_display nextEventMatchingMask:NSAnyEventMask
+                                               untilDate:past
+                                                  inMode:mode
+                                                 dequeue:YES];
+        if (newer == nil) {
+         break;
+        }
+        [newer retain];
+        [nextEvent release];
+        nextEvent = newer;
+       }
+      }
      }
 
    NS_HANDLER

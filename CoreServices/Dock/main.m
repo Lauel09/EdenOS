@@ -60,6 +60,7 @@
 #include "eden/SurfaceBackBuffer.h"
 #include "eden/EdenDiag.h"
 #include "DockIPC.h"
+#include "DockIdlePolicy.h"
 
 #define DOCK_MAX_TILES 24
 #define DOCK_MAX_PINNED 16
@@ -432,6 +433,10 @@ static struct {
 
 static int (*g_proc_pidpath_fn)(int pid, void *buffer, uint32_t buffersize) = NULL;
 
+static int g_sigchld_pipe[2] = {-1, -1};
+static volatile sig_atomic_t g_force_win_refresh = 0;
+static dock_plist_cache_t g_global_plist_cache;
+
 static void on_sig(int sig) {
     (void)sig;
     g_stop = 1;
@@ -440,6 +445,31 @@ static void on_sig(int sig) {
 static void on_sigchld(int sig) {
     (void)sig;
     g_child_exited = 1;
+    if (g_sigchld_pipe[1] >= 0) {
+        int saved_errno = errno;
+        uint8_t b = 1;
+        ssize_t n = write(g_sigchld_pipe[1], &b, 1);
+        (void)n;
+        errno = saved_errno;
+    }
+}
+
+static void dock_sigchld_pipe_init(void) {
+    if (g_sigchld_pipe[0] >= 0 || g_sigchld_pipe[1] >= 0)
+        return;
+    if (pipe(g_sigchld_pipe) != 0) {
+        g_sigchld_pipe[0] = -1;
+        g_sigchld_pipe[1] = -1;
+        return;
+    }
+    for (int i = 0; i < 2; i++) {
+        int fl = fcntl(g_sigchld_pipe[i], F_GETFL, 0);
+        if (fl >= 0)
+            (void)fcntl(g_sigchld_pipe[i], F_SETFL, fl | O_NONBLOCK);
+        int fdfl = fcntl(g_sigchld_pipe[i], F_GETFD, 0);
+        if (fdfl >= 0)
+            (void)fcntl(g_sigchld_pipe[i], F_SETFD, fdfl | FD_CLOEXEC);
+    }
 }
 
 static int dock_reap_children(void) {
@@ -450,6 +480,19 @@ static int dock_reap_children(void) {
         reaped++;
     }
     return reaped;
+}
+
+static void dock_sigchld_fd_cb(CFFileDescriptorRef f, CFOptionFlags callBackTypes, void *info) {
+    (void)callBackTypes;
+    (void)info;
+    if (g_sigchld_pipe[0] >= 0) {
+        uint8_t buf[32];
+        while (read(g_sigchld_pipe[0], buf, sizeof(buf)) > 0) {
+        }
+    }
+    (void)dock_reap_children();
+    if (f != NULL)
+        CFFileDescriptorEnableCallBacks(f, kCFFileDescriptorReadCallBack);
 }
 
 static uint64_t dock_now_ms(void) {
@@ -936,40 +979,41 @@ static int dock_query_sls_dark_mode(void) {
     return dark;
 }
 
-static int dock_read_global_plist_dark_mode(void) {
+static int dock_read_global_plist_dark_mode_ex(int *out_changed) {
+    if (out_changed)
+        *out_changed = 0;
     const char *home = getenv("HOME");
     if (!home || !home[0])
         home = "/var/root";
     char path[512];
     snprintf(path, sizeof(path), "%s/Library/Preferences/.GlobalPreferences.plist", home);
 
-    struct stat st;
-    static int s_cached = -1;
-    static time_t s_mtime = 0;
-    static off_t s_size = -1;
-    if (stat(path, &st) != 0) {
-        s_cached = 0;
-        s_mtime = 0;
-        s_size = -1;
-        return 0;
-    }
-    if (s_cached >= 0 && st.st_mtime == s_mtime && st.st_size == s_size)
-        return s_cached;
+    dock_plist_stat_t st;
+    dock_plist_stat_from_path(path, &st);
+    int was_init = g_global_plist_cache.initialized;
+    if (!dock_idle_plist_needs_parse(&g_global_plist_cache, &st))
+        return g_global_plist_cache.dark_mode;
 
     int dark = 0;
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    NSDictionary *dict =
-        [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithUTF8String:path]];
-    id style = [dict objectForKey:@"AppleInterfaceStyle"];
-    if ([style isKindOfClass:[NSString class]] &&
-        [(NSString *)style caseInsensitiveCompare:@"Dark"] == NSOrderedSame) {
-        dark = 1;
+    if (st.exists) {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSDictionary *dict =
+            [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithUTF8String:path]];
+        id style = [dict objectForKey:@"AppleInterfaceStyle"];
+        if ([style isKindOfClass:[NSString class]] &&
+            [(NSString *)style caseInsensitiveCompare:@"Dark"] == NSOrderedSame) {
+            dark = 1;
+        }
+        [pool release];
     }
-    [pool release];
-    s_cached = dark;
-    s_mtime = st.st_mtime;
-    s_size = st.st_size;
+    dock_idle_plist_record(&g_global_plist_cache, &st, dark);
+    if (out_changed && was_init)
+        *out_changed = 1;
     return dark;
+}
+
+static int dock_read_global_plist_dark_mode(void) {
+    return dock_read_global_plist_dark_mode_ex(NULL);
 }
 
 static int dock_sync_harmony_state(int *out_dark, uint32_t *out_family, uint32_t *out_accent,
@@ -4734,6 +4778,7 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, on_sig);
     signal(SIGINT, on_sig);
+    dock_sigchld_pipe_init();
     {
         struct sigaction sa;
         memset(&sa, 0, sizeof(sa));
@@ -4905,17 +4950,32 @@ int main(int argc, char **argv) {
                                                   kCFRunLoopDefaultMode);
     }
 
+    CFFileDescriptorRef sigchld_fd = NULL;
+    CFRunLoopSourceRef sigchld_src = NULL;
+    if (g_sigchld_pipe[0] >= 0) {
+        sigchld_fd = CFFileDescriptorCreate(kCFAllocatorDefault, g_sigchld_pipe[0], true,
+                                            dock_sigchld_fd_cb, NULL);
+        if (sigchld_fd != NULL) {
+            CFFileDescriptorEnableCallBacks(sigchld_fd, kCFFileDescriptorReadCallBack);
+            sigchld_src = CFFileDescriptorCreateRunLoopSource(kCFAllocatorDefault, sigchld_fd, 0);
+            if (sigchld_src != NULL)
+                CFRunLoopAddSource(CFRunLoopGetCurrent(), sigchld_src, kCFRunLoopDefaultMode);
+        }
+    }
+
     uint32_t last_wl_hash = hash_win_list(&wl);
+    uint32_t last_focus_wid = wl.focused_wid;
     uint64_t last_poll_ms = dock_now_ms();
-    uint64_t last_disp_poll_ms = last_poll_ms;
-    uint64_t last_harmony_poll_ms = last_poll_ms;
+    dock_idle_policy_state_t idle_pol;
+    dock_idle_policy_init(&idle_pol, last_poll_ms);
     while (!g_stop) {
-        double slice = (g_bounce_active || g_hover_render_pending) ? 0.016 : 0.25;
+        double slice = dock_idle_compute_slice_s(g_bounce_active, g_hover_render_pending);
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, slice, false);
         if (g_stop)
             break;
 
-        (void)dock_reap_children();
+        if (g_child_exited)
+            (void)dock_reap_children();
 
         uint64_t now_ms = dock_now_ms();
 
@@ -4938,9 +4998,9 @@ int main(int argc, char **argv) {
             }
         }
 
-        /* Poll live display geometry & backing scale at ~1 Hz (P0-LIVE-11) */
-        if (now_ms - last_disp_poll_ms >= 1000) {
-            last_disp_poll_ms = now_ms;
+        /* Poll live display geometry & backing scale at 0.2 Hz idle fallback (P2-LIVE-63) */
+        if (dock_idle_should_poll_display(&idle_pol, now_ms, 0)) {
+            dock_idle_note_display_polled(&idle_pol, now_ms);
             int live_w = 0, live_h = 0;
             double live_sc = g_backing_scale;
             if (dock_query_display_geometry(&live_w, &live_h, &live_sc, 2000) == 0 &&
@@ -4972,69 +5032,102 @@ int main(int argc, char **argv) {
             }
         }
 
-        /* Poll SkyLight window list, cursor-hover sanity & Harmony notifications every ~220ms */
-        if (now_ms - last_poll_ms >= 220) {
-            last_poll_ms = now_ms;
-            int harmony_notified = 0;
-            if (g_harmony_notify_tok >= 0) {
-                int chk = 0;
-                if (notify_check(g_harmony_notify_tok, &chk) == NOTIFY_STATUS_OK && chk)
-                    harmony_notified = 1;
-            }
-            int cur_dark = g_dark_mode;
-            uint32_t cur_fam = g_harmony_family, cur_acc = g_harmony_accent,
-                     cur_blur = g_harmony_blur;
-            int plist_dark = dock_read_global_plist_dark_mode();
-            int theme_changed = harmony_notified;
-            if (harmony_notified || (plist_dark >= 0 && plist_dark != g_dark_mode) ||
-                (now_ms - last_harmony_poll_ms >= 1000)) {
-                last_harmony_poll_ms = now_ms;
-                if (dock_sync_harmony_state(&cur_dark, &cur_fam, &cur_acc, &cur_blur))
-                    theme_changed = 1;
-            }
+        /* Event-gated Harmony sync, hover sanity, and rate-limited SkyLight window list (P2-LIVE-63) */
+        int harmony_notified = 0;
+        if (g_harmony_notify_tok >= 0) {
+            int chk = 0;
+            if (notify_check(g_harmony_notify_tok, &chk) == NOTIFY_STATUS_OK && chk)
+                harmony_notified = 1;
+        }
+        int plist_changed = 0;
+        (void)dock_read_global_plist_dark_mode_ex(&plist_changed);
 
-            /* Guard against stuck magnification or stale tooltip after rapid pointer sweeps */
-            int hover_cleared = 0;
-            if (g_hover_active && !g_ctx_open && !g_stack_open &&
-                (now_ms - g_last_hid_move_ms >= 1500)) {
-                int qx = g_cur_x, qy = g_cur_y;
-                if (dock_query_cursor(&qx, &qy) == 0) {
-                    pthread_mutex_lock(&g_lock);
-                    if (!dock_in_band_locked(qx, qy)) {
-                        g_hover_active = 0;
-                        g_hover_local_x = -1;
-                        g_hover_idx = -1;
-                        hover_cleared = 1;
-                    }
-                    pthread_mutex_unlock(&g_lock);
-                }
-            }
+        int cur_dark = g_dark_mode;
+        uint32_t cur_fam = g_harmony_family, cur_acc = g_harmony_accent, cur_blur = g_harmony_blur;
+        int theme_changed = 0;
+        if (dock_idle_should_sync_harmony(harmony_notified, plist_changed, 0)) {
+            if (dock_sync_harmony_state(&cur_dark, &cur_fam, &cur_acc, &cur_blur) ||
+                harmony_notified)
+                theme_changed = 1;
+        }
 
-            ca_msg_win_list_rep_t cur;
-            memset(&cur, 0, sizeof(cur));
-            int wl_ok = (dock_sls_win_list(&cur) == 0);
-            uint32_t cur_hash = wl_ok ? hash_win_list(&cur) : last_wl_hash;
-
-            if (theme_changed || hover_cleared || (wl_ok && cur_hash != last_wl_hash)) {
-                last_wl_hash = cur_hash;
+        /* Guard against stuck magnification or stale tooltip after rapid pointer sweeps */
+        int hover_cleared = 0;
+        if (g_hover_active && !g_ctx_open && !g_stack_open &&
+            (now_ms - g_last_hid_move_ms >= 1500)) {
+            int qx = g_cur_x, qy = g_cur_y;
+            if (dock_query_cursor(&qx, &qy) == 0) {
                 pthread_mutex_lock(&g_lock);
-                g_dark_mode = cur_dark;
-                g_last_sls_dark = cur_dark;
-                g_harmony_family = cur_fam;
-                g_harmony_accent = cur_acc;
-                g_harmony_blur = cur_blur;
-                if (wl_ok)
-                    dock_rebuild_tiles_locked(&cur);
-                dock_render_locked();
-                if (g_ctx_open)
-                    dock_render_ctx_locked();
-                if (g_stack_open)
-                    dock_render_stack_locked();
+                if (!dock_in_band_locked(qx, qy)) {
+                    g_hover_active = 0;
+                    g_hover_local_x = -1;
+                    g_hover_idx = -1;
+                    hover_cleared = 1;
+                }
                 pthread_mutex_unlock(&g_lock);
             }
         }
+
+        int focus_changed = 0;
+        uint32_t cached_focus_wid = last_focus_wid;
+        if (SLSGetFocusedWindowIDCached(g_cid, &cached_focus_wid) == kSLSErrorSuccess &&
+            cached_focus_wid != last_focus_wid) {
+            last_focus_wid = cached_focus_wid;
+            focus_changed = 1;
+        }
+        int force_wl = (g_force_win_refresh != 0);
+        g_force_win_refresh = 0;
+
+        ca_msg_win_list_rep_t cur;
+        memset(&cur, 0, sizeof(cur));
+        int wl_ok = 0;
+        uint32_t cur_hash = last_wl_hash;
+        if (dock_idle_should_poll_win_list(&idle_pol, now_ms, g_bounce_active, g_hover_active,
+                                           focus_changed, force_wl)) {
+            dock_idle_note_win_list_polled(&idle_pol, now_ms);
+            wl_ok = (dock_sls_win_list(&cur) == 0);
+            if (wl_ok) {
+                cur_hash = hash_win_list(&cur);
+                last_focus_wid = cur.focused_wid;
+            }
+        }
+
+        if (theme_changed || hover_cleared || (wl_ok && cur_hash != last_wl_hash)) {
+            last_wl_hash = cur_hash;
+            pthread_mutex_lock(&g_lock);
+            g_dark_mode = cur_dark;
+            g_last_sls_dark = cur_dark;
+            g_harmony_family = cur_fam;
+            g_harmony_accent = cur_acc;
+            g_harmony_blur = cur_blur;
+            if (wl_ok)
+                dock_rebuild_tiles_locked(&cur);
+            dock_render_locked();
+            if (g_ctx_open)
+                dock_render_ctx_locked();
+            if (g_stack_open)
+                dock_render_stack_locked();
+            pthread_mutex_unlock(&g_lock);
+        }
     }
 
+    if (sigchld_src != NULL) {
+        CFRunLoopRemoveSource(CFRunLoopGetCurrent(), sigchld_src, kCFRunLoopDefaultMode);
+        CFRelease(sigchld_src);
+    }
+    if (sigchld_fd != NULL) {
+        CFFileDescriptorInvalidate(sigchld_fd);
+        CFRelease(sigchld_fd);
+        g_sigchld_pipe[0] = -1;
+    }
+    if (g_sigchld_pipe[0] >= 0) {
+        close(g_sigchld_pipe[0]);
+        g_sigchld_pipe[0] = -1;
+    }
+    if (g_sigchld_pipe[1] >= 0) {
+        close(g_sigchld_pipe[1]);
+        g_sigchld_pipe[1] = -1;
+    }
     if (hid != NULL)
         CFRelease(hid);
     if (g_tip_wid != 0)

@@ -1003,19 +1003,29 @@ changeInLength:(NSInteger)delta {
 /* NSTextContainer                                                           */
 /* ========================================================================= */
 
+static NSString *const kUIFViewFrameDidChangeNotification = @"NSViewFrameDidChangeNotification";
+
 @implementation NSTextContainer {
     __weak NSLayoutManager *_layoutManager;
+    __weak id _textView;
     NSSize _size;
     CGFloat _lineFragmentPadding;
     NSUInteger _maximumNumberOfLines;
     NSLineBreakMode _lineBreakMode;
+    NSArray *_exclusionPaths;
+    BOOL _widthTracksTextView;
+    BOOL _heightTracksTextView;
+    BOOL _observingTextView;
 }
 
 @synthesize layoutManager = _layoutManager;
-@synthesize size = _size;
 @synthesize lineFragmentPadding = _lineFragmentPadding;
 @synthesize maximumNumberOfLines = _maximumNumberOfLines;
 @synthesize lineBreakMode = _lineBreakMode;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
 
 - (instancetype)init {
     return [self initWithSize:NSMakeSize(1e7, 1e7)];
@@ -1028,11 +1038,262 @@ changeInLength:(NSInteger)delta {
     _lineFragmentPadding = 5.0;
     _maximumNumberOfLines = 0;
     _lineBreakMode = NSLineBreakByWordWrapping;
+    _exclusionPaths = @[];
+    _widthTracksTextView = NO;
+    _heightTracksTextView = NO;
+    _observingTextView = NO;
     return self;
 }
 
 - (instancetype)initWithContainerSize:(NSSize)aContainerSize {
     return [self initWithSize:aContainerSize];
+}
+
+- (void)dealloc {
+    if (_observingTextView) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self];
+        _observingTextView = NO;
+    }
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [self init];
+    if (!self) return nil;
+    if ([coder allowsKeyedCoding]) {
+        if ([coder containsValueForKey:@"NSWidth"]) {
+            _size.width = (CGFloat)[coder decodeDoubleForKey:@"NSWidth"];
+        }
+        if ([coder containsValueForKey:@"NSHeight"]) {
+            _size.height = (CGFloat)[coder decodeDoubleForKey:@"NSHeight"];
+        }
+        if ([coder containsValueForKey:@"NSTCFlags"]) {
+            int flags = [coder decodeIntForKey:@"NSTCFlags"];
+            _widthTracksTextView = (flags & 1) != 0;
+            _heightTracksTextView = (flags & 2) != 0;
+        }
+        if ([coder containsValueForKey:@"NSLineFragmentPadding"]) {
+            _lineFragmentPadding = (CGFloat)[coder decodeDoubleForKey:@"NSLineFragmentPadding"];
+        }
+        if ([coder containsValueForKey:@"NSMaximumNumberOfLines"]) {
+            _maximumNumberOfLines = (NSUInteger)[coder decodeIntegerForKey:@"NSMaximumNumberOfLines"];
+        }
+        if ([coder containsValueForKey:@"NSLineBreakMode"]) {
+            _lineBreakMode = (NSLineBreakMode)[coder decodeIntegerForKey:@"NSLineBreakMode"];
+        }
+        id lm = [coder decodeObjectForKey:@"NSLayoutManager"];
+        if (lm) {
+            _layoutManager = lm;
+        }
+        id tv = [coder decodeObjectForKey:@"NSTextView"];
+        if (tv) {
+            _textView = tv;
+            [self _uifUpdateTextViewObservation];
+        }
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if (![coder allowsKeyedCoding]) return;
+    [coder encodeDouble:(double)_size.width forKey:@"NSWidth"];
+    [coder encodeDouble:(double)_size.height forKey:@"NSHeight"];
+    int flags = (_widthTracksTextView ? 1 : 0) | (_heightTracksTextView ? 2 : 0);
+    [coder encodeInt:flags forKey:@"NSTCFlags"];
+    [coder encodeDouble:(double)_lineFragmentPadding forKey:@"NSLineFragmentPadding"];
+    [coder encodeInteger:(NSInteger)_maximumNumberOfLines forKey:@"NSMaximumNumberOfLines"];
+    [coder encodeInteger:(NSInteger)_lineBreakMode forKey:@"NSLineBreakMode"];
+    NSLayoutManager *lm = _layoutManager;
+    if (lm) {
+        [coder encodeConditionalObject:lm forKey:@"NSLayoutManager"];
+    }
+    id tv = _textView;
+    if (tv) {
+        [coder encodeConditionalObject:tv forKey:@"NSTextView"];
+    }
+}
+
+- (NSSize)size {
+    return _size;
+}
+
+- (void)setSize:(NSSize)size {
+    if (NSEqualSizes(_size, size)) return;
+    _size = size;
+    NSLayoutManager *lm = _layoutManager;
+    if (lm) {
+        SEL changedSel = @selector(textContainerChangedGeometry:);
+        if ([lm respondsToSelector:changedSel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(lm, changedSel, self);
+        } else {
+            [lm invalidateLayoutForCharacterRange:NSMakeRange(0, [lm numberOfGlyphs])
+                             actualCharacterRange:NULL];
+        }
+    }
+}
+
+- (NSSize)containerSize {
+    return _size;
+}
+
+- (void)setContainerSize:(NSSize)containerSize {
+    [self setSize:containerSize];
+}
+
+- (NSArray *)exclusionPaths {
+    return _exclusionPaths ?: @[];
+}
+
+- (void)setExclusionPaths:(NSArray *)exclusionPaths {
+    _exclusionPaths = exclusionPaths ? [exclusionPaths copy] : @[];
+}
+
+- (BOOL)isSimpleRectangularTextContainer {
+    return ([_exclusionPaths count] == 0 && _maximumNumberOfLines == 0);
+}
+
+- (void)_uifUpdateTextViewObservation {
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    if (_observingTextView) {
+        [nc removeObserver:self name:kUIFViewFrameDidChangeNotification object:nil];
+        _observingTextView = NO;
+    }
+    id tv = _textView;
+    if (tv && (_widthTracksTextView || _heightTracksTextView)) {
+        SEL postsSel = @selector(setPostsFrameChangedNotifications:);
+        if ([tv respondsToSelector:postsSel]) {
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(tv, postsSel, YES);
+        }
+        [nc addObserver:self
+               selector:@selector(_uifTextViewFrameDidChange:)
+                   name:kUIFViewFrameDidChangeNotification
+                 object:tv];
+        _observingTextView = YES;
+    }
+}
+
+- (void)_uifTextViewFrameDidChange:(NSNotification *)notification {
+    id tv = _textView;
+    if (!tv || [notification object] != tv) return;
+    if (![tv respondsToSelector:@selector(frame)]) return;
+    NSRect frame = ((NSRect (*)(id, SEL))objc_msgSend)(tv, @selector(frame));
+    NSSize newSize = _size;
+    if (_widthTracksTextView) {
+        newSize.width = frame.size.width;
+    }
+    if (_heightTracksTextView) {
+        newSize.height = frame.size.height;
+    }
+    [self setSize:newSize];
+}
+
+- (nullable id)textView {
+    return _textView;
+}
+
+- (void)setTextView:(nullable id)textView {
+    if (_textView == textView) return;
+    _textView = textView;
+    if (textView) {
+        SEL getTCSel = @selector(textContainer);
+        SEL setTCSel = @selector(setTextContainer:);
+        id existing = nil;
+        if ([textView respondsToSelector:getTCSel]) {
+            existing = ((id (*)(id, SEL))objc_msgSend)(textView, getTCSel);
+        }
+        if (existing != self && [textView respondsToSelector:setTCSel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(textView, setTCSel, self);
+        }
+    }
+    [self _uifUpdateTextViewObservation];
+}
+
+- (BOOL)widthTracksTextView {
+    return _widthTracksTextView;
+}
+
+- (void)setWidthTracksTextView:(BOOL)flag {
+    if (_widthTracksTextView == flag) return;
+    _widthTracksTextView = flag;
+    [self _uifUpdateTextViewObservation];
+}
+
+- (BOOL)heightTracksTextView {
+    return _heightTracksTextView;
+}
+
+- (void)setHeightTracksTextView:(BOOL)flag {
+    if (_heightTracksTextView == flag) return;
+    _heightTracksTextView = flag;
+    [self _uifUpdateTextViewObservation];
+}
+
+- (void)replaceLayoutManager:(NSLayoutManager *)newLayoutManager {
+    NSLayoutManager *oldLM = _layoutManager;
+    if (oldLM == newLayoutManager) return;
+
+    NSTextStorage *ts = oldLM ? oldLM.textStorage : nil;
+    if (oldLM) {
+        NSArray *containers = [oldLM textContainers];
+        NSUInteger idx = [containers indexOfObjectIdenticalTo:self];
+        if (idx != NSNotFound) {
+            [oldLM removeTextContainerAtIndex:idx];
+        }
+    }
+    if (newLayoutManager) {
+        [newLayoutManager addTextContainer:self];
+    } else {
+        _layoutManager = nil;
+    }
+    if (ts) {
+        if (newLayoutManager) {
+            [ts addLayoutManager:newLayoutManager];
+        }
+        if (oldLM) {
+            [ts removeLayoutManager:oldLM];
+        }
+    }
+}
+
+- (BOOL)containsPoint:(NSPoint)point {
+    return NSPointInRect(point, NSMakeRect(0.0, 0.0, _size.width, _size.height));
+}
+
+- (NSRect)lineFragmentRectForProposedRect:(NSRect)proposedRect
+                                  atIndex:(NSUInteger)characterIndex
+                         writingDirection:(NSWritingDirection)baseWritingDirection
+                            remainingRect:(nullable NSRectPointer)remainingRect {
+    (void)characterIndex;
+    (void)baseWritingDirection;
+    if (remainingRect) {
+        *remainingRect = NSZeroRect;
+    }
+    NSRect bounds = NSMakeRect(0.0, 0.0, _size.width, _size.height);
+    NSRect result = NSIntersectionRect(bounds, proposedRect);
+    if (result.size.width <= 0.0 || result.size.height <= 0.0) {
+        return NSZeroRect;
+    }
+    return result;
+}
+
+- (NSRect)lineFragmentRectForProposedRect:(NSRect)proposed
+                           sweepDirection:(NSLineSweepDirection)sweep
+                        movementDirection:(NSLineMovementDirection)movement
+                            remainingRect:(nullable NSRectPointer)remaining {
+    (void)sweep;
+    (void)movement;
+    if (remaining) {
+        *remaining = NSZeroRect;
+    }
+    NSRect bounds = NSMakeRect(_lineFragmentPadding, 0.0,
+                               _size.width - _lineFragmentPadding, _size.height);
+    NSRect result = NSIntersectionRect(bounds, proposed);
+    if (result.origin.x + result.size.width > _size.width) {
+        result.size.width = _size.width - result.origin.x;
+    }
+    if (result.size.width <= 0.0 || result.size.height <= 0.0) {
+        return NSZeroRect;
+    }
+    return result;
 }
 
 @end

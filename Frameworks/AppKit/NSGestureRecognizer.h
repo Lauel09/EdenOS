@@ -91,3 +91,33 @@ typedef NSInteger NSGestureRecognizerState;
 - (void)addGestureRecognizer:(NSGestureRecognizer *)gestureRecognizer;
 - (void)removeGestureRecognizer:(NSGestureRecognizer *)gestureRecognizer;
 @end
+
+@interface NSMagnificationGestureRecognizer : NSGestureRecognizer {
+    CGFloat _magnification;
+}
+
+- (CGFloat)magnification;
+- (void)setMagnification:(CGFloat)magnification;
+
+@end
+
+@interface NSPressGestureRecognizer : NSGestureRecognizer {
+    NSUInteger _buttonMask;
+    NSTimeInterval _minimumPressDuration;
+    CGFloat _allowableMovement;
+    NSInteger _numberOfTouchesRequired;
+}
+
+- (NSUInteger)buttonMask;
+- (void)setButtonMask:(NSUInteger)buttonMask;
+
+- (NSTimeInterval)minimumPressDuration;
+- (void)setMinimumPressDuration:(NSTimeInterval)minimumPressDuration;
+
+- (CGFloat)allowableMovement;
+- (void)setAllowableMovement:(CGFloat)allowableMovement;
+
+- (NSInteger)numberOfTouchesRequired;
+- (void)setNumberOfTouchesRequired:(NSInteger)numberOfTouchesRequired;
+
+@end

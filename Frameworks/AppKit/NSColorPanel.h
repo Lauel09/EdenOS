@@ -93,3 +93,9 @@ APPKIT_EXPORT NSString *const NSColorPanelColorDidChangeNotification;
 @interface NSObject (NSColorPanel_responder)
 - (void)changeColor:sender;
 @end
+
+@interface NSColorSampler : NSObject
+
+- (void)showSamplerWithSelectionHandler:(void (^)(NSColor *selectedColor))selectionHandler;
+
+@end

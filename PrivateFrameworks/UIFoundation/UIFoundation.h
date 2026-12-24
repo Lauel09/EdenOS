@@ -224,17 +224,49 @@ changeInLength:(NSInteger)delta;
 
 @end
 
+typedef NS_ENUM(NSUInteger, NSLineSweepDirection) {
+    NSLineSweepLeft = 0,
+    NSLineSweepRight = 1,
+    NSLineSweepDown = 2,
+    NSLineSweepUp = 3
+};
+
+typedef NS_ENUM(NSUInteger, NSLineMovementDirection) {
+    NSLineDoesntMove = 0,
+    NSLineMovesLeft = 1,
+    NSLineMovesRight = 2,
+    NSLineMovesDown = 3,
+    NSLineMovesUp = 4
+};
+
 UIF_EXTERN
-@interface NSTextContainer : NSObject
+@interface NSTextContainer : NSObject <NSCoding, NSSecureCoding>
 
 @property (nonatomic, weak, nullable) NSLayoutManager *layoutManager;
+@property (nonatomic, weak, nullable) id textView;
 @property (nonatomic, assign) NSSize size;
+@property (nonatomic, assign) NSSize containerSize;
 @property (nonatomic, assign) CGFloat lineFragmentPadding;
 @property (nonatomic, assign) NSUInteger maximumNumberOfLines;
 @property (nonatomic, assign) NSLineBreakMode lineBreakMode;
+@property (nonatomic, copy) NSArray *exclusionPaths;
+@property (nonatomic, assign) BOOL widthTracksTextView;
+@property (nonatomic, assign) BOOL heightTracksTextView;
+@property (nonatomic, readonly, getter=isSimpleRectangularTextContainer)
+    BOOL simpleRectangularTextContainer;
 
 - (instancetype)initWithSize:(NSSize)size;
 - (instancetype)initWithContainerSize:(NSSize)aContainerSize;
+- (void)replaceLayoutManager:(NSLayoutManager *)newLayoutManager;
+- (BOOL)containsPoint:(NSPoint)point;
+- (NSRect)lineFragmentRectForProposedRect:(NSRect)proposedRect
+                                  atIndex:(NSUInteger)characterIndex
+                         writingDirection:(NSWritingDirection)baseWritingDirection
+                            remainingRect:(nullable NSRectPointer)remainingRect;
+- (NSRect)lineFragmentRectForProposedRect:(NSRect)proposed
+                           sweepDirection:(NSLineSweepDirection)sweep
+                        movementDirection:(NSLineMovementDirection)movement
+                            remainingRect:(nullable NSRectPointer)remaining;
 
 @end
 

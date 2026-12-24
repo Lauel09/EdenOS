@@ -2,7 +2,7 @@
  * CFURLEnumerator.c - an implementation of the CFURLEnumerator* APIs
  *
  * Copyright (C) 2026 Zoe Knox <zoe@pixin.net>
- * 
+ *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
  * in the Software without restriction, including without limitation the rights
@@ -25,8 +25,19 @@
 #include "CFURLEnumerator.h"
 #include "CFInternal.h"
 #include <dirent.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 
 #define COND_RETAIN(o) (o ? CFRetain(o) : o)
+
+struct __CFURLEnumFrame {
+    DIR *dirp;
+    char *path;
+    CFIndex level;
+    struct __CFURLEnumFrame *parent;
+};
 
 struct __CFURLEnumerator {
     CFRuntimeBase _cfBase;
@@ -36,40 +47,87 @@ struct __CFURLEnumerator {
     CFURLEnumeratorOptions _options;
     Boolean _mountedVolume;
     Boolean _skipDir;
+    Boolean _lastWasDir;
+    Boolean _rootOpenFailed;
+    int _rootOpenErrno;
     CFIndex _level;
-    DIR* _dirp;
-    struct dirent _entry;
-    CFStringRef _path;
+    struct __CFURLEnumFrame *_top;
+    char *_pendingDirPath;
+    CFURLRef _currentURL;
 };
 
 static CFTypeID __kCFURLEnumeratorTypeID = _kCFRuntimeNotATypeID;
 
+static void __CFURLEnumPopFrame(struct __CFURLEnumerator *ref) {
+    struct __CFURLEnumFrame *f = ref->_top;
+    if (!f)
+        return;
+    ref->_top = f->parent;
+    if (f->dirp)
+        closedir(f->dirp);
+    free(f->path);
+    free(f);
+}
+
+static Boolean __CFURLEnumPushFrame(struct __CFURLEnumerator *ref,
+                                    const char *path,
+                                    CFIndex level) {
+    DIR *dirp = opendir(path);
+    if (!dirp)
+        return false;
+    struct __CFURLEnumFrame *f = calloc(1, sizeof(*f));
+    if (!f) {
+        closedir(dirp);
+        return false;
+    }
+    f->path = strdup(path);
+    if (!f->path) {
+        closedir(dirp);
+        free(f);
+        return false;
+    }
+    f->dirp = dirp;
+    f->level = level;
+    f->parent = ref->_top;
+    ref->_top = f;
+    return true;
+}
+
 static void __CFURLEnumeratorDeallocate(CFTypeRef cf) {
-    struct __CFURLEnumerator* ref = (struct __CFURLEnumerator*)cf;
-    if (ref->_dirp) closedir(ref->_dirp);
-    if (ref->_rootURL) CFRelease(ref->_rootURL);
-    if (ref->_propertyKeys) CFRelease(ref->_propertyKeys);
-    if (ref->_path) CFRelease(ref->_path);
-    if (ref->_alloc) CFRelease(ref->_alloc);
+    struct __CFURLEnumerator *ref = (struct __CFURLEnumerator *)cf;
+    while (ref->_top)
+        __CFURLEnumPopFrame(ref);
+    free(ref->_pendingDirPath);
+    ref->_pendingDirPath = NULL;
+    if (ref->_currentURL)
+        CFRelease(ref->_currentURL);
+    if (ref->_rootURL)
+        CFRelease(ref->_rootURL);
+    if (ref->_propertyKeys)
+        CFRelease(ref->_propertyKeys);
+    if (ref->_alloc)
+        CFRelease(ref->_alloc);
 }
 
 static const CFRuntimeClass __CFURLEnumeratorClass = {
     0,
     "CFURLEnumerator",
-    NULL,      // init
-    NULL,      // copy
+    NULL, // init
+    NULL, // copy
     __CFURLEnumeratorDeallocate,
-    NULL,      // equal
-    NULL,      // hash
-    NULL,      // copyFormattingDescription
-    NULL       // copyDescription
+    NULL, // equal
+    NULL, // hash
+    NULL, // copyFormattingDescription
+    NULL  // copyDescription
 };
 
 extern CFTypeID
-CFURLEnumeratorGetTypeID()
+CFURLEnumeratorGetTypeID(void)
 {
     static dispatch_once_t initOnce;
-    dispatch_once(&initOnce, ^{ __kCFURLEnumeratorTypeID = _CFRuntimeRegisterClass(&__CFURLEnumeratorClass); });
+    dispatch_once(&initOnce, ^{
+        __kCFURLEnumeratorTypeID = _CFRuntimeRegisterClass(&__CFURLEnumeratorClass);
+    });
     return __kCFURLEnumeratorTypeID;
 }
 
@@ -79,16 +137,14 @@ CFURLEnumeratorCreateForDirectoryURL(CFAllocatorRef alloc,
                                      CFURLEnumeratorOptions option,
                                      CFArrayRef propertyKeys)
 {
-    struct __CFURLEnumerator* ref
-        = (struct __CFURLEnumerator*)_CFRuntimeCreateInstance(alloc,
-                              CFURLEnumeratorGetTypeID(),
-                              sizeof(struct __CFURLEnumerator) - sizeof(CFRuntimeBase),
-                              NULL);
+    struct __CFURLEnumerator *ref =
+        (struct __CFURLEnumerator *)_CFRuntimeCreateInstance(
+            alloc,
+            CFURLEnumeratorGetTypeID(),
+            sizeof(struct __CFURLEnumerator) - sizeof(CFRuntimeBase),
+            NULL);
     if (!ref)
         return NULL;
-
-    CFStringRef path = CFURLCopyFileSystemPath(directoryURL,
-                                               kCFURLPOSIXPathStyle);
 
     ref->_alloc = COND_RETAIN(alloc);
     ref->_options = option;
@@ -96,17 +152,28 @@ CFURLEnumeratorCreateForDirectoryURL(CFAllocatorRef alloc,
     ref->_rootURL = COND_RETAIN(directoryURL);
     ref->_mountedVolume = false;
     ref->_skipDir = false;
+    ref->_lastWasDir = false;
+    ref->_rootOpenFailed = true;
+    ref->_rootOpenErrno = ENOENT;
     ref->_level = 1;
-    memset(&ref->_entry, 0, sizeof(ref->_entry));
+    ref->_top = NULL;
+    ref->_pendingDirPath = NULL;
+    ref->_currentURL = NULL;
 
-    ref->_dirp = NULL;
-    if (path) {
+    if (directoryURL) {
         char pathbuf[PATH_MAX];
-        CFStringGetCString(path, pathbuf, PATH_MAX - 1, kCFStringEncodingUTF8);
-        ref->_path = path;
-        ref->_dirp = opendir(pathbuf);
+        if (CFURLGetFileSystemRepresentation(directoryURL, true,
+                                             (UInt8 *)pathbuf, sizeof(pathbuf))) {
+            errno = 0;
+            if (__CFURLEnumPushFrame(ref, pathbuf, 1)) {
+                ref->_rootOpenFailed = false;
+                ref->_rootOpenErrno = 0;
+            } else {
+                ref->_rootOpenErrno = errno ? errno : ENOENT;
+            }
+        }
     }
-    
+
     return (CFURLEnumeratorRef)ref;
 }
 
@@ -115,127 +182,150 @@ CFURLEnumeratorCreateForMountedVolumes(CFAllocatorRef alloc,
                                        CFURLEnumeratorOptions option,
                                        CFArrayRef propertyKeys)
 {
-    /* I'm not sure how this really works, but iterating /Volumes
-     * seems reasonable for now.
-     */
     CFURLRef dirURL;
-    struct __CFURLEnumerator* ref;
+    struct __CFURLEnumerator *ref;
 
-    const char* path = "/Volumes";
-    const int pathlen = strlen(path);
-    
+    const char *path = "/Volumes";
+    const CFIndex pathlen = (CFIndex)strlen(path);
+
     dirURL = CFURLCreateFromFileSystemRepresentation(alloc,
-                                                     path,
+                                                     (const UInt8 *)path,
                                                      pathlen,
                                                      true /* isDir */);
     if (!dirURL)
         return NULL;
 
-    ref = CFURLEnumeratorCreateForDirectoryURL(alloc,
-                                               dirURL,
-                                               option,
-                                               propertyKeys);
+    ref = (struct __CFURLEnumerator *)CFURLEnumeratorCreateForDirectoryURL(
+        alloc, dirURL, option, propertyKeys);
     CFRelease(dirURL);
     if (!ref)
         return NULL;
     ref->_mountedVolume = true;
-    
+
     return (CFURLEnumeratorRef)ref;
 }
 
 extern CFIndex
 CFURLEnumeratorGetDescendentLevel(CFURLEnumeratorRef enumerator)
 {
+    if (!enumerator)
+        return 0;
     return enumerator->_level;
 }
 
 extern void
 CFURLEnumeratorSkipDescendents(CFURLEnumeratorRef enumerator)
 {
-    if ((enumerator->_entry.d_type != DT_DIR) ||
-        !(enumerator->_options & kCFURLEnumeratorDescendRecursively))
+    if (!enumerator)
         return;
-    struct __CFURLEnumerator* ref = (struct __CFURLEnumerator*)enumerator;
+    struct __CFURLEnumerator *ref = (struct __CFURLEnumerator *)enumerator;
+    if (!ref->_lastWasDir ||
+        !(ref->_options & kCFURLEnumeratorDescendRecursively))
+        return;
     ref->_skipDir = true;
 }
 
 extern CFURLEnumeratorResult
 CFURLEnumeratorGetNextURL(CFURLEnumeratorRef enumerator,
-                          CFURLRef* url,
-                          CFErrorRef* error)
+                          CFURLRef *url,
+                          CFErrorRef *error)
 {
-    CFMutableStringRef path;
-    struct __CFURLEnumerator* ref = (struct __CFURLEnumerator*)enumerator;
+    if (url)
+        *url = NULL;
+    if (error)
+        *error = NULL;
+    if (!enumerator)
+        return kCFURLEnumeratorEnd;
 
-    /* We descend if we last returned a directory and have not been 
-     * told to skip it since the last call to this function
-     */
-    if (enumerator->_entry.d_name[0] != 0
-        && enumerator->_entry.d_type == DT_DIR
-        && (enumerator->_options & kCFURLEnumeratorDescendRecursively)
-        && !enumerator->_skipDir) {
+    struct __CFURLEnumerator *ref = (struct __CFURLEnumerator *)enumerator;
+
+    if (ref->_currentURL) {
+        CFRelease(ref->_currentURL);
+        ref->_currentURL = NULL;
+    }
+
+    if (ref->_pendingDirPath) {
+        char *sub = ref->_pendingDirPath;
+        Boolean skip = ref->_skipDir;
+        ref->_pendingDirPath = NULL;
         ref->_skipDir = false;
-
-        path = CFStringCreateMutableCopy(enumerator->_alloc,
-                                         PATH_MAX,
-                                         enumerator->_path);
-        CFStringAppendCString(path, "/", kCFStringEncodingUTF8);
-        CFStringAppendCString(path,
-                              enumerator->_entry.d_name,
-                              kCFStringEncodingUTF8);
-        char pathbuf[PATH_MAX];
-        CFStringGetCString(path, pathbuf, PATH_MAX - 1, kCFStringEncodingUTF8);
-        CFRelease(path);
-        CFURLRef subdirURL
-            = CFURLCreateFromFileSystemRepresentation(enumerator->_alloc,
-                                                      pathbuf,
-                                                      strlen(pathbuf),
-                                                      true /* isDir */);
-        if (url)
-            *url = subdirURL;
-
-        struct __CFURLEnumerator* subdir
-            = CFURLEnumeratorCreateForDirectoryURL(enumerator->_alloc,
-                                                   subdirURL,
-                                                   enumerator->_options,
-                                                   enumerator->_propertyKeys);
-        subdir->_level++;
-        return CFURLEnumeratorGetNextURL((CFURLEnumeratorRef)subdir,
-                                         url,
-                                         error);
+        ref->_lastWasDir = false;
+        if (!skip && (ref->_options & kCFURLEnumeratorDescendRecursively)) {
+            CFIndex nextLevel = ref->_top ? (ref->_top->level + 1) : 1;
+            (void)__CFURLEnumPushFrame(ref, sub, nextLevel);
+        }
+        free(sub);
     }
-    
-    if (!enumerator->_dirp)
+
+    if (ref->_rootOpenFailed) {
+        ref->_rootOpenFailed = false;
+        if (error) {
+            *error = CFErrorCreate(ref->_alloc, kCFErrorDomainPOSIX,
+                                   ref->_rootOpenErrno ? ref->_rootOpenErrno : ENOENT,
+                                   NULL);
+        }
         return kCFURLEnumeratorError;
-
-    struct dirent *d;
-    do {
-        d = readdir(enumerator->_dirp);
-        if (!d)
-            return kCFURLEnumeratorEnd;
-    } while (d->d_name[0] == '.'
-             && (d->d_name[1] == 0 || (d->d_name[1] == '.' && d->d_name[2] == 0)));
-
-    memcpy(&enumerator->_entry, d, sizeof(struct dirent));
-
-    path = CFStringCreateMutableCopy(enumerator->_alloc,
-                                     PATH_MAX,
-                                     enumerator->_path);
-    CFStringAppendCString(path, "/", kCFStringEncodingUTF8);
-    CFStringAppendCString(path,
-                          enumerator->_entry.d_name,
-                          kCFStringEncodingUTF8);    
-    
-    if (url) {
-        char pathbuf[PATH_MAX];
-        CFStringGetCString(path, pathbuf, PATH_MAX - 1, kCFStringEncodingUTF8);
-        *url = CFURLCreateFromFileSystemRepresentation(enumerator->_alloc,
-                                                       pathbuf,
-                                                       strlen(pathbuf),
-                                                       d->d_type == DT_DIR);
     }
-    CFRelease(path);
-    return kCFURLEnumeratorSuccess;
+
+    while (ref->_top) {
+        struct dirent *d = readdir(ref->_top->dirp);
+        if (!d) {
+            __CFURLEnumPopFrame(ref);
+            continue;
+        }
+        if (d->d_name[0] == '.' &&
+            (d->d_name[1] == '\0' ||
+             (d->d_name[1] == '.' && d->d_name[2] == '\0'))) {
+            continue;
+        }
+        if ((ref->_options & kCFURLEnumeratorSkipInvisibles) &&
+            d->d_name[0] == '.') {
+            continue;
+        }
+
+        const char *base = ref->_top->path;
+        size_t baseLen = strlen(base);
+        size_t nameLen = strlen(d->d_name);
+        Boolean needSlash = (baseLen == 0 || base[baseLen - 1] != '/');
+        size_t fullLen = baseLen + (needSlash ? 1 : 0) + nameLen;
+        char *fullPath = malloc(fullLen + 1);
+        if (!fullPath)
+            return kCFURLEnumeratorError;
+        memcpy(fullPath, base, baseLen);
+        size_t pos = baseLen;
+        if (needSlash)
+            fullPath[pos++] = '/';
+        memcpy(fullPath + pos, d->d_name, nameLen + 1);
+
+        Boolean isDir = false;
+        if (d->d_type == DT_DIR) {
+            isDir = true;
+        } else if (d->d_type == DT_UNKNOWN) {
+            struct stat st;
+            if (lstat(fullPath, &st) == 0 && S_ISDIR(st.st_mode))
+                isDir = true;
+        }
+
+        ref->_level = ref->_top->level;
+        ref->_lastWasDir = isDir;
+        ref->_skipDir = false;
+        if (isDir && (ref->_options & kCFURLEnumeratorDescendRecursively)) {
+            ref->_pendingDirPath = strdup(fullPath);
+        }
+
+        CFURLRef nextURL = CFURLCreateFromFileSystemRepresentation(
+            ref->_alloc, (const UInt8 *)fullPath, (CFIndex)fullLen, isDir);
+        free(fullPath);
+        if (!nextURL)
+            return kCFURLEnumeratorError;
+
+        ref->_currentURL = nextURL;
+        if (url)
+            *url = nextURL;
+        return kCFURLEnumeratorSuccess;
+    }
+
+    return kCFURLEnumeratorEnd;
 }
 
 /* deprecated from macOS 10.7 */

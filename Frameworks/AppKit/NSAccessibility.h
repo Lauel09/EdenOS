@@ -322,7 +322,9 @@ APPKIT_EXPORT NSString *const NSAccessibilityErrorCodeExceptionInfo;
 
 APPKIT_EXPORT NSString *const NSAccessibilityAnnouncementKey;
 APPKIT_EXPORT NSString *const NSAccessibilityAnnouncementRequestedNotification;
+APPKIT_EXPORT NSString *const NSAccessibilityLayoutChangedNotification;
 APPKIT_EXPORT NSString *const NSAccessibilityPriorityKey;
+APPKIT_EXPORT NSString *const NSAccessibilityRequiredAttribute;
 APPKIT_EXPORT NSString *const NSAccessibilityLevelIndicatorRole;
 APPKIT_EXPORT NSString *const NSAccessibilityMarkedMisspelledTextAttribute;
 
@@ -342,8 +344,47 @@ APPKIT_EXPORT NSString *const NSAccessibilityRoleDescription(
     NSString *role,
     NSString *subrole);
 
+APPKIT_EXPORT NSString *NSAccessibilityRoleDescriptionForUIElement(
+    id element);
+
 APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(
     id element);
+
+APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildren(
+    NSArray *originalChildren);
+
+@interface NSAccessibilityRemoteUIElement : NSObject {
+    NSData *_remoteToken;
+    void *_axUIElement;
+    pid_t _processIdentifier;
+    id _windowUIElement;
+    id _topLevelUIElement;
+    id _presenterView;
+}
+
++ (BOOL)isRemoteUIApp;
++ (void)setRemoteUIApp:(BOOL)flag;
++ (void)registerRemoteUIProcessIdentifier:(pid_t)pid;
++ (void)unregisterRemoteUIProcessIdentifier:(pid_t)pid;
++ (NSData *)remoteTokenForLocalUIElement:(id)element;
+
+- (instancetype)initWithRemoteToken:(NSData *)token;
+- (instancetype)initWithAXUIElement:(void *)element;
+- (void *)AXUIElement;
+- (pid_t)processIdentifier;
+
+@property (retain) id windowUIElement;
+@property (retain) id topLevelUIElement;
+@property (assign) id presenterView;
+
+- (BOOL)accessibilityIsIgnored;
+- (NSArray *)accessibilityAttributeNames;
+- (id)accessibilityAttributeValue:(NSString *)attribute;
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute;
+- (id)accessibilityFocusedUIElement;
+- (id)accessibilityHitTest:(NSPoint)point;
+
+@end
 
 @interface NSAccessibilityCustomAction : NSObject {
     NSString *_name;

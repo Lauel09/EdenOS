@@ -32,6 +32,7 @@ extern "C" uint64_t mach_absolute_time(void);
 #include "IOAudioDevice.h"
 #include "IOAudioEngine.h"
 #include "EdenIntelHDA_regs.h"
+#include "freebsd_hda/freebsd_hda_codec.h"
 
 #define HDA_MAX_BDL_ENTRIES   16U
 #define HDA_PERIOD_FRAMES     256U
@@ -41,18 +42,8 @@ extern "C" uint64_t mach_absolute_time(void);
 #define HDA_PLAY_STREAM_TAG   1U
 #define HDA_CAP_STREAM_TAG    2U
 
-#define HDA_MAX_WIDGETS       64U
-#define HDA_MAX_CONNS         16U
-
-struct hda_widget_node {
-    uint8_t  nid;
-    uint8_t  wtype;
-    uint32_t wcap;
-    uint32_t pinCap;
-    uint32_t cfgDefault;
-    uint8_t  connCount;
-    uint8_t  conns[HDA_MAX_CONNS];
-};
+#define HDA_MAX_WIDGETS       FREEBSD_HDA_MAX_WIDGETS
+#define HDA_MAX_CONNS         FREEBSD_HDA_MAX_CONNS
 
 static os_log_t gHdaLog = NULL;
 
@@ -117,6 +108,8 @@ private:
 
     uint16_t                  fVendorId;
     uint16_t                  fDeviceId;
+    uint32_t                  fCtrlQuirks;
+    bool                      fPendingJackPoll;
     uint8_t                   fNumIss;
     uint8_t                   fNumOss;
     uint8_t                   fPlaySdIdx;
@@ -145,8 +138,9 @@ private:
     uint8_t                   fOutPinNid;
     uint8_t                   fSecOutPinNid;
     uint8_t                   fInPinNid;
-    hda_widget_node           fWidgets[HDA_MAX_WIDGETS];
+    freebsd_hda_widget_t      fWidgets[HDA_MAX_WIDGETS];
     uint32_t                  fWidgetCount;
+    freebsd_hda_route_t       fCodecRoute;
 
     /* Dynamic period/ring geometry (256-frame periods inside 64 KiB DMA alloc) */
     uint32_t                  fBdlEntries;
@@ -205,14 +199,15 @@ private:
     bool                      resetController(void);
     bool                      setupCorbRirb(void);
     bool                      sendVerb(uint32_t verb, uint32_t *respOut);
+    static int                codecVerbBridge(void *ctx, uint32_t verb, uint32_t *respOut);
     void                      setNodePowerD0(uint8_t nid, uint32_t maxWaitMs);
     void                      unmuteWidgetAmp(uint8_t nid, uint32_t wcap, bool isOutput, uint8_t index);
     uint8_t                   readConnList(uint8_t nid, uint8_t *outConns, uint8_t maxConns);
-    const hda_widget_node    *findWidget(uint8_t nid) const;
+    const freebsd_hda_widget_t *findWidget(uint8_t nid) const;
     bool                      findWidgetPath(uint8_t startNid, uint8_t targetType, uint8_t targetNid,
                                              uint8_t *pathOut, uint32_t maxDepth, uint32_t *lenOut);
     void                      configureWidgetPath(const uint8_t *path, uint32_t len, bool isOutput);
-    void                      configureOutputPin(const hda_widget_node *pin, uint8_t *dacOut, uint16_t fmt);
+    void                      configureOutputPin(const freebsd_hda_widget_t *pin, uint8_t *dacOut, uint16_t fmt);
     bool                      probeCodecAtAddress(uint8_t cad);
     bool                      probeAndConfigCodec(void);
     bool                      allocStreams(void);
@@ -379,6 +374,8 @@ bool EdenIntelHDADevice::init(OSDictionary *properties)
     fEngine            = NULL;
     fVendorId          = 0;
     fDeviceId          = 0;
+    fCtrlQuirks        = 0;
+    fPendingJackPoll   = false;
     fNumIss            = 0;
     fNumOss            = 0;
     fPlaySdIdx         = 0;
@@ -405,6 +402,7 @@ bool EdenIntelHDADevice::init(OSDictionary *properties)
     fInPinNid          = 0;
     fWidgetCount       = 0;
     bzero(fWidgets, sizeof(fWidgets));
+    bzero(&fCodecRoute, sizeof(fCodecRoute));
 
     fSampleRate        = 48000;
     fChannels          = 2;
@@ -590,11 +588,11 @@ IOBufferMemoryDescriptor *EdenIntelHDADevice::allocDma(size_t bytes)
 
 bool EdenIntelHDADevice::resetController(void)
 {
-    bool isCavs = (fPci != NULL && hda_is_intel_cavs_device(fVendorId, fDeviceId));
+    bool isCavs = (fPci != NULL && (fCtrlQuirks & HDAC_QUIRK_CAVS_CGCTL) != 0U);
     UInt32 savedCgctl = 0;
     if (isCavs) {
         /*
-         * Intel cAVS PCH (Ice Lake 8086:34C8): disable MISCBDCGE during
+         * FreeBSD hdac.c Intel cAVS PCH quirk: disable MISCBDCGE during
          * controller reset so CRST exit and codec STATESTS enumeration
          * complete reliably, then restore after link settle.
          */
@@ -615,7 +613,7 @@ bool EdenIntelHDADevice::resetController(void)
         IODelay(100);
     }
 
-    wr32(HDA_REG_GCTL, HDA_GCTL_CRST);
+    wr32(HDA_REG_GCTL, HDA_GCTL_CRST | HDA_GCTL_UNSOL);
     bool awake = false;
     for (int i = 0; i < 1000; i++) {
         if (rd32(HDA_REG_GCTL) & HDA_GCTL_CRST) {
@@ -753,8 +751,12 @@ bool EdenIntelHDADevice::sendVerb(uint32_t verb, uint32_t *respOut)
                 fRirbRp = (uint16_t)((fRirbRp + 1U) % fRirbEntries);
                 uint64_t entry = OSSwapLittleToHostInt64(fRirb[fRirbRp]);
                 wr8(HDA_REG_RIRBSTS, HDA_RIRBSTS_RINTFL);
-                if (hda_rirb_is_unsolicited(entry))
+                if (hda_rirb_is_unsolicited(entry)) {
+                    if (freebsd_hda_unsol_is_hp_event(&fCodecRoute, fCodecAddr, entry)) {
+                        __atomic_store_n(&fPendingJackPoll, true, __ATOMIC_RELEASE);
+                    }
                     continue;
+                }
                 if (respOut)
                     *respOut = (uint32_t)(entry & 0xFFFFFFFFULL);
                 return true;
@@ -782,6 +784,12 @@ bool EdenIntelHDADevice::sendVerb(uint32_t verb, uint32_t *respOut)
         IODelay(10);
     }
     return false;
+}
+
+int EdenIntelHDADevice::codecVerbBridge(void *ctx, uint32_t verb, uint32_t *respOut)
+{
+    EdenIntelHDADevice *self = static_cast<EdenIntelHDADevice *>(ctx);
+    return (self && self->sendVerb(verb, respOut)) ? 1 : 0;
 }
 
 void EdenIntelHDADevice::setNodePowerD0(uint8_t nid, uint32_t maxWaitMs)
@@ -853,7 +861,7 @@ uint8_t EdenIntelHDADevice::readConnList(uint8_t nid, uint8_t *outConns, uint8_t
     return count;
 }
 
-const hda_widget_node *EdenIntelHDADevice::findWidget(uint8_t nid) const
+const freebsd_hda_widget_t *EdenIntelHDADevice::findWidget(uint8_t nid) const
 {
     for (uint32_t i = 0; i < fWidgetCount; i++) {
         if (fWidgets[i].nid == nid)
@@ -894,7 +902,7 @@ bool EdenIntelHDADevice::findWidgetPath(uint8_t startNid, uint8_t targetType, ui
     int foundIdx = -1;
     while (qHead < qTail) {
         int curIdx = queue[qHead++];
-        const hda_widget_node *cur = &fWidgets[curIdx];
+        const freebsd_hda_widget_t *cur = &fWidgets[curIdx];
 
         if (curIdx != startIdx) {
             bool match = (targetNid != 0) ? (cur->nid == targetNid) : (cur->wtype == targetType);
@@ -904,7 +912,7 @@ bool EdenIntelHDADevice::findWidgetPath(uint8_t startNid, uint8_t targetType, ui
             }
         }
 
-        for (uint8_t c = 0; c < cur->connCount; c++) {
+        for (uint8_t c = 0; c < cur->conn_count; c++) {
             int nxtIdx = indexOf(cur->conns[c]);
             if (nxtIdx >= 0 && !visited[nxtIdx] && qTail < HDA_MAX_WIDGETS) {
                 visited[nxtIdx] = true;
@@ -943,7 +951,7 @@ void EdenIntelHDADevice::configureWidgetPath(const uint8_t *path, uint32_t len, 
     (void)isOutput;
     for (uint32_t i = 0; i < len; i++) {
         uint8_t nid = path[i];
-        const hda_widget_node *w = findWidget(nid);
+        const freebsd_hda_widget_t *w = findWidget(nid);
         if (!w)
             continue;
 
@@ -953,12 +961,12 @@ void EdenIntelHDADevice::configureWidgetPath(const uint8_t *path, uint32_t len, 
             setNodePowerD0(nid, 0);
 
         uint8_t connIdx = 0;
-        if (i + 1 < len && w->connCount > 0) {
+        if (i + 1 < len && w->conn_count > 0) {
             uint8_t nextNid = path[i + 1];
-            for (uint8_t c = 0; c < w->connCount; c++) {
+            for (uint8_t c = 0; c < w->conn_count; c++) {
                 if (w->conns[c] == nextNid) {
                     connIdx = c;
-                    if (w->connCount > 1) {
+                    if (w->conn_count > 1) {
                         sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_SET_CONN_SEL, c), NULL);
                     }
                     break;
@@ -976,7 +984,7 @@ void EdenIntelHDADevice::configureWidgetPath(const uint8_t *path, uint32_t len, 
     }
 }
 
-void EdenIntelHDADevice::configureOutputPin(const hda_widget_node *pin, uint8_t *dacOut, uint16_t fmt)
+void EdenIntelHDADevice::configureOutputPin(const freebsd_hda_widget_t *pin, uint8_t *dacOut, uint16_t fmt)
 {
     if (!pin)
         return;
@@ -997,7 +1005,7 @@ void EdenIntelHDADevice::configureOutputPin(const hda_widget_node *pin, uint8_t 
         *dacOut = dacNid;
 
     if (dacNid != 0) {
-        const hda_widget_node *dac = findWidget(dacNid);
+        const freebsd_hda_widget_t *dac = findWidget(dacNid);
         sendVerb(hda_make_verb(fCodecAddr, dacNid, HDA_VERB_SET_CHANNEL_STREAMID,
                                (HDA_PLAY_STREAM_TAG << 4) | 0x0U), NULL);
         sendVerb(hda_make_verb(fCodecAddr, dacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
@@ -1005,12 +1013,13 @@ void EdenIntelHDADevice::configureOutputPin(const hda_widget_node *pin, uint8_t 
             unmuteWidgetAmp(dacNid, dac ? dac->wcap : 0U, true, 0);
     }
 
-    uint8_t pinCtrl = hda_pin_output_ctrl_byte(pin->cfgDefault, pin->pinCap);
-    sendVerb(hda_make_verb(fCodecAddr, pin->nid, HDA_VERB_SET_PIN_WIDGET_CTRL, pinCtrl), NULL);
+    uint8_t pinCtrl = freebsd_hda_pin_output_ctrl(pin->cfg_default, pin->pin_cap);
+    sendVerb(HDA_CMD_SET_PIN_WIDGET_CTRL(fCodecAddr, pin->nid, pinCtrl), NULL);
     if ((pin->wcap & HDA_WCAP_OUT_AMP) != 0U)
         unmuteWidgetAmp(pin->nid, pin->wcap, true, 0);
-    if (hda_pin_needs_eapd(pin->pinCap))
-        sendVerb(hda_make_verb(fCodecAddr, pin->nid, HDA_VERB_SET_EAPD_BTLENABLE, HDA_EAPD_ENABLE), NULL);
+    if (freebsd_hda_pin_needs_eapd(pin->pin_cap, fCodecRoute.quirks))
+        sendVerb(HDA_CMD_SET_EAPD_BTL_ENABLE(fCodecAddr, pin->nid,
+                                             HDA_CMD_SET_EAPD_BTL_ENABLE_EAPD), NULL);
 }
 
 bool EdenIntelHDADevice::probeCodecAtAddress(uint8_t cad)
@@ -1028,6 +1037,7 @@ bool EdenIntelHDADevice::probeCodecAtAddress(uint8_t cad)
     fInPinNid      = 0;
     fWidgetCount   = 0;
     bzero(fWidgets, sizeof(fWidgets));
+    bzero(&fCodecRoute, sizeof(fCodecRoute));
 
     uint32_t vid = 0;
     if (!sendVerb(hda_make_verb(fCodecAddr, 0, HDA_VERB_GET_PARAM, HDA_PARAM_VENDOR_ID), &vid))
@@ -1062,10 +1072,6 @@ bool EdenIntelHDADevice::probeCodecAtAddress(uint8_t cad)
     uint8_t wStart = (uint8_t)((afgNodes >> 16) & 0xFFU);
     uint8_t wCount = (uint8_t)(afgNodes & 0xFFU);
 
-    uint32_t bestOutPrio = 0;
-    uint32_t secOutPrio  = 0;
-    uint32_t bestInPrio  = 0;
-
     for (uint8_t i = 0; i < wCount && fWidgetCount < HDA_MAX_WIDGETS; i++) {
         uint8_t nid = (uint8_t)(wStart + i);
         uint32_t wcap = 0;
@@ -1074,16 +1080,16 @@ bool EdenIntelHDADevice::probeCodecAtAddress(uint8_t cad)
         uint8_t wtype = (uint8_t)((wcap >> 20) & 0x0FU);
         setNodePowerD0(nid, (wcap & HDA_WCAP_POWER) ? 10 : 0);
 
-        hda_widget_node *wn = &fWidgets[fWidgetCount++];
-        wn->nid        = nid;
-        wn->wtype      = wtype;
-        wn->wcap       = wcap;
-        wn->pinCap     = 0;
-        wn->cfgDefault = 0;
+        freebsd_hda_widget_t *wn = &fWidgets[fWidgetCount++];
+        wn->nid         = nid;
+        wn->wtype       = wtype;
+        wn->wcap        = wcap;
+        wn->pin_cap     = 0;
+        wn->cfg_default = 0;
         if (wcap & HDA_WCAP_CONN_LIST) {
-            wn->connCount = readConnList(nid, wn->conns, HDA_MAX_CONNS);
+            wn->conn_count = readConnList(nid, wn->conns, HDA_MAX_CONNS);
         } else {
-            wn->connCount = 0;
+            wn->conn_count = 0;
         }
 
         if (wtype == HDA_WIDGET_AUDIO_OUT && fDacNid == 0) {
@@ -1093,30 +1099,18 @@ bool EdenIntelHDADevice::probeCodecAtAddress(uint8_t cad)
         } else if (wtype == HDA_WIDGET_PIN_COMPLEX) {
             uint32_t cfg = 0;
             uint32_t pcap = 0;
-            sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_CONFIG_DEFAULT, 0), &cfg);
+            sendVerb(HDA_CMD_GET_CONFIGURATION_DEFAULT(fCodecAddr, nid), &cfg);
             sendVerb(hda_make_verb(fCodecAddr, nid, HDA_VERB_GET_PARAM, HDA_PARAM_PIN_CAP), &pcap);
-            wn->cfgDefault = cfg;
-            wn->pinCap     = pcap;
-
-            uint32_t outPrio = hda_pin_output_priority(cfg, pcap);
-            if (outPrio > bestOutPrio) {
-                if (fOutPinNid != 0 && bestOutPrio > secOutPrio) {
-                    fSecOutPinNid = fOutPinNid;
-                    secOutPrio    = bestOutPrio;
-                }
-                fOutPinNid  = nid;
-                bestOutPrio = outPrio;
-            } else if (outPrio > secOutPrio && nid != fOutPinNid) {
-                fSecOutPinNid = nid;
-                secOutPrio    = outPrio;
-            }
-
-            uint32_t inPrio = hda_pin_input_priority(cfg, pcap);
-            if (inPrio > bestInPrio) {
-                fInPinNid  = nid;
-                bestInPrio = inPrio;
-            }
+            wn->cfg_default = cfg;
+            wn->pin_cap     = pcap;
         }
+    }
+
+    /* Parse pin associations & quirks via ported FreeBSD hdaa_audio_as_parse() */
+    if (freebsd_hda_audio_as_parse(fWidgets, fWidgetCount, fCodecVendorId, &fCodecRoute)) {
+        fOutPinNid    = fCodecRoute.out_pin_nid;
+        fSecOutPinNid = fCodecRoute.hp_pin_nid;
+        fInPinNid     = fCodecRoute.in_pin_nid;
     }
     return true;
 }
@@ -1148,13 +1142,20 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
         }
     }
 
+    /* Apply ported FreeBSD hdaa_patch_direct() codec quirks (e.g. ALC256 COEF 0x20:0x46) */
+    int patched = freebsd_hda_patch_direct(fCodecAddr, fCodecVendorId, 0U,
+                                           &EdenIntelHDADevice::codecVerbBridge, this);
+    if (patched > 0) {
+        IOLog("EdenIntelHDA: applied FreeBSD direct codec quirk (vid=0x%08x)\n", fCodecVendorId);
+    }
+
     uint16_t fmt = hda_encode_format(fSampleRate, fChannels, fBitsPerSample);
 
-    const hda_widget_node *primPin = (fOutPinNid != 0) ? findWidget(fOutPinNid) : NULL;
+    const freebsd_hda_widget_t *primPin = (fOutPinNid != 0) ? findWidget(fOutPinNid) : NULL;
     if (primPin) {
         configureOutputPin(primPin, &fDacNid, fmt);
     } else if (fDacNid != 0) {
-        const hda_widget_node *dac = findWidget(fDacNid);
+        const freebsd_hda_widget_t *dac = findWidget(fDacNid);
         sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_CHANNEL_STREAMID,
                                (HDA_PLAY_STREAM_TAG << 4) | 0x0U), NULL);
         sendVerb(hda_make_verb(fCodecAddr, fDacNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
@@ -1163,9 +1164,16 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
     }
 
     /* Also configure secondary output pin (e.g. ALC256 Headphone alongside Speaker) */
-    const hda_widget_node *secPin = (fSecOutPinNid != 0) ? findWidget(fSecOutPinNid) : NULL;
+    const freebsd_hda_widget_t *secPin = (fSecOutPinNid != 0) ? findWidget(fSecOutPinNid) : NULL;
     if (secPin) {
         configureOutputPin(secPin, &fSecDacNid, fmt);
+    }
+
+    /* FreeBSD hdaa.c jack-sense init & initial speaker/headphone redirection */
+    if (freebsd_hda_jack_sense_init(fCodecAddr, &fCodecRoute,
+                                    &EdenIntelHDADevice::codecVerbBridge, this) > 0) {
+        IOLog("EdenIntelHDA: jack-sense enabled on HP pin=%u (plugged=%u)\n",
+              fCodecRoute.hp_pin_nid, fCodecRoute.hp_plugged);
     }
 
     /* Traverse GET_CONN_LIST graph for input path (ADC -> ... -> InPin) */
@@ -1179,7 +1187,7 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
     }
 
     if (fAdcNid != 0) {
-        const hda_widget_node *adc = findWidget(fAdcNid);
+        const freebsd_hda_widget_t *adc = findWidget(fAdcNid);
         sendVerb(hda_make_verb(fCodecAddr, fAdcNid, HDA_VERB_SET_CHANNEL_STREAMID,
                                (HDA_CAP_STREAM_TAG << 4) | 0x0U), NULL);
         sendVerb(hda_make_verb(fCodecAddr, fAdcNid, HDA_VERB_SET_STREAM_FORMAT, fmt), NULL);
@@ -1187,8 +1195,10 @@ bool EdenIntelHDADevice::probeAndConfigCodec(void)
             unmuteWidgetAmp(fAdcNid, adc ? adc->wcap : 0U, false, 0);
     }
     if (fInPinNid != 0) {
-        sendVerb(hda_make_verb(fCodecAddr, fInPinNid, HDA_VERB_SET_PIN_WIDGET_CTRL,
-                               HDA_PIN_IN_EN), NULL);
+        const freebsd_hda_widget_t *inPin = findWidget(fInPinNid);
+        uint8_t inCtrl = inPin ? freebsd_hda_pin_input_ctrl(inPin->cfg_default, inPin->pin_cap)
+                               : HDA_CMD_SET_PIN_WIDGET_CTRL_IN_ENABLE;
+        sendVerb(HDA_CMD_SET_PIN_WIDGET_CTRL(fCodecAddr, fInPinNid, inCtrl), NULL);
     }
 
     os_log(hdaLog(), "HDA codec cad=%u vid=0x%08x AFG=%u widgets=%u DAC=%u/%u OutPin=%u/%u ADC=%u InPin=%u",
@@ -1401,10 +1411,26 @@ void EdenIntelHDADevice::handleInterrupt(void)
                 capErr = true;
         }
     }
+    bool hpUnsol = __atomic_exchange_n(&fPendingJackPoll, false, __ATOMIC_ACQ_REL);
     if (intsts & (1U << 30)) {
         uint8_t rsts = rd8(HDA_REG_RIRBSTS);
         if (rsts & HDA_RIRBSTS_RINTFL)
             wr8(HDA_REG_RIRBSTS, HDA_RIRBSTS_RINTFL);
+        if (fUseCorb && fRirb != NULL && fRirbEntries > 0) {
+            uint16_t rirbWp = (uint16_t)((rd16(HDA_REG_RIRBWP) & 0xFFU) % fRirbEntries);
+            while (rirbWp != fRirbRp) {
+                fRirbRp = (uint16_t)((fRirbRp + 1U) % fRirbEntries);
+                uint64_t entry = OSSwapLittleToHostInt64(fRirb[fRirbRp]);
+                if (freebsd_hda_unsol_is_hp_event(&fCodecRoute, fCodecAddr, entry)) {
+                    hpUnsol = true;
+                }
+            }
+        }
+    }
+    if (hpUnsol) {
+        /* Safe: holding sleepable fMmioLock only (zero MMIO under fHwLock) */
+        freebsd_hda_jack_sense_poll(fCodecAddr, &fCodecRoute,
+                                    &EdenIntelHDADevice::codecVerbBridge, this);
     }
 
     if (playRun) {
@@ -1480,16 +1506,29 @@ bool EdenIntelHDADevice::initHardware(IOService *provider)
     fPci->setMemoryEnable(true);
     fPci->setBusMasterEnable(true);
 
+    const freebsd_hda_ctrl_t *ctrl = freebsd_hda_find_ctrl(fVendorId, fDeviceId);
+    if (ctrl != NULL) {
+        fCtrlQuirks = ctrl->quirks;
+        IOLog("EdenIntelHDA: matched FreeBSD controller %s (quirks=0x%x)\n",
+              ctrl->desc, fCtrlQuirks);
+    } else if (fVendorId == HDA_PCI_VENDOR_INTEL) {
+        fCtrlQuirks = HDAC_QUIRK_TCSEL_ZERO | HDAC_QUIRK_SNOOP_ENABLE;
+    } else {
+        fCtrlQuirks = 0U;
+    }
+
     /*
-     * Intel PCH HDA (including Ice Lake 8086:34C8): force Traffic Class 0
+     * Apply FreeBSD hdac.c PCI config quirks: force Traffic Class 0
      * (TCSEL[2:0] = 0) and clear PCIe DEVC No-Snoop so CORB/RIRB/BDL DMA
      * remains cache-coherent with CPU memory.
      */
-    if (fVendorId == HDA_PCI_VENDOR_INTEL) {
+    if ((fCtrlQuirks & HDAC_QUIRK_TCSEL_ZERO) != 0U) {
         UInt8 tcsel = fPci->configRead8(HDA_PCI_REG_TCSEL);
         if ((tcsel & HDA_PCI_TCSEL_MASK) != 0U) {
             fPci->configWrite8(HDA_PCI_REG_TCSEL, (UInt8)(tcsel & ~HDA_PCI_TCSEL_MASK));
         }
+    }
+    if ((fCtrlQuirks & HDAC_QUIRK_SNOOP_ENABLE) != 0U) {
         UInt16 devc = fPci->configRead16(HDA_PCI_REG_DEVC);
         if (devc != 0xFFFFU && (devc & HDA_PCI_DEVC_NSNPEN) != 0U) {
             fPci->configWrite16(HDA_PCI_REG_DEVC, (UInt16)(devc & ~HDA_PCI_DEVC_NSNPEN));

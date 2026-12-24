@@ -69,9 +69,11 @@
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSButton.h>
 #import <objc/runtime.h>
+#import <CoreUI/HarmonyTheme.h>
 #import <SkyLight/SkyLight.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Onyx2D/O2Context_builtin.h>
+#include <eden/HarmonyMetrics.h>
 #include <math.h>
 
 @interface NSVisualEffectView (EdenWindowSync)
@@ -3870,10 +3872,17 @@ static void _invalidateVEVSubtree(NSView *view) {
         SLSWindowSetBackdropMaterial(_slsConnection, _slsWindowID,
                                      slMat, slApp, blur, corner, tint);
     } else {
+        float corner = 0.0f;
+        if ((_styleMask & NSTitledWindowMask) != 0 && _styleMask != NSBorderlessWindowMask) {
+            CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+            double winRadius = HM_CORNER_RADIUS_WINDOW_PT;
+            CUIHarmonyThemeGetMetric(family, "windowCornerRadius", &winRadius);
+            corner = (float)winRadius;
+        }
         SLSWindowSetBackdropMaterial(_slsConnection, _slsWindowID,
                                      SLBackdropMaterialNone,
                                      SLBackdropAppearanceAuto,
-                                     0.0f, 0.0f, 0.0f);
+                                     0.0f, corner, 0.0f);
         SLSSetWindowOpacity(_slsConnection, _slsWindowID, _isOpaque ? true : false);
     }
 }

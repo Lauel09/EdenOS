@@ -244,7 +244,7 @@ static const char kEdenThemeFrameControlHoverKey = 0;
         : CUIHarmonyAppearanceLight;
     CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
 
-    double winRadius = NSWindowCornerRadius;
+    double winRadius = HM_CORNER_RADIUS_WINDOW_PT;
     double titleFontSize = 13.0;
     double borderW = 1.0;
     CUIHarmonyThemeGetMetric(family, "windowCornerRadius", &winRadius);
@@ -292,6 +292,12 @@ static const char kEdenThemeFrameControlHoverKey = 0;
         O2ContextFillRect(_context, NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
                                                _frame.size.width, (CGFloat)fmax(borderW, 1.0)));
     } else {
+        /* Clear outer titlebar corners to transparent premultiplied 0x00000000
+         * before clipping to the rounded rect so redraws leave no stale pixels. */
+        NSRect titleClearRect = NSIntersectionRect(rect, titleBarRect);
+        if (!NSIsEmptyRect(titleClearRect))
+            O2ContextClearRect(_context, titleClearRect);
+
         /* Harmony opaque titlebar surface with rounded top corners */
         O2ContextSaveGState(_context);
         O2ContextBeginPath(_context);

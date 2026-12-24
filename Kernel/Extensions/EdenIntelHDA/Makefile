@@ -11,7 +11,9 @@ BUNDLE_VERSION = 1.0.0
 
 CXXSTD = gnu++11
 
-SRCS = EdenIntelHDA.cpp
+.PATH: ${.CURDIR}/freebsd_hda
+
+SRCS = EdenIntelHDA.cpp freebsd_hda_codec.c
 
 CFLAGS = -Wno-implicit-int-conversion \
 	-Wno-sign-conversion \
@@ -19,6 +21,7 @@ CFLAGS = -Wno-implicit-int-conversion \
 	-Wno-incompatible-library-redeclaration \
 	-Wno-undef-prefix \
 	-I${.CURDIR} \
+	-I${.CURDIR}/freebsd_hda \
 	-I${.CURDIR:H}/IOAudioFamily \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR}/../../xnu/iokit \

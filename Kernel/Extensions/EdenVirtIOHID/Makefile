@@ -42,3 +42,7 @@ LDFLAGS += --target=aarch64-apple-darwin19
 .endif
 
 .include <rvn.kext.mk>
+
+# Explicit header dependency so edits to EdenVirtIOHIDScroll.h always recompile
+# EdenVirtIOHID.o and restage EdenVirtIOHID.kext on incremental bmake builds.
+EdenVirtIOHID.o: ${.CURDIR}/EdenVirtIOHIDScroll.h

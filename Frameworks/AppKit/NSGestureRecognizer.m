@@ -159,3 +159,114 @@ static char kEdenGestureRecognizersKey;
 }
 
 @end
+
+@implementation NSMagnificationGestureRecognizer
+
+- (instancetype)initWithTarget:(id)target action:(SEL)action {
+    self = [super initWithTarget:target action:action];
+    if (self != nil) {
+        _magnification = 0.0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self != nil) {
+        _magnification = 0.0;
+    }
+    return self;
+}
+
+- (void)reset {
+    [super reset];
+    _magnification = 0.0;
+}
+
+- (CGFloat)magnification {
+    return _magnification;
+}
+
+- (void)setMagnification:(CGFloat)magnification {
+    _magnification = magnification;
+}
+
+@end
+
+@implementation NSPressGestureRecognizer
+
+- (instancetype)initWithTarget:(id)target action:(SEL)action {
+    self = [super initWithTarget:target action:action];
+    if (self != nil) {
+        _buttonMask = 0x1;
+        _minimumPressDuration = 0.5;
+        _allowableMovement = 5.0;
+        _numberOfTouchesRequired = 1;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self != nil) {
+        _buttonMask = 0x1;
+        _minimumPressDuration = 0.5;
+        _allowableMovement = 5.0;
+        _numberOfTouchesRequired = 1;
+        if ([coder allowsKeyedCoding]) {
+            if ([coder containsValueForKey:@"NSButtonMask"])
+                _buttonMask = (NSUInteger)[coder decodeIntegerForKey:@"NSButtonMask"];
+            if ([coder containsValueForKey:@"NSMinimumPressDuration"])
+                _minimumPressDuration = [coder decodeDoubleForKey:@"NSMinimumPressDuration"];
+            if ([coder containsValueForKey:@"NSAllowableMovement"])
+                _allowableMovement = (CGFloat)[coder decodeDoubleForKey:@"NSAllowableMovement"];
+            if ([coder containsValueForKey:@"NSNumberOfTouchesRequired"])
+                _numberOfTouchesRequired = [coder decodeIntegerForKey:@"NSNumberOfTouchesRequired"];
+        }
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeInteger:(NSInteger)_buttonMask forKey:@"NSButtonMask"];
+        [coder encodeDouble:_minimumPressDuration forKey:@"NSMinimumPressDuration"];
+        [coder encodeDouble:(double)_allowableMovement forKey:@"NSAllowableMovement"];
+        [coder encodeInteger:_numberOfTouchesRequired forKey:@"NSNumberOfTouchesRequired"];
+    }
+}
+
+- (NSUInteger)buttonMask {
+    return _buttonMask;
+}
+
+- (void)setButtonMask:(NSUInteger)buttonMask {
+    _buttonMask = buttonMask;
+}
+
+- (NSTimeInterval)minimumPressDuration {
+    return _minimumPressDuration;
+}
+
+- (void)setMinimumPressDuration:(NSTimeInterval)minimumPressDuration {
+    _minimumPressDuration = minimumPressDuration;
+}
+
+- (CGFloat)allowableMovement {
+    return _allowableMovement;
+}
+
+- (void)setAllowableMovement:(CGFloat)allowableMovement {
+    _allowableMovement = allowableMovement;
+}
+
+- (NSInteger)numberOfTouchesRequired {
+    return _numberOfTouchesRequired;
+}
+
+- (void)setNumberOfTouchesRequired:(NSInteger)numberOfTouchesRequired {
+    _numberOfTouchesRequired = numberOfTouchesRequired;
+}
+
+@end

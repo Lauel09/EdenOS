@@ -4,9 +4,11 @@
  * appearance properties with toolbar height/layout integration.
  */
 
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow+ToolbarStyle.h>
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbarView.h>
+#import <Foundation/NSUserDefaults.h>
 #import <objc/runtime.h>
 
 @interface NSWindow (NSToolbarStylePrivate)
@@ -114,6 +116,72 @@ static const char kEdenWindowToolbarStyleStateKey = 0;
         state->titlebarSeparatorStyle = style;
         [self _edenNotifyToolbarStyleChanged];
     }
+}
+
+- (NSRect)contentLayoutRect {
+    NSRect f = [self frame];
+    NSRect localFrame = NSMakeRect(0.0, 0.0, f.size.width, f.size.height);
+    NSUInteger styleMask = [self styleMask];
+    NSUInteger nonFullMask = styleMask & ~NSWindowStyleMaskFullSizeContentView;
+    NSRect r = [[self class] contentRectForFrameRect:localFrame styleMask:nonFullMask];
+    if ((styleMask & NSWindowStyleMaskFullSizeContentView) != 0) {
+        CGFloat titlebarH = localFrame.size.height - r.size.height;
+        NSView *cv = [self contentView];
+        if (cv != nil) {
+            NSRect cb = [cv bounds];
+            r = NSMakeRect(0.0, 0.0, cb.size.width, cb.size.height);
+            if (titlebarH > 0.0 && r.size.height > titlebarH) {
+                r.size.height -= titlebarH;
+            }
+        }
+    }
+    NSToolbar *tb = [self toolbar];
+    if (tb != nil && [tb isVisible]) {
+        CGFloat tbH = [tb visibleHeight];
+        if (tbH > 0.0 && r.size.height > tbH) {
+            r.size.height -= tbH;
+        }
+    }
+    if (r.size.width < 0.0) {
+        r.size.width = 0.0;
+    }
+    if (r.size.height < 0.0) {
+        r.size.height = 0.0;
+    }
+    return r;
+}
+
+@end
+
+static BOOL gEdenAllowsAutomaticWindowTabbing = YES;
+
+@implementation NSWindow (AutomaticWindowTabbing)
+
++ (BOOL)allowsAutomaticWindowTabbing {
+    return gEdenAllowsAutomaticWindowTabbing;
+}
+
++ (void)setAllowsAutomaticWindowTabbing:(BOOL)flag {
+    gEdenAllowsAutomaticWindowTabbing = flag ? YES : NO;
+}
+
++ (NSWindowUserTabbingPreference)userTabbingPreference {
+    NSString *mode = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleWindowTabbingMode"];
+    if ([mode isEqualToString:@"always"]) {
+        return NSWindowUserTabbingPreferenceAlways;
+    }
+    if ([mode isEqualToString:@"manual"]) {
+        return NSWindowUserTabbingPreferenceManual;
+    }
+    return NSWindowUserTabbingPreferenceInFullScreen;
+}
+
+@end
+
+@implementation NSApplication (EdenModalStatus)
+
+- (BOOL)_isRunningAppModal {
+    return [self modalWindow] != nil;
 }
 
 @end

@@ -238,7 +238,6 @@ SRCS = \
     NSTextView.subproj/NSRulerMarker+NSTextExtensions.m \
     NSTextView.subproj/NSSecureLayoutManager.m \
     NSTextView.subproj/NSSecureTextView.m \
-    NSTextView.subproj/NSTextContainer.m \
     NSTextView.subproj/NSTextStorage.m \
     NSTextView.subproj/NSTextStorage_concrete.m \
     NSTextView.subproj/NSTextTab.m \

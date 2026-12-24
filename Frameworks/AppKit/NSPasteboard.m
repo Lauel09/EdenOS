@@ -68,6 +68,7 @@ NSString * const NSRulerPboard=@"NSRulerPboard";
 
 NSPasteboardName const NSPasteboardNameDrag = @"Apple CFPasteboard drag";
 NSPasteboardName const NSPasteboardNameFind = @"Apple CFPasteboard find";
+NSPasteboardName const NSPasteboardNameFont = @"Apple CFPasteboard font";
 NSPasteboardName const NSPasteboardNameGeneral = @"Apple CFPasteboard general";
 NSPasteboardReadingOptionKey const NSPasteboardURLReadingFileURLsOnlyKey = @"NSPasteboardURLReadingFileURLsOnlyKey";
 
@@ -320,7 +321,7 @@ static NSString *_edenCanonicalBoardName(NSString *name) {
         [name isEqualToString:@"Apple CFPasteboard find"]) {
         return @"com.apple.pasteboard.find";
     }
-    if ([name isEqualToString:NSFontPboard])
+    if ([name isEqualToString:NSFontPboard] || [name isEqualToString:NSPasteboardNameFont])
         return @"com.apple.pasteboard.font";
     if ([name isEqualToString:NSRulerPboard])
         return @"com.apple.pasteboard.ruler";

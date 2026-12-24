@@ -11,6 +11,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSClipView, NSScroller, NSColor, NSRulerView;
 
+APPKIT_EXPORT NSString *const NSScrollViewWillStartLiveScrollNotification;
+APPKIT_EXPORT NSString *const NSScrollViewDidLiveScrollNotification;
+APPKIT_EXPORT NSString *const NSScrollViewDidEndLiveScrollNotification;
+
 typedef NS_ENUM(NSInteger, NSScrollElasticity) {
     NSScrollElasticityAutomatic = 0,
     NSScrollElasticityNone = 1,

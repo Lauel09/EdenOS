@@ -23,6 +23,7 @@ APPKIT_EXPORT NSString *const NSOutlineViewColumnDidResizeNotification;
 
 APPKIT_EXPORT NSString *const NSOutlineViewSelectionDidChangeNotification;
 APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
+APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
 
 @protocol NSOutlineViewDataSource;
 @protocol NSOutlineViewDelegate;

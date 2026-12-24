@@ -7,6 +7,7 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSAccessibility.h>
+#import <objc/runtime.h>
 
 extern void _NSAccessibilityServerPostNotification(id element, NSString *notification);
 
@@ -331,7 +332,9 @@ NSString * const NSAccessibilityErrorCodeExceptionInfo = @"NSAccessibilityErrorC
 
 NSString * const NSAccessibilityAnnouncementKey = @"AXAnnouncementKey";
 NSString * const NSAccessibilityAnnouncementRequestedNotification = @"AXAnnouncementRequested";
+NSString * const NSAccessibilityLayoutChangedNotification = @"AXLayoutChanged";
 NSString * const NSAccessibilityPriorityKey = @"AXPriorityKey";
+NSString * const NSAccessibilityRequiredAttribute = @"AXRequired";
 NSString * const NSAccessibilityLevelIndicatorRole = @"AXLevelIndicator";
 NSString * const NSAccessibilityMarkedMisspelledTextAttribute = @"AXMarkedMisspelled";
 
@@ -368,7 +371,10 @@ NSString *const NSAccessibilityRoleDescription(NSString *role, NSString *subrole
         if ([subrole isEqualToString:NSAccessibilityStandardWindowSubrole]) return @"standard window";
         return @"window";
     }
-    if ([role isEqualToString:NSAccessibilityButtonRole]) return @"button";
+    if ([role isEqualToString:NSAccessibilityButtonRole]) {
+        if ([subrole isEqualToString:NSAccessibilityCloseButtonSubrole]) return @"close button";
+        return @"button";
+    }
     if ([role isEqualToString:NSAccessibilityCheckBoxRole]) return @"check box";
     if ([role isEqualToString:NSAccessibilityRadioButtonRole]) return @"radio button";
     if ([role isEqualToString:NSAccessibilityTextFieldRole]) {
@@ -391,6 +397,40 @@ NSString *const NSAccessibilityRoleDescription(NSString *role, NSString *subrole
     return role;
 }
 
+NSString *NSAccessibilityRoleDescriptionForUIElement(id element) {
+    if (element == nil) {
+        return nil;
+    }
+    id role = nil;
+    id subrole = nil;
+    if ([element respondsToSelector:@selector(accessibilityRole)]) {
+        role = [element performSelector:@selector(accessibilityRole)];
+    }
+    if ([element respondsToSelector:@selector(accessibilitySubrole)]) {
+        subrole = [element performSelector:@selector(accessibilitySubrole)];
+    }
+    if (role == nil && [element respondsToSelector:@selector(accessibilityAttributeValue:)]) {
+        BOOL hasRoleAttr = YES;
+        BOOL hasSubroleAttr = YES;
+        if ([element respondsToSelector:@selector(accessibilityAttributeNames)]) {
+            NSArray *names = [element accessibilityAttributeNames];
+            hasRoleAttr = [names containsObject:NSAccessibilityRoleAttribute];
+            hasSubroleAttr = [names containsObject:NSAccessibilitySubroleAttribute];
+        }
+        if (hasRoleAttr) {
+            role = [element accessibilityAttributeValue:NSAccessibilityRoleAttribute];
+        }
+        if (subrole == nil && hasSubroleAttr) {
+            subrole = [element accessibilityAttributeValue:NSAccessibilitySubroleAttribute];
+        }
+    }
+    if (![role isKindOfClass:[NSString class]] || [(NSString *)role length] == 0) {
+        return nil;
+    }
+    NSString *subroleStr = [subrole isKindOfClass:[NSString class]] ? (NSString *)subrole : nil;
+    return NSAccessibilityRoleDescription((NSString *)role, subroleStr);
+}
+
 id NSAccessibilityUnignoredAncestor(id element) {
     id cur = element;
     int depth = 0;
@@ -409,6 +449,146 @@ id NSAccessibilityUnignoredAncestor(id element) {
     }
     return nil;
 }
+
+NSArray *NSAccessibilityUnignoredChildren(NSArray *originalChildren) {
+    if (originalChildren == nil || [originalChildren count] == 0) {
+        return [NSArray array];
+    }
+    IMP baseIgnoredImp = [NSObject instancesRespondToSelector:@selector(accessibilityIsIgnored)]
+        ? class_getMethodImplementation([NSObject class], @selector(accessibilityIsIgnored))
+        : NULL;
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity:[originalChildren count]];
+    for (id child in originalChildren) {
+        if (![child respondsToSelector:@selector(accessibilityIsIgnored)]) {
+            continue;
+        }
+        BOOL isIgnored = NO;
+        if (baseIgnoredImp != NULL &&
+            class_getMethodImplementation([child class], @selector(accessibilityIsIgnored)) == baseIgnoredImp) {
+            isIgnored = YES;
+        } else {
+            isIgnored = [child accessibilityIsIgnored];
+        }
+        if (!isIgnored) {
+            [result addObject:child];
+        } else if ([child respondsToSelector:@selector(accessibilityAttributeNames)] &&
+                   [[child accessibilityAttributeNames] containsObject:NSAccessibilityChildrenAttribute] &&
+                   [child respondsToSelector:@selector(accessibilityAttributeValue:)]) {
+            id subchildren = [child accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
+            if ([subchildren isKindOfClass:[NSArray class]]) {
+                [result addObjectsFromArray:(NSArray *)subchildren];
+            }
+        }
+    }
+    return [NSArray arrayWithArray:result];
+}
+
+static BOOL g_edenRemoteUIApp = NO;
+
+@implementation NSAccessibilityRemoteUIElement
+
+@synthesize windowUIElement = _windowUIElement;
+@synthesize topLevelUIElement = _topLevelUIElement;
+@synthesize presenterView = _presenterView;
+
++ (BOOL)isRemoteUIApp {
+    return g_edenRemoteUIApp;
+}
+
++ (void)setRemoteUIApp:(BOOL)flag {
+    g_edenRemoteUIApp = flag ? YES : NO;
+}
+
++ (void)registerRemoteUIProcessIdentifier:(pid_t)pid {
+    (void)pid;
+}
+
++ (void)unregisterRemoteUIProcessIdentifier:(pid_t)pid {
+    (void)pid;
+}
+
++ (NSData *)remoteTokenForLocalUIElement:(id)element {
+    (void)element;
+    return nil;
+}
+
+- (instancetype)initWithRemoteToken:(NSData *)token {
+    self = [super init];
+    if (self != nil) {
+        _remoteToken = [token copy];
+        _axUIElement = NULL;
+        _processIdentifier = 0;
+        _windowUIElement = nil;
+        _topLevelUIElement = nil;
+        _presenterView = nil;
+    }
+    return self;
+}
+
+- (instancetype)initWithAXUIElement:(void *)element {
+    self = [super init];
+    if (self != nil) {
+        _remoteToken = nil;
+        _axUIElement = element;
+        _processIdentifier = 0;
+        _windowUIElement = nil;
+        _topLevelUIElement = nil;
+        _presenterView = nil;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_remoteToken release];
+    [_windowUIElement release];
+    [_topLevelUIElement release];
+    [super dealloc];
+}
+
+- (void *)AXUIElement {
+    return _axUIElement;
+}
+
+- (pid_t)processIdentifier {
+    return _processIdentifier;
+}
+
+- (BOOL)accessibilityIsIgnored {
+    return NO;
+}
+
+- (NSArray *)accessibilityAttributeNames {
+    return [NSArray arrayWithObjects:
+        NSAccessibilityWindowAttribute,
+        NSAccessibilityTopLevelUIElementAttribute,
+        nil];
+}
+
+- (id)accessibilityAttributeValue:(NSString *)attribute {
+    if ([attribute isEqualToString:NSAccessibilityWindowAttribute]) {
+        return _windowUIElement;
+    }
+    if ([attribute isEqualToString:NSAccessibilityTopLevelUIElementAttribute]) {
+        return _topLevelUIElement;
+    }
+    return nil;
+}
+
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute {
+    (void)attribute;
+    return NO;
+}
+
+- (id)accessibilityFocusedUIElement {
+    return nil;
+}
+
+- (id)accessibilityHitTest:(NSPoint)point {
+    (void)point;
+    return nil;
+}
+
+@end
 
 @implementation NSAccessibilityCustomAction
 

@@ -20,6 +20,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)_performWithSource:(id)source sender:(id)sender;
 @end
 
+NSString *const NSWindowDidChangeBackingPropertiesNotification = @"NSWindowDidChangeBackingPropertiesNotification";
+NSString *const NSWindowWillBeginSheetNotification = @"NSWindowWillBeginSheetNotification";
+NSString *const NSWindowDidEndSheetNotification = @"NSWindowDidEndSheetNotification";
+
 static char kWCContentViewControllerKey;
 static char kWCStoryboardKey;
 static char kWCSegueTemplatesKey;

@@ -13,5 +13,19 @@
 @property BOOL titlebarAppearsTransparent;
 @property NSWindowTitleVisibility titleVisibility;
 @property NSTitlebarSeparatorStyle titlebarSeparatorStyle;
+@property (readonly) NSRect contentLayoutRect;
+
+@end
+
+typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
+    NSWindowUserTabbingPreferenceManual = 0,
+    NSWindowUserTabbingPreferenceAlways = 1,
+    NSWindowUserTabbingPreferenceInFullScreen = 2
+};
+
+@interface NSWindow (AutomaticWindowTabbing)
+
+@property (class) BOOL allowsAutomaticWindowTabbing;
+@property (class, readonly) NSWindowUserTabbingPreference userTabbingPreference;
 
 @end

@@ -10,10 +10,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSFontDescriptor.h>
 
-@class NSImageRep, NSColor;
+@class NSImageRep, NSColor, CIImage;
 
 typedef NSString *NSImageName;
+typedef NSString *NSImageHintKey;
 
+APPKIT_EXPORT NSString *const NSImageCurrentFrame;
+APPKIT_EXPORT NSString *const NSImageCurrentFrameDuration;
+APPKIT_EXPORT NSString *const NSImageFrameCount;
+APPKIT_EXPORT NSImageHintKey const NSImageHintCTM;
+APPKIT_EXPORT NSImageHintKey const NSImageHintInterpolation;
+
+APPKIT_EXPORT NSImageName const NSImageNameAddTemplate;
+APPKIT_EXPORT NSImageName const NSImageNameFollowLinkFreestandingTemplate;
+APPKIT_EXPORT NSImageName const NSImageNameLockLockedTemplate;
+APPKIT_EXPORT NSImageName const NSImageNameLockUnlockedTemplate;
+APPKIT_EXPORT NSImageName const NSImageNameMenuOnStateTemplate;
+APPKIT_EXPORT NSImageName const NSImageNameRemoveTemplate;
 APPKIT_EXPORT NSImageName const NSImageNameStopProgressTemplate;
 APPKIT_EXPORT NSImageName const NSImageNameAdvanced;
 APPKIT_EXPORT NSImageName const NSImageNameApplicationIcon;
@@ -189,6 +202,16 @@ typedef NSInteger NSImageSymbolScale;
 
 - (void)drawAtPoint:(NSPoint)point fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction;
 - (void)drawInRect:(NSRect)rect fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction;
+
+@end
+
+@interface NSCIImageRep : NSImageRep {
+    CIImage *_ciImage;
+}
+
++ (instancetype)imageRepWithCIImage:(CIImage *)image;
+- (instancetype)initWithCIImage:(CIImage *)image;
+- (CIImage *)CIImage;
 
 @end
 

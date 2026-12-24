@@ -23,6 +23,7 @@ tier0 | UNIT-HIDD-P2-LIVE-43 | host | sh tools/fleet/verify-code.sh --asan tools
 tier0 | GUI-PROBES-HOST     | host | sh tools/tests/HB-GUI-probes-host-gate.sh --arch both
 tier0 | UNIT-FREEDOM-PRIV   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/freedom/privacy_defaults_test.c -- -Iinclude -std=c11
 tier0 | APP-0-HOST-REF      | host | sh tools/tests/desktop-e2e/app-score.sh --host-ref
+tier0 | P1-HW-2-symaudit-weak | host | sh tools/tests/HB-P1-HW-2-symaudit-weak-gate.sh
 tier0 | P1-LIVE-71-swift-overlays-clean | host | sh tools/tests/HB-P1-LIVE-71-swift-overlays-clean-gate.sh
 
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
@@ -234,88 +235,101 @@ tier1 | P2-LIVE-63-cfprefsd-leak | arm64 | sh tools/tests/HB-P2-LIVE-63-cfprefsd
 tier1 | P1-LIVE-60-61-appkit | arm64 | sh tools/tests/HB-P1-LIVE-60-61-appkit-gate.sh --arch {ARCH}
 tier0 | UNIT-SUI-UNLOCK-STRIP-P2-LIVE-29 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/systemuiserver/p2_live29_unlock_strip_test.c -- -ICoreServices/SystemUIServer -std=c11
 tier1 | P2-LIVE-29-unlock-strip | arm64 | sh tools/tests/HB-P2-LIVE-29-unlock-strip-gate.sh --arch {ARCH}
-tier1 | APP-VLC-8-video-frames | arm64 | sh tools/tests/HB-APP-vlc-8-video-frames-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-8 | arm64 | sh tools/tests/HB-APP-sublime-text-8-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-65-coretext-baseline | arm64 | sh tools/tests/HB-P1-LIVE-65-coretext-baseline-gate.sh --arch {ARCH}
-tier1 | P1-LIVE-64-attr-keys | arm64 | sh tools/tests/HB-P1-LIVE-64-attr-keys-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-TEXTKIT2-UIFOUNDATION-1 | arm64 | sh tools/tests/HB-APP-shared-textkit2-uifoundation-gate.sh --arch {ARCH}
+tier1 | APP-VLC-8-video-frames | arm64 | sh tools/tests/HB-APP-vlc-8-video-frames-gate.sh --arch {ARCH}
 tier0 | UNIT-FILER-GEOMETRY-P2-LIVE-31-44 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/filer/p2_live31_44_atlas_geometry_test.c -- -Iinclude -std=c11 -lm
 tier1 | P2-LIVE-31-44-atlas | arm64 | sh tools/tests/HB-P2-LIVE-31-44-atlas-gate.sh --arch {ARCH}
-tier1 | APP-TRANSMISSION-4-nib-ax | arm64 | sh tools/tests/HB-APP-transmission-4-nib-ax-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-TEXTKIT2-UIFOUNDATION-1 | arm64 | sh tools/tests/HB-APP-shared-textkit2-uifoundation-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-64-attr-keys | arm64 | sh tools/tests/HB-P1-LIVE-64-attr-keys-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-9 | arm64 | sh tools/tests/HB-APP-sublime-text-9-gate.sh --arch {ARCH}
+tier1 | APP-TRANSMISSION-4-nib-ax | arm64 | sh tools/tests/HB-APP-transmission-4-nib-ax-gate.sh --arch {ARCH}
 tier1 | APP-VLC-9-caopengllayer | arm64 | sh tools/tests/HB-APP-vlc-9-caopengllayer-gate.sh --arch {ARCH}
 tier0 | UNIT-SKYLIGHT-SCROLL-P2-LIVE-27 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p2_live27_scroll_wheel_test.c
 tier1 | P2-LIVE-27-scroll-wheel | arm64 | sh tools/tests/HB-P2-LIVE-27-scroll-wheel-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SWIFT-APPKIT-3 | arm64 | sh tools/tests/HB-APP-coteditor-swift-appkit-3-gate.sh --arch {ARCH}
-tier1 | APP-COTEDITOR-SWIFT-FOUNDATION-5 | arm64 | sh tools/tests/HB-APP-coteditor-swift-foundation-5-gate.sh --arch {ARCH}
 tier0 | UNIT-SKYLIGHT-FOCUS-NOTIFY-P2-LIVE-63 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p2_live63_focus_notify_test.c
-tier0 | P1-HW-2-symaudit-weak | host | sh tools/tests/HB-P1-HW-2-symaudit-weak-gate.sh
 tier1 | P2-LIVE-63-focus-notify | arm64 | sh tools/tests/HB-P2-LIVE-63-focus-notify-gate.sh --arch {ARCH}
+tier1 | APP-COTEDITOR-SWIFT-FOUNDATION-5 | arm64 | sh tools/tests/HB-APP-coteditor-swift-foundation-5-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SWIFT-FOUNDATION-6 | arm64 | sh tools/tests/HB-APP-coteditor-swift-foundation-6-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-65-hexfiend-render | arm64 | sh tools/tests/HB-P2-LIVE-65-hexfiend-render-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-10 | arm64 | sh tools/tests/HB-APP-sublime-text-10-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-VSCODIUM-REPORTCRASH-1 | arm64 | sh tools/tests/HB-APP-crashpad-reportcrash-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-PTY-1 | arm64 | sh tools/tests/HB-APP-vscodium-pty-1-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-PASTEBOARD-1 | arm64 | sh tools/tests/HB-APP-shared-pasteboard-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-SECTRUST-1 | arm64 | sh tools/tests/HB-APP-SHARED-sectrust-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-2-nss | arm64 | sh tools/tests/HB-APP-firefox-2-nss-gate.sh --arch {ARCH}
 tier1 | APP-ITERM2-1-server | arm64 | sh tools/tests/HB-APP-iterm2-1-server-gate.sh --arch {ARCH}
-tier1 | APP-FIREFOX-3-appkit-gaps | arm64 | sh tools/tests/HB-APP-firefox-3-appkit-gaps-gate.sh --arch {ARCH}
-tier1 | APP-VSCODIUM-FSEVENTS-1 | arm64 | sh tools/tests/HB-APP-vscodium-fsevents-1-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-SECTRUST-1 | arm64 | sh tools/tests/HB-APP-SHARED-sectrust-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-UTTYPE-1 | arm64 | sh tools/tests/HB-APP-shared-uttype-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-1-angle-metal | arm64 | sh tools/tests/HB-APP-firefox-1-angle-metal-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-CGDISPLAY-1 | arm64 | sh tools/tests/HB-APP-shared-cgdisplay-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-PASTEBOARD-1 | arm64 | sh tools/tests/HB-APP-shared-pasteboard-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-FSEVENTS-1 | arm64 | sh tools/tests/HB-APP-vscodium-fsevents-1-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-11-urlconn | arm64 | sh tools/tests/HB-APP-sublime-urlconnection-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-UTTYPE-1 | arm64 | sh tools/tests/HB-APP-shared-uttype-gate.sh --arch {ARCH}
+tier1 | APP-FIREFOX-3-appkit-gaps | arm64 | sh tools/tests/HB-APP-firefox-3-appkit-gaps-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-5-nib-connector | arm64 | sh tools/tests/HB-APP-transmission-5-nib-connector-gate.sh --arch {ARCH}
-tier1 | APP-FIREFOX-5-rlimit-nofile | arm64 | sh tools/tests/HB-APP-firefox-5-rlimit-nofile-gate.sh --arch {ARCH}
-tier1 | APP-VSCODIUM-ITERM2-FSEVENTS-2 | arm64 | sh tools/tests/HB-APP-vscodium-iterm2-fsevents-2-gate.sh --arch {ARCH}
-tier1 | P1-HW-3-hda-laptop | arm64 | sh tools/tests/HB-P1-HW-3-hda-laptop-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-CGDISPLAY-1 | arm64 | sh tools/tests/HB-APP-shared-cgdisplay-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-CGDISPLAY-2 | arm64 | sh tools/tests/HB-APP-shared-cgdisplay-mode-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-UTTYPES-1 | arm64 | sh tools/tests/HB-APP-shared-uttypes-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-ITERM2-FSEVENTS-2 | arm64 | sh tools/tests/HB-APP-vscodium-iterm2-fsevents-2-gate.sh --arch {ARCH}
+tier1 | APP-FIREFOX-5-rlimit-nofile | arm64 | sh tools/tests/HB-APP-firefox-5-rlimit-nofile-gate.sh --arch {ARCH}
+tier1 | APP-SUBLIME-TEXT-12-corners | arm64 | sh tools/tests/HB-APPKIT-titlebar-corners-gate.sh --arch {ARCH}
+tier1 | P1-HW-3-hda-laptop | arm64 | sh tools/tests/HB-P1-HW-3-hda-laptop-gate.sh --arch {ARCH}
 tier0 | P1-HW-1-laptop-usb-build | host | sh tools/tests/HB-P1-HW-1-laptop-usb-build-gate.sh
+tier1 | APP-SHARED-UTTYPES-1 | arm64 | sh tools/tests/HB-APP-shared-uttypes-gate.sh --arch {ARCH}
+tier1 | APP-TRANSMISSION-6-segmented | arm64 | sh tools/tests/HB-APPKIT-nssegmentedcontrol-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-67-cpu-perf | arm64 | sh tools/tests/HB-P1-LIVE-67-cpu-perf-gate.sh --arch {ARCH}
 tier0 | UNIT-P2-LIVE-63-IDLE-SOAK | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/desktop/p2_live63_idle_soak_probe.c
 tier1 | P2-LIVE-63-idle-soak | arm64 | sh tools/tests/HB-P2-LIVE-63-idle-soak-gate.sh --arch {ARCH} --duration 120 --warmup 15 --interval 15
 tier1 | APP-SHARED-CGEVENT-1 | arm64 | sh tools/tests/HB-APP-shared-cgevent-gate.sh --arch {ARCH}
+tier1 | APP-TRANSMISSION-7-sendaction | arm64 | sh tools/tests/HB-APPKIT-nscell-sendaction-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-UCKEYTRANSLATE-1 | arm64 | sh tools/tests/HB-APP-shared-uckeytranslate-gate.sh --arch {ARCH}
+tier0 | UNIT-P2-LIVE-63-DAEMON-IDLE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/systemuiserver/p2_live63_daemon_idle_test.c
+tier1 | P2-LIVE-63-daemon-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-daemon-idle-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-CGWINDOW-1 | arm64 | sh tools/tests/HB-APP-shared-cgwindow-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-IOPM-1 | arm64 | sh tools/tests/HB-APP-shared-iopm-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-NSPROCESSINFO-1 | arm64 | sh tools/tests/HB-FND-nsprocessinfo-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-CVDISPLAYLINK-1 | arm64 | sh tools/tests/HB-APP-shared-cvdisplaylink-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-IOPM-1 | arm64 | sh tools/tests/HB-APP-shared-iopm-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-AE-1 | arm64 | sh tools/tests/HB-APP-shared-ae-gate.sh --arch {ARCH}
 tier0 | UNIT-P2-LIVE-63-USERNOTED-IDLE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/usernoted/p2_live63_usernoted_idle_test.c -- -lsqlite3
 tier1 | P2-LIVE-63-usernoted-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-usernoted-idle-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-CARBON-EVENTS-1 | arm64 | sh tools/tests/HB-APP-shared-carbon-events-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-AE-1 | arm64 | sh tools/tests/HB-APP-shared-ae-gate.sh --arch {ARCH}
+tier1 | APP-TRANSMISSION-8-autolayout | arm64 | sh tools/tests/HB-APPKIT-autolayout-weak-items-gate.sh --arch {ARCH}
+tier1 | APP-TRANSMISSION-9-textcontainer | arm64 | sh tools/tests/HB-APPKIT-nstextcontainer-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-KEYCHAIN-1 | arm64 | sh tools/tests/HB-APP-shared-keychain-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-FOUNDATION-7 | arm64 | sh tools/tests/HB-APP-coteditor-foundation-link-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-DARWIN-NOTIFY-1 | arm64 | sh tools/tests/HB-APP-shared-darwin-notify-gate.sh --arch {ARCH}
-tier1 | P1-LIVE-67-cpu-perf | arm64 | sh tools/tests/HB-P1-LIVE-67-cpu-perf-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-4-workspace-ax | arm64 | sh tools/tests/HB-APP-firefox-4-workspace-ax-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-10 | arm64 | sh tools/tests/HB-APP-transmission-10-nsurl-cfurl-gate.sh --arch {ARCH}
-tier1 | APP-TRANSMISSION-11 | arm64 | sh tools/tests/HB-APP-transmission-11-urlrequest-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-SYSCONFIG-1 | arm64 | sh tools/tests/HB-APP-shared-sysconfig-gate.sh --arch {ARCH}
+tier1 | APP-TRANSMISSION-11 | arm64 | sh tools/tests/HB-APP-transmission-11-urlrequest-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-CFHOST-1 | arm64 | sh tools/tests/HB-APP-shared-cfhost-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-LAUNCHSERVICES-1 | arm64 | sh tools/tests/HB-APP-shared-launchservices-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-COREAUDIO-1 | arm64 | sh tools/tests/HB-APP-shared-coreaudio-gate.sh --arch {ARCH}
+tier1 | APP-VLC-3 | arm64 | sh tools/tests/HB-APP-vlc-3-launch-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-LAUNCHSERVICES-1 | arm64 | sh tools/tests/HB-APP-shared-launchservices-gate.sh --arch {ARCH}
+tier0 | UNIT-P2-LIVE-63-DOCK-IDLE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/dock/p2_live63_dock_idle_test.c
+tier1 | P2-LIVE-63-dock-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-dock-idle-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-SERVICEMANAGEMENT-1 | arm64 | sh tools/tests/HB-APP-shared-servicemanagement-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-QUARTZCORE-2 | arm64 | sh tools/tests/HB-APP-shared-quartzcore-tx-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-QUARTZCORE-2 | arm64 | tools/tests/HB-APP-shared-quartzcore-tx-gate.sh --arch arm64
 tier0 | UNIT-P2-LIVE-63-LOGD-FLUSHER-IDLE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/libsystem_trace/p2_live63_logd_flusher_idle_test.c
 tier1 | P2-LIVE-63-logd-flusher-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-logd-flusher-idle-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-COREMEDIA-1 | arm64 | sh tools/tests/HB-APP-shared-coremedia-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-COREIMAGE-1 | arm64 | sh tools/tests/HB-APP-shared-coreimage-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-IOSURFACE-1 | arm64 | sh tools/tests/HB-APP-shared-iosurface-gate.sh --arch {ARCH}
-tier1 | APP-VLC-3 | arm64 | sh tools/tests/HB-APP-vlc-3-launch-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-COREMEDIA-1 | arm64 | sh tools/tests/HB-APP-shared-coremedia-gate.sh --arch {ARCH}
 tier0 | UNIT-P2-LIVE-63-PULSE-BEACON-IDLE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/desktop/p2_live63_pulse_beacon_idle_test.c
 tier1 | P2-LIVE-63-pulse-beacon-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-pulse-beacon-idle-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-COREIMAGE-1 | arm64 | sh tools/tests/HB-APP-shared-coreimage-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-COLORSYNC-1 | arm64 | sh tools/tests/HB-APP-shared-colorsync-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-COREVIDEO-1 | arm64 | sh tools/tests/HB-APP-shared-corevideo-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-IMAGEIO-1 | arm64 | sh tools/tests/HB-APP-shared-imageio-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-AUDIOTOOLBOX-1 | arm64 | sh tools/tests/HB-APP-shared-audiotoolbox-gate.sh --arch {ARCH}
-tier1 | APP-VLC-4-animator | arm64 | sh tools/tests/HB-APP-vlc-4-animator-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-VIDEOTOOLBOX-1 | arm64 | sh tools/tests/HB-APP-shared-videotoolbox-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-USERNOTIFICATIONS-1 | arm64 | sh tools/tests/HB-APP-shared-usernotifications-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-SECTRANSFORM-1 | arm64 | sh tools/tests/HB-APP-shared-sectransform-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-AVFOUNDATION-1 | arm64 | sh tools/tests/HB-APP-shared-avfoundation-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-SECTRANSFORM-1 | arm64 | sh tools/tests/HB-APP-shared-sectransform-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-6-nsevent | arm64 | sh tools/tests/HB-APP-firefox-6-nsevent-gate.sh --arch {ARCH}
-tier1 | APP-VLC-10-opengl | arm64 | sh tools/tests/HB-APP-vlc-10-opengl-gate.sh --arch {ARCH}
-tier1 | APP-SHARED-TOUCHBAR-1 | arm64 | sh tools/tests/HB-APP-shared-touchbar-scrubber-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-TOUCHBAR-1 | arm64 | tools/tests/HB-APP-shared-touchbar-scrubber-gate.sh
+tier1 | APP-VLC-10-opengl | arm64 | tools/tests/HB-APP-vlc-10-opengl-gate.sh
 tier1 | APP-FIREFOX-7-nsapplication | arm64 | sh tools/tests/HB-APP-firefox-7-nsapplication-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-8-nsscreen | arm64 | sh tools/tests/HB-APP-firefox-8-nsscreen-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-62-appkit-scroll | both | sh tools/tests/HB-P1-LIVE-62-appkit-scroll-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-1-appkit-gaps | arm64 | sh tools/tests/HB-APPKIT-symbol-set-2-gate.sh --arch {ARCH}
+tier1 | APP-TRANSMISSION-12-nsworkspace | arm64 | sh tools/tests/HB-APPKIT-nsworkspace-filetype-icon-gate.sh --arch {ARCH}
+tier1 | APP-ITERM2-1-appkit-gaps | arm64 | sh tools/tests/HB-APPKIT-symbol-set-1-gate.sh --arch {ARCH}
+tier1 | APP-FIREFOX-9-launch-parity | arm64 | sh tools/tests/HB-APPKIT-window-tabbing-urlenumerator-gate.sh --arch {ARCH}

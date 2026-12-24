@@ -79,6 +79,11 @@ SERIAL_LOG=""
 DRY_RUN=0
 PRINT_MCP_ARGS=0
 PREPARE_IMG=0
+SYSROOT_MODE="auto"
+SYSROOT_SOURCE="live"
+LAST_GOOD_GEN=""
+LAST_GOOD_COMMIT=""
+LAST_GOOD_STAMP=""
 ZOOM_TO_FIT="auto"
 COCOA_SCALING="headless"
 
@@ -121,7 +126,12 @@ Options:
   --no-audio                    Disable Intel HDA audio device
   --reuse-img                   Reuse cached disk images in --img-dir if present
   --img-dir DIR                 Directory for staged disk images
-                                (default: /tmp/eden-desktop-live/<arch>)
+                                (default: /tmp/eden-desktop-last-good/<arch> or
+                                /tmp/eden-desktop-live/<arch>)
+  --last-good                   Use atomic last-known-good snapshot
+                                (../build/last-good/<arch>/current/sysroot; default for
+                                interactive launches when present)
+  --live                        Use live ../build/sysroot-<arch> directly (bypass last-good)
   --persistent                  Write changes directly to disk image (disables -snapshot)
   --autologin                   Auto-login to desktop session (via boot-args & staged overlay)
   --interactive                 Show graphical loginwindow login screen (default)
@@ -211,6 +221,8 @@ while [ $# -gt 0 ]; do
         --reuse-img)   REUSE_IMG=1; shift ;;
         --img-dir)     [ $# -ge 2 ] || die "--img-dir requires a directory"; IMG_DIR="$2"; shift 2 ;;
         --img-dir=*)   IMG_DIR="${1#*=}"; shift ;;
+        --last-good)   SYSROOT_MODE="last-good"; shift ;;
+        --live)        SYSROOT_MODE="live"; shift ;;
         --persistent)  PERSISTENT=1; shift ;;
         --autologin)   AUTOLOGIN=1; shift ;;
         --interactive) AUTOLOGIN=0; shift ;;
@@ -235,13 +247,15 @@ done
 case "$ARCH" in
     arm64)
         MKA="arm64"
-        SYSROOT="${EDEN_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
+        ENV_SYSROOT="${EDEN_SYSROOT_ARM64:-}"
+        LIVE_SYSROOT="$BUILD/sysroot-arm64"
         QEMU_BIN="${EDEN_QEMU_ARM64:-$(probe_qemu_bin qemu-system-aarch64)}"
         FW_PATH="${EDEN_FW_ARM64:-$(probe_qemu_fw edk2-aarch64-code.fd)}"
         ;;
     amd64)
         MKA="x86_64"
-        SYSROOT="${EDEN_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
+        ENV_SYSROOT="${EDEN_SYSROOT_AMD64:-}"
+        LIVE_SYSROOT="$BUILD/sysroot-amd64"
         QEMU_BIN="${EDEN_QEMU_AMD64:-$(probe_qemu_bin qemu-system-x86_64)}"
         FW_PATH="${EDEN_FW_AMD64:-$(probe_qemu_fw edk2-x86_64-code.fd)}"
         ;;
@@ -249,6 +263,39 @@ case "$ARCH" in
         die "invalid --arch '$ARCH' (expected arm64 or amd64)"
         ;;
 esac
+
+LAST_GOOD_CUR="${EDEN_LAST_GOOD_DIR:-$BUILD/last-good}/$ARCH/current"
+LAST_GOOD_SYSROOT="$LAST_GOOD_CUR/sysroot"
+
+if [ "$SYSROOT_MODE" = "last-good" ]; then
+    [ -d "$LAST_GOOD_SYSROOT" ] || \
+        die "no last-known-good $ARCH snapshot found at $LAST_GOOD_SYSROOT (promote one via: sh tools/fleet/last-good.sh promote $ARCH)"
+    SYSROOT="$LAST_GOOD_SYSROOT"
+    SYSROOT_SOURCE="last-good"
+elif [ "$SYSROOT_MODE" = "live" ] || [ -n "$ENV_SYSROOT" ]; then
+    SYSROOT="${ENV_SYSROOT:-$LIVE_SYSROOT}"
+    SYSROOT_SOURCE="live"
+elif [ "$HEADLESS" -eq 0 ] && [ "$PREPARE_IMG" -eq 0 ] && [ "$PRINT_MCP_ARGS" -eq 0 ]; then
+    if [ -d "$LAST_GOOD_SYSROOT" ]; then
+        SYSROOT="$LAST_GOOD_SYSROOT"
+        SYSROOT_SOURCE="last-good"
+    else
+        SYSROOT="$LIVE_SYSROOT"
+        SYSROOT_SOURCE="live"
+        if [ "$DRY_RUN" -eq 0 ]; then
+            warn "no last-known-good $ARCH snapshot yet; using live sysroot (promote with: sh tools/fleet/last-good.sh promote $ARCH)"
+        fi
+    fi
+else
+    SYSROOT="$LIVE_SYSROOT"
+    SYSROOT_SOURCE="live"
+fi
+
+if [ "$SYSROOT_SOURCE" = "last-good" ]; then
+    LAST_GOOD_GEN=$(readlink "$LAST_GOOD_CUR" 2>/dev/null || printf 'current')
+    LAST_GOOD_COMMIT=$(tr -d '\r\n' < "$LAST_GOOD_CUR/commit.txt" 2>/dev/null || printf 'unknown')
+    LAST_GOOD_STAMP=$(tr -d '\r\n' < "$LAST_GOOD_CUR/timestamp.txt" 2>/dev/null || printf 'unknown')
+fi
 
 if [ -z "$CUSTOM_RES" ] && [ -z "$PRESET" ]; then
     if [ "$HIDPI" = "2" ]; then
@@ -352,12 +399,23 @@ if [ -n "$SHARE_DIR" ]; then
     fi
 fi
 
-[ -n "$IMG_DIR" ] || IMG_DIR="/tmp/eden-desktop-live/$ARCH"
+if [ -z "$IMG_DIR" ]; then
+    if [ "$SYSROOT_SOURCE" = "last-good" ]; then
+        IMG_DIR="/tmp/eden-desktop-last-good/$ARCH"
+    else
+        IMG_DIR="/tmp/eden-desktop-live/$ARCH"
+    fi
+fi
 DISK_IMG="$IMG_DIR/desktop.img"
 ESP_IMG="$IMG_DIR/desktop.esp.img"
 HFS_IMG="$IMG_DIR/desktop.hfs.img"
 MODE_STAMP="$IMG_DIR/.display-mode"
 REQ_DISPLAY_MODE="${RES_W}x${RES_H}@${HIDPI}x"
+if [ "$SYSROOT_SOURCE" = "last-good" ]; then
+    REQ_CACHE_STAMP="${REQ_DISPLAY_MODE}:${LAST_GOOD_GEN}"
+else
+    REQ_CACHE_STAMP="${REQ_DISPLAY_MODE}"
+fi
 
 # --------------------------------------------------------------------------
 # Cleanup trap (zero orphan QEMU processes, zero leftover temp dirs)
@@ -556,7 +614,12 @@ print_summary() {
     printf '  Image Dir  : %s%s\n' "$IMG_DIR" "$([ "$REUSE_IMG" -eq 1 ] && echo ' (reuse if present)' || echo '')"
     [ -n "$QMP_SOCK" ] && printf '  QMP Socket : unix:%s\n' "$QMP_SOCK"
     [ -n "$SERIAL_LOG" ] && printf '  Serial Log : %s\n' "$SERIAL_LOG"
-    printf '  Sysroot    : %s (read-only)\n' "$SYSROOT"
+    if [ "$SYSROOT_SOURCE" = "last-good" ]; then
+        printf '  Sysroot    : %s (read-only, last-good commit=%s promoted=%s; pass --live for mutable sysroot)\n' \
+            "$SYSROOT" "$LAST_GOOD_COMMIT" "$LAST_GOOD_STAMP"
+    else
+        printf '  Sysroot    : %s (read-only)\n' "$SYSROOT"
+    fi
 }
 
 print_mcp_json() {
@@ -673,25 +736,27 @@ else
     if [ -f "$MODE_STAMP" ]; then
         _cached_mode=$(tr -d '\r\n' < "$MODE_STAMP" 2>/dev/null || true)
     fi
-    if [ "$_cached_mode" != "$REQ_DISPLAY_MODE" ]; then
-        printf '[eden-desktop] Cached display mode (%s) != requested (%s); re-staging %s image...\n' \
-            "${_cached_mode:-missing}" "$REQ_DISPLAY_MODE" "$ARCH" >&2
+    if [ "$_cached_mode" != "$REQ_CACHE_STAMP" ]; then
+        printf '[eden-desktop] Cached mode/snapshot (%s) != requested (%s); re-staging %s image...\n' \
+            "${_cached_mode:-missing}" "$REQ_CACHE_STAMP" "$ARCH" >&2
         NEED_STAGE=1
     else
         printf '[eden-desktop] Reusing cached %s image in %s (%s)\n' \
-            "$ARCH" "$IMG_DIR" "$REQ_DISPLAY_MODE" >&2
+            "$ARCH" "$IMG_DIR" "$REQ_CACHE_STAMP" >&2
     fi
 fi
 
 # Name desktop programs that do not match the source tree. A caller with its own sysroot
-# updates its cached image itself, so the image check is only for the shared one.
-_stale_img=""
-if [ "$NEED_STAGE" -eq 0 ] && [ "$SYSROOT" = "$BUILD/sysroot-$ARCH" ]; then
-    _stale_img="$HFS_IMG"
+# or a last-good snapshot intentionally decouples from the live tree, so only check live.
+if [ "$SYSROOT_SOURCE" = "live" ]; then
+    _stale_img=""
+    if [ "$NEED_STAGE" -eq 0 ] && [ "$SYSROOT" = "$BUILD/sysroot-$ARCH" ]; then
+        _stale_img="$HFS_IMG"
+    fi
+    sh "$REPO/tools/fleet/gui-programs.sh" stale "$SYSROOT" "$_stale_img" | while IFS= read -r _line; do
+        warn "$_line"
+    done || true
 fi
-sh "$REPO/tools/fleet/gui-programs.sh" stale "$SYSROOT" "$_stale_img" | while IFS= read -r _line; do
-    warn "$_line"
-done || true
 
 if [ "$NEED_STAGE" -eq 1 ]; then
     printf '[eden-desktop] Staging isolated %s root copy (sysroot stays read-only)...\n' "$ARCH" >&2
@@ -759,7 +824,7 @@ PY
         sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
             --root "$STAGE_ROOT" -o "$DISK_IMG" >&2
     fi
-    printf '%s\n' "$REQ_DISPLAY_MODE" > "$MODE_STAMP"
+    printf '%s\n' "$REQ_CACHE_STAMP" > "$MODE_STAMP"
     rm -rf "$STAGE_ROOT"
     STAGE_ROOT=""
 fi

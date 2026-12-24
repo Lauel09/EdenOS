@@ -47,6 +47,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 @end
 
+NSString *const NSImageCurrentFrame = @"NSImageCurrentFrame";
+NSString *const NSImageCurrentFrameDuration = @"NSImageCurrentFrameDuration";
+NSString *const NSImageFrameCount = @"NSImageFrameCount";
+NSImageHintKey const NSImageHintCTM = @"NSImageHintCTM";
+NSImageHintKey const NSImageHintInterpolation = @"NSImageHintInterpolation";
+
+NSImageName const NSImageNameAddTemplate = @"NSAddTemplate";
+NSImageName const NSImageNameFollowLinkFreestandingTemplate = @"NSFollowLinkFreestandingTemplate";
+NSImageName const NSImageNameLockLockedTemplate = @"NSLockLockedTemplate";
+NSImageName const NSImageNameLockUnlockedTemplate = @"NSLockUnlockedTemplate";
+NSImageName const NSImageNameMenuOnStateTemplate = @"NSMenuOnStateTemplate";
+NSImageName const NSImageNameRemoveTemplate = @"NSRemoveTemplate";
 NSImageName const NSImageNameStopProgressTemplate = @"NSStopProgressTemplate";
 NSImageName const NSImageNameAdvanced = @"NSAdvanced";
 NSImageName const NSImageNameApplicationIcon = @"NSApplicationIcon";
@@ -231,6 +243,30 @@ static NSString *_edenResolveCoreUISymbolName(NSString *symbolName) {
 }
 
 static NSString *_edenFallbackSymbolForImageName(NSString *name, BOOL *outIsTemplate) {
+    if ([name isEqualToString:NSImageNameAddTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"plus";
+    }
+    if ([name isEqualToString:NSImageNameRemoveTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"minus";
+    }
+    if ([name isEqualToString:NSImageNameLockLockedTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"lock.fill";
+    }
+    if ([name isEqualToString:NSImageNameLockUnlockedTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"lock.open.fill";
+    }
+    if ([name isEqualToString:NSImageNameMenuOnStateTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"checkmark";
+    }
+    if ([name isEqualToString:NSImageNameFollowLinkFreestandingTemplate]) {
+        if (outIsTemplate) *outIsTemplate = YES;
+        return @"arrow.right.circle";
+    }
     if ([name isEqualToString:NSImageNameStopProgressTemplate]) {
         if (outIsTemplate) *outIsTemplate = YES;
         return @"xmark";
@@ -1425,6 +1461,55 @@ static void _edenPopulateSymbolReps(NSImage *image,
    NSSize size=[self size];
 
    return [NSString stringWithFormat:@"<%@[0x%lx] name: %@ size: { %f, %f } representations: %@>", [self class], self, _name, size.width, size.height, _representations];
+}
+
+@end
+
+@interface NSObject (EdenCIImageExtent)
+- (CGRect)extent;
+@end
+
+@implementation NSCIImageRep
+
++ (instancetype)imageRepWithCIImage:(CIImage *)image {
+    return [[[self alloc] initWithCIImage:image] autorelease];
+}
+
+- (instancetype)initWithCIImage:(CIImage *)image {
+    self = [super init];
+    if (self != nil) {
+        _ciImage = [image retain];
+        if ([image respondsToSelector:@selector(extent)]) {
+            CGRect ext = [(id)image extent];
+            if (!CGRectIsInfinite(ext) && !CGRectIsNull(ext)) {
+                [self setSize:NSMakeSize(ext.size.width, ext.size.height)];
+                [self setPixelsWide:(int)ext.size.width];
+                [self setPixelsHigh:(int)ext.size.height];
+            }
+        }
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_ciImage release];
+    [super dealloc];
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    NSCIImageRep *copy = [super copyWithZone:zone];
+    if (copy != nil) {
+        copy->_ciImage = [_ciImage retain];
+    }
+    return copy;
+}
+
+- (CIImage *)CIImage {
+    return _ciImage;
+}
+
+- (BOOL)draw {
+    return NO;
 }
 
 @end

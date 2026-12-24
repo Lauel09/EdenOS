@@ -2,7 +2,7 @@
 # Dual-arch (arm64 + amd64) build & staging Makefile for System Settings.app
 
 ROOT           := $(abspath ../..)
-BUILD_ROOT     := $(abspath $(ROOT)/../build)
+BUILD_ROOT     ?= $(abspath $(ROOT)/../build)
 SYSROOT_ARM64  := $(BUILD_ROOT)/sysroot-arm64
 SYSROOT_AMD64  := $(BUILD_ROOT)/sysroot-amd64
 HOST_OS        := $(shell uname -s)

@@ -477,6 +477,9 @@ static inline float roundFloat(float value){
    NSRect  knobRect=[self rectForPart:NSScrollerKnob];
    float   totalSize;
    float   startFloatValue=_floatValue;
+   NSWindow *win=[self window];
+   NSInteger winNum=[win windowNumber];
+   NSDate *past=[NSDate distantPast];
 
    if([self isVertical])
     totalSize=slotRect.size.height-knobRect.size.height;
@@ -486,8 +489,32 @@ static inline float roundFloat(float value){
    do{
     NSPoint point;
     float   delta;
+    float   prevFloatValue=_floatValue;
 
-    event=[[self window] nextEventMatchingMask:NSLeftMouseUpMask|NSLeftMouseDraggedMask];
+    event=[win nextEventMatchingMask:NSLeftMouseUpMask|NSLeftMouseDraggedMask];
+    if(event==nil)
+     break;
+
+    /* P1-LIVE-62: Drain consecutive queued NSLeftMouseDragged events for this
+     * window so knob tracking jumps straight to the latest pointer position
+     * without replaying stale intermediate redraws or crossing NSLeftMouseUp. */
+    if([event type]==NSLeftMouseDragged){
+     for(int step=0;step<4096;step++){
+      NSEvent *peek=[NSApp nextEventMatchingMask:NSAnyEventMask
+                                       untilDate:past
+                                          inMode:NSEventTrackingRunLoopMode
+                                         dequeue:NO];
+      if(peek==nil || [peek type]!=NSLeftMouseDragged || [peek windowNumber]!=winNum)
+       break;
+      NSEvent *newer=[NSApp nextEventMatchingMask:NSAnyEventMask
+                                        untilDate:past
+                                           inMode:NSEventTrackingRunLoopMode
+                                          dequeue:YES];
+      if(newer==nil)
+       break;
+      event=newer;
+     }
+    }
 
     point=[self convertPoint:[event locationInWindow] fromView:nil];
 
@@ -505,9 +532,10 @@ static inline float roundFloat(float value){
     else if(_floatValue>1.0)
      _floatValue=1.0;
 
-    [self setNeedsDisplay:YES];
-
-    [self sendAction:_action to:_target];
+    if(_floatValue!=prevFloatValue || [event type]!=NSLeftMouseUp){
+     [self setNeedsDisplay:YES];
+     [self sendAction:_action to:_target];
+    }
 
    }while([event type]!=NSLeftMouseUp);
 }

@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 
+APPKIT_EXPORT NSString *const NSMenuDidBeginTrackingNotification;
 APPKIT_EXPORT NSString *const NSMenuDidEndTrackingNotification;
 APPKIT_EXPORT NSString *const NSMenuDidChangeItemNotification;
 APPKIT_EXPORT NSString *const NSMenuWillSendActionNotification;

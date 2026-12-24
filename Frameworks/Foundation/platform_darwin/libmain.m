@@ -7,6 +7,8 @@
  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSProcessInfo.h>
+#include <stdlib.h>
+#include <string.h>
 
 extern int *_NSGetArgc(void);
 extern char ***_NSGetArgv(void);
@@ -14,6 +16,26 @@ extern char ***_NSGetArgv(void);
 FOUNDATION_EXPORT void __attribute__ ((constructor)) libmain(void)
 {
     int *i = _NSGetArgc();
-    char ***v=_NSGetArgv();
-    __NSInitializeProcess(*i, (const char **)*v);
+    char ***v = _NSGetArgv();
+    int argc = (i && *i > 0) ? *i : 0;
+    char **argv = v ? *v : NULL;
+
+    if (argc > 0 && argv != NULL) {
+        const char **snap = calloc((size_t)argc + 1, sizeof(const char *));
+        if (snap != NULL) {
+            for (int k = 0; k < argc; k++) {
+                if (argv[k] != NULL) {
+                    char *dup = strdup(argv[k]);
+                    snap[k] = dup != NULL ? dup : argv[k];
+                } else {
+                    snap[k] = NULL;
+                }
+            }
+            snap[argc] = NULL;
+            __NSInitializeProcess(argc, snap);
+            return;
+        }
+    }
+
+    __NSInitializeProcess(argc, (const char **)argv);
 }

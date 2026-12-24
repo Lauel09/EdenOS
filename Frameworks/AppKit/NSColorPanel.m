@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <sys/param.h>
+#import <dispatch/dispatch.h>
 #import <AppKit/AppKit.h>
 #import <AppKit/NSColorPickerColorList.h>
 #import <AppKit/NSColorPickerSliders.h>
@@ -246,6 +247,21 @@ static NSUInteger    _pickerMask=0;
         [opacitySlider setFloatValue: [sender floatValue]];
     }
    [self setColor:color];
+}
+
+@end
+
+@implementation NSColorSampler
+
+- (void)showSamplerWithSelectionHandler:(void (^)(NSColor *selectedColor))selectionHandler {
+   if (selectionHandler == nil) {
+      return;
+   }
+   void (^copiedHandler)(NSColor *) = [selectionHandler copy];
+   dispatch_async(dispatch_get_main_queue(), ^{
+      copiedHandler(nil);
+      [copiedHandler release];
+   });
 }
 
 @end

@@ -11,6 +11,8 @@
 
 #include <stdint.h>
 
+#include "freebsd_hda/hdac_reg.h"
+
 /* ---- Global Controller Registers (BAR0 MMIO) ---- */
 #define HDA_REG_GCAP        0x00  /* 16-bit: Global Capabilities */
 #define HDA_REG_VMIN        0x02  /* 8-bit:  Minor Version */
@@ -178,14 +180,6 @@ typedef struct __attribute__((packed)) hda_bdl_entry {
 /* EAPD/BTL Enable bits */
 #define HDA_EAPD_ENABLE                 (1U << 1)
 
-static inline int hda_is_intel_cavs_device(uint16_t vendor, uint16_t device)
-{
-    if (vendor != HDA_PCI_VENDOR_INTEL)
-        return 0;
-    return (device == HDA_PCI_DEV_ICL_HDA || device == 0x38C8U ||
-            device == 0x9DC8U || device == 0xA0C8U || device == 0x51C8U);
-}
-
 static inline int hda_select_ring_size(uint8_t szcap_reg,
                                        uint8_t *size_code_out,
                                        uint16_t *entries_out)
@@ -229,52 +223,6 @@ static inline uint16_t hda_amp_unmute_payload(uint32_t amp_cap, int is_output, u
         ? 0xB000U
         : (uint16_t)(0x7000U | (((uint16_t)(index & 0x0FU)) << 8));
     return (uint16_t)(ctrl | (uint16_t)(gain & 0x7FU));
-}
-
-static inline uint32_t hda_pin_output_priority(uint32_t cfg_default, uint32_t pin_cap)
-{
-    uint32_t port_conn = (cfg_default >> 30) & 0x03U;
-    uint32_t def_dev   = (cfg_default >> 20) & 0x0FU;
-    if (port_conn == HDA_PIN_CONN_NONE)
-        return 0U;
-    if ((pin_cap & HDA_PIN_CAP_OUT) == 0U)
-        return 0U;
-    if (def_dev == HDA_PIN_DEV_SPEAKER)
-        return (port_conn == HDA_PIN_CONN_FIXED) ? 100U : 90U;
-    if (def_dev == HDA_PIN_DEV_HP_OUT)
-        return 80U;
-    if (def_dev == HDA_PIN_DEV_LINE_OUT)
-        return 70U;
-    return 0U;
-}
-
-static inline uint32_t hda_pin_input_priority(uint32_t cfg_default, uint32_t pin_cap)
-{
-    uint32_t port_conn = (cfg_default >> 30) & 0x03U;
-    uint32_t def_dev   = (cfg_default >> 20) & 0x0FU;
-    if (port_conn == HDA_PIN_CONN_NONE)
-        return 0U;
-    if ((pin_cap & HDA_PIN_CAP_IN) == 0U)
-        return 0U;
-    if (def_dev == HDA_PIN_DEV_MIC_IN)
-        return (port_conn == HDA_PIN_CONN_FIXED) ? 100U : 90U;
-    if (def_dev == HDA_PIN_DEV_LINE_IN)
-        return 70U;
-    return 0U;
-}
-
-static inline uint8_t hda_pin_output_ctrl_byte(uint32_t cfg_default, uint32_t pin_cap)
-{
-    uint8_t ctrl = HDA_PIN_OUT_EN;
-    uint32_t def_dev = (cfg_default >> 20) & 0x0FU;
-    if (def_dev == HDA_PIN_DEV_HP_OUT && (pin_cap & HDA_PIN_CAP_HP_DRV) != 0U)
-        ctrl |= HDA_PIN_HP_EN;
-    return ctrl;
-}
-
-static inline int hda_pin_needs_eapd(uint32_t pin_cap)
-{
-    return ((pin_cap & HDA_PIN_CAP_EAPD) != 0U) ? 1 : 0;
 }
 
 static inline uint32_t hda_make_verb(uint8_t cad, uint8_t nid, uint32_t verb, uint32_t payload)

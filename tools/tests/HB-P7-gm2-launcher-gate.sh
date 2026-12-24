@@ -246,10 +246,16 @@ cmd = sys.argv[9:]
 is_arm = (arch == "arm64")
 
 err_f = open(os.path.join(out_dir, "launcher.stderr"), "wb")
+# A killed gate must not orphan QEMU (it runs in its own session): turn
+# TERM/HUP into a normal exit so cleanup runs, with a group kill as backstop.
+import atexit, signal
+for _s in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(_s, lambda *_: sys.exit(143))
 proc = subprocess.Popen(
     cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err_f,
     start_new_session=True
 )
+atexit.register(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
 os.set_blocking(proc.stdout.fileno(), False)
 
 # Open QMP FIFOs in O_RDWR so neither side blocks before QEMU opens them

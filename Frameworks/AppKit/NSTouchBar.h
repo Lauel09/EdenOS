@@ -657,3 +657,45 @@ sizeForItemAtIndex:(NSInteger)itemIndex;
                                          owner:(id)owner;
 
 @end
+
+typedef NS_OPTIONS(NSUInteger, NSTouchPhase) {
+    NSTouchPhaseBegan = 1U << 0,
+    NSTouchPhaseMoved = 1U << 1,
+    NSTouchPhaseStationary = 1U << 2,
+    NSTouchPhaseEnded = 1U << 3,
+    NSTouchPhaseCancelled = 1U << 4,
+    NSTouchPhaseTouching = NSTouchPhaseBegan | NSTouchPhaseMoved | NSTouchPhaseStationary,
+    NSTouchPhaseAny = NSUIntegerMax
+};
+
+typedef NS_ENUM(NSInteger, NSTouchType) {
+    NSTouchTypeDirect = 0,
+    NSTouchTypeIndirect = 1
+};
+
+typedef NS_OPTIONS(NSUInteger, NSTouchTypeMask) {
+    NSTouchTypeMaskDirect = (1U << NSTouchTypeDirect),
+    NSTouchTypeMaskIndirect = (1U << NSTouchTypeIndirect)
+};
+
+@interface NSTouch : NSObject <NSCopying> {
+    id<NSObject, NSCopying> _identity;
+    NSTouchPhase _phase;
+    NSPoint _normalizedPosition;
+    BOOL _resting;
+    id _device;
+    NSSize _deviceSize;
+    NSTouchType _type;
+}
+
+- (id<NSObject, NSCopying>)identity;
+- (NSTouchPhase)phase;
+- (NSPoint)normalizedPosition;
+- (BOOL)isResting;
+- (id)device;
+- (NSSize)deviceSize;
+- (NSTouchType)type;
+- (NSPoint)locationInView:(NSView *)view;
+- (NSPoint)previousLocationInView:(NSView *)view;
+
+@end

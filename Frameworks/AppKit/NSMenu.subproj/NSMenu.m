@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSMenuView.h"
 #import "NSMenuBarView.h"
 
+NSString *const NSMenuDidBeginTrackingNotification = @"NSMenuDidBeginTrackingNotification";
 NSString *const NSMenuDidEndTrackingNotification = @"NSMenuDidEndTrackingNotification";
 NSString *const NSMenuDidChangeItemNotification = @"NSMenuDidChangeItemNotification";
 NSString *const NSMenuWillSendActionNotification = @"NSMenuWillSendActionNotification";
@@ -541,6 +542,8 @@ static BOOL _menuBarVisible=YES;
 
    _isTracking=YES;
    _menuWindow=window;
+   [[NSNotificationCenter defaultCenter] postNotificationName:NSMenuDidBeginTrackingNotification
+                                                       object:self];
    if([_delegate respondsToSelector:@selector(menuWillOpen:)])
     [_delegate menuWillOpen:self];
 

@@ -58,6 +58,7 @@
 #include "SkyLight/SkyLight.h"
 #include "../SkyLightServer/CARenderProto.h"
 #include "lw_render.c"
+#include "../SystemUIServer/IdlePollPolicy.h"
 
 extern char *crypt(const char *key, const char *salt);
 
@@ -122,6 +123,7 @@ static eden_os_log_t g_oslog = NULL;
 static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_sig_lock = 0;
 static volatile sig_atomic_t g_sig_logout = 0;
+static volatile sig_atomic_t g_sig_chld = 0;
 
 /* Shared state protected by g_state_mu for lock-free STATUS queries */
 static pthread_mutex_t g_state_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -190,6 +192,8 @@ static void on_sig(int sig) {
         g_sig_lock = 1;
     } else if (sig == SIGUSR2) {
         g_sig_logout = 1;
+    } else if (sig == SIGCHLD) {
+        g_sig_chld = 1;
     } else {
         g_stop = 1;
     }
@@ -197,6 +201,17 @@ static void on_sig(int sig) {
         char b = 's';
         (void)write(g_wake_pipe[1], &b, 1);
     }
+}
+
+static void lw_wake_pipe_cb(CFFileDescriptorRef fdref, CFOptionFlags callBackTypes, void *info) {
+    (void)callBackTypes;
+    (void)info;
+    lw_drain_wake_pipe();
+    if (fdref != NULL)
+        CFFileDescriptorEnableCallBacks(fdref, kCFFileDescriptorReadCallBack);
+    CFRunLoopRef rl = CFRunLoopGetCurrent();
+    if (rl != NULL)
+        CFRunLoopStop(rl);
 }
 
 static const char *lw_state_name(lw_state_t st) {
@@ -325,6 +340,13 @@ static void lw_cmd_enqueue_and_wait(lw_cmd_type_t type, const char *arg, char *o
     }
 }
 
+static int lw_cmd_has_pending(void) {
+    pthread_mutex_lock(&g_cmd_mu);
+    int pending = (g_cmd_head != NULL);
+    pthread_mutex_unlock(&g_cmd_mu);
+    return pending;
+}
+
 static lw_cmd_req_t *lw_cmd_pop(void) {
     pthread_mutex_lock(&g_cmd_mu);
     lw_cmd_req_t *req = g_cmd_head;
@@ -359,7 +381,7 @@ static void *lw_ctrl_server_thread(void *arg) {
     (void)arg;
     while (!g_stop && g_ctrl_listen_fd >= 0) {
         struct pollfd pfd = {.fd = g_ctrl_listen_fd, .events = POLLIN};
-        int pr = poll(&pfd, 1, 250);
+        int pr = poll(&pfd, 1, 1000);
         if (pr <= 0)
             continue;
 
@@ -2017,6 +2039,14 @@ int main(int argc, char **argv) {
     signal(SIGINT, on_sig);
     signal(SIGUSR1, on_sig);
     signal(SIGUSR2, on_sig);
+    {
+        struct sigaction chld_sa;
+        memset(&chld_sa, 0, sizeof(chld_sa));
+        chld_sa.sa_handler = on_sig;
+        chld_sa.sa_flags = SA_RESTART;
+        sigemptyset(&chld_sa.sa_mask);
+        (void)sigaction(SIGCHLD, &chld_sa, NULL);
+    }
 
     mach_port_t self_svc = MACH_PORT_NULL;
     kern_return_t kr = bootstrap_check_in(bootstrap_port, "com.apple.loginwindow", &self_svc);
@@ -2145,6 +2175,18 @@ int main(int argc, char **argv) {
             IOHIDEventSystemClientRegisterEventCallback(hid, lw_session_hid_cb, NULL, &shid);
             IOHIDEventSystemClientScheduleWithRunLoop(hid, srl, kCFRunLoopDefaultMode);
         }
+        CFFileDescriptorRef wake_cfd = NULL;
+        CFRunLoopSourceRef wake_src = NULL;
+        if (g_wake_pipe[0] >= 0) {
+            wake_cfd = CFFileDescriptorCreate(kCFAllocatorDefault, g_wake_pipe[0], false,
+                                              lw_wake_pipe_cb, NULL);
+            if (wake_cfd != NULL) {
+                CFFileDescriptorEnableCallBacks(wake_cfd, kCFFileDescriptorReadCallBack);
+                wake_src = CFFileDescriptorCreateRunLoopSource(kCFAllocatorDefault, wake_cfd, 0);
+                if (wake_src != NULL)
+                    CFRunLoopAddSource(srl, wake_src, kCFRunLoopDefaultMode);
+            }
+        }
 
         lw_action_t session_exit_action = LW_ACTION_NONE;
         int64_t last_tick_ms = lw_now_ms();
@@ -2220,7 +2262,8 @@ int main(int argc, char **argv) {
                 }
             }
 
-            /* Non-blocking agent crash-restart isolation */
+            /* Non-blocking agent crash-restart isolation (woken immediately by SIGCHLD) */
+            g_sig_chld = 0;
             int wstatus = 0;
             pid_t exited;
             while ((exited = waitpid(-1, &wstatus, WNOHANG)) > 0) {
@@ -2260,10 +2303,21 @@ int main(int argc, char **argv) {
                 send_desktop_control(carender, CA_DESKTOP_ACT_TICK, NULL, NULL);
             }
 
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+            int transition_pending = (g_sig_lock || g_sig_logout || g_sig_chld || shid.want_lock ||
+                                      lw_cmd_has_pending());
+            double wait_s = lw_idle_compute_wait_s(transition_pending);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait_s, true);
         }
 
         g_active_runloop = NULL;
+        if (wake_src != NULL) {
+            CFRunLoopRemoveSource(srl, wake_src, kCFRunLoopDefaultMode);
+            CFRelease(wake_src);
+        }
+        if (wake_cfd != NULL) {
+            CFFileDescriptorInvalidate(wake_cfd);
+            CFRelease(wake_cfd);
+        }
         if (hid != NULL) {
             IOHIDEventSystemClientUnscheduleWithRunLoop(hid, srl, kCFRunLoopDefaultMode);
             CFRelease(hid);

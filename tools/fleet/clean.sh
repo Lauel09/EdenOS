@@ -23,16 +23,20 @@ elif [ -d "$FLEET/../EdenOS" ]; then
 else
     REPO="$FLEET/../eden-os"
 fi
+ROOT=$(cd "$FLEET/.." && pwd)
+REPO=$(cd "$REPO" && pwd)
 OUT="$REPO/out"
-BUILD="$FLEET/../build"
-WT="$FLEET/../wt"
+BUILD="$ROOT/build"
+WT="$ROOT/wt"
 KEEP_LADDERS=${KEEP_LADDERS:-6}
 KEEP_SMALL=${KEEP_SMALL:-20}
 DRY=${DRY:-0}
 log() { echo "[clean $(date +%H:%M:%S)] $*" >> "$FLEET/clean.log"; }
 rmv() { if [ "$DRY" = 1 ]; then echo "would rm $1"; else rm -rf -- "$1"; log "rm $1"; fi; }
 free_kb() { df -k "$FLEET" 2>/dev/null | awk 'NR==2 {print $4}'; }
-LOW_GB=${LOW_GB:-60}
+TARGET_GB=${TARGET_GB:-150}
+LOW_GB=${LOW_GB:-$TARGET_GB}
+CCACHE_CAP_GB=${CCACHE_CAP_GB:-4}
 START_KB=$(free_kb)
 
 # One pass at a time. The lock names its owner, so a killed pass does not block the next one.
@@ -96,8 +100,131 @@ quick_sweep() {
         rmv "$d"
     done
 }
+# Track workspaces (tracks/*/build) keep their own evidence images, ~7 GB per run.
+# Only images go; logs and screenshots stay.
+track_sweep() {
+    local root age open_all cmds f c g keep
+    root=$(cd "$FLEET/.." && pwd) || return 0
+    [ -d "$root/tracks" ] || return 0
+    age=${EVIDENCE_AGE_MIN:-10}
+    open_all=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
+    [ -n "$open_all" ] || return 0
+    cmds=$(ps -axww -o command= 2>/dev/null)
+    find "$root"/tracks/*/build/evidence "$root"/tracks/*/build/out -type f \
+        \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -mmin +"$age" 2>/dev/null |
+    while IFS= read -r f; do
+        grep -qxF -- "$f" <<< "$open_all" && continue
+        # a run that is between steps still names its image folder
+        grep -qF -- "${f%/*}" <<< "$cmds" && continue
+        keep=0
+        while IFS= read -r g; do
+            case "$g" in ''|'#'*) continue ;; esac
+            set -f
+            for c in $(printf %s "${f#"$root"/tracks/}" | tr / ' '); do
+                case "$c" in $g) keep=1 ;; esac
+            done
+            set +f
+        done < <(cat "$FLEET/keep.txt" 2>/dev/null)
+        [ "$keep" = 1 ] || rmv "$f"
+    done
+    # staging trees a run leaves behind. ctime: copies keep the old mtime of their sources
+    find "$root"/tracks/*/build/evidence -type d \( -name '.stage-root.*' -o -name sysroot-stage \) -prune -print 2>/dev/null |
+    while IFS= read -r f; do
+        [ -z "$(find "$f" -cmin -30 -print -quit 2>/dev/null)" ] || continue
+        grep -qF -- "${f%/*}" <<< "$cmds" && continue
+        grep -qF -- "$f/" <<< "$open_all" && continue
+        protected_path "$f" || rmv "$f"
+    done
+}
+
+# Keep TARGET_GB free. Below it, give up things a build can make again, cheapest first,
+# and stop as soon as the target is met.
+short_of_target() { [ "$(free_kb)" -lt $((TARGET_GB * 1048576)) ]; }
+reclaim_to_target() {
+    short_of_target || return 0
+    local open_all cmds f d cap
+    open_all=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
+    [ -n "$open_all" ] || return 0
+    cmds=$(ps -axww -o command= 2>/dev/null)
+
+    # 1. idle disk images anywhere in a build folder (gate and live-check images)
+    find "$ROOT"/build "$ROOT"/tracks/*/build \
+        \( -name app-corpus -o -name third_party -o -name last-good -o -name ccache \) -prune -o \
+        -type f \( -name '*.img' -o -name '*.qcow2' \) \( -path '*/img/*' -o -path '*/img[0-9]*/*' \) -mmin +30 -print 2>/dev/null |
+    while IFS= read -r f; do
+        grep -qxF -- "$f" <<< "$open_all" && continue
+        grep -qF -- "${f%/*}" <<< "$cmds" && continue
+        protected_path "$f" || rmv "$f"
+    done
+
+    # 2. shrink the compiler caches: first to CCACHE_CAP_GB each, then to half that
+    # a trim walks every cache, so at most once in 10 minutes
+    local caps=""
+    if [ -z "$(find "$FLEET/.ccache_trim" -mmin -10 2>/dev/null)" ]; then
+        caps="$CCACHE_CAP_GB $((CCACHE_CAP_GB / 2))"
+        [ "$DRY" = 1 ] || touch "$FLEET/.ccache_trim"
+    fi
+    for cap in $caps; do
+        short_of_target || return 0
+        command -v ccache >/dev/null 2>&1 || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+        command -v ccache >/dev/null 2>&1 || break
+        for d in "$ROOT"/build/ccache "$ROOT"/tracks/*/build/ccache; do
+            [ -d "$d" ] || continue
+            if [ "$DRY" = 1 ]; then echo "would trim $d to ${cap}G"; continue; fi
+            CCACHE_DIR="$d" ccache -M "${cap}G" >/dev/null 2>&1 && CCACHE_DIR="$d" ccache -c >/dev/null 2>&1 &&
+                log "ccache $d capped at ${cap}G"
+        done
+    done
+
+    # 3. gate build folders nothing has used for an hour
+    for d in "$ROOT"/build/gui-gate "$ROOT"/tracks/*/build/gui-gate; do
+        short_of_target || return 0
+        [ -d "$d" ] && [ ! -L "$d" ] || continue
+        [ -z "$(find "$d" -mmin -60 -print -quit 2>/dev/null)" ] || continue
+        grep -qF -- "$d" <<< "$cmds" && continue
+        grep -qF -- "$d/" <<< "$open_all" && continue
+        protected_path "$d" || rmv "$d"
+    done
+
+    [ "$DRY" = 1 ] || { short_of_target && log "SHORT: $(($(free_kb) / 1048576)) GiB free, target $TARGET_GB; nothing else is safe to delete automatically"; }
+    return 0
+}
+protected_path() {
+    local c g hit=1
+    set -f
+    for g in $(grep -vE '^[[:space:]]*(#|$)' "$FLEET/keep.txt" 2>/dev/null); do
+        for c in $(printf %s "${1#"$ROOT"/}" | tr / ' '); do
+            case "$c" in $g) hit=0 ;; esac
+        done
+    done
+    set +f
+    return "$hit"
+}
+
+# Everything else of ours left in /private/tmp: anything idle for a day, large files idle for
+# 2 hours, and agent session scratch folders idle for a day.
+tmp_sweep() {
+    local open_all cmds d
+    open_all=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
+    [ -n "$open_all" ] || return 0
+    cmds=$(ps -axww -o command= 2>/dev/null)
+    {
+        find /private/tmp -mindepth 1 -maxdepth 1 -user "$(id -u)" \( -type f -o -type d \) ! -name 'claude-*' ! -name 'com.apple.*' -mmin +1440 2>/dev/null
+        find /private/tmp/claude-*/*/* -mindepth 0 -maxdepth 0 -type d -user "$(id -u)" 2>/dev/null
+        find /private/tmp -mindepth 1 -maxdepth 1 -user "$(id -u)" -type f -size +20M -mmin +120 2>/dev/null
+    } | sort -u |
+    while IFS= read -r d; do
+        if [ -d "$d" ]; then
+            [ -z "$(find "$d" \( -mmin -1440 -o -type s \) -print -quit 2>/dev/null)" ] || continue
+        fi
+        grep -qF -- "${d#/private}" <<< "$cmds" && continue
+        awk -v p="$d" '$0 == p || index($0, p "/") == 1 {f=1; exit} END {exit !f}' <<< "$open_all" && continue
+        protected_path "$d" || rmv "$d"
+    done
+}
 quick_sweep
-[ "$QUICK" = 0 ] || exit 0
+track_sweep
+[ "$QUICK" = 0 ] || { reclaim_to_target; exit 0; }
 
 if [ -d "$FLEET/claims" ]; then
     now_s=$(date +%s)
@@ -232,7 +359,7 @@ reap_orphan_qemus() {
 reap_orphan_qemus
 
 # Free boot slots whose recorded owner is dead.
-for s in "$FLEET"/../coord/bootslot.*; do
+for s in "$ROOT"/coord/bootslot.*; do
     [ -f "$s/owner" ] || continue
     opid=$(awk '{print $2; exit}' "$s/owner" 2>/dev/null || true)
     case "$opid" in ''|*[!0-9]*) continue ;; esac
@@ -265,9 +392,9 @@ protected_keep() {
 
 IMG_AGE=${IMG_AGE_MIN:-30}
 avail_kb=$(df -k "$FLEET" 2>/dev/null | awk 'NR==2 {print $4}')
-[ -n "${avail_kb:-}" ] && [ "$avail_kb" -lt 31457280 ] && IMG_AGE=10
+[ -n "${avail_kb:-}" ] && [ "$avail_kb" -lt $((TARGET_GB * 1048576)) ] && IMG_AGE=10
 openimg=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | grep -E '\.(img|qcow2)$' | sort -u || true)
-for _out in "$OUT" "$FLEET/../out" "$BUILD/out" "$BUILD/evidence"; do
+for _out in "$OUT" "$ROOT/out" "$BUILD/out" "$BUILD/evidence"; do
     [ -d "$_out" ] || continue
     find "$_out" -type f \( -name '*.img' -o -name '*.qcow2' \) -mmin +"$IMG_AGE" 2>/dev/null |
     while read -r f; do
@@ -285,7 +412,7 @@ for _out in "$OUT" "$FLEET/../out" "$BUILD/out" "$BUILD/evidence"; do
 done
 
 for B in "$OUT"/arm64-bulktest* "$OUT"/amd64-bulktest* "$OUT"/x86_64-bulktest* \
-         "$FLEET/../out"/arm64-bulktest* "$FLEET/../out"/amd64-bulktest* "$FLEET/../out"/x86_64-bulktest*; do
+         "$ROOT/out"/arm64-bulktest* "$ROOT/out"/amd64-bulktest* "$ROOT/out"/x86_64-bulktest*; do
     [ -d "$B" ] || continue
     (
         cd "$B" || exit 0
@@ -300,7 +427,7 @@ for B in "$OUT"/arm64-bulktest* "$OUT"/amd64-bulktest* "$OUT"/x86_64-bulktest* \
     )
 done
 
-for _out in "$OUT" "$FLEET/../out"; do
+for _out in "$OUT" "$ROOT/out"; do
     [ -d "$_out" ] || continue
     find "$_out" -maxdepth 1 -mindepth 1 \( -name 'arm64-*' -o -name 'amd64-*' -o -name 'x86_64-*' \) -mmin +720 2>/dev/null |
     while read -r p; do
@@ -419,4 +546,6 @@ for d in /private/tmp/hb-* /private/tmp/HB-* /private/tmp/p[0-9]-* /private/tmp/
     fi
     rmv "$d"
 done
+tmp_sweep
+reclaim_to_target
 exit 0

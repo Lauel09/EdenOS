@@ -183,7 +183,54 @@ verify_foundation_exports() {
         '_$s10Foundation10CocoaErrorV03_nsC0So7NSErrorCvg' \
         '_$s10Foundation10CocoaErrorVAA21_BridgedStoredNSErrorAAMc' \
         '_$s10Foundation10POSIXErrorV8_nsErrorSo7NSErrorCvg' \
-        '_$s10Foundation10POSIXErrorVAA21_BridgedStoredNSErrorAAMc'; do
+        '_$s10Foundation10POSIXErrorVAA21_BridgedStoredNSErrorAAMc' \
+        '_$s10Foundation8IndexSetV08filteredbC014includeIntegerACSbSiKXE_tKF' \
+        '_$s10Foundation8IndexSetV0B0VMa' \
+        '_$s10Foundation8IndexSetV0B0VSQAAMc' \
+        '_$s10Foundation8IndexSetV10integersInACSnySiG_tcfC' \
+        '_$s10Foundation8IndexSetV10integersInACx_tcSXRzSi5BoundRtzlufC' \
+        '_$s10Foundation8IndexSetV10intersects10integersInSbSnySiG_tF' \
+        '_$s10Foundation8IndexSetV10intersects10integersInSbx_tSXRzSi5BoundRtzlF' \
+        '_$s10Foundation8IndexSetV12intersectionyA2CF' \
+        '_$s10Foundation8IndexSetV12makeIterators08IndexingE0VyACGyF' \
+        '_$s10Foundation8IndexSetV18integerGreaterThanySiSgSiF' \
+        '_$s10Foundation8IndexSetV19_bridgeToObjectiveCSo07NSIndexC0CyF' \
+        '_$s10Foundation8IndexSetV2eeoiySbAC_ACtFZ' \
+        '_$s10Foundation8IndexSetV36_unconditionallyBridgeFromObjectiveCyACSo07NSIndexC0CSgFZ' \
+        '_$s10Foundation8IndexSetV4lastSiSgvg' \
+        '_$s10Foundation8IndexSetV5count2inSiSnySiG_tF' \
+        '_$s10Foundation8IndexSetV5count2inSix_tSXRzSi5BoundRtzlF' \
+        '_$s10Foundation8IndexSetV5countSivg' \
+        '_$s10Foundation8IndexSetV5firstSiSgvg' \
+        '_$s10Foundation8IndexSetV5shift10startingAt2byySi_SitF' \
+        '_$s10Foundation8IndexSetV5unionyA2CF' \
+        '_$s10Foundation8IndexSetV6insert10integersInySnySiG_tF' \
+        '_$s10Foundation8IndexSetV6insert10integersInyx_tSXRzSi5BoundRtzlF' \
+        '_$s10Foundation8IndexSetV6insertySb8inserted_Si17memberAfterInserttSiF' \
+        '_$s10Foundation8IndexSetV6remove10integersInySNySiG_tF' \
+        '_$s10Foundation8IndexSetV6remove10integersInySnySiG_tF' \
+        '_$s10Foundation8IndexSetV6removeySiSgSiF' \
+        '_$s10Foundation8IndexSetV7integerACSi_tcfC' \
+        '_$s10Foundation8IndexSetV7isEmptySbvg' \
+        '_$s10Foundation8IndexSetV8contains10integersInSbSnySiG_tF' \
+        '_$s10Foundation8IndexSetV8containsySbSiF' \
+        '_$s10Foundation8IndexSetV9RangeViewV12makeIterators08IndexingG0VyAEGyF' \
+        '_$s10Foundation8IndexSetV9RangeViewVMa' \
+        '_$s10Foundation8IndexSetV9RangeViewVMn' \
+        '_$s10Foundation8IndexSetV9RangeViewVSKAAMc' \
+        '_$s10Foundation8IndexSetV9RangeViewVSTAAMc' \
+        '_$s10Foundation8IndexSetV9RangeViewVSlAAMc' \
+        '_$s10Foundation8IndexSetV9formUnionyyACF' \
+        '_$s10Foundation8IndexSetV9rangeView2ofAC05RangeE0VSnySiG_tF' \
+        '_$s10Foundation8IndexSetV9rangeViewAC05RangeE0Vvg' \
+        '_$s10Foundation8IndexSetVACycfC' \
+        '_$s10Foundation8IndexSetVMa' \
+        '_$s10Foundation8IndexSetVMn' \
+        '_$s10Foundation8IndexSetVSKAAMc' \
+        '_$s10Foundation8IndexSetVSQAAMc' \
+        '_$s10Foundation8IndexSetVSTAAMc' \
+        '_$s10Foundation8IndexSetVSlAAMc' \
+        '_$s10Foundation8IndexSetVs0C7AlgebraAAMc'; do
         nm -gU "$_fdn_fw" | grep -qF " ${_sym}" || gate_die "[$_arch] Missing exported symbol $_sym in $_fdn_fw"
     done
 
@@ -196,7 +243,7 @@ verify_foundation_exports() {
     otool -l "$_swift_fdn" | awk '/cmd LC_REEXPORT_DYLIB/{f=1} f && /name \/System\/Library\/Frameworks\/Foundation\.framework\/Versions\/C\/Foundation/{found=1; exit} END{exit !found}' || \
         gate_die "[$_arch] $_swift_fdn missing LC_REEXPORT_DYLIB to Foundation.framework"
 
-    gate_info "[$_arch] Verified 31 required Foundation.framework Swift exports + acyclic libswiftFoundation.dylib re-export"
+    gate_info "[$_arch] Verified 78 required Foundation.framework Swift exports (incl. 47 IndexSet) + acyclic libswiftFoundation.dylib re-export"
 }
 
 run_qemu_probe() {
@@ -351,8 +398,8 @@ import json, os, sys
 
 audit_dir = sys.argv[1]
 checks = [
-    ("iterm2", "Foundation", 245),
-    ("coteditor", "Foundation", 445),
+    ("iterm2", "Foundation", 201),
+    ("coteditor", "Foundation", 406),
     ("hex-fiend", "libswiftFoundation", 0),
     ("hex-fiend", "Foundation", 0),
 ]
@@ -370,9 +417,14 @@ for app, lib, limit in checks:
     if cnt > limit:
         print(f"AUDIT-FAIL {app} {lib}={cnt} > {limit}", file=sys.stderr)
         sys.exit(1)
+    if app in ("iterm2", "coteditor") and lib == "Foundation":
+        idx_left = [s for s in syms if "8IndexSet" in s]
+        if idx_left:
+            print(f"AUDIT-FAIL {app} remaining IndexSet={len(idx_left)}: {idx_left[:5]}", file=sys.stderr)
+            sys.exit(1)
     summary.append(f"{app}.{lib}={cnt}<={limit}")
 
-print("AUDIT-PASS " + " ".join(summary))
+print("AUDIT-PASS " + " ".join(summary) + " IndexSet=0")
 PY
 }
 

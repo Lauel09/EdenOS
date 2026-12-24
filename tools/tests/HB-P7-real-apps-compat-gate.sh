@@ -17,18 +17,40 @@
 #   tools/tests/HB-P7-real-apps-compat-gate.sh [--arch arm64|amd64|both] [--keep-pngs DIR] [--out DIR]
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+BREW_PREFIX=""
+if command -v brew >/dev/null 2>&1; then
+    BREW_PREFIX="$(brew --prefix 2>/dev/null || true)"
+elif [ -x /opt/homebrew/bin/brew ]; then # probe
+    BREW_PREFIX="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)"
+elif [ -x /usr/local/bin/brew ]; then # probe
+    BREW_PREFIX="$(/usr/local/bin/brew --prefix 2>/dev/null || true)"
+fi
+export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)"
 HARNESS_DIR="$ROOT/tools/tests/desktop-e2e"
 BUILD="$(CDPATH= cd -- "$ROOT/../build" && pwd -P)"
 COORD="$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)"
 CACHE_DIR="$BUILD/desktop-e2e-cache"
-FLEET_X86_ALLOW="/Users/ariya/eden-os/fleet/x86-boot-allowed"
+FLEET_X86_ALLOW="$ROOT/../fleet/x86-boot-allowed"
 PY="/usr/bin/python3"
 
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
+find_edk2() {
+    local fname="$1" p
+    for p in \
+        ${BREW_PREFIX:+"$BREW_PREFIX/share/qemu/$fname"} \
+        "/usr/local/share/qemu/$fname" \
+        "/usr/share/qemu/$fname" \
+        "/usr/share/AAVMF/$fname" \
+        "/usr/share/OVMF/$fname"; do
+        [ -f "$p" ] && { printf '%s
+' "$p"; return 0; }
+    done
+    printf '%s
+' "${BREW_PREFIX:-/usr/local}/share/qemu/$fname"
+}
+FW_ARM64="${LADDER_FW:-$(find_edk2 edk2-aarch64-code.fd)}"
+FW_AMD64="${OVMF_CODE:-$(find_edk2 edk2-x86_64-code.fd)}"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
 
@@ -327,7 +349,7 @@ run_live_desktop_gate() {
     mkfifo "${qb}.in" "${qb}.out"
 
     if [ "$arch" = "arm64" ]; then
-        set -- /opt/homebrew/bin/qemu-system-aarch64 \
+        set -- "$(command -v qemu-system-aarch64)" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
             -bios "$FW_ARM64" \
             -device ramfb \
@@ -343,7 +365,7 @@ run_live_desktop_gate() {
             -device ide-hd,drive=root,bus=ahci0.0 \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     else
-        set -- /opt/homebrew/bin/qemu-system-x86_64 \
+        set -- "$(command -v qemu-system-x86_64)" \
             -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \
             -device virtio-rng-pci \

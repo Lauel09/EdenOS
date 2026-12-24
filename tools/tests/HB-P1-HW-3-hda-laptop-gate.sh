@@ -129,7 +129,7 @@ guest_cmds = [
     "ls -la /dev/edenaudio*",
     "/usr/local/bin/HB-L6-audio-probe; echo P1_HW_3_AUDIO_RC=$?",
     "CRASHES=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -cE '\\.(crash|ips)$' || true); echo P1_HW_3_CRASHES=$CRASHES",
-    "echo P1_HW_3_DONE=1",
+    "printf 'P1_HW_3_%s=1\\n' DONE",
 ]
 
 errf = open(qerr_path, "wb")

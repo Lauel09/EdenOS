@@ -140,6 +140,29 @@ else
         fi
     fi
     mv -f "$T/sync.ref" "$W/sync.ref"
+    # Keep isolated $SYS/Applications deterministic (stock Alacritty.app + Beacon.app only)
+    # so third-party or test .app bundles copied from $CSYS/Applications cannot shift Dock
+    # tile geometry away from the 6-tile layout expected by gui_interact_driver.py.
+    if [ -d "$SYS/Applications" ]; then
+        APPS_CHANGED=0
+        for app in "$SYS/Applications"/*.app; do
+            [ -e "$app" ] || [ -L "$app" ] || continue
+            case "$(basename -- "$app")" in
+                Alacritty.app|Beacon.app) ;;
+                *)
+                    rm -rf "${app:?}"
+                    APPS_CHANGED=1
+                    ;;
+            esac
+        done
+        if [ ! -d "$SYS/Applications/Beacon.app" ] && [ -d "$SYS/System/Applications/Beacon.app" ]; then
+            cp -cR "$SYS/System/Applications/Beacon.app" "$SYS/Applications/Beacon.app"
+            APPS_CHANGED=1
+        fi
+        if [ "$APPS_CHANGED" = 1 ]; then
+            rm -f "${IREF:?}"
+        fi
+    fi
     assert_current System/Library/Frameworks/IOKit.framework/Versions/A/IOKit Kernel/IOKitUser/hid.subproj
     KX=$(cd "$CSYS" && find System/Library/Extensions/EdenVirtIOHID.kext -type f -name EdenVirtIOHID | head -1)
     assert_current "${KX:-EdenVirtIOHID.kext}" Kernel/Extensions/EdenVirtIOHID

@@ -58,6 +58,7 @@
 #include "StatusBarIPC.h"
 #include "MenuActionDispatch.h"
 #include "StatusStripLockState.h"
+#include "IdlePollPolicy.h"
 
 #ifndef SUI_ACT_ACTIVATE_MENU_ROW
 #define SUI_ACT_ACTIVATE_MENU_ROW 12u
@@ -3656,8 +3657,8 @@ static void *sui_ipc_thread(void *arg) {
     while (!g_stop) {
         mach_msg_header_t *h = (mach_msg_header_t *)buf;
         memset(buf, 0, sizeof(buf));
-        kern_return_t kr =
-            mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(buf), pset, 200, MACH_PORT_NULL);
+        kern_return_t kr = mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(buf), pset, 1000,
+                                    MACH_PORT_NULL);
         if (kr == MACH_RCV_TIMED_OUT)
             continue;
         if (kr != KERN_SUCCESS)
@@ -4974,21 +4975,44 @@ int main(int argc, char **argv) {
                                                   kCFRunLoopDefaultMode);
     }
 
-    /* Minute-boundary clock update loop (no busy-polling) */
+    /* Minute-boundary event-driven loop (P2-LIVE-63: <= 1 Hz idle, 0 redundant IPC/plist) */
+    sui_idle_policy_state_t idle_pol;
+    sui_idle_policy_init(&idle_pol);
+    char global_prefs_path[512] = "";
+    {
+        const char *home = getenv("HOME");
+        if (home && home[0]) {
+            snprintf(global_prefs_path, sizeof(global_prefs_path),
+                     "%s/Library/Preferences/.GlobalPreferences.plist", home);
+        }
+    }
     time_t last_net_poll = time(NULL);
     time_t last_geom_poll = last_net_poll;
     while (!g_stop) {
         NSAutoreleasePool *loop_pool = [[NSAutoreleasePool alloc] init];
-        time_t now = time(NULL);
-        int secs_to_min = 60 - (int)(now % 60);
-        if (secs_to_min <= 0 || secs_to_min > 60)
-            secs_to_min = 60;
-        double wait_s = (secs_to_min < 1) ? (double)secs_to_min : 0.25;
+        struct timespec rt;
+        double secs_to_min = 60.0;
+        if (clock_gettime(CLOCK_REALTIME, &rt) == 0) {
+            secs_to_min = 60.0 - ((double)(rt.tv_sec % 60) + (double)rt.tv_nsec * 1e-9);
+            if (secs_to_min <= 0.0 || secs_to_min > 60.0)
+                secs_to_min = 60.0;
+        }
+        int menu_open = 0, popover_open = 0;
+        pthread_mutex_lock(&g_lock);
+        menu_open = (g_active_menu_idx >= 0 || g_active_submenu_row >= 0);
+        popover_open = (g_active_popover != SUI_POPOVER_NONE);
+        pthread_mutex_unlock(&g_lock);
+        double wait_s = sui_idle_compute_wait_s(secs_to_min, menu_open, popover_open, 0);
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait_s, false);
         if (g_stop) {
             [loop_pool release];
             break;
         }
+
+        struct timespec mono;
+        int64_t now_ms = 0;
+        if (clock_gettime(CLOCK_MONOTONIC, &mono) == 0)
+            now_ms = (int64_t)mono.tv_sec * 1000LL + (int64_t)(mono.tv_nsec / 1000000LL);
 
         int lock_notified = 0;
         if (g_lock_notify_tok >= 0) {
@@ -4996,8 +5020,18 @@ int main(int argc, char **argv) {
             if (notify_check(g_lock_notify_tok, &chk) == NOTIFY_STATUS_OK && chk)
                 lock_notified = 1;
         }
+        int harmony_notified = 0;
+        if (g_harmony_notify_tok >= 0) {
+            int chk = 0;
+            if (notify_check(g_harmony_notify_tok, &chk) == NOTIFY_STATUS_OK && chk)
+                harmony_notified = 1;
+        }
+
         int sls_dark = -1, sls_locked = -1;
-        (void)sui_query_comp_state(&sls_dark, &sls_locked);
+        if (sui_idle_should_query_comp_state(&idle_pol, lock_notified, harmony_notified, now_ms)) {
+            (void)sui_query_comp_state(&sls_dark, &sls_locked);
+            sui_idle_note_comp_queried(&idle_pol, now_ms);
+        }
         if (lock_notified || sls_locked >= 0) {
             int want_locked = (lock_notified || sls_locked == 1) ? 1 : 0;
             pthread_mutex_lock(&g_lock);
@@ -5013,57 +5047,67 @@ int main(int argc, char **argv) {
 
         sui_refresh_clock_only();
         int need_render = (strcmp(prev_clock, g_clock_str) != 0);
-        int harmony_notified = 0;
-        if (g_harmony_notify_tok >= 0) {
-            int chk = 0;
-            if (notify_check(g_harmony_notify_tok, &chk) == NOTIFY_STATUS_OK && chk)
-                harmony_notified = 1;
-        }
-        int cur_dark = g_dark_mode;
-        uint32_t cur_fam = g_harmony_family, cur_acc = g_harmony_accent, cur_blur = g_harmony_blur;
-        int harmony_changed =
-            sui_sync_harmony_prefs(sls_dark, &cur_dark, &cur_fam, &cur_acc, &cur_blur);
-        if (harmony_notified || harmony_changed || cur_dark != prev_dark) {
-            pthread_mutex_lock(&g_lock);
-            g_dark_mode = cur_dark;
-            g_last_sls_dark = cur_dark;
-            g_harmony_family = cur_fam;
-            g_harmony_accent = cur_acc;
-            g_harmony_blur = cur_blur;
-            g_theme_change_count++;
-            sui_invalidate_sym_cache_locked();
-            sui_apply_window_materials_locked();
-            if (g_active_popover != SUI_POPOVER_NONE)
-                sui_render_popover_locked();
-            if (g_active_menu_idx >= 0)
-                sui_render_menu_locked();
-            if (g_active_submenu_row >= 0)
-                sui_render_submenu_locked();
-            pthread_mutex_unlock(&g_lock);
-            fprintf(
-                stderr,
-                "SYSTEMUISERVER: synced live Harmony state dark=%d family=%u accent=%u blur=%u\n",
-                cur_dark, cur_fam, cur_acc, cur_blur);
-            need_render = 1;
+
+        sui_plist_stat_t cur_plist;
+        (void)sui_plist_stat_from_path(global_prefs_path[0] ? global_prefs_path : NULL, &cur_plist);
+        if (sui_idle_should_sync_harmony_prefs(&idle_pol, harmony_notified, &cur_plist, sls_dark,
+                                               prev_dark)) {
+            int cur_dark = g_dark_mode;
+            uint32_t cur_fam = g_harmony_family, cur_acc = g_harmony_accent,
+                     cur_blur = g_harmony_blur;
+            int harmony_changed =
+                sui_sync_harmony_prefs(sls_dark, &cur_dark, &cur_fam, &cur_acc, &cur_blur);
+            sui_idle_note_harmony_synced(&idle_pol, &cur_plist);
+            if (harmony_notified || harmony_changed || cur_dark != prev_dark) {
+                pthread_mutex_lock(&g_lock);
+                g_dark_mode = cur_dark;
+                g_last_sls_dark = cur_dark;
+                g_harmony_family = cur_fam;
+                g_harmony_accent = cur_acc;
+                g_harmony_blur = cur_blur;
+                g_theme_change_count++;
+                sui_invalidate_sym_cache_locked();
+                sui_apply_window_materials_locked();
+                if (g_active_popover != SUI_POPOVER_NONE)
+                    sui_render_popover_locked();
+                if (g_active_menu_idx >= 0)
+                    sui_render_menu_locked();
+                if (g_active_submenu_row >= 0)
+                    sui_render_submenu_locked();
+                pthread_mutex_unlock(&g_lock);
+                fprintf(stderr,
+                        "SYSTEMUISERVER: synced live Harmony state dark=%d family=%u accent=%u "
+                        "blur=%u\n",
+                        cur_dark, cur_fam, cur_acc, cur_blur);
+                need_render = 1;
+            }
         }
 
         {
-            char cur_app[64] = "";
-            char cur_menu[256] = "";
-            if (sui_query_wm_active_menu(cur_app, sizeof(cur_app), cur_menu, sizeof(cur_menu)) ==
-                0) {
-                int mb_changed = 0;
-                pthread_mutex_lock(&g_lock);
-                if (strcmp(cur_app, g_mb_active_app) != 0 ||
-                    strcmp(cur_menu, g_mb_active_menu) != 0) {
-                    if (g_active_menu_idx >= 0)
-                        sui_close_menu_locked(0);
-                    sui_sync_menubar_titles_locked();
-                    mb_changed = 1;
+            uint32_t focused_wid = 0;
+            int focus_valid =
+                (g_cid != 0 && SLSGetFocusedWindowIDCached(g_cid, &focused_wid) == kSLSErrorSuccess)
+                    ? 1
+                    : 0;
+            if (sui_idle_should_query_wm_menu(&idle_pol, focus_valid, focused_wid, now_ms)) {
+                char cur_app[64] = "";
+                char cur_menu[256] = "";
+                if (sui_query_wm_active_menu(cur_app, sizeof(cur_app), cur_menu,
+                                             sizeof(cur_menu)) == 0) {
+                    int mb_changed = 0;
+                    pthread_mutex_lock(&g_lock);
+                    if (strcmp(cur_app, g_mb_active_app) != 0 ||
+                        strcmp(cur_menu, g_mb_active_menu) != 0) {
+                        if (g_active_menu_idx >= 0)
+                            sui_close_menu_locked(0);
+                        sui_sync_menubar_titles_locked();
+                        mb_changed = 1;
+                    }
+                    pthread_mutex_unlock(&g_lock);
+                    if (mb_changed)
+                        need_render = 1;
                 }
-                pthread_mutex_unlock(&g_lock);
-                if (mb_changed)
-                    need_render = 1;
+                sui_idle_note_menu_queried(&idle_pol, focus_valid, focused_wid, now_ms);
             }
         }
 

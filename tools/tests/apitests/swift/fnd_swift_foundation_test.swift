@@ -270,6 +270,123 @@ private func testCustomNSErrorAndBridgedErrors() {
     report("posix_error_bridged_nserror", okPosix, "domain=\(posixNS.domain) code=\(posixNS.code) hit=\(mPosixHit)")
 }
 
+private func testIndexSet() {
+    // 1. Initializers, coalescing, count/isEmpty/first/last, Equatable
+    let empty = IndexSet()
+    let single = IndexSet(integer: 7)
+    let fromRange = IndexSet(integersIn: 10..<15)
+    let fromClosed = IndexSet(integersIn: 10...14)
+    let fromEmptyRange = IndexSet(integersIn: 5..<5)
+    let okInit = empty.isEmpty && (empty.count == 0) && (empty.first == nil) && (empty.last == nil)
+        && !single.isEmpty && (single.count == 1) && (single.first == 7) && (single.last == 7)
+        && (fromRange == fromClosed) && (fromRange.count == 5) && (fromRange.first == 10) && (fromRange.last == 14)
+        && (fromEmptyRange == empty)
+    report("indexset_init_basic", okInit, "count=\(fromRange.count) eq=\(fromRange == fromClosed) empty=\(empty.isEmpty)")
+
+    // 2. Insert / remove (single, Range, ClosedRange) & range coalescing
+    var s = IndexSet()
+    let ins1 = s.insert(5)
+    let insDup = s.insert(5)
+    s.insert(integersIn: 1..<4)
+    s.insert(integersIn: 4...6) // bridges 1..<4, 4...6, and 5 into 1..<7
+    s.insert(integersIn: 10..<13)
+    let rangesAfterInsert = Array(s.rangeView)
+    let remHit = s.remove(3)
+    let remMiss = s.remove(99)
+    s.remove(integersIn: 5..<11)
+    s.remove(integersIn: 1...1)
+    let elemsAfterRemove = Array(s)
+    let okMut = ins1.inserted && (ins1.memberAfterInsert == 5)
+        && insDup.inserted && (insDup.memberAfterInsert == 5)
+        && (rangesAfterInsert == [1..<7, 10..<13])
+        && (remHit == 3) && (remMiss == nil)
+        && (elemsAfterRemove == [2, 4, 11, 12])
+    report("indexset_insert_remove", okMut, "ranges=\(rangesAfterInsert.count) after=\(elemsAfterRemove)")
+
+    // 3. SetAlgebra: union, formUnion, intersection
+    var a = IndexSet(integersIn: 1..<5)
+    let b = IndexSet(integersIn: 3..<8)
+    let u = a.union(b)
+    let inter = a.intersection(b)
+    a.formUnion(IndexSet(integersIn: 8..<10))
+    let okSet = (Array(u) == [1, 2, 3, 4, 5, 6, 7])
+        && (Array(inter) == [3, 4])
+        && (Array(a.rangeView) == [1..<5, 8..<10])
+    report("indexset_set_algebra", okSet, "u=\(u.count) inter=\(inter.count) aRanges=\(a.rangeView.count)")
+
+    // 4. Queries: contains, intersects, count(in:), integerGreaterThan
+    var q = IndexSet(integersIn: 2..<6)
+    q.insert(integersIn: 10..<15)
+    let okQueries = q.contains(2) && !q.contains(6) && q.contains(14)
+        && q.contains(integersIn: 3..<6) && !q.contains(integersIn: 5..<11)
+        && !q.contains(integersIn: 7..<7)
+        && q.intersects(integersIn: 5..<8) && !q.intersects(integersIn: 6..<10)
+        && q.intersects(integersIn: 14...20) && !q.intersects(integersIn: 6...9)
+        && (q.count(in: 4..<12) == 4)
+        && (q.count(in: 4...12) == 5)
+        && (q.count(in: 6..<10) == 0)
+        && (q.integerGreaterThan(0) == 2)
+        && (q.integerGreaterThan(5) == 10)
+        && (q.integerGreaterThan(13) == 14)
+        && (q.integerGreaterThan(14) == nil)
+    report("indexset_queries", okQueries, "cnt4_12=\(q.count(in: 4..<12)) gt5=\(q.integerGreaterThan(5) ?? -1)")
+
+    // 5. filteredIndexSet (non-throwing + throwing)
+    let evens = q.filteredIndexSet { $0 % 2 == 0 }
+    var threw = false
+    do {
+        _ = try q.filteredIndexSet { v in
+            if v == 10 { throw ProbePlainError.alpha }
+            return true
+        }
+    } catch {
+        threw = true
+    }
+    let okFilter = (Array(evens) == [2, 4, 10, 12, 14]) && threw
+    report("indexset_filtered", okFilter, "evens=\(Array(evens)) threw=\(threw)")
+
+    // 6. shift(startingAt:by:) positive & negative & clamp at 0
+    var sh1 = IndexSet(integersIn: 1..<6)
+    sh1.shift(startingAt: 3, by: 4) // 1..<3, 7..<10
+    var sh2 = IndexSet(integersIn: 1..<6)
+    sh2.shift(startingAt: 4, by: -2) // deletes 2..<4, shifts 4..<6 -> 2..<4 => 1..<4
+    var sh3 = IndexSet(integersIn: 0..<5)
+    sh3.shift(startingAt: 2, by: -4) // deletes 0..<2, shifts 2..<5 -> -2..<1 -> clamps to 0..<1
+    let okShift = (Array(sh1) == [1, 2, 7, 8, 9])
+        && (Array(sh2) == [1, 2, 3])
+        && (Array(sh3) == [0])
+    report("indexset_shift", okShift, "sh1=\(Array(sh1)) sh2=\(Array(sh2)) sh3=\(Array(sh3))")
+
+    // 7. BidirectionalCollection & RangeView / rangeView(of:) & iterators
+    var it = q.makeIterator()
+    var iterElems: [Int] = []
+    while let v = it.next() { iterElems.append(v) }
+    let revElems = Array(q.reversed())
+    let clipped = q.rangeView(of: 4..<12)
+    var rIt = clipped.makeIterator()
+    var clippedList: [Range<Int>] = []
+    while let r = rIt.next() { clippedList.append(r) }
+    let revClipped = Array(clipped.reversed())
+    let okViews = (iterElems == [2, 3, 4, 5, 10, 11, 12, 13, 14])
+        && (revElems == iterElems.reversed())
+        && (clippedList == [4..<6, 10..<12])
+        && (revClipped == [10..<12, 4..<6])
+    report("indexset_iteration_rangeview", okViews, "len=\(iterElems.count) clipped=\(clippedList.count)")
+
+    // 8. NSIndexSet round-trip bridging
+    let nsEmpty = empty as NSIndexSet
+    let backEmpty = nsEmpty as IndexSet
+    let nsMulti = q as NSIndexSet
+    let backMulti = nsMulti as IndexSet
+    let nsDirect = NSIndexSet(indexesIn: NSRange(location: 20, length: 4))
+    let fromDirect = nsDirect as IndexSet
+    let okBridge = (nsEmpty.count == 0) && backEmpty.isEmpty
+        && (nsMulti.count == q.count) && (nsMulti.firstIndex == 2) && (nsMulti.lastIndex == 14)
+        && (backMulti == q)
+        && (Array(fromDirect) == [20, 21, 22, 23])
+    report("indexset_objc_bridge", okBridge, "nsCount=\(nsMulti.count) roundTrip=\(backMulti == q) direct=\(Array(fromDirect))")
+}
+
 @main
 struct FndSwiftFoundationProbe {
     static func main() {
@@ -281,6 +398,7 @@ struct FndSwiftFoundationProbe {
         testNSNotFound()
         testCharacterSet()
         testCustomNSErrorAndBridgedErrors()
+        testIndexSet()
         print("CHECKS=\(totalChecks)")
         print("FAILS=\(totalFails)")
         print("HB-FND-SWIFT-FOUNDATION-PROBE-DONE")

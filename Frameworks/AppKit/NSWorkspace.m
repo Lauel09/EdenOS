@@ -6,15 +6,20 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWorkspace.h>
+#import <AppKit/NSImage.h>
 #import <AppKit/NSRaise.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 NSString * const NSWorkspaceWillPowerOffNotification=@"NSWorkspaceWillPowerOffNotification";
 NSString * const NSWorkspaceDidWakeNotification=@"NSWorkspaceDidWakeNotification";
 NSString * const NSWorkspaceWillSleepNotification=@"NSWorkspaceWillSleepNotification";
+NSString * const NSWorkspaceScreensDidSleepNotification=@"NSWorkspaceScreensDidSleepNotification";
+NSString * const NSWorkspaceScreensDidWakeNotification=@"NSWorkspaceScreensDidWakeNotification";
 NSString * const NSWorkspaceDidActivateApplicationNotification=@"NSWorkspaceDidActivateApplicationNotification";
+NSString * const NSWorkspaceDidDeactivateApplicationNotification=@"NSWorkspaceDidDeactivateApplicationNotification";
 NSString * const NSWorkspaceDidTerminateApplicationNotification=@"NSWorkspaceDidTerminateApplicationNotification";
 NSString * const NSWorkspaceDidMountNotification=@"NSWorkspaceDidMountNotification";
 NSString * const NSWorkspaceDidUnmountNotification=@"NSWorkspaceDidUnmountNotification";
@@ -116,44 +121,193 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
    return _notificationCenter;
 }
 
+static NSImage *_edenWorkspaceIcon(NSString *symbolName, NSImageName fallbackName) {
+   NSImage *base = nil;
+   if (symbolName != nil && [symbolName length] > 0) {
+      base = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+   }
+   if (base == nil && fallbackName != nil) {
+      base = [NSImage imageNamed:fallbackName];
+   }
+   NSImage *img = (base != nil) ? [[base copy] autorelease] : nil;
+   if (img == nil) {
+      img = [[[NSImage alloc] initWithSize:NSMakeSize(32.0, 32.0)] autorelease];
+   } else {
+      [img setSize:NSMakeSize(32.0, 32.0)];
+   }
+   return img;
+}
+
+static BOOL _edenIsPackageExtension(NSString *ext) {
+   if (ext == nil || [ext length] == 0) {
+      return NO;
+   }
+   NSString *lower = [ext lowercaseString];
+   return ([lower isEqualToString:@"app"] ||
+           [lower isEqualToString:@"bundle"] ||
+           [lower isEqualToString:@"framework"] ||
+           [lower isEqualToString:@"plugin"] ||
+           [lower isEqualToString:@"kext"] ||
+           [lower isEqualToString:@"pkg"] ||
+           [lower isEqualToString:@"mpkg"] ||
+           [lower isEqualToString:@"rtfd"] ||
+           [lower isEqualToString:@"xcassets"] ||
+           [lower isEqualToString:@"xcodeproj"] ||
+           [lower isEqualToString:@"appex"] ||
+           [lower isEqualToString:@"xpc"]);
+}
+
 -(NSImage *)iconForFile:(NSString *)path {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (path == nil || [path length] == 0) {
+      return [self iconForFileType:@""];
+   }
+   NSString *ext = [path pathExtension];
+   if (ext != nil && [ext caseInsensitiveCompare:@"app"] == NSOrderedSame) {
+      return [self iconForFileType:@"com.apple.application-bundle"];
+   }
+   BOOL isDir = NO;
+   if ([[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && isDir) {
+      return [self iconForFileType:@"public.folder"];
+   }
+   return [self iconForFileType:ext];
 }
 
 -(NSImage *)iconForFiles:(NSArray *)array {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (array == nil || [array count] == 0) {
+      return nil;
+   }
+   if ([array count] == 1) {
+      id first = [array objectAtIndex:0];
+      return [first isKindOfClass:[NSString class]]
+          ? [self iconForFile:(NSString *)first]
+          : [self iconForFileType:@""];
+   }
+   return _edenWorkspaceIcon(@"doc.on.doc", NSImageNameMultipleDocuments);
 }
 
 -(NSImage *)iconForFileType:(NSString *)type {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (type != nil && [type length] > 0) {
+      NSString *norm = [type lowercaseString];
+      if ([norm hasPrefix:@"."]) {
+         norm = [norm substringFromIndex:1];
+      }
+      if ([norm isEqualToString:@"public.folder"] ||
+          [norm isEqualToString:@"public.directory"] ||
+          [norm isEqualToString:@"folder"] ||
+          [norm isEqualToString:@"fldr"] ||
+          [norm isEqualToString:@"'fldr'"] ||
+          [type isEqualToString:NSFileTypeDirectory]) {
+         return _edenWorkspaceIcon(@"folder.fill", NSImageNameFolder);
+      }
+      if ([norm isEqualToString:@"app"] ||
+          [norm isEqualToString:@"com.apple.application-bundle"] ||
+          [norm isEqualToString:@"com.apple.application"]) {
+         return _edenWorkspaceIcon(@"app.badge", NSImageNameApplicationIcon);
+      }
+   }
+   return _edenWorkspaceIcon(@"doc", NSImageNameMultipleDocuments);
 }
 
 -(NSString *)localizedDescriptionForType:(NSString *)type {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (type == nil || [type length] == 0) {
+      return @"Document";
+   }
+   NSString *lower = [type lowercaseString];
+   if ([lower isEqualToString:@"public.folder"] || [lower isEqualToString:@"public.directory"]) {
+      return @"Folder";
+   }
+   if ([lower isEqualToString:@"com.apple.application-bundle"] || [lower isEqualToString:@"com.apple.application"]) {
+      return @"Application";
+   }
+   if ([lower isEqualToString:@"public.plain-text"]) {
+      return @"Plain Text Document";
+   }
+   return @"Document";
 }
 
 -(BOOL)filenameExtension:(NSString *)extension isValidForType:(NSString *)type {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (extension == nil || [extension length] == 0 || type == nil || [type length] == 0) {
+      return NO;
+   }
+   NSString *pref = [self preferredFilenameExtensionForType:type];
+   if (pref != nil && [pref caseInsensitiveCompare:extension] == NSOrderedSame) {
+      return YES;
+   }
+   return NO;
 }
 
 -(NSString *)preferredFilenameExtensionForType:(NSString *)type {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (type == nil || [type length] == 0) {
+      return nil;
+   }
+   NSString *lower = [type lowercaseString];
+   if ([lower isEqualToString:@"public.plain-text"]) return @"txt";
+   if ([lower isEqualToString:@"public.html"]) return @"html";
+   if ([lower isEqualToString:@"public.json"]) return @"json";
+   if ([lower isEqualToString:@"public.xml"]) return @"xml";
+   if ([lower isEqualToString:@"com.apple.property-list"]) return @"plist";
+   if ([lower isEqualToString:@"com.adobe.pdf"]) return @"pdf";
+   if ([lower isEqualToString:@"public.png"]) return @"png";
+   if ([lower isEqualToString:@"public.jpeg"]) return @"jpg";
+   if ([lower isEqualToString:@"public.zip-archive"]) return @"zip";
+   if ([lower isEqualToString:@"org.bittorrent.torrent"]) return @"torrent";
+   if ([lower isEqualToString:@"com.apple.application-bundle"]) return @"app";
+   return nil;
 }
 
 -(BOOL)type:(NSString *)type conformsToType:(NSString *)conformsToType {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (type == nil || conformsToType == nil) {
+      return NO;
+   }
+   if ([type caseInsensitiveCompare:conformsToType] == NSOrderedSame) {
+      return YES;
+   }
+   NSString *target = [conformsToType lowercaseString];
+   if ([target isEqualToString:@"public.item"] || [target isEqualToString:@"public.data"]) {
+      return YES;
+   }
+   return NO;
 }
 
 -(NSString *)typeOfFile:(NSString *)path error:(NSError **)error {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (path == nil || [path length] == 0) {
+      if (error != NULL) {
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:nil];
+      }
+      return nil;
+   }
+   struct stat st;
+   if (lstat([path fileSystemRepresentation], &st) != 0) {
+      if (error != NULL) {
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:nil];
+      }
+      return nil;
+   }
+   if (S_ISLNK(st.st_mode)) {
+      if (error != NULL) {
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError userInfo:nil];
+      }
+      return nil;
+   }
+   if (S_ISDIR(st.st_mode)) {
+      NSString *ext = [[path pathExtension] lowercaseString];
+      if ([ext isEqualToString:@"app"]) {
+         return @"com.apple.application-bundle";
+      }
+      return @"public.folder";
+   }
+   NSString *ext = [[path pathExtension] lowercaseString];
+   if ([ext isEqualToString:@"txt"]) return @"public.plain-text";
+   if ([ext isEqualToString:@"html"] || [ext isEqualToString:@"htm"]) return @"public.html";
+   if ([ext isEqualToString:@"json"]) return @"public.json";
+   if ([ext isEqualToString:@"xml"]) return @"public.xml";
+   if ([ext isEqualToString:@"plist"]) return @"com.apple.property-list";
+   if ([ext isEqualToString:@"pdf"]) return @"com.adobe.pdf";
+   if ([ext isEqualToString:@"png"]) return @"public.png";
+   if ([ext isEqualToString:@"jpg"] || [ext isEqualToString:@"jpeg"]) return @"public.jpeg";
+   if ([ext isEqualToString:@"zip"]) return @"public.zip-archive";
+   if ([ext isEqualToString:@"torrent"]) return @"org.bittorrent.torrent";
+   return @"public.data";
 }
 
 -(BOOL)openFile:(NSString *)path {
@@ -257,8 +411,14 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
 }
 
 -(BOOL)isFilePackageAtPath:(NSString *)path {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (path == nil || [path length] == 0) {
+      return NO;
+   }
+   BOOL isDir = NO;
+   if (![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] || !isDir) {
+      return NO;
+   }
+   return _edenIsPackageExtension([path pathExtension]);
 }
 
 static NSString *_edenBundleIdentifierAtAppPath(NSString *appPath) {

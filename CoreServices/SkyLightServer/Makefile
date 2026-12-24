@@ -8,8 +8,11 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/PrivateFrameworks \
 	-I${ROOT_SOURCE_DIR}/Libraries -I${SYSROOT_DIR}/usr/include \
 	-Wno-nullability-completeness
+.if "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"
+CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-fuse-ld=${LD} -L${EDEN_SDKROOT}/usr/lib/system -L${SYSROOT_DIR}/usr/lib \
+	-fuse-ld=${LD} -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system -L${EDEN_SDKROOT}/usr/lib/system \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks
 LDADD = -lSystem -lpthread -lvulkan.1 -framework IOKit -framework CoreFoundation \
