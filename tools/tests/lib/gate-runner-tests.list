@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+# EdenOS Shared Gate Runner Test List (read by tools/tests/lib/gate-runner.sh)
+#
+# Format: <id> | <source> | <frameworks> | <timeout>
+#   - <id>:         Test identifier (matches regress-manifest.txt id)
+#   - <source>:     Probe source path relative to EdenOS repo root
+#   - <frameworks>: Space-separated Apple framework names to link (e.g. AppKit Foundation)
+#   - <timeout>:    Per-test QEMU timeout in seconds (arm64 baseline)
+#   - Lines starting with '#' or blank lines are ignored.
+
+APPKIT-nscell-sendaction | tools/tests/apitests/appkit/nscell_sendaction_test.m | AppKit Foundation | 240
+APPKIT-modern-additions  | tools/tests/apitests/appkit/appkit_modern_additions_test.m | AppKit Foundation | 240

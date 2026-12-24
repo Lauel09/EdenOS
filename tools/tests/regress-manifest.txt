@@ -326,7 +326,7 @@ tier1 | APPKIT-nsworkspace-filetype-icon | arm64 | sh tools/tests/HB-APPKIT-nswo
 tier1 | OBJC-protoref-dataconst | arm64 | sh tools/tests/HB-OBJC-protoref-dataconst-gate.sh --arch {ARCH}
 tier1 | FND-symbol-parity | arm64 | sh tools/tests/HB-FND-symbol-parity-gate.sh --arch {ARCH}
 tier1 | APPKIT-x8664-link | arm64 | sh tools/tests/HB-APPKIT-x8664-link-gate.sh --arch {ARCH}
-tier1 | APPKIT-modern-additions | arm64 | sh tools/tests/HB-APPKIT-modern-additions-gate.sh --arch {ARCH}
+tier1 | APPKIT-modern-additions | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-modern-additions
 tier1 | APPKIT-nswindow-usertabbing | arm64 | sh tools/tests/HB-APPKIT-nswindow-usertabbing-gate.sh --arch {ARCH}
 tier1 | LIBSYSTEM-vm-region | arm64 | sh tools/tests/HB-LIBSYSTEM-vm-region-gate.sh --arch {ARCH}
 tier1 | CF-cfurl-bridge | arm64 | sh tools/tests/HB-CF-cfurl-bridge-gate.sh --arch {ARCH}
@@ -335,7 +335,7 @@ tier1 | APPKIT-nsimage-capinsets | arm64 | sh tools/tests/HB-APPKIT-nsimage-capi
 tier1 | CG-gstate-restore | arm64 | sh tools/tests/HB-CG-gstate-restore-gate.sh --arch {ARCH}
 tier1 | APPKIT-nsapplication-appmodal | arm64 | sh tools/tests/HB-APPKIT-nsapplication-appmodal-gate.sh --arch {ARCH}
 tier1 | APPKIT-nsscreen-refresh-interval | arm64 | sh tools/tests/HB-APPKIT-nsscreen-refresh-interval-gate.sh --arch {ARCH}
-tier1 | APPKIT-nscell-sendaction | arm64 | sh tools/tests/HB-APPKIT-nscell-sendaction-gate.sh --arch {ARCH}
+tier1 | APPKIT-nscell-sendaction | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nscell-sendaction
 tier1 | FND-nsprocessinfo | arm64 | sh tools/tests/HB-FND-nsprocessinfo-gate.sh --arch {ARCH}
 tier1 | APPKIT-autolayout-weak-items | arm64 | sh tools/tests/HB-APPKIT-autolayout-weak-items-gate.sh --arch {ARCH}
 tier1 | FND-nsfilemanager-ubiquity | arm64 | sh tools/tests/HB-FND-nsfilemanager-ubiquity-gate.sh --arch {ARCH}
