@@ -217,6 +217,10 @@ LSSharedFileListRef LSSharedFileListCreate(CFAllocatorRef inAllocator,
         g_sfl_list_type_id, extra, NULL);
     if (!list) return NULL;
     list->listType = CFStringCreateCopy(kCFAllocatorDefault, inListType);
+    if (!list->listType) {
+        CFRelease(list);
+        return NULL;
+    }
 
     pthread_mutex_lock(&g_sfl_mu);
     (void)sfl_get_store_locked(list->listType);
@@ -226,7 +230,8 @@ LSSharedFileListRef LSSharedFileListCreate(CFAllocatorRef inAllocator,
 
 CFArrayRef LSSharedFileListCopySnapshot(LSSharedFileListRef inList,
                                         UInt32 *outSnapshotSeed) {
-    if (!inList) return NULL;
+    pthread_once(&g_sfl_once, sfl_register_classes);
+    if (!inList || CFGetTypeID(inList) != g_sfl_list_type_id) return NULL;
     pthread_mutex_lock(&g_sfl_mu);
     sfl_store_entry_t *store = sfl_get_store_locked(inList->listType);
     if (!store) {
@@ -251,7 +256,7 @@ LSSharedFileListItemRef LSSharedFileListInsertItemURL(
     CFArrayRef inPropertiesToClear) {
     (void)inIconRef;
     pthread_once(&g_sfl_once, sfl_register_classes);
-    if (!inList || !inURL) return NULL;
+    if (!inList || CFGetTypeID(inList) != g_sfl_list_type_id || !inURL) return NULL;
 
     pthread_mutex_lock(&g_sfl_mu);
     sfl_store_entry_t *store = sfl_get_store_locked(inList->listType);
@@ -326,8 +331,9 @@ CFURLRef LSSharedFileListItemCopyResolvedURL(
     LSSharedFileListResolutionFlags inFlags,
     CFErrorRef *outError) {
     (void)inFlags;
+    pthread_once(&g_sfl_once, sfl_register_classes);
     if (outError) *outError = NULL;
-    if (sfl_is_sentinel(inItem)) {
+    if (sfl_is_sentinel(inItem) || CFGetTypeID(inItem) != g_sfl_item_type_id) {
         if (outError) {
             *outError = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus,
                                       (CFIndex)kSFLParamErr, NULL);
@@ -346,7 +352,9 @@ CFURLRef LSSharedFileListItemCopyResolvedURL(
 
 OSStatus LSSharedFileListItemRemove(LSSharedFileListRef inList,
                                     LSSharedFileListItemRef inItem) {
-    if (!inList || sfl_is_sentinel(inItem)) {
+    pthread_once(&g_sfl_once, sfl_register_classes);
+    if (!inList || CFGetTypeID(inList) != g_sfl_list_type_id ||
+        sfl_is_sentinel(inItem) || CFGetTypeID(inItem) != g_sfl_item_type_id) {
         return kSFLParamErr;
     }
     pthread_mutex_lock(&g_sfl_mu);
@@ -372,7 +380,8 @@ OSStatus LSSharedFileListItemRemove(LSSharedFileListRef inList,
 
 CFTypeRef LSSharedFileListItemCopyProperty(LSSharedFileListItemRef inItem,
                                            CFStringRef inPropertyName) {
-    if (sfl_is_sentinel(inItem) || !inPropertyName) {
+    pthread_once(&g_sfl_once, sfl_register_classes);
+    if (sfl_is_sentinel(inItem) || CFGetTypeID(inItem) != g_sfl_item_type_id || !inPropertyName) {
         return NULL;
     }
     pthread_mutex_lock(&g_sfl_mu);
