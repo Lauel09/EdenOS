@@ -10,7 +10,9 @@
 + (CIColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue;
 + (CIColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 
-- initWithCGColor:(CGColorRef)cgColor;
+- (instancetype)initWithCGColor:(CGColorRef)cgColor;
+- (instancetype)initWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
+- (instancetype)initWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue;
 
 - (size_t)numberOfComponents;
 - (CGColorSpaceRef)colorSpace;

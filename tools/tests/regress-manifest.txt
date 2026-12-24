@@ -298,3 +298,4 @@ tier1 | APP-SHARED-QUARTZCORE-2 | arm64 | sh tools/tests/HB-APP-shared-quartzcor
 tier0 | UNIT-P2-LIVE-63-LOGD-FLUSHER-IDLE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/libsystem_trace/p2_live63_logd_flusher_idle_test.c
 tier1 | P2-LIVE-63-logd-flusher-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-logd-flusher-idle-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-COREMEDIA-1 | arm64 | sh tools/tests/HB-APP-shared-coremedia-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-COREIMAGE-1 | arm64 | sh tools/tests/HB-APP-shared-coreimage-gate.sh --arch {ARCH}

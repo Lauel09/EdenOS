@@ -1,15 +1,19 @@
 #import <Foundation/NSObject.h>
 
-@class NSMutableDictionary;
+@class CIImage, NSDictionary, NSMutableDictionary, NSString;
 
 @interface CIFilter : NSObject {
     NSMutableDictionary *_keyValues;
 }
 
 + (CIFilter *)filterWithName:(NSString *)name;
++ (CIFilter *)filterWithName:(NSString *)name withInputParameters:(NSDictionary *)params;
+
+- (NSString *)name;
+- (CIImage *)outputImage;
 - (void)setDefaults;
 
-- valueForKey:(NSString *)key;
-- (void)setValue:value forKey:(NSString *)key;
+- (id)valueForKey:(NSString *)key;
+- (void)setValue:(id)value forKey:(NSString *)key;
 
 @end
