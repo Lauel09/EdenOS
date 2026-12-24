@@ -14,7 +14,7 @@ Removes the boot failure, returns the nightly test suite to green and makes a cl
 |---|---|---|---|---|
 | 1 | `P1-LIVE-41` | The root file system sometimes fails to mount | Find the cause, fix it and run at least 20 consecutive cold boots with the desktop device set | WAITING (current work on `main`) |
 | 2 | `STAB-1` | Nightly arm64 gates fail (74 failing in 2026-12-24 log snapshot) | Group the failures by cause, separate system faults from test faults and list the result in the log | REVIEW PASSED |
-| 3a | `STAB-2a` | `Kernel/xnu`: `kern.maxfiles`/`maxfilesperproc` and `RLIMIT_NOFILE` capped at `10240` (`APP-FIREFOX-5-rlimit-nofile`) | Raise kernel `maxfiles`/`maxfilesperproc` and `setrlimit(RLIMIT_NOFILE)` limits to match macOS (`>=122880`/`>=61440`, `32768` soft limit) | READY FOR REVIEW |
+| 3a | `STAB-2a` | `Kernel/xnu`: `kern.maxfiles`/`maxfilesperproc` and `RLIMIT_NOFILE` capped at `10240` (`APP-FIREFOX-5-rlimit-nofile`) | Raise kernel `maxfiles`/`maxfilesperproc` and `setrlimit(RLIMIT_NOFILE)` limits to match macOS (`>=122880`/`>=61440`, `32768` soft limit) | REVIEW PASSED |
 | 3b | `STAB-2b` | `CoreServices/fseventsd` & `FSEvents`: missing delete/subdir/symlink/exclusion/CFType events and bad flush lifecycle (`APP-VSCODIUM-FSEVENTS-1`, `APP-VSCODIUM-ITERM2-FSEVENTS-2`) | Fix `fseventsd` event delivery, exclusion filtering, CFType/runloop dispatch, and pre-start/post-stop flush no-op behavior | READY FOR REVIEW |
 | 3c | `STAB-2c` | `Libraries/SwiftOverlays/AppKit`: `NSEvent.SpecialKey` PUA `0xF700..0xF8FF` parity failures and Swift AppKit guest timeout (`APP-COTEDITOR-SWIFT-APPKIT-3`, `APP-COTEDITOR-SWIFT-APPKIT-1`) | Fix `NSEvent.SpecialKey` PUA range acceptance in `libswiftAppKit` and resolve the 180s hang in `APP-COTEDITOR-SWIFT-APPKIT-1` | READY FOR REVIEW |
 | 3d | `STAB-2d` | `Frameworks/Foundation`: `NSURL initWithString:relativeToURL:` nil handling SIGABRT / guest timeout (`APP-TRANSMISSION-11`) | Fix `-[NSURL initWithString:relativeToURL:]` nil-string handling and guest hang in `APP-TRANSMISSION-11` | READY FOR REVIEW |
@@ -99,7 +99,7 @@ One entry for each ticket: commit, test log before the change, test log after it
 - **Evidence logs:**
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2a-before-arm64.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2a-after-arm64.log`
-- **Review result:** Pending independent review.
+- **Review result:** `REVIEW PASSED` (independent review `1224-235755-code-9b872514f`, range `ba94d711b..9b872514f`, `NO FINDINGS`; manual desktop check pending).
 
 ### `STAB-2c` — `APP-COTEDITOR-SWIFT-APPKIT-3` & `APP-COTEDITOR-SWIFT-APPKIT-1` (`READY FOR REVIEW`)
 - **Date / Branch:** 2026-12-24, branch `track/stability`, slice 1 commit `e5317a7f2`, slice 2 pending commit (uncommitted per slot rules).
