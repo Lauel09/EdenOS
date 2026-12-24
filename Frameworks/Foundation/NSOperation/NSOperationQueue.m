@@ -68,12 +68,47 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
 
 @end
 
+static NSQualityOfService _edenNormalizeQualityOfService(NSQualityOfService qos) {
+    switch (qos) {
+        case NSQualityOfServiceUserInteractive:
+        case NSQualityOfServiceUserInitiated:
+        case NSQualityOfServiceUtility:
+        case NSQualityOfServiceBackground:
+        case NSQualityOfServiceDefault:
+            return qos;
+        default:
+            return NSQualityOfServiceDefault;
+    }
+}
+
+static dispatch_queue_t _edenGlobalQueueForQoS(NSQualityOfService qos) {
+    long priority = DISPATCH_QUEUE_PRIORITY_DEFAULT;
+    switch (qos) {
+        case NSQualityOfServiceUserInteractive:
+        case NSQualityOfServiceUserInitiated:
+            priority = DISPATCH_QUEUE_PRIORITY_HIGH;
+            break;
+        case NSQualityOfServiceUtility:
+            priority = DISPATCH_QUEUE_PRIORITY_LOW;
+            break;
+        case NSQualityOfServiceBackground:
+            priority = DISPATCH_QUEUE_PRIORITY_BACKGROUND;
+            break;
+        case NSQualityOfServiceDefault:
+        default:
+            priority = DISPATCH_QUEUE_PRIORITY_DEFAULT;
+            break;
+    }
+    return dispatch_get_global_queue(priority, 0);
+}
+
 @implementation NSOperationQueue {
     os_unfair_lock _qLock;
     dispatch_queue_t _dispatchQueue;
     dispatch_queue_t _underlyingQueue;
     dispatch_group_t _workGroup;
     NSMutableArray *_activeOperations;
+    NSQualityOfService _qualityOfService;
     BOOL _barrierActive;
     BOOL _isMainQueue;
 }
@@ -87,6 +122,7 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
         _activeOperations = [[NSMutableArray alloc] init];
         _runningOperations = 0;
         _maxConcurrentOperationCount = NSOperationQueueDefaultMaxConcurrentOperationCount;
+        _qualityOfService = NSQualityOfServiceDefault;
         _barrierActive = NO;
         _isMainQueue = NO;
         _underlyingQueue = NULL;
@@ -101,6 +137,7 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
     if (self != nil) {
         _isMainQueue = YES;
         _maxConcurrentOperationCount = 1;
+        _qualityOfService = NSQualityOfServiceUserInteractive;
         dispatch_set_target_queue(_dispatchQueue, dispatch_get_main_queue());
     }
     return self;
@@ -386,6 +423,26 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
     [self _schedule];
 }
 
+- (NSQualityOfService)qualityOfService {
+    os_unfair_lock_lock(&_qLock);
+    NSQualityOfService qos = _qualityOfService;
+    os_unfair_lock_unlock(&_qLock);
+    return qos;
+}
+
+- (void)setQualityOfService:(NSQualityOfService)qualityOfService {
+    os_unfair_lock_lock(&_qLock);
+    if (_isMainQueue) {
+        os_unfair_lock_unlock(&_qLock);
+        return;
+    }
+    _qualityOfService = _edenNormalizeQualityOfService(qualityOfService);
+    if (_underlyingQueue == NULL && _dispatchQueue != NULL) {
+        dispatch_set_target_queue(_dispatchQueue, _edenGlobalQueueForQoS(_qualityOfService));
+    }
+    os_unfair_lock_unlock(&_qLock);
+}
+
 - (dispatch_queue_t)underlyingQueue {
     os_unfair_lock_lock(&_qLock);
     dispatch_queue_t q = _underlyingQueue;
@@ -408,7 +465,7 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
         }
         _underlyingQueue = queue;
         dispatch_queue_t target = _underlyingQueue ? _underlyingQueue
-            : dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+            : _edenGlobalQueueForQoS(_qualityOfService);
         dispatch_set_target_queue(_dispatchQueue, target);
     }
     os_unfair_lock_unlock(&_qLock);
