@@ -1210,6 +1210,11 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3, F29
 
 @implementation _F29ImageDestination
 
+- (CFTypeID)_cfTypeID
+{
+    return CGImageDestinationGetTypeID();
+}
+
 - (void)dealloc
 {
     if (_file) fclose(_file);

@@ -305,3 +305,4 @@ tier0 | UNIT-P2-LIVE-63-PULSE-BEACON-IDLE | host | sh tools/fleet/verify-code.sh
 tier1 | P2-LIVE-63-pulse-beacon-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-pulse-beacon-idle-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-COLORSYNC-1 | arm64 | sh tools/tests/HB-APP-shared-colorsync-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-COREVIDEO-1 | arm64 | sh tools/tests/HB-APP-shared-corevideo-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-IMAGEIO-1 | arm64 | sh tools/tests/HB-APP-shared-imageio-gate.sh --arch {ARCH}

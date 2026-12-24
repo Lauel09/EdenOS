@@ -1459,6 +1459,11 @@ static CGImageRef f84_alpha_last(CGImageRef img)
 
 @implementation _F29ImageSource
 
+- (CFTypeID)_cfTypeID
+{
+    return CGImageSourceGetTypeID();
+}
+
 - (CFDataRef)f84RawData
 {
     [self rebuild];
@@ -2840,6 +2845,7 @@ static CFDataRef read_url_bytes(CFURLRef url)
 /* ---------- public API ---------- */
 CGImageSourceRef CGImageSourceCreateWithData(CFDataRef data, CFDictionaryRef options)
 {
+    if (!data) return NULL;
     _F29ImageSource *self = new_wrapper(options, NO);
     [self setData:data increment:0];
     self->_dirty = YES;
