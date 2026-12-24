@@ -539,6 +539,7 @@ NSCF_BRIDGE_REFCOUNT
     return (BOOL)CFEqual((CFTypeRef)self, (CFTypeRef)other);
 }
 - (id)copyWithZone:(NSZone *)zone { return [self retain]; }
+- (CFURLRef)_cfurl { return (CFURLRef)self; }
 - (unsigned)_cfTypeID { return (unsigned)CFURLGetTypeID(); }
 @end
 

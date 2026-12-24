@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -55,6 +56,11 @@ FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeUnknown = @"NSURLFileRes
    RFC1808 says ? is part of net_loc prior to / abs_path
    Apple treats ? in net_loc as a query without /, seems reasonable
  */
+
+@interface NSURL () {
+   CFURLRef _cfurlCache;
+}
+@end
 
 @implementation NSURL
 
@@ -653,6 +659,9 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
 }
 
 -(void)dealloc {
+   CFURLRef cached = (CFURLRef)__atomic_exchange_n(&_cfurlCache, NULL, __ATOMIC_ACQ_REL);
+   if (cached != NULL)
+      CFRelease(cached);
    [_baseURL release];
    [_string release];
    [_scheme release];
@@ -664,6 +673,38 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
    [_port release];
    [_query release];
    [super dealloc];
+}
+
+-(CFURLRef)_cfurl {
+   CFURLRef cached = (CFURLRef)__atomic_load_n(&_cfurlCache, __ATOMIC_ACQUIRE);
+   if (cached != NULL)
+      return cached;
+
+   CFURLRef baseCF = (_baseURL != nil) ? [_baseURL _cfurl] : NULL;
+   NSString *urlStr = (baseCF != NULL) ? [self relativeString] : [self absoluteString];
+   if (urlStr == nil)
+      return NULL;
+
+   const char *utf8 = [urlStr UTF8String];
+   if (utf8 == NULL)
+      return NULL;
+
+   CFStringRef cfStr = CFStringCreateWithCString(kCFAllocatorDefault, utf8, kCFStringEncodingUTF8);
+   if (cfStr == NULL)
+      return NULL;
+
+   CFURLRef created = CFURLCreateWithString(kCFAllocatorDefault, cfStr, baseCF);
+   CFRelease(cfStr);
+   if (created == NULL)
+      return NULL;
+
+   CFURLRef expected = NULL;
+   if (!__atomic_compare_exchange_n(&_cfurlCache, &expected, created, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+      CFRelease(created);
+      return expected;
+   }
+   return created;
 }
 
 -copyWithZone:(NSZone *)zone {
