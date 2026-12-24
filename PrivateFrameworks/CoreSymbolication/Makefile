@@ -56,7 +56,7 @@ ifeq ($(ARCH),both)
 	@$(MAKE) --no-print-directory build-arch TARGET_ARCH=arm64
 	@$(MAKE) --no-print-directory build-arch TARGET_ARCH=amd64
 else
-	@$(MAKE) --no-print-directory build-arch TARGET_ARCH=$(ARCH)
+	@$(MAKE) --no-print-directory build-arch TARGET_ARCH=$(if $(filter x86_64,$(ARCH)),amd64,$(ARCH))
 endif
 
 arm64:
@@ -66,23 +66,33 @@ amd64:
 	@$(MAKE) --no-print-directory build-arch TARGET_ARCH=amd64
 
 ifeq ($(TARGET_ARCH),arm64)
-TRIPLE       := aarch64-apple-darwin19
-LIPO_ARCH    := arm64
-SYSROOT_DIR  ?= $(BUILD)/sysroot-arm64
-_DEFAULT_SDK := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-SDK_DIR      ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEFAULT_SDK))
-ARCH_CFLAGS  :=
-else ifeq ($(TARGET_ARCH),amd64)
-TRIPLE       := x86_64-apple-darwin19
-LIPO_ARCH    := x86_64
-SYSROOT_DIR  ?= $(BUILD)/sysroot-amd64
-_DEFAULT_SDK := $(if $(wildcard $(ROOT)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT)/out/amd64-sdk,$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
-SDK_DIR      ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEFAULT_SDK))
-ARCH_CFLAGS  := -mno-avx -mno-avx2 -mno-fma
+ARCH_TAG     := arm64
+else ifneq ($(filter $(TARGET_ARCH),amd64 x86_64),)
+ARCH_TAG     := amd64
+else ifneq ($(TARGET_ARCH),)
+$(error Unsupported TARGET_ARCH=$(TARGET_ARCH); use arm64, amd64, or x86_64)
 endif
 
-LLVM_BUILD   := $(BUILD)/llvm-symbolize-$(TARGET_ARCH)
-OBJ_DIR      := $(BUILD)/obj-CoreSymbolication-$(TARGET_ARCH)
+SYSROOT_DIR  ?= $(if $(EDEN_SYSROOT),$(EDEN_SYSROOT),$(BUILD)/sysroot-$(ARCH_TAG))
+SDK_ARM64    := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+
+ifeq ($(ARCH_TAG),arm64)
+TRIPLE       := aarch64-apple-darwin19
+LIPO_ARCH    := arm64
+SDK_DIR      ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(SDK_ARM64))
+ARCH_CFLAGS  :=
+else ifeq ($(ARCH_TAG),amd64)
+TRIPLE       := x86_64-apple-darwin19
+LIPO_ARCH    := x86_64
+_DEFAULT_SDK := $(if $(wildcard $(ROOT)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT)/out/amd64-sdk,$(SYSROOT_DIR))
+SDK_DIR      ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEFAULT_SDK))
+ARCH_CFLAGS  := -march=penryn -mno-avx -mno-avx2 -mno-fma \
+	$(if $(wildcard $(SDK_DIR)/usr/include/c++/v1),,-isystem $(SDK_ARM64)/usr/include/c++/v1) \
+	$(if $(wildcard $(SDK_DIR)/usr/include/unistd.h),,-isystem $(SDK_ARM64)/usr/include)
+endif
+
+LLVM_BUILD   := $(BUILD)/llvm-symbolize-$(ARCH_TAG)
+OBJ_DIR      := $(BUILD)/obj-CoreSymbolication-$(ARCH_TAG)
 OBJS         := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SRCS))
 FW_DIR       := $(SYSROOT_DIR)/System/Library/PrivateFrameworks/CoreSymbolication.framework
 OUT_DYLIB    := $(OBJ_DIR)/CoreSymbolication
@@ -117,15 +127,15 @@ LDFLAGS := \
 	-Wl,-exported_symbols_list,CoreSymbolication.exp \
 	-Wl,-dead_strip \
 	-F$(SYSROOT_DIR)/System/Library/Frameworks \
-	-L$(SDK_DIR)/usr/lib \
-	-L$(SYSROOT_DIR)/usr/lib
+	-L$(SYSROOT_DIR)/usr/lib \
+	-L$(SDK_DIR)/usr/lib
 
 LLVM_LIB_PATHS := $(addprefix $(LLVM_BUILD)/lib/,$(LLVM_LIBS))
 
 # Nothing else produces these, so build them before compiling against them.
 LLVM_STAMP := $(LLVM_BUILD)/.eden-built
 $(LLVM_STAMP):
-	EDEN_BUILD_DIR=$(BUILD) sh $(ROOT)/tools/build-llvm-symbolize.sh --arch $(TARGET_ARCH)
+	EDEN_BUILD_DIR=$(BUILD) sh $(ROOT)/tools/build-llvm-symbolize.sh --arch $(ARCH_TAG)
 	touch $@
 $(OBJS): | $(LLVM_STAMP)
 

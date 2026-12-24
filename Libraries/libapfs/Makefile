@@ -2,31 +2,43 @@
 # Makefile for Libraries/libapfs — Portable Freestanding C11 APFS Core
 # Dual-arch isolated build (arm64 + amd64), kernel freestanding check, and host ASan/UBSan tests.
 
-TARGET_ARCH ?= arm64
+TARGET_ARCH ?= $(if $(ARCH),$(ARCH),arm64)
+ifeq ($(TARGET_ARCH),arm64)
+  ARCH_TAG := arm64
+else ifneq ($(filter $(TARGET_ARCH),amd64 x86_64),)
+  ARCH_TAG := amd64
+else
+  $(error Unsupported TARGET_ARCH=$(TARGET_ARCH); use arm64, amd64, or x86_64)
+endif
+
 ROOT_SOURCE_DIR ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 ROOT_BINARY_DIR ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(ROOT_SOURCE_DIR)/../build))
-TOOLCHAIN_BIN ?= $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
+_TC_BASE := $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
+ifeq ($(wildcard $(_TC_BASE)/usr/bin/clang),)
+  _TC_BASE := $(ROOT_BINARY_DIR)/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+endif
+TOOLCHAIN_BIN ?= $(_TC_BASE)/usr/bin
 EDEN_CC = $(TOOLCHAIN_BIN)/clang
 EDEN_AR = $(TOOLCHAIN_BIN)/llvm-ar
 EDEN_LD = $(TOOLCHAIN_BIN)/ld64
 ARM64_SDK = $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-AMD64_SDK ?= $(if $(wildcard $(ROOT_SOURCE_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT_SOURCE_DIR)/out/amd64-sdk,$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
+SYSROOT_DIR ?= $(if $(EDEN_SYSROOT),$(EDEN_SYSROOT),$(ROOT_BINARY_DIR)/sysroot-$(ARCH_TAG))
+SYSROOT ?= $(SYSROOT_DIR)
+AMD64_SDK ?= $(if $(wildcard $(ROOT_SOURCE_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT_SOURCE_DIR)/out/amd64-sdk,$(SYSROOT))
 
-ifeq ($(TARGET_ARCH),arm64)
+ifeq ($(ARCH_TAG),arm64)
   TRIPLE = aarch64-apple-darwin19
-  SYSROOT = $(ROOT_BINARY_DIR)/sysroot-arm64
-  SDKROOT = $(ARM64_SDK)
+  SDKROOT = $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(ARM64_SDK))
   ARCH_CFLAGS =
   FREESTANDING_ARCH_CFLAGS = -mgeneral-regs-only
 else
   TRIPLE = x86_64-apple-darwin19
-  SYSROOT = $(ROOT_BINARY_DIR)/sysroot-amd64
-  SDKROOT = $(AMD64_SDK)
-  ARCH_CFLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma
+  SDKROOT = $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(AMD64_SDK))
+  ARCH_CFLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma $(if $(wildcard $(SDKROOT)/usr/include/unistd.h),,-isystem $(ARM64_SDK)/usr/include)
   FREESTANDING_ARCH_CFLAGS = -march=penryn -mno-sse -mno-sse2 -mno-avx -mno-avx2 -mno-fma
 endif
 
-OBJDIR = $(ROOT_BINARY_DIR)/obj-$(TARGET_ARCH)/Libraries/libapfs
+OBJDIR = $(ROOT_BINARY_DIR)/obj-$(ARCH_TAG)/Libraries/libapfs
 FREESTANDING_OBJDIR = $(OBJDIR)/freestanding
 HOST_OBJDIR = $(ROOT_BINARY_DIR)/obj-host/Libraries/libapfs
 
@@ -62,7 +74,7 @@ TEST_CFLAGS = --target=$(TRIPLE) -mmacos-version-min=10.15 --sysroot=$(SDKROOT) 
               -I$(ROOT_SOURCE_DIR)/Libraries/zlib
 
 TEST_LDFLAGS = --target=$(TRIPLE) -mmacos-version-min=10.15 --sysroot=$(SDKROOT) \
-               --ld-path=$(EDEN_LD) -L$(SDKROOT)/usr/lib -L$(SYSROOT)/usr/lib \
+               --ld-path=$(EDEN_LD) -L$(SYSROOT)/usr/lib -L$(SDKROOT)/usr/lib \
                -llzfse -lz.1 -lSystem
 
 LZFSE_SRCS = $(ROOT_SOURCE_DIR)/contrib/lzfse/src/lzfse_decode.c \

@@ -60,6 +60,10 @@ build_wiring_globs = [
     "Frameworks/FoundationModels/Makefile",
     "Libraries/libedentelemetry/Makefile",
     "PrivateFrameworks/ktrace/Makefile",
+    "Libraries/libapfs/Makefile",
+    "Frameworks/ServiceManagement/Makefile",
+    "Frameworks/UserNotifications/Makefile",
+    "PrivateFrameworks/CoreSymbolication/Makefile",
 ]
 
 sysroot_param_files = {
@@ -78,6 +82,10 @@ sysroot_param_files = {
     "Frameworks/FoundationModels/Makefile",
     "Libraries/libedentelemetry/Makefile",
     "PrivateFrameworks/ktrace/Makefile",
+    "Libraries/libapfs/Makefile",
+    "Frameworks/ServiceManagement/Makefile",
+    "Frameworks/UserNotifications/Makefile",
+    "PrivateFrameworks/CoreSymbolication/Makefile",
 }
 
 coteditor_gates = {
