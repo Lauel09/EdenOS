@@ -60,5 +60,28 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Text and compression value classes (slice 9a)
+
+- `appkit_nstextrange_test.m` (23 checks) — `NSTextLocation` comparison with an integer-backed
+  location, half-open containment, range/intersection/union semantics, nil handling and
+  equality.
+- `appkit_nstextselection_test.m` (29 checks) — range, caret and multi-range selections,
+  granularity/affinity enums and defaults, containment lookup, derived selection state,
+  `textSelectionWithTextRanges:` and equality. Host measurements differ from the older
+  reference notes: the derived selection keeps logical, anchor location, secondary location
+  and typing attributes, but resets transient and anchorPositionOffset; equality includes
+  the state fields. The implementation follows the measured host behavior verified by the
+  host oracle.
+- `appkit_nsuicompressionoptions_test.m` (20 checks) — empty options, the four standard
+  singleton options, union/intersection/subset/minus set algebra, custom identifiers and
+  copying.
+
+Gate `tools/tests/HB-APPKIT-2-text-gate.sh` follows the private-sysroot pattern of the
+geometry gate (`tools/fleet/host-clang.sh`, private sysroot/SDK copies, working-tree AppKit
+build, SHA-256 image match, guest probes, `verify-bin.sh`, crash-report count). Host log:
+`../build/evidence/appkit-2-text-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-text-arm64.log`; amd64 build-only log:
+`../build/evidence/appkit-2-text-amd64-build.log`.
+
 Remaining test files in the reference reimplementation are 200+ classes; groups are ported
 incrementally as their gates and missing AppKit semantics land.
