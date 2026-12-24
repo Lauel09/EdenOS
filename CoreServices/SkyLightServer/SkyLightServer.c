@@ -38,6 +38,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include <eden/HarmonyMetrics.h>
 #include "CARenderProto.h"
 #include "CARenderServerCore.h"
+#include "SLCursorWire.h"
 #include "SLBackdropBlur.h"
 #include "SLWireCheck.h"
 
@@ -205,11 +206,14 @@ struct sconn {
     pid_t pid;
     char app_name[CA_TITLE_MAX];
     char menu_items[CA_MENU_ITEMS_MAX];
+    uint32_t owner_id;
     int dead;
     int refcnt; /* protected by g_wlock */
 };
 
 static struct sconn *g_conns;
+static uint32_t g_next_owner_id = 1;
+static sl_cursor_registry_t g_cursor_reg;
 
 struct cleanup_arg {
     struct sconn *conn;
@@ -1197,8 +1201,12 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits, struct s
                          mach_msg_header_t *req) {
     if (conn == NULL) {
         conn = calloc(1, sizeof(*conn));
-        if (conn != NULL)
+        if (conn != NULL) {
             conn->refcnt = 1; /* owned by handle_40202 until handed off */
+            pthread_mutex_lock(&g_wlock);
+            conn->owner_id = g_next_owner_id++;
+            pthread_mutex_unlock(&g_wlock);
+        }
     } else {
         sconn_retain(conn);
     }
@@ -1766,6 +1774,74 @@ static void handle_30135(mach_port_t reply_port, mach_msg_header_t *h) {
     uint32_t bits = 0;
     memcpy(&bits, &scale, sizeof(bits));
     reply_value_body(reply_port, 30135, 0, bits);
+}
+
+static void handle_30293(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    uint8_t *msg = (uint8_t *)h;
+    uint64_t ool_addr = 0;
+    uint32_t ool_size = 0;
+    if (h->msgh_size >= 0x2cu) {
+        memcpy(&ool_addr, msg + 0x1c, sizeof(ool_addr));
+        memcpy(&ool_size, msg + 0x28, sizeof(ool_size));
+    }
+    const uint8_t *ool = ool_addr != 0 ? (const uint8_t *)(uintptr_t)ool_addr : NULL;
+    uint32_t owner = conn != NULL ? conn->owner_id : 0u;
+    uint32_t cursor_id = 0;
+    pthread_mutex_lock(&g_wlock);
+    int err = sl_cursor_register(&g_cursor_reg, owner, msg, h->msgh_size, h->msgh_bits, ool,
+                                 ool_size, &cursor_id);
+    pthread_mutex_unlock(&g_wlock);
+    if (err != 0)
+        reply_retcode(reply_port, 30293, err);
+    else
+        reply_value_body(reply_port, 30293, 0, cursor_id);
+}
+
+static void handle_30294(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    uint8_t *msgbuf = NULL;
+    uint8_t *oolbuf = NULL;
+    uint32_t msgsize = 0, oolsize = 0;
+    uint32_t owner = conn != NULL ? conn->owner_id : 0u;
+    pthread_mutex_lock(&g_wlock);
+    int err = sl_cursor_get_reply(&g_cursor_reg, owner, (const uint8_t *)h, h->msgh_size,
+                                  h->msgh_bits, &msgbuf, &msgsize, &oolbuf, &oolsize);
+    pthread_mutex_unlock(&g_wlock);
+    if (err != 0) {
+        reply_retcode(reply_port, 30294, err);
+        return;
+    }
+    vm_size_t alloc_size = oolsize != 0 ? (vm_size_t)round_page(oolsize) : 0;
+    vm_address_t addr = 0;
+    if (alloc_size != 0 &&
+        vm_allocate(mach_task_self(), &addr, alloc_size, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
+        free(msgbuf);
+        free(oolbuf);
+        reply_retcode(reply_port, 30294, 1000);
+        return;
+    }
+    if (oolsize != 0 && addr != 0)
+        memcpy((void *)(uintptr_t)addr, oolbuf, oolsize);
+    mach_msg_header_t *rh = (mach_msg_header_t *)msgbuf;
+    rh->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, MACH_MSGH_BITS_COMPLEX);
+    rh->msgh_size = msgsize;
+    rh->msgh_remote_port = reply_port;
+    rh->msgh_local_port = MACH_PORT_NULL;
+    rh->msgh_reserved = 0;
+    rh->msgh_id = 30394;
+    if (oolsize != 0 && addr != 0) {
+        mach_msg_ool_descriptor_t *d = (mach_msg_ool_descriptor_t *)(msgbuf + 0x1c);
+        d->address = (void *)(uintptr_t)addr;
+        d->deallocate = 0;
+        d->copy = MACH_MSG_VIRTUAL_COPY;
+        d->pad1 = 0;
+        d->type = MACH_MSG_OOL_DESCRIPTOR;
+        d->size = oolsize;
+    }
+    (void)ca_send_mach_reply(rh, msgsize, "W6SKY");
+    if (addr != 0)
+        vm_deallocate(mach_task_self(), addr, alloc_size);
+    free(msgbuf);
+    free(oolbuf);
 }
 
 static void handle_30006(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
@@ -3958,6 +4034,7 @@ static void *cleanup_thread_main(void *arg) {
         }
     }
     a->conn->dead = 1;
+    sl_cursor_registry_owner_cleanup(&g_cursor_reg, a->conn->owner_id);
     for (struct sconn **pp = &g_conns; *pp != NULL; pp = &(*pp)->next) {
         if (*pp == a->conn) {
             *pp = a->conn->next;
@@ -5168,6 +5245,12 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     case 30242:
         handle_30242(reply_port, h, conn);
         break;
+    case 30293:
+        handle_30293(reply_port, h, conn);
+        break;
+    case 30294:
+        handle_30294(reply_port, h, conn);
+        break;
     case 30010:
         handle_30010(reply_port, h, conn);
         break;
@@ -5362,6 +5445,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     sls_load_harmony_prefs_startup();
+    sl_cursor_registry_init(&g_cursor_reg);
     ca_render_server_init();
     {
         uint32_t dw = 0, dh = 0;

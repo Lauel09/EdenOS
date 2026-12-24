@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include "../../../../CoreServices/SkyLightServer/SLWireCheck.h"
+#include "../../../../CoreServices/SkyLightServer/SLCursorWire.h"
 
 static void test_simple_error(void) {
     assert(sl_wire_simple_error(0x131513u, 44u, 44u) == 0);
@@ -137,6 +138,131 @@ static void test_reply_bodies(void) {
         assert(out[i] == in[i]);
 }
 
+static uint32_t put32(uint8_t *p, uint32_t off, uint32_t v) {
+    memcpy(p + off, &v, 4);
+    return v;
+}
+
+static void build_register_msg(uint8_t *msg, uint32_t *msg_size, uint32_t name_len,
+                               uint32_t desc_size, uint32_t pixel_count_field,
+                               uint32_t bitmap_count) {
+    memset(msg, 0, 0x200);
+    uint32_t pad = (name_len + 3u) & ~3u;
+    uint32_t cnt = bitmap_count * 4u;
+    uint32_t size = pad + cnt * 4u + 100u;
+    put32(msg, 0x18, 1u);
+    msg[0x27] = 1;
+    put32(msg, 0x28, desc_size);
+    put32(msg, 0x38, name_len);
+    memcpy(msg + 0x3c, "test.cursor", 12);
+    uint8_t *b = msg + 0x3c + pad;
+    b[0] = 0;
+    b[4] = 1;
+    float geom[4] = {1.5f, 2.5f, 3.5f, 4.5f};
+    memcpy(b + 8, geom, 16);
+    put32(b, 0x20, cnt);
+    put32(b, 0x24, 2u);
+    put32(b, 0x28, 2u);
+    put32(b, 0x2c, 0u);
+    put32(b, 0x30, 0u);
+    put32(b, 0x24 + cnt * 4u, pixel_count_field);
+    *msg_size = size;
+}
+
+static void test_cursor_registry(void) {
+    sl_cursor_registry_t reg;
+    sl_cursor_registry_init(&reg);
+    uint8_t msg[0x200];
+    uint32_t size = 0;
+    build_register_msg(msg, &size, 11u, 16u, 4u, 1u);
+    uint8_t pixels[16];
+    for (int i = 0; i < 16; i++)
+        pixels[i] = (uint8_t)(0x10 + i);
+    uint32_t cid = 99;
+    assert(sl_cursor_register(&reg, 7, msg, size, 0x80131513u, pixels, sizeof(pixels), &cid) == 0);
+    assert(cid == 1);
+    sl_cursor_record_t *r = sl_cursor_registry_find(&reg, 7, "test.cursor");
+    assert(r != NULL && r->used && r->owner == 7 && r->session == 0 && r->bitmap_count == 1);
+    assert(r->geometry[0] == 1.5f && r->geometry[1] == 2.5f && r->geometry[2] == 3.5f &&
+           r->geometry[3] == 4.5f);
+    assert(r->bitmaps[0].w == 2 && r->bitmaps[0].h == 2);
+    assert(memcmp(r->bitmaps[0].px, pixels, 16) == 0);
+
+    /* Duplicate name replaces the connection's record, keeping geometry. */
+    pixels[0] = 0xee;
+    build_register_msg(msg, &size, 11u, 16u, 4u, 1u);
+    assert(sl_cursor_register(&reg, 7, msg, size, 0x80131513u, pixels, sizeof(pixels), &cid) == 0);
+    r = sl_cursor_registry_find(&reg, 7, "test.cursor");
+    assert(r != NULL && r->bitmaps[0].px[0] == 0xee);
+
+    /* Get reply layout. */
+    uint8_t req[128];
+    memset(req, 0, sizeof(req));
+    uint32_t nlen = 11u, pad = 12u, req_size = 0x2cu + pad;
+    put32(req, 0x24, nlen);
+    memcpy(req + 0x28, "test.cursor", 12);
+    put32(req, 0x28 + pad, 0x40u);
+    uint8_t *out_msg = NULL, *out_ool = NULL;
+    uint32_t out_msgsize = 0, out_oolsize = 0;
+    assert(sl_cursor_get_reply(&reg, 7, req, req_size, 0, &out_msg, &out_msgsize, &out_ool,
+                               &out_oolsize) == 0);
+    assert(out_msgsize == 0x54u + 16u && out_oolsize == 16u);
+    assert(sl_cursor_rd32(out_msg + 0x18) == 1u);
+    assert(out_msg[0x24] == 1 && out_msg[0x25] == 1 && out_msg[0x27] == 1);
+    assert(sl_cursor_rd32(out_msg + 0x28) == 16u);
+    assert(sl_cursor_rd32(out_msg + 0x4c) == 4u);
+    assert(sl_cursor_rd32(out_msg + 0x50) == 2u && sl_cursor_rd32(out_msg + 0x54) == 2u);
+    assert(sl_cursor_rd32(out_msg + 0x58) == 0u && sl_cursor_rd32(out_msg + 0x5c) == 4u);
+    assert(sl_cursor_rd32(out_msg + 0x60) == 16u);
+    float g0;
+    memcpy(&g0, out_msg + 0x34, 4);
+    assert(g0 == 1.5f);
+    assert(out_ool[0] == 0xee);
+    free(out_msg);
+    free(out_ool);
+
+    /* Get errors: unknown name 1007, small buffer 1001, missing name terminator -304. */
+    put32(req, 0x28, 0);
+    assert(sl_cursor_get_reply(&reg, 7, req, req_size, 0, &out_msg, &out_msgsize, &out_ool,
+                               &out_oolsize) == 1007);
+    put32(req, 0x28, 0x40u);
+    put32(req, 0x28 + pad, 0u);
+    assert(sl_cursor_get_reply(&reg, 7, req, req_size, 0, &out_msg, &out_msgsize, &out_ool,
+                               &out_oolsize) == 1001);
+    put32(req, 0x28 + pad, 0x40u);
+    assert(sl_cursor_get_reply(&reg, 7, req, req_size - 1u, 0, &out_msg, &out_msgsize, &out_ool,
+                               &out_oolsize) == -304);
+    assert(sl_cursor_get_reply(&reg, 7, req, req_size, 0x80000000u, &out_msg, &out_msgsize,
+                               &out_ool, &out_oolsize) == -304);
+
+    /* Register errors: bitmap overruns pixels 1001, bad descriptor type -300, bad size -304. */
+    build_register_msg(msg, &size, 11u, 4u, 1u, 1u);
+    assert(sl_cursor_register(&reg, 8, msg, size, 0x80131513u, pixels, 4u, &cid) == 1001);
+    build_register_msg(msg, &size, 11u, 16u, 4u, 1u);
+    msg[0x27] = 2;
+    assert(sl_cursor_register(&reg, 8, msg, size, 0x80131513u, pixels, 16u, &cid) == -300);
+    build_register_msg(msg, &size, 11u, 16u, 4u, 1u);
+    assert(sl_cursor_register(&reg, 8, msg, size - 4u, 0x80131513u, pixels, 16u, &cid) == -304);
+    build_register_msg(msg, &size, 11u, 16u, 4u, 1u);
+    assert(sl_cursor_register(&reg, 8, msg, size, 0x00131513u, pixels, 16u, &cid) == -304);
+
+    /* Per-connection cleanup leaves other owners and session records. */
+    build_register_msg(msg, &size, 11u, 16u, 4u, 1u);
+    assert(sl_cursor_register(&reg, 9, msg, size, 0x80131513u, pixels, 16u, &cid) == 0);
+    build_register_msg(msg, &size, 11u, 16u, 4u, 1u);
+    uint8_t *b = msg + 0x3c + 12;
+    b[0] = 1;
+    assert(sl_cursor_register(&reg, 10, msg, size, 0x80131513u, pixels, 16u, &cid) == 0);
+    sl_cursor_registry_owner_cleanup(&reg, 9);
+    for (int i = 0; i < SL_CURSOR_RECORDS; i++)
+        assert(!(reg.records[i].used && reg.records[i].owner == 9 && !reg.records[i].session));
+    assert(sl_cursor_registry_find(&reg, 7, "test.cursor") != NULL);
+    assert(sl_cursor_registry_find(&reg, 11, "test.cursor") != NULL);
+    for (int i = 0; i < SL_CURSOR_RECORDS; i++)
+        if (reg.records[i].used)
+            sl_cursor_record_clear(&reg.records[i]);
+}
+
 int main(void) {
     test_simple_error();
     test_desc_type();
@@ -147,6 +273,7 @@ int main(void) {
     test_rights();
     test_sublevel();
     test_reply_bodies();
+    test_cursor_registry();
     printf("PASS p1_live80_wire_validate_test\n");
     return 0;
 }
