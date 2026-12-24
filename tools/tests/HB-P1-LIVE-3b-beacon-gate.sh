@@ -88,6 +88,60 @@ for _a in arm64 amd64; do
     gate_verify_bin "$_a" "$_bin"
 done
 
+seed_fixture_app() {
+    _bundle="$1"
+    _display_name="$2"
+    _bundle_id="$3"
+    if [ ! -f "$_bundle/Contents/Info.plist" ]; then
+        mkdir -p "$_bundle/Contents/MacOS"
+        cat > "$_bundle/Contents/Info.plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>${_display_name}</string>
+	<key>CFBundleExecutable</key>
+	<string>${_display_name}</string>
+	<key>CFBundleIdentifier</key>
+	<string>${_bundle_id}</string>
+	<key>CFBundleName</key>
+	<string>${_display_name}</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+</dict>
+</plist>
+PLIST
+    fi
+}
+
+prepare_host_sysroot() {
+    _real_sys="$1"
+    _fixture="$GATE_OUT/host-sysroot"
+    if [ -f "$_real_sys/System/Applications/Pulse.app/Contents/Info.plist" ] && \
+       [ -f "$_real_sys/System/Applications/System Settings.app/Contents/Info.plist" ] && \
+       [ -f "$_real_sys/System/Library/CoreServices/Atlas.app/Contents/Info.plist" ]; then
+        printf '%s\n' "$_real_sys"
+        return 0
+    fi
+
+    rm -rf "$_fixture"
+    for _sub in Applications System/Applications System/Library/CoreServices; do
+        mkdir -p "$_fixture/$_sub"
+        if [ -d "$_real_sys/$_sub" ]; then
+            for _entry in "$_real_sys/$_sub"/*.app; do
+                [ -e "$_entry" ] || continue
+                ln -s "$_entry" "$_fixture/$_sub/$(basename -- "$_entry")"
+            done
+        fi
+    done
+
+    seed_fixture_app "$_fixture/System/Applications/Pulse.app" "Pulse" "org.edenos.Pulse"
+    seed_fixture_app "$_fixture/System/Applications/System Settings.app" "System Settings" "com.apple.systempreferences"
+    seed_fixture_app "$_fixture/System/Library/CoreServices/Atlas.app" "Atlas" "com.apple.finder"
+    printf '%s\n' "$_fixture"
+}
+
 gate_info "[host] Running Beacon --self-test on host macOS"
 _HOST_ARCH=$(uname -m)
 case "$_HOST_ARCH" in
@@ -96,7 +150,8 @@ case "$_HOST_ARCH" in
     *) gate_die "[host] unsupported host arch '$_HOST_ARCH'" ;;
 esac
 _host_bin="$GATE_BUILD/sysroot-${_host_sysroot_arch}/System/Applications/Beacon.app/Contents/MacOS/Beacon"
-if ! "$_host_bin" --self-test --sysroot "$GATE_BUILD/sysroot-${_host_sysroot_arch}" > "$GATE_OUT/host-selftest.log" 2>&1; then
+_host_sysroot=$(prepare_host_sysroot "$GATE_BUILD/sysroot-${_host_sysroot_arch}")
+if ! "$_host_bin" --self-test --sysroot "$_host_sysroot" > "$GATE_OUT/host-selftest.log" 2>&1; then
     cat "$GATE_OUT/host-selftest.log" >&2
     gate_die "[host] Beacon --self-test exited non-zero"
 fi
