@@ -1,7 +1,8 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
  *
- * nsfilemanager_ubiquity_test.m — APP-COTEDITOR-4 differential unit test
+ * nsfilemanager_ubiquity_test.m — FND-NSFILEMANAGER-UBIQUITY differential unit test
+ * Found by ticket APP-COTEDITOR-4.
  *
  * Verifies macOS parity for -[NSFileManager ubiquityIdentityToken] in a
  * non-entitled process (including concrete subclass inheritance via
@@ -62,7 +63,7 @@ int main(void) {
 
         printf("CHECKS=%d\n", g_checks);
         printf("FAILS=%d\n", g_fails);
-        printf("APP-COTEDITOR-4-PROBE-DONE\n");
+        printf("FND-NSFILEMANAGER-UBIQUITY-PROBE-DONE\n");
     }
     return g_fails == 0 ? 0 : 1;
 }

@@ -47,7 +47,7 @@ HOST_CLANG=$(eden_find_host_clang)
 SRC_DIR="$ROOT/Libraries/SwiftOverlays/AppKit"
 
 [ -f "$SRC_DIR/AppKit.swift" ] || { echo "FAIL: missing $SRC_DIR/AppKit.swift" >&2; exit 1; }
-[ -f "$SRC_DIR/EdenAppKitCotEditor2P8.swift" ] || { echo "FAIL: missing $SRC_DIR/EdenAppKitCotEditor2P8.swift" >&2; exit 1; }
+[ -f "$SRC_DIR/AppKitAttributesAndResources.swift" ] || { echo "FAIL: missing $SRC_DIR/AppKitAttributesAndResources.swift" >&2; exit 1; }
 [ -f "$SRC_DIR/appkit_force_load.c" ] || { echo "FAIL: missing $SRC_DIR/appkit_force_load.c" >&2; exit 1; }
 
 acquire_lock() {
@@ -232,7 +232,7 @@ build_arch() {
             -target "$_target" -sdk "$SDK" $_swift_extra \
             -emit-object -o "$_objdir/AppKit.o" \
             "$SRC_DIR/AppKit.swift" \
-            "$SRC_DIR/EdenAppKitCotEditor2P8.swift"
+            "$SRC_DIR/AppKitAttributesAndResources.swift"
 
         "$HOST_CLANG" -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
             -install_name /usr/lib/swift/libswiftAppKit.dylib \

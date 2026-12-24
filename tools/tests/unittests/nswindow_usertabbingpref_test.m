@@ -1,7 +1,8 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
  *
- * nswindow_usertabbingpref_test.m — APP-COTEDITOR-3 differential unit test
+ * nswindow_usertabbingpref_test.m — APPKIT-NSWINDOW-USERTABBING differential unit test
+ * Found by ticket APP-COTEDITOR-3.
  *
  * Verifies macOS parity for:
  *   1. +[NSWindow userTabbingPreference] (and subclass inheritance)
@@ -158,7 +159,7 @@ int main(int argc, const char **argv) {
 
         printf("CHECKS=%d\n", g_checks);
         printf("FAILS=%d\n", g_fails);
-        printf("APP-COTEDITOR-3-PROBE-DONE\n");
+        printf("APPKIT-NSWINDOW-USERTABBING-PROBE-DONE\n");
     }
     return g_fails == 0 ? 0 : 1;
 }

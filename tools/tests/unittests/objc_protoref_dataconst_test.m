@@ -1,7 +1,8 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
  *
- * objc_protoref_dataconst_test.m — APP-COTEDITOR-2 unit test
+ * objc_protoref_dataconst_test.m — OBJC-PROTOREF-DATACONST unit test
+ * Found by ticket APP-COTEDITOR-2.
  *
  * Verifies that libobjc4's _read_images safely remaps __objc_protorefs entries
  * placed in read-only __DATA_CONST (SG_READ_ONLY) by modern toolchains
@@ -166,7 +167,7 @@ int main(void) {
 
         printf("CHECKS=%d\n", g_checks);
         printf("FAILS=%d\n", g_fails);
-        printf("APP-COTEDITOR-2-PROBE-DONE\n");
+        printf("OBJC-PROTOREF-DATACONST-PROBE-DONE\n");
     }
     return g_fails == 0 ? 0 : 1;
 }
