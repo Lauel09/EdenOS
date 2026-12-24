@@ -1575,24 +1575,28 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
    NSView    *toolbarView=[_toolbar _view];
    NSUInteger mask=[[self contentView] autoresizingMask];
    NSRect     frame=[self frame];
+   BOOL       fullSizeContent = (([self styleMask] & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen)) != 0);
 
    [_toolbar layoutFrameSizeWithWidth:NSWidth([[self _backgroundView] bounds])];
    newHeight=(_toolbar==nil)?0:[_toolbar visibleHeight];
    contentHeightDelta=newHeight-oldHeight;
 
-   frame.size.height+=contentHeightDelta;
-   frame.origin.y-=contentHeightDelta;
+   if (!fullSizeContent) {
+    frame.size.height+=contentHeightDelta;
+    frame.origin.y-=contentHeightDelta;
+   }
 
    NSPoint toolbarOrigin;
    NSRect backgroundBounds=[self _backgroundView].bounds;
    toolbarOrigin.x=backgroundBounds.origin.x;
-   toolbarOrigin.y=NSMaxY([[self contentView] frame])-contentHeightDelta;
+   toolbarOrigin.y=NSMaxY([[self contentView] frame])-(fullSizeContent ? newHeight : contentHeightDelta);
    [toolbarView setFrameOrigin:toolbarOrigin];
 
-   [[self contentView] setAutoresizingMask:NSViewNotSizable];
-   [self setFrame:frame display:NO animate:NO];
-
-   [[self contentView] setAutoresizingMask:mask];
+   if (!fullSizeContent) {
+    [[self contentView] setAutoresizingMask:NSViewNotSizable];
+    [self setFrame:frame display:NO animate:NO];
+    [[self contentView] setAutoresizingMask:mask];
+   }
 }
 
 -(void)setToolbar:(NSToolbar *)toolbar {
@@ -2015,21 +2019,51 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSRect)frameRectForContentRect:(NSRect)contentRect {
-   NSRect result=CGOutsetRectForNativeWindowBorder(contentRect,[self styleMask]);
+   unsigned mask = [self styleMask];
+   NSRect result=CGOutsetRectForNativeWindowBorder(contentRect, mask);
 
-   if([_toolbar _view]!=nil && ![[_toolbar _view] isHidden])
+   if ((mask & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen)) == 0 &&
+       [_toolbar _view]!=nil && ![[_toolbar _view] isHidden])
     result.size.height+=[[_toolbar _view] frame].size.height;
 
     return result;
 }
 
 -(NSRect)contentRectForFrameRect:(NSRect)frameRect {
-   NSRect result=CGInsetRectForNativeWindowBorder(frameRect,[self styleMask]);
+   unsigned mask = [self styleMask];
+   NSRect result=CGInsetRectForNativeWindowBorder(frameRect, mask);
 
-   if([_toolbar _view]!=nil && ![[_toolbar _view] isHidden])
+   if ((mask & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen)) == 0 &&
+       [_toolbar _view]!=nil && ![[_toolbar _view] isHidden])
     result.size.height-=[[_toolbar _view] frame].size.height;
 
    return result;
+}
+
+-(NSRect)contentLayoutRect {
+   CGFloat top = 0.0, left = 0.0, bottom = 0.0, right = 0.0;
+   CGNativeBorderFrameWidthsForStyle([self styleMask], &top, &left, &bottom, &right);
+   CGFloat toolbarHeight = 0.0;
+   if (_toolbar != nil && [_toolbar isVisible]) {
+      NSView *toolbarView = [_toolbar _view];
+      if (toolbarView != nil && ![toolbarView isHidden]) {
+         toolbarHeight = [toolbarView frame].size.height;
+      } else if (toolbarView == nil) {
+         toolbarHeight = [_toolbar visibleHeight];
+      }
+   }
+   CGFloat height = _frame.size.height - top - toolbarHeight;
+   if (height < 0.0) {
+      height = 0.0;
+   }
+   return NSMakeRect(0.0, 0.0, _frame.size.width, height);
+}
+
+-(id)valueForKey:(NSString *)key {
+   if ([key isEqualToString:@"contentLayoutRect"]) {
+      return [NSValue valueWithRect:[self contentLayoutRect]];
+   }
+   return [super valueForKey:key];
 }
 
 -(NSRect)constrainFrameRect:(NSRect)rect toScreen:(NSScreen *)screen {
@@ -4110,6 +4144,8 @@ void CGNativeBorderFrameWidthsForStyle(unsigned styleMask,CGFloat *top,CGFloat *
                                        CGFloat *bottom,CGFloat *right);
 
 CGRect CGInsetRectForNativeWindowBorder(CGRect frame,unsigned styleMask) {
+    if ((styleMask & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen)) != 0)
+        return frame;
     CGFloat top, left, bottom, right;
     CGNativeBorderFrameWidthsForStyle(styleMask, &top, &left, &bottom, &right);
     (void)left;
@@ -4120,6 +4156,8 @@ CGRect CGInsetRectForNativeWindowBorder(CGRect frame,unsigned styleMask) {
 }
 
 CGRect CGOutsetRectForNativeWindowBorder(CGRect frame,unsigned styleMask) {
+    if ((styleMask & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen)) != 0)
+        return frame;
     CGFloat top, left, bottom, right;
     CGNativeBorderFrameWidthsForStyle(styleMask, &top, &left, &bottom, &right);
     (void)left;

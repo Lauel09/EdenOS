@@ -1,0 +1,227 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * nswindow_content_layout_rect_test.m -- Differential parity probe for APPKIT-NSWINDOW-CONTENT-LAYOUT-RECT (found by ticket APP-FIREFOX-10):
+ *   - -[NSWindow contentLayoutRect] selector presence, method signature & NSRect return
+ *   - Borderless, standard titled, full-size-content-view, transparent/hidden titlebar
+ *   - Class-level frameRectForContentRect:styleMask: / contentRectForFrameRect:styleMask:
+ *   - Fullscreen styleMask geometry
+ *   - Toolbar overlap math (visible & hidden toolbar on titled and full-size windows)
+ *   - Resize via setContentSize:, KVC readback, and NSWindow subclass (ToolbarWindow)
+ */
+
+#import <AppKit/AppKit.h>
+#import <Foundation/Foundation.h>
+#import <math.h>
+#import <objc/runtime.h>
+#include <stdio.h>
+#include <string.h>
+
+static int gFails = 0;
+
+static void checkInt(const char *name, long got, long expected) {
+    printf("CHECK %s: %ld\n", name, got);
+    if (got != expected) {
+        printf("FAIL: %s got=%ld expected=%ld\n", name, got, expected);
+        gFails++;
+    }
+}
+
+static void checkRectNear(const char *name, NSRect got, NSRect expected) {
+    int ok = (fabs(got.origin.x - expected.origin.x) < 0.5 &&
+              fabs(got.origin.y - expected.origin.y) < 0.5 &&
+              fabs(got.size.width - expected.size.width) < 0.5 &&
+              fabs(got.size.height - expected.size.height) < 0.5)
+                 ? 1
+                 : 0;
+    printf("CHECK %s: %d\n", name, ok);
+    if (!ok) {
+        printf("FAIL: %s got=(%.1f,%.1f,%.1f,%.1f) expected=(%.1f,%.1f,%.1f,%.1f)\n", name,
+               (double)got.origin.x, (double)got.origin.y, (double)got.size.width,
+               (double)got.size.height, (double)expected.origin.x, (double)expected.origin.y,
+               (double)expected.size.width, (double)expected.size.height);
+        gFails++;
+    }
+}
+
+@interface MockToolbarWindow : NSWindow
+@end
+
+@implementation MockToolbarWindow
+@end
+
+int main(void) {
+    @autoreleasepool {
+        setvbuf(stdout, NULL, _IONBF, 0);
+
+        [NSApplication sharedApplication];
+
+        NSRect initRect = NSMakeRect(100.0, 100.0, 400.0, 300.0);
+        NSWindowStyleMask titledMask =
+            NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable;
+        NSWindowStyleMask fullSizeMask = titledMask | NSWindowStyleMaskFullSizeContentView;
+        NSWindowStyleMask fullScreenMask = NSWindowStyleMaskTitled | NSWindowStyleMaskFullScreen;
+
+        NSWindow *wTitled = [[NSWindow alloc] initWithContentRect:initRect
+                                                        styleMask:titledMask
+                                                          backing:NSBackingStoreBuffered
+                                                            defer:YES];
+        SEL sel = @selector(contentLayoutRect);
+        BOOL resp = [wTitled respondsToSelector:sel];
+        Method m = class_getInstanceMethod([NSWindow class], sel);
+        NSMethodSignature *sig = [wTitled methodSignatureForSelector:sel];
+
+        checkInt("responds_selector", resp ? 1 : 0, 1);
+        checkInt("method_exists", m != NULL ? 1 : 0, 1);
+        checkInt("sig_nonnull", sig != nil ? 1 : 0, 1);
+
+        if (resp && m != NULL && sig != nil) {
+            const char *retType = [sig methodReturnType];
+            BOOL isRectRet =
+                (retType != NULL && retType[0] == '{' &&
+                 (strstr(retType, "CGRect") != NULL || strstr(retType, "_NSRect") != NULL));
+            checkInt("sig_arg_count", (long)[sig numberOfArguments], 2);
+            checkInt("sig_return_len", (long)[sig methodReturnLength], (long)sizeof(NSRect));
+            checkInt("sig_return_is_rect", isRectRet ? 1 : 0, 1);
+
+            // 1. Standard titled window: contentLayoutRect matches local content area (0, 0, 400, 300)
+            NSRect titledCLR = [wTitled contentLayoutRect];
+            NSRect titledContent = [wTitled contentRectForFrameRect:[wTitled frame]];
+            checkRectNear("titled_clr", titledCLR, NSMakeRect(0.0, 0.0, 400.0, 300.0));
+            checkInt("titled_frame_gt_content",
+                     ([wTitled frame].size.height > titledContent.size.height) ? 1 : 0, 1);
+            CGFloat titlebarH = [wTitled frame].size.height - titledCLR.size.height;
+            checkInt("titled_titlebar_h_positive", (titlebarH > 0.0) ? 1 : 0, 1);
+
+            // 2. Borderless window: contentLayoutRect equals full window bounds (0, 0, 400, 300)
+            NSWindow *wBorderless =
+                [[NSWindow alloc] initWithContentRect:initRect
+                                            styleMask:NSWindowStyleMaskBorderless
+                                              backing:NSBackingStoreBuffered
+                                                defer:YES];
+            NSRect borderlessCLR = [wBorderless contentLayoutRect];
+            checkRectNear("borderless_clr", borderlessCLR, NSMakeRect(0.0, 0.0, 400.0, 300.0));
+            checkRectNear("borderless_frame_size",
+                          NSMakeRect(0.0, 0.0, [wBorderless frame].size.width,
+                                     [wBorderless frame].size.height),
+                          NSMakeRect(0.0, 0.0, 400.0, 300.0));
+
+            // 3. Class-level FullSizeContentView & FullScreen frame/content conversions
+            NSRect fsClassContent = [NSWindow contentRectForFrameRect:initRect
+                                                            styleMask:fullSizeMask];
+            NSRect fsClassFrame = [NSWindow frameRectForContentRect:initRect
+                                                          styleMask:fullSizeMask];
+            checkRectNear("class_fullsize_content_for_frame", fsClassContent, initRect);
+            checkRectNear("class_fullsize_frame_for_content", fsClassFrame, initRect);
+
+            NSRect fscrClassContent = [NSWindow contentRectForFrameRect:initRect
+                                                              styleMask:fullScreenMask];
+            NSRect fscrClassFrame = [NSWindow frameRectForContentRect:initRect
+                                                            styleMask:fullScreenMask];
+            checkRectNear("class_fullscreen_content_for_frame", fscrClassContent, initRect);
+            checkRectNear("class_fullscreen_frame_for_content", fscrClassFrame, initRect);
+
+            // 4. FullSizeContentView window: frame is 400x300, contentLayoutRect excludes titlebar
+            NSWindow *wFullSize = [[NSWindow alloc] initWithContentRect:initRect
+                                                              styleMask:fullSizeMask
+                                                                backing:NSBackingStoreBuffered
+                                                                  defer:YES];
+            NSRect fsCLR = [wFullSize contentLayoutRect];
+            NSRect fsExpected = NSMakeRect(0.0, 0.0, 400.0, 300.0 - titlebarH);
+            checkRectNear(
+                "fullsize_frame_size",
+                NSMakeRect(0.0, 0.0, [wFullSize frame].size.width, [wFullSize frame].size.height),
+                NSMakeRect(0.0, 0.0, 400.0, 300.0));
+            checkRectNear("fullsize_clr", fsCLR, fsExpected);
+            checkInt("fullsize_clr_inset_matches_titlebar",
+                     (fabs(([wFullSize frame].size.height - fsCLR.size.height) - titlebarH) < 0.5)
+                         ? 1
+                         : 0,
+                     1);
+
+            // 5. FullSizeContentView with transparent + hidden titlebar (Firefox ToolbarWindow config)
+            [wFullSize setTitlebarAppearsTransparent:YES];
+            [wFullSize setTitleVisibility:NSWindowTitleHidden];
+            NSRect fsHiddenTitleCLR = [wFullSize contentLayoutRect];
+            checkRectNear("fullsize_transparent_hidden_clr", fsHiddenTitleCLR, fsExpected);
+
+            // 6. FullScreen styleMask window: frame is 400x300, contentLayoutRect excludes titlebar
+            NSWindow *wFullScreen = [[NSWindow alloc] initWithContentRect:initRect
+                                                                styleMask:fullScreenMask
+                                                                  backing:NSBackingStoreBuffered
+                                                                    defer:YES];
+            NSRect fscrCLR = [wFullScreen contentLayoutRect];
+            checkRectNear("fullscreen_frame_size",
+                          NSMakeRect(0.0, 0.0, [wFullScreen frame].size.width,
+                                     [wFullScreen frame].size.height),
+                          NSMakeRect(0.0, 0.0, 400.0, 300.0));
+            checkRectNear("fullscreen_clr", fscrCLR, fsExpected);
+
+            // 7. Toolbar overlap on titled window
+            NSToolbar *tbTitled = [[NSToolbar alloc] initWithIdentifier:@"TitledTB"];
+            [wTitled setToolbar:tbTitled];
+            NSRect titledTBCLR = [wTitled contentLayoutRect];
+            NSRect titledTBContent = [wTitled contentRectForFrameRect:[wTitled frame]];
+            checkInt("titled_tb_origin_zero",
+                     (fabs(titledTBCLR.origin.x) < 0.5 && fabs(titledTBCLR.origin.y) < 0.5) ? 1 : 0,
+                     1);
+            checkInt("titled_tb_width_matches_frame",
+                     (fabs(titledTBCLR.size.width - [wTitled frame].size.width) < 0.5) ? 1 : 0, 1);
+            checkInt("titled_tb_clr_matches_content_height",
+                     (fabs(titledTBCLR.size.height - titledTBContent.size.height) < 0.5) ? 1 : 0,
+                     1);
+
+            // 8. Toolbar overlap on FullSizeContentView window (visible vs hidden)
+            NSToolbar *tbFull = [[NSToolbar alloc] initWithIdentifier:@"FullSizeTB"];
+            [wFullSize setToolbar:tbFull];
+            NSRect fsTBCLR = [wFullSize contentLayoutRect];
+            checkRectNear(
+                "fullsize_tb_frame_unchanged",
+                NSMakeRect(0.0, 0.0, [wFullSize frame].size.width, [wFullSize frame].size.height),
+                NSMakeRect(0.0, 0.0, 400.0, 300.0));
+            checkInt("fullsize_tb_clr_le_base",
+                     (fsTBCLR.size.height <= fsCLR.size.height + 0.5) ? 1 : 0, 1);
+
+            [tbFull setVisible:NO];
+            NSRect fsTBHiddenCLR = [wFullSize contentLayoutRect];
+            checkRectNear("fullsize_tb_hidden_clr", fsTBHiddenCLR, fsExpected);
+
+            // 9. Resize via setContentSize: updates contentLayoutRect
+            [wFullSize setContentSize:NSMakeSize(500.0, 400.0)];
+            NSRect fsResizedCLR = [wFullSize contentLayoutRect];
+            checkRectNear("fullsize_resized_clr", fsResizedCLR,
+                          NSMakeRect(0.0, 0.0, 500.0, 400.0 - titlebarH));
+
+            // 10. KVC readback matches direct call
+            id kvcVal = [wFullSize valueForKey:@"contentLayoutRect"];
+            checkInt("kvc_is_nsvalue", [kvcVal isKindOfClass:[NSValue class]] ? 1 : 0, 1);
+            if ([kvcVal isKindOfClass:[NSValue class]]) {
+                NSRect kvcRect = [(NSValue *)kvcVal rectValue];
+                checkRectNear("kvc_matches_direct", kvcRect, fsResizedCLR);
+            }
+
+            // 11. Subclass (mirrors Firefox's ToolbarWindow : BaseWindow : NSWindow)
+            MockToolbarWindow *sub =
+                [[MockToolbarWindow alloc] initWithContentRect:initRect
+                                                     styleMask:fullSizeMask
+                                                       backing:NSBackingStoreBuffered
+                                                         defer:YES];
+            checkInt("subclass_responds", [sub respondsToSelector:sel] ? 1 : 0, 1);
+            checkRectNear("subclass_clr", [sub contentLayoutRect], fsExpected);
+
+            [sub setReleasedWhenClosed:NO];
+            [sub close];
+            [wFullScreen setReleasedWhenClosed:NO];
+            [wFullScreen close];
+            [wFullSize setReleasedWhenClosed:NO];
+            [wFullSize close];
+            [wBorderless setReleasedWhenClosed:NO];
+            [wBorderless close];
+        }
+
+        [wTitled setReleasedWhenClosed:NO];
+        [wTitled close];
+
+        printf("FAILS=%d\n", gFails);
+        printf("APPKIT-NSWINDOW-CONTENT-LAYOUT-RECT-PROBE-DONE\n");
+    }
+    return gFails == 0 ? 0 : 1;
+}

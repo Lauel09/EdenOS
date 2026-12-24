@@ -26,6 +26,7 @@ typedef NS_OPTIONS(NSUInteger, NSWindowStyleMask) {
     NSWindowStyleMaskMiniaturizable = 1 << 2,
     NSWindowStyleMaskResizable = 1 << 3,
     NSWindowStyleMaskTexturedBackground = 1 << 8,
+    NSWindowStyleMaskFullScreen = 1 << 14,
     NSWindowStyleMaskFullSizeContentView = 1 << 15,
 };
 
@@ -36,6 +37,7 @@ enum {
     NSMiniaturizableWindowMask = NSWindowStyleMaskMiniaturizable,
     NSResizableWindowMask = NSWindowStyleMaskResizable,
     NSTexturedBackgroundWindowMask = NSWindowStyleMaskTexturedBackground,
+    NSFullScreenWindowMask = NSWindowStyleMaskFullScreen,
     NSFullSizeContentViewWindowMask = NSWindowStyleMaskFullSizeContentView,
 };
 
@@ -483,6 +485,7 @@ APPKIT_EXPORT NSString *const NSWindowWillExitFullScreenNotification;
 
 - (NSRect)frameRectForContentRect:(NSRect)rect;
 - (NSRect)contentRectForFrameRect:(NSRect)rect;
+- (NSRect)contentLayoutRect;
 - (NSRect)constrainFrameRect:(NSRect)rect toScreen:(NSScreen *)screen;
 
 - (NSWindow *)parentWindow;

@@ -341,3 +341,4 @@ tier1 | APPKIT-autolayout-weak-items | arm64 | sh tools/tests/HB-APPKIT-autolayo
 tier1 | FND-nsfilemanager-ubiquity | arm64 | sh tools/tests/HB-FND-nsfilemanager-ubiquity-gate.sh --arch {ARCH}
 tier1 | METAL-cametallayer-class | arm64 | sh tools/tests/HB-METAL-cametallayer-class-gate.sh --arch {ARCH}
 tier1 | KERNEL-vm-map-jit | arm64 | sh tools/tests/HB-KERNEL-vm-map-jit-gate.sh --arch {ARCH}
+tier1 | APPKIT-nswindow-content-layout-rect | arm64 | sh tools/tests/HB-APPKIT-nswindow-content-layout-rect-gate.sh --arch {ARCH}
