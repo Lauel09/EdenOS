@@ -505,6 +505,21 @@ static char kEdenViewAppearanceKey;
 - (void)_notifyEffectiveAppearanceChanged;
 @end
 
+static os_unfair_lock sWindowsLock = OS_UNFAIR_LOCK_INIT;
+static os_unfair_lock sAppearanceRefreshLock = OS_UNFAIR_LOCK_INIT;
+static BOOL sAppearanceRefreshPending = NO;
+
+static void _edenApplyAppearanceChangeOnMainThread(NSApplication *app) {
+    if (app == nil) return;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    [NSAppearance _refreshSystemAppearance];
+    if ([app appearance] == nil) {
+        [NSAppearance setCurrentAppearance:nil];
+    }
+    [app _notifyEffectiveAppearanceChanged];
+    [pool release];
+}
+
 static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
                                            void *observer,
                                            CFNotificationName name,
@@ -513,14 +528,25 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
     (void)center; (void)name; (void)object; (void)userInfo;
     NSApplication *app = (NSApplication *)observer;
     if (app == nil) return;
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    [NSAppearance _refreshSystemAppearance];
-    if ([app appearance] == nil) {
-        [NSAppearance setCurrentAppearance:nil];
+    /* Distributed notifications arrive on a libdispatch XPC worker queue;
+     * coalesce bursts and hop to the main queue so AppKit/Onyx2D drawing
+     * never races concurrently with main-thread rendering. */
+    os_unfair_lock_lock(&sAppearanceRefreshLock);
+    BOOL alreadyPending = sAppearanceRefreshPending;
+    sAppearanceRefreshPending = YES;
+    os_unfair_lock_unlock(&sAppearanceRefreshLock);
+    if (alreadyPending) {
+        return;
     }
-    [app _notifyEffectiveAppearanceChanged];
+    [app retain];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        os_unfair_lock_lock(&sAppearanceRefreshLock);
+        sAppearanceRefreshPending = NO;
+        os_unfair_lock_unlock(&sAppearanceRefreshLock);
+        _edenApplyAppearanceChangeOnMainThread(app);
+        [app release];
+    });
     [app _wakeUp];
-    [pool release];
 }
 
 @implementation NSApplication (EdenWinitCompat)
@@ -547,7 +573,18 @@ static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActiva
     return app ? app : [NSAppearance _systemAppearance];
 }
 - (void)_notifyEffectiveAppearanceChanged {
-    NSArray *wins = [NSArray arrayWithArray:[self windows]];
+    if (![NSThread isMainThread]) {
+        [self retain];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self _notifyEffectiveAppearanceChanged];
+            [self release];
+        });
+        [self _wakeUp];
+        return;
+    }
+    os_unfair_lock_lock(&sWindowsLock);
+    NSArray *wins = [NSArray arrayWithArray:_windows];
+    os_unfair_lock_unlock(&sWindowsLock);
     for (NSWindow *w in wins) {
         [[w _backgroundView] _propagateEffectiveAppearanceChange];
         [w _updateVisualEffectBackdrop];
@@ -862,7 +899,6 @@ typedef struct {
     int mouseSenderCount;
 } AppKitHIDState;
 
-static os_unfair_lock sWindowsLock = OS_UNFAIR_LOCK_INIT;
 
 __attribute__((visibility("default")))
 uint32_t _appkit_topmost_wid_at_point(double x, double y, double backingScale,
