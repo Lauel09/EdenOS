@@ -85,60 +85,43 @@ build_and_audit_arch() {
     if [ "$_arch" = "arm64" ]; then
         _ta="arm64"
         _tr="aarch64-apple-darwin"
+        _preset="arm64"
         _sys="$GATE_BUILD/sysroot-arm64"
-        _obj="$GATE_BUILD/out/arm64-obj"
         _sdk="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        _ep=""
         _extra_cflags="-Wno-incompatible-sysroot"
     else
         _ta="x86_64"
         _tr="x86_64-apple-darwin"
+        _preset="x86_64"
         _sys="$GATE_BUILD/sysroot-amd64"
-        _obj="$GATE_BUILD/out/amd64-obj"
         _sdk="$GATE_ROOT/out/amd64-sdk"
-        _ep="$GATE_ROOT/out/amd64-bringup/bin"
         _extra_cflags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2 -Wno-incompatible-sysroot"
     fi
 
-    if [ "${SKIP_BUILD:-0}" != "1" ]; then
-        _wd="$_obj/tools"
-        mkdir -p "$_wd"
-        for _tool in clang clang++; do
-            if [ -n "$CCACHE_BIN" ]; then
-                printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexport CCACHE_DIR="%s/ccache"\nexec "%s" "%s/usr/bin/%s" --target=%s "$@"\n' \
-                    "$GATE_BUILD" "$CCACHE_BIN" "$GATE_TC" "$_tool" "$_tr" > "$_wd/$_tool-$_arch"
-            else
-                printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/%s" --target=%s "$@"\n' \
-                    "$GATE_TC" "$_tool" "$_tr" > "$_wd/$_tool-$_arch"
+    _ls_rel="System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices"
+    _sdk_ls="$_sdk/$_ls_rel"
+    _sys_ls="$_sys/$_ls_rel"
+    if [ -f "$_sdk_ls" ] && ! file "$_sdk_ls" 2>/dev/null | grep -q "$_ta"; then
+        gate_info "[$_arch] LaunchServices in SDK has mismatched arch; restoring $_ta binary"
+        if [ -f "$_sys_ls" ] && file "$_sys_ls" 2>/dev/null | grep -q "$_ta"; then
+            cp -f "$_sys_ls" "$_sdk_ls"
+        else
+            (
+                cd "$GATE_ROOT" && \
+                lockf -k "$GATE_BUILD/appkit-build.lock" cmake --build --preset "$_preset" --target CoreServices
+            ) > "$GATE_OUT/build-coreservices-$_arch.log" 2>&1 || true
+            if [ -f "$_sys_ls" ] && file "$_sys_ls" 2>/dev/null | grep -q "$_ta"; then
+                cp -f "$_sys_ls" "$_sdk_ls"
             fi
-            chmod +x "$_wd/$_tool-$_arch"
-        done
+        fi
+    fi
 
-        gate_info "[$_arch] Building Frameworks/AppKit"
+    if [ "${SKIP_BUILD:-0}" != "1" ]; then
+        gate_info "[$_arch] Building Frameworks/AppKit (preset=$_preset)"
         (
-            [ -n "$_ep" ] && [ -d "$_ep" ] && export PATH="$_ep:$PATH"
-            export CC="$_wd/clang-$_arch" CXX="$_wd/clang++-$_arch"
-            export MAKEOBJDIRPREFIX="$_obj" MAKESYSPATH="$GATE_ROOT/BSD/share/mk"
-            export SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" TARGET_ARCH="$_ta"
-            export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ CFLAGS="-Wno-incompatible-sysroot"
-            unset MACOSX_DEPLOYMENT_TARGET
-            if [ "$_arch" = "arm64" ]; then
-                VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT_MACOSX RAVYN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
-                set --
-                export SUBDIR=""
-                for v in $VARS; do
-                    val=$(cd "$GATE_ROOT" && env -u SUBDIR bmake -V "$v" 2>/dev/null || true)
-                    [ -n "$val" ] && set -- "$@" "$v=$val"
-                done
-                unset SUBDIR
-                set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" MAKEOBJDIRPREFIX="$_obj" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
-                bmake -C "$GATE_ROOT/Frameworks/AppKit" "$@" -j4 all > "$GATE_OUT/build-$_arch.log" 2>&1
-            else
-                bmake -C "$GATE_ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
-                    MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 CC="$_wd/clang-$_arch" CXX="$_wd/clang++-$_arch" \
-                    -j4 TOP_SUBDIR="Frameworks/AppKit" all > "$GATE_OUT/build-$_arch.log" 2>&1
-            fi
-        ) || {
+            cd "$GATE_ROOT" && \
+            lockf -k "$GATE_BUILD/appkit-build.lock" cmake --build --preset "$_preset" --target AppKit
+        ) > "$GATE_OUT/build-$_arch.log" 2>&1 || {
             tail -n 60 "$GATE_OUT/build-$_arch.log" >&2
             gate_die "[$_arch] AppKit build failed"
         }
