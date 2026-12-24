@@ -17,6 +17,12 @@ elif [ -x /usr/local/bin/brew ]; then # probe
 fi
 export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+    arm64) HOST_BUILD_TRIPLET="aarch64-apple-darwin" ;;
+    *)     HOST_BUILD_TRIPLET="${HOST_ARCH}-apple-darwin" ;;
+esac
+
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 THIRD_PARTY="$BUILD_ROOT/third_party"
@@ -130,10 +136,14 @@ build_openssl_arch() {
     local clang_arch="$arch"
     local ssl_target="darwin64-arm64-cc"
     local min_ver="11.0"
+    local arch_cflags=""
+    local ssl_extra_opts=""
     if [ "$arch" = "amd64" ]; then
         clang_arch="x86_64"
         ssl_target="darwin64-x86_64-cc"
         min_ver="10.15"
+        arch_cflags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
+        ssl_extra_opts="no-asm"
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-$arch"
@@ -159,10 +169,10 @@ build_openssl_arch() {
     (
         cd "$ssl_build"
         CC="/usr/bin/clang" \
-        CFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common" \
-        LDFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system" \
+        CFLAGS="-arch $clang_arch $arch_cflags -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common" \
+        LDFLAGS="-arch $clang_arch $arch_cflags -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system" \
         perl "$OPENSSL_SRC/Configure" "$ssl_target" \
-            no-shared no-tests no-dso no-async no-engine no-legacy \
+            no-shared no-tests no-dso no-async no-engine no-legacy $ssl_extra_opts \
             --prefix="$ssl_prefix" \
             --openssldir="/etc/ssl"
         make -j"$JOBS" build_libs
@@ -179,10 +189,12 @@ build_openssh_arch() {
     local clang_arch="$arch"
     local host_triple="aarch64-apple-darwin"
     local min_ver="11.0"
+    local arch_cflags=""
     if [ "$arch" = "amd64" ]; then
         clang_arch="x86_64"
         host_triple="x86_64-apple-darwin"
         min_ver="10.15"
+        arch_cflags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-$arch"
@@ -198,8 +210,8 @@ build_openssh_arch() {
     fi
     mkdir -p "$ssh_build"
 
-    local cc_flags="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common"
-    local ld_flags="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -Wl,-dead_strip_dylibs -L$sysroot/usr/lib -L$sysroot/usr/lib/system -L$ssl_prefix/lib"
+    local cc_flags="-arch $clang_arch $arch_cflags -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common"
+    local ld_flags="-arch $clang_arch $arch_cflags -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -Wl,-dead_strip_dylibs -L$sysroot/usr/lib -L$sysroot/usr/lib/system -L$ssl_prefix/lib"
 
     echo "[openssh-$arch] Configuring OpenSSH ${OPENSSH_VER} ($host_triple)..."
     (
@@ -226,7 +238,7 @@ build_openssh_arch() {
         ac_cv_header_sandbox_h=no \
         ac_cv_header_resolv_h=no \
         "$OPENSSH_SRC/configure" \
-            --build=aarch64-apple-darwin \
+            --build="$HOST_BUILD_TRIPLET" \
             --host="$host_triple" \
             --prefix=/usr \
             --sysconfdir=/etc/ssh \

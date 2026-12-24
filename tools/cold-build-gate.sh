@@ -9,7 +9,7 @@
 # (amd64 never boots a VM in this gate; --skip-boot is enforced on amd64.)
 #
 # Usage:
-#   tools/cold-build-gate.sh [--arch arm64|amd64] [--skip-boot] [-h|--help]
+#   tools/cold-build-gate.sh [--arch arm64|amd64] [--skip-boot] [--check-only] [-h|--help]
 
 set -eu
 
@@ -17,9 +17,10 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$(CDPATH= cd -- "$ROOT/../build" && pwd -P)}"
 ARCH="arm64"
 SKIP_BOOT=0
+CHECK_ONLY=0
 
 usage() {
-    echo "usage: $0 [--arch arm64|amd64] [--skip-boot] [-h|--help]"
+    echo "usage: $0 [--arch arm64|amd64] [--skip-boot] [--check-only] [-h|--help]"
 }
 
 while [ $# -gt 0 ]; do
@@ -34,6 +35,11 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --skip-boot)
+            SKIP_BOOT=1
+            shift
+            ;;
+        --check-only)
+            CHECK_ONLY=1
             SKIP_BOOT=1
             shift
             ;;
@@ -73,23 +79,27 @@ esac
 SYSROOT_DIR="$BUILD/sysroot-$ARCH"
 NINJA_DIR="$BUILD/ninja-$CMAKE_PRESET"
 
-echo "==> cold-build-gate [$ARCH]: wiping $(basename "$SYSROOT_DIR"), $(basename "$SDK_DIR"), and $(basename "$NINJA_DIR") (keeping ccache + toolchain)"
-rm -rf "$SYSROOT_DIR" "$SDK_DIR" "$NINJA_DIR"
-[ -n "$EXTRA_NINJA_DIR" ] && rm -rf "$EXTRA_NINJA_DIR"
-
 cd "$ROOT"
 export CCACHE_DIR="${EDEN_CCACHE_DIR:-$BUILD/ccache}"
 export CCACHE_BASEDIR="$(dirname "$ROOT")"
 export CCACHE_SLOPPINESS="time_macros,include_file_mtime,pch_defines,file_stat_matches"
 export CCACHE_MAXSIZE="${EDEN_CCACHE_MAXSIZE:-20G}"
-mkdir -p "$CCACHE_DIR"
 
 start=$(date +%s)
-echo "==> cold-build-gate [$ARCH]: cmake --preset $CMAKE_PRESET"
-cmake --preset "$CMAKE_PRESET"
+if [ "$CHECK_ONLY" = 0 ]; then
+    echo "==> cold-build-gate [$ARCH]: wiping $(basename "$SYSROOT_DIR"), $(basename "$SDK_DIR"), and $(basename "$NINJA_DIR") (keeping ccache + toolchain)"
+    rm -rf "$SYSROOT_DIR" "$SDK_DIR" "$NINJA_DIR"
+    [ -n "$EXTRA_NINJA_DIR" ] && rm -rf "$EXTRA_NINJA_DIR"
+    mkdir -p "$CCACHE_DIR"
 
-echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
-cmake --build --preset "$CMAKE_PRESET" --target sysroot
+    echo "==> cold-build-gate [$ARCH]: cmake --preset $CMAKE_PRESET"
+    cmake --preset "$CMAKE_PRESET"
+
+    echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
+    cmake --build --preset "$CMAKE_PRESET" --target sysroot
+else
+    echo "==> cold-build-gate [$ARCH]: --check-only (verifying existing staged artifacts in $SYSROOT_DIR)"
+fi
 
 echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (launchd, libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, fseventsd, CoreFoundation, Security, CoreServices, LaunchServices, FSEvents, HIServices, Carbon, Network, Foundation, QuartzCore, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + optional Metal/ReportCrash/SkyLightServer/Swift)"
 set -- \
@@ -99,9 +109,11 @@ set -- \
     "$SYSROOT_DIR/usr/lib/libpmsample.dylib" \
     "$SYSROOT_DIR/usr/lib/libaprutil-1.0.dylib" \
     "$SYSROOT_DIR/usr/lib/libcups.2.dylib" \
+    "$SYSROOT_DIR/usr/lib/libspeexdsp.1.dylib" \
     "$SYSROOT_DIR/usr/lib/swift/libswiftCore.dylib" \
     "$SYSROOT_DIR/usr/bin/login" \
     "$SYSROOT_DIR/usr/sbin/mDNSResponder" \
+    "$SYSROOT_DIR/usr/sbin/coreaudiod" \
     "$SYSROOT_DIR/usr/libexec/fseventsd" \
     "$SYSROOT_DIR/System/Library/CoreServices/usernoted" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" \
@@ -133,7 +145,10 @@ set -- \
     "$SYSROOT_DIR/System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit" \
     "$SYSROOT_DIR/System/Library/Frameworks/AVKit.framework/Versions/A/AVKit" \
     "$SYSROOT_DIR/System/Library/Frameworks/DeviceCheck.framework/Versions/A/DeviceCheck" \
-    "$SYSROOT_DIR/System/Library/Frameworks/OSAKit.framework/Versions/A/OSAKit"
+    "$SYSROOT_DIR/System/Library/Frameworks/OSAKit.framework/Versions/A/OSAKit" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio" \
+    "$SYSROOT_DIR/System/Library/Frameworks/ServiceManagement.framework/Versions/A/ServiceManagement" \
+    "$SYSROOT_DIR/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers"
 for _opt_fw in Metal _StoreKit_SwiftUI CoreTransferable AppIntents; do
     _opt_bin="$SYSROOT_DIR/System/Library/Frameworks/${_opt_fw}.framework/Versions/A/${_opt_fw}"
     if [ -f "$_opt_bin" ]; then

@@ -465,6 +465,66 @@ add_custom_command(
 )
 add_custom_target(eden-usernoted DEPENDS "${_usernoted_bin}" "${_usernoted_plist}")
 
+set(_speexdsp_dylib "${EDEN_SYSROOT}/usr/lib/libspeexdsp.1.dylib")
+set(_speexdsp_hdr "${EDEN_SYSROOT}/usr/include/speex/speex_resampler.h")
+set(_speexdsp_deps
+    "${CMAKE_SOURCE_DIR}/contrib/speexdsp/Makefile"
+    "${CMAKE_SOURCE_DIR}/contrib/speexdsp/config.h"
+    "${CMAKE_SOURCE_DIR}/contrib/speexdsp/include/speex/speex_resampler.h"
+    "${CMAKE_SOURCE_DIR}/contrib/speexdsp/include/speex/speexdsp_config_types.h"
+    "${CMAKE_SOURCE_DIR}/contrib/speexdsp/libspeexdsp/resample.c"
+)
+if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
+    list(APPEND _speexdsp_deps eden-libraries)
+endif()
+add_custom_command(
+    OUTPUT "${_speexdsp_dylib}" "${_speexdsp_hdr}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/contrib/speexdsp"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        "SDKROOT=${_eden_target_sdkroot}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        install
+    DEPENDS ${_speexdsp_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging libspeexdsp.1.dylib"
+)
+add_custom_target(eden-speexdsp DEPENDS "${_speexdsp_dylib}" "${_speexdsp_hdr}")
+
+set(_coreaudiod_bin "${EDEN_SYSROOT}/usr/sbin/coreaudiod")
+set(_coreaudiod_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.audio.coreaudiod.plist")
+set(_coreaudiod_deps
+    "${CMAKE_SOURCE_DIR}/Services/coreaudiod/Makefile"
+    "${CMAKE_SOURCE_DIR}/Services/coreaudiod/coreaudiod.c"
+    "${CMAKE_SOURCE_DIR}/Services/coreaudiod/coreaudiod_mixer.c"
+    "${CMAKE_SOURCE_DIR}/Services/coreaudiod/coreaudiod_mixer.h"
+    "${CMAKE_SOURCE_DIR}/Services/coreaudiod/coreaudiod_pll.c"
+    "${CMAKE_SOURCE_DIR}/Services/coreaudiod/coreaudiod_pll.h"
+    "${CMAKE_SOURCE_DIR}/Services/coreaudiod/coreaudiod_plugin.c"
+    "${CMAKE_SOURCE_DIR}/Services/coreaudiod/coreaudiod_plugin.h"
+    "${CMAKE_SOURCE_DIR}/Services/coreaudiod/coreaudiod_proto.h"
+    "${CMAKE_SOURCE_DIR}/Services/coreaudiod/com.apple.audio.coreaudiod.plist"
+    "${_speexdsp_dylib}"
+    "${_speexdsp_hdr}"
+    eden-speexdsp
+)
+if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
+    list(APPEND _coreaudiod_deps eden-libraries)
+endif()
+add_custom_command(
+    OUTPUT "${_coreaudiod_bin}" "${_coreaudiod_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Services/coreaudiod"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        "SDKROOT=${_eden_target_sdkroot}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        install
+    DEPENDS ${_coreaudiod_deps}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging coreaudiod"
+)
+add_custom_target(eden-coreaudiod DEPENDS "${_coreaudiod_bin}" "${_coreaudiod_plist}")
+
 set(_loginwindow_bin "${EDEN_SYSROOT}/System/Library/CoreServices/loginwindow")
 set(_loginwindow_local "${EDEN_SYSROOT}/usr/local/bin/loginwindow")
 set(_loginwindow_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.loginwindow.plist")
@@ -1004,7 +1064,7 @@ add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
     eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-swift-core eden-login
     ${_eden_swift_extras}
-    eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-usernoted eden-loginwindow
+    eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
     eden-dock eden-systemuiserver ${_eden_reportcrash_extras}
     eden-app-pulse eden-app-beacon eden-app-system-settings eden-app-atlas
     cftest rngtest xpctest mathtest fdntest

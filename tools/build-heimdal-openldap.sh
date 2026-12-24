@@ -138,10 +138,14 @@ ensure_openssl_arch() {
     local clang_arch="$arch"
     local ssl_target="darwin64-arm64-cc"
     local min_ver="11.0"
+    local arch_cflags=""
+    local ssl_extra_opts=""
     if [ "$arch" = "amd64" ]; then
         clang_arch="x86_64"
         ssl_target="darwin64-x86_64-cc"
         min_ver="10.15"
+        arch_cflags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
+        ssl_extra_opts="no-asm"
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-$arch"
@@ -163,10 +167,10 @@ ensure_openssl_arch() {
     (
         cd "$ssl_build"
         CC="/usr/bin/clang" \
-        CFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common -fPIC" \
-        LDFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system" \
+        CFLAGS="-arch $clang_arch $arch_cflags -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common -fPIC" \
+        LDFLAGS="-arch $clang_arch $arch_cflags -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system" \
         perl "$OPENSSL_SRC/Configure" "$ssl_target" \
-            no-shared no-tests no-dso no-async no-engine no-legacy \
+            no-shared no-tests no-dso no-async no-engine no-legacy $ssl_extra_opts \
             --prefix="$ssl_prefix" \
             --openssldir="/etc/ssl"
         make -j"$JOBS" build_libs
@@ -179,10 +183,12 @@ build_openldap_arch() {
     local clang_arch="$arch"
     local host_triple="aarch64-apple-darwin"
     local min_ver="11.0"
+    local arch_cflags=""
     if [ "$arch" = "amd64" ]; then
         clang_arch="x86_64"
         host_triple="x86_64-apple-darwin"
         min_ver="10.15"
+        arch_cflags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-$arch"
@@ -213,9 +219,9 @@ build_openldap_arch() {
     (
         cd "$bld"
         CC="/usr/bin/clang" \
-        CFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common -fPIC -Wno-implicit-function-declaration" \
+        CFLAGS="-arch $clang_arch $arch_cflags -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common -fPIC -Wno-implicit-function-declaration" \
         CPPFLAGS="-I$ssl_prefix/include" \
-        LDFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system -L$ssl_prefix/lib" \
+        LDFLAGS="-arch $clang_arch $arch_cflags -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system -L$ssl_prefix/lib" \
         LIBS="-lSystem" \
         AR="/usr/bin/ar" \
         RANLIB="/usr/bin/ranlib" \
@@ -268,10 +274,12 @@ build_heimdal_arch() {
     local clang_arch="$arch"
     local host_triple="aarch64-apple-darwin"
     local min_ver="11.0"
+    local arch_cflags=""
     if [ "$arch" = "amd64" ]; then
         clang_arch="x86_64"
         host_triple="x86_64-apple-darwin"
         min_ver="10.15"
+        arch_cflags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-$arch"
@@ -309,8 +317,8 @@ build_heimdal_arch() {
     (
         cd "$bld"
         CC="/usr/bin/clang" \
-        CFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common -fPIC -DEDEN_HEIMDAL_NO_CF -Wno-implicit-function-declaration -Wno-deprecated-declarations -Wno-incompatible-function-pointer-types" \
-        LDFLAGS="-arch $clang_arch -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system" \
+        CFLAGS="-arch $clang_arch $arch_cflags -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -O2 -fno-common -fPIC -DEDEN_HEIMDAL_NO_CF -Wno-implicit-function-declaration -Wno-deprecated-declarations -Wno-incompatible-function-pointer-types" \
+        LDFLAGS="-arch $clang_arch $arch_cflags -mmacosx-version-min=$min_ver -isysroot $HOST_SDK -Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system" \
         LIBS="-lSystem" \
         AR="/usr/bin/ar" \
         RANLIB="/usr/bin/ranlib" \

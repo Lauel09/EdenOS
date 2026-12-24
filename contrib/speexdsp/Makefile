@@ -4,33 +4,32 @@
 
 ARCH ?= arm64
 ROOT_DIR := $(abspath $(CURDIR)/../..)
-BUILD_ROOT := $(abspath $(ROOT_DIR)/../build)
+BUILD_ROOT ?= $(abspath $(ROOT_DIR)/../build)
 TOOLCHAIN ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 CC ?= $(TOOLCHAIN)/usr/bin/clang
 AR ?= $(TOOLCHAIN)/usr/bin/ar
 RANLIB ?= $(TOOLCHAIN)/usr/bin/ranlib
 
 ifeq ($(ARCH),arm64)
+  OBJ_ARCH := arm64
   TARGET_TRIPLE := arm64-apple-darwin19
   ARCH_FLAGS := -arch arm64
   SDKROOT ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-  SYSROOT_DIR ?= $(BUILD_ROOT)/sysroot-arm64
-  OBJ_DIR ?= $(BUILD_ROOT)/obj/speexdsp-arm64
-else ifeq ($(ARCH),amd64)
+else ifneq ($(filter $(ARCH),amd64 x86_64),)
+  OBJ_ARCH := amd64
   TARGET_TRIPLE := x86_64-apple-darwin19
-  ARCH_FLAGS := -arch x86_64 -msse2 -mno-avx -mno-avx2
-  SDKROOT ?= $(ROOT_DIR)/out/amd64-sdk
-  SYSROOT_DIR ?= $(BUILD_ROOT)/sysroot-amd64
-  OBJ_DIR ?= $(BUILD_ROOT)/obj/speexdsp-amd64
-else ifeq ($(ARCH),x86_64)
-  TARGET_TRIPLE := x86_64-apple-darwin19
-  ARCH_FLAGS := -arch x86_64 -msse2 -mno-avx -mno-avx2
-  SDKROOT ?= $(ROOT_DIR)/out/amd64-sdk
-  SYSROOT_DIR ?= $(BUILD_ROOT)/sysroot-amd64
-  OBJ_DIR ?= $(BUILD_ROOT)/obj/speexdsp-amd64
+  ARCH_FLAGS := -arch x86_64 -march=penryn -mno-avx -mno-avx2 -mno-fma
+  ifneq ($(wildcard $(ROOT_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),)
+    SDKROOT ?= $(ROOT_DIR)/out/amd64-sdk
+  else
+    SDKROOT ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+  endif
 else
-  $(error Unsupported ARCH=$(ARCH); use arm64 or amd64)
+  $(error Unsupported ARCH=$(ARCH); use arm64, amd64, or x86_64)
 endif
+
+SYSROOT_DIR ?= $(BUILD_ROOT)/sysroot-$(OBJ_ARCH)
+OBJ_DIR ?= $(BUILD_ROOT)/obj/speexdsp-$(OBJ_ARCH)
 
 LIBNAME := libspeexdsp.1.dylib
 STATICLIB := libspeexdsp.a
@@ -56,6 +55,8 @@ CFLAGS := -target $(TARGET_TRIPLE) $(ARCH_FLAGS) -isysroot $(SDKROOT) \
 LDFLAGS := -target $(TARGET_TRIPLE) $(ARCH_FLAGS) -isysroot $(SDKROOT) \
 	-mmacos-version-min=10.15 \
 	--ld-path=$(TOOLCHAIN)/usr/bin/ld64 \
+	-Wl,-syslibroot,$(SYSROOT_DIR) \
+	-L$(SYSROOT_DIR)/usr/lib -L$(SYSROOT_DIR)/usr/lib/system \
 	-Wl,-install_name,/usr/lib/$(LIBNAME) \
 	-Wl,-current_version,1.5.2 -Wl,-compatibility_version,1.0.0 \
 	-lm -lSystem
@@ -84,11 +85,16 @@ install: all
 	cp -f $(OBJ_DIR)/$(LIBNAME) $(SYSROOT_DIR)/usr/lib/$(LIBNAME)
 	ln -sf $(LIBNAME) $(SYSROOT_DIR)/usr/lib/libspeexdsp.dylib
 	cp -f $(CURDIR)/include/speex/*.h $(SYSROOT_DIR)/usr/include/speex/
-	mkdir -p $(SDKROOT)/usr/lib $(SDKROOT)/usr/include/speex
-	cp -f $(OBJ_DIR)/$(STATICLIB) $(SDKROOT)/usr/lib/$(STATICLIB)
-	cp -f $(OBJ_DIR)/$(LIBNAME) $(SDKROOT)/usr/lib/$(LIBNAME)
-	ln -sf $(LIBNAME) $(SDKROOT)/usr/lib/libspeexdsp.dylib
-	cp -f $(CURDIR)/include/speex/*.h $(SDKROOT)/usr/include/speex/
+	@if [ -d "$(SDKROOT)" ]; then \
+		sdk_real=$$(cd "$(SDKROOT)" && pwd -P); \
+		if [ "$(OBJ_ARCH)" = "arm64" ] || ! printf '%s\n' "$$sdk_real" | grep -q "arm64"; then \
+			mkdir -p "$(SDKROOT)/usr/lib" "$(SDKROOT)/usr/include/speex"; \
+			cp -f "$(OBJ_DIR)/$(STATICLIB)" "$(SDKROOT)/usr/lib/$(STATICLIB)"; \
+			cp -f "$(OBJ_DIR)/$(LIBNAME)" "$(SDKROOT)/usr/lib/$(LIBNAME)"; \
+			ln -sf "$(LIBNAME)" "$(SDKROOT)/usr/lib/libspeexdsp.dylib"; \
+			cp -f "$(CURDIR)/include/speex/"*.h "$(SDKROOT)/usr/include/speex/"; \
+		fi; \
+	fi
 
 clean:
 	rm -rf $(OBJ_DIR)

@@ -3,31 +3,31 @@
 
 ARCH ?= arm64
 ROOT_DIR := $(abspath $(CURDIR)/../..)
-BUILD_ROOT := $(abspath $(ROOT_DIR)/../build)
+BUILD_ROOT ?= $(abspath $(ROOT_DIR)/../build)
 TOOLCHAIN ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 EDEN_CC ?= $(TOOLCHAIN)/usr/bin/clang
+EDEN_LD ?= $(TOOLCHAIN)/usr/bin/ld64
 
 ifeq ($(ARCH),arm64)
+  OBJ_ARCH := arm64
   TARGET_TRIPLE := arm64-apple-darwin19
   ARCH_FLAGS := -arch arm64
   SDKROOT ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-  SYSROOT_DIR ?= $(BUILD_ROOT)/sysroot-arm64
-  OBJ_DIR ?= $(BUILD_ROOT)/obj/coreaudiod-arm64
-else ifeq ($(ARCH),amd64)
+else ifneq ($(filter $(ARCH),amd64 x86_64),)
+  OBJ_ARCH := amd64
   TARGET_TRIPLE := x86_64-apple-darwin19
-  ARCH_FLAGS := -arch x86_64 -msse2 -mno-avx -mno-avx2
-  SDKROOT ?= $(ROOT_DIR)/out/amd64-sdk
-  SYSROOT_DIR ?= $(BUILD_ROOT)/sysroot-amd64
-  OBJ_DIR ?= $(BUILD_ROOT)/obj/coreaudiod-amd64
-else ifeq ($(ARCH),x86_64)
-  TARGET_TRIPLE := x86_64-apple-darwin19
-  ARCH_FLAGS := -arch x86_64 -msse2 -mno-avx -mno-avx2
-  SDKROOT ?= $(ROOT_DIR)/out/amd64-sdk
-  SYSROOT_DIR ?= $(BUILD_ROOT)/sysroot-amd64
-  OBJ_DIR ?= $(BUILD_ROOT)/obj/coreaudiod-amd64
+  ARCH_FLAGS := -arch x86_64 -march=penryn -mno-avx -mno-avx2 -mno-fma
+  ifneq ($(wildcard $(ROOT_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),)
+    SDKROOT ?= $(ROOT_DIR)/out/amd64-sdk
+  else
+    SDKROOT ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+  endif
 else
-  $(error Unsupported ARCH=$(ARCH); use arm64 or amd64)
+  $(error Unsupported ARCH=$(ARCH); use arm64, amd64, or x86_64)
 endif
+
+SYSROOT_DIR ?= $(BUILD_ROOT)/sysroot-$(OBJ_ARCH)
+OBJ_DIR ?= $(BUILD_ROOT)/obj/coreaudiod-$(OBJ_ARCH)
 
 SPEEXDSP_INC := $(ROOT_DIR)/contrib/speexdsp/include
 IOAUDIO_INC  := $(ROOT_DIR)/Kernel/Extensions/IOAudioFamily
@@ -37,8 +37,10 @@ CFLAGS := -target $(TARGET_TRIPLE) $(ARCH_FLAGS) -isysroot $(SDKROOT) \
 	-I$(CURDIR) -I$(SPEEXDSP_INC) -I$(IOAUDIO_INC)
 
 LDFLAGS := -target $(TARGET_TRIPLE) $(ARCH_FLAGS) -isysroot $(SDKROOT) \
-	-mmacos-version-min=10.15 \
-	-L$(SYSROOT_DIR)/usr/lib -lspeexdsp -lm -lpthread -lSystem
+	-mmacos-version-min=10.15 --ld-path=$(EDEN_LD) \
+	-Wl,-syslibroot,$(SYSROOT_DIR) \
+	-L$(SYSROOT_DIR)/usr/lib -L$(SYSROOT_DIR)/usr/lib/system \
+	-lspeexdsp -lm -lpthread -lSystem
 
 SRCS := \
 	$(CURDIR)/coreaudiod.c \
