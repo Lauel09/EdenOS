@@ -26,6 +26,34 @@ The short version:
 - **Never commit** build products, images, screenshots, raw logs, or
   reverse-engineering output. Build in `../build`, never in-tree.
 
+## File header
+
+Every new EdenOS source file and script starts with these four lines, in
+the comment syntax of its language. Fill in your own name, your own
+email and the year you wrote the file:
+
+```c
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Jane Doe
+ * Contributor email: jane@example.com
+ * Year: 2026
+ */
+```
+
+In shell and Python the same lines start with `#`, below the `#!` line
+if there is one. In Swift and Denim they start with `//`.
+
+- The email is public. Use one you are happy to publish.
+- When you edit an existing file, leave its header as it is. Git history
+  records who changed what.
+- Never add this header to files imported from Apple, FreeBSD, ravynOS or
+  another project. They keep their own license and notices
+  ([LICENSES.md](LICENSES.md)).
+
+`sh tools/fleet/install-hooks.sh` installs a commit check that rejects a
+new file without the header.
+
 Machine-readable project status lives in `Docs/status.jsonl`
 (human explanation in `Docs/Status.md`), and the probe map is
 `tools/tests/INDEX.md` (regenerate with
