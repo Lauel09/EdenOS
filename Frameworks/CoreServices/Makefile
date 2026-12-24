@@ -8,21 +8,23 @@ HEADERS = CoreServices.h
 
 RESOURCES=Info.plist English.lproj
 
-CFLAGS = -I${.CURDIR:H}
+_CS_ARCH = ${TARGET_ARCH:Uarm64:S/aarch64/arm64/:S/amd64/x86_64/}
+_CS_PENRYN_FLAGS =
+.if "${_CS_ARCH}" == "x86_64"
+_CS_PENRYN_FLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
+
+CFLAGS += -I${.CURDIR:H} ${_CS_PENRYN_FLAGS}
 SUBDIR =
 
-SLF = /System/Library/Frameworks
-INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 # Re-export list matches Apple's CoreServices.tbd (host SDK): CFNetwork and
 # CoreFoundation are top-level frameworks; the other nine are subframeworks
 # under CoreServices.framework/Versions/A/Frameworks/.  The subframework
 # binaries are placeholder dylibs with Apple's install names staged by
 # tools/tests/B2-build.sh (no implementations yet; see Docs/compat/B2.md).
-LDFLAGS = -Wl,-current_version,1226.0.0 -Wl,-compatibility_version,1.0.0 \
+LDFLAGS += -Wl,-syslibroot,${SYSROOT_DIR} -Wl,-current_version,1226.0.0 -Wl,-compatibility_version,1.0.0 \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
-	-F${EDEN_SDKROOT}/System/Library/Frameworks \
-	-F${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
 	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
 	-Wl,-reexport_framework,CFNetwork -Wl,-reexport_framework,CoreFoundation \
 	-Wl,-reexport_framework,AE -Wl,-reexport_framework,CarbonCore \
@@ -38,43 +40,51 @@ CFNETWORK_HEADERS = CFFTPStream.h CFHost.h CFHTTPAuthentication.h CFHTTPMessage.
 	CFHTTPStream.h CFNetDiagnostics.h CFNetServices.h CFNetwork.h \
 	CFNetworkDefs.h CFSocketStream.h
 
+_CS_SDK_GUARD = _sdk_ok=0; \
+	if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		case "${_CS_ARCH}" in \
+			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
+			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
+		esac; \
+	fi
+
 fmwk-install-hook:
-	mkdir -p ${EDEN_SDKROOT}/System/Library/Frameworks \
-	  ${SYSROOT_DIR}/System/Library/Frameworks
-	@stash=${.OBJDIR}/cs-stash; mkdir -p $$stash; \
-	for d in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
-	  fw="$$d/System/Library/Frameworks/CoreServices.framework"; \
-	  if [ -d "$$fw/Versions/A/Frameworks" ]; then \
-	    rm -rf "$$stash/$$(basename $$d)-Frameworks"; \
-	    cp -Rf "$$fw/Versions/A/Frameworks" "$$stash/$$(basename $$d)-Frameworks"; \
-	  fi; \
-	done
-	rm -rf ${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework \
-	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${EDEN_SDKROOT}/System/Library/Frameworks
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
-	# CFNetwork is a CoreServices subframework on macOS, and CoreServices.h
-	# (pulled in by Foundation.h via NSURLError.h) includes it.  The CFNetwork
-	# library is not built yet (it needs Security/Kerberos), so the SDK gets
-	# its public headers only.
-	mkdir -p ${CFN_SUBFW}/Headers
-.for h in ${CFNETWORK_HEADERS}
-	cp -f ${.CURDIR:H}/CFNetwork/${h} ${CFN_SUBFW}/Headers/
-.endfor
-	ln -sfh Versions/A/Frameworks \
-	  ${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Frameworks
-	ln -sfh Versions/A/Frameworks \
-	  ${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Frameworks
-	@stash=${.OBJDIR}/cs-stash; \
-	for d in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
-	  fw="$$d/System/Library/Frameworks/CoreServices.framework"; \
-	  src="$$stash/$$(basename $$d)-Frameworks"; \
-	  if [ -d "$$src" ]; then \
-	    mkdir -p "$$fw/Versions/A/Frameworks" \
-	      "$$fw/Versions/A/Frameworks/CFNetwork.framework"; \
-	    cp -Rf $$src/. "$$fw/Versions/A/Frameworks/" || true; \
-	  fi; \
-	done
+	@set -e; \
+	${_CS_SDK_GUARD}; \
+	stash=${.OBJDIR}/cs-stash; mkdir -p "$$stash"; \
+	mkdir -p "${SYSROOT_DIR}/System/Library/Frameworks"; \
+	fw="${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework"; \
+	if [ -d "$$fw/Versions/A/Frameworks" ]; then \
+		rm -rf "$$stash/sysroot-Frameworks"; \
+		cp -Rf "$$fw/Versions/A/Frameworks" "$$stash/sysroot-Frameworks"; \
+	fi; \
+	rm -rf "${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+	cp -Rf "${.OBJDIR}/${FRAMEWORK}.framework" "${SYSROOT_DIR}/System/Library/Frameworks/"; \
+	ln -sfh Versions/A/Frameworks "${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Frameworks"; \
+	if [ -d "$$stash/sysroot-Frameworks" ]; then \
+		mkdir -p "$$fw/Versions/A/Frameworks" "$$fw/Versions/A/Frameworks/CFNetwork.framework"; \
+		cp -Rf "$$stash/sysroot-Frameworks/." "$$fw/Versions/A/Frameworks/" || true; \
+	fi; \
+	if [ "$$_sdk_ok" = "1" ]; then \
+		mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+		sdk_fw="${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework"; \
+		if [ -d "$$sdk_fw/Versions/A/Frameworks" ]; then \
+			rm -rf "$$stash/sdk-Frameworks"; \
+			cp -Rf "$$sdk_fw/Versions/A/Frameworks" "$$stash/sdk-Frameworks"; \
+		fi; \
+		rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+		cp -Rf "${.OBJDIR}/${FRAMEWORK}.framework" "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		mkdir -p "${CFN_SUBFW}/Headers"; \
+		for h in ${CFNETWORK_HEADERS}; do \
+			cp -f "${.CURDIR:H}/CFNetwork/$$h" "${CFN_SUBFW}/Headers/"; \
+		done; \
+		ln -sfh Versions/A/Frameworks "${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Frameworks"; \
+		if [ -d "$$stash/sdk-Frameworks" ]; then \
+			mkdir -p "$$sdk_fw/Versions/A/Frameworks" "$$sdk_fw/Versions/A/Frameworks/CFNetwork.framework"; \
+			cp -Rf "$$stash/sdk-Frameworks/." "$$sdk_fw/Versions/A/Frameworks/" || true; \
+		fi; \
+	fi
 
 #SUBDIR = LaunchServices
 
@@ -85,38 +95,51 @@ LS_REL = ${CS_SUBFW_REL}/LaunchServices.framework
 LS_SRCS = ${.CURDIR}/LaunchServices/LSRegistry.c ${.CURDIR}/LaunchServices/LSSharedFileList.c ${.CURDIR}/LaunchServices/LSIconCache.c
 _stage_launchservices: .PHONY
 	@mkdir -p ${.OBJDIR}
-	${CC} -shared -dylib --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${CC} -shared -dylib -arch ${_CS_ARCH} ${_CS_PENRYN_FLAGS} \
+	    --sysroot=${SYSROOT_DIR} -isystem ${EDEN_SDKROOT}/usr/include -mmacos-version-min=${MACOS_VERSION_MIN} \
 	    -I${.CURDIR}/LaunchServices -I${.CURDIR} -F${SYSROOT_DIR}/System/Library/Frameworks \
 	    -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
 	    ${LS_SRCS} -framework CoreFoundation ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
 	    -Wl,-install_name,/${LS_REL}/Versions/A/LaunchServices \
 	    -Wl,-current_version,1141.1.0 -Wl,-compatibility_version,1.0.0 \
 	    --ld-path=${LD} -o ${.OBJDIR}/LaunchServices.dylib
-.for _base in ${EDEN_SDKROOT} ${SYSROOT_DIR}
-	mkdir -p ${_base}/${LS_REL}/Versions/A
-	cp -f ${.OBJDIR}/LaunchServices.dylib ${_base}/${LS_REL}/Versions/A/LaunchServices
-	ln -sfn A ${_base}/${LS_REL}/Versions/Current
-	ln -sfn Versions/A/LaunchServices ${_base}/${LS_REL}/LaunchServices
-.endfor
+	@set -e; \
+	${_CS_SDK_GUARD}; \
+	mkdir -p "${SYSROOT_DIR}/${LS_REL}/Versions/A"; \
+	cp -f "${.OBJDIR}/LaunchServices.dylib" "${SYSROOT_DIR}/${LS_REL}/Versions/A/LaunchServices"; \
+	ln -sfn A "${SYSROOT_DIR}/${LS_REL}/Versions/Current"; \
+	ln -sfn Versions/A/LaunchServices "${SYSROOT_DIR}/${LS_REL}/LaunchServices"; \
+	if [ "$$_sdk_ok" = "1" ]; then \
+		mkdir -p "${EDEN_SDKROOT}/${LS_REL}/Versions/A"; \
+		cp -f "${.OBJDIR}/LaunchServices.dylib" "${EDEN_SDKROOT}/${LS_REL}/Versions/A/LaunchServices"; \
+		ln -sfn A "${EDEN_SDKROOT}/${LS_REL}/Versions/Current"; \
+		ln -sfn Versions/A/LaunchServices "${EDEN_SDKROOT}/${LS_REL}/LaunchServices"; \
+	fi
 
 # Stub versions are the host's LC_ID_DYLIB values (B19 probe, 2026-12-14);
 # a matching .version stamp means the staged stub is current, and a dylib
 # with no stamp is a real framework (FSEvents) that must never be replaced.
 _stage_subframework_stubs: .PHONY
 	@mkdir -p ${.OBJDIR}/stubs
-	@stage_stub() { \
+	@${_CS_SDK_GUARD}; \
+	stage_stub() { \
 	  _name="$$1"; _destfw="$$2"; _install="$$3"; _cur="$$4"; _comp="$$5"; \
 	  _stamp="${.OBJDIR}/stubs/$$_name.version"; \
 	  if [ "$$_name" = "FSEvents" ]; then \
 	    _real=""; \
-	    for _cand in "${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name" \
-	                 "${EDEN_SDKROOT}/$$_destfw/Versions/A/$$_name"; do \
+	    _cands="${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name"; \
+	    if [ "$$_sdk_ok" = "1" ]; then \
+	      _cands="$$_cands ${EDEN_SDKROOT}/$$_destfw/Versions/A/$$_name"; \
+	    fi; \
+	    for _cand in $$_cands; do \
 	      if [ -f "$$_cand" ] && nm -gU "$$_cand" 2>/dev/null | grep -q _FSEventStreamCreate; then \
 	        _real="$$_cand"; break; \
 	      fi; \
 	    done; \
 	    if [ -n "$$_real" ]; then \
-	      for _base in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
+	      _bases="${SYSROOT_DIR}"; \
+	      if [ "$$_sdk_ok" = "1" ]; then _bases="$$_bases ${EDEN_SDKROOT}"; fi; \
+	      for _base in $$_bases; do \
 	        _dst="$$_base/$$_destfw/Versions/A/$$_name"; \
 	        if [ "$$_dst" != "$$_real" ]; then \
 	          mkdir -p "$$_base/$$_destfw/Versions/A"; \
@@ -129,29 +152,37 @@ _stage_subframework_stubs: .PHONY
 	      return 0; \
 	    fi; \
 	  fi; \
-	  if [ -f "${EDEN_SDKROOT}/$$_destfw/Versions/A/$$_name" ] && \
-	     [ -f "${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name" ]; then \
+	  _present=0; \
+	  if [ -f "${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name" ]; then \
+	    if [ "$$_sdk_ok" != "1" ] || [ -f "${EDEN_SDKROOT}/$$_destfw/Versions/A/$$_name" ]; then \
+	      _present=1; \
+	    fi; \
+	  fi; \
+	  if [ "$$_present" = "1" ]; then \
 	    if [ ! -f "$$_stamp" ] || \
-	       [ "$$(cat "$$_stamp")" = "$$_cur/$$_comp" ]; then \
+	       [ "$$(cat "$$_stamp")" = "$$_cur/$$_comp/${_CS_ARCH}" ]; then \
 	      return 0; \
 	    fi; \
 	  fi; \
 	  _bin="${.OBJDIR}/stubs/$$_name"; \
-	  ${CC} -shared -dylib --sysroot=${EDEN_SDKROOT} \
+	  ${CC} -shared -dylib -arch ${_CS_ARCH} ${_CS_PENRYN_FLAGS} \
+	    --sysroot=${SYSROOT_DIR} -isystem ${EDEN_SDKROOT}/usr/include \
 	    -mmacos-version-min=${MACOS_VERSION_MIN} \
 	    -o "$$_bin" ${ROOT_SOURCE_DIR}/tools/tests/legacy/B2-substub.c \
 	    ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
 	    -Wl,-install_name,"$$_install" \
 	    -Wl,-current_version,$$_cur -Wl,-compatibility_version,$$_comp \
 	    --ld-path=${LD} || exit 1; \
-	  for _base in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
+	  _bases="${SYSROOT_DIR}"; \
+	  if [ "$$_sdk_ok" = "1" ]; then _bases="$$_bases ${EDEN_SDKROOT}"; fi; \
+	  for _base in $$_bases; do \
 	    _dir="$$_base/$$_destfw/Versions/A"; \
 	    mkdir -p "$$_dir"; \
 	    cp -f "$$_bin" "$$_dir/$$_name"; \
 	    ln -sfn A "$$_base/$$_destfw/Versions/Current"; \
 	    ln -sfn "Versions/A/$$_name" "$$_base/$$_destfw/$$_name"; \
 	  done; \
-	  printf '%s' "$$_cur/$$_comp" > "$$_stamp"; \
+	  printf '%s' "$$_cur/$$_comp/${_CS_ARCH}" > "$$_stamp"; \
 	}; \
 	stage_stub CFNetwork System/Library/Frameworks/CFNetwork.framework \
 	  /System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork \
