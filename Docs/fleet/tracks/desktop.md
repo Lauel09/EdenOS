@@ -13,19 +13,23 @@ Fixes the window, title bar, Dock and menu defects found in the desktop check of
 ## Work items
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
-| 1 | `P1-LIVE-72`, `P1-LIVE-61`, `P2-LIVE-41` | Small windows are scaled and clicks are offset | Send minimum and maximum sizes from AppKit to the window server and enforce them there | READY FOR REVIEW |
+| 1 | `P1-LIVE-72`, `P1-LIVE-61`, `P2-LIVE-41` | Small windows are scaled and clicks are offset | Send minimum and maximum sizes from AppKit to the window server and enforce them there | PASSED USER CHECK |
 | 2 | `P1-LIVE-60` | Changing to Classic crashes `Atlas` and `System Settings` | Find and fix the memory error during the appearance change | READY FOR REVIEW |
-| 3 | `P2-LIVE-73` | The wrong title bar button is highlighted | Track the pointer for each button | READY FOR REVIEW |
-| 4 | `P2-LIVE-69` | Window titles and labels are cut off | Make measured and drawn text widths equal | READY FOR REVIEW |
-| 5 | `P2-LIVE-76` | Opening a running application starts a second copy | Activate the running instance | IN PROGRESS |
+| 3 | `P2-LIVE-73` | The wrong title bar button is highlighted | Track the pointer for each button | PASSED USER CHECK |
+| 4 | `P2-LIVE-69` | Window titles and labels are cut off | Make measured and drawn text widths equal | PASSED USER CHECK |
+| 5 | `P2-LIVE-76` | Opening a running application starts a second copy | Activate the running instance | REOPENED, see `P1-LIVE-82` |
 | 6 | `P2-LIVE-62` | Exited applications remain as zombies | Reap every child process of the Dock | READY FOR REVIEW |
 | 7 | `P2-LIVE-74` | Minimized windows show a generic icon and the name "Window" | Pass the title and application icon to the Dock | READY FOR REVIEW |
 | 8 | `P2-LIVE-75` | `Zoom` and `Bring All to Front` have no effect | Send menu commands to the active application as actions | READY FOR REVIEW |
-| 9 | `P1-LIVE-67` | Dragging a window flickers and leaves remains | Correct the damage regions and meet the frame time limits | READY FOR REVIEW |
-| 10 | `P2-LIVE-78` | Locking the screen is slow | Measure in a windowed run, then remove the delay | READY FOR REVIEW |
+| 9 | `P1-LIVE-67` | Dragging a window flickers and leaves remains | Correct the damage regions and meet the frame time limits | PASSED USER CHECK |
+| 10 | `P2-LIVE-78` | Locking the screen is slow | Measure in a windowed run, then remove the delay | PASSED USER CHECK |
 | 11 | `P2-LIVE-63` | 5-10% CPU use while idle and high memory use per window | Measure for 10 minutes, then fix the largest causes | OPEN |
 | 12 | `P2-LIVE-77` | `Atlas` list columns cannot be resized | Add resizing, fit on double-click and saved widths | OPEN |
 | 13 | `P2-LIVE-70` | Gradients at negative angles are drawn wrongly: the `General` emblem is slanted, and the avatar colours run in the wrong direction | In `Frameworks/AppKit/NSGradient.m`, add 360 to a negative angle remainder in `drawInRect:angle:`, and pass the before/after options of `drawFromPoint:toPoint:options:` as the extend flags. Compare pixels with macOS at 0, 30, -65, 295, -90, 270 and 135 degrees in square and non-square paths, and with each option. Cause confirmed on the macOS host: `../build/evidence/nsgradient-angle-1224/result.txt` | OPEN |
+| 14 | `P1-LIVE-81` | Centred button and segment titles are blank | Keep the alignment of truncated text inside its rect | OPEN |
+| 15 | `P1-LIVE-82` | A Dock click on a running application without a window does nothing | Send the reopen event; match applications by exact path | OPEN |
+| 16 | `P1-LIVE-83` | The window jumps to the top-left of the screen during a resize | Change size and position in one request | OPEN |
+| 17 | `P2-LIVE-84` | Window corners are black outside the rounded edge | Draw the desktop behind transparent corner pixels | OPEN |
 
 ## Out of scope
 - Restructuring of the window server (separate pull request)
