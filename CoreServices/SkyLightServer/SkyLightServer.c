@@ -43,6 +43,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include "SLTransitionWire.h"
 #include "SLSessionWire.h"
 #include "SLTapWire.h"
+#include "SLNotifyWire.h"
 #include "SLWireCheck.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
@@ -212,6 +213,8 @@ struct sconn {
     uint32_t owner_id;
     int app_registered;
     sl_app_registration_t app_reg;
+    sl_notify_interests_t conn_notify;
+    sl_notify_interests_t proc_notify;
     int dead;
     int refcnt; /* protected by g_wlock */
 };
@@ -222,6 +225,7 @@ static sl_cursor_registry_t g_cursor_reg;
 static sl_transition_registry_t g_transitions;
 static sl_conn_props_t g_conn_props;
 static sl_tap_registry_t g_taps;
+static uint64_t g_display_seed = 13;
 
 struct cleanup_arg {
     struct sconn *conn;
@@ -968,6 +972,17 @@ void sls_on_display_modeset(uint32_t disp_w, uint32_t disp_h) {
         ca_render_server_hw_cursor_update(cx, cy, hx, hy, vis);
     else
         ca_damage_mark_full();
+    /* Raise the display-system-state seed and build the ordered change plan
+     * (124, optional 112/113, 100, 114, 115). Delivery to client notifier
+     * ports is pending the notifier transport. */
+    sl_notify_event_t plan[6];
+    pthread_mutex_lock(&g_wlock);
+    g_display_seed = sl_notify_seed_next(g_display_seed);
+    int plan_n = sl_notify_display_plan(g_display_seed, 0u, 0, plan, 6);
+    pthread_mutex_unlock(&g_wlock);
+    if (plan_n > 0)
+        fprintf(stderr, "W6SKY display seed=%llu notifications=%d\n",
+                (unsigned long long)g_display_seed, plan_n);
 }
 
 static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid) {
@@ -2145,6 +2160,28 @@ static void handle_32037(mach_port_t reply_port, mach_msg_header_t *h) {
 static void handle_32040(mach_port_t reply_port, mach_msg_header_t *h) {
     int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x2cu);
     reply_retcode(reply_port, 32040, err != 0 ? err : SL_TAP_ERR_INTERNAL);
+}
+
+static void handle_30379(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    sl_notify_interests_t list;
+    int err = sl_notify_parse_conn((const uint8_t *)h, h->msgh_size, h->msgh_bits, &list);
+    if (err == 0 && conn != NULL) {
+        pthread_mutex_lock(&g_wlock);
+        conn->conn_notify = list;
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, 30379, err);
+}
+
+static void handle_30378(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    sl_notify_interests_t list;
+    int err = sl_notify_parse_proc((const uint8_t *)h, h->msgh_size, h->msgh_bits, &list);
+    if (err == 0 && conn != NULL) {
+        pthread_mutex_lock(&g_wlock);
+        conn->proc_notify = list;
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, 30378, err);
 }
 
 static void handle_30217(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
@@ -5630,6 +5667,12 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
         break;
     case 30182:
         handle_30182(reply_port, h);
+        break;
+    case 30378:
+        handle_30378(reply_port, h, conn);
+        break;
+    case 30379:
+        handle_30379(reply_port, h, conn);
         break;
     case 32028:
         handle_tap_place(reply_port, h, conn, 0);

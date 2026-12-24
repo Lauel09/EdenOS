@@ -9,6 +9,7 @@
 #include "../../../../CoreServices/SkyLightServer/SLTransitionWire.h"
 #include "../../../../CoreServices/SkyLightServer/SLSessionWire.h"
 #include "../../../../CoreServices/SkyLightServer/SLTapWire.h"
+#include "../../../../CoreServices/SkyLightServer/SLNotifyWire.h"
 
 static void test_simple_error(void) {
     assert(sl_wire_simple_error(0x131513u, 44u, 44u) == 0);
@@ -551,6 +552,64 @@ static void test_tap_registry(void) {
     assert(sl_tap_place(&reg, msg, 1, 1, &id, &mask) == 1000);
 }
 
+static void test_notify_wire(void) {
+    uint8_t msg[0x100];
+    memset(msg, 0, sizeof(msg));
+    sl_notify_interests_t list;
+    sl_sess_wr32(msg + 0x20, 2u);
+    sl_sess_wr32(msg + 0x24, 100u);
+    sl_sess_wr32(msg + 0x28, 115u);
+    assert(sl_notify_parse_conn(msg, 0x24u + 8u, 0x1313u, &list) == 0);
+    assert(list.count == 2 && list.ids[0] == 100u && list.ids[1] == 115u);
+    assert(sl_notify_wants(&list, 100u) && !sl_notify_wants(&list, 114u));
+    assert(sl_notify_parse_conn(msg, 0x24u + 8u, 0x80131513u, &list) == -304);
+    assert(sl_notify_parse_conn(msg, 0x24u + 4u, 0x1313u, &list) == -304);
+    sl_sess_wr32(msg + 0x20, SL_NOTIFY_MAX + 1);
+    assert(sl_notify_parse_conn(msg, 0x24u + 4u * (SL_NOTIFY_MAX + 1), 0x1313u, &list) == -304);
+
+    memset(msg, 0, sizeof(msg));
+    sl_sess_wr32(msg + 0x20, 2u);
+    sl_sess_wr32(msg + 0x24, 1u);
+    sl_sess_wr32(msg + 0x28, 124u);
+    assert(sl_notify_parse_proc(msg, 0x28u + 4u, 0x1313u, &list) == 0);
+    assert(list.mode == 2u && list.count == 1 && list.ids[0] == 124u);
+    assert(sl_notify_parse_proc(msg, 0x28u + 8u, 0x1313u, &list) == -304);
+    assert(sl_notify_parse_proc(msg, 0x28u + 4u, 0x80131513u, &list) == -304);
+
+    /* The 115 (0x73) notification must carry exactly four flag bytes. */
+    assert(sl_notify_payload_ok(115u, 4u) == 1);
+    assert(sl_notify_payload_ok(115u, 0u) == 0);
+    assert(sl_notify_payload_ok(115u, 1u) == 0);
+    assert(sl_notify_payload_ok(115u, 8u) == 0);
+    assert(sl_notify_payload_ok(124u, 8u) == 1);
+    assert(sl_notify_payload_ok(124u, 4u) == 0);
+    assert(sl_notify_payload_ok(100u, 0u) == 1);
+
+    sl_notify_event_t plan[6];
+    uint64_t seed = sl_notify_seed_next(13);
+    assert(seed == 14u);
+    assert(sl_notify_seed_next(UINT64_MAX) == 1u);
+    int n = sl_notify_display_plan(seed, 0x7000u, 0, plan, 6);
+    assert(n == 4);
+    assert(plan[0].id == 124u && plan[0].len == 8u && memcmp(plan[0].payload, &seed, 8) == 0);
+    assert(plan[1].id == 100u && plan[1].len == 0u);
+    assert(plan[2].id == 114u && plan[2].len == 0u);
+    assert(plan[3].id == 115u && plan[3].len == 4u);
+    uint32_t flags = 0;
+    memcpy(&flags, plan[3].payload, 4);
+    assert(flags == 0x7000u);
+
+    n = sl_notify_display_plan(seed, 0x7000u, 1, plan, 6);
+    assert(n == 5 && plan[1].id == 112u && plan[4].id == 115u);
+    n = sl_notify_display_plan(seed, 0x7000u, 2, plan, 6);
+    assert(n == 5 && plan[1].id == 113u && plan[4].id == 115u);
+    n = sl_notify_display_plan(seed, 0x7000u, 3, plan, 6);
+    assert(n == 1 && plan[0].id == 121u && plan[0].len == 0u);
+    /* A short caller buffer receives only the requested prefix. */
+    n = sl_notify_display_plan(seed, 0u, 0, plan, 2);
+    assert(n == 4);
+}
+
 int main(void) {
     test_simple_error();
     test_desc_type();
@@ -565,6 +624,7 @@ int main(void) {
     test_transition_registry();
     test_session_wire();
     test_tap_registry();
+    test_notify_wire();
     printf("PASS p1_live80_wire_validate_test\n");
     return 0;
 }
