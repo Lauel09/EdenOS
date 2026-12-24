@@ -493,7 +493,8 @@ CMTime CMSampleBufferGetPresentationTimeStamp(CMSampleBufferRef sbuf) {
 }
 
 CMTime CMSampleBufferGetDuration(CMSampleBufferRef sbuf) {
-    if (!sbuf || !sbuf->is_valid || sbuf->num_timing == 0) return kCMTimeInvalid;
+    if (!sbuf || !sbuf->is_valid) return kCMTimeInvalid;
+    if (sbuf->num_timing == 0) return kCMTimeZero;
     if (sbuf->num_timing == 1) {
         if (sbuf->num_samples <= 1) return sbuf->timings[0].duration;
         if (!CMTIME_IS_NUMERIC(sbuf->timings[0].duration)) return sbuf->timings[0].duration;
@@ -530,7 +531,6 @@ size_t CMSampleBufferGetTotalSampleSize(CMSampleBufferRef sbuf) {
         for (CMItemCount i = 0; i < sbuf->num_sizes; i++) sum += sbuf->sizes[i];
         return sum;
     }
-    if (sbuf->data_buffer) return CMBlockBufferGetDataLength(sbuf->data_buffer);
     return 0;
 }
 
@@ -588,9 +588,9 @@ CFArrayRef CMSampleBufferGetSampleAttachmentsArray(
     CMSampleBufferRef sbuf,
     Boolean createIfNecessary)
 {
-    if (!sbuf || !sbuf->is_valid) return NULL;
+    if (!sbuf || !sbuf->is_valid || sbuf->num_samples <= 0) return NULL;
     if (!sbuf->sample_attachments && createIfNecessary) {
-        CMItemCount count = sbuf->num_samples > 0 ? sbuf->num_samples : 1;
+        CMItemCount count = sbuf->num_samples;
         CFMutableArrayRef arr = CFArrayCreateMutable(
             kCFAllocatorDefault, (CFIndex)count, &kCFTypeArrayCallBacks);
         if (!arr) return NULL;

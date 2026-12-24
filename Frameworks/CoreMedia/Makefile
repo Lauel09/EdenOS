@@ -15,15 +15,26 @@ HEADERS = CoreMedia.h CMBase.h CMAttachment.h CMTime.h CMTimeRange.h CMBlockBuff
 RESOURCES = Info.plist
 
 CFLAGS += -I${.CURDIR} -I${.CURDIR}/.. -I${.CURDIR}/../../Services/coreaudiod -std=c11 -Wall -Wextra -Wno-four-char-constants
-LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
+.if "${TARGET_ARCH:Ux86_64}" == "x86_64" || "${TARGET_ARCH:Ux86_64}" == "amd64"
+CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
+LDFLAGS += -Wl,-syslibroot,${SYSROOT_DIR} \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
 	-framework CoreFoundation -framework CoreAudio -framework CoreVideo -lm -lSystem \
 	-Wl,-current_version,3255.79.5 -Wl,-compatibility_version,1.0
 
 fmwk-install-hook:
-.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-.endfor
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks/
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+.if defined(EDEN_SDKROOT) && !empty(EDEN_SDKROOT)
+	@if [ ! -e "${EDEN_SDKROOT}/usr/lib/libSystem.dylib" ] || \
+	    lipo -archs "${EDEN_SDKROOT}/usr/lib/libSystem.dylib" 2>/dev/null | grep -qw "${CpuArch:S/aarch64/arm64/}"; then \
+	    mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+	    rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+	    cp -Rf "${.OBJDIR}/${FRAMEWORK}.framework" "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+	fi
+.endif
 
 .include <rvn.framework.mk>

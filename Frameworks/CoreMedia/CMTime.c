@@ -96,14 +96,10 @@ CMTime CMTimeMake(int64_t value, int32_t timescale) {
 }
 
 CMTime CMTimeMakeWithEpoch(int64_t value, int32_t timescale, int64_t epoch) {
-    CMTime t;
-    if (timescale < 0) {
-        if (timescale == INT32_MIN) {
-            return kCMTimeInvalid;
-        }
-        value = -value;
-        timescale = -timescale;
+    if (timescale <= 0) {
+        return kCMTimeInvalid;
     }
+    CMTime t;
     t.value = value;
     t.timescale = timescale;
     t.flags = kCMTimeFlags_Valid;
@@ -112,12 +108,16 @@ CMTime CMTimeMakeWithEpoch(int64_t value, int32_t timescale, int64_t epoch) {
 }
 
 CMTime CMTimeMakeWithSeconds(Float64 seconds, int32_t preferredTimescale) {
-    if (isnan(seconds)) return kCMTimeInvalid;
     if (isinf(seconds)) {
         return seconds > 0 ? kCMTimePositiveInfinity : kCMTimeNegativeInfinity;
     }
     if (preferredTimescale <= 0) {
         return kCMTimeInvalid;
+    }
+    if (isnan(seconds)) {
+        CMTime t = CMTimeMake(0, preferredTimescale);
+        t.flags |= kCMTimeFlags_HasBeenRounded;
+        return t;
     }
     double scaled = seconds * (double)preferredTimescale;
     double rounded = round(scaled);
@@ -148,10 +148,17 @@ CMTime CMTimeConvertScale(CMTime time, int32_t newTimescale, CMTimeRoundingMetho
     if (newTimescale <= 0 || time.timescale <= 0) return kCMTimeInvalid;
     if (time.timescale == newTimescale) return time;
 
+    CMTimeRoundingMethod eff_method = method;
+    if (method == kCMTimeRoundingMethod_QuickTime) {
+        eff_method = (newTimescale < time.timescale)
+            ? kCMTimeRoundingMethod_RoundTowardZero
+            : kCMTimeRoundingMethod_RoundHalfAwayFromZero;
+    }
+
     __int128 num = (__int128)time.value * (__int128)newTimescale;
     __int128 den = (__int128)time.timescale;
     bool did_round = false;
-    int64_t val = div_round_i128(num, den, method, &did_round);
+    int64_t val = div_round_i128(num, den, eff_method, &did_round);
 
     CMTime out;
     out.value = val;
@@ -166,10 +173,10 @@ CMTime CMTimeAdd(CMTime lhs, CMTime rhs) {
     if (CMTIME_IS_INVALID(lhs) || CMTIME_IS_INVALID(rhs)) return kCMTimeInvalid;
     if (CMTIME_IS_INDEFINITE(lhs) || CMTIME_IS_INDEFINITE(rhs)) return kCMTimeIndefinite;
     if (CMTIME_IS_POSITIVE_INFINITY(lhs)) {
-        return CMTIME_IS_NEGATIVE_INFINITY(rhs) ? kCMTimeIndefinite : kCMTimePositiveInfinity;
+        return CMTIME_IS_NEGATIVE_INFINITY(rhs) ? kCMTimeInvalid : kCMTimePositiveInfinity;
     }
     if (CMTIME_IS_NEGATIVE_INFINITY(lhs)) {
-        return CMTIME_IS_POSITIVE_INFINITY(rhs) ? kCMTimeIndefinite : kCMTimeNegativeInfinity;
+        return CMTIME_IS_POSITIVE_INFINITY(rhs) ? kCMTimeInvalid : kCMTimeNegativeInfinity;
     }
     if (CMTIME_IS_POSITIVE_INFINITY(rhs)) return kCMTimePositiveInfinity;
     if (CMTIME_IS_NEGATIVE_INFINITY(rhs)) return kCMTimeNegativeInfinity;
@@ -177,10 +184,20 @@ CMTime CMTimeAdd(CMTime lhs, CMTime rhs) {
     if (lhs.timescale == 0) return rhs;
     if (rhs.timescale == 0) return lhs;
 
+    int64_t out_epoch = 0;
+    if (lhs.epoch == rhs.epoch) {
+        out_epoch = 0;
+    } else if (lhs.epoch == 0) {
+        out_epoch = rhs.epoch;
+    } else if (rhs.epoch == 0) {
+        out_epoch = lhs.epoch;
+    } else {
+        return kCMTimeInvalid;
+    }
+
     uint64_t g = u64_gcd((uint64_t)lhs.timescale, (uint64_t)rhs.timescale);
     __int128 lcm = ((__int128)lhs.timescale / (__int128)g) * (__int128)rhs.timescale;
     uint32_t rounded_flag = (lhs.flags | rhs.flags) & kCMTimeFlags_HasBeenRounded;
-    int64_t out_epoch = lhs.epoch ? lhs.epoch : rhs.epoch;
 
     if (lcm <= kCMTimeMaxTimescale) {
         __int128 s1 = (__int128)lhs.value * (lcm / lhs.timescale);
@@ -222,12 +239,10 @@ CMTime CMTimeMultiply(CMTime time, int32_t multiplier) {
     if (CMTIME_IS_INVALID(time)) return kCMTimeInvalid;
     if (CMTIME_IS_INDEFINITE(time)) return kCMTimeIndefinite;
     if (CMTIME_IS_POSITIVE_INFINITY(time)) {
-        if (multiplier == 0) return kCMTimeIndefinite;
-        return multiplier > 0 ? kCMTimePositiveInfinity : kCMTimeNegativeInfinity;
+        return multiplier >= 0 ? kCMTimePositiveInfinity : kCMTimeNegativeInfinity;
     }
     if (CMTIME_IS_NEGATIVE_INFINITY(time)) {
-        if (multiplier == 0) return kCMTimeIndefinite;
-        return multiplier > 0 ? kCMTimeNegativeInfinity : kCMTimePositiveInfinity;
+        return multiplier >= 0 ? kCMTimeNegativeInfinity : kCMTimePositiveInfinity;
     }
     __int128 prod = (__int128)time.value * (__int128)multiplier;
     if (prod > INT64_MAX) return kCMTimePositiveInfinity;
@@ -290,8 +305,8 @@ CMTime CMTimeMultiplyByRatio(CMTime time, int32_t multiplier, int32_t divisor) {
 static int cmtime_rank(CMTime t) {
     if (CMTIME_IS_NEGATIVE_INFINITY(t)) return 0;
     if (CMTIME_IS_NUMERIC(t)) return 1;
-    if (CMTIME_IS_POSITIVE_INFINITY(t)) return 2;
-    if (CMTIME_IS_INDEFINITE(t)) return 3;
+    if (CMTIME_IS_INDEFINITE(t)) return 2;
+    if (CMTIME_IS_POSITIVE_INFINITY(t)) return 3;
     return 4; /* invalid */
 }
 
@@ -337,7 +352,6 @@ CMTime CMTimeAbsoluteValue(CMTime time) {
 }
 
 CFDictionaryRef CMTimeCopyAsDictionary(CMTime time, CFAllocatorRef allocator) {
-    if (CMTIME_IS_INVALID(time)) return NULL;
     CFAllocatorRef alloc = allocator ? allocator : kCFAllocatorDefault;
     CFMutableDictionaryRef dict = CFDictionaryCreateMutable(
         alloc, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -427,7 +441,7 @@ CMTimeRange CMTimeRangeGetIntersection(CMTimeRange range, CMTimeRange otherRange
     CMTime end2 = CMTimeRangeGetEnd(otherRange);
     CMTime end = CMTimeMinimum(end1, end2);
     if (CMTimeCompare(start, end) >= 0) {
-        return CMTimeRangeMake(start, kCMTimeZero);
+        return kCMTimeRangeZero;
     }
     return CMTimeRangeFromTimeToTime(start, end);
 }
@@ -453,6 +467,9 @@ Boolean CMTimeRangeContainsTime(CMTimeRange range, CMTime time) {
 
 Boolean CMTimeRangeContainsTimeRange(CMTimeRange range, CMTimeRange otherRange) {
     if (CMTIMERANGE_IS_INVALID(range) || CMTIMERANGE_IS_INVALID(otherRange)) return false;
+    if (CMTIMERANGE_IS_EMPTY(otherRange)) {
+        return CMTimeRangeContainsTime(range, otherRange.start);
+    }
     if (CMTimeCompare(otherRange.start, range.start) < 0) return false;
     return CMTimeCompare(CMTimeRangeGetEnd(otherRange), CMTimeRangeGetEnd(range)) <= 0;
 }
