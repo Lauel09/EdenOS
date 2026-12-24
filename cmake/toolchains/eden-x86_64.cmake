@@ -15,8 +15,8 @@ endif()
 
 set(EDEN_TOOLCHAIN "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
     CACHE PATH "Path to Default.xctoolchain")
-set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
-    CACHE PATH "Path to x86_64 ravynOS SDK")
+set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
+    CACHE PATH "Path to x86_64 EdenOS SDK")
 set(EDEN_SYSROOT "${EDEN_BUILD_DIR}/sysroot-amd64"
     CACHE PATH "Path to amd64/x86_64 sysroot")
 # CMake needs the compiler to exist at configure time.
@@ -25,6 +25,9 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 
+if(IS_SYMLINK "${EDEN_SDKROOT}")
+    message(FATAL_ERROR "EDEN_SDKROOT (${EDEN_SDKROOT}) must be a real directory, not a symlink.")
+endif()
 file(MAKE_DIRECTORY "${EDEN_SDKROOT}" "${EDEN_SYSROOT}")
 
 # Strict QEMU TCG Penryn baseline: zero AVX/AVX2/FMA instructions allowed.
@@ -64,7 +67,7 @@ set(CMAKE_OBJC_COMPILER_WORKS TRUE)
 set(CMAKE_OBJCXX_COMPILER_WORKS TRUE)
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 
-find_program(EDEN_CCACHE_PROGRAM ccache HINTS /opt/homebrew/bin /usr/local/bin)
+find_program(EDEN_CCACHE_PROGRAM ccache HINTS "$ENV{HOMEBREW_PREFIX}/bin")
 if(EDEN_CCACHE_PROGRAM AND NOT "$ENV{EDEN_NO_CCACHE}" STREQUAL "1")
     set(CMAKE_C_COMPILER_LAUNCHER "${EDEN_CCACHE_PROGRAM}" CACHE STRING "")
     set(CMAKE_CXX_COMPILER_LAUNCHER "${EDEN_CCACHE_PROGRAM}" CACHE STRING "")

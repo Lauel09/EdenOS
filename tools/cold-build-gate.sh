@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: MPL-2.0
 # Single-command cold-build + boot gate for EdenOS (arm64 | amd64).
 #
-# Wipes ../build/sysroot-<arch>, ravynOS-<arch>.sdk, and the Ninja build dir
-# (preserving ../build/ccache and Default.xctoolchain), builds everything
-# in one command via CMake + Ninja + ccache, and on arm64 boots
+# Wipes ../build/sysroot-<arch>, the arch SDK (ravynOS-arm64.sdk / EdenOS-amd64.sdk),
+# and the Ninja build dir (preserving ../build/ccache and Default.xctoolchain), builds
+# everything in one command via CMake + Ninja + ccache, and on arm64 boots
 # tools/tests/A64-ladder.sh asserting R1-R9 PASS.
 # (amd64 never boots a VM in this gate; --skip-boot is enforced on amd64.)
 #
 # Usage:
-#   tools/cold-build-gate.sh [--arch arm64|amd64] [--skip-boot] [--check-only] [-h|--help]
+#   tools/cold-build-gate.sh [--arch arm64|amd64] [--skip-boot] [--check-only] [--sdk-check-only] [-h|--help]
 
 set -eu
 
@@ -18,9 +18,10 @@ BUILD="${EDEN_BUILD_DIR:-$(CDPATH= cd -- "$ROOT/../build" && pwd -P)}"
 ARCH="arm64"
 SKIP_BOOT=0
 CHECK_ONLY=0
+SDK_CHECK_ONLY=0
 
 usage() {
-    echo "usage: $0 [--arch arm64|amd64] [--skip-boot] [--check-only] [-h|--help]"
+    echo "usage: $0 [--arch arm64|amd64] [--skip-boot] [--check-only] [--sdk-check-only] [-h|--help]"
 }
 
 while [ $# -gt 0 ]; do
@@ -39,6 +40,12 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --check-only)
+            CHECK_ONLY=1
+            SKIP_BOOT=1
+            shift
+            ;;
+        --sdk-check-only)
+            SDK_CHECK_ONLY=1
             CHECK_ONLY=1
             SKIP_BOOT=1
             shift
@@ -62,7 +69,7 @@ case "$ARCH" in
         ;;
     amd64)
         CMAKE_PRESET="x86_64"
-        SDK_DIR="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+        SDK_DIR="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         EXTRA_NINJA_DIR="$BUILD/ninja-amd64"
         if [ "$SKIP_BOOT" = 0 ]; then
             echo "==> cold-build-gate: enforcing --skip-boot on amd64 (build gates never boot an amd64 VM)"
@@ -99,6 +106,67 @@ if [ "$CHECK_ONLY" = 0 ]; then
     cmake --build --preset "$CMAKE_PRESET" --target sysroot
 else
     echo "==> cold-build-gate [$ARCH]: --check-only (verifying existing staged artifacts in $SYSROOT_DIR)"
+fi
+
+# Verify SDK arch purity: derive forbidden architecture from --arch
+# (amd64 forbids arm64-only objects; arm64 forbids x86_64-only objects),
+# never from the resolved SDK folder name.
+scan_sdk_wrong_arch() {
+    _scan_dir="$1"
+    _forbid_arch="$2"
+    _allow_arch="$3"
+    find "$_scan_dir/System/Library" "$_scan_dir/usr/lib" -type f \
+        ! -name '*.h' ! -name '*.plist' ! -name '*.tbd' ! -name '*.modulemap' \
+        ! -name '*.swiftinterface' ! -name '*.swiftdoc' ! -name '*.swiftmodule' \
+        ! -name '*.conf' ! -name '*.json' ! -name '*.txt' ! -name '*.sql' 2>/dev/null | \
+        while IFS= read -r _f; do
+            _info=$(file -b "$_f" 2>/dev/null || true)
+            case "$_info" in
+                *Mach-O*|*"ar archive"*)
+                    _lipo=$(lipo -info "$_f" 2>/dev/null || true)
+                    _check="${_lipo:-$_info}"
+                    case "$_check" in
+                        *"$_forbid_arch"*)
+                            case "$_check" in
+                                *"$_allow_arch"*) ;;
+                                *) printf '%s (%s)\n' "$_f" "$_check" ;;
+                            esac
+                            ;;
+                    esac
+                    ;;
+            esac
+        done
+}
+
+if [ "$ARCH" = "amd64" ] && [ -L "$SDK_DIR" ]; then
+    echo "FAIL: amd64 SDK must be a real directory, not a symlink: $SDK_DIR" >&2
+    exit 1
+fi
+if [ ! -d "$SDK_DIR" ]; then
+    echo "FAIL: SDK directory missing for --arch $ARCH: $SDK_DIR" >&2
+    exit 1
+fi
+_sdk_real=$(CDPATH= cd -- "$SDK_DIR" && pwd -P)
+case "$ARCH" in
+    arm64)
+        _forbid_arch="x86_64"
+        _allow_arch="arm64"
+        ;;
+    amd64)
+        _forbid_arch="arm64"
+        _allow_arch="x86_64"
+        ;;
+esac
+_sdk_bad=$(scan_sdk_wrong_arch "$_sdk_real" "$_forbid_arch" "$_allow_arch")
+if [ -n "$_sdk_bad" ]; then
+    echo "FAIL: SDK arch-purity check failed (--arch=$ARCH, forbid=$_forbid_arch, allow=$_allow_arch, $SDK_DIR -> $_sdk_real):" >&2
+    printf '%s\n' "$_sdk_bad" >&2
+    exit 1
+fi
+echo "==> cold-build-gate [$ARCH]: SDK arch-purity check PASS (--arch=$ARCH, forbid=$_forbid_arch, allow=$_allow_arch, $SDK_DIR -> $_sdk_real)"
+
+if [ "$SDK_CHECK_ONLY" = 1 ]; then
+    exit 0
 fi
 
 echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (launchd, libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, fseventsd, CoreFoundation, IOSurface, ColorSync, ImageIO, AudioToolbox, CoreVideo, CoreMedia, VideoToolbox, CoreImage, QuartzCore, AppKit, Security, CoreServices, LaunchServices, FSEvents, HIServices, Carbon, Network, Foundation, SystemConfiguration, CoreGraphics, CoreText, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, AVFoundation, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit, UserNotifications + optional Metal/ReportCrash/SkyLightServer/Swift)"
@@ -182,47 +250,6 @@ if [ -f "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib" ]; then
 fi
 sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" "$@"
 
-# Verify SDK arch purity: arm64 SDK must never contain x86_64-only Mach-O binaries
-# (and dedicated amd64/x86_64 SDKs must never contain arm64-only binaries).
-scan_sdk_wrong_arch() {
-    _scan_dir="$1"
-    _forbid_arch="$2"
-    _allow_arch="$3"
-    find "$_scan_dir/System/Library" "$_scan_dir/usr/lib" -type f \
-        ! -name '*.h' ! -name '*.plist' ! -name '*.tbd' ! -name '*.modulemap' \
-        ! -name '*.swiftinterface' ! -name '*.swiftdoc' ! -name '*.swiftmodule' \
-        ! -name '*.conf' ! -name '*.json' ! -name '*.txt' ! -name '*.sql' 2>/dev/null | \
-        while IFS= read -r _f; do
-            _info=$(file -b "$_f" 2>/dev/null || true)
-            case "$_info" in
-                *Mach-O*"$_forbid_arch"*)
-                    case "$_info" in
-                        *"$_allow_arch"*) ;;
-                        *) printf '%s (%s)\n' "$_f" "$_info" ;;
-                    esac
-                    ;;
-            esac
-        done
-}
-
-if [ -d "$SDK_DIR" ]; then
-    _sdk_real=$(CDPATH= cd -- "$SDK_DIR" && pwd -P)
-    _sdk_bad=""
-    case "$_sdk_real" in
-        *arm64*|*aarch64*)
-            _sdk_bad=$(scan_sdk_wrong_arch "$_sdk_real" "x86_64" "arm64")
-            ;;
-        *amd64*|*x86_64*)
-            _sdk_bad=$(scan_sdk_wrong_arch "$_sdk_real" "arm64" "x86_64")
-            ;;
-    esac
-    if [ -n "$_sdk_bad" ]; then
-        echo "FAIL: SDK arch-purity check failed for $_sdk_real:" >&2
-        printf '%s\n' "$_sdk_bad" >&2
-        exit 1
-    fi
-    echo "==> cold-build-gate [$ARCH]: SDK arch-purity check PASS ($_sdk_real)"
-fi
 
 elapsed=$(( $(date +%s) - start ))
 echo "==> cold-build-gate [$ARCH]: cold build succeeded in ${elapsed}s"
