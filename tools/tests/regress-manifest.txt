@@ -332,3 +332,4 @@ tier1 | APP-VSCODIUM-4-vmregion | arm64 | sh tools/tests/HB-APP-vscodium-4-vmreg
 tier1 | APP-VSCODIUM-5-cfurl-bridge | arm64 | sh tools/tests/HB-APP-vscodium-5-cfurl-bridge-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-5-qos | arm64 | sh tools/tests/HB-APP-coteditor-5-qos-gate.sh --arch {ARCH}
 tier1 | APP-VLC-13-capinsets | arm64 | sh tools/tests/HB-APP-vlc-13-capinsets-gate.sh --arch {ARCH}
+tier1 | APP-VLC-14-gstate-restore | arm64 | sh tools/tests/HB-APP-vlc-14-gstate-restore-gate.sh --arch {ARCH}
