@@ -351,3 +351,4 @@ tier1 | FND-nsprocessinfo-argv | arm64 | sh tools/tests/HB-FND-nsprocessinfo-arg
 tier1 | QUARTZCORE-layer-geometry-flipped | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} QUARTZCORE-layer-geometry-flipped
 tier1 | OPENGL-glvertexattrib | arm64 | sh tools/tests/HB-OPENGL-glvertexattrib-gate.sh --arch {ARCH}
 tier1 | OPENGL-glfixedfunc | arm64 | sh tools/tests/HB-OPENGL-glfixedfunc-gate.sh --arch {ARCH}
+tier1 | APPKIT-nsview-touch-types | arm64 | sh tools/tests/HB-APPKIT-nsview-touch-types-gate.sh --arch {ARCH}

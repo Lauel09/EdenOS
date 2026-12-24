@@ -1126,6 +1126,17 @@ static BOOL _nsviewIsSuppressingFrameNotif(NSView *view) {
    NSUnimplementedMethod();
 }
 
+static const char kNSViewAllowedTouchTypesKey = 0;
+
+-(NSTouchTypeMask)allowedTouchTypes {
+   NSNumber *val=objc_getAssociatedObject(self,&kNSViewAllowedTouchTypesKey);
+   return val ? [val unsignedIntegerValue] : NSTouchTypeMaskDirect;
+}
+
+-(void)setAllowedTouchTypes:(NSTouchTypeMask)mask {
+   objc_setAssociatedObject(self,&kNSViewAllowedTouchTypesKey,[NSNumber numberWithUnsignedInteger:mask],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 -(void)setToolTip:(NSString *)string {
    [self removeAllToolTips];
    if(string!=nil && ![string isEqualToString:@""])
