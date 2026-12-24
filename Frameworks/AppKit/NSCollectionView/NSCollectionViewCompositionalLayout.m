@@ -119,8 +119,8 @@
 + (instancetype)sizeWithWidthDimension:(NSCollectionLayoutDimension *)width
                        heightDimension:(NSCollectionLayoutDimension *)height {
     NSCollectionLayoutSize *s = [[[self alloc] init] autorelease];
-    s->_widthDimension = [width copy];
-    s->_heightDimension = [height copy];
+    s->_widthDimension = [width retain];
+    s->_heightDimension = [height retain];
     return s;
 }
 
@@ -141,8 +141,8 @@
 
 - (id)copyWithZone:(NSZone *)zone {
     NSCollectionLayoutSize *c = [[[self class] allocWithZone:zone] init];
-    c->_widthDimension = [_widthDimension copyWithZone:zone];
-    c->_heightDimension = [_heightDimension copyWithZone:zone];
+    c->_widthDimension = [_widthDimension retain];
+    c->_heightDimension = [_heightDimension retain];
     return c;
 }
 
@@ -186,10 +186,10 @@
                          trailing:(NSCollectionLayoutSpacing *)trailing
                            bottom:(NSCollectionLayoutSpacing *)bottom {
     NSCollectionLayoutEdgeSpacing *es = [[[self alloc] init] autorelease];
-    es->_leading = [leading copy];
-    es->_top = [top copy];
-    es->_trailing = [trailing copy];
-    es->_bottom = [bottom copy];
+    es->_leading = [leading retain];
+    es->_top = [top retain];
+    es->_trailing = [trailing retain];
+    es->_bottom = [bottom retain];
     return es;
 }
 
@@ -208,10 +208,10 @@
 
 - (id)copyWithZone:(NSZone *)zone {
     NSCollectionLayoutEdgeSpacing *c = [[[self class] allocWithZone:zone] init];
-    c->_leading = [_leading copyWithZone:zone];
-    c->_top = [_top copyWithZone:zone];
-    c->_trailing = [_trailing copyWithZone:zone];
-    c->_bottom = [_bottom copyWithZone:zone];
+    c->_leading = [_leading retain];
+    c->_top = [_top retain];
+    c->_trailing = [_trailing retain];
+    c->_bottom = [_bottom retain];
     return c;
 }
 
