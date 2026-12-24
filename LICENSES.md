@@ -34,6 +34,7 @@ original names and attribution.
 | Mesa 24.3.4 (`Zink`, `Venus` Vulkan 1.3 ICD `libvulkan_virtio.dylib`) & Khronos Vulkan C headers | MIT / Apache-2.0 | `tools/build-upstream-opengl.sh`, `tools/patches/mesa-24.3.4/vn_renderer_eden.c` |
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |
 | UEFI loader `tools/bootloader/xnu-loader`, from [PureDarwin/xnu-loader](https://github.com/PureDarwin/xnu-loader) (with `gnu-efi` `inc/`+`lib/` subset from [ncroxon/gnu-efi](https://github.com/ncroxon/gnu-efi)) | BSD-3-Clause (font: TTYP0; EdenOS glue in `edenos/`: MPL-2.0) | `tools/bootloader/xnu-loader/LICENSE`, `tools/bootloader/xnu-loader/gnu-efi/licenses/LICENSE.efilib` |
+| HID over I2C (`Kernel/Extensions/{PDI2CFamily,PDI2CHID,PDDesignWareI2C}`, `IOACPIFamily/PDACPII2C.cpp`), from the [PureDarwin](https://github.com/PureDarwin/PureDarwin) project, which this code is based on | MIT (`PDI2CFamily`, `PDI2CHID`); MPL-2.0 OR BSD-2-Clause and MPL-2.0 (the rest) | `Kernel/_PROVENANCE`, `LICENSES/MIT.txt`, `LICENSES/BSD-2-Clause.txt`, `LICENSES/MPL-2.0.txt` |
 | Eden-original code (files written in this fork, e.g. `tools/`, new kexts, Eden frameworks and probes) | MPL-2.0 | `LICENSES/MPL-2.0.txt`; `SPDX-License-Identifier: MPL-2.0` header |
 
 ## What this means for redistribution and rebranding

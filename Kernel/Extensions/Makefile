@@ -10,7 +10,8 @@ SUBDIR = IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
 	 EdenAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
 	 EdenVirtIOHID EdenXHCIPort IOUSBFamily \
 	 IONetworkingFamily EdenVirtIONet EdenVirtIOConsole IOSurface \
-	 IOAudioFamily IOVirtIOSound EdenIntelHDA IOVirtIOGPU
+	 IOAudioFamily IOVirtIOSound EdenIntelHDA IOVirtIOGPU \
+	 PDI2CFamily PDDesignWareI2C PDI2CHID
 .else
 SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily AppleI386PCI IOStorageFamily IONVMEFamily \
 	 IOVirtIOFamily IOVirtIOBlock IOVirtIOFS EdenFUSE IOATAFamily \
@@ -18,7 +19,8 @@ SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily AppleI386PCI IOStorageFamily IONVMEF
 	 IOGraphics corecrypto pthread IOHIDFamily ApplePS2Controller \
          EdenVirtIOHID EdenXHCIPort IOUSBFamily \
 	 IONetworkingFamily EdenVirtIONet EdenVirtIOConsole IOSurface \
-	 IOAudioFamily IOVirtIOSound EdenIntelHDA IOVirtIOGPU
+	 IOAudioFamily IOVirtIOSound EdenIntelHDA IOVirtIOGPU \
+	 PDI2CFamily PDDesignWareI2C PDI2CHID
 .endif
 
 # All 18 kexts must build on every host; only the prelinked cache is
@@ -75,7 +77,10 @@ kernelcache: ${SUBDIR}
 	${EXTENSIONS}/EdenFUSE/EdenFUSE.kext \
 	${EXTENSIONS}/EdenVirtIOConsole/EdenVirtIOConsole.kext \
 	${EXTENSIONS}/IOSurface/IOSurfaceRoot.kext \
-	${EXTENSIONS}/IOVirtIOSound/IOVirtIOSound.kext
+	${EXTENSIONS}/IOVirtIOSound/IOVirtIOSound.kext \
+	${EXTENSIONS}/PDI2CFamily/PDI2CFamily.kext \
+	${EXTENSIONS}/PDDesignWareI2C/PDDesignWareI2C.kext \
+	${EXTENSIONS}/PDI2CHID/PDI2CHID.kext
 	chmod 0644 ${.TARGET}.tmp
 	${LIPO} -create -output ${.OBJDIR}/${.TARGET} \
 	  -arch x86_64 ${.OBJDIR}/${.TARGET}.tmp
