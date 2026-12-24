@@ -81,7 +81,7 @@ fn gpt_header_check(header: []u8, what: string) -> Result[GptHead, Fail] {
 }
 
 fn esp_guid_bytes() -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     out.push(0x28)
     out.push(0x73)
     out.push(0x2A)
@@ -123,8 +123,8 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
         return Err(fail("MBR does not end with the 0x55AA signature"))
     }
     mut prot_found := false
-    mut prot_start := u64(0)
-    mut prot_sectors := u64(0)
+    mut prot_start := 0
+    mut prot_sectors := 0
     for i in 0..4 {
         eoff := math.sat_add(math.sat_mul(i, 16), 446)
         if byte_at(mbr.clone(), len_u64(math.sat_add(eoff, 4))) == u64(0xEE) && !prot_found {
@@ -173,10 +173,10 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
     if crc32_of(backup_entries.clone()) != backup.entries_crc {
         return Err(fail("backup partition entry array CRC32 mismatch"))
     }
-    if !bytes_eq(backup_entries.clone(), entries.clone()) {
+    if backup_entries.clone() != entries.clone() {
         return Err(fail("backup partition entry array differs from the primary"))
     }
-    mut partitions := list()
+    mut partitions := [..]Partition{}
     espb := esp_guid_bytes()
     for i in 0..128 {
         eoff := math.sat_mul(i, 128)
@@ -239,7 +239,7 @@ fn verify_efiboot(part: []u8, path: string) -> Result[EfiBootRes, Fail] {
     mut fat := verify_fat16(part, "EFI boot image")?
     fat.files = sort_fat_files(fat.files.clone())
     images := check_efi_files(fat.clone(), "EFI boot image")?
-    mut boot_file := FatFile{path: "", size: 0, clusters: list(), data: ""}
+    mut boot_file := FatFile{path: "", size: 0, clusters: [..]u64{}, data: ""}
     mut have_file := false
     for pi in 0..2 {
         mut want := "EFI/BOOT/BOOTAA64.EFI"
