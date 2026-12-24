@@ -228,6 +228,109 @@ PYEOF
 }
 # wpe-media-recipe-end
 
+ensure_sysroot_prereqs() {
+    _arch="$1"
+    _clang_arch="$2"
+    _min_ver="$3"
+    _extra_cflags="$4"
+    _sysroot="$BUILD_ROOT/sysroot-$_arch"
+    _stage="$BUILD_ROOT/wpe-deps-$_arch"
+    _mm_prefix="$THIRD_PARTY/math-media-$_arch"
+
+    mkdir -p "$_sysroot/usr/lib" "$_sysroot/usr/include"
+
+    # 0. Ensure libz.1.dylib (required by both build-wpewebkit-deps.sh and GStreamer)
+    if [ ! -f "$_sysroot/usr/lib/libz.1.dylib" ]; then
+        _sdk_libz=""
+        if [ "$_arch" = "arm64" ]; then
+            _cand="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/lib/libz.1.dylib"
+            [ -f "$_cand" ] && _sdk_libz="$_cand"
+        else
+            for _cand in \
+                "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk/usr/lib/libz.1.dylib" \
+                "$ROOT/out/amd64-sdk/usr/lib/libz.1.dylib"; do
+                if [ -f "$_cand" ]; then
+                    _sdk_libz="$_cand"
+                    break
+                fi
+            done
+        fi
+        if [ -n "$_sdk_libz" ]; then
+            echo "=== [$_arch] Auto-staging libz.1.dylib from $_sdk_libz -> $_sysroot/usr/lib ==="
+            cp -f "$_sdk_libz" "$_sysroot/usr/lib/libz.1.dylib"
+            chmod 755 "$_sysroot/usr/lib/libz.1.dylib"
+        elif [ -d "$ROOT/Libraries/zlib" ]; then
+            echo "=== [$_arch] Building libz.1.dylib from Libraries/zlib -> $_sysroot/usr/lib ==="
+            _zsrc="$ROOT/Libraries/zlib"
+            /usr/bin/clang -arch "$_clang_arch" $_extra_cflags -mmacosx-version-min="$_min_ver" \
+                -isysroot "$HOST_SDK" -O2 -fPIC -DNO_FSEEKO -DNO_STRERROR \
+                -DHAVE_vsnprintf -DHAVE_HIDDEN -I"$_zsrc" \
+                -dynamiclib -install_name /usr/lib/libz.1.dylib \
+                -current_version 1.2.12 -compatibility_version 1.0.0 \
+                -o "$_sysroot/usr/lib/libz.1.dylib" \
+                "$_zsrc/adler32.c" "$_zsrc/crc32.c" "$_zsrc/deflate.c" "$_zsrc/infback.c" \
+                "$_zsrc/inffast.c" "$_zsrc/inflate.c" "$_zsrc/inftrees.c" "$_zsrc/trees.c" \
+                "$_zsrc/zutil.c" "$_zsrc/compress.c" "$_zsrc/uncompr.c" "$_zsrc/gzclose.c" \
+                "$_zsrc/gzlib.c" "$_zsrc/gzread.c" "$_zsrc/gzwrite.c"
+            chmod 755 "$_sysroot/usr/lib/libz.1.dylib"
+            codesign -s - -f "$_sysroot/usr/lib/libz.1.dylib" >/dev/null 2>&1 || true
+        fi
+    fi
+
+    # 1. Fast-stage GLib family (+ pcre2 dep) from existing wpe-deps-<arch> stage before rebuilding
+    _need_wpe_deps=0
+    for _lib in libpcre2-8.0.dylib libglib-2.0.0.dylib libgobject-2.0.0.dylib libgmodule-2.0.0.dylib libgio-2.0.0.dylib; do
+        if [ ! -f "$_sysroot/usr/lib/$_lib" ]; then
+            if [ -f "$_stage/lib/$_lib" ]; then
+                echo "=== [$_arch] Auto-staging $_lib from $_stage/lib -> $_sysroot/usr/lib ==="
+                cp -a "$_stage/lib/${_lib%.0.dylib}"*.dylib "$_sysroot/usr/lib/" 2>/dev/null || \
+                    cp -a "$_stage/lib/$_lib" "$_sysroot/usr/lib/$_lib"
+            else
+                _need_wpe_deps=1
+            fi
+        fi
+    done
+    if [ ! -f "$_stage/lib/pkgconfig/glib-2.0.pc" ]; then
+        _need_wpe_deps=1
+    fi
+    if [ "$_need_wpe_deps" -eq 1 ]; then
+        echo "=== [$_arch] Missing WPE GLib prerequisites; running build-wpewebkit-deps.sh --arch $_arch ==="
+        bash "$ROOT/tools/build-wpewebkit-deps.sh" --arch "$_arch"
+    fi
+
+    # 2. Fast-stage FFmpeg/dav1d/opus from existing math-media-<arch> prefix before rebuilding
+    _need_math_media=0
+    for _lib in \
+        libavcodec.61.dylib \
+        libavformat.61.dylib \
+        libavutil.59.dylib \
+        libswresample.5.dylib \
+        libswscale.8.dylib \
+        libdav1d.7.dylib \
+        libopus.0.dylib; do
+        if [ ! -f "$_sysroot/usr/lib/$_lib" ]; then
+            _stem="${_lib%%.*}"
+            if [ -f "$_mm_prefix/lib/$_lib" ]; then
+                echo "=== [$_arch] Auto-staging ${_stem} from $_mm_prefix/lib -> $_sysroot/usr/lib ==="
+                cp -a "$_mm_prefix/lib/${_stem}"*.dylib "$_sysroot/usr/lib/"
+            else
+                _need_math_media=1
+            fi
+        fi
+    done
+    if [ "$_need_math_media" -eq 0 ] && [ -d "$_mm_prefix/include" ]; then
+        for _inc in libavcodec libavformat libavutil libswresample libswscale dav1d opus; do
+            if [ -d "$_mm_prefix/include/$_inc" ] && [ ! -d "$_sysroot/usr/include/$_inc" ]; then
+                cp -R "$_mm_prefix/include/$_inc" "$_sysroot/usr/include/"
+            fi
+        done
+    fi
+    if [ "$_need_math_media" -eq 1 ]; then
+        echo "=== [$_arch] Missing FFmpeg/dav1d/opus prerequisites; running build-math-media-upstream.sh --arch $_arch ==="
+        bash "$ROOT/tools/build-math-media-upstream.sh" --arch "$_arch"
+    fi
+}
+
 verify_sysroot_prereqs() {
     _arch="$1"
     _sysroot="$BUILD_ROOT/sysroot-$_arch"
@@ -668,6 +771,7 @@ build_arch() {
         _extra_cflags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
     fi
 
+    ensure_sysroot_prereqs "$_arch" "$_clang_arch" "$_min_ver" "$_extra_cflags"
     verify_sysroot_prereqs "$_arch"
 
     _sysroot="$BUILD_ROOT/sysroot-$_arch"

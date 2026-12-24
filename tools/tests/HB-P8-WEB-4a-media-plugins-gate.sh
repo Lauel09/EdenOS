@@ -29,6 +29,7 @@ build_and_verify_arch() {
     _arch="$1"
     gate_arch_vars "$_arch"
 
+    gate_acquire_lock
     if [ "${SKIP_MEDIA_BUILD:-0}" != "1" ]; then
         gate_info "[$_arch] Running build-wpewebkit-media.sh --arch $_arch"
         bash "$BUILDER" --arch "$_arch" || gate_die "build-wpewebkit-media.sh failed for $_arch"
@@ -104,6 +105,7 @@ build_and_verify_arch() {
     codesign -s - -f "$_probe_bin" >/dev/null 2>&1 || true
 
     gate_verify_bin "$_arch" "$_probe_bin"
+    gate_release_lock
 }
 
 stage_guest_cmds() {
