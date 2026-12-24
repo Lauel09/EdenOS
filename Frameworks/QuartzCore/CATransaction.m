@@ -22,7 +22,153 @@ static void initTransactionLock(void) {
     pthread_mutexattr_destroy(&attr);
 }
 
+enum {
+    kCATransactionPhaseCount = 6,
+};
+
+static const CATransactionPhase kCATransactionPhaseOrder[kCATransactionPhaseCount] = {
+    kCATransactionPhasePreUpdate,
+    kCATransactionPhasePreLayout,
+    kCATransactionPhasePostLayout,
+    kCATransactionPhasePreCommit,
+    kCATransactionPhasePostCommit,
+    kCATransactionPhasePostDraw,
+};
+
+static int transactionPhaseRank(CATransactionPhase phase) {
+    switch (phase) {
+        case kCATransactionPhasePreUpdate:
+            return 0;
+        case kCATransactionPhasePreLayout:
+            return 1;
+        case kCATransactionPhasePostLayout:
+            return 2;
+        case kCATransactionPhasePreCommit:
+            return 3;
+        case kCATransactionPhasePostCommit:
+            return 4;
+        case kCATransactionPhasePostDraw:
+            return 5;
+        default:
+            return -1;
+    }
+}
+
+@interface _CATransactionCommitState : NSObject {
+  @public
+    NSMutableArray *_phaseHandlers[kCATransactionPhaseCount];
+    int _currentPhase;
+    int _currentRank;
+}
+@end
+
+@implementation _CATransactionCommitState
+
+- (instancetype)init {
+    self = [super init];
+    if (self != nil) {
+        for (int i = 0; i < kCATransactionPhaseCount; i++) {
+            _phaseHandlers[i] = nil;
+        }
+        _currentPhase = kCATransactionPhaseNull;
+        _currentRank = -1;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    for (int i = 0; i < kCATransactionPhaseCount; i++) {
+        [_phaseHandlers[i] release];
+        _phaseHandlers[i] = nil;
+    }
+    [super dealloc];
+}
+
+@end
+
 @implementation CATransaction
+
+static _CATransactionCommitState *commitStateIfPresent(void) {
+    NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
+    return [shared objectForKey:@"CATransactionCommitState"];
+}
+
+static _CATransactionCommitState *commitStateForCurrentThread(void) {
+    NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
+    _CATransactionCommitState *state = [shared objectForKey:@"CATransactionCommitState"];
+
+    if (state == nil) {
+        state = [[_CATransactionCommitState alloc] init];
+        [shared setObject:state forKey:@"CATransactionCommitState"];
+        [state release];
+    }
+
+    return state;
+}
+
+static void enqueueCommitHandler(_CATransactionCommitState *state,
+                                 CATransactionPhase phase,
+                                 void (^block)(void)) {
+    int idx = (int)phase;
+    NSMutableArray *list = state->_phaseHandlers[idx];
+    if (list == nil) {
+        list = [[NSMutableArray alloc] init];
+        state->_phaseHandlers[idx] = list;
+    }
+    void (^copied)(void) = [block copy];
+    if (copied != nil) {
+        [list addObject:copied];
+        [copied release];
+    }
+}
+
+static void runCommitPhase(_CATransactionCommitState *state,
+                           CATransactionPhase phase,
+                           int rank) {
+    state->_currentPhase = (int)phase;
+    state->_currentRank = rank;
+
+    NSMutableArray *list = state->_phaseHandlers[(int)phase];
+    if (list == nil || [list count] == 0) {
+        return;
+    }
+
+    NSArray *snapshot = [[NSArray alloc] initWithArray:list];
+    [list removeAllObjects];
+    @try {
+        for (NSInteger i = (NSInteger)[snapshot count] - 1; i >= 0; i--) {
+            void (^handler)(void) = [snapshot objectAtIndex:(NSUInteger)i];
+            if (handler != nil) {
+                handler();
+            }
+        }
+    } @finally {
+        [snapshot release];
+    }
+}
+
+static void runCommitHandlersAndFlush(void) {
+    _CATransactionCommitState *state = commitStateIfPresent();
+    if (state == nil || state->_currentRank >= 0) {
+        _CACommitAllClients();
+        return;
+    }
+
+    [state retain];
+    @try {
+        for (int rank = 0; rank < 4; rank++) {
+            runCommitPhase(state, kCATransactionPhaseOrder[rank], rank);
+        }
+        _CACommitAllClients();
+        for (int rank = 4; rank < kCATransactionPhaseCount; rank++) {
+            runCommitPhase(state, kCATransactionPhaseOrder[rank], rank);
+        }
+    } @finally {
+        state->_currentPhase = kCATransactionPhaseNull;
+        state->_currentRank = -1;
+        [state release];
+    }
+}
 
 static NSMutableArray *transactionStack(void) {
     NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
@@ -142,6 +288,34 @@ static CATransactionGroup *createImplicitTransactionGroupIfNeeded(void) {
     [createImplicitTransactionGroupIfNeeded() setValue:value forKey:key];
 }
 
++ (BOOL)addCommitHandler:(void (^)(void))block forPhase:(CATransactionPhase)phase {
+    _CATransactionCommitState *state = commitStateForCurrentThread();
+
+    if (phase == kCATransactionPhaseNull) {
+        [NSException raise:@"CATransaction"
+                    format:@"cannot add handler to %d from %d", (int)phase, state->_currentPhase];
+    }
+    if (block == nil) {
+        return NO;
+    }
+
+    int targetRank = transactionPhaseRank(phase);
+    if (targetRank < 0) {
+        return NO;
+    }
+
+    if (state->_currentRank >= 0) {
+        if (targetRank == state->_currentRank) {
+            return NO;
+        }
+        enqueueCommitHandler(state, phase, block);
+        return targetRank > state->_currentRank;
+    }
+
+    enqueueCommitHandler(state, phase, block);
+    return YES;
+}
+
 + (void)begin {
     CATransactionGroup *group = [[CATransactionGroup alloc] init];
 
@@ -174,7 +348,7 @@ static CATransactionGroup *createImplicitTransactionGroupIfNeeded(void) {
         }
     }
     if ([stack count] == 0) {
-        _CACommitAllClients();
+        runCommitHandlersAndFlush();
     }
 }
 

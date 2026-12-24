@@ -346,3 +346,4 @@ tier1 | OPENGL-egl-isolation | arm64 | sh tools/tests/HB-OPENGL-egl-isolation-ga
 tier1 | APPKIT-nsresponder-gesture | arm64 | sh tools/tests/HB-APPKIT-nsresponder-gesture-gate.sh --arch {ARCH}
 tier1 | APPKIT-swift-reexport-symbols | arm64 | sh tools/tests/HB-APPKIT-swift-reexport-symbols-gate.sh --arch {ARCH}
 tier1 | APPKIT-titlebar-corners | arm64 | sh tools/tests/HB-APPKIT-titlebar-corners-gate.sh --arch {ARCH}
+tier1 | QUARTZCORE-catransaction-commit-handler | arm64 | sh tools/tests/HB-QUARTZCORE-catransaction-commit-handler-gate.sh --arch {ARCH}
