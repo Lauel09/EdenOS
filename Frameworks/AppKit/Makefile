@@ -38,6 +38,7 @@ SRCS = \
     NSCellUndoManager.m \
     NSClickGestureRecognizer.m \
     NSClipView.m \
+    NSCollectionLayoutDecorationItem.m \
     NSCollectionView/NSCollectionView.m \
     NSCollectionView/NSCollectionViewItem.m \
     NSCollectionView/NSCollectionViewLayout.m \
@@ -143,6 +144,7 @@ SRCS = \
     NSMenu.subproj/NSMenuItem.m \
     NSMenu.subproj/NSMenuView.m \
     NSMenu.subproj/NSMenuBarView.m \
+    NSMenuToolbarItem.m \
     NSModalSessionX.m \
     NSMutableAttributedString.m \
     NSMutableParagraphStyle.m \
@@ -175,6 +177,7 @@ SRCS = \
     NSPrintPanel.m \
     NSPrintProgressPanelController.m \
     NSPrinter.m \
+    NSPressureConfiguration.m \
     NSProgressIndicator.m \
     NSResponder.m \
     NSRuleEditor.m \
@@ -284,6 +287,7 @@ SRCS = \
     RTF.subproj/NSRichTextReader.m \
     RTF.subproj/NSRichTextWriter.m \
     NSWindowAnimationContext.m \
+    NSWindowTab.m \
     NSWindowController.m \
     NSWindowScripting.m \
     NSWorkspace.m \
@@ -339,6 +343,7 @@ HEADERS = \
     NSCellUndoManager.h \
     NSClickGestureRecognizer.h \
     NSClipView.h \
+    NSCollectionLayoutDecorationItem.h \
     NSCollectionView/NSCollectionView.h \
     NSCollectionView/NSCollectionViewItem.h \
     NSCollectionView/NSCollectionViewLayout.h \
@@ -443,6 +448,7 @@ HEADERS = \
     NSMeasurementUnit.h \
     NSMenu.subproj/NSMenu.h \
     NSMenu.subproj/NSMenuItem.h \
+    NSMenuToolbarItem.h \
     NSModalSessionX.h \
     NSMutableAttributedString.h \
     NSMutableParagraphStyle.h \
@@ -476,6 +482,7 @@ HEADERS = \
     NSPrintOperation.h \
     NSPrintPanel.h \
     NSPrintProgressPanelController.h \
+    NSPressureConfiguration.h \
     NSProgressIndicator.h \
     NSResponder.h \
     NSRuleEditor.h \
@@ -591,6 +598,7 @@ HEADERS = \
     NSWindowAnimationContext.h \
     RTF.subproj/NSRichTextReader.h \
     RTF.subproj/NSRichTextWriter.h \
+    NSWindowTab.h \
     NSWindowController.h \
     NSWindowScripting.h \
     NSWorkspace.h \

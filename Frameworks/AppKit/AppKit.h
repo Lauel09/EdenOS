@@ -29,6 +29,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSCIImageRep.h>
 #import <AppKit/NSClickGestureRecognizer.h>
 #import <AppKit/NSClipView.h>
+#import <AppKit/NSCollectionLayoutDecorationItem.h>
 #import <AppKit/NSCollectionView.h>
 #import <AppKit/NSCollectionViewItem.h>
 #import <AppKit/NSCollectionViewLayout.h>
@@ -85,6 +86,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSMatrix.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
+#import <AppKit/NSMenuToolbarItem.h>
 #import <AppKit/NSMutableParagraphStyle.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSNibLoading.h>
@@ -112,6 +114,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSPrintOperation.h>
 #import <AppKit/NSPrintPanel.h>
 #import <AppKit/NSPrintInfo.h>
+#import <AppKit/NSPressureConfiguration.h>
 #import <AppKit/NSProgressIndicator.h>
 #import <AppKit/NSResponder.h>
 #import <AppKit/NSRulerMarker.h>
@@ -191,6 +194,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindow+ToolbarStyle.h>
+#import <AppKit/NSWindowTab.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSWorkspace.h>
 
