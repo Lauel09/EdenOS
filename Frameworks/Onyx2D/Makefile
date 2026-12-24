@@ -239,10 +239,10 @@ LDFLAGS += ${.OBJDIR}/jpeg/libjpeg.a ${.OBJDIR}/png/libpng.a \
 .ORDER: libpng.a freetype
 lib${FRAMEWORK}.a: libjpeg.a libpng.a libtiff.a freetype libplutovg_core.a
 
-_O2_ARCH = ${TARGET_ARCH:Uarm64}
+_O2_ARCH = ${TARGET_ARCH:U${MACHINE_ARCH}:S/aarch64/arm64/:S/amd64/x86_64/}
 CFLAGS += -arch ${_O2_ARCH}
 LDFLAGS += -arch ${_O2_ARCH}
-.if ${_O2_ARCH} == "x86_64"
+.if "${TARGET_ARCH:U${MACHINE_ARCH}}" == "x86_64" || "${TARGET_ARCH:U${MACHINE_ARCH}}" == "amd64"
 _O2_ARCH_FLAGS = -march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c
 _O2_JPEG_EXTRA = -DWITH_SIMD=OFF
 CFLAGS += ${_O2_ARCH_FLAGS}
@@ -318,13 +318,22 @@ libtiff.a:
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/tiff -j 8
 
 fmwk-install-hook:
-.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-.if !(${_O2_ARCH} == "x86_64" && ${dir:M*arm64*} != "")
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-.endif
-.endfor
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		_sdk_ok=0; \
+		case "${_O2_ARCH}" in \
+			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
+			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
+		esac; \
+		if [ "$$_sdk_ok" = "1" ]; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		fi; \
+	fi
 
 # WebP, AVIF and EXR codecs (also needed by libtiff and PDFium below).
 .if !exists(${SYSROOT_DIR}/usr/lib/libwebp.dylib) || !exists(${SYSROOT_DIR}/usr/lib/libavif.dylib)

@@ -29,7 +29,11 @@ SUBDIR = fontconfig
 clean:
 	rm -f ${.OBJDIR}/*.o ${.OBJDIR}/*.pico
 
+_CT_ARCH = ${TARGET_ARCH:U${MACHINE_ARCH}:S/aarch64/arm64/:S/amd64/x86_64/}
 CFLAGS = -I${.CURDIR:H} -I${SYSROOT_DIR}/usr/include/harfbuzz
+.if "${TARGET_ARCH:U${MACHINE_ARCH}}" == "x86_64" || "${TARGET_ARCH:U${MACHINE_ARCH}}" == "amd64"
+CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
 
 fontresources:
 	cp -fv ${.CURDIR}/fontconfig/conf.d/*.conf ${FRAMEWORK_DIR}/Versions/A/Resources/
@@ -96,10 +100,21 @@ fmwk-install-hook:
 	mkdir -p ${RESOURCES_DIR}
 	rm -f ${RESOURCES_DIR}/libcharset*.dylib ${RESOURCES_DIR}/libiconv*.dylib \
 	    ${RESOURCES_DIR}/liblzma*.dylib ${RESOURCES_DIR}/libxml2*.dylib
-.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-.endfor
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		_sdk_ok=0; \
+		case "${_CT_ARCH}" in \
+			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
+			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
+		esac; \
+		if [ "$$_sdk_ok" = "1" ]; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		fi; \
+	fi
 
 .include <rvn.framework.mk>

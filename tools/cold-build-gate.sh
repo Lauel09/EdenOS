@@ -101,7 +101,7 @@ else
     echo "==> cold-build-gate [$ARCH]: --check-only (verifying existing staged artifacts in $SYSROOT_DIR)"
 fi
 
-echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (launchd, libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, fseventsd, CoreFoundation, IOSurface, ColorSync, ImageIO, AudioToolbox, CoreVideo, CoreMedia, VideoToolbox, CoreImage, QuartzCore, AppKit, Security, CoreServices, LaunchServices, FSEvents, HIServices, Carbon, Network, Foundation, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + optional Metal/ReportCrash/SkyLightServer/Swift)"
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (launchd, libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, fseventsd, CoreFoundation, IOSurface, ColorSync, ImageIO, AudioToolbox, CoreVideo, CoreMedia, VideoToolbox, CoreImage, QuartzCore, AppKit, Security, CoreServices, LaunchServices, FSEvents, HIServices, Carbon, Network, Foundation, SystemConfiguration, CoreGraphics, CoreText, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, AVFoundation, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit, UserNotifications + optional Metal/ReportCrash/SkyLightServer/Swift)"
 set -- \
     "$SYSROOT_DIR/sbin/launchd" \
     "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
@@ -155,6 +155,9 @@ set -- \
     "$SYSROOT_DIR/System/Library/Frameworks/DeviceCheck.framework/Versions/A/DeviceCheck" \
     "$SYSROOT_DIR/System/Library/Frameworks/OSAKit.framework/Versions/A/OSAKit" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText" \
+    "$SYSROOT_DIR/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation" \
+    "$SYSROOT_DIR/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications" \
     "$SYSROOT_DIR/System/Library/Frameworks/ServiceManagement.framework/Versions/A/ServiceManagement" \
     "$SYSROOT_DIR/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers"
 for _opt_fw in Metal _StoreKit_SwiftUI CoreTransferable AppIntents; do

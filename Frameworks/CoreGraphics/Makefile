@@ -84,11 +84,12 @@ HEADERS= \
 	CoreText.h
 
 RESOURCES=Info.plist
-_CG_ARCH = ${TARGET_ARCH:Uarm64}
+_CG_ARCH = ${TARGET_ARCH:U${MACHINE_ARCH}:S/aarch64/arm64/:S/amd64/x86_64/}
 
-.if ${_CG_ARCH} == "x86_64" || ${_CG_ARCH} == "amd64"
+.if "${TARGET_ARCH:U${MACHINE_ARCH}}" == "x86_64" || "${TARGET_ARCH:U${MACHINE_ARCH}}" == "amd64"
 _CG_SWIFT_TARGET = x86_64-apple-macos15.0
 _CG_SWIFT_EXTRA = -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma
+CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma
 .else
 _CG_SWIFT_TARGET = arm64-apple-macos15.0
 _CG_SWIFT_EXTRA =
@@ -170,13 +171,22 @@ fmwk-install-hook:
 		done; \
 	fi; \
 	codesign -f -s - "$$_cg_bin" 2>/dev/null || true
-.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-.if !((${_CG_ARCH} == "x86_64" || ${_CG_ARCH} == "amd64") && ${dir:M*arm64*} != "")
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-.endif
-.endfor
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		_sdk_ok=0; \
+		case "${_CG_ARCH}" in \
+			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
+			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
+		esac; \
+		if [ "$$_sdk_ok" = "1" ]; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		fi; \
+	fi
 
 .include <rvn.framework.mk>
 LDFLAGS := ${LDFLAGS:N--sysroot=*}

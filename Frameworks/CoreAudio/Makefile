@@ -13,7 +13,12 @@ SRCS = AudioHardware.c HALEngine.c CATapDescription.m
 HEADERS = CoreAudio.h AudioHardware.h CATapDescription.h
 RESOURCES = Info.plist
 
+_CA_ARCH = ${TARGET_ARCH:U${MACHINE_ARCH}:S/aarch64/arm64/:S/amd64/x86_64/}
+
 CFLAGS += -I${.CURDIR} -I${.CURDIR}/../../Services/coreaudiod -std=c11 -fblocks -Wall -Wextra -Wno-four-char-constants
+.if "${TARGET_ARCH:U${MACHINE_ARCH}}" == "x86_64" || "${TARGET_ARCH:U${MACHINE_ARCH}}" == "amd64"
+CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
 LDFLAGS += -Wl,-syslibroot,${SYSROOT_DIR} \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
@@ -22,10 +27,21 @@ LDFLAGS += -Wl,-syslibroot,${SYSROOT_DIR} \
 	-Wl,-current_version,5.0 -Wl,-compatibility_version,1.0
 
 fmwk-install-hook:
-.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-.endfor
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		_sdk_ok=0; \
+		case "${_CA_ARCH}" in \
+			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
+			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
+		esac; \
+		if [ "$$_sdk_ok" = "1" ]; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		fi; \
+	fi
 
 .include <rvn.framework.mk>
