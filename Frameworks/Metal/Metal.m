@@ -9,8 +9,7 @@
  *   - MTLRenderCommandEncoder, MTLComputeCommandEncoder, MTLBlitCommandEncoder
  *   - MTLDepthStencilState, MTLSamplerState, MTLVertexDescriptor, MTLHeap,
  *     MTLArgumentEncoder
- *   - CAMetalLayer with 3-surface IOSurface swapchain ring (bounded allocation,
- *     timeline-semaphore retirement, zero vkQueueWaitIdle)
+ *   - Re-exports CAMetalLayer from QuartzCore.framework (matching macOS ABI)
  *
  * SPDX-License-Identifier: MPL-2.0
  */
@@ -100,7 +99,6 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 @class EdenMTLComputePipelineState;
 @class EdenMTLCommandQueue;
 @class EdenMTLCommandBuffer;
-@class EdenCAMetalDrawable;
 
 /* ------------------------------------------------------------------------- */
 /* Descriptor Classes                                                        */
