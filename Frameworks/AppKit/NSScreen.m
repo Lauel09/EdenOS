@@ -68,17 +68,56 @@ _appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scal
         *outVisFrame = logicalVis;
 }
 
+static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
+                                                 CGFloat scale,
+                                                 NSWindowDepth depth,
+                                                 CGDirectDisplayID displayID) {
+    CGDirectDisplayID resolvedID = displayID;
+    if (resolvedID == 0)
+        resolvedID = CGMainDisplayID();
+    if (resolvedID == 0)
+        resolvedID = 1;
+    CGFloat dpi = 72.0 * ((scale >= 1.0) ? scale : 1.0);
+    NSString *csName = NSColorSpaceFromDepth(depth);
+    if (csName == nil)
+        csName = NSCalibratedRGBColorSpace;
+    int bps = (int)(depth & 0xFF);
+    if (bps <= 0)
+        bps = 8;
+    return [NSDictionary
+        dictionaryWithObjects:@[
+            [NSNumber numberWithBool:YES],
+            [NSValue valueWithSize:logicalSize],
+            [NSValue valueWithSize:NSMakeSize(dpi, dpi)],
+            csName,
+            [NSNumber numberWithInt:bps],
+            [NSNumber numberWithUnsignedInt:(unsigned int)resolvedID]
+        ] forKeys:@[
+            @"NSDeviceIsScreen", @"NSDeviceSize", @"NSDeviceResolution",
+            @"NSDeviceColorSpaceName", @"NSDeviceBitsPerSample", @"NSScreenNumber"
+        ]];
+}
+
 @implementation NSScreen
 
 -initWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame {
-    _frame=frame;
-    _visibleFrame=visibleFrame;
+    self = [super init];
+    if (self == nil)
+        return nil;
+    _frame = frame;
+    _visibleFrame = visibleFrame;
+    _depth = 0x0208; /* 8 bps NSCalibratedRGBColorSpace */
     _colorSpace = [[NSColorSpace sRGBColorSpace] retain];
     _backingScaleFactor = _edenEnvBackingScale();
-    _maximumPotentialExtendedDynamicRangeColorComponentsValue = 1.0;
+    _maximumPotentialExtendedDynamicRangeColorComponentValue = 1.0;
     _maximumExtendedDynamicRangeColorComponentValue = 1.0;
-    _maximumReferenceExtendedDynamicRangeColorComponentValue = 0;
-   return self;
+    _maximumReferenceExtendedDynamicRangeColorComponentValue = 0.0;
+    _maximumFramesPerSecond = 60;
+    _safeAreaInsets = NSEdgeInsetsZero;
+    _deviceDescription = [_edenBuildDeviceDescription(_frame.size, _backingScaleFactor,
+                                                      _depth, CGMainDisplayID()) retain];
+    _localizedName = [@"Built-in Display" copy];
+    return self;
 }
 
 /*
@@ -137,22 +176,23 @@ _appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scal
     _backingScaleFactor = (CGFloat)resolvedScale;
     _appkit_screen_logical_frames(_frame, _visibleFrame, resolvedScale, &_frame, &_visibleFrame);
 
-    unsigned int *p = malloc(sizeof(int)*2);
-    p[0] = _depth;
-    p[1] = 0;
-    _supportedWindowDepths = p;
+    double hz = (mode != NULL) ? CGDisplayModeGetRefreshRate(mode) : 0.0;
+    _maximumFramesPerSecond = (hz >= 1.0 && hz <= 1000.0) ? (NSInteger)llround(hz) : 60;
+    _safeAreaInsets = NSEdgeInsetsZero;
 
-    _deviceDescription = [[NSDictionary
-        dictionaryWithObjects:@[
-            [NSNumber numberWithBool:YES], [NSValue valueWithSize:_frame.size],
-            [NSValue valueWithSize:NSMakeSize(100, 100)], // FIXME: fixed to 100dpi
-            NSColorSpaceFromDepth(_depth), [NSNumber numberWithInt:(_depth & 0xFF)],
-            [NSNumber numberWithInt:displayID]
-        ] forKeys:@[
-            @"NSDeviceIsScreen", @"NSDeviceSize", @"NSDeviceResolution",
-            @"NSDeviceColorSpaceName", @"NSDeviceBitsPerSample", @"NSScreenNumber"
-        ]] retain];
-    _localizedName = @"Display name not available"; // FIXME think we need EDID for this
+    free((void *)_supportedWindowDepths);
+    unsigned int *p = malloc(sizeof(int)*2);
+    if (p != NULL) {
+        p[0] = (unsigned int)_depth;
+        p[1] = 0;
+    }
+    _supportedWindowDepths = (const NSWindowDepth *)p;
+
+    [_deviceDescription release];
+    _deviceDescription = [_edenBuildDeviceDescription(_frame.size, _backingScaleFactor,
+                                                      _depth, displayID) retain];
+    [_localizedName release];
+    _localizedName = [@"Built-in Display" copy];
 }
 
 +(NSScreen *)mainScreen {
@@ -171,7 +211,7 @@ _appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scal
 
     // This function must always return a screen
     if(screens == nil || [screens count] == 0)
-        return [[NSScreen alloc] initWithFrame:NSZeroRect visibleFrame:NSZeroRect];
+        return [[[NSScreen alloc] initWithFrame:NSZeroRect visibleFrame:NSZeroRect] autorelease];
 
     NSScreen *result = [screens objectAtIndex:0];
     for(size_t i = 1; i < [screens count]; i++) {
@@ -195,7 +235,9 @@ _appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scal
 -(void)dealloc {
     [_deviceDescription release];
     [_colorSpace release];
-    free(_supportedWindowDepths);
+    [_localizedName release];
+    free((void *)_supportedWindowDepths);
+    [super dealloc];
 }
 
 // FIXME: remove - deprecated from 10.6

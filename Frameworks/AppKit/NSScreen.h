@@ -42,9 +42,11 @@ extern NSString * const NSScreenColorSpaceDidChangeNotification;
 @property(copy, readonly) NSDictionary *deviceDescription;
 @property(copy, readonly) NSString *localizedName;
 @property(readonly) CGFloat backingScaleFactor;
-@property(readonly) CGFloat maximumPotentialExtendedDynamicRangeColorComponentsValue;
+@property(readonly) CGFloat maximumPotentialExtendedDynamicRangeColorComponentValue;
 @property(readonly) CGFloat maximumExtendedDynamicRangeColorComponentValue;
 @property(readonly) CGFloat maximumReferenceExtendedDynamicRangeColorComponentValue;
+@property(readonly) NSInteger maximumFramesPerSecond;
+@property(readonly) NSEdgeInsets safeAreaInsets;
 
 -(NSScreen *)initWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame;
 -(BOOL)canRepresentDisplayGamut:(NSDisplayGamut)displayGamut;
