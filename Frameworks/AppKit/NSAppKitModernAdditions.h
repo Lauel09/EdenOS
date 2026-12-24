@@ -23,6 +23,52 @@ APPKIT_EXPORT NSString *const NSToolbarToggleSidebarItemIdentifier;
 APPKIT_EXPORT NSString *const NSToolbarWritingToolsItemIdentifier;
 APPKIT_EXPORT NSString *const NSWindowDidExitVersionBrowserNotification;
 APPKIT_EXPORT NSString *const NSWindowWillEnterVersionBrowserNotification;
+APPKIT_EXPORT NSString *const NSAccessibilityLayoutChangedNotification;
+APPKIT_EXPORT NSString *const NSAccessibilityRequiredAttribute;
+APPKIT_EXPORT NSString *const NSImageHintCTM;
+APPKIT_EXPORT NSString *const NSMenuDidBeginTrackingNotification;
+APPKIT_EXPORT NSString *const NSWindowDidChangeBackingPropertiesNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceScreensDidSleepNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceScreensDidWakeNotification;
+
+APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildren(NSArray *originalChildren);
+
+/* NSAccessibilityRemoteUIElement */
+@interface NSAccessibilityRemoteUIElement : NSObject {
+    void *_elementRef;
+    pid_t _processIdentifier;
+    id _windowUIElement;
+    id _topLevelUIElement;
+    NSView *_presenterView;
+}
++ (BOOL)isRemoteUIApp;
++ (void)setRemoteUIApp:(BOOL)flag;
++ (void)registerRemoteUIProcessIdentifier:(pid_t)pid;
++ (void)unregisterRemoteUIProcessIdentifier:(pid_t)pid;
++ (NSData *)remoteTokenForLocalUIElement:(id)element;
+- (instancetype)initWithRemoteToken:(NSData *)token;
+- (instancetype)initWithAXUIElement:(void *)element;
+- (void *)AXUIElement;
+- (pid_t)processIdentifier;
+- (id)topLevelUIElement;
+- (void)setTopLevelUIElement:(id)element;
+- (id)windowUIElement;
+- (void)setWindowUIElement:(id)element;
+- (NSView *)presenterView;
+- (void)setPresenterView:(NSView *)view;
+- (BOOL)accessibilityIsIgnored;
+- (NSArray *)accessibilityAttributeNames;
+- (id)accessibilityAttributeValue:(NSString *)attribute;
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute;
+- (id)accessibilityHitTest:(NSPoint)point;
+- (id)accessibilityFocusedUIElement;
+@end
+
+/* NSColorSampler */
+@interface NSColorSampler : NSObject
+- (void)showSamplerWithSelectionHandler:(void (^)(NSColor *selectedColor))selectionHandler;
+- (void)selectedColor:(NSColor *)color;
+@end
 
 /* NSGlassEffectContainerView */
 @interface NSGlassEffectContainerView : NSView {

@@ -2,10 +2,17 @@
  * NSAppKitModernAdditions.m -- Modern AppKit constants and classes for macOS ABI parity.
  */
 #import <AppKit/NSAppKitModernAdditions.h>
+#import <AppKit/NSAccessibility.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSToolbar.h>
+#import <AppKit/NSWindow.h>
+#import <dispatch/dispatch.h>
 #import <objc/runtime.h>
+#import <os/lock.h>
+#import <stdint.h>
+#import <string.h>
+#import <unistd.h>
 
 /* --------------------------------------------------------------------------
  * Exported AppKit string constants (values verified against host macOS AppKit)
@@ -24,6 +31,247 @@ NSString *const NSWindowDidExitVersionBrowserNotification =
     @"NSWindowDidExitVersionBrowserNotification";
 NSString *const NSWindowWillEnterVersionBrowserNotification =
     @"NSWindowWillEnterVersionBrowserNotification";
+NSString *const NSAccessibilityLayoutChangedNotification = @"AXLayoutChanged";
+NSString *const NSAccessibilityRequiredAttribute = @"AXRequired";
+NSString *const NSImageHintCTM = @"NSImageHintCTM";
+NSString *const NSMenuDidBeginTrackingNotification = @"NSMenuDidBeginTrackingNotification";
+NSString *const NSWindowDidChangeBackingPropertiesNotification =
+    @"NSWindowDidChangeBackingPropertiesNotification";
+NSString *const NSWorkspaceScreensDidSleepNotification = @"NSWorkspaceScreensDidSleepNotification";
+NSString *const NSWorkspaceScreensDidWakeNotification = @"NSWorkspaceScreensDidWakeNotification";
+
+/* --------------------------------------------------------------------------
+ * NSAccessibilityUnignoredChildren
+ * -------------------------------------------------------------------------- */
+NSArray *NSAccessibilityUnignoredChildren(NSArray *originalChildren) {
+    if (originalChildren == nil || [originalChildren count] == 0) {
+        return [NSArray array];
+    }
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity:[originalChildren count]];
+    for (id child in originalChildren) {
+        BOOL ignored = NO;
+        if ([child respondsToSelector:@selector(accessibilityIsIgnored)]) {
+            ignored = [child accessibilityIsIgnored];
+        }
+        if (!ignored) {
+            [result addObject:child];
+            continue;
+        }
+        id nested = nil;
+        if ([child respondsToSelector:@selector(accessibilityAttributeNames)] &&
+            [child respondsToSelector:@selector(accessibilityAttributeValue:)]) {
+            NSArray *names = [child accessibilityAttributeNames];
+            if ([names containsObject:NSAccessibilityChildrenAttribute]) {
+                nested = [child accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
+            }
+        }
+        if (nested == nil && [child respondsToSelector:@selector(accessibilityChildren)]) {
+            nested = [child accessibilityChildren];
+        }
+        if ([nested isKindOfClass:[NSArray class]]) {
+            [result addObjectsFromArray:(NSArray *)nested];
+        }
+    }
+    return result;
+}
+
+/* --------------------------------------------------------------------------
+ * NSAccessibilityRemoteUIElement
+ * -------------------------------------------------------------------------- */
+static os_unfair_lock gRemoteUILock = OS_UNFAIR_LOCK_INIT;
+static BOOL gIsRemoteUIApp = NO;
+static NSMutableSet *gRemoteUIPids = nil;
+static uint64_t gRemoteUITokenCounter = 1;
+
+@implementation NSAccessibilityRemoteUIElement
+
++ (BOOL)isRemoteUIApp {
+    os_unfair_lock_lock(&gRemoteUILock);
+    BOOL val = gIsRemoteUIApp;
+    os_unfair_lock_unlock(&gRemoteUILock);
+    return val;
+}
+
++ (void)setRemoteUIApp:(BOOL)flag {
+    os_unfair_lock_lock(&gRemoteUILock);
+    gIsRemoteUIApp = flag;
+    os_unfair_lock_unlock(&gRemoteUILock);
+}
+
++ (void)registerRemoteUIProcessIdentifier:(pid_t)pid {
+    os_unfair_lock_lock(&gRemoteUILock);
+    if (gRemoteUIPids == nil) {
+        gRemoteUIPids = [[NSMutableSet alloc] init];
+    }
+    [gRemoteUIPids addObject:[NSNumber numberWithInt:(int)pid]];
+    os_unfair_lock_unlock(&gRemoteUILock);
+}
+
++ (void)unregisterRemoteUIProcessIdentifier:(pid_t)pid {
+    os_unfair_lock_lock(&gRemoteUILock);
+    if (gRemoteUIPids != nil) {
+        [gRemoteUIPids removeObject:[NSNumber numberWithInt:(int)pid]];
+    }
+    os_unfair_lock_unlock(&gRemoteUILock);
+}
+
++ (NSData *)remoteTokenForLocalUIElement:(id)element {
+    if (element == nil) {
+        return [NSData data];
+    }
+    BOOL isUIElement = [element isKindOfClass:[NSResponder class]] ||
+                       [element isKindOfClass:[NSAccessibilityElement class]];
+    if (!isUIElement) {
+        return [NSData data];
+    }
+    unsigned char buf[20];
+    memset(buf, 0, sizeof(buf));
+    int32_t pid = (int32_t)getpid();
+    memcpy(buf, &pid, sizeof(pid));
+    buf[8] = 'o';
+    buf[9] = 'c';
+    buf[10] = 'o';
+    buf[11] = 'c';
+    os_unfair_lock_lock(&gRemoteUILock);
+    uint64_t tokenId = gRemoteUITokenCounter++;
+    os_unfair_lock_unlock(&gRemoteUILock);
+    memcpy(buf + 12, &tokenId, sizeof(tokenId));
+    return [NSData dataWithBytes:buf length:sizeof(buf)];
+}
+
+- (instancetype)initWithRemoteToken:(NSData *)token {
+    self = [super init];
+    if (self != nil) {
+        _elementRef = NULL;
+        _processIdentifier = 0;
+        _windowUIElement = nil;
+        _topLevelUIElement = nil;
+        _presenterView = nil;
+        if (token != nil && [token length] >= sizeof(int32_t)) {
+            int32_t pid = 0;
+            memcpy(&pid, [token bytes], sizeof(pid));
+            _processIdentifier = (pid_t)pid;
+        }
+    }
+    return self;
+}
+
+- (instancetype)initWithAXUIElement:(void *)element {
+    self = [super init];
+    if (self != nil) {
+        _elementRef = element;
+        _processIdentifier = 0;
+        _windowUIElement = nil;
+        _topLevelUIElement = nil;
+        _presenterView = nil;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_windowUIElement release];
+    [_topLevelUIElement release];
+    [_presenterView release];
+    [super dealloc];
+}
+
+- (void *)AXUIElement {
+    return _elementRef;
+}
+
+- (pid_t)processIdentifier {
+    return _processIdentifier;
+}
+
+- (id)topLevelUIElement {
+    return _topLevelUIElement;
+}
+
+- (void)setTopLevelUIElement:(id)element {
+    if (_topLevelUIElement != element) {
+        [_topLevelUIElement release];
+        _topLevelUIElement = [element retain];
+    }
+}
+
+- (id)windowUIElement {
+    return _windowUIElement;
+}
+
+- (void)setWindowUIElement:(id)element {
+    if (_windowUIElement != element) {
+        [_windowUIElement release];
+        _windowUIElement = [element retain];
+    }
+}
+
+- (NSView *)presenterView {
+    return _presenterView;
+}
+
+- (void)setPresenterView:(NSView *)view {
+    if (_presenterView != view) {
+        [_presenterView release];
+        _presenterView = [view retain];
+    }
+}
+
+- (BOOL)accessibilityIsIgnored {
+    return NO;
+}
+
+- (NSArray *)accessibilityAttributeNames {
+    return [NSArray arrayWithObjects:NSAccessibilityWindowAttribute,
+                                     NSAccessibilityTopLevelUIElementAttribute, nil];
+}
+
+- (id)accessibilityAttributeValue:(NSString *)attribute {
+    if ([attribute isEqualToString:NSAccessibilityWindowAttribute]) {
+        return _windowUIElement;
+    }
+    if ([attribute isEqualToString:NSAccessibilityTopLevelUIElementAttribute]) {
+        return _topLevelUIElement;
+    }
+    return nil;
+}
+
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute {
+    (void)attribute;
+    return NO;
+}
+
+- (id)accessibilityHitTest:(NSPoint)point {
+    (void)point;
+    return self;
+}
+
+- (id)accessibilityFocusedUIElement {
+    return nil;
+}
+
+@end
+
+/* --------------------------------------------------------------------------
+ * NSColorSampler
+ * -------------------------------------------------------------------------- */
+@implementation NSColorSampler
+
+- (void)showSamplerWithSelectionHandler:(void (^)(NSColor *selectedColor))selectionHandler {
+    if (selectionHandler == nil) {
+        return;
+    }
+    void (^handlerCopy)(NSColor *) = [selectionHandler copy];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        handlerCopy(nil);
+        [handlerCopy release];
+    });
+}
+
+- (void)selectedColor:(NSColor *)color {
+    (void)color;
+}
+
+@end
 
 /* --------------------------------------------------------------------------
  * NSGlassEffectContainerView
