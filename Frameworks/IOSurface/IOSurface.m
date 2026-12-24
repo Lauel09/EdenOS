@@ -1078,19 +1078,34 @@ static IOSurfaceRef Z2NewKernel(const W8SurfaceInfo *info, uint64_t kid) {
     if (s == NULL) return NULL;
     s->_values = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     s->_planeDicts = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-    s->_shared = Z2SharedNew();
-    s->_backing = Z2BackingNew();
     s->_kid = kid;
     s->_id = (IOSurfaceID)kid;
     s->_kernel = 1;
+    s->_cast = 1;
     s->_width = (size_t)info->width; s->_height = (size_t)info->height;
     s->_bpe = (size_t)info->bytesPerElement; s->_bpr = (size_t)info->bytesPerRow;
     s->_elemW = (size_t)info->elementWidth; s->_elemH = (size_t)info->elementHeight;
     s->_offset = (size_t)info->offset; s->_alloc = (size_t)info->allocSize;
     s->_pixfmt = info->pixelFormat; s->_seed = info->seed; s->_kplanes = info->planeCount;
+    int hadHeld = 0;
     { __IOSurface *held = Z2RegistryFind((IOSurfaceID)kid);
-      if (held) { s->_trace = held->_trace; s->_extL = held->_extL; s->_extR = held->_extR; s->_extB = held->_extB; CFRelease(held); }
-      else s->_trace = Z2NextTraceFor((IOSurfaceID)kid); }
+      if (held) {
+          hadHeld = 1;
+          s->_cast = held->_cast;
+          s->_subsampling = held->_subsampling;
+          s->_cacheMode = held->_cacheMode;
+          s->_prot = held->_prot;
+          s->_sysMem = held->_sysMem;
+          s->_disp = held->_disp;
+          s->_metal = held->_metal;
+          s->_tilefmt = held->_tilefmt;
+          s->_trace = held->_trace; s->_extL = held->_extL; s->_extR = held->_extR; s->_extB = held->_extB;
+          if (held->_shared) { s->_shared = held->_shared; Z2SharedRetain(s->_shared); }
+          if (held->_backing) { s->_backing = held->_backing; Z2BackingRetain(s->_backing); }
+          CFRelease(held);
+      } else s->_trace = Z2NextTraceFor((IOSurfaceID)kid); }
+    if (!s->_shared) s->_shared = Z2SharedNew();
+    if (!s->_backing) s->_backing = Z2BackingNew();
     if (!Z2KernelMap(s)) { CFRelease(s); return NULL; }
     size_t full = (size_t)info->allocSize;
     if (full > Z2_PAGE && s->_mapSize >= full) {
@@ -1102,6 +1117,32 @@ static IOSurfaceRef Z2NewKernel(const W8SurfaceInfo *info, uint64_t kid) {
             s->_metaCap = s->_mapSize - s->_alloc;
             s->_metaSeq = 0;
             Z2MetaRead(s);
+            if (!hadHeld && s->_values) {
+                CFTypeRef cpv = CFDictionaryGetValue(s->_values, CFSTR("CreationProperties"));
+                if (cpv && CFGetTypeID(cpv) == CFDictionaryGetTypeID()) {
+                    CFDictionaryRef cp = (CFDictionaryRef)cpv;
+                    s->_cast = Z2Bool(cp, kIOSurfacePixelSizeCastingAllowed, 1);
+                    s->_sysMem = Z2Bool(cp, kIOSurfaceSysMemOnly, 0);
+                    s->_disp = Z2Bool(cp, kIOSurfaceIsDisplayable, 0);
+                    s->_metal = Z2Bool(cp, kIOSurfaceMetalSharedTexture, 0);
+                    s->_cacheMode = (uint32_t)Z2Num(cp, kIOSurfaceCacheMode, 0) & 0xF00u;
+                    long long sv = 0;
+                    if (Z2HasNumber(cp, CFSTR("IOSurfaceSubsampling"), &sv) && sv >= 0 && sv <= 4294967295LL)
+                        s->_subsampling = (uint32_t)(sv & 0xFF);
+                    long long tv = 0;
+                    if (Z2HasNumber(cp, kIOSurfaceBufferTileFormat, &tv) && tv >= 0 && tv <= 4294967295LL)
+                        s->_tilefmt = (uint32_t)tv;
+                    long long pv = Z2Num(cp, kIOSurfaceProtectionOptions, 0);
+                    if (pv >= 0 && pv <= 15) {
+                        uint64_t lo = (uint64_t)pv & 7u;
+                        uint64_t filled = (lo & 4) ? 7 : (lo & 2) ? 3 : (lo & 1) ? 1 : 0;
+                        s->_prot = ((uint64_t)pv & 8u) | filled;
+                    }
+                    s->_extL = (uint32_t)Z2Num(cp, kIOSurfacePlaneExtendedPixelsOnLeft, 0);
+                    s->_extR = (uint32_t)Z2Num(cp, kIOSurfacePlaneExtendedPixelsOnRight, 0);
+                    s->_extB = (uint32_t)Z2Num(cp, kIOSurfacePlaneExtendedPixelsOnBottom, 0);
+                }
+            }
         }
     }
     Z2RegistryAdd(s);
@@ -1993,7 +2034,7 @@ void *IOSurfaceGetBaseAddressOfPlane(IOSurfaceRef b, size_t i) {
         __IOSurface *s = (__IOSurface *)b;
         long long basev = Z2Num(p, kIOSurfacePlaneBase, -1);
         size_t base = basev >= 0 ? (size_t)basev : (size_t)Z2Num(p, kIOSurfacePlaneOffset, 0);
-        return s->_buf + base;
+        return s->_buf ? s->_buf + base : NULL;
     }
     return i == 0 ? IOSurfaceGetBaseAddress(b) : NULL;
 }

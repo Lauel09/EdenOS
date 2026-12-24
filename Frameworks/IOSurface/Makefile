@@ -22,10 +22,16 @@ LDFLAGS+= -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
 	-framework Foundation -framework CoreFoundation -framework IOKit -framework System -lobjc -lSystem
 
 fmwk-install-hook:
-.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-.endfor
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		if [ "${TARGET_ARCH}" = "arm64" ] || [ "${TARGET_ARCH}" = "aarch64" ] || ! printf '%s\n' "$$sdk_real" | grep -q "arm64"; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		fi; \
+	fi
 
 .include <rvn.framework.mk>
