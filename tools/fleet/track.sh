@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # track.sh -- Create the separate folder of a track (AGENTS.md, "Tracks").
 #
-# Usage: track.sh new <name>     from the main checkout: branch track/<name> in ../tracks/<name>/EdenOS,
+# Usage: track.sh new <name>     from the main checkout: branch track/<name> (new or existing) in ../tracks/<name>/EdenOS,
 #                                with its own copy-on-write ../build (little extra disk space)
 #        track.sh times <name>   only repeat the file time step below
 #
@@ -44,13 +44,19 @@ case "$CMD" in
         [ ! -e "$T" ] || { echo "track: $T exists" >&2; exit 1; }
         mkdir -p "$T/build/evidence" "$T/build/gui-gate" "$TOP/coord"
         git -C "$MAIN" fetch -q origin main
-        git -C "$MAIN" worktree add -q -b "track/$NAME" "$T/EdenOS" origin/main
+        if git -C "$MAIN" show-ref -q --verify "refs/heads/track/$NAME"; then
+            git -C "$MAIN" worktree add -q "$T/EdenOS" "track/$NAME"
+        else
+            git -C "$MAIN" worktree add -q -b "track/$NAME" "$T/EdenOS" origin/main
+        fi
         ln -s ../../coord "$T/coord"    # VM slots are shared by the whole machine
         # Default.xctoolchain links into llvm-*, so those come along
         for d in Developer llvm-arm64 llvm-x86_64 sysroot-arm64 sysroot-amd64 sdk-edenos-arm64 \
-                 sdk-edenos-amd64 tools denim-tools host-tools ccache; do
+                 sdk-edenos-amd64 tools denim-tools host-tools; do
             [ ! -d "$TOP/build/$d" ] || cp -cR "$TOP/build/$d" "$T/build/"
         done
+        # Running builds change the compiler cache during the copy; a missing entry only costs a rebuild
+        cp -cR "$TOP/build/ccache" "$T/build/" 2>/dev/null || true
         echo "Track branch: commits need --build-only and the ticket's own test (AGENTS.md, Tracks)." \
             > "$T/build/gui-gate/paused"
         copy_times
