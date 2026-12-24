@@ -32,11 +32,13 @@ Hardware tests need "Boot EdenOS on amd64 hardware".
 ## Log
 
 ### Ticket 1 — design (READY FOR REVIEW)
+- Commit: `dd55f9fc2`.
 - Deliverable: `Docs/design/wifi-iwx.md` (84 lines, 561 words, <= 2 pages). It lists the OpenBSD `if_iwx` files, the required `net80211`/crypto subset, the `IO80211Controller` bridge, the `IO80211_CAP_KERNEL_SUPPLICANT` / PMK association ABI, scan/link/state hooks and the firmware directory.
 - Tests: `sh tools/tests/HB-L6-wifi-driver-gate.sh` before the change failed (`../evidence/wifi-driver-gate-before.log`: `6 PASS`, `27 FAIL`, `HB-L6-WIFI-DRIVER-GATE FAIL`); after the change passes all design/licence/ABI checks (`../evidence/wifi-driver-gate-after.log`: `HB-L6-WIFI-DRIVER-GATE ALL-PASS`).
 - Review: pending independent review.
 
 ### Ticket 2 — licences (READY FOR REVIEW)
+- Commit: `dd55f9fc2`.
 - `LICENCE.iwlwifi_firmware` fetched from linux-firmware `LICENSES/LICENCE.iwlwifi-firmware` (SHA256 `16d5040c7cf851fc693b7542e20870935b99802533ea1bfd231c377a2305e5c5`): Copyright (c) 2006-2021 Intel Corporation, unmodified binary redistribution with notice/disclaimer, no reverse engineering, limited patent licence.
 - Per-file audit in `Docs/design/wifi-iwx-licences.md`; `LICENSES.md` has the kext and firmware rows. Every imported file keeps its original header. Three OpenBSD `if_iwx` files are dual BSD-3-Clause/GPLv2 and the BSD-3-Clause side is selected; no GPL-only, `mac80211` or `itlwm` code is compiled.
 - Firmware: three unmodified files in `SystemLibrary/Firmware/non-oss/intel-wifi/` with `LICENCE.iwlwifi_firmware` and `README`; SHA256 and byte sizes checked by the host gate; `SystemLibrary/Makefile` stages them into the sysroot and installer image root.
@@ -44,6 +46,7 @@ Hardware tests need "Boot EdenOS on amd64 hardware".
 - Review: pending independent review.
 
 ### Ticket 3 — port (READY FOR REVIEW; hardware join/address check pending)
+- Commit: `dd55f9fc2`.
 - New kext `Kernel/Extensions/EdenIntelIwx` with OpenBSD `if_iwx` 1.230 (`if_iwx.c`, `if_iwxreg.h`, `if_iwxvar.h`), OpenBSD net80211 + crypto subset, PureDarwin-compatible runtime, OpenBSD `fls` shim, and IOKit PCI/BAR/64-bit DMA/MSI-or-legacy interrupt/VFS firmware glue.
 - `IO80211Family`: `IO80211_CAP_KERNEL_SUPPLICANT`, extended `io80211_assoc_req` (flags/pmk_set/pmk), `onRefreshStateLocked()` hook. `airportd` derives the WPA2 PMK with `wpa2_derive_pmk` for kernel-supplicant controllers, passes it in ASSOC and polls `GET_STATE` for RUN + port authorized; the virtual-radio userspace handshake path is unchanged.
 - OpenBSD `if_iwx` changes: local includes, `m_cookie(m)` for XNU mbufs, `eden_iwx_note_scan_done()` hook in `iwx_endscan()`, `static const` device-config tables; `eden_iwx_glue.c` adds `ieee80211_ifdetach`/`if_detach` teardown and a local `fls()` needed by kernelcache linking.
