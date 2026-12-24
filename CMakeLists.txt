@@ -109,6 +109,61 @@ if(EDEN_TARGET_ARCH STREQUAL "arm64")
     )
     add_custom_target(eden-kernelcache DEPENDS "${_kernelcache}")
     list(APPEND _sysroot_deps eden-kernelcache)
+elseif(EDEN_TARGET_ARCH STREQUAL "x86_64")
+    set(_amd64_kernel "${EDEN_SYSROOT}/System/Library/Kernels/kernel")
+    set(_amd64_system_kext_plist "${EDEN_SYSROOT}/System/Library/Extensions/System.kext/Info.plist")
+    file(GLOB_RECURSE _amd64_kernel_sources CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/osfmk/*.c"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/osfmk/*.cpp"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/osfmk/*.h"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/osfmk/*.s"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/osfmk/*.defs"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/bsd/*.c"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/bsd/*.cpp"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/bsd/*.h"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/bsd/*.s"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/iokit/*.c"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/iokit/*.cpp"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/iokit/*.h"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/iokit/*.iig"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/libkern/*.c"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/libkern/*.cpp"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/libkern/*.h"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/libkern/*.s"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/pexpert/*.c"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/pexpert/*.h"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/pexpert/*.s"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/security/*.c"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/security/*.h"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/san/*.c"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/san/*.h"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/config/*"
+        "${CMAKE_SOURCE_DIR}/Kernel/xnu/makedefs/*"
+    )
+    add_custom_command(
+        OUTPUT
+            "${_amd64_kernel}"
+            "${_amd64_system_kext_plist}"
+        COMMAND ${CMAKE_COMMAND} -E env
+            "REPO=${CMAKE_SOURCE_DIR}"
+            "BUILD=${EDEN_BUILD_DIR}"
+            "SYSROOT_AMD64=${EDEN_SYSROOT}"
+            "EDEN_SDKROOT=${EDEN_SDKROOT}"
+            "JOBS=${EDEN_JOBS}"
+            sh "${CMAKE_SOURCE_DIR}/tools/kbuild-amd64.sh"
+        DEPENDS
+            eden-kernel
+            "${CMAKE_SOURCE_DIR}/tools/kbuild-amd64.sh"
+            ${_amd64_kernel_sources}
+        USES_TERMINAL
+        COMMENT "[EdenOS/x86_64] Building amd64 XNU kernel and System.kext"
+    )
+    add_custom_target(eden-kernel-amd64
+        DEPENDS
+            "${_amd64_kernel}"
+            "${_amd64_system_kext_plist}"
+    )
+    list(APPEND _sysroot_deps eden-kernel-amd64)
 endif()
 
 add_custom_target(sysroot ALL DEPENDS ${_sysroot_deps})
