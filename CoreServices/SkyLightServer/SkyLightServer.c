@@ -916,6 +916,14 @@ static void mark_win_dirty_locked(const struct swin *s) {
     ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);
 }
 
+/* P1-LIVE-67 Slice 4: Content-only damage for backing IOSurface flushes/swaps
+ * that do not alter window geometry, focus, titlebar, or exterior drop shadow. */
+static void mark_win_content_dirty_locked(const struct swin *s) {
+    if (s == NULL || s->w <= 0 || s->h <= 0)
+        return;
+    ca_damage_mark_rect(s->x, s->y, s->x + s->w, s->y + s->h);
+}
+
 static void mark_cursor_dirty(int32_t cx, int32_t cy) {
     int smul = (ca_render_server_get_titlebar_height() > CA_TITLEBAR_HEIGHT) ? 2 : 1;
     int w = g_cursor_bw > 0 ? g_cursor_bw : (32 * smul);
@@ -1918,6 +1926,8 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         return;
     }
     uint32_t old_fwid = g_focused_wid;
+    int old_titled = s->titled;
+    int32_t old_y = s->y;
     old_surf = s->surface;
     s->surface = surf;
     if (surf != NULL) {
@@ -1935,7 +1945,12 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     }
     if (s->onscreen) {
         wm_recompute_focus_locked();
-        mark_win_dirty_locked(s);
+        if (old_surf != NULL && surf != NULL && old_titled == s->titled && old_y == s->y &&
+            old_fwid == g_focused_wid) {
+            mark_win_content_dirty_locked(s);
+        } else {
+            mark_win_dirty_locked(s);
+        }
         mark_focus_transition_locked(old_fwid, g_focused_wid);
         dirty = 1;
     }
@@ -2394,7 +2409,7 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h) {
                         dirty = 1;
                     }
                 } else {
-                    mark_win_dirty_locked(s);
+                    mark_win_content_dirty_locked(s);
                     dirty = 1;
                 }
             }

@@ -136,19 +136,7 @@ struct ca_display_state {
     uint32_t *wallpaper_cache;
     uint32_t wallpaper_w;
     uint32_t wallpaper_h;
-    uint64_t perf_frames;
-    uint64_t perf_total_us;
-    uint64_t perf_max_us;
-    uint64_t perf_last_us;
-    uint64_t perf_cursor_frames;
-    uint64_t perf_cursor_total_us;
-    uint64_t perf_ring_us[512];
-    uint32_t perf_ring_idx;
-    uint32_t perf_ring_count;
-    uint32_t perf_last_dirty_rects;
-    uint32_t perf_max_dirty_rects;
-    uint64_t perf_total_dirty_rects;
-    uint64_t perf_full_flushes;
+    ca_perf_counters_t perf;
     uint64_t perf_last_teardown_us;
     uint32_t perf_dead_cleanups;
     uint64_t perf_anim_frames;
@@ -197,7 +185,22 @@ static float g_fast_scale = 1.0f;
 static uint64_t g_dead_reply_count = 0;
 static uint64_t g_reply_err_count = 0;
 
+static volatile sig_atomic_t g_perf_reset_pending = 0;
+
+static void ca_perf_sigusr2_handler(int signo) {
+    (void)signo;
+    g_perf_reset_pending = 1;
+}
+
+static uint64_t ca_timespec_diff_us(struct timespec a, struct timespec b) {
+    int64_t ds = (int64_t)(b.tv_sec - a.tv_sec);
+    int64_t dn = (int64_t)(b.tv_nsec - a.tv_nsec);
+    int64_t us = ds * 1000000LL + dn / 1000LL;
+    return (us > 0LL) ? (uint64_t)us : 0ULL;
+}
+
 static uint64_t compute_p99_us_locked(void);
+static void ca_perf_handle_reset_trigger(void);
 
 static void ca_publish_stats_snapshot_locked(void) {
     sl_vk_comp_stats_t vks;
@@ -209,13 +212,13 @@ static void ca_publish_stats_snapshot_locked(void) {
     ca_msg_comp_stats_rep_t snap;
     memset(&snap, 0, sizeof(snap));
     snap.status = 0;
-    snap.frames_total = g_disp.perf_frames;
+    snap.frames_total = g_disp.perf.frames;
     snap.p99_us = compute_p99_us_locked();
-    snap.last_frame_us = g_disp.perf_last_us;
-    snap.last_dirty_rects = g_disp.perf_last_dirty_rects;
-    snap.max_dirty_rects = g_disp.perf_max_dirty_rects;
-    snap.total_dirty_rects = g_disp.perf_total_dirty_rects;
-    snap.full_flushes = g_disp.perf_full_flushes;
+    snap.last_frame_us = g_disp.perf.last_us;
+    snap.last_dirty_rects = g_disp.perf.last_dirty_rects;
+    snap.max_dirty_rects = g_disp.perf.max_dirty_rects;
+    snap.total_dirty_rects = g_disp.perf.total_dirty_rects;
+    snap.full_flushes = g_disp.perf.full_flushes;
     snap.last_teardown_us = g_disp.perf_last_teardown_us;
     snap.dead_cleanups = g_disp.perf_dead_cleanups;
     snap.dark_mode = (uint32_t)g_disp.last_dark_mode;
@@ -224,7 +227,7 @@ static void ca_publish_stats_snapshot_locked(void) {
     snap.anim_frames = g_disp.perf_anim_frames;
     snap.dirty_pixels_copied = g_disp.perf_dirty_pixels_copied;
     snap.readback_rects_count = g_disp.perf_readback_rects;
-    snap.full_repaints = g_disp.perf_full_flushes;
+    snap.full_repaints = g_disp.perf.full_flushes;
     snap.vk_wait_idle_count = vk_active ? vks.vk_wait_idle_count : 0;
     snap.frames_presented = (uint64_t)g_disp.present_seq;
     snap.blur_buffer_bytes =
@@ -256,26 +259,6 @@ static ca_dirty_rect_t g_dmg_rects[CA_MAX_DIRTY_RECTS];
 static int g_kq_fd = -1;
 #define CA_KQ_WAKE_IDENT 1u
 
-static inline int64_t rect_area(ca_dirty_rect_t r) {
-    int64_t w = (int64_t)r.x1 - (int64_t)r.x0;
-    int64_t h = (int64_t)r.y1 - (int64_t)r.y0;
-    return (w > 0 && h > 0) ? (w * h) : 0;
-}
-
-static inline ca_dirty_rect_t rect_union(ca_dirty_rect_t a, ca_dirty_rect_t b) {
-    ca_dirty_rect_t u;
-    u.x0 = a.x0 < b.x0 ? a.x0 : b.x0;
-    u.y0 = a.y0 < b.y0 ? a.y0 : b.y0;
-    u.x1 = a.x1 > b.x1 ? a.x1 : b.x1;
-    u.y1 = a.y1 > b.y1 ? a.y1 : b.y1;
-    return u;
-}
-
-static inline int rects_near_or_overlap(ca_dirty_rect_t a, ca_dirty_rect_t b) {
-    return (a.x0 - CA_DIRTY_MERGE_PAD <= b.x1 && b.x0 - CA_DIRTY_MERGE_PAD <= a.x1 &&
-            a.y0 - CA_DIRTY_MERGE_PAD <= b.y1 && b.y0 - CA_DIRTY_MERGE_PAD <= a.y1);
-}
-
 void ca_damage_init(void) {
     pthread_mutex_lock(&g_dmg_lock);
     if (g_kq_fd < 0) {
@@ -303,36 +286,7 @@ void ca_damage_mark_rect(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
         return;
     }
     ca_dirty_rect_t nr = {x0, y0, x1, y1};
-    /* Coalesce with any overlapping or nearby rect (cascading) */
-    int merged = 1;
-    while (merged) {
-        merged = 0;
-        for (int i = 0; i < g_dmg_count; i++) {
-            if (rects_near_or_overlap(g_dmg_rects[i], nr)) {
-                nr = rect_union(g_dmg_rects[i], nr);
-                g_dmg_rects[i] = g_dmg_rects[g_dmg_count - 1];
-                g_dmg_count--;
-                merged = 1;
-                break;
-            }
-        }
-    }
-    if (g_dmg_count < CA_MAX_DIRTY_RECTS) {
-        g_dmg_rects[g_dmg_count++] = nr;
-    } else {
-        /* Least-area-increase merge to keep <= CA_MAX_DIRTY_RECTS */
-        int best_i = 0;
-        int64_t best_cost = INT64_MAX;
-        for (int i = 0; i < g_dmg_count; i++) {
-            ca_dirty_rect_t u = rect_union(g_dmg_rects[i], nr);
-            int64_t cost = rect_area(u) - rect_area(g_dmg_rects[i]);
-            if (cost < best_cost) {
-                best_cost = cost;
-                best_i = i;
-            }
-        }
-        g_dmg_rects[best_i] = rect_union(g_dmg_rects[best_i], nr);
-    }
+    ca_dirty_rects_add(g_dmg_rects, &g_dmg_count, CA_MAX_DIRTY_RECTS, nr, CA_DIRTY_MERGE_PAD);
     pthread_mutex_unlock(&g_dmg_lock);
 }
 
@@ -1132,6 +1086,13 @@ static void ca_display_probe_locked(void) {
 }
 
 void ca_render_server_init(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = ca_perf_sigusr2_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    (void)sigaction(SIGUSR2, &sa, NULL);
+
     ca_damage_init();
     uint32_t init_w = 0, init_h = 0;
     pthread_mutex_lock(&g_ca_lock);
@@ -1307,10 +1268,10 @@ static void fill_rect_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_cli
                 row[x] = solid;
         }
     } else {
+        int32_t span = clip.x1 - clip.x0;
         for (int y = clip.y0; y < clip.y1; y++) {
             uint32_t *row = (uint32_t *)(dst_base + (size_t)y * dst_stride);
-            for (int x = clip.x0; x < clip.x1; x++)
-                row[x] = blend_src_over_bgra(row[x], sr, sg, sb, sa);
+            ca_blend_solid_span_bgra(row + clip.x0, span, sr, sg, sb, sa);
         }
     }
 }
@@ -1343,11 +1304,7 @@ static void blit_iosurface_ref_ex_bgra(uint8_t *dst_base, uint32_t dst_stride, s
             const uint32_t *srow = (const uint32_t *)(src_base + sy * sbpr);
             uint32_t *drow = (uint32_t *)(dst_base + (size_t)y * dst_stride);
             if (force_opaque && op_u8 >= 255u && is_1to1_x) {
-                const uint32_t *sx_ptr = srow + (clip.x0 - rx0);
-                uint32_t *dx_ptr = drow + clip.x0;
-                int n = clip.x1 - clip.x0;
-                for (int i = 0; i < n; i++)
-                    dx_ptr[i] = sx_ptr[i] | 0xff000000u;
+                ca_blit_opaque_span_bgra(drow + clip.x0, srow + (clip.x0 - rx0), clip.x1 - clip.x0);
                 continue;
             }
             if (force_opaque && op_u8 >= 255u) {
@@ -1358,6 +1315,11 @@ static void blit_iosurface_ref_ex_bgra(uint8_t *dst_base, uint32_t dst_stride, s
                         sx = sw - 1;
                     drow[x] = srow[sx] | 0xff000000u;
                 }
+                continue;
+            }
+            if (!force_opaque && is_1to1_x) {
+                ca_blend_span_bgra(drow + clip.x0, srow + (clip.x0 - rx0), clip.x1 - clip.x0,
+                                   op_u8);
                 continue;
             }
             uint64_t acc_x = start_x;
@@ -1378,43 +1340,72 @@ static void blit_iosurface_ref_bgra(uint8_t *dst_base, uint32_t dst_stride, stru
     blit_iosurface_ref_ex_bgra(dst_base, dst_stride, clip, rx0, ry0, rw, rh, src, opacity, 0);
 }
 
-static float ca_rrect_cov(float x, float y, float rx0, float ry0, float rw, float rh, float r,
-                          int clip_top, int clip_bot) {
-    if (r <= 0.5f || (!clip_top && !clip_bot))
-        return 1.0f;
-    float cx = 0.0f, cy = 0.0f;
-    int in_corner = 0;
-    if (clip_top && y < ry0 + r) {
-        if (x < rx0 + r) {
-            cx = rx0 + r;
-            cy = ry0 + r;
-            in_corner = 1;
-        } else if (x > rx0 + rw - r) {
-            cx = rx0 + rw - r;
-            cy = ry0 + r;
-            in_corner = 1;
-        }
-    } else if (clip_bot && y > ry0 + rh - r) {
-        if (x < rx0 + r) {
-            cx = rx0 + r;
-            cy = ry0 + rh - r;
-            in_corner = 1;
-        } else if (x > rx0 + rw - r) {
-            cx = rx0 + rw - r;
-            cy = ry0 + rh - r;
-            in_corner = 1;
-        }
+static void blit_iosurface_rounded_cropped_premul_bgra(
+    uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip, int32_t rx0, int32_t ry0,
+    int32_t rw, int32_t rh, IOSurfaceRef src, float opacity, float corner_radius,
+    int clip_top_corners, int clip_bottom_corners, int32_t crop_top_px, int32_t crop_bottom_px) {
+    if (src == NULL || dst_base == NULL || rw <= 0 || rh <= 0 || opacity <= 0.0f ||
+        clip.x0 >= clip.x1 || clip.y0 >= clip.y1)
+        return;
+    if (IOSurfaceLock(src, kIOSurfaceLockReadOnly, NULL) != KERN_SUCCESS)
+        return;
+    const uint8_t *src_base = (const uint8_t *)IOSurfaceGetBaseAddress(src);
+    size_t sw = IOSurfaceGetWidth(src);
+    size_t sh = IOSurfaceGetHeight(src);
+    size_t sbpr = IOSurfaceGetBytesPerRow(src);
+    if (src_base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4u) {
+        ca_dirty_rect_t sc = {clip.x0, clip.y0, clip.x1, clip.y1};
+        ca_blit_rounded_premul_bgra_buf(dst_base, dst_stride, sc, rx0, ry0, rw, rh, src_base, sw,
+                                        sh, sbpr, opacity, corner_radius, clip_top_corners,
+                                        clip_bottom_corners, crop_top_px, crop_bottom_px);
     }
-    if (!in_corner)
-        return 1.0f;
-    float dx = x - cx;
-    float dy = y - cy;
-    float dist = sqrtf(dx * dx + dy * dy) - r;
-    if (dist <= -0.5f)
-        return 1.0f;
-    if (dist >= 0.5f)
-        return 0.0f;
-    return 0.5f - dist;
+    IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
+}
+
+static void apply_backdrop_fast_or_blur_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
+                                             uint32_t stride, struct ca_clip dirty,
+                                             uint32_t cache_key, int32_t wx, int32_t wy, int32_t ww,
+                                             int32_t wh, int32_t material, int dark_mode,
+                                             float blur_radius_override, float corner_radius,
+                                             float tint_opacity_override, float window_alpha,
+                                             float scale) {
+    if (base == NULL || ww <= 0 || wh <= 0 || window_alpha <= 0.0f)
+        return;
+    if (material <= SL_BACKDROP_MATERIAL_NONE || material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+        return;
+    if (!sl_backdrop_blur_is_enabled()) {
+        sl_backdrop_preset_t preset;
+        sl_backdrop_get_preset(material, &preset);
+        float tint_a;
+        if (tint_opacity_override >= 0.0f) {
+            tint_a = ca_clampf(tint_opacity_override, 0.0f, 1.0f);
+        } else if (material == SL_BACKDROP_MATERIAL_SIDEBAR ||
+                   material == SL_BACKDROP_MATERIAL_TITLEBAR) {
+            tint_a = 1.0f;
+        } else if (material == SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
+            tint_a = dark_mode ? 0.58f : 0.62f;
+        } else {
+            tint_a = (sl_backdrop_get_harmony_theme_family() == SL_HARMONY_THEME_CLASSIC)
+                         ? 0.98f
+                         : (dark_mode ? 0.95f : 0.96f);
+        }
+        if (sl_backdrop_get_harmony_high_contrast() &&
+            material != SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+            tint_a = 1.0f;
+        float eff_a = ca_clampf(tint_a, 0.0f, 1.0f) * ca_clampf(window_alpha, 0.0f, 1.0f);
+        uint32_t tr = (uint32_t)(dark_mode ? preset.dark_r : preset.light_r);
+        uint32_t tg = (uint32_t)(dark_mode ? preset.dark_g : preset.light_g);
+        uint32_t tb = (uint32_t)(dark_mode ? preset.dark_b : preset.light_b);
+        uint32_t a_u8 = (uint32_t)lroundf(eff_a * 255.0f);
+        ca_dirty_rect_t dr = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+        ca_backdrop_tint_rounded_bgra(base, fb_w, fb_h, stride, dr, wx, wy, ww, wh, corner_radius,
+                                      tr, tg, tb, a_u8);
+        return;
+    }
+    sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+    sl_backdrop_apply_bgra(base, fb_w, fb_h, stride, sl_dirty, cache_key, wx, wy, ww, wh, material,
+                           dark_mode, blur_radius_override, corner_radius, tint_opacity_override,
+                           window_alpha, scale);
 }
 
 static void blit_iosurface_rounded_cropped_opaque_bgra(
@@ -1426,82 +1417,14 @@ static void blit_iosurface_rounded_cropped_opaque_bgra(
         return;
     if (IOSurfaceLock(src, kIOSurfaceLockReadOnly, NULL) != KERN_SUCCESS)
         return;
-    const uint8_t *src_base = (const uint8_t *)IOSurfaceGetBaseAddress(src);
-    size_t sw = IOSurfaceGetWidth(src);
-    size_t sh = IOSurfaceGetHeight(src);
-    size_t sbpr = IOSurfaceGetBytesPerRow(src);
-    uint32_t op_u8 = clamp_u8(opacity);
-    float r = corner_radius;
-    if (r > (float)rw * 0.5f)
-        r = (float)rw * 0.5f;
-    if (r > (float)rh * 0.5f)
-        r = (float)rh * 0.5f;
-    uint32_t src_y0_u32 = 0;
-    uint32_t sy_span_u32 = 0;
-    ca_surface_crop_src_rows((uint32_t)sh, crop_top_px, crop_bottom_px, &src_y0_u32, &sy_span_u32);
-    size_t src_y0 = (size_t)src_y0_u32;
-    size_t sy_span = (size_t)sy_span_u32;
-
-    if (src_base != NULL && sw > 0 && sh > 0 && sy_span > 0 && sbpr >= sw * 4) {
-        int is_1to1_x = (rw == (int32_t)sw);
-        int is_1to1_y = (rh == (int32_t)sy_span);
-        int32_t cr_band = (r > 0.5f) ? ((int32_t)ceilf(r) + 2) : 0;
-        uint64_t step_x = is_1to1_x ? (1ull << 16) : (((uint64_t)sw << 16) / (uint64_t)rw);
-        uint64_t start_x =
-            is_1to1_x ? 0ull : ((((uint64_t)(clip.x0 - rx0) * (uint64_t)sw) << 16) / (uint64_t)rw);
-
-        for (int y = clip.y0; y < clip.y1; y++) {
-            size_t sy = is_1to1_y
-                            ? ((size_t)(y - ry0) + src_y0)
-                            : (src_y0 + (size_t)(((int64_t)(y - ry0) * (int64_t)sy_span) / rh));
-            if (sy >= sh)
-                sy = sh - 1;
-            const uint32_t *srow = (const uint32_t *)(src_base + sy * sbpr);
-            uint32_t *drow = (uint32_t *)(dst_base + (size_t)y * dst_stride);
-            int in_corner_band =
-                (cr_band > 0 && ((clip_top_corners && (y - ry0) < cr_band) ||
-                                 (clip_bottom_corners && (ry0 + rh - 1 - y) < cr_band)));
-            if (!in_corner_band && op_u8 >= 255u && is_1to1_x) {
-                const uint32_t *sx_ptr = srow + (clip.x0 - rx0);
-                uint32_t *dx_ptr = drow + clip.x0;
-                int32_t n = clip.x1 - clip.x0;
-                for (int32_t i = 0; i < n; i++)
-                    dx_ptr[i] = sx_ptr[i] | 0xff000000u;
-                continue;
-            }
-            if (!in_corner_band && op_u8 >= 255u) {
-                uint64_t acc_x = start_x;
-                for (int x = clip.x0; x < clip.x1; x++, acc_x += step_x) {
-                    size_t sx = (size_t)(acc_x >> 16);
-                    if (sx >= sw)
-                        sx = sw - 1;
-                    drow[x] = srow[sx] | 0xff000000u;
-                }
-                continue;
-            }
-            uint64_t acc_x = start_x;
-            for (int x = clip.x0; x < clip.x1; x++, acc_x += step_x) {
-                uint32_t eff_u8 = op_u8;
-                if (in_corner_band && ((x - rx0) < cr_band || (rx0 + rw - 1 - x) < cr_band)) {
-                    float cov = ca_rrect_cov((float)x + 0.5f, (float)y + 0.5f, (float)rx0,
-                                             (float)ry0, (float)rw, (float)rh, r, clip_top_corners,
-                                             clip_bottom_corners);
-                    if (cov <= 0.0f)
-                        continue;
-                    if (cov < 1.0f)
-                        eff_u8 = (uint32_t)((float)op_u8 * cov + 0.5f);
-                }
-                size_t sx = is_1to1_x ? (size_t)(x - rx0) : (size_t)(acc_x >> 16);
-                if (sx >= sw)
-                    sx = sw - 1;
-                if (eff_u8 >= 255u) {
-                    drow[x] = srow[sx] | 0xff000000u;
-                } else {
-                    drow[x] = ca_composite_surface_pixel_bgra(drow[x], srow[sx], 1, eff_u8);
-                }
-            }
-        }
-    }
+    const uint32_t *src_base = (const uint32_t *)IOSurfaceGetBaseAddress(src);
+    uint32_t sw = (uint32_t)IOSurfaceGetWidth(src);
+    uint32_t sh = (uint32_t)IOSurfaceGetHeight(src);
+    uint32_t sbpr = (uint32_t)IOSurfaceGetBytesPerRow(src);
+    ca_blit_rounded_opaque_bgra_buf(dst_base, dst_stride, clip.x0, clip.y0, clip.x1, clip.y1, rx0,
+                                    ry0, rw, rh, src_base, sw, sh, sbpr, opacity, corner_radius,
+                                    clip_top_corners, clip_bottom_corners, crop_top_px,
+                                    crop_bottom_px);
     IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
 }
 
@@ -1646,13 +1569,13 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf, struct ca_clip
         if (r.x0 == 0 && r.x1 == (int)g_disp.width && sbpr == g_disp.stride) {
             size_t y_off = (size_t)r.y0 * g_disp.stride;
             size_t bytes = (size_t)(r.y1 - r.y0) * g_disp.stride;
-            memcpy(g_disp.fb_map + y_off, src + y_off, bytes);
+            ca_fb_copy_row(g_disp.fb_map + y_off, src + y_off, bytes);
         } else {
             size_t x_off = (size_t)r.x0 * 4;
             size_t row_bytes = (size_t)(r.x1 - r.x0) * 4;
             for (int y = r.y0; y < r.y1; y++) {
-                memcpy(g_disp.fb_map + (size_t)y * g_disp.stride + x_off,
-                       src + (size_t)y * sbpr + x_off, row_bytes);
+                ca_fb_copy_row(g_disp.fb_map + (size_t)y * g_disp.stride + x_off,
+                               src + (size_t)y * sbpr + x_off, row_bytes);
             }
         }
     } else if (g_disp.depth == 16 && sbpe == 4) {
@@ -2014,10 +1937,10 @@ static void fill_solid_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
         uint8_t sr = (uint8_t)(((uint32_t)r * a + 127u) / 255u);
         uint8_t sg = (uint8_t)(((uint32_t)g * a + 127u) / 255u);
         uint8_t sb = (uint8_t)(((uint32_t)b * a + 127u) / 255u);
+        int32_t span = rclip.x1 - rclip.x0;
         for (int py = rclip.y0; py < rclip.y1; py++) {
             uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
-            for (int px_x = rclip.x0; px_x < rclip.x1; px_x++)
-                row[px_x] = blend_src_over_bgra(row[px_x], sr, sg, sb, a);
+            ca_blend_solid_span_bgra(row + rclip.x0, span, sr, sg, sb, a);
         }
     }
 }
@@ -2200,8 +2123,7 @@ static void draw_9slice_shadow_bgra(uint8_t *base, uint32_t stride, struct ca_cl
         if (!a)
             continue;
         uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
-        for (int px = ts.x0; px < ts.x1; px++)
-            row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
+        ca_blend_solid_span_bgra(row + ts.x0, ts.x1 - ts.x0, 0, 0, 0, a);
     }
     /* Bottom strip: solid cast under bottom edge [y+h..sy1) + soft falloff [sy1..sy1+spread) */
     struct ca_clip bs = clip_intersect(clip, (struct ca_clip){sx0, y + h, sx1, sy1 + spread});
@@ -2211,8 +2133,7 @@ static void draw_9slice_shadow_bgra(uint8_t *base, uint32_t stride, struct ca_cl
         if (!a)
             continue;
         uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
-        for (int px = bs.x0; px < bs.x1; px++)
-            row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
+        ca_blend_solid_span_bgra(row + bs.x0, bs.x1 - bs.x0, 0, 0, 0, a);
     }
     /* Bottom-left & bottom-right shadow corners (using pre-baked 2D LUT) */
     struct ca_clip bl =
@@ -2572,10 +2493,9 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t st
 
     int dark = (desk != NULL && desk->dark_mode);
     /* Real separable frosted-glass Menu Bar backdrop blur + vibrancy (P7-VF1) */
-    sl_clip_rect_t mb_dirty = {bar.x0, bar.y0, bar.x1, bar.y1};
-    sl_backdrop_apply_bgra(base, w, h, stride, mb_dirty, 0xFFFF0001u, 0, 0, (int32_t)w, mb_h,
-                           SL_BACKDROP_MATERIAL_MENU, dark, 0.0f, 0.0f, -1.0f, 1.0f,
-                           g_disp.backing_scale);
+    apply_backdrop_fast_or_blur_bgra(base, w, h, stride, bar, 0xFFFF0001u, 0, 0, (int32_t)w, mb_h,
+                                     SL_BACKDROP_MATERIAL_MENU, dark, 0.0f, 0.0f, -1.0f, 1.0f,
+                                     g_disp.backing_scale);
     if (mb_h >= 1) {
         if (dark)
             fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 255, 255, 255, 30);
@@ -2923,26 +2843,105 @@ uint32_t ca_render_server_reap_dead_contexts(void) {
 }
 
 static uint64_t compute_p99_us_locked(void) {
-    uint32_t n = g_disp.perf_ring_count;
-    if (n == 0)
-        return 0;
-    uint64_t tmp[512];
-    for (uint32_t i = 0; i < n; i++)
-        tmp[i] = g_disp.perf_ring_us[i];
-    /* Insertion sort on <= 512 samples */
-    for (uint32_t i = 1; i < n; i++) {
-        uint64_t k = tmp[i];
-        int32_t j = (int32_t)i - 1;
-        while (j >= 0 && tmp[j] > k) {
-            tmp[j + 1] = tmp[j];
-            j--;
-        }
-        tmp[j + 1] = k;
+    return ca_perf_counters_compute_p99_us(&g_disp.perf);
+}
+
+static void ca_perf_emit_line_locked(void) {
+    const ca_perf_counters_t *p = &g_disp.perf;
+    if (p->frames == 0ULL)
+        return;
+    uint64_t avg_us = ca_perf_counters_avg_us(p);
+    uint64_t p99_us = ca_perf_counters_compute_p99_us(p);
+    uint64_t lock_avg_us = ca_perf_stage_avg_us(p->lock_wait_total_us, p->frames);
+    uint64_t comp_avg_us = ca_perf_stage_avg_us(p->comp_total_us, p->frames);
+    uint64_t fb_avg_us = ca_perf_stage_avg_us(p->fb_present_total_us, p->frames);
+    uint64_t cavg_us = p->cursor_frames ? (p->cursor_total_us / p->cursor_frames) : 0ULL;
+    size_t blur_bytes =
+        sl_vk_comp_is_active() ? sl_vk_comp_blur_buffer_bytes() : sl_backdrop_blur_buffer_bytes();
+    if (p->scenario_active && p->scenario[0] != '\0') {
+        fprintf(stderr,
+                "NEON-CA perf frames=%llu avg_us=%llu p99_us=%llu max_us=%llu "
+                "lock_avg_us=%llu comp_avg_us=%llu fb_avg_us=%llu "
+                "lock_max_us=%llu comp_max_us=%llu fb_max_us=%llu "
+                "rects=%u max_rects=%u full=%llu cursor_avg_us=%llu last_dirty=%dx%d "
+                "backend=%s hw_cursor_moves=%llu blur_buf_bytes=%zu scenario=%s\n",
+                (unsigned long long)p->frames, (unsigned long long)avg_us,
+                (unsigned long long)p99_us, (unsigned long long)p->max_us,
+                (unsigned long long)lock_avg_us, (unsigned long long)comp_avg_us,
+                (unsigned long long)fb_avg_us, (unsigned long long)p->lock_wait_max_us,
+                (unsigned long long)p->comp_max_us, (unsigned long long)p->fb_present_max_us,
+                p->last_dirty_rects, p->max_dirty_rects, (unsigned long long)p->full_flushes,
+                (unsigned long long)cavg_us, p->last_dirty_w, p->last_dirty_h,
+                sl_vk_comp_backend_name(), (unsigned long long)g_disp.hw_cursor_moves, blur_bytes,
+                p->scenario);
+        fflush(stderr);
+    } else {
+        fprintf(stderr,
+                "NEON-CA perf frames=%llu avg_us=%llu p99_us=%llu max_us=%llu "
+                "lock_avg_us=%llu comp_avg_us=%llu fb_avg_us=%llu "
+                "lock_max_us=%llu comp_max_us=%llu fb_max_us=%llu "
+                "rects=%u max_rects=%u full=%llu cursor_avg_us=%llu last_dirty=%dx%d "
+                "backend=%s hw_cursor_moves=%llu blur_buf_bytes=%zu\n",
+                (unsigned long long)p->frames, (unsigned long long)avg_us,
+                (unsigned long long)p99_us, (unsigned long long)p->max_us,
+                (unsigned long long)lock_avg_us, (unsigned long long)comp_avg_us,
+                (unsigned long long)fb_avg_us, (unsigned long long)p->lock_wait_max_us,
+                (unsigned long long)p->comp_max_us, (unsigned long long)p->fb_present_max_us,
+                p->last_dirty_rects, p->max_dirty_rects, (unsigned long long)p->full_flushes,
+                (unsigned long long)cavg_us, p->last_dirty_w, p->last_dirty_h,
+                sl_vk_comp_backend_name(), (unsigned long long)g_disp.hw_cursor_moves, blur_bytes);
     }
-    uint32_t idx = (n * 99u) / 100u;
-    if (idx >= n)
-        idx = n - 1;
-    return tmp[idx];
+}
+
+void ca_perf_reset_scenario(const char *scenario) {
+    char name[CA_PERF_SCENARIO_MAX];
+    ca_perf_sanitize_scenario(scenario, name, sizeof(name));
+    pthread_mutex_lock(&g_ca_lock);
+    if (g_disp.perf.scenario_active && g_disp.perf.frames > 0ULL) {
+        ca_perf_emit_line_locked();
+    }
+    if (strcmp(name, "end") == 0 || strcmp(name, "flush") == 0) {
+        g_disp.perf.scenario_active = 0;
+        g_disp.perf.scenario[0] = '\0';
+        ca_publish_stats_snapshot_locked();
+        fprintf(stderr, "NEON-CA perf-reset scenario=%s\n", name);
+        fflush(stderr);
+        pthread_mutex_unlock(&g_ca_lock);
+        return;
+    }
+    ca_perf_counters_reset(&g_disp.perf, name);
+    ca_publish_stats_snapshot_locked();
+    fprintf(stderr, "NEON-CA perf-reset scenario=%s\n", g_disp.perf.scenario);
+    fflush(stderr);
+    pthread_mutex_unlock(&g_ca_lock);
+}
+
+static void ca_perf_handle_reset_trigger(void) {
+    static struct timespec s_last_poll = {0, 0};
+    int triggered = (g_perf_reset_pending != 0);
+    if (!triggered) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (ca_timespec_diff_us(s_last_poll, now) < 50000ULL)
+            return;
+        s_last_poll = now;
+        if (access(EDEN_PERF_RESET_TRIGGER_PATH, F_OK) != 0)
+            return;
+    }
+    g_perf_reset_pending = 0;
+    char buf[CA_PERF_SCENARIO_MAX];
+    buf[0] = '\0';
+    int fd = open(EDEN_PERF_RESET_TRIGGER_PATH, O_RDONLY);
+    if (fd >= 0) {
+        ssize_t n = read(fd, buf, sizeof(buf) - 1u);
+        close(fd);
+        (void)unlink(EDEN_PERF_RESET_TRIGGER_PATH);
+        if (n > 0)
+            buf[n] = '\0';
+    } else if (!triggered) {
+        return;
+    }
+    ca_perf_reset_scenario(buf[0] != '\0' ? buf : "unnamed");
 }
 
 void ca_render_server_record_teardown_us(uint64_t us) {
@@ -2981,162 +2980,211 @@ void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out) {
     out->active_surfaces = ss.active_surfaces;
 }
 
+static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca_clip dirty,
+                                            const ca_window_snapshot_t *win,
+                                            const ca_desktop_snapshot_t *desk,
+                                            const struct ca_chrome_lut *lut) {
+    if (win->menubar_extra)
+        return;
+    int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
+                        win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+    int has_shadow =
+        (win->titled || has_backdrop ||
+         (win->shadow_custom && win->shadow_std_dev > 0.0f && win->shadow_density > 0.0f));
+    ca_dirty_rect_t wb;
+    ca_window_visual_bounds_ex(win->x, win->y, win->w, win->h, win->titled, has_shadow, &wb);
+    struct ca_clip wclip = clip_intersect(dirty, (struct ca_clip){wb.x0, wb.y0, wb.x1, wb.y1});
+    if (wclip.x0 >= wclip.x1 || wclip.y0 >= wclip.y1)
+        return;
+
+    sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+    int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
+    int32_t fx = win->x;
+    int32_t fy = win->titled ? (win->y - tb_h) : win->y;
+    int32_t fw = win->w;
+    int32_t fh = win->titled ? (win->h + tb_h) : win->h;
+    float cr = sl_backdrop_resolve_corner_radius(
+        win->backdrop_material, win->backdrop_corner_radius, win->titled, g_disp.backing_scale);
+    cr = ca_resolve_window_corner_radius_px(
+        cr, win->backdrop_corner_radius, win->titled, win->menubar_extra, win->level, win->w,
+        win->h, g_disp.width, g_disp.height, desk ? desk->theme_family : SL_HARMONY_THEME_MODERN,
+        g_disp.backing_scale);
+    int eff_dark = (win->backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT)  ? 0
+                   : (win->backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK) ? 1
+                                                                               : desk->dark_mode;
+
+    uint64_t avg_frame_us = ca_perf_counters_avg_us(&g_disp.perf);
+    int interactive_op = (win->dragging || win->resizing);
+
+    /* Adaptive fast shadow during active drag/resize at 2x HiDPI (or x86_64 TCG):
+     * uses O(border) 9-slice LUT shadow while dragging to keep 2560x1600 frames
+     * under 16.67ms (60Hz), then repaints full two-layer SDF shadow at rest. */
+    int tcg_fast =
+        (interactive_op && (g_disp.backing_scale >= 1.5f || g_disp.perf.last_us > 12000ULL ||
+                            (g_disp.perf.frames >= 3ULL && avg_frame_us > 12000ULL)));
+
+    /* A. Real separable backdrop blur + vibrancy + Light/Dark glass tint
+     *    (applied BEFORE this window's own drop shadow so the padded blur
+     *    ROI samples clean unshadowed background with zero self-shadow bleed). */
+    if (has_backdrop) {
+        if (tcg_fast) {
+            struct ca_clip bclip =
+                clip_intersect(dirty, (struct ca_clip){fx, fy, fx + fw, fy + fh});
+            if (bclip.x0 < bclip.x1 && bclip.y0 < bclip.y1) {
+                uint32_t tr = eff_dark ? 0x1Fu : 0xF3u;
+                uint32_t tg = eff_dark ? 0x1Du : 0xEFu;
+                uint32_t tb = eff_dark ? 0x1Au : 0xE6u;
+                uint32_t ta = (uint32_t)(0.92f * win->alpha * 255.0f);
+                if (ta > 255u)
+                    ta = 255u;
+                int32_t bw = bclip.x1 - bclip.x0;
+                for (int y = bclip.y0; y < bclip.y1; y++) {
+                    uint32_t *drow = (uint32_t *)(base + (size_t)y * bpr) + bclip.x0;
+                    ca_blend_straight_solid_span_bgra(drow, bw, tr, tg, tb, ta);
+                }
+            }
+        } else {
+            apply_backdrop_fast_or_blur_bgra(
+                base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, win->wid, fx, fy, fw, fh,
+                win->backdrop_material, eff_dark, win->backdrop_blur_radius, cr,
+                win->backdrop_tint_opacity, win->alpha, g_disp.backing_scale);
+        }
+    }
+
+    /* B. Genuine two-layer soft drop shadow (masked strictly outside contour).
+     * Uses 1D-decomposed NEON/SWAR ca_draw_two_layer_shadow_bgra for bit-exact
+     * output at ~10-30x lower CPU cost on horizontal/vertical shadow bands. */
+    int slow_sw_shadow =
+        ca_should_use_fast_sw_shadow(interactive_op, g_disp.backing_scale, g_disp.perf.last_us,
+                                     avg_frame_us, g_disp.perf.frames);
+    if (has_shadow) {
+        if (slow_sw_shadow) {
+            draw_9slice_shadow_bgra(base, (uint32_t)bpr, dirty, fx, fy, fw, fh, win->focused, lut);
+        } else {
+            ca_dirty_rect_t dr = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+            ca_draw_two_layer_shadow_bgra(
+                base, g_disp.width, g_disp.height, (uint32_t)bpr, dr, fx, fy, fw, fh, cr,
+                win->focused, win->shadow_custom, win->shadow_std_dev, win->shadow_density,
+                win->shadow_offset_x, win->shadow_offset_y, win->alpha, g_disp.backing_scale);
+        }
+    }
+
+    /* C. Window titlebar chrome (for titled windows) */
+    if (win->titled)
+        draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, win, eff_dark, desk, lut);
+
+    /* D. Window backing IOSurface with smooth AA SDF rounded corner clipping.
+     * For Alacritty (whose AppKit NSThemeFrame draws a 32pt client titlebar
+     * inside its IOSurface), crop the top 32pt so only the single crisp
+     * server-side Harmony titlebar is shown without stretching or double chrome. */
+    struct ca_clip wr = {win->x, win->y, win->x + win->w, win->y + win->h};
+    struct ca_clip clip = clip_intersect(dirty, wr);
+    if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
+        int32_t crop_top = 0;
+        int32_t crop_bot = 0;
+        int32_t surf_h = win->h;
+        if (win->surface != NULL)
+            surf_h = (int32_t)IOSurfaceGetHeight(win->surface);
+        ca_alacritty_surface_crop(win->titled, surf_h, win->title, g_disp.backing_scale, &crop_top,
+                                  &crop_bot);
+        int force_opaque = ca_window_should_force_opaque(win->opaque, has_backdrop);
+        if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
+            if (force_opaque) {
+                blit_iosurface_rounded_cropped_opaque_bgra(
+                    base, (uint32_t)bpr, clip, win->x, win->y, win->w, win->h, win->surface,
+                    win->alpha, cr, win->titled ? 0 : 1, 1, crop_top, crop_bot);
+            } else {
+                blit_iosurface_rounded_cropped_premul_bgra(
+                    base, (uint32_t)bpr, clip, win->x, win->y, win->w, win->h, win->surface,
+                    win->alpha, cr, win->titled ? 0 : 1, 1, crop_top, crop_bot);
+            }
+        } else {
+            blit_iosurface_ref_ex_bgra(base, (uint32_t)bpr, clip, win->x, win->y, win->w, win->h,
+                                       win->surface, win->alpha, force_opaque);
+        }
+    }
+
+    /* E. Crisp 1px specular inner rim + subtle outer hairline (skip when dirty
+     * lies strictly inside the window interior where no rim pixels exist). */
+    if (has_backdrop || win->titled) {
+        int32_t rpad = (g_disp.backing_scale >= 1.5f) ? 6 : 5;
+        int32_t cr_i = (int32_t)ceilf(cr) + rpad;
+        int strictly_interior = (dirty.x0 >= fx + rpad && dirty.x1 <= fx + fw - rpad &&
+                                 dirty.y0 >= fy + cr_i && dirty.y1 <= fy + fh - cr_i);
+        if (!strictly_interior) {
+            sl_draw_specular_rim_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty,
+                                      fx, fy, fw, fh, cr, eff_dark, win->focused, win->alpha,
+                                      g_disp.backing_scale);
+        }
+    }
+}
+
 static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_clip dirty,
                                          const ca_window_snapshot_t *wins, size_t nwins,
                                          const ca_desktop_snapshot_t *desk,
                                          const struct ca_chrome_lut *lut) {
-    /* 1. Wallpaper strictly inside dirty rect */
-    draw_desktop_wallpaper_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty);
-
-    /* 2. Z-ordered windows intersecting dirty rect (excluding menubar extras) */
-    sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
-    for (size_t i = 0; i < nwins; i++) {
-        if (wins[i].menubar_extra)
+    /* P1-LIVE-67: Conservative front-to-back opaque occlusion culling.
+     * Find the highest-Z opaque window whose safe interior (excluding rounded
+     * corner bands and 1px edges) intersects dirty, and skip wallpaper + buried
+     * windows inside that occluded interior with bit-for-bit identical output. */
+    ca_dirty_rect_t exposed[4];
+    int nexposed = 1;
+    exposed[0] = (ca_dirty_rect_t){dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+    size_t occ_idx = 0;
+    int has_occ = 0;
+    for (size_t rev = nwins; rev > 0; rev--) {
+        size_t i = rev - 1;
+        if (wins[i].menubar_extra || wins[i].surface == NULL)
             continue;
         int has_backdrop = (wins[i].backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                             wins[i].backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
-        int has_shadow = (wins[i].titled || has_backdrop ||
-                          (wins[i].shadow_custom && wins[i].shadow_std_dev > 0.0f &&
-                           wins[i].shadow_density > 0.0f));
-        ca_dirty_rect_t wb;
-        ca_window_visual_bounds_ex(wins[i].x, wins[i].y, wins[i].w, wins[i].h, wins[i].titled,
-                                   has_shadow, &wb);
-        struct ca_clip wclip = clip_intersect(dirty, (struct ca_clip){wb.x0, wb.y0, wb.x1, wb.y1});
-        if (wclip.x0 >= wclip.x1 || wclip.y0 >= wclip.y1)
-            continue;
-
-        int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
-        int32_t fx = wins[i].x;
-        int32_t fy = wins[i].titled ? (wins[i].y - tb_h) : wins[i].y;
-        int32_t fw = wins[i].w;
-        int32_t fh = wins[i].titled ? (wins[i].h + tb_h) : wins[i].h;
         float cr = sl_backdrop_resolve_corner_radius(wins[i].backdrop_material,
                                                      wins[i].backdrop_corner_radius, wins[i].titled,
                                                      g_disp.backing_scale);
-        int eff_dark = (wins[i].backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT) ? 0
-                       : (wins[i].backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK)
-                           ? 1
-                           : desk->dark_mode;
+        cr = ca_resolve_window_corner_radius_px(
+            cr, wins[i].backdrop_corner_radius, wins[i].titled, wins[i].menubar_extra,
+            wins[i].level, wins[i].w, wins[i].h, g_disp.width, g_disp.height,
+            desk ? desk->theme_family : SL_HARMONY_THEME_MODERN, g_disp.backing_scale);
+        ca_dirty_rect_t safe_occ;
+        if (!ca_window_safe_opaque_rect(wins[i].x, wins[i].y, wins[i].w, wins[i].h, wins[i].opaque,
+                                        has_backdrop, wins[i].alpha, wins[i].menubar_extra, 1, cr,
+                                        wins[i].titled ? 0 : 1, 1, &safe_occ))
+            continue;
+        int32_t ix0 = (dirty.x0 > safe_occ.x0) ? dirty.x0 : safe_occ.x0;
+        int32_t iy0 = (dirty.y0 > safe_occ.y0) ? dirty.y0 : safe_occ.y0;
+        int32_t ix1 = (dirty.x1 < safe_occ.x1) ? dirty.x1 : safe_occ.x1;
+        int32_t iy1 = (dirty.y1 < safe_occ.y1) ? dirty.y1 : safe_occ.y1;
+        if (ix0 < ix1 && iy0 < iy1) {
+            nexposed = ca_rect_subtract(exposed[0], safe_occ, exposed);
+            occ_idx = i;
+            has_occ = 1;
+            break;
+        }
+    }
 
-        uint64_t avg_frame_us =
-            (g_disp.perf_frames > 0) ? (g_disp.perf_total_us / g_disp.perf_frames) : 0ULL;
-        int interactive_op = (wins[i].dragging || wins[i].resizing);
+    /* 1. Wallpaper strictly inside exposed (non-occluded) strips of dirty rect */
+    for (int e = 0; e < nexposed; e++) {
+        struct ca_clip ec = {exposed[e].x0, exposed[e].y0, exposed[e].x1, exposed[e].y1};
+        draw_desktop_wallpaper_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, ec);
+    }
 
-        /* Adaptive fast shadow during active drag/resize at 2x HiDPI (or x86_64 TCG):
-         * uses O(border) 9-slice LUT shadow while dragging to keep 2560x1600 frames
-         * under 16.67ms (60Hz), then repaints full two-layer SDF shadow at rest. */
-        int tcg_fast =
-            (interactive_op && (g_disp.backing_scale >= 1.5f || g_disp.perf_last_us > 12000ULL ||
-                                (g_disp.perf_frames >= 3ULL && avg_frame_us > 12000ULL)));
-
-        /* A. Real separable backdrop blur + vibrancy + Light/Dark glass tint
-         *    (applied BEFORE this window's own drop shadow so the padded blur
-         *    ROI samples clean unshadowed background with zero self-shadow bleed). */
-        if (has_backdrop) {
-            if (tcg_fast) {
-                struct ca_clip bclip =
-                    clip_intersect(dirty, (struct ca_clip){fx, fy, fx + fw, fy + fh});
-                if (bclip.x0 < bclip.x1 && bclip.y0 < bclip.y1) {
-                    uint8_t tr = eff_dark ? 0x1F : 0xF3;
-                    uint8_t tg = eff_dark ? 0x1D : 0xEF;
-                    uint8_t tb = eff_dark ? 0x1A : 0xE6;
-                    uint32_t ta = (uint32_t)(0.92f * wins[i].alpha * 255.0f);
-                    if (ta > 255u)
-                        ta = 255u;
-                    uint32_t ia = 255u - ta;
-                    for (int y = bclip.y0; y < bclip.y1; y++) {
-                        uint8_t *row = base + (size_t)y * bpr + (size_t)bclip.x0 * 4u;
-                        for (int x = bclip.x0; x < bclip.x1; x++, row += 4) {
-                            row[0] = (uint8_t)((tb * ta + row[0] * ia + 127u) / 255u);
-                            row[1] = (uint8_t)((tg * ta + row[1] * ia + 127u) / 255u);
-                            row[2] = (uint8_t)((tr * ta + row[2] * ia + 127u) / 255u);
-                            row[3] = 255u;
-                        }
-                    }
+    /* 2. Z-ordered windows intersecting dirty rect (excluding menubar extras) */
+    if (has_occ) {
+        if (nexposed > 0) {
+            for (size_t i = 0; i < occ_idx; i++) {
+                for (int e = 0; e < nexposed; e++) {
+                    struct ca_clip ec = {exposed[e].x0, exposed[e].y0, exposed[e].x1,
+                                         exposed[e].y1};
+                    composite_window_in_clip_locked(base, bpr, ec, &wins[i], desk, lut);
                 }
-            } else {
-                sl_backdrop_apply_bgra(
-                    base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty, wins[i].wid, fx, fy,
-                    fw, fh, wins[i].backdrop_material, eff_dark, wins[i].backdrop_blur_radius, cr,
-                    wins[i].backdrop_tint_opacity, wins[i].alpha, g_disp.backing_scale);
             }
         }
-
-        /* B. Genuine two-layer soft drop shadow (masked strictly outside contour).
-         * Under slow software emulation (e.g. amd64 TCG where frames exceed 40-50ms),
-         * fall back to the O(border) 9-slice LUT shadow so hover/tooltip updates
-         * stay responsive without starving Mach IPC replies. */
-        int slow_sw_shadow =
-            ca_should_use_fast_sw_shadow(interactive_op, g_disp.backing_scale, g_disp.perf_last_us,
-                                         avg_frame_us, g_disp.perf_frames);
-        if (has_shadow) {
-            if (slow_sw_shadow) {
-                draw_9slice_shadow_bgra(base, (uint32_t)bpr, dirty, fx, fy, fw, fh, wins[i].focused,
-                                        lut);
-            } else {
-                sl_shadow_params_t sp;
-                sp.focused = wins[i].focused;
-                sp.custom = wins[i].shadow_custom;
-                sp.std_dev = wins[i].shadow_std_dev;
-                sp.density = wins[i].shadow_density;
-                sp.offset_x = wins[i].shadow_offset_x;
-                sp.offset_y = wins[i].shadow_offset_y;
-                sp.flags = wins[i].shadow_flags;
-                sl_draw_two_layer_shadow_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr,
-                                              sl_dirty, fx, fy, fw, fh, cr, &sp, wins[i].alpha,
-                                              g_disp.backing_scale);
-            }
+        for (size_t i = occ_idx; i < nwins; i++) {
+            composite_window_in_clip_locked(base, bpr, dirty, &wins[i], desk, lut);
         }
-
-        /* C. Window titlebar chrome (for titled windows) */
-        if (wins[i].titled)
-            draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, &wins[i], eff_dark, desk, lut);
-
-        /* D. Window backing IOSurface with smooth AA SDF rounded corner clipping.
-         * For Alacritty (whose AppKit NSThemeFrame draws a 32pt client titlebar
-         * inside its IOSurface), crop the top 32pt so only the single crisp
-         * server-side Harmony titlebar is shown without stretching or double chrome. */
-        struct ca_clip wr = {wins[i].x, wins[i].y, wins[i].x + wins[i].w, wins[i].y + wins[i].h};
-        struct ca_clip clip = clip_intersect(dirty, wr);
-        if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
-            int32_t crop_top = 0;
-            int32_t crop_bot = 0;
-            int32_t surf_h = wins[i].h;
-            if (wins[i].surface != NULL)
-                surf_h = (int32_t)IOSurfaceGetHeight(wins[i].surface);
-            ca_alacritty_surface_crop(wins[i].titled, surf_h, wins[i].title, g_disp.backing_scale,
-                                      &crop_top, &crop_bot);
-            int force_opaque = ca_window_should_force_opaque(wins[i].opaque, has_backdrop);
-            if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
-                if (force_opaque) {
-                    blit_iosurface_rounded_cropped_opaque_bgra(
-                        base, (uint32_t)bpr, clip, wins[i].x, wins[i].y, wins[i].w, wins[i].h,
-                        wins[i].surface, wins[i].alpha, cr, wins[i].titled ? 0 : 1, 1, crop_top,
-                        crop_bot);
-                } else {
-                    extern void sl_blit_iosurface_rounded_cropped_bgra(
-                        uint8_t *dst_base, uint32_t dst_stride, sl_clip_rect_t clip, int32_t rx0,
-                        int32_t ry0, int32_t rw, int32_t rh, IOSurfaceRef src, float opacity,
-                        float corner_radius, int clip_top_corners, int clip_bottom_corners,
-                        int32_t crop_top_px, int32_t crop_bottom_px);
-                    sl_clip_rect_t sc = {clip.x0, clip.y0, clip.x1, clip.y1};
-                    sl_blit_iosurface_rounded_cropped_bgra(
-                        base, (uint32_t)bpr, sc, wins[i].x, wins[i].y, wins[i].w, wins[i].h,
-                        wins[i].surface, wins[i].alpha, cr, wins[i].titled ? 0 : 1, 1, crop_top,
-                        crop_bot);
-                }
-            } else {
-                blit_iosurface_ref_ex_bgra(base, (uint32_t)bpr, clip, wins[i].x, wins[i].y,
-                                           wins[i].w, wins[i].h, wins[i].surface, wins[i].alpha,
-                                           force_opaque);
-            }
-        }
-
-        /* E. Crisp 1px specular inner rim + subtle outer hairline */
-        if (has_backdrop || wins[i].titled) {
-            sl_draw_specular_rim_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty,
-                                      fx, fy, fw, fh, cr, eff_dark, wins[i].focused, wins[i].alpha,
-                                      g_disp.backing_scale);
+    } else {
+        for (size_t i = 0; i < nwins; i++) {
+            composite_window_in_clip_locked(base, bpr, dirty, &wins[i], desk, lut);
         }
     }
 
@@ -3202,6 +3250,7 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
 
 int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_crc,
                                      uint32_t *out_disp_w, uint32_t *out_disp_h) {
+    ca_perf_handle_reset_trigger();
     int valid = 0;
     int full_dmg = 0;
     int nrects = 0;
@@ -3255,13 +3304,17 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     uint32_t flushed_rects = 0;
     int total_dirty_w = 0, total_dirty_h = 0;
 
+    struct timespec t_lock_req, t_start, t_comp_end, t_end;
+    clock_gettime(CLOCK_MONOTONIC, &t_lock_req);
     pthread_mutex_lock(&g_ca_lock);
+    clock_gettime(CLOCK_MONOTONIC, &t_start);
+    uint64_t lock_wait_us = ca_timespec_diff_us(t_lock_req, t_start);
     g_disp.last_dark_mode = desk.dark_mode;
     if (!g_disp.available || g_disp.comp_surface == NULL)
         ca_display_probe_locked();
 
-    struct timespec t_start, t_end;
     clock_gettime(CLOCK_MONOTONIC, &t_start);
+    t_comp_end = t_start;
     if (g_disp.available && g_disp.comp_surface != NULL) {
         const struct ca_chrome_lut *lut = get_chrome_lut(g_disp.backing_scale);
         struct ca_clip full = {0, 0, (int)g_disp.width, (int)g_disp.height};
@@ -3274,7 +3327,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
         if (full_dmg || nrects <= 0) {
             clips[0] = full;
             nclips = 1;
-            g_disp.perf_full_flushes++;
+            g_disp.perf.full_flushes++;
         } else {
             for (int i = 0; i < nrects; i++) {
                 struct ca_clip c = clip_intersect(
@@ -3298,20 +3351,24 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
             }
         }
         if (nclips > 0) {
-            /* P8-PERF-3: Single-copy direct /dev/fb present on 32bpp scanout.
-             * Only mirror into comp_surface (IOSurface) when capture_clients > 0. */
+            /* P1-LIVE-67 / P8-PERF-3: Composite into cached RAM (comp_surface) to avoid
+             * uncached/WC VRAM read-modify-writes during backdrop blur, shadows, rims,
+             * and alpha blends, then stream ONLY dirty rects write-only to /dev/fb. */
             int use_direct_fb = (g_disp.depth == 32 && g_disp.fb_map != NULL);
             uint8_t *base = NULL;
             size_t bpr = 0;
             int locked_comp = 0;
-            if (use_direct_fb) {
-                base = g_disp.fb_map;
-                bpr = g_disp.stride;
-            } else if (g_disp.comp_surface != NULL &&
-                       IOSurfaceLock(g_disp.comp_surface, 0, NULL) == KERN_SUCCESS) {
+            int composited_in_ram = 0;
+            if (g_disp.comp_surface != NULL &&
+                IOSurfaceLock(g_disp.comp_surface, 0, NULL) == KERN_SUCCESS) {
                 base = (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
                 bpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
                 locked_comp = 1;
+                composited_in_ram = (base != NULL);
+            }
+            if (base == NULL && use_direct_fb) {
+                base = g_disp.fb_map;
+                bpr = g_disp.stride;
             }
             if (base != NULL) {
                 int vk_used = 0;
@@ -3403,6 +3460,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                         }
                     }
                 }
+                clock_gettime(CLOCK_MONOTONIC, &t_comp_end);
                 if (use_direct_fb) {
                     int touched_top_left = 0;
                     for (int i = 0; i < nclips; i++) {
@@ -3416,6 +3474,22 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                             total_dirty_h = h_i;
                         if (clips[i].x0 < 64 && clips[i].y0 < 64)
                             touched_top_left = 1;
+                        if (composited_in_ram) {
+                            if (clips[i].x0 == 0 && clips[i].x1 == (int)g_disp.width &&
+                                bpr == g_disp.stride) {
+                                size_t y_off = (size_t)clips[i].y0 * g_disp.stride;
+                                size_t bytes = (size_t)h_i * g_disp.stride;
+                                ca_fb_copy_row(g_disp.fb_map + y_off, base + y_off, bytes);
+                            } else {
+                                size_t x_off = (size_t)clips[i].x0 * 4u;
+                                size_t row_bytes = (size_t)w_i * 4u;
+                                for (int y = clips[i].y0; y < clips[i].y1; y++) {
+                                    ca_fb_copy_row(g_disp.fb_map + (size_t)y * g_disp.stride +
+                                                       x_off,
+                                                   base + (size_t)y * bpr + x_off, row_bytes);
+                                }
+                            }
+                        }
                         virtiogpu_flush_rect_locked(clips[i].x0, clips[i].y0, w_i, h_i);
                         presented = 1;
                         flushed_rects++;
@@ -3424,38 +3498,15 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                         vblank_publish_present_locked();
                         crc = g_disp.last_frame_crc;
                         if (out_crc != NULL || g_disp.present_seq == 0 || touched_top_left) {
-                            crc = fb_checksum(g_disp.fb_map, g_disp.width, g_disp.height,
-                                              g_disp.depth, g_disp.stride);
+                            crc = fb_checksum(base, g_disp.width, g_disp.height, g_disp.depth,
+                                              (uint32_t)bpr);
                         }
                         g_disp.present_seq++;
                         g_disp.last_frame_crc = crc;
-                        /* Mirror dirty rects to comp_surface ONLY when capture clients are active */
-                        if (g_disp.capture_clients > 0 && g_disp.comp_surface != NULL &&
-                            IOSurfaceLock(g_disp.comp_surface, 0, NULL) == KERN_SUCCESS) {
-                            uint8_t *cbase =
-                                (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
-                            size_t cbpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
-                            size_t cw = IOSurfaceGetWidth(g_disp.comp_surface);
-                            size_t ch = IOSurfaceGetHeight(g_disp.comp_surface);
-                            if (cbase != NULL) {
-                                for (int i = 0; i < nclips; i++) {
-                                    int x0 = clips[i].x0;
-                                    int y0 = clips[i].y0;
-                                    int x1 = clips[i].x1 < (int)cw ? clips[i].x1 : (int)cw;
-                                    int y1 = clips[i].y1 < (int)ch ? clips[i].y1 : (int)ch;
-                                    if (x0 >= x1 || y0 >= y1)
-                                        continue;
-                                    size_t row_bytes = (size_t)(x1 - x0) * 4u;
-                                    size_t x_off = (size_t)x0 * 4u;
-                                    for (int y = y0; y < y1; y++) {
-                                        memcpy(cbase + (size_t)y * cbpr + x_off,
-                                               g_disp.fb_map + (size_t)y * g_disp.stride + x_off,
-                                               row_bytes);
-                                    }
-                                }
-                            }
-                            IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
-                        }
+                    }
+                    if (locked_comp) {
+                        IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
+                        locked_comp = 0;
                     }
                 } else {
                     if (locked_comp)
@@ -3483,48 +3534,15 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     }
     if (presented) {
         clock_gettime(CLOCK_MONOTONIC, &t_end);
-        uint64_t dt_us = (uint64_t)((t_end.tv_sec - t_start.tv_sec) * 1000000LL +
-                                    (t_end.tv_nsec - t_start.tv_nsec) / 1000LL);
-        g_disp.perf_frames++;
+        uint64_t dt_us = ca_timespec_diff_us(t_start, t_end);
+        uint64_t comp_us = ca_timespec_diff_us(t_start, t_comp_end);
+        uint64_t fb_present_us = ca_timespec_diff_us(t_comp_end, t_end);
         if (desk.min_anim_active)
             g_disp.perf_anim_frames++;
-        g_disp.perf_last_us = dt_us;
-        g_disp.perf_total_us += dt_us;
-        if (dt_us > g_disp.perf_max_us)
-            g_disp.perf_max_us = dt_us;
-        if (g_disp.perf_frames > 1) {
-            g_disp.perf_ring_us[g_disp.perf_ring_idx] = dt_us;
-            g_disp.perf_ring_idx = (g_disp.perf_ring_idx + 1u) & 511u;
-            if (g_disp.perf_ring_count < 512u)
-                g_disp.perf_ring_count++;
-        }
-        g_disp.perf_last_dirty_rects = flushed_rects;
-        if (flushed_rects > g_disp.perf_max_dirty_rects)
-            g_disp.perf_max_dirty_rects = flushed_rects;
-        g_disp.perf_total_dirty_rects += flushed_rects;
-        int is_small_dirty = (total_dirty_w <= 128 && total_dirty_h <= 128);
-        if (is_small_dirty) {
-            g_disp.perf_cursor_frames++;
-            g_disp.perf_cursor_total_us += dt_us;
-        }
-        if (g_disp.perf_frames == 5 || (g_disp.perf_frames % 30) == 0) {
-            uint64_t avg_us = g_disp.perf_total_us / g_disp.perf_frames;
-            uint64_t p99_us = compute_p99_us_locked();
-            uint64_t cavg_us = g_disp.perf_cursor_frames
-                                   ? (g_disp.perf_cursor_total_us / g_disp.perf_cursor_frames)
-                                   : 0;
-            fprintf(stderr,
-                    "NEON-CA perf frames=%llu avg_us=%llu p99_us=%llu max_us=%llu rects=%u "
-                    "max_rects=%u full=%llu cursor_avg_us=%llu last_dirty=%dx%d backend=%s "
-                    "hw_cursor_moves=%llu blur_buf_bytes=%zu\n",
-                    (unsigned long long)g_disp.perf_frames, (unsigned long long)avg_us,
-                    (unsigned long long)p99_us, (unsigned long long)g_disp.perf_max_us,
-                    flushed_rects, g_disp.perf_max_dirty_rects,
-                    (unsigned long long)g_disp.perf_full_flushes, (unsigned long long)cavg_us,
-                    total_dirty_w, total_dirty_h, sl_vk_comp_backend_name(),
-                    (unsigned long long)g_disp.hw_cursor_moves,
-                    sl_vk_comp_is_active() ? sl_vk_comp_blur_buffer_bytes()
-                                           : sl_backdrop_blur_buffer_bytes());
+        ca_perf_counters_record_frame(&g_disp.perf, dt_us, lock_wait_us, comp_us, fb_present_us,
+                                      flushed_rects, total_dirty_w, total_dirty_h);
+        if (g_disp.perf.frames == 5ULL || (g_disp.perf.frames % 15ULL) == 0ULL) {
+            ca_perf_emit_line_locked();
         }
     }
     if (out_present_seq != NULL)
@@ -3570,6 +3588,7 @@ void ca_render_server_run_compositor_loop(void) {
     uint64_t next_deadline = 0;
 
     for (;;) {
+        ca_perf_handle_reset_trigger();
         int anim_more = sls_step_animations_vblank();
         if (anim_more || ca_damage_has_pending()) {
             uint64_t now = mach_absolute_time();
