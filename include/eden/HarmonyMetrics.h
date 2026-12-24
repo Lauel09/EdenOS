@@ -154,6 +154,26 @@ static inline double hm_dock_icon_size_pt(double screen_w_pt, size_t item_count)
     return floor(avail_per_item);
 }
 
+#define HM_ROUNDED_CORNER_MAX_LEVEL 20
+
+/* Shared rounded-corner eligibility predicate for both AppKit (NSThemeFrame /
+ * NSWindow) and SkyLightServer (ca_resolve_window_corner_radius_px):
+ * titled, non-borderless windows below level 20 that do not cover the whole display. */
+static inline int hm_window_should_round_corners(int is_titled, int is_borderless, int32_t level,
+                                                 double win_w, double win_h, double disp_w,
+                                                 double disp_h) {
+    if (!is_titled || is_borderless) {
+        return 0;
+    }
+    if (level >= HM_ROUNDED_CORNER_MAX_LEVEL) {
+        return 0;
+    }
+    if (disp_w > 0.0 && disp_h > 0.0 && win_w >= disp_w && win_h >= disp_h) {
+        return 0;
+    }
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

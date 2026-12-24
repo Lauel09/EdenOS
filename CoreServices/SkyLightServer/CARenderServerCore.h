@@ -1939,9 +1939,16 @@ static inline float ca_resolve_window_corner_radius_px(float base_cr, float corn
                                                        int32_t w, int32_t h, uint32_t disp_w,
                                                        uint32_t disp_h, uint32_t theme_family,
                                                        float backing_scale) {
-    if (menubar_extra != 0 || level >= 20)
+    if (menubar_extra != 0)
         return 0.0f;
-    if (disp_w > 0u && disp_h > 0u && w >= (int32_t)disp_w && h >= (int32_t)disp_h)
+    int is_borderless =
+        (corner_override >= 0.0f && corner_override <= 0.5f && base_cr <= 0.5f) ? 1 : 0;
+    int is_titled = (titled != 0 || corner_override > 0.5f || base_cr > 0.5f ||
+                     (corner_override < 0.0f && w >= WM_MIN_WIN_W && h >= WM_MIN_WIN_H))
+                        ? 1
+                        : 0;
+    if (!hm_window_should_round_corners(is_titled, is_borderless, level, (double)w, (double)h,
+                                        (double)disp_w, (double)disp_h))
         return 0.0f;
     if (corner_override >= 0.0f)
         return base_cr;

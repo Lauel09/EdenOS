@@ -25,6 +25,7 @@
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindow-Private.h>
+#import <AppKit/NSScreen.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
@@ -46,7 +47,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
 // ABI-preserved constants; dynamic Harmony metrics are queried from CoreUI at draw time.
 const float NSWindowTitleHeight = HM_CSD_TITLEBAR_HEIGHT_PT;
 const float NSWindowEdgePad = 2;
-const float NSWindowCornerRadius = 8;
+const float NSWindowCornerRadius = HM_CORNER_RADIUS_WINDOW_PT;
 const float NSWindowControlDiameter = 14;
 const float NSWindowControlSpacing = 10;
 
@@ -312,11 +313,29 @@ static const char kEdenThemeFrameControlPressedKey = 0;
         O2ContextFillRect(_context, NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
                                                _frame.size.width, (CGFloat)fmax(borderW, 1.0)));
     } else {
-        /* Harmony opaque titlebar surface with rounded top corners */
-        O2ContextSaveGState(_context);
-        O2ContextBeginPath(_context);
-        _harmonyAddRoundedRect(_context, _frame, (CGFloat)winRadius);
-        O2ContextClip(_context);
+        NSScreen *scr = [window screen];
+        if (scr == nil)
+            scr = [NSScreen mainScreen];
+        NSRect scrFrame = (scr != nil) ? [scr frame] : NSZeroRect;
+        NSUInteger styleMask = [window styleMask];
+        BOOL roundCorners = hm_window_should_round_corners(
+            (styleMask & NSTitledWindowMask) != 0,
+            styleMask == NSBorderlessWindowMask,
+            (int32_t)[window level],
+            (double)_frame.size.width,
+            (double)_frame.size.height,
+            (double)scrFrame.size.width,
+            (double)scrFrame.size.height) != 0;
+
+        if (roundCorners) {
+            /* Clear titlebar strip first so pixels outside the rounded top corners
+             * remain premultiplied 0x00000000 (transparent) over the wallpaper. */
+            O2ContextClearRect(_context, titleBarRect);
+            O2ContextSaveGState(_context);
+            O2ContextBeginPath(_context);
+            _harmonyAddRoundedRect(_context, _frame, (CGFloat)winRadius);
+            O2ContextClip(_context);
+        }
 
         O2ContextSetRGBFillColor(_context, tbR, tbG, tbB, tbA);
         O2ContextFillRect(_context, titleBarRect);
@@ -335,7 +354,10 @@ static const char kEdenThemeFrameControlPressedKey = 0;
         O2ContextSetRGBFillColor(_context, sepR, sepG, sepB, sepA);
         O2ContextFillRect(_context, NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
                                                _frame.size.width, (CGFloat)fmax(borderW, 1.0)));
-        O2ContextRestoreGState(_context);
+
+        if (roundCorners) {
+            O2ContextRestoreGState(_context);
+        }
     }
 
     /* EdenOS Harmony Geometric Window Controls (16x16pt rounded squares) */

@@ -329,3 +329,5 @@ tier1 | APPKIT-nscell-title-alignment | arm64 | sh tools/tests/HB-APPKIT-nscell-
 tier1 | DOCK-reopen-event | arm64 | sh tools/tests/HB-DOCK-reopen-event-gate.sh --arch {ARCH}
 tier1 | APPKIT-nsgradient-angle | arm64 | sh tools/tests/HB-APPKIT-nsgradient-angle-gate.sh --arch {ARCH}
 tier1 | SKYLIGHT-resize-position | arm64 | sh tools/tests/HB-SKYLIGHT-resize-position-gate.sh --arch {ARCH}
+tier1 | APPKIT-titlebar-corners | arm64 | sh tools/tests/HB-APPKIT-titlebar-corners-gate.sh --arch {ARCH}
+tier1 | SKYLIGHT-window-corner-alpha | arm64 | sh tools/tests/HB-SKYLIGHT-window-corner-alpha-gate.sh --arch {ARCH}
