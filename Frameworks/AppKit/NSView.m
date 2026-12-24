@@ -52,6 +52,8 @@ NSString * const NSTextInputContextKeyboardSelectionDidChangeNotification = @"NS
 -(CGAffineTransform)transformToWindow;
 -(CGAffineTransform)transformToLayer;
 -(void)_trackingAreasChanged;
+-(void)_edenRemoveConstraintsReferencingSubtreeFromAncestors:(NSView *)oldSuperview;
+-(void)_edenCleanupAutoLayoutOnDealloc;
 @end
 
 @protocol NSTextInputClient
@@ -209,6 +211,7 @@ static BOOL NSViewLayersEnabled=YES;
 
     // Do this first?
     [self _unbindAllBindings];
+    [self _edenCleanupAutoLayoutOnDealloc];
 
    _window=nil;
    [_menu release];
@@ -1338,6 +1341,7 @@ static const char kNSViewInputContextKey = 0;
    NSWindow *window=[self window];
 
    [self _deepResignFirstResponder];
+   [self _edenRemoveConstraintsReferencingSubtreeFromAncestors:removeFrom];
    [self _setSuperview:nil];
    [self _setWindow:nil];
 

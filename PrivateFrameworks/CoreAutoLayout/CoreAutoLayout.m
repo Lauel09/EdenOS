@@ -1387,8 +1387,8 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
 }
 
 @implementation NSLayoutConstraint {
-    __unsafe_unretained id _firstItem;
-    __unsafe_unretained id _secondItem;
+    __weak id         _firstItem;
+    __weak id         _secondItem;
     NSLayoutAttribute _firstAttribute;
     NSLayoutAttribute _secondAttribute;
     NSLayoutRelation  _relation;
@@ -1401,8 +1401,6 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
     __weak NSISEngine *_engine;
 }
 
-@synthesize firstItem        = _firstItem;
-@synthesize secondItem       = _secondItem;
 @synthesize firstAttribute   = _firstAttribute;
 @synthesize secondAttribute  = _secondAttribute;
 @synthesize relation         = _relation;
@@ -1413,6 +1411,18 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
 @synthesize active           = _active;
 @synthesize identifier       = _identifier;
 @synthesize engine           = _engine;
+
+- (nullable id)firstItem {
+    return _firstItem;
+}
+
+- (nullable id)secondItem {
+    return _secondItem;
+}
+
+- (void)_edenSetActiveFlag:(BOOL)active {
+    _active = active;
+}
 
 - (instancetype)_initWithItem:(id)view1
                     attribute:(NSLayoutAttribute)attr1
@@ -1453,10 +1463,12 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
 - (instancetype)initWithCoder:(NSCoder *)coder {
     self = [super init];
     if (self) {
-        _firstItem       = [coder decodeObjectForKey:@"NSFirstItem"];
+        id decodedFirst  = [coder decodeObjectForKey:@"NSFirstItem"];
+        id decodedSecond = [coder decodeObjectForKey:@"NSSecondItem"];
+        _firstItem       = decodedFirst;
         _firstAttribute  = (NSLayoutAttribute)[coder decodeIntegerForKey:@"NSFirstAttribute"];
         _relation        = (NSLayoutRelation)[coder decodeIntegerForKey:@"NSRelation"];
-        _secondItem      = [coder decodeObjectForKey:@"NSSecondItem"];
+        _secondItem      = decodedSecond;
         _secondAttribute = (NSLayoutAttribute)[coder decodeIntegerForKey:@"NSSecondAttribute"];
         _multiplier      = [coder containsValueForKey:@"NSMultiplier"]
                            ? (CGFloat)[coder decodeDoubleForKey:@"NSMultiplier"] : 1.0;
@@ -1469,9 +1481,9 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
         if ([coder containsValueForKey:@"NSSymbolicConstant"]) {
             NSString *sym = [coder decodeObjectForKey:@"NSSymbolicConstant"];
             if ([sym isEqualToString:@"NSSpace"]) {
-                BOOL isSuperview = (_firstItem && _secondItem &&
-                                    (cal_is_descendant(_firstItem, _secondItem) ||
-                                     cal_is_descendant(_secondItem, _firstItem)));
+                BOOL isSuperview = (decodedFirst && decodedSecond &&
+                                    (cal_is_descendant(decodedFirst, decodedSecond) ||
+                                     cal_is_descendant(decodedSecond, decodedFirst)));
                 CGFloat baseSpace = isSuperview ? kCALStandardSuperviewSpacing
                                                 : kCALStandardSiblingSpacing;
                 double symMult = [coder containsValueForKey:@"NSSymbolicConstantMultiplier"]
@@ -1494,10 +1506,12 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
-    if (_firstItem) [coder encodeConditionalObject:_firstItem forKey:@"NSFirstItem"];
+    id first = _firstItem;
+    id second = _secondItem;
+    if (first) [coder encodeConditionalObject:first forKey:@"NSFirstItem"];
     [coder encodeInteger:_firstAttribute forKey:@"NSFirstAttribute"];
     [coder encodeInteger:_relation forKey:@"NSRelation"];
-    if (_secondItem) [coder encodeConditionalObject:_secondItem forKey:@"NSSecondItem"];
+    if (second) [coder encodeConditionalObject:second forKey:@"NSSecondItem"];
     [coder encodeInteger:_secondAttribute forKey:@"NSSecondAttribute"];
     [coder encodeDouble:(double)_multiplier forKey:@"NSMultiplier"];
     [coder encodeDouble:(double)_constant forKey:@"NSConstant"];
@@ -1524,7 +1538,9 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
     if (eng) {
         [eng updatePriorityForLayoutConstraint:self];
         SEL dirtySel = NSSelectorFromString(@"_edenConstraintConstantDidChange:");
-        id target = cal_view_for_item(_firstItem) ?: cal_view_for_item(_secondItem);
+        id first = _firstItem;
+        id second = _secondItem;
+        id target = cal_view_for_item(first) ?: cal_view_for_item(second);
         if (target && [target respondsToSelector:dirtySel]) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
@@ -1543,7 +1559,9 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
     }
     /* Notify owning view subtree that layout needs to be re-applied */
     SEL dirtySel = NSSelectorFromString(@"_edenConstraintConstantDidChange:");
-    id target = cal_view_for_item(_firstItem) ?: cal_view_for_item(_secondItem);
+    id first = _firstItem;
+    id second = _secondItem;
+    id target = cal_view_for_item(first) ?: cal_view_for_item(second);
     if (target && [target respondsToSelector:dirtySel]) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
@@ -1555,18 +1573,21 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
 - (void)setActive:(BOOL)active {
     if (_active == active) return;
     _active = active;
-    if (_engine) {
+    NSISEngine *eng = _engine;
+    if (eng) {
         if (active) {
-            [_engine addLayoutConstraint:self];
+            [eng addLayoutConstraint:self];
         } else {
-            [_engine removeLayoutConstraint:self];
+            [eng removeLayoutConstraint:self];
         }
     }
     SEL hookSel = active ? NSSelectorFromString(@"_edenInstallConstraint:")
                          : NSSelectorFromString(@"_edenUninstallConstraint:");
     id target = nil;
-    id v1 = cal_view_for_item(_firstItem);
-    id v2 = cal_view_for_item(_secondItem);
+    id first = _firstItem;
+    id second = _secondItem;
+    id v1 = cal_view_for_item(first);
+    id v2 = cal_view_for_item(second);
     if (v1 && [v1 respondsToSelector:hookSel]) {
         target = v1;
     } else if (v2 && [v2 respondsToSelector:hookSel]) {
@@ -1593,13 +1614,15 @@ static NSLayoutAnchor *make_anchor_for_attr(id item, NSLayoutAttribute attr) {
 }
 
 - (nullable NSISLinearExpression *)nsis_linearExpressionInEngine:(NSISEngine *)engine {
-    if (!engine || !_firstItem || _firstAttribute == NSLayoutAttributeNotAnAttribute) return nil;
+    id first = _firstItem;
+    id second = _secondItem;
+    if (!engine || !first || _firstAttribute == NSLayoutAttributeNotAnAttribute) return nil;
     NSISLinearExpression *expr = [NSISLinearExpression expression];
-    BOOL rtlMirror = cal_constraint_is_rtl(_firstItem, _firstAttribute, _secondItem, _secondAttribute);
+    BOOL rtlMirror = cal_constraint_is_rtl(first, _firstAttribute, second, _secondAttribute);
     /* firstItem.firstAttr - multiplier * secondItem.secondAttr - constant {==,<=,>=} 0 */
-    add_attribute_to_expr(expr, engine, _firstItem, _firstAttribute, 1.0, rtlMirror);
-    if (_secondItem && _secondAttribute != NSLayoutAttributeNotAnAttribute) {
-        add_attribute_to_expr(expr, engine, _secondItem, _secondAttribute, -(double)_multiplier, rtlMirror);
+    add_attribute_to_expr(expr, engine, first, _firstAttribute, 1.0, rtlMirror);
+    if (second && _secondAttribute != NSLayoutAttributeNotAnAttribute) {
+        add_attribute_to_expr(expr, engine, second, _secondAttribute, -(double)_multiplier, rtlMirror);
     }
     [expr incrementConstant:-(double)_constant];
     return expr;
