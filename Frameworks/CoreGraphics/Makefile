@@ -139,9 +139,11 @@ copy-headers:
 
 .if ${_CG_HAVE_SWIFT} == 1
 ${_CG_SWIFT_OBJ}: ${.CURDIR}/CoreGraphicsSwift.swift
+	unset SDKROOT; \
+	EDEN_ROOT="${ROOT_SOURCE_DIR}" BUILD_ROOT="${ROOT_BINARY_DIR}"; \
 	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
-	eden_toolchain_init "${TARGET_ARCH:Uarm64}" "${ROOT_SOURCE_DIR}" "${ROOT_BINARY_DIR}"; \
-	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
+	eden_toolchain_init "${TARGET_ARCH:Uarm64}"; \
+	_sdk="$$(PATH="/usr/bin:$$PATH" eden_find_sdk)"; _swiftc="$$(PATH="/usr/bin:$$PATH" eden_find_swiftc)"; \
 	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \
 		-module-name CoreGraphics -import-underlying-module \
 		-target ${_CG_SWIFT_TARGET} -sdk "$$_sdk" ${_CG_SWIFT_EXTRA} \
@@ -169,9 +171,11 @@ fmwk-install-hook:
 	fi; \
 	codesign -f -s - "$$_cg_bin" 2>/dev/null || true
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+.if !((${_CG_ARCH} == "x86_64" || ${_CG_ARCH} == "amd64") && ${dir:M*arm64*} != "")
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endif
 .endfor
 
 .include <rvn.framework.mk>

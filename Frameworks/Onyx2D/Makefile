@@ -244,9 +244,11 @@ CFLAGS += -arch ${_O2_ARCH}
 LDFLAGS += -arch ${_O2_ARCH}
 .if ${_O2_ARCH} == "x86_64"
 _O2_ARCH_FLAGS = -march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c
+_O2_JPEG_EXTRA = -DWITH_SIMD=OFF
 CFLAGS += ${_O2_ARCH_FLAGS}
 .else
 _O2_ARCH_FLAGS =
+_O2_JPEG_EXTRA =
 .endif
 
 _PVG_SRC = ${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/plutovg/source
@@ -269,23 +271,25 @@ libplutovg_core.a:
 	${AR} rcs ${.OBJDIR}/plutovg/libplutovg_core.a ${_PVG_OBJS}
 
 libjpeg.a:
-	CFLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \
-	    LDFLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
+	CFLAGS="-arch ${_O2_ARCH} ${_O2_ARCH_FLAGS} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \
+	    LDFLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} -fuse-ld=${LD}" \
 	    cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} \
 	    -DCMAKE_OSX_ARCHITECTURES=${_O2_ARCH} \
+	    -DCMAKE_EXE_LINKER_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} -fuse-ld=${LD}" \
 	    -DCMAKE_SYSTEM_NAME=Darwin \
 	    -DCMAKE_SYSROOT=${EDEN_SDKROOT} \
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
 	    -DCMAKE_SYSTEM_PROCESSOR=${CpuArch} \
+	    -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_TURBOJPEG=OFF ${_O2_JPEG_EXTRA} \
 	    -S${ROOT_SOURCE_DIR}/BSD/lib/libjpeg -B${.OBJDIR}/jpeg
-	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/jpeg -j 8
+	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/jpeg --target jpeg-static -j 8
 
 libpng.a:
 	SDKROOT=${EDEN_SDKROOT} cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} \
 	    -DCMAKE_OSX_ARCHITECTURES=${_O2_ARCH} \
-	    -DCMAKE_C_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
+	    -DCMAKE_C_FLAGS="-arch ${_O2_ARCH} ${_O2_ARCH_FLAGS} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 		-I${ROOT_SOURCE_DIR}/Libraries/zlib -fuse-ld=${LD}" \
-	    -DCMAKE_EXE_LINKER_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
+	    -DCMAKE_EXE_LINKER_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} -fuse-ld=${LD}" \
 	    -DCMAKE_SYSTEM_NAME=Darwin \
 	    -DCMAKE_SYSROOT=${EDEN_SDKROOT} \
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
@@ -299,10 +303,10 @@ libtiff.a:
 	cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} -DCMAKE_CXX_COMPILER=${CXX} \
 	    -DCMAKE_OSX_ARCHITECTURES=${_O2_ARCH} \
 	    -DCMAKE_C_COMPILER_LINKER=${LD} \
-	    -DCMAKE_C_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
+	    -DCMAKE_C_FLAGS="-arch ${_O2_ARCH} ${_O2_ARCH_FLAGS} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 		-I${ROOT_SOURCE_DIR}/Libraries/zlib -I${ROOT_SOURCE_DIR}/BSD/lib/libtiff" \
-	    -DCMAKE_CXX_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \
-	    -DCMAKE_EXE_LINKER_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
+	    -DCMAKE_CXX_FLAGS="-arch ${_O2_ARCH} ${_O2_ARCH_FLAGS} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT}" \
+	    -DCMAKE_EXE_LINKER_FLAGS="-arch ${_O2_ARCH} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} -fuse-ld=${LD}" \
 	    -DCMAKE_SYSTEM_NAME=Darwin \
 	    -DCMAKE_SYSROOT=${EDEN_SDKROOT} \
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
@@ -315,9 +319,11 @@ libtiff.a:
 
 fmwk-install-hook:
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+.if !(${_O2_ARCH} == "x86_64" && ${dir:M*arm64*} != "")
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endif
 .endfor
 
 # WebP, AVIF and EXR codecs (also needed by libtiff and PDFium below).
