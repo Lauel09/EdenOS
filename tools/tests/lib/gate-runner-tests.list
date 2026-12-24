@@ -10,3 +10,5 @@
 
 APPKIT-nscell-sendaction | tools/tests/apitests/appkit/nscell_sendaction_test.m | AppKit Foundation | 240
 APPKIT-modern-additions  | tools/tests/apitests/appkit/appkit_modern_additions_test.m | AppKit Foundation | 240
+APPKIT-nsworkspace-filetype-icon | tools/tests/apitests/appkit/nsworkspace_filetype_icon_test.m | AppKit Foundation | 240
+APPKIT-nssegmentedcontrol | tools/tests/apitests/appkit/nssegmentedcontrol_test.m | AppKit Foundation | 240
