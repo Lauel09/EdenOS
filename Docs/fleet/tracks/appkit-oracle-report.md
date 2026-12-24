@@ -60,6 +60,22 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Tree model class (slice 9c)
+
+- `appkit_nstreenode_test.m` (20 checks) — `treeNodeWithRepresentedObject:` and
+  `initWithRepresentedObject:` state; empty/leaf defaults; child addition via the mutable
+  proxy; parent links for children and grandchildren; root empty index path and
+  depth-first index paths; descendant lookup for valid, out-of-range and empty index
+  paths; insert shifting; replace updating old/new parent links; remove clearing the
+  parent; recursive `sortWithSortDescriptors:recursively:` ordering by representedObject.
+  Host measurements encoded in the oracle: `mutableChildNodes` returns the same proxy,
+  empty/nil index paths return nil, replace clears the old parent.
+
+Gate `tools/tests/HB-APPKIT-2-tree-gate.sh` follows the private sysroot/SDK build,
+image SHA-256 verification, guest probes, `verify-bin.sh` and crash-report pattern. Host
+log: `../build/evidence/appkit-2-tree-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-tree-arm64.log`.
+
 ## Control, tab and layout value classes (slice 9b)
 
 - `appkit_nspressureconfiguration_test.m` (4 checks) — plain init uses
