@@ -88,8 +88,8 @@ if [ -n "$ADDED" ]; then
                                 fail "Missing 'Contributor name:' in the header of new file: $f"
                             printf '%s\n' "$HEADER" | grep -qE 'Contributor email: *[^ @]+@[^ @]+' ||
                                 fail "Missing 'Contributor email:' in the header of new file: $f"
-                            printf '%s\n' "$HEADER" | grep -qE 'Year written: *[0-9]{4}' ||
-                                fail "Missing 'Year written:' in the header of new file: $f"
+                            printf '%s\n' "$HEADER" | grep -qE 'Year: *[0-9]{4}' ||
+                                fail "Missing 'Year:' in the header of new file: $f"
                         fi
                         ;;
                 esac

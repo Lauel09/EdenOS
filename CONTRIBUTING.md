@@ -37,7 +37,7 @@ email and the year you wrote the file:
  * SPDX-License-Identifier: MPL-2.0
  * Contributor name: Jane Doe
  * Contributor email: jane@example.com
- * Year written: 2026
+ * Year: 2026
  */
 ```
 

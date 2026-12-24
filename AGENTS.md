@@ -23,7 +23,7 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 ## Code Zones & Clean-Room Hygiene
 | Zone | Trees | Rule |
 |---|---|---|
-| Eden-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `CoreServices/`, `Applications/`, new glue in `Frameworks/` | New files open with the four-line header in `CONTRIBUTING.md` (license, contributor name, contributor email, year written); fix Eden code when it conflicts with Apple-faithful code |
+| Eden-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `CoreServices/`, `Applications/`, new glue in `Frameworks/` | New files open with the four-line header in `CONTRIBUTING.md` (license, contributor name, contributor email, year); fix Eden code when it conflicts with Apple-faithful code |
 | Apple imports (`APSL-2.0`) | `Kernel/xnu`, `Kernel/Extensions`, `Libraries/Libsystem`, `dyld`, `libdispatch`, `Developer/{cctools,mig,ld64}` | Never reformat or bend; smallest guarded fix only; keep license headers |
 | Vendored 3P / FreeBSD | `Developer/Default.xctoolchain/llvm`, `contrib/`, `Libraries/{ICU,zlib,libxml2,...}`, `BSD/` | Minimal delta; build glue in component `Makefile` |
 

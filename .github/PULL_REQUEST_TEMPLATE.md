@@ -35,7 +35,7 @@ must be labelled host-only and never count as parity.
 ## File headers
 
 - [ ] Every new EdenOS file starts with the license, contributor name,
-      contributor email and year written (`CONTRIBUTING.md`, "File header").
+      contributor email and year (`CONTRIBUTING.md`, "File header").
 
 ## Build impact
 
