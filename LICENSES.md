@@ -55,8 +55,10 @@ original names and attribution.
   must have its source made available under MPL-2.0. Their own separate
   files stay under their own terms. Without the "Incompatible With
   Secondary Licenses" notice, so GPL projects can use them too.
-- Every new Eden file starts with `SPDX-License-Identifier: MPL-2.0` (in
-  the file's comment syntax). Files edited inside Apple, FreeBSD or
+- Every new Eden file starts with `SPDX-License-Identifier: MPL-2.0`,
+  then the contributor's name, email and the year, in the
+  file's comment syntax ([CONTRIBUTING.md](CONTRIBUTING.md), "File
+  header"). Files edited inside Apple, FreeBSD or
   other imported code keep their original license; never add MPL there.
 - Outside contributions carry a DCO sign-off (`git commit -s`).
 - Rebranding checklist: change product-name strings, installer/volume
