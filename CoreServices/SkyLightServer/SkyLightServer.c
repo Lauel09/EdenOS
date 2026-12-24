@@ -40,6 +40,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include "CARenderServerCore.h"
 #include "SLCursorWire.h"
 #include "SLBackdropBlur.h"
+#include "SLTransitionWire.h"
 #include "SLWireCheck.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
@@ -214,6 +215,7 @@ struct sconn {
 static struct sconn *g_conns;
 static uint32_t g_next_owner_id = 1;
 static sl_cursor_registry_t g_cursor_reg;
+static sl_transition_registry_t g_transitions;
 
 struct cleanup_arg {
     struct sconn *conn;
@@ -1842,6 +1844,63 @@ static void handle_30294(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         vm_deallocate(mach_task_self(), addr, alloc_size);
     free(msgbuf);
     free(oolbuf);
+}
+
+static void handle_30217(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x38u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30217, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    uint32_t style = w[8], flags = w[9], wid = w[10];
+    float options[3];
+    memcpy(options, &w[11], sizeof(options));
+    uint32_t owner = conn != NULL ? conn->owner_id : 0u;
+    uint32_t id = 0;
+    int ret = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = wid != 0 ? swin_find(wid) : NULL;
+    if (wid != 0 && s == NULL)
+        ret = 1001;
+    else if (wid != 0 && !swin_conn_has_rights(s, conn))
+        ret = 1002;
+    if (ret == 0)
+        ret = sl_transition_new(&g_transitions, owner, style, flags, wid, options,
+                                (double)sky_mono_ns() / 1e9, &id);
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0)
+        reply_retcode(reply_port, 30217, ret);
+    else
+        reply_value_body(reply_port, 30217, 0, id);
+}
+
+static void handle_30218(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30218, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    float duration = 0.0f;
+    memcpy(&duration, &w[9], sizeof(duration));
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_transition_invoke(&g_transitions, w[8], duration, (double)sky_mono_ns() / 1e9);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30218, ret);
+}
+
+static void handle_30219(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30219, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_transition_release(&g_transitions, w[8]);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30219, ret);
 }
 
 static void handle_30006(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
@@ -4035,6 +4094,7 @@ static void *cleanup_thread_main(void *arg) {
     }
     a->conn->dead = 1;
     sl_cursor_registry_owner_cleanup(&g_cursor_reg, a->conn->owner_id);
+    sl_transition_owner_cleanup(&g_transitions, a->conn->owner_id);
     for (struct sconn **pp = &g_conns; *pp != NULL; pp = &(*pp)->next) {
         if (*pp == a->conn) {
             *pp = a->conn->next;
@@ -5251,6 +5311,15 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     case 30294:
         handle_30294(reply_port, h, conn);
         break;
+    case 30217:
+        handle_30217(reply_port, h, conn);
+        break;
+    case 30218:
+        handle_30218(reply_port, h);
+        break;
+    case 30219:
+        handle_30219(reply_port, h);
+        break;
     case 30010:
         handle_30010(reply_port, h, conn);
         break;
@@ -5446,6 +5515,7 @@ int main(int argc, char **argv) {
     }
     sls_load_harmony_prefs_startup();
     sl_cursor_registry_init(&g_cursor_reg);
+    sl_transition_registry_init(&g_transitions);
     ca_render_server_init();
     {
         uint32_t dw = 0, dh = 0;

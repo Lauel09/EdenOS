@@ -6,6 +6,7 @@
 
 #include "../../../../CoreServices/SkyLightServer/SLWireCheck.h"
 #include "../../../../CoreServices/SkyLightServer/SLCursorWire.h"
+#include "../../../../CoreServices/SkyLightServer/SLTransitionWire.h"
 
 static void test_simple_error(void) {
     assert(sl_wire_simple_error(0x131513u, 44u, 44u) == 0);
@@ -263,6 +264,57 @@ static void test_cursor_registry(void) {
             sl_cursor_record_clear(&reg.records[i]);
 }
 
+static void test_transition_registry(void) {
+    sl_transition_registry_t reg;
+    sl_transition_registry_init(&reg);
+    assert(sl_transition_style_normalize(0) == 0);
+    assert(sl_transition_style_normalize(9) == 9);
+    assert(sl_transition_style_normalize(10) == -1);
+    assert(sl_transition_style_normalize(0x10000000u) == 1);
+    assert(sl_transition_style_normalize(0x10000002u) == 1);
+    assert(sl_transition_style_normalize(0x10000001u) == 0);
+    assert(sl_transition_style_normalize(0x10000003u) == 9);
+    assert(sl_transition_style_normalize(0x10000004u) == -1);
+
+    uint32_t id = 99;
+    float opt[3] = {0.25f, 0.5f, 0.75f};
+    assert(sl_transition_new(&reg, 5, 0, 1, 42, opt, 100.0, &id) == 0 && id == 0);
+    assert(sl_transition_new(&reg, 5, 0x10000000u, 3, 42, opt, 100.0, &id) == 0 && id == 1);
+    assert(sl_transition_new(&reg, 5, 12, 0, 0, opt, 100.0, &id) == 1001);
+    int i = sl_transition_find(&reg, 1);
+    assert(i >= 0 && reg.records[i].style == 1 && reg.records[i].window == 42 &&
+           reg.records[i].flags == 3 && reg.records[i].options[2] == 0.75f);
+    assert(reg.records[i].deadline == 102.0);
+
+    assert(sl_transition_invoke(&reg, 99, 1.0f, 100.0) == 1003);
+    assert(sl_transition_invoke(&reg, 1, 1.5f, 100.0) == 0);
+    i = sl_transition_find(&reg, 1);
+    assert(i >= 0 && reg.records[i].deadline == 101.5);
+    assert(sl_transition_poll(&reg, 101.0, NULL, 0, NULL) == 501);
+    uint32_t done[4];
+    int ndone = 0;
+    assert(sl_transition_poll(&reg, 101.5, done, 4, &ndone) == -1);
+    assert(ndone == 1 && done[0] == 1 && sl_transition_find(&reg, 1) < 0);
+
+    assert(sl_transition_new(&reg, 6, 2, 0, 0, opt, 200.0, &id) == 0);
+    assert(sl_transition_release(&reg, id) == 0);
+    assert(sl_transition_release(&reg, id) == 1003);
+    uint32_t id7 = 0, id8 = 0;
+    assert(sl_transition_new(&reg, 7, 2, 0, 0, opt, 200.0, &id7) == 0);
+    assert(sl_transition_new(&reg, 8, 2, 0, 0, opt, 200.0, &id8) == 0);
+    sl_transition_owner_cleanup(&reg, 7);
+    assert(sl_transition_find(&reg, id7) < 0);
+    assert(sl_transition_find(&reg, id8) >= 0);
+
+    /* Table full answers 1004. */
+    sl_transition_registry_init(&reg);
+    for (int k = 0; k < SL_TRANSITION_MAX; k++) {
+        assert(sl_transition_new(&reg, 1, 1, 0, 0, opt, 300.0, &id) == 0 && id == (uint32_t)k + 1);
+    }
+    assert(sl_transition_new(&reg, 1, 1, 0, 0, opt, 300.0, &id) == 1004);
+    assert(sl_transition_new(&reg, 1, 0, 0, 0, opt, 300.0, &id) == 0 && id == 0);
+}
+
 int main(void) {
     test_simple_error();
     test_desc_type();
@@ -274,6 +326,7 @@ int main(void) {
     test_sublevel();
     test_reply_bodies();
     test_cursor_registry();
+    test_transition_registry();
     printf("PASS p1_live80_wire_validate_test\n");
     return 0;
 }
