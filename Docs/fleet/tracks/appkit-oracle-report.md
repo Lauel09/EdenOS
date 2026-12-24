@@ -60,6 +60,32 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Accessibility custom rotor classes (slice 9i)
+
+- `appkit_nsaccessibilitycustomrotor_test.m` (13 checks) — label initializer
+  stores the label, type Custom and search delegate; type initializer stores
+  the type and the host-measured default label (`Heading` for Heading, `Custom`
+  for Custom, nil for Any/unknown types); bare init gives type Custom with
+  label `Custom`; enum values 0/1/4/5/14/20 are checked; type setter, snapshot
+  copy of labels, nil label remaining nil, and loading delegate storage work.
+  Host labels are not empty strings as earlier notes assumed; implementation
+  maps the measured localized defaults. Delegate references are stored in raw
+  pointers under MRR (host weak-zeroing is not asserted).
+- `appkit_nsaccessibilitycustomrotoritemresult_test.m` (11 checks) — token and
+  customLabel initializer, targetElement initializer, default targetRange
+  `{NSNotFound, 0}`, weak target storage, targetRange setter, customLabel
+  snapshot copy/set, nil token on the element path, and NSObject identity.
+- `appkit_nsaccessibilitycustomrotorsearchparameters_test.m` (8 checks) —
+  defaults currentItem nil/filterString nil/direction Previous(0), enum values
+  0/1, direction setter, snapshot copy of filterString, currentItem storage,
+  and clearing filterString with nil.
+
+Gate `tools/tests/HB-APPKIT-2-accessibility-rotor-gate.sh` follows the private
+sysroot/SDK build, image SHA match, guest probes, `verify-bin.sh` and
+crash-report pattern. Host log:
+`../build/evidence/appkit-2-accessibility-rotor-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-accessibility-rotor-arm64.log`.
+
 ## Magnification, press and rotation gesture recognizers (slice 9h)
 
 - `appkit_nsmagnificationgesturerecognizer_test.m` (8 checks) — subclass of
