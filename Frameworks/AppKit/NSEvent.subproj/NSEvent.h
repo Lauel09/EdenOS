@@ -10,7 +10,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 
-@class NSWindow, NSGraphicsContext, NSTrackingArea;
+@class NSWindow, NSGraphicsContext, NSTrackingArea, NSView;
+struct __CGEvent;
 
 typedef enum {
     NSLeftMouseDown = 1,
@@ -88,13 +89,37 @@ enum {
  * (discrete wheel) scroll event has phase == NSEventPhaseNone. */
 typedef NSUInteger NSEventPhase;
 enum {
-    NSEventPhaseNone        = 0,
-    NSEventPhaseBegan       = 1 << 0,
-    NSEventPhaseStationary  = 1 << 1,
-    NSEventPhaseChanged     = 1 << 2,
-    NSEventPhaseEnded       = 1 << 3,
-    NSEventPhaseCancelled   = 1 << 4,
-    NSEventPhaseMayBegin    = 1 << 5,
+    NSEventPhaseNone = 0,
+    NSEventPhaseBegan = 1 << 0,
+    NSEventPhaseStationary = 1 << 1,
+    NSEventPhaseChanged = 1 << 2,
+    NSEventPhaseEnded = 1 << 3,
+    NSEventPhaseCancelled = 1 << 4,
+    NSEventPhaseMayBegin = 1 << 5,
+};
+
+typedef NSInteger NSEventGestureAxis;
+enum {
+    NSEventGestureAxisNone = 0,
+    NSEventGestureAxisHorizontal = 1,
+    NSEventGestureAxisVertical = 2,
+};
+
+typedef NSUInteger NSEventSwipeTrackingOptions;
+enum {
+    NSEventSwipeTrackingLockDirection = 1 << 0,
+    NSEventSwipeTrackingClampGestureAmount = 1 << 1,
+};
+
+typedef NSInteger NSPressureBehavior;
+enum {
+    NSPressureBehaviorUnknown = -1,
+    NSPressureBehaviorPrimaryDefault = 0,
+    NSPressureBehaviorPrimaryClick = 1,
+    NSPressureBehaviorPrimaryGeneric = 2,
+    NSPressureBehaviorPrimaryAccelerator = 3,
+    NSPressureBehaviorPrimaryDeepClick = 5,
+    NSPressureBehaviorPrimaryDeepDrag = 6,
 };
 
 enum {
@@ -227,6 +252,39 @@ enum {
 - (double)scrollingDeltaY;
 - (NSEventPhase)phase;
 - (NSEventPhase)momentumPhase;
+- (BOOL)isDirectionInvertedFromDevice;
+
+/* Gesture, pressure, touch, and swipe tracking APIs (macOS 10.5-10.12+). */
+- (double)magnification;
+- (float)rotation;
+- (NSInteger)stage;
+- (double)stageTransition;
+- (NSUInteger)associatedEventsMask;
+- (NSPressureBehavior)pressureBehavior;
+- (void)trackSwipeEventWithOptions:(NSEventSwipeTrackingOptions)options
+          dampenAmountThresholdMin:(double)minDampenThreshold
+                               max:(double)maxDampenThreshold
+                      usingHandler:(void (^)(double gestureAmount,
+                                             NSEventPhase phase,
+                                             BOOL isComplete,
+                                             BOOL *stop))trackingHandler;
+- (NSSet *)touchesMatchingPhase:(NSUInteger)phase inView:(NSView *)view;
+- (NSSet *)allTouches;
+- (NSSet *)touchesForView:(NSView *)view;
+- (NSArray *)coalescedTouchesForTouch:(id)touch;
+
+/* CoreGraphics CGEventRef bridge (macOS 10.5+). */
++ (NSEvent *)eventWithCGEvent:(struct __CGEvent *)cgEvent;
+- (struct __CGEvent *)CGEvent;
+
+/* Class-level swipe, coalescing, and input timing settings (macOS 10.5-10.7+). */
++ (NSUInteger)pressedMouseButtons;
++ (BOOL)isSwipeTrackingFromScrollEventsEnabled;
++ (BOOL)isMouseCoalescingEnabled;
++ (void)setMouseCoalescingEnabled:(BOOL)flag;
++ (NSTimeInterval)doubleClickInterval;
++ (NSTimeInterval)keyRepeatDelay;
++ (NSTimeInterval)keyRepeatInterval;
 
 - (NSString *)characters;
 - (NSString *)charactersIgnoringModifiers;

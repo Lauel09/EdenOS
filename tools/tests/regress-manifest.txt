@@ -312,3 +312,4 @@ tier1 | APP-SHARED-VIDEOTOOLBOX-1 | arm64 | sh tools/tests/HB-APP-shared-videoto
 tier1 | APP-SHARED-USERNOTIFICATIONS-1 | arm64 | sh tools/tests/HB-APP-shared-usernotifications-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-SECTRANSFORM-1 | arm64 | sh tools/tests/HB-APP-shared-sectransform-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-AVFOUNDATION-1 | arm64 | sh tools/tests/HB-APP-shared-avfoundation-gate.sh --arch {ARCH}
+tier1 | APP-FIREFOX-6-nsevent | arm64 | sh tools/tests/HB-APP-firefox-6-nsevent-gate.sh --arch {ARCH}

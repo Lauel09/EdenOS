@@ -15,8 +15,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSDisplay.h>
+#import <CoreGraphics/CGEvent.h>
 #import <Foundation/NSDate.h>
 #import <Foundation/NSException.h>
+#import <Foundation/NSUserDefaults.h>
 #import <os/lock.h>
 
 @interface _EdenEventMonitor : NSObject {
@@ -39,6 +41,157 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 static os_unfair_lock sEventMonitorLock = OS_UNFAIR_LOCK_INIT;
 static NSMutableArray *sLocalEventMonitors = nil;
 static NSMutableArray *sGlobalEventMonitors = nil;
+static BOOL sMouseCoalescingEnabled = YES;
+
+@interface _EdenCGEvent : NSEvent {
+    CGEventRef _cgEvent;
+}
+- (id)initWithCGEventRef:(CGEventRef)cgEvent;
+@end
+
+@implementation _EdenCGEvent
+
+- (id)initWithCGEventRef:(CGEventRef)cgEvent {
+    if (cgEvent == NULL) {
+        [self release];
+        return nil;
+    }
+    CGEventType cgType = CGEventGetType(cgEvent);
+    CGPoint loc = CGEventGetLocation(cgEvent);
+    CGEventFlags flags = CGEventGetFlags(cgEvent);
+    self = [super initWithType:(NSEventType)cgType
+                      location:NSMakePoint(loc.x, loc.y)
+                 modifierFlags:(unsigned)flags
+                        window:nil];
+    if (self != nil) {
+        _cgEvent = (CGEventRef)CFRetain(cgEvent);
+        CGEventTimestamp ts = CGEventGetTimestamp(cgEvent);
+        if (ts != 0) {
+            _timestamp = (NSTimeInterval)ts / 1000000000.0;
+        }
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (_cgEvent != NULL) {
+        CFRelease(_cgEvent);
+        _cgEvent = NULL;
+    }
+    [super dealloc];
+}
+
+- (struct __CGEvent *)CGEvent {
+    return _cgEvent;
+}
+
+- (BOOL)hasPreciseScrollingDeltas {
+    if (_type != NSScrollWheel || _cgEvent == NULL) {
+        return NO;
+    }
+    return CGEventGetIntegerValueField(_cgEvent, kCGScrollWheelEventIsContinuous) != 0;
+}
+
+- (double)scrollingDeltaX {
+    if (_type != NSScrollWheel || _cgEvent == NULL) {
+        return 0.0;
+    }
+    if ([self hasPreciseScrollingDeltas]) {
+        return (double)CGEventGetIntegerValueField(_cgEvent, kCGScrollWheelEventPointDeltaAxis2);
+    }
+    return (double)CGEventGetIntegerValueField(_cgEvent, kCGScrollWheelEventDeltaAxis2);
+}
+
+- (double)scrollingDeltaY {
+    if (_type != NSScrollWheel || _cgEvent == NULL) {
+        return 0.0;
+    }
+    if ([self hasPreciseScrollingDeltas]) {
+        return (double)CGEventGetIntegerValueField(_cgEvent, kCGScrollWheelEventPointDeltaAxis1);
+    }
+    return (double)CGEventGetIntegerValueField(_cgEvent, kCGScrollWheelEventDeltaAxis1);
+}
+
+- (float)deltaX {
+    if (_cgEvent == NULL) {
+        return 0.0f;
+    }
+    if (_type == NSScrollWheel) {
+        return (float)CGEventGetDoubleValueField(_cgEvent, kCGScrollWheelEventDeltaAxis2);
+    }
+    return (float)CGEventGetDoubleValueField(_cgEvent, kCGMouseEventDeltaX);
+}
+
+- (float)deltaY {
+    if (_cgEvent == NULL) {
+        return 0.0f;
+    }
+    if (_type == NSScrollWheel) {
+        return (float)CGEventGetDoubleValueField(_cgEvent, kCGScrollWheelEventDeltaAxis1);
+    }
+    return (float)CGEventGetDoubleValueField(_cgEvent, kCGMouseEventDeltaY);
+}
+
+- (NSEventPhase)phase {
+    if (_type != NSScrollWheel || _cgEvent == NULL) {
+        return NSEventPhaseNone;
+    }
+    return (NSEventPhase)CGEventGetIntegerValueField(_cgEvent, kCGScrollWheelEventScrollPhase);
+}
+
+- (NSEventPhase)momentumPhase {
+    if (_type != NSScrollWheel || _cgEvent == NULL) {
+        return NSEventPhaseNone;
+    }
+    return (NSEventPhase)CGEventGetIntegerValueField(_cgEvent, kCGScrollWheelEventMomentumPhase);
+}
+
+- (int)clickCount {
+    if (_cgEvent == NULL) {
+        return 0;
+    }
+    return (int)CGEventGetIntegerValueField(_cgEvent, kCGMouseEventClickState);
+}
+
+- (NSInteger)buttonNumber {
+    if (_cgEvent == NULL) {
+        return [super buttonNumber];
+    }
+    return (NSInteger)CGEventGetIntegerValueField(_cgEvent, kCGMouseEventButtonNumber);
+}
+
+- (unsigned short)keyCode {
+    if (_cgEvent == NULL) {
+        return 0xFFFF;
+    }
+    return (unsigned short)CGEventGetIntegerValueField(_cgEvent, kCGKeyboardEventKeycode);
+}
+
+- (BOOL)isARepeat {
+    if (_cgEvent == NULL) {
+        return NO;
+    }
+    return CGEventGetIntegerValueField(_cgEvent, kCGKeyboardEventAutorepeat) != 0;
+}
+
+- (NSString *)characters {
+    if (_cgEvent == NULL || (_type != NSKeyDown && _type != NSKeyUp)) {
+        return nil;
+    }
+    UniChar buf[16];
+    UniCharCount actual = 0;
+    CGEventKeyboardGetUnicodeString(_cgEvent, 16, &actual, buf);
+    if (actual == 0) {
+        return @"";
+    }
+    return [NSString stringWithCharacters:buf length:(NSUInteger)actual];
+}
+
+- (NSString *)charactersIgnoringModifiers {
+    return [self characters];
+}
+
+@end
 
 @implementation NSEvent
 
@@ -152,8 +305,78 @@ static NSMutableArray *sGlobalEventMonitors = nil;
    return NSEventPhaseNone;
 }
 
--(NSEventPhase)momentumPhase {
-   return NSEventPhaseNone;
+- (NSEventPhase)momentumPhase {
+    return NSEventPhaseNone;
+}
+
+- (BOOL)isDirectionInvertedFromDevice {
+    return NO;
+}
+
+- (double)magnification {
+    return 0.0;
+}
+
+- (float)rotation {
+    return 0.0f;
+}
+
+- (double)stageTransition {
+    return 0.0;
+}
+
+- (NSPressureBehavior)pressureBehavior {
+    return NSPressureBehaviorUnknown;
+}
+
+- (void)trackSwipeEventWithOptions:(NSEventSwipeTrackingOptions)options
+          dampenAmountThresholdMin:(double)minDampenThreshold
+                               max:(double)maxDampenThreshold
+                      usingHandler:(void (^)(double gestureAmount,
+                                             NSEventPhase phase,
+                                             BOOL isComplete,
+                                             BOOL *stop))trackingHandler {
+    (void)options;
+    (void)minDampenThreshold;
+    (void)maxDampenThreshold;
+    if (trackingHandler != NULL) {
+        BOOL stop = NO;
+        trackingHandler(0.0, NSEventPhaseEnded, YES, &stop);
+    }
+}
+
+- (NSSet *)touchesMatchingPhase:(NSUInteger)phase inView:(NSView *)view {
+    (void)phase;
+    (void)view;
+    return [NSSet set];
+}
+
+- (NSSet *)allTouches {
+    return [self touchesMatchingPhase:0xFFFFFFFFUL inView:nil];
+}
+
+- (NSSet *)touchesForView:(NSView *)view {
+    return [self touchesMatchingPhase:0xFFFFFFFFUL inView:view];
+}
+
+- (NSArray *)coalescedTouchesForTouch:(id)touch {
+    if (touch != nil) {
+        return [NSArray arrayWithObject:touch];
+    }
+    return [NSArray array];
+}
+
++ (NSEvent *)eventWithCGEvent:(struct __CGEvent *)cgEvent {
+    if (cgEvent == NULL) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"eventWithCGEvent: was called with a NULL CGEventRef"];
+        return nil;
+    }
+    return [[[_EdenCGEvent alloc] initWithCGEventRef:cgEvent] autorelease];
+}
+
+- (struct __CGEvent *)CGEvent {
+    return NULL;
 }
 
 -(NSString *)characters {
@@ -200,8 +423,66 @@ static NSMutableArray *sGlobalEventMonitors = nil;
    return 0;
 }
 
-+(NSUInteger)pressedMouseButtons {
-   return 0;
++ (NSUInteger)pressedMouseButtons {
+    return 0;
+}
+
++ (BOOL)isSwipeTrackingFromScrollEventsEnabled {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id val = [defaults objectForKey:@"AppleEnableSwipeNavigateWithScrolls"];
+    if (val != nil && [val respondsToSelector:@selector(boolValue)]) {
+        return [val boolValue];
+    }
+    return YES;
+}
+
++ (BOOL)isMouseCoalescingEnabled {
+    os_unfair_lock_lock(&sEventMonitorLock);
+    BOOL enabled = sMouseCoalescingEnabled;
+    os_unfair_lock_unlock(&sEventMonitorLock);
+    return enabled;
+}
+
++ (void)setMouseCoalescingEnabled:(BOOL)flag {
+    os_unfair_lock_lock(&sEventMonitorLock);
+    sMouseCoalescingEnabled = flag;
+    os_unfair_lock_unlock(&sEventMonitorLock);
+}
+
++ (NSTimeInterval)doubleClickInterval {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id val = [defaults objectForKey:@"com.apple.mouse.doubleClickThreshold"];
+    if (val != nil && [val respondsToSelector:@selector(doubleValue)]) {
+        double d = [val doubleValue];
+        if (d > 0.0) {
+            return d;
+        }
+    }
+    return 0.5;
+}
+
++ (NSTimeInterval)keyRepeatDelay {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id val = [defaults objectForKey:@"InitialKeyRepeat"];
+    if (val != nil && [val respondsToSelector:@selector(doubleValue)]) {
+        double ticks = [val doubleValue];
+        if (ticks > 0.0) {
+            return ticks * 0.015;
+        }
+    }
+    return 0.5;
+}
+
++ (NSTimeInterval)keyRepeatInterval {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id val = [defaults objectForKey:@"KeyRepeat"];
+    if (val != nil && [val respondsToSelector:@selector(doubleValue)]) {
+        double ticks = [val doubleValue];
+        if (ticks > 0.0) {
+            return ticks * 0.015;
+        }
+    }
+    return 0.08333333333333333;
 }
 
 -(NSString *)description {
