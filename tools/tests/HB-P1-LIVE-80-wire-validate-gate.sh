@@ -18,9 +18,18 @@ run_host_tests() {
     echo "=== [host] P1-LIVE-80 wire validation ASan/UBSan ==="
     "$_cc" -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -I"$ROOT/include" \
         -I"$ROOT/CoreServices/SkyLightServer" -std=c11 -Wall -Wextra \
-        "$ROOT/tools/tests/unittests/skylight/p1_live80_wire_validate_test.c" -lm -o "$OUT_BASE/wire-host"
+        "$ROOT/tools/tests/unittests/skylight/p1_live80_wire_validate_test.c" \
+        "$ROOT/CoreServices/cfprefsd/bplist.c" -lm -o "$OUT_BASE/wire-host"
+    set +e
     ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
-        "$OUT_BASE/wire-host" | tee "$OUT_BASE/wire-host.log"
+        "$OUT_BASE/wire-host" > "$OUT_BASE/wire-host.log" 2>&1
+    _rc=$?
+    set -e
+    cat "$OUT_BASE/wire-host.log"
+    if [ "$_rc" -ne 0 ]; then
+        echo "FAIL host-p1-live80-wire-validate: exit $_rc" >&2
+        return "$_rc"
+    fi
     echo "CHECK host-p1-live80-wire-validate: PASS"
 }
 
@@ -46,7 +55,8 @@ build_arch() {
     # shellcheck disable=SC2086
     "$TC/usr/bin/clang" -arch "$_ta" --target="$_tr" $_common \
         -o "$_sys/usr/local/bin/HB-P1-LIVE-80-wire-probe" \
-        "$ROOT/tools/tests/unittests/skylight/p1_live80_wire_validate_test.c" -lSystem -lm
+        "$ROOT/tools/tests/unittests/skylight/p1_live80_wire_validate_test.c" \
+        "$ROOT/CoreServices/cfprefsd/bplist.c" -lSystem -lm
     chmod 755 "$_sys/usr/local/bin/HB-P1-LIVE-80-wire-probe"
     gate_verify_bin "$_arch" "$_sys/usr/local/bin/HB-P1-LIVE-80-wire-probe"
     echo "CHECK $_arch-build-verify: PASS"

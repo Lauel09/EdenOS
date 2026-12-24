@@ -45,6 +45,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include "SLTapWire.h"
 #include "SLNotifyWire.h"
 #include "SLHotkeyWire.h"
+#include "SLSpaceWire.h"
 #include "SLWireCheck.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
@@ -228,6 +229,7 @@ static sl_conn_props_t g_conn_props;
 static sl_tap_registry_t g_taps;
 static uint64_t g_display_seed = 13;
 static sl_hotkey_registry_t g_hotkeys;
+static sl_space_registry_t g_spaces;
 
 struct cleanup_arg {
     struct sconn *conn;
@@ -4640,6 +4642,7 @@ static void *cleanup_thread_main(void *arg) {
     sl_transition_owner_cleanup(&g_transitions, a->conn->owner_id);
     sl_tap_owner_cleanup(&g_taps, a->conn->owner_id);
     sl_hotkey_owner_cleanup(&g_hotkeys, a->conn->owner_id);
+    sl_space_owner_cleanup(&g_spaces, a->conn->owner_id);
     for (struct sconn **pp = &g_conns; *pp != NULL; pp = &(*pp)->next) {
         if (*pp == a->conn) {
             *pp = a->conn->next;
@@ -5787,6 +5790,814 @@ static void spawn_hid_thread(void) {
         pthread_detach(th);
 }
 
+static const uint8_t *space_ool1(const mach_msg_header_t *h, uint32_t *size) {
+    const uint8_t *msg = (const uint8_t *)h;
+    uint64_t addr = 0;
+    uint32_t sz = 0;
+    if (h->msgh_size >= 0x30u) {
+        memcpy(&addr, msg + 0x1c, 8);
+        memcpy(&sz, msg + 0x28, 4);
+    }
+    if (size != NULL)
+        *size = sz;
+    return addr != 0 ? (const uint8_t *)(uintptr_t)addr : NULL;
+}
+
+static const uint8_t *space_ool2(const mach_msg_header_t *h, uint32_t *size) {
+    const uint8_t *msg = (const uint8_t *)h;
+    uint64_t addr = 0;
+    uint32_t sz = 0;
+    if (h->msgh_size >= 0x3cu) {
+        memcpy(&addr, msg + 0x2c, 8);
+        memcpy(&sz, msg + 0x38, 4);
+    }
+    if (size != NULL)
+        *size = sz;
+    return addr != 0 ? (const uint8_t *)(uintptr_t)addr : NULL;
+}
+
+static int space_win_exists_cb(void *ctx, uint32_t wid) {
+    (void)ctx;
+    return swin_find(wid) != NULL;
+}
+
+static void space_send_plain(mach_port_t reply_port, int req_id, const uint8_t *m, uint32_t total) {
+    uint8_t buf[0x100];
+    if (total > sizeof(buf) || total < 0x18u)
+        return;
+    memset(buf, 0, total);
+    memcpy(buf + 0x18, m + 0x18, total - 0x18u);
+    mach_msg_header_t *rh = (mach_msg_header_t *)buf;
+    rh->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, 0);
+    rh->msgh_size = total;
+    rh->msgh_remote_port = reply_port;
+    rh->msgh_local_port = MACH_PORT_NULL;
+    rh->msgh_reserved = 0;
+    rh->msgh_id = req_id + 100;
+    (void)ca_send_mach_reply(rh, total, "W6SKY");
+}
+
+static void space_send_ool(mach_port_t reply_port, int req_id, const uint8_t *m, uint32_t total,
+                           const uint8_t *data, uint32_t len) {
+    uint8_t buf[0x100];
+    if (total > sizeof(buf) || total < 0x38u)
+        return;
+    vm_address_t addr = 0;
+    vm_size_t alloc = 0;
+    if (len != 0) {
+        if (data == NULL) {
+            reply_retcode(reply_port, req_id, 1000);
+            return;
+        }
+        alloc = (vm_size_t)round_page(len);
+        if (vm_allocate(mach_task_self(), &addr, alloc, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
+            reply_retcode(reply_port, req_id, 1000);
+            return;
+        }
+        memcpy((void *)(uintptr_t)addr, data, len);
+    }
+    memset(buf, 0, total);
+    memcpy(buf + 0x18, m + 0x18, total - 0x18u);
+    mach_msg_header_t *rh = (mach_msg_header_t *)buf;
+    rh->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, MACH_MSGH_BITS_COMPLEX);
+    rh->msgh_size = total;
+    rh->msgh_remote_port = reply_port;
+    rh->msgh_local_port = MACH_PORT_NULL;
+    rh->msgh_reserved = 0;
+    rh->msgh_id = req_id + 100;
+    if (len != 0) {
+        mach_msg_ool_descriptor_t *d = (mach_msg_ool_descriptor_t *)(buf + 0x1c);
+        d->address = (void *)(uintptr_t)addr;
+        d->deallocate = 0;
+        d->copy = MACH_MSG_VIRTUAL_COPY;
+        d->pad1 = 0;
+        d->type = MACH_MSG_OOL_DESCRIPTOR;
+        d->size = len;
+    } else {
+        buf[0x24] = 1;
+        buf[0x25] = 1;
+        buf[0x27] = 1;
+    }
+    (void)ca_send_mach_reply(rh, total, "W6SKY");
+    if (addr != 0)
+        vm_deallocate(mach_task_self(), addr, alloc);
+}
+
+static void space_reply_u64(mach_port_t reply_port, int req_id, int32_t ret, uint64_t value) {
+    uint8_t body[20];
+    sl_space_fill_u64_reply(body, ret, value);
+    send_simple(reply_port, 0, req_id, 0, (uint32_t *)body, 5, 0x2cu);
+}
+
+static void handle_space_create(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    const uint8_t *msg = (const uint8_t *)h;
+    uint32_t type = 0, osz = 0;
+    int err = sl_space_create_parse(msg, h->msgh_bits, h->msgh_size, &type, &osz);
+    int32_t out = err;
+    if (out == 0) {
+        uint32_t have = 0;
+        (void)space_ool1(h, &have);
+        if (have != osz)
+            out = SL_SPACE_ERR_BAD_ARGS;
+    }
+    uint64_t id = 0;
+    if (out == 0) {
+        uint32_t owner = conn != NULL ? conn->owner_id : 0u;
+        pthread_mutex_lock(&g_wlock);
+        out = sl_space_create(&g_spaces, type, owner, &id);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    space_reply_u64(reply_port, 30328, out, out == 0 ? id : 0);
+}
+
+static void handle_space_destroy(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30329, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_space_destroy(&g_spaces, id);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30329, ret);
+}
+
+static void handle_space_set_name(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint64_t id = 0;
+    const uint8_t *name = NULL;
+    uint32_t n = 0;
+    int32_t err =
+        sl_space_set_name_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, &id, &name, &n);
+    if (err == 0) {
+        pthread_mutex_lock(&g_wlock);
+        (void)sl_space_set_name(&g_spaces, id, name, n);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, 30334, err);
+}
+
+static void handle_space_with_name(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint32_t osz = 0;
+    const uint8_t *ool = space_ool1(h, &osz);
+    char name[SL_SPACE_NAME_MAX];
+    int32_t err =
+        sl_space_with_name_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, ool, osz, name);
+    uint64_t found = 0;
+    if (err == 0) {
+        pthread_mutex_lock(&g_wlock);
+        found = sl_space_with_name(&g_spaces, name);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    if (err != 0)
+        reply_retcode(reply_port, 30349, err);
+    else
+        space_reply_u64(reply_port, 30349, 0, found);
+}
+
+static void handle_space_copy_name(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30333, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    char name[SL_SPACE_NAME_MAX];
+    pthread_mutex_lock(&g_wlock);
+    int i = sl_space_find(&g_spaces, id);
+    if (i >= 0)
+        memcpy(name, g_spaces.spaces[i].name, sizeof(name));
+    pthread_mutex_unlock(&g_wlock);
+    if (i < 0) {
+        reply_retcode(reply_port, 30333, SL_SPACE_ERR_UNKNOWN);
+        return;
+    }
+    uint32_t n = (uint32_t)strlen(name) + 1u;
+    uint32_t total = ((n + 3u) & ~3u) + 0x2cu;
+    uint8_t m[0x200];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 0u);
+    sl_space_wr32(m + 0x1c, 1u);
+    sl_space_wr32(m + 0x28, n);
+    memcpy(m + 0x2c, name, n);
+    space_send_plain(reply_port, 30333, m, total);
+}
+
+static void handle_space_get_type(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30335, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    pthread_mutex_lock(&g_wlock);
+    int i = sl_space_find(&g_spaces, id);
+    uint32_t type = i >= 0 ? g_spaces.spaces[i].type : 0;
+    pthread_mutex_unlock(&g_wlock);
+    if (i < 0)
+        reply_retcode(reply_port, 30335, SL_SPACE_ERR_UNKNOWN);
+    else
+        reply_value_body(reply_port, 30335, 0, type);
+}
+
+static void handle_space_set_values(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint32_t osz = 0, have = 0;
+    const uint8_t *ool = space_ool1(h, &have);
+    uint64_t id = 0;
+    int32_t err = sl_space_wire_id_ool_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, 0x40u,
+                                             0x34, 0x3c, &id, &osz);
+    if (err == 0 && have != osz)
+        err = SL_SPACE_ERR_BAD_ARGS;
+    if (err == 0) {
+        pthread_mutex_lock(&g_wlock);
+        err = sl_space_set_values(&g_spaces, id, ool, osz);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, 30331, err);
+}
+
+static void handle_space_copy_values(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30330, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    uint8_t *blob = NULL;
+    uint32_t len = 0;
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_space_copy_values(&g_spaces, id, &blob, &len);
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0) {
+        reply_retcode(reply_port, 30330, ret);
+        return;
+    }
+    uint8_t m[0x38];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1u);
+    m[0x24] = 1;
+    m[0x25] = 1;
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x28, len);
+    m[0x2c] = 0;
+    m[0x2d] = 1;
+    sl_space_wr32(m + 0x34, len);
+    space_send_ool(reply_port, 30330, m, sizeof(m), blob, len);
+    free(blob);
+}
+
+static void handle_space_remove_values_for_keys(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint32_t osz = 0, have = 0;
+    const uint8_t *ool = space_ool1(h, &have);
+    uint64_t id = 0;
+    int32_t err = sl_space_wire_id_ool_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, 0x40u,
+                                             0x34, 0x3c, &id, &osz);
+    if (err == 0 && have != osz)
+        err = SL_SPACE_ERR_BAD_ARGS;
+    if (err == 0) {
+        pthread_mutex_lock(&g_wlock);
+        err = sl_space_remove_values_for_keys(&g_spaces, id, ool, osz);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, 30332, err);
+}
+
+static void handle_space_set_owners(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint32_t osz = 0, have = 0, count = 0;
+    const uint8_t *ool = space_ool1(h, &have);
+    uint64_t id = 0;
+    int32_t err = sl_space_set_owners_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, &id,
+                                            &count, &osz);
+    if (err == 0 && have != osz)
+        err = SL_SPACE_ERR_BAD_ARGS;
+    if (err == 0) {
+        pthread_mutex_lock(&g_wlock);
+        err = sl_space_set_owners(&g_spaces, id, ool, count);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, 30340, err);
+}
+
+static void handle_space_remove_owner(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x2cu);
+    if (err != 0) {
+        reply_retcode(reply_port, 30342, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    uint32_t owner = sl_space_rd32((const uint8_t *)h + 0x28);
+    pthread_mutex_lock(&g_wlock);
+    err = sl_space_remove_owner(&g_spaces, id, owner);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30342, err);
+}
+
+static void handle_space_copy_owners(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30339, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    uint8_t data[4 * SL_SPACE_OWNER_MAX];
+    uint32_t len = 0;
+    pthread_mutex_lock(&g_wlock);
+    err = sl_space_copy_owners(&g_spaces, id, data, sizeof(data), &len);
+    pthread_mutex_unlock(&g_wlock);
+    if (err != 0) {
+        reply_retcode(reply_port, 30339, err);
+        return;
+    }
+    uint8_t m[0x38];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1u);
+    m[0x24] = 1;
+    m[0x25] = 1;
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x28, len);
+    m[0x2c] = 0;
+    m[0x2d] = 1;
+    sl_space_wr32(m + 0x34, len);
+    space_send_ool(reply_port, 30339, m, sizeof(m), data, len);
+}
+
+static void handle_space_set_shape(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint32_t osz = 0, have = 0;
+    const uint8_t *ool = space_ool1(h, &have);
+    uint64_t id = 0;
+    int32_t err = sl_space_wire_id_ool_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, 0x40u,
+                                             0x34, 0x3c, &id, &osz);
+    if (err == 0 && have != osz)
+        err = SL_SPACE_ERR_BAD_ARGS;
+    if (err == 0) {
+        pthread_mutex_lock(&g_wlock);
+        err = sl_space_set_shape(&g_spaces, id, ool, osz);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, 30344, err);
+}
+
+static void handle_space_copy_shape(mach_port_t reply_port, mach_msg_header_t *h, int managed) {
+    int req_id = managed ? 30362 : 30343;
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, req_id, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    uint32_t dw = 0, dh = 0;
+    ca_render_server_get_display_size(&dw, &dh);
+    uint8_t data[128];
+    uint32_t len = 0;
+    pthread_mutex_lock(&g_wlock);
+    err = sl_space_copy_shape(&g_spaces, id, managed, (int32_t)dw, (int32_t)dh, data, sizeof(data),
+                              &len);
+    pthread_mutex_unlock(&g_wlock);
+    if (err != 0) {
+        reply_retcode(reply_port, req_id, err);
+        return;
+    }
+    uint8_t m[0x38];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1u);
+    m[0x24] = 1;
+    m[0x25] = 1;
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x28, len);
+    m[0x2c] = 0;
+    m[0x2d] = 1;
+    sl_space_wr32(m + 0x34, len);
+    space_send_ool(reply_port, req_id, m, sizeof(m), data, len);
+}
+
+static void handle_space_copy_spaces(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30324, err);
+        return;
+    }
+    uint32_t mask = sl_space_rd32((const uint8_t *)h + 0x20);
+    uint64_t ids[SL_SPACE_MAX];
+    uint32_t n = 0;
+    pthread_mutex_lock(&g_wlock);
+    (void)sl_space_copy_ids(&g_spaces, mask, ids, SL_SPACE_MAX, &n);
+    pthread_mutex_unlock(&g_wlock);
+    uint32_t bytes = n * 8u;
+    uint8_t m[0x38];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1u);
+    m[0x24] = 1;
+    m[0x25] = 1;
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x28, bytes);
+    m[0x2c] = 0;
+    m[0x2d] = 1;
+    sl_space_wr32(m + 0x34, n);
+    space_send_ool(reply_port, 30324, m, sizeof(m), (const uint8_t *)ids, bytes);
+}
+
+static void handle_space_copy_managed_display_spaces(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x18u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30356, err);
+        return;
+    }
+    uint8_t *blob = NULL;
+    uint32_t len = 0;
+    pthread_mutex_lock(&g_wlock);
+    err = sl_space_copy_managed_display_spaces(&g_spaces, &blob, &len);
+    pthread_mutex_unlock(&g_wlock);
+    if (err != 0) {
+        reply_retcode(reply_port, 30356, err);
+        return;
+    }
+    uint8_t m[0x38];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1u);
+    m[0x24] = 1;
+    m[0x25] = 1;
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x28, len);
+    m[0x2c] = 0;
+    m[0x2d] = 1;
+    sl_space_wr32(m + 0x34, len);
+    space_send_ool(reply_port, 30356, m, sizeof(m), blob, len);
+    free(blob);
+}
+
+static void handle_space_copy_session_space_state(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x18u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30553, err);
+        return;
+    }
+    uint8_t rec[0x14];
+    uint32_t count = 0;
+    uint64_t seed = 1;
+    pthread_mutex_lock(&g_wlock);
+    sl_space_session_state_record(rec, seed, &count);
+    pthread_mutex_unlock(&g_wlock);
+    uint8_t m[0x40];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1u);
+    m[0x24] = 1;
+    m[0x25] = 1;
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x28, sizeof(rec));
+    m[0x2c] = 0;
+    m[0x2d] = 1;
+    memcpy(m + 0x34, &seed, 8);
+    sl_space_wr32(m + 0x3c, count);
+    space_send_ool(reply_port, 30553, m, sizeof(m), rec, sizeof(rec));
+}
+
+static void handle_space_get_absolute_level(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30347, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_space_get_absolute_level(&g_spaces, id);
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0)
+        reply_retcode(reply_port, 30347, ret);
+    else
+        reply_value_body(reply_port, 30347, 0, 0);
+}
+
+static void handle_space_get_transform(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30345, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    uint8_t m[0x40];
+    pthread_mutex_lock(&g_wlock);
+    int i = sl_space_find(&g_spaces, id);
+    if (i >= 0)
+        sl_space_get_transform(&g_spaces, id, m);
+    pthread_mutex_unlock(&g_wlock);
+    if (i < 0) {
+        reply_retcode(reply_port, 30345, SL_SPACE_ERR_UNKNOWN);
+        return;
+    }
+    space_send_plain(reply_port, 30345, m, sizeof(m));
+}
+
+static void handle_space_set_alpha(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x2cu);
+    if (err != 0) {
+        reply_retcode(reply_port, 30443, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    float alpha = 0.0f;
+    memcpy(&alpha, (const uint8_t *)h + 0x28, 4);
+    pthread_mutex_lock(&g_wlock);
+    err = sl_space_set_alpha(&g_spaces, id, alpha);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30443, err);
+}
+
+static void handle_space_get_alpha(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30442, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    float alpha = 0.0f;
+    pthread_mutex_lock(&g_wlock);
+    err = sl_space_get_alpha(&g_spaces, id, &alpha);
+    pthread_mutex_unlock(&g_wlock);
+    if (err != 0) {
+        reply_retcode(reply_port, 30442, err);
+        return;
+    }
+    uint32_t bits = 0;
+    memcpy(&bits, &alpha, 4);
+    reply_value_body(reply_port, 30442, 0, bits);
+}
+
+static void handle_space_is_menubar_visible(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30292, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    pthread_mutex_lock(&g_wlock);
+    int shown = sl_space_is_menubar_visible(&g_spaces, id);
+    pthread_mutex_unlock(&g_wlock);
+    reply_value_body(reply_port, 30292, 0, (uint32_t)shown);
+}
+
+static void handle_space_managed_set_current(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x38u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30359, err);
+        return;
+    }
+    const uint8_t *msg = (const uint8_t *)h;
+    uint64_t id = sl_space_rd64(msg + 0x30);
+    pthread_mutex_lock(&g_wlock);
+    (void)sl_space_display_set_current(&g_spaces, msg + 0x20, id);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30359, 0);
+}
+
+static void handle_space_display_allows_window(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x34u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30373, err);
+        return;
+    }
+    const uint8_t *msg = (const uint8_t *)h;
+    uint32_t wid = sl_space_rd32(msg + 0x30);
+    uint8_t uuid[16];
+    memcpy(uuid, msg + 0x20, 16);
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    int result = 0;
+    if (s == NULL) {
+        result = 1001;
+    } else {
+        uint64_t sid = sl_space_of_window(&g_spaces, wid);
+        result = sl_space_display_allows_window(&g_spaces, uuid, sid);
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (result >= 1000)
+        reply_retcode(reply_port, 30373, result);
+    else
+        reply_value_body(reply_port, 30373, 0, (uint32_t)result);
+}
+
+static void handle_space_process_assign(mach_port_t reply_port, mach_msg_header_t *h, int all) {
+    int req_id = all ? 30353 : 30352;
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, all ? 0x24u : 0x2cu);
+    reply_retcode(reply_port, req_id, err);
+}
+
+static void handle_space_revealed_menubar(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30368, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    uint32_t dw = 0, dh = 0;
+    ca_render_server_get_display_size(&dw, &dh);
+    double bounds[4];
+    pthread_mutex_lock(&g_wlock);
+    sl_space_revealed_menubar_bounds(&g_spaces, id, (int32_t)dw, bounds);
+    pthread_mutex_unlock(&g_wlock);
+    uint8_t m[0x44];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 0u);
+    sl_space_wr32(m + 0x1c, 1u);
+    memcpy(m + 0x24, bounds, sizeof(bounds));
+    space_send_plain(reply_port, 30368, m, sizeof(m));
+}
+
+static void handle_space_get_menubar(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x18u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30295, err);
+        return;
+    }
+    uint32_t dw = 0, dh = 0;
+    ca_render_server_get_display_size(&dw, &dh);
+    double bounds[4];
+    float alpha = 0.0f, extra = 0.0f;
+    uint8_t hidden = 0;
+    uint32_t flags = 0;
+    pthread_mutex_lock(&g_wlock);
+    sl_space_get_menubar(&g_spaces, (int32_t)dw, bounds, &alpha, &hidden, &flags, &extra);
+    pthread_mutex_unlock(&g_wlock);
+    uint8_t m[0x54];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 0u);
+    sl_space_wr32(m + 0x1c, 1u);
+    memcpy(m + 0x24, bounds, sizeof(bounds));
+    memcpy(m + 0x44, &alpha, 4);
+    m[0x48] = hidden;
+    sl_space_wr32(m + 0x4c, flags);
+    memcpy(m + 0x50, &extra, 4);
+    space_send_plain(reply_port, 30295, m, sizeof(m));
+}
+
+static void handle_space_permitted_resize(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x38u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30427, err);
+        return;
+    }
+    space_reply_u64(reply_port, 30427, 0, 0);
+}
+
+static void handle_space_menubar_visibility_override(mach_port_t reply_port, mach_msg_header_t *h) {
+    const uint8_t *msg = (const uint8_t *)h;
+    uint32_t size = h->msgh_size;
+    if (sl_wire_is_complex(h->msgh_bits) || size < 0x28u || size > 0xa8u) {
+        reply_retcode(reply_port, 30497, SL_SPACE_ERR_BAD_ARGS);
+        return;
+    }
+    uint32_t n = sl_space_rd32(msg + 0x24);
+    if (n > 0x80u || size != ((n + 3u) & ~3u) + 0x28u) {
+        reply_retcode(reply_port, 30497, SL_SPACE_ERR_BAD_ARGS);
+        return;
+    }
+    uint8_t m[0x28];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 0u);
+    sl_space_wr32(m + 0x1c, 1u);
+    space_send_plain(reply_port, 30497, m, sizeof(m));
+}
+
+static void handle_space_copy_display_for_space(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30372, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    pthread_mutex_lock(&g_wlock);
+    int i = sl_space_find(&g_spaces, id);
+    pthread_mutex_unlock(&g_wlock);
+    if (i < 0) {
+        reply_retcode(reply_port, 30372, SL_SPACE_ERR_ILLEGAL_ARG);
+        return;
+    }
+    uint8_t m[0x34];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 0u);
+    sl_space_wr32(m + 0x1c, 1u);
+    memcpy(m + 0x24, sl_space_display_uuid(), 16);
+    space_send_plain(reply_port, 30372, m, sizeof(m));
+}
+
+static void handle_space_get_rect(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30412, err);
+        return;
+    }
+    uint64_t id = sl_space_rd64((const uint8_t *)h + 0x20);
+    pthread_mutex_lock(&g_wlock);
+    int i = sl_space_find(&g_spaces, id);
+    pthread_mutex_unlock(&g_wlock);
+    if (i < 0) {
+        reply_retcode(reply_port, 30412, SL_SPACE_ERR_FAILURE);
+        return;
+    }
+    uint32_t dw = 0, dh = 0;
+    ca_render_server_get_display_size(&dw, &dh);
+    double w = (double)dw, hh = (double)dh;
+    uint8_t m[0x44];
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 0u);
+    sl_space_wr32(m + 0x1c, 1u);
+    memcpy(m + 0x34, &w, 8);
+    memcpy(m + 0x3c, &hh, 8);
+    space_send_plain(reply_port, 30412, m, sizeof(m));
+}
+
+static void handle_space_show_hide(mach_port_t reply_port, mach_msg_header_t *h, int shown) {
+    int req_id = shown ? 30322 : 30323;
+    uint32_t count = 0, osz = 0;
+    const uint8_t *ool = space_ool1(h, &osz);
+    int32_t err = sl_space_show_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, &count, NULL);
+    if (err == 0 && (osz != count * 8u || (count != 0 && ool == NULL)))
+        err = SL_SPACE_ERR_BAD_ARGS;
+    if (err == 0) {
+        pthread_mutex_lock(&g_wlock);
+        sl_space_hide_show_list(&g_spaces, ool, count, shown);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, req_id, err);
+}
+
+static void handle_space_add_remove_windows(mach_port_t reply_port, mach_msg_header_t *h, int add) {
+    int req_id = add ? 30319 : 30320;
+    uint32_t s1 = 0, s2 = 0;
+    int32_t err = sl_space_pair_ool_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, &s1, &s2);
+    uint32_t have1 = 0, have2 = 0;
+    const uint8_t *p1 = space_ool1(h, &have1);
+    const uint8_t *p2 = space_ool2(h, &have2);
+    if (err == 0 &&
+        (have1 != s1 || have2 != s2 || (s1 != 0 && p1 == NULL) || (s2 != 0 && p2 == NULL)))
+        err = SL_SPACE_ERR_BAD_ARGS;
+    if (err == 0) {
+        pthread_mutex_lock(&g_wlock);
+        sl_space_add_remove_pairs(&g_spaces, add, p1, s1 / 4u, p2, s2 / 8u, NULL,
+                                  space_win_exists_cb);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, req_id, err);
+}
+
+static void handle_space_will_switch(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint32_t count = 0, osz = 0;
+    (void)space_ool1(h, &osz);
+    int32_t err =
+        sl_space_will_switch_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, &count);
+    if (err == 0 && osz != sl_space_rd32((const uint8_t *)h + 0x28))
+        err = SL_SPACE_ERR_BAD_ARGS;
+    reply_retcode(reply_port, 30321, err);
+}
+
+static void handle_space_reset_menubar(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    reply_retcode(reply_port, 30350, err);
+}
+
+static void handle_space_move_display_index(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint64_t id = 0;
+    uint32_t n = 0;
+    int32_t err =
+        sl_space_move_display_index_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, &id, &n);
+    if (err == 0) {
+        pthread_mutex_lock(&g_wlock);
+        if (sl_space_find(&g_spaces, id) < 0)
+            err = SL_SPACE_ERR_FAILURE;
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, 30357, err);
+}
+
+static void handle_space_move_windows_managed(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint64_t id = 0;
+    uint32_t count = 0, osz = 0;
+    const uint8_t *ool = space_ool1(h, &osz);
+    int32_t err =
+        sl_space_move_windows_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, &id, &count);
+    if (err == 0 && (osz < count * 4u || (count != 0 && ool == NULL)))
+        err = SL_SPACE_ERR_BAD_ARGS;
+    if (err == 0) {
+        pthread_mutex_lock(&g_wlock);
+        sl_space_move_windows(&g_spaces, id, ool, count, NULL, space_win_exists_cb);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, 30374, err);
+}
+
+static void handle_space_add_windows_one(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint64_t id = 0;
+    uint32_t count = 0;
+    int32_t err =
+        sl_space_add_windows_one_parse((const uint8_t *)h, h->msgh_bits, h->msgh_size, &id, &count);
+    if (err == 0) {
+        const uint8_t *wins = (const uint8_t *)h + 0x2c;
+        pthread_mutex_lock(&g_wlock);
+        sl_space_move_windows(&g_spaces, id, wins, count, NULL, space_win_exists_cb);
+        pthread_mutex_unlock(&g_wlock);
+    }
+    reply_retcode(reply_port, 30432, err);
+}
+
 static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     mach_port_t reply_port = h->msgh_remote_port;
     unsigned int req_bits = h->msgh_bits;
@@ -5988,6 +6799,132 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     case 30059:
         handle_30059(reply_port, h);
         break;
+    case 30292:
+        handle_space_is_menubar_visible(reply_port, h);
+        break;
+    case 30295:
+        handle_space_get_menubar(reply_port, h);
+        break;
+    case 30319:
+        handle_space_add_remove_windows(reply_port, h, 1);
+        break;
+    case 30320:
+        handle_space_add_remove_windows(reply_port, h, 0);
+        break;
+    case 30321:
+        handle_space_will_switch(reply_port, h);
+        break;
+    case 30322:
+        handle_space_show_hide(reply_port, h, 1);
+        break;
+    case 30323:
+        handle_space_show_hide(reply_port, h, 0);
+        break;
+    case 30324:
+        handle_space_copy_spaces(reply_port, h);
+        break;
+    case 30328:
+        handle_space_create(reply_port, h, conn);
+        break;
+    case 30329:
+        handle_space_destroy(reply_port, h);
+        break;
+    case 30330:
+        handle_space_copy_values(reply_port, h);
+        break;
+    case 30331:
+        handle_space_set_values(reply_port, h);
+        break;
+    case 30332:
+        handle_space_remove_values_for_keys(reply_port, h);
+        break;
+    case 30333:
+        handle_space_copy_name(reply_port, h);
+        break;
+    case 30334:
+        handle_space_set_name(reply_port, h);
+        break;
+    case 30335:
+        handle_space_get_type(reply_port, h);
+        break;
+    case 30339:
+        handle_space_copy_owners(reply_port, h);
+        break;
+    case 30340:
+        handle_space_set_owners(reply_port, h);
+        break;
+    case 30342:
+        handle_space_remove_owner(reply_port, h);
+        break;
+    case 30343:
+        handle_space_copy_shape(reply_port, h, 0);
+        break;
+    case 30344:
+        handle_space_set_shape(reply_port, h);
+        break;
+    case 30345:
+        handle_space_get_transform(reply_port, h);
+        break;
+    case 30347:
+        handle_space_get_absolute_level(reply_port, h);
+        break;
+    case 30349:
+        handle_space_with_name(reply_port, h);
+        break;
+    case 30350:
+        handle_space_reset_menubar(reply_port, h);
+        break;
+    case 30352:
+        handle_space_process_assign(reply_port, h, 0);
+        break;
+    case 30353:
+        handle_space_process_assign(reply_port, h, 1);
+        break;
+    case 30356:
+        handle_space_copy_managed_display_spaces(reply_port, h);
+        break;
+    case 30357:
+        handle_space_move_display_index(reply_port, h);
+        break;
+    case 30359:
+        handle_space_managed_set_current(reply_port, h);
+        break;
+    case 30362:
+        handle_space_copy_shape(reply_port, h, 1);
+        break;
+    case 30368:
+        handle_space_revealed_menubar(reply_port, h);
+        break;
+    case 30372:
+        handle_space_copy_display_for_space(reply_port, h);
+        break;
+    case 30373:
+        handle_space_display_allows_window(reply_port, h);
+        break;
+    case 30374:
+        handle_space_move_windows_managed(reply_port, h);
+        break;
+    case 30412:
+        handle_space_get_rect(reply_port, h);
+        break;
+    case 30427:
+        handle_space_permitted_resize(reply_port, h);
+        break;
+    case 30432:
+        handle_space_add_windows_one(reply_port, h);
+        break;
+    case 30442:
+        handle_space_get_alpha(reply_port, h);
+        break;
+    case 30443:
+        handle_space_set_alpha(reply_port, h);
+        break;
+    case 30497:
+        handle_space_menubar_visibility_override(reply_port, h);
+        break;
+    case 30553:
+        handle_space_copy_session_space_state(reply_port, h);
+        break;
     case CA_MSG_WIN_SET_SURFACE:
         handle_win_set_surface(reply_port, h);
         break;
@@ -6149,6 +7086,7 @@ int main(int argc, char **argv) {
     sl_cursor_registry_init(&g_cursor_reg);
     sl_transition_registry_init(&g_transitions);
     sl_conn_props_init(&g_conn_props);
+    sl_space_init(&g_spaces);
     sl_tap_registry_init(&g_taps);
     sl_hotkey_registry_init(&g_hotkeys);
     ca_render_server_init();

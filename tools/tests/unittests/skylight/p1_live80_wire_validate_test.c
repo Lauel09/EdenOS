@@ -11,6 +11,20 @@
 #include "../../../../CoreServices/SkyLightServer/SLTapWire.h"
 #include "../../../../CoreServices/SkyLightServer/SLNotifyWire.h"
 #include "../../../../CoreServices/SkyLightServer/SLHotkeyWire.h"
+#include "../../../../CoreServices/SkyLightServer/SLSpaceWire.h"
+
+typedef struct win_test_ctx {
+    uint32_t ids[8];
+    int n;
+} win_test_ctx_t;
+
+static int test_win_exists(void *ctx, uint32_t wid) {
+    const win_test_ctx_t *wc = (const win_test_ctx_t *)ctx;
+    for (int i = 0; i < wc->n; i++)
+        if (wc->ids[i] == wid)
+            return 1;
+    return 0;
+}
 
 static void test_simple_error(void) {
     assert(sl_wire_simple_error(0x131513u, 44u, 44u) == 0);
@@ -706,6 +720,386 @@ static void test_hotkey_wire(void) {
     assert(sl_hotkey_get(&reg, 5, id1, NULL, NULL, NULL) == 1007);
 }
 
+static void test_space_wire(void) {
+    sl_space_registry_t reg;
+    memset(&reg, 0, sizeof(reg));
+    sl_space_init(&reg);
+    assert(sl_space_find(&reg, 1) == 0);
+    assert(reg.spaces[0].alpha == 1.0f && reg.spaces[0].shown == 1);
+    assert(sl_space_destroy(&reg, 1) == SL_SPACE_ERR_ILLEGAL_ARG);
+    assert(sl_space_destroy(&reg, 99) == SL_SPACE_ERR_ILLEGAL_ARG);
+
+    uint64_t id2 = 0;
+    assert(sl_space_create(&reg, 0, 7, &id2) == 0 && id2 == 2);
+    assert(sl_space_get_type(&reg, id2) == 0);
+    assert(sl_space_with_name(&reg, "desk") == 0);
+    const uint8_t nm[] = "desk";
+    assert(sl_space_set_name(&reg, id2, nm, 4) == 0);
+    assert(sl_space_with_name(&reg, "desk") == id2);
+    assert(sl_space_with_name(&reg, "other") == 0);
+
+    /* Name wire shape: non-complex, pad4(n)+0x30, id at 0x20, n at 0x2c. */
+    uint8_t m[0x200];
+    memset(m, 0, sizeof(m));
+    sl_space_wr64(m + 0x20, 2);
+    sl_space_wr32(m + 0x2c, 4);
+    memcpy(m + 0x30, "desk", 4);
+    uint64_t sid = 0;
+    const uint8_t *np = NULL;
+    uint32_t nlen = 0;
+    assert(sl_space_set_name_parse(m, 0x1313u, 0x34u, &sid, &np, &nlen) == 0);
+    assert(sid == 2 && nlen == 4 && np[0] == 'd');
+    assert(sl_space_set_name_parse(m, 0x1313u, 0x30u, NULL, NULL, NULL) == SL_SPACE_ERR_BAD_ARGS);
+    assert(sl_space_set_name_parse(m, 0x80131513u, 0x34u, NULL, NULL, NULL) ==
+           SL_SPACE_ERR_BAD_ARGS);
+    sl_space_wr32(m + 0x2c, 0x401);
+    assert(sl_space_set_name_parse(m, 0x1313u, 0x34u, NULL, NULL, NULL) == SL_SPACE_ERR_BAD_ARGS);
+
+    /* Values: stored opaque bytes copy back as set; default encodes the four keys. */
+    uint8_t *blob = NULL;
+    uint32_t blen = 0;
+    assert(sl_space_copy_values(&reg, id2, &blob, &blen) == 0 && blob != NULL);
+    bp_node_t *node = NULL;
+    assert(bp_decode(blob, blen, &node) == 0 && node->type == BP_DICT);
+    assert(bp_dict_get(node, "id64")->u.i == 2);
+    assert(bp_dict_get(node, "ManagedSpaceID")->u.i == 2);
+    assert(bp_dict_get(node, "type")->u.i == 0);
+    assert(strcmp(bp_dict_get(node, "uuid")->u.str.utf8, "") == 0);
+    bp_free(node);
+    free(blob);
+    assert(sl_space_copy_values(&reg, 99, &blob, &blen) == SL_SPACE_ERR_UNKNOWN);
+
+    bp_node_t *vd = bp_new_dict();
+    assert(bp_dict_set(vd, "alpha", bp_new_int(5)) == 0);
+    assert(bp_dict_set(vd, "beta", bp_new_int(6)) == 0);
+    uint8_t *vb = NULL;
+    size_t vn = 0;
+    assert(bp_encode(vd, &vb, &vn) == 0);
+    bp_free(vd);
+    assert(sl_space_set_values(&reg, id2, vb, (uint32_t)vn) == 0);
+    free(vb);
+    uint8_t *raw = NULL;
+    uint32_t rawlen = 0;
+    assert(sl_space_copy_values(&reg, id2, &raw, &rawlen) == 0);
+    assert(rawlen == vn);
+    bp_node_t *ra = NULL;
+    assert(bp_decode(raw, rawlen, &ra) == 0 && bp_dict_get(ra, "beta") != NULL);
+    bp_free(ra);
+    free(raw);
+
+    bp_node_t *ka = bp_new_array();
+    assert(bp_array_push(ka, bp_new_cstr("alpha")) == 0);
+    uint8_t *kb = NULL;
+    size_t kn = 0;
+    assert(bp_encode(ka, &kb, &kn) == 0);
+    bp_free(ka);
+    assert(sl_space_remove_values_for_keys(&reg, id2, kb, (uint32_t)kn) == 0);
+    free(kb);
+    raw = NULL;
+    assert(sl_space_copy_values(&reg, id2, &raw, &rawlen) == 0);
+    ra = NULL;
+    assert(bp_decode(raw, rawlen, &ra) == 0);
+    assert(bp_dict_get(ra, "alpha") == NULL && bp_dict_get(ra, "beta") != NULL);
+    bp_free(ra);
+    free(raw);
+
+    /* Owners truncate to 32, remove one, and keep insertion order. */
+    uint8_t owners[4 * 40];
+    for (int i = 0; i < 40; i++)
+        sl_space_wr32(owners + 4 * i, 100u + (uint32_t)i);
+    assert(sl_space_set_owners(&reg, id2, owners, 40) == 0);
+    assert(reg.spaces[1].nown == 32);
+    uint8_t outowners[4 * 32];
+    uint32_t outn = 0;
+    assert(sl_space_copy_owners(&reg, id2, outowners, sizeof(outowners), &outn) == 0);
+    assert(outn == 128 && sl_space_rd32(outowners + 124) == 131);
+    assert(sl_space_copy_owners(&reg, 99, outowners, sizeof(outowners), &outn) == 0 && outn == 0);
+    assert(sl_space_remove_owner(&reg, id2, 105) == 0);
+    assert(sl_space_copy_owners(&reg, id2, outowners, sizeof(outowners), &outn) == 0);
+    assert(outn == 31 * 4 && sl_space_rd32(outowners + 4 * 5) == 106);
+
+    /* Shape storage and managed display region. */
+    const uint8_t sh[] = {1, 2, 3, 4, 5, 6};
+    assert(sl_space_set_shape(&reg, id2, sh, sizeof(sh)) == 0);
+    uint8_t shape[128];
+    uint32_t sn = 0;
+    assert(sl_space_copy_shape(&reg, id2, 0, 800, 600, shape, sizeof(shape), &sn) == 0);
+    assert(sn == sizeof(sh) && memcmp(shape, sh, sn) == 0);
+    assert(sl_space_copy_shape(&reg, id2, 1, 800, 600, shape, sizeof(shape), &sn) == 0);
+    assert(sn == 36 && sl_space_rd32(shape) == 0x80000000u && sl_space_rd32(shape + 20) == 800 &&
+           sl_space_rd32(shape + 24) == 600 && sl_space_rd32(shape + 32) == 0x7fffffffu);
+    assert(sl_space_copy_shape(&reg, 99, 0, 0, 0, shape, sizeof(shape), &sn) ==
+           SL_SPACE_ERR_UNKNOWN);
+    assert(sl_space_copy_shape(&reg, 99, 1, 0, 0, shape, sizeof(shape), &sn) ==
+           SL_SPACE_ERR_UNKNOWN);
+
+    /* Alpha coercion. */
+    assert(sl_space_set_alpha(&reg, id2, NAN) == 0);
+    float alpha = 0;
+    assert(sl_space_get_alpha(&reg, id2, &alpha) == 0 && alpha == 1.0f);
+    assert(sl_space_set_alpha(&reg, id2, -2.0f) == 0);
+    assert(sl_space_get_alpha(&reg, id2, &alpha) == 0 && alpha == 0.0f);
+    assert(sl_space_set_alpha(&reg, id2, 3.0f) == 0);
+    assert(sl_space_get_alpha(&reg, id2, &alpha) == 0 && alpha == 1.0f);
+    assert(sl_space_get_alpha(&reg, 99, &alpha) == SL_SPACE_ERR_UNKNOWN);
+
+    /* CopySpaces bit semantics: bit 2 gates, bit 0 shown, bit 1 hidden. */
+    uint64_t ids[16];
+    uint32_t nc = 0;
+    assert(sl_space_copy_ids(&reg, 7, ids, 16, &nc) == 0 && nc == 2 && ids[0] == 1 && ids[1] == 2);
+    assert(sl_space_copy_ids(&reg, 6, ids, 16, &nc) == 0 && nc == 1 && ids[0] == 2);
+    assert(sl_space_copy_ids(&reg, 5, ids, 16, &nc) == 0 && nc == 1 && ids[0] == 1);
+    assert(sl_space_copy_ids(&reg, 3, ids, 16, &nc) == 0 && nc == 0);
+    assert(sl_space_is_menubar_visible(&reg, id2) == 1);
+    assert(sl_space_is_menubar_visible(&reg, 99) == 0);
+
+    double bounds[4];
+    sl_space_revealed_menubar_bounds(&reg, id2, 1280, bounds);
+    assert(bounds[0] == 0 && bounds[1] == 0 && bounds[2] == 1280 && bounds[3] == 24);
+    sl_space_revealed_menubar_bounds(&reg, 99, 1280, bounds);
+    assert(isinf(bounds[0]) && bounds[0] > 0 && isinf(bounds[1]) && bounds[2] == 0);
+    float mb_alpha = 0, mb_extra = 0;
+    uint8_t mb_hidden = 1;
+    uint32_t mb_flags = 1;
+    sl_space_get_menubar(&reg, 1280, bounds, &mb_alpha, &mb_hidden, &mb_flags, &mb_extra);
+    assert(bounds[2] == 1280 && mb_alpha == 1.0f && mb_hidden == 0 && mb_flags == 0 &&
+           mb_extra == -1.0f);
+
+    /* Display current-space changes: type 0 needs the stand-in UUID, type 4 any UUID. */
+    uint8_t uuid[16];
+    memcpy(uuid, sl_space_display_uuid(), 16);
+    uint8_t other_uuid[16];
+    memset(other_uuid, 0xaa, sizeof(other_uuid));
+    uint64_t id3 = 0, id4 = 0;
+    assert(sl_space_create(&reg, 0, 7, &id3) == 0 && id3 == 3);
+    assert(sl_space_display_set_current(&reg, uuid, id3) == 0);
+    assert(reg.spaces[0].shown == 0 && reg.spaces[2].shown == 1);
+    assert(sl_space_display_set_current(&reg, other_uuid, id2) == 0);
+    assert(reg.spaces[2].shown == 1);
+    assert(sl_space_display_allows_window(&reg, other_uuid, id2) == SL_SPACE_ERR_FAILURE);
+    assert(sl_space_display_allows_window(&reg, uuid, id2) == 0);
+    assert(sl_space_display_allows_window(&reg, uuid, id3) == 1);
+    assert(sl_space_create(&reg, SL_SPACE_FULLSCREEN, 7, &id4) == 0 && id4 == 4);
+    assert(sl_space_display_set_current(&reg, other_uuid, id4) == 0);
+    assert(reg.spaces[3].shown == 1 && sl_space_active_space(&reg) == 4);
+    assert(sl_space_display_allows_window(&reg, uuid, id4) == 1);
+    assert(sl_space_is_menubar_visible(&reg, id4) == 1);
+    sl_space_get_menubar(&reg, 1280, bounds, &mb_alpha, &mb_hidden, &mb_flags, &mb_extra);
+    assert(bounds[2] == 1280 && bounds[3] == 24);
+
+    /* Managed display plist and SpaceCopyValues plist decode. */
+    uint8_t *plist = NULL;
+    uint32_t plen = 0;
+    assert(sl_space_copy_managed_display_spaces(&reg, &plist, &plen) == 0 && plist != NULL);
+    bp_node_t *root = NULL;
+    assert(bp_decode(plist, plen, &root) == 0 && root->type == BP_ARRAY);
+    assert(root->u.arr.count == 1 && root->u.arr.items[0]->type == BP_DICT);
+    bp_node_t *disp = root->u.arr.items[0];
+    assert(strcmp(bp_dict_get(disp, "Display Identifier")->u.str.utf8, SL_SPACE_DISPLAY_UUID) == 0);
+    const bp_node_t *cur = bp_dict_get(disp, "Current Space");
+    const bp_node_t *sps = bp_dict_get(disp, "Spaces");
+    assert(cur->type == BP_DICT && cur->type == BP_DICT && sps->type == BP_ARRAY);
+    assert(sps->u.arr.count == 4); /* spaces 1, 2, 3 (type 0) and 4 (type 4) */
+    bp_free(root);
+    free(plist);
+
+    /* Session space state: one 20-byte record naming the default space. */
+    uint8_t rec[0x14];
+    uint32_t cnt = 0;
+    sl_space_session_state_record(rec, 9, &cnt);
+    assert(cnt == 1 && sl_space_rd64(rec) == 1 && sl_space_rd32(rec + 8) == 1);
+
+    /* Membership pairs, moves and owner cleanup. */
+    win_test_ctx_t wc = {{200, 201, 202}, 3};
+    uint8_t wids[12];
+    sl_space_wr32(wids, 200);
+    sl_space_wr32(wids + 4, 201);
+    sl_space_wr32(wids + 8, 999);
+    uint8_t sids[16];
+    sl_space_wr64(sids, 2);
+    sl_space_wr64(sids + 8, 3);
+    sl_space_add_remove_pairs(&reg, 1, wids, 3, sids, 2, &wc, test_win_exists);
+    assert(sl_space_mem_slot(&reg, 200, 2) >= 0 && sl_space_mem_slot(&reg, 200, 3) >= 0);
+    assert(sl_space_mem_slot(&reg, 201, 2) >= 0 && sl_space_mem_slot(&reg, 999, 2) < 0);
+    assert(sl_space_of_window(&reg, 200) == 2);
+    sl_space_add_remove_pairs(&reg, 0, wids, 3, sids, 2, &wc, test_win_exists);
+    assert(sl_space_mem_slot(&reg, 200, 2) < 0 && sl_space_mem_slot(&reg, 200, 3) < 0);
+    assert(sl_space_of_window(&reg, 200) == 1);
+    sl_space_add_remove_pairs(&reg, 1, wids, 1, sids, 2, &wc, test_win_exists);
+    sl_space_move_windows(&reg, 3, wids, 2, &wc, test_win_exists);
+    assert(sl_space_mem_slot(&reg, 200, 2) < 0 && sl_space_mem_slot(&reg, 200, 3) >= 0);
+    assert(sl_space_of_window(&reg, 200) == 3);
+    assert(sl_space_destroy(&reg, 3) == 0);
+    assert(sl_space_mem_slot(&reg, 200, 3) < 0);
+
+    assert(sl_space_create(&reg, 2, 42, &id2) == 0 && id2 == 5);
+    sl_space_owner_cleanup(&reg, 42);
+    assert(sl_space_find(&reg, 5) < 0);
+    assert(sl_space_find(&reg, 1) >= 0);
+
+    /* Request parsing errors and shapes. */
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1);
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x28, 8);
+    sl_space_wr32(m + 0x34, 3);
+    sl_space_wr32(m + 0x38, 8);
+    uint32_t type = 0, osz = 0;
+    assert(sl_space_create_parse(m, 0x80131513u, 0x3cu, &type, &osz) == 0);
+    assert(type == 3 && osz == 8);
+    assert(sl_space_create_parse(m, 0x131513u, 0x3cu, &type, &osz) == SL_SPACE_ERR_BAD_ARGS);
+    assert(sl_space_create_parse(m, 0x80131513u, 0x38u, &type, &osz) == SL_SPACE_ERR_BAD_ARGS);
+    m[0x27] = 0;
+    assert(sl_space_create_parse(m, 0x80131513u, 0x3cu, &type, &osz) == SL_SPACE_ERR_BAD_TYPE);
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x38, 4);
+    assert(sl_space_create_parse(m, 0x80131513u, 0x3cu, &type, &osz) == SL_SPACE_ERR_BAD_TYPE);
+
+    /* SpaceWithName decodes an OOL bplist string. */
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1);
+    sl_space_wr32(m + 0x28, 0);
+    m[0x27] = 1;
+    bp_node_t *name_node = bp_new_cstr("named");
+    uint8_t *sb = NULL;
+    size_t sbl = 0;
+    assert(bp_encode(name_node, &sb, &sbl) == 0);
+    bp_free(name_node);
+    sl_space_wr32(m + 0x28, (uint32_t)sbl);
+    sl_space_wr32(m + 0x34, (uint32_t)sbl);
+    char name_out[SL_SPACE_NAME_MAX];
+    assert(sl_space_with_name_parse(m, 0x80131513u, 0x38u, sb, (uint32_t)sbl, name_out) == 0);
+    assert(strcmp(name_out, "named") == 0);
+    assert(sl_space_with_name_parse(m, 0x80131513u, 0x38u, sb, (uint32_t)sbl - 1, name_out) ==
+           SL_SPACE_ERR_BAD_ARGS);
+    sl_space_wr32(m + 0x34, (uint32_t)sbl + 4);
+    assert(sl_space_with_name_parse(m, 0x80131513u, 0x38u, sb, (uint32_t)sbl, name_out) ==
+           SL_SPACE_ERR_BAD_TYPE);
+    free(sb);
+
+    /* Owners / values / shape OOL id parsing. */
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1);
+    sl_space_wr32(m + 0x28, 12);
+    m[0x27] = 1;
+    sl_space_wr64(m + 0x34, 2);
+    uint64_t pid = 0;
+    sl_space_wr32(m + 0x3c, 12);
+    assert(sl_space_wire_id_ool_parse(m, 0x80131513u, 0x40u, 0x40u, 0x34, 0x3c, &pid, &osz) == 0);
+    assert(pid == 2 && osz == 12);
+    sl_space_wr32(m + 0x3c, 11);
+    assert(sl_space_wire_id_ool_parse(m, 0x80131513u, 0x40u, 0x40u, 0x34, 0x3c, &pid, &osz) ==
+           SL_SPACE_ERR_BAD_TYPE);
+    uint32_t own_count = 0;
+    assert(sl_space_set_owners_parse(m, 0x80131513u, 0x40u, &pid, &own_count, &osz) ==
+           SL_SPACE_ERR_BAD_TYPE);
+    sl_space_wr32(m + 0x3c, 3);
+    assert(sl_space_set_owners_parse(m, 0x80131513u, 0x40u, &pid, &own_count, &osz) == 0);
+    assert(pid == 2 && own_count == 3 && osz == 12);
+
+    /* Two OOL arrays (AddWindowsToSpaces): count/type checks and count relations. */
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 2);
+    m[0x27] = 1;
+    m[0x37] = 1;
+    sl_space_wr32(m + 0x28, 8);
+    sl_space_wr32(m + 0x38, 16);
+    sl_space_wr32(m + 0x44, 2);
+    sl_space_wr32(m + 0x48, 2);
+    uint32_t s1 = 0, s2 = 0;
+    assert(sl_space_pair_ool_parse(m, 0x80131513u, 0x4cu, &s1, &s2) == 0);
+    assert(s1 == 8 && s2 == 16);
+    sl_space_wr32(m + 0x48, 1);
+    assert(sl_space_pair_ool_parse(m, 0x80131513u, 0x4cu, &s1, &s2) == SL_SPACE_ERR_BAD_TYPE);
+    sl_space_wr32(m + 0x48, 2);
+    m[0x37] = 0;
+    assert(sl_space_pair_ool_parse(m, 0x80131513u, 0x4cu, &s1, &s2) == SL_SPACE_ERR_BAD_TYPE);
+
+    /* ShowSpaces/HideSpaces, WillSwitchSpaces, MoveManagedSpaceToDisplayIndex. */
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1);
+    sl_space_wr32(m + 0x28, 16);
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x34, 2);
+    uint32_t count = 0;
+    assert(sl_space_show_parse(m, 0x80131513u, 0x38u, &count, &osz) == 0);
+    assert(count == 2 && osz == 16);
+    sl_space_wr32(m + 0x34, 1);
+    assert(sl_space_show_parse(m, 0x80131513u, 0x38u, &count, &osz) == SL_SPACE_ERR_BAD_TYPE);
+
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1);
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x28, 16);
+    sl_space_wr32(m + 0x34, 2);
+    assert(sl_space_will_switch_parse(m, 0x80131513u, 0x38u, &count) == 0 && count == 2);
+    sl_space_wr32(m + 0x34, 3);
+    assert(sl_space_will_switch_parse(m, 0x80131513u, 0x38u, &count) == SL_SPACE_ERR_BAD_TYPE);
+
+    memset(m, 0, sizeof(m));
+    sl_space_wr64(m + 0x20, 2);
+    sl_space_wr32(m + 0x2c, 4);
+    memcpy(m + 0x30, "disp", 4);
+    uint32_t nlen2 = 0;
+    assert(sl_space_move_display_index_parse(m, 0x1313u, 0x38u, &sid, &nlen2) == 0);
+    assert(sid == 2 && nlen2 == 4);
+    sl_space_wr32(m + 0x2c, 0);
+    assert(sl_space_move_display_index_parse(m, 0x1313u, 0x34u, &sid, &nlen2) ==
+           SL_SPACE_ERR_FAILURE);
+    sl_space_wr32(m + 0x2c, 0x81);
+    assert(sl_space_move_display_index_parse(m, 0x1313u, 0x34u, &sid, &nlen2) ==
+           SL_SPACE_ERR_BAD_ARGS);
+
+    /* MoveWindowsToManagedSpace and SpaceAddWindowsAndRemoveFromSpaces shapes. */
+    memset(m, 0, sizeof(m));
+    sl_space_wr32(m + 0x18, 1);
+    m[0x27] = 1;
+    sl_space_wr32(m + 0x28, 8);
+    sl_space_wr32(m + 0x34, 2);
+    sl_space_wr64(m + 0x38, 3);
+    assert(sl_space_move_windows_parse(m, 0x80131513u, 0x40u, &sid, &count) == 0);
+    assert(sid == 3 && count == 2);
+    sl_space_wr32(m + 0x34, 1);
+    assert(sl_space_move_windows_parse(m, 0x80131513u, 0x40u, &sid, &count) ==
+           SL_SPACE_ERR_BAD_TYPE);
+
+    memset(m, 0, sizeof(m));
+    sl_space_wr64(m + 0x20, 2);
+    sl_space_wr32(m + 0x28, 2);
+    sl_space_wr32(m + 0x2c, 200);
+    sl_space_wr32(m + 0x30, 201);
+    sl_space_wr32(m + 0x34, 0);
+    assert(sl_space_add_windows_one_parse(m, 0x1313u, 0x38u, &sid, &count) == 0);
+    assert(sid == 2 && count == 2);
+    assert(sl_space_add_windows_one_parse(m, 0x1313u, 0x34u, &sid, &count) ==
+           SL_SPACE_ERR_BAD_ARGS);
+    sl_space_wr32(m + 0x28, 0x401);
+    assert(sl_space_add_windows_one_parse(m, 0x1313u, 0x38u, &sid, &count) ==
+           SL_SPACE_ERR_BAD_ARGS);
+
+    /* u64 reply body: NDR, retcode, then the 8-byte value. */
+    uint8_t body[20];
+    sl_space_fill_u64_reply(body, 0, 0x1122334455667788ULL);
+    uint32_t r0, r1, ret;
+    uint64_t val;
+    memcpy(&r0, body, 4);
+    memcpy(&r1, body + 4, 4);
+    memcpy(&ret, body + 8, 4);
+    memcpy(&val, body + 12, 8);
+    assert(r0 == 0 && r1 == 1 && ret == 0 && val == 0x1122334455667788ULL);
+    sl_space_fill_u64_reply(body, 1000, 0);
+    memcpy(&ret, body + 8, 4);
+    memcpy(&val, body + 12, 8);
+    assert(ret == 1000 && val == 0);
+    sl_space_get_transform(&reg, 1, m);
+    memcpy(&r0, m + 0x18, 4);
+    memcpy(&r1, m + 0x1c, 4);
+    float a = 0, d = 0;
+    memcpy(&a, m + 0x24, 4);
+    memcpy(&d, m + 0x30, 4);
+    assert(r0 == 0 && r1 == 1 && a == 1.0f && d == 1.0f && m[0x3c] == 1);
+}
+
 int main(void) {
     test_simple_error();
     test_desc_type();
@@ -722,6 +1116,7 @@ int main(void) {
     test_tap_registry();
     test_notify_wire();
     test_hotkey_wire();
+    test_space_wire();
     printf("PASS p1_live80_wire_validate_test\n");
     return 0;
 }
