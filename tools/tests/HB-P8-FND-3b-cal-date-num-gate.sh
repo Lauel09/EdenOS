@@ -255,8 +255,23 @@ run_arch() {
     mkdir -p "$_outdir"
     _probe_bin="$_outdir/HB-P8-FND-3b-cal-date-num-probe"
 
+    _preset="arm64"
+    if [ "$_arch" = "amd64" ]; then
+        _preset="x86_64"
+    fi
+    _fnd_bin="$EDEN_SYSROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    if [ ! -f "$_fnd_bin" ]; then
+        gate_info "[$_arch] Building Foundation.framework via cmake preset $_preset"
+        gate_acquire_lock
+        (cd "$GATE_ROOT" && cmake --build --preset "$_preset" --target Foundation) || {
+            gate_release_lock
+            gate_die "Foundation build failed for $_arch (preset=$_preset)"
+        }
+        gate_release_lock
+    fi
+
     gate_info "[$_arch] Verifying Foundation.framework binary hygiene"
-    gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    gate_verify_bin "$_arch" "$_fnd_bin"
 
     gate_info "[$_arch] Cross-compiling stock-SDK probe binary"
     _slice_arch="arm64"
