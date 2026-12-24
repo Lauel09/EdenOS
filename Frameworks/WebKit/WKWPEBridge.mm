@@ -1253,6 +1253,10 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
     WebKitUserStyleSheet *_fallbackFilterStyleSheet;
     BOOL _findSignalsConnected;
     void (^_pendingFindCompletion)(BOOL, NSUInteger);
+    uint64_t _loadGeneration;
+    BOOL _pendingFinishDispatch;
+    uint64_t _pendingFinishGeneration;
+    NSString *_resolvedFallbackTitle;
 }
 
 - (nullable instancetype)initWithWebView:(WKWebView *)webView
@@ -1460,6 +1464,9 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
         return;
     }
     _invalidated = YES;
+    _loadGeneration++;
+    _pendingFinishDispatch = NO;
+    _resolvedFallbackTitle = nil;
     _pendingFindCompletion = nil;
 
     [_configuration.userContentController _detachWPEBridge:self];
@@ -1586,6 +1593,9 @@ static void WKWPEEvalJSFinishedCB(GObject *source, GAsyncResult *res, gpointer u
 }
 
 - (void)stopLoading {
+    _loadGeneration++;
+    _pendingFinishDispatch = NO;
+    _resolvedFallbackTitle = nil;
     if (!_invalidated && _wpeWebView) {
         webkit_web_view_stop_loading(_wpeWebView);
     }
@@ -2144,6 +2154,28 @@ static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem
 
 #pragma mark - Signal Handlers
 
+- (void)_completePendingFinishNavigationForGeneration:(uint64_t)generation
+                                        fallbackTitle:(nullable NSString *)fallbackTitle {
+    if (_invalidated || !_pendingFinishDispatch || generation != _loadGeneration ||
+        generation != _pendingFinishGeneration) {
+        return;
+    }
+    _pendingFinishDispatch = NO;
+    if (fallbackTitle.length > 0) {
+        const gchar *cTitle = _wpeWebView ? webkit_web_view_get_title(_wpeWebView) : NULL;
+        if (!cTitle || cTitle[0] == '\0') {
+            _resolvedFallbackTitle = [fallbackTitle copy];
+        }
+    }
+    [self _syncPropertiesFromWPE];
+    [self _drainFrames];
+    WKWebView *wv = _webView;
+    if (wv) {
+        [wv _wpeSyncBackForwardList];
+        [wv _wpeDidFinishNavigation];
+    }
+}
+
 - (void)_syncPropertiesFromWPE {
     if (_invalidated || !_wpeWebView) {
         return;
@@ -2154,13 +2186,25 @@ static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem
     }
 
     const gchar *cTitle = webkit_web_view_get_title(_wpeWebView);
-    NSString *title = cTitle ? [NSString stringWithUTF8String:cTitle] : @"";
+    NSString *title = nil;
+    if (cTitle && cTitle[0] != '\0') {
+        title = [NSString stringWithUTF8String:cTitle] ?: @"";
+        _resolvedFallbackTitle = nil;
+    } else if (_resolvedFallbackTitle.length > 0) {
+        title = _resolvedFallbackTitle;
+    } else {
+        title = @"";
+    }
     const gchar *cURI = webkit_web_view_get_uri(_wpeWebView);
     NSURL *url = (cURI && cURI[0] != '\0') ? [NSURL URLWithString:[NSString stringWithUTF8String:cURI]] : nil;
     BOOL loading = webkit_web_view_is_loading(_wpeWebView) ? YES : NO;
     double progress = (double)webkit_web_view_get_estimated_load_progress(_wpeWebView);
 
     [wv _wpeSyncTitle:title URL:url loading:loading estimatedProgress:progress];
+
+    if (_pendingFinishDispatch && cTitle && cTitle[0] != '\0') {
+        [self _completePendingFinishNavigationForGeneration:_pendingFinishGeneration fallbackTitle:nil];
+    }
 }
 
 - (void)_handleBackForwardChanged {
@@ -2181,6 +2225,14 @@ static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem
     if (!wv) {
         return;
     }
+    if (event == WEBKIT_LOAD_STARTED) {
+        _loadGeneration++;
+        _pendingFinishDispatch = NO;
+        _resolvedFallbackTitle = nil;
+    } else if (event == WEBKIT_LOAD_COMMITTED) {
+        _pendingFinishDispatch = NO;
+        _resolvedFallbackTitle = nil;
+    }
     [self _syncPropertiesFromWPE];
     [self _drainFrames];
 
@@ -2195,10 +2247,37 @@ static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem
             [wv _wpeSyncBackForwardList];
             [wv _wpeDidCommitNavigation];
             break;
-        case WEBKIT_LOAD_FINISHED:
+        case WEBKIT_LOAD_FINISHED: {
+            const gchar *cTitle = _wpeWebView ? webkit_web_view_get_title(_wpeWebView) : NULL;
+            if ((!cTitle || cTitle[0] == '\0') && _resolvedFallbackTitle.length == 0 && _wpeWebView) {
+                /*
+                 * WebCore::Document::updateTitle() queues a DOMManipulation task to call
+                 * documentLoader->setTitle(), so on fast single-chunk loads (such as
+                 * loadHTMLString:) WEBKIT_LOAD_FINISHED can arrive before DidReceiveTitleForFrame.
+                 * Query document.title once asynchronously so wv.title is synced before
+                 * webView:didFinishNavigation: fires (matching macOS WKWebView).
+                 */
+                uint64_t gen = _loadGeneration;
+                _pendingFinishDispatch = YES;
+                _pendingFinishGeneration = gen;
+                __weak WKWPEBridge *weakSelf = self;
+                [self evaluateJavaScript:@"document.title"
+                               worldName:nil
+                       completionHandler:^(id result, NSError *error) {
+                           (void)error;
+                           WKWPEBridge *strongSelf = weakSelf;
+                           if (!strongSelf) {
+                               return;
+                           }
+                           NSString *jsTitle = [result isKindOfClass:[NSString class]] ? (NSString *)result : nil;
+                           [strongSelf _completePendingFinishNavigationForGeneration:gen fallbackTitle:jsTitle];
+                       }];
+                break;
+            }
             [wv _wpeSyncBackForwardList];
             [wv _wpeDidFinishNavigation];
             break;
+        }
     }
 }
 
@@ -2206,6 +2285,9 @@ static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem
     if (_invalidated) {
         return TRUE;
     }
+    _loadGeneration++;
+    _pendingFinishDispatch = NO;
+    _resolvedFallbackTitle = nil;
     WKWebView *wv = _webView;
     if (!wv) {
         return TRUE;
@@ -2586,6 +2668,9 @@ static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem
 
 - (void)_handleWebProcessTerminated:(WebKitWebProcessTerminationReason)reason {
     (void)reason;
+    _loadGeneration++;
+    _pendingFinishDispatch = NO;
+    _resolvedFallbackTitle = nil;
     WKWebView *wv = _webView;
     id<WKNavigationDelegate> del = wv.navigationDelegate;
     if (wv && del && [del respondsToSelector:@selector(webViewWebContentProcessDidTerminate:)]) {
