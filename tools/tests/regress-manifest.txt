@@ -283,3 +283,4 @@ tier1 | P2-LIVE-63-usernoted-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-usernot
 tier1 | APP-SHARED-CARBON-EVENTS-1 | arm64 | sh tools/tests/HB-APP-shared-carbon-events-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-AE-1 | arm64 | sh tools/tests/HB-APP-shared-ae-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-KEYCHAIN-1 | arm64 | sh tools/tests/HB-APP-shared-keychain-gate.sh --arch {ARCH}
+tier1 | APP-COTEDITOR-FOUNDATION-7 | arm64 | sh tools/tests/HB-APP-coteditor-foundation-link-gate.sh --arch {ARCH}

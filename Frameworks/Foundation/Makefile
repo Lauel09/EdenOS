@@ -399,7 +399,7 @@ CFLAGS = -fblocks -DAPPLE_RUNTIME_4 -DDARWIN -DNULL=0 -DTARGET_OS_IOSMAC=0 \
 	-DPLATFORM_IS_POSIX -DPLATFORM_USES_BSD_SOCKETS -DNSBUILDINGFOUNDATION \
         -DTOLL_FREE_BRIDGING \
 	--sysroot=${EDEN_SDKROOT} -Wno-implicit-function-declaration \
-	-Wno-nullability-completeness \
+	-Wno-nullability-completeness -Wno-incompatible-function-pointer-types \
 	-I${EDEN_SDKROOT}/usr/local/include/kernel -I${.CURDIR}/Headers \
 	-I${.CURDIR:H} -I${ROOT_SOURCE_DIR}/Libraries/objc4 \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libsystem_info/lookup.subproj \
@@ -421,6 +421,7 @@ ACFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN}
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-current_version,1677.104.0 \
 	-Wl,-compatibility_version,300.0.0 -Xlinker -reexport-lobjc \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-L${SYSROOT_DIR}/usr/lib \
 	-Wl,-reexport_framework,CoreFoundation -Wl,-framework,Security \
@@ -435,7 +436,14 @@ LDFLAGS += -F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 # ABI where Swift binaries bind _$s10Foundation* against Foundation.framework with zero
 # circular dependency; /usr/lib/swift/libswiftFoundation.dylib re-exports Foundation.framework).
 SWIFT_FDN_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
-SWIFT_FDN_PAYLOAD ?= ${ROOT_BINARY_DIR}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
+.if !defined(SWIFT_FDN_PAYLOAD)
+.if exists(${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
+.else
+SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
+.endif
+.endif
+SWIFT_FDN_ALIAS_LIST ?= ${ROOT_SOURCE_DIR}/Libraries/SwiftOverlays/Foundation/swift-foundation-aliases.txt
 .if exists(${SWIFT_FDN_PAYLOAD}) && \
     exists(${SYSROOT_DIR}/usr/lib/swift/libswiftCore.dylib) && \
     exists(${SYSROOT_DIR}/usr/lib/swift/libswiftDarwin.dylib) && \
@@ -450,13 +458,26 @@ LDFLAGS += -Wl,-force_load,${SWIFT_FDN_PAYLOAD} \
 	${SYSROOT_DIR}/usr/lib/swift/libswiftos.dylib \
 	${SYSROOT_DIR}/usr/lib/swift/libswift_StringProcessing.dylib \
 	${SYSROOT_DIR}/usr/lib/swift/libswiftObjectiveC.dylib
+.if exists(${SYSROOT_DIR}/usr/lib/swift/libswift_Concurrency.dylib)
+LDFLAGS += ${SYSROOT_DIR}/usr/lib/swift/libswift_Concurrency.dylib
+.endif
+.if exists(${SYSROOT_DIR}/usr/lib/swift/libswiftCoreFoundation.dylib)
+LDFLAGS += ${SYSROOT_DIR}/usr/lib/swift/libswiftCoreFoundation.dylib
+.endif
+.if exists(${SYSROOT_DIR}/System/Library/Frameworks/Combine.framework/Versions/A/Combine)
+LDFLAGS += ${SYSROOT_DIR}/System/Library/Frameworks/Combine.framework/Versions/A/Combine
+.endif
+.if exists(${SWIFT_FDN_ALIAS_LIST})
+LDFLAGS += -Wl,-alias_list,${SWIFT_FDN_ALIAS_LIST}
+.endif
 .endif
 
 .for file in NSProcessInfo NSStringsFileParser NSData NSNumberFormatter
 CFLAGS.${file}.o = -I${.CURDIR}/NSString
 .endfor
+CFLAGS.NSData.o += -I${SYSROOT_DIR}/usr/include
 CFLAGS.NSURLSession.o = -I${SYSROOT_DIR}/usr/include
-CFLAGS.NSHTTPCookie/NSHTTPCookieStorage.o = -I${SYSROOT_DIR}/usr/include
+CFLAGS.NSHTTPCookieStorage.o = -I${SYSROOT_DIR}/usr/include
 CFLAGS.NSAutoreleasePool.o = -I${ROOT_SOURCE_DIR}/Libraries/objc4
 CFLAGS.NSBlocks.o = -I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libsystem_blocks
 CFLAGS.forwarding.o = -I${ROOT_SOURCE_DIR}/Libraries/objc4 \
@@ -499,3 +520,4 @@ DEPS_ENV = env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}"
 .endif
 
 .include <rvn.framework.mk>
+LDFLAGS += --sysroot=${SYSROOT_DIR}
