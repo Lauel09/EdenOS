@@ -13,7 +13,7 @@ Removes the boot failure, returns the nightly test suite to green and makes a cl
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
 | 1 | `P1-LIVE-41` | The root file system sometimes fails to mount | Find the cause, fix it and run at least 20 consecutive cold boots with the desktop device set | WAITING (current work on `main`) |
-| 2 | `STAB-1` | Nightly arm64 gates fail (74 failing in 2026-12-24 log snapshot) | Group the failures by cause, separate system faults from test faults and list the result in the log | READY FOR REVIEW |
+| 2 | `STAB-1` | Nightly arm64 gates fail (74 failing in 2026-12-24 log snapshot) | Group the failures by cause, separate system faults from test faults and list the result in the log | REVIEW PASSED |
 | 3a | `STAB-2a` | `Kernel/xnu`: `kern.maxfiles`/`maxfilesperproc` and `RLIMIT_NOFILE` capped at `10240` (`APP-FIREFOX-5-rlimit-nofile`) | Raise kernel `maxfiles`/`maxfilesperproc` and `setrlimit(RLIMIT_NOFILE)` limits to match macOS (`>=122880`/`>=61440`, `32768` soft limit) | OPEN |
 | 3b | `STAB-2b` | `CoreServices/fseventsd` & `FSEvents`: missing delete/subdir/symlink/exclusion/CFType events and bad flush lifecycle (`APP-VSCODIUM-FSEVENTS-1`, `APP-VSCODIUM-ITERM2-FSEVENTS-2`) | Fix `fseventsd` event delivery, exclusion filtering, CFType/runloop dispatch, and pre-start/post-stop flush no-op behavior | OPEN |
 | 3c | `STAB-2c` | `Libraries/SwiftOverlays/AppKit`: `NSEvent.SpecialKey` PUA `0xF700..0xF8FF` parity failures and Swift AppKit guest timeout (`APP-COTEDITOR-SWIFT-APPKIT-3`, `APP-COTEDITOR-SWIFT-APPKIT-1`) | Fix `NSEvent.SpecialKey` PUA range acceptance in `libswiftAppKit` and resolve the 180s hang in `APP-COTEDITOR-SWIFT-APPKIT-1` | OPEN |
@@ -44,7 +44,7 @@ The clean build uses the published prebuilt packages.
 ## Log
 One entry for each ticket: commit, test log before the change, test log after it, review result, manual check.
 
-### `STAB-1` — Triage of 2026-12-24 nightly `arm64` regression failures (`READY FOR REVIEW`)
+### `STAB-1` — Triage of 2026-12-24 nightly `arm64` regression failures (`REVIEW PASSED`)
 - **Date / Commit:** 2026-12-24, branch `track/stability`, `HEAD=56d1d1acd` (triage only; no production code edits).
 - **Scope scanned:** `/Users/ariya/eden-os/build/regress-logs/*_arm64.log` (221 `arm64` logs present; 147 passing, **74 failing**, 0 uncategorized; 21 `*_host.log` all passing; 42 manifest `tier1` gates not yet present in that log snapshot).
 - **Summary counts:** **14 System faults** (9 distinct root causes: `STAB-2a`..`STAB-2i`), **18 Test/harness faults** (2 distinct root causes: `STAB-2j`..`STAB-2k`), **42 Already passing / transient on `track/stability`** (38 concurrent sysroot-rebuild race covered by `STAB-2l` + 4 already-fixed/transient `/tmp` ENOSPC).
@@ -85,4 +85,4 @@ One entry for each ticket: commit, test log before the change, test log after it
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/P2-LIVE-27-scroll-wheel_arm64.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/P8-FND-5a-task-opqueue-cache_arm64.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-SUBLIME-TEXT-11-urlconn_arm64.log`
-- **Review result:** Pending independent review.
+- **Review result:** REVIEW PASSED (`478f6d155..e764d0173`, no findings).
