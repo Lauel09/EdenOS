@@ -60,6 +60,30 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Grid layout, media browser and slider classes (slice 9e)
+
+- `appkit_nscollectionviewgridlayout_test.m` (12 checks) — NSCollectionViewLayout
+  subclass, zero row/column/item-size/margin/spacing defaults, empty backgroundColors,
+  all configuration setters, and snapshot-copied backgroundColors. Host `_isPrepared` did
+  not change after property setters, so the oracle checks the public configuration; the
+  implementation still calls `invalidateLayout` on changed values.
+- `appkit_nsmedialibrarybrowsercontroller_test.m` (11 checks) — stable singleton, hidden
+  at rest, zero frame and media mask, option bit values, togglePanel show/hide, setters.
+  Host clamps a small frame to 400x300, so the oracle uses a 800x600 frame.
+- `appkit_nsslideraccessory_test.m` (12 checks) — accessory creation, NSImage image,
+  enabled default YES and setter, non-nil default behavior, automatic/valueStep/valueReset
+  long-press repetition, handler behavior invocation and non-repetition, distinct
+  built-in class behaviors.
+- `appkit_nsslideraccessorybehavior_test.m` (14 checks) — built-in factories and distinct
+  objects, long-press repeat matrix, built-in handleAction no-crash, handler dispatch with
+  sender, copy still dispatching, and target/action factory construction. Host
+  target/action dispatch did not fire in the probe, so only construction is asserted.
+
+Gate `tools/tests/HB-APPKIT-2-grid-slider-gate.sh` uses private sysroot/SDK builds,
+image SHA-256 verification, guest probes, `verify-bin.sh` and crash-report counting.
+Host log: `../build/evidence/appkit-2-grid-slider-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-grid-slider-arm64.log`.
+
 ## Menu, path, row-action and PDF value classes (slice 9d)
 
 - `appkit_nsmenuitembadge_test.m` (17 checks) — plain count, zero-count empty/nil
