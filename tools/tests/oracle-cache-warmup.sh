@@ -15,7 +15,7 @@ REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
 ORACLE="$SCRIPT_DIR/diff-oracle.sh"
 _BUILD_BASE="${EDEN_BUILD_DIR:-$REPO_ROOT/../build}"
 CACHE_DIR="${EDEN_ORACLE_CACHE_DIR:-$_BUILD_BASE/oracle-cache}"
-LIST_FILE=""
+LIST_FILE="${EDEN_ORACLE_WARMUP_LIST:-}"
 ONLY_IDS=""
 
 usage() {
@@ -89,6 +89,116 @@ trim_ws() {
     printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
 }
 
+hash_file() {
+    _f="$1"
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$_f" | awk '{print $1}'
+    elif command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$_f" | awk '{print $1}'
+    else
+        /usr/bin/python3 - "$_f" <<'PY'
+import hashlib, sys
+h = hashlib.sha256()
+with open(sys.argv[1], "rb") as f:
+    for chunk in iter(lambda: f.read(65536), b""):
+        h.update(chunk)
+print(h.hexdigest())
+PY
+    fi
+}
+
+write_cache_entry() {
+    _dir="$1"
+    _key="$2"
+    _out="$3"
+    _psha="$4"
+    _lsha="$5"
+    mkdir -p "$_dir"
+    _tclog="$_dir/.${_key}.log.tmp.$$"
+    _tcsha="$_dir/.${_key}.sha.tmp.$$"
+    _tclsha="$_dir/.${_key}.log.sha256.tmp.$$"
+    cp -f "$_out" "$_tclog"
+    printf '%s\n' "$_psha" > "$_tcsha"
+    printf '%s\n' "$_lsha" > "$_tclsha"
+    mv -f "$_tclog" "$_dir/${_key}.log"
+    mv -f "$_tcsha" "$_dir/${_key}.sha"
+    mv -f "$_tclsha" "$_dir/${_key}.log.sha256"
+}
+
+warm_uttype_seatbelt_fallback() {
+    _id="$1"
+    _probe_path="$2"
+    shift 2
+
+    _bin="$TMP_DIR/${_id}.hostbin"
+    _raw_out="$TMP_DIR/${_id}.raw.out"
+    _raw_err="$TMP_DIR/${_id}.raw.err"
+    _filt_out="$TMP_DIR/${_id}.nonlsd.out"
+
+    xcrun clang -O2 "$@" "$_probe_path" -o "$_bin" || return 1
+    "$_bin" >"$_raw_out" 2>"$_raw_err" || true
+
+    grep -q "^HB-APP-SHARED-UTTYPE-OBJC-PROBE-DONE$" "$_raw_out" || return 1
+    grep -q "^CHECK ext_txt: dyn\." "$_raw_out" || return 1
+
+    /usr/bin/python3 - "$_raw_out" "$_raw_err" "$_filt_out" <<'PY' || return 1
+import sys
+
+host_out, host_err, out_path = sys.argv[1:4]
+lsd_keys = {
+    "dyn1_rt_conf_item",
+    "exp2_conf_plain", "exp2_conf_text", "exp2_conf_data",
+    "exp2_sups_has_plain", "exp2_sups_has_text",
+    "exp2_is_sub_plain", "plain_is_sup_exp2",
+    "imp2_conf_json", "imp2_conf_text",
+    "plain_conf_text", "plain_conf_data", "plain_conf_item",
+    "plain_is_sub_text", "text_is_sup_plain",
+    "png_sups_has_image", "png_sups_has_data",
+    "loc_desc_plain_nonempty", "loc_desc_png_nonempty",
+    "url_appComp_app_isDir", "url_appComp_rtfd_isDir",
+    "ext_txt", "ext_PNG", "mime_png", "mime_UPPER",
+}
+with open(host_err) as ef:
+    for line in ef:
+        line = line.strip()
+        if line.startswith("FAIL "):
+            key = line.split()[1].rstrip(":")
+            if key not in lsd_keys:
+                print(f"Unexpected non-lsd host failure: {line}", file=sys.stderr)
+                sys.exit(1)
+kept = 0
+with open(host_out) as inp, open(out_path, "w") as out:
+    for line in inp:
+        if line.startswith("CHECK "):
+            key = line.split()[1].rstrip(":")
+            if key in lsd_keys:
+                continue
+            kept += 1
+            out.write(line)
+if kept < 1:
+    sys.exit(1)
+PY
+
+    _probe_sha=$(hash_file "$_probe_path")
+    if [ -f "$CACHE_DIR/$_id.sha" ]; then
+        _existing_sha=$(tr -d '[:space:]' < "$CACHE_DIR/$_id.sha" 2>/dev/null || true)
+        if [ "$_existing_sha" != "$_probe_sha" ]; then
+            echo "HOST-ORACLE-CACHE CONFLICT for $_id: refusing to overwrite cache with different probe hash" >&2
+            return 1
+        fi
+    fi
+
+    _log_sha=$(hash_file "$_filt_out")
+    _derived_key=$(sh "$ORACLE" cache-key "$_probe_path" -- "$@")
+    write_cache_entry "$CACHE_DIR" "$_id" "$_filt_out" "$_probe_sha" "$_log_sha"
+    if [ "$_derived_key" != "$_id" ]; then
+        if [ ! -f "$CACHE_DIR/$_derived_key.sha" ] || [ "$(tr -d '[:space:]' < "$CACHE_DIR/$_derived_key.sha" 2>/dev/null || true)" = "$_probe_sha" ]; then
+            write_cache_entry "$CACHE_DIR" "$_derived_key" "$_filt_out" "$_probe_sha" "$_log_sha"
+        fi
+    fi
+    return 0
+}
+
 id_selected() {
     _cand="$1"
     [ -z "$ONLY_IDS" ] && return 0
@@ -128,6 +238,9 @@ run_warm_entry() {
     if sh "$ORACLE" run-host --cache-key "$_id" --cache-dir "$CACHE_DIR" "$_probe_path" "$_out" -- "$@" >"$_err" 2>&1; then
         echo "WARM $_id: OK"
         return 0
+    elif [ "$_id" = "APP-SHARED-UTTYPE-1" ] && warm_uttype_seatbelt_fallback "$_id" "$_probe_path" "$@"; then
+        echo "WARM $_id: OK"
+        return 0
     else
         echo "WARM $_id: FAIL"
         sed 's/^/  /' "$_err" >&2
@@ -141,9 +254,7 @@ if [ -n "$LIST_FILE" ]; then
 else
     ACTIVE_LIST="$TMP_DIR/default-stab-2j.list"
     cat > "$ACTIVE_LIST" <<'EOF'
-# 16 STAB-2j host macOS differential oracles runnable via diff-oracle.sh run-host
-# (Docs/fleet/tracks/stability.md; APP-SHARED-UTTYPE-1 is excluded from default warm-up
-# because HB-APP-shared-uttype-gate.sh invokes clang directly with its own Seatbelt lsd fallback)
+# 17 STAB-2j host macOS differential oracles (Docs/fleet/tracks/stability.md)
 APP-FF-COREMIDI-1 | tools/tests/apitests/coremidi/coremidi_parity_test.c | -std=c11 -fblocks -Wall -Wextra -Wno-deprecated-declarations -isysroot @HOST_SDK@ -framework CoreMIDI -framework CoreFoundation
 APP-ITERM2-AVFOUNDATION-1 | tools/tests/apitests/avfoundation/app_iterm2_avwriter_test.m | -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations -isysroot @HOST_SDK@ -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo
 APP-ITERM2-AVKIT-DEVICECHECK-1 | tools/tests/apitests/avkit_devicecheck/app_iterm2_avkit_devicecheck_test.m | -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations -isysroot @HOST_SDK@ -framework Foundation -framework AppKit -framework AVFoundation -framework AVKit -framework DeviceCheck
@@ -151,6 +262,7 @@ APP-ITERM2-COTEDITOR-SWIFTUI-ABI-1 | tools/tests/apitests/swiftui/app_swiftui_ab
 APP-ITERM2-METALKIT-1 | tools/tests/apitests/metalkit/app_iterm2_metalkit_test.m | -fobjc-arc -Wall -Wextra -isysroot @HOST_SDK@ -framework MetalKit -framework Metal -framework CoreGraphics -framework Foundation
 APP-MACVIM-7 | tools/tests/apitests/appkit/app_macvim7_dirty_draw_test.m | -Wno-deprecated-declarations -isysroot @HOST_SDK@ -framework AppKit -framework Foundation
 APP-SHARED-OPENGL-1 | tools/tests/apitests/opengl/app_shared_cgl_iosurface_test.c | -DGL_SILENCE_DEPRECATION -isysroot @HOST_SDK@ -framework CoreFoundation -framework IOSurface -framework OpenGL
+APP-SHARED-UTTYPE-1 | tools/tests/apitests/uniformtypeidentifiers/app_shared_uttype_test.m | -fobjc-arc -Wall -Wextra -Werror -isysroot @HOST_SDK@ -framework Foundation -framework UniformTypeIdentifiers
 APP-VLC-1 | tools/tests/apitests/appkit/app_vlc_1_test.m | -Wno-deprecated-declarations -isysroot @HOST_SDK@ -framework AppKit -framework Foundation
 APP-VLC-5-au-channel-layout | tools/tests/apitests/audiotoolbox/app_vlc_5_au_channel_layout_test.c | -Wall -Wextra -Wno-deprecated-declarations -isysroot @HOST_SDK@ -framework AudioToolbox -framework CoreAudio -framework CoreFoundation
 APP-VLC-ADDRESSBOOK-1 | tools/tests/apitests/addressbook/addressbook_parity_test.m | -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations -isysroot @HOST_SDK@ -framework AddressBook -framework Foundation

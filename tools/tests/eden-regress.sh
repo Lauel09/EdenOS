@@ -17,8 +17,15 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
 MANIFEST="${EDEN_REGRESS_MANIFEST:-$SCRIPT_DIR/regress-manifest.txt}"
 SLOT_SYSROOT_SCRIPT="$REPO/tools/fleet/slot-sysroot.sh"
+ORACLE_WARMUP_SCRIPT="$SCRIPT_DIR/oracle-cache-warmup.sh"
+GATE_COMMON_LIB="$SCRIPT_DIR/lib/gate-common.sh"
 TMP_ROOT="${EDEN_REGRESS_TMP_ROOT:-/tmp}"
 STALE_MIN="${EDEN_REGRESS_STALE_MIN:-60}"
+
+[ -f "$GATE_COMMON_LIB" ] || { echo "eden-regress: gate-common.sh not found: $GATE_COMMON_LIB" >&2; exit 2; }
+# shellcheck source=tools/tests/lib/gate-common.sh
+. "$GATE_COMMON_LIB"
+GATE_ROOT="$REPO"
 
 _BREW_PREFIX="${HOMEBREW_PREFIX:-}"
 if [ -z "$_BREW_PREFIX" ] && command -v brew >/dev/null 2>&1; then
@@ -192,6 +199,24 @@ run_with_timeout() {
 echo "=== EdenOS Regression Suite (tier=$TIER, arch=$ARCH_SEL, timeout=${TIMEOUT_S}s) ==="
 if [ "$SNAPSHOT_CREATED" -eq 1 ]; then
     echo "=== Sysroot Snapshot: id=$SNAPSHOT_ID arm64=${SNAP_ARM64:-none} amd64=${SNAP_AMD64:-none} ==="
+fi
+
+if [ "$LIST_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+    if gate_is_aqua_session; then
+        [ -f "$ORACLE_WARMUP_SCRIPT" ] || { echo "eden-regress: oracle-cache-warmup.sh not found: $ORACLE_WARMUP_SCRIPT" >&2; exit 2; }
+        _WARM_LOG="$LOG_DIR/oracle-cache-warmup.log"
+        echo "=== Host Oracle Cache Warm-up (Aqua) ==="
+        if sh "$ORACLE_WARMUP_SCRIPT" >"$_WARM_LOG" 2>&1; then
+            _WARM_SUM=$(grep '^WARMUP-SUMMARY:' "$_WARM_LOG" | tail -n 1 || true)
+            echo "WARM: OK (${_WARM_SUM:-completed}) -> $_WARM_LOG"
+        else
+            echo "WARM: FAIL -> $_WARM_LOG" >&2
+            cat "$_WARM_LOG" >&2
+            exit 1
+        fi
+    else
+        echo "WARM: SKIP (headless)"
+    fi
 fi
 
 while IFS= read -r RAW || [ -n "$RAW" ]; do

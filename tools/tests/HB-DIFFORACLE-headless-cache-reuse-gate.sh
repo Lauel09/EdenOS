@@ -23,12 +23,16 @@ gate_init "DIFFORACLE-headless-cache-reuse" "$@"
 
 ORACLE="$GATE_ROOT/tools/tests/diff-oracle.sh"
 WARMUP="$GATE_ROOT/tools/tests/oracle-cache-warmup.sh"
+REGRESS="$GATE_ROOT/tools/tests/eden-regress.sh"
 COREMIDI_PROBE="$GATE_ROOT/tools/tests/apitests/coremidi/coremidi_parity_test.c"
+UTTYPE_PROBE="$GATE_ROOT/tools/tests/apitests/uniformtypeidentifiers/app_shared_uttype_test.m"
 HOST_SDK=$(xcrun --show-sdk-path)
 
 [ -f "$ORACLE" ] || gate_die "Missing diff-oracle.sh: $ORACLE"
 [ -f "$WARMUP" ] || gate_die "Missing oracle-cache-warmup.sh: $WARMUP"
+[ -f "$REGRESS" ] || gate_die "Missing eden-regress.sh: $REGRESS"
 [ -f "$COREMIDI_PROBE" ] || gate_die "Missing CoreMIDI probe: $COREMIDI_PROBE"
+[ -f "$UTTYPE_PROBE" ] || gate_die "Missing UTTYPE probe: $UTTYPE_PROBE"
 
 FAILS=0
 emit_check() {
@@ -181,6 +185,92 @@ if ! EDEN_ORACLE_FORCE_HEADLESS=1 EDEN_ORACLE_CACHE_DIR="$TEST_CACHE" \
     fi
 fi
 emit_check "headless_default_stale_fails_loudly" "$_stale_loud"
+
+# ---------------------------------------------------------------------------
+# (d) Default warm-up covers all 17 STAB-2j oracles (including APP-SHARED-UTTYPE-1)
+# ---------------------------------------------------------------------------
+gate_info "(d) Checking default oracle-cache-warmup.sh reports 17/17 in Aqua"
+FULL_CACHE="$WORK_DIR/full-oracle-cache"
+mkdir -p "$FULL_CACHE"
+_warmup_17_ok=0
+_warmup_17_log="$WORK_DIR/warmup_17.log"
+if gate_is_aqua_session && EDEN_ORACLE_WARMUP_LIST="" sh "$WARMUP" --cache-dir "$FULL_CACHE" >"$_warmup_17_log" 2>&1; then
+    _ok17=$(grep -c '^WARM .*: OK$' "$_warmup_17_log" || true)
+    if [ "$_ok17" -eq 17 ] \
+        && grep -q "^WARMUP-SUMMARY: ok=17 fail=0 total=17 " "$_warmup_17_log" \
+        && grep -q "^WARM APP-SHARED-UTTYPE-1: OK$" "$_warmup_17_log" \
+        && [ -f "$FULL_CACHE/APP-SHARED-UTTYPE-1.log" ] \
+        && [ -f "$FULL_CACHE/APP-SHARED-UTTYPE-1.sha" ]; then
+        _warmup_17_ok=1
+    fi
+fi
+emit_check "warmup_default_17_of_17" "$_warmup_17_ok"
+
+# ---------------------------------------------------------------------------
+# (e) eden-regress.sh warm-up phase runs in Aqua and skips cleanly headless
+# ---------------------------------------------------------------------------
+gate_info "(e) Checking eden-regress.sh warm-up phase in Aqua vs headless"
+EMPTY_MANIFEST="$WORK_DIR/empty-regress.manifest"
+printf '# empty manifest for warm-up phase verification\n' > "$EMPTY_MANIFEST"
+
+REGRESS_AQUA_CACHE="$WORK_DIR/regress-aqua-cache"
+REGRESS_HEADLESS_CACHE="$WORK_DIR/regress-headless-cache"
+mkdir -p "$REGRESS_AQUA_CACHE" "$REGRESS_HEADLESS_CACHE"
+
+_regress_aqua_ok=0
+_regress_aqua_log="$WORK_DIR/regress_aqua.log"
+if gate_is_aqua_session && EDEN_REGRESS_MANIFEST="$EMPTY_MANIFEST" \
+    EDEN_ORACLE_CACHE_DIR="$REGRESS_AQUA_CACHE" \
+    EDEN_ORACLE_WARMUP_LIST="$TEST_LIST" \
+    sh "$REGRESS" --tier tier0 --arch arm64 --log-dir "$WORK_DIR/regress-aqua-logs" >"$_regress_aqua_log" 2>&1; then
+    if grep -q "^WARM: OK " "$_regress_aqua_log" \
+        && [ -f "$REGRESS_AQUA_CACHE/SYNTH-A.log" ] \
+        && [ -f "$REGRESS_AQUA_CACHE/APP-FF-COREMIDI-1.log" ]; then
+        _regress_aqua_ok=1
+    fi
+fi
+emit_check "regress_warmup_runs_in_aqua" "$_regress_aqua_ok"
+
+_regress_headless_ok=0
+_regress_headless_log="$WORK_DIR/regress_headless.log"
+if EDEN_ORACLE_FORCE_HEADLESS=1 \
+    EDEN_REGRESS_MANIFEST="$EMPTY_MANIFEST" \
+    EDEN_ORACLE_CACHE_DIR="$REGRESS_HEADLESS_CACHE" \
+    sh "$REGRESS" --tier tier0 --arch arm64 --log-dir "$WORK_DIR/regress-headless-logs" >"$_regress_headless_log" 2>&1; then
+    if grep -q "^WARM: SKIP (headless)$" "$_regress_headless_log" \
+        && ! grep -q "^WARM: OK" "$_regress_headless_log" \
+        && [ ! -f "$REGRESS_HEADLESS_CACHE/APP-FF-COREMIDI-1.log" ]; then
+        _regress_headless_ok=1
+    fi
+fi
+emit_check "regress_warmup_skips_headless" "$_regress_headless_ok"
+
+# ---------------------------------------------------------------------------
+# (f) Real headless consumer reuse for APP-SHARED-UTTYPE-1 key (explicit + derived)
+# ---------------------------------------------------------------------------
+gate_info "(f) Checking real headless consumer reuse for APP-SHARED-UTTYPE-1"
+KEY_UTTYPE=$(sh "$ORACLE" cache-key "$UTTYPE_PROBE" -- \
+    -fobjc-arc -Wall -Wextra -Werror -isysroot "$HOST_SDK" -framework Foundation -framework UniformTypeIdentifiers)
+_uttype_reuse_ok=0
+_uttype_key_out="$WORK_DIR/uttype_headless_key.out"
+_uttype_key_run="$WORK_DIR/uttype_headless_key.run.log"
+_uttype_der_out="$WORK_DIR/uttype_headless_derived.out"
+_uttype_der_run="$WORK_DIR/uttype_headless_derived.run.log"
+if ( EDEN_ORACLE_FORCE_HEADLESS=1 EDEN_ORACLE_CACHE_DIR="$FULL_CACHE" \
+    gate_diff_host_cached "APP-SHARED-UTTYPE-1" "$UTTYPE_PROBE" "$_uttype_key_out" -- \
+    -fobjc-arc -Wall -Wextra -Werror -isysroot "$HOST_SDK" -framework Foundation -framework UniformTypeIdentifiers \
+    >"$_uttype_key_run" 2>&1 ) \
+    && grep -q "DIFF-ORACLE \[host-cache\]: reused APP-SHARED-UTTYPE-1" "$_uttype_key_run" \
+    && cmp -s "$FULL_CACHE/APP-SHARED-UTTYPE-1.log" "$_uttype_key_out" \
+    && EDEN_ORACLE_FORCE_HEADLESS=1 EDEN_ORACLE_CACHE_DIR="$FULL_CACHE" \
+        sh "$ORACLE" run-host "$UTTYPE_PROBE" "$_uttype_der_out" -- \
+        -fobjc-arc -Wall -Wextra -Werror -isysroot "$HOST_SDK" -framework Foundation -framework UniformTypeIdentifiers \
+        >"$_uttype_der_run" 2>&1 \
+    && grep -q "DIFF-ORACLE \[host-cache\]: reused $KEY_UTTYPE" "$_uttype_der_run" \
+    && cmp -s "$FULL_CACHE/APP-SHARED-UTTYPE-1.log" "$_uttype_der_out"; then
+    _uttype_reuse_ok=1
+fi
+emit_check "headless_consumer_reuse_uttype_1" "$_uttype_reuse_ok"
 
 echo "FAILS=$FAILS"
 [ "$FAILS" -eq 0 ] || gate_die "DIFFORACLE headless cache reuse checks failed (FAILS=$FAILS)"
