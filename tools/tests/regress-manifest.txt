@@ -331,3 +331,4 @@ tier1 | APPKIT-nsgradient-angle | arm64 | sh tools/tests/HB-APPKIT-nsgradient-an
 tier1 | SKYLIGHT-resize-position | arm64 | sh tools/tests/HB-SKYLIGHT-resize-position-gate.sh --arch {ARCH}
 tier1 | APPKIT-titlebar-corners | arm64 | sh tools/tests/HB-APPKIT-titlebar-corners-gate.sh --arch {ARCH}
 tier1 | SKYLIGHT-window-corner-alpha | arm64 | sh tools/tests/HB-SKYLIGHT-window-corner-alpha-gate.sh --arch {ARCH}
+tier1 | APPKIT-nsworkspace-launch-activation | arm64 | sh tools/tests/HB-APPKIT-nsworkspace-launch-activation-gate.sh --arch {ARCH}

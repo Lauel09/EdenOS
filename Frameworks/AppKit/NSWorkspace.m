@@ -7,8 +7,12 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSRaise.h>
+#include <dlfcn.h>
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 NSString * const NSWorkspaceWillPowerOffNotification=@"NSWorkspaceWillPowerOffNotification";
@@ -29,7 +33,12 @@ NSString * const NSWorkspaceRecycleOperation=@"NSWorkspaceRecycleOperation";
 NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments = @"NSWorkspaceLaunchConfigurationArguments";
 
 @interface NSRunningApplication : NSObject
++ (NSRunningApplication *)currentApplication;
 + (NSRunningApplication *)runningApplicationWithProcessIdentifier:(pid_t)pid;
+- (BOOL)isHidden;
+- (BOOL)hide;
+- (BOOL)unhide;
+- (BOOL)activateWithOptions:(NSUInteger)options;
 @end
 
 @implementation NSWorkspaceOpenConfiguration
@@ -448,11 +457,90 @@ static void _edenAddMatchingBundleURL(NSString *appPath,
    return (app != nil && error == nil);
 }
 
+typedef int (*_eden_proc_pidpath_fn)(int pid, void *buffer, uint32_t buffersize);
+typedef uint32_t (*_eden_notify_post_fn)(const char *name);
+
+static pid_t _edenFindRunningPIDForExecutablePath(NSString *execPath) {
+   if (execPath == nil || [execPath length] == 0) {
+      return 0;
+   }
+   const char *rawTarget = [execPath fileSystemRepresentation];
+   if (rawTarget == NULL || rawTarget[0] == '\0') {
+      return 0;
+   }
+
+   char targetCanon[PATH_MAX];
+   const char *target = realpath(rawTarget, targetCanon) ? targetCanon : rawTarget;
+
+   static _eden_proc_pidpath_fn procPidPathFn = NULL;
+   static BOOL resolvedProcPidPath = NO;
+   if (!resolvedProcPidPath) {
+      procPidPathFn = (_eden_proc_pidpath_fn)dlsym(RTLD_DEFAULT, "proc_pidpath");
+      resolvedProcPidPath = YES;
+   }
+   if (procPidPathFn == NULL) {
+      return 0;
+   }
+
+   int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
+   size_t len = 0;
+   if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len == 0) {
+      return 0;
+   }
+   len += len / 4 + 4096;
+   struct kinfo_proc *procs = (struct kinfo_proc *)malloc(len);
+   if (procs == NULL) {
+      return 0;
+   }
+   if (sysctl(mib, 4, procs, &len, NULL, 0) != 0) {
+      free(procs);
+      return 0;
+   }
+
+   int count = (int)(len / sizeof(struct kinfo_proc));
+   pid_t bestPid = 0;
+   for (int i = 0; i < count; i++) {
+      pid_t p = procs[i].kp_proc.p_pid;
+      if (p <= 1 || procs[i].kp_proc.p_stat == SZOMB) {
+         continue;
+      }
+      char ppath[PATH_MAX];
+      if (procPidPathFn((int)p, ppath, (uint32_t)sizeof(ppath)) <= 0) {
+         continue;
+      }
+      char pcanon[PATH_MAX];
+      const char *cmp = realpath(ppath, pcanon) ? pcanon : ppath;
+      if (strcmp(cmp, target) == 0) {
+         if (bestPid == 0 || p < bestPid) {
+            bestPid = p;
+         }
+      }
+   }
+   free(procs);
+   return bestPid;
+}
+
+static void _edenPostReopenNotification(pid_t pid) {
+   if (pid <= 1) {
+      return;
+   }
+   static _eden_notify_post_fn notifyPostFn = NULL;
+   static BOOL resolvedNotifyPost = NO;
+   if (!resolvedNotifyPost) {
+      notifyPostFn = (_eden_notify_post_fn)dlsym(RTLD_DEFAULT, "notify_post");
+      resolvedNotifyPost = YES;
+   }
+   if (notifyPostFn != NULL) {
+      char name[96];
+      snprintf(name, sizeof(name), "org.edenos.appkit.reopenApplication.%d", (int)pid);
+      notifyPostFn(name);
+   }
+}
+
 - (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url
                                          options:(NSWorkspaceLaunchOptions)options
                                    configuration:(NSDictionary *)configuration
                                            error:(NSError **)error {
-   (void)options;
    if (url == nil || ![url isFileURL]) {
       if (error != NULL) {
          *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
@@ -481,6 +569,38 @@ static void _edenAddMatchingBundleURL(NSString *appPath,
       return nil;
    }
 
+   Class runningAppClass = NSClassFromString(@"NSRunningApplication");
+   if ((options & NSWorkspaceLaunchNewInstance) == 0) {
+      pid_t existingPid = _edenFindRunningPIDForExecutablePath(execPath);
+      if (existingPid > 0) {
+         NSRunningApplication *existing = nil;
+         if (runningAppClass != Nil) {
+            if (existingPid == getpid()) {
+               existing = [runningAppClass currentApplication];
+            } else {
+               existing = [runningAppClass runningApplicationWithProcessIdentifier:existingPid];
+            }
+         }
+         if (existing != nil) {
+            if ((options & NSWorkspaceLaunchAndHide) != 0) {
+               if ([existing respondsToSelector:@selector(hide)]) {
+                  [existing hide];
+               }
+            } else if ((options & NSWorkspaceLaunchWithoutActivation) == 0) {
+               if ([existing respondsToSelector:@selector(isHidden)] && [existing isHidden] &&
+                   [existing respondsToSelector:@selector(unhide)]) {
+                  [existing unhide];
+               }
+               if ([existing respondsToSelector:@selector(activateWithOptions:)]) {
+                  [existing activateWithOptions:(1U << 1)];
+               }
+               _edenPostReopenNotification(existingPid);
+            }
+         }
+         return existing;
+      }
+   }
+
    NSMutableArray *launchArgs = [NSMutableArray array];
    id cfgArgs = [configuration objectForKey:NSWorkspaceLaunchConfigurationArguments];
    if ([cfgArgs isKindOfClass:[NSArray class]]) {
@@ -505,7 +625,6 @@ static void _edenAddMatchingBundleURL(NSString *appPath,
       return nil;
    }
 
-   Class runningAppClass = NSClassFromString(@"NSRunningApplication");
    if (runningAppClass != Nil) {
       return [runningAppClass runningApplicationWithProcessIdentifier:[task processIdentifier]];
    }
@@ -515,14 +634,29 @@ static void _edenAddMatchingBundleURL(NSString *appPath,
 - (void)openApplicationAtURL:(NSURL *)applicationURL
                configuration:(NSWorkspaceOpenConfiguration *)configuration
            completionHandler:(void (^)(NSRunningApplication *app, NSError *error))completionHandler {
+   NSWorkspaceLaunchOptions opts = NSWorkspaceLaunchDefault;
    NSMutableDictionary *launchConfig = [NSMutableDictionary dictionary];
-   if (configuration != nil && [[configuration arguments] count] > 0) {
-      [launchConfig setObject:[configuration arguments]
-                       forKey:NSWorkspaceLaunchConfigurationArguments];
+   if (configuration != nil) {
+      if ([configuration createsNewApplicationInstance]) {
+         opts |= NSWorkspaceLaunchNewInstance;
+      }
+      if (![configuration activates]) {
+         opts |= NSWorkspaceLaunchWithoutActivation;
+      }
+      if ([configuration hides]) {
+         opts |= NSWorkspaceLaunchAndHide;
+      }
+      if ([configuration hidesOthers]) {
+         opts |= NSWorkspaceLaunchAndHideOthers;
+      }
+      if ([[configuration arguments] count] > 0) {
+         [launchConfig setObject:[configuration arguments]
+                          forKey:NSWorkspaceLaunchConfigurationArguments];
+      }
    }
    NSError *error = nil;
    NSRunningApplication *app = [self launchApplicationAtURL:applicationURL
-                                                    options:0
+                                                    options:opts
                                               configuration:launchConfig
                                                       error:&error];
    if (completionHandler != nil) {
