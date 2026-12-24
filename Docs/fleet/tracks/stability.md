@@ -14,7 +14,7 @@ Removes the boot failure, returns the nightly test suite to green and makes a cl
 |---|---|---|---|---|
 | 1 | `P1-LIVE-41` | The root file system sometimes fails to mount | Find the cause, fix it and run at least 20 consecutive cold boots with the desktop device set | WAITING (current work on `main`) |
 | 2 | `STAB-1` | Nightly arm64 gates fail (74 failing in 2026-12-24 log snapshot) | Group the failures by cause, separate system faults from test faults and list the result in the log | REVIEW PASSED |
-| 3a | `STAB-2a` | `Kernel/xnu`: `kern.maxfiles`/`maxfilesperproc` and `RLIMIT_NOFILE` capped at `10240` (`APP-FIREFOX-5-rlimit-nofile`) | Raise kernel `maxfiles`/`maxfilesperproc` and `setrlimit(RLIMIT_NOFILE)` limits to match macOS (`>=122880`/`>=61440`, `32768` soft limit) | OPEN |
+| 3a | `STAB-2a` | `Kernel/xnu`: `kern.maxfiles`/`maxfilesperproc` and `RLIMIT_NOFILE` capped at `10240` (`APP-FIREFOX-5-rlimit-nofile`) | Raise kernel `maxfiles`/`maxfilesperproc` and `setrlimit(RLIMIT_NOFILE)` limits to match macOS (`>=122880`/`>=61440`, `32768` soft limit) | READY FOR REVIEW |
 | 3b | `STAB-2b` | `CoreServices/fseventsd` & `FSEvents`: missing delete/subdir/symlink/exclusion/CFType events and bad flush lifecycle (`APP-VSCODIUM-FSEVENTS-1`, `APP-VSCODIUM-ITERM2-FSEVENTS-2`) | Fix `fseventsd` event delivery, exclusion filtering, CFType/runloop dispatch, and pre-start/post-stop flush no-op behavior | OPEN |
 | 3c | `STAB-2c` | `Libraries/SwiftOverlays/AppKit`: `NSEvent.SpecialKey` PUA `0xF700..0xF8FF` parity failures and Swift AppKit guest timeout (`APP-COTEDITOR-SWIFT-APPKIT-3`, `APP-COTEDITOR-SWIFT-APPKIT-1`) | Fix `NSEvent.SpecialKey` PUA range acceptance in `libswiftAppKit` and resolve the 180s hang in `APP-COTEDITOR-SWIFT-APPKIT-1` | OPEN |
 | 3d | `STAB-2d` | `Frameworks/Foundation`: `NSURL initWithString:relativeToURL:` nil handling SIGABRT / guest timeout (`APP-TRANSMISSION-11`) | Fix `-[NSURL initWithString:relativeToURL:]` nil-string handling and guest hang in `APP-TRANSMISSION-11` | OPEN |
@@ -86,3 +86,14 @@ One entry for each ticket: commit, test log before the change, test log after it
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/P8-FND-5a-task-opqueue-cache_arm64.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-SUBLIME-TEXT-11-urlconn_arm64.log`
 - **Review result:** REVIEW PASSED (`478f6d155..e764d0173`, no findings).
+
+### `STAB-2a` — `APP-FIREFOX-5-rlimit-nofile` (`READY FOR REVIEW`)
+- **Date / Branch / Commit:** 2026-12-24, branch `track/stability`, code commit `d1539013c`.
+- **Gate:** `APP-FIREFOX-5-rlimit-nofile` (`tools/tests/HB-APP-firefox-5-rlimit-nofile-gate.sh`, registered in `tools/tests/regress-manifest.txt:270`).
+- **Root cause:** `../build/sysroot-arm64/sbin/launchd` was stale (Dec 23 15:04, predating commit `1197b5ae6` that added `sysctl_raise_int_min()` to `BSD/sbin/launchd/sysinit.c`), so PID 1 never raised `kern.maxfiles`/`kern.maxfilesperproc` above `12288`/`10240`. `HB-APP-firefox-5-rlimit-nofile-gate.sh` did not rebuild stale `/sbin/launchd` from `BSD/sbin/launchd/*`, and `BSD/sbin/launchd/Makefile` lacked `-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system` before `-lSystem` (breaking `amd64` links when `EdenOS.sdk` points to `ravynOS-arm64.sdk`).
+- **Changed files:** `BSD/sbin/launchd/Makefile`, `tools/tests/HB-APP-firefox-5-rlimit-nofile-gate.sh`, `Docs/fleet/tracks/stability.md`.
+- **Verification:** Dual-arch `/sbin/launchd` rebuilt and verified (`verify-bin.sh` PASS on `arm64` and `amd64`: 0 leaks, 0 AVX); `verify-code.sh` PASS (0 warnings); `check-format.sh` PASS; `macbuild-audit.py --host-portability` PASS (0 findings); `HB-APP-firefox-5-rlimit-nofile-gate.sh --arch arm64` PASS (`22/22` host-vs-Eden parity match, `FAILS=0`, `crashes=0`, `0` panics/`SIGSEGV`/corpses).
+- **Evidence logs:**
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2a-before-arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2a-after-arm64.log`
+- **Review result:** Pending independent review.
