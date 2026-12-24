@@ -5,6 +5,7 @@
 
 #include <stdarg.h>
 #include "log_internal.h"
+#include "logd_flusher_wake.h"
 #include "../../../CoreServices/logd/c/elog_wire.h"
 #include <dlfcn.h>
 #include <errno.h>
@@ -41,6 +42,9 @@ static _Atomic uint32_t g_tail = 0;
 static _Atomic uint32_t g_dropped_count = 0;
 static _Atomic int g_flusher_started = 0;
 static _Atomic int g_flusher_stop = 0;
+static _Atomic int g_atfork_registered = 0;
+static _Atomic int g_atexit_registered = 0;
+static logd_flusher_wake_t g_flusher_wake = LOGD_FLUSHER_WAKE_INIT;
 static pthread_mutex_t g_consume_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int g_logd_fd = -1;
@@ -271,23 +275,54 @@ static void drain_ring_once(bool try_only) {
     pthread_mutex_unlock(&g_consume_lock);
 }
 
+static bool flusher_has_work_or_stop(void *ctx) {
+    (void)ctx;
+    if (atomic_load_explicit(&g_flusher_stop, memory_order_acquire) != 0)
+        return true;
+    uint32_t head = atomic_load_explicit(&g_head, memory_order_acquire);
+    uint32_t tail = atomic_load_explicit(&g_tail, memory_order_acquire);
+    return head != tail;
+}
+
 static void *flusher_thread_main(void *arg) {
     (void)arg;
-    struct timespec ts = { .tv_sec = 0, .tv_nsec = 10000000L }; /* 10 ms */
-    while (!atomic_load_explicit(&g_flusher_stop, memory_order_relaxed)) {
-        if (atomic_load_explicit(&g_head, memory_order_relaxed) !=
-            atomic_load_explicit(&g_tail, memory_order_acquire)) {
+    while (!atomic_load_explicit(&g_flusher_stop, memory_order_acquire)) {
+        uint32_t head = atomic_load_explicit(&g_head, memory_order_acquire);
+        uint32_t tail = atomic_load_explicit(&g_tail, memory_order_acquire);
+        if (head != tail) {
             drain_ring_once(true);
+            uint32_t head_after = atomic_load_explicit(&g_head, memory_order_acquire);
+            if (head_after == head &&
+                head_after != atomic_load_explicit(&g_tail, memory_order_acquire) &&
+                !atomic_load_explicit(&g_flusher_stop, memory_order_acquire)) {
+                struct timespec yield_ts = { .tv_sec = 0, .tv_nsec = 100000L }; /* 100 us */
+                nanosleep(&yield_ts, NULL);
+            }
+            continue;
         }
-        nanosleep(&ts, NULL);
+        (void)logd_flusher_wake_park_if_idle(&g_flusher_wake, flusher_has_work_or_stop, NULL);
     }
     drain_ring_once(false);
     return NULL;
 }
 
 static void on_process_exit(void) {
-    atomic_store_explicit(&g_flusher_stop, 1, memory_order_relaxed);
+    atomic_store_explicit(&g_flusher_stop, 1, memory_order_release);
+    (void)logd_flusher_wake_notify(&g_flusher_wake);
     drain_ring_once(false);
+}
+
+static void on_fork_child(void) {
+    atomic_store_explicit(&g_flusher_started, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_flusher_stop, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_head, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_tail, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_dropped_count, 0, memory_order_relaxed);
+    memset(g_ring, 0, sizeof(g_ring));
+    logd_flusher_wake_reset_after_fork(&g_flusher_wake);
+    pthread_mutex_init(&g_consume_lock, NULL);
+    pthread_mutex_init(&g_logd_lock, NULL);
+    pthread_mutex_init(&g_policy_lock, NULL);
 }
 
 static void ensure_flusher_started(void) {
@@ -295,7 +330,15 @@ static void ensure_flusher_started(void) {
         return;
     int expected = 0;
     if (atomic_compare_exchange_strong(&g_flusher_started, &expected, 1)) {
-        atexit(on_process_exit);
+        int atfork_exp = 0;
+        if (atomic_compare_exchange_strong(&g_atfork_registered, &atfork_exp, 1)) {
+            (void)pthread_atfork(NULL, NULL, on_fork_child);
+        }
+        int atexit_exp = 0;
+        if (atomic_compare_exchange_strong(&g_atexit_registered, &atexit_exp, 1)) {
+            atexit(on_process_exit);
+        }
+        (void)logd_flusher_wake_init(&g_flusher_wake);
         pthread_t tid;
         pthread_attr_t attr;
         if (pthread_attr_init(&attr) == 0) {
@@ -352,6 +395,7 @@ static bool mpsc_enqueue(const uint8_t *frame, uint32_t frame_len) {
             memcpy(g_ring + off + 4u, frame, frame_len);
             _Atomic uint32_t *hdr = (_Atomic uint32_t *)(void *)(g_ring + off);
             atomic_store_explicit(hdr, frame_len, memory_order_release);
+            (void)logd_flusher_wake_notify(&g_flusher_wake);
             return true;
         }
     }
