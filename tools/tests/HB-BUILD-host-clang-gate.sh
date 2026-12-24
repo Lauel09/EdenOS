@@ -32,6 +32,9 @@ sh "$FIX" "$T/b" > /dev/null
 check switched-to-arm64 arm64 "$(arch_of "$T/b/$REL/clang")"
 check default-target-kept "--target=x86_64-apple-darwin" "$(cat "$T/b/llvm-arm64/bin/clang.cfg")"
 check second-run-silent "" "$(sh "$FIX" "$T/b" 2>&1)"
+rm "$T/b/llvm-arm64/bin/"*.cfg
+sh "$FIX" "$T/b" > /dev/null
+check native-without-target-repaired 3 "$(cat "$T/b/llvm-arm64/bin/"*.cfg 2>/dev/null | grep -cx -- '--target=x86_64-apple-darwin')"
 rm "$T/b/$REL/clang-17" "$T/b/llvm-arm64/bin/clang-17"
 ln -s ../../../../../../../../llvm-x86_64/bin/clang-17 "$T/b/$REL/clang-17"
 if sh "$FIX" "$T/b" 2> /dev/null; then rc=0; else rc=$?; fi
@@ -42,6 +45,10 @@ REAL="$ROOT/../build/$REL/clang"
 if [ -e "$REAL" ]; then
     case "$(arch_of "$REAL")" in x86_64) got=x86_64 ;; *) got=native ;; esac
     check real-toolchain native "$got"
+    if [ "$got" = native ]; then
+        "$REAL" -c "$T/m.c" -o "$T/m.o"
+        check real-default-target x86_64 "$(arch_of "$T/m.o")"
+    fi
 fi
 [ "$FAILS" = 0 ] || { echo "HB-BUILD-host-clang: FAIL ($FAILS)"; exit 1; }
 echo "HB-BUILD-host-clang: PASS"
