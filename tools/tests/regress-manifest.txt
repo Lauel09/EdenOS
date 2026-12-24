@@ -303,3 +303,4 @@ tier1 | APP-SHARED-IOSURFACE-1 | arm64 | sh tools/tests/HB-APP-shared-iosurface-
 tier1 | APP-VLC-3 | arm64 | sh tools/tests/HB-APP-vlc-3-launch-gate.sh --arch {ARCH}
 tier0 | UNIT-P2-LIVE-63-PULSE-BEACON-IDLE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/desktop/p2_live63_pulse_beacon_idle_test.c
 tier1 | P2-LIVE-63-pulse-beacon-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-pulse-beacon-idle-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-COLORSYNC-1 | arm64 | sh tools/tests/HB-APP-shared-colorsync-gate.sh --arch {ARCH}

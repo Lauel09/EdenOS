@@ -24,7 +24,7 @@ CFStringRef kColorSyncTransformDeviceToDevice = CFSTR("ColorSyncTransformDeviceT
 CFStringRef kColorSyncTransformPCSToPCS = CFSTR("ColorSyncTransformPCSToPCS");
 CFStringRef kColorSyncTransformGamutCheck = CFSTR("ColorSyncTransformGamutCheck");
 CFStringRef kColorSyncBlackPointCompensation = CFSTR("ColorSyncBlackPointCompensation");
-CFStringRef kColorSyncExtendedRange = CFSTR("ColorSyncExtendedRange");
+CFStringRef kColorSyncExtendedRange = CFSTR("com.apple.cmm.ExtendedRange");
 CFStringRef kColorSyncConvertUseExtendedRange = CFSTR("ColorSyncConvertUseExtendedRange");
 CFStringRef kColorSyncConvertQuality = CFSTR("ColorSyncConvertQuality");
 CFStringRef kColorSyncBestQuality = CFSTR("ColorSyncBestQuality");
@@ -39,10 +39,10 @@ CFStringRef kColorSyncProfileURL = CFSTR("com.apple.ColorSync.ProfileURL");
 CFStringRef kColorSyncProfileDescription = CFSTR("com.apple.ColorSync.ProfileDescription");
 CFStringRef kColorSyncProfileMD5Digest = CFSTR("com.apple.ColorSync.ProfileMD5Digest");
 CFStringRef kColorSyncProfileIsValid = CFSTR("com.apple.ColorSync.ProfileIsValid");
-CFStringRef kColorSyncTransformInfo = CFSTR("com.apple.ColorSync.TransformInfo");
-CFStringRef kColorSyncTransformCreator = CFSTR("com.apple.ColorSync.TransformCreator");
-CFStringRef kColorSyncTransformSrcSpace = CFSTR("com.apple.ColorSync.TransformSrcSpace");
-CFStringRef kColorSyncTransformDstSpace = CFSTR("com.apple.ColorSync.TransformDstSpace");
+CFStringRef kColorSyncTransformInfo = CFSTR("ColorSyncTransformInfo");
+CFStringRef kColorSyncTransformCreator = CFSTR("ColorSyncTransformCreator");
+CFStringRef kColorSyncTransformSrcSpace = CFSTR("ColorSyncTransformSourceSpace");
+CFStringRef kColorSyncTransformDstSpace = CFSTR("ColorSyncTransformDestinationSpace");
 
 CFStringRef kColorSyncSigAToB0Tag = CFSTR("A2B0");
 CFStringRef kColorSyncSigAToB1Tag = CFSTR("A2B1");
@@ -87,11 +87,22 @@ CFStringRef kColorSyncSigMediaBlackPointTag = CFSTR("bkpt");
 
 /* Deterministic CGDirectDisplayID <-> CFUUIDRef bridge (exported by ColorSync
  * and re-exported by ApplicationServices on macOS). */
+static const uint8_t kEdenDisplayUUIDPrefix[12] = {
+    0xED, 0xE0, 0x5D, 0x15, 0x44, 0x10, 0x40, 0x00,
+    0x80, 0x00, 0x00, 0x00
+};
+
 CFUUIDRef CGDisplayCreateUUIDFromDisplayID(uint32_t display)
 {
+    if (display == 0)
+        return NULL;
     CFUUIDBytes b = {
-        0xED, 0xE0, 0x5D, 0x15, 0x44, 0x10, 0x40, 0x00,
-        0x80, 0x00, 0x00, 0x00,
+        kEdenDisplayUUIDPrefix[0], kEdenDisplayUUIDPrefix[1],
+        kEdenDisplayUUIDPrefix[2], kEdenDisplayUUIDPrefix[3],
+        kEdenDisplayUUIDPrefix[4], kEdenDisplayUUIDPrefix[5],
+        kEdenDisplayUUIDPrefix[6], kEdenDisplayUUIDPrefix[7],
+        kEdenDisplayUUIDPrefix[8], kEdenDisplayUUIDPrefix[9],
+        kEdenDisplayUUIDPrefix[10], kEdenDisplayUUIDPrefix[11],
         (uint8_t)((display >> 24) & 0xFF),
         (uint8_t)((display >> 16) & 0xFF),
         (uint8_t)((display >> 8) & 0xFF),
@@ -105,10 +116,18 @@ uint32_t CGDisplayGetDisplayIDFromUUID(CFUUIDRef uuid)
     if (uuid == NULL)
         return 0;
     CFUUIDBytes b = CFUUIDGetUUIDBytes(uuid);
-    uint32_t display = ((uint32_t)b.byte12 << 24) |
-                       ((uint32_t)b.byte13 << 16) |
-                       ((uint32_t)b.byte14 << 8)  |
-                       (uint32_t)b.byte15;
-    return display ? display : 1;
+    const uint8_t raw[12] = {
+        b.byte0, b.byte1, b.byte2, b.byte3,
+        b.byte4, b.byte5, b.byte6, b.byte7,
+        b.byte8, b.byte9, b.byte10, b.byte11
+    };
+    for (size_t i = 0; i < sizeof(kEdenDisplayUUIDPrefix); i++) {
+        if (raw[i] != kEdenDisplayUUIDPrefix[i])
+            return 0;
+    }
+    return ((uint32_t)b.byte12 << 24) |
+           ((uint32_t)b.byte13 << 16) |
+           ((uint32_t)b.byte14 << 8)  |
+           (uint32_t)b.byte15;
 }
 

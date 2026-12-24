@@ -424,8 +424,6 @@ static bool describeFormat(uint32_t spaceSig, ColorSyncDataDepth depth, ColorSyn
     switch (depth) {
     case kColorSync8BitInteger:
         compBytes = 1;
-        if (byteOrder == kColorSyncByteOrder32Little && out->totalChannels == 4)
-            out->swapRGB = true;
         break;
     case kColorSync16BitInteger:
     case kColorSync16BitFloat:
@@ -703,8 +701,10 @@ bool ColorSyncTransformConvert(ColorSyncTransformRef transform, size_t width, si
                                void *dst, ColorSyncDataDepth dstDepth, ColorSyncDataLayout dstLayout, size_t dstBytesPerRow,
                                const void *src, ColorSyncDataDepth srcDepth, ColorSyncDataLayout srcLayout, size_t srcBytesPerRow,
                                CFDictionaryRef options) {
-    if (transform == NULL || dst == NULL || src == NULL || width == 0 || height == 0)
+    if (transform == NULL || dst == NULL || src == NULL)
         return false;
+    if (width == 0 || height == 0)
+        return true;
 
     __ColorSyncTransform *t = (__ColorSyncTransform *)transform;
     CSFormatInfo srcFI, dstFI;
@@ -815,48 +815,15 @@ bool ColorSyncTransformConvert(ColorSyncTransformRef transform, size_t width, si
 CFArrayRef ColorSyncTransformGetProfileSequence(ColorSyncTransformRef transform) {
     if (transform == NULL)
         return NULL;
-    CFArrayRef sequence = ((__ColorSyncTransform *)transform)->profileSequence;
-    return sequence != NULL ? (CFArrayRef)CFRetain(sequence) : NULL;
+    /* CoreFoundation Get Rule: caller does not own the returned CFArrayRef. */
+    return ((__ColorSyncTransform *)transform)->profileSequence;
 }
 
 CFTypeRef ColorSyncTransformCopyProperty(ColorSyncTransformRef transform, CFTypeRef key, CFDictionaryRef options) {
     (void)options;
     if (transform == NULL || key == NULL)
         return NULL;
-    __ColorSyncTransform *t = (__ColorSyncTransform *)transform;
-    if (CFEqual(key, kColorSyncTransformInfo)) {
-        CFMutableDictionaryRef info = CFDictionaryCreateMutable(
-            kCFAllocatorDefault, 0,
-            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-        if (info == NULL)
-            return NULL;
-        CFDictionarySetValue(info, kColorSyncTransformCreator, CFSTR("Eden ColorSync (LittleCMS 2)"));
-        char srcTag[5] = {
-            (char)((t->srcSpace >> 24) & 0xFF),
-            (char)((t->srcSpace >> 16) & 0xFF),
-            (char)((t->srcSpace >> 8) & 0xFF),
-            (char)(t->srcSpace & 0xFF),
-            '\0'
-        };
-        CFStringRef srcStr = CFStringCreateWithCString(kCFAllocatorDefault, srcTag, kCFStringEncodingASCII);
-        if (srcStr != NULL) {
-            CFDictionarySetValue(info, kColorSyncTransformSrcSpace, srcStr);
-            CFRelease(srcStr);
-        }
-        char dstTag[5] = {
-            (char)((t->dstSpace >> 24) & 0xFF),
-            (char)((t->dstSpace >> 16) & 0xFF),
-            (char)((t->dstSpace >> 8) & 0xFF),
-            (char)(t->dstSpace & 0xFF),
-            '\0'
-        };
-        CFStringRef dstStr = CFStringCreateWithCString(kCFAllocatorDefault, dstTag, kCFStringEncodingASCII);
-        if (dstStr != NULL) {
-            CFDictionarySetValue(info, kColorSyncTransformDstSpace, dstStr);
-            CFRelease(dstStr);
-        }
-        return info;
-    }
+    /* macOS ColorSync returns NULL for kColorSyncTransformInfo and unknown keys. */
     return NULL;
 }
 

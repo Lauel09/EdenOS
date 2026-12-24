@@ -286,7 +286,25 @@ CFDataRef ColorSyncProfileCopyHeader(ColorSyncProfileRef prof) {
     CFIndex length = CFDataGetLength(data);
     if (length < 128)
         return NULL;
-    return CFDataCreate(kCFAllocatorDefault, CFDataGetBytePtr(data), 128);
+    /* macOS ColorSyncProfileCopyHeader returns the 128-byte ICCHeader in host
+     * byte order (big-endian ICC header fields swapped to native endian). */
+    const uint8_t *src = CFDataGetBytePtr(data);
+    uint8_t hostHdr[128];
+    memcpy(hostHdr, src, 128);
+    static const size_t kU32Offsets[] = {
+        0, 4, 8, 12, 16, 20, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80
+    };
+    for (size_t i = 0; i < sizeof(kU32Offsets) / sizeof(kU32Offsets[0]); i++) {
+        size_t off = kU32Offsets[i];
+        uint32_t v = ((uint32_t)src[off] << 24) | ((uint32_t)src[off + 1] << 16) |
+                     ((uint32_t)src[off + 2] << 8) | (uint32_t)src[off + 3];
+        memcpy(hostHdr + off, &v, sizeof(v));
+    }
+    for (size_t off = 24; off < 36; off += 2) {
+        uint16_t v = (uint16_t)(((uint16_t)src[off] << 8) | (uint16_t)src[off + 1]);
+        memcpy(hostHdr + off, &v, sizeof(v));
+    }
+    return CFDataCreate(kCFAllocatorDefault, hostHdr, 128);
 }
 
 static CFStringRef copyStringFromTagPayload(const uint8_t *p, uint32_t size) {
@@ -355,7 +373,7 @@ CFStringRef ColorSyncProfileCopyDescriptionString(ColorSyncProfileRef prof) {
 
 CFArrayRef ColorSyncProfileCopyTagSignatures(ColorSyncProfileRef prof) {
     if (prof == NULL)
-        return NULL;
+        return CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
     CSICCProfile icc;
     if (!CSICCParse(((const __ColorSyncProfile *)prof)->data, &icc))
         return NULL;
