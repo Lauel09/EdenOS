@@ -440,6 +440,14 @@ banner "4. UEFI loader"
 # neither skips rather than failing: the loader is not a pipeline dependency,
 # but a loader that builds into something firmware would refuse *is* a defect,
 # and without this layer nothing ever compiled it.
+if "${HOSTCC:-cc}" -g -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined \
+        -fno-sanitize-recover=all -o "$TMP/booter_kext_test" \
+        "$TOOLS/bootloader/test/booter_kext_test.c" 2>"$TMP/booter_kext_test.log" &&
+   "$TMP/booter_kext_test" >>"$TMP/booter_kext_test.log" 2>&1; then
+    ok "loader helper host test (ASan/UBSan)"
+else
+    bad "loader helper host test: $(tail -n 3 "$TMP/booter_kext_test.log")"
+fi
 LOADER_OUT="$TMP/BOOTX64.EFI"
 if "$TOOLS/bootloader/build.sh" -q -o "$LOADER_OUT" 2>"$TMP/loader.err"; then
     if "$PYTHON" "$TOOLS/image/pe.py" "$LOADER_OUT" --require-subsystem 10 -q; then

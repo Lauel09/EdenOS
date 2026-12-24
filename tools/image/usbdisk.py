@@ -16,6 +16,7 @@ written sparsely and the partition is formatted in place (mtools' ``@@offset``
 image syntax), so a multi-GiB image never has to fit in Python memory.
 
     usbdisk.py build --esp-dir out/X/fat --root-img out/X/root.img -o usb.img
+        [--loader PATH/BOOTX64.EFI]    use this loader instead of the ESP dir's
     usbdisk.py verify usb.img
     usbdisk.py read usb.img ravyn/loader.log
 
@@ -134,8 +135,9 @@ def cmd_build(a: argparse.Namespace) -> int:
     esp = Path(a.esp_dir)
     out = Path(a.output)
     root_img = hfs_slice(Path(a.root_img), out.parent)
-    if not (esp / "EFI/BOOT/BOOTX64.EFI").is_file():
-        print(f"usbdisk: {esp} has no EFI/BOOT/BOOTX64.EFI", file=sys.stderr)
+    loader = Path(a.loader) if a.loader else esp / "EFI/BOOT/BOOTX64.EFI"
+    if not loader.is_file() or not (esp / "EFI/BOOT").is_dir():
+        print(f"usbdisk: no loader at {loader} or no EFI/BOOT in {esp}", file=sys.stderr)
         return 1
     rsize = root_img.stat().st_size
     if rsize % 4096:
@@ -169,6 +171,8 @@ def cmd_build(a: argparse.Namespace) -> int:
              "-h", "64", "-s", "32", "-v", LABEL, "-N", "52564e55", "::"])
         names = sorted(os.listdir(esp))
         run(["mcopy", "-i", dev, "-s", "-Q", "-m"] + [str(esp / n) for n in names] + ["::/"])
+        if a.loader:
+            run(["mcopy", "-i", dev, "-o", "-Q", str(loader), "::/EFI/BOOT/BOOTX64.EFI"])
         run(["mmd", "-i", dev, "::/ravyn"])
         run(["mcopy", "-i", dev, "-Q", str(root_img), "::/" + RAMDISK_REL])
         os.replace(tmp, out)
@@ -338,6 +342,7 @@ def main(argv: list[str]) -> int:
     b = sub.add_parser("build")
     b.add_argument("--esp-dir", required=True)
     b.add_argument("--root-img", required=True)
+    b.add_argument("--loader", help="BOOTX64.EFI to use in place of the ESP dir's")
     b.add_argument("--extra-mb", type=int, default=64,
                    help="free space left on the ESP for logs (default 64)")
     b.add_argument("-o", "--output", required=True)

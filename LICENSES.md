@@ -33,6 +33,7 @@ original names and attribution.
 | `SystemLibrary/Fonts` (Inter Variable, JetBrains Mono Variable, Source Serif 4 Variable, Liberation 2.1.5, DejaVu 2.37, Noto Sans Symbols 2, Noto Color Emoji COLRv1) | SIL OFL-1.1 / Bitstream Vera & Arev | `SystemLibrary/Fonts/_PROVENANCE` |
 | Mesa 24.3.4 (`Zink`, `Venus` Vulkan 1.3 ICD `libvulkan_virtio.dylib`) & Khronos Vulkan C headers | MIT / Apache-2.0 | `tools/build-upstream-opengl.sh`, `tools/patches/mesa-24.3.4/vn_renderer_eden.c` |
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |
+| UEFI loader `tools/bootloader/xnu-loader`, from [PureDarwin/xnu-loader](https://github.com/PureDarwin/xnu-loader) (with `gnu-efi` `inc/`+`lib/` subset from [ncroxon/gnu-efi](https://github.com/ncroxon/gnu-efi)) | BSD-3-Clause (font: TTYP0; EdenOS glue in `edenos/`: MPL-2.0) | `tools/bootloader/xnu-loader/LICENSE`, `tools/bootloader/xnu-loader/gnu-efi/licenses/LICENSE.efilib` |
 | Eden-original code (files written in this fork, e.g. `tools/`, new kexts, Eden frameworks and probes) | MPL-2.0 | `LICENSES/MPL-2.0.txt`; `SPDX-License-Identifier: MPL-2.0` header |
 
 ## What this means for redistribution and rebranding

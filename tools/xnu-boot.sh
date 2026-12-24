@@ -22,7 +22,9 @@
 #                    edk2-aarch64-code.fd, BOOTAA64.EFI, sysroot-arm64 paths.
 #                    x86_64: the legacy q35/Penryn/OVMF path, unchanged.
 #   --loader PATH    UEFI loader to stage (default tools/bootloader/
-#                    BOOTAA64.EFI on arm64, BOOTX64.EFI on x86_64)
+#                    BOOTAA64.EFI on arm64, BOOTX64.EFI on x86_64).
+#                    x86_64 only: the word xnu-loader builds and stages
+#                    tools/bootloader/xnu-loader instead of EdenBoot.
 #   --kernel PATH    Mach-O kernel (default ../build/sysroot-arm64/... on
 #                    arm64, ../build/sysroot/... on x86_64)
 #   --root-dir PATH  Directory to stage into Apple_HFS root.img (default: minimal / + sysroot userland)
@@ -325,6 +327,10 @@ case $ARCH in
     *) log_fatal "--arch must be arm64 or x86_64, got '$ARCH'" 2 ;;
 esac
 LOADER_SRC=${LOADER_OPT:-"$ROOT/tools/bootloader/$LOADER_NAME"}
+if [ "$LOADER_OPT" = xnu-loader ]; then
+    [ "$ARCH" = x86_64 ] || log_fatal "--loader xnu-loader is x86_64-only" 2
+    LOADER_SRC=$BUILD_DIR/xnu-loader/BOOTX64.EFI
+fi
 
 if [ "$LAPTOP" = 1 ]; then
     [ "$USE_ROOT" = 1 ] || log_fatal "--laptop needs a root image (drop --no-root)" 2
@@ -479,6 +485,10 @@ if [ "$BUILD" = 1 ]; then
         else
             log_fatal "no arm64 loader at $LOADER_SRC (pass --loader PATH to an existing BOOTAA64.EFI)" 2
         fi
+    elif [ "$LOADER_OPT" = xnu-loader ]; then
+        sh "$ROOT/tools/bootloader/xnu-loader/build.sh" -q -o "$LOADER_SRC" ||
+            log_fatal "building xnu-loader failed (tools/bootloader/xnu-loader/build.sh)" 2
+        log_info "xnu-loader built ($LOADER_SRC)"
     else
         # Z8: the loader is a pure function of its sources + build.sh.
         # Reuse it while all inputs are older.
@@ -1167,6 +1177,11 @@ else
         -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
         $PFLASH1 $ESPDRIVE \
         -device virtio-rng-pci
+fi
+# xnu-loader refuses to copy the kernel over firmware memory, and OVMF marks
+# 0x800000 ACPI NVS while S3 is enabled
+if [ "$LOADER_OPT" = xnu-loader ]; then
+    set -- "$@" -global ICH9-LPC.disable_s3=1
 fi
 if [ -n "$ROOT_IMG" ]; then
     # B4: `snapshot=on` is QEMU's per-drive discard-on-exit overlay.  Scope it
