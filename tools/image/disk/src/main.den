@@ -291,7 +291,7 @@ fn resolve_n(name: string, count: int) -> int {
     mut found := 0
     k = 1
     for k <= cnt_max {
-        if is_prefix_of(name, opt_name_for(k, count)) {
+        if (opt_name_for(k, count)).starts_with(name) {
             cnt += 1
             found = k
         }
@@ -353,7 +353,7 @@ fn ambig_n(name: string, count: int) -> string {
     mut first := true
     mut k := 1
     for k <= cnt_max {
-        if is_prefix_of(name, opt_name_for(k, count)) {
+        if (opt_name_for(k, count)).starts_with(name) {
             if !first {
                 out.write(", ")
             }
@@ -490,8 +490,8 @@ fn next_value_ok(argv: []string, i: int) -> bool {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras_top := list()
-    mut extras_sub := list()
+    mut extras_top := [..]string{}
+    mut extras_sub := [..]string{}
     mut mode := 0
     mut terminated := false
     mut just_filled := false
@@ -521,7 +521,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 }
                 return Err(argfail(invalid_choice_msg(arg.clone()), 0))
             }
-            if arg.len > 2 && has_prefix(arg, "--") {
+            if arg.len > 2 && arg.starts_with("--") {
                 eq := eq_index(arg)
                 mut name := substr_from(arg, 2, arg.len)
                 mut inline_val := ""
@@ -544,7 +544,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 a.cmd = -1
                 return a
             }
-            if has_prefix(arg, "-=") {
+            if arg.starts_with("-=") {
                 return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(0)}", 0))
             }
             if is_short_bundle(arg) {
@@ -597,7 +597,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 i += 1
                 continue
             }
-            if arg.len > 2 && has_prefix(arg, "--") {
+            if arg.len > 2 && arg.starts_with("--") {
                 eq := eq_index(arg)
                 mut name := substr_from(arg, 2, arg.len)
                 mut inline_val := ""
@@ -649,7 +649,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 }
                 continue
             }
-            if has_prefix(arg, "-=") {
+            if arg.starts_with("-=") {
                 return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(1)}", 1))
             }
             if is_short_bundle(arg) {
@@ -734,7 +734,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             i += 1
             continue
         }
-        if arg.len > 2 && has_prefix(arg, "--") {
+        if arg.len > 2 && arg.starts_with("--") {
             eq := eq_index(arg)
             mut name := substr_from(arg, 2, arg.len)
             mut inline_val := ""
@@ -769,7 +769,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             i += 1
             continue
         }
-        if has_prefix(arg, "-=") {
+        if arg.starts_with("-=") {
             return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(2)}", 2))
         }
         if is_short_bundle(arg) {
@@ -820,7 +820,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
         return Err(argfail("the following arguments are required: cmd", 0))
     }
     if mode == 1 {
-        mut missing := list()
+        mut missing := [..]string{}
         if !a.esp_found {
             missing.push("--esp")
         }
@@ -831,7 +831,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             missing.push("-o/--output")
         }
         if missing.len > 0 {
-            return Err(argfail("the following arguments are required: {join_space_plain(missing)}", 1))
+            return Err(argfail("the following arguments are required: {strings.join(missing, ", ")}", 1))
         }
     }
     if mode == 2 {
@@ -839,7 +839,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             return Err(argfail("the following arguments are required: image", 2))
         }
     }
-    mut all_extras := list()
+    mut all_extras := [..]string{}
     for extra in extras_top {
         all_extras.push(extra.clone())
     }
@@ -850,17 +850,6 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
         return Err(argfail("unrecognized arguments: {join_space(all_extras)}", 0))
     }
     return a
-}
-
-fn join_space_plain(parts: []string) -> string {
-    mut out := strings.Builder.with_cap(64)
-    for i in 0..parts.len {
-        if i > 0 {
-            out.write(", ")
-        }
-        out.write(parts[i].clone())
-    }
-    return out.finish()
 }
 
 fn is_dir(path: string) -> bool {
@@ -1057,12 +1046,12 @@ fn do_build(a: Args) -> Result[void, Fail] {
     hfs_start := align
     esp_start := math.sat_mul(((math.sat_add(math.sat_add(hfs_start, hfs_sectors), math.sat_sub(align, u64(1)))) / align), align)
     total_sectors := math.sat_add(esp_start, esp_sectors)
-    mut parts := list()
+    mut parts := [..]PartSpec{}
     parts.push(PartSpec{bootid: 0, typ: 0xAF, start: hfs_start,
         count: hfs_sectors})
     parts.push(PartSpec{bootid: 0x80, typ: 0x0B, start: esp_start,
         count: esp_sectors})
-    mut mbr := list()
+    mut mbr := [..]u8{}
     for _ in 0..512 {
         mbr.push(0)
     }
@@ -1099,7 +1088,7 @@ fn do_build(a: Args) -> Result[void, Fail] {
     put_byte(mut mbr, 511, 0xAA)
     mut st := match_stream(fs.create(a.output.clone()), a.output.clone())?
     write_stream_all(a.output.clone(), st, mbr)?
-    mut zeros := list()
+    mut zeros := [..]u8{}
     for _ in 0..1048576 {
         zeros.push(0)
     }
@@ -1165,7 +1154,7 @@ fn do_verify(a: Args) -> Result[void, Fail] {
     if rd16le(b, 510) != u64(0xAA55) {
         return Err(fail("missing 0xAA55 MBR signature at offset 510"))
     }
-    mut parts := list()
+    mut parts := [..]PartEnt{}
     for idx in 0..4 {
         off := len_u64(math.sat_add(math.sat_mul(idx, 16), 446))
         parts.push(PartEnt{idx: idx, bootid: byte_at(b, off),
@@ -1173,7 +1162,7 @@ fn do_verify(a: Args) -> Result[void, Fail] {
             start: rd32le(b, math.sat_add(off, u64(8))),
             count: rd32le(b, math.sat_add(off, u64(12)))})
     }
-    mut live_parts := list()
+    mut live_parts := [..]PartEnt{}
     for pi in 0..parts.len {
         part := parts[pi].clone()
         if part.typ != u64(0) && part.count != u64(0) {

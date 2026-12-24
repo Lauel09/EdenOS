@@ -25,7 +25,7 @@ pub struct Plist {
 }
 
 pub fn new_node(kind: int) -> PNode {
-    return PNode{kind: kind, sval: "", ival: 0, bval: false, kids: list()}
+    return PNode{kind: kind, sval: "", ival: 0, bval: false, kids: [..]int{}}
 }
 
 pub fn add_str(mut nodes: [..]PNode, s: string) -> int {
@@ -212,8 +212,8 @@ pub fn clone_tree(src: Plist, old: int, mut dst: [..]PNode, mut map: [..]int) ->
 }
 
 pub fn clone_plist(src: Plist) -> Result[Plist, Fail] {
-    mut nodes := list()
-    mut map := list()
+    mut nodes := [..]PNode{}
+    mut map := [..]int{}
     for _ in 0..src.nodes.len {
         map.push(-1)
     }
@@ -411,7 +411,7 @@ fn hex_digit(c: u8) -> int {
 }
 
 fn decode_text(raw: []u8) -> Result[string, Fail] {
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(raw.len)
     mut i := 0
     for i < raw.len {
@@ -669,7 +669,7 @@ fn dict_set_nodes(mut nodes: [..]PNode, dict_idx: int, key: string, val_idx: int
 }
 
 fn parse_plist(own data: string) -> Result[Plist, Fail] {
-    mut p := XmlParser{data: own data, pos: 0, nodes: list()}
+    mut p := XmlParser{data: own data, pos: 0, nodes: [..]PNode{}}
     skip_misc(mut p)?
     root_tag := open_tag(mut p)?
     if root_tag.name != "plist" {
@@ -706,7 +706,7 @@ fn b64_val(c: u8) -> int {
 
 fn base64_decode(s: string) -> Result[string, Fail] {
     b := []u8(s)
-    mut out := list()
+    mut out := [..]u8{}
     mut acc := u32(0)
     mut nbits := 0
     mut pad := 0
@@ -891,7 +891,7 @@ fn emit_value(nodes: []PNode, idx: int, level: int, mut out: strings.Builder) ->
             simple_element(mut out, level, "dict")
         } else {
             kids := nodes[idx].kids.clone()
-            mut keys := list()
+            mut keys := [..]int{}
             mut i := 0
             for _ in 0..kids.len {
                 if i < 0 || i >= kids.len {

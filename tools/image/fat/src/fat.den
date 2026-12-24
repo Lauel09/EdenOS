@@ -114,7 +114,7 @@ fn push_upper_cps(mut out: [..]u32, cp: u32) {
 
 fn cps_of(s: string) -> [..]u32 {
     b := []u8(s)
-    mut out := list()
+    mut out := [..]u32{}
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -145,7 +145,7 @@ fn cps_to_string(cps: []u32) -> string {
 }
 
 fn upper_cps(cps: []u32) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     for i in 0..cps.len {
         push_upper_cps(mut out, cps[i])
     }
@@ -218,7 +218,7 @@ fn cmp_cps(a: []u32, b: []u32) -> int {
 }
 
 fn cps_slice(cps: []u32, lo: int, hi: int) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     mut lo2 := lo
     if lo2 < 0 {
         lo2 = 0
@@ -240,7 +240,7 @@ fn cps_slice(cps: []u32, lo: int, hi: int) -> [..]u32 {
 }
 
 fn cps_pad_right(cps: []u32, width: int) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     for i in 0..cps.len {
         out.push(cps[i])
     }
@@ -253,7 +253,7 @@ fn cps_pad_right(cps: []u32, width: int) -> [..]u32 {
 }
 
 fn cps_concat(a: []u32, b: []u32) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     for i in 0..a.len {
         out.push(a[i])
     }
@@ -285,7 +285,7 @@ fn invalid83(cp: u32) -> bool {
 }
 
 fn clean_cps(cps: []u32) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     for i in 0..cps.len {
         if !invalid83(cps[i]) {
             out.push(cps[i])
@@ -400,7 +400,7 @@ fn err_text_for_list_root(srcdir: string, e: fs.Error) -> string {
 }
 
 fn sort_entry_indices(entries: [..]fs.DirEntry) -> [..]int {
-    mut out := list()
+    mut out := [..]int{}
     for i in 0..entries.len {
         out.push(i)
     }
@@ -438,14 +438,14 @@ fn scan_tree(srcdir: string, mut dirs: [..]DirRec
             return Err(fail(err_text_for_list_root(srcdir.clone(), e.clone())))
     }
     dirs.push(DirRec{name: "", parent: -1, rel: "", cluster: 0,
-        nclusters: 0, children: list()})
+        nclusters: 0, children: [..]ChildEnt{}})
     _ := walk(mut dirs, mut files, srcdir.clone(), 0, "")?
     return
 }
 
 fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
     dir_idx: int, rel: string) -> Result[void, Fail] {
-    mut entries := list()
+    mut entries := [..]fs.DirEntry{}
     switch fs.list(path.clone()) {
         case Ok(v):
             entries = v.clone()
@@ -481,7 +481,7 @@ fn walk(mut dirs: [..]DirRec, mut files: [..]FileRec, path: string
             child_idx := dirs.len
             dirs.push(DirRec{name: name.clone(), parent: dir_idx,
                 rel: child_rel.clone(), cluster: 0, nclusters: 0,
-                children: list()})
+                children: [..]ChildEnt{}})
             if dir_idx >= 0 && dir_idx < dirs.len {
                 mut kids := dirs[dir_idx].children.clone()
                 kids.push(ChildEnt{kind: 0, idx: child_idx})
@@ -538,7 +538,7 @@ fn child_cluster(dirs: []DirRec, files: []FileRec, ent: ChildEnt) -> int {
 }
 
 fn encode_ascii_cps(cps: []u32) -> Result[[..]u8, BuildFail] {
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..cps.len {
         cp := cps[i]
         if cp >= u32(128) {
@@ -562,7 +562,7 @@ fn short_name(name: string, mut used: [..]string) -> Result[ShortName, BuildFail
     upper := upper_cps(orig.clone())
     dot := cps_last_dot(upper.clone())
     mut base := upper.clone()
-    mut ext := list()
+    mut ext := [..]u32{}
     if dot >= 0 {
         base = cps_slice(upper.clone(), 0, dot)
         ext = cps_slice(upper.clone(), math.sat_add(dot, 1), upper.len)
@@ -614,7 +614,7 @@ fn short_name(name: string, mut used: [..]string) -> Result[ShortName, BuildFail
 }
 
 fn utf16_units(cps: []u32) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     for i in 0..cps.len {
         cp := cps[i]
         if cp < u32(0x10000) {
@@ -667,7 +667,7 @@ fn append_bytes(mut out: [..]u8, data: []u8) {
 }
 
 fn zeros_vec(n: int) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     if n <= 0 {
         return out
     }
@@ -691,7 +691,7 @@ fn lfn_entries(name: string, short_name: []u8) -> Result[[..][..]u8, BuildFail] 
     if chunks > 20 {
         return Err(bfail("long name too long for VFAT: {py_repr(name)}"))
     }
-    mut entries := list()
+    mut entries := [..][..]u8{}
     for ci in 0..chunks {
         mut e := zeros_vec(32)
         mut seq := math.sat_add(ci, 1)
@@ -736,7 +736,7 @@ fn lfn_entries(name: string, short_name: []u8) -> Result[[..][..]u8, BuildFail] 
         }
         entries.push(e.clone())
     }
-    mut rev := list()
+    mut rev := [..][..]u8{}
     mut ri := 0
     for ri < entries.len {
         rev.push(entries[entries.len - 1 - ri].clone())
@@ -747,7 +747,7 @@ fn lfn_entries(name: string, short_name: []u8) -> Result[[..][..]u8, BuildFail] 
 
 fn label11_bytes(label_s: string) -> [..]u8 {
     cps := cps_slice(cps_pad_right(cps_of(label_s), 11), 0, 11)
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..cps.len {
         cp := cps[i]
         if cp < u32(128) {
@@ -1041,7 +1041,7 @@ fn w_set(mut w: [..]u64, idx: int, v: u64) {
 
 fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
     mask := 0xFFFFFFFF
-    mut w := list()
+    mut w := [..]u64{}
     for _ in 0..64 {
         w.push(0)
     }
@@ -1097,7 +1097,7 @@ fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
 }
 
 fn sha256(data: []u8) -> [..]u8 {
-    mut msg := list()
+    mut msg := [..]u8{}
     for i in 0..data.len {
         msg.push(data[i])
     }
@@ -1117,7 +1117,7 @@ fn sha256(data: []u8) -> [..]u8 {
     msg.push(u8_of((bitlen >> 16) & 0xFF))
     msg.push(u8_of((bitlen >> 8) & 0xFF))
     msg.push(u8_of(bitlen & 0xFF))
-    mut hs := list()
+    mut hs := [..]u64{}
     hs.push(0x6A09E667)
     hs.push(0xBB67AE85)
     hs.push(0x3C6EF372)
@@ -1130,7 +1130,7 @@ fn sha256(data: []u8) -> [..]u8 {
     for blk in 0..blocks {
         sha_block(msg.clone(), blk, mut hs)
     }
-    mut out := list()
+    mut out := [..]u8{}
     for hi in 0..hs.len {
         v := u64_at(hs.clone(), hi)
         out.push(u8_of((v >> 24) & 0xFF))
@@ -1162,7 +1162,7 @@ fn det_guid_le(seed: string) -> [..]u8 {
     sb.write("ravynos-image:")
     sb.write(seed.clone())
     digest := sha256(owned_bytes(sb.finish()))
-    mut d := list()
+    mut d := [..]u8{}
     for i in 0..16 {
         d.push(u8_of(byte_at(digest, len_u64(i))))
     }
@@ -1170,7 +1170,7 @@ fn det_guid_le(seed: string) -> [..]u8 {
     b8 := byte_at(d, 8)
     put_byte(mut d, 6, u8_of((b6 & 15) | 64))
     put_byte(mut d, 8, u8_of((b8 & 63) | 128))
-    mut out := list()
+    mut out := [..]u8{}
     out.push(u8_of(byte_at(d, 3)))
     out.push(u8_of(byte_at(d, 2)))
     out.push(u8_of(byte_at(d, 1)))
@@ -1186,7 +1186,7 @@ fn det_guid_le(seed: string) -> [..]u8 {
 }
 
 fn esp_guid_le() -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     out.push(0x28)
     out.push(0x73)
     out.push(0x2A)
@@ -1211,7 +1211,7 @@ fn serial_bytes(label_s: string) -> [..]u8 {
     sb.write("ravynos-fat:")
     sb.write(label_s.clone())
     digest := sha256(owned_bytes(sb.finish()))
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..4 {
         out.push(u8_of(byte_at(digest, len_u64(i))))
     }
@@ -1333,7 +1333,7 @@ fn dir_record_bytes(dirs: []DirRec, files: []FileRec, didx: int
     if didx < 0 || didx >= dirs.len {
         return Err(bfail("internal directory index out of range"))
     }
-    mut used := list()
+    mut used := [..]string{}
     mut nbytes := 0
     if !is_root {
         nbytes = 64
@@ -1383,8 +1383,8 @@ fn dir_entries(dirs: []DirRec, files: []FileRec, didx: int, is_root: bool
         return Err(bfail("internal directory index out of range"))
     }
     dos := dos_pair(epoch)?
-    mut out := list()
-    mut used := list()
+    mut out := [..]u8{}
+    mut used := [..]string{}
     if is_root {
         ent := dir_entry_bytes(label11_bytes(label_s.clone()), 8, 0, 0,
             dos.date, dos.dtime)?
@@ -1510,7 +1510,7 @@ fn try_volume(mut dirs: [..]DirRec, mut files: [..]FileRec
         return Err(bfail("FAT16 geometry overflows the volume"))
     }
     label_s := volume_label(label_orig.clone())
-    mut fat := list()
+    mut fat := [..]u64{}
     for _ in 0..math.sat_add(clusters, 2) {
         fat.push(0)
     }
@@ -1545,7 +1545,7 @@ fn try_volume(mut dirs: [..]DirRec, mut files: [..]FileRec
         file.cluster = ar2.first
         next = ar2.next
     }
-    mut blobs := list()
+    mut blobs := [..]DirBlob{}
     for idx in 0..dirs.len {
         is_root := idx == 0
         data := dir_entries(dirs.clone(), files.clone(), idx, is_root, epoch.clone(),
@@ -1602,7 +1602,7 @@ fn to_int_sat_u64(v: u64) -> int {
 }
 
 fn estimate_tree_bytes(dirs: []DirRec, files: []FileRec) -> u64 {
-    mut total := u64(0)
+    mut total := 0
     for i in 0..dirs.len {
         mut extra := u64(2)
         if i == 0 {
@@ -1699,7 +1699,7 @@ fn gpt_entries(partition_start: int, partition_end: int
     put_le64(mut e, 40, check_q(partition_end)?)
     put_le64(mut e, 48, 0)
     units := utf16_units(cps_of(name))
-    mut enc := list()
+    mut enc := [..]u8{}
     for i in 0..units.len {
         if enc.len >= 72 {
             break
