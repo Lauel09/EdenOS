@@ -39,3 +39,4 @@ New items are added in scoreboard order, one for each failing step.
 
 ## Log
 One entry for each ticket: commit, test log before the change, test log after it, review result, manual check.
+- `APP-WIP-1` slice 1 (`APP-TRANSMISSION-6`, `NSSegmentedControl`/`NSSegmentedCell` `trackingMode` & selection parity): pending commit on `track/apps` (`[APPKIT] Add NSSegmentedControl trackingMode and selection parity`); before log: `../build/evidence/app-transmission-6-before-arm64.log` (host 66/66 PASS, unmodified arm64 HVF FAIL `FAILS=4`); after log: `../build/evidence/app-transmission-6-after-arm64.log` (host vs arm64 HVF 66/66 PASS, `FAILS=0`, 0 crashes); review: `READY FOR REVIEW`; manual check: pending.

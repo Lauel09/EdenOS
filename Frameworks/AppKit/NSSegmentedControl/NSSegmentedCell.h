@@ -9,20 +9,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSActionCell.h>
 #import <AppKit/NSSegmentedControl.h>
 
-typedef enum {
-    NSSegmentSwitchTrackingSelectOne,
-    NSSegmentSwitchTrackingSelectAny,
-    NSSegmentSwitchTrackingMomentary
-} NSSegmentSwitchTracking;
-
 @interface NSSegmentedCell : NSActionCell {
     NSMutableArray *_segments;
     NSMutableArray *_segmentComputedWidths;
     NSSegmentStyle _style;
     NSSegmentSwitchTracking _trackingMode;
     NSRect _lastDrawRect;
-    int _selectedSegment;
-    int _firstTrackingSegmentIndex;
+    NSInteger _selectedSegment;
+    NSInteger _firstTrackingSegmentIndex;
     BOOL _firstTrackingSegmentInitialState;
 }
 

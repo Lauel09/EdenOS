@@ -23,13 +23,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)_recomputeSegmentWidths;
 @end
 
+static BOOL _isMomentaryTrackingMode(NSSegmentSwitchTracking mode) {
+   return mode == NSSegmentSwitchTrackingMomentary ||
+          mode == NSSegmentSwitchTrackingMomentaryAccelerator;
+}
+
+@implementation NSSegmentItem (EdenKeyedCoding)
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   if (_label != nil)
+    [coder encodeObject:_label forKey:@"NSSegmentItemLabel"];
+   if (_image != nil)
+    [coder encodeObject:_image forKey:@"NSSegmentItemImage"];
+   if (!_isEnabled)
+    [coder encodeBool:YES forKey:@"NSSegmentItemDisabled"];
+   [coder encodeInteger:_imageScaling forKey:@"NSSegmentItemImageScaling"];
+   if (_isSelected)
+    [coder encodeBool:YES forKey:@"NSSegmentItemSelected"];
+   [coder encodeInteger:_tag forKey:@"NSSegmentItemTag"];
+   if (_width > 0.0)
+    [coder encodeFloat:(float)_width forKey:@"NSSegmentItemWidth"];
+}
+
+@end
+
 @implementation NSSegmentedCell
 
 // For manually created segment cells
 - (id)initImageCell:(NSImage *)image {
    if ((self = [super initImageCell:image])) {
       _segments = [[NSMutableArray arrayWithCapacity:5] retain];
-      _selectedSegment = NSNotFound; // initially empty
+      _selectedSegment = -1; // initially unselected
       _trackingMode = NSSegmentSwitchTrackingSelectOne; // default
    }
    return self;
@@ -41,22 +65,45 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 // For nib created segment cells
 - (id)initWithCoder:(NSCoder *)coder {
-   [super initWithCoder:coder];
+   self = [super initWithCoder:coder];
+   if (self == nil)
+    return nil;
 
-   _segments = [[coder decodeObjectForKey:@"NSSegmentImages"] retain];
-   if ( !_segments)
+   NSArray *decodedSegments = [coder decodeObjectForKey:@"NSSegmentImages"];
+   if (decodedSegments != nil)
+    _segments = [decodedSegments mutableCopy];
+   else
     _segments = [[NSMutableArray arrayWithCapacity:5] retain];
 
    if ([coder containsValueForKey:@"NSSelectedSegment"])
-    _selectedSegment = [coder decodeIntForKey:@"NSSelectedSegment"];
+    _selectedSegment = [coder decodeIntegerForKey:@"NSSelectedSegment"];
    else
-    _selectedSegment = NSNotFound;
+    _selectedSegment = -1;
 
-   _trackingMode = [coder decodeIntForKey:@"NSTrackingMode"];
+   if ([coder containsValueForKey:@"NSTrackingMode"])
+    _trackingMode = (NSSegmentSwitchTracking)[coder decodeIntegerForKey:@"NSTrackingMode"];
+   else
+    _trackingMode = NSSegmentSwitchTrackingSelectOne;
+
+   if ([coder containsValueForKey:@"NSSegmentStyle"])
+    _style = [coder decodeIntegerForKey:@"NSSegmentStyle"];
+   if ([coder containsValueForKey:@"NSSegmentStyleSeparated"] &&
+       [coder decodeBoolForKey:@"NSSegmentStyleSeparated"])
+    _style = NSSegmentStyleSeparated;
 
    [self _recomputeSegmentWidths];
 
    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   [coder encodeObject:_segments forKey:@"NSSegmentImages"];
+   [coder encodeInteger:_selectedSegment forKey:@"NSSelectedSegment"];
+   [coder encodeInteger:(NSInteger)_trackingMode forKey:@"NSTrackingMode"];
+   [coder encodeInteger:_style forKey:@"NSSegmentStyle"];
+   if (_style == NSSegmentStyleSeparated)
+    [coder encodeBool:YES forKey:@"NSSegmentStyleSeparated"];
 }
 
 -(void)dealloc {
@@ -66,7 +113,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSInteger)segmentCount {
-   return [_segments count];
+   return (NSInteger)[_segments count];
 }
 
 -(NSSegmentStyle)segmentStyle {
@@ -110,15 +157,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSInteger)selectedSegment {
-
-   if(_selectedSegment==NSNotFound) {
-      int i,count=[_segments count];
-
-      for(i=0;i<count;i++)
-         if([[_segments objectAtIndex:i] isSelected])
-            return i;
-   }
-
+   if (_isMomentaryTrackingMode(_trackingMode))
+    return -1;
+   if (_selectedSegment < 0 || _selectedSegment >= (NSInteger)[_segments count])
+    return -1;
    return _selectedSegment;
 }
 
@@ -127,27 +169,45 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setSegmentCount:(NSInteger)count {
-   int currentCount = [_segments count];
-   if (count == currentCount) return;
+   if (count < 0)
+    count = 0;
+   NSInteger currentCount = (NSInteger)[_segments count];
+   if (count == currentCount)
+    return;
    if (count > currentCount) {
-      while ([_segments count] < count) {
-         NSSegmentItem* item = [[[NSSegmentItem alloc] init] autorelease];
-         [_segments addObject: item];
+      while ((NSInteger)[_segments count] < count) {
+         NSSegmentItem *item = [[[NSSegmentItem alloc] init] autorelease];
+         [_segments addObject:item];
       }
    } else {
-      while ([_segments count] > count) {
+      while ((NSInteger)[_segments count] > count) {
          [_segments removeLastObject];
       }
+      if (_selectedSegment >= count)
+       _selectedSegment = -1;
    }
-    [self _recomputeSegmentWidths];
+   [self _recomputeSegmentWidths];
 }
 
 -(void)setSegmentStyle:(NSSegmentStyle)value {
-   _style=value;
+   _style = value;
 }
 
 -(void)setTrackingMode:(NSSegmentSwitchTracking)trackingMode {
-   _trackingMode=trackingMode;
+   if (_trackingMode == trackingMode)
+    return;
+
+   _trackingMode = trackingMode;
+   NSInteger count = (NSInteger)[_segments count];
+   if (_isMomentaryTrackingMode(trackingMode)) {
+      for (NSInteger i = 0; i < count; i++) {
+         [[_segments objectAtIndex:i] setSelected:NO];
+      }
+   } else if (trackingMode == NSSegmentSwitchTrackingSelectOne) {
+      for (NSInteger i = 1; i < count; i++) {
+         [[_segments objectAtIndex:i] setSelected:NO];
+      }
+   }
 }
 
 -(void)setTag:(NSInteger)tag forSegment:(NSInteger)segment {
@@ -186,28 +246,58 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)selectSegmentWithTag:(NSInteger)tag {
-   int i,count=[_segments count];
-   for(i=0;i<count;i++)
-    if([[_segments objectAtIndex:i] tag]==tag){
-       [self setSelectedSegment:i];
-     return YES;
-    }
+   NSInteger i, count = (NSInteger)[_segments count];
+   for (i = 0; i < count; i++) {
+      if ([[_segments objectAtIndex:i] tag] == tag) {
+         [self setSelectedSegment:i];
+         return YES;
+      }
+   }
    return NO;
 }
 
 -(void)setSelected:(BOOL)flag forSegment:(NSInteger)segment {
+   if (segment < 0 || segment >= (NSInteger)[_segments count])
+    return;
+   if (_isMomentaryTrackingMode(_trackingMode))
+    return;
+
    [self willChangeValueForKey:@"selectedSegment"];
-   _selectedSegment=NSNotFound;  // will be recomputed in -selectedSegment
-   [[_segments objectAtIndex:segment] setSelected:flag];
+   if (_trackingMode == NSSegmentSwitchTrackingSelectOne) {
+      if (flag) {
+         for (NSSegmentItem *item in _segments)
+          [item setSelected:NO];
+         [[_segments objectAtIndex:segment] setSelected:YES];
+         _selectedSegment = segment;
+      } else {
+         [[_segments objectAtIndex:segment] setSelected:NO];
+      }
+   } else {
+      [[_segments objectAtIndex:segment] setSelected:flag];
+      if (flag)
+       _selectedSegment = segment;
+   }
    [self didChangeValueForKey:@"selectedSegment"];
 }
 
 -(void)setSelectedSegment:(NSInteger)segment {
-   for(NSSegmentItem *item in _segments)
-    [item setSelected:NO];
+   if (_isMomentaryTrackingMode(_trackingMode))
+    return;
 
-   _selectedSegment=segment;
-   [[_segments objectAtIndex:segment] setSelected:YES];
+   [self willChangeValueForKey:@"selectedSegment"];
+   if (segment < 0) {
+      for (NSSegmentItem *item in _segments)
+       [item setSelected:NO];
+      _selectedSegment = -1;
+   } else if (segment < (NSInteger)[_segments count]) {
+      if (_trackingMode == NSSegmentSwitchTrackingSelectOne) {
+         for (NSSegmentItem *item in _segments)
+          [item setSelected:NO];
+      }
+      [[_segments objectAtIndex:segment] setSelected:YES];
+      _selectedSegment = segment;
+   }
+   [self didChangeValueForKey:@"selectedSegment"];
 }
 
 -(void)makeNextSegmentKey {
@@ -474,12 +564,17 @@ static BOOL _edenSegmentedCellIsDark(void) {
 
 - (BOOL)startTrackingAt:(NSPoint)startPoint inView:(NSView *)controlView {
    // save the segment clicked on and its state
-   _firstTrackingSegmentIndex=[self _segmentForPoint:[controlView convertPoint:startPoint fromView:nil]];
-   NSSegmentItem *trackingItem=[_segments objectAtIndex:_firstTrackingSegmentIndex];
-   if(![trackingItem isEnabled])
+   _firstTrackingSegmentIndex = [self _segmentForPoint:[controlView convertPoint:startPoint fromView:nil]];
+   if (_firstTrackingSegmentIndex == NSNotFound ||
+       _firstTrackingSegmentIndex < 0 ||
+       _firstTrackingSegmentIndex >= (NSInteger)[_segments count])
+      return NO;
+
+   NSSegmentItem *trackingItem = [_segments objectAtIndex:_firstTrackingSegmentIndex];
+   if (![trackingItem isEnabled])
       return YES;
 
-   _firstTrackingSegmentInitialState=[trackingItem isSelected];
+   _firstTrackingSegmentInitialState = [trackingItem isSelected];
    [trackingItem setSelected:!_firstTrackingSegmentInitialState];
 
    [self continueTracking:startPoint at:startPoint inView:controlView];
@@ -487,21 +582,26 @@ static BOOL _edenSegmentedCellIsDark(void) {
 }
 
 - (BOOL)continueTracking:(NSPoint)lastPoint at:(NSPoint)currentPoint inView:(NSView *)controlView {
-   currentPoint=[controlView convertPoint:currentPoint fromView:nil];
-   lastPoint=[controlView convertPoint:lastPoint fromView:nil];
+   if (_firstTrackingSegmentIndex == NSNotFound ||
+       _firstTrackingSegmentIndex < 0 ||
+       _firstTrackingSegmentIndex >= (NSInteger)[_segments count])
+      return NO;
 
-   NSSegmentItem *trackingItem=[_segments objectAtIndex:_firstTrackingSegmentIndex];
-   if(![trackingItem isEnabled])
+   currentPoint = [controlView convertPoint:currentPoint fromView:nil];
+   (void)lastPoint;
+
+   NSSegmentItem *trackingItem = [_segments objectAtIndex:_firstTrackingSegmentIndex];
+   if (![trackingItem isEnabled])
       return YES;
 
-   int currentSegmentIdx=[self _segmentForPoint:currentPoint];
+   NSInteger currentSegmentIdx = [self _segmentForPoint:currentPoint];
 
    // change segments state depending on if inside or outside
-   if(currentSegmentIdx==_firstTrackingSegmentIndex)  // we're inside, so switch state relative to initial state
+   if (currentSegmentIdx == _firstTrackingSegmentIndex)
    {
       [trackingItem setSelected:!_firstTrackingSegmentInitialState];
    }
-   else  // we're outside, so state is initial state
+   else
    {
       [trackingItem setSelected:_firstTrackingSegmentInitialState];
    }
@@ -512,53 +612,57 @@ static BOOL _edenSegmentedCellIsDark(void) {
 }
 
 - (void)stopTracking:(NSPoint)lastPoint at:(NSPoint)stopPoint inView:(NSView *)controlView mouseIsUp:(BOOL)flag {
+   (void)flag;
+   if (_firstTrackingSegmentIndex == NSNotFound ||
+       _firstTrackingSegmentIndex < 0 ||
+       _firstTrackingSegmentIndex >= (NSInteger)[_segments count])
+      return;
+
    [self continueTracking:lastPoint at:stopPoint inView:controlView];
 
-   NSSegmentItem *trackingItem=[_segments objectAtIndex:_firstTrackingSegmentIndex];
-   if(![trackingItem isEnabled])
+   NSSegmentItem *trackingItem = [_segments objectAtIndex:_firstTrackingSegmentIndex];
+   if (![trackingItem isEnabled])
       return;
 
    [self willChangeValueForKey:@"selectedSegment"];
-   _selectedSegment=NSNotFound;
-   // if segment is still switched, it'll be the new "selected segment"
-   if([trackingItem isSelected]!=_firstTrackingSegmentInitialState)
+   NSInteger clickedSegment = -1;
+   if ([trackingItem isSelected] != _firstTrackingSegmentInitialState)
    {
-      _selectedSegment=_firstTrackingSegmentIndex;
+      clickedSegment = _firstTrackingSegmentIndex;
+      _selectedSegment = clickedSegment;
    }
 
    // adapt other segments to fit tracking model
-   switch(_trackingMode)
+   switch (_trackingMode)
    {
       case NSSegmentSwitchTrackingMomentary:
+      case NSSegmentSwitchTrackingMomentaryAccelerator:
       {
-         // deactivate all segments
-         for(NSSegmentItem *item in _segments)
+         for (NSSegmentItem *item in _segments)
          {
             [item setSelected:NO];
          }
+         _selectedSegment = -1;
          break;
       }
       case NSSegmentSwitchTrackingSelectAny:
       {
-         // nothing
          break;
       }
       case NSSegmentSwitchTrackingSelectOne:
       {
-         if(_selectedSegment!=NSNotFound)
+         if (clickedSegment >= 0)
          {
-            for(NSSegmentItem *item in _segments)
+            for (NSSegmentItem *item in _segments)
             {
                [item setSelected:NO];
             }
-            // select only the selected item
-            [[_segments objectAtIndex:_selectedSegment] setSelected:YES];
+            [[_segments objectAtIndex:clickedSegment] setSelected:YES];
          }
          break;
       }
    }
    [self didChangeValueForKey:@"selectedSegment"];
-
 }
 
 -(BOOL)trackMouse:(NSEvent *)event inRect:(NSRect)cellFrame ofView:(NSView *)controlView untilMouseUp:(BOOL)flag {
