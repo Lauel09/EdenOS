@@ -156,10 +156,10 @@ cmd = [
     "-serial", "stdio",
 ]
 
-guest_cmds = [
-    "sh /usr/local/bin/HB-APP-coteditor-swift-appkit-3-gate.sh --guest",
-    "echo APP_COTEDITOR_SWIFT_APPKIT_3_END_RC=$?",
-]
+guest_cmd = (
+    "sh /usr/local/bin/HB-APP-coteditor-swift-appkit-3-gate.sh --guest; "
+    "echo APP_COTEDITOR_SWIFT_APPKIT_3_END_RC=$?"
+)
 
 errf = open(qerr_path, "wb")
 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf)
@@ -167,36 +167,51 @@ raw = bytearray()
 logged_in = False
 sent_cmds = False
 login_pos = 0
+login_time = 0.0
+last_nudge = 0.0
 start = time.monotonic()
 done = False
+boot_fail_reason = None
+login_re = re.compile(r"(?:^|\n)login:\s*")
 end_re = re.compile(r"APP_COTEDITOR_SWIFT_APPKIT_3_END_RC=(\d+)")
 
 try:
     while time.monotonic() - start < timeout:
         r, _, _ = select.select([proc.stdout], [], [], 0.25)
+        now = time.monotonic()
         if r:
             chunk = os.read(proc.stdout.fileno(), 8192)
             if not chunk:
                 break
             raw.extend(chunk)
             text = raw.decode("utf-8", "ignore")
-            if not logged_in and ("login:" in text[-500:]):
-                logged_in = True
-                login_pos = len(text)
-                proc.stdin.write(b"root\n")
-                proc.stdin.flush()
+            if not logged_in and ("cannot mount root" in text or "panic(" in text):
+                boot_fail_reason = "mountroot_failure" if "cannot mount root" in text else "kernel_panic"
                 time.sleep(0.5)
-            elif logged_in and not sent_cmds and ("root@localhost" in text[login_pos:] or "~ #" in text[login_pos:] or "~#" in text[login_pos:]):
-                sent_cmds = True
-                time.sleep(0.8)
-                for c in guest_cmds:
-                    proc.stdin.write((c + "\n").encode("utf-8"))
+                break
+            if not logged_in:
+                m = login_re.search(text)
+                if m:
+                    logged_in = True
+                    login_pos = m.end()
+                    login_time = now
+                    last_nudge = now
+                    proc.stdin.write(b"root\n")
                     proc.stdin.flush()
-                    time.sleep(0.3)
+                    time.sleep(0.5)
+            elif not sent_cmds and ("root@localhost" in text[login_pos:] or "~ #" in text[login_pos:] or "~#" in text[login_pos:]):
+                sent_cmds = True
+                time.sleep(0.5)
+                proc.stdin.write((guest_cmd + "\n").encode("utf-8"))
+                proc.stdin.flush()
             if sent_cmds and end_re.search(text):
                 time.sleep(0.3)
                 done = True
                 break
+        elif logged_in and not sent_cmds and (now - login_time >= 10.0) and (now - last_nudge >= 10.0):
+            last_nudge = now
+            proc.stdin.write(b"\n")
+            proc.stdin.flush()
         if proc.poll() is not None:
             break
 finally:
@@ -230,6 +245,9 @@ elapsed = time.monotonic() - start
 for line in probe_lines:
     print(f"  [{arch}] {line}")
 
+if boot_fail_reason:
+    print(f"HB-APP-COTEDITOR-SWIFT-APPKIT-3-GATE-FAIL [{arch}] reason={boot_fail_reason} elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
+    sys.exit(1)
 if not done:
     print(f"HB-APP-COTEDITOR-SWIFT-APPKIT-3-GATE-FAIL [{arch}] reason=timeout elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
     sys.exit(1)
