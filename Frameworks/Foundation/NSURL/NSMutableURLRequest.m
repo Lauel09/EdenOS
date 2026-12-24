@@ -86,10 +86,46 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _handleCookies=value;
 }
 
+-(void)setHTTPShouldUsePipelining:(BOOL)value {
+   _shouldUsePipelining=value;
+}
+
 -(void)setMainDocumentURL:(NSURL *)value {
    value=[value copy];
    [_mainDocumentURL release];
    _mainDocumentURL=value;
+}
+
+-(void)setNetworkServiceType:(NSURLRequestNetworkServiceType)value {
+   _networkServiceType=value;
+}
+
+-(void)setAllowsCellularAccess:(BOOL)value {
+   _allowsCellularAccess=value;
+}
+
+-(void)setAllowsExpensiveNetworkAccess:(BOOL)value {
+   _allowsExpensiveNetworkAccess=value;
+}
+
+-(void)setAllowsConstrainedNetworkAccess:(BOOL)value {
+   _allowsConstrainedNetworkAccess=value;
+}
+
+-(void)setAssumesHTTP3Capable:(BOOL)value {
+   _assumesHTTP3Capable=value;
+}
+
+-(void)setAttribution:(NSURLRequestAttribution)value {
+   _attribution=value;
+}
+
+-(void)setRequiresDNSSECValidation:(BOOL)value {
+   _requiresDNSSECValidation=value;
+}
+
+-(void)setAllowsPersistentDNS:(BOOL)value {
+   _allowsPersistentDNS=value;
 }
 
 @end

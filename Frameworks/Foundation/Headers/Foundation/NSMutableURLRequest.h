@@ -23,7 +23,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)addValue:(NSString *)value forHTTPHeaderField:(NSString *)field;
 
 - (void)setHTTPShouldHandleCookies:(BOOL)value;
+- (void)setHTTPShouldUsePipelining:(BOOL)value;
 
 - (void)setMainDocumentURL:(NSURL *)value;
+
+- (void)setNetworkServiceType:(NSURLRequestNetworkServiceType)value;
+- (void)setAllowsCellularAccess:(BOOL)value;
+- (void)setAllowsExpensiveNetworkAccess:(BOOL)value;
+- (void)setAllowsConstrainedNetworkAccess:(BOOL)value;
+- (void)setAssumesHTTP3Capable:(BOOL)value;
+- (void)setAttribution:(NSURLRequestAttribution)value;
+- (void)setRequiresDNSSECValidation:(BOOL)value;
+- (void)setAllowsPersistentDNS:(BOOL)value;
 
 @end

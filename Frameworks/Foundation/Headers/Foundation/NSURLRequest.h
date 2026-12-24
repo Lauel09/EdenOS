@@ -33,7 +33,13 @@ enum {
     NSURLNetworkServiceTypeCallSignaling = 11
 };
 
-@interface NSURLRequest : NSObject <NSCopying, NSMutableCopying> {
+typedef NSUInteger NSURLRequestAttribution;
+enum {
+    NSURLRequestAttributionDeveloper = 0,
+    NSURLRequestAttributionUser = 1
+};
+
+@interface NSURLRequest : NSObject <NSCopying, NSMutableCopying, NSSecureCoding> {
     NSURL *_url;
     NSURLRequestCachePolicy _cachePolicy;
     NSTimeInterval _timeoutInterval;
@@ -42,6 +48,15 @@ enum {
     NSMutableDictionary *_headerFields;
     NSURL *_mainDocumentURL;
     BOOL _handleCookies;
+    NSURLRequestNetworkServiceType _networkServiceType;
+    NSURLRequestAttribution _attribution;
+    BOOL _allowsCellularAccess;
+    BOOL _allowsExpensiveNetworkAccess;
+    BOOL _allowsConstrainedNetworkAccess;
+    BOOL _shouldUsePipelining;
+    BOOL _assumesHTTP3Capable;
+    BOOL _requiresDNSSECValidation;
+    BOOL _allowsPersistentDNS;
 }
 
 - initWithURL:(NSURL *)url;
@@ -64,5 +79,15 @@ enum {
 - (NSURL *)mainDocumentURL;
 
 - (BOOL)HTTPShouldHandleCookies;
+- (BOOL)HTTPShouldUsePipelining;
+
+- (NSURLRequestNetworkServiceType)networkServiceType;
+- (BOOL)allowsCellularAccess;
+- (BOOL)allowsExpensiveNetworkAccess;
+- (BOOL)allowsConstrainedNetworkAccess;
+- (BOOL)assumesHTTP3Capable;
+- (NSURLRequestAttribution)attribution;
+- (BOOL)requiresDNSSECValidation;
+- (BOOL)allowsPersistentDNS;
 
 @end
