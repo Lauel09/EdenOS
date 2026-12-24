@@ -403,6 +403,28 @@ static int _nsmutablearraycompareindices(const void* v1, const void* v2)
    }
 }
 
+-(void)replaceObjectsInRange:(NSRange)range
+                 withObjects:(const id *)objects count:(NSUInteger)count {
+   NSUInteger i;
+
+   for(i=0;i<count;i++)
+    [objects[i] retain];
+
+   for(i=0;i<range.length && i<count;i++)
+    [self replaceObjectAtIndex:range.location+i withObject:objects[i]];
+
+   if(i<range.length)
+    [self removeObjectsInRange:NSMakeRange(range.location+i,range.length-i)];
+
+   if(i<count){
+    for(;i<count;i++)
+     [self insertObject:objects[i] atIndex:range.location+i];
+   }
+
+   for(i=0;i<count;i++)
+    [objects[i] release];
+}
+
 -(void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray *)objects
 {
   NSUInteger index = [indexes firstIndex];

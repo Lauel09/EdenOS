@@ -1019,6 +1019,12 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
    return [_scheme isEqualToString:NSURLFileScheme];
 }
 
+-(BOOL)isFileReferenceURL {
+   if (_baseURL != nil && _scheme == nil)
+      return [_baseURL isFileReferenceURL];
+   return [self isFileURL] && [_path hasPrefix:@"/.file/id="];
+}
+
 -(BOOL)getFileSystemRepresentation:(char *)buffer maxLength:(NSUInteger)maxLength {
    return [[self path] getFileSystemRepresentation:buffer maxLength:maxLength];
 }
