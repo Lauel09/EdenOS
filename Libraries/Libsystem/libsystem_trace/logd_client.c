@@ -42,7 +42,6 @@ static _Atomic uint32_t g_tail = 0;
 static _Atomic uint32_t g_dropped_count = 0;
 static _Atomic int g_flusher_started = 0;
 static _Atomic int g_flusher_stop = 0;
-static _Atomic int g_atfork_registered = 0;
 static _Atomic int g_atexit_registered = 0;
 static logd_flusher_wake_t g_flusher_wake = LOGD_FLUSHER_WAKE_INIT;
 static pthread_mutex_t g_consume_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -286,20 +285,22 @@ static bool flusher_has_work_or_stop(void *ctx) {
 
 static void *flusher_thread_main(void *arg) {
     (void)arg;
+    logd_flusher_backoff_t backoff = LOGD_FLUSHER_BACKOFF_INIT;
     while (!atomic_load_explicit(&g_flusher_stop, memory_order_acquire)) {
         uint32_t head = atomic_load_explicit(&g_head, memory_order_acquire);
         uint32_t tail = atomic_load_explicit(&g_tail, memory_order_acquire);
         if (head != tail) {
             drain_ring_once(true);
             uint32_t head_after = atomic_load_explicit(&g_head, memory_order_acquire);
-            if (head_after == head &&
-                head_after != atomic_load_explicit(&g_tail, memory_order_acquire) &&
-                !atomic_load_explicit(&g_flusher_stop, memory_order_acquire)) {
-                struct timespec yield_ts = { .tv_sec = 0, .tv_nsec = 100000L }; /* 100 us */
-                nanosleep(&yield_ts, NULL);
+            if (head_after != head) {
+                logd_flusher_backoff_reset(&backoff);
+            } else if (head_after != atomic_load_explicit(&g_tail, memory_order_acquire) &&
+                       !atomic_load_explicit(&g_flusher_stop, memory_order_acquire)) {
+                logd_flusher_backoff_sleep(&backoff);
             }
             continue;
         }
+        logd_flusher_backoff_reset(&backoff);
         (void)logd_flusher_wake_park_if_idle(&g_flusher_wake, flusher_has_work_or_stop, NULL);
     }
     drain_ring_once(false);
@@ -312,7 +313,11 @@ static void on_process_exit(void) {
     drain_ring_once(false);
 }
 
-static void on_fork_child(void) {
+/* Called directly by Libsystem's libSystem_atfork_child() (init.c) on both
+ * fork(2) and vfork(2) without lazy atfork registration. */
+extern void _libtrace_fork_child(void);
+__attribute__((visibility("default")))
+void _libtrace_fork_child(void) {
     atomic_store_explicit(&g_flusher_started, 0, memory_order_relaxed);
     atomic_store_explicit(&g_flusher_stop, 0, memory_order_relaxed);
     atomic_store_explicit(&g_head, 0, memory_order_relaxed);
@@ -330,10 +335,6 @@ static void ensure_flusher_started(void) {
         return;
     int expected = 0;
     if (atomic_compare_exchange_strong(&g_flusher_started, &expected, 1)) {
-        int atfork_exp = 0;
-        if (atomic_compare_exchange_strong(&g_atfork_registered, &atfork_exp, 1)) {
-            (void)pthread_atfork(NULL, NULL, on_fork_child);
-        }
         int atexit_exp = 0;
         if (atomic_compare_exchange_strong(&g_atexit_registered, &atexit_exp, 1)) {
             atexit(on_process_exit);

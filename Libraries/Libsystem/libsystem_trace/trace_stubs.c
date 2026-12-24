@@ -173,12 +173,6 @@ RTLogRingBufferWriteWithCallback(void)
 }
 
 void
-_libtrace_fork_child(void)
-{
-    EDEN_UNIMPL_LOG("libsystem_trace", _libtrace_fork_child);
-}
-
-void
 _os_activity_stream_entry_encode(void)
 {
     EDEN_UNIMPL_LOG("libsystem_trace", _os_activity_stream_entry_encode);

@@ -158,4 +158,53 @@ logd_flusher_wake_park_if_idle(logd_flusher_wake_t *w,
     return true;
 }
 
+/* Bounded exponential backoff for drain/socket failure retries (e.g., EMFILE/ENFILE)
+ * so the flusher thread never spins at 10 kHz when head cannot advance. */
+#define LOGD_FLUSHER_BACKOFF_MIN_NS 1000000L   /* 1 ms initial retry backoff */
+#define LOGD_FLUSHER_BACKOFF_MAX_NS 250000000L /* 250 ms retry backoff cap */
+
+typedef struct {
+    long next_ns;
+    uint64_t stalls;
+} logd_flusher_backoff_t;
+
+#define LOGD_FLUSHER_BACKOFF_INIT \
+    { LOGD_FLUSHER_BACKOFF_MIN_NS, 0 }
+
+static inline void
+logd_flusher_backoff_reset(logd_flusher_backoff_t *b)
+{
+    if (!b)
+        return;
+    b->next_ns = LOGD_FLUSHER_BACKOFF_MIN_NS;
+    b->stalls = 0;
+}
+
+static inline long
+logd_flusher_backoff_next_ns(logd_flusher_backoff_t *b)
+{
+    if (!b)
+        return LOGD_FLUSHER_BACKOFF_MIN_NS;
+    long cur = b->next_ns;
+    if (cur < LOGD_FLUSHER_BACKOFF_MIN_NS)
+        cur = LOGD_FLUSHER_BACKOFF_MIN_NS;
+    if (cur > LOGD_FLUSHER_BACKOFF_MAX_NS)
+        cur = LOGD_FLUSHER_BACKOFF_MAX_NS;
+    b->stalls++;
+    b->next_ns = (cur >= LOGD_FLUSHER_BACKOFF_MAX_NS / 2)
+                     ? LOGD_FLUSHER_BACKOFF_MAX_NS
+                     : (cur * 2);
+    return cur;
+}
+
+static inline void
+logd_flusher_backoff_sleep(logd_flusher_backoff_t *b)
+{
+    long ns = logd_flusher_backoff_next_ns(b);
+    struct timespec ts;
+    ts.tv_sec = ns / 1000000000L;
+    ts.tv_nsec = ns % 1000000000L;
+    nanosleep(&ts, NULL);
+}
+
 #endif /* EDEN_LOGD_FLUSHER_WAKE_H */
