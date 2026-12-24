@@ -319,10 +319,10 @@ tier1 | APP-VLC-10-opengl | arm64 | sh tools/tests/HB-APP-vlc-10-opengl-gate.sh 
 tier1 | APP-SHARED-TOUCHBAR-1 | arm64 | sh tools/tests/HB-APP-shared-touchbar-scrubber-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-7-nsapplication | arm64 | sh tools/tests/HB-APP-firefox-7-nsapplication-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-8-nsscreen | arm64 | sh tools/tests/HB-APP-firefox-8-nsscreen-gate.sh --arch {ARCH}
-tier1 | APPKIT-nssegmentedcontrol | arm64 | sh tools/tests/HB-APPKIT-nssegmentedcontrol-gate.sh --arch {ARCH}
+tier1 | APPKIT-nssegmentedcontrol | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nssegmentedcontrol
 tier1 | APPKIT-nscolor-control-tint | arm64 | sh tools/tests/HB-APPKIT-nscolor-control-tint-gate.sh --arch {ARCH}
 tier1 | CORESERVICES-nsuseractivity-reexport | arm64 | sh tools/tests/HB-CORESERVICES-nsuseractivity-reexport-gate.sh --arch {ARCH}
-tier1 | APPKIT-nsworkspace-filetype-icon | arm64 | sh tools/tests/HB-APPKIT-nsworkspace-filetype-icon-gate.sh --arch {ARCH}
+tier1 | APPKIT-nsworkspace-filetype-icon | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsworkspace-filetype-icon
 tier1 | OBJC-protoref-dataconst | arm64 | sh tools/tests/HB-OBJC-protoref-dataconst-gate.sh --arch {ARCH}
 tier1 | FND-symbol-parity | arm64 | sh tools/tests/HB-FND-symbol-parity-gate.sh --arch {ARCH}
 tier1 | APPKIT-x8664-link | arm64 | sh tools/tests/HB-APPKIT-x8664-link-gate.sh --arch {ARCH}
@@ -347,3 +347,4 @@ tier1 | APPKIT-nsresponder-gesture | arm64 | sh tools/tests/HB-APPKIT-nsresponde
 tier1 | APPKIT-swift-reexport-symbols | arm64 | sh tools/tests/HB-APPKIT-swift-reexport-symbols-gate.sh --arch {ARCH}
 tier1 | APPKIT-titlebar-corners | arm64 | sh tools/tests/HB-APPKIT-titlebar-corners-gate.sh --arch {ARCH}
 tier1 | QUARTZCORE-catransaction-commit-handler | arm64 | sh tools/tests/HB-QUARTZCORE-catransaction-commit-handler-gate.sh --arch {ARCH}
+tier1 | FND-nsprocessinfo-argv | arm64 | sh tools/tests/HB-FND-nsprocessinfo-argv-gate.sh --arch {ARCH}

@@ -20,6 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSLock.h>
 #import <Foundation/NSException.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
@@ -476,9 +477,51 @@ const char * const *NSProcessInfoArgv=NULL;
 
 int __NSConstantStringClassReference[24];
 
-FOUNDATION_EXPORT void __NSInitializeProcess(int argc,const char *argv[]) {
-   NSProcessInfoArgc=argc;
-   NSProcessInfoArgv=argv;
+static char **_NSProcessInfoArgvStorage = NULL;
+static int    _NSProcessInfoArgcStorage = 0;
+
+static void _NSSnapshotProcessArgv(int argc, const char *argv[]) {
+   char **oldStorage = _NSProcessInfoArgvStorage;
+   int    oldCount = _NSProcessInfoArgcStorage;
+   char **newStorage = NULL;
+   int    count = 0;
+
+   if (argv != NULL && argc > 0) {
+      while (count < argc && argv[count] != NULL) {
+         count++;
+      }
+      if (count > 0) {
+         newStorage = (char **)calloc((size_t)count + 1, sizeof(char *));
+         if (newStorage != NULL) {
+            for (int i = 0; i < count; i++) {
+               newStorage[i] = strdup(argv[i]);
+               if (newStorage[i] == NULL) {
+                  count = i;
+                  break;
+               }
+            }
+            newStorage[count] = NULL;
+         } else {
+            count = 0;
+         }
+      }
+   }
+
+   _NSProcessInfoArgvStorage = newStorage;
+   _NSProcessInfoArgcStorage = count;
+   NSProcessInfoArgc = count;
+   NSProcessInfoArgv = (const char *const *)newStorage;
+
+   if (oldStorage != NULL) {
+      for (int i = 0; i < oldCount; i++) {
+         free(oldStorage[i]);
+      }
+      free(oldStorage);
+   }
+}
+
+FOUNDATION_EXPORT void __NSInitializeProcess(int argc, const char *argv[]) {
+   _NSSnapshotProcessArgv(argc, argv);
 #if !defined(APPLE_RUNTIME_4)
     OBJCInitializeProcess();
 #endif
