@@ -1687,6 +1687,87 @@ static int swin_conn_has_rights(const struct swin *s, const struct sconn *conn) 
     return sl_wire_holds_rights(s != NULL, s != NULL && s->conn == conn, conn == NULL);
 }
 
+static void handle_30008(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    uint32_t *w = (uint32_t *)h;
+    uint32_t n = h->msgh_size >= 0x2cu ? w[10] : 0u;
+    int32_t err = sl_wire_move_list_error(h->msgh_bits, h->msgh_size, n);
+    if (err != 0) {
+        reply_retcode(reply_port, 30008, err);
+        return;
+    }
+    int32_t dx = (int32_t)w[8];
+    int32_t dy = (int32_t)w[9];
+    int dirty = 0;
+    pthread_mutex_lock(&g_wlock);
+    for (uint32_t i = 0; i < n; i++) {
+        struct swin *s = swin_find(w[11 + i]);
+        if (!swin_conn_has_rights(s, conn))
+            continue;
+        int nx = s->x + dx;
+        int ny = sls_clamp_win_y(s->y + dy, s->w, s->h, s->titled, s->menubar_extra, s->level);
+        if (nx == s->x && ny == s->y)
+            continue;
+        if (s->onscreen && s->surface != NULL) {
+            mark_win_dirty_locked(s);
+            dirty = 1;
+        }
+        s->x = nx;
+        s->y = ny;
+        if (dirty)
+            mark_win_dirty_locked(s);
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (dirty)
+        ca_damage_notify();
+    reply_retcode(reply_port, 30008, 0);
+}
+
+static void handle_30124(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 44u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30124, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    int32_t nx = (int32_t)w[8];
+    int32_t ny = (int32_t)w[9];
+    float interval = 0.0f;
+    memcpy(&interval, &w[10], sizeof(interval));
+    int32_t old_x = 0, old_y = 0;
+    int hw_cur = 0;
+    int32_t hx = 0, hy = 0, vis = 1;
+    pthread_mutex_lock(&g_wlock);
+    old_x = g_cursor_x;
+    old_y = g_cursor_y;
+    g_cursor_x = nx;
+    g_cursor_y = ny;
+    g_cursor_initialized = 1;
+    hx = g_cursor_hx;
+    hy = g_cursor_hy;
+    vis = g_cursor_visible;
+    hw_cur = ca_render_server_hw_cursor_available();
+    if (!hw_cur) {
+        mark_cursor_dirty(old_x, old_y);
+        mark_cursor_dirty(nx, ny);
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (hw_cur)
+        ca_render_server_hw_cursor_update(nx, ny, hx, hy, vis);
+    reply_retcode(reply_port, 30124, sl_wire_warp_interval_ok(interval) ? 0 : 1007);
+}
+
+static void handle_30135(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30135, err);
+        return;
+    }
+    float scale = 1.0f;
+    uint32_t bits = 0;
+    memcpy(&bits, &scale, sizeof(bits));
+    reply_value_body(reply_port, 30135, 0, bits);
+}
+
 static void handle_30006(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
     uint32_t *w = (uint32_t *)h;
     int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 44u);
@@ -5089,6 +5170,15 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
         break;
     case 30010:
         handle_30010(reply_port, h, conn);
+        break;
+    case 30008:
+        handle_30008(reply_port, h, conn);
+        break;
+    case 30124:
+        handle_30124(reply_port, h);
+        break;
+    case 30135:
+        handle_30135(reply_port, h);
         break;
     case 30012:
         handle_30012(reply_port, h, conn);

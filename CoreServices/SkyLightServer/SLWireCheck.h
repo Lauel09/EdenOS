@@ -63,6 +63,20 @@ static inline int32_t sl_wire_shape_error(uint32_t bits, uint32_t msg_size, uint
     return 0;
 }
 
+/* MoveWindowList (30008): variable simple request, 0x2c + 4n bytes. */
+static inline int32_t sl_wire_move_list_error(uint32_t bits, uint32_t msg_size, uint32_t n) {
+    if (sl_wire_is_complex(bits) || msg_size < 0x2cu || n > 0x400u || msg_size != 0x2cu + 4u * n)
+        return SL_WIRE_ERR_BAD_ARGS;
+    if (n == 0u)
+        return SL_WIRE_ERR_FAILURE;
+    return 0;
+}
+
+/* WarpCursorPosition (30124) interval check: after warping, 0 <= interval <= 10. */
+static inline int sl_wire_warp_interval_ok(float interval) {
+    return interval >= 0.0f && interval <= 10.0f;
+}
+
 /* A request connection has rights on a window only when it created it; an
  * internal port without a connection record is not restricted. */
 static inline int sl_wire_holds_rights(int has_window, int same_owner, int no_connection) {

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -70,6 +71,26 @@ static void test_shape_window_rules(void) {
            SL_WIRE_ERR_BAD_TYPE);
 }
 
+static void test_move_list_rules(void) {
+    assert(sl_wire_move_list_error(0x131513u, 0x2cu + 4u * 3u, 3u) == 0);
+    assert(sl_wire_move_list_error(0x131513u, 0x2cu + 4u * 0x400u, 0x400u) == 0);
+    assert(sl_wire_move_list_error(0x131513u, 0x2cu, 0u) == SL_WIRE_ERR_FAILURE);
+    assert(sl_wire_move_list_error(0x131513u, 0x2cu + 8u, 3u) == SL_WIRE_ERR_BAD_ARGS);
+    assert(sl_wire_move_list_error(0x131513u, 0x28u, 0u) == SL_WIRE_ERR_BAD_ARGS);
+    assert(sl_wire_move_list_error(0x131513u, 0x2cu + 4u * 0x401u, 0x401u) == SL_WIRE_ERR_BAD_ARGS);
+    assert(sl_wire_move_list_error(0x80131513u, 0x2cu + 4u, 1u) == SL_WIRE_ERR_BAD_ARGS);
+}
+
+static void test_warp_interval(void) {
+    assert(sl_wire_warp_interval_ok(0.0f) == 1);
+    assert(sl_wire_warp_interval_ok(10.0f) == 1);
+    assert(sl_wire_warp_interval_ok(5.5f) == 1);
+    assert(sl_wire_warp_interval_ok(-0.001f) == 0);
+    assert(sl_wire_warp_interval_ok(10.001f) == 0);
+    assert(sl_wire_warp_interval_ok(NAN) == 0);
+    assert(sl_wire_warp_interval_ok(INFINITY) == 0);
+}
+
 static void test_rights(void) {
     assert(sl_wire_holds_rights(0, 0, 0) == 0);
     assert(sl_wire_holds_rights(1, 0, 0) == 0);
@@ -121,6 +142,8 @@ int main(void) {
     test_desc_type();
     test_create_window_rules();
     test_shape_window_rules();
+    test_move_list_rules();
+    test_warp_interval();
     test_rights();
     test_sublevel();
     test_reply_bodies();
