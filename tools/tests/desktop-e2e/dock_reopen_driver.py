@@ -455,15 +455,147 @@ def main():
         for tid, tname, ppat, fast_rep, strict_pid in targets:
             exercise_app_reopen(tid, tname, ppat, do_fast_repeat=fast_rep, strict_same_pid=strict_pid)
 
-        # Part D: Verify zero zombie processes left behind by Dock (SIGCHLD reaping)
-        time.sleep(1.0)
-        ps_z = run_and_capture("ps -axo pid,ppid,stat,comm", "PS_ZOMB")
-        zombies = [
-            ln.strip()
-            for ln in ps_z.splitlines()[1:]
-            if len(ln.strip().split(None, 3)) >= 4 and "Z" in ln.strip().split(None, 3)[2]
+        # Part D: P2-LIVE-62 -- 5-quit + 5-crash Dock child cycle, 0 zombies after 2 s
+        def get_dock_pid(tag):
+            out_txt = run_and_capture("ps -axo pid,ppid,stat,comm || true", tag)
+            for ln in out_txt.splitlines()[1:]:
+                parts = ln.strip().split(None, 3)
+                if len(parts) < 4 or not parts[0].isdigit() or "Z" in parts[2]:
+                    continue
+                comm = parts[3].strip()
+                if os.path.basename(comm) == "Dock" or comm == "Dock":
+                    return int(parts[0])
+            return 0
+
+        def get_app_proc_rows(proc_names, tag):
+            out_txt = run_and_capture("ps -axo pid,ppid,stat,comm || true", tag)
+            want = {n.lower() for n in proc_names}
+            rows = []
+            for ln in out_txt.splitlines()[1:]:
+                parts = ln.strip().split(None, 3)
+                if len(parts) < 4 or not parts[0].isdigit() or not parts[1].isdigit():
+                    continue
+                comm = parts[3].strip()
+                comm_l = comm.lower()
+                base = os.path.basename(comm_l)
+                if base in want or comm_l in want or any(f"/{w}.app/" in comm_l for w in want):
+                    rows.append((int(parts[0]), int(parts[1]), parts[2], comm))
+            return rows
+
+        def wait_pid_gone_or_zombie(pid, timeout_s, tag_prefix):
+            t0 = time.monotonic()
+            idx = 0
+            while time.monotonic() - t0 < timeout_s:
+                idx += 1
+                out_txt = run_and_capture(f"ps -o pid=,stat= -p {pid} 2>/dev/null || true", f"{tag_prefix}_{idx}")
+                lines = [ln.strip() for ln in out_txt.splitlines() if ln.strip()]
+                if not lines:
+                    return "gone"
+                parts = lines[0].split()
+                if len(parts) >= 2 and "Z" in parts[1]:
+                    return "zombie"
+                time.sleep(0.2)
+            return "alive"
+
+        def launch_dock_child(tile_name, proc_names, tag_prefix):
+            # Ensure no stale instance is running before clicking Dock tile
+            stale = [r[0] for r in get_app_proc_rows(proc_names, f"{tag_prefix}_PRE") if "Z" not in r[2]]
+            if stale:
+                run_and_capture(
+                    f"kill -TERM {' '.join(str(p) for p in stale)} 2>/dev/null || true",
+                    f"{tag_prefix}_PREKILL",
+                )
+                time.sleep(0.5)
+            dw, dh, cur_tiles, _ = park_pointer_and_read_dock(f"{tag_prefix}_RDY", wait_no_transient=False)
+            info = cur_tiles.get(tile_name)
+            if not info:
+                return 0, 0
+            qmp.click(info["cx"], info["cy"], sw=dw, sh=dh)
+            t0 = time.monotonic()
+            idx = 0
+            while time.monotonic() - t0 < 10.0:
+                idx += 1
+                live_rows = [r for r in get_app_proc_rows(proc_names, f"{tag_prefix}_POLL_{idx}") if "Z" not in r[2]]
+                if live_rows:
+                    return live_rows[0][0], live_rows[0][1]
+                time.sleep(0.25)
+            return 0, 0
+
+        dock_pid = get_dock_pid("ZOMB_DOCKPID")
+        _, _, cur_tiles, _ = park_pointer_and_read_dock("ZOMB_TILES", wait_no_transient=True)
+        known_apps = [
+            ("Atlas", ("Atlas", "Filer")),
+            ("Hex Fiend", ("Hex Fiend", "HexFiend")),
+            ("Alacritty", ("alacritty", "Alacritty")),
+            ("System Settings", ("System Settings", "SystemSettings")),
+            ("Pulse", ("Pulse",)),
+            ("Beacon", ("Beacon",)),
         ]
-        live_check("zero_zombies", len(zombies) == 0, f"zombies={zombies[:3]}")
+        avail_apps = [a for a in known_apps if a[0] in cur_tiles]
+        cycle_apps = []
+        if avail_apps:
+            for i in range(5):
+                cycle_apps.append(avail_apps[i % len(avail_apps)])
+
+        quit_ok = 0
+        crash_ok = 0
+        dock_child_count = 0
+        expected_crash_pids = []
+
+        for i, (tname, ppat) in enumerate(cycle_apps):
+            pid, ppid = launch_dock_child(tname, ppat, f"ZQUIT_{i}")
+            if pid > 0:
+                if dock_pid > 0 and ppid == dock_pid:
+                    dock_child_count += 1
+                wait_for_window(tname, True, timeout_s=4.0, tag_prefix=f"ZQUIT_WIN_{i}")
+                qmp.cmd_q()
+                st = wait_pid_gone_or_zombie(pid, 2.5, f"ZQUIT_W1_{i}")
+                if st == "alive":
+                    run_and_capture(f"kill -TERM {pid} 2>/dev/null || true", f"ZQUIT_TERM_{i}")
+                    st = wait_pid_gone_or_zombie(pid, 2.5, f"ZQUIT_W2_{i}")
+                if st in ("gone", "zombie"):
+                    quit_ok += 1
+
+        for i, (tname, ppat) in enumerate(cycle_apps):
+            pid, ppid = launch_dock_child(tname, ppat, f"ZCRASH_{i}")
+            if pid > 0:
+                if dock_pid > 0 and ppid == dock_pid:
+                    dock_child_count += 1
+                time.sleep(0.5)
+                expected_crash_pids.append(pid)
+                run_and_capture(f"kill -SEGV {pid} 2>/dev/null || true", f"ZCRASH_SEGV_{i}")
+                st = wait_pid_gone_or_zombie(pid, 2.5, f"ZCRASH_W_{i}")
+                if st in ("gone", "zombie"):
+                    crash_ok += 1
+
+        with open(os.path.join(out, "expected_crash_pids.txt"), "w") as cpf:
+            for cpid in expected_crash_pids:
+                cpf.write(f"{cpid}\n")
+
+        # Wait > 2 s after 5 quits + 5 crashes and inspect ps for any zombies
+        time.sleep(2.2)
+        ps_z = run_and_capture("ps -axo pid,ppid,stat,comm", "PS_ZOMB")
+        total_zombies = []
+        dock_zombies = []
+        for ln in ps_z.splitlines()[1:]:
+            parts = ln.strip().split(None, 3)
+            if len(parts) >= 4 and "Z" in parts[2]:
+                total_zombies.append(ln.strip())
+                if dock_pid > 0 and parts[1].isdigit() and int(parts[1]) == dock_pid:
+                    dock_zombies.append(ln.strip())
+
+        live_check(
+            "dock_child_quit_crash_cycle",
+            quit_ok == 5 and crash_ok == 5 and dock_child_count == 10,
+            f"quits={quit_ok}/5 crashes={crash_ok}/5 dock_children={dock_child_count}/10 "
+            f"dock_pid={dock_pid} apps={[a[0] for a in cycle_apps]}",
+        )
+        live_check(
+            "zero_zombies",
+            dock_pid > 0 and len(dock_zombies) == 0 and len(total_zombies) == 0,
+            f"dock_pid={dock_pid} dock_zombies={len(dock_zombies)} total_zombies={len(total_zombies)} "
+            f"zombies={total_zombies[:5]}",
+        )
 
         send_cmd("echo DOCK_REOPEN_ALL_DONE")
         pump_until(r"DOCK_REOPEN_ALL_DONE", timeout_s=10.0, start_pos=len(buf))

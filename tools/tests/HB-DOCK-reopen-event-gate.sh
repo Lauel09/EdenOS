@@ -306,10 +306,40 @@ run_with_timeout 900 python3 "$_driver" \
     --edk2 "$_edk2" \
     --root "$GATE_ROOT"
 
-gate_assert_serial_clean "$_out/serial.clean.log"
+# Filter only the 5 intentional kill -SEGV child-crash lines for P2-LIVE-62
+# (by exact recorded PID) before running the strict fatal-marker serial scan.
+_serial_check_log="$_out/serial.clean.log"
+if [ -s "$_out/expected_crash_pids.txt" ]; then
+    python3 - "$_out/serial.clean.log" "$_out/expected_crash_pids.txt" "$_out/serial.filtered.log" << 'PYEOF'
+import re, sys
+ser_in, pids_in, ser_out = sys.argv[1], sys.argv[2], sys.argv[3]
+pids = [ln.strip() for ln in open(pids_in) if ln.strip().isdigit()]
+pat = None
+if pids:
+    alt = "|".join(re.escape(p) for p in pids)
+    pat = re.compile(
+        rf"(\[kernel\] ERROR: pid ({alt}) \([^)]*\) killed by signal 11 \(SIGSEGV\))"
+        rf"|(ReportCrash: wrote .*\(pid=({alt}) sig=SIGSEGV )"
+    )
+with open(ser_in, "r", encoding="utf-8", errors="replace") as fin, \
+     open(ser_out, "w", encoding="utf-8") as fout:
+    for ln in fin:
+        if pat and pat.search(ln):
+            continue
+        fout.write(ln)
+PYEOF
+    _serial_check_log="$_out/serial.filtered.log"
+fi
+
+gate_assert_serial_clean "$_serial_check_log"
 gate_diff_compare "$HOST_OUT" "$_out/eden.probe.out" "arm64"
 
 _live_fails=$(grep -c ": FAIL" "$_out/live.checks.out" 2>/dev/null || true)
 [ "$_live_fails" -eq 0 ] || gate_die "[arm64] Live Dock reopen checks FAILED ($_live_fails failures)"
+
+grep -q "^CHECK dock_child_quit_crash_cycle: PASS" "$_out/live.checks.out" \
+    || gate_die "[arm64] Missing or failed P2-LIVE-62 5-quit+5-crash Dock child cycle"
+grep -q "^CHECK zero_zombies: PASS .*dock_zombies=0 total_zombies=0" "$_out/live.checks.out" \
+    || gate_die "[arm64] Missing or failed P2-LIVE-62 dock_zombies=0 total_zombies=0 check"
 
 echo "GATE-OK: DOCK-reopen-event arm64 FAILS=0"
