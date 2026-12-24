@@ -323,3 +323,4 @@ tier1 | APP-FIREFOX-7-nsapplication | arm64 | sh tools/tests/HB-APP-firefox-7-ns
 tier1 | APP-FIREFOX-8-nsscreen | arm64 | sh tools/tests/HB-APP-firefox-8-nsscreen-gate.sh --arch {ARCH}
 tier1 | BUILD-amd64-sdk-arch | arm64 | sh tools/tests/HB-BUILD-amd64-sdk-arch-gate.sh --arch {ARCH}
 tier1 | AMD64-BUILD-2-amd64-kernel-sysroot | arm64 | sh tools/tests/HB-BUILD-amd64-kernel-sysroot-gate.sh --arch {ARCH}
+tier1 | AMD64-BUILD-1-amd64-sdk | host | sh tools/tests/HB-BUILD-amd64-sdk-gate.sh --host-only
