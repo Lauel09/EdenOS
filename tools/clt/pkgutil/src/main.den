@@ -11,7 +11,7 @@ fn read_pkg(path: string) -> Result[[..]u8, XarError] {
         return Err(xerr("cannot open {path}"))
     }
     b := []u8(raw)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(b.len)
     for i in 0..b.len {
         out.push(b[i])
@@ -41,7 +41,7 @@ fn ends_with_bom(p: string) -> bool {
 }
 
 fn entry_bytes(data: []u8, arc: XarArchive, ent: XarEntry) -> Result[[..]u8, XarError] {
-    mut out := list()
+    mut out := [..]u8{}
     if !ent.has_data || ent.length <= 0 {
         return out
     }
@@ -172,7 +172,7 @@ fn cmd_bom(pkg: string) -> Result[void, XarError] {
 }
 
 fn uncompress_chunk(part: []u8) -> Result[[..]u8, XarError] {
-    mut out := list()
+    mut out := [..]u8{}
     if part.len >= 2 && part[0] == 0x1F && part[1] == 0x8B {
         dec := inflate_auto(part) or _ {
             return Err(xerr("cannot inflate a compressed stream"))
@@ -185,7 +185,7 @@ fn uncompress_chunk(part: []u8) -> Result[[..]u8, XarError] {
 }
 
 fn payload_stream(content: []u8) -> Result[[..]u8, XarError] {
-    mut stream := list()
+    mut stream := [..]u8{}
     if has_pbzx(content) {
         chunks := parse_pbzx(content)
         for ci in 0..chunks.len {

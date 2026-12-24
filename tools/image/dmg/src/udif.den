@@ -74,7 +74,7 @@ pub fn plist_bytes(data: []u8, k: Koly) -> Result[[..]u8, DmgError] {
     if start < 0 || len < 0 || end < start || end > data.len {
         return Err(derr("XML plist range out of bounds"))
     }
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(len)
     for i in start..end {
         out.push(data[i])
@@ -97,7 +97,7 @@ pub fn parse_mish(raw: []u8, index: int, name: string, id: string) -> Result[Par
     if int(n) > cap {
         return Err(derr("blkx {id} chunk count {n} exceeds table size"))
     }
-    mut runs := list()
+    mut runs := [..]MishRun{}
     mut i := 0
     for _ in 0..int(n) {
         off := math.sat_add(204, math.sat_mul(i, 40))
@@ -128,7 +128,7 @@ pub fn parse_mish(raw: []u8, index: int, name: string, id: string) -> Result[Par
 }
 
 fn zero_chunk(n: int) -> [..]u8 {
-    mut z := list()
+    mut z := [..]u8{}
     z.reserve(n)
     for _ in 0..n {
         z.push(0)
@@ -161,7 +161,7 @@ fn run_bytes(data: []u8, k: Koly, p: Partition, r: MishRun) -> Result[[..]u8, Dm
         if clen != want {
             return Err(derr("blkx {p.id} raw run size {clen} != {want}"))
         }
-        mut copy := list()
+        mut copy := [..]u8{}
         copy.reserve(clen)
         copy.append(src)
         return copy
@@ -209,7 +209,7 @@ fn write_zeros(mut out: io.Stream, n: int) -> Result[void, DmgError] {
 }
 
 fn sorted_run_indices(runs: []MishRun) -> [..]int {
-    mut idxs := list()
+    mut idxs := [..]int{}
     idxs.reserve(runs.len)
     for i in 0..runs.len {
         idxs.push(i)
