@@ -19,28 +19,41 @@ LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
 	-Wl,-reexport_framework,SpeechSynthesis -lSystem \
 	-Wl,-compatibility_version,1.0.0 -Wl,-current_version,66.0.0
 
+_AS_ARCH = ${TARGET_ARCH:U${MACHINE_ARCH}:S/aarch64/arm64/:S/amd64/x86_64/}
+_AS_PENRYN_FLAGS =
+.if "${_AS_ARCH}" == "x86_64"
+_AS_PENRYN_FLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
+CFLAGS += ${_AS_PENRYN_FLAGS}
+
+_AS_SDK_GUARD = _sdk_ok=0; \
+	if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		case "${_AS_ARCH}" in \
+			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
+			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
+		esac; \
+	fi
+
 fmwk-install-hook:
-	mkdir -p ${EDEN_SDKROOT}/System/Library/Frameworks \
-	  ${SYSROOT_DIR}/System/Library/Frameworks
-	@stash=${.OBJDIR}/as-stash; mkdir -p $$stash; \
-	for d in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
+	@set -e; \
+	${_AS_SDK_GUARD}; \
+	_dests="${SYSROOT_DIR}"; \
+	if [ "$$_sdk_ok" = "1" ]; then _dests="$$_dests ${EDEN_SDKROOT}"; fi; \
+	stash=${.OBJDIR}/as-stash; mkdir -p "$$stash"; \
+	for d in $$_dests; do \
+	  mkdir -p "$$d/System/Library/Frameworks"; \
 	  fw="$$d/System/Library/Frameworks/ApplicationServices.framework"; \
 	  if [ -d "$$fw/Versions/A/Frameworks" ]; then \
-	    rm -rf "$$stash/$$(basename $$d)-Frameworks"; \
-	    cp -Rf "$$fw/Versions/A/Frameworks" "$$stash/$$(basename $$d)-Frameworks"; \
+	    rm -rf "$$stash/$$(basename "$$d")-Frameworks"; \
+	    cp -Rf "$$fw/Versions/A/Frameworks" "$$stash/$$(basename "$$d")-Frameworks"; \
 	  fi; \
-	done
-	rm -rf ${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework \
-	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${EDEN_SDKROOT}/System/Library/Frameworks
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
-	@stash=${.OBJDIR}/as-stash; \
-	for d in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
-	  fw="$$d/System/Library/Frameworks/ApplicationServices.framework"; \
-	  src="$$stash/$$(basename $$d)-Frameworks"; \
+	  rm -rf "$$fw"; \
+	  cp -Rf "${.OBJDIR}/${FRAMEWORK}.framework" "$$d/System/Library/Frameworks/"; \
+	  src="$$stash/$$(basename "$$d")-Frameworks"; \
 	  if [ -d "$$src" ]; then \
 	    mkdir -p "$$fw/Versions/A/Frameworks"; \
-	    cp -Rf $$src/. "$$fw/Versions/A/Frameworks/" || true; \
+	    cp -Rf "$$src/." "$$fw/Versions/A/Frameworks/" || true; \
 	    ln -sfh Versions/A/Frameworks "$$fw/Frameworks"; \
 	  fi; \
 	  fwv="$$fw/Versions/A/Frameworks"; \
@@ -62,22 +75,29 @@ AS_SUBFW_REL = System/Library/Frameworks/ApplicationServices.framework/Versions/
 # implementation and is never replaced.
 _stage_subframework_stubs: .PHONY
 	@mkdir -p ${.OBJDIR}/stubs
-	@stage_stub() { \
+	@${_AS_SDK_GUARD}; \
+	stage_stub() { \
 	  _name="$$1"; _destfw="$$2"; _install="$$3"; _cur="$$4"; _extra="$$5"; \
 	  _sdk_bin="${EDEN_SDKROOT}/$$_destfw/Versions/A/$$_name"; \
 	  _sys_bin="${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name"; \
 	  _stamp="${.OBJDIR}/stubs/$$_name.stamp"; \
-	  if [ -f "$$_sdk_bin" ] && [ -f "$$_sys_bin" ]; then \
+	  _present=0; \
+	  if [ -f "$$_sys_bin" ]; then \
+	    if [ "$$_sdk_ok" != "1" ] || [ -f "$$_sdk_bin" ]; then \
+	      _present=1; \
+	    fi; \
+	  fi; \
+	  if [ "$$_present" = "1" ]; then \
 	    if [ -n "$$(nm -gU "$$_sys_bin" 2>/dev/null | head -1)" ]; then \
 	      return 0; \
 	    fi; \
 	    if [ -f "$$_stamp" ] && \
-	       [ "$$(cat "$$_stamp")" = "$$_name $$_cur $$_extra" ]; then \
+	       [ "$$(cat "$$_stamp")" = "$$_name $$_cur $$_extra ${_AS_ARCH}" ]; then \
 	      return 0; \
 	    fi; \
 	  fi; \
 	  _bin="${.OBJDIR}/stubs/$$_name"; \
-	  ${CC} -shared -dylib --sysroot=${EDEN_SDKROOT} \
+	  ${CC} -shared -dylib -arch ${_AS_ARCH} ${_AS_PENRYN_FLAGS} --sysroot=${EDEN_SDKROOT} \
 	    -mmacos-version-min=${MACOS_VERSION_MIN} \
 	    -L"${SYSROOT_DIR}/usr/lib" -L"${SYSROOT_DIR}/usr/lib/system" \
 	    -F"${SYSROOT_DIR}/${AS_SUBFW_REL}" \
@@ -87,14 +107,16 @@ _stage_subframework_stubs: .PHONY
 	    -Wl,-install_name,"$$_install" \
 	    -Wl,-current_version,$$_cur -Wl,-compatibility_version,1.0.0 \
 	    -fuse-ld=${LD} || exit 1; \
-	  for _base in "${EDEN_SDKROOT}" "${SYSROOT_DIR}"; do \
+	  _bases="${SYSROOT_DIR}"; \
+	  if [ "$$_sdk_ok" = "1" ]; then _bases="$$_bases ${EDEN_SDKROOT}"; fi; \
+	  for _base in $$_bases; do \
 	    _dir="$$_base/$$_destfw/Versions/A"; \
 	    mkdir -p "$$_dir"; \
 	    cp -f "$$_bin" "$$_dir/$$_name"; \
 	    ln -sfn A "$$_base/$$_destfw/Versions/Current"; \
 	    ln -sfn "Versions/A/$$_name" "$$_base/$$_destfw/$$_name"; \
 	  done; \
-	  printf '%s' "$$_name $$_cur $$_extra" > "$$_stamp"; \
+	  printf '%s' "$$_name $$_cur $$_extra ${_AS_ARCH}" > "$$_stamp"; \
 	}; \
 	for _sub in ${AS_SUBFRAMEWORKS}; do \
 	  case "$$_sub" in \

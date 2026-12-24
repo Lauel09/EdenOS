@@ -6,7 +6,7 @@ SRCS = LaunchServices.mm LSAppRecord.mm LSIPC.mm
 HEADERS = LaunchServices.h UTCoreTypes.h UTTypes.h
 RESOURCES= Info.plist InitDB.sql DBSchema_3_4.sql
 
-_LS_ARCH = ${TARGET_ARCH:Uarm64:S/aarch64/arm64/:S/amd64/x86_64/}
+_LS_ARCH = ${TARGET_ARCH:U${MACHINE_ARCH}:S/aarch64/arm64/:S/amd64/x86_64/}
 CFLAGS += -fobjc-arc -framework Foundation
 .if "${_LS_ARCH}" == "x86_64"
 CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma

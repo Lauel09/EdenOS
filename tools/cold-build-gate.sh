@@ -130,10 +130,12 @@ set -- \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/FSEvents" \
+    "$SYSROOT_DIR/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices" \
     "$SYSROOT_DIR/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/HIServices" \
     "$SYSROOT_DIR/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon" \
     "$SYSROOT_DIR/System/Library/Frameworks/Network.framework/Versions/A/Network" \
     "$SYSROOT_DIR/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" \
+    "$SYSROOT_DIR/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore" \
     "$SYSROOT_DIR/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore" \
     "$SYSROOT_DIR/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit" \
     "$SYSROOT_DIR/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration" \
@@ -179,6 +181,48 @@ if [ -f "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib" ]; then
     set -- "$@" "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib"
 fi
 sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" "$@"
+
+# Verify SDK arch purity: arm64 SDK must never contain x86_64-only Mach-O binaries
+# (and dedicated amd64/x86_64 SDKs must never contain arm64-only binaries).
+scan_sdk_wrong_arch() {
+    _scan_dir="$1"
+    _forbid_arch="$2"
+    _allow_arch="$3"
+    find "$_scan_dir/System/Library" "$_scan_dir/usr/lib" -type f \
+        ! -name '*.h' ! -name '*.plist' ! -name '*.tbd' ! -name '*.modulemap' \
+        ! -name '*.swiftinterface' ! -name '*.swiftdoc' ! -name '*.swiftmodule' \
+        ! -name '*.conf' ! -name '*.json' ! -name '*.txt' ! -name '*.sql' 2>/dev/null | \
+        while IFS= read -r _f; do
+            _info=$(file -b "$_f" 2>/dev/null || true)
+            case "$_info" in
+                *Mach-O*"$_forbid_arch"*)
+                    case "$_info" in
+                        *"$_allow_arch"*) ;;
+                        *) printf '%s (%s)\n' "$_f" "$_info" ;;
+                    esac
+                    ;;
+            esac
+        done
+}
+
+if [ -d "$SDK_DIR" ]; then
+    _sdk_real=$(CDPATH= cd -- "$SDK_DIR" && pwd -P)
+    _sdk_bad=""
+    case "$_sdk_real" in
+        *arm64*|*aarch64*)
+            _sdk_bad=$(scan_sdk_wrong_arch "$_sdk_real" "x86_64" "arm64")
+            ;;
+        *amd64*|*x86_64*)
+            _sdk_bad=$(scan_sdk_wrong_arch "$_sdk_real" "arm64" "x86_64")
+            ;;
+    esac
+    if [ -n "$_sdk_bad" ]; then
+        echo "FAIL: SDK arch-purity check failed for $_sdk_real:" >&2
+        printf '%s\n' "$_sdk_bad" >&2
+        exit 1
+    fi
+    echo "==> cold-build-gate [$ARCH]: SDK arch-purity check PASS ($_sdk_real)"
+fi
 
 elapsed=$(( $(date +%s) - start ))
 echo "==> cold-build-gate [$ARCH]: cold build succeeded in ${elapsed}s"

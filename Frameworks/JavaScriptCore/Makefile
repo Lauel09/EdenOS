@@ -30,11 +30,13 @@ HEADERS = \
 	WebKitAvailability.h
 RESOURCES = Info.plist
 
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+_JSC_ARCH = ${TARGET_ARCH:U${MACHINE_ARCH}:S/aarch64/arm64/:S/amd64/x86_64/}
+
+.if "${_JSC_ARCH}" == "arm64"
 JSC_UPSTREAM_DIR ?= ${ROOT_SOURCE_DIR}/../build/jsc-arm64
 .else
 JSC_UPSTREAM_DIR ?= ${ROOT_SOURCE_DIR}/../build/jsc-amd64
-CFLAGS += -mno-avx -mno-avx2
+CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma
 .endif
 
 JSC_UPSTREAM_DYLIB = ${JSC_UPSTREAM_DIR}/lib/libJavaScriptCore.dylib
@@ -42,7 +44,7 @@ JSC_UPSTREAM_DYLIB = ${JSC_UPSTREAM_DIR}/lib/libJavaScriptCore.dylib
 # Fetch and build WebKit's JavaScriptCore the first time.
 .BEGIN:
 	[ -f ${JSC_UPSTREAM_DYLIB} ] || env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
-	    $$(env | grep '^EDEN_PREBUILT_') bash ${ROOT_SOURCE_DIR}/tools/build-jsc-upstream.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+	    $$(env | grep '^EDEN_PREBUILT_') bash ${ROOT_SOURCE_DIR}/tools/build-jsc-upstream.sh --arch ${_JSC_ARCH:S/x86_64/amd64/}
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -fblocks \
 	-I${.CURDIR} -I${.CURDIR}/.. \
@@ -62,11 +64,22 @@ LDFLAGS += --sysroot=${EDEN_SDKROOT} \
 fmwk-install-hook:
 	mkdir -p ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Libraries
 	cp -f ${JSC_UPSTREAM_DYLIB} ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Libraries/libJavaScriptCore.dylib
-	@for dir in ${SYSROOT_DIR}/System/Library/Frameworks/ ${EDEN_SDKROOT}/System/Library/Frameworks/; do \
-		case "$$dir" in /Library/Developer/*) continue ;; esac; \
-		mkdir -p "$$dir"; \
-		rm -rf "$${dir}${FRAMEWORK}.framework"; \
-		cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "$$dir"; \
-	done
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		case "${EDEN_SDKROOT}" in /Library/Developer/*) exit 0 ;; esac; \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		_sdk_ok=0; \
+		case "${_JSC_ARCH}" in \
+			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
+			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
+		esac; \
+		if [ "$$_sdk_ok" = "1" ]; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		fi; \
+	fi
 
 .include <rvn.framework.mk>

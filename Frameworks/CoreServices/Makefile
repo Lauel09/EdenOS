@@ -8,7 +8,7 @@ HEADERS = CoreServices.h
 
 RESOURCES=Info.plist English.lproj
 
-_CS_ARCH = ${TARGET_ARCH:Uarm64:S/aarch64/arm64/:S/amd64/x86_64/}
+_CS_ARCH = ${TARGET_ARCH:U${MACHINE_ARCH}:S/aarch64/arm64/:S/amd64/x86_64/}
 _CS_PENRYN_FLAGS =
 .if "${_CS_ARCH}" == "x86_64"
 _CS_PENRYN_FLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma

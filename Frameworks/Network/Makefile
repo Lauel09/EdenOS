@@ -14,11 +14,12 @@ SRCS = nw_core.c nw_tls_bridge.c nw_happy_eyeballs.c nw_ws.c nw_quic.c nw_browse
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
-_NW_ARCH = ${TARGET_ARCH:Uarm64}
+_NW_ARCH = ${TARGET_ARCH:U${MACHINE_ARCH}:S/aarch64/arm64/:S/amd64/x86_64/}
 
-.if ${_NW_ARCH} == "x86_64" || ${_NW_ARCH} == "amd64"
+.if ${_NW_ARCH} == "x86_64"
 _NW_SWIFT_TARGET = x86_64-apple-macos15.0
 _NW_SWIFT_EXTRA = -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma
+CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma
 .else
 _NW_SWIFT_TARGET = arm64-apple-macos15.0
 _NW_SWIFT_EXTRA =
@@ -65,9 +66,16 @@ LDFLAGS += -lssl -lcrypto -lcares -lngtcp2 -lngtcp2_crypto_ossl \
 
 .if ${_NW_HAVE_SWIFT} == 1
 ${_NW_SWIFT_OBJ}: ${.CURDIR}/NetworkSwift.swift
-	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
-	eden_toolchain_init "${_NW_ARCH}" "${ROOT_SOURCE_DIR}" "${ROOT_BINARY_DIR}"; \
-	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
+	unset SDKROOT; \
+	ROOT="${ROOT_SOURCE_DIR:U${SRCTOP:U${.CURDIR:H:H}}}"; \
+	[ -n "$$ROOT" ] || ROOT="${.CURDIR:H:H}"; \
+	EDEN_ROOT="$$ROOT"; \
+	BUILD_ROOT="${ROOT_BINARY_DIR:U${BUILD_ROOT:U${SYSROOT_DIR:U:H}}}"; \
+	[ -n "$$BUILD_ROOT" ] || BUILD_ROOT="$$(CDPATH= cd -- "$$ROOT/.." && pwd -P)/build"; \
+	export ROOT EDEN_ROOT BUILD_ROOT; \
+	. "$$ROOT/tools/lib/toolchain-env.sh"; \
+	eden_toolchain_init "${_NW_ARCH}"; \
+	_sdk="$$(PATH="/usr/bin:$$PATH" eden_find_sdk)"; _swiftc="$$(PATH="/usr/bin:$$PATH" eden_find_swiftc)"; \
 	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \
 		-module-name Network \
 		-target ${_NW_SWIFT_TARGET} -sdk "$$_sdk" ${_NW_SWIFT_EXTRA} \
@@ -93,24 +101,37 @@ fmwk-install-hook:
 		done; \
 	fi; \
 	codesign -f -s - "$$_nw_bin" 2>/dev/null || true
-.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-.endfor
-	mkdir -p ${EDEN_SDKROOT}/usr/lib ${SYSROOT_DIR}/usr/lib
-	ln -sf /System/Library/Frameworks/Network.framework/Versions/A/Network ${EDEN_SDKROOT}/usr/lib/libnetwork.dylib
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks ${SYSROOT_DIR}/usr/lib
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
 	ln -sf /System/Library/Frameworks/Network.framework/Versions/A/Network ${SYSROOT_DIR}/usr/lib/libnetwork.dylib
 .if ${_NW_HAVE_SWIFT} == 1
-	mkdir -p ${EDEN_SDKROOT}/usr/lib/swift ${SYSROOT_DIR}/usr/lib/swift
-	${CC} --sysroot=${EDEN_SDKROOT} -shared -dylib \
+	mkdir -p ${SYSROOT_DIR}/usr/lib/swift
+	${CC} -arch ${_NW_ARCH} --sysroot=${EDEN_SDKROOT} -shared -dylib \
 		-Wl,-install_name,/usr/lib/swift/libswiftNetwork.dylib \
 		-Wl,-current_version,${VERSION} -Wl,-compatibility_version,1.0.0 \
 		-Wl,-reexport_library,${SYSROOT_DIR}/System/Library/Frameworks/Network.framework/Versions/A/Network \
 		-lSystem -o ${.OBJDIR}/libswiftNetwork.dylib
 	codesign -f -s - ${.OBJDIR}/libswiftNetwork.dylib 2>/dev/null || true
-	cp -f ${.OBJDIR}/libswiftNetwork.dylib ${EDEN_SDKROOT}/usr/lib/swift/libswiftNetwork.dylib
 	cp -f ${.OBJDIR}/libswiftNetwork.dylib ${SYSROOT_DIR}/usr/lib/swift/libswiftNetwork.dylib
 .endif
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		_sdk_ok=0; \
+		case "${_NW_ARCH}" in \
+			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
+			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
+		esac; \
+		if [ "$$_sdk_ok" = "1" ]; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks" "${EDEN_SDKROOT}/usr/lib"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+			ln -sf /System/Library/Frameworks/Network.framework/Versions/A/Network "${EDEN_SDKROOT}/usr/lib/libnetwork.dylib"; \
+			if [ "${_NW_HAVE_SWIFT}" = "1" ]; then \
+				mkdir -p "${EDEN_SDKROOT}/usr/lib/swift"; \
+				cp -f ${.OBJDIR}/libswiftNetwork.dylib "${EDEN_SDKROOT}/usr/lib/swift/libswiftNetwork.dylib"; \
+			fi; \
+		fi; \
+	fi
 
 .include <rvn.framework.mk>
