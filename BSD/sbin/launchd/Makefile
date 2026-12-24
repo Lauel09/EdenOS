@@ -47,6 +47,9 @@ MK_WERROR=no
 # for liblaunch.dylib and libxpc.dylib; libdyld.dylib has been patched to load
 # both and to clear MH_TWOLEVEL. launchd is linked with -flat_namespace so
 # dyld resolves _vproc_*/_xpc_* symbols from the re-exported libraries at boot.
+.if defined(SYSROOT_DIR) && !empty(SYSROOT_DIR)
+LDFLAGS+= -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system
+.endif
 LDFLAGS+= -lSystem -Wl,-flat_namespace -undefined dynamic_lookup
 # runtime.c's 128-bit timebase division emits ___udivti3; libSystem does not
 # export it, so use the real clang runtime like Apple's own binaries do.
