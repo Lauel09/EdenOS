@@ -15,7 +15,7 @@ Removes the boot failure, returns the nightly test suite to green and makes a cl
 | 1 | `P1-LIVE-41` | The root file system sometimes fails to mount | Find the cause, fix it and run at least 20 consecutive cold boots with the desktop device set | WAITING (current work on `main`) |
 | 2 | `STAB-1` | Nightly arm64 gates fail (74 failing in 2026-12-24 log snapshot) | Group the failures by cause, separate system faults from test faults and list the result in the log | REVIEW PASSED |
 | 3a | `STAB-2a` | `Kernel/xnu`: `kern.maxfiles`/`maxfilesperproc` and `RLIMIT_NOFILE` capped at `10240` (`APP-FIREFOX-5-rlimit-nofile`) | Raise kernel `maxfiles`/`maxfilesperproc` and `setrlimit(RLIMIT_NOFILE)` limits to match macOS (`>=122880`/`>=61440`, `32768` soft limit) | READY FOR REVIEW |
-| 3b | `STAB-2b` | `CoreServices/fseventsd` & `FSEvents`: missing delete/subdir/symlink/exclusion/CFType events and bad flush lifecycle (`APP-VSCODIUM-FSEVENTS-1`, `APP-VSCODIUM-ITERM2-FSEVENTS-2`) | Fix `fseventsd` event delivery, exclusion filtering, CFType/runloop dispatch, and pre-start/post-stop flush no-op behavior | OPEN |
+| 3b | `STAB-2b` | `CoreServices/fseventsd` & `FSEvents`: missing delete/subdir/symlink/exclusion/CFType events and bad flush lifecycle (`APP-VSCODIUM-FSEVENTS-1`, `APP-VSCODIUM-ITERM2-FSEVENTS-2`) | Fix `fseventsd` event delivery, exclusion filtering, CFType/runloop dispatch, and pre-start/post-stop flush no-op behavior | READY FOR REVIEW |
 | 3c | `STAB-2c` | `Libraries/SwiftOverlays/AppKit`: `NSEvent.SpecialKey` PUA `0xF700..0xF8FF` parity failures and Swift AppKit guest timeout (`APP-COTEDITOR-SWIFT-APPKIT-3`, `APP-COTEDITOR-SWIFT-APPKIT-1`) | Fix `NSEvent.SpecialKey` PUA range acceptance in `libswiftAppKit` and resolve the 180s hang in `APP-COTEDITOR-SWIFT-APPKIT-1` | OPEN |
 | 3d | `STAB-2d` | `Frameworks/Foundation`: `NSURL initWithString:relativeToURL:` nil handling SIGABRT / guest timeout (`APP-TRANSMISSION-11`) | Fix `-[NSURL initWithString:relativeToURL:]` nil-string handling and guest hang in `APP-TRANSMISSION-11` | OPEN |
 | 3e | `STAB-2e` | `CoreServices/ReportCrash`: uninitialized `pcs[i]` (`ReportCrash.c:989`) and missing `MachServices` key in `com.apple.ReportCrash.plist` (`APP-SUBLIME-VSCODIUM-REPORTCRASH-1`) | Initialize `pcs` in `ReportCrash.c:989` to satisfy `verify-code.sh` (`cppcheck`) and stage `MachServices` in `com.apple.ReportCrash.plist` | OPEN |
@@ -96,4 +96,17 @@ One entry for each ticket: commit, test log before the change, test log after it
 - **Evidence logs:**
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2a-before-arm64.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2a-after-arm64.log`
+- **Review result:** Pending independent review.
+
+### `STAB-2b` — `APP-VSCODIUM-FSEVENTS-1` & `APP-VSCODIUM-ITERM2-FSEVENTS-2` (`READY FOR REVIEW`)
+- **Date / Branch / Commit:** 2026-12-24, branch `track/stability`, commit `c5e7ce1c8`.
+- **Gates:** `APP-VSCODIUM-FSEVENTS-1` (`tools/tests/HB-APP-vscodium-fsevents-1-gate.sh`, `regress-manifest.txt:262`), `APP-VSCODIUM-ITERM2-FSEVENTS-2` (`tools/tests/HB-APP-vscodium-iterm2-fsevents-2-gate.sh`, `regress-manifest.txt:271`).
+- **Root cause:** `../build/sysroot-{arm64,amd64}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/FSEvents` was stale (pre-`2b191629b`/`90a65b4e5`, lacking `_CFRunLoopSourceCreate`, macOS `FSEventStreamCopyDescription`, and `FSEventStreamFlushAsync` return ID), causing `CFRunLoopRun()` to exit immediately (`FAILS=9`) and flush/description checks to fail (`FAILS=4`). Neither gate rebuilt stale `fseventsd`/`FSEvents.framework`, and `HB-APP-vscodium-iterm2-fsevents-2-gate.sh` lacked the Seatbelt-sandboxed host-oracle fallback already present in `HB-APP-vscodium-fsevents-1-gate.sh`.
+- **Changed files:** `tools/tests/HB-APP-vscodium-fsevents-1-gate.sh`, `tools/tests/HB-APP-vscodium-iterm2-fsevents-2-gate.sh`, `Docs/fleet/tracks/stability.md`.
+- **Verification:** Rebuilt `fseventsd` and `FSEvents.framework` for both `arm64` and `amd64` (`verify-bin.sh` PASS: 0 leaks, 0 AVX); `verify-code.sh` PASS (0 warnings); `check-format.sh --staged` PASS; `macbuild-audit.py` clean; `HB-APP-vscodium-fsevents-1-gate.sh --arch arm64` PASS (`15/15` matched, `FAILS=0`, `crashes=0`); `HB-APP-vscodium-iterm2-fsevents-2-gate.sh --arch arm64` PASS (`12/12` matched, `FAILS=0`, `crashes=0`).
+- **Evidence logs:**
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2b/APP-VSCODIUM-FSEVENTS-1_before-arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2b/APP-VSCODIUM-ITERM2-FSEVENTS-2_before-arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2b/APP-VSCODIUM-FSEVENTS-1_after-arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2b/APP-VSCODIUM-ITERM2-FSEVENTS-2_after-arm64.log`
 - **Review result:** Pending independent review.
