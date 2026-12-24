@@ -60,6 +60,25 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Text alternatives value class (slice 9k)
+
+- `appkit_nstextalternatives_test.m` (11 checks) — primaryString and
+  alternativeStrings are snapshot-copied from mutable inputs; isLowConfidence
+  defaults YES and has no setter on the host (the test declares the private
+  getter under a header-guard fallback for host compilation); nil primary
+  raises NSInvalidArgumentException with reason
+  `-[NSTextAlternatives initWithPrimaryString:alternativeStrings:]: must have
+  original text`; nil alternativeStrings raises with reason
+  `...: must have alternatives`. Both exception name and reason are asserted.
+  These differ from earlier reference notes (default NO, settable low
+  confidence, nil-safe empty inputs) and follow the measured host behavior.
+
+Gate `tools/tests/HB-APPKIT-2-text-alternatives-gate.sh` follows the private
+sysroot/SDK build, image SHA match, guest probes, `verify-bin.sh` and
+crash-report pattern. Host log:
+`../build/evidence/appkit-2-text-alternatives-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-text-alternatives-arm64.log`.
+
 ## Accessibility custom chooser value classes (slice 9j)
 
 - `appkit_nsaccessibilitycustomchooseritemresult_test.m` (9 checks) — init
