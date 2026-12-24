@@ -300,3 +300,4 @@ tier1 | P2-LIVE-63-logd-flusher-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-logd
 tier1 | APP-SHARED-COREMEDIA-1 | arm64 | sh tools/tests/HB-APP-shared-coremedia-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-COREIMAGE-1 | arm64 | sh tools/tests/HB-APP-shared-coreimage-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-IOSURFACE-1 | arm64 | sh tools/tests/HB-APP-shared-iosurface-gate.sh --arch {ARCH}
+tier1 | APP-VLC-3 | arm64 | sh tools/tests/HB-APP-vlc-3-launch-gate.sh --arch {ARCH}

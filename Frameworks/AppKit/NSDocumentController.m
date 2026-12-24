@@ -34,7 +34,8 @@ static NSDocumentController *shared=nil;
 
 +sharedDocumentController {
    if(shared==nil){
-    shared = [[NSDocumentController alloc] init];
+    NSDocumentController *instance = [[self alloc] init];
+    [instance release];
     [shared _updateRecentDocumentsMenu];
    }
 
@@ -42,9 +43,16 @@ static NSDocumentController *shared=nil;
 }
 
 -init {
-   if(shared==nil)
-    shared=self;
+   if(shared!=nil){
+    [self release];
+    return [shared retain];
+   }
 
+   self=[super init];
+   if(self==nil)
+    return nil;
+
+   shared=[self retain];
    _documents=[NSMutableArray new];
    _fileTypes=[[[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"] retain];
    _autosavingDelay=0;
@@ -52,6 +60,8 @@ static NSDocumentController *shared=nil;
 }
 
 -(void)dealloc {
+   if(shared==self)
+    shared=nil;
    [_documents release];
    [_fileTypes release];
    [super dealloc];

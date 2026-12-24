@@ -16,6 +16,8 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <Foundation/NSAppleEventManager.h>
 #import <Foundation/NSAppleEventDescriptor.h>
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSCell.h>
+#import <AppKit/NSView+AutoLayout.h>
 
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSPanel.h>
@@ -485,6 +487,7 @@ static NSRunningApplication *sCurrentRunningApp = nil;
 @end
 
 static char kEdenAppAppearanceKey;
+static char kEdenAppDockMenuKey;
 static char kEdenWindowAppearanceKey;
 static char kEdenViewAppearanceKey;
 
@@ -3474,6 +3477,10 @@ typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
    [old release];
 }
 
+-(void)setDockMenu:(NSMenu *)menu {
+   objc_setAssociatedObject(self, &kEdenAppDockMenuKey, menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 -(NSMenu *)servicesMenu {
    return [[NSApp mainMenu] _menuWithName:@"_NSServicesMenu"];
 }
@@ -3773,3 +3780,101 @@ BOOL NSPerformService(NSString *itemName, NSPasteboard *pasteboard) {
     NSUnimplementedFunction();
     return NO;
 }
+
+@implementation NSLocale (AppKitLanguageDirection)
+
++(NSUInteger)characterDirectionForLanguage:(NSString *)isoLangCode {
+    if (isoLangCode == nil || [isoLangCode length] == 0) {
+        return (NSUInteger)kCFLocaleLanguageDirectionLeftToRight;
+    }
+    const char *utf8 = [isoLangCode UTF8String];
+    if (utf8 == NULL || utf8[0] == '\0') {
+        return (NSUInteger)kCFLocaleLanguageDirectionLeftToRight;
+    }
+    CFStringRef cfLang = CFStringCreateWithCString(kCFAllocatorDefault, utf8, kCFStringEncodingUTF8);
+    if (cfLang == NULL) {
+        return (NSUInteger)kCFLocaleLanguageDirectionLeftToRight;
+    }
+    CFLocaleLanguageDirection dir = CFLocaleGetLanguageCharacterDirection(cfLang);
+    CFRelease(cfLang);
+    if (dir == kCFLocaleLanguageDirectionUnknown) {
+        return (NSUInteger)kCFLocaleLanguageDirectionLeftToRight;
+    }
+    return (NSUInteger)dir;
+}
+
++(NSUInteger)lineDirectionForLanguage:(NSString *)isoLangCode {
+    if (isoLangCode == nil || [isoLangCode length] == 0) {
+        return (NSUInteger)kCFLocaleLanguageDirectionTopToBottom;
+    }
+    const char *utf8 = [isoLangCode UTF8String];
+    if (utf8 == NULL || utf8[0] == '\0') {
+        return (NSUInteger)kCFLocaleLanguageDirectionTopToBottom;
+    }
+    CFStringRef cfLang = CFStringCreateWithCString(kCFAllocatorDefault, utf8, kCFStringEncodingUTF8);
+    if (cfLang == NULL) {
+        return (NSUInteger)kCFLocaleLanguageDirectionTopToBottom;
+    }
+    CFLocaleLanguageDirection dir = CFLocaleGetLanguageLineDirection(cfLang);
+    CFRelease(cfLang);
+    if (dir == kCFLocaleLanguageDirectionUnknown) {
+        return (NSUInteger)kCFLocaleLanguageDirectionTopToBottom;
+    }
+    return (NSUInteger)dir;
+}
+
+@end
+
+@interface NSApplication (AppKitUserInterfaceLayoutDirection)
+-(NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection;
+@end
+
+@implementation NSApplication (AppKitUserInterfaceLayoutDirection)
+
+-(NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection {
+    CFArrayRef langs = CFLocaleCopyPreferredLanguages();
+    if (langs != NULL) {
+        NSUserInterfaceLayoutDirection result = NSUserInterfaceLayoutDirectionLeftToRight;
+        if (CFArrayGetCount(langs) > 0) {
+            CFTypeRef first = CFArrayGetValueAtIndex(langs, 0);
+            if (first != NULL && CFGetTypeID(first) == CFStringGetTypeID()) {
+                if (CFLocaleGetLanguageCharacterDirection((CFStringRef)first) ==
+                    kCFLocaleLanguageDirectionRightToLeft) {
+                    result = NSUserInterfaceLayoutDirectionRightToLeft;
+                }
+            }
+        }
+        CFRelease(langs);
+        return result;
+    }
+    return NSUserInterfaceLayoutDirectionLeftToRight;
+}
+
+@end
+
+static char kEdenCellLayoutDirKey;
+
+@implementation NSCell (AppKitUserInterfaceLayoutDirection)
+
+-(NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection {
+    NSNumber *v = objc_getAssociatedObject(self, &kEdenCellLayoutDirKey);
+    if (v != nil) {
+        return (NSUserInterfaceLayoutDirection)[v integerValue];
+    }
+    NSView *cv = [self controlView];
+    if (cv != nil) {
+        return [cv userInterfaceLayoutDirection];
+    }
+    if (NSApp != nil) {
+        return [NSApp userInterfaceLayoutDirection];
+    }
+    return NSUserInterfaceLayoutDirectionLeftToRight;
+}
+
+-(void)setUserInterfaceLayoutDirection:(NSUserInterfaceLayoutDirection)direction {
+    objc_setAssociatedObject(self, &kEdenCellLayoutDirKey,
+                             [NSNumber numberWithInteger:(NSInteger)direction],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+@end
