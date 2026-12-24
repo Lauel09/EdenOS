@@ -193,17 +193,6 @@ fn join_space(parts: []string) -> string {
     return out.finish()
 }
 
-fn join_comma(parts: []string) -> string {
-    mut out := strings.Builder.with_cap(64)
-    for i in 0..parts.len {
-        if i > 0 {
-            out.write(", ")
-        }
-        out.write(parts[i].clone())
-    }
-    return out.finish()
-}
-
 fn opt_name_for(kind: int, level: int) -> string {
     if level == 1 {
         if kind == 2 {
@@ -275,7 +264,7 @@ fn resolve_n(name: string, level: int) -> int {
     mut found := 0
     k = 1
     for k <= cnt_max {
-        if is_prefix_of(name.clone(), opt_name_for(k, level)) {
+        if (opt_name_for(k, level)).starts_with(name) {
             cnt += 1
             found = k
         }
@@ -296,7 +285,7 @@ fn ambig_n(name: string, level: int) -> string {
     mut first := true
     mut k := 1
     for k <= cnt_max {
-        if is_prefix_of(name.clone(), opt_name_for(k, level)) {
+        if (opt_name_for(k, level)).starts_with(name) {
             if !first {
                 out.write(", ")
             }
@@ -518,7 +507,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 }
                 return Err(argfail(invalid_choice_msg(arg.clone()), 0))
             }
-            if arg.len > 2 && has_prefix(arg.clone(), "--") {
+            if arg.len > 2 && arg.starts_with("--") {
                 eq := eq_index(arg.clone())
                 mut name := substr_from(arg.clone(), 2, arg.len)
                 mut inline_val := ""
@@ -543,7 +532,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 a.help_level = 0
                 return a
             }
-            if has_prefix(arg.clone(), "-=") {
+            if arg.starts_with("-=") {
                 return Err(argfail("ambiguous option: {disp(arg.clone())} could match {dash_eq_list(0)}", 0))
             }
             if is_short_bundle(arg.clone()) {
@@ -594,7 +583,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             i += 1
             continue
         }
-        if arg.len > 2 && has_prefix(arg.clone(), "--") {
+        if arg.len > 2 && arg.starts_with("--") {
             eq := eq_index(arg.clone())
             mut name := substr_from(arg.clone(), 2, arg.len)
             mut inline_val := ""
@@ -653,7 +642,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             }
             continue
         }
-        if has_prefix(arg.clone(), "-=") {
+        if arg.starts_with("-=") {
             return Err(argfail("ambiguous option: {disp(arg.clone())} could match {dash_eq_list(level)}", level))
         }
         if is_short_bundle(arg.clone()) {
@@ -748,7 +737,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
         }
     }
     if missing.len > 0 {
-        return Err(argfail("the following arguments are required: {join_comma(missing.clone())}", mode))
+        return Err(argfail("the following arguments are required: {strings.join(missing, ", ")}", mode))
     }
     mut all_extras := [..]string{}
     for extra in extras_top {
@@ -858,14 +847,14 @@ fn parse_stat_pair(s: string) -> StatRes {
         }
         i += 1
     }
-    mut mode := u64(0)
-    mut size := u64(0)
+    mut mode := 0
+    mut size := 0
     if sp > 0 {
         mode = parse_octal_str(substr_from(s.clone(), 0, sp))
         size = parse_dec_u64(substr_from(s.clone(), math.sat_add(sp, 1), b.len))
     }
     t := mode & u64(61440)
-    mut kind := u64(3)
+    mut kind := 3
     if t == u64(16384) {
         kind = 0
     } else if t == u64(40960) {
@@ -1430,7 +1419,7 @@ fn do_build(a: Args) -> Result[void, Fail] {
     if rsize >= u64(4294967296) {
         return Err(fail("root.img is 4 GiB or larger; FAT32 cannot hold it"))
     }
-    mut total := u64(0)
+    mut total := 0
     _ := tree_add(esp.clone(), mut total, 0)?
     payload := math.sat_add(total, rsize)
     mut part_mib := math.sat_add(((math.sat_mul(payload, u64(103)) / u64(100)) >> 20), u64(128))
@@ -1511,7 +1500,7 @@ fn do_data_inner(out_norm: string, tmp: string, part_sectors: u64
 
 fn do_data(a: Args) -> Result[void, Fail] {
     out_norm := py_path(a.output.clone())
-    mut part_sectors := u64(0)
+    mut part_sectors := 0
     switch a.mb.clone() {
         case .Pos(m):
             part_sectors = math.sat_mul(m, u64(2048))

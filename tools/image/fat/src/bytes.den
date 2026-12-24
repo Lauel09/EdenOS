@@ -24,19 +24,6 @@ fn substr_from(s: string, lo: int, hi: int) -> string {
     return s[lo..hi].clone()
 }
 
-fn is_prefix_of(a: string, b: string) -> bool {
-    ab := []u8(a)
-    bb := []u8(b)
-    if ab.len > bb.len {
-        return false
-    }
-    return a == b[0..ab.len]
-}
-
-fn has_prefix(s: string, p: string) -> bool {
-    return is_prefix_of(p, s)
-}
-
 fn eq_index(s: string) -> int {
     b := []u8(s)
     mut i := 0

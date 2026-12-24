@@ -1208,7 +1208,7 @@ fn node_slice(src: []u8, n: Node) -> []u8 {
 fn key_matches_node(src: []u8, n: Node, key: []u8) -> bool {
     raw := node_slice(src, n)
     if !n.has_aux() {
-        return bytes_eq(raw, key)
+        return raw == key
     }
     return unescaped_bytes_eq(raw, key)
 }

@@ -247,31 +247,9 @@ pub fn sorted_indices(keys: []string) -> [..]int {
     for i in 0..keys.len {
         idxs.push(i)
     }
-    // Insertion sort by key (case-insensitive then byte order matching macOS plutil -p / xml1)
-    for i in 1..idxs.len {
-        mut j := i
-        for _ in 0..idxs.len {
-            if j <= 0 || j >= idxs.len {
-                break
-            }
-            prev := math.sat_sub(j, 1)
-            if prev < 0 || prev >= idxs.len {
-                break
-            }
-            ia := idxs[prev]
-            ib := idxs[j]
-            if ia >= 0 && ia < keys.len && ib >= 0 && ib < keys.len {
-                if keys[ia] > keys[ib] {
-                    idxs.swap(prev, j)
-                    j = prev
-                } else {
-                    break
-                }
-            } else {
-                break
-            }
-        }
-    }
+    // Stable, so equal keys keep their input order.
+    sort_by(mut idxs, (a, b) => a >= 0 && a < keys.len && b >= 0 && b < keys.len &&
+        keys[a] < keys[b])
     return idxs
 }
 

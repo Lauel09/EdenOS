@@ -302,7 +302,7 @@ test "strings escapes, utf8, and utf16 surrogate pairs" {
         u8('a'), '"', 'b', '\\', 'c', '/', 'd',
         0x08, 'e', 0x0C, 'f', '\n', 'g', '\r', 'h', '\t', 'i',
     ]
-    test assert(bytes_eq(es, want_esc))
+    test assert([]u8(es) == want_esc[..])
 
     bmp := root.get("bmp") or {
         return Err(Error.at(.TypeMismatch, 0))
@@ -334,7 +334,7 @@ test "strings escapes, utf8, and utf16 surrogate pairs" {
         mut out := [32]u8{}
         raw_emoji := emoji.as_raw_str()?
         n := raw_emoji.unescape_into(mut out)?
-        test assert(bytes_eq(out[0..n], "😀𝄞"))
+        test assert(out[0..n] == []u8("😀𝄞"))
         eq := raw_emoji.equals("😀𝄞")
         test assert(eq)
     }
@@ -366,14 +366,14 @@ test "tape navigation, O(1) skips, iterators, and raw_json under Alloc.none" {
         skip_v := root.get("skip") or {
             return Err(Error.at(.TypeMismatch, 0))
         }
-        test assert(bytes_eq(skip_v.raw_json(), `{"deep":[1,[2,{"x":true}],3]}`))
+        test assert(skip_v.raw_json() == []u8(`{"deep":[1,[2,{"x":true}],3]}`))
 
         // Cursor `for` iteration over Array elements
         arr := root.get("arr") or {
             return Err(Error.at(.TypeMismatch, 0))
         }
         test assert(arr.is_array() && arr.count() == 3)
-        mut sum := i64(0)
+        mut sum := 0
         mut elems := arr.elements()
         for elem := elems.next() {
             en := elem.as_i64()?
@@ -484,7 +484,7 @@ test "streaming pull Reader under Alloc.none" {
         test assert(k0 == .Object)
         r.begin_object()?
 
-        mut id := i64(0)
+        mut id := 0
         mut ok := true
         mut score_sum := 0.0
         mut tag_matched := false
@@ -560,7 +560,7 @@ test "oom error handling and arena allocation" {
 
     // Works cleanly inside a scratch Arena
     mut arena := mem.Arena.new(4096)
-    mut sum := i64(0)
+    mut sum := 0
     with Alloc = arena.alloc() {
         doc := parse(src)?
         root := doc.root(src)
@@ -785,8 +785,8 @@ test "UTF-16 surrogate pair boundaries and all RFC 8259 escape sequences" {
     }
     b0 := []u8(s0)
     // U+10000 in UTF-8: F0 90 80 80
-    exp0 := [u8(0xF0), u8(0x90), u8(0x80), u8(0x80)]
-    test assert(bytes_eq(b0, exp0))
+    exp0 := [u8(0xF0), 0x90, 0x80, 0x80]
+    test assert(b0 == exp0)
 
     d1 := dom_at_req(dom, 1)?
     s1 := d1.as_str() or {
@@ -794,8 +794,8 @@ test "UTF-16 surrogate pair boundaries and all RFC 8259 escape sequences" {
     }
     b1 := []u8(s1)
     // U+10FFFF in UTF-8: F4 8F BF BF
-    exp1 := [u8(0xF4), u8(0x8F), u8(0xBF), u8(0xBF)]
-    test assert(bytes_eq(b1, exp1))
+    exp1 := [u8(0xF4), 0x8F, 0xBF, 0xBF]
+    test assert(b1 == exp1)
 
     test assert(dom_at_req(dom, 2)?.as_str() == "😀")
     test assert(dom_at_req(dom, 3)?.as_str() == "𝄞")
@@ -805,8 +805,8 @@ test "UTF-16 surrogate pair boundaries and all RFC 8259 escape sequences" {
         return Err(Error.at(.TypeMismatch, 0))
     }
     b4 := []u8(s4)
-    expected := [u8('"'), u8('\\'), u8('/'), u8(0x08), u8(0x0C), u8('\n'), u8('\r'), u8('\t'), u8(0x00), u8(0x1F)]
-    test assert(bytes_eq(b4, expected))
+    expected := [u8('"'), '\\', '/', 0x08, 0x0C, '\n', '\r', '\t', 0x00, 0x1F]
+    test assert(b4 == expected)
 
     // Unpaired and reversed surrogates must fail with LoneSurrogate
     assert_invalid(`"\uD800"`, .LoneSurrogate)?

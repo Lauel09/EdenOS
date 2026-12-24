@@ -288,30 +288,9 @@ fn sorted_entry_indices(entries: []BomEntry) -> [..]int {
     for i in 0..entries.len {
         idxs.push(i)
     }
-    for i in 1..idxs.len {
-        mut j := i
-        for _ in 0..idxs.len {
-            if j <= 0 || j >= idxs.len {
-                break
-            }
-            prev := math.sat_sub(j, 1)
-            if prev < 0 || prev >= idxs.len {
-                break
-            }
-            ia := idxs[prev]
-            ib := idxs[j]
-            if ia >= 0 && ia < entries.len && ib >= 0 && ib < entries.len {
-                if entries[ia].path > entries[ib].path {
-                    idxs.swap(prev, j)
-                    j = prev
-                } else {
-                    break
-                }
-            } else {
-                break
-            }
-        }
-    }
+    // Stable, so equal keys keep their input order.
+    sort_by(mut idxs, (a, b) => a >= 0 && a < entries.len && b >= 0 && b < entries.len &&
+        entries[a].path < entries[b].path)
     return idxs
 }
 

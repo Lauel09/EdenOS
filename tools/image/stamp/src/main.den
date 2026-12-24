@@ -233,7 +233,7 @@ fn hex_decode(s: string) -> [..]u8 {
 
 fn parse_dec_u64(s: string) -> u64 {
     b := []u8(s)
-    mut v := u64(0)
+    mut v := 0
     mut i := 0
     for _ in 0..b.len {
         if i < 0 || i >= b.len {
@@ -323,7 +323,7 @@ fn pjoin(a: string, b: string) -> string {
     if ab.len == 0 {
         return b.clone()
     }
-    mut lastb := u8(0)
+    mut lastb := 0
     for i in 0..ab.len {
         lastb = ab[i]
     }
@@ -516,7 +516,7 @@ fn ruby_src() -> string {
 }
 
 fn rotr32(x: u64, n: int) -> u64 {
-    mask := u64(0xFFFFFFFF)
+    mask := 0xFFFFFFFF
     v := x & mask
     if n == 2 {
         return ((v >> 2) | ((v << 30) & mask)) & mask
@@ -768,7 +768,7 @@ fn w_set(mut w: [..]u64, idx: int, v: u64) {
 }
 
 fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
-    mask := u64(0xFFFFFFFF)
+    mask := 0xFFFFFFFF
     mut w := [..]u64{}
     for _ in 0..64 {
         w.push(0)

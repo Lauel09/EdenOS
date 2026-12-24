@@ -23,19 +23,6 @@ fn substr_from(s: string, lo: int, hi: int) -> string {
     return s[lo..hi].clone()
 }
 
-fn is_prefix_of(a: string, b: string) -> bool {
-    ab := []u8(a)
-    bb := []u8(b)
-    if ab.len > bb.len {
-        return false
-    }
-    return a == b[0..ab.len]
-}
-
-fn has_prefix(s: string, p: string) -> bool {
-    return is_prefix_of(p, s)
-}
-
 fn eq_index(s: string) -> int {
     b := []u8(s)
     mut i := 0
@@ -206,38 +193,8 @@ fn py_repr(s: string) -> string {
 }
 
 
-fn hex_digits(v: u64) -> string {
-    if v == u64(0) {
-        return "0"
-    }
-    mut buf := [..]u8{}
-    mut rem := v
-    for _ in 0..16 {
-        if rem == u64(0) {
-            break
-        }
-        d := rem & u64(15)
-        if d <= u64(9) {
-            buf.push(u8(d + u64(48)))
-        } else {
-            buf.push(u8(d + u64(87)))
-        }
-        rem = rem >> 4
-    }
-    mut out := strings.Builder.with_cap(16)
-    mut ri := 0
-    for ri < buf.len {
-        out.buf.push(buf[buf.len - 1 - ri])
-        ri += 1
-    }
-    return out.finish()
-}
-
 fn hexalt(v: u64) -> string {
-    mut out := strings.Builder.with_cap(24)
-    out.write("0x")
-    out.write(hex_digits(v))
-    return out.finish()
+    return "0x{v:x}"
 }
 
 fn hex02(v: u64) -> string {

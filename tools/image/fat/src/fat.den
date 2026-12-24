@@ -1602,7 +1602,7 @@ fn to_int_sat_u64(v: u64) -> int {
 }
 
 fn estimate_tree_bytes(dirs: []DirRec, files: []FileRec) -> u64 {
-    mut total := u64(0)
+    mut total := 0
     for i in 0..dirs.len {
         mut extra := u64(2)
         if i == 0 {

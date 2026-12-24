@@ -42,7 +42,7 @@ fn default_kernel() -> KernelRes {
 fn cluster_chain(entries: []u64, spc: int, first: u64, size: u64
     what: string) -> Result[[..]u64, Fail] {
     cs := math.sat_mul(len_u64(spc), u64(512))
-    mut need := u64(0)
+    mut need := 0
     if cs > u64(0) && size > u64(0) {
         need = math.sat_add(size, cs - u64(1)) / cs
     }
@@ -381,8 +381,8 @@ fn verify_fat16(part: []u8, label: string) -> Result[FatRes, Fail] {
     parse_entries(part, root_data, "", 0, true, entries, spc_i, clusters,
         to_int(data_start_u), mut dirs_seen, mut files)?
     lab := cps_to_string(cps_rstrip_ws(ascii_replace_cps(part, 43, 54)))
-    mut free_c := u64(0)
-    mut fi := u64(2)
+    mut free_c := 0
+    mut fi := 2
     flim := math.sat_add(clusters, 2)
     for _ in 0..math.sat_add(entries.len, 2) {
         if fi >= len_u64(flim) {
@@ -440,21 +440,12 @@ fn sort_fat_files(files: [..]FatFile) -> [..]FatFile {
     return out
 }
 
-fn ends_with_str(s: string, suf: string) -> bool {
-    sb := []u8(s)
-    fb := []u8(suf)
-    if sb.len < fb.len {
-        return false
-    }
-    return substr_from(s.clone(), sb.len - fb.len, sb.len) == suf.clone()
-}
-
 fn check_efi_files(fat: FatRes, where: string) -> Result[[..]EfiImage, Fail] {
     mut images := [..]EfiImage{}
     for fi in 0..fat.files.len {
         f := fat.files[fi].clone()
         up := upper_str(f.path.clone())
-        if !ends_with_str(up.clone(), ".EFI") || !has_prefix(up.clone(), "EFI/") {
+        if !up.ends_with(".EFI") || !up.starts_with("EFI/") {
             continue
         }
         switch parse_pe(f.data.clone()) {
@@ -469,17 +460,6 @@ fn check_efi_files(fat: FatRes, where: string) -> Result[[..]EfiImage, Fail] {
         }
     }
     return images
-}
-
-fn join_semicolon(parts: []string) -> string {
-    mut out := strings.Builder.with_cap(64)
-    for i in 0..parts.len {
-        if i > 0 {
-            out.write("; ")
-        }
-        out.write(parts[i].clone())
-    }
-    return out.finish()
 }
 
 fn check_kernel_files(fat: FatRes, where: string) -> Result[KernelRes, Fail] {
@@ -500,9 +480,9 @@ fn check_kernel_files(fat: FatRes, where: string) -> Result[KernelRes, Fail] {
         }
         issues := elf_problems(info.clone())
         if issues.len > 0 {
-            return Err(fail("{f.path} on the {where} cannot be loaded: {join_semicolon(issues)}"))
+            return Err(fail("{f.path} on the {where} cannot be loaded: {strings.join(issues, "; ")}"))
         }
-        mut segs := u64(0)
+        mut segs := 0
         for pi in 0..info.phdrs.len {
             if info.phdrs[pi].ptype == u64(1) {
                 segs = math.sat_add(segs, u64(1))

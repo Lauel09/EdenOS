@@ -70,18 +70,6 @@ fn py_slice(b: []u8, lo: int, hi: int) -> [..]u8 {
     return slice_b(b, a, c)
 }
 
-fn bytes_eq(a: []u8, b: []u8) -> bool {
-    if a.len != b.len {
-        return false
-    }
-    for i in 0..a.len {
-        if a[i] != b[i] {
-            return false
-        }
-    }
-    return true
-}
-
 fn s16be(b: []u8, off: u64) -> int {
     v := rd16be(b, off)
     if v >= u64(32768) {
@@ -120,7 +108,7 @@ fn read_fork(vol: []u8, fork_b: []u8, total_blocks: u64, block_size: u64
     }
     if has_fid {
         for _ in 0..4096 {
-            mut fabn := u64(0)
+            mut fabn := 0
             for ei in 0..extents.len {
                 fabn = math.sat_add(fabn, extents[ei].bc)
             }
@@ -457,7 +445,7 @@ fn verify_hfs_slice(raw: []u8, slice_index: int) -> Result[HfsInfo, Fail] {
     vol := vol_slice(raw, part_off, math.sat_add(part_off, part_size))
     vh := py_slice(vol, 1024, 1536)
     alt := py_slice(vol, vol.len - 1024, vol.len - 512)
-    if !bytes_eq(vh, alt) {
+    if vh != alt {
         return Err(fail("primary and alternate HFSPlusVolumeHeader differ"))
     }
     sig := rd16be(vh, 0)
@@ -565,7 +553,7 @@ fn verify_hfs_slice(raw: []u8, slice_index: int) -> Result[HfsInfo, Fail] {
     mut prev_parent := 0
     mut prev_units := [..]u32{}
     mut leaf := first_leaf
-    mut prev_leaf := u64(0)
+    mut prev_leaf := 0
     mut seen_leaves := 0
     for _ in 0..math.sat_add(to_int(total_nodes), 2) {
         if leaf == u64(0) {

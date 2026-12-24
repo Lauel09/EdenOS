@@ -23,19 +23,6 @@ fn substr_from(s: string, lo: int, hi: int) -> string {
     return s[lo..hi].clone()
 }
 
-fn is_prefix_of(a: string, b: string) -> bool {
-    ab := []u8(a)
-    bb := []u8(b)
-    if ab.len > bb.len {
-        return false
-    }
-    return a == b[0..ab.len]
-}
-
-fn has_prefix(s: string, p: string) -> bool {
-    return is_prefix_of(p, s)
-}
-
 fn eq_index(s: string) -> int {
     b := []u8(s)
     mut i := 0
@@ -258,7 +245,7 @@ fn parse_int10(s: string) -> Option[Bound] {
     if lo >= hi {
         return None
     }
-    mut v := u64(0)
+    mut v := 0
     mut seen := false
     mut prev_digit := false
     for lo < hi {
@@ -525,7 +512,7 @@ fn sorted_indices(names: []string) -> [..]int {
 
 fn parse_dec_u64(s: string) -> u64 {
     b := []u8(s)
-    mut v := u64(0)
+    mut v := 0
     mut i := 0
     for i < b.len {
         c := b[i]
@@ -540,7 +527,7 @@ fn parse_dec_u64(s: string) -> u64 {
 
 fn parse_octal_str(s: string) -> u64 {
     b := []u8(s)
-    mut v := u64(0)
+    mut v := 0
     mut i := 0
     for i < b.len {
         c := b[i]

@@ -123,8 +123,8 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
         return Err(fail("MBR does not end with the 0x55AA signature"))
     }
     mut prot_found := false
-    mut prot_start := u64(0)
-    mut prot_sectors := u64(0)
+    mut prot_start := 0
+    mut prot_sectors := 0
     for i in 0..4 {
         eoff := math.sat_add(math.sat_mul(i, 16), 446)
         if byte_at(mbr.clone(), len_u64(math.sat_add(eoff, 4))) == u64(0xEE) && !prot_found {
@@ -173,7 +173,7 @@ fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
     if crc32_of(backup_entries.clone()) != backup.entries_crc {
         return Err(fail("backup partition entry array CRC32 mismatch"))
     }
-    if !bytes_eq(backup_entries.clone(), entries.clone()) {
+    if backup_entries.clone() != entries.clone() {
         return Err(fail("backup partition entry array differs from the primary"))
     }
     mut partitions := [..]Partition{}

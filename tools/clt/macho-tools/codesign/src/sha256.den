@@ -178,7 +178,7 @@ pub fn sha256(data: []u8) -> [..]u8 {
     msg.push(u8(bitlen & u64(0xFF)))
 
     mut h := [..]w32{
-        w32(0x6A09E667),
+        0x6A09E667,
         0xBB67AE85,
         0x3C6EF372,
         0xA54FF53A,

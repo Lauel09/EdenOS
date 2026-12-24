@@ -1,5 +1,6 @@
 // pe -- PE32+ UEFI validator (Denim port of tools/image/pe.py).
 use json
+use std.mem
 use std.fs
 use std.math
 use std.os
@@ -67,19 +68,6 @@ fn substr_from(s: string, lo: int, hi: int) -> string {
         return ""
     }
     return s[lo..hi].clone()
-}
-
-fn is_prefix_of(a: string, b: string) -> bool {
-    ab := []u8(a)
-    bb := []u8(b)
-    if ab.len > bb.len {
-        return false
-    }
-    return a == b[0..ab.len]
-}
-
-fn has_prefix(s: string, p: string) -> bool {
-    return is_prefix_of(p, s)
 }
 
 fn eq_index(s: string) -> int {
@@ -252,54 +240,12 @@ fn py_repr(s: string) -> string {
 }
 
 
-fn hex_digits(v: u64) -> string {
-    if v == u64(0) {
-        return "0"
-    }
-    mut buf := [..]u8{}
-    mut rem := v
-    for _ in 0..16 {
-        if rem == u64(0) {
-            break
-        }
-        d := rem & u64(15)
-        if d <= u64(9) {
-            buf.push(u8(d + u64(48)))
-        } else {
-            buf.push(u8(d + u64(87)))
-        }
-        rem = rem >> 4
-    }
-    mut out := strings.Builder.with_cap(16)
-    mut ri := 0
-    for ri < buf.len {
-        out.buf.push(buf[buf.len - 1 - ri])
-        ri += 1
-    }
-    return out.finish()
-}
-
 fn hexalt(v: u64) -> string {
-    mut out := strings.Builder.with_cap(24)
-    out.write("0x")
-    out.write(hex_digits(v))
-    return out.finish()
+    return "0x{v:x}"
 }
 
 fn hex06(v: u64) -> string {
-    digits := hex_digits(v)
-    db := []u8(digits)
-    mut out := strings.Builder.with_cap(24)
-    out.write("0x")
-    mut pad := 4 - db.len
-    if pad < 0 || pad > 4 {
-        pad = 0
-    }
-    for _ in 0..pad {
-        out.write("0")
-    }
-    out.write(digits)
-    return out.finish()
+    return "0x{v:04x}"
 }
 
 fn rd16(b: []u8, off: u64) -> u64 {
@@ -310,7 +256,7 @@ fn rd16(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 2 > b.len - oi {
         return 0
     }
-    return u64(b[oi]) | (u64(b[oi + 1]) << 8)
+    return u64(mem.read_u16_le(b, oi))
 }
 
 fn rd32(b: []u8, off: u64) -> u64 {
@@ -321,8 +267,7 @@ fn rd32(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 4 > b.len - oi {
         return 0
     }
-    return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
-    (u64(b[oi + 3]) << 24)
+    return u64(mem.read_u32_le(b, oi))
 }
 
 fn rd64(b: []u8, off: u64) -> u64 {
@@ -333,9 +278,7 @@ fn rd64(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 8 > b.len - oi {
         return 0
     }
-    return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
-    (u64(b[oi + 3]) << 24) | (u64(b[oi + 4]) << 32) | (u64(b[oi + 5]) << 40) |
-    (u64(b[oi + 6]) << 48) | (u64(b[oi + 7]) << 56)
+    return mem.read_u64_le(b, oi)
 }
 
 fn to_int(v: u64) -> int {
@@ -377,7 +320,7 @@ fn parse_int10(s: string) -> Option[Bound] {
     if lo >= hi {
         return None
     }
-    mut v := u64(0)
+    mut v := 0
     mut seen := false
     mut prev_digit := false
     for lo < hi {
@@ -436,7 +379,7 @@ fn resolve_long(name: string) -> int {
     mut found := 0
     k = 1
     for k <= 4 {
-        if is_prefix_of(name, opt_name(k)) {
+        if (opt_name(k)).starts_with(name) {
             count += 1
             found = k
         }
@@ -456,7 +399,7 @@ fn ambig_list(name: string) -> string {
     mut first := true
     mut k := 1
     for k <= 4 {
-        if is_prefix_of(name, opt_name(k)) {
+        if (opt_name(k)).starts_with(name) {
             if !first {
                 out.write(", ")
             }
@@ -572,7 +515,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 just_filled = false
             }
             i += 1
-        } else if arg.len > 2 && has_prefix(arg, "--") {
+        } else if arg.len > 2 && arg.starts_with("--") {
             eq := eq_index(arg)
             mut name := substr_from(arg, 2, arg.len)
             mut inline_val := ""

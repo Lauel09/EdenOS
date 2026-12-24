@@ -99,35 +99,26 @@ fn parse_int_dec(s: string) -> Option[int] {
     return int(v)
 }
 
-fn is_prefix_of(a: string, b: string) -> bool {
-    ab := []u8(a)
-    bb := []u8(b)
-    if ab.len > bb.len {
-        return false
-    }
-    return a == b[0..ab.len]
-}
-
 fn long_kind(name: string) -> int {
     if name.len == 0 {
         return 0
     }
-    if is_prefix_of(name, "output") {
+    if "output".starts_with(name) {
         return 1
     }
-    if is_prefix_of(name, "marker") {
+    if "marker".starts_with(name) {
         return 2
     }
-    if is_prefix_of(name, "load-size") {
+    if "load-size".starts_with(name) {
         return 3
     }
-    if is_prefix_of(name, "delay-loops") {
+    if "delay-loops".starts_with(name) {
         return 4
     }
-    if is_prefix_of(name, "print-hex") {
+    if "print-hex".starts_with(name) {
         return 5
     }
-    if is_prefix_of(name, "help") {
+    if "help".starts_with(name) {
         return 6
     }
     return 0
@@ -139,10 +130,6 @@ fn substr_from(s: string, lo: int, hi: int) -> string {
         return ""
     }
     return s[lo..hi].clone()
-}
-
-fn has_prefix(s: string, p: string) -> bool {
-    return is_prefix_of(p, s)
 }
 
 fn eq_index(s: string) -> int {
@@ -193,7 +180,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 return Err(argfail("unrecognized arguments: {argv[i + 1]}"))
             }
             i += 1
-        } else if has_prefix(arg, "--") {
+        } else if arg.starts_with("--") {
             eq := eq_index(arg)
             mut name := substr_from(arg, 2, arg.len)
             mut inline_val := ""
@@ -248,7 +235,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 a = set_int_arg(a, kind, val)?
                 i += 2
             }
-        } else if has_prefix(arg, "-o") && arg.len > 2 {
+        } else if arg.starts_with("-o") && arg.len > 2 {
             a.output = substr_from(arg, 2, arg.len)
             i += 1
         } else {

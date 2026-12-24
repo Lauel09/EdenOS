@@ -1,4 +1,5 @@
 // Shared byte/string helpers for the disk port (patterns from the pe port).
+use std.mem
 use std.strings
 use std.math
 
@@ -21,19 +22,6 @@ fn substr_from(s: string, lo: int, hi: int) -> string {
         return ""
     }
     return s[lo..hi].clone()
-}
-
-fn is_prefix_of(a: string, b: string) -> bool {
-    ab := []u8(a)
-    bb := []u8(b)
-    if ab.len > bb.len {
-        return false
-    }
-    return a == b[0..ab.len]
-}
-
-fn has_prefix(s: string, p: string) -> bool {
-    return is_prefix_of(p, s)
 }
 
 fn eq_index(s: string) -> int {
@@ -206,38 +194,8 @@ fn py_repr(s: string) -> string {
 }
 
 
-fn hex_digits(v: u64) -> string {
-    if v == u64(0) {
-        return "0"
-    }
-    mut buf := [..]u8{}
-    mut rem := v
-    for _ in 0..16 {
-        if rem == u64(0) {
-            break
-        }
-        d := rem & u64(15)
-        if d <= u64(9) {
-            buf.push(u8(d + u64(48)))
-        } else {
-            buf.push(u8(d + u64(87)))
-        }
-        rem = rem >> 4
-    }
-    mut out := strings.Builder.with_cap(16)
-    mut ri := 0
-    for ri < buf.len {
-        out.buf.push(buf[buf.len - 1 - ri])
-        ri += 1
-    }
-    return out.finish()
-}
-
 fn hexalt(v: u64) -> string {
-    mut out := strings.Builder.with_cap(24)
-    out.write("0x")
-    out.write(hex_digits(v))
-    return out.finish()
+    return "0x{v:x}"
 }
 
 fn hex02(v: u64) -> string {
@@ -256,7 +214,7 @@ fn rd16le(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 2 > b.len - oi {
         return 0
     }
-    return u64(b[oi]) | (u64(b[oi + 1]) << 8)
+    return u64(mem.read_u16_le(b, oi))
 }
 
 fn rd32le(b: []u8, off: u64) -> u64 {
@@ -267,8 +225,7 @@ fn rd32le(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 4 > b.len - oi {
         return 0
     }
-    return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
-    (u64(b[oi + 3]) << 24)
+    return u64(mem.read_u32_le(b, oi))
 }
 
 fn rd16be(b: []u8, off: u64) -> u64 {
@@ -279,7 +236,7 @@ fn rd16be(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 2 > b.len - oi {
         return 0
     }
-    return (u64(b[oi]) << 8) | u64(b[oi + 1])
+    return u64(mem.read_u16_be(b, oi))
 }
 
 fn rd32be(b: []u8, off: u64) -> u64 {
@@ -290,8 +247,7 @@ fn rd32be(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 4 > b.len - oi {
         return 0
     }
-    return (u64(b[oi]) << 24) | (u64(b[oi + 1]) << 16) |
-    (u64(b[oi + 2]) << 8) | u64(b[oi + 3])
+    return u64(mem.read_u32_be(b, oi))
 }
 
 fn rd64be(b: []u8, off: u64) -> u64 {
@@ -302,10 +258,7 @@ fn rd64be(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 8 > b.len - oi {
         return 0
     }
-    return (u64(b[oi]) << 56) | (u64(b[oi + 1]) << 48) |
-    (u64(b[oi + 2]) << 40) | (u64(b[oi + 3]) << 32) |
-    (u64(b[oi + 4]) << 24) | (u64(b[oi + 5]) << 16) |
-    (u64(b[oi + 6]) << 8) | u64(b[oi + 7])
+    return mem.read_u64_be(b, oi)
 }
 
 fn byte_at(b: []u8, off: u64) -> u64 {

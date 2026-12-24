@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Kernelcache layouts, __PRELINK_INFO plist and final Mach-O emission.
+use std.mem
 use std.fs
 use std.math
 use std.strings
@@ -314,19 +315,7 @@ fn build_old(mut kexts: [..]Kext, order: []int, kernel: Option[MachO], page: u64
 
 fn sort_strings(xs: [..]string) -> [..]string {
     mut out := xs.clone()
-    for i in 1..out.len {
-        v := out[i].clone()
-        mut j := i
-        for j > 0 {
-            if str_lt(v, out[j - 1]) {
-                out[j] = out[j - 1].clone()
-                j -= 1
-            } else {
-                break
-            }
-        }
-        out[j] = own v
-    }
+    sort(mut out)
     return out
 }
 
@@ -435,14 +424,7 @@ fn wr64_at(mut data: [..]u8, base: int, delta: int, v: u64) -> Result[void, Fail
     if off < 0 || off > data.len || 8 > data.len - off {
         return Err(fail("internal kernelcache write outside image"))
     }
-    data[off] = u8(v & u64(0xFF))
-    data[off + 1] = u8((v >> 8) & u64(0xFF))
-    data[off + 2] = u8((v >> 16) & u64(0xFF))
-    data[off + 3] = u8((v >> 24) & u64(0xFF))
-    data[off + 4] = u8((v >> 32) & u64(0xFF))
-    data[off + 5] = u8((v >> 40) & u64(0xFF))
-    data[off + 6] = u8((v >> 48) & u64(0xFF))
-    data[off + 7] = u8((v >> 56) & u64(0xFF))
+    mem.write_u64_le(mut data, off, v)
     return
 }
 
@@ -454,10 +436,7 @@ fn wr32_at(mut data: [..]u8, base: int, delta: int, v: u32) -> Result[void, Fail
     if off < 0 || off > data.len || 4 > data.len - off {
         return Err(fail("internal kernelcache write outside image"))
     }
-    data[off] = u8(v & u32(0xFF))
-    data[off + 1] = u8((v >> 8) & u32(0xFF))
-    data[off + 2] = u8((v >> 16) & u32(0xFF))
-    data[off + 3] = u8((v >> 24) & u32(0xFF))
+    mem.write_u32_le(mut data, off, v)
     return
 }
 

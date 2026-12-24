@@ -176,24 +176,24 @@ fn lstat_kind(path: string) -> [..]u64 {
         case Ok(info):
             mode := u64(info.mode)
             if info.kind == .Folder {
-                return [..]u64{u64(0), mode}
+                return [..]u64{0, mode}
             }
             if info.kind == .Link {
-                return [..]u64{u64(1), mode}
+                return [..]u64{1, mode}
             }
             if info.size > 0 {
-                return [..]u64{u64(2), mode}
+                return [..]u64{2, mode}
             }
             return stat_tool_kind(path)
         case Err(_):
-            return [..]u64{u64(4), 0}
+            return [..]u64{4, 0}
     }
 }
 
 // fs.stat reports pipes and devices as files; reading one could hang.
 // They have size 0, so only empty entries pay for a process.
 fn stat_tool_kind(path: string) -> [..]u64 {
-    mut out := [..]u64{u64(4), 0}
+    mut out := [..]u64{4, 0}
     mut args := [..]string{}
     args.push("-f")
     args.push("%p")
@@ -1354,7 +1354,7 @@ fn build_volume(root: string, has_root: bool, label: string
                 if cs >= e.ext_bc.len {
                     break
                 }
-                mut fabn := u64(0)
+                mut fabn := 0
                 for fi in 0..cs {
                     if fi < e.ext_bc.len {
                         fabn = math.sat_add(fabn, e.ext_bc[fi])

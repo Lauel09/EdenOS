@@ -291,7 +291,7 @@ fn resolve_n(name: string, count: int) -> int {
     mut found := 0
     k = 1
     for k <= cnt_max {
-        if is_prefix_of(name, opt_name_for(k, count)) {
+        if (opt_name_for(k, count)).starts_with(name) {
             cnt += 1
             found = k
         }
@@ -353,7 +353,7 @@ fn ambig_n(name: string, count: int) -> string {
     mut first := true
     mut k := 1
     for k <= cnt_max {
-        if is_prefix_of(name, opt_name_for(k, count)) {
+        if (opt_name_for(k, count)).starts_with(name) {
             if !first {
                 out.write(", ")
             }
@@ -521,7 +521,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 }
                 return Err(argfail(invalid_choice_msg(arg.clone()), 0))
             }
-            if arg.len > 2 && has_prefix(arg, "--") {
+            if arg.len > 2 && arg.starts_with("--") {
                 eq := eq_index(arg)
                 mut name := substr_from(arg, 2, arg.len)
                 mut inline_val := ""
@@ -544,7 +544,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 a.cmd = -1
                 return a
             }
-            if has_prefix(arg, "-=") {
+            if arg.starts_with("-=") {
                 return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(0)}", 0))
             }
             if is_short_bundle(arg) {
@@ -597,7 +597,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 i += 1
                 continue
             }
-            if arg.len > 2 && has_prefix(arg, "--") {
+            if arg.len > 2 && arg.starts_with("--") {
                 eq := eq_index(arg)
                 mut name := substr_from(arg, 2, arg.len)
                 mut inline_val := ""
@@ -649,7 +649,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 }
                 continue
             }
-            if has_prefix(arg, "-=") {
+            if arg.starts_with("-=") {
                 return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(1)}", 1))
             }
             if is_short_bundle(arg) {
@@ -734,7 +734,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             i += 1
             continue
         }
-        if arg.len > 2 && has_prefix(arg, "--") {
+        if arg.len > 2 && arg.starts_with("--") {
             eq := eq_index(arg)
             mut name := substr_from(arg, 2, arg.len)
             mut inline_val := ""
@@ -769,7 +769,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             i += 1
             continue
         }
-        if has_prefix(arg, "-=") {
+        if arg.starts_with("-=") {
             return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(2)}", 2))
         }
         if is_short_bundle(arg) {
@@ -831,7 +831,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             missing.push("-o/--output")
         }
         if missing.len > 0 {
-            return Err(argfail("the following arguments are required: {join_space_plain(missing)}", 1))
+            return Err(argfail("the following arguments are required: {strings.join(missing, ", ")}", 1))
         }
     }
     if mode == 2 {
@@ -850,17 +850,6 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
         return Err(argfail("unrecognized arguments: {join_space(all_extras)}", 0))
     }
     return a
-}
-
-fn join_space_plain(parts: []string) -> string {
-    mut out := strings.Builder.with_cap(64)
-    for i in 0..parts.len {
-        if i > 0 {
-            out.write(", ")
-        }
-        out.write(parts[i].clone())
-    }
-    return out.finish()
 }
 
 fn is_dir(path: string) -> bool {

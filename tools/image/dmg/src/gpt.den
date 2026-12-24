@@ -88,7 +88,7 @@ pub fn parse_gpt(disk: []u8) -> Result[[..]GptPart, DmgError] {
             first_lba: first,
             last_lba: last,
             name: own name,
-            is_hfs: bytes_equal(e[0..16], HFS_TYPE),
+            is_hfs: e[0..16] == HFS_TYPE,
         })
     }
     return parts

@@ -1117,19 +1117,7 @@ fn pc_fix_sec(k: Kext, seg_vmaddr: u64, sec: Section, mut image: [..]SegImage, i
 
 fn sort_ints(xs: []int) -> [..]int {
     mut out := xs.clone()
-    for i in 1..out.len {
-        v := out[i]
-        mut j := i
-        for j > 0 {
-            if out[j - 1] > v {
-                out[j] = out[j - 1]
-                j -= 1
-            } else {
-                break
-            }
-        }
-        out[j] = v
-    }
+    sort(mut out)
     return out
 }
 
