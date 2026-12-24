@@ -12,3 +12,5 @@ APPKIT-nscell-sendaction | tools/tests/apitests/appkit/nscell_sendaction_test.m 
 APPKIT-modern-additions  | tools/tests/apitests/appkit/appkit_modern_additions_test.m | AppKit Foundation | 240
 APPKIT-nsworkspace-filetype-icon | tools/tests/apitests/appkit/nsworkspace_filetype_icon_test.m | AppKit Foundation | 240
 APPKIT-nssegmentedcontrol | tools/tests/apitests/appkit/nssegmentedcontrol_test.m | AppKit Foundation | 240
+QUARTZCORE-catransaction-commit-handler | tools/tests/apitests/quartzcore/catransaction_commit_handler_test.m | QuartzCore Foundation | 180
+QUARTZCORE-layer-geometry-flipped | tools/tests/apitests/quartzcore/cayer_geometry_flipped_test.m | QuartzCore Foundation | 180
