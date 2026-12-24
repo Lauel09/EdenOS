@@ -271,8 +271,23 @@ run_arch() {
     mkdir -p "$_outdir"
     _probe_bin="$_outdir/HB-APP-sublime-opendirectory-probe"
 
+    _preset="arm64"
+    if [ "$_arch" = "amd64" ]; then
+        _preset="x86_64"
+    fi
+    _od_bin="$EDEN_SYSROOT/System/Library/Frameworks/OpenDirectory.framework/Versions/A/OpenDirectory"
+    if [ ! -f "$_od_bin" ]; then
+        gate_info "[$_arch] Building OpenDirectory.framework via cmake preset $_preset"
+        gate_acquire_lock
+        (cd "$GATE_ROOT" && cmake --build --preset "$_preset" --target OpenDirectory) || {
+            gate_release_lock
+            gate_die "OpenDirectory build failed for $_arch (preset=$_preset)"
+        }
+        gate_release_lock
+    fi
+
     gate_info "[$_arch] Verifying OpenDirectory.framework binary hygiene"
-    gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/OpenDirectory.framework/Versions/A/OpenDirectory"
+    gate_verify_bin "$_arch" "$_od_bin"
 
     gate_info "[$_arch] Cross-compiling stock-SDK probe binary"
     _slice_arch="arm64"

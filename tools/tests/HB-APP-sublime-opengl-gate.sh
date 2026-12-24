@@ -254,8 +254,19 @@ run_arch() {
     mkdir -p "$_outdir"
     _probe_bin="$_outdir/HB-APP-sublime-opengl-probe"
 
+    _gl_bin="$EDEN_SYSROOT/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL"
+    if [ ! -f "$_gl_bin" ]; then
+        gate_info "[$_arch] Building OpenGL.framework via tools/build-upstream-opengl.sh --arch $_arch"
+        gate_acquire_lock
+        bash "$GATE_ROOT/tools/build-upstream-opengl.sh" --arch "$_arch" || {
+            gate_release_lock
+            gate_die "OpenGL build failed for $_arch"
+        }
+        gate_release_lock
+    fi
+
     gate_info "[$_arch] Verifying OpenGL.framework binary hygiene"
-    gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL"
+    gate_verify_bin "$_arch" "$_gl_bin"
 
     gate_info "[$_arch] Cross-compiling stock-SDK probe binary"
     _slice_arch="arm64"
