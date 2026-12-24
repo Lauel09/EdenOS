@@ -32,6 +32,7 @@ CFLAGS += --sysroot=${EDEN_SDKROOT} -fblocks -I${.CURDIR} -I${.CURDIR:H} \
 	-I${.CURDIR}/../../BSD/usr.sbin/mDNSResponder/mDNSShared \
 	-I${EDEN_SDKROOT}/usr/include -I${EDEN_SDKROOT}/usr/include/arpa \
 	-I${SYSROOT_DIR}/usr/include \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-Wno-nullability-completeness -Wno-deprecated-declarations \
 	-Wno-int-to-void-pointer-cast -Wno-pointer-to-int-cast \
