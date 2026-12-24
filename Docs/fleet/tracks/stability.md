@@ -98,6 +98,19 @@ One entry for each ticket: commit, test log before the change, test log after it
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2a-after-arm64.log`
 - **Review result:** Pending independent review.
 
+### `STAB-2c` — `APP-COTEDITOR-SWIFT-APPKIT-3` & `APP-COTEDITOR-SWIFT-APPKIT-1` (`OPEN` — slice 1 complete, slice 2 pending)
+- **Date / Branch:** 2026-12-24, branch `track/stability`, commit `e5317a7f2` (Slot #4; slice 1 = `NSEvent.SpecialKey` PUA `0xF700..0xF8FF` parity; follow-up slice 2 = `APP-COTEDITOR-SWIFT-APPKIT-1` 180s guest hang, not started in this round).
+- **Gates claimed:**
+  - `APP-COTEDITOR-SWIFT-APPKIT-3` (`tools/tests/HB-APP-coteditor-swift-appkit-3-gate.sh`, intended tier1 manifest line: `tier1 | APP-COTEDITOR-SWIFT-APPKIT-3 | arm64 | sh tools/tests/HB-APP-coteditor-swift-appkit-3-gate.sh --arch {ARCH}`)
+  - `APP-COTEDITOR-SWIFT-APPKIT-1` (follow-up slice; still `OPEN`)
+- **Root cause (slice 1):** `../build/sysroot-arm64/usr/lib/swift/libswiftAppKit.dylib` was stale (Dec 23 22:35, predating commit `8d015892a` at Dec 23 23:07 that widened `NSEvent.specialKey` in `Libraries/SwiftOverlays/AppKit/AppKit.swift` to `0xF700..0xF8FF`), causing the 3 PUA checks in `APP-COTEDITOR-SWIFT-APPKIT-3` to fail (`FAILS=3`). `tools/tests/HB-APP-coteditor-swift-appkit-3-gate.sh` never checked for or rebuilt a stale `libswiftAppKit.dylib`, and `tools/build-swift-appkit-overlay.sh --arch amd64` failed when `DeveloperToolsSupport.framework` was not yet staged in `../build/sysroot-amd64`.
+- **Changed files (slice 1):** `tools/tests/HB-APP-coteditor-swift-appkit-3-gate.sh`, `tools/build-swift-appkit-overlay.sh`, `Docs/fleet/tracks/stability.md`.
+- **Verification (slice 1):** Rebuilt `libswiftAppKit.dylib` dual-arch (`arm64` + `amd64`) via `tools/build-swift-appkit-overlay.sh --arch both`; `verify-bin.sh` PASS on `arm64` and `amd64` (0 leaks, 0 AVX); `verify-code.sh`, `check-format.sh --staged`, and `sh -n` PASS; `HB-APP-coteditor-swift-appkit-3-gate.sh --arch arm64` PASS (14/14 host-vs-Eden parity match, `FAILS=0`, `crashes=0`, 0 panics/corpses).
+- **Evidence logs (slice 1):**
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2c-before-arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2c-after-arm64.log`
+- **Review result:** `READY FOR REVIEW` (slice 1); slice 2 (`APP-COTEDITOR-SWIFT-APPKIT-1`) remains `OPEN`.
+
 ### `STAB-2b` — `APP-VSCODIUM-FSEVENTS-1` & `APP-VSCODIUM-ITERM2-FSEVENTS-2` (`READY FOR REVIEW`)
 - **Date / Branch / Commit:** 2026-12-24, branch `track/stability`, commit `c5e7ce1c8`.
 - **Gates:** `APP-VSCODIUM-FSEVENTS-1` (`tools/tests/HB-APP-vscodium-fsevents-1-gate.sh`, `regress-manifest.txt:262`), `APP-VSCODIUM-ITERM2-FSEVENTS-2` (`tools/tests/HB-APP-vscodium-iterm2-fsevents-2-gate.sh`, `regress-manifest.txt:271`).

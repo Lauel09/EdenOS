@@ -203,6 +203,10 @@ build_arch() {
     [ -d "$_swift_sys" ] || { echo "FAIL: missing $_swift_sys" >&2; exit 1; }
     [ -f "$_appkit_fw" ] || { echo "FAIL: missing $_appkit_fw" >&2; exit 1; }
     [ -f "$_eden_fdn_fw" ] || { echo "FAIL: missing $_eden_fdn_fw" >&2; exit 1; }
+    if [ ! -f "$_dts_fw" ] && [ -f "$ROOT/tools/build-developertoolssupport.sh" ]; then
+        echo "==> [build-swift-appkit-overlay][$_arch] Staging missing DeveloperToolsSupport.framework"
+        EDEN_BUILD_DIR="$BUILD" sh "$ROOT/tools/build-developertoolssupport.sh" --arch "$_arch"
+    fi
     [ -f "$_dts_fw" ] || { echo "FAIL: missing $_dts_fw" >&2; exit 1; }
     [ -f "$_swift_sys/libswiftCore.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftCore.dylib" >&2; exit 1; }
 

@@ -274,6 +274,35 @@ print(f"SPECIALKEY-EXPORT-PASS {len(target)}/{len(target)} NSEvent.SpecialKey sy
 PY
 }
 
+ensure_fresh_swift_appkit_overlay() {
+    _arch="$1"
+    _outdir="$2"
+    _overlay="$EDEN_SYSROOT/usr/lib/swift/libswiftAppKit.dylib"
+    _src_dir="$GATE_ROOT/Libraries/SwiftOverlays/AppKit"
+    _builder="$GATE_ROOT/tools/build-swift-appkit-overlay.sh"
+    _need_rebuild=0
+
+    if [ ! -f "$_overlay" ]; then
+        _need_rebuild=1
+    else
+        for _src in "$_src_dir"/*.swift "$_src_dir"/*.c "$_builder"; do
+            if [ -f "$_src" ] && [ "$_src" -nt "$_overlay" ]; then
+                _need_rebuild=1
+                break
+            fi
+        done
+    fi
+
+    [ "$_need_rebuild" -eq 1 ] || return 0
+
+    gate_info "[$_arch] Rebuilding stale libswiftAppKit.dylib via tools/build-swift-appkit-overlay.sh"
+    EDEN_SYSROOT="$EDEN_SYSROOT" EDEN_BUILD_DIR="$GATE_BUILD" \
+        sh "$_builder" --arch "$_arch" > "$_outdir/swift-appkit-overlay-build.log" 2>&1 || {
+            tail -n 40 "$_outdir/swift-appkit-overlay-build.log" >&2 || true
+            gate_die "Failed to rebuild libswiftAppKit.dylib for $_arch"
+        }
+}
+
 run_arch() {
     _arch="$1"
     if [ "$_arch" != "arm64" ]; then
@@ -287,6 +316,8 @@ run_arch() {
     _probe_bin="$_outdir/HB-APP-COTEDITOR-SWIFT-APPKIT-3-probe"
     _ak_overlay="$EDEN_SYSROOT/usr/lib/swift/libswiftAppKit.dylib"
     _ak_fw="$EDEN_SYSROOT/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
+
+    ensure_fresh_swift_appkit_overlay "$_arch" "$_outdir"
 
     gate_info "[$_arch] Verifying libswiftAppKit.dylib hygiene and zero @rpath linkage"
     gate_verify_bin "$_arch" "$_ak_overlay"
