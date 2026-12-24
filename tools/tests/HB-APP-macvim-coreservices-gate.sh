@@ -251,8 +251,23 @@ run_arch() {
     mkdir -p "$_outdir"
     _probe_bin="$_outdir/HB-APP-macvim-coreservices-probe"
 
+    _preset="arm64"
+    if [ "$_arch" = "amd64" ]; then
+        _preset="x86_64"
+    fi
+    _cs_bin="$EDEN_SYSROOT/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices"
+    if [ ! -f "$_cs_bin" ]; then
+        gate_info "[$_arch] Building CoreServices.framework via cmake preset $_preset"
+        gate_acquire_lock
+        (cd "$GATE_ROOT" && cmake --build --preset "$_preset" --target CoreServices) || {
+            gate_release_lock
+            gate_die "CoreServices build failed for $_arch (preset=$_preset)"
+        }
+        gate_release_lock
+    fi
+
     gate_info "[$_arch] Verifying CoreServices.framework binary hygiene"
-    gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices"
+    gate_verify_bin "$_arch" "$_cs_bin"
 
     gate_info "[$_arch] Cross-compiling stock-SDK probe binary"
     _slice_arch="arm64"

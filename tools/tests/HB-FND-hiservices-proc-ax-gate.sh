@@ -251,9 +251,25 @@ run_arch() {
     mkdir -p "$_outdir"
     _probe_bin="$_outdir/HB-FND-hiservices-proc-ax-probe"
 
+    _preset="arm64"
+    if [ "$_arch" = "amd64" ]; then
+        _preset="x86_64"
+    fi
+    _hi_bin="$EDEN_SYSROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/HIServices"
+    _as_bin="$EDEN_SYSROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices"
+    if [ ! -f "$_hi_bin" ] || [ ! -f "$_as_bin" ]; then
+        gate_info "[$_arch] Building ApplicationServices.framework (incl. HIServices) via cmake preset $_preset"
+        gate_acquire_lock
+        (cd "$GATE_ROOT" && cmake --build --preset "$_preset" --target ApplicationServices) || {
+            gate_release_lock
+            gate_die "ApplicationServices build failed for $_arch (preset=$_preset)"
+        }
+        gate_release_lock
+    fi
+
     gate_info "[$_arch] Verifying HIServices & ApplicationServices binary hygiene"
-    gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/HIServices"
-    gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices"
+    gate_verify_bin "$_arch" "$_hi_bin"
+    gate_verify_bin "$_arch" "$_as_bin"
 
     gate_info "[$_arch] Cross-compiling stock-SDK probe binary"
     _slice_arch="arm64"
