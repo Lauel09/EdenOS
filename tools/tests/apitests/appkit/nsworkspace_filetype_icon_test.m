@@ -8,8 +8,9 @@
  *     unknown extensions (including "torrent"), empty string, and nil.
  *   - Point size matches macOS host default (32x32) with non-empty representations
  *     and non-zero pixel dimensions.
- *   - Cached identity and normalization (case-insensitive, leading dot stripped,
- *     unknown extensions & empty/nil sharing the generic document icon).
+ *   - Repeated calls and normalized forms (case-insensitive, leading dot stripped,
+ *     unknown extensions & empty/nil) render identical 32x32 icon content without
+ *     assuming pointer identity (macOS may return fresh NSImage wrappers per call).
  *   - Pre-fix abstract stub raises NSInvalidArgumentException (caught -> FAILS > 0).
  */
 #import <AppKit/AppKit.h>
@@ -30,6 +31,63 @@ static void check_int(const char *key, long got, long want) {
     }
 }
 
+static int render_icon_32x32(NSImage *img, unsigned char out[32 * 32 * 4]) {
+    if (img == nil)
+        return 0;
+    memset(out, 0, 32 * 32 * 4);
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                    pixelsWide:32
+                                                                    pixelsHigh:32
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSDeviceRGBColorSpace
+                                                                   bytesPerRow:32 * 4
+                                                                  bitsPerPixel:32];
+    if (rep == nil)
+        return 0;
+    unsigned char *data = [rep bitmapData];
+    if (data == NULL) {
+        [rep release];
+        return 0;
+    }
+    memset(data, 0, 32 * 32 * 4);
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    if (ctx == nil) {
+        [NSGraphicsContext restoreGraphicsState];
+        [rep release];
+        return 0;
+    }
+    [NSGraphicsContext setCurrentContext:ctx];
+    [img drawInRect:NSMakeRect(0, 0, 32, 32)
+           fromRect:NSZeroRect
+          operation:NSCompositingOperationCopy
+           fraction:1.0];
+    [NSGraphicsContext restoreGraphicsState];
+    memcpy(out, data, 32 * 32 * 4);
+    [rep release];
+    return 1;
+}
+
+static int images_same_content_32x32(NSImage *a, NSImage *b) {
+    unsigned char bufA[32 * 32 * 4];
+    unsigned char bufB[32 * 32 * 4];
+    if (!render_icon_32x32(a, bufA) || !render_icon_32x32(b, bufB))
+        return 0;
+    int any_nonzero = 0;
+    for (size_t i = 0; i < sizeof(bufA); i++) {
+        if (bufA[i] != 0) {
+            any_nonzero = 1;
+            break;
+        }
+    }
+    if (!any_nonzero)
+        return 0;
+    return memcmp(bufA, bufB, sizeof(bufA)) == 0 ? 1 : 0;
+}
+
 static NSImage *fetch_icon_safe(NSWorkspace *ws, NSString *type, const char *label, int *out_ok) {
     NSImage *img = nil;
     int ok = 1;
@@ -46,7 +104,7 @@ static NSImage *fetch_icon_safe(NSWorkspace *ws, NSString *type, const char *lab
 }
 
 static NSImage *check_file_type(NSWorkspace *ws, const char *label, NSString *type,
-                                int check_cached_ptr) {
+                                int check_repeat_content) {
     char key[128];
     int ok1 = 0, ok2 = 0;
     NSImage *img1 = fetch_icon_safe(ws, type, label, &ok1);
@@ -76,12 +134,18 @@ static NSImage *check_file_type(NSWorkspace *ws, const char *label, NSString *ty
     snprintf(key, sizeof(key), "%s_rep0_px_nonzero", label);
     check_int(key, (rep0 != nil && [rep0 pixelsWide] > 0 && [rep0 pixelsHigh] > 0) ? 1 : 0, 1);
 
-    if (check_cached_ptr) {
-        snprintf(key, sizeof(key), "%s_cached_same_ptr", label);
-        check_int(key, (img1 != nil && img1 == img2) ? 1 : 0, 1);
+    if (check_repeat_content) {
+        NSSize sz2 = img2 ? [img2 size] : NSZeroSize;
+        snprintf(key, sizeof(key), "%s_second_call_valid", label);
+        check_int(key,
+                  (img2 != nil && [img2 isKindOfClass:[NSImage class]] && (long)sz2.width == 32 &&
+                   (long)sz2.height == 32)
+                      ? 1
+                      : 0,
+                  1);
 
-        snprintf(key, sizeof(key), "%s_cached_is_equal", label);
-        check_int(key, (img1 != nil && img2 != nil && [img1 isEqual:img2]) ? 1 : 0, 1);
+        snprintf(key, sizeof(key), "%s_same_content", label);
+        check_int(key, images_same_content_32x32(img1, img2), 1);
     }
 
     return img1;
@@ -119,13 +183,13 @@ int main(void) {
         check_file_type(ws, "hfs_folder", NSFileTypeForHFSTypeCode(kGenericFolderIcon), 0);
         check_file_type(ws, "hfs_doc", NSFileTypeForHFSTypeCode(kGenericDocumentIcon), 0);
 
-        /* Normalization & generic fallback identity invariants matching macOS host */
-        check_int("txt_case_insensitive_same_ptr", (imgTxt != nil && imgTxt == imgTxtUpper) ? 1 : 0,
-                  1);
-        check_int("txt_leading_dot_same_ptr", (imgTxt != nil && imgTxt == imgDotTxt) ? 1 : 0, 1);
-        check_int("unknown_pair_same_ptr", (imgUnk1 != nil && imgUnk1 == imgUnk2) ? 1 : 0, 1);
-        check_int("unknown_matches_empty", (imgUnk1 != nil && imgUnk1 == imgEmpty) ? 1 : 0, 1);
-        check_int("nil_matches_empty", (imgNil != nil && imgNil == imgEmpty) ? 1 : 0, 1);
+        /* Normalization & generic fallback content invariants matching macOS host */
+        check_int("txt_case_insensitive_same_content",
+                  images_same_content_32x32(imgTxt, imgTxtUpper), 1);
+        check_int("txt_leading_dot_same_content", images_same_content_32x32(imgTxt, imgDotTxt), 1);
+        check_int("unknown_pair_same_content", images_same_content_32x32(imgUnk1, imgUnk2), 1);
+        check_int("unknown_matches_empty_content", images_same_content_32x32(imgUnk1, imgEmpty), 1);
+        check_int("nil_matches_empty_content", images_same_content_32x32(imgNil, imgEmpty), 1);
     }
 
     printf("CHECKS=%d\n", g_checks);

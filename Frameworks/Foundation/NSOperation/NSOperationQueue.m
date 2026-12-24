@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <Block.h>
 #include <dispatch/dispatch.h>
 #include <os/lock.h>
+#include <pthread/qos.h>
 #include <string.h>
 
 #import <Foundation/NSThread.h>
@@ -132,12 +133,29 @@ static dispatch_queue_t _edenGlobalQueueForQoS(NSQualityOfService qos) {
     return self;
 }
 
+static NSQualityOfService _edenQualityOfServiceFromPthreadQoS(qos_class_t qc) {
+    switch (qc) {
+        case QOS_CLASS_USER_INTERACTIVE:
+            return NSQualityOfServiceUserInteractive;
+        case QOS_CLASS_USER_INITIATED:
+            return NSQualityOfServiceUserInitiated;
+        case QOS_CLASS_UTILITY:
+            return NSQualityOfServiceUtility;
+        case QOS_CLASS_BACKGROUND:
+            return NSQualityOfServiceBackground;
+        case QOS_CLASS_DEFAULT:
+        case QOS_CLASS_UNSPECIFIED:
+        default:
+            return NSQualityOfServiceDefault;
+    }
+}
+
 - (id)_initMainQueue {
     self = [self init];
     if (self != nil) {
         _isMainQueue = YES;
         _maxConcurrentOperationCount = 1;
-        _qualityOfService = NSQualityOfServiceUserInteractive;
+        _qualityOfService = _edenQualityOfServiceFromPthreadQoS(qos_class_main());
         dispatch_set_target_queue(_dispatchQueue, dispatch_get_main_queue());
     }
     return self;

@@ -12,10 +12,28 @@
 
 #import <Foundation/Foundation.h>
 #import <dispatch/dispatch.h>
+#import <pthread/qos.h>
 #include <stdio.h>
 
 static int g_checks = 0;
 static int g_fails = 0;
+
+static NSQualityOfService expected_qos_for_pthread_qos(qos_class_t qc) {
+    switch (qc) {
+    case QOS_CLASS_USER_INTERACTIVE:
+        return NSQualityOfServiceUserInteractive;
+    case QOS_CLASS_USER_INITIATED:
+        return NSQualityOfServiceUserInitiated;
+    case QOS_CLASS_UTILITY:
+        return NSQualityOfServiceUtility;
+    case QOS_CLASS_BACKGROUND:
+        return NSQualityOfServiceBackground;
+    case QOS_CLASS_DEFAULT:
+    case QOS_CLASS_UNSPECIFIED:
+    default:
+        return NSQualityOfServiceDefault;
+    }
+}
 
 static void check_eq_long(const char *name, long got, long expected) {
     g_checks++;
@@ -87,9 +105,10 @@ int main(void) {
         check_bool("regular_default_no_exception", !threw);
         check_eq_long("regular_default_qos", q_def, NSQualityOfServiceDefault);
 
+        long expected_mq_qos = (long)expected_qos_for_pthread_qos(qos_class_main());
         long mq_def = safe_get_qos(mq, &threw);
         check_bool("mainqueue_default_no_exception", !threw);
-        check_eq_long("mainqueue_default_qos", mq_def, NSQualityOfServiceUserInteractive);
+        check_bool("mainqueue_default_matches_qos_class_main", mq_def == expected_mq_qos);
 
         /* 4. Round-trip all valid QoS levels on regular queue */
         struct {
@@ -135,7 +154,7 @@ int main(void) {
             check_eq_long(invalid_cases[i].name, got, (long)NSQualityOfServiceDefault);
         }
 
-        /* 6. mainQueue accepts setQualityOfService: without throwing and stays UserInteractive */
+        /* 6. mainQueue accepts setQualityOfService: without throwing and keeps its initial QoS */
         struct {
             const char *name;
             NSInteger raw;
@@ -153,7 +172,7 @@ int main(void) {
             char noex_name[96];
             snprintf(noex_name, sizeof(noex_name), "%s_no_exception", mq_cases[i].name);
             check_bool(noex_name, !set_threw && !get_threw);
-            check_eq_long(mq_cases[i].name, got, (long)NSQualityOfServiceUserInteractive);
+            check_bool(mq_cases[i].name, got == mq_def);
         }
 
         /* 7. KVC round-trip */
