@@ -160,6 +160,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextList.h>
+#import <AppKit/NSTextRange.h>
+#import <AppKit/NSTextSelection.h>
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextTab.h>
 #import <AppKit/NSTextTable.h>
@@ -179,6 +181,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSTreeController.h>
 #import <AppKit/NSUserDefaultsController.h>
+#import <AppKit/NSUserInterfaceCompressionOptions.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSView+AutoLayout.h>
 #import <AppKit/NSView+LayoutHosting.h>

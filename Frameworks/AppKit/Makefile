@@ -72,6 +72,7 @@ SRCS = \
     NSController/NSUserDefaultsController.m \
     NSController/NSUserDefaultsControllerProxy.m \
     NSController/_NSControllerArray.m \
+    NSUserInterfaceCompressionOptions.m \
     NSCursor.m \
     NSCursorRect.m \
     NSCustomImageRep.m \
@@ -230,6 +231,8 @@ SRCS = \
     NSTextField.m \
     NSTextFieldCell.m \
     NSTextList.m \
+    NSTextRange.m \
+    NSTextSelection.m \
     NSTextTable/NSTextBlock.m \
     NSTextTable/NSTextTable.m \
     NSTextTable/NSTextTableBlock.m \
@@ -531,6 +534,8 @@ HEADERS = \
     NSTextField.h \
     NSTextFieldCell.h \
     NSTextList.h \
+    NSTextRange.h \
+    NSTextSelection.h \
     NSTextTable/NSTextBlock.h \
     NSTextTable/NSTextTable.h \
     NSTextTable/NSTextTableBlock.h \
@@ -569,6 +574,7 @@ HEADERS = \
     NSToolbar.subproj/NSTrackingSeparatorToolbarItem.h \
     NSTrackingArea.h \
     NSTreeNode.h \
+    NSUserInterfaceCompressionOptions.h \
     NSUserInterfaceValidation.h \
     NSView.h \
     NSView+AutoLayout.h \
