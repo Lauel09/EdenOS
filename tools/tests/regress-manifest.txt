@@ -290,3 +290,4 @@ tier1 | APP-FIREFOX-4-workspace-ax | arm64 | sh tools/tests/HB-APP-firefox-4-wor
 tier1 | APP-TRANSMISSION-10 | arm64 | sh tools/tests/HB-APP-transmission-10-nsurl-cfurl-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-11 | arm64 | sh tools/tests/HB-APP-transmission-11-urlrequest-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-SYSCONFIG-1 | arm64 | sh tools/tests/HB-APP-shared-sysconfig-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-CFHOST-1 | arm64 | sh tools/tests/HB-APP-shared-cfhost-gate.sh --arch {ARCH}

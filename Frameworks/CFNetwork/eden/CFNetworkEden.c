@@ -3,6 +3,7 @@
 #include "CFRuntime.h"
 #include "CFStreamAbstract.h"
 #include "CFProxySupport.h"
+#include "CFHost.h"
 #include <Security/Security.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <curl/curl.h>
@@ -50,6 +51,7 @@ const CFStringRef kCFStreamSocketSecurityLevelNone = CFSTR("kCFStreamSocketSecur
 
 const SInt32 kCFStreamErrorDomainHTTP = 4;
 const SInt32 kCFStreamErrorDomainNetDB = 12;
+const SInt32 kCFStreamErrorDomainSystemConfiguration = 13;
 const SInt32 kCFStreamErrorDomainSSL = 3;
 
 /* ---- Public CFProxySupport constants ---- */
@@ -120,19 +122,113 @@ static void _http_msg_finalize(CFTypeRef cf) {
 
 /* ---- CFHost ---- */
 
-typedef struct __CFHost {
+typedef struct {
+    CFRunLoopRef rl;
+    CFStringRef mode;
+} cf_host_rl_entry_t;
+
+struct __CFHost {
     CFRuntimeBase base;
+    pthread_mutex_t lock;
+    Boolean lockInit;
+
     CFStringRef hostname;
+    CFDataRef initAddress;
+
     CFMutableArrayRef addresses;
-    Boolean resolved;
-} *CFHostRef;
+    Boolean addressesResolved;
+    CFMutableArrayRef names;
+    Boolean namesResolved;
+    CFDataRef reachability;
+    Boolean reachabilityResolved;
+
+    CFHostClientCallBack clientCB;
+    CFHostClientContext clientContext;
+    Boolean hasClientContext;
+
+    CFRunLoopSourceRef rlSource;
+    cf_host_rl_entry_t *schedules;
+    size_t scheduleCount;
+    size_t scheduleCap;
+
+    uint64_t activeGen;
+    Boolean inFlight;
+    CFHostInfoType activeType;
+
+    Boolean hasPendingCallback;
+    CFHostInfoType pendingType;
+    CFStreamError pendingError;
+};
 
 static CFTypeID g_host_type_id = 0;
 
 static void _host_finalize(CFTypeRef cf) {
     CFHostRef h = (CFHostRef)cf;
+    if (h->rlSource) {
+        for (size_t i = 0; i < h->scheduleCount; i++) {
+            CFRunLoopRemoveSource(h->schedules[i].rl, h->rlSource, h->schedules[i].mode);
+            CFRelease(h->schedules[i].rl);
+            CFRelease(h->schedules[i].mode);
+        }
+        free(h->schedules);
+        h->schedules = NULL;
+        h->scheduleCount = 0;
+        h->scheduleCap = 0;
+        CFRunLoopSourceInvalidate(h->rlSource);
+        CFRelease(h->rlSource);
+        h->rlSource = NULL;
+    } else if (h->schedules) {
+        for (size_t i = 0; i < h->scheduleCount; i++) {
+            CFRelease(h->schedules[i].rl);
+            CFRelease(h->schedules[i].mode);
+        }
+        free(h->schedules);
+        h->schedules = NULL;
+        h->scheduleCount = 0;
+        h->scheduleCap = 0;
+    }
     if (h->hostname) CFRelease(h->hostname);
+    if (h->initAddress) CFRelease(h->initAddress);
     if (h->addresses) CFRelease(h->addresses);
+    if (h->names) CFRelease(h->names);
+    if (h->reachability) CFRelease(h->reachability);
+    if (h->hasClientContext && h->clientContext.release) {
+        h->clientContext.release(h->clientContext.info);
+    }
+    if (h->lockInit) {
+        pthread_mutex_destroy(&h->lock);
+    }
+}
+
+static CFStringRef _host_copy_description(CFTypeRef cf) {
+    CFHostRef h = (CFHostRef)cf;
+    CFStringRef infoDesc = NULL;
+    pthread_mutex_lock(&h->lock);
+    CFAllocatorCopyDescriptionCallBack descCB =
+        h->hasClientContext ? h->clientContext.copyDescription : NULL;
+    void *clientInfo = h->hasClientContext ? h->clientContext.info : NULL;
+    CFStringRef hn = h->hostname ? (CFStringRef)CFRetain(h->hostname) : NULL;
+    pthread_mutex_unlock(&h->lock);
+    if (descCB) {
+        infoDesc = descCB(clientInfo);
+    }
+    CFStringRef out = NULL;
+    if (hn && infoDesc) {
+        out = CFStringCreateWithFormat(kCFAllocatorDefault, NULL,
+                                       CFSTR("<CFHost %p>{name = %@, info = %@}"), (void *)h, hn,
+                                       infoDesc);
+    } else if (hn) {
+        out = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("<CFHost %p>{name = %@}"),
+                                       (void *)h, hn);
+    } else if (infoDesc) {
+        out = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("<CFHost %p>{info = %@}"),
+                                       (void *)h, infoDesc);
+    } else {
+        out = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("<CFHost %p>"), (void *)h);
+    }
+    if (hn) CFRelease(hn);
+    if (infoDesc) CFRelease(infoDesc);
+    return out;
 }
 
 static void _cfn_register_types(void) {
@@ -140,7 +236,11 @@ static void _cfn_register_types(void) {
         .version = 0, .className = "CFHTTPMessage", .finalize = _http_msg_finalize
     };
     static const CFRuntimeClass hostCls = {
-        .version = 0, .className = "CFHost", .finalize = _host_finalize
+        .version = 0,
+        .className = "CFHost",
+        .finalize = _host_finalize,
+        .copyFormattingDesc = NULL,
+        .copyDebugDesc = _host_copy_description
     };
     g_http_msg_type_id = _CFRuntimeRegisterClass(&httpCls);
     g_host_type_id = _CFRuntimeRegisterClass(&hostCls);
@@ -1673,6 +1773,314 @@ CFReadStreamRef CFReadStreamCreateForHTTPRequest(CFAllocatorRef alloc, CFHTTPMes
 
 /* ---- CFHost ---- */
 
+static CFHostRef _host_alloc(CFAllocatorRef alloc) {
+    pthread_once(&g_cfn_once, _cfn_register_types);
+    CFHostRef h = (CFHostRef)_CFRuntimeCreateInstance(
+        alloc, g_host_type_id, sizeof(struct __CFHost) - sizeof(CFRuntimeBase), NULL);
+    if (!h) return NULL;
+    if (pthread_mutex_init(&h->lock, NULL) != 0) {
+        CFRelease(h);
+        return NULL;
+    }
+    h->lockInit = true;
+    return h;
+}
+
+static void _host_rls_perform(void *info) {
+    CFHostRef h = (CFHostRef)info;
+    if (!h) return;
+
+    pthread_mutex_lock(&h->lock);
+    if (!h->hasPendingCallback) {
+        pthread_mutex_unlock(&h->lock);
+        return;
+    }
+    h->hasPendingCallback = false;
+    CFHostInfoType typeInfo = h->pendingType;
+    CFStreamError err = h->pendingError;
+    CFHostClientCallBack cb = h->clientCB;
+    void *clientInfo = h->hasClientContext ? h->clientContext.info : NULL;
+    CFRetain(h);
+    pthread_mutex_unlock(&h->lock);
+
+    if (cb) {
+        cb(h, typeInfo, &err, clientInfo);
+    }
+    CFRelease(h);
+}
+
+static Boolean _host_ensure_source_locked(CFHostRef h) {
+    if (h->rlSource) return true;
+    CFRunLoopSourceContext ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.version = 0;
+    ctx.info = h;
+    ctx.perform = _host_rls_perform;
+    h->rlSource = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ctx);
+    return (h->rlSource != NULL);
+}
+
+static void _host_signal_runloops_unlocked(CFRunLoopSourceRef src, CFRunLoopRef *rls,
+                                           size_t rlCount) {
+    if (src) {
+        CFRunLoopSourceSignal(src);
+        for (size_t i = 0; i < rlCount; i++) {
+            CFRunLoopWakeUp(rls[i]);
+            CFRelease(rls[i]);
+        }
+        CFRelease(src);
+    } else {
+        for (size_t i = 0; i < rlCount; i++) {
+            CFRelease(rls[i]);
+        }
+    }
+    free(rls);
+}
+
+static void _host_snapshot_signal_locked(CFHostRef h, CFRunLoopSourceRef *outSrc,
+                                         CFRunLoopRef **outRls, size_t *outCount) {
+    *outSrc = NULL;
+    *outRls = NULL;
+    *outCount = 0;
+    if (!h->rlSource || h->scheduleCount == 0) return;
+    CFRunLoopRef *rls = malloc(h->scheduleCount * sizeof(CFRunLoopRef));
+    if (!rls) return;
+    for (size_t i = 0; i < h->scheduleCount; i++) {
+        rls[i] = (CFRunLoopRef)CFRetain(h->schedules[i].rl);
+    }
+    *outSrc = (CFRunLoopSourceRef)CFRetain(h->rlSource);
+    *outRls = rls;
+    *outCount = h->scheduleCount;
+}
+
+static Boolean _host_is_rfc6761_invalid(const char *h) {
+    if (!h || !*h) return true;
+    size_t len = strlen(h);
+    while (len > 0 && h[len - 1] == '.') len--;
+    if (len == 0) return true;
+    if (len == 7 && strncasecmp(h, "invalid", 7) == 0) return true;
+    if (len > 8 && h[len - 8] == '.' && strncasecmp(h + len - 7, "invalid", 7) == 0) return true;
+    return false;
+}
+
+static Boolean _host_do_resolve(CFHostInfoType info, CFStringRef hostname, CFDataRef initAddress,
+                                CFMutableArrayRef *outAddrs, CFMutableArrayRef *outNames,
+                                CFDataRef *outReach, CFStreamError *outErr) {
+    *outAddrs = NULL;
+    *outNames = NULL;
+    *outReach = NULL;
+    outErr->domain = 0;
+    outErr->error = 0;
+
+    if (info == kCFHostAddresses) {
+        if (!hostname && initAddress) {
+            CFMutableArrayRef arr =
+                CFArrayCreateMutable(kCFAllocatorDefault, 1, &kCFTypeArrayCallBacks);
+            if (!arr) {
+                outErr->domain = kCFStreamErrorDomainNetDB;
+                outErr->error = EAI_MEMORY;
+                return false;
+            }
+            CFArrayAppendValue(arr, initAddress);
+            *outAddrs = arr;
+            return true;
+        }
+        if (!hostname) {
+            outErr->domain = kCFStreamErrorDomainNetDB;
+            outErr->error = EAI_NONAME;
+            return false;
+        }
+        char hbuf[512] = {0};
+        if (!CFStringGetCString(hostname, hbuf, sizeof(hbuf), kCFStringEncodingUTF8) ||
+            _host_is_rfc6761_invalid(hbuf)) {
+            outErr->domain = kCFStreamErrorDomainNetDB;
+            outErr->error = EAI_NONAME;
+            return false;
+        }
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        struct addrinfo *res = NULL;
+        int gai = getaddrinfo(hbuf, NULL, &hints, &res);
+        if (gai != 0 || !res) {
+            outErr->domain = kCFStreamErrorDomainNetDB;
+            outErr->error = (gai != 0) ? gai : EAI_NONAME;
+            return false;
+        }
+        CFMutableArrayRef arr =
+            CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+        if (!arr) {
+            freeaddrinfo(res);
+            outErr->domain = kCFStreamErrorDomainNetDB;
+            outErr->error = EAI_MEMORY;
+            return false;
+        }
+        for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+            CFDataRef d = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)ai->ai_addr,
+                                       (CFIndex)ai->ai_addrlen);
+            if (d) {
+                CFArrayAppendValue(arr, d);
+                CFRelease(d);
+            }
+        }
+        freeaddrinfo(res);
+        *outAddrs = arr;
+        return true;
+    }
+
+    if (info == kCFHostNames) {
+        if (hostname && !initAddress) {
+            CFMutableArrayRef arr =
+                CFArrayCreateMutable(kCFAllocatorDefault, 1, &kCFTypeArrayCallBacks);
+            if (!arr) {
+                outErr->domain = kCFStreamErrorDomainNetDB;
+                outErr->error = EAI_MEMORY;
+                return false;
+            }
+            CFArrayAppendValue(arr, hostname);
+            *outNames = arr;
+            return true;
+        }
+        if (!initAddress || CFDataGetLength(initAddress) < (CFIndex)sizeof(struct sockaddr)) {
+            outErr->domain = kCFStreamErrorDomainNetDB;
+            outErr->error = EAI_NONAME;
+            return false;
+        }
+        const struct sockaddr *sa = (const struct sockaddr *)CFDataGetBytePtr(initAddress);
+        socklen_t salen = (socklen_t)CFDataGetLength(initAddress);
+        char hostbuf[NI_MAXHOST];
+        memset(hostbuf, 0, sizeof(hostbuf));
+        int gni = getnameinfo(sa, salen, hostbuf, sizeof(hostbuf), NULL, 0, NI_NAMEREQD);
+        if (gni != 0 || !hostbuf[0]) {
+            outErr->domain = kCFStreamErrorDomainNetDB;
+            outErr->error = (gni != 0) ? gni : EAI_NONAME;
+            return false;
+        }
+        CFStringRef nameCF =
+            CFStringCreateWithCString(kCFAllocatorDefault, hostbuf, kCFStringEncodingUTF8);
+        CFMutableArrayRef arr =
+            CFArrayCreateMutable(kCFAllocatorDefault, 1, &kCFTypeArrayCallBacks);
+        if (!nameCF || !arr) {
+            if (nameCF) CFRelease(nameCF);
+            if (arr) CFRelease(arr);
+            outErr->domain = kCFStreamErrorDomainNetDB;
+            outErr->error = EAI_MEMORY;
+            return false;
+        }
+        CFArrayAppendValue(arr, nameCF);
+        CFRelease(nameCF);
+        *outNames = arr;
+        return true;
+    }
+
+    if (info == kCFHostReachability) {
+        SCNetworkReachabilityRef target = NULL;
+        if (initAddress && CFDataGetLength(initAddress) >= (CFIndex)sizeof(struct sockaddr)) {
+            target = SCNetworkReachabilityCreateWithAddress(
+                kCFAllocatorDefault, (const struct sockaddr *)CFDataGetBytePtr(initAddress));
+        } else if (hostname) {
+            char hbuf[512] = {0};
+            if (CFStringGetCString(hostname, hbuf, sizeof(hbuf), kCFStringEncodingUTF8) && hbuf[0]) {
+                target = SCNetworkReachabilityCreateWithName(kCFAllocatorDefault, hbuf);
+            }
+        }
+        if (!target) {
+            outErr->domain = kCFStreamErrorDomainSystemConfiguration;
+            outErr->error = EINVAL;
+            return false;
+        }
+        SCNetworkReachabilityFlags scFlags = 0;
+        Boolean got = SCNetworkReachabilityGetFlags(target, &scFlags);
+        CFRelease(target);
+        if (!got) {
+            outErr->domain = kCFStreamErrorDomainSystemConfiguration;
+            outErr->error = ENETUNREACH;
+            return false;
+        }
+        SCNetworkConnectionFlags connFlags = (SCNetworkConnectionFlags)scFlags;
+        CFDataRef rdata = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)&connFlags,
+                                       (CFIndex)sizeof(connFlags));
+        if (!rdata) {
+            outErr->domain = kCFStreamErrorDomainSystemConfiguration;
+            outErr->error = ENOMEM;
+            return false;
+        }
+        *outReach = rdata;
+        return true;
+    }
+
+    outErr->domain = kCFStreamErrorDomainNetDB;
+    outErr->error = EAI_FAIL;
+    return false;
+}
+
+static void _host_apply_result_locked(CFHostRef h, CFHostInfoType info, CFMutableArrayRef newAddrs,
+                                      CFMutableArrayRef newNames, CFDataRef newReach) {
+    if (info == kCFHostAddresses) {
+        if (h->addresses) CFRelease(h->addresses);
+        h->addresses = newAddrs;
+        h->addressesResolved = true;
+    } else if (info == kCFHostNames) {
+        if (h->names) CFRelease(h->names);
+        h->names = newNames;
+        h->namesResolved = true;
+    } else if (info == kCFHostReachability) {
+        if (h->reachability) CFRelease(h->reachability);
+        h->reachability = newReach;
+        h->reachabilityResolved = true;
+    }
+}
+
+typedef struct {
+    CFHostRef host;
+    uint64_t gen;
+    CFHostInfoType info;
+    CFStringRef hostname;
+    CFDataRef initAddress;
+} cf_host_worker_arg_t;
+
+static void *_host_resolve_worker(void *arg) {
+    cf_host_worker_arg_t *w = (cf_host_worker_arg_t *)arg;
+    CFHostRef h = w->host;
+    CFMutableArrayRef newAddrs = NULL;
+    CFMutableArrayRef newNames = NULL;
+    CFDataRef newReach = NULL;
+    CFStreamError localErr = {0, 0};
+
+    _host_do_resolve(w->info, w->hostname, w->initAddress, &newAddrs, &newNames, &newReach,
+                     &localErr);
+
+    CFRunLoopSourceRef sigSrc = NULL;
+    CFRunLoopRef *sigRls = NULL;
+    size_t sigCount = 0;
+
+    pthread_mutex_lock(&h->lock);
+    if (h->inFlight && h->activeGen == w->gen) {
+        _host_apply_result_locked(h, w->info, newAddrs, newNames, newReach);
+        newAddrs = NULL;
+        newNames = NULL;
+        newReach = NULL;
+        h->inFlight = false;
+        h->hasPendingCallback = true;
+        h->pendingType = w->info;
+        h->pendingError = localErr;
+        _host_snapshot_signal_locked(h, &sigSrc, &sigRls, &sigCount);
+    }
+    pthread_mutex_unlock(&h->lock);
+
+    if (newAddrs) CFRelease(newAddrs);
+    if (newNames) CFRelease(newNames);
+    if (newReach) CFRelease(newReach);
+    _host_signal_runloops_unlocked(sigSrc, sigRls, sigCount);
+
+    if (w->hostname) CFRelease(w->hostname);
+    if (w->initAddress) CFRelease(w->initAddress);
+    CFRelease(h);
+    free(w);
+    return NULL;
+}
+
 CFTypeID CFHostGetTypeID(void) {
     pthread_once(&g_cfn_once, _cfn_register_types);
     return g_host_type_id;
@@ -1680,57 +2088,323 @@ CFTypeID CFHostGetTypeID(void) {
 
 CFHostRef CFHostCreateWithName(CFAllocatorRef alloc, CFStringRef hostname) {
     if (!hostname) return NULL;
-    pthread_once(&g_cfn_once, _cfn_register_types);
-    CFHostRef h = (CFHostRef)_CFRuntimeCreateInstance(
-        alloc, g_host_type_id, sizeof(struct __CFHost) - sizeof(CFRuntimeBase), NULL);
+    CFHostRef h = _host_alloc(alloc);
     if (!h) return NULL;
-    h->hostname = (CFStringRef)CFRetain(hostname);
+    h->hostname = CFStringCreateCopy(alloc, hostname);
+    if (!h->hostname) {
+        CFRelease(h);
+        return NULL;
+    }
+    h->names = CFArrayCreateMutable(alloc, 1, &kCFTypeArrayCallBacks);
+    if (h->names) {
+        CFArrayAppendValue(h->names, h->hostname);
+        h->namesResolved = true;
+    }
     return h;
 }
 
-Boolean CFHostStartInfoResolution(CFHostRef theHost, int info, CFStreamError *error) {
-    (void)info;
-    if (!theHost || !theHost->hostname) return false;
-    char hbuf[512] = {0};
-    if (!CFStringGetCString(theHost->hostname, hbuf, sizeof(hbuf), kCFStringEncodingUTF8)) return false;
-    struct addrinfo hints = {0}, *res = NULL;
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    int gai = getaddrinfo(hbuf, NULL, &hints, &res);
-    if (gai != 0 || !res) {
-        if (error) { error->domain = kCFStreamErrorDomainNetDB; error->error = gai; }
+CFHostRef CFHostCreateWithAddress(CFAllocatorRef alloc, CFDataRef addr) {
+    if (!addr || CFDataGetLength(addr) < (CFIndex)sizeof(struct sockaddr)) return NULL;
+    CFHostRef h = _host_alloc(alloc);
+    if (!h) return NULL;
+    h->initAddress = CFDataCreateCopy(alloc, addr);
+    if (!h->initAddress) {
+        CFRelease(h);
+        return NULL;
+    }
+    h->addresses = CFArrayCreateMutable(alloc, 1, &kCFTypeArrayCallBacks);
+    if (h->addresses) {
+        CFArrayAppendValue(h->addresses, h->initAddress);
+        h->addressesResolved = true;
+    }
+    return h;
+}
+
+CFHostRef CFHostCreateCopy(CFAllocatorRef alloc, CFHostRef host) {
+    if (!host) return NULL;
+    CFHostRef c = _host_alloc(alloc);
+    if (!c) return NULL;
+    pthread_mutex_lock(&host->lock);
+    if (host->hostname) c->hostname = CFStringCreateCopy(alloc, host->hostname);
+    if (host->initAddress) c->initAddress = CFDataCreateCopy(alloc, host->initAddress);
+    if (host->addresses) c->addresses = CFArrayCreateMutableCopy(alloc, 0, host->addresses);
+    c->addressesResolved = host->addressesResolved;
+    if (host->names) c->names = CFArrayCreateMutableCopy(alloc, 0, host->names);
+    c->namesResolved = host->namesResolved;
+    if (host->reachability) c->reachability = CFDataCreateCopy(alloc, host->reachability);
+    c->reachabilityResolved = host->reachabilityResolved;
+    pthread_mutex_unlock(&host->lock);
+    return c;
+}
+
+Boolean CFHostStartInfoResolution(CFHostRef theHost, CFHostInfoType info, CFStreamError *error) {
+    if (error) {
+        error->domain = 0;
+        error->error = 0;
+    }
+    if (!theHost) return false;
+    if (info != kCFHostAddresses && info != kCFHostNames && info != kCFHostReachability) {
         return false;
     }
-    if (theHost->addresses) CFRelease(theHost->addresses);
-    theHost->addresses = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
-        CFDataRef d = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)ai->ai_addr, (CFIndex)ai->ai_addrlen);
-        if (d) {
-            CFArrayAppendValue(theHost->addresses, d);
-            CFRelease(d);
-        }
+
+    pthread_mutex_lock(&theHost->lock);
+    if (theHost->inFlight) {
+        pthread_mutex_unlock(&theHost->lock);
+        return false;
     }
-    freeaddrinfo(res);
-    theHost->resolved = true;
+    /* Release previously cached info of the requested type */
+    if (info == kCFHostAddresses) {
+        if (theHost->addresses) {
+            CFRelease(theHost->addresses);
+            theHost->addresses = NULL;
+        }
+        theHost->addressesResolved = false;
+    } else if (info == kCFHostNames) {
+        if (theHost->names) {
+            CFRelease(theHost->names);
+            theHost->names = NULL;
+        }
+        theHost->namesResolved = false;
+    } else if (info == kCFHostReachability) {
+        if (theHost->reachability) {
+            CFRelease(theHost->reachability);
+            theHost->reachability = NULL;
+        }
+        theHost->reachabilityResolved = false;
+    }
+
+    Boolean isAsync = (theHost->clientCB != NULL);
+    CFStringRef hn = theHost->hostname ? (CFStringRef)CFRetain(theHost->hostname) : NULL;
+    CFDataRef ia = theHost->initAddress ? (CFDataRef)CFRetain(theHost->initAddress) : NULL;
+
+    if (!isAsync) {
+        pthread_mutex_unlock(&theHost->lock);
+        CFMutableArrayRef newAddrs = NULL;
+        CFMutableArrayRef newNames = NULL;
+        CFDataRef newReach = NULL;
+        CFStreamError localErr = {0, 0};
+        Boolean ok =
+            _host_do_resolve(info, hn, ia, &newAddrs, &newNames, &newReach, &localErr);
+        pthread_mutex_lock(&theHost->lock);
+        _host_apply_result_locked(theHost, info, newAddrs, newNames, newReach);
+        pthread_mutex_unlock(&theHost->lock);
+        if (hn) CFRelease(hn);
+        if (ia) CFRelease(ia);
+        if (error) *error = localErr;
+        return ok;
+    }
+
+    cf_host_worker_arg_t *w = calloc(1, sizeof(*w));
+    if (!w) {
+        pthread_mutex_unlock(&theHost->lock);
+        if (hn) CFRelease(hn);
+        if (ia) CFRelease(ia);
+        return false;
+    }
+    theHost->activeGen++;
+    theHost->inFlight = true;
+    theHost->activeType = info;
+    theHost->hasPendingCallback = false;
+    w->host = (CFHostRef)CFRetain(theHost);
+    w->gen = theHost->activeGen;
+    w->info = info;
+    w->hostname = hn;
+    w->initAddress = ia;
+    pthread_mutex_unlock(&theHost->lock);
+
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t th;
+    int rc = pthread_create(&th, &attr, _host_resolve_worker, w);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        pthread_mutex_lock(&theHost->lock);
+        if (theHost->inFlight && theHost->activeGen == w->gen) {
+            theHost->inFlight = false;
+        }
+        pthread_mutex_unlock(&theHost->lock);
+        if (w->hostname) CFRelease(w->hostname);
+        if (w->initAddress) CFRelease(w->initAddress);
+        CFRelease(w->host);
+        free(w);
+        if (error) {
+            error->domain = kCFStreamErrorDomainPOSIX;
+            error->error = rc;
+        }
+        return false;
+    }
     return true;
 }
 
 CFArrayRef CFHostGetAddressing(CFHostRef theHost, Boolean *hasBeenResolved) {
-    if (hasBeenResolved) *hasBeenResolved = theHost ? theHost->resolved : false;
-    return theHost ? theHost->addresses : NULL;
+    if (!theHost) {
+        if (hasBeenResolved) *hasBeenResolved = false;
+        return NULL;
+    }
+    pthread_mutex_lock(&theHost->lock);
+    CFArrayRef out = theHost->addresses;
+    Boolean resolved = theHost->addressesResolved;
+    pthread_mutex_unlock(&theHost->lock);
+    if (hasBeenResolved) *hasBeenResolved = resolved;
+    return out;
 }
 
-Boolean CFHostSetClient(CFHostRef theHost, void *clientCB, void *clientContext) {
-    (void)theHost; (void)clientCB; (void)clientContext;
+CFArrayRef CFHostGetNames(CFHostRef theHost, Boolean *hasBeenResolved) {
+    if (!theHost) {
+        if (hasBeenResolved) *hasBeenResolved = false;
+        return NULL;
+    }
+    pthread_mutex_lock(&theHost->lock);
+    CFArrayRef out = theHost->names;
+    Boolean resolved = theHost->namesResolved;
+    pthread_mutex_unlock(&theHost->lock);
+    if (hasBeenResolved) *hasBeenResolved = resolved;
+    return out;
+}
+
+CFDataRef CFHostGetReachability(CFHostRef theHost, Boolean *hasBeenResolved) {
+    if (!theHost) {
+        if (hasBeenResolved) *hasBeenResolved = false;
+        return NULL;
+    }
+    pthread_mutex_lock(&theHost->lock);
+    CFDataRef out = theHost->reachability;
+    Boolean resolved = theHost->reachabilityResolved;
+    pthread_mutex_unlock(&theHost->lock);
+    if (hasBeenResolved) *hasBeenResolved = resolved;
+    return out;
+}
+
+void CFHostCancelInfoResolution(CFHostRef theHost, CFHostInfoType info) {
+    if (!theHost) return;
+    CFRunLoopSourceRef sigSrc = NULL;
+    CFRunLoopRef *sigRls = NULL;
+    size_t sigCount = 0;
+
+    pthread_mutex_lock(&theHost->lock);
+    if (theHost->inFlight && theHost->activeType == info) {
+        theHost->activeGen++;
+        theHost->inFlight = false;
+        if (theHost->clientCB != NULL) {
+            theHost->hasPendingCallback = true;
+            theHost->pendingType = info;
+            theHost->pendingError.domain = 0;
+            theHost->pendingError.error = 0;
+            _host_snapshot_signal_locked(theHost, &sigSrc, &sigRls, &sigCount);
+        }
+    }
+    pthread_mutex_unlock(&theHost->lock);
+
+    _host_signal_runloops_unlocked(sigSrc, sigRls, sigCount);
+}
+
+Boolean CFHostSetClient(CFHostRef theHost, CFHostClientCallBack clientCB,
+                        CFHostClientContext *clientContext) {
+    if (!theHost) return false;
+    if (clientCB != NULL && !clientContext) return false;
+    if (clientContext != NULL && clientContext->version != 0) return false;
+
+    CFHostClientContext newCtx;
+    memset(&newCtx, 0, sizeof(newCtx));
+    Boolean newHasCtx = false;
+    if (clientCB != NULL) {
+        newCtx = *clientContext;
+        newHasCtx = true;
+        if (newCtx.retain) {
+            newCtx.info = (void *)newCtx.retain(newCtx.info);
+        }
+    }
+
+    pthread_mutex_lock(&theHost->lock);
+    Boolean oldHasCtx = theHost->hasClientContext;
+    CFAllocatorReleaseCallBack oldRelease = theHost->clientContext.release;
+    void *oldInfo = theHost->clientContext.info;
+    theHost->clientCB = clientCB;
+    theHost->clientContext = newCtx;
+    theHost->hasClientContext = newHasCtx;
+    pthread_mutex_unlock(&theHost->lock);
+
+    if (oldHasCtx && oldRelease) {
+        oldRelease(oldInfo);
+    }
     return true;
 }
 
 void CFHostScheduleWithRunLoop(CFHostRef theHost, CFRunLoopRef runLoop, CFStringRef runLoopMode) {
-    (void)theHost; (void)runLoop; (void)runLoopMode;
+    if (!theHost || !runLoop || !runLoopMode) return;
+    pthread_mutex_lock(&theHost->lock);
+    if (!_host_ensure_source_locked(theHost)) {
+        pthread_mutex_unlock(&theHost->lock);
+        return;
+    }
+    Boolean exists = false;
+    for (size_t i = 0; i < theHost->scheduleCount; i++) {
+        if (theHost->schedules[i].rl == runLoop &&
+            CFEqual(theHost->schedules[i].mode, runLoopMode)) {
+            exists = true;
+            break;
+        }
+    }
+    if (!exists) {
+        if (theHost->scheduleCount == theHost->scheduleCap) {
+            size_t ncap = theHost->scheduleCap ? theHost->scheduleCap * 2 : 4;
+            cf_host_rl_entry_t *ns = realloc(theHost->schedules, ncap * sizeof(*ns));
+            if (!ns) {
+                pthread_mutex_unlock(&theHost->lock);
+                return;
+            }
+            theHost->schedules = ns;
+            theHost->scheduleCap = ncap;
+        }
+        theHost->schedules[theHost->scheduleCount].rl = (CFRunLoopRef)CFRetain(runLoop);
+        theHost->schedules[theHost->scheduleCount].mode =
+            CFStringCreateCopy(kCFAllocatorDefault, runLoopMode);
+        theHost->scheduleCount++;
+    }
+    CFRunLoopSourceRef src = (CFRunLoopSourceRef)CFRetain(theHost->rlSource);
+    Boolean hasPending = theHost->hasPendingCallback;
+    pthread_mutex_unlock(&theHost->lock);
+
+    CFRunLoopAddSource(runLoop, src, runLoopMode);
+    if (hasPending) {
+        CFRunLoopSourceSignal(src);
+        CFRunLoopWakeUp(runLoop);
+    }
+    CFRelease(src);
 }
 
-void CFHostUnscheduleFromRunLoop(CFHostRef theHost, CFRunLoopRef runLoop, CFStringRef runLoopMode) {
-    (void)theHost; (void)runLoop; (void)runLoopMode;
+void CFHostUnscheduleFromRunLoop(CFHostRef theHost, CFRunLoopRef runLoop,
+                                  CFStringRef runLoopMode) {
+    if (!theHost || !runLoop || !runLoopMode) return;
+    CFRunLoopRef oldRl = NULL;
+    CFStringRef oldMode = NULL;
+    CFRunLoopSourceRef src = NULL;
+
+    pthread_mutex_lock(&theHost->lock);
+    for (size_t i = 0; i < theHost->scheduleCount; i++) {
+        if (theHost->schedules[i].rl == runLoop &&
+            CFEqual(theHost->schedules[i].mode, runLoopMode)) {
+            oldRl = theHost->schedules[i].rl;
+            oldMode = theHost->schedules[i].mode;
+            theHost->scheduleCount--;
+            if (i < theHost->scheduleCount) {
+                theHost->schedules[i] = theHost->schedules[theHost->scheduleCount];
+            }
+            break;
+        }
+    }
+    if (theHost->rlSource) {
+        src = (CFRunLoopSourceRef)CFRetain(theHost->rlSource);
+    }
+    pthread_mutex_unlock(&theHost->lock);
+
+    if (src) {
+        CFRunLoopRemoveSource(runLoop, src, runLoopMode);
+        CFRelease(src);
+    }
+    if (oldRl) CFRelease(oldRl);
+    if (oldMode) CFRelease(oldMode);
 }
 
 /* ---- CFStreamCreatePairWithSocketToHost ---- */
