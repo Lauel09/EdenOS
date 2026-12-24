@@ -91,6 +91,10 @@ private:
         UInt8                      rootPort;     /* 0-based root hub port */
         UInt8                      intrEp;       /* interrupt IN endpoint number */
         UInt16                     intrMaxPkt;
+        IOBufferMemoryDescriptor * ringMem;
+        volatile XHCITRB         * ring;
+        UInt32                     enqueue;
+        UInt8                      cycle;
         bool                       tdOutstanding; /* an interrupt-IN TD is armed */
         bool                       loggedPollArm;
         bool                       loggedFirstCompletion;
@@ -148,6 +152,10 @@ private:
      * physically removed tears down the controller-owned transfer state;
      * higher-level nubs are owned by IOUSBFamily or the mass-storage path. */
     bool                   fPortOccupied[64];
+    UInt8                  fPortFailures[64];
+    UInt8                  fPortRetryWait[64];
+    bool                   fPortEmptyHub[64];
+    bool attemptPort(UInt32 port0based);
     volatile bool          fHotplugRunning;
     static void hotplugThread(void *arg, wait_result_t);
     void hotplugLoop();
@@ -191,6 +199,8 @@ private:
         UInt64        param;
         UInt32        status;
         UInt32        control;
+        UInt32        shortResidual;
+        UInt64        shortTRB;
     };
     XferCompletion fXferDone[64][32]; /* [slotId][DCI] */
     /* Last command completion (commands are serialized under fCmdLock). */
@@ -287,7 +297,8 @@ private:
                    UInt8 *outCC, UInt32 *outSlotId, UInt64 timeoutMs = 500);
 
     /* Poll the event ring for a Transfer Event on the given slot/endpoint. */
-    bool waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, UInt32 timeoutMs = 1000);
+    bool waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, UInt32 timeoutMs = 1000,
+                           UInt64 *outParam = NULL);
 
     /* Sole consumer of the event ring: drain all currently-available events
      * under fEventLock, recording each into fXferDone[][]/fCmdDone* for the
@@ -313,7 +324,9 @@ private:
                                   UInt32 speed, UInt16 maxPkt, bool bsr,
                                   UInt32 parentHubSlot, UInt32 parentPortNum);
     bool controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
-                         void *buf, UInt16 len, bool in);
+                         void *buf, UInt16 len, bool in, UInt16 *done = NULL);
+    bool readDescriptor(UInt32 slotId, const USBSetupPacket &setup, void *buf, UInt16 len);
+    bool evaluateEP0MaxPacket(UInt32 slotId, UInt16 maxPkt);
     bool getStringDescriptor(UInt32 slotId, UInt8 index, char *outBuf, UInt32 maxLen);
     bool configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMaxPkt,
                                 UInt8 outEp, UInt16 outMaxPkt);

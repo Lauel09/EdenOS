@@ -42,3 +42,10 @@
 - Parts of src/Kernel/xnu ported to xnu (SPDX:APSL-2.0): boot marks, panic
   console, x2APIC, CPU start, TSC synchronization, Intel stolen memory,
   CPU topology from APIC id shifts (without the hybrid and Zhaoxin handling).
+
+* Imported from GitHub: PureDarwin/PureDarwin.git
+* Commit: 37aa1bf7ac26b17fa62f9d4c22433b0975fba8a0
+- Parts of src/Kernel/Extensions/RavynXHCIPort/RavynXHCIPort.cpp ported to
+  Extensions/EdenXHCIPort/EdenXHCIPort.cpp (SPDX:MIT, The PureDarwin Project):
+  the 8-byte device descriptor read with evaluateEP0MaxPacket, and the byte
+  count of short control transfers.

@@ -22,6 +22,13 @@ bool EdenXHCIUSBBus::initWithPort(EdenXHCIPort *port)
     return true;
 }
 
+void EdenXHCIUSBBus::slotReleased(UInt32 slotId)
+{
+    if (slotId >= 64) return;
+    fBulkConfigured[slotId] = false;
+    fIntrConfigured[slotId] = 0;
+}
+
 IOReturn EdenXHCIUSBBus::UIMOpenPipe(USBDeviceAddress address, UInt8 speed, Endpoint *endpoint)
 {
     UInt32 slotId = address;
@@ -54,12 +61,12 @@ IOReturn EdenXHCIUSBBus::UIMOpenPipe(USBDeviceAddress address, UInt8 speed, Endp
         case kUSBInterrupt:
             if (endpoint->direction != kUSBIn)
                 return kIOReturnUnsupported; /* no interrupt-OUT support in the UIM */
-            if (fIntrConfigured[slotId])
+            if (fIntrConfigured[slotId] & (1U << (endpoint->number & 0x0f)))
                 return kIOReturnSuccess;
             if (!fPort->configureInterruptInEndpoint(slotId, endpoint->number,
                                                        endpoint->maxPacketSize, endpoint->interval))
                 return kIOReturnError;
-            fIntrConfigured[slotId] = true;
+            fIntrConfigured[slotId] |= (UInt16)(1U << (endpoint->number & 0x0f));
             return kIOReturnSuccess;
 
         default:
