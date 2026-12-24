@@ -60,6 +60,28 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Control, tab and layout value classes (slice 9b)
+
+- `appkit_nspressureconfiguration_test.m` (4 checks) — plain init uses
+  `NSPressureBehaviorPrimaryDefault`, explicit deep-click/accelerator behaviors are stored,
+  and `set` preserves the stored behavior.
+- `appkit_nswindowtab_test.m` (13 checks) — host measurements: default `title`, `toolTip`,
+  `attributedTitle`, `accessoryView`, `image`, `window` are nil and `showIcon` is NO; an
+  unset `toolTip` follows `title`; setting `toolTip` to nil restores that fallback and a
+  nil title clears the fallback. The host retained a mutable title rather than copying it,
+  so the oracle does not assert copy semantics.
+- `appkit_nsmenutoolbaritem_test.m` (8 checks) — host measurements: init creates a
+  non-nil empty `NSMenu` and `showsIndicator` defaults YES; menu assignment/clear and
+  indicator clear work; `target`/`action` are inherited from `NSToolbarItem`.
+- `appkit_nscollectionlayoutdecorationitem_test.m` (6 checks) — decoration is an
+  `NSCollectionLayoutItem`, stores elementKind, defaults zIndex to 0, inherits
+  contentInsets, and copying preserves elementKind/zIndex/contentInsets.
+
+Gate `tools/tests/HB-APPKIT-2-controls-gate.sh` uses private sysroot/SDK copies, a
+working-tree AppKit build, image SHA-256 verification, guest probes, `verify-bin.sh` and a
+crash-report count. Host log: `../build/evidence/appkit-2-controls-host.log`. Arm64 HVF
+log: `../build/evidence/appkit-2-controls-arm64.log`.
+
 ## Text and compression value classes (slice 9a)
 
 - `appkit_nstextrange_test.m` (23 checks) — `NSTextLocation` comparison with an integer-backed
