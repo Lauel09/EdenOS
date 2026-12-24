@@ -325,4 +325,5 @@ tier1 | STAB-2e-reportcrash | arm64 | sh tools/tests/HB-STAB-2e-reportcrash-gate
 tier1 | STAB-2j-host-oracle-cache | arm64 | sh tools/tests/HB-STAB-2j-host-oracle-cache-gate.sh --arch {ARCH}
 tier1 | SKYLIGHT-boot-crash | arm64 | sh tools/tests/HB-SKYLIGHT-boot-crash-gate.sh --arch {ARCH}
 tier1 | STAB-2l-sysroot-snapshot | host | sh tools/tests/HB-REGRESS-sysroot-snapshot-gate.sh
+soak | STAB-3-desktop-hour-soak | arm64 | sh tools/tests/HB-DESKTOP-hour-soak-gate.sh
 tier0 | DIFFORACLE-headless-cache-reuse | host | sh tools/tests/HB-DIFFORACLE-headless-cache-reuse-gate.sh
