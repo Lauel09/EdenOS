@@ -1696,7 +1696,11 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 			for (const auto& argumentBuffer: functionReflection.argumentBuffers) {
 				const std::string where = "argument buffer '" + argumentBuffer.name + "' of function '" + name + "'";
 
-				if (!bufferIndices.insert(argumentBuffer.index).second) {
+				// a buffer whose memory the shader reads (its pointers are not in the address block) is a Buffer binding too
+				const bool inMemory = std::any_of(argumentBuffer.members.begin(), argumentBuffer.members.end(), [](const ArgumentBufferMember& member) {
+					return member.kind == ArgumentBufferMemberKind::Pointer && member.addressBlockMember == ArgumentBufferMember::notInAddressBlock;
+				});
+				if (!bufferIndices.insert(argumentBuffer.index).second && !inMemory) {
 					return fail(where + " is at buffer index " + std::to_string(argumentBuffer.index) + ", which another buffer has");
 				}
 
@@ -1745,6 +1749,8 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 						if (!usedInternalIndices.insert(member.internalIndex).second) {
 							return fail(where + " has the member '" + member.name + "' at descriptor binding " + std::to_string(member.internalIndex) + ", which another binding has");
 						}
+					} else if (member.addressBlockMember == ArgumentBufferMember::notInAddressBlock) {
+						continue;
 					} else if (member.arrayLength != 1) {
 						return fail(where + " has the pointer member '" + member.name + "' with " + std::to_string(member.arrayLength) + " elements, and a pointer member is one");
 					} else if (member.addressBlockMember >= maxBlockMembers) {

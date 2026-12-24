@@ -1,0 +1,10 @@
+Upstream: darlinghq/mslc
+Repository: https://github.com/darlinghq/mslc
+Commit: 37d93724
+License: MIT (see LICENSE; zero GPL/LGPL/AGPL)
+Copyright: Copyright (c) 2026 Cristian Magherusan-Stanciu; parts Copyright (C) 2026 Lubos Dolezel
+Components: src/ (without the command line tool) and include/
+Notes: Compiles Metal source text to SPIR-V for newLibraryWithSource:. Built into libeden_vkmetal.dylib
+       via Libraries/VulkanMetal/Makefile for both arm64 and amd64.
+       EdenOS changes: [[depth(mode)]] gated by a function constant (off: the depth of the fragment);
+       a struct holding pointers is passed to a helper function by address; numeric_limits of a vector type.

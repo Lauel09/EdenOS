@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
-# Builds libeden_vkmetal.dylib (Upstream Darling Indium + Iridium 0BSD over
-# Vulkan 1.3 + Khronos glslang runtime MSL lowering for Metal.framework)
+# Builds libeden_vkmetal.dylib (upstream Darling Indium + Iridium, 0BSD, over
+# Vulkan 1.3, and mslc, MIT, for Metal source text) for Metal.framework
 
 ROOT     := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 BUILD    ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(if $(BUILD_ROOT),$(BUILD_ROOT),$(abspath $(ROOT)/../build)))
@@ -17,6 +17,7 @@ VK_ROOT  ?= $(BUILD)/vk-$(VK_ARCH)/install
 LLVM_SRC ?= $(ROOT)/Developer/Default.xctoolchain/llvm/llvm/include
 LLVM_DIR ?= $(BUILD)/llvm-$(VK_ARCH)
 INDIUM   ?= $(ROOT)/contrib/indium
+MSLC     ?= $(ROOT)/contrib/mslc
 
 ifeq ($(_SYS_ARCH),arm64)
   TRIPLE    ?= aarch64-apple-darwin19
@@ -87,14 +88,14 @@ INDIUM_SRCS := \
 	$(INDIUM)/src/indium/translation-record.cpp \
 	$(INDIUM)/src/indium/translation-store.cpp
 
-BRIDGE_SRCS := \
-	$(CURDIR)/indium_bridge.cpp \
-	$(CURDIR)/msl_to_spirv.cpp
+MSLC_SRCS := $(wildcard $(MSLC)/src/*.cpp $(MSLC)/src/*/*.cpp)
+MSLC_HDRS := $(wildcard $(MSLC)/include/*/*.h $(MSLC)/src/*.h $(MSLC)/src/*.inc $(MSLC)/src/*/*.h)
 
 IRIDIUM_OBJS := $(patsubst $(INDIUM)/src/iridium/%.cpp,$(OBJ_DIR)/iridium_%.o,$(IRIDIUM_SRCS))
 INDIUM_OBJS  := $(patsubst $(INDIUM)/src/indium/%.cpp,$(OBJ_DIR)/indium_%.o,$(INDIUM_SRCS))
-BRIDGE_OBJS  := $(OBJ_DIR)/indium_bridge.o $(OBJ_DIR)/msl_to_spirv.o
-ALL_OBJS     := $(IRIDIUM_OBJS) $(INDIUM_OBJS) $(BRIDGE_OBJS)
+BRIDGE_OBJS  := $(OBJ_DIR)/indium_bridge.o $(OBJ_DIR)/msl_library.o
+MSLC_OBJS    := $(patsubst $(MSLC)/src/%.cpp,$(OBJ_DIR)/mslc/%.o,$(MSLC_SRCS))
+ALL_OBJS     := $(IRIDIUM_OBJS) $(INDIUM_OBJS) $(BRIDGE_OBJS) $(MSLC_OBJS)
 
 COMMON_CXXFLAGS := --target=$(TRIPLE) -mmacos-version-min=10.15 -isysroot $(SDK) \
                    $(ARCH_CAPS) -std=c++17 -O2 -fPIC -fvisibility=hidden \
@@ -135,15 +136,7 @@ LLVM_LIBS := \
 	-lLLVMCFGuard -lLLVMCodeGen -lLLVMCodeGenTypes -lLLVMSelectionDAG \
 	-lLLVMGlobalISel -lLLVMAsmPrinter
 
-GLSLANG_LIBS := \
-	$(VK_ROOT)/lib/libglslang.a \
-	$(VK_ROOT)/lib/libglslang-default-resource-limits.a \
-	$(VK_ROOT)/lib/libSPIRV.a \
-	$(VK_ROOT)/lib/libMachineIndependent.a \
-	$(VK_ROOT)/lib/libGenericCodeGen.a \
-	$(VK_ROOT)/lib/libOSDependent.a
-
-LIBS := $(GLSLANG_LIBS) $(LLVM_LIBS) -lz -lc++ -lSystem
+LIBS := $(LLVM_LIBS) -lz -lc++ -lSystem
 
 .PHONY: all stage clean
 
@@ -171,13 +164,17 @@ $(OBJ_DIR)/indium_%.o: $(INDIUM)/src/indium/%.cpp $(GEN_DIR)/indium/record-id.hp
 	@mkdir -p $(OBJ_DIR)
 	$(TC)/clang++ $(INDIUM_CXXFLAGS) -c $< -o $@
 
-$(OBJ_DIR)/indium_bridge.o: $(CURDIR)/indium_bridge.cpp $(CURDIR)/eden_vkmetal.h $(CURDIR)/msl_to_indium.hpp
+$(OBJ_DIR)/indium_bridge.o: $(CURDIR)/indium_bridge.cpp $(CURDIR)/eden_vkmetal.h $(CURDIR)/msl_library.hpp
 	@mkdir -p $(OBJ_DIR)
 	$(TC)/clang++ $(BRIDGE_CXXFLAGS) -c $< -o $@
 
-$(OBJ_DIR)/msl_to_spirv.o: $(CURDIR)/msl_to_spirv.cpp $(CURDIR)/eden_vkmetal.h $(CURDIR)/msl_to_indium.hpp
+$(OBJ_DIR)/msl_library.o: $(CURDIR)/msl_library.cpp $(CURDIR)/msl_library.hpp $(MSLC)/include/mslc/mslc.h
 	@mkdir -p $(OBJ_DIR)
-	$(TC)/clang++ $(BRIDGE_CXXFLAGS) -c $< -o $@
+	$(TC)/clang++ $(BRIDGE_CXXFLAGS) -isystem $(LLVM_DIR)/include -isystem $(LLVM_SRC) -I$(MSLC)/include -c $< -o $@
+
+$(OBJ_DIR)/mslc/%.o: $(MSLC)/src/%.cpp $(MSLC_HDRS)
+	@mkdir -p $(@D)
+	$(TC)/clang++ $(COMMON_CXXFLAGS) -I$(MSLC)/include -I$(MSLC)/src -c $< -o $@
 
 $(TARGET): $(ALL_OBJS)
 	$(TC)/clang++ $(LDFLAGS) $(ALL_OBJS) $(LIBS) -o $@

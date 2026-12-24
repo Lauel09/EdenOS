@@ -6,7 +6,7 @@
  */
 
 #include "eden_vkmetal.h"
-#include "msl_to_indium.hpp"
+#include "msl_library.hpp"
 
 #include <indium/indium.hpp>
 #include <indium/translation-store.private.hpp>
@@ -167,10 +167,7 @@ struct eden_vkm_heap {
 };
 
 struct eden_vkm_library {
-    // Either a native Indium/Iridium .metallib library...
-    std::shared_ptr<Indium::Library> native_lib;
-    // ...or a map of entry-name -> per-entry Indium::Library (each with entry "main") from runtime MSL
-    std::unordered_map<std::string, std::shared_ptr<Indium::Library>> msl_libs;
+    std::shared_ptr<Indium::Library> lib;
     std::vector<std::string> func_names;
 };
 
@@ -579,8 +576,8 @@ eden_vkm_library_create_from_metallib(eden_vkm_device_t *dev,
             return nullptr;
         }
         auto *w = new eden_vkm_library();
-        w->native_lib = std::move(lib);
-        w->func_names = w->native_lib->functionNames();
+        w->lib = std::move(lib);
+        w->func_names = w->lib->functionNames();
         return w;
     } catch (const std::exception &e) {
         set_err(err_buf, err_cap, std::string("metallib translation error: ") + e.what());
@@ -592,34 +589,31 @@ eden_vkm_library_create_from_metallib(eden_vkm_device_t *dev,
 }
 
 eden_vkm_library_t *
-eden_vkm_library_create_from_source(eden_vkm_device_t *dev,
-                                    const char *source,
-                                    char *err_buf, size_t err_cap) {
+eden_vkm_library_create_from_source(eden_vkm_device_t *dev, const char *source,
+                                    const char *const *macro_names, const char *const *macro_values,
+                                    size_t macro_count, char *err_buf, size_t err_cap) {
     if (!dev || !dev->dev || !source) {
         set_err(err_buf, err_cap, "invalid MSL source");
         return nullptr;
     }
     try {
-        std::vector<EdenCompiledMslFunction> funcs;
+        std::vector<std::pair<std::string, std::string>> macros;
+        for (size_t i = 0; i < macro_count; ++i) macros.emplace_back(macro_names[i], macro_values[i]);
+        EdenMslLibrary compiled;
         std::string err;
-        if (!eden_msl_compile_source_to_indium(source, funcs, err)) {
+        if (!eden_msl_compile(source, macros, compiled, err)) {
             set_err(err_buf, err_cap, err);
             return nullptr;
         }
-        auto *w = new eden_vkm_library();
-        for (auto &cf : funcs) {
-            std::string ind_err;
-            auto lib = dev->dev->newLibrary(cf.spirv.data(),
-                                            cf.spirv.size() * sizeof(uint32_t),
-                                            cf.reflection, &ind_err);
-            if (!lib) {
-                delete w;
-                set_err(err_buf, err_cap, "Indium rejected compiled MSL function '" + cf.name + "': " + ind_err);
-                return nullptr;
-            }
-            w->func_names.push_back(cf.name);
-            w->msl_libs[cf.name] = std::move(lib);
+        auto lib = dev->dev->newLibrary(compiled.spirv.empty() ? nullptr : compiled.spirv.data(),
+                                        compiled.spirv.size(), compiled.reflection, &err);
+        if (!lib) {
+            set_err(err_buf, err_cap, "Indium rejected the compiled source: " + err);
+            return nullptr;
         }
+        auto *w = new eden_vkm_library();
+        w->lib = std::move(lib);
+        w->func_names = w->lib->functionNames();
         return w;
     } catch (const std::exception &e) {
         set_err(err_buf, err_cap, std::string("MSL compilation error: ") + e.what());
@@ -681,39 +675,32 @@ eden_vkm_library_new_function_with_constants(eden_vkm_library_t *lib, const char
     }
     try {
         std::shared_ptr<Indium::Function> fn;
-        if (lib->native_lib) {
-            Indium::FunctionConstantValues values;
-            for (size_t i = 0; i < count; ++i) {
-                const auto &c = constants[i];
-                Indium::FunctionConstantType scalar;
-                size_t size = 0, components = 0;
-                if (!c.bytes || !constant_type(c.type, scalar, size, components)) {
-                    set_err(err_buf, err_cap, std::string("function constant ") + (c.name ? c.name : std::to_string(c.index).c_str())
-                            + " has unsupported data type " + std::to_string(c.type));
-                    return nullptr;
-                }
-                std::vector<uint64_t> bits(components, 0);
-                for (size_t k = 0; k < components; ++k) {
-                    memcpy(&bits[k], static_cast<const uint8_t *>(c.bytes) + k * size, size);
-                    if (scalar == Indium::FunctionConstantType::Bool) bits[k] = bits[k] != 0;
-                }
-                if (components == 1) {
-                    c.name ? values.setValue(std::string(c.name), scalar, bits[0]) : values.setValue(c.index, scalar, bits[0]);
-                } else {
-                    c.name ? values.setVectorValue(std::string(c.name), scalar, bits) : values.setVectorValue(c.index, scalar, bits);
-                }
-            }
-            std::string message;
-            fn = count ? lib->native_lib->newFunction(name, values, &message) : lib->native_lib->newFunction(name);
-            if (!fn && !message.empty()) {
-                set_err(err_buf, err_cap, message);
+        Indium::FunctionConstantValues values;
+        for (size_t i = 0; i < count; ++i) {
+            const auto &c = constants[i];
+            Indium::FunctionConstantType scalar;
+            size_t size = 0, components = 0;
+            if (!c.bytes || !constant_type(c.type, scalar, size, components)) {
+                set_err(err_buf, err_cap, std::string("function constant ") + (c.name ? c.name : std::to_string(c.index).c_str())
+                        + " has unsupported data type " + std::to_string(c.type));
                 return nullptr;
             }
-        } else {
-            auto it = lib->msl_libs.find(name);
-            if (it != lib->msl_libs.end()) {
-                fn = it->second->newFunction("main");
+            std::vector<uint64_t> bits(components, 0);
+            for (size_t k = 0; k < components; ++k) {
+                memcpy(&bits[k], static_cast<const uint8_t *>(c.bytes) + k * size, size);
+                if (scalar == Indium::FunctionConstantType::Bool) bits[k] = bits[k] != 0;
             }
+            if (components == 1) {
+                c.name ? values.setValue(std::string(c.name), scalar, bits[0]) : values.setValue(c.index, scalar, bits[0]);
+            } else {
+                c.name ? values.setVectorValue(std::string(c.name), scalar, bits) : values.setVectorValue(c.index, scalar, bits);
+            }
+        }
+        std::string message;
+        fn = count ? lib->lib->newFunction(name, values, &message) : lib->lib->newFunction(name);
+        if (!fn && !message.empty()) {
+            set_err(err_buf, err_cap, message);
+            return nullptr;
         }
         if (!fn) {
             set_err(err_buf, err_cap, std::string("function '") + name + "' not found in library");

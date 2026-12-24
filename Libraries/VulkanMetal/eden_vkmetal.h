@@ -236,8 +236,9 @@ eden_vkm_texture_t *eden_vkm_heap_new_texture(eden_vkm_device_t *dev, eden_vkm_h
 eden_vkm_library_t  *eden_vkm_library_create_from_metallib(eden_vkm_device_t *dev,
                                                            const void *data, size_t len,
                                                            char *err_buf, size_t err_cap);
-eden_vkm_library_t  *eden_vkm_library_create_from_source(eden_vkm_device_t *dev,
-                                                         const char *source,
+eden_vkm_library_t  *eden_vkm_library_create_from_source(eden_vkm_device_t *dev, const char *source,
+                                                         const char *const *macro_names,
+                                                         const char *const *macro_values, size_t macro_count,
                                                          char *err_buf, size_t err_cap);
 void                 eden_vkm_library_destroy(eden_vkm_library_t *lib);
 size_t               eden_vkm_library_function_count(eden_vkm_library_t *lib);

@@ -28,7 +28,6 @@
 #include <string.h>
 
 #include "eden_vkmetal.h"
-#import "MTLShaderCompiler.h"
 
 /* ------------------------------------------------------------------------- */
 /* Helpers                                                                   */
@@ -965,9 +964,6 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 @public
     EdenMTLDevice *_device;
     eden_vkm_library_t *_vkm;
-    NSString *_source;
-    NSDictionary *_macros;
-    NSMutableArray *_lazyLibs;
 }
 @end
 
@@ -1417,8 +1413,6 @@ typedef struct EdenPendingReadback {
             const char *s = eden_vkm_library_function_name_at(_vkm, i);
             if (s) [arr addObject:[NSString stringWithUTF8String:s]];
         }
-    } else if (_source) {
-        return _EdenMSLListEntryFunctions(_source);
     }
     return arr;
 }
@@ -1450,47 +1444,10 @@ typedef struct EdenPendingReadback {
             f->_name = [name copy];
             return f;
         }
-        if (!_source) {
-            if (error) *error = eden_mtl_error(11, err);
-            return nil;
-        }
+        if (error) *error = eden_mtl_error(11, err);
+        return nil;
     }
-    if (_source && _device && _device->_vkm) {
-        NSString *norm = _EdenMSLNormalizeForFunction(_source, name, _macros, constantValues);
-        if (norm) {
-            char err[1024] = {0};
-            eden_vkm_library_t *sub = eden_vkm_library_create_from_source(_device->_vkm,
-                                                                          [norm UTF8String],
-                                                                          err, sizeof(err));
-            if (sub) {
-                char fnErr[256] = {0};
-                eden_vkm_function_t *fn = eden_vkm_library_new_function(sub, [name UTF8String],
-                                                                        fnErr, sizeof(fnErr));
-                if (fn) {
-                    if (!_lazyLibs) _lazyLibs = [[NSMutableArray alloc] init];
-                    [_lazyLibs addObject:[NSValue valueWithPointer:sub]];
-                    EdenMTLFunction *f = [[EdenMTLFunction alloc] init];
-                    f->_device = [_device retain];
-                    f->_library = [self retain];
-                    f->_vkm = fn;
-                    f->_name = [name copy];
-                    return f;
-                }
-                eden_vkm_library_destroy(sub);
-                if (error) *error = eden_mtl_error(11, fnErr);
-                return nil;
-            }
-            if (eden_mtl_trace()) {
-                fprintf(stderr, "[Metal.trace] lazy compile failed for %s: %s\n--- NORM MSL ---\n%s\n",
-                        [name UTF8String], err, [norm UTF8String]);
-            }
-            if (error) *error = eden_mtl_error(2, err);
-            return nil;
-        }
-    }
-    if (error) {
-        *error = eden_mtl_error(11, "function not found in library");
-    }
+    if (error) *error = eden_mtl_error(11, "function not found in library");
     return nil;
 }
 - (void)newFunctionWithName:(NSString *)name
@@ -1505,13 +1462,6 @@ typedef struct EdenPendingReadback {
 }
 - (void)dealloc {
     if (_vkm) eden_vkm_library_destroy(_vkm);
-    for (NSValue *v in _lazyLibs) {
-        eden_vkm_library_t *sub = (eden_vkm_library_t *)[v pointerValue];
-        if (sub) eden_vkm_library_destroy(sub);
-    }
-    [_lazyLibs release];
-    [_macros release];
-    [_source release];
     [_device release];
     [super dealloc];
 }
@@ -2443,31 +2393,30 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
             fprintf(stderr, "[Metal.trace] MSL SRC:\n%s\n[Metal.trace] END MSL\n", [source UTF8String]);
         }
     }
+    NSDictionary *macros = options.preprocessorMacros;
+    NSUInteger count = [macros count], n = 0;
+    const char **names = calloc(2 * count + 1, sizeof(*names)), **values = names ? names + count : NULL;
+    if (!names) {
+        if (error) *error = eden_mtl_error(5, "out of memory");
+        return nil;
+    }
+    for (NSString *name in macros) {
+        names[n] = [name UTF8String];
+        values[n++] = [[[macros objectForKey:name] description] UTF8String];
+    }
     char err[1024] = {0};
-    eden_vkm_library_t *lib = NULL;
-    if ([source length] < 16384 && !options.preprocessorMacros) {
-        lib = eden_vkm_library_create_from_source(_vkm, [source UTF8String], err, sizeof(err));
+    eden_vkm_library_t *lib = eden_vkm_library_create_from_source(_vkm, [source UTF8String], names, values, n,
+                                                                  err, sizeof(err));
+    free(names);
+    if (!lib) {
+        if (eden_mtl_trace()) fprintf(stderr, "[Metal.trace] newLibraryWithSource failed: %s\n", err);
+        if (error) *error = eden_mtl_error(2, err);
+        return nil;
     }
-    if (lib) {
-        EdenMTLLibrary *m = [[EdenMTLLibrary alloc] init];
-        m->_device = [self retain];
-        m->_vkm = lib;
-        m->_source = [source copy];
-        return m;
-    }
-    if (_EdenMSLHasEntryPoint(source)) {
-        if (eden_mtl_trace()) {
-            fprintf(stderr, "[Metal.trace] newLibraryWithSource -> lazy source-backed library\n");
-        }
-        EdenMTLLibrary *m = [[EdenMTLLibrary alloc] init];
-        m->_device = [self retain];
-        m->_vkm = NULL;
-        m->_source = [source copy];
-        m->_macros = options.preprocessorMacros ? [options.preprocessorMacros copy] : nil;
-        return m;
-    }
-    if (error) *error = eden_mtl_error(2, err[0] ? err : "invalid MSL source");
-    return nil;
+    EdenMTLLibrary *m = [[EdenMTLLibrary alloc] init];
+    m->_device = [self retain];
+    m->_vkm = lib;
+    return m;
 }
 
 - (id<MTLLibrary>)newLibraryWithBytes:(const void *)bytes length:(size_t)len error:(NSError **)error {
@@ -2489,7 +2438,7 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
         if (str) {
             memcpy(str, bytes, len);
             str[len] = '\0';
-            lib = eden_vkm_library_create_from_source(_vkm, str, err, sizeof(err));
+            lib = eden_vkm_library_create_from_source(_vkm, str, NULL, NULL, 0, err, sizeof(err));
             free(str);
         }
     }

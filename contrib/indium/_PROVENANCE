@@ -12,3 +12,4 @@ Notes: Built into libeden_vkmetal.dylib via Libraries/VulkanMetal/Makefile for b
        sample_mask, depth, stencil, point_size and clip_distance outputs, bool varyings, argument buffers of
        pointers; any other output kind is an error. LLVM 17 name of the switch lowering pass.
        Casts between pointer types go through a uvec2 (SwiftShader has no direct cast).
+       Function validation accepts argument buffers whose pointers are read from memory (mslc output).
