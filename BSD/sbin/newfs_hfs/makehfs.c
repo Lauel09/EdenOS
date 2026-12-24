@@ -76,7 +76,12 @@ enum {
 
 #else // !TARGET_OS_IPHONE
 
+/* hfs_macos_defs.h (-include) already declares these two; rename the other pair. */
+#define kTextEncodingMacRoman    kCSTextEncodingMacRoman
+#define kTextEncodingMacJapanese kCSTextEncodingMacJapanese
 #include <CoreServices/CoreServices.h>
+#undef kTextEncodingMacRoman
+#undef kTextEncodingMacJapanese
 
 #endif // !TARGET_OS_IPHONE
 
