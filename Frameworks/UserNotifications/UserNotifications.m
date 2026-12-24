@@ -7,6 +7,7 @@
 
 #import "UserNotifications.h"
 #include <dispatch/dispatch.h>
+#include <math.h>
 #include <pthread.h>
 #include <string.h>
 #include <xpc/xpc.h>
@@ -22,6 +23,12 @@ NSString *const UNNotificationAttachmentOptionsThumbnailTimeKey = @"thumbnailTim
 
 static const char *const kUserNotedService = "com.apple.usernoted.client";
 
+static BOOL unObjEqual(id a, id b) {
+    if (a == b) return YES;
+    if (!a || !b) return NO;
+    return [a isEqual:b];
+}
+
 /* -------------------------------------------------------------------------- */
 /* UNNotificationAttachment                                                   */
 /* -------------------------------------------------------------------------- */
@@ -33,24 +40,16 @@ static unsigned long long unAttachmentMaxSizeForType(NSString *uti) {
     static const unsigned long long kImageMax = 10ULL * 1024ULL * 1024ULL;
     static const unsigned long long kMovieMax = 50ULL * 1024ULL * 1024ULL;
 
-    if ([uti isEqualToString:@"public.aiff-audio"] ||
-        [uti isEqualToString:@"public.aifc-audio"] ||
-        [uti isEqualToString:@"com.microsoft.waveform-audio"] ||
-        [uti isEqualToString:@"public.mp3"] ||
-        [uti isEqualToString:@"public.mpeg-4-audio"] ||
-        [uti isEqualToString:@"public.audio"]) {
+    if ([uti isEqualToString:@"public.aiff-audio"] || [uti isEqualToString:@"public.aifc-audio"] ||
+        [uti isEqualToString:@"com.microsoft.waveform-audio"] || [uti isEqualToString:@"public.mp3"] ||
+        [uti isEqualToString:@"public.mpeg-4-audio"] || [uti isEqualToString:@"public.audio"]) {
         return kAudioMax;
     }
-    if ([uti isEqualToString:@"public.mpeg"] ||
-        [uti isEqualToString:@"public.mpeg-2-video"] ||
-        [uti isEqualToString:@"public.mpeg-4"] ||
-        [uti isEqualToString:@"public.avi"] ||
-        [uti isEqualToString:@"com.apple.quicktime-movie"] ||
-        [uti isEqualToString:@"com.apple.m4v-video"] ||
-        [uti isEqualToString:@"public.3gpp"] ||
-        [uti isEqualToString:@"public.3gpp2"] ||
-        [uti isEqualToString:@"public.movie"] ||
-        [uti isEqualToString:@"public.audiovisual-content"]) {
+    if ([uti isEqualToString:@"public.mpeg"] || [uti isEqualToString:@"public.mpeg-2-video"] ||
+        [uti isEqualToString:@"public.mpeg-4"] || [uti isEqualToString:@"public.avi"] ||
+        [uti isEqualToString:@"com.apple.quicktime-movie"] || [uti isEqualToString:@"com.apple.m4v-video"] ||
+        [uti isEqualToString:@"public.3gpp"] || [uti isEqualToString:@"public.3gpp2"] ||
+        [uti isEqualToString:@"public.movie"] || [uti isEqualToString:@"public.audiovisual-content"]) {
         return kMovieMax;
     }
     return kImageMax;
@@ -61,38 +60,19 @@ static BOOL unIsSupportedAttachmentUTI(NSString *uti) {
     static NSSet *supported = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        supported = [[NSSet alloc] initWithObjects:
-            /* Images */
-            @"public.png",
-            @"public.jpeg",
-            @"public.jpeg-2000",
-            @"com.compuserve.gif",
-            @"public.tiff",
-            @"public.heic",
-            @"public.heif",
-            @"org.webmproject.webp",
-            @"com.microsoft.bmp",
-            @"com.apple.icns",
-            @"public.image",
-            /* Audio */
-            @"public.aiff-audio",
-            @"public.aifc-audio",
-            @"com.microsoft.waveform-audio",
-            @"public.mp3",
-            @"public.mpeg-4-audio",
-            @"public.audio",
-            /* Video / Movie */
-            @"public.mpeg",
-            @"public.mpeg-2-video",
-            @"public.mpeg-4",
-            @"public.avi",
-            @"com.apple.quicktime-movie",
-            @"com.apple.m4v-video",
-            @"public.3gpp",
-            @"public.3gpp2",
-            @"public.movie",
-            @"public.audiovisual-content",
-            nil];
+        supported = [[NSSet alloc]
+            initWithObjects:
+                /* Images */
+                @"public.png", @"public.jpeg", @"public.jpeg-2000", @"com.compuserve.gif", @"public.tiff",
+                @"public.heic", @"public.heif", @"org.webmproject.webp", @"com.microsoft.bmp", @"com.apple.icns",
+                @"public.image",
+                /* Audio */
+                @"public.aiff-audio", @"public.aifc-audio", @"com.microsoft.waveform-audio", @"public.mp3",
+                @"public.mpeg-4-audio", @"public.audio",
+                /* Video / Movie */
+                @"public.mpeg", @"public.mpeg-2-video", @"public.mpeg-4", @"public.avi", @"com.apple.quicktime-movie",
+                @"com.apple.m4v-video", @"public.3gpp", @"public.3gpp2", @"public.movie", @"public.audiovisual-content",
+                nil];
     });
     return [supported containsObject:uti];
 }
@@ -103,49 +83,29 @@ static NSString *unAttachmentUTIForExtension(NSString *ext) {
     static NSDictionary *extMap = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        extMap = [[NSDictionary alloc] initWithObjectsAndKeys:
-            /* Images */
-            @"public.png", @"png",
-            @"public.jpeg", @"jpg",
-            @"public.jpeg", @"jpeg",
-            @"public.jpeg-2000", @"jp2",
-            @"com.compuserve.gif", @"gif",
-            @"public.tiff", @"tif",
-            @"public.tiff", @"tiff",
-            @"public.heic", @"heic",
-            @"public.heif", @"heif",
-            @"org.webmproject.webp", @"webp",
-            @"com.microsoft.bmp", @"bmp",
-            @"com.apple.icns", @"icns",
-            /* Audio */
-            @"public.aiff-audio", @"aif",
-            @"public.aiff-audio", @"aiff",
-            @"public.aifc-audio", @"aifc",
-            @"com.microsoft.waveform-audio", @"wav",
-            @"com.microsoft.waveform-audio", @"wave",
-            @"public.mp3", @"mp3",
-            @"public.mpeg-4-audio", @"m4a",
-            /* Video */
-            @"public.mpeg", @"mpg",
-            @"public.mpeg", @"mpeg",
-            @"public.mpeg", @"mp2",
-            @"public.mpeg-2-video", @"m2v",
-            @"public.mpeg-4", @"mp4",
-            @"com.apple.m4v-video", @"m4v",
-            @"com.apple.quicktime-movie", @"mov",
-            @"com.apple.quicktime-movie", @"qt",
-            @"public.avi", @"avi",
-            @"public.3gpp", @"3gp",
-            @"public.3gpp2", @"3g2",
-            nil];
+        extMap = [[NSDictionary alloc]
+            initWithObjectsAndKeys:
+                /* Images */
+                @"public.png", @"png", @"public.jpeg", @"jpg", @"public.jpeg", @"jpeg", @"public.jpeg-2000", @"jp2",
+                @"com.compuserve.gif", @"gif", @"public.tiff", @"tif", @"public.tiff", @"tiff", @"public.heic", @"heic",
+                @"public.heif", @"heif", @"org.webmproject.webp", @"webp", @"com.microsoft.bmp", @"bmp",
+                @"com.apple.icns", @"icns",
+                /* Audio */
+                @"public.aiff-audio", @"aif", @"public.aiff-audio", @"aiff", @"public.aifc-audio", @"aifc",
+                @"com.microsoft.waveform-audio", @"wav", @"com.microsoft.waveform-audio", @"wave", @"public.mp3",
+                @"mp3", @"public.mpeg-4-audio", @"m4a",
+                /* Video */
+                @"public.mpeg", @"mpg", @"public.mpeg", @"mpeg", @"public.mpeg", @"mp2", @"public.mpeg-2-video", @"m2v",
+                @"public.mpeg-4", @"mp4", @"com.apple.m4v-video", @"m4v", @"com.apple.quicktime-movie", @"mov",
+                @"com.apple.quicktime-movie", @"qt", @"public.avi", @"avi", @"public.3gpp", @"3gp", @"public.3gpp2",
+                @"3g2", nil];
     });
     return [extMap objectForKey:lower];
 }
 
 static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
-    NSDictionary *info = description
-        ? [NSDictionary dictionaryWithObject:description forKey:NSLocalizedDescriptionKey]
-        : nil;
+    NSDictionary *info = description ? [NSDictionary dictionaryWithObject:description forKey:NSLocalizedDescriptionKey]
+                                     : nil;
     return [NSError errorWithDomain:UNErrorDomain code:code userInfo:info];
 }
 
@@ -175,22 +135,10 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 + (nullable instancetype)attachmentWithIdentifier:(NSString *)identifier
                                               URL:(NSURL *)URL
                                           options:(nullable NSDictionary *)options
-                                            error:(NSError * _Nullable * _Nullable)error {
-    if (!URL || ![URL isFileURL]) {
+                                            error:(NSError *_Nullable *_Nullable)error {
+    if (!URL) {
         if (error) {
-            *error = unAttachmentError(UNErrorCodeAttachmentInvalidURL,
-                                       @"Invalid attachment file URL");
-        }
-        return nil;
-    }
-
-    NSString *path = [URL path];
-    BOOL isDir = NO;
-    if (!path || [path length] == 0 ||
-        ![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] || isDir) {
-        if (error) {
-            *error = unAttachmentError(UNErrorCodeAttachmentInvalidURL,
-                                       @"Attachment file does not exist");
+            *error = unAttachmentError(UNErrorCodeAttachmentInvalidURL, @"Invalid attachment file URL");
         }
         return nil;
     }
@@ -202,8 +150,7 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
             resolvedType = (NSString *)hintObj;
         } else {
             if (error) {
-                *error = unAttachmentError(UNErrorCodeAttachmentUnrecognizedType,
-                                           @"Unrecognized attachment file type");
+                *error = unAttachmentError(UNErrorCodeAttachmentUnrecognizedType, @"Unrecognized attachment file type");
             }
             return nil;
         }
@@ -211,29 +158,30 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
         resolvedType = unAttachmentUTIForExtension([URL pathExtension]);
         if (!resolvedType) {
             if (error) {
-                *error = unAttachmentError(UNErrorCodeAttachmentUnrecognizedType,
-                                           @"Unrecognized attachment file type");
+                *error = unAttachmentError(UNErrorCodeAttachmentUnrecognizedType, @"Unrecognized attachment file type");
             }
             return nil;
         }
     }
 
-    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
-    if (attrs) {
-        unsigned long long fileSize = [attrs fileSize];
-        unsigned long long maxSize = unAttachmentMaxSizeForType(resolvedType);
-        if (fileSize > maxSize) {
-            if (error) {
-                *error = unAttachmentError(UNErrorCodeAttachmentInvalidFileSize,
-                                           @"Invalid attachment file size");
+    if ([URL isFileURL]) {
+        NSString *path = [URL path];
+        NSDictionary *attrs = (path && [path length] > 0)
+                                  ? [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL]
+                                  : nil;
+        if (attrs) {
+            unsigned long long fileSize = [attrs fileSize];
+            unsigned long long maxSize = unAttachmentMaxSizeForType(resolvedType);
+            if (fileSize > maxSize) {
+                if (error) {
+                    *error = unAttachmentError(UNErrorCodeAttachmentInvalidFileSize, @"Invalid attachment file size");
+                }
+                return nil;
             }
-            return nil;
         }
     }
 
-    NSString *resolvedID = (identifier && [identifier length] > 0)
-        ? identifier
-        : [[NSUUID UUID] UUIDString];
+    NSString *resolvedID = identifier ? identifier : [[NSUUID UUID] UUIDString];
 
     UNNotificationAttachment *att = [[self alloc] _initWithIdentifier:resolvedID
                                                                   URL:URL
@@ -243,10 +191,7 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    return [[[self class] allocWithZone:zone] _initWithIdentifier:_identifier
-                                                              URL:_URL
-                                                             type:_type
-                                                          options:_options];
+    return [[[self class] allocWithZone:zone] _initWithIdentifier:_identifier URL:_URL type:_type options:_options];
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
@@ -285,10 +230,8 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     if (self == object) return YES;
     if (![object isKindOfClass:[UNNotificationAttachment class]]) return NO;
     UNNotificationAttachment *other = (UNNotificationAttachment *)object;
-    BOOL idEq = (_identifier == other->_identifier) || [_identifier isEqualToString:other->_identifier];
-    BOOL urlEq = (_URL == other->_URL) || [_URL isEqual:other->_URL];
-    BOOL typeEq = (_type == other->_type) || [_type isEqualToString:other->_type];
-    return idEq && urlEq && typeEq;
+    return unObjEqual(_identifier, other->_identifier) && unObjEqual(_URL, other->_URL) &&
+           unObjEqual(_type, other->_type);
 }
 
 - (NSUInteger)hash {
@@ -310,6 +253,8 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 
 @implementation UNNotificationSound {
     NSString *_name;
+    BOOL _critical;
+    float _volume;
 }
 @synthesize name = _name;
 
@@ -317,24 +262,48 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     return YES;
 }
 
-+ (instancetype)defaultSound {
-    return [self soundNamed:@"default"];
+- (instancetype)_initWithName:(NSString *)name critical:(BOOL)critical volume:(float)volume {
+    self = [super init];
+    if (self) {
+        _name = [name copy] ?: [@"default" copy];
+        _critical = critical;
+        _volume = volume;
+    }
+    return self;
 }
 
-+ (instancetype)soundNamed:(NSString *)name {
-    UNNotificationSound *s = [[self alloc] init];
-    s->_name = [name copy] ?: [@"default" copy];
-    return [s autorelease];
++ (instancetype)defaultSound {
+    return [[[self alloc] _initWithName:@"default" critical:NO volume:1.0f] autorelease];
+}
+
++ (instancetype)defaultCriticalSound {
+    return [[[self alloc] _initWithName:@"default" critical:YES volume:1.0f] autorelease];
+}
+
++ (instancetype)defaultCriticalSoundWithAudioVolume:(float)volume {
+    return [[[self alloc] _initWithName:@"default" critical:YES volume:volume] autorelease];
+}
+
++ (instancetype)soundNamed:(UNNotificationSoundName)name {
+    return [[[self alloc] _initWithName:name critical:NO volume:1.0f] autorelease];
+}
+
++ (instancetype)criticalSoundNamed:(UNNotificationSoundName)name {
+    return [[[self alloc] _initWithName:name critical:YES volume:1.0f] autorelease];
+}
+
++ (instancetype)criticalSoundNamed:(UNNotificationSoundName)name withAudioVolume:(float)volume {
+    return [[[self alloc] _initWithName:name critical:YES volume:volume] autorelease];
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    UNNotificationSound *c = [[[self class] allocWithZone:zone] init];
-    c->_name = [_name copy];
-    return c;
+    return [[[self class] allocWithZone:zone] _initWithName:_name critical:_critical volume:_volume];
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeObject:_name forKey:@"name"];
+    [coder encodeBool:_critical forKey:@"critical"];
+    [coder encodeFloat:_volume forKey:@"volume"];
 }
 
 - (nullable instancetype)initWithCoder:(NSCoder *)coder {
@@ -342,8 +311,21 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     if (self) {
         NSString *n = [coder decodeObjectOfClass:[NSString class] forKey:@"name"];
         _name = [n copy] ?: [@"default" copy];
+        _critical = [coder decodeBoolForKey:@"critical"];
+        _volume = [coder containsValueForKey:@"volume"] ? [coder decodeFloatForKey:@"volume"] : 1.0f;
     }
     return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNNotificationSound class]]) return NO;
+    UNNotificationSound *other = (UNNotificationSound *)object;
+    return unObjEqual(_name, other->_name) && _critical == other->_critical && fabsf(_volume - other->_volume) < 1e-6f;
+}
+
+- (NSUInteger)hash {
+    return [_name hash] ^ (_critical ? 0x55AA55AAUL : 0UL) ^ (NSUInteger)llroundf(_volume * 1000.0f);
 }
 
 - (void)dealloc {
@@ -368,6 +350,9 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 @synthesize categoryIdentifier = _categoryIdentifier;
 @synthesize threadIdentifier = _threadIdentifier;
 @synthesize targetContentIdentifier = _targetContentIdentifier;
+@synthesize interruptionLevel = _interruptionLevel;
+@synthesize relevanceScore = _relevanceScore;
+@synthesize filterCriteria = _filterCriteria;
 
 + (BOOL)supportsSecureCoding {
     return YES;
@@ -377,29 +362,47 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     self = [super init];
     if (self) {
         _attachments = [[NSArray alloc] init];
-        _title = [@"" copy];
-        _subtitle = [@"" copy];
-        _body = [@"" copy];
+        _title = nil;
+        _subtitle = nil;
+        _body = nil;
         _launchImageName = [@"" copy];
         _userInfo = [[NSDictionary alloc] init];
         _categoryIdentifier = [@"" copy];
         _threadIdentifier = [@"" copy];
+        _interruptionLevel = UNNotificationInterruptionLevelActive;
+        _relevanceScore = 0.0;
+        _filterCriteria = nil;
     }
     return self;
 }
 
 - (void)_copyFieldsTo:(UNNotificationContent *)dst {
-    [dst->_attachments release]; dst->_attachments = [_attachments copy];
-    [dst->_title release]; dst->_title = [_title copy];
-    [dst->_subtitle release]; dst->_subtitle = [_subtitle copy];
-    [dst->_body release]; dst->_body = [_body copy];
-    [dst->_badge release]; dst->_badge = [_badge copy];
-    [dst->_sound release]; dst->_sound = [_sound copy];
-    [dst->_launchImageName release]; dst->_launchImageName = [_launchImageName copy];
-    [dst->_userInfo release]; dst->_userInfo = [_userInfo copy];
-    [dst->_categoryIdentifier release]; dst->_categoryIdentifier = [_categoryIdentifier copy];
-    [dst->_threadIdentifier release]; dst->_threadIdentifier = [_threadIdentifier copy];
-    [dst->_targetContentIdentifier release]; dst->_targetContentIdentifier = [_targetContentIdentifier copy];
+    [dst->_attachments release];
+    dst->_attachments = [_attachments copy];
+    [dst->_title release];
+    dst->_title = [_title copy];
+    [dst->_subtitle release];
+    dst->_subtitle = [_subtitle copy];
+    [dst->_body release];
+    dst->_body = [_body copy];
+    [dst->_badge release];
+    dst->_badge = [_badge copy];
+    [dst->_sound release];
+    dst->_sound = [_sound copy];
+    [dst->_launchImageName release];
+    dst->_launchImageName = [_launchImageName copy];
+    [dst->_userInfo release];
+    dst->_userInfo = [_userInfo copy];
+    [dst->_categoryIdentifier release];
+    dst->_categoryIdentifier = [_categoryIdentifier copy];
+    [dst->_threadIdentifier release];
+    dst->_threadIdentifier = [_threadIdentifier copy];
+    [dst->_targetContentIdentifier release];
+    dst->_targetContentIdentifier = [_targetContentIdentifier copy];
+    dst->_interruptionLevel = _interruptionLevel;
+    dst->_relevanceScore = _relevanceScore;
+    [dst->_filterCriteria release];
+    dst->_filterCriteria = [_filterCriteria copy];
 }
 
 - (id)copyWithZone:(NSZone *)zone {
@@ -426,6 +429,9 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     [coder encodeObject:_categoryIdentifier forKey:@"categoryIdentifier"];
     [coder encodeObject:_threadIdentifier forKey:@"threadIdentifier"];
     [coder encodeObject:_targetContentIdentifier forKey:@"targetContentIdentifier"];
+    [coder encodeInteger:(NSInteger)_interruptionLevel forKey:@"interruptionLevel"];
+    [coder encodeDouble:_relevanceScore forKey:@"relevanceScore"];
+    [coder encodeObject:_filterCriteria forKey:@"filterCriteria"];
 }
 
 - (nullable instancetype)initWithCoder:(NSCoder *)coder {
@@ -434,21 +440,48 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
         NSSet *attClasses = [NSSet setWithObjects:[NSArray class], [UNNotificationAttachment class], nil];
         NSArray *atts = [coder decodeObjectOfClasses:attClasses forKey:@"attachments"];
         _attachments = [atts copy] ?: [[NSArray alloc] init];
-        _title = [[coder decodeObjectOfClass:[NSString class] forKey:@"title"] copy] ?: [@"" copy];
-        _subtitle = [[coder decodeObjectOfClass:[NSString class] forKey:@"subtitle"] copy] ?: [@"" copy];
-        _body = [[coder decodeObjectOfClass:[NSString class] forKey:@"body"] copy] ?: [@"" copy];
+        _title = [[coder decodeObjectOfClass:[NSString class] forKey:@"title"] copy];
+        _subtitle = [[coder decodeObjectOfClass:[NSString class] forKey:@"subtitle"] copy];
+        _body = [[coder decodeObjectOfClass:[NSString class] forKey:@"body"] copy];
         _badge = [[coder decodeObjectOfClass:[NSNumber class] forKey:@"badge"] copy];
         _sound = [[coder decodeObjectOfClass:[UNNotificationSound class] forKey:@"sound"] copy];
         _launchImageName = [[coder decodeObjectOfClass:[NSString class] forKey:@"launchImageName"] copy] ?: [@"" copy];
         NSSet *uiClasses = [NSSet setWithObjects:[NSDictionary class], [NSArray class], [NSString class],
                                                  [NSNumber class], [NSData class], [NSDate class], nil];
         NSDictionary *ui = [coder decodeObjectOfClasses:uiClasses forKey:@"userInfo"];
-        _userInfo = [ui copy] ?: [[NSDictionary alloc] init];
-        _categoryIdentifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"categoryIdentifier"] copy] ?: [@"" copy];
+        _userInfo = [ui copy];
+        _categoryIdentifier =
+            [[coder decodeObjectOfClass:[NSString class] forKey:@"categoryIdentifier"] copy] ?: [@"" copy];
         _threadIdentifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"threadIdentifier"] copy] ?: [@"" copy];
         _targetContentIdentifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"targetContentIdentifier"] copy];
+        _interruptionLevel = [coder containsValueForKey:@"interruptionLevel"]
+                                 ? (UNNotificationInterruptionLevel)[coder decodeIntegerForKey:@"interruptionLevel"]
+                                 : UNNotificationInterruptionLevelActive;
+        _relevanceScore = [coder decodeDoubleForKey:@"relevanceScore"];
+        _filterCriteria = [[coder decodeObjectOfClass:[NSString class] forKey:@"filterCriteria"] copy];
     }
     return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNNotificationContent class]]) return NO;
+    UNNotificationContent *other = (UNNotificationContent *)object;
+    return unObjEqual(_attachments, other->_attachments) && unObjEqual(_title, other->_title) &&
+           unObjEqual(_subtitle, other->_subtitle) && unObjEqual(_body, other->_body) &&
+           unObjEqual(_badge, other->_badge) && unObjEqual(_sound, other->_sound) &&
+           unObjEqual(_launchImageName, other->_launchImageName) && unObjEqual(_userInfo, other->_userInfo) &&
+           unObjEqual(_categoryIdentifier, other->_categoryIdentifier) &&
+           unObjEqual(_threadIdentifier, other->_threadIdentifier) &&
+           unObjEqual(_targetContentIdentifier, other->_targetContentIdentifier) &&
+           _interruptionLevel == other->_interruptionLevel &&
+           fabs(_relevanceScore - other->_relevanceScore) < 1e-9 &&
+           unObjEqual(_filterCriteria, other->_filterCriteria);
+}
+
+- (NSUInteger)hash {
+    return [_title hash] ^ [_subtitle hash] ^ [_body hash] ^ [_categoryIdentifier hash] ^ [_threadIdentifier hash] ^
+           [_badge hash] ^ [_sound hash] ^ (NSUInteger)_interruptionLevel;
 }
 
 - (void)dealloc {
@@ -463,22 +496,90 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     [_categoryIdentifier release];
     [_threadIdentifier release];
     [_targetContentIdentifier release];
+    [_filterCriteria release];
     [super dealloc];
 }
 @end
 
 @implementation UNMutableNotificationContent
-- (void)setAttachments:(NSArray<UNNotificationAttachment *> *)v { if (_attachments != v) { [_attachments release]; _attachments = [v copy] ?: [[NSArray alloc] init]; } }
-- (void)setTitle:(NSString *)v { if (_title != v) { [_title release]; _title = [v copy] ?: [@"" copy]; } }
-- (void)setSubtitle:(NSString *)v { if (_subtitle != v) { [_subtitle release]; _subtitle = [v copy] ?: [@"" copy]; } }
-- (void)setBody:(NSString *)v { if (_body != v) { [_body release]; _body = [v copy] ?: [@"" copy]; } }
-- (void)setBadge:(NSNumber *)v { if (_badge != v) { [_badge release]; _badge = [v copy]; } }
-- (void)setSound:(UNNotificationSound *)v { if (_sound != v) { [_sound release]; _sound = [v copy]; } }
-- (void)setLaunchImageName:(NSString *)v { if (_launchImageName != v) { [_launchImageName release]; _launchImageName = [v copy] ?: [@"" copy]; } }
-- (void)setUserInfo:(NSDictionary *)v { if (_userInfo != v) { [_userInfo release]; _userInfo = [v copy] ?: [[NSDictionary alloc] init]; } }
-- (void)setCategoryIdentifier:(NSString *)v { if (_categoryIdentifier != v) { [_categoryIdentifier release]; _categoryIdentifier = [v copy] ?: [@"" copy]; } }
-- (void)setThreadIdentifier:(NSString *)v { if (_threadIdentifier != v) { [_threadIdentifier release]; _threadIdentifier = [v copy] ?: [@"" copy]; } }
-- (void)setTargetContentIdentifier:(NSString *)v { if (_targetContentIdentifier != v) { [_targetContentIdentifier release]; _targetContentIdentifier = [v copy]; } }
+- (void)setAttachments:(NSArray<UNNotificationAttachment *> *)v {
+    if (_attachments != v) {
+        [_attachments release];
+        _attachments = [v copy] ?: [[NSArray alloc] init];
+    }
+}
+- (void)setTitle:(NSString *)v {
+    if (_title != v) {
+        [_title release];
+        _title = [v copy];
+    }
+}
+- (void)setSubtitle:(NSString *)v {
+    if (_subtitle != v) {
+        [_subtitle release];
+        _subtitle = [v copy];
+    }
+}
+- (void)setBody:(NSString *)v {
+    if (_body != v) {
+        [_body release];
+        _body = [v copy];
+    }
+}
+- (void)setBadge:(NSNumber *)v {
+    if (_badge != v) {
+        [_badge release];
+        _badge = [v copy];
+    }
+}
+- (void)setSound:(UNNotificationSound *)v {
+    if (_sound != v) {
+        [_sound release];
+        _sound = [v copy];
+    }
+}
+- (void)setLaunchImageName:(NSString *)v {
+    if (_launchImageName != v) {
+        [_launchImageName release];
+        _launchImageName = [v copy] ?: [@"" copy];
+    }
+}
+- (void)setUserInfo:(NSDictionary *)v {
+    if (_userInfo != v) {
+        [_userInfo release];
+        _userInfo = [v copy];
+    }
+}
+- (void)setCategoryIdentifier:(NSString *)v {
+    if (_categoryIdentifier != v) {
+        [_categoryIdentifier release];
+        _categoryIdentifier = [v copy] ?: [@"" copy];
+    }
+}
+- (void)setThreadIdentifier:(NSString *)v {
+    if (_threadIdentifier != v) {
+        [_threadIdentifier release];
+        _threadIdentifier = [v copy] ?: [@"" copy];
+    }
+}
+- (void)setTargetContentIdentifier:(NSString *)v {
+    if (_targetContentIdentifier != v) {
+        [_targetContentIdentifier release];
+        _targetContentIdentifier = [v copy];
+    }
+}
+- (void)setInterruptionLevel:(UNNotificationInterruptionLevel)v {
+    _interruptionLevel = v;
+}
+- (void)setRelevanceScore:(double)v {
+    _relevanceScore = v;
+}
+- (void)setFilterCriteria:(NSString *)v {
+    if (_filterCriteria != v) {
+        [_filterCriteria release];
+        _filterCriteria = [v copy];
+    }
+}
 @end
 
 /* -------------------------------------------------------------------------- */
@@ -487,19 +588,61 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 
 @implementation UNNotificationTrigger
 @synthesize repeats = _repeats;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
 - (id)copyWithZone:(NSZone *)zone {
     UNNotificationTrigger *t = [[[self class] allocWithZone:zone] init];
     t->_repeats = _repeats;
     return t;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeBool:_repeats forKey:@"repeats"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _repeats = [coder decodeBoolForKey:@"repeats"];
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNNotificationTrigger class]]) return NO;
+    UNNotificationTrigger *other = (UNNotificationTrigger *)object;
+    return _repeats == other->_repeats;
+}
+
+- (NSUInteger)hash {
+    return _repeats ? 1 : 0;
 }
 @end
 
 @implementation UNTimeIntervalNotificationTrigger
 @synthesize timeInterval = _timeInterval;
 
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
 + (instancetype)triggerWithTimeInterval:(NSTimeInterval)timeInterval repeats:(BOOL)repeats {
+    if (!(timeInterval > 0.0)) {
+        @throw [NSException exceptionWithName:NSInternalInconsistencyException
+                                       reason:@"time interval must be greater than 0"
+                                     userInfo:nil];
+    }
+    if (repeats && timeInterval < 60.0) {
+        @throw [NSException exceptionWithName:NSInternalInconsistencyException
+                                       reason:@"time interval must be at least 60 if repeating"
+                                     userInfo:nil];
+    }
     UNTimeIntervalNotificationTrigger *t = [[self alloc] init];
-    t->_timeInterval = timeInterval > 0.0 ? timeInterval : 0.01;
+    t->_timeInterval = timeInterval;
     t->_repeats = repeats;
     t->_createdAt = [[NSDate date] retain];
     return [t autorelease];
@@ -517,36 +660,159 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     return t;
 }
 
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    [coder encodeDouble:_timeInterval forKey:@"timeInterval"];
+    [coder encodeObject:_createdAt forKey:@"createdAt"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self) {
+        _timeInterval = [coder decodeDoubleForKey:@"timeInterval"];
+        _createdAt = [[coder decodeObjectOfClass:[NSDate class] forKey:@"createdAt"] copy] ?: [[NSDate date] retain];
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNTimeIntervalNotificationTrigger class]]) return NO;
+    UNTimeIntervalNotificationTrigger *other = (UNTimeIntervalNotificationTrigger *)object;
+    return [super isEqual:object] && fabs(_timeInterval - other->_timeInterval) < 1e-9;
+}
+
+- (NSUInteger)hash {
+    return [super hash] ^ (NSUInteger)llround(_timeInterval * 1000.0);
+}
+
 - (void)dealloc {
     [_createdAt release];
     [super dealloc];
 }
 @end
 
+static NSDateComponents *unCopyDateComponents(NSDateComponents *src) {
+    if (!src) return nil;
+    if ([src respondsToSelector:@selector(copyWithZone:)]) {
+        return [src copy];
+    }
+    NSDateComponents *dst = [[NSDateComponents alloc] init];
+    [dst setEra:[src era]];
+    [dst setYear:[src year]];
+    [dst setMonth:[src month]];
+    [dst setDay:[src day]];
+    [dst setHour:[src hour]];
+    [dst setMinute:[src minute]];
+    [dst setSecond:[src second]];
+    [dst setWeekday:[src weekday]];
+    [dst setWeekdayOrdinal:[src weekdayOrdinal]];
+    return dst;
+}
+
+static BOOL unDateComponentsEqual(NSDateComponents *a, NSDateComponents *b) {
+    if (a == b) return YES;
+    if (!a || !b) return NO;
+    return [a era] == [b era] && [a year] == [b year] && [a month] == [b month] && [a day] == [b day] &&
+           [a hour] == [b hour] && [a minute] == [b minute] && [a second] == [b second] &&
+           [a weekday] == [b weekday] && [a weekdayOrdinal] == [b weekdayOrdinal];
+}
+
+static NSUInteger unDateComponentsHash(NSDateComponents *c) {
+    if (!c) return 0;
+    return (NSUInteger)[c year] ^ ((NSUInteger)[c month] << 4) ^ ((NSUInteger)[c day] << 8) ^
+           ((NSUInteger)[c hour] << 12) ^ ((NSUInteger)[c minute] << 16) ^ ((NSUInteger)[c second] << 20);
+}
+
 @implementation UNCalendarNotificationTrigger
 @synthesize dateComponents = _dateComponents;
 
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
 + (instancetype)triggerWithDateMatchingComponents:(NSDateComponents *)dateComponents repeats:(BOOL)repeats {
     UNCalendarNotificationTrigger *t = [[self alloc] init];
-    t->_dateComponents = [dateComponents copy];
+    t->_dateComponents = unCopyDateComponents(dateComponents);
     t->_repeats = repeats;
     return [t autorelease];
 }
 
 - (NSDate *)nextTriggerDate {
     NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *now = [NSDate date];
     if (cal && _dateComponents) {
+        if ([cal respondsToSelector:@selector(nextDateAfterDate:matchingComponents:options:)]) {
+            NSDate *next = [cal nextDateAfterDate:now
+                               matchingComponents:_dateComponents
+                                          options:NSCalendarMatchNextTime];
+            if (next) return next;
+        }
         NSDate *d = [cal dateFromComponents:_dateComponents];
-        if (d) return d;
+        if (d && [d timeIntervalSinceDate:now] > 0.0) {
+            return d;
+        }
     }
     return [NSDate dateWithTimeIntervalSinceNow:60.0];
 }
 
 - (id)copyWithZone:(NSZone *)zone {
     UNCalendarNotificationTrigger *t = [[[self class] allocWithZone:zone] init];
-    t->_dateComponents = [_dateComponents copy];
+    t->_dateComponents = unCopyDateComponents(_dateComponents);
     t->_repeats = _repeats;
     return t;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (_dateComponents && [_dateComponents respondsToSelector:@selector(encodeWithCoder:)]) {
+        [coder encodeObject:_dateComponents forKey:@"dateComponents"];
+    } else if (_dateComponents) {
+        [coder encodeBool:YES forKey:@"hasComponents"];
+        [coder encodeInteger:[_dateComponents era] forKey:@"dc_era"];
+        [coder encodeInteger:[_dateComponents year] forKey:@"dc_year"];
+        [coder encodeInteger:[_dateComponents month] forKey:@"dc_month"];
+        [coder encodeInteger:[_dateComponents day] forKey:@"dc_day"];
+        [coder encodeInteger:[_dateComponents hour] forKey:@"dc_hour"];
+        [coder encodeInteger:[_dateComponents minute] forKey:@"dc_minute"];
+        [coder encodeInteger:[_dateComponents second] forKey:@"dc_second"];
+        [coder encodeInteger:[_dateComponents weekday] forKey:@"dc_weekday"];
+        [coder encodeInteger:[_dateComponents weekdayOrdinal] forKey:@"dc_weekdayOrdinal"];
+    }
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self) {
+        NSDateComponents *dc = [coder decodeObjectOfClass:[NSDateComponents class] forKey:@"dateComponents"];
+        if (dc) {
+            _dateComponents = unCopyDateComponents(dc);
+        } else if ([coder decodeBoolForKey:@"hasComponents"]) {
+            NSDateComponents *c = [[NSDateComponents alloc] init];
+            [c setEra:[coder decodeIntegerForKey:@"dc_era"]];
+            [c setYear:[coder decodeIntegerForKey:@"dc_year"]];
+            [c setMonth:[coder decodeIntegerForKey:@"dc_month"]];
+            [c setDay:[coder decodeIntegerForKey:@"dc_day"]];
+            [c setHour:[coder decodeIntegerForKey:@"dc_hour"]];
+            [c setMinute:[coder decodeIntegerForKey:@"dc_minute"]];
+            [c setSecond:[coder decodeIntegerForKey:@"dc_second"]];
+            [c setWeekday:[coder decodeIntegerForKey:@"dc_weekday"]];
+            [c setWeekdayOrdinal:[coder decodeIntegerForKey:@"dc_weekdayOrdinal"]];
+            _dateComponents = c;
+        }
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNCalendarNotificationTrigger class]]) return NO;
+    UNCalendarNotificationTrigger *other = (UNCalendarNotificationTrigger *)object;
+    return [super isEqual:object] && unDateComponentsEqual(_dateComponents, other->_dateComponents);
+}
+
+- (NSUInteger)hash {
+    return [super hash] ^ unDateComponentsHash(_dateComponents);
 }
 
 - (void)dealloc {
@@ -563,6 +829,10 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 @synthesize identifier = _identifier;
 @synthesize title = _title;
 @synthesize options = _options;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
 
 + (instancetype)actionWithIdentifier:(NSString *)identifier
                                title:(NSString *)title
@@ -582,6 +852,34 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     return a;
 }
 
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:_identifier forKey:@"identifier"];
+    [coder encodeObject:_title forKey:@"title"];
+    [coder encodeInteger:(NSInteger)_options forKey:@"options"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _identifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"identifier"] copy] ?: [@"" copy];
+        _title = [[coder decodeObjectOfClass:[NSString class] forKey:@"title"] copy] ?: [@"" copy];
+        _options = (UNNotificationActionOptions)[coder decodeIntegerForKey:@"options"];
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNNotificationAction class]]) return NO;
+    UNNotificationAction *other = (UNNotificationAction *)object;
+    return unObjEqual(_identifier, other->_identifier) && unObjEqual(_title, other->_title) &&
+           _options == other->_options;
+}
+
+- (NSUInteger)hash {
+    return [_identifier hash] ^ [_title hash] ^ (NSUInteger)_options;
+}
+
 - (void)dealloc {
     [_identifier release];
     [_title release];
@@ -593,6 +891,10 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 @synthesize textInputButtonTitle = _textInputButtonTitle;
 @synthesize textInputPlaceholder = _textInputPlaceholder;
 
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
 + (instancetype)actionWithIdentifier:(NSString *)identifier
                                title:(NSString *)title
                              options:(UNNotificationActionOptions)options
@@ -602,7 +904,7 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     a->_identifier = [identifier copy] ?: [@"" copy];
     a->_title = [title copy] ?: [@"" copy];
     a->_options = options;
-    a->_textInputButtonTitle = [textInputButtonTitle copy] ?: [@"Send" copy];
+    a->_textInputButtonTitle = [textInputButtonTitle copy] ?: [@"" copy];
     a->_textInputPlaceholder = [textInputPlaceholder copy] ?: [@"" copy];
     return [a autorelease];
 }
@@ -612,6 +914,38 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     a->_textInputButtonTitle = [_textInputButtonTitle copy];
     a->_textInputPlaceholder = [_textInputPlaceholder copy];
     return a;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    [coder encodeObject:_textInputButtonTitle forKey:@"textInputButtonTitle"];
+    [coder encodeObject:_textInputPlaceholder forKey:@"textInputPlaceholder"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self) {
+        _textInputButtonTitle =
+            [[coder decodeObjectOfClass:[NSString class] forKey:@"textInputButtonTitle"] copy] ?: [@"" copy];
+        _textInputPlaceholder =
+            [[coder decodeObjectOfClass:[NSString class] forKey:@"textInputPlaceholder"] copy] ?: [@"" copy];
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![super isEqual:object]) return NO;
+    if ([object isKindOfClass:[UNTextInputNotificationAction class]]) {
+        UNTextInputNotificationAction *other = (UNTextInputNotificationAction *)object;
+        return unObjEqual(_textInputButtonTitle, other->_textInputButtonTitle) &&
+               unObjEqual(_textInputPlaceholder, other->_textInputPlaceholder);
+    }
+    return YES;
+}
+
+- (NSUInteger)hash {
+    return [super hash] ^ [_textInputButtonTitle hash] ^ [_textInputPlaceholder hash];
 }
 
 - (void)dealloc {
@@ -626,15 +960,50 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 @synthesize actions = _actions;
 @synthesize intentIdentifiers = _intentIdentifiers;
 @synthesize options = _options;
+@synthesize hiddenPreviewsBodyPlaceholder = _hiddenPreviewsBodyPlaceholder;
+@synthesize categorySummaryFormat = _categorySummaryFormat;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
 
 + (instancetype)categoryWithIdentifier:(NSString *)identifier
                                actions:(NSArray<UNNotificationAction *> *)actions
                      intentIdentifiers:(NSArray<NSString *> *)intentIdentifiers
                                options:(UNNotificationCategoryOptions)options {
+    return [self categoryWithIdentifier:identifier
+                                actions:actions
+                      intentIdentifiers:intentIdentifiers
+          hiddenPreviewsBodyPlaceholder:@""
+                  categorySummaryFormat:@""
+                                options:options];
+}
+
++ (instancetype)categoryWithIdentifier:(NSString *)identifier
+                               actions:(NSArray<UNNotificationAction *> *)actions
+                     intentIdentifiers:(NSArray<NSString *> *)intentIdentifiers
+         hiddenPreviewsBodyPlaceholder:(NSString *)hiddenPreviewsBodyPlaceholder
+                               options:(UNNotificationCategoryOptions)options {
+    return [self categoryWithIdentifier:identifier
+                                actions:actions
+                      intentIdentifiers:intentIdentifiers
+          hiddenPreviewsBodyPlaceholder:hiddenPreviewsBodyPlaceholder
+                  categorySummaryFormat:@""
+                                options:options];
+}
+
++ (instancetype)categoryWithIdentifier:(NSString *)identifier
+                               actions:(NSArray<UNNotificationAction *> *)actions
+                     intentIdentifiers:(NSArray<NSString *> *)intentIdentifiers
+         hiddenPreviewsBodyPlaceholder:(nullable NSString *)hiddenPreviewsBodyPlaceholder
+                 categorySummaryFormat:(nullable NSString *)categorySummaryFormat
+                               options:(UNNotificationCategoryOptions)options {
     UNNotificationCategory *c = [[self alloc] init];
     c->_identifier = [identifier copy] ?: [@"" copy];
     c->_actions = [actions copy] ?: [[NSArray alloc] init];
     c->_intentIdentifiers = [intentIdentifiers copy] ?: [[NSArray alloc] init];
+    c->_hiddenPreviewsBodyPlaceholder = [hiddenPreviewsBodyPlaceholder copy] ?: [@"" copy];
+    c->_categorySummaryFormat = [categorySummaryFormat copy] ?: [@"" copy];
     c->_options = options;
     return [c autorelease];
 }
@@ -644,14 +1013,60 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     c->_identifier = [_identifier copy];
     c->_actions = [_actions copy];
     c->_intentIdentifiers = [_intentIdentifiers copy];
+    c->_hiddenPreviewsBodyPlaceholder = [_hiddenPreviewsBodyPlaceholder copy];
+    c->_categorySummaryFormat = [_categorySummaryFormat copy];
     c->_options = _options;
     return c;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:_identifier forKey:@"identifier"];
+    [coder encodeObject:_actions forKey:@"actions"];
+    [coder encodeObject:_intentIdentifiers forKey:@"intentIdentifiers"];
+    [coder encodeObject:_hiddenPreviewsBodyPlaceholder forKey:@"hiddenPreviewsBodyPlaceholder"];
+    [coder encodeObject:_categorySummaryFormat forKey:@"categorySummaryFormat"];
+    [coder encodeInteger:(NSInteger)_options forKey:@"options"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _identifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"identifier"] copy] ?: [@"" copy];
+        NSSet *actClasses = [NSSet setWithObjects:[NSArray class], [UNNotificationAction class],
+                                                  [UNTextInputNotificationAction class], nil];
+        _actions = [[coder decodeObjectOfClasses:actClasses forKey:@"actions"] copy] ?: [[NSArray alloc] init];
+        NSSet *strClasses = [NSSet setWithObjects:[NSArray class], [NSString class], nil];
+        _intentIdentifiers =
+            [[coder decodeObjectOfClasses:strClasses forKey:@"intentIdentifiers"] copy] ?: [[NSArray alloc] init];
+        _hiddenPreviewsBodyPlaceholder =
+            [[coder decodeObjectOfClass:[NSString class] forKey:@"hiddenPreviewsBodyPlaceholder"] copy] ?: [@"" copy];
+        _categorySummaryFormat =
+            [[coder decodeObjectOfClass:[NSString class] forKey:@"categorySummaryFormat"] copy] ?: [@"" copy];
+        _options = (UNNotificationCategoryOptions)[coder decodeIntegerForKey:@"options"];
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNNotificationCategory class]]) return NO;
+    UNNotificationCategory *other = (UNNotificationCategory *)object;
+    return unObjEqual(_identifier, other->_identifier) && unObjEqual(_actions, other->_actions) &&
+           unObjEqual(_intentIdentifiers, other->_intentIdentifiers) &&
+           unObjEqual(_hiddenPreviewsBodyPlaceholder, other->_hiddenPreviewsBodyPlaceholder) &&
+           unObjEqual(_categorySummaryFormat, other->_categorySummaryFormat) && _options == other->_options;
+}
+
+- (NSUInteger)hash {
+    return [_identifier hash] ^ [_actions hash] ^ [_intentIdentifiers hash] ^ (NSUInteger)_options;
 }
 
 - (void)dealloc {
     [_identifier release];
     [_actions release];
     [_intentIdentifiers release];
+    [_hiddenPreviewsBodyPlaceholder release];
+    [_categorySummaryFormat release];
     [super dealloc];
 }
 @end
@@ -664,6 +1079,10 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 @synthesize identifier = _identifier;
 @synthesize content = _content;
 @synthesize trigger = _trigger;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
 
 + (instancetype)requestWithIdentifier:(NSString *)identifier
                               content:(UNNotificationContent *)content
@@ -683,6 +1102,38 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     return r;
 }
 
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:_identifier forKey:@"identifier"];
+    [coder encodeObject:_content forKey:@"content"];
+    [coder encodeObject:_trigger forKey:@"trigger"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _identifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"identifier"] copy] ?: [@"" copy];
+        _content = [[coder decodeObjectOfClass:[UNNotificationContent class] forKey:@"content"] copy]
+                       ?: [[UNNotificationContent alloc] init];
+        NSSet *trigClasses =
+            [NSSet setWithObjects:[UNNotificationTrigger class], [UNTimeIntervalNotificationTrigger class],
+                                  [UNCalendarNotificationTrigger class], nil];
+        _trigger = [[coder decodeObjectOfClasses:trigClasses forKey:@"trigger"] copy];
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNNotificationRequest class]]) return NO;
+    UNNotificationRequest *other = (UNNotificationRequest *)object;
+    return unObjEqual(_identifier, other->_identifier) && unObjEqual(_content, other->_content) &&
+           unObjEqual(_trigger, other->_trigger);
+}
+
+- (NSUInteger)hash {
+    return [_identifier hash] ^ [_content hash] ^ [_trigger hash];
+}
+
 - (void)dealloc {
     [_identifier release];
     [_content release];
@@ -695,6 +1146,10 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 @synthesize date = _date;
 @synthesize request = _request;
 @synthesize dndSuppressed = _dndSuppressed;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
 
 - (instancetype)_initWithDate:(NSDate *)date request:(UNNotificationRequest *)request dndSuppressed:(BOOL)suppressed {
     self = [super init];
@@ -714,6 +1169,34 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     return n;
 }
 
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:_date forKey:@"date"];
+    [coder encodeObject:_request forKey:@"request"];
+    [coder encodeBool:_dndSuppressed forKey:@"dndSuppressed"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _date = [[coder decodeObjectOfClass:[NSDate class] forKey:@"date"] copy] ?: [[NSDate date] retain];
+        _request = [[coder decodeObjectOfClass:[UNNotificationRequest class] forKey:@"request"] copy];
+        _dndSuppressed = [coder decodeBoolForKey:@"dndSuppressed"];
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNNotification class]]) return NO;
+    UNNotification *other = (UNNotification *)object;
+    return unObjEqual(_date, other->_date) && unObjEqual(_request, other->_request) &&
+           _dndSuppressed == other->_dndSuppressed;
+}
+
+- (NSUInteger)hash {
+    return [_date hash] ^ [_request hash];
+}
+
 - (void)dealloc {
     [_date release];
     [_request release];
@@ -724,6 +1207,10 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 @implementation UNNotificationResponse
 @synthesize notification = _notification;
 @synthesize actionIdentifier = _actionIdentifier;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
 
 - (instancetype)_initWithNotification:(UNNotification *)notification actionIdentifier:(NSString *)actionId {
     self = [super init];
@@ -741,6 +1228,32 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     return r;
 }
 
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:_notification forKey:@"notification"];
+    [coder encodeObject:_actionIdentifier forKey:@"actionIdentifier"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _notification = [[coder decodeObjectOfClass:[UNNotification class] forKey:@"notification"] copy];
+        _actionIdentifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"actionIdentifier"] copy]
+                                ?: [UNNotificationDefaultActionIdentifier copy];
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNNotificationResponse class]]) return NO;
+    UNNotificationResponse *other = (UNNotificationResponse *)object;
+    return unObjEqual(_notification, other->_notification) && unObjEqual(_actionIdentifier, other->_actionIdentifier);
+}
+
+- (NSUInteger)hash {
+    return [_notification hash] ^ [_actionIdentifier hash];
+}
+
 - (void)dealloc {
     [_notification release];
     [_actionIdentifier release];
@@ -750,6 +1263,10 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 
 @implementation UNTextInputNotificationResponse
 @synthesize userText = _userText;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
 
 - (instancetype)_initWithNotification:(UNNotification *)notification
                      actionIdentifier:(NSString *)actionId
@@ -767,6 +1284,31 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     return r;
 }
 
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    [coder encodeObject:_userText forKey:@"userText"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self) {
+        _userText = [[coder decodeObjectOfClass:[NSString class] forKey:@"userText"] copy] ?: [@"" copy];
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![super isEqual:object]) return NO;
+    if (![object isKindOfClass:[UNTextInputNotificationResponse class]]) return NO;
+    UNTextInputNotificationResponse *other = (UNTextInputNotificationResponse *)object;
+    return unObjEqual(_userText, other->_userText);
+}
+
+- (NSUInteger)hash {
+    return [super hash] ^ [_userText hash];
+}
+
 - (void)dealloc {
     [_userText release];
     [super dealloc];
@@ -781,6 +1323,16 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
 @synthesize notificationCenterSetting = _notificationCenterSetting;
 @synthesize lockScreenSetting = _lockScreenSetting;
 @synthesize alertStyle = _alertStyle;
+@synthesize showPreviewsSetting = _showPreviewsSetting;
+@synthesize criticalAlertSetting = _criticalAlertSetting;
+@synthesize providesAppNotificationSettings = _providesAppNotificationSettings;
+@synthesize timeSensitiveSetting = _timeSensitiveSetting;
+@synthesize scheduledDeliverySetting = _scheduledDeliverySetting;
+@synthesize directMessagesSetting = _directMessagesSetting;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
 
 - (instancetype)_initDefaultAuthorized {
     self = [super init];
@@ -792,6 +1344,12 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
         _notificationCenterSetting = UNNotificationSettingEnabled;
         _lockScreenSetting = UNNotificationSettingEnabled;
         _alertStyle = UNAlertStyleBanner;
+        _showPreviewsSetting = UNShowPreviewsSettingAlways;
+        _criticalAlertSetting = UNNotificationSettingEnabled;
+        _providesAppNotificationSettings = NO;
+        _timeSensitiveSetting = UNNotificationSettingEnabled;
+        _scheduledDeliverySetting = UNNotificationSettingDisabled;
+        _directMessagesSetting = UNNotificationSettingEnabled;
     }
     return self;
 }
@@ -805,7 +1363,70 @@ static NSError *unAttachmentError(UNErrorCode code, NSString *description) {
     s->_notificationCenterSetting = _notificationCenterSetting;
     s->_lockScreenSetting = _lockScreenSetting;
     s->_alertStyle = _alertStyle;
+    s->_showPreviewsSetting = _showPreviewsSetting;
+    s->_criticalAlertSetting = _criticalAlertSetting;
+    s->_providesAppNotificationSettings = _providesAppNotificationSettings;
+    s->_timeSensitiveSetting = _timeSensitiveSetting;
+    s->_scheduledDeliverySetting = _scheduledDeliverySetting;
+    s->_directMessagesSetting = _directMessagesSetting;
     return s;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeInteger:_authorizationStatus forKey:@"authorizationStatus"];
+    [coder encodeInteger:_soundSetting forKey:@"soundSetting"];
+    [coder encodeInteger:_badgeSetting forKey:@"badgeSetting"];
+    [coder encodeInteger:_alertSetting forKey:@"alertSetting"];
+    [coder encodeInteger:_notificationCenterSetting forKey:@"notificationCenterSetting"];
+    [coder encodeInteger:_lockScreenSetting forKey:@"lockScreenSetting"];
+    [coder encodeInteger:_alertStyle forKey:@"alertStyle"];
+    [coder encodeInteger:_showPreviewsSetting forKey:@"showPreviewsSetting"];
+    [coder encodeInteger:_criticalAlertSetting forKey:@"criticalAlertSetting"];
+    [coder encodeBool:_providesAppNotificationSettings forKey:@"providesAppNotificationSettings"];
+    [coder encodeInteger:_timeSensitiveSetting forKey:@"timeSensitiveSetting"];
+    [coder encodeInteger:_scheduledDeliverySetting forKey:@"scheduledDeliverySetting"];
+    [coder encodeInteger:_directMessagesSetting forKey:@"directMessagesSetting"];
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _authorizationStatus = (UNAuthorizationStatus)[coder decodeIntegerForKey:@"authorizationStatus"];
+        _soundSetting = (UNNotificationSetting)[coder decodeIntegerForKey:@"soundSetting"];
+        _badgeSetting = (UNNotificationSetting)[coder decodeIntegerForKey:@"badgeSetting"];
+        _alertSetting = (UNNotificationSetting)[coder decodeIntegerForKey:@"alertSetting"];
+        _notificationCenterSetting = (UNNotificationSetting)[coder decodeIntegerForKey:@"notificationCenterSetting"];
+        _lockScreenSetting = (UNNotificationSetting)[coder decodeIntegerForKey:@"lockScreenSetting"];
+        _alertStyle = (UNAlertStyle)[coder decodeIntegerForKey:@"alertStyle"];
+        _showPreviewsSetting = (UNShowPreviewsSetting)[coder decodeIntegerForKey:@"showPreviewsSetting"];
+        _criticalAlertSetting = (UNNotificationSetting)[coder decodeIntegerForKey:@"criticalAlertSetting"];
+        _providesAppNotificationSettings = [coder decodeBoolForKey:@"providesAppNotificationSettings"];
+        _timeSensitiveSetting = (UNNotificationSetting)[coder decodeIntegerForKey:@"timeSensitiveSetting"];
+        _scheduledDeliverySetting = (UNNotificationSetting)[coder decodeIntegerForKey:@"scheduledDeliverySetting"];
+        _directMessagesSetting = (UNNotificationSetting)[coder decodeIntegerForKey:@"directMessagesSetting"];
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[UNNotificationSettings class]]) return NO;
+    UNNotificationSettings *other = (UNNotificationSettings *)object;
+    return _authorizationStatus == other->_authorizationStatus && _soundSetting == other->_soundSetting &&
+           _badgeSetting == other->_badgeSetting && _alertSetting == other->_alertSetting &&
+           _notificationCenterSetting == other->_notificationCenterSetting &&
+           _lockScreenSetting == other->_lockScreenSetting && _alertStyle == other->_alertStyle &&
+           _showPreviewsSetting == other->_showPreviewsSetting &&
+           _criticalAlertSetting == other->_criticalAlertSetting &&
+           _providesAppNotificationSettings == other->_providesAppNotificationSettings &&
+           _timeSensitiveSetting == other->_timeSensitiveSetting &&
+           _scheduledDeliverySetting == other->_scheduledDeliverySetting &&
+           _directMessagesSetting == other->_directMessagesSetting;
+}
+
+- (NSUInteger)hash {
+    return (NSUInteger)_authorizationStatus ^ ((NSUInteger)_alertStyle << 4) ^ ((NSUInteger)_soundSetting << 8) ^
+           ((NSUInteger)_showPreviewsSetting << 12);
 }
 @end
 
@@ -858,7 +1479,7 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
 }
 
 - (BOOL)supportsContentExtensions {
-    return NO;
+    return YES;
 }
 
 - (xpc_connection_t)_ensureConnection {
@@ -892,7 +1513,8 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
 - (void)_handleActionResponseXPC:(xpc_object_t)event {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     id<UNUserNotificationCenterDelegate> del = _delegate;
-    if (del && [del respondsToSelector:@selector(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:)]) {
+    if (del &&
+        [del respondsToSelector:@selector(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:)]) {
         UNMutableNotificationContent *content = [[[UNMutableNotificationContent alloc] init] autorelease];
         content.title = xpcStr(event, "title");
         content.subtitle = xpcStr(event, "subtitle");
@@ -912,12 +1534,15 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
         if (ut) {
             resp = [[[UNTextInputNotificationResponse alloc] _initWithNotification:notif
                                                                   actionIdentifier:actId
-                                                                          userText:[NSString stringWithUTF8String:ut]] autorelease];
+                                                                          userText:[NSString stringWithUTF8String:ut]]
+                autorelease];
         } else {
-            resp = [[[UNNotificationResponse alloc] _initWithNotification:notif
-                                                         actionIdentifier:actId] autorelease];
+            resp = [[[UNNotificationResponse alloc] _initWithNotification:notif actionIdentifier:actId] autorelease];
         }
-        [del userNotificationCenter:self didReceiveNotificationResponse:resp withCompletionHandler:^{}];
+        [del userNotificationCenter:self
+            didReceiveNotificationResponse:resp
+                     withCompletionHandler:^{
+                     }];
     }
     [pool drain];
 }
@@ -956,7 +1581,7 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
          withCompletionHandler:(void (^)(NSError *error))completionHandler {
     if (!request) {
         if (completionHandler) {
-            completionHandler([NSError errorWithDomain:UNErrorDomain code:1 userInfo:nil]);
+            completionHandler([NSError errorWithDomain:UNErrorDomain code:UNErrorCodeNotificationInvalidNoContent userInfo:nil]);
         }
         return;
     }
@@ -964,7 +1589,7 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
     xpc_connection_t conn = [self _ensureConnection];
     if (!conn) {
         if (completionHandler) {
-            completionHandler([NSError errorWithDomain:UNErrorDomain code:2 userInfo:nil]);
+            completionHandler([NSError errorWithDomain:UNErrorDomain code:UNErrorCodeNotificationsNotAllowed userInfo:nil]);
         }
         return;
     }
@@ -1019,7 +1644,8 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
     if (completionHandler) completionHandler(err);
 }
 
-- (void)getPendingNotificationRequestsWithCompletionHandler:(void (^)(NSArray<UNNotificationRequest *> *requests))completionHandler {
+- (void)getPendingNotificationRequestsWithCompletionHandler:
+    (void (^)(NSArray<UNNotificationRequest *> *requests))completionHandler {
     if (!completionHandler) return;
     NSMutableArray *result = [NSMutableArray array];
     xpc_connection_t conn = [self _ensureConnection];
@@ -1046,9 +1672,11 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
                     if (badge > 0) c.badge = [NSNumber numberWithLongLong:badge];
                     double iv = xpc_dictionary_get_double(d, "interval");
                     BOOL repFlag = xpc_dictionary_get_bool(d, "repeats");
-                    UNNotificationTrigger *trig = iv > 0.0
-                        ? [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:iv repeats:repFlag]
-                        : nil;
+                    if (repFlag && iv > 0.0 && iv < 60.0) {
+                        iv = 60.0;
+                    }
+                    UNNotificationTrigger *trig =
+                        iv > 0.0 ? [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:iv repeats:repFlag] : nil;
                     [result addObject:[UNNotificationRequest requestWithIdentifier:xpcStr(d, "id")
                                                                            content:c
                                                                            trigger:trig]];
@@ -1088,7 +1716,8 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
     if (rep) xpc_release(rep);
 }
 
-- (void)getDeliveredNotificationsWithCompletionHandler:(void (^)(NSArray<UNNotification *> *notifications))completionHandler {
+- (void)getDeliveredNotificationsWithCompletionHandler:
+    (void (^)(NSArray<UNNotification *> *notifications))completionHandler {
     if (!completionHandler) return;
     NSMutableArray *result = [NSMutableArray array];
     xpc_connection_t conn = [self _ensureConnection];
@@ -1117,7 +1746,10 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
                     const void *ubytes = xpc_dictionary_get_data(d, "user_info", &ulen);
                     if (ubytes && ulen > 0) {
                         NSData *udata = [NSData dataWithBytes:ubytes length:ulen];
-                        id obj = [NSPropertyListSerialization propertyListWithData:udata options:0 format:NULL error:NULL];
+                        id obj = [NSPropertyListSerialization propertyListWithData:udata
+                                                                           options:0
+                                                                            format:NULL
+                                                                             error:NULL];
                         if ([obj isKindOfClass:[NSDictionary class]]) c.userInfo = obj;
                     }
                     UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:xpcStr(d, "id")
@@ -1125,10 +1757,9 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
                                                                                       trigger:nil];
                     double ts = xpc_dictionary_get_double(d, "delivered_at");
                     BOOL sup = xpc_dictionary_get_bool(d, "dnd_suppressed");
-                    UNNotification *nobj = [[[UNNotification alloc]
-                        _initWithDate:[NSDate dateWithTimeIntervalSince1970:ts]
-                              request:req
-                        dndSuppressed:sup] autorelease];
+                    UNNotification *nobj = [[[UNNotification alloc] _initWithDate:[NSDate dateWithTimeIntervalSince1970:ts]
+                                                                          request:req
+                                                                    dndSuppressed:sup] autorelease];
                     [result addObject:nobj];
                 }
             }
@@ -1164,6 +1795,20 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
     xpc_object_t rep = xpc_connection_send_message_with_reply_sync(conn, msg);
     xpc_release(msg);
     if (rep) xpc_release(rep);
+}
+
+- (void)setBadgeCount:(NSInteger)newBadgeCount
+    withCompletionHandler:(nullable void (^)(NSError *_Nullable error))completionHandler {
+    NSError *err = nil;
+    if (newBadgeCount < 0) {
+        err = [NSError errorWithDomain:UNErrorDomain
+                                  code:UNErrorCodeBadgeInputInvalid
+                              userInfo:[NSDictionary dictionaryWithObject:@"Badge count must be non-negative"
+                                                                   forKey:NSLocalizedDescriptionKey]];
+    }
+    if (completionHandler) {
+        completionHandler(err);
+    }
 }
 
 + (BOOL)isDoNotDisturbEnabled {
@@ -1206,7 +1851,8 @@ static NSString *xpcStr(xpc_object_t d, const char *k) {
     xpc_dictionary_set_string(msg, "op", "trigger_action");
     xpc_dictionary_set_string(msg, "bundle_id", [currentBundleID() UTF8String]);
     xpc_dictionary_set_string(msg, "id", [notificationIdentifier UTF8String]);
-    xpc_dictionary_set_string(msg, "action_id", [actionIdentifier UTF8String] ?: [UNNotificationDefaultActionIdentifier UTF8String]);
+    xpc_dictionary_set_string(msg, "action_id",
+                              [actionIdentifier UTF8String] ?: [UNNotificationDefaultActionIdentifier UTF8String]);
     if (userText) {
         xpc_dictionary_set_string(msg, "user_text", [userText UTF8String]);
     }

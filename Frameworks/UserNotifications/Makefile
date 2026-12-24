@@ -46,7 +46,7 @@ DYLIB := $(OBJ_DIR)/UserNotifications.framework/Versions/A/UserNotifications
 
 .PHONY: all install clean
 
-all: $(DYLIB)
+all: install
 
 $(OBJ_DIR):
 	mkdir -p $(OBJ_DIR)/UserNotifications.framework/Versions/A/Headers \
