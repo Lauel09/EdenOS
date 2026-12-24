@@ -18,6 +18,8 @@ SRCS = \
     NSAccessibilityCustomRotor.m \
     NSAccessibilityCustomRotorItemResult.m \
     NSAccessibilityCustomRotorSearchParameters.m \
+    NSAccessibilityCustomChooserItemResult.m \
+    NSAccessibilityCustomChooserSearchPredicate.m \
     NSAccessibilityServer.m \
     NSActionCell.m \
     NSAffineTransform.m \
@@ -343,6 +345,8 @@ HEADERS = \
     NSAccessibilityCustomRotor.h \
     NSAccessibilityCustomRotorItemResult.h \
     NSAccessibilityCustomRotorSearchParameters.h \
+    NSAccessibilityCustomChooserItemResult.h \
+    NSAccessibilityCustomChooserSearchPredicate.h \
     NSAccessibilityServer.h \
     NSActionCell.h \
     NSAffineTransform.h \
