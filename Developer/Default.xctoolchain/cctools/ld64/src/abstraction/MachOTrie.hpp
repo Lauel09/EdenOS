@@ -172,7 +172,7 @@ struct Node
 				if ( fImportedName != NULL ) {
 					// nodes with re-export info: size, flags, ordinal, string
 					uint32_t nodeSize = uleb128_size(fFlags) + uleb128_size(fOther) + strlen(fImportedName) + 1;
-					out.push_back(nodeSize);
+					append_uleb128(nodeSize, out);
 					append_uleb128(fFlags, out);
 					append_uleb128(fOther, out);
 					append_string(fImportedName, out);
@@ -180,7 +180,7 @@ struct Node
 				else {
 					// nodes with re-export info: size, flags, ordinal, empty-string
 					uint32_t nodeSize = uleb128_size(fFlags) + uleb128_size(fOther) + 1;
-					out.push_back(nodeSize);
+					append_uleb128(nodeSize, out);
 					append_uleb128(fFlags, out);
 					append_uleb128(fOther, out);
 					out.push_back(0);
@@ -189,7 +189,7 @@ struct Node
 			else if ( fFlags & EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER ) {
 				// nodes with export info: size, flags, address, other
 				uint32_t nodeSize = uleb128_size(fFlags) + uleb128_size(fAddress) + uleb128_size(fOther);
-				out.push_back(nodeSize);
+				append_uleb128(nodeSize, out);
 				append_uleb128(fFlags, out);
 				append_uleb128(fAddress, out);
 				append_uleb128(fOther, out);
@@ -197,7 +197,7 @@ struct Node
 			else {
 				// nodes with export info: size, flags, address
 				uint32_t nodeSize = uleb128_size(fFlags) + uleb128_size(fAddress);
-				out.push_back(nodeSize);
+				append_uleb128(nodeSize, out);
 				append_uleb128(fFlags, out);
 				append_uleb128(fAddress, out);
 			}
@@ -325,11 +325,18 @@ struct EntryWithOffset
 
 static inline void processExportNode(const uint8_t* const start, const uint8_t* p, const uint8_t* const end, 
 									char* cummulativeString, int curStrOffset, 
+									std::vector<bool>& visited,
 									std::vector<EntryWithOffset>& output) 
 {
 	if ( p >= end )
 		throw "malformed trie, node past end";
+	// a valid trie is a tree: reaching a node twice means a cycle or a bad offset
+	if ( visited[p-start] )
+		throw "malformed trie, node reached more than once";
+	visited[p-start] = true;
 	const uint64_t terminalSize = read_uleb128(p, end);
+	if ( terminalSize > (uint64_t)(end-p) )
+		throw "malformed trie, terminalSize extends beyond trie data";
 	const uint8_t* children = p + terminalSize;
 	if ( terminalSize != 0 ) {
 		EntryWithOffset e;
@@ -351,21 +358,27 @@ static inline void processExportNode(const uint8_t* const start, const uint8_t* 
 		}
 		output.push_back(e);
 	}
-	if ( children > end )
-		throw "malformed trie, terminalSize extends beyond trie data";
+	if ( children >= end )
+		throw "malformed trie, child count extends beyond trie data";
 	const uint8_t childrenCount = *children++;
 	const uint8_t* s = children;
 	for (uint8_t i=0; i < childrenCount; ++i) {
 		int edgeStrLen = 0;
-		while (*s != '\0') {
+		while ( (s < end) && (*s != '\0') ) {
+			if ( curStrOffset+edgeStrLen+1 >= end-start )
+				throw "malformed trie, symbol name longer than trie data";
 			cummulativeString[curStrOffset+edgeStrLen] = *s++;
 			++edgeStrLen;
 		}
+		if ( s >= end )
+			throw "malformed trie, edge string extends beyond trie data";
 		cummulativeString[curStrOffset+edgeStrLen] = *s++;
-		uint32_t childNodeOffset = read_uleb128(s, end);
+		uint64_t childNodeOffset = read_uleb128(s, end);
 		if (childNodeOffset == 0)
 			throw "malformed trie, childNodeOffset==0";
-		processExportNode(start, start+childNodeOffset, end, cummulativeString, curStrOffset+edgeStrLen, output);
+		if (childNodeOffset >= (uint64_t)(end-start))
+			throw "malformed trie, childNodeOffset extends beyond trie data";
+		processExportNode(start, start+childNodeOffset, end, cummulativeString, curStrOffset+edgeStrLen, visited, output);
 	}
 }
 
@@ -378,7 +391,8 @@ inline void parseTrie(const uint8_t* start, const uint8_t* end, std::vector<Entr
 	// worst case largest exported symbol names is length of whole trie
 	char* cummulativeString = new char[end-start]; 
 	std::vector<EntryWithOffset> entries;
-	processExportNode(start, start, end, cummulativeString, 0, entries);
+	std::vector<bool> visited(end-start, false);
+	processExportNode(start, start, end, cummulativeString, 0, visited, entries);
 	// to preserve tie layout order, sort by node offset
 	std::sort(entries.begin(), entries.end());
 	// copy to output
