@@ -44,7 +44,7 @@ C and C++.
 | Command-line tools | `plutil`, `dmg`, `codesign`, `lipo`, `install_name_tool`, `nm`, `otool`, `size`, `strip`, `strings`, `ar`, `ranlib`, `xcrun`, `xcode-select` |
 | Builds the disk images | `disk`, `fat`, `iso9660`, `pe`, `elf`, `verify` in `tools/image/` (default when `denim` is installed, Python otherwise) |
 
-All 34 Denim packages build with `unproved = "error"`: 13,396 checks proved,
+All 34 Denim packages build with `unproved = "error"`: 13,064 checks proved,
 none left to run time (December 2026). Check one with
 `denim check tools/image/dmg`.
 

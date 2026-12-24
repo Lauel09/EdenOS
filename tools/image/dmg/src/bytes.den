@@ -65,7 +65,7 @@ pub fn u64_to_int(v: u64) -> Result[int, DmgError] {
 
 pub fn owned_bytes(s: string) -> [..]u8 {
     b := []u8(s)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(b.len)
     for i in 0..b.len {
         out.push(b[i])
@@ -73,14 +73,3 @@ pub fn owned_bytes(s: string) -> [..]u8 {
     return out
 }
 
-pub fn bytes_equal(a: []u8, b: []u8) -> bool {
-    if a.len != b.len {
-        return false
-    }
-    for i in 0..a.len {
-        if a[i] != b[i] {
-            return false
-        }
-    }
-    return true
-}
