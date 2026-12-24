@@ -60,6 +60,45 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Touch Bar items and combo button (slice 9g)
+
+- `appkit_nsbuttontouchbaritem_test.m` (16 checks) — `NSTouchBarItem`
+  subclass with copied identifier; title/customizationLabel default to empty,
+  enabled defaults YES, nil title coerces to empty, image/bezelColor default nil,
+  bezelColor accepts and clears a real NSColor, and title/image factories fill
+  only the supplied values.
+- `appkit_nspickertouchbaritem_test.m` (31 checks) — labels factory gives
+  numberOfOptions=count, selectedIndex=-1, SelectOne/Automatic, enabled and
+  per-option enabled YES; selectedIndex accepts valid indices; labels, images,
+  enabled flags, selectionMode, controlRepresentation, collapsed label,
+  selectionColor and customizationLabel round-trip. Growing creates empty-string
+  labels, non-nil NSImage placeholders and enabled YES; shrinking clears the
+  selection; bare init has 0 options; images factory uses the images and empty
+  labels. Host raises NSInvalidArgumentException for nil label/image setters and
+  NSRangeException for out-of-range indices, so the oracle uses valid indices
+  only (the implementation also raises for those invalid cases).
+- `appkit_nssteppertouchbaritem_test.m` (16 checks) — formatter factory stores
+  the supplied formatter by identity; numeric defaults 0/59/1/0; value clamps to
+  [min,max]; lowering max or raising min pulls the current value; increment,
+  target/action and customizationLabel set; drawingHandler factory and bare init
+  share the numeric defaults and return a default NSNumberFormatter (measured
+  host behavior; reference notes assumed nil, implementation now matches host).
+  Host's `formatter` is not public in the SDK header, so the oracle declares it
+  in an `OraclePrivate` category.
+- `appkit_nscombobutton_test.m` (21 checks) — NSControl subclass; bare
+  initWithFrame has empty title, Split style (0), NSImageScaleProportionallyDown,
+  nil image, an empty NSMenu by default, and enabled YES. Setting a title works
+  and assigning nil leaves title nil (host measured; not coerced to empty).
+  Title/menu/target/action, title+image and image-only factories populate the
+  right fields; style/imageScaling setters, menu replacement/clear and image
+  set/clear round-trip.
+
+Gate `tools/tests/HB-APPKIT-2-touchbar-combo-gate.sh` follows the private
+sysroot/SDK build, image SHA match, guest probes, `verify-bin.sh` and
+crash-report pattern. Host log:
+`../build/evidence/appkit-2-touchbar-combo-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-touchbar-combo-arm64.log`.
+
 ## Text API helper classes (slice 9f)
 
 - `appkit_nsstringdrawingcontext_test.m` (6 checks) — zero defaults for
