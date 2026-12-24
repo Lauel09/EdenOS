@@ -39,6 +39,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include "CARenderProto.h"
 #include "CARenderServerCore.h"
 #include "SLBackdropBlur.h"
+#include "SLWireCheck.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
 typedef struct os_log_s *eden_os_log_t;
@@ -1385,6 +1386,19 @@ static void reply_retcode(mach_port_t reply_port, int req_id, int ret) {
     send_simple(reply_port, 0, req_id, 0, w, 3, 36);
 }
 
+static void reply_shape_bounds(mach_port_t reply_port, int req_id, int ret, int32_t x, int32_t y,
+                               int32_t w, int32_t h) {
+    uint32_t words[10];
+    words[0] = 0;
+    words[1] = 1;
+    words[2] = (uint32_t)ret;
+    words[3] = (uint32_t)x;
+    words[4] = (uint32_t)y;
+    words[5] = (uint32_t)w;
+    words[6] = (uint32_t)h;
+    send_simple(reply_port, 0, req_id, 0, words, 7, 52);
+}
+
 static int32_t sls_clamp_win_y(int32_t y, int32_t w, int32_t h, int titled, int menubar_extra,
                                int32_t level) {
     uint32_t dw = 0, dh = 0;
@@ -1394,6 +1408,13 @@ static int32_t sls_clamp_win_y(int32_t y, int32_t w, int32_t h, int titled, int 
 }
 
 static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    uint32_t *req = (uint32_t *)h;
+    int32_t err = sl_wire_create_error(h->msgh_bits, h->msgh_size, req[6], req[9], req[10], req[14],
+                                       (int32_t)req[13]);
+    if (err != 0) {
+        reply_retcode(reply_port, 30263, err);
+        return;
+    }
     int x, y, w, ht;
     region_from_msg(h, &x, &y, &w, &ht);
     mach_port_t wp = MACH_PORT_NULL;
@@ -1648,12 +1669,26 @@ void sls_get_server_stats(ca_server_stats_t *out) {
     pthread_mutex_unlock(&g_wlock);
 }
 
-static void handle_30006(mach_msg_header_t *h) {
+static struct swin *swin_find(uint32_t wid);
+
+static int swin_conn_has_rights(const struct swin *s, const struct sconn *conn) {
+    return sl_wire_holds_rights(s != NULL, s != NULL && s->conn == conn, conn == NULL);
+}
+
+static void handle_30006(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
     uint32_t *w = (uint32_t *)h;
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 44u);
+    if (err != 0) {
+        if (reply_port != MACH_PORT_NULL)
+            reply_retcode(reply_port, 30006, err);
+        return;
+    }
     int dirty = 0;
+    int ret = SL_WIRE_ERR_FAILURE;
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(w[8]);
-    if (s != NULL) {
+    if (swin_conn_has_rights(s, conn)) {
+        ret = 0;
         int nx = (int)w[9];
         int ny = sls_clamp_win_y((int32_t)w[10], s->w, s->h, s->titled, s->menubar_extra, s->level);
         if (nx != s->x || ny != s->y) {
@@ -1670,9 +1705,18 @@ static void handle_30006(mach_msg_header_t *h) {
     pthread_mutex_unlock(&g_wlock);
     if (dirty)
         ca_damage_notify();
+    if (reply_port != MACH_PORT_NULL)
+        reply_retcode(reply_port, 30006, ret);
 }
 
-static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h) {
+static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    uint32_t *req = (uint32_t *)h;
+    int32_t err = sl_wire_shape_error(h->msgh_bits, h->msgh_size, req[6], req[9], req[10], req[13],
+                                      req[14], req[20], req[21]);
+    if (err != 0) {
+        reply_retcode(reply_port, 30242, err);
+        return;
+    }
     int x, y, w, ht;
     region_from_msg(h, &x, &y, &w, &ht);
     uint32_t wid;
@@ -1681,7 +1725,7 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h) {
     memcpy(&wid, (uint32_t *)h + 17, sizeof(wid));
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(wid);
-    if (s != NULL) {
+    if (swin_conn_has_rights(s, conn)) {
         y = sls_clamp_win_y(y, w, ht, s->titled, s->menubar_extra, s->level);
         if (s->x != x || s->y != y || s->w != w || s->h != ht) {
             if (s->onscreen && s->surface != NULL) {
@@ -1702,7 +1746,12 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h) {
     reply_retcode(reply_port, 30242, 0);
 }
 
-static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
+static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 44u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30010, err);
+        return;
+    }
     uint32_t wid = 0, other_wid = 0;
     int32_t place = 0;
     memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
@@ -1711,8 +1760,8 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
     int dirty = 0;
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(wid);
-    int ret = (s != NULL) ? 0 : 1000;
-    if (s != NULL) {
+    int ret = swin_conn_has_rights(s, conn) ? 0 : SL_WIRE_ERR_FAILURE;
+    if (ret == 0) {
         uint32_t old_fwid = g_focused_wid;
         if (place == 0 || place == 2) {
             /* kCGSOrderOut (macOS 0, legacy 2) */
@@ -1809,15 +1858,36 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
 }
 
 static void handle_30059(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 36u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30059, err);
+        return;
+    }
     uint32_t wid;
     memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
     pthread_mutex_lock(&g_wlock);
-    int ret = swin_find(wid) != NULL ? 0 : 1000;
+    struct swin *s = swin_find(wid);
+    int32_t x = 0, y = 0, w = 0, ht = 0;
+    int ret = SL_WIRE_ERR_FAILURE;
+    if (s != NULL) {
+        ret = 0;
+        w = s->w;
+        ht = s->h;
+    }
     pthread_mutex_unlock(&g_wlock);
-    reply_retcode(reply_port, 30059, ret);
+    if (ret == 0)
+        reply_shape_bounds(reply_port, 30059, 0, x, y, w, ht);
+    else
+        reply_retcode(reply_port, 30059, ret);
 }
 
-static void handle_30005(mach_msg_header_t *h) {
+static void handle_30005(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 36u);
+    if (err != 0) {
+        if (reply_port != MACH_PORT_NULL)
+            reply_retcode(reply_port, 30005, err);
+        return;
+    }
     uint32_t wid;
     memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
     IOSurfaceRef old_surf = NULL;
@@ -1825,7 +1895,7 @@ static void handle_30005(mach_msg_header_t *h) {
     int dirty = 0;
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(wid);
-    if (s != NULL) {
+    if (swin_conn_has_rights(s, conn)) {
         uint32_t old_fwid = g_focused_wid;
         if (s->onscreen && s->surface != NULL) {
             mark_win_dirty_locked(s);
@@ -1866,6 +1936,8 @@ static void handle_30005(mach_msg_header_t *h) {
         release_win_surface(anim_surf);
     if (dirty)
         ca_damage_notify();
+    if (reply_port != MACH_PORT_NULL)
+        reply_retcode(reply_port, 30005, 0);
 }
 
 static void send_win_reply(mach_port_t reply_port, int32_t req_id, const ca_msg_win_rep_t *rep_in) {
@@ -4794,12 +4866,12 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     if (!wants_reply) {
         switch (id) {
         case 30006:
-            handle_30006(h);
+            handle_30006(MACH_PORT_NULL, h, conn);
             break;
         case 30025:
             break;
         case 30005:
-            handle_30005(h);
+            handle_30005(MACH_PORT_NULL, h, conn);
             break;
         case CA_MSG_CURSOR_SET:
             handle_cursor_set(h);
@@ -4834,14 +4906,20 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     case 30263:
         handle_30263(reply_port, h, conn);
         break;
+    case 30005:
+        handle_30005(reply_port, h, conn);
+        break;
+    case 30006:
+        handle_30006(reply_port, h, conn);
+        break;
     case 30610:
         send_simple(reply_port, req_bits, id, 0, (uint32_t *)r30710, 3, 36);
         break;
     case 30242:
-        handle_30242(reply_port, h);
+        handle_30242(reply_port, h, conn);
         break;
     case 30010:
-        handle_30010(reply_port, h);
+        handle_30010(reply_port, h, conn);
         break;
     case 30059:
         handle_30059(reply_port, h);
