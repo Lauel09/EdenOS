@@ -167,10 +167,22 @@ relink_foundation_framework() {
     else
         bmake_arch="x86_64"
         target_triple="x86_64-apple-darwin"
-        if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ]; then
+        local base_sdk=""
+        for _cand in \
+            "${EDEN_SDKROOT:-}" \
+            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk" \
+            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk" \
+            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-x86_64.sdk" \
+            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        do
+            if [ -n "$_cand" ] && [ -d "$_cand/usr/include" ]; then
+                base_sdk="$_cand"
+                break
+            fi
+        done
+        if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ] && [ ! -L "$EDEN_SDKROOT" ]; then
             eden_sdkroot="$EDEN_SDKROOT"
-        elif [ -d "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include" ]; then
-            local base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        elif [ -n "$base_sdk" ]; then
             eden_sdkroot="$objdir/eden-sdk-amd64"
             mkdir -p "$eden_sdkroot/System/Library/Frameworks" "$eden_sdkroot/usr"
             ln -sfn "$base_sdk/usr/include" "$eden_sdkroot/usr/include"
@@ -193,8 +205,9 @@ relink_foundation_framework() {
     fi
     [ -d "$eden_sdkroot/usr/include" ] || { echo "FAIL: missing EdenOS SDK at $eden_sdkroot" >&2; exit 1; }
 
-    local cc_wrap="$BUILD/ninja-$arch/tools/cc"
-    local cxx_wrap="$BUILD/ninja-$arch/tools/cxx"
+    local ninja_dir="$BUILD/ninja-$bmake_arch"
+    local cc_wrap="$ninja_dir/tools/cc"
+    local cxx_wrap="$ninja_dir/tools/cxx"
     if [ ! -x "$cc_wrap" ] || [ ! -x "$cxx_wrap" ]; then
         local eden_clang="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
         if [ ! -x "$eden_clang" ]; then
@@ -219,63 +232,14 @@ EOF
         chmod +x "$cc_wrap" "$cxx_wrap"
     fi
 
-    local makeobjdirprefix="$BUILD/ninja-$arch/bmake-obj"
+    local makeobjdirprefix="$ninja_dir/bmake-obj"
     mkdir -p "$makeobjdirprefix"
 
     local jobs
     jobs=$(sysctl -n hw.ncpu 2>/dev/null || echo 8)
 
-    local fdn_cc_wrap="$objdir/eden-fdn-cc-$arch.sh"
-    cat > "$fdn_cc_wrap" <<EOF
-#!/bin/sh
-is_fdn_link=0
-for _a in "\$@"; do
-    case "\$_a" in
-        *-force_load*libswiftFoundationPayload.a*) is_fdn_link=1 ;;
-    esac
-done
-if [ "\$is_fdn_link" -eq 1 ]; then
-    exec "$cc_wrap" "\$@" \
-        "$sysroot/usr/lib/swift/libswift_Concurrency.dylib" \
-        "$sysroot/usr/lib/swift/libswiftCoreFoundation.dylib" \
-        "$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Combine" \
-        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVMa,_\$s8Dispatch0A4DataV10FoundationE6RegionVMa' \
-        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVMn,_\$s8Dispatch0A4DataV10FoundationE6RegionVMn' \
-        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVN,_\$s8Dispatch0A4DataV10FoundationE6RegionVN' \
-        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVAA0D8ProtocolAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVAD0B8ProtocolADMc' \
-        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVAA15ContiguousBytesAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVAD15ContiguousBytesADMc' \
-        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSlAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSlADMc' \
-        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSKAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSKADMc' \
-        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSkAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSkADMc' \
-        '-Wl,-alias,_\$s10Foundation23_EdenDispatchDataRegionVSTAAMc,_\$s8Dispatch0A4DataV10FoundationE6RegionVSTADMc' \
-        '-Wl,-alias,_\$s10Foundation14SortComparatorP7compareyAA16ComparisonResultO8ComparedQz_AHtFTq,_\$s10Foundation14SortComparatorP7compareySo18NSComparisonResultV8ComparedQz_AHtFTq' \
-        '-Wl,-alias,_\$s10Foundation11FormatStylePA2A3URLVAAEABVRszrlE3urlAFvgZ,_\$s10Foundation11FormatStylePA2A3URLVABVRszrlE3urlAFvgZ' \
-        '-Wl,-alias,_\$s10Foundation11FormatStylePA2A4DateVAAEABVRszrlE8dateTimeAFvgZ,_\$s10Foundation11FormatStylePA2A4DateVABVRszrlE8dateTimeAFvgZ' \
-        '-Wl,-alias,_\$s10Foundation11FormatStylePA2A4DateVAAEABVRszrlE8dateTimeAFvgZ,_\$s10Foundation20ParseableFormatStylePA2A4DateV0cD0VRszrlE8dateTimeAGvgZ' \
-        '-Wl,-alias,_\$s10Foundation3URLVAAE11FormatStyleV22ComponentDisplayOptionV5neverAGvgZ,_\$s10Foundation3URLV11FormatStyleV22ComponentDisplayOptionV5neverAGvgZ' \
-        '-Wl,-alias,_\$s10Foundation3URLVAAE11FormatStyleV22ComponentDisplayOptionVMa,_\$s10Foundation3URLV11FormatStyleV22ComponentDisplayOptionVMa' \
-        '-Wl,-alias,_\$s10Foundation3URLVAAE11FormatStyleV6schemeyA2E22ComponentDisplayOptionVF,_\$s10Foundation3URLV11FormatStyleV6schemeyA2E22ComponentDisplayOptionVF' \
-        '-Wl,-alias,_\$s10Foundation3URLVAAE11FormatStyleVAadAMc,_\$s10Foundation3URLV11FormatStyleVAadAMc' \
-        '-Wl,-alias,_\$s10Foundation3URLVAAE11FormatStyleVMa,_\$s10Foundation3URLV11FormatStyleVMa' \
-        '-Wl,-alias,_\$s10Foundation3URLVAAE9formattedy12FormatOutputQzxAA0D5StyleRzAC0D5InputRtzlF,_\$s10Foundation3URLV9formattedy12FormatOutputQzxAA0D5StyleRzAC0D5InputRtzlF' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV04TimeD0V7omittedAGvgZ,_\$s10Foundation4DateV11FormatStyleV04TimeD0V7omittedAGvgZ' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV04TimeD0V9shortenedAGvgZ,_\$s10Foundation4DateV11FormatStyleV04TimeD0V9shortenedAGvgZ' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV04TimeD0VMa,_\$s10Foundation4DateV11FormatStyleV04TimeD0VMa' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV04TimeD0VMn,_\$s10Foundation4DateV11FormatStyleV04TimeD0VMn' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV0bD0V11abbreviatedAGvgZ,_\$s10Foundation4DateV11FormatStyleV0bD0V11abbreviatedAGvgZ' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV0bD0V4longAGvgZ,_\$s10Foundation4DateV11FormatStyleV0bD0V4longAGvgZ' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV0bD0V7omittedAGvgZ,_\$s10Foundation4DateV11FormatStyleV0bD0V7omittedAGvgZ' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV0bD0VMa,_\$s10Foundation4DateV11FormatStyleV0bD0VMa' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV0bD0VMn,_\$s10Foundation4DateV11FormatStyleV0bD0VMn' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV4date4time6locale8calendar0F4Zone21capitalizationContextA2E0bD0VSg_AE04TimeD0VSgAA6LocaleVAA8CalendarVAA0lI0VAA0cd14CapitalizationK0VtcfC,_\$s10Foundation4DateV11FormatStyleV4date4time6locale8calendar0F4Zone21capitalizationContextA2E0bD0VSg_AE04TimeD0VSgAA6LocaleVAA8CalendarVAA0lI0VAA0cd14CapitalizationK0VtcfC' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleV6formatySSACF,_\$s10Foundation4DateV11FormatStyleV6formatySSACF' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleVAadAMc,_\$s10Foundation4DateV11FormatStyleVAadAMc' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE11FormatStyleVMa,_\$s10Foundation4DateV11FormatStyleVMa' \
-        '-Wl,-alias,_\$s10Foundation4DateVAAE9formatted4date4timeSSAcAE11FormatStyleV0bG0V_AH04TimeG0VtF,_\$s10Foundation4DateV9formatted4date4timeSSAC11FormatStyleV0bG0V_AH04TimeG0VtF'
-fi
-exec "$cc_wrap" "\$@"
-EOF
-    chmod +x "$fdn_cc_wrap"
+    local alias_list="$SRC_DIR/Foundation/swift-foundation-aliases.txt"
+    [ -f "$alias_list" ] || { echo "FAIL: missing $alias_list" >&2; exit 1; }
 
     local host_cc host_cxx
     host_cc=$(eden_find_host_clang)
@@ -286,9 +250,9 @@ EOF
     trap release_lock EXIT
     MAKESYSPATH="$ROOT/BSD/share/mk" \
     MAKEOBJDIRPREFIX="$makeobjdirprefix" \
-    CC="$fdn_cc_wrap" \
+    CC="$cc_wrap" \
     CXX="$cxx_wrap" \
-    TARGET_CLANG="$fdn_cc_wrap" \
+    TARGET_CLANG="$cc_wrap" \
     "$bmake_bin" -C "$ROOT" -j"$jobs" \
         TARGET_ARCH="$bmake_arch" \
         ROOT_BINARY_DIR="$BUILD" \
@@ -296,6 +260,7 @@ EOF
         EDEN_SDKROOT="$eden_sdkroot" \
         MAKEOBJDIRPREFIX="$makeobjdirprefix" \
         SWIFT_FDN_PAYLOAD="$payload_archive" \
+        SWIFT_FDN_ALIAS_LIST="$alias_list" \
         HOST_CC="$host_cc" \
         HOST_CXX="$host_cxx" \
         SKIP_STAGE_DEPS=1 \
@@ -328,8 +293,8 @@ build_arch() {
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"
-        cc_extra="-mno-avx -mno-avx2 -mno-fma"
-        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
+        cc_extra="-march=penryn -mno-avx -mno-avx2 -mno-fma"
+        swift_extra="-Xcc -march=penryn -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
     fi
 
     fdn_dir="${EDEN_SWIFT_FDN_DIR:-$SWIFT_SRC/build-foundation-$arch}"

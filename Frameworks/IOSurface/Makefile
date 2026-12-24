@@ -16,7 +16,9 @@ HEADERS= \
 
 RESOURCES=Info.plist
 CFLAGS+= -I${.CURDIR:H} -fblocks -Wno-implicit-function-declaration
-LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
+LDFLAGS+= -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-framework Foundation -framework CoreFoundation -framework IOKit -framework System -lobjc -lSystem
 
 fmwk-install-hook:

@@ -146,10 +146,22 @@ relink_foundation_framework() {
     else
         bmake_arch="x86_64"
         target_triple="x86_64-apple-darwin"
-        if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ]; then
+        local base_sdk=""
+        for _cand in \
+            "${EDEN_SDKROOT:-}" \
+            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk" \
+            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk" \
+            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-x86_64.sdk" \
+            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        do
+            if [ -n "$_cand" ] && [ -d "$_cand/usr/include" ]; then
+                base_sdk="$_cand"
+                break
+            fi
+        done
+        if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ] && [ ! -L "$EDEN_SDKROOT" ]; then
             eden_sdkroot="$EDEN_SDKROOT"
-        elif [ -d "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include" ]; then
-            local base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        elif [ -n "$base_sdk" ]; then
             eden_sdkroot="$objdir/eden-sdk-amd64"
             mkdir -p "$eden_sdkroot/System/Library/Frameworks" "$eden_sdkroot/usr"
             ln -sfn "$base_sdk/usr/include" "$eden_sdkroot/usr/include"
@@ -172,8 +184,9 @@ relink_foundation_framework() {
     fi
     [ -d "$eden_sdkroot/usr/include" ] || { echo "FAIL: missing EdenOS SDK at $eden_sdkroot" >&2; exit 1; }
 
-    local cc_wrap="$BUILD/ninja-$arch/tools/cc"
-    local cxx_wrap="$BUILD/ninja-$arch/tools/cxx"
+    local ninja_dir="$BUILD/ninja-$bmake_arch"
+    local cc_wrap="$ninja_dir/tools/cc"
+    local cxx_wrap="$ninja_dir/tools/cxx"
     if [ ! -x "$cc_wrap" ] || [ ! -x "$cxx_wrap" ]; then
         local eden_clang="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
         if [ ! -x "$eden_clang" ]; then
@@ -198,7 +211,7 @@ EOF
         chmod +x "$cc_wrap" "$cxx_wrap"
     fi
 
-    local makeobjdirprefix="$BUILD/ninja-$arch/bmake-obj"
+    local makeobjdirprefix="$ninja_dir/bmake-obj"
     mkdir -p "$makeobjdirprefix"
 
     local jobs
@@ -257,8 +270,8 @@ build_arch() {
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"
         fdn_dir="$SWIFT_SRC/build-overlays-x86_64"
-        cc_extra="-mno-avx -mno-avx2 -mno-fma"
-        swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
+        cc_extra="-march=penryn -mno-avx -mno-avx2 -mno-fma"
+        swift_extra="-Xcc -march=penryn -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
     fi
 
     local swift_sys="$sysroot/usr/lib/swift"

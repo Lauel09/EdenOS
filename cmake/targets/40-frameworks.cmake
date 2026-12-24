@@ -18,6 +18,13 @@ function(_eden_framework_bin_path DEP_NAME OUT_VAR)
     set(${OUT_VAR} "${_path}" PARENT_SCOPE)
 endfunction()
 
+# On warm dual-arch hosts where EdenOS.sdk symlinks to ravynOS-arm64.sdk,
+# prefer out/amd64-sdk for x86_64 framework builds when present (clean clones use EDEN_SDKROOT).
+set(_eden_fw_sdkroot "${EDEN_SDKROOT}")
+if(EDEN_TARGET_ARCH STREQUAL "x86_64" AND EXISTS "${CMAKE_SOURCE_DIR}/out/amd64-sdk/usr/lib/libSystem.B.dylib")
+    set(_eden_fw_sdkroot "${CMAKE_SOURCE_DIR}/out/amd64-sdk")
+endif()
+
 function(eden_add_framework_node NAME VERSION)
     set(_stamp "${EDEN_STAMP_DIR}/fw-${NAME}.stamp")
     set(_subdir "${NAME}")
@@ -57,7 +64,7 @@ function(eden_add_framework_node NAME VERSION)
             "TARGET_ARCH=${EDEN_TARGET_ARCH}"
             "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
             "SYSROOT_DIR=${EDEN_SYSROOT}"
-            "EDEN_SDKROOT=${EDEN_SDKROOT}"
+            "EDEN_SDKROOT=${_eden_fw_sdkroot}"
             "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
             "HOST_CC=${EDEN_HOST_CC}"
             "HOST_CXX=${EDEN_HOST_CXX}"
@@ -167,7 +174,7 @@ foreach(_gfw IN ITEMS ServiceManagement UserNotifications)
             "ARCH=${_eden_gmake_fw_arch}"
             "BUILD_ROOT=${EDEN_BUILD_DIR}"
             "SYSROOT_DIR=${EDEN_SYSROOT}"
-            "EDEN_SDKROOT=${EDEN_SDKROOT}"
+            "EDEN_SDKROOT=${_eden_fw_sdkroot}"
             install
         COMMAND ${CMAKE_COMMAND} -E touch "${_gfw_stamp}"
         DEPENDS CoreFoundation Foundation
