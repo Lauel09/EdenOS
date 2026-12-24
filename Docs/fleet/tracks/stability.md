@@ -219,7 +219,7 @@ One entry for each ticket: commit, test log before the change, test log after it
 - **Review result:** Pending independent review.
 
 ### `BUILD-AUDIT-555` — Build-system & clean-clone portability audit (1-in-10, round 1/3) (`READY FOR REVIEW`)
-- **Date / Slot / Branch / Base Commit:** 2026-12-24, slot #4 (round 1/3), branch `track/stability`, base `HEAD=d60313697`; the held `BUILD-AUDIT-521` hunks stay uncommitted.
+- **Date / Slot / Branch / Base Commit:** 2026-12-24, slot #4 (round 1/3), branch `track/stability`, commit `a34c9356d` (base `d60313697`); the held `BUILD-AUDIT-521` hunks stay uncommitted.
 - **Scope audited:** Last 25 commits (`git log -n 25 --stat`), `tools/build/eden-toolchain.mk`, `tools/tests/HB-BUILD-AUDIT-515-portability-gate.sh`, `tools/macbuild-audit.py --host-portability`, `tools/build*.sh`, `tools/mkimage.sh`, `tools/cold-build-gate.sh`, root `CMakeLists.txt`/`Makefile`, `Developer/Default.xctoolchain/bmake/os.sh`, and component Makefiles across `Libraries/`, `Frameworks/`, `PrivateFrameworks/`, `CoreServices/`, `BSD/`, `Applications/`, `Services/`.
 - **Before-fix failure (`before-check.log`):** Static check found `FINDINGS=16` (`STATIC_RC=1`) across `Libraries/VulkanMetal/Makefile`, `Frameworks/FoundationModels/Makefile`, `Libraries/libedentelemetry/Makefile`, and `PrivateFrameworks/ktrace/Makefile` for literal `sysroot-arm64`/`sysroot-amd64` paths and ignored `EDEN_SYSROOT`/`EDEN_BUILD_DIR`; isolated clean-clone `git archive HEAD` probe failed all 4 (`ISO_FAILS=4`).
 - **Changes made (4 Makefiles + additive gate registration + doc):**
