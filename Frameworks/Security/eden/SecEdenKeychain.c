@@ -952,21 +952,9 @@ static char *path_at(CFArrayRef paths, CFIndex i) {
     if (r) strcpy(r, buf);
     return r;
 }
-static CFMutableArrayRef load_all(CFArrayRef paths) {
-    CFMutableArrayRef all = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-    for (CFIndex i = 0; i < (paths ? CFArrayGetCount(paths) : 0); i++) {
-        char *p = path_at(paths, i);
-        if (!p) continue;
-        CFArrayRef items = load_store(p);
-        free(p);
-        for (CFIndex j = 0; items && j < CFArrayGetCount(items); j++) CFArrayAppendValue(all, CFArrayGetValueAtIndex(items, j));
-        if (items) CFRelease(items);
-    }
-    return all;
-}
-static CFTypeRef ref_for_item(CFDictionaryRef item);
+static CFTypeRef ref_for_item(CFDictionaryRef item, const char *kcpath);
 
-static CFTypeRef ref_for_item(CFDictionaryRef item) {
+static CFTypeRef ref_for_item(CFDictionaryRef item, const char *kcpath) {
     CFTypeRef cls = CFDictionaryGetValue(item, kSecClass);
     CFTypeRef dv = CFDictionaryGetValue(item, kSecValueData);
     if (cls && cf_equal(cls, kSecClassIdentity) && dv && CFGetTypeID(dv) == CFDataGetTypeID()) {
@@ -977,7 +965,7 @@ static CFTypeRef ref_for_item(CFDictionaryRef item) {
         if (cert) CFRelease(cert);
         if (key) CFRelease(key);
         if (id) return (CFTypeRef)id;
-        return (CFTypeRef)item_new_from_dict(item);
+        return (CFTypeRef)(kcpath ? item_new_with_path(item, kcpath) : item_new_from_dict(item));
     }
     if (dv && CFGetTypeID(dv) == CFDataGetTypeID()) {
         if (cls && cf_equal(cls, kSecClassKey)) {
@@ -988,7 +976,7 @@ static CFTypeRef ref_for_item(CFDictionaryRef item) {
             if (c) return (CFTypeRef)c;
         }
     }
-    return (CFTypeRef)item_new_from_dict(item);
+    return (CFTypeRef)(kcpath ? item_new_with_path(item, kcpath) : item_new_from_dict(item));
 }
 static CFMutableDictionaryRef clean_attrs(CFDictionaryRef item) {
     CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -1055,7 +1043,7 @@ static CFMutableDictionaryRef return_attrs(CFDictionaryRef item) {
     }
     return d;
 }
-static CFTypeRef make_return_value(CFDictionaryRef item, CFDictionaryRef query) {
+static CFTypeRef make_return_value(CFDictionaryRef item, CFDictionaryRef query, const char *kcpath) {
     bool wd, wa, wr, wp;
     int n = return_count(query, &wd, &wa, &wr, &wp);
     if (n == 0) return NULL;
@@ -1065,7 +1053,7 @@ static CFTypeRef make_return_value(CFDictionaryRef item, CFDictionaryRef query) 
             CFTypeRef dv = CFDictionaryGetValue(item, kSecValueData);
             return dv ? (CFTypeRef)CFRetain(dv) : (CFTypeRef)CFDataCreate(kCFAllocatorDefault, NULL, 0);
         }
-        if (wr) return ref_for_item(item);
+        if (wr) return ref_for_item(item, kcpath);
         return (CFTypeRef)persistent_for(item);
     }
     CFMutableDictionaryRef d = wa ? return_attrs(item) : CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -1074,7 +1062,7 @@ static CFTypeRef make_return_value(CFDictionaryRef item, CFDictionaryRef query) 
         if (dv) CFDictionarySetValue(d, kSecValueData, dv);
     }
     if (wr) {
-        CFTypeRef it = ref_for_item(item);
+        CFTypeRef it = ref_for_item(item, kcpath);
         if (it) { CFDictionarySetValue(d, kSecValueRef, it); CFRelease(it); }
     }
     if (wp) {
@@ -1556,12 +1544,12 @@ static OSStatus SecItemAddOne(CFDictionaryRef attributes, CFTypeRef *result) {
             CFRelease(comp);
         }
     }
-    free(path);
     if (st == 0 && result) {
         bool wd, wa, wr, wp;
         int n = return_count(attributes, &wd, &wa, &wr, &wp);
-        *result = n > 0 ? make_return_value(stored, attributes) : ref_for_item(stored);
+        *result = n > 0 ? make_return_value(stored, attributes, path) : ref_for_item(stored, path);
     }
+    free(path);
     CFRelease(stored);
     return st;
 }
@@ -1591,39 +1579,45 @@ OSStatus SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result) {
         } else return ERR_PARAM;
     }
     CFMutableArrayRef paths = paths_from_dict(query);
-    CFMutableArrayRef items = load_all(paths);
-    CFRelease(paths);
     CFMutableArrayRef arr = arrayMode ? CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks) : NULL;
     bool found = false;
     long got = 0;
-    for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
-        CFDictionaryRef item = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
-        if (!item_matches(item, query)) continue;
-        found = true;
-        if (nret == 0) {
-            CFTypeRef rv = ref_for_item(item);
-            if (!arrayMode) { *result = rv; break; }
-            if (rv) {
+    for (CFIndex pi = 0; pi < (paths ? CFArrayGetCount(paths) : 0); pi++) {
+        char *p = path_at(paths, pi);
+        if (!p) continue;
+        CFMutableArrayRef items = load_store(p);
+        for (CFIndex i = 0; items && i < CFArrayGetCount(items); i++) {
+            CFDictionaryRef item = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
+            if (!item_matches(item, query)) continue;
+            found = true;
+            if (nret == 0) {
+                CFTypeRef rv = ref_for_item(item, p);
+                if (!arrayMode) { *result = rv; break; }
+                if (rv) {
+                    CFArrayAppendValue(arr, rv);
+                    CFRelease(rv);
+                    got++;
+                    if (got >= maxResults) break;
+                }
+                continue;
+            }
+            CFTypeRef rv = make_return_value(item, query, p);
+            if (!rv) continue;
+            if (arrayMode) {
                 CFArrayAppendValue(arr, rv);
                 CFRelease(rv);
                 got++;
                 if (got >= maxResults) break;
+            } else {
+                *result = rv;
+                break;
             }
-            continue;
         }
-        CFTypeRef rv = make_return_value(item, query);
-        if (!rv) continue;
-        if (arrayMode) {
-            CFArrayAppendValue(arr, rv);
-            CFRelease(rv);
-            got++;
-            if (got >= maxResults) break;
-        } else {
-            *result = rv;
-            break;
-        }
+        if (items) CFRelease(items);
+        free(p);
+        if ((!arrayMode && found) || (arrayMode && got >= maxResults)) break;
     }
-    CFRelease(items);
+    if (paths) CFRelease(paths);
     if (!found) {
         if (arr) CFRelease(arr);
         return ERR_NOT_FOUND;
@@ -1839,6 +1833,7 @@ OSStatus SecKeychainOpen(const char *pathName, SecKeychainRef *keychain) {
 OSStatus SecKeychainCreate(const char *pathName, uint32_t passwordLength, const void *password, bool promptUser, void *initialAccess, SecKeychainRef *keychain) {
     (void)promptUser; (void)initialAccess;
     if (!keychain) return ERR_PARAM;
+    if (!pathName || !pathName[0]) return ERR_PARAM;
     if (!promptUser && passwordLength == 0) return ERR_PARAM;
     char *path = NULL;
     if (pathName) path = malloc(strlen(pathName) + 1);
@@ -2014,9 +2009,9 @@ static CFStringRef fourcc_string(uint32_t v) {
     return CFStringCreateWithCString(kCFAllocatorDefault, tmp, kCFStringEncodingUTF8);
 }
 OSStatus SecKeychainFindInternetPassword(SecKeychainRef keychain, uint32_t serverNameLength, const char *serverName, uint32_t securityDomainLength, const char *securityDomain, uint32_t accountNameLength, const char *accountName, uint32_t pathLength, const char *path, uint16_t port, uint32_t protocol, uint32_t authenticationType, uint32_t *passwordLength, void **passwordData, SecKeychainItemRef *itemRef) {
-    CFStringRef keys[6];
-    CFTypeRef vals[6];
-    CFStringRef owned[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
+    CFStringRef keys[7];
+    CFTypeRef vals[7];
+    CFStringRef owned[7] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL};
     int nk = 0;
     if (serverName && serverNameLength) { owned[nk] = cfstr_from_bytes(serverName, serverNameLength); keys[nk] = kSecAttrServer; vals[nk] = owned[nk]; nk++; }
     if (securityDomain && securityDomainLength) { owned[nk] = cfstr_from_bytes(securityDomain, securityDomainLength); keys[nk] = kSecAttrSecurityDomain; vals[nk] = owned[nk]; nk++; }
@@ -2028,7 +2023,7 @@ OSStatus SecKeychainFindInternetPassword(SecKeychainRef keychain, uint32_t serve
     if (protocol) { owned[nk] = fourcc_string(protocol); keys[nk] = kSecAttrProtocol; vals[nk] = owned[nk]; nk++; }
     if (authenticationType) { owned[nk] = fourcc_string(auth_fourcc(authenticationType)); keys[nk] = kSecAttrAuthenticationType; vals[nk] = owned[nk]; nk++; }
     OSStatus st = legacy_find(keychain, kSecClassInternetPassword, keys, vals, nk, passwordLength, passwordData, itemRef);
-    for (int i = 0; i < 6; i++) if (owned[i]) CFRelease(owned[i]);
+    for (int i = 0; i < 7; i++) if (owned[i]) CFRelease(owned[i]);
     if (portn) CFRelease(portn);
     return st;
 }
@@ -3007,7 +3002,7 @@ static void identity_search_add(CFMutableArrayRef out, const char *path) {
         CFDictionaryRef it = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
         CFTypeRef cls = CFDictionaryGetValue(it, kSecClass);
         if (!cls || !cf_equal(cls, kSecClassIdentity)) continue;
-        CFTypeRef ref = ref_for_item(it);
+        CFTypeRef ref = ref_for_item(it, path);
         if (ref && CFGetTypeID(ref) == SecIdentityGetTypeID()) CFArrayAppendValue(out, ref);
         if (ref) CFRelease(ref);
     }

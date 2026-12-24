@@ -282,3 +282,4 @@ tier0 | UNIT-P2-LIVE-63-USERNOTED-IDLE | host | sh tools/fleet/verify-code.sh --
 tier1 | P2-LIVE-63-usernoted-idle | arm64 | sh tools/tests/HB-P2-LIVE-63-usernoted-idle-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-CARBON-EVENTS-1 | arm64 | sh tools/tests/HB-APP-shared-carbon-events-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-AE-1 | arm64 | sh tools/tests/HB-APP-shared-ae-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-KEYCHAIN-1 | arm64 | sh tools/tests/HB-APP-shared-keychain-gate.sh --arch {ARCH}
