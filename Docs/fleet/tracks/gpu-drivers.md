@@ -7,15 +7,17 @@ Adds hardware graphics, starting with Intel integrated graphics.
 ## Current defects
 - EdenOS has no driver for a physical GPU. On hardware it can only use the framebuffer provided by the firmware.
 - Mode setting, brightness control and hardware rendering are therefore not available.
+- The window server opens the VirtIO-GPU driver directly for display modes, screen updates and the cursor, so another display driver cannot replace it.
 
 ## Work items
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
 | 1 | `GPU-1` | The licences of the possible source files are only partly checked | Check every file of the OpenBSD `drm` and `i915` drivers that would be imported | OPEN |
 | 2 | `GPU-2` | No common kernel interface for GPU drivers | Design one for memory, command submission, synchronization and display, usable for Intel, Nvidia and Apple GPUs | OPEN |
-| 3 | `GPU-3` | No Intel display driver | Port mode setting for Ice Lake (`8086:8A56`), then brightness | OPEN |
-| 4 | `GPU-4` | No Intel rendering | Add memory management and command submission for the Mesa Vulkan driver | OPEN |
-| 5 | `GPU-5` | No result from hardware | Test display and rendering on the reference laptop | WAITING (hardware test) |
+| 3 | `GPU-6` | `CARenderServerCore.c` opens `IOVirtIOGPU` directly for display modes, screen updates and the hardware cursor | Move these calls behind the display part of the `GPU-2` interface, implement it in `IOVirtIOGPU` first, and keep the firmware framebuffer as a fallback. The desktop must behave as before in the VM | OPEN |
+| 4 | `GPU-3` | No Intel display driver | Port mode setting for Ice Lake (`8086:8A56`), then brightness | OPEN |
+| 5 | `GPU-4` | No Intel rendering | Add memory management and command submission for the Mesa Vulkan driver | OPEN |
+| 6 | `GPU-5` | No result from hardware | Test display and rendering on the reference laptop | WAITING (hardware test) |
 
 ## Out of scope
 - Nvidia and Apple GPUs (later, on the same interface)
