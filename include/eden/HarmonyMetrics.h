@@ -48,6 +48,24 @@ extern "C" {
 #define HM_SPACING_LG_PT              16.0
 #define HM_SPACING_XL_PT              24.0
 
+/* Window shadow model (reference SkyLight geometry, logical points). */
+#define HM_SHADOW_STDEV_ACTIVE_PT 19.0
+#define HM_SHADOW_STDEV_INACTIVE_PT 7.0
+#define HM_SHADOW_DENSITY_ACTIVE 0.665
+#define HM_SHADOW_DENSITY_INACTIVE 0.390
+#define HM_SHADOW_OFFSET_ACTIVE_PT 18.0
+#define HM_SHADOW_OFFSET_INACTIVE_PT 7.0
+#define HM_SHADOW_RIM_DENSITY_ACTIVE 0.450
+#define HM_SHADOW_RIM_DENSITY_INACTIVE 0.280
+#define HM_SHADOW_RIM_RADIUS_ACTIVE_PT 3.0
+#define HM_SHADOW_RIM_RADIUS_INACTIVE_PT 2.0
+#define HM_SHADOW_INNER_RIM_DENSITY_ACTIVE 0.550
+#define HM_SHADOW_INNER_RIM_DENSITY_INACTIVE 0.300
+#define HM_SHADOW_INNER_RIM_RADIUS_ACTIVE_PT 2.0
+#define HM_SHADOW_INNER_RIM_RADIUS_INACTIVE_PT 1.5
+#define HM_SHADOW_RADIUS_SCALE 2.8
+#define HM_SHADOW_MAX_STDEV 128.0
+
 /* ==========================================================================
  * 2. Semantic Typography Scale (Logical Points)
  * ========================================================================== */

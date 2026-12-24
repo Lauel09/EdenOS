@@ -118,7 +118,7 @@ static void test_opaque_occlusion_and_dirty_rect_compositing(void) {
         /* Back-to-front: wallpaper -> Atlas (top half) / Settings (bottom half) -> Alacritty */
         uint32_t bg = (i < 8) ? atlas_px : settings_px;
         uint32_t sp = (i & 1) ? alacritty_a80 : alacritty_a0;
-        fb[i] = ca_composite_surface_pixel_bgra(bg, sp, ca_window_should_force_opaque(1, 0), 255u);
+        fb[i] = ca_composite_surface_pixel_bgra(bg, sp, ca_window_should_force_opaque(1, 0), 256u);
     }
     check_eq_u32("opaque_a0_over_atlas", fb[0], expected_opaque);
     check_eq_u32("opaque_a80_over_atlas", fb[1], expected_opaque);
@@ -134,8 +134,8 @@ static void test_opaque_occlusion_and_dirty_rect_compositing(void) {
 
     /* Translucent / backdrop window (force_opaque=0) preserves SrcOver alpha semantics. */
     check_eq_u32("translucent_a0_preserves_dst",
-                 ca_composite_surface_pixel_bgra(atlas_px, 0x00181a1fu, 0, 255u), atlas_px);
-    uint32_t blend_px = ca_composite_surface_pixel_bgra(0xffff0000u, 0x80000080u, 0, 255u);
+                 ca_composite_surface_pixel_bgra(atlas_px, 0x00181a1fu, 0, 256u), atlas_px);
+    uint32_t blend_px = ca_composite_surface_pixel_bgra(0xffff0000u, 0x80000080u, 0, 256u);
     uint32_t br = (blend_px >> 16) & 0xffu;
     uint32_t bb = blend_px & 0xffu;
     check_eq_int("translucent_a80_red", (br >= 125u && br <= 130u) ? 1 : 0, 1);

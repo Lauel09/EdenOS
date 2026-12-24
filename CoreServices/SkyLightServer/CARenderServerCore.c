@@ -1235,10 +1235,10 @@ static inline uint32_t blend_src_over_bgra(uint32_t dst, uint8_t sr, uint8_t sg,
     uint32_t dr = (dst >> 16) & 0xffu;
     uint32_t da = (dst >> 24) & 0xffu;
 
-    uint32_t ob = (uint32_t)sb + (db * inv + 127u) / 255u;
-    uint32_t og = (uint32_t)sg + (dg * inv + 127u) / 255u;
-    uint32_t or_ = (uint32_t)sr + (dr * inv + 127u) / 255u;
-    uint32_t oa = (uint32_t)sa + (da * inv + 127u) / 255u;
+    uint32_t ob = (uint32_t)sb + ca_div255_u32(db * inv);
+    uint32_t og = (uint32_t)sg + ca_div255_u32(dg * inv);
+    uint32_t or_ = (uint32_t)sr + ca_div255_u32(dr * inv);
+    uint32_t oa = (uint32_t)sa + ca_div255_u32(da * inv);
     if (ob > 255u)
         ob = 255u;
     if (og > 255u)
@@ -1288,7 +1288,7 @@ static void blit_iosurface_ref_ex_bgra(uint8_t *dst_base, uint32_t dst_stride, s
     size_t sw = IOSurfaceGetWidth(src);
     size_t sh = IOSurfaceGetHeight(src);
     size_t sbpr = IOSurfaceGetBytesPerRow(src);
-    uint32_t op_u8 = clamp_u8(opacity);
+    uint32_t op88 = ca_opacity_88(opacity);
 
     if (src_base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4) {
         int is_1to1_x = (rw == (int)sw);
@@ -1303,11 +1303,11 @@ static void blit_iosurface_ref_ex_bgra(uint8_t *dst_base, uint32_t dst_stride, s
                 sy = sh - 1;
             const uint32_t *srow = (const uint32_t *)(src_base + sy * sbpr);
             uint32_t *drow = (uint32_t *)(dst_base + (size_t)y * dst_stride);
-            if (force_opaque && op_u8 >= 255u && is_1to1_x) {
+            if (force_opaque && op88 >= 256u && is_1to1_x) {
                 ca_blit_opaque_span_bgra(drow + clip.x0, srow + (clip.x0 - rx0), clip.x1 - clip.x0);
                 continue;
             }
-            if (force_opaque && op_u8 >= 255u) {
+            if (force_opaque && op88 >= 256u) {
                 uint64_t acc_x = start_x;
                 for (int x = clip.x0; x < clip.x1; x++, acc_x += step_x) {
                     size_t sx = (size_t)(acc_x >> 16);
@@ -1318,8 +1318,7 @@ static void blit_iosurface_ref_ex_bgra(uint8_t *dst_base, uint32_t dst_stride, s
                 continue;
             }
             if (!force_opaque && is_1to1_x) {
-                ca_blend_span_bgra(drow + clip.x0, srow + (clip.x0 - rx0), clip.x1 - clip.x0,
-                                   op_u8);
+                ca_blend_span_bgra(drow + clip.x0, srow + (clip.x0 - rx0), clip.x1 - clip.x0, op88);
                 continue;
             }
             uint64_t acc_x = start_x;
@@ -1327,7 +1326,7 @@ static void blit_iosurface_ref_ex_bgra(uint8_t *dst_base, uint32_t dst_stride, s
                 size_t sx = is_1to1_x ? (size_t)(x - rx0) : (size_t)(acc_x >> 16);
                 if (sx >= sw)
                     sx = sw - 1;
-                drow[x] = ca_composite_surface_pixel_bgra(drow[x], srow[sx], force_opaque, op_u8);
+                drow[x] = ca_composite_surface_pixel_bgra(drow[x], srow[sx], force_opaque, op88);
             }
         }
     }
@@ -1992,17 +1991,12 @@ static void draw_desktop_wallpaper_bgra(uint8_t *base, uint32_t w, uint32_t h, u
  * per-frame Gaussian blur or sqrtf in the 60Hz hot path. */
 #define CA_CORNER_R_1X 10
 #define CA_CORNER_R_2X 20
-#define CA_SHADOW_LUT_MAX 24
 
 struct ca_chrome_lut {
     int baked;
     int corner_r;
     uint8_t corner_alpha[CA_CORNER_R_2X][CA_CORNER_R_2X];
     uint8_t corner_border[CA_CORNER_R_2X][CA_CORNER_R_2X];
-    uint8_t sh_foc_1d[CA_SHADOW_LUT_MAX];
-    uint8_t sh_foc_2d[CA_SHADOW_LUT_MAX][CA_SHADOW_LUT_MAX];
-    uint8_t sh_unfoc_1d[CA_SHADOW_LUT_MAX];
-    uint8_t sh_unfoc_2d[CA_SHADOW_LUT_MAX][CA_SHADOW_LUT_MAX];
     uint8_t tl_fill[13][13];
     uint8_t tl_border[13][13];
 };
@@ -2039,23 +2033,6 @@ static const struct ca_chrome_lut *get_chrome_lut(float scale) {
             lut->corner_border[y][x] = (uint8_t)(bcov * 255.0f + 0.5f);
         }
     }
-    /* Pre-bake 9-slice soft drop shadow falloff LUTs (focused stronger, unfocused subtler) */
-    for (int i = 0; i < CA_SHADOW_LUT_MAX; i++) {
-        float tf = (float)i / 14.0f;
-        float tu = (float)i / 9.0f;
-        float af = (tf < 1.0f) ? (108.0f * expf(-tf * tf * 3.4f) * (1.0f - tf)) : 0.0f;
-        float au = (tu < 1.0f) ? (54.0f * expf(-tu * tu * 3.4f) * (1.0f - tu)) : 0.0f;
-        lut->sh_foc_1d[i] = (uint8_t)(af + 0.5f);
-        lut->sh_unfoc_1d[i] = (uint8_t)(au + 0.5f);
-        for (int j = 0; j < CA_SHADOW_LUT_MAX; j++) {
-            float df = sqrtf((float)(i * i + j * j)) / 14.0f;
-            float du = sqrtf((float)(i * i + j * j)) / 9.0f;
-            float af2 = (df < 1.0f) ? (108.0f * expf(-df * df * 3.4f) * (1.0f - df)) : 0.0f;
-            float au2 = (du < 1.0f) ? (54.0f * expf(-du * du * 3.4f) * (1.0f - du)) : 0.0f;
-            lut->sh_foc_2d[i][j] = (uint8_t)(af2 + 0.5f);
-            lut->sh_unfoc_2d[i][j] = (uint8_t)(au2 + 0.5f);
-        }
-    }
     /* Pre-bake 13x13 AA traffic-light circle (radius 6.0, exact opaque interior) */
     for (int dy = -6; dy <= 6; dy++) {
         for (int dx = -6; dx <= 6; dx++) {
@@ -2079,91 +2056,6 @@ static const struct ca_chrome_lut *get_chrome_lut(float scale) {
     }
     lut->baked = 1;
     return lut;
-}
-
-static void draw_9slice_shadow_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip, int x,
-                                    int y, int w, int h, int focused,
-                                    const struct ca_chrome_lut *lut) {
-    int spread = focused ? 13 : 8;
-    int dy_off = focused ? 5 : 3;
-    int sx0 = x;
-    int sy0 = y + dy_off;
-    int sx1 = x + w;
-    int sy1 = y + h + dy_off;
-    const uint8_t *l1d = focused ? lut->sh_foc_1d : lut->sh_unfoc_1d;
-
-    /* Left strip */
-    struct ca_clip ls = clip_intersect(clip, (struct ca_clip){sx0 - spread, sy0, sx0, sy1});
-    for (int py = ls.y0; py < ls.y1; py++) {
-        uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
-        for (int px = ls.x0; px < ls.x1; px++) {
-            int d = sx0 - 1 - px;
-            uint8_t a = (d >= 0 && d < CA_SHADOW_LUT_MAX) ? l1d[d] : 0;
-            if (a)
-                row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
-        }
-    }
-    /* Right strip */
-    struct ca_clip rs = clip_intersect(clip, (struct ca_clip){sx1, sy0, sx1 + spread, sy1});
-    for (int py = rs.y0; py < rs.y1; py++) {
-        uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
-        for (int px = rs.x0; px < rs.x1; px++) {
-            int d = px - sx1;
-            uint8_t a = (d >= 0 && d < CA_SHADOW_LUT_MAX) ? l1d[d] : 0;
-            if (a)
-                row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
-        }
-    }
-    /* Top strip (above titlebar) */
-    int top_spread = focused ? 6 : 4;
-    struct ca_clip ts = clip_intersect(clip, (struct ca_clip){sx0, y - top_spread, sx1, y});
-    for (int py = ts.y0; py < ts.y1; py++) {
-        int d = (y - 1 - py) + 2;
-        uint8_t a = (d >= 0 && d < CA_SHADOW_LUT_MAX) ? (uint8_t)(l1d[d] / 2) : 0;
-        if (!a)
-            continue;
-        uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
-        ca_blend_solid_span_bgra(row + ts.x0, ts.x1 - ts.x0, 0, 0, 0, a);
-    }
-    /* Bottom strip: solid cast under bottom edge [y+h..sy1) + soft falloff [sy1..sy1+spread) */
-    struct ca_clip bs = clip_intersect(clip, (struct ca_clip){sx0, y + h, sx1, sy1 + spread});
-    for (int py = bs.y0; py < bs.y1; py++) {
-        int d = (py < sy1) ? 0 : (py - sy1);
-        uint8_t a = (d >= 0 && d < CA_SHADOW_LUT_MAX) ? l1d[d] : 0;
-        if (!a)
-            continue;
-        uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
-        ca_blend_solid_span_bgra(row + bs.x0, bs.x1 - bs.x0, 0, 0, 0, a);
-    }
-    /* Bottom-left & bottom-right shadow corners (using pre-baked 2D LUT) */
-    struct ca_clip bl =
-        clip_intersect(clip, (struct ca_clip){sx0 - spread, sy1, sx0, sy1 + spread});
-    for (int py = bl.y0; py < bl.y1; py++) {
-        int dy = py - sy1;
-        uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
-        for (int px = bl.x0; px < bl.x1; px++) {
-            int dx = sx0 - 1 - px;
-            uint8_t a = (dx >= 0 && dy >= 0 && dx < CA_SHADOW_LUT_MAX && dy < CA_SHADOW_LUT_MAX)
-                            ? (focused ? lut->sh_foc_2d[dy][dx] : lut->sh_unfoc_2d[dy][dx])
-                            : 0;
-            if (a)
-                row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
-        }
-    }
-    struct ca_clip br =
-        clip_intersect(clip, (struct ca_clip){sx1, sy1, sx1 + spread, sy1 + spread});
-    for (int py = br.y0; py < br.y1; py++) {
-        int dy = py - sy1;
-        uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
-        for (int px = br.x0; px < br.x1; px++) {
-            int dx = px - sx1;
-            uint8_t a = (dx >= 0 && dy >= 0 && dx < CA_SHADOW_LUT_MAX && dy < CA_SHADOW_LUT_MAX)
-                            ? (focused ? lut->sh_foc_2d[dy][dx] : lut->sh_unfoc_2d[dy][dx])
-                            : 0;
-            if (a)
-                row[px] = blend_src_over_bgra(row[px], 0, 0, 0, a);
-        }
-    }
 }
 
 static void blit_iosurface_ref_bgra_rounded(uint8_t *dst_base, uint32_t dst_stride,
@@ -2199,7 +2091,7 @@ static void blit_iosurface_ref_bgra_rounded(uint8_t *dst_base, uint32_t dst_stri
     size_t sw = IOSurfaceGetWidth(src);
     size_t sh = IOSurfaceGetHeight(src);
     size_t sbpr = IOSurfaceGetBytesPerRow(src);
-    uint32_t op_u8 = clamp_u8(opacity);
+    uint32_t op88 = ca_opacity_88(opacity);
     int y_start = clip.y0 > split_y ? clip.y0 : split_y;
     if (src_base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4) {
         for (int y = y_start; y < clip.y1; y++) {
@@ -2229,14 +2121,12 @@ static void blit_iosurface_ref_bgra_rounded(uint8_t *dst_base, uint32_t dst_stri
                 uint8_t sg = (uint8_t)((sp >> 8) & 0xffu);
                 uint8_t sr = (uint8_t)((sp >> 16) & 0xffu);
                 uint8_t sa = (uint8_t)((sp >> 24) & 0xffu);
-                uint32_t eff = (op_u8 * (uint32_t)mask_a + 127u) / 255u;
-                if (eff < 255u) {
-                    sb = (uint8_t)((sb * eff + 127u) / 255u);
-                    sg = (uint8_t)((sg * eff + 127u) / 255u);
-                    sr = (uint8_t)((sr * eff + 127u) / 255u);
-                    sa = (uint8_t)((sa * eff + 127u) / 255u);
-                }
-                drow[x] = blend_src_over_bgra(drow[x], sr, sg, sb, sa);
+                uint32_t eff88 = (uint32_t)lroundf((float)op88 * ((float)mask_a / 255.0f));
+                (void)sr;
+                (void)sg;
+                (void)sb;
+                (void)sa;
+                drow[x] = ca_composite_surface_pixel_bgra(drow[x], sp, 0, eff88);
             }
         }
     }
@@ -3051,25 +2941,7 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
         }
     }
 
-    /* B. Genuine two-layer soft drop shadow (masked strictly outside contour).
-     * Uses 1D-decomposed NEON/SWAR ca_draw_two_layer_shadow_bgra for bit-exact
-     * output at ~10-30x lower CPU cost on horizontal/vertical shadow bands. */
-    int slow_sw_shadow =
-        ca_should_use_fast_sw_shadow(interactive_op, g_disp.backing_scale, g_disp.perf.last_us,
-                                     avg_frame_us, g_disp.perf.frames);
-    if (has_shadow) {
-        if (slow_sw_shadow) {
-            draw_9slice_shadow_bgra(base, (uint32_t)bpr, dirty, fx, fy, fw, fh, win->focused, lut);
-        } else {
-            ca_dirty_rect_t dr = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
-            ca_draw_two_layer_shadow_bgra(
-                base, g_disp.width, g_disp.height, (uint32_t)bpr, dr, fx, fy, fw, fh, cr,
-                win->focused, win->shadow_custom, win->shadow_std_dev, win->shadow_density,
-                win->shadow_offset_x, win->shadow_offset_y, win->alpha, g_disp.backing_scale);
-        }
-    }
-
-    /* C. Window titlebar chrome (for titled windows) */
+    /* B. Window titlebar chrome (for titled windows) */
     if (win->titled)
         draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, win, eff_dark, desk, lut);
 
@@ -3102,6 +2974,23 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
             blit_iosurface_ref_ex_bgra(base, (uint32_t)bpr, clip, win->x, win->y, win->w, win->h,
                                        win->surface, win->alpha, force_opaque);
         }
+    }
+
+    /* C. Reference shadow model rendered above the window: gaussian shape shadow
+     * with vertical offset, outer rim cut by window alpha and white inner rim. */
+    if (has_shadow) {
+        sl_shadow_params_t sh_params;
+        sl_shadow_default_params(win->focused, &sh_params);
+        if (win->shadow_custom) {
+            sh_params.custom = 1;
+            sh_params.std_dev = win->shadow_std_dev;
+            sh_params.density = win->shadow_density;
+            sh_params.offset_x = win->shadow_offset_x;
+            sh_params.offset_y = win->shadow_offset_y;
+        }
+        sh_params.flags = win->shadow_flags;
+        sl_draw_window_shadow_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty, fx,
+                                   fy, fw, fh, cr, &sh_params, win->alpha, g_disp.backing_scale);
     }
 
     /* E. Crisp 1px specular inner rim + subtle outer hairline (skip when dirty
