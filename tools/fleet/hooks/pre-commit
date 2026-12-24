@@ -13,12 +13,36 @@
 #   9. Blocks UI code and shared headers whose exact contents have not passed the desktop gate
 #  10. Blocks an app scoreboard whose PASS cells or score lack a matching app-score.sh result
 #
+#  11. Keeps every track folder on its own branch, and main for documents only while
+#      ../build/main-docs-only exists
+#
 # Emergency bypass only when explicitly intended: git commit --no-verify
 set -eu
 
 REPO_ROOT=$(git rev-parse --show-toplevel)
 STAGED=$(git diff --cached --name-only --diff-filter=ACMR)
 ADDED=$(git diff --cached --name-only --diff-filter=A)
+
+BRANCH=$(git symbolic-ref --short -q HEAD || true)
+MAIN=$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)
+
+# 11. Branch rules (AGENTS.md, "Tracks")
+case "$REPO_ROOT" in "${MAIN%/*}"/tracks/*/EdenOS)
+    TRACK=${REPO_ROOT%/EdenOS}
+    TRACK=track/${TRACK##*/}
+    if [ "$BRANCH" != "$TRACK" ]; then
+        echo "PRE-COMMIT BLOCK: this folder commits only to $TRACK, not to ${BRANCH:-a detached HEAD}" >&2
+        exit 1
+    fi ;;
+esac
+if [ "$BRANCH" = main ] && [ -e "$MAIN/../build/main-docs-only" ]; then
+    CODE=$(git diff --cached --name-only | grep -v '^Docs/' || true)
+    if [ -n "$CODE" ]; then
+        echo "PRE-COMMIT BLOCK: main takes only Docs/ directly. Commit these files on a track branch:
+$CODE" >&2
+        exit 1
+    fi
+fi
 
 [ -n "$STAGED" ] || exit 0
 

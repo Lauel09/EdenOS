@@ -55,6 +55,21 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 ## Code Slots (no VM)
 - Code slots write code and check it without any VM: compile for both arches, `verify-code.sh`, `verify-bin.sh` and a macOS host test, plus a registered `tier1` arm64 gate that the nightly run boots. Their tickets read `CODE DONE, VM CHECK PENDING` until that run is GREEN, then `FIXED, AWAITING USER CHECK` (visible on the desktop) or `CLOSED`. All other slots keep their normal live gates.
 
+## Tracks (large topics on their own branch, from 2026-12-24)
+A track is one topic (for example "Refine the desktop") on branch `track/<name>`, in its own folder `../tracks/<name>/EdenOS` with its own `../build`. Create it with `sh tools/fleet/track.sh new <name>`. It has one open pull request into `main`, which is merged only after review and approval.
+- **Code reaches `main` only through these pull requests.** Every build slot works on a track. Only `Docs/` is committed to `main` directly, for the shared ticket lists. The git hooks refuse a commit or push from a track folder to any other branch, a force-push, and code on `main` while `../build/main-docs-only` exists.
+- **One ticket at a time** for each slot, in the order of `Docs/fleet/tracks/<name>.md`. The next ticket may start while the last one is in review; a failed review is fixed first.
+- **Test first.** Write the test, show that it fails on the code before the fix, fix the cause, show that it passes. Keep both logs.
+- **The test repeats the real actions**, with the real program named in the ticket. Stand-in controls and mocks do not count.
+- **Use the quickest test that proves it:** a command-line test that runs on the macOS host and in a headless arm64 VM and compares the results. Use a short real-pointer script in that VM only for what a command line cannot show (hover, drag, click targets, drawing).
+- **The full desktop gate is not needed for each commit on a track branch.** `--build-only` and the ticket's own test are enough there. The full gate must pass on the branch, with `main` merged in, before the pull request is merged.
+- **Independent review.** Authors never review or pass their own work. A ticket reads `READY FOR REVIEW`, then `REVIEW PASSED` or `REVIEW FAILED` with the reasons. A manual check on the desktop or the hardware follows.
+- **Shared track folder:** several slots work on `track/apps`. Each has its own ticket and its own list of files. AppKit builds run under `lockf -k ../build/appkit-build.lock`. Commit by exact path, and never commit, stage, stash or discard files of another slot.
+- **App scores** are measured on `track/apps`, and `APP-SCOREBOARD.md` is updated there.
+- **Stay close to `main`:** merge `origin/main` into the branch at least once a day. Never rebase or force-push it.
+- **Pull requests, commits and track documents are formal and factual:** what is broken, what has to change, what is in and out of scope, how it is tested, and the current status. They carry no tool signatures or attribution lines. Titles name the changed components in capitals, then the change in one plain sentence: `[SKYLIGHT][APPKIT] Keep window state in one place`.
+- Never commit track work to `main`, and never take a ticket that a track owns from outside that track.
+
 ## Desktop UI Rules
 - **Live gate PAUSED by the user (2026-12-23), while `../build/gui-gate/paused` exists:** do not run the full `HB-GUI-interact-gate.sh`; `--build-only` is enough to commit UI code (the hooks accept it). The user checks the live desktop by hand every few days. Record such fixes as `FIXED, AWAITING USER CHECK`, never as live-verified. Never remove the `paused` file yourself.
 - **Real-desktop gate before any UI commit:** changes to SkyLightServer, Dock, SystemUIServer, SystemSettings, AppKit, CoreText or HID need a pass of `sh tools/tests/HB-GUI-interact-gate.sh --arch arm64` on exactly the files being committed. It boots 1x and 2x, clicks every window button at its centre and corners, and fails above 150 ms typical or 400 ms for the slowest 10%. `pre-commit` and `pre-push` block without it; never use `--no-verify`. If only existing shared headers changed, `--build-only` is enough.
@@ -63,10 +78,10 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 - **Prove the test:** a bug-fix test counts only if it was run on the code before the fix and failed there. Put both results in the ticket.
 - **Hot paths:** code that runs on every draw or mouse event must not scan a whole table or wait on another process without a cache and a measured cost in the ticket.
 - **Known bugs:** only the Coordinator may add to `KNOWN` in `gui_interact_driver.py`, always with an open `HARD-BLOCKERS.md` ID; whoever closes the ID removes the entry.
-- **App scores:** a PASS in `APP-SCOREBOARD.md` needs one `app-score.sh` run on `main` with `--soak-s 600 --out ../build/evidence/app-score-<id>` whose `SCORE` line says launch, job, soak and render PASS; name it in the cell. `pre-commit` checks the page against `result.json`. An app with an open crash or rendering ticket is not a PASS.
+- **App scores:** a PASS in `APP-SCOREBOARD.md` needs one `app-score.sh` run on `track/apps` with `--soak-s 600 --out ../build/evidence/app-score-<id>` whose `SCORE` line says launch, job, soak and render PASS; name it in the cell. `pre-commit` checks the page against `result.json`. An app with an open crash or rendering ticket is not a PASS.
 - **Judge pictures separately:** the slot that wrote a fix never decides that its screenshot looks right. Before a QA report or ticket marks an app or window PASS, run `/usr/bin/python3 tools/tests/desktop-e2e/render_review.py <screenshot.png>...`, with the app window open and in front, and quote its `RENDER` lines. FAIL: file each defect. ERROR: the picture was not reviewed, which is never a PASS. Do not edit the prompt, controls or rules to get a PASS.
 
 ## Git Hygiene
 - Install strict hooks via `sh tools/fleet/install-hooks.sh` (mechanically blocks forbidden languages, missing SPDX, scratch logs/build artifacts, `STATE.md`, static-analysis errors, and `Co-Authored-By` trailers).
 - Fleet build/QA/research workers **MUST NOT** run `git commit` or `git push`, and **MUST NOT** touch `/Users/ariya/eden-os/fleet/gemini-desk`.
-- Coordinator/Director commits cleanly on `main` only after gates pass, with **no `Co-Authored-By` or AI signatures**, and never commits `out/`, build products, images, or screenshots.
+- Coordinator/Director commits cleanly on the track branch (`main` takes only `Docs/`), only after gates pass, with **no `Co-Authored-By` or AI signatures**, and never commits `out/`, build products, images, or screenshots.

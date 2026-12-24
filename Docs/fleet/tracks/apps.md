@@ -1,0 +1,41 @@
+# Track: Run the ten reference applications
+
+Branch `track/apps`. Rules: `AGENTS.md`, section "Tracks". Details of the tickets are in `Docs/fleet/HARD-BLOCKERS.md`; the state of each application is in `Docs/fleet/APP-SCOREBOARD.md`, which is updated on this branch.
+
+Makes the ten unmodified Mac applications of the scoreboard start, do their main job, run for ten minutes and draw correctly.
+
+## Current defects
+- Three of the ten applications pass all four checks.
+- Transmission starts but does not transfer a file. VLC starts but fails to load its interface. Firefox runs without a visible window.
+- VSCodium, iTerm2 and CotEditor have no launch result yet.
+- Finished AppKit changes for several applications are not committed.
+
+## Work items
+| # | Ticket | Problem | Required work | Status |
+|---|---|---|---|---|
+| 1 | `APP-WIP-1` | Finished changes for `APP-TRANSMISSION-6` to `-9`, `APP-VLC-2`, `APP-SUBLIME-TEXT-12`, `APP-VSCODIUM-1`, `APP-ITERM2-1` and `APP-SHARED-NSPROCESSINFO-1` are uncommitted in the main checkout | Copy them to this branch one ticket at a time, without changing the main checkout; run the test of each ticket and commit it separately. Leave the changes of `P1-LIVE-62` and `P2-LIVE-63` to the track `desktop` | OPEN |
+| 2 | `APP-VLC-11` | `+[NSColor currentControlTint]` and `+[NSColor colorForControlTint:]` are missing, so VLC does not load its interface | Add both methods with the macOS behavior and repeat the playback job | OPEN |
+| 3 | `APP-FIREFOX-9` | Firefox runs without a visible window | Find why the window is not shown and fix the cause | WAITING (current work on `main`) |
+| 4 | `APP-COTEDITOR-1` | 126 symbols are missing: 105 Swift symbols that exist in `libswiftAppKit.dylib` and 21 Objective-C symbols | Export the Swift symbols through `AppKit.framework` and add the Objective-C symbols | OPEN |
+| 5 | `APP-VSCODIUM-2` | No launch result | Run the launch check after item 1 and fix the first failure | OPEN |
+| 6 | `APP-TRANSMISSION-12` | A torrent is accepted but no data is transferred | Find why no peer is contacted and fix the cause, after item 1 | OPEN |
+| 7 | `APP-ITERM2-2` | No launch result | Run the launch check after item 1 and fix the first failure | OPEN |
+| 8 | `APP-SCORE-1` | Sublime Text and Transmission have no complete ten-minute run | Run `app-score.sh` with `--soak-s 600` for both and record the results | OPEN |
+
+New items are added in scoreboard order, one for each failing step.
+
+## Out of scope
+- Desktop defects listed in "Refine the desktop"
+- Changes to an application, and code that checks for one application
+- New first-party applications
+
+## Acceptance criteria
+- At least six of the ten applications pass launch, job, ten-minute run and drawing check on this branch.
+- The three applications that pass today do not regress.
+- `HB-GUI-interact-gate.sh --arch arm64` passes at 1x and 2x with `main` merged in.
+
+## Dependencies
+`track/desktop` also changes AppKit. The branch that is merged second resolves the conflicts.
+
+## Log
+One entry for each ticket: commit, test log before the change, test log after it, review result, manual check.
