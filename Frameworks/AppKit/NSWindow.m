@@ -4032,7 +4032,10 @@ static void _invalidateVEVSubtree(NSView *view) {
     SLSSetWindowOpacity(_slsConnection, _slsWindowID, effectiveOpaque ? true : false);
     /* NSThemeFrame renders AppKit's native titlebar chrome (traffic lights,
      * dynamic Light/Dark title text, and translucent backdrop integration),
-     * so omit server-side SLSSetWindowTitle to prevent stacked double titlebars. */
+     * so publish title metadata with titled=0 for Dock mini-window tiles
+     * without triggering stacked server-side titlebars. */
+    NSString *wsTitle = (_isMiniaturized && [_miniwindowTitle length] > 0) ? _miniwindowTitle : _title;
+    SLSSetWindowTitleMetadata(_slsConnection, _slsWindowID, (const void *)(wsTitle ? wsTitle : @""));
     return YES;
 }
 

@@ -327,7 +327,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
                 NSLog(@"_lineBreakMode: NSLineBreakByWordWrapping");
 #endif
                                 if(_lineRange.length>1){
-                                        if(fragmentWidth+glyphAdvance+glyphMaxWidth >_scanRect.size.width){
+                                        if(fragmentWidth+glyphAdvance+glyphMaxWidth > _scanRect.size.width + 1e-3f){
 #if DEBUG_GETLINEFRAGMENTRECT
                         NSLog(@"cumulative width is too large: %f > %f", fragmentWidth+glyphAdvance+glyphMaxWidth, _scanRect.size.width);
 #endif
@@ -388,7 +388,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
                 NSLog(@"_lineBreakMode: NSLineBreakByCharWrapping");
 #endif
                                 if(_lineRange.length>1){
-                                        if(fragmentWidth+glyphAdvance+glyphMaxWidth>_scanRect.size.width){
+                                        if(fragmentWidth+glyphAdvance+glyphMaxWidth > _scanRect.size.width + 1e-3f){
                                                 // Break the line at current glyph
                                                 _lineRange.length--;
                                                 fragmentRange.length--;

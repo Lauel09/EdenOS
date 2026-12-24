@@ -12,6 +12,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSLayoutManager.h>
 #import <AppKit/NSTextContainer.h>
 #import <AppKit/NSStringDrawing.h>
+#import <AppKit/NSParagraphStyle.h>
+#import <AppKit/NSAttributedString.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -48,6 +50,11 @@ const float NSStringDrawerLargeDimension=1000000.;
 }
 
 -(void)drawString:(NSString *)string withAttributes:(NSDictionary *)attributes inRect:(NSRect)rect {
+   NSParagraphStyle *ps = [attributes objectForKey:NSParagraphStyleAttributeName];
+   if (ps != nil && [ps lineBreakMode] == NSLineBreakByTruncatingTail) {
+      [string _clipAndDrawInRect:rect withAttributes:attributes truncatingTail:YES];
+      return;
+   }
    NSRange glyphRange;
 
    [_textContainer setContainerSize:rect.size];
@@ -151,13 +158,17 @@ const float NSStringDrawerLargeDimension=1000000.;
       } while ([clippedTitle length] && size.width > rect.size.width);
    }
 
-   BOOL needsClip = (size.width > rect.size.width + 0.5 || size.height > rect.size.height + 0.5);
+   BOOL needsClip = (truncateTail || size.width > rect.size.width + 0.5 || size.height > rect.size.height + 0.5);
    CGContextRef graphicsPort = needsClip ? NSCurrentGraphicsPort() : NULL;
    if (needsClip && graphicsPort != NULL) {
       CGContextSaveGState(graphicsPort);
       CGContextClipToRect(graphicsPort, rect);
    }
-   [[NSStringDrawer sharedStringDrawer] drawAttributedString:string inRect:rect];
+   if (truncateTail) {
+      [[NSStringDrawer sharedStringDrawer] drawAttributedString:string atPoint:rect.origin inSize:NSMakeSize(NSStringDrawerLargeDimension, rect.size.height)];
+   } else {
+      [[NSStringDrawer sharedStringDrawer] drawAttributedString:string inRect:rect];
+   }
    if (needsClip && graphicsPort != NULL) {
       CGContextRestoreGState(graphicsPort);
    }

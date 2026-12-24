@@ -1028,7 +1028,8 @@ static struct sls_property *sls_property_slot(CGSWindowID wid, CFStringRef key, 
     return free;
 }
 
-int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
+static int sls_set_window_title_impl(CGSConnectionID cid, CGSWindowID wid, const void *title,
+                                     int allow_server_titlebar)
 {
     /* host probe: window 0 is kCGErrorFailure(1000); a NULL title is accepted
      * and clears the stored title.  Apple's signature is CFStringRef. */
@@ -1077,10 +1078,20 @@ int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
         }
         req.title[sizeof(req.title) - 1] = '\0';
         int level = w != NULL ? w->level : 0;
-        req.titled = (req.title[0] != '\0' && level < 20) ? 1u : 0u;
+        req.titled = (allow_server_titlebar && req.title[0] != '\0' && level < 20) ? 1u : 0u;
         sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_TITLE, 0, NULL);
     }
     return kSLSErrorSuccess;
+}
+
+int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
+{
+    return sls_set_window_title_impl(cid, wid, title, 1);
+}
+
+int SLSSetWindowTitleMetadata(CGSConnectionID cid, CGSWindowID wid, const void *title)
+{
+    return sls_set_window_title_impl(cid, wid, title, 0);
 }
 
 int SLSGetWindowTags(CGSConnectionID cid, CGSWindowID wid,

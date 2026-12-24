@@ -92,6 +92,7 @@ int SLSDefaultKeyboardID(void);
 /* Apple: CoreGraphics.tbd CGSSetWindowTitle; host probe Y2-title-explore2.m:
  * the third argument is a CFStringRef (const void * here), wid 0 -> 1000. */
 int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title);
+int SLSSetWindowTitleMetadata(CGSConnectionID cid, CGSWindowID wid, const void *title);
 /* Apple: CGSGetWindowTags / CGSSetWindowTags / CGSClearWindowTags. */
 int SLSGetWindowTags(CGSConnectionID cid, CGSWindowID wid,
                      unsigned long long *tags, unsigned int mask);

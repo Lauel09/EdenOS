@@ -549,6 +549,34 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
     [app _wakeUp];
 }
 
+static void _edenDispatchMenuActionToken(NSApplication *app, int token, SEL action) {
+    if (app == nil || action == NULL)
+        return;
+    uint64_t targetPid = 0;
+    (void)notify_get_state(token, &targetPid);
+    if (targetPid > 0) {
+        if ((pid_t)targetPid != getpid())
+            return;
+    } else if (![app isActive]) {
+        return;
+    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    if (![app sendAction:action to:nil from:nil]) {
+        os_unfair_lock_lock(&sWindowsLock);
+        NSArray *wins = [NSArray arrayWithArray:[app windows]];
+        os_unfair_lock_unlock(&sWindowsLock);
+        for (NSInteger i = (NSInteger)[wins count] - 1; i >= 0; i--) {
+            NSWindow *w = [wins objectAtIndex:(NSUInteger)i];
+            if ([w isVisible] && ![w isMiniaturized] && [w respondsToSelector:action]) {
+                [app sendAction:action to:w from:nil];
+                break;
+            }
+        }
+    }
+    [app _wakeUp];
+    [pool release];
+}
+
 @implementation NSApplication (EdenWinitCompat)
 static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActivationPolicyRegular;
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
@@ -2040,6 +2068,8 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
         static int sHarmonyNotifyToken = 0;
         static int sAppleNotifyToken = 0;
         static int sFocusNotifyToken = 0;
+        static int sZoomMenuNotifyToken = 0;
+        static int sArrangeMenuNotifyToken = 0;
         if (sHarmonyNotifyToken == 0) {
             NSApplication *appRef = self;
             (void)notify_register_dispatch("org.edenos.harmony.themeChanged",
@@ -2076,6 +2106,24 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
                 }
                 [appRef _wakeUp];
                 [pool release];
+            });
+        }
+        if (sZoomMenuNotifyToken == 0) {
+            NSApplication *appRef = self;
+            (void)notify_register_dispatch("org.edenos.appkit.menuAction.performZoom",
+                                           &sZoomMenuNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                _edenDispatchMenuActionToken(appRef, token, @selector(performZoom:));
+            });
+        }
+        if (sArrangeMenuNotifyToken == 0) {
+            NSApplication *appRef = self;
+            (void)notify_register_dispatch("org.edenos.appkit.menuAction.arrangeInFront",
+                                           &sArrangeMenuNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                _edenDispatchMenuActionToken(appRef, token, @selector(arrangeInFront:));
             });
         }
     }
@@ -3573,7 +3621,7 @@ typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
 
 -(void)arrangeInFront:sender {
 #define CASCADE_DELTA   20      // ? isn't there a call for this?
-    NSMutableArray *visibleWindows = [NSMutableArray new];
+    NSMutableArray *visibleWindows = [NSMutableArray array];
     NSRect rect=[[[NSScreen screens] objectAtIndex:0] frame], winRect;
     NSArray *windowsItems = [[self windowsMenu] itemArray];
     int i, count=[windowsItems count];
@@ -3581,8 +3629,17 @@ typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
     for (i = 0 ; i < count; ++i) {
         id target = [[windowsItems objectAtIndex:i] target];
 
-        if ([target isKindOfClass:[NSWindow class]])
+        if ([target isKindOfClass:[NSWindow class]] && [target isVisible] && ![target isMiniaturized])
             [visibleWindows addObject:target];
+    }
+    if ([visibleWindows count] == 0) {
+        os_unfair_lock_lock(&sWindowsLock);
+        NSArray *allWins = [NSArray arrayWithArray:_windows];
+        os_unfair_lock_unlock(&sWindowsLock);
+        for (NSWindow *w in allWins) {
+            if (w != _menuBarWindow && [w isVisible] && ![w isMiniaturized] && [w canBecomeKeyWindow])
+                [visibleWindows addObject:w];
+        }
     }
 
     count = [visibleWindows count];

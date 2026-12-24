@@ -322,3 +322,4 @@ tier1 | APP-FIREFOX-7-nsapplication | arm64 | sh tools/tests/HB-APP-firefox-7-ns
 tier1 | APP-FIREFOX-8-nsscreen | arm64 | sh tools/tests/HB-APP-firefox-8-nsscreen-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-72-minmax | arm64 | sh tools/tests/HB-P1-LIVE-72-minmax-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-73-button-hover | arm64 | sh tools/tests/HB-P2-LIVE-73-button-hover-gate.sh --arch {ARCH}
+tier1 | P2-LIVE-69-text-batch | arm64 | sh tools/tests/HB-P2-LIVE-69-text-batch-gate.sh --arch {ARCH}

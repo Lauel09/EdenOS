@@ -3219,6 +3219,60 @@ static int sui_hid_emit_key_event(uint32_t usage_page, uint32_t usage, int down,
     return 1;
 }
 
+static pid_t sui_query_wm_active_pid(void) {
+    if (g_carender == MACH_PORT_NULL)
+        return 0;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return 0;
+    union {
+        ca_msg_wm_query_req_t req;
+        ca_msg_wm_query_rep_t rep;
+        uint8_t pad[sizeof(ca_msg_wm_query_rep_t) + 64];
+    } u;
+    memset(&u, 0, sizeof(u));
+    u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    u.req.header.msgh_size = sizeof(u.req);
+    u.req.header.msgh_remote_port = g_carender;
+    u.req.header.msgh_local_port = reply;
+    u.req.header.msgh_id = CA_MSG_WM_QUERY;
+    u.req.wid = 0;
+    pid_t pid = 0;
+    if (mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
+                 sizeof(u.req), sizeof(u), reply, 200, MACH_PORT_NULL) == KERN_SUCCESS &&
+        u.rep.status == 0) {
+        pid = (pid_t)u.rep.active_pid;
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    return pid;
+}
+
+static int sui_post_appkit_menu_action(const char *selector_name) {
+    if (!selector_name || !selector_name[0])
+        return -1;
+    const char *notif_name = NULL;
+    if (strcmp(selector_name, "performZoom:") == 0) {
+        notif_name = "org.edenos.appkit.menuAction.performZoom";
+    } else if (strcmp(selector_name, "arrangeInFront:") == 0) {
+        notif_name = "org.edenos.appkit.menuAction.arrangeInFront";
+    } else {
+        return -1;
+    }
+    pid_t active_pid = sui_query_wm_active_pid();
+    int tok = 0;
+    if (notify_register_check(notif_name, &tok) == NOTIFY_STATUS_OK) {
+        (void)notify_set_state(tok, (uint64_t)(active_pid > 0 ? active_pid : 0));
+        (void)notify_post(notif_name);
+        (void)notify_cancel(tok);
+    } else {
+        (void)notify_post(notif_name);
+    }
+    fprintf(stderr, "SYSTEMUISERVER: dispatched AppKit menuAction '%s' to pid=%d\n", selector_name,
+            (int)active_pid);
+    fflush(stderr);
+    return 0;
+}
+
 static int sui_execute_menu_action(int menu_idx, const char *label, const char *shortcut,
                                    int is_submenu) {
     if (!label || !label[0])
@@ -3251,6 +3305,15 @@ static int sui_execute_menu_action(int menu_idx, const char *label, const char *
         }
         if (strcmp(label, "Alacritty.app") == 0) {
             return sui_spawn_app_async(kAlacrittyPaths);
+        }
+    }
+
+    if (!is_submenu) {
+        if (strcmp(label, "Zoom") == 0) {
+            return sui_post_appkit_menu_action("performZoom:");
+        }
+        if (strcmp(label, "Bring All to Front") == 0) {
+            return sui_post_appkit_menu_action("arrangeInFront:");
         }
     }
 

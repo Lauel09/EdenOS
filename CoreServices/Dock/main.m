@@ -2307,10 +2307,14 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
 
     /* 3. Minimized window tiles (right of divider) */
     if (wl != NULL) {
+        int base_app_count = g_tile_count;
         for (uint32_t i = 0; i < wl->count && g_tile_count < DOCK_MAX_TILES - 2; i++) {
             const ca_win_info_t *wi = &wl->wins[i];
             if (!wi->minimized)
                 continue;
+            pid_t opid = 0;
+            char oapp[CA_TITLE_MAX] = "";
+            (void)dock_owner_lookup(wi->wid, &opid, oapp, sizeof(oapp));
             dock_tile_t *t = &g_tiles[g_tile_count++];
             memset(t, 0, sizeof(*t));
             t->used = 1;
@@ -2318,10 +2322,66 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
             t->is_minimized = 1;
             t->is_running = 1;
             t->wid = wi->wid;
-            strncpy(t->name, wi->title[0] ? wi->title : "Window", sizeof(t->name) - 1);
+            t->pid = opid;
             t->cr = 104;
             t->cg = 118;
             t->cb = 138;
+            if (wi->title[0]) {
+                strncpy(t->win_title, wi->title, sizeof(t->win_title) - 1);
+            }
+            const char *eff_title = wi->title[0] ? wi->title : (oapp[0] ? oapp : "Window");
+            strncpy(t->name, eff_title, sizeof(t->name) - 1);
+
+            int owner_matched = 0;
+            for (int j = 0; j < base_app_count; j++) {
+                if (g_tiles[j].kind != DOCK_TILE_PINNED && g_tiles[j].kind != DOCK_TILE_TRANSIENT)
+                    continue;
+                if ((opid > 0 && g_tiles[j].pid == opid) ||
+                    (oapp[0] && dock_title_matches_tile(oapp, &g_tiles[j])) ||
+                    (wi->title[0] && dock_title_matches_tile(wi->title, &g_tiles[j]))) {
+                    if (t->pid <= 0)
+                        t->pid = g_tiles[j].pid;
+                    strncpy(t->exec_name, g_tiles[j].exec_name, sizeof(t->exec_name) - 1);
+                    strncpy(t->bundle_id, g_tiles[j].bundle_id, sizeof(t->bundle_id) - 1);
+                    strncpy(t->app_path, g_tiles[j].app_path, sizeof(t->app_path) - 1);
+                    t->icon_src = g_tiles[j].icon_src;
+                    t->cr = g_tiles[j].cr;
+                    t->cg = g_tiles[j].cg;
+                    t->cb = g_tiles[j].cb;
+                    owner_matched = 1;
+                    break;
+                }
+            }
+            if (!owner_matched) {
+                const char *lookup_name = oapp[0] ? oapp : wi->title;
+                char bpath[256] = "";
+                if (lookup_name[0]) {
+                    pid_t wpid = dock_find_pid_for_app(lookup_name, NULL, bpath, sizeof(bpath));
+                    if (t->pid <= 0 && wpid > 0)
+                        t->pid = wpid;
+                    if (!bpath[0]) {
+                        char cand[256];
+                        snprintf(cand, sizeof(cand), "/System/Applications/%s.app", lookup_name);
+                        if (access(cand, F_OK) == 0) {
+                            strncpy(bpath, cand, sizeof(bpath) - 1);
+                        } else {
+                            snprintf(cand, sizeof(cand), "/Applications/%s.app", lookup_name);
+                            if (access(cand, F_OK) == 0)
+                                strncpy(bpath, cand, sizeof(bpath) - 1);
+                        }
+                    }
+                }
+                if (bpath[0]) {
+                    char saved_name[64];
+                    strncpy(saved_name, t->name, sizeof(saved_name) - 1);
+                    saved_name[sizeof(saved_name) - 1] = '\0';
+                    populate_tile_from_bundle(t, bpath);
+                    strncpy(t->name, saved_name, sizeof(t->name) - 1);
+                    t->name[sizeof(t->name) - 1] = '\0';
+                    dock_icon_entry_t *ic = dock_load_icon_locked(t->app_path);
+                    t->icon_src = ic ? ic->source_kind : 0;
+                }
+            }
         }
     }
 
@@ -2507,7 +2567,8 @@ static squircle_style_t dock_style_for_app(const char *name, const char *bundle_
                                 0};
         return st;
     }
-    if (kind == DOCK_TILE_MINIMIZED) {
+    if (kind == DOCK_TILE_MINIMIZED && (!bundle_id || !bundle_id[0]) &&
+        (!name || !name[0] || strcmp(name, "Window") == 0)) {
         st = (squircle_style_t){126, 138, 158, 72, 82, 100, 255, 255, 255, "display", 0};
         return st;
     }
