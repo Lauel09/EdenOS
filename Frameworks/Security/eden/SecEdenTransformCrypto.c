@@ -298,6 +298,7 @@ static CFErrorRef sign_run(SecTransformImplementationRef ref, Boolean verify) {
     if (!verify) {
         CFDataRef sig = SecKeyCreateSignature(key, kSecKeyAlgorithmRSASignatureDigestPKCS1v15Raw, tbs, &e);
         CFRelease(tbs);
+        if (digest) CFRelease(digest);
         if (!sig) {
             /* The transform runs through CSSM on the host: a key that
              * cannot sign surfaces 0x80010912, not SecKey's -50 (B102

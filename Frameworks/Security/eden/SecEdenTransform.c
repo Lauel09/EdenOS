@@ -33,6 +33,7 @@ struct __SecTransform {
     Xf *source;
     CFStringRef sourceAttr;
     CFStringRef destAttr;
+    CFReadStreamRef readStream;
     CFTypeRef output;
     Boolean executed;
 };
@@ -74,6 +75,7 @@ static void xf_finalize(CFTypeRef cf) {
     if (x->destinations) CFRelease(x->destinations);
     if (x->sourceAttr) CFRelease(x->sourceAttr);
     if (x->destAttr) CFRelease(x->destAttr);
+    if (x->readStream) CFRelease(x->readStream);
     if (x->output) CFRelease(x->output);
 }
 
@@ -221,6 +223,10 @@ SecGroupTransformRef SecTransformConnectTransforms(SecTransformRef sourceTransfo
                                                    SecGroupTransformRef group, CFErrorRef *error) {
     xf_ensure();
     if (error) *error = NULL;
+    if (!sourceTransformRef || !destinationTransformRef) {
+        if (error) *error = xf_error(kSecTransformErrorMissingParameter, NULL);
+        return NULL;
+    }
     if (!is_xf((CFTypeRef)sourceTransformRef) || !is_xf((CFTypeRef)destinationTransformRef)) {
         if (error) *error = xf_error(kSecTransformErrorInvalidConnection, NULL);
         return NULL;
@@ -322,6 +328,46 @@ static CFTypeRef xf_run_one(Xf *x, CFErrorRef *error) {
         if (error) *error = xf_error(kSecTransformTransformIsExecuting, NULL);
         return NULL;
     }
+    if (x->readStream) {
+        Boolean weOpened = false;
+        CFStreamStatus st = CFReadStreamGetStatus(x->readStream);
+        if (st == kCFStreamStatusNotOpen) {
+            if (!CFReadStreamOpen(x->readStream)) {
+                CFErrorRef serr = CFReadStreamCopyError(x->readStream);
+                if (error) *error = serr ? serr : xf_error(kSecTransformErrorInvalidInput, NULL);
+                else if (serr) CFRelease(serr);
+                return NULL;
+            }
+            weOpened = true;
+        }
+        CFMutableDataRef acc = CFDataCreateMutable(kCFAllocatorDefault, 0);
+        if (!acc) {
+            if (weOpened) CFReadStreamClose(x->readStream);
+            if (error) *error = xf_error(kSecTransformErrorNotInitializedCorrectly, NULL);
+            return NULL;
+        }
+        uint8_t buf[16384];
+        for (;;) {
+            CFIndex n = CFReadStreamRead(x->readStream, buf, (CFIndex)sizeof(buf));
+            if (n > 0) {
+                CFDataAppendBytes(acc, buf, n);
+            } else if (n == 0) {
+                break;
+            } else {
+                CFErrorRef serr = CFReadStreamCopyError(x->readStream);
+                CFRelease(acc);
+                if (weOpened) CFReadStreamClose(x->readStream);
+                if (error) *error = serr ? serr : xf_error(kSecTransformErrorInvalidInput, NULL);
+                else if (serr) CFRelease(serr);
+                return NULL;
+            }
+        }
+        if (weOpened) CFReadStreamClose(x->readStream);
+        if (x->output) CFRelease(x->output);
+        x->output = acc;
+        x->executed = true;
+        return CFRetain(acc);
+    }
     CFTypeRef input = NULL;
     CFStringRef inName = kSecTransformInputAttributeName;
     if (x->source) {
@@ -385,16 +431,35 @@ CFTypeRef SecTransformExecute(SecTransformRef transformRef, CFErrorRef *error) {
     if (error) *error = NULL;
     if (is_grp((CFTypeRef)transformRef)) {
         Grp *g = (Grp *)transformRef;
-        CFTypeRef last = NULL;
-        for (CFIndex i = 0; i < CFArrayGetCount(g->transforms); i++) {
+        CFIndex count = CFArrayGetCount(g->transforms);
+        Boolean anyPending = false;
+        for (CFIndex i = 0; i < count; i++) {
+            Xf *x = (Xf *)CFArrayGetValueAtIndex(g->transforms, i);
+            if (is_xf((CFTypeRef)x) && !x->executed) {
+                anyPending = true;
+                break;
+            }
+        }
+        if (count > 0 && !anyPending) {
+            if (error) *error = xf_error(kSecTransformTransformIsExecuting, NULL);
+            return NULL;
+        }
+        Xf *sink = NULL;
+        for (CFIndex i = 0; i < count; i++) {
             Xf *x = (Xf *)CFArrayGetValueAtIndex(g->transforms, i);
             if (!is_xf((CFTypeRef)x)) continue;
-            CFTypeRef r = xf_run_one(x, error);
-            if (last) CFRelease(last);
-            last = r;
-            if (error && *error) { if (last) { CFRelease(last); } return NULL; }
+            if (!x->executed) {
+                CFTypeRef r = xf_run_one(x, error);
+                if (r) CFRelease(r);
+                if (error && *error) return NULL;
+            }
+            if (CFArrayGetCount(x->destinations) == 0) sink = x;
         }
-        return last;
+        if (!sink && count > 0) {
+            Xf *tail = (Xf *)CFArrayGetValueAtIndex(g->transforms, count - 1);
+            if (is_xf((CFTypeRef)tail)) sink = tail;
+        }
+        return (sink && sink->output) ? CFRetain(sink->output) : NULL;
     }
     if (!is_xf((CFTypeRef)transformRef)) {
         if (error) *error = xf_error(kSecTransformInvalidArgument, NULL);
@@ -578,9 +643,12 @@ CFTypeRef SecTransformNoData(void) {
 }
 
 SecTransformRef SecTransformCreateReadTransformWithReadStream(CFReadStreamRef inputStream) {
-    (void)inputStream;
-    sec_unimpl_once("SecTransformCreateReadTransformWithReadStream");
-    return NULL;
+    xf_ensure();
+    if (!inputStream) return NULL;
+    Xf *x = xf_new(CFSTR("ReadStream Transform"));
+    if (!x) return NULL;
+    x->readStream = (CFReadStreamRef)CFRetain(inputStream);
+    return (SecTransformRef)x;
 }
 
 SecTransformRef SecTransformCreateValidatorForCFtype(CFTypeRef typeToValidate, CFErrorRef *error) {
