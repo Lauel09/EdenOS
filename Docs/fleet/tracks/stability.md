@@ -30,6 +30,7 @@ Removes the boot failure, returns the nightly test suite to green and makes a cl
 | 5 | `STAB-3` | No long-run test of the complete desktop | Add a one-hour run that checks crashes, memory growth and zombie processes | OPEN |
 | 6 | `BUILD-AUDIT-515` | Build-system & clean-clone portability audit (1-in-10) | Audit last 25 commits + build wiring for hardcoded paths / literal sysroots, fix highest-value findings, and add reusable portability gate | READY FOR REVIEW |
 | 7 | `BUILD-AUDIT-540` | Build-system & clean-clone portability audit (1-in-10) | Audit last 25 commits (`dc6a390ae`, `51c58e3e7`, `8a5bc62cd`, `024bb82e0`) + build wiring, parameterize `ReportCrash`/`fseventsd`/`usernoted`/`libfuse` Makefiles, and expand portability gate | READY FOR REVIEW |
+| 9 | `BUILD-AUDIT-555` | Build-system & clean-clone portability audit (1-in-10, round 1/3) | Parameterize `VulkanMetal`, `FoundationModels`, `libedentelemetry`, and `ktrace` Makefiles for `ARCH_TAG`/`EDEN_BUILD_DIR`/`EDEN_SYSROOT`/`EDEN_SDKROOT` + clean-clone `amd64` SDK fallback, verify dual-arch builds + `verify-bin.sh`, and register in `HB-BUILD-AUDIT-515-portability-gate.sh` | READY FOR REVIEW |
 
 ## Out of scope
 - Desktop defects listed in "Refine the desktop"
@@ -215,4 +216,21 @@ One entry for each ticket: commit, test log before the change, test log after it
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-540/after-check.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-540/dual-arch-build-verify.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-540/macbuild-audit-and-guards.log`
+- **Review result:** Pending independent review.
+
+### `BUILD-AUDIT-555` — Build-system & clean-clone portability audit (1-in-10, round 1/3) (`READY FOR REVIEW`)
+- **Date / Slot / Branch / Base Commit:** 2026-12-24, slot #4 (round 1/3), branch `track/stability`, base `HEAD=d60313697`; the held `BUILD-AUDIT-521` hunks stay uncommitted.
+- **Scope audited:** Last 25 commits (`git log -n 25 --stat`), `tools/build/eden-toolchain.mk`, `tools/tests/HB-BUILD-AUDIT-515-portability-gate.sh`, `tools/macbuild-audit.py --host-portability`, `tools/build*.sh`, `tools/mkimage.sh`, `tools/cold-build-gate.sh`, root `CMakeLists.txt`/`Makefile`, `Developer/Default.xctoolchain/bmake/os.sh`, and component Makefiles across `Libraries/`, `Frameworks/`, `PrivateFrameworks/`, `CoreServices/`, `BSD/`, `Applications/`, `Services/`.
+- **Before-fix failure (`before-check.log`):** Static check found `FINDINGS=16` (`STATIC_RC=1`) across `Libraries/VulkanMetal/Makefile`, `Frameworks/FoundationModels/Makefile`, `Libraries/libedentelemetry/Makefile`, and `PrivateFrameworks/ktrace/Makefile` for literal `sysroot-arm64`/`sysroot-amd64` paths and ignored `EDEN_SYSROOT`/`EDEN_BUILD_DIR`; isolated clean-clone `git archive HEAD` probe failed all 4 (`ISO_FAILS=4`).
+- **Changes made (4 Makefiles + additive gate registration + doc):**
+  1. `Libraries/VulkanMetal/Makefile`: normalized `ARCH_TAG` (`x86_64` -> `amd64`), parameterized `BUILD_ROOT`/`BUILD` via `EDEN_BUILD_DIR` and `SYSROOT_DIR`/`SYSROOT` via `EDEN_SYSROOT`/`$(BUILD)/sysroot-$(ARCH_TAG)` (zero literal sysroot strings), and added `-march=penryn` to `amd64` `ARCH_CAPS`.
+  2. `Frameworks/FoundationModels/Makefile`: normalized `ARCH_TAG`, deduplicated `amd64`/`x86_64`, honored `EDEN_BUILD_DIR`/`EDEN_SYSROOT`/`EDEN_SDKROOT`, added `SYSROOT_DIR` + `-isystem $(SDK_ARM64)/usr/include` clean-clone `amd64` fallback, and isolated `STAGE_DIRS` when `EDEN_SYSROOT` is set.
+  3. `Libraries/libedentelemetry/Makefile` & `PrivateFrameworks/ktrace/Makefile`: normalized `ARCH_TAG`, honored `EDEN_BUILD_DIR`/`EDEN_SYSROOT`/`EDEN_SDKROOT`, added `-march=penryn -mno-avx -mno-avx2 -mno-fma` and clean-clone `amd64` `SYSROOT_DIR` + `SDK_ARM64` header/framework fallbacks, ordered `-L$(SYSROOT_DIR)/usr/lib` ahead of `-L$(SDK_DIR)/usr/lib`, and guarded SDK header staging in `libedentelemetry` when `EDEN_SYSROOT` is set.
+  4. `tools/tests/HB-BUILD-AUDIT-515-portability-gate.sh`: appended all 4 Makefiles to `build_wiring_globs` and `sysroot_param_files` (the committed gate scans `63` files; `SystemSettings` registration stays with the held `BUILD-AUDIT-521` work until its full gui gate pass).
+- **Verification (post-edit, no VM booted):** `after-check.log` PASS (`FINDINGS=0`, `ISO_FAILS=0`, `HB-BUILD-AUDIT-515-portability-gate.sh --host-only` PASS `SCANNED_FILES=68` `fails=0`, `macbuild-audit.py --host-portability` PASS `0` findings); `sh -n` and `make -n` (`arm64`/`amd64`/`x86_64`) PASS on all 4 Makefiles; dual-arch builds + `verify-bin.sh` PASS (`0 leaks, 0 AVX`) for `FoundationModels`, `libedentelemetry`, and `ktrace`; staged `libeden_vkmetal.dylib` passes `verify-bin.sh arm64` (`0 leaks, 0 AVX`; `../build/vk-{arm64,x86_64}` absent in track build, and pre-existing staged `../build/sysroot-amd64/usr/lib/libeden_vkmetal.dylib` from Dec 21 has pre-existing AVX2 instructions).
+- **Remaining gaps (outside this 4-file cap / vendored):** `Developer/Default.xctoolchain/bmake/os.sh:37,186,257` (vendored bmake host-detection/UnixWare/echo-probe false positives, zero hardcoded paths, untouched); literal `sysroot-{arm64,amd64}` in `Libraries/libapfs/Makefile:17,23`, `Frameworks/ServiceManagement/Makefile:12,18`, `Frameworks/UserNotifications/Makefile:10,17`, `PrivateFrameworks/CoreSymbolication/Makefile:71,78`; pre-existing AVX2 in staged `../build/sysroot-amd64/usr/lib/libeden_vkmetal.dylib`.
+- **Evidence logs:**
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-555/before-check.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-555/after-check.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-555/dual-arch-build-verify.log`
 - **Review result:** Pending independent review.

@@ -56,6 +56,10 @@ build_wiring_globs = [
     "tools/tests/HB-APP-transmission-11-urlrequest-gate.sh",
     "tools/tests/HB-STAB-2d-nsurl-nil-gate.sh",
     "tools/tests/HB-STAB-2e-reportcrash-gate.sh",
+    "Libraries/VulkanMetal/Makefile",
+    "Frameworks/FoundationModels/Makefile",
+    "Libraries/libedentelemetry/Makefile",
+    "PrivateFrameworks/ktrace/Makefile",
 ]
 
 sysroot_param_files = {
@@ -70,6 +74,10 @@ sysroot_param_files = {
     "Libraries/libfuse/Makefile",
     "Services/securityd/Makefile",
     "tools/tests/lib/gate-common.sh",
+    "Libraries/VulkanMetal/Makefile",
+    "Frameworks/FoundationModels/Makefile",
+    "Libraries/libedentelemetry/Makefile",
+    "PrivateFrameworks/ktrace/Makefile",
 }
 
 coteditor_gates = {
