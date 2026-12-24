@@ -71,7 +71,7 @@ Abstract:
 #define EFI_INTERNAL STATIC EFI_INLINE
 
 /* Also add a catch-all on __attribute__() for MS compilers */
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && !defined(__clang__)
 #define __attribute__(x)
 #endif
 

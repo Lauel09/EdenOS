@@ -973,6 +973,7 @@ typedef struct {
 #define XNU_BD_EFISTUB_OFF     0x11000ULL /* 4 KiB zeroed EFI_SYSTEM_TABLE_64 */
 #define XNU_BD_MEMMAP_OFF      0x12000ULL /* 184 KiB EFI memory map */
 #define XNU_BD_MEMMAP_CAP      (XNU_BOOT_DATA_SIZE - XNU_BD_MEMMAP_OFF)
+#define XNU_EARLY_ALLOC_SIZE   0x01000000ULL
 #define XNU_BOOT_DATA_MAX_END  0x3C000000ULL /* < NKPT*2M (1000M, i386_init.c:369) */
 
 typedef struct { UINT64 base; UINT64 pages; } kern_memdesc_t;
@@ -1612,6 +1613,7 @@ static void stage_booter_kexts(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle)
 #define kBootArgsEfiMode64 64
 /* v_display value for a linear framebuffer (pexpert/i386/boot.h:108). */
 #define GRAPHICS_MODE 1
+#define FB_TEXT_MODE 2
 
 typedef struct { UINT32 v_display, v_rowBytes, v_width, v_height, v_depth;
                  UINT8 v_rotate; UINT8 v_resv_byte[3]; UINT32 v_resv[6];
@@ -2591,6 +2593,7 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
         total_window += gStagedKexts[i].blob_size;
     }
     total_window += gRamdiskSize;        /* page multiple (stage_ramdisk) */
+    total_window += XNU_EARLY_ALLOC_SIZE;
 
     if (EFI_ERROR(bs->AllocatePages(AllocateMaxAddress, EfiLoaderData,
                                     stage_pages, &stage_phys))) {
@@ -3266,6 +3269,13 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
                                  gEdenDecision.extra_boot_args);
         }
         loader_log(LOG_INFO, "kernel command line: %s", ba->CommandLine);
+        for (i = 0; ba->CommandLine[i]; i++) {
+            if ((i == 0 || ba->CommandLine[i - 1] == ' ') &&
+                ba->CommandLine[i] == '-' && ba->CommandLine[i + 1] == 'v' &&
+                (ba->CommandLine[i + 2] == ' ' || ba->CommandLine[i + 2] == 0)) {
+                ba->Video.v_display = FB_TEXT_MODE;
+            }
+        }
     }
     ba->MemoryMap = (UINT32)map_phys;
     ba->MemoryMapSize = (UINT32)mapsize;

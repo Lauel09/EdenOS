@@ -1004,7 +1004,7 @@ consdebug_putc(char c)
 
 	debug_putc(c);
 
-	if (!console_is_serial() && !disable_serial_output) {
+	if (!console_is_serial() && !disable_serial_output && PE_kputc != cnputc) {
 		PE_kputc(c);
 	}
 }
@@ -1018,7 +1018,7 @@ consdebug_putc_unbuffered(char c)
 
 	debug_putc(c);
 
-	if (!console_is_serial() && !disable_serial_output) {
+	if (!console_is_serial() && !disable_serial_output && PE_kputc != cnputc) {
 		PE_kputc(c);
 	}
 }

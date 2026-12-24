@@ -87,4 +87,10 @@ pd_entry_t      BootPTD[2048]
 __attribute__((section("__HIB, __bootPT"))) = {
 	FOR_0_TO_2047(ID_MAP_2MEG)
 };
+
+pdpt_entry_t    BootFBPDPT[PTE_PER_PAGE]
+__attribute__((section("__HIB, __bootPT"))) = { 0 };
+
+pd_entry_t      BootFBPD[PTE_PER_PAGE]
+__attribute__((section("__HIB, __bootPT"))) = { 0 };
 #endif /* MACHINE_BOOTSTRAPPTD */

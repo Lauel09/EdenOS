@@ -405,7 +405,18 @@ Idle_PTs_init(void)
 	 */
 	physmap_base = new_physmap_base;
 	physmap_max = new_physmap_max;
+	{
+		extern pd_entry_t BootFBPD[];
+		uint64_t fb = kernelBootArgs->Video.v_baseAddr & ~3ULL;
+
+		if (pd_boot_mark_fb_va() != 0 && fb >= (4ULL << 30) && ((fb >> 30) & 0x1ff) >= 4) {
+			IdlePDPT[(fb >> 30) & 0x1ff] = (pdpt_entry_t)ID_MAP_VTOP(BootFBPD)
+			    | INTEL_PTE_VALID | INTEL_PTE_WRITE;
+		}
+	}
 	set_cr3_raw((uintptr_t)ID_MAP_VTOP(IdlePML4));
+	pd_boot_mark_physmap_cr3 = get_cr3_raw();
+	pd_boot_mark_physmap = 1;
 }
 
 /*
@@ -511,11 +522,11 @@ Idle_PTs_release(vm_offset_t start, vm_offset_t end)
 #endif
 }
 
-extern void vstart_trap_handler;
+extern char vstart_trap_stubs[];
 
 #define BOOT_TRAP_VECTOR(t)                             \
 	[t] = {                                         \
-	        (uintptr_t) &vstart_trap_handler,       \
+	        (uintptr_t) &vstart_trap_stubs[(t) * 16], \
 	        KERNEL64_CS,                            \
 	        0,                                      \
 	        ACC_P|ACC_PL_K|ACC_INTR_GATE,           \
@@ -600,6 +611,8 @@ vstart(vm_offset_t boot_args_start)
 		 * Get startup parameters.
 		 */
 		kernelBootArgs = (boot_args *)boot_args_start;
+		pd_boot_mark_init(kernelBootArgs);
+		pd_boot_mark(VSTART_ENTRY);
 		lphysfree = kernelBootArgs->kaddr + kernelBootArgs->ksize;
 		physfree = (void *)(uintptr_t)((lphysfree + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1));
 
@@ -667,7 +680,7 @@ vstart(vm_offset_t boot_args_start)
 		/* Switch to kernel's page tables (from the Boot PTs) */
 		set_cr3_raw((uintptr_t)ID_MAP_VTOP(IdlePML4));
 		/* Find our logical cpu number */
-		cpu = lapic_to_cpu[(LAPIC_READ(ID) >> LAPIC_ID_SHIFT) & LAPIC_ID_MASK];
+		cpu = lapic_to_cpu[lapic_safe_apicid()];
 #if DEBUG 
 		gsbase = rdmsr64(MSR_IA32_GS_BASE);
 #endif
@@ -675,6 +688,7 @@ vstart(vm_offset_t boot_args_start)
 #if DEBUG 
 		DBG("CPU: %d, GSBASE initial value: 0x%llx\n", cpu, gsbase);
 #endif
+		lapic_init_slave();
 	}
 
 	early_boot = 0;
@@ -709,8 +723,11 @@ i386_init(void)
 	 * otherwise not initialised until cpu_thread_init(), and using it before
 	 * then panics from inside the panic path, hiding the real fault. */
 	x86_topo_lock_init();
+	pd_band(19);
 	tsc_init();
+	pd_band(20);
 	rtclock_early_init();   /* mach_absolute_time() now functionsl */
+	pd_band(21);
 
 	kernel_debug_string_early("i386_init");
 	/* pstate_trace() reads MSRs that are not present on AMD; leave it off
@@ -721,9 +738,11 @@ i386_init(void)
 	mca_cpu_init();
 #endif
 
+	pd_band(22);
 	master_cpu = 0;
 
 	lck_mod_init();
+	pd_band(23);
 
 	printf_init();                  /* Init this in case we need debugger */
 
@@ -731,19 +750,23 @@ i386_init(void)
 	 * Initialize the timer callout world
 	 */
 	timer_call_init();
+	pd_band(24);
 
 	cpu_init();
 
 	postcode(CPU_INIT_D);
+	pd_band(25);
 
 	panic_init();                   /* Init this in case we need debugger */
 
 	/* setup debugging output if one has been chosen */
 	kernel_debug_string_early("PE_init_kprintf");
 	PE_init_kprintf(FALSE);
+	pd_band(26);
 
 	kernel_debug_string_early("kernel_early_bootstrap");
 	kernel_early_bootstrap();
+	pd_band(27);
 
 	if (!PE_parse_boot_argn("diag", &dgWork.dgFlags, sizeof(dgWork.dgFlags))) {
 		dgWork.dgFlags = 0;
@@ -817,26 +840,35 @@ i386_init(void)
 	 * VM initialization, after this we're using page tables...
 	 * Thn maximum number of cpus must be set beforehand.
 	 */
+	pd_band(28);
 	kernel_debug_string_early("i386_vm_init");
 	i386_vm_init(maxmemtouse, IA32e, kernelBootArgs);
+	pd_band(29);
 
 	/* create the console for verbose or pretty mode */
 	/* Note: doing this prior to tsc_init() allows for graceful panic! */
 	PE_init_platform(TRUE, kernelBootArgs);
+	pd_band(30);
 	PE_create_console();
+	pd_band(31);
 
 	kernel_debug_string_early("power_management_init");
 	power_management_init();
+	pd_band(40);
 
 #if MONOTONIC
 	mt_cpu_up(cpu_datap(0));
 #endif /* MONOTONIC */
 
+	pd_band(41);
 	processor_bootstrap();
+	pd_band(42);
 	thread_t thread = thread_bootstrap();
 	machine_set_current_thread(thread);
 
 	pstate_trace();
+	pd_band(43);
+	pd_boot_mark_nohold = 1;
 	kernel_debug_string_early("machine_startup");
 	machine_startup();
 	pstate_trace();

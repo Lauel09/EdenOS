@@ -254,6 +254,11 @@ PE_init_platform(boolean_t vm_initialized, void * _args)
 void
 PE_create_console( void )
 {
+	uint32_t v = 0;
+
+	if (PE_parse_boot_argn("-v", &v, sizeof(v))) {
+		PE_state.video.v_display = FB_TEXT_MODE;
+	}
 	if (PE_state.video.v_display == GRAPHICS_MODE) {
 		PE_initialize_console( &PE_state.video, kPEGraphicsMode );
 	} else {

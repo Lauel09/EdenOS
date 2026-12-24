@@ -248,6 +248,8 @@ typedef uint32_t lapic_timer_count_t;
 	        & (1 <<((base + LAPIC_##src##_INTERRUPT)%32)))
 
 extern void             lapic_init(void);
+extern void             lapic_init_slave(void);
+extern uint32_t         lapic_safe_apicid(void);
 extern void             lapic_configure(void);
 extern void             lapic_shutdown(void);
 extern void             lapic_smm_restore(void);

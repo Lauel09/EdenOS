@@ -198,6 +198,15 @@ L_pstart_common:
 
 	/* We're already 64bit. Install boot page tables and 64bit GDT */
 	.code64
+	movl	$MSR_IA32_EFER, %ecx
+	rdmsr
+	orl	$MSR_IA32_EFER_NXE, %eax
+	wrmsr
+	movl	$(CR4_PAE), %eax
+	movq	%rax, %cr4
+	movq	%cr0, %rax
+	orl	$(CR0_PG|CR0_WP), %eax
+	movq	%rax, %cr0
 	xorq %rax, %rax
 	movl $EXT(BootPML4), %eax
 	movq %rax, %cr3

@@ -13,18 +13,18 @@ Brings EdenOS from a USB stick to the `login:` prompt on a physical amd64 laptop
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
 | 1 | `P1-HW-1`, step 2 | The USB image is untested on hardware | Boot the reference laptop (Intel Ice Lake, i5-1035G1) and collect `loader.log` and the last screen | WAITING (hardware test) |
-| 2 | `P1-HW-1`, loader port | There is no fallback if the EdenOS loader fails on hardware | Review and integrate the x86_64 port of the PureDarwin loader (local branch `pd-import`), with a licence check of each file | REVIEW BLOCKED by `P1-HW-9` |
-| 3 | `P1-HW-1`, touchpad | No I2C touchpad support | Review and integrate the HID-over-I2C stack (local branch `pd-import`), with a licence check of each file | REVIEW BLOCKED by `P1-HW-6` |
+| 2 | `P1-HW-1`, loader port | There is no fallback if the EdenOS loader fails on hardware | Review and integrate the x86_64 port of the PureDarwin loader (local branch `pd-import`), with a licence check of each file | READY FOR REVIEW |
+| 3 | `P1-HW-1`, touchpad | No I2C touchpad support | Review and integrate the HID-over-I2C stack (local branch `pd-import`), with a licence check of each file | READY FOR REVIEW |
 | 4 | `P1-HW-1`, step 3 | Failures found on hardware | Fix the first reported failure, add a check for it and repeat | WAITING (result of step 2) |
 | 5 | `P1-HW-1`, follow-up | The desktop is untested on a UEFI framebuffer | Start the desktop on the framebuffer provided by the firmware | WAITING (`login:` reached) |
 | 6 | `AMD64-BUILD-1` | The amd64 build uses the arm64 SDK, and the architecture check accepts it | See "Build repair" below. **Do this first** | OPEN |
 | 7 | `AMD64-BUILD-2` | The amd64 kernel and drivers are not part of the `sysroot` target, so a successful build keeps an old kernel | See "Build repair" below. After ticket `AMD64-BUILD-1` | OPEN |
 | 8 | `AMD64-BUILD-3` | The amd64 `Foundation` links to itself and its build stops | See "Build repair" below. After ticket `AMD64-BUILD-1` | OPEN |
 | 9 | `AMD64-BUILD-4` | No run builds amd64 from scratch, and two prebuilt packages are missing | See "Build repair" below. Last | OPEN |
-| 10 | `P1-HW-6` | The I2C touchpad code stops `IOACPIFamily` from loading, and the kernel panics | See "Boot failures" below. Before the touchpad code is merged or put in an image | OPEN |
-| 11 | `P1-HW-7` | The kernel does not turn on `EFER.NXE` on the boot CPU | See "Boot failures" below | OPEN |
-| 12 | `P1-HW-8` | An early kernel panic is not visible without a serial port | See "Boot failures" below | OPEN |
-| 13 | `P1-HW-9` | An image with the PureDarwin loader hangs at the kernel handoff | See "Boot failures" below | OPEN |
+| 10 | `P1-HW-6` | The I2C touchpad code stops `IOACPIFamily` from loading, and the kernel panics | See "Boot failures" below. Before the touchpad code is merged or put in an image | FIXED IN QEMU, AWAITING LAPTOP CHECK |
+| 11 | `P1-HW-7` | The kernel does not turn on `EFER.NXE` on the boot CPU | See "Boot failures" below | FIXED IN QEMU, AWAITING LAPTOP CHECK |
+| 12 | `P1-HW-8` | An early kernel panic is not visible without a serial port | See "Boot failures" below | FIXED IN QEMU, AWAITING LAPTOP CHECK |
+| 13 | `P1-HW-9` | An image with the PureDarwin loader hangs at the kernel handoff | See "Boot failures" below | FIXED IN QEMU, AWAITING LAPTOP CHECK |
 
 ## Build repair (`AMD64-BUILD-1` to `AMD64-BUILD-4`, before items 1, 4 and 5)
 Found on 2026-12-24 while building the laptop image from merged sources. One ticket at a time, each with a check that fails before the change.
@@ -54,6 +54,15 @@ Found on 2026-12-24, after an image built from merged sources stopped on the ref
    - Proof: an image with the `P1-HW-6` defect shows the panic text on a QEMU screen without a serial port.
 4. **`P1-HW-9`, PureDarwin loader.** An image built with `--loader xnu-loader`, without the I2C code, printed `[EBS] firmware sp` as its last line and had no kernel output after 400 seconds. The same sources with the EdenOS loader reached `login:` in 39 seconds. The cause is not known. `tools/tests/HB-P1-HW-1-xnu-loader-gate.sh` is a host test and does not boot the image.
    - Find the cause and add a QEMU boot to `login:` to the loader's gate.
+
+### Fixes
+Evidence: `../build/evidence/p1-hw-fix-20261224/`. All results are from QEMU (TCG). None has been confirmed on the reference laptop.
+
+- **`P1-HW-6`:** the I2C nub is a subclass of `IOPlatformDevice` that overrides the two methods the kernel does not export. `tools/tests/HB-P1-HW-6-kext-symbols-gate.sh` fails on the old source and passes on the new one. The image reaches `login:`. The gate is not yet in `regress-manifest.txt`.
+- **`P1-HW-7`:** `start.s` sets `EFER.NXE`, `CR4.PAE` and `CR0.WP` on the boot CPU. With NXE cleared at the kernel entry and the framebuffer at `0x4000000000`, the kernel reaches `login:`.
+- **`P1-HW-8`:** the loader and `PE_create_console` select text mode for `-v`. A panic before the console starts takes over the firmware framebuffer. Coloured bars from PureDarwin show each step from `vstart`. The panic of `P1-HW-6` is readable without a serial port.
+- **`P1-HW-9`:** `eficompiler.h` defined `__attribute__` as empty for the Windows target, which removed `sysv_abi` from the stack switch and the kernel jump. The image with this loader reaches `login:` in 39 seconds. The QEMU boot in the loader's gate is still open.
+- **Also ported from PureDarwin:** x2APIC handling, INIT-SIPI-SIPI timing, TSC synchronization, a boot that continues without a CPU that does not start, and protection of Intel graphics stolen memory. On CPUs without CPUID leaf `0x15` the TSC is now measured.
 
 An image must reach `login:` in QEMU before it is given out for a hardware test.
 

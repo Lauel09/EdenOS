@@ -174,10 +174,24 @@ rtc_nanotime_init_commpage(void)
  * Returns the current nanotime value, accessable from any
  * context.
  */
+boolean_t pd_monotonic_clamp;
+static _Atomic uint64_t pd_monotonic_last;
+
 static inline uint64_t
 rtc_nanotime_read(void)
 {
-	return _rtc_nanotime_read(&pal_rtc_nanotime_info);
+	uint64_t now = _rtc_nanotime_read(&pal_rtc_nanotime_info);
+
+	if (__probable(!pd_monotonic_clamp)) {
+		return now;
+	}
+	uint64_t last = os_atomic_load(&pd_monotonic_last, relaxed);
+	while (now > last) {
+		if (os_atomic_cmpxchgv(&pd_monotonic_last, last, now, &last, relaxed)) {
+			return now;
+		}
+	}
+	return last;
 }
 
 /*

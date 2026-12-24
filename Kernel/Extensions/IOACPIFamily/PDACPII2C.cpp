@@ -29,6 +29,26 @@ extern "C" void kprintf(const char *fmt, ...);
 static const uacpi_u8 kHidI2cDsm[16] = { 0xF7, 0xF6, 0xDF, 0x3C, 0x67, 0x42, 0x55, 0x45,
                                          0xAD, 0x05, 0xB3, 0x0A, 0x3D, 0x89, 0x38, 0xDE };
 
+class PDI2CPlatformDevice : public IOPlatformDevice
+{
+    OSDeclareDefaultStructors(PDI2CPlatformDevice)
+
+public:
+    bool compareName(OSString *name, OSString **matched = 0) const override
+    {
+        IOPlatformExpert *expert = OSDynamicCast(IOPlatformExpert, getProvider());
+        return expert && expert->compareNubName(this, name, matched);
+    }
+
+    IOReturn getResources(void) override
+    {
+        IOPlatformExpert *expert = OSDynamicCast(IOPlatformExpert, getProvider());
+        return expert ? expert->getNubResources(this) : kIOReturnNotAttached;
+    }
+};
+
+OSDefineMetaClassAndStructors(PDI2CPlatformDevice, IOPlatformDevice)
+
 static IOService *sExpertNub;
 static OSArray *sNewControllers;
 
@@ -152,7 +172,7 @@ static IOService *pd_i2c_controller(uacpi_namespace_node *ctrl, const char *path
         uacpi_free_id_string(hid);
     }
 
-    IOPlatformDevice *dev = new IOPlatformDevice;
+    PDI2CPlatformDevice *dev = new PDI2CPlatformDevice;
     if (dev == NULL || !dev->init()) {
         OSSafeReleaseNULL(dev);
         return NULL;
