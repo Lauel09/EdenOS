@@ -91,10 +91,51 @@ PY
         OBJDUMP="objdump"
     fi
 
+    detect_avx_disasm() {
+        sed -E 's/[[:space:]]*#.*$//; s/<[^>]*>//g' |
+            grep -E '^[[:space:]]*[0-9a-fA-F]+:.*\b(v[a-z0-9]+|ymm[0-9]+|zmm[0-9]+|k[0-7])\b' |
+            grep -Ev '^[[:space:]]*[0-9a-fA-F]+:[[:space:]0-9a-fA-F]+\b(verr|verw)\b' || true
+    }
+
+    run_avx_detector_selftest() {
+        _probe_fails=0
+        for _probe in \
+            "140001000: c4 e2 79 dc c8               vaesenc %xmm0, %xmm1" \
+            "140001005: c4 e3 79 44 c8 01            vpclmulqdq \$0x01, %xmm0, %xmm1" \
+            "14000100b: c5 f1 72 f0 03               vpslld \$3, %xmm0, %xmm1" \
+            "140001010: c4 e3 79 4a c8 30            vblendvps %xmm3, %xmm0, %xmm1" \
+            "140001016: c5 f8 53 c8                  vrcpps %xmm0, %xmm1" \
+            "14000101a: c5 f8 28 c8                  vmovaps %xmm0, %xmm1"; do
+            _hit="$(printf '%s\n' "$_probe" | detect_avx_disasm)"
+            if [ -z "$_hit" ]; then
+                printf 'AVX_SELFTEST_MISS: %s\n' "$_probe" >&2
+                _probe_fails=$((_probe_fails + 1))
+            fi
+        done
+
+        for _neg_probe in \
+            "140001020: 0f 00 e0                     verr %ax" \
+            "140001023: 0f 00 e8                     verw %ax"; do
+            _hit="$(printf '%s\n' "$_neg_probe" | detect_avx_disasm)"
+            if [ -n "$_hit" ]; then
+                printf 'AVX_SELFTEST_FALSE_POS: %s\n' "$_neg_probe" >&2
+                _probe_fails=$((_probe_fails + 1))
+            fi
+        done
+
+        if [ "$_probe_fails" -ne 0 ]; then
+            check_fail "AVX detector self-test failed ($_probe_fails probe mismatch(es))"
+        else
+            check_pass "AVX detector self-test passed (6/6 AVX probes caught, verr/verw excluded)"
+        fi
+    }
+
+    run_avx_detector_selftest
+
     if [ -z "$OBJDUMP" ]; then
         check_fail "neither llvm-objdump nor objdump found in PATH"
     else
-        AVX_HITS="$("$OBJDUMP" -d "$LOADER_OUT" | grep -E '\b(v[a-z0-9]+|ymm[0-9]+|zmm[0-9]+|k[0-7])\b' | grep -E '\b(vmov|vadd|vsub|vmul|vdiv|vxor|vor|vand|vpxor|vpadd|vpsub|vfmadd|vfmsub|vfnmadd|vfnmsub|vzeroupper|vzeroall|vbroadcast|vperm|vpshuf|vpinsr|vpextr|ymm[0-9]+|zmm[0-9]+)' || true)"
+        AVX_HITS="$("$OBJDUMP" -d "$LOADER_OUT" | detect_avx_disasm)"
         if [ -n "$AVX_HITS" ]; then
             printf '%s\n' "$AVX_HITS" | head -n 20 >&2
             check_fail "xnu-loader BOOTX64.EFI contains AVX/AVX2/FMA instructions"
