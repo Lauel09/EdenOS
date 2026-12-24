@@ -111,6 +111,7 @@ fi
 stage_guest_cmds() {
     _root="$1"
     mkdir -p "$_root/usr/local/share"
+    rm -f "$_root/usr/local/share/gate-cmds.sh"
     cat > "$_root/usr/local/share/gate-cmds.sh" << 'GUEST'
 #!/bin/sh
 set -u
@@ -160,6 +161,7 @@ run_guest_gate() {
     cleanup_gate() {
         [ -f "$_out/qemu.pid" ] && kill -9 "$(cat "$_out/qemu.pid" 2>/dev/null)" 2>/dev/null || true
         rm -f "$_out/qemu.pid" "$_out/gate.img" "$_out/gate.esp.img" "$_out/gate.hfs.img"
+        rm -rf "$_out/stage-root"
         release_bootslot
     }
     trap cleanup_gate INT TERM EXIT
@@ -169,7 +171,7 @@ run_guest_gate() {
     gate_acquire_lock
     _stage="$_out/stage-root"
     rm -rf "$_stage"
-    cp -cR "$_sys" "$_stage"
+    cp -cR "$_sys" "$_stage" 2>/dev/null || { rm -rf "$_stage"; cp -R "$_sys" "$_stage"; }
     rm -rf "$_stage/System/Library/dyld/dyld_shared_cache_"* \
            "$_stage/var/db/dyld/dyld_shared_cache_"*
     stage_guest_cmds "$_stage"
@@ -177,6 +179,7 @@ run_guest_gate() {
         --root "$_stage" -o "$_out/gate.img" > "$_out/mkimage.log" 2>&1
     rm -rf "$_stage"
     gate_release_lock
+    trap cleanup_gate INT TERM EXIT
 
     acquire_bootslot
     gate_info "[$_arch] Cold-booting QEMU (slot=$BOOTSLOT)"
