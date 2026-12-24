@@ -284,3 +284,4 @@ tier1 | APP-SHARED-CARBON-EVENTS-1 | arm64 | sh tools/tests/HB-APP-shared-carbon
 tier1 | APP-SHARED-AE-1 | arm64 | sh tools/tests/HB-APP-shared-ae-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-KEYCHAIN-1 | arm64 | sh tools/tests/HB-APP-shared-keychain-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-FOUNDATION-7 | arm64 | sh tools/tests/HB-APP-coteditor-foundation-link-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-DARWIN-NOTIFY-1 | arm64 | sh tools/tests/HB-APP-shared-darwin-notify-gate.sh --arch {ARCH}
