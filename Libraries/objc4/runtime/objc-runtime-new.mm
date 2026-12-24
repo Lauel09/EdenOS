@@ -3527,6 +3527,65 @@ readProtocol(protocol_t *newproto, Class protocol_class,
 }
 
 /***********************************************************************
+* ScopedWritableObjcSection
+* Modern toolchains (ld-prime / macOS 12+) place mutable ObjC2 fixup
+* sections such as __objc_protorefs (and potentially __objc_selrefs,
+* __objc_classrefs, __objc_superrefs, __objc_msgrefs) inside
+* __DATA_CONST (SG_READ_ONLY). Because dyld protects SG_READ_ONLY
+* segments as PROT_READ before calling _objc_init -> _read_images,
+* temporarily unprotect the covering pages of a read-only __DATA*
+* segment for the duration of the fixup pass and restore PROT_READ
+* immediately afterward.
+**********************************************************************/
+class ScopedWritableObjcSection {
+    uintptr_t _pageStart = 0;
+    size_t _pageLen = 0;
+
+public:
+    ScopedWritableObjcSection(const headerType *mhdr, const void *addr, size_t bytes) {
+        if (!mhdr || !addr || bytes == 0) return;
+
+        uintptr_t start = (uintptr_t)addr;
+        uintptr_t end = start + bytes;
+        if (end < start) return;
+
+        bool needsUnprotect = false;
+        foreach_data_segment(mhdr, [&](const segmentType *seg, intptr_t slide) {
+            if (needsUnprotect) return;
+            if (!(seg->flags & SG_READ_ONLY) && (seg->initprot & VM_PROT_WRITE)) return;
+            uintptr_t segStart = (uintptr_t)seg->vmaddr + slide;
+            uintptr_t segEnd = segStart + seg->vmsize;
+            if (start >= segStart && end <= segEnd) {
+                needsUnprotect = true;
+            }
+        });
+
+        if (!needsUnprotect) return;
+
+        size_t pageSize = (size_t)vm_page_size;
+        if (pageSize == 0) pageSize = PAGE_SIZE;
+        uintptr_t pageMask = pageSize - 1;
+        uintptr_t pStart = start & ~pageMask;
+        uintptr_t pEnd = (end + pageMask) & ~pageMask;
+        size_t pLen = pEnd - pStart;
+
+        if (mprotect((void *)pStart, pLen, PROT_READ | PROT_WRITE) == 0) {
+            _pageStart = pStart;
+            _pageLen = pLen;
+        }
+    }
+
+    ~ScopedWritableObjcSection() {
+        if (_pageLen != 0) {
+            mprotect((void *)_pageStart, _pageLen, PROT_READ);
+        }
+    }
+
+    ScopedWritableObjcSection(const ScopedWritableObjcSection &) = delete;
+    ScopedWritableObjcSection &operator=(const ScopedWritableObjcSection &) = delete;
+};
+
+/***********************************************************************
 * _read_images
 * Perform initial processing of the headers in the linked 
 * list beginning with headerList. 
@@ -3638,6 +3697,7 @@ void _read_images(header_info **hList, uint32_t hCount, int totalClasses, int un
 
             bool isBundle = hi->isBundle();
             SEL *sels = _getObjc2SelectorRefs(hi, &count);
+            ScopedWritableObjcSection writable(hi->mhdr(), sels, count * sizeof(SEL));
             UnfixedSelectors += count;
             for (i = 0; i < count; i++) {
                 const char *name = sel_cname(sels[i]);
@@ -3690,13 +3750,19 @@ void _read_images(header_info **hList, uint32_t hCount, int totalClasses, int un
     if (!noClassesRemapped()) {
         for (EACH_HEADER) {
             Class *classrefs = _getObjc2ClassRefs(hi, &count);
-            for (i = 0; i < count; i++) {
-                remapClassRef(&classrefs[i]);
+            {
+                ScopedWritableObjcSection writable(hi->mhdr(), classrefs, count * sizeof(Class));
+                for (i = 0; i < count; i++) {
+                    remapClassRef(&classrefs[i]);
+                }
             }
             // fixme why doesn't test future1 catch the absence of this?
             classrefs = _getObjc2SuperRefs(hi, &count);
-            for (i = 0; i < count; i++) {
-                remapClassRef(&classrefs[i]);
+            {
+                ScopedWritableObjcSection writable(hi->mhdr(), classrefs, count * sizeof(Class));
+                for (i = 0; i < count; i++) {
+                    remapClassRef(&classrefs[i]);
+                }
             }
         }
     }
@@ -3709,6 +3775,7 @@ void _read_images(header_info **hList, uint32_t hCount, int totalClasses, int un
         message_ref_t *refs = _getObjc2MessageRefs(hi, &count);
         if (count == 0) continue;
 
+        ScopedWritableObjcSection writable(hi->mhdr(), refs, count * sizeof(message_ref_t));
         if (PrintVtables) {
             _objc_inform("VTABLES: repairing %zu unsupported vtable dispatch "
                          "call sites in %s", count, hi->fname());
@@ -3766,6 +3833,7 @@ void _read_images(header_info **hList, uint32_t hCount, int totalClasses, int un
         if (launchTime && hi->isPreoptimized())
             continue;
         protocol_t **protolist = _getObjc2ProtocolRefs(hi, &count);
+        ScopedWritableObjcSection writable(hi->mhdr(), protolist, count * sizeof(protocol_t *));
         for (i = 0; i < count; i++) {
             remapProtocolRef(&protolist[i]);
         }
