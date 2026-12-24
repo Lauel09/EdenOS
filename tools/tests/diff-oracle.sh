@@ -10,7 +10,8 @@
 #
 # Usage:
 #   sh tools/tests/diff-oracle.sh is-aqua [--verbose]
-#   sh tools/tests/diff-oracle.sh run-host [--cache-key <id>] [--cache-dir <dir>] <probe.c|m|cpp> <out-log> [-- clang-args...]
+#   sh tools/tests/diff-oracle.sh cache-key <probe.c|m|cpp|swift> [-- compiler-args...]
+#   sh tools/tests/diff-oracle.sh run-host [--cache-key <id>] [--cache-dir <dir>] <probe.c|m|cpp|swift> <out-log> [-- compiler-args...]
 #   sh tools/tests/diff-oracle.sh compare <host-log> <eden-log> [label]
 set -eu
 
@@ -23,17 +24,20 @@ usage() {
     cat <<'EOF'
 Usage:
   sh tools/tests/diff-oracle.sh is-aqua [--verbose]
-  sh tools/tests/diff-oracle.sh run-host [--cache-key <id>] [--cache-dir <dir>] <probe.c|m|cpp> <out-log> [-- clang-args...]
+  sh tools/tests/diff-oracle.sh cache-key <probe.c|m|cpp|swift> [-- compiler-args...]
+  sh tools/tests/diff-oracle.sh run-host [--cache-key <id>] [--cache-dir <dir>] <probe.c|m|cpp|swift> <out-log> [-- compiler-args...]
   sh tools/tests/diff-oracle.sh compare <host-log> <eden-log> [label]
 
-Cache contract (--cache-key <id>):
+Cache contract (default derived key or explicit --cache-key <id>):
   - Cache directory defaults to <repo-root>/../build/oracle-cache (or $EDEN_ORACLE_CACHE_DIR).
-  - Stores <id>.log, <id>.sha (SHA-256 of probe source), and <id>.log.sha256 (integrity digest).
-  - In an Aqua session (launchctl managername == Aqua), runs the probe and refreshes cache,
-    refusing to overwrite an existing cache entry whose <id>.sha differs from the probe hash.
+  - When --cache-key is omitted, derives a stable SHA-256 key from the canonical probe command line.
+  - Stores <key>.log, <key>.sha (SHA-256 of probe source), and <key>.log.sha256 (integrity digest).
+  - In an Aqua session (launchctl managername == Aqua), runs the probe and refreshes cache
+    (also indexing the derived key when --cache-key <id> is given), refusing to overwrite an
+    existing cache entry whose <key>.sha differs from the probe hash.
   - Outside an Aqua session (headless nightly), reuses the cached reference without executing
-    the host probe; fails loudly on cache miss (HOST-ORACLE-CACHE MISS for <id>), stale probe
-    hash, or corrupt/empty cache log.
+    the host probe; fails loudly on cache miss (HOST-ORACLE-CACHE MISS), stale probe hash,
+    or corrupt/empty/tampered cache log.
 
 Probe output contract:
   CHECK <key>: <observed-value>      # Must match host macOS byte-for-byte
@@ -100,6 +104,46 @@ oracle_validate_sha_format() {
     return 0
 }
 
+oracle_derive_key() {
+    _src="$1"
+    shift
+    /usr/bin/python3 - "$REPO_ROOT" "$_src" "$@" <<'PY'
+import hashlib, os, sys
+
+repo_root = os.path.realpath(sys.argv[1])
+src = os.path.realpath(sys.argv[2])
+try:
+    rel = os.path.relpath(src, repo_root)
+    if not rel.startswith("..") and not os.path.isabs(rel):
+        src_norm = rel
+    else:
+        src_norm = src
+except ValueError:
+    src_norm = src
+
+parts = [src_norm] + sys.argv[3:]
+print(hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest())
+PY
+}
+
+oracle_write_cache_entry() {
+    _dir="$1"
+    _key="$2"
+    _out="$3"
+    _psha="$4"
+    _lsha="$5"
+    mkdir -p "$_dir"
+    _tclog="$_dir/.${_key}.log.tmp.$$"
+    _tcsha="$_dir/.${_key}.sha.tmp.$$"
+    _tclsha="$_dir/.${_key}.log.sha256.tmp.$$"
+    cp -f "$_out" "$_tclog"
+    printf '%s\n' "$_psha" > "$_tcsha"
+    printf '%s\n' "$_lsha" > "$_tclsha"
+    mv -f "$_tclog" "$_dir/${_key}.log"
+    mv -f "$_tcsha" "$_dir/${_key}.sha"
+    mv -f "$_tclsha" "$_dir/${_key}.log.sha256"
+}
+
 oracle_validate_log() {
     _log="$1"
     [ -f "$_log" ] && [ -s "$_log" ] || return 1
@@ -107,7 +151,7 @@ oracle_validate_log() {
 import re, sys
 
 path = sys.argv[1]
-check_re = re.compile(r"^CHECK\s+([^:\s]+):\s*(.*)$")
+check_re = re.compile(r"^CHECK\s+([^:\s]+)(?::\s*(.*)|\s+(\S.*))$")
 with open(path, "rb") as f:
     raw = f.read()
 if not raw or b"\x00" in raw:
@@ -145,6 +189,15 @@ case "$CMD" in
         fi
         [ "$_sess" = "Aqua" ]
         exit $?
+        ;;
+    cache-key)
+        [ $# -ge 1 ] || { usage >&2; exit 2; }
+        SRC="$1"
+        shift
+        [ "${1:-}" = "--" ] && shift
+        [ -f "$SRC" ] || { echo "diff-oracle: source not found: $SRC" >&2; exit 2; }
+        oracle_derive_key "$SRC" "$@"
+        exit 0
         ;;
     run-host)
         CACHE_KEY=""
@@ -191,61 +244,70 @@ case "$CMD" in
         [ "${1:-}" = "--" ] && shift
         [ -f "$SRC" ] || { echo "diff-oracle: source not found: $SRC" >&2; exit 2; }
 
-        if [ -n "$CACHE_KEY" ]; then
-            oracle_validate_key "$CACHE_KEY" || {
-                echo "diff-oracle: invalid --cache-key '$CACHE_KEY'" >&2
-                exit 2
-            }
-            PROBE_SHA=$(oracle_hash_file "$SRC")
-            CACHE_LOG="$CACHE_DIR/$CACHE_KEY.log"
-            CACHE_SHA="$CACHE_DIR/$CACHE_KEY.sha"
-            CACHE_LOG_SHA="$CACHE_DIR/$CACHE_KEY.log.sha256"
+        DERIVED_KEY=$(oracle_derive_key "$SRC" "$@")
+        CACHE_KEY_DERIVED=0
+        if [ -z "$CACHE_KEY" ]; then
+            CACHE_KEY="$DERIVED_KEY"
+            CACHE_KEY_DERIVED=1
+        fi
 
-            if ! oracle_is_aqua; then
-                _sess=$(oracle_session_name)
-                if [ ! -f "$CACHE_LOG" ]; then
-                    echo "HOST-ORACLE-CACHE MISS for $CACHE_KEY (session=$_sess, cache_dir=$CACHE_DIR; refresh in an Aqua session)" >&2
-                    exit 1
+        oracle_validate_key "$CACHE_KEY" || {
+            echo "diff-oracle: invalid --cache-key '$CACHE_KEY'" >&2
+            exit 2
+        }
+        PROBE_SHA=$(oracle_hash_file "$SRC")
+        CACHE_LOG="$CACHE_DIR/$CACHE_KEY.log"
+        CACHE_SHA="$CACHE_DIR/$CACHE_KEY.sha"
+        CACHE_LOG_SHA="$CACHE_DIR/$CACHE_KEY.log.sha256"
+
+        if ! oracle_is_aqua; then
+            _sess=$(oracle_session_name)
+            if [ ! -f "$CACHE_LOG" ]; then
+                if [ "$CACHE_KEY_DERIVED" -eq 1 ]; then
+                    echo "HOST-ORACLE-CACHE MISS key=$CACHE_KEY (session=$_sess, cache_dir=$CACHE_DIR; refresh in an Aqua session)" >&2
+                else
+                    echo "HOST-ORACLE-CACHE MISS for $CACHE_KEY (key=$CACHE_KEY, session=$_sess, cache_dir=$CACHE_DIR; refresh in an Aqua session)" >&2
                 fi
-                if [ ! -f "$CACHE_SHA" ]; then
-                    echo "HOST-ORACLE-CACHE CORRUPT for $CACHE_KEY: missing probe hash file $CACHE_SHA" >&2
-                    exit 1
-                fi
-                CACHED_SHA=$(tr -d '[:space:]' < "$CACHE_SHA" 2>/dev/null || true)
-                if ! oracle_validate_sha_format "$CACHED_SHA"; then
-                    echo "HOST-ORACLE-CACHE CORRUPT for $CACHE_KEY: invalid probe hash in $CACHE_SHA" >&2
-                    exit 1
-                fi
-                if [ "$CACHED_SHA" != "$PROBE_SHA" ]; then
-                    echo "HOST-ORACLE-CACHE STALE for $CACHE_KEY: probe hash mismatch (cached=$CACHED_SHA current=$PROBE_SHA)" >&2
-                    exit 1
-                fi
-                if [ -f "$CACHE_LOG_SHA" ]; then
-                    EXPECTED_LOG_SHA=$(tr -d '[:space:]' < "$CACHE_LOG_SHA" 2>/dev/null || true)
-                    ACTUAL_LOG_SHA=$(oracle_hash_file "$CACHE_LOG")
-                    if ! oracle_validate_sha_format "$EXPECTED_LOG_SHA" || [ "$EXPECTED_LOG_SHA" != "$ACTUAL_LOG_SHA" ]; then
-                        echo "HOST-ORACLE-CACHE CORRUPT for $CACHE_KEY: cached log checksum mismatch" >&2
-                        exit 1
-                    fi
-                fi
-                if ! oracle_validate_log "$CACHE_LOG"; then
-                    echo "HOST-ORACLE-CACHE CORRUPT for $CACHE_KEY: cached log is empty, malformed, or lacks CHECK lines" >&2
-                    exit 1
-                fi
-                mkdir -p "$(dirname -- "$OUT_LOG")"
-                cp -f "$CACHE_LOG" "$OUT_LOG"
-                CHECKS=$(grep -c '^CHECK ' "$OUT_LOG" || true)
-                echo "DIFF-ORACLE [host-cache]: reused $CACHE_KEY -> $OUT_LOG ($CHECKS CHECK line(s), session=$_sess)"
-                exit 0
+                exit 1
             fi
-
-            # Aqua session: refuse to overwrite an existing cache entry with a different probe hash.
-            if [ -f "$CACHE_SHA" ]; then
-                EXISTING_SHA=$(tr -d '[:space:]' < "$CACHE_SHA" 2>/dev/null || true)
-                if [ "$EXISTING_SHA" != "$PROBE_SHA" ]; then
-                    echo "HOST-ORACLE-CACHE CONFLICT for $CACHE_KEY: refusing to overwrite cache with different probe hash (cached=$EXISTING_SHA current=$PROBE_SHA)" >&2
+            if [ ! -f "$CACHE_SHA" ]; then
+                echo "HOST-ORACLE-CACHE CORRUPT for $CACHE_KEY: missing probe hash file $CACHE_SHA" >&2
+                exit 1
+            fi
+            CACHED_SHA=$(tr -d '[:space:]' < "$CACHE_SHA" 2>/dev/null || true)
+            if ! oracle_validate_sha_format "$CACHED_SHA"; then
+                echo "HOST-ORACLE-CACHE CORRUPT for $CACHE_KEY: invalid probe hash in $CACHE_SHA" >&2
+                exit 1
+            fi
+            if [ "$CACHED_SHA" != "$PROBE_SHA" ]; then
+                echo "HOST-ORACLE-CACHE STALE for $CACHE_KEY: probe hash mismatch (cached=$CACHED_SHA current=$PROBE_SHA)" >&2
+                exit 1
+            fi
+            if [ -f "$CACHE_LOG_SHA" ]; then
+                EXPECTED_LOG_SHA=$(tr -d '[:space:]' < "$CACHE_LOG_SHA" 2>/dev/null || true)
+                ACTUAL_LOG_SHA=$(oracle_hash_file "$CACHE_LOG")
+                if ! oracle_validate_sha_format "$EXPECTED_LOG_SHA" || [ "$EXPECTED_LOG_SHA" != "$ACTUAL_LOG_SHA" ]; then
+                    echo "HOST-ORACLE-CACHE CORRUPT for $CACHE_KEY: cached log checksum mismatch" >&2
                     exit 1
                 fi
+            fi
+            if ! oracle_validate_log "$CACHE_LOG"; then
+                echo "HOST-ORACLE-CACHE CORRUPT for $CACHE_KEY: cached log is empty, malformed, or lacks CHECK lines" >&2
+                exit 1
+            fi
+            mkdir -p "$(dirname -- "$OUT_LOG")"
+            cp -f "$CACHE_LOG" "$OUT_LOG"
+            CHECKS=$(grep -c '^CHECK ' "$OUT_LOG" || true)
+            echo "DIFF-ORACLE [host-cache]: reused $CACHE_KEY -> $OUT_LOG ($CHECKS CHECK line(s), session=$_sess)"
+            exit 0
+        fi
+
+        # Aqua session: refuse to overwrite an existing cache entry with a different probe hash.
+        if [ -f "$CACHE_SHA" ]; then
+            EXISTING_SHA=$(tr -d '[:space:]' < "$CACHE_SHA" 2>/dev/null || true)
+            if [ "$EXISTING_SHA" != "$PROBE_SHA" ]; then
+                echo "HOST-ORACLE-CACHE CONFLICT for $CACHE_KEY: refusing to overwrite cache with different probe hash (cached=$EXISTING_SHA current=$PROBE_SHA)" >&2
+                exit 1
             fi
         fi
 
@@ -253,35 +315,33 @@ case "$CMD" in
         TMP_OUT="/tmp/eden-oracle-host-out-$$"
         trap 'rm -f "$TMP_BIN" "$TMP_OUT"' EXIT INT TERM
         case "$SRC" in
-            *.mm|*.cpp|*.cc|*.cxx) COMP="clang++" ;;
-            *)                     COMP="clang" ;;
+            *.swift)
+                xcrun swiftc -O "$SRC" "$@" -o "$TMP_BIN"
+                ;;
+            *.mm|*.cpp|*.cc|*.cxx)
+                clang++ -O2 -Wall -Wextra "$SRC" "$@" -o "$TMP_BIN"
+                ;;
+            *)
+                clang -O2 -Wall -Wextra "$SRC" "$@" -o "$TMP_BIN"
+                ;;
         esac
-        "$COMP" -O2 -Wall -Wextra "$SRC" "$@" -o "$TMP_BIN"
         "$TMP_BIN" > "$TMP_OUT"
         mkdir -p "$(dirname -- "$OUT_LOG")"
         cp -f "$TMP_OUT" "$OUT_LOG"
         CHECKS=$(grep -c '^CHECK ' "$OUT_LOG" || true)
 
-        if [ -n "$CACHE_KEY" ]; then
-            if ! oracle_validate_log "$TMP_OUT"; then
-                echo "HOST-ORACLE-CACHE CORRUPT for $CACHE_KEY: host probe produced empty/invalid output ($CHECKS CHECK line(s))" >&2
-                exit 1
-            fi
-            mkdir -p "$CACHE_DIR"
-            TMP_CLOG="$CACHE_DIR/.$CACHE_KEY.log.tmp.$$"
-            TMP_CSHA="$CACHE_DIR/.$CACHE_KEY.sha.tmp.$$"
-            TMP_CLSHA="$CACHE_DIR/.$CACHE_KEY.log.sha256.tmp.$$"
-            LOG_SHA=$(oracle_hash_file "$TMP_OUT")
-            cp -f "$TMP_OUT" "$TMP_CLOG"
-            printf '%s\n' "$PROBE_SHA" > "$TMP_CSHA"
-            printf '%s\n' "$LOG_SHA" > "$TMP_CLSHA"
-            mv -f "$TMP_CLOG" "$CACHE_LOG"
-            mv -f "$TMP_CSHA" "$CACHE_SHA"
-            mv -f "$TMP_CLSHA" "$CACHE_LOG_SHA"
-            echo "DIFF-ORACLE [host]: ran $SRC -> $OUT_LOG ($CHECKS CHECK line(s), cached=$CACHE_KEY)"
-        else
-            echo "DIFF-ORACLE [host]: ran $SRC -> $OUT_LOG ($CHECKS CHECK line(s))"
+        if ! oracle_validate_log "$TMP_OUT"; then
+            echo "HOST-ORACLE-CACHE CORRUPT for $CACHE_KEY: host probe produced empty/invalid output ($CHECKS CHECK line(s))" >&2
+            exit 1
         fi
+        LOG_SHA=$(oracle_hash_file "$TMP_OUT")
+        oracle_write_cache_entry "$CACHE_DIR" "$CACHE_KEY" "$TMP_OUT" "$PROBE_SHA" "$LOG_SHA"
+        if [ "$CACHE_KEY_DERIVED" -eq 0 ] && [ "$CACHE_KEY" != "$DERIVED_KEY" ]; then
+            if [ ! -f "$CACHE_DIR/$DERIVED_KEY.sha" ] || [ "$(tr -d '[:space:]' < "$CACHE_DIR/$DERIVED_KEY.sha" 2>/dev/null || true)" = "$PROBE_SHA" ]; then
+                oracle_write_cache_entry "$CACHE_DIR" "$DERIVED_KEY" "$TMP_OUT" "$PROBE_SHA" "$LOG_SHA"
+            fi
+        fi
+        echo "DIFF-ORACLE [host]: ran $SRC -> $OUT_LOG ($CHECKS CHECK line(s), cached=$CACHE_KEY)"
         ;;
     compare)
         [ $# -ge 2 ] || { usage >&2; exit 2; }

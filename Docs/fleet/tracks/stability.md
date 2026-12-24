@@ -299,3 +299,17 @@ One entry for each ticket: commit, test log before the change, test log after it
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2h/probe-fnd-iokit-arm64.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2h/probe-beacon-arm64.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2h/boot-crash-arm64.log`
+
+### `STAB-2j` — Default host-oracle cache reuse in headless nightly runs (`READY FOR REVIEW` — slot #4, round 1)
+- **Date / Slot / Branch:** 2026-12-24, slot #4 (round 1), branch `track/stability`.
+- **Claimed gate:** `DIFFORACLE-headless-cache-reuse` (`tools/tests/HB-DIFFORACLE-headless-cache-reuse-gate.sh`, `tier0 | host`, registered in `tools/tests/regress-manifest.txt`).
+- **Changes made (shell-only, 3 scripts + manifest + doc):**
+  1. `tools/tests/diff-oracle.sh`: in `run-host`, derive a stable default SHA-256 cache key from the canonical probe command line when `--cache-key` is omitted (and add `cache-key` subcommand + `.swift` host compiler support + colon-optional `CHECK` line validation); enforce the exact existing hash-validated cache path outside Aqua (`HOST-ORACLE-CACHE MISS key=<derived>` + nonzero exit on miss, plus `STALE`/`CORRUPT` rejection); in Aqua, also index the derived key when `--cache-key <id>` is given so consumer gates without `--cache-key` reuse warmed entries automatically.
+  2. `tools/tests/oracle-cache-warmup.sh`: Aqua-only warm-up runner (refuses to run outside Aqua) covering the STAB-2j host oracles via `run-host --cache-key <id>` (`WARM <id>: OK|FAIL`; `ok=16 fail=0`, excluding `APP-SHARED-UTTYPE-1` which invokes `clang` directly with its own Seatbelt `lsd` fallback).
+  3. `tools/tests/HB-DIFFORACLE-headless-cache-reuse-gate.sh`: host-only `tier0` gate proving (a) warm-up refuses headless and fills entries in Aqua, (b) headless `run-host` without `--cache-key` reuses warmed entries PASS and fails loudly on miss, (c) tampering with the derived cache log or probe hash fails loudly.
+- **Verification:** `sh -n` and `python3 tools/macbuild-audit.py --host-portability` PASS (`0` findings) on all 3 scripts; 0 hardcoded `/Users/...`, `/opt/homebrew`, or literal sysroot paths; BEFORE headless CoreMIDI probe without `--cache-key` bypassed cache (`CHECK headless_default_cache_enforced: 0`); AFTER `oracle-cache-warmup.sh` (`16/16 OK`), headless CoreMIDI probe without `--cache-key` reused cache (`DIFF-ORACLE [host-cache]: reused`), `HB-DIFFORACLE-headless-cache-reuse-gate.sh` PASS (`FAILS=0`), `eden-regress.sh --tier tier0 --arch arm64 --filter DIFFORACLE` PASS (`1/1`), `eden-regress.sh --tier tier1 --arch arm64 --filter STAB-2j` PASS (`1/1`, 54s), and headless `HB-APP-FF-coremidi-gate.sh --arch arm64` PASS end-to-end on arm64 HVF (`42/42`, `FAILS=0`, `0` panics/corpses).
+- **Evidence logs:**
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2j/before-headless.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2j/after-warmup-and-gate.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2j/after-eden-regress-stab2j.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2j/after-coremidi-arm64.log`
