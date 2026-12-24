@@ -64,7 +64,7 @@ A track is one topic (for example "Refine the desktop") on branch `track/<name>`
 - **The full desktop gate is not needed for each commit on a track branch.** `--build-only` and the ticket's own test are enough there. The full gate must pass on the branch, with `main` merged in, before the pull request is marked ready.
 - **Independent review.** Authors never review or pass their own work. A ticket reads `READY FOR REVIEW`, then `REVIEW PASSED` or `REVIEW FAILED` with the reasons. A manual check on the desktop or the hardware follows.
 - **Stay close to `main`:** merge `origin/main` into the branch at least once a day. Never rebase or force-push it.
-- **Pull requests, commits and track documents are formal and factual:** what is broken, what has to change, what is in and out of scope, how it is tested, and the current status. They carry no tool signatures or attribution lines.
+- **Pull requests, commits and track documents are formal and factual:** what is broken, what has to change, what is in and out of scope, how it is tested, and the current status. They carry no tool signatures or attribution lines. Titles name the changed components in capitals, then the change in one plain sentence: `[SKYLIGHT][APPKIT] Keep window state in one place`.
 - Never commit track work to `main`, and never take a ticket that a track owns from outside that track.
 
 ## Desktop UI Rules
