@@ -57,6 +57,127 @@ static void check_state(const char *prefix, NSSegmentedControl *ctrl) {
     check_str(buf, val);
 }
 
+static double safe_double_val(NSSegmentedControl *ctrl, BOOL *threwOut, NSString **excNameOut) {
+    if (threwOut)
+        *threwOut = NO;
+    if (excNameOut)
+        *excNameOut = nil;
+    @try {
+        return [ctrl doubleValueForSelectedSegment];
+    } @catch (NSException *e) {
+        if (threwOut)
+            *threwOut = YES;
+        if (excNameOut)
+            *excNameOut = [e name];
+        return -999.0;
+    }
+}
+
+@interface SegActionObserver : NSObject {
+  @public
+    int calls;
+    NSInteger firstSel;
+    NSInteger firstIdx;
+    NSInteger firstTag;
+    NSInteger firstCellSel;
+    long firstMask;
+    double firstDoubleVal;
+    BOOL firstDoubleThrew;
+    NSInteger lastSel;
+    NSInteger lastIdx;
+    NSInteger lastTag;
+    NSInteger lastCellSel;
+    long lastMask;
+    double lastDoubleVal;
+    BOOL lastDoubleThrew;
+}
+- (void)reset;
+- (void)onSegAction:(id)sender;
+@end
+
+@implementation SegActionObserver
+- (void)reset {
+    calls = 0;
+    firstSel = lastSel = -99;
+    firstIdx = lastIdx = -99;
+    firstTag = lastTag = -99;
+    firstCellSel = lastCellSel = -99;
+    firstMask = lastMask = -99;
+    firstDoubleVal = lastDoubleVal = -999.0;
+    firstDoubleThrew = lastDoubleThrew = NO;
+}
+
+- (void)onSegAction:(id)sender {
+    NSSegmentedControl *ctrl = (NSSegmentedControl *)sender;
+    NSSegmentedCell *cell = (NSSegmentedCell *)[ctrl cell];
+    calls++;
+    BOOL threw = NO;
+    double d = safe_double_val(ctrl, &threw, NULL);
+    NSInteger sel = [ctrl selectedSegment];
+    NSInteger idx = [ctrl indexOfSelectedItem];
+    NSInteger tag = [ctrl selectedTag];
+    NSInteger cellSel = [cell selectedSegment];
+    long mask = seg_mask(ctrl);
+    if (calls == 1) {
+        firstSel = sel;
+        firstIdx = idx;
+        firstTag = tag;
+        firstCellSel = cellSel;
+        firstMask = mask;
+        firstDoubleVal = d;
+        firstDoubleThrew = threw;
+    }
+    lastSel = sel;
+    lastIdx = idx;
+    lastTag = tag;
+    lastCellSel = cellSel;
+    lastMask = mask;
+    lastDoubleVal = d;
+    lastDoubleThrew = threw;
+}
+@end
+
+static void drive_segment_click(NSWindow *win, NSSegmentedControl *ctrl, NSInteger segIdx,
+                                BOOL dragOut) {
+    static NSInteger sEventNum = 100;
+    NSRect b = [ctrl bounds];
+    CGFloat segW = b.size.width / (CGFloat)[ctrl segmentCount];
+    NSPoint localPt = NSMakePoint(((CGFloat)segIdx + 0.5) * segW, b.size.height * 0.5);
+    NSPoint winPt = [ctrl convertPoint:localPt toView:nil];
+    NSPoint winOut = [ctrl convertPoint:NSMakePoint(localPt.x, localPt.y + 100.0) toView:nil];
+    NSEvent *downEv = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                         location:winPt
+                                    modifierFlags:0
+                                        timestamp:1.0
+                                     windowNumber:[win windowNumber]
+                                          context:nil
+                                      eventNumber:sEventNum++
+                                       clickCount:1
+                                         pressure:1.0f];
+    NSEvent *upEv = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                       location:(dragOut ? winOut : winPt)modifierFlags:0
+                                      timestamp:1.1
+                                   windowNumber:[win windowNumber]
+                                        context:nil
+                                    eventNumber:sEventNum++
+                                     clickCount:1
+                                       pressure:0.0f];
+    [NSApp postEvent:upEv atStart:YES];
+    if (dragOut) {
+        NSEvent *dragEv = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                                             location:winOut
+                                        modifierFlags:0
+                                            timestamp:1.05
+                                         windowNumber:[win windowNumber]
+                                              context:nil
+                                          eventNumber:sEventNum++
+                                           clickCount:1
+                                             pressure:1.0f];
+        [NSApp postEvent:dragEv atStart:YES];
+    }
+    [[ctrl cell] trackMouse:downEv inRect:b ofView:ctrl untilMouseUp:YES];
+}
+
 int main(void) {
     @autoreleasepool {
         (void)[NSApplication sharedApplication];
@@ -262,6 +383,138 @@ int main(void) {
         NSData *momData = [NSKeyedArchiver archivedDataWithRootObject:momCtrl];
         NSSegmentedControl *momDecoded = [NSKeyedUnarchiver unarchiveObjectWithData:momData];
         check_state("unarchive_momaccel", momDecoded);
+
+        /* 13. Action callback selection visibility in Momentary / MomentaryAccelerator
+         *     and doubleValueForSelectedSegment tracking & mode validation. */
+        {
+            NSWindow *win = [[[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 100)
+                                                         styleMask:NSWindowStyleMaskTitled
+                                                           backing:NSBackingStoreBuffered
+                                                             defer:NO] autorelease];
+            NSSegmentedControl *tctrl = [[[NSSegmentedControl alloc]
+                initWithFrame:NSMakeRect(20, 20, 240, 28)] autorelease];
+            [tctrl setSegmentCount:3];
+            [tctrl setLabel:@"A" forSegment:0];
+            [tctrl setLabel:@"B" forSegment:1];
+            [tctrl setLabel:@"C" forSegment:2];
+            [tctrl setWidth:80.0 forSegment:0];
+            [tctrl setWidth:80.0 forSegment:1];
+            [tctrl setWidth:80.0 forSegment:2];
+            [tctrl setTag:100 forSegment:0];
+            [tctrl setTag:200 forSegment:1];
+            [tctrl setTag:300 forSegment:2];
+            SegActionObserver *obs = [[[SegActionObserver alloc] init] autorelease];
+            [tctrl setTarget:obs];
+            [tctrl setAction:@selector(onSegAction:)];
+            [[win contentView] addSubview:tctrl];
+            [win layoutIfNeeded];
+
+            /* 13a. doubleValueForSelectedSegment raises NSGenericException outside MomentaryAccelerator. */
+            [tctrl setTrackingMode:NSSegmentSwitchTrackingSelectOne];
+            BOOL threw = NO;
+            NSString *excName = nil;
+            (void)safe_double_val(tctrl, &threw, &excName);
+            check_bool("dbl_selectone_throws",
+                       threw && [excName isEqualToString:NSGenericException]);
+
+            [tctrl setTrackingMode:NSSegmentSwitchTrackingSelectAny];
+            (void)safe_double_val(tctrl, &threw, &excName);
+            check_bool("dbl_selectany_throws",
+                       threw && [excName isEqualToString:NSGenericException]);
+
+            [tctrl setTrackingMode:NSSegmentSwitchTrackingMomentary];
+            (void)safe_double_val(tctrl, &threw, &excName);
+            check_bool("dbl_momentary_throws",
+                       threw && [excName isEqualToString:NSGenericException]);
+
+            [tctrl setTrackingMode:NSSegmentSwitchTrackingMomentaryAccelerator];
+            double idleDbl = safe_double_val(tctrl, &threw, &excName);
+            check_bool("dbl_momaccel_idle_ok", !threw && idleDbl == 0.0);
+
+            /* 13b. Momentary click on segment 1 (tag 200). */
+            [tctrl setTrackingMode:NSSegmentSwitchTrackingMomentary];
+            [obs reset];
+            drive_segment_click(win, tctrl, 1, NO);
+            check_int("mom_click1_calls", obs->calls);
+            check_int("mom_click1_action_sel", (long)obs->firstSel);
+            check_int("mom_click1_action_idx", (long)obs->firstIdx);
+            check_int("mom_click1_action_tag", (long)obs->firstTag);
+            check_int("mom_click1_action_cell_sel", (long)obs->firstCellSel);
+            check_int("mom_click1_action_mask", obs->firstMask);
+            check_state("mom_click1_after", tctrl);
+            check_int("mom_click1_after_tag", (long)[tctrl selectedTag]);
+
+            /* 13c. Momentary click on segment 2 (tag 300). */
+            [obs reset];
+            drive_segment_click(win, tctrl, 2, NO);
+            check_int("mom_click2_calls", obs->calls);
+            check_int("mom_click2_action_sel", (long)obs->firstSel);
+            check_int("mom_click2_action_idx", (long)obs->firstIdx);
+            check_int("mom_click2_action_tag", (long)obs->firstTag);
+            check_state("mom_click2_after", tctrl);
+
+            /* 13d. Momentary drag-outside cancels without firing action. */
+            [obs reset];
+            drive_segment_click(win, tctrl, 1, YES);
+            check_int("mom_dragout_calls", obs->calls);
+            check_state("mom_dragout_after", tctrl);
+
+            /* 13e. Momentary disabled segment click does not fire action. */
+            [tctrl setEnabled:NO forSegment:1];
+            [obs reset];
+            drive_segment_click(win, tctrl, 1, NO);
+            check_int("mom_disabled_calls", obs->calls);
+            check_state("mom_disabled_after", tctrl);
+            [tctrl setEnabled:YES forSegment:1];
+
+            /* 13f. MomentaryAccelerator click on segment 1 (tag 200). */
+            [tctrl setTrackingMode:NSSegmentSwitchTrackingMomentaryAccelerator];
+            [obs reset];
+            drive_segment_click(win, tctrl, 1, NO);
+            check_int("momaccel_click1_calls", obs->calls);
+            check_int("momaccel_click1_press_sel", (long)obs->firstSel);
+            check_int("momaccel_click1_press_idx", (long)obs->firstIdx);
+            check_int("momaccel_click1_press_tag", (long)obs->firstTag);
+            check_int("momaccel_click1_press_cell_sel", (long)obs->firstCellSel);
+            check_int("momaccel_click1_press_mask", obs->firstMask);
+            check_bool("momaccel_click1_press_dbl_one",
+                       !obs->firstDoubleThrew && obs->firstDoubleVal == 1.0);
+            check_int("momaccel_click1_rel_sel", (long)obs->lastSel);
+            check_int("momaccel_click1_rel_idx", (long)obs->lastIdx);
+            check_int("momaccel_click1_rel_mask", obs->lastMask);
+            check_bool("momaccel_click1_rel_dbl_zero",
+                       !obs->lastDoubleThrew && obs->lastDoubleVal == 0.0);
+            check_state("momaccel_click1_after", tctrl);
+            double afterDbl = safe_double_val(tctrl, &threw, NULL);
+            check_bool("momaccel_click1_after_dbl_zero", !threw && afterDbl == 0.0);
+
+            /* 13g. SelectOne real click on segment 2 (tag 300). */
+            [tctrl setTrackingMode:NSSegmentSwitchTrackingSelectOne];
+            [obs reset];
+            drive_segment_click(win, tctrl, 2, NO);
+            check_int("one_click2_calls", obs->calls);
+            check_int("one_click2_action_sel", (long)obs->firstSel);
+            check_int("one_click2_action_tag", (long)obs->firstTag);
+            check_int("one_click2_action_mask", obs->firstMask);
+            check_state("one_click2_after", tctrl);
+
+            /* 13h. SelectAny real click toggles segment 2 off and segment 0 on. */
+            [tctrl setTrackingMode:NSSegmentSwitchTrackingSelectAny];
+            [obs reset];
+            drive_segment_click(win, tctrl, 2, NO);
+            check_int("any_click2_calls", obs->calls);
+            check_int("any_click2_action_sel", (long)obs->firstSel);
+            check_int("any_click2_action_mask", obs->firstMask);
+            check_state("any_click2_after", tctrl);
+
+            [obs reset];
+            drive_segment_click(win, tctrl, 0, NO);
+            check_int("any_click0_calls", obs->calls);
+            check_int("any_click0_action_sel", (long)obs->firstSel);
+            check_int("any_click0_action_tag", (long)obs->firstTag);
+            check_int("any_click0_action_mask", obs->firstMask);
+            check_state("any_click0_after", tctrl);
+        }
 
         printf("CHECKS=%d\n", g_checks);
         printf("FAILS=%d\n", g_fails);

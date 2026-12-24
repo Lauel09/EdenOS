@@ -18,14 +18,59 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFont.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSStringDrawer.h>
+#import <AppKit/NSControl.h>
+#import <AppKit/NSWindow.h>
+#import <objc/runtime.h>
 
 @interface NSSegmentedCell (Private)
 - (void)_recomputeSegmentWidths;
 @end
 
+static char kEdenMomentaryActiveSegmentKey;
+static char kEdenAcceleratorDoubleValueKey;
+
 static BOOL _isMomentaryTrackingMode(NSSegmentSwitchTracking mode) {
    return mode == NSSegmentSwitchTrackingMomentary ||
           mode == NSSegmentSwitchTrackingMomentaryAccelerator;
+}
+
+static NSInteger _momentaryActiveSegment(NSSegmentedCell *cell) {
+   NSNumber *num = objc_getAssociatedObject(cell, &kEdenMomentaryActiveSegmentKey);
+   return (num != nil) ? [num integerValue] : -1;
+}
+
+static void _setMomentaryActiveSegment(NSSegmentedCell *cell, NSInteger seg) {
+   objc_setAssociatedObject(cell, &kEdenMomentaryActiveSegmentKey,
+                            (seg >= 0) ? [NSNumber numberWithInteger:seg] : nil,
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static double _acceleratorDoubleValue(NSSegmentedCell *cell) {
+   NSNumber *num = objc_getAssociatedObject(cell, &kEdenAcceleratorDoubleValueKey);
+   return (num != nil) ? [num doubleValue] : 0.0;
+}
+
+static void _setAcceleratorDoubleValue(NSSegmentedCell *cell, double val) {
+   objc_setAssociatedObject(cell, &kEdenAcceleratorDoubleValueKey,
+                            (val != 0.0) ? [NSNumber numberWithDouble:val] : nil,
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static double _acceleratorValueForEvent(NSEvent *event) {
+   double val = 1.0;
+   if (event != nil) {
+      if ([event respondsToSelector:@selector(stage)]) {
+         NSInteger st = [event stage];
+         if (st > 1)
+            val = (double)st;
+      }
+      if ([event respondsToSelector:@selector(stageTransition)]) {
+         double tr = [event stageTransition];
+         if (tr > 0.0)
+            val += tr;
+      }
+   }
+   return val;
 }
 
 @implementation NSSegmentItem (EdenKeyedCoding)
@@ -48,6 +93,10 @@ static BOOL _isMomentaryTrackingMode(NSSegmentSwitchTracking mode) {
 @end
 
 @implementation NSSegmentedCell
+
++(BOOL)prefersTrackingUntilMouseUp {
+   return YES;
+}
 
 // For manually created segment cells
 - (id)initImageCell:(NSImage *)image {
@@ -157,11 +206,21 @@ static BOOL _isMomentaryTrackingMode(NSSegmentSwitchTracking mode) {
 }
 
 -(NSInteger)selectedSegment {
-   if (_isMomentaryTrackingMode(_trackingMode))
-    return -1;
+   if (_isMomentaryTrackingMode(_trackingMode)) {
+      NSInteger active = _momentaryActiveSegment(self);
+      if (active >= 0 && active < (NSInteger)[_segments count])
+       return active;
+      return -1;
+   }
    if (_selectedSegment < 0 || _selectedSegment >= (NSInteger)[_segments count])
     return -1;
    return _selectedSegment;
+}
+
+-(double)doubleValueForSelectedSegment {
+   if (_trackingMode != NSSegmentSwitchTrackingMomentaryAccelerator)
+    return 0.0;
+   return _acceleratorDoubleValue(self);
 }
 
 -(BOOL)isSelectedForSegment:(NSInteger)segment {
@@ -198,6 +257,8 @@ static BOOL _isMomentaryTrackingMode(NSSegmentSwitchTracking mode) {
     return;
 
    _trackingMode = trackingMode;
+   _setMomentaryActiveSegment(self, -1);
+   _setAcceleratorDoubleValue(self, 0.0);
    NSInteger count = (NSInteger)[_segments count];
    if (_isMomentaryTrackingMode(trackingMode)) {
       for (NSInteger i = 0; i < count; i++) {
@@ -611,6 +672,20 @@ static BOOL _edenSegmentedCellIsDark(void) {
    return YES;
 }
 
+-(void)_sendActionForControlView:(NSView *)controlView {
+   if ([controlView isKindOfClass:[NSControl class]]) {
+      NSControl *ctrl = (NSControl *)controlView;
+      SEL action = [self action];
+      id target = [self target];
+      if (action == NULL)
+       action = [ctrl action];
+      if (target == nil)
+       target = [ctrl target];
+      if (action != NULL)
+       [ctrl sendAction:action to:target];
+   }
+}
+
 - (void)stopTracking:(NSPoint)lastPoint at:(NSPoint)stopPoint inView:(NSView *)controlView mouseIsUp:(BOOL)flag {
    (void)flag;
    if (_firstTrackingSegmentIndex == NSNotFound ||
@@ -642,7 +717,14 @@ static BOOL _edenSegmentedCellIsDark(void) {
          {
             [item setSelected:NO];
          }
-         _selectedSegment = -1;
+         if (clickedSegment >= 0) {
+            [[_segments objectAtIndex:clickedSegment] setSelected:YES];
+            _selectedSegment = clickedSegment;
+            _setMomentaryActiveSegment(self, clickedSegment);
+         } else {
+            _selectedSegment = -1;
+            _setMomentaryActiveSegment(self, -1);
+         }
          break;
       }
       case NSSegmentSwitchTrackingSelectAny:
@@ -666,26 +748,88 @@ static BOOL _edenSegmentedCellIsDark(void) {
 }
 
 -(BOOL)trackMouse:(NSEvent *)event inRect:(NSRect)cellFrame ofView:(NSView *)controlView untilMouseUp:(BOOL)flag {
-   NSPoint        startPoint=[event locationInWindow];
-   NSInteger      segmentUnderMouse=[self _segmentForPoint:[controlView convertPoint:startPoint fromView:nil]];
+   (void)flag;
+   _lastDrawRect = cellFrame;
+   NSPoint   startPoint = [event locationInWindow];
+   NSInteger segmentUnderMouse = [self _segmentForPoint:[controlView convertPoint:startPoint fromView:nil]];
 
-   if(segmentUnderMouse==NSNotFound)
-    return YES;
+   if (segmentUnderMouse == NSNotFound ||
+       segmentUnderMouse < 0 ||
+       segmentUnderMouse >= (NSInteger)[_segments count])
+    return NO;
 
-   NSSegmentItem *trackingItem=[_segments objectAtIndex:segmentUnderMouse];
+   NSSegmentItem *trackingItem = [_segments objectAtIndex:segmentUnderMouse];
+   if (![self isEnabled] || ![trackingItem isEnabled])
+    return NO;
 
-   if(![trackingItem isEnabled])
+   NSMenu *menu = [trackingItem menu];
+   if (menu != nil) {
+      [self setSelectedSegment:segmentUnderMouse];
+      [NSMenu popUpContextMenu:menu withEvent:event forView:controlView];
       return YES;
+   }
 
-   NSMenu *menu=[trackingItem menu];
+   if (_trackingMode == NSSegmentSwitchTrackingMomentaryAccelerator) {
+      for (NSSegmentItem *item in _segments)
+       [item setSelected:NO];
+      [trackingItem setSelected:YES];
+      _selectedSegment = segmentUnderMouse;
+      _setMomentaryActiveSegment(self, segmentUnderMouse);
+      _setAcceleratorDoubleValue(self, _acceleratorValueForEvent(event));
+      [controlView setNeedsDisplayInRect:_lastDrawRect];
+      [self _sendActionForControlView:controlView];
 
-   if(menu==nil)
-    return [super trackMouse:event inRect:cellFrame ofView:controlView untilMouseUp:flag];
+      for (;;) {
+         [[controlView window] flushWindow];
+         event = [[controlView window] nextEventMatchingMask:NSLeftMouseUpMask|NSLeftMouseDraggedMask];
+         if ([event type] == NSLeftMouseUp) {
+            for (NSSegmentItem *item in _segments)
+             [item setSelected:NO];
+            _selectedSegment = -1;
+            _setMomentaryActiveSegment(self, -1);
+            _setAcceleratorDoubleValue(self, 0.0);
+            [controlView setNeedsDisplayInRect:_lastDrawRect];
+            [self _sendActionForControlView:controlView];
+            break;
+         }
+         NSPoint curLocal = [controlView convertPoint:[event locationInWindow] fromView:nil];
+         BOOL inside = ([self _segmentForPoint:curLocal] == segmentUnderMouse);
+         [trackingItem setSelected:inside];
+         _setMomentaryActiveSegment(self, inside ? segmentUnderMouse : -1);
+         _setAcceleratorDoubleValue(self, inside ? _acceleratorValueForEvent(event) : 0.0);
+         [controlView setNeedsDisplayInRect:_lastDrawRect];
+      }
+      return YES;
+   }
 
-   [self setSelectedSegment:segmentUnderMouse];
+   if (![self startTrackingAt:startPoint inView:controlView])
+    return NO;
 
-   [NSMenu popUpContextMenu:menu withEvent:event forView:controlView];
+   NSPoint lastPoint = startPoint;
+   for (;;) {
+      [[controlView window] flushWindow];
+      event = [[controlView window] nextEventMatchingMask:NSLeftMouseUpMask|NSLeftMouseDraggedMask];
+      if ([event type] == NSLeftMouseUp)
+       break;
+      [self continueTracking:lastPoint at:[event locationInWindow] inView:controlView];
+      lastPoint = [event locationInWindow];
+   }
 
+   [self stopTracking:lastPoint at:[event locationInWindow] inView:controlView mouseIsUp:YES];
+
+   NSPoint endLocal = [controlView convertPoint:[event locationInWindow] fromView:nil];
+   BOOL shouldSendAction = ([self _segmentForPoint:endLocal] == _firstTrackingSegmentIndex);
+   if (shouldSendAction)
+    [self _sendActionForControlView:controlView];
+
+   if (_isMomentaryTrackingMode(_trackingMode)) {
+      for (NSSegmentItem *item in _segments)
+       [item setSelected:NO];
+      _selectedSegment = -1;
+      _setMomentaryActiveSegment(self, -1);
+      _setAcceleratorDoubleValue(self, 0.0);
+      [controlView setNeedsDisplayInRect:_lastDrawRect];
+   }
    return YES;
 }
 

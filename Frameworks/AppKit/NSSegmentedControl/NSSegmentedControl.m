@@ -11,29 +11,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @interface NSSegmentedCell (PrivateToControlView)
 - (void)_wasDrawnWithFrame:(NSRect)cellFrame inView:(NSView *)controlView;
+- (double)doubleValueForSelectedSegment;
 @end
 
 @implementation NSSegmentedControl
 +(Class)cellClass {
 	return [NSSegmentedCell class];
-}
-
--(void)encodeWithCoder:(NSCoder *)coder {
-   [super encodeWithCoder:coder];
-   if ([coder allowsKeyedCoding] && _cell != nil) {
-      [coder encodeObject:_cell forKey:@"NSCell"];
-   }
-}
-
--(id)initWithCoder:(NSCoder *)coder {
-   self = [super initWithCoder:coder];
-   if (self != nil && _cell == nil && [coder allowsKeyedCoding]) {
-      NSCell *decodedCell = [coder decodeObjectForKey:@"NSControl cell"];
-      if (decodedCell != nil) {
-         [self setCell:decodedCell];
-      }
-   }
-   return self;
 }
 
 +(instancetype)segmentedControlWithLabels:(NSArray *)labels
@@ -123,7 +106,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(double)doubleValueForSelectedSegment {
-   return 0.0;
+   if ([self trackingMode] != NSSegmentSwitchTrackingMomentaryAccelerator) {
+      [NSException raise:NSGenericException
+                  format:@"-doubleValueForSelectedSegment is only valid for trackingMode=NSSegmentSwitchTrackingMomentaryAccelerator"];
+   }
+   return [_cell doubleValueForSelectedSegment];
 }
 
 -(BOOL)isSelectedForSegment:(NSInteger)segment {
@@ -199,6 +186,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self setNeedsDisplay:YES];
 }
 
+-(void)mouseDown:(NSEvent *)event {
+   if (![self isEnabled])
+      return;
+   [_cell trackMouse:event inRect:[self bounds] ofView:self untilMouseUp:[[_cell class] prefersTrackingUntilMouseUp]];
+}
+
 -(void)drawRect:(NSRect)rect {
    [super drawRect:rect];
    [_cell _wasDrawnWithFrame:rect inView:self];
@@ -233,7 +226,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSInteger)selectedTag
 {
 	NSInteger selectedSegment = [_cell selectedSegment];
-	NSInteger tag = -1;
+	NSInteger tag = 0;
 	if (selectedSegment != -1) {
 		tag = [_cell tagForSegment: selectedSegment];
 	}
