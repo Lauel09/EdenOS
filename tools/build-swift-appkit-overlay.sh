@@ -14,14 +14,14 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
             shift
-            [ $# -gt 0 ] || { echo "FAIL: --arch requires arm64|amd64|both" >&2; exit 2; }
+            [ $# -gt 0 ] || { echo "FAIL: --arch requires arm64|amd64|x86_64|both" >&2; exit 2; }
             ARCH_MODE="$1"
             ;;
         --arch=*)
             ARCH_MODE="${1#--arch=}"
             ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both]"
+            echo "Usage: $0 [--arch arm64|amd64|x86_64|both]"
             exit 0
             ;;
         *)
@@ -34,7 +34,8 @@ done
 
 case "$ARCH_MODE" in
     arm64|amd64|both) ;;
-    *) echo "FAIL: invalid --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
+    x86_64) ARCH_MODE="amd64" ;;
+    *) echo "FAIL: invalid --arch '$ARCH_MODE' (expected arm64|amd64|x86_64|both)" >&2; exit 2 ;;
 esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -51,6 +52,7 @@ SRC_DIR="$ROOT/Libraries/SwiftOverlays/AppKit"
 [ -f "$SRC_DIR/appkit_force_load.c" ] || { echo "FAIL: missing $SRC_DIR/appkit_force_load.c" >&2; exit 1; }
 
 acquire_lock() {
+    mkdir -p "$(dirname "$LOCK")"
     _i=0
     while ! mkdir "$LOCK" 2>/dev/null; do
         _i=$((_i + 1))
@@ -205,7 +207,13 @@ build_arch() {
     [ -f "$_eden_fdn_fw" ] || { echo "FAIL: missing $_eden_fdn_fw" >&2; exit 1; }
     if [ ! -f "$_dts_fw" ] && [ -f "$ROOT/tools/build-developertoolssupport.sh" ]; then
         echo "==> [build-swift-appkit-overlay][$_arch] Staging missing DeveloperToolsSupport.framework"
-        EDEN_BUILD_DIR="$BUILD" sh "$ROOT/tools/build-developertoolssupport.sh" --arch "$_arch"
+        EDEN_BUILD_DIR="$BUILD" \
+        BUILD_ROOT="$BUILD" \
+        EDEN_SYSROOT="$_sysroot" \
+        EDEN_BUILDLOCK="$LOCK" \
+        SDK="$SDK" \
+        SWIFTC_BIN="$SWIFTC_BIN" \
+            sh "$ROOT/tools/build-developertoolssupport.sh" --arch "$_arch"
     fi
     [ -f "$_dts_fw" ] || { echo "FAIL: missing $_dts_fw" >&2; exit 1; }
     [ -f "$_swift_sys/libswiftCore.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftCore.dylib" >&2; exit 1; }
