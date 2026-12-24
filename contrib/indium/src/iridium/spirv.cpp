@@ -219,6 +219,14 @@ void Iridium::SPIRV::Builder::requireCapability(Capability capability) {
 	_requiredCapabilities.insert(capability);
 };
 
+void Iridium::SPIRV::Builder::addExecutionMode(ResultID function, ExecutionMode mode) {
+	for (auto& entryPoint: _entryPoints) {
+		if (entryPoint.functionID == function) {
+			entryPoint.executionModes.push_back({ mode, false, {} });
+		}
+	}
+};
+
 void Iridium::SPIRV::Builder::requireExtension(const std::string& name) {
 	_extensions.insert(name);
 };
@@ -248,7 +256,14 @@ void Iridium::SPIRV::Builder::associateExistingResultID(ResultID id, uintptr_t a
 	_associatedIDs.try_emplace(association, id);
 };
 
+void Iridium::SPIRV::Builder::associateFunctionResultID(ResultID id, uintptr_t association) {
+	_functionAssociatedIDs[association] = id;
+};
+
 Iridium::SPIRV::ResultID Iridium::SPIRV::Builder::lookupResultID(uintptr_t association) const {
+	if (auto local = _functionAssociatedIDs.find(association); local != _functionAssociatedIDs.end()) {
+		return local->second;
+	}
 	auto it = _associatedIDs.find(association);
 	if (it == _associatedIDs.end()) {
 		//throw std::out_of_range("No such association present in associated ID map");
@@ -335,6 +350,7 @@ void Iridium::SPIRV::Builder::endFunction() {
 		_currentFunctionWriter->writeIntegerLE<uint32_t>(id);
 	}
 	_forwardPhiOperands.clear();
+	_functionAssociatedIDs.clear();
 	_currentFunctionWriter->seek(end);
 	_currentFunctionWriter = nullptr;
 };
@@ -661,6 +677,18 @@ Iridium::SPIRV::ResultID Iridium::SPIRV::Builder::encodeConvertUToPtr(ResultID r
 };
 
 Iridium::SPIRV::ResultID Iridium::SPIRV::Builder::encodeBitcast(ResultID resultTypeID, ResultID operand) {
+	// SwiftShader has no cast from one pointer type to another (it crashes); a cast through a uvec2 is the same
+	auto isPointer = [&](ResultID typeID) {
+		auto type = reverseLookupType(typeID);
+		return type && type->backingType == Type::BackingType::Pointer;
+	};
+	if (isPointer(resultTypeID) && isPointer(lookupResultType(operand))) {
+		auto bitsType = declareType(Type(Type::VectorTag {}, 2, declareType(Type(Type::IntegerTag {}, 32, false))));
+		auto bits = encodeBitcast(bitsType, operand);
+		setResultType(bits, bitsType);
+		return encodeBitcast(resultTypeID, bits);
+	}
+
 	auto result = reserveResultID();
 	auto tmp = beginInstruction(Opcode::Bitcast, *_currentFunctionWriter);
 	_currentFunctionWriter->writeIntegerLE<uint32_t>(resultTypeID);

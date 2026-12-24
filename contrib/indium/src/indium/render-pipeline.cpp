@@ -1,5 +1,6 @@
 #include <indium/render-pipeline.private.hpp>
 #include <indium/device.private.hpp>
+#include <indium/function-table.private.hpp>
 #include <indium/library.private.hpp>
 #include <indium/shader-capabilities.private.hpp>
 #include <indium/types.private.hpp>
@@ -12,6 +13,23 @@ Indium::RenderPipelineState::~RenderPipelineState() {};
 
 std::shared_ptr<Indium::Device> Indium::PrivateRenderPipelineState::device() {
 	return _privateDevice;
+};
+
+std::shared_ptr<Indium::FunctionHandle> Indium::PrivateRenderPipelineState::functionHandle(std::shared_ptr<Function> function, RenderStages stage) {
+	if (stage == RenderStages::Vertex) {
+		return linkedFunctionHandle(_privateDevice, _vertexLinkedFunctions, function);
+	}
+	if (stage == RenderStages::Fragment) {
+		return linkedFunctionHandle(_privateDevice, _fragmentLinkedFunctions, function);
+	}
+	return nullptr;
+};
+
+std::shared_ptr<Indium::VisibleFunctionTable> Indium::PrivateRenderPipelineState::newVisibleFunctionTable(const VisibleFunctionTableDescriptor& descriptor, RenderStages stage) {
+	if (stage != RenderStages::Vertex && stage != RenderStages::Fragment) {
+		return nullptr;
+	}
+	return std::make_shared<PrivateVisibleFunctionTable>(_privateDevice, descriptor);
 };
 
 Indium::PrivateRenderPipelineState::PrivateRenderPipelineState(std::shared_ptr<PrivateDevice> device, const RenderPipelineDescriptor& descriptor):
@@ -29,6 +47,10 @@ Indium::PrivateRenderPipelineState::PrivateRenderPipelineState(std::shared_ptr<P
 	if (!_vertexFunction) {
 		throw std::runtime_error("Vertex function cannot be null in render pipeline");
 	}
+	checkRenderLinkedFunctions(descriptor.vertexFunction, descriptor.vertexLinkedFunctions);
+	checkRenderLinkedFunctions(descriptor.fragmentFunction, descriptor.fragmentLinkedFunctions);
+	_vertexLinkedFunctions = descriptor.vertexLinkedFunctions;
+	_fragmentLinkedFunctions = descriptor.fragmentLinkedFunctions;
 	if (_fragmentFunction && _fragmentFunction->functionInfo().writesStencilUnsupported) {
 		throw std::runtime_error("The fragment function writes the stencil reference, which this device cannot do (it has no VK_EXT_shader_stencil_export)");
 	}
@@ -74,6 +96,9 @@ Indium::PrivateRenderPipelineState::PrivateRenderPipelineState(std::shared_ptr<P
 
 			_vertexInputBindings.push_back(binding.metalIndex);
 			_vertexInputFallbackSafe.push_back(binding.fallbackSafe);
+			_vertexInputStrides.push_back(binding.dynamicStride ? vertexStrideDynamic : binding.stride);
+			_vertexInputExtents.push_back(0);
+			_usesDynamicVertexStride |= binding.dynamicStride;
 		}
 
 		for (const auto& attribute: plan.attributes) {
@@ -83,6 +108,7 @@ Indium::PrivateRenderPipelineState::PrivateRenderPipelineState(std::shared_ptr<P
 			attrDesc.format = vertexFormatToVkFormat(attribute.format);
 			attrDesc.offset = attribute.offset;
 			_vertexAttrDescs.push_back(attrDesc);
+			_vertexInputExtents[attribute.binding] = std::max(_vertexInputExtents[attribute.binding], attribute.offset + vertexFormatSize(attribute.format));
 		}
 	}
 
@@ -99,6 +125,9 @@ Indium::PrivateRenderPipelineState::PrivateRenderPipelineState(std::shared_ptr<P
 				pushRanges.push_back({ static_cast<VkShaderStageFlags>(stage), flags->pushConstantOffset, flags->pushConstantSize });
 			}
 		}
+	}
+	if (_vertexFunction && _vertexFunction->functionInfo().readsDrawParameters) {
+		pushRanges.push_back({ VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(int32_t) });
 	}
 	layoutCreateInfo.pushConstantRangeCount = pushRanges.size();
 	layoutCreateInfo.pPushConstantRanges = pushRanges.data();
@@ -352,6 +381,10 @@ void Indium::PrivateRenderPipelineState::recreatePipeline(VkRenderPass compatibl
 		VK_DYNAMIC_STATE_BLEND_CONSTANTS,
 		VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE,
 	};
+	// the strides of all bindings are then given when the buffers are bound (core in Vulkan 1.3)
+	if (_usesDynamicVertexStride) {
+		dynamicStates.push_back(VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE);
+	}
 	auto& dynamicState = recipe->dynamicState;
 	dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
 	dynamicState.dynamicStateCount = dynamicStates.size();

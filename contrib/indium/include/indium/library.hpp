@@ -125,6 +125,13 @@ namespace Indium {
 		bool texelBuffer = false;
 
 		/**
+		 * Only meaningful for BindingType::Texture: the number of descriptors the binding is. It is more than one for a
+		 * storage texture that the function writes at a level other than 0: the binding is an array with an image per level,
+		 * starting at the texture's level 0.
+		 */
+		uint32_t arraySize = 1;
+
+		/**
 		 * Only meaningful for BindingType::Buffer: the member of the address block (the uniform buffer at descriptor
 		 * binding 0 that holds the buffer addresses) this buffer's address is written to. When it is not set the
 		 * buffer takes the member after the one the previous Buffer binding has, from 0, so the Buffer bindings
@@ -171,7 +178,11 @@ namespace Indium {
 		 */
 		size_t offset = 0;
 
-		/** Pointer members only: the index of the member of the address block that holds the buffer's address. */
+		/**
+		 * Pointer members only: the index of the member of the address block that holds the buffer's address, or
+		 * notInAddressBlock for a function that reads the address from the argument buffer's memory (one made from AIR).
+		 */
+		static constexpr size_t notInAddressBlock = SIZE_MAX;
 		size_t addressBlockMember = 0;
 		/** Pointer members only: the function may write through the pointer (it is not `constant` or `const`). */
 		bool writable = false;
@@ -191,6 +202,17 @@ namespace Indium {
 		/** The alignment of the argument buffer's offset in a buffer. A power of two. */
 		size_t alignment = 8;
 		std::vector<ArgumentBufferMember> members;
+	};
+
+	/**
+	 * A member of an argument buffer that no function describes, for Device::newArgumentEncoder()
+	 * (MTLArgumentDescriptor).
+	 */
+	struct ArgumentEncoderMember {
+		/** The `[[id]]` of element 0. An array member of `arrayLength` elements owns the ids `id` to `id + arrayLength - 1`. */
+		size_t id = 0;
+		size_t arrayLength = 1;
+		ArgumentBufferMemberKind kind = ArgumentBufferMemberKind::Texture;
 	};
 
 	/**
@@ -289,6 +311,15 @@ namespace Indium {
 		 * (is_function_constant_defined); indium sets it for every constant that was given a value.
 		 */
 		uint32_t definedSpecializationID = 0;
+
+		/**
+		 * For a vector constant (float2, ushort4, ...), the SpecIds of its second and later components, each a
+		 * scalar of `type`; specializationID is that of the first. Empty for a scalar.
+		 */
+		std::vector<uint32_t> componentSpecializationIDs;
+
+		/** 1 for a scalar, 2 to 4 for a vector. */
+		size_t componentCount() const { return 1 + componentSpecializationIDs.size(); }
 	};
 
 	/**
@@ -299,18 +330,34 @@ namespace Indium {
 		struct Value {
 			FunctionConstantType type = FunctionConstantType::Int;
 
-			/** The value: 0 or 1 for Bool, otherwise the bit pattern of the type in the low bits. */
+			/**
+			 * The value: 0 or 1 for Bool, otherwise the bit pattern of the type in the low bits. For a vector,
+			 * its first component.
+			 */
 			uint64_t bits = 0;
+
+			/** The components of a vector value (of `type` each, as `bits`); empty for a scalar. */
+			std::vector<uint64_t> components;
+
+			size_t componentCount() const { return components.empty() ? 1 : components.size(); }
+			uint64_t component(size_t index) const { return components.empty() ? bits : components[index]; }
 		};
 
-		void setValue(size_t index, FunctionConstantType type, uint64_t bits) { _byIndex[index] = Value { type, bits }; }
-		void setValue(const std::string& name, FunctionConstantType type, uint64_t bits) { _byName[name] = Value { type, bits }; }
+		void setValue(size_t index, FunctionConstantType type, uint64_t bits) { _byIndex[index] = Value { type, bits, {} }; }
+		void setValue(const std::string& name, FunctionConstantType type, uint64_t bits) { _byName[name] = Value { type, bits, {} }; }
+		/** A value for a vector constant: 2 to 4 components of `type`. */
+		void setVectorValue(size_t index, FunctionConstantType type, const std::vector<uint64_t>& components) { _byIndex[index] = vectorValue(type, components); }
+		void setVectorValue(const std::string& name, FunctionConstantType type, const std::vector<uint64_t>& components) { _byName[name] = vectorValue(type, components); }
 		void reset() { _byIndex.clear(); _byName.clear(); }
 
 		const std::map<size_t, Value>& byIndex() const { return _byIndex; }
 		const std::map<std::string, Value>& byName() const { return _byName; }
 
 	private:
+		static Value vectorValue(FunctionConstantType type, const std::vector<uint64_t>& components) {
+			return Value { type, components.empty() ? 0 : components[0], components };
+		}
+
 		std::map<size_t, Value> _byIndex;
 		std::map<std::string, Value> _byName;
 	};

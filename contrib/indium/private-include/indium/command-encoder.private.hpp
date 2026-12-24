@@ -201,15 +201,15 @@ namespace Indium {
 	}
 
 	/**
-	 * What an ArgumentEncoder recorded for the argument buffer that is bound at its index, or nullptr when the
-	 * buffer bound there (or its offset) was never encoded into.
+	 * What an ArgumentEncoder recorded for, or the app wrote to, the argument buffer that is bound at its index, or
+	 * nullptr when the buffer bound there (or its offset) was never encoded into and holds nothing.
 	 */
 	inline std::shared_ptr<ArgumentTable> argumentTableOf(const FunctionResources& resources, const ArgumentBufferInfo& argumentBuffer) {
 		if (argumentBuffer.index >= resources.buffers.size()) {
 			return nullptr;
 		}
 		auto buffer = std::dynamic_pointer_cast<PrivateBuffer>(resources.buffers[argumentBuffer.index].first);
-		return buffer ? buffer->existingArgumentTable(resources.buffers[argumentBuffer.index].second) : nullptr;
+		return buffer ? syncedArgumentTable(*buffer, resources.buffers[argumentBuffer.index].second, argumentBuffer) : nullptr;
 	}
 
 	/**
@@ -518,7 +518,9 @@ namespace Indium {
 
 			size_t blockSize = addressBlockSize(funcInfo);
 
-			if (functionResources.buffers.size() > 0 && blockSize > 0) {
+			// The block is written even when no buffer at all is bound for the stage: a uniform buffer descriptor that
+			// is never written is undefined, and drivers read the addresses through a null pointer (lavapipe faults).
+			if (blockSize > 0) {
 				// a member the function has no buffer for would dereference address 0
 				auto fallback = std::dynamic_pointer_cast<PrivateBuffer>(privateDevice->fallbackBuffer());
 				std::vector<uint64_t> addresses(blockSize, fallback->gpuAddress());
@@ -550,7 +552,7 @@ namespace Indium {
 						continue;
 					}
 					for (const auto& member: argumentBuffer.members) {
-						if (member.kind != ArgumentBufferMemberKind::Pointer) {
+						if (member.kind != ArgumentBufferMemberKind::Pointer || member.addressBlockMember == ArgumentBufferMember::notInAddressBlock) {
 							continue;
 						}
 						auto entry = table->buffer(member.id);
@@ -628,6 +630,25 @@ namespace Indium {
 						|| bindingInfo.textureAccessType == TextureAccessType::Fetch;
 					VkImageView imageView = VK_NULL_HANDLE;
 					VkBufferView bufferView = VK_NULL_HANDLE;
+					if (privateTexture && bindingInfo.arraySize > 1) {
+						// one image per level; a level the texture does not have repeats its last one, which a descriptor
+						// that the shader may index has to be (the level is the shader's to keep in range)
+						auto& infos = arrayImageInfos.emplace_front();
+						for (uint32_t level = 0; level < bindingInfo.arraySize; ++level) {
+							auto& info = infos.emplace_back();
+							info.imageView = privateTexture->storageLevelImageView(level);
+							info.imageLayout = privateTexture->imageLayout();
+						}
+						auto& descSet = writeDescSet.emplace_back();
+						descSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+						descSet.dstSet = descriptorSets[i];
+						descSet.dstBinding = bindingInfo.internalIndex;
+						descSet.dstArrayElement = 0;
+						descSet.descriptorType = textureDescriptorType(bindingInfo);
+						descSet.descriptorCount = bindingInfo.arraySize;
+						descSet.pImageInfo = infos.data();
+						return;
+					}
 					if (privateTexture) {
 						if (bindingInfo.texelBuffer) {
 							bufferView = privateTexture->bufferView();

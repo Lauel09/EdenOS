@@ -44,6 +44,7 @@ namespace Iridium {
 			Binding = 33,
 			DescriptorSet = 34,
 			Offset = 35,
+			InputAttachmentIndex = 43,
 		};
 
 		enum class BuiltinID: uint32_t {
@@ -55,6 +56,9 @@ namespace Iridium {
 			FragCoord = 15,
 			FrontFacing = 17,
 			PointCoord = 16,
+			SampleId = 18,
+			SampleMask = 20,
+			FragDepth = 22,
 			NumWorkgroups = 24,
 			WorkgroupId = 26,
 			LocalInvocationId = 27,
@@ -66,6 +70,7 @@ namespace Iridium {
 			SubgroupLocalInvocationId = 41,
 			VertexIndex = 42,
 			InstanceIndex = 43,
+			FragStencilRefEXT = 5014,
 		};
 
 		enum class StorageClass: uint32_t {
@@ -76,6 +81,7 @@ namespace Iridium {
 			Workgroup = 4,
 			Private = 6,
 			Function = 7,
+			PushConstant = 9,
 			StorageBuffer = 12,
 			PhysicalStorageBuffer = 5349,
 		};
@@ -89,8 +95,11 @@ namespace Iridium {
 			Int64 = 11,
 			Int64Atomics = 12,
 			Int16 = 22,
+			ClipDistance = 32,
 			ImageCubeArray = 34,
+			SampleRateShading = 35,
 			Int8 = 39,
+			InputAttachment = 40,
 			Sampled1D = 43,
 			Image1D = 44,
 			SampledCubeArray = 45,
@@ -106,6 +115,8 @@ namespace Iridium {
 			ImageMSArray = 48,
 			StorageImageReadWithoutFormat = 55,
 			StorageImageWriteWithoutFormat = 56,
+			StorageImageArrayDynamicIndexing = 31,
+			StencilExportEXT = 5013,
 			PhysicalStorageBufferAddresses = 5347,
 			AtomicFloat32AddEXT = 6033,
 		};
@@ -143,7 +154,11 @@ namespace Iridium {
 		enum class ExecutionMode: uint32_t {
 			OriginUpperLeft = 7,
 			OriginLowerLeft = 8,
+			DepthReplacing = 12,
+			DepthGreater = 14,
+			DepthLess = 15,
 			LocalSizeId = 38,
+			StencilRefReplacingEXT = 5027,
 		};
 
 		struct ExecutionModeEntry {
@@ -614,6 +629,7 @@ namespace Iridium {
 			AtomicOr = 241,
 			AtomicXor = 242,
 			AtomicFAddEXT = 6035,
+			GroupNonUniformElect = 333,
 			GroupNonUniformAll = 334,
 			GroupNonUniformAny = 335,
 			GroupNonUniformBroadcast = 337,
@@ -748,6 +764,8 @@ namespace Iridium {
 			ResultID _currentResultID = 1;
 			std::vector<EntryPoint> _entryPoints;
 			std::unordered_map<uintptr_t, ResultID> _associatedIDs;
+			// associations that hold in the current function only (see associateFunctionResultID)
+			std::unordered_map<uintptr_t, ResultID> _functionAssociatedIDs;
 			std::unordered_map<ResultID, std::unordered_set<Decoration>> _decorations;
 			std::unordered_map<ResultID, GlobalVariable> _globalVariables;
 			AddressingModel _addressingModel;
@@ -807,11 +825,15 @@ namespace Iridium {
 			void setGeneratorID(uint16_t id, uint16_t version);
 
 			void requireCapability(Capability capability);
+			void addExecutionMode(ResultID function, ExecutionMode mode);
 			void requireExtension(const std::string& name);
 
 			ResultID reserveResultID();
 			ResultID associateResultID(uintptr_t association);
 			void associateExistingResultID(ResultID id, uintptr_t association);
+			// associates `id` with `association` until endFunction(): for a value shared by functions (a constant
+			// of the input) that each function has to compute itself; it takes precedence over other associations
+			void associateFunctionResultID(ResultID id, uintptr_t association);
 			ResultID lookupResultID(uintptr_t association) const;
 
 			void addEntryPoint(const EntryPoint& entryPoint);

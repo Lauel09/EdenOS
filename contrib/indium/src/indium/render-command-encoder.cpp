@@ -12,6 +12,7 @@
 #include <indium/sampler.private.hpp>
 #include <indium/depth-stencil.private.hpp>
 #include <indium/command-encoder.private.hpp>
+#include <indium/blit-command-encoder.hpp>
 #include <indium/visibility-results.private.hpp>
 #include <indium/dynamic-vk.hpp>
 #include <indium/pipeline-timing.private.hpp>
@@ -621,6 +622,17 @@ void Indium::PrivateRenderCommandEncoder::setDepthBias(float depthBias, float sl
 	DynamicVK::vkCmdSetDepthBias(vkCmdBuf, depthBias, clamp, slopeScale);
 };
 
+void Indium::PrivateRenderCommandEncoder::setDepthTestBounds(float minBound, float maxBound) {
+	if (!_renderPass || !_privateDevice->depthBoundsEnabled()) return;
+	auto buf = _privateCommandBuffer.lock();
+	auto vkCmdBuf = buf->commandBuffer();
+	// not above 1 or below 0 without VK_EXT_depth_range_unrestricted
+	const float lower = std::min(std::max(minBound, 0.0f), 1.0f);
+	const float upper = std::min(std::max(maxBound, 0.0f), 1.0f);
+	DynamicVK::vkCmdSetDepthBounds(vkCmdBuf, lower, upper);
+	DynamicVK::vkCmdSetDepthBoundsTestEnable(vkCmdBuf, lower > 0.0f || upper < 1.0f);
+};
+
 void Indium::PrivateRenderCommandEncoder::setDepthClipMode(DepthClipMode depthClipMode) {
 	if (!_renderPass) return;
 	// takes effect with the pipeline bound by the next draw
@@ -759,7 +771,29 @@ bool Indium::PrivateRenderCommandEncoder::updateBindings() {
 			}
 		}
 
-		DynamicVK::vkCmdBindVertexBuffers(buf->commandBuffer(), 0, vertexInputBindings.size(), buffers.data(), offsets.data());
+		if (!_privatePSO->usesDynamicVertexStride()) {
+			DynamicVK::vkCmdBindVertexBuffers(buf->commandBuffer(), 0, vertexInputBindings.size(), buffers.data(), offsets.data());
+		} else {
+			const auto& layoutStrides = _privatePSO->vertexInputStrides();
+			const auto& extents = _privatePSO->vertexInputExtents();
+			const size_t maxStride = _privateDevice->properties().limits.maxVertexInputBindingStride;
+			std::vector<VkDeviceSize> strides(vertexInputBindings.size());
+
+			for (size_t vulkanIndex = 0; vulkanIndex < vertexInputBindings.size(); ++vulkanIndex) {
+				size_t stride = layoutStrides[vulkanIndex];
+				if (stride == vertexStrideDynamic) {
+					const auto metalIndex = vertexInputBindings[vulkanIndex];
+					stride = metalIndex < _vertexStrides.size() ? _vertexStrides[metalIndex] : vertexStrideDynamic;
+					// no stride was set, or one Vulkan cannot draw with: skip the draw
+					if (stride > maxStride || (stride != 0 && stride < extents[vulkanIndex])) {
+						return false;
+					}
+				}
+				strides[vulkanIndex] = stride;
+			}
+
+			DynamicVK::vkCmdBindVertexBuffers2(buf->commandBuffer(), 0, vertexInputBindings.size(), buffers.data(), offsets.data(), nullptr, strides.data());
+		}
 	}
 
 	noteBindings();
@@ -872,6 +906,23 @@ void Indium::PrivateRenderCommandEncoder::bindPipeline(VkCommandBuffer commandBu
 	DynamicVK::vkCmdSetPrimitiveRestartEnable(commandBuffer, strip ? VK_TRUE : VK_FALSE);
 };
 
+// Gives a vertex function that reads [[base_vertex]] or [[base_instance]] those of the draw that follows.
+void Indium::PrivateRenderCommandEncoder::pushDrawParameters(VkCommandBuffer commandBuffer, int64_t baseVertex, size_t baseInstance) {
+	if (_privatePSO->vertexFunctionInfo().readsDrawParameters) {
+		const int32_t parameters[2] = { static_cast<int32_t>(baseVertex), static_cast<int32_t>(baseInstance) };
+		DynamicVK::vkCmdPushConstants(commandBuffer, _privatePSO->pipelineLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(parameters), parameters);
+	}
+};
+
+// Whether an indirect draw can run: the base values are in the indirect buffer then, where only the GPU can read them.
+bool Indium::PrivateRenderCommandEncoder::indirectDrawSupported() const {
+	if (_privatePSO->vertexFunctionInfo().readsDrawParameters) {
+		fprintf(stderr, "Indium: an indirect draw with a vertex function that reads base_vertex or base_instance is not supported; the draw is skipped\n");
+		return false;
+	}
+	return true;
+};
+
 void Indium::PrivateRenderCommandEncoder::drawPrimitives(PrimitiveType primitiveType, size_t vertexStart, size_t vertexCount, size_t instanceCount, size_t baseInstance) {
 	if (!_renderPass) return;
 	if (!_privatePSO) {
@@ -885,6 +936,7 @@ void Indium::PrivateRenderCommandEncoder::drawPrimitives(PrimitiveType primitive
 	bool drawable = updateBindings();
 
 	if (drawable) {
+		pushDrawParameters(buf->commandBuffer(), vertexStart, baseInstance);
 		DynamicVK::vkCmdDraw(buf->commandBuffer(), vertexCount, instanceCount, vertexStart, baseInstance);
 	}
 
@@ -900,7 +952,7 @@ static_assert(sizeof(VkDrawIndexedIndirectCommand) == 5 * sizeof(uint32_t), "ind
 
 void Indium::PrivateRenderCommandEncoder::drawPrimitives(PrimitiveType primitiveType, const std::shared_ptr<Buffer>& indirectBuffer, size_t indirectBufferOffset) {
 	if (!_renderPass) return;
-	if (!_privatePSO || !indirectArgumentsFit(indirectBuffer, indirectBufferOffset, sizeof(VkDrawIndirectCommand))) {
+	if (!_privatePSO || !indirectArgumentsFit(indirectBuffer, indirectBufferOffset, sizeof(VkDrawIndirectCommand)) || !indirectDrawSupported()) {
 		return;
 	}
 	auto buf = _privateCommandBuffer.lock();
@@ -1137,7 +1189,26 @@ void Indium::PrivateRenderCommandEncoder::endEncoding() {
 	used.insert(used.end(), _readOnlyTextures.begin(), _readOnlyTextures.end());
 	used.insert(used.end(), _scratch.arguments.textures().begin(), _scratch.arguments.textures().end());
 	buf->endEncoderSegment(used, _readWriteTextures, barriers);
+
+	writeBackLinearAttachments(buf);
 };
+
+void Indium::PrivateRenderCommandEncoder::writeBackLinearAttachments(const std::shared_ptr<PrivateCommandBuffer>& buf) {
+	std::shared_ptr<BlitCommandEncoder> blit;
+	for (const auto& copy: _linearAttachmentCopies) {
+		if (_descriptor.colorAttachments[copy.index].storeAction == StoreAction::DontCare) {
+			continue;
+		}
+		if (!blit) {
+			blit = buf->blitCommandEncoder();
+		}
+		blit->copy(copy.copy, 0, 0, Origin { 0, 0, 0 }, Size { copy.texture->width(), copy.texture->height(), 1 }, copy.texture, 0, 0, Origin { 0, 0, 0 });
+	}
+	if (blit) {
+		blit->endEncoding();
+	}
+	_linearAttachmentCopies.clear();
+}
 
 void Indium::PrivateRenderCommandEncoder::setVertexBuffer(const std::shared_ptr<Buffer>& buffer, size_t offset, size_t index) {
 	_functionResources[0].setBuffer(buffer, offset, index);
@@ -1151,6 +1222,17 @@ void Indium::PrivateRenderCommandEncoder::setVertexBuffers(const std::vector<std
 
 void Indium::PrivateRenderCommandEncoder::setVertexBufferOffset(size_t offset, size_t index) {
 	_functionResources[0].setBufferOffset(offset, index);
+};
+
+void Indium::PrivateRenderCommandEncoder::setVertexBufferStride(size_t stride, size_t index) {
+	// far above any device's maxVertexInputBindings
+	if (index >= 1024) {
+		return;
+	}
+	if (index >= _vertexStrides.size()) {
+		_vertexStrides.resize(index + 1, vertexStrideDynamic);
+	}
+	_vertexStrides[index] = stride;
 };
 
 void Indium::PrivateRenderCommandEncoder::setVertexSamplerState(const std::shared_ptr<SamplerState>& state, size_t index) {
@@ -1252,6 +1334,7 @@ void Indium::PrivateRenderCommandEncoder::drawIndexedPrimitives(PrimitiveType pr
 	if (drawable) {
 		noteBuffer(indexBuffer, indexBufferOffset, SIZE_MAX, VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
 		DynamicVK::vkCmdBindIndexBuffer(buf->commandBuffer(), privateIndexBuffer->buffer(), indexBufferOffset + privateIndexBuffer->bufferOffset(), indexTypeToVkIndexType(indexType));
+		pushDrawParameters(buf->commandBuffer(), baseVertex, baseInstance);
 		DynamicVK::vkCmdDrawIndexed(buf->commandBuffer(), indexCount, instanceCount, 0, baseVertex, baseInstance);
 	}
 
@@ -1269,7 +1352,7 @@ void Indium::PrivateRenderCommandEncoder::drawIndexedPrimitives(PrimitiveType pr
 
 void Indium::PrivateRenderCommandEncoder::drawIndexedPrimitives(PrimitiveType primitiveType, IndexType indexType, const std::shared_ptr<Buffer>& indexBuffer, size_t indexBufferOffset, const std::shared_ptr<Buffer>& indirectBuffer, size_t indirectBufferOffset) {
 	if (!_renderPass) return;
-	if (!_privatePSO || !indexBuffer || !indirectArgumentsFit(indirectBuffer, indirectBufferOffset, sizeof(VkDrawIndexedIndirectCommand))) {
+	if (!_privatePSO || !indexBuffer || !indirectArgumentsFit(indirectBuffer, indirectBufferOffset, sizeof(VkDrawIndexedIndirectCommand)) || !indirectDrawSupported()) {
 		return;
 	}
 	auto buf = _privateCommandBuffer.lock();
@@ -1296,6 +1379,15 @@ void Indium::PrivateRenderCommandEncoder::setDepthStencilState(const std::shared
 	if (!_renderPass) return;
 	auto buf = _privateCommandBuffer.lock();
 	auto privateState = std::dynamic_pointer_cast<PrivateDepthStencilState>(state);
+	if (!privateState) {
+		// No state is the default descriptor: the depth test always passes, nothing is written and there is no
+		// stencil test.
+		DynamicVK::vkCmdSetDepthWriteEnable(buf->commandBuffer(), VK_FALSE);
+		DynamicVK::vkCmdSetDepthCompareOp(buf->commandBuffer(), VK_COMPARE_OP_ALWAYS);
+		DynamicVK::vkCmdSetDepthTestEnable(buf->commandBuffer(), VK_FALSE);
+		DynamicVK::vkCmdSetStencilTestEnable(buf->commandBuffer(), VK_FALSE);
+		return;
+	}
 	auto& desc = privateState->descriptor();
 
 	DynamicVK::vkCmdSetDepthWriteEnable(buf->commandBuffer(), desc.depthWriteEnabled ? VK_TRUE : VK_FALSE);
