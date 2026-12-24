@@ -88,6 +88,62 @@ typedef struct EdenGLContext {
     uint32_t flush_seq;
 } EdenGLContext;
 
+#define EDEN_MESA_EGL_PATH "/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libEGL.1.dylib"
+
+typedef struct EdenEGLAPI {
+    void *handle;
+    int ready;
+    __eglMustCastToProperFunctionPointerType (*GetProcAddress)(const char *procname);
+    EGLDisplay (*GetPlatformDisplay)(EGLenum platform, void *native_display, const EGLAttrib *attrib_list);
+    EGLBoolean (*Initialize)(EGLDisplay dpy, EGLint *major, EGLint *minor);
+    EGLBoolean (*BindAPI)(EGLenum api);
+    EGLBoolean (*ChooseConfig)(EGLDisplay dpy, const EGLint *attrib_list, EGLConfig *configs, EGLint config_size, EGLint *num_config);
+    EGLContext (*CreateContext)(EGLDisplay dpy, EGLConfig config, EGLContext share_context, const EGLint *attrib_list);
+    EGLBoolean (*DestroyContext)(EGLDisplay dpy, EGLContext ctx);
+    EGLSurface (*CreatePbufferSurface)(EGLDisplay dpy, EGLConfig config, const EGLint *attrib_list);
+    EGLBoolean (*DestroySurface)(EGLDisplay dpy, EGLSurface surface);
+    EGLBoolean (*MakeCurrent)(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx);
+    const char *(*QueryString)(EGLDisplay dpy, EGLint name);
+} EdenEGLAPI;
+
+static pthread_once_t g_egl_api_once = PTHREAD_ONCE_INIT;
+static EdenEGLAPI g_egl_api;
+
+static void eden_egl_api_init_once(void)
+{
+    const char *path = getenv("EDEN_MESA_EGL_PATH");
+    if (!path || !path[0])
+        path = EDEN_MESA_EGL_PATH;
+    void *h = dlopen(path, RTLD_LAZY | RTLD_LOCAL);
+    if (!h)
+        return;
+    g_egl_api.handle = h;
+    g_egl_api.GetProcAddress = (__eglMustCastToProperFunctionPointerType (*)(const char *))dlsym(h, "eglGetProcAddress");
+    g_egl_api.GetPlatformDisplay = (EGLDisplay (*)(EGLenum, void *, const EGLAttrib *))dlsym(h, "eglGetPlatformDisplay");
+    g_egl_api.Initialize = (EGLBoolean (*)(EGLDisplay, EGLint *, EGLint *))dlsym(h, "eglInitialize");
+    g_egl_api.BindAPI = (EGLBoolean (*)(EGLenum))dlsym(h, "eglBindAPI");
+    g_egl_api.ChooseConfig = (EGLBoolean (*)(EGLDisplay, const EGLint *, EGLConfig *, EGLint, EGLint *))dlsym(h, "eglChooseConfig");
+    g_egl_api.CreateContext = (EGLContext (*)(EGLDisplay, EGLConfig, EGLContext, const EGLint *))dlsym(h, "eglCreateContext");
+    g_egl_api.DestroyContext = (EGLBoolean (*)(EGLDisplay, EGLContext))dlsym(h, "eglDestroyContext");
+    g_egl_api.CreatePbufferSurface = (EGLSurface (*)(EGLDisplay, EGLConfig, const EGLint *))dlsym(h, "eglCreatePbufferSurface");
+    g_egl_api.DestroySurface = (EGLBoolean (*)(EGLDisplay, EGLSurface))dlsym(h, "eglDestroySurface");
+    g_egl_api.MakeCurrent = (EGLBoolean (*)(EGLDisplay, EGLSurface, EGLSurface, EGLContext))dlsym(h, "eglMakeCurrent");
+    g_egl_api.QueryString = (const char *(*)(EGLDisplay, EGLint))dlsym(h, "eglQueryString");
+    if (g_egl_api.GetProcAddress && g_egl_api.GetPlatformDisplay &&
+        g_egl_api.Initialize && g_egl_api.BindAPI && g_egl_api.ChooseConfig &&
+        g_egl_api.CreateContext && g_egl_api.DestroyContext &&
+        g_egl_api.CreatePbufferSurface && g_egl_api.DestroySurface &&
+        g_egl_api.MakeCurrent && g_egl_api.QueryString) {
+        g_egl_api.ready = 1;
+    }
+}
+
+static int eden_ensure_egl_api(void)
+{
+    pthread_once(&g_egl_api_once, eden_egl_api_init_once);
+    return g_egl_api.ready;
+}
+
 static pthread_mutex_t g_egl_init_lock = PTHREAD_MUTEX_INITIALIZER;
 static EGLDisplay g_egl_display = EGL_NO_DISPLAY;
 static int g_egl_initialized = 0;
@@ -96,9 +152,9 @@ static _Thread_local EdenGLContext *tls_current_ctx = NULL;
 
 void *_eden_gl_resolve(const char *name)
 {
-    if (!name)
+    if (!name || !eden_ensure_egl_api())
         return NULL;
-    return (void *)eglGetProcAddress(name);
+    return (void *)g_egl_api.GetProcAddress(name);
 }
 
 static int eden_vk_icd_is_venus(void)
@@ -123,6 +179,9 @@ static int eden_vk_icd_is_venus(void)
 
 static EGLDisplay eden_ensure_egl_display(void)
 {
+    if (!eden_ensure_egl_api())
+        return EGL_NO_DISPLAY;
+
     pthread_mutex_lock(&g_egl_init_lock);
     if (g_egl_initialized && g_egl_display != EGL_NO_DISPLAY) {
         EGLDisplay d = g_egl_display;
@@ -152,16 +211,16 @@ static EGLDisplay eden_ensure_egl_display(void)
             setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
     }
 
-    EGLDisplay dpy = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
+    EGLDisplay dpy = g_egl_api.GetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
     EGLint maj = 0, min = 0;
-    if (dpy == EGL_NO_DISPLAY || !eglInitialize(dpy, &maj, &min)) {
+    if (dpy == EGL_NO_DISPLAY || !g_egl_api.Initialize(dpy, &maj, &min)) {
         if (forced_default && has_venus) {
             /* Graceful fallback to Mesa softpipe if Venus/Zink init fails. */
             setenv("GALLIUM_DRIVER", "softpipe", 1);
             if (!getenv("LIBGL_ALWAYS_SOFTWARE"))
                 setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
-            dpy = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
-            if (dpy == EGL_NO_DISPLAY || !eglInitialize(dpy, &maj, &min)) {
+            dpy = g_egl_api.GetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
+            if (dpy == EGL_NO_DISPLAY || !g_egl_api.Initialize(dpy, &maj, &min)) {
                 pthread_mutex_unlock(&g_egl_init_lock);
                 return EGL_NO_DISPLAY;
             }
@@ -171,7 +230,7 @@ static EGLDisplay eden_ensure_egl_display(void)
         }
     }
 
-    eglBindAPI(EGL_OPENGL_API);
+    g_egl_api.BindAPI(EGL_OPENGL_API);
     g_egl_display = dpy;
     g_egl_initialized = 1;
     pthread_mutex_unlock(&g_egl_init_lock);
@@ -180,6 +239,8 @@ static EGLDisplay eden_ensure_egl_display(void)
 
 static EGLSurface eden_create_pbuffer(EGLDisplay dpy, EGLConfig cfg, int w, int h)
 {
+    if (!eden_ensure_egl_api())
+        return EGL_NO_SURFACE;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     if (w > 4096) w = 4096;
@@ -189,7 +250,7 @@ static EGLSurface eden_create_pbuffer(EGLDisplay dpy, EGLConfig cfg, int w, int 
         EGL_HEIGHT, h,
         EGL_NONE
     };
-    return eglCreatePbufferSurface(dpy, cfg, pb_attr);
+    return g_egl_api.CreatePbufferSurface(dpy, cfg, pb_attr);
 }
 
 EdenGLContext *_eden_gl_current_context(void)
@@ -199,7 +260,7 @@ EdenGLContext *_eden_gl_current_context(void)
 
 void _eden_gl_ensure_fb(EdenGLContext *ctx, int w, int h)
 {
-    if (!ctx)
+    if (!ctx || !eden_ensure_egl_api())
         return;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
@@ -218,11 +279,11 @@ void _eden_gl_ensure_fb(EdenGLContext *ctx, int w, int h)
     ctx->fb_h = h;
 
     if (tls_current_ctx == ctx) {
-        eglBindAPI(EGL_OPENGL_API);
-        eglMakeCurrent(ctx->egl_dpy, ctx->egl_surface, ctx->egl_surface, ctx->egl_ctx);
+        g_egl_api.BindAPI(EGL_OPENGL_API);
+        g_egl_api.MakeCurrent(ctx->egl_dpy, ctx->egl_surface, ctx->egl_surface, ctx->egl_ctx);
     }
     if (old_surf != EGL_NO_SURFACE)
-        eglDestroySurface(ctx->egl_dpy, old_surf);
+        g_egl_api.DestroySurface(ctx->egl_dpy, old_surf);
 }
 
 void OpenGL(void) {}
@@ -351,7 +412,7 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share,
     if (dpy == EGL_NO_DISPLAY)
         return kCGLBadDisplay;
 
-    eglBindAPI(EGL_OPENGL_API);
+    g_egl_api.BindAPI(EGL_OPENGL_API);
 
     EdenGLPixelFormat *pf = (EdenGLPixelFormat *)pixelFormat;
     int depth_bits = (pf && pf->depth_size > 0) ? pf->depth_size : 24;
@@ -370,7 +431,7 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share,
         EGL_STENCIL_SIZE,    stencil_bits,
         EGL_NONE
     };
-    if (!eglChooseConfig(dpy, cfg_attr, &cfg, 1, &num_cfg) || num_cfg < 1) {
+    if (!g_egl_api.ChooseConfig(dpy, cfg_attr, &cfg, 1, &num_cfg) || num_cfg < 1) {
         const EGLint fallback_attr[] = {
             EGL_SURFACE_TYPE,    EGL_PBUFFER_BIT,
             EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
@@ -380,7 +441,7 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share,
             EGL_ALPHA_SIZE,      8,
             EGL_NONE
         };
-        if (!eglChooseConfig(dpy, fallback_attr, &cfg, 1, &num_cfg) || num_cfg < 1)
+        if (!g_egl_api.ChooseConfig(dpy, fallback_attr, &cfg, 1, &num_cfg) || num_cfg < 1)
             return kCGLBadPixelFormat;
     }
 
@@ -395,7 +456,7 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share,
             EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
             EGL_NONE
         };
-        egl_ctx = eglCreateContext(dpy, cfg, share_egl, attr41);
+        egl_ctx = g_egl_api.CreateContext(dpy, cfg, share_egl, attr41);
     }
     if (egl_ctx == EGL_NO_CONTEXT && profile != kCGLOGLPVersion_Legacy) {
         const EGLint attr33[] = {
@@ -404,7 +465,7 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share,
             EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
             EGL_NONE
         };
-        egl_ctx = eglCreateContext(dpy, cfg, share_egl, attr33);
+        egl_ctx = g_egl_api.CreateContext(dpy, cfg, share_egl, attr33);
     }
     if (egl_ctx == EGL_NO_CONTEXT) {
         const EGLint attr_compat[] = {
@@ -412,21 +473,21 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share,
             EGL_CONTEXT_MINOR_VERSION, 1,
             EGL_NONE
         };
-        egl_ctx = eglCreateContext(dpy, cfg, share_egl, attr_compat);
+        egl_ctx = g_egl_api.CreateContext(dpy, cfg, share_egl, attr_compat);
     }
     if (egl_ctx == EGL_NO_CONTEXT)
         return kCGLBadContext;
 
     EGLSurface surf = eden_create_pbuffer(dpy, cfg, 800, 600);
     if (surf == EGL_NO_SURFACE) {
-        eglDestroyContext(dpy, egl_ctx);
+        g_egl_api.DestroyContext(dpy, egl_ctx);
         return kCGLBadDrawable;
     }
 
     EdenGLContext *ctx = (EdenGLContext *)calloc(1, sizeof(*ctx));
     if (!ctx) {
-        eglDestroySurface(dpy, surf);
-        eglDestroyContext(dpy, egl_ctx);
+        g_egl_api.DestroySurface(dpy, surf);
+        g_egl_api.DestroyContext(dpy, egl_ctx);
         return kCGLBadAlloc;
     }
     ctx->refcount = 1;
@@ -467,15 +528,18 @@ void CGLReleaseContext(CGLContextObj context)
     if (ctx && __sync_sub_and_fetch(&ctx->refcount, 1) <= 0) {
         pthread_mutex_lock(&ctx->lock);
         if (tls_current_ctx == ctx) {
-            eglMakeCurrent(ctx->egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            if (eden_ensure_egl_api())
+                g_egl_api.MakeCurrent(ctx->egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             tls_current_ctx = NULL;
         }
         if (ctx->egl_ctx != EGL_NO_CONTEXT) {
-            eglDestroyContext(ctx->egl_dpy, ctx->egl_ctx);
+            if (eden_ensure_egl_api())
+                g_egl_api.DestroyContext(ctx->egl_dpy, ctx->egl_ctx);
             ctx->egl_ctx = EGL_NO_CONTEXT;
         }
         if (ctx->egl_surface != EGL_NO_SURFACE) {
-            eglDestroySurface(ctx->egl_dpy, ctx->egl_surface);
+            if (eden_ensure_egl_api())
+                g_egl_api.DestroySurface(ctx->egl_dpy, ctx->egl_surface);
             ctx->egl_surface = EGL_NO_SURFACE;
         }
         ctx->fb_w = 0;
@@ -503,13 +567,15 @@ CGLError CGLSetCurrentContext(CGLContextObj context)
 {
     EdenGLContext *ctx = (EdenGLContext *)context;
     if (!ctx) {
-        if (tls_current_ctx && tls_current_ctx->egl_dpy != EGL_NO_DISPLAY)
-            eglMakeCurrent(tls_current_ctx->egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (tls_current_ctx && tls_current_ctx->egl_dpy != EGL_NO_DISPLAY && eden_ensure_egl_api())
+            g_egl_api.MakeCurrent(tls_current_ctx->egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         tls_current_ctx = NULL;
         return kCGLNoError;
     }
-    eglBindAPI(EGL_OPENGL_API);
-    if (!eglMakeCurrent(ctx->egl_dpy, ctx->egl_surface, ctx->egl_surface, ctx->egl_ctx))
+    if (!eden_ensure_egl_api())
+        return kCGLBadContext;
+    g_egl_api.BindAPI(EGL_OPENGL_API);
+    if (!g_egl_api.MakeCurrent(ctx->egl_dpy, ctx->egl_surface, ctx->egl_surface, ctx->egl_ctx))
         return kCGLBadContext;
     tls_current_ctx = ctx;
     return kCGLNoError;
@@ -871,13 +937,16 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
     if (!fn_tex2d)
         return kCGLBadState;
 
+    if (!eden_ensure_egl_api())
+        return kCGLBadState;
+
     EdenGLContext *ectx = (EdenGLContext *)ctx;
     pthread_mutex_lock(&ectx->lock);
     EdenGLContext *prev_ctx = tls_current_ctx;
     int switched_ctx = 0;
     if (prev_ctx != ectx) {
-        eglBindAPI(EGL_OPENGL_API);
-        if (!eglMakeCurrent(ectx->egl_dpy, ectx->egl_surface, ectx->egl_surface, ectx->egl_ctx)) {
+        g_egl_api.BindAPI(EGL_OPENGL_API);
+        if (!g_egl_api.MakeCurrent(ectx->egl_dpy, ectx->egl_surface, ectx->egl_surface, ectx->egl_ctx)) {
             pthread_mutex_unlock(&ectx->lock);
             return kCGLBadContext;
         }
@@ -901,7 +970,7 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
                 (PFN_eglDestroyImageKHR)_eden_gl_resolve("eglDestroyImageKHR");
             PFN_glEGLImageTargetTexture2DOES fn_egl_tex =
                 (PFN_glEGLImageTargetTexture2DOES)_eden_gl_resolve("glEGLImageTargetTexture2DOES");
-            const char *egl_exts = eglQueryString(ectx->egl_dpy, EGL_EXTENSIONS);
+            const char *egl_exts = g_egl_api.QueryString(ectx->egl_dpy, EGL_EXTENSIONS);
             if (fn_create_img && fn_destroy_img && fn_egl_tex && egl_exts &&
                 strstr(egl_exts, "EGL_EXT_image_dma_buf_import")) {
                 size_t bpr = fn_bpr ? fn_bpr(ioSurface, 0) : 0;
@@ -926,11 +995,11 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
                     g_last_iosurface_zero_copy = 1;
                     if (switched_ctx) {
                         if (prev_ctx)
-                            eglMakeCurrent(prev_ctx->egl_dpy, prev_ctx->egl_surface,
-                                           prev_ctx->egl_surface, prev_ctx->egl_ctx);
+                            g_egl_api.MakeCurrent(prev_ctx->egl_dpy, prev_ctx->egl_surface,
+                                                  prev_ctx->egl_surface, prev_ctx->egl_ctx);
                         else
-                            eglMakeCurrent(ectx->egl_dpy, EGL_NO_SURFACE,
-                                           EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                            g_egl_api.MakeCurrent(ectx->egl_dpy, EGL_NO_SURFACE,
+                                                  EGL_NO_SURFACE, EGL_NO_CONTEXT);
                     }
                     pthread_mutex_unlock(&ectx->lock);
                     return kCGLNoError;
@@ -1006,11 +1075,11 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
     }
     if (switched_ctx) {
         if (prev_ctx)
-            eglMakeCurrent(prev_ctx->egl_dpy, prev_ctx->egl_surface,
-                           prev_ctx->egl_surface, prev_ctx->egl_ctx);
+            g_egl_api.MakeCurrent(prev_ctx->egl_dpy, prev_ctx->egl_surface,
+                                  prev_ctx->egl_surface, prev_ctx->egl_ctx);
         else
-            eglMakeCurrent(ectx->egl_dpy, EGL_NO_SURFACE,
-                           EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            g_egl_api.MakeCurrent(ectx->egl_dpy, EGL_NO_SURFACE,
+                                  EGL_NO_SURFACE, EGL_NO_CONTEXT);
     }
     pthread_mutex_unlock(&ectx->lock);
     return kCGLNoError;
@@ -1078,11 +1147,17 @@ int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst,
         return -1;
     }
 
+    if (!eden_ensure_egl_api()) {
+        free(tmp);
+        pthread_mutex_unlock(&ctx->lock);
+        return -1;
+    }
+
     EdenGLContext *prev = tls_current_ctx;
     int switched = 0;
     if (prev != ctx) {
-        eglBindAPI(EGL_OPENGL_API);
-        if (!eglMakeCurrent(ctx->egl_dpy, ctx->egl_surface, ctx->egl_surface, ctx->egl_ctx)) {
+        g_egl_api.BindAPI(EGL_OPENGL_API);
+        if (!g_egl_api.MakeCurrent(ctx->egl_dpy, ctx->egl_surface, ctx->egl_surface, ctx->egl_ctx)) {
             free(tmp);
             pthread_mutex_unlock(&ctx->lock);
             return -1;
@@ -1101,9 +1176,9 @@ int CGLCopyContextFramebufferBGRA(void *context, uint32_t *dst,
 
     if (switched) {
         if (prev)
-            eglMakeCurrent(prev->egl_dpy, prev->egl_surface, prev->egl_surface, prev->egl_ctx);
+            g_egl_api.MakeCurrent(prev->egl_dpy, prev->egl_surface, prev->egl_surface, prev->egl_ctx);
         else
-            eglMakeCurrent(ctx->egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            g_egl_api.MakeCurrent(ctx->egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     }
 
     int rc = CGLBlitBGRABottomUp(tmp, src_w, src_h, dst, dst_w, dst_h, dst_stride_px);
