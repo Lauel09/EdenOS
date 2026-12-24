@@ -630,6 +630,23 @@ static OSStatus write_prop_bytes(const void *src, UInt32 src_size,
     return kAudioHardwareNoError;
 }
 
+static OSStatus write_prop_cfstring(const char *cstr, UInt32 *ioDataSize, void *outData) {
+    if (!ioDataSize) return kAudioHardwareIllegalOperationError;
+    if (!outData) {
+        *ioDataSize = (UInt32)sizeof(CFStringRef);
+        return kAudioHardwareNoError;
+    }
+    if (*ioDataSize < sizeof(CFStringRef)) {
+        return kAudioHardwareBadPropertySizeError;
+    }
+    CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, cstr ? cstr : "",
+                                              kCFStringEncodingUTF8);
+    if (!s) return kAudioHardwareUnspecifiedError;
+    memcpy(outData, &s, sizeof(s));
+    *ioDataSize = (UInt32)sizeof(CFStringRef);
+    return kAudioHardwareNoError;
+}
+
 static bool lookup_object_locked(AudioObjectID oid, ca_device_desc_t *out_dev,
                                  bool *is_stream, bool *is_in_stream) {
     *is_stream = false;
@@ -743,20 +760,25 @@ static OSStatus hal_get_property(AudioObjectID oid,
             return write_prop_bytes(&v, sizeof(v), ioSize, outData);
         }
         if (sel == kAudioHardwarePropertyTranslateUIDToDevice) {
+            if (!outData) {
+                *ioSize = (UInt32)sizeof(AudioDeviceID);
+                return kAudioHardwareNoError;
+            }
+            if (qualSize != sizeof(CFStringRef) || !qualData) {
+                return kAudioHardwareBadPropertySizeError;
+            }
             AudioDeviceID found = kAudioObjectUnknown;
-            if (qualSize >= sizeof(CFStringRef) && qualData) {
-                CFStringRef uid = *(const CFStringRef *)qualData;
-                char ubuf[128];
-                if (uid && CFStringGetCString(uid, ubuf, sizeof(ubuf), kCFStringEncodingUTF8)) {
-                    pthread_mutex_lock(&g_hal.lock);
-                    for (uint32_t i = 0; i < g_hal.device_count; i++) {
-                        if (strcmp(g_hal.devices[i].uid, ubuf) == 0) {
-                            found = g_hal.devices[i].device_id;
-                            break;
-                        }
+            CFStringRef uid = *(const CFStringRef *)qualData;
+            char ubuf[128];
+            if (uid && CFStringGetCString(uid, ubuf, sizeof(ubuf), kCFStringEncodingUTF8)) {
+                pthread_mutex_lock(&g_hal.lock);
+                for (uint32_t i = 0; i < g_hal.device_count; i++) {
+                    if (strcmp(g_hal.devices[i].uid, ubuf) == 0) {
+                        found = g_hal.devices[i].device_id;
+                        break;
                     }
-                    pthread_mutex_unlock(&g_hal.lock);
                 }
+                pthread_mutex_unlock(&g_hal.lock);
             }
             return write_prop_bytes(&found, sizeof(found), ioSize, outData);
         }
@@ -787,10 +809,7 @@ static OSStatus hal_get_property(AudioObjectID oid,
         return write_prop_bytes(&owner, sizeof(owner), ioSize, outData);
     }
     if (sel == kAudioObjectPropertyManufacturer) {
-        CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, dev.manufacturer, kCFStringEncodingUTF8);
-        OSStatus st = write_prop_bytes(&s, sizeof(s), ioSize, outData);
-        if (!outData && s) CFRelease(s);
-        return st;
+        return write_prop_cfstring(dev.manufacturer, ioSize, outData);
     }
 
     /* AudioStream */
@@ -834,18 +853,10 @@ static OSStatus hal_get_property(AudioObjectID oid,
 
     /* AudioDevice */
     switch (sel) {
-        case kAudioObjectPropertyName: {
-            CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, dev.name, kCFStringEncodingUTF8);
-            OSStatus st = write_prop_bytes(&s, sizeof(s), ioSize, outData);
-            if (!outData && s) CFRelease(s);
-            return st;
-        }
-        case kAudioDevicePropertyDeviceUID: {
-            CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, dev.uid, kCFStringEncodingUTF8);
-            OSStatus st = write_prop_bytes(&s, sizeof(s), ioSize, outData);
-            if (!outData && s) CFRelease(s);
-            return st;
-        }
+        case kAudioObjectPropertyName:
+            return write_prop_cfstring(dev.name, ioSize, outData);
+        case kAudioDevicePropertyDeviceUID:
+            return write_prop_cfstring(dev.uid, ioSize, outData);
         case kAudioDevicePropertyTransportType:
             return write_prop_bytes(&dev.transport_type, sizeof(UInt32), ioSize, outData);
         case kAudioDevicePropertyDeviceIsAlive:
@@ -990,6 +1001,18 @@ static OSStatus hal_get_property(AudioObjectID oid,
 
 /* ---- Modern AudioObject Public API ---- */
 
+static bool ca_is_valid_object(AudioObjectID inObjectID) {
+    if (inObjectID == kAudioObjectSystemObject) return true;
+    if (inObjectID == kAudioObjectUnknown) return false;
+    ca_refresh_devices();
+    bool is_stream = false;
+    bool is_in_stream = false;
+    pthread_mutex_lock(&g_hal.lock);
+    bool found = lookup_object_locked(inObjectID, NULL, &is_stream, &is_in_stream);
+    pthread_mutex_unlock(&g_hal.lock);
+    return found;
+}
+
 Boolean AudioObjectHasProperty(AudioObjectID inObjectID,
                                const AudioObjectPropertyAddress *inAddress) {
     UInt32 sz = 0;
@@ -1000,6 +1023,7 @@ OSStatus AudioObjectIsPropertySettable(AudioObjectID inObjectID,
                                        const AudioObjectPropertyAddress *inAddress,
                                        Boolean *outIsSettable) {
     if (!inAddress || !outIsSettable) return kAudioHardwareIllegalOperationError;
+    if (!ca_is_valid_object(inObjectID)) return kAudioHardwareBadObjectError;
     if (!AudioObjectHasProperty(inObjectID, inAddress)) return kAudioHardwareUnknownPropertyError;
 
     Boolean settable = 0;
@@ -1041,6 +1065,7 @@ OSStatus AudioObjectGetPropertyData(AudioObjectID inObjectID,
                                     const void *inQualifierData,
                                     UInt32 *ioDataSize,
                                     void *outData) {
+    if (!inAddress || !ioDataSize || !outData) return kAudioHardwareIllegalOperationError;
     return hal_get_property(inObjectID, inAddress, inQualifierDataSize, inQualifierData, ioDataSize, outData);
 }
 
@@ -1110,7 +1135,11 @@ OSStatus AudioObjectSetPropertyData(AudioObjectID inObjectID,
         if (inAddress->mSelector == kAudioHardwarePropertyDefaultOutputDevice) kind = CA_DEF_OUTPUT;
         else if (inAddress->mSelector == kAudioHardwarePropertyDefaultSystemOutputDevice) kind = CA_DEF_SYSTEM_OUTPUT;
         else if (inAddress->mSelector == kAudioHardwarePropertyDefaultInputDevice) kind = CA_DEF_INPUT;
-        else return kAudioHardwareUnsupportedOperationError;
+        else {
+            return AudioObjectHasProperty(inObjectID, inAddress)
+                       ? kAudioHardwareIllegalOperationError
+                       : kAudioHardwareUnknownPropertyError;
+        }
 
         if (inDataSize < sizeof(AudioDeviceID)) return kAudioHardwareBadPropertySizeError;
         AudioDeviceID target = *(const AudioDeviceID *)inData;
@@ -1228,7 +1257,9 @@ OSStatus AudioObjectSetPropertyData(AudioObjectID inObjectID,
         return kAudioHardwareNoError;
     }
 
-    return kAudioHardwareUnsupportedOperationError;
+    return AudioObjectHasProperty(inObjectID, inAddress)
+               ? kAudioHardwareIllegalOperationError
+               : kAudioHardwareUnknownPropertyError;
 }
 
 OSStatus AudioObjectAddPropertyListener(AudioObjectID inObjectID,
@@ -1236,8 +1267,20 @@ OSStatus AudioObjectAddPropertyListener(AudioObjectID inObjectID,
                                         AudioObjectPropertyListenerProc inListener,
                                         void *inClientData) {
     if (!inAddress || !inListener) return kAudioHardwareIllegalOperationError;
+    if (!ca_is_valid_object(inObjectID)) return kAudioHardwareBadObjectError;
 
     pthread_mutex_lock(&g_hal.lock);
+    for (size_t i = 0; i < CA_MAX_LISTENERS; i++) {
+        ca_listener_t *l = &g_hal.listeners[i];
+        if (l->in_use && l->obj_id == inObjectID &&
+            l->addr.mSelector == inAddress->mSelector &&
+            l->addr.mScope == inAddress->mScope &&
+            l->addr.mElement == inAddress->mElement &&
+            l->proc == inListener && l->client_data == inClientData) {
+            pthread_mutex_unlock(&g_hal.lock);
+            return kAudioHardwareIllegalOperationError;
+        }
+    }
     for (size_t i = 0; i < CA_MAX_LISTENERS; i++) {
         if (!g_hal.listeners[i].in_use) {
             g_hal.listeners[i].obj_id      = inObjectID;
@@ -1259,11 +1302,15 @@ OSStatus AudioObjectRemovePropertyListener(AudioObjectID inObjectID,
                                            AudioObjectPropertyListenerProc inListener,
                                            void *inClientData) {
     if (!inAddress || !inListener) return kAudioHardwareIllegalOperationError;
+    if (!ca_is_valid_object(inObjectID)) return kAudioHardwareBadObjectError;
+
     pthread_mutex_lock(&g_hal.lock);
     for (size_t i = 0; i < CA_MAX_LISTENERS; i++) {
         ca_listener_t *l = &g_hal.listeners[i];
         if (l->in_use && l->obj_id == inObjectID &&
             l->addr.mSelector == inAddress->mSelector &&
+            l->addr.mScope == inAddress->mScope &&
+            l->addr.mElement == inAddress->mElement &&
             l->proc == inListener && l->client_data == inClientData) {
             l->in_use = false;
             pthread_mutex_unlock(&g_hal.lock);
@@ -1272,18 +1319,6 @@ OSStatus AudioObjectRemovePropertyListener(AudioObjectID inObjectID,
     }
     pthread_mutex_unlock(&g_hal.lock);
     return kAudioHardwareNoError;
-}
-
-static bool ca_is_valid_object(AudioObjectID inObjectID) {
-    if (inObjectID == kAudioObjectSystemObject) return true;
-    if (inObjectID == kAudioObjectUnknown) return false;
-    ca_refresh_devices();
-    bool is_stream = false;
-    bool is_in_stream = false;
-    pthread_mutex_lock(&g_hal.lock);
-    bool found = lookup_object_locked(inObjectID, NULL, &is_stream, &is_in_stream);
-    pthread_mutex_unlock(&g_hal.lock);
-    return found;
 }
 
 #if defined(__BLOCKS__)
