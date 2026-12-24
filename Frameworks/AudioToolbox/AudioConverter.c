@@ -14,6 +14,7 @@
 #include <speex/speex_resampler.h>
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -594,7 +595,7 @@ OSStatus AudioConverterNew(const AudioStreamBasicDescription *inSourceFormat,
 }
 
 OSStatus AudioConverterDispose(AudioConverterRef inAudioConverter) {
-    if (!inAudioConverter) return kAudioConverterErr_UnspecifiedError;
+    if (!inAudioConverter) return kAudio_ParamError;
     struct OpaqueAudioConverter *ac = inAudioConverter;
     ac_src_teardown(ac);
     free(ac->src_out_buf);
@@ -617,13 +618,16 @@ OSStatus AudioConverterDispose(AudioConverterRef inAudioConverter) {
 }
 
 OSStatus AudioConverterReset(AudioConverterRef inAudioConverter) {
-    if (!inAudioConverter) return kAudioConverterErr_UnspecifiedError;
+    if (!inAudioConverter) return kAudio_ParamError;
     struct OpaqueAudioConverter *ac = inAudioConverter;
     ac->fifo_frames    = 0;
     ac->eof_reached    = false;
     ac->ff_flushed     = false;
     ac->ff_enc_flushed = false;
-    if (ac->speex_src) speex_resampler_reset_mem(ac->speex_src);
+    if (ac->speex_src) {
+        speex_resampler_reset_mem(ac->speex_src);
+        speex_resampler_skip_zeros(ac->speex_src);
+    }
     if (ac->lsr_src)   src_reset(ac->lsr_src);
     if (ac->opus_dec)  opus_decoder_ctl(ac->opus_dec, OPUS_RESET_STATE);
     if (ac->opus_enc)  opus_encoder_ctl(ac->opus_enc, OPUS_RESET_STATE);
@@ -636,7 +640,7 @@ OSStatus AudioConverterGetPropertyInfo(AudioConverterRef inAudioConverter,
                                        AudioConverterPropertyID inPropertyID,
                                        UInt32 *outSize,
                                        Boolean *outWritable) {
-    if (!inAudioConverter) return kAudioConverterErr_UnspecifiedError;
+    if (!inAudioConverter) return kAudio_ParamError;
     struct OpaqueAudioConverter *ac = inAudioConverter;
     UInt32 sz = 0;
     Boolean wr = 0;
@@ -675,7 +679,7 @@ OSStatus AudioConverterGetPropertyInfo(AudioConverterRef inAudioConverter,
             }
             break;
         case kAudioConverterChannelMap:
-            sz = ac->channel_map_len * sizeof(SInt32);
+            sz = (ac->channel_map ? ac->channel_map_len : ac->dst.mChannelsPerFrame) * sizeof(SInt32);
             wr = 1;
             break;
         default:
@@ -691,7 +695,7 @@ OSStatus AudioConverterGetProperty(AudioConverterRef inAudioConverter,
                                    UInt32 *ioPropertyDataSize,
                                    void *outPropertyData) {
     if (!inAudioConverter || !ioPropertyDataSize || !outPropertyData) {
-        return kAudioConverterErr_UnspecifiedError;
+        return kAudio_ParamError;
     }
     struct OpaqueAudioConverter *ac = inAudioConverter;
 
@@ -776,9 +780,24 @@ OSStatus AudioConverterGetProperty(AudioConverterRef inAudioConverter,
             return kAudioConverterErr_PropertyNotSupported;
         }
         case kAudioConverterChannelMap: {
-            UInt32 need = ac->channel_map_len * sizeof(SInt32);
+            UInt32 count = ac->channel_map ? ac->channel_map_len : ac->dst.mChannelsPerFrame;
+            UInt32 need = count * sizeof(SInt32);
             if (*ioPropertyDataSize < need) return kAudioConverterErr_BadPropertySizeError;
-            if (need > 0 && ac->channel_map) memcpy(outPropertyData, ac->channel_map, need);
+            SInt32 *out = (SInt32 *)outPropertyData;
+            if (ac->channel_map) {
+                memcpy(out, ac->channel_map, need);
+            } else {
+                UInt32 in_ch = ac->src.mChannelsPerFrame;
+                for (UInt32 c = 0; c < count; c++) {
+                    if (c < in_ch) {
+                        out[c] = (SInt32)c;
+                    } else if (in_ch == 1U) {
+                        out[c] = 0;
+                    } else {
+                        out[c] = -1;
+                    }
+                }
+            }
             *ioPropertyDataSize = need;
             return noErr;
         }
@@ -791,7 +810,7 @@ OSStatus AudioConverterSetProperty(AudioConverterRef inAudioConverter,
                                    AudioConverterPropertyID inPropertyID,
                                    UInt32 inPropertyDataSize,
                                    const void *inPropertyData) {
-    if (!inAudioConverter || !inPropertyData) return kAudioConverterErr_UnspecifiedError;
+    if (!inAudioConverter || !inPropertyData) return kAudio_ParamError;
     struct OpaqueAudioConverter *ac = inAudioConverter;
 
     switch (inPropertyID) {
@@ -817,6 +836,7 @@ OSStatus AudioConverterSetProperty(AudioConverterRef inAudioConverter,
             return noErr;
         }
         case kAudioConverterChannelMap: {
+            if ((inPropertyDataSize % sizeof(SInt32)) != 0) return kAudioConverterErr_BadPropertySizeError;
             UInt32 n = inPropertyDataSize / sizeof(SInt32);
             if (n != ac->dst.mChannelsPerFrame) return kAudioConverterErr_BadPropertySizeError;
             free(ac->channel_map);
@@ -887,7 +907,7 @@ OSStatus AudioConverterConvertBuffer(AudioConverterRef inAudioConverter,
                                      UInt32 *ioOutputDataSize,
                                      void *outOutputData) {
     if (!inAudioConverter || !inInputData || !ioOutputDataSize || !outOutputData) {
-        return kAudioConverterErr_UnspecifiedError;
+        return kAudio_ParamError;
     }
     struct OpaqueAudioConverter *ac = inAudioConverter;
     if (ac->is_alac || ac->is_alac_encode || ac->is_opus_decode || ac->is_opus_encode ||
@@ -975,7 +995,7 @@ OSStatus AudioConverterFillComplexBuffer(AudioConverterRef inAudioConverter,
                                          AudioBufferList *outOutputData,
                                          AudioStreamPacketDescription *outPacketDescription) {
     if (!inAudioConverter || !inInputDataProc || !ioOutputDataPacketSize || !outOutputData) {
-        return kAudioConverterErr_UnspecifiedError;
+        return kAudio_ParamError;
     }
     struct OpaqueAudioConverter *ac = inAudioConverter;
     UInt32 req_out = *ioOutputDataPacketSize;
@@ -1857,19 +1877,44 @@ OSStatus AudioFormatGetProperty(AudioFormatPropertyID inPropertyID,
                 return kAudioFormatBadPropertySizeError;
             }
             const AudioStreamBasicDescription *asbd = (const AudioStreamBasicDescription *)inSpecifier;
-            const char *fname = "Audio Format";
-            switch (asbd->mFormatID) {
-                case kAudioFormatLinearPCM:     fname = "Linear PCM"; break;
-                case kAudioFormatMPEG4AAC:      fname = "AAC"; break;
-                case kAudioFormatAppleLossless: fname = "Apple Lossless"; break;
-                case kAudioFormatFLAC:          fname = "FLAC"; break;
-                case kAudioFormatOpus:          fname = "Opus"; break;
-                case kAudioFormatMPEGLayer3:    fname = "MP3"; break;
-                case kAudioFormatMPEGLayer2:    fname = "MP2"; break;
-                case kAudioFormatMPEGLayer1:    fname = "MP1"; break;
-                default: break;
+            char fbuf[160];
+            if (asbd->mFormatID == kAudioFormatLinearPCM) {
+                const char *endian = (asbd->mFormatFlags & kAudioFormatFlagIsBigEndian)
+                                         ? "big-endian"
+                                         : "little-endian";
+                const char *kind = (asbd->mFormatFlags & kAudioFormatFlagIsFloat)
+                                       ? "floating point"
+                                       : ((asbd->mFormatFlags & kAudioFormatFlagIsSignedInteger)
+                                              ? "signed integer"
+                                              : "unsigned integer");
+                if (asbd->mBitsPerChannel > 0 && asbd->mChannelsPerFrame > 0 && asbd->mSampleRate > 0.0) {
+                    snprintf(fbuf, sizeof(fbuf),
+                             "Linear PCM, %u bit %s %s, %u channels, %.0f Hz",
+                             (unsigned)asbd->mBitsPerChannel, endian, kind,
+                             (unsigned)asbd->mChannelsPerFrame, asbd->mSampleRate);
+                } else {
+                    snprintf(fbuf, sizeof(fbuf), "Linear PCM");
+                }
+            } else {
+                const char *base = "Audio Format";
+                switch (asbd->mFormatID) {
+                    case kAudioFormatMPEG4AAC:      base = "MPEG-4 AAC"; break;
+                    case kAudioFormatAppleLossless: base = "Apple Lossless"; break;
+                    case kAudioFormatFLAC:          base = "FLAC"; break;
+                    case kAudioFormatOpus:          base = "Opus"; break;
+                    case kAudioFormatMPEGLayer3:    base = "MPEG Layer 3"; break;
+                    case kAudioFormatMPEGLayer2:    base = "MPEG Layer 2"; break;
+                    case kAudioFormatMPEGLayer1:    base = "MPEG Layer 1"; break;
+                    default: break;
+                }
+                if (asbd->mChannelsPerFrame > 0 && asbd->mSampleRate > 0.0) {
+                    snprintf(fbuf, sizeof(fbuf), "%s, %u channels, %.0f Hz",
+                             base, (unsigned)asbd->mChannelsPerFrame, asbd->mSampleRate);
+                } else {
+                    snprintf(fbuf, sizeof(fbuf), "%s", base);
+                }
             }
-            CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, fname, kCFStringEncodingUTF8);
+            CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, fbuf, kCFStringEncodingUTF8);
             if (!s) return kAudioFormatUnspecifiedError;
             *(CFStringRef *)outPropertyData = s;
             *ioPropertyDataSize = sizeof(CFStringRef);
