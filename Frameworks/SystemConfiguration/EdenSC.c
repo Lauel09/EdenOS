@@ -43,6 +43,34 @@
 
 #include "config.h"
 
+/* CoreFoundation runtime SPI (matches CoreFoundation/CFRuntime.h ABI) */
+typedef struct __CFRuntimeBase {
+	uintptr_t	_cfisa;
+	uint8_t		_cfinfo[4];
+#if __LP64__
+	uint32_t	_rc;
+#endif
+} CFRuntimeBase;
+
+typedef struct __CFRuntimeClass {
+	CFIndex		version;
+	const char	*className;
+	void		(*init)(CFTypeRef cf);
+	CFTypeRef	(*copy)(CFAllocatorRef allocator, CFTypeRef cf);
+	void		(*finalize)(CFTypeRef cf);
+	Boolean		(*equal)(CFTypeRef cf1, CFTypeRef cf2);
+	CFHashCode	(*hash)(CFTypeRef cf);
+	CFStringRef	(*copyFormattingDesc)(CFTypeRef cf, CFDictionaryRef formatOptions);
+	CFStringRef	(*copyDebugDesc)(CFTypeRef cf);
+	void		(*reclaim)(CFTypeRef cf);
+	uint32_t	(*refcount)(intptr_t op, CFTypeRef cf);
+	uintptr_t	requiredAlignment;
+} CFRuntimeClass;
+
+extern CFTypeID _CFRuntimeRegisterClass(const CFRuntimeClass * const cls);
+extern CFTypeRef _CFRuntimeCreateInstance(CFAllocatorRef allocator, CFTypeID typeID,
+					  CFIndex extraBytes, unsigned char *category);
+
 #pragma mark -
 #pragma mark SCError
 
@@ -73,7 +101,7 @@ const char *
 SCErrorString(int status)
 {
 	switch (status) {
-	case kSCStatusOK:				return "Success";
+	case kSCStatusOK:				return "Success!";
 	case kSCStatusFailed:				return "Non-specific failure";
 	case kSCStatusInvalidArgument:			return "Invalid argument";
 	case kSCStatusAccessError:			return "Permission denied";
@@ -341,11 +369,10 @@ defaultRoute(int family, char *ifname, size_t ifnameLen, void *gateway, size_t g
 
 const CFStringRef kSCDynamicStoreUseSessionKeys = CFSTR("UseSessionKeys");
 
-#define SC_STORE_SESSION_KEY CFSTR("__eden_sc_session__")
-
 typedef struct {
+	CFRuntimeBase		cfBase;
 	pthread_mutex_t		lock;
-	SCDynamicStoreRef	storeRef; /* non-owning */
+	SCDynamicStoreRef	storeRef; /* non-owning self pointer */
 	CFStringRef		name;
 	CFDictionaryRef		options;
 	Boolean			useSessionKeys;
@@ -359,23 +386,83 @@ typedef struct {
 	CFRunLoopSourceRef	notifyRls;
 } eden_sc_session_t;
 
-static CFMutableDictionaryRef
-storeToken(SCDynamicStoreRef store)
+static pthread_once_t	kSCDynamicStoreOnce = PTHREAD_ONCE_INIT;
+static CFTypeID		kSCDynamicStoreTypeID = 0;
+
+static void
+scDynamicStoreFinalize(CFTypeRef cf)
 {
-	return (CFMutableDictionaryRef)(void *)store;
+	eden_sc_session_t *sess = (eden_sc_session_t *)(void *)cf;
+
+	if (sess->notifySource != NULL) {
+		dispatch_source_cancel(sess->notifySource);
+		dispatch_release(sess->notifySource);
+		sess->notifySource = NULL;
+	}
+	if (sess->notifyQueue != NULL) {
+		dispatch_release(sess->notifyQueue);
+		sess->notifyQueue = NULL;
+	}
+	if (sess->notifyRls != NULL) {
+		CFRunLoopSourceInvalidate(sess->notifyRls);
+		CFRelease(sess->notifyRls);
+		sess->notifyRls = NULL;
+	}
+	if (sess->notifyCFPort != NULL) {
+		CFMachPortInvalidate(sess->notifyCFPort);
+		CFRelease(sess->notifyCFPort);
+		sess->notifyCFPort = NULL;
+	}
+	if (sess->sessionPort != MACH_PORT_NULL) {
+		(void)mach_port_deallocate(mach_task_self(), sess->sessionPort);
+		sess->sessionPort = MACH_PORT_NULL;
+	}
+	if (sess->notifyPort != MACH_PORT_NULL) {
+		(void)mach_port_deallocate(mach_task_self(), sess->notifyPort);
+		(void)mach_port_mod_refs(mach_task_self(), sess->notifyPort,
+					 MACH_PORT_RIGHT_RECEIVE, -1);
+		sess->notifyPort = MACH_PORT_NULL;
+	}
+	if ((sess->context.release != NULL) && (sess->context.info != NULL)) {
+		sess->context.release(sess->context.info);
+		sess->context.info = NULL;
+	}
+	if (sess->name != NULL) {
+		CFRelease(sess->name);
+		sess->name = NULL;
+	}
+	if (sess->options != NULL) {
+		CFRelease(sess->options);
+		sess->options = NULL;
+	}
+	pthread_mutex_destroy(&sess->lock);
+}
+
+static const CFRuntimeClass kSCDynamicStoreClass = {
+	.version = 0,
+	.className = "SCDynamicStore",
+	.finalize = scDynamicStoreFinalize,
+};
+
+static void
+scDynamicStoreRegisterClass(void)
+{
+	kSCDynamicStoreTypeID = _CFRuntimeRegisterClass(&kSCDynamicStoreClass);
+}
+
+CFTypeID
+SCDynamicStoreGetTypeID(void)
+{
+	(void)pthread_once(&kSCDynamicStoreOnce, scDynamicStoreRegisterClass);
+	return kSCDynamicStoreTypeID;
 }
 
 static eden_sc_session_t *
 scSessionFromStore(SCDynamicStoreRef store)
 {
 	if (store == NULL) return NULL;
-	CFDictionaryRef dict = storeToken(store);
-	if (CFGetTypeID(dict) != CFDictionaryGetTypeID()) return NULL;
-	CFDataRef d = (CFDataRef)CFDictionaryGetValue(dict, SC_STORE_SESSION_KEY);
-	if ((d == NULL) || (CFDataGetLength(d) != (CFIndex)sizeof(eden_sc_session_t *))) return NULL;
-	eden_sc_session_t *sess = NULL;
-	memcpy(&sess, CFDataGetBytePtr(d), sizeof(sess));
-	return sess;
+	if (CFGetTypeID(store) != SCDynamicStoreGetTypeID()) return NULL;
+	return (eden_sc_session_t *)(void *)store;
 }
 
 static const char *
@@ -466,12 +553,6 @@ scEnsureNotifyPortLocked(eden_sc_session_t *sess)
 	return TRUE;
 }
 
-CFTypeID
-SCDynamicStoreGetTypeID(void)
-{
-	return CFDictionaryGetTypeID();
-}
-
 SCDynamicStoreRef
 SCDynamicStoreCreateWithOptions(CFAllocatorRef allocator,
 				CFStringRef name,
@@ -479,12 +560,10 @@ SCDynamicStoreCreateWithOptions(CFAllocatorRef allocator,
 				SCDynamicStoreCallBack callout,
 				SCDynamicStoreContext *context)
 {
-	CFMutableDictionaryRef	store;
 	eden_sc_session_t	*sess;
-	CFDataRef		ptrData;
 	Boolean			useSessionKeys = FALSE;
 
-	if ((name == NULL) || (CFGetTypeID(name) != CFStringGetTypeID())) {
+	if ((name != NULL) && (CFGetTypeID(name) != CFStringGetTypeID())) {
 		errorSet(kSCStatusInvalidArgument);
 		return NULL;
 	}
@@ -502,22 +581,19 @@ SCDynamicStoreCreateWithOptions(CFAllocatorRef allocator,
 			useSessionKeys = CFBooleanGetValue((CFBooleanRef)optVal);
 		}
 	}
-	store = CFDictionaryCreateMutable(allocator, 0,
-					  &kCFTypeDictionaryKeyCallBacks,
-					  &kCFTypeDictionaryValueCallBacks);
-	if (store == NULL) {
-		errorSet(kSCStatusFailed);
-		return NULL;
-	}
-	sess = calloc(1, sizeof(*sess));
+	sess = (eden_sc_session_t *)(void *)_CFRuntimeCreateInstance(
+	    allocator, SCDynamicStoreGetTypeID(),
+	    (CFIndex)(sizeof(*sess) - sizeof(CFRuntimeBase)), NULL);
 	if (sess == NULL) {
-		CFRelease(store);
 		errorSet(kSCStatusFailed);
 		return NULL;
 	}
+	memset((char *)sess + sizeof(CFRuntimeBase), 0, sizeof(*sess) - sizeof(CFRuntimeBase));
 	pthread_mutex_init(&sess->lock, NULL);
-	sess->storeRef = (SCDynamicStoreRef)(void *)store;
-	sess->name = CFStringCreateCopy(allocator, name);
+	sess->storeRef = (SCDynamicStoreRef)(void *)sess;
+	if (name != NULL) {
+		sess->name = CFStringCreateCopy(allocator, name);
+	}
 	if (storeOptions != NULL) {
 		sess->options = CFDictionaryCreateCopy(allocator, storeOptions);
 	}
@@ -535,24 +611,8 @@ SCDynamicStoreCreateWithOptions(CFAllocatorRef allocator,
 	(void)scSessionConnectLocked(sess);
 	pthread_mutex_unlock(&sess->lock);
 
-	ptrData = CFDataCreate(allocator, (const UInt8 *)&sess, (CFIndex)sizeof(sess));
-	if (ptrData == NULL) {
-		if (sess->sessionPort != MACH_PORT_NULL) {
-			(void)mach_port_deallocate(mach_task_self(), sess->sessionPort);
-		}
-		if (sess->name != NULL) CFRelease(sess->name);
-		if (sess->options != NULL) CFRelease(sess->options);
-		pthread_mutex_destroy(&sess->lock);
-		free(sess);
-		CFRelease(store);
-		errorSet(kSCStatusFailed);
-		return NULL;
-	}
-	CFDictionarySetValue(store, CFSTR("name"), name);
-	CFDictionarySetValue(store, SC_STORE_SESSION_KEY, ptrData);
-	CFRelease(ptrData);
 	errorSet(kSCStatusOK);
-	return (SCDynamicStoreRef)(void *)store;
+	return (SCDynamicStoreRef)(void *)sess;
 }
 
 SCDynamicStoreRef
@@ -1361,13 +1421,13 @@ SCDynamicStoreCreateRunLoopSource(CFAllocatorRef allocator, SCDynamicStoreRef st
 CFStringRef
 SCDynamicStoreKeyCreateNetworkGlobalEntity(CFAllocatorRef allocator, CFStringRef domain, CFStringRef entity)
 {
-	return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@:/Network/Global/%@"), domain, entity);
+	return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@/Network/Global/%@"), domain, entity);
 }
 
 CFStringRef
 SCDynamicStoreKeyCreateNetworkInterface(CFAllocatorRef allocator, CFStringRef domain)
 {
-	return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@:/Network/Interface"), domain);
+	return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@/Network/Interface"), domain);
 }
 
 CFStringRef
@@ -1377,10 +1437,10 @@ SCDynamicStoreKeyCreateNetworkInterfaceEntity(CFAllocatorRef allocator,
 					      CFStringRef entity)
 {
 	if (entity != NULL) {
-		return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@:/Network/Interface/%@/%@"),
+		return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@/Network/Interface/%@/%@"),
 						domain, ifname, entity);
 	}
-	return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@:/Network/Interface/%@"), domain, ifname);
+	return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@/Network/Interface/%@"), domain, ifname);
 }
 
 CFStringRef
@@ -1390,10 +1450,10 @@ SCDynamicStoreKeyCreateNetworkServiceEntity(CFAllocatorRef allocator,
 					    CFStringRef entity)
 {
 	if (entity != NULL) {
-		return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@:/Network/Service/%@/%@"),
+		return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@/Network/Service/%@/%@"),
 						domain, serviceID, entity);
 	}
-	return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@:/Network/Service/%@"), domain, serviceID);
+	return CFStringCreateWithFormat(allocator, NULL, CFSTR("%@/Network/Service/%@"), domain, serviceID);
 }
 
 CFStringRef
@@ -1714,8 +1774,6 @@ SCDynamicStoreCopyConsoleUser(SCDynamicStoreRef store, uid_t *uid, gid_t *gid)
 #pragma mark -
 #pragma mark SCNetworkReachability (Event-Driven PF_ROUTE + SCDynamicStore)
 
-#define REACH_STATE_KEY CFSTR("__eden_reach_state__")
-
 enum {
 	reachKindName = 0,
 	reachKindAddress = 1,
@@ -1723,8 +1781,9 @@ enum {
 };
 
 typedef struct {
+	CFRuntimeBase			cfBase;
 	pthread_mutex_t			lock;
-	SCNetworkReachabilityRef	targetRef; /* non-owning */
+	SCNetworkReachabilityRef	targetRef; /* non-owning self pointer */
 	int				kind;
 	char				name[256];
 	struct sockaddr_storage		localAddr;
@@ -1744,23 +1803,76 @@ typedef struct {
 	CFRunLoopSourceRef		dsRls;
 } eden_reach_t;
 
-static CFMutableDictionaryRef
-reachToken(SCNetworkReachabilityRef target)
+static pthread_once_t	kSCReachabilityOnce = PTHREAD_ONCE_INIT;
+static CFTypeID		kSCReachabilityTypeID = 0;
+
+static void
+scReachabilityFinalize(CFTypeRef cf)
 {
-	return (CFMutableDictionaryRef)(void *)target;
+	eden_reach_t *r = (eden_reach_t *)(void *)cf;
+
+	if (r->rtSource != NULL) {
+		dispatch_source_cancel(r->rtSource);
+		dispatch_release(r->rtSource);
+		r->rtSource = NULL;
+		r->rtFd = -1;
+	}
+	if (r->rtRls != NULL) {
+		CFRunLoopSourceInvalidate(r->rtRls);
+		CFRelease(r->rtRls);
+		r->rtRls = NULL;
+	}
+	if (r->rtSock != NULL) {
+		CFSocketInvalidate(r->rtSock);
+		CFRelease(r->rtSock);
+		r->rtSock = NULL;
+	}
+	if (r->dsRls != NULL) {
+		CFRunLoopSourceInvalidate(r->dsRls);
+		CFRelease(r->dsRls);
+		r->dsRls = NULL;
+	}
+	if (r->ds != NULL) {
+		(void)SCDynamicStoreSetDispatchQueue(r->ds, NULL);
+		CFRelease(r->ds);
+		r->ds = NULL;
+	}
+	if (r->queue != NULL) {
+		dispatch_release(r->queue);
+		r->queue = NULL;
+	}
+	if ((r->context.release != NULL) && (r->context.info != NULL)) {
+		r->context.release(r->context.info);
+		r->context.info = NULL;
+	}
+	pthread_mutex_destroy(&r->lock);
+}
+
+static const CFRuntimeClass kSCReachabilityClass = {
+	.version = 0,
+	.className = "SCNetworkReachability",
+	.finalize = scReachabilityFinalize,
+};
+
+static void
+scReachabilityRegisterClass(void)
+{
+	kSCReachabilityTypeID = _CFRuntimeRegisterClass(&kSCReachabilityClass);
+}
+
+CFTypeID
+SCNetworkReachabilityGetTypeID(void)
+{
+	(void)pthread_once(&kSCReachabilityOnce, scReachabilityRegisterClass);
+	return kSCReachabilityTypeID;
 }
 
 static eden_reach_t *
 reachFromTarget(SCNetworkReachabilityRef target)
 {
 	if (target == NULL) return NULL;
-	CFDictionaryRef dict = reachToken(target);
-	if (CFGetTypeID(dict) != CFDictionaryGetTypeID()) return NULL;
-	CFDataRef d = (CFDataRef)CFDictionaryGetValue(dict, REACH_STATE_KEY);
-	if ((d == NULL) || (CFDataGetLength(d) != (CFIndex)sizeof(eden_reach_t *))) return NULL;
-	eden_reach_t *r = NULL;
-	memcpy(&r, CFDataGetBytePtr(d), sizeof(r));
-	return r;
+	if (CFGetTypeID(target) != SCNetworkReachabilityGetTypeID()) return NULL;
+	return (eden_reach_t *)(void *)target;
 }
 
 struct resolveJob {
@@ -1846,45 +1958,21 @@ resolveBounded(const char *name, int timeoutMs, struct addrinfo **res)
 static SCNetworkReachabilityRef
 reachAlloc(CFAllocatorRef allocator, eden_reach_t **outState)
 {
-	CFMutableDictionaryRef	dict;
-	eden_reach_t		*r;
-	CFDataRef		ptrData;
+	eden_reach_t *r;
 
-	dict = CFDictionaryCreateMutable(allocator, 0,
-					 &kCFTypeDictionaryKeyCallBacks,
-					 &kCFTypeDictionaryValueCallBacks);
-	if (dict == NULL) {
-		errorSet(kSCStatusFailed);
-		return NULL;
-	}
-	r = calloc(1, sizeof(*r));
+	r = (eden_reach_t *)(void *)_CFRuntimeCreateInstance(
+	    allocator, SCNetworkReachabilityGetTypeID(),
+	    (CFIndex)(sizeof(*r) - sizeof(CFRuntimeBase)), NULL);
 	if (r == NULL) {
-		CFRelease(dict);
 		errorSet(kSCStatusFailed);
 		return NULL;
 	}
+	memset((char *)r + sizeof(CFRuntimeBase), 0, sizeof(*r) - sizeof(CFRuntimeBase));
 	pthread_mutex_init(&r->lock, NULL);
-	r->targetRef = (SCNetworkReachabilityRef)(void *)dict;
+	r->targetRef = (SCNetworkReachabilityRef)(void *)r;
 	r->rtFd = -1;
-
-	ptrData = CFDataCreate(allocator, (const UInt8 *)&r, (CFIndex)sizeof(r));
-	if (ptrData == NULL) {
-		pthread_mutex_destroy(&r->lock);
-		free(r);
-		CFRelease(dict);
-		errorSet(kSCStatusFailed);
-		return NULL;
-	}
-	CFDictionarySetValue(dict, REACH_STATE_KEY, ptrData);
-	CFRelease(ptrData);
 	*outState = r;
-	return (SCNetworkReachabilityRef)(void *)dict;
-}
-
-CFTypeID
-SCNetworkReachabilityGetTypeID(void)
-{
-	return CFDictionaryGetTypeID();
+	return (SCNetworkReachabilityRef)(void *)r;
 }
 
 SCNetworkReachabilityRef
@@ -1936,6 +2024,16 @@ SCNetworkReachabilityCreateWithAddressPair(CFAllocatorRef allocator,
 	SCNetworkReachabilityRef	ref;
 
 	if ((localAddress == NULL) && (remoteAddress == NULL)) {
+		errorSet(kSCStatusInvalidArgument);
+		return NULL;
+	}
+	if ((localAddress != NULL) &&
+	    (localAddress->sa_family != AF_INET) && (localAddress->sa_family != AF_INET6)) {
+		errorSet(kSCStatusInvalidArgument);
+		return NULL;
+	}
+	if ((remoteAddress != NULL) &&
+	    (remoteAddress->sa_family != AF_INET) && (remoteAddress->sa_family != AF_INET6)) {
 		errorSet(kSCStatusInvalidArgument);
 		return NULL;
 	}
@@ -2301,11 +2399,11 @@ SCNetworkReachabilityUnscheduleFromRunLoop(SCNetworkReachabilityRef target,
 
 #define SC_PREFS_DIR		"/Library/Preferences/SystemConfiguration"
 #define SC_PREFS_DEFAULT_FILE	"/Library/Preferences/SystemConfiguration/preferences.plist"
-#define SC_PREFS_STATE_KEY	CFSTR("__eden_prefs_state__")
 
 typedef struct {
+	CFRuntimeBase		cfBase;
 	pthread_mutex_t		lock;
-	SCPreferencesRef	prefsRef; /* non-owning */
+	SCPreferencesRef	prefsRef; /* non-owning self pointer */
 	char			path[512];
 	char			lockPath[540];
 	int			lockFd;
@@ -2316,17 +2414,59 @@ typedef struct {
 	dispatch_queue_t	queue;
 } eden_prefs_t;
 
+static pthread_once_t	kSCPreferencesOnce = PTHREAD_ONCE_INIT;
+static CFTypeID		kSCPreferencesTypeID = 0;
+
+static void
+scPreferencesFinalize(CFTypeRef cf)
+{
+	eden_prefs_t *p = (eden_prefs_t *)(void *)cf;
+
+	if (p->lockFd >= 0) {
+		(void)flock(p->lockFd, LOCK_UN);
+		close(p->lockFd);
+		p->lockFd = -1;
+	}
+	if (p->queue != NULL) {
+		dispatch_release(p->queue);
+		p->queue = NULL;
+	}
+	if (p->data != NULL) {
+		CFRelease(p->data);
+		p->data = NULL;
+	}
+	if ((p->context.release != NULL) && (p->context.info != NULL)) {
+		p->context.release(p->context.info);
+		p->context.info = NULL;
+	}
+	pthread_mutex_destroy(&p->lock);
+}
+
+static const CFRuntimeClass kSCPreferencesClass = {
+	.version = 0,
+	.className = "SCPreferences",
+	.finalize = scPreferencesFinalize,
+};
+
+static void
+scPreferencesRegisterClass(void)
+{
+	kSCPreferencesTypeID = _CFRuntimeRegisterClass(&kSCPreferencesClass);
+}
+
+CFTypeID
+SCPreferencesGetTypeID(void)
+{
+	(void)pthread_once(&kSCPreferencesOnce, scPreferencesRegisterClass);
+	return kSCPreferencesTypeID;
+}
+
 static eden_prefs_t *
 prefsFromRef(SCPreferencesRef prefs)
 {
 	if (prefs == NULL) return NULL;
-	CFDictionaryRef dict = (CFDictionaryRef)(void *)prefs;
-	if (CFGetTypeID(dict) != CFDictionaryGetTypeID()) return NULL;
-	CFDataRef d = (CFDataRef)CFDictionaryGetValue(dict, SC_PREFS_STATE_KEY);
-	if ((d == NULL) || (CFDataGetLength(d) != (CFIndex)sizeof(eden_prefs_t *))) return NULL;
-	eden_prefs_t *p = NULL;
-	memcpy(&p, CFDataGetBytePtr(d), sizeof(p));
-	return p;
+	if (CFGetTypeID(prefs) != SCPreferencesGetTypeID()) return NULL;
+	return (eden_prefs_t *)(void *)prefs;
 }
 
 static void
@@ -2349,38 +2489,25 @@ prefsLoadFromDiskLocked(eden_prefs_t *p)
 	p->dirty = FALSE;
 }
 
-CFTypeID
-SCPreferencesGetTypeID(void)
-{
-	return CFDictionaryGetTypeID();
-}
-
 SCPreferencesRef
 SCPreferencesCreate(CFAllocatorRef allocator, CFStringRef name, CFStringRef prefsID)
 {
-	CFMutableDictionaryRef	wrapper;
-	eden_prefs_t		*p;
-	CFDataRef		ptrData;
+	eden_prefs_t *p;
 
 	if (name == NULL) {
 		errorSet(kSCStatusInvalidArgument);
 		return NULL;
 	}
-	wrapper = CFDictionaryCreateMutable(allocator, 0,
-					    &kCFTypeDictionaryKeyCallBacks,
-					    &kCFTypeDictionaryValueCallBacks);
-	if (wrapper == NULL) {
-		errorSet(kSCStatusFailed);
-		return NULL;
-	}
-	p = calloc(1, sizeof(*p));
+	p = (eden_prefs_t *)(void *)_CFRuntimeCreateInstance(
+	    allocator, SCPreferencesGetTypeID(),
+	    (CFIndex)(sizeof(*p) - sizeof(CFRuntimeBase)), NULL);
 	if (p == NULL) {
-		CFRelease(wrapper);
 		errorSet(kSCStatusFailed);
 		return NULL;
 	}
+	memset((char *)p + sizeof(CFRuntimeBase), 0, sizeof(*p) - sizeof(CFRuntimeBase));
 	pthread_mutex_init(&p->lock, NULL);
-	p->prefsRef = (SCPreferencesRef)(void *)wrapper;
+	p->prefsRef = (SCPreferencesRef)(void *)p;
 	p->lockFd = -1;
 
 	if (prefsID == NULL) {
@@ -2399,20 +2526,8 @@ SCPreferencesCreate(CFAllocatorRef allocator, CFStringRef name, CFStringRef pref
 
 	prefsLoadFromDiskLocked(p);
 
-	ptrData = CFDataCreate(allocator, (const UInt8 *)&p, (CFIndex)sizeof(p));
-	if (ptrData == NULL) {
-		if (p->data != NULL) CFRelease(p->data);
-		pthread_mutex_destroy(&p->lock);
-		free(p);
-		CFRelease(wrapper);
-		errorSet(kSCStatusFailed);
-		return NULL;
-	}
-	CFDictionarySetValue(wrapper, CFSTR("name"), name);
-	CFDictionarySetValue(wrapper, SC_PREFS_STATE_KEY, ptrData);
-	CFRelease(ptrData);
 	errorSet(kSCStatusOK);
-	return (SCPreferencesRef)(void *)wrapper;
+	return (SCPreferencesRef)(void *)p;
 }
 
 SCPreferencesRef
