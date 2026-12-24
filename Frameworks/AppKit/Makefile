@@ -31,6 +31,7 @@ SRCS = \
     NSBrowser.m \
     NSBrowserCell.m \
     NSButton.m \
+    NSButtonTouchBarItem.m \
     NSButtonCell.m \
     NSCIImageRep.m \
     NSCachedImageRep.m \
@@ -58,6 +59,7 @@ SRCS = \
     NSColorPicker.subproj/NSColorPickerWheelView.m \
     NSColorSpace.m \
     NSColorWell.m \
+    NSComboButton.m \
     NSComboBox.m \
     NSComboBoxCell.m \
     NSComboBoxView.m \
@@ -158,6 +160,7 @@ SRCS = \
     NSOpenGL/NSOpenGLView.m \
     NSOpenPanel.m \
     NSOutlineView.m \
+    NSPickerTouchBarItem.m \
     NSPDFInfo.m \
     NSPDFImageRep.m \
     NSPageLayout.m \
@@ -219,6 +222,7 @@ SRCS = \
     NSStackView.m \
     NSStatusBar.m \
     NSStatusItem.m \
+    NSStepperTouchBarItem.m \
     NSStepper.m \
     NSStepperCell.m \
     NSStoryboard.m \
@@ -348,6 +352,7 @@ HEADERS = \
     NSBrowser.h \
     NSBrowserCell.h \
     NSButton.h \
+    NSButtonTouchBarItem.h \
     NSButtonCell.h \
     NSCIImageRep.h \
     NSCachedImageRep.h \
@@ -376,6 +381,7 @@ HEADERS = \
     NSColorPicker.subproj/NSColorPickerWheelView.h \
     NSColorSpace.h \
     NSColorWell.h \
+    NSComboButton.h \
     NSComboBox.h \
     NSComboBoxCell.h \
     NSComboBoxView.h \
@@ -475,6 +481,7 @@ HEADERS = \
     NSOpenGL/NSOpenGLView.h \
     NSOpenPanel.h \
     NSOutlineView.h \
+    NSPickerTouchBarItem.h \
     NSPDFInfo.h \
     NSPDFImageRep.h \
     NSPageLayout.h \
@@ -538,6 +545,7 @@ HEADERS = \
     NSStatusBar.h \
     NSStatusItem.h \
     NSStatusItem+Private.h \
+    NSStepperTouchBarItem.h \
     NSStepper.h \
     NSStepperCell.h \
     NSStoryboard.h \
