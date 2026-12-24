@@ -35,6 +35,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSCollectionViewLayout.h>
 #import <AppKit/NSCollectionViewFlowLayout.h>
 #import <AppKit/NSCollectionViewCompositionalLayout.h>
+#import <AppKit/NSCollectionViewGridLayout.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSColorList.h>
 #import <AppKit/NSColorPanel.h>
@@ -85,6 +86,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSLevelIndicatorCell.h>
 #import <AppKit/NSMatrix.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSMediaLibraryBrowserController.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSMenuItemBadge.h>
 #import <AppKit/NSMenuToolbarItem.h>
@@ -133,6 +135,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSShadow.h>
 #import <AppKit/NSSharingService.h>
 #import <AppKit/NSSlider.h>
+#import <AppKit/NSSliderAccessory.h>
+#import <AppKit/NSSliderAccessoryBehavior.h>
 #import <AppKit/NSSliderCell.h>
 #import <AppKit/NSSound.h>
 #import <AppKit/NSSpeechSynthesizer.h>

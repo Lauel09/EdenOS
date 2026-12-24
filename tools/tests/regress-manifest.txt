@@ -26,6 +26,7 @@ tier0 | APPKIT-2-text | host | sh tools/tests/HB-APPKIT-2-text-gate.sh --host-on
 tier0 | APPKIT-2-controls | host | sh tools/tests/HB-APPKIT-2-controls-gate.sh --host-only
 tier0 | APPKIT-2-tree | host | sh tools/tests/HB-APPKIT-2-tree-gate.sh --host-only
 tier0 | APPKIT-2-values | host | sh tools/tests/HB-APPKIT-2-values-gate.sh --host-only
+tier0 | APPKIT-2-grid-slider | host | sh tools/tests/HB-APPKIT-2-grid-slider-gate.sh --host-only
 tier0 | METAL-3-apisurface | host | sh tools/tests/HB-METAL-3-apisurface-gate.sh --host-only
 tier0 | METAL-3-mtltrace | host | sh tools/tests/HB-METAL-3-mtltrace-gate.sh
 tier0 | METAL-air-ops | host | sh tools/tests/HB-METAL-air-ops-gate.sh --host-only
@@ -309,6 +310,7 @@ tier1 | APPKIT-2-text | arm64 | sh tools/tests/HB-APPKIT-2-text-gate.sh --arch {
 tier1 | APPKIT-2-controls | arm64 | sh tools/tests/HB-APPKIT-2-controls-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-tree | arm64 | sh tools/tests/HB-APPKIT-2-tree-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-values | arm64 | sh tools/tests/HB-APPKIT-2-values-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-grid-slider | arm64 | sh tools/tests/HB-APPKIT-2-grid-slider-gate.sh --arch {ARCH}
 tier1 | METAL-3-apisurface | arm64 | sh tools/tests/HB-METAL-3-apisurface-gate.sh --arch {ARCH}
 tier1 | METAL-air-ops | arm64 | sh tools/tests/HB-METAL-air-ops-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-4-workspace-ax | arm64 | sh tools/tests/HB-APP-firefox-4-workspace-ax-gate.sh --arch {ARCH}

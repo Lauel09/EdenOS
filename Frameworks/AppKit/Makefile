@@ -40,6 +40,7 @@ SRCS = \
     NSClipView.m \
     NSCollectionLayoutDecorationItem.m \
     NSCollectionView/NSCollectionView.m \
+    NSCollectionViewGridLayout.m \
     NSCollectionView/NSCollectionViewItem.m \
     NSCollectionView/NSCollectionViewLayout.m \
     NSCollectionView/NSCollectionViewFlowLayout.m \
@@ -141,6 +142,7 @@ SRCS = \
     NSMatrix.m \
     NSMeasurementUnit.m \
     NSMenuItemBadge.m \
+    NSMediaLibraryBrowserController.m \
     NSMenu.subproj/NSMenu.m \
     NSMenu.subproj/NSMenuItem.m \
     NSMenu.subproj/NSMenuView.m \
@@ -202,6 +204,8 @@ SRCS = \
     NSShadow.m \
     NSSharingService.m \
     NSSheetContext.m \
+    NSSliderAccessory.m \
+    NSSliderAccessoryBehavior.m \
     NSSlider.m \
     NSSliderCell.m \
     NSSound.m \
@@ -349,6 +353,7 @@ HEADERS = \
     NSClipView.h \
     NSCollectionLayoutDecorationItem.h \
     NSCollectionView/NSCollectionView.h \
+    NSCollectionViewGridLayout.h \
     NSCollectionView/NSCollectionViewItem.h \
     NSCollectionView/NSCollectionViewLayout.h \
     NSCollectionView/NSCollectionViewFlowLayout.h \
@@ -451,6 +456,7 @@ HEADERS = \
     NSLevelIndicatorCell.h \
     NSMeasurementUnit.h \
     NSMenuItemBadge.h \
+    NSMediaLibraryBrowserController.h \
     NSMenu.subproj/NSMenu.h \
     NSMenu.subproj/NSMenuItem.h \
     NSMenuToolbarItem.h \
@@ -511,6 +517,8 @@ HEADERS = \
     NSShadow.h \
     NSSharingService.h \
     NSSheetContext.h \
+    NSSliderAccessory.h \
+    NSSliderAccessoryBehavior.h \
     NSSlider.h \
     NSSliderCell.h \
     NSSound.h \
