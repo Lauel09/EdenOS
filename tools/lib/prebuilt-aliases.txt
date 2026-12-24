@@ -1,0 +1,11 @@
+# wanted archive name  ->  published archive with the same output
+# Add a line only after reading the recipe diff between the two.
+# arm64. e81cd3cac changed only how llvm-libs picks the host compiler and ccache.
+llvm-libs-17.0.6-arm64-5c46260a8c3e.tar.zst llvm-libs-17.0.6-arm64-9f05985c539e.tar.zst
+# e81cd3cac: the same toolchain clang; ar, nm and ranlib are links to the llvm- tools.
+llvm-symbolize-17.0.6-arm64-27597ba3c705.tar.zst llvm-symbolize-17.0.6-arm64-15a895542813.tar.zst
+# fe338eb92 changed only how HOST_SDK is found; on macOS it is still xcrun's SDK.
+jsc-2.54.5-arm64-7beba9ff6d33.tar.zst jsc-2.54.5-arm64-1a7de1f9a755.tar.zst
+math-media-ffmpeg-n7.1.2-arm64-21266d295b67.tar.zst math-media-ffmpeg-n7.1.2-arm64-14e2c9974efc.tar.zst
+pdfium-8206-arm64-7f5a8e9d6ce6.tar.zst pdfium-8206-arm64-0b53410b051f.tar.zst
+mesa-24.3.4-arm64-adba5136a73f.tar.zst mesa-24.3.4-arm64-48f33141791b.tar.zst

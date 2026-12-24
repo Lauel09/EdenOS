@@ -135,6 +135,24 @@ _prebuilt_extract() (
     done <"$_tmp/dirs"
 )
 
+# Published archives whose recipe hash changed although their output did not.
+# The table lives outside every hashed recipe input.
+EDEN_PREBUILT_ALIASES=${EDEN_PREBUILT_ALIASES:-${ROOT:-${EDEN_ROOT:-}}/tools/lib/prebuilt-aliases.txt}
+
+_prebuilt_alias() {
+    [ -f "$EDEN_PREBUILT_ALIASES" ] || return 0
+    awk -v want="$1" '$1 == want { print $2; exit }' "$EDEN_PREBUILT_ALIASES"
+}
+
+# _prebuilt_fetch PKG  true once a verified PKG is in the cache.
+_prebuilt_fetch() {
+    if [ -f "$PREBUILT_DIR/$1" ] && [ -f "$PREBUILT_DIR/$1.sha256" ]; then
+        prebuilt_verify "$PREBUILT_DIR/$1" "$PREBUILT_DIR/$1.sha256" && return 0
+        _prebuilt_warn "SHA-256 mismatch for cached $1; ignoring it"
+    fi
+    [ "${EDEN_PREBUILT_OFFLINE:-0}" != 1 ] && _prebuilt_download "$1"
+}
+
 # prebuilt_try_restore PKG DEST_DIR  restore PKG into DEST_DIR, downloading it if
 # needed.  Non-zero means the caller has to build from source.
 prebuilt_try_restore() {
@@ -144,25 +162,20 @@ prebuilt_try_restore() {
         _prebuilt_warn "zstd not found; building $1 from source"
         return 1
     }
-    _pb_ok=0
-    if [ -f "$PREBUILT_DIR/$1" ] && [ -f "$PREBUILT_DIR/$1.sha256" ]; then
-        if prebuilt_verify "$PREBUILT_DIR/$1" "$PREBUILT_DIR/$1.sha256"; then
-            _pb_ok=1
-        else
-            _prebuilt_warn "SHA-256 mismatch for cached $1; ignoring it"
-        fi
-    fi
-    if [ "$_pb_ok" -eq 0 ]; then
-        if [ "${EDEN_PREBUILT_OFFLINE:-0}" = 1 ] || ! _prebuilt_download "$1"; then
-            echo "[prebuilt] No usable $1; building from source"
+    _pb_use=$1
+    if ! _prebuilt_fetch "$_pb_use"; then
+        _pb_use=$(_prebuilt_alias "$1")
+        if [ -z "$_pb_use" ] || ! _prebuilt_fetch "$_pb_use"; then
+            echo "[prebuilt] No usable $1"
             return 1
         fi
+        echo "[prebuilt] $1 is not published; using the equivalent $_pb_use"
     fi
-    _prebuilt_extract "$1" "$2" || {
-        _prebuilt_warn "could not extract $1; building from source"
+    _prebuilt_extract "$_pb_use" "$2" || {
+        _prebuilt_warn "could not extract $_pb_use; building from source"
         return 1
     }
-    echo "[prebuilt] Restored $1"
+    echo "[prebuilt] Restored $_pb_use"
 }
 
 # prebuilt_restore_arches DEST_DIR NAME_FUNCTION ARCH...  restore every arch;
@@ -174,7 +187,19 @@ prebuilt_restore_arches() {
     PREBUILT_TODO=
     for _pb_arch in "$@"; do
         _pb_pkg=$("$_pb_fn" "$_pb_arch") || exit 1
-        prebuilt_try_restore "$_pb_pkg" "$_pb_dest" || PREBUILT_TODO="$PREBUILT_TODO $_pb_arch"
+        prebuilt_try_restore "$_pb_pkg" "$_pb_dest" && continue
+        # LLVM takes hours to compile, so only --from-source may do it.
+        case $_pb_pkg in
+            llvm-libs-*)
+                if [ "${EDEN_PREBUILT_FROM_SOURCE:-0}" != 1 ]; then
+                    echo "error: prebuilt $_pb_pkg is not available from $EDEN_PREBUILT_BASE_URL." >&2
+                    echo "error: publish it, or pass --from-source (EDEN_PREBUILT_FROM_SOURCE=1) to compile it." >&2
+                    exit 1
+                fi
+                ;;
+        esac
+        echo "[prebuilt] Building $_pb_pkg from source"
+        PREBUILT_TODO="$PREBUILT_TODO $_pb_arch"
     done
 }
 
