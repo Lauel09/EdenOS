@@ -1,0 +1,60 @@
+# Track: Upgrade from the reference implementation (AppKit, SkyLight, Metal)
+
+Branch `track/ref-upgrade`. Ticket: **User Decision 2026-12-24 — Reference Implementation Upgrade (AppKit, SkyLight, Metal)**. Rules: `AGENTS.md`, section "Tracks", and the ticket text in `Docs/fleet/HARD-BLOCKERS.md` (`P1-LIVE-80`, `APP-SHARED-APPKIT-1`, `APP-SHARED-METAL-3`).
+
+The author's reference implementation staged beside the repo in `../ref/{SkyLight,AppKit,Metal}` is the rewrite source. Only behaviour, measured numbers and tests are ported. The EdenOS architecture stays: the frozen `CARenderProto.h` wire protocol, the Indium/Iridium Metal stack, the Harmony theme and the shared `include/eden/HarmonyMetrics.h` metrics. No file is copied byte-for-byte, every internal identifier is renamed, and no comment from the reference is carried over.
+
+## Scope and order
+
+Work follows the user's order: desktop, window manager, menu bar, Dock backdrop, window compositing and text positioning first; AppKit next; Metal last. Slices stay 200-600 changed lines across 2-6 files with one gate and disjoint directories. A slice is complete only with a test that fails before the change and passes on the macOS host and on EdenOS, a dual-arch build, and registration in `tools/tests/regress-manifest.txt`.
+
+| # | Ticket | Slice | Outcome | Status |
+|---|---|---|---|---|
+| 1 | `P1-LIVE-80` | Compositor arithmetic | Premultiplied source-over arithmetic with the exact `(t + 1 + (t >> 8)) >> 8` divide-by-255, 8.8 fixed-point opacity, specialised 2/3-layer kernels and the shadow model written into `CARenderServerCore.c` / `SLBackdropBlur.c` behind the existing NEON/SWAR paths; pixel-identical on the `P1-LIVE-67` cases | OPEN |
+| 2 | `P1-LIVE-80` | Per-routine fidelity | Validation order, error codes (`1000`/`1001`/`1002`/`1007`/`1010`), per-connection state and cleanup on disconnect for windows, sessions, spaces, hotkeys, transitions and the cursor registry; host-oracle tests for each difference | OPEN |
+| 3 | `P1-LIVE-80` | Event taps and display reconfiguration | Listen-only tap delivery, per-tap flow control (in-flight window, staleness bound, held-motion coalescing), display-reconfiguration notification types `100`/`112`-`115`/`121` with the `124` seed, and a negative test for the 4-byte `0x73` crash class | OPEN |
+| 4 | `P1-LIVE-80` | Menu bar and status items | Active-app bar composition from client commits with light/dark and active/inactive variants, right-to-left status-item priority layout and live switching in `SystemUIServer` / `SLChromeRender`; Harmony leaf kept | OPEN |
+| 5 | `P1-LIVE-80` | Oracle methodology | Adapted host-probe generators and a golden-reply corpus for our own clients under `../build/evidence/`; no reference recordings imported | OPEN |
+| 6 | `P1-LIVE-80` | Specs | Facts-only `Docs/specs/` notes: wire, event taps, display reconfiguration, design, status, CA command stream (`0x0`-`0x28`) and layer-record encodings | OPEN |
+| 7 | `APP-SHARED-APPKIT-1` | Constants parity | Port the constant generators and `AppKitConstants.m`; re-dump host values, diff against our exports, file missing/mismatched constants | OPEN |
+| 8 | `APP-SHARED-APPKIT-1` | Test oracle | Port per-class tests group by group as `tools/tests/apitests/appkit/` tests, passing on the macOS host first, then on EdenOS; port `pixeldiff.py` and the `*_probe.m` methodology | OPEN |
+| 9 | `APP-SHARED-APPKIT-1` | Missing classes | Rewrite missing classes from `reimpl/src/` driven by their ported tests and by the scoreboard app that needs them | OPEN |
+| 10 | `APP-SHARED-APPKIT-1` | Colliding classes | For each class we already have, the ported test decides: failing tests get reference semantics ported into our implementation; passing tests leave ours in place | OPEN |
+| 11 | `APP-SHARED-APPKIT-1` | Drawing and geometry quality | Port measured title bar, control metrics, panel layouts, popover placement, gesture state machines, window tabbing and sheets onto `NSThemeFrame`, panels and `NSGestureRecognizer`, re-pointed to `Frameworks/SkyLight`; numbers live once in the shared metrics header | OPEN |
+| 12 | `APP-SHARED-APPKIT-1` | Gallery parity harness | One control-gallery scene drawn on macOS and EdenOS, diffed per channel, worst-channel deltas reported and driven down | OPEN |
+| 13 | `APP-SHARED-METAL-3` | AIR-operation corpus | Port `tests/msl/ops.metal` and the host AIR-capture pattern as `tools/tests/apitests/metal/air_ops_test.m` and `HB-METAL-air-ops-gate.sh`; compile on macOS and through `mslc` -> Iridium -> SPIR-V on EdenOS and compare | OPEN |
+| 14 | `APP-SHARED-METAL-3` | Selector-coverage scanner | Port `apisurface.c` as `tools/tests/metal/apisurface.c`, scan the scoreboard apps and file every missing selector | OPEN |
+| 15 | `APP-SHARED-METAL-3` | Trace interposer | Optional last: host-only Metal device trace interposer for future app work lists | OPEN |
+| 16 | `APP-SHARED-METAL-3` | Reference notes | File `API-SURFACE.md` and `MSL.md` facts as `Docs/specs/` notes | OPEN |
+
+## Shared rules
+
+- **Preference:** our code is the default. More valuable reference logic is reformed into our conventions and adopted; the weaker code of ours is deleted in the same slice, never kept as a parallel copy.
+- **Material scope:** each slice uses only the subpaths named in its ticket. `ref/SkyLight/client/`, `ref/Metal/tests/glass.c` and `ref/Metal/tests/msl/probe.py` are never imported.
+- **Rewrite on import:** public ABI names keep their spelling; every internal identifier follows EdenOS conventions; every reference comment is dropped, file-header blocks included.
+- **Prove the test:** a test must pass on the macOS host against the host framework first, then fail on the unmodified EdenOS code where a difference exists, then pass after the change. Both logs stay.
+- **Build and verify:** include `tools/build/eden-toolchain.mk` or CMake dual-arch wiring; build `arm64` + `amd64`; run `tools/fleet/verify-code.sh`, `tools/fleet/check-format.sh --staged`, `tools/fleet/verify-bin.sh <arch> <binary>` and the slice gate; register the gate in `tools/tests/regress-manifest.txt`.
+
+## Out of scope
+
+- Replacing `CARenderProto.h`, the Indium/Iridium Metal stack, or the Harmony theme.
+- Importing reference comments, recordings, or private helper names.
+- Other tracks' open tickets, except taking over a fix when the shared base is broken and another branch already carries the repair.
+
+## Acceptance criteria
+
+- Every item above lands as a reviewed slice with a host-first test and an `arm64` run log newer than the change.
+- `P1-LIVE-67` and `P2-LIVE-68` stay green on the new compositor arithmetic.
+- `HB-GUI-interact-gate.sh --arch both` passes at 1x and 2x once the desktop slices are in.
+- The ten scoreboard apps do not regress (`app-score.sh`).
+
+## Dependencies
+
+- None for slices 1, 2, 6, 7, 8, 13, 14 and 16.
+- Slices 3 and 4 build on slice 2's per-connection state.
+- AppKit drawing slices re-point to `Frameworks/SkyLight` after slice 1.
+- Other branches carry related in-flight work (`track/desktop` PR #1, `track/windowserver` PR #2, `track/apps` PR #11, `track/metal`); this track is isolated and only takes over a repair when the shared base is broken.
+
+## Log
+
+One entry per slice: commit, host result, before-change result, after-change result, review state, manual check.
