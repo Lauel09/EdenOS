@@ -60,6 +60,29 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Menu, path, row-action and PDF value classes (slice 9d)
+
+- `appkit_nsmenuitembadge_test.m` (17 checks) — plain count, zero-count empty/nil
+  stringValue, custom string, updates/new-items/alerts factories and their singular/plural
+  host wording (`1 update`/`2 updates`, `1 new`/`2 new`, `1 alert`/`2 alerts`), and copy of
+  type/count/stringValue.
+- `appkit_nspathcontrolitem_test.m` (8 checks) — nil URL/image defaults, plain title and
+  attributedTitle staying in sync both ways, `setURL:`, and `NSImage` assignment.
+- `appkit_nstableviewrowaction_test.m` (14 checks) — styles, title, default and cleared
+  allowsFullSwipe, handler invocation through KVC (`valueForKey:@"handler"` on the host
+  since it has no public getter), NSColor background, image, and copy preservation of
+  style/flags/background/handler. The host copy drops image, so that field is not asserted
+  in the oracle.
+- `appkit_nspdfinfo_test.m` (17 checks) — URL/tagNames/orientation/A4 paperSize/hidden
+  extension/attributes defaults, formatter immutability, setters, deep copy with an
+  independent attributes dictionary, and mutation isolation. The host NSCoding round-trip
+  returned nil in this environment, so coding is implemented but not asserted in the oracle.
+
+Gate `tools/tests/HB-APPKIT-2-values-gate.sh` uses the same private sysroot/SDK build,
+image SHA-256 match, guest probes, `verify-bin.sh` and crash-report count pattern. Host
+log: `../build/evidence/appkit-2-values-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-values-arm64.log`.
+
 ## Tree model class (slice 9c)
 
 - `appkit_nstreenode_test.m` (20 checks) — `treeNodeWithRepresentedObject:` and
