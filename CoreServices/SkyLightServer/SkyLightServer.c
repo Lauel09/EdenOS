@@ -44,6 +44,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include "SLSessionWire.h"
 #include "SLTapWire.h"
 #include "SLNotifyWire.h"
+#include "SLHotkeyWire.h"
 #include "SLWireCheck.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
@@ -226,6 +227,7 @@ static sl_transition_registry_t g_transitions;
 static sl_conn_props_t g_conn_props;
 static sl_tap_registry_t g_taps;
 static uint64_t g_display_seed = 13;
+static sl_hotkey_registry_t g_hotkeys;
 
 struct cleanup_arg {
     struct sconn *conn;
@@ -2160,6 +2162,209 @@ static void handle_32037(mach_port_t reply_port, mach_msg_header_t *h) {
 static void handle_32040(mach_port_t reply_port, mach_msg_header_t *h) {
     int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x2cu);
     reply_retcode(reply_port, 32040, err != 0 ? err : SL_TAP_ERR_INTERNAL);
+}
+
+static void reply_three_u32(mach_port_t reply_port, int req_id, uint32_t a, uint32_t b,
+                            uint32_t c) {
+    uint8_t body[24];
+    sl_wire_fill_value_body(body, 0, a);
+    memcpy(body + 16, &b, 4);
+    memcpy(body + 20, &c, 4);
+    send_simple(reply_port, 0, req_id, 0, (uint32_t *)body, 6, 48);
+}
+
+static uint64_t hotkey_req_id(const mach_msg_header_t *h) {
+    return sl_hk_rd64((const uint8_t *)h + 0x20);
+}
+
+static void handle_30199(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30199, err);
+        return;
+    }
+    uint32_t key = 0, mods = 0, flags = 0;
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_hotkey_get(&g_hotkeys, conn != NULL ? conn->owner_id : 0u, hotkey_req_id(h), &key,
+                            &mods, &flags);
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0)
+        reply_retcode(reply_port, 30199, ret);
+    else
+        reply_three_u32(reply_port, 30199, key, mods, flags);
+}
+
+static void handle_30200(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x38u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30200, err);
+        return;
+    }
+    const uint8_t *msg = (const uint8_t *)h;
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_hotkey_set(&g_hotkeys, conn != NULL ? conn->owner_id : 0u, hotkey_req_id(h),
+                            sl_hk_rd32(msg + 0x28), sl_hk_rd32(msg + 0x2c), sl_hk_rd32(msg + 0x30));
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30200, ret);
+}
+
+static void handle_30201(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30201, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    int enabled =
+        sl_hotkey_is_enabled(&g_hotkeys, conn != NULL ? conn->owner_id : 0u, hotkey_req_id(h));
+    pthread_mutex_unlock(&g_wlock);
+    reply_value_body(reply_port, 30201, 0, (uint32_t)enabled);
+}
+
+static void handle_30202(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x2cu);
+    if (err != 0) {
+        reply_retcode(reply_port, 30202, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_hotkey_set_enabled(&g_hotkeys, conn != NULL ? conn->owner_id : 0u,
+                                    hotkey_req_id(h), sl_hk_rd32((const uint8_t *)h + 0x28));
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30202, ret);
+}
+
+static void handle_30203(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30203, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_hotkey_remove(&g_hotkeys, conn != NULL ? conn->owner_id : 0u, hotkey_req_id(h));
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30203, ret);
+}
+
+static void handle_30209(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x30u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30209, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_hotkey_sym_option(&g_hotkeys, conn != NULL ? conn->owner_id : 0u, hotkey_req_id(h),
+                                   sl_hk_rd32((const uint8_t *)h + 0x28));
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30209, ret);
+}
+
+static void handle_30210(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30210, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    sl_hotkey_set_mode(&g_hotkeys, conn != NULL ? conn->owner_id : 0u,
+                       sl_hk_rd32((const uint8_t *)h + 0x20));
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30210, 0);
+}
+
+static void handle_30211(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x18u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30211, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    uint32_t mode = sl_hotkey_get_mode(&g_hotkeys, conn != NULL ? conn->owner_id : 0u);
+    pthread_mutex_unlock(&g_wlock);
+    reply_value_body(reply_port, 30211, 0, mode);
+}
+
+static void handle_30229(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30229, err);
+        return;
+    }
+    uint32_t type = 6;
+    pthread_mutex_lock(&g_wlock);
+    (void)sl_hotkey_get_type(&g_hotkeys, conn != NULL ? conn->owner_id : 0u, hotkey_req_id(h),
+                             &type);
+    pthread_mutex_unlock(&g_wlock);
+    reply_value_body(reply_port, 30229, 0, type);
+}
+
+static void handle_30230(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x2cu);
+    if (err != 0) {
+        reply_retcode(reply_port, 30230, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_hotkey_set_type(&g_hotkeys, conn != NULL ? conn->owner_id : 0u, hotkey_req_id(h),
+                                 sl_hk_rd32((const uint8_t *)h + 0x28));
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30230, ret);
+}
+
+static void handle_32011(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32011, err);
+        return;
+    }
+    uint32_t key = 0, mods = 0, flags = 0;
+    pthread_mutex_lock(&g_wlock);
+    int ret =
+        sl_hotkey_sym_value(&g_hotkeys, sl_hk_rd32((const uint8_t *)h + 0x20), &key, &mods, &flags);
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0)
+        reply_retcode(reply_port, 32011, ret);
+    else
+        reply_three_u32(reply_port, 32011, key, mods, flags);
+}
+
+static void handle_32012(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x30u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32012, err);
+        return;
+    }
+    const uint8_t *msg = (const uint8_t *)h;
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_hotkey_sym_set_value(&g_hotkeys, sl_hk_rd32(msg + 0x20), sl_hk_rd32(msg + 0x24),
+                                      sl_hk_rd32(msg + 0x28), sl_hk_rd32(msg + 0x2c));
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 32012, ret);
+}
+
+static void handle_32013(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32013, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    int enabled = sl_hotkey_sym_is_enabled(&g_hotkeys, sl_hk_rd32((const uint8_t *)h + 0x20));
+    pthread_mutex_unlock(&g_wlock);
+    reply_value_body(reply_port, 32013, 0, (uint32_t)enabled);
+}
+
+static void handle_32014(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32014, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_hotkey_sym_set_enabled(&g_hotkeys, sl_hk_rd32((const uint8_t *)h + 0x20),
+                                        sl_hk_rd32((const uint8_t *)h + 0x24));
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 32014, ret);
 }
 
 static void handle_30379(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
@@ -4434,6 +4639,7 @@ static void *cleanup_thread_main(void *arg) {
     sl_cursor_registry_owner_cleanup(&g_cursor_reg, a->conn->owner_id);
     sl_transition_owner_cleanup(&g_transitions, a->conn->owner_id);
     sl_tap_owner_cleanup(&g_taps, a->conn->owner_id);
+    sl_hotkey_owner_cleanup(&g_hotkeys, a->conn->owner_id);
     for (struct sconn **pp = &g_conns; *pp != NULL; pp = &(*pp)->next) {
         if (*pp == a->conn) {
             *pp = a->conn->next;
@@ -5674,6 +5880,48 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     case 30379:
         handle_30379(reply_port, h, conn);
         break;
+    case 30199:
+        handle_30199(reply_port, h, conn);
+        break;
+    case 30200:
+        handle_30200(reply_port, h, conn);
+        break;
+    case 30201:
+        handle_30201(reply_port, h, conn);
+        break;
+    case 30202:
+        handle_30202(reply_port, h, conn);
+        break;
+    case 30203:
+        handle_30203(reply_port, h, conn);
+        break;
+    case 30209:
+        handle_30209(reply_port, h, conn);
+        break;
+    case 30210:
+        handle_30210(reply_port, h, conn);
+        break;
+    case 30211:
+        handle_30211(reply_port, h, conn);
+        break;
+    case 30229:
+        handle_30229(reply_port, h, conn);
+        break;
+    case 30230:
+        handle_30230(reply_port, h, conn);
+        break;
+    case 32011:
+        handle_32011(reply_port, h);
+        break;
+    case 32012:
+        handle_32012(reply_port, h);
+        break;
+    case 32013:
+        handle_32013(reply_port, h);
+        break;
+    case 32014:
+        handle_32014(reply_port, h);
+        break;
     case 32028:
         handle_tap_place(reply_port, h, conn, 0);
         break;
@@ -5902,6 +6150,7 @@ int main(int argc, char **argv) {
     sl_transition_registry_init(&g_transitions);
     sl_conn_props_init(&g_conn_props);
     sl_tap_registry_init(&g_taps);
+    sl_hotkey_registry_init(&g_hotkeys);
     ca_render_server_init();
     {
         uint32_t dw = 0, dh = 0;

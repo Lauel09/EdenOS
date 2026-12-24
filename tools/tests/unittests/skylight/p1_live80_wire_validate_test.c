@@ -10,6 +10,7 @@
 #include "../../../../CoreServices/SkyLightServer/SLSessionWire.h"
 #include "../../../../CoreServices/SkyLightServer/SLTapWire.h"
 #include "../../../../CoreServices/SkyLightServer/SLNotifyWire.h"
+#include "../../../../CoreServices/SkyLightServer/SLHotkeyWire.h"
 
 static void test_simple_error(void) {
     assert(sl_wire_simple_error(0x131513u, 44u, 44u) == 0);
@@ -610,6 +611,101 @@ static void test_notify_wire(void) {
     assert(n == 4);
 }
 
+static void test_hotkey_wire(void) {
+    sl_hotkey_registry_t reg;
+    sl_hotkey_registry_init(&reg);
+    uint32_t key = 0, mods = 0, flags = 0;
+    assert(sl_hotkey_sym_value(&reg, 0, &key, &mods, &flags) == 0);
+    assert(key == 65535u && mods == 53u && flags == 1572864u);
+    assert(sl_hotkey_sym_is_enabled(&reg, 0) == 1);
+    assert(sl_hotkey_sym_is_enabled(&reg, 3) == 1); /* invalid value but enabled */
+    assert(sl_hotkey_sym_value(&reg, 3, &key, &mods, &flags) == 1007);
+    assert(sl_hotkey_sym_value(&reg, SL_HOTKEY_SYM_COUNT, &key, &mods, &flags) == 1007);
+    assert(sl_hotkey_sym_is_enabled(&reg, SL_HOTKEY_SYM_COUNT) == 0);
+    assert(sl_hotkey_get(&reg, 5, 100, &key, &mods, &flags) == 1007);
+    assert(sl_hotkey_is_enabled(&reg, 5, 100) == 1);
+
+    uint64_t id1 = 0x1122334455667788ULL;
+    assert(sl_hotkey_set(&reg, 5, id1, 0x10001u, 0x10002u, 0x12345678u) == 0);
+    assert(sl_hotkey_get(&reg, 5, id1, &key, &mods, &flags) == 0);
+    assert(key == 1u && mods == 2u && flags == 0x12345678u);
+    uint32_t type = 0;
+    assert(sl_hotkey_get_type(&reg, 5, id1, &type) == 0 && type == 6u);
+    assert(sl_hotkey_get_type(&reg, 5, 999, &type) == 0 && type == 6u);
+    assert(sl_hotkey_set_type(&reg, 5, id1, 0x11u) == 0);
+    assert(sl_hotkey_get_type(&reg, 5, id1, &type) == 0 && type == 0x17u);
+    assert(sl_hotkey_set_type(&reg, 5, id1, 0u) == 0);
+    assert(sl_hotkey_get_type(&reg, 5, id1, &type) == 0 && type == 6u);
+    assert(sl_hotkey_set_type(&reg, 5, 999, 1u) == 1007);
+    assert(sl_hotkey_is_enabled(&reg, 5, id1) == 1);
+    assert(sl_hotkey_set_enabled(&reg, 5, id1, 0) == 0);
+    assert(sl_hotkey_is_enabled(&reg, 5, id1) == 0);
+    assert(sl_hotkey_set_enabled(&reg, 5, 999, 0) == 1007);
+
+    uint32_t match_owner = 0;
+    uint64_t match_id = 0;
+    assert(sl_hotkey_match(&reg, 2u, 0x100000u, &match_owner, &match_id) == 0);
+    assert(sl_hotkey_set_enabled(&reg, 5, id1, 1) == 0);
+    assert(sl_hotkey_match(&reg, 2u, (0x12345678u & SL_HOTKEY_MOD_MASK) | 0x00200001u, &match_owner,
+                           &match_id) == 1);
+    assert(match_owner == 5u && match_id == id1);
+
+    /* A symbolic registration takes priority over per-connection hot keys. */
+    uint64_t id2 = 222;
+    assert(sl_hotkey_sym_option(&reg, 5, id2, 0) == 0);
+    assert(sl_hotkey_sym_option(&reg, 5, id2, SL_HOTKEY_SYM_COUNT) == 1001);
+    assert(sl_hotkey_match(&reg, 53u, 0x180000u, &match_owner, &match_id) == 1);
+    assert(match_owner == 5u && match_id == id2);
+    assert(sl_hotkey_sym_set_enabled(&reg, 0, 0) == 0);
+    assert(sl_hotkey_match(&reg, 53u, 0x180000u, &match_owner, &match_id) == 0);
+    assert(sl_hotkey_sym_set_enabled(&reg, 0, 1) == 0);
+    assert(sl_hotkey_match(&reg, 53u, 0x180000u, &match_owner, &match_id) == 1);
+
+    /* Symbolic value edits and enable state. */
+    assert(sl_hotkey_sym_set_value(&reg, 5, 0, 0, 0) == 1001);
+    assert(sl_hotkey_sym_set_value(&reg, SL_HOTKEY_SYM_COUNT, 1, 2, 3) == 1001);
+    assert(sl_hotkey_sym_set_value(&reg, 5, 0x10041u, 0x10042u, 0xabcdu) == 0);
+    assert(sl_hotkey_sym_value(&reg, 5, &key, &mods, &flags) == 0);
+    assert(key == 0x41u && mods == 0x42u && flags == 0xabcdu);
+    assert(sl_hotkey_sym_set_enabled(&reg, 5, 0) == 0);
+    assert(sl_hotkey_sym_is_enabled(&reg, 5) == 0);
+    assert(sl_hotkey_sym_set_enabled(&reg, 5, 1) == 0);
+    assert(sl_hotkey_sym_is_enabled(&reg, 5) == 1);
+    assert(sl_hotkey_sym_set_enabled(&reg, SL_HOTKEY_SYM_COUNT, 1) == 1001);
+
+    /* Per-connection operating mode. */
+    assert(sl_hotkey_get_mode(&reg, 5) == 0u);
+    sl_hotkey_set_mode(&reg, 5, 3);
+    sl_hotkey_set_mode(&reg, 5, 4);
+    assert(sl_hotkey_get_mode(&reg, 5) == 4u);
+    assert(sl_hotkey_get_mode(&reg, 6) == 0u);
+
+    /* Remove drops the hot key and any symbolic registrations carrying its id. */
+    assert(sl_hotkey_remove(&reg, 5, id2) == 0);
+    assert(sl_hotkey_match(&reg, 53u, 0x180000u, &match_owner, &match_id) == 0);
+    assert(sl_hotkey_remove(&reg, 5, id2) == 1007);
+    assert(sl_hotkey_remove(&reg, 5, id1) == 0);
+    assert(sl_hotkey_get(&reg, 5, id1, NULL, NULL, NULL) == 1007);
+
+    /* Symbolic registration table full answers 1000 after replacing same (owner,sym). */
+    for (uint32_t i = 0; i < SL_HOTKEY_SYMREG_MAX; i++) {
+        assert(sl_hotkey_sym_option(&reg, 7, 1000u + i, i) == 0);
+    }
+    assert(sl_hotkey_sym_option(&reg, 7, 5000, 0) == 0); /* replaces existing owner+sym */
+    assert(sl_hotkey_sym_option(&reg, 8, 6000, 1) == 1000);
+
+    /* Owner cleanup clears hot keys, modes and symbolic registrations. */
+    sl_hotkey_owner_cleanup(&reg, 7);
+    sl_hotkey_owner_cleanup(&reg, 8);
+    assert(sl_hotkey_set(&reg, 9, 77, 1, 2, 3) == 0);
+    sl_hotkey_set_mode(&reg, 9, 2);
+    assert(sl_hotkey_sym_option(&reg, 9, 78, 4) == 0);
+    sl_hotkey_owner_cleanup(&reg, 9);
+    assert(sl_hotkey_get(&reg, 9, 77, NULL, NULL, NULL) == 1007);
+    assert(sl_hotkey_get_mode(&reg, 9) == 0u);
+    assert(sl_hotkey_get(&reg, 5, id1, NULL, NULL, NULL) == 1007);
+}
+
 int main(void) {
     test_simple_error();
     test_desc_type();
@@ -625,6 +721,7 @@ int main(void) {
     test_session_wire();
     test_tap_registry();
     test_notify_wire();
+    test_hotkey_wire();
     printf("PASS p1_live80_wire_validate_test\n");
     return 0;
 }
