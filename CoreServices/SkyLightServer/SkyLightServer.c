@@ -169,6 +169,7 @@ struct swin {
     int saved_x, saved_y, saved_w, saved_h;
     int onscreen;
     int level;
+    int sublevel;
     uint64_t z_order;
     float alpha;
     int opaque;
@@ -1399,6 +1400,19 @@ static void reply_shape_bounds(mach_port_t reply_port, int req_id, int ret, int3
     send_simple(reply_port, 0, req_id, 0, words, 7, 52);
 }
 
+static void reply_value_body(mach_port_t reply_port, int req_id, int ret, uint32_t bits) {
+    uint8_t body[16];
+    sl_wire_fill_value_body(body, ret, bits);
+    send_simple(reply_port, 0, req_id, 0, (uint32_t *)body, 4, 40);
+}
+
+static void reply_frame_bounds_body(mach_port_t reply_port, int req_id, int ret, double x, double y,
+                                    double w, double h) {
+    uint8_t body[44];
+    sl_wire_fill_frame_bounds_body(body, ret, x, y, w, h);
+    send_simple(reply_port, 0, req_id, 0, (uint32_t *)body, 11, 68);
+}
+
 static int32_t sls_clamp_win_y(int32_t y, int32_t w, int32_t h, int titled, int menubar_extra,
                                int32_t level) {
     uint32_t dw = 0, dh = 0;
@@ -1669,8 +1683,6 @@ void sls_get_server_stats(ca_server_stats_t *out) {
     pthread_mutex_unlock(&g_wlock);
 }
 
-static struct swin *swin_find(uint32_t wid);
-
 static int swin_conn_has_rights(const struct swin *s, const struct sconn *conn) {
     return sl_wire_holds_rights(s != NULL, s != NULL && s->conn == conn, conn == NULL);
 }
@@ -1879,6 +1891,163 @@ static void handle_30059(mach_port_t reply_port, mach_msg_header_t *h) {
         reply_shape_bounds(reply_port, 30059, 0, x, y, w, ht);
     else
         reply_retcode(reply_port, 30059, ret);
+}
+
+static void handle_30012(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 40u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30012, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    uint32_t wid = w[8];
+    int32_t level = (int32_t)w[9];
+    int dirty = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    if (swin_conn_has_rights(s, conn) && s->level != level) {
+        uint32_t old_fwid = g_focused_wid;
+        s->level = level;
+        wm_recompute_focus_locked();
+        if (s->onscreen && s->surface != NULL) {
+            mark_win_dirty_locked(s);
+            mark_focus_transition_locked(old_fwid, g_focused_wid);
+            dirty = 1;
+        }
+    }
+    int pub_focus = sls_focus_notify_needed_locked();
+    pthread_mutex_unlock(&g_wlock);
+    if (pub_focus)
+        sls_focus_notify_publish();
+    if (dirty)
+        ca_damage_notify();
+    reply_retcode(reply_port, 30012, 0);
+}
+
+static void handle_30013(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 36u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30013, err);
+        return;
+    }
+    uint32_t wid;
+    memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    int32_t level = s != NULL ? (int32_t)s->level : 0;
+    pthread_mutex_unlock(&g_wlock);
+    if (s != NULL)
+        reply_value_body(reply_port, 30013, 0, (uint32_t)level);
+    else
+        reply_retcode(reply_port, 30013, SL_WIRE_ERR_FAILURE);
+}
+
+static void handle_30041(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 44u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30041, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    uint32_t wid = w[8];
+    float alpha = 0.0f;
+    memcpy(&alpha, &w[9], sizeof(alpha));
+    int dirty = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    if (swin_conn_has_rights(s, conn) && s->alpha != alpha) {
+        if (s->onscreen && s->surface != NULL) {
+            mark_win_dirty_locked(s);
+            dirty = 1;
+        }
+        s->alpha = alpha;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (dirty)
+        ca_damage_notify();
+    reply_retcode(reply_port, 30041, 0);
+}
+
+static void handle_30042(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 36u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30042, err);
+        return;
+    }
+    uint32_t wid;
+    memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    float alpha = s != NULL ? s->alpha : 0.0f;
+    pthread_mutex_unlock(&g_wlock);
+    uint32_t bits = 0;
+    memcpy(&bits, &alpha, sizeof(bits));
+    reply_value_body(reply_port, 30042, 0, bits);
+}
+
+static void handle_30060(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 36u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30060, err);
+        return;
+    }
+    uint32_t wid;
+    memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    double x = 0.0, y = 0.0, w = 0.0, ht = 0.0;
+    int found = s != NULL;
+    if (found) {
+        if (s->w == 0 && s->h == 0) {
+            x = INFINITY;
+            y = INFINITY;
+        } else {
+            x = (double)s->x;
+            y = (double)s->y;
+            w = (double)s->w;
+            ht = (double)s->h;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (found)
+        reply_frame_bounds_body(reply_port, 30060, 0, x, y, w, ht);
+    else
+        reply_retcode(reply_port, 30060, SL_WIRE_ERR_FAILURE);
+}
+
+static void handle_30434(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 40u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30434, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    int16_t sub = sl_wire_sublevel_from_level((int32_t)w[9]);
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(w[8]);
+    if (swin_conn_has_rights(s, conn))
+        s->sublevel = sub;
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30434, 0);
+}
+
+static void handle_30435(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 36u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30435, err);
+        return;
+    }
+    uint32_t wid;
+    memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    int32_t sub = s != NULL ? sl_wire_sublevel_reply((int16_t)s->sublevel) : 0;
+    int found = s != NULL;
+    pthread_mutex_unlock(&g_wlock);
+    if (found)
+        reply_value_body(reply_port, 30435, 0, (uint32_t)sub);
+    else
+        reply_retcode(reply_port, 30435, SL_WIRE_ERR_FAILURE);
 }
 
 static void handle_30005(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
@@ -4920,6 +5089,27 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
         break;
     case 30010:
         handle_30010(reply_port, h, conn);
+        break;
+    case 30012:
+        handle_30012(reply_port, h, conn);
+        break;
+    case 30013:
+        handle_30013(reply_port, h);
+        break;
+    case 30041:
+        handle_30041(reply_port, h, conn);
+        break;
+    case 30042:
+        handle_30042(reply_port, h);
+        break;
+    case 30060:
+        handle_30060(reply_port, h);
+        break;
+    case 30434:
+        handle_30434(reply_port, h, conn);
+        break;
+    case 30435:
+        handle_30435(reply_port, h);
         break;
     case 30059:
         handle_30059(reply_port, h);

@@ -5,6 +5,7 @@
 #define SL_WIRE_CHECK_H
 
 #include <stdint.h>
+#include <string.h>
 
 #define SL_WIRE_COMPLEX_BIT 0x80000000u
 #define SL_WIRE_ERR_BAD_ARGS (-304)
@@ -66,6 +67,38 @@ static inline int32_t sl_wire_shape_error(uint32_t bits, uint32_t msg_size, uint
  * internal port without a connection record is not restricted. */
 static inline int sl_wire_holds_rights(int has_window, int same_owner, int no_connection) {
     return has_window && (same_owner || no_connection);
+}
+
+/* SubLevel requests narrow the level to a signed 16-bit short and queries
+ * return it sign-extended to 32 bits. */
+static inline int16_t sl_wire_sublevel_from_level(int32_t level) {
+    return (int16_t)(level & 0xffff);
+}
+
+static inline int32_t sl_wire_sublevel_reply(int16_t sublevel) {
+    return (int32_t)sublevel;
+}
+
+/* Reply bodies start after the 24-byte Mach header: 8-byte NDR (0, 1), then
+ * the 32-bit return code, then the payload. */
+static inline void sl_wire_body_header(uint8_t *body, int32_t ret) {
+    uint32_t ndr[2] = {0u, 1u};
+    memcpy(body, ndr, sizeof(ndr));
+    memcpy(body + 8, &ret, sizeof(ret));
+}
+
+static inline void sl_wire_fill_value_body(uint8_t *body, int32_t ret, uint32_t bits) {
+    sl_wire_body_header(body, ret);
+    memcpy(body + 12, &bits, sizeof(bits));
+}
+
+static inline void sl_wire_fill_frame_bounds_body(uint8_t *body, int32_t ret, double x, double y,
+                                                  double w, double h) {
+    sl_wire_body_header(body, ret);
+    memcpy(body + 12, &x, sizeof(x));
+    memcpy(body + 20, &y, sizeof(y));
+    memcpy(body + 28, &w, sizeof(w));
+    memcpy(body + 36, &h, sizeof(h));
 }
 
 #endif /* SL_WIRE_CHECK_H */

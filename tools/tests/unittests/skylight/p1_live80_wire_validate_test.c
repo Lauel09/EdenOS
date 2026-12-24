@@ -77,12 +77,53 @@ static void test_rights(void) {
     assert(sl_wire_holds_rights(1, 0, 1) == 1);
 }
 
+static void test_sublevel(void) {
+    assert(sl_wire_sublevel_from_level(0x12345) == (int16_t)0x2345);
+    assert(sl_wire_sublevel_from_level(-1) == (int16_t)-1);
+    assert(sl_wire_sublevel_from_level(0x1ffff) == (int16_t)-1);
+    assert(sl_wire_sublevel_reply((int16_t)-1) == -1);
+    assert(sl_wire_sublevel_reply((int16_t)0x2345) == 0x2345);
+    assert(sl_wire_sublevel_reply((int16_t)-32768) == -32768);
+}
+
+static void test_reply_bodies(void) {
+    uint8_t body[44];
+    memset(body, 0xa5, sizeof(body));
+    sl_wire_fill_value_body(body, 0, 0x3f800000u);
+    uint32_t ndr[2], ret, bits;
+    memcpy(ndr, body, sizeof(ndr));
+    memcpy(&ret, body + 8, sizeof(ret));
+    memcpy(&bits, body + 12, sizeof(bits));
+    assert(ndr[0] == 0 && ndr[1] == 1 && ret == 0 && bits == 0x3f800000u);
+
+    memset(body, 0xa5, sizeof(body));
+    sl_wire_fill_value_body(body, 1000, 0);
+    memcpy(&ret, body + 8, sizeof(ret));
+    memcpy(&bits, body + 12, sizeof(bits));
+    assert(ret == 1000 && bits == 0);
+
+    double in[4] = {12.5, -3.25, 800.75, 600.125};
+    memset(body, 0xa5, sizeof(body));
+    sl_wire_fill_frame_bounds_body(body, 0, in[0], in[1], in[2], in[3]);
+    double out[4];
+    memcpy(out, body + 12, 8);
+    memcpy((uint8_t *)out + 8, body + 20, 8);
+    memcpy((uint8_t *)out + 16, body + 28, 8);
+    memcpy((uint8_t *)out + 24, body + 36, 8);
+    memcpy(&ret, body + 8, sizeof(ret));
+    assert(ret == 0);
+    for (int i = 0; i < 4; i++)
+        assert(out[i] == in[i]);
+}
+
 int main(void) {
     test_simple_error();
     test_desc_type();
     test_create_window_rules();
     test_shape_window_rules();
     test_rights();
+    test_sublevel();
+    test_reply_bodies();
     printf("PASS p1_live80_wire_validate_test\n");
     return 0;
 }
