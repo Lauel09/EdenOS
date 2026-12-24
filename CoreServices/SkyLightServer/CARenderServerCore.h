@@ -30,7 +30,8 @@ typedef struct ca_window_snapshot {
     int dragging;
     int menubar_extra;
     int traffic_hover;
-    int hover_button; /* 0=none, 1=close, 2=minimize, 3=zoom */
+    int hover_button;   /* 0=none, 1=close, 2=minimize, 3=zoom */
+    int pressed_button; /* 0=none, 1=close, 2=minimize, 3=zoom */
     int32_t backdrop_material;
     int32_t backdrop_appearance;
     float backdrop_blur_radius;
@@ -335,6 +336,16 @@ static inline int sls_csd_control_hit(int32_t dx, int32_t dy, int index, double 
     double y = (HM_CSD_TITLEBAR_HEIGHT_PT - HM_CSD_CONTROL_SIZE_PT) * 0.5;
     return dx >= hm_pt_to_px(x, scale) && dx < hm_pt_to_px(x + HM_CSD_CONTROL_SIZE_PT, scale) &&
            dy >= hm_pt_to_px(y, scale) && dy < hm_pt_to_px(y + HM_CSD_CONTROL_SIZE_PT, scale);
+}
+
+static inline uint32_t sls_wm_part_to_control_button(int part) {
+    if (part == WM_PART_CLOSE)
+        return 1u;
+    if (part == WM_PART_MINIMIZE)
+        return 2u;
+    if (part == WM_PART_ZOOM)
+        return 3u;
+    return 0u;
 }
 
 /* Pure window-rect hit-tester shared between SkyLightServer wm_hit_test_locked

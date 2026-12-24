@@ -362,6 +362,8 @@ typedef struct ca_msg_win_state_rep {
     uint32_t focused_wid;
     uint32_t event_seq;
     char active_title[CA_TITLE_MAX];
+    uint32_t hover_button;   /* 0=none, 1=close, 2=minimize, 3=zoom */
+    uint32_t pressed_button; /* 0=none, 1=close, 2=minimize, 3=zoom */
 } ca_msg_win_state_rep_t;
 
 typedef struct ca_msg_desktop_ctrl_req {

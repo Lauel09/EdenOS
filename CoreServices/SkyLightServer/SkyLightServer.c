@@ -315,6 +315,8 @@ static int g_login_mode = 0;
 static char g_active_title_override[CA_TITLE_MAX];
 static uint32_t g_hover_traffic_wid = 0;
 static int g_hover_traffic_part = 0; /* 0=none, 1=close, 2=min, 3=zoom */
+static uint32_t g_pressed_traffic_wid = 0;
+static int g_pressed_traffic_part = 0; /* 0=none, 1=close, 2=min, 3=zoom */
 static uint32_t g_harmony_theme_family = SL_HARMONY_THEME_MODERN;
 static uint32_t g_harmony_accent_color = SL_HARMONY_ACCENT_TEAL;
 static uint32_t g_harmony_backdrop_blur = 0; /* OFF by default (P8-HARM-3) */
@@ -931,6 +933,21 @@ static void mark_win_content_dirty_locked(const struct swin *s) {
     ca_damage_mark_rect(s->x, s->y, s->x + s->w, s->y + s->h);
 }
 
+static void mark_win_controls_dirty_locked(const struct swin *s, int tb_h, int smul) {
+    if (s == NULL || !s->onscreen)
+        return;
+    if (s->titled) {
+        ca_damage_mark_rect(s->x, s->y - tb_h, s->x + 76 * smul, s->y);
+    } else {
+        double sc = (double)smul;
+        int32_t cw = hm_pt_to_px(HM_CSD_CONTROL_INSET_PT * 2.0 + 3.0 * HM_CSD_CONTROL_SIZE_PT +
+                                     2.0 * HM_CSD_CONTROL_GAP_PT,
+                                 sc);
+        int32_t ch = hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, sc);
+        ca_damage_mark_rect(s->x, s->y, s->x + cw, s->y + ch);
+    }
+}
+
 static void mark_cursor_dirty(int32_t cx, int32_t cy) {
     int smul = (ca_render_server_get_titlebar_height() > CA_TITLEBAR_HEIGHT) ? 2 : 1;
     int w = g_cursor_bw > 0 ? g_cursor_bw : (32 * smul);
@@ -1009,6 +1026,10 @@ static void wm_clear_window_pointer_state_locked(uint32_t wid) {
         g_hover_traffic_wid = 0;
         g_hover_traffic_part = 0;
     }
+    if (g_pressed_traffic_wid == wid) {
+        g_pressed_traffic_wid = 0;
+        g_pressed_traffic_part = 0;
+    }
     if (g_drag_wid == wid)
         g_drag_wid = 0;
     if (g_ctl_wid == wid)
@@ -1044,6 +1065,8 @@ static void wm_on_shield_activated_locked(void) {
     g_resize_wid = 0;
     g_hover_traffic_wid = 0;
     g_hover_traffic_part = 0;
+    g_pressed_traffic_wid = 0;
+    g_pressed_traffic_part = 0;
     wm_clear_grab_locked();
     memset(&g_ptr_transitions, 0, sizeof(g_ptr_transitions));
 }
@@ -1484,6 +1507,8 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count) 
             out[n].menubar_extra = g_wins[i].menubar_extra;
             out[n].traffic_hover = (g_wins[i].wid == g_hover_traffic_wid) ? 1 : 0;
             out[n].hover_button = (g_wins[i].wid == g_hover_traffic_wid) ? g_hover_traffic_part : 0;
+            out[n].pressed_button =
+                (g_wins[i].wid == g_pressed_traffic_wid) ? g_pressed_traffic_part : 0;
             out[n].backdrop_material = g_wins[i].backdrop_material;
             out[n].backdrop_appearance = g_wins[i].backdrop_appearance;
             out[n].backdrop_blur_radius = g_wins[i].backdrop_blur_radius;
@@ -2599,6 +2624,13 @@ static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
             strncpy(rep.active_title, g_active_title_override, CA_TITLE_MAX - 1);
         else
             strncpy(rep.active_title, "Desktop", CA_TITLE_MAX - 1);
+        rep.hover_button =
+            (s != NULL) ? ((s->wid == g_hover_traffic_wid) ? (uint32_t)g_hover_traffic_part : 0u)
+                        : (uint32_t)g_hover_traffic_part;
+        rep.pressed_button =
+            (s != NULL)
+                ? ((s->wid == g_pressed_traffic_wid) ? (uint32_t)g_pressed_traffic_part : 0u)
+                : (uint32_t)g_pressed_traffic_part;
     }
     pthread_mutex_unlock(&g_wlock);
 
@@ -3150,6 +3182,8 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         g_resize_wid = 0;
         g_hover_traffic_wid = 0;
         g_hover_traffic_part = 0;
+        g_pressed_traffic_wid = 0;
+        g_pressed_traffic_part = 0;
         wm_clear_grab_locked();
         memset(&g_ptr_transitions, 0, sizeof(g_ptr_transitions));
         for (int i = 0; i < MAX_WIN; i++) {
@@ -4031,6 +4065,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         int throttle_delivery = 0;
         struct sconn *close_notify_conn = NULL;
         pid_t close_term_pid = 0;
+        int tb_h = ca_render_server_get_titlebar_height();
+        int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
         struct swin *active_shield = wm_active_shield_locked();
         if (active_shield != NULL) {
             focus_conn = active_shield->conn;
@@ -4042,14 +4078,22 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                     g_shield_blocked_events++;
                 g_drag_wid = 0;
                 g_resize_wid = 0;
+                g_pressed_traffic_wid = 0;
+                g_pressed_traffic_part = 0;
                 wm_clear_grab_locked();
             } else if (left_up) {
                 g_drag_wid = 0;
                 g_resize_wid = 0;
+                g_pressed_traffic_wid = 0;
+                g_pressed_traffic_part = 0;
                 wm_clear_grab_locked();
             }
         } else if (left_down) {
             g_ctl_wid = 0;
+            uint32_t old_pw = g_pressed_traffic_wid;
+            int old_pp = g_pressed_traffic_part;
+            g_pressed_traffic_wid = 0;
+            g_pressed_traffic_part = 0;
             if (ny >= ca_render_server_get_menubar_height()) {
                 int part = 0;
                 struct swin *hit = wm_hit_test_locked(nx, ny, &part);
@@ -4064,6 +4108,25 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                                                   .level = hit->level,
                                                   .onscreen = 1,
                                                   .titled = (uint32_t)hit->titled};
+                    int raw_btn = (int)sls_wm_part_to_control_button(part);
+                    if (raw_btn != 0) {
+                        g_pressed_traffic_wid = hit->wid;
+                        g_pressed_traffic_part = raw_btn;
+                        if (g_hover_traffic_wid != hit->wid || g_hover_traffic_part != raw_btn) {
+                            struct swin *oh =
+                                g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
+                            mark_win_controls_dirty_locked(oh, tb_h, smul);
+                            g_hover_traffic_wid = hit->wid;
+                            g_hover_traffic_part = raw_btn;
+                        }
+                    }
+                    if (old_pw != g_pressed_traffic_wid || old_pp != g_pressed_traffic_part) {
+                        struct swin *op = old_pw ? swin_find(old_pw) : NULL;
+                        mark_win_controls_dirty_locked(op, tb_h, smul);
+                        if (raw_btn != 0)
+                            mark_win_controls_dirty_locked(hit, tb_h, smul);
+                        dirty = 1;
+                    }
                     /* App-drawn Close/Zoom belong to the app: it gets this click from hidd and
                      * may veto, prompt to save, or quit. Minimize stays here because AppKit's
                      * miniaturize: does not reach the server. */
@@ -4282,6 +4345,46 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 wm_clear_grab_locked();
                 suppress_delivery = 1;
             }
+            if (g_pressed_traffic_wid != 0) {
+                int hpart = 0;
+                int mb_h = ca_render_server_get_menubar_height();
+                struct swin *hhit = (ny >= mb_h) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
+                int over_same =
+                    (hhit != NULL && hhit->wid == g_pressed_traffic_wid &&
+                     (int)sls_wm_part_to_control_button(hpart) == g_pressed_traffic_part);
+                uint32_t new_hover = over_same ? g_pressed_traffic_wid : 0u;
+                int new_part = over_same ? g_pressed_traffic_part : 0;
+                if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
+                    struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
+                    mark_win_controls_dirty_locked(oh, tb_h, smul);
+                    g_hover_traffic_wid = new_hover;
+                    g_hover_traffic_part = new_part;
+                    if (new_hover != 0)
+                        mark_win_controls_dirty_locked(hhit, tb_h, smul);
+                    dirty = 1;
+                }
+            }
+        } else if (left_now && g_ctl_wid != 0) {
+            suppress_delivery = 1;
+            if (g_pressed_traffic_wid != 0) {
+                int hpart = 0;
+                int mb_h = ca_render_server_get_menubar_height();
+                struct swin *hhit = (ny >= mb_h) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
+                int over_same =
+                    (hhit != NULL && hhit->wid == g_pressed_traffic_wid &&
+                     (int)sls_wm_part_to_control_button(hpart) == g_pressed_traffic_part);
+                uint32_t new_hover = over_same ? g_pressed_traffic_wid : 0u;
+                int new_part = over_same ? g_pressed_traffic_part : 0;
+                if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
+                    struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
+                    mark_win_controls_dirty_locked(oh, tb_h, smul);
+                    g_hover_traffic_wid = new_hover;
+                    g_hover_traffic_part = new_part;
+                    if (new_hover != 0)
+                        mark_win_controls_dirty_locked(hhit, tb_h, smul);
+                    dirty = 1;
+                }
+            }
         } else if (left_up && g_ctl_wid != 0) {
             int part = 0;
             struct swin *hit = wm_hit_test_locked(nx, ny, &part);
@@ -4346,6 +4449,29 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 }
             }
             g_ctl_wid = 0;
+            if (g_pressed_traffic_wid != 0) {
+                struct swin *op = swin_find(g_pressed_traffic_wid);
+                mark_win_controls_dirty_locked(op, tb_h, smul);
+                g_pressed_traffic_wid = 0;
+                g_pressed_traffic_part = 0;
+                dirty = 1;
+            }
+            { /* Recompute live hover immediately after control release. */
+                int mb_h = ca_render_server_get_menubar_height();
+                int hpart = 0;
+                struct swin *hhit = (ny >= mb_h) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
+                int new_part = (hhit != NULL) ? (int)sls_wm_part_to_control_button(hpart) : 0;
+                uint32_t new_hover = (new_part != 0) ? hhit->wid : 0u;
+                if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
+                    struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
+                    mark_win_controls_dirty_locked(oh, tb_h, smul);
+                    g_hover_traffic_wid = new_hover;
+                    g_hover_traffic_part = new_part;
+                    if (new_hover != 0)
+                        mark_win_controls_dirty_locked(hhit, tb_h, smul);
+                    dirty = 1;
+                }
+            }
         } else if (left_up) {
             int was_wm_drag = (g_drag_wid != 0);
             int was_wm_resize = (g_resize_wid != 0);
@@ -4382,36 +4508,44 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 exclusive_delivery = 1;
             }
             wm_clear_grab_locked();
+            if (g_pressed_traffic_wid != 0) {
+                struct swin *op = swin_find(g_pressed_traffic_wid);
+                mark_win_controls_dirty_locked(op, tb_h, smul);
+                g_pressed_traffic_wid = 0;
+                g_pressed_traffic_part = 0;
+                dirty = 1;
+            }
+            { /* Recompute live hover immediately after button release. */
+                int mb_h = ca_render_server_get_menubar_height();
+                int hpart = 0;
+                struct swin *hhit = (ny >= mb_h) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
+                int new_part = (hhit != NULL) ? (int)sls_wm_part_to_control_button(hpart) : 0;
+                uint32_t new_hover = (new_part != 0) ? hhit->wid : 0u;
+                if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
+                    struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
+                    mark_win_controls_dirty_locked(oh, tb_h, smul);
+                    g_hover_traffic_wid = new_hover;
+                    g_hover_traffic_part = new_part;
+                    if (new_hover != 0)
+                        mark_win_controls_dirty_locked(hhit, tb_h, smul);
+                    dirty = 1;
+                }
+            }
         } else if (!left_now) {
             if (g_grab_wid != 0 || g_grab_conn != NULL)
                 wm_clear_grab_locked();
             int mb_h = ca_render_server_get_menubar_height();
-            int tb_h = ca_render_server_get_titlebar_height();
-            int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
             int hpart = 0;
             struct swin *hhit = (ny >= mb_h) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
-            uint32_t new_hover =
-                (hhit != NULL &&
-                 (hpart == WM_PART_CLOSE || hpart == WM_PART_MINIMIZE || hpart == WM_PART_ZOOM))
-                    ? hhit->wid
-                    : 0;
-            int new_part = 0;
-            if (new_hover != 0) {
-                if (hpart == WM_PART_CLOSE)
-                    new_part = 1;
-                else if (hpart == WM_PART_MINIMIZE)
-                    new_part = 2;
-                else if (hpart == WM_PART_ZOOM)
-                    new_part = 3;
-            }
+            int new_part = (hhit != NULL) ? (int)sls_wm_part_to_control_button(hpart) : 0;
+            uint32_t new_hover = (new_part != 0) ? hhit->wid : 0u;
             if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
                 struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
-                if (oh != NULL && oh->onscreen && oh->titled)
-                    ca_damage_mark_rect(oh->x, oh->y - tb_h, oh->x + 76 * smul, oh->y);
+                mark_win_controls_dirty_locked(oh, tb_h, smul);
                 g_hover_traffic_wid = new_hover;
                 g_hover_traffic_part = new_part;
-                if (hhit != NULL && hhit->onscreen && hhit->titled && new_hover != 0)
-                    ca_damage_mark_rect(hhit->x, hhit->y - tb_h, hhit->x + 76 * smul, hhit->y);
+                if (new_hover != 0)
+                    mark_win_controls_dirty_locked(hhit, tb_h, smul);
                 dirty = 1;
             }
             uint32_t new_shape = CA_CURSOR_ARROW;

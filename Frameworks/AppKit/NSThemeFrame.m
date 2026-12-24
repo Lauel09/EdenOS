@@ -75,6 +75,7 @@ static void _drawHarmonyWindowControl(O2Context *ctx,
                                       CGRect rect,
                                       int kind, /* 0=close, 1=minimize, 2=zoom */
                                       BOOL hovered,
+                                      BOOL pressed,
                                       BOOL keyWindow,
                                       CUIHarmonyThemeFamily family,
                                       CUIHarmonyAppearance appCode,
@@ -91,6 +92,11 @@ static void _drawHarmonyWindowControl(O2Context *ctx,
                                : (kind == 1) ? "windowControlMinimizeHover"
                                              : "windowControlZoomHover";
         CUIHarmonyThemeCopyColor(family, appCode, accent, hoverToken, &fr, &fg, &fb, &fa);
+        if (pressed) {
+            fr *= 0.80;
+            fg *= 0.80;
+            fb *= 0.80;
+        }
         gr = 1.0; gg = 1.0; gb = 1.0; ga = 1.0;
     } else if (keyWindow) {
         CUIHarmonyThemeCopyColor(family, appCode, accent, "windowControlIdleFill", &fr, &fg, &fb, &fa);
@@ -165,6 +171,7 @@ static void _drawHarmonyWindowControl(O2Context *ctx,
 }
 
 static const char kEdenThemeFrameControlHoverKey = 0;
+static const char kEdenThemeFrameControlPressedKey = 0;
 
 -(NSRect)_titleBarRect {
     if ([[self window] styleMask] == NSBorderlessWindowMask)
@@ -172,6 +179,19 @@ static const char kEdenThemeFrameControlHoverKey = 0;
     CGFloat h = NSHeight(_frame);
     CGFloat th = (h < NSWindowTitleHeight) ? h : NSWindowTitleHeight;
     return NSMakeRect(0, h - th, NSWidth(_frame), th);
+}
+
+-(int)_controlButtonAtPoint:(NSPoint)pt {
+    if ([[self window] styleMask] == NSBorderlessWindowMask)
+        return 0;
+    [self _updateWindowControlRects];
+    if (NSPointInRect(pt, _closeButtonRect))
+        return 1;
+    if (NSPointInRect(pt, _miniButtonRect))
+        return 2;
+    if (NSPointInRect(pt, _zoomButtonRect))
+        return 3;
+    return 0;
 }
 
 -(void)viewDidChangeEffectiveAppearance {
@@ -183,13 +203,13 @@ static const char kEdenThemeFrameControlHoverKey = 0;
 
 -(NSView *)hitTest:(NSPoint)point {
     NSNumber *prevObj = objc_getAssociatedObject(self, &kEdenThemeFrameControlHoverKey);
-    BOOL inRect = (prevObj != nil) ? [prevObj boolValue] : NO;
+    int prevHover = (prevObj != nil) ? [prevObj intValue] : 0;
 
     pointer = point;
-    BOOL nowInRect = NSPointInRect(pointer, controls);
-    if (nowInRect != inRect) {
+    int hoverBtn = [self _controlButtonAtPoint:pointer];
+    if (hoverBtn != prevHover) {
         objc_setAssociatedObject(self, &kEdenThemeFrameControlHoverKey,
-                                 [NSNumber numberWithBool:nowInRect],
+                                 [NSNumber numberWithInt:hoverBtn],
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSRect titleRect = [self _titleBarRect];
         if (!NSIsEmptyRect(titleRect))
@@ -325,13 +345,18 @@ static const char kEdenThemeFrameControlHoverKey = 0;
                           HM_CSD_CONTROL_SIZE_PT);
 
     BOOL keyWin = [window isKeyWindow];
+    NSNumber *pressedObj = objc_getAssociatedObject(self, &kEdenThemeFrameControlPressedKey);
+    int pressedBtn = (pressedObj != nil) ? [pressedObj intValue] : 0;
     BOOL closeHover = NSPointInRect(pointer, _closeButtonRect);
     BOOL miniHover  = NSPointInRect(pointer, _miniButtonRect);
     BOOL zoomHover  = NSPointInRect(pointer, _zoomButtonRect);
 
-    _drawHarmonyWindowControl(_context, _closeButtonRect, 0, closeHover, keyWin, family, appCode, accent);
-    _drawHarmonyWindowControl(_context, _miniButtonRect,  1, miniHover,  keyWin, family, appCode, accent);
-    _drawHarmonyWindowControl(_context, _zoomButtonRect,  2, zoomHover,  keyWin, family, appCode, accent);
+    _drawHarmonyWindowControl(_context, _closeButtonRect, 0, closeHover,
+                              pressedBtn == 1 && closeHover, keyWin, family, appCode, accent);
+    _drawHarmonyWindowControl(_context, _miniButtonRect,  1, miniHover,
+                              pressedBtn == 2 && miniHover, keyWin, family, appCode, accent);
+    _drawHarmonyWindowControl(_context, _zoomButtonRect,  2, zoomHover,
+                              pressedBtn == 3 && zoomHover, keyWin, family, appCode, accent);
 
     NSString *t = [[self window] title];
     if(t != nil && [t length] > 0) {
@@ -421,13 +446,44 @@ static const char kEdenThemeFrameControlHoverKey = 0;
     NSPoint pos = [event locationInWindow];
 
     _pressedPoint = pos;
-    if(NSPointInRect(pos, _closeButtonRect) || NSPointInRect(pos, _miniButtonRect) ||
-       NSPointInRect(pos, _zoomButtonRect))
+    int hitBtn = [self _controlButtonAtPoint:pos];
+    if (hitBtn != 0) {
+        pointer = pos;
+        objc_setAssociatedObject(self, &kEdenThemeFrameControlHoverKey,
+                                 [NSNumber numberWithInt:hitBtn],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, &kEdenThemeFrameControlPressedKey,
+                                 [NSNumber numberWithInt:hitBtn],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSRect titleRect = [self _titleBarRect];
+        if (!NSIsEmptyRect(titleRect))
+            [self setNeedsDisplayInRect:titleRect];
         return; // the controls act on release, see mouseUp:
+    }
     if(pos.y > (NSMaxY(_frame) - top)) // in titlebar?
         [[self window] requestMove:event];
     else if([[self window] isMovableByWindowBackground])
         [[self window] requestMove:event];
+}
+
+-(void)mouseDragged:(NSEvent *)event {
+    NSNumber *pressedObj = objc_getAssociatedObject(self, &kEdenThemeFrameControlPressedKey);
+    int pressedBtn = (pressedObj != nil) ? [pressedObj intValue] : 0;
+    if (pressedBtn == 0)
+        return;
+    NSPoint pos = [event locationInWindow];
+    pointer = pos;
+    int hoverBtn = [self _controlButtonAtPoint:pos];
+    NSNumber *prevObj = objc_getAssociatedObject(self, &kEdenThemeFrameControlHoverKey);
+    int prevHover = (prevObj != nil) ? [prevObj intValue] : 0;
+    if (hoverBtn != prevHover) {
+        objc_setAssociatedObject(self, &kEdenThemeFrameControlHoverKey,
+                                 [NSNumber numberWithInt:hoverBtn],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSRect titleRect = [self _titleBarRect];
+        if (!NSIsEmptyRect(titleRect))
+            [self setNeedsDisplayInRect:titleRect];
+    }
 }
 
 /* Acting on press would hide this window while the button is still down, and the
@@ -435,6 +491,23 @@ static const char kEdenThemeFrameControlHoverKey = 0;
 -(void)mouseUp:(NSEvent *)event {
     [self _updateWindowControlRects];
     NSPoint pos = [event locationInWindow];
+    NSNumber *pressedObj = objc_getAssociatedObject(self, &kEdenThemeFrameControlPressedKey);
+    int prevPressed = (pressedObj != nil) ? [pressedObj intValue] : 0;
+    NSNumber *hoverObj = objc_getAssociatedObject(self, &kEdenThemeFrameControlHoverKey);
+    int prevHover = (hoverObj != nil) ? [hoverObj intValue] : 0;
+    pointer = pos;
+    int hoverBtn = [self _controlButtonAtPoint:pos];
+    if (prevPressed != 0 || hoverBtn != prevHover) {
+        objc_setAssociatedObject(self, &kEdenThemeFrameControlPressedKey,
+                                 [NSNumber numberWithInt:0],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, &kEdenThemeFrameControlHoverKey,
+                                 [NSNumber numberWithInt:hoverBtn],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSRect titleRect = [self _titleBarRect];
+        if (!NSIsEmptyRect(titleRect))
+            [self setNeedsDisplayInRect:titleRect];
+    }
 
     if(NSPointInRect(_pressedPoint, _closeButtonRect) && NSPointInRect(pos, _closeButtonRect))
         [[self window] performClose:self];
