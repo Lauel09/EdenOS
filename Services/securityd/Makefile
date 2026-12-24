@@ -2,27 +2,26 @@
 # Build and stage /usr/libexec/securityd and com.apple.securityd.plist for arm64 or amd64.
 
 ARCH ?= arm64
+BUILD_ROOT ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(CURDIR)/../../../build))
 ifeq ($(ARCH),arm64)
+  ARCH_TAG := arm64
   TARGET_ARCH := arm64
   TARGET_TRIPLE := arm64-apple-macos14.0
-  SYSROOT_DIR := $(abspath $(CURDIR)/../../../build/sysroot-arm64)
-  OBJ_DIR := $(abspath $(CURDIR)/../../../build/obj/securityd-arm64)
 else ifeq ($(ARCH),amd64)
+  ARCH_TAG := amd64
   TARGET_ARCH := x86_64
   TARGET_TRIPLE := x86_64-apple-macos14.0
-  SYSROOT_DIR := $(abspath $(CURDIR)/../../../build/sysroot-amd64)
-  OBJ_DIR := $(abspath $(CURDIR)/../../../build/obj/securityd-amd64)
 else ifeq ($(ARCH),x86_64)
+  ARCH_TAG := amd64
   TARGET_ARCH := x86_64
   TARGET_TRIPLE := x86_64-apple-macos14.0
-  SYSROOT_DIR := $(abspath $(CURDIR)/../../../build/sysroot-amd64)
-  OBJ_DIR := $(abspath $(CURDIR)/../../../build/obj/securityd-amd64)
 else
   $(error Unsupported ARCH=$(ARCH); use arm64 or amd64)
 endif
+SYSROOT_DIR ?= $(if $(EDEN_SYSROOT),$(EDEN_SYSROOT),$(BUILD_ROOT)/sysroot-$(ARCH_TAG))
+OBJ_DIR ?= $(BUILD_ROOT)/obj/securityd-$(ARCH_TAG)
 
 HOST_OS := $(shell uname -s)
-BUILD_ROOT := $(abspath $(CURDIR)/../../../build)
 TC_BIN := $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 ifeq ($(HOST_OS),Darwin)
   SDKROOT ?= $(shell xcrun --show-sdk-path)

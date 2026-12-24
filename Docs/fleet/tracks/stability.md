@@ -28,6 +28,7 @@ Removes the boot failure, returns the nightly test suite to green and makes a cl
 | 3l | `STAB-2l` | Test/harness: nightly runs share mutable `../build/sysroot-arm64`, causing 38 transient `verify-bin` / `ATS.framework` ENOENT failures during concurrent builds | Snapshot `sysroot-arm64` via `slot-sysroot.sh` before nightly runs and clean `/tmp` between gates to prevent HFS+ `ENOSPC` | OPEN |
 | 4 | `P1-LIVE-71` | A fresh clone does not build the desktop | Add the missing sources, generate the missing objects and remove the circular dependency | WAITING (current work on `main`) |
 | 5 | `STAB-3` | No long-run test of the complete desktop | Add a one-hour run that checks crashes, memory growth and zombie processes | OPEN |
+| 6 | `BUILD-AUDIT-515` | Build-system & clean-clone portability audit (1-in-10) | Audit last 25 commits + build wiring for hardcoded paths / literal sysroots, fix highest-value findings, and add reusable portability gate | READY FOR REVIEW |
 
 ## Out of scope
 - Desktop defects listed in "Refine the desktop"
@@ -155,3 +156,19 @@ One entry for each ticket: commit, test log before the change, test log after it
   - **Evidence logs (slice 3):**
     - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-504-s3-before.log`
     - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-504-s3-after.log`
+
+### `BUILD-AUDIT-515` — Build-system & clean-clone portability audit (`READY FOR REVIEW`)
+- **Date / Branch:** 2026-12-24, branch `track/stability` (uncommitted per slot rules).
+- **Scope audited:** Last 25 commits (`git log -n 25 --stat`, verifying wiring of `build-swift-overlays.sh`, `build-swift-foundation-overlay.sh`, `build-swift-appkit-overlay.sh`, `build-developertoolssupport.sh`, and recent `STAB-2a`/`2b`/`2c` & `P1-LIVE-71` gates), full `python3 tools/macbuild-audit.py` + `--host-portability`, and repo-wide scans for hardcoded `/Users/`|`/home/`|`/opt/homebrew`|`/usr/local/opt` and literal `sysroot-arm64`|`sysroot-amd64`.
+- **Findings fixed (12 findings across 6 files):**
+  1. `BSD/share/terminfo/Makefile:5-6`: unguarded `/opt/homebrew/opt/ncurses/bin/{tic,infocmp}` replaced with portable `brew --prefix ncurses` / `PATH` / `/usr/bin` lookup.
+  2. `Frameworks/AudioToolbox/CMakeLists.txt:23,27`: literal `${CMAKE_SOURCE_DIR}/../build/sysroot-{amd64,arm64}` replaced with `EDEN_BUILD_DIR` + `EDEN_SYSROOT` parameterization.
+  3. `Services/securityd/Makefile:8,13,18,25`: non-overridable `:=` literal `sysroot-{arm64,amd64}` and `BUILD_ROOT` replaced with `EDEN_BUILD_DIR` + `EDEN_SYSROOT` overrides.
+  4. `tools/tests/lib/gate-common.sh:20,85,125,132`: unguarded `export PATH="/opt/homebrew/bin:..."` replaced with directory-guarded `PATH` loop; `GATE_BUILD`/`GATE_COORD`/`GATE_LOCK` honor `EDEN_BUILD_DIR`/`EDEN_COORD_DIR`/`EDEN_BUILDLOCK`; `GATE_REQUIRE_TC=0` allows clean-clone host-only gates without pre-built toolchain; `EDEN_SYSROOT` parameterized via `sysroot-${EDEN_ARCH}` + `GATE_SYSROOT_*`.
+  5. `tools/tests/HB-APP-coteditor-swift-appkit-gate.sh:265` & `tools/tests/HB-APP-coteditor-swift-appkit-3-gate.sh:265`: `_audit_json` used `$GATE_ROOT/../build` bypassing `$GATE_BUILD`; both gates now use `$GATE_BUILD` and honor `EDEN_QEMU_BIN` / `EDEN_EDK2_FD` / `LADDER_FW`.
+- **New reusable gate:** `tools/tests/HB-BUILD-AUDIT-515-portability-gate.sh` (registered as `tier0 | BUILD-AUDIT-515-portability | host` in `tools/tests/regress-manifest.txt`), fails on pre-fix tree (`FINDINGS=12`, `rc=1`) and passes post-fix (`FINDINGS=0`, `rc=0`), including with a nonexistent `EDEN_BUILD_DIR`.
+- **Verification:** `sh -n` PASS on all 4 shell scripts; `bmake -C BSD/share/terminfo` isolated install PASS; `make -C Services/securityd ARCH=arm64` & `ARCH=amd64` PASS; `verify-bin.sh` PASS on `arm64` + `amd64` (0 leaks, 0 AVX) for `securityd` and `AudioToolbox`; `python3 tools/macbuild-audit.py --host-portability` PASS (0 findings); `HB-BUILD-AUDIT-515-portability-gate.sh --host-only` PASS (`0` findings).
+- **Remaining gaps (outside this slice):** Hardcoded `/Users/ariya/eden-os/fleet` / `x86-boot-allowed` in ~20 older `HB-P7-*`/`HB-P8-*` gates, `/Users/ariya/eden-os/EdenOS/SystemLibrary/Fonts/TTF/` in `tools/tests/HB-P8-FONT-3-coretext-harfbuzz-probe.m`, `/Users/ariya/denim/...` in `tools/tests/HB-logd-build.sh`, `/Users/ariya/eden-os/build/denim-tools/host` in `tools/tests/HB-denim-tools-probe.sh`, unguarded `/opt/homebrew` in `tools/tests/F74/F74-build.sh` and `HB-P8-NLP-3-modeld-fm-gate.sh`, and `:=` literal `sysroot-{arm64,amd64}` in `CoreServices/eden-modeld/Makefile`, `BSD/usr.bin/eden-ai-ctl/Makefile`, `Frameworks/FoundationModels/Makefile`, `Libraries/libedentelemetry/Makefile`, `PrivateFrameworks/ktrace/Makefile`, `Libraries/libapfs/Makefile`, `Libraries/libfuse/Makefile`.
+- **Evidence logs:**
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-515-before.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-515-after.log`

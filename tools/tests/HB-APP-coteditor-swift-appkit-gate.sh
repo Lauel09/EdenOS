@@ -85,6 +85,10 @@ fi
 
 find_qemu() {
     _bin="$1"
+    if [ -n "${EDEN_QEMU_BIN:-}" ] && [ -x "$EDEN_QEMU_BIN" ]; then
+        echo "$EDEN_QEMU_BIN"
+        return 0
+    fi
     if command -v "$_bin" >/dev/null 2>&1; then
         command -v "$_bin"
         return 0
@@ -104,6 +108,11 @@ find_qemu() {
 
 find_edk2() {
     _fd="$1"
+    _fw_override="${EDEN_EDK2_FD:-${LADDER_FW:-}}"
+    if [ -n "$_fw_override" ] && [ -f "$_fw_override" ]; then
+        echo "$_fw_override"
+        return 0
+    fi
     _brew_prefix=""
     if command -v brew >/dev/null 2>&1; then
         _brew_prefix=$(brew --prefix 2>/dev/null || true)
@@ -262,7 +271,7 @@ PY
 check_overlay_exports() {
     _arch="$1"
     _overlay="$2"
-    _audit_json="$GATE_ROOT/../build/app-corpus/audit-$_arch/coteditor.json"
+    _audit_json="$GATE_BUILD/app-corpus/audit-$_arch/coteditor.json"
     if [ ! -f "$_audit_json" ]; then
         gate_info "[$_arch] Skipping audit json cross-check (missing $_audit_json)"
         return 0
