@@ -9,6 +9,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/Foundation.h>
 
 #import <AppKit/NSAccessibility.h>
+#import <AppKit/NSAccessibilityCustomRotor.h>
+#import <AppKit/NSAccessibilityCustomRotorItemResult.h>
+#import <AppKit/NSAccessibilityCustomRotorSearchParameters.h>
 #import <AppKit/NSActionCell.h>
 #import <AppKit/NSAffineTransform.h>
 #import <AppKit/NSAlert.h>

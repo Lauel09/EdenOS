@@ -15,6 +15,9 @@ SRCS = \
     CoreData_/NSPersistentDocument.m \
     CoreData_/_NSManagedProxy.m \
     NSAccessibility.m \
+    NSAccessibilityCustomRotor.m \
+    NSAccessibilityCustomRotorItemResult.m \
+    NSAccessibilityCustomRotorSearchParameters.m \
     NSAccessibilityServer.m \
     NSActionCell.m \
     NSAffineTransform.m \
@@ -337,6 +340,9 @@ HEADERS = \
     CoreData_/NSPersistentDocument.h \
     CoreData_/_NSManagedProxy.h \
     NSAccessibility.h \
+    NSAccessibilityCustomRotor.h \
+    NSAccessibilityCustomRotorItemResult.h \
+    NSAccessibilityCustomRotorSearchParameters.h \
     NSAccessibilityServer.h \
     NSActionCell.h \
     NSAffineTransform.h \
