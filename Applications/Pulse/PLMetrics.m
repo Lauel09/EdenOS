@@ -118,6 +118,10 @@ static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
     NSMutableDictionary<NSNumber *, NSNumber *> *_prevProcCpuNs;
     uint64_t _prevProcSampleWallNs;
     mach_port_t _hostPort;
+    uint32_t _cachedCpuCoreCount;
+    uint64_t _cachedMemSize;
+    uint64_t _cachedPageSize;
+    time_t _cachedBootTimeSec;
 }
 @end
 
@@ -144,6 +148,10 @@ static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
         _prevProcCpuNs = [NSMutableDictionary dictionary];
         _prevProcSampleWallNs = 0;
         _hostPort = mach_host_self();
+        _cachedCpuCoreCount = 0;
+        _cachedMemSize = 0;
+        _cachedPageSize = 0;
+        _cachedBootTimeSec = 0;
     }
     return self;
 }
@@ -174,15 +182,18 @@ static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
 }
 
 - (void)_collectCPUInto:(PLSystemSnapshot *)snap {
-    int ncpu = 0;
-    size_t ncpuLen = sizeof(ncpu);
-    if (sysctlbyname("hw.logicalcpu", &ncpu, &ncpuLen, NULL, 0) != 0 || ncpu <= 0) {
-        ncpuLen = sizeof(ncpu);
-        if (sysctlbyname("hw.ncpu", &ncpu, &ncpuLen, NULL, 0) != 0 || ncpu <= 0) {
-            ncpu = 1;
+    if (_cachedCpuCoreCount == 0) {
+        int ncpu = 0;
+        size_t ncpuLen = sizeof(ncpu);
+        if (sysctlbyname("hw.logicalcpu", &ncpu, &ncpuLen, NULL, 0) != 0 || ncpu <= 0) {
+            ncpuLen = sizeof(ncpu);
+            if (sysctlbyname("hw.ncpu", &ncpu, &ncpuLen, NULL, 0) != 0 || ncpu <= 0) {
+                ncpu = 1;
+            }
         }
+        _cachedCpuCoreCount = (uint32_t)ncpu;
     }
-    snap.cpuCoreCount = (uint32_t)ncpu;
+    snap.cpuCoreCount = _cachedCpuCoreCount;
 
 #if defined(__aarch64__) || defined(__arm64__)
     snap.cpuArchName = @"arm64";
@@ -270,19 +281,26 @@ static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
 }
 
 - (void)_collectMemoryInto:(PLSystemSnapshot *)snap {
-    uint64_t memsize = 0;
-    size_t memLen = sizeof(memsize);
-    if (sysctlbyname("hw.memsize", &memsize, &memLen, NULL, 0) != 0 || memsize == 0) {
-        return;
+    if (_cachedMemSize == 0) {
+        uint64_t memsize = 0;
+        size_t memLen = sizeof(memsize);
+        if (sysctlbyname("hw.memsize", &memsize, &memLen, NULL, 0) != 0 || memsize == 0) {
+            return;
+        }
+        _cachedMemSize = memsize;
     }
+    uint64_t memsize = _cachedMemSize;
 
     if (_hostPort == MACH_PORT_NULL) {
         return;
     }
 
-    vm_size_t pageSize = 0;
-    if (host_page_size(_hostPort, &pageSize) != KERN_SUCCESS || pageSize == 0) {
-        pageSize = (vm_size_t)getpagesize();
+    if (_cachedPageSize == 0) {
+        vm_size_t pageSize = 0;
+        if (host_page_size(_hostPort, &pageSize) != KERN_SUCCESS || pageSize == 0) {
+            pageSize = (vm_size_t)getpagesize();
+        }
+        _cachedPageSize = (uint64_t)pageSize;
     }
 
     vm_statistics64_data_t vmStats;
@@ -293,7 +311,7 @@ static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
         return;
     }
 
-    uint64_t ps = (uint64_t)pageSize;
+    uint64_t ps = _cachedPageSize;
     snap.memTotalBytes = memsize;
     snap.memActiveBytes = (uint64_t)vmStats.active_count * ps;
     snap.memWiredBytes = (uint64_t)vmStats.wire_count * ps;
@@ -486,6 +504,19 @@ static NSString *PLProcessStateString(char pstat) {
 
     free(procs);
     snap.processes = list;
+    snap.processCount = list.count;
+}
+
+- (void)_collectProcessCountInto:(PLSystemSnapshot *)snap {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t bufSize = 0;
+    if (sysctl(mib, 4, NULL, &bufSize, NULL, 0) != 0 || bufSize == 0) {
+        snap.processCount = 0;
+        snap.processes = @[];
+        return;
+    }
+    snap.processCount = (NSUInteger)(bufSize / sizeof(struct kinfo_proc));
+    snap.processes = @[];
 }
 
 - (void)_collectDiskAndUptimeInto:(PLSystemSnapshot *)snap {
@@ -501,14 +532,19 @@ static NSString *PLProcessStateString(char pstat) {
         snap.diskOK = (total > 0);
     }
 
-    struct timeval boottime;
-    memset(&boottime, 0, sizeof(boottime));
-    size_t btLen = sizeof(boottime);
-    if (sysctlbyname("kern.boottime", &boottime, &btLen, NULL, 0) == 0 && boottime.tv_sec > 0) {
+    if (_cachedBootTimeSec <= 0) {
+        struct timeval boottime;
+        memset(&boottime, 0, sizeof(boottime));
+        size_t btLen = sizeof(boottime);
+        if (sysctlbyname("kern.boottime", &boottime, &btLen, NULL, 0) == 0 && boottime.tv_sec > 0) {
+            _cachedBootTimeSec = boottime.tv_sec;
+        }
+    }
+    if (_cachedBootTimeSec > 0) {
         struct timeval now;
         gettimeofday(&now, NULL);
-        if (now.tv_sec >= boottime.tv_sec) {
-            snap.uptimeSeconds = (uint64_t)(now.tv_sec - boottime.tv_sec);
+        if (now.tv_sec >= _cachedBootTimeSec) {
+            snap.uptimeSeconds = (uint64_t)(now.tv_sec - _cachedBootTimeSec);
             snap.uptimeOK = YES;
         }
     }
@@ -521,13 +557,21 @@ static NSString *PLProcessStateString(char pstat) {
     }
 }
 
-- (PLSystemSnapshot *)collectSnapshot {
+- (PLSystemSnapshot *)collectSnapshotWithProcessDetails:(BOOL)includeProcessDetails {
     PLSystemSnapshot *snap = [[PLSystemSnapshot alloc] init];
     [self _collectCPUInto:snap];
     [self _collectMemoryInto:snap];
-    [self _collectProcessesInto:snap];
+    if (includeProcessDetails) {
+        [self _collectProcessesInto:snap];
+    } else {
+        [self _collectProcessCountInto:snap];
+    }
     [self _collectDiskAndUptimeInto:snap];
     return snap;
+}
+
+- (PLSystemSnapshot *)collectSnapshot {
+    return [self collectSnapshotWithProcessDetails:YES];
 }
 
 + (BOOL)terminateProcessWithPID:(pid_t)pid error:(NSString **)outError {
@@ -573,8 +617,10 @@ static NSString *PLProcessStateString(char pstat) {
         return [NSString
             stringWithFormat:@"%lluh %llum", (unsigned long long)hours, (unsigned long long)mins];
     }
-    return [NSString stringWithFormat:@"%llum %llus", (unsigned long long)mins,
-                                      (unsigned long long)(seconds % 60)];
+    if (mins > 0) {
+        return [NSString stringWithFormat:@"%llum", (unsigned long long)mins];
+    }
+    return @"< 1m";
 }
 
 @end

@@ -44,11 +44,13 @@
 @property (nonatomic, assign) double loadAvg5;
 @property (nonatomic, assign) double loadAvg15;
 
+@property (nonatomic, assign) NSUInteger processCount;
 @property (nonatomic, copy) NSArray<PLProcessInfo *> *processes;
 @end
 
 @interface PLMetricsCollector : NSObject
 - (PLSystemSnapshot *)collectSnapshot;
+- (PLSystemSnapshot *)collectSnapshotWithProcessDetails:(BOOL)includeProcessDetails;
 + (BOOL)terminateProcessWithPID:(pid_t)pid error:(NSString **)outError;
 + (NSString *)formatBytes:(uint64_t)bytes;
 + (NSString *)formatUptime:(uint64_t)seconds;

@@ -8,15 +8,105 @@
 typedef struct pl_idle_state {
     bool deferred_refresh;
     uint64_t skipped_redraws;
+    uint64_t skipped_unchanged_redraws;
     uint64_t performed_redraws;
 } pl_idle_state_t;
+
+typedef struct pl_overview_visual_key {
+    bool valid;
+    int32_t cpu_total_tenths;
+    int32_t cpu_user_tenths;
+    int32_t cpu_sys_tenths;
+    uint64_t mem_used_mb;
+    uint64_t mem_active_mb;
+    uint64_t mem_wired_mb;
+    uint64_t mem_compressed_mb;
+    uint64_t disk_used_mb;
+    uint64_t uptime_minutes;
+    uint32_t process_count;
+    int32_t load1_hundredths;
+} pl_overview_visual_key_t;
 
 static inline void pl_idle_state_init(pl_idle_state_t *st) {
     if (!st)
         return;
     st->deferred_refresh = false;
     st->skipped_redraws = 0;
+    st->skipped_unchanged_redraws = 0;
     st->performed_redraws = 0;
+}
+
+static inline void pl_overview_visual_key_init(pl_overview_visual_key_t *key) {
+    if (!key)
+        return;
+    key->valid = false;
+    key->cpu_total_tenths = 0;
+    key->cpu_user_tenths = 0;
+    key->cpu_sys_tenths = 0;
+    key->mem_used_mb = 0;
+    key->mem_active_mb = 0;
+    key->mem_wired_mb = 0;
+    key->mem_compressed_mb = 0;
+    key->disk_used_mb = 0;
+    key->uptime_minutes = 0;
+    key->process_count = 0;
+    key->load1_hundredths = 0;
+}
+
+static inline int32_t pl_abs_i32_diff(int32_t a, int32_t b) {
+    int64_t d = (int64_t)a - (int64_t)b;
+    return (int32_t)(d < 0 ? -d : d);
+}
+
+static inline uint64_t pl_abs_u64_diff(uint64_t a, uint64_t b) {
+    return (a >= b) ? (a - b) : (b - a);
+}
+
+/* Periodic timer ticks must not issue synchronous SLSGetWindowBounds IPC or
+ * poll cfprefsd; window/tab/theme events and explicit force refreshes handle those. */
+static inline bool pl_idle_should_sync_window_on_sample(bool force_refresh) {
+    return force_refresh;
+}
+
+static inline bool pl_idle_should_poll_theme_on_sample(bool force_refresh) {
+    return force_refresh;
+}
+
+/* Overview tab only renders process count; skip per-PID proc_pidinfo/rusage
+ * enumeration on periodic ticks while Processes tab is hidden. */
+static inline bool pl_idle_should_collect_process_details(int active_tab, bool force_refresh) {
+    return force_refresh || (active_tab == 1);
+}
+
+/* Decide whether the Overview dashboard has visually meaningful changes worth
+ * triggering a full view redraw and SkyLight window flush. */
+static inline bool pl_overview_visual_needs_redraw(const pl_overview_visual_key_t *prev,
+                                                   const pl_overview_visual_key_t *cur) {
+    if (!prev || !cur || !prev->valid || !cur->valid)
+        return true;
+    if (pl_abs_i32_diff(prev->cpu_total_tenths, cur->cpu_total_tenths) >= 20)
+        return true;
+    if (pl_abs_i32_diff(prev->cpu_user_tenths, cur->cpu_user_tenths) >= 20)
+        return true;
+    if (pl_abs_i32_diff(prev->cpu_sys_tenths, cur->cpu_sys_tenths) >= 20)
+        return true;
+    if (pl_abs_u64_diff(prev->mem_used_mb, cur->mem_used_mb) >= 4u)
+        return true;
+    if (pl_abs_u64_diff(prev->mem_active_mb, cur->mem_active_mb) >= 4u)
+        return true;
+    if (pl_abs_u64_diff(prev->mem_wired_mb, cur->mem_wired_mb) >= 4u)
+        return true;
+    if (pl_abs_u64_diff(prev->mem_compressed_mb, cur->mem_compressed_mb) >= 4u)
+        return true;
+    if (pl_abs_u64_diff(prev->disk_used_mb, cur->disk_used_mb) >= 4u)
+        return true;
+    if (prev->uptime_minutes != cur->uptime_minutes)
+        return true;
+    if (prev->process_count != cur->process_count)
+        return true;
+    if (pl_abs_i32_diff(prev->load1_hundredths, cur->load1_hundredths) >= 25)
+        return true;
+    return false;
 }
 
 static inline bool pl_idle_window_is_drawable(bool has_window, bool is_visible,

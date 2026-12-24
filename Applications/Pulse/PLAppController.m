@@ -70,6 +70,7 @@ static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
 
 static NSString *sPLTestGlobalPrefsPath = nil;
 static BOOL sPLCachedThemeValid = NO;
+static BOOL sPLCachedPrefsMissing = NO;
 static BOOL sPLCachedThemeDark = NO;
 static time_t sPLCachedPrefsMtime = 0;
 static off_t sPLCachedPrefsSize = -1;
@@ -80,6 +81,7 @@ static ino_t sPLCachedPrefsIno = 0;
 + (void)setTestGlobalPrefsPath:(NSString *)path {
     sPLTestGlobalPrefsPath = [path copy];
     sPLCachedThemeValid = NO;
+    sPLCachedPrefsMissing = NO;
 }
 
 + (BOOL)systemIsDarkMode {
@@ -104,10 +106,16 @@ static ino_t sPLCachedPrefsIno = 0;
             ? [home stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"]
             : nil;
     struct stat st;
+    memset(&st, 0, sizeof(st));
     BOOL haveStat = (gpPath.length > 0 && stat(gpPath.fileSystemRepresentation, &st) == 0);
-    if (!force && sPLCachedThemeValid && haveStat && st.st_mtime == sPLCachedPrefsMtime &&
-        st.st_size == sPLCachedPrefsSize && st.st_ino == sPLCachedPrefsIno) {
-        return sPLCachedThemeDark;
+    if (!force && sPLCachedThemeValid) {
+        if (haveStat && !sPLCachedPrefsMissing && st.st_mtime == sPLCachedPrefsMtime &&
+            st.st_size == sPLCachedPrefsSize && st.st_ino == sPLCachedPrefsIno) {
+            return sPLCachedThemeDark;
+        }
+        if (!haveStat && sPLCachedPrefsMissing) {
+            return sPLCachedThemeDark;
+        }
     }
     CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
@@ -149,6 +157,11 @@ static ino_t sPLCachedPrefsIno = 0;
         sPLCachedPrefsMtime = st.st_mtime;
         sPLCachedPrefsSize = st.st_size;
         sPLCachedPrefsIno = st.st_ino;
+        sPLCachedPrefsMissing = NO;
+        sPLCachedThemeDark = isDark;
+        sPLCachedThemeValid = YES;
+    } else {
+        sPLCachedPrefsMissing = YES;
         sPLCachedThemeDark = isDark;
         sPLCachedThemeValid = YES;
     }
@@ -461,7 +474,7 @@ static ino_t sPLCachedPrefsIno = 0;
 
     /* 4. System & Processes Card */
     [self _drawCardFrame:sysRect title:@"System & Processes"];
-    NSUInteger procCount = s ? s.processes.count : 0;
+    NSUInteger procCount = s ? ((s.processCount > 0) ? s.processCount : s.processes.count) : 0;
     NSString *sysBig = [NSString stringWithFormat:@"%lu Processes", (unsigned long)procCount];
     [sysBig drawAtPoint:NSMakePoint(sysRect.origin.x + HM_SPACING_LG_PT, NSMaxY(sysRect) - 72.0)
          withAttributes:bigAttrs];
@@ -704,6 +717,8 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     int _harmonyNotifyToken;
     atomic_bool _themeRefreshPending;
     pl_idle_state_t _idleState;
+    pl_overview_visual_key_t _lastOverviewKey;
+    NSString *_lastSubtitle;
     BOOL _inResizeSync;
 }
 @property (nonatomic, strong) PLMetricsCollector *collector;
@@ -743,6 +758,8 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
         _harmonyNotifyToken = -1;
         atomic_init(&_themeRefreshPending, false);
         pl_idle_state_init(&_idleState);
+        pl_overview_visual_key_init(&_lastOverviewKey);
+        _lastSubtitle = nil;
         _inResizeSync = NO;
         _collector = [[PLMetricsCollector alloc] init];
         _cpuHistory = [NSMutableArray arrayWithCapacity:kPLHistoryCapacity];
@@ -1138,6 +1155,7 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
         [clip setBackgroundColor:t.cardBg];
     }
     self.processListView.theme = t;
+    _lastOverviewKey.valid = false;
     [self _presentWindowImmediately];
 }
 
@@ -1328,6 +1346,27 @@ typedef CGFloat (*PLScreenHeightImp)(id, SEL);
     return YES;
 }
 
+- (pl_overview_visual_key_t)_visualKeyForSnapshot:(PLSystemSnapshot *)snap {
+    pl_overview_visual_key_t key;
+    pl_overview_visual_key_init(&key);
+    if (!snap)
+        return key;
+    NSUInteger procCount = (snap.processCount > 0) ? snap.processCount : snap.processes.count;
+    key.valid = true;
+    key.cpu_total_tenths = (int32_t)llround(snap.cpuTotalPercent * 10.0);
+    key.cpu_user_tenths = (int32_t)llround(snap.cpuUserPercent * 10.0);
+    key.cpu_sys_tenths = (int32_t)llround(snap.cpuSystemPercent * 10.0);
+    key.mem_used_mb = snap.memUsedBytes / (1024ULL * 1024ULL);
+    key.mem_active_mb = snap.memActiveBytes / (1024ULL * 1024ULL);
+    key.mem_wired_mb = snap.memWiredBytes / (1024ULL * 1024ULL);
+    key.mem_compressed_mb = snap.memCompressedBytes / (1024ULL * 1024ULL);
+    key.disk_used_mb = snap.diskUsedBytes / (1024ULL * 1024ULL);
+    key.uptime_minutes = snap.uptimeSeconds / 60ULL;
+    key.process_count = (uint32_t)procCount;
+    key.load1_hundredths = (int32_t)llround(snap.loadAvg1 * 100.0);
+    return key;
+}
+
 - (void)_sampleAndUpdateUIForce:(BOOL)force {
     @autoreleasepool {
         BOOL hasWin = (self.window != nil);
@@ -1336,9 +1375,14 @@ typedef CGFloat (*PLScreenHeightImp)(id, SEL);
         if (!pl_idle_should_redraw_on_sample(&_idleState, hasWin, visible, mini, force)) {
             return;
         }
-        [self _syncWindowSizeFromSkyLightIfNeeded];
-        [self _refreshThemeFromSystem];
-        PLSystemSnapshot *snap = [self.collector collectSnapshot];
+        if (pl_idle_should_sync_window_on_sample(force)) {
+            [self _syncWindowSizeFromSkyLightIfNeeded];
+        }
+        if (pl_idle_should_poll_theme_on_sample(force)) {
+            [self _refreshThemeFromSystem];
+        }
+        BOOL needProcs = pl_idle_should_collect_process_details((int)self.activeTab, force);
+        PLSystemSnapshot *snap = [self.collector collectSnapshotWithProcessDetails:needProcs];
         self.latestSnapshot = snap;
 
         [self.cpuHistory addObject:@(snap.cpuTotalPercent)];
@@ -1346,19 +1390,30 @@ typedef CGFloat (*PLScreenHeightImp)(id, SEL);
             [self.cpuHistory removeObjectAtIndex:0];
         }
 
-        [self.subtitleLabel
-            setStringValue:[NSString stringWithFormat:@"Uptime: %@  ·  %u cores  ·  %lu processes",
-                                                      [PLMetricsCollector
-                                                          formatUptime:snap.uptimeSeconds],
-                                                      snap.cpuCoreCount,
-                                                      (unsigned long)snap.processes.count]];
-        [self.headerView setNeedsDisplayInRect:[self.subtitleLabel frame]];
+        NSUInteger procCount = (snap.processCount > 0) ? snap.processCount : snap.processes.count;
+        NSString *newSubtitle =
+            [NSString stringWithFormat:@"Uptime: %@  ·  %u cores  ·  %lu processes",
+                                       [PLMetricsCollector formatUptime:snap.uptimeSeconds],
+                                       snap.cpuCoreCount, (unsigned long)procCount];
+        if (force || !_lastSubtitle || ![newSubtitle isEqualToString:_lastSubtitle]) {
+            _lastSubtitle = [newSubtitle copy];
+            [self.subtitleLabel setStringValue:newSubtitle];
+            [self.headerView setNeedsDisplayInRect:[self.subtitleLabel frame]];
+        }
 
-        self.overviewView.snapshot = snap;
-        self.overviewView.cpuHistory = self.cpuHistory;
         if (self.activeTab == 0) {
-            [self.overviewView setNeedsDisplay:YES];
+            pl_overview_visual_key_t curKey = [self _visualKeyForSnapshot:snap];
+            if (force || pl_overview_visual_needs_redraw(&_lastOverviewKey, &curKey)) {
+                _lastOverviewKey = curKey;
+                self.overviewView.snapshot = snap;
+                self.overviewView.cpuHistory = self.cpuHistory;
+                [self.overviewView setNeedsDisplay:YES];
+            } else {
+                _idleState.skipped_unchanged_redraws++;
+            }
         } else {
+            self.overviewView.snapshot = snap;
+            self.overviewView.cpuHistory = self.cpuHistory;
             [self _reloadProcessList];
         }
     }
@@ -1381,12 +1436,16 @@ typedef CGFloat (*PLScreenHeightImp)(id, SEL);
             [content addSubview:self.overviewView];
         }
         [self.overviewView setHidden:NO];
+        _lastOverviewKey.valid = false;
     } else {
         [self.overviewView removeFromSuperview];
         if (content && [self.processesContainer superview] != content) {
             [content addSubview:self.processesContainer];
         }
         [self.processesContainer setHidden:NO];
+        if (!self.latestSnapshot || self.latestSnapshot.processes.count == 0) {
+            self.latestSnapshot = [self.collector collectSnapshotWithProcessDetails:YES];
+        }
     }
     [self _layoutSubviews];
     if (self.activeTab == 1) {
