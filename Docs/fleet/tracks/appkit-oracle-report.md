@@ -60,6 +60,26 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Accessibility custom chooser value classes (slice 9j)
+
+- `appkit_nsaccessibilitycustomchooseritemresult_test.m` (9 checks) — init
+  stores targetElement and targetRange (same NSValue identity), description
+  defaults nil, sets and snapshot-copies descriptionOverride, replaces
+  targetRange, clears descriptionOverride with nil, and is an NSObject.
+- `appkit_nsaccessibilitycustomchoosersearchpredicate_test.m` (8 checks) —
+  currentItem and filterText default nil, direction defaults Previous(0), sets
+  direction, snapshot-copies filterText, stores currentItem, clears filterText
+  with nil.
+
+The host SDK headers omit both classes, but the runtime AppKit classes exist
+and respond to these selectors. The test files declare the missing interfaces
+only when our header include guard is not defined, so host clang compiles them
+against host AppKit while guest probes use the exported EdenOS headers. The
+search direction enum is defined in our header; the oracle checks its measured
+default and setter values numerically. Host log:
+`../build/evidence/appkit-2-accessibility-chooser-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-accessibility-chooser-arm64.log`.
+
 ## Accessibility custom rotor classes (slice 9i)
 
 - `appkit_nsaccessibilitycustomrotor_test.m` (13 checks) — label initializer
