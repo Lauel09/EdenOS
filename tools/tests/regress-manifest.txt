@@ -333,4 +333,5 @@ tier1 | APP-VSCODIUM-5-cfurl-bridge | arm64 | sh tools/tests/HB-APP-vscodium-5-c
 tier1 | APP-COTEDITOR-5-qos | arm64 | sh tools/tests/HB-APP-coteditor-5-qos-gate.sh --arch {ARCH}
 tier1 | APP-VLC-13-capinsets | arm64 | sh tools/tests/HB-APP-vlc-13-capinsets-gate.sh --arch {ARCH}
 tier1 | APP-VLC-14-gstate-restore | arm64 | sh tools/tests/HB-APP-vlc-14-gstate-restore-gate.sh --arch {ARCH}
+tier1 | APP-FIREFOX-9-appmodal | arm64 | sh tools/tests/HB-APP-firefox-9-appmodal-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-6-nsscreen | arm64 | sh tools/tests/HB-APP-vscodium-6-nsscreen-gate.sh --arch {ARCH}
