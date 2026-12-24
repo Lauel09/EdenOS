@@ -597,7 +597,7 @@ build_arch() {
             -install_name /usr/lib/swift/libswiftAppKit.dylib \
             -current_version 2685.10.108 -compatibility_version 1.0.0 \
             -Wl,-adhoc_codesign \
-            -Wl,-reexport_library,"$appkit_fw" \
+            "$appkit_fw" \
             "$objdir/AppKit.o" "$objdir/appkit_force_load.o" \
             "$swift_sys/libswiftCore.dylib" \
             "$objdir/libswiftObjectiveC.dylib" \
@@ -618,7 +618,7 @@ build_arch() {
             -install_name /usr/lib/swift/libswiftAppKit.dylib \
             -current_version 2685.10.108 -compatibility_version 1.0.0 \
             -Wl,-adhoc_codesign \
-            -Wl,-reexport_library,"$appkit_fw" \
+            "$appkit_fw" \
             "$objdir/AppKit.o" "$objdir/appkit_force_load.o" \
             "$swift_sys/libswiftCore.dylib" \
             "$objdir/libswiftObjectiveC.dylib" \
