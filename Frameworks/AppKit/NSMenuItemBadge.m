@@ -1,0 +1,96 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* NSMenuItemBadge implementation. */
+#import "NSMenuItemBadge.h"
+
+@implementation NSMenuItemBadge {
+    NSInteger _itemCount;
+    NSMenuItemBadgeType _type;
+    NSString *_customStringValue;
+}
+
+- (instancetype)initWithCount:(NSInteger)itemCount {
+    return [self initWithCount:itemCount type:NSMenuItemBadgeTypeNone];
+}
+
+- (instancetype)initWithCount:(NSInteger)itemCount type:(NSMenuItemBadgeType)type {
+    self = [super init];
+    if (self != nil) {
+        _itemCount = itemCount;
+        _type = type;
+    }
+    return self;
+}
+
+- (instancetype)initWithString:(NSString *)string {
+    self = [super init];
+    if (self != nil) {
+        _itemCount = 0;
+        _type = NSMenuItemBadgeTypeNone;
+        _customStringValue = [string copy];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_customStringValue release];
+    [super dealloc];
+}
+
++ (instancetype)updatesWithCount:(NSInteger)itemCount {
+    return [[[self alloc] initWithCount:itemCount
+                                   type:NSMenuItemBadgeTypeUpdates] autorelease];
+}
+
++ (instancetype)newItemsWithCount:(NSInteger)itemCount {
+    return [[[self alloc] initWithCount:itemCount
+                                   type:NSMenuItemBadgeTypeNewItems] autorelease];
+}
+
++ (instancetype)alertsWithCount:(NSInteger)itemCount {
+    return [[[self alloc] initWithCount:itemCount
+                                   type:NSMenuItemBadgeTypeAlerts] autorelease];
+}
+
+- (NSInteger)itemCount {
+    return _itemCount;
+}
+
+- (NSMenuItemBadgeType)type {
+    return _type;
+}
+
+- (NSString *)stringValue {
+    if (_customStringValue != nil)
+        return _customStringValue;
+    if (_itemCount == 0)
+        return nil;
+    switch (_type) {
+    case NSMenuItemBadgeTypeUpdates:
+        return _itemCount == 1 ? @"1 update"
+                               : [NSString stringWithFormat:@"%ld updates", (long)_itemCount];
+    case NSMenuItemBadgeTypeNewItems:
+        return _itemCount == 1 ? @"1 new"
+                               : [NSString stringWithFormat:@"%ld new", (long)_itemCount];
+    case NSMenuItemBadgeTypeAlerts:
+        return _itemCount == 1 ? @"1 alert"
+                               : [NSString stringWithFormat:@"%ld alerts", (long)_itemCount];
+    case NSMenuItemBadgeTypeNone:
+    default:
+        return [NSString stringWithFormat:@"%ld", (long)_itemCount];
+    }
+}
+
+- (BOOL)isEmpty {
+    return _customStringValue.length == 0 && _itemCount == 0;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    NSMenuItemBadge *copy = [[[self class] alloc] initWithCount:_itemCount type:_type];
+    if (_customStringValue != nil) {
+        [copy->_customStringValue release];
+        copy->_customStringValue = [_customStringValue copy];
+    }
+    return copy;
+}
+
+@end

@@ -140,6 +140,7 @@ SRCS = \
     NSLevelIndicatorCell.m \
     NSMatrix.m \
     NSMeasurementUnit.m \
+    NSMenuItemBadge.m \
     NSMenu.subproj/NSMenu.m \
     NSMenu.subproj/NSMenuItem.m \
     NSMenu.subproj/NSMenuView.m \
@@ -155,6 +156,7 @@ SRCS = \
     NSOpenGL/NSOpenGLView.m \
     NSOpenPanel.m \
     NSOutlineView.m \
+    NSPDFInfo.m \
     NSPDFImageRep.m \
     NSPageLayout.m \
     NSPanGestureRecognizer.m \
@@ -163,6 +165,7 @@ SRCS = \
     NSPasteboard.m \
     NSPathCell.m \
     NSPathComponentCell.m \
+    NSPathControlItem.m \
     NSPathControl.m \
     NSPoofAnimation.m \
     NSPopover.m \
@@ -227,6 +230,7 @@ SRCS = \
     NSTableRowView.m \
     NSTableHeaderCell.m \
     NSTableHeaderView.m \
+    NSTableViewRowAction.m \
     NSTableView.m \
     NSText.m \
     NSTextAttachment.m \
@@ -446,6 +450,7 @@ HEADERS = \
     NSMatrix.h \
     NSLevelIndicatorCell.h \
     NSMeasurementUnit.h \
+    NSMenuItemBadge.h \
     NSMenu.subproj/NSMenu.h \
     NSMenu.subproj/NSMenuItem.h \
     NSMenuToolbarItem.h \
@@ -460,6 +465,7 @@ HEADERS = \
     NSOpenGL/NSOpenGLView.h \
     NSOpenPanel.h \
     NSOutlineView.h \
+    NSPDFInfo.h \
     NSPDFImageRep.h \
     NSPageLayout.h \
     NSPanGestureRecognizer.h \
@@ -468,6 +474,7 @@ HEADERS = \
     NSPasteboard.h \
     NSPathCell.h \
     NSPathComponentCell.h \
+    NSPathControlItem.h \
     NSPathControl.h \
     NSPoofAnimation.h \
     NSPopover.h \
@@ -534,6 +541,7 @@ HEADERS = \
     NSTableRowView.h \
     NSTableHeaderCell.h \
     NSTableHeaderView.h \
+    NSTableViewRowAction.h \
     NSTableView.h \
     NSText.h \
     NSTextAttachment.h \
