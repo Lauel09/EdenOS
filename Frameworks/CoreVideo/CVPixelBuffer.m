@@ -21,6 +21,8 @@ const CFStringRef kCVPixelBufferCGBitmapContextCompatibilityKey = CFSTR("CGBitma
 const CFStringRef kCVPixelBufferMetalCompatibilityKey = CFSTR("MetalCompatibility");
 const CFStringRef kCVPixelBufferOpenGLCompatibilityKey = CFSTR("OpenGLCompatibility");
 const CFStringRef kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey = CFSTR("IOSurfaceOpenGLTextureCompatibility");
+const CFStringRef kCVPixelBufferIOSurfaceOpenGLFBOCompatibilityKey = CFSTR("IOSurfaceOpenGLFBOCompatibility");
+const CFStringRef kCVPixelBufferIOSurfaceCoreAnimationCompatibilityKey = CFSTR("IOSurfaceCoreAnimationCompatibility");
 
 typedef void (*CVPoolRecycleFn)(void *poolState, IOSurfaceRef surface, void *heapBuf, size_t dataSize);
 
@@ -317,7 +319,7 @@ CVReturn CVPixelBufferCreateWithBytes(CFAllocatorRef allocator, size_t width, si
     *pixelBufferOut = NULL;
     const CVFormatInfo *fi = format_info(pixelFormatType);
     if (!fi) return kCVReturnInvalidPixelFormat;
-    if (width == 0 || height == 0 || !baseAddress || bytesPerRow < width * (size_t)fi->bpp)
+    if (width == 0 || height == 0 || !baseAddress || bytesPerRow == 0)
         return kCVReturnInvalidArgument;
     CVPixelBufferStorage *pb = cvAlloc();
     if (!pb) return kCVReturnAllocationFailed;
@@ -424,6 +426,7 @@ CVReturn CVPixelBufferLockBaseAddress(CVPixelBufferRef pixelBuffer, CVPixelBuffe
                 pthread_mutex_unlock(&pb->lock);
                 return kCVReturnError;
             }
+            pb->baseAddress = IOSurfaceGetBaseAddress(pb->iosurface);
         }
     }
     pb->lockCount++;
@@ -436,13 +439,15 @@ CVReturn CVPixelBufferUnlockBaseAddress(CVPixelBufferRef pixelBuffer, CVPixelBuf
     if (!pixelBuffer) return kCVReturnInvalidArgument;
     CVPixelBufferStorage *pb = (CVPixelBufferStorage *)pixelBuffer;
     pthread_mutex_lock(&pb->lock);
-    if (pb->lockCount > 0) {
-        pb->lockCount--;
-        if (pb->lockCount == 0 && pb->iosurface) {
-            uint32_t seed = 0;
-            IOSurfaceLockOptions o = (pb->lockFlags & kCVPixelBufferLock_ReadOnly) ? kIOSurfaceLockReadOnly : 0;
-            IOSurfaceUnlock(pb->iosurface, o, &seed);
-        }
+    if (pb->lockCount <= 0) {
+        pthread_mutex_unlock(&pb->lock);
+        return kCVReturnError;
+    }
+    pb->lockCount--;
+    if (pb->lockCount == 0 && pb->iosurface) {
+        uint32_t seed = 0;
+        IOSurfaceLockOptions o = (pb->lockFlags & kCVPixelBufferLock_ReadOnly) ? kIOSurfaceLockReadOnly : 0;
+        IOSurfaceUnlock(pb->iosurface, o, &seed);
     }
     pthread_mutex_unlock(&pb->lock);
     return kCVReturnSuccess;

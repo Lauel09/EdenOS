@@ -10,8 +10,8 @@
 
 const CFStringRef kCVPixelBufferPoolMinimumBufferCountKey = CFSTR("MinimumBufferCount");
 const CFStringRef kCVPixelBufferPoolMaximumBufferAgeKey = CFSTR("MaximumBufferAge");
-const CFStringRef kCVPixelBufferPoolAllocationThresholdKey = CFSTR("AllocationThreshold");
-const CFStringRef kCVPixelBufferPoolFreeBufferNotification = CFSTR("CVPixelBufferPoolFreeBufferNotification");
+const CFStringRef kCVPixelBufferPoolAllocationThresholdKey = CFSTR("BufferPoolAllocationThreshold");
+const CFStringRef kCVPixelBufferPoolFreeBufferNotification = CFSTR("BufferPoolFreeBufferNotification");
 
 /* Internal hooks implemented in CVPixelBuffer.m */
 typedef void (*CVPoolRecycleFn)(void *poolState, IOSurfaceRef surface, void *heapBuf, size_t dataSize);

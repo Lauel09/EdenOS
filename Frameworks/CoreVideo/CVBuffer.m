@@ -5,13 +5,13 @@
 #import "CVBufferInternal.h"
 #import <CoreVideo/CVImageBuffer.h>
 
-const CFStringRef kCVBufferPropagatedAttachmentsKey = CFSTR("CVBufferPropagatedAttachments");
-const CFStringRef kCVBufferNonPropagatedAttachmentsKey = CFSTR("CVBufferNonPropagatedAttachments");
-const CFStringRef kCVBufferMovieTimeKey = CFSTR("CVBufferMovieTime");
-const CFStringRef kCVBufferTimeValueKey = CFSTR("CVBufferTimeValue");
-const CFStringRef kCVBufferTimeScaleKey = CFSTR("CVBufferTimeScale");
+const CFStringRef kCVBufferPropagatedAttachmentsKey = CFSTR("PropagatedAttachments");
+const CFStringRef kCVBufferNonPropagatedAttachmentsKey = CFSTR("NonPropagatedAttachments");
+const CFStringRef kCVBufferMovieTimeKey = CFSTR("QTMovieTime");
+const CFStringRef kCVBufferTimeValueKey = CFSTR("TimeValue");
+const CFStringRef kCVBufferTimeScaleKey = CFSTR("TimeScale");
 
-const CFStringRef kCVImageBufferCGColorSpaceKey = CFSTR("CVImageBufferCGColorSpace");
+const CFStringRef kCVImageBufferCGColorSpaceKey = CFSTR("CGColorSpace");
 const CFStringRef kCVImageBufferYCbCrMatrixKey = CFSTR("CVImageBufferYCbCrMatrix");
 const CFStringRef kCVImageBufferYCbCrMatrix_ITU_R_601_4 = CFSTR("ITU_R_601_4");
 const CFStringRef kCVImageBufferYCbCrMatrix_ITU_R_709_2 = CFSTR("ITU_R_709_2");
@@ -52,6 +52,11 @@ const CFStringRef kCVImageBufferChromaSubsamplingKey = CFSTR("CVImageBufferChrom
 const CFStringRef kCVImageBufferPixelAspectRatioKey = CFSTR("CVPixelAspectRatio");
 const CFStringRef kCVImageBufferPixelAspectRatioHorizontalSpacingKey = CFSTR("HorizontalSpacing");
 const CFStringRef kCVImageBufferPixelAspectRatioVerticalSpacingKey = CFSTR("VerticalSpacing");
+const CFStringRef kCVImageBufferCleanApertureKey = CFSTR("CVCleanAperture");
+const CFStringRef kCVImageBufferCleanApertureWidthKey = CFSTR("Width");
+const CFStringRef kCVImageBufferCleanApertureHeightKey = CFSTR("Height");
+const CFStringRef kCVImageBufferCleanApertureHorizontalOffsetKey = CFSTR("HorizontalOffset");
+const CFStringRef kCVImageBufferCleanApertureVerticalOffsetKey = CFSTR("VerticalOffset");
 const CFStringRef kCVImageBufferContentLightLevelInfoKey = CFSTR("ContentLightLevelInfo");
 const CFStringRef kCVImageBufferMasteringDisplayColorVolumeKey = CFSTR("MasteringDisplayColorVolume");
 const CFStringRef kCVImageBufferAmbientViewingEnvironmentKey = CFSTR("AmbientViewingEnvironment");
@@ -60,10 +65,20 @@ const CFStringRef kCVImageBufferGammaLevelKey = CFSTR("CVImageBufferGammaLevel")
 CFMutableDictionaryRef CVAttachmentsForMode(CVBufferRef b, CVAttachmentMode mode, int create) {
     CVBufferStorage *s = CVStorage(b);
     int idx = mode == kCVAttachmentMode_ShouldPropagate ? 1 : 0;
-    if (!s->attachments[idx] && create)
-        s->attachments[idx] = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+    if (!s->attachments[idx] && create) {
+        s->attachments[idx] = CFDictionaryCreateMutable(
+            kCFAllocatorDefault, 0,
             &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    }
     return s->attachments[idx];
+}
+
+static void cvRemoveFromOppositeMode(CVBufferRef buffer, CFStringRef key, CVAttachmentMode mode) {
+    CVBufferStorage *s = CVStorage(buffer);
+    int opp = (mode == kCVAttachmentMode_ShouldPropagate) ? 0 : 1;
+    if (s->attachments[opp]) {
+        CFDictionaryRemoveValue(s->attachments[opp], key);
+    }
 }
 
 CVBufferRef CVBufferRetain(CVBufferRef buffer) {
@@ -78,10 +93,14 @@ void CVBufferRelease(CVBufferRef buffer) {
 
 void CVBufferSetAttachment(CVBufferRef buffer, CFStringRef key, CFTypeRef value, CVAttachmentMode mode) {
     if (!buffer || !key) return;
+    if (!value) {
+        CVBufferRemoveAttachment(buffer, key);
+        return;
+    }
+    cvRemoveFromOppositeMode(buffer, key, mode);
     CFMutableDictionaryRef d = CVAttachmentsForMode(buffer, mode, 1);
     if (!d) return;
-    if (value) CFDictionarySetValue(d, key, value);
-    else CVBufferRemoveAttachment(buffer, key);
+    CFDictionarySetValue(d, key, value);
 }
 
 CFTypeRef CVBufferGetAttachment(CVBufferRef buffer, CFStringRef key, CVAttachmentMode *mode) {
@@ -114,7 +133,7 @@ void CVBufferRemoveAllAttachments(CVBufferRef buffer) {
 
 CFDictionaryRef CVBufferGetAttachments(CVBufferRef buffer, CVAttachmentMode mode) {
     if (!buffer) return NULL;
-    return CVAttachmentsForMode(buffer, mode, 0);
+    return CVAttachmentsForMode(buffer, mode, 1);
 }
 
 void CVBufferSetAttachments(CVBufferRef buffer, CFDictionaryRef attachments, CVAttachmentMode mode) {
@@ -127,7 +146,10 @@ void CVBufferSetAttachments(CVBufferRef buffer, CFDictionaryRef attachments, CVA
     const void **vals = malloc(sizeof(void *) * (size_t)n);
     if (!keys || !vals) { free(keys); free(vals); return; }
     CFDictionaryGetKeysAndValues(attachments, keys, vals);
-    for (CFIndex i = 0; i < n; i++) CFDictionarySetValue(d, keys[i], vals[i]);
+    for (CFIndex i = 0; i < n; i++) {
+        cvRemoveFromOppositeMode(buffer, (CFStringRef)keys[i], mode);
+        CFDictionarySetValue(d, keys[i], vals[i]);
+    }
     free(keys);
     free(vals);
 }
@@ -159,9 +181,19 @@ void CVBufferPropagateAttachments(CVBufferRef source, CVBufferRef destination) {
     const void **vals = malloc(sizeof(void *) * (size_t)n);
     if (!keys || !vals) { free(keys); free(vals); return; }
     CFDictionaryGetKeysAndValues(src, keys, vals);
-    for (CFIndex i = 0; i < n; i++) CFDictionarySetValue(dst, keys[i], vals[i]);
+    for (CFIndex i = 0; i < n; i++) {
+        cvRemoveFromOppositeMode(destination, (CFStringRef)keys[i], kCVAttachmentMode_ShouldPropagate);
+        CFDictionarySetValue(dst, keys[i], vals[i]);
+    }
     free(keys);
     free(vals);
+}
+
+static int cvDictGetDouble(CFDictionaryRef d, CFStringRef key, double *out) {
+    if (!d || !key || !out) return 0;
+    CFTypeRef v = CFDictionaryGetValue(d, key);
+    if (!v || CFGetTypeID(v) != CFNumberGetTypeID()) return 0;
+    return CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, out) ? 1 : 0;
 }
 
 CGSize CVImageBufferGetEncodedSize(CVImageBufferRef imageBuffer) {
@@ -172,16 +204,49 @@ CGSize CVImageBufferGetEncodedSize(CVImageBufferRef imageBuffer) {
     return s;
 }
 
-CGSize CVImageBufferGetDisplaySize(CVImageBufferRef imageBuffer) {
-    return CVImageBufferGetEncodedSize(imageBuffer);
-}
-
 CGRect CVImageBufferGetCleanRect(CVImageBufferRef imageBuffer) {
     CGRect r = {{0, 0}, {0, 0}};
     if (!imageBuffer) return r;
-    r.size.width = CVStorage(imageBuffer)->width;
-    r.size.height = CVStorage(imageBuffer)->height;
+    double encW = (double)CVStorage(imageBuffer)->width;
+    double encH = (double)CVStorage(imageBuffer)->height;
+    r.size.width = encW;
+    r.size.height = encH;
+
+    CFTypeRef clapObj = CVBufferGetAttachment(imageBuffer, kCVImageBufferCleanApertureKey, NULL);
+    if (clapObj && CFGetTypeID(clapObj) == CFDictionaryGetTypeID()) {
+        CFDictionaryRef clap = (CFDictionaryRef)clapObj;
+        double cw = 0.0, ch = 0.0, cho = 0.0, cvo = 0.0;
+        if (cvDictGetDouble(clap, kCVImageBufferCleanApertureWidthKey, &cw) &&
+            cvDictGetDouble(clap, kCVImageBufferCleanApertureHeightKey, &ch) &&
+            cw > 0.0 && ch > 0.0) {
+            (void)cvDictGetDouble(clap, kCVImageBufferCleanApertureHorizontalOffsetKey, &cho);
+            (void)cvDictGetDouble(clap, kCVImageBufferCleanApertureVerticalOffsetKey, &cvo);
+            r.origin.x = (encW - cw) * 0.5 + cho;
+            r.origin.y = (encH - ch) * 0.5 - cvo;
+            r.size.width = cw;
+            r.size.height = ch;
+        }
+    }
     return r;
+}
+
+CGSize CVImageBufferGetDisplaySize(CVImageBufferRef imageBuffer) {
+    CGSize s = {0, 0};
+    if (!imageBuffer) return s;
+    CGRect clean = CVImageBufferGetCleanRect(imageBuffer);
+    s = clean.size;
+
+    CFTypeRef parObj = CVBufferGetAttachment(imageBuffer, kCVImageBufferPixelAspectRatioKey, NULL);
+    if (parObj && CFGetTypeID(parObj) == CFDictionaryGetTypeID()) {
+        CFDictionaryRef par = (CFDictionaryRef)parObj;
+        double h = 0.0, v = 0.0;
+        if (cvDictGetDouble(par, kCVImageBufferPixelAspectRatioHorizontalSpacingKey, &h) &&
+            cvDictGetDouble(par, kCVImageBufferPixelAspectRatioVerticalSpacingKey, &v) &&
+            h > 0.0 && v > 0.0) {
+            s.width = s.width * (h / v);
+        }
+    }
+    return s;
 }
 
 Boolean CVImageBufferIsFlipped(CVImageBufferRef imageBuffer) {
