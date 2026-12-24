@@ -1,9 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# P1-LIVE-41: Verify EdenAHCIPort AHCI 1.3.1 port-engine ordering, ARM64/x86
-# DMA/MMIO memory barriers, ISR PORT_IS_TFES latching, release/acquire disk
-# readiness publication, dual-arch binary hygiene, and consecutive headless
-# AHCI root-disk cold boots (5x arm64 HVF + 1x amd64 TCG by default) with
+# P1-LIVE-41: Verify EdenAHCIPort AHCI 1.3.1 port-engine ordering, per-port
+# slot-0 command serialization across IOLockSleepDeadline (ASan/UBSan host
+# unit test), ARM64/x86 DMA/MMIO memory barriers, ISR PORT_IS_TFES latching,
+# release/acquire disk readiness publication, dual-arch binary hygiene, and
+# consecutive headless AHCI root-disk cold boots (20x arm64 HVF by default
+# with eden-desktop.sh's exact -smp 2 + GPU/HID/HDA/net device set) with
 # 0 "cannot mount root" / "errno = 19" / panics / corpses.
 #
 # Usage: sh tools/tests/unittests/kernel/p1_live41_ahci_mountroot_gate.sh [--arch arm64|amd64|both] [--host-only]
@@ -22,11 +24,11 @@ FAILS=0
 gate_pass() { PASSES=$((PASSES + 1)); printf 'PASS: %s\n' "$*"; }
 gate_fail() { FAILS=$((FAILS + 1)); printf 'FAIL: %s\n' "$*" >&2; }
 
-ARM64_BOOTS="${P1_LIVE41_ARM64_BOOTS:-5}"
+ARM64_BOOTS="${P1_LIVE41_ARM64_BOOTS:-20}"
 AMD64_BOOTS="${P1_LIVE41_AMD64_BOOTS:-1}"
 ARM64_TIMEOUT="${P1_LIVE41_ARM64_TIMEOUT:-120}"
 AMD64_TIMEOUT="${P1_LIVE41_AMD64_TIMEOUT:-360}"
-SMP="${P1_LIVE41_SMP:-4}"
+SMP="${P1_LIVE41_SMP:-2}"
 
 QEMU_PREFIX=""
 if command -v brew >/dev/null 2>&1; then
@@ -91,18 +93,20 @@ with open(sys.argv[1], "r+b") as f:
 PY
 }
 
-# --- Phase 1: Static source audit ---
-gate_info "Phase 1: Static source audit (AHCI 1.3.1 ordering, DMA barriers, atomic readiness)"
+# --- Phase 1: Static source audit + host ASan/UBSan serialization test ---
+gate_info "Phase 1: Static source audit (AHCI 1.3.1 ordering, slot-0 serialization, DMA barriers, atomic readiness)"
 AHCI_H="$GATE_ROOT/Kernel/Extensions/EdenAHCIPort/EdenAHCIPort.h"
 AHCI_CPP="$GATE_ROOT/Kernel/Extensions/EdenAHCIPort/EdenAHCIPort.cpp"
+AHCI_SERIAL_H="$GATE_ROOT/Kernel/Extensions/EdenAHCIPort/EdenAHCICmdSerial.h"
 DISK_CPP="$GATE_ROOT/Kernel/Extensions/EdenAHCIPort/EdenAHCIDisk.cpp"
 
-if /usr/bin/python3 - "$AHCI_H" "$AHCI_CPP" "$DISK_CPP" <<'PY'
+if /usr/bin/python3 - "$AHCI_H" "$AHCI_CPP" "$DISK_CPP" "$AHCI_SERIAL_H" <<'PY'
 import re, sys
 
 hdr = open(sys.argv[1], "r", encoding="utf-8").read()
 cpp = open(sys.argv[2], "r", encoding="utf-8").read()
 disk = open(sys.argv[3], "r", encoding="utf-8").read()
+serial_h = open(sys.argv[4], "r", encoding="utf-8").read()
 
 def extract_fn(src, sig):
     m = re.search(sig, src)
@@ -122,17 +126,25 @@ def extract_fn(src, sig):
 errs = []
 
 # 1. Explicit ARM64 DSB SY & x86 fence helpers + acquire load helper in header
-for tok in ("dsb sy", "ahciDmaWriteBarrier", "ahciDmaReadBarrier", "ahciMmioBarrier", "__ATOMIC_ACQUIRE"):
+for tok in ("dsb sy", "ahciDmaWriteBarrier", "ahciDmaReadBarrier", "ahciMmioBarrier", "__ATOMIC_ACQUIRE", "EdenAHCICmdSerial.h"):
     if tok not in hdr:
-        errs.append(f"EdenAHCIPort.h missing required barrier/atomic token: {tok}")
+        errs.append(f"EdenAHCIPort.h missing required barrier/atomic/serial token: {tok}")
+
+# 1b. Per-port cmd_busy loop in EdenAHCICmdSerial.h
+for tok in ("while (st->cmd_busy", "st->cmd_busy = true", "st->cmd_busy = false", "eden_ahci_serial_begin_stop"):
+    if tok not in serial_h:
+        errs.append(f"EdenAHCICmdSerial.h missing required slot-0 serialization token: {tok}")
 
 # 2. identifyDevice() must NOT call resetPort() after rebasePort() (AHCI 1.3.1 10.4.2)
 ident_body = extract_fn(cpp, r"bool\s+EdenAHCIPort::identifyDevice\s*\([^)]*\)")
 if "resetPort(" in ident_body:
     errs.append("identifyDevice() must not issue COMRESET (resetPort) after rebasePort() starts PORT_CMD_ST")
 
-# 3. issueCommand() must emit write barrier before PORT_CI=1U and read barrier before bcopy
+# 3. issueCommand() must serialize slot-0 ownership and emit DMA barriers
 issue_body = extract_fn(cpp, r"bool\s+EdenAHCIPort::issueCommand\s*\([^)]*\)")
+for tok in ("eden_ahci_serial_acquire", "eden_ahci_serial_wait_dma", "eden_ahci_serial_release"):
+    if tok not in issue_body:
+        errs.append(f"issueCommand() missing slot-0 serialization call: {tok}")
 pos_wbar = issue_body.find("ahciDmaWriteBarrier()")
 pos_ci = issue_body.find("portWrite32(portState.port, PORT_CI, 1U)")
 pos_rbar = issue_body.find("ahciDmaReadBarrier()")
@@ -143,6 +155,11 @@ if pos_rbar < 0 or pos_bcopy < 0 or pos_rbar > pos_bcopy:
     errs.append("issueCommand() must emit ahciDmaReadBarrier() before copying dmaBuf to caller")
 if "fPortErrorIS" not in issue_body:
     errs.append("issueCommand() must check latched fPortErrorIS for PORT_IS_TFES")
+
+# 3b. stop() must drain in-flight commands via eden_ahci_serial_begin_stop
+stop_body = extract_fn(cpp, r"void\s+EdenAHCIPort::stop\s*\([^)]*\)")
+if "eden_ahci_serial_begin_stop" not in stop_body:
+    errs.append("stop() must drain in-flight slot-0 commands via eden_ahci_serial_begin_stop")
 
 # 4. interruptOccurred() must latch PORT_IS_TFES atomically before W1C
 isr_body = extract_fn(cpp, r"void\s+EdenAHCIPort::interruptOccurred\s*\([^)]*\)")
@@ -174,9 +191,17 @@ if errs:
     sys.exit(1)
 PY
 then
-    gate_pass "source audit: AHCI 1.3.1 engine ordering, ARM64/x86 DMA barriers, ISR TFES latching, atomic readiness verified"
+    gate_pass "source audit: AHCI 1.3.1 engine ordering, slot-0 serialization, ARM64/x86 DMA barriers, ISR TFES latching, atomic readiness verified"
 else
     gate_fail "source audit failed"
+fi
+
+gate_info "Phase 1b: Host ASan/UBSan slot-0 command serialization concurrency test"
+if sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan \
+    "$GATE_ROOT/tools/tests/unittests/kernel/p1_live41_ahci_cmd_serial_test.c" -- -lpthread; then
+    gate_pass "host ASan/UBSan p1_live41_ahci_cmd_serial_test PASS"
+else
+    gate_fail "host ASan/UBSan p1_live41_ahci_cmd_serial_test FAILED"
 fi
 
 # --- Phase 2: Binary & symbol checks ---
@@ -281,7 +306,8 @@ import os, re, select, subprocess, sys, time
 timeout_s = float(timeout_s)
 
 if arch == "arm64":
-    # EDK2 AArch64 firmware boots EFI from virtio-blk; HFS+ root is on AHCI (disk1s1).
+    # Match eden-desktop.sh's exact arm64 device set (-smp 2, GPU, HID, HDA, net)
+    # while booting EFI from virtio-blk and HFS+ root from AHCI (ahci0.0).
     cmd = [
         qemu_arm64,
         "-M", "virt,gic-version=3,highmem=on",
@@ -296,6 +322,14 @@ if arch == "arm64":
         "-device", "ahci,id=ahci0",
         "-drive", f"if=none,id=root,format=raw,file={hfs_img},file.locking=off",
         "-device", "ide-hd,drive=root,bus=ahci0.0",
+        "-device", "virtio-gpu-pci,xres=1920,yres=1080",
+        "-device", "virtio-keyboard-pci,id=vkbd",
+        "-device", "virtio-tablet-pci,id=vtab",
+        "-audiodev", "none,id=aud0",
+        "-device", "ich9-intel-hda",
+        "-device", "hda-duplex,audiodev=aud0",
+        "-netdev", "user,id=net0",
+        "-device", "virtio-net-pci,netdev=net0",
         "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot", "-serial", "stdio",
     ]
 else:

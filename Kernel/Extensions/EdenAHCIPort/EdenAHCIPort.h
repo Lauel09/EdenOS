@@ -39,6 +39,7 @@
 #include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/pci/IOPCIDevice.h>
 #include "AHCI.h"
+#include "EdenAHCICmdSerial.h"
 
 #define kAssignedAddrKey "assigned-addresses"
 extern void AHCI_Log(const char *fmt, ...);
@@ -81,17 +82,17 @@ private:
         char                       model[41];
         char                       serial[21];
         char                       firmware[9];
+        EdenAHCIPortSerialState    serialState;
     };
 
     IOPCIDevice         * fProvider;
     IOMemoryDescriptor  * fABARDesc;
     IOMemoryMap         * fABARMap;
     volatile uint8_t    * fABAR;
-    IOLock              * fCommandLock;  /* serializes slot-0 commands */
+    IOLock              * fCommandLock;  /* protects per-port serialState.{cmd_busy,stopping} */
     IOWorkLoop          * fWorkLoop;
     IOInterruptEventSource * fInterruptSource;
     bool                  fInterruptsEnabled;  /* false => issueCommand falls back to pure polling */
-    uint32_t              fWaitChannel;        /* IOLockSleep/Wakeup event address, no real content */
     /* One nub per populated SATA port (indexed like fPorts) -- the storage
      * stack (GPT scheme + AppleFileSystemDriver's boot-uuid match) picks the
      * right one; we don't special-case a single "the disk" here. */

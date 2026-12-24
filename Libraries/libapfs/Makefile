@@ -3,14 +3,14 @@
 # Dual-arch isolated build (arm64 + amd64), kernel freestanding check, and host ASan/UBSan tests.
 
 TARGET_ARCH ?= arm64
-ROOT_SOURCE_DIR ?= /Users/ariya/eden-os/EdenOS
-ROOT_BINARY_DIR ?= /Users/ariya/eden-os/build
+ROOT_SOURCE_DIR ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
+ROOT_BINARY_DIR ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(ROOT_SOURCE_DIR)/../build))
 TOOLCHAIN_BIN ?= $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 EDEN_CC = $(TOOLCHAIN_BIN)/clang
 EDEN_AR = $(TOOLCHAIN_BIN)/llvm-ar
 EDEN_LD = $(TOOLCHAIN_BIN)/ld64
 ARM64_SDK = $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-AMD64_SDK = $(ROOT_SOURCE_DIR)/out/amd64-sdk
+AMD64_SDK ?= $(if $(wildcard $(ROOT_SOURCE_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT_SOURCE_DIR)/out/amd64-sdk,$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
 
 ifeq ($(TARGET_ARCH),arm64)
   TRIPLE = aarch64-apple-darwin19
@@ -22,8 +22,8 @@ else
   TRIPLE = x86_64-apple-darwin19
   SYSROOT = $(ROOT_BINARY_DIR)/sysroot-amd64
   SDKROOT = $(AMD64_SDK)
-  ARCH_CFLAGS = -mno-avx -mno-avx2
-  FREESTANDING_ARCH_CFLAGS = -mno-sse -mno-sse2 -mno-avx -mno-avx2
+  ARCH_CFLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma
+  FREESTANDING_ARCH_CFLAGS = -march=penryn -mno-sse -mno-sse2 -mno-avx -mno-avx2 -mno-fma
 endif
 
 OBJDIR = $(ROOT_BINARY_DIR)/obj-$(TARGET_ARCH)/Libraries/libapfs

@@ -2,7 +2,7 @@
 # Makefile for /System/Library/CoreServices/DiskImageMounter.app (arm64 + amd64)
 
 ROOT ?= $(abspath ../..)
-BUILD ?= $(abspath $(ROOT)/../build)
+BUILD ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(ROOT)/../build))
 SYSROOT_ARM64 ?= $(BUILD)/sysroot-arm64
 SYSROOT_AMD64 ?= $(BUILD)/sysroot-amd64
 HOST_OS := $(shell uname -s)
@@ -11,7 +11,7 @@ ifeq ($(HOST_OS),Darwin)
   HOST_SDK ?= $(shell xcrun --sdk macosx --show-sdk-path)
   CC ?= clang
   ARM64_TARGET := -arch arm64 -mmacosx-version-min=11.0
-  AMD64_TARGET := -arch x86_64 -mmacosx-version-min=11.0
+  AMD64_TARGET := -arch x86_64 -march=penryn -mno-avx -mno-avx2 -mno-fma -mmacosx-version-min=11.0
   LD_HOST_FLAGS :=
   LIPO ?= lipo
   OTOOL ?= otool
@@ -19,7 +19,7 @@ else
   HOST_SDK ?= $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
   CC ?= $(TC_BIN)/clang
   ARM64_TARGET := --target=arm64-apple-macos11.0
-  AMD64_TARGET := --target=x86_64-apple-macos11.0
+  AMD64_TARGET := --target=x86_64-apple-macos11.0 -march=penryn -mno-avx -mno-avx2 -mno-fma
   LD_HOST_FLAGS := --ld-path=$(TC_BIN)/ld64
   LIPO ?= $(TC_BIN)/lipo
   OTOOL ?= $(TC_BIN)/otool
