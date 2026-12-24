@@ -56,14 +56,15 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 - Code slots write code and check it without any VM: compile for both arches, `verify-code.sh`, `verify-bin.sh` and a macOS host test, plus a registered `tier1` arm64 gate that the nightly run boots. Their tickets read `CODE DONE, VM CHECK PENDING` until that run is GREEN, then `FIXED, AWAITING USER CHECK` (visible on the desktop) or `CLOSED`. All other slots keep their normal live gates.
 
 ## Tracks (large topics on their own branch, from 2026-12-24)
-A track is one topic (for example "Refine the desktop") on branch `track/<name>`, in its own folder `../tracks/<name>/EdenOS` with its own `../build`. Create it with `sh tools/fleet/track.sh new <name>`. It has one open pull request into `main`. Only the user merges it.
+A track is one topic (for example "Refine the desktop") on branch `track/<name>`, in its own folder `../tracks/<name>/EdenOS` with its own `../build`. Create it with `sh tools/fleet/track.sh new <name>`. It has one open pull request into `main`, which is merged only after review and approval.
 - **One ticket at a time**, in the order of `Docs/fleet/tracks/<name>.md`. The next ticket may start while the last one is in review; a failed review is fixed first.
 - **Test first.** Write the test, show that it fails on the code before the fix, fix the cause, show that it passes. Keep both logs.
-- **The test does what the user does**, with the real program named in the ticket. Stand-in controls and mocks do not count.
+- **The test repeats the real actions**, with the real program named in the ticket. Stand-in controls and mocks do not count.
 - **Use the quickest test that proves it:** a command-line test that runs on the macOS host and in a headless arm64 VM and compares the results. Use a short real-pointer script in that VM only for what a command line cannot show (hover, drag, click targets, drawing).
-- **The full desktop gate is not needed for each commit on a track branch.** `--build-only` and the ticket's own test are enough there. The full gate must pass on the branch, with `main` merged in, before the user is asked to merge.
-- **Another model reviews.** The author never reviews or passes its own work. A ticket reads `READY FOR REVIEW`, then `REVIEW PASSED` or `REVIEW FAILED` with the reasons. Then the user tries it.
+- **The full desktop gate is not needed for each commit on a track branch.** `--build-only` and the ticket's own test are enough there. The full gate must pass on the branch, with `main` merged in, before the pull request is marked ready.
+- **Independent review.** Authors never review or pass their own work. A ticket reads `READY FOR REVIEW`, then `REVIEW PASSED` or `REVIEW FAILED` with the reasons. A manual check on the desktop or the hardware follows.
 - **Stay close to `main`:** merge `origin/main` into the branch at least once a day. Never rebase or force-push it.
+- **Pull requests, commits and track documents are formal and factual:** what is broken, what has to change, what is in and out of scope, how it is tested, and the current status. They carry no tool signatures or attribution lines.
 - Never commit track work to `main`, and never take a ticket that a track owns from outside that track.
 
 ## Desktop UI Rules

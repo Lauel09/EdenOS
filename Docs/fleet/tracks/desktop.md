@@ -1,26 +1,42 @@
 # Track: Refine the desktop
 
-Branch `track/desktop`. Rules: `AGENTS.md`, section "Tracks". Details and exit checks of each ticket: `Docs/fleet/HARD-BLOCKERS.md`.
+Branch `track/desktop`. Rules: `AGENTS.md`, section "Tracks". Tickets with a `P` number are described in `Docs/fleet/HARD-BLOCKERS.md`.
 
-Goal: the desktop feels finished to someone who uses it every day. Take the first ticket that is not done.
+Fixes the window, title bar, Dock and menu defects found in the desktop check of 2026-12-24.
 
-| # | Ticket | What the user sees | Status |
-|---|---|---|---|
-| 1 | `P1-LIVE-72` (with `P1-LIVE-61`, `P2-LIVE-41`) | Small windows squash, letters look bitten, clicks land in the wrong place | OPEN |
-| 2 | `P1-LIVE-60` | Switching to Classic crashes open apps | OPEN |
-| 3 | `P2-LIVE-73` | The wrong title bar button lights up | OPEN |
-| 4 | `P2-LIVE-69` | Window titles and some labels are cut off | OPEN |
-| 5 | `P2-LIVE-76` | Opening a running app starts a second copy | OPEN |
-| 6 | `P2-LIVE-62` | Closed or crashed apps stay as zombies | OPEN |
-| 7 | `P2-LIVE-74` | Minimized windows show a grey icon and the name "Window" | OPEN |
-| 8 | `P2-LIVE-75` | `Zoom` and `Bring All to Front` do nothing | OPEN |
-| 9 | `P1-LIVE-67` | Dragging a window flickers and leaves remains | OPEN |
-| 10 | `P2-LIVE-78` | Locking the screen lags | OPEN |
-| 11 | `P2-LIVE-63` | 5-10% CPU while idle, too much memory per `Atlas` | OPEN |
-| 12 | `P2-LIVE-77` | `Atlas` columns cannot be resized | OPEN |
+## Current defects
+- Windows can be resized below the minimum size of their application. The content is then scaled, text is damaged and clicks land on the wrong control.
+- Switching the theme family to Classic crashes open applications.
+- Title bar buttons, minimized windows, window titles and two `Window` menu commands do not behave correctly.
+- Dragging leaves visible remains, applications can start twice, and exited applications remain as zombie processes.
 
-`P1-LIVE-79` (tests that do what the user does) applies to every ticket above.
+## Work items
+| # | Ticket | Problem | Required work | Status |
+|---|---|---|---|---|
+| 1 | `P1-LIVE-72`, `P1-LIVE-61`, `P2-LIVE-41` | Small windows are scaled and clicks are offset | Send minimum and maximum sizes from AppKit to the window server and enforce them there | OPEN |
+| 2 | `P1-LIVE-60` | Changing to Classic crashes `Atlas` and `System Settings` | Find and fix the memory error during the appearance change | OPEN |
+| 3 | `P2-LIVE-73` | The wrong title bar button is highlighted | Track the pointer for each button | OPEN |
+| 4 | `P2-LIVE-69` | Window titles and labels are cut off | Make measured and drawn text widths equal | OPEN |
+| 5 | `P2-LIVE-76` | Opening a running application starts a second copy | Activate the running instance | OPEN |
+| 6 | `P2-LIVE-62` | Exited applications remain as zombies | Reap every child process of the Dock | OPEN |
+| 7 | `P2-LIVE-74` | Minimized windows show a generic icon and the name "Window" | Pass the title and application icon to the Dock | OPEN |
+| 8 | `P2-LIVE-75` | `Zoom` and `Bring All to Front` have no effect | Send menu commands to the active application as actions | OPEN |
+| 9 | `P1-LIVE-67` | Dragging a window flickers and leaves remains | Correct the damage regions and meet the frame time limits | OPEN |
+| 10 | `P2-LIVE-78` | Locking the screen is slow | Measure in a windowed run, then remove the delay | OPEN |
+| 11 | `P2-LIVE-63` | 5-10% CPU use while idle and high memory use per window | Measure for 10 minutes, then fix the largest causes | OPEN |
+| 12 | `P2-LIVE-77` | `Atlas` list columns cannot be resized | Add resizing, fit on double-click and saved widths | OPEN |
+
+## Out of scope
+- Restructuring of the window server (separate pull request)
+- GPU rendering
+
+## Acceptance criteria
+- Every ticket has a test that fails before the fix and passes after it.
+- `HB-GUI-interact-gate.sh --arch arm64` passes at 1x and 2x with `main` merged in.
+- The desktop check is repeated without these defects.
+
+## Dependencies
+None.
 
 ## Log
-
-One entry per ticket: commit, log of the test failing before the fix, log of it passing after, review result, user result.
+One entry for each ticket: commit, test log before the change, test log after it, review result, manual check.
