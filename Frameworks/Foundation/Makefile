@@ -436,28 +436,50 @@ LDFLAGS += -F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 # ABI where Swift binaries bind _$s10Foundation* against Foundation.framework with zero
 # circular dependency; /usr/lib/swift/libswiftFoundation.dylib re-exports Foundation.framework).
 SWIFT_FDN_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
-.if !defined(SWIFT_FDN_PAYLOAD)
+.if !defined(ROOT_SOURCE_DIR) || empty(ROOT_SOURCE_DIR)
+ROOT_SOURCE_DIR := ${.CURDIR:H:H:tA}
+.endif
+.if !defined(ROOT_BINARY_DIR) || empty(ROOT_BINARY_DIR)
+.if defined(SYSROOT_DIR) && !empty(SYSROOT_DIR)
+ROOT_BINARY_DIR := ${SYSROOT_DIR:H:tA}
+.else
+_SWIFT_FDN_BUILD_FALLBACK = ${ROOT_SOURCE_DIR}/../build
+ROOT_BINARY_DIR := ${_SWIFT_FDN_BUILD_FALLBACK:tA}
+.endif
+.endif
+.if defined(SYSROOT_DIR) && !empty(SYSROOT_DIR)
+_SWIFT_FDN_SYSROOT_PARENT := ${SYSROOT_DIR:H:tA}
+.else
+_SWIFT_FDN_SYSROOT_PARENT = ${ROOT_BINARY_DIR}
+.endif
+.if !defined(SWIFT_FDN_PAYLOAD) || empty(SWIFT_FDN_PAYLOAD)
 .if exists(${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
-.else
+.elif exists(${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
+.elif exists(${ROOT_BINARY_DIR}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
+.else
+SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
 .endif
 .endif
 SWIFT_FDN_ALIAS_LIST ?= ${ROOT_SOURCE_DIR}/Libraries/SwiftOverlays/Foundation/swift-foundation-aliases.txt
-.if exists(${SWIFT_FDN_PAYLOAD}) && \
-    exists(${SYSROOT_DIR}/usr/lib/swift/libswiftCore.dylib) && \
-    exists(${SYSROOT_DIR}/usr/lib/swift/libswiftDarwin.dylib) && \
-    exists(${SYSROOT_DIR}/usr/lib/swift/libswift_errno.dylib) && \
-    exists(${SYSROOT_DIR}/usr/lib/swift/libswiftos.dylib) && \
-    exists(${SYSROOT_DIR}/usr/lib/swift/libswift_StringProcessing.dylib) && \
-    exists(${SYSROOT_DIR}/usr/lib/swift/libswiftObjectiveC.dylib)
-LDFLAGS += -Wl,-force_load,${SWIFT_FDN_PAYLOAD} \
+_SWIFT_FDN_REQ_DYLIBS = \
 	${SYSROOT_DIR}/usr/lib/swift/libswiftCore.dylib \
 	${SYSROOT_DIR}/usr/lib/swift/libswiftDarwin.dylib \
 	${SYSROOT_DIR}/usr/lib/swift/libswift_errno.dylib \
 	${SYSROOT_DIR}/usr/lib/swift/libswiftos.dylib \
 	${SYSROOT_DIR}/usr/lib/swift/libswift_StringProcessing.dylib \
 	${SYSROOT_DIR}/usr/lib/swift/libswiftObjectiveC.dylib
+_SWIFT_FDN_HAS_ALL_DYLIBS = yes
+.for _d in ${_SWIFT_FDN_REQ_DYLIBS}
+.if !exists(${_d})
+_SWIFT_FDN_HAS_ALL_DYLIBS = no
+.endif
+.endfor
+.if exists(${SWIFT_FDN_PAYLOAD}) && ${_SWIFT_FDN_HAS_ALL_DYLIBS} == "yes"
+LDFLAGS += -Wl,-force_load,${SWIFT_FDN_PAYLOAD} \
+	${_SWIFT_FDN_REQ_DYLIBS}
 .if exists(${SYSROOT_DIR}/usr/lib/swift/libswift_Concurrency.dylib)
 LDFLAGS += ${SYSROOT_DIR}/usr/lib/swift/libswift_Concurrency.dylib
 .endif
@@ -470,6 +492,8 @@ LDFLAGS += ${SYSROOT_DIR}/System/Library/Frameworks/Combine.framework/Versions/A
 .if exists(${SWIFT_FDN_ALIAS_LIST})
 LDFLAGS += -Wl,-alias_list,${SWIFT_FDN_ALIAS_LIST}
 .endif
+.elif exists(${SYSROOT_DIR}/usr/lib/swift/libswiftFoundation.dylib) && !defined(ALLOW_NO_SWIFT_FDN_PAYLOAD)
+.error Foundation.framework cannot drop Swift payload while ${SYSROOT_DIR}/usr/lib/swift/libswiftFoundation.dylib exists (SWIFT_FDN_PAYLOAD=${SWIFT_FDN_PAYLOAD}, HAS_ALL_DYLIBS=${_SWIFT_FDN_HAS_ALL_DYLIBS}); stage Swift runtime/payload first or pass ALLOW_NO_SWIFT_FDN_PAYLOAD=1
 .endif
 
 .for file in NSProcessInfo NSStringsFileParser NSData NSNumberFormatter

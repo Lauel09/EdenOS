@@ -278,7 +278,16 @@ build_arch() {
     local eden_fdn_fw="$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
     [ -d "$swift_sys" ] || { echo "FAIL: missing $swift_sys" >&2; exit 1; }
     [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw" >&2; exit 1; }
-    [ -f "$swift_sys/libswiftCore.dylib" ] || { echo "FAIL: missing $swift_sys/libswiftCore.dylib" >&2; exit 1; }
+    for _req_swift_lib in \
+        libswiftCore.dylib \
+        libswiftDarwin.dylib \
+        libswift_errno.dylib \
+        libswiftos.dylib \
+        libswift_StringProcessing.dylib \
+        libswiftObjectiveC.dylib
+    do
+        [ -f "$swift_sys/$_req_swift_lib" ] || { echo "FAIL: [$arch] missing $swift_sys/$_req_swift_lib" >&2; exit 1; }
+    done
 
     mkdir -p "$objdir"
     echo "==> [build-swift-foundation-overlay][$arch] Building FoundationEssentials + ObjC bridges ($target)"
