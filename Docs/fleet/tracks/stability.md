@@ -149,13 +149,14 @@ One entry for each ticket: commit, test log before the change, test log after it
   - **Evidence logs (slice 2):**
     - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-504-s2-before.log`
     - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-504-s2-after.log`
-- **Slice 3 (2026-12-24, commit `9b5919bf1`, `READY FOR REVIEW`):**
+- **Slice 3 (2026-12-24, commit `9b5919bf1`, `REVIEW PASSED`):**
   - **Bugs fixed:** (1) Replaced `stat -f %m` / `stat -c %Y` in `tools/fleet/clean.sh:63` (`file_mtime`) with portable `python3` `os.path.getmtime` (eliminating `high gnu-only-flag` + `medium bsd-only-flag` audit findings with identical epoch output and `0` fallback); (2) Parameterized unguarded `/opt/homebrew/bin/qemu-system-*`, `/opt/homebrew/share/qemu/edk2-*.fd`, `PATH` setup, and literal `sysroot-arm64`/`sysroot-amd64` paths in `tools/tests/HB-P8-DEV-1-clt-sdk-gate.sh`, `tools/tests/HB-P8-RT-2-objc-swift6-gate.sh`, and `tools/tests/HB-P8-NET-2-configd-bonjour-gate.sh` via `EDEN_QEMU_BIN`/`EDEN_EDK2_FD`/`LADDER_FW`/`OVMF_CODE`/`EDEN_SYSROOT` and `PATH` + prefix-relative share lookup.
   - **Files changed (slice 3):** `tools/fleet/clean.sh`, `tools/tests/HB-P8-DEV-1-clt-sdk-gate.sh`, `tools/tests/HB-P8-RT-2-objc-swift6-gate.sh`, `tools/tests/HB-P8-NET-2-configd-bonjour-gate.sh` (committed in `9b5919bf1`), `Docs/fleet/tracks/stability.md`.
   - **Verification (slice 3, no VM booted):** `bash -n` / `sh -n` PASS on all 4 files; `macbuild-audit.py --path tools/fleet` dropped from 2 findings (`rc=1`) to 0 findings (`rc=0`); `macbuild-audit.py --path tools/tests` (3 P8 gates) and `--host-portability` PASS (0 findings); literal `sysroot-arm64|sysroot-amd64|/opt/homebrew/bin/qemu|/opt/homebrew/share/qemu` hits dropped from 22 to 0; `DRY=1 bash tools/fleet/clean.sh --quick` identical (`rc=0`) and `file_mtime` parity verified; all 3 P8 gates `--help` unchanged and `resolve_qemu_and_edk2` verified for both `arm64`/`amd64` default PATH resolution and `EDEN_QEMU_BIN`/`EDEN_EDK2_FD` overrides (none of the 3 P8 gates implement a `--build-only`/`--host-only` CLI flag).
   - **Evidence logs (slice 3):**
     - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-504-s3-before.log`
     - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-504-s3-after.log`
+- **Review result (slice 3):** `REVIEW PASSED` (independent review of `9b5919bf1..9862fb2e2` on `track/stability`, 2026-12-24; no findings — portable `file_mtime`, parameterized `EDEN_QEMU_BIN`/`EDEN_EDK2_FD`/sysroot wiring in the three P8 gates, and the docs commit all check out). Slices 1 and 2 remain `READY FOR REVIEW`.
 
 ### `BUILD-AUDIT-515` — Build-system & clean-clone portability audit (`READY FOR REVIEW`)
 - **Date / Branch:** 2026-12-24, branch `track/stability` (uncommitted per slot rules).
