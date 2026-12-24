@@ -47,8 +47,56 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #pragma mark -
 
+// macOS SDK ABI: NSEventTypePeriodic == 16 -> NSEventMaskPeriodic == (1ULL << 16).
+// EdenOS NSEvent.h retains legacy NSPeriodic == 13 (0x2000); use the macOS ABI bit here.
+static const NSEventMask kNSCellPeriodicActionMask = (1ULL << 16);
+static const NSEventMask kNSCellSupportedActionMask =
+    NSLeftMouseDownMask | NSLeftMouseUpMask |
+    NSLeftMouseDraggedMask | kNSCellPeriodicActionMask;
+
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   if ([coder allowsKeyedCoding]) {
+      unsigned int flags = 0;
+      unsigned int flags2 = 0;
+
+      if (_state != NSOffState) flags |= 0x80000000u;
+      if (_isHighlighted) flags |= 0x40000000u;
+      if (!_isEnabled) flags |= 0x20000000u;
+      if (_isEditable) flags |= 0x10000000u;
+      flags |= ((unsigned int)(_cellType & 0x3)) << 26;
+      if (_isBordered) flags |= 0x00800000u;
+      if (_isBezeled) flags |= 0x00400000u;
+      if (_isSelectable) flags |= 0x00200000u;
+      if (_isScrollable) flags |= 0x00100000u;
+      if (_actionMask & kNSCellPeriodicActionMask) flags |= 0x00080000u;
+      if (_actionMask & NSLeftMouseDownMask) flags |= 0x00040000u;
+      if (_actionMask & NSLeftMouseDraggedMask) flags |= 0x00000100u;
+      if (!(_actionMask & NSLeftMouseUpMask)) flags |= 0x00000020u;
+      flags |= ((unsigned int)_focusRingType) & 0x00000003u;
+
+      if (_isRichText) flags2 |= 0x40000000u;
+      flags2 |= ((unsigned int)(_textAlignment & 0x7)) << 26;
+      if (_refusesFirstResponder) flags2 |= 0x02000000u;
+      if (_allowsMixedState) flags2 |= 0x01000000u;
+      if (_sendsActionOnEndEditing) flags2 |= 0x00400000u;
+      flags2 |= ((unsigned int)(_controlSize & 0x7)) << 17;
+      flags2 |= ((unsigned int)(_lineBreakMode & 0x7)) << 9;
+
+      [coder encodeInt:(int)flags forKey:@"NSCellFlags"];
+      [coder encodeInt:(int)flags2 forKey:@"NSCellFlags2"];
+      if (_objectValue != nil) {
+         [coder encodeObject:_objectValue forKey:@"NSContents"];
+      }
+      if (_image != nil) {
+         [coder encodeObject:_image forKey:@"NSNormalImage"];
+      }
+      if (_font != nil) {
+         [coder encodeObject:_font forKey:@"NSSupport"];
+      }
+      if (_formatter != nil) {
+         [coder encodeObject:_formatter forKey:@"NSFormatter"];
+      }
+   }
 }
 
 -initWithCoder:(NSCoder *)coder {
@@ -74,10 +122,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        _isScrollable    = (flags & 0x00100000) ? YES : NO;
        // _wraps        = (flags & 0x00100000) ? NO : YES; // ! scrollable, use lineBreakMode ?
 
-       // 0x00080000 = continuous
-       // 0x00040000 = action on mouse down
-       // 0x00000100 = action on mouse drag
-       _isContinuous    = (flags & 0x00080100) ? YES : NO;
+       // 0x00080000 = continuous (NSEventMaskPeriodic == 1ULL << 16)
+       // 0x00040000 = action on mouse down (NSLeftMouseDownMask)
+       // 0x00000100 = action on mouse drag (NSLeftMouseDraggedMask)
+       // 0x00000020 = don't act on mouse up (!(NSLeftMouseUpMask))
+       _actionMask = 0;
+       if (flags & 0x00080000) _actionMask |= kNSCellPeriodicActionMask;
+       if (flags & 0x00040000) _actionMask |= NSLeftMouseDownMask;
+       if (flags & 0x00000100) _actionMask |= NSLeftMouseDraggedMask;
+       if (!(flags & 0x00000020)) _actionMask |= NSLeftMouseUpMask;
+       _isContinuous = (_actionMask & kNSCellPeriodicActionMask) ? YES : NO;
 
        //actOnMouseDown = (flags & 0x00040000)
        //isLeaf         = (flags & 0x00020000)
@@ -166,6 +220,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _refusesFirstResponder=NO;
    _lineBreakMode=NSLineBreakByWordWrapping;
     _hasValidObjectValue = YES;
+   _actionMask=NSLeftMouseUpMask;
+   _isContinuous=NO;
    return self;
 }
 
@@ -185,6 +241,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _refusesFirstResponder=NO;
    _lineBreakMode=NSLineBreakByWordWrapping;
     _hasValidObjectValue = YES;
+   _actionMask=NSLeftMouseUpMask;
+   _isContinuous=NO;
    return self;
 }
 
@@ -307,7 +365,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)isContinuous {
-   return _isContinuous;
+   return (_actionMask & kNSCellPeriodicActionMask) ? YES : NO;
+}
+
+-(NSInteger)sendActionOn:(NSEventMask)mask {
+   NSEventMask previous = _actionMask;
+   _actionMask = mask & kNSCellSupportedActionMask;
+   _isContinuous = (_actionMask & kNSCellPeriodicActionMask) ? YES : NO;
+   return (NSInteger)previous;
 }
 
 -(BOOL)showsFirstResponder {
@@ -610,7 +675,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setContinuous:(BOOL)flag {
-   _isContinuous=flag;
+   _isContinuous = flag ? YES : NO;
+   if (flag) {
+      _actionMask |= kNSCellPeriodicActionMask;
+   } else {
+      _actionMask &= ~kNSCellPeriodicActionMask;
+   }
 }
 
 -(void)setShowsFirstResponder:(BOOL)value {
@@ -822,14 +892,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     if(untilMouseUp){
      if([event type]==NSLeftMouseUp){
       [self stopTracking:lastPoint at:[event locationInWindow] inView:view mouseIsUp:YES];
-      result=YES;
+      result=(_actionMask & NSLeftMouseUpMask) ? YES : NO;
       break;
      }
     }
     else if(isWithinCellFrame){
      if([event type]==NSLeftMouseUp){
       [self stopTracking:lastPoint at:[event locationInWindow] inView:view mouseIsUp:YES];
-      result=YES;
+      result=(_actionMask & NSLeftMouseUpMask) ? YES : NO;
       break;
      }
     }
@@ -840,10 +910,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 
     if(untilMouseUp || isWithinCellFrame) {
+     if ([event type] == NSLeftMouseDown && (_actionMask & NSLeftMouseDownMask)) {
+      [(NSControl *)view sendAction:[(NSControl *)view action] to:[(NSControl *)view target]];
+     }
      if(![self continueTracking:lastPoint at:[event locationInWindow] inView:view])
       break;
 
-     if([self isContinuous])
+     if(([event type] == NSLeftMouseDragged && (_actionMask & NSLeftMouseDraggedMask)) || [self isContinuous])
       [(NSControl *)view sendAction:[(NSControl *)view action] to:[(NSControl *)view target]];
     }
 

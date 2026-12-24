@@ -49,18 +49,28 @@ static NSMutableDictionary *cellClassDictionary = nil;
     [cellClassDictionary setObject:aClass forKey:NSStringFromClass(self)];
 }
 
+static const NSEventMask kNSControlSupportedActionMask =
+    NSLeftMouseDownMask | NSLeftMouseUpMask |
+    NSLeftMouseDraggedMask | (1ULL << 16);
+
 -(void)encodeWithCoder:(NSCoder *)coder {
    [super encodeWithCoder:coder];
-   [coder encodeObject:_cell forKey:@"NSControl cell"];
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeObject:_cell forKey:@"NSCell"];
+   }
 }
 
 -initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
+   _actionMask = NSLeftMouseUpMask;
 
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
-
-    [self setCell:[keyed decodeObjectForKey:@"NSCell"]];
+    NSCell *decoded = [keyed decodeObjectForKey:@"NSCell"];
+    if (decoded == nil) {
+     decoded = [keyed decodeObjectForKey:@"NSControl cell"];
+    }
+    [self setCell:decoded];
    }
    else {
     [NSException raise:NSInvalidArgumentException format:@"%@ can not initWithCoder:%@",[self class],[coder class]];
@@ -71,6 +81,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 -initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
+   _actionMask = NSLeftMouseUpMask;
    Class cc = [[self class] cellClass];
    NSCell *cell = [[[cc alloc] init] autorelease];
    [self setCell:cell];
@@ -385,6 +396,15 @@ static NSMutableDictionary *cellClassDictionary = nil;
 // Hmm, shouldn't this just noop?
 -(void)performClick:sender {
 //   NSUnimplementedMethod();
+}
+
+-(NSInteger)sendActionOn:(NSEventMask)mask {
+   if (_cell != nil) {
+      return [_cell sendActionOn:mask];
+   }
+   NSEventMask previous = _actionMask;
+   _actionMask = mask & kNSControlSupportedActionMask;
+   return (NSInteger)previous;
 }
 
 -(BOOL)sendAction:(SEL)action to:target {

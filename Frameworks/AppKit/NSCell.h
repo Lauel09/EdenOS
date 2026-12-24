@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSText.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSParagraphStyle.h>
+#import <AppKit/NSEvent.h>
 
 @class NSFont, NSImage, NSView;
 
@@ -117,6 +118,7 @@ enum {
     BOOL _allowsMixedState;
     BOOL _sendsActionOnEndEditing;
     BOOL _hasValidObjectValue;
+    NSEventMask _actionMask;
 }
 
 #pragma mark -
@@ -155,6 +157,7 @@ enum {
 - (BOOL)isBordered;
 - (BOOL)isBezeled;
 - (BOOL)isContinuous;
+- (NSInteger)sendActionOn:(NSEventMask)mask;
 - (BOOL)showsFirstResponder;
 - (BOOL)refusesFirstResponder;
 - (BOOL)isHighlighted;
