@@ -270,6 +270,19 @@ static double BCParseExpr(BCCalcParser *ctx) {
             NSString *fullPath = [dirPath stringByAppendingPathComponent:entryName];
             if ([seenPaths containsObject:fullPath])
                 continue;
+            struct stat st;
+            if (stat([fullPath fileSystemRepresentation], &st) != 0 || !S_ISDIR(st.st_mode))
+                continue;
+            NSString *plistPath = [fullPath stringByAppendingPathComponent:@"Contents/Info.plist"];
+            NSString *macosPath = [fullPath stringByAppendingPathComponent:@"Contents/MacOS"];
+            struct stat plistSt;
+            struct stat macosSt;
+            BOOL hasPlist = (stat([plistPath fileSystemRepresentation], &plistSt) == 0 &&
+                             S_ISREG(plistSt.st_mode));
+            BOOL hasMacOS = (stat([macosPath fileSystemRepresentation], &macosSt) == 0 &&
+                             S_ISDIR(macosSt.st_mode));
+            if (!hasPlist && !hasMacOS)
+                continue;
             [seenPaths addObject:fullPath];
 
             NSString *stem = [entryName substringToIndex:(entryName.length - 4)];
