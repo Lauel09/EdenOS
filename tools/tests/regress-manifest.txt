@@ -343,3 +343,4 @@ tier1 | METAL-cametallayer-class | arm64 | sh tools/tests/HB-METAL-cametallayer-
 tier1 | KERNEL-vm-map-jit | arm64 | sh tools/tests/HB-KERNEL-vm-map-jit-gate.sh --arch {ARCH}
 tier1 | APPKIT-nswindow-content-layout-rect | arm64 | sh tools/tests/HB-APPKIT-nswindow-content-layout-rect-gate.sh --arch {ARCH}
 tier1 | OPENGL-egl-isolation | arm64 | sh tools/tests/HB-OPENGL-egl-isolation-gate.sh --arch {ARCH}
+tier1 | APPKIT-nsresponder-gesture | arm64 | sh tools/tests/HB-APPKIT-nsresponder-gesture-gate.sh --arch {ARCH}

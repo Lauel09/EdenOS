@@ -57,6 +57,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)rightMouseDown:(NSEvent *)event;
 - (void)rightMouseDragged:(NSEvent *)event;
 
+- (void)swipeWithEvent:(NSEvent *)event;
+- (void)magnifyWithEvent:(NSEvent *)event;
+- (void)rotateWithEvent:(NSEvent *)event;
+- (void)beginGestureWithEvent:(NSEvent *)event;
+- (void)endGestureWithEvent:(NSEvent *)event;
+- (void)smartMagnifyWithEvent:(NSEvent *)event;
+
 @end
 
 @interface NSResponder (NSResponder_keyBindings)
