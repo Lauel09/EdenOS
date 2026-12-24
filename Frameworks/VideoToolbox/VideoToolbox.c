@@ -31,7 +31,7 @@
  * Exported Property & Specification Key Constants
  * ======================================================================== */
 
-const CFStringRef kVTPropertyTypeKey = CFSTR("Type");
+const CFStringRef kVTPropertyTypeKey = CFSTR("PropertyType");
 const CFStringRef kVTPropertyType_Enumeration = CFSTR("Enumeration");
 const CFStringRef kVTPropertyType_Boolean = CFSTR("Boolean");
 const CFStringRef kVTPropertyType_Number = CFSTR("Number");
@@ -69,7 +69,7 @@ const CFStringRef kVTCompressionPropertyKey_BaseLayerFrameRateFraction = CFSTR("
 const CFStringRef kVTCompressionPropertyKey_DataRateLimits = CFSTR("DataRateLimits");
 const CFStringRef kVTCompressionPropertyKey_EncoderID = CFSTR("EncoderID");
 const CFStringRef kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality = CFSTR("PrioritizeEncodingSpeedOverQuality");
-const CFStringRef kVTEncodeFrameOptionKey_ForceKeyFrame = CFSTR("ForceKeyFrame");
+const CFStringRef kVTEncodeFrameOptionKey_ForceKeyFrame = CFSTR("EncoderForceKeyframe");
 const CFStringRef kVTEncodeFrameOptionKey_BaseFrameQP = CFSTR("BaseFrameQP");
 
 const CFStringRef kVTProfileLevel_H264_Baseline_AutoLevel = CFSTR("H264_Baseline_AutoLevel");
@@ -83,6 +83,31 @@ const CFStringRef kVTVideoEncoderSpecification_EncoderID = CFSTR("EncoderID");
 const CFStringRef kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder = CFSTR("EnableHardwareAcceleratedVideoEncoder");
 const CFStringRef kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder = CFSTR("RequireHardwareAcceleratedVideoEncoder");
 const CFStringRef kVTVideoEncoderSpecification_EnableLowLatencyRateControl = CFSTR("EnableLowLatencyRateControl");
+
+const CFStringRef kVTPixelTransferPropertyKey_ScalingMode = CFSTR("ScalingMode");
+const CFStringRef kVTScalingMode_Normal = CFSTR("Normal");
+const CFStringRef kVTScalingMode_CropSourceToCleanAperture = CFSTR("CropSourceToCleanAperture");
+const CFStringRef kVTScalingMode_Letterbox = CFSTR("Letterbox");
+const CFStringRef kVTScalingMode_Trim = CFSTR("Trim");
+const CFStringRef kVTPixelTransferPropertyKey_DestinationCleanAperture = CFSTR("DestinationCleanAperture");
+const CFStringRef kVTPixelTransferPropertyKey_DestinationPixelAspectRatio = CFSTR("DestinationPixelAspectRatio");
+const CFStringRef kVTPixelTransferPropertyKey_DownsamplingMode = CFSTR("DownsamplingMode");
+const CFStringRef kVTDownsamplingMode_Decimate = CFSTR("Decimate");
+const CFStringRef kVTDownsamplingMode_Average = CFSTR("Average");
+const CFStringRef kVTPixelTransferPropertyKey_DestinationColorPrimaries = CFSTR("DestinationColorPrimaries");
+const CFStringRef kVTPixelTransferPropertyKey_DestinationTransferFunction = CFSTR("DestinationTransferFunction");
+const CFStringRef kVTPixelTransferPropertyKey_DestinationICCProfile = CFSTR("DestinationICCProfile");
+const CFStringRef kVTPixelTransferPropertyKey_DestinationYCbCrMatrix = CFSTR("DestinationYCbCrMatrix");
+const CFStringRef kVTPixelTransferPropertyKey_RealTime = CFSTR("RealTime");
+
+const CFStringRef kVTVideoEncoderListOption_IncludeStandardDefinitionDVEncoders = CFSTR("IncludeStandardDefinitionDVEncoders");
+const CFStringRef kVTVideoEncoderList_CodecType = CFSTR("CodecType");
+const CFStringRef kVTVideoEncoderList_EncoderID = CFSTR("EncoderID");
+const CFStringRef kVTVideoEncoderList_CodecName = CFSTR("CodecName");
+const CFStringRef kVTVideoEncoderList_EncoderName = CFSTR("EncoderName");
+const CFStringRef kVTVideoEncoderList_DisplayName = CFSTR("DisplayName");
+const CFStringRef kVTVideoEncoderList_IsHardwareAccelerated = CFSTR("IsHardwareAccelerated");
+const CFStringRef kVTVideoEncoderList_SupportsFrameReordering = CFSTR("SupportsFrameReordering");
 
 /* ========================================================================
  * Runtime Vulkan Video (VK_KHR_video_decode_queue) Capability Probe
@@ -1721,9 +1746,11 @@ struct OpaqueVTPixelTransferSession {
     int swsSrcW;
     int swsSrcH;
     int swsSrcFmt;
+    int swsSrcRange;
     int swsDstW;
     int swsDstH;
     int swsDstFmt;
+    int swsDstRange;
 };
 
 static void vt_xfer_teardown_locked(struct OpaqueVTPixelTransferSession *s) {
@@ -1734,9 +1761,11 @@ static void vt_xfer_teardown_locked(struct OpaqueVTPixelTransferSession *s) {
     s->swsSrcW = 0;
     s->swsSrcH = 0;
     s->swsSrcFmt = AV_PIX_FMT_NONE;
+    s->swsSrcRange = 0;
     s->swsDstW = 0;
     s->swsDstH = 0;
     s->swsDstFmt = AV_PIX_FMT_NONE;
+    s->swsDstRange = 0;
 }
 
 static void vt_xfer_finalize(CFTypeRef cf) {
@@ -1823,12 +1852,16 @@ OSStatus VTPixelTransferSessionTransferImage(
     CVPixelBufferRef sourceBuffer,
     CVPixelBufferRef destinationBuffer)
 {
-    if (!session || !sourceBuffer || !destinationBuffer) return kVTParameterErr;
+    if (!session) return kVTParameterErr;
 
     pthread_mutex_lock(&session->lock);
     if (session->invalidated) {
         pthread_mutex_unlock(&session->lock);
         return kVTInvalidSessionErr;
+    }
+    if (!sourceBuffer || !destinationBuffer) {
+        pthread_mutex_unlock(&session->lock);
+        return noErr;
     }
 
     size_t srcW = CVPixelBufferGetWidth(sourceBuffer);
@@ -1912,22 +1945,32 @@ OSStatus VTPixelTransferSessionTransferImage(
         if (srcFmt == AV_PIX_FMT_NONE || dstFmt == AV_PIX_FMT_NONE) {
             status = kVTPixelTransferNotSupportedErr;
         } else {
+            int srcRange = (srcPF == '420f') ? 1 : 0;
+            int dstRange = (dstPF == '420f') ? 1 : 0;
             if (!session->sws ||
                 session->swsSrcW != (int)srcW || session->swsSrcH != (int)srcH ||
-                session->swsSrcFmt != (int)srcFmt ||
+                session->swsSrcFmt != (int)srcFmt || session->swsSrcRange != srcRange ||
                 session->swsDstW != (int)dstW || session->swsDstH != (int)dstH ||
-                session->swsDstFmt != (int)dstFmt) {
+                session->swsDstFmt != (int)dstFmt || session->swsDstRange != dstRange) {
                 if (session->sws) sws_freeContext(session->sws);
                 session->sws = sws_getContext(
                     (int)srcW, (int)srcH, srcFmt,
                     (int)dstW, (int)dstH, dstFmt,
                     SWS_BILINEAR, NULL, NULL, NULL);
+                if (session->sws && (srcRange != 0 || dstRange != 0)) {
+                    const int *invTable = sws_getCoefficients(SWS_CS_ITU601);
+                    const int *table = sws_getCoefficients(SWS_CS_ITU601);
+                    sws_setColorspaceDetails(session->sws, invTable, srcRange,
+                                             table, dstRange, 0, 1 << 16, 1 << 16);
+                }
                 session->swsSrcW = (int)srcW;
                 session->swsSrcH = (int)srcH;
                 session->swsSrcFmt = (int)srcFmt;
+                session->swsSrcRange = srcRange;
                 session->swsDstW = (int)dstW;
                 session->swsDstH = (int)dstH;
                 session->swsDstFmt = (int)dstFmt;
+                session->swsDstRange = dstRange;
             }
             if (!session->sws) {
                 status = kVTPixelTransferNotSupportedErr;
@@ -1972,7 +2015,7 @@ OSStatus VTPixelTransferSessionTransferImage(
 }
 
 /* ========================================================================
- * Decoder Utility Functions
+ * Decoder Utility & Video Encoder List Functions
  * ======================================================================== */
 
 Boolean VTIsHardwareDecodeSupported(CMVideoCodecType codecType) {
@@ -1984,26 +2027,192 @@ void VTRegisterSupplementalVideoDecoderIfAvailable(CMVideoCodecType codecType) {
     (void)codecType;
 }
 
+static CFDictionaryRef vt_make_encoder_entry(
+    CMVideoCodecType codecType,
+    CFStringRef encoderID,
+    CFStringRef codecName,
+    CFStringRef encoderName,
+    CFStringRef displayName)
+{
+    int32_t ct = (int32_t)codecType;
+    CFNumberRef ctNum = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &ct);
+    if (!ctNum) return NULL;
+    const void *keys[7] = {
+        kVTVideoEncoderList_CodecType,
+        kVTVideoEncoderList_EncoderID,
+        kVTVideoEncoderList_CodecName,
+        kVTVideoEncoderList_EncoderName,
+        kVTVideoEncoderList_DisplayName,
+        kVTVideoEncoderList_IsHardwareAccelerated,
+        kVTVideoEncoderList_SupportsFrameReordering
+    };
+    const void *vals[7] = {
+        ctNum,
+        encoderID,
+        codecName,
+        encoderName,
+        displayName,
+        kCFBooleanFalse,
+        kCFBooleanFalse
+    };
+    CFDictionaryRef dict = CFDictionaryCreate(
+        kCFAllocatorDefault, keys, vals, 7,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFRelease(ctNum);
+    return dict;
+}
+
+OSStatus VTCopyVideoEncoderList(
+    CFDictionaryRef options,
+    CFArrayRef *listOfVideoEncodersOut)
+{
+    (void)options;
+    if (!listOfVideoEncodersOut) return kVTParameterErr;
+    *listOfVideoEncodersOut = NULL;
+
+    CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, 3, &kCFTypeArrayCallBacks);
+    if (!arr) return kVTAllocationFailedErr;
+
+    CFDictionaryRef eH264 = vt_make_encoder_entry(
+        'avc1',
+        CFSTR("org.edenos.videotoolbox.videoencoder.openh264"),
+        CFSTR("H.264"),
+        CFSTR("OpenH264 H.264"),
+        CFSTR("H.264"));
+    CFDictionaryRef eJpeg = vt_make_encoder_entry(
+        'jpeg',
+        CFSTR("org.edenos.videotoolbox.videoencoder.jpeg"),
+        CFSTR("Photo - JPEG"),
+        CFSTR("FFmpeg JPEG"),
+        CFSTR("Photo - JPEG"));
+    CFDictionaryRef eProRes = vt_make_encoder_entry(
+        'apcn',
+        CFSTR("org.edenos.videotoolbox.videoencoder.prores"),
+        CFSTR("Apple ProRes 422"),
+        CFSTR("FFmpeg ProRes 422"),
+        CFSTR("Apple ProRes 422"));
+
+    if (eH264) { CFArrayAppendValue(arr, eH264); CFRelease(eH264); }
+    if (eJpeg) { CFArrayAppendValue(arr, eJpeg); CFRelease(eJpeg); }
+    if (eProRes) { CFArrayAppendValue(arr, eProRes); CFRelease(eProRes); }
+
+    *listOfVideoEncodersOut = arr;
+    return noErr;
+}
+
 /* ========================================================================
  * VTSession Property APIs
  * ======================================================================== */
 
-static CFMutableDictionaryRef vt_session_props(VTSessionRef session, pthread_mutex_t **outLock) {
+enum {
+    VT_SESSION_KIND_UNKNOWN = 0,
+    VT_SESSION_KIND_DECOMP  = 1,
+    VT_SESSION_KIND_COMP    = 2,
+    VT_SESSION_KIND_XFER    = 3
+};
+
+typedef struct {
+    const CFStringRef *key;
+    const CFStringRef *type;
+    int readOnly;
+    int serializable;
+} vt_prop_spec_t;
+
+static const vt_prop_spec_t g_vt_xfer_props[] = {
+    { &kVTPixelTransferPropertyKey_ScalingMode, &kVTPropertyType_Enumeration, 0, 1 },
+    { &kVTPixelTransferPropertyKey_DestinationCleanAperture, NULL, 0, 1 },
+    { &kVTPixelTransferPropertyKey_DestinationPixelAspectRatio, NULL, 0, 1 },
+    { &kVTPixelTransferPropertyKey_DownsamplingMode, &kVTPropertyType_Enumeration, 0, 1 },
+    { &kVTPixelTransferPropertyKey_DestinationColorPrimaries, NULL, 0, 1 },
+    { &kVTPixelTransferPropertyKey_DestinationTransferFunction, NULL, 0, 1 },
+    { &kVTPixelTransferPropertyKey_DestinationICCProfile, NULL, 0, 1 },
+    { &kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, NULL, 0, 1 },
+    { &kVTPixelTransferPropertyKey_RealTime, &kVTPropertyType_Boolean, 0, 1 }
+};
+
+static const vt_prop_spec_t g_vt_decomp_props[] = {
+    { &kVTDecompressionPropertyKey_RealTime, &kVTPropertyType_Boolean, 0, 1 },
+    { &kVTDecompressionPropertyKey_ThreadCount, &kVTPropertyType_Number, 0, 1 },
+    { &kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder, &kVTPropertyType_Boolean, 1, 0 },
+    { &kVTDecompressionPropertyKey_PixelBufferPool, NULL, 1, 0 },
+    { &kVTDecompressionPropertyKey_DeinterlaceMode, &kVTPropertyType_Enumeration, 0, 1 },
+    { &kVTDecompressionPropertyKey_FieldMode, &kVTPropertyType_Enumeration, 0, 1 }
+};
+
+static const vt_prop_spec_t g_vt_comp_props[] = {
+    { &kVTCompressionPropertyKey_RealTime, &kVTPropertyType_Boolean, 0, 1 },
+    { &kVTCompressionPropertyKey_AverageBitRate, &kVTPropertyType_Number, 0, 1 },
+    { &kVTCompressionPropertyKey_MaxKeyFrameInterval, &kVTPropertyType_Number, 0, 1 },
+    { &kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, &kVTPropertyType_Number, 0, 1 },
+    { &kVTCompressionPropertyKey_ExpectedFrameRate, &kVTPropertyType_Number, 0, 1 },
+    { &kVTCompressionPropertyKey_AllowFrameReordering, &kVTPropertyType_Boolean, 0, 1 },
+    { &kVTCompressionPropertyKey_ProfileLevel, &kVTPropertyType_Enumeration, 0, 1 },
+    { &kVTCompressionPropertyKey_H264EntropyMode, &kVTPropertyType_Enumeration, 0, 1 },
+    { &kVTCompressionPropertyKey_Quality, &kVTPropertyType_Number, 0, 1 },
+    { &kVTCompressionPropertyKey_ColorPrimaries, NULL, 0, 1 },
+    { &kVTCompressionPropertyKey_MaxFrameDelayCount, &kVTPropertyType_Number, 0, 1 },
+    { &kVTCompressionPropertyKey_TransferFunction, NULL, 0, 1 },
+    { &kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, &kVTPropertyType_Boolean, 1, 0 },
+    { &kVTCompressionPropertyKey_YCbCrMatrix, NULL, 0, 1 },
+    { &kVTCompressionPropertyKey_BaseLayerFrameRateFraction, &kVTPropertyType_Number, 0, 1 },
+    { &kVTCompressionPropertyKey_DataRateLimits, NULL, 0, 1 },
+    { &kVTCompressionPropertyKey_EncoderID, NULL, 1, 0 },
+    { &kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, &kVTPropertyType_Boolean, 0, 1 }
+};
+
+static const vt_prop_spec_t *vt_session_prop_table(int kind, size_t *countOut) {
+    if (kind == VT_SESSION_KIND_XFER) {
+        *countOut = sizeof(g_vt_xfer_props) / sizeof(g_vt_xfer_props[0]);
+        return g_vt_xfer_props;
+    }
+    if (kind == VT_SESSION_KIND_DECOMP) {
+        *countOut = sizeof(g_vt_decomp_props) / sizeof(g_vt_decomp_props[0]);
+        return g_vt_decomp_props;
+    }
+    if (kind == VT_SESSION_KIND_COMP) {
+        *countOut = sizeof(g_vt_comp_props) / sizeof(g_vt_comp_props[0]);
+        return g_vt_comp_props;
+    }
+    *countOut = 0;
+    return NULL;
+}
+
+static const vt_prop_spec_t *vt_find_prop_spec(int kind, CFStringRef propertyKey) {
+    size_t count = 0;
+    const vt_prop_spec_t *tbl = vt_session_prop_table(kind, &count);
+    for (size_t i = 0; i < count; i++) {
+        if (CFEqual(propertyKey, *tbl[i].key)) return &tbl[i];
+    }
+    return NULL;
+}
+
+static CFMutableDictionaryRef vt_session_info(
+    VTSessionRef session,
+    pthread_mutex_t **outLock,
+    int **outInvalidated,
+    int *outKind)
+{
     if (!session) return NULL;
     CFTypeID tid = CFGetTypeID(session);
     if (tid == VTDecompressionSessionGetTypeID()) {
         struct OpaqueVTDecompressionSession *s = (struct OpaqueVTDecompressionSession *)(uintptr_t)session;
         if (outLock) *outLock = &s->lock;
+        if (outInvalidated) *outInvalidated = &s->invalidated;
+        if (outKind) *outKind = VT_SESSION_KIND_DECOMP;
         return s->properties;
     }
     if (tid == VTCompressionSessionGetTypeID()) {
         struct OpaqueVTCompressionSession *s = (struct OpaqueVTCompressionSession *)(uintptr_t)session;
         if (outLock) *outLock = &s->lock;
+        if (outInvalidated) *outInvalidated = &s->invalidated;
+        if (outKind) *outKind = VT_SESSION_KIND_COMP;
         return s->properties;
     }
     if (tid == VTPixelTransferSessionGetTypeID()) {
         struct OpaqueVTPixelTransferSession *s = (struct OpaqueVTPixelTransferSession *)(uintptr_t)session;
         if (outLock) *outLock = &s->lock;
+        if (outInvalidated) *outInvalidated = &s->invalidated;
+        if (outKind) *outKind = VT_SESSION_KIND_XFER;
         return s->properties;
     }
     return NULL;
@@ -2012,10 +2221,25 @@ static CFMutableDictionaryRef vt_session_props(VTSessionRef session, pthread_mut
 OSStatus VTSessionSetProperty(VTSessionRef session, CFStringRef propertyKey, CFTypeRef propertyValue) {
     if (!session || !propertyKey) return kVTParameterErr;
     pthread_mutex_t *lk = NULL;
-    CFMutableDictionaryRef props = vt_session_props(session, &lk);
-    if (!props || !lk) return kVTInvalidSessionErr;
+    int *inv = NULL;
+    int kind = VT_SESSION_KIND_UNKNOWN;
+    CFMutableDictionaryRef props = vt_session_info(session, &lk, &inv, &kind);
+    if (!props || !lk || !inv) return kVTInvalidSessionErr;
 
     pthread_mutex_lock(lk);
+    if (*inv) {
+        pthread_mutex_unlock(lk);
+        return kVTInvalidSessionErr;
+    }
+    const vt_prop_spec_t *spec = vt_find_prop_spec(kind, propertyKey);
+    if (!spec) {
+        pthread_mutex_unlock(lk);
+        return kVTPropertyNotSupportedErr;
+    }
+    if (spec->readOnly) {
+        pthread_mutex_unlock(lk);
+        return kVTPropertyReadOnlyErr;
+    }
     if (propertyValue) CFDictionarySetValue(props, propertyKey, propertyValue);
     else CFDictionaryRemoveValue(props, propertyKey);
     pthread_mutex_unlock(lk);
@@ -2027,60 +2251,150 @@ OSStatus VTSessionCopyProperty(VTSessionRef session, CFStringRef propertyKey, CF
     if (!session || !propertyKey || !propertyValueOut) return kVTParameterErr;
     *(CFTypeRef *)propertyValueOut = NULL;
 
-    CFTypeID tid = CFGetTypeID(session);
-    if (tid == VTDecompressionSessionGetTypeID()) {
+    pthread_mutex_t *lk = NULL;
+    int *inv = NULL;
+    int kind = VT_SESSION_KIND_UNKNOWN;
+    CFMutableDictionaryRef props = vt_session_info(session, &lk, &inv, &kind);
+    if (!props || !lk || !inv) return kVTInvalidSessionErr;
+
+    pthread_mutex_lock(lk);
+    if (*inv) {
+        pthread_mutex_unlock(lk);
+        return kVTInvalidSessionErr;
+    }
+    if (kind == VT_SESSION_KIND_DECOMP) {
         struct OpaqueVTDecompressionSession *s = (struct OpaqueVTDecompressionSession *)(uintptr_t)session;
         if (CFEqual(propertyKey, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder)) {
             *(CFTypeRef *)propertyValueOut = s->useVulkanHW ? kCFBooleanTrue : kCFBooleanFalse;
+            pthread_mutex_unlock(lk);
             return noErr;
         }
         if (CFEqual(propertyKey, kVTDecompressionPropertyKey_PixelBufferPool)) {
             *(CFTypeRef *)propertyValueOut = s->pool ? CFRetain(s->pool) : NULL;
+            pthread_mutex_unlock(lk);
+            return noErr;
+        }
+    } else if (kind == VT_SESSION_KIND_COMP) {
+        struct OpaqueVTCompressionSession *s = (struct OpaqueVTCompressionSession *)(uintptr_t)session;
+        if (CFEqual(propertyKey, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder)) {
+            *(CFTypeRef *)propertyValueOut = kCFBooleanFalse;
+            pthread_mutex_unlock(lk);
+            return noErr;
+        }
+        if (CFEqual(propertyKey, kVTCompressionPropertyKey_EncoderID)) {
+            CFStringRef eid = (s->codecType == 'avc1')
+                ? CFSTR("org.edenos.videotoolbox.videoencoder.openh264")
+                : (s->codecType == 'jpeg')
+                    ? CFSTR("org.edenos.videotoolbox.videoencoder.jpeg")
+                    : CFSTR("org.edenos.videotoolbox.videoencoder.prores");
+            *(CFTypeRef *)propertyValueOut = CFRetain(eid);
+            pthread_mutex_unlock(lk);
             return noErr;
         }
     }
 
-    pthread_mutex_t *lk = NULL;
-    CFMutableDictionaryRef props = vt_session_props(session, &lk);
-    if (!props || !lk) return kVTInvalidSessionErr;
-
-    pthread_mutex_lock(lk);
+    const vt_prop_spec_t *spec = vt_find_prop_spec(kind, propertyKey);
+    if (!spec) {
+        pthread_mutex_unlock(lk);
+        return kVTPropertyNotSupportedErr;
+    }
     CFTypeRef v = CFDictionaryGetValue(props, propertyKey);
+    if (!v && kind == VT_SESSION_KIND_XFER) {
+        if (CFEqual(propertyKey, kVTPixelTransferPropertyKey_ScalingMode)) {
+            v = kVTScalingMode_Normal;
+        } else if (CFEqual(propertyKey, kVTPixelTransferPropertyKey_DownsamplingMode)) {
+            v = kVTDownsamplingMode_Decimate;
+        }
+    }
     if (v) *(CFTypeRef *)propertyValueOut = CFRetain(v);
     pthread_mutex_unlock(lk);
-    return v ? noErr : kVTPropertyNotSupportedErr;
+    return noErr;
 }
 
 OSStatus VTSessionSetProperties(VTSessionRef session, CFDictionaryRef propertyDictionary) {
     if (!session || !propertyDictionary) return kVTParameterErr;
+    pthread_mutex_t *lk = NULL;
+    int *inv = NULL;
+    int kind = VT_SESSION_KIND_UNKNOWN;
+    CFMutableDictionaryRef props = vt_session_info(session, &lk, &inv, &kind);
+    if (!props || !lk || !inv) return kVTInvalidSessionErr;
+    pthread_mutex_lock(lk);
+    int isInv = *inv;
+    pthread_mutex_unlock(lk);
+    if (isInv) return kVTInvalidSessionErr;
+
     CFIndex n = CFDictionaryGetCount(propertyDictionary);
     if (n <= 0) return noErr;
     const void **keys = (const void **)malloc((size_t)n * sizeof(void *));
     const void **vals = (const void **)malloc((size_t)n * sizeof(void *));
     if (!keys || !vals) { free(keys); free(vals); return kVTAllocationFailedErr; }
     CFDictionaryGetKeysAndValues(propertyDictionary, keys, vals);
+    OSStatus firstErr = noErr;
     for (CFIndex i = 0; i < n; i++) {
-        VTSessionSetProperty(session, (CFStringRef)keys[i], (CFTypeRef)vals[i]);
+        OSStatus st = VTSessionSetProperty(session, (CFStringRef)keys[i], (CFTypeRef)vals[i]);
+        if (st != noErr && firstErr == noErr) firstErr = st;
     }
     free(keys);
     free(vals);
-    return noErr;
+    return firstErr;
 }
 
 OSStatus VTSessionCopySupportedPropertyDictionary(VTSessionRef session, CFDictionaryRef *supportedPropertyDictionaryOut) {
     if (!session || !supportedPropertyDictionaryOut) return kVTParameterErr;
-    *supportedPropertyDictionaryOut = CFDictionaryCreate(
-        kCFAllocatorDefault, NULL, NULL, 0,
+    *supportedPropertyDictionaryOut = NULL;
+
+    pthread_mutex_t *lk = NULL;
+    int *inv = NULL;
+    int kind = VT_SESSION_KIND_UNKNOWN;
+    CFMutableDictionaryRef props = vt_session_info(session, &lk, &inv, &kind);
+    if (!props || !lk || !inv) return kVTInvalidSessionErr;
+
+    pthread_mutex_lock(lk);
+    int isInv = *inv;
+    pthread_mutex_unlock(lk);
+    if (isInv) return kVTInvalidSessionErr;
+
+    size_t count = 0;
+    const vt_prop_spec_t *tbl = vt_session_prop_table(kind, &count);
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, (CFIndex)count,
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    return *supportedPropertyDictionaryOut ? noErr : kVTAllocationFailedErr;
+    if (!dict) return kVTAllocationFailedErr;
+
+    for (size_t i = 0; i < count; i++) {
+        CFMutableDictionaryRef meta = CFDictionaryCreateMutable(
+            kCFAllocatorDefault, 3,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (!meta) continue;
+        if (tbl[i].type) {
+            CFDictionarySetValue(meta, kVTPropertyTypeKey, *tbl[i].type);
+        }
+        CFDictionarySetValue(meta, kVTPropertyReadWriteStatusKey,
+                             tbl[i].readOnly ? kVTPropertyReadWriteStatus_ReadOnly
+                                             : kVTPropertyReadWriteStatus_ReadWrite);
+        CFDictionarySetValue(meta, kVTPropertyShouldBeSerializedKey,
+                             tbl[i].serializable ? kCFBooleanTrue : kCFBooleanFalse);
+        CFDictionarySetValue(dict, *tbl[i].key, meta);
+        CFRelease(meta);
+    }
+
+    *supportedPropertyDictionaryOut = dict;
+    return noErr;
 }
 
 OSStatus VTSessionCopySerializableProperties(VTSessionRef session, CFAllocatorRef allocator, CFDictionaryRef *dictionaryOut) {
     if (!session || !dictionaryOut) return kVTParameterErr;
+    *dictionaryOut = NULL;
     pthread_mutex_t *lk = NULL;
-    CFMutableDictionaryRef props = vt_session_props(session, &lk);
-    if (!props || !lk) return kVTInvalidSessionErr;
+    int *inv = NULL;
+    int kind = VT_SESSION_KIND_UNKNOWN;
+    CFMutableDictionaryRef props = vt_session_info(session, &lk, &inv, &kind);
+    if (!props || !lk || !inv) return kVTInvalidSessionErr;
     pthread_mutex_lock(lk);
+    if (*inv) {
+        pthread_mutex_unlock(lk);
+        return kVTInvalidSessionErr;
+    }
     *dictionaryOut = CFDictionaryCreateCopy(allocator ? allocator : kCFAllocatorDefault, props);
     pthread_mutex_unlock(lk);
     return *dictionaryOut ? noErr : kVTAllocationFailedErr;

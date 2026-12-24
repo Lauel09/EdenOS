@@ -15,7 +15,8 @@ SRCS = VideoToolbox.c
 HEADERS = VideoToolbox.h VTBase.h VTErrors.h VTSession.h \
 	VTDecompressionProperties.h VTCompressionProperties.h \
 	VTDecompressionSession.h VTCompressionSession.h \
-	VTPixelTransferSession.h
+	VTPixelTransferProperties.h VTPixelTransferSession.h \
+	VTVideoEncoderList.h
 RESOURCES = Info.plist
 
 CFLAGS += --sysroot=${EDEN_SDKROOT} -std=c11 -fblocks \
@@ -34,10 +35,16 @@ LDFLAGS += --sysroot=${EDEN_SDKROOT} \
 	-Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0
 
 fmwk-install-hook:
-.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-.endfor
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		if [ "${TARGET_ARCH}" = "arm64" ] || [ "${TARGET_ARCH}" = "aarch64" ] || ! printf '%s\n' "$$sdk_real" | grep -q "arm64"; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+		fi; \
+	fi
 
 .include <rvn.framework.mk>

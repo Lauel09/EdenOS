@@ -9,7 +9,9 @@
 #include <VideoToolbox/VTCompressionProperties.h>
 #include <VideoToolbox/VTDecompressionSession.h>
 #include <VideoToolbox/VTCompressionSession.h>
+#include <VideoToolbox/VTPixelTransferProperties.h>
 #include <VideoToolbox/VTPixelTransferSession.h>
+#include <VideoToolbox/VTVideoEncoderList.h>
 
 #ifdef __cplusplus
 extern "C" {

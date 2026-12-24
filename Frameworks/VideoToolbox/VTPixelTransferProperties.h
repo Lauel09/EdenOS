@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef EDEN_VIDEOTOOLBOX_VTPIXELTRANSFERPROPERTIES_H
+#define EDEN_VIDEOTOOLBOX_VTPIXELTRANSFERPROPERTIES_H
+
+#include <VideoToolbox/VTBase.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+VT_EXPORT const CFStringRef kVTPixelTransferPropertyKey_ScalingMode;
+VT_EXPORT const CFStringRef kVTScalingMode_Normal;
+VT_EXPORT const CFStringRef kVTScalingMode_CropSourceToCleanAperture;
+VT_EXPORT const CFStringRef kVTScalingMode_Letterbox;
+VT_EXPORT const CFStringRef kVTScalingMode_Trim;
+
+VT_EXPORT const CFStringRef kVTPixelTransferPropertyKey_DestinationCleanAperture;
+VT_EXPORT const CFStringRef kVTPixelTransferPropertyKey_DestinationPixelAspectRatio;
+VT_EXPORT const CFStringRef kVTPixelTransferPropertyKey_DownsamplingMode;
+VT_EXPORT const CFStringRef kVTDownsamplingMode_Decimate;
+VT_EXPORT const CFStringRef kVTDownsamplingMode_Average;
+
+VT_EXPORT const CFStringRef kVTPixelTransferPropertyKey_DestinationColorPrimaries;
+VT_EXPORT const CFStringRef kVTPixelTransferPropertyKey_DestinationTransferFunction;
+VT_EXPORT const CFStringRef kVTPixelTransferPropertyKey_DestinationICCProfile;
+VT_EXPORT const CFStringRef kVTPixelTransferPropertyKey_DestinationYCbCrMatrix;
+VT_EXPORT const CFStringRef kVTPixelTransferPropertyKey_RealTime;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* EDEN_VIDEOTOOLBOX_VTPIXELTRANSFERPROPERTIES_H */
