@@ -104,6 +104,9 @@ CFLAGS+= -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
 	-I${.CURDIR:H}/AppKit/Headers -I${.CURDIR:H}/OpenGL/include \
 	-I${ROOT_SOURCE_DIR}/CoreServices -fblocks \
 	-Wno-implicit-function-declaration -Wno-error -Wno-deprecated-objc-isa-usage
+.if "${TARGET_ARCH:Uarm64}" == "x86_64" || "${TARGET_ARCH:Uarm64}" == "amd64"
+CFLAGS+= -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
 # No OpenGL implementation is built yet (Frameworks/OpenGL is headers only), so
 # the GL entry points QuartzCore calls are allowed undefined *by name* rather
 # than with -undefined dynamic_lookup (which ld64 rejects for /System dylibs).
@@ -120,10 +123,16 @@ LDFLAGS+= -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
 LDFLAGS+= -Wl,-current_version,1193.18.35 -Wl,-compatibility_version,1.2
 
 fmwk-install-hook:
-.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-.endfor
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		if [ "${TARGET_ARCH}" = "arm64" ] || [ "${TARGET_ARCH}" = "aarch64" ] || ! printf '%s\n' "$$sdk_real" | grep -q "arm64"; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		fi; \
+	fi
 
 .include <rvn.framework.mk>

@@ -15,9 +15,12 @@ HEADERS= \
 	CGImageMetadata.h \
 	CGImageAnimation.h
 
-_IIO_ARCH = ${TARGET_ARCH:Uarm64}
+_IIO_ARCH = ${TARGET_ARCH:Uarm64:S/aarch64/arm64/:S/amd64/x86_64/}
 RESOURCES=Info.plist
 CFLAGS+= -O2 -arch ${_IIO_ARCH} -I${.CURDIR:H} -I${ROOT_SOURCE_DIR}/Libraries/zlib -I${ROOT_SOURCE_DIR}/Libraries/libxml2/include -I${SYSROOT_DIR}/usr/include -fblocks -Wno-implicit-function-declaration
+.if "${_IIO_ARCH}" == "x86_64"
+CFLAGS+= -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
 LDFLAGS+= -arch ${_IIO_ARCH} -Wl,-upward_library,${SYSROOT_DIR}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
 # LC versions: SDK ImageIO.tbd (MacOSX26.2.sdk) carries no version fields;
 # host LC_ID is 1.0.0/1.0.0 (host dyld_info, per F13).
@@ -28,10 +31,16 @@ LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks -L${SYSROOT_DIR}/usr/lib \
 	-Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0
 
 fmwk-install-hook:
-.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-.endfor
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		if [ "${TARGET_ARCH}" = "arm64" ] || [ "${TARGET_ARCH}" = "aarch64" ] || ! printf '%s\n' "$$sdk_real" | grep -q "arm64"; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		fi; \
+	fi
 
 .include <rvn.framework.mk>

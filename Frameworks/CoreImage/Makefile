@@ -8,11 +8,14 @@ SRCS = CoreImage.m
 HEADERS = CoreImage.h CIDetector.h
 RESOURCES_FILES = Info.plist
 
-CFLAGS = -I${.CURDIR} -I${.CURDIR}/.. -I${.CURDIR}/../Foundation/Headers \
+CFLAGS += -I${.CURDIR} -I${.CURDIR}/.. -I${.CURDIR}/../Foundation/Headers \
          -I${EDEN_SDKROOT}/usr/include \
          -Wno-nullability-completeness
+.if "${TARGET_ARCH:Uarm64}" == "x86_64" || "${TARGET_ARCH:Uarm64}" == "amd64"
+CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
 
-LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
+LDFLAGS += -Wl,-syslibroot,${SYSROOT_DIR} \
           -F${SYSROOT_DIR}/System/Library/Frameworks \
           -F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
           -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
@@ -23,28 +26,16 @@ LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
           -lobjc -lSystem
 
 fmwk-install-hook:
-.for dir in ${SYSROOT_DIR} ${EDEN_SDKROOT}
-	mkdir -p ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Modules \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources
-	cp -f ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK} \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK}
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers/. \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers/
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Modules/. \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Modules/
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/. \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/
-	ln -sfn ${FMWK_VERSION} \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Versions/Current
-	ln -sfn Versions/Current/${FRAMEWORK} \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/${FRAMEWORK}
-	ln -sfn Versions/Current/Headers \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Headers
-	ln -sfn Versions/Current/Modules \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Modules
-	ln -sfn Versions/Current/Resources \
-	  ${dir}/System/Library/Frameworks/${FRAMEWORK}.framework/Resources
-.endfor
+	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ -d "${EDEN_SDKROOT}" ]; then \
+		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
+		if [ "${TARGET_ARCH}" = "arm64" ] || [ "${TARGET_ARCH}" = "aarch64" ] || ! printf '%s\n' "$$sdk_real" | grep -q "arm64"; then \
+			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks"; \
+			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
+			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
+		fi; \
+	fi
 
 .include <rvn.framework.mk>

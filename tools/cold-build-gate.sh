@@ -101,7 +101,7 @@ else
     echo "==> cold-build-gate [$ARCH]: --check-only (verifying existing staged artifacts in $SYSROOT_DIR)"
 fi
 
-echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (launchd, libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, fseventsd, CoreFoundation, Security, CoreServices, LaunchServices, FSEvents, HIServices, Carbon, Network, Foundation, QuartzCore, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + optional Metal/ReportCrash/SkyLightServer/Swift)"
+echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (launchd, libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, fseventsd, CoreFoundation, IOSurface, ColorSync, ImageIO, AudioToolbox, CoreVideo, CoreMedia, VideoToolbox, CoreImage, QuartzCore, AppKit, Security, CoreServices, LaunchServices, FSEvents, HIServices, Carbon, Network, Foundation, SystemConfiguration, CoreGraphics, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit + optional Metal/ReportCrash/SkyLightServer/Swift)"
 set -- \
     "$SYSROOT_DIR/sbin/launchd" \
     "$SYSROOT_DIR/usr/lib/libsandbox.1.dylib" \
@@ -118,7 +118,14 @@ set -- \
     "$SYSROOT_DIR/System/Library/CoreServices/usernoted" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" \
     "$SYSROOT_DIR/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit" \
+    "$SYSROOT_DIR/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface" \
+    "$SYSROOT_DIR/System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync" \
+    "$SYSROOT_DIR/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO" \
+    "$SYSROOT_DIR/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia" \
+    "$SYSROOT_DIR/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox" \
+    "$SYSROOT_DIR/System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage" \
     "$SYSROOT_DIR/System/Library/Frameworks/Security.framework/Versions/A/Security" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices" \
@@ -128,6 +135,7 @@ set -- \
     "$SYSROOT_DIR/System/Library/Frameworks/Network.framework/Versions/A/Network" \
     "$SYSROOT_DIR/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" \
     "$SYSROOT_DIR/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore" \
+    "$SYSROOT_DIR/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit" \
     "$SYSROOT_DIR/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration" \
     "$SYSROOT_DIR/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics" \
     "$SYSROOT_DIR/System/Library/Frameworks/Accessibility.framework/Versions/A/Accessibility" \
