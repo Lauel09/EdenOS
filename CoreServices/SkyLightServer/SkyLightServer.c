@@ -42,6 +42,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include "SLBackdropBlur.h"
 #include "SLTransitionWire.h"
 #include "SLSessionWire.h"
+#include "SLTapWire.h"
 #include "SLWireCheck.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
@@ -220,6 +221,7 @@ static uint32_t g_next_owner_id = 1;
 static sl_cursor_registry_t g_cursor_reg;
 static sl_transition_registry_t g_transitions;
 static sl_conn_props_t g_conn_props;
+static sl_tap_registry_t g_taps;
 
 struct cleanup_arg {
     struct sconn *conn;
@@ -1932,6 +1934,217 @@ static void handle_30182(mach_port_t reply_port, mach_msg_header_t *h) {
     rh->msgh_reserved = 0;
     rh->msgh_id = 30282;
     (void)ca_send_mach_reply(rh, sizeof(hdr), "W6SKY");
+}
+
+static struct sconn *sconn_find_owner_locked(uint32_t owner) {
+    for (struct sconn *c = g_conns; c != NULL; c = c->next)
+        if (c->owner_id == owner && !c->dead)
+            return c;
+    return NULL;
+}
+
+static void reply_pair(mach_port_t reply_port, int req_id, uint32_t a, uint32_t b) {
+    uint8_t body[20];
+    sl_wire_fill_value_body(body, 0, a);
+    memcpy(body + 16, &b, sizeof(b));
+    send_simple(reply_port, 0, req_id, 0, (uint32_t *)body, 5, 44);
+}
+
+static void handle_tap_place(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn,
+                             int on_connection) {
+    const uint8_t *msg = (const uint8_t *)h;
+    int err = sl_tap_place_validate(msg, h->msgh_size, h->msgh_bits);
+    if (err != 0) {
+        reply_retcode(reply_port, on_connection ? 32029 : 32028, err);
+        return;
+    }
+    uint32_t owner = conn != NULL ? conn->owner_id : 0u;
+    int pid = conn != NULL ? conn->pid : 0;
+    pthread_mutex_lock(&g_wlock);
+    if (on_connection) {
+        uint32_t target = sl_tap_rd32(msg + 0x1c);
+        struct sconn *o = sconn_find_owner_locked(target);
+        if (o == NULL) {
+            pthread_mutex_unlock(&g_wlock);
+            reply_retcode(reply_port, 32029, SL_TAP_ERR_NOT_FOUND);
+            return;
+        }
+        owner = o->owner_id;
+        pid = o->pid;
+    }
+    uint32_t id = 0, mask = 0;
+    err = sl_tap_place(&g_taps, msg, owner, pid, &id, &mask);
+    pthread_mutex_unlock(&g_wlock);
+    if (err != 0)
+        reply_retcode(reply_port, on_connection ? 32029 : 32028, err);
+    else
+        reply_pair(reply_port, on_connection ? 32029 : 32028, id, mask);
+}
+
+static void handle_32030(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32030, err);
+        return;
+    }
+    uint32_t id = sl_tap_rd32((const uint8_t *)h + 0x20);
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_tap_release(&g_taps, id);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 32030, ret);
+}
+
+static void handle_32031(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32031, err);
+        return;
+    }
+    const uint8_t *msg = (const uint8_t *)h;
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_tap_enable(&g_taps, sl_tap_rd32(msg + 0x20), sl_tap_rd32(msg + 0x24) != 0);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 32031, ret);
+}
+
+static void handle_32032(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32032, err);
+        return;
+    }
+    uint32_t enabled = 0;
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_tap_is_enabled(&g_taps, sl_tap_rd32((const uint8_t *)h + 0x20), &enabled);
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0)
+        reply_retcode(reply_port, 32032, ret);
+    else
+        reply_value_body(reply_port, 32032, 0, enabled);
+}
+
+static void handle_32033(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x2cu);
+    if (err != 0) {
+        reply_retcode(reply_port, 32033, err);
+        return;
+    }
+    const uint8_t *msg = (const uint8_t *)h;
+    uint32_t seq = sl_tap_rd32(msg + 0x24);
+    uint32_t id = sl_tap_rd32(msg + 0x28);
+    if (id == 0) {
+        reply_retcode(reply_port, 32033, 0);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    int ret = sl_tap_find(&g_taps, id) == NULL ? SL_TAP_ERR_NOT_FOUND : 0;
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0) {
+        reply_retcode(reply_port, 32033, ret);
+        return;
+    }
+    /* No pointer or key delivery feeds the registry yet, so the flow-control
+     * clock stays at zero until the HID path is wired. */
+    pthread_mutex_lock(&g_wlock);
+    (void)sl_tap_ack(&g_taps, id, seq, 0.0);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 32033, 0);
+}
+
+static void handle_32035(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x18u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32035, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    uint32_t n = sl_tap_count(&g_taps);
+    uint32_t bytes = n * SL_TAP_ENTRY_BYTES;
+    uint8_t *entries = NULL;
+    if (n != 0) {
+        entries = (uint8_t *)calloc(n, SL_TAP_ENTRY_BYTES);
+        if (entries == NULL) {
+            pthread_mutex_unlock(&g_wlock);
+            reply_retcode(reply_port, 32035, 1000);
+            return;
+        }
+        (void)sl_tap_list_fill(&g_taps, entries);
+    }
+    vm_address_t addr = 0;
+    vm_size_t alloc = bytes != 0 ? (vm_size_t)round_page(bytes) : 0;
+    if (alloc != 0) {
+        if (vm_allocate(mach_task_self(), &addr, alloc, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
+            pthread_mutex_unlock(&g_wlock);
+            free(entries);
+            reply_retcode(reply_port, 32035, 1000);
+            return;
+        }
+        memcpy((void *)(uintptr_t)addr, entries, bytes);
+    }
+    pthread_mutex_unlock(&g_wlock);
+    free(entries);
+    uint8_t msg[0x38];
+    memset(msg, 0, sizeof(msg));
+    sl_tap_wr32(msg + 0x18, 1);
+    msg[0x24] = 1;
+    msg[0x25] = 1;
+    msg[0x27] = 1;
+    sl_tap_wr32(msg + 0x28, bytes);
+    msg[0x2c] = 0;
+    msg[0x2d] = 1;
+    sl_tap_wr32(msg + 0x34, n);
+    if (alloc != 0) {
+        mach_msg_ool_descriptor_t *d = (mach_msg_ool_descriptor_t *)(msg + 0x1c);
+        d->address = (void *)(uintptr_t)addr;
+        d->deallocate = 0;
+        d->copy = MACH_MSG_VIRTUAL_COPY;
+        d->pad1 = 0;
+        d->type = MACH_MSG_OOL_DESCRIPTOR;
+        d->size = bytes;
+    }
+    mach_msg_header_t *rh = (mach_msg_header_t *)msg;
+    rh->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, MACH_MSGH_BITS_COMPLEX);
+    rh->msgh_size = sizeof(msg);
+    rh->msgh_remote_port = reply_port;
+    rh->msgh_local_port = MACH_PORT_NULL;
+    rh->msgh_reserved = 0;
+    rh->msgh_id = 32135;
+    (void)ca_send_mach_reply(rh, sizeof(msg), "W6SKY");
+    if (alloc != 0)
+        vm_deallocate(mach_task_self(), addr, alloc);
+}
+
+static void handle_32036(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32036, err);
+        return;
+    }
+    float timeout = 0.0f;
+    memcpy(&timeout, (const uint8_t *)h + 0x20, sizeof(timeout));
+    pthread_mutex_lock(&g_wlock);
+    sl_tap_set_timeout(&g_taps, timeout);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 32036, 0);
+}
+
+static void handle_32037(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x18u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32037, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    float timeout = g_taps.timeout;
+    pthread_mutex_unlock(&g_wlock);
+    uint32_t bits = 0;
+    memcpy(&bits, &timeout, sizeof(bits));
+    reply_value_body(reply_port, 32037, 0, bits);
+}
+
+static void handle_32040(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x2cu);
+    reply_retcode(reply_port, 32040, err != 0 ? err : SL_TAP_ERR_INTERNAL);
 }
 
 static void handle_30217(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
@@ -4183,6 +4396,7 @@ static void *cleanup_thread_main(void *arg) {
     a->conn->dead = 1;
     sl_cursor_registry_owner_cleanup(&g_cursor_reg, a->conn->owner_id);
     sl_transition_owner_cleanup(&g_transitions, a->conn->owner_id);
+    sl_tap_owner_cleanup(&g_taps, a->conn->owner_id);
     for (struct sconn **pp = &g_conns; *pp != NULL; pp = &(*pp)->next) {
         if (*pp == a->conn) {
             *pp = a->conn->next;
@@ -5417,6 +5631,36 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     case 30182:
         handle_30182(reply_port, h);
         break;
+    case 32028:
+        handle_tap_place(reply_port, h, conn, 0);
+        break;
+    case 32029:
+        handle_tap_place(reply_port, h, conn, 1);
+        break;
+    case 32030:
+        handle_32030(reply_port, h);
+        break;
+    case 32031:
+        handle_32031(reply_port, h);
+        break;
+    case 32032:
+        handle_32032(reply_port, h);
+        break;
+    case 32033:
+        handle_32033(reply_port, h);
+        break;
+    case 32035:
+        handle_32035(reply_port, h);
+        break;
+    case 32036:
+        handle_32036(reply_port, h);
+        break;
+    case 32037:
+        handle_32037(reply_port, h);
+        break;
+    case 32040:
+        handle_32040(reply_port, h);
+        break;
     case 30010:
         handle_30010(reply_port, h, conn);
         break;
@@ -5614,6 +5858,7 @@ int main(int argc, char **argv) {
     sl_cursor_registry_init(&g_cursor_reg);
     sl_transition_registry_init(&g_transitions);
     sl_conn_props_init(&g_conn_props);
+    sl_tap_registry_init(&g_taps);
     ca_render_server_init();
     {
         uint32_t dw = 0, dh = 0;

@@ -8,6 +8,7 @@
 #include "../../../../CoreServices/SkyLightServer/SLCursorWire.h"
 #include "../../../../CoreServices/SkyLightServer/SLTransitionWire.h"
 #include "../../../../CoreServices/SkyLightServer/SLSessionWire.h"
+#include "../../../../CoreServices/SkyLightServer/SLTapWire.h"
 
 static void test_simple_error(void) {
     assert(sl_wire_simple_error(0x131513u, 44u, 44u) == 0);
@@ -426,6 +427,130 @@ static void test_session_wire(void) {
     sl_conn_props_clear(&props);
 }
 
+static void build_tap_msg(uint8_t *msg, uint32_t place, uint32_t options, uint32_t mask,
+                          uint64_t target, uint32_t port) {
+    memset(msg, 0, 0x44);
+    sl_tap_wr32(msg + 0x18, 1u);
+    msg[0x26] = 0x11;
+    sl_tap_wr32(msg + 0x1c, port);
+    sl_tap_wr32(msg + 0x30, place);
+    memcpy(msg + 0x34, &target, 8);
+    sl_tap_wr32(msg + 0x3c, options);
+    sl_tap_wr32(msg + 0x40, mask);
+}
+
+static void test_tap_registry(void) {
+    sl_tap_registry_t reg;
+    sl_tap_registry_init(&reg);
+    assert(reg.next_id == 1 && reg.timeout == 1.0f);
+    uint8_t msg[0x44];
+    build_tap_msg(msg, 2, 1, 0x1234u, 0xaabbccddeeff0011ULL, 77u);
+    assert(sl_tap_place_validate(msg, 0x44, 0x80131513u) == 0);
+    assert(sl_tap_place_validate(msg, 0x44, 0x131513u) == -304);
+    assert(sl_tap_place_validate(msg, 0x40, 0x80131513u) == -304);
+    msg[0x26] = 0x10;
+    assert(sl_tap_place_validate(msg, 0x44, 0x80131513u) == -300);
+    msg[0x26] = 0x11;
+    sl_tap_wr32(msg + 0x30, 3u);
+    assert(sl_tap_place_validate(msg, 0x44, 0x80131513u) == 1000);
+    sl_tap_wr32(msg + 0x30, 2u);
+
+    uint32_t id = 0, mask = 0;
+    assert(sl_tap_place(&reg, msg, 5, 42, &id, &mask) == 0 && id == 1 && mask == 0x1234u);
+    sl_tap_record_t *t = sl_tap_find(&reg, 1);
+    assert(t != NULL && t->owner == 5 && t->pid == 42 && t->placement == 2 && t->options == 1 &&
+           t->target == 0xaabbccddeeff0011ULL && t->port == 77u && t->enabled == 1);
+    sl_tap_wr32(msg + 0x30, 0);
+    sl_tap_wr32(msg + 0x40, 0x80u);
+    assert(sl_tap_place(&reg, msg, 5, 42, &id, &mask) == 0 && id == 2 && mask == 0x80u);
+    assert(sl_tap_place(&reg, msg, 6, 43, &id, &mask) == 0 && id == 3);
+
+    uint32_t enabled = 99;
+    assert(sl_tap_is_enabled(&reg, 99, &enabled) == 1007);
+    assert(sl_tap_is_enabled(&reg, 1, &enabled) == 0 && enabled == 1u);
+    assert(sl_tap_enable(&reg, 1, 0) == 0);
+    assert(sl_tap_is_enabled(&reg, 1, &enabled) == 0 && enabled == 0u);
+    assert(sl_tap_enable(&reg, 0, 0) == 0);
+    assert(sl_tap_is_enabled(&reg, 2, &enabled) == 0 && enabled == 0u);
+    assert(sl_tap_enable(&reg, 0, 1) == 0);
+    assert(sl_tap_is_enabled(&reg, 3, &enabled) == 0 && enabled == 1u);
+    assert(sl_tap_enable(&reg, 77, 1) == 1007);
+
+    assert(sl_tap_count(&reg) == 3u);
+    uint8_t list[3 * SL_TAP_ENTRY_BYTES];
+    memset(list, 0, sizeof(list));
+    assert(sl_tap_list_fill(&reg, list) == 3u);
+    assert(sl_tap_rd32(list + 0) == 1u && sl_tap_rd32(list + 4) == 2u &&
+           sl_tap_rd32(list + 0x10) == 0x1234u && sl_tap_rd32(list + 0x1c) == 1u);
+    assert(memcmp(list + 0x20, "\x11\x00\xff\xee\xdd\xcc\xbb\xaa", 8) == 0);
+    assert(sl_tap_rd32(list + 0x34) == 2u && sl_tap_rd32(list + 0x34 + 0x10) == 0x80u);
+
+    /* Enabling all taps affects the list entries' flag. */
+    assert(sl_tap_enable(&reg, 0, 0) == 0);
+    assert(sl_tap_list_fill(&reg, list) == 3u);
+    assert(sl_tap_rd32(list + 0x1c) == 0u && sl_tap_rd32(list + 0x34 + 0x1c) == 0u);
+
+    sl_tap_set_timeout(&reg, 12.5f);
+    assert(reg.timeout == 10.0f);
+    sl_tap_set_timeout(&reg, -3.0f);
+    assert(reg.timeout == 0.0f);
+    float nanv = 0.0f;
+    nanv = nanv / nanv;
+    reg.timeout = 1.0f;
+    sl_tap_set_timeout(&reg, nanv);
+    assert(reg.timeout == 0.0f);
+
+    /* Flow control: two in-flight events hold pointer motion; acking seq 1
+     * leaves one in flight and lets the held motion flush. */
+    sl_tap_note_sent(&reg, 1, 10, 1000.0);
+    sl_tap_note_sent(&reg, 1, 11, 1001.0);
+    t = sl_tap_find(&reg, 1);
+    assert(t != NULL && t->ninfl == 2 && t->acked_any == 0);
+    uint8_t motion[4] = {1, 2, 3, 4};
+    assert(sl_tap_hold_motion(&reg, 1, motion, 4, 1002.0) == 1);
+    assert(t->held_n == 4u);
+    assert(sl_tap_ack(&reg, 1, 10, 1003.0) == 1);
+    assert(t->acked_any == 1 && t->ninfl == 1 && t->infl[0] == 11u);
+    const uint8_t *held = NULL;
+    uint32_t held_n = 0;
+    assert(sl_tap_take_held(&reg, 1, &held, &held_n) == 1 && held_n == 4u &&
+           memcmp(held, motion, 4) == 0);
+    assert(t->held_n == 0u);
+    assert(sl_tap_take_held(&reg, 1, &held, &held_n) == 0);
+
+    /* Stale in-flight ids expire; held motion reports 0 so the caller flushes it. */
+    sl_tap_note_sent(&reg, 1, 12, 1002.0);
+    assert(sl_tap_hold_motion(&reg, 1, motion, 4, 1003.0) == 1);
+    assert(sl_tap_poll(&reg, 1003.0, NULL) == 1498);
+    uint64_t expired = 0;
+    assert(sl_tap_poll(&reg, 2600.0, &expired) == 0 && expired != 0);
+    t = sl_tap_find(&reg, 1);
+    assert(t != NULL && t->ninfl == 0 && t->held_n == 4u);
+    assert(sl_tap_take_held(&reg, 1, &held, &held_n) == 1 && held_n == 4u);
+    sl_tap_note_sent(&reg, 1, 14, 3000.0);
+    sl_tap_note_sent(&reg, 1, 15, 3001.0);
+    assert(sl_tap_hold_motion(&reg, 1, motion, 4, 3002.0) == 1);
+    assert(sl_tap_poll(&reg, 3002.0, NULL) == 1498);
+    assert(sl_tap_poll(&reg, 4498.0, NULL) == 2);
+    expired = 0;
+    assert(sl_tap_poll(&reg, 4500.0, &expired) == 0 && expired != 0);
+
+    /* Release removes every tap of the same owner, and owner cleanup removes the rest. */
+    sl_tap_record_t *kept = sl_tap_find(&reg, 2);
+    assert(kept != NULL);
+    assert(sl_tap_release(&reg, 1) == 0);
+    assert(sl_tap_find(&reg, 1) == NULL && sl_tap_find(&reg, 2) == NULL);
+    assert(sl_tap_find(&reg, 3) != NULL);
+    assert(sl_tap_release(&reg, 1) == 1007);
+    sl_tap_owner_cleanup(&reg, 6);
+    assert(sl_tap_count(&reg) == 0u);
+
+    /* Table full answers 1000. */
+    for (int i = 0; i < SL_TAP_MAX; i++)
+        assert(sl_tap_place(&reg, msg, 1, 1, &id, &mask) == 0 && id == (uint32_t)i + 4);
+    assert(sl_tap_place(&reg, msg, 1, 1, &id, &mask) == 1000);
+}
+
 int main(void) {
     test_simple_error();
     test_desc_type();
@@ -439,6 +564,7 @@ int main(void) {
     test_cursor_registry();
     test_transition_registry();
     test_session_wire();
+    test_tap_registry();
     printf("PASS p1_live80_wire_validate_test\n");
     return 0;
 }
