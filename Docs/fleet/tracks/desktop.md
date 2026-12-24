@@ -25,6 +25,7 @@ Fixes the window, title bar, Dock and menu defects found in the desktop check of
 | 10 | `P2-LIVE-78` | Locking the screen is slow | Measure in a windowed run, then remove the delay | READY FOR REVIEW |
 | 11 | `P2-LIVE-63` | 5-10% CPU use while idle and high memory use per window | Measure for 10 minutes, then fix the largest causes | OPEN |
 | 12 | `P2-LIVE-77` | `Atlas` list columns cannot be resized | Add resizing, fit on double-click and saved widths | OPEN |
+| 13 | `P2-LIVE-70` | Gradients at negative angles are drawn wrongly: the `General` emblem is slanted, and the avatar colours run in the wrong direction | In `Frameworks/AppKit/NSGradient.m`, add 360 to a negative angle remainder in `drawInRect:angle:`, and pass the before/after options of `drawFromPoint:toPoint:options:` as the extend flags. Compare pixels with macOS at 0, 30, -65, 295, -90, 270 and 135 degrees in square and non-square paths, and with each option. Cause confirmed on the macOS host: `../build/evidence/nsgradient-angle-1224/result.txt` | OPEN |
 
 ## Out of scope
 - Restructuring of the window server (separate pull request)
