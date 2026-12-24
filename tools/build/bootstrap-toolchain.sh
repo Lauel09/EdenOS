@@ -13,6 +13,9 @@ BUILD_DIR=$(CDPATH= cd -- "$1" && pwd -P)
 PLATFORMS=$BUILD_DIR/Developer/Platforms
 CLANG=Developer/Toolchains/Default.xctoolchain/usr/bin/clang
 
+# An x86_64 compiler on an Apple silicon host hangs every build when Rosetta stops answering.
+sh "$REPO/tools/fleet/host-clang.sh" "$BUILD_DIR" || true
+
 [ -x "$PLATFORMS/EdenOS.platform/$CLANG" ] && exit 0
 
 # Build trees from before the ravynOS -> EdenOS rename.

@@ -87,6 +87,7 @@ SYS="$W/sysroot-arm64" SDK="$W/sdk-arm64" OBJ="$W/obj-arm64" IMG="$W/img2" IREF=
 CSYS="$BUILD/sysroot-arm64"
 CSDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
+sh "$ROOT/tools/fleet/host-clang.sh" "$BUILD" || true
 T0=$(date +%s)
 # Updates never delete files, so start over once a week.
 [ -z "$(find "$W/created" -mtime +7 2>/dev/null)" ] || FRESH=1
