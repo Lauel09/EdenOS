@@ -20,6 +20,7 @@ CA_EXPORT CATransform3D CATransform3DMakeRotation(CGFloat angle, CGFloat x, CGFl
 
 CA_EXPORT CATransform3D CATransform3DTranslate(CATransform3D t, CGFloat tx, CGFloat ty, CGFloat tz);
 CA_EXPORT CATransform3D CATransform3DScale(CATransform3D t, CGFloat sx, CGFloat sy, CGFloat sz);
+CA_EXPORT CATransform3D CATransform3DRotate(CATransform3D t, CGFloat angle, CGFloat x, CGFloat y, CGFloat z);
 CA_EXPORT CATransform3D CATransform3DConcat(CATransform3D a, CATransform3D b);
 CA_EXPORT CATransform3D CATransform3DInvert(CATransform3D t);
 

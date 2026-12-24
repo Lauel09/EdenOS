@@ -294,3 +294,4 @@ tier1 | APP-SHARED-CFHOST-1 | arm64 | sh tools/tests/HB-APP-shared-cfhost-gate.s
 tier1 | APP-SHARED-LAUNCHSERVICES-1 | arm64 | sh tools/tests/HB-APP-shared-launchservices-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-COREAUDIO-1 | arm64 | sh tools/tests/HB-APP-shared-coreaudio-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-SERVICEMANAGEMENT-1 | arm64 | sh tools/tests/HB-APP-shared-servicemanagement-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-QUARTZCORE-2 | arm64 | sh tools/tests/HB-APP-shared-quartzcore-tx-gate.sh --arch {ARCH}

@@ -44,17 +44,27 @@ CATransform3D CATransform3DMakeRotation(CGFloat angle, CGFloat x, CGFloat y, CGF
 }
 
 CATransform3D CATransform3DTranslate(CATransform3D t, CGFloat tx, CGFloat ty, CGFloat tz) {
-    t.m41 += tx;
-    t.m42 += ty;
-    t.m43 += tz;
-    return t;
+    return CATransform3DConcat(CATransform3DMakeTranslation(tx, ty, tz), t);
 }
 
 CATransform3D CATransform3DScale(CATransform3D t, CGFloat sx, CGFloat sy, CGFloat sz) {
-    t.m11 *= sx; t.m12 *= sx; t.m13 *= sx; t.m14 *= sx;
-    t.m21 *= sy; t.m22 *= sy; t.m23 *= sy; t.m24 *= sy;
-    t.m31 *= sz; t.m32 *= sz; t.m33 *= sz; t.m34 *= sz;
+    t.m11 *= sx;
+    t.m12 *= sx;
+    t.m13 *= sx;
+    t.m14 *= sx;
+    t.m21 *= sy;
+    t.m22 *= sy;
+    t.m23 *= sy;
+    t.m24 *= sy;
+    t.m31 *= sz;
+    t.m32 *= sz;
+    t.m33 *= sz;
+    t.m34 *= sz;
     return t;
+}
+
+CATransform3D CATransform3DRotate(CATransform3D t, CGFloat angle, CGFloat x, CGFloat y, CGFloat z) {
+    return CATransform3DConcat(CATransform3DMakeRotation(angle, x, y, z), t);
 }
 
 CATransform3D CATransform3DConcat(CATransform3D a, CATransform3D b) {

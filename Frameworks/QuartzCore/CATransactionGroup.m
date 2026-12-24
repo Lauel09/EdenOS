@@ -1,21 +1,34 @@
 #import "CATransactionGroup.h"
+#import <Foundation/Foundation.h>
 #import <QuartzCore/CATransaction.h>
-#import <Foundation/Foundation.h>
-#import <Foundation/Foundation.h>
 
 @implementation CATransactionGroup
 
--init {
-   _values=[[NSMutableDictionary alloc] init];
-   return self;
+- (id)init {
+    self = [super init];
+    if (self != nil) {
+        _values = [[NSMutableDictionary alloc] init];
+    }
+    return self;
 }
 
--valueForKey:(NSString *)key {
-   return [_values objectForKey:key];
+- (void)dealloc {
+    [_values release];
+    [super dealloc];
 }
 
--(void)setValue:value forKey:(NSString *)key {
-   [_values setObject:value forKey:key];
+- (id)valueForKey:(NSString *)key {
+    if (key == nil) {
+        return nil;
+    }
+    return [_values objectForKey:key];
+}
+
+- (void)setValue:(id)value forKey:(NSString *)key {
+    if (key == nil) {
+        return;
+    }
+    [_values setObject:(value != nil ? value : [NSNull null]) forKey:key];
 }
 
 @end
