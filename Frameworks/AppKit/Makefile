@@ -250,6 +250,7 @@ SRCS = \
     NSTableViewRowAction.m \
     NSTableView.m \
     NSText.m \
+    NSTextAlternatives.m \
     NSTextAttachment.m \
     NSTextAttachmentViewProvider.m \
     NSTextAttachmentCell.m \
@@ -581,6 +582,7 @@ HEADERS = \
     NSTableViewRowAction.h \
     NSTableView.h \
     NSText.h \
+    NSTextAlternatives.h \
     NSTextAttachment.h \
     NSTextAttachmentViewProvider.h \
     NSTextAttachmentCell.h \
