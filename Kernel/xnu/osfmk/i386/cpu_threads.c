@@ -63,6 +63,76 @@ static uint32_t         num_caches      = 0;
 
 static boolean_t        topoParmsInited = FALSE;
 x86_topology_parameters_t       topoParms;
+static uint32_t         topoSMTShift;
+static uint32_t         topoLLCShift;
+static uint32_t         topoPackageShift;
+
+static uint32_t
+ceil_log2_u32(uint32_t value)
+{
+	uint32_t shift = 0;
+	uint32_t span = 1;
+
+	while (span < value && shift < 31) {
+		span <<= 1;
+		shift++;
+	}
+	return shift;
+}
+
+static void
+initTopoShifts(i386_cpu_info_t *cpuinfo)
+{
+	topoSMTShift = ceil_log2_u32(topoParms.nPThreadsPerCore);
+	topoPackageShift = ceil_log2_u32(topoParms.nPThreadsPerPackage);
+
+	if (cpuinfo->cpuid_ven == CPUID_VEN_INTEL &&
+	    cpuinfo->cpuid_max_basic >= 0x0b) {
+		uint32_t regs[4];
+		uint32_t leaf = cpuinfo->cpuid_max_basic >= 0x1f ? 0x1f : 0x0b;
+
+		for (uint32_t subleaf = 0; subleaf < 8; subleaf++) {
+			regs[eax] = leaf;
+			regs[ecx] = subleaf;
+			cpuid(regs);
+			uint32_t levelType = bitfield32(regs[ecx], 15, 8);
+			uint32_t shift = bitfield32(regs[eax], 4, 0);
+			if (levelType == 0) {
+				break;
+			}
+			if (levelType == 1) {
+				topoSMTShift = shift;
+			}
+			if (shift > topoPackageShift) {
+				topoPackageShift = shift;
+			}
+		}
+	}
+
+	topoLLCShift = topoSMTShift +
+	    ceil_log2_u32(topoParms.nCoresSharingLLC);
+	if (topoLLCShift > topoPackageShift) {
+		topoLLCShift = topoPackageShift;
+	}
+}
+
+static inline uint32_t
+topo_core_id(uint32_t apicID)
+{
+	return apicID >> topoSMTShift;
+}
+
+static inline uint32_t
+topo_die_id(uint32_t apicID)
+{
+	return apicID >> topoLLCShift;
+}
+
+static inline uint32_t
+topo_package_id(uint32_t apicID)
+{
+	return apicID >> topoPackageShift;
+}
 
 decl_simple_lock_data(, x86_topo_lock);
 
@@ -289,6 +359,8 @@ initTopoParms(void)
 	TOPO_DBG("\tCores per Package: %d\n", topoParms.nPCoresPerPackage);
 	TOPO_DBG("\tThreads per Package: %d\n", topoParms.nPThreadsPerPackage);
 
+	initTopoShifts(cpuinfo);
+
 	topoParmsInited = TRUE;
 }
 
@@ -425,7 +497,7 @@ x86_core_alloc(int cpu)
 
 	bzero((void *) core, sizeof(x86_core_t));
 
-	core->pcore_num = cpup->cpu_phys_number / topoParms.nPThreadsPerCore;
+	core->pcore_num = topo_core_id(cpup->cpu_phys_number);
 	core->lcore_num = core->pcore_num % topoParms.nPCoresPerPackage;
 
 	core->flags = X86CORE_FL_PRESENT | X86CORE_FL_READY
@@ -452,7 +524,7 @@ x86_package_find(int cpu)
 
 	cpup = cpu_datap(cpu);
 
-	pkg_num = cpup->cpu_phys_number / topoParms.nPThreadsPerPackage;
+	pkg_num = topo_package_id(cpup->cpu_phys_number);
 
 	pkg = x86_pkgs;
 	while (pkg != NULL) {
@@ -475,7 +547,7 @@ x86_die_find(int cpu)
 
 	cpup = cpu_datap(cpu);
 
-	die_num = cpup->cpu_phys_number / topoParms.nPThreadsPerDie;
+	die_num = topo_die_id(cpup->cpu_phys_number);
 
 	pkg = x86_package_find(cpu);
 	if (pkg == NULL) {
@@ -503,7 +575,7 @@ x86_core_find(int cpu)
 
 	cpup = cpu_datap(cpu);
 
-	core_num = cpup->cpu_phys_number / topoParms.nPThreadsPerCore;
+	core_num = topo_core_id(cpup->cpu_phys_number);
 
 	die = x86_die_find(cpu);
 	if (die == NULL) {
@@ -573,7 +645,7 @@ x86_die_alloc(int cpu)
 
 	bzero((void *) die, sizeof(x86_die_t));
 
-	die->pdie_num = cpup->cpu_phys_number / topoParms.nPThreadsPerDie;
+	die->pdie_num = topo_die_id(cpup->cpu_phys_number);
 
 	die->ldie_num = num_dies;
 	atomic_incl((long *) &num_dies, 1);
@@ -616,7 +688,7 @@ x86_package_alloc(int cpu)
 
 	bzero((void *) pkg, sizeof(x86_pkg_t));
 
-	pkg->ppkg_num = cpup->cpu_phys_number / topoParms.nPThreadsPerPackage;
+	pkg->ppkg_num = topo_package_id(cpup->cpu_phys_number);
 
 	pkg->lpkg_num = topoParms.nPackages;
 	atomic_incl((long *) &topoParms.nPackages, 1);

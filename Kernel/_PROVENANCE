@@ -40,4 +40,5 @@
   (no licence header in the file). Changed: maps a framebuffer above 4 GB in
   64-bit C code; adds pd_boot_mark_stop and pd_boot_mark_trap.
 - Parts of src/Kernel/xnu ported to xnu (SPDX:APSL-2.0): boot marks, panic
-  console, x2APIC, CPU start, TSC synchronization, Intel stolen memory.
+  console, x2APIC, CPU start, TSC synchronization, Intel stolen memory,
+  CPU topology from APIC id shifts (without the hybrid and Zhaoxin handling).

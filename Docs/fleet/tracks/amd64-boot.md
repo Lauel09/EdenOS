@@ -25,6 +25,7 @@ Brings EdenOS from a USB stick to the `login:` prompt on a physical amd64 laptop
 | 11 | `P1-HW-7` | The kernel does not turn on `EFER.NXE` on the boot CPU | See "Boot failures" below | FIXED IN QEMU, AWAITING LAPTOP CHECK |
 | 12 | `P1-HW-8` | An early kernel panic is not visible without a serial port | See "Boot failures" below | FIXED IN QEMU, AWAITING LAPTOP CHECK |
 | 13 | `P1-HW-9` | An image with the PureDarwin loader hangs at the kernel handoff | See "Boot failures" below | FIXED IN QEMU, AWAITING LAPTOP CHECK |
+| 14 | `P1-HW-10` | On the reference laptop the kernel counts 8 cores instead of 4 and panics | See "Fixes" below | FIXED IN QEMU, AWAITING LAPTOP CHECK |
 
 ## Build repair (`AMD64-BUILD-1` to `AMD64-BUILD-4`, before items 1, 4 and 5)
 Found on 2026-12-24 while building the laptop image from merged sources. One ticket at a time, each with a check that fails before the change.
@@ -64,6 +65,8 @@ Evidence: `../build/evidence/p1-hw-fix-20261224/`. All results are from QEMU (TC
 - **`P1-HW-7`:** `start.s` sets `EFER.NXE`, `CR4.PAE` and `CR0.WP` on the boot CPU. With NXE cleared at the kernel entry and the framebuffer at `0x4000000000`, the kernel reaches `login:`.
 - **`P1-HW-8`:** the loader and `PE_create_console` select text mode for `-v`. A panic before the console starts takes over the firmware framebuffer. Coloured bars from PureDarwin show each step from `vstart`. The panic of `P1-HW-6` is readable without a serial port.
 - **`P1-HW-9`:** `eficompiler.h` defined `__attribute__` as empty for the Windows target, which removed `sysv_abi` from the stack switch and the kernel jump. The image with this loader reaches `login:` in 39 seconds. The QEMU boot in the loader's gate is still open.
+- **`P1-HW-10`:** on 2026-12-24 an image with the fixes above passed the old stopping point on the reference laptop and showed `Should have 4 Cores, but only found 8 for Die 0`. This also confirms `P1-HW-8` on hardware. The kernel divided the 8 threads by the 8 core ids that CPUID leaf 4 reserves, so each thread became a core. `cpu_threads.c` now takes core, die and package ids from the APIC id shifts of CPUID leaf `0x1F` or `0x0B`, as PureDarwin does. With Ice Lake values compiled into a test kernel, the old code panics with the same message and the new code reaches `login:` in 4 of 4 runs. The final image reaches `login:` with 4 cores and 8 threads, and with 4 CPUs. The Ice Lake values are assumed, not read from the laptop. Evidence: `../build/evidence/p1-hw-10-20261225/`.
+- **Open observation:** when a debugger changed the L3 sharing value during the boot, the kernel stopped with `Ticket spinlock timeout`, with and without the `P1-HW-10` fix. It did not occur with constant values. Why the resulting extra processor sets end in a timeout is not known; machines with more than one L3 cache are untested.
 - **Also ported from PureDarwin:** x2APIC handling, INIT-SIPI-SIPI timing, TSC synchronization, a boot that continues without a CPU that does not start, and protection of Intel graphics stolen memory. On CPUs without CPUID leaf `0x15` the TSC is now measured.
 
 An image must reach `login:` in QEMU before it is given out for a hardware test.
