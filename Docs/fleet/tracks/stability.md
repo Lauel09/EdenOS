@@ -29,6 +29,7 @@ Removes the boot failure, returns the nightly test suite to green and makes a cl
 | 4 | `P1-LIVE-71` | A fresh clone does not build the desktop | Add the missing sources, generate the missing objects and remove the circular dependency | WAITING (current work on `main`) |
 | 5 | `STAB-3` | No long-run test of the complete desktop | Add a one-hour run that checks crashes, memory growth and zombie processes | OPEN |
 | 6 | `BUILD-AUDIT-515` | Build-system & clean-clone portability audit (1-in-10) | Audit last 25 commits + build wiring for hardcoded paths / literal sysroots, fix highest-value findings, and add reusable portability gate | READY FOR REVIEW |
+| 7 | `BUILD-AUDIT-540` | Build-system & clean-clone portability audit (1-in-10) | Audit last 25 commits (`dc6a390ae`, `51c58e3e7`, `8a5bc62cd`, `024bb82e0`) + build wiring, parameterize `ReportCrash`/`fseventsd`/`usernoted`/`libfuse` Makefiles, and expand portability gate | READY FOR REVIEW |
 
 ## Out of scope
 - Desktop defects listed in "Refine the desktop"
@@ -196,4 +197,22 @@ One entry for each ticket: commit, test log before the change, test log after it
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2e/before-unmodified.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2e/host-oracle.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2e/after-arm64.log`
+- **Review result:** Pending independent review.
+
+### `BUILD-AUDIT-540` — Build-system & clean-clone portability audit (`READY FOR REVIEW`)
+- **Date / Slot / Branch:** 2026-12-24, slot #4, branch `track/stability` (uncommitted per slot rules).
+- **Scope audited:** Last 25 commits on `track/stability` (`478f6d155..5e0d553c6`, including `dc6a390ae` ReportCrash, `51c58e3e7` NSURL nil-string, `8a5bc62cd` gate exec bit, `024bb82e0` portability gate), `tools/build*.sh`, `tools/mkimage.sh`, `tools/cold-build-gate.sh`, `CMakeLists.txt`, `CMakePresets.json`, `cmake/*.cmake`, component `Makefile`s, `python3 tools/macbuild-audit.py` + `--host-portability`, and hardcoded-path / literal-sysroot scans across `tools`, `CMakeLists.txt`, `cmake`, `CoreServices`, `BSD`, `Libraries`, `Applications`.
+- **Before-fix failure (`before-check.log`):** Static scan found `FINDINGS=15` (`STATIC_RC=1`) across 4 dual-arch Makefiles (`CoreServices/ReportCrash/Makefile`, `CoreServices/fseventsd/Makefile`, `CoreServices/usernoted/Makefile`, `Libraries/libfuse/Makefile`) for literal `sysroot-arm64`/`sysroot-amd64` paths and ignored `EDEN_SYSROOT`/`EDEN_BUILD_DIR`; clean-clone `git archive` isolated `EDEN_BUILD_DIR`+`EDEN_SYSROOT` build failed all 4 probes (`ISO_FAILS=4`, `ReportCrash` failed to build when `../build` was absent and wrote `ReportCrash.<arch>` into the source tree; `fseventsd`, `usernoted`, `libfuse` ignored `EDEN_SYSROOT`).
+- **Changes made (5 build/test files + doc):**
+  1. `CoreServices/ReportCrash/Makefile`: honor `EDEN_BUILD_DIR` and `EDEN_SYSROOT`, normalize `ARCH_TAG` (`arm64`/`amd64`/`x86_64`), eliminate literal `sysroot-{arm64,amd64}`, and move `OUT_BIN` to `$(BUILD)/obj/ReportCrash-$(ARCH_TAG)/ReportCrash` so builds never pollute the source directory.
+  2. `CoreServices/fseventsd/Makefile` & `CoreServices/usernoted/Makefile`: normalize `ARCH_TAG`, honor `EDEN_SYSROOT`, and replace 6 literal `sysroot-{arm64,amd64}` assignments with `$(BUILD_DIR)/sysroot-$(ARCH_TAG)`.
+  3. `Libraries/libfuse/Makefile`: normalize `ARCH_TAG`, honor `EDEN_SYSROOT`/`SYSROOT_DIR` via `?=` instead of non-overridable `=` literal `sysroot-{arm64,amd64}`.
+  4. `tools/tests/HB-BUILD-AUDIT-515-portability-gate.sh`: add all 4 Makefiles and recent `STAB-2d`/`STAB-2e` gates (`HB-APP-transmission-11-urlrequest-gate.sh`, `HB-STAB-2d-nsurl-nil-gate.sh`, `HB-STAB-2e-reportcrash-gate.sh`) to static scan + `macbuild-audit --host-portability` checks (59 scanned files).
+- **Verification (post-edit):** `after-check.log` PASS (`FINDINGS=0`, `ISO_FAILS=0`, `HB-BUILD-AUDIT-515-portability-gate.sh --host-only` PASS on 59 files); dual-arch `cmake --build --preset arm64` & `--preset x86_64` for `eden-reportcrash`, `eden-fseventsd`, `eden-usernoted` + dual-arch `make -C Libraries/libfuse` PASS; `verify-bin.sh` PASS on `arm64` and `amd64` for all 4 binaries (0 host leaks, 0 AVX); `macbuild-audit.py --host-portability` PASS (0 findings); `verify-code.sh`, `check-format.sh`, `sh -n`, and `HB-STAB-2e-reportcrash-gate.sh --host-only` regression guard (`DIFF-ORACLE 6/6`, no boot) all PASS.
+- **Remaining gaps (outside this slice):** Active-slot files (`Frameworks/AppKit/NSWorkspace.m`, `Frameworks/Foundation/Headers/Foundation/NSOperationQueue.h`, `Frameworks/Foundation/NSOperation/NSOperationQueue.m`, `CoreServices/SkyLightServer/SkyLightServer.c`) scanned clean (0 hardcoded-path hits). Remaining non-slice gaps: literal `sysroot-{arm64,amd64}` in `CoreServices/eden-modeld/Makefile`, `CoreServices/Installer/Makefile`, `CoreServices/DiskImageMounter/Makefile`, `CoreServices/SystemSettings/Makefile`, `BSD/usr.bin/eden-ai-ctl/Makefile`, `Libraries/VulkanMetal/Makefile`; `CoreServices/loginwindow/lw_render.c` mockup path comments; `Developer/Default.xctoolchain/bmake/os.sh` (`uname -m`) and 50 upstream `shell-portability` warnings in `BSD/`/`GNU/`/`Kernel/`/`Libraries/`.
+- **Evidence logs:**
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-540/before-check.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-540/after-check.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-540/dual-arch-build-verify.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/build-audit-540/macbuild-audit-and-guards.log`
 - **Review result:** Pending independent review.
