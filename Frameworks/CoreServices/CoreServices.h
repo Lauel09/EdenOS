@@ -124,6 +124,7 @@ enum {
 
 enum {
     procNotFound = -600,
+    errAECoercionFail = -1700,
     errAEDescNotFound = -1701,
     errAEWrongDataType = -1703,
     errAENotAEDesc = -1704,

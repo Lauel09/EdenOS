@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "CoreServices.h"
+#include <limits.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 _Static_assert(sizeof(AEDesc) == 12, "AEDesc must be 12 bytes (mac68k packed)");
 _Static_assert(offsetof(AEDesc, dataHandle) == 4, "AEDesc.dataHandle must be at offset 4");
@@ -25,20 +27,26 @@ _Static_assert(sizeof(AEKeyword) == 4, "AEKeyword must be 4 bytes");
 #define EDEN_AE_RECORD_MAGIC 0x45444145U /* 'EDAE' */
 #define EDEN_AE_BLOB_MAGIC   0x45444142U /* 'EDAB' */
 
+/* Current-process PSN lowLongOfPSN constant (Processes.h: kCurrentProcess = 2). */
+#define EDEN_AE_CURRENT_PROCESS_PSN 2U
+
 typedef struct {
     uint32_t magic;
     uint32_t size;
     uint8_t data[];
 } eden_ae_blob_t;
 
+typedef struct eden_ae_record eden_ae_record_t;
+
 typedef struct {
     AEKeyword keyword;
     DescType type;
     uint32_t dataSize;
     uint8_t *data;
+    eden_ae_record_t *nestedRecord;
 } eden_ae_param_t;
 
-typedef struct {
+struct eden_ae_record {
     uint32_t magic;
     uint32_t count;
     uint32_t capacity;
@@ -50,12 +58,89 @@ typedef struct {
     DescType targetType;
     uint32_t targetSize;
     uint8_t *targetData;
-} eden_ae_record_t;
+};
 
 struct OpaqueAEStreamRef {
     AppleEvent event;
     OSStatus err;
 };
+
+static void ae_free_record(eden_ae_record_t *rec) {
+    if (rec == NULL) {
+        return;
+    }
+    if (rec->params != NULL) {
+        for (uint32_t i = 0; i < rec->count; i++) {
+            free(rec->params[i].data);
+            ae_free_record(rec->params[i].nestedRecord);
+        }
+        free(rec->params);
+    }
+    free(rec->targetData);
+    free(rec);
+}
+
+static eden_ae_record_t *ae_clone_record(const eden_ae_record_t *src) {
+    if (src == NULL) {
+        return NULL;
+    }
+    eden_ae_record_t *dst = (eden_ae_record_t *)calloc(1, sizeof(eden_ae_record_t));
+    if (dst == NULL) {
+        return NULL;
+    }
+
+    dst->magic = EDEN_AE_RECORD_MAGIC;
+    dst->eventClass = src->eventClass;
+    dst->eventID = src->eventID;
+    dst->returnID = src->returnID;
+    dst->transactionID = src->transactionID;
+    dst->targetType = src->targetType;
+
+    if (src->targetSize > 0 && src->targetData != NULL) {
+        dst->targetData = (uint8_t *)malloc((size_t)src->targetSize);
+        if (dst->targetData == NULL) {
+            ae_free_record(dst);
+            return NULL;
+        }
+        memcpy(dst->targetData, src->targetData, (size_t)src->targetSize);
+        dst->targetSize = src->targetSize;
+    }
+
+    if (src->count > 0 && src->params != NULL) {
+        dst->params = (eden_ae_param_t *)calloc((size_t)src->count, sizeof(eden_ae_param_t));
+        if (dst->params == NULL) {
+            ae_free_record(dst);
+            return NULL;
+        }
+        dst->capacity = src->count;
+        for (uint32_t i = 0; i < src->count; i++) {
+            const eden_ae_param_t *sp = &src->params[i];
+            eden_ae_param_t *dp = &dst->params[i];
+            dp->keyword = sp->keyword;
+            dp->type = sp->type;
+            if (sp->nestedRecord != NULL) {
+                dp->nestedRecord = ae_clone_record(sp->nestedRecord);
+                if (dp->nestedRecord == NULL) {
+                    dst->count = i;
+                    ae_free_record(dst);
+                    return NULL;
+                }
+            } else if (sp->dataSize > 0 && sp->data != NULL) {
+                dp->data = (uint8_t *)malloc((size_t)sp->dataSize);
+                if (dp->data == NULL) {
+                    dst->count = i;
+                    ae_free_record(dst);
+                    return NULL;
+                }
+                memcpy(dp->data, sp->data, (size_t)sp->dataSize);
+                dp->dataSize = sp->dataSize;
+            }
+            dst->count = i + 1;
+        }
+    }
+
+    return dst;
+}
 
 static OSErr ae_alloc_blob(DescType typeCode, const void *dataPtr, Size dataSize, AEDesc *result) {
     if (result == NULL || dataSize < 0) {
@@ -88,11 +173,26 @@ static OSErr ae_alloc_blob(DescType typeCode, const void *dataPtr, Size dataSize
     return (OSErr)noErr;
 }
 
+static OSErr ae_alloc_record_desc(DescType typeCode, eden_ae_record_t *rec, AEDesc *result) {
+    if (result == NULL || rec == NULL) {
+        return (OSErr)paramErr;
+    }
+    AEDataStorage handle = (AEDataStorage)malloc(sizeof(AEDataStorageType));
+    if (handle == NULL) {
+        return -108;
+    }
+    *handle = (AEDataStorageType)rec;
+    result->descriptorType = typeCode;
+    result->dataHandle = handle;
+    return (OSErr)noErr;
+}
+
 static eden_ae_record_t *ae_get_record(const AppleEvent *ev) {
     if (ev == NULL || ev->dataHandle == NULL) {
         return NULL;
     }
-    if (ev->descriptorType != typeAppleEvent && ev->descriptorType != typeAERecord) {
+    if (ev->descriptorType != typeAppleEvent && ev->descriptorType != typeAERecord &&
+        ev->descriptorType != typeAEList) {
         return NULL;
     }
     void *storagePtr = *(void **)ev->dataHandle;
@@ -104,6 +204,159 @@ static eden_ae_record_t *ae_get_record(const AppleEvent *ev) {
         return NULL;
     }
     return rec;
+}
+
+static OSErr ae_coerce_scalar_or_text(DescType srcType,
+                                      const uint8_t *srcData,
+                                      uint32_t srcSize,
+                                      DescType desiredType,
+                                      DescType *outType,
+                                      uint8_t *scalarBuf,
+                                      const uint8_t **outPtr,
+                                      uint32_t *outSize) {
+    if (desiredType == typeWildCard || desiredType == srcType) {
+        *outType = srcType;
+        *outPtr = srcData;
+        *outSize = srcSize;
+        return (OSErr)noErr;
+    }
+
+    /* Text coercion: typeUTF8Text <-> typeChar */
+    if ((srcType == typeUTF8Text && desiredType == typeChar) ||
+        (srcType == typeChar && desiredType == typeUTF8Text)) {
+        *outType = desiredType;
+        *outPtr = srcData;
+        *outSize = srcSize;
+        return (OSErr)noErr;
+    }
+
+    /* typeSInt32 -> typeSInt64 / typeBoolean */
+    if (srcType == typeSInt32 && srcSize == sizeof(int32_t) && srcData != NULL) {
+        int32_t v32 = 0;
+        memcpy(&v32, srcData, sizeof(v32));
+        if (desiredType == typeSInt64) {
+            int64_t v64 = (int64_t)v32;
+            memcpy(scalarBuf, &v64, sizeof(v64));
+            *outType = typeSInt64;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(v64);
+            return (OSErr)noErr;
+        }
+        if (desiredType == typeBoolean) {
+            if (v32 != 0 && v32 != 1) {
+                return (OSErr)errAECoercionFail;
+            }
+            Boolean vb = (Boolean)(v32 != 0 ? 1 : 0);
+            memcpy(scalarBuf, &vb, sizeof(vb));
+            *outType = typeBoolean;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(vb);
+            return (OSErr)noErr;
+        }
+    }
+
+    /* typeSInt64 -> typeSInt32 / typeBoolean */
+    if (srcType == typeSInt64 && srcSize == sizeof(int64_t) && srcData != NULL) {
+        int64_t v64 = 0;
+        memcpy(&v64, srcData, sizeof(v64));
+        if (desiredType == typeSInt32) {
+            if (v64 < (int64_t)INT32_MIN || v64 > (int64_t)INT32_MAX) {
+                return (OSErr)errAECoercionFail;
+            }
+            int32_t v32 = (int32_t)v64;
+            memcpy(scalarBuf, &v32, sizeof(v32));
+            *outType = typeSInt32;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(v32);
+            return (OSErr)noErr;
+        }
+        if (desiredType == typeBoolean) {
+            if (v64 != 0 && v64 != 1) {
+                return (OSErr)errAECoercionFail;
+            }
+            Boolean vb = (Boolean)(v64 != 0 ? 1 : 0);
+            memcpy(scalarBuf, &vb, sizeof(vb));
+            *outType = typeBoolean;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(vb);
+            return (OSErr)noErr;
+        }
+    }
+
+    /* typeBoolean -> typeSInt32 / typeSInt64 */
+    if (srcType == typeBoolean && srcSize == sizeof(Boolean) && srcData != NULL) {
+        Boolean vb = 0;
+        memcpy(&vb, srcData, sizeof(vb));
+        if (desiredType == typeSInt32) {
+            int32_t v32 = vb ? 1 : 0;
+            memcpy(scalarBuf, &v32, sizeof(v32));
+            *outType = typeSInt32;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(v32);
+            return (OSErr)noErr;
+        }
+        if (desiredType == typeSInt64) {
+            int64_t v64 = vb ? 1 : 0;
+            memcpy(scalarBuf, &v64, sizeof(v64));
+            *outType = typeSInt64;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(v64);
+            return (OSErr)noErr;
+        }
+    }
+
+    /* typeTrue / typeFalse -> typeBoolean / typeSInt32 / typeSInt64 */
+    if (srcType == typeTrue || srcType == typeFalse) {
+        int bval = (srcType == typeTrue) ? 1 : 0;
+        if (desiredType == typeBoolean) {
+            Boolean vb = (Boolean)bval;
+            memcpy(scalarBuf, &vb, sizeof(vb));
+            *outType = typeBoolean;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(vb);
+            return (OSErr)noErr;
+        }
+        if (desiredType == typeSInt32) {
+            int32_t v32 = bval;
+            memcpy(scalarBuf, &v32, sizeof(v32));
+            *outType = typeSInt32;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(v32);
+            return (OSErr)noErr;
+        }
+        if (desiredType == typeSInt64) {
+            int64_t v64 = bval;
+            memcpy(scalarBuf, &v64, sizeof(v64));
+            *outType = typeSInt64;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(v64);
+            return (OSErr)noErr;
+        }
+    }
+
+    /* typeSInt16 -> typeSInt32 / typeSInt64 */
+    if (srcType == typeSInt16 && srcSize == sizeof(int16_t) && srcData != NULL) {
+        int16_t v16 = 0;
+        memcpy(&v16, srcData, sizeof(v16));
+        if (desiredType == typeSInt32) {
+            int32_t v32 = (int32_t)v16;
+            memcpy(scalarBuf, &v32, sizeof(v32));
+            *outType = typeSInt32;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(v32);
+            return (OSErr)noErr;
+        }
+        if (desiredType == typeSInt64) {
+            int64_t v64 = (int64_t)v16;
+            memcpy(scalarBuf, &v64, sizeof(v64));
+            *outType = typeSInt64;
+            *outPtr = scalarBuf;
+            *outSize = (uint32_t)sizeof(v64);
+            return (OSErr)noErr;
+        }
+    }
+
+    return (OSErr)errAECoercionFail;
 }
 
 OSErr AECreateDesc(DescType typeCode, const void *dataPtr, Size dataSize, AEDesc *result) {
@@ -127,15 +380,7 @@ OSErr AEDisposeDesc(AEDesc *theAEDesc) {
         if (storagePtr != NULL) {
             uint32_t magic = *(const uint32_t *)storagePtr;
             if (magic == EDEN_AE_RECORD_MAGIC) {
-                eden_ae_record_t *rec = (eden_ae_record_t *)storagePtr;
-                if (rec->params != NULL) {
-                    for (uint32_t i = 0; i < rec->count; i++) {
-                        free(rec->params[i].data);
-                    }
-                    free(rec->params);
-                }
-                free(rec->targetData);
-                free(rec);
+                ae_free_record((eden_ae_record_t *)storagePtr);
             } else {
                 /* Covers eden_ae_blob_t ('EDAB') and any raw heap allocation. */
                 free(storagePtr);
@@ -246,6 +491,46 @@ OSErr AECreateAppleEvent(AEEventClass theAEEventClass,
     return (OSErr)noErr;
 }
 
+static OSErr ae_put_param_slot(eden_ae_record_t *rec,
+                               AEKeyword theAEKeyword,
+                               DescType typeCode,
+                               uint8_t *ownedData,
+                               uint32_t dataSize,
+                               eden_ae_record_t *ownedNested) {
+    for (uint32_t i = 0; i < rec->count; i++) {
+        if (rec->params[i].keyword == theAEKeyword) {
+            free(rec->params[i].data);
+            ae_free_record(rec->params[i].nestedRecord);
+            rec->params[i].type = typeCode;
+            rec->params[i].dataSize = dataSize;
+            rec->params[i].data = ownedData;
+            rec->params[i].nestedRecord = ownedNested;
+            return (OSErr)noErr;
+        }
+    }
+
+    if (rec->count >= rec->capacity) {
+        uint32_t newCap = rec->capacity ? rec->capacity * 2 : 8;
+        eden_ae_param_t *grown =
+            (eden_ae_param_t *)realloc(rec->params, (size_t)newCap * sizeof(eden_ae_param_t));
+        if (grown == NULL) {
+            free(ownedData);
+            ae_free_record(ownedNested);
+            return -108;
+        }
+        rec->params = grown;
+        rec->capacity = newCap;
+    }
+
+    eden_ae_param_t *slot = &rec->params[rec->count++];
+    slot->keyword = theAEKeyword;
+    slot->type = typeCode;
+    slot->dataSize = dataSize;
+    slot->data = ownedData;
+    slot->nestedRecord = ownedNested;
+    return (OSErr)noErr;
+}
+
 OSErr AEPutParamPtr(AppleEvent *theAppleEvent,
                     AEKeyword theAEKeyword,
                     DescType typeCode,
@@ -272,55 +557,36 @@ OSErr AEPutParamPtr(AppleEvent *theAppleEvent,
         memcpy(copy, dataPtr, (size_t)dataSize);
     }
 
-    for (uint32_t i = 0; i < rec->count; i++) {
-        if (rec->params[i].keyword == theAEKeyword) {
-            free(rec->params[i].data);
-            rec->params[i].type = typeCode;
-            rec->params[i].dataSize = (uint32_t)dataSize;
-            rec->params[i].data = copy;
-            return (OSErr)noErr;
-        }
-    }
-
-    if (rec->count >= rec->capacity) {
-        uint32_t newCap = rec->capacity ? rec->capacity * 2 : 8;
-        eden_ae_param_t *grown =
-            (eden_ae_param_t *)realloc(rec->params, (size_t)newCap * sizeof(eden_ae_param_t));
-        if (grown == NULL) {
-            free(copy);
-            return -108;
-        }
-        rec->params = grown;
-        rec->capacity = newCap;
-    }
-
-    eden_ae_param_t *slot = &rec->params[rec->count++];
-    slot->keyword = theAEKeyword;
-    slot->type = typeCode;
-    slot->dataSize = (uint32_t)dataSize;
-    slot->data = copy;
-    return (OSErr)noErr;
+    return ae_put_param_slot(rec, theAEKeyword, typeCode, copy, (uint32_t)dataSize, NULL);
 }
 
 OSErr AEPutParamDesc(AppleEvent *theAppleEvent, AEKeyword theAEKeyword, const AEDesc *theAEDesc) {
     if (theAppleEvent == NULL || theAEDesc == NULL) {
         return (OSErr)paramErr;
     }
-    if (ae_get_record(theAppleEvent) == NULL) {
+    eden_ae_record_t *rec = ae_get_record(theAppleEvent);
+    if (rec == NULL) {
         return (OSErr)errAENotAEDesc;
     }
     if (theAEDesc->descriptorType == typeNull || theAEDesc->dataHandle == NULL) {
-        return AEPutParamPtr(theAppleEvent, theAEKeyword, theAEDesc->descriptorType, NULL, 0);
+        return ae_put_param_slot(rec, theAEKeyword, theAEDesc->descriptorType, NULL, 0, NULL);
     }
     const void *storagePtr = *(const void *const *)theAEDesc->dataHandle;
     if (storagePtr == NULL) {
-        return AEPutParamPtr(theAppleEvent, theAEKeyword, theAEDesc->descriptorType, NULL, 0);
+        return ae_put_param_slot(rec, theAEKeyword, theAEDesc->descriptorType, NULL, 0, NULL);
     }
     uint32_t magic = *(const uint32_t *)storagePtr;
     if (magic == EDEN_AE_BLOB_MAGIC) {
         const eden_ae_blob_t *blob = (const eden_ae_blob_t *)storagePtr;
         return AEPutParamPtr(theAppleEvent, theAEKeyword, theAEDesc->descriptorType, blob->data,
                              (Size)blob->size);
+    }
+    if (magic == EDEN_AE_RECORD_MAGIC) {
+        eden_ae_record_t *cloned = ae_clone_record((const eden_ae_record_t *)storagePtr);
+        if (cloned == NULL) {
+            return -108;
+        }
+        return ae_put_param_slot(rec, theAEKeyword, theAEDesc->descriptorType, NULL, 0, cloned);
     }
     return (OSErr)errAENotAEDesc;
 }
@@ -346,10 +612,39 @@ OSErr AEGetParamDesc(const AppleEvent *theAppleEvent,
         if (p->keyword != theAEKeyword) {
             continue;
         }
-        if (desiredType != typeWildCard && p->type != desiredType) {
-            return (OSErr)errAEWrongDataType;
+        if (p->nestedRecord != NULL) {
+            if (desiredType != typeWildCard && p->type != desiredType) {
+                return (OSErr)errAECoercionFail;
+            }
+            eden_ae_record_t *cloned = ae_clone_record(p->nestedRecord);
+            if (cloned == NULL) {
+                return -108;
+            }
+            OSErr rc = ae_alloc_record_desc(p->type, cloned, result);
+            if (rc != noErr) {
+                ae_free_record(cloned);
+            }
+            return rc;
         }
-        return ae_alloc_blob(p->type, p->data, (Size)p->dataSize, result);
+        if (p->type == typeNull && p->dataSize == 0) {
+            if (desiredType != typeWildCard && desiredType != typeNull) {
+                return (OSErr)errAECoercionFail;
+            }
+            result->descriptorType = typeNull;
+            result->dataHandle = NULL;
+            return (OSErr)noErr;
+        }
+
+        DescType outType = p->type;
+        uint8_t scalarBuf[8];
+        const uint8_t *outPtr = NULL;
+        uint32_t outSize = 0;
+        OSErr crc = ae_coerce_scalar_or_text(p->type, p->data, p->dataSize, desiredType, &outType,
+                                             scalarBuf, &outPtr, &outSize);
+        if (crc != noErr) {
+            return crc;
+        }
+        return ae_alloc_blob(outType, outPtr, (Size)outSize, result);
     }
 
     return (OSErr)errAEDescNotFound;
@@ -379,21 +674,40 @@ OSErr AEGetParamPtr(const AppleEvent *theAppleEvent,
         if (p->keyword != theAEKeyword) {
             continue;
         }
-        if (desiredType != typeWildCard && p->type != desiredType) {
-            return (OSErr)errAEWrongDataType;
+        if (p->nestedRecord != NULL) {
+            if (desiredType != typeWildCard && p->type != desiredType) {
+                return (OSErr)errAECoercionFail;
+            }
+            if (actualType != NULL) {
+                *actualType = p->type;
+            }
+            if (actualSize != NULL) {
+                *actualSize = 0;
+            }
+            return (OSErr)noErr;
+        }
+
+        DescType outType = p->type;
+        uint8_t scalarBuf[8];
+        const uint8_t *outPtr = NULL;
+        uint32_t outSize = 0;
+        OSErr crc = ae_coerce_scalar_or_text(p->type, p->data, p->dataSize, desiredType, &outType,
+                                             scalarBuf, &outPtr, &outSize);
+        if (crc != noErr) {
+            return crc;
         }
         if (actualType != NULL) {
-            *actualType = p->type;
+            *actualType = outType;
         }
         if (actualSize != NULL) {
-            *actualSize = (Size)p->dataSize;
+            *actualSize = (Size)outSize;
         }
-        Size copyLen = (Size)p->dataSize;
+        Size copyLen = (Size)outSize;
         if (copyLen > maximumSize) {
             copyLen = maximumSize;
         }
-        if (copyLen > 0 && p->data != NULL) {
-            memcpy(dataPtr, p->data, (size_t)copyLen);
+        if (copyLen > 0 && outPtr != NULL) {
+            memcpy(dataPtr, outPtr, (size_t)copyLen);
         }
         return (OSErr)noErr;
     }
@@ -471,12 +785,13 @@ OSErr AERemoveEventHandler(AEEventClass theAEEventClass,
 
     for (uint32_t i = 0; i < s_ae_handler_count; i++) {
         if (s_ae_handlers[i].eventClass == theAEEventClass &&
-            s_ae_handlers[i].eventID == theAEEventID && s_ae_handlers[i].isSysHandler == sys &&
-            (handler == NULL || s_ae_handlers[i].handler == handler)) {
-            if (i + 1 < s_ae_handler_count) {
-                s_ae_handlers[i] = s_ae_handlers[s_ae_handler_count - 1];
+            s_ae_handlers[i].eventID == theAEEventID && s_ae_handlers[i].isSysHandler == sys) {
+            if (handler == NULL || s_ae_handlers[i].handler == handler) {
+                if (i + 1 < s_ae_handler_count) {
+                    s_ae_handlers[i] = s_ae_handlers[s_ae_handler_count - 1];
+                }
+                s_ae_handler_count--;
             }
-            s_ae_handler_count--;
             pthread_mutex_unlock(&s_ae_handler_lock);
             return (OSErr)noErr;
         }
@@ -484,6 +799,88 @@ OSErr AERemoveEventHandler(AEEventClass theAEEventClass,
 
     pthread_mutex_unlock(&s_ae_handler_lock);
     return (OSErr)errAEHandlerNotFound;
+}
+
+static int ae_find_handler_exact(AEEventClass cls,
+                                 AEEventID eid,
+                                 Boolean sys,
+                                 AEEventHandlerUPP *outHandler,
+                                 SRefCon *outRefcon) {
+    for (uint32_t i = 0; i < s_ae_handler_count; i++) {
+        if (s_ae_handlers[i].eventClass == cls && s_ae_handlers[i].eventID == eid &&
+            s_ae_handlers[i].isSysHandler == sys) {
+            *outHandler = s_ae_handlers[i].handler;
+            *outRefcon = s_ae_handlers[i].refcon;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int ae_lookup_handler(AEEventClass cls,
+                             AEEventID eid,
+                             AEEventHandlerUPP *outHandler,
+                             SRefCon *outRefcon) {
+    /*
+     * macOS dispatch precedence: application handlers before system handlers,
+     * and within each table: (class, id) -> (class, ****) -> (****, id) -> (****, ****).
+     */
+    const AEEventClass classes[4] = {cls, cls, typeWildCard, typeWildCard};
+    const AEEventID ids[4] = {eid, typeWildCard, eid, typeWildCard};
+
+    pthread_mutex_lock(&s_ae_handler_lock);
+    for (int sysPass = 0; sysPass < 2; sysPass++) {
+        Boolean sys = (Boolean)sysPass;
+        for (int k = 0; k < 4; k++) {
+            if (ae_find_handler_exact(classes[k], ids[k], sys, outHandler, outRefcon)) {
+                pthread_mutex_unlock(&s_ae_handler_lock);
+                return 1;
+            }
+        }
+    }
+    pthread_mutex_unlock(&s_ae_handler_lock);
+    return 0;
+}
+
+static int ae_is_self_target(const eden_ae_record_t *rec) {
+    if (rec == NULL || rec->targetData == NULL) {
+        return 0;
+    }
+    if (rec->targetType == typeProcessSerialNumber && rec->targetSize == 8U) {
+        uint32_t high = 0;
+        uint32_t low = 0;
+        memcpy(&high, rec->targetData, sizeof(high));
+        memcpy(&low, rec->targetData + sizeof(high), sizeof(low));
+        if (high == 0U && low == EDEN_AE_CURRENT_PROCESS_PSN) {
+            return 1;
+        }
+        return 0;
+    }
+    if (rec->targetType == typeKernelProcessID && rec->targetSize == sizeof(pid_t)) {
+        pid_t targetPid = 0;
+        memcpy(&targetPid, rec->targetData, sizeof(targetPid));
+        return targetPid == getpid() ? 1 : 0;
+    }
+    if (rec->targetType == typeApplicationBundleID && rec->targetSize > 0U) {
+        CFBundleRef mainBundle = CFBundleGetMainBundle();
+        if (mainBundle == NULL) {
+            return 0;
+        }
+        CFStringRef bid = CFBundleGetIdentifier(mainBundle);
+        if (bid == NULL) {
+            return 0;
+        }
+        char buf[512];
+        if (!CFStringGetCString(bid, buf, (CFIndex)sizeof(buf), kCFStringEncodingUTF8)) {
+            return 0;
+        }
+        size_t len = strlen(buf);
+        if (len == (size_t)rec->targetSize && memcmp(buf, rec->targetData, len) == 0) {
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
 }
 
 OSStatus AEDeterminePermissionToAutomateTarget(const AEAddressDesc *target,
@@ -594,6 +991,39 @@ OSStatus AESendMessage(const AppleEvent *event,
         return errAENotAEDesc;
     }
 
-    /* No Mach AppleEvents server/target process is registered in-process. */
-    return procNotFound;
+    eden_ae_record_t *rec = ae_get_record(event);
+    if (rec == NULL) {
+        return errAENotAEDesc;
+    }
+
+    if (!ae_is_self_target(rec)) {
+        return procNotFound;
+    }
+
+    AppleEvent localReply = {typeNull, NULL};
+    OSErr rrc = AECreateAppleEvent(typeAppleEvent, 'ansr', NULL, rec->returnID, rec->transactionID,
+                                   &localReply);
+    if (rrc != noErr) {
+        return (OSStatus)rrc;
+    }
+
+    AEEventHandlerUPP handler = NULL;
+    SRefCon refcon = NULL;
+    if (!ae_lookup_handler(rec->eventClass, rec->eventID, &handler, &refcon)) {
+        if (reply != NULL) {
+            *reply = localReply;
+        } else {
+            (void)AEDisposeDesc(&localReply);
+        }
+        return errAEEventNotHandled;
+    }
+
+    /* Invoke handler without holding s_ae_handler_lock so callbacks may re-enter AE APIs. */
+    OSErr hrc = handler(event, &localReply, refcon);
+    if (reply != NULL) {
+        *reply = localReply;
+    } else {
+        (void)AEDisposeDesc(&localReply);
+    }
+    return (OSStatus)hrc;
 }
