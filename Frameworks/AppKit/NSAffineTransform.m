@@ -5,39 +5,94 @@
 
 @implementation NSAffineTransform(AppKit)
 
--(void)concat {
-   NSAffineTransformStruct atStruct=[self transformStruct];
-   CGAffineTransform       cgMatrix;
-   
-   cgMatrix.a=atStruct.m11;
-   cgMatrix.b=atStruct.m12;
-   cgMatrix.c=atStruct.m21;
-   cgMatrix.d=atStruct.m22;
-   cgMatrix.tx=atStruct.tX;
-   cgMatrix.ty=atStruct.tY;
-
-   CGContextConcatCTM([[NSGraphicsContext currentContext] graphicsPort],cgMatrix);
++ (NSAffineTransform *)transformWithCGAffineTransform:(CGAffineTransform)aTransform {
+   NSAffineTransform *xform = [[[NSAffineTransform alloc] init] autorelease];
+   [xform setCGAffineTransform:aTransform];
+   return xform;
 }
 
--(void)set {
-   NSAffineTransformStruct atStruct=[self transformStruct];
-   CGAffineTransform       cgMatrix;
-   
-   cgMatrix.a=atStruct.m11;
-   cgMatrix.b=atStruct.m12;
-   cgMatrix.c=atStruct.m21;
-   cgMatrix.d=atStruct.m22;
-   cgMatrix.tx=atStruct.tX;
-   cgMatrix.ty=atStruct.tY;
-
-   CGContextSetCTM([[NSGraphicsContext currentContext] graphicsPort],cgMatrix);
+- (CGAffineTransform)CGAffineTransform {
+   NSAffineTransformStruct s = [self transformStruct];
+   return CGAffineTransformMake(s.m11, s.m12, s.m21, s.m22, s.tX, s.tY);
 }
 
--(NSBezierPath *)transformBezierPath:(NSBezierPath *)bezierPath {
-   NSBezierPath *result=[[bezierPath copy] autorelease];
-   
+- (void)setCGAffineTransform:(CGAffineTransform)aTransform {
+   NSAffineTransformStruct s;
+   s.m11 = aTransform.a;
+   s.m12 = aTransform.b;
+   s.m21 = aTransform.c;
+   s.m22 = aTransform.d;
+   s.tX = aTransform.tx;
+   s.tY = aTransform.ty;
+   [self setTransformStruct:s];
+}
+
+- (BOOL)isIdentity {
+   NSAffineTransformStruct s = [self transformStruct];
+   return s.m11 == 1.0 && s.m12 == 0.0 && s.m21 == 0.0 && s.m22 == 1.0 && s.tX == 0.0 &&
+          s.tY == 0.0;
+}
+
+- (BOOL)isRectilinear {
+   NSAffineTransformStruct s = [self transformStruct];
+   return (s.m12 == 0.0 && s.m21 == 0.0) || (s.m11 == 0.0 && s.m22 == 0.0);
+}
+
+- (BOOL)isSingular {
+   NSAffineTransformStruct s = [self transformStruct];
+   return (s.m11 * s.m22 - s.m21 * s.m12) == 0.0;
+}
+
+- (void)reset {
+   NSAffineTransformStruct s;
+   s.m11 = 1.0;
+   s.m12 = 0.0;
+   s.m21 = 0.0;
+   s.m22 = 1.0;
+   s.tX = 0.0;
+   s.tY = 0.0;
+   [self setTransformStruct:s];
+}
+
+- (void)concat {
+   CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+   if (ctx != NULL)
+      CGContextConcatCTM(ctx, [self CGAffineTransform]);
+}
+
+- (void)set {
+   CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+   if (ctx != NULL)
+      CGContextSetCTM(ctx, [self CGAffineTransform]);
+}
+
+- (NSAffineTransform *)inverseTransform {
+   NSAffineTransform *inv = [[self copy] autorelease];
+   [inv invert];
+   return inv;
+}
+
+- (NSPoint)inverseTransformPoint:(NSPoint)aPoint {
+   return [[self inverseTransform] transformPoint:aPoint];
+}
+
+- (NSSize)inverseTransformSize:(NSSize)aSize {
+   return [[self inverseTransform] transformSize:aSize];
+}
+
+- (NSRect)inverseTransformRect:(NSRect)aRect {
+   return CGRectApplyAffineTransform(aRect, CGAffineTransformInvert([self CGAffineTransform]));
+}
+
+- (NSRect)transformRect:(NSRect)aRect {
+   return CGRectApplyAffineTransform(aRect, [self CGAffineTransform]);
+}
+
+- (NSBezierPath *)transformBezierPath:(NSBezierPath *)bezierPath {
+   if (bezierPath == nil)
+      return nil;
+   NSBezierPath *result = [[bezierPath copy] autorelease];
    [result transformUsingAffineTransform:self];
-   
    return result;
 }
 

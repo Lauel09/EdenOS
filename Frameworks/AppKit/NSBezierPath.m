@@ -556,8 +556,7 @@ static int numberOfPointsForOperator(int op){
 
 -(NSPoint)currentPoint {
         if (_numberOfElements < 1) {
-                // Empty path
-                return NSZeroPoint;
+                [NSException raise:NSGenericException format:@"No current point for line"];
         }
         int j = _numberOfElements - 1;
         if (_elements[j] == NSClosePathBezierPathElement) {
@@ -975,7 +974,8 @@ static NSUInteger flattenBezierCurve(float desiredFlatness, CGPoint start, CGPoi
         // MoveTo are converted to ClosePath if the current path is closed, else to MoveTo
         // ClosePath are converted to MoveTo and the current path is marked as closed
         NSBezierPath *path = (NSBezierPath *)[[self class] bezierPath];
-        [path moveToPoint: [self currentPoint]];
+        if (_numberOfElements > 0)
+                [path moveToPoint: [self currentPoint]];
 
         BOOL closed = NO; // state of current subpath
         BOOL firstMoveDone = NO;
