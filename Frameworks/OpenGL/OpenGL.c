@@ -101,6 +101,26 @@ void *_eden_gl_resolve(const char *name)
     return (void *)eglGetProcAddress(name);
 }
 
+static int eden_vk_icd_is_venus(void)
+{
+    typedef const char *(*PFN_selected_icd_name)(void);
+    static void *s_vk_handle = NULL;
+    PFN_selected_icd_name fn =
+        (PFN_selected_icd_name)dlsym(RTLD_DEFAULT, "eden_vk_loader_selected_icd_name");
+    if (!fn) {
+        if (!s_vk_handle)
+            s_vk_handle = dlopen("/usr/lib/libvulkan.1.dylib", RTLD_LAZY | RTLD_LOCAL);
+        if (s_vk_handle)
+            fn = (PFN_selected_icd_name)dlsym(s_vk_handle, "eden_vk_loader_selected_icd_name");
+    }
+    if (fn) {
+        const char *name = fn();
+        if (name && strcmp(name, "venus") == 0)
+            return 1;
+    }
+    return 0;
+}
+
 static EGLDisplay eden_ensure_egl_display(void)
 {
     pthread_mutex_lock(&g_egl_init_lock);
@@ -110,21 +130,36 @@ static EGLDisplay eden_ensure_egl_display(void)
         return d;
     }
 
-    /* Default to Mesa Zink over EdenOS's Vulkan 1.3 SwiftShader ICD unless
-     * the caller explicitly overrode GALLIUM_DRIVER. */
+    /* Use Mesa Zink when VirtIO-GPU Venus hardware Vulkan is active; otherwise
+     * select Mesa softpipe directly (SwiftShader lacks Zink's base logicOp
+     * requirement and is rejected by Zink's choose_pdev unless software mode
+     * is forced, while softpipe provides full OpenGL 3.3 Core without error). */
     const char *user_drv = getenv("GALLIUM_DRIVER");
     int forced_default = 0;
+    int has_venus = eden_vk_icd_is_venus();
     if (!user_drv || !user_drv[0]) {
-        setenv("GALLIUM_DRIVER", "zink", 1);
+        if (has_venus) {
+            setenv("GALLIUM_DRIVER", "zink", 1);
+        } else {
+            setenv("GALLIUM_DRIVER", "softpipe", 1);
+            if (!getenv("LIBGL_ALWAYS_SOFTWARE"))
+                setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+        }
         forced_default = 1;
+    } else if (strcmp(user_drv, "zink") == 0 && !has_venus) {
+        const char *user_sw = getenv("LIBGL_ALWAYS_SOFTWARE");
+        if (!user_sw || !user_sw[0])
+            setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
     }
 
     EGLDisplay dpy = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
     EGLint maj = 0, min = 0;
     if (dpy == EGL_NO_DISPLAY || !eglInitialize(dpy, &maj, &min)) {
-        if (forced_default) {
-            /* Graceful fallback to Mesa softpipe if Vulkan ICD is unavailable. */
+        if (forced_default && has_venus) {
+            /* Graceful fallback to Mesa softpipe if Venus/Zink init fails. */
             setenv("GALLIUM_DRIVER", "softpipe", 1);
+            if (!getenv("LIBGL_ALWAYS_SOFTWARE"))
+                setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
             dpy = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
             if (dpy == EGL_NO_DISPLAY || !eglInitialize(dpy, &maj, &min)) {
                 pthread_mutex_unlock(&g_egl_init_lock);
