@@ -278,6 +278,70 @@ acquire_bootslot
 rm -f "${QMP_PIPE}.in" "${QMP_PIPE}.out"
 mkfifo "${QMP_PIPE}.in" "${QMP_PIPE}.out"
 
+resolve_agy() {
+    _tried=""
+    if [ -n "${EDEN_AGY:-}" ]; then
+        if [ -x "$EDEN_AGY" ]; then
+            export EDEN_AGY
+            gate_info "Render reviewer resolved via EDEN_AGY: $EDEN_AGY"
+            return 0
+        fi
+        _tried="EDEN_AGY=$EDEN_AGY"
+    fi
+
+    for _cand in \
+        "$GATE_BUILD/bin/agy" \
+        "$GATE_BUILD/tools/agy" \
+        "$GATE_BUILD/tools/bin/agy" \
+        "$GATE_BUILD/host/bin/agy"
+    do
+        _tried="${_tried:+$_tried, }$_cand"
+        if [ -x "$_cand" ]; then
+            EDEN_AGY="$_cand"
+            export EDEN_AGY
+            gate_info "Render reviewer resolved in build tree: $EDEN_AGY"
+            return 0
+        fi
+    done
+
+    _path_agy=$(command -v agy 2>/dev/null || true)
+    _tried="${_tried:+$_tried, }PATH:agy"
+    if [ -n "$_path_agy" ] && [ -x "$_path_agy" ]; then
+        EDEN_AGY="$_path_agy"
+        export EDEN_AGY
+        gate_info "Render reviewer resolved via PATH: $EDEN_AGY"
+        return 0
+    fi
+
+    if [ -n "${HOME:-}" ]; then
+        _cand="$HOME/.local/bin/agy"
+        _tried="${_tried:+$_tried, }$_cand"
+        if [ -x "$_cand" ]; then
+            EDEN_AGY="$_cand"
+            export EDEN_AGY
+            gate_info "Render reviewer resolved via HOME: $EDEN_AGY"
+            return 0
+        fi
+    fi
+
+    _login_home=$("$PY" -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)
+    if [ -n "$_login_home" ] && [ "$_login_home" != "${HOME:-}" ]; then
+        _cand="$_login_home/.local/bin/agy"
+        _tried="${_tried:+$_tried, }$_cand"
+        if [ -x "$_cand" ]; then
+            EDEN_AGY="$_cand"
+            export EDEN_AGY
+            gate_info "Render reviewer resolved via user login home: $EDEN_AGY"
+            return 0
+        fi
+    fi
+
+    gate_info "Render reviewer 'agy' not found (attempted: $_tried)"
+    return 1
+}
+
+resolve_agy || true
+
 SCORE_RC=0
 set -- \
     --repo-root "$GATE_ROOT" \
