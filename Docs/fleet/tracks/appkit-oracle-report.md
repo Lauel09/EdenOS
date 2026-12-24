@@ -60,6 +60,28 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Magnification, press and rotation gesture recognizers (slice 9h)
+
+- `appkit_nsmagnificationgesturerecognizer_test.m` (8 checks) — subclass of
+  `NSGestureRecognizer`; magnification defaults to 0, round-trips 1.5 and
+  -0.25, inherits Possible state/enabled YES, and bare init leaves magnification
+  0 with nil target/NULL action.
+- `appkit_nspressgesturerecognizer_test.m` (12 checks) — defaults are
+  minimumPressDuration 0.5, **allowableMovement 5.0**, buttonMask 1 and
+  numberOfTouchesRequired 1. Host measured allowableMovement as 5.0 while the
+  reference notes assumed 10.0, so the implementation follows the host value.
+  Setters round-trip 1.0/25.0/2/3 and bare init receives the same defaults.
+- `appkit_nsrotationgesturerecognizer_test.m` (8 checks) — subclass of
+  `NSGestureRecognizer`; rotation is stored in radians, defaults to 0,
+  round-trips M_PI_2 and -M_PI, inherits Possible state/enabled YES, and bare
+  init leaves rotation 0 with nil target/NULL action.
+
+Gate `tools/tests/HB-APPKIT-2-gesture-recognizers-gate.sh` follows the private
+sysroot/SDK build, image SHA match, guest probes, `verify-bin.sh` and
+crash-report pattern. Host log:
+`../build/evidence/appkit-2-gesture-recognizers-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-gesture-recognizers-arm64.log`.
+
 ## Colliding collection layout value classes (slice 10b)
 
 - `appkit_nscollectionlayoutdimension_test.m` (11 checks) — all four dimension
