@@ -328,3 +328,4 @@ tier1 | STAB-2l-sysroot-snapshot | host | sh tools/tests/HB-REGRESS-sysroot-snap
 soak | STAB-3-desktop-hour-soak | arm64 | sh tools/tests/HB-DESKTOP-hour-soak-gate.sh
 tier0 | DIFFORACLE-headless-cache-reuse | host | sh tools/tests/HB-DIFFORACLE-headless-cache-reuse-gate.sh
 tier1 | COREFOUNDATION-objc-class-reexports | arm64 | sh tools/tests/HB-COREFOUNDATION-objc-class-reexports-gate.sh --arch {ARCH}
+tier1 | DYLD-snprintf-chk | arm64 | sh tools/tests/HB-DYLD-snprintf-chk-gate.sh --arch {ARCH}
