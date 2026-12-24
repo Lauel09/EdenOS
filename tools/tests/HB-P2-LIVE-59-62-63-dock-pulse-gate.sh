@@ -440,11 +440,15 @@ PYEOF
         tail -n 80 "$_out/serial.log" >&2
         gate_die "[$_arch] missing P2-LIVE-59-62-63-GUEST FAILS=0"
     }
+    grep -q "CHECK PULSE_RESIZE_NO_OCCLUSION_OK: 1" "$_out/serial.log" || {
+        tail -n 80 "$_out/serial.log" >&2
+        gate_die "[$_arch] missing CHECK PULSE_RESIZE_NO_OCCLUSION_OK: 1"
+    }
     grep -q "GATE-OK" "$_out/serial.log" || {
         tail -n 80 "$_out/serial.log" >&2
         gate_die "[$_arch] missing GATE-OK"
     }
-    grep -E "PASS:|idle_loop|dock_reap|dock_hover|PULSE_SELF_TEST_RESULT|CORPSES=|FAILS=|GATE-OK" "$_out/serial.log" || true
+    grep -E "PASS:|CHECK PULSE_|idle_loop|dock_reap|dock_hover|PULSE_SELF_TEST_RESULT|CORPSES=|FAILS=|GATE-OK" "$_out/serial.log" || true
     echo "OK [$_arch] P2-LIVE-59/62/63 guest gate PASS (FAILS=0)"
 }
 
