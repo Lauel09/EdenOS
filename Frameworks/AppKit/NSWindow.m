@@ -288,6 +288,52 @@ static char kEdenStandardWindowButtonsKey;
    NSUnimplementedMethod();
 }
 
+static BOOL sAllowsAutomaticWindowTabbing = YES;
+static BOOL sUserTabbingPreferenceInitialized = NO;
+static NSWindowUserTabbingPreference sUserTabbingPreference = NSWindowUserTabbingPreferenceInFullScreen;
+
++(BOOL)allowsAutomaticWindowTabbing {
+   @synchronized([NSWindow class]) {
+      return sAllowsAutomaticWindowTabbing;
+   }
+}
+
++(void)setAllowsAutomaticWindowTabbing:(BOOL)flag {
+   @synchronized([NSWindow class]) {
+      sAllowsAutomaticWindowTabbing = flag ? YES : NO;
+   }
+}
+
++(NSWindowUserTabbingPreference)userTabbingPreference {
+   @synchronized([NSWindow class]) {
+      if (!sUserTabbingPreferenceInitialized) {
+         NSString *mode = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleWindowTabbingMode"];
+         if (mode != nil) {
+            if ([mode caseInsensitiveCompare:@"manual"] == NSOrderedSame) {
+               sUserTabbingPreference = NSWindowUserTabbingPreferenceManual;
+            } else if ([mode caseInsensitiveCompare:@"always"] == NSOrderedSame) {
+               sUserTabbingPreference = NSWindowUserTabbingPreferenceAlways;
+            } else if ([mode caseInsensitiveCompare:@"fullscreen"] == NSOrderedSame) {
+               sUserTabbingPreference = NSWindowUserTabbingPreferenceInFullScreen;
+            } else {
+               sUserTabbingPreference = NSWindowUserTabbingPreferenceInFullScreen;
+            }
+         } else {
+            sUserTabbingPreference = NSWindowUserTabbingPreferenceInFullScreen;
+         }
+         sUserTabbingPreferenceInitialized = YES;
+      }
+      return sUserTabbingPreference;
+   }
+}
+
++(void)setUserTabbingPreference:(NSWindowUserTabbingPreference)preference {
+   @synchronized([NSWindow class]) {
+      sUserTabbingPreference = preference;
+      sUserTabbingPreferenceInitialized = YES;
+   }
+}
+
 -(void)encodeWithCoder:(NSCoder *)coder {
    NSUnimplementedMethod();
 }

@@ -52,6 +52,12 @@ typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
     NSWindowToolbarStyleUnifiedCompact = 4,
 };
 
+typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
+    NSWindowUserTabbingPreferenceManual = 0,
+    NSWindowUserTabbingPreferenceAlways = 1,
+    NSWindowUserTabbingPreferenceInFullScreen = 2,
+};
+
 #ifndef EDEN_NS_TITLEBAR_SEPARATOR_STYLE_DEFINED
 #define EDEN_NS_TITLEBAR_SEPARATOR_STYLE_DEFINED
 typedef NS_ENUM(NSInteger, NSTitlebarSeparatorStyle) {
@@ -281,6 +287,10 @@ APPKIT_EXPORT NSString *const NSWindowWillExitFullScreenNotification;
 
 + (NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(unsigned)styleMask;
 + (void)menuChanged:(NSMenu *)menu;
++ (BOOL)allowsAutomaticWindowTabbing;
++ (void)setAllowsAutomaticWindowTabbing:(BOOL)flag;
++ (NSWindowUserTabbingPreference)userTabbingPreference;
++ (void)setUserTabbingPreference:(NSWindowUserTabbingPreference)preference;
 
 + (instancetype)windowWithContentViewController:(NSViewController *)contentViewController;
 
