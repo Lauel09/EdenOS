@@ -2,7 +2,8 @@
 # Run the portable pipeline's test suite.
 #
 # Layers:
-#   1. shell syntax      sh -n on every script under tools/
+#   1. shell syntax      -n check of every script under tools/, using the
+#                        shell its first line names
 #   2. unit tests        python unittest over the image backends, verifier,
 #                        the UEFI PE32+ validator and the post-mortem helper
 #   3. CLI contract      argument handling, --help, root refusal, missing tools,
@@ -52,7 +53,14 @@ for script in "$TOOLS"/*.sh "$TOOLS"/lib/*.sh "$HERE"/*.sh; do
     # tools/build.sh is a legacy zsh wrapper for the old FreeBSD-based build
     # (see PROGRESS.md); it is not a POSIX script and is not part of the
     # pipeline.  Validate zsh scripts with zsh when it exists.
-    if head -1 "$script" | grep -q 'zsh'; then
+    # Check each script with the shell its first line names: sh is dash on
+    # some hosts and bash in POSIX mode on others, and both reject valid bash.
+    case $(head -n 1 "$script") in
+        '#!'*zsh*)  shell=zsh ;;
+        '#!'*bash*) shell=bash ;;
+        *)          shell=sh ;;
+    esac
+    if [ "$shell" = zsh ]; then
         if have zsh; then
             if zsh -n "$script" 2>"$TMP/syntax.err"; then
                 ok "$(basename "$script") (zsh)"
@@ -65,7 +73,7 @@ for script in "$TOOLS"/*.sh "$TOOLS"/lib/*.sh "$HERE"/*.sh; do
         fi
         continue
     fi
-    if sh -n "$script" 2>"$TMP/syntax.err"; then
+    if "$shell" -n "$script" 2>"$TMP/syntax.err"; then
         ok "$(basename "$script")"
     else
         bad "$(basename "$script")"
