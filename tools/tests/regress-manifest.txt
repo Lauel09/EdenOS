@@ -321,3 +321,4 @@ tier1 | APP-FIREFOX-7-nsapplication | arm64 | sh tools/tests/HB-APP-firefox-7-ns
 tier1 | APP-FIREFOX-8-nsscreen | arm64 | sh tools/tests/HB-APP-firefox-8-nsscreen-gate.sh --arch {ARCH}
 tier0 | BUILD-AUDIT-515-portability | host | sh tools/tests/HB-BUILD-AUDIT-515-portability-gate.sh --host-only
 tier1 | STAB-2d-nsurl-nil | arm64 | sh tools/tests/HB-STAB-2d-nsurl-nil-gate.sh --arch {ARCH}
+tier1 | STAB-2e-reportcrash | arm64 | sh tools/tests/HB-STAB-2e-reportcrash-gate.sh --arch {ARCH}

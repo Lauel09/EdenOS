@@ -41,7 +41,7 @@ CFLAGS := --target=$(TARGET_TRIPLE) --sysroot=$(SDK_DIR) -mmacos-version-min=10.
 LDFLAGS := --ld-path=$(LD_PATH) \
            -F$(SYSROOT_DIR)/System/Library/PrivateFrameworks \
            -F$(SYSROOT_DIR)/System/Library/Frameworks \
-           -L$(SDK_DIR)/usr/lib -L$(SYSROOT_DIR)/usr/lib
+           -L$(SYSROOT_DIR)/usr/lib -L$(SYSROOT_DIR)/usr/lib/system -L$(SDK_DIR)/usr/lib
 
 LDLIBS := -framework CoreSymbolication -framework CoreFoundation -lSystem
 

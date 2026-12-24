@@ -908,7 +908,7 @@ static void unwind_thread(task_t task_port, struct captured_thread *ct, CSSymbol
                           const struct loaded_image *imgs, size_t nimgs) {
     if (!ct->have_ts)
         return;
-    uint64_t pcs[MAX_FRAMES];
+    uint64_t pcs[MAX_FRAMES] = {0};
     uint32_t npcs = 0;
 
 #if defined(__aarch64__) || defined(__arm64__)
