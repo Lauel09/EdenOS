@@ -73,13 +73,16 @@ SUBDIR += OSAKit
 
 all: ${SUBDIR}
 .if !defined(FMWK_SUBDIR) || empty(FMWK_SUBDIR)
-all: .WAIT cf-class-reexports
+all: .WAIT cf-class-reexports cs-class-reexports
 
-# Post-link step (see CoreFoundation/Makefile): CF re-exports the ObjC
-# classes Foundation defines, so it can only run once every framework that
-# links against CF has been built and installed.
+# Post-link steps (see CoreFoundation/Makefile and CoreServices/Makefile):
+# CF and CoreServices/LaunchServices re-export ObjC classes Foundation defines,
+# so these run once Foundation has been built and installed.
 cf-class-reexports: ${SUBDIR}
 	${MAKE} -C ${.CURDIR}/CoreFoundation CF_CLASS_REEXPORTS=yes cf-class-reexports
+
+cs-class-reexports: ${SUBDIR}
+	${MAKE} -C ${.CURDIR}/CoreServices CS_CLASS_REEXPORTS=yes cs-class-reexports
 .endif
 
 .if !defined(FMWK_SUBDIR) || empty(FMWK_SUBDIR)
