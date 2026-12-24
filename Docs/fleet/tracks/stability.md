@@ -6,15 +6,26 @@ Removes the boot failure, returns the nightly test suite to green and makes a cl
 
 ## Current defects
 - One of three boots of `desktop-fleet-20261224` stopped with `cannot mount root, errno = 19` (`P1-LIVE-41`).
-- The nightly arm64 suite is red: 90 gates failed in the run of 2026-12-24.
+- The nightly arm64 suite is red: 90 gates failed in the initial 2026-12-24 run (74 failing across 221 completed `*_arm64.log` files inspected on 2026-12-24; 42 manifest `tier1` gates not yet in that log snapshot).
 - A fresh clone cannot build SwiftUI or the full desktop, because some Swift overlay sources and objects are not in the repository (`P1-LIVE-71`).
 
 ## Work items
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
-| 1 | `P1-LIVE-41` | The root file system sometimes fails to mount | Find the cause, fix it and run at least 20 consecutive cold boots with the desktop device set | DONE ON MAIN (`dfe08cab8`, 20 of 20 cold boots passed) |
-| 2 | `STAB-1` | 90 nightly gates fail | Group the failures by cause, separate system faults from test faults and list the result in the log | OPEN |
-| 3 | `STAB-2` | System faults found in `STAB-1` | Fix each cause, with one ticket for each | OPEN |
+| 1 | `P1-LIVE-41` | The root file system sometimes fails to mount | Find the cause, fix it and run at least 20 consecutive cold boots with the desktop device set | WAITING (current work on `main`) |
+| 2 | `STAB-1` | Nightly arm64 gates fail (74 failing in 2026-12-24 log snapshot) | Group the failures by cause, separate system faults from test faults and list the result in the log | READY FOR REVIEW |
+| 3a | `STAB-2a` | `Kernel/xnu`: `kern.maxfiles`/`maxfilesperproc` and `RLIMIT_NOFILE` capped at `10240` (`APP-FIREFOX-5-rlimit-nofile`) | Raise kernel `maxfiles`/`maxfilesperproc` and `setrlimit(RLIMIT_NOFILE)` limits to match macOS (`>=122880`/`>=61440`, `32768` soft limit) | OPEN |
+| 3b | `STAB-2b` | `CoreServices/fseventsd` & `FSEvents`: missing delete/subdir/symlink/exclusion/CFType events and bad flush lifecycle (`APP-VSCODIUM-FSEVENTS-1`, `APP-VSCODIUM-ITERM2-FSEVENTS-2`) | Fix `fseventsd` event delivery, exclusion filtering, CFType/runloop dispatch, and pre-start/post-stop flush no-op behavior | OPEN |
+| 3c | `STAB-2c` | `Libraries/SwiftOverlays/AppKit`: `NSEvent.SpecialKey` PUA `0xF700..0xF8FF` parity failures and Swift AppKit guest timeout (`APP-COTEDITOR-SWIFT-APPKIT-3`, `APP-COTEDITOR-SWIFT-APPKIT-1`) | Fix `NSEvent.SpecialKey` PUA range acceptance in `libswiftAppKit` and resolve the 180s hang in `APP-COTEDITOR-SWIFT-APPKIT-1` | OPEN |
+| 3d | `STAB-2d` | `Frameworks/Foundation`: `NSURL initWithString:relativeToURL:` nil handling SIGABRT / guest timeout (`APP-TRANSMISSION-11`) | Fix `-[NSURL initWithString:relativeToURL:]` nil-string handling and guest hang in `APP-TRANSMISSION-11` | OPEN |
+| 3e | `STAB-2e` | `CoreServices/ReportCrash`: uninitialized `pcs[i]` (`ReportCrash.c:989`) and missing `MachServices` key in `com.apple.ReportCrash.plist` (`APP-SUBLIME-VSCODIUM-REPORTCRASH-1`) | Initialize `pcs` in `ReportCrash.c:989` to satisfy `verify-code.sh` (`cppcheck`) and stage `MachServices` in `com.apple.ReportCrash.plist` | OPEN |
+| 3f | `STAB-2f` | `Frameworks/Metal` / ANGLE EGL: `SIGABRT` (`rc=134`) after `egl_dlopen` (`APP-FIREFOX-1-angle-metal`) | Populate track `../build/app-corpus`, reproduce `rc=134` after `egl_dlopen`, and fix ANGLE/Metal EGL init | OPEN |
+| 3g | `STAB-2g` | `Kernel/xnu` PTY / `iTermServer`: `two_tab_independent_io` failure (`APP-ITERM2-1-server`) | Populate track `../build/app-corpus`, reproduce `two_tab_independent_io` failure, and fix multi-tab PTY isolation | OPEN |
+| 3h | `STAB-2h` | `CoreServices/SkyLightServer` & `loginwindow`: intermittent boot-time `SIGSEGV` (`FND-IOKIT-1`, `P1-LIVE-3a-pulse`) | Stress-reproduce boot-time `SkyLightServer`/`loginwindow` `SIGSEGV`, capture `.ips`/LLDB backtrace, and fix the race | OPEN |
+| 3i | `STAB-2i` | `Applications/Pulse` resize occlusion (`P2-LIVE-59-62-63-dock-pulse`); Atlas zoom & `GUI-INTERACT` (`P2-LIVE-31-44-atlas`, `GUI-INTERACT`, cross-track with desktop) | Fix `PULSE_RESIZE_NO_OCCLUSION_OK=0` in Pulse; coordinate `P2-LIVE-31-44-atlas` and `GUI-INTERACT` with the desktop track | OPEN |
+| 3j | `STAB-2j` | Test/harness: 17 host-macOS differential oracles fail or hang (`Terminated: 15`) when nightly runs without an Aqua session | Fix `diff-oracle.sh` / nightly runner to execute under an Aqua session or use cached host oracle references without weakening checks | OPEN |
+| 3k | `STAB-2k` | Test/harness: `--arch arm64` gates unconditionally link `amd64` targets (`HB-P2-LIVE-63-focus-notify-gate.sh:102`, `HB-P2-LIVE-59-62-63-dock-pulse-gate.sh`) | Respect `--arch` in gate build loops so `--arch arm64` does not fail on `amd64` SDK mismatches | OPEN |
+| 3l | `STAB-2l` | Test/harness: nightly runs share mutable `../build/sysroot-arm64`, causing 38 transient `verify-bin` / `ATS.framework` ENOENT failures during concurrent builds | Snapshot `sysroot-arm64` via `slot-sysroot.sh` before nightly runs and clean `/tmp` between gates to prevent HFS+ `ENOSPC` | OPEN |
 | 4 | `P1-LIVE-71` | A fresh clone does not build the desktop | Add the missing sources, generate the missing objects and remove the circular dependency | WAITING (current work on `main`) |
 | 5 | `STAB-3` | No long-run test of the complete desktop | Add a one-hour run that checks crashes, memory growth and zombie processes | OPEN |
 
@@ -32,3 +43,46 @@ The clean build uses the published prebuilt packages.
 
 ## Log
 One entry for each ticket: commit, test log before the change, test log after it, review result, manual check.
+
+### `STAB-1` — Triage of 2026-12-24 nightly `arm64` regression failures (`READY FOR REVIEW`)
+- **Date / Commit:** 2026-12-24, branch `track/stability`, `HEAD=56d1d1acd` (triage only; no production code edits).
+- **Scope scanned:** `/Users/ariya/eden-os/build/regress-logs/*_arm64.log` (221 `arm64` logs present; 147 passing, **74 failing**, 0 uncategorized; 21 `*_host.log` all passing; 42 manifest `tier1` gates not yet present in that log snapshot).
+- **Summary counts:** **14 System faults** (9 distinct root causes: `STAB-2a`..`STAB-2i`), **18 Test/harness faults** (2 distinct root causes: `STAB-2j`..`STAB-2k`), **42 Already passing / transient on `track/stability`** (38 concurrent sysroot-rebuild race covered by `STAB-2l` + 4 already-fixed/transient `/tmp` ENOSPC).
+
+| Group | Class | Count | Subsystem / Root cause | Representative `track/stability` `arm64` repro | Gate IDs |
+|---|---|---:|---|---|---|
+| `STAB-2a` | System fault | 1 | `Kernel/xnu`: `kern.maxfiles`/`maxfilesperproc` below macOS floor; `setrlimit(RLIMIT_NOFILE, 16384/32768)` returns `-1` (capped at `10240`) | FAIL (`rc=1`, 16/22 matched, 6 mismatches) | `APP-FIREFOX-5-rlimit-nofile` |
+| `STAB-2b` | System fault | 2 | `CoreServices/fseventsd` & `FSEvents`: missing delete/subdir/symlink/exclusion/CFType+runloop events (`FAILS=9`) and flush-before-start/after-stop no-op (`FAILS=4`) | FAIL (`rc=1`, `FAILS=9`) | `APP-VSCODIUM-FSEVENTS-1`, `APP-VSCODIUM-ITERM2-FSEVENTS-2` |
+| `STAB-2c` | System fault | 2 | `Libraries/SwiftOverlays/AppKit`: `NSEvent.SpecialKey` PUA `0xF700..0xF8FF` checks fail (`FAILS=3`) and 180s guest timeout | FAIL (`rc=1`, `FAILS=3`) | `APP-COTEDITOR-SWIFT-APPKIT-1`, `APP-COTEDITOR-SWIFT-APPKIT-3` |
+| `STAB-2d` | System fault | 1 | `Frameworks/Foundation`: `-[NSURL initWithString:relativeToURL:] string == nil` `SIGABRT` (`rc=134`) in nightly; 150s guest timeout (`rc=124`) on `track/stability` | FAIL (`rc=124`, guest timeout) | `APP-TRANSMISSION-11` |
+| `STAB-2e` | System fault | 1 | `CoreServices/ReportCrash`: `ReportCrash.c:989` uninitialized `pcs[i]` (`cppcheck` error) and missing `MachServices` key in `com.apple.ReportCrash.plist` | FAIL (`rc=1`, `verify-code.sh` error) | `APP-SUBLIME-VSCODIUM-REPORTCRASH-1` |
+| `STAB-2f` | System fault | 1 | `Frameworks/Metal` / ANGLE EGL: `SIGABRT` (`rc=134`) after `CHECK egl_dlopen: PASS` | FAIL (`rc=1`, track `../build/app-corpus` unpopulated) | `APP-FIREFOX-1-angle-metal` |
+| `STAB-2g` | System fault | 1 | `Kernel/xnu` PTY / `iTermServer`: `CHECK two_tab_independent_io: FAIL` (`rc=1`) | FAIL (`rc=1`, track `../build/app-corpus` unpopulated) | `APP-ITERM2-1-server` |
+| `STAB-2h` | System fault | 2 | `CoreServices/SkyLightServer` & `loginwindow`: intermittent boot-time `SIGSEGV` killing `SkyLightServer`/`loginwindow`/`Pulse` | Intermittent PASS (`FND-IOKIT-1` PASS 71s, 31/31) | `FND-IOKIT-1`, `P1-LIVE-3a-pulse` |
+| `STAB-2i` | System fault | 3 | `Applications/Pulse` (`PULSE_RESIZE_NO_OCCLUSION_OK=0`), `Atlas` zoom (`P2_LIVE_44_ZOOM_IN`/`UNZOOM_NO_DRAG`), `GUI-INTERACT` (`settle-slider@2x`, Settings titlebar@1x; cross-track with desktop) | FAIL (`P2-LIVE-59-62-63-dock-pulse` `rc=1` at `amd64` link step) | `P2-LIVE-59-62-63-dock-pulse`, `P2-LIVE-31-44-atlas`, `GUI-INTERACT` |
+| `STAB-2j` | Test/harness fault | 17 | `tools/tests/diff-oracle.sh` / headless nightly session: 13 host macOS oracle failures + 4 hangs (`Terminated: 15`) when run outside an Aqua session | PASS in Aqua (`APP-FF-COREMIDI-1` 42/42, `APP-VLC-1` 33/33, `APP-SHARED-UTTYPE-1` 102/102) | `APP-FF-COREMIDI-1`, `APP-ITERM2-AVFOUNDATION-1`, `APP-ITERM2-AVKIT-DEVICECHECK-1`, `APP-ITERM2-COTEDITOR-SWIFTUI-ABI-1`, `APP-ITERM2-METALKIT-1`, `APP-MACVIM-7`, `APP-SHARED-OPENGL-1`, `APP-SHARED-UTTYPE-1`, `APP-VLC-1`, `APP-VLC-5-au-channel-layout`, `APP-VLC-ADDRESSBOOK-1`, `APP-VLC-SCRIPTINGBRIDGE-1`, `APP-VSCODIUM-COREBLUETOOTH`, `APP-VSCODIUM-MEDIAACCESSIBILITY-1`, `APP-VSCODIUM-USERNOTIF-1`, `FND-IOBLUETOOTH-1`, `P2-LIVE-65-hexfiend-render` |
+| `STAB-2k` | Test/harness fault | 1 | `tools/tests/HB-P2-LIVE-63-focus-notify-gate.sh:102` (and `HB-P2-LIVE-59-62-63-dock-pulse-gate.sh`) unconditionally loops `for _a in arm64 amd64` during `--arch arm64` runs, failing `x86_64` link | FAIL (`rc=1`, `amd64` `SkyLight.framework` link error) | `P2-LIVE-63-focus-notify` |
+| `STAB-2l` (Transient sysroot race) | Already passing / transient | 38 | Concurrent `main` sysroot rebuild during 03:54–04:15 window: 36 `verify-bin` ENOENT (all 36 files present now) + 1 `ATS.framework` link ENOENT + 1 `APP-MACVIM-1-coreservices` mid-run | PASS (`APP-FF-ACCELERATE-1` 65s 38/38; `P1-LIVE-50-transient-blanking` 103s `FAILS=0`) | `APP-FF-ACCELERATE-1`, `APP-FF-AUDIOTOOLBOX`, `APP-FF-AVFOUNDATION-1`, `APP-FF-CORESERVICES`, `APP-FF-MEDIAPLAYER-1`, `APP-FF-METAL`, `APP-FF-PRINTCORE-1`, `APP-HF-CORETEXT-1`, `APP-MACVIM-1-connection`, `APP-MACVIM-1-coreservices`, `APP-MACVIM-2`, `APP-MACVIM-QL-quicklook`, `APP-SUBLIME-1-opendirectory`, `APP-SUBLIME-2-quartzcore`, `APP-SUBLIME-3-opengl`, `APP-SUBLIME-4-carbon`, `APP-TRANSMISSION-QLUI`, `APP-VLC-AUDIOUNIT`, `APP-VLC-AVFOUNDATION`, `APP-VLC-COREGRAPHICS`, `APP-VLC-COREMEDIA`, `APP-VLC-CORESERVICES`, `APP-VLC-cfnetwork`, `FND-ACCESSIBILITY-1`, `FND-CARBON-1`, `FND-COREAUDIO-1`, `FND-COREIMAGE-1`, `FND-CORELOCATION-1`, `FND-CORESERVICES-AE-2`, `FND-CORESERVICES-LS-1`, `FND-COREVIDEO-1`, `FND-FOUNDATION-1`, `FND-HISERVICES-proc-ax`, `FND-LOCALAUTH-1`, `FND-QUARTZCORE-1`, `FND-VIDEOTOOLBOX-1`, `P0-LIVE-21-net-boot`, `P1-LIVE-50-transient-blanking` |
+| Already fixed / `/tmp` ENOSPC | Already passing / transient | 4 | `P8-FND-5a/5b` (nightly `rc=139`), `APP-SUBLIME-TEXT-11-urlconn` (nightly `FAILS=3`), `P2-LIVE-27-scroll-wheel` (nightly HFS+ `ENOSPC`) all pass cleanly on `track/stability` | PASS (`P8-FND-5a` 117s 39/39; `APP-SUBLIME-TEXT-11-urlconn` 70s 20/20; `P2-LIVE-27-scroll-wheel` 142s 46/46) | `P8-FND-5a-task-opqueue-cache`, `P8-FND-5b-bundle-fm-url`, `APP-SUBLIME-TEXT-11-urlconn`, `P2-LIVE-27-scroll-wheel` |
+
+- **Evidence logs (pre-fix baselines for `STAB-2*` and pass verifications on `track/stability` `HEAD=56d1d1acd`):**
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/triage-summary.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-FIREFOX-5-rlimit-nofile_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-VSCODIUM-FSEVENTS-1_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-COTEDITOR-SWIFT-APPKIT-3_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-TRANSMISSION-11_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-SUBLIME-VSCODIUM-REPORTCRASH-1_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-FIREFOX-1-angle-metal_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-ITERM2-1-server_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/P2-LIVE-59-62-63-dock-pulse_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/P2-LIVE-63-focus-notify_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/FND-IOKIT-1_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-FF-ACCELERATE-1_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-FF-COREMIDI-1_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-VLC-1_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-SHARED-UTTYPE-1_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/P1-LIVE-50-transient-blanking_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/P2-LIVE-27-scroll-wheel_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/P8-FND-5a-task-opqueue-cache_arm64.log`
+  - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-1/APP-SUBLIME-TEXT-11-urlconn_arm64.log`
+- **Review result:** Pending independent review.
