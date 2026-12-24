@@ -3,23 +3,25 @@
 # Dual-arch (arm64 + amd64) build for macOS-grade .ips JSON v2 ReportCrash daemon.
 
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
-BUILD ?= $(abspath $(ROOT)/../build)
+BUILD ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(ROOT)/../build))
 ARCH ?= arm64
+ARCH_TAG := $(if $(filter x86_64,$(ARCH)),amd64,$(ARCH))
 
 TC := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 ifeq ($(wildcard $(TC)/usr/bin/clang),)
 TC := $(BUILD)/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
 endif
 
-ifeq ($(ARCH),arm64)
+SYSROOT_DIR ?= $(if $(EDEN_SYSROOT),$(EDEN_SYSROOT),$(BUILD)/sysroot-$(ARCH_TAG))
+OBJ_DIR := $(BUILD)/obj/ReportCrash-$(ARCH_TAG)
+
+ifeq ($(ARCH_TAG),arm64)
 TARGET_TRIPLE := aarch64-apple-darwin19
-SYSROOT_DIR   ?= $(BUILD)/sysroot-arm64
 _DEFAULT_SDK  := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 SDK_DIR       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEFAULT_SDK))
 ARCH_FLAGS    :=
-else ifeq ($(ARCH),amd64)
+else ifeq ($(ARCH_TAG),amd64)
 TARGET_TRIPLE := x86_64-apple-darwin19
-SYSROOT_DIR   ?= $(BUILD)/sysroot-amd64
 _DEFAULT_SDK  := $(if $(wildcard $(ROOT)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT)/out/amd64-sdk,$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
 SDK_DIR       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEFAULT_SDK))
 ARCH_FLAGS    := -mno-avx -mno-avx2 -mno-fma
@@ -31,7 +33,7 @@ CCACHE := $(shell command -v ccache 2>/dev/null)
 CLANG := $(if $(CCACHE),$(CCACHE) ,)$(TC)/usr/bin/clang
 LD_PATH := $(TC)/usr/bin/ld64
 DESTDIR ?= $(SYSROOT_DIR)
-OUT_BIN := ReportCrash.$(ARCH)
+OUT_BIN := $(OBJ_DIR)/ReportCrash
 
 CFLAGS := --target=$(TARGET_TRIPLE) --sysroot=$(SDK_DIR) -mmacos-version-min=10.15 \
           $(ARCH_FLAGS) -std=c11 -O2 -Wall -Wextra -Wno-nullability-completeness \
@@ -49,15 +51,18 @@ LDLIBS := -framework CoreSymbolication -framework CoreFoundation -lSystem
 
 all: $(OUT_BIN)
 
-$(OUT_BIN): ReportCrash.c ReportCrashMach.h
-	MACOSX_DEPLOYMENT_TARGET= $(CLANG) $(CFLAGS) -o $@ ReportCrash.c $(LDFLAGS) $(LDLIBS)
+$(OBJ_DIR):
+	mkdir -p "$(OBJ_DIR)"
+
+$(OUT_BIN): ReportCrash.c ReportCrashMach.h | $(OBJ_DIR)
+	MACOSX_DEPLOYMENT_TARGET= $(CLANG) $(CFLAGS) -o "$@" ReportCrash.c $(LDFLAGS) $(LDLIBS)
 
 install: $(OUT_BIN)
 	install -d "$(DESTDIR)/System/Library/CoreServices"
 	install -d "$(DESTDIR)/System/Library/LaunchDaemons"
 	install -d "$(DESTDIR)/Library/Logs/DiagnosticReports"
-	install -m 0755 $(OUT_BIN) "$(DESTDIR)/System/Library/CoreServices/ReportCrash"
+	install -m 0755 "$(OUT_BIN)" "$(DESTDIR)/System/Library/CoreServices/ReportCrash"
 	install -m 0644 com.apple.ReportCrash.plist "$(DESTDIR)/System/Library/LaunchDaemons/com.apple.ReportCrash.plist"
 
 clean:
-	rm -f ReportCrash ReportCrash.arm64 ReportCrash.amd64
+	rm -rf "$(OBJ_DIR)" ReportCrash ReportCrash.arm64 ReportCrash.amd64

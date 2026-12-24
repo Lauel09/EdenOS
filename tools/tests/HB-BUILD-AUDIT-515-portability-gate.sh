@@ -44,11 +44,18 @@ build_wiring_globs = [
     "tools/mkimage.sh",
     "tools/cold-build-gate.sh",
     "BSD/share/terminfo/Makefile",
+    "CoreServices/ReportCrash/Makefile",
+    "CoreServices/fseventsd/Makefile",
+    "CoreServices/usernoted/Makefile",
     "Frameworks/AudioToolbox/CMakeLists.txt",
+    "Libraries/libfuse/Makefile",
     "Services/securityd/Makefile",
     "tools/tests/lib/gate-common.sh",
     "tools/tests/HB-APP-coteditor-swift-appkit-gate.sh",
     "tools/tests/HB-APP-coteditor-swift-appkit-3-gate.sh",
+    "tools/tests/HB-APP-transmission-11-urlrequest-gate.sh",
+    "tools/tests/HB-STAB-2d-nsurl-nil-gate.sh",
+    "tools/tests/HB-STAB-2e-reportcrash-gate.sh",
 ]
 
 sysroot_param_files = {
@@ -56,7 +63,11 @@ sysroot_param_files = {
     "Makefile",
     "tools/mkimage.sh",
     "tools/cold-build-gate.sh",
+    "CoreServices/ReportCrash/Makefile",
+    "CoreServices/fseventsd/Makefile",
+    "CoreServices/usernoted/Makefile",
     "Frameworks/AudioToolbox/CMakeLists.txt",
+    "Libraries/libfuse/Makefile",
     "Services/securityd/Makefile",
     "tools/tests/lib/gate-common.sh",
 }
@@ -142,6 +153,9 @@ for _sc in \
     tools/tests/lib/gate-common.sh \
     tools/tests/HB-APP-coteditor-swift-appkit-gate.sh \
     tools/tests/HB-APP-coteditor-swift-appkit-3-gate.sh \
+    tools/tests/HB-APP-transmission-11-urlrequest-gate.sh \
+    tools/tests/HB-STAB-2d-nsurl-nil-gate.sh \
+    tools/tests/HB-STAB-2e-reportcrash-gate.sh \
     tools/tests/HB-BUILD-AUDIT-515-portability-gate.sh
 do
     if "$PY" "$GATE_ROOT/tools/macbuild-audit.py" --host-portability --path "$GATE_ROOT/$_sc" >/dev/null 2>&1; then
