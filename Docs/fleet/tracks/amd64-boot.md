@@ -13,7 +13,7 @@ Brings EdenOS from a USB stick to the `login:` prompt on a physical amd64 laptop
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
 | 1 | `P1-HW-1`, step 2 | The USB image is untested on hardware | Boot the reference laptop (Intel Ice Lake, i5-1035G1) and collect `loader.log` and the last screen | WAITING (hardware test) |
-| 2 | `P1-HW-1`, loader port | There is no fallback if the EdenOS loader fails on hardware | Review and integrate the x86_64 port of the PureDarwin loader (local branch `pd-import`), with a licence check of each file | OPEN |
+| 2 | `P1-HW-1`, loader port | There is no fallback if the EdenOS loader fails on hardware | Review and integrate the x86_64 port of the PureDarwin loader (local branch `pd-import`), with a licence check of each file | READY FOR REVIEW |
 | 3 | `P1-HW-1`, touchpad | No I2C touchpad support | Review and integrate the HID-over-I2C stack (local branch `pd-import`), with a licence check of each file | OPEN |
 | 4 | `P1-HW-1`, step 3 | Failures found on hardware | Fix the first reported failure, add a check for it and repeat | WAITING (result of step 2) |
 | 5 | `P1-HW-1`, follow-up | The desktop is untested on a UEFI framebuffer | Start the desktop on the framebuffer provided by the firmware | WAITING (`login:` reached) |
@@ -32,3 +32,5 @@ Hardware tests need the reference laptop.
 
 ## Log
 One entry for each ticket: commit, test log before the change, test log after it, review result, manual check.
+
+- **2026-12-24 — Ticket #2 (`P1-HW-1`, loader port)**: Commit `721a9a8a1`. Integrated PureDarwin `xnu-loader` `x86_64` port from `pd-import` (`ae8e6b578..c65deffad`) with `--loader xnu-loader` wiring in `tools/xnu-boot.sh` and `tools/image/usbdisk.py`, `-mno-avx2 -mno-fma` and clean-clone LLVM toolchain discovery in `tools/bootloader/xnu-loader/build.sh`, provenance entry in `LICENSES.md`, and new `tier0` host gate `tools/tests/HB-P1-HW-1-xnu-loader-gate.sh`. File-by-file licence audit: 103 files under `tools/bootloader/xnu-loader/` (91 BSD-3-Clause, 1 `LicenseRef-TTYP0`, 4 upstream licence texts, 7 EdenOS MPL-2.0) + 3 EdenOS MPL-2.0 files (`booter_kext.h`, `booter_kext_test.c`, `HB-P1-HW-1-xnu-loader-gate.sh`); 0 GPL/AGPL/LGPL source files and 0 excluded `gnu-efi` directories. Before log: `/Users/ariya/eden-os/tracks/amd64-boot/build/evidence/p1-hw-1-loader-before.log` (FAIL, 0/5). After log: `/Users/ariya/eden-os/tracks/amd64-boot/build/evidence/p1-hw-1-loader-after.log` (PASS, 11/11, zero QEMU boots). Static/portability checks: `verify-code.sh` PASS, `check-format.sh` PASS, `macbuild-audit.py --host-portability` PASS (0 findings), default `HB-P1-HW-1-laptop-usb-build-gate.sh` PASS. Status: `READY FOR REVIEW`.
