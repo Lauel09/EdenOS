@@ -349,3 +349,4 @@ tier1 | APPKIT-titlebar-corners | arm64 | sh tools/tests/HB-APPKIT-titlebar-corn
 tier1 | QUARTZCORE-catransaction-commit-handler | arm64 | sh tools/tests/HB-QUARTZCORE-catransaction-commit-handler-gate.sh --arch {ARCH}
 tier1 | FND-nsprocessinfo-argv | arm64 | sh tools/tests/HB-FND-nsprocessinfo-argv-gate.sh --arch {ARCH}
 tier1 | QUARTZCORE-layer-geometry-flipped | arm64 | sh tools/tests/HB-QUARTZCORE-layer-geometry-flipped-gate.sh --arch {ARCH}
+tier1 | OPENGL-glvertexattrib | arm64 | sh tools/tests/HB-OPENGL-glvertexattrib-gate.sh --arch {ARCH}
