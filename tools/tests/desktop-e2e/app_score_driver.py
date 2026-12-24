@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import atexit
-import base64
 import json
 import os
 import plistlib
@@ -229,6 +228,30 @@ def verify_sublime_job_result(
     if SUBLIME_EDIT_TOKEN not in saved_text:
         return False, f"edited token {SUBLIME_EDIT_TOKEN!r} missing from saved file ({saved_text!r})"
     return True, f"folder file edited with {SUBLIME_EDIT_TOKEN!r} and persisted on disk"
+
+
+_SAFE_PRINTF_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._:/=<>- ")
+
+
+def encode_posix_printf_bytes(data: bytes) -> str:
+    """Encode arbitrary bytes as a POSIX sh printf format string without base64."""
+    out: List[str] = []
+    for b in data:
+        if b in _SAFE_PRINTF_BYTES:
+            out.append(chr(b))
+        else:
+            out.append(f"\\{b:03o}")
+    return "".join(out)
+
+
+def build_guest_write_bytes_cmd(dest_path: str, data: bytes, chunk_size: int = 64) -> str:
+    """Build a POSIX sh command that writes arbitrary bytes using only builtin printf."""
+    qdest = shlex.quote(dest_path)
+    parts = [f": > {qdest}"]
+    for off in range(0, len(data), chunk_size):
+        fmt = encode_posix_printf_bytes(data[off : off + chunk_size])
+        parts.append(f"printf '{fmt}' >> {qdest}")
+    return "; ".join(parts)
 
 
 def verify_transmission_job_result(
@@ -587,14 +610,19 @@ def run_host_ref(repo_root: Path) -> int:
             bad5_win, _ = verify_transmission_job_result(
                 seeder.payload_sha256, got_sha, len(seeder.payload), got_size, window_visible=False
             )
+            # Verify POSIX printf binary writer round-trips torrent bytes without base64
+            rt_torrent = tdir / "roundtrip.torrent"
+            rt_cmd = build_guest_write_bytes_cmd(str(rt_torrent), seeder.torrent_bytes)
+            rt_res = subprocess.run(["/bin/sh", "-c", rt_cmd], check=False)
+            rt_ok = rt_res.returncode == 0 and rt_torrent.is_file() and rt_torrent.read_bytes() == seeder.torrent_bytes
             seeder_ok = seeder.announces >= 1 and seeder.handshakes >= 1 and seeder.pieces_served >= 1
-            if ok5 and seeder_ok and not bad5_sha and not bad5_sz and not bad5_win:
+            if ok5 and seeder_ok and rt_ok and not bad5_sha and not bad5_sz and not bad5_win:
                 print(
-                    f"  PASS  HOST_REF_JOB[transmission] ({msg5}, pieces={seeder.pieces_served}, via={transport})"
+                    f"  PASS  HOST_REF_JOB[transmission] ({msg5}, pieces={seeder.pieces_served}, via={transport}, printf_rt=ok)"
                 )
             else:
                 print(
-                    f"  FAIL  HOST_REF_JOB[transmission] ok={ok5} seeder={seeder_ok} "
+                    f"  FAIL  HOST_REF_JOB[transmission] ok={ok5} seeder={seeder_ok} rt={rt_ok} "
                     f"bad_sha={bad5_sha} bad_sz={bad5_sz} bad_win={bad5_win}"
                 )
                 fails += 1
@@ -1132,11 +1160,10 @@ def run_live_score(args: argparse.Namespace) -> int:
                 bind_host="127.0.0.1",
                 announce_host="10.0.2.2",
             ).start()
-            torrent_b64 = base64.b64encode(bt_seeder.torrent_bytes).decode("ascii")
             plist_xml = (
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<?xml version="1.0" encoding="UTF-8"?> '
                 '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd"> '
                 '<plist version="1.0"><dict>'
                 '<key>AutoStartDownload</key><true/>'
                 '<key>DownloadAsk</key><false/>'
@@ -1144,19 +1171,24 @@ def run_live_score(args: argparse.Namespace) -> int:
                 '<key>DownloadAskMulti</key><false/>'
                 f'<key>DownloadFolder</key><string>{TRANSMISSION_OUT_DIR}</string>'
                 '<key>DownloadLocationConstant</key><true/>'
+                '<key>SUEnableAutomaticChecks</key><false/>'
                 '<key>UseIncompleteDownloadFolder</key><false/>'
-                '</dict></plist>\n'
+                '<key>WarningLegal</key><false/>'
+                '</dict></plist>'
             )
-            plist_b64 = base64.b64encode(plist_xml.encode("utf-8")).decode("ascii")
-            run_guest(
+            plist_dest = "/var/root/Library/Preferences/org.m0k.transmission.plist"
+            write_torrent_cmd = build_guest_write_bytes_cmd(TRANSMISSION_TORRENT_PATH, bt_seeder.torrent_bytes)
+            prep_out = run_guest(
                 f"rm -rf {TRANSMISSION_DIR}; mkdir -p {TRANSMISSION_OUT_DIR} /var/root/Library/Preferences; "
-                f"printf '%s' '{torrent_b64}' | base64 -d > {TRANSMISSION_TORRENT_PATH}; "
-                f"printf '%s' '{plist_b64}' | base64 -d > /var/root/Library/Preferences/org.m0k.transmission.plist",
-                wait_s=20.0,
+                f"{write_torrent_cmd}; "
+                f"printf '%s\n' {shlex.quote(plist_xml)} > {plist_dest}; "
+                f"printf 'TORRENT_BYTES=%s PLIST_BYTES=%s\n' $(wc -c < {TRANSMISSION_TORRENT_PATH}) $(wc -c < {plist_dest})",
+                wait_s=25.0,
             )
             print(
                 f"  [{app_id}] loopback seeder ready tracker=127.0.0.1:{bt_seeder.tracker_port} "
-                f"peer=127.0.0.1:{bt_seeder.peer_port} sha256={bt_seeder.payload_sha256[:12]}...",
+                f"peer=127.0.0.1:{bt_seeder.peer_port} sha256={bt_seeder.payload_sha256[:12]}... "
+                f"staged=({tail_lines(prep_out, 2)})",
                 flush=True,
             )
             launch_args = TRANSMISSION_TORRENT_PATH
