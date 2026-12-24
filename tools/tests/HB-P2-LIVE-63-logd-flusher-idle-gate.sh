@@ -176,13 +176,24 @@ gate_verify_bin arm64 "$EDEN_SYSROOT/usr/lib/system/libsystem_trace.dylib"
 PROBE_SRC="$TMP_RUN/p2_live63_logd_flusher_probe.c"
 PROBE_BIN="$TMP_RUN/p2-live63-logd-flusher-probe"
 cat > "$PROBE_SRC" <<'PROBE_C'
-#include <libproc.h>
 #include <os/log.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/proc_info.h>
 #include <unistd.h>
+
+#if defined(__has_include)
+#if __has_include(<libproc.h>)
+#include <libproc.h>
+#define PROBE_HAS_LIBPROC_H 1
+#endif
+#endif
+
+#ifndef PROBE_HAS_LIBPROC_H
+extern int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int buffersize);
+#endif
 
 static int
 read_csw(pid_t pid, int32_t *out_csw)
@@ -218,9 +229,24 @@ main(int argc, char **argv)
 }
 PROBE_C
 
-# shellcheck disable=SC2086
-"$GATE_TC/usr/bin/clang" $EDEN_CFLAGS $EDEN_LDFLAGS \
-    -O2 -Wall -Wextra "$PROBE_SRC" -o "$PROBE_BIN"
+_sdk="$EDEN_SDK"
+if [ ! -f "$_sdk/usr/include/os/log.h" ]; then
+    for _cand in \
+        "$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk" \
+        "$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk" \
+        "$GATE_ROOT/out/arm64-sdk"; do
+        if [ -f "$_cand/usr/include/os/log.h" ]; then
+            _sdk="$_cand"
+            break
+        fi
+    done
+fi
+[ -f "$_sdk/usr/include/os/log.h" ] || gate_die "no EdenOS SDK with usr/include/os/log.h found"
+
+"$GATE_TC/usr/bin/clang" --target=arm64-apple-macos11.0 --sysroot="$_sdk" \
+    --ld-path="$GATE_TC/usr/bin/ld64" -O2 -Wall -Wextra \
+    "$PROBE_SRC" -L"$EDEN_SYSROOT/usr/lib" -L"$EDEN_SYSROOT/usr/lib/system" -lSystem \
+    -o "$PROBE_BIN"
 gate_verify_bin arm64 "$PROBE_BIN"
 
 gate_info "Step 2: Acquire boot slot and stage isolated arm64 desktop root"

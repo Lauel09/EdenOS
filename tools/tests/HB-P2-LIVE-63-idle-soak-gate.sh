@@ -351,7 +351,7 @@ sh "$LAUNCHER" --arch arm64 --autologin --headless --preset 1280x800 --hidpi 1 \
     > "$QEMU_LOG" 2>&1 </dev/null &
 QEMU_PID=$!
 
-TIMEOUT_S=$((DURATION + WARMUP + 240))
+TIMEOUT_S=$((DURATION + WARMUP + 420))
 ELAPSED=0
 DONE=0
 while [ "$ELAPSED" -lt "$TIMEOUT_S" ]; do
