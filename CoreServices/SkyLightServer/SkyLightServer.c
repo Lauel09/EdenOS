@@ -1735,7 +1735,7 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h) {
     memcpy(&wid, (uint32_t *)h + 17, sizeof(wid));
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(wid);
-    if (s != NULL) {
+    if (s != NULL && w > 0 && ht > 0) {
         y = sls_clamp_win_y(y, w, ht, s->titled, s->menubar_extra, s->level);
         if (s->x != x || s->y != y || s->w != w || s->h != ht) {
             int32_t ox = s->x, oy = s->y, ow = s->w, oh = s->h;

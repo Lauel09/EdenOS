@@ -1269,15 +1269,19 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
         _frame.size = size;
         if(tellWS) {
             if(_slsConnection != 0 && _slsWindowID != 0) {
-                CGRect localR = _appkit_window_logical_to_skylight_local_rect(
-                    _frame.size, (double)[self backingScaleFactor]);
+                CGFloat screenH = [self _slsScreenHeight];
+                double scale = (double)[self backingScaleFactor];
+                float slX = 0.0f;
+                float slY = 0.0f;
+                _appkit_window_logical_to_skylight_origin(_frame, (double)screenH, scale, &slX,
+                                                          &slY);
+                CGRect localR = _appkit_window_logical_to_skylight_local_rect(_frame.size, scale);
                 CGSRegionRef rgn = NULL;
                 if(SLSNewRegionWithRect(&localR, &rgn) == kSLSErrorSuccess && rgn != NULL) {
-                    SLSSetWindowShape(_slsConnection, _slsWindowID, 0.0f, 0.0f, rgn);
+                    SLSSetWindowShape(_slsConnection, _slsWindowID, slX, slY, rgn);
                     SLSReleaseRegion(rgn);
                 }
             }
-            [self _updateWSStateMovingOrigin:YES];
         }
 
         [_context release];
@@ -1393,9 +1397,10 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
         [self postNotificationName:NSWindowDidMoveNotification];
     }
 
-    // Sync WS to our new geometry & position before redisplaying
+    // Sync WS metadata (and origin only on move-without-resize; resize already
+    // applied origin and size atomically in a single SLSSetWindowShape request).
     if(tellWS)
-        [self _updateWSStateMovingOrigin:(didMove || didSize)];
+        [self _updateWSStateMovingOrigin:(didMove && !didSize)];
 
     // If you setFrame:display:YES before rearranging views with only setFrame:
     // calls (which do not mark the view for display) Cocoa will properly
