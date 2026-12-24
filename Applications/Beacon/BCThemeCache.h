@@ -48,13 +48,14 @@ static inline bool bc_theme_cache_resolve(bc_theme_cache_t *c, const char *plist
                                           bc_theme_parse_fn parse_fn, void *ctx) {
     struct stat st;
     bool have_stat = (plist_path != NULL && plist_path[0] != '\0' && stat(plist_path, &st) == 0);
-#if defined(__APPLE__)
-    long nsec = st.st_mtimespec.tv_nsec;
-#elif defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L
-    long nsec = st.st_mtim.tv_nsec;
-#else
     long nsec = 0;
+    if (have_stat) {
+#if defined(__APPLE__)
+        nsec = st.st_mtimespec.tv_nsec;
+#elif defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L
+        nsec = st.st_mtim.tv_nsec;
 #endif
+    }
     if (c && c->valid && c->have_stat && have_stat && st.st_mtime == c->mtime_sec &&
         nsec == c->mtime_nsec && st.st_size == c->size && st.st_ino == c->ino) {
         c->stat_hits++;

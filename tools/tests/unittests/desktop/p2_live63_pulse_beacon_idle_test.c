@@ -219,6 +219,19 @@ static void test_beacon_theme_stat_cache(void) {
     check_cond("beacon-cache-missing-file-safe", !d5 && !cache.valid && pctx.calls == 6,
                "missing plist returns Light and leaves cache unpinned");
 
+    /* 9. NULL, empty, and failed-stat paths must not read uninitialized struct stat (UBSan) */
+    bc_theme_cache_t ub_cache;
+    bc_theme_cache_init(&ub_cache);
+    test_parse_ctx_t ub_ctx = {0};
+    bool d_null = bc_theme_cache_resolve(&ub_cache, NULL, test_parse_plist_dark, &ub_ctx);
+    bool d_empty = bc_theme_cache_resolve(&ub_cache, "", test_parse_plist_dark, &ub_ctx);
+    bool d_missing = bc_theme_cache_resolve(&ub_cache, "/tmp/p2-live63-nonexistent-plist.plist",
+                                            test_parse_plist_dark, &ub_ctx);
+    bool ub_ok = (!d_null && !d_empty && !d_missing && !ub_cache.valid && !ub_cache.have_stat &&
+                  ub_cache.mtime_sec == 0 && ub_cache.mtime_nsec == 0 && ub_ctx.calls == 3);
+    check_cond("beacon-cache-null-empty-failed-stat-no-ub", ub_ok,
+               "NULL/empty/missing plist paths guarded without uninitialized stat read");
+
     rmdir(dir);
 }
 

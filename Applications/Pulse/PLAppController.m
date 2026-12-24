@@ -1229,8 +1229,22 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
         [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
         [self.processScrollView tile];
         if (clip) {
+            NSRect cf = [clip frame];
+            NSRect cbClip = [clip bounds];
+            if (fabs(cbClip.size.width - cf.size.width) > 0.5 ||
+                fabs(cbClip.size.height - cf.size.height) > 0.5) {
+                [clip setBoundsSize:cf.size];
+            }
+            clipBounds = [clip bounds];
+            if (clipBounds.size.width >= 320.0 && fabs(clipBounds.size.width - docW) > 0.5) {
+                docW = clipBounds.size.width;
+                clipH = (clipBounds.size.height >= 1.0) ? clipBounds.size.height : clipH;
+                docH = MAX(clipH, (CGFloat)rows.count * kPLRowHeightPt);
+                [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
+            }
             [self.processScrollView reflectScrolledClipView:clip];
         }
+        [self _populateTableHeaderLabelsForWidth:docW];
     }
     [self.processListView setNeedsDisplay:YES];
 
@@ -1540,6 +1554,9 @@ typedef CGFloat (*PLScreenHeightImp)(id, SEL);
     [self.window makeKeyAndOrderFront:nil];
     [self.window makeMainWindow];
     [self _presentWindowImmediately];
+    if (getenv("PULSE_START_MINIATURIZED") != NULL) {
+        [self.window miniaturize:nil];
+    }
 
     __weak PLAppController *weakLaunchSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1555,6 +1572,10 @@ typedef CGFloat (*PLScreenHeightImp)(id, SEL);
                                                        selector:@selector(refreshNow:)
                                                        userInfo:nil
                                                         repeats:YES];
+}
+
+- (pl_idle_state_t)_idleStateSnapshot {
+    return _idleState;
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
@@ -1945,6 +1966,20 @@ static int PLRunSelfTest(void) {
         int selContrastOk = PLVerifySelectedRowContrast(ctrl, &lightSelCR, &darkSelCR) ? 1 : 0;
         uint32_t themeNotifyRc = 0;
         int liveThemeOk = PLVerifyLiveThemeSwitch(ctrl, &themeNotifyRc) ? 1 : 0;
+
+        /* Verify hidden/miniaturized periodic ticks skip sampling/redraws and latch deferred. */
+        [ctrl.window orderOut:nil];
+        pl_idle_state_t preIdle = [ctrl _idleStateSnapshot];
+        for (int i = 0; i < 6; i++) {
+            [ctrl _sampleAndUpdateUI];
+        }
+        pl_idle_state_t postIdle = [ctrl _idleStateSnapshot];
+        int hiddenMiniIdleOk =
+            (postIdle.skipped_redraws == preIdle.skipped_redraws + 6 &&
+             postIdle.performed_redraws == preIdle.performed_redraws && postIdle.deferred_refresh)
+                ? 1
+                : 0;
+
         [ctrl.window setDelegate:nil];
         [ctrl.window orderOut:nil];
         int procsLayoutOk = layoutOk ? 1 : 0;
@@ -1961,6 +1996,8 @@ static int PLRunSelfTest(void) {
         printf("CHECK PULSE_SELECTED_ROW_CONTRAST_OK: %d (light_cr=%.2f dark_cr=%.2f)\n",
                selContrastOk, lightSelCR, darkSelCR);
         printf("CHECK PULSE_LIVE_THEME_SWITCH_OK: %d (notify_rc=%u)\n", liveThemeOk, themeNotifyRc);
+        printf("CHECK PULSE_HIDDEN_MINI_IDLE_OK: %d (skipped=%llu)\n", hiddenMiniIdleOk,
+               (unsigned long long)(postIdle.skipped_redraws - preIdle.skipped_redraws));
         printf("CHECK PULSE_PROC_METRICS_OK: %d (self_cpu=%.1f%% self_rss=%llu nonzero_rss=%lu)\n",
                procMetricsOk, selfCpu, (unsigned long long)selfRss, (unsigned long)nonZeroRssCount);
 
@@ -1983,6 +2020,8 @@ static int PLRunSelfTest(void) {
         if (!selContrastOk)
             fails++;
         if (!liveThemeOk)
+            fails++;
+        if (!hiddenMiniIdleOk)
             fails++;
         if (!procMetricsOk)
             fails++;

@@ -252,9 +252,8 @@ trap cleanup EXIT INT TERM HUP
 
 gate_info "Step 1: Verify staged arm64 Pulse & Beacon and build guest csw probe"
 gate_arch_vars arm64
-gate_verify_bin arm64 \
-    "$EDEN_SYSROOT/System/Applications/Pulse.app/Contents/MacOS/Pulse" \
-    "$EDEN_SYSROOT/System/Applications/Beacon.app/Contents/MacOS/Beacon"
+gate_verify_bin arm64 "$EDEN_SYSROOT/System/Applications/Pulse.app/Contents/MacOS/Pulse"
+gate_verify_bin arm64 "$EDEN_SYSROOT/System/Applications/Beacon.app/Contents/MacOS/Beacon"
 
 PROBE_BIN="$TMP_RUN/p2-live63-pulse-beacon-probe"
 build_guest_csw_probe "$TMP_RUN" "$PROBE_BIN"
@@ -324,20 +323,29 @@ else
     _fails=\$((_fails + 1))
 fi
 
-# 2. Launch Pulse & Beacon in background and measure idle wakeups over ${DURATION}s
+# 2. Launch Pulse (visible & miniaturized) + Beacon and measure idle wakeups over ${DURATION}s
+# Tight budgets reject reintroduction of 0.25s Pulse resizeSyncTimer (~120+/30s)
+# or 0.8s Beacon themeTimer (~38+/30s).
 /System/Applications/Pulse.app/Contents/MacOS/Pulse >/dev/null 2>&1 &
 _pulse_pid=\$!
+PULSE_START_MINIATURIZED=1 /System/Applications/Pulse.app/Contents/MacOS/Pulse >/dev/null 2>&1 &
+_pulse_mini_pid=\$!
 /System/Applications/Beacon.app/Contents/MacOS/Beacon >/dev/null 2>&1 &
 _beacon_pid=\$!
 sleep 4
 
 _pulse_c0=\$("\$_probe" --csw "\$_pulse_pid" 2>/dev/null || echo "")
+_pulse_mini_c0=\$("\$_probe" --csw "\$_pulse_mini_pid" 2>/dev/null || echo "")
 _beacon_c0=\$("\$_probe" --csw "\$_beacon_pid" 2>/dev/null || echo "")
 sleep ${DURATION}
 
 _pulse_alive=0
 if kill -0 "\$_pulse_pid" 2>/dev/null; then
     _pulse_alive=1
+fi
+_pulse_mini_alive=0
+if kill -0 "\$_pulse_mini_pid" 2>/dev/null; then
+    _pulse_mini_alive=1
 fi
 _beacon_alive=0
 if kill -0 "\$_beacon_pid" 2>/dev/null; then
@@ -346,7 +354,7 @@ fi
 
 if [ "\$_pulse_alive" -eq 1 ]; then
     _pulse_c1=\$("\$_probe" --csw "\$_pulse_pid" 2>/dev/null || echo "")
-    _pulse_budget=\$((${DURATION} * 12))
+    _pulse_budget=\$((${DURATION} * 3))
     if [ -n "\$_pulse_c0" ] && [ -n "\$_pulse_c1" ]; then
         _dcsw=\$((_pulse_c1 - _pulse_c0))
         if [ "\$_dcsw" -le "\$_pulse_budget" ]; then
@@ -364,9 +372,29 @@ else
     _fails=\$((_fails + 1))
 fi
 
+if [ "\$_pulse_mini_alive" -eq 1 ]; then
+    _pulse_mini_c1=\$("\$_probe" --csw "\$_pulse_mini_pid" 2>/dev/null || echo "")
+    _pulse_mini_budget=\$((${DURATION} * 2))
+    if [ -n "\$_pulse_mini_c0" ] && [ -n "\$_pulse_mini_c1" ]; then
+        _dcsw=\$((_pulse_mini_c1 - _pulse_mini_c0))
+        if [ "\$_dcsw" -le "\$_pulse_mini_budget" ]; then
+            echo "CHECK idle-csw-Pulse-miniaturized: PASS (pid=\$_pulse_mini_pid dcsw=\$_dcsw budget=\$_pulse_mini_budget over ${DURATION}s)"
+        else
+            echo "CHECK idle-csw-Pulse-miniaturized: FAIL (pid=\$_pulse_mini_pid dcsw=\$_dcsw budget=\$_pulse_mini_budget over ${DURATION}s)"
+            _fails=\$((_fails + 1))
+        fi
+    else
+        echo "CHECK idle-csw-Pulse-miniaturized: FAIL (proc_pidinfo failed on pid=\$_pulse_mini_pid)"
+        _fails=\$((_fails + 1))
+    fi
+else
+    echo "CHECK idle-csw-Pulse-miniaturized: FAIL (miniaturized Pulse exited prematurely)"
+    _fails=\$((_fails + 1))
+fi
+
 if [ "\$_beacon_alive" -eq 1 ]; then
     _beacon_c1=\$("\$_probe" --csw "\$_beacon_pid" 2>/dev/null || echo "")
-    _beacon_budget=\$((${DURATION} * 8))
+    _beacon_budget=\$((${DURATION} * 1))
     if [ -n "\$_beacon_c0" ] && [ -n "\$_beacon_c1" ]; then
         _dcsw=\$((_beacon_c1 - _beacon_c0))
         if [ "\$_dcsw" -le "\$_beacon_budget" ]; then
@@ -384,7 +412,7 @@ else
     _fails=\$((_fails + 1))
 fi
 
-kill -TERM "\$_pulse_pid" "\$_beacon_pid" 2>/dev/null || true
+kill -TERM "\$_pulse_pid" "\$_pulse_mini_pid" "\$_beacon_pid" 2>/dev/null || true
 
 echo "FAILS=\$_fails"
 echo "P2-LIVE-63-PULSE-BEACON-IDLE-DONE"
