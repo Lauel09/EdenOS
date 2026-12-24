@@ -151,6 +151,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSStepperCell.h>
 #import <AppKit/NSStoryboard.h>
 #import <AppKit/NSStringDrawing.h>
+#import <AppKit/NSStringDrawingContext.h>
 #import <AppKit/NSSwitch.h>
 #import <AppKit/NSSecureTextField.h>
 #import <AppKit/NSSecureTextFieldCell.h>
@@ -166,7 +167,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSText.h>
 #import <AppKit/NSTextAttachment.h>
 #import <AppKit/NSTextAttachmentCell.h>
+#import <AppKit/NSTextAttachmentViewProvider.h>
 #import <AppKit/NSTextBlock.h>
+#import <AppKit/NSTextCheckingController.h>
 #import <AppKit/NSTextContainer.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
@@ -178,6 +181,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTextTable.h>
 #import <AppKit/NSTextTableBlock.h>
 #import <AppKit/NSTextView.h>
+#import <AppKit/NSTintConfiguration.h>
 #import <AppKit/NSTitlebarAccessoryViewController.h>
 #import <AppKit/NSTokenField.h>
 #import <AppKit/NSTokenFieldCell.h>

@@ -223,6 +223,7 @@ SRCS = \
     NSStepperCell.m \
     NSStoryboard.m \
     NSStringDrawer.m \
+    NSStringDrawingContext.m \
     NSStringDrawing.m \
     NSSwitch.m \
     NSSystemInfoPanel/NSSystemInfoPanel.m \
@@ -238,10 +239,12 @@ SRCS = \
     NSTableView.m \
     NSText.m \
     NSTextAttachment.m \
+    NSTextAttachmentViewProvider.m \
     NSTextAttachmentCell.m \
     NSTextField.m \
     NSTextFieldCell.m \
     NSTextList.m \
+    NSTextCheckingController.m \
     NSTextRange.m \
     NSTextSelection.m \
     NSTextTable/NSTextBlock.m \
@@ -264,6 +267,7 @@ SRCS = \
     NSTextView.subproj/NSTypesetter_concrete.m \
     NSTextView.subproj/NSUndoTextOperation.m \
     NSThemeFrame.m \
+    NSTintConfiguration.m \
     NSTitlebarAccessoryViewController.m \
     NSTokenAttachmentCell.m \
     NSTokenField.m \
@@ -538,6 +542,7 @@ HEADERS = \
     NSStepperCell.h \
     NSStoryboard.h \
     NSStringDrawer.h \
+    NSStringDrawingContext.h \
     NSStringDrawing.h \
     NSSwitch.h \
     NSSystemInfoPanel/NSSystemInfoPanel.h \
@@ -553,10 +558,12 @@ HEADERS = \
     NSTableView.h \
     NSText.h \
     NSTextAttachment.h \
+    NSTextAttachmentViewProvider.h \
     NSTextAttachmentCell.h \
     NSTextField.h \
     NSTextFieldCell.h \
     NSTextList.h \
+    NSTextCheckingController.h \
     NSTextRange.h \
     NSTextSelection.h \
     NSTextTable/NSTextBlock.h \
@@ -580,6 +587,7 @@ HEADERS = \
     NSTextView.subproj/NSTypesetter_concrete.h \
     NSTextView.subproj/NSUndoTextOperation.h \
     NSThemeFrame.h \
+    NSTintConfiguration.h \
     NSTitlebarAccessoryViewController.h \
     NSTokenAttachmentCell.h \
     NSTokenField.h \
