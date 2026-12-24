@@ -183,6 +183,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSKeyBindingManager.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSTreeController.h>
+#import <AppKit/NSTreeNode.h>
 #import <AppKit/NSUserDefaultsController.h>
 #import <AppKit/NSUserInterfaceCompressionOptions.h>
 #import <AppKit/NSView.h>
