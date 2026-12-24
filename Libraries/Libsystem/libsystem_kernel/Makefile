@@ -304,6 +304,21 @@ ${.OBJDIR}/libmach.a: ${MACH_DEFS}
 	BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" \
 	CFLAGS="${CFLAGS}" ${XNU}/libsyscall/xcodescripts/mach_install_mig.sh
+# mach_install_mig.sh intentionally runs mig with a 32-bit MACHINE_ARCH and
+# -DLIBSYSCALL_INTERFACE to generate headers, leaving 32-bit-subsystem (3800)
+# vm_mapUser.c behind in OBJROOT.  Regenerate LP64 Mach VM MIG user stubs for
+# the target 64-bit arch without -DLIBSYSCALL_INTERFACE so vm_map.defs defines
+# _MACH_VM_PUBLISH_AS_LOCAL_ and routes vm_region_64 / vm_region_recurse_64 /
+# vm_* through subsystem 4800 (mach_vm_subsystem) instead of vm32_map_subsystem
+# (3800), which rejects 64-bit requests with MIG_BAD_ARGUMENTS (-304).
+	MIG=$$(env ${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" xcrun -sdk "${EDEN_SDKROOT}" -find mig); \
+	MIGCC=$$(env ${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" xcrun -sdk "${EDEN_SDKROOT}" -find cc); \
+	env MIGCC="$$MIGCC" "$$MIG" -novouchers -arch ${MIGARCH} -cc "$$MIGCC" \
+	  -header ${.OBJDIR}/obj/vm_map_lp64_user.h -server /dev/null \
+	  -user ${.OBJDIR}/obj/vm_mapUser.c \
+	  -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  -I${EDEN_SDKROOT}/usr/include -I${EDEN_SDKROOT}/usr/local/include \
+	  ${XNU}/libsyscall/mach/vm_map.defs
 # mig leaves the OOL-ports descriptor's copy field uninitialized, and the
 # kernel rejects anything but PHYSICAL/VIRTUAL copy with MACH_SEND_INVALID_TYPE
 # (ipc_kmsg.c ipc_kmsg_copyin_ool_ports_descriptor).  Initialize it.
