@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#import "PLIdlePolicy.h"
 #import "PLMetrics.h"
 #import <Cocoa/Cocoa.h>
 #import <CoreFoundation/CoreFoundation.h>
@@ -702,13 +703,14 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
 @interface PLAppController : NSObject <NSApplicationDelegate, NSWindowDelegate> {
     int _harmonyNotifyToken;
     atomic_bool _themeRefreshPending;
+    pl_idle_state_t _idleState;
+    BOOL _inResizeSync;
 }
 @property (nonatomic, strong) PLMetricsCollector *collector;
 @property (nonatomic, strong) PLSystemSnapshot *latestSnapshot;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *cpuHistory;
 @property (nonatomic, strong) PLTheme *theme;
 @property (nonatomic, strong) NSTimer *refreshTimer;
-@property (nonatomic, strong) NSTimer *resizeSyncTimer;
 
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) PLSolidView *headerView;
@@ -740,6 +742,8 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     if (self) {
         _harmonyNotifyToken = -1;
         atomic_init(&_themeRefreshPending, false);
+        pl_idle_state_init(&_idleState);
+        _inResizeSync = NO;
         _collector = [[PLMetricsCollector alloc] init];
         _cpuHistory = [NSMutableArray arrayWithCapacity:kPLHistoryCapacity];
         _theme = [PLTheme themeForDark:[PLTheme systemIsDarkMode]];
@@ -756,7 +760,6 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
         _harmonyNotifyToken = -1;
     }
     [_refreshTimer invalidate];
-    [_resizeSyncTimer invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
 }
@@ -1237,9 +1240,10 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
 }
 
 typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds);
+typedef CGFloat (*PLScreenHeightImp)(id, SEL);
 
 - (BOOL)_syncWindowSizeFromSkyLightIfNeeded {
-    if (!self.window || ![self.window isVisible])
+    if (_inResizeSync || !self.window || ![self.window isVisible] || [self.window isMiniaturized])
         return NO;
     SEL cidSel = NSSelectorFromString(@"_slsConnection");
     SEL widSel = NSSelectorFromString(@"_slsWindowID");
@@ -1288,8 +1292,8 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
     double physScreenH = 0.0;
     SEL shSel = NSSelectorFromString(@"_slsScreenHeight");
     if ([self.window respondsToSelector:shSel]) {
-        physScreenH = (double)((CGFloat (*)(id, SEL))[self.window methodForSelector:shSel])(
-            self.window, shSel);
+        PLScreenHeightImp imp = (PLScreenHeightImp)[self.window methodForSelector:shSel];
+        physScreenH = (double)imp(self.window, shSel);
     }
     if (physScreenH <= 0.0) {
         NSScreen *scr = [self.window screen] ?: [NSScreen mainScreen];
@@ -1299,24 +1303,25 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
     double logX = (double)slBounds.origin.x / scale;
     double logY = (physScreenH - (double)slBounds.origin.y) / scale - newH;
     NSRect newFrame = NSMakeRect((CGFloat)logX, (CGFloat)logY, (CGFloat)newW, (CGFloat)newH);
+    _inResizeSync = YES;
     [self.window setFrame:newFrame display:NO];
     NSPoint postOrigin = [self.window frame].origin;
     if (fabs(postOrigin.x - newFrame.origin.x) > 0.5 ||
         fabs(postOrigin.y - newFrame.origin.y) > 0.5) {
         [self.window setFrameOrigin:newFrame.origin];
     }
+    _inResizeSync = NO;
     return YES;
 }
 
-- (void)_pollSkyLightWindowSize:(NSTimer *)timer {
-    (void)timer;
+- (void)_sampleAndUpdateUIForce:(BOOL)force {
     @autoreleasepool {
-        [self _syncWindowSizeFromSkyLightIfNeeded];
-    }
-}
-
-- (void)_sampleAndUpdateUI {
-    @autoreleasepool {
+        BOOL hasWin = (self.window != nil);
+        BOOL visible = hasWin && [self.window isVisible];
+        BOOL mini = hasWin && [self.window isMiniaturized];
+        if (!pl_idle_should_redraw_on_sample(&_idleState, hasWin, visible, mini, force)) {
+            return;
+        }
         [self _syncWindowSizeFromSkyLightIfNeeded];
         [self _refreshThemeFromSystem];
         PLSystemSnapshot *snap = [self.collector collectSnapshot];
@@ -1343,6 +1348,10 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
             [self _reloadProcessList];
         }
     }
+}
+
+- (void)_sampleAndUpdateUI {
+    [self _sampleAndUpdateUIForce:NO];
 }
 
 /* ---- Actions ---- */
@@ -1392,8 +1401,8 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
 }
 
 - (void)refreshNow:(id)sender {
-    (void)sender;
-    [self _sampleAndUpdateUI];
+    BOOL force = (sender == nil || sender != self.refreshTimer);
+    [self _sampleAndUpdateUIForce:force];
 }
 
 - (void)searchChanged:(id)sender {
@@ -1432,7 +1441,7 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
         [self.statusLabel
             setStringValue:[NSString stringWithFormat:@"Sent SIGTERM to PID %d", (int)pid]];
         self.processListView.selectedPID = 0;
-        [self _sampleAndUpdateUI];
+        [self _sampleAndUpdateUIForce:YES];
     } else {
         [self.statusLabel setStringValue:(err ?: @"Unable to end process")];
     }
@@ -1443,6 +1452,7 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
 
 - (void)windowDidResize:(NSNotification *)notification {
     (void)notification;
+    [self _syncWindowSizeFromSkyLightIfNeeded];
     [self _layoutSubviews];
     [self _reloadProcessList];
     [self _presentWindowImmediately];
@@ -1463,8 +1473,14 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
     }
 }
 
+- (void)windowDidMove:(NSNotification *)notification {
+    (void)notification;
+    [self _syncWindowSizeFromSkyLightIfNeeded];
+}
+
 - (void)windowDidEndLiveResize:(NSNotification *)notification {
     (void)notification;
+    [self _syncWindowSizeFromSkyLightIfNeeded];
     [self _layoutSubviews];
     [self _reloadProcessList];
     [self _presentWindowImmediately];
@@ -1473,6 +1489,24 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
 - (void)windowDidBecomeKey:(NSNotification *)notification {
     (void)notification;
     [self _syncWindowSizeFromSkyLightIfNeeded];
+    BOOL hasWin = (self.window != nil);
+    BOOL visible = hasWin && [self.window isVisible];
+    BOOL mini = hasWin && [self.window isMiniaturized];
+    if (pl_idle_consume_deferred_on_reveal(&_idleState, hasWin, visible, mini)) {
+        [self _sampleAndUpdateUIForce:YES];
+    }
+}
+
+- (void)windowDidDeminiaturize:(NSNotification *)notification {
+    (void)notification;
+    [self _syncWindowSizeFromSkyLightIfNeeded];
+    [self _sampleAndUpdateUIForce:YES];
+}
+
+- (void)applicationDidUnhide:(NSNotification *)notification {
+    (void)notification;
+    [self _syncWindowSizeFromSkyLightIfNeeded];
+    [self _sampleAndUpdateUIForce:YES];
 }
 
 - (void)_registerThemeNotifications {
@@ -1499,7 +1533,7 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
 
     /* Prime baseline CPU counters, then take initial sample. */
     [self.collector collectSnapshot];
-    [self _sampleAndUpdateUI];
+    [self _sampleAndUpdateUIForce:YES];
 
     [self.window center];
     [NSApp activateIgnoringOtherApps:YES];
@@ -1521,12 +1555,6 @@ typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds)
                                                        selector:@selector(refreshNow:)
                                                        userInfo:nil
                                                         repeats:YES];
-    self.resizeSyncTimer =
-        [NSTimer scheduledTimerWithTimeInterval:0.25
-                                         target:self
-                                       selector:@selector(_pollSkyLightWindowSize:)
-                                       userInfo:nil
-                                        repeats:YES];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {

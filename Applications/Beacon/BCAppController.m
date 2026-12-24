@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #import "BCSearchEngine.h"
+#import "BCThemeCache.h"
 
 /* =========================================================================
  * Harmony Theme & Typography Helpers
@@ -68,7 +69,21 @@ static NSFont *BCMonoFont(CGFloat size) {
     return f;
 }
 
-static BOOL BCIsSystemDarkMode(void) {
+static bc_theme_cache_t sBCThemeCache = {0};
+
+static bool BCParseSystemDarkMode(const char *plistPath, void *ctx) {
+    (void)ctx;
+    if (plistPath && plistPath[0] != '\0') {
+        NSString *path = [NSString stringWithUTF8String:plistPath];
+        NSDictionary *gp = path ? [NSDictionary dictionaryWithContentsOfFile:path] : nil;
+        if ([gp isKindOfClass:[NSDictionary class]]) {
+            id val = gp[@"AppleInterfaceStyle"];
+            return (
+                [val isKindOfClass:[NSString class]] &&
+                [(NSString *)val rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location !=
+                    NSNotFound);
+        }
+    }
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     NSString *style = [defaults stringForKey:@"AppleInterfaceStyle"];
     if (!style) {
@@ -82,17 +97,27 @@ static BOOL BCIsSystemDarkMode(void) {
     }
     if (style &&
         [style rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound) {
-        return YES;
+        return true;
     }
     if (NSApp && [NSApp respondsToSelector:@selector(effectiveAppearance)]) {
         NSAppearance *app = [NSApp effectiveAppearance];
         NSString *name = [app name];
         if (name &&
             [name rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound) {
-            return YES;
+            return true;
         }
     }
-    return NO;
+    return false;
+}
+
+static BOOL BCIsSystemDarkMode(void) {
+    NSString *home = NSHomeDirectory();
+    NSString *gpPath =
+        (home.length > 0)
+            ? [home stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"]
+            : nil;
+    const char *cPath = gpPath ? [gpPath fileSystemRepresentation] : NULL;
+    return bc_theme_cache_resolve(&sBCThemeCache, cPath, BCParseSystemDarkMode, NULL) ? YES : NO;
 }
 
 typedef struct {
@@ -545,7 +570,6 @@ static const CGFloat kBCFooterHeight = 32.0;
 @property (nonatomic, strong) BCResultsView *resultsView;
 @property (nonatomic, strong) BCTheme *theme;
 @property (nonatomic, strong) BCSearchEngine *engine;
-@property (nonatomic, strong) NSTimer *themeTimer;
 @property (nonatomic, assign) int themeNotifyToken;
 @property (nonatomic, assign) int toggleNotifyToken;
 @property (nonatomic, assign) NSUInteger showGeneration;
@@ -574,7 +598,7 @@ static const CGFloat kBCFooterHeight = 32.0;
     if (_toggleNotifyToken >= 0) {
         notify_cancel(_toggleNotifyToken);
     }
-    [_themeTimer invalidate];
+    [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
@@ -730,12 +754,6 @@ static const CGFloat kBCFooterHeight = 32.0;
                                  (void)token;
                                  [weakSelf togglePanel];
                              });
-
-    self.themeTimer = [NSTimer scheduledTimerWithTimeInterval:0.8
-                                                       target:self
-                                                     selector:@selector(refreshThemeIfChanged)
-                                                     userInfo:nil
-                                                      repeats:YES];
 }
 
 - (void)handleSystemThemeNotification:(NSNotification *)note {
