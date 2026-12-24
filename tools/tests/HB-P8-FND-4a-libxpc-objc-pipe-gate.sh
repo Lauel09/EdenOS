@@ -254,8 +254,23 @@ run_arch() {
     mkdir -p "$_outdir"
     _probe_bin="$_outdir/HB-P8-FND-4a-libxpc-objc-pipe-probe"
 
+    _preset="arm64"
+    if [ "$_arch" = "amd64" ]; then
+        _preset="x86_64"
+    fi
+    _libxpc="$EDEN_SYSROOT/usr/lib/system/libxpc.dylib"
+    if [ ! -f "$_libxpc" ]; then
+        gate_info "[$_arch] Building libxpc.dylib via cmake preset $_preset (target eden-libraries)"
+        gate_acquire_lock
+        (cd "$GATE_ROOT" && cmake --build --preset "$_preset" --target eden-libraries) || {
+            gate_release_lock
+            gate_die "eden-libraries build failed for $_arch (preset=$_preset)"
+        }
+        gate_release_lock
+    fi
+
     gate_info "[$_arch] Verifying libxpc.dylib binary hygiene"
-    gate_verify_bin "$_arch" "$EDEN_SYSROOT/usr/lib/system/libxpc.dylib"
+    gate_verify_bin "$_arch" "$_libxpc"
 
     gate_info "[$_arch] Cross-compiling stock-SDK probe binary"
     _slice_arch="arm64"
