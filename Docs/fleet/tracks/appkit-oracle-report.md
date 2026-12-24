@@ -60,6 +60,31 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Colliding collection layout value classes (slice 10b)
+
+- `appkit_nscollectionlayoutdimension_test.m` (11 checks) — all four dimension
+  kinds are mutually exclusive, values preserve 0.5/0.25/negative/zero, and
+  `copy` returns a new instance preserving kind and value.
+- `appkit_nscollectionlayoutsize_test.m` (8 checks) — the width and height
+  dimensions are stored by identity (not copied), `copy` returns a new size that
+  shares those immutable dimensions, and estimated/fractional dimension pairs
+  expose their kinds and values.
+- `appkit_nscollectionlayoutspacing_test.m` (8 checks) — fixed and flexible
+  spacing are mutually exclusive, negative and zero spacings are preserved, and
+  `copy` returns a new instance preserving kind and value.
+- `appkit_nscollectionlayoutedgespacing_test.m` (9 checks) — leading/top/
+  trailing/bottom are stored by identity (nil edges allowed), kinds and values
+  are exposed, and `copy` returns a new edge spacing sharing those objects.
+
+These classes already existed in `NSCollectionViewCompositionalLayout.m`.
+Before the fix, size construction and copy duplicated the dimensions, and edge
+spacing construction and copy duplicated the spacings; the arm64 guest gate
+failed all three identity checks for each class (`FAILS=4`, summaries 3/3),
+log `../build/evidence/appkit-2-layout-values-arm64-before.log`. The updated
+implementation retains the immutable child objects and shares them in copies.
+Host log: `../build/evidence/appkit-2-layout-values-host.log`. Arm64 HVF log:
+`../build/evidence/appkit-2-layout-values-arm64.log`.
+
 ## Touch Bar items and combo button (slice 9g)
 
 - `appkit_nsbuttontouchbaritem_test.m` (16 checks) — `NSTouchBarItem`
