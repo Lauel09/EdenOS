@@ -1,0 +1,64 @@
+# AppKit oracle test report (APP-SHARED-APPKIT-1 slices 8a/10a)
+
+Ported per-class oracle tests live in `tools/tests/apitests/appkit/` and run on the
+macOS host first, then against EdenOS AppKit through `HB-APPKIT-2-geometry-gate.sh`.
+
+## Geometry group
+
+- `appkit_nsaffinetransform_test.m` — CoreGraphics bridge, identity/rectilinear/singular
+  predicates, reset, inverse point/size/rect, rect transform, bezier path copy/transform,
+  context-application safety. 18 checks, host PASS.
+- `appkit_nsbezierpath_test.m` — defaults, element API, bounds, current point after close,
+  curve control points, rect/oval constructors, copy independence, empty-path exception,
+  `removeAllPoints`. 23 checks, host PASS (uses KVC for float-returning properties because
+  our header declares `float` where macOS declares `CGFloat`; ABI alignment is a follow-up).
+  The empty-path check asserts `NSGenericException`, matching macOS.
+- `scene_diff.py` — clean-room pixel scene dump comparator (per-scene differing pixels,
+  max channel delta, first differing pixel, path/display line diffs, non-zero exit on
+  difference); synthetic identical/differing dumps verified in the host gate.
+
+## Production changes from reference semantics
+
+- `Frameworks/AppKit/NSAffineTransform.{h,m}` now declares and implements the full AppKit
+  category: CG bridge, predicates, reset, inverse mappings, rect/bezier transforms and
+  null-context-safe `set`/`concat` (`set` still sets the CTM absolutely; `concat`
+  concatenates).
+- `Frameworks/AppKit/NSBezierPath.m` — `-currentPoint` raises
+  `NSGenericException` with reason `"No current point for line"` for an empty path instead
+  of returning `NSZeroPoint` (macOS host result). Internal AppKit callers were checked:
+  relative move/line/curve and glyph appending now raise on an empty path like macOS;
+  `-bezierPathByReversingPath` guards its initial `currentPoint` read when the source path
+  is empty so reversing an empty path still succeeds like macOS. No caller remains that
+  expects the old zero-point result.
+
+## Gate (P2-LIVE-86)
+
+`tools/tests/HB-APPKIT-2-geometry-gate.sh` clones the shared sysroot and SDK into private
+temporary copies, runs `tools/fleet/host-clang.sh`, builds `Frameworks/AppKit` from the
+working tree with the toolchain compiler into the private sysroot/SDK, and verifies the
+private sysroot binary matches both the staged SDK binary and the build product. It then
+compiles both probes against the private sysroot/SDK, verifies binaries with
+`tools/fleet/verify-bin.sh`, builds the guest image from the private sysroot, boots it,
+and checks in the guest that the image's AppKit SHA-256 equals the working-tree build's
+fingerprint. The guest enforces 18/18 affine checks, 23/23 bezier checks, zero crash
+reports and zero failures. The shared sysroot is never modified.
+
+## Verification (commit `cc3b98fb9`)
+
+- Host: 18/18 affine and 23/23 bezier checks PASS, `scene_diff.py` synthetic same/differ
+  cases PASS; log `../build/evidence/appkit-2-geometry-host.log`.
+- `verify-code.sh`: ALL PASS (5 files); `check-format.sh`: PASS; `sh -n`: PASS.
+- Arm64 HVF: built/guest AppKit SHA-256
+  `eda506b9e0f92096532ad2314bc4e8ae36e502f594b17a9f0d436b87f024a1f5`, image hash match
+  PASS, 18/18 affine, 23/23 bezier, `FAILS=0`, `diag_reports=0`, `verify-bin.sh` PASS;
+  log `../build/evidence/appkit-2-geometry-arm64.log`. `HB-GUI-interact-gate.sh --arch
+  arm64 --build-only` PASS (46 s), log `../build/evidence/gui-interact-build-only-arm64.log`.
+- Amd64 build-only: AppKit built into private sysroot/SDK, SHA-256
+  `3b108fba07fd928602b219a9869e5ee102631bb8b3b706fe16ae5e80acde52ce`, `verify-bin.sh`
+  PASS (0 leaks, 0 AVX) for AppKit and both probes; log
+  `../build/evidence/appkit-2-geometry-amd64-build.log`.
+- Shared `../build/sysroot-arm64` AppKit SHA-256 remained
+  `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
+
+Remaining test files in the reference reimplementation are 200+ classes; groups are ported
+incrementally as their gates and missing AppKit semantics land.
