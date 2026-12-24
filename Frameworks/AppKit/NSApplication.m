@@ -2070,6 +2070,7 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
         static int sFocusNotifyToken = 0;
         static int sZoomMenuNotifyToken = 0;
         static int sArrangeMenuNotifyToken = 0;
+        static int sReopenNotifyToken = 0;
         if (sHarmonyNotifyToken == 0) {
             NSApplication *appRef = self;
             (void)notify_register_dispatch("org.edenos.harmony.themeChanged",
@@ -2126,7 +2127,28 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
                 _edenDispatchMenuActionToken(appRef, token, @selector(arrangeInFront:));
             });
         }
+        if (sReopenNotifyToken == 0) {
+            NSApplication *appRef = self;
+            char reopenTopic[96];
+            snprintf(reopenTopic, sizeof(reopenTopic),
+                     "org.edenos.appkit.reopenApplication.%d", (int)getpid());
+            (void)notify_register_dispatch(reopenTopic,
+                                           &sReopenNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                (void)token;
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                [appRef _reopen];
+                [appRef _wakeUp];
+                [pool release];
+            });
+        }
     }
+    [[NSAppleEventManager sharedAppleEventManager]
+        setEventHandler:self
+            andSelector:@selector(_handleReopenAppleEvent:withReplyEvent:)
+          forEventClass:(AEEventClass)0x61657674u /* kCoreEventClass ('aevt') */
+             andEventID:(AEEventID)0x72617070u    /* kAEReopenApplication ('rapp') */];
     [self _showSplashImage];
     return NSApp;
 }
@@ -3821,15 +3843,97 @@ standardAboutPanel] retain];
     }
 }
 
+-(BOOL)_hasVisibleWindows {
+    os_unfair_lock_lock(&sWindowsLock);
+    NSArray *wins = [NSArray arrayWithArray:_windows];
+    os_unfair_lock_unlock(&sWindowsLock);
+    for (NSWindow *w in wins) {
+        if (w != _menuBarWindow && [w isVisible] && ![w isMiniaturized])
+            return YES;
+    }
+    return NO;
+}
+
+-(void)_handleReopenAppleEvent:(NSAppleEventDescriptor *)event
+                withReplyEvent:(NSAppleEventDescriptor *)replyEvent {
+    (void)event;
+    (void)replyEvent;
+    [self _reopen];
+}
+
 //private method called when the application is reopened
 -(void)_reopen {
-    BOOL doReopen=YES;
-    if ([_delegate respondsToSelector:@selector(applicationShouldHandleReopen:hasVisibleWindows:)])
-        doReopen=[_delegate applicationShouldHandleReopen:self hasVisibleWindows:!_isHidden];
-    if(!doReopen)
-        return;
-    if(_isHidden)
-        [self unhide:nil];
+    BOOL hasVisible = [self _hasVisibleWindows];
+    NSMutableDictionary *aeThreadDict = [[NSThread currentThread] threadDictionary];
+    NSString *aeKey = @"NSAppleEventManagerCurrentEvent";
+    NSAppleEventDescriptor *existingEvent = [aeThreadDict objectForKey:aeKey];
+    BOOL pushedEvent = NO;
+    NSAppleEventDescriptor *priorEvent = nil;
+    if (existingEvent == nil ||
+        [existingEvent eventClass] != (AEEventClass)0x61657674u ||
+        [existingEvent eventID] != (AEEventID)0x72617070u) {
+        priorEvent = [existingEvent retain];
+        NSAppleEventDescriptor *rappEvent = [NSAppleEventDescriptor
+            appleEventWithEventClass:(AEEventClass)0x61657674u /* kCoreEventClass ('aevt') */
+                             eventID:(AEEventID)0x72617070u    /* kAEReopenApplication ('rapp') */
+                    targetDescriptor:[NSAppleEventDescriptor currentProcessDescriptor]
+                            returnID:kAutoGenerateReturnID
+                       transactionID:kAnyTransactionID];
+        if (rappEvent != nil) {
+            [aeThreadDict setObject:rappEvent forKey:aeKey];
+            pushedEvent = YES;
+        } else {
+            [priorEvent release];
+            priorEvent = nil;
+        }
+    }
+    @try {
+        BOOL doReopen = YES;
+        if ([_delegate respondsToSelector:@selector(applicationShouldHandleReopen:hasVisibleWindows:)]) {
+            doReopen = [_delegate applicationShouldHandleReopen:self hasVisibleWindows:hasVisible];
+        }
+        if (!doReopen)
+            return;
+        if (_isHidden)
+            [self unhide:nil];
+        [self activateIgnoringOtherApps:YES];
+        if (!hasVisible && ![self _hasVisibleWindows]) {
+            os_unfair_lock_lock(&sWindowsLock);
+            NSArray *wins = [NSArray arrayWithArray:_windows];
+            os_unfair_lock_unlock(&sWindowsLock);
+            for (NSWindow *w in wins) {
+                if (w != _menuBarWindow && [w isMiniaturized]) {
+                    [w deminiaturize:self];
+                    return;
+                }
+            }
+            BOOL needsUntitled = YES;
+            if ([_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)]) {
+                needsUntitled = [_delegate applicationShouldOpenUntitledFile:self];
+            }
+            if (needsUntitled && [_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)]) {
+                needsUntitled = ![_delegate applicationOpenUntitledFile:self];
+            }
+            if (needsUntitled) {
+                id types = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"];
+                if ([types count] > 0) {
+                    NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+                    if ([controller documentClassForType:[controller defaultType]]) {
+                        [controller newDocument:self];
+                    }
+                }
+            }
+        }
+    } @finally {
+        if (pushedEvent) {
+            if (priorEvent != nil) {
+                [aeThreadDict setObject:priorEvent forKey:aeKey];
+                [priorEvent release];
+            } else {
+                [aeThreadDict removeObjectForKey:aeKey];
+            }
+        }
+    }
 }
 
 static os_unfair_lock sUISearchHandlersLock = OS_UNFAIR_LOCK_INIT;

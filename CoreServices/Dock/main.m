@@ -1625,6 +1625,94 @@ static void dock_normalize_path(const char *in, char *out, size_t out_sz) {
         out[--len] = '\0';
 }
 
+static pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_name) {
+    if (!app_path || !app_path[0] || !g_proc_pidpath_fn)
+        return 0;
+    char raw_target[PATH_MAX];
+    raw_target[0] = '\0';
+    size_t alen = strlen(app_path);
+    int is_bundle = (alen > 4 && strcasecmp(app_path + alen - 4, ".app") == 0);
+    if (!is_bundle) {
+        char macos_dir[PATH_MAX];
+        snprintf(macos_dir, sizeof(macos_dir), "%s/Contents/MacOS", app_path);
+        if (access(macos_dir, F_OK) == 0)
+            is_bundle = 1;
+    }
+    if (is_bundle) {
+        char exe_buf[256];
+        exe_buf[0] = '\0';
+        if (exec_name && exec_name[0]) {
+            strncpy(exe_buf, exec_name, sizeof(exe_buf) - 1);
+            exe_buf[sizeof(exe_buf) - 1] = '\0';
+        } else {
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+            NSString *plistPath = [NSString stringWithFormat:@"%s/Contents/Info.plist", app_path];
+            NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+            NSString *cfExe = [info objectForKey:@"CFBundleExecutable"];
+            if ([cfExe isKindOfClass:[NSString class]] && [cfExe length] > 0) {
+                const char *u = [cfExe UTF8String];
+                if (u && u[0]) {
+                    strncpy(exe_buf, u, sizeof(exe_buf) - 1);
+                    exe_buf[sizeof(exe_buf) - 1] = '\0';
+                }
+            }
+            [pool release];
+            if (!exe_buf[0]) {
+                const char *slash = strrchr(app_path, '/');
+                const char *base = slash ? (slash + 1) : app_path;
+                strncpy(exe_buf, base, sizeof(exe_buf) - 1);
+                exe_buf[sizeof(exe_buf) - 1] = '\0';
+                size_t blen = strlen(exe_buf);
+                if (blen > 4 && strcasecmp(exe_buf + blen - 4, ".app") == 0)
+                    exe_buf[blen - 4] = '\0';
+            }
+        }
+        if (!exe_buf[0])
+            return 0;
+        snprintf(raw_target, sizeof(raw_target), "%s/Contents/MacOS/%s", app_path, exe_buf);
+    } else {
+        snprintf(raw_target, sizeof(raw_target), "%s", app_path);
+    }
+    char norm_target[PATH_MAX];
+    dock_normalize_path(raw_target, norm_target, sizeof(norm_target));
+    if (!norm_target[0])
+        return 0;
+
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0)
+        return 0;
+    sz += sz / 4;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz);
+    if (!procs)
+        return 0;
+    if (sysctl(mib, 4, procs, &sz, NULL, 0) != 0) {
+        free(procs);
+        return 0;
+    }
+    size_t count = sz / sizeof(struct kinfo_proc);
+    pid_t my_pid = getpid();
+    pid_t found = 0;
+    for (size_t i = 0; i < count; i++) {
+        pid_t p = procs[i].kp_proc.p_pid;
+        if (p <= 1 || p == my_pid)
+            continue;
+        if (procs[i].kp_proc.p_stat == SZOMB)
+            continue;
+        char pbuf[PATH_MAX];
+        if (g_proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) <= 0)
+            continue;
+        char norm_proc[PATH_MAX];
+        dock_normalize_path(pbuf, norm_proc, sizeof(norm_proc));
+        if (norm_proc[0] && strcmp(norm_proc, norm_target) == 0) {
+            found = p;
+            break;
+        }
+    }
+    free(procs);
+    return found;
+}
+
 static void dock_add_pin_path_locked(const char *path) {
     if (!path || !path[0] || g_pinned_count >= DOCK_MAX_PINNED)
         return;
@@ -4162,9 +4250,9 @@ static void *dock_action_worker(void *arg) {
     }
 
     if (!did_activate && chosen->app_path[0] != '\0') {
-        /* P2-LIVE-76: never launch a second copy if a live instance is already
-         * running or an earlier click's launch is still in flight. */
-        pid_t live_pid = dock_find_pid_for_app(chosen->name, chosen->exec_name, NULL, 0);
+        /* P2-LIVE-76 / P1-LIVE-82: match running instance by exact executable path;
+         * raise an existing onscreen window if one exists, otherwise deliver reopen. */
+        pid_t live_pid = dock_find_pid_for_app_path(chosen->app_path, chosen->exec_name);
         if (live_pid > 0) {
             if (have_pre_wl) {
                 for (uint32_t i = 0; i < pre_wl.count; i++) {
@@ -4179,9 +4267,21 @@ static void *dock_action_worker(void *arg) {
                     }
                 }
             }
-            fprintf(stderr,
-                    "DOCK: click tile=%s already running pid=%d (activated=%d, skipped relaunch)\n",
-                    chosen->name, (int)live_pid, did_activate);
+            if (!did_activate) {
+                char topic[96];
+                snprintf(topic, sizeof(topic), "org.edenos.appkit.reopenApplication.%d",
+                         (int)live_pid);
+                uint32_t nrc = notify_post(topic);
+                did_activate = (nrc == NOTIFY_STATUS_OK) ? 1 : 0;
+                fprintf(stderr,
+                        "DOCK: click tile=%s already running pid=%d "
+                        "(activated=%d, sent reopen rc=%u)\n",
+                        chosen->name, (int)live_pid, did_activate, (unsigned)nrc);
+            } else {
+                fprintf(stderr,
+                        "DOCK: click tile=%s already running pid=%d (activated=1, raised window)\n",
+                        chosen->name, (int)live_pid);
+            }
         } else if (!dock_try_begin_launch(chosen->app_path)) {
             fprintf(stderr, "DOCK: click tile=%s launch already in flight path=%s (skipped)\n",
                     chosen->name, chosen->app_path);
