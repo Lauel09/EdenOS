@@ -314,3 +314,4 @@ tier1 | APP-SHARED-SECTRANSFORM-1 | arm64 | sh tools/tests/HB-APP-shared-sectran
 tier1 | APP-SHARED-AVFOUNDATION-1 | arm64 | sh tools/tests/HB-APP-shared-avfoundation-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-6-nsevent | arm64 | sh tools/tests/HB-APP-firefox-6-nsevent-gate.sh --arch {ARCH}
 tier1 | APP-VLC-10-opengl | arm64 | sh tools/tests/HB-APP-vlc-10-opengl-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-TOUCHBAR-1 | arm64 | sh tools/tests/HB-APP-shared-touchbar-scrubber-gate.sh --arch {ARCH}
