@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: MPL-2.0
 # Makefile for /System/Library/CoreServices/Installer.app (arm64 + amd64)
 
+ARCH ?= arm64
+ARCH_TAG := $(if $(filter x86_64,$(ARCH)),amd64,$(ARCH))
 ROOT ?= $(abspath ../..)
 BUILD ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(ROOT)/../build))
-SYSROOT_ARM64 ?= $(BUILD)/sysroot-arm64
-SYSROOT_AMD64 ?= $(BUILD)/sysroot-amd64
+SYSROOT_DIR ?= $(if $(EDEN_SYSROOT),$(EDEN_SYSROOT),$(BUILD)/sysroot-$(ARCH_TAG))
+_sysroot_for = $(if $(EDEN_SYSROOT),$(EDEN_SYSROOT),$(BUILD)/sysroot-$(1))
+SYSROOT_ARM64 ?= $(call _sysroot_for,arm64)
+SYSROOT_AMD64 ?= $(call _sysroot_for,amd64)
 HOST_OS := $(shell uname -s)
 TC_BIN := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 ifeq ($(HOST_OS),Darwin)
