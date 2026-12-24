@@ -437,9 +437,17 @@ static void on_sig(int sig) {
     g_stop = 1;
 }
 
+static volatile sig_atomic_t g_child_reap_seq = 0;
+
 static void on_sigchld(int sig) {
+    int saved_errno = errno;
     (void)sig;
+    int status = 0;
+    while (waitpid(-1, &status, WNOHANG) > 0) {
+    }
+    g_child_reap_seq++;
     g_child_exited = 1;
+    errno = saved_errno;
 }
 
 static int dock_reap_children(void) {
@@ -447,6 +455,7 @@ static int dock_reap_children(void) {
     int status = 0;
     g_child_exited = 0;
     while (waitpid(-1, &status, WNOHANG) > 0) {
+        g_child_reap_seq++;
         reaped++;
     }
     return reaped;
@@ -1510,7 +1519,7 @@ static pid_t dock_find_pid_for_app(const char *app_name, const char *exec_name,
 
     for (int i = 0; i < count; i++) {
         pid_t p = procs[i].kp_proc.p_pid;
-        if (p <= 1 || p == my_pid)
+        if (p <= 1 || p == my_pid || procs[i].kp_proc.p_stat == SZOMB)
             continue;
         const char *comm = procs[i].kp_proc.p_comm;
         if (!comm[0])
@@ -4008,6 +4017,58 @@ static int dock_hit_tile_locked(int sx, int sy) {
     return best;
 }
 
+typedef struct {
+    char app_path[512];
+    uint64_t launch_ms;
+    sig_atomic_t reap_seq;
+} dock_recent_launch_t;
+
+#define DOCK_MAX_RECENT_LAUNCHES 16
+#define DOCK_INFLIGHT_LAUNCH_MS 300ULL
+static pthread_mutex_t g_launch_mu = PTHREAD_MUTEX_INITIALIZER;
+static dock_recent_launch_t g_recent_launches[DOCK_MAX_RECENT_LAUNCHES];
+
+static int dock_try_begin_launch(const char *app_path) {
+    if (!app_path || !app_path[0])
+        return 1;
+    uint64_t now = dock_now_ms();
+    sig_atomic_t seq = g_child_reap_seq;
+    pthread_mutex_lock(&g_launch_mu);
+    int free_slot = -1;
+    int oldest_slot = 0;
+    uint64_t oldest_ms = UINT64_MAX;
+    for (int i = 0; i < DOCK_MAX_RECENT_LAUNCHES; i++) {
+        if (g_recent_launches[i].app_path[0] == '\0') {
+            if (free_slot < 0)
+                free_slot = i;
+            continue;
+        }
+        if (strcmp(g_recent_launches[i].app_path, app_path) == 0) {
+            if (g_recent_launches[i].reap_seq == seq && now >= g_recent_launches[i].launch_ms &&
+                (now - g_recent_launches[i].launch_ms) < DOCK_INFLIGHT_LAUNCH_MS) {
+                pthread_mutex_unlock(&g_launch_mu);
+                return 0;
+            }
+            g_recent_launches[i].launch_ms = now;
+            g_recent_launches[i].reap_seq = seq;
+            pthread_mutex_unlock(&g_launch_mu);
+            return 1;
+        }
+        if (g_recent_launches[i].launch_ms < oldest_ms) {
+            oldest_ms = g_recent_launches[i].launch_ms;
+            oldest_slot = i;
+        }
+    }
+    int slot = (free_slot >= 0) ? free_slot : oldest_slot;
+    strncpy(g_recent_launches[slot].app_path, app_path,
+            sizeof(g_recent_launches[slot].app_path) - 1);
+    g_recent_launches[slot].app_path[sizeof(g_recent_launches[slot].app_path) - 1] = '\0';
+    g_recent_launches[slot].launch_ms = now;
+    g_recent_launches[slot].reap_seq = seq;
+    pthread_mutex_unlock(&g_launch_mu);
+    return 1;
+}
+
 static void *dock_action_worker(void *arg) {
     dock_tile_t *chosen = (dock_tile_t *)arg;
     if (!chosen)
@@ -4101,18 +4162,44 @@ static void *dock_action_worker(void *arg) {
     }
 
     if (!did_activate && chosen->app_path[0] != '\0') {
-        struct stat sb;
-        Boolean is_dir = (stat(chosen->app_path, &sb) == 0 && S_ISDIR(sb.st_mode)) ? true : false;
-        CFURLRef url = CFURLCreateFromFileSystemRepresentation(
-            kCFAllocatorDefault, (const UInt8 *)chosen->app_path, (CFIndex)strlen(chosen->app_path),
-            is_dir);
-        OSStatus st = -1;
-        if (url != NULL) {
-            st = LSOpenCFURLRef(url, NULL);
-            CFRelease(url);
+        /* P2-LIVE-76: never launch a second copy if a live instance is already
+         * running or an earlier click's launch is still in flight. */
+        pid_t live_pid = dock_find_pid_for_app(chosen->name, chosen->exec_name, NULL, 0);
+        if (live_pid > 0) {
+            if (have_pre_wl) {
+                for (uint32_t i = 0; i < pre_wl.count; i++) {
+                    const ca_win_info_t *wi = &pre_wl.wins[i];
+                    pid_t opid = 0;
+                    if (dock_owner_lookup(wi->wid, &opid, NULL, 0) && opid == live_pid &&
+                        !dock_window_is_aux_or_hidden(wi)) {
+                        const char *atitle = wi->title[0] ? wi->title : chosen->name;
+                        (void)dock_sls_activate(wi->wid, atitle);
+                        did_activate = 1;
+                        break;
+                    }
+                }
+            }
+            fprintf(stderr,
+                    "DOCK: click tile=%s already running pid=%d (activated=%d, skipped relaunch)\n",
+                    chosen->name, (int)live_pid, did_activate);
+        } else if (!dock_try_begin_launch(chosen->app_path)) {
+            fprintf(stderr, "DOCK: click tile=%s launch already in flight path=%s (skipped)\n",
+                    chosen->name, chosen->app_path);
+        } else {
+            struct stat sb;
+            Boolean is_dir =
+                (stat(chosen->app_path, &sb) == 0 && S_ISDIR(sb.st_mode)) ? true : false;
+            CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+                kCFAllocatorDefault, (const UInt8 *)chosen->app_path,
+                (CFIndex)strlen(chosen->app_path), is_dir);
+            OSStatus st = -1;
+            if (url != NULL) {
+                st = LSOpenCFURLRef(url, NULL);
+                CFRelease(url);
+            }
+            fprintf(stderr, "DOCK: click tile=%s launched path=%s via LSOpenCFURLRef st=%d\n",
+                    chosen->name, chosen->app_path, (int)st);
         }
-        fprintf(stderr, "DOCK: click tile=%s launched path=%s via LSOpenCFURLRef st=%d\n",
-                chosen->name, chosen->app_path, (int)st);
     }
     free(chosen);
     ca_msg_win_list_rep_t wl;
@@ -4248,6 +4335,7 @@ static void dock_handle_left_click(int sx, int sy) {
                             sizeof(stack_launch.name) - 1);
                     strncpy(stack_launch.app_path, g_stack_apps[idx].app_path,
                             sizeof(stack_launch.app_path) - 1);
+                    populate_tile_from_bundle(&stack_launch, g_stack_apps[idx].app_path);
                     do_stack_launch = 1;
                 }
             }
@@ -4800,7 +4888,7 @@ int main(int argc, char **argv) {
         memset(&sa, 0, sizeof(sa));
         sa.sa_handler = on_sigchld;
         sigemptyset(&sa.sa_mask);
-        sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;
+        sa.sa_flags = SA_RESTART | SA_NOCLDSTOP | SA_NOCLDWAIT;
         sigaction(SIGCHLD, &sa, NULL);
     }
 
