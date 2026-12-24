@@ -267,6 +267,101 @@ print(f"APP-VSCODIUM-FSEVENTS-1-QEMU-PASS [{arch}] elapsed={elapsed:.1f}s log={c
 PY
 }
 
+ensure_fresh_fsevents() {
+    _arch="$1"
+    _fsed_bin="$EDEN_SYSROOT/usr/libexec/fseventsd"
+    _fsed_src="$GATE_ROOT/CoreServices/fseventsd"
+    _fse_bin="$EDEN_SYSROOT/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/FSEvents"
+    _fse_src="$GATE_ROOT/Frameworks/FSEvents"
+    _need_fsed=0
+    _need_fse=0
+
+    if [ ! -x "$_fsed_bin" ]; then
+        _need_fsed=1
+    else
+        for _src in "$_fsed_src"/*.c "$_fsed_src"/*.h "$_fsed_src/Makefile" "$_fsed_src/com.apple.fseventsd.plist"; do
+            if [ -f "$_src" ] && [ "$_src" -nt "$_fsed_bin" ]; then
+                _need_fsed=1
+                break
+            fi
+        done
+    fi
+
+    if [ ! -f "$_fse_bin" ]; then
+        _need_fse=1
+    else
+        for _src in "$_fse_src"/*.c "$_fse_src"/*.h "$_fse_src/Makefile" "$_fsed_src/fseventsd_proto.h"; do
+            if [ -f "$_src" ] && [ "$_src" -nt "$_fse_bin" ]; then
+                _need_fse=1
+                break
+            fi
+        done
+        if [ "$_need_fse" -eq 0 ]; then
+            if ! nm -u "$_fse_bin" 2>/dev/null | grep -q '_CFRunLoopSourceCreate' || \
+               ! strings "$_fse_bin" 2>/dev/null | grep -q 'FSEventStreamRef @'; then
+                _need_fse=1
+            fi
+        fi
+    fi
+
+    [ "$_need_fsed" -eq 1 ] || [ "$_need_fse" -eq 1 ] || return 0
+
+    gate_acquire_lock
+    if [ "$_need_fsed" -eq 1 ]; then
+        gate_info "[$_arch] Rebuilding stale /usr/libexec/fseventsd from CoreServices/fseventsd"
+        make -C "$_fsed_src" ARCH="$_arch" EDEN_BUILD_DIR="$GATE_BUILD" \
+            SYSROOT_DIR="$EDEN_SYSROOT" EDEN_SDKROOT="$EDEN_SDK" \
+            clean install > "$GATE_OUT/$_arch/fseventsd-build.log" 2>&1 || {
+                gate_release_lock
+                tail -n 40 "$GATE_OUT/$_arch/fseventsd-build.log" >&2 || true
+                gate_die "Failed to rebuild /usr/libexec/fseventsd for $_arch"
+            }
+    fi
+    if [ "$_need_fse" -eq 1 ]; then
+        _bmake=$(command -v bmake 2>/dev/null || true)
+        if [ -z "$_bmake" ] && command -v brew >/dev/null 2>&1; then
+            _bp=$(brew --prefix 2>/dev/null || true)
+            [ -n "$_bp" ] && [ -x "$_bp/bin/bmake" ] && _bmake="$_bp/bin/bmake"
+        fi
+        if [ -z "$_bmake" ]; then
+            gate_release_lock
+            gate_die "bmake not found; cannot rebuild stale $_fse_bin"
+        fi
+        _objdir="$GATE_BUILD/out/${_arch}-fsevents-obj"
+        _wrap="$_objdir/cc-${_arch}"
+        _cc_extra=""
+        if [ "$_arch" = "amd64" ]; then
+            _cc_extra="-march=penryn -mno-avx -mno-avx2 -mno-fma"
+        fi
+        gate_info "[$_arch] Rebuilding stale FSEvents.framework from Frameworks/FSEvents"
+        mkdir -p "$_objdir/FSEvents"
+        cat > "$_wrap" <<EOF
+#!/bin/sh
+unset MACOSX_DEPLOYMENT_TARGET
+exec "$GATE_TC/usr/bin/clang" --target="$EDEN_TRIPLE" $_cc_extra "\$@"
+EOF
+        chmod +x "$_wrap"
+        env -u MACOSX_DEPLOYMENT_TARGET \
+            PATH="$GATE_TC/usr/bin:$PATH" \
+            MAKESYSPATH="$GATE_ROOT/BSD/share/mk" \
+            MAKEOBJDIR="$_objdir/FSEvents" \
+            CC="$_wrap" \
+            "$_bmake" -C "$_fse_src" \
+                "TARGET_ARCH=$_arch" \
+                "ROOT_BINARY_DIR=$GATE_BUILD" \
+                "SYSROOT_DIR=$EDEN_SYSROOT" \
+                "EDEN_SDKROOT=$EDEN_SDK" \
+                "TOOLS=$GATE_TC/usr/bin" \
+                "MACOS_VERSION_MIN=10.15" \
+                clean all install > "$GATE_OUT/$_arch/fsevents-fw-build.log" 2>&1 || {
+                    gate_release_lock
+                    tail -n 40 "$GATE_OUT/$_arch/fsevents-fw-build.log" >&2 || true
+                    gate_die "Failed to rebuild FSEvents.framework for $_arch"
+                }
+    fi
+    gate_release_lock
+}
+
 run_arch() {
     _arch="$1"
     if [ "$_arch" != "arm64" ]; then
@@ -280,6 +375,8 @@ run_arch() {
 
     _slice_arch="$_arch"
     [ "$_arch" = "amd64" ] && _slice_arch="x86_64"
+
+    ensure_fresh_fsevents "$_arch"
 
     gate_info "[$_arch] Verifying fseventsd & FSEvents binary hygiene"
     gate_verify_bin "$_arch" "$EDEN_SYSROOT/usr/libexec/fseventsd"
