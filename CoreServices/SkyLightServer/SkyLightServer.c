@@ -166,6 +166,7 @@ struct swin {
     struct sconn *conn;
     int x, y, w, h;
     int saved_x, saved_y, saved_w, saved_h;
+    int32_t min_w, min_h, max_w, max_h;
     int onscreen;
     int level;
     uint64_t z_order;
@@ -863,16 +864,22 @@ static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp
             }
         }
         int top_y = vis_y + (w->titled ? ca_render_server_get_titlebar_height() : 0);
+        int32_t zw = vis_r - vis_x;
+        int32_t zh = vis_b - top_y;
+        sls_clamp_win_size(&zw, &zh, w->min_w, w->min_h, w->max_w, w->max_h);
         w->x = vis_x;
         w->y = top_y;
-        w->w = (vis_r - vis_x >= WM_MIN_WIN_W) ? (vis_r - vis_x) : WM_MIN_WIN_W;
-        w->h = (vis_b - top_y >= WM_MIN_WIN_H) ? (vis_b - top_y) : WM_MIN_WIN_H;
+        w->w = zw;
+        w->h = zh;
         w->zoomed = 1;
     } else {
+        int32_t uw = w->saved_w;
+        int32_t uh = w->saved_h;
+        sls_clamp_win_size(&uw, &uh, w->min_w, w->min_h, w->max_w, w->max_h);
         w->x = w->saved_x;
         w->y = w->saved_y;
-        w->w = (w->saved_w >= WM_MIN_WIN_W) ? w->saved_w : WM_MIN_WIN_W;
-        w->h = (w->saved_h >= WM_MIN_WIN_H) ? w->saved_h : WM_MIN_WIN_H;
+        w->w = uw;
+        w->h = uh;
         w->zoomed = 0;
     }
     w->resize_seq++;
@@ -3017,12 +3024,15 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
             rep.status = 1000;
             break;
         }
-        if (req->w >= WM_MIN_WIN_W && req->h >= WM_MIN_WIN_H) {
+        if (req->w > 0 && req->h > 0) {
+            int32_t cw = req->w;
+            int32_t ch = req->h;
+            sls_clamp_win_size(&cw, &ch, s->min_w, s->min_h, s->max_w, s->max_h);
             mark_win_dirty_locked(s);
             s->x = req->x;
-            s->y = sls_clamp_win_y(req->y, req->w, req->h, s->titled, s->menubar_extra, s->level);
-            s->w = req->w;
-            s->h = req->h;
+            s->y = sls_clamp_win_y(req->y, cw, ch, s->titled, s->menubar_extra, s->level);
+            s->w = cw;
+            s->h = ch;
             s->zoomed = 0;
             s->resize_seq++;
             mark_win_dirty_locked(s);
@@ -3333,6 +3343,30 @@ static void handle_win_set_accepts_drag(mach_port_t reply_port, mach_msg_header_
     }
     pthread_mutex_unlock(&g_wlock);
     send_win_reply(reply_port, CA_MSG_WIN_SET_ACCEPTS_DRAG, &rep);
+}
+
+static void handle_win_set_size_limits(mach_port_t reply_port, mach_msg_header_t *h) {
+    ca_msg_win_set_size_limits_req_t *req = (ca_msg_win_set_size_limits_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    if (h->msgh_size < sizeof(ca_msg_win_set_size_limits_req_t)) {
+        rep.status = -1;
+        send_win_reply(reply_port, CA_MSG_WIN_SET_SIZE_LIMITS, &rep);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s != NULL) {
+        s->min_w = (req->min_w > 0) ? req->min_w : 0;
+        s->min_h = (req->min_h > 0) ? req->min_h : 0;
+        s->max_w = (req->max_w > 0) ? req->max_w : 0;
+        s->max_h = (req->max_h > 0) ? req->max_h : 0;
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    send_win_reply(reply_port, CA_MSG_WIN_SET_SIZE_LIMITS, &rep);
 }
 
 static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
@@ -4145,26 +4179,36 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 int ry = g_resize_orig_y;
                 int r_w = g_resize_orig_w;
                 int r_h = g_resize_orig_h;
+                int32_t emin_w = 0, emin_h = 0, emax_w = 0, emax_h = 0;
+                sls_effective_size_limits(rw->min_w, rw->min_h, rw->max_w, rw->max_h, &emin_w,
+                                          &emin_h, &emax_w, &emax_h);
                 if (g_resize_part == WM_PART_RESIZE_R || g_resize_part == WM_PART_RESIZE_TR ||
                     g_resize_part == WM_PART_RESIZE_BR) {
                     r_w = g_resize_orig_w + dx;
-                    if (r_w < WM_MIN_WIN_W)
-                        r_w = WM_MIN_WIN_W;
+                    if (r_w < emin_w)
+                        r_w = emin_w;
+                    if (emax_w > 0 && r_w > emax_w)
+                        r_w = emax_w;
                 }
                 if (g_resize_part == WM_PART_RESIZE_B || g_resize_part == WM_PART_RESIZE_BL ||
                     g_resize_part == WM_PART_RESIZE_BR) {
                     r_h = g_resize_orig_h + dy;
-                    if (r_h < WM_MIN_WIN_H)
-                        r_h = WM_MIN_WIN_H;
+                    if (r_h < emin_h)
+                        r_h = emin_h;
+                    if (emax_h > 0 && r_h > emax_h)
+                        r_h = emax_h;
                 }
                 if (g_resize_part == WM_PART_RESIZE_L || g_resize_part == WM_PART_RESIZE_TL ||
                     g_resize_part == WM_PART_RESIZE_BL) {
                     int right_edge = g_resize_orig_x + g_resize_orig_w;
                     rx = g_resize_orig_x + dx;
                     r_w = right_edge - rx;
-                    if (r_w < WM_MIN_WIN_W) {
-                        r_w = WM_MIN_WIN_W;
-                        rx = right_edge - WM_MIN_WIN_W;
+                    if (r_w < emin_w) {
+                        r_w = emin_w;
+                        rx = right_edge - emin_w;
+                    } else if (emax_w > 0 && r_w > emax_w) {
+                        r_w = emax_w;
+                        rx = right_edge - emax_w;
                     }
                 }
                 if (g_resize_part == WM_PART_RESIZE_T || g_resize_part == WM_PART_RESIZE_TL ||
@@ -4174,9 +4218,12 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                                          bot_edge - (g_resize_orig_y + dy), rw->titled,
                                          rw->menubar_extra, rw->level);
                     r_h = bot_edge - ry;
-                    if (r_h < WM_MIN_WIN_H) {
-                        r_h = WM_MIN_WIN_H;
-                        ry = bot_edge - WM_MIN_WIN_H;
+                    if (r_h < emin_h) {
+                        r_h = emin_h;
+                        ry = bot_edge - emin_h;
+                    } else if (emax_h > 0 && r_h > emax_h) {
+                        r_h = emax_h;
+                        ry = bot_edge - emax_h;
                     }
                 }
                 if (rx != rw->x || ry != rw->y || r_w != rw->w || r_h != rw->h) {
@@ -4920,6 +4967,9 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
         break;
     case CA_MSG_DRAG_QUERY:
         handle_drag_query(reply_port, h);
+        break;
+    case CA_MSG_WIN_SET_SIZE_LIMITS:
+        handle_win_set_size_limits(reply_port, h);
         break;
     default:
         if (ca_render_server_dispatch(h))

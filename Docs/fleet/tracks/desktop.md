@@ -13,7 +13,7 @@ Fixes the window, title bar, Dock and menu defects found in the desktop check of
 ## Work items
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
-| 1 | `P1-LIVE-72`, `P1-LIVE-61`, `P2-LIVE-41` | Small windows are scaled and clicks are offset | Send minimum and maximum sizes from AppKit to the window server and enforce them there | OPEN |
+| 1 | `P1-LIVE-72`, `P1-LIVE-61`, `P2-LIVE-41` | Small windows are scaled and clicks are offset | Send minimum and maximum sizes from AppKit to the window server and enforce them there | READY FOR REVIEW |
 | 2 | `P1-LIVE-60` | Changing to Classic crashes `Atlas` and `System Settings` | Find and fix the memory error during the appearance change | OPEN |
 | 3 | `P2-LIVE-73` | The wrong title bar button is highlighted | Track the pointer for each button | OPEN |
 | 4 | `P2-LIVE-69` | Window titles and labels are cut off | Make measured and drawn text widths equal | OPEN |
@@ -40,3 +40,4 @@ None.
 
 ## Log
 One entry for each ticket: commit, test log before the change, test log after it, review result, manual check.
+- `P1-LIVE-72` (+ reopens `P1-LIVE-61`, `P2-LIVE-41`): uncommitted on `track/desktop` (slot #7); before `../build/evidence/p1-live-72-minmax-before-arm64.log` (host 13/13 PASS, unmodified arm64 `FAILS=5` + real-pointer FAIL); after `../build/evidence/p1-live-72-minmax-after-arm64.log` (host + arm64 `DIFF-ORACLE 13/13`, real-pointer `System Settings` drag clamped to `780x540`, drawn Zoom button click zooms to `1280x774` and second click restores `(210,84,780,540)`, `FAILS=0`, 0 panics/SIGSEGV/corpses); review: READY FOR REVIEW; manual check: pending.

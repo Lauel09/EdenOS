@@ -72,7 +72,13 @@
 #import <SkyLight/SkyLight.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Onyx2D/O2Context_builtin.h>
+#include <eden/HarmonyMetrics.h>
 #include <math.h>
+
+@interface NSWindow (P1Live72SizeLimits)
+- (void)_effectiveMinSize:(NSSize *)outMin maxSize:(NSSize *)outMax;
+- (void)_pushSizeLimitsToSkyLight;
+@end
 
 @interface NSVisualEffectView (EdenWindowSync)
 - (BOOL)_isEffectivelyActive;
@@ -390,6 +396,8 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
         }
     }
     _number = (_slsWindowID != 0) ? (int)_slsWindowID : ++sNextWindowNumber;
+    if (_slsWindowID != 0)
+        [self _pushSizeLimitsToSkyLight];
 
    backgroundFrame.origin=NSMakePoint(0,0);
    backgroundFrame.size=_frame.size;
@@ -577,6 +585,7 @@ static char kEdenWindowBackingScaleKey;
         if (scale > 4.0) scale = 4.0;
         objc_setAssociatedObject(self, &kEdenWindowBackingScaleKey, [NSNumber numberWithDouble:(double)scale], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    [self _pushSizeLimitsToSkyLight];
     [self invalidateContextsWithNewSize:_frame.size forceRebuild:YES];
     if (_contentView != nil && [_contentView respondsToSelector:@selector(viewDidChangeBackingProperties)]) {
         [_contentView performSelector:@selector(viewDidChangeBackingProperties)];
@@ -1296,16 +1305,66 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
     [self setFrame:newFrame display:display animate:animate tellWS:YES];
 }
 
--(void)setFrame:(NSRect)newFrame display:(BOOL)display animate:(BOOL)animate tellWS:(BOOL)tellWS {
-    if (NSEqualSizes([self minSize], NSMakeSize(0, 0)) == NO) {
-       newFrame.size.width = MAX(NSWidth(newFrame), [self minSize].width);
-       newFrame.size.height = MAX(NSHeight(newFrame), [self minSize].height);
+-(void)_effectiveMinSize:(NSSize *)outMin maxSize:(NSSize *)outMax {
+    NSSize effMin = _minSize;
+    NSSize effMax = _maxSize;
+    if (_contentMinSize.width > 0.0 || _contentMinSize.height > 0.0) {
+        NSRect cMinFrame = [self frameRectForContentRect:NSMakeRect(0, 0, _contentMinSize.width, _contentMinSize.height)];
+        if (_contentMinSize.width > 0.0)
+            effMin.width = MAX(effMin.width, cMinFrame.size.width);
+        if (_contentMinSize.height > 0.0)
+            effMin.height = MAX(effMin.height, cMinFrame.size.height);
     }
+    if (_contentMaxSize.width > 0.0 || _contentMaxSize.height > 0.0) {
+        NSRect cMaxFrame = [self frameRectForContentRect:NSMakeRect(0, 0, _contentMaxSize.width, _contentMaxSize.height)];
+        if (_contentMaxSize.width > 0.0 && _contentMaxSize.width < (CGFloat)(FLT_MAX * 0.5))
+            effMax.width = MIN(effMax.width, cMaxFrame.size.width);
+        if (_contentMaxSize.height > 0.0 && _contentMaxSize.height < (CGFloat)(FLT_MAX * 0.5))
+            effMax.height = MIN(effMax.height, cMaxFrame.size.height);
+    }
+    if (effMax.width > 0.0 && effMax.width < (CGFloat)(FLT_MAX * 0.5) && effMax.width < effMin.width)
+        effMax.width = effMin.width;
+    if (effMax.height > 0.0 && effMax.height < (CGFloat)(FLT_MAX * 0.5) && effMax.height < effMin.height)
+        effMax.height = effMin.height;
+    if (outMin != NULL)
+        *outMin = effMin;
+    if (outMax != NULL)
+        *outMax = effMax;
+}
 
-    if (NSEqualSizes([self maxSize], NSMakeSize(FLT_MAX, FLT_MAX)) == NO) {
-       newFrame.size.width = MIN(NSWidth(newFrame), [self maxSize].width);
-       newFrame.size.height = MIN(NSHeight(newFrame), [self maxSize].height);
-    }
+-(void)_pushSizeLimitsToSkyLight {
+    if (_slsConnection == 0 || _slsWindowID == 0)
+        return;
+    NSSize effMin = NSZeroSize;
+    NSSize effMax = NSMakeSize(FLT_MAX, FLT_MAX);
+    [self _effectiveMinSize:&effMin maxSize:&effMax];
+    double scale = (double)[self backingScaleFactor];
+    if (scale < 1.0)
+        scale = 1.0;
+    CGSize pxMin = CGSizeMake(
+        effMin.width > 0.0 ? (CGFloat)hm_pt_to_px((double)effMin.width, scale) : 0.0,
+        effMin.height > 0.0 ? (CGFloat)hm_pt_to_px((double)effMin.height, scale) : 0.0);
+    CGSize pxMax = CGSizeMake(
+        (effMax.width > 0.0 && effMax.width < 1e7) ? (CGFloat)hm_pt_to_px((double)effMax.width, scale) : 0.0,
+        (effMax.height > 0.0 && effMax.height < 1e7) ? (CGFloat)hm_pt_to_px((double)effMax.height, scale) : 0.0);
+    SLSSetWindowSizeLimits(_slsConnection, _slsWindowID, pxMin, pxMax);
+}
+
+-(void)setFrame:(NSRect)newFrame display:(BOOL)display animate:(BOOL)animate tellWS:(BOOL)tellWS {
+    NSSize requestedSize = newFrame.size;
+    NSSize effMin = NSZeroSize;
+    NSSize effMax = NSMakeSize(FLT_MAX, FLT_MAX);
+    [self _effectiveMinSize:&effMin maxSize:&effMax];
+    if (effMin.width > 0.0)
+        newFrame.size.width = MAX(NSWidth(newFrame), effMin.width);
+    if (effMin.height > 0.0)
+        newFrame.size.height = MAX(NSHeight(newFrame), effMin.height);
+    if (effMax.width > 0.0 && effMax.width < (CGFloat)(FLT_MAX * 0.5))
+        newFrame.size.width = MIN(NSWidth(newFrame), effMax.width);
+    if (effMax.height > 0.0 && effMax.height < (CGFloat)(FLT_MAX * 0.5))
+        newFrame.size.height = MIN(NSHeight(newFrame), effMax.height);
+    if (!tellWS && !NSEqualSizes(newFrame.size, requestedSize))
+        tellWS = YES;
 
     BOOL didSize=NSEqualSizes(newFrame.size,_frame.size)?NO:YES;
     BOOL didMove=NSEqualPoints(newFrame.origin,_frame.origin)?NO:YES;
@@ -1387,19 +1446,22 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
 -(void)setMinSize:(NSSize)size {
    _minSize=size;
+   [self _pushSizeLimitsToSkyLight];
 }
 
 -(void)setMaxSize:(NSSize)size {
    _maxSize=size;
+   [self _pushSizeLimitsToSkyLight];
 }
 
 -(void)setContentMinSize:(NSSize)value {
    _contentMinSize=value;
-   NSUnimplementedMethod();
+   [self _pushSizeLimitsToSkyLight];
 }
 
 -(void)setContentMaxSize:(NSSize)value {
    _contentMaxSize=value;
+   [self _pushSizeLimitsToSkyLight];
 }
 
 -(void)setContentBorderThickness:(CGFloat)thickness forEdge:(NSRectEdge)edge {

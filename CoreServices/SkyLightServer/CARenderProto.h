@@ -15,51 +15,51 @@
 #define CA_RENDER_SERVICE_NAME "com.apple.CARenderServer"
 
 /* Desktop GUI layout constants */
-#define CA_MENUBAR_HEIGHT  26
+#define CA_MENUBAR_HEIGHT 26
 #define CA_TITLEBAR_HEIGHT 26
-#define CA_TITLE_MAX       64
+#define CA_TITLE_MAX 64
 
 /* Request message IDs (reply = req + 100) */
-#define CA_MSG_CREATE_CONTEXT    50101
-#define CA_MSG_DESTROY_CONTEXT   50102
-#define CA_MSG_COMMIT_TREE       50103
-#define CA_MSG_RENDER_TO_SURF    50104
-#define CA_MSG_PRESENT_SURF      50105
-#define CA_MSG_GET_DISPLAY_INFO  50106
+#define CA_MSG_CREATE_CONTEXT 50101
+#define CA_MSG_DESTROY_CONTEXT 50102
+#define CA_MSG_COMMIT_TREE 50103
+#define CA_MSG_RENDER_TO_SURF 50104
+#define CA_MSG_PRESENT_SURF 50105
+#define CA_MSG_GET_DISPLAY_INFO 50106
 
 /* SkyLight multi-window IOSurface backing store & compositor messages */
-#define CA_MSG_WIN_SET_SURFACE   50110
-#define CA_MSG_WIN_SET_ATTRS     50111
-#define CA_MSG_WIN_FLUSH         50112
+#define CA_MSG_WIN_SET_SURFACE 50110
+#define CA_MSG_WIN_SET_ATTRS 50111
+#define CA_MSG_WIN_FLUSH 50112
 #define CA_MSG_PRESENT_SURF_PORT 50113
-#define CA_MSG_WIN_SET_TITLE     50114
-#define CA_MSG_WIN_GET_STATE     50115
-#define CA_MSG_DESKTOP_CONTROL   50116
+#define CA_MSG_WIN_SET_TITLE 50114
+#define CA_MSG_WIN_GET_STATE 50115
+#define CA_MSG_DESKTOP_CONTROL 50116
 #define CA_MSG_DISPLAY_PROPERTIES 50117
-#define CA_MSG_WIN_WM_ACTION     50118
-#define CA_MSG_WM_QUERY          50119
-#define CA_MSG_DISPLAY_MODESET   50120
-#define CA_MSG_WIN_LIST          50121
-#define CA_MSG_WIN_ACTIVATE      50122
-#define CA_MSG_CURSOR_SET        50123
-#define CA_MSG_COMP_STATS        50124
-#define CA_MSG_WIN_SET_BACKDROP  50125
-#define CA_MSG_WIN_GET_BACKDROP  50126
+#define CA_MSG_WIN_WM_ACTION 50118
+#define CA_MSG_WM_QUERY 50119
+#define CA_MSG_DISPLAY_MODESET 50120
+#define CA_MSG_WIN_LIST 50121
+#define CA_MSG_WIN_ACTIVATE 50122
+#define CA_MSG_CURSOR_SET 50123
+#define CA_MSG_COMP_STATS 50124
+#define CA_MSG_WIN_SET_BACKDROP 50125
+#define CA_MSG_WIN_GET_BACKDROP 50126
 #define CA_MSG_WIN_SET_SHADOW_RIM 50127
 #define CA_MSG_WIN_GET_SHADOW_RIM 50128
-#define CA_MSG_SET_HARMONY_PREFS  50129
-#define CA_MSG_GET_HARMONY_PREFS  50130
+#define CA_MSG_SET_HARMONY_PREFS 50129
+#define CA_MSG_GET_HARMONY_PREFS 50130
 
 /* Phase 8 P8-DSK-1: Cross-Process Drag-and-Drop IPC */
-#define CA_MSG_DRAG_REGISTER_PORT   50131
+#define CA_MSG_DRAG_REGISTER_PORT 50131
 #define CA_MSG_WIN_SET_ACCEPTS_DRAG 50132
-#define CA_MSG_DRAG_BEGIN           50133
-#define CA_MSG_DRAG_MOVE            50134
-#define CA_MSG_DRAG_DROP            50135
-#define CA_MSG_DRAG_REPLY           50136
-#define CA_MSG_DRAG_DROP_RESULT     50137
-#define CA_MSG_DRAG_CANCEL          50138
-#define CA_MSG_DRAG_QUERY           50139
+#define CA_MSG_DRAG_BEGIN 50133
+#define CA_MSG_DRAG_MOVE 50134
+#define CA_MSG_DRAG_DROP 50135
+#define CA_MSG_DRAG_REPLY 50136
+#define CA_MSG_DRAG_DROP_RESULT 50137
+#define CA_MSG_DRAG_CANCEL 50138
+#define CA_MSG_DRAG_QUERY 50139
 
 /* Phase 8 P8-PERF-3: Capture client mirror attach/detach */
 #define CA_MSG_CAPTURE_CLIENT 50140
@@ -67,122 +67,125 @@
 #define CA_CAPTURE_ACT_ATTACH 1u
 #define CA_CAPTURE_ACT_QUERY 2u
 
-#define CA_DRAG_PBOARD_MAX          128
+/* P1-LIVE-72: Per-window app min/max size limits (physical pixels; 0 = unconstrained) */
+#define CA_MSG_WIN_SET_SIZE_LIMITS 50141
+
+#define CA_DRAG_PBOARD_MAX 128
 
 /* EdenOS Harmony Design System preference enums (P8-HARM-3) */
-#define SL_HARMONY_THEME_MODERN       0u
-#define SL_HARMONY_THEME_CLASSIC      1u
+#define SL_HARMONY_THEME_MODERN 0u
+#define SL_HARMONY_THEME_CLASSIC 1u
 
-#define SL_HARMONY_ACCENT_TEAL        0u
-#define SL_HARMONY_ACCENT_SAGE        1u
-#define SL_HARMONY_ACCENT_AMBER       2u
-#define SL_HARMONY_ACCENT_TERRACOTTA  3u
-#define SL_HARMONY_ACCENT_INDIGO      4u
-#define SL_HARMONY_ACCENT_GRAPHITE    5u
+#define SL_HARMONY_ACCENT_TEAL 0u
+#define SL_HARMONY_ACCENT_SAGE 1u
+#define SL_HARMONY_ACCENT_AMBER 2u
+#define SL_HARMONY_ACCENT_TERRACOTTA 3u
+#define SL_HARMONY_ACCENT_INDIGO 4u
+#define SL_HARMONY_ACCENT_GRAPHITE 5u
 
-#define SL_HARMONY_PREF_THEME_FAMILY      (1u << 0)
-#define SL_HARMONY_PREF_ACCENT_COLOR      (1u << 1)
-#define SL_HARMONY_PREF_BACKDROP_BLUR     (1u << 2)
-#define SL_HARMONY_PREF_REDUCE_MOTION     (1u << 3)
+#define SL_HARMONY_PREF_THEME_FAMILY (1u << 0)
+#define SL_HARMONY_PREF_ACCENT_COLOR (1u << 1)
+#define SL_HARMONY_PREF_BACKDROP_BLUR (1u << 2)
+#define SL_HARMONY_PREF_REDUCE_MOTION (1u << 3)
 #define SL_HARMONY_PREF_INCREASE_CONTRAST (1u << 4)
-#define SL_HARMONY_PREF_DARK_MODE         (1u << 5)
-#define SL_HARMONY_PREF_ALL               0x1Fu
+#define SL_HARMONY_PREF_DARK_MODE (1u << 5)
+#define SL_HARMONY_PREF_ALL 0x1Fu
 
 /* Backdrop vibrancy material presets (matching NSVisualEffectMaterial) */
-#define SL_BACKDROP_MATERIAL_NONE          0
-#define SL_BACKDROP_MATERIAL_TITLEBAR      1
-#define SL_BACKDROP_MATERIAL_MENU          2
-#define SL_BACKDROP_MATERIAL_POPOVER       3
-#define SL_BACKDROP_MATERIAL_SIDEBAR       4
-#define SL_BACKDROP_MATERIAL_HUD_WINDOW    5
-#define SL_BACKDROP_MATERIAL_DOCK          6
+#define SL_BACKDROP_MATERIAL_NONE 0
+#define SL_BACKDROP_MATERIAL_TITLEBAR 1
+#define SL_BACKDROP_MATERIAL_MENU 2
+#define SL_BACKDROP_MATERIAL_POPOVER 3
+#define SL_BACKDROP_MATERIAL_SIDEBAR 4
+#define SL_BACKDROP_MATERIAL_HUD_WINDOW 5
+#define SL_BACKDROP_MATERIAL_DOCK 6
 #define SL_BACKDROP_MATERIAL_FULLSCREEN_UI 7
 
 /* Backdrop appearance modes */
-#define SL_BACKDROP_APPEARANCE_AUTO        0
-#define SL_BACKDROP_APPEARANCE_LIGHT       1
-#define SL_BACKDROP_APPEARANCE_DARK        2
+#define SL_BACKDROP_APPEARANCE_AUTO 0
+#define SL_BACKDROP_APPEARANCE_LIGHT 1
+#define SL_BACKDROP_APPEARANCE_DARK 2
 
-#define CA_WIN_ATTR_ALPHA        (1u << 0)
-#define CA_WIN_ATTR_LEVEL        (1u << 1)
-#define CA_WIN_ATTR_OPAQUE       (1u << 2)
-#define CA_WIN_ATTR_TITLED       (1u << 3)
+#define CA_WIN_ATTR_ALPHA (1u << 0)
+#define CA_WIN_ATTR_LEVEL (1u << 1)
+#define CA_WIN_ATTR_OPAQUE (1u << 2)
+#define CA_WIN_ATTR_TITLED (1u << 3)
 #define CA_WIN_ATTR_MENUBAR_EXTRA (1u << 4)
 
 /* Window manager actions (CA_MSG_WIN_WM_ACTION) */
-#define CA_WM_ACT_MINIMIZE       1u
-#define CA_WM_ACT_DEMINIATURIZE  2u
-#define CA_WM_ACT_ZOOM           3u
-#define CA_WM_ACT_FOCUS          4u
-#define CA_WM_ACT_SET_APP_MENU   5u
-#define CA_WM_ACT_RESIZE         6u
-#define CA_WM_ACT_SWITCHER_OPEN   7u
+#define CA_WM_ACT_MINIMIZE 1u
+#define CA_WM_ACT_DEMINIATURIZE 2u
+#define CA_WM_ACT_ZOOM 3u
+#define CA_WM_ACT_FOCUS 4u
+#define CA_WM_ACT_SET_APP_MENU 5u
+#define CA_WM_ACT_RESIZE 6u
+#define CA_WM_ACT_SWITCHER_OPEN 7u
 #define CA_WM_ACT_SWITCHER_COMMIT 8u
 #define CA_WM_ACT_SWITCHER_CANCEL 9u
-#define CA_WM_ACT_SET_DOCK_RECT   10u
-#define CA_WM_ACT_SET_APPEARANCE  11u
+#define CA_WM_ACT_SET_DOCK_RECT 10u
+#define CA_WM_ACT_SET_APPEARANCE 11u
 #define CA_WM_ACT_SET_CURSOR_SHAPE 12u
-#define CA_WM_ACT_SESSION_RESET   13u
+#define CA_WM_ACT_SESSION_RESET 13u
 
 /* Lock-screen / shielding window level (matches kCGShieldingWindowLevel) */
 #define CA_SHIELDING_WINDOW_LEVEL 2147483629
 
 /* One-way server->client Mach notification sent to client event port */
-#define CA_NOTIFY_SCALE_CHANGED   50301
+#define CA_NOTIFY_SCALE_CHANGED 50301
 
 /* One-way async server->client drag notifications (0ms timeout, never blocks compositor) */
-#define SLS_EVT_DRAG_ENTER        50310
-#define SLS_EVT_DRAG_MOVE         50311
-#define SLS_EVT_DRAG_LEAVE        50312
-#define SLS_EVT_DRAG_DROP         50313
-#define SLS_EVT_DRAG_FEEDBACK     50314
-#define SLS_EVT_DRAG_END          50315
+#define SLS_EVT_DRAG_ENTER 50310
+#define SLS_EVT_DRAG_MOVE 50311
+#define SLS_EVT_DRAG_LEAVE 50312
+#define SLS_EVT_DRAG_DROP 50313
+#define SLS_EVT_DRAG_FEEDBACK 50314
+#define SLS_EVT_DRAG_END 50315
 
 /* Built-in macOS cursor shapes (CA_WM_ACT_SET_CURSOR_SHAPE) */
-#define CA_CURSOR_ARROW         0u
-#define CA_CURSOR_IBEAM         1u
+#define CA_CURSOR_ARROW 0u
+#define CA_CURSOR_IBEAM 1u
 #define CA_CURSOR_POINTING_HAND 2u
-#define CA_CURSOR_RESIZE_EW     3u
-#define CA_CURSOR_RESIZE_NS     4u
-#define CA_CURSOR_RESIZE_NWSE   5u
-#define CA_CURSOR_RESIZE_NESW   6u
+#define CA_CURSOR_RESIZE_EW 3u
+#define CA_CURSOR_RESIZE_NS 4u
+#define CA_CURSOR_RESIZE_NWSE 5u
+#define CA_CURSOR_RESIZE_NESW 6u
 
-#define CA_MENU_ITEMS_MAX        128
-#define CA_SWITCHER_MAX_APPS     16
+#define CA_MENU_ITEMS_MAX 128
+#define CA_SWITCHER_MAX_APPS 16
 
 /* Desktop control actions */
 #define CA_DESKTOP_ACT_SESSION_READY 1u
-#define CA_DESKTOP_ACT_TICK          2u
-#define CA_DESKTOP_ACT_QUERY         3u
-#define CA_DESKTOP_ACT_LOGIN_SCREEN  4u
+#define CA_DESKTOP_ACT_TICK 2u
+#define CA_DESKTOP_ACT_QUERY 3u
+#define CA_DESKTOP_ACT_LOGIN_SCREEN 4u
 
 /* Display properties actions (CA_MSG_DISPLAY_PROPERTIES) */
-#define CA_DISP_PROP_GET             0u
-#define CA_DISP_PROP_SET_SCALE       1u
-#define CA_DISP_PROP_REPROBE         2u
+#define CA_DISP_PROP_GET 0u
+#define CA_DISP_PROP_SET_SCALE 1u
+#define CA_DISP_PROP_REPROBE 2u
 
 /* Default logical resolution when no live GOP/ramfb framebuffer is attached */
-#define CA_DEFAULT_DISP_WIDTH        1280u
-#define CA_DEFAULT_DISP_HEIGHT       800u
+#define CA_DEFAULT_DISP_WIDTH 1280u
+#define CA_DEFAULT_DISP_HEIGHT 800u
 
 /* Layer node flags */
-#define CA_NODE_HIDDEN          (1u << 0)
+#define CA_NODE_HIDDEN (1u << 0)
 #define CA_NODE_MASKS_TO_BOUNDS (1u << 1)
-#define CA_NODE_HAS_BGCOLOR     (1u << 2)
-#define CA_NODE_HAS_IOSURFACE   (1u << 3)
+#define CA_NODE_HAS_BGCOLOR (1u << 2)
+#define CA_NODE_HAS_IOSURFACE (1u << 3)
 
 #define CA_MAX_TREE_NODES 512
 
 typedef struct ca_layer_node {
     uint32_t node_id;
-    int32_t  parent_index;      /* -1 for root layer */
-    float    x, y, w, h;        /* frame in parent coordinates */
-    float    opacity;           /* 0.0 .. 1.0 */
-    float    z_position;
-    float    corner_radius;
+    int32_t parent_index; /* -1 for root layer */
+    float x, y, w, h;     /* frame in parent coordinates */
+    float opacity;        /* 0.0 .. 1.0 */
+    float z_position;
+    float corner_radius;
     uint32_t flags;
-    float    bg_r, bg_g, bg_b, bg_a;
-    uint32_t iosurface_id;      /* W8 global IOSurfaceID, 0 if none */
+    float bg_r, bg_g, bg_b, bg_a;
+    uint32_t iosurface_id; /* W8 global IOSurfaceID, 0 if none */
     uint32_t content_w;
     uint32_t content_h;
     uint32_t reserved;
@@ -192,13 +195,13 @@ typedef struct ca_msg_create_req {
     mach_msg_header_t header;
     uint32_t client_pid;
     uint32_t display_id;
-    float    level;
+    float level;
     uint32_t flags;
 } ca_msg_create_req_t;
 
 typedef struct ca_msg_create_rep {
     mach_msg_header_t header;
-    int32_t  status;
+    int32_t status;
     uint32_t context_id;
 } ca_msg_create_rep_t;
 
@@ -209,22 +212,22 @@ typedef struct ca_msg_destroy_req {
 
 typedef struct ca_msg_destroy_rep {
     mach_msg_header_t header;
-    int32_t  status;
+    int32_t status;
 } ca_msg_destroy_rep_t;
 
 typedef struct ca_msg_commit_req {
     mach_msg_header_t header;
-    mach_msg_body_t   body;
+    mach_msg_body_t body;
     mach_msg_ool_descriptor_t nodes_ool;
     uint32_t context_id;
     uint32_t node_count;
-    uint32_t present_now;       /* 1 = composite & present to /dev/fb */
+    uint32_t present_now; /* 1 = composite & present to /dev/fb */
     uint32_t reserved;
 } ca_msg_commit_req_t;
 
 typedef struct ca_msg_commit_rep {
     mach_msg_header_t header;
-    int32_t  status;
+    int32_t status;
     uint32_t commit_seq;
     uint32_t compositor_surface_id;
     uint32_t presented;
@@ -238,13 +241,13 @@ typedef struct ca_msg_render_req {
     mach_msg_header_t header;
     uint32_t context_id;        /* 0 = all committed contexts */
     uint32_t target_surface_id; /* W8 global IOSurfaceID */
-    int32_t  offset_x;
-    int32_t  offset_y;
+    int32_t offset_x;
+    int32_t offset_y;
 } ca_msg_render_req_t;
 
 typedef struct ca_msg_render_rep {
     mach_msg_header_t header;
-    int32_t  status;
+    int32_t status;
     uint32_t rendered_nodes;
     uint32_t surface_seed;
 } ca_msg_render_rep_t;
@@ -252,12 +255,12 @@ typedef struct ca_msg_render_rep {
 typedef struct ca_msg_present_req {
     mach_msg_header_t header;
     uint32_t display_id;
-    uint32_t surface_id;        /* W8 global IOSurfaceID */
+    uint32_t surface_id; /* W8 global IOSurfaceID */
 } ca_msg_present_req_t;
 
 typedef struct ca_msg_present_rep {
     mach_msg_header_t header;
-    int32_t  status;
+    int32_t status;
     uint32_t present_seq;
     uint32_t disp_width;
     uint32_t disp_height;
@@ -273,7 +276,7 @@ typedef struct ca_msg_dispinfo_req {
 
 typedef struct ca_msg_dispinfo_rep {
     mach_msg_header_t header;
-    int32_t  status;
+    int32_t status;
     uint32_t fb_available;
     uint32_t disp_width;
     uint32_t disp_height;
@@ -285,100 +288,100 @@ typedef struct ca_msg_dispinfo_rep {
 } ca_msg_dispinfo_rep_t;
 
 typedef struct ca_msg_win_set_surface_req {
-    mach_msg_header_t          header;
-    mach_msg_body_t            body;
+    mach_msg_header_t header;
+    mach_msg_body_t body;
     mach_msg_port_descriptor_t surface_port;
-    uint32_t                   wid;
-    uint32_t                   flags;
+    uint32_t wid;
+    uint32_t flags;
 } ca_msg_win_set_surface_req_t;
 
 typedef struct ca_msg_win_set_attrs_req {
     mach_msg_header_t header;
-    uint32_t          wid;
-    uint32_t          mask;
-    float             alpha;
-    int32_t           level;
-    uint32_t          opaque;
+    uint32_t wid;
+    uint32_t mask;
+    float alpha;
+    int32_t level;
+    uint32_t opaque;
 } ca_msg_win_set_attrs_req_t;
 
 typedef struct ca_msg_win_flush_req {
     mach_msg_header_t header;
-    uint32_t          wid;
-    int32_t           dirty_x;
-    int32_t           dirty_y;
-    int32_t           dirty_w;
-    int32_t           dirty_h;
-    uint32_t          flags;
+    uint32_t wid;
+    int32_t dirty_x;
+    int32_t dirty_y;
+    int32_t dirty_w;
+    int32_t dirty_h;
+    uint32_t flags;
 } ca_msg_win_flush_req_t;
 
 typedef struct ca_msg_win_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint32_t          surface_id;
-    uint32_t          width;
-    uint32_t          height;
-    uint32_t          present_seq;
-    uint32_t          frame_crc;
+    int32_t status;
+    uint32_t surface_id;
+    uint32_t width;
+    uint32_t height;
+    uint32_t present_seq;
+    uint32_t frame_crc;
 } ca_msg_win_rep_t;
 
 typedef struct ca_msg_present_port_req {
-    mach_msg_header_t          header;
-    mach_msg_body_t            body;
+    mach_msg_header_t header;
+    mach_msg_body_t body;
     mach_msg_port_descriptor_t surface_port;
-    uint32_t                   display_id;
+    uint32_t display_id;
 } ca_msg_present_port_req_t;
 
 typedef struct ca_msg_win_set_title_req {
     mach_msg_header_t header;
-    uint32_t          wid;
-    uint32_t          titled;          /* 1 = draw titlebar + buttons + border */
-    char              title[CA_TITLE_MAX];
+    uint32_t wid;
+    uint32_t titled; /* 1 = draw titlebar + buttons + border */
+    char title[CA_TITLE_MAX];
 } ca_msg_win_set_title_req_t;
 
 typedef struct ca_msg_win_get_state_req {
     mach_msg_header_t header;
-    uint32_t          wid;
+    uint32_t wid;
 } ca_msg_win_get_state_req_t;
 
 typedef struct ca_msg_win_state_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint32_t          wid;
-    int32_t           x;
-    int32_t           y;
-    int32_t           w;
-    int32_t           h;
-    uint32_t          onscreen;
-    uint32_t          titled;
-    uint32_t          focused;
-    uint32_t          closed_by_wm;
-    uint64_t          z_order;
-    int32_t           cursor_x;
-    int32_t           cursor_y;
-    uint32_t          cursor_btn;
-    uint32_t          focused_wid;
-    uint32_t          event_seq;
-    char              active_title[CA_TITLE_MAX];
+    int32_t status;
+    uint32_t wid;
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+    uint32_t onscreen;
+    uint32_t titled;
+    uint32_t focused;
+    uint32_t closed_by_wm;
+    uint64_t z_order;
+    int32_t cursor_x;
+    int32_t cursor_y;
+    uint32_t cursor_btn;
+    uint32_t focused_wid;
+    uint32_t event_seq;
+    char active_title[CA_TITLE_MAX];
 } ca_msg_win_state_rep_t;
 
 typedef struct ca_msg_desktop_ctrl_req {
     mach_msg_header_t header;
-    uint32_t          action;
-    uint32_t          flags;
-    char              label[CA_TITLE_MAX];
+    uint32_t action;
+    uint32_t flags;
+    char label[CA_TITLE_MAX];
 } ca_msg_desktop_ctrl_req_t;
 
 typedef struct ca_msg_desktop_ctrl_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint32_t          session_ready;
-    uint32_t          disp_width;
-    uint32_t          disp_height;
-    int32_t           cursor_x;
-    int32_t           cursor_y;
-    uint32_t          focused_wid;
-    uint32_t          present_seq;
-    uint32_t          frame_crc;
+    int32_t status;
+    uint32_t session_ready;
+    uint32_t disp_width;
+    uint32_t disp_height;
+    int32_t cursor_x;
+    int32_t cursor_y;
+    uint32_t focused_wid;
+    uint32_t present_seq;
+    uint32_t frame_crc;
 } ca_msg_desktop_ctrl_rep_t;
 
 /* Cursor bitmap (CA_MSG_CURSOR_SET, one-way): premultiplied RGBA rows,
@@ -388,114 +391,114 @@ typedef struct ca_msg_desktop_ctrl_rep {
 
 typedef struct ca_msg_cursor_set_req {
     mach_msg_header_t header;
-    uint32_t          visible;
-    int32_t           hot_x;
-    int32_t           hot_y;
-    uint32_t          width;
-    uint32_t          height;
-    uint8_t           pixels[CA_CURSOR_MAX * CA_CURSOR_MAX * 4];
+    uint32_t visible;
+    int32_t hot_x;
+    int32_t hot_y;
+    uint32_t width;
+    uint32_t height;
+    uint8_t pixels[CA_CURSOR_MAX * CA_CURSOR_MAX * 4];
 } ca_msg_cursor_set_req_t;
 
 typedef struct ca_msg_disp_props_req {
     mach_msg_header_t header;
-    uint32_t          display_id;
-    uint32_t          action;          /* CA_DISP_PROP_* */
-    float             requested_scale; /* 1.0f or 2.0f for SET_SCALE */
-    uint32_t          flags;
+    uint32_t display_id;
+    uint32_t action;       /* CA_DISP_PROP_* */
+    float requested_scale; /* 1.0f or 2.0f for SET_SCALE */
+    uint32_t flags;
 } ca_msg_disp_props_req_t;
 
 typedef struct ca_msg_disp_props_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint32_t          fb_available;
-    uint32_t          pixel_width;
-    uint32_t          pixel_height;
-    uint32_t          logical_width;
-    uint32_t          logical_height;
-    uint32_t          disp_bpp;
-    uint32_t          disp_stride;
-    float             backing_scale;
-    float             default_scale;
-    uint32_t          present_seq;
-    uint32_t          last_frame_crc;
-    uint32_t          active_windows;
-    uint32_t          active_surfaces;
-    uint32_t          active_connections;
-    uint32_t          active_contexts;
+    int32_t status;
+    uint32_t fb_available;
+    uint32_t pixel_width;
+    uint32_t pixel_height;
+    uint32_t logical_width;
+    uint32_t logical_height;
+    uint32_t disp_bpp;
+    uint32_t disp_stride;
+    float backing_scale;
+    float default_scale;
+    uint32_t present_seq;
+    uint32_t last_frame_crc;
+    uint32_t active_windows;
+    uint32_t active_surfaces;
+    uint32_t active_connections;
+    uint32_t active_contexts;
 } ca_msg_disp_props_rep_t;
 
 typedef struct ca_msg_wm_action_req {
     mach_msg_header_t header;
-    uint32_t          wid;
-    uint32_t          action;          /* CA_WM_ACT_* */
-    int32_t           x;
-    int32_t           y;
-    int32_t           w;
-    int32_t           h;
-    char              text[CA_MENU_ITEMS_MAX];
+    uint32_t wid;
+    uint32_t action; /* CA_WM_ACT_* */
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+    char text[CA_MENU_ITEMS_MAX];
 } ca_msg_wm_action_req_t;
 
 typedef struct ca_msg_wm_query_req {
     mach_msg_header_t header;
-    uint32_t          wid;             /* 0 = query focused/desktop only */
+    uint32_t wid; /* 0 = query focused/desktop only */
 } ca_msg_wm_query_req_t;
 
 typedef struct ca_msg_wm_query_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint32_t          wid;
-    int32_t           x;
-    int32_t           y;
-    int32_t           w;
-    int32_t           h;
-    uint32_t          onscreen;
-    uint32_t          titled;
-    uint32_t          focused;
-    uint32_t          minimized;
-    uint32_t          zoomed;
-    uint32_t          closed_by_wm;
-    uint32_t          live_resizing;
-    uint32_t          resize_seq;
-    uint64_t          z_order;
-    uint32_t          focused_wid;
-    int32_t           active_pid;
-    uint32_t          switcher_active;
-    uint32_t          switcher_count;
-    uint32_t          switcher_selected;
-    uint32_t          present_seq;
-    uint32_t          disp_width;
-    uint32_t          disp_height;
-    float             backing_scale;
-    uint32_t          active_windows;
-    uint32_t          active_surfaces;
-    char              active_app[CA_TITLE_MAX];
-    char              active_title[CA_TITLE_MAX];
-    char              active_menu[CA_MENU_ITEMS_MAX];
-    char              switcher_selected_app[CA_TITLE_MAX];
+    int32_t status;
+    uint32_t wid;
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+    uint32_t onscreen;
+    uint32_t titled;
+    uint32_t focused;
+    uint32_t minimized;
+    uint32_t zoomed;
+    uint32_t closed_by_wm;
+    uint32_t live_resizing;
+    uint32_t resize_seq;
+    uint64_t z_order;
+    uint32_t focused_wid;
+    int32_t active_pid;
+    uint32_t switcher_active;
+    uint32_t switcher_count;
+    uint32_t switcher_selected;
+    uint32_t present_seq;
+    uint32_t disp_width;
+    uint32_t disp_height;
+    float backing_scale;
+    uint32_t active_windows;
+    uint32_t active_surfaces;
+    char active_app[CA_TITLE_MAX];
+    char active_title[CA_TITLE_MAX];
+    char active_menu[CA_MENU_ITEMS_MAX];
+    char switcher_selected_app[CA_TITLE_MAX];
 } ca_msg_wm_query_rep_t;
 
 typedef struct ca_msg_disp_modeset_req {
     mach_msg_header_t header;
-    uint32_t          display_id;
-    uint32_t          width;
-    uint32_t          height;
-    uint32_t          flags;
+    uint32_t display_id;
+    uint32_t width;
+    uint32_t height;
+    uint32_t flags;
 } ca_msg_disp_modeset_req_t;
 
 #define CA_WIN_LIST_MAX 24
 
 typedef struct ca_win_info {
     uint32_t wid;
-    int32_t  x;
-    int32_t  y;
-    int32_t  w;
-    int32_t  h;
-    int32_t  level;
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+    int32_t level;
     uint32_t onscreen;
     uint32_t minimized;
     uint32_t focused;
     uint32_t titled;
-    char     title[CA_TITLE_MAX];
+    char title[CA_TITLE_MAX];
 } ca_win_info_t;
 
 /* The caller is routing a pointer event: include the window that a click has just hidden, so
@@ -504,58 +507,58 @@ typedef struct ca_win_info {
 
 typedef struct ca_msg_win_list_req {
     mach_msg_header_t header;
-    uint32_t          flags;
+    uint32_t flags;
 } ca_msg_win_list_req_t;
 
 typedef struct ca_msg_win_list_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint32_t          count;
-    uint32_t          focused_wid;
-    ca_win_info_t     wins[CA_WIN_LIST_MAX];
+    int32_t status;
+    uint32_t count;
+    uint32_t focused_wid;
+    ca_win_info_t wins[CA_WIN_LIST_MAX];
 } ca_msg_win_list_rep_t;
 
 typedef struct ca_msg_win_activate_req {
     mach_msg_header_t header;
-    uint32_t          wid;             /* 0 = match by title prefix */
-    uint32_t          unminimize;      /* 1 = restore if minimized */
-    char              title[CA_TITLE_MAX];
+    uint32_t wid;        /* 0 = match by title prefix */
+    uint32_t unminimize; /* 1 = restore if minimized */
+    char title[CA_TITLE_MAX];
 } ca_msg_win_activate_req_t;
 
 typedef struct ca_msg_win_activate_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint32_t          wid;
-    uint32_t          focused_wid;
+    int32_t status;
+    uint32_t wid;
+    uint32_t focused_wid;
 } ca_msg_win_activate_rep_t;
 
 typedef struct ca_msg_comp_stats_req {
     mach_msg_header_t header;
-    uint32_t          flags;
+    uint32_t flags;
 } ca_msg_comp_stats_req_t;
 
 typedef struct ca_msg_comp_stats_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint64_t          frames_total;
-    uint64_t          p99_us;
-    uint64_t          last_frame_us;
-    uint32_t          last_dirty_rects;
-    uint32_t          max_dirty_rects;
-    uint64_t          total_dirty_rects;
-    uint64_t          full_flushes;
-    uint64_t          last_teardown_us;
-    uint32_t          dead_cleanups;
-    uint32_t          dark_mode;
-    float             backing_scale;
-    uint32_t          scale_changes;
-    uint64_t          anim_frames;
-    uint32_t          anim_active;
-    uint32_t          shield_active;
-    uint32_t          shield_blocked_events;
-    uint32_t          session_resets;
-    uint32_t          active_windows;
-    uint32_t          active_surfaces;
+    int32_t status;
+    uint64_t frames_total;
+    uint64_t p99_us;
+    uint64_t last_frame_us;
+    uint32_t last_dirty_rects;
+    uint32_t max_dirty_rects;
+    uint64_t total_dirty_rects;
+    uint64_t full_flushes;
+    uint64_t last_teardown_us;
+    uint32_t dead_cleanups;
+    uint32_t dark_mode;
+    float backing_scale;
+    uint32_t scale_changes;
+    uint64_t anim_frames;
+    uint32_t anim_active;
+    uint32_t shield_active;
+    uint32_t shield_blocked_events;
+    uint32_t session_resets;
+    uint32_t active_windows;
+    uint32_t active_surfaces;
     /* Phase 8 P8-PERF-3 telemetry (appended for backwards compatibility) */
     uint64_t dirty_pixels_copied;
     uint64_t readback_rects_count;
@@ -569,178 +572,179 @@ typedef struct ca_msg_comp_stats_rep {
 
 typedef struct ca_msg_scale_notify {
     mach_msg_header_t header;
-    float             backing_scale;
-    uint32_t          scale_changes;
+    float backing_scale;
+    uint32_t scale_changes;
 } ca_msg_scale_notify_t;
 
 typedef struct ca_msg_win_set_backdrop_req {
     mach_msg_header_t header;
-    uint32_t          wid;
-    int32_t           material;
-    int32_t           appearance;
-    float             blur_radius;
-    float             corner_radius;
-    float             tint_opacity;
+    uint32_t wid;
+    int32_t material;
+    int32_t appearance;
+    float blur_radius;
+    float corner_radius;
+    float tint_opacity;
 } ca_msg_win_set_backdrop_req_t;
 
 typedef struct ca_msg_win_get_backdrop_req {
     mach_msg_header_t header;
-    uint32_t          wid;
+    uint32_t wid;
 } ca_msg_win_get_backdrop_req_t;
 
 typedef struct ca_msg_win_get_backdrop_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    int32_t           material;
-    int32_t           appearance;
-    float             blur_radius;
-    float             corner_radius;
-    float             tint_opacity;
+    int32_t status;
+    int32_t material;
+    int32_t appearance;
+    float blur_radius;
+    float corner_radius;
+    float tint_opacity;
 } ca_msg_win_get_backdrop_rep_t;
 
 typedef struct ca_msg_win_set_shadow_rim_req {
     mach_msg_header_t header;
-    uint32_t          wid;
-    float             std_dev;
-    float             density;
-    int32_t           offset_x;
-    int32_t           offset_y;
-    int32_t           flags;
+    uint32_t wid;
+    float std_dev;
+    float density;
+    int32_t offset_x;
+    int32_t offset_y;
+    int32_t flags;
 } ca_msg_win_set_shadow_rim_req_t;
 
 typedef struct ca_msg_win_get_shadow_rim_req {
     mach_msg_header_t header;
-    uint32_t          wid;
+    uint32_t wid;
 } ca_msg_win_get_shadow_rim_req_t;
 
 typedef struct ca_msg_win_get_shadow_rim_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    float             std_dev;
-    float             density;
-    int32_t           offset_x;
-    int32_t           offset_y;
-    int32_t           flags;
+    int32_t status;
+    float std_dev;
+    float density;
+    int32_t offset_x;
+    int32_t offset_y;
+    int32_t flags;
 } ca_msg_win_get_shadow_rim_rep_t;
 
 typedef struct ca_msg_harmony_prefs_req {
     mach_msg_header_t header;
-    uint32_t          mask;              /* 0 = apply all Harmony pref fields */
-    uint32_t          theme_family;      /* SL_HARMONY_THEME_* */
-    uint32_t          accent_color;      /* SL_HARMONY_ACCENT_* */
-    uint32_t          backdrop_blur;     /* 0 = OFF (default), 1 = ON */
-    uint32_t          reduce_motion;     /* 0 = OFF, 1 = ON */
-    uint32_t          increase_contrast; /* 0 = OFF, 1 = ON */
-    uint32_t          dark_mode;         /* applied only when mask & SL_HARMONY_PREF_DARK_MODE */
+    uint32_t mask;              /* 0 = apply all Harmony pref fields */
+    uint32_t theme_family;      /* SL_HARMONY_THEME_* */
+    uint32_t accent_color;      /* SL_HARMONY_ACCENT_* */
+    uint32_t backdrop_blur;     /* 0 = OFF (default), 1 = ON */
+    uint32_t reduce_motion;     /* 0 = OFF, 1 = ON */
+    uint32_t increase_contrast; /* 0 = OFF, 1 = ON */
+    uint32_t dark_mode;         /* applied only when mask & SL_HARMONY_PREF_DARK_MODE */
 } ca_msg_harmony_prefs_req_t;
 
 typedef struct ca_msg_harmony_prefs_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint32_t          theme_family;
-    uint32_t          accent_color;
-    uint32_t          backdrop_blur;
-    uint32_t          reduce_motion;
-    uint32_t          increase_contrast;
-    uint32_t          dark_mode;
-    uint64_t          blur_cache_bytes;
-    uint32_t          blur_cache_cap_bytes;
-    uint32_t          prefs_seq;
+    int32_t status;
+    uint32_t theme_family;
+    uint32_t accent_color;
+    uint32_t backdrop_blur;
+    uint32_t reduce_motion;
+    uint32_t increase_contrast;
+    uint32_t dark_mode;
+    uint64_t blur_cache_bytes;
+    uint32_t blur_cache_cap_bytes;
+    uint32_t prefs_seq;
 } ca_msg_harmony_prefs_rep_t;
 
 /* Phase 8 P8-DSK-1: Cross-Process Drag-and-Drop IPC messages */
 typedef struct ca_msg_drag_register_port_req {
-    mach_msg_header_t          header;
-    mach_msg_body_t            body;
+    mach_msg_header_t header;
+    mach_msg_body_t body;
     mach_msg_port_descriptor_t drag_port;
 } ca_msg_drag_register_port_req_t;
 
 typedef struct ca_msg_win_set_accepts_drag_req {
     mach_msg_header_t header;
-    uint32_t          wid;
-    uint32_t          accepts;
+    uint32_t wid;
+    uint32_t accepts;
 } ca_msg_win_set_accepts_drag_req_t;
 
 typedef struct ca_msg_drag_begin_req {
-    mach_msg_header_t          header;
-    mach_msg_body_t            body;
-    mach_msg_port_descriptor_t surface_port; /* optional IOSurface Mach port (may be MACH_PORT_NULL) */
-    uint32_t                   source_wid;
-    uint32_t                   allowed_ops;
-    int32_t                    x;
-    int32_t                    y;
-    int32_t                    img_w;
-    int32_t                    img_h;
-    int32_t                    hot_x;
-    int32_t                    hot_y;
-    char                       pboard_name[CA_DRAG_PBOARD_MAX];
+    mach_msg_header_t header;
+    mach_msg_body_t body;
+    mach_msg_port_descriptor_t
+        surface_port; /* optional IOSurface Mach port (may be MACH_PORT_NULL) */
+    uint32_t source_wid;
+    uint32_t allowed_ops;
+    int32_t x;
+    int32_t y;
+    int32_t img_w;
+    int32_t img_h;
+    int32_t hot_x;
+    int32_t hot_y;
+    char pboard_name[CA_DRAG_PBOARD_MAX];
 } ca_msg_drag_begin_req_t;
 
 typedef struct ca_msg_drag_begin_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint32_t          session_id;
+    int32_t status;
+    uint32_t session_id;
 } ca_msg_drag_begin_rep_t;
 
 typedef struct ca_msg_drag_move_req {
     mach_msg_header_t header;
-    uint32_t          session_id;
-    int32_t           x;
-    int32_t           y;
+    uint32_t session_id;
+    int32_t x;
+    int32_t y;
 } ca_msg_drag_move_req_t;
 
 typedef struct ca_msg_drag_reply_req {
     mach_msg_header_t header;
-    uint32_t          session_id;
-    uint32_t          target_wid;
-    uint32_t          accepted_op;
+    uint32_t session_id;
+    uint32_t target_wid;
+    uint32_t accepted_op;
 } ca_msg_drag_reply_req_t;
 
 typedef struct ca_msg_drag_drop_result_req {
     mach_msg_header_t header;
-    uint32_t          session_id;
-    uint32_t          target_wid;
-    uint32_t          accepted;
-    uint32_t          performed_op;
+    uint32_t session_id;
+    uint32_t target_wid;
+    uint32_t accepted;
+    uint32_t performed_op;
 } ca_msg_drag_drop_result_req_t;
 
 typedef struct ca_msg_drag_cancel_req {
     mach_msg_header_t header;
-    uint32_t          session_id;
+    uint32_t session_id;
 } ca_msg_drag_cancel_req_t;
 
 typedef struct ca_msg_drag_query_req {
     mach_msg_header_t header;
-    uint32_t          flags;
+    uint32_t flags;
 } ca_msg_drag_query_req_t;
 
 typedef struct ca_msg_drag_query_rep {
     mach_msg_header_t header;
-    int32_t           status;
-    uint32_t          active;
-    uint32_t          session_id;
-    uint32_t          source_wid;
-    uint32_t          target_wid;
-    int32_t           x;
-    int32_t           y;
-    uint32_t          allowed_ops;
-    uint32_t          accepted_op;
-    int32_t           overlay_w;
-    int32_t           overlay_h;
-    uint32_t          events_sent;
-    char              pboard_name[CA_DRAG_PBOARD_MAX];
+    int32_t status;
+    uint32_t active;
+    uint32_t session_id;
+    uint32_t source_wid;
+    uint32_t target_wid;
+    int32_t x;
+    int32_t y;
+    uint32_t allowed_ops;
+    uint32_t accepted_op;
+    int32_t overlay_w;
+    int32_t overlay_h;
+    uint32_t events_sent;
+    char pboard_name[CA_DRAG_PBOARD_MAX];
 } ca_msg_drag_query_rep_t;
 
 typedef struct ca_msg_drag_event {
     mach_msg_header_t header;
-    uint32_t          session_id;
-    uint32_t          wid;
-    int32_t           x;
-    int32_t           y;
-    uint32_t          allowed_ops;
-    uint32_t          operation;
-    uint32_t          accepted;
-    char              pboard_name[CA_DRAG_PBOARD_MAX];
+    uint32_t session_id;
+    uint32_t wid;
+    int32_t x;
+    int32_t y;
+    uint32_t allowed_ops;
+    uint32_t operation;
+    uint32_t accepted;
+    char pboard_name[CA_DRAG_PBOARD_MAX];
 } ca_msg_drag_event_t;
 
 typedef struct ca_msg_capture_client_req {
@@ -757,5 +761,14 @@ typedef struct ca_msg_capture_client_rep {
     uint32_t disp_width;
     uint32_t disp_height;
 } ca_msg_capture_client_rep_t;
+
+typedef struct ca_msg_win_set_size_limits_req {
+    mach_msg_header_t header;
+    uint32_t wid;
+    int32_t min_w;
+    int32_t min_h;
+    int32_t max_w;
+    int32_t max_h;
+} ca_msg_win_set_size_limits_req_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

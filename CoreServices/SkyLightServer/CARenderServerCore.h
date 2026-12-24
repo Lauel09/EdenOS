@@ -286,6 +286,48 @@ static inline int ca_should_use_fast_sw_shadow(int interactive_drag_resize, floa
 #define WM_RESIZE_CORNER 12
 #endif
 
+/* P1-LIVE-72: Compute effective per-window min/max pixel limits (falling back
+ * to WM_MIN_WIN_W/H when the app has not specified a minimum, and leaving max
+ * unconstrained when max <= 0). */
+static inline void sls_effective_size_limits(int32_t min_w, int32_t min_h, int32_t max_w,
+                                             int32_t max_h, int32_t *out_min_w, int32_t *out_min_h,
+                                             int32_t *out_max_w, int32_t *out_max_h) {
+    int32_t eff_min_w = (min_w > 0) ? min_w : WM_MIN_WIN_W;
+    int32_t eff_min_h = (min_h > 0) ? min_h : WM_MIN_WIN_H;
+    int32_t eff_max_w = (max_w > 0) ? max_w : 0;
+    int32_t eff_max_h = (max_h > 0) ? max_h : 0;
+    if (eff_max_w > 0 && eff_max_w < eff_min_w)
+        eff_max_w = eff_min_w;
+    if (eff_max_h > 0 && eff_max_h < eff_min_h)
+        eff_max_h = eff_min_h;
+    if (out_min_w != NULL)
+        *out_min_w = eff_min_w;
+    if (out_min_h != NULL)
+        *out_min_h = eff_min_h;
+    if (out_max_w != NULL)
+        *out_max_w = eff_max_w;
+    if (out_max_h != NULL)
+        *out_max_h = eff_max_h;
+}
+
+static inline void sls_clamp_win_size(int32_t *w, int32_t *h, int32_t min_w, int32_t min_h,
+                                      int32_t max_w, int32_t max_h) {
+    int32_t emin_w = 0, emin_h = 0, emax_w = 0, emax_h = 0;
+    sls_effective_size_limits(min_w, min_h, max_w, max_h, &emin_w, &emin_h, &emax_w, &emax_h);
+    if (w != NULL) {
+        if (*w < emin_w)
+            *w = emin_w;
+        if (emax_w > 0 && *w > emax_w)
+            *w = emax_w;
+    }
+    if (h != NULL) {
+        if (*h < emin_h)
+            *h = emin_h;
+        if (emax_h > 0 && *h > emax_h)
+            *h = emax_h;
+    }
+}
+
 /* CSD chrome is drawn by the app in points at the display scale. The surface size
  * says nothing about it: a 1:1 surface on a 2x display still has 2x chrome. */
 static inline int sls_csd_control_hit(int32_t dx, int32_t dy, int index, double scale) {

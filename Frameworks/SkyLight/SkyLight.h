@@ -557,3 +557,8 @@ int SLSDragDropResult(CGSConnectionID cid, uint32_t sessionID, CGSWindowID targe
                       int accepted, uint32_t performedOp);
 int SLSDragCancel(CGSConnectionID cid, uint32_t sessionID);
 int SLSDragQueryState(CGSConnectionID cid, SLSDragState *outState);
+
+/* P1-LIVE-72: Push per-window min/max size limits (in physical backing pixels;
+ * 0 = unconstrained) to SkyLightServer. */
+int SLSSetWindowSizeLimits(CGSConnectionID cid, CGSWindowID wid,
+                           CGSize minSize, CGSize maxSize);
