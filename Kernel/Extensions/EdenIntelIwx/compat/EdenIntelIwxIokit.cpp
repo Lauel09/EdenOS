@@ -475,10 +475,19 @@ static int
 eden_iwx_load_descriptor(bus_dmamap_t map, IOMemoryDescriptor *md,
     bus_size_t len)
 {
-    IODMACommand::Segment64 segs[8];
-    UInt32 nsegs = (UInt32)(map->_dm_maxsegs < 8 ? map->_dm_maxsegs : 8);
+    IODMACommand::Segment64 segs[32];
+    UInt32 nsegs;
     UInt64 offset = 0;
-    IODMACommand *cmd = IODMACommand::withSpecification(
+    IODMACommand *cmd;
+
+    if (len > map->_dm_size || map->_dm_maxsegs <= 0) {
+        md->release();
+        return EFBIG;
+    }
+    nsegs = (UInt32)map->_dm_maxsegs;
+    if (nsegs > nitems(segs))
+        nsegs = (UInt32)nitems(segs);
+    cmd = IODMACommand::withSpecification(
         kIODMACommandOutputHost64, 64, 0, IODMACommand::kMapped, 0, 1);
 
     if (cmd == NULL) {
@@ -492,7 +501,7 @@ eden_iwx_load_descriptor(bus_dmamap_t map, IOMemoryDescriptor *md,
         md->release();
         return ENOMEM;
     }
-    if (offset < len) {
+    if (offset < len || nsegs > (UInt32)map->_dm_maxsegs) {
         cmd->clearMemoryDescriptor(true);
         cmd->release();
         md->release();
@@ -516,9 +525,12 @@ bus_dmamap_load(bus_dma_tag_t t, bus_dmamap_t map, void *buf, bus_size_t len,
     (void)t;
     (void)p;
     (void)flags;
-    IOMemoryDescriptor *md = IOMemoryDescriptor::withAddressRange(
-        (mach_vm_address_t)buf, len, kIODirectionInOut, kernel_task);
+    IOMemoryDescriptor *md;
 
+    if (len > map->_dm_size)
+        return EFBIG;
+    md = IOMemoryDescriptor::withAddressRange(
+        (mach_vm_address_t)buf, len, kIODirectionInOut, kernel_task);
     if (md == NULL)
         return ENOMEM;
     return eden_iwx_load_descriptor(map, md, len);
@@ -532,6 +544,8 @@ bus_dmamap_load_mbuf(bus_dma_tag_t t, bus_dmamap_t map, struct mbuf *m,
     mbuf_t mb = (mbuf_t)m;
 
     if (mb == NULL || mbuf_next(mb) != NULL)
+        return EFBIG;
+    if (mbuf_len(mb) > map->_dm_size)
         return EFBIG;
     return bus_dmamap_load(t, map, mbuf_data(mb), mbuf_len(mb), NULL,
         BUS_DMA_NOWAIT);

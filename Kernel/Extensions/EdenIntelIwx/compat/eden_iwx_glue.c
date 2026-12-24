@@ -679,7 +679,8 @@ refcnt_rele_wake(struct refcnt *r)
 void
 refcnt_finalize(struct refcnt *r, const char *wmesg)
 {
-    while (__atomic_load_n(&r->r_refs, __ATOMIC_ACQUIRE) > 1)
+    (void)refcnt_rele(r);
+    while (__atomic_load_n(&r->r_refs, __ATOMIC_ACQUIRE) > 0)
         tsleep_nsec(r, 0, wmesg, MSEC_TO_NSEC(10));
 }
 

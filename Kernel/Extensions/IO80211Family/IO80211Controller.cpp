@@ -503,7 +503,8 @@ SInt32 IO80211Controller::handle80211Ioctl(unsigned long cmd, void *ifdrvData, b
         }
 
         bool linkUp = false;
-        if (matched->security == IO80211_SEC_NONE) {
+        bool kernelSupp = (_ic.ic_caps & IO80211_CAP_KERNEL_SUPPLICANT) != 0;
+        if (!kernelSupp && matched->security == IO80211_SEC_NONE) {
             transitionStateLocked(IEEE80211_S_RUN);
             _ic.ic_port_authorized = 1;
             linkUp = true;

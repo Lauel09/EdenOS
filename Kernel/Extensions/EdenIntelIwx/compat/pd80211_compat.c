@@ -524,25 +524,37 @@ m_get(int how, int type)
 	return m;
 }
 
-// attach a cluster, an mbuf without one is left as is for the caller to check M_EXT
+// attach a cluster; return NULL if the allocation left the mbuf without M_EXT
 struct mbuf *
 m_clget(struct mbuf *m, int how, u_int len)
 {
 	mbuf_t mm = m;
+	errno_t err = 0;
+	int created = 0;
 
+	if (len == 0)
+		return NULL;
 	if (m == NULL) {
-		if (mbuf_allocpacket(how, len, NULL, &mm) != 0)
+		if (mbuf_gethdr(how, MBUF_TYPE_DATA, &m) != 0)
 			return NULL;
-		return mm;
+		mm = m;
+		created = 1;
 	}
 	// xnu has clusters of 2, 4 and 16KiB only and mbuf_getcluster takes no other size, so a
-	// length between them gets the next one up. Past 16KiB there is none, the mbuf stays bare
+	// length between them gets the next one up. Past 16KiB there is none.
 	if (len <= MCLBYTES)
-		mbuf_mclget(how, mbuf_type(m), &mm);
+		err = mbuf_mclget(how, mbuf_type(m), &mm);
 	else if (len <= 4096)
-		mbuf_getcluster(how, mbuf_type(m), 4096, &mm);
+		err = mbuf_getcluster(how, mbuf_type(m), 4096, &mm);
 	else if (len <= 16384)
-		mbuf_getcluster(how, mbuf_type(m), 16384, &mm);
+		err = mbuf_getcluster(how, mbuf_type(m), 16384, &mm);
+	else
+		err = EINVAL;
+	if (err != 0 || mm == NULL || (mbuf_flags(mm) & MBUF_EXT) == 0) {
+		if (created)
+			mbuf_freem(m);
+		return NULL;
+	}
 	return mm;
 }
 

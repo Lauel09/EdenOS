@@ -1,8 +1,11 @@
-# Intel AX201 Wi-Fi driver design (EdenIntelIwx)
+# Intel Wi-Fi driver design (EdenIntelIwx)
 
-Scope: physical Intel Wi-Fi 6 AX201 (`8086:34F0`, plus the other AX200/AX201
-PCI IDs listed in `EdenIntelIwx/Info.plist`), WPA2-PSK and open networks.
-WPA3 on hardware is out of scope for this slice.
+Scope: physical Intel Wi-Fi devices supported by OpenBSD `if_iwx(4)`: the
+Qu/QuZ (9560/AX200/AX201), TY/SO (AX210/AX211/AX411), MA and BZ (BE200-class)
+families, all 18 PCI IDs in OpenBSD `iwx_devices[]` and
+`EdenIntelIwx/Info.plist`, WPA2-PSK and open networks. OpenBSD net80211 has no
+6 GHz channel numbers yet, so the driver advertises 2.4/5 GHz only. WPA3 on
+hardware is out of scope for this slice.
 
 ## Pieces
 
@@ -74,11 +77,24 @@ RSSI, rate, RSN IE and counters into the base view before ioctl reads.
   taking the base `_wifiLock` (avoiding lock inversion with the net80211
   lock).
 
+## Other Intel laptops
+
+OpenBSD `if_iwx` covers the modern Intel families above without LinuxKPI;
+all 18 product IDs are matched and every driver firmware macro has its
+unmodified image staged. PureDarwin's `PDFBSDiwlwifi` shows a broader
+LinuxKPI/Linux `iwlwifi` path (including pre-iwx chips); EdenOS has no
+LinuxKPI layer and this PR does not import GPL `mac80211` or LinuxKPI, so
+that remains the BSD-3-Clause fallback option if the 90% speed target is
+missed.
+
 ## Firmware
 
 Intel's binaries are stored unmodified under
 `/System/Library/Firmware/non-oss/intel-wifi` with
-`LICENCE.iwlwifi_firmware` and a README. `loadfirmware()` first looks for
-the OpenBSD name and then maps `iwx-<name>` to the upstream
-`iwlwifi-<name>.ucode`, so the shipped files keep their original names
-and bytes. The build stages the folder into the sysroot/installer.
+`LICENCE.iwlwifi_firmware` and a README: linux-firmware tag `20251021`
+matching OpenBSD `iwx-firmware-20251021p0`, covering every firmware and
+PNVM name referenced by `if_iwxvar.h` for the Qu/QuZ, TY/SO, MA and BZ
+families. `loadfirmware()` first looks for the OpenBSD name and then maps
+`iwx-<name>` to the upstream `iwlwifi-<name>.ucode` or `.pnvm`, so the
+shipped files keep their original names and bytes. The build stages the
+folder into the sysroot/installer.

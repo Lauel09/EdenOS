@@ -205,14 +205,14 @@ fail:
         eden_iwx_detach(fDev);
         fAttached = false;
     }
-    if (fDev != NULL) {
-        eden_iwx_free(fDev);
-        fDev = NULL;
-    }
     if (fPCI != NULL) {
         eden_iwx_iokit_unregister(fPCI);
         fPCI->close(this);
         fPCI = NULL;
+    }
+    if (fDev != NULL) {
+        eden_iwx_free(fDev);
+        fDev = NULL;
     }
     OSSafeReleaseNULL(fLoop);
     return false;
@@ -229,14 +229,16 @@ void EdenIntelIwx::stop(IOService *provider)
             eden_iwx_detach(fDev);
             fAttached = false;
         }
-        eden_iwx_free(fDev);
-        fDev = NULL;
     }
-    super::stop(provider);
     if (fPCI != NULL) {
         eden_iwx_iokit_unregister(fPCI);
         fPCI->close(this);
         fPCI = NULL;
+    }
+    super::stop(provider);
+    if (fDev != NULL) {
+        eden_iwx_free(fDev);
+        fDev = NULL;
     }
     OSSafeReleaseNULL(fLoop);
 }
@@ -309,7 +311,7 @@ IOReturn EdenIntelIwx::onStartScan(const struct io80211_scan_req *req)
 {
     if (fDev == NULL)
         return kIOReturnNotReady;
-    if (eden_iwx_scan_and_wait(fDev, 4000) != 0)
+    if (eden_iwx_scan_and_wait(fDev, 12000) != 0)
         return kIOReturnError;
 
     clearScanCacheLocked();

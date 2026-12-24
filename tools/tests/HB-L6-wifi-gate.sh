@@ -184,11 +184,23 @@ fi
 echo "LIVE: /usr/libexec/airportd"
 
 # Intel firmware staging for EdenIntelIwx (non-OSS folder, unmodified)
-if [ ! -f /System/Library/Firmware/non-oss/intel-wifi/iwlwifi-QuZ-a0-hr-b0-77.ucode ] || \
-   [ ! -f /System/Library/Firmware/non-oss/intel-wifi/LICENCE.iwlwifi_firmware ]; then
-    echo "FAIL: Intel firmware or licence missing from /System/Library/Firmware/non-oss/intel-wifi" >&2
-    exit 1
-fi
+for fw in iwlwifi-Qu-b0-hr-b0-77.ucode iwlwifi-Qu-b0-jf-b0-77.ucode \
+         iwlwifi-Qu-c0-hr-b0-77.ucode iwlwifi-Qu-c0-jf-b0-77.ucode \
+         iwlwifi-QuZ-a0-hr-b0-77.ucode iwlwifi-QuZ-a0-jf-b0-77.ucode \
+         iwlwifi-bz-b0-gf-a0-100.ucode iwlwifi-bz-b0-gf-a0.pnvm \
+         iwlwifi-cc-a0-77.ucode iwlwifi-ma-b0-gf-a0-89.ucode \
+         iwlwifi-ma-b0-gf-a0.pnvm iwlwifi-ma-b0-gf4-a0-89.ucode \
+         iwlwifi-ma-b0-gf4-a0.pnvm iwlwifi-ma-b0-hr-b0-89.ucode \
+         iwlwifi-so-a0-gf-a0-77.ucode iwlwifi-so-a0-gf-a0.pnvm \
+         iwlwifi-so-a0-gf4-a0-77.ucode iwlwifi-so-a0-gf4-a0.pnvm \
+         iwlwifi-so-a0-hr-b0-77.ucode iwlwifi-so-a0-jf-b0-77.ucode \
+         iwlwifi-ty-a0-gf-a0-77.ucode iwlwifi-ty-a0-gf-a0.pnvm \
+         LICENCE.iwlwifi_firmware README; do
+    if [ ! -f "/System/Library/Firmware/non-oss/intel-wifi/$fw" ]; then
+        echo "FAIL: Intel firmware file missing from /System/Library/Firmware/non-oss/intel-wifi: $fw" >&2
+        exit 1
+    fi
+done
 echo "FIRMWARE: intel-wifi staged"
 
 # Verify IO80211Family attached in kernel boot log & BSD interface

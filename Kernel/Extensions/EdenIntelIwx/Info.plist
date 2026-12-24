@@ -11,7 +11,7 @@
     <key>CFBundleExecutable</key>
     <string>EdenIntelIwx</string>
     <key>CFBundleGetInfoString</key>
-    <string>1.0.0, Copyright (C) 2026 Siddharth Upadhyay. MPL-2.0 glue; OpenBSD if_iwx and net80211 under their per-file ISC/BSD licences.</string>
+    <string>1.0.0, Copyright (C) 2026 Siddharth Upadhyay. MPL-2.0 glue; OpenBSD if_iwx and net80211 under their per-file ISC/BSD licences. Supports Qu/QuZ, TY/SO, MA and BZ Intel Wi-Fi devices.</string>
     <key>CFBundleIdentifier</key>
     <string>org.edenos.driver.EdenIntelIwx</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -28,14 +28,14 @@
     <string>1.0.0</string>
     <key>IOKitPersonalities</key>
     <dict>
-        <key>Intel Wi-Fi 6 AX201</key>
+        <key>Intel Wi-Fi if_iwx families</key>
         <dict>
             <key>CFBundleIdentifier</key>
             <string>org.edenos.driver.EdenIntelIwx</string>
             <key>IOClass</key>
             <string>EdenIntelIwx</string>
             <key>IOPCIPrimaryMatch</key>
-            <string>0x27238086 0x34F08086 0x02F08086 0x06F08086 0x3DF08086 0x43F08086 0x4DF08086 0xA0F08086</string>
+            <string>0x27238086 0x02F08086 0xA0F08086 0x34F08086 0x06F08086 0x43F08086 0x3DF08086 0x4DF08086 0x27258086 0x27268086 0x51F08086 0x7A708086 0x7AF08086 0x7E408086 0x7F708086 0x54F08086 0x51F18086 0x77408086</string>
             <key>IOProbeScore</key>
             <integer>5000</integer>
             <key>IOProviderClass</key>
