@@ -75,16 +75,16 @@ int main(int argc, const char *argv[]) {
     /* 2. _appkit_gl_compute_blit_rect: titled & borderless at 1x and 2x */
     int dx = -1, dy = -1, dw = -1, dh = -1;
 
-    /* Titled 802x632 logical at 1x: top=32, left=2 -> content (2, 32, 800, 600) */
+    /* Titled 800x632 logical at 1x (P2-LIVE-48: top=32, left=0) -> content (0, 32, 800, 600) */
     BOOL ok =
-        _appkit_gl_compute_blit_rect(802, 632, 802, NSTitledWindowMask, 1.0, &dx, &dy, &dw, &dh);
-    check_cond(ok && dx == 2 && dy == 32 && dw == 800 && dh == 600,
+        _appkit_gl_compute_blit_rect(800, 632, 800, NSTitledWindowMask, 1.0, &dx, &dy, &dw, &dh);
+    check_cond(ok && dx == 0 && dy == 32 && dw == 800 && dh == 600,
                "blit_rect_titled_1x_preserves_titlebar_and_fills_content");
 
-    /* Titled 802x632 logical at 2x (1604x1264 px): top=64, left=4 -> (4, 64, 1600, 1200) */
+    /* Titled 800x632 logical at 2x (1600x1264 px): top=64, left=0 -> (0, 64, 1600, 1200) */
     ok =
-        _appkit_gl_compute_blit_rect(1604, 1264, 1604, NSTitledWindowMask, 2.0, &dx, &dy, &dw, &dh);
-    check_cond(ok && dx == 4 && dy == 64 && dw == 1600 && dh == 1200,
+        _appkit_gl_compute_blit_rect(1600, 1264, 1600, NSTitledWindowMask, 2.0, &dx, &dy, &dw, &dh);
+    check_cond(ok && dx == 0 && dy == 64 && dw == 1600 && dh == 1200,
                "blit_rect_titled_2x_preserves_64px_titlebar_and_fills_1600x1200");
 
     /* Borderless 2560x1600 at 2x: (0, 0, 2560, 1600) */
