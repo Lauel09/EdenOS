@@ -69,10 +69,15 @@ class TestHFSImageWriter(unittest.TestCase):
             os.chmod(launchd, 0o755)
 
             # Symbolic link (/tmp -> private/tmp). Apple's HFS+ preserves the
-            # symlink's lstat mode; on the host ln -s with umask 022 gives 0755.
+            # symlink's lstat mode. macOS derives that mode from the umask, so
+            # pin it to 0755; Linux symlinks are always 0777 and cannot change.
             os.symlink("private/tmp", stage / "tmp")
+            if sys.platform == "darwin":
+                os.lchmod(stage / "tmp", 0o755)
             expected_link_imode = stat.S_IMODE(os.lstat(stage / "tmp").st_mode)
-            self.assertEqual(expected_link_imode, 0o755)  # host probe: hdiutil
+            self.assertEqual(
+                expected_link_imode, 0o755 if sys.platform == "darwin" else 0o777
+            )
 
             # Pass case-sensitive siblings via extra_files so macOS default
             # case-insensitive APFS (/var/folders/.../T) does not overwrite them on host.

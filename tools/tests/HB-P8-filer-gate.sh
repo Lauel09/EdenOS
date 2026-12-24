@@ -4,7 +4,7 @@
 # functional + live Light/Dark visual verification gate for P8-T1: Filer.app.
 #
 # Usage:
-#   sh tools/tests/HB-P8-filer-gate.sh [--arch arm64|amd64|both] [--keep-pngs DIR] [--out DIR]
+#   bash tools/tests/HB-P8-filer-gate.sh [--arch arm64|amd64|both] [--keep-pngs DIR] [--out DIR]
 
 set -euo pipefail
 
