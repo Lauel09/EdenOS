@@ -50,6 +50,7 @@ APPKIT_EXPORT NSString *const NSApplicationDidUnhideNotification;
 APPKIT_EXPORT NSString *const NSApplicationWillTerminateNotification;
 
 APPKIT_EXPORT NSString *const NSApplicationDidChangeScreenParametersNotification;
+APPKIT_EXPORT NSString *const NSApplicationDidChangeOcclusionStateNotification;
 APPKIT_EXPORT NSString *const NSApplicationLaunchUserNotificationKey;
 
 APPKIT_EXPORT id NSApp;
@@ -85,6 +86,33 @@ typedef enum {
     NSPrintingReplyLater,
     NSPrintingFailure,
 } NSApplicationPrintReply;
+
+typedef NS_OPTIONS(NSUInteger, NSApplicationOcclusionState) {
+    NSApplicationOcclusionStateVisible = 1UL << 1,
+};
+
+typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
+    NSApplicationActivationPolicyRegular = 0,
+    NSApplicationActivationPolicyAccessory = 1,
+    NSApplicationActivationPolicyProhibited = 2,
+};
+
+typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
+    NSApplicationPresentationDefault = 0,
+    NSApplicationPresentationAutoHideDock = (1UL << 0),
+    NSApplicationPresentationHideDock = (1UL << 1),
+    NSApplicationPresentationAutoHideMenuBar = (1UL << 2),
+    NSApplicationPresentationHideMenuBar = (1UL << 3),
+    NSApplicationPresentationDisableAppleMenu = (1UL << 4),
+    NSApplicationPresentationDisableProcessSwitching = (1UL << 5),
+    NSApplicationPresentationDisableForceQuit = (1UL << 6),
+    NSApplicationPresentationDisableSessionTermination = (1UL << 7),
+    NSApplicationPresentationDisableHideApplication = (1UL << 8),
+    NSApplicationPresentationDisableMenuBarTransparency = (1UL << 9),
+    NSApplicationPresentationFullScreen = (1UL << 10),
+    NSApplicationPresentationAutoHideToolbar = (1UL << 11),
+    NSApplicationPresentationDisableCursorLocationAssistance = (1UL << 12),
+};
 
 @interface NSApplication : NSResponder <NSAppearanceCustomization> {
     NSString *bundleID;
@@ -139,6 +167,16 @@ typedef enum {
 - (BOOL)isActive;
 - (BOOL)isHidden;
 - (BOOL)isRunning;
+@property(getter=isFullKeyboardAccessEnabled, readonly) BOOL fullKeyboardAccessEnabled;
+- (NSApplicationOcclusionState)occlusionState;
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)activationPolicy;
+- (NSApplicationActivationPolicy)activationPolicy;
+- (NSApplicationPresentationOptions)presentationOptions;
+- (void)setPresentationOptions:(NSApplicationPresentationOptions)options;
+- (NSApplicationPresentationOptions)currentSystemPresentationOptions;
+- (BOOL)isRegisteredForRemoteNotifications;
+- (void)registerForRemoteNotifications;
+- (void)unregisterForRemoteNotifications;
 
 - (NSWindow *)makeWindowsPerform:(SEL)selector inOrder:(BOOL)inOrder;
 - (void)miniaturizeAll:sender;

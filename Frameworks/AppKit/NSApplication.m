@@ -524,8 +524,16 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
 }
 
 @implementation NSApplication (EdenWinitCompat)
-- (BOOL)setActivationPolicy:(NSInteger)policy { (void)policy; return YES; }
-- (NSInteger)activationPolicy { return 0; }
+static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActivationPolicyRegular;
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
+    if (policy < NSApplicationActivationPolicyRegular ||
+        policy > NSApplicationActivationPolicyProhibited) {
+        return NO;
+    }
+    sEdenActivationPolicy = policy;
+    return YES;
+}
+- (NSApplicationActivationPolicy)activationPolicy { return sEdenActivationPolicy; }
 - (NSAppearance *)appearance {
     return objc_getAssociatedObject(self, &kEdenAppAppearanceKey);
 }
@@ -726,6 +734,7 @@ NSString * const NSApplicationDidUnhideNotification=@"NSApplicationDidUnhideNoti
 NSString * const NSApplicationWillTerminateNotification=@"NSApplicationWillTerminateNotification";
 
 NSString * const NSApplicationDidChangeScreenParametersNotification=@"NSApplicationDidChangeScreenParametersNotification";
+NSString * const NSApplicationDidChangeOcclusionStateNotification=@"NSApplicationDidChangeOcclusionStateNotification";
 NSString * const NSApplicationLaunchUserNotificationKey=@"NSApplicationLaunchUserNotificationKey";
 
 @interface NSDocumentController(forward)
@@ -2155,6 +2164,53 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
 
 -(BOOL)isRunning {
    return _isRunning;
+}
+
+-(BOOL)isFullKeyboardAccessEnabled {
+   CFPropertyListRef val = CFPreferencesCopyAppValue(CFSTR("AppleKeyboardUIMode"),
+                                                     kCFPreferencesAnyApplication);
+   if (val == NULL) {
+      return NO;
+   }
+   BOOL enabled = NO;
+   if (CFGetTypeID(val) == CFNumberGetTypeID()) {
+      int mode = 0;
+      if (CFNumberGetValue((CFNumberRef)val, kCFNumberIntType, &mode)) {
+         enabled = ((mode & 2) != 0);
+      }
+   } else if (CFGetTypeID(val) == CFStringGetTypeID()) {
+      SInt32 mode = CFStringGetIntValue((CFStringRef)val);
+      enabled = ((mode & 2) != 0);
+   } else if (CFGetTypeID(val) == CFBooleanGetTypeID()) {
+      enabled = CFBooleanGetValue((CFBooleanRef)val) ? YES : NO;
+   }
+   CFRelease(val);
+   return enabled;
+}
+
+-(NSApplicationOcclusionState)occlusionState {
+   if (_isHidden) {
+      return 0;
+   }
+   os_unfair_lock_lock(&sWindowsLock);
+   NSArray *wins = [NSArray arrayWithArray:_windows];
+   os_unfair_lock_unlock(&sWindowsLock);
+   for (NSWindow *w in wins) {
+      if (w != _menuBarWindow && [w isVisible]) {
+         return NSApplicationOcclusionStateVisible;
+      }
+   }
+   return 0;
+}
+
+-(BOOL)isRegisteredForRemoteNotifications {
+   return NO;
+}
+
+-(void)registerForRemoteNotifications {
+}
+
+-(void)unregisterForRemoteNotifications {
 }
 
 -(NSWindow *)makeWindowsPerform:(SEL)selector inOrder:(BOOL)inOrder {
