@@ -1522,33 +1522,35 @@ static pid_t dock_find_pid_for_app(const char *app_name, const char *exec_name,
         if (p <= 1 || p == my_pid || procs[i].kp_proc.p_stat == SZOMB)
             continue;
         const char *comm = procs[i].kp_proc.p_comm;
-        if (!comm[0])
+        char pbuf[PATH_MAX];
+        pbuf[0] = '\0';
+        int have_path = (g_proc_pidpath_fn && g_proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) > 0);
+        const char *exe_base = NULL;
+        if (have_path) {
+            const char *slash = strrchr(pbuf, '/');
+            exe_base = slash ? (slash + 1) : pbuf;
+        }
+        const char *candidate = (exe_base && exe_base[0]) ? exe_base : comm;
+        if (!candidate || !candidate[0])
             continue;
 
         int match = 0;
-        if (exec_name && exec_name[0] && strcasecmp(comm, exec_name) == 0)
-            match = 1;
-        else if (app_name && app_name[0]) {
-            size_t alen = strlen(app_name);
-            size_t clen = strlen(comm);
-            if (strcasecmp(comm, app_name) == 0 ||
-                (clen >= 4 && strncasecmp(app_name, comm, clen) == 0) ||
-                (alen >= 4 && strncasecmp(comm, app_name, alen) == 0))
+        if (exec_name && exec_name[0]) {
+            if (strcasecmp(candidate, exec_name) == 0)
+                match = 1;
+        } else if (app_name && app_name[0]) {
+            if (strcasecmp(candidate, app_name) == 0)
                 match = 1;
         }
         if (match) {
             found = p;
-            if (out_bundle_path && out_sz > 0 && g_proc_pidpath_fn) {
-                char pbuf[1024];
-                memset(pbuf, 0, sizeof(pbuf));
-                if (g_proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) > 0) {
-                    char *cm = strstr(pbuf, ".app/Contents/");
-                    if (cm) {
-                        size_t blen = (size_t)(cm - pbuf) + 4;
-                        if (blen < out_sz) {
-                            memcpy(out_bundle_path, pbuf, blen);
-                            out_bundle_path[blen] = '\0';
-                        }
+            if (out_bundle_path && out_sz > 0 && have_path) {
+                char *cm = strstr(pbuf, ".app/Contents/");
+                if (cm) {
+                    size_t blen = (size_t)(cm - pbuf) + 4;
+                    if (blen < out_sz) {
+                        memcpy(out_bundle_path, pbuf, blen);
+                        out_bundle_path[blen] = '\0';
                     }
                 }
             }
@@ -2293,8 +2295,12 @@ static void dock_tile_attach_window(dock_tile_t *t, const ca_win_info_t *wi, pid
     }
     if (owner_pid > 0)
         t->pid = owner_pid;
-    else if (t->pid == 0)
-        t->pid = dock_find_pid_for_app(t->name, t->exec_name, NULL, 0);
+    else if (t->pid == 0) {
+        if (t->app_path[0])
+            t->pid = dock_find_pid_for_app_path(t->app_path, t->exec_name);
+        if (t->pid == 0)
+            t->pid = dock_find_pid_for_app(t->name, t->exec_name, NULL, 0);
+    }
 }
 
 static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
@@ -2347,8 +2353,11 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                 for (int j = 0; j < g_tile_count; j++) {
                     if (g_tiles[j].kind != DOCK_TILE_PINNED || g_tiles[j].wid != 0)
                         continue;
-                    pid_t rp =
-                        dock_find_pid_for_app(g_tiles[j].name, g_tiles[j].exec_name, NULL, 0);
+                    pid_t rp = 0;
+                    if (g_tiles[j].app_path[0])
+                        rp = dock_find_pid_for_app_path(g_tiles[j].app_path, g_tiles[j].exec_name);
+                    if (rp <= 0)
+                        rp = dock_find_pid_for_app(g_tiles[j].name, g_tiles[j].exec_name, NULL, 0);
                     if (rp > 0) {
                         dock_tile_attach_window(&g_tiles[j], wi, rp);
                         break;
@@ -4366,6 +4375,8 @@ static void dock_execute_ctx_action(int action, const dock_tile_t *target) {
         fprintf(stderr, "DOCK: context menu Remove from Dock path=%s\n", target->app_path);
     } else if (action == CTX_ACT_QUIT) {
         pid_t pid = target->pid;
+        if (pid <= 1 && target->app_path[0])
+            pid = dock_find_pid_for_app_path(target->app_path, target->exec_name);
         if (pid <= 1)
             pid = dock_find_pid_for_app(target->name, target->exec_name, NULL, 0);
         if (pid > 1) {
@@ -4988,7 +4999,7 @@ int main(int argc, char **argv) {
         memset(&sa, 0, sizeof(sa));
         sa.sa_handler = on_sigchld;
         sigemptyset(&sa.sa_mask);
-        sa.sa_flags = SA_RESTART | SA_NOCLDSTOP | SA_NOCLDWAIT;
+        sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;
         sigaction(SIGCHLD, &sa, NULL);
     }
 
