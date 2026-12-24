@@ -42,10 +42,16 @@ SOFTWARE. */
 #import <CoreText/CoreText.h>
 #import <Onyx2D/O2Font.h>
 #import <SkyLight/SkyLight.h>
+#import <CoreFoundation/CoreFoundation.h>
 #include "../../CoreServices/SkyLightServer/CARenderProto.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+
+@interface NSApplication (EdenIdleWakePrivate)
+-(int)_wakeUp;
+-(CFRunLoopSourceRef)_wakeRunLoopSource;
+@end
 
 static NSUInteger _displayModifierFlags = 0;
 
@@ -964,22 +970,31 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
             break;
         }
     }
-    if(hasMatching)
+    if(hasMatching || waitDate == nil)
         waitDate=[NSDate date];
-    else {
-        NSDate *cap = [NSDate dateWithTimeIntervalSinceNow:0.05];
-        if(waitDate == nil || [waitDate timeIntervalSinceDate:cap] > 0)
-            waitDate = cap;
-    }
     /* A24-H4 (A20-owned file, marker only): queue depth on entry. */
     if(getenv("A24_TRACE") != NULL)
         NSLog(@"A24-H4 enter count=%d mask=0x%x", (int)[_eventQueue count], mask);
     pthread_mutex_unlock(&_eventQueueLock);
-   
+
+    CFRunLoopRef cfRL = CFRunLoopGetCurrent();
+    CFStringRef cfMode = (mode == nil || [mode isEqualToString:NSDefaultRunLoopMode])
+                             ? kCFRunLoopDefaultMode
+                             : (CFStringRef)mode;
+    CFRunLoopSourceRef wakeSrc = (NSApp != nil) ? [NSApp _wakeRunLoopSource] : NULL;
+    BOOL addedWakeSrc = NO;
+    if(cfRL != NULL && wakeSrc != NULL && !CFRunLoopContainsSource(cfRL, wakeSrc, cfMode)) {
+        CFRunLoopAddSource(cfRL, wakeSrc, cfMode);
+        addedWakeSrc = YES;
+    }
+
     [[NSRunLoop currentRunLoop] addInputSource:[NSApp inputSource] forMode:mode];
     [[NSRunLoop currentRunLoop] runMode:mode beforeDate:waitDate];
-    [NSApp _drainPipe]; // if there are events, read one at a time
+    [NSApp _drainPipe];
     [[NSRunLoop currentRunLoop] removeInputSource:[NSApp inputSource] forMode:mode];
+
+    if(addedWakeSrc)
+        CFRunLoopRemoveSource(cfRL, wakeSrc, cfMode);
 
     pthread_mutex_lock(&_eventQueueLock);
     for (NSUInteger i = 0; i < [_eventQueue count]; i++) {
@@ -1049,6 +1064,8 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
    else
     [_eventQueue addObject:event];
    pthread_mutex_unlock(&_eventQueueLock);
+   if(NSApp != nil)
+    [NSApp _wakeUp];
 }
 
 -(BOOL)containsAndRemovePeriodicEvents {

@@ -55,6 +55,7 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <os/lock.h>
 #import <pthread.h>
 
+#include <fcntl.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/socket.h>
@@ -1882,24 +1883,40 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
     CFRunLoopRun();
 }
 
-/* Each event notification is 2 chars. Don't read more! */
--(int)_drainPipe {
-    char junk[2];
-    fd_set fds;
-    struct timeval tv = {0};
+static void _appkitWakeSourcePerform(void *info) {
+    (void)info;
+}
 
-    FD_ZERO(&fds);
-    FD_SET(_machEventPipe[0], &fds);
-    if(select(_machEventPipe[0] + 1, &fds, NULL, NULL, &tv) == 1)
-        if(FD_ISSET(_machEventPipe[0], &fds))
-            return read(_machEventPipe[0], junk, sizeof(junk));
-    return 0;
+static CFRunLoopSourceRef sAppWakeSource = NULL;
+
+-(CFRunLoopSourceRef)_wakeRunLoopSource {
+    return sAppWakeSource;
+}
+
+-(int)_drainPipe {
+    if(_machEventPipe[0] < 0)
+        return 0;
+    char junk[64];
+    int total = 0;
+    ssize_t n;
+    while((n = read(_machEventPipe[0], junk, sizeof(junk))) > 0) {
+        total += (int)n;
+    }
+    return total;
 }
 
 -(int)_wakeUp {
-    if(_machEventPipe[1] < 0)
-        return -1;
-    int r = (int)write(_machEventPipe[1], "\n", 2);
+    int r = 0;
+    if(_machEventPipe[1] >= 0) {
+        ssize_t w = write(_machEventPipe[1], "\n", 2);
+        if(w > 0)
+            r = (int)w;
+    }
+    CFRunLoopSourceRef src = sAppWakeSource;
+    if(src != NULL) {
+        CFRunLoopSourceSignal(src);
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }
     return r;
 }
 
@@ -1913,11 +1930,31 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         NSLog(@"pipe: %s", strerror(errno));
         exit(-1);
     }
+    for(int i = 0; i < 2; i++) {
+        int fl = fcntl(_machEventPipe[i], F_GETFL, 0);
+        if(fl >= 0)
+            (void)fcntl(_machEventPipe[i], F_SETFL, fl | O_NONBLOCK);
+    }
     _inputSource = [[NSSelectInputSource socketInputSourceWithSocket:
             [[NSSocket_bsd socketWithDescriptor:_machEventPipe[0]] retain]] retain];
     [_inputSource setSelectEventMask:NSSelectReadEvent];
 
     [NSRunLoop currentRunLoop];
+    CFRunLoopRef mainRL = CFRunLoopGetMain();
+    if(mainRL != NULL) {
+        CFRunLoopAddCommonMode(mainRL, (CFStringRef)NSModalPanelRunLoopMode);
+        CFRunLoopAddCommonMode(mainRL, (CFStringRef)NSEventTrackingRunLoopMode);
+        if(sAppWakeSource == NULL) {
+            CFRunLoopSourceContext wakeCtx;
+            memset(&wakeCtx, 0, sizeof(wakeCtx));
+            wakeCtx.version = 0;
+            wakeCtx.perform = _appkitWakeSourcePerform;
+            sAppWakeSource = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &wakeCtx);
+        }
+        if(sAppWakeSource != NULL) {
+            CFRunLoopAddSource(mainRL, sAppWakeSource, kCFRunLoopCommonModes);
+        }
+    }
 
     _hidClient = NULL;
     _menuBarWindow = nil;
@@ -1957,6 +1994,7 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
     {
         static int sHarmonyNotifyToken = 0;
         static int sAppleNotifyToken = 0;
+        static int sFocusNotifyToken = 0;
         if (sHarmonyNotifyToken == 0) {
             NSApplication *appRef = self;
             (void)notify_register_dispatch("org.edenos.harmony.themeChanged",
@@ -1975,6 +2013,24 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                                            ^(int token) {
                 (void)token;
                 _edenAppearanceChangedCallback(NULL, appRef, CFSTR("com.apple.Appearance.themeChanged"), NULL, NULL);
+            });
+        }
+        if (sFocusNotifyToken == 0) {
+            NSApplication *appRef = self;
+            (void)notify_register_dispatch(kSLSFocusChangedNotification,
+                                           &sFocusNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                (void)token;
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                CGSConnectionID cid = SLSMainConnectionID();
+                uint32_t focusedWid = 0;
+                if (cid != 0 &&
+                    SLSGetFocusedWindowIDCached(cid, &focusedWid) == kSLSErrorSuccess) {
+                    [appRef _reconcileSkyLightFocus:focusedWid];
+                }
+                [appRef _wakeUp];
+                [pool release];
             });
         }
     }
@@ -2804,16 +2860,8 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     CGSConnectionID cid = SLSMainConnectionID();
     if (cid == 0)
         return;
-    static double sLastPollSec = 0.0;
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
-        return;
-    double nowSec = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
-    if ((nowSec - sLastPollSec) < 0.05)
-        return;
-    sLastPollSec = nowSec;
     uint32_t focusedWid = 0;
-    if (SLSQueryWMState(cid, &focusedWid, NULL, NULL, NULL, NULL, 0, NULL, 0) == kSLSErrorSuccess) {
+    if (SLSGetFocusedWindowIDCached(cid, &focusedWid) == kSLSErrorSuccess) {
         [self _reconcileSkyLightFocus:focusedWid];
     }
 }
@@ -2879,19 +2927,16 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     [self _checkForAppActivation];
      [self _displayAllWindowsIfNeeded];
 
-     /* Pump CFRunLoopGetMain() observers & sources (needed by winit/Alacritty for
-      * kCFRunLoopBeforeWaiting -> AboutToWait/RedrawRequested/Exit and EventLoopProxy). */
-     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, true);
+     /* Non-blocking drain of ready CFRunLoopGetMain() sources/blocks before waiting;
+      * NSDisplay's runMode:beforeDate: enters CFRunLoopRunSpecific with the real deadline
+      * so kCFRunLoopBeforeWaiting (winit/Alacritty) fires without polling. */
+     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, true);
      if(wasRunning && !_isRunning) {
       [pool release];
       return nil;
      }
 
-     NSDate *sliceDate = untilDate;
-     if(untilDate != nil && [untilDate timeIntervalSinceNow] > 0.016)
-      sliceDate = [NSDate dateWithTimeIntervalSinceNow:0.016];
-
-     nextEvent=[_display nextEventMatchingMask:mask untilDate:sliceDate inMode:mode dequeue:dequeue];
+     nextEvent=[_display nextEventMatchingMask:mask untilDate:untilDate inMode:mode dequeue:dequeue];
 
      /* Y1 cross-lane fix (keys never reached keyDown:): the event comes back
       * autoreleased into this local pool.  Retain it BEFORE the pool drains,
@@ -2939,6 +2984,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
 -(void)postEvent:(NSEvent *)event atStart:(BOOL)atStart {
    [_display postEvent:event atStart:atStart];
+   [self _wakeUp];
 }
 
 -_searchForAction:(SEL)action responder:target {
@@ -3184,6 +3230,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 -(void)stopModalWithCode:(int)code {
     // This should silently ignore any attempt to end a session when there is none.
    [[_modalStack lastObject] stopModalWithCode:code];
+   [self _wakeUp];
 }
 
 -(void)_mainThreadRunModalForWindow:(NSMutableDictionary *)values {
@@ -3394,6 +3441,7 @@ typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
    }
 
    _isRunning=NO;
+   [self _wakeUp];
 }
 
 -(void)terminate:sender
