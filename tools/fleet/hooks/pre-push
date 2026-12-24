@@ -1,10 +1,30 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 # Strict EdenOS pre-push hook: the UI evidence check again, so that a commit made with
-# --no-verify still cannot leave this machine without a desktop-gate pass.
+# --no-verify still cannot leave this machine without a desktop-gate pass. It also repeats the
+# branch rules of pre-commit and refuses to rewrite or delete main and track branches.
 set -eu
 REPO_ROOT=$(git rev-parse --show-toplevel)
-while read -r _ref new _rref old; do
+MAIN=$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)
+ONLY=
+case "$REPO_ROOT" in "${MAIN%/*}"/tracks/*/EdenOS) ONLY=${REPO_ROOT%/EdenOS}; ONLY=refs/heads/track/${ONLY##*/} ;; esac
+reject() { echo "PRE-PUSH: rejected. $*" >&2; exit 1; }
+
+while read -r _ref new rref old; do
+    [ -z "$ONLY" ] || [ "$rref" = "$ONLY" ] || reject "This folder pushes only to $ONLY, not to $rref."
+    case "$rref" in refs/heads/main|refs/heads/track/*)
+        case "$new" in *[!0]*) ;; *) reject "$rref must not be deleted." ;; esac
+        case "$old" in *[!0]*)
+            git merge-base --is-ancestor "$old" "$new" 2>/dev/null ||
+                reject "$rref has commits that are not in this push. Fetch and merge them; never force-push." ;;
+        esac ;;
+    esac
+    if [ "$rref" = refs/heads/main ] && [ -e "$MAIN/../build/main-docs-only" ]; then
+        # commits that already reached origin through a pull request are not listed
+        CODE=$(git log --format= --name-only -m --first-parent "$new" --not --remotes=origin | grep -v '^Docs/' | sort -u || true)
+        [ -z "$CODE" ] || reject "main takes only Docs/ directly. Use a track branch for:
+$CODE"
+    fi
     case "$new" in *[!0]*) ;; *) continue ;; esac
     case "$old" in *[!0]*) ;; *) old=$(git merge-base "$new" origin/main 2>/dev/null || true) ;; esac
     [ -n "$old" ] || continue
