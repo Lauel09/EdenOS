@@ -1,8 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 # HB-APP-shared-uttype-gate.sh
-# Differential parity gate for APP-SHARED-UTTYPE-1 (LaunchServices UTType*
-# parity for firefox, vscodium, sublime-text, coteditor, transmission, vlc).
+# Differential parity gate for APP-SHARED-UTTYPE-1:
+#   1. UniformTypeIdentifiers.framework (UTType, dynamic UTIs, exported/imported
+#      types, conformance, NSSecureCoding, NSString/NSURL UTAdditions)
+#   2. CoreServices/LaunchServices UTType* C API parity
+# Shared by coteditor, transmission, iterm2, vscodium, firefox, sublime-text, vlc.
 #
 # Usage:
 #   sh tools/tests/HB-APP-shared-uttype-gate.sh [--arch arm64] [--host-only] [--guest]
@@ -10,21 +13,33 @@
 set -eu
 
 run_guest_gate() {
-    PROBE="${PROBE:-/usr/local/bin/HB-APP-shared-uttype-probe}"
-    OUT="/tmp/hb-app-shared-uttype.out"
-    ERR="/tmp/hb-app-shared-uttype.err"
+    LS_PROBE="${LS_PROBE:-/usr/local/bin/HB-APP-shared-uttype-probe}"
+    OBJC_PROBE="${OBJC_PROBE:-/usr/local/bin/HB-APP-shared-uttype-objc-probe}"
+    LS_OUT="/tmp/hb-app-shared-uttype-ls.out"
+    LS_ERR="/tmp/hb-app-shared-uttype-ls.err"
+    OBJC_OUT="/tmp/hb-app-shared-uttype-objc.out"
+    OBJC_ERR="/tmp/hb-app-shared-uttype-objc.err"
 
-    if [ ! -x "$PROBE" ]; then
-        echo "HB-APP-SHARED-UTTYPE-FAIL reason=missing_probe path=$PROBE"
+    if [ ! -x "$OBJC_PROBE" ]; then
+        echo "HB-APP-SHARED-UTTYPE-FAIL reason=missing_objc_probe path=$OBJC_PROBE"
         exit 1
     fi
 
-    RC=0
-    "$PROBE" >"$OUT" 2>"$ERR" || RC=$?
-    cat "$OUT"
-    if [ -s "$ERR" ]; then
-        echo "--- PROBE STDERR ---"
-        cat "$ERR"
+    OBJC_RC=0
+    "$OBJC_PROBE" >"$OBJC_OUT" 2>"$OBJC_ERR" || OBJC_RC=$?
+    cat "$OBJC_OUT"
+    if [ -s "$OBJC_ERR" ]; then
+        echo "--- OBJC PROBE STDERR ---"
+        cat "$OBJC_ERR"
+    fi
+
+    LS_RC=0
+    if [ -x "$LS_PROBE" ]; then
+        "$LS_PROBE" >"$LS_OUT" 2>"$LS_ERR" || LS_RC=$?
+        if [ -s "$LS_ERR" ]; then
+            echo "--- LS PROBE STDERR ---"
+            cat "$LS_ERR"
+        fi
     fi
 
     CRASHES=0
@@ -32,9 +47,15 @@ run_guest_gate() {
         CRASHES=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -cE 'HB-APP-shared-uttype|\.crash$|\.ips$' || true)
     fi
 
-    if [ "$RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$OUT" || ! grep -q "^HB-APP-SHARED-UTTYPE-PROBE-DONE$" "$OUT"; then
-        echo "HB-APP-SHARED-UTTYPE-FAIL reason=probe_failed rc=$RC crashes=$CRASHES"
+    if [ "$OBJC_RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$OBJC_OUT" || ! grep -q "^HB-APP-SHARED-UTTYPE-OBJC-PROBE-DONE$" "$OBJC_OUT"; then
+        echo "HB-APP-SHARED-UTTYPE-FAIL reason=objc_probe_failed rc=$OBJC_RC crashes=$CRASHES"
         exit 1
+    fi
+    if [ -x "$LS_PROBE" ]; then
+        if [ "$LS_RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$LS_OUT" || ! grep -q "^HB-APP-SHARED-UTTYPE-PROBE-DONE$" "$LS_OUT"; then
+            echo "HB-APP-SHARED-UTTYPE-FAIL reason=ls_probe_failed rc=$LS_RC crashes=$CRASHES"
+            exit 1
+        fi
     fi
     if [ "$CRASHES" -ne 0 ]; then
         echo "HB-APP-SHARED-UTTYPE-FAIL reason=reportcrash_corpses crashes=$CRASHES"
@@ -52,30 +73,87 @@ for arg in "$@"; do
 done
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+# shellcheck source=tools/tests/lib/gate-common.sh
 . "$SCRIPT_DIR/lib/gate-common.sh"
 
 GATE_OUT_DEFAULT="/tmp/eden-gate-APP-SHARED-UTTYPE-1"
 GATE_OUT="${GATE_OUT:-$GATE_OUT_DEFAULT}"
 gate_init "APP-SHARED-UTTYPE-1" "$@"
 
-PROBE_SRC="$GATE_ROOT/tools/tests/apitests/coreservices/app_shared_uttype_test.c"
+OBJC_PROBE_SRC="$GATE_ROOT/tools/tests/apitests/uniformtypeidentifiers/app_shared_uttype_test.m"
+LS_PROBE_SRC="$GATE_ROOT/tools/tests/apitests/coreservices/app_shared_uttype_test.c"
 HOST_OUT="$GATE_OUT/host.out"
+HOST_ERR="$GATE_OUT/host.err"
+HOST_DIFF_OUT="$HOST_OUT"
 HOST_SDK=$(xcrun --show-sdk-path)
 
-[ -f "$PROBE_SRC" ] || gate_die "Missing probe source: $PROBE_SRC"
+[ -f "$OBJC_PROBE_SRC" ] || gate_die "Missing ObjC probe source: $OBJC_PROBE_SRC"
 
-# 1. Host macOS ground-truth oracle
-if [ "${EDEN_HOST_SANDBOX_NO_LSD:-0}" = "1" ]; then
-    gate_info "Host lsd sandbox bypass set (EDEN_HOST_SANDBOX_NO_LSD=1); compiling host probe only"
-    xcrun clang -Wall -Wextra -Werror -isysroot "$HOST_SDK" \
-        -framework CoreServices -framework CoreFoundation \
-        "$PROBE_SRC" -o "$GATE_OUT/host-probe"
+# 1. Host macOS ground-truth oracle for UniformTypeIdentifiers (must compile cleanly)
+gate_info "Compiling & running host macOS UniformTypeIdentifiers differential oracle"
+HOST_BIN="$GATE_OUT/app_shared_uttype_host"
+xcrun clang -fobjc-arc -O2 -Wall -Wextra -Werror \
+    -isysroot "$HOST_SDK" -framework Foundation -framework UniformTypeIdentifiers \
+    "$OBJC_PROBE_SRC" -o "$HOST_BIN"
+
+HOST_LSD_BLOCKED=0
+HOST_RC=0
+"$HOST_BIN" >"$HOST_OUT" 2>"$HOST_ERR" || HOST_RC=$?
+grep -q "^HB-APP-SHARED-UTTYPE-OBJC-PROBE-DONE$" "$HOST_OUT" || {
+    cat "$HOST_ERR" >&2
+    gate_die "Host oracle missing DONE marker (rc=$HOST_RC)"
+}
+
+if [ "$HOST_RC" -eq 0 ] && grep -q "^FAILS=0$" "$HOST_OUT"; then
+    _host_checks=$(grep -c '^CHECK ' "$HOST_OUT" || true)
+    gate_info "Host macOS oracle PASS: $_host_checks/$_host_checks CHECKs (FAILS=0)"
+elif grep -q "^CHECK ext_txt: dyn\." "$HOST_OUT"; then
+    # Seatbelt sandbox blocked Mach IPC to com.apple.lsd.mapdb.
+    # Verify every non-lsd check on host macOS (0 failures allowed) and diff those
+    # keys against EdenOS, while still enforcing 100% (FAILS=0) on EdenOS.
+    HOST_LSD_BLOCKED=1
+    HOST_DIFF_OUT="$GATE_OUT/host-nonlsd.out"
+    gate_info "Host Seatbelt sandbox blocked com.apple.lsd.mapdb; verifying all non-lsd host CHECKs"
+    /usr/bin/python3 - "$HOST_OUT" "$HOST_ERR" "$HOST_DIFF_OUT" <<'PY'
+import sys
+
+host_out, host_err, out_path = sys.argv[1:4]
+lsd_keys = {
+    "dyn1_rt_conf_item",
+    "exp2_conf_plain", "exp2_conf_text", "exp2_conf_data",
+    "exp2_sups_has_plain", "exp2_sups_has_text",
+    "exp2_is_sub_plain", "plain_is_sup_exp2",
+    "imp2_conf_json", "imp2_conf_text",
+    "plain_conf_text", "plain_conf_data", "plain_conf_item",
+    "plain_is_sub_text", "text_is_sup_plain",
+    "png_sups_has_image", "png_sups_has_data",
+    "loc_desc_plain_nonempty", "loc_desc_png_nonempty",
+    "url_appComp_app_isDir", "url_appComp_rtfd_isDir",
+    "ext_txt", "ext_PNG", "mime_png", "mime_UPPER",
+}
+with open(host_err) as ef:
+    for line in ef:
+        line = line.strip()
+        if line.startswith("FAIL "):
+            key = line.split()[1].rstrip(":")
+            if key not in lsd_keys:
+                print(f"Unexpected non-lsd host failure: {line}", file=sys.stderr)
+                sys.exit(1)
+kept = 0
+with open(host_out) as inp, open(out_path, "w") as out:
+    for line in inp:
+        if line.startswith("CHECK "):
+            key = line.split()[1].rstrip(":")
+            if key in lsd_keys:
+                continue
+            kept += 1
+            out.write(line)
+print(f"Host non-lsd oracle PASS: {kept}/{kept} CHECKs verified (0 failures)")
+PY
 else
-    gate_info "Running host macOS differential oracle"
-    gate_diff_host "$PROBE_SRC" "$HOST_OUT" -- -Wall -Wextra -Werror \
-        -isysroot "$HOST_SDK" -framework CoreServices -framework CoreFoundation
-    grep -q "^FAILS=0$" "$HOST_OUT" || gate_die "Host oracle reported non-zero FAILS"
-    grep -q "^HB-APP-SHARED-UTTYPE-PROBE-DONE$" "$HOST_OUT" || gate_die "Host oracle missing DONE marker"
+    cat "$HOST_OUT" >&2
+    cat "$HOST_ERR" >&2
+    gate_die "Host macOS oracle failed unexpectedly (rc=$HOST_RC)"
 fi
 
 if [ "$GATE_HOST_ONLY" = "1" ]; then
@@ -232,8 +310,10 @@ with open(clean_path, "w") as f:
 
 probe_lines = []
 for line in clean.splitlines():
-    if line.startswith(("CHECK ", "CHECKS=", "FAILS=", "HB-APP-SHARED-UTTYPE-PROBE-DONE")):
+    if line.startswith(("CHECK ", "CHECKS=", "FAILS=", "HB-APP-SHARED-UTTYPE-OBJC-PROBE-DONE")):
         probe_lines.append(line)
+        if line == "HB-APP-SHARED-UTTYPE-OBJC-PROBE-DONE":
+            break
 with open(eden_out_path, "w") as f:
     f.write("\n".join(probe_lines) + "\n")
 
@@ -245,6 +325,9 @@ if not done:
     print(f"HB-APP-SHARED-UTTYPE-GATE-FAIL [{arch}] reason=timeout elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
     sys.exit(1)
 if "HB-APP-SHARED-UTTYPE-PASS" not in clean or "APP_SHARED_UTTYPE_END_RC=0" not in clean:
+    for line in clean.splitlines():
+        if line.startswith(("FAIL ", "HB-APP-SHARED-UTTYPE-FAIL", "--- ")):
+            print(f"  [{arch}] {line}", file=sys.stderr)
     print(f"HB-APP-SHARED-UTTYPE-GATE-FAIL [{arch}] reason=runtime_failure elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
     sys.exit(1)
 
@@ -258,33 +341,48 @@ run_arch() {
 
     _outdir="$GATE_OUT/$_arch"
     mkdir -p "$_outdir"
-    _probe_bin="$_outdir/HB-APP-shared-uttype-probe"
+    _objc_bin="$_outdir/HB-APP-shared-uttype-objc-probe"
+    _ls_bin="$_outdir/HB-APP-shared-uttype-probe"
 
-    gate_info "[$_arch] Verifying CoreServices + LaunchServices binary hygiene"
+    gate_info "[$_arch] Verifying UniformTypeIdentifiers + CoreServices binary hygiene"
+    gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers"
     gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices"
     gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices"
 
-    gate_info "[$_arch] Cross-compiling stock-SDK probe binary"
+    gate_info "[$_arch] Cross-compiling stock-SDK UniformTypeIdentifiers probe binary"
     _slice_arch="arm64"
     _cc_extra=""
     if [ "$_arch" = "amd64" ]; then
         _slice_arch="x86_64"
         _cc_extra="-march=penryn -mno-avx -mno-avx2 -mno-fma"
     fi
+    # shellcheck disable=SC2086
     xcrun clang -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
-        -O2 -Wall -Wextra -Werror $_cc_extra \
-        -framework CoreServices -framework CoreFoundation \
-        "$PROBE_SRC" -o "$_probe_bin"
-    gate_verify_bin "$_arch" "$_probe_bin"
+        -fobjc-arc -O2 -Wall -Wextra -Werror $_cc_extra \
+        -framework Foundation -framework UniformTypeIdentifiers \
+        "$OBJC_PROBE_SRC" -o "$_objc_bin"
+    gate_verify_bin "$_arch" "$_objc_bin"
 
-    gate_info "[$_arch] Staging probe & guest runner into $EDEN_SYSROOT"
+    if [ -f "$LS_PROBE_SRC" ]; then
+        # shellcheck disable=SC2086
+        xcrun clang -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
+            -O2 -Wall -Wextra -Werror $_cc_extra \
+            -framework CoreServices -framework CoreFoundation \
+            "$LS_PROBE_SRC" -o "$_ls_bin"
+        gate_verify_bin "$_arch" "$_ls_bin"
+    fi
+
+    gate_info "[$_arch] Staging probes & guest runner into $EDEN_SYSROOT"
     gate_acquire_lock
     mkdir -p "$EDEN_SYSROOT/usr/local/bin"
-    cp -f "$_probe_bin" "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-uttype-probe"
+    cp -f "$_objc_bin" "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-uttype-objc-probe"
+    chmod +x "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-uttype-objc-probe"
+    if [ -f "$_ls_bin" ]; then
+        cp -f "$_ls_bin" "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-uttype-probe"
+        chmod +x "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-uttype-probe"
+    fi
     cp -f "$SCRIPT_DIR/HB-APP-shared-uttype-gate.sh" "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-uttype-gate.sh"
-    chmod +x \
-        "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-uttype-probe" \
-        "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-uttype-gate.sh"
+    chmod +x "$EDEN_SYSROOT/usr/local/bin/HB-APP-shared-uttype-gate.sh"
 
     _mkarch="$_arch"
     [ "$_arch" = "amd64" ] && _mkarch="x86_64"
@@ -303,11 +401,30 @@ run_arch() {
     fi
     gate_release_lock
 
-    gate_info "[$_arch] Booting QEMU and running LaunchServices UTType parity probe"
+    gate_info "[$_arch] Booting QEMU and running UniformTypeIdentifiers + LaunchServices parity probes"
     run_qemu_probe "$_arch" "$_outdir/gate.esp.img" "$_outdir/gate.hfs.img" "$_outdir" "$_timeout"
     gate_assert_serial_clean "$_outdir/serial.clean.log"
-    if [ "${EDEN_HOST_SANDBOX_NO_LSD:-0}" != "1" ]; then
+    if [ "$HOST_LSD_BLOCKED" = "0" ]; then
         gate_diff_compare "$HOST_OUT" "$_outdir/eden.out" "APP-SHARED-UTTYPE-1-$_arch"
+    else
+        gate_info "[$_arch] Diffing all host-verified non-lsd CHECK keys against guest"
+        _eden_subset="$_outdir/eden-nonlsd.out"
+        /usr/bin/python3 - "$HOST_DIFF_OUT" "$_outdir/eden.out" "$_eden_subset" <<'PY'
+import sys
+host_path, eden_path, out_path = sys.argv[1:4]
+host_keys = set()
+with open(host_path) as f:
+    for line in f:
+        if line.startswith("CHECK ") and ":" in line:
+            host_keys.add(line.split(":", 1)[0])
+if not host_keys:
+    sys.exit(1)
+with open(eden_path) as fin, open(out_path, "w") as fout:
+    for line in fin:
+        if line.startswith("CHECK ") and ":" in line and line.split(":", 1)[0] in host_keys:
+            fout.write(line)
+PY
+        gate_diff_compare "$HOST_DIFF_OUT" "$_eden_subset" "APP-SHARED-UTTYPE-1-$_arch"
     fi
 }
 

@@ -7,7 +7,8 @@ HEADERS = \
 	UTDefines.h \
 	UTTagClass.h \
 	UTType.h \
-	UTCoreTypes.h
+	UTCoreTypes.h \
+	UTAdditions.h
 
 RESOURCES = Info.plist
 
