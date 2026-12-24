@@ -25,6 +25,7 @@ NSString *const AVFormatIDKey = @"AVFormatIDKey";
 @interface AVAssetReaderOutput ()
 - (BOOL)_startWithURL:(NSURL *)url timeRange:(CMTimeRange)range error:(NSError **)outError;
 - (void)_cancel;
+- (BOOL)_isEOF;
 @end
 
 @implementation AVAssetReaderOutput {
@@ -48,6 +49,7 @@ NSString *const AVFormatIDKey = @"AVFormatIDKey";
     return NO;
 }
 - (void)_cancel {}
+- (BOOL)_isEOF { return NO; }
 
 @end
 
@@ -239,6 +241,13 @@ NSString *const AVFormatIDKey = @"AVFormatIDKey";
     pthread_mutex_unlock(&_lock);
 }
 
+- (BOOL)_isEOF {
+    pthread_mutex_lock(&_lock);
+    BOOL e = _eof;
+    pthread_mutex_unlock(&_lock);
+    return e;
+}
+
 static CMTime ar_avtime_to_cmtime(int64_t ts, AVRational tb) {
     if (ts == AV_NOPTS_VALUE || tb.den <= 0) return kCMTimeInvalid;
     double sec = (double)ts * (double)tb.num / (double)tb.den;
@@ -426,7 +435,21 @@ static CMTime ar_avtime_to_cmtime(int64_t ts, AVRational tb) {
 }
 
 - (AVAsset *)asset { return _asset; }
-- (AVAssetReaderStatus)status { return _status; }
+- (AVAssetReaderStatus)status {
+    if (_status == AVAssetReaderStatusReading && _outputs.count > 0) {
+        BOOL allEOF = YES;
+        for (AVAssetReaderOutput *out in _outputs) {
+            if (![out _isEOF]) {
+                allEOF = NO;
+                break;
+            }
+        }
+        if (allEOF) {
+            _status = AVAssetReaderStatusCompleted;
+        }
+    }
+    return _status;
+}
 - (NSError *)error { return _error; }
 - (CMTimeRange)timeRange { return _timeRange; }
 - (void)setTimeRange:(CMTimeRange)timeRange { _timeRange = timeRange; }

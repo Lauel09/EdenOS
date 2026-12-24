@@ -65,4 +65,17 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
 
 @end
 
+@interface NSValue (AVFoundationExtensions)
+
++ (NSValue *)valueWithCMTime:(CMTime)time;
+@property (nonatomic, readonly) CMTime CMTimeValue;
+
++ (NSValue *)valueWithCMTimeRange:(CMTimeRange)timeRange;
+@property (nonatomic, readonly) CMTimeRange CMTimeRangeValue;
+
++ (NSValue *)valueWithCMTimeMapping:(CMTimeMapping)timeMapping;
+@property (nonatomic, readonly) CMTimeMapping CMTimeMappingValue;
+
+@end
+
 #endif /* EDEN_AVFOUNDATION_AVASSET_H */

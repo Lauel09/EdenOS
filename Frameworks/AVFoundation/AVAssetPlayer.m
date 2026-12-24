@@ -1469,3 +1469,37 @@ static CVReturn avp_display_link_cb(
 }
 
 @end
+
+@implementation NSValue (AVFoundationExtensions)
+
++ (NSValue *)valueWithCMTime:(CMTime)time {
+    return [NSValue valueWithBytes:&time objCType:@encode(CMTime)];
+}
+
+- (CMTime)CMTimeValue {
+    CMTime t = kCMTimeInvalid;
+    [self getValue:&t];
+    return t;
+}
+
++ (NSValue *)valueWithCMTimeRange:(CMTimeRange)timeRange {
+    return [NSValue valueWithBytes:&timeRange objCType:@encode(CMTimeRange)];
+}
+
+- (CMTimeRange)CMTimeRangeValue {
+    CMTimeRange r = kCMTimeRangeInvalid;
+    [self getValue:&r];
+    return r;
+}
+
++ (NSValue *)valueWithCMTimeMapping:(CMTimeMapping)timeMapping {
+    return [NSValue valueWithBytes:&timeMapping objCType:@encode(CMTimeMapping)];
+}
+
+- (CMTimeMapping)CMTimeMappingValue {
+    CMTimeMapping m = kCMTimeMappingInvalid;
+    [self getValue:&m];
+    return m;
+}
+
+@end

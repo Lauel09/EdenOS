@@ -118,7 +118,8 @@ static AVMetadataKey avm_common_key_for(id key, AVMetadataKeySpace keySpace) {
         return _identifier;
     }
     if (_keySpace && [_key isKindOfClass:[NSString class]]) {
-        return [NSString stringWithFormat:@"%@/%@", _keySpace, (NSString *)_key];
+        NSString *prefix = [_keySpace isEqualToString:AVMetadataKeySpaceCommon] ? @"common" : _keySpace;
+        return [NSString stringWithFormat:@"%@/%@", prefix, (NSString *)_key];
     }
     return nil;
 }
@@ -185,9 +186,6 @@ static AVMetadataKey avm_common_key_for(id key, AVMetadataKeySpace keySpace) {
 - (NSData *)dataValue {
     if ([_value isKindOfClass:[NSData class]]) {
         return (NSData *)_value;
-    }
-    if ([_value isKindOfClass:[NSString class]]) {
-        return [(NSString *)_value dataUsingEncoding:NSUTF8StringEncoding];
     }
     return nil;
 }
@@ -262,14 +260,31 @@ static AVMetadataKey avm_common_key_for(id key, AVMetadataKeySpace keySpace) {
 
 - (void)setKey:(id<NSObject, NSCopying>)key {
     _key = avm_copy_obj(key);
+    _identifier = nil;
 }
 
 - (void)setKeySpace:(AVMetadataKeySpace)keySpace {
     _keySpace = [keySpace copy];
+    _identifier = nil;
 }
 
 - (void)setIdentifier:(AVMetadataIdentifier)identifier {
     _identifier = [identifier copy];
+    if (!identifier) {
+        return;
+    }
+    NSRange slash = [identifier rangeOfString:@"/"];
+    if (slash.location != NSNotFound && slash.location > 0 &&
+        slash.location + 1 < identifier.length) {
+        NSString *prefix = [identifier substringToIndex:slash.location];
+        NSString *keyPart = [identifier substringFromIndex:slash.location + 1];
+        if ([prefix isEqualToString:@"common"]) {
+            _keySpace = AVMetadataKeySpaceCommon;
+        } else {
+            _keySpace = [prefix copy];
+        }
+        _key = [keyPart copy];
+    }
 }
 
 - (void)setLocale:(NSLocale *)locale {

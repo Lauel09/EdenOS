@@ -483,9 +483,13 @@ static int64_t s_photoSettingsNextID = 0;
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    AVCapturePhotoSettings *copy = [[[self class] allocWithZone:zone] initWithFormat:_format];
-    copy.flashMode = _flashMode;
-    copy.highResolutionPhotoEnabled = _highResolutionPhotoEnabled;
+    AVCapturePhotoSettings *copy = [[[self class] allocWithZone:zone] init];
+    if (copy) {
+        copy->_uniqueID = _uniqueID;
+        copy->_format = [_format copy];
+        copy->_flashMode = _flashMode;
+        copy->_highResolutionPhotoEnabled = _highResolutionPhotoEnabled;
+    }
     return copy;
 }
 

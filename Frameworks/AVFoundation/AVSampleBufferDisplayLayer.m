@@ -109,7 +109,7 @@ static void sbdl_init_recursive_mutex(pthread_mutex_t *mtx) {
 
 - (CMTimebaseRef)timebase {
     pthread_mutex_lock(&_lock);
-    CMTimebaseRef tb = _syncTimebase ?: (_controlTimebase ?: _internalTimebase);
+    CMTimebaseRef tb = _internalTimebase;
     pthread_mutex_unlock(&_lock);
     return tb;
 }
@@ -334,7 +334,7 @@ static void sbdl_init_recursive_mutex(pthread_mutex_t *mtx) {
 
 - (CMTimebaseRef)timebase {
     pthread_mutex_lock(&_lock);
-    CMTimebaseRef tb = _syncTimebase ?: _internalTimebase;
+    CMTimebaseRef tb = _internalTimebase;
     pthread_mutex_unlock(&_lock);
     return tb;
 }
@@ -647,8 +647,9 @@ static void sbdl_init_recursive_mutex(pthread_mutex_t *mtx) {
     BOOL found = [_renderers containsObject:renderer];
     if (!found) {
         pthread_mutex_unlock(&_lock);
-        [NSException raise:NSInvalidArgumentException
-                    format:@"*** -[AVSampleBufferRenderSynchronizer removeRenderer:atTime:completionHandler:] invalid renderer"];
+        if (completionHandler) {
+            completionHandler(NO);
+        }
         return;
     }
     [_renderers removeObject:renderer];
