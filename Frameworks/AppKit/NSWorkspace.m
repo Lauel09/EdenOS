@@ -550,6 +550,58 @@ static void _edenAddMatchingBundleURL(NSString *appPath,
 
 @end
 
+static BOOL _edenUniversalAccessBool(NSString *key) {
+   if (key == nil || [key length] == 0) {
+      return NO;
+   }
+   NSDictionary *domain =
+      [[NSUserDefaults standardUserDefaults] persistentDomainForName:@"com.apple.universalaccess"];
+   if (![domain isKindOfClass:[NSDictionary class]]) {
+      return NO;
+   }
+   id val = [domain objectForKey:key];
+   if ([val respondsToSelector:@selector(boolValue)]) {
+      return [val boolValue];
+   }
+   return NO;
+}
+
+@implementation NSWorkspace (NSWorkspaceAccessibilityDisplay)
+
+- (BOOL)accessibilityDisplayShouldDifferentiateWithoutColor {
+   return _edenUniversalAccessBool(@"differentiateWithoutColor");
+}
+
+- (BOOL)accessibilityDisplayShouldIncreaseContrast {
+   return _edenUniversalAccessBool(@"increaseContrast");
+}
+
+- (BOOL)accessibilityDisplayShouldReduceTransparency {
+   return _edenUniversalAccessBool(@"reduceTransparency");
+}
+
+- (BOOL)accessibilityDisplayShouldInvertColors {
+   return _edenUniversalAccessBool(@"whiteOnBlack");
+}
+
+- (BOOL)accessibilityDisplayShouldReduceMotion {
+   return _edenUniversalAccessBool(@"reduceMotion");
+}
+
+@end
+
+@implementation NSWorkspace (NSWorkspaceAccessibility)
+
+- (BOOL)isVoiceOverEnabled {
+   return _edenUniversalAccessBool(@"voiceOverOnOffKey");
+}
+
+- (BOOL)isSwitchControlEnabled {
+   return _edenUniversalAccessBool(@"switchControlOnOffKey");
+}
+
+@end
+
 @implementation NSWorkspace (CocotronAdditions)
 
 - (BOOL)isFileHiddenAtPath:(NSString*)path

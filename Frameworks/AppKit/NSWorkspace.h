@@ -137,6 +137,23 @@ APPKIT_EXPORT NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigura
 
 @end
 
+@interface NSWorkspace (NSWorkspaceAccessibilityDisplay)
+
+@property (readonly) BOOL accessibilityDisplayShouldDifferentiateWithoutColor;
+@property (readonly) BOOL accessibilityDisplayShouldIncreaseContrast;
+@property (readonly) BOOL accessibilityDisplayShouldReduceTransparency;
+@property (readonly) BOOL accessibilityDisplayShouldInvertColors;
+@property (readonly) BOOL accessibilityDisplayShouldReduceMotion;
+
+@end
+
+@interface NSWorkspace (NSWorkspaceAccessibility)
+
+@property (readonly, getter=isVoiceOverEnabled) BOOL voiceOverEnabled;
+@property (readonly, getter=isSwitchControlEnabled) BOOL switchControlEnabled;
+
+@end
+
 @interface NSWorkspace (CocotronAdditions)
 
 // Cocoa should provide a simple method for this - but it doesn't. You have to build it with Launch Services
