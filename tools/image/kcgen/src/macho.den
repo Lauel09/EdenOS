@@ -158,7 +158,7 @@ fn parse_segment(b: []u8, off: int) -> Result[Segment, Fail] {
     if math.sat_add(math.sat_mul(u64(nsects), u64(80)), u64(72)) > u64(b.len & 2147483647) {
         return Err(fail("segment sections exceed file"))
     }
-    mut secs := list()
+    mut secs := [..]Section{}
     mut soff := off + 72
     for _ in 0..int(nsects) {
         secs.push(parse_section(b, soff)?)
@@ -203,13 +203,13 @@ pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
     if int(sizeofcmds) > buf.len - 32 {
         return Err(fail("{path}: load commands exceed file"))
     }
-    mut m := MachO{path: "", data: list(), filetype: filetype,
+    mut m := MachO{path: "", data: [..]u8{}, filetype: filetype,
         ncmds: ncmds, sizeofcmds: sizeofcmds,
-        hdr_size: 32 + int(sizeofcmds), segments: list(),
-        symbols: list(), sections_flat: list(),
+        hdr_size: 32 + int(sizeofcmds), segments: [..]Segment{},
+        symbols: [..]Symbol{}, sections_flat: [..]Section{},
         symoff: 0, nsyms: 0, stroff: 0, strsize: 0, has_symtab: false,
         extreloff: 0, nextrel: 0, locreloff: 0, nlocrel: 0,
-        has_dysymtab: false, has_split_info: false, cmd_offsets: list()}
+        has_dysymtab: false, has_split_info: false, cmd_offsets: [..]CmdOff{}}
     if ncmds > u32(2147483647) {
         return Err(fail("{path}: bad load command"))
     }
@@ -260,7 +260,7 @@ pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
     m.path = path.clone()
     m.data = own buf
     m.symbols = read_symbols(m)?
-    mut flat := list()
+    mut flat := [..]Section{}
     for si in 0..m.segments.len {
         if si < 0 || si >= m.segments.len {
             continue
@@ -281,7 +281,7 @@ fn copy_section(s: Section) -> Section {
 }
 
 fn read_symbols(m: MachO) -> Result[[..]Symbol, Fail] {
-    mut out := list()
+    mut out := [..]Symbol{}
     if !m.has_symtab {
         return out
     }
@@ -367,7 +367,7 @@ fn symbol_by_name(m: MachO, name: string) -> Option[int] {
 }
 
 fn globals(m: MachO) -> [..]int {
-    mut out := list()
+    mut out := [..]int{}
     for i in 0..m.symbols.len {
         if symbol_external_defined(m.symbols[i]) && m.symbols[i].name.len > 0 {
             out.push(i)
@@ -377,8 +377,8 @@ fn globals(m: MachO) -> [..]int {
 }
 
 fn relocs(m: MachO) -> Result[Relocs, Fail] {
-    mut ext := list()
-    mut loc := list()
+    mut ext := [..]Reloc{}
+    mut loc := [..]Reloc{}
     if !m.has_dysymtab {
         return Relocs{ext: own ext, loc: own loc}
     }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # build-swift-foundation-overlay.sh: Reproducible dual-arch (arm64 + amd64) builder/stager for
 # EdenOS libswiftFoundation.dylib + FoundationEssentials.swiftmodule/.swiftinterface
-# built directly from in-tree Apache-2.0 swift-foundation + P7/P8 ObjC bridges.
+# built directly from swift-foundation + in-tree Libraries/SwiftOverlays/Foundation/ bridges.
 #
 # Usage:
 #   tools/build-swift-foundation-overlay.sh [--arch arm64|amd64|both]
@@ -48,12 +48,43 @@ SDK="${SDK:-$(eden_find_sdk)}"
 SRC_DIR="$ROOT/Libraries/SwiftOverlays/Foundation"
 ALIAS_LIST="$SRC_DIR/swift-foundation-aliases.txt"
 SWIFT_SRC="$BUILD/swift-src"
-SF_SRC="$SWIFT_SRC/swift-foundation/Sources"
+
+SWIFT_FOUNDATION_TAG="${EDEN_SWIFT_FOUNDATION_TAG:-swift-6.2-RELEASE}"
+SWIFT_FOUNDATION_URL="${EDEN_SWIFT_FOUNDATION_URL:-https://github.com/swiftlang/swift-foundation.git}"
+
+if [ -n "${EDEN_SWIFT_FOUNDATION_SRC:-}" ] && [ -d "${EDEN_SWIFT_FOUNDATION_SRC}/Sources/FoundationEssentials" ]; then
+    SF_ROOT="$EDEN_SWIFT_FOUNDATION_SRC"
+elif [ -d "$SWIFT_SRC/swift-foundation/Sources/FoundationEssentials" ]; then
+    SF_ROOT="$SWIFT_SRC/swift-foundation"
+elif [ -d "$ROOT/Libraries/swift-foundation/Sources/FoundationEssentials" ]; then
+    SF_ROOT="$ROOT/Libraries/swift-foundation"
+else
+    SF_ROOT="$SWIFT_SRC/swift-foundation"
+    if [ "${EDEN_OFFLINE:-0}" = "1" ]; then
+        echo "FAIL: missing $SF_ROOT/Sources/FoundationEssentials (EDEN_OFFLINE=1)" >&2
+        exit 1
+    fi
+    command -v git >/dev/null 2>&1 || { echo "FAIL: git not found to clone swift-foundation" >&2; exit 1; }
+    mkdir -p "$SWIFT_SRC"
+    echo "==> [build-swift-foundation-overlay] Cloning swift-foundation ($SWIFT_FOUNDATION_TAG) into $SF_ROOT"
+    git clone --depth 1 --branch "$SWIFT_FOUNDATION_TAG" "$SWIFT_FOUNDATION_URL" "$SF_ROOT"
+fi
+SF_SRC="$SF_ROOT/Sources"
 
 [ -d "$SF_SRC/FoundationEssentials" ] || { echo "FAIL: missing $SF_SRC/FoundationEssentials" >&2; exit 1; }
 [ -f "$ALIAS_LIST" ] || { echo "FAIL: missing $ALIAS_LIST" >&2; exit 1; }
+for _req_in_tree in \
+    EdenFoundationBridge.swift \
+    EdenFoundationBridgeExtra.swift \
+    FoundationBridgeObjC.m \
+    overlay_markers.c \
+    foundation_force_load.c
+do
+    [ -f "$SRC_DIR/$_req_in_tree" ] || { echo "FAIL: missing in-tree source $SRC_DIR/$_req_in_tree" >&2; exit 1; }
+done
 
 acquire_lock() {
+    mkdir -p "$(dirname "$LOCK")"
     local i=0
     while ! mkdir "$LOCK" 2>/dev/null; do
         i=$((i + 1))
@@ -104,6 +135,73 @@ verify_dylib() {
     got_id=$(otool -D "$dylib" | tail -n +2 | head -n 1)
     [ "$got_id" = "$expected_id" ] || { echo "FAIL: $dylib id=$got_id != $expected_id" >&2; exit 1; }
     sh "$ROOT/tools/fleet/verify-bin.sh" "$verify_arch" "$dylib"
+}
+
+generate_fe_rsp() {
+    local fe_root="$1"
+    local objdir="$2"
+    local swift_sys="$3"
+    local out_rsp="$4"
+
+    local codable_src="$fe_root/Codable.swift"
+    local codable_out="$objdir/Codable_nocombine.swift"
+    [ -f "$codable_src" ] || { echo "FAIL: missing $codable_src" >&2; exit 1; }
+    sed 's/^#if canImport(Combine)/#if false \/\/ canImport(Combine) disabled for EdenOS/' \
+        "$codable_src" > "$codable_out"
+
+    local use_regex_override=0
+    if ! nm -gU "$swift_sys/libswift_StringProcessing.dylib" 2>/dev/null | grep -qF '_$s17_StringProcessing21RegexWordBoundaryKindV6simpleACvgZ'; then
+        use_regex_override=1
+        cat > "$objdir/RegexPatternCache.swift" << 'REGEX_EOF'
+struct RegexPatternCache: @unchecked Sendable {
+    private struct Key : Sendable, Hashable {
+        var pattern: String
+        var caseInsensitive: Bool
+    }
+    private let _lock: LockedState<[Key: Regex<AnyRegexOutput>]>
+    static let cache = RegexPatternCache()
+    fileprivate init() {
+        _lock = LockedState(initialState: .init())
+    }
+    func regex(for pattern: String, caseInsensitive: Bool) throws -> Regex<AnyRegexOutput>? {
+        let key = Key(pattern: pattern, caseInsensitive: caseInsensitive)
+        return try _lock.withLock { cache in
+            if let cached = cache[key] {
+                return cached
+            }
+            let effective = caseInsensitive ? "(?i)" + pattern : pattern
+            let r = try Regex(effective)
+            cache[key] = r
+            return r
+        }
+    }
+}
+REGEX_EOF
+    fi
+
+    : > "$out_rsp"
+    find "$fe_root" -type f -name '*.swift' | LC_ALL=C sort | while IFS= read -r f; do
+        rel="${f#"$fe_root"/}"
+        case "$rel" in
+            Predicate/*) continue ;;
+            AttributedString/Collection\ Stdlib\ Defaults.swift) ;;
+            AttributedString/*) continue ;;
+            URL/URLTemplate*.swift) continue ;;
+            WASILibc+Extensions.swift|WinSDK+Extensions.swift) continue ;;
+            Codable.swift)
+                printf '"%s"\n' "$codable_out" >> "$out_rsp"
+                continue
+                ;;
+            String/RegexPatternCache.swift)
+                if [ "$use_regex_override" -eq 1 ]; then
+                    printf '"%s"\n' "$objdir/RegexPatternCache.swift" >> "$out_rsp"
+                    continue
+                fi
+                ;;
+        esac
+        printf '"%s"\n' "$f" >> "$out_rsp"
+    done
+    printf '"%s"\n' "$SRC_DIR/EdenFoundationBridge.swift" >> "$out_rsp"
 }
 
 relink_foundation_framework() {
@@ -251,25 +349,23 @@ EOF
 
 build_arch() {
     local arch="$1"
-    local slice_arch target sysroot objdir fdn_dir cc_extra swift_extra
+    local slice_arch target sysroot objdir cc_extra swift_extra
 
     if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ]; then
         sysroot="$EDEN_SYSROOT"
     else
         sysroot="$BUILD/sysroot-$arch"
     fi
-    objdir="$BUILD/obj-swift-foundation-$arch"
+    objdir="$BUILD/obj-$arch/swift-foundation"
 
     if [ "$arch" = "arm64" ]; then
         slice_arch="arm64"
         target="arm64-apple-macos15.0"
-        fdn_dir="$SWIFT_SRC/build-foundation-arm64"
         cc_extra=""
         swift_extra=""
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"
-        fdn_dir="$SWIFT_SRC/build-overlays-x86_64"
         cc_extra="-march=penryn -mno-avx -mno-avx2 -mno-fma"
         swift_extra="-Xcc -march=penryn -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
     fi
@@ -277,7 +373,6 @@ build_arch() {
     local swift_sys="$sysroot/usr/lib/swift"
     local eden_fdn_fw="$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
     [ -d "$swift_sys" ] || { echo "FAIL: missing $swift_sys" >&2; exit 1; }
-    [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw" >&2; exit 1; }
     for _req_swift_lib in \
         libswiftCore.dylib \
         libswiftDarwin.dylib \
@@ -286,13 +381,13 @@ build_arch() {
         libswift_StringProcessing.dylib \
         libswiftObjectiveC.dylib
     do
-        [ -f "$swift_sys/$_req_swift_lib" ] || { echo "FAIL: [$arch] missing $swift_sys/$_req_swift_lib" >&2; exit 1; }
+        [ -f "$swift_sys/$_req_swift_lib" ] || { echo "FAIL: [$arch] missing $swift_sys/$_req_swift_lib (run tools/build-swift-overlays.sh --base-only --arch $arch first)" >&2; exit 1; }
     done
 
     mkdir -p "$objdir"
     echo "==> [build-swift-foundation-overlay][$arch] Building FoundationEssentials + ObjC bridges ($target)"
 
-    # 1. Build _FoundationCShims directly from in-tree swift-foundation
+    # 1. Build _FoundationCShims + in-tree C/ObjC shims directly into $objdir
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -I"$SF_SRC/_FoundationCShims/include" \
         -c "$SF_SRC/_FoundationCShims/platform_shims.c" -o "$objdir/shim_platform_shims.o"
@@ -302,170 +397,14 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -I"$SF_SRC/_FoundationCShims/include" \
         -c "$SF_SRC/_FoundationCShims/uuid.c" -o "$objdir/shim_uuid.o"
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -fno-objc-arc -c "$SRC_DIR/FoundationBridgeObjC.m" -o "$objdir/FoundationBridgeObjC.o"
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/overlay_markers.c" -o "$objdir/overlay_markers.o"
 
-    # 2. Compile FoundationEssentials from in-tree swift-foundation with library evolution
-    local fe_rsp="$SWIFT_SRC/build-overlays-x86_64/fe_files.rsp"
-    [ -f "$fe_rsp" ] || { echo "FAIL: missing $fe_rsp" >&2; exit 1; }
-
-    # If the target sysroot's libswift_StringProcessing.dylib lacks RegexWordBoundaryKind.simple
-    # (as on arm64), substitute an out-of-tree RegexPatternCache.swift that avoids calling
-    # wordBoundaryKind(.simple) / ignoresCase() while leaving swift-foundation untouched.
-    # Also substitute EdenFoundationBridge.swift so CharacterSet.contains(_:) delegates
-    # non-whitespace/newline handles to eden_charset_contains_scalar in EdenFoundationBridgeP7ObjC.m.
-    # Rewrite any stale absolute swift-src prefix in fe_files.rsp to the current $SWIFT_SRC
-    # so a relocated build tree or fresh clone compiles cleanly.
-    sed "s|^\"[^\"]*/swift-src/|\"$SWIFT_SRC/|" "$fe_rsp" > "$objdir/fe_files.rsp"
+    # 2. Generate fe_files.rsp dynamically from swift-foundation and compile FoundationEssentials.o
     local use_fe_rsp="$objdir/fe_files.rsp"
-    if ! nm -gU "$swift_sys/libswift_StringProcessing.dylib" 2>/dev/null | grep -qF '_$s17_StringProcessing21RegexWordBoundaryKindV6simpleACvgZ'; then
-        cat > "$objdir/RegexPatternCache.swift" << 'REGEX_EOF'
-struct RegexPatternCache: @unchecked Sendable {
-    private struct Key : Sendable, Hashable {
-        var pattern: String
-        var caseInsensitive: Bool
-    }
-    private let _lock: LockedState<[Key: Regex<AnyRegexOutput>]>
-    static let cache = RegexPatternCache()
-    fileprivate init() {
-        _lock = LockedState(initialState: .init())
-    }
-    func regex(for pattern: String, caseInsensitive: Bool) throws -> Regex<AnyRegexOutput>? {
-        let key = Key(pattern: pattern, caseInsensitive: caseInsensitive)
-        return try _lock.withLock { cache in
-            if let cached = cache[key] {
-                return cached
-            }
-            let effective = caseInsensitive ? "(?i)" + pattern : pattern
-            let r = try Regex(effective)
-            cache[key] = r
-            return r
-        }
-    }
-}
-REGEX_EOF
-        sed "s|.*/RegexPatternCache\.swift|$objdir/RegexPatternCache.swift|" "$use_fe_rsp" > "$use_fe_rsp.tmp"
-        mv -f "$use_fe_rsp.tmp" "$use_fe_rsp"
-    fi
-    if [ -f "$SWIFT_SRC/overlay-src/EdenFoundationBridge.swift" ]; then
-        cat > "$objdir/EdenFoundationBridge.swift" << 'BRIDGE_EOF'
-import Darwin
-
-@_silgen_name("eden_nsstring_from_utf8")
-internal func _eden_nsstring_from_utf8(_ utf8: UnsafePointer<UInt8>, _ len: Int) -> AnyObject
-
-@_silgen_name("eden_nsstring_utf8_bytes")
-internal func _eden_nsstring_utf8_bytes(_ str: AnyObject, _ outLen: UnsafeMutablePointer<Int>) -> UnsafePointer<CChar>
-
-@_silgen_name("eden_nsurl_from_file_path")
-internal func _eden_nsurl_from_file_path(_ utf8: UnsafePointer<UInt8>, _ len: Int, _ isDir: Int32) -> AnyObject
-
-@_silgen_name("eden_nserror_code")
-internal func _eden_nserror_code(_ err: AnyObject) -> Int
-
-@_silgen_name("eden_nserror_domain")
-internal func _eden_nserror_domain(_ err: AnyObject) -> AnyObject?
-
-@_silgen_name("eden_charset_contains_scalar")
-internal func _eden_charset_contains_scalar(_ handle: Int, _ scalar: UInt32) -> Int32
-
-public struct CharacterSet: Equatable, Hashable, Sendable {
-    internal let _kind: Int
-    internal init(_kind: Int) { self._kind = _kind }
-    public static var whitespaces: CharacterSet { CharacterSet(_kind: 1) }
-    public static var newlines: CharacterSet { CharacterSet(_kind: 2) }
-    public static var whitespacesAndNewlines: CharacterSet { CharacterSet(_kind: 3) }
-    public func contains(_ scalar: Unicode.Scalar) -> Bool {
-        let v = scalar.value
-        let isWS = (v == 0x20 || v == 0x09 || v == 0x0B || v == 0x0C)
-        let isNL = (v == 0x0A || v == 0x0D || v == 0x85 || v == 0x2028 || v == 0x2029)
-        switch _kind {
-        case 1: return isWS
-        case 2: return isNL
-        case 3: return isWS || isNL
-        default: return _eden_charset_contains_scalar(_kind, v) != 0
-        }
-    }
-}
-
-extension String {
-    public func trimmingCharacters(in set: CharacterSet) -> String {
-        var scalars = Array(self.unicodeScalars)
-        while let first = scalars.first, set.contains(first) { scalars.removeFirst() }
-        while let last = scalars.last, set.contains(last) { scalars.removeLast() }
-        return String(String.UnicodeScalarView(scalars))
-    }
-}
-
-public struct _EdenBridgedNSError: Error, CustomStringConvertible {
-    public let domain: String
-    public let code: Int
-    public var description: String { "\(domain)(\(code))" }
-}
-
-@_silgen_name("$s10Foundation22_convertNSErrorToErrorys0E0_pSo0C0CSgF")
-public func _eden_convertNSErrorToError(_ error: AnyObject?) -> Error {
-    guard let err = error else { return _EdenBridgedNSError(domain: "NSCocoaErrorDomain", code: 0) }
-    let code = _eden_nserror_code(err)
-    var domain = "NSCocoaErrorDomain"
-    if let domObj = _eden_nserror_domain(err) {
-        var len = 0
-        let cstr = _eden_nsstring_utf8_bytes(domObj, &len)
-        domain = String(cString: cstr)
-    }
-    return _EdenBridgedNSError(domain: domain, code: code)
-}
-
-extension URL {
-    @_silgen_name("$s10Foundation3URLV19_bridgeToObjectiveCSo5NSURLCyF")
-    public func _eden_url_bridgeToObjectiveC() -> AnyObject {
-        let p = self.path
-        return p.utf8.withContiguousStorageIfAvailable { buf in
-            _eden_nsurl_from_file_path(buf.baseAddress!, buf.count, self.hasDirectoryPath ? 1 : 0)
-        } ?? {
-            let bytes = Array(p.utf8)
-            return bytes.withUnsafeBufferPointer { buf in
-                _eden_nsurl_from_file_path(buf.baseAddress!, buf.count, self.hasDirectoryPath ? 1 : 0)
-            }
-        }()
-    }
-}
-
-// String._bridgeToObjectiveC() -> NSString
-@_silgen_name("$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF")
-public func _eden_string_bridgeToObjectiveC(_ s: String) -> AnyObject {
-    let bytes = Array(s.utf8)
-    if bytes.isEmpty {
-        var zero: UInt8 = 0
-        return _eden_nsstring_from_utf8(&zero, 0)
-    }
-    return bytes.withUnsafeBufferPointer { buf in
-        _eden_nsstring_from_utf8(buf.baseAddress!, buf.count)
-    }
-}
-
-// String._unconditionallyBridgeFromObjectiveC(_ source: NSString?) -> String
-@_silgen_name("$sSS10FoundationE36_unconditionallyBridgeFromObjectiveCySSSo8NSStringCSgFZ")
-public func _eden_string_unconditionallyBridgeFromObjectiveC(_ source: AnyObject?) -> String {
-    guard let obj = source else { return "" }
-    var len = 0
-    let cstr = _eden_nsstring_utf8_bytes(obj, &len)
-    return String(cString: cstr)
-}
-
-extension Data {
-    @_silgen_name("$s10Foundation4DataV10contentsOf7optionsAcA3URLVh_So20NSDataReadingOptionsVtKcfC")
-    public init(_eden_contentsOf url: borrowing URL, options: UInt) throws {
-        try self.init(contentsOf: url, options: Data.ReadingOptions(rawValue: options))
-    }
-
-    @_silgen_name("$s10Foundation4DataV5write2to7optionsyAA3URLV_So20NSDataWritingOptionsVtKF")
-    public func _eden_write(to url: borrowing URL, options: UInt) throws {
-        try self.write(to: url, options: Data.WritingOptions(rawValue: options))
-    }
-}
-BRIDGE_EOF
-        sed "s|.*/EdenFoundationBridge\.swift|$objdir/EdenFoundationBridge.swift|" "$use_fe_rsp" > "$use_fe_rsp.tmp"
-        mv -f "$use_fe_rsp.tmp" "$use_fe_rsp"
-    fi
+    generate_fe_rsp "$SF_SRC/FoundationEssentials" "$objdir" "$swift_sys" "$use_fe_rsp"
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -whole-module-optimization -parse-as-library -enable-library-evolution \
         -target "$target" -sdk "$SDK" $swift_extra \
@@ -495,7 +434,7 @@ BRIDGE_EOF
         -emit-package-module-interface-path "$objdir/FoundationEssentials.package.swiftinterface" \
         @"$use_fe_rsp"
 
-    # 3. Build P7/P8 ObjC + Swift Foundation bridges
+    # 3. Build in-tree P7/P8 ObjC + Swift Foundation bridges
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -fno-objc-arc -c "$SRC_DIR/EdenFoundationBridgeP7ObjC.m" -o "$objdir/EdenFoundationBridgeP7ObjC.o"
 
@@ -511,24 +450,28 @@ BRIDGE_EOF
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
+        -I "$objdir" \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/EdenFoundationCharacterSetErrorP7.swift" -o "$objdir/EdenFoundationCharacterSetErrorP7.o"
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
+        -I "$objdir" \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/EdenFoundationIndexSetP7.swift" -o "$objdir/EdenFoundationIndexSetP7.o"
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
+        -I "$objdir" \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c "$SRC_DIR/EdenFoundationAsyncWSP8.swift" -o "$objdir/EdenFoundationAsyncWSP8.o"
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
+        -I "$objdir" \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c -primary-file "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
@@ -538,6 +481,7 @@ BRIDGE_EOF
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
+        -I "$objdir" \
         -I "$swift_sys" \
         -target "$target" -sdk "$SDK" $swift_extra \
         -c -primary-file "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \
@@ -548,6 +492,7 @@ BRIDGE_EOF
     local combine_mod="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Modules"
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
+        -I "$objdir" \
         -I "$swift_sys" \
         -I "$combine_mod" \
         -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
@@ -560,6 +505,7 @@ BRIDGE_EOF
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
+        -I "$objdir" \
         -I "$swift_sys" \
         -I "$combine_mod" \
         -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
@@ -573,6 +519,7 @@ BRIDGE_EOF
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
+        -I "$objdir" \
         -I "$swift_sys" \
         -I "$combine_mod" \
         -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
@@ -587,6 +534,7 @@ BRIDGE_EOF
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
         -module-name Foundation -import-underlying-module \
+        -I "$objdir" \
         -I "$swift_sys" \
         -I "$combine_mod" \
         -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
@@ -600,16 +548,10 @@ BRIDGE_EOF
         "$SRC_DIR/EdenFoundationOverlayP7.swift" \
         -o "$objdir/EdenFoundationCotEditor6P8.o"
 
-    local fdn_extra_objs=""
-    if [ -f "$SWIFT_SRC/overlay-src/EdenFoundationBridgeExtra.swift" ]; then
-        "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
-            -module-name EdenFoundationBridgeExtra \
-            -target "$target" -sdk "$SDK" $swift_extra \
-            -c "$SWIFT_SRC/overlay-src/EdenFoundationBridgeExtra.swift" -o "$objdir/EdenFoundationBridgeExtra.o"
-        fdn_extra_objs="$objdir/EdenFoundationBridgeExtra.o"
-    elif [ -f "$fdn_dir/EdenFoundationBridgeExtra.o" ]; then
-        fdn_extra_objs="$fdn_dir/EdenFoundationBridgeExtra.o"
-    fi
+    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
+        -module-name EdenFoundationBridgeExtra \
+        -target "$target" -sdk "$SDK" $swift_extra \
+        -c "$SRC_DIR/EdenFoundationBridgeExtra.swift" -o "$objdir/EdenFoundationBridgeExtra.o"
 
     # 4. Archive Swift Foundation payload, relink Foundation.framework, and build thin libswiftFoundation.dylib
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
@@ -618,12 +560,12 @@ BRIDGE_EOF
     local payload_archive="$objdir/libswiftFoundationPayload.a"
     libtool -static -o "$payload_archive" \
         "$objdir/FoundationEssentials.o" \
-        $fdn_extra_objs \
-        "$fdn_dir/FoundationBridgeObjC.o" \
+        "$objdir/EdenFoundationBridgeExtra.o" \
+        "$objdir/FoundationBridgeObjC.o" \
         "$objdir/shim_platform_shims.o" \
         "$objdir/shim_string_shims.o" \
         "$objdir/shim_uuid.o" \
-        "$fdn_dir/overlay_markers.o" \
+        "$objdir/overlay_markers.o" \
         "$objdir/EdenFoundationBridgeP7ObjC.o" \
         "$objdir/EdenFoundationOverlayP7.o" \
         "$objdir/EdenFoundationURLDataBridgeP7.o" \
@@ -639,6 +581,7 @@ BRIDGE_EOF
 
     relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
 
+    [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw after relink" >&2; exit 1; }
     verify_dylib "$eden_fdn_fw" "$slice_arch" "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
     if otool -L "$eden_fdn_fw" | tail -n +2 | grep -qE "libswiftFoundation\.dylib|libswiftDispatch\.dylib"; then
         echo "FAIL: [$arch] circular dependency in Foundation.framework:" >&2
@@ -807,6 +750,10 @@ BRIDGE_EOF
             missing=1
         fi
     done < "$ALIAS_LIST"
+    if ! nm -gU "$swift_sys/libswiftFoundation.dylib" | grep -qF " __swift_FORCE_LOAD_\$_swiftFoundation"; then
+        echo "FAIL: [$arch] libswiftFoundation.dylib missing force-load marker" >&2
+        missing=1
+    fi
     if ! otool -l "$swift_sys/libswiftFoundation.dylib" | awk '/cmd LC_REEXPORT_DYLIB/{f=1} f && /name \/System\/Library\/Frameworks\/Foundation\.framework\/Versions\/C\/Foundation/{found=1; exit} END{exit !found}'; then
         echo "FAIL: [$arch] libswiftFoundation.dylib missing LC_REEXPORT_DYLIB to Foundation.framework" >&2
         missing=1

@@ -437,20 +437,6 @@ pub fn unescape(raw: []u8) -> Result[string, Error] {
 }
 
 // Fast byte-slice equality helper.
-fn bytes_eq(a: []u8, b: []u8) -> bool {
-    if a.len != b.len {
-        return false
-    }
-    mut i := 0
-    for i < a.len {
-        if a[i] != b[i] {
-            return false
-        }
-        i += 1
-    }
-    return true
-}
-
 // Zero-allocation equality between an already-validated JSON-escaped raw string and an unescaped expected.
 fn unescaped_bytes_eq(raw: []u8, expected: []u8) -> bool {
     mut i := 0
