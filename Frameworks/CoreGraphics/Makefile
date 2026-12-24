@@ -141,8 +141,13 @@ copy-headers:
 .if ${_CG_HAVE_SWIFT} == 1
 ${_CG_SWIFT_OBJ}: ${.CURDIR}/CoreGraphicsSwift.swift
 	unset SDKROOT; \
-	EDEN_ROOT="${ROOT_SOURCE_DIR}" BUILD_ROOT="${ROOT_BINARY_DIR}"; \
-	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
+	ROOT="${ROOT_SOURCE_DIR:U${SRCTOP:U${.CURDIR:H:H}}}"; \
+	[ -n "$$ROOT" ] || ROOT="${.CURDIR:H:H}"; \
+	EDEN_ROOT="$$ROOT"; \
+	BUILD_ROOT="${ROOT_BINARY_DIR:U${BUILD_ROOT:U${SYSROOT_DIR:U:H}}}"; \
+	[ -n "$$BUILD_ROOT" ] || BUILD_ROOT="$$(CDPATH= cd -- "$$ROOT/.." && pwd -P)/build"; \
+	export ROOT EDEN_ROOT BUILD_ROOT; \
+	. "$$ROOT/tools/lib/toolchain-env.sh"; \
 	eden_toolchain_init "${TARGET_ARCH:Uarm64}"; \
 	_sdk="$$(PATH="/usr/bin:$$PATH" eden_find_sdk)"; _swiftc="$$(PATH="/usr/bin:$$PATH" eden_find_swiftc)"; \
 	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \

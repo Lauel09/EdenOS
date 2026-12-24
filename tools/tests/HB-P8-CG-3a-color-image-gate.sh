@@ -33,46 +33,23 @@ build_arch() {
     _sdk="$EDEN_SDK"
     if [ "$_arch" = "arm64" ]; then
         _ta="arm64"
-        _obj="$BUILD/out/arm64-obj"
+        _preset="arm64"
         [ -d "$_sdk" ] || _sdk="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        _ep=""
         _extra_cflags="-Wno-incompatible-sysroot"
     else
         _ta="x86_64"
-        _obj="$BUILD/out/amd64-obj"
-        _sdk="$ROOT/out/amd64-sdk"
-        _ep="$ROOT/out/amd64-bringup/bin"
+        _preset="x86_64"
         _extra_cflags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c -Wno-incompatible-sysroot"
     fi
 
     if [ "${SKIP_FW_BUILD:-0}" != "1" ]; then
-        echo "=== [$_arch] Building Onyx2D and CoreGraphics ==="
-        (
-            [ -n "$_ep" ] && [ -d "$_ep" ] && export PATH="$_ep:$PATH"
-            export PATH="$TC/usr/bin:$PATH"
-            export MAKEOBJDIRPREFIX="$_obj" MAKESYSPATH="$ROOT/BSD/share/mk"
-            export SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" TARGET_ARCH="$_ta"
-            export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
-            export CFLAGS="$_extra_cflags"
-            unset MACOSX_DEPLOYMENT_TARGET
-
-            if [ "$_arch" = "arm64" ]; then
-                VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT_MACOSX RAVYN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
-                set --; export SUBDIR=""
-                for v in $VARS; do val=$(cd "$ROOT" && env -u SUBDIR bmake -V "$v" 2>/dev/null || true); [ -n "$val" ] && set -- "$@" "$v=$val"; done
-                unset SUBDIR
-                set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" MAKEOBJDIRPREFIX="$_obj" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
-                bmake -C "$ROOT/Frameworks/Onyx2D" "$@" -j4 all
-                bmake -C "$ROOT/Frameworks/Onyx2D" "$@" fmwk-install-hook
-                bmake -C "$ROOT/Frameworks/CoreGraphics" "$@" -j4 all
-                bmake -C "$ROOT/Frameworks/CoreGraphics" "$@" fmwk-install-hook
-            else
-                bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
-                    MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 -j4 TOP_SUBDIR="Frameworks/Onyx2D" all
-                bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
-                    MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 -j4 TOP_SUBDIR="Frameworks/CoreGraphics" all
-            fi
-        )
+        echo "=== [$_arch] Building Onyx2D and CoreGraphics via cmake preset $_preset ==="
+        gate_acquire_lock
+        (cd "$ROOT" && cmake --build --preset "$_preset" --target Onyx2D CoreGraphics) || {
+            gate_release_lock
+            gate_die "Onyx2D/CoreGraphics build failed for $_arch (preset=$_preset)"
+        }
+        gate_release_lock
     fi
 
     echo "=== [$_arch] Building P8-CG-3a probe ==="
@@ -94,8 +71,10 @@ build_arch() {
     chmod 755 "$_sys/usr/local/bin/HB-P8-CG-3a-color-image-probe"
 
     echo "=== [$_arch] Binary & AVX hygiene check ==="
+    _o2="$_sys/System/Library/Frameworks/Onyx2D.framework/Versions/A/Onyx2D"
     _cg="$_sys/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
     _probe="$_sys/usr/local/bin/HB-P8-CG-3a-color-image-probe"
+    gate_verify_bin "$_arch" "$_o2"
     gate_verify_bin "$_arch" "$_cg"
     gate_verify_bin "$_arch" "$_probe"
 }

@@ -6,91 +6,85 @@
 # zero-leak tight alpha-only separable Gaussian shadow blur).
 #
 # Usage:
-#   sh tools/tests/HB-P8-CG-2-blend-shadow-gate.sh [--arch arm64|amd64|both]
+#   sh tools/tests/HB-P8-CG-2-blend-shadow-gate.sh [--arch arm64|amd64|both] [--host-only]
 set -eu
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
-ARCH_MODE="both"
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        --arch) ARCH_MODE="$2"; shift 2 ;;
-        --arch=*) ARCH_MODE="${1#--arch=}"; shift ;;
-        *) echo "Usage: $0 [--arch arm64|amd64|both]" >&2; exit 2 ;;
-    esac
-done
+. "$(dirname -- "$0")/lib/gate-common.sh"
+gate_init "P8-CG-2-blend-simd" "$@"
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
-BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
-export CCACHE_DIR="$BUILD/ccache"
-TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
-[ -x "$TC/usr/bin/clang" ] || TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
-LOCK="$COORD/buildlock"
-OUT_BASE="${GATE_OUT:-/tmp/HB-P8-cg2}"
+ROOT="$GATE_ROOT"
+BUILD="$GATE_BUILD"
+TC="$GATE_TC"
+OUT_BASE="$GATE_OUT"
 REF_DIR="$OUT_BASE/host-ref"
-mkdir -p "$OUT_BASE" "$REF_DIR" "$COORD"
-
-acquire_lock() {
-    until mkdir "$LOCK" 2>/dev/null; do
-        _o=$(awk '{print $2; exit}' "$LOCK/owner" 2>/dev/null || true)
-        [ -n "$_o" ] && ! kill -0 "$_o" 2>/dev/null && { rm -rf "$LOCK"; continue; }
-        sleep 2
-    done
-    printf 'HB-P8-cg2 %s %s\n' "$$" "$(date)" > "$LOCK/owner"
-    trap 'rm -rf "$LOCK"' EXIT
-}
-release_lock() { rm -rf "$LOCK"; trap - EXIT; }
+mkdir -p "$OUT_BASE" "$REF_DIR"
 
 echo "=== [host] Running macOS Apple CoreGraphics reference probe ==="
 /usr/bin/clang -O2 -Wall -Wno-deprecated-declarations -Wno-enum-conversion \
     -framework Foundation -framework CoreGraphics \
     -o "$OUT_BASE/host-probe" \
     "$ROOT/tools/tests/HB-P8-CG-2-blend-shadow-probe.m"
-"$OUT_BASE/host-probe" --gen-ref "$REF_DIR" | tee "$ROOT/tools/tests/HB-P8-CG-2-host-ref.txt"
+"$OUT_BASE/host-probe" --gen-ref "$REF_DIR" | tee "$OUT_BASE/host-ref.txt"
+
+find_qemu() {
+    _bin="$1"
+    if command -v "$_bin" >/dev/null 2>&1; then
+        command -v "$_bin"
+        return 0
+    fi
+    _brew_prefix=""
+    if command -v brew >/dev/null 2>&1; then
+        _brew_prefix=$(brew --prefix 2>/dev/null || true)
+    fi
+    for _dir in ${_brew_prefix:+"$_brew_prefix/bin"} /usr/local/bin /usr/bin; do
+        if [ -x "$_dir/$_bin" ]; then
+            echo "$_dir/$_bin"
+            return 0
+        fi
+    done
+    gate_die "QEMU binary not found: $_bin"
+}
+
+find_edk2() {
+    _fd="$1"
+    _brew_prefix=""
+    if command -v brew >/dev/null 2>&1; then
+        _brew_prefix=$(brew --prefix 2>/dev/null || true)
+    fi
+    for _dir in ${_brew_prefix:+"$_brew_prefix/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
+        if [ -f "$_dir/$_fd" ]; then
+            echo "$_dir/$_fd"
+            return 0
+        fi
+    done
+    gate_die "EDK2 firmware not found: $_fd"
+}
 
 build_arch() {
     _arch="$1"
+    gate_arch_vars "$_arch"
+    _tr="$EDEN_TRIPLE"
+    _sys="$EDEN_SYSROOT"
+    _sdk="$EDEN_SDK"
     if [ "$_arch" = "arm64" ]; then
-        _ta="arm64"; _tr="aarch64-apple-darwin"; _lipo_want="arm64"
-        _sys="$BUILD/sysroot-arm64"; _obj="$BUILD/out/arm64-obj"
-        _sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"; _ep=""
+        _ta="arm64"
+        _preset="arm64"
         [ -d "$_sdk" ] || _sdk="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
         _extra_cflags="-Wno-incompatible-sysroot"
     else
-        _ta="x86_64"; _tr="x86_64-apple-darwin"; _lipo_want="x86_64"
-        _sys="$BUILD/sysroot-amd64"; _obj="$BUILD/out/amd64-obj"
-        _sdk="$ROOT/out/amd64-sdk"; _ep="$ROOT/out/amd64-bringup/bin"
+        _ta="x86_64"
+        _preset="x86_64"
         _extra_cflags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c -Wno-incompatible-sysroot"
     fi
 
     if [ "${SKIP_FW_BUILD:-0}" != "1" ]; then
-        echo "=== [$_arch] Building Onyx2D and CoreGraphics ==="
-        (
-            [ -n "$_ep" ] && [ -d "$_ep" ] && export PATH="$_ep:$PATH"
-            export PATH="$TC/usr/bin:$PATH"
-            export MAKEOBJDIRPREFIX="$_obj" MAKESYSPATH="$ROOT/BSD/share/mk"
-            export SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" TARGET_ARCH="$_ta"
-            export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
-            export CFLAGS="$_extra_cflags"
-            unset MACOSX_DEPLOYMENT_TARGET
-
-            if [ "$_arch" = "arm64" ]; then
-                VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT_MACOSX RAVYN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
-                set --; export SUBDIR=""
-                for v in $VARS; do val=$(cd "$ROOT" && env -u SUBDIR bmake -V "$v" 2>/dev/null || true); [ -n "$val" ] && set -- "$@" "$v=$val"; done
-                unset SUBDIR
-                set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" MAKEOBJDIRPREFIX="$_obj" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
-                bmake -C "$ROOT/Frameworks/Onyx2D" "$@" -j4 all
-                bmake -C "$ROOT/Frameworks/Onyx2D" "$@" fmwk-install-hook
-                bmake -C "$ROOT/Frameworks/CoreGraphics" "$@" -j4 all
-                bmake -C "$ROOT/Frameworks/CoreGraphics" "$@" fmwk-install-hook
-            else
-                bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
-                    MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 -j4 TOP_SUBDIR="Frameworks/Onyx2D" all
-                bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
-                    MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 -j4 TOP_SUBDIR="Frameworks/CoreGraphics" all
-            fi
-        )
+        echo "=== [$_arch] Building Onyx2D and CoreGraphics via cmake preset $_preset ==="
+        gate_acquire_lock
+        (cd "$ROOT" && cmake --build --preset "$_preset" --target Onyx2D CoreGraphics) || {
+            gate_release_lock
+            gate_die "Onyx2D/CoreGraphics build failed for $_arch (preset=$_preset)"
+        }
+        gate_release_lock
     fi
 
     echo "=== [$_arch] Building P8-CG-2 probe ==="
@@ -116,54 +110,10 @@ build_arch() {
     _cg="$_sys/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
     _probe="$_sys/usr/local/bin/HB-P8-CG-2-blend-shadow-probe"
 
-    for f in "$_o2" "$_cg" "$_probe"; do
-        _la=$(lipo -archs "$f")
-        if [ "$_la" != "$_lipo_want" ]; then
-            echo "FAIL [$_arch] lipo -archs $f = $_la (want $_lipo_want)" >&2
-            exit 1
-        fi
-        if otool -L "$f" | tail -n +2 | grep -qE "/usr/local|/opt/homebrew|/Users/|@rpath"; then
-            echo "FAIL [$_arch] host/rpath leak in $f:" >&2
-            otool -L "$f" >&2
-            exit 1
-        fi
-    done
-
-    for pair in \
-        "$_o2:/System/Library/Frameworks/Onyx2D.framework/Versions/A/Onyx2D" \
-        "$_cg:/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"; do
-        _f="${pair%%:*}"
-        _want="${pair#*:}"
-        _got=$(otool -D "$_f" | tail -n 1 | tr -d ' \r')
-        if [ "$_got" != "$_want" ]; then
-            echo "FAIL [$_arch] otool -D $_f = $_got (want $_want)" >&2
-            exit 1
-        fi
-    done
-
-    if [ "$_arch" = "amd64" ]; then
-        for f in "$_o2" "$_cg" "$_probe"; do
-            # Ignore prebuilt libjpeg-turbo CPUID-gated _jsimd_*_avx2* routines linked statically into Onyx2D
-            _avx=$(objdump -d "$f" | awk -F'\t' '/^[0-9a-f]+ <.*>:/ {sym=$0} NF>=2 && ($2 ~ /^(v[a-z0-9]+|vfmadd|vfmsub|vfnmadd|vfnmsub|vcvtph2ps|vcvtps2ph)([ \t]|$)/ || $3 ~ /%[yz]mm/) {if (sym !~ /_jsimd_.*avx2/) c++} END {print c+0}')
-            if [ "$_avx" -ne 0 ]; then
-                echo "FAIL [amd64] AVX/AVX2/FMA/F16C instructions found in $f (count=$_avx)" >&2
-                exit 1
-            fi
-        done
-        for objf in \
-            "$_obj$ROOT/Frameworks/Onyx2D/O2BlendSIMD.o" \
-            "$_obj$ROOT/Frameworks/Onyx2D/O2Surface_blur.o" \
-            "$_obj$ROOT/Frameworks/Onyx2D/libOnyx2D.a"; do
-            if [ -f "$objf" ]; then
-                _avx_o=$(objdump -d "$objf" | awk -F'\t' 'NF>=2 && ($2 ~ /^(v[a-z0-9]+|vfmadd|vfmsub|vfnmadd|vfnmsub|vcvtph2ps|vcvtps2ph)([ \t]|$)/ || $3 ~ /%[yz]mm/) {c++} END {print c+0}')
-                if [ "$_avx_o" -ne 0 ]; then
-                    echo "FAIL [amd64] AVX/AVX2/FMA/F16C instructions found in $objf (count=$_avx_o)" >&2
-                    exit 1
-                fi
-            fi
-        done
-    fi
-    echo "OK [$_arch] binary & AVX hygiene clean (lipo=$_lipo_want, 0 leaks, 0 AVX)"
+    gate_verify_bin "$_arch" "$_o2"
+    gate_verify_bin "$_arch" "$_cg"
+    gate_verify_bin "$_arch" "$_probe"
+    echo "OK [$_arch] binary & AVX hygiene clean"
 }
 
 stage_guest_cmds() {
@@ -183,7 +133,7 @@ echo "P8-CG-2-GUEST probe_rc=\$PROBE_RC"
 [ "\$PROBE_RC" -eq 0 ] || FAILS=\$((FAILS + 1))
 
 CORPSES=\$(ls /Library/Logs/DiagnosticReports/*.crash /tmp/*.crash 2>/dev/null | wc -l | tr -d ' ')
-echo "P8-CG-2-GUEST crash_corpses=\$CORPSES"
+echo "P8-CG-2-GUEST diag_reports=\$CORPSES"
 [ "\$CORPSES" = "0" ] || FAILS=\$((FAILS + 1))
 
 echo "P8-CG-2-GUEST FAILS=\$FAILS"
@@ -199,7 +149,13 @@ GUEST
 
 run_gate() {
     _arch="$1"
-    _out="$OUT_BASE/$_arch"; mkdir -p "$_out"
+    gate_arch_vars "$_arch"
+    _sys="$EDEN_SYSROOT"
+    _mka="arm64"
+    [ "$_arch" = "arm64" ] || _mka="x86_64"
+    _out="$OUT_BASE/$_arch"
+    mkdir -p "$_out"
+
     cleanup_gate() {
         [ -f "$_out/qemu.pid" ] && kill -9 "$(cat "$_out/qemu.pid" 2>/dev/null)" 2>/dev/null || true
         rm -f "$_out/qemu.pid"
@@ -208,30 +164,32 @@ run_gate() {
     cleanup_gate
     rm -f "$_out/serial.log" "$_out/qemu.log"
 
-    if [ "$_arch" = "arm64" ]; then
-        _sys="$BUILD/sysroot-arm64"; _mka="arm64"
-    else
-        _sys="$BUILD/sysroot-amd64"; _mka="x86_64"
-    fi
-
-    acquire_lock
+    gate_acquire_lock
     stage_guest_cmds "$_sys" "$_arch"
     sh "$ROOT/tools/mkimage.sh" --arch "$_mka" --format real --hfs-free-mb 128 \
         --root "$_sys" -o "$_out/gate.img" > "$_out/mkimage.log" 2>&1
-    release_lock
+    gate_release_lock
+
+    if [ "$_arch" = "arm64" ]; then
+        _qemu=$(find_qemu qemu-system-aarch64)
+        _bios=$(find_edk2 edk2-aarch64-code.fd)
+    else
+        _qemu=$(find_qemu qemu-system-x86_64)
+        _bios=$(find_edk2 edk2-x86_64-code.fd)
+    fi
 
     echo "=== [$_arch] Cold-booting QEMU ==="
-    python3 - "$_arch" "$_out" << 'PYEOF'
+    python3 - "$_arch" "$_out" "$_qemu" "$_bios" << 'PYEOF'
 import os, select, subprocess, sys, time
 
-arch, out = sys.argv[1], sys.argv[2]
+arch, out, qemu_bin, edk2_fw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 esp, hfs = os.path.join(out, "gate.esp.img"), os.path.join(out, "gate.hfs.img")
 
 if arch == "arm64":
     argv = [
-        "/opt/homebrew/bin/qemu-system-aarch64", "-M", "virt,gic-version=3,highmem=on",
+        qemu_bin, "-M", "virt,gic-version=3,highmem=on",
         "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
-        "-bios", "/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
+        "-bios", edk2_fw,
         "-drive", f"if=none,id=esp,format=raw,file={esp},file.locking=off",
         "-device", "virtio-blk-device,drive=esp", "-device", "virtio-rng-device",
         "-device", "ahci,id=ahci0",
@@ -241,11 +199,11 @@ if arch == "arm64":
     ]
 else:
     argv = [
-        "/opt/homebrew/bin/qemu-system-x86_64", "-M", "q35", "-cpu", "Penryn",
+        qemu_bin, "-M", "q35", "-cpu", "Penryn",
         "-m", "2G", "-accel", "tcg", "-device", "virtio-rng-pci",
         "-drive", f"file={esp},format=raw,file.locking=off",
         "-drive", f"file={hfs},format=raw,file.locking=off",
-        "-drive", "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={edk2_fw}",
         "-device", "virtio-gpu-pci,xres=1280,yres=800",
     ]
 
@@ -297,12 +255,7 @@ finally:
     ser.close()
 PYEOF
 
-    if grep -q "panic(" "$_out/serial.log" 2>/dev/null; then
-        echo "FAIL [$_arch] kernel panic detected in $_out/serial.log" >&2
-        tail -n 40 "$_out/serial.log" >&2
-        cleanup_gate
-        exit 1
-    fi
+    gate_assert_serial_clean "$_out/serial.log"
     grep -E "^(PASS |FAIL |SUMMARY |P8-CG-2-GUEST)" "$_out/serial.log" || true
     if ! grep -q "GATE-OK" "$_out/serial.log" 2>/dev/null; then
         echo "FAIL [$_arch] missing GATE-OK in $_out/serial.log" >&2
@@ -315,13 +268,12 @@ PYEOF
     echo "=== [$_arch] HB-P8-CG-2-BLEND-SHADOW-GATE PASS ==="
 }
 
-if [ "${SKIP_BUILD:-0}" != "1" ]; then
-    acquire_lock
-    [ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ] && build_arch arm64
-    [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ] && build_arch amd64
-    release_lock
-fi
-
-[ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ] && run_gate arm64
-[ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ] && run_gate amd64
+for _a in $GATE_ARCHES; do
+    if [ "${SKIP_BUILD:-0}" != "1" ]; then
+        build_arch "$_a"
+    fi
+    if [ "$GATE_HOST_ONLY" != "1" ]; then
+        run_gate "$_a"
+    fi
+done
 echo "HB-P8-CG-2-BLEND-SHADOW-GATE-ALL-PASS"
