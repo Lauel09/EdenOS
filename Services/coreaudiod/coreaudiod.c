@@ -223,6 +223,7 @@ static void handle_simple_req(const ca_req_rcv_t *rcv) {
         break;
 
     case CA_OP_GET_DEVICES:
+        ca_mixer_note_ctrl_activity(&g_state, 500000000ULL);
         pthread_mutex_lock(&g_state.ctrl_lock);
         rep.device_count = g_state.device_count;
         for (uint32_t i = 0; i < g_state.device_count && i < CA_MAX_DEVICES; i++) {
@@ -267,6 +268,7 @@ static void handle_simple_req(const ca_req_rcv_t *rcv) {
     }
 
     case CA_OP_SET_DEVICE_PROP: {
+        ca_mixer_note_ctrl_activity(&g_state, 500000000ULL);
         uint32_t notify_sel = 0;
         uint32_t notify_scp = 'outp';
         pthread_mutex_lock(&g_state.ctrl_lock);
@@ -349,6 +351,7 @@ static void handle_simple_req(const ca_req_rcv_t *rcv) {
         break;
 
     case CA_OP_GET_CLOCK_INFO:
+        ca_mixer_note_ctrl_activity(&g_state, 500000000ULL);
         snprintf(rep.clock_path, sizeof(rep.clock_path), "%s", g_state.clock_shm_path);
         snprintf(rep.shm_path, sizeof(rep.shm_path), "%s", g_state.monitor_shm_path);
         rep.u0 = CA_DEFAULT_HW_RATE;

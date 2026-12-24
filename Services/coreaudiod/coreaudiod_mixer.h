@@ -16,6 +16,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 typedef struct {
     bool                  in_use;
@@ -32,6 +33,7 @@ typedef struct {
     CoreAudioClientRing  *ring;
     SpeexResamplerState  *resampler;     /* pre-allocated on control thread (0 RT alloc) */
     bool                  need_src;
+    bool                  is_running;    /* protected by ctrl_lock; mirrors ring->running */
     _Atomic uint32_t      rt_enabled;    /* 1 once ring & resampler are fully ready */
 } ca_client_slot_t;
 
@@ -84,6 +86,11 @@ typedef struct {
     /* RT thread state */
     ca_pll_t                pll;
     pthread_t               rt_thread;
+    semaphore_t             rt_wake_sem;       /* Mach semaphore to park RT thread when idle */
+    _Atomic uint32_t        running_clients;   /* active running clients */
+    _Atomic uint32_t        rt_parked;         /* 1 when RT thread is parked / about to park */
+    _Atomic uint64_t        ctrl_keepalive_ns; /* brief clock-publish window after ctrl IPC */
+    _Atomic uint64_t        rt_wakeup_count;   /* active RT mixing iterations */
     _Atomic uint32_t        rt_stop;
     bool                    rt_started;
     int                     active_hw_dev_idx; /* index into devices[] for primary HW */
@@ -91,6 +98,7 @@ typedef struct {
 
 int  ca_mixer_init(ca_daemon_state_t *st, ca_plugin_notify_fn plugin_notify);
 void ca_mixer_shutdown(ca_daemon_state_t *st);
+void ca_mixer_note_ctrl_activity(ca_daemon_state_t *st, uint64_t duration_ns);
 
 int  ca_mixer_create_client(ca_daemon_state_t *st,
                             uint32_t device_id,

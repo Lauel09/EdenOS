@@ -260,8 +260,8 @@ static void probe_kernel_audio_devices(ca_daemon_state_t *st) {
                                        : st->default_output_id;
 }
 
-static void hw_start_primary_dma(ca_device_entry_t *hw) {
-    if (!hw || hw->fd < 0 || hw->hw_started) return;
+static void hw_map_primary_dma(ca_device_entry_t *hw) {
+    if (!hw || hw->fd < 0 || hw->play_mapped) return;
 
     eden_audio_ring_map_t rmap;
     memset(&rmap, 0, sizeof(rmap));
@@ -272,7 +272,13 @@ static void hw_start_primary_dma(ca_device_entry_t *hw) {
         hw->play_ring_bytes   = rmap.ring_bytes;
         hw->play_period_bytes = rmap.period_bytes ? rmap.period_bytes : (CA_DEFAULT_PERIOD_FRAMES * 4U);
         hw->play_mapped       = true;
+    }
+}
 
+static void hw_start_dma_stream(ca_device_entry_t *hw) {
+    if (!hw || hw->fd < 0 || hw->hw_started) return;
+
+    if (hw->play_mapped && hw->play_dma_ring && hw->play_ring_bytes > 0U) {
         /* Pre-fill 2 silent periods so DMA starts cleanly with 0 underruns */
         uint32_t prefill = hw->play_period_bytes * 2U;
         if (prefill > hw->play_ring_bytes) prefill = hw->play_ring_bytes;
@@ -287,19 +293,24 @@ static void hw_start_primary_dma(ca_device_entry_t *hw) {
 
     uint32_t dirs = EDEN_AUDIO_DIR_PLAYBACK;
     if (ioctl(hw->fd, EDEN_AUDIO_IOC_START, &dirs) == 0) {
+        uint64_t ack = 0;
+        (void)ioctl(hw->fd, EDEN_AUDIO_IOC_ACK_PERIOD, &ack);
         hw->hw_started = true;
         atomic_store_explicit(&hw->running, 1U, memory_order_release);
     }
 }
 
+static void hw_stop_dma_stream(ca_device_entry_t *hw) {
+    if (!hw || hw->fd < 0 || !hw->hw_started) return;
+    uint32_t dirs = EDEN_AUDIO_DIR_PLAYBACK;
+    (void)ioctl(hw->fd, EDEN_AUDIO_IOC_STOP, &dirs);
+    hw->hw_started = false;
+    atomic_store_explicit(&hw->running, 0U, memory_order_release);
+}
+
 static void hw_stop_primary_dma(ca_device_entry_t *hw) {
     if (!hw || hw->fd < 0) return;
-    if (hw->hw_started) {
-        uint32_t dirs = EDEN_AUDIO_DIR_PLAYBACK;
-        (void)ioctl(hw->fd, EDEN_AUDIO_IOC_STOP, &dirs);
-        hw->hw_started = false;
-        atomic_store_explicit(&hw->running, 0U, memory_order_release);
-    }
+    hw_stop_dma_stream(hw);
     if (hw->play_mapped) {
         eden_audio_ring_map_t rmap;
         memset(&rmap, 0, sizeof(rmap));
@@ -309,6 +320,25 @@ static void hw_stop_primary_dma(ca_device_entry_t *hw) {
         hw->play_dma_ring = NULL;
         hw->play_mapped   = false;
     }
+}
+
+static void ca_mixer_wake_rt(ca_daemon_state_t *st) {
+    if (st->rt_wake_sem != MACH_PORT_NULL &&
+        atomic_exchange_explicit(&st->rt_parked, 0U, memory_order_seq_cst) == 1U) {
+        (void)semaphore_signal(st->rt_wake_sem);
+    }
+}
+
+void ca_mixer_note_ctrl_activity(ca_daemon_state_t *st, uint64_t duration_ns) {
+    if (!st || duration_ns == 0ULL) return;
+    ensure_timebase();
+    uint64_t target = ticks_to_ns(mach_absolute_time()) + duration_ns;
+    uint64_t prev = atomic_load_explicit(&st->ctrl_keepalive_ns, memory_order_relaxed);
+    while (target > prev &&
+           !atomic_compare_exchange_weak_explicit(&st->ctrl_keepalive_ns, &prev, target,
+                                                  memory_order_seq_cst, memory_order_relaxed)) {
+    }
+    ca_mixer_wake_rt(st);
 }
 
 /* ---- Real-Time Mixing Thread (STRICT ZERO-ALLOC / ZERO-LOCK) ---- */
@@ -364,10 +394,83 @@ static void *mixer_thread_main(void *arg) {
     uint64_t sample_cursor = 0;
     uint64_t mix_cycles    = 0;
     uint64_t total_xruns   = 0;
+    uint64_t last_idle_ns  = 0;
     uint64_t next_wake     = mach_absolute_time();
 
     /* === ENTERING STRICT ZERO-ALLOC / ZERO-LOCK RT LOOP === */
     while (atomic_load_explicit(&st->rt_stop, memory_order_acquire) == 0U) {
+        if (atomic_load_explicit(&st->running_clients, memory_order_acquire) == 0U) {
+            if (hw->hw_started) {
+                hw_stop_dma_stream(hw);
+            }
+
+            while (atomic_load_explicit(&st->rt_stop, memory_order_acquire) == 0U &&
+                   atomic_load_explicit(&st->running_clients, memory_order_acquire) == 0U) {
+                uint64_t now_t = mach_absolute_time();
+                uint64_t now_ns = ticks_to_ns(now_t);
+                uint64_t keep_until = atomic_load_explicit(&st->ctrl_keepalive_ns, memory_order_acquire);
+
+                if (keep_until > now_ns) {
+                    if (last_idle_ns > 0ULL && now_ns > last_idle_ns) {
+                        uint64_t dt_ns = now_ns - last_idle_ns;
+                        uint64_t delta_frames = (uint64_t)(((double)dt_ns * (double)hw_rate) / 1e9);
+                        if (delta_frames == 0ULL) delta_frames = 1ULL;
+                        sample_cursor += delta_frames;
+                    }
+                    last_idle_ns = now_ns;
+                    ca_pll_publish(&st->pll, st->clock_snap, now_t, now_ns, sample_cursor,
+                                   period_frames, period_frames, CA_DEFAULT_SAFETY_OFFSET,
+                                   0U, total_xruns, mix_cycles, st->device_count);
+
+                    atomic_store_explicit(&st->rt_parked, 1U, memory_order_seq_cst);
+                    if (atomic_load_explicit(&st->rt_stop, memory_order_seq_cst) != 0U ||
+                        atomic_load_explicit(&st->running_clients, memory_order_seq_cst) != 0U) {
+                        if (atomic_exchange_explicit(&st->rt_parked, 0U, memory_order_acq_rel) == 0U) {
+                            (void)semaphore_wait(st->rt_wake_sem);
+                        }
+                        break;
+                    }
+                    mach_timespec_t wts = { 0, 40000000 }; /* 40 ms */
+                    kern_return_t wkr = semaphore_timedwait(st->rt_wake_sem, wts);
+                    if (wkr != KERN_SUCCESS) {
+                        if (atomic_exchange_explicit(&st->rt_parked, 0U, memory_order_acq_rel) == 0U) {
+                            (void)semaphore_wait(st->rt_wake_sem);
+                        }
+                    }
+                    continue;
+                }
+
+                last_idle_ns = 0ULL;
+                atomic_store_explicit(&st->rt_parked, 1U, memory_order_seq_cst);
+                if (atomic_load_explicit(&st->rt_stop, memory_order_seq_cst) != 0U ||
+                    atomic_load_explicit(&st->running_clients, memory_order_seq_cst) != 0U ||
+                    atomic_load_explicit(&st->ctrl_keepalive_ns, memory_order_seq_cst) > now_ns) {
+                    if (atomic_exchange_explicit(&st->rt_parked, 0U, memory_order_acq_rel) == 0U) {
+                        (void)semaphore_wait(st->rt_wake_sem);
+                    }
+                    continue;
+                }
+
+                kern_return_t wkr = semaphore_wait(st->rt_wake_sem);
+                if (wkr != KERN_SUCCESS) {
+                    if (atomic_exchange_explicit(&st->rt_parked, 0U, memory_order_acq_rel) == 0U) {
+                        (void)semaphore_wait(st->rt_wake_sem);
+                    }
+                }
+            }
+
+            if (atomic_load_explicit(&st->rt_stop, memory_order_acquire) != 0U) {
+                break;
+            }
+            last_idle_ns = 0ULL;
+            ca_pll_reset(&st->pll, (double)hw_rate);
+            if (hw->fd >= 0 && !hw->hw_started) {
+                hw_start_dma_stream(hw);
+            }
+            next_wake = mach_absolute_time();
+        }
+
+        atomic_fetch_add_explicit(&st->rt_wakeup_count, 1ULL, memory_order_relaxed);
         uint64_t now_ticks = 0;
         uint64_t hw_frames = sample_cursor;
 
@@ -628,16 +731,14 @@ int ca_mixer_init(ca_daemon_state_t *st, ca_plugin_notify_fn plugin_notify) {
                    CA_DEFAULT_PERIOD_FRAMES, CA_DEFAULT_PERIOD_FRAMES,
                    CA_DEFAULT_SAFETY_OFFSET, 1U, 0ULL, 0ULL, st->device_count);
 
-    /* Start primary hardware DMA ring + kqueue period wakeup */
+    /* Map primary hardware DMA ring on init; DMA stream starts on demand when a client runs */
     ca_device_entry_t *hw = &st->devices[st->active_hw_dev_idx];
-    hw_start_primary_dma(hw);
+    hw_map_primary_dma(hw);
 
     int kq = -1;
-    if (hw->fd >= 0 && hw->hw_started) {
+    if (hw->fd >= 0) {
         kq = kqueue();
         if (kq >= 0) {
-            uint64_t ack = 0;
-            (void)ioctl(hw->fd, EDEN_AUDIO_IOC_ACK_PERIOD, &ack);
             struct kevent kev;
             EV_SET(&kev, hw->fd, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
             if (kevent(kq, &kev, 1, NULL, 0, NULL) != 0) {
@@ -647,6 +748,15 @@ int ca_mixer_init(ca_daemon_state_t *st, ca_plugin_notify_fn plugin_notify) {
         }
     }
 
+    if (semaphore_create(mach_task_self(), &st->rt_wake_sem, SYNC_POLICY_FIFO, 0) != KERN_SUCCESS) {
+        if (kq >= 0) close(kq);
+        return -1;
+    }
+    atomic_store_explicit(&st->running_clients, 0U, memory_order_relaxed);
+    atomic_store_explicit(&st->rt_parked, 0U, memory_order_relaxed);
+    atomic_store_explicit(&st->ctrl_keepalive_ns, 0ULL, memory_order_relaxed);
+    atomic_store_explicit(&st->rt_wakeup_count, 0ULL, memory_order_relaxed);
+
     /* Create os_workgroup_interval on non-RT thread before spawning RT thread */
     ca_wg_t wg = NULL;
     if (os_workgroup_interval_create) {
@@ -654,7 +764,12 @@ int ca_mixer_init(ca_daemon_state_t *st, ca_plugin_notify_fn plugin_notify) {
     }
 
     ca_rt_arg_t *rt_arg = (ca_rt_arg_t *)malloc(sizeof(*rt_arg));
-    if (!rt_arg) return -1;
+    if (!rt_arg) {
+        semaphore_destroy(mach_task_self(), st->rt_wake_sem);
+        st->rt_wake_sem = MACH_PORT_NULL;
+        if (kq >= 0) close(kq);
+        return -1;
+    }
     rt_arg->st = st;
     rt_arg->wg = wg;
     rt_arg->kq = kq;
@@ -662,6 +777,8 @@ int ca_mixer_init(ca_daemon_state_t *st, ca_plugin_notify_fn plugin_notify) {
     atomic_store_explicit(&st->rt_stop, 0U, memory_order_relaxed);
     if (pthread_create(&st->rt_thread, NULL, mixer_thread_main, rt_arg) != 0) {
         free(rt_arg);
+        semaphore_destroy(mach_task_self(), st->rt_wake_sem);
+        st->rt_wake_sem = MACH_PORT_NULL;
         if (kq >= 0) close(kq);
         return -1;
     }
@@ -671,9 +788,14 @@ int ca_mixer_init(ca_daemon_state_t *st, ca_plugin_notify_fn plugin_notify) {
 
 void ca_mixer_shutdown(ca_daemon_state_t *st) {
     if (st->rt_started) {
-        atomic_store_explicit(&st->rt_stop, 1U, memory_order_release);
+        atomic_store_explicit(&st->rt_stop, 1U, memory_order_seq_cst);
+        ca_mixer_wake_rt(st);
         pthread_join(st->rt_thread, NULL);
         st->rt_started = false;
+    }
+    if (st->rt_wake_sem != MACH_PORT_NULL) {
+        semaphore_destroy(mach_task_self(), st->rt_wake_sem);
+        st->rt_wake_sem = MACH_PORT_NULL;
     }
 
     pthread_mutex_lock(&st->ctrl_lock);
@@ -845,6 +967,7 @@ int ca_mixer_create_client(ca_daemon_state_t *st,
     slot->ring               = ring;
     slot->resampler          = resamp;
     slot->need_src           = need_src;
+    slot->is_running         = false;
     atomic_store_explicit(&slot->rt_enabled, 1U, memory_order_release);
 
     if (out_client_id) *out_client_id = cid;
@@ -862,25 +985,41 @@ int ca_mixer_create_client(ca_daemon_state_t *st,
 int ca_mixer_set_client_running(ca_daemon_state_t *st, uint32_t client_id, bool running) {
     pthread_mutex_lock(&st->ctrl_lock);
     int rc = -1;
+    bool wake_rt = false;
     for (uint32_t i = 0; i < CA_MAX_CLIENTS; i++) {
         ca_client_slot_t *c = &st->clients[i];
         if (c->in_use && c->client_id == client_id && c->ring) {
             atomic_store_explicit(&c->ring->running, running ? 1U : 0U, memory_order_release);
+            if (running && !c->is_running) {
+                c->is_running = true;
+                atomic_fetch_add_explicit(&st->running_clients, 1U, memory_order_seq_cst);
+                wake_rt = true;
+            } else if (!running && c->is_running) {
+                c->is_running = false;
+                atomic_fetch_sub_explicit(&st->running_clients, 1U, memory_order_seq_cst);
+            }
             rc = 0;
             break;
         }
     }
     pthread_mutex_unlock(&st->ctrl_lock);
+    if (wake_rt) {
+        ca_mixer_wake_rt(st);
+    }
     return rc;
 }
 
-static void destroy_client_slot_locked(ca_client_slot_t *c) {
+static void destroy_client_slot_locked(ca_daemon_state_t *st, ca_client_slot_t *c) {
     /* First disable RT thread access atomically */
     if (c->ring) {
         atomic_store_explicit(&c->ring->running, 0U, memory_order_release);
         atomic_store_explicit(&c->ring->active, 0U, memory_order_release);
     }
     atomic_store_explicit(&c->rt_enabled, 0U, memory_order_release);
+    if (c->is_running) {
+        c->is_running = false;
+        atomic_fetch_sub_explicit(&st->running_clients, 1U, memory_order_seq_cst);
+    }
 
     /* Wait two RT quanta (~12 ms) so RT thread finishes any in-flight read of slot->ring/resampler */
     usleep(12000);
@@ -915,7 +1054,7 @@ int ca_mixer_destroy_client(ca_daemon_state_t *st, uint32_t client_id) {
     for (uint32_t i = 0; i < CA_MAX_CLIENTS; i++) {
         if (st->clients[i].in_use && st->clients[i].client_id == client_id) {
             fprintf(stderr, "coreaudiod: destroying client_id=%u\n", client_id);
-            destroy_client_slot_locked(&st->clients[i]);
+            destroy_client_slot_locked(st, &st->clients[i]);
             rc = 0;
             break;
         }
@@ -931,7 +1070,7 @@ void ca_mixer_reap_dead_port(ca_daemon_state_t *st, mach_port_t dead_port) {
         if (st->clients[i].in_use && st->clients[i].liveness_port == dead_port) {
             fprintf(stderr, "coreaudiod: reaping exited client_id=%u (pid=%d)\n",
                     st->clients[i].client_id, (int)st->clients[i].owner_pid);
-            destroy_client_slot_locked(&st->clients[i]);
+            destroy_client_slot_locked(st, &st->clients[i]);
         }
     }
     pthread_mutex_unlock(&st->ctrl_lock);
