@@ -13,14 +13,18 @@ Brings EdenOS from a USB stick to the `login:` prompt on a physical amd64 laptop
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
 | 1 | `P1-HW-1`, step 2 | The USB image is untested on hardware | Boot the reference laptop (Intel Ice Lake, i5-1035G1) and collect `loader.log` and the last screen | WAITING (hardware test) |
-| 2 | `P1-HW-1`, loader port | There is no fallback if the EdenOS loader fails on hardware | Review and integrate the x86_64 port of the PureDarwin loader (local branch `pd-import`), with a licence check of each file | READY FOR REVIEW |
-| 3 | `P1-HW-1`, touchpad | No I2C touchpad support | Review and integrate the HID-over-I2C stack (local branch `pd-import`), with a licence check of each file | READY FOR REVIEW |
+| 2 | `P1-HW-1`, loader port | There is no fallback if the EdenOS loader fails on hardware | Review and integrate the x86_64 port of the PureDarwin loader (local branch `pd-import`), with a licence check of each file | REVIEW BLOCKED by `P1-HW-9` |
+| 3 | `P1-HW-1`, touchpad | No I2C touchpad support | Review and integrate the HID-over-I2C stack (local branch `pd-import`), with a licence check of each file | REVIEW BLOCKED by `P1-HW-6` |
 | 4 | `P1-HW-1`, step 3 | Failures found on hardware | Fix the first reported failure, add a check for it and repeat | WAITING (result of step 2) |
 | 5 | `P1-HW-1`, follow-up | The desktop is untested on a UEFI framebuffer | Start the desktop on the framebuffer provided by the firmware | WAITING (`login:` reached) |
 | 6 | `AMD64-BUILD-1` | The amd64 build uses the arm64 SDK, and the architecture check accepts it | See "Build repair" below. **Do this first** | OPEN |
 | 7 | `AMD64-BUILD-2` | The amd64 kernel and drivers are not part of the `sysroot` target, so a successful build keeps an old kernel | See "Build repair" below. After ticket `AMD64-BUILD-1` | OPEN |
 | 8 | `AMD64-BUILD-3` | The amd64 `Foundation` links to itself and its build stops | See "Build repair" below. After ticket `AMD64-BUILD-1` | OPEN |
 | 9 | `AMD64-BUILD-4` | No run builds amd64 from scratch, and two prebuilt packages are missing | See "Build repair" below. Last | OPEN |
+| 10 | `P1-HW-6` | The I2C touchpad code stops `IOACPIFamily` from loading, and the kernel panics | See "Boot failures" below. Before the touchpad code is merged or put in an image | OPEN |
+| 11 | `P1-HW-7` | The kernel does not turn on `EFER.NXE` on the boot CPU | See "Boot failures" below | OPEN |
+| 12 | `P1-HW-8` | An early kernel panic is not visible without a serial port | See "Boot failures" below | OPEN |
+| 13 | `P1-HW-9` | An image with the PureDarwin loader hangs at the kernel handoff | See "Boot failures" below | OPEN |
 
 ## Build repair (`AMD64-BUILD-1` to `AMD64-BUILD-4`, before items 1, 4 and 5)
 Found on 2026-12-24 while building the laptop image from merged sources. One ticket at a time, each with a check that fails before the change.
@@ -34,6 +38,24 @@ Found on 2026-12-24 while building the laptop image from merged sources. One tic
 4. **`AMD64-BUILD-4`, clean build.** Run `tools/cold-build-gate.sh --arch amd64` to the end in a track folder, then add it to the nightly run. `swift-core-6.2.0-amd64-e36fd1b7cc6e` and `cups-2.4.21-amd64-c1f97fb56fb3` return 404 from the `prebuilt-deps` release. Until they are uploaded, copy `/Users/ariya/eden-os/build/prebuilt-cache` into this track's `../build`. Uploading needs approval.
 
 No amd64 result counts as done until its build passes the check of `AMD64-BUILD-1`.
+
+## Boot failures (`P1-HW-6` to `P1-HW-9`)
+Found on 2026-12-24, after an image built from merged sources stopped on the reference laptop. The last loader line was `memmap: 87 descriptors`, followed by two green rectangles: loader marks 0 (boot services ended) and 10 (kernel copied, jump next). The four failures were reproduced in QEMU (TCG, 8 GiB, 4 CPUs, USB stick on xHCI). Evidence and scripts: `../build/evidence/p1-hw-boot-20261224/`.
+
+1. **`P1-HW-6`, touchpad code.** `Kernel/Extensions/IOACPIFamily/PDACPII2C.cpp:155` calls `new IOPlatformDevice`. The kernel does not export that constructor (`__ZN16IOPlatformDeviceC1Ev`), so `IOACPIFamily` fails to link at boot and the kernel panics with `Unable to find driver for this platform: "ACPI"`. The build reports no error. In QEMU the panic leaves the same two green rectangles on the screen as on the laptop. The same sources without the I2C code reach `login:`.
+   - Create the device in a way that the exported symbols allow.
+   - Add a build check that every symbol a driver needs is exported by the kernel or by a driver it depends on.
+   - Proof: the check fails on `55eca6b92`; after the fix the image reaches `login:` in QEMU.
+2. **`P1-HW-7`, no-execute bit.** `Kernel/xnu/osfmk/x86_64/start.s` skips `SWITCH_TO_64BIT_MODE` for the boot CPU, which is where `EFER.NXE` was set. `physmap_init()` then uses page table entries with the no-execute bit. The kernel works only if the firmware has already set `EFER.NXE`; OVMF does. With the bit cleared at `vstart` in QEMU, the kernel stops with a triple fault. This is not known to affect the reference laptop: it froze, and a triple fault normally restarts a machine.
+   - Set `EFER.NXE` on the boot CPU before the first page table that uses the no-execute bit.
+   - Proof: `ab.py cleared` stops before the fix and boots after it.
+3. **`P1-HW-8`, hidden panic.** With `-v` on the command line and no serial port, a panic before the console takes over the screen shows nothing. The panic of `P1-HW-6` was readable only on the serial port.
+   - Show panic text on the firmware framebuffer from the point where it is mapped (`PE_create_console`).
+   - Proof: an image with the `P1-HW-6` defect shows the panic text on a QEMU screen without a serial port.
+4. **`P1-HW-9`, PureDarwin loader.** An image built with `--loader xnu-loader`, without the I2C code, printed `[EBS] firmware sp` as its last line and had no kernel output after 400 seconds. The same sources with the EdenOS loader reached `login:` in 39 seconds. The cause is not known. `tools/tests/HB-P1-HW-1-xnu-loader-gate.sh` is a host test and does not boot the image.
+   - Find the cause and add a QEMU boot to `login:` to the loader's gate.
+
+An image must reach `login:` in QEMU before it is given out for a hardware test.
 
 ## Out of scope
 - Wi-Fi, Ethernet, audio, Bluetooth and GPU drivers (separate pull requests)
