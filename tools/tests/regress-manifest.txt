@@ -325,3 +325,4 @@ tier1 | APP-VSCODIUM-2-useractivity | arm64 | sh tools/tests/HB-APP-vscodium-2-u
 tier1 | APP-TRANSMISSION-12 | arm64 | sh tools/tests/HB-APP-transmission-12-workspace-icon-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-2-objcinit | arm64 | sh tools/tests/HB-APP-coteditor-2-objcinit-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-FOUNDATION-1-parity | arm64 | sh tools/tests/HB-APP-shared-foundation-parity-gate.sh --arch {ARCH}
+tier1 | APP-SHARED-FOUNDATION-2-x8664-appkit-link | arm64 | sh tools/tests/HB-APP-shared-foundation-2-x8664-appkit-link-gate.sh --arch {ARCH}
