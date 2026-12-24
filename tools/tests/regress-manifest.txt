@@ -21,6 +21,7 @@ tier0 | UNIT-SKYLIGHT-P1-LIVE-80-SHADOW | host | sh tools/fleet/verify-code.sh -
 tier0 | UNIT-SKYLIGHT-P1-LIVE-80-WIRE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live80_wire_validate_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
 tier0 | APPKIT-1-constants | host | sh tools/tests/HB-APPKIT-1-constants-gate.sh --host-only
 tier0 | METAL-3-apisurface | host | sh tools/tests/HB-METAL-3-apisurface-gate.sh --host-only
+tier0 | METAL-3-mtltrace | host | sh tools/tests/HB-METAL-3-mtltrace-gate.sh
 tier0 | METAL-air-ops | host | sh tools/tests/HB-METAL-air-ops-gate.sh --host-only
 tier0 | UNIT-SKYLIGHT-ALACRITTY | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/alacritty_chrome_crop_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
 tier0 | UNIT-SKYLIGHT-BEACON | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/beacon_hotkey_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
