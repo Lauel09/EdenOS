@@ -165,7 +165,8 @@ const float NSStringDrawerLargeDimension=1000000.;
       CGContextClipToRect(graphicsPort, rect);
    }
    if (truncateTail) {
-      [[NSStringDrawer sharedStringDrawer] drawAttributedString:string atPoint:rect.origin inSize:NSMakeSize(NSStringDrawerLargeDimension, rect.size.height)];
+      NSSize drawSize = NSMakeSize(MAX(rect.size.width, size.width), MAX(rect.size.height, size.height));
+      [[NSStringDrawer sharedStringDrawer] drawAttributedString:string atPoint:rect.origin inSize:drawSize];
    } else {
       [[NSStringDrawer sharedStringDrawer] drawAttributedString:string inRect:rect];
    }
