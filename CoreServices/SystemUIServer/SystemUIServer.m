@@ -54,6 +54,8 @@
 #include "Popups/SUIPopoverHost.h"
 #include "Popups/SUISoundPopover.h"
 #include "Popups/SUIWiFiPopover.h"
+#include "Popups/SUIClockPopover.h"
+#include "Popups/SUIAppearancePopover.h"
 #include "MenuActionDispatch.h"
 
 #define SUI_STRIP_W (g_sui.strip_w)
@@ -72,10 +74,7 @@ typedef struct sui_menubar_title {
     int w;
 } sui_menubar_title_t;
 
-static CGSWindowID g_pop_wid = 0;
-static IOSurfaceRef g_pop_surf = NULL;
 static eden_back_buffer_t g_back; /* guarded by g_sui.lock */
-static int g_pop_surf_attached = 0;
 
 /* Interactive top-level menu bar dropdown & submenu state */
 static CGSWindowID g_menu_wid = 0;
@@ -924,19 +923,12 @@ void sui_apply_window_materials_locked(void) {
         return;
     int32_t app = g_sui.dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight;
     float sf = (float)g_sui.scale_i;
-    float pop_rad = ((g_sui.harmony_family == CUIHarmonyThemeFamilyClassic) ? 5.0f : 11.0f) * sf;
     float menu_rad = ((g_sui.harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0f : 9.0f) * sf;
     float blur_r = (g_sui.harmony_blur ? 24.0f : 0.0f) * sf;
 
     if (g_sui.wid != 0) {
         (void)SLSWindowSetBackdropMaterial(g_sui.cid, g_sui.wid, SLBackdropMaterialMenu, app,
                                            blur_r, 0.0f, -1.0f);
-    }
-    if (g_pop_wid != 0) {
-        (void)SLSWindowSetBackdropMaterial(g_sui.cid, g_pop_wid, SLBackdropMaterialPopover, app,
-                                           blur_r, pop_rad, -1.0f);
-        (void)SLSSetWindowShadowAndRimParameters(g_sui.cid, g_pop_wid, 18.0 * sf, 0.42, 0,
-                                                 8 * g_sui.scale_i, 0);
     }
     if (g_menu_wid != 0) {
         (void)SLSWindowSetBackdropMaterial(g_sui.cid, g_menu_wid, SLBackdropMaterialMenu, app,
@@ -1612,113 +1604,6 @@ void sui_render_locked(void) {
         sui_sls_flush(g_sui.wid, W, H);
     }
     sui_write_ready_locked();
-}
-
-void sui_render_popover_locked(void) {
-    if (!g_pop_surf || !g_pop_surf_attached || g_pop_wid == 0 ||
-        g_sui.active_popover == SUI_POPOVER_NONE)
-        return;
-    if (IOSurfaceLock(g_pop_surf, 0, NULL) != KERN_SUCCESS)
-        return;
-    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(g_pop_surf);
-    size_t bpr = IOSurfaceGetBytesPerRow(g_pop_surf);
-    int W_px = (int)IOSurfaceGetWidth(g_pop_surf);
-    int H_px = (int)IOSurfaceGetHeight(g_pop_surf);
-    if (!base || bpr == 0 || W_px <= 0 || H_px <= 0) {
-        IOSurfaceUnlock(g_pop_surf, 0, NULL);
-        return;
-    }
-    int W = SUI_POP_W, H = SUI_POP_H;
-
-    /* Transparent surface: SkyLight compositor renders real frosted popover backdrop,
-     * AA 11pt rounded corners, two-layer drop shadow, and 1px specular rim! */
-    base = eden_back_buffer_begin(&g_back, bpr * (size_t)H_px);
-    if (!base) {
-        IOSurfaceUnlock(g_pop_surf, 0, NULL);
-        return;
-    }
-
-    /* Semantic macOS Light / Dark tokens over frosted popover glass */
-    uint8_t fg_r = g_sui.dark_mode ? 255 : 18;
-    uint8_t fg_g = g_sui.dark_mode ? 255 : 22;
-    uint8_t fg_b = g_sui.dark_mode ? 255 : 30;
-    uint8_t sub_r = g_sui.dark_mode ? 198 : 74;
-    uint8_t sub_g = g_sui.dark_mode ? 204 : 82;
-    uint8_t sub_b = g_sui.dark_mode ? 216 : 96;
-    uint8_t sep_r = g_sui.dark_mode ? 255 : 0;
-    uint8_t sep_g = g_sui.dark_mode ? 255 : 0;
-    uint8_t sep_b = g_sui.dark_mode ? 255 : 0;
-    uint8_t sep_a = g_sui.dark_mode ? 34 : 28;
-    uint8_t card_r = g_sui.dark_mode ? 255 : 0;
-    uint8_t card_g = g_sui.dark_mode ? 255 : 0;
-    uint8_t card_b = g_sui.dark_mode ? 255 : 0;
-    uint8_t card_a = g_sui.dark_mode ? 28 : 18;
-    uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
-    sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
-
-    /* Subtle 1px translucent header divider */
-    fill_rect_pt(base, bpr, W_px, H_px, 14, 36, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
-
-    if (g_sui.active_popover == SUI_POPOVER_APPEARANCE) {
-        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5, g_sui.dark_mode, fg_r,
-                                    fg_g, fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Appearance", 13.0f, 1, fg_r, fg_g, fg_b,
-                         255);
-        const char *mode = g_sui.dark_mode ? "Dark" : "Light";
-        int mw = sui_measure_text_pt(mode, 12.0f, 1);
-        sui_draw_text_pt(base, bpr, W_px, H_px, W - 16 - mw, 8, 22, mode, 12.0f, 1, sub_r, sub_g,
-                         sub_b, 255);
-
-        /* Light card: x=18..126, y=50..116 */
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, 18, 50, 108, 66, 9.0f,
-                             !g_sui.dark_mode ? acc_r : card_r, !g_sui.dark_mode ? acc_g : card_g,
-                             !g_sui.dark_mode ? acc_b : card_b, !g_sui.dark_mode ? 245 : card_a);
-        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, 72, 72, 18.0, 0,
-                                    !g_sui.dark_mode ? 255 : fg_r, !g_sui.dark_mode ? 255 : fg_g,
-                                    !g_sui.dark_mode ? 255 : fg_b, 255);
-        int lw = sui_measure_text_pt("Light", 12.0f, 1);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 18 + (108 - lw) / 2, 92, 20, "Light", 12.0f, 1,
-                         !g_sui.dark_mode ? 255 : fg_r, !g_sui.dark_mode ? 255 : fg_g,
-                         !g_sui.dark_mode ? 255 : fg_b, 255);
-
-        /* Dark card: x=142..250, y=50..116 */
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, 142, 50, 108, 66, 9.0f,
-                             g_sui.dark_mode ? acc_r : card_r, g_sui.dark_mode ? acc_g : card_g,
-                             g_sui.dark_mode ? acc_b : card_b, g_sui.dark_mode ? 245 : card_a);
-        sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, 196, 72, 18.0, 1,
-                                    g_sui.dark_mode ? 255 : fg_r, g_sui.dark_mode ? 255 : fg_g,
-                                    g_sui.dark_mode ? 255 : fg_b, 255);
-        int dw = sui_measure_text_pt("Dark", 12.0f, 1);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 142 + (108 - dw) / 2, 92, 20, "Dark", 12.0f, 1,
-                         g_sui.dark_mode ? 255 : fg_r, g_sui.dark_mode ? 255 : fg_g,
-                         g_sui.dark_mode ? 255 : fg_b, 255);
-
-        fill_rect_pt(base, bpr, W_px, H_px, 14, 130, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 142, 16, "Updates EdenOS Harmony", 11.0f, 0,
-                         sub_r, sub_g, sub_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 160, 16, "appearance & theme live", 11.0f, 0,
-                         sub_r, sub_g, sub_b, 255);
-    } else if (g_sui.active_popover == SUI_POPOVER_CLOCK) {
-        sui_draw_symbol_pt(base, bpr, W_px, H_px, 22, 19, "clock", 15.5, fg_r, fg_g, fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Date & Time", 13.0f, 1, fg_r, fg_g,
-                         fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 48, 28, g_sui.clock_str, 20.0f, 1, fg_r, fg_g,
-                         fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 84, 20, g_sui.date_str, 12.0f, 0, fg_r, fg_g,
-                         fg_b, 240);
-        char tzline[48];
-        snprintf(tzline, sizeof(tzline), "Timezone: %.28s", g_sui.tz_str);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 110, 18, tzline, 11.0f, 0, sub_r, sub_g, sub_b,
-                         255);
-        fill_rect_pt(base, bpr, W_px, H_px, 14, 140, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 152, 18, "Press Esc or click outside to close",
-                         11.0f, 0, sub_r, sub_g, sub_b, 210);
-    }
-
-    eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(g_pop_surf), bpr * (size_t)H_px);
-    IOSurfaceUnlock(g_pop_surf, 0, NULL);
-    if (g_pop_surf_attached)
-        sui_sls_flush(g_pop_wid, W, H);
 }
 
 /* ---- Top-Level Menu Bar Model, Dropdown & Submenu State Machine ---- */
@@ -2428,15 +2313,11 @@ void sui_close_popover_locked(void) {
     g_sui.active_popover = SUI_POPOVER_NONE;
     g_sui.hover_builtin = 0;
     g_sui.hover_item_id = 0;
-    if (had_pop) {
-        if (SUIPopoverHostHasProvider(g_sui.popover_host, prev_pop) && g_sui.ui_queue != NULL) {
-            SUIPopoverHost *host = g_sui.popover_host;
-            dispatch_async(g_sui.ui_queue, ^{
-                SUIPopoverHostClose(host);
-            });
-        } else if (g_pop_wid != 0) {
-            SLSOrderWindow(g_sui.cid, g_pop_wid, kCGSOrderOut, 0);
-        }
+    if (had_pop && g_sui.popover_host != NULL && g_sui.ui_queue != NULL) {
+        SUIPopoverHost *host = g_sui.popover_host;
+        dispatch_async(g_sui.ui_queue, ^{
+            SUIPopoverHostClose(host);
+        });
     }
     sui_render_locked();
 }
@@ -2451,13 +2332,11 @@ void sui_dismiss_all_locked(void) {
     sui_close_menu_locked(0);
     if (prev_pop != SUI_POPOVER_NONE) {
         g_sui.active_popover = SUI_POPOVER_NONE;
-        if (SUIPopoverHostHasProvider(g_sui.popover_host, prev_pop) && g_sui.ui_queue != NULL) {
+        if (g_sui.popover_host != NULL && g_sui.ui_queue != NULL) {
             SUIPopoverHost *host = g_sui.popover_host;
             dispatch_async(g_sui.ui_queue, ^{
                 SUIPopoverHostClose(host);
             });
-        } else if (g_pop_wid != 0) {
-            SLSOrderWindow(g_sui.cid, g_pop_wid, kCGSOrderOut, 0);
         }
     }
     /* Always redraw and flush the top-bar strip so no gray highlight pill stays stuck on Esc. */
@@ -2513,49 +2392,6 @@ void sui_set_locked_locked(int locked) {
             "SYSTEMUISERVER: restored top bar after unlock (rendered before order-above wid=%u)\n",
             (unsigned)g_sui.wid);
     }
-}
-
-void sui_open_popover_locked(uint32_t kind) {
-    if (!sui_lock_input_allowed(&g_sui.lock_state))
-        return;
-    if (kind == SUI_POPOVER_NONE) {
-        sui_close_popover_locked();
-        return;
-    }
-    if (g_pop_wid == 0 || !g_pop_surf)
-        return;
-
-    /* Strict mutual exclusion: opening a status popover closes any open menu/submenu */
-    if (g_active_menu_idx >= 0 || g_active_submenu_row >= 0)
-        sui_close_menu_locked(0);
-
-    int anchor_x = g_sui.strip_x + g_sui.clock_x + g_sui.clock_w / 2;
-    if (kind == SUI_POPOVER_SOUND)
-        anchor_x = g_sui.strip_x + g_sui.vol_x + g_sui.vol_w / 2;
-    else if (kind == SUI_POPOVER_NETWORK)
-        anchor_x = g_sui.strip_x + g_sui.wifi_x + g_sui.wifi_w / 2;
-    else if (kind == SUI_POPOVER_APPEARANCE)
-        anchor_x = g_sui.strip_x + g_sui.theme_x + g_sui.theme_w / 2;
-
-    int px = anchor_x - SUI_POP_W / 2;
-    if (px + SUI_POP_W > g_sui.disp_w - 8)
-        px = g_sui.disp_w - SUI_POP_W - 8;
-    if (px < 8)
-        px = 8;
-    g_sui.pop_x = px;
-    g_sui.pop_y = SUI_STRIP_H + 4;
-    int was_open = (g_sui.active_popover != SUI_POPOVER_NONE);
-    g_sui.active_popover = kind;
-
-    if (g_pop_surf_attached) {
-        CGPoint pt = CGPointMake((CGFloat)(g_sui.pop_x * g_sui.scale_i),
-                                 (CGFloat)(g_sui.pop_y * g_sui.scale_i));
-        SLSMoveWindow(g_sui.cid, g_pop_wid, &pt);
-        sui_render_popover_locked();
-        if (!was_open)
-            SLSOrderWindow(g_sui.cid, g_pop_wid, kCGSOrderAbove, 0);
-    }
-    sui_render_locked();
 }
 
 /* ---- Click Delivery Worker ---- */
@@ -2988,7 +2824,13 @@ static void *sui_ipc_thread(void *arg) {
                     rep.status = -1;
             } else if (req->action == SUI_ACT_OPEN_POPOVER) {
                 uint32_t kind = req->arg1;
-                if (SUIPopoverHostHasProvider(g_sui.popover_host, kind)) {
+                if (kind == SUI_POPOVER_NONE) {
+                    if (g_sui.popover_host != NULL)
+                        SUIPopoverHostClose(g_sui.popover_host);
+                    pthread_mutex_lock(&g_sui.lock);
+                    sui_close_popover_locked();
+                    pthread_mutex_unlock(&g_sui.lock);
+                } else if (SUIPopoverHostHasProvider(g_sui.popover_host, kind)) {
                     int allowed = 0;
                     int anchor_x = 0;
                     pthread_mutex_lock(&g_sui.lock);
@@ -2996,11 +2838,6 @@ static void *sui_ipc_thread(void *arg) {
                         allowed = 1;
                         if (g_active_menu_idx >= 0 || g_active_submenu_row >= 0)
                             sui_close_menu_locked(0);
-                        if (g_sui.active_popover != SUI_POPOVER_NONE &&
-                            !SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover) &&
-                            g_pop_wid != 0) {
-                            SLSOrderWindow(g_sui.cid, g_pop_wid, kCGSOrderOut, 0);
-                        }
                         anchor_x = sui_popover_anchor_x_locked(kind);
                     }
                     pthread_mutex_unlock(&g_sui.lock);
@@ -3022,13 +2859,7 @@ static void *sui_ipc_thread(void *arg) {
                         rep.status = -1;
                     }
                 } else {
-                    sui_refresh_system_status();
-                    pthread_mutex_lock(&g_sui.lock);
-                    if (!sui_lock_input_allowed(&g_sui.lock_state))
-                        rep.status = -1;
-                    else
-                        sui_open_popover_locked(kind);
-                    pthread_mutex_unlock(&g_sui.lock);
+                    rep.status = -1;
                 }
             } else if (req->action == SUI_ACT_CLOSE_POPOVER) {
                 if (g_sui.popover_host != NULL)
@@ -3047,17 +2878,15 @@ static void *sui_ipc_thread(void *arg) {
                 sui_refresh_system_status();
                 if (g_sui.wifi_popover != NULL)
                     SUIWiFiPopoverTriggerRefreshAsync(g_sui.wifi_popover, false);
+                if (g_sui.clock_popover != NULL)
+                    (void)SUIClockPopoverRefreshTime(g_sui.clock_popover, false);
                 int redraw_host = 0;
                 pthread_mutex_lock(&g_sui.lock);
                 sui_sync_menubar_titles_locked();
                 sui_apply_window_materials_locked();
                 sui_render_locked();
-                if (g_sui.active_popover != SUI_POPOVER_NONE) {
-                    if (SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover))
-                        redraw_host = 1;
-                    else
-                        sui_render_popover_locked();
-                }
+                if (g_sui.active_popover != SUI_POPOVER_NONE)
+                    redraw_host = 1;
                 if (g_active_menu_idx >= 0)
                     sui_render_menu_locked();
                 if (g_active_submenu_row >= 0)
@@ -3199,20 +3028,6 @@ static int sui_query_cursor(int *out_x, int *out_y) {
     }
     mach_port_destroy(mach_task_self(), reply);
     return rc;
-}
-
-void sui_handle_popover_click(int px, int py) {
-    if (!sui_lock_input_allowed(&g_sui.lock_state))
-        return;
-    uint32_t pop = g_sui.active_popover;
-    if (pop == SUI_POPOVER_APPEARANCE) {
-        if (py >= 50 && py <= 116) {
-            if (px >= 18 && px <= 126)
-                sui_apply_appearance_toggle(0);
-            else if (px >= 142 && px <= 250)
-                sui_apply_appearance_toggle(1);
-        }
-    }
 }
 
 static void sui_hid_cb_impl(IOHIDEventRef event) {
@@ -3558,35 +3373,6 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         }
     }
 
-    {
-        int pop_click = 0;
-        int pop_dismiss_ret = 0;
-        int pop_lx = 0, pop_ly = 0;
-        pthread_mutex_lock(&g_sui.lock);
-        if (g_sui.active_popover != SUI_POPOVER_NONE &&
-            !SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover)) {
-            if (g_cur_x >= g_sui.pop_x && g_cur_x < g_sui.pop_x + SUI_POP_W &&
-                g_cur_y >= g_sui.pop_y && g_cur_y < g_sui.pop_y + SUI_POP_H) {
-                pop_click = 1;
-                pop_lx = g_cur_x - g_sui.pop_x;
-                pop_ly = g_cur_y - g_sui.pop_y;
-            } else {
-                sui_close_popover_locked();
-                g_sui.dismiss_count++;
-                sui_write_ready_locked();
-                if (g_cur_y >= SUI_STRIP_H)
-                    pop_dismiss_ret = 1;
-            }
-        }
-        pthread_mutex_unlock(&g_sui.lock);
-        if (pop_click) {
-            sui_handle_popover_click(pop_lx, pop_ly);
-            return;
-        }
-        if (pop_dismiss_ret)
-            return;
-    }
-
     if (g_cur_y < SUI_STRIP_H && g_cur_x < g_sui.strip_x) {
         pthread_mutex_lock(&g_sui.lock);
         if (sui_lock_input_allowed(&g_sui.lock_state)) {
@@ -3674,11 +3460,6 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                 allowed = 1;
                 if (g_active_menu_idx >= 0 || g_active_submenu_row >= 0)
                     sui_close_menu_locked(0);
-                if (g_sui.active_popover != SUI_POPOVER_NONE &&
-                    !SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover) &&
-                    g_pop_wid != 0) {
-                    SLSOrderWindow(g_sui.cid, g_pop_wid, kCGSOrderOut, 0);
-                }
                 anchor_x = sui_popover_anchor_x_locked(target_pop);
             }
             pthread_mutex_unlock(&g_sui.lock);
@@ -3695,14 +3476,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                 sui_write_ready_locked();
                 pthread_mutex_unlock(&g_sui.lock);
             }
-            return;
         }
-        if (g_sui.popover_host != NULL && SUIPopoverHostGetActiveKind(g_sui.popover_host) != 0)
-            SUIPopoverHostClose(g_sui.popover_host);
-        sui_refresh_system_status();
-        pthread_mutex_lock(&g_sui.lock);
-        sui_open_popover_locked(target_pop);
-        pthread_mutex_unlock(&g_sui.lock);
         return;
     }
     if (hit_id != 0 && cb_port != MACH_PORT_NULL)
@@ -3760,30 +3534,6 @@ static int sui_sync_display_geometry_locked(int new_w_px, int new_h_px, double n
                 g_sui.surf_attached = 1;
             } else if (ns) {
                 CFRelease(ns);
-            }
-        }
-        if (g_pop_wid != 0) {
-            int pw_px = (int)hm_pt_to_px((double)SUI_POP_W, g_sui.scale);
-            int ph_px = (int)hm_pt_to_px((double)SUI_POP_H, g_sui.scale);
-            int px_pt = g_sui.disp_w - SUI_POP_W - 8;
-            if (px_pt < 0)
-                px_pt = 0;
-            CGRect pr = CGRectMake(0, 0, (CGFloat)pw_px, (CGFloat)ph_px);
-            CGSRegionRef prgn = NULL;
-            if (SLSNewRegionWithRect(&pr, &prgn) == kSLSErrorSuccess && prgn) {
-                (void)SLSSetWindowShape(
-                    g_sui.cid, g_pop_wid, (float)hm_pt_to_px((double)px_pt, g_sui.scale),
-                    (float)hm_pt_to_px((double)(SUI_STRIP_H + 4), g_sui.scale), prgn);
-                SLSReleaseRegion(prgn);
-            }
-            IOSurfaceRef nps = sui_create_surface(pw_px, ph_px);
-            if (nps && sui_sls_set_surface(g_pop_wid, nps) == 0) {
-                if (g_pop_surf)
-                    CFRelease(g_pop_surf);
-                g_pop_surf = nps;
-                g_pop_surf_attached = 1;
-            } else if (nps) {
-                CFRelease(nps);
             }
         }
         /* Force menu & submenu surfaces to reallocate at the new scale on next open */
@@ -4019,24 +3769,6 @@ int sui_server_bootstrap_windows(void) {
     sui_sls_set_attrs(g_sui.wid, CA_WIN_ATTR_OPAQUE, 26, 0);
     SLSOrderWindow(g_sui.cid, g_sui.wid, kCGSOrderAbove, 0);
 
-    /* Create reusable floating popover window (ordered out until clicked) */
-    CGRect popR = CGRectMake(0, 0, SUI_POP_W * g_sui.scale_i, SUI_POP_H * g_sui.scale_i);
-    CGSRegionRef prgn = NULL;
-    if (SLSNewRegionWithRect(&popR, &prgn) == kSLSErrorSuccess && prgn) {
-        if (SLSNewWindow(g_sui.cid, 2, (float)((g_sui.disp_w - SUI_POP_W - 8) * g_sui.scale_i),
-                         (float)((SUI_STRIP_H + 4) * g_sui.scale_i), prgn,
-                         &g_pop_wid) == kSLSErrorSuccess &&
-            g_pop_wid != 0) {
-            g_pop_surf = sui_create_surface(SUI_POP_W * g_sui.scale_i, SUI_POP_H * g_sui.scale_i);
-            if (g_pop_surf && sui_sls_set_surface(g_pop_wid, g_pop_surf) == 0) {
-                g_pop_surf_attached = 1;
-                sui_sls_set_attrs(g_pop_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 27, 0);
-                SLSOrderWindow(g_sui.cid, g_pop_wid, kCGSOrderOut, 0);
-            }
-        }
-        SLSReleaseRegion(prgn);
-    }
-
     /* Create reusable top-level menu dropdown & submenu windows (ordered out until clicked) */
     {
         CGRect menuR = CGRectMake(0, 0, SUI_MENU_W * g_sui.scale_i, SUI_MENU_H * g_sui.scale_i);
@@ -4122,6 +3854,26 @@ int sui_server_bootstrap_windows(void) {
             if (g_sui.wifi_popover) {
                 SUIPopoverProvider wprov = SUIWiFiPopoverMakeProvider(g_sui.wifi_popover);
                 SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_NETWORK, &wprov);
+            }
+
+            SUIClockPopoverConfig ccfg;
+            memset(&ccfg, 0, sizeof(ccfg));
+            g_sui.clock_popover = SUIClockPopoverCreate(&ccfg);
+            if (g_sui.clock_popover) {
+                SUIPopoverProvider cprov = SUIClockPopoverMakeProvider(g_sui.clock_popover);
+                SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_CLOCK, &cprov);
+            }
+
+            SUIAppearancePopoverConfig acfg;
+            memset(&acfg, 0, sizeof(acfg));
+            acfg.initialDark = (g_sui.dark_mode != 0);
+            acfg.initialFamily = g_sui.harmony_family;
+            acfg.initialBlur = (g_sui.harmony_blur != 0);
+            g_sui.appearance_popover = SUIAppearancePopoverCreate(&acfg);
+            if (g_sui.appearance_popover) {
+                SUIPopoverProvider aprov =
+                    SUIAppearancePopoverMakeProvider(g_sui.appearance_popover);
+                SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_APPEARANCE, &aprov);
             }
         }
         if (g_sui.popover_host && SUIPopoverHostIsLocked(g_sui.popover_host)) {
@@ -4249,6 +4001,8 @@ void sui_server_run_loop_step(time_t *last_net_poll, time_t *last_geom_poll) {
 
     sui_refresh_clock_only();
     int need_render = (strcmp(prev_clock, g_sui.clock_str) != 0);
+    if (need_render && g_sui.clock_popover != NULL)
+        (void)SUIClockPopoverRefreshTime(g_sui.clock_popover, false);
     int harmony_notified = 0;
     if (g_sui.harmony_notify_tok >= 0) {
         int chk = 0;
@@ -4280,9 +4034,6 @@ void sui_server_run_loop_step(time_t *last_net_poll, time_t *last_geom_poll) {
         g_sui.theme_change_count++;
         sui_invalidate_sym_cache_locked();
         sui_apply_window_materials_locked();
-        if (g_sui.active_popover != SUI_POPOVER_NONE &&
-            !SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover))
-            sui_render_popover_locked();
         if (g_active_menu_idx >= 0)
             sui_render_menu_locked();
         if (g_active_submenu_row >= 0)
@@ -4349,12 +4100,8 @@ void sui_server_run_loop_step(time_t *last_net_poll, time_t *last_geom_poll) {
         int redraw_host = 0;
         pthread_mutex_lock(&g_sui.lock);
         sui_render_locked();
-        if (g_sui.active_popover != SUI_POPOVER_NONE) {
-            if (SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover))
-                redraw_host = 1;
-            else
-                sui_render_popover_locked();
-        }
+        if (g_sui.active_popover != SUI_POPOVER_NONE)
+            redraw_host = 1;
         if (g_active_menu_idx >= 0)
             sui_render_menu_locked();
         if (g_active_submenu_row >= 0)
@@ -4380,6 +4127,8 @@ void sui_server_shutdown(void) {
         SUIPopoverHostClose(g_sui.popover_host);
         SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_SOUND, NULL);
         SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_NETWORK, NULL);
+        SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_CLOCK, NULL);
+        SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_APPEARANCE, NULL);
     }
     if (g_sui.sound_popover != NULL) {
         SUISoundPopoverDestroy(g_sui.sound_popover);
@@ -4388,6 +4137,14 @@ void sui_server_shutdown(void) {
     if (g_sui.wifi_popover != NULL) {
         SUIWiFiPopoverDestroy(g_sui.wifi_popover);
         g_sui.wifi_popover = NULL;
+    }
+    if (g_sui.clock_popover != NULL) {
+        SUIClockPopoverDestroy(g_sui.clock_popover);
+        g_sui.clock_popover = NULL;
+    }
+    if (g_sui.appearance_popover != NULL) {
+        SUIAppearancePopoverDestroy(g_sui.appearance_popover);
+        g_sui.appearance_popover = NULL;
     }
 
     pthread_mutex_lock(&g_sui.lock);
@@ -4406,15 +4163,6 @@ void sui_server_shutdown(void) {
     if (g_menu_surf) {
         CFRelease(g_menu_surf);
         g_menu_surf = NULL;
-    }
-    if (g_pop_wid != 0) {
-        SLSOrderWindow(g_sui.cid, g_pop_wid, kCGSOrderOut, 0);
-        g_pop_wid = 0;
-    }
-    g_pop_surf_attached = 0;
-    if (g_pop_surf) {
-        CFRelease(g_pop_surf);
-        g_pop_surf = NULL;
     }
     if (g_sui.wid != 0) {
         SLSOrderWindow(g_sui.cid, g_sui.wid, kCGSOrderOut, 0);

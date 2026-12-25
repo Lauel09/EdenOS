@@ -38,8 +38,6 @@ extern "C" {
 
 #define SUI_STRIP_W_DEFAULT 540
 #define SUI_STRIP_H CA_MENUBAR_HEIGHT
-#define SUI_POP_W 268
-#define SUI_POP_H 192
 #define SUI_MENU_W 228
 #define SUI_MENU_H 320
 #define SUI_SUBMENU_W 196
@@ -51,6 +49,8 @@ extern "C" {
 typedef struct SUIPopoverHost SUIPopoverHost;
 typedef struct SUISoundPopover SUISoundPopover;
 typedef struct SUIWiFiPopover SUIWiFiPopover;
+typedef struct SUIClockPopover SUIClockPopover;
+typedef struct SUIAppearancePopover SUIAppearancePopover;
 
 typedef struct sui_client_item {
     int used;
@@ -91,6 +91,8 @@ typedef struct SUIAppState {
     SUIPopoverHost *popover_host;
     SUISoundPopover *sound_popover;
     SUIWiFiPopover *wifi_popover;
+    SUIClockPopover *clock_popover;
+    SUIAppearancePopover *appearance_popover;
 
     int disp_w_px;
     int disp_h_px;
@@ -164,6 +166,7 @@ int sui_query_comp_state(int *out_dark, int *out_locked);
 int sui_sync_harmony_prefs(int pre_dark, int *out_dark, uint32_t *out_family, uint32_t *out_accent,
                            uint32_t *out_blur);
 int sui_read_cf_dark_mode(void);
+void sui_apply_harmony_prefs(int new_dark, int new_family, int new_blur);
 void sui_apply_appearance_toggle(int new_dark);
 void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNotificationName name,
                           const void *object, CFDictionaryRef userInfo);
@@ -195,10 +198,7 @@ void sui_render_menu_locked(void);
 void sui_render_submenu_locked(void);
 void sui_dismiss_all_locked(void);
 void sui_set_locked_locked(int locked);
-void sui_open_popover_locked(uint32_t kind);
 void sui_close_popover_locked(void);
-void sui_render_popover_locked(void);
-void sui_handle_popover_click(int px, int py);
 
 #ifdef __cplusplus
 }

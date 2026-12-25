@@ -12,6 +12,8 @@
 #include "Popups/SUIPopoverHost.h"
 #include "Popups/SUISoundPopover.h"
 #include "Popups/SUIWiFiPopover.h"
+#include "Popups/SUIClockPopover.h"
+#include "Popups/SUIAppearancePopover.h"
 
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -39,8 +41,6 @@ SUIAppState g_sui = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .next_item_id = 1,
     .pop_y = SUI_STRIP_H + 4,
-    .pop_w = SUI_POP_W,
-    .pop_h = SUI_POP_H,
     .disp_w_px = (int)CA_DEFAULT_DISP_WIDTH,
     .disp_h_px = (int)CA_DEFAULT_DISP_HEIGHT,
     .disp_w = (int)CA_DEFAULT_DISP_WIDTH,
@@ -96,6 +96,14 @@ void SUIAppStateDestroy(void) {
     if (g_sui.wifi_popover != NULL) {
         SUIWiFiPopoverDestroy(g_sui.wifi_popover);
         g_sui.wifi_popover = NULL;
+    }
+    if (g_sui.clock_popover != NULL) {
+        SUIClockPopoverDestroy(g_sui.clock_popover);
+        g_sui.clock_popover = NULL;
+    }
+    if (g_sui.appearance_popover != NULL) {
+        SUIAppearancePopoverDestroy(g_sui.appearance_popover);
+        g_sui.appearance_popover = NULL;
     }
     if (g_sui.ui_queue != NULL) {
         dispatch_release(g_sui.ui_queue);
@@ -403,29 +411,76 @@ int sui_read_cf_dark_mode(void) {
     return dark;
 }
 
-void sui_apply_appearance_toggle(int new_dark) {
-    new_dark = new_dark ? 1 : 0;
-    CFTypeRef val = new_dark ? (CFTypeRef)CFSTR("Dark") : NULL;
-    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), val, kCFPreferencesAnyApplication,
-                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
+void sui_apply_harmony_prefs(int new_dark, int new_family, int new_blur) {
+    pthread_mutex_lock(&g_sui.lock);
+    int cur_dark = g_sui.dark_mode;
+    uint32_t cur_fam = g_sui.harmony_family;
+    uint32_t cur_acc = g_sui.harmony_accent;
+    uint32_t cur_blur = g_sui.harmony_blur;
+    pthread_mutex_unlock(&g_sui.lock);
 
-    if (g_sui.cid != 0)
-        (void)SLSSetAppearanceMode(g_sui.cid, new_dark);
+    int dark = (new_dark >= 0) ? (new_dark ? 1 : 0) : cur_dark;
+    uint32_t fam = (new_family >= 0)
+                       ? (((uint32_t)new_family == (uint32_t)CUIHarmonyThemeFamilyClassic)
+                              ? (uint32_t)CUIHarmonyThemeFamilyClassic
+                              : (uint32_t)CUIHarmonyThemeFamilyModern)
+                       : cur_fam;
+    uint32_t blur = (new_blur >= 0) ? (new_blur ? 1u : 0u) : cur_blur;
 
-    g_sui.last_sls_dark = new_dark;
+    if (new_dark >= 0) {
+        CFTypeRef val = dark ? (CFTypeRef)CFSTR("Dark") : NULL;
+        CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), val, kCFPreferencesAnyApplication,
+                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                                 kCFPreferencesAnyHost);
+        if (g_sui.cid != 0)
+            (void)SLSSetAppearanceMode(g_sui.cid, dark);
+        g_sui.last_sls_dark = dark;
+    }
+
+    if (new_family >= 0 || new_blur >= 0) {
+        CFStringRef harmonyDomain = CFSTR("org.edenos.Harmony");
+        if (new_family >= 0) {
+            int32_t f32 = (int32_t)fam;
+            CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &f32);
+            if (num) {
+                CFPreferencesSetAppValue(CFSTR("ThemeFamily"), num, harmonyDomain);
+                CFRelease(num);
+            }
+        }
+        if (new_blur >= 0) {
+            CFPreferencesSetAppValue(CFSTR("EnableBackdropBlur"),
+                                     blur ? kCFBooleanTrue : kCFBooleanFalse, harmonyDomain);
+        }
+        CFPreferencesAppSynchronize(harmonyDomain);
+
+        if (g_sui.cid != 0) {
+            SLHarmonyPreferences hp;
+            memset(&hp, 0, sizeof(hp));
+            if (new_family >= 0) {
+                hp.mask |= SLHarmonyPrefThemeFamily;
+                hp.theme_family = fam;
+            }
+            if (new_blur >= 0) {
+                hp.mask |= SLHarmonyPrefBackdropBlur;
+                hp.enable_backdrop_blur = blur;
+            }
+            (void)SLSSetHarmonyPreferences(g_sui.cid, &hp);
+        }
+    }
 
     HSUITheme refreshed;
     memset(&refreshed, 0, sizeof(refreshed));
-    bool got_theme = HSUIThemeLoadFor(
-        (CUIHarmonyThemeFamily)g_sui.harmony_family,
-        new_dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
-        (CUIHarmonyAccent)g_sui.harmony_accent, g_sui.harmony_blur != 0, false, &refreshed);
+    bool got_theme = HSUIThemeLoadFor((CUIHarmonyThemeFamily)fam,
+                                      dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
+                                      (CUIHarmonyAccent)cur_acc, blur != 0, false, &refreshed);
 
     pthread_mutex_lock(&g_sui.lock);
-    int changed = (g_sui.dark_mode != new_dark);
-    g_sui.dark_mode = new_dark;
+    int changed =
+        (g_sui.dark_mode != dark || g_sui.harmony_family != fam || g_sui.harmony_blur != blur);
+    g_sui.dark_mode = dark;
+    g_sui.harmony_family = fam;
+    g_sui.harmony_blur = blur;
     if (got_theme) {
         g_sui.hsui_theme = refreshed;
         g_sui.hsui_theme_valid = true;
@@ -436,9 +491,6 @@ void sui_apply_appearance_toggle(int new_dark) {
     }
     sui_apply_window_materials_locked();
     sui_render_locked();
-    if (g_sui.active_popover != SUI_POPOVER_NONE &&
-        !SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover))
-        sui_render_popover_locked();
     sui_render_menu_locked();
     sui_render_submenu_locked();
     pthread_mutex_unlock(&g_sui.lock);
@@ -452,7 +504,12 @@ void sui_apply_appearance_toggle(int new_dark) {
         CFNotificationCenterPostNotification(dist, CFSTR("AppleInterfaceThemeChangedNotification"),
                                              NULL, NULL, true);
     }
-    fprintf(stderr, "SYSTEMUISERVER: appearance switched to %s\n", new_dark ? "Dark" : "Light");
+    fprintf(stderr, "SYSTEMUISERVER: harmony prefs updated dark=%d family=%u blur=%u\n", dark, fam,
+            blur);
+}
+
+void sui_apply_appearance_toggle(int new_dark) {
+    sui_apply_harmony_prefs(new_dark ? 1 : 0, -1, -1);
 }
 
 void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNotificationName name,
@@ -493,9 +550,6 @@ void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNoti
     sui_invalidate_sym_cache_locked();
     sui_apply_window_materials_locked();
     sui_render_locked();
-    if (g_sui.active_popover != SUI_POPOVER_NONE &&
-        !SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover))
-        sui_render_popover_locked();
     sui_render_menu_locked();
     sui_render_submenu_locked();
     sui_write_ready_locked();

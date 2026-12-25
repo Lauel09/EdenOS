@@ -664,11 +664,19 @@ bool SUIPopoverHostHandleKeyDown(SUIPopoverHost *host, uint32_t hidUsage, uint32
         return false;
     }
     SUIPopoverProvider provider = host->providers[kind];
+    HSUIOverlayCoordinator *coord = host->coordinator;
     pthread_mutex_unlock(&host->lock);
 
     bool consumed = false;
     if (provider.keyDown)
         consumed = provider.keyDown(provider.ctx, hidUsage, modifiers);
+    if (!consumed && hidUsage == 0x29) {
+        if (coord)
+            (void)HSUIOverlayCoordinatorHandleEscape(coord);
+        else
+            SUIPopoverHostClose(host);
+        return true;
+    }
     if (consumed)
         (void)SUIPopoverHostRedraw(host);
     return consumed;
