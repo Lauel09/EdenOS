@@ -512,6 +512,23 @@ static void test_menu_conditional_leading_gutter_and_separators(void) {
                 } else {
                     assert(diffPx <= 1);
                 }
+
+                /* 5. Classic bevel polarity (both Light and Dark): top inner highlight
+                 * MUST be brighter than interior fill, bottom inner shadow MUST be darker. */
+                if (theme.classicBevel) {
+                    int32_t insetPx = (int32_t)ceil(1.0 * sc);
+                    const uint8_t *bgBgra = buf + (size_t)prevBotPx * bpr + (size_t)xSample * 4u;
+                    const uint8_t *topBgra = buf + (size_t)insetPx * bpr + (size_t)xSample * 4u;
+                    const uint8_t *botBgra =
+                        buf + (size_t)(hPx - 1 - insetPx) * bpr + (size_t)xSample * 4u;
+                    int bgLuma = (int)bgBgra[2] * 299 + (int)bgBgra[1] * 587 + (int)bgBgra[0] * 114;
+                    int topLuma =
+                        (int)topBgra[2] * 299 + (int)topBgra[1] * 587 + (int)topBgra[0] * 114;
+                    int botLuma =
+                        (int)botBgra[2] * 299 + (int)botBgra[1] * 587 + (int)botBgra[0] * 114;
+                    assert(topLuma > bgLuma);
+                    assert(botLuma < bgLuma);
+                }
                 free(buf);
             }
         }

@@ -1140,9 +1140,14 @@ static void hsui_draw_popover_chrome(HSUICanvas *canvas, const HSUITheme *theme,
                                   theme->palette.separator);
 
     if (theme->classicBevel) {
-        HSUIColor topHi =
-            HSUIColorScaleAlpha(theme->palette.controlBackground, theme->dark ? 0.25 : 0.70);
-        HSUIColor botSh = HSUIColorScaleAlpha(theme->palette.separator, 0.85);
+        double s =
+            (theme->metrics.classicBevelStrength > 0.0) ? theme->metrics.classicBevelStrength : 1.0;
+        HSUIColor topHi = theme->dark
+                              ? HSUIColorScaleAlpha(theme->palette.label, 0.16 * s)
+                              : HSUIColorScaleAlpha(theme->palette.controlBackground, 0.70 * s);
+        HSUIColor botSh = theme->dark
+                              ? HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.85 * s)
+                              : HSUIColorScaleAlpha(theme->palette.separator, 0.70 * s);
         HSUICanvasDrawClassicBevelPt(canvas, bounds, layout->cornerRadiusPt, topHi, botSh);
     }
 }
@@ -1329,9 +1334,13 @@ static void hsui_draw_text_field(HSUICanvas *canvas, const HSUITheme *theme,
     }
 
     if (theme->classicBevel) {
-        HSUICanvasDrawClassicBevelPt(canvas, box, ctrlR,
-                                     HSUIColorScaleAlpha(theme->palette.separator, 0.70),
-                                     HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.50));
+        HSUIColor topSh = theme->dark
+                              ? HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.75)
+                              : HSUIColorScaleAlpha(theme->palette.separator, 0.70);
+        HSUIColor botHi = theme->dark
+                              ? HSUIColorScaleAlpha(theme->palette.label, 0.12)
+                              : HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.50);
+        HSUICanvasDrawClassicBevelPt(canvas, box, ctrlR, topSh, botHi);
     }
 
     double textPadX = HM_SPACING_SM_PT;

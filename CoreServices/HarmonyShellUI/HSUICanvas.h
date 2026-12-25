@@ -145,7 +145,8 @@ void HSUICanvasDrawHairlineH(HSUICanvas *canvas, double xPt, double yPt, double 
 void HSUICanvasDrawHairlineV(HSUICanvas *canvas, double xPt, double yPt, double heightPt,
                              HSUIColor color);
 
-/* Harmony Classic 1pt bevel highlight (top) + shadow (bottom). */
+/* Harmony Classic inner bevel highlight (top) + shadow (bottom), aligned to
+ * device pixels inside a 1pt outer border and following the rounded corners. */
 void HSUICanvasDrawClassicBevelPt(HSUICanvas *canvas, HSUIRectPt rect, double radiusPt,
                                   HSUIColor topHighlight, HSUIColor bottomShadow);
 
