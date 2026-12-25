@@ -158,6 +158,13 @@
 #define CA_GRAB_DISMISS_WINDOW_CLOSED 4u
 #define CA_GRAB_DISMISS_REPLACED 5u
 #define CA_GRAB_DISMISS_SESSION_RESET 6u
+
+/* Event-driven shell notifyd topics (monotonic uint64_t generation counter
+ * payload, seeded to 0 at SkyLightServer startup without posting). */
+#define CA_WINDOW_LIST_NOTIFY_NAME "org.edenos.skylight.windowListChanged"
+#define CA_DISPLAY_GEOMETRY_NOTIFY_NAME "org.edenos.skylight.displayGeometryChanged"
+#define CA_MENUBAR_STATE_NOTIFY_NAME "org.edenos.skylight.menuBarStateChanged"
+#define CA_OVERLAY_OPENED_NOTIFY_NAME "org.edenos.harmony.overlayOpened"
 #define CA_GRAB_DISMISS_PACK(reason, wid)                                                          \
     ((((uint64_t)(uint32_t)(reason)) << 32) | (uint64_t)(uint32_t)(wid))
 #define CA_GRAB_DISMISS_REASON(state) ((uint32_t)(((uint64_t)(state)) >> 32))

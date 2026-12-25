@@ -2918,4 +2918,67 @@ static inline int sls_window_input_rect_contains(int32_t px, int32_t py, int32_t
     return (p64x >= x0 && p64x < x1 && p64y >= y0 && p64y < y1) ? 1 : 0;
 }
 
+/* Pure monotonic-counter notifyd publisher helper for event-driven shell topics
+ * (windowListChanged, displayGeometryChanged, menuBarStateChanged).
+ * Callers hold only the topic's own publish lock (never g_wlock). */
+typedef struct sls_topic_counter {
+    uint64_t seq;
+    int token;
+} sls_topic_counter_t;
+
+typedef struct sls_topic_counter_ops {
+    int (*ensure_token)(const void *ctx, int *tok_io);
+    int (*set_state)(const void *ctx, int tok, uint64_t state);
+    int (*post)(const void *ctx);
+    void (*cancel_token)(const void *ctx, int tok);
+} sls_topic_counter_ops_t;
+
+static inline void sls_topic_counter_init(sls_topic_counter_t *c, int invalid_tok) {
+    if (c == NULL)
+        return;
+    c->seq = 0u;
+    c->token = invalid_tok;
+}
+
+/* Seed topic state to current seq (0 at startup) silently without posting. */
+static inline int sls_topic_counter_seed_zero(sls_topic_counter_t *c, int invalid_tok,
+                                              const sls_topic_counter_ops_t *ops, const void *ctx) {
+    if (c == NULL || ops == NULL || ops->ensure_token == NULL || ops->set_state == NULL)
+        return -1;
+    if (c->token == invalid_tok) {
+        if (ops->ensure_token(ctx, &c->token) != 0 || c->token == invalid_tok)
+            return -1;
+    }
+    if (ops->set_state(ctx, c->token, c->seq) != 0) {
+        if (ops->cancel_token != NULL)
+            ops->cancel_token(ctx, c->token);
+        c->token = invalid_tok;
+        return -1;
+    }
+    return 0;
+}
+
+/* Advance monotonic generation counter and publish (set_state then post).
+ * Always increments seq even if notifyd is temporarily unavailable so clients
+ * observe a fresh generation once notifyd recovers. */
+static inline int sls_topic_counter_bump_and_publish(sls_topic_counter_t *c, int invalid_tok,
+                                                     const sls_topic_counter_ops_t *ops,
+                                                     const void *ctx) {
+    if (c == NULL || ops == NULL || ops->ensure_token == NULL || ops->set_state == NULL ||
+        ops->post == NULL)
+        return -1;
+    c->seq++;
+    if (c->token == invalid_tok) {
+        if (ops->ensure_token(ctx, &c->token) != 0 || c->token == invalid_tok)
+            return -1;
+    }
+    if (ops->set_state(ctx, c->token, c->seq) != 0 || ops->post(ctx) != 0) {
+        if (ops->cancel_token != NULL)
+            ops->cancel_token(ctx, c->token);
+        c->token = invalid_tok;
+        return -1;
+    }
+    return 0;
+}
+
 #endif /* _CA_RENDER_SERVER_CORE_H_ */

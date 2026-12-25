@@ -2692,6 +2692,12 @@ const char *const kSLSShieldStateChangedNotification = CA_SHIELD_STATE_NOTIFY_NA
 /* Darwin notifyd topic for SkyLightServer modal input grab dismissal. */
 const char *const kSLSInputGrabDismissedNotification = CA_INPUT_GRAB_DISMISSED_NOTIFY_NAME;
 
+/* Event-driven shell notifyd topics. */
+const char *const kSLSWindowListChangedNotification = CA_WINDOW_LIST_NOTIFY_NAME;
+const char *const kSLSDisplayGeometryChangedNotification = CA_DISPLAY_GEOMETRY_NOTIFY_NAME;
+const char *const kSLSMenuBarStateChangedNotification = CA_MENUBAR_STATE_NOTIFY_NAME;
+const char *const kSLSOverlayOpenedNotification = CA_OVERLAY_OPENED_NOTIFY_NAME;
+
 int SLSAcquireInputGrab(CGSConnectionID cid, CGSWindowID wid, uint32_t flags)
 {
     if (wid == 0)

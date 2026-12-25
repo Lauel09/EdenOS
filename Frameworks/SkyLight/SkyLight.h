@@ -398,6 +398,12 @@ extern const char *const kSLSShieldStateChangedNotification;
  * hide/destroy, replacement, or session reset. */
 extern const char *const kSLSInputGrabDismissedNotification;
 
+/* Event-driven shell notifyd topics (monotonic uint64_t generation counters). */
+extern const char *const kSLSWindowListChangedNotification;
+extern const char *const kSLSDisplayGeometryChangedNotification;
+extern const char *const kSLSMenuBarStateChangedNotification;
+extern const char *const kSLSOverlayOpenedNotification;
+
 enum {
     kSLSInputGrabDefault = 0u,
     kSLSInputGrabWindowOnly = (1u << 0),
