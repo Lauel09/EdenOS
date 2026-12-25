@@ -1,7 +1,7 @@
 # EdenOS
 
-![EdenOS desktop mockup](Docs/assets/desktop-mockup.jpeg)
-*Design mockup of the Harmony desktop.*
+![EdenOS desktop with System Settings open](Docs/assets/desktop-screenshot.png)
+*The Harmony desktop running on EdenOS (development build).*
 
 EdenOS is an open-source desktop operating system built on Apple's XNU kernel.
 Its goal is to run unmodified Mac apps, on `arm64` and `x86_64`, without the
