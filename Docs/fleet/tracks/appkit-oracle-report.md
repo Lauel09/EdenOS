@@ -60,6 +60,28 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Collection update/transition, CI image rep and movie classes (slice 9m)
+
+- `appkit_nsciimagerep_test.m` (13 checks) — stores CIImage identity, size
+  derives from a 10x20 finite extent, bitsPerSample 0, non-opaque, draw YES;
+  nil image yields non-nil rep with size 0 and draw NO.
+- `appkit_nsmovie_test.m` (12 checks) — plain init and initWithMovie return
+  nil (host deprecation behavior from macOS 10.15); initWithCoder on an empty
+  keyed archive returns an object whose data is empty but non-nil, URL/QTMovie
+  nil, and archive/decode round-trips.
+- `appkit_nscollectionviewupdateitem_test.m` (26 checks) — host's
+  initWithOldIndexPath:newIndexPath: stores both path identities and leaves
+  updateAction at Move(3) for old-only/new-only/diff/equal/none (differs from
+  reference inference); copy returns a new item sharing paths and action Type.
+- `appkit_nscollectionviewtransitionlayout_test.m` (15 checks) — current/next
+  identities, progress default 0 and unclamped at 1.25/-0.5, animated-key
+  lookups return 0, standalone content size is zero, interpolated frame/alpha
+  midpoint matches, nil layouts stored, plain init raises
+  NSInternalInconsistencyException ("not a valid initializer") unlike the
+  reference bare-init behavior. Host log:
+  `../build/evidence/appkit-2-collection-image-movie-host.log`; arm64 HVF log:
+  `../build/evidence/appkit-2-collection-image-movie-arm64.log`.
+
 ## Dictionary controller key-value pair class (slice 9l)
 
 - `appkit_nsdictionarycontrollerkeyvaluepair_test.m` (24 checks) — `newObject`
