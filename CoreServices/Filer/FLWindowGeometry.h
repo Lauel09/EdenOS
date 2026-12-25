@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Additional permission: LICENSES/EdenOS-app-exception.txt */
 /*
  * FLWindowGeometry.h -- Pure-C window work-area, zoom-frame, clamping,
  * and sidebar layout constants for Atlas.app (CoreServices/Filer).

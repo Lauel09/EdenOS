@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional permission: LICENSES/EdenOS-app-exception.txt
 // FLInspectorPanel.m -- Floating Get Info (Cmd+I) inspector panel for Filer.app.
 
 #import "FLInspectorPanel.h"

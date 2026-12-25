@@ -1,0 +1,26 @@
+EdenOS app exception
+Additional permission under section 7 of the GNU General Public License,
+version 3
+
+This permission applies to every file that names it in its header.
+
+"System Components" means the libraries, frameworks, plug-ins and system
+services that are distributed as part of EdenOS, or as part of another
+operating system that provides compatible interfaces, under whatever
+license each of them carries. An application covered by the GNU General
+Public License, version 3, is not a System Component.
+
+If you modify this Program, or any covered work, by linking or combining
+it with System Components (or modified versions of them), the licensors of
+this Program grant you additional permission to convey the resulting work.
+You may convey it together with the System Components, including as part of
+an operating system image. The Corresponding Source for the work does not
+have to include the source of the System Components. Their own licenses
+continue to apply to them.
+
+This permission does not cover any other code that you link or combine
+with the Program.
+
+If you modify a file that carries this permission, you may extend the
+permission to your version of the file, but you do not have to. If you do
+not, remove this statement from your version.
