@@ -154,6 +154,95 @@ int main(void) {
     EXPECT_EQ(tc2.token, -1, "token reset on seed failure");
     EXPECT_EQ(fn2.cancel_calls, 1, "token cancelled on seed failure");
 
+    /* Exact windowListChanged snapshot diffing: repeated identical orderFront publishes nothing. */
+    sls_winlist_source_t src[3];
+    memset(src, 0, sizeof(src));
+    src[0].used = 1;
+    src[0].wid = 10u;
+    src[0].has_surface = 1;
+    src[0].onscreen = 1;
+    src[0].level = 0;
+    src[0].titled = 1;
+    src[0].z_order = 1u;
+    src[0].title = "Back";
+
+    src[1].used = 1;
+    src[1].wid = 20u;
+    src[1].has_surface = 1;
+    src[1].onscreen = 1;
+    src[1].level = 0;
+    src[1].titled = 1;
+    src[1].z_order = 5u;
+    src[1].title = "Front";
+
+    sls_winlist_snapshot_t before, after;
+    sls_winlist_snapshot_build(src, 2u, 20u, &before);
+
+    /* Repeated orderFront on already-topmost focused window only bumps z_order (5 -> 6). */
+    src[1].z_order = 6u;
+    sls_winlist_snapshot_build(src, 2u, 20u, &after);
+    fake_notify_t fn3;
+    memset(&fn3, 0, sizeof(fn3));
+    sls_topic_counter_t tc3;
+    sls_topic_counter_init(&tc3, -1);
+    if (sls_winlist_snapshot_changed(&before, &after))
+        (void)sls_topic_counter_bump_and_publish(&tc3, -1, &k_fake_ops, &fn3);
+    EXPECT_EQ(fn3.post_calls, 0, "repeated identical orderFront publishes nothing");
+
+    /* Adding a level >= 20 popup does not change the level < 20 list or focus. */
+    src[2].used = 1;
+    src[2].wid = 30u;
+    src[2].has_surface = 1;
+    src[2].onscreen = 1;
+    src[2].level = 101;
+    src[2].z_order = 7u;
+    src[2].title = "Popup";
+    sls_winlist_snapshot_build(src, 3u, 20u, &after);
+    EXPECT_EQ(sls_winlist_snapshot_changed(&before, &after), 0,
+              "high-level popup does not spuriously publish windowListChanged");
+
+    /* Order change (wid 10 raised above wid 20). */
+    src[0].z_order = 10u;
+    sls_winlist_snapshot_build(src, 2u, 20u, &after);
+    EXPECT_EQ(sls_winlist_snapshot_changed(&before, &after), 1, "order change triggers publish");
+    src[0].z_order = 1u;
+
+    /* Visibility (onscreen) change. */
+    src[0].onscreen = 0;
+    sls_winlist_snapshot_build(src, 2u, 20u, &after);
+    EXPECT_EQ(sls_winlist_snapshot_changed(&before, &after), 1,
+              "visibility change triggers publish");
+    src[0].onscreen = 1;
+
+    /* Minimized change. */
+    src[0].minimized = 1;
+    sls_winlist_snapshot_build(src, 2u, 20u, &after);
+    EXPECT_EQ(sls_winlist_snapshot_changed(&before, &after), 1,
+              "minimized change triggers publish");
+    src[0].minimized = 0;
+
+    /* Level change. */
+    src[0].level = 3;
+    sls_winlist_snapshot_build(src, 2u, 20u, &after);
+    EXPECT_EQ(sls_winlist_snapshot_changed(&before, &after), 1, "level change triggers publish");
+    src[0].level = 0;
+
+    /* Title change. */
+    src[1].title = "Front (Edited)";
+    sls_winlist_snapshot_build(src, 2u, 20u, &after);
+    EXPECT_EQ(sls_winlist_snapshot_changed(&before, &after), 1, "title change triggers publish");
+    src[1].title = "Front";
+
+    /* Focus change. */
+    sls_winlist_snapshot_build(src, 2u, 10u, &after);
+    EXPECT_EQ(sls_winlist_snapshot_changed(&before, &after), 1, "focus change triggers publish");
+
+    /* Membership change (remove wid 10). */
+    src[0].used = 0;
+    sls_winlist_snapshot_build(src, 2u, 20u, &after);
+    EXPECT_EQ(sls_winlist_snapshot_changed(&before, &after), 1,
+              "membership change triggers publish");
+
     if (g_fails == 0)
         printf("shell_notify_topics_test: PASS\n");
     return g_fails ? 1 : 0;

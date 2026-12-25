@@ -549,10 +549,19 @@ typedef struct ca_win_info {
 /* The caller is routing a pointer event: include the window that a click has just hidden, so
  * that a late reader does not give that click to the window underneath. */
 #define CA_WIN_LIST_FOR_INPUT 1u
+/* Caller supplied physical pixel coordinates (query_x, query_y) in ca_msg_win_list_req_t.
+ * Windows with an active input sub-rect exclude themselves when the point falls outside it,
+ * while preserving their full window frame for coordinate conversion when included. */
+#define CA_WIN_LIST_HAS_QUERY_POINT (1u << 1)
+/* Synthetic full-screen modal-grab blocker sentinel wid in CA_WIN_LIST_FOR_INPUT replies.
+ * Never matches any real client window ID, so outside clicks are swallowed cleanly. */
+#define CA_INPUT_GRAB_BLOCKER_WID UINT32_MAX
 
 typedef struct ca_msg_win_list_req {
     mach_msg_header_t header;
     uint32_t flags;
+    int32_t query_x;
+    int32_t query_y;
 } ca_msg_win_list_req_t;
 
 typedef struct ca_msg_win_list_rep {
@@ -562,6 +571,11 @@ typedef struct ca_msg_win_list_rep {
     uint32_t focused_wid;
     ca_win_info_t wins[CA_WIN_LIST_MAX];
 } ca_msg_win_list_rep_t;
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(ca_msg_win_list_rep_t) + sizeof(mach_msg_max_trailer_t) <= 4096u,
+               "ca_msg_win_list_rep_t + max trailer must fit in 4096 bytes");
+#endif
 
 typedef struct ca_msg_win_activate_req {
     mach_msg_header_t header;

@@ -90,10 +90,13 @@ static void test_outside_click_dismisses_and_blocks_below(void) {
     CHECK(sls_modal_grab_acquire(&g, 0x200u, 0x10u, CA_INPUT_GRAB_DEFAULT, 0, NULL) == 0,
           "acquire menu/popover grab");
 
-    /* Active grab advertises full-screen input blocker for grab wid */
+    /* Active grab advertises synthetic blocker so outside clicks never hit any client */
     uint32_t blocker = 0u;
-    CHECK(sls_modal_grab_input_blocker(&g, t, &blocker) == 1 && blocker == 0x200u,
-          "active grab blocks input to windows below");
+    CHECK(sls_modal_grab_input_mode(&g, t) == SLS_MODAL_GRAB_INPUT_ACTIVE,
+          "active grab reports ACTIVE input mode");
+    CHECK(sls_modal_grab_input_blocker(&g, t, &blocker) == 1 &&
+              blocker == CA_INPUT_GRAB_BLOCKER_WID,
+          "active grab blocks outside input with synthetic blocker wid");
 
     /* Inside click stays active and routes to owner */
     uint32_t dismissed = 0u;
@@ -109,7 +112,10 @@ static void test_outside_click_dismisses_and_blocks_below(void) {
           "outside click dismisses grab");
     CHECK(dismissed == 0x200u, "outside click reports dismissed wid");
     CHECK(!g.active && g.swallow_until_up, "grab inactive and swallowing until release");
-    CHECK(sls_modal_grab_input_blocker(&g, t, &blocker) == 1 && blocker == UINT32_MAX,
+    CHECK(sls_modal_grab_input_mode(&g, t) == SLS_MODAL_GRAB_INPUT_SWALLOW,
+          "outside click enters SWALLOW input mode");
+    CHECK(sls_modal_grab_input_blocker(&g, t, &blocker) == 1 &&
+              blocker == CA_INPUT_GRAB_BLOCKER_WID,
           "outside click installs full-screen blocker for windows below");
 
     /* Additional button press while held is also swallowed */
@@ -226,10 +232,113 @@ static void test_dismiss_notifyd_payload(void) {
     (void)notify_cancel(pub_tok);
 }
 
+static void test_win_list_active_grab_appkit_owner(void) {
+    const int64_t kLingerNs = 300000000LL;
+    int64_t t = 2000000000LL;
+
+    /* Owner A (owner_id=0xA1): level-0 main window (100) + level-101 popup (200).
+     * Owner B (owner_id=0xB2): level-0 window (300). */
+    sls_winlist_source_t src[3];
+    memset(src, 0, sizeof(src));
+
+    src[0].used = 1;
+    src[0].wid = 100u;
+    src[0].owner_id = 0xA1u;
+    src[0].owner_pid = 1001;
+    src[0].x = 50;
+    src[0].y = 100;
+    src[0].w = 300;
+    src[0].h = 220;
+    src[0].onscreen = 1;
+    src[0].has_surface = 1;
+    src[0].level = 0;
+    src[0].z_order = 10u;
+    src[0].title = "OwnerMain";
+    src[0].app_name = "OwnerApp";
+
+    src[1].used = 1;
+    src[1].wid = 200u;
+    src[1].owner_id = 0xA1u;
+    src[1].owner_pid = 1001;
+    src[1].x = 400;
+    src[1].y = 120;
+    src[1].w = 240;
+    src[1].h = 160;
+    src[1].onscreen = 1;
+    src[1].has_surface = 1;
+    src[1].level = 101;
+    src[1].z_order = 20u;
+    src[1].title = "OwnerPopup";
+    src[1].app_name = "OwnerApp";
+
+    src[2].used = 1;
+    src[2].wid = 300u;
+    src[2].owner_id = 0xB2u;
+    src[2].owner_pid = 2002;
+    src[2].x = 700;
+    src[2].y = 100;
+    src[2].w = 320;
+    src[2].h = 240;
+    src[2].onscreen = 1;
+    src[2].has_surface = 1;
+    src[2].level = 0;
+    src[2].z_order = 15u;
+    src[2].title = "OtherApp";
+    src[2].app_name = "OtherApp";
+
+    sls_modal_grab_t g;
+    memset(&g, 0, sizeof(g));
+    CHECK(sls_modal_grab_acquire(&g, 200u, 0xA1u, CA_INPUT_GRAB_DEFAULT, 0, NULL) == 0,
+          "acquire DEFAULT grab on level-101 popup");
+
+    ca_win_info_t wins[CA_WIN_LIST_MAX];
+    uint32_t n = sls_build_win_list_entries(src, 3u, 100u, 1, 0, 0, 0, 1280u, 800u, &g, t, 0, NULL,
+                                            wins, CA_WIN_LIST_MAX);
+    /* Expect [blocker, owner main (level 0), owner popup (level 101)]; other app omitted. */
+    CHECK(n == 3u, "DEFAULT grab returns blocker + owner main + owner popup");
+    CHECK(wins[0].wid == CA_INPUT_GRAB_BLOCKER_WID && wins[0].level == INT32_MIN &&
+              wins[0].w == 1280 && wins[0].h == 800,
+          "slot 0 is full-screen synthetic blocker at INT32_MIN");
+    CHECK(wins[1].wid == 100u && wins[1].x == 50 && wins[1].y == 100 && wins[1].w == 300 &&
+              wins[1].h == 220,
+          "slot 1 is owner main window with real frame");
+    CHECK(wins[2].wid == 200u && wins[2].level == 101 && wins[2].x == 400 && wins[2].y == 120 &&
+              wins[2].w == 240 && wins[2].h == 160,
+          "slot 2 is level-101 popup with real frame (not full-screen)");
+
+    /* WINDOW_ONLY omits owner's main window too, keeping only blocker + popup. */
+    CHECK(sls_modal_grab_acquire(&g, 200u, 0xA1u, CA_INPUT_GRAB_WINDOW_ONLY, 0, NULL) == 0,
+          "acquire WINDOW_ONLY grab on level-101 popup");
+    n = sls_build_win_list_entries(src, 3u, 100u, 1, 0, 0, 0, 1280u, 800u, &g, t, 0, NULL, wins,
+                                   CA_WIN_LIST_MAX);
+    CHECK(n == 2u, "WINDOW_ONLY grab returns blocker + grabbed popup only");
+    CHECK(wins[0].wid == CA_INPUT_GRAB_BLOCKER_WID, "WINDOW_ONLY slot 0 is blocker");
+    CHECK(wins[1].wid == 200u && wins[1].x == 400 && wins[1].y == 120 && wins[1].w == 240 &&
+              wins[1].h == 160,
+          "WINDOW_ONLY slot 1 is popup with real frame");
+
+    /* After outside click dismissal, SWALLOW returns only the blocker. */
+    uint32_t dismissed = 0u;
+    CHECK(sls_modal_grab_on_pointer_down(&g, 0, t, kLingerNs, &dismissed) ==
+              SLS_MODAL_GRAB_DOWN_DISMISS,
+          "outside click dismisses popup grab");
+    n = sls_build_win_list_entries(src, 3u, 100u, 1, 0, 0, 0, 1280u, 800u, &g, t, 0, NULL, wins,
+                                   CA_WIN_LIST_MAX);
+    CHECK(n == 1u && wins[0].wid == CA_INPUT_GRAB_BLOCKER_WID,
+          "SWALLOW returns only blocker so no client receives outside click");
+
+    /* Non-input window list (for_input=0) ignores grab and omits level >= 20 as before. */
+    n = sls_build_win_list_entries(src, 3u, 100u, 0, 0, 0, 0, 1280u, 800u, &g, t, 0, NULL, wins,
+                                   CA_WIN_LIST_MAX);
+    CHECK(n == 2u && wins[0].wid == 100u && wins[1].wid == 300u,
+          "for_input=0 returns normal level < 20 list unaffected by grab");
+}
+
 int main(void) {
     test_acquire_release_and_flags();
     test_outside_click_dismisses_and_blocks_below();
     test_auto_release_owner_exit_shield_and_window_close();
+    test_win_list_active_grab_appkit_owner();
     test_dismiss_notifyd_payload();
     if (g_fails != 0) {
         fprintf(stderr, "input_grab_test: FAILS=%d\n", g_fails);

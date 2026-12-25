@@ -91,6 +91,71 @@ int main(void) {
                                              1, -5, -5, 100, 100),
               0, "near INT32_MIN no overflow miss");
 
+    /* CA_MSG_WIN_LIST reply + maximum Mach trailer stays within 4096 bytes. */
+    EXPECT_EQ(sizeof(ca_msg_win_list_rep_t) + sizeof(mach_msg_max_trailer_t) <= 4096u, 1,
+              "win_list reply + max trailer <= 4096 bytes");
+
+    /* CA_WIN_LIST_FOR_INPUT with query point respects input_rect without altering frame. */
+    sls_winlist_source_t src[2];
+    memset(src, 0, sizeof(src));
+    /* Bottom window (app B): (100, 100, 500, 400) */
+    src[0].used = 1;
+    src[0].wid = 50u;
+    src[0].owner_id = 0xB2u;
+    src[0].owner_pid = 200;
+    src[0].x = 100;
+    src[0].y = 100;
+    src[0].w = 500;
+    src[0].h = 400;
+    src[0].onscreen = 1;
+    src[0].has_surface = 1;
+    src[0].level = 0;
+    src[0].z_order = 1u;
+
+    /* Top window (app A) below level 20: full frame (100, 100, 500, 400),
+     * input_rect restricted to left strip local (0, 0, 120, 400). */
+    src[1].used = 1;
+    src[1].wid = 60u;
+    src[1].owner_id = 0xA1u;
+    src[1].owner_pid = 100;
+    src[1].x = 100;
+    src[1].y = 100;
+    src[1].w = 500;
+    src[1].h = 400;
+    src[1].has_input_rect = 1;
+    src[1].input_x = 0;
+    src[1].input_y = 0;
+    src[1].input_w = 120;
+    src[1].input_h = 400;
+    src[1].onscreen = 1;
+    src[1].has_surface = 1;
+    src[1].level = 5;
+    src[1].z_order = 2u;
+
+    ca_win_info_t wins[CA_WIN_LIST_MAX];
+    /* Query point inside top window's input_rect (150, 200): top window included with FULL frame.
+     */
+    uint32_t n = sls_build_win_list_entries(src, 2u, 60u, 1, 1, 150, 200, 1280u, 800u, NULL, 0, 0,
+                                            NULL, wins, CA_WIN_LIST_MAX);
+    EXPECT_EQ(n, 2u, "inside input_rect includes both windows");
+    EXPECT_EQ(wins[1].wid, 60u, "top window stays topmost inside input_rect");
+    EXPECT_EQ(wins[1].x, 100, "top window x frame preserved");
+    EXPECT_EQ(wins[1].y, 100, "top window y frame preserved");
+    EXPECT_EQ(wins[1].w, 500, "top window w frame preserved (not cropped to input_rect)");
+    EXPECT_EQ(wins[1].h, 400, "top window h frame preserved");
+
+    /* Query point in top window's excluded area (350, 200): top window omitted, app B exposed. */
+    n = sls_build_win_list_entries(src, 2u, 60u, 1, 1, 350, 200, 1280u, 800u, NULL, 0, 0, NULL,
+                                   wins, CA_WIN_LIST_MAX);
+    EXPECT_EQ(n, 1u, "excluded area omits top window");
+    EXPECT_EQ(wins[0].wid, 50u, "underneath app B window is exposed in excluded area");
+
+    /* Without query point (drag capture or non-input list), top window remains with full frame. */
+    n = sls_build_win_list_entries(src, 2u, 60u, 1, 0, 350, 200, 1280u, 800u, NULL, 0, 0, NULL,
+                                   wins, CA_WIN_LIST_MAX);
+    EXPECT_EQ(n, 2u, "for_input without query point keeps top window for capture sync");
+    EXPECT_EQ(wins[1].wid, 60u, "top window present without query point");
+
     if (g_fails == 0)
         printf("input_rect_test: PASS\n");
     return g_fails ? 1 : 0;
