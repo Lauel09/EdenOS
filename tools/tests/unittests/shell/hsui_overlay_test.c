@@ -953,6 +953,78 @@ static void test_destroy_coordinator_inside_callbacks(void) {
     }
 }
 
+typedef struct LoopReopenCtx {
+    HSUIOverlayCoordinator *coord;
+    int opened;
+    int dismissed;
+    int refused;
+} LoopReopenCtx;
+
+static void loop_reopen_dismiss_cb(uint64_t overlayId, HSUIOverlayDismissReason reason,
+                                   void *userContext) {
+    (void)overlayId;
+    LoopReopenCtx *ctx = (LoopReopenCtx *)userContext;
+    ctx->dismissed++;
+    if (reason == HSUI_OVERLAY_DISMISS_REPLACED_LOCAL) {
+        uint64_t nextId = 0;
+        if (HSUIOverlayCoordinatorBeginOverlay(ctx->coord, CGRectMake(10, 10, 80, 80),
+                                               loop_reopen_dismiss_cb, ctx, &nextId)) {
+            ctx->opened++;
+        } else {
+            ctx->refused++;
+        }
+    }
+}
+
+static void test_reentrant_reopen_loop_bounded(void) {
+    dispatch_queue_t q =
+        dispatch_queue_create("org.edenos.hsui.test.reopen_loop", DISPATCH_QUEUE_SERIAL);
+    FakeBroker broker;
+    broker_init(&broker);
+    FakeClientCtx cctx = {&broker, 7100};
+    HSUIOverlayTransport tr = make_fake_transport(&cctx);
+
+    HSUIOverlayCoordinatorConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.callbackQueue = q;
+    cfg.transport = &tr;
+    HSUIOverlayCoordinator *coord = HSUIOverlayCoordinatorCreate(&cfg);
+    assert(coord != NULL);
+
+    LoopReopenCtx lctx;
+    memset(&lctx, 0, sizeof(lctx));
+    lctx.coord = coord;
+    LoopReopenCtx *lctxPtr = &lctx;
+
+    DismissLog outerLog;
+    memset(&outerLog, 0, sizeof(outerLog));
+    DismissLog *outerLogPtr = &outerLog;
+
+    dispatch_sync(q, ^{
+        uint64_t id0 = 0;
+        assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(10, 10, 80, 80),
+                                                  loop_reopen_dismiss_cb, lctxPtr, &id0));
+        lctxPtr->opened++;
+
+        uint64_t idOuter = 0;
+        assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(20, 20, 90, 90), record_dismiss,
+                                                  outerLogPtr, &idOuter));
+        assert(idOuter != 0);
+        assert(HSUIOverlayCoordinatorActiveId(coord) == idOuter);
+        assert(lctxPtr->refused >= 1);
+        assert(lctxPtr->opened == lctxPtr->dismissed);
+
+        assert(HSUIOverlayCoordinatorDismiss(coord, idOuter));
+        assert(outerLogPtr->count == 1);
+        HSUIOverlayCoordinatorDestroy(coord);
+    });
+
+    drain_queue(q);
+    drain_queue(q);
+    broker_destroy(&broker);
+    dispatch_release(q);
+}
+
 int main(void) {
     test_config_validation();
     test_local_escape_and_outside_click();
@@ -960,8 +1032,9 @@ int main(void) {
     test_lock_ordering_and_reentrant_refusal();
     test_startup_while_already_locked();
     test_reentrant_open_inside_replaced_local();
+    test_reentrant_reopen_loop_bounded();
     test_destroy_coordinator_inside_callbacks();
     printf("PASS hsui_overlay_test: cross-process/esc/outside-click/lock-order/startup-locked/"
-           "reentrant-open/destroy-in-cb ok\n");
+           "reentrant-open/reopen-loop/destroy-in-cb ok\n");
     return 0;
 }

@@ -94,6 +94,8 @@ struct HSUIOverlayCoordinator {
     bool destroyed;
     bool locked;
     bool active;
+    bool suppressReopen;
+    uint32_t beginDepth;
     uint64_t activeId;
     CGRect activeRectPt;
     HSUIOverlayDismissCallback dismissCallback;
@@ -367,6 +369,8 @@ void HSUIOverlayCoordinatorDestroy(HSUIOverlayCoordinator *coord) {
     hsui_overlay_release(coord);
 }
 
+#define HSUI_OVERLAY_MAX_REOPEN_DEPTH 16u
+
 bool HSUIOverlayCoordinatorBeginOverlay(HSUIOverlayCoordinator *coord, CGRect screenRectPt,
                                         HSUIOverlayDismissCallback dismissCallback,
                                         void *userContext, uint64_t *outOverlayId) {
@@ -376,21 +380,43 @@ bool HSUIOverlayCoordinatorBeginOverlay(HSUIOverlayCoordinator *coord, CGRect sc
     if (!coord || coord->destroyed || coord->locked) {
         return false;
     }
+    if (coord->suppressReopen || coord->beginDepth >= HSUI_OVERLAY_MAX_REOPEN_DEPTH) {
+        fprintf(stderr,
+                "HSUIOverlayCoordinator: refusing re-entrant BeginOverlay reopen loop "
+                "(depth=%u, cap=%u)\n",
+                coord->beginDepth, HSUI_OVERLAY_MAX_REOPEN_DEPTH);
+        return false;
+    }
 
     hsui_overlay_retain(coord);
+    coord->beginDepth++;
 
     /*
      * Loop while an overlay is active: if a REPLACED_LOCAL dismiss callback
      * re-entrantly opens another overlay, that overlay must also receive its
      * own REPLACED_LOCAL dismiss callback before the outer BeginOverlay takes
      * ownership so every opened overlay gets exactly one dismiss callback.
+     * Cap the reopen chain at HSUI_OVERLAY_MAX_REOPEN_DEPTH by setting
+     * suppressReopen before the final dismiss so an unconditional reopen
+     * callback cannot spin forever.
      */
+    uint32_t reopenSteps = 0;
     while (coord->active) {
+        if (++reopenSteps >= HSUI_OVERLAY_MAX_REOPEN_DEPTH) {
+            coord->suppressReopen = true;
+        }
         (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_REPLACED_LOCAL);
         if (coord->destroyed || coord->locked) {
+            if (coord->beginDepth == 1u) {
+                coord->suppressReopen = false;
+            }
+            coord->beginDepth--;
             hsui_overlay_release(coord);
             return false;
         }
+    }
+    if (coord->beginDepth == 1u) {
+        coord->suppressReopen = false;
     }
 
     uint64_t newId = hsui_next_overlay_token_id(coord);
@@ -408,6 +434,7 @@ bool HSUIOverlayCoordinatorBeginOverlay(HSUIOverlayCoordinator *coord, CGRect sc
         (void)coord->transport.setState(coord->transport.context, coord->overlayToken, newId);
         (void)coord->transport.postTopic(coord->transport.context, coord->overlayOpenedTopic);
     }
+    coord->beginDepth--;
     hsui_overlay_release(coord);
     return true;
 }

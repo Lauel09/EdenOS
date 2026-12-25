@@ -207,7 +207,10 @@ bool HSUIThemeObserverGetCurrent(HSUIThemeObserver *observer, HSUITheme *outThem
 
 /*
  * Trigger a refresh on the observer's queue. Safe to call both off-queue and
- * on the observer's queue (including from inside the theme callback).
+ * on the observer's queue (including from inside the theme callback). When
+ * called on the observer's queue it runs inline and invokes the theme callback
+ * synchronously, so a callback that calls RefreshNow must guard against
+ * unconditional recursion.
  * Returns true if the refresh succeeded, false if it failed (in which case the
  * last valid theme is kept intact and an error is logged).
  */
@@ -216,7 +219,9 @@ bool HSUIThemeObserverRefreshNow(HSUIThemeObserver *observer);
 /*
  * Cancel notifyd subscription and release the observer (and its retained queue).
  * Safe to call both off-queue and on the observer's queue (including from
- * inside the theme callback). Safe on NULL.
+ * inside the theme callback). Marks the observer inactive immediately so no
+ * new callbacks start, and defers final release onto the observer's queue; an
+ * off-queue caller must keep `ctx` valid until that queue drains. Safe on NULL.
  */
 void HSUIThemeObserverDestroy(HSUIThemeObserver *observer);
 
