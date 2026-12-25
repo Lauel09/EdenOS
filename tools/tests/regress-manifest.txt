@@ -341,3 +341,4 @@ tier0 | UNIT-SKYLIGHT-NOTIFY-TOPICS | host | sh tools/fleet/verify-code.sh --asa
 tier0 | UNIT-SKYLIGHT-SHIELD-STATE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shield_state_notify_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/win_info_owner_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
+tier0 | UNIT-SYSTEMUISERVER | host | sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh
