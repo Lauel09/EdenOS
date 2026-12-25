@@ -415,6 +415,7 @@ static uint32_t g_harmony_family = CUIHarmonyThemeFamilyModern;
 static uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
 static uint32_t g_harmony_blur = 0;
 static int g_harmony_notify_tok = -1;
+static int g_server_restart_notify_tok = -1;
 
 /* Launch bounce animation state */
 static int g_bounce_active = 0;
@@ -1720,6 +1721,24 @@ static pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_n
     }
     size_t count = sz / sizeof(struct kinfo_proc);
     pid_t my_pid = getpid();
+    /* Locate the current SkyLightServer's start time so processes that predate a
+     * WindowServer restart (whose Mach 40202 connection is dead) are not treated
+     * as active GUI instances that can respond to reopenApplication. */
+    struct timeval sky_start = {0, 0};
+    int has_sky_start = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (procs[i].kp_proc.p_stat == SZOMB)
+            continue;
+        if (strcmp(procs[i].kp_proc.p_comm, "SkyLightServer") == 0) {
+            struct timeval st = procs[i].kp_proc.p_starttime;
+            if ((st.tv_sec > 0 || st.tv_usec > 0) &&
+                (!has_sky_start || st.tv_sec > sky_start.tv_sec ||
+                 (st.tv_sec == sky_start.tv_sec && st.tv_usec > sky_start.tv_usec))) {
+                sky_start = st;
+                has_sky_start = 1;
+            }
+        }
+    }
     pid_t found = 0;
     for (size_t i = 0; i < count; i++) {
         pid_t p = procs[i].kp_proc.p_pid;
@@ -1727,6 +1746,14 @@ static pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_n
             continue;
         if (procs[i].kp_proc.p_stat == SZOMB)
             continue;
+        if (has_sky_start) {
+            struct timeval st = procs[i].kp_proc.p_starttime;
+            if ((st.tv_sec > 0 || st.tv_usec > 0) &&
+                (st.tv_sec < sky_start.tv_sec ||
+                 (st.tv_sec == sky_start.tv_sec && st.tv_usec < sky_start.tv_usec))) {
+                continue;
+            }
+        }
         char pbuf[PATH_MAX];
         if (g_proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) <= 0)
             continue;
@@ -4779,8 +4806,11 @@ static int g_lock_fd = -1;
  * another Dock instance is already running) from overlapping windows or
  * clobbering /tmp/dock.ready. */
 static int dock_acquire_single_instance_lock(void) {
-    int fd = open("/tmp/dock.lock", O_CREAT | O_RDWR, 0644);
+    /* O_CLOEXEC + FD_CLOEXEC ensure apps spawned by Dock never inherit the
+     * lock fd and block Dock from respawning after a SkyLightServer restart. */
+    int fd = open("/tmp/dock.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0644);
     if (fd >= 0) {
+        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
         if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
             g_lock_fd = fd;
             char buf[32];
@@ -5174,8 +5204,15 @@ int main(int argc, char **argv) {
      * windows are lazily created on first display via dock_ensure_popup_window() to
      * keep Dock startup latency minimal on both HVF and TCG. */
 
-    /* Observe live Harmony theme changes via notify */
+    /* Observe live Harmony theme changes and SkyLightServer restarts via notify */
     (void)notify_register_check("org.edenos.harmony.themeChanged", &g_harmony_notify_tok);
+    if (notify_register_check("org.edenos.skylight.serverRestarted",
+                              &g_server_restart_notify_tok) == NOTIFY_STATUS_OK) {
+        int chk = 0;
+        (void)notify_check(g_server_restart_notify_tok, &chk);
+    } else {
+        g_server_restart_notify_tok = -1;
+    }
     (void)dock_sync_harmony_state(&g_dark_mode, &g_harmony_family, &g_harmony_accent,
                                   &g_harmony_blur);
     g_last_sls_dark = g_dark_mode;
@@ -5223,6 +5260,15 @@ int main(int argc, char **argv) {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, slice, false);
         if (g_stop)
             break;
+        if (g_server_restart_notify_tok >= 0) {
+            int srv_chk = 0;
+            if (notify_check(g_server_restart_notify_tok, &srv_chk) == NOTIFY_STATUS_OK &&
+                srv_chk) {
+                fprintf(stderr, "DOCK: SkyLightServer restarted; exiting for clean reconnect\n");
+                g_stop = 1;
+                break;
+            }
+        }
 
         (void)dock_reap_children();
 
@@ -5363,6 +5409,8 @@ int main(int argc, char **argv) {
     if (g_pill_surf)
         CFRelease(g_pill_surf);
     SLSOrderWindow(g_cid, g_wid, kCGSOrderOut, 0);
+    if (g_server_restart_notify_tok >= 0)
+        (void)notify_cancel(g_server_restart_notify_tok);
     if (g_surf)
         CFRelease(g_surf);
     return 0;

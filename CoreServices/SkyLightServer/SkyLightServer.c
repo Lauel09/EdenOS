@@ -5223,14 +5223,23 @@ int main(int argc, char **argv) {
             pthread_mutex_unlock(&g_wlock);
             ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
         }
+        /* Seed notifyd focus state to 0 silently (without broadcasting focusChanged) so
+         * new clients read accurate state while surviving apps are not stripped of key
+         * focus across a WindowServer restart. Real focus transitions publish via
+         * sls_focus_notify_publish() as soon as any window gains or loses focus. */
+        pthread_mutex_lock(&g_focus_pub_lock);
+        if (g_focus_notify_token == NOTIFY_TOKEN_INVALID)
+            (void)sls_focus_ensure_token(NULL, &g_focus_notify_token);
+        if (g_focus_notify_token != NOTIFY_TOKEN_INVALID)
+            (void)sls_focus_set_state(NULL, g_focus_notify_token, 0u);
         pthread_mutex_lock(&g_wlock);
-        int pub_focus = sls_focus_notify_needed_locked();
+        ca_focus_notify_commit(&g_focus_notify_state, g_focused_wid);
         pthread_mutex_unlock(&g_wlock);
-        if (pub_focus)
-            sls_focus_notify_publish();
+        pthread_mutex_unlock(&g_focus_pub_lock);
     }
     fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok, carender, g_uuid);
     fflush(stderr);
+    (void)notify_post("org.edenos.skylight.serverRestarted");
     {
         char ready_msg[256];
         snprintf(ready_msg, sizeof(ready_msg),
