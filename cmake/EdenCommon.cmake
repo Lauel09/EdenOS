@@ -20,53 +20,26 @@ set(EDEN_MIGCOM "${EDEN_TOOLCHAIN}/usr/libexec/migcom")
 set(EDEN_XCRUN "${EDEN_TOOLCHAIN_BIN}/xcrun")
 set(EDEN_TOOLS_DIR "${CMAKE_SOURCE_DIR}/tools")
 
-# Resolve a clang driver that is runnable on this host.  The packaged
-# llvm-arm64 clang.cfg defaults to x86_64, so every target wrapper below must
-# invoke the resolved driver with an explicit --target.  Prefer in-tree
-# drivers, then fall back to the host clang so configure works before the
-# in-tree clang exists.
+# Resolve the target clang driver from the in-tree toolchain only.  The
+# packaged llvm-arm64 clang.cfg defaults to x86_64, so every target wrapper
+# below must invoke the resolved driver with an explicit --target.  Host clang
+# is used only for HOST_CC/HOST_CXX native helpers, never as a target compiler
+# fallback; a cached /usr/bin/clang is overwritten by the in-tree driver.
 include("${CMAKE_CURRENT_LIST_DIR}/EdenHostCompiler.cmake")
-set(_eden_host_clang_candidates "")
-if(DEFINED ENV{EDEN_HOST_CC} AND NOT "$ENV{EDEN_HOST_CC}" STREQUAL "")
-    list(APPEND _eden_host_clang_candidates "$ENV{EDEN_HOST_CC}")
-endif()
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-    list(APPEND _eden_host_clang_candidates /usr/bin/clang)
-endif()
-find_program(_eden_found_host_clang NAMES clang clang-17 NO_CMAKE_FIND_ROOT_PATH)
-if(_eden_found_host_clang)
-    list(APPEND _eden_host_clang_candidates "${_eden_found_host_clang}")
-endif()
-
 set(_eden_native_ok FALSE)
-if(EDEN_NATIVE_CLANG)
-    _eden_binary_is_host_runnable("${EDEN_NATIVE_CLANG}" _eden_native_ok)
-endif()
+foreach(_cand
+    "${EDEN_TOOLCHAIN}/usr/bin/clang"
+    "${EDEN_TOOLCHAIN}/usr/bin/clang-17"
+    "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang-17"
+    "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang")
+    _eden_binary_is_host_runnable("${_cand}" _eden_native_ok)
+    if(_eden_native_ok)
+        set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "host-runnable in-tree clang driver used for EdenOS cross builds" FORCE)
+        break()
+    endif()
+endforeach()
 if(NOT _eden_native_ok)
-    foreach(_cand
-        "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang-17"
-        "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang"
-        "${EDEN_TOOLCHAIN}/usr/bin/clang-17"
-        "${EDEN_TOOLCHAIN}/usr/bin/clang")
-        _eden_binary_is_host_runnable("${_cand}" _eden_native_ok)
-        if(_eden_native_ok)
-            set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "host-runnable clang driver used for EdenOS cross builds" FORCE)
-            break()
-        endif()
-    endforeach()
-endif()
-if(NOT _eden_native_ok)
-    foreach(_cand IN LISTS _eden_host_clang_candidates)
-        _eden_binary_is_host_runnable("${_cand}" _eden_native_ok)
-        if(_eden_native_ok)
-            set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "host-runnable clang driver used for EdenOS cross builds" FORCE)
-            message(STATUS "EdenOS: no in-tree clang yet; using host clang ${_cand}")
-            break()
-        endif()
-    endforeach()
-endif()
-if(NOT _eden_native_ok)
-    message(FATAL_ERROR "No host-runnable clang driver found for EdenOS target (${EDEN_TARGET_ARCH}); checked ${EDEN_BUILD_DIR}/llvm-arm64, ${EDEN_TOOLCHAIN}/usr/bin and host clang")
+    message(FATAL_ERROR "No host-runnable in-tree clang driver found for EdenOS target (${EDEN_TARGET_ARCH}); checked ${EDEN_TOOLCHAIN}/usr/bin and ${EDEN_BUILD_DIR}/llvm-arm64. Host clang fallback is not allowed for target builds; run tools/build/bootstrap-toolchain.sh first.")
 endif()
 
 # Shared ccache directory across all fleet worktrees.

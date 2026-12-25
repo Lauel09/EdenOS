@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # Host-runnable compiler detection shared by EdenCommon, EdenExternal and the
 # x86_64 CMake toolchain.  "arm64-runnable" means runnable on this host:
 #   Darwin: lipo-validated arm64/arm64e Mach-O slice.

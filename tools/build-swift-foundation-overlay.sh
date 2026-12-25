@@ -49,6 +49,19 @@ SRC_DIR="$ROOT/Libraries/SwiftOverlays/Foundation"
 ALIAS_LIST="$SRC_DIR/swift-foundation-aliases.txt"
 SWIFT_SRC="$BUILD/swift-src"
 
+# Every source file referenced below must be tracked by git so a clean clone
+# can build the Foundation overlay without untracked files from a dev tree.
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    for _src_ref in $(grep -o '\$SRC_DIR/[A-Za-z0-9_./-][A-Za-z0-9_./-]*' \
+            "$ROOT/tools/build-swift-foundation-overlay.sh" | \
+            sed 's|^\$SRC_DIR/||' | sort -u); do
+        if ! git -C "$ROOT" ls-files -- "Libraries/SwiftOverlays/Foundation/$_src_ref" | grep -q .; then
+            echo "FAIL: source referenced by build-swift-foundation-overlay.sh is not tracked by git: Libraries/SwiftOverlays/Foundation/$_src_ref" >&2
+            exit 1
+        fi
+    done
+fi
+
 SWIFT_FOUNDATION_TAG="${EDEN_SWIFT_FOUNDATION_TAG:-swift-6.2-RELEASE}"
 SWIFT_FOUNDATION_URL="${EDEN_SWIFT_FOUNDATION_URL:-https://github.com/swiftlang/swift-foundation.git}"
 

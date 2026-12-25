@@ -40,6 +40,7 @@ MACBUILD="$GATE_ROOT/tools/macbuild.sh"
 AMD64_SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
 
 _tmp=$(mktemp -d "${TMPDIR:-/tmp}/hb-amd64-sdk-gate-XXXXXX")
+_tmp=$(CDPATH= cd -- "$_tmp" && pwd -P)
 trap 'rm -rf "$_tmp"' EXIT
 _missing_build="$_tmp/missing-build"
 cat > "$_tmp/print-var.mk" <<'EOF'
@@ -818,23 +819,113 @@ else
     fail "CMake Linux host predicate fixture failed: $(tr '\n' ' ' < "$_tmp/linux-cmake-fixture.out")"
 fi
 
-# (f) Full CMake configure must work when no in-tree clang exists yet.
-gate_info "[f] Configure with an empty EDEN_BUILD_DIR and no in-tree clang"
-_cfg_build="$_tmp/cfg-empty-build"
-_cfg_ninja="$_tmp/cfg-empty-ninja"
-mkdir -p "$_cfg_build"
-if [ -n "$_cmake_bin" ] && env EDEN_NO_CCACHE=1 "$_cmake_bin" -S "$GATE_ROOT" -B "$_cfg_ninja" \
-        -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TC_CMAKE" -DEDEN_BUILD_DIR="$_cfg_build" \
-        >"$_tmp/cfg-empty.log" 2>&1; then
-    if grep -q 'no in-tree clang yet; using host clang' "$_tmp/cfg-empty.log" && \
-       grep -Fq -- '--target=x86_64-apple-darwin' "$_cfg_ninja/tools/cc" && \
-       grep -Fq -- '--driver-mode=g++' "$_cfg_ninja/tools/cxx"; then
-        pass "CMake configure with empty EDEN_BUILD_DIR uses host clang fallback (wrappers keep explicit --target)"
+# (f) Full CMake configure must work on an empty build dir because the
+# toolchain bootstrap supplies the in-tree clang (never via host clang target
+# fallback).  The gate stubs bootstrap-toolchain.sh: no LLVM is downloaded or
+# built.  A failing bootstrap must fail configure clearly, and a build dir that
+# cached /usr/bin/clang as EDEN_NATIVE_CLANG must switch to the in-tree clang
+# on the next configure.
+gate_info "[f] Empty EDEN_BUILD_DIR configure with stubbed toolchain bootstrap"
+_cfg_stub_build="$_tmp/cfg-stub-build"
+_cfg_stub_ninja="$_tmp/cfg-stub-ninja"
+_cfg_stub_clang="$_cfg_stub_build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
+_cfg_stub_bootstrap="$_tmp/stub-bootstrap.sh"
+cat > "$_cfg_stub_bootstrap" <<'EOF'
+#!/bin/sh
+set -eu
+build="$1"
+mkdir -p "$build"
+printf 'stub-bootstrap-ran:%s\n' "$build" >> "$build/bootstrap-ran.log"
+tc="$build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+mkdir -p "$tc"
+ln -sf /usr/bin/clang "$tc/clang"
+ln -sf /usr/bin/clang "$tc/clang++"
+EOF
+chmod +x "$_cfg_stub_bootstrap"
+mkdir -p "$_cfg_stub_build"
+if [ -n "$_cmake_bin" ] && env EDEN_NO_CCACHE=1 "$_cmake_bin" -S "$GATE_ROOT" -B "$_cfg_stub_ninja" \
+        -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TC_CMAKE" -DEDEN_BUILD_DIR="$_cfg_stub_build" \
+        -DEDEN_BOOTSTRAP_SCRIPT="$_cfg_stub_bootstrap" \
+        >"$_tmp/cfg-stub.log" 2>&1; then
+    if [ -f "$_cfg_stub_build/bootstrap-ran.log" ] && \
+       grep -Fq "stub-bootstrap-ran:$_cfg_stub_build" "$_cfg_stub_build/bootstrap-ran.log" && \
+       grep -Fq "$_cfg_stub_clang" "$_cfg_stub_ninja/tools/cc" && \
+       grep -Fq -- '--target=x86_64-apple-darwin' "$_cfg_stub_ninja/tools/cc" && \
+       grep -Fq "$_cfg_stub_clang" "$_cfg_stub_ninja/tools/cxx" && \
+       grep -Fq -- '--driver-mode=g++' "$_cfg_stub_ninja/tools/cxx" && \
+       ! grep -Fq '"/usr/bin/clang"' "$_cfg_stub_ninja/tools/cc" "$_cfg_stub_ninja/tools/cxx"; then
+        pass "Empty EDEN_BUILD_DIR configure ran stub bootstrap and wrappers use the in-tree clang (no host clang fallback)"
     else
-        fail "CMake configure with empty build dir did not use host clang fallback/explicit target"
+        fail "Empty EDEN_BUILD_DIR configure did not run bootstrap / use in-tree clang wrappers: $(tr '\n' ' ' < "$_tmp/cfg-stub.log" | tail -c 300)"
     fi
 else
-    fail "CMake configure failed with empty EDEN_BUILD_DIR: $(tail -n 8 "$_tmp/cfg-empty.log" | tr '\n' ' ')"
+    fail "CMake configure failed with stubbed bootstrap on empty EDEN_BUILD_DIR: $(tail -n 8 "$_tmp/cfg-stub.log" | tr '\n' ' ')"
+fi
+
+_cfg_fail_build="$_tmp/cfg-fail-build"
+_cfg_fail_ninja="$_tmp/cfg-fail-ninja"
+_cfg_fail_bootstrap="$_tmp/fail-bootstrap.sh"
+cat > "$_cfg_fail_bootstrap" <<'EOF'
+#!/bin/sh
+echo "STUB-BOOTSTRAP-FAILED: simulated toolchain bootstrap failure" >&2
+exit 1
+EOF
+chmod +x "$_cfg_fail_bootstrap"
+if [ -n "$_cmake_bin" ] && "$_cmake_bin" -S "$GATE_ROOT" -B "$_cfg_fail_ninja" \
+        -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TC_CMAKE" -DEDEN_BUILD_DIR="$_cfg_fail_build" \
+        -DEDEN_BOOTSTRAP_SCRIPT="$_cfg_fail_bootstrap" \
+        >"$_tmp/cfg-fail.log" 2>&1; then
+    fail "CMake configure succeeded despite failing toolchain bootstrap"
+elif grep -q 'toolchain bootstrap failed' "$_tmp/cfg-fail.log" && \
+     grep -q 'STUB-BOOTSTRAP-FAILED' "$_tmp/cfg-fail.log"; then
+    pass "Failing toolchain bootstrap fails configure clearly (bootstrap error propagated)"
+else
+    fail "Failing toolchain bootstrap error unclear: $(tail -n 8 "$_tmp/cfg-fail.log" | tr '\n' ' ')"
+fi
+
+# A build dir that already cached /usr/bin/clang as EDEN_NATIVE_CLANG must
+# switch to the in-tree clang on the next configure.
+_cfg_switch_build="$_tmp/cfg-switch-build"
+_cfg_switch_ninja="$_tmp/cfg-switch-ninja"
+if [ -n "$_cmake_bin" ] && env EDEN_NO_CCACHE=1 "$_cmake_bin" -S "$GATE_ROOT" -B "$_cfg_switch_ninja" \
+        -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TC_CMAKE" -DEDEN_BUILD_DIR="$_cfg_switch_build" \
+        -DEDEN_BOOTSTRAP_SCRIPT="$_cfg_stub_bootstrap" \
+        >"$_tmp/cfg-switch.log" 2>&1; then
+    awk 'BEGIN{done=0} /^EDEN_NATIVE_CLANG:FILEPATH=/{print "EDEN_NATIVE_CLANG:FILEPATH=/usr/bin/clang"; done=1; next} {print} END{if(!done) print "EDEN_NATIVE_CLANG:FILEPATH=/usr/bin/clang"}' \
+        "$_cfg_switch_ninja/CMakeCache.txt" > "$_tmp/cfg-switch-cache.txt"
+    mv "$_tmp/cfg-switch-cache.txt" "$_cfg_switch_ninja/CMakeCache.txt"
+    if env EDEN_NO_CCACHE=1 "$_cmake_bin" -S "$GATE_ROOT" -B "$_cfg_switch_ninja" \
+            -DEDEN_BOOTSTRAP_SCRIPT="$_cfg_stub_bootstrap" >>"$_tmp/cfg-switch.log" 2>&1; then
+        _cfg_switch_expected="$_cfg_switch_build/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
+        _cfg_switch_clang=$(awk -F= '/^EDEN_NATIVE_CLANG:FILEPATH=/{print $2; exit}' "$_cfg_switch_ninja/CMakeCache.txt")
+        if [ "$_cfg_switch_clang" = "$_cfg_switch_expected" ] && \
+           grep -Fq "$_cfg_switch_expected" "$_cfg_switch_ninja/tools/cc" && \
+           ! grep -Fq '"/usr/bin/clang"' "$_cfg_switch_ninja/tools/cc"; then
+            pass "Cached EDEN_NATIVE_CLANG=/usr/bin/clang switches to in-tree clang on next configure"
+        else
+            fail "Cached host clang did not switch to in-tree clang (cache='$_cfg_switch_clang', expected '$_cfg_switch_expected')"
+        fi
+    else
+        fail "CMake reconfigure with cached /usr/bin/clang failed: $(tail -n 8 "$_tmp/cfg-switch.log" | tr '\n' ' ')"
+    fi
+else
+    fail "CMake configure for cached /usr/bin/clang test failed: $(tail -n 8 "$_tmp/cfg-switch.log" | tr '\n' ' ')"
+fi
+
+# (g) Every source file named in build-swift-foundation-overlay.sh is tracked.
+gate_info "[g] build-swift-foundation-overlay.sh source files are tracked by git"
+_untracked_fdn_src=""
+for _src_ref in $(grep -o '\$SRC_DIR/[A-Za-z0-9_./-][A-Za-z0-9_./-]*' \
+        "$GATE_ROOT/tools/build-swift-foundation-overlay.sh" | \
+        sed 's|^\$SRC_DIR/||' | sort -u); do
+    if ! git -C "$GATE_ROOT" ls-files -- "Libraries/SwiftOverlays/Foundation/$_src_ref" | grep -q .; then
+        _untracked_fdn_src="$_untracked_fdn_src Libraries/SwiftOverlays/Foundation/$_src_ref"
+    fi
+done
+if [ -z "$_untracked_fdn_src" ]; then
+    pass "Every source referenced by build-swift-foundation-overlay.sh is tracked by git"
+else
+    fail "Untracked source(s) referenced by build-swift-foundation-overlay.sh:$_untracked_fdn_src"
 fi
 
 echo "SUMMARY: PASS=$PASS FAILS=$FAILS"

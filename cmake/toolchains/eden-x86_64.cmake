@@ -19,10 +19,34 @@ set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Develope
     CACHE PATH "Path to x86_64 EdenOS SDK")
 set(EDEN_SYSROOT "${EDEN_BUILD_DIR}/sysroot-amd64"
     CACHE PATH "Path to amd64/x86_64 sysroot")
-# Resolve a clang driver runnable on this host.  Configure must work before
-# an in-tree clang exists yet: if the installed toolchain has no clang, fall
-# back to the host clang (Darwin: lipo-validated arm64; Linux: host-native
-# ELF, no lipo needed).  The Developer stage builds the in-tree toolchain.
+# Bootstrap the in-tree toolchain before resolving the compiler.  Configure
+# must work on an empty build directory because this step supplies the
+# in-tree clang; a failed bootstrap fails configure.  EDEN_BOOTSTRAP_SCRIPT is
+# a test-only override used by the host gate to inject a stub/failing script
+# without downloading or building LLVM.
+if(DEFINED ENV{EDEN_BOOTSTRAP_SCRIPT} AND NOT "$ENV{EDEN_BOOTSTRAP_SCRIPT}" STREQUAL "")
+    set(_eden_bootstrap_script "$ENV{EDEN_BOOTSTRAP_SCRIPT}")
+elseif(DEFINED EDEN_BOOTSTRAP_SCRIPT AND NOT "${EDEN_BOOTSTRAP_SCRIPT}" STREQUAL "")
+    set(_eden_bootstrap_script "${EDEN_BOOTSTRAP_SCRIPT}")
+else()
+    set(_eden_bootstrap_script "${CMAKE_CURRENT_LIST_DIR}/../../tools/build/bootstrap-toolchain.sh")
+endif()
+execute_process(
+    COMMAND sh "${_eden_bootstrap_script}" "${EDEN_BUILD_DIR}"
+    RESULT_VARIABLE _eden_bootstrap_rc
+    OUTPUT_VARIABLE _eden_bootstrap_out
+    ERROR_VARIABLE _eden_bootstrap_err
+)
+if(NOT _eden_bootstrap_rc EQUAL 0)
+    message(FATAL_ERROR
+        "EdenOS x86_64 toolchain bootstrap failed: sh ${_eden_bootstrap_script} ${EDEN_BUILD_DIR} exited ${_eden_bootstrap_rc}\n"
+        "${_eden_bootstrap_out}${_eden_bootstrap_err}")
+endif()
+
+# Resolve the target clang driver from the in-tree toolchain only.  Host clang
+# is used solely for HOST_CC/HOST_CXX native helpers, never as a target
+# compiler fallback.  Always overwrite a cached EDEN_NATIVE_CLANG (for example
+# a stale /usr/bin/clang from an earlier configure) with the in-tree driver.
 if(NOT CMAKE_HOST_SYSTEM_NAME)
     execute_process(COMMAND uname -s OUTPUT_VARIABLE CMAKE_HOST_SYSTEM_NAME OUTPUT_STRIP_TRAILING_WHITESPACE)
 endif()
@@ -31,49 +55,23 @@ if(NOT CMAKE_HOST_SYSTEM_PROCESSOR)
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/../EdenHostCompiler.cmake")
 
-set(EDEN_NATIVE_CLANG "${EDEN_NATIVE_CLANG}" CACHE FILEPATH "host-runnable clang driver used for EdenOS cross builds")
+set(EDEN_NATIVE_CLANG "${EDEN_NATIVE_CLANG}" CACHE FILEPATH "host-runnable in-tree clang driver used for EdenOS cross builds")
 set(_eden_native_ok FALSE)
-if(EDEN_NATIVE_CLANG)
-    _eden_binary_is_host_runnable("${EDEN_NATIVE_CLANG}" _eden_native_ok)
-endif()
-if(NOT _eden_native_ok)
-    foreach(_cand
-        "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang-17"
-        "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang"
-        "${EDEN_TOOLCHAIN}/usr/bin/clang-17"
-        "${EDEN_TOOLCHAIN}/usr/bin/clang")
-        _eden_binary_is_host_runnable("${_cand}" _eden_native_ok)
-        if(_eden_native_ok)
-            set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "host-runnable clang driver used for EdenOS cross builds" FORCE)
-            break()
-        endif()
-    endforeach()
-endif()
-if(NOT _eden_native_ok)
-    set(_eden_host_clang_candidates "")
-    if(DEFINED ENV{EDEN_HOST_CC} AND NOT "$ENV{EDEN_HOST_CC}" STREQUAL "")
-        list(APPEND _eden_host_clang_candidates "$ENV{EDEN_HOST_CC}")
+foreach(_cand
+    "${EDEN_TOOLCHAIN}/usr/bin/clang"
+    "${EDEN_TOOLCHAIN}/usr/bin/clang-17"
+    "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang-17"
+    "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang")
+    _eden_binary_is_host_runnable("${_cand}" _eden_native_ok)
+    if(_eden_native_ok)
+        set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "host-runnable in-tree clang driver used for EdenOS cross builds" FORCE)
+        break()
     endif()
-    if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-        list(APPEND _eden_host_clang_candidates /usr/bin/clang)
-    endif()
-    find_program(_eden_found_host_clang NAMES clang clang-17 NO_CMAKE_FIND_ROOT_PATH)
-    if(_eden_found_host_clang)
-        list(APPEND _eden_host_clang_candidates "${_eden_found_host_clang}")
-    endif()
-    foreach(_cand IN LISTS _eden_host_clang_candidates)
-        _eden_binary_is_host_runnable("${_cand}" _eden_native_ok)
-        if(_eden_native_ok)
-            set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "host-runnable clang driver used for EdenOS cross builds" FORCE)
-            message(STATUS "EdenOS: no in-tree clang yet; using host clang ${_cand}")
-            break()
-        endif()
-    endforeach()
-endif()
+endforeach()
 if(NOT _eden_native_ok)
-    message(FATAL_ERROR "No host-runnable clang driver found for x86_64 EdenOS build (checked ${EDEN_BUILD_DIR}/llvm-arm64, ${EDEN_TOOLCHAIN}/usr/bin and host clang)")
+    message(FATAL_ERROR "No host-runnable in-tree clang driver found for x86_64 EdenOS build after toolchain bootstrap (checked ${EDEN_TOOLCHAIN}/usr/bin and ${EDEN_BUILD_DIR}/llvm-arm64); host clang fallback is not allowed for target builds")
 endif()
-message(STATUS "EdenOS x86_64 target clang (host-runnable driver): ${EDEN_NATIVE_CLANG}")
+message(STATUS "EdenOS x86_64 target clang (in-tree driver): ${EDEN_NATIVE_CLANG}")
 
 if(IS_SYMLINK "${EDEN_SDKROOT}")
     message(FATAL_ERROR "EDEN_SDKROOT (${EDEN_SDKROOT}) must be a real directory, not a symlink.")
