@@ -588,7 +588,6 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
 
    if(string==nil){
     Class cls=object_getClass(self);
-    [self release];
     [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] string == nil",cls,sel_getName(_cmd)];
    }
 

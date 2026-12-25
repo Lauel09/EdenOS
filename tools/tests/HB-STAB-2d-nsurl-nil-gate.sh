@@ -3,7 +3,8 @@
 # HB-STAB-2d-nsurl-nil-gate.sh
 # Differential parity gate for STAB-2d / APP-TRANSMISSION-11:
 #   - Verifies NSURL initWithString:relativeToURL: and URLWithString:relativeToURL:
-#     nil-input semantics against macOS host Foundation, plus the Transmission
+#     nil-input semantics against macOS host Foundation, NSDebugEnabled=YES
+#     receiver-lifetime safety (no UAF/double-dealloc), and the Transmission
 #     NSMutableURLRequest / NSSecureCoding call pattern.
 #   - Builds the probe against the macOS host SDK first, then against the Eden
 #     arm64 sysroot and runs it in the arm64 HVF VM (arm64 QEMU only).
@@ -37,7 +38,9 @@ run_guest_gate() {
         CRASHES=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -cE 'HB-STAB-2d|\.crash$|\.ips$' || true)
     fi
 
-    if [ "$RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$OUT" || ! grep -q "^STAB-2D-NSURL-NIL-PROBE-DONE$" "$OUT"; then
+    if [ "$RC" -ne 0 ] || ! grep -q "^FAILS=0$" "$OUT" || ! grep -q "^STAB-2D-NSURL-NIL-PROBE-DONE$" "$OUT" ||
+        ! grep -q "^CHECK debug_init_nil_no_uaf: PASS$" "$OUT" ||
+        ! grep -q "^CHECK debug_init_nil_rel_base_no_uaf: PASS$" "$OUT"; then
         echo "STAB-2D-FAIL reason=probe_failed rc=$RC crashes=$CRASHES"
         exit 1
     fi
@@ -132,6 +135,8 @@ fi
 [ "$HOST_RC" -eq 0 ] || gate_die "Host oracle exited rc=$HOST_RC (stderr=$HOST_ERR)"
 grep -q "^FAILS=0$" "$HOST_OUT" || gate_die "Host oracle reported non-zero FAILS (stderr=$HOST_ERR)"
 grep -q "^STAB-2D-NSURL-NIL-PROBE-DONE$" "$HOST_OUT" || gate_die "Host oracle missing DONE marker"
+grep -q "^CHECK debug_init_nil_no_uaf: PASS$" "$HOST_OUT" || gate_die "Host oracle missing debug_init_nil_no_uaf PASS"
+grep -q "^CHECK debug_init_nil_rel_base_no_uaf: PASS$" "$HOST_OUT" || gate_die "Host oracle missing debug_init_nil_rel_base_no_uaf PASS"
 
 if [ "$GATE_HOST_ONLY" = "1" ]; then
     gate_info "Host-only pass complete"

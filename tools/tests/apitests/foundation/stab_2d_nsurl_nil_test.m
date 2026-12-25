@@ -6,10 +6,21 @@
 // NSURLRequest/NSSecureCoding call pattern.
 
 #import <Foundation/Foundation.h>
+#import <Foundation/NSDebug.h>
 #include <stdio.h>
 
 static int g_checks = 0;
 static int g_fails = 0;
+static int g_tracked_deallocs = 0;
+
+@interface STAB2DTrackedURL : NSURL
+@end
+
+@implementation STAB2DTrackedURL
+- (void)dealloc {
+    g_tracked_deallocs++;
+}
+@end
 
 static void check(const char *name, int cond) {
     g_checks++;
@@ -139,6 +150,114 @@ int main(void) {
         check("tx_nilurl_unarchive_url_nil", nilUnarc.URL == nil);
         check("tx_nilurl_unarchive_nst",
               nilUnarc.networkServiceType == NSURLNetworkServiceTypeResponsiveData);
+
+        // 7. NSDebugEnabled=YES nil-string initializer cases (STAB-2d review):
+        //    On macOS host, [NSException raise:] still throws NSInvalidArgumentException.
+        //    On EdenOS, NSDebugEnabled=YES makes -[NSException raise] log and return,
+        //    so initWithString:relativeToURL: must keep self alive instead of releasing
+        //    self before the raise (which caused use-after-free + double-dealloc).
+        {
+            int dbgCaught1 = 0;
+            NSURL *dbgUrl1 = nil;
+            NSDebugEnabled = YES;
+            @try {
+                dbgUrl1 = [[NSURL alloc] initWithString:nilStr];
+            } @catch (NSException *ex) {
+                dbgCaught1 = [[ex name] isEqualToString:NSInvalidArgumentException] ? 1 : 0;
+            } @finally {
+                NSDebugEnabled = NO;
+            }
+            check("debug_init_nil_usable_or_thrown",
+                  dbgCaught1 == 1 || dbgUrl1 == nil ||
+                      ([dbgUrl1 isKindOfClass:[NSURL class]] && dbgUrl1.absoluteString != nil));
+            dbgUrl1 = nil;
+
+            int dbgCaught2 = 0;
+            NSURL *dbgUrl2 = nil;
+            NSDebugEnabled = YES;
+            @try {
+                dbgUrl2 = [[NSURL alloc] initWithString:nilStr relativeToURL:base];
+            } @catch (NSException *ex) {
+                dbgCaught2 = [[ex name] isEqualToString:NSInvalidArgumentException] ? 1 : 0;
+            } @finally {
+                NSDebugEnabled = NO;
+            }
+            check("debug_init_nil_rel_base_usable_or_thrown",
+                  dbgCaught2 == 1 || dbgUrl2 == nil ||
+                      ([dbgUrl2 isKindOfClass:[NSURL class]] && dbgUrl2.absoluteString != nil));
+            dbgUrl2 = nil;
+
+            int trackedCaught1 = 0;
+            int deallocsWhileAlive1 = 0;
+            int returnedNonNil1 = 0;
+            int usable1 = 0;
+            @autoreleasepool {
+                g_tracked_deallocs = 0;
+                STAB2DTrackedURL *tracked1 = nil;
+                NSDebugEnabled = YES;
+                @try {
+                    tracked1 = [[STAB2DTrackedURL alloc] initWithString:nilStr];
+                } @catch (NSException *ex) {
+                    trackedCaught1 = [[ex name] isEqualToString:NSInvalidArgumentException] ? 1 : 0;
+                } @finally {
+                    NSDebugEnabled = NO;
+                }
+                deallocsWhileAlive1 = g_tracked_deallocs;
+                if (tracked1 != nil) {
+                    returnedNonNil1 = 1;
+                    usable1 =
+                        ([tracked1 isKindOfClass:[NSURL class]] && tracked1.absoluteString != nil)
+                            ? 1
+                            : 0;
+                }
+                tracked1 = nil;
+            }
+            check("debug_init_nil_no_uaf", trackedCaught1 == 1 || !returnedNonNil1 ||
+                                               (deallocsWhileAlive1 == 0 && usable1 == 1));
+            check("debug_init_nil_single_dealloc",
+                  trackedCaught1 == 1 || !returnedNonNil1 || g_tracked_deallocs == 1);
+
+            int trackedCaught2 = 0;
+            int deallocsWhileAlive2 = 0;
+            int returnedNonNil2 = 0;
+            int usable2 = 0;
+            @autoreleasepool {
+                g_tracked_deallocs = 0;
+                STAB2DTrackedURL *tracked2 = nil;
+                NSDebugEnabled = YES;
+                @try {
+                    tracked2 = [[STAB2DTrackedURL alloc] initWithString:nilStr relativeToURL:base];
+                } @catch (NSException *ex) {
+                    trackedCaught2 = [[ex name] isEqualToString:NSInvalidArgumentException] ? 1 : 0;
+                } @finally {
+                    NSDebugEnabled = NO;
+                }
+                deallocsWhileAlive2 = g_tracked_deallocs;
+                if (tracked2 != nil) {
+                    returnedNonNil2 = 1;
+                    usable2 =
+                        ([tracked2 isKindOfClass:[NSURL class]] && tracked2.absoluteString != nil)
+                            ? 1
+                            : 0;
+                }
+                tracked2 = nil;
+            }
+            check("debug_init_nil_rel_base_no_uaf", trackedCaught2 == 1 || !returnedNonNil2 ||
+                                                        (deallocsWhileAlive2 == 0 && usable2 == 1));
+            check("debug_init_nil_rel_base_single_dealloc",
+                  trackedCaught2 == 1 || !returnedNonNil2 || g_tracked_deallocs == 1);
+
+            check("debug_flag_reset_no", NSDebugEnabled == NO);
+
+            int postDebugCaught = 0;
+            @try {
+                NSURL *bad4 = [[NSURL alloc] initWithString:nilStr];
+                (void)bad4;
+            } @catch (NSException *ex) {
+                postDebugCaught = [[ex name] isEqualToString:NSInvalidArgumentException] ? 1 : 0;
+            }
+            check("post_debug_init_nil_raises_iae", postDebugCaught == 1);
+        }
     }
 
     printf("CHECKS=%d\n", g_checks);
