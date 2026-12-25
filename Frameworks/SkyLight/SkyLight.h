@@ -99,7 +99,9 @@ int SLSSetWindowTags(CGSConnectionID cid, CGSWindowID wid,
                      const unsigned long long *tags, unsigned int mask);
 int SLSClearWindowTags(CGSConnectionID cid, CGSWindowID wid,
                        const unsigned long long *tags, unsigned int mask);
-/* Apple: CGSSetWindowShadowAndRimParameters. */
+/* Apple: CGSSetWindowShadowAndRimParameters.
+ * stdDev, offsetX and offsetY are in points; the server scales them by the
+ * window's backing scale. Callers must pass points, never pixels. */
 int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
         CGFloat stdDev, CGFloat density, int offsetX, int offsetY, int flags);
 /* Apple: CGSCopyWindowProperty / CGSSetWindowProperty. */

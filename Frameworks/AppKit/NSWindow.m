@@ -74,6 +74,7 @@
 #import <Onyx2D/O2Context_builtin.h>
 #include <math.h>
 #include <eden/HarmonyMetrics.h>
+#include <eden/WindowShadowPolicy.h>
 
 @interface NSVisualEffectView (EdenWindowSync)
 - (BOOL)_isEffectivelyActive;
@@ -365,7 +366,8 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
     NSRect contentViewFrame;
 
     _styleMask=styleMask;
-    _hasShadow=YES;
+    _hasShadow=sl_window_default_has_shadow([self isKindOfClass:[NSPanel class]] ? 1 : 0,
+                                            (uint32_t)styleMask) ? YES : NO;
     _preferredScreen = screen;
     _frame=[self frameRectForContentRect:contentRect];
     if((_styleMask & NSAppKitPrivateWindow) == 0)
@@ -1644,6 +1646,10 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
 -(void)setOpaque:(BOOL)value {
    _isOpaque=value;
+   if(_slsConnection != 0 && _slsWindowID != 0) {
+      BOOL effectiveOpaque = _isOpaque && ![self _hasActiveBehindWindowVisualEffectView];
+      SLSSetWindowOpacity(_slsConnection, _slsWindowID, effectiveOpaque ? true : false);
+   }
 }
 
 -(void)setParentWindow:(NSWindow *)value {
@@ -2181,6 +2187,7 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
     [self _invalidateTitlebar];
     if (![self _hasGLContent])
         _invalidateSubtreeForKeyState(_contentView);
+    [self _updatePlatformShadow];
     [self postNotificationName:NSWindowDidBecomeMainNotification];
 }
 
@@ -2189,6 +2196,7 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
     [self _invalidateTitlebar];
     if (![self _hasGLContent])
         _invalidateSubtreeForKeyState(_contentView);
+    [self _updatePlatformShadow];
     [self postNotificationName:NSWindowDidResignMainNotification];
 }
 
@@ -3965,13 +3973,16 @@ static void _invalidateVEVSubtree(NSView *view) {
         return;
     }
     BOOL panel = [self isKindOfClass:[NSPanel class]];
-    BOOL titled = (_styleMask & NSTitledWindowMask) != 0 && !panel;
+    BOOL utilityPanel = panel && (_styleMask & NSUtilityWindowMask) != 0;
+    BOOL titled = (_styleMask & NSTitledWindowMask) != 0 && !utilityPanel;
+    BOOL active = sl_window_shadow_is_active([self isKeyWindow] ? 1 : 0,
+                                             [self isMainWindow] ? 1 : 0) != 0;
     CGFloat stdDev, density, offsetY;
     if(!titled) {
         stdDev = HM_SHADOW_STDEV_BORDERLESS_PT;
         density = HM_SHADOW_DENSITY_BORDERLESS;
         offsetY = HM_SHADOW_OFFSET_BORDERLESS_PT;
-    } else if([self isKeyWindow]) {
+    } else if(active) {
         stdDev = HM_SHADOW_STDEV_ACTIVE_PT;
         density = HM_SHADOW_DENSITY_ACTIVE;
         offsetY = HM_SHADOW_OFFSET_ACTIVE_PT;
