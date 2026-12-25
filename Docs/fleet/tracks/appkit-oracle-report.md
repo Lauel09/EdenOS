@@ -60,6 +60,42 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## TextKit 2 content classes (slice 9p)
+
+- `appkit_nstextelement_test.m` (13 checks) — nil manager/range/parent,
+  empty children, represented YES, coalescingType 0; designated init stores
+  manager and retains elementRange identity.
+- `appkit_nstextparagraph_test.m` (12 checks) — attributed string identity and
+  content, nil paragraph content/separator/element ranges, empty children,
+  represented YES; nil attributed string accepted.
+- `appkit_nstextcontentmanager_test.m` (25 checks) — defaults, non-nil base
+  documentRange (host difference), add sets layout manager backref and appends
+  duplicates (host difference from reference dedupe), primary accepts only
+  existing members and resets nil otherwise, remove removes all duplicates and
+  clears primary/backref, nested editing transaction state, flag setters,
+  base textElementsForRange empty.
+- `appkit_nstextcontentstorage_test.m` (24 checks) — empty non-nil default
+  attributed string, empty documentRange, length/offset arithmetic,
+  out-of-range nil locations, two-paragraph split of `"ab\ncd"` with expected
+  ranges/content, single-line document, non-paragraph attributedString nil.
+  `textParagraphForLocation:` is an EdenOS extension because the host runtime
+  lacks it.
+- `appkit_nstextcontentstoragelocation_test.m` (15 checks) — offset semantics
+  exercised through storage location APIs (equality, compare ordering,
+  forward/backward offsets, bounds) because the host SDK/runtime lacks the
+  standalone named class. Guest content storage uses a local paragraph scanner
+  because Foundation's paragraphRangeForRange: misreported a paragraph at a
+  newline boundary and risked an infinite loop.
+- `appkit_nstextlistelement_test.m` (24 checks) — leaf properties and snapshot
+  marker attribute copy, nil children/parent, represented YES, `{disc}`
+  attributedString formats as `"\t•\titem\n"` (host; reference returned raw
+  contents), empty children factory nil, negative nesting raises
+  NSInvalidArgumentException, group children identity at level 0, nil contents/
+  attributedString and represented NO (host), nesting level 1 creates a group,
+  parent KVC setter and designated init storage.
+  Host log: `../build/evidence/appkit-2-text-content-host.log`; arm64 HVF log:
+  `../build/evidence/appkit-2-text-content-arm64.log`.
+
 ## Sharing picker, speech recognizer and color sampler (slice 9o)
 
 - `appkit_nssharingservicepickertoolbaritem_test.m` (11 checks) — init
