@@ -9,6 +9,7 @@
 #define EDEN_HARMONY_SHELL_UI_H
 
 #include <HarmonyShellUI/HSUICanvas.h>
+#include <HarmonyShellUI/HSUIControls.h>
 #include <HarmonyShellUI/HSUISurfaceWindow.h>
 #include <HarmonyShellUI/HSUITheme.h>
 

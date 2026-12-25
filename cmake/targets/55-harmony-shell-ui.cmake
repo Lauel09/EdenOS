@@ -14,6 +14,8 @@ set(_hsui_deps
     "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUICanvas.m"
     "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUISurfaceWindow.h"
     "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUISurfaceWindow.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUIControls.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUIControls.m"
 )
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
     list(APPEND _hsui_deps eden-libraries)
