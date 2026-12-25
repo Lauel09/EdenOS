@@ -14,6 +14,7 @@
 @synthesize alpha = _alpha;
 @synthesize zIndex = _zIndex;
 @synthesize hidden = _hidden;
+@synthesize floating = _floating;
 @synthesize indexPath = _indexPath;
 @synthesize representedElementCategory = _representedElementCategory;
 @synthesize representedElementKind = _representedElementKind;
@@ -25,6 +26,7 @@
         _alpha = 1.0;
         _zIndex = 0;
         _hidden = NO;
+        _floating = NO;
         _representedElementCategory = NSCollectionElementCategoryItem;
     }
     return self;
@@ -65,8 +67,31 @@
     return _frame.size;
 }
 
+- (NSPoint)center {
+    return NSMakePoint(NSMidX(_frame), NSMidY(_frame));
+}
+
+- (void)setCenter:(NSPoint)center {
+    _frame.origin.x = center.x - _frame.size.width / 2.0;
+    _frame.origin.y = center.y - _frame.size.height / 2.0;
+}
+
 - (void)setSize:(NSSize)size {
+    NSPoint center = [self center];
     _frame.size = size;
+    _frame.origin.x = center.x - size.width / 2.0;
+    _frame.origin.y = center.y - size.height / 2.0;
+}
+
+- (NSRect)bounds {
+    return NSMakeRect(0.0, 0.0, _frame.size.width, _frame.size.height);
+}
+
+- (void)setBounds:(NSRect)bounds {
+    if (bounds.origin.x != 0.0 || bounds.origin.y != 0.0)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"NSCollectionViewLayoutAttributes bounds must be set with a (0,0) origin"];
+    [self setSize:bounds.size];
 }
 
 - (id)copyWithZone:(NSZone *)zone {
@@ -75,6 +100,7 @@
     copy->_alpha = _alpha;
     copy->_zIndex = _zIndex;
     copy->_hidden = _hidden;
+    copy->_floating = _floating;
     copy->_indexPath = [_indexPath copyWithZone:zone];
     copy->_representedElementCategory = _representedElementCategory;
     copy->_representedElementKind = [_representedElementKind copyWithZone:zone];
@@ -87,7 +113,8 @@
     NSCollectionViewLayoutAttributes *other = (NSCollectionViewLayoutAttributes *)object;
     if (_representedElementCategory != other->_representedElementCategory) return NO;
     if (!NSEqualRects(_frame, other->_frame)) return NO;
-    if (_zIndex != other->_zIndex || _hidden != other->_hidden) return NO;
+    if (_alpha != other->_alpha || _zIndex != other->_zIndex ||
+        _hidden != other->_hidden || _floating != other->_floating) return NO;
     if (_indexPath != other->_indexPath && ![_indexPath isEqual:other->_indexPath]) return NO;
     if (_representedElementKind != other->_representedElementKind &&
         ![_representedElementKind isEqualToString:other->_representedElementKind]) return NO;

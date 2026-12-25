@@ -7,6 +7,8 @@
 
 #import <AppKit/NSCollectionViewLayout.h>
 
+#define EDEN_COLLECTION_LAYOUT_SECTION_GROUP_API 1
+
 #ifndef EDEN_NSDIRECTIONALEDGEINSETS_DEFINED
 #define EDEN_NSDIRECTIONALEDGEINSETS_DEFINED
 typedef struct NSDirectionalEdgeInsets {
@@ -219,6 +221,8 @@ typedef void (^NSCollectionLayoutSectionVisibleItemsInvalidationHandler)(NSArray
     NSCollectionLayoutSectionOrthogonalScrollingBehavior _orthogonalScrollingBehavior;
     NSArray *_boundarySupplementaryItems;
     NSCollectionLayoutSectionVisibleItemsInvalidationHandler _visibleItemsInvalidationHandler;
+    BOOL _supplementariesFollowContentInsets;
+    NSArray *_decorationItems;
 }
 + (instancetype)sectionWithGroup:(NSCollectionLayoutGroup *)group;
 
@@ -226,6 +230,8 @@ typedef void (^NSCollectionLayoutSectionVisibleItemsInvalidationHandler)(NSArray
 @property CGFloat interGroupSpacing;
 @property NSCollectionLayoutSectionOrthogonalScrollingBehavior orthogonalScrollingBehavior;
 @property (copy) NSArray *boundarySupplementaryItems;
+@property BOOL supplementariesFollowContentInsets;
+@property (copy) NSArray *decorationItems;
 @property (copy) NSCollectionLayoutSectionVisibleItemsInvalidationHandler visibleItemsInvalidationHandler;
 @property (readonly) NSCollectionLayoutGroup *group;
 @end

@@ -7,6 +7,7 @@
 
 #import <AppKit/NSCollectionViewCompositionalLayout.h>
 #import <AppKit/NSCollectionView.h>
+#import <AppKit/NSCollectionLayoutDecorationItem.h>
 #import <math.h>
 
 @interface _EdenLayoutContainer : NSObject <NSCollectionLayoutContainer> {
@@ -639,6 +640,7 @@ static NSArray *EdenCopySubitems(NSArray *subitems) {
 @synthesize interGroupSpacing = _interGroupSpacing;
 @synthesize orthogonalScrollingBehavior = _orthogonalScrollingBehavior;
 @synthesize boundarySupplementaryItems = _boundarySupplementaryItems;
+@synthesize supplementariesFollowContentInsets = _supplementariesFollowContentInsets;
 @synthesize visibleItemsInvalidationHandler = _visibleItemsInvalidationHandler;
 
 + (instancetype)sectionWithGroup:(NSCollectionLayoutGroup *)group {
@@ -648,17 +650,39 @@ static NSArray *EdenCopySubitems(NSArray *subitems) {
     sec->_interGroupSpacing = 0.0;
     sec->_orthogonalScrollingBehavior = NSCollectionLayoutSectionOrthogonalScrollingBehaviorNone;
     sec->_boundarySupplementaryItems = [[NSArray alloc] init];
+    sec->_supplementariesFollowContentInsets = YES;
+    sec->_decorationItems = [[NSArray alloc] init];
     return sec;
 }
 
 - (void)dealloc {
     [_group release];
     [_boundarySupplementaryItems release];
+    [_decorationItems release];
     [_visibleItemsInvalidationHandler release];
     [super dealloc];
 }
 
 - (NSCollectionLayoutGroup *)group { return _group; }
+
+- (NSArray *)decorationItems {
+    return _decorationItems;
+}
+
+- (void)setDecorationItems:(NSArray *)items {
+    if (items != nil) {
+        NSEnumerator *enumerator = [items objectEnumerator];
+        id item;
+        while ((item = [enumerator nextObject]) != nil) {
+            if (![item isKindOfClass:[NSCollectionLayoutDecorationItem class]])
+                [NSException raise:NSInvalidArgumentException
+                            format:@"decorationItems must contain NSCollectionLayoutDecorationItem instances"];
+        }
+    }
+    NSArray *copy = [items copy];
+    [_decorationItems release];
+    _decorationItems = copy;
+}
 
 - (id)copyWithZone:(NSZone *)zone {
     NSCollectionLayoutSection *c = [[[self class] allocWithZone:zone] init];
@@ -667,8 +691,42 @@ static NSArray *EdenCopySubitems(NSArray *subitems) {
     c->_interGroupSpacing = _interGroupSpacing;
     c->_orthogonalScrollingBehavior = _orthogonalScrollingBehavior;
     c->_boundarySupplementaryItems = [_boundarySupplementaryItems copyWithZone:zone];
+    c->_supplementariesFollowContentInsets = _supplementariesFollowContentInsets;
+    NSMutableArray *decorationCopies = [[NSMutableArray alloc] initWithCapacity:[_decorationItems count]];
+    NSEnumerator *decorationEnumerator = [_decorationItems objectEnumerator];
+    id decoration;
+    while ((decoration = [decorationEnumerator nextObject]) != nil) {
+        id copy = [decoration copyWithZone:zone];
+        [decorationCopies addObject:copy];
+        [copy release];
+    }
+    c->_decorationItems = [[NSArray alloc] initWithArray:decorationCopies];
+    [decorationCopies release];
     c->_visibleItemsInvalidationHandler = [_visibleItemsInvalidationHandler copy];
     return c;
+}
+
+static BOOL EdenSectionObjectEqual(id a, id b) {
+    return a == b || [a isEqual:b];
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object)
+        return YES;
+    if (![object isKindOfClass:[NSCollectionLayoutSection class]])
+        return NO;
+    NSCollectionLayoutSection *other = (NSCollectionLayoutSection *)object;
+    return EdenSectionObjectEqual(_group, other->_group) &&
+           _contentInsets.top == other->_contentInsets.top &&
+           _contentInsets.leading == other->_contentInsets.leading &&
+           _contentInsets.bottom == other->_contentInsets.bottom &&
+           _contentInsets.trailing == other->_contentInsets.trailing &&
+           _interGroupSpacing == other->_interGroupSpacing &&
+           _orthogonalScrollingBehavior == other->_orthogonalScrollingBehavior &&
+           _supplementariesFollowContentInsets == other->_supplementariesFollowContentInsets &&
+           EdenSectionObjectEqual(_boundarySupplementaryItems, other->_boundarySupplementaryItems) &&
+           EdenSectionObjectEqual(_decorationItems, other->_decorationItems) &&
+           _visibleItemsInvalidationHandler == other->_visibleItemsInvalidationHandler;
 }
 
 @end
@@ -684,7 +742,7 @@ static NSArray *EdenCopySubitems(NSArray *subitems) {
     if (self != nil) {
         _scrollDirection = NSCollectionViewScrollDirectionVertical;
         _interSectionSpacing = 0.0;
-        _boundarySupplementaryItems = [[NSArray alloc] init];
+        _boundarySupplementaryItems = nil;
     }
     return self;
 }
@@ -698,7 +756,10 @@ static NSArray *EdenCopySubitems(NSArray *subitems) {
     NSCollectionViewCompositionalLayoutConfiguration *c = [[[self class] allocWithZone:zone] init];
     c->_scrollDirection = _scrollDirection;
     c->_interSectionSpacing = _interSectionSpacing;
-    c->_boundarySupplementaryItems = [_boundarySupplementaryItems copyWithZone:zone];
+    if (_boundarySupplementaryItems != nil)
+        c->_boundarySupplementaryItems = [_boundarySupplementaryItems copyWithZone:zone];
+    else
+        c->_boundarySupplementaryItems = [[NSArray alloc] init];
     return c;
 }
 
