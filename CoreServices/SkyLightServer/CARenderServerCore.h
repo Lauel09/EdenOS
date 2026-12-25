@@ -2483,6 +2483,34 @@ typedef struct ca_focus_notify_ops {
     void (*cancel_token)(void *ctx, int tok);
 } ca_focus_notify_ops_t;
 
+/* Seeds notifyd state to 0 silently at startup (without broadcasting focusChanged)
+ * so new clients read accurate state while surviving apps are not stripped of key
+ * focus across a WindowServer restart. Only commits wid=0 if ensure_token and
+ * set_state(0) both succeed; on any error, cancels and invalidates *tok_io and
+ * resets *st so a later publish retries cleanly. Returns 0 on success, -1 on
+ * error. */
+static inline int ca_focus_notify_seed_zero(ca_focus_notify_state_t *st, int *tok_io,
+                                            int invalid_tok, const ca_focus_notify_ops_t *ops,
+                                            void *ctx) {
+    if (!st || !tok_io || !ops || !ops->ensure_token || !ops->set_state)
+        return -1;
+    if (*tok_io == invalid_tok) {
+        if (ops->ensure_token(ctx, tok_io) != 0 || *tok_io == invalid_tok) {
+            ca_focus_notify_reset(st);
+            return -1;
+        }
+    }
+    if (ops->set_state(ctx, *tok_io, 0u) != 0) {
+        if (ops->cancel_token)
+            ops->cancel_token(ctx, *tok_io);
+        *tok_io = invalid_tok;
+        ca_focus_notify_reset(st);
+        return -1;
+    }
+    ca_focus_notify_commit(st, 0u);
+    return 0;
+}
+
 /* Serialized publisher (caller must hold g_focus_pub_lock, never g_wlock).
  * Re-reads the latest focused_wid via ops->read_latest_wid() so concurrent
  * focus mutations always converge to the newest wid without stale overwrites.

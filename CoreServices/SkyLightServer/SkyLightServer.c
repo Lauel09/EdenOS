@@ -278,17 +278,18 @@ static int sls_focus_notify_needed_locked(void) {
     return ca_focus_notify_should_publish(&g_focus_notify_state, g_focused_wid);
 }
 
+static const ca_focus_notify_ops_t k_sls_focus_notify_ops = {
+    .read_latest_wid = sls_focus_read_latest_wid,
+    .ensure_token = sls_focus_ensure_token,
+    .set_state = sls_focus_set_state,
+    .post = sls_focus_post,
+    .cancel_token = sls_focus_cancel_token,
+};
+
 static void sls_focus_notify_publish(void) {
-    static const ca_focus_notify_ops_t ops = {
-        .read_latest_wid = sls_focus_read_latest_wid,
-        .ensure_token = sls_focus_ensure_token,
-        .set_state = sls_focus_set_state,
-        .post = sls_focus_post,
-        .cancel_token = sls_focus_cancel_token,
-    };
     pthread_mutex_lock(&g_focus_pub_lock);
     (void)ca_focus_notify_sync(&g_focus_notify_state, &g_focus_notify_token, NOTIFY_TOKEN_INVALID,
-                               &ops, NULL);
+                               &k_sls_focus_notify_ops, NULL);
     pthread_mutex_unlock(&g_focus_pub_lock);
 }
 static uint32_t g_drag_wid = 0;
@@ -5225,17 +5226,18 @@ int main(int argc, char **argv) {
         }
         /* Seed notifyd focus state to 0 silently (without broadcasting focusChanged) so
          * new clients read accurate state while surviving apps are not stripped of key
-         * focus across a WindowServer restart. Real focus transitions publish via
-         * sls_focus_notify_publish() as soon as any window gains or loses focus. */
+         * focus across a WindowServer restart. Commit wid 0 (not g_focused_wid), then
+         * publish after unlocking if a client already gained focus during startup. */
+        int pub_focus = 0;
         pthread_mutex_lock(&g_focus_pub_lock);
-        if (g_focus_notify_token == NOTIFY_TOKEN_INVALID)
-            (void)sls_focus_ensure_token(NULL, &g_focus_notify_token);
-        if (g_focus_notify_token != NOTIFY_TOKEN_INVALID)
-            (void)sls_focus_set_state(NULL, g_focus_notify_token, 0u);
+        (void)ca_focus_notify_seed_zero(&g_focus_notify_state, &g_focus_notify_token,
+                                        NOTIFY_TOKEN_INVALID, &k_sls_focus_notify_ops, NULL);
         pthread_mutex_lock(&g_wlock);
-        ca_focus_notify_commit(&g_focus_notify_state, g_focused_wid);
+        pub_focus = sls_focus_notify_needed_locked();
         pthread_mutex_unlock(&g_wlock);
         pthread_mutex_unlock(&g_focus_pub_lock);
+        if (pub_focus)
+            sls_focus_notify_publish();
     }
     fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok, carender, g_uuid);
     fflush(stderr);
