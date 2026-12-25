@@ -8,7 +8,11 @@
  */
 #include "CARenderServerCore.h"
 #include "CARenderProto.h"
+#include <eden/HarmonyMetrics.h>
 #include "SLBackdropBlur.h"
+
+_Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
+               "HM_WIN_LEVEL_SHIELD must match CA_SHIELDING_WINDOW_LEVEL");
 #include "SLChromeRender.h"
 #include "SLVulkanCompositor.h"
 

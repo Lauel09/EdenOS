@@ -69,7 +69,8 @@ extern "C" {
 #define HM_WIN_LEVEL_MAIN_MENU 24
 #define HM_WIN_LEVEL_STATUS 25
 #define HM_WIN_LEVEL_POPUP_MENU 101
-#define HM_WIN_LEVEL_SHIELD 1000
+#define HM_WIN_LEVEL_SHIELD                                                                        \
+    2147483629 /* matches CA_SHIELDING_WINDOW_LEVEL / kCGShieldingWindowLevel */
 
 /* ==========================================================================
  * 2. Semantic Typography Scale (Logical Points)
