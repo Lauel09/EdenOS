@@ -324,6 +324,35 @@ crash-report pattern. Host log:
 `../build/evidence/appkit-2-gesture-recognizers-host.log`. Arm64 HVF log:
 `../build/evidence/appkit-2-gesture-recognizers-arm64.log`.
 
+## Colliding animation context, segue, dragging item, text list and pasteboard item (slice 10i)
+
+- `appkit_nsanimationcontext_test.m` (27 checks) — defaults, negative
+  duration storage, timing identity/clear, grouping reuse and inheritance,
+  extra-end root reset, group change restore, run-loop completion firing,
+  parameter+context dual handler firing, inherited handler dedupe and
+  distinct root/child firing with root clear, and raising copy.
+- `appkit_nsstoryboardsegue_test.m` (23 checks) — factory fields and
+  handlers, perform repeatability, prepare setter/call, no prepare on
+  perform, plain/cleared perform exceptions, nil identifier allowed, nil
+  source/destination/factory-handler exceptions, identity inequality and
+  absent copyWithZone.
+- `appkit_nsdraggingitem_test.m` (22 checks) — default zero frame and
+  empty components, localObject, nil writer, frame/contents component
+  creation, lazy cached provider, explicit override, nil restore, nil
+  provider result and empty array, identity inequality.
+- `appkit_nstextlist_test.m` (30 checks) — decimal markers and starting
+  item storage, direct item numbering, lower/upper roman with zero
+  fallback, lower/upper alpha modulo-26 wrap, disc/hyphen bullets, unknown
+  and empty formats, options and starting-item initializer, distinct
+  identity-unequal copy, and keyed archive roundtrip.
+- `appkit_nspasteboarditem_test.m` (23 checks) — type ordering, string/
+  data/property-list roundtrips, missing types nil, standalone available
+  type nil, duplicate type appends and value updates, nil validation
+  exceptions, nil data/type handling, identity inequality and absent
+  copyWithZone.
+  Host log: `../build/evidence/appkit-2-nonvisual-values-host.log`;
+  arm64 HVF log: `../build/evidence/appkit-2-nonvisual-values-arm64.log`.
+
 ## Colliding cursor, dragging image component and scrubber attributes (slice 10h)
 
 - `appkit_nscursor_test.m` (23 checks) — image/hotSpot init, derived
