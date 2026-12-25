@@ -80,6 +80,7 @@ HSUIOverlayTransport HSUIOverlayTransportDefault(void) {
 /* ========================================================================= */
 
 struct HSUIOverlayCoordinator {
+    _Atomic uint32_t refCount;
     dispatch_queue_t queue;
     HSUIOverlayTransport transport;
     char *overlayOpenedTopic;
@@ -101,6 +102,31 @@ struct HSUIOverlayCoordinator {
     HSUIOverlayLockStateCallback lockStateCallback;
     void *lockStateContext;
 };
+
+static void hsui_overlay_retain(HSUIOverlayCoordinator *coord) {
+    if (!coord) {
+        return;
+    }
+    atomic_fetch_add_explicit(&coord->refCount, 1u, memory_order_relaxed);
+}
+
+static void hsui_overlay_release(HSUIOverlayCoordinator *coord) {
+    if (!coord) {
+        return;
+    }
+    if (atomic_fetch_sub_explicit(&coord->refCount, 1u, memory_order_acq_rel) == 1u) {
+        free(coord->overlayOpenedTopic);
+        coord->overlayOpenedTopic = NULL;
+        free(coord->shieldStateTopic);
+        coord->shieldStateTopic = NULL;
+        dispatch_queue_t q = coord->queue;
+        coord->queue = NULL;
+        free(coord);
+        if (q) {
+            dispatch_release(q);
+        }
+    }
+}
 
 static uint64_t hsui_next_overlay_token_id(HSUIOverlayCoordinator *coord) {
     pid_t pid =
@@ -138,15 +164,14 @@ static void hsui_on_overlay_opened_notify(int token, void *handlerContext) {
     if (!coord || coord->destroyed || !coord->active || !coord->transport.getState) {
         return;
     }
+    hsui_overlay_retain(coord);
     uint64_t remoteState = 0;
-    if (coord->transport.getState(coord->transport.context, token, &remoteState) !=
-        NOTIFY_STATUS_OK) {
-        return;
+    if (coord->transport.getState(coord->transport.context, token, &remoteState) ==
+            NOTIFY_STATUS_OK &&
+        remoteState != 0 && remoteState != coord->activeId) {
+        (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_REPLACED_REMOTE);
     }
-    if (remoteState == 0 || remoteState == coord->activeId) {
-        return;
-    }
-    (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_REPLACED_REMOTE);
+    hsui_overlay_release(coord);
 }
 
 static void hsui_on_shield_state_notify(int token, void *handlerContext) {
@@ -154,8 +179,10 @@ static void hsui_on_shield_state_notify(int token, void *handlerContext) {
     if (!coord || coord->destroyed || !coord->transport.getState) {
         return;
     }
+    hsui_overlay_retain(coord);
     uint64_t state = 0;
     if (coord->transport.getState(coord->transport.context, token, &state) != NOTIFY_STATUS_OK) {
+        hsui_overlay_release(coord);
         return;
     }
 
@@ -170,12 +197,17 @@ static void hsui_on_shield_state_notify(int token, void *handlerContext) {
     coord->locked = nowLocked;
 
     if (nowLocked) {
-        (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_LOCKED);
+        while (coord->active && !coord->destroyed) {
+            (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_LOCKED);
+        }
     }
 
-    if (wasLocked != nowLocked && coord->lockStateCallback) {
-        coord->lockStateCallback(nowLocked, coord->lockStateContext);
+    if (!coord->destroyed && wasLocked != nowLocked && coord->lockStateCallback) {
+        HSUIOverlayLockStateCallback lockCb = coord->lockStateCallback;
+        void *lockCtx = coord->lockStateContext;
+        lockCb(nowLocked, lockCtx);
     }
+    hsui_overlay_release(coord);
 }
 
 static char *hsui_strdup_or_null(const char *s) {
@@ -229,6 +261,7 @@ HSUIOverlayCoordinator *HSUIOverlayCoordinatorCreate(const HSUIOverlayCoordinato
         return NULL;
     }
 
+    atomic_init(&coord->refCount, 1u);
     coord->queue = config->callbackQueue;
     dispatch_retain(coord->queue);
     coord->transport = transport;
@@ -294,6 +327,7 @@ void HSUIOverlayCoordinatorDestroy(HSUIOverlayCoordinator *coord) {
         return;
     }
     coord->destroyed = true;
+    hsui_overlay_retain(coord);
 
     bool hadTokens = coord->hasShieldToken || coord->hasOverlayToken;
 
@@ -308,31 +342,29 @@ void HSUIOverlayCoordinatorDestroy(HSUIOverlayCoordinator *coord) {
         coord->overlayToken = NOTIFY_TOKEN_INVALID;
     }
 
-    (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_SHUTDOWN);
-
-    free(coord->overlayOpenedTopic);
-    coord->overlayOpenedTopic = NULL;
-    free(coord->shieldStateTopic);
-    coord->shieldStateTopic = NULL;
+    while (coord->active) {
+        (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_SHUTDOWN);
+    }
 
     dispatch_queue_t q = coord->queue;
-    coord->queue = NULL;
     if (hadTokens && q) {
         /*
          * Any notification block already queued on the serial callbackQueue
          * before cancelToken() runs ahead of this block in FIFO order, sees
          * coord->destroyed == true, and exits without touching freed memory.
+         * Topic strings and coord stay alive until the last in-flight caller
+         * and this deferred owner release have both completed.
          */
+        dispatch_retain(q);
         dispatch_async(q, ^{
-            free(coord);
+            hsui_overlay_release(coord);
             dispatch_release(q);
         });
     } else {
-        if (q) {
-            dispatch_release(q);
-        }
-        free(coord);
+        hsui_overlay_release(coord);
     }
+
+    hsui_overlay_release(coord);
 }
 
 bool HSUIOverlayCoordinatorBeginOverlay(HSUIOverlayCoordinator *coord, CGRect screenRectPt,
@@ -341,13 +373,22 @@ bool HSUIOverlayCoordinatorBeginOverlay(HSUIOverlayCoordinator *coord, CGRect sc
     if (outOverlayId) {
         *outOverlayId = 0;
     }
-    if (!coord || coord->locked) {
+    if (!coord || coord->destroyed || coord->locked) {
         return false;
     }
 
-    if (coord->active) {
+    hsui_overlay_retain(coord);
+
+    /*
+     * Loop while an overlay is active: if a REPLACED_LOCAL dismiss callback
+     * re-entrantly opens another overlay, that overlay must also receive its
+     * own REPLACED_LOCAL dismiss callback before the outer BeginOverlay takes
+     * ownership so every opened overlay gets exactly one dismiss callback.
+     */
+    while (coord->active) {
         (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_REPLACED_LOCAL);
-        if (coord->locked) {
+        if (coord->destroyed || coord->locked) {
+            hsui_overlay_release(coord);
             return false;
         }
     }
@@ -367,12 +408,13 @@ bool HSUIOverlayCoordinatorBeginOverlay(HSUIOverlayCoordinator *coord, CGRect sc
         (void)coord->transport.setState(coord->transport.context, coord->overlayToken, newId);
         (void)coord->transport.postTopic(coord->transport.context, coord->overlayOpenedTopic);
     }
+    hsui_overlay_release(coord);
     return true;
 }
 
 void HSUIOverlayCoordinatorUpdateRect(HSUIOverlayCoordinator *coord, uint64_t overlayId,
                                       CGRect screenRectPt) {
-    if (!coord || !coord->active) {
+    if (!coord || coord->destroyed || !coord->active) {
         return;
     }
     if (overlayId != 0 && coord->activeId != overlayId) {
@@ -382,45 +424,54 @@ void HSUIOverlayCoordinatorUpdateRect(HSUIOverlayCoordinator *coord, uint64_t ov
 }
 
 bool HSUIOverlayCoordinatorDismiss(HSUIOverlayCoordinator *coord, uint64_t overlayId) {
-    if (!coord || !coord->active) {
+    if (!coord || coord->destroyed || !coord->active) {
         return false;
     }
     if (overlayId != 0 && coord->activeId != overlayId) {
         return false;
     }
-    return hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_MANUAL);
+    hsui_overlay_retain(coord);
+    bool dismissed = hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_MANUAL);
+    hsui_overlay_release(coord);
+    return dismissed;
 }
 
 bool HSUIOverlayCoordinatorHandleEscape(HSUIOverlayCoordinator *coord) {
-    if (!coord || !coord->active) {
+    if (!coord || coord->destroyed || !coord->active) {
         return false;
     }
-    return hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_ESCAPE);
+    hsui_overlay_retain(coord);
+    bool dismissed = hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_ESCAPE);
+    hsui_overlay_release(coord);
+    return dismissed;
 }
 
 bool HSUIOverlayCoordinatorHandleOutsideClick(HSUIOverlayCoordinator *coord,
                                               CGPoint screenPointPt) {
-    if (!coord || !coord->active) {
+    if (!coord || coord->destroyed || !coord->active) {
         return false;
     }
     if (CGRectContainsPoint(coord->activeRectPt, screenPointPt)) {
         return false;
     }
-    return hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_OUTSIDE_CLICK);
+    hsui_overlay_retain(coord);
+    bool dismissed = hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_OUTSIDE_CLICK);
+    hsui_overlay_release(coord);
+    return dismissed;
 }
 
 bool HSUIOverlayCoordinatorIsActive(const HSUIOverlayCoordinator *coord) {
-    return coord ? coord->active : false;
+    return (coord && !coord->destroyed) ? coord->active : false;
 }
 
 uint64_t HSUIOverlayCoordinatorActiveId(const HSUIOverlayCoordinator *coord) {
-    return (coord && coord->active) ? coord->activeId : 0;
+    return (coord && !coord->destroyed && coord->active) ? coord->activeId : 0;
 }
 
 bool HSUIOverlayCoordinatorIsLocked(const HSUIOverlayCoordinator *coord) {
-    return coord ? coord->locked : false;
+    return (coord && !coord->destroyed) ? coord->locked : false;
 }
 
 dispatch_queue_t HSUIOverlayCoordinatorQueue(const HSUIOverlayCoordinator *coord) {
-    return coord ? coord->queue : NULL;
+    return (coord && !coord->destroyed) ? coord->queue : NULL;
 }

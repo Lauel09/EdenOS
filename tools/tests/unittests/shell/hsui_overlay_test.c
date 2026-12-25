@@ -628,13 +628,340 @@ static void test_startup_while_already_locked(void) {
     dispatch_release(q);
 }
 
+typedef struct ReentrantOpenCtx {
+    HSUIOverlayCoordinator *coord;
+    DismissLog *ownLog;
+    DismissLog *nestedLog;
+    HSUIOverlayDismissCallback nestedCb;
+    void *nestedCbCtx;
+    uint64_t nestedId;
+    bool openNested;
+    bool openNestedSucceeded;
+} ReentrantOpenCtx;
+
+static void reentrant_open_dismiss_cb(uint64_t overlayId, HSUIOverlayDismissReason reason,
+                                      void *userContext) {
+    ReentrantOpenCtx *r = (ReentrantOpenCtx *)userContext;
+    if (r->ownLog) {
+        record_dismiss(overlayId, reason, r->ownLog);
+    }
+    if (r->openNested && r->coord) {
+        r->openNested = false;
+        r->openNestedSucceeded = HSUIOverlayCoordinatorBeginOverlay(
+            r->coord, CGRectMake(50, 50, 140, 140), r->nestedCb ? r->nestedCb : record_dismiss,
+            r->nestedCb ? r->nestedCbCtx : r->nestedLog, &r->nestedId);
+    }
+}
+
+static void test_reentrant_open_inside_replaced_local(void) {
+    /*
+     * Opening C while A is active invokes A's REPLACED_LOCAL callback.
+     * If A's callback opens B (and B's callback opens B2), every opened
+     * overlay MUST still receive exactly one dismiss callback before C
+     * takes ownership — none may be silently overwritten.
+     */
+    dispatch_queue_t q =
+        dispatch_queue_create("org.edenos.hsui.test.reopen", DISPATCH_QUEUE_SERIAL);
+    FakeBroker broker;
+    broker_init(&broker);
+    FakeClientCtx cctx = {&broker, 6001};
+    HSUIOverlayTransport tr = make_fake_transport(&cctx);
+
+    HSUIOverlayCoordinatorConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.callbackQueue = q;
+    cfg.transport = &tr;
+    cfg.shieldStateTopic = FAKE_SHIELD_TOPIC;
+
+    HSUIOverlayCoordinator *coord = HSUIOverlayCoordinatorCreate(&cfg);
+    assert(coord != NULL);
+
+    DismissLog logA, logB, logB2, logC;
+    memset(&logA, 0, sizeof(logA));
+    memset(&logB, 0, sizeof(logB));
+    memset(&logB2, 0, sizeof(logB2));
+    memset(&logC, 0, sizeof(logC));
+    logA.expectedQueue = q;
+    logB.expectedQueue = q;
+    logB2.expectedQueue = q;
+    logC.expectedQueue = q;
+
+    ReentrantOpenCtx ctxB;
+    memset(&ctxB, 0, sizeof(ctxB));
+    ctxB.coord = coord;
+    ctxB.ownLog = &logB;
+    ctxB.nestedLog = &logB2;
+    ctxB.openNested = true;
+
+    ReentrantOpenCtx ctxA;
+    memset(&ctxA, 0, sizeof(ctxA));
+    ctxA.coord = coord;
+    ctxA.ownLog = &logA;
+    ctxA.nestedCb = reentrant_open_dismiss_cb;
+    ctxA.nestedCbCtx = &ctxB;
+    ctxA.openNested = true;
+
+    ReentrantOpenCtx *ctxAPtr = &ctxA;
+    ReentrantOpenCtx *ctxBPtr = &ctxB;
+    DismissLog *logAPtr = &logA;
+    DismissLog *logBPtr = &logB;
+    DismissLog *logB2Ptr = &logB2;
+    DismissLog *logCPtr = &logC;
+
+    dispatch_sync(q, ^{
+        uint64_t idA = 0;
+        assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(10, 10, 100, 100),
+                                                  reentrant_open_dismiss_cb, ctxAPtr, &idA));
+        assert(idA != 0);
+
+        uint64_t idC = 0;
+        assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(200, 10, 120, 120),
+                                                  record_dismiss, logCPtr, &idC));
+        assert(idC != 0 && idC != idA);
+
+        /* A, B, and B2 were all opened and MUST each have been dismissed once. */
+        assert(ctxAPtr->openNestedSucceeded);
+        assert(ctxBPtr->openNestedSucceeded);
+        assert(logAPtr->count == 1 && logAPtr->lastId == idA &&
+               logAPtr->lastReason == HSUI_OVERLAY_DISMISS_REPLACED_LOCAL);
+        assert(logBPtr->count == 1 && logBPtr->lastId == ctxAPtr->nestedId &&
+               logBPtr->lastReason == HSUI_OVERLAY_DISMISS_REPLACED_LOCAL);
+        assert(logB2Ptr->count == 1 && logB2Ptr->lastId == ctxBPtr->nestedId &&
+               logB2Ptr->lastReason == HSUI_OVERLAY_DISMISS_REPLACED_LOCAL);
+
+        /* C is now active and has not been dismissed yet. */
+        assert(HSUIOverlayCoordinatorIsActive(coord));
+        assert(HSUIOverlayCoordinatorActiveId(coord) == idC);
+        assert(logCPtr->count == 0);
+
+        /* Manual dismiss closes C exactly once. */
+        assert(HSUIOverlayCoordinatorDismiss(coord, idC));
+        assert(logCPtr->count == 1 && logCPtr->lastId == idC &&
+               logCPtr->lastReason == HSUI_OVERLAY_DISMISS_MANUAL);
+        assert(!HSUIOverlayCoordinatorIsActive(coord));
+    });
+
+    dispatch_sync(q, ^{
+        HSUIOverlayCoordinatorDestroy(coord);
+    });
+    drain_queue(q);
+    broker_destroy(&broker);
+    dispatch_release(q);
+}
+
+typedef struct DestroyInCbCtx {
+    HSUIOverlayCoordinator *coord;
+    DismissLog *log;
+} DestroyInCbCtx;
+
+static void destroy_in_dismiss_cb(uint64_t overlayId, HSUIOverlayDismissReason reason,
+                                  void *userContext) {
+    DestroyInCbCtx *d = (DestroyInCbCtx *)userContext;
+    if (d->log) {
+        record_dismiss(overlayId, reason, d->log);
+    }
+    if (d->coord) {
+        HSUIOverlayCoordinatorDestroy(d->coord);
+    }
+}
+
+static void test_destroy_coordinator_inside_callbacks(void) {
+    /* 1. Destroy inside REPLACED_LOCAL callback during BeginOverlay. */
+    {
+        dispatch_queue_t q =
+            dispatch_queue_create("org.edenos.hsui.test.dest_local", DISPATCH_QUEUE_SERIAL);
+        FakeBroker broker;
+        broker_init(&broker);
+        FakeClientCtx cctx = {&broker, 7001};
+        HSUIOverlayTransport tr = make_fake_transport(&cctx);
+
+        HSUIOverlayCoordinatorConfig cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.callbackQueue = q;
+        cfg.transport = &tr;
+        cfg.shieldStateTopic = FAKE_SHIELD_TOPIC;
+
+        HSUIOverlayCoordinator *coord = HSUIOverlayCoordinatorCreate(&cfg);
+        assert(coord != NULL);
+
+        DismissLog logA, logB;
+        memset(&logA, 0, sizeof(logA));
+        memset(&logB, 0, sizeof(logB));
+        DestroyInCbCtx dctx = {coord, &logA};
+        DestroyInCbCtx *dctxPtr = &dctx;
+        DismissLog *logBPtr = &logB;
+
+        dispatch_sync(q, ^{
+            uint64_t idA = 0;
+            assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(10, 10, 100, 100),
+                                                      destroy_in_dismiss_cb, dctxPtr, &idA));
+            uint64_t idB = 999;
+            assert(!HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(20, 20, 100, 100),
+                                                       record_dismiss, logBPtr, &idB));
+            assert(idB == 0);
+        });
+        drain_queue(q);
+        assert(logA.count == 1 && logA.lastReason == HSUI_OVERLAY_DISMISS_REPLACED_LOCAL);
+        assert(logB.count == 0);
+        broker_destroy(&broker);
+        dispatch_release(q);
+    }
+
+    /* 2. Destroy inside LOCKED dismiss callback: lockStateCallback must not fire on dead coord. */
+    {
+        dispatch_queue_t q =
+            dispatch_queue_create("org.edenos.hsui.test.dest_lock", DISPATCH_QUEUE_SERIAL);
+        FakeBroker broker;
+        broker_init(&broker);
+        FakeClientCtx cctx = {&broker, 7002};
+        HSUIOverlayTransport tr = make_fake_transport(&cctx);
+
+        LockLog lockLog;
+        memset(&lockLog, 0, sizeof(lockLog));
+        lockLog.expectedQueue = q;
+
+        HSUIOverlayCoordinatorConfig cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.callbackQueue = q;
+        cfg.transport = &tr;
+        cfg.shieldStateTopic = FAKE_SHIELD_TOPIC;
+        cfg.lockStateCallback = record_lock;
+        cfg.lockStateContext = &lockLog;
+
+        HSUIOverlayCoordinator *coord = HSUIOverlayCoordinatorCreate(&cfg);
+        assert(coord != NULL);
+
+        DismissLog logA;
+        memset(&logA, 0, sizeof(logA));
+        DestroyInCbCtx dctx = {coord, &logA};
+        DestroyInCbCtx *dctxPtr = &dctx;
+
+        dispatch_sync(q, ^{
+            uint64_t idA = 0;
+            assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(10, 10, 100, 100),
+                                                      destroy_in_dismiss_cb, dctxPtr, &idA));
+        });
+
+        broker_set_topic_state_and_post(&broker, FAKE_SHIELD_TOPIC, 1);
+        drain_queue(q);
+        drain_queue(q);
+
+        assert(logA.count == 1 && logA.lastReason == HSUI_OVERLAY_DISMISS_LOCKED);
+        assert(lockLog.count == 0);
+        broker_destroy(&broker);
+        dispatch_release(q);
+    }
+
+    /* 3. Destroy inside REPLACED_REMOTE and inside SHUTDOWN (re-entrant Destroy). */
+    {
+        dispatch_queue_t qA =
+            dispatch_queue_create("org.edenos.hsui.test.dest_rem_a", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_t qB =
+            dispatch_queue_create("org.edenos.hsui.test.dest_rem_b", DISPATCH_QUEUE_SERIAL);
+        FakeBroker broker;
+        broker_init(&broker);
+        FakeClientCtx cctxA = {&broker, 7003};
+        FakeClientCtx cctxB = {&broker, 7004};
+        HSUIOverlayTransport trA = make_fake_transport(&cctxA);
+        HSUIOverlayTransport trB = make_fake_transport(&cctxB);
+
+        HSUIOverlayCoordinatorConfig cfgA, cfgB;
+        memset(&cfgA, 0, sizeof(cfgA));
+        memset(&cfgB, 0, sizeof(cfgB));
+        cfgA.callbackQueue = qA;
+        cfgA.transport = &trA;
+        cfgB.callbackQueue = qB;
+        cfgB.transport = &trB;
+
+        HSUIOverlayCoordinator *coordA = HSUIOverlayCoordinatorCreate(&cfgA);
+        HSUIOverlayCoordinator *coordB = HSUIOverlayCoordinatorCreate(&cfgB);
+        assert(coordA && coordB);
+
+        DismissLog logA, logB;
+        memset(&logA, 0, sizeof(logA));
+        memset(&logB, 0, sizeof(logB));
+        DestroyInCbCtx dctxA = {coordA, &logA};
+        DestroyInCbCtx dctxB = {coordB, &logB};
+        DestroyInCbCtx *dctxAPtr = &dctxA;
+        DestroyInCbCtx *dctxBPtr = &dctxB;
+
+        dispatch_sync(qA, ^{
+            uint64_t idA = 0;
+            assert(HSUIOverlayCoordinatorBeginOverlay(coordA, CGRectMake(10, 10, 100, 100),
+                                                      destroy_in_dismiss_cb, dctxAPtr, &idA));
+        });
+        dispatch_sync(qB, ^{
+            uint64_t idB = 0;
+            assert(HSUIOverlayCoordinatorBeginOverlay(coordB, CGRectMake(20, 20, 100, 100),
+                                                      destroy_in_dismiss_cb, dctxBPtr, &idB));
+        });
+        drain_queue(qA);
+        drain_queue(qA);
+        assert(logA.count == 1 && logA.lastReason == HSUI_OVERLAY_DISMISS_REPLACED_REMOTE);
+
+        /* Re-entrant Destroy inside SHUTDOWN callback on coordB. */
+        dispatch_sync(qB, ^{
+            HSUIOverlayCoordinatorDestroy(coordB);
+        });
+        drain_queue(qB);
+        drain_queue(qB);
+        assert(logB.count == 1 && logB.lastReason == HSUI_OVERLAY_DISMISS_SHUTDOWN);
+
+        broker_destroy(&broker);
+        dispatch_release(qA);
+        dispatch_release(qB);
+    }
+
+    /* 4. Destroy inside ESCAPE, OUTSIDE_CLICK, and MANUAL callbacks. */
+    for (int mode = 0; mode < 3; ++mode) {
+        dispatch_queue_t q =
+            dispatch_queue_create("org.edenos.hsui.test.dest_ev", DISPATCH_QUEUE_SERIAL);
+        FakeBroker broker;
+        broker_init(&broker);
+        FakeClientCtx cctx = {&broker, 7010 + mode};
+        HSUIOverlayTransport tr = make_fake_transport(&cctx);
+
+        HSUIOverlayCoordinatorConfig cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.callbackQueue = q;
+        cfg.transport = &tr;
+        HSUIOverlayCoordinator *coord = HSUIOverlayCoordinatorCreate(&cfg);
+        assert(coord != NULL);
+
+        DismissLog log;
+        memset(&log, 0, sizeof(log));
+        DestroyInCbCtx dctx = {coord, &log};
+        DestroyInCbCtx *dctxPtr = &dctx;
+
+        dispatch_sync(q, ^{
+            uint64_t id = 0;
+            assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(100, 100, 100, 100),
+                                                      destroy_in_dismiss_cb, dctxPtr, &id));
+            if (mode == 0) {
+                assert(HSUIOverlayCoordinatorHandleEscape(coord));
+            } else if (mode == 1) {
+                assert(HSUIOverlayCoordinatorHandleOutsideClick(coord, CGPointMake(1, 1)));
+            } else {
+                assert(HSUIOverlayCoordinatorDismiss(coord, id));
+            }
+        });
+        drain_queue(q);
+        drain_queue(q);
+        assert(log.count == 1);
+        broker_destroy(&broker);
+        dispatch_release(q);
+    }
+}
+
 int main(void) {
     test_config_validation();
     test_local_escape_and_outside_click();
     test_cross_process_mutual_exclusion();
     test_lock_ordering_and_reentrant_refusal();
     test_startup_while_already_locked();
-    printf("PASS hsui_overlay_test: cross-process/esc/outside-click/lock-order/startup-locked "
-           "ok\n");
+    test_reentrant_open_inside_replaced_local();
+    test_destroy_coordinator_inside_callbacks();
+    printf("PASS hsui_overlay_test: cross-process/esc/outside-click/lock-order/startup-locked/"
+           "reentrant-open/destroy-in-cb ok\n");
     return 0;
 }
