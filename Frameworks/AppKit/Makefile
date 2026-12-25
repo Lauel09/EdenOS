@@ -273,6 +273,7 @@ SRCS = \
     NSTextAttachmentCell.m \
     NSTextField.m \
     NSTextFieldCell.m \
+    NSTextInsertionIndicator.m \
     NSTextList.m \
     NSTextCheckingController.m \
     NSTextRange.m \
@@ -624,6 +625,7 @@ HEADERS = \
     NSTextAttachmentCell.h \
     NSTextField.h \
     NSTextFieldCell.h \
+    NSTextInsertionIndicator.h \
     NSTextList.h \
     NSTextCheckingController.h \
     NSTextRange.h \
