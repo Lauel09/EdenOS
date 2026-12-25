@@ -60,6 +60,29 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Sharing picker, speech recognizer and color sampler (slice 9o)
+
+- `appkit_nssharingservicepickertoolbaritem_test.m` (11 checks) — init
+  non-nil, nil delegate, not showing; setDelegate stores and invokes
+  itemsForSharingServicePickerToolbarItem: exactly once without invoking
+  validateToolbarItem:; nil clears without another pull; share: selector
+  present. Host share: presentation asserts in ViewBridge without a UI
+  session, so presentation state is not exercised; EdenOS implements the
+  reference pull-and-show model.
+- `appkit_nsspeechrecognizer_test.m` (14 checks) — host class exists and its
+  runtime responds to config getters/setters, startListening/stopListening
+  and _processRecognitionResult:. Host -init returns nil on this machine
+  (speech service unavailable) and the runtime lacks isListening; the oracle
+  therefore checks the selector surface only, while EdenOS retains the
+  reference config/listening/delegate behavior.
+- `appkit_nscolorsampler_test.m` (6 checks) — init non-nil/class,
+  showSamplerWithSelectionHandler: and private selectedColor: selectors
+  present, show returns without invoking the handler synchronously and the
+  handler remains queued. Host selectedColor: did not drain handlers in the
+  headless probe; EdenOS implements queued dispatch.
+  Host log: `../build/evidence/appkit-2-sharing-speech-color-host.log`;
+  arm64 HVF log: `../build/evidence/appkit-2-sharing-speech-color-arm64.log`.
+
 ## Page/tab/window tab-group controllers (slice 9n)
 
 - `appkit_nspagecontroller_test.m` (26 checks) — defaults StackHistory(0),
