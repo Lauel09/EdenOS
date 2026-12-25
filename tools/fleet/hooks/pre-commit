@@ -6,7 +6,8 @@
 #   2. Blocks forbidden compiled languages (.rs, .go, .zig, .nim, Cargo.toml, go.mod, build.zig)
 #   3. Blocks scratch logs, screenshots, and binary build products from being committed
 #   4. Blocks EdenOS-only FREEDOM markers inside macOS-clean tools/tests/apitests/
-#   5. Enforces SPDX-License-Identifier on newly added Eden-original source/script files
+#   5. Enforces the file header (license, contributor name and email, year) on newly added
+#      Eden-original source/script files
 #   6. Runs diff-scoped clang-format check (tools/fleet/check-format.sh --staged) on Eden C/C++/ObjC
 #   7. Runs compdb-aware cppcheck (tools/fleet/verify-code.sh) on staged Eden C/C++/ObjC files
 #   8. Blocks hardcoded user/host paths (/Users/..., /home/..., unguarded /opt/homebrew) in staged build files
@@ -95,15 +96,32 @@ for f in $STAGED; do
     esac
 done
 
-# 5. Require SPDX-License-Identifier on newly added Eden-original files
+# 5. Require the file header (CONTRIBUTING.md, "File header") on newly added Eden-original files.
+# A file under another license is imported code and keeps its own notice.
 if [ -n "$ADDED" ]; then
     for f in $ADDED; do
         case "$f" in
             tools/*|ISO/*|Kernel/ravynkern/*|CoreServices/*|Applications/*|include/eden/*)
                 case "$f" in
-                    *.c|*.h|*.m|*.mm|*.cpp|*.hpp|*.swift|*.denim|*.sh|*.py|*.mk|*.cmake)
-                        if [ -f "$REPO_ROOT/$f" ] && ! head -n 5 "$REPO_ROOT/$f" | grep -q 'SPDX-License-Identifier:'; then
+                    *.c|*.h|*.m|*.mm|*.cpp|*.hpp|*.swift|*.den|*.sh|*.py|*.mk|*.cmake)
+                        HEADER=$(git show ":$f" | head -n 12)
+                        if ! printf '%s\n' "$HEADER" | grep -q 'SPDX-License-Identifier:'; then
                             fail "Missing SPDX-License-Identifier header in new Eden-original file: $f"
+                        elif printf '%s\n' "$HEADER" | grep -qE 'SPDX-License-Identifier: (MPL-2\.0|GPL-3\.0-only)'; then
+                            case "$f" in
+                                CoreServices/Filer/*|Applications/Pulse/*|Applications/Beacon/*)
+                                    printf '%s\n' "$HEADER" | grep -q 'SPDX-License-Identifier: GPL-3\.0-only' ||
+                                        fail "New file in a GPL-3.0 application needs the header from CONTRIBUTING.md: $f" ;;
+                                *)
+                                    printf '%s\n' "$HEADER" | grep -q 'SPDX-License-Identifier: MPL-2\.0' ||
+                                        fail "Only the three applications in LICENSES.md use GPL-3.0; use MPL-2.0: $f" ;;
+                            esac
+                            printf '%s\n' "$HEADER" | grep -qE 'Contributor name: *[^ ]' ||
+                                fail "Missing 'Contributor name:' in the header of new file: $f"
+                            printf '%s\n' "$HEADER" | grep -qE 'Contributor email: *[^ @]+@[^ @]+' ||
+                                fail "Missing 'Contributor email:' in the header of new file: $f"
+                            printf '%s\n' "$HEADER" | grep -qE 'Year: *[0-9]{4}' ||
+                                fail "Missing 'Year:' in the header of new file: $f"
                         fi
                         ;;
                 esac

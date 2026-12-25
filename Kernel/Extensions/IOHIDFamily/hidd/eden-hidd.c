@@ -391,77 +391,150 @@ static void __forwardEvent(const uint8_t *bytes, uint32_t len, int isPureMotion)
     }
 }
 
-static void __drainService(W2Service *svc)
+#define W2_HID_BATCH_MAX      128u
+#define W2_HID_PER_SVC_BATCH  32u
+
+static int __serviceIsTablet(const W2Service *svc)
 {
-    uint8_t buf[W2_HID_MAX_EVENT_BYTES];
+    return (strstr(svc->product, "Tablet") != NULL ||
+            strstr(svc->product, "tablet") != NULL) ? 1 : 0;
+}
+
+static void __drainAllServices(void)
+{
+    static uint8_t batchBuf[W2_HID_BATCH_MAX][W2_HID_MAX_EVENT_BYTES];
+    static uint32_t batchLen[W2_HID_BATCH_MAX];
+    static eden_hidd_batch_meta_t batchMeta[W2_HID_BATCH_MAX];
+    static uint32_t batchIdx[W2_HID_BATCH_MAX];
+    static int batchIsPtr[W2_HID_BATCH_MAX];
+    static eden_hidd_ptr_sample_t batchSample[W2_HID_BATCH_MAX];
+
     uint8_t pending[W2_HID_MAX_EVENT_BYTES];
     uint32_t pendingLen = 0;
-    int isTablet = (strstr(svc->product, "Tablet") != NULL ||
-                    strstr(svc->product, "tablet") != NULL);
-    eden_hidd_coalescer_t coal;
-    eden_hidd_coalesce_init(&coal, svc->lastBtn, isTablet);
 
     for (;;) {
-        uint32_t len = sizeof(buf);
-        kern_return_t kr = IODataQueueDequeue((IODataQueueMemory *)svc->queueBase, buf, &len);
-        if (kr != KERN_SUCCESS || len == 0) break;
-        if (len > W2_HID_MAX_EVENT_BYTES) continue;
+        uint32_t count = 0;
+        uint32_t seq = 0;
 
-        uint64_t sid = 0;
-        uint32_t btn = 0, opts = 0, off = 0;
-        if (__isPointerEvent(buf, len, &sid, &btn, &opts, &off)) {
-            const W2QueueElement *nqe = (const W2QueueElement *)buf;
-            const W2PointerEventData *npe = (const W2PointerEventData *)(buf + off);
-            eden_hidd_ptr_sample_t sample;
-            sample.sender_id = sid;
-            sample.timestamp = nqe->timeStamp;
-            sample.x = npe->x;
-            sample.y = npe->y;
-            sample.z = npe->z;
-            sample.btn = btn;
-            sample.opts = opts;
-            sample.off = off;
+        for (int si = 0; si < 32 && count < W2_HID_BATCH_MAX; si++) {
+            if (gServices[si].service == IO_OBJECT_NULL || gServices[si].queueBase == NULL)
+                continue;
+            int isTablet = __serviceIsTablet(&gServices[si]);
+            uint32_t shadowBtn = gServices[si].lastBtn;
+
+            for (uint32_t taken = 0; taken < W2_HID_PER_SVC_BATCH && count < W2_HID_BATCH_MAX; taken++) {
+                uint32_t len = W2_HID_MAX_EVENT_BYTES;
+                kern_return_t kr = IODataQueueDequeue(
+                    (IODataQueueMemory *)gServices[si].queueBase, batchBuf[count], &len);
+                if (kr != KERN_SUCCESS || len == 0)
+                    break;
+                if (len > W2_HID_MAX_EVENT_BYTES)
+                    continue;
+
+                uint64_t ts = 0;
+                if (len >= sizeof(W2QueueElement))
+                    ts = ((const W2QueueElement *)batchBuf[count])->timeStamp;
+
+                uint64_t sid = 0;
+                uint32_t btn = 0, opts = 0, off = 0;
+                int isPtr = __isPointerEvent(batchBuf[count], len, &sid, &btn, &opts, &off);
+                int isTabletMotion = 0;
+                if (isPtr) {
+                    const W2QueueElement *nqe = (const W2QueueElement *)batchBuf[count];
+                    const W2PointerEventData *npe = (const W2PointerEventData *)(batchBuf[count] + off);
+                    batchSample[count].sender_id = sid;
+                    batchSample[count].timestamp = nqe->timeStamp;
+                    batchSample[count].x = npe->x;
+                    batchSample[count].y = npe->y;
+                    batchSample[count].z = npe->z;
+                    batchSample[count].btn = btn;
+                    batchSample[count].opts = opts;
+                    batchSample[count].off = off;
+                    isTabletMotion = (isTablet && btn == shadowBtn) ? 1 : 0;
+                    shadowBtn = btn;
+                }
+
+                batchLen[count] = len;
+                batchIsPtr[count] = isPtr;
+                batchMeta[count].timestamp = ts;
+                batchMeta[count].service_idx = (uint32_t)si;
+                batchMeta[count].seq = seq++;
+                batchMeta[count].is_tablet_motion = isTabletMotion;
+                batchIdx[count] = count;
+                count++;
+            }
+        }
+
+        if (count == 0)
+            break;
+
+        eden_hidd_sort_batch_indices(batchMeta, batchIdx, count);
+
+        int activeSvc = -1;
+        eden_hidd_coalescer_t coal;
+        memset(&coal, 0, sizeof(coal));
+        pendingLen = 0;
+
+        for (uint32_t k = 0; k < count; k++) {
+            uint32_t idx = batchIdx[k];
+            int si = (int)batchMeta[idx].service_idx;
+            if (activeSvc != si) {
+                if (activeSvc >= 0) {
+                    eden_hidd_ptr_sample_t flushed;
+                    int flush_nb = 0;
+                    if (eden_hidd_coalesce_finish(&coal, &flushed, &flush_nb))
+                        __forwardEvent(pending, pendingLen, flush_nb);
+                    gServices[activeSvc].lastBtn = coal.last_btn;
+                }
+                activeSvc = si;
+                eden_hidd_coalesce_init(&coal, gServices[si].lastBtn,
+                                        __serviceIsTablet(&gServices[si]));
+                pendingLen = 0;
+            }
+
+            if (batchIsPtr[idx]) {
+                eden_hidd_ptr_sample_t flushed;
+                int flush_nb = 0;
+                eden_hidd_action_t act =
+                    eden_hidd_coalesce_step(&coal, &batchSample[idx], &flushed, &flush_nb);
+                if (act == EDEN_HIDD_ACT_COALESCE) {
+                    W2QueueElement *pqe = (W2QueueElement *)pending;
+                    W2PointerEventData *ppe = (W2PointerEventData *)(pending + coal.pending.off);
+                    pqe->timeStamp = coal.pending.timestamp;
+                    ppe->x = coal.pending.x;
+                    ppe->y = coal.pending.y;
+                    ppe->z = coal.pending.z;
+                    continue;
+                }
+                if (act == EDEN_HIDD_ACT_FLUSH_AND_BUFFER) {
+                    __forwardEvent(pending, pendingLen, flush_nb);
+                }
+                memcpy(pending, batchBuf[idx], batchLen[idx]);
+                pendingLen = batchLen[idx];
+                continue;
+            }
 
             eden_hidd_ptr_sample_t flushed;
             int flush_nb = 0;
-            eden_hidd_action_t act = eden_hidd_coalesce_step(&coal, &sample, &flushed, &flush_nb);
-            if (act == EDEN_HIDD_ACT_COALESCE) {
-                W2QueueElement *pqe = (W2QueueElement *)pending;
-                W2PointerEventData *ppe = (W2PointerEventData *)(pending + coal.pending.off);
-                pqe->timeStamp = coal.pending.timestamp;
-                ppe->x = coal.pending.x;
-                ppe->y = coal.pending.y;
-                ppe->z = coal.pending.z;
-                continue;
-            }
-            if (act == EDEN_HIDD_ACT_FLUSH_AND_BUFFER) {
+            if (eden_hidd_coalesce_finish(&coal, &flushed, &flush_nb))
+                __forwardEvent(pending, pendingLen, 0);
+            __forwardEvent(batchBuf[idx], batchLen[idx], 0);
+        }
+
+        if (activeSvc >= 0) {
+            eden_hidd_ptr_sample_t flushed;
+            int flush_nb = 0;
+            if (eden_hidd_coalesce_finish(&coal, &flushed, &flush_nb))
                 __forwardEvent(pending, pendingLen, flush_nb);
-            }
-            memcpy(pending, buf, len);
-            pendingLen = len;
-            continue;
+            gServices[activeSvc].lastBtn = coal.last_btn;
         }
-
-        eden_hidd_ptr_sample_t flushed;
-        int flush_nb = 0;
-        if (eden_hidd_coalesce_finish(&coal, &flushed, &flush_nb)) {
-            __forwardEvent(pending, pendingLen, 0);
-        }
-        __forwardEvent(buf, len, 0);
     }
-
-    eden_hidd_ptr_sample_t flushed;
-    int flush_nb = 0;
-    if (eden_hidd_coalesce_finish(&coal, &flushed, &flush_nb)) {
-        __forwardEvent(pending, pendingLen, flush_nb);
-    }
-    svc->lastBtn = coal.last_btn;
 }
 
 static void __queueCallback(CFMachPortRef port, void *msg, CFIndex size, void *info)
 {
-    (void)port; (void)msg; (void)size;
-    __drainService((W2Service *)info);
+    (void)port; (void)msg; (void)size; (void)info;
+    __drainAllServices();
 }
 
 static void __closeService(W2Service *svc)
@@ -569,7 +642,7 @@ static bool __openService(io_service_t service)
     HIDD_LOG_INFO("hid service added reg=%llu page=%u usage=%u product=%s",
         (unsigned long long)gServices[slot].registryID, gServices[slot].usagePage,
         gServices[slot].usage, gServices[slot].product);
-    __drainService(&gServices[slot]);
+    __drainAllServices();
     return true;
 }
 

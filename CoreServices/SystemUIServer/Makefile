@@ -2,9 +2,14 @@ PROG = SystemUIServer
 MAN =
 MK_WERROR = no
 MK_PIE = no
-SRCS = SystemUIServer.m
+.PATH: ${.CURDIR}/Popups
+SRCS = main.m SUIAppState.m SUIClockTimer.c SUIMenuGrabState.c SUIStatusStrip.m SUIPopoverHost.m \
+	SUISoundPopover.m SUIWiFiPopover.m SUIClockPopover.m SUIAppearancePopover.m \
+	SystemUIServer.m
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-I${.CURDIR} -I${.CURDIR}/../SkyLightServer -I${ROOT_SOURCE_DIR}/Frameworks \
+	-I${.CURDIR} -I${.CURDIR}/Popups -I${.CURDIR}/../SkyLightServer \
+	-I${ROOT_SOURCE_DIR}/Frameworks -I${ROOT_SOURCE_DIR}/include \
+	-I${SYSROOT_DIR}/usr/include \
 	-iframework ${EDEN_SDKROOT}/System/Library/Frameworks \
 	-iframework ${SYSROOT_DIR}/System/Library/Frameworks \
 	-iframework ${SYSROOT_DIR}/System/Library/PrivateFrameworks \
@@ -13,7 +18,7 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD} -L${EDEN_SDKROOT}/usr/lib/system -L${SYSROOT_DIR}/usr/lib \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks
-LDADD = -lSystem -lobjc -lpthread -framework Foundation -framework CoreFoundation \
+LDADD = -lHarmonyShellUI -lSystem -lobjc -lpthread -framework Foundation -framework CoreFoundation \
 	-framework IOSurface -framework IOKit -framework SkyLight \
 	-framework CoreGraphics -framework CoreText -framework CoreUI \
 	-framework SystemConfiguration -framework CoreWLAN -framework CoreAudio

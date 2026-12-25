@@ -4,11 +4,11 @@
 use std.proc
 
 pub fn make_symlink(dest: string, at: string) -> Result[void, XarError] {
-    mut args := list()
-    args.push("-s" .clone())
+    mut args := [..]string{}
+    args.push("-s".clone())
     args.push(dest.clone())
     args.push(at.clone())
-    out := proc.run(proc.Cmd{bin: "ln" .clone(), args: own args, dir: None, env: None, input: ""}) or _ {
+    out := proc.run(proc.Cmd{bin: "ln".clone(), args: own args, dir: None, env: None, input: ""}) or _ {
         return Err(xerr("cannot run ln for {at}"))
     }
     switch out.exit {

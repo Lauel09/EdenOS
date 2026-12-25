@@ -69,6 +69,54 @@ int main(void) {
     EDEN_ASSERT(HM_FONT_BODY_PT >= 12.0 && HM_FONT_MENUBAR_PT >= 12.0);
     EDEN_ASSERT(HM_MIN_HIT_TARGET_PT >= 20.0);
 
+    /* Theme-aware height and corner-radius helpers (Modern vs Classic) */
+    EDEN_ASSERT(fabs(hm_menubar_height_pt(HM_THEME_FAMILY_MODERN) - 26.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_menubar_height_pt(HM_THEME_FAMILY_CLASSIC) - 24.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_titlebar_height_pt(HM_THEME_FAMILY_MODERN) - 28.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_titlebar_height_pt(HM_THEME_FAMILY_CLASSIC) - 24.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_popover_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 12.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_popover_corner_radius_pt(HM_THEME_FAMILY_CLASSIC) - 6.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_menu_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 10.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_menu_corner_radius_pt(HM_THEME_FAMILY_CLASSIC) - 5.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_dock_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 16.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_dock_corner_radius_pt(HM_THEME_FAMILY_CLASSIC) - 6.0) < 1e-6);
+    EDEN_ASSERT(
+        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_DOCK, HM_THEME_FAMILY_MODERN) -
+             16.0) < 1e-6);
+    EDEN_ASSERT(
+        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_POPOVER, HM_THEME_FAMILY_MODERN) -
+             12.0) < 1e-6);
+    EDEN_ASSERT(
+        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_MENU, HM_THEME_FAMILY_MODERN) -
+             10.0) < 1e-6);
+    EDEN_ASSERT(
+        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_TOOLTIP, HM_THEME_FAMILY_MODERN) -
+             8.0) < 1e-6);
+    EDEN_ASSERT(
+        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_TOOLTIP, HM_THEME_FAMILY_CLASSIC) -
+             4.0) < 1e-6);
+    EDEN_ASSERT(
+        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_STACK, HM_THEME_FAMILY_CLASSIC) -
+             6.0) < 1e-6);
+
+    /* Canonical macOS window levels ordering */
+    EDEN_ASSERT(HM_WIN_LEVEL_NORMAL == 0);
+    EDEN_ASSERT(HM_WIN_LEVEL_FLOATING == 3);
+    EDEN_ASSERT(HM_WIN_LEVEL_MODAL == 8);
+    EDEN_ASSERT(HM_WIN_LEVEL_DOCK == 20);
+    EDEN_ASSERT(HM_WIN_LEVEL_MAIN_MENU == 24);
+    EDEN_ASSERT(HM_WIN_LEVEL_STATUS == 25);
+    EDEN_ASSERT(HM_WIN_LEVEL_POPUP_MENU == 101);
+    EDEN_STATIC_ASSERT(HM_WIN_LEVEL_SHIELD == 2147483629,
+                       "HM_WIN_LEVEL_SHIELD must match CA_SHIELDING_WINDOW_LEVEL");
+    EDEN_ASSERT(HM_WIN_LEVEL_SHIELD == 2147483629);
+    EDEN_ASSERT(
+        HM_WIN_LEVEL_NORMAL < HM_WIN_LEVEL_FLOATING && HM_WIN_LEVEL_FLOATING < HM_WIN_LEVEL_MODAL &&
+        HM_WIN_LEVEL_MODAL < HM_WIN_LEVEL_DOCK && HM_WIN_LEVEL_DOCK < HM_WIN_LEVEL_MAIN_MENU &&
+        HM_WIN_LEVEL_MAIN_MENU < HM_WIN_LEVEL_STATUS &&
+        HM_WIN_LEVEL_STATUS < HM_WIN_LEVEL_POPUP_MENU &&
+        HM_WIN_LEVEL_POPUP_MENU < HM_WIN_LEVEL_SHIELD);
+
     EDEN_LOG_INFO("HARMONY", "metrics_and_diag_test passed across all 5 display modes");
     return 0;
 }

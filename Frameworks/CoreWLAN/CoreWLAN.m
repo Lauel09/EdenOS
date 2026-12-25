@@ -6,7 +6,13 @@
 
 #import "CoreWLAN.h"
 #import <Foundation/NSDictionary.h>
+#include "CoreWLANIPC.h"
 #include "airportd_proto.h"
+
+_Static_assert(AIRPORTD_OP_SCAN == CW_IPC_OP_SCAN_NUM,
+               "CW_IPC_OP_SCAN_NUM must match AIRPORTD_OP_SCAN");
+_Static_assert(AIRPORTD_OP_ASSOCIATE == CW_IPC_OP_ASSOCIATE_NUM,
+               "CW_IPC_OP_ASSOCIATE_NUM must match AIRPORTD_OP_ASSOCIATE");
 
 #include <errno.h>
 #include <stdio.h>
@@ -32,37 +38,6 @@ static eden_os_log_t cw_log(void)
 
 /* --- IPC client to /var/run/airportd.sock --- */
 
-static int cw_read_exact(int fd, void *buf, size_t len)
-{
-    uint8_t *p = (uint8_t *)buf;
-    size_t got = 0;
-    while (got < len) {
-        ssize_t n = read(fd, p + got, len - got);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        if (n == 0) return -1;
-        got += (size_t)n;
-    }
-    return 0;
-}
-
-static int cw_write_exact(int fd, const void *buf, size_t len)
-{
-    const uint8_t *p = (const uint8_t *)buf;
-    size_t sent = 0;
-    while (sent < len) {
-        ssize_t n = write(fd, p + sent, len - sent);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        sent += (size_t)n;
-    }
-    return 0;
-}
-
 static int cw_rpc(uint32_t op, const char *ifname,
                   const void *req_buf, uint32_t req_len,
                   void *resp_buf, uint32_t resp_cap, uint32_t *resp_len_out)
@@ -70,6 +45,15 @@ static int cw_rpc(uint32_t op, const char *ifname,
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
         return errno ? errno : EIO;
+
+    uint32_t send_ms = 0;
+    uint32_t recv_ms = 0;
+    cw_timeout_ms_for_op(op, &send_ms, &recv_ms);
+    if (cw_socket_set_timeouts(fd, send_ms, recv_ms) != 0) {
+        int err = errno ? errno : EIO;
+        close(fd);
+        return err;
+    }
 
     struct sockaddr_un sun;
     memset(&sun, 0, sizeof(sun));
@@ -79,6 +63,8 @@ static int cw_rpc(uint32_t op, const char *ifname,
     if (connect(fd, (struct sockaddr *)&sun, sizeof(sun)) != 0) {
         int err = errno ? errno : ECONNREFUSED;
         close(fd);
+        if (err == EAGAIN || err == EWOULDBLOCK || err == ETIMEDOUT)
+            return ETIMEDOUT;
         return err;
     }
 
@@ -90,14 +76,20 @@ static int cw_rpc(uint32_t op, const char *ifname,
         strlcpy(hdr.ifname, ifname, sizeof(hdr.ifname));
     hdr.payload_len = req_buf ? req_len : 0;
 
-    if (cw_write_exact(fd, &hdr, sizeof(hdr)) != 0 ||
-        (hdr.payload_len > 0 && cw_write_exact(fd, req_buf, hdr.payload_len) != 0)) {
+    int io_err = EIO;
+    if (cw_write_exact_fd(fd, &hdr, sizeof(hdr), &io_err) != 0 ||
+        (hdr.payload_len > 0 &&
+         cw_write_exact_fd(fd, req_buf, hdr.payload_len, &io_err) != 0)) {
         close(fd);
-        return EIO;
+        return io_err;
     }
 
     struct airportd_resp_hdr rhdr;
-    if (cw_read_exact(fd, &rhdr, sizeof(rhdr)) != 0 || rhdr.magic != AIRPORTD_PROTO_MAGIC) {
+    if (cw_read_exact_fd(fd, &rhdr, sizeof(rhdr), &io_err) != 0) {
+        close(fd);
+        return io_err;
+    }
+    if (rhdr.magic != AIRPORTD_PROTO_MAGIC) {
         close(fd);
         return EIO;
     }
@@ -107,9 +99,9 @@ static int cw_rpc(uint32_t op, const char *ifname,
             close(fd);
             return EMSGSIZE;
         }
-        if (cw_read_exact(fd, resp_buf, rhdr.payload_len) != 0) {
+        if (cw_read_exact_fd(fd, resp_buf, rhdr.payload_len, &io_err) != 0) {
             close(fd);
-            return EIO;
+            return io_err;
         }
     }
     if (resp_len_out)
@@ -458,7 +450,7 @@ static CWSecurity cw_map_security(uint32_t sec)
 
     int rc = cw_rpc(AIRPORTD_OP_ASSOCIATE, _interfaceName.UTF8String,
                     &req, (uint32_t)sizeof(req), NULL, 0, NULL);
-    memset(req.passphrase, 0, sizeof(req.passphrase));
+    cw_secure_zero(&req, sizeof(req));
     if (rc != 0) {
         _os_log_error(NULL, cw_log(), "CoreWLAN: associate(%s) failed rc=%d",
                       network.ssid.UTF8String ?: "", rc);

@@ -120,7 +120,7 @@ fn parse_args(argv: []string) -> Result[Opts, Fail] {
     }
     archive_name := argv[idx].clone()
     idx = math.sat_add(idx, 1)
-    mut files := list()
+    mut files := [..]string{}
     for _ in 0..argv.len {
         if idx < 0 || idx >= argv.len {
             break
@@ -216,14 +216,14 @@ fn write_archive(pr: string, a: string, members: []archive.Member, with_toc: boo
 }
 
 fn load_members(a: string) -> [..]archive.Member {
-    data := fs.read(a) or { return list() }
-    parsed := archive.parse([]u8(data)) or { return list() }
+    data := fs.read(a) or { return [..]archive.Member{} }
+    parsed := archive.parse([]u8(data)) or { return [..]archive.Member{} }
     return parsed
 }
 
 fn load_all_members(a: string) -> [..]archive.Member {
-    data := fs.read(a) or { return list() }
-    parsed := archive.parse_all([]u8(data)) or { return list() }
+    data := fs.read(a) or { return [..]archive.Member{} }
+    parsed := archive.parse_all([]u8(data)) or { return [..]archive.Member{} }
     return parsed
 }
 
@@ -247,7 +247,7 @@ fn add_members(o: Opts, pr: string) -> bool {
         return false
     }
     mut added_object := false
-    mut replaced := list()
+    mut replaced := [..]int{}
     snapshot := members.len
     mut pos := -1
     if o.pos_kind != 0 {
@@ -275,7 +275,7 @@ fn add_members(o: Opts, pr: string) -> bool {
             eprint("{pr}: {f}: cannot read")
             return false
         }
-        mut bytes := list()
+        mut bytes := [..]u8{}
         bytes.append([]u8(data))
         ft := macho_filetype(bytes)
         if ft == 6 {
@@ -342,7 +342,7 @@ fn delete_members(o: Opts, pr: string) -> bool {
     had_toc := archive.symdef_name([]u8(data)) != None
     members := load_members(o.archive)
     mut missing := false
-    mut gone := list()
+    mut gone := [..]int{}
     for f in o.files {
         n := base_name(f)
         mut idx := -1
@@ -362,7 +362,7 @@ fn delete_members(o: Opts, pr: string) -> bool {
             print("d - {n}")
         }
     }
-    mut kept := list()
+    mut kept := [..]archive.Member{}
     for i in 0..members.len {
         if !int_in(gone, i) {
             kept.push(members[i].clone())
@@ -385,7 +385,7 @@ fn move_members(o: Opts, pr: string) -> bool {
     }
     had_toc := archive.symdef_name([]u8(data)) != None
     members := load_members(o.archive)
-    mut moved := list()
+    mut moved := [..]string{}
     for f in o.files {
         n := base_name(f)
         if member_index(members, n) < 0 {
@@ -403,8 +403,8 @@ fn move_members(o: Opts, pr: string) -> bool {
         }
         insert_at = if o.pos_kind == 'a' || o.pos_kind == 'i' then math.sat_add(p, 1) else p
     }
-    mut first := list()
-    mut rest := list()
+    mut first := [..]archive.Member{}
+    mut rest := [..]archive.Member{}
     for m in members {
         if name_index(moved, m.name) >= 0 {
             rest.push(m.clone())
@@ -412,7 +412,7 @@ fn move_members(o: Opts, pr: string) -> bool {
             first.push(m.clone())
         }
     }
-    mut out := list()
+    mut out := [..]archive.Member{}
     mut placed := false
     for m in first {
         if !placed && out.len == insert_at {

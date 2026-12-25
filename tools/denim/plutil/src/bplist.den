@@ -103,7 +103,7 @@ fn push_utf8_cp(mut out: [..]u8, cp: u32) {
 }
 
 fn decode_utf16be(data: []u8, start: int, units: int) -> string {
-    mut out := list()
+    mut out := [..]u8{}
     mut i := 0
     for _ in 0..units {
         if i >= units {
@@ -214,7 +214,7 @@ fn parse_bplist_obj(data: []u8, ctx: BplistCtx, ref_id: int, depth: int, mut doc
         if lr.next_off < 0 || end < lr.next_off || end > data.len {
             return Err(perr("bplist truncated data"))
         }
-        mut bytes := list()
+        mut bytes := [..]u8{}
         bytes.reserve(lr.count)
         for i in lr.next_off..end {
             bytes.push(data[i])
@@ -242,7 +242,7 @@ fn parse_bplist_obj(data: []u8, ctx: BplistCtx, ref_id: int, depth: int, mut doc
     }
     if hi == 10 {
         lr := read_bplist_len(data, off, lo)?
-        mut items := list()
+        mut items := [..]int{}
         items.reserve(lr.count)
         next_d := math.sat_add(depth, 1)
         for i in 0..lr.count {
@@ -262,8 +262,8 @@ fn parse_bplist_obj(data: []u8, ctx: BplistCtx, ref_id: int, depth: int, mut doc
         if math.sat_add(vals_base, math.sat_mul(lr.count, ctx.ref_size)) > data.len {
             return Err(perr("bplist truncated dict"))
         }
-        mut keys := list()
-        mut vals := list()
+        mut keys := [..]string{}
+        mut vals := [..]int{}
         keys.reserve(lr.count)
         vals.reserve(lr.count)
         next_d := math.sat_add(depth, 1)
@@ -343,36 +343,36 @@ fn flatten_node(doc: PlistDoc, id: int, depth: int, mut objs: [..]FlatObj) -> Re
     switch n {
         case .Null:
             idx := objs.len
-            objs.push(FlatObj{kind: 0, ival: 0, fval: 0.0, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            objs.push(FlatObj{kind: 0, ival: 0, fval: 0.0, sval: "", dval: [..]u8{}, arr_refs: [..]int{}, key_refs: [..]int{}, val_refs: [..]int{}})
             return idx
         case .Bool(v):
             idx := objs.len
-            objs.push(FlatObj{kind: if v then 2 else 1, ival: 0, fval: 0.0, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            objs.push(FlatObj{kind: if v then 2 else 1, ival: 0, fval: 0.0, sval: "", dval: [..]u8{}, arr_refs: [..]int{}, key_refs: [..]int{}, val_refs: [..]int{}})
             return idx
         case .Int(v):
             idx := objs.len
-            objs.push(FlatObj{kind: 3, ival: v, fval: 0.0, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            objs.push(FlatObj{kind: 3, ival: v, fval: 0.0, sval: "", dval: [..]u8{}, arr_refs: [..]int{}, key_refs: [..]int{}, val_refs: [..]int{}})
             return idx
         case .Real(v):
             idx := objs.len
-            objs.push(FlatObj{kind: 4, ival: 0, fval: v, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            objs.push(FlatObj{kind: 4, ival: 0, fval: v, sval: "", dval: [..]u8{}, arr_refs: [..]int{}, key_refs: [..]int{}, val_refs: [..]int{}})
             return idx
         case .Date(secs):
             idx := objs.len
-            objs.push(FlatObj{kind: 5, ival: 0, fval: secs, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            objs.push(FlatObj{kind: 5, ival: 0, fval: secs, sval: "", dval: [..]u8{}, arr_refs: [..]int{}, key_refs: [..]int{}, val_refs: [..]int{}})
             return idx
         case .Data(bytes):
             idx := objs.len
-            objs.push(FlatObj{kind: 6, ival: 0, fval: 0.0, sval: "", dval: bytes.clone(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            objs.push(FlatObj{kind: 6, ival: 0, fval: 0.0, sval: "", dval: bytes.clone(), arr_refs: [..]int{}, key_refs: [..]int{}, val_refs: [..]int{}})
             return idx
         case .Str(s):
             idx := objs.len
-            objs.push(FlatObj{kind: 7, ival: 0, fval: 0.0, sval: s.clone(), dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            objs.push(FlatObj{kind: 7, ival: 0, fval: 0.0, sval: s.clone(), dval: [..]u8{}, arr_refs: [..]int{}, key_refs: [..]int{}, val_refs: [..]int{}})
             return idx
         case .Array(items):
             my_idx := objs.len
-            objs.push(FlatObj{kind: 8, ival: 0, fval: 0.0, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
-            mut refs := list()
+            objs.push(FlatObj{kind: 8, ival: 0, fval: 0.0, sval: "", dval: [..]u8{}, arr_refs: [..]int{}, key_refs: [..]int{}, val_refs: [..]int{}})
+            mut refs := [..]int{}
             refs.reserve(items.len)
             for i in 0..items.len {
                 r := flatten_node(doc, items[i], next_d, mut objs)?
@@ -384,17 +384,17 @@ fn flatten_node(doc: PlistDoc, id: int, depth: int, mut objs: [..]FlatObj) -> Re
             return my_idx
         case .Dict(keys, vals):
             my_idx := objs.len
-            objs.push(FlatObj{kind: 9, ival: 0, fval: 0.0, sval: "", dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+            objs.push(FlatObj{kind: 9, ival: 0, fval: 0.0, sval: "", dval: [..]u8{}, arr_refs: [..]int{}, key_refs: [..]int{}, val_refs: [..]int{}})
             order := sorted_indices(keys)
-            mut krefs := list()
-            mut vrefs := list()
+            mut krefs := [..]int{}
+            mut vrefs := [..]int{}
             krefs.reserve(order.len)
             vrefs.reserve(order.len)
             for oi in 0..order.len {
                 idx := order[oi]
                 if idx >= 0 && idx < keys.len && idx < vals.len {
                     kr := objs.len
-                    objs.push(FlatObj{kind: 7, ival: 0, fval: 0.0, sval: keys[idx].clone(), dval: list(), arr_refs: list(), key_refs: list(), val_refs: list()})
+                    objs.push(FlatObj{kind: 7, ival: 0, fval: 0.0, sval: keys[idx].clone(), dval: [..]u8{}, arr_refs: [..]int{}, key_refs: [..]int{}, val_refs: [..]int{}})
                     vr := flatten_node(doc, vals[idx], next_d, mut objs)?
                     krefs.push(kr)
                     vrefs.push(vr)
@@ -447,21 +447,21 @@ fn is_ascii_bytes(b: []u8) -> bool {
 }
 
 pub fn serialize_bplist(doc: PlistDoc) -> Result[[..]u8, PlistError] {
-    mut objs := list()
+    mut objs := [..]FlatObj{}
     _ := flatten_node(doc, doc.root, 0, mut objs)?
     nobj := objs.len
     if nobj <= 0 {
         return Err(perr("empty plist"))
     }
     ref_sz := ref_byte_width(nobj)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(math.sat_add(64, math.sat_mul(nobj, 16)))
     // Magic header "bplist00"
     hdr := []u8("bplist00")
     for i in 0..hdr.len {
         out.push(hdr[i])
     }
-    mut offsets := list()
+    mut offsets := [..]int{}
     offsets.reserve(nobj)
     for i in 0..nobj {
         offsets.push(out.len)
@@ -506,7 +506,7 @@ pub fn serialize_bplist(doc: PlistDoc) -> Result[[..]u8, PlistError] {
                 }
             } else {
                 // Encode UTF-8 string as UTF-16BE
-                mut units := list()
+                mut units := [..]u16{}
                 for c in o.sval.chars() {
                     cb := []u8(c)
                     mut cp := 0xFFFD

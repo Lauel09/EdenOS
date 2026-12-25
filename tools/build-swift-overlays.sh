@@ -1,14 +1,19 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 # build-swift-overlays.sh: Reproducible dual-arch (arm64 + amd64) builder/stager for
-# EdenOS Swift Darwin overlays:
-#   P7-T17c:
+# EdenOS Swift Darwin & Desktop/GUI overlays in strict one-way order:
+#   Layer A (Base overlays — no Foundation dependency):
+#   - /usr/lib/swift/libswiftDarwin.dylib
+#   - /usr/lib/swift/libswiftos.dylib
+#   - /usr/lib/swift/libswift_DarwinFoundation1.dylib
+#   - /usr/lib/swift/libswiftSynchronization.dylib
 #   - /usr/lib/swift/libswiftObjectiveC.dylib
 #   - /usr/lib/swift/libswiftCoreGraphics.dylib
 #   - /usr/lib/swift/libswiftDispatch.dylib
-#   - /usr/lib/swift/libswiftFoundation.dylib (relinked with P7 ObjC bridging overlay)
-#   P7-T17d (Desktop & GUI overlays):
 #   - /usr/lib/swift/libswiftCoreFoundation.dylib
+#   Layer B (Foundation overlay — delegates to build-swift-foundation-overlay.sh):
+#   - /System/Library/Frameworks/Foundation.framework + /usr/lib/swift/libswiftFoundation.dylib
+#   Layer C (Desktop & GUI overlays — depend on Layer A + Layer B):
 #   - /usr/lib/swift/libswiftIOKit.dylib
 #   - /usr/lib/swift/libswiftQuartzCore.dylib
 #   - /usr/lib/swift/libswiftXPC.dylib
@@ -20,12 +25,13 @@
 #   - /usr/lib/swift/libswiftWebKit.dylib
 #
 # Usage:
-#   tools/build-swift-overlays.sh [--arch arm64|amd64|both]
+#   tools/build-swift-overlays.sh [--arch arm64|amd64|both] [--base-only]
 
 set -eu
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
+BASE_ONLY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
@@ -36,8 +42,11 @@ while [ $# -gt 0 ]; do
         --arch=*)
             ARCH_MODE="${1#--arch=}"
             ;;
+        --base-only)
+            BASE_ONLY=1
+            ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both]"
+            echo "Usage: $0 [--arch arm64|amd64|both] [--base-only]"
             exit 0
             ;;
         *)
@@ -61,9 +70,9 @@ export BUILD_ROOT
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
 SDK="${SDK:-$(eden_find_sdk)}"
 SRC_DIR="$ROOT/Libraries/SwiftOverlays"
-SWIFT_SRC="$BUILD/swift-src"
 
 acquire_lock() {
+    mkdir -p "$(dirname "$LOCK")"
     local i=0
     while ! mkdir "$LOCK" 2>/dev/null; do
         i=$((i + 1))
@@ -127,163 +136,16 @@ verify_dylib() {
     sh "$ROOT/tools/fleet/verify-bin.sh" "$verify_arch" "$dylib"
 }
 
-relink_foundation_framework() {
-    local arch="$1"
-    local slice_arch="$2"
-    local sysroot="$3"
-    local objdir="$4"
-    local payload_archive="$5"
-    local cc_extra="$6"
-
-    local bmake_bin
-    bmake_bin="${BMAKE:-$(command -v bmake || true)}"
-    if [ -z "$bmake_bin" ]; then
-        local _brew_pfx="${HOMEBREW_PREFIX:-}"
-        if [ -z "$_brew_pfx" ] && command -v brew >/dev/null 2>&1; then
-            _brew_pfx=$(brew --prefix 2>/dev/null || true)
-        elif [ -z "$_brew_pfx" ] && [ -x /opt/homebrew/bin/brew ]; then # probe
-            _brew_pfx=$(/opt/homebrew/bin/brew --prefix 2>/dev/null || true)
-        fi
-        for _d in ${_brew_pfx:+"$_brew_pfx/bin"} /usr/local/bin /usr/bin; do
-            if [ -x "$_d/bmake" ]; then
-                bmake_bin="$_d/bmake"
-                break
-            fi
-        done
-    fi
-    [ -n "$bmake_bin" ] && [ -x "$bmake_bin" ] || { echo "FAIL: bmake not found in PATH (set BMAKE)" >&2; exit 1; }
-
-    local bmake_arch target_triple eden_sdkroot
-    if [ "$arch" = "arm64" ]; then
-        bmake_arch="arm64"
-        target_triple="aarch64-apple-darwin"
-        if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ]; then
-            eden_sdkroot="$EDEN_SDKROOT"
-        elif [ -d "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include" ]; then
-            eden_sdkroot="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        else
-            eden_sdkroot="$BUILD/sdk-edenos-arm64"
-        fi
-    else
-        bmake_arch="x86_64"
-        target_triple="x86_64-apple-darwin"
-        local base_sdk=""
-        for _cand in \
-            "${EDEN_SDKROOT:-}" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-x86_64.sdk" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        do
-            if [ -n "$_cand" ] && [ -d "$_cand/usr/include" ]; then
-                base_sdk="$_cand"
-                break
-            fi
-        done
-        if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ] && [ ! -L "$EDEN_SDKROOT" ]; then
-            eden_sdkroot="$EDEN_SDKROOT"
-        elif [ -n "$base_sdk" ]; then
-            eden_sdkroot="$objdir/eden-sdk-amd64"
-            mkdir -p "$eden_sdkroot/System/Library/Frameworks" "$eden_sdkroot/usr"
-            ln -sfn "$base_sdk/usr/include" "$eden_sdkroot/usr/include"
-            ln -sfn "$base_sdk/usr/local" "$eden_sdkroot/usr/local"
-            ln -sfn "$sysroot/usr/lib" "$eden_sdkroot/usr/lib"
-            for fw_path in "$sysroot/System/Library/Frameworks/"*.framework; do
-                [ -e "$fw_path" ] || continue
-                local fw_name
-                fw_name=$(basename "$fw_path")
-                [ "$fw_name" = "Foundation.framework" ] && continue
-                ln -sfn "$fw_path" "$eden_sdkroot/System/Library/Frameworks/$fw_name"
-            done
-            if [ -d "$base_sdk/System/Library/Frameworks/System.framework" ] && [ ! -e "$eden_sdkroot/System/Library/Frameworks/System.framework" ]; then
-                ln -sfn "$base_sdk/System/Library/Frameworks/System.framework" \
-                    "$eden_sdkroot/System/Library/Frameworks/System.framework"
-            fi
-        else
-            eden_sdkroot="$BUILD/sdk-edenos-amd64"
-        fi
-    fi
-    [ -d "$eden_sdkroot/usr/include" ] || { echo "FAIL: missing EdenOS SDK at $eden_sdkroot" >&2; exit 1; }
-
-    local ninja_dir="$BUILD/ninja-$bmake_arch"
-    local cc_wrap="$ninja_dir/tools/cc"
-    local cxx_wrap="$ninja_dir/tools/cxx"
-    if [ ! -x "$cc_wrap" ] || [ ! -x "$cxx_wrap" ]; then
-        local eden_clang="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
-        if [ ! -x "$eden_clang" ]; then
-            eden_clang=$(eden_find_host_clang)
-        fi
-        local eden_clangxx="${eden_clang}++"
-        if [ ! -x "$eden_clangxx" ]; then
-            eden_clangxx=$(eden_find_host_clangxx)
-        fi
-        cc_wrap="$objdir/eden-cc-$arch.sh"
-        cxx_wrap="$objdir/eden-cxx-$arch.sh"
-        cat > "$cc_wrap" <<EOF
-#!/bin/sh
-unset MACOSX_DEPLOYMENT_TARGET
-exec "$eden_clang" --target=$target_triple $cc_extra "\$@"
-EOF
-        cat > "$cxx_wrap" <<EOF
-#!/bin/sh
-unset MACOSX_DEPLOYMENT_TARGET
-exec "$eden_clangxx" --target=$target_triple $cc_extra "\$@"
-EOF
-        chmod +x "$cc_wrap" "$cxx_wrap"
-    fi
-
-    local makeobjdirprefix="$ninja_dir/bmake-obj"
-    mkdir -p "$makeobjdirprefix"
-
-    local jobs
-    jobs=$(sysctl -n hw.ncpu 2>/dev/null || echo 8)
-
-    local alias_list="$SRC_DIR/Foundation/swift-foundation-aliases.txt"
-    [ -f "$alias_list" ] || { echo "FAIL: missing $alias_list" >&2; exit 1; }
-
-    local host_cc host_cxx
-    host_cc=$(eden_find_host_clang)
-    host_cxx=$(eden_find_host_clangxx)
-
-    echo "==> [build-swift-overlays][$arch] Relinking Foundation.framework with Swift Foundation payload"
-    acquire_lock
-    trap release_lock EXIT
-    MAKESYSPATH="$ROOT/BSD/share/mk" \
-    MAKEOBJDIRPREFIX="$makeobjdirprefix" \
-    CC="$cc_wrap" \
-    CXX="$cxx_wrap" \
-    TARGET_CLANG="$cc_wrap" \
-    "$bmake_bin" -C "$ROOT" -j"$jobs" \
-        TARGET_ARCH="$bmake_arch" \
-        ROOT_BINARY_DIR="$BUILD" \
-        SYSROOT_DIR="$sysroot" \
-        EDEN_SDKROOT="$eden_sdkroot" \
-        MAKEOBJDIRPREFIX="$makeobjdirprefix" \
-        SWIFT_FDN_PAYLOAD="$payload_archive" \
-        SWIFT_FDN_ALIAS_LIST="$alias_list" \
-        HOST_CC="$host_cc" \
-        HOST_CXX="$host_cxx" \
-        SKIP_STAGE_DEPS=1 \
-        TOP_SUBDIR=Frameworks \
-        FMWK_SUBDIR=Foundation \
-        Frameworks
-    codesign -f -s - "$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" 2>/dev/null || true
-    codesign -f -s - "$eden_sdkroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" 2>/dev/null || true
-    release_lock
-    trap - EXIT
-}
-
 build_arch() {
     local arch="$1"
-    local slice_arch target sysroot objdir core_dir fdn_dir cc_extra swift_extra
+    local slice_arch target sysroot objdir cc_extra swift_extra
 
     if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ]; then
         sysroot="$EDEN_SYSROOT"
     else
         sysroot="$BUILD/sysroot-$arch"
     fi
-    objdir="$BUILD/obj-swift-overlays-$arch"
-    core_dir="$SWIFT_SRC/build-core-$arch"
+    objdir="$BUILD/obj-$arch/swift-overlays"
 
     if [ "$arch" = "arm64" ]; then
         slice_arch="arm64"
@@ -297,18 +159,12 @@ build_arch() {
         swift_extra="-Xcc -march=penryn -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
     fi
 
-    fdn_dir="${EDEN_SWIFT_FDN_DIR:-$SWIFT_SRC/build-foundation-$arch}"
-    if [ ! -f "$fdn_dir/FoundationEssentials.o" ] && [ -f "$SWIFT_SRC/build-overlays-$slice_arch/FoundationEssentials.o" ]; then
-        fdn_dir="$SWIFT_SRC/build-overlays-$slice_arch"
-    fi
-
     local swift_sys="$sysroot/usr/lib/swift"
     [ -d "$swift_sys" ] || { echo "FAIL: missing $swift_sys" >&2; exit 1; }
     [ -f "$swift_sys/libswiftCore.dylib" ] || { echo "FAIL: missing $swift_sys/libswiftCore.dylib" >&2; exit 1; }
-    [ -f "$fdn_dir/FoundationEssentials.o" ] || { echo "FAIL: missing $fdn_dir/FoundationEssentials.o" >&2; exit 1; }
 
     mkdir -p "$objdir"
-    echo "==> [build-swift-overlays][$arch] Building Swift Darwin overlays ($target)"
+    echo "==> [build-swift-overlays][$arch] Building Layer A base Swift Darwin overlays ($target)"
 
     # ------------------------------------------------------------------
     # 0a. libswiftDarwin.dylib
@@ -496,176 +352,9 @@ build_arch() {
     verify_dylib "$objdir/libswiftDispatch.dylib" "$slice_arch" "/usr/lib/swift/libswiftDispatch.dylib"
 
     # ------------------------------------------------------------------
-    # 4. Foundation.framework (native Swift Foundation payload) + thin libswiftFoundation.dylib
-    #    Matches macOS 13+/15+ ABI: Foundation.framework directly exports all _$s10Foundation*
-    #    symbols with zero circular dependencies, and /usr/lib/swift/libswiftFoundation.dylib
-    #    re-exports Foundation.framework via LC_REEXPORT_DYLIB for direct libswiftFoundation apps.
-    # ------------------------------------------------------------------
-    acquire_lock
-    trap release_lock EXIT
-    cp -f "$objdir/libswiftDarwin.dylib" "$swift_sys/libswiftDarwin.dylib"
-    cp -f "$objdir/libswiftos.dylib" "$swift_sys/libswiftos.dylib"
-    cp -f "$objdir/libswiftObjectiveC.dylib" "$swift_sys/libswiftObjectiveC.dylib"
-    release_lock
-    trap - EXIT
-
-    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
-        -fno-objc-arc -c "$SRC_DIR/Foundation/EdenFoundationBridgeP7ObjC.m" -o "$objdir/EdenFoundationBridgeP7ObjC.o"
-
-    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
-        -c "$SRC_DIR/Foundation/foundation_force_load.c" -o "$objdir/foundation_force_load.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -Onone -parse-as-library -enable-library-evolution \
-        -module-name Foundation -import-underlying-module \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" -o "$objdir/EdenFoundationOverlayP7.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
-        -module-name _EdenFoundationURLDataBridgeP7 \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c "$SRC_DIR/Foundation/EdenFoundationURLDataBridgeP7.swift" -o "$objdir/EdenFoundationURLDataBridgeP7.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
-        -module-name Foundation -import-underlying-module \
-        -I "$swift_sys" \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c "$SRC_DIR/Foundation/EdenFoundationCharacterSetErrorP7.swift" -o "$objdir/EdenFoundationCharacterSetErrorP7.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
-        -module-name Foundation -import-underlying-module \
-        -I "$swift_sys" \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c "$SRC_DIR/Foundation/EdenFoundationIndexSetP7.swift" -o "$objdir/EdenFoundationIndexSetP7.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -parse-as-library -enable-library-evolution \
-        -module-name Foundation -import-underlying-module \
-        -I "$swift_sys" \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c "$SRC_DIR/Foundation/EdenFoundationAsyncWSP8.swift" -o "$objdir/EdenFoundationAsyncWSP8.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
-        -module-name Foundation -import-underlying-module \
-        -I "$swift_sys" \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c -primary-file "$SRC_DIR/Foundation/EdenFoundationCotEditor1P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor2P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
-        -o "$objdir/EdenFoundationCotEditor1P8.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
-        -module-name Foundation -import-underlying-module \
-        -I "$swift_sys" \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c -primary-file "$SRC_DIR/Foundation/EdenFoundationCotEditor2P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor1P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
-        -o "$objdir/EdenFoundationCotEditor2P8.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
-        -module-name Foundation -import-underlying-module \
-        -I "$swift_sys" \
-        -I "$combine_mod" \
-        -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c -primary-file "$SRC_DIR/Foundation/EdenFoundationCotEditor3P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor1P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor2P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
-        -o "$objdir/EdenFoundationCotEditor3P8.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
-        -module-name Foundation -import-underlying-module \
-        -I "$swift_sys" \
-        -I "$combine_mod" \
-        -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c -primary-file "$SRC_DIR/Foundation/EdenFoundationCotEditor4P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor1P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor2P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor3P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
-        -o "$objdir/EdenFoundationCotEditor4P8.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
-        -module-name Foundation -import-underlying-module \
-        -I "$swift_sys" \
-        -I "$combine_mod" \
-        -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c -primary-file "$SRC_DIR/Foundation/EdenFoundationCotEditor5P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor1P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor2P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor3P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor4P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
-        -o "$objdir/EdenFoundationCotEditor5P8.o"
-
-    "${SWIFTC_BIN:-$(eden_find_swiftc)}" -frontend -O -parse-as-library -enable-library-evolution \
-        -module-name Foundation -import-underlying-module \
-        -I "$swift_sys" \
-        -I "$combine_mod" \
-        -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
-        -target "$target" -sdk "$SDK" $swift_extra \
-        -c -primary-file "$SRC_DIR/Foundation/EdenFoundationCotEditor6P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor1P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor2P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor3P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor4P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationCotEditor5P8.swift" \
-        "$SRC_DIR/Foundation/EdenFoundationOverlayP7.swift" \
-        -o "$objdir/EdenFoundationCotEditor6P8.o"
-
-    local fdn_extra_objs=""
-    if [ -f "$fdn_dir/EdenFoundationBridgeExtra.o" ]; then
-        fdn_extra_objs="$fdn_dir/EdenFoundationBridgeExtra.o"
-    fi
-
-    local payload_archive="$objdir/libswiftFoundationPayload.a"
-    libtool -static -o "$payload_archive" \
-        "$fdn_dir/FoundationEssentials.o" \
-        $fdn_extra_objs \
-        "$fdn_dir/FoundationBridgeObjC.o" \
-        "$fdn_dir/shim_platform_shims.o" \
-        "$fdn_dir/shim_string_shims.o" \
-        "$fdn_dir/shim_uuid.o" \
-        "$fdn_dir/overlay_markers.o" \
-        "$objdir/EdenFoundationBridgeP7ObjC.o" \
-        "$objdir/EdenFoundationOverlayP7.o" \
-        "$objdir/EdenFoundationURLDataBridgeP7.o" \
-        "$objdir/EdenFoundationCharacterSetErrorP7.o" \
-        "$objdir/EdenFoundationIndexSetP7.o" \
-        "$objdir/EdenFoundationAsyncWSP8.o" \
-        "$objdir/EdenFoundationCotEditor1P8.o" \
-        "$objdir/EdenFoundationCotEditor2P8.o" \
-        "$objdir/EdenFoundationCotEditor3P8.o" \
-        "$objdir/EdenFoundationCotEditor4P8.o" \
-        "$objdir/EdenFoundationCotEditor5P8.o" \
-        "$objdir/EdenFoundationCotEditor6P8.o"
-
-    relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
-
-    local eden_fdn_fw="$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
-    [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw" >&2; exit 1; }
-    verify_dylib "$eden_fdn_fw" "$slice_arch" "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
-    if otool -L "$eden_fdn_fw" | tail -n +2 | grep -qE "libswiftFoundation\.dylib|libswiftDispatch\.dylib"; then
-        echo "FAIL: [$arch] circular dependency in Foundation.framework:" >&2
-        otool -L "$eden_fdn_fw" >&2
-        exit 1
-    fi
-
-    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
-        -install_name /usr/lib/swift/libswiftFoundation.dylib \
-        -current_version 1.0.0 -compatibility_version 1.0.0 \
-        -Wl,-adhoc_codesign \
-        -Wl,-reexport_library,"$eden_fdn_fw" \
-        "$objdir/foundation_force_load.o" \
-        -lSystem \
-        -o "$objdir/libswiftFoundation.dylib"
-    rewrite_swift_deps "$objdir/libswiftFoundation.dylib"
-    verify_dylib "$objdir/libswiftFoundation.dylib" "$slice_arch" "/usr/lib/swift/libswiftFoundation.dylib"
-
-    # ------------------------------------------------------------------
-    # 5. libswiftCoreFoundation.dylib (_CFObject + CGFloat + CoreFoundation re-export)
+    # 4. libswiftCoreFoundation.dylib (_CFObject + CGFloat + CoreFoundation re-export)
+    #    Built in Layer A before Foundation so Foundation.framework can link it cleanly
+    #    from an empty overlay output directory.
     # ------------------------------------------------------------------
     local cf_fw="$sysroot/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
     [ -f "$cf_fw" ] || { echo "FAIL: missing $cf_fw" >&2; exit 1; }
@@ -695,6 +384,47 @@ build_arch() {
         -o "$objdir/libswiftCoreFoundation.dylib"
     rewrite_swift_deps "$objdir/libswiftCoreFoundation.dylib"
     verify_dylib "$objdir/libswiftCoreFoundation.dylib" "$slice_arch" "/usr/lib/swift/libswiftCoreFoundation.dylib"
+
+    # Stage Layer A base overlays before Layer B (Foundation)
+    acquire_lock
+    trap release_lock EXIT
+    for dylib_name in \
+        libswiftDarwin.dylib \
+        libswift_DarwinFoundation1.dylib \
+        libswiftos.dylib \
+        libswiftSynchronization.dylib \
+        libswiftObjectiveC.dylib \
+        libswiftCoreGraphics.dylib \
+        libswiftDispatch.dylib \
+        libswiftCoreFoundation.dylib
+    do
+        cp -f "$objdir/$dylib_name" "$swift_sys/$dylib_name"
+    done
+    release_lock
+    trap - EXIT
+
+    if [ "$BASE_ONLY" -eq 1 ]; then
+        echo "BUILD-SWIFT-OVERLAYS-BASE-PASS [$arch]"
+        return 0
+    fi
+
+    # ------------------------------------------------------------------
+    # 5. Layer B: Foundation.framework + libswiftFoundation.dylib
+    #    Strict one-way delegation to build-swift-foundation-overlay.sh (zero circularity).
+    # ------------------------------------------------------------------
+    EDEN_BUILD_DIR="$BUILD" \
+    BUILD_ROOT="$BUILD" \
+    EDEN_SYSROOT="$sysroot" \
+    EDEN_BUILDLOCK="$LOCK" \
+    SDK="$SDK" \
+        sh "$ROOT/tools/build-swift-foundation-overlay.sh" --arch "$arch"
+
+    local eden_fdn_fw="$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    local swift_fdn_dylib="$swift_sys/libswiftFoundation.dylib"
+    [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw" >&2; exit 1; }
+    [ -f "$swift_fdn_dylib" ] || { echo "FAIL: missing $swift_fdn_dylib" >&2; exit 1; }
+
+    echo "==> [build-swift-overlays][$arch] Building Layer C Desktop/GUI Swift overlays ($target)"
 
     # ------------------------------------------------------------------
     # 6. libswiftIOKit.dylib (kIOReturn* constants + IOKit re-export)
@@ -750,7 +480,7 @@ build_arch() {
         "$objdir/libswiftObjectiveC.dylib" \
         "$objdir/libswiftCoreFoundation.dylib" \
         "$objdir/libswiftCoreGraphics.dylib" \
-        "$objdir/libswiftFoundation.dylib" \
+        "$swift_fdn_dylib" \
         "$eden_fdn_fw" \
         -lobjc -lSystem \
         -o "$objdir/libswiftQuartzCore.dylib"
@@ -806,7 +536,7 @@ build_arch() {
         "$objdir/UniformTypeIdentifiers.o" "$objdir/ut_force_load.o" \
         "$swift_sys/libswiftCore.dylib" \
         "$objdir/libswiftObjectiveC.dylib" \
-        "$objdir/libswiftFoundation.dylib" \
+        "$swift_fdn_dylib" \
         "$eden_fdn_fw" \
         -lobjc -lSystem \
         -o "$objdir/libswiftUniformTypeIdentifiers.dylib"
@@ -835,7 +565,7 @@ build_arch() {
         "$objdir/Metal.o" "$objdir/metal_force_load.o" \
         "$swift_sys/libswiftCore.dylib" \
         "$objdir/libswiftObjectiveC.dylib" \
-        "$objdir/libswiftFoundation.dylib" \
+        "$swift_fdn_dylib" \
         "$eden_fdn_fw" \
         -lobjc -lSystem \
         -o "$objdir/libswiftMetal.dylib"
@@ -873,7 +603,7 @@ build_arch() {
             "$objdir/libswiftObjectiveC.dylib" \
             "$objdir/libswiftCoreFoundation.dylib" \
             "$objdir/libswiftCoreGraphics.dylib" \
-            "$objdir/libswiftFoundation.dylib" \
+            "$swift_fdn_dylib" \
             "$eden_fdn_fw" \
             "$dts_fw" \
             -lobjc -lSystem \
@@ -894,7 +624,7 @@ build_arch() {
             "$objdir/libswiftObjectiveC.dylib" \
             "$objdir/libswiftCoreFoundation.dylib" \
             "$objdir/libswiftCoreGraphics.dylib" \
-            "$objdir/libswiftFoundation.dylib" \
+            "$swift_fdn_dylib" \
             "$eden_fdn_fw" \
             -lobjc -lSystem \
             -o "$objdir/libswiftAppKit.dylib"
@@ -963,7 +693,7 @@ build_arch() {
         "$objdir/libswiftCoreFoundation.dylib" \
         "$objdir/libswiftCoreGraphics.dylib" \
         "$objdir/libswiftCoreMedia.dylib" \
-        "$objdir/libswiftFoundation.dylib" \
+        "$swift_fdn_dylib" \
         "$eden_fdn_fw" \
         -lobjc -lSystem \
         -o "$objdir/libswiftAVFoundation.dylib"
@@ -997,27 +727,18 @@ build_arch() {
         "$swift_sys/libswiftCore.dylib" \
         "$swift_sys/libswift_Concurrency.dylib" \
         "$objdir/libswiftObjectiveC.dylib" \
-        "$objdir/libswiftFoundation.dylib" \
+        "$swift_fdn_dylib" \
         "$eden_fdn_fw" \
         -lobjc -lSystem \
         -o "$objdir/libswiftWebKit.dylib"
     rewrite_swift_deps "$objdir/libswiftWebKit.dylib"
     verify_dylib "$objdir/libswiftWebKit.dylib" "$slice_arch" "/usr/lib/swift/libswiftWebKit.dylib"
 
-    # Stage all 18 overlays into target sysroot under buildlock on all arches
-    echo "==> [build-swift-overlays][$arch] Staging 18 overlay dylibs into $swift_sys"
+    # Stage Layer C Desktop/GUI overlays into target sysroot under buildlock
+    echo "==> [build-swift-overlays][$arch] Staging Layer C overlay dylibs into $swift_sys"
     acquire_lock
     trap release_lock EXIT
     for dylib_name in \
-        libswiftDarwin.dylib \
-        libswift_DarwinFoundation1.dylib \
-        libswiftos.dylib \
-        libswiftSynchronization.dylib \
-        libswiftObjectiveC.dylib \
-        libswiftCoreGraphics.dylib \
-        libswiftDispatch.dylib \
-        libswiftFoundation.dylib \
-        libswiftCoreFoundation.dylib \
         libswiftIOKit.dylib \
         libswiftQuartzCore.dylib \
         libswiftXPC.dylib \
@@ -1149,172 +870,6 @@ build_arch() {
                 missing=1
             fi
         done
-    fi
-
-    for sym in \
-        '_$s10Foundation12NotificationV36_unconditionallyBridgeFromObjectiveCyACSo14NSNotificationCSgFZ' \
-        '_$s10Foundation12NotificationVMa' \
-        '_$s10Foundation3URLV36_unconditionallyBridgeFromObjectiveCyACSo5NSURLCSgFZ' \
-        '_$s10Foundation4DataV19_bridgeToObjectiveCSo6NSDataCyF' \
-        '_$sSD10FoundationE19_bridgeToObjectiveCSo12NSDictionaryCyF' \
-        '_$sSa10FoundationE19_bridgeToObjectiveCSo7NSArrayCyF' \
-        '_$sSi10FoundationE19_bridgeToObjectiveCSo8NSNumberCyF' \
-        '_$sSo11NSPredicateC10FoundationE6format_ABSSh_s7CVarArg_pdtcfC' \
-        '_$sSu10FoundationE19_bridgeToObjectiveCSo8NSNumberCyF' \
-        '_$sSy10FoundationE32localizedCaseInsensitiveContainsySbqd__SyRd__lF' \
-        '_$s10Foundation4DataV19base64EncodedString7optionsSSSo27NSDataBase64EncodingOptionsV_tF' \
-        '_$sSy10FoundationE20replacingOccurrences2of4with7options5rangeSSqd___qd_0_So22NSStringCompareOptionsVSnySS5IndexVGSgtSyRd__SyRd_0_r0_lF' \
-        '_$sSy10FoundationE5range2of7optionsAB6localeSnySS5IndexVGSgqd___So22NSStringCompareOptionsVAiA6LocaleVSgtSyRd__lF' \
-        '_$sSy10FoundationE8containsySbqd__SyRd__lF' \
-        '_$ss5ErrorP10FoundationE20localizedDescriptionSSvg' \
-        '_$s10Foundation10NSNotFoundSivg' \
-        '_$s10Foundation12CharacterSetV12charactersInACSSh_tcfC' \
-        '_$s10Foundation12CharacterSetV13alphanumericsACvgZ' \
-        '_$s10Foundation12CharacterSetV13decimalDigitsACvgZ' \
-        '_$s10Foundation12CharacterSetV16lowercaseLettersACvgZ' \
-        '_$s10Foundation12CharacterSetV16uppercaseLettersACvgZ' \
-        '_$s10Foundation12CharacterSetV10isSuperset2ofSbAC_tF' \
-        '_$s10Foundation12CharacterSetV5unionyA2CF' \
-        '_$s10Foundation12CharacterSetV8invertedACvg' \
-        '_$s10Foundation12CharacterSetV19_bridgeToObjectiveCSo011NSCharacterC0CyF' \
-        '_$s10Foundation13CustomNSErrorMp' \
-        '_$s10Foundation13CustomNSErrorP11errorDomainSSvgZTq' \
-        '_$s10Foundation13CustomNSErrorP9errorCodeSivgTq' \
-        '_$s10Foundation13CustomNSErrorP13errorUserInfoSDySSypGvgTq' \
-        '_$s10Foundation13CustomNSErrorPs5ErrorTb' \
-        '_$s10Foundation18_ErrorCodeProtocolMp' \
-        '_$s10Foundation18_ErrorCodeProtocolP01_B4TypeAC_AA21_BridgedStoredNSErrorTn' \
-        '_$s10Foundation18_ErrorCodeProtocolPAAE2teoiySbx_s0B0_ptFZ' \
-        '_$s10Foundation18_ErrorCodeProtocolPSQTb' \
-        '_$s10Foundation21_BridgedStoredNSErrorMp' \
-        '_$s4Code10Foundation21_BridgedStoredNSErrorPTl' \
-        '_$s10Foundation10CocoaErrorV4CodeVAA01_cD8ProtocolAAMc' \
-        '_$s10Foundation10CocoaErrorV03_nsC0So7NSErrorCvg' \
-        '_$s10Foundation10CocoaErrorVAA21_BridgedStoredNSErrorAAMc' \
-        '_$s10Foundation10POSIXErrorV8_nsErrorSo7NSErrorCvg' \
-        '_$s10Foundation10POSIXErrorVAA21_BridgedStoredNSErrorAAMc' \
-        '_$s10Foundation8IndexSetV08filteredbC014includeIntegerACSbSiKXE_tKF' \
-        '_$s10Foundation8IndexSetV0B0VMa' \
-        '_$s10Foundation8IndexSetV0B0VSQAAMc' \
-        '_$s10Foundation8IndexSetV10integersInACSnySiG_tcfC' \
-        '_$s10Foundation8IndexSetV10integersInACx_tcSXRzSi5BoundRtzlufC' \
-        '_$s10Foundation8IndexSetV10intersects10integersInSbSnySiG_tF' \
-        '_$s10Foundation8IndexSetV10intersects10integersInSbx_tSXRzSi5BoundRtzlF' \
-        '_$s10Foundation8IndexSetV12intersectionyA2CF' \
-        '_$s10Foundation8IndexSetV12makeIterators08IndexingE0VyACGyF' \
-        '_$s10Foundation8IndexSetV18integerGreaterThanySiSgSiF' \
-        '_$s10Foundation8IndexSetV19_bridgeToObjectiveCSo07NSIndexC0CyF' \
-        '_$s10Foundation8IndexSetV2eeoiySbAC_ACtFZ' \
-        '_$s10Foundation8IndexSetV36_unconditionallyBridgeFromObjectiveCyACSo07NSIndexC0CSgFZ' \
-        '_$s10Foundation8IndexSetV4lastSiSgvg' \
-        '_$s10Foundation8IndexSetV5count2inSiSnySiG_tF' \
-        '_$s10Foundation8IndexSetV5count2inSix_tSXRzSi5BoundRtzlF' \
-        '_$s10Foundation8IndexSetV5countSivg' \
-        '_$s10Foundation8IndexSetV5firstSiSgvg' \
-        '_$s10Foundation8IndexSetV5shift10startingAt2byySi_SitF' \
-        '_$s10Foundation8IndexSetV5unionyA2CF' \
-        '_$s10Foundation8IndexSetV6insert10integersInySnySiG_tF' \
-        '_$s10Foundation8IndexSetV6insert10integersInyx_tSXRzSi5BoundRtzlF' \
-        '_$s10Foundation8IndexSetV6insertySb8inserted_Si17memberAfterInserttSiF' \
-        '_$s10Foundation8IndexSetV6remove10integersInySNySiG_tF' \
-        '_$s10Foundation8IndexSetV6remove10integersInySnySiG_tF' \
-        '_$s10Foundation8IndexSetV6removeySiSgSiF' \
-        '_$s10Foundation8IndexSetV7integerACSi_tcfC' \
-        '_$s10Foundation8IndexSetV7isEmptySbvg' \
-        '_$s10Foundation8IndexSetV8contains10integersInSbSnySiG_tF' \
-        '_$s10Foundation8IndexSetV8containsySbSiF' \
-        '_$s10Foundation8IndexSetV9RangeViewV12makeIterators08IndexingG0VyAEGyF' \
-        '_$s10Foundation8IndexSetV9RangeViewVMa' \
-        '_$s10Foundation8IndexSetV9RangeViewVMn' \
-        '_$s10Foundation8IndexSetV9RangeViewVSKAAMc' \
-        '_$s10Foundation8IndexSetV9RangeViewVSTAAMc' \
-        '_$s10Foundation8IndexSetV9RangeViewVSlAAMc' \
-        '_$s10Foundation8IndexSetV9formUnionyyACF' \
-        '_$s10Foundation8IndexSetV9rangeView2ofAC05RangeE0VSnySiG_tF' \
-        '_$s10Foundation8IndexSetV9rangeViewAC05RangeE0Vvg' \
-        '_$s10Foundation8IndexSetVACycfC' \
-        '_$s10Foundation8IndexSetVMa' \
-        '_$s10Foundation8IndexSetVMn' \
-        '_$s10Foundation8IndexSetVSKAAMc' \
-        '_$s10Foundation8IndexSetVSQAAMc' \
-        '_$s10Foundation8IndexSetVSTAAMc' \
-        '_$s10Foundation8IndexSetVSlAAMc' \
-        '_$s10Foundation8IndexSetVs0C7AlgebraAAMc' \
-        '_$s8Dispatch0A4DataV10FoundationE6RegionVAD0B8ProtocolADMc' \
-        '_$s8Dispatch0A4DataV10FoundationE6RegionVMa' \
-        '_$s8Dispatch0A4DataV10FoundationE6RegionVSlADMc' \
-        '_$s8Dispatch0A4DataV10FoundationE7regionsSayAcDE6RegionVGvg' \
-        '_$sSo12NSURLSessionC10FoundationE4data3for8delegateAC4DataV_So13NSURLResponseCtAC10URLRequestV_So0A12TaskDelegate_pSgtYaKF' \
-        '_$sSo12NSURLSessionC10FoundationE4data3for8delegateAC4DataV_So13NSURLResponseCtAC10URLRequestV_So0A12TaskDelegate_pSgtYaKFTu' \
-        '_$sSo12NSURLSessionC10FoundationE4data4from8delegateAC4DataV_So13NSURLResponseCtAC3URLV_So0A12TaskDelegate_pSgtYaKF' \
-        '_$sSo12NSURLSessionC10FoundationE4data4from8delegateAC4DataV_So13NSURLResponseCtAC3URLV_So0A12TaskDelegate_pSgtYaKFTu' \
-        '_$sSo12NSURLSessionC10FoundationE8download4from8delegateAC3URLV_So13NSURLResponseCtAH_So0A12TaskDelegate_pSgtYaKF' \
-        '_$sSo12NSURLSessionC10FoundationE8download4from8delegateAC3URLV_So13NSURLResponseCtAH_So0A12TaskDelegate_pSgtYaKFTu' \
-        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageO4datayAeC4DataVcAEmFWC' \
-        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageO6stringyAESScAEmFWC' \
-        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMa' \
-        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMn' \
-        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE4send_17completionHandleryAbCE7MessageO_ys5Error_pSgctF' \
-        '_$sSo25NSURLSessionWebSocketTaskC10FoundationE7receive17completionHandleryys6ResultOyAbCE7MessageOs5Error_pGc_tF' \
-        '_$s10Foundation23LocalizedStringResourceV17BundleDescriptionO4mainyA2EmFWC' \
-        '_$s10Foundation23LocalizedStringResourceV6localeAA6LocaleVvs' \
-        '_$sSS10FoundationE9localizedSSAA23LocalizedStringResourceV_tcfC' \
-        '_$s10Foundation14SortComparatorP7compareySo18NSComparisonResultV8ComparedQz_AHtFTq' \
-        '_$s10Foundation17KeyPathComparatorVMn' \
-        '_$sSS10FoundationE18StandardComparatorV09localizedB0ACvgZ' \
-        '_$sST10FoundationE7compareySo18NSComparisonResultV8ComparedQyd___AFtAA14SortComparatorRd__7ElementQzRsd__lF' \
-        '_$s10Foundation15AttributeScopesO0A10AttributesVMn' \
-        '_$s10Foundation18AttributeContainerVACycfC' \
-        '_$s10Foundation18AttributeContainerV7BuilderV14callAsFunctionyAC5ValueQzF' \
-        '_$s10Foundation22AttributeDynamicLookupOMn' \
-        '_$s10Foundation16AttributedStringVMa' \
-        '_$s10Foundation16AttributedStringV10charactersAC13CharacterViewVvg' \
-        '_$s10Foundation16AttributedStringV13CharacterViewVSTAAMc' \
-        '_$s10Foundation19AttributedStringKeyP13runBoundariesAA0bC0V012AttributeRunF0OSgvgZTq' \
-        '_$s10Foundation19AttributedStringKeyP20inheritedByAddedTextSbvgZTq' \
-        '_$s10Foundation19AttributedStringKeyP22invalidationConditionsShyAA0bC0V30AttributeInvalidationConditionVGSgvgZTq' \
-        '_$s10Foundation18IntegerFormatStyleVMn' \
-        '_$s10Foundation18IntegerFormatStyleVyxGAA0cD0AAMc' \
-        '_$s10Foundation17URLResourceValuesV10isReadableSbSgvg' \
-        '_$s10Foundation3URLV20applicationDirectoryACvgZ' \
-        '_$s10Foundation12CharacterSetV21punctuationCharactersACvgZ' \
-        '_$s10Foundation12CharacterSetVs0C7AlgebraAAMc' \
-        '_$s10Foundation19PropertyListEncoderC12outputFormatSo010NSPropertycF0VvsTj' \
-        '_$s10Foundation11JSONDecoderC7Combine15TopLevelDecoderAAMc' \
-        '_$s10Foundation11JSONEncoderC7Combine15TopLevelEncoderAAMc' \
-        '_$s10Foundation15AffineTransformVMa' \
-        '_$s10Foundation16RecoverableErrorMp' \
-        '_$s10Foundation6LocaleV8LanguageV17maximalIdentifierSSvg' \
-        '_$sSo9NSRunLoopC7Combine9Scheduler10FoundationMc' \
-        '_$sSo20NSNotificationCenterC10FoundationE13notifications5named6objectAbCE13NotificationsCSo0A4Namea_yXlSgtF' \
-        '_$sSo20NSNotificationCenterC10FoundationE9PublisherV7CombineAdCMc' \
-        '_$sSo8NSObjectC10FoundationE26KeyValueObservingPublisherVy_xq_G7Combine0F0ACMc' \
-        '_$sSo20NSNotificationCenterC10FoundationE16MainActorMessageMp' \
-        '_$sSo20NSNotificationCenterC10FoundationE16ObservationTokenVMa' \
-        '_$sSo13NSFileManagerC10FoundationE32UbiquityIdentityDidChangeMessageVMa' \
-        '_$s10Foundation20ByteCountFormatStyleVMa' \
-        '_$s10Foundation15ListFormatStyleVMn' \
-        '_$s10Foundation3URLV11FormatStyleVMa' \
-        '_$s10Foundation4DateV11FormatStyleVMa' \
-        '_$sSz10FoundationE9formattedSSyF' \
-        '_$s10Foundation24FloatingPointFormatStyleVMn' \
-        '_$s10Foundation26FloatingPointParseStrategyVMn' \
-        '_$sSo9NSDecimala10FoundationE11FormatStyleV8CurrencyVMa' \
-        '_$ss8DurationV10FoundationE15TimeFormatStyleVMa' \
-        '_$ss8DurationV10FoundationE16UnitsFormatStyleVMa'
-    do
-        if ! nm -gU "$eden_fdn_fw" | grep -qF " $sym"; then
-            echo "FAIL: [$arch] Foundation.framework missing $sym" >&2
-            missing=1
-        fi
-    done
-    if ! nm -gU "$swift_sys/libswiftFoundation.dylib" | grep -qF " __swift_FORCE_LOAD_\$_swiftFoundation"; then
-        echo "FAIL: [$arch] libswiftFoundation.dylib missing force-load marker" >&2
-        missing=1
-    fi
-    if ! otool -l "$swift_sys/libswiftFoundation.dylib" | awk '/cmd LC_REEXPORT_DYLIB/{f=1} f && /name \/System\/Library\/Frameworks\/Foundation\.framework\/Versions\/C\/Foundation/{found=1; exit} END{exit !found}'; then
-        echo "FAIL: [$arch] libswiftFoundation.dylib missing LC_REEXPORT_DYLIB to Foundation.framework" >&2
-        missing=1
     fi
 
     for sym in \

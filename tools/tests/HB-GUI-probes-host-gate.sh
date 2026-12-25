@@ -49,4 +49,62 @@ log.write_text('ok\npanic(cpu 1 caller 0x1): "Spinlock timeout"\n')
 assert panic_line(log) == 'panic(cpu 1 caller 0x1): "Spinlock timeout"'
 print("CHECK panic-detector: PASS")
 PY
+
+python3 -B - "$E2E" <<'PY' || gate_die "dock layout parser self-test"
+import sys
+sys.path.insert(0, sys.argv[1])
+from gui_probes import (
+    dock_box, dock_hover_boxes, dock_hover_tile_pos, dock_span,
+    dock_speed_tiles, dock_tile_pos, parse_dock_layout,
+)
+
+# 1. Missing or malformed layout MUST fail clearly (never fall back to fixed positions).
+for bad in ("", "W6SKY ready\nDOCK: started\n", "DOCK-LAYOUT {not-json\n",
+            'DOCK-LAYOUT {"scale":1.0,"tile_w":48,"tile_cy":756,"pill":[0,0,10,10],"tiles":[]}\n'):
+    try:
+        parse_dock_layout(bad)
+        raise AssertionError(f"expected RuntimeError for {bad!r}")
+    except RuntimeError:
+        pass
+
+# 2. 7-tile layout (System Settings shifted from 604 to 575) + subsequent minimized update.
+sample = (
+    'W6SKY ready\n'
+    'DOCK-LAYOUT {"scale":1.0,"tile_w":48,"tile_cy":756,"pill":[404,726,472,68],"tiles":['
+    '{"name":"Alacritty","kind":"pinned","cx":459,"min":0},'
+    '{"name":"Atlas","kind":"pinned","cx":517,"min":0},'
+    '{"name":"System Settings","kind":"pinned","cx":575,"min":0},'
+    '{"name":"Hex Fiend","kind":"pinned","cx":633,"min":0},'
+    '{"name":"VLC","kind":"pinned","cx":691,"min":0},'
+    '{"name":"Applications","kind":"stack_apps","cx":761,"min":0},'
+    '{"name":"Downloads","kind":"stack_downloads","cx":819,"min":0}]}\n'
+)
+lay = parse_dock_layout(sample)
+assert dock_tile_pos(lay, "System Settings") == (575, 756)
+assert dock_tile_pos(lay, "Alacritty") == (459, 756)
+assert dock_hover_tile_pos(lay) == (517, 756)
+assert dock_span(lay) == (459, 691, 756)
+assert dock_box(lay) == (384, 658, 896, 798)
+assert dock_hover_boxes(lay) == ((493, 680, 541, 712), (491, 728, 543, 772))
+assert dock_speed_tiles(lay)[0] == (575, 756) and len(dock_speed_tiles(lay)) == 4
+
+# 3. Latest line wins when Settings minimizes and shifts tiles left.
+sample_min = sample + (
+    'DOCK-LAYOUT {"scale":2.0,"tile_w":48,"tile_cy":756,"pill":[375,726,530,68],"tiles":['
+    '{"name":"Alacritty","kind":"pinned","cx":430,"min":0},'
+    '{"name":"Atlas","kind":"pinned","cx":488,"min":0},'
+    '{"name":"System Settings","kind":"pinned","cx":546,"min":0},'
+    '{"name":"System Settings","kind":"minimized","cx":732,"min":1},'
+    '{"name":"Applications","kind":"stack_apps","cx":790,"min":0}]}\n'
+)
+lay2 = parse_dock_layout(sample_min)
+assert dock_tile_pos(lay2, "System Settings") == (546, 756)
+assert dock_tile_pos(lay2, "System Settings", kind="minimized") == (732, 756)
+try:
+    dock_tile_pos(lay2, "Nonexistent App")
+    raise AssertionError("expected RuntimeError for missing tile")
+except RuntimeError:
+    pass
+print("CHECK dock-layout-parser: PASS")
+PY
 gate_info "PASS"

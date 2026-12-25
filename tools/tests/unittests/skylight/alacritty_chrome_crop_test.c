@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Host ASan/UBSan unit test for Alacritty P2 desktop defects:
- *   - P2-LIVE-22: HiDPI-scaled Alacritty surface crop (1x=32/0, 2x=64/0)
+ *   - P2-LIVE-22: HiDPI-scaled Alacritty surface crop (1x=28/0, 2x=56/0)
  *   - P2-LIVE-1:  Optical cap-height titlebar baseline centering (1x=26px, 2x=52px)
  *   - P2-LIVE-15: zsh built-in termcap entry for TERM=alacritty & clear-screen (cl)
  */
@@ -18,19 +18,21 @@
 static void test_alacritty_surface_crop(void) {
     int32_t top = -1, bot = -1;
 
-    /* 1x standard display: 32pt -> 32px top crop, 0px bottom crop */
+    /* 1x standard display: 28pt -> 28px top crop, 0px bottom crop */
     ca_alacritty_surface_crop(1, 600, "Alacritty", 1.0f, &top, &bot);
-    assert(top == 32);
+    assert(top == hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, 1.0));
+    assert(top == 28);
     assert(bot == 0);
 
-    /* 2x Retina display: 32pt -> 64px top crop, 0px bottom crop */
+    /* 2x Retina display: 28pt -> 56px top crop, 0px bottom crop */
     ca_alacritty_surface_crop(1, 1200, "Alacritty", 2.0f, &top, &bot);
-    assert(top == 64);
+    assert(top == hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, 2.0));
+    assert(top == 56);
     assert(bot == 0);
 
     /* Case-insensitive substring match for dynamic shell window titles */
     ca_alacritty_surface_crop(1, 1000, "root@localhost - alacritty", 2.0f, &top, &bot);
-    assert(top == 64);
+    assert(top == 56);
     assert(bot == 0);
 
     /* Non-Alacritty titled windows must not be cropped */
@@ -97,33 +99,33 @@ static void test_alacritty_resize_crop_invariants(void) {
      * surface height (surf_h), never on resized window height (rh). */
     int32_t top = 0, bot = 0;
     ca_alacritty_surface_crop(1, 1200, "Alacritty", 2.0f, &top, &bot);
-    assert(top == 64 && bot == 0);
+    assert(top == 56 && bot == 0);
 
     uint32_t y0 = 0, span = 0;
     ca_surface_crop_src_rows(1200u, top, bot, &y0, &span);
-    assert(y0 == 64u);
-    assert(span == 1136u);
+    assert(y0 == 56u);
+    assert(span == 1144u);
 
     /* Shrunk @2x surface after bottom-right resize (e.g. 900px) still crops
-     * exact 64px NSThemeFrame chrome, never inflating to ~96px. */
+     * exact 56px NSThemeFrame chrome, never inflating to ~84px. */
     ca_alacritty_surface_crop(1, 900, "Alacritty", 2.0f, &top, &bot);
-    assert(top == 64 && bot == 0);
+    assert(top == 56 && bot == 0);
     ca_surface_crop_src_rows(900u, top, bot, &y0, &span);
-    assert(y0 == 64u);
-    assert(span == 836u);
+    assert(y0 == 56u);
+    assert(span == 844u);
 
     float uv_off_y = 0.0f, uv_scale_y = 0.0f;
-    ca_surface_crop_uv_y(1200u, 64, 0, &uv_off_y, &uv_scale_y);
-    assert(fabsf(uv_off_y - (64.0f / 1200.0f)) < 1e-6f);
-    assert(fabsf(uv_scale_y - (1136.0f / 1200.0f)) < 1e-6f);
+    ca_surface_crop_uv_y(1200u, 56, 0, &uv_off_y, &uv_scale_y);
+    assert(fabsf(uv_off_y - (56.0f / 1200.0f)) < 1e-6f);
+    assert(fabsf(uv_scale_y - (1144.0f / 1200.0f)) < 1e-6f);
     assert(fabsf((uv_off_y + uv_scale_y) - 1.0f) < 1e-6f);
 
     /* 1x surface crop */
-    ca_surface_crop_src_rows(600u, 32, 0, &y0, &span);
-    assert(y0 == 32u && span == 568u);
-    ca_surface_crop_uv_y(600u, 32, 0, &uv_off_y, &uv_scale_y);
-    assert(fabsf(uv_off_y - (32.0f / 600.0f)) < 1e-6f);
-    assert(fabsf(uv_scale_y - (568.0f / 600.0f)) < 1e-6f);
+    ca_surface_crop_src_rows(600u, 28, 0, &y0, &span);
+    assert(y0 == 28u && span == 572u);
+    ca_surface_crop_uv_y(600u, 28, 0, &uv_off_y, &uv_scale_y);
+    assert(fabsf(uv_off_y - (28.0f / 600.0f)) < 1e-6f);
+    assert(fabsf(uv_scale_y - (572.0f / 600.0f)) < 1e-6f);
 
     /* Zero crop is identity */
     ca_surface_crop_uv_y(1200u, 0, 0, &uv_off_y, &uv_scale_y);

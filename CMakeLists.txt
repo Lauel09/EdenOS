@@ -78,6 +78,7 @@ eden_add_bmake_stage(eden-bsd
 )
 
 include(targets/50-userland-and-probes)
+include(targets/55-harmony-shell-ui)
 
 # ----------------------------------------------------------------------------
 # Layer 3: arm64 QEMU_VIRT kernel + kernelcache + unified sysroot + boot gate

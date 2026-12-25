@@ -36,7 +36,7 @@ fn pb_be32(data: []u8, off: int) -> u32 {
 }
 
 pub fn parse_pbzx(data: []u8) -> [..]PbzxChunk {
-    mut chunks := list()
+    mut chunks := [..]PbzxChunk{}
     if !has_pbzx(data) {
         return chunks
     }

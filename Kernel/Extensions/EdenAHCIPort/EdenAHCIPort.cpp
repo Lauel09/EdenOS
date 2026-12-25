@@ -40,6 +40,47 @@ OSDefineMetaClassAndStructors(EdenAHCIPort, IOService);
 static bool gAHCIDebug = false;
 
 static void
+ahciSerialLock(void *ctx)
+{
+    IOLockLock((IOLock *)ctx);
+}
+
+static void
+ahciSerialUnlock(void *ctx)
+{
+    IOLockUnlock((IOLock *)ctx);
+}
+
+static void
+ahciSerialSleepMs(void *ctx, void *channel, uint32_t timeoutMs)
+{
+    AbsoluteTime deadline;
+    clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
+    IOLockSleepDeadline((IOLock *)ctx, channel, deadline, THREAD_UNINT);
+}
+
+static void
+ahciSerialSleepWait(void *ctx, void *channel)
+{
+    IOLockSleep((IOLock *)ctx, channel, THREAD_UNINT);
+}
+
+static void
+ahciSerialWakeup(void *ctx, void *channel, bool oneThread)
+{
+    IOLockWakeup((IOLock *)ctx, channel, oneThread);
+}
+
+static const EdenAHCISerialOps kAHCISerialOps = {
+    .lock       = ahciSerialLock,
+    .unlock     = ahciSerialUnlock,
+    .sleep_ms   = ahciSerialSleepMs,
+    .sleep_wait = ahciSerialSleepWait,
+    .wakeup     = ahciSerialWakeup,
+};
+
+
+static void
 AHCI_Debug(const char *fmt, ...)
 {
     if (!gAHCIDebug)
@@ -295,7 +336,6 @@ bool EdenAHCIPort::start(IOService *provider)
     fWorkLoop = NULL;
     fInterruptSource = NULL;
     fInterruptsEnabled = false;
-    fWaitChannel = 0;
 
     uint16_t vendor    = fProvider->configRead16(kIOPCIConfigVendorID);
     uint16_t device    = fProvider->configRead16(kIOPCIConfigDeviceID);
@@ -366,6 +406,8 @@ bool EdenAHCIPort::start(IOService *provider)
     bzero(fDiskNubs, sizeof(fDiskNubs));
     bzero(fPorts, sizeof(fPorts));
     bzero(fPortErrorIS, sizeof(fPortErrorIS));
+    for (int p = 0; p < 32; p++)
+        eden_ahci_serial_init(&fPorts[p].serialState);
     int disksPublished = 0;
 
     for (int p = 0; p < 32; p++) {
@@ -410,6 +452,7 @@ bool EdenAHCIPort::start(IOService *provider)
 
         PortState &portState = fPorts[p];
         bzero(&portState, sizeof(portState));
+        eden_ahci_serial_init(&portState.serialState);
         portState.port = (uint32_t)p;
         __atomic_store_n(&portState.valid, false, __ATOMIC_RELEASE);
 
@@ -524,13 +567,17 @@ EdenAHCIPort::stop(IOService *provider)
             diskNub->release();
             __atomic_store_n(&fDiskNubs[p], (EdenAHCIDisk *)NULL, __ATOMIC_RELEASE);
         }
-        if (isPortValid((uint32_t)p)) {
-            __atomic_store_n(&fPorts[p].valid, false, __ATOMIC_RELEASE);
-            stopPortEngine((uint32_t)p);
-            freePortMemory(fPorts[p]);
-        }
     }
 
+    /* Disable interrupts and detach the workloop source before draining
+     * in-flight commands and freeing fCommandLock / port DMA memory. */
+    fInterruptsEnabled = false;
+    if (fABAR) {
+        hbaWrite32(AHCI_GHC, hbaRead32(AHCI_GHC) & ~AHCI_GHC_IE);
+        ahciMmioBarrier();
+    }
+    if (fInterruptSource)
+        fInterruptSource->disable();
     if (fWorkLoop && fInterruptSource)
         fWorkLoop->removeEventSource(fInterruptSource);
     if (fInterruptSource) {
@@ -540,6 +587,17 @@ EdenAHCIPort::stop(IOService *provider)
     if (fWorkLoop) {
         fWorkLoop->release();
         fWorkLoop = NULL;
+    }
+
+    for (int p = 0; p < 32; p++) {
+        __atomic_store_n(&fPorts[p].valid, false, __ATOMIC_RELEASE);
+        if (fCommandLock)
+            eden_ahci_serial_begin_stop(&fPorts[p].serialState, &kAHCISerialOps, fCommandLock);
+        if (fPorts[p].mem) {
+            if (fABAR)
+                stopPortEngine((uint32_t)p);
+            freePortMemory(fPorts[p]);
+        }
     }
 
     if (fCommandLock) {
@@ -852,10 +910,13 @@ EdenAHCIPort::interruptOccurred(IOInterruptEventSource *sender, int count)
     hbaWrite32(AHCI_IS, is);
     ahciMmioBarrier();
 
-    /* issueCommand() re-checks CI/IS itself on wake, so a plain broadcast
-     * (no lock held here) is sufficient - this only ever shortens the
-     * existing 1ms polling cadence, never changes correctness. */
-    IOLockWakeup(fCommandLock, &fWaitChannel, true);
+    /* Wake the in-flight DMA waiter on each port that raised an interrupt. */
+    if (fCommandLock) {
+        for (int p = 0; p < 32; p++) {
+            if (is & (1U << p))
+                eden_ahci_serial_notify_irq(&fPorts[p].serialState, &kAHCISerialOps, fCommandLock);
+        }
+    }
 }
 
 /*
@@ -896,15 +957,27 @@ EdenAHCIPort::issueCommand(PortState &portState,
                             uint32_t     byteCount,
                             bool       write)
 {
-    if (!portState.memVirt || !buffer || byteCount == 0) return false;
+    if (!fCommandLock || !buffer || byteCount == 0) return false;
 
-    IOLockLock(fCommandLock);
-    auto unlock = [&]() {
-        IOLockUnlock(fCommandLock);
+    /* Acquire exclusive per-port slot-0 ownership across the entire
+     * setup -> DMA -> IOLockSleepDeadline -> copy-out window (P1-LIVE-41).
+     * IOLockSleepDeadline releases fCommandLock while sleeping; holding
+     * portState.serialState.cmd_busy ensures no concurrent caller on this
+     * port can clobber slot 0 or dmaBuf while DMA is in flight. */
+    if (!eden_ahci_serial_acquire(&portState.serialState, &kAHCISerialOps, fCommandLock))
+        return false;
+
+    auto releaseSlot = [&]() {
+        eden_ahci_serial_release(&portState.serialState, &kAHCISerialOps, fCommandLock);
     };
 
+    if (!portState.memVirt || !portState.mem) {
+        releaseSlot();
+        return false;
+    }
+
     if (!waitWhileBusy(portState.port, 1000)) {
-        unlock();
+        releaseSlot();
         return false;
     }
 
@@ -919,7 +992,7 @@ EdenAHCIPort::issueCommand(PortState &portState,
     const uint32_t dmaCapacity = kPortMemBytes - kPortDMAOffset;
     if (byteCount > dmaCapacity) {
         AHCI_Log("Command buffer too big: %u (max %u)", byteCount, dmaCapacity);
-        unlock();
+        releaseSlot();
         return false;
     }
 
@@ -970,7 +1043,7 @@ EdenAHCIPort::issueCommand(PortState &portState,
         AHCI_Log("Slot 0 already active on port %u, CI=%08x",
                 portState.port, ci);
         recoverWedgedPort(portState.port);
-        unlock();
+        releaseSlot();
         return false;
     }
 
@@ -984,6 +1057,13 @@ EdenAHCIPort::issueCommand(PortState &portState,
     ahciMmioBarrier();
 
     for (uint32_t i = 0; i < AHCI_TIMEOUT_MS; i++) {
+        if (portState.serialState.stopping) {
+            portState.mem->complete(kIODirectionInOut);
+            stopPortEngine(portState.port);
+            releaseSlot();
+            return false;
+        }
+
         uint32_t is        = portRead32(portState.port, PORT_IS);
         uint32_t latchedIS = __atomic_load_n(&fPortErrorIS[portState.port], __ATOMIC_ACQUIRE);
         uint32_t ciNow     = portRead32(portState.port, PORT_CI);
@@ -994,7 +1074,7 @@ EdenAHCIPort::issueCommand(PortState &portState,
                     ataCommand, portState.port, is, latchedIS, tfd);
             portState.mem->complete(kIODirectionInOut);
             recoverWedgedPort(portState.port);
-            unlock();
+            releaseSlot();
             return false;
         }
 
@@ -1006,7 +1086,7 @@ EdenAHCIPort::issueCommand(PortState &portState,
                         ataCommand, portState.port, postIS, portRead32(portState.port, PORT_TFD));
                 portState.mem->complete(kIODirectionInOut);
                 recoverWedgedPort(portState.port);
-                unlock();
+                releaseSlot();
                 return false;
             }
             /* Order CI completion observation before reading DMA-written
@@ -1015,19 +1095,16 @@ EdenAHCIPort::issueCommand(PortState &portState,
             portState.mem->complete(kIODirectionInOut);
             if (!write)
                 bcopy((const void *)dmaBuf, buffer, byteCount);
-            unlock();
+            releaseSlot();
             return true;
         }
 
         if (fInterruptsEnabled) {
-            AbsoluteTime deadline;
-            clock_interval_to_deadline(1, kMillisecondScale, &deadline);
-            // Lock is already held (see IOLockLock() above); this releases
-            // it while waiting and reacquires before returning, same as the
-            // IOSleep(1) it replaces - just wakeable early by the ISR.
-            IOLockSleepDeadline(fCommandLock, &fWaitChannel, deadline, THREAD_UNINT);
+            eden_ahci_serial_wait_dma(&portState.serialState, &kAHCISerialOps, fCommandLock, 1U);
         } else {
+            IOLockUnlock(fCommandLock);
             IOSleep(1);
+            IOLockLock(fCommandLock);
         }
     }
 
@@ -1038,7 +1115,7 @@ EdenAHCIPort::issueCommand(PortState &portState,
             portRead32(portState.port, PORT_TFD));
     portState.mem->complete(kIODirectionInOut);
     recoverWedgedPort(portState.port);
-    unlock();
+    releaseSlot();
     return false;
 }
 

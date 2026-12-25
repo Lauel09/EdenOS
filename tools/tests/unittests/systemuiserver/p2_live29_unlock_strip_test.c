@@ -1,472 +1,458 @@
 /*
- * Copyright (c) 2026 EdenOS Contributors. All rights reserved.
- * SPDX-License-Identifier: BSD-2-Clause
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
  *
- * Host unit test for P2-LIVE-29: post-unlock top-right status strip must never
- * flash a bare clock without Sound / Wi-Fi / Appearance icons.
+ * Host ASan/UBSan unit test for P2-LIVE-29: SystemUIServer post-unlock
+ * status strip recovery via SUIStatusStrip (HarmonyShellUI).
  *
- * Exercises:
- *   1. Production sui_lock_transition() state & callback ordering invariants.
- *   2. Negative regression proof reproducing the pre-fix order-out / order-before-render bug.
- *   3. Lock-guarded production handler dispatch (popover, menu, submenu, HID click,
- *      HID Escape, IPC activate) verifying mutations are blocked while locked and
- *      restored upon unlock.
- *   4. Status-strip pixel verifier grounded in include/eden/HarmonyMetrics.h geometry
- *      (positive Light/Dark 1x/2x checks + negative bare-clock-only failure check).
+ * Verifies against the real SUIStatusStrip implementation:
+ *   1. Lock keeps the status-strip window ordered-in (never orders out) and
+ *      renders a sanitized strip (no active popover or hover highlight).
+ *   2. While locked, SUIStatusStripIsLocked() is true, hit-testing refuses all
+ *      input (built-in icons and third-party status items), and SUIStatusStripRender()
+ *      suppresses pixel flushes while still tracking layout/theme/display updates.
+ *   3. Unlock clears locked state, renders fresh status-strip pixels (with all
+ *      4 built-in regions: Sound, Wi-Fi, Appearance, Clock) strictly BEFORE
+ *      ordering the window above the menubar (lastFlushSeq < lastOrderInSeq),
+ *      and restores hit-testing.
+ *   4. Repeated lock/unlock calls are idempotent (no redundant flushes/orders).
+ *   5. Negative/positive pixel check on the real rendered BGRA surface proves
+ *      all 4 regions carry ink after unlock, and mutating Sound/Wi-Fi/Appearance
+ *      to transparent (bare-clock regression) is caught.
  */
 
+#include "SUIStatusStrip.h"
+
+#include <CoreGraphics/CoreGraphics.h>
+#include <assert.h>
+#include <math.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "../../../../CoreServices/SystemUIServer/StatusStripLockState.h"
-#include "../../../../include/eden/HarmonyMetrics.h"
-
-#define SUI_TEST_STRIP_W_PT 540
-#define SUI_TEST_ICON_W_PT 28
-#define SUI_TEST_SLOT_GAP_PT 4
-#define SUI_TEST_RIGHT_PAD_PT 10
-#define SUI_TEST_CLOCK_W_PT 88
-
-#define SLOT_MASK_SOUND (1u << 0)
-#define SLOT_MASK_WIFI (1u << 1)
-#define SLOT_MASK_APPEARANCE (1u << 2)
-#define SLOT_MASK_CLOCK (1u << 3)
-
-typedef enum {
-    OP_DISMISS = 1,
-    OP_REFRESH = 2,
-    OP_RENDER = 3,
-    OP_ORDER_ABOVE = 4,
-    OP_WRITE_READY = 5,
-} op_kind_t;
-
-typedef struct {
-    int strip_ordered_in;
-    int strip_icons_rendered;
-    int overlays_open;
-    int theme_dark;
-    int materials_dark;
-    int bare_clock_flash_seen;
-    int ready_writes;
-    op_kind_t trace[32];
-    int trace_len;
-} mock_compositor_t;
-
-static void record_op(mock_compositor_t *c, op_kind_t op) {
-    if (c->trace_len < (int)(sizeof(c->trace) / sizeof(c->trace[0])))
-        c->trace[c->trace_len++] = op;
+static void release_pixel_buf(void *info, const void *data, size_t size) {
+    (void)data;
+    (void)size;
+    free(info);
 }
 
-static void cb_dismiss(void *ctx) {
-    mock_compositor_t *c = (mock_compositor_t *)ctx;
-    record_op(c, OP_DISMISS);
-    c->overlays_open = 0;
+/* Unit-test stub for CoreUI symbol rasterizer (draws solid tinted square). */
+CGImageRef CUICopyTintedSystemSymbolImage(CFStringRef symbolName, double pointSize, double scale,
+                                          double r, double g, double b, double a) {
+    (void)symbolName;
+    int px = (int)llround(pointSize * scale);
+    if (px < 4)
+        px = 4;
+    size_t bpr = (size_t)px * 4u;
+    uint8_t *buf = (uint8_t *)calloc(bpr * (size_t)px, 1u);
+    if (!buf)
+        return NULL;
+    uint8_t ua = (uint8_t)llround(fmax(0.0, fmin(1.0, a)) * 255.0);
+    uint8_t ur = (uint8_t)llround(fmax(0.0, fmin(1.0, r * a)) * 255.0);
+    uint8_t ug = (uint8_t)llround(fmax(0.0, fmin(1.0, g * a)) * 255.0);
+    uint8_t ub = (uint8_t)llround(fmax(0.0, fmin(1.0, b * a)) * 255.0);
+    for (int y = 0; y < px; y++) {
+        for (int x = 0; x < px; x++) {
+            uint8_t *p = buf + (size_t)y * bpr + (size_t)x * 4u;
+            p[0] = ub;
+            p[1] = ug;
+            p[2] = ur;
+            p[3] = ua;
+        }
+    }
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGDataProviderRef dp =
+        CGDataProviderCreateWithData(buf, buf, bpr * (size_t)px, release_pixel_buf);
+    CGBitmapInfo info =
+        (CGBitmapInfo)kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst;
+    CGImageRef img = CGImageCreate((size_t)px, (size_t)px, 8, 32, bpr, cs, info, dp, NULL, false,
+                                   kCGRenderingIntentDefault);
+    CGDataProviderRelease(dp);
+    CGColorSpaceRelease(cs);
+    return img;
 }
 
-static void cb_refresh(void *ctx) {
-    mock_compositor_t *c = (mock_compositor_t *)ctx;
-    record_op(c, OP_REFRESH);
-    c->materials_dark = c->theme_dark;
-}
-
-static void cb_render(void *ctx) {
-    mock_compositor_t *c = (mock_compositor_t *)ctx;
-    record_op(c, OP_RENDER);
-    c->strip_icons_rendered = 1;
-}
-
-static void cb_order_above(void *ctx) {
-    mock_compositor_t *c = (mock_compositor_t *)ctx;
-    record_op(c, OP_ORDER_ABOVE);
-    if (!c->strip_icons_rendered || c->materials_dark != c->theme_dark)
-        c->bare_clock_flash_seen = 1;
-    c->strip_ordered_in = 1;
-}
-
-static void cb_write_ready(void *ctx) {
-    mock_compositor_t *c = (mock_compositor_t *)ctx;
-    record_op(c, OP_WRITE_READY);
-    c->ready_writes++;
-}
-
-static const sui_lock_ops_t k_ops = {
-    .dismiss_overlays = cb_dismiss,
-    .refresh_materials = cb_refresh,
-    .render_strip = cb_render,
-    .order_strip_above = cb_order_above,
-    .write_ready = cb_write_ready,
-};
-
-static int g_failures = 0;
-
-#define CHECK(cond, msg)                                                                           \
-    do {                                                                                           \
-        if (!(cond)) {                                                                             \
-            fprintf(stderr, "FAIL [%s:%d]: %s\n", __func__, __LINE__, (msg));                      \
-            g_failures++;                                                                          \
-        }                                                                                          \
-    } while (0)
-
-static void test_lock_keeps_strip_ordered_and_unlock_renders_before_order_above(void) {
-    sui_lock_state_t st;
-    mock_compositor_t c;
-    memset(&c, 0, sizeof(c));
-    c.strip_ordered_in = 1;
-    c.strip_icons_rendered = 1;
-    c.overlays_open = 1;
-    sui_lock_state_init(&st, 1);
-
-    int changed = sui_lock_transition(&st, 1, &k_ops, &c);
-    CHECK(changed == 1, "lock transition must report state change");
-    CHECK(st.locked == 1, "state must be locked");
-    CHECK(st.lock_count == 1, "lock_count must increment");
-    CHECK(st.strip_ordered_in == 1, "strip_ordered_in must remain 1 across lock");
-    CHECK(c.strip_ordered_in == 1, "compositor window must stay ordered in under lock shield");
-    CHECK(c.overlays_open == 0, "overlays must be dismissed on lock");
-    CHECK(c.trace_len == 2 && c.trace[0] == OP_DISMISS && c.trace[1] == OP_WRITE_READY,
-          "lock sequence must be dismiss_overlays -> write_ready");
-
-    /* Idempotent duplicate lock notification must be a no-op. */
-    changed = sui_lock_transition(&st, 1, &k_ops, &c);
-    CHECK(changed == 0, "duplicate lock must be no-op");
-    CHECK(st.lock_count == 1, "duplicate lock must not increment lock_count");
-
-    /* Simulate theme flip while locked and verify unlock refreshes + renders before order_above. */
-    c.theme_dark = 1;
-    c.strip_icons_rendered = 0;
-    c.trace_len = 0;
-
-    changed = sui_lock_transition(&st, 0, &k_ops, &c);
-    CHECK(changed == 1, "unlock transition must report state change");
-    CHECK(st.locked == 0, "state must be unlocked");
-    CHECK(st.unlock_count == 1, "unlock_count must increment");
-    CHECK(c.bare_clock_flash_seen == 0, "unlock must never flash bare clock or stale materials");
-    CHECK(c.materials_dark == 1, "materials must match current dark theme after unlock");
-    CHECK(c.strip_icons_rendered == 1, "icons must be rendered on unlock");
-    CHECK(c.trace_len == 3 && c.trace[0] == OP_REFRESH && c.trace[1] == OP_RENDER &&
-              c.trace[2] == OP_ORDER_ABOVE,
-          "unlock sequence must be refresh_materials -> render_strip -> order_strip_above");
-}
-
-static void test_prefix_buggy_sequence_triggers_bare_clock_flash(void) {
-    /* Negative proof: reproducing the pre-fix bug (order out on lock, then order above
-     * before rendering on unlock) MUST trip bare_clock_flash_seen. */
-    mock_compositor_t c;
-    memset(&c, 0, sizeof(c));
-    c.strip_ordered_in = 1;
-    c.strip_icons_rendered = 1;
-
-    /* Pre-fix lock ordered the strip window out and dropped its icon backing. */
-    c.strip_ordered_in = 0;
-    c.strip_icons_rendered = 0;
-
-    /* Pre-fix unlock ordered the strip above before rendering icons. */
-    cb_order_above(&c);
-    cb_render(&c);
-    CHECK(c.bare_clock_flash_seen == 1,
-          "pre-fix order-before-render bug must be detected as a bare-clock flash");
-}
-
-/*
- * Production-mirroring lock-guarded handlers matching SystemUIServer.m:
- *   sui_open_popover / sui_open_or_scrub_menu / sui_open_submenu /
- *   HID pointer click / HID Escape / IPC activate_menu_row.
- */
-typedef struct {
-    sui_lock_state_t lock;
-    int popover_kind;
-    int menu_open;
-    int submenu_open;
-    int last_activated_row;
-    int pointer_clicks;
-    int escape_dismisses;
-} sui_handler_harness_t;
-
-static int harness_open_popover(sui_handler_harness_t *h, int kind) {
-    if (!sui_lock_input_allowed(&h->lock))
-        return -1;
-    h->popover_kind = kind;
-    return 0;
-}
-
-static int harness_open_or_scrub_menu(sui_handler_harness_t *h, int item_idx) {
-    if (!sui_lock_input_allowed(&h->lock))
-        return -1;
-    h->menu_open = item_idx;
-    return 0;
-}
-
-static int harness_open_submenu(sui_handler_harness_t *h, int sub_idx) {
-    if (!sui_lock_input_allowed(&h->lock))
-        return -1;
-    h->submenu_open = sub_idx;
-    return 0;
-}
-
-static int harness_hid_pointer_click(sui_handler_harness_t *h) {
-    if (!sui_lock_input_allowed(&h->lock))
-        return -1;
-    h->pointer_clicks++;
-    return 0;
-}
-
-static int harness_hid_escape(sui_handler_harness_t *h) {
-    if (!sui_lock_input_allowed(&h->lock))
-        return -1;
-    h->popover_kind = 0;
-    h->menu_open = 0;
-    h->submenu_open = 0;
-    h->escape_dismisses++;
-    return 0;
-}
-
-static int harness_ipc_activate_row(sui_handler_harness_t *h, int row) {
-    if (!sui_lock_input_allowed(&h->lock))
-        return -1;
-    h->last_activated_row = row;
-    return 0;
-}
-
-static void harness_dismiss_cb(void *ctx) {
-    sui_handler_harness_t *h = (sui_handler_harness_t *)ctx;
-    h->popover_kind = 0;
-    h->menu_open = 0;
-    h->submenu_open = 0;
-}
-
-static void test_input_suppression_while_locked(void) {
-    sui_handler_harness_t h;
-    memset(&h, 0, sizeof(h));
-    sui_lock_state_init(&h.lock, 1);
-
-    sui_lock_ops_t ops;
-    memset(&ops, 0, sizeof(ops));
-    ops.dismiss_overlays = harness_dismiss_cb;
-
-    /* Unlocked baseline: every handler must succeed and mutate state. */
-    CHECK(harness_open_popover(&h, 2) == 0 && h.popover_kind == 2,
-          "unlocked open_popover must succeed");
-    CHECK(harness_open_or_scrub_menu(&h, 3) == 0 && h.menu_open == 3,
-          "unlocked open_or_scrub_menu must succeed");
-    CHECK(harness_open_submenu(&h, 1) == 0 && h.submenu_open == 1,
-          "unlocked open_submenu must succeed");
-    CHECK(harness_hid_pointer_click(&h) == 0 && h.pointer_clicks == 1,
-          "unlocked HID pointer click must succeed");
-    CHECK(harness_ipc_activate_row(&h, 7) == 0 && h.last_activated_row == 7,
-          "unlocked IPC activate_row must succeed");
-
-    /* Lock screen: overlays must dismiss and all 6 handlers must reject input. */
-    CHECK(sui_lock_transition(&h.lock, 1, &ops, &h) == 1, "lock transition must succeed");
-    CHECK(h.popover_kind == 0 && h.menu_open == 0 && h.submenu_open == 0,
-          "lock must dismiss active popover, menu, and submenu");
-
-    CHECK(harness_open_popover(&h, 4) == -1 && h.popover_kind == 0,
-          "locked open_popover must be rejected");
-    CHECK(harness_open_or_scrub_menu(&h, 5) == -1 && h.menu_open == 0,
-          "locked open_or_scrub_menu must be rejected");
-    CHECK(harness_open_submenu(&h, 2) == -1 && h.submenu_open == 0,
-          "locked open_submenu must be rejected");
-    CHECK(harness_hid_pointer_click(&h) == -1 && h.pointer_clicks == 1,
-          "locked HID pointer click must be rejected");
-    CHECK(harness_hid_escape(&h) == -1 && h.escape_dismisses == 0,
-          "locked HID Escape must be rejected");
-    CHECK(harness_ipc_activate_row(&h, 9) == -1 && h.last_activated_row == 7,
-          "locked IPC activate_row must be rejected");
-
-    /* Unlock: handlers must resume accepting input cleanly. */
-    CHECK(sui_lock_transition(&h.lock, 0, &ops, &h) == 1, "unlock transition must succeed");
-    CHECK(harness_open_popover(&h, 1) == 0 && h.popover_kind == 1,
-          "post-unlock open_popover must work");
-    CHECK(harness_hid_escape(&h) == 0 && h.popover_kind == 0 && h.escape_dismisses == 1,
-          "post-unlock HID Escape must dismiss popover");
-}
-
-/*
- * Status-strip pixel verifier using include/eden/HarmonyMetrics.h geometry.
- * Returns a bitmask of missing slots (0 means all 4 slots rendered foreground ink).
- */
-typedef struct {
+typedef struct FakeSurface {
     int width;
     int height;
-    uint8_t *rgb; /* width * height * 3 */
-} rgb_surface_t;
+    size_t bpr;
+    uint8_t *pixels;
+} FakeSurface;
 
-static void fill_rect(rgb_surface_t *s, int x0, int y0, int w, int h, uint8_t r, uint8_t g,
-                      uint8_t b) {
-    for (int y = y0; y < y0 + h; y++) {
-        if (y < 0 || y >= s->height)
-            continue;
-        for (int x = x0; x < x0 + w; x++) {
-            if (x < 0 || x >= s->width)
-                continue;
-            size_t idx = ((size_t)y * (size_t)s->width + (size_t)x) * 3u;
-            s->rgb[idx + 0] = r;
-            s->rgb[idx + 1] = g;
-            s->rgb[idx + 2] = b;
+typedef struct FakeWindowBackend {
+    uint32_t nextWid;
+    int visible;
+    int flushCount;
+    int orderInCount;
+    int orderOutCount;
+    int eventSeq;
+    int lastFlushSeq;
+    int lastOrderInSeq;
+    FakeSurface *attached;
+} FakeWindowBackend;
+
+static bool fw_create_window(void *ctx, int32_t x, int32_t y, int32_t w, int32_t h, int32_t level,
+                             bool opaque, uint32_t *outWid) {
+    FakeWindowBackend *b = (FakeWindowBackend *)ctx;
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)level;
+    (void)opaque;
+    if (outWid)
+        *outWid = ++b->nextWid;
+    return true;
+}
+
+static void fw_release_window(void *ctx, uint32_t wid) {
+    FakeWindowBackend *b = (FakeWindowBackend *)ctx;
+    (void)wid;
+    b->visible = 0;
+}
+
+static bool fw_set_shape(void *ctx, uint32_t wid, int32_t x, int32_t y, int32_t w, int32_t h) {
+    (void)ctx;
+    (void)wid;
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    return true;
+}
+
+static bool fw_set_level(void *ctx, uint32_t wid, int32_t level) {
+    (void)ctx;
+    (void)wid;
+    (void)level;
+    return true;
+}
+
+static bool fw_order(void *ctx, uint32_t wid, bool visible) {
+    FakeWindowBackend *b = (FakeWindowBackend *)ctx;
+    (void)wid;
+    b->visible = visible ? 1 : 0;
+    if (visible) {
+        b->orderInCount++;
+        b->lastOrderInSeq = ++b->eventSeq;
+    } else {
+        b->orderOutCount++;
+    }
+    return true;
+}
+
+static bool fw_set_surface(void *ctx, uint32_t wid, void *surface) {
+    FakeWindowBackend *b = (FakeWindowBackend *)ctx;
+    (void)wid;
+    b->attached = (FakeSurface *)surface;
+    return true;
+}
+
+static bool fw_flush(void *ctx, uint32_t wid, int32_t wPx, int32_t hPx) {
+    FakeWindowBackend *b = (FakeWindowBackend *)ctx;
+    (void)wid;
+    (void)wPx;
+    (void)hPx;
+    b->flushCount++;
+    b->lastFlushSeq = ++b->eventSeq;
+    return true;
+}
+
+static bool fw_set_material(void *ctx, uint32_t wid, int32_t material, int32_t appearance,
+                            float blurRadiusPx, float cornerRadiusPx, float tintOpacity) {
+    (void)ctx;
+    (void)wid;
+    (void)material;
+    (void)appearance;
+    (void)blurRadiusPx;
+    (void)cornerRadiusPx;
+    (void)tintOpacity;
+    return true;
+}
+
+static bool fw_set_shadow(void *ctx, uint32_t wid, double stdDevPx, double density,
+                          int32_t offsetXPx, int32_t offsetYPx, int32_t flags) {
+    (void)ctx;
+    (void)wid;
+    (void)stdDevPx;
+    (void)density;
+    (void)offsetXPx;
+    (void)offsetYPx;
+    (void)flags;
+    return true;
+}
+
+static bool fw_create_surface(void *ctx, int32_t wPx, int32_t hPx, void **outSurfaceHandle,
+                              size_t *outBpr) {
+    (void)ctx;
+    if (!outSurfaceHandle)
+        return false;
+    FakeSurface *s = (FakeSurface *)calloc(1u, sizeof(FakeSurface));
+    assert(s != NULL);
+    s->width = wPx;
+    s->height = hPx;
+    s->bpr = (size_t)wPx * 4u + 16u;
+    s->pixels = (uint8_t *)calloc(s->bpr * (size_t)hPx, 1u);
+    assert(s->pixels != NULL);
+    *outSurfaceHandle = s;
+    if (outBpr)
+        *outBpr = s->bpr;
+    return true;
+}
+
+static void fw_release_surface(void *ctx, void *surface) {
+    FakeWindowBackend *b = (FakeWindowBackend *)ctx;
+    FakeSurface *s = (FakeSurface *)surface;
+    if (!s)
+        return;
+    if (b->attached == s)
+        b->attached = NULL;
+    free(s->pixels);
+    free(s);
+}
+
+static void *fw_lock_surface(void *ctx, void *surface) {
+    (void)ctx;
+    FakeSurface *s = (FakeSurface *)surface;
+    return s ? s->pixels : NULL;
+}
+
+static void fw_unlock_surface(void *ctx, void *surface) {
+    (void)ctx;
+    (void)surface;
+}
+
+static size_t fw_get_alloc_size(void *ctx, void *surface) {
+    (void)ctx;
+    FakeSurface *s = (FakeSurface *)surface;
+    return s ? s->bpr * (size_t)s->height : 0u;
+}
+
+static HSUISurfaceWindowOps make_fake_ops(FakeWindowBackend *b) {
+    HSUISurfaceWindowOps ops;
+    memset(&ops, 0, sizeof(ops));
+    ops.ctx = b;
+    ops.createWindow = fw_create_window;
+    ops.releaseWindow = fw_release_window;
+    ops.setWindowShape = fw_set_shape;
+    ops.setWindowLevel = fw_set_level;
+    ops.orderWindow = fw_order;
+    ops.setWindowSurface = fw_set_surface;
+    ops.flushWindow = fw_flush;
+    ops.setBackdropMaterial = fw_set_material;
+    ops.setShadowAndRim = fw_set_shadow;
+    ops.createSurface = fw_create_surface;
+    ops.releaseSurface = fw_release_surface;
+    ops.lockSurface = fw_lock_surface;
+    ops.unlockSurface = fw_unlock_surface;
+    ops.getSurfaceAllocSize = fw_get_alloc_size;
+    return ops;
+}
+
+static int count_ink_pixels(const FakeSurface *surf, HSUIRectPt rectPt, double scale) {
+    assert(surf != NULL && surf->pixels != NULL);
+    int x0 = (int)floor(rectPt.x * scale);
+    int y0 = (int)floor(rectPt.y * scale);
+    int x1 = (int)ceil((rectPt.x + rectPt.width) * scale);
+    int y1 = (int)ceil((rectPt.y + rectPt.height) * scale);
+    if (x0 < 0)
+        x0 = 0;
+    if (y0 < 0)
+        y0 = 0;
+    if (x1 > surf->width)
+        x1 = surf->width;
+    if (y1 > surf->height)
+        y1 = surf->height;
+    int ink = 0;
+    for (int y = y0; y < y1; y++) {
+        const uint8_t *row = surf->pixels + (size_t)y * surf->bpr;
+        for (int x = x0; x < x1; x++) {
+            uint8_t a = row[x * 4 + 3];
+            if (a >= 32)
+                ink++;
+        }
+    }
+    return ink;
+}
+
+static void clear_rect_alpha(FakeSurface *surf, HSUIRectPt rectPt, double scale) {
+    assert(surf != NULL && surf->pixels != NULL);
+    int x0 = (int)floor(rectPt.x * scale);
+    int y0 = (int)floor(rectPt.y * scale);
+    int x1 = (int)ceil((rectPt.x + rectPt.width) * scale);
+    int y1 = (int)ceil((rectPt.y + rectPt.height) * scale);
+    if (x0 < 0)
+        x0 = 0;
+    if (y0 < 0)
+        y0 = 0;
+    if (x1 > surf->width)
+        x1 = surf->width;
+    if (y1 > surf->height)
+        y1 = surf->height;
+    for (int y = y0; y < y1; y++) {
+        uint8_t *row = surf->pixels + (size_t)y * surf->bpr;
+        for (int x = x0; x < x1; x++) {
+            row[x * 4 + 0] = 0;
+            row[x * 4 + 1] = 0;
+            row[x * 4 + 2] = 0;
+            row[x * 4 + 3] = 0;
         }
     }
 }
 
-static int count_ink_pixels(const rgb_surface_t *s, int x0, int y0, int w, int h, uint8_t bg_r,
-                            uint8_t bg_g, uint8_t bg_b, int threshold) {
-    int count = 0;
-    for (int y = y0; y < y0 + h; y++) {
-        if (y < 0 || y >= s->height)
-            continue;
-        for (int x = x0; x < x0 + w; x++) {
-            if (x < 0 || x >= s->width)
-                continue;
-            size_t idx = ((size_t)y * (size_t)s->width + (size_t)x) * 3u;
-            int dr = abs((int)s->rgb[idx + 0] - (int)bg_r);
-            int dg = abs((int)s->rgb[idx + 1] - (int)bg_g);
-            int db = abs((int)s->rgb[idx + 2] - (int)bg_b);
-            if (dr + dg + db >= threshold)
-                count++;
-        }
-    }
-    return count;
+static bool verify_all_four_regions_have_ink(const FakeSurface *surf,
+                                             const SUIStatusStripLayout *lay, double scale) {
+    int soundInk = count_ink_pixels(surf, lay->soundRect, scale);
+    int wifiInk = count_ink_pixels(surf, lay->wifiRect, scale);
+    int appInk = count_ink_pixels(surf, lay->appearanceRect, scale);
+    int clockInk = count_ink_pixels(surf, lay->clockRect, scale);
+    return (soundInk >= 12 && wifiInk >= 12 && appInk >= 12 && clockInk >= 12);
 }
 
-static uint32_t verify_strip_pixels(const rgb_surface_t *s, double scale) {
-    double sc = hm_clamp_scale(scale);
-    int bar_h_px = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT, sc);
-    int strip_x_px = s->width - hm_pt_to_px((double)SUI_TEST_STRIP_W_PT, sc);
-    int min_ink = (int)(12.0 * sc * sc);
+static void test_lock_unlock_lifecycle_and_pixels(const HSUITheme *lightTheme,
+                                                  const HSUITheme *darkTheme) {
+    FakeWindowBackend fwb;
+    memset(&fwb, 0, sizeof(fwb));
+    HSUISurfaceWindowOps ops = make_fake_ops(&fwb);
 
-    /* Sample background color from empty menubar area to the left of the strip. */
-    int bg_x = strip_x_px > 4 ? strip_x_px - 4 : 0;
-    int bg_y = bar_h_px / 2;
-    size_t bg_idx = ((size_t)bg_y * (size_t)s->width + (size_t)bg_x) * 3u;
-    uint8_t bg_r = s->rgb[bg_idx + 0];
-    uint8_t bg_g = s->rgb[bg_idx + 1];
-    uint8_t bg_b = s->rgb[bg_idx + 2];
+    SUIStatusStripConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.displayWidthPt = 1280.0;
+    cfg.heightPt = 26.0;
+    cfg.backingScale = 2.0;
+    cfg.windowLevel = 26;
+    cfg.initialTheme = lightTheme;
+    cfg.windowOps = &ops;
 
-    /* Right-to-left slot geometry matching SystemUIServer.m */
-    int rx_pt = SUI_TEST_STRIP_W_PT - SUI_TEST_RIGHT_PAD_PT;
-    int clock_x_pt = rx_pt - SUI_TEST_CLOCK_W_PT;
-    rx_pt = clock_x_pt - SUI_TEST_SLOT_GAP_PT;
+    SUIStatusStrip *strip = SUIStatusStripCreate(&cfg);
+    assert(strip != NULL);
+    assert(fwb.visible == 1);
+    assert(fwb.orderOutCount == 0);
+    assert(!SUIStatusStripIsLocked(strip));
 
-    int appear_x_pt = rx_pt - SUI_TEST_ICON_W_PT;
-    rx_pt = appear_x_pt - SUI_TEST_SLOT_GAP_PT;
+    SUIStatusStripClientItem client;
+    memset(&client, 0, sizeof(client));
+    client.itemId = 42;
+    client.visible = true;
+    snprintf(client.title, sizeof(client.title), "VPN");
 
-    int wifi_x_pt = rx_pt - SUI_TEST_ICON_W_PT;
-    rx_pt = wifi_x_pt - SUI_TEST_SLOT_GAP_PT;
+    SUIStatusStripSnapshot activeSnap;
+    memset(&activeSnap, 0, sizeof(activeSnap));
+    activeSnap.clockText = "Mon 09:41 AM";
+    activeSnap.darkMode = false;
+    activeSnap.wifiUp = true;
+    activeSnap.netUp = true;
+    activeSnap.audioVolume = 0.75f;
+    activeSnap.audioMuted = false;
+    activeSnap.activePopover = SUI_POPOVER_SOUND;
+    activeSnap.hoverBuiltin = SUI_POPOVER_NETWORK;
+    activeSnap.hoverItemId = 42;
+    activeSnap.clientItems = &client;
+    activeSnap.clientItemCount = 1u;
 
-    int sound_x_pt = rx_pt - SUI_TEST_ICON_W_PT;
+    assert(SUIStatusStripRender(strip, &activeSnap));
+    assert(fwb.flushCount == 1);
 
-    const struct {
-        uint32_t bit;
-        int x_pt;
-        int w_pt;
-    } slots[4] = {
-        {SLOT_MASK_SOUND, sound_x_pt, SUI_TEST_ICON_W_PT},
-        {SLOT_MASK_WIFI, wifi_x_pt, SUI_TEST_ICON_W_PT},
-        {SLOT_MASK_APPEARANCE, appear_x_pt, SUI_TEST_ICON_W_PT},
-        {SLOT_MASK_CLOCK, clock_x_pt, SUI_TEST_CLOCK_W_PT},
-    };
+    SUIStatusStripLayout lay = SUIStatusStripGetLayout(strip);
+    /* Unlocked hit-testing must hit all 4 built-ins and the third-party item. */
+    SUIStatusStripHitResult hSound = SUIStatusStripHitTest(
+        strip, lay.originXPt + lay.soundRect.x + lay.soundRect.width * 0.5, 13.0);
+    assert(hSound.kind == SUI_STRIP_HIT_BUILTIN && hSound.builtinPopover == SUI_POPOVER_SOUND);
+    SUIStatusStripHitResult hClient = SUIStatusStripHitTest(
+        strip, lay.originXPt + lay.clientRects[0].x + lay.clientRects[0].width * 0.5, 13.0);
+    assert(hClient.kind == SUI_STRIP_HIT_CLIENT_ITEM && hClient.clientItemId == 42u);
 
-    uint32_t missing = 0;
-    for (int i = 0; i < 4; i++) {
-        int sx = strip_x_px + hm_pt_to_px((double)slots[i].x_pt, sc);
-        int sw = hm_pt_to_px((double)slots[i].w_pt, sc);
-        int ink = count_ink_pixels(s, sx, 0, sw, bar_h_px, bg_r, bg_g, bg_b, 48);
-        if (ink < min_ink)
-            missing |= slots[i].bit;
-    }
-    return missing;
-}
+    /* 1. Lock transition: MUST keep strip ordered-in (never order out!) and flush a clean strip. */
+    int flushesBeforeLock = fwb.flushCount;
+    SUIStatusStripSetLocked(strip, true, &activeSnap);
+    assert(SUIStatusStripIsLocked(strip));
+    assert(fwb.visible == 1);
+    assert(fwb.orderOutCount == 0);
+    assert(fwb.flushCount == flushesBeforeLock + 1);
 
-static void draw_synthetic_strip(rgb_surface_t *s, double scale, int dark, uint32_t present_mask) {
-    double sc = hm_clamp_scale(scale);
-    int bar_h_px = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT, sc);
-    int strip_x_px = s->width - hm_pt_to_px((double)SUI_TEST_STRIP_W_PT, sc);
-    uint8_t bg_r = dark ? 28 : 238;
-    uint8_t bg_g = dark ? 30 : 240;
-    uint8_t bg_b = dark ? 36 : 244;
-    uint8_t fg_r = dark ? 242 : 24;
-    uint8_t fg_g = dark ? 244 : 26;
-    uint8_t fg_b = dark ? 248 : 30;
+    /* Idempotent repeat lock must not flush or reorder. */
+    SUIStatusStripSetLocked(strip, true, &activeSnap);
+    assert(fwb.flushCount == flushesBeforeLock + 1);
+    assert(fwb.orderOutCount == 0);
 
-    fill_rect(s, 0, 0, s->width, s->height, bg_r, bg_g, bg_b);
+    /* 2. While locked: input hit-tests are blocked and renders do not flush pixels. */
+    assert(SUIStatusStripHitTest(strip, lay.originXPt + lay.soundRect.x + 10.0, 13.0).kind ==
+           SUI_STRIP_HIT_NONE);
+    assert(SUIStatusStripHitTest(strip, lay.originXPt + lay.clockRect.x + 10.0, 13.0).kind ==
+           SUI_STRIP_HIT_NONE);
+    assert(SUIStatusStripHitTest(strip, lay.originXPt + lay.clientRects[0].x + 5.0, 13.0).kind ==
+           SUI_STRIP_HIT_NONE);
 
-    int rx_pt = SUI_TEST_STRIP_W_PT - SUI_TEST_RIGHT_PAD_PT;
-    int clock_x_pt = rx_pt - SUI_TEST_CLOCK_W_PT;
-    rx_pt = clock_x_pt - SUI_TEST_SLOT_GAP_PT;
-    int appear_x_pt = rx_pt - SUI_TEST_ICON_W_PT;
-    rx_pt = appear_x_pt - SUI_TEST_SLOT_GAP_PT;
-    int wifi_x_pt = rx_pt - SUI_TEST_ICON_W_PT;
-    rx_pt = wifi_x_pt - SUI_TEST_SLOT_GAP_PT;
-    int sound_x_pt = rx_pt - SUI_TEST_ICON_W_PT;
+    int flushesWhileLocked = fwb.flushCount;
+    assert(SUIStatusStripApplyTheme(strip, darkTheme));
+    SUIStatusStripSnapshot lockedSnap = activeSnap;
+    lockedSnap.darkMode = true;
+    lockedSnap.activePopover = SUI_POPOVER_NONE;
+    lockedSnap.hoverBuiltin = 0;
+    lockedSnap.hoverItemId = 0;
+    assert(SUIStatusStripRender(strip, &lockedSnap));
+    assert(fwb.flushCount == flushesWhileLocked);
 
-    const struct {
-        uint32_t bit;
-        int x_pt;
-        int w_pt;
-    } slots[4] = {
-        {SLOT_MASK_SOUND, sound_x_pt, SUI_TEST_ICON_W_PT},
-        {SLOT_MASK_WIFI, wifi_x_pt, SUI_TEST_ICON_W_PT},
-        {SLOT_MASK_APPEARANCE, appear_x_pt, SUI_TEST_ICON_W_PT},
-        {SLOT_MASK_CLOCK, clock_x_pt, SUI_TEST_CLOCK_W_PT},
-    };
+    /* 3. Unlock transition: MUST render fresh pixels BEFORE ordering above. */
+    int orderInBeforeUnlock = fwb.orderInCount;
+    SUIStatusStripSetLocked(strip, false, &lockedSnap);
+    assert(!SUIStatusStripIsLocked(strip));
+    assert(fwb.visible == 1);
+    assert(fwb.orderOutCount == 0);
+    assert(fwb.flushCount == flushesWhileLocked + 1);
+    assert(fwb.orderInCount == orderInBeforeUnlock + 1);
+    assert(fwb.lastFlushSeq < fwb.lastOrderInSeq);
 
-    int pad_y = bar_h_px / 4;
-    int glyph_h = bar_h_px - 2 * pad_y;
-    for (int i = 0; i < 4; i++) {
-        if (!(present_mask & slots[i].bit))
-            continue;
-        int sx = strip_x_px + hm_pt_to_px((double)slots[i].x_pt + 6.0, sc);
-        int sw = hm_pt_to_px((double)slots[i].w_pt - 12.0, sc);
-        fill_rect(s, sx, pad_y, sw, glyph_h, fg_r, fg_g, fg_b);
-    }
-}
+    /* Idempotent repeat unlock must not flush or reorder again. */
+    SUIStatusStripSetLocked(strip, false, &lockedSnap);
+    assert(fwb.flushCount == flushesWhileLocked + 1);
+    assert(fwb.orderInCount == orderInBeforeUnlock + 1);
 
-static void test_strip_pixel_verification_positive_and_negative(void) {
-    const double scales[2] = {1.0, 2.0};
-    for (int si = 0; si < 2; si++) {
-        double sc = scales[si];
-        rgb_surface_t s;
-        s.width = hm_pt_to_px(1280.0, sc);
-        s.height = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 8.0, sc);
-        s.rgb = (uint8_t *)calloc((size_t)s.width * (size_t)s.height * 3u, 1u);
-        CHECK(s.rgb != NULL, "surface allocation must succeed");
-        if (!s.rgb)
-            continue;
+    /* Hit-testing restored across all 4 built-ins after unlock. */
+    lay = SUIStatusStripGetLayout(strip);
+    assert(
+        SUIStatusStripHitTest(strip, lay.originXPt + lay.soundRect.x + 10.0, 13.0).builtinPopover ==
+        SUI_POPOVER_SOUND);
+    assert(
+        SUIStatusStripHitTest(strip, lay.originXPt + lay.wifiRect.x + 10.0, 13.0).builtinPopover ==
+        SUI_POPOVER_NETWORK);
+    assert(SUIStatusStripHitTest(strip, lay.originXPt + lay.appearanceRect.x + 10.0, 13.0)
+               .builtinPopover == SUI_POPOVER_APPEARANCE);
+    assert(
+        SUIStatusStripHitTest(strip, lay.originXPt + lay.clockRect.x + 10.0, 13.0).builtinPopover ==
+        SUI_POPOVER_CLOCK);
 
-        uint32_t all_slots =
-            SLOT_MASK_SOUND | SLOT_MASK_WIFI | SLOT_MASK_APPEARANCE | SLOT_MASK_CLOCK;
+    /* 4. Post-unlock rendered framebuffer MUST have ink in all 4 regions (positive proof). */
+    assert(fwb.attached != NULL);
+    assert(verify_all_four_regions_have_ink(fwb.attached, &lay, 2.0));
 
-        /* Positive: full strip in Light and Dark modes must pass with 0 missing slots. */
-        draw_synthetic_strip(&s, sc, 0, all_slots);
-        CHECK(verify_strip_pixels(&s, sc) == 0u,
-              "full Light status strip must pass pixel verification");
+    /* 5. Negative proof (pre-fix P2-LIVE-29 bare-clock regression): clearing
+     * Sound/Wi-Fi/Appearance icons while leaving Clock MUST fail the check. */
+    clear_rect_alpha(fwb.attached, lay.soundRect, 2.0);
+    clear_rect_alpha(fwb.attached, lay.wifiRect, 2.0);
+    clear_rect_alpha(fwb.attached, lay.appearanceRect, 2.0);
+    assert(count_ink_pixels(fwb.attached, lay.clockRect, 2.0) >= 12);
+    assert(!verify_all_four_regions_have_ink(fwb.attached, &lay, 2.0));
 
-        draw_synthetic_strip(&s, sc, 1, all_slots);
-        CHECK(verify_strip_pixels(&s, sc) == 0u,
-              "full Dark status strip must pass pixel verification");
-
-        /* Negative: bare-clock-only strip MUST fail and report Sound+Wi-Fi+Appearance missing. */
-        draw_synthetic_strip(&s, sc, 1, SLOT_MASK_CLOCK);
-        uint32_t missing = verify_strip_pixels(&s, sc);
-        uint32_t expected_missing = SLOT_MASK_SOUND | SLOT_MASK_WIFI | SLOT_MASK_APPEARANCE;
-        CHECK(missing == expected_missing,
-              "bare-clock-only strip must fail and flag Sound, Wi-Fi, and Appearance missing");
-
-        free(s.rgb);
-    }
+    SUIStatusStripDestroy(strip);
+    printf("PASS: test_lock_unlock_lifecycle_and_pixels\n");
 }
 
 int main(void) {
-    test_lock_keeps_strip_ordered_and_unlock_renders_before_order_above();
-    test_prefix_buggy_sequence_triggers_bare_clock_flash();
-    test_input_suppression_while_locked();
-    test_strip_pixel_verification_positive_and_negative();
+    HSUITheme lightTheme, darkTheme;
+    memset(&lightTheme, 0, sizeof(lightTheme));
+    memset(&darkTheme, 0, sizeof(darkTheme));
+    assert(HSUIThemeLoadFor(CUIHarmonyThemeFamilyModern, CUIHarmonyAppearanceLight,
+                            CUIHarmonyAccentTeal, false, false, &lightTheme));
+    assert(HSUIThemeLoadFor(CUIHarmonyThemeFamilyModern, CUIHarmonyAppearanceDark,
+                            CUIHarmonyAccentTeal, false, false, &darkTheme));
 
-    if (g_failures != 0) {
-        fprintf(stderr, "p2_live29_unlock_strip_test: %d failure(s)\n", g_failures);
-        return 1;
-    }
-    printf("PASS: p2_live29_unlock_strip_test (4/4 test suites passed)\n");
+    test_lock_unlock_lifecycle_and_pixels(&lightTheme, &darkTheme);
+
+    printf("P2-LIVE-29 unlock-strip unit tests: ALL PASS\n");
     return 0;
 }

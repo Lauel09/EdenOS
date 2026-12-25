@@ -135,7 +135,7 @@ fn build_dylib_cmd(cmd: u32, timestamp: u32, cur_ver: u32, compat_ver: u32, name
     nb := []u8(name)
     raw_len := math.sat_add(24, math.sat_add(nb.len, 1))
     cmdsize := align8(raw_len)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(cmdsize)
     push_u32_le(mut out, cmd)
     mut csz := 0
@@ -161,7 +161,7 @@ fn build_rpath_cmd(rpath: string) -> [..]u8 {
     rb := []u8(rpath)
     raw_len := math.sat_add(12, math.sat_add(rb.len, 1))
     cmdsize := align8(raw_len)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(cmdsize)
     push_u32_le(mut out, LC_RPATH)
     mut csz := 0
@@ -236,7 +236,7 @@ fn report_rpath_ops(existing_rpaths: []string, opts: Options, path: string, arch
 }
 
 fn transform_cmds(cmds: [][..]u8, opts: Options) -> [..][..]u8 {
-    mut new_cmds := list()
+    mut new_cmds := [..][..]u8{}
     for ci in 0..cmds.len {
         cbytes := cmds[ci]
         if cbytes.len < 8 {
@@ -322,7 +322,7 @@ fn apply_new_cmds(data: []u8, new_cmds: [][..]u8, first_sec_off: int, end_cmds: 
     if new_cmds.len > 0x7FFFFFFF || new_sizeofcmds > 0x7FFFFFFF {
         return Err("load command table overflow")
     }
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(data.len)
     for i in 0..data.len {
         out.push(data[i])
@@ -465,8 +465,8 @@ fn rewrite_thin_macho(data: []u8, opts: Options, path: string, fat: bool) -> Res
         return Err(.Reported)
     }
     mut first_sec_off := data.len
-    mut existing_rpaths := list()
-    mut cmds := list()
+    mut existing_rpaths := [..]string{}
+    mut cmds := [..][..]u8{}
     mut codesig_off := -1
     mut codesig_size := 0
     mut pos := 32
@@ -504,7 +504,7 @@ fn rewrite_thin_macho(data: []u8, opts: Options, path: string, fat: bool) -> Res
             codesig_off = int(read_u32_le(data, math.sat_add(pos, 8)))
             codesig_size = int(read_u32_le(data, math.sat_add(pos, 12)))
         }
-        mut raw := list()
+        mut raw := [..]u8{}
         raw.reserve(cmdsize)
         for k in pos..cmd_end {
             if k >= 0 && k < data.len {
@@ -532,7 +532,7 @@ fn rewrite_file(data: []u8, opts: Options) -> Result[RewriteResult, IntError] {
         if nfat <= 0 || nfat > 64 {
             return Err(.Reported)
         }
-        mut out := list()
+        mut out := [..]u8{}
         out.reserve(data.len)
         for i in 0..data.len {
             out.push(data[i])
@@ -596,10 +596,10 @@ fn run(argv: []string) -> Result[int in 0..=255, IntError] {
     mut opts := Options{
         exe: argv[0].clone(),
         new_id: None,
-        changes: list(),
-        add_rpaths: list(),
-        del_rpaths: list(),
-        rpath_changes: list(),
+        changes: [..]ChangePair{},
+        add_rpaths: [..]string{},
+        del_rpaths: [..]string{},
+        rpath_changes: [..]ChangePair{},
         input_path: "",
     }
     mut id_seen := false

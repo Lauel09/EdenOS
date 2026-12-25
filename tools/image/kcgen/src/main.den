@@ -123,9 +123,9 @@ fn parse_int_base0(s: string) -> Option[int] {
 }
 
 fn default_args() -> Args {
-    return Args{kernel: "", out: "", kexts: list(),
-        kext_dirs: list(), library_kexts: list(),
-        format: "coalesced", page_size: PAGE, exports: list(),
+    return Args{kernel: "", out: "", kexts: [..]string{},
+        kext_dirs: [..]string{}, library_kexts: [..]string{},
+        format: "coalesced", page_size: PAGE, exports: [..]string{},
         check: false, allow: false, manifest: "", help: false}
 }
 
@@ -272,7 +272,7 @@ fn write_manifest(path: string, kexts: []Kext, order: []int, fmt: string, has_la
     for ui in 0..unresolved.len {
         _ := w.write_key(unresolved[ui].id)
         _ := w.begin_array()
-        mut names := list()
+        mut names := [..]string{}
         for n in unresolved[ui].names {
             names.push(n.clone())
         }
@@ -318,7 +318,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         print_help()
         return 0
     }
-    mut real_paths := list()
+    mut real_paths := [..]string{}
     for p in args.kexts {
         if !is_library_bundle(p) {
             real_paths.push(p.clone())
@@ -330,7 +330,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         eprint("kcgen.py: error: no kext bundles given (--kext/--kext-dir)")
         return 2
     }
-    mut lib_explicit := list()
+    mut lib_explicit := [..]string{}
     for p in args.library_kexts {
         lib_explicit.push(p.clone())
     }
@@ -339,7 +339,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
             lib_explicit.push(p.clone())
         }
     }
-    mut library_paths := list()
+    mut library_paths := [..]string{}
     if args.kernel.len > 0 {
         library_paths = discover_library_bundles(lib_explicit, args.kext_dirs, args.kernel.clone())
     } else {
@@ -357,7 +357,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
         }
         print("CHECK PASS: {res.order.len} kexts, all undefined symbols resolve; {res.lib_selected.len} library kexts satisfied")
         if args.manifest.len > 0 {
-            mut empty_va := list()
+            mut empty_va := [..]u64{}
             write_manifest(args.manifest, res.kexts, res.order, args.format,
                 false, empty_va, "", res.libraries, res.lib_selected,
                 res.bad)?

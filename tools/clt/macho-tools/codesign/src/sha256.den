@@ -100,7 +100,7 @@ fn w_put(mut w: [..]w32, idx: int, v: w32) {
 }
 
 fn compress_block(msg: []u8, blk_off: int, mut h: [..]w32) {
-    mut w := list()
+    mut w := [..]w32{}
     w.reserve(64)
     for _ in 0..64 {
         w.push(0)
@@ -155,7 +155,7 @@ fn compress_block(msg: []u8, blk_off: int, mut h: [..]w32) {
 }
 
 pub fn sha256(data: []u8) -> [..]u8 {
-    mut msg := list()
+    mut msg := [..]u8{}
     msg.reserve(math.sat_add(data.len, 72))
     for i in 0..data.len {
         msg.push(data[i])
@@ -177,8 +177,8 @@ pub fn sha256(data: []u8) -> [..]u8 {
     msg.push(u8((bitlen >> 8) & u64(0xFF)))
     msg.push(u8(bitlen & u64(0xFF)))
 
-    mut h := list(
-        w32(0x6A09E667),
+    mut h := [..]w32{
+        0x6A09E667,
         0xBB67AE85,
         0x3C6EF372,
         0xA54FF53A,
@@ -186,12 +186,12 @@ pub fn sha256(data: []u8) -> [..]u8 {
         0x9B05688C,
         0x1F83D9AB,
         0x5BE0CD19,
-    )
+    }
     nblocks := msg.len / 64
     for blk in 0..nblocks {
         compress_block(msg, math.sat_mul(blk, 64), mut h)
     }
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(32)
     for i in 0..8 {
         v := w_get(h, i)

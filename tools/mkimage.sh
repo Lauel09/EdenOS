@@ -51,6 +51,7 @@ ARCH=${MKIMAGE_ARCH:-}
 FORMAT=iso
 HFS_ONLY=0
 REAL=0
+LOW_DISK_SIDECARS=0
 BOOT_ARGS=
 DTB=
 HFS_FREE_MB=64
@@ -95,6 +96,9 @@ Options:
   --size-mb N            .img size in MiB (default: computed, minimum 16)
   --hfs-free-mb N        free headroom for the HFS+ root in --format real
                          (default 64, what xnu-boot uses)
+  --low-disk-sidecars    with --format real, emit only <base>.hfs.img and
+                         <base>.esp.img (skip intermediate root.hfs and
+                         combined <base>.img to save disk space)
   --boot-args STRING     write STRING to /boot-args on the ESP (real only)
   --dtb FILE             stage FILE as \EFI\DTB on the ESP (real only; the arm64 loader reads it after config/fw_cfg FDT)
   --esp-root DIR         use DIR verbatim as the ESP tree instead of
@@ -142,6 +146,7 @@ while [ $# -gt 0 ]; do
         --format)          FORMAT=$2; shift ;;
         --size-mb)         SIZE_MB=$2; shift ;;
         --hfs-free-mb)     HFS_FREE_MB=$2; shift ;;
+        --low-disk-sidecars) LOW_DISK_SIDECARS=1 ;;
         --boot-args)       BOOT_ARGS=$2; shift ;;
         --dtb)             DTB=$2; shift ;;
         --esp-root)        ESP_ROOT=$2; shift ;;
@@ -201,15 +206,16 @@ case $ARCH in
     x86_64) EFI_LOADER_NAME=BOOTX64.EFI;  SYSROOT_ARCH=amd64 ;;
     *)      die "--arch must be arm64 or x86_64, got '$ARCH'" 2 ;;
 esac
-SYSROOT_FALLBACK="../../build/sysroot-${SYSROOT_ARCH}"
-if [ "$ARCH" = x86_64 ] && [ ! -d "$SCRIPT_DIR/$SYSROOT_FALLBACK" ] && [ -d "$SCRIPT_DIR/../../build/sysroot" ]; then
-    SYSROOT_FALLBACK="../../build/sysroot"
+BUILD_DIR_DEFAULT="${EDEN_BUILD_DIR:-$SCRIPT_DIR/../../build}"
+SYSROOT_FALLBACK="$BUILD_DIR_DEFAULT/sysroot-${SYSROOT_ARCH}"
+if [ "$ARCH" = x86_64 ] && [ ! -d "$SYSROOT_FALLBACK" ] && [ -d "$BUILD_DIR_DEFAULT/sysroot" ]; then
+    SYSROOT_FALLBACK="$BUILD_DIR_DEFAULT/sysroot"
 fi
 # `mkimage --arch arm64 --format real` with no --root packages the default
 # sysroot for the selected arch.
 if [ "$FORMAT" = real ] && [ -z "$MODE" ] && [ "$ARCH" = arm64 ]; then
     MODE=root
-    ROOT_DIR="$SCRIPT_DIR/$SYSROOT_FALLBACK"
+    ROOT_DIR="$SYSROOT_FALLBACK"
     [ -d "$ROOT_DIR" ] || die "no --root given and default ${ARCH} sysroot missing: $ROOT_DIR" 2
 fi
 
@@ -236,6 +242,9 @@ if [ "$FORMAT" = hfs ]; then
 fi
 if [ -n "$BOOT_ARGS$ESP_ROOT$DTB" ]; then
     [ "$REAL" = 1 ] || die "--boot-args/--esp-root/--dtb are only valid with --format real" 2
+fi
+if [ "$LOW_DISK_SIDECARS" = 1 ]; then
+    [ "$REAL" = 1 ] || die "--low-disk-sidecars is only valid with --format real" 2
 fi
 case $HFS_FREE_MB in ''|*[!0-9]*)
     die "--hfs-free-mb must be a whole number of MiB" 2 ;;
@@ -764,7 +773,13 @@ if [ "$DRY_RUN" = 1 ]; then
     printf '  format(s)      %s\n' "$FORMAT"
     if [ "$want_iso" = 1 ]; then printf '  iso            %s.iso  (backend: %s)\n' "$BASE" "$ISO_BACKEND"; fi
     if [ "$want_img" = 1 ]; then printf '  img            %s.img  (backend: %s)\n' "$BASE" "$IMG_BACKEND"; fi
-    if [ "$REAL" = 1 ]; then printf '  real           %s.img  (ESP 0x0B + Apple_HFS 0xAF)\n' "$BASE"; fi
+    if [ "$REAL" = 1 ]; then
+        if [ "$LOW_DISK_SIDECARS" = 1 ]; then
+            printf '  real           %s.hfs.img + %s.esp.img  (low-disk two-drive sidecars)\n' "$BASE" "$BASE"
+        else
+            printf '  real           %s.img  (ESP 0x0B + Apple_HFS 0xAF)\n' "$BASE"
+        fi
+    fi
     if [ "$HFS_ONLY" = 1 ]; then printf '  hfs            %s.img  (MBR-wrapped Apple_HFS root)\n' "$BASE"; fi
     printf '  boot image     %s\n' "${BOOT_IMAGE:-<none>}"
     [ -n "$EFI_IMAGE" ] && printf '  efi image      %s\n' "$EFI_IMAGE"
@@ -778,9 +793,11 @@ if [ "$DRY_RUN" = 1 ]; then
     printf '    python3 tools/image/iso9660.py build  # when --format iso, python backend\n'
     printf '    python3 tools/image/fat.py build      # when --format img, python backend\n'
     if [ "$REAL" = 1 ]; then
-        printf '    python3 tools/image/fat.py build <ESP tree> -o <base>.esp.img --no-gpt --label EFIBOOT --timestamp %s\n' "$EPOCH"
-        printf '    python3 tools/image/hfs.py build -o <base>.hfs.img --root <stage> --partition mbr --label %s --free-mb %s\n' "$VOLUME_ID" "$HFS_FREE_MB"
-        printf '    python3 tools/image/disk.py build --esp <base>.esp.img --hfs <base>.hfs.img -o %s.img\n' "$BASE"
+        printf '    python3 tools/image/fat.py build <ESP tree> -o %s.esp.img --no-gpt --label EFIBOOT --timestamp %s\n' "$BASE" "$EPOCH"
+        printf '    python3 tools/image/hfs.py build -o %s.hfs.img --root <stage> --partition mbr --label %s --free-mb %s\n' "$BASE" "$VOLUME_ID" "$HFS_FREE_MB"
+        if [ "$LOW_DISK_SIDECARS" = 0 ]; then
+            printf '    python3 tools/image/disk.py build --esp %s.esp.img --hfs %s.hfs.img -o %s.img\n' "$BASE" "$BASE" "$BASE"
+        fi
     fi
     if [ "$HFS_ONLY" = 1 ]; then
         printf '    python3 tools/image/hfs.py build -o %s.img --root <stage> --partition mbr --label %s --free-mb %s\n' "$BASE" "$VOLUME_ID" "$HFS_FREE_MB"
@@ -862,11 +879,11 @@ stage_real_esp() {
             for candidate in System/Library/Kernels/kernel EFI/KERNEL.ELF BOOT/KERNEL; do
                 [ -f "$STAGE/root/$candidate" ] && { _kern_in="$STAGE/root/$candidate"; break; }
             done
-            [ -n "$_kern_in" ] || _kern_in="$SCRIPT_DIR/$SYSROOT_FALLBACK/System/Library/Kernels/kernel"
+            [ -n "$_kern_in" ] || _kern_in="$SYSROOT_FALLBACK/System/Library/Kernels/kernel"
             [ -f "$_kern_in" ] || die "EDEN_KCGEN=denim: no kernel to build a kernelcache from"
             _kext_in="$STAGE/root/System/Library/Extensions"
             if [ ! -d "$_kext_in/." ] || [ -z "$(ls -A "$_kext_in" 2>/dev/null)" ]; then
-                _kext_in="$SCRIPT_DIR/$SYSROOT_FALLBACK/System/Library/Extensions"
+                _kext_in="$SYSROOT_FALLBACK/System/Library/Extensions"
             fi
             [ -d "$_kext_in" ] || die "EDEN_KCGEN=denim: no kext directory"
             denim_tool kcgen denim
@@ -937,7 +954,7 @@ stage_real_esp() {
             # userland-only staged root has no kexts.  Fall back to the build
             # sysroot for this arch (sysroot-arm64 for arm64, never the x86_64
             # sysroot), which is where xnu-boot reads them from too.
-            kext_src="$SCRIPT_DIR/$SYSROOT_FALLBACK/System/Library/Extensions"
+            kext_src="$SYSROOT_FALLBACK/System/Library/Extensions"
         fi
         if [ -d "$kext_src" ]; then
             kext_count=0
@@ -955,9 +972,9 @@ stage_real_esp() {
             # the ORIGINAL source path, so in a private worktree the exact
             # BUILD_DIR$(repo_root) path below is absent; search the build
             # tree as a fallback.
-            enc_src="$SCRIPT_DIR/../../build$(repo_root)/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
+            enc_src="$BUILD_DIR_DEFAULT$(repo_root)/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
             if [ ! -d "$enc_src" ]; then
-                enc_src=$(find "$SCRIPT_DIR/../../build" -type d \
+                enc_src=$(find "$BUILD_DIR_DEFAULT" -type d \
                     -name hfs_encodings.kext -print -quit 2>/dev/null || true)
             fi
             if [ -n "$enc_src" ] && [ -d "$enc_src" ] &&
@@ -1081,10 +1098,23 @@ write_hfs_root() {
 
 write_real() {
     out=$1
+    base=${out%.img}
     [ -n "${PYTHON:-}" ] || die "--format real needs python3"
     normalize_mtimes
 
     stage_real_esp "$STAGE/esp"
+    if [ "$LOW_DISK_SIDECARS" = 1 ]; then
+        run_fat build "$STAGE/esp" \
+            -o "$base.esp.img" --no-gpt --label EFIBOOT --timestamp "$EPOCH" ||
+            die "FAT16 ESP writer failed"
+        run_hfs build -o "$base.hfs.img" \
+            --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
+            --free-mb "$HFS_FREE_MB" ||
+            die "two-drive HFS root writer failed"
+        log "  two-drive bundle (low-disk): $(basename "$base.hfs.img") + $(basename "$base.esp.img")"
+        return 0
+    fi
+
     run_fat build "$STAGE/esp" \
         -o "$STAGE/esp.img" --no-gpt --label EFIBOOT --timestamp "$EPOCH" ||
         die "FAT16 ESP writer failed"
@@ -1108,7 +1138,6 @@ write_real() {
     # proven two-drive bundle: an MBR-wrapped HFS root disk plus the bare FAT
     # ESP.  bootcheck --profile real prefers these sidecars and passes them
     # as two drives, exactly like tools/xnu-boot.sh.
-    base=${out%.img}
     if [ "$MKHFS_ACTIVE" = 1 ] && [ -x "$MKHFS_BIN" ]; then
         "$MKHFS_BIN" wrap-mbr "$STAGE/root.hfs" -o "$base.hfs.img" ||
             die "two-drive HFS MBR wrap failed"
@@ -1203,6 +1232,23 @@ make_one() {
         out="$BASE.img"
     else
         out="$BASE.$kind"
+    fi
+    if [ "$kind" = real ] && [ "$LOW_DISK_SIDECARS" = 1 ]; then
+        step "writing $BASE.hfs.img + $BASE.esp.img"
+        write_real "$out"
+        base=${out%.img}
+        [ -f "$base.hfs.img" ] && [ -f "$base.esp.img" ] ||
+            die "real writer produced no two-drive bundle"
+        for _side in "$base.hfs.img" "$base.esp.img"; do
+            bytes=$(file_size "$_side")
+            digest=$(sha256_of "$_side")
+            if [ "$CHECKSUM" = 1 ]; then
+                printf '%s  %s\n' "$digest" "$(basename "$_side")" > "$_side.sha256"
+            fi
+            printf '  %s (%s), sha256 %s\n' "$_side" "$(human_size "$bytes")" "$digest"
+            ARTIFACTS="$ARTIFACTS $_side"
+        done
+        return 0
     fi
     step "writing $out"
     case $kind in

@@ -93,6 +93,9 @@ seed_fixture_app() {
     _display_name="$2"
     _bundle_id="$3"
     if [ ! -f "$_bundle/Contents/Info.plist" ]; then
+        if [ -L "$_bundle" ] || [ -e "$_bundle" ]; then
+            rm -rf "$_bundle"
+        fi
         mkdir -p "$_bundle/Contents/MacOS"
         cat > "$_bundle/Contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -130,7 +133,8 @@ prepare_host_sysroot() {
         mkdir -p "$_fixture/$_sub"
         if [ -d "$_real_sys/$_sub" ]; then
             for _entry in "$_real_sys/$_sub"/*.app; do
-                [ -e "$_entry" ] || continue
+                [ -d "$_entry" ] || continue
+                [ -f "$_entry/Contents/Info.plist" ] || continue
                 ln -s "$_entry" "$_fixture/$_sub/$(basename -- "$_entry")"
             done
         fi

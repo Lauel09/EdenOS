@@ -23,19 +23,6 @@ fn substr_from(s: string, lo: int, hi: int) -> string {
     return s[lo..hi].clone()
 }
 
-fn is_prefix_of(a: string, b: string) -> bool {
-    ab := []u8(a)
-    bb := []u8(b)
-    if ab.len > bb.len {
-        return false
-    }
-    return a == b[0..ab.len]
-}
-
-fn has_prefix(s: string, p: string) -> bool {
-    return is_prefix_of(p, s)
-}
-
 fn eq_index(s: string) -> int {
     b := []u8(s)
     mut i := 0
@@ -106,7 +93,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return list()
+        return [..]u8{}
     }
     return b[lo..hi].clone()
 }
@@ -206,38 +193,8 @@ fn py_repr(s: string) -> string {
 }
 
 
-fn hex_digits(v: u64) -> string {
-    if v == u64(0) {
-        return "0"
-    }
-    mut buf := list()
-    mut rem := v
-    for _ in 0..16 {
-        if rem == u64(0) {
-            break
-        }
-        d := rem & u64(15)
-        if d <= u64(9) {
-            buf.push(u8(d + u64(48)))
-        } else {
-            buf.push(u8(d + u64(87)))
-        }
-        rem = rem >> 4
-    }
-    mut out := strings.Builder.with_cap(16)
-    mut ri := 0
-    for ri < buf.len {
-        out.buf.push(buf[buf.len - 1 - ri])
-        ri += 1
-    }
-    return out.finish()
-}
-
 fn hexalt(v: u64) -> string {
-    mut out := strings.Builder.with_cap(24)
-    out.write("0x")
-    out.write(hex_digits(v))
-    return out.finish()
+    return "0x{v:x}"
 }
 
 fn hex02(v: u64) -> string {
@@ -564,7 +521,7 @@ fn cps_rstrip_ws(cps: []u32) -> [..]u32 {
         }
         end -= 1
     }
-    mut out := list()
+    mut out := [..]u32{}
     for i in 0..end {
         out.push(cps[i])
     }
@@ -572,7 +529,7 @@ fn cps_rstrip_ws(cps: []u32) -> [..]u32 {
 }
 
 fn ascii_replace_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     if lo < 0 || hi < lo || hi > b.len {
         return out
     }
@@ -588,7 +545,7 @@ fn ascii_replace_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
 }
 
 fn utf16_units_cps(units: []u32) -> [..]u32 {
-    mut out := list()
+    mut out := [..]u32{}
     mut i := 0
     for _ in 0..units.len {
         if i < 0 || i >= units.len {
@@ -620,9 +577,9 @@ fn utf16_units_cps(units: []u32) -> [..]u32 {
 }
 
 fn utf16le_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
-    mut units := list()
+    mut units := [..]u32{}
     if lo < 0 || hi < lo || hi > b.len {
-        return list()
+        return [..]u32{}
     }
     mut i := lo
     for _ in 0..math.sat_add(((hi - lo) / 2), 1) {

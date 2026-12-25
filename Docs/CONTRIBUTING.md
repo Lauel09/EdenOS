@@ -40,7 +40,7 @@ Please don't submit general questions or support requests to the issue tracker. 
 
 Follow the code of conduct.
 
-The MIT and BSD 2-clause licenses are preferred for any new code.
+New EdenOS files are under MPL-2.0, or GPL-3.0 in Atlas, Pulse and Beacon. See [CONTRIBUTING.md](../CONTRIBUTING.md) and the [contributor terms](../CONTRIBUTOR-TERMS.md).
 
 If you have _ever_ seen Apple's proprietary code (not APSL-licensed or other open-source stuff) then you may *not* contribute code to ravynOS. Sorry :( However, you may be able to contribute in other ways!
 

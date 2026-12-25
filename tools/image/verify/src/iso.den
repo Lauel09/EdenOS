@@ -60,7 +60,7 @@ fn default_boot_entry() -> BootEntry {
 
 fn default_boot_info() -> BootInfo {
     return BootInfo{catalog_lba: 0, platform: 0,
-        entries: list()}
+        entries: [..]BootEntry{}}
 }
 
 struct IsoRes {
@@ -125,7 +125,7 @@ fn parse_dir_record(data: []u8, pos: int, end: int) -> Result[DirRecV, Fail] {
         lo := math.sat_add(pos, 33)
         hi := math.sat_add(lo, to_int(ident_len))
         name = cps_to_string(ascii_replace_cps(data, lo, hi))
-        if ends_with_str(name.clone(), ";1") {
+        if name.ends_with(";1") {
             nb := []u8(name)
             name = substr_from(name.clone(), 0, nb.len - 2)
         }
@@ -196,7 +196,7 @@ fn parse_el_torito(image: []u8, catalog_lba: u64, total: u64) -> Result[BootInfo
     if byte_at(cat, 30) != u64(0x55) || byte_at(cat, 31) != u64(0xAA) {
         return Err(fail("El Torito validation entry keys are not 0x55AA"))
     }
-    mut sumv := u64(0)
+    mut sumv := 0
     for wi in 0..16 {
         sumv = math.sat_add(sumv, rd16le(cat, len_u64(math.sat_mul(wi, 2))))
     }
@@ -258,9 +258,7 @@ fn parse_el_torito(image: []u8, catalog_lba: u64, total: u64) -> Result[BootInfo
 }
 
 fn str_of_chunk(b: []u8) -> string {
-    mut sb := strings.Builder.with_cap(512)
-    sb.write(b.clone())
-    return sb.finish()
+    return b.raw_str().clone()
 }
 
 fn check_uefi_payload(image: []u8, boot_in: BootInfo
@@ -480,9 +478,9 @@ fn verify_iso(image: []u8, path: string) -> Result[IsoRes, Fail] {
         return Err(fail("root directory size is not a multiple of the logical block size"))
     }
     mut catalog_found := false
-    mut catalog_lba := u64(0)
+    mut catalog_lba := 0
     mut saw_term := false
-    mut lba := u64(16)
+    mut lba := 16
     for _ in 0..image.len {
         if lba >= total {
             break
@@ -519,8 +517,8 @@ fn verify_iso(image: []u8, path: string) -> Result[IsoRes, Fail] {
     if !saw_term {
         return Err(fail("volume descriptor set has no terminator"))
     }
-    mut visited := list()
-    mut files := list()
+    mut visited := [..]u64{}
+    mut files := [..]IsoFile{}
     walk_dir(image, root.clone(), "", 0, total, mut visited, mut files)?
     volid := cps_to_string(cps_rstrip_ws(ascii_replace_cps(pvd.clone(), 40, 72)))
     mut res := IsoRes{volume_id: own volid, sectors: total, nbytes: ilen,

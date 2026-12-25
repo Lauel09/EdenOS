@@ -26,6 +26,51 @@ The short version:
 - **Never commit** build products, images, screenshots, raw logs, or
   reverse-engineering output. Build in `../build`, never in-tree.
 
+## Contributor terms
+
+You keep the copyright in your work and license it under the license of the
+files you change, which is MPL-2.0 for most of EdenOS. You also
+allow the project to move it to another open-source license later, never to
+a closed one. Read [CONTRIBUTOR-TERMS.md](CONTRIBUTOR-TERMS.md), sign off
+every commit with `git commit -s`, and tick the box in the pull request.
+
+You do not need to agree to anything to use, test, change or fork EdenOS.
+
+## File header
+
+Every new EdenOS source file and script starts with these four lines, in
+the comment syntax of its language. Fill in your own name, your own
+email and the year you wrote the file:
+
+```c
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Jane Doe
+ * Contributor email: jane@example.com
+ * Year: 2026
+ */
+```
+
+In shell and Python the same lines start with `#`, below the `#!` line
+if there is one. In Swift and Denim they start with `//`.
+
+In Atlas (`CoreServices/Filer`), Pulse and Beacon, the first line is replaced by these two:
+
+```c
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Additional permission: LICENSES/EdenOS-app-exception.txt
+```
+
+- The email is public. Use one you are happy to publish.
+- When you edit an existing file, leave its header as it is. Git history
+  records who changed what.
+- Never add this header to files imported from Apple, FreeBSD, ravynOS or
+  another project. They keep their own license and notices
+  ([LICENSES.md](LICENSES.md)).
+
+`sh tools/fleet/install-hooks.sh` installs a commit check that rejects a
+new file without the header.
+
 Machine-readable project status lives in `Docs/status.jsonl`
 (human explanation in `Docs/Status.md`), and the probe map is
 `tools/tests/INDEX.md` (regenerate with

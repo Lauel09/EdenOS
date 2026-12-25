@@ -7,6 +7,7 @@ EDEN_GUI_BREAK=popover,cost,cost_window,settle,settle_window,steady,menu,dock_st
 (comma list) breaks one input on purpose, to show that the matching check can fail. A run with
 it set never records a pass.
 """
+import json
 import os
 import re
 import time
@@ -32,8 +33,155 @@ WINDOW_PIXELS = 750_000  # per frame: 2.0M-2.2M at 2x, i.e. 500k-550k per scale^
 SETTLE_S = 0.4          # slider 0.07-0.12 s, window 0.00-0.12 s; before P2-LIVE-47: 0.95-2.1 s
 
 WALLPAPER = (40, 250, 180, 450)  # left of the centred Settings window
-DOCK_SPAN = (480, 680, 756)      # x from, x to, y
 SLIDER_X = (1005, 1155)
+
+DOCK_LAYOUT_RE = re.compile(r"DOCK-LAYOUT\s+(\{[^\r\n]*\})")
+
+
+def parse_dock_layout(log_text):
+    """Return the latest valid DOCK-LAYOUT JSON payload from the serial log.
+
+    Raises RuntimeError if no valid DOCK-LAYOUT line is present; never falls back to
+    hardcoded tile positions.
+    """
+    matches = list(DOCK_LAYOUT_RE.finditer(log_text or ""))
+    if not matches:
+        raise RuntimeError("Dock did not emit a DOCK-LAYOUT line in the serial log")
+    for m in reversed(matches):
+        try:
+            data = json.loads(m.group(1))
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        pill = data.get("pill")
+        tiles = data.get("tiles")
+        tile_cy = data.get("tile_cy")
+        tile_w = data.get("tile_w")
+        if (
+            not isinstance(pill, list) or len(pill) != 4
+            or not all(isinstance(v, (int, float)) for v in pill)
+            or not isinstance(tiles, list) or not tiles
+            or not isinstance(tile_cy, (int, float)) or tile_cy <= 0
+            or not isinstance(tile_w, (int, float)) or tile_w <= 0
+        ):
+            continue
+        valid_tiles = []
+        ok = True
+        for t in tiles:
+            if (
+                not isinstance(t, dict)
+                or not isinstance(t.get("name"), str)
+                or not isinstance(t.get("kind"), str)
+                or not isinstance(t.get("cx"), (int, float))
+            ):
+                ok = False
+                break
+            valid_tiles.append({
+                "name": t["name"],
+                "kind": t["kind"],
+                "cx": float(t["cx"]),
+                "min": int(t.get("min", 0)),
+            })
+        if ok:
+            return {
+                "scale": float(data.get("scale", 1.0)),
+                "tile_w": float(tile_w),
+                "tile_cy": float(tile_cy),
+                "pill": [float(v) for v in pill],
+                "tiles": valid_tiles,
+            }
+    raise RuntimeError("Dock emitted malformed DOCK-LAYOUT JSON in the serial log")
+
+
+def dock_tile_pos(layout, name, kind=None):
+    """Logical (x, y) centre of the named tile in layout. Raises RuntimeError if absent."""
+    target = name.lower()
+    candidates = [t for t in layout["tiles"] if t["name"].lower() == target]
+    if kind is not None:
+        candidates = [t for t in candidates if t["kind"] == kind]
+    else:
+        non_min = [t for t in candidates if not t["min"] and t["kind"] in ("pinned", "transient")]
+        if non_min:
+            candidates = non_min
+    if not candidates:
+        avail = [(t["name"], t["kind"]) for t in layout["tiles"]]
+        raise RuntimeError(f"Dock layout missing tile {name!r} (kind={kind}): {avail}")
+    return int(round(candidates[0]["cx"])), int(round(layout["tile_cy"]))
+
+
+def dock_hover_tile_pos(layout):
+    """Logical (x, y) centre of a pinned non-Settings tile suitable for hover checks."""
+    pinned = [t for t in layout["tiles"] if t["kind"] == "pinned"]
+    for pref in ("atlas",):
+        for t in pinned:
+            if t["name"].lower() == pref:
+                return int(round(t["cx"])), int(round(layout["tile_cy"]))
+    for t in pinned:
+        if t["name"].lower() not in ("system settings", "alacritty"):
+            return int(round(t["cx"])), int(round(layout["tile_cy"]))
+    for t in layout["tiles"]:
+        if t["name"].lower() != "system settings" and not t["kind"].startswith("stack_"):
+            return int(round(t["cx"])), int(round(layout["tile_cy"]))
+    raise RuntimeError(f"Dock layout has no hoverable non-Settings tile: {layout['tiles']}")
+
+
+def dock_hover_boxes(layout):
+    """(tooltip_box, tile_box) around the live hover tile in logical points."""
+    cx, cy = dock_hover_tile_pos(layout)
+    hw = max(20, int(round(layout["tile_w"] / 2.0)))
+    tooltip = (max(0, cx - hw), max(0, cy - 76), min(W, cx + hw), max(0, cy - 44))
+    tile = (max(0, cx - hw - 2), max(0, cy - 28), min(W, cx + hw + 2), min(H, cy + 16))
+    return (tooltip, tile)
+
+
+def dock_box(layout):
+    """Logical bounding box covering the Dock pill and tooltip headroom above it."""
+    px, py, pw, ph = layout["pill"]
+    return (
+        max(0, int(round(px)) - 20),
+        max(0, int(round(py)) - 68),
+        min(W, int(round(px + pw)) + 20),
+        min(H, int(round(py + ph)) + 4),
+    )
+
+
+def dock_span(layout):
+    """Logical (x0, x1, y) horizontal sweep across live Dock app tiles."""
+    app_tiles = [t for t in layout["tiles"] if not t["kind"].startswith("stack_")]
+    tiles = app_tiles or layout["tiles"]
+    x0 = int(round(min(t["cx"] for t in tiles)))
+    x1 = int(round(max(t["cx"] for t in tiles)))
+    if x1 <= x0:
+        px, _, pw, _ = layout["pill"]
+        x0, x1 = int(round(px)), int(round(px + max(1.0, pw)))
+    return (x0, x1, int(round(layout["tile_cy"])))
+
+
+def dock_speed_tiles(layout):
+    """Up to 4 distinct logical (x, y) Dock tile centres for hover-latency sampling."""
+    cy = int(round(layout["tile_cy"]))
+    ordered = []
+    seen = set()
+
+    def add_pos(pos):
+        if pos not in seen:
+            seen.add(pos)
+            ordered.append(pos)
+
+    for name in ("System Settings", "Atlas", "Alacritty"):
+        try:
+            add_pos(dock_tile_pos(layout, name))
+        except RuntimeError:
+            pass
+    for t in layout["tiles"]:
+        if len(ordered) >= 4:
+            break
+        if not t["kind"].startswith("stack_"):
+            add_pos((int(round(t["cx"])), cy))
+    if not ordered:
+        raise RuntimeError(f"Dock layout contains no tiles: {layout}")
+    return ordered[:4]
 
 
 def crop_differs(a, b, threshold=40):
@@ -156,11 +304,13 @@ class Probes:
     # --- cost of a pointer move ----------------------------------------------
     def cost(self):
         x0, y0, x1, y1 = WALLPAPER
+        dx0, dx1, dock_y = dock_span(self.dock_layout())
+        dspan = max(1, dx1 - dx0)
 
         def over_wallpaper():
             for i in range(60):
                 if "cost" in BROKEN:  # the Dock repaints as the pointer crosses it
-                    self.q.move_abs(DOCK_SPAN[0] + (i * 11) % 200, DOCK_SPAN[2])
+                    self.q.move_abs(dx0 + (i * 11) % dspan, dock_y)
                 else:
                     self.q.move_abs(x0 + (i * 7) % (x1 - x0), y0 + (i * 5) % (y1 - y0))
                 time.sleep(0.016)
@@ -169,7 +319,7 @@ class Probes:
 
         def over_dock():
             for i in range(30):
-                self.q.move_abs(DOCK_SPAN[0] + (i * 11) % 200, DOCK_SPAN[2])
+                self.q.move_abs(dx0 + (i * 11) % dspan, dock_y)
                 time.sleep(0.016)
 
         def within(d):
@@ -344,16 +494,17 @@ class Probes:
     def pointer_realism(self):
         """Drives the pointer like a hand: micro relative moves, long drag+settle, post-release flick."""
         # 1. Small relative micro-steps onto a Dock tile, then 1px jitter without phantom status hover.
-        dock_box = (440, 660, 840, 790)
+        layout = self.dock_layout()
+        dbox = dock_box(layout)
         status_box = (1066, 2, 1170, 24)  # status icons only (excludes clock minute rollover)
-        tile_x, tile_y = 546, 756
+        tile_x, tile_y = dock_hover_tile_pos(layout)
         start_x, start_y = tile_x - 32, tile_y - 32
         self.glide(*PARK)
         time.sleep(0.6)
         status_ref = self.crop(self.frame(), status_box)
         self.glide(start_x, start_y)
         time.sleep(0.5)
-        idle_dock = self.crop(self.frame(), dock_box)
+        idle_dock = self.crop(self.frame(), dbox)
         drop_rel = bool({"micro_rel", "pointer"} & BROKEN)
         for _ in range(32):
             self.move_rel(0 if drop_rel else self.scale, 0 if drop_rel else self.scale)
@@ -363,7 +514,7 @@ class Probes:
             time.sleep(0.04)
             phantom += self.crop(self.frame(), status_box) != status_ref
         time.sleep(0.35)
-        hover = self.crop(self.frame(), dock_box) != idle_dock
+        hover = self.crop(self.frame(), dbox) != idle_dock
         self.pos = (tile_x, tile_y)
         self.glide(*PARK)
         time.sleep(0.4)

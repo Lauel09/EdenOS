@@ -1,4 +1,7 @@
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional permission: LICENSES/EdenOS-app-exception.txt
+// Parts from the original ravynOS Filer: Copyright (C) 2026 Jack Davenport,
+// BSD-2-Clause (LICENSES/BSD-2-Clause-Filer.txt).
 // FilerMain.m -- EdenOS native Harmony file manager (Atlas.app).
 
 #import <Cocoa/Cocoa.h>

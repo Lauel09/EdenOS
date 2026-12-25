@@ -77,7 +77,7 @@ pub fn cpio_newc(data: []u8) -> bool {
 }
 
 pub fn parse_cpio(data: []u8) -> [..]CpioEntry {
-    mut entries := list()
+    mut entries := [..]CpioEntry{}
     if cpio_newc(data) {
         mut pos := 0
         for _ in 0..1000000 {
@@ -145,8 +145,8 @@ pub fn parse_cpio(data: []u8) -> [..]CpioEntry {
 
 pub fn cpio_extract(data: []u8, out_dir: string) -> Result[void, XarError] {
     entries := parse_cpio(data)
-    mut linked := list()
-    mut linked_names := list()
+    mut linked := [..]u32{}
+    mut linked_names := [..]string{}
     for i in 0..entries.len {
         e := entries[i]
         rel := e.name

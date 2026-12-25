@@ -49,7 +49,7 @@ struct XmlCursor {
     pos: int
 
     fn new(src: []u8) -> XmlCursor {
-        mut copy := list()
+        mut copy := [..]u8{}
         copy.reserve(src.len)
         for i in 0..src.len {
             copy.push(src[i])
@@ -363,7 +363,7 @@ fn parse_xar(data: []u8) -> Result[XarArchive, XarError] {
     }
 
     mut cur := XmlCursor.new(toc_xml)
-    mut entries := list()
+    mut entries := [..]XarEntry{}
     mut in_toc := false
     for _ in 0..100000 {
         if cur.eof() {
@@ -437,7 +437,7 @@ fn matches_filter(path: string, filters: []string) -> bool {
 }
 
 fn sorted_xar_indices(entries: []XarEntry) -> [..]int {
-    mut idxs := list()
+    mut idxs := [..]int{}
     idxs.reserve(entries.len)
     for i in 0..entries.len {
         idxs.push(i)
@@ -476,7 +476,7 @@ fn main() {
     mut verbose := false
     mut archive_path := ""
     mut out_dir := "."
-    mut filters := list()
+    mut filters := [..]string{}
 
     mut i := 1
     for _ in 0..args.len {

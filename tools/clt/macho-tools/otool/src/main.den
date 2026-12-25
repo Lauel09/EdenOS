@@ -197,7 +197,7 @@ fn fs_err_text(e: fs.Error) -> string {
 }
 
 fn read_stdin() -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     mut buf := [65536]u8{}
     input := io.stdin()
     for _ in 0..1048576 {
@@ -226,7 +226,7 @@ fn read_file(path: string) -> Result[[..]u8, string] {
         return Err("{fs_err_text(e)}")
     }
     b := []u8(raw)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(b.len)
     for i in 0..b.len {
         out.push(b[i])
@@ -319,7 +319,7 @@ fn is_macho_magic(b: []u8) -> bool {
 }
 
 fn parse_fat(b: []u8) -> [..]FatSlice {
-    mut out := list()
+    mut out := [..]FatSlice{}
     le := fat_le(b)
     is64 := fat_is_64(b)
     n := int(read_u32(b, 4, le))
@@ -347,7 +347,7 @@ fn parse_fat(b: []u8) -> [..]FatSlice {
 }
 
 fn parse_archive(b: []u8) -> [..]ArMember {
-    mut out := list()
+    mut out := [..]ArMember{}
     if b.len <= 8 {
         return out
     }
@@ -415,7 +415,7 @@ fn parse_macho(b: []u8) -> Result[MachO, string] {
     sizeofcmds := read_u32(b, 20, le)
     hdr_flags := read_u32(b, 24, le)
     hdr := if is64 then 32 else 28
-    mut sections := list()
+    mut sections := [..]Section{}
     mut off := hdr
     for _ in 0..int(ncmds) {
         if math.sat_add(off, 8) > b.len {
@@ -1528,7 +1528,7 @@ fn process_file(o: Options, exe: string, path: string) -> bool {
         if o.do_f {
             print_fat_headers(data, slices)
         }
-        mut chosen := list()
+        mut chosen := [..]FatSlice{}
         if o.arch_all {
             for s in slices {
                 chosen.push(s)
@@ -1646,10 +1646,10 @@ fn parse_args(argv: []string, exe: string) -> Result[Options, OptErr] {
         no_addr: false,
         verbose: false,
         arch_all: false,
-        archs: list(),
+        archs: [..]string{},
         seg_filter: "",
         sect_filter: "",
-        files: list(),
+        files: [..]string{},
         had_opt_error: false,
     }
     mut soft := false

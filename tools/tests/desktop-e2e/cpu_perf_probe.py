@@ -773,6 +773,645 @@ def run_self_test(json_out: Optional[Path] = None, smp: int = DEFAULT_SMP) -> in
     return EXIT_PASS if all_ok else EXIT_FAIL
 
 
+DRAG_DAMAGE_SCENARIO: str = "drag_damage"
+DRAG_DAMAGE_MIN_STEPS: int = 8
+DRAG_DAMAGE_AA_TOLERANCE: int = 2
+
+
+def is_drag_damage_broken(env_value: Optional[str] = None) -> bool:
+    """True when ``EDEN_GUI_BREAK`` requests ``drag_damage`` stale-pixel fault injection."""
+    return "drag_damage" in parse_broken_flags(env_value)
+
+
+def read_ppm_rgb(path: Path) -> Tuple[int, int, bytes]:
+    """Read a binary P6 PPM file and return ``(width, height, rgb_bytes)``."""
+    data = path.read_bytes()
+    if not data.startswith(b"P6"):
+        raise ValueError(f"Unsupported PPM magic in {path}")
+    idx = 2
+    n = len(data)
+    tokens: List[bytes] = []
+    while len(tokens) < 3 and idx < n:
+        while idx < n and data[idx] in b" \t\r\n":
+            idx += 1
+        if idx < n and data[idx] == ord("#"):
+            while idx < n and data[idx] != ord("\n"):
+                idx += 1
+            continue
+        start = idx
+        while idx < n and data[idx] not in b" \t\r\n#":
+            idx += 1
+        if idx > start:
+            tokens.append(data[start:idx])
+    if len(tokens) < 3:
+        raise ValueError(f"Incomplete PPM header in {path}")
+    width = int(tokens[0])
+    height = int(tokens[1])
+    maxval = int(tokens[2])
+    if maxval != 255:
+        raise ValueError(f"Unsupported PPM maxval={maxval} in {path}")
+    if idx < n and data[idx] in b" \t\r\n":
+        idx += 1
+    expected = width * height * 3
+    rgb = data[idx : idx + expected]
+    if len(rgb) != expected:
+        raise ValueError(
+            f"Truncated PPM raster in {path}: got {len(rgb)} bytes, expected {expected}"
+        )
+    return width, height, rgb
+
+
+def write_ppm_rgb(path: Path, width: int, height: int, rgb: bytes) -> None:
+    """Write a binary P6 PPM file."""
+    header = f"P6\n{width} {height}\n255\n".encode("ascii")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(header + rgb)
+
+
+def _clamp_rect(
+    rect: Sequence[int], x_min: int, y_min: int, x_max: int, y_max: int
+) -> Optional[Tuple[int, int, int, int]]:
+    x0 = max(x_min, int(rect[0]))
+    y0 = max(y_min, int(rect[1]))
+    x1 = min(x_max, int(rect[2]))
+    y1 = min(y_max, int(rect[3]))
+    if x0 >= x1 or y0 >= y1:
+        return None
+    return (x0, y0, x1, y1)
+
+
+def rect_subtract(
+    base: Tuple[int, int, int, int], cut: Optional[Tuple[int, int, int, int]]
+) -> List[Tuple[int, int, int, int]]:
+    """Return up to 4 non-overlapping rectangles covering ``base \\ cut``."""
+    bx0, by0, bx1, by1 = base
+    if bx0 >= bx1 or by0 >= by1:
+        return []
+    if cut is None:
+        return [base]
+    cx0 = max(bx0, cut[0])
+    cy0 = max(by0, cut[1])
+    cx1 = min(bx1, cut[2])
+    cy1 = min(by1, cut[3])
+    if cx0 >= cx1 or cy0 >= cy1:
+        return [base]
+    out: List[Tuple[int, int, int, int]] = []
+    if by0 < cy0:
+        out.append((bx0, by0, bx1, cy0))
+    if cy1 < by1:
+        out.append((bx0, cy1, bx1, by1))
+    if bx0 < cx0:
+        out.append((bx0, cy0, cx0, cy1))
+    if cx1 < bx1:
+        out.append((cx1, cy0, bx1, cy1))
+    return out
+
+
+def compare_uncovered_region(
+    step_rgb: bytes,
+    ref_rgb: bytes,
+    width: int,
+    height: int,
+    old_rect: Sequence[int],
+    new_rect: Sequence[int],
+    *,
+    menubar_h: int = 0,
+    dock_top: Optional[int] = None,
+    cursor_rect: Optional[Sequence[int]] = None,
+    aa_tolerance: int = DRAG_DAMAGE_AA_TOLERANCE,
+) -> Dict[str, Any]:
+    """Compare uncovered old-frame pixels (``old_rect \\ new_rect``) against ``ref_rgb``."""
+    y_min = max(0, int(menubar_h))
+    y_max = height if dock_top is None else min(height, int(dock_top))
+    old_c = _clamp_rect(old_rect, 0, y_min, width, y_max)
+    new_c = _clamp_rect(new_rect, 0, y_min, width, y_max)
+    cur_c = _clamp_rect(cursor_rect, 0, y_min, width, y_max) if cursor_rect is not None else None
+
+    if old_c is None:
+        return {
+            "checked_pixels": 0,
+            "mismatched_pixels": 0,
+            "max_channel_diff": 0,
+            "uncovered_rects": [],
+            "samples": [],
+        }
+
+    strips = rect_subtract(old_c, new_c)
+    if cur_c is not None:
+        filtered: List[Tuple[int, int, int, int]] = []
+        for s in strips:
+            filtered.extend(rect_subtract(s, cur_c))
+        strips = filtered
+
+    row_stride = width * 3
+    checked = 0
+    mismatched = 0
+    max_diff = 0
+    samples: List[Dict[str, Any]] = []
+
+    for rx0, ry0, rx1, ry1 in strips:
+        span_px = rx1 - rx0
+        checked += span_px * (ry1 - ry0)
+        off0 = rx0 * 3
+        off1 = rx1 * 3
+        for y in range(ry0, ry1):
+            base_off = y * row_stride
+            s_row = step_rgb[base_off + off0 : base_off + off1]
+            r_row = ref_rgb[base_off + off0 : base_off + off1]
+            if s_row == r_row:
+                continue
+            for i in range(0, len(s_row), 3):
+                dr = abs(s_row[i] - r_row[i])
+                dg = abs(s_row[i + 1] - r_row[i + 1])
+                db = abs(s_row[i + 2] - r_row[i + 2])
+                d = dr if dr >= dg and dr >= db else (dg if dg >= db else db)
+                if d > max_diff:
+                    max_diff = d
+                if d > aa_tolerance:
+                    mismatched += 1
+                    if len(samples) < 8:
+                        samples.append(
+                            {
+                                "x": rx0 + i // 3,
+                                "y": y,
+                                "actual": [s_row[i], s_row[i + 1], s_row[i + 2]],
+                                "ref": [r_row[i], r_row[i + 1], r_row[i + 2]],
+                                "diff": d,
+                            }
+                        )
+
+    return {
+        "checked_pixels": checked,
+        "mismatched_pixels": mismatched,
+        "max_channel_diff": max_diff,
+        "uncovered_rects": [list(r) for r in strips],
+        "samples": samples,
+    }
+
+
+def _parse_single_scenario_perf(log_text: str, scenario_name: str) -> Dict[str, Any]:
+    """Parse ``NEON-CA perf`` samples for an arbitrary named scenario."""
+    samples: List[Dict[str, Any]] = []
+    baseline: Optional[Dict[str, Any]] = None
+    explicit_reset = False
+    active: Optional[str] = None
+    last_perf: Optional[Dict[str, Any]] = None
+
+    for line in log_text.splitlines():
+        m_reset = SCENARIO_RESET_RE.search(line)
+        if m_reset:
+            name = m_reset.group("name")
+            active = name
+            if name == scenario_name:
+                explicit_reset = True
+                baseline = None
+                samples = []
+            continue
+        m_begin = SCENARIO_BEGIN_RE.search(line)
+        if m_begin:
+            name = m_begin.group("name")
+            active = name
+            if name == scenario_name and not explicit_reset:
+                baseline = last_perf
+            continue
+        m_end = SCENARIO_END_RE.search(line)
+        if m_end:
+            if active == m_end.group("name"):
+                active = None
+            continue
+        perf = parse_perf_line(line)
+        if perf is not None:
+            tagged = perf.get("scenario")
+            target = tagged if isinstance(tagged, str) else active
+            if target == scenario_name:
+                if baseline is None and not explicit_reset:
+                    baseline = last_perf
+                if perf.get("reset"):
+                    explicit_reset = True
+                samples.append(perf)
+            last_perf = perf
+
+    return _compute_scenario_metrics(samples, baseline, explicit_reset)
+
+
+def _inject_stale_pixels_into_rgb(
+    rgb: bytes,
+    width: int,
+    height: int,
+    old_rect: Sequence[int],
+    new_rect: Sequence[int],
+    menubar_h: int = 0,
+    dock_top: Optional[int] = None,
+) -> bytes:
+    """Stamp a visible stale-window patch into the first uncovered strip."""
+    y_min = max(0, int(menubar_h))
+    y_max = height if dock_top is None else min(height, int(dock_top))
+    old_c = _clamp_rect(old_rect, 0, y_min, width, y_max)
+    new_c = _clamp_rect(new_rect, 0, y_min, width, y_max)
+    if old_c is None:
+        return rgb
+    strips = rect_subtract(old_c, new_c)
+    if not strips:
+        return rgb
+    sx0, sy0, sx1, sy1 = strips[0]
+    pw = min(16, sx1 - sx0)
+    ph = min(16, sy1 - sy0)
+    buf = bytearray(rgb)
+    row_stride = width * 3
+    for y in range(sy0, sy0 + ph):
+        base = y * row_stride
+        for x in range(sx0, sx0 + pw):
+            off = base + x * 3
+            buf[off] = 255 - buf[off]
+            buf[off + 1] = 255 - buf[off + 1]
+            buf[off + 2] = 255 - buf[off + 2]
+    return bytes(buf)
+
+
+def evaluate_drag_damage(
+    manifest: Dict[str, Any],
+    *,
+    smp: int = DEFAULT_SMP,
+    avg_budget_ms: float = AVG_BUDGET_MS,
+    p99_budget_ms: float = P99_BUDGET_MS,
+    inject_stale_pixel: Optional[bool] = None,
+    inject_frame_fault: Optional[bool] = None,
+    load1_override: Optional[float] = None,
+    cpu_count_override: Optional[int] = None,
+    simulate_busy_override: Optional[bool] = None,
+    max_load_override: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Evaluate a multi-step ``drag_damage`` capture manifest."""
+    host = check_host_load(
+        smp=smp,
+        load1_override=load1_override,
+        cpu_count_override=cpu_count_override,
+        simulate_busy_override=simulate_busy_override,
+        max_load_override=max_load_override,
+    )
+    stale_fault = (
+        is_drag_damage_broken() if inject_stale_pixel is None else bool(inject_stale_pixel)
+    )
+    frame_fault = (
+        is_frame_budget_broken() if inject_frame_fault is None else bool(inject_frame_fault)
+    )
+
+    ref_path = Path(manifest["reference_ppm"])
+    ref_w, ref_h, ref_rgb = read_ppm_rgb(ref_path)
+    menubar_h = int(manifest.get("menubar_h", 0))
+    dock_top = manifest.get("dock_top", None)
+    aa_tol = int(manifest.get("aa_tolerance", DRAG_DAMAGE_AA_TOLERANCE))
+    min_steps = int(manifest.get("min_steps", DRAG_DAMAGE_MIN_STEPS))
+    raw_steps = list(manifest.get("steps", []))
+
+    step_reports: List[Dict[str, Any]] = []
+    failing_steps: List[int] = []
+    total_mismatched = 0
+    total_checked = 0
+    max_diff_all = 0
+
+    for idx, st in enumerate(raw_steps):
+        step_num = int(st.get("step", idx + 1))
+        sw, sh, step_rgb = read_ppm_rgb(Path(st["ppm"]))
+        if sw != ref_w or sh != ref_h:
+            raise ValueError(
+                f"Step {step_num} PPM dimensions {sw}x{sh} != reference {ref_w}x{ref_h}"
+            )
+        old_rect = st["old_rect"]
+        new_rect = st["new_rect"]
+        cursor_rect = st.get("cursor_rect")
+        if stale_fault and idx == min(2, len(raw_steps) - 1):
+            step_rgb = _inject_stale_pixels_into_rgb(
+                step_rgb, sw, sh, old_rect, new_rect, menubar_h=menubar_h, dock_top=dock_top
+            )
+        cmp = compare_uncovered_region(
+            step_rgb,
+            ref_rgb,
+            sw,
+            sh,
+            old_rect,
+            new_rect,
+            menubar_h=menubar_h,
+            dock_top=dock_top,
+            cursor_rect=cursor_rect,
+            aa_tolerance=aa_tol,
+        )
+        step_ms = st.get("step_frame_ms")
+        step_ok = cmp["checked_pixels"] > 0 and cmp["mismatched_pixels"] == 0
+        if not step_ok:
+            failing_steps.append(step_num)
+        total_checked += cmp["checked_pixels"]
+        total_mismatched += cmp["mismatched_pixels"]
+        if cmp["max_channel_diff"] > max_diff_all:
+            max_diff_all = cmp["max_channel_diff"]
+        step_reports.append(
+            {
+                "step": step_num,
+                "old_rect": list(old_rect),
+                "new_rect": list(new_rect),
+                "checked_pixels": cmp["checked_pixels"],
+                "mismatched_pixels": cmp["mismatched_pixels"],
+                "max_channel_diff": cmp["max_channel_diff"],
+                "step_frame_ms": step_ms,
+                "samples": cmp["samples"],
+                "pass": step_ok,
+            }
+        )
+
+    serial_log_path = manifest.get("serial_log")
+    if serial_log_path:
+        log_text = Path(serial_log_path).read_text(encoding="utf-8", errors="replace")
+        perf = _parse_single_scenario_perf(log_text, DRAG_DAMAGE_SCENARIO)
+    elif "perf_override" in manifest:
+        perf = dict(manifest["perf_override"])
+    else:
+        perf = {
+            "frames": 0,
+            "avg_ms": 0.0,
+            "p99_ms": 0.0,
+            "max_ms": 0.0,
+            "rects": 0,
+            "backend": "unknown",
+            "mode": "missing",
+        }
+
+    if frame_fault:
+        perf = dict(perf)
+        perf["frames"] = max(int(perf.get("frames", 0)), 30)
+        perf["avg_ms"] = max(float(perf.get("avg_ms", 0.0)), 12.5)
+        perf["p99_ms"] = max(float(perf.get("p99_ms", 0.0)), 24.4)
+        perf["max_ms"] = max(float(perf.get("max_ms", 0.0)), 31.0)
+        perf["mode"] = "fault_injected"
+
+    steps_ok = len(step_reports) >= min_steps and len(failing_steps) == 0
+    perf_ok = (
+        int(perf.get("frames", 0)) > 0
+        and float(perf.get("avg_ms", 0.0)) <= avg_budget_ms
+        and float(perf.get("p99_ms", 0.0)) <= p99_budget_ms
+    )
+
+    fails = len(failing_steps)
+    if len(step_reports) < min_steps:
+        fails += 1
+    if not perf_ok:
+        fails += 1
+
+    if host["busy"]:
+        verdict = "NOT MEASURED"
+        exit_code = EXIT_NOT_MEASURED
+    elif stale_fault or frame_fault or not steps_ok or not perf_ok:
+        verdict = "FAIL"
+        exit_code = EXIT_FAIL
+    else:
+        verdict = "PASS"
+        exit_code = EXIT_PASS
+
+    return {
+        "scenario": DRAG_DAMAGE_SCENARIO,
+        "verdict": verdict,
+        "exit_code": exit_code,
+        "fails": fails,
+        "min_steps": min_steps,
+        "steps_count": len(step_reports),
+        "failing_steps": failing_steps,
+        "total_checked_pixels": total_checked,
+        "total_mismatched_pixels": total_mismatched,
+        "max_channel_diff": max_diff_all,
+        "aa_tolerance": aa_tol,
+        "stale_fault_injected": stale_fault,
+        "frame_fault_injected": frame_fault,
+        "budgets": {
+            "avg_ms": avg_budget_ms,
+            "p99_ms": p99_budget_ms,
+        },
+        "perf": perf,
+        "perf_pass": perf_ok,
+        "host": host,
+        "steps": step_reports,
+    }
+
+
+def format_drag_damage_lines(report: Dict[str, Any], prefix: str = "drag-damage") -> List[str]:
+    """Render machine-parseable CHECK lines and FAILS summary for ``drag_damage``."""
+    lines: List[str] = []
+    host = report["host"]
+    host_status = "NOT MEASURED" if host["busy"] else "PASS"
+    lines.append(
+        f"CHECK {prefix}-host-load: {host_status} "
+        f"load1={host['load1']:.3f} limit={host['load_limit']:.3f} "
+        f"cpus={host['cpu_count']} smp={host['smp']}"
+    )
+    for st in report["steps"]:
+        status = "PASS" if st["pass"] else "FAIL"
+        ms_str = f"{st['step_frame_ms']:.3f}" if st["step_frame_ms"] is not None else "n/a"
+        sample_str = ""
+        if st["samples"]:
+            s0 = st["samples"][0]
+            sample_str = (
+                f" first_mismatch=({s0['x']},{s0['y']})"
+                f" actual={s0['actual']} ref={s0['ref']} diff={s0['diff']}"
+            )
+        lines.append(
+            f"CHECK {prefix}-step-{st['step']:02d}: {status} "
+            f"mismatched={st['mismatched_pixels']} checked={st['checked_pixels']} "
+            f"max_diff={st['max_channel_diff']} tol={report['aa_tolerance']} "
+            f"step_ms={ms_str}{sample_str}"
+        )
+
+    perf = report["perf"]
+    budgets = report["budgets"]
+    perf_st = "NOT MEASURED" if host["busy"] else ("PASS" if report["perf_pass"] else "FAIL")
+    lines.append(
+        f"CHECK {prefix}-frame-budget: {perf_st} "
+        f"avg_ms={perf['avg_ms']:.3f} (budget<={budgets['avg_ms']:.1f}) "
+        f"p99_ms={perf['p99_ms']:.3f} (budget<={budgets['p99_ms']:.1f}) "
+        f"max_ms={perf['max_ms']:.3f} frames={perf['frames']} "
+        f"backend={perf.get('backend', 'unknown')} mode={perf.get('mode', 'missing')}"
+    )
+    lines.append(
+        f"CHECK {prefix}-verdict: {report['verdict']} "
+        f"FAILS={report['fails']} steps={report['steps_count']} "
+        f"total_mismatched={report['total_mismatched_pixels']} "
+        f"max_diff={report['max_channel_diff']} "
+        f"stale_fault={int(report['stale_fault_injected'])} "
+        f"frame_fault={int(report['frame_fault_injected'])}"
+    )
+    return lines
+
+
+def _render_synthetic_frame(
+    bg: bytes, width: int, height: int, win_rect: Tuple[int, int, int, int]
+) -> bytes:
+    """Render a synthetic window onto a copy of ``bg`` for host self-testing."""
+    buf = bytearray(bg)
+    x0, y0, x1, y1 = win_rect
+    row_stride = width * 3
+    for y in range(max(0, y0), min(height, y1)):
+        base = y * row_stride
+        is_tb = (y - y0) < 12
+        for x in range(max(0, x0), min(width, x1)):
+            off = base + x * 3
+            if is_tb:
+                buf[off] = 235
+                buf[off + 1] = 232
+                buf[off + 2] = 226
+            else:
+                buf[off] = 248
+                buf[off + 1] = 247
+                buf[off + 2] = 244
+    return bytes(buf)
+
+
+def run_drag_damage_self_test(json_out: Optional[Path] = None, smp: int = DEFAULT_SMP) -> int:
+    """Deterministic host-only baseline for ``drag_damage`` (clean PASS + fault FAIL)."""
+    import tempfile
+
+    w, h = 256, 192
+    bg = bytearray(w * h * 3)
+    for y in range(h):
+        for x in range(w):
+            off = (y * w + x) * 3
+            bg[off] = (30 + (x * 120) // w) & 0xFF
+            bg[off + 1] = (48 + (y * 110) // h) & 0xFF
+            bg[off + 2] = (96 + ((x + y) * 60) // (w + h)) & 0xFF
+    bg_bytes = bytes(bg)
+
+    positions = [(20 + i * 16, 28 + (i % 3) * 10) for i in range(9)]
+    win_w, win_h = 84, 56
+    perf_log = (
+        "NEON-CA perf-reset scenario=drag_damage\n"
+        "NEON-CA perf frames=48 avg_us=4100 p99_us=9200 max_us=11800 rects=2 "
+        "max_rects=3 full=0 backend=cpu scenario=drag_damage\n"
+        "NEON-CA perf-reset scenario=end\n"
+    )
+
+    with tempfile.TemporaryDirectory(prefix="eden-drag-dmg-selftest-") as td:
+        tdir = Path(td)
+        ref_ppm = tdir / "ref_bg.ppm"
+        write_ppm_rgb(ref_ppm, w, h, bg_bytes)
+        ser_log = tdir / "serial.log"
+        ser_log.write_text(perf_log, encoding="utf-8")
+
+        steps = []
+        for idx in range(1, len(positions)):
+            ox, oy = positions[idx - 1]
+            nx, ny = positions[idx]
+            old_r = [ox, oy, ox + win_w, oy + win_h]
+            new_r = [nx, ny, nx + win_w, ny + win_h]
+            ppm = tdir / f"step_{idx:02d}.ppm"
+            write_ppm_rgb(ppm, w, h, _render_synthetic_frame(bg_bytes, w, h, tuple(new_r)))
+            steps.append(
+                {
+                    "step": idx,
+                    "old_rect": old_r,
+                    "new_rect": new_r,
+                    "ppm": str(ppm),
+                    "step_frame_ms": 4.1 + (idx % 3) * 0.4,
+                }
+            )
+
+        manifest = {
+            "width": w,
+            "height": h,
+            "scale": 1,
+            "reference_ppm": str(ref_ppm),
+            "serial_log": str(ser_log),
+            "menubar_h": 12,
+            "dock_top": 180,
+            "aa_tolerance": DRAG_DAMAGE_AA_TOLERANCE,
+            "min_steps": DRAG_DAMAGE_MIN_STEPS,
+            "steps": steps,
+        }
+
+        clean = evaluate_drag_damage(
+            manifest,
+            smp=smp,
+            inject_stale_pixel=False,
+            inject_frame_fault=False,
+            load1_override=0.5,
+            cpu_count_override=8,
+            simulate_busy_override=False,
+        )
+        for line in format_drag_damage_lines(clean, prefix="selftest-drag-clean"):
+            print(line)
+        clean_ok = (
+            clean["verdict"] == "PASS"
+            and clean["exit_code"] == EXIT_PASS
+            and clean["fails"] == 0
+            and clean["steps_count"] >= DRAG_DAMAGE_MIN_STEPS
+            and clean["total_mismatched_pixels"] == 0
+            and clean["perf_pass"] is True
+        )
+
+        # Fault-injection 1: stale-pixel mismatch via EDEN_GUI_BREAK=drag_damage
+        prev_break = os.environ.get("EDEN_GUI_BREAK")
+        try:
+            os.environ["EDEN_GUI_BREAK"] = "drag_damage"
+            stale = evaluate_drag_damage(
+                manifest,
+                smp=smp,
+                inject_stale_pixel=None,
+                inject_frame_fault=False,
+                load1_override=0.5,
+                cpu_count_override=8,
+                simulate_busy_override=False,
+            )
+        finally:
+            if prev_break is None:
+                os.environ.pop("EDEN_GUI_BREAK", None)
+            else:
+                os.environ["EDEN_GUI_BREAK"] = prev_break
+
+        for line in format_drag_damage_lines(stale, prefix="selftest-drag-stale-fault"):
+            print(line)
+        stale_ok = (
+            stale["verdict"] == "FAIL"
+            and stale["exit_code"] == EXIT_FAIL
+            and stale["stale_fault_injected"] is True
+            and stale["total_mismatched_pixels"] > 0
+            and stale["fails"] > 0
+        )
+
+        # Fault-injection 2: slow frame budget via EDEN_GUI_BREAK=frame_budget
+        slow = evaluate_drag_damage(
+            manifest,
+            smp=smp,
+            inject_stale_pixel=False,
+            inject_frame_fault=True,
+            load1_override=0.5,
+            cpu_count_override=8,
+            simulate_busy_override=False,
+        )
+        slow_ok = (
+            slow["verdict"] == "FAIL"
+            and slow["exit_code"] == EXIT_FAIL
+            and slow["perf_pass"] is False
+        )
+        print(
+            f"CHECK selftest-drag-frame-fault: {'PASS' if slow_ok else 'FAIL'} "
+            f"verdict={slow['verdict']} avg_ms={slow['perf']['avg_ms']:.3f} "
+            f"p99_ms={slow['perf']['p99_ms']:.3f}"
+        )
+
+    all_ok = clean_ok and stale_ok and slow_ok
+    summary = {
+        "scenario": DRAG_DAMAGE_SCENARIO,
+        "mode": "self-test",
+        "verdict": "PASS" if all_ok else "FAIL",
+        "clean_pass": clean_ok,
+        "stale_fault_detected": stale_ok,
+        "frame_fault_detected": slow_ok,
+        "clean_report": clean,
+        "stale_fault_report": stale,
+        "frame_fault_report": slow,
+    }
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(f"CHECK drag-damage-self-test: {'PASS' if all_ok else 'FAIL'} FAILS={0 if all_ok else 1}")
+    return EXIT_PASS if all_ok else EXIT_FAIL
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="P1-LIVE-67 CPU desktop drawing frame-time & app launch timing probe."
@@ -781,6 +1420,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--self-test",
         action="store_true",
         help="Run deterministic host-only unit suite (no VM).",
+    )
+    parser.add_argument(
+        "--drag-damage-self-test",
+        action="store_true",
+        help="Run deterministic host-only drag_damage baseline + stale-pixel fault injection.",
+    )
+    parser.add_argument(
+        "--drag-damage-eval",
+        type=Path,
+        default=None,
+        help="Evaluate a captured drag_damage manifest JSON (pixel diffs + frame budgets).",
     )
     parser.add_argument(
         "--check-host-busy",
@@ -828,6 +1478,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.self_test:
         return run_self_test(json_out=args.json_out, smp=args.smp)
 
+    if args.drag_damage_self_test:
+        return run_drag_damage_self_test(json_out=args.json_out, smp=args.smp)
+
+    if args.drag_damage_eval is not None:
+        manifest = json.loads(args.drag_damage_eval.read_text(encoding="utf-8"))
+        report = evaluate_drag_damage(
+            manifest,
+            smp=args.smp,
+            avg_budget_ms=args.avg_budget_ms,
+            p99_budget_ms=args.p99_budget_ms,
+            max_load_override=args.max_load,
+        )
+        for line in format_drag_damage_lines(report):
+            print(line)
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        return int(report["exit_code"])
+
     if args.check_host_busy:
         host = check_host_load(smp=args.smp, max_load_override=args.max_load)
         status = "NOT MEASURED" if host["busy"] else "PASS"
@@ -840,7 +1509,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return EXIT_NOT_MEASURED if host["busy"] else EXIT_PASS
 
     if not args.run_log:
-        parser.error("Provide --self-test, --check-host-busy, or at least one --run-log <path>")
+        parser.error(
+            "Provide --self-test, --drag-damage-self-test, --drag-damage-eval, "
+            "--check-host-busy, or at least one --run-log <path>"
+        )
 
     logs = [Path(p).read_text(encoding="utf-8", errors="replace") for p in args.run_log]
     report = evaluate_runs(

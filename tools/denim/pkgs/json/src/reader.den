@@ -51,7 +51,7 @@ pub struct RawString {
     // Compares this JSON string against `other` with zero heap allocation, even when escaped.
     pub fn equals(self, other: string) -> bool {
         if !self.has_escapes {
-            return bytes_eq(self.bytes, other)
+            return self.bytes == []u8(other)
         }
         return unescaped_bytes_eq(self.bytes, other)
     }

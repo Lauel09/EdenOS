@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: MPL-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Additional permission: LICENSES/EdenOS-app-exception.txt
 # Dual-arch (arm64 + amd64) clean-clone build & staging Makefile for Atlas.app
 # (with Filer.app / Finder.app compatibility symlinks)
 

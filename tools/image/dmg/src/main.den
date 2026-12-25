@@ -9,7 +9,7 @@ const USAGE: string = "usage: dmg [-l] [-i] [-x dir] [-H file.hfs] [-p n] image.
 
 fn sanitize(s: string) -> string {
     b := []u8(s)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(b.len)
     for i in 0..b.len {
         c := b[i]
@@ -23,7 +23,7 @@ fn load_partitions(data: []u8) -> Result[[..]Partition, DmgError] {
     k := parse_koly(data)?
     xml := plist_bytes(data, k)?
     entries := parse_blkx(xml)?
-    mut parts := list()
+    mut parts := [..]Partition{}
     for i in 0..entries.len {
         e := entries[i]
         if e.data.len == 0 {
@@ -131,9 +131,9 @@ fn extract_hfs_raw(data: []u8, path: string) -> Result[void, DmgError] {
 
 fn extract_hfs_udif(data: []u8, k: Koly, parts: []Partition, path: string) -> Result[void, DmgError] {
     mut idx := -1
-    win := gpt_window(data, k, parts) or list()
+    win := gpt_window(data, k, parts) or [..]u8{}
     if win.len >= 1024 {
-        gparts := parse_gpt(win) or list()
+        gparts := parse_gpt(win) or [..]GptPart{}
         if hp := find_hfs_in_gpt(gparts) {
             if hp.last_lba >= hp.first_lba {
                 if m := match_blkx(parts, hp.first_lba, math.sat_add[u64](math.sat_sub(hp.last_lba, hp.first_lba), 1)) {

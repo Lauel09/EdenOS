@@ -72,7 +72,7 @@ fn resolve_long(name: string) -> int {
     mut found := 0
     k = 1
     for k <= 3 {
-        if is_prefix_of(name.clone(), opt_name(k)) {
+        if (opt_name(k)).starts_with(name) {
             count += 1
             found = k
         }
@@ -92,7 +92,7 @@ fn ambig_list(name: string) -> string {
     mut first := true
     mut k := 1
     for k <= 3 {
-        if is_prefix_of(name.clone(), opt_name(k)) {
+        if (opt_name(k)).starts_with(name) {
             if !first {
                 out.write(", ")
             }
@@ -276,7 +276,7 @@ fn fill_or_extra(a: Args, arg: string
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras := list()
+    mut extras := [..]string{}
     mut terminated := false
     mut i := 1
     for i < argv.len {
@@ -287,7 +287,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
         } else if terminated {
             a = fill_or_extra(a.clone(), arg.clone(), mut extras)?
             i += 1
-        } else if arg.len > 2 && has_prefix(arg.clone(), "--") {
+        } else if arg.len > 2 && arg.starts_with("--") {
             eq := eq_index(arg.clone())
             mut name := substr_from(arg.clone(), 2, arg.len)
             mut inline_val := ""
@@ -315,7 +315,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 a.quiet = true
                 i += 1
             }
-        } else if has_prefix(arg.clone(), "-=") {
+        } else if arg.starts_with("-=") {
             return Err(argfail("ambiguous option: {disp(arg)} could match -h, --help, --json, -q, --quiet"))
         } else if (arg == "-" || negative_like(arg.clone())) &&
         (!a.kind_found || !a.image_found) {
@@ -438,7 +438,7 @@ fn read_image(path: string) -> Result[string, Fail] {
 
 fn is_img_name(path: string) -> bool {
     up := upper_str(path.clone())
-    return ends_with_str(up, ".IMG")
+    return up.ends_with(".IMG")
 }
 
 fn summarise_iso(res: IsoRes, path: string) {

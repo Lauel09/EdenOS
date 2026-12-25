@@ -1,5 +1,6 @@
 // elf -- ELF64 kernel validator (Denim port of tools/image/elf.py).
 use json
+use std.mem
 use std.fs
 use std.math
 use std.os
@@ -76,19 +77,6 @@ fn substr_from(s: string, lo: int, hi: int) -> string {
     return s[lo..hi].clone()
 }
 
-fn is_prefix_of(a: string, b: string) -> bool {
-    ab := []u8(a)
-    bb := []u8(b)
-    if ab.len > bb.len {
-        return false
-    }
-    return a == b[0..ab.len]
-}
-
-fn has_prefix(s: string, p: string) -> bool {
-    return is_prefix_of(p, s)
-}
-
 fn eq_index(s: string) -> int {
     b := []u8(s)
     mut i := 0
@@ -159,7 +147,7 @@ fn decode_utf8(b: []u8, i: int) -> Dec {
 
 fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
     if lo < 0 || hi < lo || hi > b.len {
-        return list()
+        return [..]u8{}
     }
     return b[lo..hi].clone()
 }
@@ -260,37 +248,11 @@ fn py_repr(s: string) -> string {
 
 
 fn hex_digits(v: u64) -> string {
-    if v == u64(0) {
-        return "0"
-    }
-    mut buf := list()
-    mut rem := v
-    for _ in 0..16 {
-        if rem == u64(0) {
-            break
-        }
-        d := rem & u64(15)
-        if d <= u64(9) {
-            buf.push(u8(d + u64(48)))
-        } else {
-            buf.push(u8(d + u64(87)))
-        }
-        rem = rem >> 4
-    }
-    mut out := strings.Builder.with_cap(16)
-    mut ri := 0
-    for ri < buf.len {
-        out.buf.push(buf[buf.len - 1 - ri])
-        ri += 1
-    }
-    return out.finish()
+    return "{v:x}"
 }
 
 fn hexalt(v: u64) -> string {
-    mut out := strings.Builder.with_cap(24)
-    out.write("0x")
-    out.write(hex_digits(v))
-    return out.finish()
+    return "0x{v:x}"
 }
 
 struct U128 {
@@ -300,7 +262,7 @@ struct U128 {
 
 fn add128(a: u64, b: u64) -> U128 {
     lo := u64(w64(a) + w64(b))
-    mut hi := u64(0)
+    mut hi := 0
     if b != u64(0) && lo < a {
         hi = 1
     }
@@ -348,7 +310,7 @@ fn rd16(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 2 > b.len - oi {
         return 0
     }
-    return u64(b[oi]) | (u64(b[oi + 1]) << 8)
+    return u64(mem.read_u16_le(b, oi))
 }
 
 fn rd32(b: []u8, off: u64) -> u64 {
@@ -359,8 +321,7 @@ fn rd32(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 4 > b.len - oi {
         return 0
     }
-    return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
-    (u64(b[oi + 3]) << 24)
+    return u64(mem.read_u32_le(b, oi))
 }
 
 fn rd64(b: []u8, off: u64) -> u64 {
@@ -371,9 +332,7 @@ fn rd64(b: []u8, off: u64) -> u64 {
     if oi < 0 || oi > b.len || 8 > b.len - oi {
         return 0
     }
-    return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
-    (u64(b[oi + 3]) << 24) | (u64(b[oi + 4]) << 32) | (u64(b[oi + 5]) << 40) |
-    (u64(b[oi + 6]) << 48) | (u64(b[oi + 7]) << 56)
+    return mem.read_u64_le(b, oi)
 }
 
 fn to_int(v: u64) -> int {
@@ -446,7 +405,7 @@ fn parse_bound(s: string) -> Option[Bound] {
             lo += 2
         }
     }
-    mut v := u64(0)
+    mut v := 0
     mut seen := false
     mut prev_digit := false
     mut first_pos := true
@@ -529,7 +488,7 @@ fn resolve_long(name: string) -> int {
     mut found := 0
     k = 1
     for k <= 6 {
-        if is_prefix_of(name, opt_name(k)) {
+        if (opt_name(k)).starts_with(name) {
             count += 1
             found = k
         }
@@ -549,7 +508,7 @@ fn ambig_list(name: string) -> string {
     mut first := true
     mut k := 1
     for k <= 6 {
-        if is_prefix_of(name, opt_name(k)) {
+        if (opt_name(k)).starts_with(name) {
             if !first {
                 out.write(", ")
             }
@@ -646,7 +605,7 @@ fn set_bound_arg(a: Args, kind: int, val: string) -> Result[Args, ArgFail] {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras := list()
+    mut extras := [..]string{}
     mut terminated := false
     mut just_filled := false
     mut i := 1
@@ -668,7 +627,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 just_filled = false
             }
             i += 1
-        } else if arg.len > 2 && has_prefix(arg, "--") {
+        } else if arg.len > 2 && arg.starts_with("--") {
             eq := eq_index(arg)
             mut name := substr_from(arg, 2, arg.len)
             mut inline_val := ""
@@ -897,7 +856,7 @@ fn parse_info(path: string) -> Result[Info, Fail] {
     phoff := rd64(b, 32)
     phentsize := rd16(b, 54)
     phnum := rd16(b, 56)
-    mut phdrs := list()
+    mut phdrs := [..]Phdr{}
     if phnum != u64(0) {
         len_u := u64(b.len & 2147483647)
         total := math.sat_add(phoff, math.sat_mul(phnum, phentsize))
@@ -935,7 +894,7 @@ fn exceeds_max(vaddr: u64, memsz: u64, maxm: u64) -> bool {
 }
 
 fn sorted_load_indices(info: Info) -> [..]int {
-    mut idx := list()
+    mut idx := [..]int{}
     for pi in 0..info.phdrs.len {
         p := info.phdrs[pi].clone()
         if p.ptype == u64(1) {
@@ -970,7 +929,7 @@ fn sorted_load_indices(info: Info) -> [..]int {
 }
 
 fn problems(info: Info, a: Args) -> [..]string {
-    mut out := list()
+    mut out := [..]string{}
     if info.etype != u64(2) {
         out.push("e_type is {info.etype}, expected ET_EXEC (2): the loader does not relocate")
     }

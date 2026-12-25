@@ -132,8 +132,8 @@ fn default_pe_info() -> PeInfo {
         sname: "", uefi: false, entry_rva: 0, entry_section: "",
         image_base: 0, image_size: 0, size_of_headers: 0,
         section_align: 0, file_align: 0, characteristics: 0,
-        exec_image: false, dll: false, sections: list(),
-        dirs: list(), nbytes: 0}
+        exec_image: false, dll: false, sections: [..]PeSection{},
+        dirs: [..]PeDirEnt{}, nbytes: 0}
 }
 
 fn parse_pe(data: string) -> Result[PeInfo, Fail] {
@@ -218,7 +218,7 @@ fn parse_pe(data: string) -> Result[PeInfo, Fail] {
     }
     section_table := math.sat_add(opt, opt_size)
     nsec := to_int(nsections)
-    mut sections := list()
+    mut sections := [..]PeSection{}
     for i in 0..nsec {
         off_u := math.sat_add(section_table, math.sat_mul(u64(i & 2147483647), u64(40)))
         if math.sat_add(off_u, u64(40)) > len_u {
@@ -315,7 +315,7 @@ fn parse_pe(data: string) -> Result[PeInfo, Fail] {
     if !entry_exec {
         return Err(fail("entry point {hexalt(entry_rva)} is in {entry_name}, which is not executable"))
     }
-    mut dirs := list()
+    mut dirs := [..]PeDirEnt{}
     mut maxd := to_int(num_dirs)
     if maxd > 16 {
         maxd = 16

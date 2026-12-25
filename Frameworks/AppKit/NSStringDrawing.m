@@ -27,8 +27,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (NSRect)boundingRectWithSize:(NSSize)size options:(NSStringDrawingOptions)options attributes:(NSDictionary *)attributes {
-	NSUnimplementedMethod();
-	return NSMakeRect(0,0,0,0);
+   (void)options;
+   NSSize s = [[NSStringDrawer sharedStringDrawer] sizeOfString:self withAttributes:attributes inSize:size];
+   return NSMakeRect(0, 0, s.width, s.height);
 }
 
 @end

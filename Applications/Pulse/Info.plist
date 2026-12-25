@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Additional permission: LICENSES/EdenOS-app-exception.txt -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>

@@ -1462,6 +1462,35 @@ static void lw_process_ui_commands(lw_ui_state_t *ui) {
     }
 }
 
+/* P2-LIVE-78: Cache the baked lock-screen renderer and backing IOSurface
+ * across lock/unlock cycles so repeat locks avoid re-allocating and re-baking
+ * the 2560x1600 static backdrop from scratch. */
+typedef struct {
+    lw_render_ctx_t *renderer;
+    IOSurfaceRef surf;
+    int disp_w;
+    int disp_h;
+    int phys_w;
+    int phys_h;
+    int scale;
+    char username[64];
+    char hostname[64];
+} lw_lock_cache_t;
+
+static lw_lock_cache_t g_lock_cache = {0};
+
+static void lw_lock_cache_reset(void) {
+    if (g_lock_cache.surf) {
+        CFRelease(g_lock_cache.surf);
+        g_lock_cache.surf = NULL;
+    }
+    if (g_lock_cache.renderer) {
+        lw_render_destroy(g_lock_cache.renderer);
+        g_lock_cache.renderer = NULL;
+    }
+    memset(&g_lock_cache, 0, sizeof(g_lock_cache));
+}
+
 static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
                                       lw_user_info_t *user_inout) {
     ca_msg_desktop_ctrl_rep_t rep;
@@ -1527,12 +1556,24 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
     }
 
     lw_compute_layout(&ui);
-    ui.renderer = lw_render_create(dw, dh, scale_i, is_lock);
-    if (!ui.renderer) {
-        fprintf(stderr, "LOGINWINDOW: failed to create renderer (%dx%d @%dx)\n", dw, dh, scale_i);
-        return LW_ACTION_NONE;
-    }
-    {
+    int use_lock_cache = 0;
+    if (is_lock && g_lock_cache.renderer && g_lock_cache.surf && g_lock_cache.disp_w == dw &&
+        g_lock_cache.disp_h == dh && g_lock_cache.phys_w == phys_w &&
+        g_lock_cache.phys_h == phys_h && g_lock_cache.scale == scale_i &&
+        strcmp(g_lock_cache.username, ui.user.username) == 0 &&
+        strcmp(g_lock_cache.hostname, ui.hostname) == 0) {
+        ui.renderer = g_lock_cache.renderer;
+        ui.surf = g_lock_cache.surf;
+        use_lock_cache = 1;
+    } else {
+        if (is_lock)
+            lw_lock_cache_reset();
+        ui.renderer = lw_render_create(dw, dh, scale_i, is_lock);
+        if (!ui.renderer) {
+            fprintf(stderr, "LOGINWINDOW: failed to create renderer (%dx%d @%dx)\n", dw, dh,
+                    scale_i);
+            return LW_ACTION_NONE;
+        }
         char tbuf[16], dbuf[48];
         lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
         lw_render_frame_params_t params;
@@ -1544,45 +1585,50 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
     CGRect localR = CGRectMake(0, 0, phys_w, phys_h);
     CGSRegionRef rgn = NULL;
     if (ui.cid == 0 || SLSNewRegionWithRect(&localR, &rgn) != kSLSErrorSuccess || !rgn) {
-        lw_render_destroy(ui.renderer);
+        if (!use_lock_cache)
+            lw_render_destroy(ui.renderer);
         fprintf(stderr, "LOGINWINDOW: failed to create SkyLight region\n");
         return LW_ACTION_NONE;
     }
     if (SLSNewWindow(ui.cid, 2, 0.0f, 0.0f, rgn, &ui.wid) != kSLSErrorSuccess || ui.wid == 0) {
         SLSReleaseRegion(rgn);
-        lw_render_destroy(ui.renderer);
+        if (!use_lock_cache)
+            lw_render_destroy(ui.renderer);
         fprintf(stderr, "LOGINWINDOW: failed to create SkyLight window\n");
         return LW_ACTION_NONE;
     }
     SLSReleaseRegion(rgn);
 
-    int w = phys_w, h = phys_h, bpe = 4, bpr = w * bpe;
-    int pf = (int)0x42475241; /* 'BGRA' */
-    CFMutableDictionaryRef props = CFDictionaryCreateMutable(
-        kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CFNumberRef nW = CFNumberCreate(NULL, kCFNumberIntType, &w);
-    CFNumberRef nH = CFNumberCreate(NULL, kCFNumberIntType, &h);
-    CFNumberRef nBPE = CFNumberCreate(NULL, kCFNumberIntType, &bpe);
-    CFNumberRef nBPR = CFNumberCreate(NULL, kCFNumberIntType, &bpr);
-    CFNumberRef nPF = CFNumberCreate(NULL, kCFNumberIntType, &pf);
-    CFDictionarySetValue(props, kIOSurfaceWidth, nW);
-    CFDictionarySetValue(props, kIOSurfaceHeight, nH);
-    CFDictionarySetValue(props, kIOSurfaceBytesPerElement, nBPE);
-    CFDictionarySetValue(props, kIOSurfaceBytesPerRow, nBPR);
-    CFDictionarySetValue(props, kIOSurfacePixelFormat, nPF);
-    ui.surf = IOSurfaceCreate(props);
-    CFRelease(nW);
-    CFRelease(nH);
-    CFRelease(nBPE);
-    CFRelease(nBPR);
-    CFRelease(nPF);
-    CFRelease(props);
+    if (!use_lock_cache) {
+        int w = phys_w, h = phys_h, bpe = 4, bpr = w * bpe;
+        int pf = (int)0x42475241; /* 'BGRA' */
+        CFMutableDictionaryRef props =
+            CFDictionaryCreateMutable(kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks,
+                                      &kCFTypeDictionaryValueCallBacks);
+        CFNumberRef nW = CFNumberCreate(NULL, kCFNumberIntType, &w);
+        CFNumberRef nH = CFNumberCreate(NULL, kCFNumberIntType, &h);
+        CFNumberRef nBPE = CFNumberCreate(NULL, kCFNumberIntType, &bpe);
+        CFNumberRef nBPR = CFNumberCreate(NULL, kCFNumberIntType, &bpr);
+        CFNumberRef nPF = CFNumberCreate(NULL, kCFNumberIntType, &pf);
+        CFDictionarySetValue(props, kIOSurfaceWidth, nW);
+        CFDictionarySetValue(props, kIOSurfaceHeight, nH);
+        CFDictionarySetValue(props, kIOSurfaceBytesPerElement, nBPE);
+        CFDictionarySetValue(props, kIOSurfaceBytesPerRow, nBPR);
+        CFDictionarySetValue(props, kIOSurfacePixelFormat, nPF);
+        ui.surf = IOSurfaceCreate(props);
+        CFRelease(nW);
+        CFRelease(nH);
+        CFRelease(nBPE);
+        CFRelease(nBPR);
+        CFRelease(nPF);
+        CFRelease(props);
 
-    if (!ui.surf) {
-        fprintf(stderr, "LOGINWINDOW: failed to create IOSurface\n");
-        SLSReleaseWindow(ui.cid, ui.wid);
-        lw_render_destroy(ui.renderer);
-        return LW_ACTION_NONE;
+        if (!ui.surf) {
+            fprintf(stderr, "LOGINWINDOW: failed to create IOSurface\n");
+            SLSReleaseWindow(ui.cid, ui.wid);
+            lw_render_destroy(ui.renderer);
+            return LW_ACTION_NONE;
+        }
     }
 
     /* Paint the complete initial frame (including active password caret) into
@@ -1592,10 +1638,25 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
 
     if (lw_win_set_surface(carender, ui.wid, ui.surf) != 0) {
         fprintf(stderr, "LOGINWINDOW: failed to attach IOSurface\n");
-        CFRelease(ui.surf);
+        if (!use_lock_cache) {
+            CFRelease(ui.surf);
+            lw_render_destroy(ui.renderer);
+        }
         SLSReleaseWindow(ui.cid, ui.wid);
-        lw_render_destroy(ui.renderer);
         return LW_ACTION_NONE;
+    }
+
+    if (is_lock && !use_lock_cache) {
+        g_lock_cache.renderer = ui.renderer;
+        g_lock_cache.surf = ui.surf;
+        g_lock_cache.disp_w = dw;
+        g_lock_cache.disp_h = dh;
+        g_lock_cache.phys_w = phys_w;
+        g_lock_cache.phys_h = phys_h;
+        g_lock_cache.scale = scale_i;
+        strncpy(g_lock_cache.username, ui.user.username, sizeof(g_lock_cache.username) - 1);
+        strncpy(g_lock_cache.hostname, ui.hostname, sizeof(g_lock_cache.hostname) - 1);
+        use_lock_cache = 1;
     }
 
     /* Both Login Screen and Lock Screen are opaque full-display shielding
@@ -1696,9 +1757,11 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
     }
     SLSOrderWindow(ui.cid, ui.wid, kCGSOrderOut, 0);
     SLSReleaseWindow(ui.cid, ui.wid);
-    if (ui.surf)
-        CFRelease(ui.surf);
-    lw_render_destroy(ui.renderer);
+    if (!use_lock_cache) {
+        if (ui.surf)
+            CFRelease(ui.surf);
+        lw_render_destroy(ui.renderer);
+    }
     if (!is_lock)
         unlink("/tmp/loginwindow.ui");
 

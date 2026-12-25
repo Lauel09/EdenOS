@@ -12,7 +12,7 @@
 #   6. CLEAN_SHUTDOWN_AND_HYGIENE
 #
 # Usage:
-#   sh tools/tests/HB-P7-session-settings-stress-gate.sh [--arch arm64|amd64|both] [--out DIR]
+#   bash tools/tests/HB-P7-session-settings-stress-gate.sh [--arch arm64|amd64|both] [--out DIR]
 
 set -euo pipefail
 

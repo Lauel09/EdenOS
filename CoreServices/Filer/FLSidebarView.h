@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional permission: LICENSES/EdenOS-app-exception.txt
 // FLSidebarView.h -- Frosted NSVisualEffectView sidebar + shared semantic theme & CoreGlyphs helpers.
 
 #import <Cocoa/Cocoa.h>

@@ -218,7 +218,7 @@ fn fs_err_text(e: fs.Error) -> string {
 }
 
 fn read_stdin() -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     mut buf := [65536]u8{}
     input := io.stdin()
     for _ in 0..1048576 {
@@ -247,7 +247,7 @@ fn read_file(path: string) -> Result[[..]u8, string] {
         return Err("{path}: {fs_err_text(e)}")
     }
     b := []u8(raw)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(b.len)
     for i in 0..b.len {
         out.push(b[i])
@@ -340,7 +340,7 @@ fn is_macho_magic(b: []u8) -> bool {
 }
 
 fn parse_fat(b: []u8) -> [..]FatSlice {
-    mut out := list()
+    mut out := [..]FatSlice{}
     le := fat_le(b)
     is64 := fat_is_64(b)
     n := int(read_u32(b, 4, le))
@@ -398,8 +398,8 @@ fn parse_macho(b: []u8) -> Result[MachO, string] {
     if off > b.len {
         return Err("load commands extend past the end of the file")
     }
-    mut sections := list()
-    mut dylibs := list()
+    mut sections := [..]Section{}
+    mut dylibs := [..]string{}
     mut has_symtab := false
     mut symoff := 0
     mut nsyms := 0
@@ -509,7 +509,7 @@ fn parse_macho(b: []u8) -> Result[MachO, string] {
 }
 
 fn parse_archive(b: []u8) -> [..]ArMember {
-    mut out := list()
+    mut out := [..]ArMember{}
     if b.len <= 8 {
         return out
     }
@@ -552,7 +552,7 @@ fn parse_archive(b: []u8) -> [..]ArMember {
 }
 
 fn symbols(m: MachO, b: []u8) -> [..]Sym {
-    mut out := list()
+    mut out := [..]Sym{}
     if !m.has_symtab {
         return out
     }
@@ -818,7 +818,7 @@ fn oct_str(v: u64) -> string {
     if v == 0 {
         return "0"
     }
-    mut digits := list()
+    mut digits := [..]u64{}
     mut n := v
     for _ in 0..64 {
         if n == 0 {
@@ -1132,7 +1132,7 @@ fn dump_unit(o: Options, exe: string, m: MachO, b: []u8, display: string, hdr: s
         return false
     }
     all := symbols(m, b)
-    mut kept := list()
+    mut kept := [..]Sym{}
     for s in all {
         if keep_symbol(m, s, o) {
             kept.push(s.clone())
@@ -1173,7 +1173,7 @@ fn print_sysv_header(display: string, prefix: string) {
 }
 
 fn host_arch() -> Option[string] {
-    cmd := proc.Cmd{bin: "uname", args: list("-m"), dir: None, env: None, input: ""}
+    cmd := proc.Cmd{bin: "uname", args: [..]string{"-m"}, dir: None, env: None, input: ""}
     res := proc.run(cmd) or { return None }
     if res.exit != .Code(0) {
         return None
@@ -1326,7 +1326,7 @@ fn process_file(o: Options, exe: string, path: string, nfiles: int, mut warned: 
     mut had_err := false
     if is_fat(data) {
         slices := parse_fat(data)
-        mut chosen := list()
+        mut chosen := [..]FatSlice{}
         mut all_mode := false
         if o.arch_all {
             all_mode = true
@@ -1552,11 +1552,11 @@ fn parse_args(argv: []string, exe: string) -> Result[Options, OptErr] {
         quiet: false,
         radix: 'x',
         arch_all: false,
-        archs: list(),
+        archs: [..]string{},
         has_sec_filter: false,
         seg_filter: "",
         sect_filter: "",
-        files: list(),
+        files: [..]string{},
         print_address: true,
         had_opt_error: false,
     }

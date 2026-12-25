@@ -505,6 +505,21 @@ static char kEdenViewAppearanceKey;
 - (void)_notifyEffectiveAppearanceChanged;
 @end
 
+static os_unfair_lock sWindowsLock = OS_UNFAIR_LOCK_INIT;
+static os_unfair_lock sAppearanceRefreshLock = OS_UNFAIR_LOCK_INIT;
+static BOOL sAppearanceRefreshPending = NO;
+
+static void _edenApplyAppearanceChangeOnMainThread(NSApplication *app) {
+    if (app == nil) return;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    [NSAppearance _refreshSystemAppearance];
+    if ([app appearance] == nil) {
+        [NSAppearance setCurrentAppearance:nil];
+    }
+    [app _notifyEffectiveAppearanceChanged];
+    [pool release];
+}
+
 static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
                                            void *observer,
                                            CFNotificationName name,
@@ -513,12 +528,51 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
     (void)center; (void)name; (void)object; (void)userInfo;
     NSApplication *app = (NSApplication *)observer;
     if (app == nil) return;
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    [NSAppearance _refreshSystemAppearance];
-    if ([app appearance] == nil) {
-        [NSAppearance setCurrentAppearance:nil];
+    /* Distributed notifications arrive on a libdispatch XPC worker queue;
+     * coalesce bursts and hop to the main queue so AppKit/Onyx2D drawing
+     * never races concurrently with main-thread rendering. */
+    os_unfair_lock_lock(&sAppearanceRefreshLock);
+    BOOL alreadyPending = sAppearanceRefreshPending;
+    sAppearanceRefreshPending = YES;
+    os_unfair_lock_unlock(&sAppearanceRefreshLock);
+    if (alreadyPending) {
+        return;
     }
-    [app _notifyEffectiveAppearanceChanged];
+    [app retain];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        os_unfair_lock_lock(&sAppearanceRefreshLock);
+        sAppearanceRefreshPending = NO;
+        os_unfair_lock_unlock(&sAppearanceRefreshLock);
+        _edenApplyAppearanceChangeOnMainThread(app);
+        [app release];
+    });
+    [app _wakeUp];
+}
+
+static void _edenDispatchMenuActionToken(NSApplication *app, int token, SEL action) {
+    if (app == nil || action == NULL)
+        return;
+    uint64_t targetPid = 0;
+    (void)notify_get_state(token, &targetPid);
+    if (targetPid > 0) {
+        if ((pid_t)targetPid != getpid())
+            return;
+    } else if (![app isActive]) {
+        return;
+    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    if (![app sendAction:action to:nil from:nil]) {
+        os_unfair_lock_lock(&sWindowsLock);
+        NSArray *wins = [NSArray arrayWithArray:[app windows]];
+        os_unfair_lock_unlock(&sWindowsLock);
+        for (NSInteger i = (NSInteger)[wins count] - 1; i >= 0; i--) {
+            NSWindow *w = [wins objectAtIndex:(NSUInteger)i];
+            if ([w isVisible] && ![w isMiniaturized] && [w respondsToSelector:action]) {
+                [app sendAction:action to:w from:nil];
+                break;
+            }
+        }
+    }
     [app _wakeUp];
     [pool release];
 }
@@ -547,7 +601,18 @@ static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActiva
     return app ? app : [NSAppearance _systemAppearance];
 }
 - (void)_notifyEffectiveAppearanceChanged {
-    NSArray *wins = [NSArray arrayWithArray:[self windows]];
+    if (![NSThread isMainThread]) {
+        [self retain];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self _notifyEffectiveAppearanceChanged];
+            [self release];
+        });
+        [self _wakeUp];
+        return;
+    }
+    os_unfair_lock_lock(&sWindowsLock);
+    NSArray *wins = [NSArray arrayWithArray:_windows];
+    os_unfair_lock_unlock(&sWindowsLock);
     for (NSWindow *w in wins) {
         [[w _backgroundView] _propagateEffectiveAppearanceChange];
         [w _updateVisualEffectBackdrop];
@@ -862,7 +927,6 @@ typedef struct {
     int mouseSenderCount;
 } AppKitHIDState;
 
-static os_unfair_lock sWindowsLock = OS_UNFAIR_LOCK_INIT;
 
 __attribute__((visibility("default")))
 uint32_t _appkit_topmost_wid_at_point(double x, double y, double backingScale,
@@ -894,6 +958,17 @@ uint32_t _appkit_topmost_wid_at_point(double x, double y, double backingScale,
         }
     }
     return bestWid;
+}
+
+__attribute__((visibility("default")))
+BOOL _appkit_win_list_has_grab_blocker(const AppKitSkyLightWinInfo *wins, uint32_t count) {
+    if (wins == NULL || count == 0)
+        return NO;
+    for (uint32_t i = 0; i < count; i++) {
+        if (wins[i].wid == CA_INPUT_GRAB_BLOCKER_WID && wins[i].onscreen && !wins[i].minimized)
+            return YES;
+    }
+    return NO;
 }
 
 __attribute__((visibility("default")))
@@ -1055,7 +1130,7 @@ static BOOL appkit_ca_query_wm(AppKitHIDState *st, uint32_t *outFocusedWid,
 }
 
 static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, double y,
-                                             double backingScale,
+                                             double backingScale, BOOL useQueryPoint,
                                              AppKitSkyLightWinInfo *outWins,
                                              uint32_t *outCount) {
     ca_msg_win_list_req_t req;
@@ -1065,7 +1140,9 @@ static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, doubl
     } rcv;
     memset(&req, 0, sizeof(req));
     memset(&rcv, 0, sizeof(rcv));
-    req.flags = CA_WIN_LIST_FOR_INPUT;
+    req.flags = CA_WIN_LIST_FOR_INPUT | (useQueryPoint ? CA_WIN_LIST_HAS_QUERY_POINT : 0u);
+    req.query_x = (int32_t)floor(x);
+    req.query_y = (int32_t)floor(y);
     if (!appkit_ca_rpc(st, &req.header, sizeof(req), &rcv.rep.header, sizeof(rcv),
                        CA_MSG_WIN_LIST) || rcv.rep.status != 0)
         return NO;
@@ -1087,8 +1164,9 @@ static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, doubl
         dst->onscreen = src->onscreen;
         dst->minimized = src->minimized;
         dst->titled = src->titled;
-        dst->z_order = (uint64_t)(i + 1);
-        if (src->wid != 0 && src->onscreen && !src->minimized) {
+        dst->z_order = (src->wid == CA_INPUT_GRAB_BLOCKER_WID) ? 0ULL : (uint64_t)(i + 1);
+        if (src->wid != 0 && src->wid != CA_INPUT_GRAB_BLOCKER_WID &&
+            src->onscreen && !src->minimized) {
             double topY = src->titled ? ((double)src->y - tbH) : (double)src->y;
             if (x >= (double)src->x && x < (double)src->x + (double)src->w &&
                 y >= topY && y < (double)src->y + (double)src->h) {
@@ -1099,7 +1177,8 @@ static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, doubl
     if (hitCount >= 2) {
         for (uint32_t i = 0; i < n; i++) {
             AppKitSkyLightWinInfo *w = &outWins[i];
-            if (w->wid == 0 || !w->onscreen || w->minimized)
+            if (w->wid == 0 || w->wid == CA_INPUT_GRAB_BLOCKER_WID ||
+                !w->onscreen || w->minimized)
                 continue;
             double topY = w->titled ? ((double)w->y - tbH) : (double)w->y;
             if (x >= (double)w->x && x < (double)w->x + (double)w->w &&
@@ -1611,8 +1690,10 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         uint32_t targetWid = 0;
 
         if (haveSL) {
+            uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;
             haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
-                                                        backingScale, slWins, &slCount);
+                                                        backingScale, (activeCapture == 0),
+                                                        slWins, &slCount);
             if (shieldActive && !processOwnsShield) {
                 st->capturedWinNum = 0;
                 deliver = NO;
@@ -1620,7 +1701,6 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 /* The press went to another app, so its drag and release do too. */
                 deliver = NO;
             } else if (haveList) {
-                uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;
                 BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
                     NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
                     return (owned != nil && owned != app->_menuBarWindow);
@@ -1634,6 +1714,7 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                     if (win == nil)
                         deliver = NO;
                 } else if (!deliver && activeCapture == 0 &&
+                           !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
                            (st->curY >= (double)CA_MENUBAR_HEIGHT * backingScale || processOwnsShield)) {
                     NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
                     if (popup != nil) {
@@ -2004,6 +2085,9 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
         static int sHarmonyNotifyToken = 0;
         static int sAppleNotifyToken = 0;
         static int sFocusNotifyToken = 0;
+        static int sZoomMenuNotifyToken = 0;
+        static int sArrangeMenuNotifyToken = 0;
+        static int sReopenNotifyToken = 0;
         if (sHarmonyNotifyToken == 0) {
             NSApplication *appRef = self;
             (void)notify_register_dispatch("org.edenos.harmony.themeChanged",
@@ -2042,7 +2126,46 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
                 [pool release];
             });
         }
+        if (sZoomMenuNotifyToken == 0) {
+            NSApplication *appRef = self;
+            (void)notify_register_dispatch("org.edenos.appkit.menuAction.performZoom",
+                                           &sZoomMenuNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                _edenDispatchMenuActionToken(appRef, token, @selector(performZoom:));
+            });
+        }
+        if (sArrangeMenuNotifyToken == 0) {
+            NSApplication *appRef = self;
+            (void)notify_register_dispatch("org.edenos.appkit.menuAction.arrangeInFront",
+                                           &sArrangeMenuNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                _edenDispatchMenuActionToken(appRef, token, @selector(arrangeInFront:));
+            });
+        }
+        if (sReopenNotifyToken == 0) {
+            NSApplication *appRef = self;
+            char reopenTopic[96];
+            snprintf(reopenTopic, sizeof(reopenTopic),
+                     "org.edenos.appkit.reopenApplication.%d", (int)getpid());
+            (void)notify_register_dispatch(reopenTopic,
+                                           &sReopenNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                (void)token;
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                [appRef _reopen];
+                [appRef _wakeUp];
+                [pool release];
+            });
+        }
     }
+    [[NSAppleEventManager sharedAppleEventManager]
+        setEventHandler:self
+            andSelector:@selector(_handleReopenAppleEvent:withReplyEvent:)
+          forEventClass:(AEEventClass)0x61657674u /* kCoreEventClass ('aevt') */
+             andEventID:(AEEventID)0x72617070u    /* kAEReopenApplication ('rapp') */];
     [self _showSplashImage];
     return NSApp;
 }
@@ -3536,40 +3659,51 @@ typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
 }
 
 -(void)arrangeInFront:sender {
-#define CASCADE_DELTA   20      // ? isn't there a call for this?
-    NSMutableArray *visibleWindows = [NSMutableArray new];
-    NSRect rect=[[[NSScreen screens] objectAtIndex:0] frame], winRect;
-    NSArray *windowsItems = [[self windowsMenu] itemArray];
-    int i, count=[windowsItems count];
+    (void)sender;
+    NSMenu *menu = [self windowsMenu];
+    if (menu == nil)
+        return;
 
-    for (i = 0 ; i < count; ++i) {
+    NSArray *windowsItems = [menu itemArray];
+    NSMutableArray *visibleWindows = [NSMutableArray array];
+    NSUInteger itemCount = [windowsItems count];
+
+    for (NSUInteger i = 0; i < itemCount; ++i) {
         id target = [[windowsItems objectAtIndex:i] target];
-
-        if ([target isKindOfClass:[NSWindow class]])
+        if ([target isKindOfClass:[NSWindow class]] &&
+            target != _menuBarWindow &&
+            [target isVisible] &&
+            ![target isMiniaturized] &&
+            [visibleWindows indexOfObjectIdenticalTo:target] == NSNotFound) {
             [visibleWindows addObject:target];
+        }
     }
 
-    count = [visibleWindows count];
+    NSUInteger count = [visibleWindows count];
     if (count == 0)
         return;
 
-    // find screen center.
-    // subtract window w,h /2
-    winRect = [[visibleWindows objectAtIndex:0] frame];
-    rect.origin.x = (rect.size.width/2) - (winRect.size.width/2);
-    rect.origin.x -= count*CASCADE_DELTA/2;
-    rect.origin.x=floor(rect.origin.x);
+    [visibleWindows sortUsingComparator:^NSComparisonResult(id a, id b) {
+        NSWindow *wa = (NSWindow *)a;
+        NSWindow *wb = (NSWindow *)b;
+        NSInteger la = [wa level];
+        NSInteger lb = [wb level];
+        if (la != lb)
+            return (la < lb) ? NSOrderedAscending : NSOrderedDescending;
+        unsigned sa = [wa _orderSeq];
+        unsigned sb = [wb _orderSeq];
+        if (sa != sb)
+            return (sa < sb) ? NSOrderedAscending : NSOrderedDescending;
+        return NSOrderedSame;
+    }];
 
-    rect.origin.y = (rect.size.height/2) + (winRect.size.height/2);
-    rect.origin.y += count*CASCADE_DELTA/2;
-    rect.origin.y=floor(rect.origin.y);
-
-    for (i = 0; i < count; ++i) {
-        [[visibleWindows objectAtIndex:i] setFrameTopLeftPoint:rect.origin];
-        [[visibleWindows objectAtIndex:i] orderFront:nil];
-
-        rect.origin.x += CASCADE_DELTA;
-        rect.origin.y -= CASCADE_DELTA;
+    NSWindow *first = [visibleWindows objectAtIndex:0];
+    [first orderWindow:NSWindowAbove relativeTo:0];
+    int prevNum = [first windowNumber];
+    for (NSUInteger i = 1; i < count; ++i) {
+        NSWindow *w = [visibleWindows objectAtIndex:i];
+        [w orderWindow:NSWindowAbove relativeTo:prevNum];
+        prevNum = [w windowNumber];
     }
 }
 
@@ -3728,15 +3862,97 @@ standardAboutPanel] retain];
     }
 }
 
+-(BOOL)_hasVisibleWindows {
+    os_unfair_lock_lock(&sWindowsLock);
+    NSArray *wins = [NSArray arrayWithArray:_windows];
+    os_unfair_lock_unlock(&sWindowsLock);
+    for (NSWindow *w in wins) {
+        if (w != _menuBarWindow && [w isVisible] && ![w isMiniaturized])
+            return YES;
+    }
+    return NO;
+}
+
+-(void)_handleReopenAppleEvent:(NSAppleEventDescriptor *)event
+                withReplyEvent:(NSAppleEventDescriptor *)replyEvent {
+    (void)event;
+    (void)replyEvent;
+    [self _reopen];
+}
+
 //private method called when the application is reopened
 -(void)_reopen {
-    BOOL doReopen=YES;
-    if ([_delegate respondsToSelector:@selector(applicationShouldHandleReopen:hasVisibleWindows:)])
-        doReopen=[_delegate applicationShouldHandleReopen:self hasVisibleWindows:!_isHidden];
-    if(!doReopen)
-        return;
-    if(_isHidden)
-        [self unhide:nil];
+    BOOL hasVisible = [self _hasVisibleWindows];
+    NSMutableDictionary *aeThreadDict = [[NSThread currentThread] threadDictionary];
+    NSString *aeKey = @"NSAppleEventManagerCurrentEvent";
+    NSAppleEventDescriptor *existingEvent = [aeThreadDict objectForKey:aeKey];
+    BOOL pushedEvent = NO;
+    NSAppleEventDescriptor *priorEvent = nil;
+    if (existingEvent == nil ||
+        [existingEvent eventClass] != (AEEventClass)0x61657674u ||
+        [existingEvent eventID] != (AEEventID)0x72617070u) {
+        priorEvent = [existingEvent retain];
+        NSAppleEventDescriptor *rappEvent = [NSAppleEventDescriptor
+            appleEventWithEventClass:(AEEventClass)0x61657674u /* kCoreEventClass ('aevt') */
+                             eventID:(AEEventID)0x72617070u    /* kAEReopenApplication ('rapp') */
+                    targetDescriptor:[NSAppleEventDescriptor currentProcessDescriptor]
+                            returnID:kAutoGenerateReturnID
+                       transactionID:kAnyTransactionID];
+        if (rappEvent != nil) {
+            [aeThreadDict setObject:rappEvent forKey:aeKey];
+            pushedEvent = YES;
+        } else {
+            [priorEvent release];
+            priorEvent = nil;
+        }
+    }
+    @try {
+        BOOL doReopen = YES;
+        if ([_delegate respondsToSelector:@selector(applicationShouldHandleReopen:hasVisibleWindows:)]) {
+            doReopen = [_delegate applicationShouldHandleReopen:self hasVisibleWindows:hasVisible];
+        }
+        if (!doReopen)
+            return;
+        if (_isHidden)
+            [self unhide:nil];
+        [self activateIgnoringOtherApps:YES];
+        if (!hasVisible && ![self _hasVisibleWindows]) {
+            os_unfair_lock_lock(&sWindowsLock);
+            NSArray *wins = [NSArray arrayWithArray:_windows];
+            os_unfair_lock_unlock(&sWindowsLock);
+            for (NSWindow *w in wins) {
+                if (w != _menuBarWindow && [w isMiniaturized]) {
+                    [w deminiaturize:self];
+                    return;
+                }
+            }
+            BOOL needsUntitled = YES;
+            if ([_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)]) {
+                needsUntitled = [_delegate applicationShouldOpenUntitledFile:self];
+            }
+            if (needsUntitled && [_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)]) {
+                needsUntitled = ![_delegate applicationOpenUntitledFile:self];
+            }
+            if (needsUntitled) {
+                id types = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"];
+                if ([types count] > 0) {
+                    NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+                    if ([controller documentClassForType:[controller defaultType]]) {
+                        [controller newDocument:self];
+                    }
+                }
+            }
+        }
+    } @finally {
+        if (pushedEvent) {
+            if (priorEvent != nil) {
+                [aeThreadDict setObject:priorEvent forKey:aeKey];
+                [priorEvent release];
+            } else {
+                [aeThreadDict removeObjectForKey:aeKey];
+            }
+        }
+    }
 }
 
 static os_unfair_lock sUISearchHandlersLock = OS_UNFAIR_LOCK_INIT;

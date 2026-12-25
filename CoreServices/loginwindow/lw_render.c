@@ -510,23 +510,39 @@ static float wp_ridge_fbm(float tx, float phase, float f1, float f2, float f3, f
     return 0.50f * s1 + 0.27f * s2 + 0.14f * (1.0f - fabsf(s3)) + 0.09f * s4;
 }
 
-static void bake_twilight_wallpaper(uint32_t *dst_bgra, uint32_t w, uint32_t h) {
+static void bake_twilight_wallpaper_impl(uint32_t *dst_bgra, uint32_t w, uint32_t h,
+                                         int apply_lock_scrim) {
     if (!dst_bgra || w == 0 || h == 0)
         return;
 
-    float *r0 = (float *)malloc((size_t)w * sizeof(float));
-    float *r1 = (float *)malloc((size_t)w * sizeof(float));
-    float *r2 = (float *)malloc((size_t)w * sizeof(float));
-    float *r3 = (float *)malloc((size_t)w * sizeof(float));
-    float *glow_x = (float *)malloc((size_t)w * sizeof(float));
-    float *vig_x = (float *)malloc((size_t)w * sizeof(float));
-    if (!r0 || !r1 || !r2 || !r3 || !glow_x || !vig_x) {
+    /* Precompute 1D per-column tables (including sin/cos for sky wisps and
+     * lock-scrim horizontal vignette) so the inner pixel loop executes with
+     * zero transcendental calls and a single memory pass (P2-LIVE-78). */
+    size_t col_cnt = (size_t)w;
+    float *r0 = (float *)malloc(col_cnt * sizeof(float));
+    float *r1 = (float *)malloc(col_cnt * sizeof(float));
+    float *r2 = (float *)malloc(col_cnt * sizeof(float));
+    float *r3 = (float *)malloc(col_cnt * sizeof(float));
+    float *glow_x = (float *)malloc(col_cnt * sizeof(float));
+    float *vig_x = (float *)malloc(col_cnt * sizeof(float));
+    float *sin_x7 = (float *)malloc(col_cnt * sizeof(float));
+    float *cos_x7 = (float *)malloc(col_cnt * sizeof(float));
+    float *sin_x13 = (float *)malloc(col_cnt * sizeof(float));
+    float *cos_x13 = (float *)malloc(col_cnt * sizeof(float));
+    float *scrim_vx2 = (float *)malloc(col_cnt * sizeof(float));
+    if (!r0 || !r1 || !r2 || !r3 || !glow_x || !vig_x || !sin_x7 || !cos_x7 || !sin_x13 ||
+        !cos_x13 || !scrim_vx2) {
         free(r0);
         free(r1);
         free(r2);
         free(r3);
         free(glow_x);
         free(vig_x);
+        free(sin_x7);
+        free(cos_x7);
+        free(sin_x13);
+        free(cos_x13);
+        free(scrim_vx2);
         return;
     }
 
@@ -560,6 +576,17 @@ static void bake_twilight_wallpaper(uint32_t *dst_bgra, uint32_t w, uint32_t h) 
 
         float vx = (tx - 0.5f) * 2.0f;
         vig_x[x] = vx * vx;
+
+        float a7 = tx * 7.5f;
+        sin_x7[x] = sinf(a7);
+        cos_x7[x] = cosf(a7);
+
+        float a13 = tx * 13.0f;
+        sin_x13[x] = sinf(a13);
+        cos_x13[x] = cosf(a13);
+
+        float svx = (tx - 0.5f) * 1.6f;
+        scrim_vx2[x] = svx * svx;
     }
 
     static const struct {
@@ -604,6 +631,23 @@ static void bake_twilight_wallpaper(uint32_t *dst_bgra, uint32_t w, uint32_t h) 
         float vy = (ty - 0.45f) * 2.0f;
         float vy2 = vy * vy;
 
+        int do_wisp = (ty > 0.25f && ty < 0.76f);
+        float wisp_scale = 0.0f;
+        float sy14 = 0.0f, cy14 = 0.0f, sy9 = 0.0f, cy9 = 0.0f;
+        if (do_wisp) {
+            float dy = ty - 0.58f;
+            wisp_scale = expf(-(dy * dy) * 28.0f) * 2.75f;
+            sy14 = sinf(ty * 14.0f);
+            cy14 = cosf(ty * 14.0f);
+            sy9 = sinf(ty * 9.0f);
+            cy9 = cosf(ty * 9.0f);
+        }
+
+        float scrim_vy = (ty - 0.45f) * 1.6f;
+        float scrim_vy2 = scrim_vy * scrim_vy;
+        float scrim_top =
+            apply_lock_scrim ? (0.42f + (1.0f - smoothstepf(0.0f, 0.25f, ty)) * 0.08f) : 0.0f;
+
         uint32_t *row = dst_bgra + (size_t)y * w;
         for (uint32_t x = 0; x < w; x++) {
             float hglow = 1.0f / (1.0f + glow_x[x] * 1.8f + gy2);
@@ -611,12 +655,10 @@ static void bake_twilight_wallpaper(uint32_t *dst_bgra, uint32_t w, uint32_t h) 
             float cg = sky_g + hglow * 18.0f;
             float cb = sky_b + hglow * 4.0f;
 
-            if (ty > 0.25f && ty < 0.76f) {
-                float tx = (float)x * inv_w;
-                float wisp =
-                    sinf(tx * 7.5f + ty * 14.0f) * 0.5f + cosf(tx * 13.0f - ty * 9.0f) * 0.5f;
-                float band = expf(-((ty - 0.58f) * (ty - 0.58f)) * 28.0f);
-                float wm = wisp * band * 5.5f;
+            if (do_wisp) {
+                float s = sin_x7[x] * cy14 + cos_x7[x] * sy14;
+                float c = cos_x13[x] * cy9 + sin_x13[x] * sy9;
+                float wm = (s + c) * wisp_scale;
                 cr += wm * 1.15f;
                 cg += wm * 0.85f;
                 cb += wm * 0.65f;
@@ -657,6 +699,14 @@ static void bake_twilight_wallpaper(uint32_t *dst_bgra, uint32_t w, uint32_t h) 
             cg = clampf(cg * vig + dither, 0.0f, 255.0f);
             cb = clampf(cb * vig + dither, 0.0f, 255.0f);
 
+            if (apply_lock_scrim) {
+                float radial = clampf(scrim_vx2[x] + scrim_vy2, 0.0f, 1.5f);
+                float darken = clampf(scrim_top + radial * 0.16f, 0.38f, 0.72f);
+                cr = clampf(lerpf(cr, 10.0f, darken), 0.0f, 255.0f);
+                cg = clampf(lerpf(cg, 14.0f, darken), 0.0f, 255.0f);
+                cb = clampf(lerpf(cb, 24.0f, darken), 0.0f, 255.0f);
+            }
+
             row[x] = (255u << 24) | ((uint32_t)(uint8_t)(cr + 0.5f) << 16) |
                      ((uint32_t)(uint8_t)(cg + 0.5f) << 8) | (uint32_t)(uint8_t)(cb + 0.5f);
         }
@@ -668,43 +718,22 @@ static void bake_twilight_wallpaper(uint32_t *dst_bgra, uint32_t w, uint32_t h) 
     free(r3);
     free(glow_x);
     free(vig_x);
+    free(sin_x7);
+    free(cos_x7);
+    free(sin_x13);
+    free(cos_x13);
+    free(scrim_vx2);
+}
+
+static void bake_twilight_wallpaper(uint32_t *dst_bgra, uint32_t w, uint32_t h) {
+    bake_twilight_wallpaper_impl(dst_bgra, w, h, 0);
 }
 
 /* Lock Screen opaque twilight shield: renders the twilight wallpaper darkened
  * with a cool-slate vignette scrim at alpha=255 so no desktop content underneath
  * can bleed through while locked (P0-LIVE-6). */
 static void bake_lock_scrim(uint32_t *dst_bgra, uint32_t w, uint32_t h) {
-    if (!dst_bgra || w == 0 || h == 0)
-        return;
-    bake_twilight_wallpaper(dst_bgra, w, h);
-
-    float inv_w = (w > 1) ? (1.0f / (float)(w - 1)) : 0.0f;
-    float inv_h = (h > 1) ? (1.0f / (float)(h - 1)) : 0.0f;
-
-    for (uint32_t y = 0; y < h; y++) {
-        float ty = (float)y * inv_h;
-        float vy = (ty - 0.45f) * 1.6f;
-        float vy2 = vy * vy;
-        uint32_t *row = dst_bgra + (size_t)y * w;
-        for (uint32_t x = 0; x < w; x++) {
-            float tx = (float)x * inv_w;
-            float vx = (tx - 0.5f) * 1.6f;
-            float radial = clampf(vx * vx + vy2, 0.0f, 1.5f);
-            float darken =
-                clampf(0.42f + radial * 0.16f + (1.0f - smoothstepf(0.0f, 0.25f, ty)) * 0.08f,
-                       0.38f, 0.72f);
-            uint32_t px = row[x];
-            float wr = (float)((px >> 16) & 0xffu);
-            float wg = (float)((px >> 8) & 0xffu);
-            float wb = (float)(px & 0xffu);
-            float cr = lerpf(wr, 10.0f, darken);
-            float cg = lerpf(wg, 14.0f, darken);
-            float cb = lerpf(wb, 24.0f, darken);
-            row[x] = (255u << 24) | ((uint32_t)(uint8_t)clampf(cr + 0.5f, 0.0f, 255.0f) << 16) |
-                     ((uint32_t)(uint8_t)clampf(cg + 0.5f, 0.0f, 255.0f) << 8) |
-                     (uint32_t)(uint8_t)clampf(cb + 0.5f, 0.0f, 255.0f);
-        }
-    }
+    bake_twilight_wallpaper_impl(dst_bgra, w, h, 1);
 }
 
 /* ---- CoreText + CoreGraphics Retina Typography ---- */

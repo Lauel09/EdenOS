@@ -345,7 +345,11 @@ static NSString *_KTAxisNameForTag(uint32_t tag) {
    *isNominalp=YES;
    CGFontGetGlyphAdvances(_font,&previous,1,&advancement);
 
-   return CGPointMake(((CGFloat)advancement/_unitsPerEm)*_size,0);
+   CGFloat w=((CGFloat)advancement/(CGFloat)_unitsPerEm)*_size;
+   CGFloat uiTrack=[self uiTrackingPoints];
+   if(uiTrack!=0.0 && advancement>0)
+    w+=uiTrack;
+   return CGPointMake(w,0);
 }
 
 -(CGFontRef)cgFont {

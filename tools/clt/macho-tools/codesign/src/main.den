@@ -333,7 +333,7 @@ fn build_superblob(body: []u8, code_limit: int, ident: string, layout: MachoLayo
         return Err(err_msg("signature blob overflow"))
     }
 
-    mut ent_blob := list()
+    mut ent_blob := [..]u8{}
     if has_ent {
         ent_blob.reserve(ent_blob_len)
         push_u32_be(mut ent_blob, CSMAGIC_EMBEDDED_ENTITLEMENTS)
@@ -343,7 +343,7 @@ fn build_superblob(body: []u8, code_limit: int, ident: string, layout: MachoLayo
         }
     }
 
-    mut blob := list()
+    mut blob := [..]u8{}
     blob.reserve(super_len)
     // SuperBlob header (12 bytes) + n_blobs BlobIndex entries (8 bytes each)
     push_u32_be(mut blob, CSMAGIC_EMBEDDED_SIGNATURE)
@@ -443,7 +443,7 @@ fn sign_thin_adhoc(data: []u8, ident: string, force: bool, file_path: string, ex
     }
 
     // Build body up to code_limit (zero-padded to 16 bytes)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(math.sat_add(code_limit, super_len))
     mut copy_end := base_len
     if copy_end > data.len {
@@ -514,10 +514,10 @@ fn sign_fat_adhoc(data: []u8, ident_opt: Option[string], default_name: string, f
     if nfat <= 0 || nfat > 64 || math.sat_add(8, math.sat_mul(nfat, 20)) > data.len {
         return Err(err_msg("{file_path}: invalid fat header"))
     }
-    mut cts := list()
-    mut csts := list()
-    mut aligns := list()
-    mut slices := list()
+    mut cts := [..]u32{}
+    mut csts := [..]u32{}
+    mut aligns := [..]u32{}
+    mut slices := [..][..]u8{}
     mut warned := false
     for i in 0..nfat {
         base := math.sat_add(8, math.sat_mul(i, 20))
@@ -555,7 +555,7 @@ fn sign_fat_adhoc(data: []u8, ident_opt: Option[string], default_name: string, f
     }
     hdr_len := math.sat_add(8, math.sat_mul(nfat, 20))
     mut cur := hdr_len
-    mut offsets := list()
+    mut offsets := [..]int{}
     for i in 0..nfat {
         step := pow2_align(aligns[i])
         if step > 0 {
@@ -564,7 +564,7 @@ fn sign_fat_adhoc(data: []u8, ident_opt: Option[string], default_name: string, f
         offsets.push(cur)
         cur = math.sat_add(cur, slices[i].len)
     }
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(cur)
     push_u32_be(mut out, FAT_MAGIC)
     push_u32_be(mut out, u32(nfat))
@@ -675,7 +675,7 @@ fn absolute_path(p: string) -> string {
 }
 
 fn flag_desc(flags: u32) -> string {
-    mut parts := list()
+    mut parts := [..]string{}
     if (flags & CS_ADHOC) != 0 {
         parts.push("adhoc")
     }
@@ -698,7 +698,7 @@ fn flag_desc(flags: u32) -> string {
 }
 
 fn fat_archs(data: []u8) -> [..]string {
-    mut archs := list()
+    mut archs := [..]string{}
     nfat := int(read_u32_be(data, 4))
     for i in 0..nfat {
         base := math.sat_add(8, math.sat_mul(i, 20))
@@ -948,7 +948,7 @@ fn run(argv: []string) -> Result[int in 0..=255, CsError] {
     mut ident_opt := None
     mut ent_opt := None
     mut extra_flags := 0
-    mut targets := list()
+    mut targets := [..]string{}
 
     mut i := 1
     for _ in 0..argv.len {
@@ -1025,7 +1025,7 @@ fn run(argv: []string) -> Result[int in 0..=255, CsError] {
         return Err(err_msg("no target file specified"))
     }
     if do_sign {
-        mut ent_bytes := list()
+        mut ent_bytes := [..]u8{}
         if ep := ent_opt {
             eraw := fs.read(ep) or _ {
                 return Err(err_msg("{ep}: cannot read entitlements file"))
@@ -1042,7 +1042,7 @@ fn run(argv: []string) -> Result[int in 0..=255, CsError] {
             }
             orig_mode := fs.stat(tpath) or fs.Info{kind: .File, size: 0, mode: 0o755, modified_ns: 0}
             data := []u8(raw)
-            mut signed := list()
+            mut signed := [..]u8{}
             if data.len >= 8 && read_u32_be(data, 0) == FAT_MAGIC {
                 signed = sign_fat_adhoc(data, ident_opt, path.of(tpath).name(), force, tpath, extra_flags, ent_bytes)?
             } else {
