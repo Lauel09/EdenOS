@@ -99,6 +99,11 @@ typedef struct CallbackLog {
     int count;
     bool onExpectedQueue;
     HSUITheme lastTheme;
+    HSUIThemeObserver *observer;
+    MockPrefState *mockPrefs;
+    bool triggerRefreshOnce;
+    bool destroyInCallback;
+    bool nestedRefreshOk;
 } CallbackLog;
 
 static void on_theme_changed(const HSUITheme *theme, void *ctx) {
@@ -106,6 +111,18 @@ static void on_theme_changed(const HSUITheme *theme, void *ctx) {
     log->count++;
     log->onExpectedQueue = (dispatch_get_specific(kQueueSpecificKey) == kQueueSpecificKey);
     log->lastTheme = *theme;
+
+    if (log->triggerRefreshOnce && log->observer && log->mockPrefs) {
+        log->triggerRefreshOnce = false;
+        log->mockPrefs->prefs.appearance = CUIHarmonyAppearanceHighContrastDark;
+        log->nestedRefreshOk = HSUIThemeObserverRefreshNow(log->observer);
+    }
+    if (log->destroyInCallback && log->observer) {
+        HSUIThemeObserver *o = log->observer;
+        log->destroyInCallback = false;
+        log->observer = NULL;
+        HSUIThemeObserverDestroy(o);
+    }
 }
 
 static void test_live_catalog_matrix(void) {
@@ -266,6 +283,95 @@ static void test_failure_preserves_last_valid_and_queue_contract(void) {
     dispatch_release(q);
 }
 
+static void test_on_queue_and_in_callback_refresh_destroy(void) {
+    /* 1. Calling RefreshNow and Destroy directly on the caller's queue must NOT deadlock/crash. */
+    dispatch_queue_t q =
+        dispatch_queue_create("org.edenos.hsui.theme.onqueue", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_set_specific(q, kQueueSpecificKey, (void *)kQueueSpecificKey, NULL);
+
+    MockPrefState mockPrefs = {
+        .prefs =
+            {
+                .family = CUIHarmonyThemeFamilyModern,
+                .appearance = CUIHarmonyAppearanceLight,
+                .accent = CUIHarmonyAccentTeal,
+                .backdropBlurEnabled = false,
+                .reduceMotion = false,
+            },
+        .failRead = false,
+    };
+    MockPrefState *mockPrefsPtr = &mockPrefs;
+
+    CallbackLog log = {0};
+    CallbackLog *logPtr = &log;
+
+    HSUIThemeObserver *obs = HSUIThemeObserverCreateWithHooks(
+        q, on_theme_changed, logPtr, mock_read_prefs, mockPrefsPtr, NULL, false);
+    TEST_ASSERT(obs != NULL);
+    log.observer = obs;
+    log.mockPrefs = mockPrefsPtr;
+    log.triggerRefreshOnce = true;
+
+    /* On-queue RefreshNow -> triggers callback -> callback calls RefreshNow again! */
+    dispatch_sync(q, ^{
+        mockPrefsPtr->prefs.appearance = CUIHarmonyAppearanceDark;
+        TEST_ASSERT(HSUIThemeObserverRefreshNow(obs));
+    });
+    TEST_ASSERT(log.count == 2);
+    TEST_ASSERT(log.onExpectedQueue);
+    TEST_ASSERT(log.nestedRefreshOk);
+    TEST_ASSERT(log.lastTheme.appearance == CUIHarmonyAppearanceHighContrastDark);
+
+    /* Destroy directly on the caller's queue. */
+    dispatch_sync(q, ^{
+        HSUIThemeObserverDestroy(obs);
+    });
+    /* Drain deferred cleanup block on q. */
+    dispatch_sync(q, ^{
+                  });
+    dispatch_release(q);
+
+    /* 2. Destroy from INSIDE the theme callback (triggered off-queue) + queue retention test. */
+    dispatch_queue_t q2 =
+        dispatch_queue_create("org.edenos.hsui.theme.cbdestroy", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_set_specific(q2, kQueueSpecificKey, (void *)kQueueSpecificKey, NULL);
+
+    CallbackLog log2 = {0};
+    HSUIThemeObserver *obs2 = HSUIThemeObserverCreateWithHooks(
+        q2, on_theme_changed, &log2, mock_read_prefs, &mockPrefs, NULL, false);
+    TEST_ASSERT(obs2 != NULL);
+    /* Drop caller's reference to q2 immediately: observer must retain & release q2 safely. */
+    dispatch_release(q2);
+
+    log2.observer = obs2;
+    log2.destroyInCallback = true;
+    mockPrefs.prefs.accent = CUIHarmonyAccentIndigo;
+    TEST_ASSERT(HSUIThemeObserverRefreshNow(obs2));
+    TEST_ASSERT(log2.count == 1);
+    TEST_ASSERT(log2.onExpectedQueue);
+    TEST_ASSERT(log2.lastTheme.accent == CUIHarmonyAccentIndigo);
+
+    /* 3. Destroy from INSIDE the theme callback when RefreshNow was called ON the queue. */
+    dispatch_queue_t q3 =
+        dispatch_queue_create("org.edenos.hsui.theme.onqcbdestroy", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_set_specific(q3, kQueueSpecificKey, (void *)kQueueSpecificKey, NULL);
+
+    CallbackLog log3 = {0};
+    HSUIThemeObserver *obs3 = HSUIThemeObserverCreateWithHooks(
+        q3, on_theme_changed, &log3, mock_read_prefs, &mockPrefs, NULL, false);
+    TEST_ASSERT(obs3 != NULL);
+    log3.observer = obs3;
+    log3.destroyInCallback = true;
+
+    dispatch_sync(q3, ^{
+        TEST_ASSERT(HSUIThemeObserverRefreshNow(obs3));
+    });
+    TEST_ASSERT(log3.count == 1);
+    dispatch_sync(q3, ^{
+                  });
+    dispatch_release(q3);
+}
+
 int main(void) {
     const char *carPath = getenv("EDEN_HARMONY_THEME_PATH");
     if (!carPath || carPath[0] == '\0') {
@@ -275,6 +381,7 @@ int main(void) {
 
     test_live_catalog_matrix();
     test_failure_preserves_last_valid_and_queue_contract();
+    test_on_queue_and_in_callback_refresh_destroy();
 
     printf("PASS hsui_theme_test: all matrix, opt-in blur, failure recovery & queue checks ok\n");
     return 0;

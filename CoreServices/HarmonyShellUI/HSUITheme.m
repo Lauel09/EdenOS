@@ -422,8 +422,32 @@ struct HSUIThemeObserver {
     int notifyToken;
     bool notifyRegistered;
     bool alive;
+    uint32_t refCount;
     HSUITheme current;
 };
+
+static void hsui_observer_release(HSUIThemeObserver *obs) {
+    if (!obs) {
+        return;
+    }
+    os_unfair_lock_lock(&obs->lock);
+    uint32_t rem = (obs->refCount > 0) ? --obs->refCount : 0;
+    dispatch_queue_t q = (rem == 0) ? obs->queue : NULL;
+    if (rem == 0) {
+        obs->queue = NULL;
+    }
+    os_unfair_lock_unlock(&obs->lock);
+
+    if (rem == 0) {
+        if (q) {
+            dispatch_queue_set_specific(q, (const void *)obs, NULL, NULL);
+        }
+        free(obs);
+        if (q) {
+            dispatch_release(q);
+        }
+    }
+}
 
 static bool hsui_observer_refresh_on_queue(HSUIThemeObserver *obs, bool invokeCallback) {
     HSUIThemePreferences prefs;
@@ -474,12 +498,15 @@ HSUIThemeObserverCreateWithHooks(dispatch_queue_t queue, HSUIThemeChangedCallbac
 
     obs->lock = OS_UNFAIR_LOCK_INIT;
     obs->queue = queue;
+    dispatch_retain(obs->queue);
+    dispatch_queue_set_specific(obs->queue, (const void *)obs, (void *)obs, NULL);
     obs->callback = callback;
     obs->callbackCtx = ctx;
     obs->prefReader = prefReader;
     obs->prefReaderCtx = prefReaderCtx;
     obs->notifyToken = -1;
     obs->alive = true;
+    obs->refCount = 1;
     if (provider) {
         obs->hasCustomProvider = true;
         obs->customProvider = *provider;
@@ -488,7 +515,7 @@ HSUIThemeObserverCreateWithHooks(dispatch_queue_t queue, HSUIThemeChangedCallbac
     /* Initial load must succeed; never produce an observer with an empty palette. */
     if (!hsui_observer_refresh_on_queue(obs, false)) {
         fprintf(stderr, "HSUITheme: initial theme load failed; refusing to initialize observer\n");
-        free(obs);
+        hsui_observer_release(obs);
         return NULL;
     }
 
@@ -499,11 +526,15 @@ HSUIThemeObserverCreateWithHooks(dispatch_queue_t queue, HSUIThemeChangedCallbac
                 (void)t;
                 os_unfair_lock_lock(&obs->lock);
                 bool alive = obs->alive;
+                if (alive) {
+                    obs->refCount++;
+                }
                 os_unfair_lock_unlock(&obs->lock);
                 if (!alive) {
                     return;
                 }
                 (void)hsui_observer_refresh_on_queue(obs, true);
+                hsui_observer_release(obs);
             });
         if (st == NOTIFY_STATUS_OK) {
             obs->notifyToken = tok;
@@ -539,15 +570,33 @@ bool HSUIThemeObserverRefreshNow(HSUIThemeObserver *observer) {
     if (!observer) {
         return false;
     }
-    __block bool ok = false;
-    dispatch_sync(observer->queue, ^{
-        os_unfair_lock_lock(&observer->lock);
-        bool alive = observer->alive;
+
+    os_unfair_lock_lock(&observer->lock);
+    if (!observer->alive || !observer->queue) {
         os_unfair_lock_unlock(&observer->lock);
-        if (alive) {
-            ok = hsui_observer_refresh_on_queue(observer, true);
-        }
-    });
+        return false;
+    }
+    observer->refCount++;
+    dispatch_queue_t q = observer->queue;
+    os_unfair_lock_unlock(&observer->lock);
+
+    bool ok = false;
+    if (dispatch_get_specific((const void *)observer) == (void *)observer) {
+        ok = hsui_observer_refresh_on_queue(observer, true);
+    } else {
+        __block bool blockOk = false;
+        dispatch_sync(q, ^{
+            os_unfair_lock_lock(&observer->lock);
+            bool alive = observer->alive;
+            os_unfair_lock_unlock(&observer->lock);
+            if (alive) {
+                blockOk = hsui_observer_refresh_on_queue(observer, true);
+            }
+        });
+        ok = blockOk;
+    }
+
+    hsui_observer_release(observer);
     return ok;
 }
 
@@ -556,18 +605,34 @@ void HSUIThemeObserverDestroy(HSUIThemeObserver *observer) {
         return;
     }
     os_unfair_lock_lock(&observer->lock);
+    if (!observer->alive) {
+        os_unfair_lock_unlock(&observer->lock);
+        return;
+    }
     observer->alive = false;
     bool reg = observer->notifyRegistered;
     int tok = observer->notifyToken;
     observer->notifyRegistered = false;
     observer->notifyToken = -1;
+    dispatch_queue_t q = observer->queue;
     os_unfair_lock_unlock(&observer->lock);
 
     if (reg && tok >= 0) {
         notify_cancel(tok);
     }
-    /* Drain any queued notifyd/refresh block on the caller's queue before freeing. */
-    dispatch_sync(observer->queue, ^{
-                  });
-    free(observer);
+
+    /*
+     * Defer dropping the owner reference onto the serial callback queue via
+     * dispatch_async (matching HSUIOverlayCoordinatorDestroy): safe both on
+     * and off the queue (including inside the theme callback), and any block
+     * already queued before notify_cancel() runs ahead in FIFO order and sees
+     * alive == false before the observer and retained queue are released.
+     */
+    if (q) {
+        dispatch_async(q, ^{
+            hsui_observer_release(observer);
+        });
+    } else {
+        hsui_observer_release(observer);
+    }
 }

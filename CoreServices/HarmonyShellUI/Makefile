@@ -42,7 +42,7 @@ HSUI_CFLAGS := \
 	$(EDEN_CPU_FLAGS) \
 	-mmacosx-version-min=$(EDEN_MACOS_VERSION_MIN) \
 	-isysroot $(HSUI_SDKROOT) \
-	-O2 -fPIC -fblocks -fobjc-arc \
+	-O2 -fPIC -fblocks -fno-objc-arc \
 	-Wall -Wextra -Werror \
 	-Wno-unused-parameter -Wno-nullability-completeness \
 	-I$(CURDIR) \
@@ -59,18 +59,6 @@ all: $(HSUI_LIB)
 
 $(HSUI_OBJ_DIR):
 	@mkdir -p $(HSUI_OBJ_DIR)
-
-$(HSUI_OBJ_DIR)/HSUICanvas.o: HSUICanvas.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
-	$(EDEN_CC) $(HSUI_CFLAGS) -fno-objc-arc -c $< -o $@
-
-$(HSUI_OBJ_DIR)/HSUISurfaceWindow.o: HSUISurfaceWindow.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
-	$(EDEN_CC) $(HSUI_CFLAGS) -fno-objc-arc -c $< -o $@
-
-$(HSUI_OBJ_DIR)/HSUIControls.o: HSUIControls.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
-	$(EDEN_CC) $(HSUI_CFLAGS) -fno-objc-arc -c $< -o $@
-
-$(HSUI_OBJ_DIR)/HSUIOverlayCoordinator.o: HSUIOverlayCoordinator.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
-	$(EDEN_CC) $(HSUI_CFLAGS) -fno-objc-arc -c $< -o $@
 
 $(HSUI_OBJ_DIR)/%.o: %.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
 	$(EDEN_CC) $(HSUI_CFLAGS) -c $< -o $@

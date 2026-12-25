@@ -206,14 +206,18 @@ HSUIThemeObserverCreateWithHooks(dispatch_queue_t queue, HSUIThemeChangedCallbac
 bool HSUIThemeObserverGetCurrent(HSUIThemeObserver *observer, HSUITheme *outTheme);
 
 /*
- * Synchronously trigger a refresh on the observer's queue (or immediately when
- * already executing on it via async dispatch to the caller's queue).
+ * Trigger a refresh on the observer's queue. Safe to call both off-queue and
+ * on the observer's queue (including from inside the theme callback).
  * Returns true if the refresh succeeded, false if it failed (in which case the
  * last valid theme is kept intact and an error is logged).
  */
 bool HSUIThemeObserverRefreshNow(HSUIThemeObserver *observer);
 
-/* Cancel notifyd subscription and release the observer. Safe on NULL. */
+/*
+ * Cancel notifyd subscription and release the observer (and its retained queue).
+ * Safe to call both off-queue and on the observer's queue (including from
+ * inside the theme callback). Safe on NULL.
+ */
 void HSUIThemeObserverDestroy(HSUIThemeObserver *observer);
 
 #ifdef __cplusplus
