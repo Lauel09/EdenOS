@@ -501,6 +501,12 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
 }
 
 -(void)dealloc {
+    NSArray *sheetList = objc_getAssociatedObject(self, &kEdenSheetListKey);
+    for (NSWindow *sheet in sheetList) {
+        if (objc_getAssociatedObject(sheet, &kEdenSheetParentKey) == self)
+            objc_setAssociatedObject(sheet, &kEdenSheetParentKey, nil,
+                                     OBJC_ASSOCIATION_ASSIGN);
+    }
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if(_context) {
         [_context release];
@@ -1913,10 +1919,47 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
    [self _attachSheetContextOrderFrontAndAnimate:context];
 }
 
--(void)endSheet:(NSWindow *)sheetWindow returnCode:(NSInteger)returnCode {
-   if (sheetWindow == nil || [self attachedSheet] != sheetWindow)
+-(void)_attachNextQueuedSheetIfNeeded {
+   if ([self attachedSheet] != nil)
       return;
    NSMutableArray *list = objc_getAssociatedObject(self, &kEdenSheetListKey);
+   if (list == nil || [list count] == 0)
+      return;
+   NSWindow *nextSheet = [list objectAtIndex:0];
+   NSSheetContext *nextContext =
+       [NSSheetContext sheetContextWithSheet:nextSheet
+                               modalDelegate:nil
+                             didEndSelector:NULL
+                                contextInfo:NULL
+                                      frame:[nextSheet frame]];
+   [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillBeginSheetNotification
+                                                       object:self];
+   [self _attachSheetContextOrderFrontAndAnimate:nextContext];
+}
+
+-(void)endSheet:(NSWindow *)sheetWindow returnCode:(NSInteger)returnCode {
+   if (sheetWindow == nil)
+      return;
+   NSMutableArray *list = objc_getAssociatedObject(self, &kEdenSheetListKey);
+   if ([self attachedSheet] != sheetWindow) {
+      if (list == nil || ![list containsObject:sheetWindow])
+         return;
+      void (^handler)(NSInteger) = objc_getAssociatedObject(sheetWindow, &kEdenSheetCompletionKey);
+      [sheetWindow retain];
+      if (handler != nil)
+         handler = [handler copy];
+      objc_setAssociatedObject(sheetWindow, &kEdenSheetCompletionKey, nil,
+                               OBJC_ASSOCIATION_COPY_NONATOMIC);
+      objc_setAssociatedObject(sheetWindow, &kEdenSheetParentKey, nil,
+                               OBJC_ASSOCIATION_ASSIGN);
+      [list removeObject:sheetWindow];
+      if (handler != nil)
+         handler(returnCode);
+      if (handler != nil)
+         [handler release];
+      [sheetWindow release];
+      return;
+   }
    NSMutableArray *underlying = objc_getAssociatedObject(self, &kEdenSheetUnderlyingContextsKey);
    void (^handler)(NSInteger) = objc_getAssociatedObject(sheetWindow, &kEdenSheetCompletionKey);
    [sheetWindow retain];
@@ -1945,21 +1988,12 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
       [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndSheetNotification
                                                           object:self];
    } else {
+      [self _attachNextQueuedSheetIfNeeded];
       if (handler != nil)
          handler(returnCode);
       [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndSheetNotification
                                                           object:self];
-      if (list != nil && [list count] > 0) {
-         NSWindow *nextSheet = [list objectAtIndex:0];
-         NSSheetContext *nextContext = [NSSheetContext sheetContextWithSheet:nextSheet
-                                                                modalDelegate:nil
-                                                                didEndSelector:NULL
-                                                                   contextInfo:NULL
-                                                                         frame:[nextSheet frame]];
-         [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillBeginSheetNotification
-                                                             object:self];
-         [self _attachSheetContextOrderFrontAndAnimate:nextContext];
-      }
+      [self _attachNextQueuedSheetIfNeeded];
    }
    if (handler != nil)
       [handler release];
@@ -3044,6 +3078,14 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
      break;
    }
 
+   if (place != NSWindowOut && _sheetContext != nil) {
+      NSWindow *sheet = [_sheetContext sheet];
+      if (sheet != nil && sheet != self) {
+         [self _setSheetOrigin];
+         [sheet orderWindow:NSWindowAbove relativeTo:[self windowNumber]];
+      }
+   }
+
    [self postNotificationName:NSWindowDidMoveNotification];
 }
 
@@ -3642,6 +3684,12 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 -(void)_attachSheetContextOrderFrontAndAnimate:(NSSheetContext *)sheetContext {
    NSWindow *sheet = [sheetContext sheet];
 
+   NSRect sheetFrame = [sheet frame];
+   NSRect sheetContent = [sheet contentRectForFrameRect:sheetFrame];
+   if (sheetContent.size.height != sheetFrame.size.height) {
+      sheetFrame.size.height = sheetContent.size.height;
+      [sheet setFrame:sheetFrame display:NO];
+   }
    [sheet setStyleMask:([sheet styleMask] | NSDocModalWindowMask)];
 
    [_sheetContext autorelease];
@@ -4383,6 +4431,13 @@ CGRect CGOutsetRectForNativeWindowBorder(CGRect frame,unsigned styleMask) {
 void CGNativeBorderFrameWidthsForStyle(unsigned styleMask,CGFloat *top,CGFloat *left,
                                        CGFloat *bottom,CGFloat *right)
 {
+    if (styleMask & NSDocModalWindowMask) {
+        *top=0;
+        *left=0;
+        *bottom=0;
+        *right=0;
+        return;
+    }
     switch(styleMask & 0x0FFF) {
         case NSBorderlessWindowMask:
             *top=0;

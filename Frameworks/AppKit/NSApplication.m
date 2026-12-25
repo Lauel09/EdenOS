@@ -29,6 +29,7 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <AppKit/NSStoryboard.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSPopover.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSColorPanel.h>
 #import <AppKit/NSDisplay.h>
@@ -522,6 +523,11 @@ static void _edenAppearanceChangedCallback(CFNotificationCenterRef center,
     [app _wakeUp];
     [pool release];
 }
+
+@class NSPopover;
+@interface NSPopover (EdenEventRouting)
++ (void)_edenDismissPopoversForEvent:(NSEvent *)event;
+@end
 
 @implementation NSApplication (EdenWinitCompat)
 static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActivationPolicyRegular;
@@ -2927,6 +2933,10 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    if([event type]==NSLeftMouseDown && [self _handleMenuBarMouseDown:event])
     return;
 
+   if([event type]==NSLeftMouseDown || [event type]==NSRightMouseDown ||
+      [event type]==NSOtherMouseDown || [event type]==NSKeyDown)
+    [NSPopover _edenDismissPopoversForEvent:event];
+
    if([event type]==NSLeftMouseDown){
     NSWindow *w=[event window];
     if(w!=nil && w!=_menuBarWindow){
@@ -2936,7 +2946,9 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
       _isActive = YES;
       [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self];
      }
-     if([w canBecomeKeyWindow] && w!=[self keyWindow]){
+     Class popoverWindowClass = NSClassFromString(@"_EdenPopoverWindow");
+     BOOL isPopoverWindow = (popoverWindowClass != nil && [w isKindOfClass:popoverWindowClass]);
+     if(!isPopoverWindow && [w canBecomeKeyWindow] && w!=[self keyWindow]){
       [w makeKeyAndOrderFront:self];
      }
     }

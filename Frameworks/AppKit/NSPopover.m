@@ -150,49 +150,73 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     CGFloat ai = kEdenPopoverArrowHeight;
     CGFloat halfBase = kEdenPopoverArrowBase * 0.5;
 
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(card, 0.5, 0.5)
-                                                        xRadius:r
-                                                        yRadius:r];
-    NSBezierPath *arrow = [NSBezierPath bezierPath];
-    CGFloat minX = NSMinX(card) + 0.5;
-    CGFloat maxX = NSMaxX(card) - 0.5;
-    CGFloat minY = NSMinY(card) + 0.5;
-    CGFloat maxY = NSMaxY(card) - 0.5;
+    NSRect c = NSInsetRect(card, 0.5, 0.5);
+    CGFloat minX = NSMinX(c);
+    CGFloat maxX = NSMaxX(c);
+    CGFloat minY = NSMinY(c);
+    CGFloat maxY = NSMaxY(c);
 
+    /* One continuous outline: the arrow replaces the card edge segment
+     * instead of sitting on top of it as a separate stroked triangle. */
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path moveToPoint:NSMakePoint(minX + r, maxY)];
+    if (_arrowEdge == NSMaxYEdge) {
+        CGFloat cx = _arrowOffset;
+        if (cx < minX + r + halfBase) cx = minX + r + halfBase;
+        if (cx > maxX - r - halfBase) cx = maxX - r - halfBase;
+        [path lineToPoint:NSMakePoint(cx - halfBase, maxY)];
+        [path lineToPoint:NSMakePoint(cx, maxY + ai)];
+        [path lineToPoint:NSMakePoint(cx + halfBase, maxY)];
+    }
+    [path lineToPoint:NSMakePoint(maxX - r, maxY)];
+    [path appendBezierPathWithArcWithCenter:NSMakePoint(maxX - r, maxY - r)
+                                     radius:r
+                                 startAngle:90.0
+                                   endAngle:0.0
+                                  clockwise:YES];
+    if (_arrowEdge == NSMaxXEdge) {
+        CGFloat cy = _arrowOffset;
+        if (cy < minY + r + halfBase) cy = minY + r + halfBase;
+        if (cy > maxY - r - halfBase) cy = maxY - r - halfBase;
+        [path lineToPoint:NSMakePoint(maxX, cy + halfBase)];
+        [path lineToPoint:NSMakePoint(maxX + ai, cy)];
+        [path lineToPoint:NSMakePoint(maxX, cy - halfBase)];
+    }
+    [path lineToPoint:NSMakePoint(maxX, minY + r)];
+    [path appendBezierPathWithArcWithCenter:NSMakePoint(maxX - r, minY + r)
+                                     radius:r
+                                 startAngle:0.0
+                                   endAngle:-90.0
+                                  clockwise:YES];
     if (_arrowEdge == NSMinYEdge) {
         CGFloat cx = _arrowOffset;
         if (cx < minX + r + halfBase) cx = minX + r + halfBase;
         if (cx > maxX - r - halfBase) cx = maxX - r - halfBase;
-        [arrow moveToPoint:NSMakePoint(cx - halfBase, minY + 1.0)];
-        [arrow lineToPoint:NSMakePoint(cx, minY - ai + 1.0)];
-        [arrow lineToPoint:NSMakePoint(cx + halfBase, minY + 1.0)];
-        [arrow closePath];
-    } else if (_arrowEdge == NSMaxYEdge) {
-        CGFloat cx = _arrowOffset;
-        if (cx < minX + r + halfBase) cx = minX + r + halfBase;
-        if (cx > maxX - r - halfBase) cx = maxX - r - halfBase;
-        [arrow moveToPoint:NSMakePoint(cx - halfBase, maxY - 1.0)];
-        [arrow lineToPoint:NSMakePoint(cx, maxY + ai - 1.0)];
-        [arrow lineToPoint:NSMakePoint(cx + halfBase, maxY - 1.0)];
-        [arrow closePath];
-    } else if (_arrowEdge == NSMinXEdge) {
-        CGFloat cy = _arrowOffset;
-        if (cy < minY + r + halfBase) cy = minY + r + halfBase;
-        if (cy > maxY - r - halfBase) cy = maxY - r - halfBase;
-        [arrow moveToPoint:NSMakePoint(minX + 1.0, cy - halfBase)];
-        [arrow lineToPoint:NSMakePoint(minX - ai + 1.0, cy)];
-        [arrow lineToPoint:NSMakePoint(minX + 1.0, cy + halfBase)];
-        [arrow closePath];
-    } else {
-        CGFloat cy = _arrowOffset;
-        if (cy < minY + r + halfBase) cy = minY + r + halfBase;
-        if (cy > maxY - r - halfBase) cy = maxY - r - halfBase;
-        [arrow moveToPoint:NSMakePoint(maxX - 1.0, cy - halfBase)];
-        [arrow lineToPoint:NSMakePoint(maxX + ai - 1.0, cy)];
-        [arrow lineToPoint:NSMakePoint(maxX - 1.0, cy + halfBase)];
-        [arrow closePath];
+        [path lineToPoint:NSMakePoint(cx + halfBase, minY)];
+        [path lineToPoint:NSMakePoint(cx, minY - ai)];
+        [path lineToPoint:NSMakePoint(cx - halfBase, minY)];
     }
-    [path appendBezierPath:arrow];
+    [path lineToPoint:NSMakePoint(minX + r, minY)];
+    [path appendBezierPathWithArcWithCenter:NSMakePoint(minX + r, minY + r)
+                                     radius:r
+                                 startAngle:-90.0
+                                   endAngle:-180.0
+                                  clockwise:YES];
+    if (_arrowEdge == NSMinXEdge) {
+        CGFloat cy = _arrowOffset;
+        if (cy < minY + r + halfBase) cy = minY + r + halfBase;
+        if (cy > maxY - r - halfBase) cy = maxY - r - halfBase;
+        [path lineToPoint:NSMakePoint(minX, cy - halfBase)];
+        [path lineToPoint:NSMakePoint(minX - ai, cy)];
+        [path lineToPoint:NSMakePoint(minX, cy + halfBase)];
+    }
+    [path lineToPoint:NSMakePoint(minX, maxY - r)];
+    [path appendBezierPathWithArcWithCenter:NSMakePoint(minX + r, maxY - r)
+                                     radius:r
+                                 startAngle:180.0
+                                   endAngle:90.0
+                                  clockwise:YES];
+    [path closePath];
     return path;
 }
 
@@ -260,7 +284,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 @end
 
 @implementation _EdenPopoverWindow
-- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeKeyWindow { return NO; }
 - (BOOL)canBecomeMainWindow { return NO; }
 - (void)setOwnerPopover:(NSPopover *)popover { _ownerPopover = popover; }
 - (NSPopover *)_ownerPopover { return _ownerPopover; }
@@ -500,8 +524,8 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
                 return YES;
         }
     }
-    NSString *className = NSStringFromClass([newKey class]);
-    if ([className rangeOfString:@"Menu"].location != NSNotFound)
+    Class menuClass = NSClassFromString(@"NSMenuWindow");
+    if (menuClass != nil && [newKey isKindOfClass:menuClass])
         return YES;
     if ([newKey level] == NSPopUpMenuWindowLevel &&
         ![newKey isKindOfClass:[_EdenPopoverWindow class]])
@@ -785,4 +809,102 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     [self _closeWithReason:NSPopoverCloseReasonStandard];
 }
 
+- (BOOL)_isEventInsidePopoverWindow:(NSWindow *)target {
+    NSWindow *node = target;
+    for (NSUInteger depth = 0; node != nil && depth < 16; depth++) {
+        if (node == _popoverWindow)
+            return YES;
+        if ([node isKindOfClass:[_EdenPopoverWindow class]]) {
+            NSPopover *owner = [(id)node _ownerPopover];
+            if (owner == self)
+                return YES;
+            if (owner != nil) {
+                NSWindow *anchor = [owner _anchorWindow];
+                if (anchor == _popoverWindow)
+                    return YES;
+                if ([anchor isKindOfClass:[_EdenPopoverWindow class]] &&
+                    [(id)anchor _ownerPopover] == self)
+                    return YES;
+            }
+        }
+        NSWindow *parent = [node sheetParent];
+        if (parent == nil || parent == node)
+            break;
+        node = parent;
+    }
+    return NO;
+}
+
+- (BOOL)_isMenuLikeWindow:(NSWindow *)target {
+    if (target == nil || target == _popoverWindow)
+        return NO;
+    if ([target isKindOfClass:[_EdenPopoverWindow class]])
+        return NO;
+    Class menuClass = NSClassFromString(@"NSMenuWindow");
+    if (menuClass != nil && [target isKindOfClass:menuClass])
+        return YES;
+    if ([target level] == NSPopUpMenuWindowLevel)
+        return YES;
+    return NO;
+}
+
+- (BOOL)_isWindow:(NSWindow *)window inSheetChainOf:(NSWindow *)ancestor {
+    NSWindow *node = window;
+    for (NSUInteger depth = 0; node != nil && depth < 16; depth++) {
+        if (node == ancestor)
+            return YES;
+        NSWindow *parent = [node sheetParent];
+        if (parent == nil || parent == node)
+            break;
+        node = parent;
+    }
+    return NO;
+}
+
++ (void)_edenDismissPopoversForEvent:(NSEvent *)event {
+    NSEventType type = [event type];
+    BOOL isMouseDown = (type == NSLeftMouseDown || type == NSRightMouseDown ||
+                        type == NSOtherMouseDown);
+    BOOL isEscape = NO;
+    if (type == NSKeyDown) {
+        NSString *chars = [event charactersIgnoringModifiers];
+        if ([chars length] == 0)
+            chars = [event characters];
+        if ([chars length] > 0 && [chars characterAtIndex:0] == 0x1b)
+            isEscape = YES;
+    }
+    if (!isMouseDown && !isEscape)
+        return;
+
+    NSWindow *target = isMouseDown ? [event window] : nil;
+    NSArray *windows = [NSArray arrayWithArray:[NSApp windows]];
+    for (NSWindow *window in windows) {
+        if (![window isKindOfClass:[_EdenPopoverWindow class]])
+            continue;
+        NSPopover *popover = [(id)window _ownerPopover];
+        if (popover == nil || ![popover isShown] || [popover isDetached])
+            continue;
+        NSPopoverBehavior behavior = [popover behavior];
+        if (behavior != NSPopoverBehaviorTransient &&
+            behavior != NSPopoverBehaviorSemitransient)
+            continue;
+        if (isEscape) {
+            [popover performClose:nil];
+            continue;
+        }
+        if ([popover _isEventInsidePopoverWindow:target])
+            continue;
+        if ([popover _isMenuLikeWindow:target])
+            continue;
+        if (behavior == NSPopoverBehaviorTransient) {
+            [popover performClose:nil];
+        } else {
+            NSWindow *anchor = [popover _anchorWindow];
+            if (anchor != nil && [popover _isWindow:target inSheetChainOf:anchor])
+                [popover performClose:nil];
+        }
+    }
+}
+
 @end
+

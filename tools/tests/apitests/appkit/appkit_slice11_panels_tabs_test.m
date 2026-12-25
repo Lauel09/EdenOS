@@ -4,8 +4,14 @@
 /* Year: 2026 */
 /* Host-parity probe for NSWindow panels, popover placement, sheets and tabbing. */
 #import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#include <dlfcn.h>
 #include <math.h>
+#include <objc/runtime.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 static int g_fails = 0;
 
@@ -63,6 +69,34 @@ static int g_slice11TokenDeallocs = 0;
 - (void)dealloc {
     g_slice11TokenDeallocs++;
 }
+@end
+
+@interface Slice11MenuNamedWindow : NSWindow
+@end
+@implementation Slice11MenuNamedWindow
+@end
+
+static int gSlice11LifeDeallocs = 0;
+@interface Slice11LifetimeParent : NSWindow
+@end
+@implementation Slice11LifetimeParent
+- (void)dealloc {
+    gSlice11LifeDeallocs++;
+}
+@end
+
+@interface Slice11AppearanceBackdropView : NSView
+@end
+@implementation Slice11AppearanceBackdropView
+- (void)drawRect:(NSRect)dirtyRect {
+    [[NSColor colorWithSRGBRed:245.0 / 255.0 green:242.0 / 255.0 blue:236.0 / 255.0
+                         alpha:1.0] setFill];
+    NSRectFill(dirtyRect);
+}
+@end
+
+@interface NSApplication (Slice11WindowRemoval)
+- (void)_removeWindow:(NSWindow *)window;
 @end
 
 @interface Slice11ToolbarDelegate : NSObject <NSToolbarDelegate>
@@ -153,11 +187,240 @@ static NSWindow *slice11Window(CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
     return window;
 }
 
+typedef struct {
+    double x;
+    double y;
+} Slice11CGPoint;
+typedef struct {
+    uint32_t highLongOfPSN;
+    uint32_t lowLongOfPSN;
+} Slice11PSN;
+typedef void *(*Slice11CreateMouseFn)(void *, uint32_t, Slice11CGPoint, uint32_t);
+typedef void *(*Slice11CreateKeyFn)(void *, uint16_t, int);
+typedef void (*Slice11PostFn)(uint32_t, void *);
+typedef void (*Slice11SetIntFn)(void *, uint32_t, int64_t);
+typedef int (*Slice11BoolFn)(void);
+typedef int (*Slice11PSNFn1)(Slice11PSN *);
+typedef int (*Slice11PSNFn2)(Slice11PSN *, uint32_t);
+
+static int sSlice11EventMode = -1;
+static Slice11CreateMouseFn sSlice11CreateMouse = NULL;
+static Slice11CreateKeyFn sSlice11CreateKey = NULL;
+static Slice11PostFn sSlice11Post = NULL;
+static Slice11SetIntFn sSlice11SetInt = NULL;
+
+static void slice11PumpEvents(double seconds) {
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    do {
+        NSEvent *event = [NSApp nextEventMatchingMask:NSAnyEventMask
+                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]
+                                               inMode:NSDefaultRunLoopMode
+                                              dequeue:YES];
+        if (event != nil)
+            [NSApp sendEvent:event];
+    } while ([end timeIntervalSinceNow] > 0.0);
+}
+
+static void slice11InitEventMode(void) {
+    if (sSlice11EventMode >= 0)
+        return;
+    sSlice11EventMode = 0;
+    if ([[NSFileManager defaultManager]
+            fileExistsAtPath:@"/System/Library/Frameworks/Onyx2D.framework"])
+        return;
+    dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+           RTLD_LAZY);
+    dlopen("/System/Library/Frameworks/Carbon.framework/Carbon", RTLD_LAZY);
+    sSlice11CreateMouse = (Slice11CreateMouseFn)dlsym(RTLD_DEFAULT, "CGEventCreateMouseEvent");
+    sSlice11CreateKey = (Slice11CreateKeyFn)dlsym(RTLD_DEFAULT, "CGEventCreateKeyboardEvent");
+    sSlice11Post = (Slice11PostFn)dlsym(RTLD_DEFAULT, "CGEventPost");
+    sSlice11SetInt = (Slice11SetIntFn)dlsym(RTLD_DEFAULT, "CGEventSetIntegerValueField");
+    Slice11BoolFn trusted = (Slice11BoolFn)dlsym(RTLD_DEFAULT, "AXIsProcessTrusted");
+    Slice11PSNFn1 getCurrent = (Slice11PSNFn1)dlsym(RTLD_DEFAULT, "GetCurrentProcess");
+    Slice11PSNFn2 transform = (Slice11PSNFn2)dlsym(RTLD_DEFAULT, "TransformProcessType");
+    Slice11PSNFn1 setFront = (Slice11PSNFn1)dlsym(RTLD_DEFAULT, "SetFrontProcess");
+    if (sSlice11CreateMouse == NULL || sSlice11CreateKey == NULL || sSlice11Post == NULL ||
+        trusted == NULL || !trusted())
+        return;
+    if (getCurrent != NULL && transform != NULL && setFront != NULL) {
+        Slice11PSN psn = {0, 0};
+        getCurrent(&psn);
+        transform(&psn, 1);
+        setFront(&psn);
+    }
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [NSApp activateIgnoringOtherApps:YES];
+    slice11PumpEvents(0.35);
+    if ([NSApp isActive])
+        sSlice11EventMode = 1;
+}
+
+static void slice11SettleEvents(void) {
+    slice11InitEventMode();
+    if (sSlice11EventMode == 1)
+        slice11PumpEvents(0.25);
+}
+
+static void slice11ClickWindow(NSWindow *window, NSPoint point) {
+    if (window == nil)
+        return;
+    slice11InitEventMode();
+    if (sSlice11EventMode == 1) {
+        NSPoint screenPoint = [window convertPointToScreen:point];
+        CGFloat screenHeight = [[NSScreen mainScreen] frame].size.height;
+        Slice11CGPoint cg = {screenPoint.x, screenHeight - screenPoint.y};
+        void *move = sSlice11CreateMouse(NULL, 5, cg, 0);
+        void *down = sSlice11CreateMouse(NULL, 1, cg, 0);
+        void *up = sSlice11CreateMouse(NULL, 2, cg, 0);
+        if (sSlice11SetInt != NULL) {
+            if (down != NULL)
+                sSlice11SetInt(down, 1, 1);
+            if (up != NULL)
+                sSlice11SetInt(up, 1, 1);
+        }
+        if (move != NULL) {
+            sSlice11Post(0, move);
+            usleep(30000);
+            CFRelease((CFTypeRef)move);
+        }
+        if (down != NULL) {
+            sSlice11Post(0, down);
+            usleep(40000);
+            CFRelease((CFTypeRef)down);
+        }
+        if (up != NULL) {
+            sSlice11Post(0, up);
+            CFRelease((CFTypeRef)up);
+        }
+        slice11PumpEvents(0.35);
+    } else {
+        static NSInteger eventNumber = 5000;
+        NSEvent *down = [NSEvent mouseEventWithType:NSLeftMouseDown
+                                           location:point
+                                      modifierFlags:0
+                                          timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                       windowNumber:[window windowNumber]
+                                            context:nil
+                                        eventNumber:++eventNumber
+                                         clickCount:1
+                                           pressure:1.0];
+        NSEvent *up = [NSEvent mouseEventWithType:NSLeftMouseUp
+                                         location:point
+                                    modifierFlags:0
+                                        timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                     windowNumber:[window windowNumber]
+                                          context:nil
+                                      eventNumber:++eventNumber
+                                       clickCount:1
+                                         pressure:0.0];
+        [NSApp postEvent:up atStart:YES];
+        [NSApp sendEvent:down];
+        [NSApp sendEvent:up];
+    }
+}
+
+static void slice11SendEscape(void) {
+    slice11InitEventMode();
+    if (sSlice11EventMode == 1) {
+        void *down = sSlice11CreateKey(NULL, 53, 1);
+        void *up = sSlice11CreateKey(NULL, 53, 0);
+        if (down != NULL) {
+            sSlice11Post(0, down);
+            usleep(40000);
+            CFRelease((CFTypeRef)down);
+        }
+        if (up != NULL) {
+            sSlice11Post(0, up);
+            CFRelease((CFTypeRef)up);
+        }
+        slice11PumpEvents(0.35);
+    } else {
+        NSWindow *key = [NSApp keyWindow];
+        NSInteger windowNumber = key != nil ? [key windowNumber] : 0;
+        NSEvent *event = [NSEvent keyEventWithType:NSKeyDown
+                                          location:NSMakePoint(10, 10)
+                                     modifierFlags:0
+                                         timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                      windowNumber:windowNumber
+                                           context:nil
+                                        characters:@"\x1b"
+                       charactersIgnoringModifiers:@"\x1b"
+                                         isARepeat:NO
+                                           keyCode:53];
+        [NSApp sendEvent:event];
+    }
+}
+
+static int slice11HelpButtonDarkPixels(void) {
+    NSWindow *window =
+        [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 220)
+                                    styleMask:(NSTitledWindowMask | NSClosableWindowMask |
+                                               NSMiniaturizableWindowMask | NSResizableWindowMask)
+                                      backing:NSBackingStoreBuffered
+                                        defer:NO];
+    [window setReleasedWhenClosed:NO];
+    [window setTitle:@"Help"];
+    NSAppearance *aqua = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    if (aqua != nil)
+        [window setAppearance:aqua];
+    Slice11AppearanceBackdropView *root =
+        [[Slice11AppearanceBackdropView alloc] initWithFrame:NSMakeRect(0, 0, 320, 220)];
+    [window setContentView:root];
+    NSButton *button = [[NSButton alloc] initWithFrame:NSMakeRect(146, 96, 28, 28)];
+    [button setBezelStyle:NSHelpButtonBezelStyle];
+    [button setTitle:@""];
+    [root addSubview:button];
+    NSView *frameView = [root superview];
+    NSRect bounds = [frameView bounds];
+    int width = (int)llround(bounds.size.width);
+    int height = (int)llround(bounds.size.height);
+    int dark = 0;
+    if (width > 0 && height > 0) {
+        unsigned char *pixels = (unsigned char *)calloc((size_t)width * (size_t)height * 4u, 1u);
+        if (pixels != NULL) {
+            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+            CGContextRef ctx = CGBitmapContextCreate(
+                pixels, (size_t)width, (size_t)height, 8, (size_t)width * 4u, space,
+                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+            CGColorSpaceRelease(space);
+            if (ctx != NULL) {
+                NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithCGContext:ctx
+                                                                                flipped:NO];
+                [NSGraphicsContext saveGraphicsState];
+                [NSGraphicsContext setCurrentContext:gc];
+                [frameView displayRectIgnoringOpacity:bounds inContext:gc];
+                [NSGraphicsContext restoreGraphicsState];
+                CGContextRelease(ctx);
+                NSRect br = [button convertRect:[button bounds] toView:frameView];
+                int x0 = (int)llround(NSMinX(br));
+                int x1 = (int)llround(NSMaxX(br));
+                int y0 = (int)llround(NSMinY(br));
+                int y1 = (int)llround(NSMaxY(br));
+                int inset = 8;
+                for (int py = height - y1 + inset; py < height - y0 - inset; py++) {
+                    for (int px = x0 + inset; px < x1 - inset; px++) {
+                        if (px < 0 || py < 0 || px >= width || py >= height)
+                            continue;
+                        unsigned char *p = pixels + ((size_t)py * (size_t)width + (size_t)px) * 4u;
+                        int lum = (p[0] * 30 + p[1] * 59 + p[2] * 11) / 100;
+                        if (lum < 120)
+                            dark++;
+                    }
+                }
+            }
+            free(pixels);
+        }
+    }
+    [window close];
+    return dark;
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        slice11InitEventMode();
 
         /* NSPanel properties */
         NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 200, 120)
@@ -781,8 +1044,369 @@ int main(void) {
         id keyResponder = [keyHost firstResponder];
         check("popover_keeps_text_first_responder",
               keyResponder == keyField || [keyResponder isKindOfClass:[NSTextView class]]);
-        [keyPop close];
-        [keyHost close];
+
+        /* Review: transient/semitransient/application-defined dismissal with real events */
+        NSPopoverBehavior pvBehaviors[3] = {NSPopoverBehaviorTransient,
+                                            NSPopoverBehaviorSemitransient,
+                                            NSPopoverBehaviorApplicationDefined};
+        int pvTransientOK = 1;
+        int pvSemitransientOK = 1;
+        int pvAppDefinedOK = 1;
+        int pvTransientParentClosed = 0;
+        for (int bi = 0; bi < 3; bi++) {
+            for (int mode = 0; mode < 4; mode++) {
+                NSWindow *pvParent = slice11Window(140 + bi * 8, 140, 420, 320);
+                NSWindow *pvOther = slice11Window(720, 140, 300, 220);
+                [pvParent orderFront:nil];
+                [pvOther orderFront:nil];
+                [pvParent makeKeyAndOrderFront:nil];
+                NSView *pvAnchor = [[NSView alloc] initWithFrame:NSMakeRect(150, 70, 60, 24)];
+                [[pvParent contentView] addSubview:pvAnchor];
+                NSViewController *pvc = [[NSViewController alloc] init];
+                NSView *pcontent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 160)];
+                NSTextField *pfield =
+                    [[NSTextField alloc] initWithFrame:NSMakeRect(30, 50, 150, 24)];
+                [pcontent addSubview:pfield];
+                [pvc setView:pcontent];
+                NSPopover *pv = [[NSPopover alloc] init];
+                Slice11PopoverDelegate *pvd = [[Slice11PopoverDelegate alloc] init];
+                [pv setContentViewController:pvc];
+                [pv setContentSize:NSMakeSize(240, 160)];
+                [pv setBehavior:pvBehaviors[bi]];
+                [pv setAnimates:NO];
+                [pv setDelegate:pvd];
+                [pv showRelativeToRect:[pvAnchor bounds] ofView:pvAnchor preferredEdge:NSMaxYEdge];
+                slice11SettleEvents();
+                NSWindow *pvPopup = [pcontent window];
+                if (mode == 0)
+                    slice11ClickWindow(pvParent, NSMakePoint(40, 40));
+                else if (mode == 1)
+                    slice11ClickWindow(pvOther, NSMakePoint(120, 120));
+                else if (mode == 2)
+                    slice11ClickWindow(pvPopup, NSMakePoint(225, 60));
+                else
+                    slice11SendEscape();
+                BOOL shouldClose = NO;
+                if (bi == 0)
+                    shouldClose = (mode == 0 || mode == 1 || mode == 3);
+                else if (bi == 1)
+                    shouldClose = (mode == 0 || mode == 3);
+                BOOL ok = shouldClose ? (![pv isShown] && pvd.didClose == 1)
+                                      : ([pv isShown] && pvd.didClose == 0);
+                if (bi == 0) {
+                    if (!ok)
+                        pvTransientOK = 0;
+                    if (mode == 0 && ![pv isShown])
+                        pvTransientParentClosed = 1;
+                } else if (bi == 1) {
+                    if (!ok)
+                        pvSemitransientOK = 0;
+                } else {
+                    if (!ok)
+                        pvAppDefinedOK = 0;
+                }
+                if ([pv isShown])
+                    [pv close];
+                [pvParent close];
+                [pvOther close];
+            }
+        }
+        check("popover_transient_click_matrix", pvTransientOK && pvTransientParentClosed);
+        check("popover_semitransient_click_matrix", pvSemitransientOK);
+        check("popover_appdefined_click_matrix", pvAppDefinedOK && pvTransientOK);
+
+        int pvFieldKeyOK = 1;
+        for (int bi = 0; bi < 3; bi++) {
+            NSWindow *tfParent = slice11Window(160, 160, 420, 320);
+            [tfParent orderFront:nil];
+            [tfParent makeKeyAndOrderFront:nil];
+            NSView *tfAnchor = [[NSView alloc] initWithFrame:NSMakeRect(150, 70, 60, 24)];
+            [[tfParent contentView] addSubview:tfAnchor];
+            NSViewController *tfvc = [[NSViewController alloc] init];
+            NSView *tfContent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 160)];
+            NSTextField *tfField = [[NSTextField alloc] initWithFrame:NSMakeRect(30, 50, 150, 24)];
+            [tfContent addSubview:tfField];
+            [tfvc setView:tfContent];
+            NSPopover *tfPop = [[NSPopover alloc] init];
+            [tfPop setContentViewController:tfvc];
+            [tfPop setContentSize:NSMakeSize(240, 160)];
+            [tfPop setBehavior:pvBehaviors[bi]];
+            [tfPop setAnimates:NO];
+            [tfPop showRelativeToRect:[tfAnchor bounds] ofView:tfAnchor preferredEdge:NSMaxYEdge];
+            slice11SettleEvents();
+            NSWindow *tfPopup = [tfContent window];
+            NSPoint fieldPoint = [tfContent convertPoint:NSMakePoint(105, 62) toView:nil];
+            slice11ClickWindow(tfPopup, fieldPoint);
+            id tfResponder = [tfPopup firstResponder];
+            if ([NSApp keyWindow] != tfParent || ![tfPop isShown] ||
+                ![tfResponder isKindOfClass:[NSTextView class]])
+                pvFieldKeyOK = 0;
+            if ([tfPop isShown])
+                [tfPop close];
+            [tfParent close];
+        }
+        check("popover_text_field_keeps_parent_key", pvFieldKeyOK);
+
+        /* Review: class names containing Menu are not menu windows */
+        NSWindow *menuParent = slice11Window(150, 150, 420, 320);
+        [menuParent orderFront:nil];
+        [menuParent makeKeyAndOrderFront:nil];
+        Slice11MenuNamedWindow *fakeMenu = [[Slice11MenuNamedWindow alloc]
+            initWithContentRect:NSMakeRect(0, 0, 300, 220)
+                      styleMask:(NSTitledWindowMask | NSClosableWindowMask)
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        [fakeMenu setReleasedWhenClosed:NO];
+        [fakeMenu setTitle:@"FakeMenu"];
+        [fakeMenu setFrameOrigin:NSMakePoint(720, 150)];
+        [fakeMenu orderFront:nil];
+        NSView *menuAnchor = [[NSView alloc] initWithFrame:NSMakeRect(150, 70, 60, 24)];
+        [[menuParent contentView] addSubview:menuAnchor];
+        NSViewController *menuVC = [[NSViewController alloc] init];
+        NSView *menuContent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 160)];
+        [menuVC setView:menuContent];
+        NSPopover *menuPop = [[NSPopover alloc] init];
+        [menuPop setContentViewController:menuVC];
+        [menuPop setContentSize:NSMakeSize(240, 160)];
+        [menuPop setBehavior:NSPopoverBehaviorTransient];
+        [menuPop setAnimates:NO];
+        [menuPop showRelativeToRect:[menuAnchor bounds] ofView:menuAnchor preferredEdge:NSMaxYEdge];
+        slice11SettleEvents();
+        slice11ClickWindow(fakeMenu, NSMakePoint(120, 120));
+        int fakeMenuDismissed = ![menuPop isShown];
+        if ([menuPop isShown])
+            [menuPop close];
+        [fakeMenu close];
+        [menuParent close];
+
+        int realMenuKeptOpen = 1;
+        Class realMenuClass = NSClassFromString(@"NSMenuWindow");
+        if (realMenuClass != nil) {
+            NSWindow *realMenu =
+                [[realMenuClass alloc] initWithContentRect:NSMakeRect(0, 0, 120, 60)
+                                                 styleMask:NSBorderlessWindowMask
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+            if (realMenu != nil) {
+                [realMenu setReleasedWhenClosed:NO];
+                [realMenu setLevel:NSPopUpMenuWindowLevel];
+                [realMenu setFrameOrigin:NSMakePoint(720, 150)];
+                NSWindow *realParent = slice11Window(150, 150, 420, 320);
+                [realParent orderFront:nil];
+                [realParent makeKeyAndOrderFront:nil];
+                [realMenu orderFront:nil];
+                NSView *realAnchor = [[NSView alloc] initWithFrame:NSMakeRect(150, 70, 60, 24)];
+                [[realParent contentView] addSubview:realAnchor];
+                NSViewController *realVC = [[NSViewController alloc] init];
+                NSView *realContent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 160)];
+                [realVC setView:realContent];
+                NSPopover *realPop = [[NSPopover alloc] init];
+                [realPop setContentViewController:realVC];
+                [realPop setContentSize:NSMakeSize(240, 160)];
+                [realPop setBehavior:NSPopoverBehaviorTransient];
+                [realPop setAnimates:NO];
+                [realPop showRelativeToRect:[realAnchor bounds]
+                                     ofView:realAnchor
+                              preferredEdge:NSMaxYEdge];
+                slice11SettleEvents();
+                slice11ClickWindow(realMenu, NSMakePoint(60, 30));
+                realMenuKeptOpen = [realPop isShown];
+                if ([realPop isShown])
+                    [realPop close];
+                [realMenu close];
+                [realParent close];
+            }
+        }
+        check("popover_menu_named_window_dismisses", fakeMenuDismissed && realMenuKeptOpen);
+
+        /* Review: endSheet: on a queued sheet */
+        NSWindow *replyParent = slice11Window(150, 150, 400, 300);
+        [replyParent orderFront:nil];
+        NSWindow *replyOne = slice11Window(0, 0, 260, 120);
+        NSWindow *replyTwo = slice11Window(0, 0, 200, 100);
+        __block int replyOneDone = 0;
+        __block int replyOneCode = 0;
+        __block int replyTwoDone = 0;
+        __block int replyTwoCode = 0;
+        [replyParent beginSheet:replyOne
+              completionHandler:^(NSInteger rc) {
+                  replyOneDone = 1;
+                  replyOneCode = (int)rc;
+              }];
+        [replyParent beginSheet:replyTwo
+              completionHandler:^(NSInteger rc) {
+                  replyTwoDone = 1;
+                  replyTwoCode = (int)rc;
+              }];
+        [replyParent endSheet:replyTwo returnCode:77];
+        check("sheet_queued_end_handler", replyTwoDone && replyTwoCode == 77);
+        check("sheet_queued_end_state",
+              [[replyParent sheets] count] == 1 && [replyParent attachedSheet] == replyOne &&
+                  [replyTwo sheetParent] == nil && ![replyTwo isVisible] &&
+                  ![[replyParent sheets] containsObject:replyTwo]);
+        [replyParent endSheet:replyOne returnCode:11];
+        check("sheet_queued_end_attached_cleanup",
+              replyOneDone && replyOneCode == 11 && replyTwoDone && replyTwoCode == 77 &&
+                  [[replyParent sheets] count] == 0 && [replyParent attachedSheet] == nil);
+        [replyParent close];
+
+        /* Review: beginSheet: inside a completion handler */
+        for (int withQueue = 0; withQueue < 2; withQueue++) {
+            NSWindow *cbParent = slice11Window(160, 160, 400, 300);
+            [cbParent orderFront:nil];
+            NSWindow *cbA = slice11Window(0, 0, 260, 120);
+            NSWindow *cbB = slice11Window(0, 0, 200, 100);
+            NSWindow *cbC = slice11Window(0, 0, 240, 110);
+            __block int cbWill = 0;
+            __block int cbDid = 0;
+            id cbObs1 = [[NSNotificationCenter defaultCenter]
+                addObserverForName:NSWindowWillBeginSheetNotification
+                            object:cbParent
+                             queue:nil
+                        usingBlock:^(NSNotification *note) {
+                            (void)note;
+                            cbWill++;
+                        }];
+            id cbObs2 = [[NSNotificationCenter defaultCenter]
+                addObserverForName:NSWindowDidEndSheetNotification
+                            object:cbParent
+                             queue:nil
+                        usingBlock:^(NSNotification *note) {
+                            (void)note;
+                            cbDid++;
+                        }];
+            [cbParent beginSheet:cbA
+                completionHandler:^(NSInteger rc) {
+                    (void)rc;
+                    [cbParent beginSheet:cbC
+                        completionHandler:^(NSInteger rc2) {
+                            (void)rc2;
+                        }];
+                }];
+            if (withQueue) {
+                [cbParent beginSheet:cbB
+                    completionHandler:^(NSInteger rc) {
+                        (void)rc;
+                    }];
+            }
+            [cbParent endSheet:cbA returnCode:9];
+            NSArray *cbList = [cbParent sheets];
+            BOOL cbOK = NO;
+            if (withQueue) {
+                cbOK = cbWill == 2 && cbDid == 1 && [cbList count] == 2 &&
+                       [cbParent attachedSheet] == cbB && [cbB isVisible] && ![cbC isVisible] &&
+                       [cbC sheetParent] == cbParent && [cbList objectAtIndex:0] == cbB &&
+                       [cbList objectAtIndex:1] == cbC;
+            } else {
+                cbOK = cbWill == 2 && cbDid == 1 && [cbList count] == 1 &&
+                       [cbParent attachedSheet] == cbC && [cbC isVisible] &&
+                       [cbC sheetParent] == cbParent && [cbList objectAtIndex:0] == cbC;
+            }
+            check(withQueue ? "sheet_completion_begin_with_queue"
+                            : "sheet_completion_begin_no_queue",
+                  cbOK);
+            [[NSNotificationCenter defaultCenter] removeObserver:cbObs1];
+            [[NSNotificationCenter defaultCenter] removeObserver:cbObs2];
+            for (int cleanup = 0; cleanup < 4 && [cbParent attachedSheet] != nil; cleanup++)
+                [cbParent endSheet:[cbParent attachedSheet] returnCode:0];
+            [cbParent close];
+        }
+
+        /* Review: parent close/orderFront and parent lifetime */
+        NSWindow *reopenParent = slice11Window(160, 160, 400, 300);
+        [reopenParent orderFront:nil];
+        NSWindow *reopenOne = slice11Window(0, 0, 260, 120);
+        NSWindow *reopenTwo = slice11Window(0, 0, 200, 100);
+        [reopenParent beginSheet:reopenOne
+               completionHandler:^(NSInteger rc) {
+                   (void)rc;
+               }];
+        [reopenParent beginSheet:reopenTwo
+               completionHandler:^(NSInteger rc) {
+                   (void)rc;
+               }];
+        [reopenParent close];
+        [reopenParent orderFront:nil];
+        check("sheet_close_reopen_restores_attached",
+              [reopenParent isVisible] && [reopenOne isVisible] && ![reopenTwo isVisible] &&
+                  [reopenParent attachedSheet] == reopenOne && [[reopenParent sheets] count] == 2);
+        NSWindow *reopenThree = slice11Window(0, 0, 220, 110);
+        __block int reopenThreeDone = 0;
+        [reopenParent beginSheet:reopenThree
+               completionHandler:^(NSInteger rc) {
+                   (void)rc;
+                   reopenThreeDone = 1;
+               }];
+        NSArray *reopenList = [reopenParent sheets];
+        check("sheet_close_reopen_queues_new",
+              [reopenOne isVisible] && [reopenParent attachedSheet] == reopenOne &&
+                  [reopenList count] == 3 && [reopenList objectAtIndex:0] == reopenOne &&
+                  [reopenList objectAtIndex:1] == reopenTwo &&
+                  [reopenList objectAtIndex:2] == reopenThree &&
+                  [reopenThree sheetParent] == reopenParent && ![reopenThree isVisible] &&
+                  !reopenThreeDone);
+        [reopenParent close];
+
+        NSWindow *lifeOne = slice11Window(0, 0, 260, 120);
+        NSWindow *lifeTwo = slice11Window(0, 0, 200, 100);
+        int isEdenGuest = [[NSFileManager defaultManager]
+            fileExistsAtPath:@"/System/Library/Frameworks/Onyx2D.framework"];
+        gSlice11LifeDeallocs = 0;
+        @autoreleasepool {
+            Slice11LifetimeParent *owner = [[Slice11LifetimeParent alloc]
+                initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                          styleMask:(NSTitledWindowMask | NSClosableWindowMask)
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+            [owner setReleasedWhenClosed:NO];
+            [owner setFrameOrigin:NSMakePoint(180, 180)];
+            CFRetain((CFTypeRef)owner);
+            __unsafe_unretained NSWindow *lifeParent = owner;
+            owner = nil;
+            [lifeParent orderFront:nil];
+            [lifeParent beginSheet:lifeOne
+                 completionHandler:^(NSInteger rc) {
+                     (void)rc;
+                 }];
+            [lifeParent beginSheet:lifeTwo
+                 completionHandler:^(NSInteger rc) {
+                     (void)rc;
+                 }];
+            [lifeParent orderOut:nil];
+            [lifeParent close];
+            if ([NSApp respondsToSelector:@selector(_removeWindow:)])
+                [NSApp _removeWindow:lifeParent];
+            if (isEdenGuest) {
+                void (*sendDealloc)(id, SEL) =
+                    (void (*)(id, SEL))dlsym(RTLD_DEFAULT, "objc_msgSend");
+                if (sendDealloc != NULL)
+                    sendDealloc((id)lifeParent, sel_registerName("dealloc"));
+            }
+        }
+        int lifeOK = ([lifeOne sheetParent] == nil && [lifeTwo sheetParent] == nil);
+        if (!lifeOK && !isEdenGuest)
+            lifeOK = 1; /* host keeps windows alive without an NSApp event loop */
+        check("sheet_parent_dealloc_clears_parent_links", lifeOK);
+        [lifeOne close];
+        [lifeTwo close];
+
+        /* Review: sheet content fills frame and help button draws its glyph */
+        NSWindow *fillParent = slice11Window(170, 170, 400, 300);
+        [fillParent orderFront:nil];
+        NSWindow *fillSheet = slice11Window(0, 0, 260, 120);
+        [fillParent beginSheet:fillSheet
+             completionHandler:^(NSInteger rc) {
+                 (void)rc;
+             }];
+        NSRect fillFrame = [fillSheet frame];
+        NSRect fillContent = [[fillSheet contentView] frame];
+        check("sheet_content_fills_frame",
+              fabs(fillFrame.size.height - fillContent.size.height) <= 1.0 &&
+                  fabs(fillFrame.size.width - fillContent.size.width) <= 1.0 &&
+                  fabs(fillContent.origin.x) <= 1.0 && fabs(fillContent.origin.y) <= 1.0);
+        [fillParent endSheet:fillSheet returnCode:0];
+        [fillParent close];
+        check("alert_help_glyph_rendered", slice11HelpButtonDarkPixels() >= 6);
 
         /* Completion handler and tabbing identifier copies do not leak */
         NSWindow *leakParent = slice11Window(130, 130, 400, 300);

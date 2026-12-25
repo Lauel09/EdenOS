@@ -216,6 +216,7 @@ static const char kEdenThemeFrameControlHoverKey = 0;
 -(void)drawRect:(NSRect)rect {
     NSRect bounds = [NSWindow contentRectForFrameRect:[self bounds]
         styleMask:[[self window] styleMask]];
+    BOOL isSheet = [[self window] isSheet];
     float cheatSheet = 0;
 
     switch(_borderType){
@@ -230,9 +231,6 @@ static const char kEdenThemeFrameControlHoverKey = 0;
             break;
 
         case NSWindowSheetBorderType:
-            NSDrawButton(bounds,bounds);
-            bounds = NSInsetRect(bounds, 2, 2);
-            cheatSheet = 2;
             break;
     }
 
@@ -262,6 +260,23 @@ static const char kEdenThemeFrameControlHoverKey = 0;
     CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBackgroundColor", &tbR, &tbG, &tbB, &tbA);
     CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBottomColor", &tbBotR, &tbBotG, &tbBotB, &tbBotA);
     CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sepR, &sepG, &sepB, &sepA);
+
+    if (isSheet) {
+        CGFloat br = 0.95, bg = 0.95, bb = 0.94, ba = 1.0;
+        [[window backgroundColor] getRed:&br green:&bg blue:&bb alpha:&ba];
+        NSRect full = [self bounds];
+        O2ContextSaveGState(_context);
+        O2ContextSetRGBFillColor(_context, br, bg, bb, 1.0);
+        O2ContextFillRect(_context, full);
+        O2ContextBeginPath(_context);
+        _harmonyAddRoundedRect(_context, NSInsetRect(full, 0.5, 0.5), (CGFloat)winRadius);
+        O2ContextSetLineWidth(_context, (CGFloat)(borderW >= 1.0 ? borderW : 1.0));
+        O2ContextSetRGBStrokeColor(_context, sepR, sepG, sepB,
+                                   sepA > 0.0 ? sepA : 0.18);
+        O2ContextStrokePath(_context);
+        O2ContextRestoreGState(_context);
+        return;
+    }
 
     if (hasBackdrop) {
         /* Preserve alpha=0 so SkyLight's opt-in blurred backdrop shows cleanly
