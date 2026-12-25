@@ -1231,3 +1231,86 @@ contributor header retained):
   colliding classes 85 of 125; public-method work not started; pixel look OPEN;
   amd64 deferred; `SkyLightServer`/Dock/SystemUIServer untouched; Slice 4 not
   started.
+
+## Slice 11 review follow-up round 2 (popover text fields, window lifetime, merges, full GUI gate)
+
+- Merges: `c5abc12b6` (`cf37e5bd5`) and PR #29 `2680dbc46` (`4fb8999e3`).
+  `c5abc12b6` conflicts were resolved in `SkyLightServer.c` (2 hunks: `struct
+  swin` keeps `sublevel` plus `min_w/min_h/max_w/max_h` and
+  `has_input_rect`/`input_x/input_y/input_w/input_h`; `sls_on_display_modeset`
+  combines the display-state seed/notification plan with
+  `sls_display_geometry_notify_publish`), `NSThemeFrame.m` (imports keep
+  `NSWindowTabGroup`/`NSParagraphStyle` and `NSScreen`) and `NSWindow.m`
+  (`WSWindowTitleHeight = HM_CSD_TITLEBAR_HEIGHT_PT`). PR #29 auto-merged
+  cleanly (`CoreServices/Dock/main.m`, `gui_interact_driver.py`,
+  `gui_probes.py`, `HB-GUI-probes-host-gate.sh`) and passes the build-only gate
+  (`../build/evidence/slice-11-review2-pr29-merge-build-only.log`).
+- Popover text fields (commit `56640e2e9`): host macOS 26 measured
+  `[NSApp keyWindow] == parent`, popover `canBecomeKeyWindow == YES` and
+  `isKeyWindow == YES`; `_EdenPopoverWindow` now honors the key-window
+  semantics while visible/shown, `NSApplication` keeps the parent as
+  `NSApp keyWindow`, skips promoting the popover in mouse handling and
+  `_reconcileSkyLightFocus`, and routes key events, target resolution and
+  command shortcuts to the active visible/shown non-detached popover when it
+  has a non-window first responder (`+[NSPopover _edenActivePopoverWindow]`).
+  Added checks `popover_field_typing_and_cursor` (click field, type `abc`
+  through real host CGEvents / guest synthetic events aimed at the parent
+  window, field contains `abc`, parent first responder empty, cursor drawn),
+  `popover_field_cmd_shortcut` (temporary Edit > Select All menu on host,
+  Cmd+A) and `popover_field_escape_closes`; 199 checks PASS host and arm64
+  (`../build/evidence/slice-11-review2-popoverfield-build-only.log`,
+  `../build/evidence/slice-11-review2-popoverfield-arm64.log`, AppKit SHA-256
+  `535ac75c030833dfff01cbb90ad5df642e0980b96110ee3008beb158d9636c19`).
+- Window leak (commit `994a638ab`, separate): `NSDraggingManager` keeps
+  windows in a weak `NSHashTable` (`NSHashTableWeakMemory |
+  NSHashTableObjectPointerPersonality`) under `_lock`; `-[NSWindow dealloc]`
+  unregisters from the dragging manager. Removed the lifetime-test workaround
+  and added `window_release_dealloc_without_drag_types` and
+  `window_release_dealloc_with_drag_types`; 201 checks PASS host and arm64
+  (`../build/evidence/slice-11-review2-windowleak-build-only.log`,
+  `../build/evidence/slice-11-review2-windowleak-arm64.log`, AppKit SHA-256
+  `ecf8f0bcdb9e27107407c61525136f4b4512281edc47c73a1d3359f20e18ecab`).
+- Old-code proof: detached worktree at `584ca27af` built and ran the current
+  201-check test; all 20 new checks failed (`SUMMARY
+  appkit_slice11_panels_tabs_test fails=20`,
+  `../build/evidence/slice-11-review2-oldfail-arm64.log`); temporary worktree
+  removed.
+- Gate integration: `255c8e6b2` restores clamped centered window titles in
+  `NSThemeFrame` (left alignment from `199ae9bb5` broke the gate's centered
+  title-ink checks for `window-drag-steady` and `close-centre`);
+  `bd012bf8f` prefixes terminal commands with an ignored space in the GUI
+  driver so a dropped first key while Alacritty gains focus cannot strip the
+  leading `/` from `audio-exercise`.
+- Final suites after all changes: host 201/201 PASS
+  (`../build/evidence/slice-11-review2-final-host.log`); arm64 HVF
+  `APPKIT-2-PANELS-SHEETS-TABBING-GATE-ALL-PASS`
+  (`../build/evidence/slice-11-review2-final-arm64.log`, guest checks=201
+  `FAILS=0`, `diag_reports=0`, built/image AppKit SHA-256
+  `ac5db01c17e7f4cd66ebf32ca6e22cebb2ac889a400f8cfb7ddd1be53eed8e07`);
+  `verify-code.sh` ALL PASS (8 files, 0 advisory,
+  `../build/evidence/slice-11-review2-final-verify-code.log`);
+  `check-format.sh` PASS (`../build/evidence/slice-11-review2-final-format.log`);
+  shared sysroot AppKit unchanged
+  `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`.
+  Shared sysroot SkyLight arm64 dylib/header updated with
+  `SLSSetWindowSizeLimits`/`SLSSetWindowTitleMetadata`, `EdenVirtIOHID.kext`
+  rebuilt and kernelcache regenerated (`slice-11-review2-skylight-build.log`,
+  `slice-11-review2-hid-build.log`, `slice-11-review2-kcgen.log`).
+- Full `HB-GUI-interact-gate.sh --arch arm64 --fresh` PASS
+  (`../build/evidence/slice-11-review2-full-gui-gate-2.log`, 399 s):
+  `GUI-INTERACT 2x: PASS`, `GUI-INTERACT 1x: PASS`, `HB-GUI-interact: PASS`,
+  `RC=0`. `pointer-release-flick@2x` and `@1x` PASS with the updated
+  kernelcache and are not known failures; `window-drag-steady`, `close-centre`
+  and `audio-exercise` PASS at both scales. The first run
+  (`../build/evidence/slice-11-review2-full-gui-gate.log`) failed only those
+  three before `255c8e6b2`/`bd012bf8f`.
+- Screenshots: 12 new PNGs at
+  `../build/evidence/slice-11-review2-screenshots/{1x,2x}/{alert-checkbox,alert-three-button,sheet,popover,nested-popover,tabbed-toolbar}.png`
+  (1280x800 and 2560x1600); logs
+  `../build/evidence/slice-11-review2-live-{1x,2x}.log`, `-serial.log` and
+  `../build/evidence/slice-11-review2-liveproof.log` (`PROOF_RC=0`, `GATE-OK`,
+  `SLICE11-LIVE-PROOF-ALL-PASS`).
+- Remaining unimplemented methods 1003 (313 public / 690 non-public); remaining
+  colliding classes 85 of 125; public-method work not started; pixel look OPEN;
+  amd64 deferred; Slice 4 not started; documented `claims.py` claim conflicts
+  remain. PR #13 CI: PASS for code commit `bd012bf8f` (run 51835592229, macos-latest and ubuntu-latest structure jobs green; https://github.com/Lauel09/EdenOS/actions/runs/51835592229).
