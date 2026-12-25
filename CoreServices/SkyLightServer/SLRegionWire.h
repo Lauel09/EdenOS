@@ -85,7 +85,9 @@ static inline int sl_region_wire_parse(const void *data, size_t byte_len,
         if (ynext_u == 0x7fffffffu) {
             if (countw != 2u || pos + 2u != n)
                 break; /* bad terminator or trailing words after it */
-            if (out_bounds != NULL && have_bounds) {
+            if (!have_bounds)
+                break; /* an explicit stream must contain at least one rect */
+            if (out_bounds != NULL) {
                 out_bounds[0] = bx0;
                 out_bounds[1] = by0;
                 out_bounds[2] = bx1;

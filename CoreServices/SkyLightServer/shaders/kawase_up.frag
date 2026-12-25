@@ -11,6 +11,8 @@ layout(push_constant) uniform QuadPC {
     vec4 uv_off;    // uv_off_x, uv_off_y, corner_radius, alpha
     vec4 color;     // tint_r, tint_g, tint_b, tint_a
     vec4 extra;     // half_texel_x, half_texel_y, saturation, apply_tint_sdf
+    vec4 rim;
+    vec4 colors;
 } pc;
 
 layout(location = 0) in vec2 v_uv;

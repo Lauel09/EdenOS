@@ -157,6 +157,11 @@ int ca_damage_has_pending(void);
 void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
                              ca_dirty_rect_t *out);
 
+/* Visual bounds from resolved shadow parameters (points scaled internally). */
+struct sl_shadow_params;
+void ca_window_visual_bounds_shadow(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
+                                    const struct sl_shadow_params *shadow, ca_dirty_rect_t *out);
+
 /* Extended visual bounds including shadows for untitled/backdrop windows. */
 void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
                                 int has_shadow, ca_dirty_rect_t *out);

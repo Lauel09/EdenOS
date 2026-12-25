@@ -314,30 +314,32 @@ int ca_damage_has_pending(void) {
     return v;
 }
 
-/* Visual bounds include titlebar, outer/inner rim, and the visible drop shadow. */
-#define CA_SHADOW_MARGIN_L 48
-#define CA_SHADOW_MARGIN_R 48
-#define CA_SHADOW_MARGIN_T 32
-#define CA_SHADOW_MARGIN_B 60
-
-void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
-                                int has_shadow, ca_dirty_rect_t *out) {
+/* Visual bounds include titlebar, rims and the resolved shadow support. */
+void ca_window_visual_bounds_shadow(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
+                                    const sl_shadow_params_t *shadow, ca_dirty_rect_t *out) {
     if (out == NULL)
         return;
     int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
     int32_t top_y = titled ? (y - tb_h) : y;
+    int32_t full_h = titled ? (h + tb_h) : h;
+    sl_clip_rect_t b;
+    sl_shadow_bounds(shadow, g_disp.backing_scale, x, top_y, w, full_h, &b);
+    out->x0 = b.x0;
+    out->y0 = b.y0;
+    out->x1 = b.x1;
+    out->y1 = b.y1;
+}
+
+void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
+                                int has_shadow, ca_dirty_rect_t *out) {
+    sl_shadow_params_t p;
     if (has_shadow) {
-        int32_t smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
-        out->x0 = x - CA_SHADOW_MARGIN_L * smul;
-        out->y0 = top_y - CA_SHADOW_MARGIN_T * smul;
-        out->x1 = x + w + CA_SHADOW_MARGIN_R * smul;
-        out->y1 = y + h + CA_SHADOW_MARGIN_B * smul;
-    } else {
-        out->x0 = x;
-        out->y0 = top_y;
-        out->x1 = x + w;
-        out->y1 = y + h;
+        if (titled)
+            sl_shadow_default_params(1, &p);
+        else
+            sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &p);
     }
+    ca_window_visual_bounds_shadow(x, y, w, h, titled, has_shadow ? &p : NULL, out);
 }
 
 void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
@@ -2879,22 +2881,25 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
     int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                         win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
     sl_shadow_params_t sh_params;
-    int has_shadow =
-        sl_shadow_resolve_window(win->focused, win->titled, has_backdrop, win->shadow_custom,
-                                 win->shadow_std_dev, win->shadow_density, win->shadow_offset_x,
-                                 win->shadow_offset_y, win->shadow_flags, &sh_params);
-    ca_dirty_rect_t wb;
-    ca_window_visual_bounds_ex(win->x, win->y, win->w, win->h, win->titled, has_shadow, &wb);
-    struct ca_clip wclip = clip_intersect(dirty, (struct ca_clip){wb.x0, wb.y0, wb.x1, wb.y1});
-    if (wclip.x0 >= wclip.x1 || wclip.y0 >= wclip.y1)
-        return;
-
-    sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+    int has_shadow = sl_shadow_resolve_window(win->focused, win->titled, win->opaque, has_backdrop,
+                                              win->shadow_custom, win->shadow_std_dev,
+                                              win->shadow_density, win->shadow_offset_x,
+                                              win->shadow_offset_y, win->shadow_flags, &sh_params);
+    if (win->dragging)
+        has_shadow = 0; /* drag shadow cleared at drag-start, restored at drag-end */
     int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
     int32_t fx = win->x;
     int32_t fy = win->titled ? (win->y - tb_h) : win->y;
     int32_t fw = win->w;
     int32_t fh = win->titled ? (win->h + tb_h) : win->h;
+    ca_dirty_rect_t wb;
+    ca_window_visual_bounds_shadow(win->x, win->y, win->w, win->h, win->titled,
+                                   has_shadow ? &sh_params : NULL, &wb);
+    struct ca_clip wclip = clip_intersect(dirty, (struct ca_clip){wb.x0, wb.y0, wb.x1, wb.y1});
+    if (wclip.x0 >= wclip.x1 || wclip.y0 >= wclip.y1)
+        return;
+
+    sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
     float cr = sl_backdrop_resolve_corner_radius(
         win->backdrop_material, win->backdrop_corner_radius, win->titled, g_disp.backing_scale);
     cr = ca_resolve_window_corner_radius_px(

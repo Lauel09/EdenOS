@@ -929,18 +929,41 @@ static void sconn_release(struct sconn *c) {
         free(c);
 }
 
-static void mark_win_dirty_locked(const struct swin *s) {
+static int resolve_win_shadow_locked(const struct swin *s, int focused, sl_shadow_params_t *out) {
+    int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
+                       s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+    return sl_shadow_resolve_window(focused, s->titled, s->opaque, has_backdrop, s->shadow_custom,
+                                    s->shadow_std_dev, s->shadow_density, s->shadow_offset_x,
+                                    s->shadow_offset_y, s->shadow_flags, out);
+}
+
+static void mark_win_dirty_params_locked(const struct swin *s, const sl_shadow_params_t *sh) {
+    ca_dirty_rect_t r;
+    ca_window_visual_bounds_shadow(s->x, s->y, s->w, s->h, s->titled, sh, &r);
+    ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);
+}
+
+static void mark_win_shadow_dirty_locked(const struct swin *s) {
     if (s == NULL)
         return;
     sl_shadow_params_t sh;
-    int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                       s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
-    int has_shadow = sl_shadow_resolve_window(
-        s->wid == g_focused_wid, s->titled, has_backdrop, s->shadow_custom, s->shadow_std_dev,
-        s->shadow_density, s->shadow_offset_x, s->shadow_offset_y, s->shadow_flags, &sh);
-    ca_dirty_rect_t r;
-    ca_window_visual_bounds_ex(s->x, s->y, s->w, s->h, s->titled, has_shadow, &r);
-    ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);
+    int has_shadow = resolve_win_shadow_locked(s, s->wid == g_focused_wid, &sh);
+    mark_win_dirty_params_locked(s, has_shadow ? &sh : NULL);
+}
+
+static void mark_win_dirty_locked(const struct swin *s) {
+    if (s == NULL)
+        return;
+    if (s->wid == g_drag_wid) {
+        /* Live server-side drag: external shadow is cleared at drag-start and
+         * restored at drag-end; per-move damage stays on the window frame so
+         * the drag path keeps the baseline content-only pixel cost. */
+        ca_dirty_rect_t r;
+        ca_window_visual_bounds_shadow(s->x, s->y, s->w, s->h, s->titled, NULL, &r);
+        ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);
+        return;
+    }
+    mark_win_shadow_dirty_locked(s);
 }
 
 /* P1-LIVE-67 Slice 4: Content-only damage for backing IOSurface flushes/swaps
@@ -999,10 +1022,18 @@ static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid) {
         return;
     struct swin *ow = old_fwid ? swin_find(old_fwid) : NULL;
     struct swin *nw = new_fwid ? swin_find(new_fwid) : NULL;
-    if (ow != NULL && ow->onscreen)
-        mark_win_dirty_locked(ow);
-    if (nw != NULL && nw->onscreen)
-        mark_win_dirty_locked(nw);
+    struct swin *windows[2] = {ow, nw};
+    for (int i = 0; i < 2; i++) {
+        struct swin *w = windows[i];
+        if (w == NULL || !w->onscreen)
+            continue;
+        /* Focus changes style and bounds: damage the union of both states. */
+        for (int focused = 0; focused <= 1; focused++) {
+            sl_shadow_params_t sh;
+            int has_shadow = resolve_win_shadow_locked(w, focused, &sh);
+            mark_win_dirty_params_locked(w, has_shadow ? &sh : NULL);
+        }
+    }
     /* Damage only the left app-menu band of the top menu bar (clamped to display width) */
     uint32_t dw = 0, dh = 0;
     ca_render_server_get_display_size(&dw, &dh);
@@ -2945,6 +2976,9 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     uint32_t old_fwid = g_focused_wid;
     int old_titled = s->titled;
     int32_t old_y = s->y;
+    sl_shadow_params_t old_sh;
+    int old_has_shadow =
+        s->onscreen ? resolve_win_shadow_locked(s, s->wid == g_focused_wid, &old_sh) : 0;
     old_surf = s->surface;
     s->surface = surf;
     if (surf != NULL) {
@@ -2959,6 +2993,8 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
                 snprintf(s->title, CA_TITLE_MAX, "Alacritty");
         }
         s->y = sls_clamp_win_y(s->y, s->w, s->h, s->titled, s->menubar_extra, s->level);
+        if (old_titled != s->titled || old_y != s->y)
+            mark_win_dirty_params_locked(s, old_has_shadow ? &old_sh : NULL);
     }
     if (s->onscreen) {
         wm_recompute_focus_locked();
@@ -3024,6 +3060,9 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
         if (req->mask & CA_WIN_ATTR_OPAQUE) {
             int op = req->opaque ? 1 : 0;
             if (s->opaque != op) {
+                /* The shadow may disappear or change style: damage the old bounds too. */
+                if (s->onscreen && s->surface != NULL)
+                    mark_win_dirty_locked(s);
                 s->opaque = op;
                 changed = 1;
             }
@@ -5111,7 +5150,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         g_grab_conn = hit->conn;
                         g_drag_off_x = nx - hit->x;
                         g_drag_off_y = ny - hit->y;
-                        mark_win_dirty_locked(hit);
+                        mark_win_shadow_dirty_locked(hit);
                         dirty = 1;
                         suppress_delivery = 1;
                         fprintf(stderr, "W7SKY wm drag-start wid=%u at (%d,%d) origin=(%d,%d)\n",
@@ -5343,13 +5382,13 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             }
             if (g_drag_wid != 0) {
                 struct swin *dw = swin_find(g_drag_wid);
+                g_drag_wid = 0;
                 if (dw != NULL) {
                     fprintf(stderr, "W7SKY wm drag-end wid=%u origin=(%d,%d)\n", dw->wid, dw->x,
                             dw->y);
-                    mark_win_dirty_locked(dw);
+                    mark_win_shadow_dirty_locked(dw);
                     dirty = 1;
                 }
-                g_drag_wid = 0;
                 suppress_delivery = 1;
             }
             if (!was_wm_drag && !was_wm_resize && (g_grab_wid != 0 || grab_conn != NULL)) {

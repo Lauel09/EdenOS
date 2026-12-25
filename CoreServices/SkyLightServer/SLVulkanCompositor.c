@@ -44,6 +44,8 @@ typedef struct sl_vk_quad_pc {
     float uv_off[4]; /* uv_off_x, uv_off_y, corner_radius, alpha */
     float color[4];  /* r, g, b, a */
     float extra[4];  /* mode, param0, param1, param2 */
+    float rim[4];    /* outer density, inner density, outer width, inner width */
+    float colors[4]; /* packed outer RGB, packed inner RGB, rim flags, 0 */
 } sl_vk_quad_pc_t;
 
 typedef struct sl_vk_rt {
@@ -1393,7 +1395,7 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
                             w->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
         sl_shadow_params_t sh_params;
         int has_shadow = sl_shadow_resolve_window(
-            w->focused, w->titled, has_backdrop, w->shadow_custom, w->shadow_std_dev,
+            w->focused, w->titled, w->opaque, has_backdrop, w->shadow_custom, w->shadow_std_dev,
             w->shadow_density, w->shadow_offset_x, w->shadow_offset_y, w->shadow_flags, &sh_params);
         float cr = sl_backdrop_resolve_corner_radius(
             w->backdrop_material, w->backdrop_corner_radius, w->titled, backing_scale);
@@ -1573,32 +1575,6 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
 
         vkCmdSetScissor(cmd, 0, 1, &sc_union);
 
-        /* Pass 3a: Gaussian-sigma soft drop shadow (spec sent radius/density/offset) */
-        if (has_shadow) {
-            int32_t ml, mr, mt, mb;
-            sl_shadow_get_margins_params(&sh_params, backing_scale, &ml, &mr, &mt, &mb);
-            sl_vk_quad_pc_t sh = {0};
-            sh.rect[0] = (float)(w->x - ml);
-            sh.rect[1] = (float)(top_y - mt);
-            sh.rect[2] = (float)(w->w + ml + mr);
-            sh.rect[3] = (float)(full_h + mt + mb);
-            sh.fb_uv[0] = (float)fb_w;
-            sh.fb_uv[1] = (float)fb_h;
-            sh.uv_off[0] = (float)sh_params.offset_x * backing_scale;
-            sh.uv_off[1] = (float)sh_params.offset_y * backing_scale;
-            sh.uv_off[2] = cr;
-            sh.uv_off[3] = w->alpha;
-            sh.color[0] = (float)ml + (float)w->w * 0.5f;
-            sh.color[1] = (float)mt + (float)full_h * 0.5f;
-            sh.color[2] = (float)w->w * 0.5f;
-            sh.color[3] = (float)full_h * 0.5f;
-            sh.extra[0] = 3.0f; /* mode 3: Gaussian shadow */
-            sh.extra[1] = (float)sl_shadow_radius_px(sh_params.std_dev, backing_scale);
-            sh.extra[2] = sh_params.density;
-            sh.extra[3] = 0.0f;
-            record_quad(cmd, g_vk.pipe_blit_sdf, g_vk.dummy_desc, &sh);
-        }
-
         /* Pass 3b: Fast Blur-OFF tinted rounded surface */
         if (has_backdrop && !blur_on) {
             sl_backdrop_preset_t preset;
@@ -1675,34 +1651,41 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
             record_quad(cmd, g_vk.pipe_blit_sdf, win_slots[i]->desc_set, &wb);
         }
 
-        /* Pass 3e: 1px dark outer rim + 2px-at-2x bright inner rim after content. */
+        /* Pass 3e: Gaussian shadow, 1px dark outer rim and 2px-at-2x bright inner
+         * rim drawn over the content with the same combined formula as software. */
         if (has_shadow) {
-            float outer_a =
-                (sh_params.flags & SL_SHADOW_FLAG_NO_RIM) ? 0.0f : sh_params.rim_density;
-            float inner_a = (sh_params.flags & SL_SHADOW_FLAG_NO_INNER_RIM)
-                                ? 0.0f
-                                : sh_params.inner_rim_density;
-            if (outer_a > 0.0f || inner_a > 0.0f) {
-                float outer_w = sl_shadow_outer_rim_width_px(backing_scale);
-                sl_vk_quad_pc_t rm = {0};
-                rm.rect[0] = (float)w->x - outer_w;
-                rm.rect[1] = (float)top_y - outer_w;
-                rm.rect[2] = (float)w->w + 2.0f * outer_w;
-                rm.rect[3] = (float)full_h + 2.0f * outer_w;
-                rm.fb_uv[0] = (float)fb_w;
-                rm.fb_uv[1] = (float)fb_h;
-                rm.uv_off[2] = cr;
-                rm.uv_off[3] = w->alpha;
-                rm.color[0] = outer_a;
-                rm.color[1] = inner_a;
-                rm.color[2] = outer_w;
-                rm.color[3] = sl_shadow_inner_rim_width_px(backing_scale);
-                rm.extra[0] = 4.0f; /* mode 4: spec outer/inner rims */
-                rm.extra[1] = (sh_params.style == SL_SHADOW_STYLE_TITLED) ? 1.0f : 0.0f;
-                rm.extra[2] = w->focused ? 1.0f : 0.0f;
-                rm.extra[3] = backing_scale;
-                record_quad(cmd, g_vk.pipe_blit_sdf, g_vk.dummy_desc, &rm);
-            }
+            sl_clip_rect_t sb;
+            sl_shadow_bounds(&sh_params, backing_scale, w->x, top_y, w->w, full_h, &sb);
+            int32_t ml = w->x - sb.x0;
+            int32_t mt = top_y - sb.y0;
+            sl_vk_quad_pc_t sh = {0};
+            sh.rect[0] = (float)sb.x0;
+            sh.rect[1] = (float)sb.y0;
+            sh.rect[2] = (float)(sb.x1 - sb.x0);
+            sh.rect[3] = (float)(sb.y1 - sb.y0);
+            sh.fb_uv[0] = (float)fb_w;
+            sh.fb_uv[1] = (float)fb_h;
+            sh.uv_off[0] = (float)sh_params.offset_x * backing_scale;
+            sh.uv_off[1] = (float)sh_params.offset_y * backing_scale;
+            sh.uv_off[2] = cr;
+            sh.uv_off[3] = w->alpha;
+            sh.color[0] = (float)ml + (float)w->w * 0.5f;
+            sh.color[1] = (float)mt + (float)full_h * 0.5f;
+            sh.color[2] = (float)w->w * 0.5f;
+            sh.color[3] = (float)full_h * 0.5f;
+            sh.extra[0] = 3.0f; /* mode 3: combined shadow + rims */
+            sh.extra[1] = (float)sl_shadow_radius_px(sh_params.std_dev, backing_scale);
+            sh.extra[2] = sh_params.density;
+            sh.extra[3] = 0.0f;
+            sh.rim[0] = sh_params.rim_density;
+            sh.rim[1] = sh_params.inner_rim_density;
+            sh.rim[2] = sl_shadow_outer_rim_width_px(backing_scale);
+            sh.rim[3] = sl_shadow_inner_rim_width_px(backing_scale);
+            sh.colors[0] = (float)(sh_params.rim_color & 0xffffffu);
+            sh.colors[1] = (float)(sh_params.inner_rim_color & 0xffffffu);
+            sh.colors[2] =
+                (float)(sh_params.flags & (SL_SHADOW_FLAG_NO_RIM | SL_SHADOW_FLAG_NO_INNER_RIM));
+            record_quad(cmd, g_vk.pipe_blit_sdf, g_vk.dummy_desc, &sh);
         }
     }
 

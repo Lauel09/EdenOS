@@ -11,6 +11,8 @@ layout(push_constant) uniform QuadPC {
     vec4 uv_off;    // uv_off_x, uv_off_y, corner_radius, alpha
     vec4 color;     // r, g, b, a
     vec4 extra;     // mode (0=tex, 1=sdf_tex, 2=tint_rim, 3=shadow), param0, param1, param2
+    vec4 rim;
+    vec4 colors;
 } pc;
 
 layout(location = 0) in vec2 v_uv;
@@ -75,25 +77,67 @@ void main() {
     }
 
     if (mode == 3) {
-        // Gaussian-sigma shadow: 0.5*erfc(ds / (sigma*sqrt(2))) * density * alpha.
-        // color = (win_rel_cx, win_rel_cy, win_half_w, win_half_h)
-        // uv_off.xy = offset px, uv_off.w = window alpha
-        // extra.y = sigma px, extra.z = density
+        // Combined Gaussian-sigma shadow + outer/inner rims, matching the
+        // software compositor's sl_shadow_eval_sample + sl_shadow_blend_pixel.
         vec2 win_p = v_local - pc.color.xy;
         vec2 win_h = pc.color.zw;
         float win_cr = min(cr, min(win_h.x, win_h.y));
         float d_win = rounded_box_sdf(win_p, win_h, win_cr);
-        if (d_win <= -0.5) discard; // never darken fully inside the window
+        float cov_cont = clamp(0.5 - d_win, 0.0, 1.0);
+        float cov_q = floor(cov_cont * 255.0 + 0.5) / 255.0;
 
-        float mask_out = smoothstep(-0.5, 0.5, d_win);
         vec2 shifted_p = win_p - pc.uv_off.xy;
         float ds = rounded_box_sdf(shifted_p, win_h, win_cr);
-        float sigma = max(pc.extra.y, 0.001);
-        float shadow = 0.5 * erfc_approx(ds / (sigma * 1.4142135623730951));
-        float density = pc.extra.z;
-        float shadow_a = clamp(shadow * density * pc.uv_off.w * mask_out, 0.0, 1.0);
-        if (shadow_a <= 0.0005) discard;
-        out_color = vec4(0.0, 0.0, 0.0, shadow_a);
+        float shadow;
+        if (pc.extra.y <= 0.001) {
+            shadow = clamp(0.5 - ds, 0.0, 1.0);
+        } else {
+            float sigma = pc.extra.y;
+            shadow = clamp(0.5 * erfc_approx(ds / (sigma * 1.4142135623730951)), 0.0, 1.0);
+        }
+        float outer_w = max(pc.rim.z, 0.0);
+        float inner_w = max(pc.rim.w, 0.0);
+        float rim = 0.0;
+        if (outer_w > 0.001) {
+            rim = clamp(0.5 - (d_win - outer_w), 0.0, 1.0) - cov_cont;
+            rim = max(rim, 0.0);
+        }
+        float inner = 0.0;
+        if (inner_w > 0.001) {
+            inner = cov_cont - clamp(0.5 - (d_win + inner_w), 0.0, 1.0);
+            inner = max(inner, 0.0);
+        }
+        float shadow_q = floor(shadow * 65535.0 + 0.5) / 65535.0;
+        float rim_q = floor(rim * 65535.0 + 0.5) / 65535.0;
+        float inner_q = floor(inner * 65535.0 + 0.5) / 65535.0;
+
+        int flags = int(pc.colors.z + 0.5);
+        float rim_density = (flags & 1) != 0 ? 0.0 : pc.rim.x;
+        float inner_density = (flags & 2) != 0 ? 0.0 : pc.rim.y;
+        float win_a = clamp(pc.uv_off.w, 0.0, 1.0);
+        float W = win_a * cov_q;
+        float rim_a = rim_q * rim_density * win_a * (1.0 - W);
+        float diff = shadow_q * pc.extra.z * win_a * (1.0 - W) * (1.0 - rim_a);
+        float inner_a = inner_q * inner_density * W;
+        float alpha = clamp(rim_a + diff + inner_a, 0.0, 1.0);
+        if (alpha <= 0.0005) discard;
+
+        /* Packed RGB values are exact floats <= 0xffffff; adding 0.5 would
+         * round 0xffffff up to 2^24 and drop the white inner rim to black. */
+        int outer_packed = int(pc.colors.x);
+        int inner_packed = int(pc.colors.y);
+        vec3 rc = vec3(float((outer_packed >> 16) & 255),
+                       float((outer_packed >> 8) & 255),
+                       float(outer_packed & 255)) / 255.0;
+        vec3 ic = vec3(float((inner_packed >> 16) & 255),
+                       float((inner_packed >> 8) & 255),
+                       float(inner_packed & 255)) / 255.0;
+        float sa = floor(alpha * 255.0 + 0.5);
+        if (sa <= 0.0) discard;
+        if (sa > 255.0) sa = 255.0;
+        vec3 rgb = clamp(rc * rim_a + ic * inner_a, 0.0, 1.0);
+        rgb = floor(rgb * 255.0 + 0.5) / 255.0;
+        out_color = vec4(rgb, sa / 255.0);
         return;
     }
 

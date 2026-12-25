@@ -94,11 +94,15 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
 
 void sl_shadow_default_params(int focused, sl_shadow_params_t *out);
 void sl_shadow_default_params_style(int style, int focused, sl_shadow_params_t *out);
-int sl_shadow_resolve_window(int focused, int titled, int has_backdrop, int custom, float std_dev,
-                             float density, int32_t offset_x, int32_t offset_y, int32_t flags,
-                             sl_shadow_params_t *out);
+int sl_shadow_resolve_window(int focused, int titled, int opaque, int has_backdrop, int custom,
+                             float std_dev, float density, int32_t offset_x, int32_t offset_y,
+                             int32_t flags, sl_shadow_params_t *out);
 void sl_shadow_get_margins_params(const sl_shadow_params_t *params, float scale, int32_t *out_l,
                                   int32_t *out_r, int32_t *out_t, int32_t *out_b);
+float sl_shadow_support_extent_px(const sl_shadow_params_t *params, float scale);
+void sl_shadow_bounds(const sl_shadow_params_t *params, float scale, int32_t wx, int32_t wy,
+                      int32_t ww, int32_t wh, sl_clip_rect_t *out);
+void sl_shadow_get_cache_stats(uint64_t *out_hits, uint64_t *out_misses);
 void sl_shadow_merge_override(sl_shadow_params_t *dst, const sl_shadow_params_t *src,
                               uint32_t field_mask);
 int32_t sl_shadow_radius_px(float std_dev, float scale);
