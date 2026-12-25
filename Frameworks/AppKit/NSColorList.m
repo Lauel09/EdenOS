@@ -160,7 +160,7 @@ static NSMutableDictionary *_namedColorLists = nil;
     }
 }
 
--(void)insertColor:(NSColor *)color key:(NSString *)key atIndex:(unsigned)index
+-(void)insertColor:(NSColor *)color key:(NSString *)key atIndex:(NSUInteger)index
 {
     [_colors insertObject:color atIndex:index];
     [_keys insertObject:key atIndex:index];

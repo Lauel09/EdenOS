@@ -83,6 +83,13 @@ int main(void) {
         check([manager contextHelpForObject:object] == second, "help_replaced_identity");
         check([[manager contextHelpForObject:object].string isEqualToString:@"Second help."],
               "help_replaced_string");
+#ifdef EDEN_GUEST_BUILD
+        check([manager showContextHelpForObject:object locationHint:NSMakePoint(5, 6)] == NO,
+              "show_registered_help_returns_no_unimplemented");
+#else
+        check([manager respondsToSelector:@selector(showContextHelpForObject:locationHint:)] == YES,
+              "show_context_help_method_present");
+#endif
 
         NSMutableAttributedString *mutableHelp =
             [[NSMutableAttributedString alloc] initWithString:@"one"];

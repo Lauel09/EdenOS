@@ -25,18 +25,19 @@ enum {
     NSParagraphSeparatorCharacter = 0x2029
 };
 
-typedef enum {
-    NSLeftTextAlignment,
-    NSRightTextAlignment,
-    NSCenterTextAlignment,
-    NSJustifiedTextAlignment,
-    NSNaturalTextAlignment,
-    NSTextAlignmentLeft = NSLeftTextAlignment,
-    NSTextAlignmentRight = NSRightTextAlignment,
-    NSTextAlignmentCenter = NSCenterTextAlignment,
-    NSTextAlignmentJustified = NSJustifiedTextAlignment,
-    NSTextAlignmentNatural = NSNaturalTextAlignment
-} NSTextAlignment;
+typedef NSInteger NSTextAlignment;
+enum {
+    NSTextAlignmentLeft = 0,
+    NSTextAlignmentCenter = 1,
+    NSTextAlignmentRight = 2,
+    NSTextAlignmentJustified = 3,
+    NSTextAlignmentNatural = 4,
+    NSLeftTextAlignment = NSTextAlignmentLeft,
+    NSRightTextAlignment = NSTextAlignmentRight,
+    NSCenterTextAlignment = NSTextAlignmentCenter,
+    NSJustifiedTextAlignment = NSTextAlignmentJustified,
+    NSNaturalTextAlignment = NSTextAlignmentNatural
+};
 
 enum {
     NSIllegalTextMovement = 0x00,

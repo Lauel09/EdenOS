@@ -252,7 +252,7 @@ static void evaluate(void *info,const CGFloat *input,CGFloat *output) {
     *color=[NSColor colorWithCalibratedRed:_components[index][0] green:_components[index][1] blue:_components[index][2] alpha:_components[index][3]];
 }
 
-- (id)copyWithZone:(NSZone *)zone {
+- (id)copyWithZone:(void *)zone {
    (void)zone;
    return [self retain];
 }

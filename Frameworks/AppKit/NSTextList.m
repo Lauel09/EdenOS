@@ -126,7 +126,7 @@ static NSString *EdenTextListToken(NSString *specifier, NSInteger number) {
 @implementation NSTextList
 
 - initWithMarkerFormat:(NSString *)format
-                options:(unsigned)options
+                options:(NSTextListOptions)options
      startingItemNumber:(NSInteger)startingItemNumber {
     self = [super init];
     if (self == nil)
@@ -141,7 +141,7 @@ static NSString *EdenTextListToken(NSString *specifier, NSInteger number) {
     return self;
 }
 
-- initWithMarkerFormat:(NSString *)format options:(unsigned)options {
+- initWithMarkerFormat:(NSString *)format options:(NSTextListOptions)options {
     return [self initWithMarkerFormat:format
                               options:options
                    startingItemNumber:1];
@@ -151,7 +151,7 @@ static NSString *EdenTextListToken(NSString *specifier, NSInteger number) {
     NSString *format = [coder decodeObjectForKey:@"NSTextListMarkerFormat"];
     if (format == nil)
         format = @"";
-    unsigned options = (unsigned)[coder decodeIntegerForKey:@"NSTextListOptions"];
+    NSTextListOptions options = (NSTextListOptions)[coder decodeIntegerForKey:@"NSTextListOptions"];
     NSInteger start = [coder decodeIntegerForKey:@"NSTextListStartingItemNumber"];
     return [self initWithMarkerFormat:format
                               options:options
@@ -186,7 +186,11 @@ static NSString *EdenTextListToken(NSString *specifier, NSInteger number) {
     return _markerFormat;
 }
 
-- (unsigned)listOptions {
+- (NSTextListOptions)options {
+    return _options;
+}
+
+- (NSTextListOptions)listOptions {
     return _options;
 }
 

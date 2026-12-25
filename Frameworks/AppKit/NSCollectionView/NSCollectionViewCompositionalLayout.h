@@ -11,12 +11,13 @@
 
 #ifndef EDEN_NSDIRECTIONALEDGEINSETS_DEFINED
 #define EDEN_NSDIRECTIONALEDGEINSETS_DEFINED
-typedef struct NSDirectionalEdgeInsets {
+typedef struct CVCDirectionalEdgeInsets {
     CGFloat top;
     CGFloat leading;
     CGFloat bottom;
     CGFloat trailing;
-} NSDirectionalEdgeInsets;
+} CVCDirectionalEdgeInsets;
+typedef CVCDirectionalEdgeInsets NSDirectionalEdgeInsets;
 
 static inline NSDirectionalEdgeInsets NSDirectionalEdgeInsetsMake(CGFloat top, CGFloat leading, CGFloat bottom, CGFloat trailing) {
     NSDirectionalEdgeInsets insets;

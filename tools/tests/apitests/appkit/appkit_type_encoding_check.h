@@ -2055,6 +2055,7 @@ static int appkit_type_encoding_matches(Class cls, const char *class_name) {
     size_t count = 0;
     int matched = 0;
     int mismatches = 0;
+    int missing = 0;
     if (strcmp(class_name, "NSAffineTransform") == 0) {
         entries = appkit_enc_NSAffineTransform;
         count = sizeof(appkit_enc_NSAffineTransform) / sizeof(appkit_enc_NSAffineTransform[0]);
@@ -2219,7 +2220,21 @@ static int appkit_type_encoding_matches(Class cls, const char *class_name) {
         }
         if (methods != NULL)
             free(methods);
+        for (size_t j = 0; j < count; j++) {
+            if (entries[j].classMethod != (unsigned char)pass)
+                continue;
+            SEL selector = sel_registerName(entries[j].selector);
+            Method found =
+                pass ? class_getClassMethod(cls, selector) : class_getInstanceMethod(cls, selector);
+            if (found == NULL) {
+                missing++;
+                fprintf(stderr, "TYPE_ENCODING_MISSING %s %c%s\n", class_name, pass ? '+' : '-',
+                        entries[j].selector);
+            }
+        }
     }
+    if (missing > 0)
+        fprintf(stderr, "TYPE_ENCODING_MISSING_COUNT %s count=%d\n", class_name, missing);
     return matched > 0 && mismatches == 0;
 }
 

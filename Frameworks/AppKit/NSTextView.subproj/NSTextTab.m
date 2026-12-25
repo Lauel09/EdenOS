@@ -48,7 +48,7 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
     return self;
 }
 
--initWithType:(NSTextTabType)type location:(float)location {
+-initWithType:(NSTextTabType)type location:(CGFloat)location {
    self = [super init];
    if (self != nil) {
       _type=type;
@@ -73,7 +73,7 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
 	if ((self = [super init])) {
 		if ([aDecoder isKindOfClass: [NSKeyedUnarchiver class]]) {
 			_type = [aDecoder decodeIntForKey: @"Type"];
-			_location = [aDecoder decodeFloatForKey: @"Location"];
+			_location = [aDecoder decodeDoubleForKey: @"Location"];
 		} else {
 			NSUnimplementedMethod();
 			[self release];
@@ -87,7 +87,7 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
 {
 	if ([aCoder isKindOfClass: [NSKeyedArchiver class]]) {
 		[aCoder encodeInt: _type forKey: @"Type"];
-		[aCoder encodeFloat: _location forKey: @"Location"];
+		[aCoder encodeDouble: _location forKey: @"Location"];
 	} else {
 		NSUnimplementedMethod();
 	}
@@ -127,7 +127,7 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
    return _type;
 }
 
--(float)location {
+-(CGFloat)location {
    return _location;
 }
 

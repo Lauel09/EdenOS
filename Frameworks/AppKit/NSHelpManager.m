@@ -77,7 +77,8 @@ static BOOL _isContextHelpModeActive=NO;
    if (object == nil)
     [NSException raise:NSInternalInconsistencyException
                 format:@"Invalid parameter not satisfying: object"];
-   return NSMapGet(_objectToText, object) != nil;
+   NSUnimplementedMethod();
+   return NO;
 }
 
 -(void)findString:(NSString *)string inBook:(NSString *)bookName {

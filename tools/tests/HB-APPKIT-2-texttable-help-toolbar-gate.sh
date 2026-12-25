@@ -29,7 +29,7 @@ run_host_tests() {
         "appkit_nstextblock_test:110" \
         "appkit_nstexttable_test:45" \
         "appkit_nstexttableblock_test:44" \
-        "appkit_nshelpmanager_test:41" \
+        "appkit_nshelpmanager_test:42" \
         "appkit_nstoolbaritem_test:133"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
@@ -165,7 +165,7 @@ build_arch() {
     _probes=""
     for _name in appkit_nstextblock_test appkit_nstexttable_test appkit_nstexttableblock_test appkit_nshelpmanager_test appkit_nstoolbaritem_test; do
         _probe="HB-APPKIT-2-texttable-help-toolbar-$_name-probe"
-        if ! "$TC/usr/bin/clang" -arch "$_ta" --target="$_tr" -O2 -Wall -Wextra -fobjc-arc \
+        if ! "$TC/usr/bin/clang" -arch "$_ta" --target="$_tr" -O2 -Wall -Wextra -fobjc-arc -DEDEN_GUEST_BUILD=1 \
             -Wno-deprecated-declarations -Wno-missing-method-return-type -Wno-ignored-pragmas -Wno-nullability-completeness \
             $_extra_cflags --sysroot="$_sdk" -mmacosx-version-min=10.15 \
             --ld-path="$TC/usr/bin/ld64" \
@@ -217,7 +217,7 @@ for _spec in \
         "appkit_nstextblock_test:110" \
         "appkit_nstexttable_test:45" \
         "appkit_nstexttableblock_test:44" \
-        "appkit_nshelpmanager_test:41" \
+        "appkit_nshelpmanager_test:42" \
         "appkit_nstoolbaritem_test:133"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}

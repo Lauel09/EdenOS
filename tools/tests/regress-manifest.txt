@@ -49,6 +49,7 @@ tier0 | APPKIT-2-color-gradient-symbol | host | sh tools/tests/HB-APPKIT-2-color
 tier0 | APPKIT-2-cursor-drag-scrubber | host | sh tools/tests/HB-APPKIT-2-cursor-drag-scrubber-gate.sh --host-only
 tier0 | APPKIT-2-nonvisual-values | host | sh tools/tests/HB-APPKIT-2-nonvisual-values-gate.sh --host-only
 tier0 | APPKIT-2-texttable-help-toolbar | host | sh tools/tests/HB-APPKIT-2-texttable-help-toolbar-gate.sh --host-only
+tier0 | APPKIT-2-abi-encodings | host | sh tools/tests/HB-APPKIT-2-abi-encodings-gate.sh --host-only
 tier0 | METAL-3-apisurface | host | sh tools/tests/HB-METAL-3-apisurface-gate.sh --host-only
 tier0 | METAL-3-mtltrace | host | sh tools/tests/HB-METAL-3-mtltrace-gate.sh
 tier0 | METAL-air-ops | host | sh tools/tests/HB-METAL-air-ops-gate.sh --host-only
@@ -355,6 +356,7 @@ tier1 | APPKIT-2-color-gradient-symbol | arm64 | sh tools/tests/HB-APPKIT-2-colo
 tier1 | APPKIT-2-cursor-drag-scrubber | arm64 | sh tools/tests/HB-APPKIT-2-cursor-drag-scrubber-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-nonvisual-values | arm64 | sh tools/tests/HB-APPKIT-2-nonvisual-values-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-texttable-help-toolbar | arm64 | sh tools/tests/HB-APPKIT-2-texttable-help-toolbar-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-abi-encodings | arm64 | sh tools/tests/HB-APPKIT-2-abi-encodings-gate.sh --arch {ARCH}
 tier1 | METAL-3-apisurface | arm64 | sh tools/tests/HB-METAL-3-apisurface-gate.sh --arch {ARCH}
 tier1 | METAL-air-ops | arm64 | sh tools/tests/HB-METAL-air-ops-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-4-workspace-ax | arm64 | sh tools/tests/HB-APP-firefox-4-workspace-ax-gate.sh --arch {ARCH}
