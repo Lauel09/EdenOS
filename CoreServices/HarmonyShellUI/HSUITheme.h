@@ -220,8 +220,10 @@ bool HSUIThemeObserverRefreshNow(HSUIThemeObserver *observer);
  * Cancel notifyd subscription and release the observer (and its retained queue).
  * Safe to call both off-queue and on the observer's queue (including from
  * inside the theme callback). Marks the observer inactive immediately so no
- * new callbacks start, and defers final release onto the observer's queue; an
- * off-queue caller must keep `ctx` valid until that queue drains. Safe on NULL.
+ * new callbacks start, and defers final release onto the observer's queue.
+ * When called off the observer's queue, a callback already running on that
+ * queue may still finish, so `ctx` must stay valid until the queue has
+ * drained. Safe on NULL.
  */
 void HSUIThemeObserverDestroy(HSUIThemeObserver *observer);
 

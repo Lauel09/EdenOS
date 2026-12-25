@@ -702,7 +702,6 @@ static void test_reentrant_open_inside_replaced_local(void) {
     ctxA.openNested = true;
 
     ReentrantOpenCtx *ctxAPtr = &ctxA;
-    ReentrantOpenCtx *ctxBPtr = &ctxB;
     DismissLog *logAPtr = &logA;
     DismissLog *logBPtr = &logB;
     DismissLog *logB2Ptr = &logB2;
@@ -719,15 +718,14 @@ static void test_reentrant_open_inside_replaced_local(void) {
                                                   record_dismiss, logCPtr, &idC));
         assert(idC != 0 && idC != idA);
 
-        /* A, B, and B2 were all opened and MUST each have been dismissed once. */
-        assert(ctxAPtr->openNestedSucceeded);
-        assert(ctxBPtr->openNestedSucceeded);
+        /* A was dismissed once; its re-entrant BeginOverlay inside REPLACED_LOCAL
+         * MUST be refused (returns false, nestedId == 0), so the outer request C wins. */
+        assert(!ctxAPtr->openNestedSucceeded);
+        assert(ctxAPtr->nestedId == 0);
         assert(logAPtr->count == 1 && logAPtr->lastId == idA &&
                logAPtr->lastReason == HSUI_OVERLAY_DISMISS_REPLACED_LOCAL);
-        assert(logBPtr->count == 1 && logBPtr->lastId == ctxAPtr->nestedId &&
-               logBPtr->lastReason == HSUI_OVERLAY_DISMISS_REPLACED_LOCAL);
-        assert(logB2Ptr->count == 1 && logB2Ptr->lastId == ctxBPtr->nestedId &&
-               logB2Ptr->lastReason == HSUI_OVERLAY_DISMISS_REPLACED_LOCAL);
+        assert(logBPtr->count == 0);
+        assert(logB2Ptr->count == 0);
 
         /* C is now active and has not been dismissed yet. */
         assert(HSUIOverlayCoordinatorIsActive(coord));
@@ -966,11 +964,12 @@ static void loop_reopen_dismiss_cb(uint64_t overlayId, HSUIOverlayDismissReason 
     LoopReopenCtx *ctx = (LoopReopenCtx *)userContext;
     ctx->dismissed++;
     if (reason == HSUI_OVERLAY_DISMISS_REPLACED_LOCAL) {
-        uint64_t nextId = 0;
+        uint64_t nextId = 0xDEADBEEFull;
         if (HSUIOverlayCoordinatorBeginOverlay(ctx->coord, CGRectMake(10, 10, 80, 80),
                                                loop_reopen_dismiss_cb, ctx, &nextId)) {
             ctx->opened++;
         } else {
+            assert(nextId == 0);
             ctx->refused++;
         }
     }
@@ -1011,8 +1010,8 @@ static void test_reentrant_reopen_loop_bounded(void) {
                                                   outerLogPtr, &idOuter));
         assert(idOuter != 0);
         assert(HSUIOverlayCoordinatorActiveId(coord) == idOuter);
-        assert(lctxPtr->refused >= 1);
-        assert(lctxPtr->opened == lctxPtr->dismissed);
+        assert(lctxPtr->refused == 1);
+        assert(lctxPtr->opened == 1 && lctxPtr->dismissed == 1);
 
         assert(HSUIOverlayCoordinatorDismiss(coord, idOuter));
         assert(outerLogPtr->count == 1);

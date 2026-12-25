@@ -148,7 +148,10 @@ void HSUIOverlayCoordinatorDestroy(HSUIOverlayCoordinator *coord);
  *   returns false (including if called re-entrantly from a lock-dismissal
  *   callback, because locked=true is committed BEFORE dismissing).
  * - If another overlay is already active on this coordinator, it is dismissed
- *   first with HSUI_OVERLAY_DISMISS_REPLACED_LOCAL.
+ *   first with HSUI_OVERLAY_DISMISS_REPLACED_LOCAL. Re-entrant calls to
+ *   HSUIOverlayCoordinatorBeginOverlay() from inside a replacement dismiss
+ *   callback are refused (returning false with *outOverlayId set to 0) so the
+ *   outer request wins and a reopening callback cannot loop without end.
  * - Broadcasts the new overlay token on overlayOpenedTopic so other processes
  *   dismiss their active menus/popovers.
  */
