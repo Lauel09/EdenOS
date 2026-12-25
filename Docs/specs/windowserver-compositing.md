@@ -9,9 +9,11 @@ metadata:
 
 Only facts confirmed by our own probes on the macOS host are recorded here. Anything not probed is listed as `INFO_NEEDED` with no source values or formulas. Every `[H]` fact below is reproduced by a probe in the evidence log.
 
+Colour-space note: the main display's colour space is `kCGColorSpaceROMMRGB`. WindowServer blends in the display space, and our captures were converted to sRGB. Therefore every captured sRGB pixel value and every fitted D derived from captured pixels in this spec is distorted by that display→sRGB conversion and must not be implemented as a required parameter. Sent radius (as sigma, in points), density and vertical offset are used as sent; see §2.2 and the conversion probe.
+
 ## Sources and evidence
 
-Source copy read: `/Users/ariya/eden-os/WindowServer`. Each source file is identified by its SHA-256:
+Source files read (each identified by its SHA-256):
 
 | Source file | SHA-256 |
 |---|---|
@@ -70,7 +72,7 @@ Hex words are shown little-endian as 32-bit integers.
 - **Leading empty band accepted:** `80000000 2 0 2 10 4 0 10 20 2 7fffffff` (44 bytes) parsed successfully and returned identical bytes. This is an empty band `0..10` followed by a `10..20` rectangle band.
 - **Trailing empty band accepted:** `80000000 2 0 4 0 10 10 2 20 2 7fffffff` (44 bytes) parsed successfully and returned identical bytes. This is a `0..10` rectangle band followed by an empty band `10..20`.
 - **Leading and trailing empty bands accepted:** `80000000 2 0 2 10 4 0 10 20 2 30 2 7fffffff` (52 bytes) parsed successfully and returned identical bytes.
-- Rejected (returned NULL): byte length 13; byte length 8; odd count; count larger than remaining words; count 2 followed by a non-end y in the first band; `yNext == y`; `x1 == x0`; a trailing extra word after the terminator; empty terminator followed by another word; a first empty band ending directly in the terminator with no rectangle; missing end marker; wrong magic word; wrong version word.
+- Rejected (returned NULL): byte length 13; byte length 8; odd count; count larger than remaining words; `yNext == y` (including an empty band whose next y equals its start y); `x1 == x0`; a trailing extra word after the terminator; empty terminator followed by another word; missing end marker; wrong magic word; wrong version word. An empty band with count 2 and a strictly advancing y is not itself a rejection reason: the leading-empty-band stream in §1.3 is accepted.
 
 ### 1.4 Observed capacity limits
 
@@ -108,25 +110,28 @@ Measured by interposing on the shadow-property transaction from AppKit to Window
 
 - `NSPanel` with utility-window style sends the same 8 / 0.30 / 4 / rim 0.85 radius 2 / inner 0.20 radius 3 dictionary as a borderless window, not the titled-window 20/12 dictionary (confirmed both by the dictionary and by the visual fit below).
 - Titled+resizable+closable also sends the titled 20/12 dictionary.
+- **Sent radius (as Gaussian sigma, in points), density and vertical offset are used as sent.** The measured shadow parameters in display space are the AppKit sent values: titled active radius 20 pt / density 0.70 / vertical offset 18 pt; titled inactive radius 12 pt / density 0.45 / vertical offset 8 pt; borderless and utility NSPanel radius 8 pt / density 0.30 / vertical offset 4 pt.
 
 ### 2.2 Fitted Gaussian shadow size, density and offset
 
-Fit method: outside each window edge, shadow darkening as an 8-bit sRGB fraction `a = (128 - V) / 128` on the grey-128 background; `V` is the captured channel value. For distance `d` px outside the edge, the diffuse tail was fitted with `a(d) = D * 0.5 * erfc((d - o) / (sigma*sqrt(2)))` for the bottom edge, with `d + o` for the top edge, and with `o = 0` for left/right edges; fit uses pixels at `d >= 8` px, all four sides jointly. `D` is fitted effective density, `o` is fitted downward offset, `sigma` is fitted Gaussian sigma, `rmse` is in alpha units.
+**Conversion-distorted measurements:** every fitted D and every captured pixel value in this section and in §2.3–§2.4 is an sRGB-capture value distorted by the display-space (`kCGColorSpaceROMMRGB`) → sRGB conversion. They are evidence of the rendered capture, not implementation parameters; do not implement the fitted D values as densities.
 
-| Window | AppKit sent radius / density / offset | Fitted D | Fitted sigma, px (pt) | Fitted offset, px (pt) | Fit rmse | Samples |
-|---|---|---:|---:|---:|---:|---:|
+Fit method (as captured in sRGB): outside each window edge, shadow darkening as an 8-bit sRGB fraction `a = (128 - V) / 128` on the grey-128 background; `V` is the captured channel value. For distance `d` px outside the edge, the diffuse tail was fitted with `a(d) = D * 0.5 * erfc((d - o) / (sigma*sqrt(2)))` for the bottom edge, with `d + o` for the top edge, and with `o = 0` for left/right edges; fit uses pixels at `d >= 8` px, all four sides jointly. `D` is fitted effective density, `o` is fitted downward offset, `sigma` is fitted Gaussian sigma, `rmse` is in alpha units.
+
+| Window | Sent radius (sigma) pt / density / offset pt | Fitted D (sRGB capture, distorted — do not implement) | Fitted sigma, px (pt) | Fitted offset, px (pt) | Fit rmse | Samples |
+|---|---|---|---:|---:|---:|---:|
 | Titled active, dark fill (0) or white fill (255) | 20 / 0.70 / 18 | 0.6177 | 38.60 (19.30) | 35.85 (17.92) | 0.00249 | 927 |
 | Titled inactive, dark fill | 12 / 0.45 / 8 | 0.3839 | 23.75 (11.88) | 15.95 (7.98) | 0.00149 | 928 |
 | Borderless, app active, dark or white fill | 8 / 0.30 / 4 | 0.2615 | 15.35 (7.68) | 7.90 (3.95) | 0.00091 | 928 |
 | NSPanel utility active, dark or white fill | 8 / 0.30 / 4 | 0.2581 | 15.75 (7.88) | 7.80 (3.90) | 0.00105 | 928 |
 
-- **Radius acts as Gaussian sigma in points:** fitted sigma is 19.30 pt for AppKit radius 20 (−3.5%), 11.88 pt for radius 12 (−1.0%), 7.68–7.88 pt for radius 8 (−1.5 to −4%). At 2× these render as 38.6 px and 23.75 px, i.e. the point radius scaled by backing scale 2.
-- **Offset matches AppKit vertical offset in points:** fitted downward offset is 17.92 pt for sent 18, 7.98 pt for sent 8, 3.90–3.95 pt for sent 4.
-- **Fitted effective density is lower than the AppKit sent density:** 0.6177 vs 0.70 (−11.8%), 0.3839 vs 0.45 (−14.7%), 0.2615 vs 0.30 (−12.8%), 0.2581 vs 0.30 (−14.0%). The cause is not measured; see `INFO_NEEDED`.
+- **Radius acts as Gaussian sigma in points and is used as sent:** sent radius 20 acts as 20 pt sigma, 12 as 12 pt sigma, 8 as 8 pt sigma; at 2× backing scale the rendered sizes are designed to be 40 px, 24 px, 16 px. The sRGB-capture fit returns 19.30 pt, 11.88 pt and 7.68–7.88 pt; the small differences are from capture conversion/model residual, not a different sent value.
+- **Offset is used as sent in points:** sent 18/8/4 pt renders at 18/8/4 pt downward; sRGB-capture fit returns 17.92/7.98/3.90–3.95 pt.
+- **Density is used as sent in display space; the apparent gap is capture conversion:** the sent densities are 0.70 (active), 0.45 (inactive), 0.30 (borderless/panel). Converting those sent display-space values through the same `kCGColorSpaceROMMRGB` → sRGB conversion gives fitted D **0.621 / 0.386 / 0.255**, close to the measured captured fits 0.6177 / 0.3839 / 0.2581. The conversion probe (`colorspace_probe`) shows: main display `kCGColorSpaceROMMRGB`; 50% black over sRGB 128 in display space converts to sRGB **70.4** (measured captured interior centre 70 at window alpha 0.5); 20% white inner rim over black in display space converts to sRGB **66.4** (measured captured inner rim 66). Fitted D values and captured pixel values are therefore conversion-distorted and not to be implemented.
 - Shadow fit is identical for dark and white window fill; the fill changes only how rims and window contents appear.
 - Left and right fits agree with each other and with the top/bottom fit within rounding of the captured pixels (raw per-side profiles in the log).
 
-Bottom-centre outside profiles over grey 128 (pixel `d = 0` is the first pixel outside the window bottom edge; physical pixels):
+Bottom-centre outside profiles over grey 128 (captured sRGB pixel values distorted by display→sRGB conversion — not to be implemented; pixel `d = 0` is the first pixel outside the window bottom edge; physical pixels):
 - Titled active dark, d=0..20: `1 62 63 65 64 64 65 66 66 68 69 69 70 70 70 72 72 73 75 76 76`.
 - Titled inactive dark, d=0..20: `11 91 92 93 93 95 96 97 99 98 99 100 101 101 101 103 104 105 106 106 107`.
 - Borderless, d=0..20: `15 90 107 108 109 110 111 111 112 113 114 114 115 116 117 118 118 119 120 120 121`.
@@ -146,9 +151,9 @@ Corner diagonals, bottom-left outward at 45° (pixel sequence k=0..9 starting at
 
 ### 2.3 Measured rim pixel widths and values
 
-Pixel numbering: `in k=1` is the first pixel inside the window from that edge; `out d=0` is the first pixel outside. Values shown for dark window fill (black) and white fill (white); background grey 128.
+**Captured sRGB pixel values here are distorted by display-space (`kCGColorSpaceROMMRGB`) → sRGB conversion and must not be implemented as target pixel values.** Pixel numbering: `in k=1` is the first pixel inside the window from that edge; `out d=0` is the first pixel outside. Values shown for dark window fill (black) and white fill (white); background grey 128.
 
-| Window / fill | Inside from edge (k=1...) | Outside from edge (d=0...) |
+| Window / fill (captured sRGB values, conversion-distorted — do not implement) | Inside from edge (k=1...) | Outside from edge (d=0...) |
 |---|---|---|
 | Titled active dark, left/right/bottom | `66 66 0 0 0 ...` | left/right d0..5 = `2 90 92 91 92 93`; bottom = `1 62 63 65 64 64` |
 | Titled active dark, top | `111 90 0 0 ...` | top = `2 115 115 116 116 117` |
@@ -163,49 +168,51 @@ Pixel numbering: `in k=1` is the first pixel inside the window from that edge; `
 
 - **Outer rim:** a 1-physical-pixel (0.5 pt at 2×) near-black line immediately outside the window edge on every edge. Value on grey 128 is 1–2 for active titled, 11–18 for inactive titled, 15–18 for borderless and panel. The next pixel jumps to the diffuse shadow level.
 - **Inner rim:** on a black-filled window the first 2 physical pixels (1.0 pt at 2×) inside the edge are bright white-mixed pixels: value 66 on left/right/bottom and 111 then 90 on top for titled/panel styles; borderless has `66 66 10` (two full pixels plus a third at 10) on all four edges. On a white-filled window the inner rim is invisible because the inside stays 255. On inactive titled dark the inner rim is `61 61` on sides/bottom and `107 85` on top.
-- `INFO_NEEDED`: color-space/gamma of shadow layer compositing; why fitted effective density is lower than AppKit sent density; 1× pixel widths; shadow/rim behavior for window shapes without a rectangular solid fill or for other window levels/styles; whether the top-edge inner-rim difference is due to titlebar style beyond the tested full-size transparent titlebar setup.
+- `INFO_NEEDED`: 1× pixel widths; shadow/rim behavior for window shapes without a rectangular solid fill or for other window levels/styles; whether the top-edge inner-rim difference is due to titlebar style beyond the tested full-size transparent titlebar setup.
 
 ### 2.4 Shadow at window alpha 1.0 and 0.5
 
-Titled active dark window, same frame/position, captured at two window alpha values:
+Titled active dark window, same frame/position, captured at two window alpha values. Captured sRGB values and fitted D below are conversion-distorted and not to be implemented:
 
-| Window alpha | Interior centre value | Fitted density D | Fitted sigma px (pt) | Fitted offset px (pt) | Fit rmse |
+| Window alpha | Captured interior centre (sRGB, distorted) | Fitted D (sRGB capture, distorted) | Fitted sigma px (pt) | Fitted offset px (pt) | Fit rmse |
 |---:|---:|---:|---:|---:|---:|
 | 1.0 | 0 | 0.6177 | 38.60 (19.30) | 35.85 (17.92) | 0.00249 |
 | 0.5 | 70 | 0.3016 | 39.40 (19.70) | 35.80 (17.90) | 0.00161 |
 
-- Shadow density at window alpha 0.5 is 0.488× the alpha-1 value (0.3016 vs 0.6177), consistent with shadow scaling by window alpha; fitted sigma and offset stay within 0.4 pt.
-- Bottom outside profile d=0..24: alpha 1.0 = `1 62 63 65 64 64 65 66 66 68 69 69 70 70 70 72 72 73 75 76 76 77 78 78 79`; alpha 0.5 = `71 97 97 98 98 98 98 99 99 99 99 100 100 101 101 101 102 102 102 103 103 103 104 104 104`.
-- Window interior darkens from 0 to 70 over grey 128 at alpha 0.5; shadow darkening outside is roughly halved.
+- Shadow scales with window alpha: at window alpha 0.5 the display-space sent shadow density is 0.35 (half of 0.70), which the conversion probe predicts as captured sRGB fitted D about half the alpha-1 value; captured fitted D is 0.3016 vs 0.6177 (0.488×). Fitted sigma and offset stay within 0.4 pt.
+- Bottom outside profile d=0..24 (captured sRGB values, conversion-distorted — do not implement): alpha 1.0 = `1 62 63 65 64 64 65 66 66 68 69 69 70 70 70 72 72 73 75 76 76 77 78 78 79`; alpha 0.5 = `71 97 97 98 98 98 98 99 99 99 99 100 100 101 101 101 102 102 102 103 103 103 104 104 104`.
+- Window interior darkens from 0 to 70 (captured sRGB; conversion-distorted; display-space prediction 70.4 for 50% black over 128) at alpha 0.5; shadow darkening outside is roughly halved.
 
 ---
 
 ## 3. Backdrop blur `[H]`
 
-Probe: own full-screen background window with a sharp vertical step black (0) on the left to white (255) on the right at screen x = 960 pt; baseline capture without effect window showed exact step at capture pixel x = 320 (value 0 at x=319, 255 at x=320). An own borderless effect window at (760,300) size 400×240 pt contained an NSVisualEffectView with `blendingMode = BehindWindow`, `state = Active`; captured interior rect (800,340) size 320×160 pt = 640×320 px at 2×. Row profile averaged over 80 pixel rows centred vertically; transition values fitted with the same erfc step model `y(x) = lo + (hi - lo) * 0.5 * erfc((x0 - x) / (sigma*sqrt(2)))`.
+Probe: own full-screen background window with a sharp vertical step black (0) on the left to white (255) on the right at screen x = 960 pt; baseline capture without effect window showed exact step at capture pixel x = 320 (value 0 at x=319, 255 at x=320). An own borderless effect window at (760,300) size 400×240 pt contained an NSVisualEffectView with `blendingMode = BehindWindow`, `state = Active`; captured interior rect (800,340) size 320×160 pt = 640×320 px at 2×. Row profile was averaged over 80 pixel rows centred vertically and saved every 4 px across the step (−200..+200 px relative to background step, 101 samples, 0.1-level resolution).
 
-| Material / appearance | Left plateau | Right plateau | 10–90% width px (pt) | Fitted sigma px (pt) | Fit centre minus step px | Fit rmse (levels) |
-|---|---:|---:|---:|---:|---:|---:|
-| Menu, DarkAqua | 32.0 | 116.0 | 137.20 (68.60) | 54.00 (27.00) | −3.00 | 1.27 |
-| Menu, Aqua (light) | 189.0 | 237.0 | 118.40 (59.20) | 45.50 (22.75) | −20.00 | 1.22 |
-| HUDWindow, DarkAqua | 20.0 | 180.0 | 146.00 (73.00) | 56.50 (28.25) | −6.50 | 1.93 |
-| Popover, DarkAqua | 27.0 | 139.0 | 146.20 (73.10) | 57.00 (28.50) | −4.50 | 1.40 |
-| Sidebar, DarkAqua | 36.0 | 93.0 | 133.95 (66.97) | 52.00 (26.00) | +0.50 | 0.90 |
-| UnderWindowBackground, DarkAqua | 36.0 | 93.0 | 133.95 (66.97) | 52.00 (26.00) | +0.50 | 0.90 |
-| WindowBackground, DarkAqua | 30.0 | 30.0 | no transition | no fit | — | 0 |
-| ContentBackground, DarkAqua | 30.0 | 30.0 | no transition | no fit | — | 0 |
+Colour correction and refit: the saved sRGB-captured row profile was converted sample-by-sample from sRGB back to the main display space (`kCGColorSpaceROMMRGB`) with CoreGraphics colour matching, then refitted with the same erfc step model `y(x) = lo + (hi - lo) * 0.5 * erfc((x0 - x) / (sigma*sqrt(2)))` in display-space components. No new captures were taken; `blur_display_refit` reads the saved profile from the raw log. The original captured sRGB plateaus and profiles are conversion-distorted and are not to be implemented; the display-space refit below is the usable measurement.
 
-- With the standard Menu material in dark appearance, the measured backdrop step is 137.20 px (68.60 pt) wide between 10% and 90% of the material's own output range (32 to 116), fitted Gaussian sigma 54.00 px (27.00 pt), centre 3 px left of the background step, residual 1.27 levels.
-- Menu light appearance output range is much smaller (189 to 237); fit is 118.40 px (59.20 pt) wide, sigma 45.50 px (22.75 pt), with fitted centre 20 px left of the background step.
-- HUDWindow, Popover, Sidebar and UnderWindowBackground dark also redistribute the backdrop between the recorded plateaus and blur the step over 134–146 px (67–73 pt); WindowBackground and ContentBackground showed a flat value 30 across the entire 320 pt captured width (no step response observed).
-- Raw average profiles across the full transition (step-relative dx −200..+200 px) and centre-row samples are in the log for every row of the table.
-- `INFO_NEEDED`: exact WindowServer blur kernel (Gaussian is a fitted observation, not a proven implementation); 1× display measurements; other materials, appearances, window styles and non-vertical/non-black-white backdrop patterns; how material tint/plateaus map to arbitrary colors.
+| Material / appearance | Display-space plateau lo → hi (ROMM components) | Display-space 10–90% width px (pt) | Display-space fitted sigma px (pt) | Fit centre minus step px | Fit rmse (display components) |
+|---|---:|---:|---:|---:|---:|
+| Menu, DarkAqua | 0.09231 → 0.37877 | 139.43 (69.72) | 54.40 (27.20) | +1.10 | 0.00249 |
+| Menu, Aqua (light) | 0.69061 → 0.91402 | 114.44 (57.22) | 44.65 (22.32) | −17.20 | 0.00411 |
+| HUDWindow, DarkAqua | 0.05904 → 0.64497 | 144.17 (72.09) | 56.25 (28.12) | +0.80 | 0.00333 |
+| Popover, DarkAqua | 0.07817 → 0.47004 | 145.97 (72.98) | 56.95 (28.47) | +1.10 | 0.00258 |
+| Sidebar, DarkAqua | 0.10450 → 0.29191 | 135.33 (67.67) | 52.80 (26.40) | +2.95 | 0.00184 |
+| UnderWindowBackground, DarkAqua | 0.10450 → 0.29191 | 135.33 (67.67) | 52.80 (26.40) | +2.95 | 0.00184 |
+| WindowBackground, DarkAqua | flat 0.08951 | no transition | no fit | — | 0 |
+| ContentBackground, DarkAqua | flat 0.08951 | no transition | no fit | — | 0 |
+
+- With the standard Menu material in dark appearance, the saved profile converted back to display space is 139.43 px (69.72 pt) wide between 10% and 90% of its display-space output range (0.09231 to 0.37877), with fitted Gaussian sigma 54.40 px (27.20 pt), centre 1.10 px right of the background step, display-component residual 0.00249.
+- Menu light appearance display-space range is narrower (0.69061 to 0.91402); refit is 114.44 px (57.22 pt) wide, sigma 44.65 px (22.32 pt), centre 17.20 px left of the background step.
+- HUDWindow, Popover, Sidebar and UnderWindowBackground dark also redistribute the backdrop between the recorded display-space plateaus and blur the step over 135–146 px (68–73 pt); WindowBackground and ContentBackground showed a flat display-space value 0.08951 across the entire 320 pt captured width (no step response observed).
+- Raw saved sRGB average profiles (conversion-distorted, not to be implemented) and the converted display-space profile printed by `blur_display_refit` are in the log.
+- `INFO_NEEDED`: exact WindowServer blur kernel (Gaussian is a fitted observation, not a proven implementation); 1× display measurements; other materials, appearances, window styles and non-vertical/non-black-white backdrop patterns; how material tint/plateaus map to arbitrary colors. The saved profile sampling (4 px spacing, 0.1-level rounding) leaves precision below roughly 0.2 pt in width/sigma; exact kernel constants remain unmeasured.
 
 ---
 
 ## 4. Menu bar background `[H]`
 
-Probe: own full-screen borderless solid window at desktop window level behind the system menu bar (no wallpaper change); solid sRGB backgrounds 240 (light), 128 (mid), 32 (dark); captured only the top 1920×50 pt strip (3840×100 px at 2×).
+Probe: own full-screen borderless solid window at desktop window level behind the system menu bar (no wallpaper change); solid sRGB backgrounds 240 (light), 128 (mid), 32 (dark); captured only the top 1920×50 pt strip (3840×100 px at 2×). Captured pixel values below are sRGB captures, therefore distorted by display→sRGB conversion per the global colour-space note and not to be implemented as target values.
 
 | Test window background | Background pixel values measured in menu-bar strip (rows 0–80 px = 0–40 pt) | Median across x=600–3000 px at sampled rows y=0..96 px | Text/icon pixels |
 |---:|---|---|---|
@@ -220,11 +227,11 @@ Probe: own full-screen borderless solid window at desktop window level behind th
 
 ## 5. Software compositing host probes `[H]`
 
-Probe: CoreGraphics 8-bit sRGB bitmap contexts with premultiplied alpha. No source arithmetic is recorded here; these are measured host outputs only.
+**Scope:** this section describes CoreGraphics 8-bit bitmap contexts, not WindowServer's screen output. These are measured CoreGraphics API outputs only; they do not establish WindowServer compositing on screen.
 
 ### 5.1 Premultiplied fill quantisation
 
-Filling straight sRGB colors at the stated alpha produced (R,G,B,A) bytes:
+Filling straight sRGB colors at the stated alpha in a CoreGraphics premultiplied bitmap produced (R,G,B,A) bytes:
 
 | Straight colour, alpha | Measured (R,G,B,A) |
 |---|---|
@@ -237,10 +244,10 @@ Filling straight sRGB colors at the stated alpha produced (R,G,B,A) bytes:
 
 ### 5.2 Source-over and alpha behavior
 
-- Drawing a 1×1 premultiplied source over an opaque context: destination (R200,G100,B50,A255) with source (R0,G0,B35,A35) gave CoreGraphics output (R173,G86,B78,A255). Across 363 sampled source-over cases, 309 CoreGraphics outputs differed by 1 level from exact integer source-over; maximum difference was 1 level.
+- Drawing a 1×1 premultiplied source over an opaque CoreGraphics bitmap context: destination (R200,G100,B50,A255) with source (R0,G0,B35,A35) gave CoreGraphics output (R173,G86,B78,A255).
 - Destination alpha is combined, not forced opaque: CoreGraphics drawing premultiplied source (R100,G50,B20,A128) over destination (R64,G32,B16,A128) produced (R132,G66,B28,A192).
 - CoreGraphics opacity sweep over white produced pixel outputs: opacity 0.25 → (R230,G218,B210), 0.5 → (R205,G180,B165), 0.665 → (R189,G155,B135), 0.75 → (R180,G142,B120), 1.0 → (R155,G105,B75) for the tested source (source R100,G50,B20,A200).
-- `INFO_NEEDED`: WindowServer's own software/GL blending behavior for arbitrary compositing operations beyond these CoreGraphics probes; GL compositor-specific rendering (window borders, transforms and other GL window effects) was not probed on this host.
+- `INFO_NEEDED`: WindowServer's own software/GL blending behavior for arbitrary compositing operations; these CoreGraphics bitmap probes do not measure WindowServer screen output; GL compositor-specific rendering (window borders, transforms and other GL window effects) was not probed on this host.
 
 ---
 
@@ -250,41 +257,40 @@ Items not established by our probes and not to be implemented as macOS facts wit
 
 1. 1× display measurements (only 2× was available; display mode was not changed).
 2. Region limits beyond those probed: more than 2,000 bands; many bands near the 510-run one-band ceiling; empty-band acceptance in untested positions; exact general maximum geometry.
-3. Cause of fitted effective shadow density being ~12–14% below the AppKit sent density; shadow compositing colour space/gamma.
-4. Shadow and rim pixel geometry for non-rectangular/solid window contents, other window styles/levels, 1× displays, and whether the titled top-edge inner-rim values generalise beyond this full-size transparent-titlebar setup.
-5. Exact WindowServer backdrop blur kernel; 1× measurements; other materials/appearances/patterns; relation between material tint plateaus and input colours.
-6. Menu-bar darkening over the user's actual wallpaper (not changed) and other menu-bar configurations.
-7. WindowServer software/GL compositor behavior beyond the CoreGraphics host probes; all GL-specific window rendering features.
+3. Shadow and rim pixel geometry for non-rectangular/solid window contents, other window styles/levels, 1× displays, and whether the titled top-edge inner-rim values generalise beyond this full-size transparent-titlebar setup.
+4. Exact WindowServer backdrop blur kernel; 1× measurements; other materials/appearances/patterns; relation between material tint plateaus and input colours.
+5. Menu-bar darkening over the user's actual wallpaper (not changed) and other menu-bar configurations.
+6. WindowServer software/GL compositor behavior; CoreGraphics bitmap probes in §5 are not WindowServer screen output; all GL-specific window rendering features.
 
 ---
 
-## 7. macOS measurement vs EdenOS `track/ref-upgrade` at `d40bc1a31`
+## 7. Sent values and macOS measurements vs EdenOS `track/ref-upgrade` at `d40bc1a31`
 
-EdenOS values are measurements from our own host probes of `track/ref-upgrade` commit `d40bc1a31` (compiled probe drivers; outputs in the same evidence log). No source column is used.
+EdenOS values are measurements from our own host probes of `track/ref-upgrade` commit `d40bc1a31` (compiled probe drivers; outputs in the same evidence log). No source column is used. macOS shadow parameters are compared using the **sent display-space values** (radius as sigma in points, density, offset in points); captured sRGB fitted D and captured sRGB pixel values are conversion-distorted and are shown only as such where relevant.
 
 | Measurement | macOS 26.0 (25A354) measured | EdenOS `track/ref-upgrade` d40bc1a31 measured |
 |---|---|---|
-| Active titled shadow fit at 2×, 640×440 px window, grey 128 background | D 0.6177, sigma 38.60 px (19.30 pt), offset 35.85 px (17.92 pt), rmse 0.00249 | D 0.6745, sigma 39.30 px (19.65 pt), offset 35.95 px (17.97 pt), rmse 0.00221 |
-| Inactive titled shadow fit at 2×, same window | D 0.3839, sigma 23.75 px (11.88 pt), offset 15.95 px (7.98 pt), rmse 0.00149 | D 0.3990, sigma 14.75 px (7.38 pt), offset 13.95 px (6.98 pt), rmse 0.00104 |
-| Active bottom outside profile, d=0..20 px at 2× | `1 62 63 65 64 64 65 66 66 68 69 69 70 70 70 72 72 73 75 76 76` | `34 38 43 48 53 58 61 62 62 63 64 64 65 66 67 67 68 69 70 71 71` |
-| Active left outside profile, d=0..10 px at 2× | `2 90 92 91 92 93 95 96 96 97 98` | `50 57 64 71 79 86 91 91 92 93 94` |
-| Active dark edge rim pixels at 2× | outer dark line 1 px wide, value 1–2 on grey 128; inner bright rim 2 px inside edge, value 66 (sides/bottom) and 111/90 (top); white fill: inside 255, outside identical | shadow layer at left edge: no near-black outside pixel; outside d0=50 (active)/78 (inactive); inside cutout k=1..5 = 189 171 154 136 128 (active); window content was not drawn in this probe |
-| Borderless / panel shadow | borderless fit D 0.2615, sigma 15.35 px (7.68 pt), offset 7.90 px (3.95 pt); utility NSPanel D 0.2581, sigma 15.75 px (7.88 pt), offset 7.80 px (3.90 pt); AppKit sends radius 8 / density 0.30 / offset 4 for both | no distinct borderless or panel shadow measured; measured active titled defaults above (D 0.6745, sigma 19.65 pt, offset 17.97 pt) and inactive (D 0.3990, sigma 7.38 pt, offset 6.98 pt) |
-| Shadow at window alpha 0.5 vs 1.0 | alpha 1.0 D 0.6177, sigma 19.30 pt, offset 17.92 pt; alpha 0.5 D 0.3016, sigma 19.70 pt, offset 17.90 pt; interior centre 0 → 70; bottom profile changes as §2.4 | D 0.6745 at both alpha 1.0 and 0.5, sigma 19.65 pt, offset 17.97 pt; shadow probe grey at y205/y220 = 64/89 for both alpha values (unchanged) |
-| Backdrop blur step 0→255 (standard material, 2×) | Menu DarkAqua: 10–90 width 137.20 px (68.60 pt), fitted sigma 54.00 px (27.00 pt), plateaus 32→116; Menu Aqua: width 118.40 px (59.20 pt), sigma 45.50 px (22.75 pt), plateaus 189→237 | preset radius 28 fullscreen UI dark, tint 0 (1×, 128×64): 10–90 width 57.50 px (57.50 pt), fitted sigma 22.25 px (22.25 pt), plateaus 0→235; backdrop blur default enabled measured 0 |
-| Other macOS material blur widths | HUDWindow 146.00 px (73.00 pt); Popover 146.20 px (73.10 pt); Sidebar / UnderWindowBackground 133.95 px (66.97 pt); WindowBackground / ContentBackground flat (no transition) | not measured for separate material presets |
-| Menu-bar darkening over solid full-screen test window 240 / 128 / 32 | background pixels unchanged in all three cases (darkening 0); only text/icon pixels differ | not measured on host |
+| Active titled shadow parameters | Sent: radius 20 pt as sigma (40 px at 2×), density 0.70, vertical offset 18 pt (36 px); captured sRGB fit 0.6177 / 19.30 pt / 17.92 pt is conversion-distorted, not for implementation | Measured surface fit: D 0.6745, sigma 19.65 pt (39.30 px), offset 17.97 pt (35.95 px), rmse 0.00221 |
+| Inactive titled shadow parameters | Sent: radius 12 pt as sigma (24 px at 2×), density 0.45, vertical offset 8 pt (16 px); captured sRGB fit 0.3839 / 11.88 pt / 7.98 pt is conversion-distorted, not for implementation | Measured surface fit: D 0.3990, sigma 7.38 pt (14.75 px), offset 6.98 pt (13.95 px), rmse 0.00104 |
+| Borderless / panel shadow parameters | Sent for both borderless hasShadow=YES and utility NSPanel: radius 8 pt as sigma (16 px at 2×), density 0.30, vertical offset 4 pt (8 px); captured sRGB fits 0.2615/0.2581, 7.68–7.88 pt, 3.90–3.95 pt are conversion-distorted | No distinct borderless or panel shadow measured; measured active/inactive titled values above |
+| Shadow at window alpha 0.5 vs 1.0 | Sent density scales by window alpha: 0.70 at alpha 1.0, 0.35 at alpha 0.5; sigma 20 pt, offset 18 pt unchanged. Captured sRGB fitted D 0.6177 → 0.3016 and interior centre 0 → 70 are conversion-distorted (display-space prediction for 50% black over 128 is 70.4) | D 0.6745 at both alpha 1.0 and 0.5, sigma 19.65 pt, offset 17.97 pt; shadow probe grey at y205/y220 = 64/89 for both alpha values (unchanged) |
+| Active bottom outside profile, d=0..20 px at 2× (captured sRGB, conversion-distorted — do not implement) | `1 62 63 65 64 64 65 66 66 68 69 69 70 70 70 72 72 73 75 76 76` | `34 38 43 48 53 58 61 62 62 63 64 64 65 66 67 67 68 69 70 71 71` |
+| Active left outside profile, d=0..10 px at 2× (captured sRGB, conversion-distorted — do not implement) | `2 90 92 91 92 93 95 96 96 97 98` | `50 57 64 71 79 86 91 91 92 93 94` |
+| Active dark edge rim pixels at 2× (macOS captured sRGB, conversion-distorted — do not implement) | outer dark line 1 px wide, captured value 1–2 on grey 128; inner bright rim 2 px inside edge, captured value 66 (sides/bottom) and 111/90 (top); white fill: inside 255, outside identical | shadow layer at left edge: no near-black outside pixel; outside d0=50 (active)/78 (inactive); inside cutout k=1..5 = 189 171 154 136 128 (active); window content was not drawn in this probe |
+| Backdrop blur step 0→255, standard Menu material (macOS display-space refit from saved profile) | Menu DarkAqua: display-space width 139.43 px (69.72 pt), fitted sigma 54.40 px (27.20 pt), display-space plateaus 0.09231 → 0.37877; Menu Aqua: width 114.44 px (57.22 pt), sigma 44.65 px (22.32 pt), plateaus 0.69061 → 0.91402 | preset radius 28 fullscreen UI dark, tint 0 (1×, 128×64): width 57.50 px (57.50 pt), fitted sigma 22.25 px (22.25 pt), plateaus 0 → 235; backdrop blur default enabled measured 0 |
+| Other macOS material blur widths (display-space refit) | HUDWindow 144.17 px (72.09 pt); Popover 145.97 px (72.98 pt); Sidebar / UnderWindowBackground 135.33 px (67.67 pt); WindowBackground / ContentBackground flat display value 0.08951 (no transition) | not measured for separate material presets |
+| Menu-bar darkening over solid full-screen test window 240 / 128 / 32 (captured sRGB, conversion-distorted — do not implement) | captured background pixels unchanged in all three cases (darkening 0); only text/icon pixels differ | not measured on host |
 | Region wire format, vertical gap, empty bands, many bands | vertical gap stream 60 bytes with explicit empty band; leading/trailing empty bands accepted; 510 runs accepted / 511 rejected in one band; 2,000-band 32,020-byte stream accepted identically | not measured by a host probe in this review |
-| Software source-over, premultiplied source (R100,G50,B20,A128) over destination (R64,G32,B16,A128) | CoreGraphics produced (R132,G66,B28,A192) (alpha combined) | measured (R131,G65,B27,A255) (alpha forced 255) |
-| Software source-over, destination (R200,G100,B50,A255) with source (R0,G0,B35,A35) | CoreGraphics produced (R173,G86,B78,A255) | measured (R172,G86,B78,A255) |
-| Software source-over at opacity 0.665, source (R100,G50,B20,A200) over white | CoreGraphics produced (R189,G155,B135) | measured (R189,G156,B136,A255) |
+| CoreGraphics bitmap source-over (not WindowServer screen output): premultiplied source (R100,G50,B20,A128) over destination (R64,G32,B16,A128) | CoreGraphics bitmap produced (R132,G66,B28,A192) (alpha combined) | EdenOS surface measured (R131,G65,B27,A255) (alpha forced 255) |
+| CoreGraphics bitmap source-over (not WindowServer screen output): destination (R200,G100,B50,A255) with source (R0,G0,B35,A35) | CoreGraphics bitmap produced (R173,G86,B78,A255) | EdenOS surface measured (R172,G86,B78,A255) |
+| CoreGraphics bitmap source-over at opacity 0.665 (not WindowServer screen output): source (R100,G50,B20,A200) over white | CoreGraphics bitmap produced (R189,G155,B135) | EdenOS surface measured (R189,G156,B136,A255) |
 
 Measured differences, largest visible effect first:
 
-1. **Inactive shadow size:** macOS fitted sigma 11.88 pt vs EdenOS measured 7.38 pt (4.50 pt narrower; 38% smaller); macOS inactive offset 7.98 pt vs EdenOS 6.98 pt. Active sigma is close (19.30 vs 19.65 pt) and active offset close (17.92 vs 17.97 pt); fitted active density is lower on macOS (0.6177 vs 0.6745).
-2. **Edge rim and near-edge shadow profile:** macOS shows a 1-px near-black outer line (1–2 on grey 128) and a 2-px inner bright rim (66 on black fill) at 2×; at the same 2× pixel distances macOS bottom profile jumps to 62 at d=1 while EdenOS starts at 34 and rises slowly; left outside macOS is 2,90,92... vs EdenOS 50,57,64... No near-black 1-px outside line was measured in EdenOS's shadow-layer probe.
-3. **Shadow scaling with window alpha:** macOS shadow density halves when window alpha goes 1.0 → 0.5 (0.6177 → 0.3016); EdenOS measured density unchanged (0.6745 both).
-4. **Borderless/panel shadow:** macOS renders both at fitted sigma ≈7.7–7.9 pt, density ≈0.26, offset ≈3.9 pt; EdenOS exposes only its measured active/inactive defaults (no separate borderless/panel measurement).
-5. **Backdrop blur width:** macOS Menu dark transition is 68.60 pt wide (sigma 27.00 pt) vs EdenOS 57.50 pt (sigma 22.25 pt), 11.10 pt (19%) wider on macOS; macOS Menu light is 59.20 pt (sigma 22.75 pt), close to EdenOS's 57.50 pt. Peak-to-peak output contrast differs strongly (macOS Menu dark 32→116, light 189→237; EdenOS dark 0→235). macOS effect windows always blurred in the probe; EdenOS blur enabled default measured 0.
-6. **Alpha handling in software compositing:** macOS CoreGraphics preserved/combined alpha to 192 in the same premultiplied source-over test where EdenOS measured alpha 255; RGB channels differed by 1 level.
-7. **Menu-bar darkening:** measured 0 on macOS over light/mid/dark solid full-screen test windows; EdenOS host value not measured.
+1. **Inactive shadow size:** macOS sent sigma is 12 pt vs EdenOS measured 7.38 pt (4.62 pt narrower on EdenOS; 38.5% smaller); macOS sent offset 8 pt vs EdenOS 6.98 pt; macOS sent density 0.45 vs EdenOS 0.3990. Active is close: macOS sent sigma 20 pt vs EdenOS 19.65 pt; sent offset 18 pt vs 17.97 pt; sent density 0.70 vs EdenOS measured 0.6745. All macOS fitted-D and captured pixel numbers are conversion-distorted and not for implementation.
+2. **Edge rim and near-edge shadow profile:** macOS captured sRGB shows a 1-px near-black outer line (value 1–2 on grey 128) and a 2-px inner bright rim (value 66 on black fill) at 2×; captured bottom profile jumps to 62 at d=1 while EdenOS starts at 34 and rises slowly; captured left outside is 2,90,92... vs EdenOS 50,57,64... No near-black 1-px outside line was measured in EdenOS's shadow-layer probe. macOS captured values are conversion-distorted; the width/profile difference is the measurable relative observation.
+3. **Shadow scaling with window alpha:** macOS sent density scales 0.70 → 0.35 and captured sRGB fitted D scales 0.6177 → 0.3016 (conversion-distorted); EdenOS measured D unchanged at 0.6745 for both alpha 1.0 and 0.5.
+4. **Borderless/panel shadow:** macOS sent sigma 8 pt, density 0.30, offset 4 pt for both; EdenOS exposes only its measured active/inactive titled shadow values (no separate borderless/panel measurement).
+5. **Backdrop blur width (display-space refit):** macOS Menu dark is 69.72 pt wide (sigma 27.20 pt) vs EdenOS 57.50 pt (sigma 22.25 pt), 12.22 pt (21.2%) wider on macOS; macOS Menu light is 57.22 pt (sigma 22.32 pt), close to EdenOS's 57.50 pt (sigma 22.25 pt). Captured sRGB peak-to-peak contrast is conversion-distorted; compare display-space plateaus in the table. macOS effect windows always blurred in the probe; EdenOS blur enabled default measured 0.
+6. **Alpha handling in software bitmap compositing:** CoreGraphics bitmaps (not WindowServer screen output) preserved/combined alpha to 192 in the same premultiplied source-over test where EdenOS measured alpha 255; RGB channels differed by 1 level.
+7. **Menu-bar darkening:** captured darkening 0 on macOS over light/mid/dark solid full-screen test windows (captured sRGB values conversion-distorted); EdenOS host value not measured.
