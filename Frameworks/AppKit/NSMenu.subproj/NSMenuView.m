@@ -335,7 +335,9 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
     _menuView = view;
     [self setContentView:view];
     [self setLevel:NSPopUpMenuWindowLevel];
-    [self setOpaque:YES];
+    /* MenuView draws a rounded panel over transparent corners; keep the
+     * window non-opaque so the compositor shapes the shadow/rim to it. */
+    [self setOpaque:NO];
     [self setHasShadow:YES];
     return self;
 }

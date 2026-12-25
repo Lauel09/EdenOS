@@ -106,13 +106,46 @@ void sl_shadow_get_cache_stats(uint64_t *out_hits, uint64_t *out_misses);
 void sl_shadow_merge_override(sl_shadow_params_t *dst, const sl_shadow_params_t *src,
                               uint32_t field_mask);
 int32_t sl_shadow_radius_px(float std_dev, float scale);
+float sl_shadow_sigma_px(float std_dev, float scale);
 float sl_shadow_outer_rim_width_px(float scale);
 float sl_shadow_inner_rim_width_px(float scale);
+
+/* Non-opaque borderless windows take their shadow/rim silhouette from the
+ * content alpha channel.  Shell popovers and Dock menus publish a known
+ * corner radius (backdrop material or corner override) and keep the rounded
+ * rectangle path instead. */
+static inline int sl_shadow_uses_alpha_shape(int titled, int opaque, int has_backdrop,
+                                             float backdrop_corner_override, float resolved_cr) {
+    if (titled || opaque)
+        return 0;
+    if (has_backdrop || backdrop_corner_override > 0.5f || resolved_cr > 0.5f)
+        return 0;
+    return 1;
+}
 
 void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_t stride,
                                 sl_clip_rect_t dirty, int32_t wx, int32_t wy, int32_t ww,
                                 int32_t wh, float corner_radius, const sl_shadow_params_t *params,
                                 float window_alpha, float scale);
+
+/* Shape-following shadow + rim drawn from a BGRA window surface's alpha
+ * channel (alpha byte at offset 3).  The blurred mask is cached until
+ * content_key or the window size changes. */
+void sl_draw_window_shadow_alpha_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_t stride,
+                                      sl_clip_rect_t dirty, int32_t wx, int32_t wy, int32_t ww,
+                                      int32_t wh, const sl_shadow_params_t *params,
+                                      float window_alpha, float scale, const uint8_t *window_bgra,
+                                      uint32_t window_stride, uint32_t content_key,
+                                      uint32_t shape_id);
+
+/* Build the premultiplied BGRA shadow+rim layer for the Vulkan compositor.
+ * Returns 1 and a caller-freed buffer covering the expanded shadow bounds;
+ * out_ml/out_mt are the left/top distances from the window origin. */
+int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_params_t *params,
+                                        float window_alpha, float scale, const uint8_t *window_bgra,
+                                        uint32_t window_stride, uint32_t content_key,
+                                        uint32_t shape_id, uint32_t **out_bgra, int32_t *out_w,
+                                        int32_t *out_h, int32_t *out_ml, int32_t *out_mt);
 
 /* Premultiplied-safe BGRA IOSurface blitter with smooth sub-pixel AA SDF
  * rounded corner clipping (zero dark corner halos). */

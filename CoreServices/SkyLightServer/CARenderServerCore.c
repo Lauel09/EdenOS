@@ -2889,8 +2889,6 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
                                               win->shadow_custom, win->shadow_std_dev,
                                               win->shadow_density, win->shadow_offset_x,
                                               win->shadow_offset_y, win->shadow_flags, &sh_params);
-    if (win->dragging)
-        has_shadow = 0; /* drag shadow cleared at drag-start, restored at drag-end */
     int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
     int32_t fx = win->x;
     int32_t fy = win->titled ? (win->y - tb_h) : win->y;
@@ -2910,6 +2908,8 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
         cr, win->backdrop_corner_radius, win->titled, win->menubar_extra, win->level, win->w,
         win->h, g_disp.width, g_disp.height, desk ? desk->theme_family : SL_HARMONY_THEME_MODERN,
         g_disp.backing_scale);
+    int alpha_shape = sl_shadow_uses_alpha_shape(win->titled, win->opaque, has_backdrop,
+                                                 win->backdrop_corner_radius, cr);
     int eff_dark = (win->backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT)  ? 0
                    : (win->backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK) ? 1
                                                                                : desk->dark_mode;
@@ -2917,9 +2917,9 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
     uint64_t avg_frame_us = ca_perf_counters_avg_us(&g_disp.perf);
     int interactive_op = (win->dragging || win->resizing);
 
-    /* Adaptive fast shadow during active drag/resize at 2x HiDPI (or x86_64 TCG):
-     * uses O(border) 9-slice LUT shadow while dragging to keep 2560x1600 frames
-     * under 16.67ms (60Hz), then repaints full two-layer SDF shadow at rest. */
+    /* Adaptive fast backdrop tint during active drag/resize at 2x HiDPI (or
+     * x86_64 TCG): keeps drag frames fast while the cached Gaussian shadow
+     * stays visible and moves with the window. */
     int tcg_fast =
         (interactive_op && (g_disp.backing_scale >= 1.5f || g_disp.perf.last_us > 12000ULL ||
                             (g_disp.perf.frames >= 3ULL && avg_frame_us > 12000ULL)));
@@ -2992,8 +2992,26 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
      * with vertical offset, 1px dark outer rim, 2px (at 2x) bright inner rim,
      * all scaled by window alpha. */
     if (has_shadow) {
-        sl_draw_window_shadow_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty, fx,
-                                   fy, fw, fh, cr, &sh_params, win->alpha, g_disp.backing_scale);
+        if (alpha_shape) {
+            if (win->surface != NULL &&
+                IOSurfaceLock(win->surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
+                const uint8_t *sb = (const uint8_t *)IOSurfaceGetBaseAddress(win->surface);
+                size_t sw = IOSurfaceGetWidth(win->surface);
+                size_t sh = IOSurfaceGetHeight(win->surface);
+                size_t sbpr = IOSurfaceGetBytesPerRow(win->surface);
+                if (sb != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4u) {
+                    sl_draw_window_shadow_alpha_bgra(
+                        base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty, win->x, win->y,
+                        win->w, win->h, &sh_params, win->alpha, g_disp.backing_scale, sb,
+                        (uint32_t)sbpr, win->content_rev, win->wid);
+                }
+                IOSurfaceUnlock(win->surface, kIOSurfaceLockReadOnly, NULL);
+            }
+        } else {
+            sl_draw_window_shadow_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty,
+                                       fx, fy, fw, fh, cr, &sh_params, win->alpha,
+                                       g_disp.backing_scale);
+        }
     }
 }
 

@@ -204,6 +204,7 @@ struct swin {
     int32_t shadow_offset_y;
     int32_t shadow_flags;
     int accepts_drag;
+    uint32_t content_rev; /* bumps when the backing surface content changes */
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface; /* client IOSurface backing store (retained) */
 };
@@ -1176,35 +1177,27 @@ static void mark_win_shadow_dirty_locked(const struct swin *s) {
 static int win_has_shadow_locked(const struct swin *s) {
     if (s == NULL)
         return 0;
-    return (s->titled || s->backdrop_material > SL_BACKDROP_MATERIAL_NONE ||
-            (s->shadow_custom && s->shadow_std_dev > 0.0f && s->shadow_density > 0.0f));
+    sl_shadow_params_t sh;
+    return resolve_win_shadow_locked(s, s->wid == g_focused_wid, &sh);
 }
 
 static void mark_win_dirty_locked(const struct swin *s) {
     if (s == NULL)
         return;
-    if (s->wid == g_drag_wid) {
-        /* Live server-side drag: external shadow is cleared at drag-start and
-         * restored at drag-end; per-move damage stays on the window frame so
-         * the drag path keeps the baseline content-only pixel cost. */
-        ca_dirty_rect_t r;
-        ca_window_visual_bounds_shadow(s->x, s->y, s->w, s->h, s->titled, NULL, &r);
-        ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);
-        return;
-    }
     mark_win_shadow_dirty_locked(s);
 }
 
 /* P1-LIVE-67: Atomically damage the union of old and new visual bounds (including
  * titlebar + shadow margins) after updating window geometry, preventing the 60 Hz
- * compositor from draining only the old rect between two separate damage calls. */
+ * compositor from draining only the old rect between two separate damage calls.
+ * Live drags keep the shadow visible and damage both old and new shadow bounds. */
 static void mark_win_move_dirty_locked(const struct swin *s, int32_t old_x, int32_t old_y,
                                        int32_t old_w, int32_t old_h) {
     if (s == NULL)
         return;
     sl_shadow_params_t sh;
     int has_shadow = 0;
-    if (s->wid != g_drag_wid && win_has_shadow_locked(s))
+    if (win_has_shadow_locked(s))
         has_shadow = resolve_win_shadow_locked(s, s->wid == g_focused_wid, &sh);
     ca_dirty_rect_t old_r, new_r;
     ca_window_visual_bounds_shadow(old_x, old_y, old_w, old_h, s->titled, has_shadow ? &sh : NULL,
@@ -1224,6 +1217,25 @@ static void mark_win_content_dirty_locked(const struct swin *s) {
     if (s == NULL || s->w <= 0 || s->h <= 0)
         return;
     ca_damage_mark_rect(s->x, s->y, s->x + s->w, s->y + s->h);
+}
+
+static int win_uses_content_alpha_shape_locked(const struct swin *s) {
+    int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
+                       s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+    return sl_shadow_uses_alpha_shape(s->titled, s->opaque, has_backdrop, s->backdrop_corner_radius,
+                                      0.0f);
+}
+
+/* Content changes on a content-alpha-shaped window also change its exterior
+ * shadow/rim silhouette, so damage the full shadow support bounds. */
+static void mark_win_content_or_shape_shadow_dirty_locked(const struct swin *s) {
+    if (s == NULL)
+        return;
+    if (win_uses_content_alpha_shape_locked(s)) {
+        mark_win_shadow_dirty_locked(s);
+        return;
+    }
+    mark_win_content_dirty_locked(s);
 }
 
 static void mark_win_controls_dirty_locked(const struct swin *s, int tb_h, int smul) {
@@ -1918,6 +1930,7 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count) 
             out[n].shadow_offset_x = g_wins[i].shadow_offset_x;
             out[n].shadow_offset_y = g_wins[i].shadow_offset_y;
             out[n].shadow_flags = g_wins[i].shadow_flags;
+            out[n].content_rev = g_wins[i].content_rev;
             memcpy(out[n].title, g_wins[i].title, CA_TITLE_MAX);
             out[n].title[CA_TITLE_MAX - 1] = '\0';
             out[n].surface = (IOSurfaceRef)CFRetain(g_wins[i].surface);
@@ -3334,6 +3347,8 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         s->onscreen ? resolve_win_shadow_locked(s, s->wid == g_focused_wid, &old_sh) : 0;
     old_surf = s->surface;
     s->surface = surf;
+    if (old_surf != surf)
+        s->content_rev++;
     if (surf != NULL) {
         s->resize_pin_until_ns = 0;
         rep.surface_id = (uint32_t)IOSurfaceGetID(surf);
@@ -3355,7 +3370,7 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         wm_recompute_focus_locked();
         if (old_surf != NULL && surf != NULL && old_titled == s->titled && old_y == s->y &&
             old_fwid == g_focused_wid) {
-            mark_win_content_dirty_locked(s);
+            mark_win_content_or_shape_shadow_dirty_locked(s);
         } else if (old_y != s->y) {
             mark_win_move_dirty_locked(s, s->x, old_y, s->w, s->h);
         } else {
@@ -3826,7 +3841,11 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h) {
             found = 1;
             is_shield_or_login = (s->level >= 1000);
             if (s->onscreen && s->surface != NULL) {
-                if (req->dirty_w > 0 && req->dirty_h > 0) {
+                s->content_rev++;
+                if (win_uses_content_alpha_shape_locked(s)) {
+                    mark_win_shadow_dirty_locked(s);
+                    dirty = 1;
+                } else if (req->dirty_w > 0 && req->dirty_h > 0) {
                     int32_t dx0 = s->x + req->dirty_x;
                     int32_t dy0 = s->y + req->dirty_y;
                     int32_t dx1 = dx0 + req->dirty_w;

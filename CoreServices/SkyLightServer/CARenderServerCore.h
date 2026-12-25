@@ -44,6 +44,7 @@ typedef struct ca_window_snapshot {
     int32_t shadow_offset_x;
     int32_t shadow_offset_y;
     int32_t shadow_flags;
+    uint32_t content_rev;
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface; /* retained by collector, released by compositor */
 } ca_window_snapshot_t;

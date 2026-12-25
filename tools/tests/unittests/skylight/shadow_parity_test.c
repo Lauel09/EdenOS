@@ -15,6 +15,10 @@
 #include "../../../../CoreServices/SkyLightServer/SLBackdropBlur.c"
 #include <eden/WindowShadowPolicy.h>
 
+static void fill_bg(uint32_t *fb, int w, int h);
+static int byte_of(uint32_t px);
+static float alpha_from_grey(uint32_t px);
+
 static void test_sent_parameters(void) {
     sl_shadow_params_t active, inactive, borderless;
     sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, &active);
@@ -128,15 +132,197 @@ static void test_host_default_has_shadow_and_active(void) {
     assert(sl_window_shadow_is_active(0, 0) == 0);
 }
 
-static void test_transparent_borderless_shadow_held_back(void) {
+static void test_transparent_borderless_shape_shadow(void) {
     sl_shadow_params_t p;
-    /* Non-opaque borderless popover/menu: no rectangular frame shadow or rim. */
-    assert(sl_shadow_resolve_window(1, 0, 0, 1, 1, 8.0f, 0.30f, 0, 4, 0, &p) == 0);
+    /* Non-opaque borderless popovers/menus resolve the borderless shadow and
+     * draw it from their published corner radius or content alpha shape. */
+    assert(sl_shadow_resolve_window(1, 0, 0, 1, 1, 8.0f, 0.30f, 0, 4, 0, &p) == 1);
+    assert(p.style == SL_SHADOW_STYLE_BORDERLESS_PANEL);
+    assert(sl_shadow_resolve_window(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, &p) == 1);
+    assert(p.style == SL_SHADOW_STYLE_BORDERLESS_PANEL);
+    assert(sl_shadow_resolve_window(1, 0, 0, 0, 1, 8.0f, 0.30f, 0, 4, 0, &p) == 1);
+    assert(fabsf(p.std_dev - 8.0f) < 1e-6f && fabsf(p.density - 0.30f) < 1e-6f);
+    /* hasShadow=NO still means none, including transparent borderless. */
+    assert(sl_shadow_resolve_window(1, 0, 0, 1, 1, 0.0f, 0.0f, 0, 0, 0, &p) == 0);
     assert(p.style == SL_SHADOW_STYLE_NONE);
-    assert(sl_shadow_resolve_window(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, &p) == 0);
     /* Opaque borderless panel still resolves the borderless/panel style. */
     assert(sl_shadow_resolve_window(1, 0, 1, 1, 0, 0, 0, 0, 0, 0, &p) == 1);
     assert(fabsf(p.std_dev - 8.0f) < 1e-6f && fabsf(p.density - 0.30f) < 1e-6f);
+}
+
+static void test_alpha_shape_policy(void) {
+    /* Shell popovers / Dock menus publish a corner radius: rounded rect path. */
+    assert(sl_shadow_uses_alpha_shape(0, 0, 1, 9.0f, 9.0f) == 0);
+    assert(sl_shadow_uses_alpha_shape(0, 0, 0, 10.0f, 10.0f) == 0);
+    assert(sl_shadow_uses_alpha_shape(0, 0, 1, -1.0f, 10.0f) == 0);
+    /* NSPopover with an arrow and other transparent borderless windows have
+     * no known corner radius: use content alpha. */
+    assert(sl_shadow_uses_alpha_shape(0, 0, 0, 0.0f, 0.0f) == 1);
+    assert(sl_shadow_uses_alpha_shape(0, 0, 0, -1.0f, 0.0f) == 1);
+    /* Titled/opaque windows keep the rounded-rectangle path. */
+    assert(sl_shadow_uses_alpha_shape(1, 0, 0, 0.0f, 0.0f) == 0);
+    assert(sl_shadow_uses_alpha_shape(0, 1, 0, 0.0f, 0.0f) == 0);
+}
+
+/* Reference Gaussian blur of a rounded rectangle using 64-point quadrature
+ * over the corner bands; independent of the production 12-point quadrature. */
+static double ref_cdf(double z) {
+    return 0.5 * erfc(-z / sqrt(2.0));
+}
+static double ref_interval(double x, double l, double r, double s) {
+    return ref_cdf((x - l) / s) - ref_cdf((x - r) / s);
+}
+static double ref_gaussian_rrect(double x, double y, double cx, double cy, double hw, double hh,
+                                 double r, double s) {
+    if (r > hw)
+        r = hw;
+    if (r > hh)
+        r = hh;
+    if (r < 0)
+        r = 0;
+    if (s <= 1e-6) {
+        double qx = fabs(x - cx) - (hw - r);
+        double qy = fabs(y - cy) - (hh - r);
+        double ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0;
+        double d = sqrt(ox * ox + oy * oy) + fmin(fmax(qx, qy), 0.0) - r;
+        double cov = 0.5 - d;
+        return cov < 0 ? 0 : (cov > 1 ? 1 : cov);
+    }
+    double y0 = cy - hh, y1 = cy + hh;
+    double y0c = y0 + r, y1c = y1 - r;
+    double val = 0.0;
+    if (y1c > y0c)
+        val += ref_interval(x, cx - hw, cx + hw, s) *
+               (ref_cdf((y - y0c) / s) - ref_cdf((y - y1c) / s));
+    if (r > 0) {
+        /* 64-point composite midpoint quadrature over each corner band. */
+        const int N = 2048;
+        for (int band = 0; band < 2; band++) {
+            double t0 = band == 0 ? y0 : y1c;
+            double t1 = band == 0 ? y0c : y1;
+            double dt = (t1 - t0) / (double)N;
+            for (int i = 0; i < N; i++) {
+                double t = t0 + ((double)i + 0.5) * dt;
+                double g = exp(-0.5 * (y - t) * (y - t) / (s * s)) / (s * sqrt(2.0 * M_PI));
+                double dy = band == 0 ? (y0c - t) : (t - y1c);
+                double q = r * r - dy * dy;
+                if (q < 0)
+                    q = 0;
+                double inset = r - sqrt(q);
+                val += dt * g * ref_interval(x, cx - hw + inset, cx + hw - inset, s);
+            }
+        }
+    }
+    if (val < 0)
+        val = 0;
+    if (val > 1)
+        val = 1;
+    return val;
+}
+
+static void test_gaussian_rounded_rect_corners(void) {
+    /* Real Gaussian blur of the rounded rectangle, checked at both bottom
+     * corners where erfc(distance to edge) leaves a diagonal crease. */
+    enum { W = 1100, H = 820 };
+    uint32_t *fb = (uint32_t *)malloc((size_t)W * (size_t)H * 4u);
+    assert(fb != NULL);
+    fill_bg(fb, W, H);
+    int wx = 180, wy = 120, ww = 640, wh = 440; /* 320x220 pt at 2x */
+    float cr = 20.0f, scale = 2.0f;
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, &p);
+    p.flags = SL_SHADOW_FLAG_NO_RIM | SL_SHADOW_FLAG_NO_INNER_RIM;
+    sl_clip_rect_t dirty = {0, 0, W, H};
+    sl_draw_window_shadow_bgra((uint8_t *)fb, W, H, W * 4u, dirty, wx, wy, ww, wh, cr, &p, 1.0f,
+                               scale);
+    double sigma = 40.0, off = 36.0;
+    double cx = (double)ww * 0.5, cy = (double)wh * 0.5, hw = (double)ww * 0.5,
+           hh = (double)wh * 0.5;
+    for (int side = 0; side < 2; side++) {
+        double ccx = side == 0 ? (double)cr : (double)ww - (double)cr;
+        double ccy = (double)wh - (double)cr;
+        const double dists[] = {12.0, 16.0, 24.0};
+        for (size_t k = 0; k < sizeof(dists) / sizeof(dists[0]); k++) {
+            double d = dists[k];
+            double dirx = side == 0 ? -1.0 : 1.0;
+            double lx = ccx + dirx * (cr + d) / sqrt(2.0);
+            double ly = ccy + (cr + d) / sqrt(2.0);
+            int px = wx + (int)floor(lx);
+            int py = wy + (int)floor(ly);
+            double ref =
+                ref_gaussian_rrect((double)(px - wx) + 0.5 - 0.0, (double)(py - wy) + 0.5 - off, cx,
+                                   cy, hw, hh, cr, sigma);
+            float expected = (float)(0.70 * ref);
+            float got = alpha_from_grey(fb[py * W + px]);
+            assert(fabsf(got - expected) < 0.02f);
+        }
+    }
+    free(fb);
+}
+
+static void test_alpha_shape_shadow_and_cache(void) {
+    enum { MW = 80, MH = 80, FW = 220, FH = 220 };
+    uint8_t bgra[MW * MH * 4];
+    memset(bgra, 0, sizeof(bgra));
+    /* Card 20..60 plus a downward arrow to y=70. */
+    for (int y = 20; y < 60; y++)
+        for (int x = 20; x < 60; x++)
+            bgra[(y * MW + x) * 4 + 3] = 255;
+    for (int k = 0; k < 10; k++) {
+        int half = 10 - k;
+        for (int x = 40 - half; x <= 40 + half; x++) {
+            if (x >= 0 && x < MW && 60 + k < MH)
+                bgra[((60 + k) * MW + x) * 4 + 3] = 255;
+        }
+    }
+    uint32_t fb[FW * FH];
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &p);
+    p.flags = SL_SHADOW_FLAG_NO_RIM | SL_SHADOW_FLAG_NO_INNER_RIM;
+    int wx = 60, wy = 60;
+    sl_clip_rect_t dirty = {0, 0, FW, FH};
+    fill_bg(fb, FW, FH);
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb, FW, FH, FW * 4u, dirty, wx, wy, MW, MH, &p,
+                                     1.0f, 1.0f, bgra, MW * 4u, 7u, 1u);
+    /* Below the arrow tip shadow is present; beside the card at the same row
+     * there is only the faint side tail, so the arrow shapes the shadow. */
+    float under_arrow = alpha_from_grey(fb[(wy + 72) * FW + (wx + 40)]);
+    float beside_card = alpha_from_grey(fb[(wy + 72) * FW + (wx + 10)]);
+    assert(under_arrow > beside_card + 0.05f);
+
+    /* Same content_key reuses the cached mask even if the pixels change. */
+    uint32_t fb2[FW * FH];
+    uint8_t cleared[MW * MH * 4];
+    memset(cleared, 0, sizeof(cleared));
+    fill_bg(fb2, FW, FH);
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb2, FW, FH, FW * 4u, dirty, wx, wy, MW, MH, &p,
+                                     1.0f, 1.0f, cleared, MW * 4u, 7u, 1u);
+    assert(memcmp(fb, fb2, sizeof(fb)) == 0);
+    /* Bumping content_key invalidates the cache and the empty shape casts none. */
+    uint32_t fb3[FW * FH];
+    fill_bg(fb3, FW, FH);
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb3, FW, FH, FW * 4u, dirty, wx, wy, MW, MH, &p,
+                                     1.0f, 1.0f, cleared, MW * 4u, 8u, 1u);
+    assert(memcmp(fb3, fb2, sizeof(fb2)) != 0);
+    assert(fb3[(wy + 72) * FW + (wx + 40)] == 0xff808080u);
+}
+
+static void test_menu_rim_follows_rounded_shape(void) {
+    enum { W = 500, H = 420 };
+    uint32_t fb[W * H];
+    fill_bg(fb, W, H);
+    int wx = 120, wy = 100, ww = 200, wh = 160; /* 100x80 pt at 2x */
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &p);
+    sl_clip_rect_t dirty = {0, 0, W, H};
+    sl_draw_window_shadow_bgra((uint8_t *)fb, W, H, W * 4u, dirty, wx, wy, ww, wh, 20.0f, &p, 1.0f,
+                               2.0f);
+    /* Left edge midpoint has the dark outer line; the bounding-box corner is
+     * far outside the 20 px rounded corner so it must not have a square rim. */
+    int edge = byte_of(fb[(wy + wh / 2) * W + (wx - 1)]);
+    int corner = byte_of(fb[(wy - 1) * W + (wx - 1)]);
+    assert(edge <= 25);
+    assert(corner > edge + 40);
 }
 
 static void test_bounds_from_resolved_params_and_scale(void) {
@@ -408,7 +594,11 @@ int main(void) {
     test_radius_is_gaussian_sigma_in_points();
     test_host_default_has_shadow_and_active();
     test_window_resolution_and_has_shadow_no();
-    test_transparent_borderless_shadow_held_back();
+    test_transparent_borderless_shape_shadow();
+    test_alpha_shape_policy();
+    test_gaussian_rounded_rect_corners();
+    test_alpha_shape_shadow_and_cache();
+    test_menu_rim_follows_rounded_shape();
     test_bounds_from_resolved_params_and_scale();
     test_shadow_draw_bounds_and_cache_hits();
     test_sent_shadow_profiles_display_space();

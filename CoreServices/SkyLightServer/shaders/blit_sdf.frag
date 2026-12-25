@@ -34,6 +34,66 @@ float erfc_approx(float x) {
     return x >= 0.0 ? y : 2.0 - y;
 }
 
+float norm_cdf(float z) {
+    if (z >= 0.0) return 1.0 - 0.5 * erfc_approx(z * 0.7071067811865475);
+    return 0.5 * erfc_approx(-z * 0.7071067811865475);
+}
+
+float interval_cov(float x, float l, float r, float inv_s) {
+    return norm_cdf((x - l) * inv_s) - norm_cdf((x - r) * inv_s);
+}
+
+/* True separable Gaussian blur of a rounded rectangle, matching
+ * sl_shadow_gaussian_rrect: exact middle band plus 12-point
+ * Gauss-Legendre quadrature over the top and bottom corner bands. */
+float gaussian_rrect(vec2 p, vec2 half_sz, float r, float s) {
+    if (s <= 0.001) return clamp(0.5 - rounded_box_sdf(p, half_sz, r), 0.0, 1.0);
+    r = clamp(r, 0.0, min(half_sz.x, half_sz.y));
+    float inv_s = 1.0 / s;
+    float y0 = -half_sz.y;
+    float y1 = half_sz.y;
+    float y0c = y0 + r;
+    float y1c = y1 - r;
+    float val = 0.0;
+    if (y1c > y0c) {
+        float fx = interval_cov(p.x, -half_sz.x, half_sz.x, inv_s);
+        val += fx * (norm_cdf((p.y - y0c) * inv_s) - norm_cdf((p.y - y1c) * inv_s));
+    }
+    if (r > 0.001) {
+        const float nodes[12] = float[12](
+            0.981560634, 0.904117256, 0.769902674, 0.587317954,
+            0.367831499, 0.125233409, -0.125233409, -0.367831499,
+            -0.587317954, -0.769902674, -0.904117256, -0.981560634);
+        const float weights[12] = float[12](
+            0.047175336, 0.106939326, 0.160078329, 0.203167427,
+            0.233492537, 0.249147046, 0.249147046, 0.233492537,
+            0.203167427, 0.160078329, 0.106939326, 0.047175336);
+        float inv_norm = 0.3989422804014327 * inv_s;
+        for (int band = 0; band < 2; band++) {
+            float t0 = (band == 0) ? y0 : y1c;
+            float t1 = (band == 0) ? y0c : y1;
+            float lo = max(t0, p.y - 6.0 * s);
+            float hi = min(t1, p.y + 6.0 * s);
+            if (hi <= lo) continue;
+            float mid = 0.5 * (lo + hi);
+            float half_w = 0.5 * (hi - lo);
+            float acc = 0.0;
+            for (int i = 0; i < 12; i++) {
+                float t = mid + half_w * nodes[i];
+                float dz = (p.y - t) * inv_s;
+                float g = inv_norm * exp(-0.5 * dz * dz);
+                float dy = (band == 0) ? (y0c - t) : (t - y1c);
+                float q = max(r * r - dy * dy, 0.0);
+                float inset = r - sqrt(q);
+                float f = interval_cov(p.x, -half_sz.x + inset, half_sz.x - inset, inv_s);
+                acc += weights[i] * g * f;
+            }
+            val += acc * half_w;
+        }
+    }
+    return clamp(val, 0.0, 1.0);
+}
+
 void main() {
     int mode = int(pc.extra.x + 0.5);
     vec2 half_sz = pc.rect.zw * 0.5;
@@ -92,8 +152,7 @@ void main() {
         if (pc.extra.y <= 0.001) {
             shadow = clamp(0.5 - ds, 0.0, 1.0);
         } else {
-            float sigma = pc.extra.y;
-            shadow = clamp(0.5 * erfc_approx(ds / (sigma * 1.4142135623730951)), 0.0, 1.0);
+            shadow = gaussian_rrect(shifted_p, win_h, win_cr, pc.extra.y);
         }
         float outer_w = max(pc.rim.z, 0.0);
         float inner_w = max(pc.rim.w, 0.0);
@@ -138,6 +197,15 @@ void main() {
         vec3 rgb = clamp(rc * rim_a + ic * inner_a, 0.0, 1.0);
         rgb = floor(rgb * 255.0 + 0.5) / 255.0;
         out_color = vec4(rgb, sa / 255.0);
+        return;
+    }
+
+    if (mode == 5) {
+        // Premultiplied alpha-shape shadow+rim layer (transparent borderless
+        // windows: NSPopover arrows and other content-shaped shells).
+        vec4 s = texture(u_tex, v_uv);
+        if (s.a <= 0.001) discard;
+        out_color = s;
         return;
     }
 

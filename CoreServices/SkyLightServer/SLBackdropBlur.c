@@ -989,22 +989,14 @@ int sl_shadow_resolve_window(int focused, int titled, int opaque, int has_backdr
         out->style = SL_SHADOW_STYLE_NONE;
         return 0;
     }
+    (void)opaque; /* transparent borderless shells now resolve by shape policy */
     int style;
     if (titled)
         style = SL_SHADOW_STYLE_TITLED;
-    else if (!opaque) {
-        /* Transparent-content borderless windows are content-shaped on host.
-         * Hold the rectangular frame shadow/rim back until alpha-shape
-         * shadows are implemented (recorded open). */
-        memset(out, 0, sizeof(*out));
-        out->focused = focused ? 1 : 0;
-        out->style = SL_SHADOW_STYLE_NONE;
-        return 0;
-    } else if (has_backdrop || custom) {
+    else if (has_backdrop || custom)
         style = SL_SHADOW_STYLE_BORDERLESS_PANEL;
-    } else {
-        return 0;
-    }
+    else
+        return 0; /* hasShadow=NO / no shadow properties */
     int style_focused = focused;
     if (custom && titled) {
         /* AppKit sends the active/inactive titled dictionaries as-is; keep the
@@ -1076,6 +1068,10 @@ int32_t sl_shadow_radius_px(float std_dev, float scale) {
                             (float)HM_SHADOW_RADIUS_SCALE);
 }
 
+float sl_shadow_sigma_px(float std_dev, float scale) {
+    return sl_shadow_effective_stdev(std_dev, scale);
+}
+
 typedef struct sl_shadow_sample {
     uint16_t s;
     uint16_t r;
@@ -1089,6 +1085,87 @@ typedef struct sl_shadow_geom {
     float stdev, ox, oy, outer_w, inner_w;
 } sl_shadow_geom_t;
 
+/* True separable Gaussian blur of a rounded rectangle.  For each row inside
+ * the shape the horizontal extent is an interval; blurring that interval with
+ * a Gaussian is an error-function difference.  The constant-width middle band
+ * integrates vertically in closed form; the top and bottom corner bands are
+ * integrated with 12-point Gauss-Legendre quadrature.  Unlike erfc(distance
+ * to edge), this has no diagonal crease inside the bottom corners. */
+static const float kSlShadowGLNodes[12] = {
+    0.981560634f,  0.904117256f,  0.769902674f,  0.587317954f,  0.367831499f,  0.125233409f,
+    -0.125233409f, -0.367831499f, -0.587317954f, -0.769902674f, -0.904117256f, -0.981560634f,
+};
+static const float kSlShadowGLWeights[12] = {
+    0.047175336f, 0.106939326f, 0.160078329f, 0.203167427f, 0.233492537f, 0.249147046f,
+    0.249147046f, 0.233492537f, 0.203167427f, 0.160078329f, 0.106939326f, 0.047175336f,
+};
+
+static inline float sl_shadow_norm_cdf(float z) {
+    if (z >= 0.0f)
+        return 1.0f - 0.5f * erfcf(z * 0.7071067811865475f);
+    return 0.5f * erfcf(-z * 0.7071067811865475f);
+}
+
+static inline float sl_shadow_interval_cov(float x, float l, float r, float inv_s) {
+    return sl_shadow_norm_cdf((x - l) * inv_s) - sl_shadow_norm_cdf((x - r) * inv_s);
+}
+
+static float sl_shadow_gaussian_rrect(float x, float y, float cx, float cy, float hw, float hh,
+                                      float r, float s) {
+    if (r > hw)
+        r = hw;
+    if (r > hh)
+        r = hh;
+    if (r < 0.0f)
+        r = 0.0f;
+    if (s <= 0.001f) {
+        float d = rounded_rect_sdf(x, y, cx, cy, hw, hh, r);
+        return sl_clampf(0.5f - d, 0.0f, 1.0f);
+    }
+    float inv_s = 1.0f / s;
+    float y0 = cy - hh;
+    float y1 = cy + hh;
+    float y0c = y0 + r;
+    float y1c = y1 - r;
+    float val = 0.0f;
+    if (y1c > y0c) {
+        float fx = sl_shadow_interval_cov(x, cx - hw, cx + hw, inv_s);
+        val += fx * (sl_shadow_norm_cdf((y - y0c) * inv_s) - sl_shadow_norm_cdf((y - y1c) * inv_s));
+    }
+    if (r > 0.001f) {
+        const float inv_norm = 0.3989422804014327f * inv_s;
+        for (int band = 0; band < 2; band++) {
+            float t0 = (band == 0) ? y0 : y1c;
+            float t1 = (band == 0) ? y0c : y1;
+            float lo = y - 6.0f * s;
+            if (lo < t0)
+                lo = t0;
+            float hi = y + 6.0f * s;
+            if (hi > t1)
+                hi = t1;
+            if (hi <= lo)
+                continue;
+            float mid = 0.5f * (lo + hi);
+            float half = 0.5f * (hi - lo);
+            float acc = 0.0f;
+            for (int i = 0; i < 12; i++) {
+                float t = mid + half * kSlShadowGLNodes[i];
+                float dz = (y - t) * inv_s;
+                float g = inv_norm * expf(-0.5f * dz * dz);
+                float dy = (band == 0) ? (y0c - t) : (t - y1c);
+                float q = r * r - dy * dy;
+                if (q < 0.0f)
+                    q = 0.0f;
+                float inset = r - sqrtf(q);
+                float f = sl_shadow_interval_cov(x, cx - hw + inset, cx + hw - inset, inv_s);
+                acc += kSlShadowGLWeights[i] * g * f;
+            }
+            val += acc * half;
+        }
+    }
+    return sl_clampf(val, 0.0f, 1.0f);
+}
+
 static sl_shadow_sample_t sl_shadow_eval_sample(float fpx, float fpy, const sl_shadow_geom_t *g) {
     sl_shadow_sample_t out;
     memset(&out, 0, sizeof(out));
@@ -1101,8 +1178,8 @@ static sl_shadow_sample_t sl_shadow_eval_sample(float fpx, float fpy, const sl_s
     if (g->stdev <= 0.001f) {
         shadow = sl_clampf(0.5f - ds, 0.0f, 1.0f);
     } else {
-        float z = ds / (g->stdev * 1.4142135623730951f);
-        shadow = sl_clampf(0.5f * erfcf(z), 0.0f, 1.0f);
+        shadow = sl_shadow_gaussian_rrect(fpx - g->ox, fpy - g->oy, g->cx, g->cy, g->hw, g->hh,
+                                          g->cr, g->stdev);
     }
 
     /* 1-px dark line immediately outside the shape. */
@@ -1269,8 +1346,10 @@ static sl_shadow_cache_entry_t *sl_shadow_cache_acquire(const sl_shadow_key_t *k
     return slot;
 }
 
-static void sl_shadow_blend_pixel(uint32_t *drow, int32_t px, const sl_shadow_sample_t *smp,
-                                  float win_a, const sl_shadow_params_t *p) {
+static void sl_shadow_sample_premul(const sl_shadow_sample_t *smp, float win_a,
+                                    const sl_shadow_params_t *p, uint32_t *out_a, uint32_t *out_b,
+                                    uint32_t *out_g, uint32_t *out_r) {
+    *out_a = 0u;
     float cov = (float)smp->cov / 255.0f;
     float W = win_a * cov;
     float rim = ((float)smp->r / 65535.0f) * p->rim_density * win_a * (1.0f - W);
@@ -1297,6 +1376,18 @@ static void sl_shadow_blend_pixel(uint32_t *drow, int32_t px, const sl_shadow_sa
     uint32_t sb = (uint32_t)lroundf(sl_clampf(rb * rim + ib * inner, 0.0f, 1.0f) * 255.0f);
     uint32_t sg = (uint32_t)lroundf(sl_clampf(rg * rim + ig * inner, 0.0f, 1.0f) * 255.0f);
     uint32_t sr = (uint32_t)lroundf(sl_clampf(rr * rim + ir * inner, 0.0f, 1.0f) * 255.0f);
+    *out_a = sa;
+    *out_b = sb;
+    *out_g = sg;
+    *out_r = sr;
+}
+
+static void sl_shadow_blend_pixel(uint32_t *drow, int32_t px, const sl_shadow_sample_t *smp,
+                                  float win_a, const sl_shadow_params_t *p) {
+    uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
+    sl_shadow_sample_premul(smp, win_a, p, &sa, &sb, &sg, &sr);
+    if (sa == 0u)
+        return;
     uint32_t dst = drow[px];
     uint32_t inv = 255u - sa;
     uint32_t ob = sb + sl_div255_u32((dst & 0xffu) * inv);
@@ -1311,6 +1402,62 @@ static void sl_shadow_blend_pixel(uint32_t *drow, int32_t px, const sl_shadow_sa
     drow[px] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
 }
 
+static int sl_shadow_prepare_params(const sl_shadow_params_t *params, sl_shadow_params_t *p) {
+    if (params != NULL) {
+        int all_zero = params->std_dev <= 0.0f && params->density <= 0.0f &&
+                       params->offset_x == 0 && params->offset_y == 0 &&
+                       params->rim_density <= 0.0f && params->inner_rim_density <= 0.0f;
+        if (params->custom && all_zero)
+            return 0; /* zero property dictionary = hasShadow NO */
+        if (params->style == SL_SHADOW_STYLE_TITLED ||
+            params->style == SL_SHADOW_STYLE_BORDERLESS_PANEL) {
+            *p = *params;
+            if (p->inner_rim_color == 0 && p->rim_density > 0.0f)
+                p->inner_rim_color = 0xFFFFFFu;
+        } else if (params->custom) {
+            sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, params->focused, p);
+            p->flags = params->flags;
+            p->custom = 1;
+            p->std_dev = params->std_dev;
+            p->density = params->density;
+            p->offset_x = params->offset_x;
+            p->offset_y = params->offset_y;
+            if (params->rim_density > 0.0f)
+                p->rim_density = params->rim_density;
+            if (params->rim_radius > 0.0f)
+                p->rim_radius = params->rim_radius;
+            if (params->inner_rim_density > 0.0f)
+                p->inner_rim_density = params->inner_rim_density;
+            if (params->inner_rim_radius > 0.0f)
+                p->inner_rim_radius = params->inner_rim_radius;
+            if (params->rim_color != 0)
+                p->rim_color = params->rim_color;
+            if (params->inner_rim_color != 0)
+                p->inner_rim_color = params->inner_rim_color;
+            p->rim_style = params->rim_style;
+            p->content_aware = params->content_aware;
+            if (p->density <= 0.0f && p->rim_density <= 0.0f && p->inner_rim_density <= 0.0f)
+                return 0;
+        } else if (params->std_dev > 0.0f || params->density > 0.0f || params->rim_density > 0.0f ||
+                   params->inner_rim_density > 0.0f) {
+            *p = *params;
+            if (p->style == SL_SHADOW_STYLE_NONE)
+                p->style = SL_SHADOW_STYLE_TITLED;
+            if (p->inner_rim_color == 0)
+                p->inner_rim_color = 0xFFFFFFu;
+        } else {
+            sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, params->focused, p);
+        }
+    } else {
+        sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, p);
+    }
+    if (p->style == SL_SHADOW_STYLE_NONE)
+        return 0;
+    if (p->density <= 0.0f && p->rim_density <= 0.0f && p->inner_rim_density <= 0.0f)
+        return 0;
+    return 1;
+}
+
 void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_t stride,
                                 sl_clip_rect_t dirty, int32_t wx, int32_t wy, int32_t ww,
                                 int32_t wh, float corner_radius, const sl_shadow_params_t *params,
@@ -1320,57 +1467,7 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
     if (!(scale > 1.0f))
         scale = 1.0f;
     sl_shadow_params_t p;
-    if (params != NULL) {
-        int all_zero = params->std_dev <= 0.0f && params->density <= 0.0f &&
-                       params->offset_x == 0 && params->offset_y == 0 &&
-                       params->rim_density <= 0.0f && params->inner_rim_density <= 0.0f;
-        if (params->custom && all_zero)
-            return; /* zero property dictionary = hasShadow NO */
-        if (params->style == SL_SHADOW_STYLE_TITLED ||
-            params->style == SL_SHADOW_STYLE_BORDERLESS_PANEL) {
-            p = *params;
-            if (p.inner_rim_color == 0 && p.rim_density > 0.0f)
-                p.inner_rim_color = 0xFFFFFFu;
-        } else if (params->custom) {
-            sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, params->focused, &p);
-            p.flags = params->flags;
-            p.custom = 1;
-            p.std_dev = params->std_dev;
-            p.density = params->density;
-            p.offset_x = params->offset_x;
-            p.offset_y = params->offset_y;
-            if (params->rim_density > 0.0f)
-                p.rim_density = params->rim_density;
-            if (params->rim_radius > 0.0f)
-                p.rim_radius = params->rim_radius;
-            if (params->inner_rim_density > 0.0f)
-                p.inner_rim_density = params->inner_rim_density;
-            if (params->inner_rim_radius > 0.0f)
-                p.inner_rim_radius = params->inner_rim_radius;
-            if (params->rim_color != 0)
-                p.rim_color = params->rim_color;
-            if (params->inner_rim_color != 0)
-                p.inner_rim_color = params->inner_rim_color;
-            p.rim_style = params->rim_style;
-            p.content_aware = params->content_aware;
-            if (p.density <= 0.0f && p.rim_density <= 0.0f && p.inner_rim_density <= 0.0f)
-                return;
-        } else if (params->std_dev > 0.0f || params->density > 0.0f || params->rim_density > 0.0f ||
-                   params->inner_rim_density > 0.0f) {
-            p = *params;
-            if (p.style == SL_SHADOW_STYLE_NONE)
-                p.style = SL_SHADOW_STYLE_TITLED;
-            if (p.inner_rim_color == 0)
-                p.inner_rim_color = 0xFFFFFFu;
-        } else {
-            sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, params->focused, &p);
-        }
-    } else {
-        sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, &p);
-    }
-    if (p.style == SL_SHADOW_STYLE_NONE)
-        return;
-    if (p.density <= 0.0f && p.rim_density <= 0.0f && p.inner_rim_density <= 0.0f)
+    if (!sl_shadow_prepare_params(params, &p))
         return;
 
     float stdev = sl_shadow_effective_stdev(p.std_dev, scale);
@@ -1490,6 +1587,425 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
             }
         }
     }
+}
+
+/* -------------------------------------------------------------------------
+ * Content-alpha shape shadows/rims for transparent borderless windows
+ * (NSPopover arrows, other non-rectangular content).  The visible alpha
+ * silhouette is blurred with a separable Gaussian and cached until the
+ * content revision or geometry changes.
+ * ------------------------------------------------------------------------- */
+
+#define SL_ALPHA_SHADOW_CACHE_SLOTS 4
+#define SL_ALPHA_SHADOW_MAX_PIXELS 4000000
+
+typedef struct sl_alpha_shadow_key {
+    uint32_t shape_id;
+    uint32_t content_key;
+    int32_t ww, wh;
+    int32_t ml, mr, mt, mb;
+    int64_t stdev_m;
+    int64_t ox_m;
+    int64_t oy_m;
+    int64_t rim_m;
+    int64_t inner_m;
+} sl_alpha_shadow_key_t;
+
+typedef struct sl_alpha_shadow_entry {
+    int used;
+    uint64_t stamp;
+    sl_alpha_shadow_key_t key;
+    int32_t ew, eh;
+    sl_shadow_sample_t *samples;
+} sl_alpha_shadow_entry_t;
+
+static sl_alpha_shadow_entry_t g_alpha_shadow[SL_ALPHA_SHADOW_CACHE_SLOTS];
+static uint64_t g_alpha_shadow_clock = 1;
+static uint64_t g_alpha_shadow_hits = 0;
+static uint64_t g_alpha_shadow_misses = 0;
+
+static int sl_alpha_key_match(const sl_alpha_shadow_key_t *a, const sl_alpha_shadow_key_t *b) {
+    return a->shape_id == b->shape_id && a->content_key == b->content_key && a->ww == b->ww &&
+           a->wh == b->wh && a->ml == b->ml && a->mr == b->mr && a->mt == b->mt && a->mb == b->mb &&
+           a->stdev_m == b->stdev_m && a->ox_m == b->ox_m && a->oy_m == b->oy_m &&
+           a->rim_m == b->rim_m && a->inner_m == b->inner_m;
+}
+
+static inline float sl_alpha_at(const uint8_t *window_bgra, uint32_t stride, int32_t ww, int32_t wh,
+                                int32_t ix, int32_t iy) {
+    if (window_bgra == NULL || ix < 0 || iy < 0 || ix >= ww || iy >= wh)
+        return 0.0f;
+    return (float)window_bgra[(size_t)iy * stride + (size_t)ix * 4u + 3u] / 255.0f;
+}
+
+static inline float sl_alpha_grid_at(const float *grid, int32_t gw, int32_t gh, int32_t x,
+                                     int32_t y) {
+    if (x < 0 || y < 0 || x >= gw || y >= gh)
+        return 0.0f;
+    return grid[(size_t)y * (size_t)gw + (size_t)x];
+}
+
+static sl_shadow_sample_t *sl_alpha_shadow_build(const sl_alpha_shadow_key_t *key, float stdev,
+                                                 float ox, float oy, float outer_w, float inner_w,
+                                                 const uint8_t *window_bgra,
+                                                 uint32_t window_stride) {
+    int32_t ww = key->ww, wh = key->wh;
+    int32_t ml = key->ml, mr = key->mr, mt = key->mt, mb = key->mb;
+    int32_t ew = ww + ml + mr;
+    int32_t eh = wh + mt + mb;
+    if (ew <= 0 || eh <= 0)
+        return NULL;
+    size_t count = (size_t)ew * (size_t)eh;
+    sl_shadow_sample_t *samples = (sl_shadow_sample_t *)calloc(count, sizeof(*samples));
+    if (samples == NULL)
+        return NULL;
+
+    float *grid = NULL;
+    int32_t gw = 0, gh = 0, rad = 0;
+    if (stdev > 0.001f) {
+        rad = (int32_t)ceilf(4.0f * stdev);
+        if (rad < 1)
+            rad = 1;
+        int32_t pad = rad + 2;
+        gw = ww + pad * 2;
+        gh = wh + pad * 2;
+        float *g0 = (float *)calloc((size_t)gw * (size_t)gh, sizeof(float));
+        float *g1 = (float *)calloc((size_t)gw * (size_t)gh, sizeof(float));
+        float *weights = (float *)malloc((size_t)(rad * 2 + 1) * sizeof(float));
+        if (g0 == NULL || g1 == NULL || weights == NULL) {
+            free(g0);
+            free(g1);
+            free(weights);
+            free(samples);
+            return NULL;
+        }
+        double sumw = 0.0;
+        for (int32_t k = -rad; k <= rad; k++) {
+            float v = expf(-0.5f * (float)(k * k) / (stdev * stdev));
+            weights[k + rad] = v;
+            sumw += (double)v;
+        }
+        if (sumw > 0.0) {
+            for (int32_t k = 0; k <= rad * 2; k++)
+                weights[k] = (float)(weights[k] / sumw);
+        }
+        for (int32_t y = 0; y < wh; y++) {
+            for (int32_t x = 0; x < ww; x++)
+                g0[(size_t)(y + pad) * gw + (size_t)(x + pad)] =
+                    (float)window_bgra[(size_t)y * window_stride + (size_t)x * 4u + 3u] / 255.0f;
+        }
+        for (int32_t y = pad; y < pad + wh; y++) {
+            const float *srow = g0 + (size_t)y * gw;
+            float *drow = g1 + (size_t)y * gw;
+            for (int32_t x = 0; x < gw; x++) {
+                float acc = 0.0f;
+                int32_t k0 = -rad;
+                if (x + k0 < 0)
+                    k0 = -x;
+                int32_t k1 = rad;
+                if (x + k1 >= gw)
+                    k1 = gw - 1 - x;
+                for (int32_t k = k0; k <= k1; k++)
+                    acc += srow[x + k] * weights[k + rad];
+                drow[x] = acc;
+            }
+        }
+        for (int32_t y = 0; y < gh; y++) {
+            float *drow = g0 + (size_t)y * gw;
+            int32_t k0 = -rad;
+            if (y + k0 < 0)
+                k0 = -y;
+            int32_t k1 = rad;
+            if (y + k1 >= gh)
+                k1 = gh - 1 - y;
+            for (int32_t x = 0; x < gw; x++) {
+                float acc = 0.0f;
+                for (int32_t k = k0; k <= k1; k++)
+                    acc += g1[(size_t)(y + k) * gw + (size_t)x] * weights[k + rad];
+                drow[x] = acc;
+            }
+        }
+        free(g1);
+        free(weights);
+        grid = g0;
+    }
+
+    int outer_r = (int)lroundf(outer_w);
+    if (outer_r < 0)
+        outer_r = 0;
+    int inner_r = (int)lroundf(inner_w);
+    if (inner_r < 0)
+        inner_r = 0;
+    float pad_off = (stdev > 0.001f) ? (float)(rad + 2) : 0.0f;
+    int32_t x_origin = -ml;
+    int32_t y_origin = -mt;
+    for (int32_t iy = 0; iy < eh; iy++) {
+        int32_t py = y_origin + iy;
+        float fy_center = (float)py + 0.5f;
+        for (int32_t ix = 0; ix < ew; ix++) {
+            int32_t px = x_origin + ix;
+            float fx_center = (float)px + 0.5f;
+            float qx = fx_center - ox;
+            float qy = fy_center - oy;
+            float shadow;
+            if (stdev > 0.001f && grid != NULL) {
+                float gx = qx + pad_off - 0.5f;
+                float gy = qy + pad_off - 0.5f;
+                int32_t x0 = (int32_t)floorf(gx);
+                int32_t y0 = (int32_t)floorf(gy);
+                float tx = gx - (float)x0;
+                float ty = gy - (float)y0;
+                float v00 = sl_alpha_grid_at(grid, gw, gh, x0, y0);
+                float v10 = sl_alpha_grid_at(grid, gw, gh, x0 + 1, y0);
+                float v01 = sl_alpha_grid_at(grid, gw, gh, x0, y0 + 1);
+                float v11 = sl_alpha_grid_at(grid, gw, gh, x0 + 1, y0 + 1);
+                float top = v00 + (v10 - v00) * tx;
+                float bot = v01 + (v11 - v01) * tx;
+                shadow = top + (bot - top) * ty;
+            } else {
+                int32_t sx = (int32_t)floorf(qx);
+                int32_t sy = (int32_t)floorf(qy);
+                shadow = sl_alpha_at(window_bgra, window_stride, ww, wh, sx, sy);
+            }
+            float cov = sl_alpha_at(window_bgra, window_stride, ww, wh, px, py);
+            float outer = 0.0f;
+            if (outer_r > 0) {
+                float max_s = cov;
+                for (int32_t dy = -outer_r; dy <= outer_r; dy++) {
+                    for (int32_t dx = -outer_r; dx <= outer_r; dx++) {
+                        if (dx * dx + dy * dy > outer_r * outer_r)
+                            continue;
+                        float s = sl_alpha_at(window_bgra, window_stride, ww, wh, px + dx, py + dy);
+                        if (s > max_s)
+                            max_s = s;
+                    }
+                }
+                outer = sl_clampf(max_s - cov, 0.0f, 1.0f);
+            }
+            float inner = 0.0f;
+            if (inner_r > 0 && cov > 0.0f) {
+                float min_s = cov;
+                for (int32_t dy = -inner_r; dy <= inner_r; dy++) {
+                    for (int32_t dx = -inner_r; dx <= inner_r; dx++) {
+                        if (dx * dx + dy * dy > inner_r * inner_r)
+                            continue;
+                        float s = sl_alpha_at(window_bgra, window_stride, ww, wh, px + dx, py + dy);
+                        if (s < min_s)
+                            min_s = s;
+                    }
+                }
+                inner = sl_clampf(cov - min_s, 0.0f, 1.0f);
+            }
+            sl_shadow_sample_t *smp = &samples[(size_t)iy * (size_t)ew + (size_t)ix];
+            smp->cov = (uint8_t)lroundf(sl_clampf(cov, 0.0f, 1.0f) * 255.0f);
+            smp->s = (uint16_t)lroundf(sl_clampf(shadow, 0.0f, 1.0f) * 65535.0f);
+            smp->r = (uint16_t)lroundf(outer * 65535.0f);
+            smp->g = (uint16_t)lroundf(inner * 65535.0f);
+        }
+    }
+    free(grid);
+    return samples;
+}
+
+static sl_shadow_sample_t *sl_alpha_shadow_samples(const sl_alpha_shadow_key_t *key, float stdev,
+                                                   float ox, float oy, float outer_w, float inner_w,
+                                                   const uint8_t *window_bgra,
+                                                   uint32_t window_stride, int32_t ew, int32_t eh,
+                                                   int *out_cached) {
+    *out_cached = 1;
+    sl_alpha_shadow_entry_t *slot = NULL;
+    for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+        sl_alpha_shadow_entry_t *e = &g_alpha_shadow[i];
+        if (e->used && e->ew == ew && e->eh == eh && sl_alpha_key_match(&e->key, key)) {
+            e->stamp = g_alpha_shadow_clock++;
+            g_alpha_shadow_hits++;
+            return e->samples;
+        }
+        if (!e->used && slot == NULL)
+            slot = e;
+    }
+    size_t pixels = (size_t)ew * (size_t)eh;
+    sl_shadow_sample_t *samples =
+        sl_alpha_shadow_build(key, stdev, ox, oy, outer_w, inner_w, window_bgra, window_stride);
+    if (samples == NULL)
+        return NULL;
+    if (pixels > SL_ALPHA_SHADOW_MAX_PIXELS) {
+        *out_cached = 0;
+        return samples; /* caller frees large one-off shadow layers */
+    }
+    if (slot == NULL) {
+        slot = &g_alpha_shadow[0];
+        for (int i = 1; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+            if (g_alpha_shadow[i].stamp < slot->stamp)
+                slot = &g_alpha_shadow[i];
+        }
+        free(slot->samples);
+        slot->samples = NULL;
+        slot->used = 0;
+    }
+    slot->used = 1;
+    slot->stamp = g_alpha_shadow_clock++;
+    slot->key = *key;
+    slot->ew = ew;
+    slot->eh = eh;
+    slot->samples = samples;
+    g_alpha_shadow_misses++;
+    return samples;
+}
+
+static int sl_shadow_alpha_setup(const sl_shadow_params_t *params, float window_alpha, float scale,
+                                 int32_t ww, int32_t wh, sl_shadow_params_t *p, float *out_stdev,
+                                 float *out_ox, float *out_oy, float *out_outer, float *out_inner,
+                                 int32_t *out_ml, int32_t *out_mr, int32_t *out_mt,
+                                 int32_t *out_mb) {
+    if (!(scale > 1.0f))
+        scale = 1.0f;
+    if (!sl_shadow_prepare_params(params, p))
+        return 0;
+    *out_stdev = sl_shadow_effective_stdev(p->std_dev, scale);
+    *out_ox = (float)p->offset_x * scale;
+    *out_oy = (float)p->offset_y * scale;
+    *out_outer = sl_shadow_outer_rim_width_px(scale);
+    *out_inner = sl_shadow_inner_rim_width_px(scale);
+    sl_clip_rect_t expanded;
+    sl_shadow_bounds(p, scale, 0, 0, ww, wh, &expanded);
+    *out_ml = -expanded.x0;
+    *out_mr = expanded.x1 - ww;
+    *out_mt = -expanded.y0;
+    *out_mb = expanded.y1 - wh;
+    (void)window_alpha;
+    return 1;
+}
+
+void sl_draw_window_shadow_alpha_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_t stride,
+                                      sl_clip_rect_t dirty, int32_t wx, int32_t wy, int32_t ww,
+                                      int32_t wh, const sl_shadow_params_t *params,
+                                      float window_alpha, float scale, const uint8_t *window_bgra,
+                                      uint32_t window_stride, uint32_t content_key,
+                                      uint32_t shape_id) {
+    if (base == NULL || window_bgra == NULL || ww <= 0 || wh <= 0 || window_alpha <= 0.001f)
+        return;
+    if (!(scale > 1.0f))
+        scale = 1.0f;
+    sl_shadow_params_t p;
+    float stdev, ox, oy, outer_w, inner_w;
+    int32_t ml, mr, mt, mb;
+    if (!sl_shadow_alpha_setup(params, window_alpha, scale, ww, wh, &p, &stdev, &ox, &oy, &outer_w,
+                               &inner_w, &ml, &mr, &mt, &mb))
+        return;
+    int32_t ew = ww + ml + mr;
+    int32_t eh = wh + mt + mb;
+    sl_alpha_shadow_key_t key;
+    memset(&key, 0, sizeof(key));
+    key.shape_id = shape_id;
+    key.content_key = content_key;
+    key.ww = ww;
+    key.wh = wh;
+    key.ml = ml;
+    key.mr = mr;
+    key.mt = mt;
+    key.mb = mb;
+    key.stdev_m = (int64_t)llroundf(stdev * 1000.0f);
+    key.ox_m = (int64_t)llroundf(ox * 1000.0f);
+    key.oy_m = (int64_t)llroundf(oy * 1000.0f);
+    key.rim_m = (int64_t)llroundf(outer_w * 1000.0f);
+    key.inner_m = (int64_t)llroundf(inner_w * 1000.0f);
+    int cached = 1;
+    sl_shadow_sample_t *samples = sl_alpha_shadow_samples(
+        &key, stdev, ox, oy, outer_w, inner_w, window_bgra, window_stride, ew, eh, &cached);
+    if (samples == NULL)
+        return;
+
+    int32_t x0 = wx - ml;
+    int32_t y0 = wy - mt;
+    sl_clip_rect_t expanded = {x0, y0, x0 + ew, y0 + eh};
+    sl_clip_rect_t screen = {0, 0, (int32_t)fb_w, (int32_t)fb_h};
+    sl_clip_rect_t vis = sl_clip_intersect(sl_clip_intersect(dirty, expanded), screen);
+    if (p.flags & SL_SHADOW_FLAG_CLIP_TOP) {
+        if (vis.y0 < wy)
+            vis.y0 = wy;
+    }
+    if (vis.x0 < vis.x1 && vis.y0 < vis.y1) {
+        float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
+        for (int32_t py = vis.y0; py < vis.y1; py++) {
+            uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
+            const sl_shadow_sample_t *srow =
+                samples + (size_t)(py - y0) * (size_t)ew + (size_t)(vis.x0 - x0);
+            for (int32_t px = vis.x0; px < vis.x1; px++) {
+                const sl_shadow_sample_t *smp = srow + (px - vis.x0);
+                if (smp->r == 0 && smp->g == 0 &&
+                    (smp->s == 0 || (win_a >= 0.999f && smp->cov == 255)))
+                    continue;
+                sl_shadow_blend_pixel(drow, px, smp, win_a, &p);
+            }
+        }
+    }
+    if (!cached)
+        free(samples);
+}
+
+int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_params_t *params,
+                                        float window_alpha, float scale, const uint8_t *window_bgra,
+                                        uint32_t window_stride, uint32_t content_key,
+                                        uint32_t shape_id, uint32_t **out_bgra, int32_t *out_w,
+                                        int32_t *out_h, int32_t *out_ml, int32_t *out_mt) {
+    if (out_bgra == NULL || out_w == NULL || out_h == NULL || out_ml == NULL || out_mt == NULL)
+        return 0;
+    *out_bgra = NULL;
+    if (window_bgra == NULL || ww <= 0 || wh <= 0 || window_alpha <= 0.001f)
+        return 0;
+    if (!(scale > 1.0f))
+        scale = 1.0f;
+    sl_shadow_params_t p;
+    float stdev, ox, oy, outer_w, inner_w;
+    int32_t ml, mr, mt, mb;
+    if (!sl_shadow_alpha_setup(params, window_alpha, scale, ww, wh, &p, &stdev, &ox, &oy, &outer_w,
+                               &inner_w, &ml, &mr, &mt, &mb))
+        return 0;
+    int32_t ew = ww + ml + mr;
+    int32_t eh = wh + mt + mb;
+    sl_alpha_shadow_key_t key;
+    memset(&key, 0, sizeof(key));
+    key.shape_id = shape_id;
+    key.content_key = content_key;
+    key.ww = ww;
+    key.wh = wh;
+    key.ml = ml;
+    key.mr = mr;
+    key.mt = mt;
+    key.mb = mb;
+    key.stdev_m = (int64_t)llroundf(stdev * 1000.0f);
+    key.ox_m = (int64_t)llroundf(ox * 1000.0f);
+    key.oy_m = (int64_t)llroundf(oy * 1000.0f);
+    key.rim_m = (int64_t)llroundf(outer_w * 1000.0f);
+    key.inner_m = (int64_t)llroundf(inner_w * 1000.0f);
+    int cached = 1;
+    sl_shadow_sample_t *samples = sl_alpha_shadow_samples(
+        &key, stdev, ox, oy, outer_w, inner_w, window_bgra, window_stride, ew, eh, &cached);
+    if (samples == NULL)
+        return 0;
+    size_t count = (size_t)ew * (size_t)eh;
+    uint32_t *layer = (uint32_t *)calloc(count, sizeof(uint32_t));
+    if (layer == NULL) {
+        if (!cached)
+            free(samples);
+        return 0;
+    }
+    float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
+    for (size_t i = 0; i < count; i++) {
+        uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
+        sl_shadow_sample_premul(&samples[i], win_a, &p, &sa, &sb, &sg, &sr);
+        if (sa > 0u)
+            layer[i] = (sa << 24) | (sr << 16) | (sg << 8) | sb;
+    }
+    if (!cached)
+        free(samples);
+    *out_bgra = layer;
+    *out_w = ew;
+    *out_h = eh;
+    *out_ml = ml;
+    *out_mt = mt;
+    return 1;
 }
 
 /* -------------------------------------------------------------------------

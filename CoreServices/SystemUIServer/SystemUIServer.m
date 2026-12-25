@@ -1050,20 +1050,17 @@ static void sui_apply_window_materials_locked(void) {
     if (g_pop_wid != 0) {
         (void)SLSWindowSetBackdropMaterial(g_cid, g_pop_wid, SLBackdropMaterialPopover, app, blur_r,
                                            pop_rad, -1.0f);
-        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_pop_wid, 18.0 * sf, 0.42, 0,
-                                                 8 * g_scale_i, 0);
+        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_pop_wid, 18.0, 0.42, 0, 8, 0);
     }
     if (g_menu_wid != 0) {
         (void)SLSWindowSetBackdropMaterial(g_cid, g_menu_wid, SLBackdropMaterialMenu, app, blur_r,
                                            menu_rad, -1.0f);
-        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_menu_wid, 16.0 * sf, 0.38, 0,
-                                                 6 * g_scale_i, 0);
+        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_menu_wid, 16.0, 0.38, 0, 6, 0);
     }
     if (g_submenu_wid != 0) {
         (void)SLSWindowSetBackdropMaterial(g_cid, g_submenu_wid, SLBackdropMaterialMenu, app,
                                            blur_r, menu_rad, -1.0f);
-        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_submenu_wid, 16.0 * sf, 0.38, 0,
-                                                 6 * g_scale_i, 0);
+        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_submenu_wid, 16.0, 0.38, 0, 6, 0);
     }
 }
 

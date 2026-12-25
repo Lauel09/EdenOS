@@ -9,8 +9,8 @@
 #include <stdint.h>
 
 /* Host AppKit defaults measured for NSWindow/NSPanel style masks.
- * A transparent borderless panel still gets the host default, but the
- * compositor holds back its rectangular shadow (content-shaped open item). */
+ * A transparent borderless panel still gets the host default; the compositor
+ * draws its shadow from the published corner radius or content alpha shape. */
 static inline int sl_window_default_has_shadow(int is_panel, uint32_t style_mask) {
     if (style_mask == 0u || (style_mask & 0x4000u) != 0u)
         return 0;
