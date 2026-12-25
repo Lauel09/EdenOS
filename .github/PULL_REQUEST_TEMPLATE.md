@@ -37,6 +37,11 @@ must be labelled host-only and never count as parity.
 - [ ] Every new EdenOS file starts with the license, contributor name,
       contributor email and year (`CONTRIBUTING.md`, "File header").
 
+## Contributor terms
+
+- [ ] I agree to `CONTRIBUTOR-TERMS.md`, and every commit has my sign-off
+      (`git commit -s`). <!-- Not needed for the maintainer. -->
+
 ## Build impact
 
 - Stage/arch affected: <!-- Developer|Kernel|Libraries|BSD|world, TARGET_ARCH -->
