@@ -263,7 +263,7 @@ build_arch() {
             -DGGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod
         )
     elif [ "$arch" = "amd64" ]; then
-        sdk="$EDEN_ROOT/out/amd64-sdk"
+        sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         triple="x86_64-apple-darwin21"
         cmake_proc="x86_64"
         osx_arch="x86_64"
@@ -287,6 +287,13 @@ build_arch() {
     else
         echo "ERROR: unsupported arch '$arch'" >&2
         exit 1
+    fi
+
+    if [ "$arch" = "amd64" ]; then
+        if [ -L "$sdk" ] || [ ! -d "$sdk/usr/include" ]; then
+            echo "ERROR: amd64 SDK missing or symlinked at $sdk (refusing to fall back to arm64)" >&2
+            exit 1
+        fi
     fi
 
     local build_dir="$BUILD_ROOT/ggml-build-$arch"

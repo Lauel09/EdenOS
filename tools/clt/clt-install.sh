@@ -62,7 +62,10 @@ if [ -z "$DENIM_DIR" ]; then
 fi
 if [ -z "$SDK" ]; then
 	if [ "$ARCH" = x86_64 ]; then
-		SDK=$REPO/out/amd64-sdk
+		SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk
+		if [ -L "$SDK" ] || [ ! -d "$SDK/usr/include" ]; then
+			die "amd64 SDK missing or symlinked at $SDK (refusing to fall back to arm64)"
+		fi
 	else
 		SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 	fi

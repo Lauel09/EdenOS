@@ -185,7 +185,6 @@ build_arch() {
         triple="arm64-apple-darwin21"
         cpu_flags="-march=armv8.2-a+fp16+dotprod"
     elif [ "$arch" = "amd64" ]; then
-        [ -d "$EDEN_ROOT/out/amd64-sdk" ] && sdk="$EDEN_ROOT/out/amd64-sdk"
         triple="x86_64-apple-darwin21"
         cpu_flags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2"
     else

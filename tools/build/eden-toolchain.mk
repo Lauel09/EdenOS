@@ -11,7 +11,7 @@
 #   EDEN_BUILD_DIR     (../build)
 #   EDEN_TC            (Default.xctoolchain)
 #   EDEN_SYSROOT       (../build/sysroot-arm64 | ../build/sysroot-amd64)
-#   EDEN_SDKROOT       (ravynOS-arm64.sdk | EdenOS.sdk)
+#   EDEN_SDKROOT       (ravynOS-arm64.sdk | EdenOS-amd64.sdk)
 #   EDEN_CC, EDEN_CXX, EDEN_AR, EDEN_LIBTOOL, EDEN_LD, EDEN_STRIP
 #   EDEN_COMMON_CFLAGS (includes -march=penryn -mno-avx -mno-avx2 -mno-fma on amd64)
 #   EDEN_COMMON_LDFLAGS
@@ -37,8 +37,14 @@ else ifeq ($(filter $(EDEN_ARCH),amd64 x86_64),$(EDEN_ARCH))
   EDEN_TRIPLE      := x86_64-apple-darwin
   EDEN_CLANG_ARCH  := x86_64
   EDEN_SYSROOT     := $(EDEN_BUILD_DIR)/sysroot-amd64
-  EDEN_SDKROOT     := $(EDEN_BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+  EDEN_SDKROOT     := $(EDEN_BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk
   EDEN_CPU_FLAGS   := -march=penryn -mno-avx -mno-avx2 -mno-fma
+  ifeq ($(strip $(EDEN_SDKROOT)),)
+    $(error eden-toolchain.mk: amd64 SDK missing (refusing to fall back to arm64))
+  endif
+  ifeq ($(wildcard $(EDEN_SDKROOT)/usr/include),)
+    $(error eden-toolchain.mk: amd64 SDK missing or empty at '$(EDEN_SDKROOT)' (refusing to fall back to arm64))
+  endif
 else
   $(error eden-toolchain.mk: unsupported EDEN_ARCH='$(EDEN_ARCH)' (expected arm64 or amd64))
 endif

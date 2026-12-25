@@ -32,6 +32,7 @@ CFLAGS += --sysroot=${EDEN_SDKROOT} -fblocks -I${.CURDIR} -I${.CURDIR:H} \
 	-I${.CURDIR}/../../BSD/usr.sbin/mDNSResponder/mDNSShared \
 	-I${EDEN_SDKROOT}/usr/include -I${EDEN_SDKROOT}/usr/include/arpa \
 	-I${SYSROOT_DIR}/usr/include \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-Wno-nullability-completeness -Wno-deprecated-declarations \
 	-Wno-int-to-void-pointer-cast -Wno-pointer-to-int-cast \
@@ -57,7 +58,7 @@ LDFLAGS += -Wl,-reexported_symbols_list,${.CURDIR}/CFNetwork.reexports \
 	${FOUNDATION_LIB}
 .endif
 
-fmwk-install-hook:
+fmwk-install-hook: ${FRAMEWORK}
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework
@@ -66,7 +67,7 @@ fmwk-install-hook:
 
 cfnetwork-reexports: .PHONY
 	rm -rf ${.OBJDIR}/${FRAMEWORK}.framework
-	${MAKE} -C ${.CURDIR} all fmwk-install-hook
+	${MAKE} -C ${.CURDIR} all
 
 # libcurl (and curl/curl.h) must be staged in the sysroot before compiling.
 .if !exists(${SYSROOT_DIR}/usr/lib/libcurl.dylib) || !exists(${SYSROOT_DIR}/usr/include/curl/curl.h)

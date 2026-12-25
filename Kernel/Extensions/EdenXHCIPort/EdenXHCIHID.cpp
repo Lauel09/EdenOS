@@ -655,6 +655,8 @@ void EdenXHCIHIDDriver::pollLoop()
                 handlePointerReport(data, fMaxPktSize);
         } else if (ret == kIOUSBTransactionTimeout) {
             errStreak = 0;
+        } else if (ret == kIOReturnNotReady) {
+            break;
         } else {
             errStreak++;
             if (errStreak >= 5) {

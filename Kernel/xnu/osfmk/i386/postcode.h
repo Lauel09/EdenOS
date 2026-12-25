@@ -200,8 +200,35 @@ postcode2(uint8_t       xxxx)
 #endif
 }
 #else
-#define postcode(xx) do {} while(0)
-#define postcode2(xxxx) do {} while(0)
+#define PD_BAND_NONE            0xFFFFFFFFU
+#define PD_BAND_FOR_CODE(code)  (0xFFU - (uint32_t)(code))
+#define PD_BAND_SPIN            0x00040000U
+#define PD_BAND_MIN_BASE        0x000A0000ULL
+#define PD_BAND_MAX_DIM         16384U
+#define PD_BAND_MAX_ROWBYTES    (16384U * 4U)
+#define PD_BAND_TRAP_VECTOR     48U
+#define PD_BAND_COLOUR(band)                                  \
+	(0xFF000000U                                          \
+	 | ((uint32_t)((((band) + 1U) * 53U) & 0xFFU) << 16)   \
+	 | ((uint32_t)((((band) + 1U) * 97U) & 0xFFU) << 8)    \
+	 |  (uint32_t)((((band) + 1U) * 29U) & 0xFFU))
+
+struct boot_args;
+
+extern void pd_boot_mark(uint8_t code);
+extern void pd_boot_mark_init(struct boot_args *args);
+extern void pd_boot_mark_band(uint32_t band);
+extern void pd_boot_mark_tick(uint32_t band);
+extern void pd_boot_mark_stop(void);
+extern void pd_boot_mark_trap(uint32_t vector);
+extern uintptr_t pd_boot_mark_fb_va(void);
+extern int pd_boot_mark_physmap;
+extern int pd_boot_mark_nohold;
+extern uint64_t pd_boot_mark_physmap_cr3;
+
+#define postcode(xx)     pd_boot_mark((uint8_t)(xx))
+#define postcode2(xxxx)  do {} while(0)
+#define pd_band(n)       pd_boot_mark_band(n)
 #endif
 #endif
 

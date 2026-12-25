@@ -56,7 +56,7 @@ def resolve_toolchain(build_dir: Path, arch: str):
         triple = "x86_64-apple-darwin"
         clang_arch = "x86_64"
         sysroot = build_dir / "sysroot-amd64"
-        sdkroot = build_dir / "Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+        sdkroot = build_dir / "Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         ninja_db = build_dir / "ninja-x86_64/compile_commands.json"
         cpu_flags = ["-march=penryn", "-mno-avx", "-mno-avx2", "-mno-fma"]
         arch_defs = ["-D__x86_64__=1"]

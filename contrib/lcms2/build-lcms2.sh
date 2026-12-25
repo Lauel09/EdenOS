@@ -20,7 +20,6 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 LCMS_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 ROOT=$(CDPATH= cd -- "$LCMS_DIR/../.." && pwd -P)
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-EDEN_SDK="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
 
 ARCH_MODE="both"
@@ -88,7 +87,11 @@ build_arch() {
     elif [ "$arch" = "arm64" ]; then
         arch_sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
     else
-        arch_sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+        arch_sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
+        if [ -L "$arch_sdk" ] || [ ! -d "$arch_sdk/usr/include/machine" ]; then
+            echo "FAIL: amd64 SDK missing or symlinked at $arch_sdk (refusing to fall back to arm64)" >&2
+            exit 1
+        fi
     fi
 
     local sdk_flag="$HOST_SDK"

@@ -932,9 +932,18 @@ kdp_machine_reboot(void)
  * This routine handles kicking off local coredumps, paniclogs, calling into the Debugger/KDP (if it's configured),
  * and calling out to any other functions we have for collecting diagnostic info.
  */
+#if defined(__x86_64__)
+extern void vc_panic_takeover(void);
+#endif
+
 static void
 debugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned int subcode, void *state)
 {
+#if defined(__x86_64__)
+	if (debugger_current_op == DBOP_PANIC) {
+		vc_panic_takeover();
+	}
+#endif
 #if DEVELOPMENT || DEBUG
 	DEBUGGER_DEBUGGING_NESTED_PANIC_IF_REQUESTED((debugger_panic_options & DEBUGGER_OPTION_RECURPANIC_PRELOG));
 #endif

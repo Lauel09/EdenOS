@@ -30,6 +30,7 @@ COMMON_SRCS = acpi_tables_parser.c \
 	ACPIPlatformExpert.cpp \
 	IOACPIPlatformDevice.cpp \
 	util.cpp \
+	PDACPII2C.cpp \
 	${UACPI_SRCS}
 
 .if ${TARGET_ARCH} == "arm64"

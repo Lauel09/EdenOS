@@ -9,9 +9,9 @@
 #   3. Imported handmade Foundation bridge sources exist in Libraries/SwiftOverlays/Foundation/
 #      with verified SPDX-License-Identifier headers.
 #   4. A clean isolated EDEN_BUILD_DIR (empty overlay output dir, no overlay-src/, no
-#      pre-generated fe_files.rsp, no prebuilt FoundationEssentials.o) builds all 18 overlays
-#      + Foundation.framework + libswiftFoundation.dylib in one-way order, and standalone
-#      build-swift-foundation-overlay.sh also succeeds cleanly.
+#      pre-generated fe_files.rsp, no prebuilt FoundationEssentials.o) builds the base
+#      Swift overlays + Foundation.framework + libswiftFoundation.dylib in one-way order,
+#      and standalone build-swift-foundation-overlay.sh also succeeds cleanly.
 #   5. Dual-arch verify-bin.sh passes on arm64 and amd64 sysroots (0 leaks, 0 AVX).
 
 set -eu
@@ -19,6 +19,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 REAL_BUILD="${EDEN_BUILD_DIR:-${BUILD_ROOT:-$PARENT/build}}"
+. "$ROOT/tools/lib/combine-guard.sh"
 
 FAILS=0
 PASSES=0
@@ -86,6 +87,11 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 REAL_SF="$REAL_BUILD/swift-src/swift-foundation"
+if [ ! -d "$REAL_SF/Sources/FoundationEssentials" ] && \
+   [ -n "${EDEN_SWIFT_FOUNDATION_SRC:-}" ] && \
+   [ -d "${EDEN_SWIFT_FOUNDATION_SRC}/Sources/FoundationEssentials" ]; then
+    REAL_SF="$EDEN_SWIFT_FOUNDATION_SRC"
+fi
 REAL_SYS_ARM64="$REAL_BUILD/sysroot-arm64"
 REAL_DEV="$REAL_BUILD/Developer"
 
@@ -172,16 +178,29 @@ else
         fi
     fi
 
-    echo "==> Running clean-dir build-swift-overlays.sh --arch arm64 in $TMP_BUILD"
+    echo "==> Running clean-dir build-swift-overlays.sh --base-only --arch arm64 in $TMP_BUILD"
     if EDEN_BUILD_DIR="$TMP_BUILD" \
        BUILD_ROOT="$TMP_BUILD" \
        EDEN_SDKROOT="$CLEAN_SDK" \
        EDEN_BUILDLOCK="$TMP_BUILD/buildlock" \
        EDEN_OFFLINE=1 \
-       sh "$ROOT/tools/build-swift-overlays.sh" --arch arm64; then
-        ok "clean-dir build-swift-overlays.sh --arch arm64"
+       sh "$ROOT/tools/build-swift-overlays.sh" --base-only --arch arm64; then
+        ok "clean-dir build-swift-overlays.sh --base-only --arch arm64"
     else
-        fail "clean-dir build-swift-overlays.sh --arch arm64"
+        fail "clean-dir build-swift-overlays.sh --base-only --arch arm64"
+    fi
+
+    # Verify standalone build-swift-foundation-overlay.sh also succeeds cleanly one-way
+    echo "==> Running clean-dir standalone build-swift-foundation-overlay.sh --arch arm64"
+    if EDEN_BUILD_DIR="$TMP_BUILD" \
+       BUILD_ROOT="$TMP_BUILD" \
+       EDEN_SDKROOT="$CLEAN_SDK" \
+       EDEN_BUILDLOCK="$TMP_BUILD/buildlock" \
+       EDEN_OFFLINE=1 \
+       sh "$ROOT/tools/build-swift-foundation-overlay.sh" --arch arm64; then
+        ok "clean-dir standalone build-swift-foundation-overlay.sh --arch arm64"
+    else
+        fail "clean-dir standalone build-swift-foundation-overlay.sh --arch arm64"
     fi
 
     # Verify dynamically generated fe_files.rsp and compiled objects in obj-arm64/swift-foundation/
@@ -199,35 +218,65 @@ else
         ok "generated fe_files.rsp clean of untracked paths"
     fi
 
-    # Verify standalone build-swift-foundation-overlay.sh also succeeds cleanly one-way
-    echo "==> Running clean-dir standalone build-swift-foundation-overlay.sh --arch arm64"
-    if EDEN_BUILD_DIR="$TMP_BUILD" \
-       BUILD_ROOT="$TMP_BUILD" \
-       EDEN_SDKROOT="$CLEAN_SDK" \
-       EDEN_BUILDLOCK="$TMP_BUILD/buildlock" \
-       EDEN_OFFLINE=1 \
-       sh "$ROOT/tools/build-swift-foundation-overlay.sh" --arch arm64; then
-        ok "clean-dir standalone build-swift-foundation-overlay.sh --arch arm64"
-    else
-        fail "clean-dir standalone build-swift-foundation-overlay.sh --arch arm64"
-    fi
-
-    # Verify clean-dir outputs with verify-bin.sh
+    # Verify clean-dir outputs with verify-bin.sh (base clean-graph scope; desktop
+    # Layer C overlays need a full desktop sysroot and are built by eden-swift-overlays)
     if sh "$ROOT/tools/fleet/verify-bin.sh" arm64 \
         "$TMP_BUILD/sysroot-arm64/usr/lib/swift/libswiftFoundation.dylib" \
-        "$TMP_BUILD/sysroot-arm64/usr/lib/swift/libswiftAppKit.dylib"; then
-        ok "clean-dir arm64 verify-bin.sh (libswiftFoundation + libswiftAppKit)"
+        "$TMP_BUILD/sysroot-arm64/usr/lib/swift/libswiftCoreFoundation.dylib"; then
+        ok "clean-dir arm64 verify-bin.sh (libswiftFoundation + libswiftCoreFoundation)"
     else
         fail "clean-dir arm64 verify-bin.sh"
     fi
 fi
 
-# 5. Dual-arch verify-bin.sh on real sysroots (arm64 + amd64)
+# 5. Staged Combine must be the real framework, never the temporary Foundation link stub,
+#    with negative tests for the guard and cold-build-gate.sh.
+for _arch in arm64 amd64; do
+    _combine="$REAL_BUILD/sysroot-$_arch/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
+    if eden_assert_combine_not_stub "$_combine" "clean-gate $_arch"; then
+        ok "staged Combine is real (not stub) [$_arch]"
+    else
+        fail "staged Combine is real (not stub) [$_arch]"
+    fi
+done
+_neg_stub="$TMP_BUILD/fake-combine-stub.dylib"
+cat > "$TMP_BUILD/fake-combine-stub.c" <<'EOF'
+void _eden_combine_link_stub(void) {}
+EOF
+if clang -arch arm64 -dynamiclib -o "$_neg_stub" "$TMP_BUILD/fake-combine-stub.c" 2>/dev/null; then
+    if eden_assert_combine_not_stub "$_neg_stub" "negative" >/dev/null 2>&1; then
+        fail "negative test: Combine stub guard accepted a stub"
+    else
+        ok "negative test: Combine stub guard rejected a stub"
+    fi
+    if [ -d "$REAL_DEV" ]; then
+        _neg_build="$TMP_BUILD/neg-build"
+        mkdir -p "$_neg_build/sysroot-amd64/System/Library/Frameworks/Combine.framework/Versions/A"
+        cp "$_neg_stub" "$_neg_build/sysroot-amd64/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
+        ln -sfn "$REAL_DEV" "$_neg_build/Developer"
+        _neg_out=$(EDEN_BUILD_DIR="$_neg_build" sh "$ROOT/tools/cold-build-gate.sh" --arch amd64 --check-only 2>&1 || true)
+        case "$_neg_out" in
+            *"temporary Foundation link stub"*) ok "negative test: cold-build-gate.sh rejected stub Combine" ;;
+            *) fail "negative test: cold-build-gate.sh did not reject stub Combine: $_neg_out" ;;
+        esac
+    else
+        fail "negative test: missing $REAL_DEV for cold-build-gate stub check"
+    fi
+else
+    fail "negative test: could not build Combine stub fixture"
+fi
+
+# 6. Dual-arch verify-bin.sh on real sysroots (arm64 + amd64)
+# The clean-graph sysroot stages the base Swift overlays; AppKit is a desktop
+# Layer C overlay.  Verify AppKit when present, otherwise CoreFoundation.
 for _arch in arm64 amd64; do
     _fdn="$REAL_BUILD/sysroot-$_arch/usr/lib/swift/libswiftFoundation.dylib"
-    _ak="$REAL_BUILD/sysroot-$_arch/usr/lib/swift/libswiftAppKit.dylib"
-    if [ -f "$_fdn" ] && [ -f "$_ak" ] && sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_fdn" "$_ak"; then
-        ok "dual-arch verify-bin.sh [$_arch]"
+    _extra="$REAL_BUILD/sysroot-$_arch/usr/lib/swift/libswiftAppKit.dylib"
+    if [ ! -f "$_extra" ]; then
+        _extra="$REAL_BUILD/sysroot-$_arch/usr/lib/swift/libswiftCoreFoundation.dylib"
+    fi
+    if [ -f "$_fdn" ] && [ -f "$_extra" ] && sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_fdn" "$_extra"; then
+        ok "dual-arch verify-bin.sh [$_arch] ($(basename "$_extra"))"
     else
         fail "dual-arch verify-bin.sh [$_arch]"
     fi

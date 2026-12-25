@@ -108,7 +108,7 @@ lapic_cpu_map_dump(void)
 #endif /* MP_DEBUG */
 
 static void
-legacy_init(void)
+map_local_apic(void)
 {
 	int             result;
 	kern_return_t   kr;
@@ -149,6 +149,19 @@ legacy_init(void)
 		    TRUE);
 
 		assert(kr == KERN_SUCCESS);
+	}
+}
+
+static void
+legacy_init(void)
+{
+	uint32_t        lo, hi;
+
+	rdmsr(MSR_IA32_APIC_BASE, lo, hi);
+	if ((lo & MSR_IA32_APIC_BASE_EXTENDED) != 0) {
+		lo &= ~(MSR_IA32_APIC_BASE_ENABLE | MSR_IA32_APIC_BASE_EXTENDED);
+		wrmsr64(MSR_IA32_APIC_BASE, ((uint64_t)hi) << 32 | lo);
+		wrmsr64(MSR_IA32_APIC_BASE, ((uint64_t)hi) << 32 | lo | MSR_IA32_APIC_BASE_ENABLE);
 	}
 
 	/*
@@ -245,6 +258,40 @@ static lapic_ops_table_t x2apic_ops = {
 	x2apic_write_icr
 };
 
+uint32_t
+lapic_safe_apicid(void)
+{
+	uint32_t        lo;
+	uint32_t        hi;
+	boolean_t       is_lapic_enabled, is_local_x2apic;
+
+	rdmsr(MSR_IA32_APIC_BASE, lo, hi);
+	is_lapic_enabled  = (lo & MSR_IA32_APIC_BASE_ENABLE) != 0;
+	is_local_x2apic   = (lo & MSR_IA32_APIC_BASE_EXTENDED) != 0;
+
+	if (is_lapic_enabled && is_local_x2apic) {
+		return x2apic_read(ID);
+	} else if (is_lapic_enabled) {
+		return (*LAPIC_MMIO(ID) >> LAPIC_ID_SHIFT) & LAPIC_ID_MASK;
+	} else {
+		panic("Unknown Local APIC state!");
+
+	}
+}
+
+void
+lapic_init_slave(void)
+{
+	uint32_t        lo, hi;
+	boolean_t       is_local_x2apic;
+
+	rdmsr(MSR_IA32_APIC_BASE, lo, hi);
+	is_local_x2apic = (lo & MSR_IA32_APIC_BASE_EXTENDED) != 0;
+	if (is_local_x2apic != is_x2apic) {
+		LAPIC_INIT();
+	}
+}
+
 void
 lapic_init(void)
 {
@@ -279,6 +326,8 @@ lapic_init(void)
 
 	lapic_ops = is_x2apic ? &x2apic_ops : &legacy_ops;
 
+	map_local_apic();
+
 	LAPIC_INIT();
 
 	kprintf("ID: 0x%x LDR: 0x%x\n", LAPIC_READ(ID), LAPIC_READ(LDR));
@@ -290,7 +339,7 @@ lapic_init(void)
 
 	/* Set up the lapic_id <-> cpu_number map and add this boot processor */
 	lapic_cpu_map_init();
-	lapic_cpu_map((LAPIC_READ(ID) >> LAPIC_ID_SHIFT) & LAPIC_ID_MASK, 0);
+	lapic_cpu_map(lapic_safe_apicid(), 0);
 	current_cpu_datap()->cpu_phys_number = cpu_to_lapic[0];
 	kprintf("Boot cpu local APIC id 0x%x\n", cpu_to_lapic[0]);
 }
@@ -349,7 +398,7 @@ lapic_dump(void)
 	(LAPIC_READ(lvt)&LAPIC_LVT_IP_PLRITY_LOW)? "Low " : "High"
 
 	kprintf("LAPIC %d at %p version 0x%x\n",
-	    (LAPIC_READ(ID) >> LAPIC_ID_SHIFT) & LAPIC_ID_MASK,
+	    lapic_safe_apicid(),
 	    (void *) lapic_vbase,
 	    LAPIC_READ(VERSION) & LAPIC_VERSION_MASK);
 	kprintf("Priorities: Task 0x%x  Arbitration 0x%x  Processor 0x%x\n",

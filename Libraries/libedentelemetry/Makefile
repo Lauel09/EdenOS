@@ -45,8 +45,17 @@ else ifeq ($(TARGET_ARCH),amd64)
 TRIPLE       := x86_64-apple-darwin19
 LIPO_ARCH    := x86_64
 SYSROOT_DIR  := $(BUILD)/sysroot-amd64
-SDK_DIR      := $(ROOT)/out/amd64-sdk
+SDK_DIR      := $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk)
 ARCH_CFLAGS  := -mno-avx -mno-avx2
+endif
+
+ifeq ($(TARGET_ARCH),amd64)
+ifeq ($(strip $(SDK_DIR)),)
+$(error libedentelemetry: amd64 SDK missing (refusing to fall back to arm64))
+endif
+ifeq ($(wildcard $(SDK_DIR)/usr/include),)
+$(error libedentelemetry: amd64 SDK missing or empty at '$(SDK_DIR)' (refusing to fall back to arm64))
+endif
 endif
 
 OBJ_DIR   := $(BUILD)/obj-libedentelemetry-$(TARGET_ARCH)

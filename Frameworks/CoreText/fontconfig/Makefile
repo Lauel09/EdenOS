@@ -10,6 +10,23 @@ SUBDIR =
 FT_INC = ${ROOT_SOURCE_DIR}/Frameworks/Onyx2D/freetype/include
 FT_LIB = ${.OBJDIR:H:H}/Onyx2D/freetype
 
+# The target compiler is a native arm64 clang invoked with --target=x86_64.
+# Configuring with --host alone leaves old autoconf's cross_compiling=maybe
+# and runs the x86_64 conftest (which hangs under Rosetta); pass the real
+# arm64 build triple on amd64, and leave the native arm64 invocation alone.
+.if "${CpuArch}" == "x86_64" || "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"
+FC_CONFIG_ARGS := --build=aarch64-apple-darwin --host=x86_64-apple-darwin
+.else
+FC_CONFIG_ARGS := --host=${CpuArch}-apple-darwin
+.endif
+
+# Native host compiler for build-time helpers, never the x86_64 payload.
+.if exists(/usr/bin/clang)
+FC_CC_FOR_BUILD := /usr/bin/clang
+.else
+FC_CC_FOR_BUILD := ${HOST_CC}
+.endif
+
 all: ${.OBJDIR}/Makefile build
 
 ${.OBJDIR}/Makefile: ${.CURDIR}/configure
@@ -18,8 +35,10 @@ ${.OBJDIR}/Makefile: ${.CURDIR}/configure
 	touch ${.CURDIR}/aclocal.m4; sleep 1; touch ${.CURDIR}/configure; \
 	    touch ${.CURDIR}/Makefile.in ${.CURDIR}/*/Makefile.in ${.CURDIR}/config.h.in; \
 	    sleep 1; touch ${.CURDIR}/fc-case/fccase.h ${.CURDIR}/fc-lang/fclang.h
+	rm -f ${.OBJDIR}/config.cache ${.OBJDIR}/config.status ${.OBJDIR}/config.log
 	cd ${.OBJDIR} && \
 	CC="${CC}" CPP="${CC} -E" CPPFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" CXX=${CXX} AR=${AR} RANLIB=${RANLIB} NM=${NM} \
+	CC_FOR_BUILD="${FC_CC_FOR_BUILD}" BUILD_CC="${FC_CC_FOR_BUILD}" \
 	LDFLAGS="-fuse-ld=${LD} --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
 	CFLAGS="--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -O2" \
 	FREETYPE_CFLAGS="-I${FT_INC}" \
@@ -28,7 +47,7 @@ ${.OBJDIR}/Makefile: ${.CURDIR}/configure
 	LIBXML2_LIBS="-L${SYSROOT_DIR}/usr/lib -lxml2" \
 	PYTHON=python3 \
 	${.CURDIR}/configure --prefix=/usr --sysconfdir=/etc \
-	    --localstatedir=/var --host=${CpuArch}-apple-darwin \
+	    --localstatedir=/var ${FC_CONFIG_ARGS} \
 	    --enable-static --disable-shared --with-pic \
 	    --enable-libxml2 --disable-docs --disable-nls --disable-rpath \
 	    --disable-cache-build \

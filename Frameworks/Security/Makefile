@@ -31,7 +31,12 @@ fmwk-install-hook:
 	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks/
 	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
-	@if [ "${TARGET_ARCH}" = "arm64" ] || ! realpath "${EDEN_SDKROOT}" 2>/dev/null | grep -q "arm64"; then \
+	@_sdk_rc=0; \
+	sh "${ROOT_SOURCE_DIR}/tools/lib/sdk-guard.sh" "${EDEN_SDKROOT}" "${TARGET_ARCH:Uarm64}" "Security" || _sdk_rc=$$?; \
+	if [ "$$_sdk_rc" -eq 1 ]; then exit 1; fi; \
+	_sdk_ok=0; \
+	if [ "$$_sdk_rc" -eq 0 ]; then _sdk_ok=1; fi; \
+	if [ "$$_sdk_ok" = "1" ]; then \
 		mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
 		rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
 		cp -Rf "${.OBJDIR}/${FRAMEWORK}.framework" "${EDEN_SDKROOT}/System/Library/Frameworks/"; \

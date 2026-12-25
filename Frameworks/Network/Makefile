@@ -115,13 +115,11 @@ fmwk-install-hook:
 	codesign -f -s - ${.OBJDIR}/libswiftNetwork.dylib 2>/dev/null || true
 	cp -f ${.OBJDIR}/libswiftNetwork.dylib ${SYSROOT_DIR}/usr/lib/swift/libswiftNetwork.dylib
 .endif
-	@if [ -d "${EDEN_SDKROOT}" ]; then \
-		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
-		_sdk_ok=0; \
-		case "${_NW_ARCH}" in \
-			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
-			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
-		esac; \
+	@_sdk_rc=0; \
+	sh "${ROOT_SOURCE_DIR}/tools/lib/sdk-guard.sh" "${EDEN_SDKROOT}" "${_NW_ARCH}" "Network" || _sdk_rc=$$?; \
+	if [ "$$_sdk_rc" -eq 1 ]; then exit 1; fi; \
+	_sdk_ok=0; \
+	if [ "$$_sdk_rc" -eq 0 ]; then _sdk_ok=1; fi; \
 		if [ "$$_sdk_ok" = "1" ]; then \
 			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks" "${EDEN_SDKROOT}/usr/lib"; \
 			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
@@ -131,7 +129,6 @@ fmwk-install-hook:
 				mkdir -p "${EDEN_SDKROOT}/usr/lib/swift"; \
 				cp -f ${.OBJDIR}/libswiftNetwork.dylib "${EDEN_SDKROOT}/usr/lib/swift/libswiftNetwork.dylib"; \
 			fi; \
-		fi; \
-	fi
+		fi;
 
 .include <rvn.framework.mk>

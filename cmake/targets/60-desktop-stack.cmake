@@ -104,19 +104,23 @@ eden_add_script_target(eden-llvm-libs
     DEPENDS sysroot
 )
 
-# Swift overlays and SwiftUI stack.
+# Swift overlays and SwiftUI stack.  Base overlays, Combine module,
+# Foundation payload and Combine/Observation are built by the clean-graph
+# targets in 50-userland-and-probes.cmake (part of sysroot); desktop only adds
+# the GUI Layer C overlays on top of the completed sysroot.
 eden_add_script_target(eden-swift-overlays
     SCRIPT build-swift-overlays.sh
     STAMP_NAME swift-overlays
     COMMENT "Staging Swift Darwin/Foundation/AppKit overlays"
-    DEPENDS sysroot
+    EXTRA_ARGS --desktop-only
+    DEPENDS sysroot eden-combine-observation
 )
-eden_add_script_target(eden-swift-foundation-overlay
-    SCRIPT build-swift-foundation-overlay.sh
-    STAMP_NAME swift-foundation-overlay
-    COMMENT "Staging Swift Foundation overlay"
-    DEPENDS eden-swift-overlays
-)
+# On a clean configure StoreKit is left out of the sysroot because the Swift
+# overlays it links do not exist yet; build it after the Foundation overlay.
+if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib")
+    add_dependencies(StoreKit eden-swift-foundation-overlay)
+endif()
+
 eden_add_script_target(eden-desktop-developertoolssupport
     SCRIPT build-developertoolssupport.sh
     STAMP_NAME desktop-developertoolssupport
@@ -128,12 +132,6 @@ eden_add_script_target(eden-swift-appkit-overlay
     STAMP_NAME swift-appkit-overlay
     COMMENT "Staging Swift AppKit overlay (105/105 CotEditor symbols)"
     DEPENDS eden-desktop-developertoolssupport
-)
-eden_add_script_target(eden-combine-observation
-    SCRIPT build-combine-observation.sh
-    STAMP_NAME combine-observation
-    COMMENT "Staging Combine + Observation Swift frameworks"
-    DEPENDS eden-swift-foundation-overlay
 )
 eden_add_script_target(eden-attributegraph
     SCRIPT build-attributegraph.sh
@@ -170,6 +168,15 @@ eden_add_script_target(eden-wpewebkit
     COMMENT "Staging WPE WebKit engine"
     DEPENDS eden-wpewebkit-media
 )
+# WPE WebKit is arm64-only. On a clean arm64 sysroot WebKit.framework is left
+# out of eden-frameworks until the engine exists; build it after eden-wpewebkit.
+set(_eden_desktop_webkit_deps "")
+if(EDEN_TARGET_ARCH STREQUAL "arm64")
+    set(_eden_desktop_webkit_deps WebKit)
+    if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib")
+        add_dependencies(WebKit eden-wpewebkit)
+    endif()
+endif()
 
 add_custom_target(desktop
     DEPENDS
@@ -184,5 +191,7 @@ add_custom_target(desktop
         eden-llvm-libs
         eden-swift-appkit-overlay
         eden-swiftui
+        StoreKit
         eden-wpewebkit
+        ${_eden_desktop_webkit_deps}
 )

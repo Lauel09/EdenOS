@@ -418,7 +418,7 @@ ACFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN}
 # to link against Foundation and libobjc :)  Like macOS's Foundation, this
 # re-exports libobjc and CoreFoundation (clients of @"" need CF's
 # __CFConstantStringClassReference through -framework Foundation alone).
-LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-current_version,1677.104.0 \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-ignore_auto_link -Wl,-current_version,1677.104.0 \
 	-Wl,-compatibility_version,300.0.0 -Xlinker -reexport-lobjc \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
@@ -453,7 +453,11 @@ _SWIFT_FDN_SYSROOT_PARENT := ${SYSROOT_DIR:H:tA}
 _SWIFT_FDN_SYSROOT_PARENT = ${ROOT_BINARY_DIR}
 .endif
 .if !defined(SWIFT_FDN_PAYLOAD) || empty(SWIFT_FDN_PAYLOAD)
-.if exists(${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
+.if exists(${ROOT_BINARY_DIR}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a
+.elif exists(${_SWIFT_FDN_SYSROOT_PARENT}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a
+.elif exists(${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
 .elif exists(${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
@@ -516,7 +520,59 @@ SUBDIR =
 CG_SDK_HEADERS = CGGeometry.h CoreGraphicsExport.h
 CG_SDK_DIR = ${EDEN_SDKROOT}/System/Library/Frameworks/CoreGraphics.framework/Headers
 
+# Guard against cross-arch object reuse in a shared .OBJDIR (which causes ld64
+# to silently ignore wrong-arch members of libFoundation.a and emit a hollow
+# dylib with only the Swift payload) and against stray in-tree objects poisoning
+# an out-of-tree MAKEOBJDIRPREFIX build.
+_FDN_CANON_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/amd64/x86_64/}
+DEPS_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+DEPS_ENV = env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}"
+
+# Single .BEGIN recipe: the guards must run first, followed by the dependency
+# bootstrap (compression, curl and sqlite3 must be in the sysroot before
+# compiling).  Two .BEGIN targets make bmake ignore the second one.
+.BEGIN:
+	@if [ "${.OBJDIR}" != "${.CURDIR}" ] && [ -f "${.CURDIR}/libFoundation.a" ]; then \
+		echo "ERROR: stray in-tree ${.CURDIR}/libFoundation.a can poison out-of-tree ${.OBJDIR} builds; clean ${.CURDIR} first" >&2; \
+		exit 1; \
+	fi
+	@_stamp="${.OBJDIR}/.target_arch"; \
+	_prev=""; \
+	[ -f "$$_stamp" ] && _prev=$$(cat "$$_stamp" 2>/dev/null || true); \
+	if [ "$$_prev" != "${_FDN_CANON_ARCH}" ]; then \
+		if [ -n "$$_prev" ] || [ -f "${.OBJDIR}/libFoundation.a" ] || [ -f "${.OBJDIR}/NSException/NSException.o" ]; then \
+			echo "Foundation: cleaning stale objects in ${.OBJDIR} (was '$${_prev:-unknown}', now '${_FDN_CANON_ARCH}')"; \
+			find "${.OBJDIR}" -maxdepth 2 \( -name '*.o' -o -name '.depend.*' -o -name 'libFoundation.a' \) -delete; \
+			rm -rf "${.OBJDIR}/${FRAMEWORK}.framework"; \
+		fi; \
+		printf '%s\n' "${_FDN_CANON_ARCH}" > "$$_stamp"; \
+	fi
+	@if [ ! -f "${SYSROOT_DIR}/usr/lib/libcompression.dylib" ] || [ ! -f "${SYSROOT_DIR}/usr/lib/libcurl.dylib" ]; then \
+		${DEPS_ENV} bash ${ROOT_SOURCE_DIR}/tools/build-compression-deps.sh --arch ${DEPS_ARCH} || exit 1; \
+		${DEPS_ENV} gmake -C ${ROOT_SOURCE_DIR}/Libraries/libcompression ARCH=${DEPS_ARCH} \
+		    EDEN_SDKROOT=${EDEN_SDKROOT} install || exit 1; \
+		${DEPS_ENV} bash ${ROOT_SOURCE_DIR}/tools/build-sysroot-pcre-curl.sh --arch ${DEPS_ARCH} || exit 1; \
+	fi
+
 fmwk-install-hook:
+	@_fdn_bin="${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK}"; \
+	_nm_out=$$(${NM} -gU "$$_fdn_bin" 2>/dev/null); \
+	for _req in ___NSPushExceptionFrame ___NSPopExceptionFrame _OBJC_CLASS_\$$_NSException _OBJC_CLASS_\$$_NSString _OBJC_CLASS_\$$_NSArray; do \
+		if ! printf '%s\n' "$$_nm_out" | awk -v s="$$_req" '$$3 == s {found=1; exit} END {exit !found}'; then \
+			echo "ERROR: Foundation (${_FDN_CANON_ARCH}) missing required exported symbol $$_req" >&2; \
+			exit 1; \
+		fi; \
+	done; \
+	_cls_cnt=$$(printf '%s\n' "$$_nm_out" | awk 'index($$3, "_OBJC_CLASS_$$_") == 1 {c++} END {print c+0}'); \
+	if [ "$$_cls_cnt" -lt 100 ]; then \
+		echo "ERROR: Foundation (${_FDN_CANON_ARCH}) exported only $$_cls_cnt ObjC classes (expected >= 100)" >&2; \
+		exit 1; \
+	fi; \
+	if command -v otool >/dev/null 2>&1 && \
+	   otool -L "$$_fdn_bin" | sed '1,2d' | grep -Fq '/Foundation.framework/Versions/C/Foundation '; then \
+		echo "ERROR: Foundation (${_FDN_CANON_ARCH}) has self-referential LC_LOAD_DYLIB" >&2; \
+		exit 1; \
+	fi
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework
@@ -531,17 +587,6 @@ fmwk-install-hook:
 	    ! ${NM} -m "${SYSROOT_DIR}/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork" 2>/dev/null | grep -q 'indirect.*_OBJC_CLASS_\$$_NSMutableURLRequest'; then \
 	    ${MAKE} -C ${.CURDIR:H}/CFNetwork cfnetwork-reexports; \
 	fi
-
-# compression, curl and sqlite3 must be in the sysroot before compiling.
-.if !exists(${SYSROOT_DIR}/usr/lib/libcompression.dylib) || !exists(${SYSROOT_DIR}/usr/lib/libcurl.dylib)
-DEPS_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
-DEPS_ENV = env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}"
-.BEGIN:
-	${DEPS_ENV} bash ${ROOT_SOURCE_DIR}/tools/build-compression-deps.sh --arch ${DEPS_ARCH}
-	${DEPS_ENV} gmake -C ${ROOT_SOURCE_DIR}/Libraries/libcompression ARCH=${DEPS_ARCH} \
-	    EDEN_SDKROOT=${EDEN_SDKROOT} install
-	${DEPS_ENV} bash ${ROOT_SOURCE_DIR}/tools/build-sysroot-pcre-curl.sh --arch ${DEPS_ARCH}
-.endif
 
 .include <rvn.framework.mk>
 LDFLAGS += --sysroot=${SYSROOT_DIR}

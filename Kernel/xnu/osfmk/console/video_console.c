@@ -105,6 +105,10 @@
 #include <pexpert/pexpert.h>
 #include <sys/kdebug.h>
 
+#if defined(__x86_64__)
+#include <i386/postcode.h>
+#endif
+
 #include "iso_font.c"
 #if !CONFIG_EMBEDDED
 #include "progress_meter_data.c"
@@ -124,6 +128,9 @@ void noroot_icon_test(void);
 
 extern int       disableConsoleOutput;
 static boolean_t gc_enabled     = FALSE;
+static boolean_t gc_panic_console = FALSE;
+static boolean_t gc_panic_muted = FALSE;
+static uint32_t gc_panic_full = 0;
 static boolean_t gc_initialized = FALSE;
 static boolean_t vm_initialized = FALSE;
 
@@ -333,7 +340,7 @@ static void
 gc_clear_screen(unsigned int xx, unsigned int yy, int top, unsigned int bottom,
 		int which)
 {
-	if (!gc_buffer_size) return;
+	if (!gc_buffer_size && !gc_panic_console) return;
 
 	if ( xx < gc_buffer_columns && yy < gc_buffer_rows && bottom <= gc_buffer_rows )
 	{
@@ -481,6 +488,9 @@ gc_enable( boolean_t enable )
 		VCPUTC_LOCK_UNLOCK( );
 		splx( s );
 
+#if defined(__x86_64__)
+		pd_boot_mark_stop();
+#endif
 		gc_ops.clear_screen(gc_x, gc_y, 0, vinfo.v_rows, 2);
 		gc_ops.show_cursor(gc_x, gc_y);
 
@@ -1150,7 +1160,7 @@ gc_scroll_down(int num, unsigned int top, unsigned int bottom)
 static void 
 gc_scroll_up(int num, unsigned int top, unsigned int bottom)
 {
-	if (!gc_buffer_size) return;
+	if (!gc_buffer_size && !gc_panic_console) return;
 
 	if ( bottom <= gc_buffer_rows )
 	{
@@ -1293,7 +1303,7 @@ gc_update_color(int color, boolean_t fore)
 void
 vcputc(__unused int l, __unused int u, int c)
 {
-	if ( gc_initialized && gc_enabled )
+	if ( gc_initialized && gc_enabled && !gc_panic_muted )
 	{
 		spl_t s;
 
@@ -2788,6 +2798,56 @@ vc_initialize(__unused struct vc_info * vinfo_p)
 	else if (!vc_uiscale)              vc_uiscale = 1;
 }
 
+#if defined(__x86_64__)
+void vc_panic_takeover(void);
+void vc_panic_screen_trim(void);
+
+void
+vc_panic_takeover(void)
+{
+	if (gc_enabled || gc_panic_console || !gc_initialized || console_is_serial() ||
+	    vinfo.v_baseaddr == 0 || vinfo.v_depth != 32) {
+		return;
+	}
+	gc_panic_console = TRUE;
+	vc_progress_enable = FALSE;
+	pd_boot_mark_stop();
+
+	gc_buffer_attributes = NULL;
+	gc_buffer_characters = NULL;
+	gc_buffer_colorcodes = NULL;
+	gc_buffer_tab_stops = NULL;
+	gc_buffer_columns = 0;
+	gc_buffer_rows = 0;
+	gc_buffer_size = 0;
+
+	gc_reset_vt100();
+	gc_x = gc_y = 0;
+	gc_ops.clear_screen(0, 0, 0, vinfo.v_rows, 2);
+	gc_enabled = TRUE;
+	disableConsoleOutput = FALSE;
+}
+
+void
+vc_panic_screen_trim(void)
+{
+	static const char hint[] =
+	    "\n(boot with pd_panic_full=1 to show the full panic report here)\n";
+
+	if (gc_panic_full || gc_panic_muted) {
+		return;
+	}
+	if (gc_initialized && gc_enabled) {
+		for (const char *c = hint; *c != '\0'; c++) {
+			gc_hide_cursor(gc_x, gc_y);
+			gc_putchar(*c);
+			gc_show_cursor(gc_x, gc_y);
+		}
+	}
+	gc_panic_muted = TRUE;
+}
+#endif
+
 void
 initialize_screen(PE_Video * boot_vinfo, unsigned int op)
 {
@@ -3042,6 +3102,7 @@ void
 vcattach(void)
 {
 	vm_initialized = TRUE;
+	PE_parse_boot_argn("pd_panic_full", &gc_panic_full, sizeof(gc_panic_full));
 
 #if !CONFIG_EMBEDDED
         const boot_args * bootargs  = (typeof(bootargs)) PE_state.bootArgs;

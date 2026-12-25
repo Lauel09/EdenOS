@@ -973,6 +973,7 @@ typedef struct {
 #define XNU_BD_EFISTUB_OFF     0x11000ULL /* 4 KiB zeroed EFI_SYSTEM_TABLE_64 */
 #define XNU_BD_MEMMAP_OFF      0x12000ULL /* 184 KiB EFI memory map */
 #define XNU_BD_MEMMAP_CAP      (XNU_BOOT_DATA_SIZE - XNU_BD_MEMMAP_OFF)
+#define XNU_EARLY_ALLOC_SIZE   0x01000000ULL
 #define XNU_BOOT_DATA_MAX_END  0x3C000000ULL /* < NKPT*2M (1000M, i386_init.c:369) */
 
 typedef struct { UINT64 base; UINT64 pages; } kern_memdesc_t;
@@ -1388,181 +1389,8 @@ static void blackbox_flush_to_esp(void)
     root->Close(root);
 }
 
-static UINTN ascii_strlen(const char *s)
-{
-    UINTN n = 0;
-    while (s[n]) {
-        n++;
-    }
-    return n;
-}
-
-static int ascii_match_at(const char *buf, UINTN len, UINTN pos,
-                          const char *lit)
-{
-    UINTN i = 0;
-    while (lit[i]) {
-        if (pos + i >= len || buf[pos + i] != lit[i]) {
-            return 0;
-        }
-        i++;
-    }
-    return 1;
-}
-
-static int is_xml_space(char c)
-{
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
-}
-
-/* Extract <key>CFBundleExecutable</key><string>...</string> from Info.plist,
- * ignoring XML comments.  Returns 1 if CFBundleExecutable is declared (storing
- * the trimmed name in `out`), or 0 for codeless kexts that omit it. */
-static int plist_find_executable(const char *plist, UINTN len,
-                                 char *out, UINTN out_cap)
-{
-    UINTN i = 0;
-    const char *key_tag = "<key>CFBundleExecutable</key>";
-    UINTN key_tag_len = ascii_strlen(key_tag);
-
-    out[0] = 0;
-    while (i < len) {
-        if (ascii_match_at(plist, len, i, "<!--")) {
-            i += 4;
-            while (i < len && !ascii_match_at(plist, len, i, "-->")) {
-                i++;
-            }
-            if (i < len) {
-                i += 3;
-            }
-            continue;
-        }
-        if (ascii_match_at(plist, len, i, key_tag)) {
-            UINTN s_start, s_end, n;
-            i += key_tag_len;
-            while (i < len) {
-                if (is_xml_space(plist[i])) {
-                    i++;
-                } else if (ascii_match_at(plist, len, i, "<!--")) {
-                    i += 4;
-                    while (i < len && !ascii_match_at(plist, len, i, "-->")) {
-                        i++;
-                    }
-                    if (i < len) {
-                        i += 3;
-                    }
-                } else {
-                    break;
-                }
-            }
-            if (!ascii_match_at(plist, len, i, "<string>")) {
-                return 0;
-            }
-            i += 8;
-            s_start = i;
-            while (i < len && !ascii_match_at(plist, len, i, "</string>")) {
-                i++;
-            }
-            if (i >= len) {
-                return 0;
-            }
-            s_end = i;
-            while (s_start < s_end && is_xml_space(plist[s_start])) {
-                s_start++;
-            }
-            while (s_end > s_start && is_xml_space(plist[s_end - 1])) {
-                s_end--;
-            }
-            n = s_end - s_start;
-            if (n == 0 || n + 1 > out_cap) {
-                return 0;
-            }
-            for (i = 0; i < n; i++) {
-                char c = plist[s_start + i];
-                if (c == '/' || c == '\\' || c == '$') {
-                    return 0;
-                }
-                out[i] = c;
-            }
-            out[n] = 0;
-            return 1;
-        }
-        i++;
-    }
-    return 0;
-}
-
-static CHAR16 u16_tolower(CHAR16 c)
-{
-    if (c >= 'A' && c <= 'Z') {
-        return (CHAR16)(c + ('a' - 'A'));
-    }
-    return c;
-}
-
-static int ends_with_kext_u16(const CHAR16 *name)
-{
-    UINTN n = 0;
-    while (name[n]) {
-        n++;
-    }
-    if (n < 6) {
-        return 0;
-    }
-    return name[n - 5] == '.' &&
-           u16_tolower(name[n - 4]) == 'k' &&
-           u16_tolower(name[n - 3]) == 'e' &&
-           u16_tolower(name[n - 2]) == 'x' &&
-           u16_tolower(name[n - 1]) == 't';
-}
-
-static int build_u16_exec_path(CHAR16 *out, UINTN cap, const char *prefix,
-                               const char *exec_name)
-{
-    UINTN i = 0, j = 0;
-    while (prefix[j]) {
-        if (i + 1 >= cap) {
-            return 0;
-        }
-        out[i++] = (CHAR16)(UINT8)prefix[j++];
-    }
-    j = 0;
-    while (exec_name[j]) {
-        if (i + 1 >= cap) {
-            return 0;
-        }
-        out[i++] = (CHAR16)(UINT8)exec_name[j++];
-    }
-    out[i] = 0;
-    return 1;
-}
-
-static int join_posix_u16(char *out, UINTN cap, const char *dir,
-                          const CHAR16 *leaf)
-{
-    UINTN i = 0, j = 0;
-    while (dir[j]) {
-        if (i + 1 >= cap) {
-            return 0;
-        }
-        out[i++] = dir[j++];
-    }
-    if (i == 0 || out[i - 1] != '/') {
-        if (i + 1 >= cap) {
-            return 0;
-        }
-        out[i++] = '/';
-    }
-    j = 0;
-    while (leaf[j]) {
-        if (i + 1 >= cap || leaf[j] > 0x7Fu) {
-            return 0;
-        }
-        out[i++] = (char)leaf[j++];
-    }
-    out[i] = 0;
-    return 1;
-}
+/* Info.plist and bundle path helpers, shared with the other loader. */
+#include "booter_kext.h"
 
 static void free_staged_kexts(EFI_BOOT_SERVICES *bs)
 {
@@ -1785,6 +1613,7 @@ static void stage_booter_kexts(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle)
 #define kBootArgsEfiMode64 64
 /* v_display value for a linear framebuffer (pexpert/i386/boot.h:108). */
 #define GRAPHICS_MODE 1
+#define FB_TEXT_MODE 2
 
 typedef struct { UINT32 v_display, v_rowBytes, v_width, v_height, v_depth;
                  UINT8 v_rotate; UINT8 v_resv_byte[3]; UINT32 v_resv[6];
@@ -2764,6 +2593,7 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
         total_window += gStagedKexts[i].blob_size;
     }
     total_window += gRamdiskSize;        /* page multiple (stage_ramdisk) */
+    total_window += XNU_EARLY_ALLOC_SIZE;
 
     if (EFI_ERROR(bs->AllocatePages(AllocateMaxAddress, EfiLoaderData,
                                     stage_pages, &stage_phys))) {
@@ -3439,6 +3269,13 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
                                  gEdenDecision.extra_boot_args);
         }
         loader_log(LOG_INFO, "kernel command line: %s", ba->CommandLine);
+        for (i = 0; ba->CommandLine[i]; i++) {
+            if ((i == 0 || ba->CommandLine[i - 1] == ' ') &&
+                ba->CommandLine[i] == '-' && ba->CommandLine[i + 1] == 'v' &&
+                (ba->CommandLine[i + 2] == ' ' || ba->CommandLine[i + 2] == 0)) {
+                ba->Video.v_display = FB_TEXT_MODE;
+            }
+        }
     }
     ba->MemoryMap = (UINT32)map_phys;
     ba->MemoryMapSize = (UINT32)mapsize;

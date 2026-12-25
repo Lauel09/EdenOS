@@ -28,13 +28,13 @@ fmwk-install-hook:
 	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks/
 	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/
-.if defined(EDEN_SDKROOT) && !empty(EDEN_SDKROOT)
-	@if [ ! -e "${EDEN_SDKROOT}/usr/lib/libSystem.dylib" ] || \
-	    lipo -archs "${EDEN_SDKROOT}/usr/lib/libSystem.dylib" 2>/dev/null | grep -qw "${CpuArch:S/aarch64/arm64/}"; then \
+	@_sdk_rc=0; \
+	sh "${ROOT_SOURCE_DIR}/tools/lib/sdk-guard.sh" "${EDEN_SDKROOT}" "${TARGET_ARCH:U${MACHINE_ARCH}}" "CoreMedia" || _sdk_rc=$$?; \
+	if [ "$$_sdk_rc" -eq 1 ]; then exit 1; fi; \
+	if [ "$$_sdk_rc" -eq 0 ]; then \
 	    mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
 	    rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework"; \
 	    cp -Rf "${.OBJDIR}/${FRAMEWORK}.framework" "${EDEN_SDKROOT}/System/Library/Frameworks/"; \
 	fi
-.endif
 
 .include <rvn.framework.mk>

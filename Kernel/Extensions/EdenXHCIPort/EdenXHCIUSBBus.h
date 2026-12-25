@@ -35,6 +35,7 @@ class EdenXHCIUSBBus : public IOUSBController
 
 public:
     bool initWithPort(EdenXHCIPort *port);
+    void slotReleased(UInt32 slotId);
 
     virtual IOReturn UIMOpenPipe(USBDeviceAddress address, UInt8 speed, Endpoint *endpoint) APPLE_KEXT_OVERRIDE;
     virtual IOReturn UIMClosePipe(USBDeviceAddress address, Endpoint *endpoint) APPLE_KEXT_OVERRIDE;
@@ -49,7 +50,7 @@ public:
 private:
     EdenXHCIPort *fPort;
     bool fBulkConfigured[64];
-    bool fIntrConfigured[64];
+    UInt16 fIntrConfigured[64];
 };
 
 #endif /* !_RAVYN_XHCI_USB_BUS_H */
