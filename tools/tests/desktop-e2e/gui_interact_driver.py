@@ -27,7 +27,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gui_probes import (  # noqa: E402
     BROKEN, H, PARK, SLIDER_X, SLIDER_Y, SOUND, W, WIFI, Probes,
-    crop_differs, evaluate_steadiness, find_broken_boxes,
+    crop_differs, dock_box, dock_hover_boxes, dock_hover_tile_pos,
+    dock_speed_tiles, dock_tile_pos, evaluate_steadiness, find_broken_boxes,
+    parse_dock_layout,
 )
 from qmp_driver import CRASH_PATTERNS, PANIC_PATTERNS, QMPDriver  # noqa: E402
 
@@ -35,13 +37,9 @@ MEDIAN_MS, P90_MS = 150, 400
 QUIET_IDLE, QUIET_FAILS, PATIENCE_S = 0.35, 3, 75
 SETTINGS = "MacOS/System Settings"
 SHELL = ("SkyLightServer", "Dock", "SystemUIServer", "hidd", "alacritty")
-DOCK_Y = 756
-DOCK_TILES = (604, 546, 662, 488)  # Settings first
-DOCK_SHIFT = 29  # a minimized window adds a tile, which moves the others left by half a tile
 EMBLEM = (14, 13)
 SOUND_LABELS = ((987, 42, 1030, 57), (965, 76, 1047, 90), (1040, 140, 1130, 159), (965, 181, 1140, 215))
 MENU_BOXES = ((20, 42, 180, 62), (20, 96, 180, 116), (20, 210, 180, 230))
-DOCK_HOVER_BOXES = ((522, 680, 570, 712), (520, 728, 572, 772))
 WIFI_LABELS = ((1000, 44, 1120, 62), (1000, 90, 1220, 114), (1000, 160, 1220, 190))
 STATUS = (1066, 2, 1278, 24)
 # Open bugs: check-name prefix -> ticket in Docs/fleet/HARD-BLOCKERS.md. They are reported but
@@ -242,10 +240,40 @@ class Desktop(Probes):
                 last, since = now, time.monotonic()
             time.sleep(0.05)
 
+    def dock_layout(self, start=0):
+        """Latest live Dock layout from the serial log; fails clearly if absent."""
+        return parse_dock_layout(self.log()[start:])
+
+    def wait_dock_layout(self, timeout=15.0, start=0, pred=None):
+        """Wait until Dock emits a valid DOCK-LAYOUT line (optionally matching pred)."""
+        self.stop_on_panic()
+        end = time.monotonic() + timeout
+        last_err = None
+        while time.monotonic() < end:
+            try:
+                layout = self.dock_layout(start=start)
+                if pred is None or pred(layout):
+                    return layout
+            except RuntimeError as exc:
+                last_err = exc
+            time.sleep(0.05)
+            self.stop_on_panic()
+        if last_err is not None:
+            raise last_err
+        raise RuntimeError("timed out waiting for updated DOCK-LAYOUT line")
+
     def open_settings(self, new):
         """Clicks Settings in the Dock: starts it (new) or brings its window back."""
+        if not new:
+            layout = self.wait_dock_layout(
+                timeout=2.5,
+                pred=lambda l: any(t["min"] for t in l["tiles"]),
+            )
+        else:
+            layout = self.dock_layout()
+        sx, sy = dock_tile_pos(layout, "System Settings")
         n = len(self.log())
-        self.press(DOCK_TILES[0] - (0 if new else DOCK_SHIFT), DOCK_Y)
+        self.press(sx, sy)
         self.glide(*PARK)
         if new:
             m = self.wait_log(r"30263 create wid=(\d+) bounds=\d+,\d+,([1-9]\d{2,}),[1-9]\d{2,}", n, 8)
@@ -267,6 +295,9 @@ class Desktop(Probes):
         procs = self.procs()
         for name in SHELL:
             self.check(f"running-{name}", name in procs)
+        layout = self.wait_dock_layout(timeout=15.0)
+        tiles_desc = ", ".join(f"{t['name']}@{int(round(t['cx']))}" for t in layout["tiles"])
+        print(f"  Dock layout: cy={int(round(layout['tile_cy']))} tiles=[{tiles_desc}]", flush=True)
         self.q.move_abs(*PARK)
         time.sleep(1.5)
         self.open_settings(new=True)
@@ -297,12 +328,15 @@ class Desktop(Probes):
             return out
 
         def dock():
+            layout = self.dock_layout()
+            dbox = dock_box(layout)
+            tiles = dock_speed_tiles(layout)
             out = []
-            for x in DOCK_TILES * 3:
+            for x, y in tiles * 3:
                 self.glide(640, 640, 2)
                 time.sleep(0.25)
-                out.append(self.latency(lambda: self.q.move_abs(x, DOCK_Y), (440, 660, 840, 790)))
-                self.pos = (x, DOCK_Y)
+                out.append(self.latency(lambda x=x, y=y: self.q.move_abs(x, y), dbox))
+                self.pos = (x, y)
             self.glide(*PARK)
             return out
 
@@ -448,10 +482,13 @@ class Desktop(Probes):
         )
 
         # 2. Dock hover & tooltip
+        layout = self.dock_layout()
+        hx, hy = dock_hover_tile_pos(layout)
+        hboxes = dock_hover_boxes(layout)
         self.steady_check(
-            "dock-hover", DOCK_HOVER_BOXES,
-            open_fn=lambda: self.glide(DOCK_TILES[1], DOCK_Y),
-            step_fn=lambda f: self.q.move_abs(DOCK_TILES[1], DOCK_Y + (f % 3) - 1),
+            "dock-hover", hboxes,
+            open_fn=lambda: self.glide(hx, hy),
+            step_fn=lambda f: self.q.move_abs(hx, hy + (f % 3) - 1),
             close_fn=lambda: self.glide(*PARK),
             break_keys=("dock_steady", "steady"),
         )
@@ -563,7 +600,9 @@ class Desktop(Probes):
         time.sleep(0.012)
 
     def relative(self):
-        dock = (440, 660, 840, 790)
+        layout = self.dock_layout()
+        dock = dock_box(layout)
+        hx, hy = dock_hover_tile_pos(layout)
         self.glide(*PARK)
         time.sleep(1)
         idle = self.crop(self.frame(), dock)
@@ -576,7 +615,7 @@ class Desktop(Probes):
         time.sleep(0.5)
         self.check("status-hover-detector", seen and self.crop(self.frame(), STATUS) == status,
                    f"real_hover_seen={seen}")
-        dx, dy = ((DOCK_TILES[1] - PARK[0]) * self.scale, (DOCK_Y - PARK[1]) * self.scale)
+        dx, dy = ((hx - PARK[0]) * self.scale, (hy - PARK[1]) * self.scale)
         for i in range(40):
             self.move_rel(dx * (i + 1) // 40 - dx * i // 40, dy * (i + 1) // 40 - dy * i // 40)
         phantom = 0
@@ -586,7 +625,7 @@ class Desktop(Probes):
             phantom += self.crop(self.frame(), STATUS) != status
         time.sleep(0.4)
         hover = self.crop(self.frame(), dock) != idle
-        self.pos = (DOCK_TILES[1], DOCK_Y)
+        self.pos = (hx, hy)
         self.glide(*PARK)
         time.sleep(0.5)
         self.check("relative-mouse", hover and not phantom, f"dock_hover={hover} phantom_hover={phantom}/12")
@@ -653,7 +692,8 @@ class Desktop(Probes):
     # --- P2-LIVE-54: audio, lock/login by pointer, SkyLightServer recovery ---
     def _focus_terminal(self):
         """Brings Alacritty to front via its Dock tile and focuses its terminal surface."""
-        self.press(DOCK_TILES[3], DOCK_Y)
+        ax, ay = dock_tile_pos(self.dock_layout(), "Alacritty")
+        self.press(ax, ay)
         time.sleep(0.6)
         self.press(W / 2, H / 2)
         time.sleep(0.3)
@@ -750,12 +790,16 @@ class Desktop(Probes):
         )
         old_pid = int(m_old.group(1)) if m_old else None
         stopped = False
+        n_stop = len(self.log())
         if not break_sky:
-            n_stop = len(self.log())
             self.q.type_text("launchctl stop com.apple.WindowServer > /dev/console 2>&1\n")
             stopped = self.wait_log(r"com\.apple\.WindowServer: Stopping job", n_stop, 8) is not None
             time.sleep(3.0)
         shell_ok = self.until(lambda: all(s in self.procs() for s in SHELL), 12)
+        if not break_sky:
+            post_layout = self.wait_dock_layout(timeout=8.0, start=n_stop)
+        else:
+            post_layout = self.dock_layout()
         self._focus_terminal()
         m_new, _ = self._run_terminal_cmd(
             "echo P54_SKY_NEW $(ps -axo pid,command | grep SkyLightServer | grep -v grep) > /dev/console",
@@ -766,10 +810,11 @@ class Desktop(Probes):
         st1 = self.stats()
         self.glide(*PARK)
         time.sleep(0.4)
-        dock_box = (440, 660, 840, 790)
-        dock_idle = self.crop(self.frame(), dock_box, 4)
-        self.glide(DOCK_TILES[1], DOCK_Y)
-        dock_ok = self.until(lambda: self.crop(self.frame(), dock_box, 4) != dock_idle, 2.0)
+        dbox = dock_box(post_layout)
+        hx, hy = dock_hover_tile_pos(post_layout)
+        dock_idle = self.crop(self.frame(), dbox, 4)
+        self.glide(hx, hy)
+        dock_ok = self.until(lambda: self.crop(self.frame(), dbox, 4) != dock_idle, 2.0)
         self.glide(*PARK)
         time.sleep(0.3)
         menu_box = (8, 34, 200, 200)
