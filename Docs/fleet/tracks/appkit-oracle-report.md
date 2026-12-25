@@ -60,6 +60,46 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## TextKit 2 layout classes (slice 9q)
+
+- `appkit_nstextlayoutmanager_test.m` (34 checks) — defaults and flags,
+  nonnil empty fallback documentRange before wiring, lazy cached selection
+  navigation with manager data source, `NSTextSelectionDataSource` protocol
+  conformance, container and selection storage, lazy viewport controller
+  (nil without container, cached for a container, recreated after container
+  change), content-manager wiring/offsets, `replaceTextContentManager:` moves
+  membership and updates documentRange without duplicate same-manager add,
+  custom navigation and layoutQueue setters.
+- `appkit_nstextlayoutfragment_test.m` (30 checks) — weak text element and
+  strong range identity, nil range adopts element range, nil element accepted,
+  defaults nil lines/state None/zero frame and surface/empty attachment
+  providers, line fragment array copied, engine frame/state setters, surface
+  union from line typographic bounds, vertical offset exact/next matching,
+  invalidate resets state and empties lines while keeping frame, layout
+  manager and layout queue storage.
+- `appkit_nstextlinefragment_test.m` (27 checks) — attributed string identity
+  and character range, nil geometry/padding/extra defaults, standalone
+  character location and hit-testing, fraction zero, string+attributes
+  initializer, range-beyond-length raises NSRangeException, nil attributed
+  string accepted, subrange hit-testing, glyph origin/typographic bounds
+  setters and location-from-glyph-origin, padding and weak layout fragment
+  setters, nil string raises NSInvalidArgumentException. Host runtime lacks
+  `setExtra:` even though the reference header declared it.
+- `appkit_nstextselectionnavigation_test.m` (12 checks) — init and data-source
+  property (set via runtime/KVC), default allowsNonContiguousRanges YES and
+  rotatesCoordinateSystemForLayoutOrientation NO, enum values, flags
+  settable, flushLayoutCache no crash, nil-selection destination returns nil,
+  initWithDataSource stores source. Host's real navigation engine calls into
+  its data source; the oracle stays on the source-independent core contract.
+- `appkit_nstextviewportlayoutcontroller_test.m` (21 checks) — manager
+  identity/default delegate/zero bounds/nil range, delegate storage, lazy
+  manager viewport, delegate will/bounds/configure/did invocation during
+  layout (one paragraph fragment), viewport bounds/range publication, vertical
+  adjustment moves origin and keeps range, start relocation returns 0/resets
+  origin, nil delegate clears bounds and range.
+  Host log: `../build/evidence/appkit-2-text-layout-host.log`; arm64 HVF log:
+  `../build/evidence/appkit-2-text-layout-arm64.log`.
+
 ## TextKit 2 content classes (slice 9p)
 
 - `appkit_nstextelement_test.m` (13 checks) — nil manager/range/parent,
