@@ -24,13 +24,15 @@ HSUI_HEADERS := \
 	HSUITheme.h \
 	HSUICanvas.h \
 	HSUISurfaceWindow.h \
-	HSUIControls.h
+	HSUIControls.h \
+	HSUIOverlayCoordinator.h
 
 HSUI_SRCS := \
 	HSUITheme.m \
 	HSUICanvas.m \
 	HSUISurfaceWindow.m \
-	HSUIControls.m
+	HSUIControls.m \
+	HSUIOverlayCoordinator.m
 
 HSUI_OBJS := $(patsubst %.m,$(HSUI_OBJ_DIR)/%.o,$(HSUI_SRCS))
 
@@ -65,6 +67,9 @@ $(HSUI_OBJ_DIR)/HSUISurfaceWindow.o: HSUISurfaceWindow.m $(HSUI_HEADERS) | $(HSU
 	$(EDEN_CC) $(HSUI_CFLAGS) -fno-objc-arc -c $< -o $@
 
 $(HSUI_OBJ_DIR)/HSUIControls.o: HSUIControls.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
+	$(EDEN_CC) $(HSUI_CFLAGS) -fno-objc-arc -c $< -o $@
+
+$(HSUI_OBJ_DIR)/HSUIOverlayCoordinator.o: HSUIOverlayCoordinator.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
 	$(EDEN_CC) $(HSUI_CFLAGS) -fno-objc-arc -c $< -o $@
 
 $(HSUI_OBJ_DIR)/%.o: %.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)

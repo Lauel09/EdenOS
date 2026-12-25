@@ -10,6 +10,7 @@
 
 #include <HarmonyShellUI/HSUICanvas.h>
 #include <HarmonyShellUI/HSUIControls.h>
+#include <HarmonyShellUI/HSUIOverlayCoordinator.h>
 #include <HarmonyShellUI/HSUISurfaceWindow.h>
 #include <HarmonyShellUI/HSUITheme.h>
 
