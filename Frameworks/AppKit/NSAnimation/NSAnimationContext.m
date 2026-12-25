@@ -27,6 +27,7 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
     CAMediaTimingFunction *_timingFunction;
     BOOL _allowsImplicitAnimation;
     void (^_completionHandler)(void);
+    BOOL _completionHandlerSet;
 }
 @end
 
@@ -39,6 +40,7 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
         _timingFunction = nil;
         _allowsImplicitAnimation = NO;
         _completionHandler = nil;
+        _completionHandlerSet = NO;
     }
     return self;
 }
@@ -57,6 +59,7 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
             _allowsImplicitAnimation = NO;
             _completionHandler = nil;
         }
+        _completionHandlerSet = NO;
     }
     return self;
 }
@@ -72,6 +75,7 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
 @interface _EdenAnimationCompletionTrampoline : NSObject {
     void (^_handler)(void);
     _EdenAnimationGroupFrame *_rootFrame;
+    void (^_expectedRootHandler)(void);
 }
 + (void)scheduleHandler:(void (^)(void))handler;
 + (void)scheduleHandler:(void (^)(void))handler
@@ -86,6 +90,9 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
     if (self != nil) {
         _handler = [handler copy];
         _rootFrame = [rootFrame retain];
+        if (rootFrame != nil) {
+            _expectedRootHandler = [rootFrame->_completionHandler retain];
+        }
     }
     return self;
 }
@@ -93,14 +100,17 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
 - (void)dealloc {
     [_handler release];
     [_rootFrame release];
+    [_expectedRootHandler release];
     [super dealloc];
 }
 
 - (void)_fire:(id)unused {
     (void)unused;
-    if (_rootFrame != nil) {
+    if (_rootFrame != nil &&
+        _rootFrame->_completionHandler == _expectedRootHandler) {
         [_rootFrame->_completionHandler release];
         _rootFrame->_completionHandler = nil;
+        _rootFrame->_completionHandlerSet = NO;
     }
     if (_handler != nil) {
         void (^h)(void) = [_handler retain];
@@ -197,21 +207,23 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
         root->_allowsImplicitAnimation = NO;
         [root->_completionHandler release];
         root->_completionHandler = nil;
+        root->_completionHandlerSet = NO;
         return;
     }
     _EdenAnimationGroupFrame *frame = [[state->_stack lastObject] retain];
     [state->_stack removeLastObject];
-    void (^frameHandler)(void) = frame->_completionHandler;
+    void (^frameHandler)(void) =
+        frame->_completionHandlerSet ? frame->_completionHandler : nil;
     void (^handler)(void) = [frameHandler copy];
-    [frame->_completionHandler release];
-    frame->_completionHandler = nil;
     [frame release];
     BOOL becameEmpty = ([state->_stack count] == 0);
     _EdenAnimationGroupFrame *root = state->_rootFrame;
-    BOOL rootSame = becameEmpty && frameHandler != nil &&
+    BOOL rootHas = root->_completionHandlerSet &&
+                   root->_completionHandler != nil;
+    BOOL rootSame = becameEmpty && frameHandler != nil && rootHas &&
                     root->_completionHandler == frameHandler;
     void (^rootHandler)(void) = nil;
-    if (becameEmpty && root->_completionHandler != nil && !rootSame) {
+    if (becameEmpty && rootHas && !rootSame) {
         rootHandler = [root->_completionHandler copy];
     }
     if (handler != nil) {
@@ -233,9 +245,7 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
 
 + (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
         completionHandler:(void (^)(void))completionHandler {
-    if (completionHandler != nil) {
-        [[self currentContext] setCompletionHandler:completionHandler];
-    }
+    [[self currentContext] setCompletionHandler:completionHandler];
     [self beginGrouping];
     @try {
         NSAnimationContext *ctx = [self currentContext];
@@ -280,6 +290,7 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
     void (^copied)(void) = [completionHandler copy];
     [frame->_completionHandler release];
     frame->_completionHandler = copied;
+    frame->_completionHandlerSet = YES;
 }
 
 - (void (^)(void))completionHandler {

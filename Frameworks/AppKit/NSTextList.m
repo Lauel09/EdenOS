@@ -61,6 +61,7 @@ static NSString *EdenTextListSpecifier(NSString *format) {
 
 static BOOL EdenTextListSpecifierIsOrdered(NSString *specifier) {
     return [specifier isEqualToString:@"decimal"] ||
+           [specifier isEqualToString:@"decimal-leading-zero"] ||
            [specifier isEqualToString:@"lower-alpha"] ||
            [specifier isEqualToString:@"upper-alpha"] ||
            [specifier isEqualToString:@"lower-latin"] ||
@@ -70,6 +71,24 @@ static BOOL EdenTextListSpecifierIsOrdered(NSString *specifier) {
            [specifier isEqualToString:@"lower-hex"] ||
            [specifier isEqualToString:@"upper-hex"] ||
            [specifier isEqualToString:@"octal"];
+}
+
+static NSString *EdenTextListOctal(NSInteger number) {
+    if (number == 0)
+        return @"0";
+    BOOL negative = number < 0;
+    unsigned long long value = negative ? (unsigned long long)(-number)
+                                        : (unsigned long long)number;
+    char buffer[32];
+    char *end = buffer + sizeof(buffer) - 1;
+    *end = '\0';
+    while (value > 0) {
+        *--end = (char)('0' + (value % 8));
+        value /= 8;
+    }
+    if (negative)
+        *--end = '-';
+    return [NSString stringWithUTF8String:end];
 }
 
 static NSString *EdenTextListToken(NSString *specifier, NSInteger number) {
@@ -83,20 +102,24 @@ static NSString *EdenTextListToken(NSString *specifier, NSInteger number) {
     if ([specifier isEqualToString:@"upper-alpha"] ||
         [specifier isEqualToString:@"upper-latin"])
         return EdenTextListAlpha(number, YES);
+    if ([specifier isEqualToString:@"decimal-leading-zero"])
+        return [NSString stringWithFormat:@"%02ld", (long)number];
+    if ([specifier isEqualToString:@"octal"])
+        return EdenTextListOctal(number);
     if ([specifier isEqualToString:@"disc"])
         return @"\u2022";
     if ([specifier isEqualToString:@"hyphen"])
         return @"\u2043";
     if ([specifier isEqualToString:@"box"])
-        return @"\u25a1";
+        return @"\u25ab";
     if ([specifier isEqualToString:@"check"])
         return @"\u2713";
     if ([specifier isEqualToString:@"circle"])
-        return @"\u25cb";
+        return @"\u25e6";
     if ([specifier isEqualToString:@"diamond"])
-        return @"\u25c7";
+        return @"\u25c6";
     if ([specifier isEqualToString:@"square"])
-        return @"\u25a0";
+        return @"\u25aa";
     return EdenTextListDecimal(number);
 }
 

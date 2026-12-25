@@ -179,12 +179,7 @@ static NSMutableArray *_cursorStack=nil;
 -initWithCoder:(NSCoder *)coder {
    self=[super init];
    if(self!=nil){
-    BOOL hasImage=[coder decodeBoolForKey:@"NSHasImage"];
-    if(hasImage){
-     NSSize size=NSMakeSize([coder decodeDoubleForKey:@"NSImageSizeWidth"],
-                            [coder decodeDoubleForKey:@"NSImageSizeHeight"]);
-     _image=[[NSImage alloc] initWithSize:size];
-    }
+    _image=[[coder decodeObjectForKey:@"NSImage"] retain];
     _hotSpot=[coder decodePointForKey:@"NSHotSpot"];
     _isSetOnMouseEntered=[coder decodeBoolForKey:@"NSIsSetOnMouseEntered"];
     _isSetOnMouseExited=[coder decodeBoolForKey:@"NSIsSetOnMouseExited"];
@@ -194,12 +189,7 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   [coder encodeBool:(_image!=nil) forKey:@"NSHasImage"];
-   if(_image!=nil){
-    NSSize size=[_image size];
-    [coder encodeDouble:size.width forKey:@"NSImageSizeWidth"];
-    [coder encodeDouble:size.height forKey:@"NSImageSizeHeight"];
-   }
+   [coder encodeObject:_image forKey:@"NSImage"];
    [coder encodePoint:_hotSpot forKey:@"NSHotSpot"];
    [coder encodeBool:_isSetOnMouseEntered forKey:@"NSIsSetOnMouseEntered"];
    [coder encodeBool:_isSetOnMouseExited forKey:@"NSIsSetOnMouseExited"];

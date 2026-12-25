@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+/* Contributor name: Siddharth Upadhyay */
+/* Contributor email: siddharthu333@gmail.com */
+/* Year: 2026 */
 /* Per-class oracle test for NSAnimationContext grouping and handlers. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -115,6 +118,90 @@ int main(void) {
         [NSAnimationContext endGrouping];
         pumpRunLoop();
         check(rootCount == 1, "inherited_handler_fires_once");
+
+        __block int sequentialCount = 0;
+        [NSAnimationContext
+            runAnimationGroup:^(NSAnimationContext *context) {
+            }
+            completionHandler:^{
+                sequentialCount++;
+            }];
+        [NSAnimationContext
+            runAnimationGroup:^(NSAnimationContext *context) {
+            }
+            completionHandler:nil];
+        check(sequentialCount == 0, "handler_then_nil_handler_waits_for_runloop");
+        pumpRunLoop();
+        check(sequentialCount == 1, "handler_then_nil_handler_fires_once");
+
+        __block int nestedNilCount = 0;
+        [NSAnimationContext
+            runAnimationGroup:^(NSAnimationContext *context) {
+                [NSAnimationContext runAnimationGroup:^(NSAnimationContext *inner){
+                }];
+                check(nestedNilCount == 0, "outer_handler_not_fired_after_nested_group");
+            }
+            completionHandler:^{
+                nestedNilCount++;
+            }];
+        check(nestedNilCount == 0, "outer_handler_deferred_after_nested_returns");
+        pumpRunLoop();
+        check(nestedNilCount == 1, "outer_handler_fires_once_after_nested_group");
+
+        __block int innerGroupCount = 0;
+        [NSAnimationContext
+            runAnimationGroup:^(NSAnimationContext *context) {
+                [NSAnimationContext beginGrouping];
+                [NSAnimationContext endGrouping];
+                check(innerGroupCount == 0, "outer_handler_not_fired_in_manual_group");
+            }
+            completionHandler:^{
+                innerGroupCount++;
+            }];
+        check(innerGroupCount == 0, "outer_handler_deferred_after_manual_group");
+        pumpRunLoop();
+        check(innerGroupCount == 1, "outer_handler_fires_once_after_manual_group");
+
+        __block int firstHandlerCount = 0;
+        __block int secondHandlerCount = 0;
+        [NSAnimationContext
+            runAnimationGroup:^(NSAnimationContext *context) {
+            }
+            completionHandler:^{
+                firstHandlerCount++;
+            }];
+        [NSAnimationContext
+            runAnimationGroup:^(NSAnimationContext *context) {
+            }
+            completionHandler:^{
+                secondHandlerCount++;
+            }];
+        check(firstHandlerCount == 0 && secondHandlerCount == 0, "back_to_back_handlers_deferred");
+        pumpRunLoop();
+        check(firstHandlerCount == 1 && secondHandlerCount == 1,
+              "back_to_back_handlers_each_fire_once");
+
+        __block int outerNestedHandlerCount = 0;
+        __block int innerNestedHandlerCount = 0;
+        [NSAnimationContext
+            runAnimationGroup:^(NSAnimationContext *context) {
+                [NSAnimationContext
+                    runAnimationGroup:^(NSAnimationContext *inner) {
+                    }
+                    completionHandler:^{
+                        innerNestedHandlerCount++;
+                    }];
+                check(outerNestedHandlerCount == 0 && innerNestedHandlerCount == 0,
+                      "nested_handlers_not_fired_in_inner_changes");
+            }
+            completionHandler:^{
+                outerNestedHandlerCount++;
+            }];
+        check(outerNestedHandlerCount == 0 && innerNestedHandlerCount == 0,
+              "nested_handlers_deferred_until_runloop");
+        pumpRunLoop();
+        check(outerNestedHandlerCount == 1 && innerNestedHandlerCount == 1,
+              "nested_handlers_each_fire_once");
 
         check(![base respondsToSelector:@selector(copyWithZone:)], "no_copy_with_zone");
         BOOL copyRaised = NO;

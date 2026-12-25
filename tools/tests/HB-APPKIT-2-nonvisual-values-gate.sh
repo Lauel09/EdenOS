@@ -1,5 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # HB-APPKIT-2-nonvisual-values-gate.sh -- APP-SHARED-APPKIT-1 host + arm64 HVF
 # gate for ported per-class colliding AppKit animation context, storyboard segue, dragging item, text list and pasteboard item classes
 #
@@ -23,10 +26,10 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit animation/segue/dragging/text-list/pasteboard-item oracles ==="
     for _spec in \
-        "appkit_nsanimationcontext_test:27" \
+        "appkit_nsanimationcontext_test:40" \
         "appkit_nsstoryboardsegue_test:23" \
         "appkit_nsdraggingitem_test:22" \
-        "appkit_nstextlist_test:30" \
+        "appkit_nstextlist_test:84" \
         "appkit_nspasteboarditem_test:23"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
@@ -211,10 +214,10 @@ else
 fi
 
 for _spec in \
-                "appkit_nsanimationcontext_test:27" \
+                "appkit_nsanimationcontext_test:40" \
         "appkit_nsstoryboardsegue_test:23" \
         "appkit_nsdraggingitem_test:22" \
-        "appkit_nstextlist_test:30" \
+        "appkit_nstextlist_test:84" \
         "appkit_nspasteboarditem_test:23"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}

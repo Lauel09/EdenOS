@@ -1,5 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # HB-APPKIT-2-cursor-drag-scrubber-gate.sh -- APP-SHARED-APPKIT-1 host + arm64 HVF
 # gate for ported per-class colliding AppKit cursor, dragging image component and scrubber layout attributes classes
 #
@@ -23,7 +26,7 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit cursor/dragging-image-component/scrubber-attributes oracles ==="
     for _spec in \
-        "appkit_nscursor_test:23" \
+        "appkit_nscursor_test:26" \
         "appkit_nsdraggingimagecomponent_test:13" \
         "appkit_nsscrubberlayoutattributes_test:20"; do
         _name=${_spec%%:*}
@@ -209,7 +212,7 @@ else
 fi
 
 for _spec in \
-                "appkit_nscursor_test:23" \
+                "appkit_nscursor_test:26" \
         "appkit_nsdraggingimagecomponent_test:13" \
         "appkit_nsscrubberlayoutattributes_test:20"; do
     _name=${_spec%%:*}

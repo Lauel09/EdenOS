@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+/* Contributor name: Siddharth Upadhyay */
+/* Contributor email: siddharthu333@gmail.com */
+/* Year: 2026 */
 /* Per-class oracle test for NSTextList marker rendering and storage. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -13,6 +16,52 @@ static void check(int cond, const char *name) {
 
 static int equalString(NSString *value, NSString *expected) {
     return value != nil && [value isEqualToString:expected];
+}
+
+typedef struct {
+    const char *specifier;
+    int ordered;
+    const char *three;
+    const char *twentySeven;
+} TextListSpecifierCase;
+
+static void checkSpecifierTable(void) {
+    static const TextListSpecifierCase cases[] = {
+        {"decimal", 1, "3", "27"},
+        {"decimal-leading-zero", 1, "03", "27"},
+        {"lower-alpha", 1, "c", "a"},
+        {"upper-alpha", 1, "C", "A"},
+        {"lower-latin", 1, "c", "a"},
+        {"upper-latin", 1, "C", "A"},
+        {"lower-roman", 1, "iii", "xxvii"},
+        {"upper-roman", 1, "III", "XXVII"},
+        {"lower-hex", 1, "3", "27"},
+        {"upper-hex", 1, "3", "27"},
+        {"octal", 1, "3", "33"},
+        {"disc", 0, "\xE2\x80\xA2", "\xE2\x80\xA2"},
+        {"circle", 0, "\xE2\x97\xA6", "\xE2\x97\xA6"},
+        {"box", 0, "\xE2\x96\xAB", "\xE2\x96\xAB"},
+        {"square", 0, "\xE2\x96\xAA", "\xE2\x96\xAA"},
+        {"diamond", 0, "\xE2\x97\x86", "\xE2\x97\x86"},
+        {"hyphen", 0, "\xE2\x81\x83", "\xE2\x81\x83"},
+        {"check", 0, "\xE2\x9C\x93", "\xE2\x9C\x93"},
+    };
+    size_t count = sizeof(cases) / sizeof(cases[0]);
+    for (size_t i = 0; i < count; i++) {
+        const TextListSpecifierCase *tc = &cases[i];
+        NSString *format = [NSString stringWithFormat:@"{%s}", tc->specifier];
+        NSTextList *list = [[NSTextList alloc] initWithMarkerFormat:format options:0];
+        char name[128];
+        snprintf(name, sizeof(name), "%s_ordered", tc->specifier);
+        check(list.isOrdered == (tc->ordered != 0), name);
+        snprintf(name, sizeof(name), "%s_value_3", tc->specifier);
+        check(equalString([list markerForItemNumber:3], [NSString stringWithUTF8String:tc->three]),
+              name);
+        snprintf(name, sizeof(name), "%s_value_27", tc->specifier);
+        check(equalString([list markerForItemNumber:27],
+                          [NSString stringWithUTF8String:tc->twentySeven]),
+              name);
+    }
 }
 
 int main(void) {
@@ -94,6 +143,8 @@ int main(void) {
                                                     startingItemNumber:7];
         check(started.startingItemNumber == 7 && equalString([started markerForItemNumber:7], @"7"),
               "starting_item_initializer");
+
+        checkSpecifierTable();
 
         NSTextList *copy = [decimal copy];
         check(copy != decimal, "copy_distinct");

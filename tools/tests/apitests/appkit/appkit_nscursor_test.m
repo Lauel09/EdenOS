@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+/* Contributor name: Siddharth Upadhyay */
+/* Contributor email: siddharthu333@gmail.com */
+/* Year: 2026 */
 /* Per-class oracle test for NSCursor values, stack and coding. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -12,9 +15,32 @@ static void check(int cond, const char *name) {
         g_fails++;
 }
 
+static NSImage *makeRedImage(void) {
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                    pixelsWide:2
+                                                                    pixelsHigh:2
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSDeviceRGBColorSpace
+                                                                   bytesPerRow:0
+                                                                  bitsPerPixel:32];
+    unsigned char *bytes = [rep bitmapData];
+    for (int i = 0; i < 16; i += 4) {
+        bytes[i] = 255;
+        bytes[i + 1] = 0;
+        bytes[i + 2] = 0;
+        bytes[i + 3] = 255;
+    }
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(2, 2)];
+    [image addRepresentation:rep];
+    return image;
+}
+
 int main(void) {
     @autoreleasepool {
-        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+        NSImage *image = makeRedImage();
         NSCursor *cursor = [[NSCursor alloc] initWithImage:image hotSpot:NSMakePoint(4, 8)];
         check(cursor != nil, "init_non_nil");
         check(cursor.image == image, "image_identity");
@@ -77,6 +103,14 @@ int main(void) {
         check(decoded.image != nil && decoded.image.size.width == image.size.width &&
                   decoded.image.size.height == image.size.height,
               "coding_image_roundtrip");
+        check(decoded.image.representations.count == 1, "coding_image_representation_count");
+        NSBitmapImageRep *decodedRep = decoded.image.representations[0];
+        check([decodedRep isKindOfClass:[NSBitmapImageRep class]],
+              "coding_image_representation_class");
+        unsigned char *pixels = [decodedRep bitmapData];
+        check(decodedRep.samplesPerPixel == 4 && pixels != NULL && pixels[0] == 255 &&
+                  pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 255,
+              "coding_image_pixel_roundtrip");
         check(decoded.hotSpot.x == 4.0 && decoded.hotSpot.y == 8.0, "coding_hotspot_roundtrip");
         check(decoded.isSetOnMouseEntered == NO && decoded.isSetOnMouseExited == NO,
               "coding_flags_roundtrip");
