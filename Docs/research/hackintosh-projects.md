@@ -36,7 +36,7 @@ Its `NOTICE` gives these licences:
 - `plugin/`, `kexts/XeGfxAccel/`, `kexts/XeGfxAGDC/`, `kexts/NMIntelFB/`: PolyForm Noncommercial. Cannot be used.
 - `translator/`: LGPL-3.0, written in Rust. Cannot be used.
 
-The GPU track (#8) plans a port of the OpenBSD drm code. That plan must be compared with the FreeBSD route before GPU code is written.
+The GPU track (#8) plans a port of the OpenBSD drm code. The comparison in [intel-gpu-port-routes.md](intel-gpu-port-routes.md) recommends the FreeBSD route instead, with OpenBSD as the fallback. Neither has been run on Ice Lake under XNU.
 
 ## Nvidia graphics
 
@@ -48,6 +48,6 @@ The GPU track (#8) plans a port of the OpenBSD drm code. That plan must be compa
 ## Next steps
 
 1. Boot EdenOS on the reference laptop (#10). The steps below depend on it.
-2. Compare the OpenBSD, FreeBSD and display-only routes for Ice Lake graphics. In progress; the result will be added to this note.
+2. Decide the route for Ice Lake graphics from [intel-gpu-port-routes.md](intel-gpu-port-routes.md). The first code is a small probe and backlight driver, which is needed on every route.
 3. Add battery, brightness and lid support, with the BSD-licensed projects as the source.
 4. Start one table of hardware faults and fixes, filled from tested machines.
