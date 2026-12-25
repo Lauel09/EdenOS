@@ -279,6 +279,12 @@ else
         done
         set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$SYS" EDEN_SDKROOT="$SDK" RAVYN_SDKROOT="$SDK" \
             MAKEOBJDIRPREFIX="$OBJ" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
+        if [ -f "$ROOT/CoreServices/HarmonyShellUI/Makefile" ]; then
+            env -u CC -u CXX -u CFLAGS make -C "$ROOT/CoreServices/HarmonyShellUI" \
+                EDEN_ARCH=arm64 EDEN_BUILD_DIR="$BUILD" HSUI_SYSROOT="$SYS" \
+                HSUI_SDKROOT="$SDK" HSUI_OBJ_DIR="$OBJ/harmony-shell-ui" \
+                install > "$T/build-HarmonyShellUI.log" 2>&1 || touch "$T/build-HarmonyShellUI.fail"
+        fi
         for d in Frameworks/AppKit Frameworks/CoreText CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer CoreServices/loginwindow; do
             n=$(basename "$d")
             (bmake -C "$ROOT/$d" "$@" -j4 all > "$T/build-$n.log" 2>&1 || touch "$T/build-$n.fail") &
