@@ -109,5 +109,5 @@ Files written for EdenOS are under the
 share and sell them. If you distribute them, changed or not, you must make the
 source of those files available under the same license. [LICENSE](LICENSE)
 explains this in plain words. Imported components keep
-their own licenses, listed in [LICENSES.md](LICENSES.md). The EdenOS name and
-logo are covered by the [trademark policy](TRADEMARK.md).
+their own licenses, listed in [LICENSES.md](LICENSES.md). The EdenOS and
+Harmony names and the logo are covered by the [trademark policy](TRADEMARK.md).
