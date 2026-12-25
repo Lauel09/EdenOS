@@ -1000,14 +1000,15 @@ static sl_vk_shadow_slot_t *acquire_alpha_shadow(const ca_window_snapshot_t *w,
     uint32_t *layer = NULL;
     int32_t ew = 0, eh = 0, ml = 0, mt = 0;
     int ok = 0;
-    ok = sl_render_window_shadow_alpha_layer(w->w, w->h, sp, win_alpha, scale, base, (uint32_t)bpr,
-                                             (int32_t)sw, (int32_t)sh, shape_hash, w->wid, &layer,
-                                             &ew, &eh, &ml, &mt);
+    ok = sl_render_window_shadow_alpha_layer_transient(
+        w->w, w->h, sp, win_alpha, scale, base, (uint32_t)bpr, (int32_t)sw, (int32_t)sh, shape_hash,
+        w->wid, &layer, &ew, &eh, &ml, &mt);
     IOSurfaceUnlock(w->surface, kIOSurfaceLockReadOnly, NULL);
     (void)ml;
     (void)mt;
     if (!ok || layer == NULL || ew <= 0 || eh <= 0) {
         free(layer);
+        sl_alpha_shadow_cache_drop_layer(w->wid, shape_hash);
         return NULL;
     }
     sl_vk_shadow_slot_t *slot = NULL;
@@ -1043,10 +1044,13 @@ static sl_vk_shadow_slot_t *acquire_alpha_shadow(const ca_window_snapshot_t *w,
     if (!create_host_texture((uint32_t)ew, (uint32_t)eh, layer, &slot->image, &slot->memory,
                              &slot->view)) {
         free(layer);
+        sl_alpha_shadow_cache_drop_layer(w->wid, shape_hash);
         memset(slot, 0, sizeof(*slot));
         return NULL;
     }
     free(layer);
+    /* The texture now owns the uploaded layer; drop any cached CPU copy. */
+    sl_alpha_shadow_cache_drop_layer(w->wid, shape_hash);
     if (slot->desc_set == VK_NULL_HANDLE)
         slot->desc_set = alloc_and_bind_image_desc(slot->view);
     else
@@ -1061,6 +1065,13 @@ static sl_vk_shadow_slot_t *acquire_alpha_shadow(const ca_window_snapshot_t *w,
 }
 
 static void evict_stale_surfaces(const ca_window_snapshot_t *wins, size_t nwins) {
+    uint32_t live_wids[64] = {0};
+    size_t nlive = 0;
+    for (size_t j = 0; j < nwins && nlive < 64; j++) {
+        if (!wins[j].menubar_extra)
+            live_wids[nlive++] = wins[j].wid;
+    }
+    sl_alpha_shadow_cache_evict_except(live_wids, nlive);
     uint32_t cached = 0;
     for (int i = 0; i < SL_VK_SURFACE_CACHE_MAX; i++) {
         if (!g_vk.surf_cache[i].used)

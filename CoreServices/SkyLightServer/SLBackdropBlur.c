@@ -1649,6 +1649,7 @@ typedef struct sl_alpha_shadow_entry {
 } sl_alpha_shadow_entry_t;
 
 static sl_alpha_shadow_entry_t g_alpha_shadow[SL_ALPHA_SHADOW_CACHE_SLOTS];
+static size_t g_alpha_shadow_limit_bytes = SL_ALPHA_SHADOW_CACHE_LIMIT_BYTES;
 static uint64_t g_alpha_shadow_clock = 1;
 static uint64_t g_alpha_shadow_hits = 0;
 static uint64_t g_alpha_shadow_misses = 0;
@@ -1678,6 +1679,7 @@ uint64_t sl_alpha_shape_hash(const uint8_t *surface_bgra, uint32_t surface_strid
                           (((w2 >> 32) & 0xFFu) << 40) | ((w3 & 0xFFu) << 48) |
                           (((w3 >> 32) & 0xFFu) << 56);
             h1 = (h1 ^ p0) * 1099511628211ULL;
+            h1 ^= h1 >> 32;
             memcpy(&w4, p + 32, sizeof(w4));
             memcpy(&w5, p + 40, sizeof(w5));
             memcpy(&w6, p + 48, sizeof(w6));
@@ -1687,12 +1689,20 @@ uint64_t sl_alpha_shape_hash(const uint8_t *surface_bgra, uint32_t surface_strid
                           (((w6 >> 32) & 0xFFu) << 40) | ((w7 & 0xFFu) << 48) |
                           (((w7 >> 32) & 0xFFu) << 56);
             h2 = (h2 ^ p1) * 1099511628211ULL;
+            h2 ^= h2 >> 32;
         }
         for (; x < surface_w; x++) {
             h1 = (h1 ^ (uint64_t)row[(size_t)x * 4u + 3u]) * 1099511628211ULL;
+            h1 ^= h1 >> 32;
         }
     }
+    /* Full final mix of both lanes (SplitMix64 avalanche, public domain). */
     uint64_t h = h1 ^ (h2 + 0x9E3779B97F4A7C15ULL + (h1 << 6) + (h1 >> 2));
+    h ^= h >> 30;
+    h *= 0xBF58476D1CE4E5B9ULL;
+    h ^= h >> 27;
+    h *= 0x94D049BB133111EBULL;
+    h ^= h >> 31;
     return h == 0 ? 1ULL : h;
 }
 static int sl_alpha_key_match(const sl_alpha_shadow_key_t *a, const sl_alpha_shadow_key_t *b) {
@@ -2242,46 +2252,165 @@ static void sl_alpha_shadow_entry_clear(sl_alpha_shadow_entry_t *e) {
     memset(e, 0, sizeof(*e));
 }
 
+static size_t sl_alpha_shadow_entry_bytes(const sl_alpha_shadow_entry_t *e) {
+    if (!e->used)
+        return 0;
+    size_t count = (size_t)e->ew * (size_t)e->eh;
+    size_t words = (size_t)e->eh * (size_t)e->row_words;
+    size_t bytes = 0;
+    if (e->samples != NULL)
+        bytes += count * sizeof(sl_shadow_sample_t);
+    if (e->active_opaque != NULL)
+        bytes += words * sizeof(uint64_t);
+    if (e->active_general != NULL)
+        bytes += words * sizeof(uint64_t);
+    if (e->layer != NULL)
+        bytes += count * sizeof(uint32_t);
+    if (e->layer_bits != NULL)
+        bytes += words * sizeof(uint64_t);
+    return bytes;
+}
+
+static size_t sl_alpha_shadow_total_bytes(void) {
+    size_t total = 0;
+    for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++)
+        total += sl_alpha_shadow_entry_bytes(&g_alpha_shadow[i]);
+    return total;
+}
+
+size_t sl_alpha_shadow_cache_bytes(void) {
+    return sl_alpha_shadow_total_bytes();
+}
+
+size_t sl_alpha_shadow_cache_entry_count(void) {
+    size_t n = 0;
+    for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+        if (g_alpha_shadow[i].used)
+            n++;
+    }
+    return n;
+}
+
+void sl_alpha_shadow_cache_evict_except(const uint32_t *live_wids, size_t live_count) {
+    for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+        sl_alpha_shadow_entry_t *e = &g_alpha_shadow[i];
+        if (!e->used)
+            continue;
+        int live = 0;
+        if (live_wids != NULL) {
+            for (size_t j = 0; j < live_count; j++) {
+                if (live_wids[j] == e->key.shape_id) {
+                    live = 1;
+                    break;
+                }
+            }
+        }
+        if (!live)
+            sl_alpha_shadow_entry_clear(e);
+    }
+}
+
+void sl_alpha_shadow_cache_drop_layer(uint32_t shape_id, uint64_t shape_hash) {
+    for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+        sl_alpha_shadow_entry_t *e = &g_alpha_shadow[i];
+        if (!e->used || e->key.shape_id != shape_id || e->key.shape_hash != shape_hash)
+            continue;
+        free(e->layer);
+        free(e->layer_bits);
+        e->layer = NULL;
+        e->layer_bits = NULL;
+        e->layer_sig = 0;
+    }
+}
+
 static sl_alpha_shadow_entry_t *
 sl_alpha_shadow_acquire(const sl_alpha_shadow_key_t *key, float stdev, float ox, float oy,
                         float outer_w, float inner_w, const uint8_t *window_bgra,
                         uint32_t window_stride, int32_t ew, int32_t eh) {
-    sl_alpha_shadow_entry_t *slot = NULL;
+    int free_idx = -1;
     for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
         sl_alpha_shadow_entry_t *e = &g_alpha_shadow[i];
-        if (e->used && e->ew == ew && e->eh == eh && sl_alpha_key_match(&e->key, key)) {
+        if (!e->used)
+            continue;
+        if (e->ew == ew && e->eh == eh && sl_alpha_key_match(&e->key, key)) {
             e->stamp = g_alpha_shadow_clock++;
             g_alpha_shadow_hits++;
             return e;
         }
-        if (!e->used && slot == NULL)
-            slot = e;
+        if (e->key.shape_id == key->shape_id) {
+            /* At most one entry per window id: replace its old shape now. */
+            sl_alpha_shadow_entry_clear(e);
+            if (free_idx < 0)
+                free_idx = i;
+        }
+    }
+    if (free_idx < 0) {
+        for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+            if (!g_alpha_shadow[i].used) {
+                free_idx = i;
+                break;
+            }
+        }
+    }
+    size_t count = (size_t)ew * (size_t)eh;
+    int32_t row_words = (ew + 63) / 64;
+    size_t bit_words = (size_t)eh * (size_t)row_words;
+    size_t base_bytes = count * sizeof(sl_shadow_sample_t) + 2u * bit_words * sizeof(uint64_t);
+    for (;;) {
+        size_t used_count = 0;
+        size_t total = 0;
+        for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+            if (g_alpha_shadow[i].used) {
+                used_count++;
+                total += sl_alpha_shadow_entry_bytes(&g_alpha_shadow[i]);
+            }
+        }
+        int need_slot = free_idx < 0;
+        int need_limit = total + base_bytes > g_alpha_shadow_limit_bytes;
+        if (!need_slot && !need_limit)
+            break;
+        if (used_count == 0)
+            break;
+        int victim = -1;
+        uint64_t oldest = UINT64_MAX;
+        for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+            sl_alpha_shadow_entry_t *e = &g_alpha_shadow[i];
+            if (!e->used)
+                continue;
+            if (e->stamp < oldest) {
+                oldest = e->stamp;
+                victim = i;
+            }
+        }
+        if (victim < 0)
+            break;
+        sl_alpha_shadow_entry_clear(&g_alpha_shadow[victim]);
+        if (free_idx < 0)
+            free_idx = victim;
+    }
+    if (free_idx < 0) {
+        free_idx = 0;
+        sl_alpha_shadow_entry_clear(&g_alpha_shadow[0]);
     }
     uint64_t *active_opaque = NULL, *active_general = NULL;
-    int32_t row_words = 0;
+    int32_t built_row_words = 0;
     sl_shadow_sample_t *samples =
         sl_alpha_shadow_build(key, stdev, ox, oy, outer_w, inner_w, window_bgra, window_stride,
-                              &active_opaque, &active_general, &row_words);
+                              &active_opaque, &active_general, &built_row_words);
     if (samples == NULL)
         return NULL;
-    if (slot == NULL) {
-        slot = &g_alpha_shadow[0];
-        for (int i = 1; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
-            if (g_alpha_shadow[i].stamp < slot->stamp)
-                slot = &g_alpha_shadow[i];
-        }
-        sl_alpha_shadow_entry_clear(slot);
-    }
+    sl_alpha_shadow_entry_t *slot = &g_alpha_shadow[free_idx];
     slot->used = 1;
     slot->stamp = g_alpha_shadow_clock++;
     slot->key = *key;
     slot->ew = ew;
     slot->eh = eh;
+    slot->row_words = built_row_words;
     slot->samples = samples;
-    slot->row_words = row_words;
     slot->active_opaque = active_opaque;
     slot->active_general = active_general;
     slot->layer = NULL;
+    slot->layer_bits = NULL;
     slot->layer_sig = 0;
     g_alpha_shadow_misses++;
     return slot;
@@ -2374,20 +2503,10 @@ static inline uint32_t sl_alpha_premul_px(const sl_shadow_sample_t *smp,
     return (sa << 24) | (sr << 16) | (sg << 8) | sb;
 }
 
-static uint32_t *sl_alpha_shadow_layer_get(sl_alpha_shadow_entry_t *entry,
-                                           const sl_shadow_params_t *p, float win_a, int32_t ew,
-                                           int32_t eh) {
-    uint64_t sig = sl_alpha_layer_signature(p, win_a);
-    if (entry->layer != NULL && entry->layer_sig == sig)
-        return entry->layer;
-    size_t count = (size_t)ew * (size_t)eh;
-    uint32_t *layer = (uint32_t *)calloc(count, sizeof(uint32_t));
-    if (layer == NULL)
-        return NULL;
+static void sl_alpha_shadow_fill_layer(const sl_alpha_shadow_entry_t *entry,
+                                       const sl_shadow_params_t *p, float win_a, int32_t ew,
+                                       int32_t eh, uint32_t *layer, uint64_t *lbits) {
     int32_t row_words = entry->row_words;
-    uint64_t *lbits = NULL;
-    if (row_words > 0)
-        lbits = (uint64_t *)calloc((size_t)eh * (size_t)row_words, sizeof(uint64_t));
     const sl_shadow_sample_t *samples = entry->samples;
     const uint64_t *bits = (win_a >= 0.999f) ? entry->active_opaque : entry->active_general;
     sl_alpha_premul_ctx_t ctx;
@@ -2427,10 +2546,60 @@ static uint32_t *sl_alpha_shadow_layer_get(sl_alpha_shadow_entry_t *entry,
             }
         }
     }
-    free(entry->layer_bits);
-    entry->layer_bits = lbits;
-    free(entry->layer);
+}
+
+static uint32_t *sl_alpha_shadow_layer_get(sl_alpha_shadow_entry_t *entry,
+                                           const sl_shadow_params_t *p, float win_a, int32_t ew,
+                                           int32_t eh) {
+    uint64_t sig = sl_alpha_layer_signature(p, win_a);
+    if (entry->layer != NULL && entry->layer_sig == sig)
+        return entry->layer;
+    if (entry->layer != NULL || entry->layer_bits != NULL) {
+        free(entry->layer);
+        free(entry->layer_bits);
+        entry->layer = NULL;
+        entry->layer_bits = NULL;
+        entry->layer_sig = 0;
+    }
+    size_t count = (size_t)ew * (size_t)eh;
+    size_t layer_bytes = count * sizeof(uint32_t);
+    size_t bit_words = entry->row_words > 0 ? (size_t)eh * (size_t)entry->row_words : 0u;
+    size_t bits_bytes = bit_words * sizeof(uint64_t);
+    /* Evict other windows oldest-first so this layer fits; keep the entry in
+     * use valid even if it alone exceeds the budget. */
+    for (;;) {
+        size_t total = sl_alpha_shadow_total_bytes();
+        if (total + layer_bytes + bits_bytes <= g_alpha_shadow_limit_bytes)
+            break;
+        int victim = -1;
+        uint64_t oldest = UINT64_MAX;
+        for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+            sl_alpha_shadow_entry_t *e = &g_alpha_shadow[i];
+            if (!e->used || e == entry)
+                continue;
+            if (e->stamp < oldest) {
+                oldest = e->stamp;
+                victim = i;
+            }
+        }
+        if (victim < 0)
+            break;
+        sl_alpha_shadow_entry_clear(&g_alpha_shadow[victim]);
+    }
+    uint32_t *layer = (uint32_t *)calloc(count, sizeof(uint32_t));
+    if (layer == NULL)
+        return NULL;
+    uint64_t *lbits = NULL;
+    if (bit_words > 0) {
+        lbits = (uint64_t *)calloc(bit_words, sizeof(uint64_t));
+        if (lbits == NULL) {
+            free(layer);
+            return NULL;
+        }
+    }
+    sl_alpha_shadow_fill_layer(entry, p, win_a, ew, eh, layer, lbits);
     entry->layer = layer;
+    entry->layer_bits = lbits;
     entry->layer_sig = sig;
     return layer;
 }
@@ -2609,12 +2778,11 @@ void sl_draw_window_shadow_alpha_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_
     }
 }
 
-int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_params_t *params,
-                                        float window_alpha, float scale, const uint8_t *window_bgra,
-                                        uint32_t window_stride, int32_t surface_w,
-                                        int32_t surface_h, uint64_t shape_hash, uint32_t shape_id,
-                                        uint32_t **out_bgra, int32_t *out_w, int32_t *out_h,
-                                        int32_t *out_ml, int32_t *out_mt) {
+static int sl_render_window_shadow_alpha_layer_impl(
+    int32_t ww, int32_t wh, const sl_shadow_params_t *params, float window_alpha, float scale,
+    const uint8_t *window_bgra, uint32_t window_stride, int32_t surface_w, int32_t surface_h,
+    uint64_t shape_hash, uint32_t shape_id, int transient, uint32_t **out_bgra, int32_t *out_w,
+    int32_t *out_h, int32_t *out_ml, int32_t *out_mt) {
     if (out_bgra == NULL || out_w == NULL || out_h == NULL || out_ml == NULL || out_mt == NULL)
         return 0;
     *out_bgra = NULL;
@@ -2654,19 +2822,50 @@ int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_
         return 0;
     size_t count = (size_t)ew * (size_t)eh;
     float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
-    const uint32_t *layer = sl_alpha_shadow_layer_get(entry, &p, win_a, ew, eh);
-    if (layer == NULL)
-        return 0;
-    uint32_t *out = (uint32_t *)malloc(count * sizeof(uint32_t));
-    if (out == NULL)
-        return 0;
-    memcpy(out, layer, count * sizeof(uint32_t));
+    uint32_t *out = NULL;
+    if (transient) {
+        /* Vulkan upload path: build one temporary CPU layer and leave only
+         * the compact sample/active-bit cache behind. */
+        out = (uint32_t *)calloc(count, sizeof(uint32_t));
+        if (out == NULL)
+            return 0;
+        sl_alpha_shadow_fill_layer(entry, &p, win_a, ew, eh, out, NULL);
+    } else {
+        const uint32_t *layer = sl_alpha_shadow_layer_get(entry, &p, win_a, ew, eh);
+        if (layer == NULL)
+            return 0;
+        out = (uint32_t *)malloc(count * sizeof(uint32_t));
+        if (out == NULL)
+            return 0;
+        memcpy(out, layer, count * sizeof(uint32_t));
+    }
     *out_bgra = out;
     *out_w = ew;
     *out_h = eh;
     *out_ml = ml;
     *out_mt = mt;
     return 1;
+}
+
+int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_params_t *params,
+                                        float window_alpha, float scale, const uint8_t *window_bgra,
+                                        uint32_t window_stride, int32_t surface_w,
+                                        int32_t surface_h, uint64_t shape_hash, uint32_t shape_id,
+                                        uint32_t **out_bgra, int32_t *out_w, int32_t *out_h,
+                                        int32_t *out_ml, int32_t *out_mt) {
+    return sl_render_window_shadow_alpha_layer_impl(
+        ww, wh, params, window_alpha, scale, window_bgra, window_stride, surface_w, surface_h,
+        shape_hash, shape_id, 0, out_bgra, out_w, out_h, out_ml, out_mt);
+}
+
+int sl_render_window_shadow_alpha_layer_transient(
+    int32_t ww, int32_t wh, const sl_shadow_params_t *params, float window_alpha, float scale,
+    const uint8_t *window_bgra, uint32_t window_stride, int32_t surface_w, int32_t surface_h,
+    uint64_t shape_hash, uint32_t shape_id, uint32_t **out_bgra, int32_t *out_w, int32_t *out_h,
+    int32_t *out_ml, int32_t *out_mt) {
+    return sl_render_window_shadow_alpha_layer_impl(
+        ww, wh, params, window_alpha, scale, window_bgra, window_stride, surface_w, surface_h,
+        shape_hash, shape_id, 1, out_bgra, out_w, out_h, out_ml, out_mt);
 }
 
 /* -------------------------------------------------------------------------

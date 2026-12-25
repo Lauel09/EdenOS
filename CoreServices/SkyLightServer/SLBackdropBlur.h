@@ -134,6 +134,16 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
 uint64_t sl_alpha_shape_hash(const uint8_t *surface_bgra, uint32_t surface_stride,
                              int32_t surface_w, int32_t surface_h);
 
+/* Alpha-shadow cache lifecycle and memory accounting.  At most one entry per
+ * window id; closed/unshown windows are evicted with the live id list; total
+ * payload is capped at 96 MB with oldest-first eviction while the entry being
+ * used remains valid even if it alone exceeds the limit. */
+#define SL_ALPHA_SHADOW_CACHE_LIMIT_BYTES (96u * 1024u * 1024u)
+size_t sl_alpha_shadow_cache_bytes(void);
+size_t sl_alpha_shadow_cache_entry_count(void);
+void sl_alpha_shadow_cache_evict_except(const uint32_t *live_wids, size_t live_count);
+void sl_alpha_shadow_cache_drop_layer(uint32_t shape_id, uint64_t shape_hash);
+
 /* Shape-following shadow + rim drawn from a BGRA window surface's alpha
  * channel (alpha byte at offset 3).  surface_w/surface_h are the actual
  * IOSurface dimensions and are mapped onto the window rectangle exactly like
@@ -158,6 +168,15 @@ int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_
                                         int32_t surface_h, uint64_t shape_hash, uint32_t shape_id,
                                         uint32_t **out_bgra, int32_t *out_w, int32_t *out_h,
                                         int32_t *out_ml, int32_t *out_mt);
+
+/* Vulkan upload path: build the premultiplied layer without retaining a full
+ * CPU copy in the alpha-shadow cache after return.  The caller frees the
+ * returned layer after uploading it to the shadow texture. */
+int sl_render_window_shadow_alpha_layer_transient(
+    int32_t ww, int32_t wh, const sl_shadow_params_t *params, float window_alpha, float scale,
+    const uint8_t *window_bgra, uint32_t window_stride, int32_t surface_w, int32_t surface_h,
+    uint64_t shape_hash, uint32_t shape_id, uint32_t **out_bgra, int32_t *out_w, int32_t *out_h,
+    int32_t *out_ml, int32_t *out_mt);
 
 /* Premultiplied-safe BGRA IOSurface blitter with smooth sub-pixel AA SDF
  * rounded corner clipping (zero dark corner halos). */

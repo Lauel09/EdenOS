@@ -3203,6 +3203,15 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     struct timespec t_lock_req, t_start, t_comp_end, t_end;
     clock_gettime(CLOCK_MONOTONIC, &t_lock_req);
     pthread_mutex_lock(&g_ca_lock);
+    {
+        uint32_t live_wids[64] = {0};
+        size_t nlive = 0;
+        for (size_t wi = 0; wi < nwins && nlive < 64; wi++) {
+            if (!wins[wi].menubar_extra)
+                live_wids[nlive++] = wins[wi].wid;
+        }
+        sl_alpha_shadow_cache_evict_except(live_wids, nlive);
+    }
     clock_gettime(CLOCK_MONOTONIC, &t_start);
     uint64_t lock_wait_us = ca_timespec_diff_us(t_lock_req, t_start);
     g_disp.last_dark_mode = desk.dark_mode;

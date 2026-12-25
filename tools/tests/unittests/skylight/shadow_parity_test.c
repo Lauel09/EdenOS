@@ -348,6 +348,108 @@ static void test_alpha_shape_hash_ignores_colors(void) {
     assert(sl_alpha_shape_hash(bgra, W * 4u, 0, H) == 0);
 }
 
+static int cmp_u64(const void *a, const void *b) {
+    uint64_t va = *(const uint64_t *)a;
+    uint64_t vb = *(const uint64_t *)b;
+    return (va > vb) - (va < vb);
+}
+
+static uint64_t hash_rect_surface(int w, int h, int x0, int y0, int x1, int y1) {
+    uint8_t *surf = (uint8_t *)calloc((size_t)w * (size_t)h, 4u);
+    assert(surf != NULL);
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++)
+            surf[((size_t)y * (size_t)w + (size_t)x) * 4u + 3u] = 255u;
+    uint64_t hsh = sl_alpha_shape_hash(surf, (uint32_t)w * 4u, w, h);
+    free(surf);
+    return hsh;
+}
+
+static void test_alpha_shape_hash_edge_and_pixel_changes(void) {
+    /* Three reported collisions on 2a4925800. */
+    assert(hash_rect_surface(480, 220, 20, 20, 247, 200) !=
+           hash_rect_surface(480, 220, 20, 20, 248, 200));
+    assert(hash_rect_surface(480, 236, 20, 20, 223, 216) !=
+           hash_rect_surface(480, 236, 20, 20, 224, 216));
+    assert(hash_rect_surface(480, 256, 20, 20, 327, 236) !=
+           hash_rect_surface(480, 256, 20, 20, 328, 236));
+
+    /* Sweep of right edges 200..439 for heights 200..420 step 4, width 480:
+     * every hash in each sweep must be unique (zero equal hashes). */
+    enum { SWEEP_N = 240 };
+    uint64_t vals[SWEEP_N];
+    for (int h = 200; h <= 420; h += 4) {
+        uint8_t *surf = (uint8_t *)calloc((size_t)480 * (size_t)h, 4u);
+        assert(surf != NULL);
+        for (int y = 20; y < h - 20; y++)
+            for (int x = 20; x < 200; x++)
+                surf[((size_t)y * 480u + (size_t)x) * 4u + 3u] = 255u;
+        vals[0] = sl_alpha_shape_hash(surf, 480u * 4u, 480, h);
+        int idx = 1;
+        for (int right = 201; right <= 439; right++) {
+            int x = right - 1;
+            for (int y = 20; y < h - 20; y++)
+                surf[((size_t)y * 480u + (size_t)x) * 4u + 3u] = 255u;
+            vals[idx++] = sl_alpha_shape_hash(surf, 480u * 4u, 480, h);
+        }
+        assert(idx == SWEEP_N);
+        for (int i = 1; i < SWEEP_N; i++)
+            assert(vals[i] != vals[i - 1]);
+        qsort(vals, SWEEP_N, sizeof(vals[0]), cmp_u64);
+        for (int i = 1; i < SWEEP_N; i++)
+            assert(vals[i] != vals[i - 1]);
+        free(surf);
+    }
+
+    /* Same sweep for a moved bottom edge: widths 200..420 step 4, surface
+     * height 480, bottom edge 200..439. */
+    for (int w = 200; w <= 420; w += 4) {
+        uint8_t *surf = (uint8_t *)calloc((size_t)w * 480u, 4u);
+        assert(surf != NULL);
+        for (int y = 20; y < 200; y++)
+            for (int x = 20; x < w - 20; x++)
+                surf[((size_t)y * (size_t)w + (size_t)x) * 4u + 3u] = 255u;
+        vals[0] = sl_alpha_shape_hash(surf, (uint32_t)w * 4u, w, 480);
+        int idx = 1;
+        for (int bottom = 201; bottom <= 439; bottom++) {
+            int y = bottom - 1;
+            for (int x = 20; x < w - 20; x++)
+                surf[((size_t)y * (size_t)w + (size_t)x) * 4u + 3u] = 255u;
+            vals[idx++] = sl_alpha_shape_hash(surf, (uint32_t)w * 4u, w, 480);
+        }
+        assert(idx == SWEEP_N);
+        for (int i = 1; i < SWEEP_N; i++)
+            assert(vals[i] != vals[i - 1]);
+        qsort(vals, SWEEP_N, sizeof(vals[0]), cmp_u64);
+        for (int i = 1; i < SWEEP_N; i++)
+            assert(vals[i] != vals[i - 1]);
+        free(surf);
+    }
+
+    /* Single-pixel alpha changes at every x%16 residue, both adding and
+     * removing an opaque pixel. */
+    uint8_t *surf = (uint8_t *)calloc((size_t)480 * 220u, 4u);
+    assert(surf != NULL);
+    uint64_t empty_hash = sl_alpha_shape_hash(surf, 480u * 4u, 480, 220);
+    for (int r = 0; r < 16; r++) {
+        int x = 64 + r;
+        surf[((size_t)50 * 480u + (size_t)x) * 4u + 3u] = 255u;
+        assert(sl_alpha_shape_hash(surf, 480u * 4u, 480, 220) != empty_hash);
+        surf[((size_t)50 * 480u + (size_t)x) * 4u + 3u] = 0u;
+    }
+    for (int y = 20; y < 200; y++)
+        for (int x = 20; x < 460; x++)
+            surf[((size_t)y * 480u + (size_t)x) * 4u + 3u] = 255u;
+    uint64_t full_hash = sl_alpha_shape_hash(surf, 480u * 4u, 480, 220);
+    for (int r = 0; r < 16; r++) {
+        int x = 80 + r;
+        surf[((size_t)50 * 480u + (size_t)x) * 4u + 3u] = 0u;
+        assert(sl_alpha_shape_hash(surf, 480u * 4u, 480, 220) != full_hash);
+        surf[((size_t)50 * 480u + (size_t)x) * 4u + 3u] = 255u;
+    }
+    free(surf);
+}
+
 /* Regression for ASan heap-buffer-overflow on 25cbede68: a 300x200 window with
  * a 200x100 IOSurface was read with the window dimensions.  The surface alpha
  * must be bounded by its own size and mapped like the content blit. */
@@ -472,6 +574,160 @@ static void test_alpha_shape_visibility_and_large_cache(void) {
     assert(g_alpha_shadow_hits == big_hits + 1u);
     free(layer2);
     free(big);
+}
+
+static void reset_alpha_shadow_cache(void) {
+    for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++)
+        sl_alpha_shadow_entry_clear(&g_alpha_shadow[i]);
+}
+
+static int alpha_cache_has_wid(uint32_t wid) {
+    for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+        if (g_alpha_shadow[i].used && g_alpha_shadow[i].key.shape_id == wid)
+            return 1;
+    }
+    return 0;
+}
+
+static void test_alpha_shape_cache_lifecycle_and_limit(void) {
+    enum { MW = 120, MH = 80, FW = 360, FH = 320 };
+    uint8_t *surf = (uint8_t *)calloc((size_t)MW * MH, 4u);
+    uint32_t *fb = (uint32_t *)malloc((size_t)FW * FH * 4u);
+    assert(surf != NULL && fb != NULL);
+    for (int y = 20; y < 60; y++)
+        for (int x = 20; x < 100; x++)
+            surf[((size_t)y * MW + x) * 4u + 3u] = 255u;
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &p);
+    sl_clip_rect_t dirty = {0, 0, FW, FH};
+    fill_bg(fb, FW, FH);
+
+    /* Closing/unshowing windows releases entries and returns bytes to zero. */
+    reset_alpha_shadow_cache();
+    assert(sl_alpha_shadow_cache_entry_count() == 0);
+    assert(sl_alpha_shadow_cache_bytes() == 0);
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb, FW, FH, FW * 4u, dirty, 80, 80, MW, MH, &p,
+                                     1.0f, 2.0f, surf, MW * 4u, MW, MH, 21u);
+    assert(sl_alpha_shadow_cache_entry_count() == 1);
+    assert(sl_alpha_shadow_cache_bytes() > 0);
+    surf[((size_t)30 * MW + 30) * 4u + 3u] = 0u;
+    fill_bg(fb, FW, FH);
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb, FW, FH, FW * 4u, dirty, 80, 80, MW, MH, &p,
+                                     1.0f, 2.0f, surf, MW * 4u, MW, MH, 22u);
+    assert(sl_alpha_shadow_cache_entry_count() == 2);
+    uint32_t live22[1] = {22u};
+    sl_alpha_shadow_cache_evict_except(live22, 1);
+    assert(sl_alpha_shadow_cache_entry_count() == 1);
+    assert(alpha_cache_has_wid(22u) && !alpha_cache_has_wid(21u));
+    assert(sl_alpha_shadow_cache_bytes() > 0);
+    sl_alpha_shadow_cache_evict_except(NULL, 0);
+    assert(sl_alpha_shadow_cache_entry_count() == 0);
+    assert(sl_alpha_shadow_cache_bytes() == 0);
+
+    /* Changing one window's shape 10 times keeps exactly one entry. */
+    reset_alpha_shadow_cache();
+    for (int iter = 0; iter < 10; iter++) {
+        memset(surf, 0, (size_t)MW * MH * 4u);
+        int right = 50 + iter * 3;
+        for (int y = 20; y < 60; y++)
+            for (int x = 20; x < right; x++)
+                surf[((size_t)y * MW + x) * 4u + 3u] = 255u;
+        fill_bg(fb, FW, FH);
+        sl_draw_window_shadow_alpha_bgra((uint8_t *)fb, FW, FH, FW * 4u, dirty, 80, 80, MW, MH, &p,
+                                         1.0f, 2.0f, surf, MW * 4u, MW, MH, 77u);
+        assert(sl_alpha_shadow_cache_entry_count() == 1);
+        assert(alpha_cache_has_wid(77u));
+    }
+    assert(sl_alpha_shadow_cache_bytes() <= SL_ALPHA_SHADOW_CACHE_LIMIT_BYTES);
+
+    /* Total byte limit with six large windows and oldest-first eviction. */
+    reset_alpha_shadow_cache();
+    const int32_t BW = 1800, BH = 1400;
+    uint8_t *big = (uint8_t *)calloc((size_t)BW * (size_t)BH, 4u);
+    assert(big != NULL);
+    for (int y = 80; y < BH - 80; y++)
+        for (int x = 100; x < BW - 100; x++)
+            big[((size_t)y * BW + x) * 4u + 3u] = 255u;
+    uint64_t big_hash = sl_alpha_shape_hash(big, (uint32_t)BW * 4u, BW, BH);
+    for (uint32_t i = 0; i < 6; i++) {
+        uint32_t *layer = NULL;
+        int32_t ew = 0, eh = 0, ml = 0, mt = 0;
+        assert(sl_render_window_shadow_alpha_layer(BW, BH, &p, 1.0f, 2.0f, big, (uint32_t)BW * 4u,
+                                                   BW, BH, big_hash, 100u + i, &layer, &ew, &eh,
+                                                   &ml, &mt));
+        free(layer);
+        assert(sl_alpha_shadow_cache_bytes() <= SL_ALPHA_SHADOW_CACHE_LIMIT_BYTES);
+        assert(sl_alpha_shadow_cache_entry_count() <= 4);
+        if (i == 2)
+            assert(!alpha_cache_has_wid(100u)); /* oldest evicted */
+    }
+    assert(sl_alpha_shadow_cache_entry_count() < 6);
+    assert(sl_alpha_shadow_cache_bytes() <= SL_ALPHA_SHADOW_CACHE_LIMIT_BYTES);
+    free(big);
+
+    /* An entry in use stays valid even when it alone exceeds the limit. */
+    size_t saved_limit = g_alpha_shadow_limit_bytes;
+    g_alpha_shadow_limit_bytes = 1024u;
+    reset_alpha_shadow_cache();
+    memset(surf, 0, (size_t)MW * MH * 4u);
+    for (int y = 20; y < 60; y++)
+        for (int x = 20; x < 100; x++)
+            surf[((size_t)y * MW + x) * 4u + 3u] = 255u;
+    fill_bg(fb, FW, FH);
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb, FW, FH, FW * 4u, dirty, 80, 80, MW, MH, &p,
+                                     1.0f, 2.0f, surf, MW * 4u, MW, MH, 55u);
+    assert(sl_alpha_shadow_cache_entry_count() == 1);
+    assert(alpha_cache_has_wid(55u));
+    assert(sl_alpha_shadow_cache_bytes() > 1024u);
+    uint32_t *fb_keep = (uint32_t *)malloc((size_t)FW * FH * 4u);
+    assert(fb_keep != NULL);
+    memcpy(fb_keep, fb, (size_t)FW * FH * 4u);
+    fill_bg(fb, FW, FH);
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb, FW, FH, FW * 4u, dirty, 80, 80, MW, MH, &p,
+                                     1.0f, 2.0f, surf, MW * 4u, MW, MH, 55u);
+    assert(memcmp(fb, fb_keep, (size_t)FW * FH * 4u) == 0);
+    assert(sl_alpha_shadow_cache_entry_count() == 1);
+    free(fb_keep);
+    sl_alpha_shadow_cache_evict_except(NULL, 0);
+    assert(sl_alpha_shadow_cache_bytes() == 0);
+    g_alpha_shadow_limit_bytes = saved_limit;
+
+    /* Vulkan transient path retains no full CPU layer copy; the regular
+     * cached path drops its layer on request. */
+    reset_alpha_shadow_cache();
+    uint64_t small_hash = sl_alpha_shape_hash(surf, MW * 4u, MW, MH);
+    uint32_t *transient_layer = NULL;
+    int32_t tew = 0, teh = 0, tml = 0, tmt = 0;
+    assert(sl_render_window_shadow_alpha_layer_transient(MW, MH, &p, 1.0f, 2.0f, surf, MW * 4u, MW,
+                                                         MH, small_hash, 88u, &transient_layer,
+                                                         &tew, &teh, &tml, &tmt));
+    assert(transient_layer != NULL);
+    free(transient_layer);
+    assert(sl_alpha_shadow_cache_entry_count() == 1);
+    size_t base_bytes = sl_alpha_shadow_cache_bytes();
+    sl_alpha_shadow_entry_t *entry88 = NULL;
+    for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
+        if (g_alpha_shadow[i].used && g_alpha_shadow[i].key.shape_id == 88u)
+            entry88 = &g_alpha_shadow[i];
+    }
+    assert(entry88 != NULL);
+    assert(entry88->layer == NULL && entry88->layer_bits == NULL);
+    uint32_t *cached_layer = NULL;
+    int32_t cew = 0, ceh = 0, cml = 0, cmt = 0;
+    assert(sl_render_window_shadow_alpha_layer(MW, MH, &p, 1.0f, 2.0f, surf, MW * 4u, MW, MH,
+                                               small_hash, 88u, &cached_layer, &cew, &ceh, &cml,
+                                               &cmt));
+    free(cached_layer);
+    assert(entry88->layer != NULL);
+    assert(sl_alpha_shadow_cache_bytes() > base_bytes);
+    sl_alpha_shadow_cache_drop_layer(88u, small_hash);
+    assert(entry88->layer == NULL && entry88->layer_bits == NULL);
+    assert(sl_alpha_shadow_cache_bytes() == base_bytes);
+    sl_alpha_shadow_cache_evict_except(NULL, 0);
+    assert(sl_alpha_shadow_cache_bytes() == 0);
+
+    free(fb);
+    free(surf);
 }
 
 static void test_menu_rim_follows_rounded_shape(void) {
@@ -766,8 +1022,10 @@ int main(void) {
     test_gaussian_rounded_rect_corners();
     test_alpha_shape_shadow_and_cache();
     test_alpha_shape_hash_ignores_colors();
+    test_alpha_shape_hash_edge_and_pixel_changes();
     test_alpha_shape_surface_size_and_bounds();
     test_alpha_shape_visibility_and_large_cache();
+    test_alpha_shape_cache_lifecycle_and_limit();
     test_menu_rim_follows_rounded_shape();
     test_bounds_from_resolved_params_and_scale();
     test_shadow_draw_bounds_and_cache_hits();
