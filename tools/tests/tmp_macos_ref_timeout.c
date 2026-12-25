@@ -6,6 +6,9 @@
  */
 /* EDEN-MACOS-REF: */
 
-#include <eden_nonexistent_header_for_ci_proof.h>
+#include <unistd.h>
 
-int main(void) { return 0; }
+int main(void) {
+  sleep(60);
+  return 0;
+}
