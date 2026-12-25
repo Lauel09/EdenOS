@@ -29,6 +29,7 @@
 #include <sys/param.h>
 #include <sys/types.h>
 #include <sys/mman.h>
+#include <eden/HarmonyMetrics.h>
 
 #import <CoreGraphics/CGDirectDisplay.h>
 #import <Onyx2D/O2Surface.h>
@@ -116,8 +117,8 @@ NSString * const NSWindowWillAnimateNotification=@"NSWindowWillAnimateNotificati
 NSString * const NSWindowAnimatingNotification=@"NSWindowAnimatingNotification";
 NSString * const NSWindowDidAnimateNotification=@"NSWindowDidAnimateNotification";
 
-// All measurements in pixel. Keep in sync with WSWindowRecord!!
-const float WSWindowTitleHeight = 32;
+// All measurements in logical points. Keep in sync with HarmonyMetrics.h and SkyLightServer.
+const float WSWindowTitleHeight = HM_CSD_TITLEBAR_HEIGHT_PT;
 const float WSWindowEdgePad = 2;
 
 @interface NSToolbar (NSToolbar_privateForWindow)
@@ -4179,7 +4180,7 @@ void CGNativeBorderFrameWidthsForStyle(unsigned styleMask,CGFloat *top,CGFloat *
             break;
         // FIXME: tool window style?
         default:
-            *top=32;
+            *top = HM_CSD_TITLEBAR_HEIGHT_PT;
             *left=0;
             *bottom=0;
             *right=0;

@@ -408,7 +408,7 @@ static inline int sls_hit_test_window_rect(int32_t px, int32_t py, int32_t wx, i
                 part = WM_PART_CONTENT;
         }
     } else if (!menubar_extra && level == 0 && ww >= WM_MIN_WIN_W && wh >= WM_MIN_WIN_H) {
-        /* Client-side decorated normal app window (NSThemeFrame 32pt titlebar) */
+        /* Client-side decorated normal app window (NSThemeFrame 28pt titlebar) */
         double csd_scale = ssd_scale;
         int edge = hm_pt_to_px(WM_RESIZE_EDGE, csd_scale);
         int corner = hm_pt_to_px(WM_RESIZE_CORNER, csd_scale);
@@ -728,8 +728,8 @@ static inline int ca_ascii_contains_ci(const char *haystack, const char *needle)
     return 0;
 }
 
-/* P2-LIVE-22: Scale Alacritty's client NSThemeFrame 32pt titlebar crop by
- * backing_scale via HarmonyMetrics so @1x crops 32px and @2x crops 64px,
+/* P2-LIVE-22: Scale Alacritty's client NSThemeFrame CSD titlebar crop by
+ * backing_scale via HarmonyMetrics so @1x crops 28px and @2x crops 56px,
  * leaving zero clipped duplicate titlebar and zero bottom clipping (crop_bot=0). */
 static inline void ca_alacritty_surface_crop(int titled, int32_t win_h, const char *title,
                                              float backing_scale, int32_t *out_crop_top,
@@ -739,7 +739,7 @@ static inline void ca_alacritty_surface_crop(int titled, int32_t win_h, const ch
     double sc = hm_clamp_scale((double)(backing_scale >= 1.0f ? backing_scale : 1.0f));
     int32_t min_h = hm_pt_to_px(80.0, sc);
     if (titled && win_h > min_h && ca_ascii_contains_ci(title, "Alacritty")) {
-        top = hm_pt_to_px(32.0, sc);
+        top = hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, sc);
         if (top >= win_h)
             top = 0;
         bot = 0;

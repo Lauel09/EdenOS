@@ -3074,9 +3074,10 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
         draw_window_chrome_bgra(base, (uint32_t)bpr, dirty, win, eff_dark, desk, lut);
 
     /* D. Window backing IOSurface with smooth AA SDF rounded corner clipping.
-     * For Alacritty (whose AppKit NSThemeFrame draws a 32pt client titlebar
-     * inside its IOSurface), crop the top 32pt so only the single crisp
-     * server-side Harmony titlebar is shown without stretching or double chrome. */
+     * For Alacritty (whose AppKit NSThemeFrame draws an HM_CSD_TITLEBAR_HEIGHT_PT
+     * client titlebar inside its IOSurface), crop that top strip so only the
+     * single crisp server-side Harmony titlebar is shown without stretching or
+     * double chrome. */
     struct ca_clip wr = {win->x, win->y, win->x + win->w, win->y + win->h};
     struct ca_clip clip = clip_intersect(dirty, wr);
     if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {

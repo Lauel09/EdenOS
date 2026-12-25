@@ -47,11 +47,25 @@ static void check_csd(const char *label, double scale) {
     for (int i = 0; i < 3; i++)
         EDEN_ASSERT_MSG(seen[i] == (int)(256.0 * scale * scale), "every control pixel checked");
 
-    /* QA-62: toolbar buttons just below the titlebar belong to the app. */
+    /* QA-62: toolbar buttons just below the 28pt titlebar belong to the app. */
+    EDEN_ASSERT_MSG(fabs(HM_CSD_TITLEBAR_HEIGHT_PT - 28.0) < 1e-6,
+                    "CSD titlebar height must be 28pt");
+    EDEN_ASSERT(sls_hit_test_window_rect(wx + ww / 2,
+                                         wy + hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, scale) - 1, wx,
+                                         wy, ww, wh, 0, 0, 0, tb_h, scale, &part) == 1);
+    EDEN_ASSERT_MSG(part == WM_PART_TITLEBAR, "bottom pixel of 28pt titlebar must hit titlebar");
     EDEN_ASSERT(sls_hit_test_window_rect(wx + ww / 2,
                                          wy + hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, scale), wx, wy,
                                          ww, wh, 0, 0, 0, tb_h, scale, &part) == 1);
     EDEN_ASSERT_MSG(part == WM_PART_CONTENT, "below the titlebar must hit content");
+
+    /* Resize border & bottom-right corner hit-testing at 1x and 2x. */
+    EDEN_ASSERT(sls_hit_test_window_rect(wx + ww / 2, wy + 1, wx, wy, ww, wh, 0, 0, 0, tb_h, scale,
+                                         &part) == 1);
+    EDEN_ASSERT_MSG(part == WM_PART_RESIZE_T, "top edge must hit WM_PART_RESIZE_T");
+    EDEN_ASSERT(sls_hit_test_window_rect(wx + ww - 2, wy + wh - 2, wx, wy, ww, wh, 0, 0, 0, tb_h,
+                                         scale, &part) == 1);
+    EDEN_ASSERT_MSG(part == WM_PART_RESIZE_BR, "bottom-right corner must hit WM_PART_RESIZE_BR");
     printf("CHECK %s: ok (scale=%.1f)\n", label, scale);
 }
 
