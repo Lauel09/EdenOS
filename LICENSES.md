@@ -58,7 +58,8 @@ original names and attribution.
   file's comment syntax ([CONTRIBUTING.md](CONTRIBUTING.md), "File
   header"). Files edited inside Apple, FreeBSD or
   other imported code keep their original license; never add MPL there.
-- Outside contributions carry a DCO sign-off (`git commit -s`).
+- Outside contributions carry a sign-off (`git commit -s`) and are made
+  under the [contributor terms](CONTRIBUTOR-TERMS.md).
 - Rebranding checklist: change product-name strings, installer/volume
   names, and logos freely; do **not** rename Apple-compatibility paths
   (`/System/Library/…`, install names, Mach-O identifiers) — those are
