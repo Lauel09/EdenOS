@@ -8,7 +8,8 @@
 #ifndef EDEN_HARMONY_SHELL_UI_H
 #define EDEN_HARMONY_SHELL_UI_H
 
-#include <HarmonyShellUI/HSUITheme.h>
 #include <HarmonyShellUI/HSUICanvas.h>
+#include <HarmonyShellUI/HSUISurfaceWindow.h>
+#include <HarmonyShellUI/HSUITheme.h>
 
 #endif /* EDEN_HARMONY_SHELL_UI_H */

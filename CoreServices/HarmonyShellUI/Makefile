@@ -22,11 +22,13 @@ HSUI_LIB     := $(HSUI_OBJ_DIR)/libHarmonyShellUI.a
 HSUI_HEADERS := \
 	HarmonyShellUI.h \
 	HSUITheme.h \
-	HSUICanvas.h
+	HSUICanvas.h \
+	HSUISurfaceWindow.h
 
 HSUI_SRCS := \
 	HSUITheme.m \
-	HSUICanvas.m
+	HSUICanvas.m \
+	HSUISurfaceWindow.m
 
 HSUI_OBJS := $(patsubst %.m,$(HSUI_OBJ_DIR)/%.o,$(HSUI_SRCS))
 
@@ -55,6 +57,9 @@ $(HSUI_OBJ_DIR):
 	@mkdir -p $(HSUI_OBJ_DIR)
 
 $(HSUI_OBJ_DIR)/HSUICanvas.o: HSUICanvas.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
+	$(EDEN_CC) $(HSUI_CFLAGS) -fno-objc-arc -c $< -o $@
+
+$(HSUI_OBJ_DIR)/HSUISurfaceWindow.o: HSUISurfaceWindow.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
 	$(EDEN_CC) $(HSUI_CFLAGS) -fno-objc-arc -c $< -o $@
 
 $(HSUI_OBJ_DIR)/%.o: %.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
