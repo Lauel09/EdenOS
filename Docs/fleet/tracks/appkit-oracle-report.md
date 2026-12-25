@@ -1022,3 +1022,64 @@ build, SHA-256 image match, guest probes, `verify-bin.sh`, crash-report count). 
 
 Remaining test files in the reference reimplementation are 200+ classes; groups are ported
 incrementally as their gates and missing AppKit semantics land.
+
+## Control-gallery parity harness and first control metrics (slices 12 and 11, commit `199ae9bb5`)
+
+- `tools/tests/apitests/appkit/appkit_control_gallery_test.m` draws one offscreen
+  320x252 titled window (320x220 content: push/default/disabled buttons, checkbox,
+  radio, switch, slider, segmented control, pop-up, text field, search field,
+  progress bar; 32 pt title bar) at Aqua appearance. It prints 25 measured control
+  metrics, region rectangles and a run-length RGBA scene. Host measurements:
+  titlebar 32; push 66x24; checkbox 61x16; radio 57x16; switch intrinsic 54x24;
+  slider cell 30x16; segmented 147.5x24; text field 43x24; search 78x24; pop-up
+  80x24; progress fitting 0x20; table row 24/header 28.
+- `tools/tests/apitests/appkit/control_gallery_diff.py` compares numeric metrics
+  exactly by default or within `--metric-tolerance`, and compares the scene per
+  RGBA channel: differing pixels, worst channel, first differing pixel and per
+  region differing pixels, worst channel delta and mean. Optional
+  `--max-worst-channel` and `--max-diff-pixels` thresholds gate pixels.
+- `tools/tests/HB-APPKIT-2-control-gallery-gate.sh` is registered as tier0 host
+  and tier1 arm64 `APPKIT-2-control-gallery`, follows the private sysroot/SDK
+  build + SHA-256 image match + `verify-bin.sh` + crash-count pattern, and uses a
+  1.0 pt metric tolerance for the measured width deltas caused by Inter vs SF
+  text metrics.
+
+### First Slice 11 metrics landed
+
+- `NSThemeFrame.m`: title bar title is left-aligned after the zoom control at the
+  host position (`NSMaxX(zoomControl)+8`, 16 pt right inset, 16 pt height); kept
+  Harmony typography, colors and geometric window controls and the shared
+  `include/eden/HarmonyMetrics.h` unchanged.
+- `NSButtonCell.m`: checkbox/radio cell width is icon + 6 pt + title; bordered
+  push buttons use 24/20/16 pt heights and measured width padding.
+- `NSPopUpButtonCell.m`: pop-up cell is title width + 45 pt (pulls-down +2) and
+  24/20/16 pt height for regular/small/mini.
+- `NSSliderCell.m`: cell size is 30x16.
+- `NSSegmentedCell.m`: cell width is measured per-segment label width + padding +
+  1 pt between segments; heights 24/20/16.
+- `NSTextFieldCell.m`: bezeled field cell is title width + 12 pt at 24 pt height.
+- `NSSearchFieldCell.m`: measured search cell width (text + 52 pt regular, 41/40
+  small/mini; 94 pt empty regular) and 24/20/16 pt heights.
+- `NSProgressIndicator.m`: intrinsic width `NSViewNoIntrinsicMetric` / height
+  20 pt (regular) or 12 pt (small/mini), 16x16 spinning; fitting size 0xheight.
+- `NSSwitch.m`: intrinsic 54x24 and track drawn at the full measured bounds.
+- `NSTableView.m` / `NSTableHeaderCell.m`: default row height 24, header 28.
+
+### Evidence
+
+- Baseline arm64 log `../build/evidence/slice-12-baseline-arm64.log`:
+  `CONTROL-GALLERY-DIFF FAILS=20`; 36,320 of 80,640 pixels differed (worst
+  R=255), titlebar mean 18.360, segmented 4,300/4,320, text field 3,068/3,072.
+- Host log `../build/evidence/slice-12-host.log`: host self-diff and metric
+  mismatch negative case PASS.
+- Arm64 log `../build/evidence/slice-12-arm64.log`:
+  `APPKIT-2-CONTROL-GALLERY-GATE-ALL-PASS`, guest `FAILS=0`, `diag_reports=0`,
+  image AppKit SHA-256 `dae42ea6e53e5c819b912d4ea9977fe42dbcd4695fe67268c1a15f73f0eadc7a`,
+  0 metric failures (largest remaining width delta 0.631 pt; segmented 147.5
+  exact), 36,243 differing pixels (worst R=255), titlebar mean 17.443.
+- `verify-code.sh` ALL PASS (11 production files, 0 advisory), log
+  `../build/evidence/slice-12-verify-code.log`; `check-format.sh --staged` PASS;
+  `sh -n` PASS; shared sysroot AppKit SHA-256 unchanged
+  `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`;
+  desktop `HB-GUI-interact-gate.sh --arch arm64 --build-only` PASS, log
+  `../build/evidence/slice-12-gui-build-only-arm64.log`.
