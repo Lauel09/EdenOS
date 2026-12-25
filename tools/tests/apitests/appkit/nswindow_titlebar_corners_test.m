@@ -93,52 +93,26 @@ static void read_bgra_pixel(const uint8_t *buf, NSInteger pw, NSInteger x, NSInt
     *a = av;
 }
 
-static void inspect_theme_frame_backing(NSWindow *win, const char *mode, int expect_rounded) {
-    NSView *themeView = [[win contentView] superview];
-    if (themeView == nil) {
-        emit_check("backing_corners", 0, "themeView==nil");
-        return;
+// Non-zero opaque sentinel (BGRA = 0xFF, 0x10, 0xFF, 0xFF -> vivid magenta) used
+// to pre-fill offscreen backing bitmaps so a missing O2ContextClearRect leaves
+// opaque sentinel pixels in the outer corners and a broken draw leaves sentinel
+// pixels in the titlebar interior.
+static void prefill_bgra_sentinel(uint8_t *buf, NSInteger pw, NSInteger ph) {
+    size_t count = (size_t)pw * (size_t)ph;
+    for (size_t i = 0; i < count; i++) {
+        buf[i * 4u + 0u] = 0xFFu; // B
+        buf[i * 4u + 1u] = 0x10u; // G
+        buf[i * 4u + 2u] = 0xFFu; // R
+        buf[i * 4u + 3u] = 0xFFu; // A
     }
+}
 
-    NSRect bounds = [themeView bounds];
-    NSInteger pw = (NSInteger)llround(bounds.size.width);
-    NSInteger ph = (NSInteger)llround(bounds.size.height);
-    if (pw < 32 || ph < 32) {
-        emit_check("backing_corners", 0, "bounds_too_small");
-        return;
-    }
+static int pixel_is_sentinel_replaced(int r, int g, int b) {
+    return (abs(r - 255) + abs(g - 16) + abs(b - 255)) > 30;
+}
 
-    uint8_t *buf = (uint8_t *)calloc((size_t)pw * (size_t)ph, 4u);
-    if (buf == NULL) {
-        emit_check("backing_corners", 0, "bitmap_alloc_failed");
-        return;
-    }
-
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef cgCtx = CGBitmapContextCreate(buf, (size_t)pw, (size_t)ph, 8, (size_t)pw * 4u, cs,
-                                               (uint32_t)kCGBitmapByteOrder32Little |
-                                                   (uint32_t)kCGImageAlphaPremultipliedFirst);
-    CGColorSpaceRelease(cs);
-    if (cgCtx == NULL) {
-        free(buf);
-        emit_check("backing_corners", 0, "cg_context_failed");
-        return;
-    }
-
-    NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithGraphicsPort:cgCtx flipped:NO];
-    if (gc == nil) {
-        CGContextRelease(cgCtx);
-        free(buf);
-        emit_check("backing_corners", 0, "graphicsContext_nil");
-        return;
-    }
-
-    [NSGraphicsContext saveGraphicsState];
-    [NSGraphicsContext setCurrentContext:gc];
-    [themeView displayRectIgnoringOpacity:bounds inContext:gc];
-    [gc flushGraphics];
-    [NSGraphicsContext restoreGraphicsState];
-
+static int evaluate_backing_pixels(const uint8_t *buf, NSInteger pw, const char *mode,
+                                   int expect_rounded, const char *check_name) {
     // Row 0 of a CGBitmapContext buffer is the visual top edge (y = ph - 1 in AppKit coords).
     int tlR = 0, tlG = 0, tlB = 0, tlA = 0;
     int trR = 0, trG = 0, trB = 0, trA = 0;
@@ -151,25 +125,123 @@ static void inspect_theme_frame_backing(NSWindow *win, const char *mode, int exp
            tlB, tlA, trR, trG, trB, trA, midR, midG, midB, midA);
     fflush(stdout);
 
-    char detail[192];
+    int midDrawn = (midA >= 240) && pixel_is_sentinel_replaced(midR, midG, midB);
+    char detail[224];
     if (expect_rounded) {
-        int ok = (tlA <= 16) && (trA <= 16) && (midA >= 240);
-        snprintf(detail, sizeof(detail), "tl_a=%d tr_a=%d mid_a=%d", tlA, trA, midA);
-        emit_check("backing_corners_transparent", ok, detail);
+        int ok = (tlA <= 16) && (trA <= 16) && midDrawn;
+        snprintf(detail, sizeof(detail), "tl_a=%d tr_a=%d mid=%d,%d,%d,%d mid_drawn=%d", tlA, trA,
+                 midR, midG, midB, midA, midDrawn);
+        emit_check(check_name, ok, detail);
+        return ok;
     } else {
         int tlMax = (tlR > tlG ? (tlR > tlB ? tlR : tlB) : (tlG > tlB ? tlG : tlB));
         int trMax = (trR > trG ? (trR > trB ? trR : trB) : (trG > trB ? trG : trB));
         int tlDiff = (abs(tlR - midR) + abs(tlG - midG) + abs(tlB - midB)) / 3;
         int trDiff = (abs(trR - midR) + abs(trG - midG) + abs(trB - midB)) / 3;
-        int ok = (tlA >= 240) && (trA >= 240) && (tlMax > 20) && (trMax > 20) && (tlDiff <= 28) &&
+        int tlDrawn = (tlA >= 240) && pixel_is_sentinel_replaced(tlR, tlG, tlB);
+        int trDrawn = (trA >= 240) && pixel_is_sentinel_replaced(trR, trG, trB);
+        int ok = tlDrawn && trDrawn && midDrawn && (tlMax > 20) && (trMax > 20) && (tlDiff <= 28) &&
                  (trDiff <= 28);
-        snprintf(detail, sizeof(detail), "tl=%d,%d,%d,%d tr=%d,%d,%d,%d mid=%d,%d,%d,%d diff=%d/%d",
-                 tlR, tlG, tlB, tlA, trR, trG, trB, trA, midR, midG, midB, midA, tlDiff, trDiff);
-        emit_check("backing_corners_square_nonblack", ok, detail);
+        snprintf(detail, sizeof(detail),
+                 "tl=%d,%d,%d,%d tr=%d,%d,%d,%d mid=%d,%d,%d,%d diff=%d/%d drawn=%d/%d/%d", tlR,
+                 tlG, tlB, tlA, trR, trG, trB, trA, midR, midG, midB, midA, tlDiff, trDiff, tlDrawn,
+                 trDrawn, midDrawn);
+        emit_check(check_name, ok, detail);
+        return ok;
+    }
+}
+
+typedef struct {
+    uint8_t *buf;
+    NSInteger pw;
+    NSInteger ph;
+    CGContextRef cgCtx;
+    NSGraphicsContext *gc;
+} BackingProbeCanvas;
+
+static int backing_canvas_init(BackingProbeCanvas *c, NSWindow *win, const char *err_check) {
+    memset(c, 0, sizeof(*c));
+    NSView *themeView = [[win contentView] superview];
+    if (themeView == nil) {
+        emit_check(err_check, 0, "themeView==nil");
+        return 0;
     }
 
-    CGContextRelease(cgCtx);
-    free(buf);
+    NSRect bounds = [themeView bounds];
+    NSInteger pw = (NSInteger)llround(bounds.size.width);
+    NSInteger ph = (NSInteger)llround(bounds.size.height);
+    if (pw < 32 || ph < 32) {
+        emit_check(err_check, 0, "bounds_too_small");
+        return 0;
+    }
+
+    uint8_t *buf = (uint8_t *)calloc((size_t)pw * (size_t)ph, 4u);
+    if (buf == NULL) {
+        emit_check(err_check, 0, "bitmap_alloc_failed");
+        return 0;
+    }
+    prefill_bgra_sentinel(buf, pw, ph);
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cgCtx = CGBitmapContextCreate(buf, (size_t)pw, (size_t)ph, 8, (size_t)pw * 4u, cs,
+                                               (uint32_t)kCGBitmapByteOrder32Little |
+                                                   (uint32_t)kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(cs);
+    if (cgCtx == NULL) {
+        free(buf);
+        emit_check(err_check, 0, "cg_context_failed");
+        return 0;
+    }
+
+    NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithGraphicsPort:cgCtx flipped:NO];
+    if (gc == nil) {
+        CGContextRelease(cgCtx);
+        free(buf);
+        emit_check(err_check, 0, "graphicsContext_nil");
+        return 0;
+    }
+
+    c->buf = buf;
+    c->pw = pw;
+    c->ph = ph;
+    c->cgCtx = cgCtx;
+    c->gc = gc;
+    return 1;
+}
+
+static void backing_canvas_render(BackingProbeCanvas *c, NSWindow *win) {
+    NSView *themeView = [[win contentView] superview];
+    if (themeView == nil || c->gc == nil) {
+        return;
+    }
+    NSRect bounds = [themeView bounds];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:c->gc];
+    [themeView displayRectIgnoringOpacity:bounds inContext:c->gc];
+    [c->gc flushGraphics];
+    [NSGraphicsContext restoreGraphicsState];
+}
+
+static void backing_canvas_destroy(BackingProbeCanvas *c) {
+    if (c->cgCtx != NULL) {
+        CGContextRelease(c->cgCtx);
+        c->cgCtx = NULL;
+    }
+    free(c->buf);
+    c->buf = NULL;
+    c->gc = nil;
+}
+
+static void inspect_theme_frame_backing(NSWindow *win, const char *mode, int expect_rounded) {
+    BackingProbeCanvas canvas;
+    if (!backing_canvas_init(&canvas, win, "backing_corners")) {
+        return;
+    }
+    backing_canvas_render(&canvas, win);
+    evaluate_backing_pixels(canvas.buf, canvas.pw, mode, expect_rounded,
+                            expect_rounded ? "backing_corners_transparent"
+                                           : "backing_corners_square_nonblack");
+    backing_canvas_destroy(&canvas);
 }
 
 int main(int argc, const char *argv[]) {
@@ -195,8 +267,13 @@ int main(int argc, const char *argv[]) {
 
     int is_status_panel = (strcmp(mode, "status-panel") == 0);
     int is_full_display = (strcmp(mode, "full-display") == 0);
-    if (!is_status_panel && !is_full_display && strcmp(mode, "normal") != 0) {
-        fprintf(stderr, "Unknown --mode: %s (expected normal|status-panel|full-display)\n", mode);
+    int is_square_to_rounded = (strcmp(mode, "square-to-rounded") == 0);
+    if (!is_status_panel && !is_full_display && !is_square_to_rounded &&
+        strcmp(mode, "normal") != 0) {
+        fprintf(
+            stderr,
+            "Unknown --mode: %s (expected normal|status-panel|full-display|square-to-rounded)\n",
+            mode);
         return 2;
     }
 
@@ -233,6 +310,9 @@ int main(int argc, const char *argv[]) {
                                                         backing:NSBackingStoreBuffered
                                                           defer:NO];
             w.allowFullDisplayFrame = is_full_display ? YES : NO;
+            if (is_square_to_rounded) {
+                [w setLevel:NSStatusWindowLevel];
+            }
             win = w;
         }
 
@@ -273,6 +353,61 @@ int main(int argc, const char *argv[]) {
                        lvl_detail);
         }
 
+        if (is_square_to_rounded) {
+            NSInteger initLevel = created_ok ? [win level] : 0;
+            char init_detail[64];
+            snprintf(init_detail, sizeof(init_detail), "level=%ld want=%ld", (long)initLevel,
+                     (long)NSStatusWindowLevel);
+            emit_check("transition_initial_level_status",
+                       created_ok && initLevel == NSStatusWindowLevel, init_detail);
+
+            BackingProbeCanvas transCanvas;
+            int transCanvasReady = 0;
+            if (created_ok && check_backing) {
+                transCanvasReady =
+                    backing_canvas_init(&transCanvas, win, "transition_before_square_nonblack");
+                if (transCanvasReady) {
+                    backing_canvas_render(&transCanvas, win);
+                    evaluate_backing_pixels(transCanvas.buf, transCanvas.pw,
+                                            "square-to-rounded-before", 0,
+                                            "transition_before_square_nonblack");
+                }
+            }
+
+            if (created_ok) {
+                // Transition the SAME window (reusing its backing store) from square
+                // NSStatusWindowLevel to rounded NSNormalWindowLevel.
+                [win setLevel:NSNormalWindowLevel];
+                [win display];
+                NSDate *transEnd = [NSDate dateWithTimeIntervalSinceNow:0.25];
+                while (!g_stop && [transEnd timeIntervalSinceNow] > 0.0) {
+                    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+                }
+            }
+
+            NSInteger finalLevel = created_ok ? [win level] : -1;
+            char final_detail[64];
+            snprintf(final_detail, sizeof(final_detail), "level=%ld want=%ld", (long)finalLevel,
+                     (long)NSNormalWindowLevel);
+            emit_check("transition_final_level_normal",
+                       created_ok && finalLevel == NSNormalWindowLevel, final_detail);
+
+            if (created_ok && check_backing) {
+                if (transCanvasReady) {
+                    // Render into the SAME buffer that already holds opaque square corners
+                    // from the NSStatusWindowLevel draw (no clear/realloc in between).
+                    backing_canvas_render(&transCanvas, win);
+                    evaluate_backing_pixels(transCanvas.buf, transCanvas.pw,
+                                            "square-to-rounded-after", 1,
+                                            "transition_after_rounded_transparent");
+                    backing_canvas_destroy(&transCanvas);
+                } else {
+                    emit_check("transition_after_rounded_transparent", 0, "canvas_init_failed");
+                }
+            }
+        }
+
         NSRect gotFrame = created_ok ? [win frame] : NSZeroRect;
         int frame_ok = created_ok && (fabs(gotFrame.size.width - reqFrame.size.width) <= 2.0) &&
                        (fabs(gotFrame.size.height - reqFrame.size.height) <= 2.0) &&
@@ -285,7 +420,7 @@ int main(int argc, const char *argv[]) {
                  reqFrame.origin.y, reqFrame.size.width, reqFrame.size.height);
         emit_check("frame_matches_request", frame_ok, frame_detail);
 
-        if (created_ok && check_backing) {
+        if (created_ok && check_backing && !is_square_to_rounded) {
             inspect_theme_frame_backing(win, mode, (!is_status_panel && !is_full_display));
         }
 
