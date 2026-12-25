@@ -192,6 +192,14 @@ static NSArray *textFieldsInView(NSView *view) {
     return result;
 }
 
+static NSRange slice11FieldEditorSelection(NSTextField *field) {
+    id responder = [[field window] firstResponder];
+    if ([responder isKindOfClass:[NSTextView class]] &&
+        [[(NSTextView *)responder string] isEqualToString:[field stringValue]])
+        return [(NSTextView *)responder selectedRange];
+    return NSMakeRange(NSNotFound, 0);
+}
+
 static NSAlert *slice11Alert(NSArray *titles) {
     NSAlert *alert = [[NSAlert alloc] init];
     [alert setMessageText:@"Short"];
@@ -1324,6 +1332,251 @@ int main(void) {
         check("popover_field_typing_and_cursor", pvTypeOK);
         check("popover_field_cmd_shortcut", pvCmdOK);
         check("popover_field_escape_closes", pvEscapeOK);
+
+        /* Review round 3: key focus follows last-focused field/window, not the
+         * most recently shown popover. Host model: ApplicationDefined stays open
+         * while parent/second fields take keys; Semitransient closes on the
+         * parent-field click, then reopens for popover/second-window checks. */
+        {
+            NSPopoverBehavior focusBehaviors[2] = {NSPopoverBehaviorApplicationDefined,
+                                                   NSPopoverBehaviorSemitransient};
+            const char *focusNames[2] = {"appdefined", "semitransient"};
+            for (int bi = 0; bi < 2; bi++) {
+                NSWindow *fp = slice11Window(180 + bi * 20, 180, 460, 340);
+                [fp orderFront:nil];
+                [fp makeKeyAndOrderFront:nil];
+                NSTextField *fpField =
+                    [[NSTextField alloc] initWithFrame:NSMakeRect(20, 30, 150, 24)];
+                [[fp contentView] addSubview:fpField];
+                NSView *fa = [[NSView alloc] initWithFrame:NSMakeRect(150, 70, 60, 24)];
+                [[fp contentView] addSubview:fa];
+                NSWindow *second = slice11Window(760, 180, 360, 240);
+                [second orderFront:nil];
+                NSTextField *secondField =
+                    [[NSTextField alloc] initWithFrame:NSMakeRect(40, 30, 150, 24)];
+                [[second contentView] addSubview:secondField];
+                NSViewController *fvc = [[NSViewController alloc] init];
+                NSView *fcontent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 160)];
+                NSTextField *popField =
+                    [[NSTextField alloc] initWithFrame:NSMakeRect(30, 50, 150, 24)];
+                [fcontent addSubview:popField];
+                [fvc setView:fcontent];
+                NSPopover *fpop = [[NSPopover alloc] init];
+                [fpop setContentViewController:fvc];
+                [fpop setContentSize:NSMakeSize(240, 160)];
+                [fpop setBehavior:focusBehaviors[bi]];
+                [fpop setAnimates:NO];
+                [fpop showRelativeToRect:[fa bounds] ofView:fa preferredEdge:NSMaxYEdge];
+                slice11SettleEvents();
+                NSWindow *fPopup = [fcontent window];
+
+                slice11ClickWindow(fp, [fpField convertPoint:NSMakePoint(60, 12) toView:nil]);
+                slice11SendKey(fp, @"b", 11, 0);
+                BOOL parentGotB = [[fpField stringValue] isEqualToString:@"b"];
+                BOOL parentKey = ([NSApp keyWindow] == fp);
+                BOOL appDefined = (focusBehaviors[bi] == NSPopoverBehaviorApplicationDefined);
+                BOOL parentState = appDefined
+                                       ? ([fpop isShown] && fPopup != nil && [fPopup isKeyWindow])
+                                       : (![fpop isShown]);
+                char name[128];
+                snprintf(name, sizeof(name), "popover_%s_parent_field_keeps_key", focusNames[bi]);
+                check(name, parentGotB && parentKey && parentState);
+
+                if (![fpop isShown]) {
+                    [fpop showRelativeToRect:[fa bounds] ofView:fa preferredEdge:NSMaxYEdge];
+                    slice11SettleEvents();
+                    fPopup = [fcontent window];
+                }
+                slice11ClickWindow(fPopup, [popField convertPoint:NSMakePoint(75, 12) toView:nil]);
+                slice11SendKey(fp, @"c", 8, 0);
+                BOOL popGotC = [[popField stringValue] isEqualToString:@"c"];
+                BOOL popupFocused = [fpop isShown] && fPopup != nil && [fPopup isKeyWindow] &&
+                                    [NSApp keyWindow] == fp;
+                snprintf(name, sizeof(name), "popover_%s_popover_field_typing", focusNames[bi]);
+                check(name, popGotC && popupFocused);
+
+                slice11ClickWindow(second, [secondField convertPoint:NSMakePoint(60, 12)
+                                                              toView:nil]);
+                slice11SendKey(second, @"d", 2, 0);
+                BOOL secondGotD = [[secondField stringValue] isEqualToString:@"d"];
+                BOOL secondFocused = ([NSApp keyWindow] == second) && [fpop isShown] &&
+                                     fPopup != nil && ![fPopup isKeyWindow];
+                snprintf(name, sizeof(name), "popover_%s_second_window_typing", focusNames[bi]);
+                check(name, secondGotD && secondFocused);
+
+                if ([fpop isShown])
+                    [fpop close];
+                [second close];
+                [fp close];
+            }
+        }
+
+        /* Review round 3: nested popovers route to the most recently focused
+         * surface, and unrelated key windows clear popover isKeyWindow. */
+        {
+            NSWindow *np = slice11Window(190, 190, 460, 340);
+            [np orderFront:nil];
+            [np makeKeyAndOrderFront:nil];
+            NSTextField *npField = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 30, 150, 24)];
+            [[np contentView] addSubview:npField];
+            NSView *na = [[NSView alloc] initWithFrame:NSMakeRect(150, 70, 60, 24)];
+            [[np contentView] addSubview:na];
+            NSWindow *nsecond = slice11Window(780, 190, 360, 240);
+            [nsecond orderFront:nil];
+            NSTextField *nsecondField =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(40, 30, 150, 24)];
+            [[nsecond contentView] addSubview:nsecondField];
+
+            NSViewController *ovc = [[NSViewController alloc] init];
+            NSView *ocontent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 420, 300)];
+            NSTextField *oField = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 250, 180, 24)];
+            [ocontent addSubview:oField];
+            NSView *ia = [[NSView alloc] initWithFrame:NSMakeRect(340, 30, 40, 20)];
+            [ocontent addSubview:ia];
+            [ovc setView:ocontent];
+            NSViewController *ivc = [[NSViewController alloc] init];
+            NSView *icontent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 160)];
+            NSTextField *iField = [[NSTextField alloc] initWithFrame:NSMakeRect(30, 50, 150, 24)];
+            [icontent addSubview:iField];
+            [ivc setView:icontent];
+            NSPopover *opop = [[NSPopover alloc] init];
+            NSPopover *ipop = [[NSPopover alloc] init];
+            [opop setContentViewController:ovc];
+            [opop setContentSize:NSMakeSize(420, 300)];
+            [opop setBehavior:NSPopoverBehaviorApplicationDefined];
+            [opop setAnimates:NO];
+            [ipop setContentViewController:ivc];
+            [ipop setContentSize:NSMakeSize(240, 160)];
+            [ipop setBehavior:NSPopoverBehaviorApplicationDefined];
+            [ipop setAnimates:NO];
+            [opop showRelativeToRect:[na bounds] ofView:na preferredEdge:NSMaxYEdge];
+            [ipop showRelativeToRect:[ia bounds] ofView:ia preferredEdge:NSMaxYEdge];
+            slice11SettleEvents();
+            NSWindow *oPopup = [ocontent window];
+            NSWindow *iPopup = [icontent window];
+
+            slice11ClickWindow(np, [npField convertPoint:NSMakePoint(60, 12) toView:nil]);
+            slice11SendKey(np, @"p", 35, 0);
+            BOOL parentP = [[npField stringValue] isEqualToString:@"p"];
+
+            slice11ClickWindow(iPopup, [iField convertPoint:NSMakePoint(75, 12) toView:nil]);
+            slice11SendKey(np, @"i", 34, 0);
+            BOOL innerI = [[iField stringValue] isEqualToString:@"i"];
+
+            slice11ClickWindow(oPopup, [oField convertPoint:NSMakePoint(90, 12) toView:nil]);
+            slice11SendKey(np, @"o", 31, 0);
+            BOOL outerO = [[oField stringValue] isEqualToString:@"o"] &&
+                          [[iField stringValue] isEqualToString:@"i"];
+
+            BOOL nestedKeyState = parentP && innerI && outerO && [opop isShown] && [ipop isShown] &&
+                                  [oPopup isKeyWindow] && [iPopup isKeyWindow] &&
+                                  [NSApp keyWindow] == np;
+            check("popover_nested_focus_routing", nestedKeyState);
+
+            slice11ClickWindow(nsecond, [nsecondField convertPoint:NSMakePoint(60, 12) toView:nil]);
+            slice11SendKey(nsecond, @"s", 1, 0);
+            BOOL nestedSecond = [[nsecondField stringValue] isEqualToString:@"s"] &&
+                                [NSApp keyWindow] == nsecond && [opop isShown] && [ipop isShown] &&
+                                ![oPopup isKeyWindow] && ![iPopup isKeyWindow];
+            check("popover_nested_second_window", nestedSecond);
+
+            if ([ipop isShown])
+                [ipop close];
+            if ([opop isShown])
+                [opop close];
+            [nsecond close];
+            [np close];
+        }
+
+        /* Review round 3: Cmd+A shortcuts and nil-target Select All follow the
+         * same last-focused-window rule as raw key events. */
+        {
+            NSWindow *kp = slice11Window(200, 200, 460, 340);
+            [kp orderFront:nil];
+            [kp makeKeyAndOrderFront:nil];
+            NSTextField *kpField = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 30, 150, 24)];
+            [kpField setStringValue:@"parent"];
+            [[kp contentView] addSubview:kpField];
+            NSView *ka = [[NSView alloc] initWithFrame:NSMakeRect(150, 70, 60, 24)];
+            [[kp contentView] addSubview:ka];
+            NSWindow *ksecond = slice11Window(800, 200, 360, 240);
+            [ksecond orderFront:nil];
+            NSTextField *ksecondField =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(40, 30, 150, 24)];
+            [ksecondField setStringValue:@"second"];
+            [[ksecond contentView] addSubview:ksecondField];
+            NSViewController *kvc = [[NSViewController alloc] init];
+            NSView *kcontent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 160)];
+            NSTextField *kpopField =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(30, 50, 150, 24)];
+            [kpopField setStringValue:@"popover"];
+            [kcontent addSubview:kpopField];
+            [kvc setView:kcontent];
+            NSPopover *kpop = [[NSPopover alloc] init];
+            [kpop setContentViewController:kvc];
+            [kpop setContentSize:NSMakeSize(240, 160)];
+            [kpop setBehavior:NSPopoverBehaviorApplicationDefined];
+            [kpop setAnimates:NO];
+            [kpop showRelativeToRect:[ka bounds] ofView:ka preferredEdge:NSMaxYEdge];
+            slice11SettleEvents();
+            NSWindow *kPopup = [kcontent window];
+
+            NSMenu *oldMainMenu = [NSApp mainMenu];
+            NSMenu *kMenu = [[NSMenu alloc] init];
+            NSMenuItem *kEditItem = [[NSMenuItem alloc] initWithTitle:@"Edit"
+                                                               action:nil
+                                                        keyEquivalent:@""];
+            NSMenu *kEditMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+            [kEditMenu addItemWithTitle:@"Select All"
+                                 action:@selector(selectAll:)
+                          keyEquivalent:@"a"];
+            [kEditItem setSubmenu:kEditMenu];
+            [kMenu addItem:kEditItem];
+            [NSApp setMainMenu:kMenu];
+
+            /* Parent field focused last: Cmd+A and nil-target action both act there. */
+            slice11ClickWindow(kp, [kpField convertPoint:NSMakePoint(60, 12) toView:nil]);
+            NSRange pNilBefore = slice11FieldEditorSelection(kpField);
+            BOOL pNilSetup = (pNilBefore.location != NSNotFound);
+            [NSApp sendAction:@selector(selectAll:) to:nil from:nil];
+            NSRange pNil = slice11FieldEditorSelection(kpField);
+            check("popover_action_parent_focus",
+                  pNilSetup && pNil.location == 0 && pNil.length == 6 && [kpop isShown]);
+            slice11SendKey(kp, @"a", 0, NSCommandKeyMask);
+            NSRange pCmd = slice11FieldEditorSelection(kpField);
+            check("popover_shortcut_parent_focus",
+                  pCmd.location == 0 && pCmd.length == 6 && [kpop isShown]);
+
+            /* Popover field focused last. */
+            slice11ClickWindow(kPopup, [kpopField convertPoint:NSMakePoint(75, 12) toView:nil]);
+            [NSApp sendAction:@selector(selectAll:) to:nil from:nil];
+            NSRange popNil = slice11FieldEditorSelection(kpopField);
+            check("popover_action_popover_focus",
+                  popNil.location == 0 && popNil.length == 7 && [kpop isShown]);
+            slice11SendKey(kp, @"a", 0, NSCommandKeyMask);
+            NSRange popCmd = slice11FieldEditorSelection(kpopField);
+            check("popover_shortcut_popover_focus",
+                  popCmd.location == 0 && popCmd.length == 7 && [kpop isShown]);
+
+            /* Second window focused last: both routes leave the popover. */
+            slice11ClickWindow(ksecond, [ksecondField convertPoint:NSMakePoint(60, 12) toView:nil]);
+            [NSApp sendAction:@selector(selectAll:) to:nil from:nil];
+            NSRange sNil = slice11FieldEditorSelection(ksecondField);
+            check("popover_action_second_window_focus", sNil.location == 0 && sNil.length == 6 &&
+                                                            [kpop isShown] &&
+                                                            [NSApp keyWindow] == ksecond);
+            slice11SendKey(ksecond, @"a", 0, NSCommandKeyMask);
+            NSRange sCmd = slice11FieldEditorSelection(ksecondField);
+            check("popover_shortcut_second_window_focus", sCmd.location == 0 && sCmd.length == 6 &&
+                                                              [kpop isShown] &&
+                                                              [NSApp keyWindow] == ksecond);
+
+            [NSApp setMainMenu:oldMainMenu];
+            if ([kpop isShown])
+                [kpop close];
+            [ksecond close];
+            [kp close];
+        }
 
         /* Review: class names containing Menu are not menu windows */
         NSWindow *menuParent = slice11Window(150, 150, 420, 320);

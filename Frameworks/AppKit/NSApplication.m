@@ -581,6 +581,7 @@ static void _edenDispatchMenuActionToken(NSApplication *app, int token, SEL acti
 @class NSPopover;
 @interface NSPopover (EdenEventRouting)
 + (void)_edenDismissPopoversForEvent:(NSEvent *)event;
++ (void)_edenNoteFocusedWindow:(NSWindow *)window;
 + (NSWindow *)_edenActivePopoverWindow;
 @end
 
@@ -3071,6 +3072,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    if([event type]==NSLeftMouseDown){
     NSWindow *w=[event window];
     if(w!=nil && w!=_menuBarWindow){
+     [NSPopover _edenNoteFocusedWindow:w];
      [w _syncFrameFromSkyLight];
      if(!_isActive){
       [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillBecomeActiveNotification object:self];

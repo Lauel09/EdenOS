@@ -50,6 +50,7 @@
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPanel.h>
+#import <AppKit/NSPopover.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSView+AutoLayout.h>
@@ -77,6 +78,10 @@
 #import <Onyx2D/O2Context_builtin.h>
 #include <eden/HarmonyMetrics.h>
 #include <math.h>
+
+@interface NSPopover (EdenFocusTracking)
++ (void)_edenNoteFocusedWindow:(NSWindow *)window;
+@end
 
 @interface NSWindow (P1Live72SizeLimits)
 - (void)_effectiveMinSize:(NSSize *)outMin maxSize:(NSSize *)outMax;
@@ -2459,8 +2464,10 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
     responder = self;
 
    if(_firstResponder==responder ||
-      ([responder isKindOfClass:[NSControl class]] && _firstResponder==[(NSControl *)responder currentEditor]))
+      ([responder isKindOfClass:[NSControl class]] && _firstResponder==[(NSControl *)responder currentEditor])) {
+    [NSPopover _edenNoteFocusedWindow:self];
     return YES;
+   }
 
    NSResponder *oldResponder = _firstResponder;
    if(![oldResponder resignFirstResponder])
@@ -2475,6 +2482,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
    _firstResponder=responder;
 
    if([_firstResponder becomeFirstResponder]) {
+    [NSPopover _edenNoteFocusedWindow:self];
     if ([_firstResponder respondsToSelector:@selector(inputContext)]) {
      id newCtx = [(id)_firstResponder performSelector:@selector(inputContext)];
      if (newCtx != nil && [newCtx respondsToSelector:@selector(activate)])
@@ -2526,6 +2534,7 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
     // The platform should always be told to become key when we want to
     // become key
     [self makeKeyWindow];
+    [NSPopover _edenNoteFocusedWindow:self];
 
    if([self isKeyWindow]) // if we don't return early we may resign ourself
     return;

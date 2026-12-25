@@ -15,6 +15,14 @@
 #import <Foundation/NSNotification.h>
 #include <math.h>
 
+extern id objc_storeWeak(id *location, id object);
+extern id objc_loadWeakRetained(id *location);
+
+/* The last window that held keyboard focus (first responder or key window).
+ * It is a zeroing weak slot so closing/releasing a window cannot leave a
+ * dangling focus target behind. */
+static id sEdenLastFocusedWindow = nil;
+
 @interface NSAppearance (EdenPopoverPrivate)
 + (NSAppearance *)_systemAppearance;
 @end
@@ -31,6 +39,9 @@
 - (NSWindow *)_popoverWindow;
 - (NSWindow *)_anchorWindow;
 - (BOOL)_isRelatedKeyWindow:(NSWindow *)newKey;
+- (BOOL)_isWindowInParentChain:(NSWindow *)candidate;
++ (void)_edenNoteFocusedWindow:(NSWindow *)window;
++ (void)_edenForgetFocusedWindow:(NSWindow *)window;
 @end
 
 NSString *const NSPopoverCloseReasonKey = @"NSPopoverCloseReasonKey";
@@ -290,8 +301,9 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     if (![self isVisible])
         return NO;
     if (_ownerPopover != nil)
-        return [_ownerPopover isShown] && ![_ownerPopover isDetached];
-    return YES;
+        return [_ownerPopover isShown] && ![_ownerPopover isDetached] &&
+               [_ownerPopover _isWindowInParentChain:[NSApp keyWindow]];
+    return [NSApp keyWindow] == self;
 }
 - (void)setOwnerPopover:(NSPopover *)popover { _ownerPopover = popover; }
 - (NSPopover *)_ownerPopover { return _ownerPopover; }
@@ -372,6 +384,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 - (void)dealloc {
     [self _removeDismissalObservers];
     if (_popoverWindow != nil) {
+        [NSPopover _edenForgetFocusedWindow:_popoverWindow];
         if ([_popoverWindow isKindOfClass:[_EdenPopoverWindow class]])
             [(id)_popoverWindow setOwnerPopover:nil];
         [_popoverWindow orderOut:nil];
@@ -506,6 +519,27 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 
 - (NSWindow *)_anchorWindow {
     return [_positioningView window];
+}
+
+- (BOOL)_isWindowInParentChain:(NSWindow *)candidate {
+    if (candidate == nil || _popoverWindow == nil)
+        return NO;
+    NSWindow *node = _popoverWindow;
+    for (NSUInteger depth = 0; node != nil && depth < 32; depth++) {
+        if (node == candidate)
+            return YES;
+        NSWindow *parent = nil;
+        if ([node isKindOfClass:[_EdenPopoverWindow class]]) {
+            NSPopover *owner = [(id)node _ownerPopover];
+            parent = [owner _anchorWindow];
+        }
+        if (parent == nil)
+            parent = [node sheetParent];
+        if (parent == nil || parent == node)
+            break;
+        node = parent;
+    }
+    return NO;
 }
 
 - (BOOL)_isRelatedKeyWindow:(NSWindow *)newKey {
@@ -725,8 +759,10 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 
     _shown = NO;
     _detached = NO;
-    if (_popoverWindow != nil)
+    if (_popoverWindow != nil) {
+        [NSPopover _edenForgetFocusedWindow:_popoverWindow];
         [_popoverWindow orderOut:nil];
+    }
     if (_detachedWindow != nil) {
         [_detachedWindow orderOut:nil];
         [_detachedWindow release];
@@ -868,20 +904,30 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     return NO;
 }
 
++ (void)_edenNoteFocusedWindow:(NSWindow *)window {
+    objc_storeWeak(&sEdenLastFocusedWindow, window);
+}
+
++ (void)_edenForgetFocusedWindow:(NSWindow *)window {
+    if (window == nil)
+        return;
+    id current = objc_loadWeakRetained(&sEdenLastFocusedWindow);
+    if (current == window)
+        objc_storeWeak(&sEdenLastFocusedWindow, nil);
+    [current release];
+}
+
 + (NSWindow *)_edenActivePopoverWindow {
-    NSArray *windows = [NSArray arrayWithArray:[NSApp windows]];
-    for (NSInteger i = (NSInteger)[windows count] - 1; i >= 0; i--) {
-        NSWindow *window = [windows objectAtIndex:(NSUInteger)i];
-        if (![window isKindOfClass:[_EdenPopoverWindow class]])
-            continue;
-        NSPopover *popover = [(id)window _ownerPopover];
-        if (popover == nil || ![popover isShown] || [popover isDetached])
-            continue;
-        if (![window isVisible])
-            continue;
-        return window;
-    }
-    return nil;
+    NSWindow *last = [objc_loadWeakRetained(&sEdenLastFocusedWindow) autorelease];
+    if (![last isKindOfClass:[_EdenPopoverWindow class]])
+        return nil;
+    NSPopover *popover = [(id)last _ownerPopover];
+    if (popover == nil || ![popover isShown] || [popover isDetached] || ![last isVisible])
+        return nil;
+    NSWindow *key = [NSApp keyWindow];
+    if (key == nil || ![popover _isWindowInParentChain:key])
+        return nil;
+    return last;
 }
 
 + (void)_edenDismissPopoversForEvent:(NSEvent *)event {
