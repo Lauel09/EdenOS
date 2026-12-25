@@ -54,14 +54,20 @@ command-line probes:
 2. **Get the macOS reference result from the PR:** opening or updating a
    PR touching `tools/tests/**` triggers
    `.github/workflows/macos-reference.yml` (also runnable manually via
-   `workflow_dispatch`). Record the exact macOS version/build and run
-   link from the job summary, and download the raw `.macos.txt` output
-   artifact.
+   `workflow_dispatch`). Note that a **first-time contributor's run may
+   wait for a maintainer to approve it** before GitHub Actions starts
+   the job. The job runs each opted-in probe for both `arm64` and
+   `x86_64`, records both in the job summary, and uploads separate raw
+   files (`*.macos-arm64.txt` and `*.macos-x86_64.txt`) as an artifact.
+   Record the exact macOS version/build and run link from the job
+   summary.
 3. **Run the probe in EdenOS before and after your fix**, then generate
    the per-check comparison table (runs on Linux and macOS with Python
-   stdlib only):
+   stdlib only). **Always compare the same architecture on both sides**
+   (`macos-arm64` against EdenOS `arm64`, or `macos-x86_64` against
+   EdenOS `amd64`/`x86_64`):
    ```sh
-   python3 tools/tests/compare-parity.py <probe.macos.txt> <eden-before.txt> <eden-after.txt>
+   python3 tools/tests/compare-parity.py --arch <arm64|x86_64> <probe.macos-<arch>.txt> <eden-before.txt> <eden-after.txt>
    ```
    Paste the resulting Markdown table, the macOS version, and the GitHub
    Actions run link into the PR description.

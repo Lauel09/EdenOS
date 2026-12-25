@@ -48,7 +48,7 @@ Per [AGENTS.md](../AGENTS.md), every behavior change needs a probe under `tools/
 
 ### Contributing without a Mac
 
-For command-line probes, add `/* EDEN-MACOS-REF: <optional clang flags> */` in the first 40 lines of the probe, let the PR's `macOS reference probes` job produce the macOS reference output and run link, run the probe in EdenOS before and after your fix, and paste the Markdown table from `python3 tools/tests/compare-parity.py <macos> <eden-before> <eden-after>` into the PR.
+For command-line probes, add `/* EDEN-MACOS-REF: <optional clang flags> */` in the first 40 lines of the probe and let the PR's `macOS reference probes` job produce the macOS reference output (`*.macos-arm64.txt` and `*.macos-x86_64.txt`) and run link. A first-time contributor's workflow run may wait for a maintainer to approve it before it starts. Run the probe in EdenOS before and after your fix, **compare the same architecture on both sides** (`arm64` vs `arm64`, or `x86_64` vs EdenOS `amd64`), and paste the Markdown table from `python3 tools/tests/compare-parity.py --arch <arm64|x86_64> <macos-<arch>.txt> <eden-before.txt> <eden-after.txt>` into the PR.
 
 Limits: GUI checks (screenshots, clicks, typing) need a maintainer or contributor with a Mac, and hardware changes need real hardware. Full EdenOS build and boot on a Linux PC is not yet proven.
 

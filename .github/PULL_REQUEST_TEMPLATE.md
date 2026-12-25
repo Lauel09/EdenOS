@@ -18,9 +18,10 @@
 ## Tests
 
 <!-- Every fix/feature ships with a probe under tools/tests/ emitting
-     CHECK <key>: <value> lines. Compare per check, never by totals.
-     Generate the table with:
-       python3 tools/tests/compare-parity.py <macos.txt> <eden-before.txt> <eden-after.txt> -->
+     CHECK <key>: <value> lines. Compare per check, never by totals, and
+     always compare the SAME architecture on both sides (arm64 vs arm64,
+     or x86_64/amd64 vs amd64). Generate the table with:
+       python3 tools/tests/compare-parity.py --arch <arm64|x86_64> <macos-<arch>.txt> <eden-before.txt> <eden-after.txt> -->
 
 - Probe: `tools/tests/<probe>`
 - Full suite: `tools/tests/run-tests.sh` <!-- PASS / output -->
@@ -28,17 +29,18 @@
 Strict pass criteria (AGENTS.md): a behavior claim is only **passed**
 when the probe passes on BOTH macOS (either a real Mac or the
 `macOS reference probes` GitHub Actions job, with exact macOS version
-and run link) AND the EdenOS VM, with per-check outputs matching.
-Host-only tooling tests must be labelled host-only and never count as
-parity.
+and run link) AND the EdenOS VM on the **same architecture**, with
+per-check outputs matching and no failing macOS checks or duplicate
+`CHECK` names. Host-only tooling tests must be labelled host-only and
+never count as parity.
 
-- [ ] macOS reference (real Mac or `macos-reference` Actions run): <!-- macOS version + build, command or Actions run link -->
-- [ ] EdenOS VM before & after: <!-- command + per-check results -->
+- [ ] macOS reference (real Mac or `macos-reference` Actions run): <!-- macOS version + build, arch, command or Actions run link -->
+- [ ] EdenOS VM before & after (same architecture as macOS reference): <!-- arch, command + per-check results -->
 - [ ] Host-only tooling exception (if used): <!-- why it cannot run in guest -->
 
-| Check | macOS | EdenOS before | EdenOS after | Match |
+| Check | macOS (<arch>) | EdenOS before (<arch>) | EdenOS after (<arch>) | Match |
 |---|---|---|---|---|
-| <!-- check_name --> | <!-- macOS value --> | <!-- before value --> | <!-- after value --> | <!-- PASS/DIFF/MISSING --> |
+| <!-- check_name --> | <!-- macOS value --> | <!-- before value --> | <!-- after value --> | <!-- PASS/DIFF/MISSING/MACOS FAILED --> |
 
 ## File headers
 

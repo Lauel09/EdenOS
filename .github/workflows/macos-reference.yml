@@ -1,7 +1,8 @@
 name: macOS reference probes
 
 # Lets contributors without a Mac obtain macOS reference CHECK outputs from
-# GitHub Actions for opt-in command-line probes under tools/tests/.
+# GitHub Actions for opt-in command-line probes under tools/tests/ (arm64 and
+# x86_64).
 #
 # Security:
 #   - Triggered by pull_request (never pull_request_target) so fork code runs
@@ -43,7 +44,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Run opt-in command-line probes on macOS
+      - name: Ensure Rosetta 2 is available for x86_64 probes
+        run: |
+          if [ "$(uname -m)" = "arm64" ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license || true
+          fi
+
+      - name: Run opt-in command-line probes on macOS (arm64 + x86_64)
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -60,4 +67,4 @@ jobs:
           name: macos-reference-output
           path: ${{ runner.temp }}/macos-reference
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 14
