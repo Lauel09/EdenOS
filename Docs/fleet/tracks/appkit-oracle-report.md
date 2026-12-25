@@ -326,11 +326,15 @@ crash-report pattern. Host log:
 
 ## Colliding animation context, segue, dragging item, text list and pasteboard item (slice 10i)
 
-- `appkit_nsanimationcontext_test.m` (27 checks) — defaults, negative
+- `appkit_nsanimationcontext_test.m` (40 checks) — defaults, negative
   duration storage, timing identity/clear, grouping reuse and inheritance,
   extra-end root reset, group change restore, run-loop completion firing,
   parameter+context dual handler firing, inherited handler dedupe and
-  distinct root/child firing with root clear, and raising copy.
+  distinct root/child firing with root clear, and raising copy. Correction
+  cases verify single firing and deferred run-loop timing for handler H
+  followed by a nil-handler group, H containing a nested nil-handler
+  group, H containing begin/endGrouping, back-to-back different handlers,
+  and nested outer+inner handlers.
 - `appkit_nsstoryboardsegue_test.m` (23 checks) — factory fields and
   handlers, perform repeatability, prepare setter/call, no prepare on
   perform, plain/cleared perform exceptions, nil identifier allowed, nil
@@ -340,11 +344,15 @@ crash-report pattern. Host log:
   empty components, localObject, nil writer, frame/contents component
   creation, lazy cached provider, explicit override, nil restore, nil
   provider result and empty array, identity inequality.
-- `appkit_nstextlist_test.m` (30 checks) — decimal markers and starting
+- `appkit_nstextlist_test.m` (84 checks) — decimal markers and starting
   item storage, direct item numbering, lower/upper roman with zero
-  fallback, lower/upper alpha modulo-26 wrap, disc/hyphen bullets, unknown
-  and empty formats, options and starting-item initializer, distinct
-  identity-unequal copy, and keyed archive roundtrip.
+  fallback, lower/upper alpha and latin modulo-26 wrap,
+  decimal-leading-zero, octal (27 -> 33), lower/upper-hex decimal,
+  disc U+2022, hyphen U+2043, box U+25AB, circle U+25E6, diamond U+25C6,
+  square U+25AA, check U+2713, unknown and empty formats, options and
+  starting-item initializer, distinct identity-unequal copy, and keyed
+  archive roundtrip. Every named specifier handled by the implementation
+  is checked for ordered flag and values at 3 and 27.
 - `appkit_nspasteboarditem_test.m` (23 checks) — type ordering, string/
   data/property-list roundtrips, missing types nil, standalone available
   type nil, duplicate type appends and value updates, nil validation
@@ -355,13 +363,14 @@ crash-report pattern. Host log:
 
 ## Colliding cursor, dragging image component and scrubber attributes (slice 10h)
 
-- `appkit_nscursor_test.m` (23 checks) — image/hotSpot init, derived
+- `appkit_nscursor_test.m` (26 checks) — image/hotSpot init, derived
   hint init, plain defaults, flags, no-op mouse events, non-nil initial
   cursor, `set`/`push`/instance+class `pop` stack state, absent
   `copyWithZone:` with raising `copy`, and keyed-archive roundtrips for
-  image size, hotSpot, flags and nil-image flags. Host runner uses
-  `requiringSecureCoding:NO` archives; EdenOS stores the image size
-  descriptor because its empty NSImage TIFF archive payload decodes nil.
+  the real NSImage, hotSpot, flags and nil-image flags. The decoded
+  bitmap representation class/count and first pixel colour (red RGBA
+  255/0/0/255) are asserted; the earlier size-only workaround was removed
+  and guest NSImage coding now round-trips pixels.
 - `appkit_nsdraggingimagecomponent_test.m` (13 checks) — icon/label key
   constants, factory and custom-init defaults, contents identity, frame,
   key updates, identity equality and absent `copyWithZone:`. Existing
