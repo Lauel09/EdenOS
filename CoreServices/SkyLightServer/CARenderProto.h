@@ -71,6 +71,10 @@
 /* P1-LIVE-72: Per-window app min/max size limits (physical pixels; 0 = unconstrained) */
 #define CA_MSG_WIN_SET_SIZE_LIMITS 50141
 
+/* Per-window interactive input sub-rect (window-relative physical pixels;
+ * enabled=0 restores full-window hit-testing). */
+#define CA_MSG_WIN_SET_INPUT_RECT 50142
+
 #define CA_DRAG_PBOARD_MAX 128
 
 /* EdenOS Harmony Design System preference enums (P8-HARM-3) */
@@ -804,5 +808,15 @@ typedef struct ca_msg_win_set_size_limits_req {
     int32_t max_w;
     int32_t max_h;
 } ca_msg_win_set_size_limits_req_t;
+
+typedef struct ca_msg_win_set_input_rect_req {
+    mach_msg_header_t header;
+    uint32_t wid;
+    uint32_t enabled; /* 1 = restrict hit-testing to (x, y, w, h); 0 = full window */
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+} ca_msg_win_set_input_rect_req_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

@@ -2901,4 +2901,21 @@ static inline void sls_win_info_fill_owner(ca_win_info_t *wi, int32_t owner_pid,
     }
 }
 
+/* Per-window interactive input sub-rect hit-testing (window-relative top-left
+ * physical pixel coordinates). When disabled or non-positive, the full window
+ * bounds remain interactive. Uses 64-bit bounds math to avoid signed overflow. */
+static inline int sls_window_input_rect_contains(int32_t px, int32_t py, int32_t wx, int32_t wy,
+                                                 int has_input_rect, int32_t ix, int32_t iy,
+                                                 int32_t iw, int32_t ih) {
+    if (!has_input_rect || iw <= 0 || ih <= 0)
+        return 1;
+    int64_t x0 = (int64_t)wx + (int64_t)ix;
+    int64_t y0 = (int64_t)wy + (int64_t)iy;
+    int64_t x1 = x0 + (int64_t)iw;
+    int64_t y1 = y0 + (int64_t)ih;
+    int64_t p64x = (int64_t)px;
+    int64_t p64y = (int64_t)py;
+    return (p64x >= x0 && p64x < x1 && p64y >= y0 && p64y < y1) ? 1 : 0;
+}
+
 #endif /* _CA_RENDER_SERVER_CORE_H_ */

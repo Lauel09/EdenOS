@@ -3283,3 +3283,36 @@ int SLSSetWindowSizeLimits(CGSConnectionID cid, CGSWindowID wid,
         ? (int32_t)(maxSize.height + 0.5) : 0;
     return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_SIZE_LIMITS, 0, NULL);
 }
+
+int SLSSetWindowInputRect(CGSConnectionID cid, CGSWindowID wid, CGRect inputRect)
+{
+    if (wid == 0)
+        return kSLSErrorFailure;
+    struct sls_window *w = sls_find(wid);
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL && w != NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        c = sls_any_conn(cid);
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+
+    ca_msg_win_set_input_rect_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.wid = wid;
+    if (inputRect.size.width > 0.0 && inputRect.size.height > 0.0 &&
+        inputRect.size.width < 1e7 && inputRect.size.height < 1e7 &&
+        inputRect.origin.x > -1e7 && inputRect.origin.x < 1e7 &&
+        inputRect.origin.y > -1e7 && inputRect.origin.y < 1e7) {
+        req.enabled = 1u;
+        req.x = (int32_t)(inputRect.origin.x >= 0.0 ? (inputRect.origin.x + 0.5)
+                                                    : (inputRect.origin.x - 0.5));
+        req.y = (int32_t)(inputRect.origin.y >= 0.0 ? (inputRect.origin.y + 0.5)
+                                                    : (inputRect.origin.y - 0.5));
+        req.w = (int32_t)(inputRect.size.width + 0.5);
+        req.h = (int32_t)(inputRect.size.height + 0.5);
+    } else {
+        req.enabled = 0u;
+    }
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_INPUT_RECT, 0, NULL);
+}

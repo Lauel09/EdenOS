@@ -167,6 +167,8 @@ struct swin {
     int x, y, w, h;
     int saved_x, saved_y, saved_w, saved_h;
     int32_t min_w, min_h, max_w, max_h;
+    int has_input_rect;
+    int32_t input_x, input_y, input_w, input_h;
     int onscreen;
     int level;
     uint64_t z_order;
@@ -517,6 +519,9 @@ static struct swin *dnd_hit_test_locked(int32_t x, int32_t y) {
         if (!s->accepts_drag)
             continue;
         if (x < s->x || x >= s->x + s->w || y < s->y || y >= s->y + s->h)
+            continue;
+        if (!sls_window_input_rect_contains(x, y, s->x, s->y, s->has_input_rect, s->input_x,
+                                            s->input_y, s->input_w, s->input_h))
             continue;
         if (best == NULL || s->level > best->level ||
             (s->level == best->level && s->z_order > best->z_order)) {
@@ -1189,7 +1194,9 @@ static int wm_modal_grab_point_in_owner_locked(int32_t x, int32_t y, const struc
         if (w->surface == NULL && w->wid != grab_wid)
             continue;
         int top = w->titled ? (w->y - tb_h) : w->y;
-        if (x >= w->x && x < w->x + w->w && y >= top && y < w->y + w->h) {
+        if (x >= w->x && x < w->x + w->w && y >= top && y < w->y + w->h &&
+            sls_window_input_rect_contains(x, y, w->x, w->y, w->has_input_rect, w->input_x,
+                                           w->input_y, w->input_w, w->input_h)) {
             if (best == NULL || w->level > best->level ||
                 (w->level == best->level && w->z_order > best->z_order)) {
                 best = w;
@@ -3713,6 +3720,39 @@ static void handle_win_set_size_limits(mach_port_t reply_port, mach_msg_header_t
     send_win_reply(reply_port, CA_MSG_WIN_SET_SIZE_LIMITS, &rep);
 }
 
+static void handle_win_set_input_rect(mach_port_t reply_port, mach_msg_header_t *h) {
+    ca_msg_win_set_input_rect_req_t *req = (ca_msg_win_set_input_rect_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    if (h->msgh_size < sizeof(ca_msg_win_set_input_rect_req_t)) {
+        rep.status = -1;
+        send_win_reply(reply_port, CA_MSG_WIN_SET_INPUT_RECT, &rep);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s != NULL) {
+        if (req->enabled != 0u && req->w > 0 && req->h > 0) {
+            s->has_input_rect = 1;
+            s->input_x = req->x;
+            s->input_y = req->y;
+            s->input_w = req->w;
+            s->input_h = req->h;
+        } else {
+            s->has_input_rect = 0;
+            s->input_x = 0;
+            s->input_y = 0;
+            s->input_w = 0;
+            s->input_h = 0;
+        }
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    send_win_reply(reply_port, CA_MSG_WIN_SET_INPUT_RECT, &rep);
+}
+
 static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
     ca_msg_drag_begin_req_t *req = (ca_msg_drag_begin_req_t *)h;
     ca_msg_drag_begin_rep_t rep;
@@ -4261,6 +4301,9 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part) {
                                     w->surface != NULL))
             continue;
         if (shield != NULL && w->level < CA_SHIELDING_WINDOW_LEVEL)
+            continue;
+        if (!sls_window_input_rect_contains(px, py, w->x, w->y, w->has_input_rect, w->input_x,
+                                            w->input_y, w->input_w, w->input_h))
             continue;
         int part = WM_PART_CONTENT;
         int hit = sls_hit_test_window_rect(px, py, w->x, w->y, w->w, w->h, w->titled,
@@ -5527,6 +5570,9 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
         break;
     case CA_MSG_WIN_SET_SIZE_LIMITS:
         handle_win_set_size_limits(reply_port, h);
+        break;
+    case CA_MSG_WIN_SET_INPUT_RECT:
+        handle_win_set_input_rect(reply_port, h);
         break;
     default:
         if (ca_render_server_dispatch(h))

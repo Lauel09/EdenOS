@@ -591,3 +591,9 @@ int SLSDragQueryState(CGSConnectionID cid, SLSDragState *outState);
  * 0 = unconstrained) to SkyLightServer. */
 int SLSSetWindowSizeLimits(CGSConnectionID cid, CGSWindowID wid,
                            CGSize minSize, CGSize maxSize);
+
+/* Restrict pointer hit-testing for wid to a sub-rect in window-relative
+ * top-left physical backing pixels (e.g. Dock pill inside magnification
+ * headroom, or popover card inside shadow padding). Pass an empty/zero rect
+ * to restore full-window hit-testing. */
+int SLSSetWindowInputRect(CGSConnectionID cid, CGSWindowID wid, CGRect inputRect);
