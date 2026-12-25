@@ -47,15 +47,10 @@ extern "C" {
 #define SUI_MENU_ROW_H 24
 #define SUI_MENU_PAD_Y 7
 #define SUI_MAX_MENU_ROWS 16
-#define SUI_MAX_SCAN 4
 
 typedef struct SUIPopoverHost SUIPopoverHost;
 typedef struct SUISoundPopover SUISoundPopover;
-
-typedef struct sui_wifi_scan_entry {
-    char ssid[48];
-    int rssi;
-} sui_wifi_scan_entry_t;
+typedef struct SUIWiFiPopover SUIWiFiPopover;
 
 typedef struct sui_client_item {
     int used;
@@ -95,6 +90,7 @@ typedef struct SUIAppState {
     int pop_h;
     SUIPopoverHost *popover_host;
     SUISoundPopover *sound_popover;
+    SUIWiFiPopover *wifi_popover;
 
     int disp_w_px;
     int disp_h_px;
@@ -135,8 +131,6 @@ typedef struct SUIAppState {
     char ipv4_str[32];
     char if_name[16];
     char dns_str[64];
-    sui_wifi_scan_entry_t wifi_scans[SUI_MAX_SCAN];
-    int wifi_scan_count;
 
     AudioDeviceID audio_dev;
     int audio_muted;
@@ -183,7 +177,7 @@ void sui_init_audio_listeners(void);
 /* System status readers (Clock, Network/DNS, Audio, Theme). */
 void sui_read_dns_servers(char *out, size_t out_sz);
 void sui_refresh_clock_only(void);
-void sui_refresh_system_status(int include_wifi_scan);
+void sui_refresh_system_status(void);
 
 /* Hooks implemented by SystemUIServer.m (menu bar + strip + legacy popovers). */
 int sui_server_bootstrap_windows(void);

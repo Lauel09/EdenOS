@@ -52,4 +52,6 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIPopoverHost.m"
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUISoundPopover.h"
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUISoundPopover.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIWiFiPopover.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIWiFiPopover.m"
 )

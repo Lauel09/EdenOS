@@ -16,7 +16,6 @@
  *    with optional IOSurfaceID icon blitting and MACH_NOTIFY_DEAD_NAME auto-reaping.
  */
 #import <Foundation/Foundation.h>
-#import <CoreWLAN/CoreWLAN.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +53,7 @@
 #include "SUIAppState.h"
 #include "Popups/SUIPopoverHost.h"
 #include "Popups/SUISoundPopover.h"
+#include "Popups/SUIWiFiPopover.h"
 #include "MenuActionDispatch.h"
 
 #define SUI_STRIP_W (g_sui.strip_w)
@@ -1659,78 +1659,7 @@ void sui_render_popover_locked(void) {
     /* Subtle 1px translucent header divider */
     fill_rect_pt(base, bpr, W_px, H_px, 14, 36, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
 
-    if (g_sui.active_popover == SUI_POPOVER_NETWORK) {
-        int up = (g_sui.wifi_up || g_sui.net_up);
-        sui_draw_wifi_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5, up, fg_r, fg_g, fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Wi-Fi", 13.0f, 1, fg_r, fg_g, fg_b,
-                         255);
-
-        /* Interactive Wi-Fi Power / Rescan pill: x=W-78..W-14, y=8..28 */
-        const char *btn_lbl = g_sui.wifi_up ? "Wi-Fi On" : "Rescan";
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, W - 78, 8, 64, 20, 10.0f,
-                             g_sui.wifi_up ? acc_r : card_r, g_sui.wifi_up ? acc_g : card_g,
-                             g_sui.wifi_up ? acc_b : card_b, g_sui.wifi_up ? 235 : card_a);
-        int btw = sui_measure_text_pt(btn_lbl, 11.0f, 1);
-        sui_draw_text_pt(base, bpr, W_px, H_px, W - 78 + (64 - btw) / 2, 8, 20, btn_lbl, 11.0f, 1,
-                         g_sui.wifi_up ? 255 : fg_r, g_sui.wifi_up ? 255 : fg_g,
-                         g_sui.wifi_up ? 255 : fg_b, 255);
-
-        /* Active connection pill row */
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, 12, 43, W - 24, 28, 7.0f, acc_r, acc_g, acc_b,
-                             up ? 235 : 44);
-        sui_draw_wifi_icon_pt(base, bpr, W_px, H_px, 26, 57, 13.0, up, up ? 255 : fg_r,
-                              up ? 255 : fg_g, up ? 255 : fg_b, 255);
-        char line[64];
-        if (g_sui.wifi_up && g_sui.wifi_ssid[0])
-            snprintf(line, sizeof(line), "%.22s (%ddBm)", g_sui.wifi_ssid, g_sui.wifi_rssi);
-        else if (g_sui.net_up)
-            snprintf(line, sizeof(line), "Ethernet (%s)", g_sui.if_name);
-        else
-            snprintf(line, sizeof(line), "No Active Connection");
-        sui_draw_text_pt(base, bpr, W_px, H_px, 39, 43, 28, line, 12.0f, 1, up ? 255 : fg_r,
-                         up ? 255 : fg_g, up ? 255 : fg_b, 255);
-        if (up) {
-            sui_draw_symbol_pt(base, bpr, W_px, H_px, W - 24, 57, "checkmark", 11.0, 255, 255, 255,
-                               240);
-        }
-
-        snprintf(line, sizeof(line), "IPv4: %.28s", g_sui.ipv4_str);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 77, 16, line, 11.0f, 0, sub_r, sub_g, sub_b,
-                         255);
-        snprintf(line, sizeof(line), "DNS: %.30s", g_sui.dns_str);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 94, 16, line, 11.0f, 0, sub_r, sub_g, sub_b,
-                         255);
-
-        fill_rect_pt(base, bpr, W_px, H_px, 14, 114, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
-        if (g_sui.wifi_scan_count > 0) {
-            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 120, 16, "Other Networks", 11.0f, 1, sub_r,
-                             sub_g, sub_b, 255);
-            for (int i = 0; i < g_sui.wifi_scan_count && i < 3; i++) {
-                int ry = 138 + i * 18;
-                sui_draw_wifi_icon_pt(base, bpr, W_px, H_px, 24, ry + 8, 11.0, 1, fg_r, fg_g, fg_b,
-                                      220);
-                snprintf(line, sizeof(line), "%.20s", g_sui.wifi_scans[i].ssid);
-                sui_draw_text_pt(base, bpr, W_px, H_px, 36, ry, 16, line, 12.0f, 0, fg_r, fg_g,
-                                 fg_b, 255);
-                sui_draw_symbol_pt(base, bpr, W_px, H_px, W - 22, ry + 8, "lock.fill", 10.0, sub_r,
-                                   sub_g, sub_b, 200);
-            }
-        } else {
-            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 120, 16, "Wi-Fi: No wireless adapter",
-                             11.0f, 0, sub_r, sub_g, sub_b, 255);
-            sui_draw_text_pt(base, bpr, W_px, H_px, 16, 136, 16,
-                             g_sui.net_up ? "Using wired Ethernet interface"
-                                          : "No active Ethernet or Wi-Fi link",
-                             11.0f, 0, sub_r, sub_g, sub_b, 220);
-            /* Interactive Refresh / Scan button: x=18..W-18, y=156..182 */
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, 18, 156, W - 36, 26, 7.0f, card_r, card_g,
-                                 card_b, card_a);
-            const char *rlbl = "Refresh Network Status";
-            int rw = sui_measure_text_pt(rlbl, 11.0f, 1);
-            sui_draw_text_pt(base, bpr, W_px, H_px, (W - rw) / 2, 156, 26, rlbl, 11.0f, 1, fg_r,
-                             fg_g, fg_b, 255);
-        }
-    } else if (g_sui.active_popover == SUI_POPOVER_APPEARANCE) {
+    if (g_sui.active_popover == SUI_POPOVER_APPEARANCE) {
         sui_draw_appearance_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5, g_sui.dark_mode, fg_r,
                                     fg_g, fg_b, 255);
         sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Appearance", 13.0f, 1, fg_r, fg_g, fg_b,
@@ -2901,7 +2830,7 @@ static void *sui_ipc_thread(void *arg) {
             mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
                      MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_QUERY) {
-            sui_refresh_system_status(0);
+            sui_refresh_system_status();
             sui_msg_query_rep_t rep;
             memset(&rep, 0, sizeof(rep));
             rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -2934,7 +2863,7 @@ static void *sui_ipc_thread(void *arg) {
             mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
                      MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_QUERY_EX) {
-            sui_refresh_system_status(0);
+            sui_refresh_system_status();
             sui_msg_query_ex_rep_t rep;
             memset(&rep, 0, sizeof(rep));
             rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -3093,10 +3022,7 @@ static void *sui_ipc_thread(void *arg) {
                         rep.status = -1;
                     }
                 } else {
-                    if (kind == SUI_POPOVER_NETWORK)
-                        sui_refresh_system_status(1);
-                    else
-                        sui_refresh_system_status(0);
+                    sui_refresh_system_status();
                     pthread_mutex_lock(&g_sui.lock);
                     if (!sui_lock_input_allowed(&g_sui.lock_state))
                         rep.status = -1;
@@ -3118,7 +3044,9 @@ static void *sui_ipc_thread(void *arg) {
             } else if (req->action == SUI_ACT_SET_MUTE) {
                 rep.status = sui_set_hal_mute(req->arg1 ? 1 : 0);
             } else if (req->action == SUI_ACT_REFRESH_NOW) {
-                sui_refresh_system_status(0);
+                sui_refresh_system_status();
+                if (g_sui.wifi_popover != NULL)
+                    SUIWiFiPopoverTriggerRefreshAsync(g_sui.wifi_popover, false);
                 int redraw_host = 0;
                 pthread_mutex_lock(&g_sui.lock);
                 sui_sync_menubar_titles_locked();
@@ -3283,45 +3211,6 @@ void sui_handle_popover_click(int px, int py) {
                 sui_apply_appearance_toggle(0);
             else if (px >= 142 && px <= 250)
                 sui_apply_appearance_toggle(1);
-        }
-    } else if (pop == SUI_POPOVER_NETWORK) {
-        int hit_action = 0;
-        /* Top-right Wi-Fi toggle / Rescan pill: x=W-82..W-12, y=6..32 */
-        if (px >= SUI_POP_W - 82 && px <= SUI_POP_W - 12 && py >= 6 && py <= 32) {
-            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-            CWWiFiClient *wc = [CWWiFiClient sharedWiFiClient];
-            CWInterface *iface = wc ? [wc interface] : nil;
-            if (iface != nil && [iface respondsToSelector:@selector(setPower:error:)]) {
-                NSError *err = nil;
-                BOOL next_pwr = ![iface powerOn];
-                [iface setPower:next_pwr error:&err];
-                fprintf(stderr, "SYSTEMUISERVER: Wi-Fi power toggled -> %d\n", (int)next_pwr);
-            }
-            [pool release];
-            hit_action = 1;
-        } else if (px >= 12 && px <= SUI_POP_W - 12 && py >= 43 && py <= 71) {
-            /* Active connection row: refresh live link/IP status */
-            hit_action = 1;
-        } else if (g_sui.wifi_scan_count > 0 && px >= 14 && px <= SUI_POP_W - 14 && py >= 136 &&
-                   py < 136 + 3 * 18) {
-            int idx = (py - 136) / 18;
-            if (idx >= 0 && idx < g_sui.wifi_scan_count) {
-                fprintf(stderr, "SYSTEMUISERVER: Wi-Fi scan row clicked ssid='%s'\n",
-                        g_sui.wifi_scans[idx].ssid);
-                hit_action = 1;
-            }
-        } else if (g_sui.wifi_scan_count == 0 && px >= 18 && px <= SUI_POP_W - 18 && py >= 154 &&
-                   py <= 184) {
-            /* Refresh Network Status button */
-            hit_action = 1;
-        }
-        if (hit_action) {
-            sui_refresh_system_status(1);
-            pthread_mutex_lock(&g_sui.lock);
-            if (g_sui.active_popover == SUI_POPOVER_NETWORK)
-                sui_render_popover_locked();
-            sui_render_locked();
-            pthread_mutex_unlock(&g_sui.lock);
         }
     }
 }
@@ -3810,7 +3699,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         }
         if (g_sui.popover_host != NULL && SUIPopoverHostGetActiveKind(g_sui.popover_host) != 0)
             SUIPopoverHostClose(g_sui.popover_host);
-        sui_refresh_system_status(target_pop == SUI_POPOVER_NETWORK ? 1 : 0);
+        sui_refresh_system_status();
         pthread_mutex_lock(&g_sui.lock);
         sui_open_popover_locked(target_pop);
         pthread_mutex_unlock(&g_sui.lock);
@@ -3924,6 +3813,43 @@ static void sui_sound_state_changed_cb(void *ctx, uint32_t deviceId, float volum
     g_sui.audio_vol = volume;
     g_sui.audio_muted = muted ? 1 : 0;
     if (stripRedrawNeeded)
+        sui_render_locked();
+    else
+        sui_write_ready_locked();
+    pthread_mutex_unlock(&g_sui.lock);
+}
+
+static void sui_wifi_state_changed_cb(void *ctx, const SUIWiFiSnapshot *snap) {
+    (void)ctx;
+    if (!snap)
+        return;
+    pthread_mutex_lock(&g_sui.lock);
+    int new_wifi = (snap->hasHardware && snap->powerOn) ? 1 : 0;
+    int new_net = (snap->ethernet.active || snap->connected) ? 1 : 0;
+    int strip_changed = (g_sui.wifi_up != new_wifi || g_sui.net_up != new_net);
+    g_sui.wifi_up = new_wifi;
+    g_sui.net_up = new_net;
+    g_sui.wifi_rssi = snap->connected ? snap->connectedRssi : 0;
+    strncpy(g_sui.wifi_ssid, snap->connected ? snap->connectedSsid : "",
+            sizeof(g_sui.wifi_ssid) - 1);
+    g_sui.wifi_ssid[sizeof(g_sui.wifi_ssid) - 1] = '\0';
+    if (snap->connected && snap->wifiIpv4[0] != '\0') {
+        strncpy(g_sui.ipv4_str, snap->wifiIpv4, sizeof(g_sui.ipv4_str) - 1);
+    } else if (snap->ethernet.active && snap->ethernet.ipv4[0] != '\0') {
+        strncpy(g_sui.ipv4_str, snap->ethernet.ipv4, sizeof(g_sui.ipv4_str) - 1);
+    } else {
+        strncpy(g_sui.ipv4_str, "Not Connected", sizeof(g_sui.ipv4_str) - 1);
+    }
+    g_sui.ipv4_str[sizeof(g_sui.ipv4_str) - 1] = '\0';
+    if (snap->ethernet.ifName[0] != '\0') {
+        strncpy(g_sui.if_name, snap->ethernet.ifName, sizeof(g_sui.if_name) - 1);
+        g_sui.if_name[sizeof(g_sui.if_name) - 1] = '\0';
+    }
+    if (snap->ethernet.dns[0] != '\0') {
+        strncpy(g_sui.dns_str, snap->ethernet.dns, sizeof(g_sui.dns_str) - 1);
+        g_sui.dns_str[sizeof(g_sui.dns_str) - 1] = '\0';
+    }
+    if (strip_changed)
         sui_render_locked();
     else
         sui_write_ready_locked();
@@ -4185,6 +4111,18 @@ int sui_server_bootstrap_windows(void) {
                 SUIPopoverProvider sprov = SUISoundPopoverMakeProvider(g_sui.sound_popover);
                 SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_SOUND, &sprov);
             }
+
+            SUIWiFiBackendOps wops;
+            memset(&wops, 0, sizeof(wops));
+            wops.onStateChanged = sui_wifi_state_changed_cb;
+            SUIWiFiPopoverConfig wcfg;
+            memset(&wcfg, 0, sizeof(wcfg));
+            wcfg.backend = &wops;
+            g_sui.wifi_popover = SUIWiFiPopoverCreate(&wcfg);
+            if (g_sui.wifi_popover) {
+                SUIPopoverProvider wprov = SUIWiFiPopoverMakeProvider(g_sui.wifi_popover);
+                SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_NETWORK, &wprov);
+            }
         }
         if (g_sui.popover_host && SUIPopoverHostIsLocked(g_sui.popover_host)) {
             pthread_mutex_lock(&g_sui.lock);
@@ -4240,7 +4178,9 @@ void sui_server_start_services(mach_port_t svc) {
         }
     }
 
-    sui_refresh_system_status(0);
+    sui_refresh_system_status();
+    if (g_sui.wifi_popover != NULL)
+        SUIWiFiPopoverTriggerRefreshAsync(g_sui.wifi_popover, false);
     pthread_mutex_lock(&g_sui.lock);
     sui_apply_window_materials_locked();
     sui_sync_menubar_titles_locked();
@@ -4398,7 +4338,9 @@ void sui_server_run_loop_step(time_t *last_net_poll, time_t *last_geom_poll) {
     if (last_net_poll && now2 - *last_net_poll >= 10) {
         *last_net_poll = now2;
         int prev_net = g_sui.net_up, prev_wifi = g_sui.wifi_up;
-        sui_refresh_system_status(0);
+        sui_refresh_system_status();
+        if (g_sui.wifi_popover != NULL)
+            SUIWiFiPopoverTriggerRefreshAsync(g_sui.wifi_popover, false);
         if (prev_net != g_sui.net_up || prev_wifi != g_sui.wifi_up)
             need_render = 1;
     }
@@ -4437,10 +4379,15 @@ void sui_server_shutdown(void) {
     if (g_sui.popover_host != NULL) {
         SUIPopoverHostClose(g_sui.popover_host);
         SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_SOUND, NULL);
+        SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_NETWORK, NULL);
     }
     if (g_sui.sound_popover != NULL) {
         SUISoundPopoverDestroy(g_sui.sound_popover);
         g_sui.sound_popover = NULL;
+    }
+    if (g_sui.wifi_popover != NULL) {
+        SUIWiFiPopoverDestroy(g_sui.wifi_popover);
+        g_sui.wifi_popover = NULL;
     }
 
     pthread_mutex_lock(&g_sui.lock);

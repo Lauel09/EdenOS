@@ -6,12 +6,12 @@
  */
 
 #import <Foundation/Foundation.h>
-#import <CoreWLAN/CoreWLAN.h>
 #import <CoreUI/HarmonyTheme.h>
 
 #include "SUIAppState.h"
 #include "Popups/SUIPopoverHost.h"
 #include "Popups/SUISoundPopover.h"
+#include "Popups/SUIWiFiPopover.h"
 
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -92,6 +92,10 @@ void SUIAppStateDestroy(void) {
     if (g_sui.sound_popover != NULL) {
         SUISoundPopoverDestroy(g_sui.sound_popover);
         g_sui.sound_popover = NULL;
+    }
+    if (g_sui.wifi_popover != NULL) {
+        SUIWiFiPopoverDestroy(g_sui.wifi_popover);
+        g_sui.wifi_popover = NULL;
     }
     if (g_sui.ui_queue != NULL) {
         dispatch_release(g_sui.ui_queue);
@@ -757,7 +761,7 @@ void sui_refresh_clock_only(void) {
     pthread_mutex_unlock(&g_sui.lock);
 }
 
-void sui_refresh_system_status(int include_wifi_scan) {
+void sui_refresh_system_status(void) {
     sui_refresh_clock_only();
 
     int dark = g_sui.dark_mode;
@@ -768,44 +772,13 @@ void sui_refresh_system_status(int include_wifi_scan) {
     g_sui.harmony_accent = acc;
     g_sui.harmony_blur = blur;
 
-    int wifi = 0, net = 0, rssi = 0;
-    char ssid[48] = "";
+    int net = 0;
     char ipv4[32] = "Not Connected";
     char ifname[16] = "en0";
     char dns[64] = "";
-    sui_wifi_scan_entry_t scans[SUI_MAX_SCAN];
-    int scan_cnt = 0;
 
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    CWWiFiClient *wc = [CWWiFiClient sharedWiFiClient];
-    CWInterface *iface = wc ? [wc interface] : nil;
-    if (iface != nil && [iface powerOn]) {
-        wifi = 1;
-        NSString *nsSsid = [iface ssid];
-        if (nsSsid != nil && [nsSsid length] > 0)
-            strncpy(ssid, [nsSsid UTF8String], sizeof(ssid) - 1);
-        rssi = (int)[iface rssiValue];
-        if (include_wifi_scan) {
-            NSError *err = nil;
-            NSSet *nets = [iface scanForNetworksWithSSID:nil error:&err];
-            if (nets != nil) {
-                for (CWNetwork *n in nets) {
-                    if (scan_cnt >= SUI_MAX_SCAN)
-                        break;
-                    NSString *s = [n ssid];
-                    if (s != nil && [s length] > 0) {
-                        strncpy(scans[scan_cnt].ssid, [s UTF8String],
-                                sizeof(scans[scan_cnt].ssid) - 1);
-                        scans[scan_cnt].ssid[sizeof(scans[scan_cnt].ssid) - 1] = '\0';
-                        scans[scan_cnt].rssi = (int)[n rssiValue];
-                        scan_cnt++;
-                    }
-                }
-            }
-        }
-    }
-    [pool release];
-
+    /* CoreWLAN queries and scans are owned exclusively by SUIWiFiPopover on its
+     * background scanQueue so no CoreWLAN RPC or scan ever runs on the UI/HID thread. */
     int best_prio = 0;
     struct ifaddrs *ifap = NULL;
     if (getifaddrs(&ifap) == 0 && ifap != NULL) {
@@ -889,48 +862,6 @@ void sui_refresh_system_status(int include_wifi_scan) {
         }
     }
 
-    if (best_prio == 0 && include_wifi_scan) {
-        SCDynamicStoreRef store = SCDynamicStoreCreate(NULL, CFSTR("SystemUIServer"), NULL, NULL);
-        if (store != NULL) {
-            static const char *const k_sc_ifs[] = {"en0", "en1", NULL};
-            for (int i = 0; k_sc_ifs[i] != NULL && best_prio == 0; i++) {
-                char kbuf[64];
-                snprintf(kbuf, sizeof(kbuf), "State:/Network/Interface/%s/IPv4", k_sc_ifs[i]);
-                CFStringRef key = CFStringCreateWithCString(NULL, kbuf, kCFStringEncodingUTF8);
-                if (key) {
-                    CFPropertyListRef val = SCDynamicStoreCopyValue(store, key);
-                    if (val && CFGetTypeID(val) == CFDictionaryGetTypeID()) {
-                        CFArrayRef addrs = (CFArrayRef)CFDictionaryGetValue((CFDictionaryRef)val,
-                                                                            CFSTR("Addresses"));
-                        if (addrs && CFGetTypeID(addrs) == CFArrayGetTypeID() &&
-                            CFArrayGetCount(addrs) > 0) {
-                            CFStringRef s = (CFStringRef)CFArrayGetValueAtIndex(addrs, 0);
-                            char abuf[INET_ADDRSTRLEN] = "";
-                            if (s && CFGetTypeID(s) == CFStringGetTypeID() &&
-                                CFStringGetCString(s, abuf, sizeof(abuf), kCFStringEncodingUTF8)) {
-                                struct in_addr ia;
-                                if (inet_pton(AF_INET, abuf, &ia) == 1) {
-                                    uint32_t addr_h = ntohl(ia.s_addr);
-                                    if (addr_h != 0u && (addr_h >> 24) != 127u) {
-                                        strncpy(ipv4, abuf, sizeof(ipv4) - 1);
-                                        ipv4[sizeof(ipv4) - 1] = '\0';
-                                        strncpy(ifname, k_sc_ifs[i], sizeof(ifname) - 1);
-                                        ifname[sizeof(ifname) - 1] = '\0';
-                                        best_prio = 3;
-                                        net = 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (val)
-                        CFRelease(val);
-                    CFRelease(key);
-                }
-            }
-            CFRelease(store);
-        }
-    }
     sui_read_dns_servers(dns, sizeof(dns));
 
     float vol = 0.75f;
@@ -940,22 +871,13 @@ void sui_refresh_system_status(int include_wifi_scan) {
     pthread_mutex_lock(&g_sui.lock);
     int dark_changed = (g_sui.dark_mode != dark);
     g_sui.dark_mode = dark;
-    g_sui.wifi_up = wifi;
     g_sui.net_up = net;
-    g_sui.wifi_rssi = rssi;
-    strncpy(g_sui.wifi_ssid, ssid, sizeof(g_sui.wifi_ssid) - 1);
-    g_sui.wifi_ssid[sizeof(g_sui.wifi_ssid) - 1] = '\0';
     strncpy(g_sui.ipv4_str, ipv4, sizeof(g_sui.ipv4_str) - 1);
     g_sui.ipv4_str[sizeof(g_sui.ipv4_str) - 1] = '\0';
     strncpy(g_sui.if_name, ifname, sizeof(g_sui.if_name) - 1);
     g_sui.if_name[sizeof(g_sui.if_name) - 1] = '\0';
     strncpy(g_sui.dns_str, dns, sizeof(g_sui.dns_str) - 1);
     g_sui.dns_str[sizeof(g_sui.dns_str) - 1] = '\0';
-    if (include_wifi_scan) {
-        g_sui.wifi_scan_count = scan_cnt;
-        for (int i = 0; i < scan_cnt; i++)
-            g_sui.wifi_scans[i] = scans[i];
-    }
     g_sui.audio_muted = muted;
     g_sui.audio_vol = vol;
     if (dark_changed) {
