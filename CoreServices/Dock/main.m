@@ -2787,6 +2787,111 @@ static void dock_write_ready_file_locked(void) {
     fclose(f);
 }
 
+static const char *dock_tile_kind_str(dock_tile_kind_t k) {
+    switch (k) {
+    case DOCK_TILE_PINNED:
+        return "pinned";
+    case DOCK_TILE_TRANSIENT:
+        return "transient";
+    case DOCK_TILE_MINIMIZED:
+        return "minimized";
+    case DOCK_TILE_STACK_APPS:
+        return "stack_apps";
+    case DOCK_TILE_STACK_DOWNLOADS:
+        return "stack_downloads";
+    default:
+        return "unknown";
+    }
+}
+
+static size_t dock_json_append_escaped(char *dst, size_t pos, size_t cap, const char *s) {
+    if (!s)
+        s = "";
+    for (; *s != '\0' && pos + 2 < cap; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') {
+            if (pos + 3 >= cap)
+                break;
+            dst[pos++] = '\\';
+            dst[pos++] = (char)c;
+        } else if (c < 0x20) {
+            dst[pos++] = ' ';
+        } else {
+            dst[pos++] = (char)c;
+        }
+    }
+    if (pos < cap)
+        dst[pos] = '\0';
+    return pos;
+}
+
+static void dock_emit_layout_log_locked(void) {
+    static char s_last_layout[4096] = "";
+    if (g_wid == 0 || g_tile_count <= 0 || g_dock_w <= 0 || g_pill_h_px <= 0)
+        return;
+
+    double sc = hm_clamp_scale(g_backing_scale);
+    int edge_inset = hm_pt_to_px(6.0, sc);
+    int left_edge = g_tiles[0].base_x - g_tile_base_px / 2 - g_pad_x_px;
+    int right_edge = g_tiles[g_tile_count - 1].base_x + g_tile_base_px / 2 + g_pad_x_px;
+    if (left_edge < edge_inset)
+        left_edge = edge_inset;
+    if (right_edge > g_dock_w - edge_inset)
+        right_edge = g_dock_w - edge_inset;
+    int pill_x_px = g_dock_x + left_edge;
+    int pill_y_px = g_dock_y + g_pill_y_local;
+    int pill_w_px =
+        (right_edge > left_edge) ? (right_edge - left_edge) : (g_dock_w - edge_inset * 2);
+    int pill_h_px = g_pill_h_px;
+    int tile_cy_px = g_dock_y + g_pill_y_local + g_pill_h_px / 2 - hm_pt_to_px(2.0, sc);
+
+    int px = (int)llround((double)pill_x_px / sc);
+    int py = (int)llround((double)pill_y_px / sc);
+    int pw = (int)llround((double)pill_w_px / sc);
+    int ph = (int)llround((double)pill_h_px / sc);
+    int tw = (int)llround((double)g_tile_base_px / sc);
+    int cy = (int)llround((double)tile_cy_px / sc);
+
+    char buf[4096];
+    size_t cap = sizeof(buf);
+    int n = snprintf(buf, cap,
+                     "DOCK-LAYOUT {\"scale\":%.1f,\"tile_w\":%d,\"tile_cy\":%d,"
+                     "\"pill\":[%d,%d,%d,%d],\"tiles\":[",
+                     sc, tw, cy, px, py, pw, ph);
+    if (n <= 0 || (size_t)n >= cap)
+        return;
+    size_t pos = (size_t)n;
+    for (int i = 0; i < g_tile_count; i++) {
+        int cx = (int)llround((double)(g_dock_x + g_tiles[i].base_x) / sc);
+        int w = snprintf(buf + pos, cap - pos, "%s{\"name\":\"", (i > 0) ? "," : "");
+        if (w <= 0 || pos + (size_t)w >= cap - 64)
+            return;
+        pos += (size_t)w;
+        pos = dock_json_append_escaped(buf, pos, cap - 64, g_tiles[i].name);
+        w = snprintf(buf + pos, cap - pos, "\",\"kind\":\"%s\",\"cx\":%d,\"min\":%d}",
+                     dock_tile_kind_str(g_tiles[i].kind), cx, g_tiles[i].is_minimized ? 1 : 0);
+        if (w <= 0 || pos + (size_t)w >= cap - 8)
+            return;
+        pos += (size_t)w;
+    }
+    int tail = snprintf(buf + pos, cap - pos, "]}\n");
+    if (tail <= 0 || pos + (size_t)tail >= cap)
+        return;
+    pos += (size_t)tail;
+
+    if (strcmp(buf, s_last_layout) == 0)
+        return;
+    memcpy(s_last_layout, buf, pos + 1);
+
+    fprintf(stderr, "%s", buf);
+    int cfd = open("/dev/console", O_WRONLY | O_NOCTTY | O_NONBLOCK);
+    if (cfd >= 0) {
+        ssize_t wr = write(cfd, buf, pos);
+        (void)wr;
+        close(cfd);
+    }
+}
+
 /* ---- High-Craft macOS Rounded-Squircle & CoreUI Vector Icon Rendering ---- */
 
 typedef struct squircle_style {
@@ -3549,6 +3654,7 @@ static void dock_render_locked(void) {
     dock_sls_flush(g_wid, W, H);
     dock_update_tooltip_locked(tip_show, tip_text, tip_anchor_x, tip_tile_top);
     dock_write_ready_file_locked();
+    dock_emit_layout_log_locked();
 }
 
 /* ---- Right-Click Frosted Context Menu Rendering & Actions ---- */
