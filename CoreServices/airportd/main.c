@@ -477,6 +477,11 @@ static void handle_client(int cfd)
         memset(&sreq, 0, sizeof(sreq));
         (void)io80211_set(ifname, IO80211_IOC_SCAN_REQ, &sreq, sizeof(sreq));
 
+        struct io80211_caps caps;
+        memset(&caps, 0, sizeof(caps));
+        bool have_caps = (io80211_get(ifname, IO80211_IOC_GET_CAPS, &caps, sizeof(caps)) == 0);
+        bool kernel_supp = have_caps && (caps.caps & IO80211_CAP_KERNEL_SUPPLICANT) != 0;
+
         struct io80211_assoc_req areq;
         memset(&areq, 0, sizeof(areq));
         memcpy(areq.ssid, m->ssid, m->ssid_len);
@@ -486,8 +491,40 @@ static void handle_client(int cfd)
         areq.channel = m->channel;
         areq.security = m->security;
 
+        char pass[AIRPORTD_MAX_PASS_LEN + 1];
+        uint32_t plen = m->pass_len < AIRPORTD_MAX_PASS_LEN ? m->pass_len : AIRPORTD_MAX_PASS_LEN;
+        memcpy(pass, m->passphrase, plen);
+        pass[plen] = '\0';
+
+        if (kernel_supp && m->security != IO80211_SEC_NONE) {
+            if (m->security != IO80211_SEC_WPA2_PERSONAL) {
+                memset(pass, 0, sizeof(pass));
+                APD_LOG_ERROR("airportd: %s requires kernel-supplicant WPA2-PSK on %s", ssid_str,
+                              ifname);
+                send_resp(cfd, EOPNOTSUPP, NULL, 0);
+                break;
+            }
+            if (plen == 0) {
+                memset(pass, 0, sizeof(pass));
+                send_resp(cfd, EACCES, NULL, 0);
+                break;
+            }
+            if (wpa2_derive_pmk(pass, areq.ssid, areq.ssid_len, areq.pmk) != 0) {
+                memset(pass, 0, sizeof(pass));
+                send_resp(cfd, EIO, NULL, 0);
+                break;
+            }
+            areq.flags |= IO80211_ASSOC_FLAG_KERNEL_SUPPLICANT;
+            areq.pmk_set = 1;
+            memset(pass, 0, sizeof(pass));
+        } else if (kernel_supp) {
+            memset(pass, 0, sizeof(pass));
+        }
+
         rc = io80211_set(ifname, IO80211_IOC_ASSOC, &areq, sizeof(areq));
+        memset(areq.pmk, 0, sizeof(areq.pmk));
         if (rc != 0) {
+            memset(pass, 0, sizeof(pass));
             APD_LOG_ERROR("airportd: associate(%s, %s) kernel assoc failed rc=%d", ifname, ssid_str, rc);
             send_resp(cfd, rc, NULL, 0);
             break;
@@ -497,26 +534,59 @@ static void handle_client(int cfd)
         memset(&st, 0, sizeof(st));
         rc = io80211_get(ifname, IO80211_IOC_GET_STATE, &st, sizeof(st));
         if (rc != 0) {
+            (void)io80211_set(ifname, IO80211_IOC_DISASSOC, &areq, sizeof(areq));
             send_resp(cfd, rc, NULL, 0);
             break;
         }
 
-        if (st.security != IO80211_SEC_NONE) {
-            char pass[AIRPORTD_MAX_PASS_LEN + 1];
-            uint32_t plen = m->pass_len < AIRPORTD_MAX_PASS_LEN ? m->pass_len : AIRPORTD_MAX_PASS_LEN;
-            memcpy(pass, m->passphrase, plen);
-            pass[plen] = '\0';
-            if (plen == 0) {
-                (void)io80211_set(ifname, IO80211_IOC_DISASSOC, &areq, sizeof(areq));
-                send_resp(cfd, EACCES, NULL, 0);
-                break;
+        if (kernel_supp) {
+            /* net80211 runs the WPA2 4-way handshake in the kernel; poll until
+             * the port is authorized (or the join fell back to scanning after
+             * a key failure). */
+            bool done = false, progressed = false;
+            int last_state = st.state;
+            for (int tries = 0; tries < 300; tries++) {
+                if (st.associated && st.state == IEEE80211_S_RUN && st.port_authorized) {
+                    done = true;
+                    break;
+                }
+                if (st.state >= IEEE80211_S_AUTH)
+                    progressed = true;
+                if (progressed && st.state == IEEE80211_S_SCAN) {
+                    rc = EACCES;
+                    break;
+                }
+                usleep(50000);
+                memset(&st, 0, sizeof(st));
+                rc = io80211_get(ifname, IO80211_IOC_GET_STATE, &st, sizeof(st));
+                if (rc != 0)
+                    break;
+                last_state = st.state;
             }
-            rc = run_4way_handshake(ifname, &st, pass);
-            memset(pass, 0, sizeof(pass));
-            if (rc != 0) {
+            if (!done) {
+                if (rc == 0) {
+                    rc = (last_state == IEEE80211_S_SCAN && progressed) ? EACCES : ETIMEDOUT;
+                }
                 (void)io80211_set(ifname, IO80211_IOC_DISASSOC, &areq, sizeof(areq));
+                APD_LOG_ERROR("airportd: kernel supplicant join failed on %s "
+                              "(rc=%d state=%d)",
+                              ifname, rc, last_state);
                 send_resp(cfd, rc, NULL, 0);
                 break;
+            }
+            if (st.security != IO80211_SEC_NONE)
+                APD_LOG("airportd: kernel supplicant 4-way handshake complete on %s", ifname);
+        } else {
+            if (st.security != IO80211_SEC_NONE) {
+                rc = run_4way_handshake(ifname, &st, pass);
+                memset(pass, 0, sizeof(pass));
+                if (rc != 0) {
+                    (void)io80211_set(ifname, IO80211_IOC_DISASSOC, &areq, sizeof(areq));
+                    send_resp(cfd, rc, NULL, 0);
+                    break;
+                }
+            } else {
+                memset(pass, 0, sizeof(pass));
             }
         }
 

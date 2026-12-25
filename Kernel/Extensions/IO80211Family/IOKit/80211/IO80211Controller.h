@@ -67,6 +67,8 @@ protected:
     virtual IOReturn onInstallKey(const struct io80211_key_req *req);
     virtual IOReturn onDeleteKey(uint32_t keyId, bool pairwise);
     virtual IOReturn onDataLoopbackTest(struct io80211_data_loopback *req);
+    /* Called with _wifiLock held so hardware drivers can mirror link state. */
+    virtual void onRefreshStateLocked();
 
 public:
     virtual bool init(OSDictionary *properties = NULL) APPLE_KEXT_OVERRIDE;

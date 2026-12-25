@@ -8,13 +8,15 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 ARCH="both"
 SKIP_BUILD=0
+BUILD_ONLY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --arch) ARCH="${2:?missing --arch value}"; shift 2 ;;
         --arch=*) ARCH="${1#--arch=}"; shift ;;
         --skip-build) SKIP_BUILD=1; shift ;;
+        --build-only) BUILD_ONLY=1; shift ;;
         --run|--dry) shift ;;
-        *) echo "Usage: $0 [--arch arm64|amd64|both] [--skip-build]" >&2; exit 2 ;;
+        *) echo "Usage: $0 [--arch arm64|amd64|both] [--skip-build] [--build-only]" >&2; exit 2 ;;
     esac
 done
 case "$ARCH" in arm64|amd64|both) ;; *) echo "Invalid --arch: $ARCH" >&2; exit 2 ;; esac
@@ -23,6 +25,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
+CC_BIN="${EDEN_CC:-$TC/usr/bin/clang}"
+CXX_BIN="${EDEN_CXX:-$TC/usr/bin/clang++}"
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SDK_AMD64="$ROOT/out/amd64-sdk"
 SYSROOT_ARM64="$BUILD/sysroot-arm64"
@@ -38,6 +42,7 @@ mkdir -p "$OUT" "$COORD"
 
 LOCKED=0
 lock_acquire() {
+    [ "$LOCKED" = 1 ] && return 0
     local dl=$(( $(date +%s) + 900 ))
     until mkdir "$LOCK" 2>/dev/null; do
         local o; o=$(awk '{print $2; exit}' "$LOCK/owner" 2>/dev/null || true)
@@ -68,39 +73,50 @@ build_and_stage() {
 
     [ "$arch" = "arm64" ] && lock_acquire
 
-    echo "HB-L6-wifi [$arch]: 1/5 building IO80211Family.kext"
-    local kdir="$ROOT/Kernel/Extensions/IO80211Family"
-    local kobj="$objdir$kdir"
-    find "$kdir" \( -name '*.o' -o -name '.depend*' \) -type f -delete
-    rm -rf "$kdir/kmod_info.c" "$kdir/IO80211Family.kext" "$kobj/IO80211Family.kext"
-    mkdir -p "$kdir/IO80211Family.kext/Contents/MacOS"
-    env ROOT_SOURCE_DIR="$ROOT" SRCROOT="$ROOT" SRCTOP="$ROOT" ROOT_BINARY_DIR="$BUILD" \
-        EDEN_SDKROOT="$sdk" SYSROOT_DIR="$sysroot" TOOLCHAIN="$TC" TOOLS="$TC/usr/bin" \
-        CC="$TC/usr/bin/clang" CXX="$TC/usr/bin/clang++" AR="$TC/usr/bin/ar" NM="$TC/usr/bin/nm" LD="$TC/usr/bin/ld64" \
-        MIGCOM="$TC/usr/libexec/migcom" MIG="$TC/usr/bin/mig" IIG="$TC/usr/bin/iig" UNIFDEF="$TC/usr/bin/unifdef" \
-        MACOS_VERSION_MIN=10.15 KERNEL_CONFIGS=RELEASE ARCH_CONFIGS="$acfg" TARGET_ARCH="$karch" CpuArch="$karch" \
-        MAKEOBJDIRPREFIX="$objdir" \
-        bmake -m "$ROOT/BSD/share/mk" -j2 -C "$kdir" all > "$adir/kext-build.log" 2>&1
-    rm -rf "$sysroot/System/Library/Extensions/IO80211Family.kext"
-    if [ -d "$kobj/IO80211Family.kext" ]; then
-        cp -Rf "$kobj/IO80211Family.kext" "$sysroot/System/Library/Extensions/"
-    else
-        cp -Rf "$kdir/IO80211Family.kext" "$sysroot/System/Library/Extensions/"
-    fi
-    find "$kdir" \( -name '*.o' -o -name '.depend*' \) -type f -delete
-    rm -rf "$kdir/kmod_info.c" "$kdir/IO80211Family.kext"
+    echo "HB-L6-wifi [$arch]: 1/6 building IO80211Family.kext and EdenIntelIwx.kext"
+    local kdir kobj
+    for kname in IO80211Family EdenIntelIwx; do
+        kdir="$ROOT/Kernel/Extensions/$kname"
+        kobj="$objdir$kdir"
+        find "$kdir" \( -name '*.o' -o -name '.depend*' \) -type f -delete
+        rm -rf "$kdir/kmod_info.c" "$kdir/$kname.kext" "$kobj/$kname.kext"
+        mkdir -p "$kdir/$kname.kext/Contents/MacOS"
+        env ROOT_SOURCE_DIR="$ROOT" SRCROOT="$ROOT" SRCTOP="$ROOT" ROOT_BINARY_DIR="$BUILD" \
+            EDEN_SDKROOT="$sdk" SYSROOT_DIR="$sysroot" TOOLCHAIN="$TC" TOOLS="$TC/usr/bin" \
+            CC="$CC_BIN" CXX="$CXX_BIN" AR="$TC/usr/bin/ar" NM="$TC/usr/bin/nm" LD="$TC/usr/bin/ld64" \
+            MIGCOM="$TC/usr/libexec/migcom" MIG="$TC/usr/bin/mig" IIG="$TC/usr/bin/iig" UNIFDEF="$TC/usr/bin/unifdef" \
+            MACOS_VERSION_MIN=10.15 KERNEL_CONFIGS=RELEASE ARCH_CONFIGS="$acfg" TARGET_ARCH="$karch" CpuArch="$karch" \
+            MAKEOBJDIRPREFIX="$objdir" \
+            bmake -m "$ROOT/BSD/share/mk" -j2 -C "$kdir" all > "$adir/kext-build-$kname.log" 2>&1
+        rm -rf "$sysroot/System/Library/Extensions/$kname.kext"
+        if [ -d "$kobj/$kname.kext" ]; then
+            cp -Rf "$kobj/$kname.kext" "$sysroot/System/Library/Extensions/"
+        else
+            cp -Rf "$kdir/$kname.kext" "$sysroot/System/Library/Extensions/"
+        fi
+        find "$kdir" \( -name '*.o' -o -name '.depend*' \) -type f -delete
+        rm -rf "$kdir/kmod_info.c" "$kdir/$kname.kext"
+    done
+
+    echo "HB-L6-wifi [$arch]: 1b/6 staging Intel firmware and licence"
+    mkdir -p "$sysroot/System/Library/Firmware/non-oss/intel-wifi"
+    cp -f "$ROOT/SystemLibrary/Firmware/non-oss/intel-wifi/"* \
+        "$sysroot/System/Library/Firmware/non-oss/intel-wifi/"
+    chmod 0644 "$sysroot/System/Library/Firmware/non-oss/intel-wifi/"*
 
     if [ "$arch" = "arm64" ]; then
-        echo "HB-L6-wifi [arm64]: 2/5 regenerating arm64 kernelcache"
+        echo "HB-L6-wifi [arm64]: 2/6 regenerating arm64 kernelcache"
         sh "$ROOT/tools/tests/B1-kc.sh" "$sysroot" > "$adir/kc-build.log" 2>&1
         grep -q "com.apple.iokit.IO80211Family" "$sysroot/System/Library/Kernels/kernelcache.manifest.json" || {
             echo "FAIL [arm64]: IO80211Family not in kernelcache manifest" >&2; return 1; }
+        grep -q "org.edenos.driver.EdenIntelIwx" "$sysroot/System/Library/Kernels/kernelcache.manifest.json" || {
+            echo "FAIL [arm64]: EdenIntelIwx not in kernelcache manifest" >&2; return 1; }
     else
-        echo "HB-L6-wifi [amd64]: 2/5 staged IO80211Family.kext for kxld boot-time link"
+        echo "HB-L6-wifi [amd64]: 2/6 staged EdenIntelIwx.kext for kxld boot-time link"
     fi
 
-    echo "HB-L6-wifi [$arch]: 3/5 building airportd + LaunchDaemon plist"
-    local cc="$TC/usr/bin/clang"
+    echo "HB-L6-wifi [$arch]: 3/6 building airportd + LaunchDaemon plist"
+    local cc="$CC_BIN"
     local ld_flag="--ld-path=$TC/usr/bin/ld64"
     local common="--target=$target --sysroot=$sdk -mmacos-version-min=11.0 -O2"
     "$cc" $common -std=c11 -Wall -Wextra -Werror "$ld_flag" \
@@ -114,7 +130,7 @@ build_and_stage() {
     install -m 644 "$ROOT/SystemLibrary/LaunchDaemons/com.apple.airportd.plist" \
         "$sysroot/System/Library/LaunchDaemons/com.apple.airportd.plist"
 
-    echo "HB-L6-wifi [$arch]: 4/5 building CoreWLAN.framework"
+    echo "HB-L6-wifi [$arch]: 4/6 building CoreWLAN.framework"
     local fw_stage="$stage/CoreWLAN.framework"
     rm -rf "$fw_stage"
     mkdir -p "$fw_stage/Versions/A/Headers" "$fw_stage/Versions/A/Modules" "$fw_stage/Versions/A/Resources"
@@ -140,7 +156,7 @@ build_and_stage() {
         cp -Rf "$fw_stage" "$_d/"
     done
 
-    echo "HB-L6-wifi [$arch]: 5/5 building unmodified CoreWLAN Objective-C probe"
+    echo "HB-L6-wifi [$arch]: 5/6 building unmodified CoreWLAN Objective-C probe"
     "$cc" $common -fobjc-arc -Wall -Wextra -Wno-nullability-completeness "$ld_flag" \
         -F"$sdk/System/Library/Frameworks" -F"$sysroot/System/Library/Frameworks" \
         -L"$sysroot/usr/lib" \
@@ -153,6 +169,8 @@ build_and_stage() {
     cat > "$stage/HB-L6-wifi-guest.sh" << 'EOF'
 #!/bin/sh
 set -u
+# airportd is a lazy MachServices job (RunAtLoad=false); ask launchd to start it
+launchctl start com.apple.airportd >/dev/null 2>&1 || true
 # Wait for airportd socket under launchd
 i=0
 while [ $i -lt 50 ]; do
@@ -164,6 +182,26 @@ if ! ps auxww 2>/dev/null | grep -v grep | grep -q "/usr/libexec/airportd"; then
     echo "FAIL: airportd not live under launchd" >&2; exit 1
 fi
 echo "LIVE: /usr/libexec/airportd"
+
+# Intel firmware staging for EdenIntelIwx (non-OSS folder, unmodified)
+for fw in iwlwifi-Qu-b0-hr-b0-77.ucode iwlwifi-Qu-b0-jf-b0-77.ucode \
+         iwlwifi-Qu-c0-hr-b0-77.ucode iwlwifi-Qu-c0-jf-b0-77.ucode \
+         iwlwifi-QuZ-a0-hr-b0-77.ucode iwlwifi-QuZ-a0-jf-b0-77.ucode \
+         iwlwifi-bz-b0-gf-a0-100.ucode iwlwifi-bz-b0-gf-a0.pnvm \
+         iwlwifi-cc-a0-77.ucode iwlwifi-ma-b0-gf-a0-89.ucode \
+         iwlwifi-ma-b0-gf-a0.pnvm iwlwifi-ma-b0-gf4-a0-89.ucode \
+         iwlwifi-ma-b0-gf4-a0.pnvm iwlwifi-ma-b0-hr-b0-89.ucode \
+         iwlwifi-so-a0-gf-a0-77.ucode iwlwifi-so-a0-gf-a0.pnvm \
+         iwlwifi-so-a0-gf4-a0-77.ucode iwlwifi-so-a0-gf4-a0.pnvm \
+         iwlwifi-so-a0-hr-b0-77.ucode iwlwifi-so-a0-jf-b0-77.ucode \
+         iwlwifi-ty-a0-gf-a0-77.ucode iwlwifi-ty-a0-gf-a0.pnvm \
+         LICENCE.iwlwifi_firmware README; do
+    if [ ! -f "/System/Library/Firmware/non-oss/intel-wifi/$fw" ]; then
+        echo "FAIL: Intel firmware file missing from /System/Library/Firmware/non-oss/intel-wifi: $fw" >&2
+        exit 1
+    fi
+done
+echo "FIRMWARE: intel-wifi staged"
 
 # Verify IO80211Family attached in kernel boot log & BSD interface
 /usr/bin/log show --source kernel 2>/dev/null | grep -q "IO80211VirtualRadio" && echo "KEXT: IO80211VirtualRadio attached"
@@ -188,6 +226,7 @@ EOF
     # Verify lipo -archs on all staged binaries
     for b in \
         "$sysroot/System/Library/Extensions/IO80211Family.kext/Contents/MacOS/IO80211Family" \
+        "$sysroot/System/Library/Extensions/EdenIntelIwx.kext/Contents/MacOS/EdenIntelIwx" \
         "$sysroot/usr/libexec/airportd" \
         "$sysroot/System/Library/Frameworks/CoreWLAN.framework/Versions/A/CoreWLAN" \
         "$sysroot/usr/local/bin/HB-L6-wifi-probe"; do
@@ -381,6 +420,7 @@ PYEOF
         fi
     }
     check_re "IO80211VirtualRadio attached" "IO80211VirtualRadio"
+    check_re "Intel firmware staged"        "FIRMWARE: intel-wifi staged"
     check_re "airportd live"                "LIVE: /usr/libexec/airportd"
     check_re "airportd os_log verified"     "OSLOG: com\.apple\.airportd verified"
     check_re "HB-L6-WIFI-GATE ALL-PASS"     "HB-L6-WIFI-GATE ALL-PASS"
@@ -394,14 +434,19 @@ PYEOF
 }
 
 TOTAL_FAIL=0
-if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "both" ]; then
-    [ "$SKIP_BUILD" = "1" ] || build_and_stage arm64 || TOTAL_FAIL=$((TOTAL_FAIL + 1))
-    run_qemu_arch arm64 || TOTAL_FAIL=$((TOTAL_FAIL + 1))
-fi
-if [ "$ARCH" = "amd64" ] || [ "$ARCH" = "both" ]; then
-    [ "$SKIP_BUILD" = "1" ] || build_and_stage amd64 || TOTAL_FAIL=$((TOTAL_FAIL + 1))
-    run_qemu_arch amd64 || TOTAL_FAIL=$((TOTAL_FAIL + 1))
-fi
+for a in arm64 amd64; do
+    if [ "$ARCH" = "$a" ] || [ "$ARCH" = "both" ]; then
+        if [ "$SKIP_BUILD" = "1" ] || build_and_stage "$a"; then
+            if [ "$BUILD_ONLY" = "1" ]; then
+                echo "=== [$a] build-only PASS ==="
+            else
+                run_qemu_arch "$a" || TOTAL_FAIL=$((TOTAL_FAIL + 1))
+            fi
+        else
+            TOTAL_FAIL=$((TOTAL_FAIL + 1))
+        fi
+    fi
+done
 
 if [ "$TOTAL_FAIL" -ne 0 ]; then
     echo "HB-L6-wifi-gate: FAIL (arch=$ARCH, logs in $OUT)"

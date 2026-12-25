@@ -31,6 +31,8 @@ original names and attribution.
 | `Frameworks/Onyx2D/freetype` (FreeType 2.14.3) | FTL | `Frameworks/Onyx2D/freetype/_PROVENANCE`, `Frameworks/Onyx2D/freetype/docs/FTL.TXT` |
 | `Libraries/HarfBuzz` (HarfBuzz 14.4.0) | MIT | `Libraries/HarfBuzz/_PROVENANCE`, `Libraries/HarfBuzz/COPYING` |
 | `SystemLibrary/Fonts` (Inter Variable, JetBrains Mono Variable, Source Serif 4 Variable, Liberation 2.1.5, DejaVu 2.37, Noto Sans Symbols 2, Noto Color Emoji COLRv1) | SIL OFL-1.1 / Bitstream Vera & Arev | `SystemLibrary/Fonts/_PROVENANCE` |
+| `Kernel/Extensions/EdenIntelIwx` (OpenBSD `if_iwx` 1.230, net80211, crypto; PureDarwin compat; Eden glue) | ISC / BSD-2/3-Clause (dual BSD side selected) / MPL-2.0 OR BSD-2-Clause / MPL-2.0 | per-file headers; `Docs/design/wifi-iwx-licences.md` |
+| `SystemLibrary/Firmware/non-oss/intel-wifi` (Intel Wi-Fi firmware, Qu/QuZ/TY/SO/MA/BZ revision 77/89/100 incl. PNVM) | Intel proprietary binary firmware licence (`LicenseRef-LICENCE.iwlwifi-firmware`); unmodified, non-OSS folder | `SystemLibrary/Firmware/non-oss/intel-wifi/LICENCE.iwlwifi_firmware`, `README` |
 | Mesa 24.3.4 (`Zink`, `Venus` Vulkan 1.3 ICD `libvulkan_virtio.dylib`) & Khronos Vulkan C headers | MIT / Apache-2.0 | `tools/build-upstream-opengl.sh`, `tools/patches/mesa-24.3.4/vn_renderer_eden.c` |
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |
 | Eden applications: Atlas (`CoreServices/Filer`), `Applications/Pulse`, `Applications/Beacon` | GPL-3.0-only with the EdenOS app exception | `LICENSES/GPL-3.0.txt`, `LICENSES/EdenOS-app-exception.txt`; file headers |

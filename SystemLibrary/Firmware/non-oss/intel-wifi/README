@@ -1,0 +1,66 @@
+Intel Wi-Fi firmware for the OpenBSD if_iwx(4) port (EdenIntelIwx.kext)
+
+These files are proprietary Intel firmware, NOT open source. They are
+redistributed unmodified under the terms in LICENCE.iwlwifi_firmware.
+
+Source: linux-firmware, tag 20251021 (intel/iwlwifi/), matching the
+        OpenBSD iwx-firmware-20251021p0 package
+        (https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/intel/iwlwifi?h=20251021)
+Fetched: 2026-12-25
+Licence: linux-firmware LICENSES/LICENCE.iwlwifi-firmware
+        (SHA256 16d5040c7cf851fc693b7542e20870935b99802533ea1bfd231c377a2305e5c5)
+
+These images cover every Intel PCI ID matched by OpenBSD if_iwx 1.230:
+the Qu/QuZ (9560/AX200/AX201), TY/SO (AX210/AX211/AX411), MA (BE200-class)
+and BZ (BE200-class Wi-Fi 7) families, including the PNVM files required
+by TY/SO/MA/BZ.
+
+Files (content is byte-for-byte identical to linux-firmware):
+  iwlwifi-Qu-b0-hr-b0-77.ucode
+    SHA256 faa81d3c46bfa7e82700452a1590e15bc3b5bd2f954628f8820c12f4e3e01fe3
+  iwlwifi-Qu-b0-jf-b0-77.ucode
+    SHA256 6d0e41d309db34db23055d58a1389c875635fb1402f73a6a9ec72879761e6f9b
+  iwlwifi-Qu-c0-hr-b0-77.ucode
+    SHA256 de48c1a6fc671231e85495508d5ff05c3a2edb82610d79b0433fa5e560a0495f
+  iwlwifi-Qu-c0-jf-b0-77.ucode
+    SHA256 53f75e001ea83935d949f56a11c473f35bde5fc1800c902bc09b87a879507982
+  iwlwifi-QuZ-a0-hr-b0-77.ucode
+    SHA256 ad2f6202b0920db7cc5942d13253db322e0cab4adb135f26bcf4a984735a3b7c
+  iwlwifi-QuZ-a0-jf-b0-77.ucode
+    SHA256 0efd65924235b7593e3403f623719d377e55eab7462db26bfdd95224628b3170
+  iwlwifi-bz-b0-gf-a0-100.ucode
+    SHA256 eef51288bef91cfa40d31b9b3f352e67fa675b3a335b3d9b7328f8de06d47807
+  iwlwifi-bz-b0-gf-a0.pnvm
+    SHA256 f9d1db89359af5426d4b912eddbccc29260c98991ea2b5be07154519198f3572
+  iwlwifi-cc-a0-77.ucode
+    SHA256 64287d37a0f92722de7aa90e9cb41d31a3b4b4fd0966b3ba5fa48cfa426f5a09
+  iwlwifi-ma-b0-gf-a0-89.ucode
+    SHA256 42874d917d35007d89532cee048c22ea386e8ded2255652a87c87a1acdf22a1f
+  iwlwifi-ma-b0-gf-a0.pnvm
+    SHA256 c60dce94d93ee6d587281b4f6125d476761dcb6cec20141e56344a7b1fcbef96
+  iwlwifi-ma-b0-gf4-a0-89.ucode
+    SHA256 99209f06d2adcf3f06f32b9d6012470745666a0a9ff0abd89ffef8c48e83affc
+  iwlwifi-ma-b0-gf4-a0.pnvm
+    SHA256 5b2aa2a8644eded6b50765b667c13c093bc1974e44109bc6600431642b536edb
+  iwlwifi-ma-b0-hr-b0-89.ucode
+    SHA256 3b37471551caa29bcd800701dbf11aba91aa3b8b9edd3fe78c5da1c441f872c4
+  iwlwifi-so-a0-gf-a0-77.ucode
+    SHA256 87590ea9535a8939fddb296bc7622f3a900f28f47b45cb4e435a2a1d5f496ccd
+  iwlwifi-so-a0-gf-a0.pnvm
+    SHA256 b37f038b3467ed568d107a9c1dfd916fa7e8cbd58b2f9bec0c2c53297ccfcab7
+  iwlwifi-so-a0-gf4-a0-77.ucode
+    SHA256 d945bce539ee78033a85c288da9b988b2651a1623c5f6081b7db510d3967df76
+  iwlwifi-so-a0-gf4-a0.pnvm
+    SHA256 fb77cc355ade54a2345665f16329579fde6a9193d73cfb8f5af736a57c0e4f39
+  iwlwifi-so-a0-hr-b0-77.ucode
+    SHA256 bed4958236366c3c451b3ec994a56b2ad83c08d70e0a1eae42fb00f2eaabbcc8
+  iwlwifi-so-a0-jf-b0-77.ucode
+    SHA256 9dccba0a8ba98483cb8385398d013b693b5b37cbff9402763ba215cc4921386c
+  iwlwifi-ty-a0-gf-a0-77.ucode
+    SHA256 fd8977dbfacfe50b8a6601479aa9ffd21d01e274e4a9efd13935dd9d667fd45b
+  iwlwifi-ty-a0-gf-a0.pnvm
+    SHA256 7056112e90244dc94cc43b8c7a84bd6b99f5e495d66194008ece5770e7412db0
+
+The driver loads these from /System/Library/Firmware/non-oss/intel-wifi.
+OpenBSD's iwx-<name> loader names are mapped to the upstream
+iwlwifi-<name>.ucode and iwlwifi-<name>.pnvm filenames by loadfirmware().

@@ -64,7 +64,7 @@ all: ${_KEXT_LIB}
 ${_KEXT_FOLDER}:
 	mkdir -p ${.TARGET}/Contents/MacOS
 
-${_KEXT_FOLDER}/Contents/Info.plist: ${.CURDIR}/${INFO_PLIST}
+${_KEXT_FOLDER}/Contents/Info.plist: ${.CURDIR}/${INFO_PLIST} ${_KEXT_FOLDER}
 	sed -e 's/@BUNDLE_IDENTIFIER@/${BUNDLE_IDENTIFIER}/' \
 	    -e 's/@BUNDLE_VERSION@/${BUNDLE_VERSION}/' \
 	    ${.CURDIR}/${INFO_PLIST} >${.TARGET}

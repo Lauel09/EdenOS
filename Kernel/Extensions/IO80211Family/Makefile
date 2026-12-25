@@ -31,6 +31,9 @@ CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:
 	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/eden-arm64-embedded.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
+.else
+CFLAGS += --target=x86_64-apple-darwin19
+LDFLAGS += --target=x86_64-apple-darwin19
 .endif
 
 .include <rvn.kext.mk>
