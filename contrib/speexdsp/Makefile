@@ -90,16 +90,18 @@ install: all
 	cp -f $(OBJ_DIR)/$(LIBNAME) $(SYSROOT_DIR)/usr/lib/$(LIBNAME)
 	ln -sf $(LIBNAME) $(SYSROOT_DIR)/usr/lib/libspeexdsp.dylib
 	cp -f $(CURDIR)/include/speex/*.h $(SYSROOT_DIR)/usr/include/speex/
-	@if [ -d "$(SDKROOT)" ]; then \
-		sdk_real=$$(cd "$(SDKROOT)" && pwd -P); \
-		if [ "$(OBJ_ARCH)" = "arm64" ] || ! printf '%s\n' "$$sdk_real" | grep -q "arm64"; then \
+	@_sdk_rc=0; \
+	sh "$(ROOT_DIR)/tools/lib/sdk-guard.sh" "$(SDKROOT)" "$(OBJ_ARCH)" "speexdsp" || _sdk_rc=$$?; \
+	if [ "$$_sdk_rc" -eq 1 ]; then exit 1; fi; \
+	_sdk_ok=0; \
+	if [ "$$_sdk_rc" -eq 0 ]; then _sdk_ok=1; fi; \
+		if [ "$$_sdk_ok" = "1" ]; then \
 			mkdir -p "$(SDKROOT)/usr/lib" "$(SDKROOT)/usr/include/speex"; \
 			cp -f "$(OBJ_DIR)/$(STATICLIB)" "$(SDKROOT)/usr/lib/$(STATICLIB)"; \
 			cp -f "$(OBJ_DIR)/$(LIBNAME)" "$(SDKROOT)/usr/lib/$(LIBNAME)"; \
 			ln -sf "$(LIBNAME)" "$(SDKROOT)/usr/lib/libspeexdsp.dylib"; \
 			cp -f "$(CURDIR)/include/speex/"*.h "$(SDKROOT)/usr/include/speex/"; \
-		fi; \
-	fi
+		fi;
 
 clean:
 	rm -rf $(OBJ_DIR)

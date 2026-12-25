@@ -80,14 +80,16 @@ install: $(DYLIB)
 	mkdir -p "$(SYSROOT_DIR)/System/Library/Frameworks"
 	rm -rf "$(SYSROOT_DIR)/System/Library/Frameworks/UserNotifications.framework"
 	cp -Rf $(OBJ_DIR)/UserNotifications.framework "$(SYSROOT_DIR)/System/Library/Frameworks/"
-	@if [ -d "$(EDEN_SDKROOT)" ]; then \
-		sdk_real=$$(cd "$(EDEN_SDKROOT)" && pwd -P); \
-		if [ "$(OBJ_ARCH)" = "arm64" ] || ! printf '%s\n' "$$sdk_real" | grep -q "arm64"; then \
+	@_sdk_rc=0; \
+	sh "$(abspath $(CURDIR)/../..)/tools/lib/sdk-guard.sh" "$(EDEN_SDKROOT)" "$(OBJ_ARCH)" "UserNotifications" || _sdk_rc=$$?; \
+	if [ "$$_sdk_rc" -eq 1 ]; then exit 1; fi; \
+	_sdk_ok=0; \
+	if [ "$$_sdk_rc" -eq 0 ]; then _sdk_ok=1; fi; \
+		if [ "$$_sdk_ok" = "1" ]; then \
 			mkdir -p "$(EDEN_SDKROOT)/System/Library/Frameworks"; \
 			rm -rf "$(EDEN_SDKROOT)/System/Library/Frameworks/UserNotifications.framework"; \
 			cp -Rf $(OBJ_DIR)/UserNotifications.framework "$(EDEN_SDKROOT)/System/Library/Frameworks/"; \
-		fi; \
-	fi
+		fi;
 
 clean:
 	rm -rf $(OBJ_DIR)

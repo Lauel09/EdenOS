@@ -928,5 +928,122 @@ else
     fail "Untracked source(s) referenced by build-swift-foundation-overlay.sh:$_untracked_fdn_src"
 fi
 
+# (h) SDK arch guard: directory basename + libSystem arch only (never parent
+# path components); wrong SDK fails clearly, missing SDK skips with a note.
+gate_info "[h] CoreServices SDK guard across parent names amd64-boot/arm64-review and wrong-arch SDKs"
+_sg_root="$_tmp/sdk-guard"
+_sg_arm_src="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/lib/libSystem.B.dylib"
+_sg_amd_src="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk/usr/lib/libSystem.B.dylib"
+_sg_run() {
+    _sg_arch=$1
+    _sg_sdk=$2
+    _sg_sys=$3
+    _sg_obj=$4
+    _sg_log=$5
+    mkdir -p "$_sg_obj$GATE_ROOT/Frameworks/CoreServices/CoreServices.framework/Versions/A" "$_sg_sys" "$_sg_root/build"
+    MAKESYSPATH="$GATE_ROOT/BSD/share/mk" bmake -C "$GATE_ROOT/Frameworks/CoreServices" \
+        TARGET_ARCH="$_sg_arch" ROOT_SOURCE_DIR="$GATE_ROOT" ROOT_BINARY_DIR="$_sg_root/build" \
+        SYSROOT_DIR="$_sg_sys" EDEN_SDKROOT="$_sg_sdk" MAKEOBJDIRPREFIX="$_sg_obj" \
+        fmwk-install-hook >"$_sg_log" 2>&1
+}
+if [ ! -f "$_sg_arm_src" ] || [ ! -f "$_sg_amd_src" ]; then
+    fail "SDK guard test fixtures need arm64 and amd64 libSystem.B.dylib in $BUILD SDKs"
+else
+    _sg_case=0
+    for _sg_parent in amd64-boot arm64-review; do
+        for _sg_arch in arm64 x86_64; do
+            _sg_case=$((_sg_case + 1))
+            if [ "$_sg_arch" = arm64 ]; then
+                _sg_name=ravynOS-arm64.sdk
+                _sg_lib="$_sg_arm_src"
+            else
+                _sg_name=EdenOS-amd64.sdk
+                _sg_lib="$_sg_amd_src"
+            fi
+            _sg_sdk="$_sg_root/$_sg_parent/SDKs/$_sg_name"
+            mkdir -p "$_sg_sdk/usr/lib"
+            cp -f "$_sg_lib" "$_sg_sdk/usr/lib/libSystem.B.dylib"
+            _sg_sys="$_sg_root/sys-$_sg_parent-$_sg_arch"
+            _sg_obj="$_sg_root/obj-$_sg_parent-$_sg_arch"
+            _sg_log="$_sg_root/log-$_sg_parent-$_sg_arch"
+            if _sg_run "$_sg_arch" "$_sg_sdk" "$_sg_sys" "$_sg_obj" "$_sg_log" && \
+               [ -f "$_sg_sdk/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CFNetwork.framework/Headers/CFNetwork.h" ]; then
+                pass "CoreServices SDK guard stages $_sg_arch SDK under parent '$_sg_parent'"
+            else
+                fail "CoreServices SDK guard failed to stage $_sg_arch SDK under parent '$_sg_parent': $(tail -n 5 "$_sg_log" | tr '\n' ' ')"
+            fi
+        done
+    done
+
+    # Real wrong-arch SDK: arm64 target with x86_64 SDK and vice versa.
+    _sg_wrong_arm_target_sdk="$_sg_root/wrong-arm-target/EdenOS-amd64.sdk"
+    mkdir -p "$_sg_wrong_arm_target_sdk/usr/lib"
+    cp -f "$_sg_amd_src" "$_sg_wrong_arm_target_sdk/usr/lib/libSystem.B.dylib"
+    if _sg_run arm64 "$_sg_wrong_arm_target_sdk" "$_sg_root/sys-wrong-a" "$_sg_root/obj-wrong-a" "$_sg_root/log-wrong-a"; then
+        fail "CoreServices SDK guard accepted amd64 SDK for arm64 target"
+    elif grep -q 'wrong-arch SDK' "$_sg_root/log-wrong-a" && \
+         [ ! -e "$_sg_wrong_arm_target_sdk/System/Library/Frameworks/CoreServices.framework" ]; then
+        pass "CoreServices SDK guard fails clearly on real amd64 SDK for arm64 target (no silent skip)"
+    else
+        fail "CoreServices SDK guard amd64-for-arm64 error unclear or staged: $(tail -n 5 "$_sg_root/log-wrong-a" | tr '\n' ' ')"
+    fi
+
+    _sg_wrong_amd_target_sdk="$_sg_root/wrong-amd-target/ravynOS-arm64.sdk"
+    mkdir -p "$_sg_wrong_amd_target_sdk/usr/lib"
+    cp -f "$_sg_arm_src" "$_sg_wrong_amd_target_sdk/usr/lib/libSystem.B.dylib"
+    if _sg_run x86_64 "$_sg_wrong_amd_target_sdk" "$_sg_root/sys-wrong-b" "$_sg_root/obj-wrong-b" "$_sg_root/log-wrong-b"; then
+        fail "CoreServices SDK guard accepted arm64 SDK for amd64 target"
+    elif grep -q 'wrong-arch SDK' "$_sg_root/log-wrong-b" && \
+         [ ! -e "$_sg_wrong_amd_target_sdk/System/Library/Frameworks/CoreServices.framework" ]; then
+        pass "CoreServices SDK guard fails clearly on real arm64 SDK for amd64 target (no silent skip)"
+    else
+        fail "CoreServices SDK guard arm64-for-amd64 error unclear or staged: $(tail -n 5 "$_sg_root/log-wrong-b" | tr '\n' ' ')"
+    fi
+
+    # Directory name matches but libSystem arch is wrong.
+    _sg_mismatch_arm="$_sg_root/mismatch-arm/ravynOS-arm64.sdk"
+    mkdir -p "$_sg_mismatch_arm/usr/lib"
+    cp -f "$_sg_amd_src" "$_sg_mismatch_arm/usr/lib/libSystem.B.dylib"
+    if _sg_run arm64 "$_sg_mismatch_arm" "$_sg_root/sys-mis-a" "$_sg_root/obj-mis-a" "$_sg_root/log-mis-a"; then
+        fail "CoreServices SDK guard accepted arm64-named SDK with x86_64 libSystem"
+    elif grep -q 'libSystem archs' "$_sg_root/log-mis-a"; then
+        pass "CoreServices SDK guard rejects arm64-named SDK whose libSystem is x86_64"
+    else
+        fail "CoreServices SDK guard libSystem mismatch error unclear: $(tail -n 5 "$_sg_root/log-mis-a" | tr '\n' ' ')"
+    fi
+    _sg_mismatch_amd="$_sg_root/mismatch-amd/EdenOS-amd64.sdk"
+    mkdir -p "$_sg_mismatch_amd/usr/lib"
+    cp -f "$_sg_arm_src" "$_sg_mismatch_amd/usr/lib/libSystem.B.dylib"
+    if _sg_run x86_64 "$_sg_mismatch_amd" "$_sg_root/sys-mis-b" "$_sg_root/obj-mis-b" "$_sg_root/log-mis-b"; then
+        fail "CoreServices SDK guard accepted amd64-named SDK with arm64 libSystem"
+    elif grep -q 'libSystem archs' "$_sg_root/log-mis-b"; then
+        pass "CoreServices SDK guard rejects amd64-named SDK whose libSystem is arm64"
+    else
+        fail "CoreServices SDK guard libSystem mismatch error unclear: $(tail -n 5 "$_sg_root/log-mis-b" | tr '\n' ' ')"
+    fi
+
+    # Missing SDK skips only with a printed note.
+    for _sg_arch in arm64 x86_64; do
+        _sg_missing="$_sg_root/missing/ravynOS-arm64.sdk"
+        _sg_log="$_sg_root/log-missing-$_sg_arch"
+        if _sg_run "$_sg_arch" "$_sg_missing" "$_sg_root/sys-missing-$_sg_arch" "$_sg_root/obj-missing-$_sg_arch" "$_sg_log" && \
+           grep -q 'missing; skipping SDK staging' "$_sg_log" && [ ! -e "$_sg_missing" ]; then
+            pass "CoreServices SDK guard prints note and skips missing SDK ($_sg_arch)"
+        else
+            fail "CoreServices SDK guard missing-SDK behavior wrong ($_sg_arch): $(tail -n 5 "$_sg_log" 2>/dev/null | tr '\n' ' ')"
+        fi
+    done
+fi
+
+if grep -RIn --include='Makefile' --include='*.mk' 'sdk_real' \
+        "$GATE_ROOT/Frameworks" "$GATE_ROOT/contrib" "$GATE_ROOT/Libraries" "$GATE_ROOT/Services" "$GATE_ROOT/CoreServices" "$GATE_ROOT/BSD" "$GATE_ROOT/PrivateFrameworks" >/dev/null 2>&1; then
+    fail "Makefiles still match whole SDK paths for arch selection (sdk_real/grep use remains)"
+elif grep -RIn --include='Makefile' --include='*.mk' -E 'grep -qE? .*(amd64\|x86_64|arm64\|aarch64)|realpath .*SDKROOT.*grep' \
+        "$GATE_ROOT/Frameworks" "$GATE_ROOT/contrib" "$GATE_ROOT/Libraries" "$GATE_ROOT/Services" "$GATE_ROOT/CoreServices" "$GATE_ROOT/BSD" "$GATE_ROOT/PrivateFrameworks" >/dev/null 2>&1; then
+    fail "Makefiles still contain whole-path arch grep guards"
+else
+    pass "No Makefile whole-path SDK arch greps remain (all use sdk-guard.sh dirname+libSystem)"
+fi
+
 echo "SUMMARY: PASS=$PASS FAILS=$FAILS"
 [ "$FAILS" -eq 0 ]
