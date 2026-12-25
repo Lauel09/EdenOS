@@ -1,5 +1,8 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
  *
  * win_info_owner_test.c -- Host unit test for ca_win_info_t owner_pid and
  * app_name wire contract and sls_win_info_fill_owner() helper.

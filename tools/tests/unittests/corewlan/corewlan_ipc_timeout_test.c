@@ -1,5 +1,8 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
  *
  * corewlan_ipc_timeout_test.c -- Host unit test for CoreWLANIPC.h bounded
  * socket timeouts and non-optimizable passphrase memory wiping.

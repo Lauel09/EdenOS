@@ -1,5 +1,8 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
  *
  * CoreWLANIPC.h -- Bounded-timeout socket IPC helpers and explicit secret
  *                  memory wiping shared by CoreWLAN.framework and host tests.

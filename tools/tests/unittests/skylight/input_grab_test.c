@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ *
  * input_grab_test.c -- Unit tests for SkyLightServer modal input grab:
  * inside clicks route to the owner, outside clicks dismiss the grab and are
  * swallowed without reaching windows below, and grabs auto-release on owner
