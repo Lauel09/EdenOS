@@ -191,6 +191,7 @@ static uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
 static uint32_t g_harmony_blur = 0;
 static int g_harmony_notify_tok = -1;
 static int g_lock_notify_tok = -1;
+static int g_server_restart_notify_tok = -1;
 static sui_lock_state_t g_lock_state = {0, 1, 0, 0};
 static char g_clock_str[24] = "Sat 12:00 AM";
 static char g_date_str[48] = "Saturday, January 1, 2026";
@@ -2198,12 +2199,18 @@ static void sui_render_locked(void) {
 
     int rx = W - 10;
 
-    /* 1. Clock (DDD h:mm AM/PM, rightmost, crisp 13pt CoreText) */
+    /* 1. Clock (DDD h:mm AM/PM, rightmost, crisp 13pt CoreText).
+     * Anchor the slot width to the widest 12-hour string ("Wed 00:00 PM")
+     * with a 104pt floor so narrow weekdays ("Fri") or digits ("1:11")
+     * never jitter adjacent Wi-Fi/Sound status items or popovers horizontally. */
     int clock_tw =
         do_draw ? sui_measure_text_pt(g_clock_str, 13.0f, 0) : ((int)strlen(g_clock_str) * 7);
+    int ref_cw = do_draw ? (sui_measure_text_pt("Wed 00:00 PM", 13.0f, 0) + 14) : 104;
+    if (ref_cw < 104)
+        ref_cw = 104;
     int cw = clock_tw + 14;
-    if (cw < 84)
-        cw = 84;
+    if (cw < ref_cw)
+        cw = ref_cw;
     rx -= cw;
     g_clock_x = rx;
     g_clock_w = cw;
@@ -3219,6 +3226,60 @@ static int sui_hid_emit_key_event(uint32_t usage_page, uint32_t usage, int down,
     return 1;
 }
 
+static pid_t sui_query_wm_active_pid(void) {
+    if (g_carender == MACH_PORT_NULL)
+        return 0;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return 0;
+    union {
+        ca_msg_wm_query_req_t req;
+        ca_msg_wm_query_rep_t rep;
+        uint8_t pad[sizeof(ca_msg_wm_query_rep_t) + 64];
+    } u;
+    memset(&u, 0, sizeof(u));
+    u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    u.req.header.msgh_size = sizeof(u.req);
+    u.req.header.msgh_remote_port = g_carender;
+    u.req.header.msgh_local_port = reply;
+    u.req.header.msgh_id = CA_MSG_WM_QUERY;
+    u.req.wid = 0;
+    pid_t pid = 0;
+    if (mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
+                 sizeof(u.req), sizeof(u), reply, 200, MACH_PORT_NULL) == KERN_SUCCESS &&
+        u.rep.status == 0) {
+        pid = (pid_t)u.rep.active_pid;
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    return pid;
+}
+
+static int sui_post_appkit_menu_action(const char *selector_name) {
+    if (!selector_name || !selector_name[0])
+        return -1;
+    const char *notif_name = NULL;
+    if (strcmp(selector_name, "performZoom:") == 0) {
+        notif_name = "org.edenos.appkit.menuAction.performZoom";
+    } else if (strcmp(selector_name, "arrangeInFront:") == 0) {
+        notif_name = "org.edenos.appkit.menuAction.arrangeInFront";
+    } else {
+        return -1;
+    }
+    pid_t active_pid = sui_query_wm_active_pid();
+    int tok = 0;
+    if (notify_register_check(notif_name, &tok) == NOTIFY_STATUS_OK) {
+        (void)notify_set_state(tok, (uint64_t)(active_pid > 0 ? active_pid : 0));
+        (void)notify_post(notif_name);
+        (void)notify_cancel(tok);
+    } else {
+        (void)notify_post(notif_name);
+    }
+    fprintf(stderr, "SYSTEMUISERVER: dispatched AppKit menuAction '%s' to pid=%d\n", selector_name,
+            (int)active_pid);
+    fflush(stderr);
+    return 0;
+}
+
 static int sui_execute_menu_action(int menu_idx, const char *label, const char *shortcut,
                                    int is_submenu) {
     if (!label || !label[0])
@@ -3251,6 +3312,15 @@ static int sui_execute_menu_action(int menu_idx, const char *label, const char *
         }
         if (strcmp(label, "Alacritty.app") == 0) {
             return sui_spawn_app_async(kAlacrittyPaths);
+        }
+    }
+
+    if (!is_submenu) {
+        if (strcmp(label, "Zoom") == 0) {
+            return sui_post_appkit_menu_action("performZoom:");
+        }
+        if (strcmp(label, "Bring All to Front") == 0) {
+            return sui_post_appkit_menu_action("arrangeInFront:");
         }
     }
 
@@ -4266,7 +4336,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
             dragging = 0;
         if (is_sound_pop && (left_drag || finish)) {
             int qx = g_cur_x, qy = g_cur_y;
-            if (sui_query_cursor(&qx, &qy) == 0) {
+            if (!(absolute && (rx != 0.0 || ry != 0.0)) && sui_query_cursor(&qx, &qy) == 0) {
                 g_cur_x = qx;
                 g_cur_y = qy;
             }
@@ -4926,6 +4996,13 @@ int main(int argc, char **argv) {
     } else {
         g_lock_notify_tok = -1;
     }
+    if (notify_register_check("org.edenos.skylight.serverRestarted",
+                              &g_server_restart_notify_tok) == NOTIFY_STATUS_OK) {
+        int chk = 0;
+        (void)notify_check(g_server_restart_notify_tok, &chk);
+    } else {
+        g_server_restart_notify_tok = -1;
+    }
     CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
     if (dist != NULL) {
         CFNotificationCenterAddObserver(dist, NULL, sui_theme_changed_cb,
@@ -4988,6 +5065,17 @@ int main(int argc, char **argv) {
         if (g_stop) {
             [loop_pool release];
             break;
+        }
+        if (g_server_restart_notify_tok >= 0) {
+            int srv_chk = 0;
+            if (notify_check(g_server_restart_notify_tok, &srv_chk) == NOTIFY_STATUS_OK &&
+                srv_chk) {
+                fprintf(stderr,
+                        "SYSTEMUISERVER: SkyLightServer restarted; exiting for clean reconnect\n");
+                g_stop = 1;
+                [loop_pool release];
+                break;
+            }
         }
 
         int lock_notified = 0;
@@ -5147,6 +5235,8 @@ int main(int argc, char **argv) {
     pthread_mutex_unlock(&g_lock);
     if (g_lock_notify_tok >= 0)
         (void)notify_cancel(g_lock_notify_tok);
+    if (g_server_restart_notify_tok >= 0)
+        (void)notify_cancel(g_server_restart_notify_tok);
     if (g_dead_port != MACH_PORT_NULL)
         mach_port_destroy(mach_task_self(), g_dead_port);
     return 0;

@@ -26,27 +26,51 @@ extern "C" {
  * 1. Canonical Shell & Chrome Metrics (Logical Points)
  * ========================================================================== */
 
-#define HM_MENUBAR_HEIGHT_PT          28.0
-#define HM_TITLEBAR_HEIGHT_PT         28.0
-#define HM_TOOLBAR_HEIGHT_PT          38.0
+#define HM_MENUBAR_HEIGHT_PT 26.0
+#define HM_MENUBAR_HEIGHT_CLASSIC_PT 24.0
+#define HM_TITLEBAR_HEIGHT_PT 28.0
+#define HM_TITLEBAR_HEIGHT_CLASSIC_PT 24.0
+#define HM_TOOLBAR_HEIGHT_PT 38.0
 /* App-drawn (CSD) window chrome: NSThemeFrame draws it, SkyLightServer hit-tests it. */
-#define HM_CSD_TITLEBAR_HEIGHT_PT 32.0
+#define HM_CSD_TITLEBAR_HEIGHT_PT 28.0
 #define HM_CSD_CONTROL_SIZE_PT 16.0
 #define HM_CSD_CONTROL_INSET_PT 10.0
 #define HM_CSD_CONTROL_GAP_PT 8.0
-#define HM_DOCK_ICON_DEFAULT_PT       48.0
-#define HM_DOCK_ICON_MIN_PT           32.0
-#define HM_DOCK_ICON_MAX_PT           72.0
-#define HM_DOCK_PADDING_PT             6.0
-#define HM_DOCK_BOTTOM_MARGIN_PT       6.0
-#define HM_CORNER_RADIUS_WINDOW_PT    10.0
-#define HM_CORNER_RADIUS_CONTROL_PT    6.0
-#define HM_MIN_HIT_TARGET_PT          22.0
-#define HM_SPACING_XS_PT               4.0
-#define HM_SPACING_SM_PT               8.0
-#define HM_SPACING_MD_PT              12.0
-#define HM_SPACING_LG_PT              16.0
-#define HM_SPACING_XL_PT              24.0
+#define HM_DOCK_ICON_DEFAULT_PT 48.0
+#define HM_DOCK_ICON_MIN_PT 32.0
+#define HM_DOCK_ICON_MAX_PT 72.0
+#define HM_DOCK_PADDING_PT 6.0
+#define HM_DOCK_BOTTOM_MARGIN_PT 6.0
+#define HM_CORNER_RADIUS_WINDOW_PT 10.0
+#define HM_CORNER_RADIUS_CONTROL_PT 6.0
+#define HM_MIN_HIT_TARGET_PT 22.0
+#define HM_SPACING_XS_PT 4.0
+#define HM_SPACING_SM_PT 8.0
+#define HM_SPACING_MD_PT 12.0
+#define HM_SPACING_LG_PT 16.0
+#define HM_SPACING_XL_PT 24.0
+
+/* Theme family discriminators (matches SL_HARMONY_THEME_* and CUIHarmonyThemeFamily*) */
+#define HM_THEME_FAMILY_MODERN 0u
+#define HM_THEME_FAMILY_CLASSIC 1u
+
+/* Shell surface kinds for hm_shell_surface_corner_radius_pt() */
+#define HM_SHELL_SURFACE_DOCK 0u
+#define HM_SHELL_SURFACE_POPOVER 1u
+#define HM_SHELL_SURFACE_MENU 2u
+#define HM_SHELL_SURFACE_TOOLTIP 3u
+#define HM_SHELL_SURFACE_STACK 4u
+
+/* Canonical macOS-aligned window levels */
+#define HM_WIN_LEVEL_NORMAL 0
+#define HM_WIN_LEVEL_FLOATING 3
+#define HM_WIN_LEVEL_MODAL 8
+#define HM_WIN_LEVEL_DOCK 20
+#define HM_WIN_LEVEL_MAIN_MENU 24
+#define HM_WIN_LEVEL_STATUS 25
+#define HM_WIN_LEVEL_POPUP_MENU 101
+#define HM_WIN_LEVEL_SHIELD                                                                        \
+    2147483629 /* matches CA_SHIELDING_WINDOW_LEVEL / kCGShieldingWindowLevel */
 
 /* Window shadow model (macOS sent values, logical points). */
 #define HM_SHADOW_STDEV_ACTIVE_PT 20.0
@@ -77,28 +101,28 @@ extern "C" {
  * 2. Semantic Typography Scale (Logical Points)
  * ========================================================================== */
 
-#define HM_FONT_CAPTION_PT            11.0
-#define HM_FONT_BODY_PT               13.0
-#define HM_FONT_SUBHEAD_PT            14.0
-#define HM_FONT_HEADLINE_PT           15.0
-#define HM_FONT_TITLE3_PT             17.0
-#define HM_FONT_TITLE2_PT             20.0
-#define HM_FONT_TITLE1_PT             24.0
-#define HM_FONT_LARGE_TITLE_PT        28.0
-#define HM_FONT_MENUBAR_PT            13.0
-#define HM_FONT_MONO_PT               12.0
+#define HM_FONT_CAPTION_PT 11.0
+#define HM_FONT_BODY_PT 13.0
+#define HM_FONT_SUBHEAD_PT 14.0
+#define HM_FONT_HEADLINE_PT 15.0
+#define HM_FONT_TITLE3_PT 17.0
+#define HM_FONT_TITLE2_PT 20.0
+#define HM_FONT_TITLE1_PT 24.0
+#define HM_FONT_LARGE_TITLE_PT 28.0
+#define HM_FONT_MENUBAR_PT 13.0
+#define HM_FONT_MONO_PT 12.0
 
 /* ==========================================================================
  * 3. Canonical Harmony Brand Palette (sRGB 0xRRGGBB)
  * ========================================================================== */
 
-#define HM_COLOR_EMERALD_HEX          0x1F7A63u
-#define HM_COLOR_JADE_HEX             0x34B391u
-#define HM_COLOR_AMBER_HEX            0xC88A2Eu
-#define HM_COLOR_INDIGO_HEX           0x4A6FA5u
-#define HM_COLOR_CORAL_HEX            0xC94A4Au
-#define HM_COLOR_LIGHT_BG_HEX         0xF6F5F1u
-#define HM_COLOR_DARK_BG_HEX          0x141716u
+#define HM_COLOR_EMERALD_HEX 0x1F7A63u
+#define HM_COLOR_JADE_HEX 0x34B391u
+#define HM_COLOR_AMBER_HEX 0xC88A2Eu
+#define HM_COLOR_INDIGO_HEX 0x4A6FA5u
+#define HM_COLOR_CORAL_HEX 0xC94A4Au
+#define HM_COLOR_LIGHT_BG_HEX 0xF6F5F1u
+#define HM_COLOR_DARK_BG_HEX 0x141716u
 
 /* ==========================================================================
  * 4. Backing Scale Factor & Pixel Conversion Helpers
@@ -149,8 +173,7 @@ typedef struct {
     double height;
 } HarmonyRectPt;
 
-static inline HarmonyRectPt hm_work_area_pt(double screen_w_pt,
-                                            double screen_h_pt,
+static inline HarmonyRectPt hm_work_area_pt(double screen_w_pt, double screen_h_pt,
                                             double dock_reserved_bottom_pt) {
     HarmonyRectPt r;
     double top = HM_MENUBAR_HEIGHT_PT;
@@ -168,8 +191,8 @@ static inline double hm_dock_icon_size_pt(double screen_w_pt, size_t item_count)
         return HM_DOCK_ICON_DEFAULT_PT;
     }
     double max_dock_w = screen_w_pt * 0.85;
-    double avail_per_item = (max_dock_w - 2.0 * HM_DOCK_PADDING_PT) / (double)item_count
-                            - HM_SPACING_SM_PT;
+    double avail_per_item =
+        (max_dock_w - 2.0 * HM_DOCK_PADDING_PT) / (double)item_count - HM_SPACING_SM_PT;
     if (avail_per_item >= HM_DOCK_ICON_DEFAULT_PT) {
         return HM_DOCK_ICON_DEFAULT_PT;
     }
@@ -177,6 +200,63 @@ static inline double hm_dock_icon_size_pt(double screen_w_pt, size_t item_count)
         return HM_DOCK_ICON_MIN_PT;
     }
     return floor(avail_per_item);
+}
+
+static inline double hm_menubar_height_pt(uint32_t theme_family) {
+    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? HM_MENUBAR_HEIGHT_CLASSIC_PT
+                                                     : HM_MENUBAR_HEIGHT_PT;
+}
+
+static inline double hm_titlebar_height_pt(uint32_t theme_family) {
+    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? HM_TITLEBAR_HEIGHT_CLASSIC_PT
+                                                     : HM_TITLEBAR_HEIGHT_PT;
+}
+
+static inline double hm_popover_corner_radius_pt(uint32_t theme_family) {
+    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 6.0 : 12.0;
+}
+
+static inline double hm_menu_corner_radius_pt(uint32_t theme_family) {
+    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 5.0 : 10.0;
+}
+
+static inline double hm_dock_corner_radius_pt(uint32_t theme_family) {
+    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 6.0 : 16.0;
+}
+
+static inline double hm_shell_surface_corner_radius_pt(uint32_t kind, uint32_t theme_family) {
+    switch (kind) {
+    case HM_SHELL_SURFACE_DOCK:
+        return hm_dock_corner_radius_pt(theme_family);
+    case HM_SHELL_SURFACE_MENU:
+        return hm_menu_corner_radius_pt(theme_family);
+    case HM_SHELL_SURFACE_TOOLTIP:
+        return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 4.0 : 8.0;
+    case HM_SHELL_SURFACE_STACK:
+    case HM_SHELL_SURFACE_POPOVER:
+    default:
+        return hm_popover_corner_radius_pt(theme_family);
+    }
+}
+
+#define HM_ROUNDED_CORNER_MAX_LEVEL HM_WIN_LEVEL_DOCK
+
+/* Shared rounded-corner eligibility predicate for both AppKit (NSThemeFrame /
+ * NSWindow) and SkyLightServer (ca_resolve_window_corner_radius_px):
+ * titled, non-borderless windows below level 20 that do not cover the whole display. */
+static inline int hm_window_should_round_corners(int is_titled, int is_borderless, int32_t level,
+                                                 double win_w, double win_h, double disp_w,
+                                                 double disp_h) {
+    if (!is_titled || is_borderless) {
+        return 0;
+    }
+    if (level >= HM_ROUNDED_CORNER_MAX_LEVEL) {
+        return 0;
+    }
+    if (disp_w > 0.0 && disp_h > 0.0 && win_w >= disp_w && win_h >= disp_h) {
+        return 0;
+    }
+    return 1;
 }
 
 #ifdef __cplusplus

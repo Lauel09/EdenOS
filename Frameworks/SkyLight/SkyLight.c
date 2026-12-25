@@ -864,10 +864,27 @@ int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
         d[0] = w->x; d[1] = w->y; d[2] = w->w; d[3] = w->h;
         return kSLSErrorSuccess;
     }
-    /* Unknown window: the host asks the server (30059) and returns its code. */
+    /* Cross-process window: query live server bounds via CA_MSG_WIN_GET_STATE first. */
     struct sls_conn *c = sls_conn_find(cid);
     if (c == NULL)
         return kSLSErrorFailure;
+    if (c->port[0] != MACH_PORT_NULL) {
+        ca_msg_win_get_state_req_t sreq;
+        struct { ca_msg_win_state_rep_t rep; mach_msg_trailer_t trailer; } srep;
+        memset(&sreq, 0, sizeof(sreq));
+        sreq.wid = wid;
+        if (sls_raw_rpc(c->port[0], &sreq, sizeof(sreq), CA_MSG_WIN_GET_STATE,
+                        &srep, sizeof(srep)) == kSLSErrorSuccess &&
+            srep.rep.status == 0 && srep.rep.w > 0 && srep.rep.h > 0) {
+            double *d = (double *)bounds;
+            d[0] = (double)srep.rep.x;
+            d[1] = (double)srep.rep.y;
+            d[2] = (double)srep.rep.w;
+            d[3] = (double)srep.rep.h;
+            return kSLSErrorSuccess;
+        }
+    }
+    /* Unknown window: the host asks the server (30059) and returns its code. */
     uint32_t req[17];
     memset(req, 0, sizeof(req));
     mach_msg_header_t *h = (mach_msg_header_t *)req;
@@ -1049,7 +1066,8 @@ static struct sls_property *sls_property_slot(CGSWindowID wid, CFStringRef key, 
     return free;
 }
 
-int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
+static int sls_set_window_title_impl(CGSConnectionID cid, CGSWindowID wid, const void *title,
+                                     int allow_server_titlebar)
 {
     /* host probe: window 0 is kCGErrorFailure(1000); a NULL title is accepted
      * and clears the stored title.  Apple's signature is CFStringRef. */
@@ -1098,10 +1116,20 @@ int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
         }
         req.title[sizeof(req.title) - 1] = '\0';
         int level = w != NULL ? w->level : 0;
-        req.titled = (req.title[0] != '\0' && level < 20) ? 1u : 0u;
+        req.titled = (allow_server_titlebar && req.title[0] != '\0' && level < 20) ? 1u : 0u;
         sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_TITLE, 0, NULL);
     }
     return kSLSErrorSuccess;
+}
+
+int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
+{
+    return sls_set_window_title_impl(cid, wid, title, 1);
+}
+
+int SLSSetWindowTitleMetadata(CGSConnectionID cid, CGSWindowID wid, const void *title)
+{
+    return sls_set_window_title_impl(cid, wid, title, 0);
 }
 
 int SLSGetWindowTags(CGSConnectionID cid, CGSWindowID wid,
@@ -2767,6 +2795,30 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
 /* P2-LIVE-63: Darwin notifyd topic for SkyLightServer focus-change pushes. */
 const char *const kSLSFocusChangedNotification = "org.edenos.skylight.focusChanged";
 
+/* Darwin notifyd topic for SkyLightServer lock-shield state (1=locked, 0=unlocked). */
+const char *const kSLSShieldStateChangedNotification = CA_SHIELD_STATE_NOTIFY_NAME;
+
+/* Darwin notifyd topic for SkyLightServer modal input grab dismissal. */
+const char *const kSLSInputGrabDismissedNotification = CA_INPUT_GRAB_DISMISSED_NOTIFY_NAME;
+
+/* Event-driven shell notifyd topics. */
+const char *const kSLSWindowListChangedNotification = CA_WINDOW_LIST_NOTIFY_NAME;
+const char *const kSLSDisplayGeometryChangedNotification = CA_DISPLAY_GEOMETRY_NOTIFY_NAME;
+const char *const kSLSMenuBarStateChangedNotification = CA_MENUBAR_STATE_NOTIFY_NAME;
+const char *const kSLSOverlayOpenedNotification = CA_OVERLAY_OPENED_NOTIFY_NAME;
+
+int SLSAcquireInputGrab(CGSConnectionID cid, CGSWindowID wid, uint32_t flags)
+{
+    if (wid == 0)
+        return kSLSErrorIllegalArgument;
+    return SLSWindowPerformWMAction(cid, wid, CA_WM_ACT_GRAB_BEGIN, (int32_t)flags, 0, NULL);
+}
+
+int SLSReleaseInputGrab(CGSConnectionID cid, CGSWindowID wid)
+{
+    return SLSWindowPerformWMAction(cid, wid, CA_WM_ACT_GRAB_END, 0, 0, NULL);
+}
+
 static pthread_mutex_t sls_focus_cache_lock = PTHREAD_MUTEX_INITIALIZER;
 static int sls_focus_notify_tok = NOTIFY_TOKEN_INVALID;
 static int sls_focus_cache_valid = 0;
@@ -3317,4 +3369,65 @@ int SLSDragQueryState(CGSConnectionID cid, SLSDragState *outState)
     strncpy(outState->pboard_name, rbuf.rep.pboard_name, sizeof(outState->pboard_name) - 1);
     outState->pboard_name[sizeof(outState->pboard_name) - 1] = '\0';
     return kSLSErrorSuccess;
+}
+
+int SLSSetWindowSizeLimits(CGSConnectionID cid, CGSWindowID wid,
+                           CGSize minSize, CGSize maxSize)
+{
+    if (wid == 0)
+        return kSLSErrorFailure;
+    struct sls_window *w = sls_find(wid);
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL && w != NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        c = sls_any_conn(cid);
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+
+    ca_msg_win_set_size_limits_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.wid = wid;
+    req.min_w = (minSize.width > 0.0 && minSize.width < 1e7)
+        ? (int32_t)(minSize.width + 0.5) : 0;
+    req.min_h = (minSize.height > 0.0 && minSize.height < 1e7)
+        ? (int32_t)(minSize.height + 0.5) : 0;
+    req.max_w = (maxSize.width > 0.0 && maxSize.width < 1e7)
+        ? (int32_t)(maxSize.width + 0.5) : 0;
+    req.max_h = (maxSize.height > 0.0 && maxSize.height < 1e7)
+        ? (int32_t)(maxSize.height + 0.5) : 0;
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_SIZE_LIMITS, 0, NULL);
+}
+
+int SLSSetWindowInputRect(CGSConnectionID cid, CGSWindowID wid, CGRect inputRect)
+{
+    if (wid == 0)
+        return kSLSErrorFailure;
+    struct sls_window *w = sls_find(wid);
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL && w != NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        c = sls_any_conn(cid);
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+
+    ca_msg_win_set_input_rect_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.wid = wid;
+    if (inputRect.size.width > 0.0 && inputRect.size.height > 0.0 &&
+        inputRect.size.width < 1e7 && inputRect.size.height < 1e7 &&
+        inputRect.origin.x > -1e7 && inputRect.origin.x < 1e7 &&
+        inputRect.origin.y > -1e7 && inputRect.origin.y < 1e7) {
+        req.enabled = 1u;
+        req.x = (int32_t)(inputRect.origin.x >= 0.0 ? (inputRect.origin.x + 0.5)
+                                                    : (inputRect.origin.x - 0.5));
+        req.y = (int32_t)(inputRect.origin.y >= 0.0 ? (inputRect.origin.y + 0.5)
+                                                    : (inputRect.origin.y - 0.5));
+        req.w = (int32_t)(inputRect.size.width + 0.5);
+        req.h = (int32_t)(inputRect.size.height + 0.5);
+    } else {
+        req.enabled = 0u;
+    }
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_INPUT_RECT, 0, NULL);
 }
