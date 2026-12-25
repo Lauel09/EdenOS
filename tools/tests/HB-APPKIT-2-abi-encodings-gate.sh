@@ -58,7 +58,7 @@ run_host_tests() {
         "appkit_nspasteboarditem_test:24" \
         "appkit_nsscrubberlayoutattributes_test:21" \
         "appkit_nsshadow_test:21" \
-        "appkit_nssound_test:35" \
+        "appkit_nssound_test:37" \
         "appkit_nsstoryboardsegue_test:24" \
         "appkit_nstextblock_test:110" \
         "appkit_nstextlist_test:85" \
@@ -462,7 +462,7 @@ for _spec in \
         "appkit_nspasteboarditem_test:24" \
         "appkit_nsscrubberlayoutattributes_test:21" \
         "appkit_nsshadow_test:21" \
-        "appkit_nssound_test:35" \
+        "appkit_nssound_test:37" \
         "appkit_nsstoryboardsegue_test:24" \
         "appkit_nstextblock_test:110" \
         "appkit_nstextlist_test:85" \

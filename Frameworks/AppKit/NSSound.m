@@ -275,6 +275,7 @@ static BOOL ParseAIFFDuration(NSData *data, NSTimeInterval *outDuration) {
 }
 
 - (void)dealloc {
+    objc_destroyWeak(&_delegate);
     if (_name != nil) {
         @synchronized ([NSSound class]) {
             if (sNamedSounds != nil && [sNamedSounds objectForKey:_name] == self)

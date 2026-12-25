@@ -9,6 +9,15 @@
 #include <math.h>
 
 static int g_fails = 0;
+static int gSoundDelegateDeallocs = 0;
+
+@interface SliceSoundDelegate : NSObject <NSSoundDelegate>
+@end
+@implementation SliceSoundDelegate
+- (void)dealloc {
+    gSoundDelegateDeallocs++;
+}
+@end
 
 static void check(int cond, const char *name) {
     printf("CHECK %s: %s\n", name, cond ? "PASS" : "FAIL");
@@ -76,6 +85,27 @@ int main(void) {
         check([types containsObject:@"aiff"], "types_contains_aiff");
         check([types containsObject:@"wav"], "types_contains_wav");
         check([types containsObject:@"mp3"], "types_contains_mp3");
+
+        int soundReleasedFirst = 0;
+        int delegateAliveAtSoundRelease = 0;
+        {
+            @autoreleasepool {
+                SliceSoundDelegate *lifeDelegate = [[SliceSoundDelegate alloc] init];
+                __weak NSSound *weakSound = nil;
+                @autoreleasepool {
+                    __attribute__((objc_precise_lifetime)) NSSound *lifeSound =
+                        [[NSSound alloc] initWithData:data];
+                    weakSound = lifeSound;
+                    [lifeSound setDelegate:lifeDelegate];
+                }
+                soundReleasedFirst = (weakSound == nil);
+                delegateAliveAtSoundRelease = (gSoundDelegateDeallocs == 0);
+                lifeDelegate = nil;
+            }
+        }
+        check(soundReleasedFirst && delegateAliveAtSoundRelease,
+              "delegate_sound_released_before_delegate");
+        check(gSoundDelegateDeallocs == 1, "delegate_freed_after_sound");
     }
     check(appkit_type_encoding_matches([NSSound class], "NSSound"), "type_encoding_matches_host");
     printf("SUMMARY appkit_nssound_test fails=%d\n", g_fails);
