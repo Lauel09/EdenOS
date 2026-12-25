@@ -73,6 +73,7 @@
 #import <IOSurface/IOSurfaceRef.h>
 #import <Onyx2D/O2Context_builtin.h>
 #include <math.h>
+#include <eden/HarmonyMetrics.h>
 
 @interface NSVisualEffectView (EdenWindowSync)
 - (BOOL)_isEffectivelyActive;
@@ -123,6 +124,7 @@ const float WSWindowEdgePad = 2;
 @interface NSWindow ()
 
 - (NSRect) zoomedFrame;
+- (void)_updatePlatformShadow;
 
 @end
 
@@ -363,6 +365,7 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
     NSRect contentViewFrame;
 
     _styleMask=styleMask;
+    _hasShadow=YES;
     _preferredScreen = screen;
     _frame=[self frameRectForContentRect:contentRect];
     if((_styleMask & NSAppKitPrivateWindow) == 0)
@@ -388,6 +391,7 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
                 _slsWindowID = wid;
             SLSReleaseRegion(rgn);
         }
+        [self _updatePlatformShadow];
     }
     _number = (_slsWindowID != 0) ? (int)_slsWindowID : ++sNextWindowNumber;
 
@@ -795,6 +799,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
 -(void)setStyleMask:(NSUInteger)mask {
     _styleMask=mask;
+    [self _updatePlatformShadow];
     [_backgroundView resizeSubviewsWithOldSize:[_backgroundView frame].size];
     [_backgroundView setNeedsDisplay:YES]; // FIXME: verify this is done
     // FIXME: do we need to tell WS about the new style?
@@ -1605,6 +1610,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
 -(void)setHasShadow:(BOOL)value {
    _hasShadow=value;
+   [self _updatePlatformShadow];
 }
 
 -(void)setIgnoresMouseEvents:(BOOL)value {
@@ -2147,6 +2153,7 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
    [self _invalidateTitlebar];
    if (![self _hasGLContent])
        _invalidateSubtreeForKeyState(_contentView);
+   [self _updatePlatformShadow];
    [self postNotificationName:NSWindowDidBecomeKeyNotification];
 }
 
@@ -2158,6 +2165,7 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
    [self _invalidateTitlebar];
    if (![self _hasGLContent])
        _invalidateSubtreeForKeyState(_contentView);
+   [self _updatePlatformShadow];
    [self postNotificationName:NSWindowDidResignKeyNotification];
 }
 
@@ -3947,6 +3955,33 @@ static void _invalidateVEVSubtree(NSView *view) {
     return [self _syncFrameFromSkyLightBounds:slBounds
                                  screenHeight:(double)[self _slsScreenHeight]
                                  backingScale:(double)[self backingScaleFactor]];
+}
+
+-(void)_updatePlatformShadow {
+    if(_slsConnection == 0 || _slsWindowID == 0)
+        return;
+    if(!_hasShadow) {
+        SLSSetWindowShadowAndRimParameters(_slsConnection, _slsWindowID, 0.0, 0.0, 0, 0, 0);
+        return;
+    }
+    BOOL panel = [self isKindOfClass:[NSPanel class]];
+    BOOL titled = (_styleMask & NSTitledWindowMask) != 0 && !panel;
+    CGFloat stdDev, density, offsetY;
+    if(!titled) {
+        stdDev = HM_SHADOW_STDEV_BORDERLESS_PT;
+        density = HM_SHADOW_DENSITY_BORDERLESS;
+        offsetY = HM_SHADOW_OFFSET_BORDERLESS_PT;
+    } else if([self isKeyWindow]) {
+        stdDev = HM_SHADOW_STDEV_ACTIVE_PT;
+        density = HM_SHADOW_DENSITY_ACTIVE;
+        offsetY = HM_SHADOW_OFFSET_ACTIVE_PT;
+    } else {
+        stdDev = HM_SHADOW_STDEV_INACTIVE_PT;
+        density = HM_SHADOW_DENSITY_INACTIVE;
+        offsetY = HM_SHADOW_OFFSET_INACTIVE_PT;
+    }
+    SLSSetWindowShadowAndRimParameters(_slsConnection, _slsWindowID, stdDev, density, 0,
+                                       (int)offsetY, 0);
 }
 
 -(BOOL)_updateWSStateMovingOrigin:(BOOL)moveOrigin {
