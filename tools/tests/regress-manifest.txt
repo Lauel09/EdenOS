@@ -62,7 +62,7 @@ tier0 | APP-0-HOST-REF      | host | sh tools/tests/desktop-e2e/app-score.sh --h
 tier0 | P1-LIVE-71-swift-overlays-clean | host | sh tools/tests/HB-P1-LIVE-71-swift-overlays-clean-gate.sh
 
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
-tier1 | P8-PERF-1-boot      | both | sh tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}
+tier1 | P8-PERF-1-boot      | both | bash tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}
 tier1 | P8-ACCEL-4-compress | both | sh tools/tests/HB-P8-ACCEL-4-compression-gate.sh --arch {ARCH}
 tier1 | P8-FND-1-bridging   | both | sh tools/tests/HB-P8-FND-1-bridging-runloop-gate.sh --arch {ARCH}
 tier1 | P8-CG-2-blend-simd  | both | sh tools/tests/HB-P8-CG-2-blend-shadow-gate.sh --arch {ARCH}
@@ -76,7 +76,7 @@ tier1 | P0-LIVE-2-o2font    | both | sh tools/tests/HB-P0-LIVE-2-o2font-gate.sh 
 tier1 | P8-FONT-4-appkit    | both | sh tools/tests/HB-P8-FONT-4-appkit-typography-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-1-swap-xts  | both | sh tools/tests/HB-P0-LIVE-1-swap-jetsam-gate.sh --arch {ARCH}
 tier1 | P7-T9-menubar-sui   | both | sh tools/tests/HB-P7-menubar-statusitem-gate.sh --arch {ARCH}
-tier1 | P7-T10-login-logout | both | sh tools/tests/HB-P7-login-logout-lifecycle-gate.sh --arch {ARCH}
+tier1 | P7-T10-login-logout | both | bash tools/tests/HB-P7-login-logout-lifecycle-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-5-staging   | both | sh tools/tests/HB-P0-LIVE-5-staging-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-19-console  | both | sh tools/tests/unittests/hid/p0_live19_console_leak_gate.sh --arch {ARCH}
 tier1 | P8-WEB-2a-wpe-deps  | both | sh tools/tests/HB-P8-WEB-2a-wpe-deps-gate.sh --arch {ARCH}
@@ -89,7 +89,7 @@ tier1 | P8-WEB-3c-rules-gui | both | sh tools/tests/HB-P8-WEB-3c-rules-gui-gate.
 tier2 | DESK-RES-1280-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1280x800 --hidpi 1 --autologin --dry-run
 tier2 | DESK-RES-1920-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1920x1080 --hidpi 1 --autologin --dry-run
 tier2 | DESK-RES-2560-2x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 2560x1600 --hidpi 2 --autologin --dry-run
-tier2 | P8-FILER-atlas      | both | sh tools/tests/HB-P8-filer-gate.sh --arch {ARCH}
+tier2 | P8-FILER-atlas      | both | bash tools/tests/HB-P8-filer-gate.sh --arch {ARCH}
 tier2 | P1-LIVE-19-hidpi-gl | both | sh tools/tests/HB-L6-alacritty-gate.sh --arch {ARCH}
 tier2 | P8-SUI-4-swiftui-visual | both | sh tools/tests/HB-P8-swiftui-visual-gate.sh --arch {ARCH} --reuse-img
 tier2 | P7-T8-dock-polish   | both | sh tools/tests/HB-P7-dock-polish-gate.sh --arch {ARCH}

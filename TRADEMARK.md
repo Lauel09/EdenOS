@@ -1,8 +1,9 @@
 # EdenOS trademark and brand policy
 
 The EdenOS source code is distributed under the per-component licenses
-indexed in [LICENSES.md](LICENSES.md). The **EdenOS** name and the
-EdenOS logo are not part of those licenses. A software license grants
+indexed in [LICENSES.md](LICENSES.md). The **EdenOS** name, the
+**Harmony** name of its desktop and the EdenOS logo are not part of
+those licenses. A software license grants
 rights in the code; it grants no rights in the name or the marks of
 the project that publishes it.
 
@@ -15,6 +16,11 @@ work off as ours.
 
 - The word mark **EdenOS**, alone or in a compound such as
   "EdenOS Setup".
+- The word mark **Harmony** as the name of the EdenOS desktop
+  environment and window manager, alone or in a compound such as
+  "Harmony Desktop", "Harmony DE" or "Harmony WM". We claim it for
+  desktop environments, window managers and closely related software
+  only, and not as an ordinary word.
 - The EdenOS logo and banner, in every size, colour and file format,
   including versions shipped inside the operating system and in boot
   screens.
@@ -37,6 +43,10 @@ below**.
   release exactly as published, under its name and with its logo.
 - **Build the sources for yourself.** A build you make and keep, or
   hand to a colleague for testing, may carry the name.
+- **Fork the repository to work on it.** A public fork used to test,
+  study, develop or prepare a contribution may keep the repository name
+  and the files as they are. Say that it is a fork. Rename it before you
+  publish builds of a modified version for others to use as a product.
 - **Link to us** with the logo as the link's image, at its published
   proportions.
 - **Quote the logo in editorial context** — an article, talk, package
@@ -50,10 +60,13 @@ below**.
   component licenses require, in prose — "based on the EdenOS
   sources" is fine — but do not call the product EdenOS and do not
   ship the logo in it. A user who boots something called EdenOS must
-  be getting our code, not a variant we have never seen.
+  be getting our code, not a variant we have never seen. The same
+  applies to a modified desktop called Harmony. "Based on the Harmony
+  desktop from EdenOS" is fine.
 - **Any name, logo or icon built from ours**: a redraw, recolour,
   overlay, mascot, derived wordmark, or font-matched lookalike.
-- **Domain names, repository names, package names, app store
+- **Domain names, repository names (other than the forks described
+  above), package names, app store
   listings, social accounts and channel names** that lead with the
   mark, or present themselves as the project.
 - **Merchandise**: clothing, stickers, hardware, printed matter.
@@ -92,6 +105,9 @@ to its authors; ravynOS is their project and EdenOS claims no
 endorsement by it. macOS, Mac, Apple and all other product and company
 names in this repository are marks of their respective owners, used
 only to state compatibility or provenance.
+
+Harmony is not related to HarmonyOS, which is a product of Huawei. We
+claim no rights in that name.
 
 ## Enforcement and permission
 

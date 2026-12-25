@@ -195,17 +195,6 @@ fn join_space(parts: []string) -> string {
     return out.finish()
 }
 
-fn join_comma(parts: []string) -> string {
-    mut out := strings.Builder.with_cap(64)
-    for i in 0..parts.len {
-        if i > 0 {
-            out.write(", ")
-        }
-        out.write(parts[i].clone())
-    }
-    return out.finish()
-}
-
 fn opt_name_for(kind: int, level: int) -> string {
     if level == 1 {
         if kind == 2 {
@@ -301,7 +290,7 @@ fn resolve_n(name: string, level: int) -> int {
     mut found := 0
     k = 1
     for k <= cnt_max {
-        if is_prefix_of(name, opt_name_for(k, level)) {
+        if (opt_name_for(k, level)).starts_with(name) {
             cnt += 1
             found = k
         }
@@ -322,7 +311,7 @@ fn ambig_n(name: string, level: int) -> string {
     mut first := true
     mut k := 1
     for k <= cnt_max {
-        if is_prefix_of(name, opt_name_for(k, level)) {
+        if (opt_name_for(k, level)).starts_with(name) {
             if !first {
                 out.write(", ")
             }
@@ -501,8 +490,8 @@ fn next_value_ok(argv: []string, i: int) -> bool {
 
 fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     mut a := default_args()
-    mut extras_top := list()
-    mut extras_sub := list()
+    mut extras_top := [..]string{}
+    mut extras_sub := [..]string{}
     mut mode := 0
     mut terminated := false
     mut just_filled := false
@@ -532,7 +521,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 }
                 return Err(argfail(invalid_choice_msg(arg.clone()), 0))
             }
-            if arg.len > 2 && has_prefix(arg, "--") {
+            if arg.len > 2 && arg.starts_with("--") {
                 eq := eq_index(arg)
                 mut name := substr_from(arg, 2, arg.len)
                 mut inline_val := ""
@@ -558,7 +547,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 a.cmd = -1
                 return a
             }
-            if has_prefix(arg, "-=") {
+            if arg.starts_with("-=") {
                 return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(0)}", 0))
             }
             if is_short_bundle(arg) {
@@ -622,7 +611,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             i += 1
             continue
         }
-        if arg.len > 2 && has_prefix(arg, "--") {
+        if arg.len > 2 && arg.starts_with("--") {
             eq := eq_index(arg)
             mut name := substr_from(arg, 2, arg.len)
             mut inline_val := ""
@@ -705,7 +694,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
             }
             continue
         }
-        if has_prefix(arg, "-=") {
+        if arg.starts_with("-=") {
             return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(level)}", level))
         }
         if is_short_bundle(arg) {
@@ -780,7 +769,7 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
     if mode == 0 {
         return Err(argfail("the following arguments are required: cmd", 0))
     }
-    mut missing := list()
+    mut missing := [..]string{}
     if mode == 1 {
         if !a.srcdir_found {
             missing.push("srcdir")
@@ -797,9 +786,9 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
         }
     }
     if missing.len > 0 {
-        return Err(argfail("the following arguments are required: {join_comma(missing)}", mode))
+        return Err(argfail("the following arguments are required: {strings.join(missing, ", ")}", mode))
     }
-    mut all_extras := list()
+    mut all_extras := [..]string{}
     for extra in extras_top {
         all_extras.push(extra.clone())
     }
@@ -891,10 +880,10 @@ fn write_image(path: string, data: []u8) -> Result[void, Fail] {
 }
 
 fn do_build(a: Args, epoch: Bound) -> Result[void, Fail] {
-    mut dirs := list()
-    mut files := list()
+    mut dirs := [..]DirRec{}
+    mut files := [..]FileRec{}
     _ := scan_tree(a.srcdir.clone(), mut dirs, mut files)?
-    mut built := Built{image: list(), total: 0, part_start: 0,
+    mut built := Built{image: [..]u8{}, total: 0, part_start: 0,
         part_sectors: 0, spc: 0, clusters: 0, spf: 0, used: 0,
         label_s: "", gpt: false}
     switch build_disk_image(mut dirs, mut files, a.size_found,
@@ -945,7 +934,7 @@ fn do_wrap(a: Args) -> Result[void, Fail] {
         }
         total = requested
     }
-    mut image := list()
+    mut image := [..]u8{}
     switch wrap_gpt_image(fat_bytes.clone(), offset_int, total,
         a.label.clone(), a.partition_name.clone()) {
         case Ok(v):

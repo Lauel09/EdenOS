@@ -8,7 +8,7 @@ struct XmlCursor {
     pos: int
 
     fn new(data: []u8) -> XmlCursor {
-        mut copy := list()
+        mut copy := [..]u8{}
         copy.reserve(data.len)
         for i in 0..data.len {
             copy.push(data[i])
@@ -186,7 +186,7 @@ fn read_tag(mut cur: XmlCursor) -> Result[XmlTag, PlistError] {
 
 fn unescape_xml(raw: string) -> Result[string, PlistError] {
     b := []u8(raw)
-    mut out := list()
+    mut out := [..]u8{}
     out.reserve(b.len)
     mut i := 0
     for _ in 0..b.len {
@@ -332,7 +332,7 @@ fn parse_xml_value(mut cur: XmlCursor, depth: int, mut doc: PlistDoc) -> Result[
     }
     if tag.name == "data" {
         if tag.self_closing {
-            return doc.add(.Data(list()))
+            return doc.add(.Data([..]u8{}))
         }
         txt := read_text_until_close(mut cur, "data")?
         bytes := b64_decode(txt)?
@@ -348,9 +348,9 @@ fn parse_xml_value(mut cur: XmlCursor, depth: int, mut doc: PlistDoc) -> Result[
     }
     if tag.name == "array" {
         if tag.self_closing {
-            return doc.add(.Array(list()))
+            return doc.add(.Array([..]int{}))
         }
-        mut items := list()
+        mut items := [..]int{}
         next_d := math.sat_add(depth, 1)
         for _ in 0..cur.b.len {
             cur.skip_ws_and_comments()?
@@ -365,10 +365,10 @@ fn parse_xml_value(mut cur: XmlCursor, depth: int, mut doc: PlistDoc) -> Result[
     }
     if tag.name == "dict" {
         if tag.self_closing {
-            return doc.add(.Dict(list(), list()))
+            return doc.add(.Dict([..]string{}, [..]int{}))
         }
-        mut keys := list()
-        mut vals := list()
+        mut keys := [..]string{}
+        mut vals := [..]int{}
         next_d := math.sat_add(depth, 1)
         for _ in 0..cur.b.len {
             cur.skip_ws_and_comments()?
