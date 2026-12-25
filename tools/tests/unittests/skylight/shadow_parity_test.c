@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "../../../../CoreServices/SkyLightServer/SLBackdropBlur.c"
+#include <eden/WindowShadowPolicy.h>
 
 static void test_sent_parameters(void) {
     sl_shadow_params_t active, inactive, borderless;
@@ -74,40 +75,149 @@ static void test_radius_is_gaussian_sigma_in_points(void) {
 static void test_window_resolution_and_has_shadow_no(void) {
     sl_shadow_params_t p;
     /* Titled active/inactive default dictionaries. */
-    assert(sl_shadow_resolve_window(1, 1, 0, 0, 0, 0, 0, 0, 0, &p) == 1);
+    assert(sl_shadow_resolve_window(1, 1, 1, 0, 0, 0, 0, 0, 0, 0, &p) == 1);
     assert(fabsf(p.std_dev - 20.0f) < 1e-6f && fabsf(p.density - 0.70f) < 1e-6f);
     assert(p.offset_y == 18);
-    assert(sl_shadow_resolve_window(0, 1, 0, 0, 0, 0, 0, 0, 0, &p) == 1);
+    assert(sl_shadow_resolve_window(0, 1, 1, 0, 0, 0, 0, 0, 0, 0, &p) == 1);
     assert(fabsf(p.std_dev - 12.0f) < 1e-6f && fabsf(p.density - 0.45f) < 1e-6f);
     assert(p.offset_y == 8);
 
     /* Borderless/panel with custom shadow or backdrop gets 8 / 0.30 / 4. */
-    assert(sl_shadow_resolve_window(1, 0, 1, 0, 0, 0, 0, 0, 0, &p) == 1);
+    assert(sl_shadow_resolve_window(1, 0, 1, 1, 0, 0, 0, 0, 0, 0, &p) == 1);
     assert(fabsf(p.std_dev - 8.0f) < 1e-6f && fabsf(p.density - 0.30f) < 1e-6f);
     assert(p.offset_y == 4);
-    assert(sl_shadow_resolve_window(1, 0, 0, 1, 8.0f, 0.30f, 0, 4, 0, &p) == 1);
+    assert(sl_shadow_resolve_window(1, 0, 1, 0, 1, 8.0f, 0.30f, 0, 4, 0, &p) == 1);
     assert(fabsf(p.std_dev - 8.0f) < 1e-6f && fabsf(p.density - 0.30f) < 1e-6f);
 
     /* hasShadow=NO sends zero properties: no shadow even on titled windows. */
-    assert(sl_shadow_resolve_window(1, 1, 0, 1, 0, 0, 0, 0, 0, &p) == 0);
+    assert(sl_shadow_resolve_window(1, 1, 1, 0, 1, 0, 0, 0, 0, 0, &p) == 0);
     assert(p.style == SL_SHADOW_STYLE_NONE);
-    assert(sl_shadow_resolve_window(1, 0, 1, 1, 0, 0, 0, 0, 0, &p) == 0);
-    assert(sl_shadow_resolve_window(1, 0, 0, 0, 0, 0, 0, 0, 0, &p) == 0);
+    assert(sl_shadow_resolve_window(1, 0, 1, 1, 1, 0, 0, 0, 0, 0, &p) == 0);
+    assert(sl_shadow_resolve_window(1, 0, 1, 0, 0, 0, 0, 0, 0, 0, &p) == 0);
 
     /* AppKit sends the exact title dictionaries as custom properties; inactive
      * sent values keep inactive rims even before server focus updates. */
-    assert(sl_shadow_resolve_window(0, 1, 0, 1, 20.0f, 0.70f, 0, 18, 0, &p) == 1);
+    assert(sl_shadow_resolve_window(0, 1, 1, 0, 1, 20.0f, 0.70f, 0, 18, 0, &p) == 1);
     assert(fabsf(p.std_dev - 20.0f) < 1e-6f && fabsf(p.density - 0.70f) < 1e-6f);
     assert(p.offset_y == 18 && fabsf(p.rim_density - 0.95f) < 1e-6f &&
            fabsf(p.inner_rim_density - 0.20f) < 1e-6f);
-    assert(sl_shadow_resolve_window(1, 1, 0, 1, 12.0f, 0.45f, 0, 8, 0, &p) == 1);
+    assert(sl_shadow_resolve_window(1, 1, 1, 0, 1, 12.0f, 0.45f, 0, 8, 0, &p) == 1);
     assert(fabsf(p.std_dev - 12.0f) < 1e-6f && fabsf(p.density - 0.45f) < 1e-6f);
     assert(p.offset_y == 8 && fabsf(p.rim_density - 0.85f) < 1e-6f &&
            fabsf(p.inner_rim_density - 0.18f) < 1e-6f);
-    assert(sl_shadow_resolve_window(1, 0, 0, 1, 8.0f, 0.30f, 0, 4, 0, &p) == 1);
+    assert(sl_shadow_resolve_window(1, 0, 1, 0, 1, 8.0f, 0.30f, 0, 4, 0, &p) == 1);
     assert(fabsf(p.std_dev - 8.0f) < 1e-6f && fabsf(p.density - 0.30f) < 1e-6f);
     assert(p.offset_y == 4 && fabsf(p.rim_density - 0.85f) < 1e-6f &&
            fabsf(p.inner_rim_density - 0.20f) < 1e-6f);
+}
+
+static void test_host_default_has_shadow_and_active(void) {
+    /* Measured on host macOS AppKit. */
+    assert(sl_window_default_has_shadow(0, 0) == 0);
+    assert(sl_window_default_has_shadow(1, 0) == 0);
+    assert(sl_window_default_has_shadow(0, 1) == 1);
+    assert(sl_window_default_has_shadow(1, 1) == 1);
+    assert(sl_window_default_has_shadow(0, 0x80) == 0);
+    assert(sl_window_default_has_shadow(1, 0x80) == 1);
+    assert(sl_window_default_has_shadow(0, 0x81) == 1);
+    assert(sl_window_default_has_shadow(0, 0x10) == 0);
+    assert(sl_window_default_has_shadow(1, 0x10) == 0);
+    assert(sl_window_shadow_is_active(1, 0) == 1); /* key panel */
+    assert(sl_window_shadow_is_active(0, 1) == 1); /* main window while panel key */
+    assert(sl_window_shadow_is_active(1, 1) == 1);
+    assert(sl_window_shadow_is_active(0, 0) == 0);
+}
+
+static void test_transparent_borderless_shadow_held_back(void) {
+    sl_shadow_params_t p;
+    /* Non-opaque borderless popover/menu: no rectangular frame shadow or rim. */
+    assert(sl_shadow_resolve_window(1, 0, 0, 1, 1, 8.0f, 0.30f, 0, 4, 0, &p) == 0);
+    assert(p.style == SL_SHADOW_STYLE_NONE);
+    assert(sl_shadow_resolve_window(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, &p) == 0);
+    /* Opaque borderless panel still resolves the borderless/panel style. */
+    assert(sl_shadow_resolve_window(1, 0, 1, 1, 0, 0, 0, 0, 0, 0, &p) == 1);
+    assert(fabsf(p.std_dev - 8.0f) < 1e-6f && fabsf(p.density - 0.30f) < 1e-6f);
+}
+
+static void test_bounds_from_resolved_params_and_scale(void) {
+    sl_shadow_params_t active, inactive;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, &active);
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 0, &inactive);
+    const float scales[] = {1.0f, 1.25f, 1.5f, 2.0f};
+    int32_t prev_w = 0, prev_h = 0;
+    for (size_t i = 0; i < 4; i++) {
+        float sc = scales[i];
+        sl_clip_rect_t b;
+        sl_shadow_bounds(&active, sc, 100, 100, 200, 150, &b);
+        float ext = sl_shadow_support_extent_px(&active, sc);
+        float sigma = sl_shadow_effective_stdev(active.std_dev, sc);
+        float alpha = active.density * 0.5f * erfcf(ext / (sigma * 1.4142135623730951f));
+        assert(alpha <= 0.5f / 255.0f + 1e-6f);
+        int32_t oy = (int32_t)lroundf((float)active.offset_y * sc);
+        int32_t eceil = (int32_t)ceilf(ext);
+        assert(100 - b.x0 == eceil); /* symmetric sides */
+        assert(b.x1 - 300 == eceil);
+        assert(100 - b.y0 == eceil - oy); /* shadow shifted down */
+        assert(b.y1 - 250 == eceil + oy);
+        assert((b.y1 - 250) > (100 - b.y0));
+        int32_t w = b.x1 - b.x0, h = b.y1 - b.y0;
+        assert(w > prev_w && h > prev_h);
+        prev_w = w;
+        prev_h = h;
+        sl_clip_rect_t bi;
+        sl_shadow_bounds(&inactive, sc, 100, 100, 200, 150, &bi);
+        assert(bi.x1 - bi.x0 < w); /* inactive density has a shorter tail */
+    }
+    assert(fabsf(sl_shadow_support_extent_px(&active, 1.0f) * 1.5f -
+                 sl_shadow_support_extent_px(&active, 1.5f)) < 0.001f);
+    assert(fabsf(sl_shadow_support_extent_px(&active, 1.0f) * 1.25f -
+                 sl_shadow_support_extent_px(&active, 1.25f)) < 0.001f);
+}
+
+static void test_shadow_draw_bounds_and_cache_hits(void) {
+    const float scales[2] = {1.25f, 1.5f};
+    int32_t prev_l = 0, prev_b = 0;
+    for (int si = 0; si < 2; si++) {
+        float sc = scales[si];
+        sl_shadow_params_t p;
+        sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, &p);
+        sl_clip_rect_t b;
+        sl_shadow_bounds(&p, sc, 100, 100, 360, 240, &b);
+        assert(b.x0 >= 0 && b.y0 >= 0 && b.x1 < 800 && b.y1 < 600);
+        assert(prev_l == 0 || b.x1 - (100 + 360) > prev_l);
+        const int W = 800, H = 600;
+        uint32_t *fb = (uint32_t *)malloc((size_t)W * (size_t)H * 4u);
+        assert(fb != NULL);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < W * H; i++)
+                fb[i] = 0xff202020u;
+            sl_clip_rect_t dirty = {0, 0, W, H};
+            sl_draw_window_shadow_bgra((uint8_t *)fb, W, H, W * 4u, dirty, 100, 100, 360, 240, 0.0f,
+                                       &p, 1.0f, sc);
+            if (pass == 0) {
+                /* Outside the shared support bounds nothing may change. */
+                assert(fb[3 * W + (b.x1 + 3)] == 0xff202020u);
+                assert(fb[(b.y1 + 3) * W + 200] == 0xff202020u);
+                /* Inside the ring the shadow must actually modify the pixel. */
+                assert(fb[(100 + 120) * W + (100 + 360 + 10)] != 0xff202020u);
+            }
+        }
+        uint64_t hits = 0, misses = 0;
+        sl_shadow_get_cache_stats(&hits, &misses);
+        assert(hits >= 1 && misses >= 1);
+        /* A repeated draw with identical geometry must hit the shadow cache. */
+        uint64_t h0 = 0, m0 = 0, h1 = 0, m1 = 0;
+        sl_shadow_get_cache_stats(&h0, &m0);
+        sl_clip_rect_t dirty = {0, 0, W, H};
+        sl_draw_window_shadow_bgra((uint8_t *)fb, W, H, W * 4u, dirty, 100, 100, 360, 240, 0.0f, &p,
+                                   1.0f, sc);
+        sl_shadow_get_cache_stats(&h1, &m1);
+        assert(h1 > h0 && m1 == m0);
+        prev_l = b.x1 - (100 + 360);
+        prev_b = b.y1 - (100 + 240);
+        free(fb);
+    }
+    assert(prev_b > prev_l);
 }
 
 static void fill_bg(uint32_t *fb, int w, int h) {
@@ -261,6 +371,21 @@ static void test_outer_and_inner_rim_widths_at_2x(void) {
     free(fb);
 }
 
+static void test_vulkan_packed_rgb_rounding(void) {
+    /* Mirror the shader's packed RGB extraction. 0xffffff is exactly
+     * representable as float, but adding 0.5 rounds it to 2^24, so masking
+     * the bytes yields black. The fixed shader converts without +0.5. */
+    float white = (float)0xffffffu;
+    int buggy = (int)(white + 0.5f);
+    uint32_t unpacked_buggy =
+        (uint32_t)(((buggy >> 16) & 255) << 16 | ((buggy >> 8) & 255) << 8 | (buggy & 255));
+    int fixed = (int)white;
+    uint32_t unpacked_fixed =
+        (uint32_t)(((fixed >> 16) & 255) << 16 | ((fixed >> 8) & 255) << 8 | (fixed & 255));
+    assert(unpacked_buggy == 0u);
+    assert(unpacked_fixed == 0xffffffu);
+}
+
 static void test_no_shadow_when_has_shadow_no(void) {
     enum { W = 160, H = 120 };
     uint32_t fb[W * H];
@@ -281,10 +406,15 @@ static void test_no_shadow_when_has_shadow_no(void) {
 int main(void) {
     test_sent_parameters();
     test_radius_is_gaussian_sigma_in_points();
+    test_host_default_has_shadow_and_active();
     test_window_resolution_and_has_shadow_no();
+    test_transparent_borderless_shadow_held_back();
+    test_bounds_from_resolved_params_and_scale();
+    test_shadow_draw_bounds_and_cache_hits();
     test_sent_shadow_profiles_display_space();
     test_shadow_follows_window_alpha();
     test_outer_and_inner_rim_widths_at_2x();
+    test_vulkan_packed_rgb_rounding();
     test_no_shadow_when_has_shadow_no();
     printf("PASS shadow_parity_test\n");
     return 0;

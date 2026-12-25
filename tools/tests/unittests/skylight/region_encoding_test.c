@@ -177,6 +177,10 @@ static void test_rejections(void) {
     uint32_t same_y_empty[] = {0x80000000u, 2u, 0u, 2u, 0u, 2u, 0x7fffffffu};
     expect_reject_words(same_y_empty, 7);
 
+    /* A single explicit empty band is rejected; empty region uses the empty header. */
+    uint32_t only_empty[] = {0x80000000u, 2u, 0u, 2u, 10u, 2u, 0x7fffffffu};
+    expect_reject_words(only_empty, 7);
+
     /* x1 == x0. */
     uint32_t zero_w[] = {0x80000000u, 2u, 0u, 4u, 5u, 5u, 10u, 2u, 0x7fffffffu};
     expect_reject_words(zero_w, 9);
