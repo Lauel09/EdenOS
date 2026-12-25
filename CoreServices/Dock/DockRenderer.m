@@ -703,11 +703,14 @@ void dock_render(void) {
     int order_out_ctx = 0;
     HSUISurfaceWindow *ctx_win_out = NULL;
     dock_tile_t tiles_snap[DOCK_MAX_TILES];
+    dock_layout_tile_t ltiles_snap[DOCK_MAX_TILES];
+    dock_layout_metrics_t metrics_snap;
+    dock_layout_rect_t pill_local_snap;
     int tile_count = 0;
     double sc = 1.0;
-    int W = 0, H = 0, dock_x = 0, dock_y = 0;
-    int pill_h = 0, pill_y = 0, pad_x = 0, sep_gap = 0, tile_gap = 0;
-    int hover_idx = -1, press_idx = -1, ctx_open = 0, stack_open = 0;
+    int dock_x = 0, dock_y = 0;
+    int pill_h = 0, pill_y = 0, sep_gap = 0, tile_gap = 0;
+    int hover_active = 0, hover_idx = -1, press_idx = -1, ctx_open = 0, stack_open = 0;
     int bounce_active = 0, bounce_offset_y = 0;
     char bounce_name[64];
     char bounce_path[256];
@@ -734,17 +737,17 @@ void dock_render(void) {
     dock_emit_layout_log_locked();
 
     sc = hm_clamp_scale(g_backing_scale);
-    W = g_dock_w;
-    H = g_dock_h;
+    metrics_snap = g_layout_metrics;
+    pill_local_snap = g_pill_local_rect;
     dock_x = g_dock_x;
     dock_y = g_dock_y;
     pill_h = g_pill_h_px;
     pill_y = g_pill_y_local;
-    pad_x = g_pad_x_px;
     sep_gap = g_sep_gap_px;
     tile_gap = g_tile_gap_px;
     theme_snap = g_theme;
     theme_gen = g_theme_gen;
+    hover_active = g_hover_active;
     hover_idx = g_hover_idx;
     press_idx = g_press_idx;
     ctx_open = g_ctx_open;
@@ -756,8 +759,18 @@ void dock_render(void) {
     tile_count = g_tile_count;
     if (tile_count > DOCK_MAX_TILES)
         tile_count = DOCK_MAX_TILES;
-    if (tile_count > 0)
+    if (tile_count > 0) {
         memcpy(tiles_snap, g_tiles, (size_t)tile_count * sizeof(dock_tile_t));
+        for (int i = 0; i < tile_count; i++) {
+            ltiles_snap[i].group = (tiles_snap[i].kind == DOCK_TILE_PINNED)      ? 0
+                                   : (tiles_snap[i].kind == DOCK_TILE_TRANSIENT) ? 1
+                                                                                 : 2;
+            ltiles_snap[i].base_x = tiles_snap[i].base_x;
+            ltiles_snap[i].local_x = tiles_snap[i].local_x;
+            ltiles_snap[i].draw_size = tiles_snap[i].draw_size;
+            ltiles_snap[i].scale = tiles_snap[i].scale;
+        }
+    }
     pill_win = g_pill_win;
     icon_win = g_icon_win;
     pthread_mutex_unlock(&g_lock);
@@ -768,24 +781,13 @@ void dock_render(void) {
         dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
 
     bool is_classic = (theme_snap.family == CUIHarmonyThemeFamilyClassic);
-    int edge_inset = hm_pt_to_px(6.0, sc);
-    int pill_x = edge_inset;
-    int pill_w = W - edge_inset * 2;
-    if (tile_count > 0) {
-        int left_edge = tiles_snap[0].local_x - tiles_snap[0].draw_size / 2 - pad_x;
-        int right_edge =
-            tiles_snap[tile_count - 1].local_x + tiles_snap[tile_count - 1].draw_size / 2 + pad_x;
-        if (left_edge < edge_inset)
-            left_edge = edge_inset;
-        if (right_edge > W - edge_inset)
-            right_edge = W - edge_inset;
-        if (right_edge - left_edge >= hm_pt_to_px(120.0, sc)) {
-            pill_x = left_edge;
-            pill_w = right_edge - left_edge;
-        }
-    }
+    int pill_x = pill_local_snap.x;
+    int pill_w = pill_local_snap.w;
+    if (pill_local_snap.h > 0)
+        pill_h = pill_local_snap.h;
 
-    /* 1. Update HarmonyShellUI Dock pill surface (level HM_WIN_LEVEL_DOCK). */
+    /* 1. Update HarmonyShellUI Dock pill surface (level HM_WIN_LEVEL_DOCK),
+     * strictly sized from real tile content. */
     if (pill_win != NULL && pill_w > 0 && pill_h > 0) {
         int abs_px = dock_x + pill_x;
         int abs_py = dock_y + pill_y;
@@ -818,7 +820,8 @@ void dock_render(void) {
         }
     }
 
-    /* 2. Draw Dock icon overlay via HarmonyShellUI HSUISurfaceWindow + HSUICanvas. */
+    /* 2. Draw Dock icon overlay via HarmonyShellUI HSUISurfaceWindow + HSUICanvas
+     * and restrict its input rect so empty space above/beside the pill never takes clicks. */
     dock_overlay_draw_ctx_t octx = {
         .theme = &theme_snap,
         .tiles = tiles_snap,
@@ -838,6 +841,23 @@ void dock_render(void) {
     (void)HSUISurfaceWindowDraw(icon_win, dock_overlay_draw_cb, &octx);
     if (!HSUISurfaceWindowIsVisible(icon_win))
         (void)HSUISurfaceWindowShow(icon_win);
+
+    dock_layout_rect_t input_rect;
+    dock_layout_compute_input_rect(&metrics_snap, ltiles_snap, tile_count, &pill_local_snap,
+                                   hover_active, &input_rect);
+    uint32_t icon_wid = HSUISurfaceWindowGetWindowID(icon_win);
+    if (g_cid != 0 && icon_wid != 0 && input_rect.w > 0 && input_rect.h > 0) {
+        if (input_rect.x != g_icon_input_rect_applied.x ||
+            input_rect.y != g_icon_input_rect_applied.y ||
+            input_rect.w != g_icon_input_rect_applied.w ||
+            input_rect.h != g_icon_input_rect_applied.h) {
+            CGRect ir = CGRectMake((CGFloat)input_rect.x, (CGFloat)input_rect.y,
+                                   (CGFloat)input_rect.w, (CGFloat)input_rect.h);
+            if (SLSSetWindowInputRect(g_cid, (CGSWindowID)icon_wid, ir) == kSLSErrorSuccess) {
+                g_icon_input_rect_applied = input_rect;
+            }
+        }
+    }
 
     /* 3. Update floating tooltip for hovered tile. */
     int tip_show = 0;

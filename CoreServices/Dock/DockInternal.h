@@ -49,6 +49,7 @@
 #include "eden/HarmonyMetrics.h"
 #include "eden/EdenDiag.h"
 #include "DockIPC.h"
+#include "DockLayoutMath.h"
 #include "DockSurfaceDraw.h"
 
 #define DOCK_MAX_TILES 24
@@ -189,6 +190,10 @@ extern uint32_t g_pill_theme_gen;
 
 extern HSUISurfaceWindow *g_icon_win;
 extern CGSWindowID g_wid; /* HSUISurfaceWindowGetWindowID(g_icon_win) */
+extern dock_layout_metrics_t g_layout_metrics;
+extern dock_layout_rect_t g_pill_local_rect;
+extern dock_layout_rect_t g_rest_pill_local_rect;
+extern dock_layout_rect_t g_icon_input_rect_applied;
 
 /* Dynamic logical-pt -> pixel Dock geometry (HarmonyMetrics.h, P1-LIVE-4) */
 extern int g_tile_base_px;

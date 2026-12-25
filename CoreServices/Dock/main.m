@@ -62,6 +62,10 @@ uint32_t g_pill_theme_gen = 0;
 /* Dock Icon/Separator/Dot transparent overlay window (HM_WIN_LEVEL_DOCK + 1) */
 HSUISurfaceWindow *g_icon_win = NULL;
 CGSWindowID g_wid = 0;
+dock_layout_metrics_t g_layout_metrics;
+dock_layout_rect_t g_pill_local_rect = {0, 0, 0, 0};
+dock_layout_rect_t g_rest_pill_local_rect = {0, 0, 0, 0};
+dock_layout_rect_t g_icon_input_rect_applied = {-1, -1, -1, -1};
 
 /* Dynamic logical-pt -> pixel Dock geometry (HarmonyMetrics.h, P1-LIVE-4) */
 int g_tile_base_px = DOCK_TILE_BASE;
@@ -476,6 +480,7 @@ static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
         g_pill_theme_gen = 0;
         g_tip_theme_gen = 0;
     }
+    g_icon_input_rect_applied.w = -1;
 
     /* Dismiss any open tooltip, context menu, or stack popover so stale coordinates never linger */
     if (g_tip_visible && g_tip_win != NULL) {
@@ -766,7 +771,8 @@ int main(int argc, char **argv) {
     double init_sc = hm_clamp_scale(g_backing_scale);
     pthread_mutex_unlock(&g_lock);
 
-    /* 1. Dock Pill chrome window (HM_WIN_LEVEL_DOCK) */
+    /* 1. Dock Pill chrome window (HM_WIN_LEVEL_DOCK) — kept hidden until dock_render()
+     * sizes it strictly from real tile content. */
     g_pill_win =
         dock_create_surface_window(HM_SHELL_SURFACE_DOCK, HM_WIN_LEVEL_DOCK, init_x, init_pill_y,
                                    init_w, init_pill_h, init_sc, false, &init_theme);
@@ -776,7 +782,6 @@ int main(int argc, char **argv) {
         g_pill_w = init_w;
         g_pill_h = init_pill_h;
         g_pill_scale_applied = init_sc;
-        (void)HSUISurfaceWindowShow(g_pill_win);
     }
 
     /* 2. Transparent Icon/Separator Overlay Window (HM_WIN_LEVEL_DOCK + 1, no backdrop) */
@@ -787,7 +792,6 @@ int main(int argc, char **argv) {
     g_wid = (CGSWindowID)HSUISurfaceWindowGetWindowID(g_icon_win);
     if (g_wid == 0)
         return 1;
-    (void)HSUISurfaceWindowShow(g_icon_win);
 
     /* 3-5. Tooltip, Stack Popover, and Context Menu windows are lazily created
      * on first display via HarmonyShellUI HSUISurfaceWindow. */
