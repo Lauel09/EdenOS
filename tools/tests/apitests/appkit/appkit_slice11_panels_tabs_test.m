@@ -84,6 +84,15 @@ static int gSlice11LifeDeallocs = 0;
 }
 @end
 
+static int gSlice11ReleaseDeallocs = 0;
+@interface Slice11ReleaseWindow : NSWindow
+@end
+@implementation Slice11ReleaseWindow
+- (void)dealloc {
+    gSlice11ReleaseDeallocs++;
+}
+@end
+
 @interface Slice11KeyCaptureView : NSView
 @property (nonatomic) int keyDownCount;
 @end
@@ -109,11 +118,6 @@ static int gSlice11LifeDeallocs = 0;
 
 @interface NSApplication (Slice11WindowRemoval)
 - (void)_removeWindow:(NSWindow *)window;
-@end
-
-@interface NSObject (Slice11DraggingManagerLookup)
-+ (id)draggingManager;
-- (void)unregisterWindow:(NSWindow *)window;
 @end
 
 @interface Slice11ToolbarDelegate : NSObject <NSToolbarDelegate>
@@ -1547,14 +1551,6 @@ int main(void) {
             [owner close];
             if ([NSApp respondsToSelector:@selector(_removeWindow:)])
                 [NSApp _removeWindow:owner];
-            /* NSDraggingManager keeps a strong reference to every registered
-             * window; release it so the parent can actually deallocate. */
-            id dragClass = NSClassFromString(@"NSDraggingManager");
-            if (dragClass != nil) {
-                id dragManager = [dragClass draggingManager];
-                if ([dragManager respondsToSelector:@selector(unregisterWindow:)])
-                    [dragManager unregisterWindow:owner];
-            }
         }
         int lifeOK = ([lifeOne sheetParent] == nil && [lifeTwo sheetParent] == nil &&
                       (!isEdenGuest || gSlice11LifeDeallocs > 0));
@@ -1563,6 +1559,34 @@ int main(void) {
         check("sheet_parent_dealloc_clears_parent_links", lifeOK);
         [lifeOne close];
         [lifeTwo close];
+
+        int plainReleased = 0;
+        int draggedReleased = 0;
+        for (int withTypes = 0; withTypes < 2; withTypes++) {
+            gSlice11ReleaseDeallocs = 0;
+            @autoreleasepool {
+                Slice11ReleaseWindow *released = [[Slice11ReleaseWindow alloc]
+                    initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                              styleMask:(NSTitledWindowMask | NSClosableWindowMask)
+                                backing:NSBackingStoreBuffered
+                                  defer:NO];
+                [released setReleasedWhenClosed:NO];
+                if (withTypes)
+                    [released
+                        registerForDraggedTypes:[NSArray arrayWithObject:NSPasteboardTypeString]];
+                [released close];
+                if ([NSApp respondsToSelector:@selector(_removeWindow:)])
+                    [NSApp _removeWindow:released];
+            }
+            if (gSlice11ReleaseDeallocs > 0) {
+                if (withTypes)
+                    draggedReleased = 1;
+                else
+                    plainReleased = 1;
+            }
+        }
+        check("window_release_dealloc_without_drag_types", plainReleased);
+        check("window_release_dealloc_with_drag_types", draggedReleased);
 
         /* Review: sheet content fills frame and help button draws its glyph */
         NSWindow *fillParent = slice11Window(170, 170, 400, 300);

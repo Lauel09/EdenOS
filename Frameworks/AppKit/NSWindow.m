@@ -511,6 +511,7 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
 }
 
 -(void)dealloc {
+    [[NSDraggingManager draggingManager] unregisterWindow:self];
     NSArray *sheetList = objc_getAssociatedObject(self, &kEdenSheetListKey);
     for (NSWindow *sheet in sheetList) {
         if (objc_getAssociatedObject(sheet, &kEdenSheetParentKey) == self)
