@@ -107,25 +107,37 @@ static void check_premul_and_corners(const img_buf_t *b, const char *label, bool
 }
 
 /* Build a 64x64 premultiplied BGRA test icon with a 10px transparent margin
- * around a teal rounded disc so any unwanted grey tile box behind it is caught. */
+ * around an anti-aliased teal medallion so any unwanted grey tile box behind
+ * it is caught while the fixture renders cleanly at 1x/1.5x/2x. */
 static void make_transparent_margin_icon(uint32_t *out, int dim) {
     memset(out, 0, (size_t)dim * (size_t)dim * sizeof(uint32_t));
     double cx = (double)dim * 0.5;
     double cy = (double)dim * 0.5;
-    double rad = (double)dim * 0.30;
+    double rad = (double)dim * 0.32;
     for (int y = 0; y < dim; y++) {
+        double ty = ((double)y + 0.5 - (cy - rad)) / (rad * 2.0);
+        if (ty < 0.0)
+            ty = 0.0;
+        if (ty > 1.0)
+            ty = 1.0;
+        double r0 = 56.0 + (18.0 - 56.0) * ty;
+        double g0 = 194.0 + (132.0 - 194.0) * ty;
+        double b0 = 204.0 + (146.0 - 204.0) * ty;
         for (int x = 0; x < dim; x++) {
             double dx = (double)x + 0.5 - cx;
             double dy = (double)y + 0.5 - cy;
             double d = sqrt(dx * dx + dy * dy);
-            if (d <= rad) {
-                uint8_t a = 255;
-                uint8_t r = 34;
-                uint8_t g = 166;
-                uint8_t b = 184;
-                out[y * dim + x] =
-                    ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
-            }
+            double cov = (rad + 0.75 - d) / 1.5;
+            if (cov <= 0.0)
+                continue;
+            if (cov > 1.0)
+                cov = 1.0;
+            uint8_t a = (uint8_t)(cov * 255.0 + 0.5);
+            uint8_t r = (uint8_t)((r0 * (double)a + 127.0) / 255.0);
+            uint8_t g = (uint8_t)((g0 * (double)a + 127.0) / 255.0);
+            uint8_t b = (uint8_t)((b0 * (double)a + 127.0) / 255.0);
+            out[y * dim + x] =
+                ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
         }
     }
 }
@@ -202,21 +214,29 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
     }
     CHECK(theme.valid, "%s: valid theme", tag);
 
-    /* 1. Dock pill surface */
-    double pill_w_pt = 360.0;
-    double pill_h_pt = (family == CUIHarmonyThemeFamilyClassic) ? 56.0 : 62.0;
+    /* 1. Dock pill surface (tightly fitted to 6 tiles + separator with symmetric 16pt padding) */
+    bool is_classic = (family == CUIHarmonyThemeFamilyClassic);
+    double pill_w_pt = is_classic ? 362.0 : 372.0;
+    double pill_h_pt = is_classic ? 56.0 : 62.0;
+    double overlay_top_pt = 24.0;
+    double baseline_y_pt = overlay_top_pt + pill_h_pt - (is_classic ? 9.0 : 11.0);
+    double dot_y_pt = overlay_top_pt + pill_h_pt - (is_classic ? 4.5 : 5.5);
+    double sep_y_pt = overlay_top_pt + (is_classic ? 9.0 : 10.0);
+    double sep_h_pt = pill_h_pt - 24.0;
+
     img_buf_t pill = img_alloc(pill_w_pt, pill_h_pt, scale);
     dock_surface_draw_pill(&pill.canvas, &theme);
     check_premul_and_corners(&pill, tag, true);
 
     /* 2. Icon overlay surface (checks transparent margin / no grey tile box) */
-    img_buf_t icons = img_alloc(pill_w_pt, pill_h_pt + 24.0, scale);
+    img_buf_t icons = img_alloc(pill_w_pt, pill_h_pt + overlay_top_pt, scale);
     uint32_t test_icon[64 * 64];
     make_transparent_margin_icon(test_icon, 64);
 
-    HSUIRectPt icon0 = HSUIRectMake(18.0, 28.0, 44.0, 44.0);
-    dock_surface_draw_icon_pixels(&icons.canvas, icon0, test_icon, 64, 64, false,
-                                  family == CUIHarmonyThemeFamilyClassic);
+    double icon_sz = is_classic ? 42.0 : 44.0;
+    double cursor_x = 16.0;
+    HSUIRectPt icon0 = HSUIRectMake(cursor_x, baseline_y_pt - icon_sz, icon_sz, icon_sz);
+    dock_surface_draw_icon_pixels(&icons.canvas, icon0, test_icon, 64, 64, false, is_classic);
     /* Top-left corner of icon0 is inside the transparent margin: MUST stay alpha == 0 */
     int m_x = hm_pt_to_px(icon0.x + 1.0, scale);
     int m_y = hm_pt_to_px(icon0.y + 1.0, scale);
@@ -224,42 +244,43 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
           "%s: icon transparent margin must have no grey box (a=%u at %d,%d)", tag,
           px_alpha(&icons, m_x, m_y), m_x, m_y);
     /* Center of icon0 MUST be opaque */
-    int c_x = hm_pt_to_px(icon0.x + 22.0, scale);
-    int c_y = hm_pt_to_px(icon0.y + 22.0, scale);
+    int c_x = hm_pt_to_px(icon0.x + icon_sz * 0.5, scale);
+    int c_y = hm_pt_to_px(icon0.y + icon_sz * 0.5, scale);
     CHECK(px_alpha(&icons, c_x, c_y) > 200, "%s: icon center must be visible (a=%u)", tag,
           px_alpha(&icons, c_x, c_y));
+    dock_surface_draw_running_dot(&icons.canvas, &theme, icon0.x + icon_sz * 0.5, dot_y_pt);
+    cursor_x += icon_sz + 10.0;
 
-    /* Additional squircle icons, separator, running dots, and badge */
-    static const dock_squircle_style_t styles[4] = {
+    /* Additional squircle icons: Beacon, Alacritty (hovered+badge), Settings (pressed),
+     * separator, Minimized window tile, Applications stack. */
+    static const dock_squircle_style_t styles[5] = {
         {52, 134, 246, 30, 86, 206, 255, 255, 255, "globe", 0},
         {42, 46, 54, 22, 24, 30, 232, 240, 248, "terminal", 0},
         {142, 148, 160, 102, 108, 120, 255, 255, 255, "gear", 0},
+        {126, 136, 154, 64, 72, 86, 246, 250, 255, "app.badge", 1},
         {78, 168, 250, 40, 118, 222, 255, 255, 255, "folder", 0},
     };
-    dock_surface_draw_running_dot(&icons.canvas, &theme, icon0.x + 22.0, pill_h_pt + 24.0 - 4.0);
-    double cursor_x = 76.0;
     double hovered_cx_pt = 158.0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         if (i == 3) {
-            dock_surface_draw_separator(&icons.canvas, &theme, cursor_x + 3.0, 32.0, 36.0);
+            dock_surface_draw_separator(&icons.canvas, &theme, cursor_x + 2.0, sep_y_pt, sep_h_pt);
             cursor_x += 14.0;
         }
-        double sz = (i == 1) ? 56.0 : 44.0;
-        double iy = (i == 1) ? 16.0 : 28.0;
+        double sz = (i == 1) ? 56.0 : icon_sz;
+        double iy = baseline_y_pt - sz + ((i == 2) ? 2.0 : ((i == 1) ? -2.0 : 0.0));
         HSUIRectPt ir = HSUIRectMake(cursor_x, iy, sz, sz);
         dock_surface_draw_squircle_icon(&icons.canvas, &theme, ir, i == 2, &styles[i]);
         if (i == 1) {
             hovered_cx_pt = ir.x + ir.width * 0.5;
-            dock_surface_draw_running_dot(&icons.canvas, &theme, hovered_cx_pt,
-                                          pill_h_pt + 24.0 - 4.0);
+            dock_surface_draw_running_dot(&icons.canvas, &theme, hovered_cx_pt, dot_y_pt);
             dock_surface_draw_badge(&icons.canvas, &theme, "3", ir.x + ir.width, ir.y);
         }
         cursor_x += sz + 10.0;
     }
     check_premul_and_corners(&icons, tag, false);
 
-    /* 3. Tooltip surface */
-    const char *tip_str = "System Settings";
+    /* 3. Tooltip surface (matches hovered Alacritty icon) */
+    const char *tip_str = "Alacritty";
     double tip_w_pt = dock_surface_measure_tooltip_pt(tip_str, &theme, scale);
     double tip_h_pt = 28.0;
     CHECK(tip_w_pt >= 56.0 && tip_w_pt <= 280.0, "%s: tooltip width %.1fpt in bounds", tag,
@@ -269,8 +290,8 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
           "%s: tooltip '%s' must fit without truncation (w=%.1fpt)", tag, tip_str, tip_w_pt);
     check_premul_and_corners(&tip, tag, true);
 
-    /* 4. Context menu surface + HSUIControlsHitTest */
-    HSUIPopoverItem items[4];
+    /* 4. Context menu surface + HSUIControlsHitTest (includes disabled row) */
+    HSUIPopoverItem items[5];
     memset(items, 0, sizeof(items));
     items[0].kind = HSUIControlKindMenuRow;
     items[0].itemId = 1;
@@ -285,12 +306,16 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
     items[2].enabled = true;
     items[3].kind = HSUIControlKindMenuRow;
     items[3].itemId = 4;
-    items[3].label = "Quit";
-    items[3].enabled = true;
+    items[3].label = "Hide";
+    items[3].enabled = false;
+    items[4].kind = HSUIControlKindMenuRow;
+    items[4].itemId = 5;
+    items[4].label = "Quit";
+    items[4].enabled = true;
 
     HSUILayoutResult layout;
     memset(&layout, 0, sizeof(layout));
-    CHECK(HSUIPopoverLayoutCompute(&theme, HM_SHELL_SURFACE_MENU, 224.0, items, 4, &layout),
+    CHECK(HSUIPopoverLayoutCompute(&theme, HM_SHELL_SURFACE_MENU, 224.0, items, 5, &layout),
           "%s: popover layout compute", tag);
     HSUIControlsState st;
     HSUIControlsStateInit(&st);
@@ -301,24 +326,32 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
           "%s: draw ctx menu", tag);
     check_premul_and_corners(&menu, tag, true);
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         HSUIPointPt mid = {layout.items[i].framePt.x + layout.items[i].framePt.width * 0.5,
                            layout.items[i].framePt.y + layout.items[i].framePt.height * 0.5};
         int hit = HSUIControlsHitTest(&layout, mid);
         if (i == 1) {
             CHECK(hit == -1, "%s: separator must not hit (got %d)", tag, hit);
+        } else if (i == 3) {
+            HSUIControlsState dis_st;
+            HSUIControlsStateInit(&dis_st);
+            HSUIControlEvent ev;
+            (void)HSUIControlsHandlePointerDown(&layout, items, &dis_st, mid, &ev);
+            CHECK(ev.kind == HSUIControlEventNone, "%s: disabled row down must not fire", tag);
+            (void)HSUIControlsHandlePointerUp(&layout, items, &dis_st, mid, &ev);
+            CHECK(ev.kind == HSUIControlEventNone, "%s: disabled row up must not activate", tag);
         } else {
             CHECK(hit == i, "%s: menu item %d hit mismatch (got %d)", tag, i, hit);
         }
     }
 
-    /* 5. Stack popover surface */
+    /* 5. Stack popover surface (balanced 10pt top and bottom grid padding, matching icon/label) */
     double stack_w_pt = 280.0;
-    double stack_h_pt = 148.0;
+    double stack_h_pt = 138.0;
     img_buf_t stack = img_alloc(stack_w_pt, stack_h_pt, scale);
     dock_surface_draw_stack_chrome(&stack.canvas, &theme, "Applications", 3, 14.0, 10.0, 34.0,
                                    84.0);
-    const char *stack_names[3] = {"Alacritty", "Settings", "Terminal"};
+    const char *stack_names[3] = {"Beacon", "Alacritty", "Settings"};
     for (int i = 0; i < 3; i++) {
         HSUIRectPt cell = HSUIRectMake(14.0 + (double)i * 84.0, 44.0, 80.0, 84.0);
         dock_surface_draw_stack_cell_bg(&stack.canvas, &theme, cell, i == 1);

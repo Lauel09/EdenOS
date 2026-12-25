@@ -145,7 +145,12 @@ clang $COMMON_OBJC_FLAGS $COMMON_INCS \
     -framework Foundation -framework CoreGraphics -framework CoreText \
     -framework CoreFoundation -framework IOSurface -lz -lm \
     -o "$OUT_DIR/dock_render_surface_test"
+COREGLYPHS_BUNDLE="${EDEN_COREGLYPHS_BUNDLE:-$BUILD_DIR/sysroot-arm64/System/Library/CoreServices/CoreGlyphs.bundle}"
+if [ ! -d "$COREGLYPHS_BUNDLE" ] && [ -d "$PARENT/build/sysroot-arm64/System/Library/CoreServices/CoreGlyphs.bundle" ]; then
+    COREGLYPHS_BUNDLE="$PARENT/build/sysroot-arm64/System/Library/CoreServices/CoreGlyphs.bundle"
+fi
 echo "--- [dock_unit_gate] running dock_render_surface_test ---"
-EDEN_HARMONY_THEME_PATH="$THEME_CAR" "$OUT_DIR/dock_render_surface_test"
+EDEN_HARMONY_THEME_PATH="$THEME_CAR" EDEN_COREGLYPHS_BUNDLE="$COREGLYPHS_BUNDLE" \
+    "$OUT_DIR/dock_render_surface_test"
 
 echo "PASS: dock_unit_gate (7/7 Dock host ASan/UBSan unit tests)"

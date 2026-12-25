@@ -651,8 +651,8 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
     double pill_h_pt = hm_px_to_pt((double)ctx->pill_h, sc);
     double baseline_y_pt = pill_y_pt + pill_h_pt - (is_classic ? 9.0 : 11.0);
     double min_ty_pt = 28.0;
-    double sep_pad_y_pt = 12.0;
-    double sep_h_pt = pill_h_pt - sep_pad_y_pt * 2.0;
+    double sep_y_pt = pill_y_pt + (is_classic ? 9.0 : 10.0);
+    double sep_h_pt = pill_h_pt - 24.0;
 
     int prev_group = -1;
     for (int i = 0; i < ctx->tile_count; i++) {
@@ -664,8 +664,7 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
 
         if (prev_group != -1 && grp != prev_group) {
             double sep_x_pt = tx_pt - hm_px_to_pt((double)(ctx->sep_gap + ctx->tile_gap) * 0.5, sc);
-            dock_surface_draw_separator(canvas, theme, sep_x_pt, pill_y_pt + sep_pad_y_pt,
-                                        sep_h_pt);
+            dock_surface_draw_separator(canvas, theme, sep_x_pt, sep_y_pt, sep_h_pt);
         }
         prev_group = grp;
 
@@ -689,7 +688,7 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
 
         if (t->is_running && t->kind != DOCK_TILE_STACK_APPS &&
             t->kind != DOCK_TILE_STACK_DOWNLOADS) {
-            double dot_y_pt = pill_y_pt + pill_h_pt - (is_classic ? 4.0 : 5.0);
+            double dot_y_pt = pill_y_pt + pill_h_pt - (is_classic ? 4.5 : 5.5);
             dock_surface_draw_running_dot(canvas, theme, cx_pt, dot_y_pt);
         }
 
