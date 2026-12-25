@@ -2686,6 +2686,9 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
 /* P2-LIVE-63: Darwin notifyd topic for SkyLightServer focus-change pushes. */
 const char *const kSLSFocusChangedNotification = "org.edenos.skylight.focusChanged";
 
+/* Darwin notifyd topic for SkyLightServer lock-shield state (1=locked, 0=unlocked). */
+const char *const kSLSShieldStateChangedNotification = CA_SHIELD_STATE_NOTIFY_NAME;
+
 static pthread_mutex_t sls_focus_cache_lock = PTHREAD_MUTEX_INITIALIZER;
 static int sls_focus_notify_tok = NOTIFY_TOKEN_INVALID;
 static int sls_focus_cache_valid = 0;
