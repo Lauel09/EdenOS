@@ -932,8 +932,12 @@ static void sconn_release(struct sconn *c) {
 static void mark_win_dirty_locked(const struct swin *s) {
     if (s == NULL)
         return;
-    int has_shadow = (s->titled || s->backdrop_material > SL_BACKDROP_MATERIAL_NONE ||
-                      (s->shadow_custom && s->shadow_std_dev > 0.0f && s->shadow_density > 0.0f));
+    sl_shadow_params_t sh;
+    int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
+                       s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+    int has_shadow = sl_shadow_resolve_window(
+        s->wid == g_focused_wid, s->titled, has_backdrop, s->shadow_custom, s->shadow_std_dev,
+        s->shadow_density, s->shadow_offset_x, s->shadow_offset_y, s->shadow_flags, &sh);
     ca_dirty_rect_t r;
     ca_window_visual_bounds_ex(s->x, s->y, s->w, s->h, s->titled, has_shadow, &r);
     ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);

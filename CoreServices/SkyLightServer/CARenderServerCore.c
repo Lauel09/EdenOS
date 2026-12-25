@@ -314,7 +314,7 @@ int ca_damage_has_pending(void) {
     return v;
 }
 
-/* Visual bounds include titlebar, 1px specular rim, and two-layer ambient+contact drop shadow */
+/* Visual bounds include titlebar, outer/inner rim, and the visible drop shadow. */
 #define CA_SHADOW_MARGIN_L 48
 #define CA_SHADOW_MARGIN_R 48
 #define CA_SHADOW_MARGIN_T 32
@@ -326,7 +326,7 @@ void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h, int 
         return;
     int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
     int32_t top_y = titled ? (y - tb_h) : y;
-    if (titled || has_shadow) {
+    if (has_shadow) {
         int32_t smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
         out->x0 = x - CA_SHADOW_MARGIN_L * smul;
         out->y0 = top_y - CA_SHADOW_MARGIN_T * smul;
@@ -2878,9 +2878,11 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
         return;
     int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                         win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+    sl_shadow_params_t sh_params;
     int has_shadow =
-        (win->titled || has_backdrop ||
-         (win->shadow_custom && win->shadow_std_dev > 0.0f && win->shadow_density > 0.0f));
+        sl_shadow_resolve_window(win->focused, win->titled, has_backdrop, win->shadow_custom,
+                                 win->shadow_std_dev, win->shadow_density, win->shadow_offset_x,
+                                 win->shadow_offset_y, win->shadow_flags, &sh_params);
     ca_dirty_rect_t wb;
     ca_window_visual_bounds_ex(win->x, win->y, win->w, win->h, win->titled, has_shadow, &wb);
     struct ca_clip wclip = clip_intersect(dirty, (struct ca_clip){wb.x0, wb.y0, wb.x1, wb.y1});
@@ -2976,35 +2978,12 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
         }
     }
 
-    /* C. Reference shadow model rendered above the window: gaussian shape shadow
-     * with vertical offset, outer rim cut by window alpha and white inner rim. */
+    /* C. Reference shadow model rendered above the window: Gaussian sigma shadow
+     * with vertical offset, 1px dark outer rim, 2px (at 2x) bright inner rim,
+     * all scaled by window alpha. */
     if (has_shadow) {
-        sl_shadow_params_t sh_params;
-        sl_shadow_default_params(win->focused, &sh_params);
-        if (win->shadow_custom) {
-            sh_params.custom = 1;
-            sh_params.std_dev = win->shadow_std_dev;
-            sh_params.density = win->shadow_density;
-            sh_params.offset_x = win->shadow_offset_x;
-            sh_params.offset_y = win->shadow_offset_y;
-        }
-        sh_params.flags = win->shadow_flags;
         sl_draw_window_shadow_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty, fx,
                                    fy, fw, fh, cr, &sh_params, win->alpha, g_disp.backing_scale);
-    }
-
-    /* E. Crisp 1px specular inner rim + subtle outer hairline (skip when dirty
-     * lies strictly inside the window interior where no rim pixels exist). */
-    if (has_backdrop || win->titled) {
-        int32_t rpad = (g_disp.backing_scale >= 1.5f) ? 6 : 5;
-        int32_t cr_i = (int32_t)ceilf(cr) + rpad;
-        int strictly_interior = (dirty.x0 >= fx + rpad && dirty.x1 <= fx + fw - rpad &&
-                                 dirty.y0 >= fy + cr_i && dirty.y1 <= fy + fh - cr_i);
-        if (!strictly_interior) {
-            sl_draw_specular_rim_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty,
-                                      fx, fy, fw, fh, cr, eff_dark, win->focused, win->alpha,
-                                      g_disp.backing_scale);
-        }
     }
 }
 

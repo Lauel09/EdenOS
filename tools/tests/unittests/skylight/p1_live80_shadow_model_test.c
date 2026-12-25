@@ -19,9 +19,11 @@ static void fill_canvas(uint32_t *fb, int w, int h) {
 }
 
 static void test_defaults_radius_and_overrides(void) {
-    assert(sl_shadow_radius_px(19.0f, 1.0f) == (int32_t)(19.0f * HM_SHADOW_RADIUS_SCALE));
-    assert(sl_shadow_radius_px(19.0f, 2.0f) == 106);
-    assert(sl_shadow_radius_px(200.0f, 1.0f) == (int32_t)(128.0f * HM_SHADOW_RADIUS_SCALE));
+    assert(sl_shadow_radius_px(20.0f, 1.0f) == 20);
+    assert(sl_shadow_radius_px(20.0f, 2.0f) == 40);
+    assert(sl_shadow_radius_px(12.0f, 2.0f) == 24);
+    assert(sl_shadow_radius_px(8.0f, 2.0f) == 16);
+    assert(sl_shadow_radius_px(200.0f, 1.0f) == 128);
     assert(sl_shadow_radius_px(-5.0f, 1.0f) == 0);
 
     sl_shadow_params_t active, inactive;

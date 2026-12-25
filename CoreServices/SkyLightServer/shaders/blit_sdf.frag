@@ -23,6 +23,15 @@ float rounded_box_sdf(vec2 p, vec2 b, float r) {
     return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
+/* Abramowitz-Stegun 7.1.26 complementary error function (max error ~1.5e-7). */
+float erfc_approx(float x) {
+    float ax = abs(x);
+    float t = 1.0 / (1.0 + 0.3275911 * ax);
+    float y = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 +
+              t * (-1.453152027 + t * 1.061405429)))) * exp(-ax * ax);
+    return x >= 0.0 ? y : 2.0 - y;
+}
+
 void main() {
     int mode = int(pc.extra.x + 0.5);
     vec2 half_sz = pc.rect.zw * 0.5;
@@ -66,68 +75,48 @@ void main() {
     }
 
     if (mode == 3) {
-        // Analytical two-layer soft drop shadow (ambient + contact) masked outside window
+        // Gaussian-sigma shadow: 0.5*erfc(ds / (sigma*sqrt(2))) * density * alpha.
         // color = (win_rel_cx, win_rel_cy, win_half_w, win_half_h)
-        // extra.y = ambient_sigma, extra.z = contact_sigma, extra.w = density
+        // uv_off.xy = offset px, uv_off.w = window alpha
+        // extra.y = sigma px, extra.z = density
         vec2 win_p = v_local - pc.color.xy;
         vec2 win_h = pc.color.zw;
-        float d_win = rounded_box_sdf(win_p, win_h, cr);
-        if (d_win <= -0.5) discard; // strictly outside window interior
+        float win_cr = min(cr, min(win_h.x, win_h.y));
+        float d_win = rounded_box_sdf(win_p, win_h, win_cr);
+        if (d_win <= -0.5) discard; // never darken fully inside the window
 
         float mask_out = smoothstep(-0.5, 0.5, d_win);
-        float amb_sig = max(pc.extra.y, 1.0);
-        float con_sig = max(pc.extra.z, 1.0);
-        float density = pc.extra.w;
-
-        // Ambient shadow shifted slightly down (offset encoded in uv_off.xy)
-        vec2 amb_p = win_p - pc.uv_off.xy;
-        float d_amb = max(rounded_box_sdf(amb_p, win_h, cr), 0.0);
-        float amb = exp(-(d_amb * d_amb) / (2.0 * amb_sig * amb_sig));
-
-        // Tight contact shadow
-        vec2 con_p = win_p - vec2(0.0, pc.uv_off.y * 0.25);
-        float d_con = max(rounded_box_sdf(con_p, win_h, cr), 0.0);
-        float con = exp(-(d_con * d_con) / (2.0 * con_sig * con_sig));
-
-        float shadow_a = clamp((amb * 0.34 + con * 0.22) * density * pc.uv_off.w * mask_out, 0.0, 0.72);
-        if (shadow_a <= 0.002) discard;
+        vec2 shifted_p = win_p - pc.uv_off.xy;
+        float ds = rounded_box_sdf(shifted_p, win_h, win_cr);
+        float sigma = max(pc.extra.y, 0.001);
+        float shadow = 0.5 * erfc_approx(ds / (sigma * 1.4142135623730951));
+        float density = pc.extra.z;
+        float shadow_a = clamp(shadow * density * pc.uv_off.w * mask_out, 0.0, 1.0);
+        if (shadow_a <= 0.0005) discard;
         out_color = vec4(0.0, 0.0, 0.0, shadow_a);
         return;
     }
 
     if (mode == 4) {
-        // Analytical 1px outer hairline + 1px inner specular rim (drawn after content & titlebar)
-        // extra.y = dark_mode (0 or 1), extra.z = focused (0 or 1), extra.w = scale
-        float sc = max(pc.extra.w, 1.0);
-        float d = rounded_box_sdf(p, half_sz, cr);
-        if (d < -2.4 * sc || d > 1.0 * sc) discard;
-
-        float cov = smoothstep(0.65 * sc, -0.35 * sc, d);
-        if (cov <= 0.001) discard;
-
-        float dark = pc.extra.y;
-        float focused = pc.extra.z;
-
-        // 1px inner specular rim (d in [-1.8*sc, -0.35*sc])
-        float inner_band = smoothstep(-2.0 * sc, -1.0 * sc, d) * smoothstep(-0.15 * sc, -0.65 * sc, d);
-        float inner_a = mix(focused > 0.5 ? 0.36 : 0.20, focused > 0.5 ? 0.24 : 0.14, dark);
-        vec3 inner_col = mix(vec3(1.0, 0.99, 0.97), vec3(0.96, 0.95, 0.92), dark);
-        float top_boost = mix(1.0, 1.40, clamp(-p.y / max(half_sz.y, 1.0), 0.0, 1.0));
-        inner_a = clamp(inner_a * top_boost, 0.0, 0.55);
-
-        // 1px outer hairline (d in [-0.65*sc, 0.55*sc])
-        float outer_band = smoothstep(-0.85 * sc, -0.1 * sc, d) * smoothstep(0.65 * sc, -0.1 * sc, d);
-        float outer_a = mix(focused > 0.5 ? 0.22 : 0.14, focused > 0.5 ? 0.48 : 0.32, dark);
-        vec3 outer_col = mix(vec3(0.08, 0.07, 0.06), vec3(0.0, 0.0, 0.0), dark);
-
-        float ia = inner_band * inner_a * pc.uv_off.w;
-        float oa = outer_band * outer_a * pc.uv_off.w;
-        vec3 out_rgb = inner_col * ia;
-        float out_a = ia;
-        out_rgb = outer_col * oa + out_rgb * (1.0 - oa);
-        out_a = oa + out_a * (1.0 - oa);
-        if (out_a <= 0.002) discard;
-        out_color = vec4(out_rgb * cov, out_a * cov);
+        // 1-pixel dark outer line + inner bright line (2 px at 2x).
+        // Quad is expanded by outer_w on each side; color = (outer_density,
+        // inner_density, outer_width_px, inner_width_px).
+        float outer_w = max(pc.color.z, 0.0);
+        float inner_w = max(pc.color.w, 0.0);
+        vec2 win_half = max(half_sz - vec2(outer_w), vec2(0.0));
+        float win_cr = min(pc.uv_off.z, min(win_half.x, win_half.y));
+        float d = rounded_box_sdf(v_local - half_sz, win_half, win_cr);
+        float cov = clamp(0.5 - d, 0.0, 1.0);
+        float outer_cov = clamp(0.5 - (d - outer_w), 0.0, 1.0) - cov;
+        float inner_cov = cov - clamp(0.5 - (d + inner_w), 0.0, 1.0);
+        outer_cov = max(outer_cov, 0.0);
+        inner_cov = max(inner_cov, 0.0);
+        float oa = clamp(outer_cov * pc.color.x * pc.uv_off.w, 0.0, 1.0);
+        float ia = clamp(inner_cov * pc.color.y * pc.uv_off.w, 0.0, 1.0);
+        if (oa <= 0.001 && ia <= 0.001) discard;
+        vec3 rgb = vec3(ia) * (1.0 - oa); // outer is black, inner is white (premul)
+        float out_a = oa + ia * (1.0 - oa);
+        out_color = vec4(rgb, out_a);
         return;
     }
 

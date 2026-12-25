@@ -1391,8 +1391,10 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
 
         int has_backdrop = (w->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                             w->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
-        int has_shadow =
-            (w->titled || has_backdrop || (w->shadow_custom && w->shadow_std_dev > 0.0f));
+        sl_shadow_params_t sh_params;
+        int has_shadow = sl_shadow_resolve_window(
+            w->focused, w->titled, has_backdrop, w->shadow_custom, w->shadow_std_dev,
+            w->shadow_density, w->shadow_offset_x, w->shadow_offset_y, w->shadow_flags, &sh_params);
         float cr = sl_backdrop_resolve_corner_radius(
             w->backdrop_material, w->backdrop_corner_radius, w->titled, backing_scale);
         int win_dark = desk->dark_mode;
@@ -1571,12 +1573,10 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
 
         vkCmdSetScissor(cmd, 0, 1, &sc_union);
 
-        /* Pass 3a: Analytical two-layer soft drop shadow */
+        /* Pass 3a: Gaussian-sigma soft drop shadow (spec sent radius/density/offset) */
         if (has_shadow) {
             int32_t ml, mr, mt, mb;
-            sl_shadow_get_margins(w->focused, w->shadow_custom, w->shadow_std_dev,
-                                  w->shadow_offset_x, w->shadow_offset_y, backing_scale, &ml, &mr,
-                                  &mt, &mb);
+            sl_shadow_get_margins_params(&sh_params, backing_scale, &ml, &mr, &mt, &mb);
             sl_vk_quad_pc_t sh = {0};
             sh.rect[0] = (float)(w->x - ml);
             sh.rect[1] = (float)(top_y - mt);
@@ -1584,19 +1584,18 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
             sh.rect[3] = (float)(full_h + mt + mb);
             sh.fb_uv[0] = (float)fb_w;
             sh.fb_uv[1] = (float)fb_h;
-            sh.uv_off[0] = (float)(w->shadow_custom ? w->shadow_offset_x : 0);
-            sh.uv_off[1] = (float)(w->shadow_custom ? w->shadow_offset_y : (w->focused ? 12 : 8)) *
-                           backing_scale;
+            sh.uv_off[0] = (float)sh_params.offset_x * backing_scale;
+            sh.uv_off[1] = (float)sh_params.offset_y * backing_scale;
             sh.uv_off[2] = cr;
             sh.uv_off[3] = w->alpha;
             sh.color[0] = (float)ml + (float)w->w * 0.5f;
             sh.color[1] = (float)mt + (float)full_h * 0.5f;
             sh.color[2] = (float)w->w * 0.5f;
             sh.color[3] = (float)full_h * 0.5f;
-            sh.extra[0] = 3.0f; /* mode 3: shadow */
-            sh.extra[1] = (w->focused ? 18.0f : 12.0f) * backing_scale;
-            sh.extra[2] = (w->focused ? 4.0f : 2.5f) * backing_scale;
-            sh.extra[3] = w->shadow_custom ? w->shadow_density : (w->focused ? 1.0f : 0.65f);
+            sh.extra[0] = 3.0f; /* mode 3: Gaussian shadow */
+            sh.extra[1] = (float)sl_shadow_radius_px(sh_params.std_dev, backing_scale);
+            sh.extra[2] = sh_params.density;
+            sh.extra[3] = 0.0f;
             record_quad(cmd, g_vk.pipe_blit_sdf, g_vk.dummy_desc, &sh);
         }
 
@@ -1676,23 +1675,34 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
             record_quad(cmd, g_vk.pipe_blit_sdf, win_slots[i]->desc_set, &wb);
         }
 
-        /* Pass 3e: Analytical 1px outer hairline + 1px inner specular rim (drawn after
-         * titlebar and window content for crisp Harmony edge definition in Light & Dark) */
-        if (has_backdrop || w->titled) {
-            sl_vk_quad_pc_t rm = {0};
-            rm.rect[0] = (float)w->x;
-            rm.rect[1] = (float)top_y;
-            rm.rect[2] = (float)w->w;
-            rm.rect[3] = (float)full_h;
-            rm.fb_uv[0] = (float)fb_w;
-            rm.fb_uv[1] = (float)fb_h;
-            rm.uv_off[2] = cr;
-            rm.uv_off[3] = w->alpha;
-            rm.extra[0] = 4.0f; /* mode 4: 1px outer hairline + 1px inner specular rim */
-            rm.extra[1] = win_dark ? 1.0f : 0.0f;
-            rm.extra[2] = w->focused ? 1.0f : 0.0f;
-            rm.extra[3] = backing_scale;
-            record_quad(cmd, g_vk.pipe_blit_sdf, g_vk.dummy_desc, &rm);
+        /* Pass 3e: 1px dark outer rim + 2px-at-2x bright inner rim after content. */
+        if (has_shadow) {
+            float outer_a =
+                (sh_params.flags & SL_SHADOW_FLAG_NO_RIM) ? 0.0f : sh_params.rim_density;
+            float inner_a = (sh_params.flags & SL_SHADOW_FLAG_NO_INNER_RIM)
+                                ? 0.0f
+                                : sh_params.inner_rim_density;
+            if (outer_a > 0.0f || inner_a > 0.0f) {
+                float outer_w = sl_shadow_outer_rim_width_px(backing_scale);
+                sl_vk_quad_pc_t rm = {0};
+                rm.rect[0] = (float)w->x - outer_w;
+                rm.rect[1] = (float)top_y - outer_w;
+                rm.rect[2] = (float)w->w + 2.0f * outer_w;
+                rm.rect[3] = (float)full_h + 2.0f * outer_w;
+                rm.fb_uv[0] = (float)fb_w;
+                rm.fb_uv[1] = (float)fb_h;
+                rm.uv_off[2] = cr;
+                rm.uv_off[3] = w->alpha;
+                rm.color[0] = outer_a;
+                rm.color[1] = inner_a;
+                rm.color[2] = outer_w;
+                rm.color[3] = sl_shadow_inner_rim_width_px(backing_scale);
+                rm.extra[0] = 4.0f; /* mode 4: spec outer/inner rims */
+                rm.extra[1] = (sh_params.style == SL_SHADOW_STYLE_TITLED) ? 1.0f : 0.0f;
+                rm.extra[2] = w->focused ? 1.0f : 0.0f;
+                rm.extra[3] = backing_scale;
+                record_quad(cmd, g_vk.pipe_blit_sdf, g_vk.dummy_desc, &rm);
+            }
         }
     }
 

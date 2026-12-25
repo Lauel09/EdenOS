@@ -31,9 +31,16 @@ typedef struct sl_backdrop_preset {
     float dark_tint_alpha;
 } sl_backdrop_preset_t;
 
+typedef enum sl_shadow_style {
+    SL_SHADOW_STYLE_NONE = 0,
+    SL_SHADOW_STYLE_TITLED = 1,
+    SL_SHADOW_STYLE_BORDERLESS_PANEL = 2
+} sl_shadow_style_t;
+
 typedef struct sl_shadow_params {
     int focused;
     int custom;
+    int style; /* sl_shadow_style_t */
     float std_dev;
     float density;
     int32_t offset_x;
@@ -86,9 +93,17 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
                             float tint_opacity_override, float window_alpha, float scale);
 
 void sl_shadow_default_params(int focused, sl_shadow_params_t *out);
+void sl_shadow_default_params_style(int style, int focused, sl_shadow_params_t *out);
+int sl_shadow_resolve_window(int focused, int titled, int has_backdrop, int custom, float std_dev,
+                             float density, int32_t offset_x, int32_t offset_y, int32_t flags,
+                             sl_shadow_params_t *out);
+void sl_shadow_get_margins_params(const sl_shadow_params_t *params, float scale, int32_t *out_l,
+                                  int32_t *out_r, int32_t *out_t, int32_t *out_b);
 void sl_shadow_merge_override(sl_shadow_params_t *dst, const sl_shadow_params_t *src,
                               uint32_t field_mask);
 int32_t sl_shadow_radius_px(float std_dev, float scale);
+float sl_shadow_outer_rim_width_px(float scale);
+float sl_shadow_inner_rim_width_px(float scale);
 
 void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_t stride,
                                 sl_clip_rect_t dirty, int32_t wx, int32_t wy, int32_t ww,

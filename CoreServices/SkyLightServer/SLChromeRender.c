@@ -1430,13 +1430,9 @@ void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h, uin
                            SL_BACKDROP_MATERIAL_HUD_WINDOW, dark, 0.0f, hud_cr, -1.0f, 1.0f, sc);
 
     sl_shadow_params_t hud_sh;
-    sl_shadow_default_params(1, &hud_sh);
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &hud_sh);
     sl_draw_window_shadow_bgra(base, w, h, stride, clip, px, py, panel_w, panel_h, hud_cr, &hud_sh,
                                1.0f, sc);
-
-    /* 3. Crisp 1px specular rim */
-    sl_draw_specular_rim_bgra(base, w, h, stride, clip, px, py, panel_w, panel_h, hud_cr, dark, 1,
-                              1.0f, sc);
 
     sl_clip_rect_t panel = {px > clip.x0 ? px : clip.x0, py > clip.y0 ? py : clip.y0,
                             px + panel_w < clip.x1 ? px + panel_w : clip.x1,
