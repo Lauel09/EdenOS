@@ -326,6 +326,8 @@ typedef struct FakeWiFiBackend {
     size_t rawNetworkCount;
 
     char expectedPassword[64];
+    bool failOpenJoin;
+    char openJoinError[96];
     char lastJoinedSsid[64];
     char lastJoinedPass[64];
     bool lastJoinedHadPassword;
@@ -412,6 +414,10 @@ static bool fake_wifi_associate(void *ctx, const char *ssid, const char *bssid,
             if (outErrBuf && errBufSz > 0)
                 snprintf(outErrBuf, errBufSz, "Incorrect password");
         }
+    } else if (b->failOpenJoin) {
+        ok = false;
+        if (outErrBuf && errBufSz > 0)
+            snprintf(outErrBuf, errBufSz, "%s", b->openJoinError);
     }
     if (ok) {
         b->snapshot.powerOn = true;
@@ -511,6 +517,18 @@ static bool find_item_rect(const HSUILayoutResult *layout, int32_t itemId, HSUIR
     for (size_t i = 0; i < layout->itemCount; i++) {
         if (layout->items[i].itemId == itemId) {
             *outRect = layout->items[i].hitRectPt;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool find_item_frame(const HSUILayoutResult *layout, int32_t itemId, HSUIRectPt *outRect) {
+    if (!layout || !outRect)
+        return false;
+    for (size_t i = 0; i < layout->itemCount; i++) {
+        if (layout->items[i].itemId == itemId) {
+            *outRect = layout->items[i].framePt;
             return true;
         }
     }
@@ -961,6 +979,129 @@ static void test_stale_scan_ignored_after_close(const HSUITheme *theme) {
     printf("PASS: test_stale_scan_ignored_after_close\n");
 }
 
+/* ==========================================================================
+ * Test 5: Failed join of an open network displays error without password prompt
+ * ========================================================================== */
+static void test_open_network_join_error(const HSUITheme *theme) {
+    FakeWindowBackend fwb;
+    memset(&fwb, 0, sizeof(fwb));
+    FakeOverlayBus bus;
+    memset(&bus, 0, sizeof(bus));
+    HSUISurfaceWindowOps wops = make_fake_window_ops(&fwb);
+    HSUIOverlayTransport tr = make_fake_transport(&bus);
+    dispatch_queue_t uiQ = dispatch_queue_create("test.wifi.ui.5", DISPATCH_QUEUE_SERIAL);
+
+    FakeWiFiBackend fwifi;
+    memset(&fwifi, 0, sizeof(fwifi));
+    pthread_mutex_init(&fwifi.mu, NULL);
+    fwifi.uiThread = pthread_self();
+    fwifi.snapshot.hasHardware = true;
+    fwifi.snapshot.powerOn = true;
+    fwifi.failOpenJoin = true;
+    snprintf(fwifi.openJoinError, sizeof(fwifi.openJoinError), "Association timed out");
+    SUIWiFiNetworkEntry raw[] = {
+        {"OpenCafe", "22:33:44:55:66:01", -51, 0, false, false},
+    };
+    fwifi.rawNetworkCount = 1;
+    fwifi.rawNetworks[0] = raw[0];
+
+    SUIWiFiBackendOps beOps = make_fake_wifi_ops(&fwifi);
+    SUIWiFiPopoverConfig wcfg;
+    memset(&wcfg, 0, sizeof(wcfg));
+    wcfg.backend = &beOps;
+    SUIWiFiPopover *pop = SUIWiFiPopoverCreate(&wcfg);
+    assert(pop != NULL);
+
+    SUIPopoverHostConfig hcfg;
+    memset(&hcfg, 0, sizeof(hcfg));
+    hcfg.callbackQueue = uiQ;
+    hcfg.windowOps = &wops;
+    hcfg.overlayTrans = &tr;
+    hcfg.backingScale = 2.0;
+    hcfg.displayWidthPt = 1280;
+    hcfg.menubarHeightPt = 26;
+    hcfg.initialTheme = theme;
+    SUIPopoverHost *host = SUIPopoverHostCreate(&hcfg);
+    assert(host != NULL);
+
+    SUIPopoverProvider prov = SUIWiFiPopoverMakeProvider(pop);
+    SUIPopoverHostRegister(host, 2u, &prov);
+    assert(SUIPopoverHostOpen(host, 2u, 1114));
+    SUIWiFiPopoverDrainAsyncWork(pop);
+    dispatch_sync(uiQ, ^{
+                  });
+
+    /* Initially no join error is shown. */
+    char errBuf[96] = "";
+    assert(!SUIWiFiPopoverGetErrorMessage(pop, errBuf, sizeof(errBuf)));
+    HSUILayoutResult lay;
+    HSUIRectPt errRect;
+    assert(SUIWiFiPopoverGetLastLayout(pop, &lay));
+    assert(!find_item_frame(&lay, SUI_WIFI_ITEM_JOIN_ERROR, &errRect));
+
+    /* Click OpenCafe -> associate fails on background queue while promptActive == false. */
+    click_item(host, &lay, SUI_WIFI_ITEM_NETWORK_BASE + 0);
+    SUIWiFiPopoverDrainAsyncWork(pop);
+    dispatch_sync(uiQ, ^{
+                  });
+    assert(SUIPopoverHostRedraw(host));
+
+    assert(!fwifi.calledOnUiThread);
+    assert(fwifi.associateCalls == 1);
+    assert(!SUIWiFiPopoverIsPasswordPromptOpen(pop, NULL, 0));
+    assert(SUIWiFiPopoverGetErrorMessage(pop, errBuf, sizeof(errBuf)));
+    assert(strcmp(errBuf, "Association timed out") == 0);
+
+    assert(SUIWiFiPopoverGetLastLayout(pop, &lay));
+    assert(find_item_frame(&lay, SUI_WIFI_ITEM_JOIN_ERROR, &errRect));
+    assert(errRect.width > 0.0 && errRect.height > 0.0);
+    int dErr = count_distinct_luma_in_pt_box(
+        fwb.attached, 2.0, (int)floor(errRect.x), (int)floor(errRect.y),
+        (int)ceil(errRect.x + errRect.width), (int)ceil(errRect.y + errRect.height));
+    assert(dErr >= 4);
+
+    /* Empty backend error falls back to default message. */
+    pthread_mutex_lock(&fwifi.mu);
+    fwifi.openJoinError[0] = '\0';
+    pthread_mutex_unlock(&fwifi.mu);
+    click_item(host, &lay, SUI_WIFI_ITEM_NETWORK_BASE + 0);
+    SUIWiFiPopoverDrainAsyncWork(pop);
+    dispatch_sync(uiQ, ^{
+                  });
+    assert(SUIWiFiPopoverGetErrorMessage(pop, errBuf, sizeof(errBuf)));
+    assert(strcmp(errBuf, "Could not join network") == 0);
+
+    /* Rescan clears the open-network join error. */
+    assert(SUIWiFiPopoverGetLastLayout(pop, &lay));
+    click_item(host, &lay, SUI_WIFI_ITEM_RESCAN);
+    SUIWiFiPopoverDrainAsyncWork(pop);
+    dispatch_sync(uiQ, ^{
+                  });
+    assert(!SUIWiFiPopoverGetErrorMessage(pop, errBuf, sizeof(errBuf)));
+    assert(SUIWiFiPopoverGetLastLayout(pop, &lay));
+    assert(!find_item_frame(&lay, SUI_WIFI_ITEM_JOIN_ERROR, &errRect));
+
+    /* Subsequent successful open-network join connects cleanly with no error. */
+    pthread_mutex_lock(&fwifi.mu);
+    fwifi.failOpenJoin = false;
+    pthread_mutex_unlock(&fwifi.mu);
+    click_item(host, &lay, SUI_WIFI_ITEM_NETWORK_BASE + 0);
+    SUIWiFiPopoverDrainAsyncWork(pop);
+    dispatch_sync(uiQ, ^{
+                  });
+    assert(!SUIWiFiPopoverGetErrorMessage(pop, errBuf, sizeof(errBuf)));
+    SUIWiFiSnapshot snap;
+    assert(SUIWiFiPopoverGetSnapshot(pop, &snap));
+    assert(snap.connected && strcmp(snap.connectedSsid, "OpenCafe") == 0);
+
+    SUIPopoverHostClose(host);
+    SUIPopoverHostDestroy(host);
+    SUIWiFiPopoverDestroy(pop);
+    pthread_mutex_destroy(&fwifi.mu);
+    dispatch_release(uiQ);
+    printf("PASS: test_open_network_join_error\n");
+}
+
 int main(void) {
     HSUITheme theme;
     memset(&theme, 0, sizeof(theme));
@@ -972,6 +1113,7 @@ int main(void) {
     test_rendered_wifi_labels_boxes(&theme);
     test_power_join_and_password_zero_wipe(&theme);
     test_stale_scan_ignored_after_close(&theme);
+    test_open_network_join_error(&theme);
 
     printf("ALL SUI WIFI POPOVER TESTS PASSED\n");
     return 0;

@@ -731,6 +731,15 @@ static void sui_wifi_build_items_locked(SUIWiFiPopover *p) {
             p->items[idx].secondaryText = p->scanning ? "Scanning..." : NULL;
             idx++;
 
+            if (p->errorMsg[0] != '\0' && idx + 4u < SUI_WIFI_MAX_ITEMS) {
+                p->items[idx].kind = HSUIControlKindHeader;
+                p->items[idx].itemId = SUI_WIFI_ITEM_JOIN_ERROR;
+                p->items[idx].enabled = false;
+                p->items[idx].label = p->errorMsg;
+                p->items[idx].symbolName = "wifi.exclamationmark";
+                idx++;
+            }
+
             if (p->networkCount > 0) {
                 for (size_t i = 0; i < p->networkCount && i < SUI_WIFI_MAX_NETWORKS &&
                                    idx + 4u < SUI_WIFI_MAX_ITEMS;
@@ -911,6 +920,7 @@ static void sui_wifi_dispatch_set_power(SUIWiFiPopover *p, bool powerOn) {
         p->hasCompletedScan = false;
         sui_wifi_clear_prompt_locked(p);
     } else {
+        p->errorMsg[0] = '\0';
         p->scanning = true;
     }
     SUIPopoverHost *hostNow = p->isOpen ? p->host : NULL;
@@ -979,6 +989,7 @@ static void sui_wifi_dispatch_disassociate(SUIWiFiPopover *p) {
     p->snapshot.connectedSsid[0] = '\0';
     p->snapshot.connectedRssi = 0;
     p->snapshot.connectedSecured = false;
+    p->errorMsg[0] = '\0';
     SUIPopoverHost *hostNow = p->isOpen ? p->host : NULL;
     pthread_mutex_unlock(&p->mu);
 
@@ -1107,7 +1118,7 @@ static void sui_wifi_dispatch_associate(SUIWiFiPopover *p, const char *ssid, con
                     rawNets, rawCount, snap.connected ? snap.connectedSsid : NULL, p->networks,
                     SUI_WIFI_MAX_NETWORKS);
             }
-        } else if (p->promptActive) {
+        } else {
             snprintf(p->errorMsg, sizeof(p->errorMsg), "%s",
                      errBuf[0] ? errBuf : "Could not join network");
         }
@@ -1195,6 +1206,9 @@ static bool sui_wifi_apply_control_event(SUIWiFiPopover *p, const HSUIControlEve
             return true;
         }
         if (ev->itemId == SUI_WIFI_ITEM_RESCAN) {
+            pthread_mutex_lock(&p->mu);
+            p->errorMsg[0] = '\0';
+            pthread_mutex_unlock(&p->mu);
             sui_wifi_dispatch_refresh(p, true);
             return true;
         }
@@ -1735,6 +1749,20 @@ bool SUIWiFiPopoverIsPasswordPromptOpen(const SUIWiFiPopover *popover, char *out
     }
     pthread_mutex_unlock(&p->mu);
     return open;
+}
+
+bool SUIWiFiPopoverGetErrorMessage(const SUIWiFiPopover *popover, char *outBuf, size_t bufSz) {
+    if (!popover) {
+        return false;
+    }
+    SUIWiFiPopover *p = (SUIWiFiPopover *)popover;
+    pthread_mutex_lock(&p->mu);
+    bool hasErr = (p->errorMsg[0] != '\0');
+    if (outBuf && bufSz > 0) {
+        snprintf(outBuf, bufSz, "%s", hasErr ? p->errorMsg : "");
+    }
+    pthread_mutex_unlock(&p->mu);
+    return hasErr;
 }
 
 size_t SUIWiFiPopoverGetNetworkCount(const SUIWiFiPopover *popover) {

@@ -33,6 +33,7 @@ typedef enum SUIWiFiItemId {
     SUI_WIFI_ITEM_PASSWORD_JOIN = 201,
     SUI_WIFI_ITEM_PASSWORD_CANCEL = 202,
     SUI_WIFI_ITEM_PASSWORD_ERROR = 203,
+    SUI_WIFI_ITEM_JOIN_ERROR = 204,
     SUI_WIFI_ITEM_ETHERNET_HEADER = 300,
     SUI_WIFI_ITEM_ETHERNET_INFO = 301,
     SUI_WIFI_ITEM_SETTINGS = 400
@@ -113,6 +114,7 @@ bool SUIWiFiPopoverIsScanning(const SUIWiFiPopover *popover);
 bool SUIWiFiPopoverIsConnecting(const SUIWiFiPopover *popover);
 bool SUIWiFiPopoverIsPasswordPromptOpen(const SUIWiFiPopover *popover, char *outSsid,
                                         size_t ssidSz);
+bool SUIWiFiPopoverGetErrorMessage(const SUIWiFiPopover *popover, char *outBuf, size_t bufSz);
 size_t SUIWiFiPopoverGetNetworkCount(const SUIWiFiPopover *popover);
 bool SUIWiFiPopoverGetNetwork(const SUIWiFiPopover *popover, size_t index,
                               SUIWiFiNetworkEntry *outEntry);
