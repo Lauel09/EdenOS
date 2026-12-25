@@ -607,12 +607,91 @@ static void test_notifyd_roundtrip(void) {
         notify_cancel(pub_tok);
 }
 
+/* -------------------------------------------------------------------------
+ * 7. Startup focus seed: commits wid 0, publishes after unlock if focused_wid
+ *    changed concurrently, and leaves state uncommitted on notifyd failure.
+ * ------------------------------------------------------------------------- */
+static void test_startup_focus_seed(void) {
+    mock_pub_env_t env;
+    memset(&env, 0, sizeof(env));
+    pthread_mutex_init(&env.wlock, NULL);
+    pthread_mutex_init(&env.pub_lock, NULL);
+    env.token = NOTIFY_TOKEN_INVALID;
+    env.notifyd_state = 999ULL;
+
+    CHECK(ca_focus_notify_seed_zero(NULL, &env.token, NOTIFY_TOKEN_INVALID, &k_mock_ops, &env) ==
+              -1,
+          "seed_zero(NULL) returns -1");
+
+    /* Case A: focused_wid == 0 at startup -> seeds 0 silently, no broadcast. */
+    env.focused_wid = 0u;
+    int pub_focus = 0;
+    pthread_mutex_lock(&env.pub_lock);
+    CHECK(ca_focus_notify_seed_zero(&env.state, &env.token, NOTIFY_TOKEN_INVALID, &k_mock_ops,
+                                    &env) == 0,
+          "startup seed_zero succeeds when focused_wid == 0");
+    pthread_mutex_lock(&env.wlock);
+    pub_focus = ca_focus_notify_should_publish(&env.state, env.focused_wid);
+    pthread_mutex_unlock(&env.wlock);
+    pthread_mutex_unlock(&env.pub_lock);
+    CHECK(env.notifyd_state == 0ULL && env.post_count == 0u && pub_focus == 0,
+          "startup seed with wid=0 sets notifyd state=0 with 0 broadcasts and pub_focus=0");
+
+    /* Case B: another client focused wid=77 concurrently before startup seed ran.
+     * Seed commits 0 (NOT g_focused_wid), so pub_focus is 1 and post-unlock sync
+     * publishes wid=77. */
+    memset(&env.state, 0, sizeof(env.state));
+    env.token = NOTIFY_TOKEN_INVALID;
+    env.notifyd_state = 999ULL;
+    env.post_count = 0u;
+    env.focused_wid = 77u;
+
+    pthread_mutex_lock(&env.pub_lock);
+    CHECK(ca_focus_notify_seed_zero(&env.state, &env.token, NOTIFY_TOKEN_INVALID, &k_mock_ops,
+                                    &env) == 0,
+          "startup seed_zero succeeds when focused_wid == 77");
+    pthread_mutex_lock(&env.wlock);
+    pub_focus = ca_focus_notify_should_publish(&env.state, env.focused_wid);
+    pthread_mutex_unlock(&env.wlock);
+    pthread_mutex_unlock(&env.pub_lock);
+    CHECK(env.notifyd_state == 0ULL && env.post_count == 0u && pub_focus == 1,
+          "startup seed commits 0 (not 77) so pub_focus=1 for concurrent wid=77");
+
+    if (pub_focus) {
+        pthread_mutex_lock(&env.pub_lock);
+        CHECK(ca_focus_notify_sync(&env.state, &env.token, NOTIFY_TOKEN_INVALID, &k_mock_ops,
+                                   &env) == 0,
+              "post-unlock sync publishes concurrent wid=77");
+        pthread_mutex_unlock(&env.pub_lock);
+    }
+    CHECK(env.notifyd_state == 77ULL && env.post_count == 1u &&
+              ca_focus_notify_should_publish(&env.state, 77u) == 0,
+          "notifyd converged to wid=77 with 1 broadcast after unlock");
+
+    /* Case C: set_state failure cancels token and leaves dedup uncommitted. */
+    memset(&env.state, 0, sizeof(env.state));
+    env.token = NOTIFY_TOKEN_INVALID;
+    env.cancel_count = 0u;
+    env.focused_wid = 0u;
+    env.fail_set_state = 1;
+    CHECK(ca_focus_notify_seed_zero(&env.state, &env.token, NOTIFY_TOKEN_INVALID, &k_mock_ops,
+                                    &env) == -1,
+          "startup seed_zero returns -1 on set_state failure");
+    CHECK(env.token == NOTIFY_TOKEN_INVALID && env.cancel_count == 1u &&
+              ca_focus_notify_should_publish(&env.state, 0u) == 1,
+          "seed_zero set_state failure cancels token and leaves dedup uncommitted");
+
+    pthread_mutex_destroy(&env.wlock);
+    pthread_mutex_destroy(&env.pub_lock);
+}
+
 int main(void) {
     test_focus_notify_state_dedup();
     test_notifyd_error_retry();
     test_out_of_order_publish_convergence();
     test_client_fallback_race_and_idle_stats();
     test_notifyd_roundtrip();
+    test_startup_focus_seed();
     printf("SUMMARY: FAILS=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

@@ -388,6 +388,10 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
  * State payload holds the currently focused window ID (0 if none). */
 extern const char *const kSLSFocusChangedNotification;
 
+/* Darwin notifyd topic posted by SkyLightServer on lock-shield state changes.
+ * State payload holds 1 when locked (active shield onscreen) or 0 when unlocked. */
+extern const char *const kSLSShieldStateChangedNotification;
+
 /* Fast cached focused-window query backed by notify_register_check /
  * notify_check / notify_get_state. Performs zero Mach IPC to SkyLightServer
  * when focus is unchanged, falling back to SLSQueryWMState only if notifyd

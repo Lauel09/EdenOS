@@ -408,7 +408,7 @@ static inline int sls_hit_test_window_rect(int32_t px, int32_t py, int32_t wx, i
                 part = WM_PART_CONTENT;
         }
     } else if (!menubar_extra && level == 0 && ww >= WM_MIN_WIN_W && wh >= WM_MIN_WIN_H) {
-        /* Client-side decorated normal app window (NSThemeFrame 32pt titlebar) */
+        /* Client-side decorated normal app window (NSThemeFrame 28pt titlebar) */
         double csd_scale = ssd_scale;
         int edge = hm_pt_to_px(WM_RESIZE_EDGE, csd_scale);
         int corner = hm_pt_to_px(WM_RESIZE_CORNER, csd_scale);
@@ -728,8 +728,8 @@ static inline int ca_ascii_contains_ci(const char *haystack, const char *needle)
     return 0;
 }
 
-/* P2-LIVE-22: Scale Alacritty's client NSThemeFrame 32pt titlebar crop by
- * backing_scale via HarmonyMetrics so @1x crops 32px and @2x crops 64px,
+/* P2-LIVE-22: Scale Alacritty's client NSThemeFrame CSD titlebar crop by
+ * backing_scale via HarmonyMetrics so @1x crops 28px and @2x crops 56px,
  * leaving zero clipped duplicate titlebar and zero bottom clipping (crop_bot=0). */
 static inline void ca_alacritty_surface_crop(int titled, int32_t win_h, const char *title,
                                              float backing_scale, int32_t *out_crop_top,
@@ -739,7 +739,7 @@ static inline void ca_alacritty_surface_crop(int titled, int32_t win_h, const ch
     double sc = hm_clamp_scale((double)(backing_scale >= 1.0f ? backing_scale : 1.0f));
     int32_t min_h = hm_pt_to_px(80.0, sc);
     if (titled && win_h > min_h && ca_ascii_contains_ci(title, "Alacritty")) {
-        top = hm_pt_to_px(32.0, sc);
+        top = hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, sc);
         if (top >= win_h)
             top = 0;
         bot = 0;
@@ -2482,6 +2482,34 @@ typedef struct ca_focus_notify_ops {
     int (*post)(void *ctx);
     void (*cancel_token)(void *ctx, int tok);
 } ca_focus_notify_ops_t;
+
+/* Seeds notifyd state to 0 silently at startup (without broadcasting focusChanged)
+ * so new clients read accurate state while surviving apps are not stripped of key
+ * focus across a WindowServer restart. Only commits wid=0 if ensure_token and
+ * set_state(0) both succeed; on any error, cancels and invalidates *tok_io and
+ * resets *st so a later publish retries cleanly. Returns 0 on success, -1 on
+ * error. */
+static inline int ca_focus_notify_seed_zero(ca_focus_notify_state_t *st, int *tok_io,
+                                            int invalid_tok, const ca_focus_notify_ops_t *ops,
+                                            void *ctx) {
+    if (!st || !tok_io || !ops || !ops->ensure_token || !ops->set_state)
+        return -1;
+    if (*tok_io == invalid_tok) {
+        if (ops->ensure_token(ctx, tok_io) != 0 || *tok_io == invalid_tok) {
+            ca_focus_notify_reset(st);
+            return -1;
+        }
+    }
+    if (ops->set_state(ctx, *tok_io, 0u) != 0) {
+        if (ops->cancel_token)
+            ops->cancel_token(ctx, *tok_io);
+        *tok_io = invalid_tok;
+        ca_focus_notify_reset(st);
+        return -1;
+    }
+    ca_focus_notify_commit(st, 0u);
+    return 0;
+}
 
 /* Serialized publisher (caller must hold g_focus_pub_lock, never g_wlock).
  * Re-reads the latest focused_wid via ops->read_latest_wid() so concurrent

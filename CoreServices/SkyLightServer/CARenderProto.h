@@ -130,6 +130,12 @@
 /* Lock-screen / shielding window level (matches kCGShieldingWindowLevel) */
 #define CA_SHIELDING_WINDOW_LEVEL 2147483629
 
+/* Darwin notifyd topic published by SkyLightServer on lock-shield state changes.
+ * State payload: 1 = locked (active shield onscreen), 0 = unlocked.
+ * Set once at startup and updated (notify_set_state then notify_post) on every
+ * lock/unlock transition. org.edenos.loginwindow.lockScreen remains the lock request. */
+#define CA_SHIELD_STATE_NOTIFY_NAME "org.edenos.skylight.shieldStateChanged"
+
 /* One-way server->client Mach notification sent to client event port */
 #define CA_NOTIFY_SCALE_CHANGED 50301
 
