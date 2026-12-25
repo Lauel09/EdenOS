@@ -1290,12 +1290,17 @@ contributor header retained):
   `verify-code.sh` ALL PASS (8 files, 0 advisory,
   `../build/evidence/slice-11-review2-final-verify-code.log`);
   `check-format.sh` PASS (`../build/evidence/slice-11-review2-final-format.log`);
-  shared sysroot AppKit unchanged
+  track-local sysroot
+  (`/Users/ariya/eden-os/tracks/ref-upgrade/build/sysroot-arm64`, i.e.
+  `../build/sysroot-arm64` from the repo) AppKit unchanged
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`.
-  Shared sysroot SkyLight arm64 dylib/header updated with
-  `SLSSetWindowSizeLimits`/`SLSSetWindowTitleMetadata`, `EdenVirtIOHID.kext`
-  rebuilt and kernelcache regenerated (`slice-11-review2-skylight-build.log`,
-  `slice-11-review2-hid-build.log`, `slice-11-review2-kcgen.log`).
+  The SkyLight arm64 dylib/header update with
+  `SLSSetWindowSizeLimits`/`SLSSetWindowTitleMetadata`, the `EdenVirtIOHID.kext`
+  rebuild and the kernelcache regeneration were made only under that
+  track-local sysroot (`slice-11-review2-skylight-build.log`,
+  `slice-11-review2-hid-build.log`, `slice-11-review2-kcgen.log`). The shared
+  `/Users/ariya/eden-os/build/sysroot-arm64` was never touched; its AppKit,
+  SkyLight dylib and kernelcache remain the pre-existing 25 Dec artifacts.
 - Full `HB-GUI-interact-gate.sh --arch arm64 --fresh` PASS
   (`../build/evidence/slice-11-review2-full-gui-gate-2.log`, 399 s):
   `GUI-INTERACT 2x: PASS`, `GUI-INTERACT 1x: PASS`, `HB-GUI-interact: PASS`,
@@ -1335,3 +1340,54 @@ contributor header retained):
 - Verification of the menu bar in new 1x/2x screenshots is deferred until the
   machine is free; the harness changes are host-side only and do not alter the
   built desktop image until that run.
+
+## Slice 11 review follow-up round 3 (steps 0-6)
+
+- Step 0: merged `origin/main` (`c64c80c29`) into `track/ref-upgrade` as
+  `4cc03268e`.
+- Step 1 (`8e74ffafd`): popover routing now sends keys, target resolution and
+  command shortcuts only to the last-focused popover whose parent chain
+  contains `NSApp.keyWindow`; added weak last-focused window tracking in
+  `NSPopover.m` and hooks in `NSApplication.m`/`NSWindow.m`. Host Slice 11
+  oracle 215 checks PASS; build-only gate PASS
+  (`../build/evidence/slice-11-review3-step1-build-only.log`). Old-code
+  `cf086e63d` guest failure proof is deferred until the machine is free.
+- Step 2 (`c399d3685`): `NSSound` now calls `objc_destroyWeak(&_delegate)` in
+  `dealloc`; the NSSound oracle adds the sound-then-delegate lifetime check
+  (37 checks total). Host PASS (`../build/evidence/slice-11-review3-step2-host.log`);
+  build-only gate PASS
+  (`../build/evidence/slice-11-review3-step2-build-only.log`). Weak-storage
+  audit: `NSTrackingArea.m` already destroys `_owner` in `dealloc`;
+  `NSPointerArray.m`/`NSHashTable.m` clear weak slots with
+  `objc_storeWeak(..., nil)` before freeing; the new static weak focus slot in
+  `NSPopover.m` is process-lifetime and cleared with
+  `_edenForgetFocusedWindow:`.
+- Step 3 (`79e0490e5`): the lost leading `/` in Alacritty was not conclusively
+  traced to EdenOS AppKit; the leading-space workaround remains and now cites
+  https://github.com/Lauel09/EdenOS/issues/37. Evidence: round-2 failure
+  screenshot/serial (`../build/evidence/slice-11-fix-gui-interact-fail/`) and
+  passing gate after `bd012bf8f`
+  (`../build/evidence/slice-11-review2-full-gui-gate-2.log`). Build-only gate
+  PASS (`../build/evidence/slice-11-review3-step3-build-only.log`). Live
+  first-key instrumentation remains deferred.
+- Step 4 (`e45f7c140`): `NSToolbarItem` includes the 4 pt label gap in custom
+  item height and `NSToolbarItemView` reserves the label plus that gap (and no
+  gap in IconOnly), so the `Proof Action` button is no longer clipped at the
+  top. Added host-oracle check `toolbar_custom_view_not_clipped`; Slice 11
+  oracle 216 checks PASS (`../build/evidence/slice-11-review3-step4-host.log`);
+  build-only gate PASS
+  (`../build/evidence/slice-11-review3-step4-build-only.log`). New screenshot
+  verification is deferred until the machine is free.
+- Step 5 (see section above): menu-bar omission was not intentional; the
+  harness now uses real loginwindow autologin/session-ready and waits for the
+  loginwindow/SystemUIServer/Dock ready markers. Live proof deferred.
+- Step 6: corrected the sysroot report claims: the changed artifacts live only
+  in the track-local `/Users/ariya/eden-os/tracks/ref-upgrade/build/sysroot-arm64`
+  (`../build/sysroot-arm64` from the repo); the shared
+  `/Users/ariya/eden-os/build/sysroot-arm64` was never touched and retains its
+  25 Dec AppKit/SkyLight/kernelcache artifacts.
+- Deferred until the machine is free: arm64 Slice 11/NSSound suites, old-code
+  `cf086e63d` guest proof, one full fresh
+  `HB-GUI-interact-gate.sh --arch arm64 --fresh`, and new 1x/2x proof
+  screenshots (menu bar visible, toolbar clipping fixed), with every run logged
+  under a separate name.
