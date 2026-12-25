@@ -5,8 +5,18 @@
 
 include(CMakeParseArguments)
 
-find_program(EDEN_HOST_CC clang REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-find_program(EDEN_HOST_CXX clang++ REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+# Host helper compilers are always native arm64 /usr/bin/clang(++).  They are
+# kept strictly separate from the target compiler wrappers (CC/CXX/EDEN_CC).
+if(EXISTS "/usr/bin/clang")
+    set(EDEN_HOST_CC "/usr/bin/clang" CACHE FILEPATH "Native host C compiler")
+else()
+    find_program(EDEN_HOST_CC clang REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+endif()
+if(EXISTS "/usr/bin/clang++")
+    set(EDEN_HOST_CXX "/usr/bin/clang++" CACHE FILEPATH "Native host C++ compiler")
+else()
+    find_program(EDEN_HOST_CXX clang++ REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+endif()
 
 option(EDEN_FORCE_REBUILD_STAGES
     "Force rebuilding bmake stages even when staged outputs already exist"
@@ -74,6 +84,8 @@ function(eden_add_bmake_stage TARGET_NAME)
         "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
         "HOST_CC=${EDEN_HOST_CC}"
         "HOST_CXX=${EDEN_HOST_CXX}"
+        "CC_FOR_BUILD=${EDEN_HOST_CC}"
+        "BUILD_CC=${EDEN_HOST_CC}"
         "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
         "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
         "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"

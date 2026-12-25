@@ -38,7 +38,7 @@ LDFLAGS += -Wl,-syslibroot,${SYSROOT_DIR} -Wl,-current_version,1226.0.0 -Wl,-com
 CFN_SUBFW = ${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CFNetwork.framework
 CFNETWORK_HEADERS = CFFTPStream.h CFHost.h CFHTTPAuthentication.h CFHTTPMessage.h \
 	CFHTTPStream.h CFNetDiagnostics.h CFNetServices.h CFNetwork.h \
-	CFNetworkDefs.h CFSocketStream.h
+	CFNetworkDefs.h CFProxySupport.h CFSocketStream.h
 
 _CS_SDK_GUARD = _sdk_ok=0; \
 	if [ -d "${EDEN_SDKROOT}" ]; then \

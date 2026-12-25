@@ -48,6 +48,9 @@ job.h jobUser.c: ${.CURDIR}/job.defs
 	sed -e 's|\(InP->request_fds.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;\)|\1 InP->request_fds.copy = MACH_MSG_PHYSICAL_COPY;|' \
 	  jobUser.c > jobUser.c.new && mv jobUser.c.new jobUser.c
 
+libbootstrap.o liblaunch.o libvproc.o: jobUser.c
+libvproc.o: launchd_helperServer.c
+
 lib${LIB}.a: jobUser.c launchd_helperUser.c
 ${.OBJDIR}/lib${LIB}.dylib: lib${LIB}.a
 	${CC} -fuse-ld=${LD} -shared -dylib -o ${.TARGET} \

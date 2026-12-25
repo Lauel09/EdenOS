@@ -15,13 +15,25 @@ ifeq ($(ARCH),arm64)
   ARCH_EXTRA_FLAGS :=
 else ifneq ($(filter $(ARCH),amd64 x86_64),)
   SYSROOT_DIR ?= $(BUILD_DIR)/sysroot-amd64
-  EDEN_SDKROOT ?= $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+  EDEN_SDKROOT ?= $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk
   OBJ_ARCH := amd64
   OBJ_DIR := $(BUILD_DIR)/obj/UserNotifications-amd64
   TARGET_TRIPLE := x86_64-apple-darwin19
   ARCH_EXTRA_FLAGS := -march=penryn -mno-avx -mno-avx2 -mno-fma
 else
   $(error Unsupported ARCH=$(ARCH); use arm64, amd64, or x86_64)
+endif
+
+ifneq ($(filter $(ARCH),amd64 x86_64),)
+ifeq ($(strip $(EDEN_SDKROOT)),)
+$(error UserNotifications: amd64 SDK missing (refusing to fall back to arm64))
+endif
+ifeq ($(wildcard $(EDEN_SDKROOT)/usr/include),)
+$(error UserNotifications: amd64 SDK missing or empty at '$(EDEN_SDKROOT)' (refusing to fall back to arm64))
+endif
+ifeq ($(shell test -L "$(EDEN_SDKROOT)" && echo yes),yes)
+$(error UserNotifications: amd64 SDK must not be a symlink: '$(EDEN_SDKROOT)')
+endif
 endif
 
 CC := $(TC)/clang

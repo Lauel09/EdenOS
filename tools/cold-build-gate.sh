@@ -92,18 +92,83 @@ export CCACHE_BASEDIR="$(dirname "$ROOT")"
 export CCACHE_SLOPPINESS="time_macros,include_file_mtime,pch_defines,file_stat_matches"
 export CCACHE_MAXSIZE="${EDEN_CCACHE_MAXSIZE:-20G}"
 
+# The Default.xctoolchain clang-17 symlink is not created or repointed by any
+# script on this branch's clean-build path (tools/fleet/host-clang.sh belongs
+# to track/ref-upgrade, not this track): cold-build-gate.sh preserves
+# Default.xctoolchain and llvm-arm64 across the wipe, and bootstrap-toolchain.sh
+# exits immediately when clang already exists.  Assert the symlink still
+# resolves to an arm64-runnable compiler before the build, after the
+# toolchain/Developer stage, and at the end without ever touching the symlink
+# or the packaged x86_64 toolchain.
+assert_toolchain_clang_arm64() {
+    _phase=$1
+    _tc="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+    _lipo=/usr/bin/lipo
+    [ -x "$_lipo" ] || _lipo=$(command -v lipo 2>/dev/null || true)
+    if [ -z "$_lipo" ]; then
+        echo "FAIL: lipo missing; cannot verify toolchain clang architecture ($_phase)" >&2
+        exit 1
+    fi
+    _checked=
+    for _name in clang-17 clang clang++; do
+        _path="$_tc/$_name"
+        if [ ! -e "$_path" ]; then
+            echo "FAIL: toolchain compiler missing: $_path ($_phase)" >&2
+            exit 1
+        fi
+        _archs=$("$_lipo" -archs "$_path" 2>/dev/null || true)
+        case " $_archs " in
+            *" arm64 "*|*" arm64e "*) ;;
+            *)
+                echo "FAIL: toolchain compiler $_path is not arm64-runnable ($_phase; archs: ${_archs:-unknown})" >&2
+                exit 1
+                ;;
+        esac
+        _checked="$_checked $_name=$_archs"
+    done
+    _link=$(readlink "$_tc/clang-17" 2>/dev/null || printf 'regular-file')
+    echo "==> cold-build-gate [$ARCH]: toolchain clang arm64 PASS ($_phase): clang-17 -> $_link;$_checked"
+}
+
+# Run each cold-build step under a hard timeout (default 1800s; 0 disables).
+EDEN_BUILD_STEP_TIMEOUT="${EDEN_BUILD_STEP_TIMEOUT:-1800}"
+run_build_step() {
+    _label=$1
+    shift
+    _to=
+    if [ "${EDEN_BUILD_STEP_TIMEOUT:-0}" -gt 0 ] 2>/dev/null; then
+        _to=$(command -v timeout 2>/dev/null || true)
+        if [ -z "$_to" ] && command -v brew >/dev/null 2>&1; then
+            _brew_prefix=$(brew --prefix 2>/dev/null || true)
+            if [ -n "$_brew_prefix" ] && [ -x "$_brew_prefix/bin/timeout" ]; then
+                _to="$_brew_prefix/bin/timeout"
+            fi
+        fi
+    fi
+    if [ -n "$_to" ]; then
+        echo "==> cold-build-gate [$ARCH]: $_label (timeout ${EDEN_BUILD_STEP_TIMEOUT}s)"
+        "$_to" --foreground "$EDEN_BUILD_STEP_TIMEOUT" "$@"
+    else
+        echo "==> cold-build-gate [$ARCH]: $_label"
+        "$@"
+    fi
+}
+
 start=$(date +%s)
 if [ "$CHECK_ONLY" = 0 ]; then
+    assert_toolchain_clang_arm64 before-build
     echo "==> cold-build-gate [$ARCH]: wiping $(basename "$SYSROOT_DIR"), $(basename "$SDK_DIR"), and $(basename "$NINJA_DIR") (keeping ccache + toolchain)"
     rm -rf "$SYSROOT_DIR" "$SDK_DIR" "$NINJA_DIR"
     [ -n "$EXTRA_NINJA_DIR" ] && rm -rf "$EXTRA_NINJA_DIR"
     mkdir -p "$CCACHE_DIR"
 
-    echo "==> cold-build-gate [$ARCH]: cmake --preset $CMAKE_PRESET"
-    cmake --preset "$CMAKE_PRESET"
-
-    echo "==> cold-build-gate [$ARCH]: cmake --build --preset $CMAKE_PRESET --target sysroot"
-    cmake --build --preset "$CMAKE_PRESET" --target sysroot
+    run_build_step "cmake --preset $CMAKE_PRESET" cmake --preset "$CMAKE_PRESET"
+    assert_toolchain_clang_arm64 after-configure-toolchain-bootstrap
+    run_build_step "cmake --build --preset $CMAKE_PRESET --target eden-developer" \
+        cmake --build --preset "$CMAKE_PRESET" --target eden-developer
+    assert_toolchain_clang_arm64 after-toolchain-developer-stage
+    run_build_step "cmake --build --preset $CMAKE_PRESET --target sysroot" \
+        cmake --build --preset "$CMAKE_PRESET" --target sysroot
 else
     echo "==> cold-build-gate [$ARCH]: --check-only (verifying existing staged artifacts in $SYSROOT_DIR)"
 fi
@@ -261,4 +326,7 @@ fi
 if [ "$SKIP_BOOT" = 0 ]; then
     echo "==> cold-build-gate [arm64]: running tools/tests/A64-ladder.sh"
     sh "$ROOT/tools/tests/A64-ladder.sh"
+fi
+if [ "$SDK_CHECK_ONLY" = 0 ]; then
+    assert_toolchain_clang_arm64 end
 fi

@@ -9,7 +9,11 @@ RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
 BUILD=$ROOT/../build
 SRC=$RT/wt/E4/kexts-src
 OUT=$RT/wt/E4/kexts-build
-SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+SDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk}
+if [ -L "$SDK" ] || [ ! -d "$SDK/usr/include" ]; then
+    echo "kexts/build: amd64 SDK missing or symlinked at $SDK (refusing to fall back to arm64)" >&2
+    exit 1
+fi
 TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 XNUOBJ=$BUILD$ROOT/Kernel/xnu
 # The worktree's build clone is an APFS clone of the main build, so objdirs are

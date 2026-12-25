@@ -97,8 +97,12 @@ build_one_arch() {
     else
         _ta="x86_64"
         _tr="x86_64-apple-darwin"
-        _sdk="$ROOT/out/amd64-sdk"
+        _sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         _arch_cflags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2"
+        if [ -L "$_sdk" ] || [ ! -d "$_sdk/usr/include" ]; then
+            echo "FAIL [$_arch]: amd64 SDK missing or symlinked at $_sdk (refusing to fall back to arm64)" >&2
+            exit 1
+        fi
     fi
 
     [ -f "$_sys/usr/lib/libpdfium.dylib" ] || { echo "FAIL [$_arch]: missing $_sys/usr/lib/libpdfium.dylib" >&2; exit 1; }

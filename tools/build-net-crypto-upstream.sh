@@ -29,7 +29,6 @@ BUILD_ROOT=$(CDPATH= cd -- "${BUILD_ROOT:-${EDEN_BUILD_DIR:-$ROOT/../build}}" &&
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
 HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
-EDEN_SDK=${EDEN_SDKROOT:-$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 
 OPENSSL_VER="${OPENSSL_VER:-3.5.10}"
@@ -91,6 +90,31 @@ done
 case "$ARCH_MODE" in
     arm64|amd64|both) ;;
     *) echo "FAIL: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
+esac
+
+eden_sdk_for_arch() {
+    local arch="$1"
+    if [ "$arch" = "amd64" ]; then
+        if [ -n "${EDEN_SDKROOT:-}" ] && [ "$ARCH_MODE" != "both" ]; then
+            printf '%s\n' "$EDEN_SDKROOT"
+        else
+            printf '%s\n' "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
+        fi
+    elif [ -n "${EDEN_SDKROOT:-}" ] && [ "$ARCH_MODE" != "both" ]; then
+        printf '%s\n' "$EDEN_SDKROOT"
+    else
+        printf '%s\n' "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+    fi
+}
+
+case "$ARCH_MODE" in
+    amd64|both)
+        EDEN_SDK=$(eden_sdk_for_arch amd64)
+        if [ -L "$EDEN_SDK" ] || [ ! -d "$EDEN_SDK/usr/include" ]; then
+            echo "FAIL: amd64 SDK missing or symlinked at $EDEN_SDK (refusing to fall back to arm64)" >&2
+            exit 1
+        fi
+        ;;
 esac
 
 fetch_sources() {
@@ -239,6 +263,8 @@ stage_cacert_arch() {
 
 build_openssl_arch() {
     local arch="$1"
+    local eden_sdk
+    eden_sdk=$(eden_sdk_for_arch "$arch")
     local clang_arch="$arch"
     local ssl_target="darwin64-arm64-cc"
     local min_ver="11.0"
@@ -294,9 +320,9 @@ build_openssl_arch() {
     cp -Rf "$stage_dir/usr/include/openssl" "$sysroot/usr/include/openssl"
     cp -f "$stage_dir/usr/lib/pkgconfig/"*.pc "$sysroot/usr/lib/pkgconfig/"
 
-    if [ -d "$EDEN_SDK/usr/include" ]; then
-        rm -rf "$EDEN_SDK/usr/include/openssl"
-        cp -Rf "$stage_dir/usr/include/openssl" "$EDEN_SDK/usr/include/openssl"
+    if [ -d "$eden_sdk/usr/include" ]; then
+        rm -rf "$eden_sdk/usr/include/openssl"
+        cp -Rf "$stage_dir/usr/include/openssl" "$eden_sdk/usr/include/openssl"
     fi
 
     verify_staged_dylib "$sysroot/usr/lib/libcrypto.3.dylib" "$clang_arch" "/usr/lib/libcrypto.3.dylib" "$sysroot"
@@ -357,6 +383,8 @@ build_cmake_lib_arch() {
 stage_cmake_outputs() {
     local name="$1"
     local arch="$2"
+    local eden_sdk
+    eden_sdk=$(eden_sdk_for_arch "$arch")
     local clang_arch="$arch"
     [ "$arch" = "amd64" ] && clang_arch="x86_64"
     local sysroot="$BUILD_ROOT/sysroot-$arch"
@@ -367,8 +395,8 @@ stage_cmake_outputs() {
     # Copy headers
     if [ -d "$stage_dir/usr/include" ]; then
         cp -Rf "$stage_dir/usr/include/"* "$sysroot/usr/include/"
-        if [ -d "$EDEN_SDK/usr/include" ]; then
-            cp -Rf "$stage_dir/usr/include/"* "$EDEN_SDK/usr/include/"
+        if [ -d "$eden_sdk/usr/include" ]; then
+            cp -Rf "$stage_dir/usr/include/"* "$eden_sdk/usr/include/"
         fi
     fi
 
@@ -501,6 +529,8 @@ pack_stage_for_arch() {
 
 stage_from_prebuilt_arch() {
     local arch="$1"
+    local eden_sdk
+    eden_sdk=$(eden_sdk_for_arch "$arch")
     local sysroot="$BUILD_ROOT/sysroot-$arch"
     local pb_stage="$BUILD_ROOT/net-crypto-upstream-$arch/stage"
     [ -d "$sysroot/usr/lib" ] || { echo "FAIL: missing sysroot $sysroot" >&2; exit 1; }
@@ -510,8 +540,8 @@ stage_from_prebuilt_arch() {
     ln -sf /etc/ssl/cert.pem "$sysroot/etc/ssl/certs/ca-certificates.crt"
     cp -RP "$pb_stage/usr/lib/"* "$sysroot/usr/lib/"
     cp -Rf "$pb_stage/usr/include/"* "$sysroot/usr/include/"
-    if [ -d "$EDEN_SDK/usr/include" ]; then
-        cp -Rf "$pb_stage/usr/include/"* "$EDEN_SDK/usr/include/"
+    if [ -d "$eden_sdk/usr/include" ]; then
+        cp -Rf "$pb_stage/usr/include/"* "$eden_sdk/usr/include/"
     fi
     echo "  OK  [$arch] staged net-crypto-upstream from prebuilt cache"
 }

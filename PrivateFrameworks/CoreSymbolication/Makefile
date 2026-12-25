@@ -76,9 +76,18 @@ else ifeq ($(TARGET_ARCH),amd64)
 TRIPLE       := x86_64-apple-darwin19
 LIPO_ARCH    := x86_64
 SYSROOT_DIR  ?= $(BUILD)/sysroot-amd64
-_DEFAULT_SDK := $(if $(wildcard $(ROOT)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT)/out/amd64-sdk,$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
+_DEFAULT_SDK := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk
 SDK_DIR      ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEFAULT_SDK))
 ARCH_CFLAGS  := -mno-avx -mno-avx2 -mno-fma
+endif
+
+ifeq ($(TARGET_ARCH),amd64)
+ifeq ($(strip $(SDK_DIR)),)
+$(error CoreSymbolication: amd64 SDK missing (refusing to fall back to arm64))
+endif
+ifeq ($(wildcard $(SDK_DIR)/usr/include),)
+$(error CoreSymbolication: amd64 SDK missing or empty at '$(SDK_DIR)' (refusing to fall back to arm64))
+endif
 endif
 
 LLVM_BUILD   := $(BUILD)/llvm-symbolize-$(TARGET_ARCH)

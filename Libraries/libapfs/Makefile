@@ -10,7 +10,7 @@ EDEN_CC = $(TOOLCHAIN_BIN)/clang
 EDEN_AR = $(TOOLCHAIN_BIN)/llvm-ar
 EDEN_LD = $(TOOLCHAIN_BIN)/ld64
 ARM64_SDK = $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-AMD64_SDK ?= $(if $(wildcard $(ROOT_SOURCE_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT_SOURCE_DIR)/out/amd64-sdk,$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
+AMD64_SDK ?= $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk
 
 ifeq ($(TARGET_ARCH),arm64)
   TRIPLE = aarch64-apple-darwin19
@@ -24,6 +24,12 @@ else
   SDKROOT = $(AMD64_SDK)
   ARCH_CFLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma
   FREESTANDING_ARCH_CFLAGS = -march=penryn -mno-sse -mno-sse2 -mno-avx -mno-avx2 -mno-fma
+  ifeq ($(strip $(AMD64_SDK)),)
+    $(error libapfs: amd64 SDK missing (refusing to fall back to arm64))
+  endif
+  ifeq ($(wildcard $(AMD64_SDK)/usr/include),)
+    $(error libapfs: amd64 SDK missing or empty at '$(AMD64_SDK)' (refusing to fall back to arm64))
+  endif
 endif
 
 OBJDIR = $(ROOT_BINARY_DIR)/obj-$(TARGET_ARCH)/Libraries/libapfs

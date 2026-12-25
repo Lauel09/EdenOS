@@ -25,10 +25,94 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 
+# Resolve an arm64-runnable in-tree clang driver for this Apple Silicon host.
+# The packaged llvm-arm64 clang.cfg defaults to x86_64, so it must always be
+# invoked with an explicit --target; never let CMake execute the x86_64
+# llvm-x86_64 binary or a bare llvm-arm64 clang without a target.
+if(NOT DEFINED EDEN_HOST_LIPO OR NOT EXISTS "${EDEN_HOST_LIPO}")
+    find_program(EDEN_HOST_LIPO NAMES lipo HINTS /usr/bin NO_CMAKE_FIND_ROOT_PATH)
+endif()
+if(NOT EDEN_HOST_LIPO)
+    message(FATAL_ERROR "lipo is required to validate the arm64-runnable EdenOS clang driver")
+endif()
+set(EDEN_NATIVE_CLANG "${EDEN_NATIVE_CLANG}" CACHE FILEPATH "arm64-runnable clang driver used for EdenOS cross builds")
+set(_eden_native_ok FALSE)
+if(EDEN_NATIVE_CLANG)
+    execute_process(
+        COMMAND "${EDEN_HOST_LIPO}" -archs "${EDEN_NATIVE_CLANG}"
+        OUTPUT_VARIABLE _eden_archs
+        ERROR_QUIET
+        RESULT_VARIABLE _eden_lipo_rc
+    )
+    if(_eden_lipo_rc EQUAL 0)
+        string(STRIP "${_eden_archs}" _eden_archs)
+        if(_eden_archs MATCHES "(^|[ \n])arm64e?($|[ \n])")
+            set(_eden_native_ok TRUE)
+        endif()
+    endif()
+endif()
+if(NOT _eden_native_ok)
+    foreach(_cand
+        "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang-17"
+        "${EDEN_TOOLCHAIN}/usr/bin/clang-17"
+        "${EDEN_TOOLCHAIN}/usr/bin/clang")
+        if(EXISTS "${_cand}" AND NOT IS_DIRECTORY "${_cand}")
+            execute_process(
+                COMMAND "${EDEN_HOST_LIPO}" -archs "${_cand}"
+                OUTPUT_VARIABLE _eden_archs
+                ERROR_QUIET
+                RESULT_VARIABLE _eden_lipo_rc
+            )
+            if(_eden_lipo_rc EQUAL 0)
+                string(STRIP "${_eden_archs}" _eden_archs)
+                if(_eden_archs MATCHES "(^|[ \n])arm64e?($|[ \n])")
+                    set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "arm64-runnable clang driver used for EdenOS cross builds" FORCE)
+                    set(_eden_native_ok TRUE)
+                    break()
+                endif()
+            endif()
+        endif()
+    endforeach()
+endif()
+if(NOT _eden_native_ok)
+    message(FATAL_ERROR "No arm64-runnable clang driver found for x86_64 EdenOS build (checked ${EDEN_BUILD_DIR}/llvm-arm64 and ${EDEN_TOOLCHAIN}/usr/bin)")
+endif()
+message(STATUS "EdenOS x86_64 target clang (arm64-runnable host driver): ${EDEN_NATIVE_CLANG}")
+
 if(IS_SYMLINK "${EDEN_SDKROOT}")
     message(FATAL_ERROR "EDEN_SDKROOT (${EDEN_SDKROOT}) must be a real directory, not a symlink.")
 endif()
+get_filename_component(_eden_sdk_name "${EDEN_SDKROOT}" NAME)
+if("${_eden_sdk_name}" MATCHES "arm64|aarch64|^EdenOS\\.sdk$" OR "${EDEN_SDKROOT}" MATCHES "(^|/)out/amd64-sdk/?$")
+    message(FATAL_ERROR "EDEN_SDKROOT (${EDEN_SDKROOT}) must be EdenOS-amd64.sdk, not an arm64 or stale SDK (refusing to fall back to arm64).")
+endif()
+foreach(_eden_sdk_lib "${EDEN_SDKROOT}/usr/lib/libSystem.B.dylib" "${EDEN_SDKROOT}/usr/lib/libSystem.dylib")
+    if(EXISTS "${_eden_sdk_lib}")
+        execute_process(
+            COMMAND "${EDEN_HOST_LIPO}" -archs "${_eden_sdk_lib}"
+            OUTPUT_VARIABLE _eden_sdk_archs
+            ERROR_QUIET
+            RESULT_VARIABLE _eden_sdk_lipo_rc
+        )
+        string(STRIP "${_eden_sdk_archs}" _eden_sdk_archs)
+        if(NOT _eden_sdk_lipo_rc EQUAL 0 OR NOT _eden_sdk_archs MATCHES "(^|[ \n])x86_64($|[ \n])")
+            message(FATAL_ERROR "EDEN_SDKROOT SDK library ${_eden_sdk_lib} is not x86_64 (archs: ${_eden_sdk_archs}; refusing to fall back to arm64).")
+        endif()
+        break()
+    endif()
+endforeach()
 file(MAKE_DIRECTORY "${EDEN_SDKROOT}" "${EDEN_SYSROOT}")
+
+# Bootstrap compiler wrappers are needed before project() compiler checks.
+# EdenCommon.cmake rewrites these same paths after project() with ccache.
+set(_eden_bootstrap_wrap "${CMAKE_BINARY_DIR}/tools")
+file(MAKE_DIRECTORY "${_eden_bootstrap_wrap}")
+file(WRITE "${_eden_bootstrap_wrap}/cc"
+    "#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec \"${EDEN_NATIVE_CLANG}\" --target=x86_64-apple-darwin \"$@\"\n")
+file(WRITE "${_eden_bootstrap_wrap}/cxx"
+    "#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec \"${EDEN_NATIVE_CLANG}\" --driver-mode=g++ --target=x86_64-apple-darwin \"$@\"\n")
+file(CHMOD "${_eden_bootstrap_wrap}/cc" "${_eden_bootstrap_wrap}/cxx"
+    PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
 # Strict QEMU TCG Penryn baseline: zero AVX/AVX2/FMA instructions allowed.
 set(EDEN_X86_64_ARCH_FLAGS "-march=penryn -mno-avx -mno-avx2 -mno-fma")
@@ -37,11 +121,11 @@ set(CMAKE_CXX_FLAGS_INIT "${EDEN_X86_64_ARCH_FLAGS}")
 set(CMAKE_OBJC_FLAGS_INIT "${EDEN_X86_64_ARCH_FLAGS}")
 set(CMAKE_OBJCXX_FLAGS_INIT "${EDEN_X86_64_ARCH_FLAGS}")
 
-set(CMAKE_C_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang")
-set(CMAKE_CXX_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang++")
-set(CMAKE_OBJC_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang")
-set(CMAKE_OBJCXX_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang++")
-set(CMAKE_ASM_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang")
+set(CMAKE_C_COMPILER "${CMAKE_BINARY_DIR}/tools/cc")
+set(CMAKE_CXX_COMPILER "${CMAKE_BINARY_DIR}/tools/cxx")
+set(CMAKE_OBJC_COMPILER "${CMAKE_BINARY_DIR}/tools/cc")
+set(CMAKE_OBJCXX_COMPILER "${CMAKE_BINARY_DIR}/tools/cxx")
+set(CMAKE_ASM_COMPILER "${CMAKE_BINARY_DIR}/tools/cc")
 
 set(CMAKE_C_COMPILER_TARGET "x86_64-apple-darwin")
 set(CMAKE_CXX_COMPILER_TARGET "x86_64-apple-darwin")

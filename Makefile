@@ -181,20 +181,15 @@ CFLAGS = -Wno-incompatible-sysroot
 # If we are building from a different OS, we want to use the host's tools
 # to build our toolchain.
 .if "${.MAKE.OS}" == "Darwin"
-# HOST_CC is what bootstraps the toolchain: mig, cctools, xar and rpcgen are
-# compiled with it *before* llvm has produced ${TOOLCHAIN}/usr/bin/clang (llvm
-# itself depends on ${TOOLCHAIN}/usr/libexec/migcom, so that order cannot be
-# swapped).  Defining HOST_CC = ${CC} made bootstrap depend on the very
-# compiler it is supposed to build: on any host without a system bundle at
-# /Library/Developer/Toolchains/Default.xctoolchain -- every modern macOS
-# runner -- CC resolves into the empty in-tree toolchain and the build dies
-# with "…/usr/bin/clang: No such file or directory".  Use the system compiler
-# when there is one, and keep the old behaviour when the toolchain exists.
-.if exists(${TOOLCHAIN}/usr/bin/clang)
-HOST_CC = ${CC}
-HOST_CXX = ${CXX}
-HOST_AR = ${AR}
-.elif exists(/usr/bin/clang)
+# HOST_CC is what bootstraps the toolchain and builds host helpers: mig,
+# cctools, xar and rpcgen are compiled with it *before* llvm has produced
+# ${TOOLCHAIN}/usr/bin/clang (llvm itself depends on
+# ${TOOLCHAIN}/usr/libexec/migcom, so that order cannot be swapped).  HOST_CC
+# must also stay separate from CC/CXX: CC can be a target-architecture wrapper
+# (for example the CMake cc wrapper adding --target=x86_64-apple-darwin), and
+# the packaged llvm-arm64 clang defaults to x86_64 via clang.cfg.  Always use
+# the native system clang on an Apple Silicon host for host helpers.
+.if exists(/usr/bin/clang)
 HOST_CC = /usr/bin/clang
 HOST_CXX = /usr/bin/clang++
 HOST_AR = /usr/bin/ar
@@ -219,6 +214,10 @@ HOST_CC ?= /usr/bin/cc
 HOST_CXX ?= /usr/bin/c++
 HOST_AR ?= /usr/bin/ar
 .endif
+
+# Build-time helpers use the native host compiler, never the target wrapper.
+CC_FOR_BUILD = ${HOST_CC}
+BUILD_CC = ${HOST_CC}
 
 # If we have a toolchain bundle, default to not building it again
 # TOOLCHAIN is initially set to /Library/Developer/... by sys.mk
@@ -285,7 +284,21 @@ XNU_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Kernel/xnu
 KEXT_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Kernel/Extensions
 SDK_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Developer/EdenOS.sdk
 PLATFORM_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Developer/EdenOS.platform
+.if "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"
+EDEN_SDKROOT = ${ROOT_BINARY_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk
+# The version/Developer stages and world create the SDK; every other target
+# must stop clearly when the amd64 SDK is missing (never fall back to arm64).
+.if !exists(${EDEN_SDKROOT}/usr/include)
+_EDEN_SDK_NEEDED_GOALS := ${.TARGETS:Nversion:NDeveloper:Nworld}
+.if empty(.TARGETS)
+.error amd64 SDK missing at ${EDEN_SDKROOT} (refusing to fall back to arm64; stage it with: cmake --preset x86_64 && cmake --build --preset x86_64 --target eden-developer)
+.elif "${_EDEN_SDK_NEEDED_GOALS}" != ""
+.error amd64 SDK missing at ${EDEN_SDKROOT} (refusing to fall back to arm64; stage it with: cmake --preset x86_64 && cmake --build --preset x86_64 --target eden-developer)
+.endif
+.endif
+.else
 EDEN_SDKROOT = ${ROOT_BINARY_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+.endif
 EDEN_SDKROOT_MACOSX = ${ROOT_BINARY_DIR}/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
 SYSROOT_DIR = ${ROOT_BINARY_DIR}/sysroot
 
@@ -303,7 +316,7 @@ SUBDIR ?= ${TOP_SUBDIR}
 	KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT \
 	EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE MAKEOBJDIRPREFIX \
 	TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR \
-	HOST_CC HOST_CXX HOST_LD
+	HOST_CC HOST_CXX HOST_LD CC_FOR_BUILD BUILD_CC
 
 version:
 	${MAKE} -C ${.CURDIR}/SystemLibrary SystemVersion.plist

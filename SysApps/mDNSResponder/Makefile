@@ -9,13 +9,6 @@ EDEN_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 include $(EDEN_ROOT)/tools/build/eden-toolchain.mk
 
 MDNS_SDKROOT := $(EDEN_SDKROOT)
-ifeq ($(EDEN_ARCH),amd64)
-  ifeq ($(origin EDEN_SDKROOT),file)
-    ifneq ($(wildcard $(EDEN_ROOT)/out/amd64-sdk/usr/lib/libSystem.B.dylib),)
-      MDNS_SDKROOT := $(EDEN_ROOT)/out/amd64-sdk
-    endif
-  endif
-endif
 
 SRC    := $(EDEN_ROOT)/BSD/usr.sbin/mDNSResponder
 OBJDIR := $(EDEN_BUILD_DIR)/obj-$(EDEN_ARCH)/SysApps/mDNSResponder

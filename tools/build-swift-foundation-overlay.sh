@@ -244,22 +244,13 @@ relink_foundation_framework() {
     else
         bmake_arch="x86_64"
         target_triple="x86_64-apple-darwin"
-        local base_sdk=""
-        for _cand in \
-            "${EDEN_SDKROOT:-}" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-x86_64.sdk" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        do
-            if [ -n "$_cand" ] && [ -d "$_cand/usr/include" ]; then
-                base_sdk="$_cand"
-                break
-            fi
-        done
+        local base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
+        if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ] && [ ! -L "$EDEN_SDKROOT" ]; then
+            base_sdk="$EDEN_SDKROOT"
+        fi
         if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ] && [ ! -L "$EDEN_SDKROOT" ]; then
             eden_sdkroot="$EDEN_SDKROOT"
-        elif [ -n "$base_sdk" ]; then
+        elif [ -d "$base_sdk/usr/include" ] && [ ! -L "$base_sdk" ]; then
             eden_sdkroot="$objdir/eden-sdk-amd64"
             mkdir -p "$eden_sdkroot/System/Library/Frameworks" "$eden_sdkroot/usr"
             ln -sfn "$base_sdk/usr/include" "$eden_sdkroot/usr/include"
@@ -277,7 +268,8 @@ relink_foundation_framework() {
                     "$eden_sdkroot/System/Library/Frameworks/System.framework"
             fi
         else
-            eden_sdkroot="$BUILD/sdk-edenos-amd64"
+            echo "FAIL: amd64 SDK missing or symlinked at $BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk (refusing to fall back to arm64)" >&2
+            exit 1
         fi
     fi
     [ -d "$eden_sdkroot/usr/include" ] || { echo "FAIL: missing EdenOS SDK at $eden_sdkroot" >&2; exit 1; }

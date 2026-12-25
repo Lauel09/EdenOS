@@ -20,6 +20,56 @@ set(EDEN_MIGCOM "${EDEN_TOOLCHAIN}/usr/libexec/migcom")
 set(EDEN_XCRUN "${EDEN_TOOLCHAIN_BIN}/xcrun")
 set(EDEN_TOOLS_DIR "${CMAKE_SOURCE_DIR}/tools")
 
+# Resolve an arm64-runnable clang driver for this Apple Silicon host.  The
+# packaged llvm-arm64 clang.cfg defaults to x86_64, so every target wrapper
+# below must invoke the resolved driver with an explicit --target.  Prefer the
+# in-tree llvm-arm64 build and validate the binary with lipo (never execute an
+# x86_64 payload or treat the compiler binary's own architecture as proof that
+# the output has the target architecture).
+if(NOT DEFINED EDEN_HOST_LIPO OR NOT EXISTS "${EDEN_HOST_LIPO}")
+    find_program(EDEN_HOST_LIPO NAMES lipo HINTS /usr/bin NO_CMAKE_FIND_ROOT_PATH)
+endif()
+if(NOT EDEN_HOST_LIPO)
+    message(FATAL_ERROR "lipo is required to validate the arm64-runnable EdenOS clang driver")
+endif()
+function(_eden_clang_is_arm64_runnable _path _out)
+    set(${_out} FALSE PARENT_SCOPE)
+    if(NOT EXISTS "${_path}" OR IS_DIRECTORY "${_path}")
+        return()
+    endif()
+    execute_process(
+        COMMAND "${EDEN_HOST_LIPO}" -archs "${_path}"
+        OUTPUT_VARIABLE _archs
+        ERROR_QUIET
+        RESULT_VARIABLE _rc
+    )
+    if(_rc EQUAL 0)
+        string(STRIP "${_archs}" _archs)
+        if(_archs MATCHES "(^|[ \n])arm64e?($|[ \n])")
+            set(${_out} TRUE PARENT_SCOPE)
+        endif()
+    endif()
+endfunction()
+set(_eden_native_ok FALSE)
+if(EDEN_NATIVE_CLANG)
+    _eden_clang_is_arm64_runnable("${EDEN_NATIVE_CLANG}" _eden_native_ok)
+endif()
+if(NOT _eden_native_ok)
+    foreach(_cand
+        "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang-17"
+        "${EDEN_TOOLCHAIN}/usr/bin/clang-17"
+        "${EDEN_TOOLCHAIN}/usr/bin/clang")
+        _eden_clang_is_arm64_runnable("${_cand}" _eden_native_ok)
+        if(_eden_native_ok)
+            set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "arm64-runnable clang driver used for EdenOS cross builds" FORCE)
+            break()
+        endif()
+    endforeach()
+endif()
+if(NOT _eden_native_ok)
+    message(FATAL_ERROR "No arm64-runnable clang driver found for EdenOS target (${EDEN_TARGET_ARCH}); checked ${EDEN_BUILD_DIR}/llvm-arm64 and ${EDEN_TOOLCHAIN}/usr/bin")
+endif()
+
 # Shared ccache directory across all fleet worktrees.
 # CCACHE_BASEDIR MUST be the common ancestor of EdenOS/, wt/*, and build/
 # (e.g. <workspace>/eden-os), and CCACHE_NOHASHDIR=1 must be set
@@ -99,8 +149,8 @@ file(MAKE_DIRECTORY "${EDEN_STAMP_DIR}")
 # Helper: build an arm64/x86_64 compiler wrapper dir for legacy sub-builds
 # that invoke bmake/gmake and expect a single-token CC/CXX with ccache.
 file(WRITE "${EDEN_WRAP_DIR}/cc"
-    "#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec ${_cc_prefix}\"${EDEN_TOOLCHAIN_BIN}/clang\" --target=${EDEN_CPU_ARCH}-apple-darwin \"$@\"\n")
+    "#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec ${_cc_prefix}\"${EDEN_NATIVE_CLANG}\" --target=${EDEN_CPU_ARCH}-apple-darwin \"$@\"\n")
 file(WRITE "${EDEN_WRAP_DIR}/cxx"
-    "#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec ${_cc_prefix}\"${EDEN_TOOLCHAIN_BIN}/clang++\" --target=${EDEN_CPU_ARCH}-apple-darwin \"$@\"\n")
+    "#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec ${_cc_prefix}\"${EDEN_NATIVE_CLANG}\" --driver-mode=g++ --target=${EDEN_CPU_ARCH}-apple-darwin \"$@\"\n")
 file(CHMOD "${EDEN_WRAP_DIR}/cc" "${EDEN_WRAP_DIR}/cxx"
     PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)

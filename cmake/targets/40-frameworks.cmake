@@ -18,12 +18,9 @@ function(_eden_framework_bin_path DEP_NAME OUT_VAR)
     set(${OUT_VAR} "${_path}" PARENT_SCOPE)
 endfunction()
 
-# On warm dual-arch hosts where EdenOS.sdk symlinks to ravynOS-arm64.sdk,
-# prefer out/amd64-sdk for x86_64 framework builds when present (clean clones use EDEN_SDKROOT).
+# Framework Makefiles receive the configured EdenOS SDK; never override it
+# with a source-tree out/amd64-sdk copy.
 set(_eden_fw_sdkroot "${EDEN_SDKROOT}")
-if(EDEN_TARGET_ARCH STREQUAL "x86_64" AND EXISTS "${CMAKE_SOURCE_DIR}/out/amd64-sdk/usr/lib/libSystem.B.dylib")
-    set(_eden_fw_sdkroot "${CMAKE_SOURCE_DIR}/out/amd64-sdk")
-endif()
 
 function(eden_add_framework_node NAME VERSION)
     set(_stamp "${EDEN_STAMP_DIR}/fw-${NAME}.stamp")
@@ -97,7 +94,7 @@ eden_add_framework_node(IOSurface           A CoreFoundation Foundation)
 eden_add_framework_node(SkyLight            A CoreFoundation Foundation IOSurface)
 eden_add_framework_node(OpenGL              A CoreFoundation Foundation IOSurface)
 eden_add_framework_node(ColorSync           A CoreFoundation)
-eden_add_framework_node(CoreAudio           A CoreFoundation)
+eden_add_framework_node(CoreAudio           A CoreFoundation Foundation)
 eden_add_framework_node(AudioToolbox        A CoreAudio CoreFoundation)
 eden_add_framework_node(AudioUnit           A AudioToolbox)
 # Onyx2D links libdav1d (staged by AudioToolbox) and lcms2 (by ColorSync).
@@ -198,17 +195,21 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCoreFoundation.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftObjectiveC.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswift_Concurrency.dylib")
-    list(APPEND _eden_optional_frameworks AppIntents)
+    list(APPEND _eden_optional_frameworks AppIntents StoreKit)
     if(EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI"
        AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore")
         list(APPEND _eden_optional_frameworks _StoreKit_SwiftUI)
     endif()
 endif()
+if(EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib"
+   AND EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEPlatformEden.dylib")
+    list(APPEND _eden_optional_frameworks WebKit)
+endif()
 
 add_custom_target(eden-frameworks DEPENDS
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
-    CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz WebKit Cocoa
-    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision StoreKit ${_eden_optional_frameworks} GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation
+    CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz Cocoa
+    CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision ${_eden_optional_frameworks} GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation
     CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
 )

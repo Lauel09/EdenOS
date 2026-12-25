@@ -148,12 +148,18 @@ build_arch() {
         cpu_proc="x86_64"
         extra_flags="-mno-avx -mno-avx2"
         sysroot="$BUILD_ROOT/sysroot-amd64"
-        sdk="$ROOT/out/amd64-sdk"
+        sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         onyx_obj="$BUILD_ROOT/out/amd64-obj$ROOT/Frameworks/Onyx2D"
     fi
 
     onyx_obj="${ONYX2D_OBJDIR:-$onyx_obj}"
-    [ -d "$sdk/usr/include" ] || sdk="$HOST_SDK"
+    if [ -L "$sdk" ] || [ ! -d "$sdk/usr/include" ]; then
+        if [ "$arch" = "amd64" ]; then
+            echo "FAIL [amd64]: amd64 SDK missing or symlinked at $sdk (refusing to fall back to arm64)" >&2
+            exit 1
+        fi
+        sdk="$HOST_SDK"
+    fi
 
     for req in "$onyx_obj/freetype/libfreetype.a" "$onyx_obj/jpeg/libjpeg.a" "$onyx_obj/png/libpng.a"; do
         if [ ! -f "$req" ]; then

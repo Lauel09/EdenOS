@@ -171,12 +171,7 @@ verify_dylibs() {
 }
 
 resolve_arch_sdk() {
-    local arch="$1"
-    if [ "$arch" = "amd64" ] && [ -d "$ROOT/out/amd64-sdk" ]; then
-        printf '%s\n' "$ROOT/out/amd64-sdk"
-    else
-        printf '%s\n' "$EDEN_SDKROOT"
-    fi
+    printf '%s\n' "$EDEN_SDKROOT"
 }
 
 build_arch() {

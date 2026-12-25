@@ -368,12 +368,9 @@ add_custom_target(eden-ipconfigd DEPENDS "${_ipconfigd_bin}" "${_ipconfigd_plist
 # ----------------------------------------------------------------------------
 # Dual-arch core system libraries & userland (libsandbox, libcups, login, mDNSResponder)
 # ----------------------------------------------------------------------------
-# On warm dual-arch hosts where EdenOS.sdk symlinks to ravynOS-arm64.sdk,
-# prefer out/amd64-sdk for x86_64 builds when present (clean clones use EDEN_SDKROOT).
+# Userland/tool Makefiles receive the configured EdenOS SDK; never override it
+# with a source-tree out/amd64-sdk copy.
 set(_eden_target_sdkroot "${EDEN_SDKROOT}")
-if(EDEN_TARGET_ARCH STREQUAL "x86_64" AND EXISTS "${CMAKE_SOURCE_DIR}/out/amd64-sdk/usr/lib/libSystem.B.dylib")
-    set(_eden_target_sdkroot "${CMAKE_SOURCE_DIR}/out/amd64-sdk")
-endif()
 
 set(_mdns_src "${CMAKE_SOURCE_DIR}/BSD/usr.sbin/mDNSResponder")
 set(_mdns_bin "${EDEN_SYSROOT}/usr/sbin/mDNSResponder")

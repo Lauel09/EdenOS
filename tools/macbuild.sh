@@ -92,6 +92,21 @@ BUILD_DIR=$(CDPATH= cd -- "$BUILD_DIR" && pwd -P)
 STATE=$BUILD_DIR/.macbuild-state-$ARCH
 [ -n "$LOG" ] || LOG="$(dirname "$ROOT")/build-$STAGE.log"
 
+if [ "$ARCH" = x86_64 ]; then
+    _AMD64_SDKROOT=${EDEN_SDKROOT:-$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk}
+    case "$_AMD64_SDKROOT" in
+        */ravynOS-arm64.sdk|*/EdenOS.sdk|*/out/amd64-sdk)
+            die "amd64 SDK must be EdenOS-amd64.sdk, not $_AMD64_SDKROOT (refusing to fall back to arm64)" 2
+            ;;
+    esac
+    if [ -L "$_AMD64_SDKROOT" ]; then
+        die "amd64 SDK path is a symlink ($_AMD64_SDKROOT); refusing to fall back to arm64" 2
+    fi
+    if [ ! -d "$_AMD64_SDKROOT/usr/include" ]; then
+        die "amd64 SDK missing at $_AMD64_SDKROOT (refusing to fall back to arm64); stage it with: cmake --preset x86_64 && cmake --build --preset x86_64 --target eden-developer" 2
+    fi
+fi
+
 # Shared ccache across all fleet worktrees when ccache is installed.
 CCACHE_BIN=
 if [ "${EDEN_NO_CCACHE:-0}" != "1" ]; then
@@ -294,10 +309,11 @@ record_stage() {
 
 stage_sentinel_ok() {
     _sr=${SYSROOT_DIR:-$BUILD_DIR/sysroot}
-    _sdk=${EDEN_SDKROOT:-$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}
     if [ "$ARCH" = arm64 ]; then
         _sr=$_ARM64_SYSROOT
         _sdk=$_ARM64_SDKROOT
+    else
+        _sdk=$_AMD64_SDKROOT
     fi
     _tc="$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
     case "$1" in

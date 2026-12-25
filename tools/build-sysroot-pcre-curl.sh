@@ -31,7 +31,7 @@ THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
 HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 EDEN_SDK_ARM64="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-EDEN_SDK_AMD64="$ROOT/out/amd64-sdk"
+EDEN_SDK_AMD64="${EDEN_SDKROOT:-$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk}"
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 
 PCRE_VER="${PCRE_VER:-8.45}"
@@ -83,6 +83,15 @@ done
 case "$ARCH_MODE" in
     arm64|amd64|both) ;;
     *) echo "FAIL: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
+esac
+
+case "$ARCH_MODE" in
+    amd64|both)
+        if [ -L "$EDEN_SDK_AMD64" ] || [ ! -d "$EDEN_SDK_AMD64/usr/include" ]; then
+            echo "FAIL: amd64 SDK missing or symlinked at $EDEN_SDK_AMD64 (refusing to fall back to arm64)" >&2
+            exit 1
+        fi
+        ;;
 esac
 
 fetch_sources() {

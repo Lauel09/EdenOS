@@ -117,6 +117,12 @@ eden_add_script_target(eden-swift-foundation-overlay
     COMMENT "Staging Swift Foundation overlay"
     DEPENDS eden-swift-overlays
 )
+# On a clean configure StoreKit is left out of the sysroot because the Swift
+# overlays it links do not exist yet; build it after the Foundation overlay.
+if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib")
+    add_dependencies(StoreKit eden-swift-foundation-overlay)
+endif()
+
 eden_add_script_target(eden-desktop-developertoolssupport
     SCRIPT build-developertoolssupport.sh
     STAMP_NAME desktop-developertoolssupport
@@ -170,6 +176,15 @@ eden_add_script_target(eden-wpewebkit
     COMMENT "Staging WPE WebKit engine"
     DEPENDS eden-wpewebkit-media
 )
+# WPE WebKit is arm64-only. On a clean arm64 sysroot WebKit.framework is left
+# out of eden-frameworks until the engine exists; build it after eden-wpewebkit.
+set(_eden_desktop_webkit_deps "")
+if(EDEN_TARGET_ARCH STREQUAL "arm64")
+    set(_eden_desktop_webkit_deps WebKit)
+    if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib")
+        add_dependencies(WebKit eden-wpewebkit)
+    endif()
+endif()
 
 add_custom_target(desktop
     DEPENDS
@@ -184,5 +199,7 @@ add_custom_target(desktop
         eden-llvm-libs
         eden-swift-appkit-overlay
         eden-swiftui
+        StoreKit
         eden-wpewebkit
+        ${_eden_desktop_webkit_deps}
 )

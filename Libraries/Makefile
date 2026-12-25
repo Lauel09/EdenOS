@@ -29,6 +29,10 @@ SUBDIR_DEPEND_../CoreServices/WindowServer/libinput = ../CoreServices/WindowServ
 all_subdir_ICU: libcxx_dylib compiler_rt
 # CoreText links the static HarfBuzz, which is C++.
 all_subdir_HarfBuzz: libcxx_dylib
+# objc4 on x86_64 sets SUPPORT_ALT_HANDLERS=1 and includes <libunwind.h>.
+all_subdir_${DIRPRFX}objc4: libunwind
+# dyld links -lcompiler_rt; the SDK ships no libcompiler_rt.tbd.
+all_subdir_${DIRPRFX}dyld: compiler_rt
 
 # Don't try to link Foundation or System
 MK_OBJC_RUNTIME = no
