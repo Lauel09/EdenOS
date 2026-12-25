@@ -34,6 +34,7 @@ tier0 | APPKIT-2-gesture-recognizers | host | sh tools/tests/HB-APPKIT-2-gesture
 tier0 | APPKIT-2-accessibility-rotor | host | sh tools/tests/HB-APPKIT-2-accessibility-rotor-gate.sh --host-only
 tier0 | APPKIT-2-accessibility-chooser | host | sh tools/tests/HB-APPKIT-2-accessibility-chooser-gate.sh --host-only
 tier0 | APPKIT-2-text-alternatives | host | sh tools/tests/HB-APPKIT-2-text-alternatives-gate.sh --host-only
+tier0 | APPKIT-2-dictionary-key-value-pair | host | sh tools/tests/HB-APPKIT-2-dictionary-key-value-pair-gate.sh --host-only
 tier0 | METAL-3-apisurface | host | sh tools/tests/HB-METAL-3-apisurface-gate.sh --host-only
 tier0 | METAL-3-mtltrace | host | sh tools/tests/HB-METAL-3-mtltrace-gate.sh
 tier0 | METAL-air-ops | host | sh tools/tests/HB-METAL-air-ops-gate.sh --host-only
@@ -325,6 +326,7 @@ tier1 | APPKIT-2-gesture-recognizers | arm64 | sh tools/tests/HB-APPKIT-2-gestur
 tier1 | APPKIT-2-accessibility-rotor | arm64 | sh tools/tests/HB-APPKIT-2-accessibility-rotor-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-accessibility-chooser | arm64 | sh tools/tests/HB-APPKIT-2-accessibility-chooser-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-text-alternatives | arm64 | sh tools/tests/HB-APPKIT-2-text-alternatives-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-dictionary-key-value-pair | arm64 | sh tools/tests/HB-APPKIT-2-dictionary-key-value-pair-gate.sh --arch {ARCH}
 tier1 | METAL-3-apisurface | arm64 | sh tools/tests/HB-METAL-3-apisurface-gate.sh --arch {ARCH}
 tier1 | METAL-air-ops | arm64 | sh tools/tests/HB-METAL-air-ops-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-4-workspace-ax | arm64 | sh tools/tests/HB-APP-firefox-4-workspace-ax-gate.sh --arch {ARCH}
