@@ -892,9 +892,10 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 - (id)init {
     self = [super init];
     if (self != nil) {
-        _itemIndex = 0;
+        _itemIndex = -1;
         _frame = NSZeroRect;
         _alpha = 1.0;
+        _escapesFromScrollView = NO;
     }
     return self;
 }
@@ -905,6 +906,7 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
         copy->_itemIndex = _itemIndex;
         copy->_frame = _frame;
         copy->_alpha = _alpha;
+        copy->_escapesFromScrollView = _escapesFromScrollView;
     }
     return copy;
 }
@@ -916,7 +918,8 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
         return NO;
     NSScrubberLayoutAttributes *other = (NSScrubberLayoutAttributes *)object;
     return _itemIndex == other->_itemIndex && NSEqualRects(_frame, other->_frame) &&
-           _alpha == other->_alpha;
+           _alpha == other->_alpha &&
+           _escapesFromScrollView == other->_escapesFromScrollView;
 }
 
 - (NSUInteger)hash {
@@ -931,6 +934,11 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 
 - (CGFloat)alpha { return _alpha; }
 - (void)setAlpha:(CGFloat)alpha { _alpha = alpha; }
+
+- (BOOL)escapesFromScrollView { return _escapesFromScrollView; }
+- (void)setEscapesFromScrollView:(BOOL)flag {
+    _escapesFromScrollView = flag ? YES : NO;
+}
 
 @end
 

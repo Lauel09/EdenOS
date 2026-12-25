@@ -162,6 +162,9 @@ static NSMutableArray *_cursorStack=nil;
 +(void)initialize {
    if(self==[NSCursor class]){
     _cursorStack=[[NSMutableArray alloc] init];
+    NSCursor *arrow=[self arrowCursor];
+    if(arrow!=nil)
+     [_cursorStack addObject:arrow];
    }
 }
 
@@ -174,12 +177,36 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 -initWithCoder:(NSCoder *)coder {
-   [self dealloc];
-   return [NSNull null];
+   self=[super init];
+   if(self!=nil){
+    BOOL hasImage=[coder decodeBoolForKey:@"NSHasImage"];
+    if(hasImage){
+     NSSize size=NSMakeSize([coder decodeDoubleForKey:@"NSImageSizeWidth"],
+                            [coder decodeDoubleForKey:@"NSImageSizeHeight"]);
+     _image=[[NSImage alloc] initWithSize:size];
+    }
+    _hotSpot=[coder decodePointForKey:@"NSHotSpot"];
+    _isSetOnMouseEntered=[coder decodeBoolForKey:@"NSIsSetOnMouseEntered"];
+    _isSetOnMouseExited=[coder decodeBoolForKey:@"NSIsSetOnMouseExited"];
+    _platformCursor=NSPlatformCreateCursorImpWithImage(_image,_hotSpot);
+   }
+   return self;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [coder encodeBool:(_image!=nil) forKey:@"NSHasImage"];
+   if(_image!=nil){
+    NSSize size=[_image size];
+    [coder encodeDouble:size.width forKey:@"NSImageSizeWidth"];
+    [coder encodeDouble:size.height forKey:@"NSImageSizeHeight"];
+   }
+   [coder encodePoint:_hotSpot forKey:@"NSHotSpot"];
+   [coder encodeBool:_isSetOnMouseEntered forKey:@"NSIsSetOnMouseEntered"];
+   [coder encodeBool:_isSetOnMouseExited forKey:@"NSIsSetOnMouseExited"];
+}
+
++(BOOL)supportsSecureCoding {
+   return YES;
 }
 
 -initWithName:(NSString *)name {
@@ -402,11 +429,11 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 -(void)mouseEntered:(NSEvent *)event {
-   NSUnimplementedMethod();
+   (void)event;
 }
 
 -(void)mouseExited:(NSEvent *)event {
-   NSUnimplementedMethod();
+   (void)event;
 }
 
 -(void)pop {
@@ -427,7 +454,7 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 +(void)pop {
-   if([_cursorStack count]<2)
+   if([_cursorStack count]<=2)
     return;
 
    [_cursorStack removeLastObject];

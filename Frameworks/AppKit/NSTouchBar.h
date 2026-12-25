@@ -450,10 +450,13 @@ typedef NS_ENUM(NSInteger, NSScrubberAlignment) {
 sizeForItemAtIndex:(NSInteger)itemIndex;
 @end
 
+#define EDEN_SCRUBBER_LAYOUT_ATTRIBUTES_ESCAPES_API 1
+
 @interface NSScrubberLayoutAttributes : NSObject <NSCopying> {
     NSInteger _itemIndex;
     NSRect _frame;
     CGFloat _alpha;
+    BOOL _escapesFromScrollView;
 }
 
 + (instancetype)layoutAttributesForItemAtIndex:(NSInteger)index;
@@ -466,6 +469,9 @@ sizeForItemAtIndex:(NSInteger)itemIndex;
 
 - (CGFloat)alpha;
 - (void)setAlpha:(CGFloat)alpha;
+
+- (BOOL)escapesFromScrollView;
+- (void)setEscapesFromScrollView:(BOOL)flag;
 
 @end
 
