@@ -406,6 +406,8 @@ static NSString *_edenNormalizeType(NSString *type) {
 }
 
 - (NSPasteboardType)availableTypeFromArray:(NSArray *)types {
+    if (_pasteboard == nil)
+        return nil;
     for (NSString *t in types) {
         NSString *norm = _edenNormalizeType(t);
         if ([_types containsObject:t] || [_types containsObject:norm])
@@ -428,11 +430,14 @@ static NSString *_edenNormalizeType(NSString *type) {
 }
 
 - (BOOL)setData:(NSData *)data forType:(NSPasteboardType)type {
-    if (!type || !data)
+    if (!type)
         return NO;
+    if (!data) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"Calling -setData:forType: on NSPasteboardItem with nil `data` for type %@.", type];
+    }
     NSString *norm = _edenNormalizeType(type);
-    if (![_types containsObject:norm])
-        [_types addObject:norm];
+    [_types addObject:norm];
     [_dataByType setObject:data forKey:norm];
     return YES;
 }
@@ -443,14 +448,23 @@ static NSString *_edenNormalizeType(NSString *type) {
 }
 
 - (BOOL)setString:(NSString *)string forType:(NSPasteboardType)type {
-    if (!string || !type)
+    if (string == nil) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"Invalid parameter not satisfying: %s", "string"];
+    }
+    if (!type)
         return NO;
     NSData *d = [string dataUsingEncoding:NSUTF8StringEncoding];
     return [self setData:d forType:type];
 }
 
 - (BOOL)setPropertyList:(id)propertyList forType:(NSPasteboardType)type {
-    if (!propertyList || !type)
+    if (propertyList == nil) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"Invalid parameter not satisfying: %s",
+                           "propertyList"];
+    }
+    if (!type)
         return NO;
     NSData *d = _edenSerializePropertyList(propertyList, type);
     return d ? [self setData:d forType:type] : NO;

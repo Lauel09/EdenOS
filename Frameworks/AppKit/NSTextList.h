@@ -11,16 +11,25 @@ enum {
     NSTextListPrependEnclosingMarker = 0x01
 };
 
-@interface NSTextList : NSObject {
+@interface NSTextList : NSObject <NSCopying, NSSecureCoding> {
     NSString *_markerFormat;
     unsigned _options;
+    NSInteger _startingItemNumber;
 }
 
 - initWithMarkerFormat:(NSString *)format options:(unsigned)options;
+- initWithMarkerFormat:(NSString *)format
+                options:(unsigned)options
+     startingItemNumber:(NSInteger)startingItemNumber;
+- initWithCoder:(NSCoder *)coder;
+- (void)encodeWithCoder:(NSCoder *)coder;
 
 - (NSString *)markerFormat;
 - (unsigned)listOptions;
+- (NSInteger)startingItemNumber;
+- (void)setStartingItemNumber:(NSInteger)startingItemNumber;
+- (BOOL)isOrdered;
 
-- (NSString *)markerForItemNumber:(int)index;
+- (NSString *)markerForItemNumber:(NSInteger)index;
 
 @end

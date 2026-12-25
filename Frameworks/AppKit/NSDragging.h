@@ -105,10 +105,14 @@ APPKIT_EXPORT NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey
 - (void)setFrame:(NSRect)frame;
 @end
 
+#define EDEN_DRAGGING_ITEM_EXTENDED_API 1
+
 @interface NSDraggingItem : NSObject {
     id _item;
     NSRect _draggingFrame;
     NSArray *_imageComponents;
+    id _localObject;
+    NSArray *(^_imageComponentsProvider)(void);
 }
 @property (readonly, retain) id item;
 @property NSRect draggingFrame;
@@ -120,6 +124,11 @@ APPKIT_EXPORT NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey
 - (void)setDraggingFrame:(NSRect)frame;
 - (void)setDraggingFrame:(NSRect)frame contents:(id)contents;
 - (NSArray *)imageComponents;
+- (void)setImageComponents:(NSArray *)components;
+- (id)localObject;
+- (void)setLocalObject:(id)object;
+- (NSArray *(^)(void))imageComponentsProvider;
+- (void)setImageComponentsProvider:(NSArray *(^)(void))provider;
 @end
 
 @interface NSDraggingSession : NSObject {

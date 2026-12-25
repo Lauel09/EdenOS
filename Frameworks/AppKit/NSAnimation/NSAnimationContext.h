@@ -14,7 +14,7 @@
 
 @class CAMediaTimingFunction;
 
-@interface NSAnimationContext : NSObject <NSCopying> {
+@interface NSAnimationContext : NSObject {
 }
 
 + (void)beginGrouping;

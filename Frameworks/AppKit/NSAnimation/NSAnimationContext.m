@@ -50,12 +50,13 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
             _duration = parent->_duration;
             _timingFunction = [parent->_timingFunction retain];
             _allowsImplicitAnimation = parent->_allowsImplicitAnimation;
+            _completionHandler = [parent->_completionHandler retain];
         } else {
             _duration = kEdenDefaultAnimationDuration;
             _timingFunction = nil;
             _allowsImplicitAnimation = NO;
+            _completionHandler = nil;
         }
-        _completionHandler = nil;
     }
     return self;
 }
@@ -70,27 +71,37 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
 
 @interface _EdenAnimationCompletionTrampoline : NSObject {
     void (^_handler)(void);
+    _EdenAnimationGroupFrame *_rootFrame;
 }
 + (void)scheduleHandler:(void (^)(void))handler;
++ (void)scheduleHandler:(void (^)(void))handler
+      clearingRootFrame:(_EdenAnimationGroupFrame *)rootFrame;
 @end
 
 @implementation _EdenAnimationCompletionTrampoline
 
-- (instancetype)initWithHandler:(void (^)(void))handler {
+- (instancetype)initWithHandler:(void (^)(void))handler
+                      rootFrame:(_EdenAnimationGroupFrame *)rootFrame {
     self = [super init];
     if (self != nil) {
         _handler = [handler copy];
+        _rootFrame = [rootFrame retain];
     }
     return self;
 }
 
 - (void)dealloc {
     [_handler release];
+    [_rootFrame release];
     [super dealloc];
 }
 
 - (void)_fire:(id)unused {
     (void)unused;
+    if (_rootFrame != nil) {
+        [_rootFrame->_completionHandler release];
+        _rootFrame->_completionHandler = nil;
+    }
     if (_handler != nil) {
         void (^h)(void) = [_handler retain];
         [_handler release];
@@ -101,11 +112,16 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
 }
 
 + (void)scheduleHandler:(void (^)(void))handler {
+    [self scheduleHandler:handler clearingRootFrame:nil];
+}
+
++ (void)scheduleHandler:(void (^)(void))handler
+      clearingRootFrame:(_EdenAnimationGroupFrame *)rootFrame {
     if (handler == nil) {
         return;
     }
     _EdenAnimationCompletionTrampoline *t =
-        [[[self alloc] initWithHandler:handler] autorelease];
+        [[[self alloc] initWithHandler:handler rootFrame:rootFrame] autorelease];
     [t performSelector:@selector(_fire:) withObject:nil afterDelay:0.0];
 }
 
@@ -162,11 +178,6 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
 
 @implementation NSAnimationContext
 
-- (id)copyWithZone:(NSZone *)zone {
-    (void)zone;
-    return [self retain];
-}
-
 + (void)beginGrouping {
     _EdenAnimationThreadState *state = [_EdenAnimationThreadState currentThreadState];
     _EdenAnimationGroupFrame *parent = [state activeFrame];
@@ -179,17 +190,40 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
 + (void)endGrouping {
     _EdenAnimationThreadState *state = [_EdenAnimationThreadState currentThreadState];
     if ([state->_stack count] == 0) {
+        _EdenAnimationGroupFrame *root = state->_rootFrame;
+        root->_duration = kEdenDefaultAnimationDuration;
+        [root->_timingFunction release];
+        root->_timingFunction = nil;
+        root->_allowsImplicitAnimation = NO;
+        [root->_completionHandler release];
+        root->_completionHandler = nil;
         return;
     }
     _EdenAnimationGroupFrame *frame = [[state->_stack lastObject] retain];
     [state->_stack removeLastObject];
-    void (^handler)(void) = [frame->_completionHandler copy];
+    void (^frameHandler)(void) = frame->_completionHandler;
+    void (^handler)(void) = [frameHandler copy];
     [frame->_completionHandler release];
     frame->_completionHandler = nil;
     [frame release];
+    BOOL becameEmpty = ([state->_stack count] == 0);
+    _EdenAnimationGroupFrame *root = state->_rootFrame;
+    BOOL rootSame = becameEmpty && frameHandler != nil &&
+                    root->_completionHandler == frameHandler;
+    void (^rootHandler)(void) = nil;
+    if (becameEmpty && root->_completionHandler != nil && !rootSame) {
+        rootHandler = [root->_completionHandler copy];
+    }
     if (handler != nil) {
-        [_EdenAnimationCompletionTrampoline scheduleHandler:handler];
+        [_EdenAnimationCompletionTrampoline
+            scheduleHandler:handler
+          clearingRootFrame:(rootSame ? root : nil)];
         [handler release];
+    }
+    if (rootHandler != nil) {
+        [_EdenAnimationCompletionTrampoline scheduleHandler:rootHandler
+                                          clearingRootFrame:root];
+        [rootHandler release];
     }
 }
 
@@ -199,12 +233,12 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
 
 + (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
         completionHandler:(void (^)(void))completionHandler {
+    if (completionHandler != nil) {
+        [[self currentContext] setCompletionHandler:completionHandler];
+    }
     [self beginGrouping];
     @try {
         NSAnimationContext *ctx = [self currentContext];
-        if (completionHandler != nil) {
-            [ctx setCompletionHandler:completionHandler];
-        }
         if (changes != nil) {
             changes(ctx);
         }
@@ -220,7 +254,7 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
 - (void)setDuration:(NSTimeInterval)duration {
     _EdenAnimationGroupFrame *frame =
         [[_EdenAnimationThreadState currentThreadState] activeFrame];
-    frame->_duration = (duration >= 0.0) ? duration : 0.0;
+    frame->_duration = duration;
 }
 
 - (NSTimeInterval)duration {

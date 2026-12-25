@@ -126,7 +126,7 @@ static NSOperationQueue *_edenDefaultFilePromiseQueue(void) {
 - (id)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter {
     if ((self = [super init])) {
         _item = [pasteboardWriter retain];
-        _draggingFrame = NSMakeRect(0, 0, 96, 36);
+        _draggingFrame = NSZeroRect;
     }
     return self;
 }
@@ -134,6 +134,8 @@ static NSOperationQueue *_edenDefaultFilePromiseQueue(void) {
 - (void)dealloc {
     [_item release];
     [_imageComponents release];
+    [_localObject release];
+    [_imageComponentsProvider release];
     [super dealloc];
 }
 
@@ -143,16 +145,49 @@ static NSOperationQueue *_edenDefaultFilePromiseQueue(void) {
 
 - (void)setDraggingFrame:(NSRect)frame contents:(id)contents {
     _draggingFrame = frame;
-    if (contents != nil) {
-        NSDraggingImageComponent *comp = [NSDraggingImageComponent draggingImageComponentWithKey:NSDraggingImageComponentIconKey];
-        [comp setContents:contents];
-        [comp setFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
-        [_imageComponents release];
-        _imageComponents = [[NSArray arrayWithObject:comp] retain];
+    NSDraggingImageComponent *comp = [NSDraggingImageComponent draggingImageComponentWithKey:NSDraggingImageComponentIconKey];
+    [comp setContents:contents];
+    [comp setFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
+    [_imageComponents release];
+    _imageComponents = [[NSArray arrayWithObject:comp] retain];
+}
+
+- (NSArray *)imageComponents {
+    if (_imageComponents != nil)
+        return _imageComponents;
+    if (_imageComponentsProvider != nil) {
+        NSArray *components = _imageComponentsProvider();
+        _imageComponents = [components copy];
+        return _imageComponents;
+    }
+    return nil;
+}
+
+- (void)setImageComponents:(NSArray *)components {
+    if (_imageComponents == components)
+        return;
+    [_imageComponents release];
+    _imageComponents = [components copy];
+}
+
+- (id)localObject { return _localObject; }
+- (void)setLocalObject:(id)object {
+    if (_localObject != object) {
+        [_localObject release];
+        _localObject = [object retain];
     }
 }
 
-- (NSArray *)imageComponents { return _imageComponents; }
+- (NSArray *(^)(void))imageComponentsProvider {
+    return _imageComponentsProvider;
+}
+
+- (void)setImageComponentsProvider:(NSArray *(^)(void))provider {
+    if (_imageComponentsProvider == provider)
+        return;
+    [_imageComponentsProvider release];
+    _imageComponentsProvider = [provider copy];
+}
 
 @end
 
