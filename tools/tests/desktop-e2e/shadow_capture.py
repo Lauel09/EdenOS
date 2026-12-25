@@ -99,14 +99,12 @@ def capture(q: QMPDriver, out_dir: Path, raw_dir: Path | None, full: bool) -> No
     time.sleep(0.4)
 
     # SystemUIServer status items need real hover motion before the click.
-    # The Sound item is centred at logical x=1100 (2x x=2200).
-    for sx in (1010.0, 1040.0, 1070.0, 1100.0):
+    # The Sound item is centred at logical x=1084 (2x x=2168).
+    for sx in (1000.0, 1020.0, 1040.0, 1060.0, 1084.0):
         q.move_abs(sx, 13.0)
         time.sleep(0.06)
     time.sleep(0.25)
-    q.button("left", True)
-    time.sleep(0.08)
-    q.button("left", False)
+    logical_click(q, 1084.0, 13.0)
     time.sleep(0.7)
     shot(q, out_dir, "shadow-2x-sound-popover")
     q.press_esc()
