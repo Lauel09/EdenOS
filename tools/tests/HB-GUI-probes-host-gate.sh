@@ -54,9 +54,20 @@ python3 -B - "$E2E" <<'PY' || gate_die "dock layout parser self-test"
 import sys
 sys.path.insert(0, sys.argv[1])
 from gui_probes import (
+    WINDOW_MIN_FRAMES,
     dock_box, dock_hover_boxes, dock_hover_tile_pos, dock_span,
-    dock_speed_tiles, dock_tile_pos, parse_dock_layout,
+    dock_speed_tiles, dock_tile_pos, evaluate_window_drag_cost,
+    parse_dock_layout,
 )
+
+# 0. cost-window-drag must reject low frame counts (e.g. 35/120) and accept healthy ones.
+assert WINDOW_MIN_FRAMES >= 60
+assert not evaluate_window_drag_cost(35, 35 * 200_000, 0, 1.0, moves=120), "35 frames must fail"
+assert not evaluate_window_drag_cost(59, 59 * 200_000, 0, 2.0, moves=120), "59 frames must fail"
+assert evaluate_window_drag_cost(120, 120 * 500_000, 0, 1.0, moves=120), "120 frames@1x must pass"
+assert evaluate_window_drag_cost(120, 120 * 2_000_000, 0, 2.0, moves=120), "120 frames@2x must pass"
+assert not evaluate_window_drag_cost(120, 120 * 500_000, 1, 1.0, moves=120), "full repaint must fail"
+assert not evaluate_window_drag_cost(200, 200 * 500_000, 0, 1.0, moves=120), "excess frames must fail"
 
 # 1. Missing or malformed layout MUST fail clearly (never fall back to fixed positions).
 for bad in ("", "W6SKY ready\nDOCK: started\n", "DOCK-LAYOUT {not-json\n",
