@@ -18,6 +18,7 @@
 #define CA_MENUBAR_HEIGHT 26
 #define CA_TITLEBAR_HEIGHT 26
 #define CA_TITLE_MAX 64
+#define CA_APP_NAME_MAX 56
 
 /* Request message IDs (reply = req + 100) */
 #define CA_MSG_CREATE_CONTEXT 50101
@@ -69,6 +70,10 @@
 
 /* P1-LIVE-72: Per-window app min/max size limits (physical pixels; 0 = unconstrained) */
 #define CA_MSG_WIN_SET_SIZE_LIMITS 50141
+
+/* Per-window interactive input sub-rect (window-relative physical pixels;
+ * enabled=0 restores full-window hit-testing). */
+#define CA_MSG_WIN_SET_INPUT_RECT 50142
 
 #define CA_DRAG_PBOARD_MAX 128
 
@@ -126,9 +131,44 @@
 #define CA_WM_ACT_SET_APPEARANCE 11u
 #define CA_WM_ACT_SET_CURSOR_SHAPE 12u
 #define CA_WM_ACT_SESSION_RESET 13u
+#define CA_WM_ACT_GRAB_BEGIN 14u
+#define CA_WM_ACT_GRAB_END 15u
+
+/* Modal input grab flags (CA_WM_ACT_GRAB_BEGIN in req->w) */
+#define CA_INPUT_GRAB_DEFAULT 0u
+#define CA_INPUT_GRAB_WINDOW_ONLY (1u << 0)
 
 /* Lock-screen / shielding window level (matches kCGShieldingWindowLevel) */
 #define CA_SHIELDING_WINDOW_LEVEL 2147483629
+
+/* Darwin notifyd topic published by SkyLightServer on lock-shield state changes.
+ * State payload: 1 = locked (active shield onscreen), 0 = unlocked.
+ * Set once at startup and updated (notify_set_state then notify_post) on every
+ * lock/unlock transition. org.edenos.loginwindow.lockScreen remains the lock request. */
+#define CA_SHIELD_STATE_NOTIFY_NAME "org.edenos.skylight.shieldStateChanged"
+
+/* Darwin notifyd topic published by SkyLightServer when a modal input grab is
+ * automatically dismissed (outside click, screen lock, owner exit, window close,
+ * replacement, or session reset). State payload packs (reason << 32) | wid. */
+#define CA_INPUT_GRAB_DISMISSED_NOTIFY_NAME "org.edenos.skylight.inputGrabDismissed"
+#define CA_GRAB_DISMISS_NONE 0u
+#define CA_GRAB_DISMISS_OUTSIDE_CLICK 1u
+#define CA_GRAB_DISMISS_SHIELD 2u
+#define CA_GRAB_DISMISS_OWNER_EXIT 3u
+#define CA_GRAB_DISMISS_WINDOW_CLOSED 4u
+#define CA_GRAB_DISMISS_REPLACED 5u
+#define CA_GRAB_DISMISS_SESSION_RESET 6u
+
+/* Event-driven shell notifyd topics (monotonic uint64_t generation counter
+ * payload, seeded to 0 at SkyLightServer startup without posting). */
+#define CA_WINDOW_LIST_NOTIFY_NAME "org.edenos.skylight.windowListChanged"
+#define CA_DISPLAY_GEOMETRY_NOTIFY_NAME "org.edenos.skylight.displayGeometryChanged"
+#define CA_MENUBAR_STATE_NOTIFY_NAME "org.edenos.skylight.menuBarStateChanged"
+#define CA_OVERLAY_OPENED_NOTIFY_NAME "org.edenos.harmony.overlayOpened"
+#define CA_GRAB_DISMISS_PACK(reason, wid)                                                          \
+    ((((uint64_t)(uint32_t)(reason)) << 32) | (uint64_t)(uint32_t)(wid))
+#define CA_GRAB_DISMISS_REASON(state) ((uint32_t)(((uint64_t)(state)) >> 32))
+#define CA_GRAB_DISMISS_WID(state) ((uint32_t)((uint64_t)(state) & 0xFFFFFFFFu))
 
 /* One-way server->client Mach notification sent to client event port */
 #define CA_NOTIFY_SCALE_CHANGED 50301
@@ -501,15 +541,27 @@ typedef struct ca_win_info {
     uint32_t focused;
     uint32_t titled;
     char title[CA_TITLE_MAX];
+    int32_t owner_pid;
+    /* Sized so ca_msg_win_list_rep_t + Mach trailer stays <= 4096 bytes. */
+    char app_name[CA_APP_NAME_MAX];
 } ca_win_info_t;
 
 /* The caller is routing a pointer event: include the window that a click has just hidden, so
  * that a late reader does not give that click to the window underneath. */
 #define CA_WIN_LIST_FOR_INPUT 1u
+/* Caller supplied physical pixel coordinates (query_x, query_y) in ca_msg_win_list_req_t.
+ * Windows with an active input sub-rect exclude themselves when the point falls outside it,
+ * while preserving their full window frame for coordinate conversion when included. */
+#define CA_WIN_LIST_HAS_QUERY_POINT (1u << 1)
+/* Synthetic full-screen modal-grab blocker sentinel wid in CA_WIN_LIST_FOR_INPUT replies.
+ * Never matches any real client window ID, so outside clicks are swallowed cleanly. */
+#define CA_INPUT_GRAB_BLOCKER_WID UINT32_MAX
 
 typedef struct ca_msg_win_list_req {
     mach_msg_header_t header;
     uint32_t flags;
+    int32_t query_x;
+    int32_t query_y;
 } ca_msg_win_list_req_t;
 
 typedef struct ca_msg_win_list_rep {
@@ -519,6 +571,11 @@ typedef struct ca_msg_win_list_rep {
     uint32_t focused_wid;
     ca_win_info_t wins[CA_WIN_LIST_MAX];
 } ca_msg_win_list_rep_t;
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(ca_msg_win_list_rep_t) + sizeof(mach_msg_max_trailer_t) <= 4096u,
+               "ca_msg_win_list_rep_t + max trailer must fit in 4096 bytes");
+#endif
 
 typedef struct ca_msg_win_activate_req {
     mach_msg_header_t header;
@@ -772,5 +829,15 @@ typedef struct ca_msg_win_set_size_limits_req {
     int32_t max_w;
     int32_t max_h;
 } ca_msg_win_set_size_limits_req_t;
+
+typedef struct ca_msg_win_set_input_rect_req {
+    mach_msg_header_t header;
+    uint32_t wid;
+    uint32_t enabled; /* 1 = restrict hit-testing to (x, y, w, h); 0 = full window */
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+} ca_msg_win_set_input_rect_req_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

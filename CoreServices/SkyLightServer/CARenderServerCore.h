@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
@@ -408,7 +409,7 @@ static inline int sls_hit_test_window_rect(int32_t px, int32_t py, int32_t wx, i
                 part = WM_PART_CONTENT;
         }
     } else if (!menubar_extra && level == 0 && ww >= WM_MIN_WIN_W && wh >= WM_MIN_WIN_H) {
-        /* Client-side decorated normal app window (NSThemeFrame 32pt titlebar) */
+        /* Client-side decorated normal app window (NSThemeFrame 28pt titlebar) */
         double csd_scale = ssd_scale;
         int edge = hm_pt_to_px(WM_RESIZE_EDGE, csd_scale);
         int corner = hm_pt_to_px(WM_RESIZE_CORNER, csd_scale);
@@ -728,8 +729,8 @@ static inline int ca_ascii_contains_ci(const char *haystack, const char *needle)
     return 0;
 }
 
-/* P2-LIVE-22: Scale Alacritty's client NSThemeFrame 32pt titlebar crop by
- * backing_scale via HarmonyMetrics so @1x crops 32px and @2x crops 64px,
+/* P2-LIVE-22: Scale Alacritty's client NSThemeFrame CSD titlebar crop by
+ * backing_scale via HarmonyMetrics so @1x crops 28px and @2x crops 56px,
  * leaving zero clipped duplicate titlebar and zero bottom clipping (crop_bot=0). */
 static inline void ca_alacritty_surface_crop(int titled, int32_t win_h, const char *title,
                                              float backing_scale, int32_t *out_crop_top,
@@ -739,7 +740,7 @@ static inline void ca_alacritty_surface_crop(int titled, int32_t win_h, const ch
     double sc = hm_clamp_scale((double)(backing_scale >= 1.0f ? backing_scale : 1.0f));
     int32_t min_h = hm_pt_to_px(80.0, sc);
     if (titled && win_h > min_h && ca_ascii_contains_ci(title, "Alacritty")) {
-        top = hm_pt_to_px(32.0, sc);
+        top = hm_pt_to_px(HM_CSD_TITLEBAR_HEIGHT_PT, sc);
         if (top >= win_h)
             top = 0;
         bot = 0;
@@ -2483,6 +2484,34 @@ typedef struct ca_focus_notify_ops {
     void (*cancel_token)(void *ctx, int tok);
 } ca_focus_notify_ops_t;
 
+/* Seeds notifyd state to 0 silently at startup (without broadcasting focusChanged)
+ * so new clients read accurate state while surviving apps are not stripped of key
+ * focus across a WindowServer restart. Only commits wid=0 if ensure_token and
+ * set_state(0) both succeed; on any error, cancels and invalidates *tok_io and
+ * resets *st so a later publish retries cleanly. Returns 0 on success, -1 on
+ * error. */
+static inline int ca_focus_notify_seed_zero(ca_focus_notify_state_t *st, int *tok_io,
+                                            int invalid_tok, const ca_focus_notify_ops_t *ops,
+                                            void *ctx) {
+    if (!st || !tok_io || !ops || !ops->ensure_token || !ops->set_state)
+        return -1;
+    if (*tok_io == invalid_tok) {
+        if (ops->ensure_token(ctx, tok_io) != 0 || *tok_io == invalid_tok) {
+            ca_focus_notify_reset(st);
+            return -1;
+        }
+    }
+    if (ops->set_state(ctx, *tok_io, 0u) != 0) {
+        if (ops->cancel_token)
+            ops->cancel_token(ctx, *tok_io);
+        *tok_io = invalid_tok;
+        ca_focus_notify_reset(st);
+        return -1;
+    }
+    ca_focus_notify_commit(st, 0u);
+    return 0;
+}
+
 /* Serialized publisher (caller must hold g_focus_pub_lock, never g_wlock).
  * Re-reads the latest focused_wid via ops->read_latest_wid() so concurrent
  * focus mutations always converge to the newest wid without stale overwrites.
@@ -2699,5 +2728,539 @@ static inline uint64_t ca_perf_stage_avg_us(uint64_t stage_total_us, uint64_t fr
 
 /* Reset NEON-CA perf counters and p99 ring buffer for an isolated scenario. */
 void ca_perf_reset_scenario(const char *scenario);
+
+/* Modal input grab state machine for menus and popovers.
+ * Outside clicks dismiss the grab and are swallowed through button release
+ * (plus a brief input-list blocker linger) so they never reach windows below. */
+typedef struct sls_modal_grab {
+    int active;
+    uint32_t wid;
+    uint64_t owner_id;
+    uint32_t flags;
+    int swallow_until_up;
+    uint32_t linger_wid;
+    int64_t linger_until_ns;
+} sls_modal_grab_t;
+
+typedef enum {
+    SLS_MODAL_GRAB_DOWN_PASSTHROUGH = 0,
+    SLS_MODAL_GRAB_DOWN_INSIDE = 1,
+    SLS_MODAL_GRAB_DOWN_DISMISS = 2,
+    SLS_MODAL_GRAB_DOWN_SWALLOW = 3,
+} sls_modal_grab_down_t;
+
+static inline int sls_modal_grab_acquire(sls_modal_grab_t *g, uint32_t wid, uint64_t owner_id,
+                                         uint32_t flags, int shield_active,
+                                         uint32_t *out_replaced_wid) {
+    if (out_replaced_wid != NULL)
+        *out_replaced_wid = 0u;
+    if (g == NULL || wid == 0u || owner_id == 0u)
+        return -1;
+    if (shield_active)
+        return -2;
+    if (g->active && (g->wid != wid || g->owner_id != owner_id)) {
+        if (out_replaced_wid != NULL)
+            *out_replaced_wid = g->wid;
+    }
+    g->active = 1;
+    g->wid = wid;
+    g->owner_id = owner_id;
+    g->flags = flags;
+    g->swallow_until_up = 0;
+    g->linger_wid = 0u;
+    g->linger_until_ns = 0;
+    return 0;
+}
+
+static inline int sls_modal_grab_release(sls_modal_grab_t *g, uint32_t wid, uint64_t owner_id) {
+    if (g == NULL || !g->active)
+        return 0;
+    if (owner_id != 0u && g->owner_id != owner_id)
+        return -1;
+    if (wid != 0u && g->wid != wid)
+        return 0;
+    g->active = 0;
+    g->wid = 0u;
+    g->owner_id = 0u;
+    g->flags = 0u;
+    g->swallow_until_up = 0;
+    g->linger_wid = 0u;
+    g->linger_until_ns = 0;
+    return 1;
+}
+
+static inline int sls_modal_grab_force_clear(sls_modal_grab_t *g, uint32_t *out_dismissed_wid) {
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = 0u;
+    if (g == NULL)
+        return 0;
+    g->swallow_until_up = 0;
+    g->linger_wid = 0u;
+    g->linger_until_ns = 0;
+    if (!g->active)
+        return 0;
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = g->wid;
+    g->active = 0;
+    g->wid = 0u;
+    g->owner_id = 0u;
+    g->flags = 0u;
+    return 1;
+}
+
+static inline int sls_modal_grab_on_owner_exit(sls_modal_grab_t *g, uint64_t owner_id,
+                                               uint32_t *out_dismissed_wid) {
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = 0u;
+    if (g == NULL || !g->active || owner_id == 0u || g->owner_id != owner_id)
+        return 0;
+    return sls_modal_grab_force_clear(g, out_dismissed_wid);
+}
+
+static inline int sls_modal_grab_on_window_hidden(sls_modal_grab_t *g, uint32_t wid,
+                                                  uint32_t *out_dismissed_wid) {
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = 0u;
+    if (g == NULL || !g->active || wid == 0u || g->wid != wid)
+        return 0;
+    return sls_modal_grab_force_clear(g, out_dismissed_wid);
+}
+
+static inline sls_modal_grab_down_t
+sls_modal_grab_on_pointer_down(sls_modal_grab_t *g, int point_in_owner, int64_t now_ns,
+                               int64_t linger_ns, uint32_t *out_dismissed_wid) {
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = 0u;
+    if (g == NULL)
+        return SLS_MODAL_GRAB_DOWN_PASSTHROUGH;
+    if (g->swallow_until_up) {
+        g->linger_until_ns = now_ns + linger_ns;
+        return SLS_MODAL_GRAB_DOWN_SWALLOW;
+    }
+    if (!g->active) {
+        g->linger_wid = 0u;
+        g->linger_until_ns = 0;
+        return SLS_MODAL_GRAB_DOWN_PASSTHROUGH;
+    }
+    if (point_in_owner)
+        return SLS_MODAL_GRAB_DOWN_INSIDE;
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = g->wid;
+    g->active = 0;
+    g->wid = 0u;
+    g->owner_id = 0u;
+    g->flags = 0u;
+    g->swallow_until_up = 1;
+    g->linger_wid = UINT32_MAX;
+    g->linger_until_ns = now_ns + linger_ns;
+    return SLS_MODAL_GRAB_DOWN_DISMISS;
+}
+
+static inline int sls_modal_grab_on_pointer_motion_or_up(sls_modal_grab_t *g, int any_btn_now,
+                                                         int64_t now_ns, int64_t linger_ns) {
+    if (g == NULL || !g->swallow_until_up)
+        return 0;
+    g->linger_until_ns = now_ns + linger_ns;
+    if (!any_btn_now)
+        g->swallow_until_up = 0;
+    return 1;
+}
+
+typedef enum {
+    SLS_MODAL_GRAB_INPUT_NONE = 0,
+    SLS_MODAL_GRAB_INPUT_ACTIVE = 1,
+    SLS_MODAL_GRAB_INPUT_SWALLOW = 2,
+} sls_modal_grab_input_mode_t;
+
+static inline sls_modal_grab_input_mode_t sls_modal_grab_input_mode(const sls_modal_grab_t *g,
+                                                                    int64_t now_ns) {
+    if (g == NULL)
+        return SLS_MODAL_GRAB_INPUT_NONE;
+    if (g->active && g->wid != 0u && g->owner_id != 0u)
+        return SLS_MODAL_GRAB_INPUT_ACTIVE;
+    if (g->swallow_until_up || (g->linger_wid != 0u && now_ns <= g->linger_until_ns))
+        return SLS_MODAL_GRAB_INPUT_SWALLOW;
+    return SLS_MODAL_GRAB_INPUT_NONE;
+}
+
+static inline int sls_modal_grab_input_blocker(const sls_modal_grab_t *g, int64_t now_ns,
+                                               uint32_t *out_blocker_wid) {
+    if (out_blocker_wid != NULL)
+        *out_blocker_wid = 0u;
+    if (sls_modal_grab_input_mode(g, now_ns) != SLS_MODAL_GRAB_INPUT_NONE) {
+        if (out_blocker_wid != NULL)
+            *out_blocker_wid = CA_INPUT_GRAB_BLOCKER_WID;
+        return 1;
+    }
+    return 0;
+}
+
+/* Pure owner-metadata helper for ca_win_info_t (CA_MSG_WIN_LIST). */
+static inline void sls_win_info_fill_owner(ca_win_info_t *wi, int32_t owner_pid,
+                                           const char *app_name) {
+    if (wi == NULL)
+        return;
+    wi->owner_pid = (owner_pid > 0) ? owner_pid : 0;
+    wi->app_name[0] = '\0';
+    if (app_name != NULL && app_name[0] != '\0') {
+        size_t i = 0;
+        while (i + 1u < CA_APP_NAME_MAX && app_name[i] != '\0') {
+            wi->app_name[i] = app_name[i];
+            i++;
+        }
+        wi->app_name[i] = '\0';
+    }
+}
+
+/* Per-window interactive input sub-rect hit-testing (window-relative top-left
+ * physical pixel coordinates). When disabled or non-positive, the full window
+ * bounds remain interactive. Uses 64-bit bounds math to avoid signed overflow. */
+static inline int sls_window_input_rect_contains(int32_t px, int32_t py, int32_t wx, int32_t wy,
+                                                 int has_input_rect, int32_t ix, int32_t iy,
+                                                 int32_t iw, int32_t ih) {
+    if (!has_input_rect || iw <= 0 || ih <= 0)
+        return 1;
+    int64_t x0 = (int64_t)wx + (int64_t)ix;
+    int64_t y0 = (int64_t)wy + (int64_t)iy;
+    int64_t x1 = x0 + (int64_t)iw;
+    int64_t y1 = y0 + (int64_t)ih;
+    int64_t p64x = (int64_t)px;
+    int64_t p64y = (int64_t)py;
+    return (p64x >= x0 && p64x < x1 && p64y >= y0 && p64y < y1) ? 1 : 0;
+}
+
+/* Pure window descriptor passed into sls_build_win_list_entries and
+ * sls_winlist_snapshot_build so server routing and diffing are unit-testable. */
+typedef struct sls_winlist_source {
+    int used;
+    uint32_t wid;
+    uint64_t owner_id;
+    int32_t owner_pid;
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+    int has_input_rect;
+    int32_t input_x;
+    int32_t input_y;
+    int32_t input_w;
+    int32_t input_h;
+    int onscreen;
+    int minimized;
+    int closed_by_wm;
+    int menubar_extra;
+    int has_surface;
+    int32_t level;
+    int titled;
+    uint64_t z_order;
+    const char *title;
+    const char *app_name;
+} sls_winlist_source_t;
+
+static inline void sls_win_info_from_source(ca_win_info_t *wi, const sls_winlist_source_t *s,
+                                            uint32_t focused_wid) {
+    memset(wi, 0, sizeof(*wi));
+    wi->wid = s->wid;
+    wi->x = s->x;
+    wi->y = s->y;
+    wi->w = s->w;
+    wi->h = s->h;
+    wi->level = s->level;
+    wi->onscreen = (uint32_t)(s->onscreen ? 1u : 0u);
+    wi->minimized = (uint32_t)(s->minimized ? 1u : 0u);
+    wi->focused = (s->wid == focused_wid) ? 1u : 0u;
+    wi->titled = (uint32_t)(s->titled ? 1u : 0u);
+    if (s->title != NULL && s->title[0] != '\0') {
+        size_t i = 0;
+        while (i + 1u < CA_TITLE_MAX && s->title[i] != '\0') {
+            wi->title[i] = s->title[i];
+            i++;
+        }
+        wi->title[i] = '\0';
+    }
+    sls_win_info_fill_owner(wi, s->owner_pid, s->app_name);
+}
+
+/* Build CA_MSG_WIN_LIST entries back-to-front by (level, z_order).
+ * - Under an active modal grab (for_input=1): slot 0 is a full-screen synthetic
+ *   blocker (CA_INPUT_GRAB_BLOCKER_WID at INT32_MIN), followed by only the grab
+ *   owner's eligible windows (including level >= 20 popups, respecting
+ *   CA_INPUT_GRAB_WINDOW_ONLY and optional query-point input_rect filtering)
+ *   with their real wid and real frame. Other apps' windows are omitted.
+ * - Under post-dismiss swallow/linger (for_input=1): only the blocker is emitted.
+ * - Under normal input routing with has_query_point=1: windows whose active
+ *   input_rect excludes (query_x, query_y) are omitted while included windows
+ *   preserve their full (x, y, w, h) frame. */
+static inline uint32_t
+sls_build_win_list_entries(const sls_winlist_source_t *src, size_t src_count, uint32_t focused_wid,
+                           int for_input, int has_query_point, int32_t query_x, int32_t query_y,
+                           uint32_t disp_w, uint32_t disp_h, const sls_modal_grab_t *grab,
+                           int64_t now_ns, int press_win_hidden, const ca_win_info_t *press_win,
+                           ca_win_info_t *out_wins, uint32_t out_cap) {
+    if (out_wins == NULL || out_cap == 0u)
+        return 0u;
+    if (out_cap > CA_WIN_LIST_MAX)
+        out_cap = CA_WIN_LIST_MAX;
+
+    sls_modal_grab_input_mode_t grab_mode =
+        for_input ? sls_modal_grab_input_mode(grab, now_ns) : SLS_MODAL_GRAB_INPUT_NONE;
+
+    if (grab_mode == SLS_MODAL_GRAB_INPUT_SWALLOW) {
+        memset(&out_wins[0], 0, sizeof(out_wins[0]));
+        out_wins[0].wid = CA_INPUT_GRAB_BLOCKER_WID;
+        out_wins[0].x = 0;
+        out_wins[0].y = 0;
+        out_wins[0].w = (int32_t)disp_w;
+        out_wins[0].h = (int32_t)disp_h;
+        out_wins[0].level = INT32_MIN;
+        out_wins[0].onscreen = 1u;
+        return 1u;
+    }
+
+    if (grab_mode == SLS_MODAL_GRAB_INPUT_ACTIVE) {
+        memset(&out_wins[0], 0, sizeof(out_wins[0]));
+        out_wins[0].wid = CA_INPUT_GRAB_BLOCKER_WID;
+        out_wins[0].x = 0;
+        out_wins[0].y = 0;
+        out_wins[0].w = (int32_t)disp_w;
+        out_wins[0].h = (int32_t)disp_h;
+        out_wins[0].level = INT32_MIN;
+        out_wins[0].onscreen = 1u;
+
+        uint32_t max_real = out_cap - 1u;
+        sls_zorder_item_t zitems[CA_WIN_LIST_MAX];
+        uint32_t n_real = 0u;
+        int has_grab_wid = 0;
+
+        if (src != NULL && max_real > 0u) {
+            for (size_t i = 0; i < src_count; i++) {
+                const sls_winlist_source_t *s = &src[i];
+                if (!s->used || !s->onscreen || s->minimized || s->closed_by_wm)
+                    continue;
+                if (s->owner_id == 0u || s->owner_id != grab->owner_id)
+                    continue;
+                if ((grab->flags & CA_INPUT_GRAB_WINDOW_ONLY) != 0u && s->wid != grab->wid)
+                    continue;
+                if (!s->has_surface && s->wid != grab->wid)
+                    continue;
+                if (has_query_point && !sls_window_input_rect_contains(
+                                           query_x, query_y, s->x, s->y, s->has_input_rect,
+                                           s->input_x, s->input_y, s->input_w, s->input_h)) {
+                    continue;
+                }
+                sls_zorder_item_t item = {
+                    .wid = s->wid,
+                    .app_id = (uint64_t)i,
+                    .level = s->level,
+                    .z_order = s->z_order,
+                    .onscreen = s->onscreen,
+                    .minimized = s->minimized,
+                    .closed_by_wm = s->closed_by_wm,
+                    .menubar_extra = s->menubar_extra,
+                    .has_surface = s->has_surface ? 1 : 0,
+                };
+                if (n_real < max_real) {
+                    zitems[n_real++] = item;
+                    if (s->wid == grab->wid)
+                        has_grab_wid = 1;
+                } else if (s->wid == grab->wid && !has_grab_wid) {
+                    zitems[0] = item;
+                    has_grab_wid = 1;
+                }
+            }
+        }
+        sls_sort_zorder_back_to_front(zitems, n_real);
+        for (uint32_t k = 0; k < n_real; k++) {
+            sls_win_info_from_source(&out_wins[1u + k], &src[(size_t)zitems[k].app_id],
+                                     focused_wid);
+        }
+        return 1u + n_real;
+    }
+
+    sls_zorder_item_t zitems[CA_WIN_LIST_MAX];
+    uint32_t n = 0u;
+    if (src != NULL) {
+        for (size_t i = 0; i < src_count && n < out_cap; i++) {
+            const sls_winlist_source_t *s = &src[i];
+            if (!s->used || !s->has_surface || s->closed_by_wm)
+                continue;
+            if (s->menubar_extra || s->level >= 20)
+                continue;
+            if (for_input && has_query_point &&
+                !sls_window_input_rect_contains(query_x, query_y, s->x, s->y, s->has_input_rect,
+                                                s->input_x, s->input_y, s->input_w, s->input_h)) {
+                continue;
+            }
+            zitems[n++] = (sls_zorder_item_t){
+                .wid = s->wid,
+                .app_id = (uint64_t)i,
+                .level = s->level,
+                .z_order = s->z_order,
+                .onscreen = s->onscreen,
+                .minimized = s->minimized,
+                .closed_by_wm = s->closed_by_wm,
+                .menubar_extra = s->menubar_extra,
+                .has_surface = 1,
+            };
+        }
+    }
+    sls_sort_zorder_back_to_front(zitems, n);
+    for (uint32_t k = 0; k < n; k++) {
+        sls_win_info_from_source(&out_wins[k], &src[(size_t)zitems[k].app_id], focused_wid);
+    }
+    if (for_input && press_win_hidden && press_win != NULL && n < out_cap) {
+        out_wins[n++] = *press_win;
+    }
+    return n;
+}
+
+/* Exact snapshot of the observable windowListChanged state (membership,
+ * back-to-front relative order, visibility, minimized, level, title, focus). */
+typedef struct sls_winlist_snapshot_entry {
+    uint32_t wid;
+    int32_t level;
+    uint32_t onscreen;
+    uint32_t minimized;
+    uint32_t focused;
+    uint32_t titled;
+    char title[CA_TITLE_MAX];
+} sls_winlist_snapshot_entry_t;
+
+typedef struct sls_winlist_snapshot {
+    uint32_t count;
+    uint32_t focused_wid;
+    sls_winlist_snapshot_entry_t entries[CA_WIN_LIST_MAX];
+} sls_winlist_snapshot_t;
+
+static inline void sls_winlist_snapshot_build(const sls_winlist_source_t *src, size_t src_count,
+                                              uint32_t focused_wid, sls_winlist_snapshot_t *out) {
+    if (out == NULL)
+        return;
+    memset(out, 0, sizeof(*out));
+    out->focused_wid = focused_wid;
+    if (src == NULL || src_count == 0u)
+        return;
+    sls_zorder_item_t zitems[CA_WIN_LIST_MAX];
+    uint32_t n = 0u;
+    for (size_t i = 0; i < src_count && n < CA_WIN_LIST_MAX; i++) {
+        const sls_winlist_source_t *s = &src[i];
+        if (!s->used || !s->has_surface || s->closed_by_wm)
+            continue;
+        if (s->menubar_extra || s->level >= 20)
+            continue;
+        zitems[n++] = (sls_zorder_item_t){
+            .wid = s->wid,
+            .app_id = (uint64_t)i,
+            .level = s->level,
+            .z_order = s->z_order,
+            .onscreen = s->onscreen,
+            .minimized = s->minimized,
+            .closed_by_wm = s->closed_by_wm,
+            .menubar_extra = s->menubar_extra,
+            .has_surface = 1,
+        };
+    }
+    sls_sort_zorder_back_to_front(zitems, n);
+    out->count = n;
+    for (uint32_t k = 0; k < n; k++) {
+        const sls_winlist_source_t *s = &src[(size_t)zitems[k].app_id];
+        sls_winlist_snapshot_entry_t *e = &out->entries[k];
+        e->wid = s->wid;
+        e->level = s->level;
+        e->onscreen = (uint32_t)(s->onscreen ? 1u : 0u);
+        e->minimized = (uint32_t)(s->minimized ? 1u : 0u);
+        e->focused = (s->wid == focused_wid) ? 1u : 0u;
+        e->titled = (uint32_t)(s->titled ? 1u : 0u);
+        if (s->title != NULL && s->title[0] != '\0') {
+            size_t j = 0;
+            while (j + 1u < CA_TITLE_MAX && s->title[j] != '\0') {
+                e->title[j] = s->title[j];
+                j++;
+            }
+            e->title[j] = '\0';
+        }
+    }
+}
+
+static inline int sls_winlist_snapshot_changed(const sls_winlist_snapshot_t *before,
+                                               const sls_winlist_snapshot_t *after) {
+    if (before == NULL || after == NULL)
+        return 1;
+    if (before->count != after->count || before->focused_wid != after->focused_wid)
+        return 1;
+    for (uint32_t i = 0; i < before->count; i++) {
+        const sls_winlist_snapshot_entry_t *a = &before->entries[i];
+        const sls_winlist_snapshot_entry_t *b = &after->entries[i];
+        if (a->wid != b->wid || a->level != b->level || a->onscreen != b->onscreen ||
+            a->minimized != b->minimized || a->focused != b->focused || a->titled != b->titled ||
+            strcmp(a->title, b->title) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Pure monotonic-counter notifyd publisher helper for event-driven shell topics
+ * (windowListChanged, displayGeometryChanged, menuBarStateChanged).
+ * Callers hold only the topic's own publish lock (never g_wlock). */
+typedef struct sls_topic_counter {
+    uint64_t seq;
+    int token;
+} sls_topic_counter_t;
+
+typedef struct sls_topic_counter_ops {
+    int (*ensure_token)(const void *ctx, int *tok_io);
+    int (*set_state)(const void *ctx, int tok, uint64_t state);
+    int (*post)(const void *ctx);
+    void (*cancel_token)(const void *ctx, int tok);
+} sls_topic_counter_ops_t;
+
+static inline void sls_topic_counter_init(sls_topic_counter_t *c, int invalid_tok) {
+    if (c == NULL)
+        return;
+    c->seq = 0u;
+    c->token = invalid_tok;
+}
+
+/* Seed topic state to current seq (0 at startup) silently without posting. */
+static inline int sls_topic_counter_seed_zero(sls_topic_counter_t *c, int invalid_tok,
+                                              const sls_topic_counter_ops_t *ops, const void *ctx) {
+    if (c == NULL || ops == NULL || ops->ensure_token == NULL || ops->set_state == NULL)
+        return -1;
+    if (c->token == invalid_tok) {
+        if (ops->ensure_token(ctx, &c->token) != 0 || c->token == invalid_tok)
+            return -1;
+    }
+    if (ops->set_state(ctx, c->token, c->seq) != 0) {
+        if (ops->cancel_token != NULL)
+            ops->cancel_token(ctx, c->token);
+        c->token = invalid_tok;
+        return -1;
+    }
+    return 0;
+}
+
+/* Advance monotonic generation counter and publish (set_state then post).
+ * Always increments seq even if notifyd is temporarily unavailable so clients
+ * observe a fresh generation once notifyd recovers. */
+static inline int sls_topic_counter_bump_and_publish(sls_topic_counter_t *c, int invalid_tok,
+                                                     const sls_topic_counter_ops_t *ops,
+                                                     const void *ctx) {
+    if (c == NULL || ops == NULL || ops->ensure_token == NULL || ops->set_state == NULL ||
+        ops->post == NULL)
+        return -1;
+    c->seq++;
+    if (c->token == invalid_tok) {
+        if (ops->ensure_token(ctx, &c->token) != 0 || c->token == invalid_tok)
+            return -1;
+    }
+    if (ops->set_state(ctx, c->token, c->seq) != 0 || ops->post(ctx) != 0) {
+        if (ops->cancel_token != NULL)
+            ops->cancel_token(ctx, c->token);
+        c->token = invalid_tok;
+        return -1;
+    }
+    return 0;
+}
 
 #endif /* _CA_RENDER_SERVER_CORE_H_ */
