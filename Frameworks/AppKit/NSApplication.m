@@ -3642,49 +3642,51 @@ typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
 }
 
 -(void)arrangeInFront:sender {
-#define CASCADE_DELTA   20      // ? isn't there a call for this?
+    (void)sender;
+    NSMenu *menu = [self windowsMenu];
+    if (menu == nil)
+        return;
+
+    NSArray *windowsItems = [menu itemArray];
     NSMutableArray *visibleWindows = [NSMutableArray array];
-    NSRect rect=[[[NSScreen screens] objectAtIndex:0] frame], winRect;
-    NSArray *windowsItems = [[self windowsMenu] itemArray];
-    int i, count=[windowsItems count];
+    NSUInteger itemCount = [windowsItems count];
 
-    for (i = 0 ; i < count; ++i) {
+    for (NSUInteger i = 0; i < itemCount; ++i) {
         id target = [[windowsItems objectAtIndex:i] target];
-
-        if ([target isKindOfClass:[NSWindow class]] && [target isVisible] && ![target isMiniaturized])
+        if ([target isKindOfClass:[NSWindow class]] &&
+            target != _menuBarWindow &&
+            [target isVisible] &&
+            ![target isMiniaturized] &&
+            [visibleWindows indexOfObjectIdenticalTo:target] == NSNotFound) {
             [visibleWindows addObject:target];
-    }
-    if ([visibleWindows count] == 0) {
-        os_unfair_lock_lock(&sWindowsLock);
-        NSArray *allWins = [NSArray arrayWithArray:_windows];
-        os_unfair_lock_unlock(&sWindowsLock);
-        for (NSWindow *w in allWins) {
-            if (w != _menuBarWindow && [w isVisible] && ![w isMiniaturized] && [w canBecomeKeyWindow])
-                [visibleWindows addObject:w];
         }
     }
 
-    count = [visibleWindows count];
+    NSUInteger count = [visibleWindows count];
     if (count == 0)
         return;
 
-    // find screen center.
-    // subtract window w,h /2
-    winRect = [[visibleWindows objectAtIndex:0] frame];
-    rect.origin.x = (rect.size.width/2) - (winRect.size.width/2);
-    rect.origin.x -= count*CASCADE_DELTA/2;
-    rect.origin.x=floor(rect.origin.x);
+    [visibleWindows sortUsingComparator:^NSComparisonResult(id a, id b) {
+        NSWindow *wa = (NSWindow *)a;
+        NSWindow *wb = (NSWindow *)b;
+        NSInteger la = [wa level];
+        NSInteger lb = [wb level];
+        if (la != lb)
+            return (la < lb) ? NSOrderedAscending : NSOrderedDescending;
+        unsigned sa = [wa _orderSeq];
+        unsigned sb = [wb _orderSeq];
+        if (sa != sb)
+            return (sa < sb) ? NSOrderedAscending : NSOrderedDescending;
+        return NSOrderedSame;
+    }];
 
-    rect.origin.y = (rect.size.height/2) + (winRect.size.height/2);
-    rect.origin.y += count*CASCADE_DELTA/2;
-    rect.origin.y=floor(rect.origin.y);
-
-    for (i = 0; i < count; ++i) {
-        [[visibleWindows objectAtIndex:i] setFrameTopLeftPoint:rect.origin];
-        [[visibleWindows objectAtIndex:i] orderFront:nil];
-
-        rect.origin.x += CASCADE_DELTA;
-        rect.origin.y -= CASCADE_DELTA;
+    NSWindow *first = [visibleWindows objectAtIndex:0];
+    [first orderWindow:NSWindowAbove relativeTo:0];
+    int prevNum = [first windowNumber];
+    for (NSUInteger i = 1; i < count; ++i) {
+        NSWindow *w = [visibleWindows objectAtIndex:i];
+        [w orderWindow:NSWindowAbove relativeTo:prevNum];
+        prevNum = [w windowNumber];
     }
 }
 
