@@ -56,7 +56,8 @@ while [ "$i" -lt 20 ] && ! /bin/ps -axo command 2>/dev/null | /usr/bin/grep -q '
     sleep 1
     i=$((i + 1))
 done
-sleep 1
+# Let Alacritty map its window before ShadowDemo starts so ShadowDemo stays on top.
+sleep 4
 exec /Applications/ShadowDemo.app/Contents/MacOS/ShadowDemo
 RUN
 chmod 755 "$WORK/sysroot/usr/local/bin/shadowdemo-run"
