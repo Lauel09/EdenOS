@@ -243,7 +243,24 @@ set -- \
     "$SYSROOT_DIR/usr/lib/libaprutil-1.0.dylib" \
     "$SYSROOT_DIR/usr/lib/libcups.2.dylib" \
     "$SYSROOT_DIR/usr/lib/libspeexdsp.1.dylib" \
+    "$SYSROOT_DIR/usr/lib/libncurses.5.4.dylib" \
     "$SYSROOT_DIR/usr/lib/swift/libswiftCore.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswift_Concurrency.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftSwiftOnoneSupport.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftDarwin.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswift_errno.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftCompatibilitySpan.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswift_DarwinFoundation1.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftos.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftSynchronization.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftObjectiveC.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftCoreGraphics.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftDispatch.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftCoreFoundation.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftFoundation.dylib" \
+    "$SYSROOT_DIR/usr/lib/swift/libswiftObservation.dylib" \
+    "$SYSROOT_DIR/System/Library/Frameworks/Combine.framework/Versions/A/Combine" \
     "$SYSROOT_DIR/usr/bin/login" \
     "$SYSROOT_DIR/usr/sbin/mDNSResponder" \
     "$SYSROOT_DIR/usr/sbin/coreaudiod" \
@@ -314,6 +331,18 @@ if [ -f "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib" ]; then
     set -- "$@" "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib"
 fi
 sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" "$@"
+
+if [ "$ARCH" = "arm64" ]; then
+    _swift_fdn_obj_arch="arm64"
+else
+    _swift_fdn_obj_arch="amd64"
+fi
+_swift_payload="$BUILD/obj-$_swift_fdn_obj_arch/swift-foundation/libswiftFoundationPayload.a"
+if [ ! -f "$_swift_payload" ]; then
+    echo "FAIL: cold-build-gate [$ARCH]: missing clean-graph Swift Foundation payload: $_swift_payload" >&2
+    exit 1
+fi
+echo "==> cold-build-gate [$ARCH]: clean-graph Swift payload present: $_swift_payload"
 
 
 elapsed=$(( $(date +%s) - start ))

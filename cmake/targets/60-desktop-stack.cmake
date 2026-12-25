@@ -104,18 +104,16 @@ eden_add_script_target(eden-llvm-libs
     DEPENDS sysroot
 )
 
-# Swift overlays and SwiftUI stack.
+# Swift overlays and SwiftUI stack.  Base overlays, Combine module,
+# Foundation payload and Combine/Observation are built by the clean-graph
+# targets in 50-userland-and-probes.cmake (part of sysroot); desktop only adds
+# the GUI Layer C overlays on top of the completed sysroot.
 eden_add_script_target(eden-swift-overlays
     SCRIPT build-swift-overlays.sh
     STAMP_NAME swift-overlays
     COMMENT "Staging Swift Darwin/Foundation/AppKit overlays"
-    DEPENDS sysroot
-)
-eden_add_script_target(eden-swift-foundation-overlay
-    SCRIPT build-swift-foundation-overlay.sh
-    STAMP_NAME swift-foundation-overlay
-    COMMENT "Staging Swift Foundation overlay"
-    DEPENDS eden-swift-overlays
+    EXTRA_ARGS --desktop-only
+    DEPENDS sysroot eden-combine-observation
 )
 # On a clean configure StoreKit is left out of the sysroot because the Swift
 # overlays it links do not exist yet; build it after the Foundation overlay.
@@ -134,12 +132,6 @@ eden_add_script_target(eden-swift-appkit-overlay
     STAMP_NAME swift-appkit-overlay
     COMMENT "Staging Swift AppKit overlay (105/105 CotEditor symbols)"
     DEPENDS eden-desktop-developertoolssupport
-)
-eden_add_script_target(eden-combine-observation
-    SCRIPT build-combine-observation.sh
-    STAMP_NAME combine-observation
-    COMMENT "Staging Combine + Observation Swift frameworks"
-    DEPENDS eden-swift-foundation-overlay
 )
 eden_add_script_target(eden-attributegraph
     SCRIPT build-attributegraph.sh

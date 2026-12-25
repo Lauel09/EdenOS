@@ -929,19 +929,23 @@ add_custom_command(
 add_custom_target(eden-coretransferable DEPENDS "${_ct_fw}")
 
 set(_swift_core_dylib "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib")
+set(_swift_concurrency_dylib "${EDEN_SYSROOT}/usr/lib/swift/libswift_Concurrency.dylib")
+set(_swift_onone_dylib "${EDEN_SYSROOT}/usr/lib/swift/libswiftSwiftOnoneSupport.dylib")
 add_custom_command(
-    OUTPUT "${_swift_core_dylib}"
+    OUTPUT "${_swift_core_dylib}" "${_swift_concurrency_dylib}" "${_swift_onone_dylib}"
     COMMAND ${CMAKE_COMMAND} -E env
         "BUILD_ROOT=${EDEN_BUILD_DIR}"
         "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
         sh "${CMAKE_SOURCE_DIR}/tools/build-swift-core.sh" --arch "${_eden_app_arch}"
     DEPENDS
         "${CMAKE_SOURCE_DIR}/tools/build-swift-core.sh"
+        "${CMAKE_SOURCE_DIR}/tools/patches/swift-6.2-eden.patch"
         "${CMAKE_SOURCE_DIR}/tools/lib/prebuilt-cache.sh"
+        eden-libraries
     USES_TERMINAL
-    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Staging libswiftCore.dylib (prebuilt-cache / source)"
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Staging Swift runtime (core + Concurrency + SwiftOnoneSupport)"
 )
-add_custom_target(eden-swift-core DEPENDS "${_swift_core_dylib}")
+add_custom_target(eden-swift-core DEPENDS "${_swift_core_dylib}" "${_swift_concurrency_dylib}" "${_swift_onone_dylib}")
 
 set(_swift_sp_dylib "${EDEN_SYSROOT}/usr/lib/swift/libswift_StringProcessing.dylib")
 set(_swift_sp_deps
@@ -954,10 +958,108 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E env
         "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
         sh "${CMAKE_SOURCE_DIR}/tools/build-swift-string-processing.sh" --arch "${_eden_app_arch}"
-    DEPENDS ${_swift_sp_deps}
+    DEPENDS ${_swift_sp_deps} eden-swift-core eden-libraries
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging libswift_StringProcessing.dylib"
 )
 add_custom_target(eden-swift-stringprocessing DEPENDS "${_swift_sp_dylib}")
+
+# Clean-graph Swift overlays: base Darwin overlays -> Combine module ->
+# Foundation payload/initial link -> Combine/Observation dylibs + Foundation
+# final relink.  Each stage has an explicit dependency edge so a cold sysroot
+# produces the complete Swift runtime without restoring warm artifacts.
+if(EDEN_TARGET_ARCH STREQUAL "arm64")
+    set(_eden_swift_arch "arm64")
+else()
+    set(_eden_swift_arch "amd64")
+endif()
+
+function(eden_add_swift_script_target TARGET_NAME)
+    cmake_parse_arguments(SW "" "SCRIPT;STAMP_NAME;COMMENT" "EXTRA_ARGS;DEPENDS" ${ARGN})
+    set(_stamp "${EDEN_STAMP_DIR}/${SW_STAMP_NAME}.stamp")
+    add_custom_command(
+        OUTPUT "${_stamp}"
+        COMMAND ${CMAKE_COMMAND} -E env
+            "BUILD_ROOT=${EDEN_BUILD_DIR}"
+            "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+            "EDEN_SDKROOT=${EDEN_SDKROOT}"
+            "EDEN_SYSROOT=${EDEN_SYSROOT}"
+            sh "${CMAKE_SOURCE_DIR}/tools/${SW_SCRIPT}" --arch "${_eden_swift_arch}" ${SW_EXTRA_ARGS}
+        COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
+        DEPENDS
+            "${CMAKE_SOURCE_DIR}/tools/${SW_SCRIPT}"
+            "${CMAKE_SOURCE_DIR}/tools/lib/toolchain-env.sh"
+            ${SW_DEPENDS}
+        USES_TERMINAL
+        COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] ${SW_COMMENT}"
+    )
+    add_custom_target(${TARGET_NAME} DEPENDS "${_stamp}")
+endfunction()
+
+eden_add_swift_script_target(eden-swift-base-overlays
+    SCRIPT build-swift-overlays.sh
+    STAMP_NAME swift-base-overlays
+    EXTRA_ARGS --base-only
+    COMMENT "Staging base Swift Darwin overlays"
+    DEPENDS
+        eden-swift-core
+        eden-frameworks
+        "${CMAKE_SOURCE_DIR}/Libraries/SwiftOverlays/Compatibility/compatibility_stub.c"
+)
+eden_add_swift_script_target(eden-combine-module
+    SCRIPT build-combine-observation.sh
+    STAMP_NAME combine-module
+    EXTRA_ARGS --module-only
+    COMMENT "Staging Combine Swift module"
+    DEPENDS eden-swift-base-overlays eden-swift-stringprocessing eden-frameworks
+)
+eden_add_swift_script_target(eden-swift-foundation-overlay
+    SCRIPT build-swift-foundation-overlay.sh
+    STAMP_NAME swift-foundation-overlay
+    COMMENT "Staging Swift Foundation overlay"
+    DEPENDS eden-swift-base-overlays eden-swift-stringprocessing eden-combine-module Foundation
+)
+eden_add_swift_script_target(eden-combine-observation
+    SCRIPT build-combine-observation.sh
+    STAMP_NAME combine-observation
+    COMMENT "Staging Combine + Observation + relinked Foundation"
+    DEPENDS eden-swift-foundation-overlay eden-combine-module
+)
+
+# ncurses 5.4 compatibility library (clean-graph build, after BSD ncurses 6).
+set(_ncurses54_dylib "${EDEN_SYSROOT}/usr/lib/libncurses.5.4.dylib")
+add_custom_command(
+    OUTPUT "${_ncurses54_dylib}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "CXX=${EDEN_WRAP_DIR}/cxx"
+        "TARGET_CLANG=${EDEN_WRAP_DIR}/cc"
+        ${EDEN_BMAKE}
+        -C "${CMAKE_SOURCE_DIR}"
+        "-j${EDEN_JOBS}"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${EDEN_SDKROOT}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "HOST_CC=${EDEN_HOST_CC}"
+        "HOST_CXX=${EDEN_HOST_CXX}"
+        "CC_FOR_BUILD=${EDEN_HOST_CC}"
+        "BUILD_CC=${EDEN_HOST_CC}"
+        "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
+        "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
+        "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"
+        "LLVM_VERSION=${EDEN_LLVM_VERSION}"
+        "SKIP_STAGE_DEPS=1"
+        ncurses54
+    DEPENDS
+        eden-bsd
+        "${CMAKE_SOURCE_DIR}/BSD/lib/ncurses/Makefile"
+        "${CMAKE_SOURCE_DIR}/BSD/lib/ncurses/ncurses60_aliases.list"
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging libncurses.5.4.dylib"
+)
+add_custom_target(eden-ncurses54 DEPENDS "${_ncurses54_dylib}")
 
 # Include out-of-tree Swift frameworks in eden-world-extras only when their
 # staged Swift runtime / OpenSSL / SwiftUI prerequisites exist in the sysroot
@@ -1006,11 +1108,8 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers")
     list(APPEND _eden_swift_extras eden-coretransferable)
 endif()
-if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
-   AND EXISTS "${EDEN_SYSROOT}/usr/lib/libicucore.A.dylib"
-   AND EXISTS "${EDEN_SYSROOT}/usr/include/unicode/uregex.h")
-    list(APPEND _eden_swift_extras eden-swift-stringprocessing)
-endif()
+# eden-swift-stringprocessing is part of the core Swift runtime graph above
+# and is always built by eden-world-extras now (clean configure included).
 
 # Dual-arch ReportCrash daemon + com.apple.ReportCrash Mach service LaunchDaemon
 set(_reportcrash_bin "${EDEN_SYSROOT}/System/Library/CoreServices/ReportCrash")
@@ -1059,7 +1158,11 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
-    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-swift-core eden-login
+    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-login
+    eden-swift-core eden-swift-stringprocessing
+    eden-swift-base-overlays eden-combine-module
+    eden-swift-foundation-overlay eden-combine-observation
+    eden-ncurses54
     ${_eden_swift_extras}
     eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
     eden-dock eden-systemuiserver ${_eden_reportcrash_extras}

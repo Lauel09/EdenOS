@@ -321,6 +321,10 @@ SUBDIR ?= ${TOP_SUBDIR}
 version:
 	${MAKE} -C ${.CURDIR}/SystemLibrary SystemVersion.plist
 
+# ncurses 5.4 ABI library required by Foundation-link/Binary compatibility.
+ncurses54:
+	${MAKE} -C ${.CURDIR}/BSD/lib/ncurses ncurses54
+
 .if !defined(SKIP_STAGE_DEPS)
 _DEP_LIBRARIES = Libraries
 _DEP_FRAMEWORKS = Frameworks
