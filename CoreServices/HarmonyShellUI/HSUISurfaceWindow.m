@@ -41,7 +41,24 @@ struct HSUISurfaceWindow {
     int32_t widthPx;
     int32_t heightPx;
     size_t bytesPerRow;
+    size_t surfaceAllocBytes;
 
+    /* Staged resized surface drawn before attaching so no blank frame shows. */
+    void *pendingSurface;
+    double pendingOriginXPt;
+    double pendingOriginYPt;
+    double pendingWidthPt;
+    double pendingHeightPt;
+    double pendingBackingScale;
+    int32_t pendingOriginXPx;
+    int32_t pendingOriginYPx;
+    int32_t pendingWidthPx;
+    int32_t pendingHeightPx;
+    size_t pendingBytesPerRow;
+    size_t pendingSurfaceAllocBytes;
+    bool pendingResize;
+
+    bool drawing;
     bool opaque;
     bool allowBackdropBlur;
     bool visible;
@@ -268,6 +285,14 @@ static void hsui_sls_unlock_surface(void *ctx, void *surfaceHandle) {
     }
 }
 
+static size_t hsui_sls_get_surface_alloc_size(void *ctx, void *surfaceHandle) {
+    (void)ctx;
+    if (!surfaceHandle) {
+        return 0;
+    }
+    return IOSurfaceGetAllocSize((IOSurfaceRef)surfaceHandle);
+}
+
 static HSUISurfaceWindowOps hsui_default_ops(void) {
     HSUISurfaceWindowOps ops;
     memset(&ops, 0, sizeof(ops));
@@ -284,6 +309,7 @@ static HSUISurfaceWindowOps hsui_default_ops(void) {
     ops.releaseSurface = hsui_sls_release_surface;
     ops.lockSurface = hsui_sls_lock_surface;
     ops.unlockSurface = hsui_sls_unlock_surface;
+    ops.getSurfaceAllocSize = hsui_sls_get_surface_alloc_size;
     return ops;
 }
 
@@ -372,6 +398,40 @@ static int32_t hsui_dim_px(double pt, double scale) {
     return (px > 0) ? px : 1;
 }
 
+static size_t hsui_surface_alloc_size(const HSUISurfaceWindowOps *ops, void *surf, size_t bpr,
+                                      int32_t hPx) {
+    if (!ops || !surf || hPx <= 0) {
+        return 0;
+    }
+    if (ops->getSurfaceAllocSize) {
+        return ops->getSurfaceAllocSize(ops->ctx, surf);
+    }
+    size_t heightSz = (size_t)hPx;
+    if (bpr > SIZE_MAX / heightSz) {
+        return 0;
+    }
+    return bpr * heightSz;
+}
+
+static bool hsui_validate_surface_geometry(int32_t wPx, int32_t hPx, size_t bpr, size_t allocBytes,
+                                           size_t *outTotalBytes) {
+    if (wPx <= 0 || hPx <= 0 || bpr < (size_t)wPx * 4u) {
+        return false;
+    }
+    size_t heightSz = (size_t)hPx;
+    if (bpr > SIZE_MAX / heightSz) {
+        return false;
+    }
+    size_t totalBytes = bpr * heightSz;
+    if (allocBytes < totalBytes) {
+        return false;
+    }
+    if (outTotalBytes) {
+        *outTotalBytes = totalBytes;
+    }
+    return true;
+}
+
 /* ==========================================================================
  * Public API
  * ========================================================================== */
@@ -440,11 +500,14 @@ HSUISurfaceWindow *HSUISurfaceWindowCreateWithOps(const HSUISurfaceWindowDesc *d
 
     void *surf = NULL;
     size_t bpr = 0;
-    if (!win->ops.createSurface(win->ops.ctx, wPx, hPx, &surf, &bpr) || !surf ||
-        bpr < (size_t)wPx * 4u) {
-        if (surf) {
-            win->ops.releaseSurface(win->ops.ctx, surf);
-        }
+    if (!win->ops.createSurface(win->ops.ctx, wPx, hPx, &surf, &bpr) || !surf) {
+        win->ops.releaseWindow(win->ops.ctx, win->wid);
+        free(win);
+        return NULL;
+    }
+    size_t allocBytes = hsui_surface_alloc_size(&win->ops, surf, bpr, hPx);
+    if (!hsui_validate_surface_geometry(wPx, hPx, bpr, allocBytes, NULL)) {
+        win->ops.releaseSurface(win->ops.ctx, surf);
         win->ops.releaseWindow(win->ops.ctx, win->wid);
         free(win);
         return NULL;
@@ -459,6 +522,7 @@ HSUISurfaceWindow *HSUISurfaceWindowCreateWithOps(const HSUISurfaceWindowDesc *d
 
     win->surface = surf;
     win->bytesPerRow = bpr;
+    win->surfaceAllocBytes = allocBytes;
     hsui_apply_material_locked(win);
     return win;
 }
@@ -470,9 +534,12 @@ void HSUISurfaceWindowDestroy(HSUISurfaceWindow *win) {
     os_unfair_lock_lock(&win->lock);
     uint32_t wid = win->wid;
     void *surf = win->surface;
+    void *pendingSurf = win->pendingSurface;
     uint8_t *backPixels = win->backBuffer.pixels;
     win->wid = 0;
     win->surface = NULL;
+    win->pendingSurface = NULL;
+    win->pendingResize = false;
     win->backBuffer.pixels = NULL;
     win->backBuffer.capacity = 0;
     win->visible = false;
@@ -481,6 +548,9 @@ void HSUISurfaceWindowDestroy(HSUISurfaceWindow *win) {
 
     if (wid != 0 && ops.releaseWindow) {
         ops.releaseWindow(ops.ctx, wid);
+    }
+    if (pendingSurf && ops.releaseSurface) {
+        ops.releaseSurface(ops.ctx, pendingSurf);
     }
     if (surf && ops.releaseSurface) {
         ops.releaseSurface(ops.ctx, surf);
@@ -503,7 +573,7 @@ bool HSUISurfaceWindowSetFrame(HSUISurfaceWindow *win, double originXPt, double 
     int32_t hPx = hsui_dim_px(heightPt, scale);
 
     os_unfair_lock_lock(&win->lock);
-    if (win->wid == 0) {
+    if (win->wid == 0 || win->drawing) {
         os_unfair_lock_unlock(&win->lock);
         return false;
     }
@@ -512,33 +582,57 @@ bool HSUISurfaceWindowSetFrame(HSUISurfaceWindow *win, double originXPt, double 
     bool scaleChanged = (fabs(scale - win->backingScale) > 1e-6);
 
     if (sizePxChanged) {
+        /*
+         * Allocate the resized surface now, but do NOT attach it or change the
+         * window shape yet. HSUISurfaceWindowDraw() renders the new content into
+         * pendingSurface first, then commits surface + shape atomically (with
+         * rollback to win->surface on failure), preventing both blank frames
+         * and surface/dimension mismatches.
+         */
         void *newSurf = NULL;
         size_t newBpr = 0;
-        if (!win->ops.createSurface(win->ops.ctx, wPx, hPx, &newSurf, &newBpr) || !newSurf ||
-            newBpr < (size_t)wPx * 4u) {
-            if (newSurf) {
-                win->ops.releaseSurface(win->ops.ctx, newSurf);
-            }
+        if (!win->ops.createSurface(win->ops.ctx, wPx, hPx, &newSurf, &newBpr) || !newSurf) {
             os_unfair_lock_unlock(&win->lock);
             return false;
         }
-        if (!win->ops.setWindowSurface(win->ops.ctx, win->wid, newSurf)) {
+        size_t newAlloc = hsui_surface_alloc_size(&win->ops, newSurf, newBpr, hPx);
+        if (!hsui_validate_surface_geometry(wPx, hPx, newBpr, newAlloc, NULL)) {
             win->ops.releaseSurface(win->ops.ctx, newSurf);
             os_unfair_lock_unlock(&win->lock);
             return false;
         }
-        void *oldSurf = win->surface;
-        win->surface = newSurf;
-        win->bytesPerRow = newBpr;
-        if (oldSurf) {
-            win->ops.releaseSurface(win->ops.ctx, oldSurf);
+
+        if (win->pendingSurface) {
+            win->ops.releaseSurface(win->ops.ctx, win->pendingSurface);
         }
+        win->pendingSurface = newSurf;
+        win->pendingOriginXPt = originXPt;
+        win->pendingOriginYPt = originYPt;
+        win->pendingWidthPt = widthPt;
+        win->pendingHeightPt = heightPt;
+        win->pendingBackingScale = scale;
+        win->pendingOriginXPx = xPx;
+        win->pendingOriginYPx = yPx;
+        win->pendingWidthPx = wPx;
+        win->pendingHeightPx = hPx;
+        win->pendingBytesPerRow = newBpr;
+        win->pendingSurfaceAllocBytes = newAlloc;
+        win->pendingResize = true;
+        os_unfair_lock_unlock(&win->lock);
+        return true;
     }
 
+    /* Pixel size matches committed surface: discard any superseded staged resize. */
     if (!win->ops.setWindowShape(win->ops.ctx, win->wid, xPx, yPx, wPx, hPx)) {
         os_unfair_lock_unlock(&win->lock);
         return false;
     }
+
+    if (win->pendingSurface) {
+        win->ops.releaseSurface(win->ops.ctx, win->pendingSurface);
+        win->pendingSurface = NULL;
+    }
+    win->pendingResize = false;
 
     win->originXPt = originXPt;
     win->originYPt = originYPt;
@@ -620,18 +714,30 @@ bool HSUISurfaceWindowDraw(HSUISurfaceWindow *win, HSUISurfaceWindowDrawFn drawF
     }
 
     os_unfair_lock_lock(&win->lock);
-    if (win->wid == 0 || !win->surface || win->widthPx <= 0 || win->heightPx <= 0 ||
-        win->bytesPerRow < (size_t)win->widthPx * 4u) {
+    if (win->wid == 0 || win->drawing) {
         os_unfair_lock_unlock(&win->lock);
         return false;
     }
 
-    size_t heightSz = (size_t)win->heightPx;
-    if (win->bytesPerRow > SIZE_MAX / heightSz) {
+    bool usePending = (win->pendingResize && win->pendingSurface != NULL);
+    void *targetSurf = usePending ? win->pendingSurface : win->surface;
+    int32_t targetW = usePending ? win->pendingWidthPx : win->widthPx;
+    int32_t targetH = usePending ? win->pendingHeightPx : win->heightPx;
+    size_t targetBpr = usePending ? win->pendingBytesPerRow : win->bytesPerRow;
+    size_t cachedAlloc = usePending ? win->pendingSurfaceAllocBytes : win->surfaceAllocBytes;
+    double targetScale = usePending ? win->pendingBackingScale : win->backingScale;
+
+    size_t realAlloc = win->ops.getSurfaceAllocSize
+                           ? win->ops.getSurfaceAllocSize(win->ops.ctx, targetSurf)
+                           : cachedAlloc;
+    size_t totalBytes = 0;
+    if (!targetSurf ||
+        !hsui_validate_surface_geometry(targetW, targetH, targetBpr, realAlloc, &totalBytes)) {
+        fprintf(stderr, "HarmonyShellUI: surface size mismatch (%dx%d bpr=%zu alloc=%zu)\n",
+                targetW, targetH, targetBpr, realAlloc);
         os_unfair_lock_unlock(&win->lock);
         return false;
     }
-    size_t totalBytes = win->bytesPerRow * heightSz;
 
     /* Step 1: Allocate/clear private back buffer with IOSurface UNLOCKED. */
     uint8_t *backPixels = win->ops.beginBackBuffer
@@ -640,32 +746,107 @@ bool HSUISurfaceWindowDraw(HSUISurfaceWindow *win, HSUISurfaceWindowDrawFn drawF
     if (!backPixels) {
         fprintf(stderr,
                 "HarmonyShellUI: eden_back_buffer_begin failed for %dx%d (bpr=%zu, bytes=%zu)\n",
-                win->widthPx, win->heightPx, win->bytesPerRow, totalBytes);
+                targetW, targetH, targetBpr, totalBytes);
         os_unfair_lock_unlock(&win->lock);
         return false;
     }
+
+    HSUICanvas canvas;
+    if (!HSUICanvasInit(&canvas, backPixels, targetW, targetH, targetBpr, targetScale)) {
+        os_unfair_lock_unlock(&win->lock);
+        return false;
+    }
+
+    /* Release state lock during drawFn so read-only accessors never deadlock. */
+    win->drawing = true;
+    os_unfair_lock_unlock(&win->lock);
 
     /* Step 2: Render into private back buffer using the surface's real bytesPerRow
      * while the IOSurface remains completely UNLOCKED. */
-    HSUICanvas canvas;
-    if (!HSUICanvasInit(&canvas, backPixels, win->widthPx, win->heightPx, win->bytesPerRow,
-                        win->backingScale)) {
+    drawFn(&canvas, userCtx);
+
+    /* Step 3: Re-acquire lock, re-validate real surface allocation, lock IOSurface
+     * ONLY for the single eden_back_buffer_end() publish copy, then unlock it. */
+    os_unfair_lock_lock(&win->lock);
+    if (win->wid == 0) {
+        win->drawing = false;
         os_unfair_lock_unlock(&win->lock);
         return false;
     }
-    drawFn(&canvas, userCtx);
 
-    /* Step 3: Lock the IOSurface ONLY for the single eden_back_buffer_end() publish copy. */
-    void *surfaceBase = win->ops.lockSurface(win->ops.ctx, win->surface);
+    size_t copyAlloc = win->ops.getSurfaceAllocSize
+                           ? win->ops.getSurfaceAllocSize(win->ops.ctx, targetSurf)
+                           : cachedAlloc;
+    if (copyAlloc < totalBytes) {
+        fprintf(stderr, "HarmonyShellUI: refusing copy of %zu bytes into surface of %zu bytes\n",
+                totalBytes, copyAlloc);
+        win->drawing = false;
+        os_unfair_lock_unlock(&win->lock);
+        return false;
+    }
+
+    void *surfaceBase = win->ops.lockSurface(win->ops.ctx, targetSurf);
     if (!surfaceBase) {
+        win->drawing = false;
         os_unfair_lock_unlock(&win->lock);
         return false;
     }
     eden_back_buffer_end(&win->backBuffer, surfaceBase, totalBytes);
-    win->ops.unlockSurface(win->ops.ctx, win->surface);
+    win->ops.unlockSurface(win->ops.ctx, targetSurf);
 
-    /* Step 4: Flush window to compositor. */
-    bool flushed = win->ops.flushWindow(win->ops.ctx, win->wid, win->widthPx, win->heightPx);
+    /* Step 4: If this draw populated a staged resized surface, attach it and
+     * update window shape atomically (rolling back to win->surface on failure). */
+    if (usePending) {
+        void *oldSurf = win->surface;
+        if (!win->ops.setWindowSurface(win->ops.ctx, win->wid, targetSurf)) {
+            win->ops.releaseSurface(win->ops.ctx, targetSurf);
+            win->pendingSurface = NULL;
+            win->pendingResize = false;
+            win->drawing = false;
+            os_unfair_lock_unlock(&win->lock);
+            return false;
+        }
+        if (!win->ops.setWindowShape(win->ops.ctx, win->wid, win->pendingOriginXPx,
+                                     win->pendingOriginYPx, targetW, targetH)) {
+            /* Roll back to the previous attached surface so size & surface never diverge. */
+            if (oldSurf) {
+                (void)win->ops.setWindowSurface(win->ops.ctx, win->wid, oldSurf);
+            }
+            win->ops.releaseSurface(win->ops.ctx, targetSurf);
+            win->pendingSurface = NULL;
+            win->pendingResize = false;
+            win->drawing = false;
+            os_unfair_lock_unlock(&win->lock);
+            return false;
+        }
+
+        bool scaleChanged = (fabs(win->pendingBackingScale - win->backingScale) > 1e-6);
+        win->surface = targetSurf;
+        win->originXPt = win->pendingOriginXPt;
+        win->originYPt = win->pendingOriginYPt;
+        win->widthPt = win->pendingWidthPt;
+        win->heightPt = win->pendingHeightPt;
+        win->backingScale = win->pendingBackingScale;
+        win->originXPx = win->pendingOriginXPx;
+        win->originYPx = win->pendingOriginYPx;
+        win->widthPx = targetW;
+        win->heightPx = targetH;
+        win->bytesPerRow = targetBpr;
+        win->surfaceAllocBytes = copyAlloc;
+        win->pendingSurface = NULL;
+        win->pendingResize = false;
+
+        if (scaleChanged) {
+            hsui_apply_material_locked(win);
+        }
+        if (oldSurf) {
+            win->ops.releaseSurface(win->ops.ctx, oldSurf);
+        }
+    }
+
+    /* Step 5: Flush window to compositor. */
+    bool flushed = win->ops.flushWindow(win->ops.ctx, win->wid, targetW, targetH);
+    win->drawing = false;
     os_unfair_lock_unlock(&win->lock);
     return flushed;
 }
@@ -687,7 +868,7 @@ int32_t HSUISurfaceWindowGetWidthPx(const HSUISurfaceWindow *win) {
     }
     HSUISurfaceWindow *w = (HSUISurfaceWindow *)win;
     os_unfair_lock_lock(&w->lock);
-    int32_t v = w->widthPx;
+    int32_t v = w->pendingResize ? w->pendingWidthPx : w->widthPx;
     os_unfair_lock_unlock(&w->lock);
     return v;
 }
@@ -698,7 +879,7 @@ int32_t HSUISurfaceWindowGetHeightPx(const HSUISurfaceWindow *win) {
     }
     HSUISurfaceWindow *w = (HSUISurfaceWindow *)win;
     os_unfair_lock_lock(&w->lock);
-    int32_t v = w->heightPx;
+    int32_t v = w->pendingResize ? w->pendingHeightPx : w->heightPx;
     os_unfair_lock_unlock(&w->lock);
     return v;
 }
@@ -709,7 +890,7 @@ size_t HSUISurfaceWindowGetBytesPerRow(const HSUISurfaceWindow *win) {
     }
     HSUISurfaceWindow *w = (HSUISurfaceWindow *)win;
     os_unfair_lock_lock(&w->lock);
-    size_t v = w->bytesPerRow;
+    size_t v = w->pendingResize ? w->pendingBytesPerRow : w->bytesPerRow;
     os_unfair_lock_unlock(&w->lock);
     return v;
 }
@@ -720,7 +901,7 @@ double HSUISurfaceWindowGetBackingScale(const HSUISurfaceWindow *win) {
     }
     HSUISurfaceWindow *w = (HSUISurfaceWindow *)win;
     os_unfair_lock_lock(&w->lock);
-    double v = w->backingScale;
+    double v = w->pendingResize ? w->pendingBackingScale : w->backingScale;
     os_unfair_lock_unlock(&w->lock);
     return v;
 }
@@ -754,10 +935,10 @@ HarmonyRectPt HSUISurfaceWindowGetFramePt(const HSUISurfaceWindow *win) {
     }
     HSUISurfaceWindow *w = (HSUISurfaceWindow *)win;
     os_unfair_lock_lock(&w->lock);
-    r.x = w->originXPt;
-    r.y = w->originYPt;
-    r.width = w->widthPt;
-    r.height = w->heightPt;
+    r.x = w->pendingResize ? w->pendingOriginXPt : w->originXPt;
+    r.y = w->pendingResize ? w->pendingOriginYPt : w->originYPt;
+    r.width = w->pendingResize ? w->pendingWidthPt : w->widthPt;
+    r.height = w->pendingResize ? w->pendingHeightPt : w->heightPt;
     os_unfair_lock_unlock(&w->lock);
     return r;
 }

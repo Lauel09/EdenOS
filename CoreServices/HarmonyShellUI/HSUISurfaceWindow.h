@@ -64,15 +64,22 @@ typedef struct HSUISurfaceWindowOps {
     void (*releaseSurface)(void *ctx, void *surfaceHandle);
     void *(*lockSurface)(void *ctx, void *surfaceHandle);
     void (*unlockSurface)(void *ctx, void *surfaceHandle);
+    /* Optional: return real allocated byte size of surfaceHandle (defaults to
+     * IOSurfaceGetAllocSize() in production, or bytesPerRow * heightPx if NULL). */
+    size_t (*getSurfaceAllocSize)(void *ctx, void *surfaceHandle);
     /* Optional: override eden_back_buffer_begin() (NULL uses default eden_back_buffer_begin). */
     uint8_t *(*beginBackBuffer)(void *ctx, eden_back_buffer_t *backBuffer, size_t size);
 } HSUISurfaceWindowOps;
 
 /*
  * Draw callback invoked by HSUISurfaceWindowDraw().
- * Runs synchronously with the IOSurface UNLOCKED while drawing into the private
- * eden_back_buffer_t. The IOSurface is locked only afterwards for the single
- * eden_back_buffer_end() publish copy.
+ * Runs synchronously with the IOSurface UNLOCKED and with the window state lock
+ * NOT held while drawing into the private eden_back_buffer_t. Read-only
+ * HSUISurfaceWindowGet* accessors are safe inside drawFn, but mutating calls
+ * (HSUISurfaceWindowSetFrame, HSUISurfaceWindowDraw, HSUISurfaceWindowDestroy)
+ * MUST NOT be called from inside drawFn (reentrant SetFrame/Draw return false).
+ * The IOSurface is locked only afterwards for the single eden_back_buffer_end()
+ * publish copy.
  */
 typedef void (*HSUISurfaceWindowDrawFn)(HSUICanvas *canvas, void *userCtx);
 
@@ -88,9 +95,12 @@ void HSUISurfaceWindowDestroy(HSUISurfaceWindow *win);
 
 /*
  * Update logical frame (in points) and/or backing scale ([1.0, 4.0]).
- * Automatically reallocates and reattaches the IOSurface whenever the backing
- * pixel dimensions change, querying the surface's real bytes-per-row.
- * On surface allocation failure, preserves the previous surface and returns false.
+ * When pixel dimensions change, allocates the new IOSurface (querying its real
+ * bytes-per-row and allocation size) and stages it without attaching it yet;
+ * the next HSUISurfaceWindowDraw() renders into the new surface first and then
+ * commits surface + shape atomically (avoiding blank frames and rolling back to
+ * the previous surface if setWindowShape fails).
+ * On surface allocation or move failure, preserves previous state and returns false.
  */
 bool HSUISurfaceWindowSetFrame(HSUISurfaceWindow *win, double originXPt, double originYPt,
                                double widthPt, double heightPt, double backingScale);

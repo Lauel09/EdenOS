@@ -58,9 +58,13 @@ typedef struct MockBackend {
     int32_t lastShadowOffsetYPx;
 
     size_t extraRowPaddingBytes;
+    size_t overrideAllocBytes;
     bool failCreateSurface;
+    bool failSetWindowShape;
     bool failBeginBackBuffer;
     bool failLockSurface;
+    bool verifyDrawnOnAttach;
+    bool sawBlankSurfaceOnAttach;
 
     FakeSurface *attachedSurface;
     bool sawLockedDuringDraw;
@@ -91,6 +95,9 @@ static bool mock_set_window_shape(void *ctx, uint32_t wid, int32_t xPx, int32_t 
                                   int32_t hPx) {
     MockBackend *m = (MockBackend *)ctx;
     assert(wid == m->activeWid);
+    if (m->failSetWindowShape) {
+        return false;
+    }
     m->lastX = xPx;
     m->lastY = yPx;
     m->lastW = wPx;
@@ -115,8 +122,14 @@ static bool mock_order_window(void *ctx, uint32_t wid, bool visible) {
 static bool mock_set_window_surface(void *ctx, uint32_t wid, void *surfaceHandle) {
     MockBackend *m = (MockBackend *)ctx;
     assert(wid == m->activeWid);
+    FakeSurface *s = (FakeSurface *)surfaceHandle;
+    if (m->verifyDrawnOnAttach && s != NULL) {
+        if (s->unlockCount == 0 || (s->pixels && s->pixels[0] == 0xCC)) {
+            m->sawBlankSurfaceOnAttach = true;
+        }
+    }
     m->setSurfaceCalls++;
-    m->attachedSurface = (FakeSurface *)surfaceHandle;
+    m->attachedSurface = s;
     return true;
 }
 
@@ -212,6 +225,16 @@ static void mock_unlock_surface(void *ctx, void *surfaceHandle) {
     s->unlockCount++;
 }
 
+static size_t mock_get_surface_alloc_size(void *ctx, void *surfaceHandle) {
+    MockBackend *m = (MockBackend *)ctx;
+    FakeSurface *s = (FakeSurface *)surfaceHandle;
+    assert(s != NULL);
+    if (m->overrideAllocBytes > 0) {
+        return m->overrideAllocBytes;
+    }
+    return s->bytesPerRow * (size_t)s->heightPx;
+}
+
 static uint8_t *mock_begin_back_buffer(void *ctx, eden_back_buffer_t *backBuffer, size_t size) {
     MockBackend *m = (MockBackend *)ctx;
     /* Surface MUST be unlocked when eden_back_buffer_begin() runs. */
@@ -241,6 +264,7 @@ static HSUISurfaceWindowOps make_ops(MockBackend *m) {
     ops.releaseSurface = mock_release_surface;
     ops.lockSurface = mock_lock_surface;
     ops.unlockSurface = mock_unlock_surface;
+    ops.getSurfaceAllocSize = mock_get_surface_alloc_size;
     ops.beginBackBuffer = mock_begin_back_buffer;
     return ops;
 }
@@ -373,6 +397,11 @@ static void test_null_back_buffer_and_lock_failure(void) {
     HSUISurfaceWindowDestroy(win);
 }
 
+static void draw_solid_fn(HSUICanvas *canvas, void *userCtx) {
+    HSUIColor *c = (HSUIColor *)userCtx;
+    HSUICanvasFillRectPx(canvas, 0, 0, canvas->widthPx, canvas->heightPx, *c);
+}
+
 static void test_continuous_scale_auto_resize_and_theme(void) {
     MockBackend m;
     memset(&m, 0, sizeof(m));
@@ -400,12 +429,18 @@ static void test_continuous_scale_auto_resize_and_theme(void) {
     assert(m.createSurfaceCalls == 1);
     assert(m.lastX == 80 && m.lastY == 30);
 
-    /* Continuous scale 1.5x -> auto-resizes surface to 300x150 and updates corner radius. */
+    /* Continuous scale 1.5x -> stages 300x150 surface; Draw populates & attaches atomically. */
+    HSUIColor fill = HSUIColorFromRGBA8(0x40, 0x70, 0xA0, 0xFF);
+    FakeSurface *surf1x = m.attachedSurface;
     assert(HSUISurfaceWindowSetFrame(win, 80.0, 30.0, 200.0, 100.0, 1.5));
     assert(m.createSurfaceCalls == 2);
-    assert(m.releaseSurfaceCalls == 1);
+    assert(m.attachedSurface == surf1x); /* Old surface kept until Draw finishes */
+    assert(m.releaseSurfaceCalls == 0);
     assert(HSUISurfaceWindowGetWidthPx(win) == 300);
     assert(HSUISurfaceWindowGetHeightPx(win) == 150);
+    assert(HSUISurfaceWindowDraw(win, draw_solid_fn, &fill));
+    assert(m.releaseSurfaceCalls == 1);
+    assert(m.attachedSurface != surf1x);
     assert(fabsf(m.lastCornerPx - (float)(12.0 * 1.5)) < 1e-3f);
 
     /* Scale > 4.0 clamps to 4.0. */
@@ -413,6 +448,8 @@ static void test_continuous_scale_auto_resize_and_theme(void) {
     assert(fabs(HSUISurfaceWindowGetBackingScale(win) - 4.0) < 1e-6);
     assert(HSUISurfaceWindowGetWidthPx(win) == 400);
     assert(HSUISurfaceWindowGetHeightPx(win) == 200);
+    assert(HSUISurfaceWindowDraw(win, draw_solid_fn, &fill));
+    assert(m.attachedSurface->widthPx == 400 && m.attachedSurface->heightPx == 200);
 
     /* Failed surface reallocation preserves previous valid surface! */
     FakeSurface *prevSurf = m.attachedSurface;
@@ -449,10 +486,152 @@ static void test_continuous_scale_auto_resize_and_theme(void) {
     assert(m.releaseSurfaceCalls == m.createSurfaceCalls - 1); /* -1 for failed attempt */
 }
 
+static void test_set_frame_shape_failure_no_overflow(void) {
+    MockBackend m;
+    memset(&m, 0, sizeof(m));
+    HSUISurfaceWindowOps ops = make_ops(&m);
+
+    HSUISurfaceWindowDesc desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.surfaceKind = HM_SHELL_SURFACE_POPOVER;
+    desc.windowLevel = HM_WIN_LEVEL_POPUP_MENU;
+    desc.originXPt = 0.0;
+    desc.originYPt = 0.0;
+    desc.widthPt = 300.0;
+    desc.heightPt = 200.0;
+    desc.backingScale = 1.0;
+
+    HSUISurfaceWindow *win = HSUISurfaceWindowCreateWithOps(&desc, &ops);
+    assert(win != NULL);
+
+    HSUIColor blue = HSUIColorFromRGBA8(0x20, 0x80, 0xC0, 0xFF);
+    assert(HSUISurfaceWindowDraw(win, draw_solid_fn, &blue));
+
+    /* Fail setWindowShape while shrinking height 300x200 -> 300x66 (same bpr, smaller alloc!). */
+    m.failSetWindowShape = true;
+    bool setOk = HSUISurfaceWindowSetFrame(win, 0.0, 0.0, 300.0, 66.0, 1.0);
+    bool drawOk = HSUISurfaceWindowDraw(win, draw_solid_fn, &blue);
+    assert(!(setOk && drawOk));
+
+    /* Clear failure: subsequent Draw MUST NOT overflow and must keep valid surface/size parity. */
+    m.failSetWindowShape = false;
+    assert(HSUISurfaceWindowDraw(win, draw_solid_fn, &blue));
+    assert(HSUISurfaceWindowGetWidthPx(win) == m.attachedSurface->widthPx);
+    assert(HSUISurfaceWindowGetHeightPx(win) == m.attachedSurface->heightPx);
+    assert(HSUISurfaceWindowGetBytesPerRow(win) == m.attachedSurface->bytesPerRow);
+
+    HSUISurfaceWindowDestroy(win);
+}
+
+static void test_resize_draws_before_attach(void) {
+    MockBackend m;
+    memset(&m, 0, sizeof(m));
+    HSUISurfaceWindowOps ops = make_ops(&m);
+
+    HSUISurfaceWindowDesc desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.surfaceKind = HM_SHELL_SURFACE_POPOVER;
+    desc.windowLevel = HM_WIN_LEVEL_POPUP_MENU;
+    desc.originXPt = 10.0;
+    desc.originYPt = 20.0;
+    desc.widthPt = 200.0;
+    desc.heightPt = 100.0;
+    desc.backingScale = 1.0;
+
+    HSUISurfaceWindow *win = HSUISurfaceWindowCreateWithOps(&desc, &ops);
+    assert(win != NULL);
+
+    HSUIColor blue = HSUIColorFromRGBA8(0x20, 0x80, 0xC0, 0xFF);
+    assert(HSUISurfaceWindowDraw(win, draw_solid_fn, &blue));
+    FakeSurface *oldSurf = m.attachedSurface;
+
+    /* Enable blank-surface detector: no resized surface may be attached before being drawn! */
+    m.verifyDrawnOnAttach = true;
+    m.sawBlankSurfaceOnAttach = false;
+
+    assert(HSUISurfaceWindowSetFrame(win, 10.0, 20.0, 300.0, 150.0, 1.0));
+    assert(!m.sawBlankSurfaceOnAttach);
+    assert(m.attachedSurface == oldSurf);
+
+    HSUIColor green = HSUIColorFromRGBA8(0x10, 0xA0, 0x40, 0xFF);
+    assert(HSUISurfaceWindowDraw(win, draw_solid_fn, &green));
+    assert(!m.sawBlankSurfaceOnAttach);
+    assert(m.attachedSurface != oldSurf);
+    assert(m.attachedSurface->widthPx == 300 && m.attachedSurface->heightPx == 150);
+    assert(m.attachedSurface->pixels[0] == 0x40 && m.attachedSurface->pixels[1] == 0xA0 &&
+           m.attachedSurface->pixels[2] == 0x10 && m.attachedSurface->pixels[3] == 0xFF);
+
+    HSUISurfaceWindowDestroy(win);
+}
+
+typedef struct ReentrantProbe {
+    HSUISurfaceWindow *win;
+    double seenScale;
+    double seenCorner;
+    bool nestedDrawResult;
+    bool nestedSetFrameResult;
+} ReentrantProbe;
+
+static void draw_reentrant_probe_fn(HSUICanvas *canvas, void *userCtx) {
+    ReentrantProbe *p = (ReentrantProbe *)userCtx;
+    /* Read-only getters must NOT deadlock because the state lock is not held. */
+    p->seenScale = HSUISurfaceWindowGetBackingScale(p->win);
+    p->seenCorner = HSUISurfaceWindowGetCornerRadiusPt(p->win);
+    /* Reentrant mutating calls must be rejected cleanly without deadlock. */
+    p->nestedDrawResult = HSUISurfaceWindowDraw(p->win, draw_reentrant_probe_fn, p);
+    p->nestedSetFrameResult = HSUISurfaceWindowSetFrame(p->win, 0.0, 0.0, 50.0, 50.0, 1.0);
+    HSUICanvasFillRectPx(canvas, 0, 0, canvas->widthPx, canvas->heightPx,
+                         HSUIColorFromRGBA8(0x20, 0x30, 0x40, 0xFF));
+}
+
+static void test_undersized_surface_and_reentrant_draw(void) {
+    MockBackend m;
+    memset(&m, 0, sizeof(m));
+    HSUISurfaceWindowOps ops = make_ops(&m);
+
+    HSUISurfaceWindowDesc desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.surfaceKind = HM_SHELL_SURFACE_POPOVER;
+    desc.windowLevel = HM_WIN_LEVEL_POPUP_MENU;
+    desc.originXPt = 0.0;
+    desc.originYPt = 0.0;
+    desc.widthPt = 200.0;
+    desc.heightPt = 100.0;
+    desc.backingScale = 2.0;
+
+    HSUISurfaceWindow *win = HSUISurfaceWindowCreateWithOps(&desc, &ops);
+    assert(win != NULL);
+
+    /* Simulate a smaller real surface allocation than bpr * height -> Draw refuses safely. */
+    m.overrideAllocBytes = 1024;
+    HSUIColor red = HSUIColorFromRGBA8(0xFF, 0x00, 0x00, 0xFF);
+    assert(!HSUISurfaceWindowDraw(win, draw_solid_fn, &red));
+    assert(m.flushCalls == 0);
+    m.overrideAllocBytes = 0;
+
+    /* Read-only getters work inside drawFn; reentrant Draw/SetFrame return false cleanly. */
+    ReentrantProbe rp;
+    memset(&rp, 0, sizeof(rp));
+    rp.win = win;
+    rp.nestedDrawResult = true;
+    rp.nestedSetFrameResult = true;
+    assert(HSUISurfaceWindowDraw(win, draw_reentrant_probe_fn, &rp));
+    assert(fabs(rp.seenScale - 2.0) < 1e-6);
+    assert(rp.seenCorner > 0.0);
+    assert(!rp.nestedDrawResult);
+    assert(!rp.nestedSetFrameResult);
+
+    HSUISurfaceWindowDestroy(win);
+}
+
 int main(void) {
     test_unlocked_draw_and_real_bpr();
     test_null_back_buffer_and_lock_failure();
     test_continuous_scale_auto_resize_and_theme();
-    printf("PASS hsui_surface_window_test: unlocked-draw/real-bpr/null-begin/auto-resize ok\n");
+    test_set_frame_shape_failure_no_overflow();
+    test_resize_draws_before_attach();
+    test_undersized_surface_and_reentrant_draw();
+    printf("PASS hsui_surface_window_test: unlocked-draw/real-bpr/null-begin/auto-resize/bounds "
+           "ok\n");
     return 0;
 }
