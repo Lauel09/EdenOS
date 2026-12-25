@@ -83,7 +83,15 @@ if [ -n "$ADDED" ]; then
                         HEADER=$(git show ":$f" | head -n 12)
                         if ! printf '%s\n' "$HEADER" | grep -q 'SPDX-License-Identifier:'; then
                             fail "Missing SPDX-License-Identifier header in new Eden-original file: $f"
-                        elif printf '%s\n' "$HEADER" | grep -q 'SPDX-License-Identifier: MPL-2\.0'; then
+                        elif printf '%s\n' "$HEADER" | grep -qE 'SPDX-License-Identifier: (MPL-2\.0|GPL-3\.0-only)'; then
+                            case "$f" in
+                                CoreServices/Filer/*|Applications/Pulse/*|Applications/Beacon/*)
+                                    printf '%s\n' "$HEADER" | grep -q 'SPDX-License-Identifier: GPL-3\.0-only' ||
+                                        fail "New file in a GPL-3.0 application needs the header from CONTRIBUTING.md: $f" ;;
+                                *)
+                                    printf '%s\n' "$HEADER" | grep -q 'SPDX-License-Identifier: MPL-2\.0' ||
+                                        fail "Only the three applications in LICENSES.md use GPL-3.0; use MPL-2.0: $f" ;;
+                            esac
                             printf '%s\n' "$HEADER" | grep -qE 'Contributor name: *[^ ]' ||
                                 fail "Missing 'Contributor name:' in the header of new file: $f"
                             printf '%s\n' "$HEADER" | grep -qE 'Contributor email: *[^ @]+@[^ @]+' ||

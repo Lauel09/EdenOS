@@ -28,7 +28,8 @@ The short version:
 
 ## Contributor terms
 
-You keep the copyright in your work and license it under MPL-2.0. You also
+You keep the copyright in your work and license it under the license of the
+files you change, which is MPL-2.0 for most of EdenOS. You also
 allow the project to move it to another open-source license later, never to
 a closed one. Read [CONTRIBUTOR-TERMS.md](CONTRIBUTOR-TERMS.md), sign off
 every commit with `git commit -s`, and tick the box in the pull request.
@@ -52,6 +53,13 @@ email and the year you wrote the file:
 
 In shell and Python the same lines start with `#`, below the `#!` line
 if there is one. In Swift and Denim they start with `//`.
+
+In Atlas (`CoreServices/Filer`), Pulse and Beacon, the first line is replaced by these two:
+
+```c
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Additional permission: LICENSES/EdenOS-app-exception.txt
+```
 
 - The email is public. Use one you are happy to publish.
 - When you edit an existing file, leave its header as it is. Git history

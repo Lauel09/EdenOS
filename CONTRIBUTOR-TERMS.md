@@ -17,6 +17,9 @@ terms you like.
 
 - You license changes to EdenOS files, and new EdenOS files, to everyone
   under [MPL-2.0](LICENSES/MPL-2.0.txt).
+- For Atlas, Pulse and Beacon, you use
+  [GPL-3.0](LICENSES/GPL-3.0.txt) with the
+  [EdenOS app exception](LICENSES/EdenOS-app-exception.txt) instead.
 - You license changes to an imported component to everyone under the
   license of that component ([LICENSES.md](LICENSES.md)).
 
@@ -26,12 +29,14 @@ For the parts of your contribution that you hold the rights to, you give
 the maintainer a perpetual, worldwide, non-exclusive, royalty-free and
 irrevocable permission to also distribute them under any other license
 that is approved by the
-[Open Source Initiative](https://opensource.org/licenses).
+[Open Source Initiative](https://opensource.org/licenses), with or without
+additional permissions.
 
 This lets the project move to a stronger or more suitable open-source
 license without having to find every past contributor. It does not allow
 the maintainer to put your contribution under a closed license. Versions
-already published under MPL-2.0 stay available under MPL-2.0.
+already published under MPL-2.0 or GPL-3.0 stay available under that
+license.
 
 ## 4. Origin of your contribution
 
@@ -58,4 +63,4 @@ from an outside contributor is not merged without both.
 
 The sign-off is public. Use a name and an email you are happy to publish.
 
-Your contribution comes without warranty, as MPL-2.0 states.
+Your contribution comes without warranty, as MPL-2.0 and GPL-3.0 state.
