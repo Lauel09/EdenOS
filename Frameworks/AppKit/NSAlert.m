@@ -22,6 +22,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSAttributedString.h>
+#import <AppKit/NSParagraphStyle.h>
+#include <float.h>
+
+@interface _EdenAlertPanel : NSPanel
+@end
+
+@implementation _EdenAlertPanel
+-(BOOL)canBecomeKeyWindow { return YES; }
+-(BOOL)canBecomeMainWindow { return NO; }
+@end
 
 @implementation NSAlert
 
@@ -41,7 +51,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _showsSuppressionButton=NO;
    _helpAnchor=nil;
    _buttons=[NSMutableArray new];
-   _window=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,10,10) styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:NO];
+   _window=[[_EdenAlertPanel alloc] initWithContentRect:NSMakeRect(0,0,10,10) styleMask:NSBorderlessWindowMask backing:NSBackingStoreBuffered defer:NO];
    [_window setReleasedWhenClosed:NO];
    _suppressionButton=[[NSButton alloc] init];
  //  [_suppressionButton setButtonType:NSSwitchButton];
@@ -223,201 +233,199 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
+static CGFloat _edenAlertTextHeight(NSString *text, NSDictionary *attrs, CGFloat width) {
+   if (text == nil || [text length] == 0)
+      return 0.0;
+   NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
+   NSSize size = [drawer sizeOfString:text withAttributes:attrs
+                                inSize:NSMakeSize(width, 10000.0)];
+   return MAX(16.0, ceil(size.height));
+}
+
 -(void)layout {
-#define BOTTOM_MARGIN 16
-#define TOP_MARGIN 16
-#define LEFT_MARGIN 16
-#define RIGHT_MARGIN 16
+#define BOTTOM_MARGIN 16.0
+#define TOP_MARGIN 20.0
+#define LEFT_MARGIN 20.0
+#define RIGHT_MARGIN 20.0
+#define CONTENT_GAP 16.0
+#define TEXT_GAP 10.0
+#define BUTTON_HEIGHT 28.0
+#define BUTTON_GAP 8.0
+#define BUTTON_STACK_GAP 6.0
+#define ICON_SIZE 64.0
 
-// A NSTextField adds a small margin around the text.
-#define TEXTFIELD_MARGIN 2.
+   BOOL sheet = [self _isRunningAsSheet];
+   NSSize accessorySize = (_accessoryView != nil) ? [_accessoryView frame].size : NSZeroSize;
+   CGFloat width = MAX(260.0, accessorySize.width + 32.0);
+   CGFloat textWidth = width - LEFT_MARGIN - RIGHT_MARGIN;
+   CGFloat stackWidth = width - 32.0;
 
-#define INTERTEXT_GAP 8.
-#define BUTTON_MARGIN 8
-#define INTERBUTTON_GAP 6
-#define OTHER_GAP 20
-#define ICON_MAIN_GAP 20
-#define MAIN_BUTTON_GAP 20
+   NSMutableParagraphStyle *center = [[NSMutableParagraphStyle alloc] init];
+   [center setAlignment:NSCenterTextAlignment];
+   [center setLineBreakMode:NSLineBreakByWordWrapping];
+   NSDictionary *titleAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+       [NSFont boldSystemFontOfSize:13.0], NSFontAttributeName,
+       [NSColor controlTextColor], NSForegroundColorAttributeName,
+       center, NSParagraphStyleAttributeName, nil];
+   NSDictionary *infoAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+       [NSFont systemFontOfSize:13.0], NSFontAttributeName,
+       [NSColor controlTextColor], NSForegroundColorAttributeName,
+       center, NSParagraphStyleAttributeName, nil];
 
-   NSSize screenSize=[[NSScreen mainScreen] visibleFrame].size;
-   NSSize textSize=NSZeroSize;
-   NSStringDrawer *drawer=[NSStringDrawer sharedStringDrawer];
-   NSSize iconSize=(_icon!=nil)?[_icon size]:NSZeroSize;
-   NSDictionary *messageAttributes=[NSDictionary dictionaryWithObjectsAndKeys:[NSFont boldSystemFontOfSize:0],NSFontAttributeName,nil];
-   NSSize messageSize=NSZeroSize;
-   NSDictionary *informativeAttributes=[NSDictionary dictionaryWithObjectsAndKeys:[NSFont systemFontOfSize:0],NSFontAttributeName,nil];
-   NSSize informativeSize=NSZeroSize;
-   float messageInformativeGap=0.;
-   NSDictionary *suppressionAttributes=[NSDictionary dictionaryWithObjectsAndKeys:[NSFont systemFontOfSize:0],NSFontAttributeName,nil];
-   NSSize supressionSize=NSZeroSize;
-   float informativeSuppressionGap=0.;
-   NSSize accessorySize=(_accessoryView!=nil)?[_accessoryView frame].size:NSZeroSize;
-   float suppressionAccessoryGap=0.;
-   NSSize mainSize=NSZeroSize;
-   NSSize panelSize=NSZeroSize;
-   int i,count=[_buttons count];
-   NSSize okCancelButtonSize=NSMakeSize(40,24);
-   NSSize otherButtonSize=okCancelButtonSize;
-   NSSize allButtonsSize=NSZeroSize;
+   NSString *titleText = _messageText ?: @"";
+   NSString *infoText = (_informativeText != nil && [_informativeText length] > 0)
+       ? _informativeText : nil;
+   CGFloat titleHeight = _edenAlertTextHeight(titleText, titleAttrs, textWidth);
+   CGFloat infoHeight = _edenAlertTextHeight(infoText, infoAttrs, textWidth);
 
-   // Size the buttons.
-   for(i=0;i<count && i<2;i++){
-    NSButton *check=[_buttons objectAtIndex:i];
-    NSAttributedString *title=[check attributedTitle];
-    NSSize size=[drawer sizeOfAttributedString:title inSize:NSZeroSize];
-
-    okCancelButtonSize.width=MAX(size.width+BUTTON_MARGIN*2,okCancelButtonSize.width);
-    okCancelButtonSize.height=MAX(size.height,okCancelButtonSize.height);
+   NSUInteger count = [_buttons count];
+   CGFloat buttonsHeight = BUTTON_HEIGHT;
+   if (count > 1) {
+      if (count == 2)
+         buttonsHeight = BUTTON_HEIGHT;
+      else
+         buttonsHeight = (CGFloat)count * BUTTON_HEIGHT + (CGFloat)(count - 1) * BUTTON_STACK_GAP;
    }
 
-   for(i=0;i<count && i<2;i++)
-    [[_buttons objectAtIndex:i] setFrameSize:okCancelButtonSize];
+   CGFloat y = BOTTOM_MARGIN + buttonsHeight;
+   CGFloat accessoryY = 0.0;
+   BOOL hasAccessory = (_accessoryView != nil);
+   if (hasAccessory) {
+      y += CONTENT_GAP;
+      accessoryY = y;
+      y += accessorySize.height;
+   }
+   CGFloat infoY = 0.0;
+   if (infoHeight > 0.0) {
+      y += CONTENT_GAP;
+      infoY = y;
+      y += infoHeight;
+   }
+   CGFloat titleY = 0.0;
+   if (titleHeight > 0.0) {
+      if (infoHeight > 0.0)
+         y += TEXT_GAP;
+      titleY = y;
+      y += titleHeight;
+   }
+   BOOL hasIcon = (!sheet && _icon != nil);
+   CGFloat iconY = 0.0;
+   if (hasIcon) {
+      y += CONTENT_GAP;
+      iconY = y;
+      y += ICON_SIZE;
+   }
+   CGFloat height = y + TOP_MARGIN;
 
-   for(i=2;i<count;i++){
-    NSButton *check=[_buttons objectAtIndex:i];
-    NSAttributedString *title=[check attributedTitle];
-    NSSize size=[drawer sizeOfAttributedString:title inSize:NSZeroSize];
-
-    otherButtonSize.width=MAX(size.width+BUTTON_MARGIN*2,otherButtonSize.width);
-    otherButtonSize.height=MAX(size.height,otherButtonSize.height);
+   NSView *content = [_window contentView];
+   NSArray *oldSubviews = [NSArray arrayWithArray:[content subviews]];
+   for (NSView *sub in oldSubviews) {
+      if ([sub tag] == 0xE0A1)
+         [sub removeFromSuperview];
    }
 
-   for(i=2;i<count;i++)
-    [[_buttons objectAtIndex:i] setFrameSize:otherButtonSize];
-
-   for(i=0;i<count;i++){
-    NSButton *button=[_buttons objectAtIndex:i];
-
-    allButtonsSize.width+=[button frame].size.width;
-    allButtonsSize.height=MAX(allButtonsSize.height,[button frame].size.height);
-
-    allButtonsSize.width+=INTERBUTTON_GAP;
-    if(i==1)
-     allButtonsSize.width+=OTHER_GAP;
+   if (hasIcon) {
+      NSImageView *imageView = [[[NSImageView alloc] initWithFrame:
+          NSMakeRect(LEFT_MARGIN, iconY, ICON_SIZE, ICON_SIZE)] autorelease];
+      [imageView setImage:_icon];
+      [imageView setImageScaling:NSImageScaleProportionallyUpOrDown];
+      [imageView setTag:0xE0A1];
+      [content addSubview:imageView];
    }
 
-   // Size the main reasonable and at least wide enough to make all buttons fit.
-   mainSize.width=MAX(screenSize.width/3.,allButtonsSize.width-iconSize.width-ICON_MAIN_GAP);
-   mainSize.width=MAX(mainSize.width,accessorySize.width);
-
-   // Size the texts.
-   textSize=NSMakeSize(mainSize.width-TEXTFIELD_MARGIN*2,NSStringDrawerLargeDimension);
-
-   if(_messageText!=nil){
-    messageSize=[drawer sizeOfString:_messageText withAttributes:messageAttributes inSize:textSize];
-    messageSize.width+=TEXTFIELD_MARGIN*2;
-    messageSize.height+=TEXTFIELD_MARGIN*2;
+   if (titleHeight > 0.0) {
+      NSTextField *label = [[[NSTextField alloc] initWithFrame:
+          NSMakeRect(LEFT_MARGIN, titleY, textWidth, titleHeight)] autorelease];
+      [label setBezeled:NO];
+      [label setDrawsBackground:NO];
+      [label setEditable:NO];
+      [label setSelectable:NO];
+      [label setAttributedStringValue:
+          [[[NSAttributedString alloc] initWithString:titleText attributes:titleAttrs] autorelease]];
+      [label setTag:0xE0A1];
+      [content addSubview:label];
    }
 
-   if(_informativeText!=nil){
-    informativeSize=[drawer sizeOfString:_informativeText withAttributes:informativeAttributes inSize:textSize];
-    informativeSize.width+=TEXTFIELD_MARGIN*2;
-    informativeSize.height+=TEXTFIELD_MARGIN*2;
+   if (infoHeight > 0.0) {
+      NSTextField *label = [[[NSTextField alloc] initWithFrame:
+          NSMakeRect(LEFT_MARGIN, infoY, textWidth, infoHeight)] autorelease];
+      [label setBezeled:NO];
+      [label setDrawsBackground:NO];
+      [label setEditable:NO];
+      [label setSelectable:NO];
+      [label setAttributedStringValue:
+          [[[NSAttributedString alloc] initWithString:infoText attributes:infoAttrs] autorelease]];
+      [label setTag:0xE0A1];
+      [content addSubview:label];
    }
 
-   if(_messageText!=nil && _informativeText!=nil)
-    messageInformativeGap=INTERTEXT_GAP;
+   if (hasAccessory) {
+      [_accessoryView setFrame:NSMakeRect(floor((width - accessorySize.width) * 0.5),
+                                          accessoryY, accessorySize.width,
+                                          accessorySize.height)];
+   }
 
-   if(_showsSuppressionButton)
-    supressionSize=[drawer sizeOfString:[_suppressionButton title] withAttributes:suppressionAttributes inSize:textSize];
+   if (count == 1) {
+      NSButton *button = [_buttons objectAtIndex:0];
+      [button setBezelStyle:NSRoundedBezelStyle];
+      [button setControlSize:NSControlSizeLarge];
+      [button setFrame:NSMakeRect(16.0, BOTTOM_MARGIN, stackWidth, BUTTON_HEIGHT)];
+      if (![[button superview] isEqual:content])
+         [content addSubview:button];
+   } else if (count == 2) {
+      CGFloat buttonWidth = (stackWidth - BUTTON_GAP) * 0.5;
+      NSButton *first = [_buttons objectAtIndex:0];
+      NSButton *second = [_buttons objectAtIndex:1];
+      [first setBezelStyle:NSRoundedBezelStyle];
+      [second setBezelStyle:NSRoundedBezelStyle];
+      [first setControlSize:NSControlSizeLarge];
+      [second setControlSize:NSControlSizeLarge];
+      [first setFrame:NSMakeRect(16.0 + stackWidth - buttonWidth, BOTTOM_MARGIN,
+                                 buttonWidth, BUTTON_HEIGHT)];
+      [second setFrame:NSMakeRect(16.0, BOTTOM_MARGIN, buttonWidth, BUTTON_HEIGHT)];
+      if (![[first superview] isEqual:content])
+         [content addSubview:first];
+      if (![[second superview] isEqual:content])
+         [content addSubview:second];
+   } else if (count > 2) {
+      CGFloat total = buttonsHeight;
+      for (NSUInteger i = 0; i < count; i++) {
+         NSButton *button = [_buttons objectAtIndex:i];
+         CGFloat buttonY;
+         if (i == 0)
+            buttonY = BOTTOM_MARGIN + total - BUTTON_HEIGHT;
+         else if (i == 1)
+            buttonY = BOTTOM_MARGIN;
+         else
+            buttonY = BOTTOM_MARGIN + BUTTON_HEIGHT + BUTTON_STACK_GAP +
+                      (CGFloat)(i - 2) * (BUTTON_HEIGHT + BUTTON_STACK_GAP);
+         [button setBezelStyle:NSRoundedBezelStyle];
+         [button setControlSize:NSControlSizeLarge];
+         [button setFrame:NSMakeRect(16.0, buttonY, stackWidth, BUTTON_HEIGHT)];
+         if (![[button superview] isEqual:content])
+            [content addSubview:button];
+      }
+   }
 
-   if(_informativeText!=nil && _showsSuppressionButton)
-    informativeSuppressionGap=INTERTEXT_GAP;
+   for (NSUInteger i = 0; i < count; i++) {
+      NSButton *button = [_buttons objectAtIndex:i];
+      NSString *title = [[button title] lowercaseString];
+      if (i == 0 && [[button keyEquivalent] length] == 0)
+         [button setKeyEquivalent:@"\r"];
+      else if (i > 0 && [[button keyEquivalent] length] == 0 &&
+               [title isEqualToString:@"cancel"])
+         [button setKeyEquivalent:@"\x1b"];
+   }
 
-   if(_showsSuppressionButton && _accessoryView!=nil)
-    suppressionAccessoryGap=INTERTEXT_GAP;
-
-   // Now we can size the heights as well.
-   mainSize.height=messageSize.height+informativeSize.height+messageInformativeGap+supressionSize.height+informativeSuppressionGap+accessorySize.height+suppressionAccessoryGap;
-
-   panelSize.width=LEFT_MARGIN+mainSize.width+iconSize.width+ICON_MAIN_GAP+RIGHT_MARGIN;
-   panelSize.height=TOP_MARGIN+MAX(mainSize.height,iconSize.height)+MAIN_BUTTON_GAP+allButtonsSize.height+BOTTOM_MARGIN;
-
-  if(_icon!=nil){
-   NSRect       frame;
-   NSImageView *imageView;
-
-   frame.origin.x=LEFT_MARGIN;
-   frame.origin.y=panelSize.height-TOP_MARGIN-iconSize.height;
-   frame.size=iconSize;
-   imageView=[[[NSImageView alloc] initWithFrame:frame] autorelease];
-   [imageView setImage:_icon];
-   [[_window contentView] addSubview:imageView];
-  }
-
-  if(_messageText!=nil){
-   NSRect       frame;
-   NSTextField *textField;
-
-   frame.origin.x=LEFT_MARGIN+iconSize.width+ICON_MAIN_GAP;
-   frame.origin.y=panelSize.height-TOP_MARGIN-messageSize.height;
-   frame.size=messageSize;
-   textField=[[[NSTextField alloc] initWithFrame:frame] autorelease];
-   [textField setAttributedStringValue:[[[NSAttributedString alloc] initWithString:_messageText attributes:messageAttributes] autorelease]];
-   [textField setEditable:NO];
-   [textField setSelectable:YES];
-   [textField setBordered:NO];
-   [[_window contentView] addSubview:textField];
-  }
-
-  if(_informativeText!=nil){
-   NSRect       frame;
-   NSTextField *textField;
-
-   frame.origin.x=LEFT_MARGIN+iconSize.width+ICON_MAIN_GAP;
-   frame.origin.y=panelSize.height-TOP_MARGIN-messageSize.height-messageInformativeGap-informativeSize.height;
-   frame.size=informativeSize;
-   textField=[[[NSTextField alloc] initWithFrame:frame] autorelease];
-   [textField setStringValue:[[[NSAttributedString alloc] initWithString:_informativeText attributes:informativeAttributes] autorelease]];
-   [textField setEditable:NO];
-   [textField setSelectable:YES];
-   [textField setBordered:NO];
-   [[_window contentView] addSubview:textField];
-  }
-
-  if(_showsSuppressionButton){
-   NSRect frame;
-
-   frame.origin.x=LEFT_MARGIN+iconSize.width+ICON_MAIN_GAP;
-   frame.origin.y=panelSize.height-TOP_MARGIN-messageSize.height-messageInformativeGap-informativeSize.height-informativeSuppressionGap-frame.size.height;
-   frame.size=supressionSize;
-   [_suppressionButton setFrame:frame];
-   [[_window contentView] addSubview:_suppressionButton];
-  }
-
-  if(_accessoryView!=nil){
-   NSRect frame=[_accessoryView frame];
-
-   frame.origin.x=LEFT_MARGIN+iconSize.width+ICON_MAIN_GAP;
-   frame.origin.y=panelSize.height-TOP_MARGIN-messageSize.height-messageInformativeGap-informativeSize.height-informativeSuppressionGap-supressionSize.height-suppressionAccessoryGap-frame.size.height;
-   [_accessoryView setFrame:frame];
-  }
-
-  NSPoint origin={panelSize.width-RIGHT_MARGIN,BOTTOM_MARGIN};
-
-  for(i=0;i<count;i++){
-   NSButton *button=[_buttons objectAtIndex:i];
-   NSSize    bSize=[button frame].size;
-
-   origin.x-=bSize.width;
-   [button setFrameOrigin:origin];
-   origin.x-=INTERBUTTON_GAP;
-   if(i==1)
-    origin.x-=OTHER_GAP;
-   [[_window contentView] addSubview:button];
-  }
-
-  NSRect contentRect={{0,0},panelSize};
-
-  NSRect frame=[_window frameRectForContentRect:contentRect];
-
-   // This stops the platform window from trying to impose a different size on us
-   // Which for some reason it wants to do.
-   [_window setMinSize: frame.size];
-   [_window setMaxSize: frame.size];
-
-  [_window setFrame:frame display:NO];
-  _needsLayout=NO;
+   [_window setStyleMask:NSBorderlessWindowMask];
+   [_window setMinSize:NSZeroSize];
+   [_window setMaxSize:NSMakeSize(FLT_MAX, FLT_MAX)];
+   [_window setFrame:NSMakeRect(0.0, 0.0, width, height) display:NO];
+   [content setFrame:NSMakeRect(0.0, 0.0, width, height)];
+   [_window setMinSize:NSMakeSize(width, height)];
+   [_window setMaxSize:NSMakeSize(width, height)];
+   [center release];
+   _needsLayout = NO;
 }
 
 -(void)layoutIfNeeded {

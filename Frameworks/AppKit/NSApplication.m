@@ -605,16 +605,10 @@ static NSUInteger sEdenPresentationOptions = 0;
     if (own != nil) return own;
     return NSApp ? [NSApp effectiveAppearance] : [NSAppearance _systemAppearance];
 }
-- (void)setTabbingMode:(NSInteger)mode { (void)mode; }
-- (NSInteger)tabbingMode { return 0; }
-- (void)setTabbingIdentifier:(NSString *)ident { (void)ident; }
-- (NSString *)tabbingIdentifier { return @""; }
-- (NSArray *)tabbedWindows { return nil; }
 - (void)setTitlebarAppearsTransparent:(BOOL)flag { (void)flag; }
 - (BOOL)titlebarAppearsTransparent { return NO; }
 - (void)setTitleVisibility:(NSInteger)vis { (void)vis; }
 - (NSInteger)titleVisibility { return 0; }
-- (void)setStyleMask:(NSUInteger)styleMask { (void)styleMask; }
 - (void)setMovableByWindowBackground:(BOOL)flag { (void)flag; }
 - (BOOL)isMovableByWindowBackground { return NO; }
 - (void)setRestorable:(BOOL)flag { (void)flag; }
@@ -3348,71 +3342,66 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 -(void)beginSheet:(NSWindow *)sheet modalForWindow:(NSWindow *)window modalDelegate:modalDelegate didEndSelector:(SEL)didEndSelector contextInfo:(void *)contextInfo {
-    NSSheetContext *context=[NSSheetContext sheetContextWithSheet:sheet modalDelegate:modalDelegate didEndSelector:didEndSelector contextInfo:contextInfo frame:[sheet frame]];
-
-    if ([[NSUserDefaults standardUserDefaults] boolForKey: @"NSRunAllSheetsAsModalPanel"]) {
-        // Center the sheet on the window
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"NSRunAllSheetsAsModalPanel"]) {
         NSPoint windowCenter = NSMakePoint(NSMidX([window frame]), NSMidY([window frame]));
         NSPoint sheetCenter = NSMakePoint(NSMidX([sheet frame]), NSMidY([sheet frame]));
         NSPoint origin = [sheet frame].origin;
         origin.x += windowCenter.x - sheetCenter.x;
         origin.y += windowCenter.y - sheetCenter.y;
         [sheet setFrameOrigin:origin];
-
-        [sheet _setSheetContext: context];
-        [sheet setLevel: NSModalPanelWindowLevel];
-        NSModalSession session = [self beginModalSessionForWindow: sheet];
-        [context setModalSession: session];
-        while([NSApp runModalSession:session] == NSRunContinuesResponse){
+        NSSheetContext *context = [NSSheetContext sheetContextWithSheet:sheet modalDelegate:modalDelegate didEndSelector:didEndSelector contextInfo:contextInfo frame:[sheet frame]];
+        [sheet _setSheetContext:context];
+        [sheet setLevel:NSModalPanelWindowLevel];
+        NSModalSession session = [self beginModalSessionForWindow:sheet];
+        [context setModalSession:session];
+        while ([NSApp runModalSession:session] == NSRunContinuesResponse) {
             [[NSRunLoop currentRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
         }
         [self endModalSession:session];
-    } else {
-        [window _attachSheetContextOrderFrontAndAnimate:context];
+        return;
     }
+    if (sheet == nil || window == nil)
+        return;
+    [window beginSheet:sheet completionHandler:^(NSInteger returnCode) {
+        if (modalDelegate != nil && didEndSelector != NULL &&
+            [modalDelegate respondsToSelector:didEndSelector]) {
+            typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
+            ((endfunction_t)[modalDelegate methodForSelector:didEndSelector])(
+                modalDelegate, didEndSelector, sheet, returnCode, contextInfo);
+        }
+    }];
 }
 
-typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
 -(void)endSheet:(NSWindow *)sheet returnCode:(int)returnCode {
-
-    if ([[NSUserDefaults standardUserDefaults] boolForKey: @"NSRunAllSheetsAsModalPanel"]) {
-        NSSheetContext* context = [sheet _sheetContext];
-        NSModalSession session = [context modalSession];
-        [session stopModalWithCode: NSRunStoppedResponse];
-        IMP function=[[context modalDelegate] methodForSelector:[context didEndSelector]];
-
-        if(function!=NULL) {
-            ((endfunction_t)function)([context modalDelegate],[context didEndSelector],sheet,returnCode,[context contextInfo]);
-        }
-        [sheet _setSheetContext: nil];
-
-    } else {
-
-   int count=[_windows count];
-
-   while(--count>=0){
-    NSWindow       *check=[_windows objectAtIndex:count];
-    NSSheetContext *context=[check _sheetContext];
-    IMP             function;
-
-    if([context sheet]==sheet){
-     [[context retain] autorelease];
-
-     [check _detachSheetContextAnimateAndOrderOut];
-
-     function=[[context modalDelegate] methodForSelector:[context didEndSelector]];
-
-     if(function!=NULL)
-      ((endfunction_t)function)([context modalDelegate],[context didEndSelector],sheet,returnCode,[context contextInfo]);
-
-     return;
+    NSWindow *parent = [sheet sheetParent];
+    if (parent != nil) {
+        [parent endSheet:sheet returnCode:returnCode];
+        return;
     }
-   }
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"NSRunAllSheetsAsModalPanel"]) {
+        NSSheetContext *context = [sheet _sheetContext];
+        NSModalSession session = [context modalSession];
+        [session stopModalWithCode:NSRunStoppedResponse];
+        typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
+        IMP function = [[context modalDelegate] methodForSelector:[context didEndSelector]];
+        if (function != NULL) {
+            ((endfunction_t)function)([context modalDelegate], [context didEndSelector],
+                                      sheet, returnCode, [context contextInfo]);
+        }
+        [sheet _setSheetContext:nil];
+        return;
+    }
+    NSArray *windows = [NSArray arrayWithArray:_windows];
+    for (NSWindow *check in windows) {
+        if ([check attachedSheet] == sheet) {
+            [check endSheet:sheet returnCode:returnCode];
+            return;
+        }
     }
 }
 
 -(void)endSheet:(NSWindow *)sheet {
-   [self endSheet:sheet returnCode:0];
+   [self endSheet:sheet returnCode:-1000];
 }
 
 -(void)reportException:(NSException *)exception {

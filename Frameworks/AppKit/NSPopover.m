@@ -41,7 +41,8 @@ NSString *const NSPopoverWillCloseNotification = @"NSPopoverWillCloseNotificatio
 NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification";
 
 static const CGFloat kEdenPopoverCornerRadius = 12.0;
-static const CGFloat kEdenPopoverArrowHeight = 8.0;
+static const CGFloat kEdenPopoverInset = 13.0;
+static const CGFloat kEdenPopoverArrowHeight = 13.0;
 static const CGFloat kEdenPopoverArrowBase = 16.0;
 static const CGFloat kEdenPopoverDetachDragThreshold = 12.0;
 
@@ -57,32 +58,28 @@ static NSRectEdge _edenOppositeEdge(NSRectEdge edge) {
 
 static NSRect _edenPopoverWindowFrameForEdge(NSRectEdge edge,
                                              NSRect anchorRect,
-                                             NSSize contentSize,
-                                             CGFloat arrowHeight) {
-    CGFloat winW = contentSize.width;
-    CGFloat winH = contentSize.height;
+                                             NSSize contentSize) {
+    CGFloat inset = kEdenPopoverInset;
+    CGFloat winW = contentSize.width + inset * 2.0;
+    CGFloat winH = contentSize.height + inset * 2.0;
     CGFloat x = 0.0;
     CGFloat y = 0.0;
 
     switch (edge) {
         case NSMinXEdge:
-            winW += arrowHeight;
             x = NSMinX(anchorRect) - winW;
             y = NSMidY(anchorRect) - winH * 0.5;
             break;
         case NSMaxXEdge:
-            winW += arrowHeight;
             x = NSMaxX(anchorRect);
             y = NSMidY(anchorRect) - winH * 0.5;
             break;
         case NSMinYEdge:
-            winH += arrowHeight;
             x = NSMidX(anchorRect) - winW * 0.5;
             y = NSMinY(anchorRect) - winH;
             break;
         case NSMaxYEdge:
         default:
-            winH += arrowHeight;
             x = NSMidX(anchorRect) - winW * 0.5;
             y = NSMaxY(anchorRect);
             break;
@@ -143,27 +140,17 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 }
 
 - (NSRect)cardContentRect {
-    NSRect b = [self bounds];
-    CGFloat ah = kEdenPopoverArrowHeight;
-    switch (_arrowEdge) {
-        case NSMinXEdge: return NSMakeRect(ah, 0.0, b.size.width - ah, b.size.height);
-        case NSMaxXEdge: return NSMakeRect(0.0, 0.0, b.size.width - ah, b.size.height);
-        case NSMinYEdge: return NSMakeRect(0.0, ah, b.size.width, b.size.height - ah);
-        case NSMaxYEdge:
-        default:         return NSMakeRect(0.0, 0.0, b.size.width, b.size.height - ah);
-    }
+    return NSInsetRect([self bounds], kEdenPopoverInset, kEdenPopoverInset);
 }
 
 - (NSBezierPath *)_popoverPathForCardRect:(NSRect)card {
     CGFloat r = kEdenPopoverCornerRadius;
-    CGFloat ah = kEdenPopoverArrowHeight;
+    CGFloat ai = kEdenPopoverArrowHeight;
     CGFloat halfBase = kEdenPopoverArrowBase * 0.5;
 
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(card, 0.5, 0.5)
                                                         xRadius:r
                                                         yRadius:r];
-
-    /* Add 8pt directional arrow triangle pointing toward the anchor edge. */
     NSBezierPath *arrow = [NSBezierPath bezierPath];
     CGFloat minX = NSMinX(card) + 0.5;
     CGFloat maxX = NSMaxX(card) - 0.5;
@@ -175,7 +162,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
         if (cx < minX + r + halfBase) cx = minX + r + halfBase;
         if (cx > maxX - r - halfBase) cx = maxX - r - halfBase;
         [arrow moveToPoint:NSMakePoint(cx - halfBase, minY + 1.0)];
-        [arrow lineToPoint:NSMakePoint(cx, minY - ah + 0.5)];
+        [arrow lineToPoint:NSMakePoint(cx, minY - ai + 1.0)];
         [arrow lineToPoint:NSMakePoint(cx + halfBase, minY + 1.0)];
         [arrow closePath];
     } else if (_arrowEdge == NSMaxYEdge) {
@@ -183,7 +170,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
         if (cx < minX + r + halfBase) cx = minX + r + halfBase;
         if (cx > maxX - r - halfBase) cx = maxX - r - halfBase;
         [arrow moveToPoint:NSMakePoint(cx - halfBase, maxY - 1.0)];
-        [arrow lineToPoint:NSMakePoint(cx, maxY + ah - 0.5)];
+        [arrow lineToPoint:NSMakePoint(cx, maxY + ai - 1.0)];
         [arrow lineToPoint:NSMakePoint(cx + halfBase, maxY - 1.0)];
         [arrow closePath];
     } else if (_arrowEdge == NSMinXEdge) {
@@ -191,7 +178,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
         if (cy < minY + r + halfBase) cy = minY + r + halfBase;
         if (cy > maxY - r - halfBase) cy = maxY - r - halfBase;
         [arrow moveToPoint:NSMakePoint(minX + 1.0, cy - halfBase)];
-        [arrow lineToPoint:NSMakePoint(minX - ah + 0.5, cy)];
+        [arrow lineToPoint:NSMakePoint(minX - ai + 1.0, cy)];
         [arrow lineToPoint:NSMakePoint(minX + 1.0, cy + halfBase)];
         [arrow closePath];
     } else {
@@ -199,11 +186,10 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
         if (cy < minY + r + halfBase) cy = minY + r + halfBase;
         if (cy > maxY - r - halfBase) cy = maxY - r - halfBase;
         [arrow moveToPoint:NSMakePoint(maxX - 1.0, cy - halfBase)];
-        [arrow lineToPoint:NSMakePoint(maxX + ah - 0.5, cy)];
+        [arrow lineToPoint:NSMakePoint(maxX + ai - 1.0, cy)];
         [arrow lineToPoint:NSMakePoint(maxX - 1.0, cy + halfBase)];
         [arrow closePath];
     }
-
     [path appendBezierPath:arrow];
     return path;
 }
@@ -263,6 +249,30 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     _trackingDetachDrag = NO;
 }
 
+@end
+
+@interface _EdenPopoverWindow : NSWindow {
+    NSPopover *_ownerPopover; /* non-retained */
+}
+- (void)setOwnerPopover:(NSPopover *)popover;
+@end
+
+@implementation _EdenPopoverWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+- (void)setOwnerPopover:(NSPopover *)popover { _ownerPopover = popover; }
+- (void)resignKeyWindow {
+    [super resignKeyWindow];
+    if (_ownerPopover != nil && [_ownerPopover behavior] == NSPopoverBehaviorTransient)
+        [_ownerPopover close];
+}
+- (void)keyDown:(NSEvent *)event {
+    if ([[event characters] isEqualToString:@"\x1b"] && _ownerPopover != nil &&
+        [_ownerPopover behavior] != NSPopoverBehaviorApplicationDefined)
+        [_ownerPopover performClose:nil];
+    else
+        [super keyDown:event];
+}
 @end
 
 @implementation NSPopover
@@ -325,6 +335,8 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 - (void)dealloc {
     [self _removeDismissalObservers];
     if (_popoverWindow != nil) {
+        if ([_popoverWindow isKindOfClass:[_EdenPopoverWindow class]])
+            [(id)_popoverWindow setOwnerPopover:nil];
         [_popoverWindow orderOut:nil];
         [_popoverWindow release];
         _popoverWindow = nil;
@@ -370,9 +382,8 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     _contentSize = size;
     if (_popoverWindow != nil && _shown && !_detached) {
         NSRect f = [_popoverWindow frame];
-        CGFloat addW = (_effectiveEdge == NSMinXEdge || _effectiveEdge == NSMaxXEdge) ? kEdenPopoverArrowHeight : 0.0;
-        CGFloat addH = (_effectiveEdge == NSMinYEdge || _effectiveEdge == NSMaxYEdge) ? kEdenPopoverArrowHeight : 0.0;
-        f.size = NSMakeSize(size.width + addW, size.height + addH);
+        f.size = NSMakeSize(size.width + 2.0 * kEdenPopoverInset,
+                            size.height + 2.0 * kEdenPopoverInset);
         [_popoverWindow setFrame:f display:YES];
     }
 }
@@ -504,6 +515,8 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     _positioningView = positioningView;
     _preferredEdge = preferredEdge;
     _detached = NO;
+    if (_shown)
+        return;
 
     NSSize size = [self contentSize];
     if (size.width < 40.0) size.width = 240.0;
@@ -529,10 +542,10 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
         visFrame = NSMakeRect(0.0, 0.0, 1280.0, 800.0);
 
     NSRectEdge chosenEdge = preferredEdge;
-    NSRect popFrame = _edenPopoverWindowFrameForEdge(chosenEdge, anchorScreenRect, size, kEdenPopoverArrowHeight);
+    NSRect popFrame = _edenPopoverWindowFrameForEdge(chosenEdge, anchorScreenRect, size);
     if (!_edenFrameFitsPrimaryAxis(popFrame, visFrame, chosenEdge)) {
         NSRectEdge opposite = _edenOppositeEdge(chosenEdge);
-        NSRect flippedFrame = _edenPopoverWindowFrameForEdge(opposite, anchorScreenRect, size, kEdenPopoverArrowHeight);
+        NSRect flippedFrame = _edenPopoverWindowFrameForEdge(opposite, anchorScreenRect, size);
         if (_edenFrameFitsPrimaryAxis(flippedFrame, visFrame, opposite)) {
             chosenEdge = opposite;
             popFrame = flippedFrame;
@@ -547,10 +560,11 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     [[NSNotificationCenter defaultCenter] postNotification:willShow];
 
     if (_popoverWindow == nil) {
-        _popoverWindow = [[NSWindow alloc] initWithContentRect:popFrame
-                                                     styleMask:NSBorderlessWindowMask
-                                                       backing:NSBackingStoreBuffered
-                                                         defer:NO];
+        _popoverWindow = [[_EdenPopoverWindow alloc] initWithContentRect:popFrame
+                                                              styleMask:NSBorderlessWindowMask
+                                                                backing:NSBackingStoreBuffered
+                                                                  defer:NO];
+        [(id)_popoverWindow setOwnerPopover:self];
         [_popoverWindow setOpaque:NO];
         [_popoverWindow setHasShadow:YES];
         [_popoverWindow setBackgroundColor:[NSColor clearColor]];
@@ -583,7 +597,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 
     _shown = YES;
     if (parentWindow != nil) {
-        [_popoverWindow orderFront:nil];
+        [_popoverWindow makeKeyAndOrderFront:nil];
     }
     [self _installDismissalObserversForParentWindow:parentWindow];
 

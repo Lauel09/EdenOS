@@ -22,9 +22,12 @@
  */
 
 #import <AppKit/NSThemeFrame.h>
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindow-Private.h>
+#import <AppKit/NSWindowTabGroup.h>
+#import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
@@ -40,6 +43,8 @@
 
 extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
     CGFloat *left, CGFloat *bottom, CGFloat *right);
+
+static const CGFloat kEdenTabBarHeight = 28.0;
 
 @implementation NSThemeFrame
 
@@ -354,6 +359,121 @@ static const char kEdenThemeFrameControlHoverKey = 0;
             [title _clipAndDrawInRect:titleRect truncatingTail:YES];
         [title release];
     }
+    [self _edenDrawTabBarInContext:_context];
+}
+
+-(NSRect)_edenTabBarRect {
+    if ([[self window] styleMask] == NSBorderlessWindowMask)
+        return NSZeroRect;
+    NSWindowTabGroup *group = [[self window] tabGroup];
+    if (group == nil || ![group isTabBarVisible] || [[group windows] count] == 0)
+        return NSZeroRect;
+    return NSMakeRect(0.0, _frame.size.height - NSWindowTitleHeight - kEdenTabBarHeight,
+                      _frame.size.width, kEdenTabBarHeight);
+}
+
+-(void)_edenApplyTabInset {
+    [self resizeSubviewsWithOldSize:[self bounds].size];
+    [self setNeedsDisplay:YES];
+}
+
+-(void)_edenDrawTabBarInContext:(O2Context *)context {
+    NSWindowTabGroup *group = [[self window] tabGroup];
+    NSRect bar = [self _edenTabBarRect];
+    if (group == nil || NSIsEmptyRect(bar))
+        return;
+    NSArray *windows = [group windows];
+    NSUInteger count = [windows count];
+    if (count == 0)
+        return;
+
+    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+    NSAppearance *effApp = [[self window] effectiveAppearance];
+    CUIHarmonyAppearance appCode = effApp
+        ? (CUIHarmonyAppearance)[effApp _harmonyAppearanceCode]
+        : CUIHarmonyAppearanceLight;
+    CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+    double br = 0.92, bg = 0.92, bb = 0.91, ba = 1.0;
+    double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.14;
+    double lr = 0.1, lg = 0.1, lb = 0.1, la = 0.85;
+    CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBottomColor", &br, &bg, &bb, &ba);
+    CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa);
+    CUIHarmonyThemeCopyColor(family, appCode, accent, "labelColor", &lr, &lg, &lb, &la);
+
+    O2ContextSaveGState(context);
+    O2ContextSetRGBFillColor(context, br, bg, bb, ba);
+    O2ContextFillRect(context, bar);
+    O2ContextSetRGBFillColor(context, sr, sg, sb, sa);
+    O2ContextFillRect(context, NSMakeRect(bar.origin.x, bar.origin.y,
+                                          bar.size.width, 1.0));
+
+    BOOL keyWin = [[self window] isKeyWindow];
+    CGFloat plusWidth = 30.0;
+    CGFloat tabWidth = (bar.size.width - plusWidth) / (CGFloat)count;
+    if (tabWidth > 220.0)
+        tabWidth = 220.0;
+    if (tabWidth < 1.0)
+        tabWidth = 1.0;
+    NSWindow *selected = [group selectedWindow];
+
+    for (NSUInteger i = 0; i < count; i++) {
+        NSWindow *tabWindow = [windows objectAtIndex:i];
+        NSRect tab = NSMakeRect(bar.origin.x + (CGFloat)i * tabWidth, bar.origin.y,
+                                tabWidth, bar.size.height);
+        BOOL isSelected = (tabWindow == selected);
+        if (isSelected) {
+            O2ContextSetRGBFillColor(context, sr, sg, sb, 0.14);
+            O2ContextBeginPath(context);
+            _harmonyAddRoundedRect(context, NSInsetRect(tab, 4.0, 3.0), 7.0);
+            O2ContextFillPath(context);
+        }
+        NSString *title = [tabWindow title] ?: @"";
+        if ([title length] > 0) {
+            NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+            [ps setLineBreakMode:NSLineBreakByTruncatingTail];
+            [ps setAlignment:NSCenterTextAlignment];
+            CGFloat alpha = isSelected ? (keyWin ? 0.88 : 0.55) : 0.65;
+            NSColor *textColor = [NSColor colorWithSRGBRed:(CGFloat)lr green:(CGFloat)lg
+                                                      blue:(CGFloat)lb alpha:alpha];
+            NSDictionary *attrs = @{
+                NSFontAttributeName : [NSFont systemFontOfSize:12.0],
+                NSForegroundColorAttributeName : textColor,
+                NSParagraphStyleAttributeName : ps
+            };
+            NSAttributedString *as = [[NSAttributedString alloc] initWithString:title attributes:attrs];
+            NSRect titleRect = NSMakeRect(tab.origin.x + 22.0, tab.origin.y + 6.0,
+                                          fmax(0.0, tab.size.width - 44.0), 16.0);
+            [as _clipAndDrawInRect:titleRect truncatingTail:YES];
+            [as release];
+            [ps release];
+        }
+        if (isSelected) {
+            CGFloat cx = tab.origin.x + 14.0;
+            CGFloat cy = NSMidY(tab);
+            O2ContextSetRGBStrokeColor(context, lr, lg, lb, 0.8);
+            O2ContextSetLineWidth(context, 1.2);
+            O2ContextSetLineCap(context, kO2LineCapRound);
+            O2ContextBeginPath(context);
+            O2ContextMoveToPoint(context, cx - 3.0, cy - 3.0);
+            O2ContextAddLineToPoint(context, cx + 3.0, cy + 3.0);
+            O2ContextMoveToPoint(context, cx - 3.0, cy + 3.0);
+            O2ContextAddLineToPoint(context, cx + 3.0, cy - 3.0);
+            O2ContextStrokePath(context);
+        }
+    }
+
+    CGFloat cx = NSMaxX(bar) - 15.0;
+    CGFloat cy = NSMidY(bar);
+    O2ContextSetRGBStrokeColor(context, lr, lg, lb, 0.7);
+    O2ContextSetLineWidth(context, 1.3);
+    O2ContextSetLineCap(context, kO2LineCapRound);
+    O2ContextBeginPath(context);
+    O2ContextMoveToPoint(context, cx - 5.0, cy);
+    O2ContextAddLineToPoint(context, cx + 5.0, cy);
+    O2ContextMoveToPoint(context, cx, cy - 5.0);
+    O2ContextAddLineToPoint(context, cx, cy + 5.0);
+    O2ContextStrokePath(context);
+    O2ContextRestoreGState(context);
 }
 
 -(void)resizeSubviewsWithOldSize:(NSSize)oldSize {
@@ -378,6 +498,9 @@ static const char kEdenThemeFrameControlHoverKey = 0;
    [toolbarView layoutViews];
 
    contentFrame.size.height-=toolbarFrame.size.height;
+   NSRect tabBar = [self _edenTabBarRect];
+   if (!NSIsEmptyRect(tabBar))
+      contentFrame.size.height = fmax(0.0, contentFrame.size.height - tabBar.size.height);
    [contentView setFrame:contentFrame];
 }
 
@@ -404,6 +527,35 @@ static const char kEdenThemeFrameControlHoverKey = 0;
     CGNativeBorderFrameWidthsForStyle([[self window] styleMask], &top, &left, &bottom, &right);
     [self _updateWindowControlRects];
     NSPoint pos = [event locationInWindow];
+
+    NSRect tabBar = [self _edenTabBarRect];
+    NSWindowTabGroup *group = [[self window] tabGroup];
+    if (group != nil && !NSIsEmptyRect(tabBar) && NSPointInRect(pos, tabBar)) {
+        NSArray *windows = [group windows];
+        NSUInteger count = [windows count];
+        if (pos.x > NSMaxX(tabBar) - 30.0) {
+            [NSApp sendAction:@selector(newWindowForTab:) to:nil from:[group selectedWindow]];
+            return;
+        }
+        CGFloat tabWidth = (tabBar.size.width - 30.0) / (CGFloat)(count ? count : 1);
+        if (tabWidth > 220.0)
+            tabWidth = 220.0;
+        for (NSUInteger i = 0; i < count; i++) {
+            NSRect tab = NSMakeRect(tabBar.origin.x + (CGFloat)i * tabWidth,
+                                    tabBar.origin.y, tabWidth, tabBar.size.height);
+            if (!NSPointInRect(pos, tab))
+                continue;
+            NSWindow *tabWindow = [windows objectAtIndex:i];
+            if (tabWindow == [group selectedWindow] &&
+                pos.x < tab.origin.x + 26.0) {
+                [tabWindow performClose:self];
+            } else {
+                [group setSelectedWindow:tabWindow];
+            }
+            return;
+        }
+        return;
+    }
 
     _pressedPoint = pos;
     if(NSPointInRect(pos, _closeButtonRect) || NSPointInRect(pos, _miniButtonRect) ||
