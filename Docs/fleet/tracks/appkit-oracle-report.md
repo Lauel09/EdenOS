@@ -324,6 +324,64 @@ crash-report pattern. Host log:
 `../build/evidence/appkit-2-gesture-recognizers-host.log`. Arm64 HVF log:
 `../build/evidence/appkit-2-gesture-recognizers-arm64.log`.
 
+## Colliding text blocks, help manager and toolbar item (slice 10j)
+
+- `appkit_nstextblock_test.m` (109 checks) — host ABI enum constants
+  (dimensions Width 0/MinimumWidth 1/MaximumWidth 2/Height 4/
+  MinimumHeight 5/MaximumHeight 6 with the gap at 3; layers Padding -1/
+  Border 0/Margin 1; alignment and value-type values), defaults (Top,
+  nil colors, zero dimensions/layers, absolute value types), color
+  identity/clearing, contentWidth-to-Width dimension mapping, dimension
+  values/types, single-edge and all-edge layer width setting, all-edge
+  border color, copy class/shallow color identity/independent state and
+  copy-original mutation isolation.
+- `appkit_nstexttable_test.m` (44 checks) — inherited NSTextBlock
+  defaults, table defaults (0 columns, automatic layout, flags NO),
+  table setters, inherited block state, copy class table/inherited state
+  and mutation isolation including copy of a default table.
+- `appkit_nstexttableblock_test.m` (43 checks) — designated init table
+  identity/coordinate storage, negative coordinates, nil-table init
+  returns nil, plain init raises `NSInternalInconsistencyException` with
+  reason `Non-designated initializer called for NSTextTableBlock`,
+  inherited block state and copy class/table identity/coordinates/
+  independent inherited state including negative coordinates.
+- `appkit_nshelpmanager_test.m` (37 checks) — singleton identity,
+  context-help mode default NO and duplicate-transition silence,
+  activate/deactivate notification names/objects/counts, registry
+  identity/replacement/mutable external visibility/removal/unknown
+  removal, nil text/object validation exceptions and exact reasons, and
+  non-retained registry keys (`__weak` zeroed after scope).
+- `appkit_nstoolbaritem_test.m` (95 checks) — identifier storage
+  (including nil/empty), defaults (nil toolbar/view, empty label/
+  palette/title, nil tooltip, tag -1, enabled YES, autovalidates YES,
+  duplicates/navigational/bordered NO, priority 0, 32x32 min/max, shared
+  nonnil 1x1 default image, nil target/NULL action, empty possible
+  labels), standard identifier generic defaults, label/palette fallback
+  and nil-title exception/reason, bordered/isBordered semantics,
+  visibility priority constants/setters, size setters, snapshot-copied
+  possible labels, image/target/action storage and clearing, and copy
+  resetting enabled YES while preserving measured state, image/target
+  identity, action and independent possible labels.
+
+Host measurements and implementation changes: `NSTextBlock` now matches
+the host enum ABI and stores retain-identity colors with independent
+array state; `NSTextTable` and `NSTextTableBlock` implement polymorphic
+copies and the table-block designated-init/plain-init contract;
+`NSHelpManager` validates nil parameters and posts host-match
+notifications on mode transitions; `NSToolbarItem` matches host defaults,
+label/palette/title behavior, generic standard identifiers and copy
+semantics.
+
+Host log: `../build/evidence/appkit-2-texttable-help-toolbar-host.log`;
+arm64 HVF log: `../build/evidence/appkit-2-texttable-help-toolbar-arm64.log`.
+Arm64 private-build AppKit SHA-256:
+`674acb0c199781b574fed66a09fbba527f1b9570f95d3c035f20c5c1352f8de8`
+(image hash match PASS, `FAILS=0`, `diag_reports=0`). Shared sysroot
+AppKit SHA-256 remained
+`67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`
+(unchanged). `CoreServices/SkyLightServer/SkyLightServer.c` remains an
+unresolved conflict with `track/desktop` and was not touched.
+
 ## Colliding animation context, segue, dragging item, text list and pasteboard item (slice 10i)
 
 - `appkit_nsanimationcontext_test.m` (40 checks) — defaults, negative
