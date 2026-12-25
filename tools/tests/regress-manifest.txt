@@ -22,6 +22,7 @@ tier0 | UNIT-SKYLIGHT-P2-LIVE-39-42-43 | host | sh tools/fleet/verify-code.sh --
 tier0 | UNIT-HIDD-P2-LIVE-43 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p2_live43_hidd_coalesce_test.c -- -IKernel/Extensions/IOHIDFamily/hidd -std=c11
 tier0 | GUI-PROBES-HOST     | host | sh tools/tests/HB-GUI-probes-host-gate.sh --arch both
 tier0 | UNIT-FREEDOM-PRIV   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/freedom/privacy_defaults_test.c -- -Iinclude -std=c11
+tier0 | UNIT-HARMONY-SHELL-UI | host | sh tools/tests/unittests/shell/hsui_unit_gate.sh
 tier0 | APP-0-HOST-REF      | host | sh tools/tests/desktop-e2e/app-score.sh --host-ref
 tier0 | P1-LIVE-71-swift-overlays-clean | host | sh tools/tests/HB-P1-LIVE-71-swift-overlays-clean-gate.sh
 
