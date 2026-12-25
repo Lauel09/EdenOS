@@ -65,6 +65,7 @@ SRCS = \
     NSColorPicker.subproj/NSColorPickerWheel.m \
     NSColorPicker.subproj/NSColorPickerWheelView.m \
     NSColorSpace.m \
+    NSColorSampler.m \
     NSColorWell.m \
     NSComboButton.m \
     NSComboBox.m \
@@ -217,6 +218,7 @@ SRCS = \
     NSSegmentedControl/NSSegmentedControl.m \
     NSShadow.m \
     NSSharingService.m \
+    NSSharingServicePickerToolbarItem.m \
     NSSheetContext.m \
     NSSliderAccessory.m \
     NSSliderAccessoryBehavior.m \
@@ -224,6 +226,7 @@ SRCS = \
     NSSliderCell.m \
     NSSound.m \
     NSSpeechSynthesizer.m \
+    NSSpeechRecognizer.m \
     NSSpellChecker.m \
     NSSpellCheckerTagData.m \
     NSSpellingViewController.m \
@@ -402,6 +405,7 @@ HEADERS = \
     NSColorPicker.subproj/NSColorPickerWheel.h \
     NSColorPicker.subproj/NSColorPickerWheelView.h \
     NSColorSpace.h \
+    NSColorSampler.h \
     NSColorWell.h \
     NSComboButton.h \
     NSComboBox.h \
@@ -553,6 +557,7 @@ HEADERS = \
     NSSegmentedControl/NSSegmentedControl.h \
     NSShadow.h \
     NSSharingService.h \
+    NSSharingServicePickerToolbarItem.h \
     NSSheetContext.h \
     NSSliderAccessory.h \
     NSSliderAccessoryBehavior.h \
@@ -560,6 +565,7 @@ HEADERS = \
     NSSliderCell.h \
     NSSound.h \
     NSSpeechSynthesizer.h \
+    NSSpeechRecognizer.h \
     NSSpellChecker.h \
     NSSpellCheckerTagData.h \
     NSSpellProtocol.h \
