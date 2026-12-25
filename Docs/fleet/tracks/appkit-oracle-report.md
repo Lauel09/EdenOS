@@ -1314,3 +1314,24 @@ contributor header retained):
   colliding classes 85 of 125; public-method work not started; pixel look OPEN;
   amd64 deferred; Slice 4 not started; documented `claims.py` claim conflicts
   remain. PR #13 CI: PASS for code commit `bd012bf8f` (run 51835592229, macos-latest and ubuntu-latest structure jobs green; https://github.com/Lauel09/EdenOS/actions/runs/51835592229).
+
+## Slice 11 review follow-up round 3 — proof-harness menu bar (Step 5)
+
+- The round-2 live proof harness did **not** intentionally omit the menu bar.
+  The external harness `/private/tmp/run_slice11_review2_liveproof.sh` unloaded
+  `com.apple.loginwindow.plist` and killed `loginwindow`, then started
+  `SystemUIServer`/`Dock` by hand from a serial root shell. Without loginwindow
+  completing a graphical session, `CA_DESKTOP_ACT_SESSION_READY` was never
+  posted, so SkyLight stayed in login mode with `session_ready == 0` and
+  shielded the menu bar and menu-bar extras even though `SystemUIServer` had
+  created its strip windows.
+- Fixed the harness for the next run: the private sysroot now stages
+  `/etc/eden-autologin` and `/tmp/eden-no-auto-terminal`; the guest helper no
+  longer unloads or kills loginwindow and instead waits for
+  `/tmp/loginwindow.ready`, `/tmp/systemuiserver.ready` and `/tmp/dock.ready`
+  before running `Slice11Proof`. The harness writes review-3 output paths
+  (`SLICE11_PROOF_TAG`, default `review3`) so the existing round-2 screenshots
+  and logs are not overwritten.
+- Verification of the menu bar in new 1x/2x screenshots is deferred until the
+  machine is free; the harness changes are host-side only and do not alter the
+  built desktop image until that run.
