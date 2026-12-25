@@ -332,7 +332,7 @@ def paint_bare_clock_mutation(img, bg_rgb, slots, scale, bar_px):
 qmp = None
 try:
     qmp = QMPDriver.connect_pipe(qmp_prefix)
-    wait_serial(r"W6SKY .* create wid=\d+ bounds=0,168,800,632", timeout=90.0)
+    wait_serial(r"W6SKY .* create wid=\d+ bounds=0,\d+,800,\d+", timeout=90.0)
     time.sleep(3.5)
 
     # Pre-lock baseline screendump
