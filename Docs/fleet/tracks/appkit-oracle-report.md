@@ -324,6 +324,28 @@ crash-report pattern. Host log:
 `../build/evidence/appkit-2-gesture-recognizers-host.log`. Arm64 HVF log:
 `../build/evidence/appkit-2-gesture-recognizers-arm64.log`.
 
+## Colliding collection-layout section, configuration and attributes (slice 10f)
+
+- `appkit_nscollectionlayoutsection_test.m` (24 checks) — copied group,
+  defaults (spacing 0, orthogonal None, follow YES, non-nil empty boundary and
+  decoration arrays, zero insets), scalar/inset setters, snapshot-copied
+  boundary and decoration arrays, boundary plain objects accepted, invalid
+  decoration raises `NSInvalidArgumentException`, distinct copy preserving
+  scalars/insets, sharing immutable boundary array, deep-copying decoration
+  items, copy equality and inequality on spacing/follow changes.
+- `appkit_nscollectionviewcompositionallayoutconfiguration_test.m` (12 checks) —
+  defaults (vertical, 0 spacing, nil boundary), snapshot-copied boundary
+  array, identity inequality of copy, copy sharing immutable boundary array,
+  nil setter and copy of nil boundary becoming an empty non-nil array.
+- `appkit_nscollectionviewlayoutattributes_test.m` (31 checks) — factories
+  and copied kind, defaults (alpha 1, z 0, hidden/floating NO, zero frame/
+  size/center/bounds), frame-derived center/bounds, center and size updates
+  keeping center, zero-origin bounds resize keeping center, non-zero-origin
+  bounds `NSInternalInconsistencyException`, setters, distinct equal copy,
+  independent copy, equality on alpha/floating/hidden/zIndex/frame.
+  Host log: `../build/evidence/appkit-2-layout-section-host.log`; arm64 HVF
+  log: `../build/evidence/appkit-2-layout-section-arm64.log`.
+
 ## Colliding collection-layout item classes (slice 10e)
 
 - `appkit_nscollectionlayoutanchor_test.m` (13 checks) — edge bits,
